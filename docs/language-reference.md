@@ -1,0 +1,151 @@
+# infracle 言語リファレンス
+
+<!-- constrained-by ./design.md#意味論の核-基本事象と構造関数 -->
+
+この文書は `.infra` ファイルの構文と、検査器が各要素に与える意味を定めます。設計の理由は [design.md](./design.md) にあります。コマンドの使い方は [cli-reference.md](./cli-reference.md) にあります。
+
+## ファイル
+
+1 つの `.infra` ファイルは、宣言と述語を並べたものです。空白と改行に意味はありません。`//` から行末まではコメントです。
+
+- 識別子は ASCII の英数字と `_` で、英字か `_` で始まります。名前空間は 1 つで、kind が違っても同じ名前は宣言できません。
+- 文字列は `"` で囲みます。改行は含められません。日本語を書けます。
+- 数値は `99.95` のような十進数です。符号と指数は使えません。
+
+`module a.b` はファイルにつき 1 つまで書けます。`import a.b` は構文として読みますが、P1 では解決しません。複数ファイルのモデルは、ディレクトリを渡して読み込みます。ディレクトリ内の `.infra` ファイルは、パスの順に 1 つのモデルへ結合されます。別ファイルの名前を参照するには、同じディレクトリに置きます。
+
+## 宣言
+
+宣言の形は `<kind> <Id> "Label" [clause value]...` です。節は何個でも並べられ、複数行にまたがれます。同じ節を 2 回書くとエラーです。
+
+| kind | 何か | 節 |
+|---|---|---|
+| `domain` | 障害ドメイン。基本事象になる | `level`, `estimate`, `mtbf`, `mttr`, `description` |
+| `component` | 配置されるインフラ要素。基本事象になる | `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `description` |
+| `role` | コンポーネント群が果たす役割 | `needs`, `mode`, `rto`, `sla`, `description` |
+| `service` | 利用者に見える機能 | `slo`, `window`, `description` |
+| `scenario` | 名前付きの障害集合 | `description` |
+
+kind にない名前は `UnknownKind` です。kind に許されない節は `UnknownClause` です。
+
+### 節
+
+| 節 | 値の型 | 意味 | 既定 |
+|---|---|---|---|
+| `level` | 語 | ドメインの階層名。`tolerates(...).over(level)` が読む | なし |
+| `type` | 語 | コンポーネントの種別。計算は読まない | なし |
+| `scope` | `global` または `external` | ドメインに置かないことが意図どおりであると示す。`UnplacedComponent` を抑える | なし |
+| `sla` | 百分率 | ベンダー契約の稼働率。`--basis sla` の入力 | なし |
+| `estimate` | 百分率 | 稼働確率の見積もり。`--basis estimate` の入力 | なし |
+| `mtbf` | 時間 | 平均故障間隔。0 より大きい | なし |
+| `mttr` | 時間 | 平均復旧時間。0 以上 | なし |
+| `needs` | 1 以上の整数 | 稼働に必要なメンバー数 | 1 |
+| `mode` | `failover` | ロールの冗長方式。`failover` のとき `.primary()` と `rto` が要る | なし |
+| `rto` | 時間 | プライマリの故障ごとに起きる停止の長さ | なし |
+| `slo` | 百分率 | サービスの目標稼働率 | なし |
+| `window` | 時間 | SLO の計測期間。0 より大きい | `30d` |
+| `description` | 文字列 | 説明。検査は読まない | なし |
+
+値の型は次のとおりです。
+
+- 百分率は `99.95` のような数値で、0 以上 100 以下です。百分率の文字列は、浮動小数点を経由せず有理数へ直接変換します。
+- 時間は `"45m"` のような文字列です。単位は `s` (秒)、`m` (分)、`h` (時間)、`d` (日) で、`"1.5h"` のような小数も書けます。
+- 語は識別子です。`level` と `type` は文字列でも書けます。
+
+型に合わない値は `InvalidClause` です。
+
+### 稼働確率の決まり方
+
+基本事象の稼働確率は基底ごとに決まります。
+
+- `estimate` 基底では、`estimate` があればそれを使います。なければ `mtbf` と `mttr` が両方あるときに `mtbf / (mtbf + mttr)` を使います。どちらもなければ、確率はありません。
+- `sla` 基底では、`sla` だけを使います。`domain` は `sla` を持てないので、`sla` 基底で構造関数に残った `domain` は確率を持ちません。
+
+確率のない基本事象が稼働率の台にあるとき、その稼働率は `not decided` です。1.0 とみなしません。
+
+## 述語
+
+述語は `name(A, B)` の形で、チェーンメソッド `.method(...)` を後ろに付けられます。引数は宣言済みの識別子です。引数の数が違うと `BadArity`、宣言のない名前は `UnknownReference`、kind の合わない名前は `WrongKind` です。
+
+| 述語 | シグネチャ | 意味 |
+|---|---|---|
+| `within` | `(Domain, Domain)` | 前者は後者に含まれる。親を複数書くと、すべてが稼働していることが要る |
+| `placed` | `(Component, Domain)` | コンポーネントはドメインに置かれる。複数書くと、すべてが稼働していることが要る |
+| `fulfils` | `(Component, Role)` | コンポーネントはロールのメンバー |
+| `requires` | `(Component \| Role \| Service, Role)` | 前者は後者が稼働しないと稼働しない |
+| `fails` | `(Scenario, Domain \| Component)` | シナリオで故障する基本事象 |
+| `survives` | `(Service, Scenario)` | シナリオの下でサービスが稼働する、というアサーション |
+| `tolerates` | `(Service, n)` | 任意の n 個以下の基本事象の故障でサービスが稼働する、というアサーション |
+
+名前のない述語は `UnknownPredicate` です。
+
+### チェーンメソッド
+
+| メソッド | 付く述語 | 意味 |
+|---|---|---|
+| `.primary()` | `fulfils` | フェイルオーバーの現用系を示す。`mode failover` のロールに 1 つ要る |
+| `.soft()` | `requires` | 依存が止まっても、サービスは止まらず縮退する |
+| `.over(level)` | `tolerates` | `level` を持つドメインの故障だけを数える |
+
+述語にないメソッドは `UnknownMethod` です。`.over(level)` の `level` を宣言するドメインがなければ `UnknownReference` です。
+
+## 稼働の条件
+
+構造関数は、故障した基本事象の集合から各ノードの稼働を決めます。
+
+| ノード | 稼働する条件 |
+|---|---|
+| `domain` | 自身が故障しておらず、`within` の親がすべて稼働している |
+| `component` | 自身が故障しておらず、`placed` 先がすべて稼働し、`requires` する hard 依存のロールがすべて稼働している |
+| `role` | メンバーのうち `needs` 個以上が稼働し、`requires` する hard 依存のロールがすべて稼働している |
+| `service` | `requires` する hard 依存のロールがすべて稼働している |
+
+`sla` 基底では、`sla` を持つコンポーネントとロールが 1 つの基本事象になります。その配置とメンバーは構造関数から外れます。`requires` の先は外れません。契約の下限を独立に組み合わせた値なので、契約をまたぐゾーンの共有は見えません。
+
+`survives` の結果は 3 値です。
+
+| 結果 | 条件 | アサーション |
+|---|---|---|
+| `up` | soft 依存も hard とみなした構造関数が真 | met |
+| `degraded` | hard 依存だけの構造関数が真で、`up` ではない | met |
+| `down` | hard 依存だけの構造関数が偽 | unmet |
+
+`tolerates(S, n)` は、大きさ n 以下の最小カットセットがないときに met です。`.over(level)` を付けると、`level` を持つドメインだけを故障させ、他の基本事象は稼働したままにします。n は `--max-cut` と無関係に、n まで探索します。
+
+## 診断
+
+診断は `path:line:col: severity[Code]: message` の形で出ます。エラーが 1 つでもあると、`avail`、`cuts`、`verify` は数値を計算せず、終了コード 1 で止まります。
+
+| コード | 重さ | 条件 |
+|---|---|---|
+| `Syntax` | エラー | 字句または構文の誤り。次の行頭から読み直し、続きの誤りも報告する |
+| `UnknownKind` | エラー | 宣言の kind が 5 つのどれでもない |
+| `UnknownClause` | エラー | kind に許されない節 |
+| `InvalidClause` | エラー | 節の値が型に合わない、または節が重複している |
+| `UnknownPredicate` | エラー | 述語の名前がない |
+| `UnknownMethod` | エラー | 述語にないチェーンメソッド |
+| `UnknownReference` | エラー | 宣言のない名前、または宣言のない `level` |
+| `WrongKind` | エラー | 引数の kind が述語のシグネチャに合わない |
+| `BadArity` | エラー | 引数の数が合わない |
+| `DuplicateDeclaration` | エラー | 同じ名前を 2 度宣言した。ファイルをまたぐ場合も含む |
+| `RequiresCycle` | エラー | `requires`、メンバー、配置、`within` をたどる依存の閉路。`A -> B -> A` と経路を出す |
+| `WithinCycle` | エラー | `within` だけの閉路 |
+| `RoleUnderfilled` | エラー | `needs` がメンバー数を超えるロール |
+| `PrimaryMissing` | エラー | `mode failover` なのに `.primary()` がないロール |
+| `PrimaryAmbiguous` | エラー | `.primary()` が 2 つ以上あるロール |
+| `RtoMissing` | エラー | `mode failover` なのに `rto` がないロール |
+| `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
+| `OrphanComponent` | 警告 | どのロールにも属さないコンポーネント |
+| `VacuousScenario` | 警告 | どのサービスの台にも当たる基本事象を持たないシナリオ |
+
+`VacuousScenario` は基底によらず、soft 依存を含めた構造で判定します。エラーがあるときは判定しません。
+
+## `// expect` ヘッダ
+
+サンプルは先頭行に、期待する判定を書きます。
+
+```text
+// expect: slo Checkout met; tolerates(Checkout, 1).over(zone) met; survives(Checkout, LoseAz1) met
+```
+
+項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`survives(S, Sc)`、`tolerates(S, n)` (`.over(level)` 付きも可) のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。

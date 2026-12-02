@@ -1,0 +1,428 @@
+//! The checks themselves: exact availability, the failover term, minimal cut sets,
+//! `survives` and `tolerates`. Each one reads a [`Circuit`] and returns a typed result;
+//! text layout belongs to the caller.
+
+use crate::bdd::{Bdd, CapExceeded, Ref};
+use crate::check::Checked;
+use crate::circuit::{Basis, Circuit, Gate, SoftMode};
+use crate::ids::*;
+use crate::model::{Assertion, Model, Node};
+use crate::num::Ratio;
+use num_traits::{One, Zero};
+
+/// The limits that make a check finish. Hitting one gives `NotDecided`, never a verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    pub max_cut: usize,
+    pub bdd_nodes: usize,
+}
+
+impl Default for Bounds {
+    fn default() -> Self {
+        Bounds {
+            max_cut: 3,
+            bdd_nodes: 500_000,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotDecided {
+    /// A basic event the service depends on has no figure under the chosen basis.
+    NoFigure(Vec<Basic>),
+    /// A basic event that stops a failover primary has no `mtbf`, so its rate is unknown.
+    FailoverRateMissing(Vec<(RoleId, Basic)>),
+    BddCapExceeded {
+        cap: usize,
+    },
+}
+
+impl From<CapExceeded> for NotDecided {
+    fn from(c: CapExceeded) -> Self {
+        NotDecided::BddCapExceeded { cap: c.cap }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Counterexample {
+    /// The events whose failure stops the service.
+    CutSet(Vec<Basic>),
+    /// The scenario leaves the service down.
+    ScenarioDown,
+    /// The expected downtime exceeds the error budget.
+    ExceedsBudget,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Met,
+    Unmet { counterexample: Counterexample },
+    NotDecided { reason: NotDecided },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Down,
+    Degraded,
+    Up,
+}
+
+pub struct SloReport {
+    pub target: Ratio,
+    pub window_hours: Ratio,
+    /// `(1 - availability) + failover term`, when both are known.
+    pub unavailability: Option<Ratio>,
+    pub verdict: Verdict,
+}
+
+pub struct AvailReport {
+    /// The basic events the service structurally depends on, sorted by name.
+    pub support: Vec<Basic>,
+    pub availability: Result<Ratio, NotDecided>,
+    pub failover_term: Result<Ratio, NotDecided>,
+    /// Availability with soft dependencies counted as hard: the chance of not being degraded.
+    pub full: Result<Ratio, NotDecided>,
+    pub slo: Option<SloReport>,
+}
+
+pub struct AssertionReport {
+    pub assertion: usize,
+    pub verdict: Verdict,
+    /// For `survives`, how far the service falls.
+    pub level: Option<Level>,
+}
+
+type CutSets = Vec<Vec<Basic>>;
+
+pub struct Analysis<'m> {
+    pub model: &'m Model,
+    pub basis: Basis,
+    pub bounds: Bounds,
+    hard: Circuit,
+    full: Circuit,
+}
+
+impl<'m> Analysis<'m> {
+    pub fn new(checked: &Checked<'m>, basis: Basis, bounds: Bounds) -> Self {
+        Analysis {
+            model: checked.model,
+            basis,
+            bounds,
+            hard: Circuit::build(checked, basis, SoftMode::HardOnly),
+            full: Circuit::build(checked, basis, SoftMode::SoftAsHard),
+        }
+    }
+
+    fn p_up(&self, b: Basic) -> Option<Ratio> {
+        let f = self.model.basic_figures(b);
+        match self.basis {
+            Basis::Sla => f.sla,
+            Basis::Estimate => f.estimate.or_else(|| match (f.mtbf_hours, f.mttr_hours) {
+                (Some(up), Some(down)) => Some(&up / (&up + down)),
+                _ => None,
+            }),
+        }
+    }
+
+    fn rate(&self, b: Basic) -> Option<Ratio> {
+        self.model
+            .basic_figures(b)
+            .mtbf_hours
+            .map(|h| Ratio::one() / h)
+    }
+
+    fn sorted_by_name(&self, circuit: &Circuit, events: &[EventId]) -> Vec<Basic> {
+        let mut out: Vec<Basic> = events.iter().map(|&e| circuit.event_node(e)).collect();
+        out.sort_by(|a, b| self.model.basic_name(*a).cmp(self.model.basic_name(*b)));
+        out
+    }
+
+    fn service_function(&self, circuit: &Circuit, s: ServiceId) -> Result<(Bdd, Ref), CapExceeded> {
+        let mut bdd = Bdd::new(self.bounds.bdd_nodes);
+        let root = bdd.from_gate(circuit, circuit.root(Node::Service(s)))?;
+        Ok((bdd, root))
+    }
+
+    fn exact(&self, circuit: &Circuit, s: ServiceId) -> Result<Ratio, NotDecided> {
+        let support = circuit.support(circuit.root(Node::Service(s)));
+        let missing: Vec<EventId> = support
+            .iter()
+            .copied()
+            .filter(|&e| self.p_up(circuit.event_node(e)).is_none())
+            .collect();
+        if !missing.is_empty() {
+            return Err(NotDecided::NoFigure(self.sorted_by_name(circuit, &missing)));
+        }
+        let (bdd, root) = self.service_function(circuit, s)?;
+        let p = |e: EventId| {
+            self.p_up(circuit.event_node(e))
+                .expect("figures were checked above")
+        };
+        Ok(bdd.probability(root, &p))
+    }
+
+    /// First-order RTO cost. For each failover role the service reaches, every event that
+    /// stops the primary but not the service costs `rate * rto`. Events that stop the service
+    /// are already counted by the exact availability. Overlapping failures are ignored.
+    fn failover_term(&self, s: ServiceId) -> Result<Ratio, NotDecided> {
+        let c = &self.hard;
+        let root = c.root(Node::Service(s));
+        let mut total = Ratio::zero();
+        let mut missing = Vec::new();
+        for g in c.reach(root) {
+            let Gate::Failover {
+                role,
+                members,
+                primary,
+            } = c.gate(g)
+            else {
+                continue;
+            };
+            let Some(rto) = self.model.role(*role).rto_hours.clone() else {
+                continue;
+            };
+            let prim = members[*primary];
+            let events = c.support(prim);
+            for b in self.sorted_by_name(c, &events) {
+                let e = c.event_of(b).expect("support events exist");
+                let down = |x: EventId| x == e;
+                if !c.eval(prim, &down, None) && c.eval(root, &down, None) {
+                    match self.rate(b) {
+                        Some(rate) => total += rate * &rto,
+                        None => missing.push((*role, b)),
+                    }
+                }
+            }
+        }
+        if missing.is_empty() {
+            Ok(total)
+        } else {
+            Err(NotDecided::FailoverRateMissing(missing))
+        }
+    }
+
+    pub fn avail(&self, s: ServiceId) -> AvailReport {
+        let svc = self.model.service(s);
+        let availability = self.exact(&self.hard, s);
+        let failover_term = self.failover_term(s);
+        let full = self.exact(&self.full, s);
+        let slo = svc.slo.clone().map(|target| {
+            let window_hours = svc
+                .window_hours
+                .clone()
+                .unwrap_or_else(|| Ratio::from_integer(720.into()));
+            let (unavailability, verdict) = match (&availability, &failover_term) {
+                (Err(reason), _) | (_, Err(reason)) => (
+                    None,
+                    Verdict::NotDecided {
+                        reason: reason.clone(),
+                    },
+                ),
+                (Ok(a), Ok(fo)) => {
+                    let u = (Ratio::one() - a) + fo;
+                    let verdict = if u <= Ratio::one() - &target {
+                        Verdict::Met
+                    } else {
+                        Verdict::Unmet {
+                            counterexample: Counterexample::ExceedsBudget,
+                        }
+                    };
+                    (Some(u), verdict)
+                }
+            };
+            SloReport {
+                target,
+                window_hours,
+                unavailability,
+                verdict,
+            }
+        });
+        let events = self.hard.support(self.hard.root(Node::Service(s)));
+        AvailReport {
+            support: self.sorted_by_name(&self.hard, &events),
+            availability,
+            failover_term,
+            full,
+            slo,
+        }
+    }
+
+    /// Minimal sets of events whose failure stops the service, by increasing size up to
+    /// `max_size`, each in name order. `only` limits the candidate events.
+    fn cut_sets(
+        &self,
+        s: ServiceId,
+        max_size: usize,
+        only: &dyn Fn(Basic) -> bool,
+    ) -> Result<CutSets, NotDecided> {
+        let (bdd, root) = self.service_function(&self.hard, s)?;
+        let events = self.hard.support(self.hard.root(Node::Service(s)));
+        let names = self.sorted_by_name(&self.hard, &events);
+        let candidates: Vec<(Basic, EventId)> = names
+            .into_iter()
+            .filter(|&b| only(b))
+            .map(|b| (b, self.hard.event_of(b).expect("support events exist")))
+            .collect();
+        let stops = |set: &[usize]| {
+            let down = |e: EventId| set.iter().any(|&i| candidates[i].1 == e);
+            !bdd.eval(root, &|e| !down(e))
+        };
+        let mut cuts: Vec<Vec<usize>> = Vec::new();
+        if stops(&[]) {
+            return Ok(vec![Vec::new()]);
+        }
+        for size in 1..=max_size.min(candidates.len()) {
+            let mut combo: Vec<usize> = (0..size).collect();
+            loop {
+                let covered = cuts.iter().any(|c| c.iter().all(|i| combo.contains(i)));
+                if !covered && stops(&combo) {
+                    cuts.push(combo.clone());
+                }
+                let Some(at) = (0..size)
+                    .rev()
+                    .find(|&i| combo[i] < candidates.len() - (size - i))
+                else {
+                    break;
+                };
+                combo[at] += 1;
+                for j in at + 1..size {
+                    combo[j] = combo[j - 1] + 1;
+                }
+            }
+        }
+        Ok(cuts
+            .into_iter()
+            .map(|c| c.into_iter().map(|i| candidates[i].0).collect())
+            .collect())
+    }
+
+    /// Minimal cut sets up to `bounds.max_cut`. A set of size 1 is a single point of failure.
+    pub fn cuts(&self, s: ServiceId) -> Result<CutSets, NotDecided> {
+        self.cut_sets(s, self.bounds.max_cut, &|_| true)
+    }
+
+    fn level_of(&self, s: ServiceId, scenario: ScenarioId) -> Level {
+        let fails = &self.model.scenario(scenario).fails;
+        let up = |c: &Circuit| {
+            let down = |e: EventId| fails.contains(&c.event_node(e));
+            c.eval(c.root(Node::Service(s)), &down, None)
+        };
+        if !up(&self.hard) {
+            Level::Down
+        } else if !up(&self.full) {
+            Level::Degraded
+        } else {
+            Level::Up
+        }
+    }
+
+    pub fn assertion(&self, index: usize) -> AssertionReport {
+        match &self.model.assertions[index] {
+            Assertion::Survives {
+                service, scenario, ..
+            } => {
+                let level = self.level_of(*service, *scenario);
+                let verdict = if level == Level::Down {
+                    Verdict::Unmet {
+                        counterexample: Counterexample::ScenarioDown,
+                    }
+                } else {
+                    Verdict::Met
+                };
+                AssertionReport {
+                    assertion: index,
+                    verdict,
+                    level: Some(level),
+                }
+            }
+            Assertion::Tolerates {
+                service, n, over, ..
+            } => {
+                let in_level = |b: Basic| match (over, b) {
+                    (None, _) => true,
+                    (Some(level), Basic::Domain(d)) => {
+                        self.model.domain(d).level.as_deref() == Some(level.as_str())
+                    }
+                    _ => false,
+                };
+                let verdict = match self.cut_sets(*service, *n as usize, &in_level) {
+                    Ok(cuts) => match cuts.into_iter().next() {
+                        None => Verdict::Met,
+                        Some(cut) => Verdict::Unmet {
+                            counterexample: Counterexample::CutSet(cut),
+                        },
+                    },
+                    Err(reason) => Verdict::NotDecided { reason },
+                };
+                AssertionReport {
+                    assertion: index,
+                    verdict,
+                    level: None,
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resolve::load;
+
+    fn model_of(text: &str) -> Model {
+        let (model, diags) = load(vec![("t.infra".into(), text.into())]);
+        assert!(diags.is_empty(), "{diags:?}");
+        model
+    }
+
+    #[test]
+    fn the_bdd_agrees_with_the_circuit_on_every_failure_set() {
+        let text = include_str!("../../../samples/checkout/checkout-fixed.infra");
+        let model = model_of(text);
+        for basis in [Basis::Estimate, Basis::Sla] {
+            let checked = Checked::new(&model, Vec::new()).unwrap();
+            let a = Analysis::new(&checked, basis, Bounds::default());
+            let s = ServiceId(0);
+            let (bdd, root) = a.service_function(&a.hard, s).unwrap();
+            let gate = a.hard.root(Node::Service(s));
+            let events = a.hard.support(gate);
+            for mask in 0u32..1 << events.len() {
+                let down = |e: EventId| {
+                    events
+                        .iter()
+                        .position(|&x| x == e)
+                        .is_some_and(|i| mask >> i & 1 == 1)
+                };
+                assert_eq!(
+                    bdd.eval(root, &|e| !down(e)),
+                    a.hard.eval(gate, &down, None),
+                    "{basis:?} mask {mask:b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_role_override_replaces_the_member_count() {
+        let text = include_str!("../../../samples/checkout/checkout-fixed.infra");
+        let model = model_of(text);
+        let checked = Checked::new(&model, Vec::new()).unwrap();
+        let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
+        let c = &a.hard;
+        let root = c.root(Node::Service(ServiceId(0)));
+        let database = RoleId(
+            model
+                .roles
+                .iter()
+                .position(|r| r.name == "Database")
+                .unwrap() as u32,
+        );
+        let none_down = |_: EventId| false;
+        assert!(c.eval(root, &none_down, None));
+        assert!(!c.eval(
+            root,
+            &none_down,
+            Some(&|r| (r == database).then_some(false))
+        ));
+    }
+}

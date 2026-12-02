@@ -1,0 +1,23 @@
+
+service Checkout "注文確定"
+  basic events:            11: App1, App2, Az1, Az2, Db1, Db2, Dns, Lb, NatA, PayGw, Tokyo
+  availability (exact):    99.88363%
+  failover rto term:       0.00083%
+  availability with rto:   99.88280%
+  full (soft deps up):     99.78375%
+  slo 99.9% / 30d: unmet  (expected downtime 50.6 min, budget 43.2 min)
+  minimal cut sets (size <= 3): 10
+    {Az1}
+    {Dns}
+    {Lb}
+    {NatA}
+    {PayGw}
+    {Tokyo}
+    {App1, App2}
+    {App1, Az2}
+    {Az2, Db1}
+    {Db1, Db2}
+
+survives(Checkout, LoseAz1): unmet  [down]
+survives(Checkout, LoseCache): met  [degraded]
+tolerates(Checkout, 1).over(zone): unmet  counterexample {Az1}

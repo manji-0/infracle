@@ -1,0 +1,89 @@
+use crate::span::{FileId, Span};
+
+#[derive(Clone, Debug)]
+pub struct Ident {
+    pub name: String,
+    pub span: Span,
+}
+
+/// A clause value as written: the number keeps its source text so that percentages can be
+/// converted to exact rationals without passing through a float.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Str(String),
+    Num(String),
+    Ident(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Clause {
+    pub name: Ident,
+    pub value: Value,
+    pub value_span: Span,
+}
+
+/// `<kind> <Id> "Label" [clause value]...`
+#[derive(Clone, Debug)]
+pub struct Decl {
+    pub kind: Ident,
+    pub id: Ident,
+    pub label: String,
+    pub clauses: Vec<Clause>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum Arg {
+    Ident(Ident),
+    Num { text: String, span: Span },
+}
+
+impl Arg {
+    pub fn span(&self) -> Span {
+        match self {
+            Arg::Ident(i) => i.span,
+            Arg::Num { span, .. } => *span,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub name: Ident,
+    pub args: Vec<Arg>,
+    pub span: Span,
+}
+
+/// `name(A, B)` followed by zero or more `.method(...)` calls.
+#[derive(Clone, Debug)]
+pub struct Predicate {
+    pub call: Call,
+    pub chain: Vec<Call>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum Item {
+    Decl(Decl),
+    Predicate(Predicate),
+}
+
+#[derive(Clone, Debug)]
+pub struct ModuleDecl {
+    pub path: String,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Import {
+    pub path: String,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct File {
+    pub id: FileId,
+    pub module: Option<ModuleDecl>,
+    pub imports: Vec<Import>,
+    pub items: Vec<Item>,
+}

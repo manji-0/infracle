@@ -226,5 +226,5 @@ checkout-fixed は見積もりでは SLO を満たし、契約だけでは満た
 制御として次の 3 つを確かめました。
 
 1. `PayGw` の `estimate` を消すと、稼働率は `not decided (no figure for PayGw)` になります。
-2. プライマリ `Db1` の `mtbf` を消すと、SLO 判定は `not decided (FailoverRateMissing)` になります。
+2. プライマリ `Db1` の `mtbf` と `mttr` を消して `estimate` を与えると、稼働率は出て、SLO 判定は `not decided (FailoverRateMissing)` になります。`estimate` も消すと、先に `not decided (no figure for Db1)` になります。
 3. `requires` の閉路は `RequiresCycle: A -> B -> A` を出し、終了コード 1 で止まります。

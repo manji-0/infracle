@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/infracle-syntax",
+    "crates/infracle-core",
+    "crates/infracle-cli",
+]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+description = "Availability and fault-tolerance model checker for infrastructure"
+
+[workspace.dependencies]
+clap         = { version = "4", features = ["derive"] }
+num-bigint   = "0.4"
+num-integer  = "0.1"
+num-rational = "0.4"
+num-traits   = "0.2"
+walkdir      = "2"
+
+# A wrapped integer would give a wrong verdict, so overflow panics in release too.
+[profile.release]
+overflow-checks = true
