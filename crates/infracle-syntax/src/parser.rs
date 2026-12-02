@@ -434,9 +434,8 @@ mod tests {
 
     #[test]
     fn a_property_pairs_a_label_with_the_form_after_it() {
-        let (f, errs) = parse_str(
-            "property P \"p\"\n  recovers(S)\n    .without(repair)\n    .faults(1)\nrole R \"r\"\n",
-        );
+        let (f, errs) =
+            parse_str("property P \"p\"\n  recovers(S)\n    .faults(1)\nrole R \"r\"\n");
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(f.items.len(), 2);
         let Item::Property(p) = &f.items[0] else {
@@ -444,7 +443,7 @@ mod tests {
         };
         assert_eq!((p.id.name.as_str(), p.label.as_str()), ("P", "p"));
         assert_eq!(p.form.call.name.name, "recovers");
-        assert_eq!(p.form.chain.len(), 2);
+        assert_eq!(p.form.chain.len(), 1);
     }
 
     #[test]

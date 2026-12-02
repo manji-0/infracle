@@ -77,7 +77,7 @@ tolerates(Orders, 1).over(zone)
 property NoSplitBrain "one primary"
   single_active(Database)
 property DbHeals "db recovers"
-  recovers(Orders).without(repair).faults(1)
+  recovers(Orders).faults(1)
 "#;
 
 #[test]

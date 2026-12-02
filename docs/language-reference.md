@@ -178,7 +178,7 @@ property NoSplitBrain "注文 DB の書き込み先は常に 1 つ"
   single_active(Database)
 
 property CheckoutSelfHeals "1 ゾーンの障害は修理なしで戻る"
-  recovers(Checkout).without(repair).over(zone).faults(1)
+  recovers(Checkout).over(zone).faults(1)
 
 property ZonesStand "1 回の障害で両方のゾーンは落ちない"
   always(up(Az1) or up(Az2))
@@ -188,7 +188,7 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 |---|---|---|---|
 | `single_active(Role)` | `mode failover` のロール | どの到達可能な状態でも、自分が現用系だと信じていて、稼働中のメンバーは 1 つ以下。分断で見えないメンバーも数える | 安全性 |
 | `always(expr)` | 条件 | どの到達可能な状態でも `expr` が真 | 安全性 |
-| `recovers(Node)` | `domain`、`component`、`role`、`service` | `Node` が停止している状態から、必ず `Node` が稼働する状態に至る | 活性 |
+| `recovers(Node)` | `domain`、`component`、`role`、`service` | `Node` が停止している状態から、修理なしで、必ず `Node` が稼働する状態に至る | 活性 |
 
 `expr` は `up(Node)`、`down(Node)`、`not`、`and`、`or`、括弧で書きます。`not` が最も強く、次に `and`、最後に `or` の順に結合します。`up(Node)` と `down(Node)` の `Node` は、`domain`、`component`、`role`、`service` のいずれかです。
 
@@ -196,9 +196,10 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 |---|---|---|---|
 | `.faults(n)` | すべて | 起きる故障の数を n 以下にする | `--faults` の値 |
 | `.over(level)` | すべて | 故障を、その `level` を持つドメインに限る。`.over(partition)` は、監視系からメンバーが見えなくなる事象 `Isolate:m` だけに限る | すべての基本事象と分断事象 |
-| `.without(repair)` | `recovers` | 修理を弱公平の対象から外す。修理が起きない振る舞いも反例になる | 修理は弱公平 |
 
-同じメソッドを 2 度書くと `InvalidClause` です。形にないメソッドは `UnknownMethod` です。`.over(level)` の `level` を宣言するドメインがなければ `UnknownReference` です。`single_active` の引数が `mode failover` でないロールなら `WrongKind` です。
+同じメソッドを 2 度書くと `InvalidClause` です。形にないメソッドは `UnknownMethod` です。`.without(repair)` もこれにあたります。
+
+`recovers` は、フェイルオーバーだけで戻るかを問います。修理は公平とみなしません。故障の数に上限があるので、修理を公平とすると、どのノードもいずれ修理されて戻ります。そのため、ほとんどのモデルで `recovers` が成り立ち、冗長性の有無を見分けられなくなります。修理が起きない振る舞いも反例になります。`.over(level)` の `level` を宣言するドメインがなければ `UnknownReference` です。`single_active` の引数が `mode failover` でないロールなら `WrongKind` です。
 
 性質の検査は、`--basis` に関係なく `estimate` 基底の構造を読み、soft 依存を数えません。`sla` 基底は契約を持つロールを 1 つの基本事象に畳むので、フェイルオーバーの状態を持てないからです。数値の欠けは性質の判定に影響しません。判定の定義は [temporal.md](./temporal.md) にあります。
 

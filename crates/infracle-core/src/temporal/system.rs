@@ -89,8 +89,8 @@ struct FailoverRole {
     members: Vec<Member>,
 }
 
-/// One property's transition system: the failure budget, which events may fail and whether
-/// repair is weakly fair are part of it.
+/// One property's transition system: the failure budget and which events may fail are part
+/// of it. Repair is never weakly fair.
 pub struct System<'a> {
     model: &'a Model,
     circuit: &'a Circuit,
@@ -101,7 +101,6 @@ pub struct System<'a> {
     role_slot: Vec<Option<usize>>,
     fallible: Vec<bool>,
     faults: u32,
-    repair_fair: bool,
 }
 
 impl<'a> System<'a> {
@@ -111,7 +110,6 @@ impl<'a> System<'a> {
         model: &'a Model,
         circuit: &'a Circuit,
         faults: u32,
-        repair_fair: bool,
         over: Option<&Over>,
     ) -> System<'a> {
         let mut basics: Vec<(Basic, EventId)> = (0..model.domains.len() as u32)
@@ -191,7 +189,6 @@ impl<'a> System<'a> {
             role_slot,
             fallible,
             faults,
-            repair_fair,
         }
     }
 
@@ -217,11 +214,7 @@ impl<'a> System<'a> {
     }
 
     fn is_fair(&self, a: Action) -> bool {
-        match a {
-            Action::Fail(_) => false,
-            Action::Repair(_) => self.repair_fair,
-            _ => true,
-        }
+        !matches!(a, Action::Fail(_) | Action::Repair(_))
     }
 
     /// The failed events and, per failover role, who is active and who believes it.

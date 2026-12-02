@@ -145,8 +145,6 @@ pub struct Property {
     pub form: Form,
     pub faults: Option<u32>,
     pub over: Option<Over>,
-    /// `.without(repair)`: repairs are not weakly fair.
-    pub without_repair: bool,
 }
 
 #[derive(Default)]

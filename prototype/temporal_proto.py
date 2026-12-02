@@ -53,8 +53,8 @@ def parse(text):
 
 
 class System:
-    def __init__(self, m, faults, repair_fair, over=None):
-        self.m, self.faults, self.repair_fair = m, faults, repair_fair
+    def __init__(self, m, faults, over=None):
+        self.m, self.faults = m, faults
         self.events = sorted(m.basic)
         self.roles = sorted(r for r, v in m.d.items() if v["kind"] == "role" and v.get("mode") == "failover")
         # a partition event per failover member: the member runs, but the monitor cannot see it
@@ -115,7 +115,7 @@ class System:
             if e in self.fallible and e not in down and used < self.faults:
                 out.append((f"Fail({e})", False, (down | {e}, used + 1, s[2])))
             if e in down:
-                out.append((f"Repair({e})", self.repair_fair, (down - {e}, used, s[2])))
+                out.append((f"Repair({e})", False, (down - {e}, used, s[2])))
         for r in self.roles:
             act, phase, believes = self.role_state(s, r)
             members = self.m.members[r]
@@ -245,15 +245,17 @@ def main():
     m = ip.Model(decls, preds)
     for p in props:
         faults = int(p["chain"].get("faults", [default_faults])[0])
-        repair_fair = "without" not in p["chain"]
+        # recovers asks for recovery by failover alone: Repair is never weakly fair.
+        if "without" in p["chain"]:
+            sys.exit(f"property {p['id']}: UnknownMethod: `.without` does not exist; recovers already excludes repair")
         over = p["chain"].get("over", [None])[0]
-        sys_ = System(m, faults, repair_fair, over)
+        sys_ = System(m, faults, over)
         res = explore(sys_)
         if res is None:
             print(f"property {p['id']}: not decided (state cap)")
             continue
         parent, edges = res
-        head = f"property {p['id']} {p['form']}({', '.join(p['args'])}) faults={faults} repair={'fair' if repair_fair else 'unfair'} over={over} states={len(edges)}"
+        head = f"property {p['id']} {p['form']}({', '.join(p['args'])}) faults={faults} over={over} states={len(edges)}"
         if p["form"] == "single_active":
             r = p["args"][0]
             bad = [s for s in edges if sum(sys_.up(s, c) for c in sys_.role_state(s, r)[2]) > 1]

@@ -879,7 +879,7 @@ impl Resolver {
         let form_name = call.name.name.as_str();
         let methods: &[&str] = match form_name {
             "single_active" | "always" => &["faults", "over"],
-            "recovers" => &["faults", "over", "without"],
+            "recovers" => &["faults", "over"],
             _ => {
                 self.err(
                     Code::UnknownPredicate,
@@ -890,22 +890,25 @@ impl Resolver {
             }
         };
         let mut ok = self.arity(call, 1);
-        let (mut faults, mut over, mut without_repair) = (None, None, false);
+        let (mut faults, mut over) = (None, None);
         let mut seen: Vec<&str> = Vec::new();
         for m in &p.form.chain {
             let method = m.name.name.as_str();
             if !methods.contains(&method) {
+                let expected = methods
+                    .iter()
+                    .map(|m| format!(".{m}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let hint = if method == "without" && form_name == "recovers" {
+                    "; `recovers` already excludes repair, so `.without(repair)` is not needed"
+                } else {
+                    ""
+                };
                 self.err(
                     Code::UnknownMethod,
                     m.name.span,
-                    format!(
-                        "`{form_name}` has no method `.{method}`; expected {}",
-                        methods
-                            .iter()
-                            .map(|m| format!(".{m}"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
+                    format!("`{form_name}` has no method `.{method}`; expected {expected}{hint}"),
                 );
                 ok = false;
             } else if seen.contains(&method) {
@@ -921,8 +924,7 @@ impl Resolver {
                 seen.push(method);
                 let good = match method {
                     "faults" => self.faults_arg(&m.args[0]).map(|n| faults = Some(n)),
-                    "over" => self.over_arg(&m.args[0]).map(|o| over = Some(o)),
-                    _ => self.repair_arg(&m.args[0]).map(|()| without_repair = true),
+                    _ => self.over_arg(&m.args[0]).map(|o| over = Some(o)),
                 };
                 ok &= good.is_some();
             }
@@ -954,7 +956,6 @@ impl Resolver {
                 form,
                 faults,
                 over,
-                without_repair,
             });
         }
     }
@@ -1000,16 +1001,6 @@ impl Resolver {
             return None;
         }
         Some(Over::Level(level.name.clone()))
-    }
-
-    fn repair_arg(&mut self, arg: &Arg) -> Option<()> {
-        match arg {
-            Arg::Ident(i) if i.name == "repair" => Some(()),
-            _ => {
-                self.err(Code::WrongKind, arg.span(), "`.without` takes `repair`");
-                None
-            }
-        }
     }
 
     fn failover_role(&mut self, arg: &Arg) -> Option<RoleId> {
@@ -1152,7 +1143,7 @@ property A "a"
 property B "b"
   always(up(S) and not down(Db1) or up(Az1))
 property C "c"
-  recovers(S).without(repair).over(zone).faults(2)
+  recovers(S).over(zone).faults(2)
 property D "d"
   single_active(Db).over(partition)
 "#,
@@ -1165,7 +1156,6 @@ property D "d"
         assert!(matches!(p[2].form, Form::Recovers(Node::Service(_))));
         assert_eq!(p[2].faults, Some(2));
         assert_eq!(p[2].over, Some(Over::Level("zone".into())));
-        assert!(p[2].without_repair && !p[0].without_repair);
         assert_eq!(p[3].over, Some(Over::Partition));
         assert!(model.role(RoleId(0)).fencing && !model.role(RoleId(1)).fencing);
     }
@@ -1198,8 +1188,8 @@ property D "d"
                 "UnknownReference@2",
             ),
             (
-                "property P \"p\"\n  recovers(S).without(retry)\n",
-                "WrongKind@2",
+                "property P \"p\"\n  recovers(S).without(repair)\n",
+                "UnknownMethod@2",
             ),
             (
                 "property P \"p\"\n  always(up(S) and up(Nope))\n",

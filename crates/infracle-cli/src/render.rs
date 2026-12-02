@@ -308,7 +308,7 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
     }
 }
 
-/// The property as written, on one line: `recovers(Checkout).without(repair)`.
+/// The property as written, on one line: `recovers(Checkout).over(zone)`.
 fn form_text(model: &Model, p: &Property) -> String {
     let span = p.form_span;
     let text = &model.sources.text(span.file)[span.start as usize..span.end as usize];

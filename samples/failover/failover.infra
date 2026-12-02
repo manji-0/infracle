@@ -22,4 +22,4 @@ property NoSplitBrain "two members never accept writes at once"
   single_active(Database)
 
 property DbSelfHeals "one failure recovers by failover alone"
-  recovers(Orders).without(repair).faults(1)
+  recovers(Orders).faults(1)

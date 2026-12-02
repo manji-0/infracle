@@ -2,7 +2,7 @@
 //!
 //! With no repair and failures only in one level, a failover role that can promote any live
 //! member leaves a service down exactly when the failures are a cut set. So
-//! `recovers(S).without(repair).over(L).faults(n)` must say what `tolerates(S, n).over(L)`
+//! `recovers(S).over(L).faults(n)` must say what `tolerates(S, n).over(L)`
 //! says. The two share a `Circuit` but no search code: one enumerates cut sets over a BDD,
 //! the other explores failure, failover and stopping.
 
@@ -116,8 +116,7 @@ fn random_model(seed: u64) -> String {
         .for_each(|r| text += &format!("requires(S, R{r})\n"));
     for n in 1..=2 {
         text += &format!("tolerates(S, {n}).over(zone)\n");
-        text +=
-            &format!("property P{n} \"p\"\n  recovers(S).without(repair).over(zone).faults({n})\n");
+        text += &format!("property P{n} \"p\"\n  recovers(S).over(zone).faults({n})\n");
     }
     text
 }

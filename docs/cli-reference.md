@@ -115,7 +115,7 @@ property NoSplitBrain: unmet  [17 states]
   state reached: down {Isolate:Db1}; Database active Db2 (serving), believed by Db1, Db2
 property DbSelfHeals: met  [17 states]
   declared at samples/failover/failover.infra:24:10
-  recovers(Orders).without(repair).faults(1)  "one failure recovers by failover alone"
+  recovers(Orders).faults(1)  "one failure recovers by failover alone"
 ```
 
 - 先頭の行は `property <Id>: <判定>  [<状態数> states]` です。状態数は、その性質の探索が保持した状態の数です。

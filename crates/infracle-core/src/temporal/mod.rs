@@ -92,7 +92,6 @@ impl<'m> Temporal<'m> {
             self.model,
             &self.circuit,
             prop.faults.unwrap_or(config.faults),
-            !prop.without_repair,
             prop.over.as_ref(),
         );
         let graph = explore(&sys, config.state_cap);
@@ -377,18 +376,15 @@ requires(Orders, Database)
     #[test]
     fn failover_alone_recovers_a_replicated_database() {
         for (fencing, states) in [("off", 17), ("on", 16)] {
-            let text = failover(
-                fencing,
-                "property P \"p\"\n  recovers(Orders).without(repair).faults(1)\n",
-            );
+            let text = failover(fencing, "property P \"p\"\n  recovers(Orders).faults(1)\n");
             let r = &verify(&text, Config::default())[0];
             assert_eq!((r.states, &r.verdict), (states, &PropertyVerdict::Met));
         }
     }
 
     #[test]
-    fn without_repair_a_lone_database_never_recovers() {
-        let text = lone_database("property P \"p\"\n  recovers(Orders).without(repair)\n");
+    fn a_lone_database_does_not_recover_by_failover_alone() {
+        let text = lone_database("property P \"p\"\n  recovers(Orders)\n");
         let r = &verify(&text, Config::default())[0];
         assert_eq!(
             lasso(r),
@@ -397,19 +393,12 @@ requires(Orders, Database)
     }
 
     #[test]
-    fn with_fair_repair_a_lone_database_recovers() {
-        let text = lone_database("property P \"p\"\n  recovers(Orders)\n");
-        let r = &verify(&text, Config::default())[0];
-        assert_eq!(r.verdict, PropertyVerdict::Met);
-    }
-
-    #[test]
     fn a_lasso_cut_short_fails_the_self_check() {
-        let text = lone_database("property P \"p\"\n  recovers(Orders).without(repair)\n");
+        let text = lone_database("property P \"p\"\n  recovers(Orders)\n");
         let (model, diags) = load(vec![("t.infra".into(), text)]);
         let checked = Checked::new(&model, diags).unwrap();
         let temporal = Temporal::new(&checked);
-        let sys = System::new(&model, &temporal.circuit, 1, false, None);
+        let sys = System::new(&model, &temporal.circuit, 1, None);
         let Form::Recovers(node) = model.properties[0].form else {
             panic!()
         };

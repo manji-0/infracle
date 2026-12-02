@@ -76,7 +76,7 @@ survives(Checkout, LoseCache)
 tolerates(Checkout, 1).over(zone)
 
 property CheckoutSelfHeals "one zone failure recovers by failover alone"
-  recovers(Checkout).without(repair).over(zone).faults(1)
+  recovers(Checkout).over(zone).faults(1)
 
 property NoSplitBrain "the order DB never has two writers"
   single_active(Database)
