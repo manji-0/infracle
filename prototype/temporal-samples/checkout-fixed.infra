@@ -1,0 +1,82 @@
+// expect: slo Checkout met; tolerates(Checkout, 1).over(zone) met; survives(Checkout, LoseAz1) met; survives(Checkout, LoseCache) met
+// The sla, mtbf, mttr and estimate figures are illustrative, not quoted from any vendor.
+module shop.checkout_fixed
+
+// ---- fault domains: one basic failure event each --------------------------------------
+domain Tokyo "ap-northeast-1"   level region  mtbf "43800h" mttr "2h"
+domain Az1   "ap-northeast-1a"  level zone    mtbf "8760h"  mttr "4h"
+domain Az2   "ap-northeast-1c"  level zone    mtbf "8760h"  mttr "4h"
+within(Az1, Tokyo)
+within(Az2, Tokyo)
+
+// ---- components: what is deployed, where, and how often it fails ----------------------
+component Dns     "Route 53"            type dns      scope global    sla 100    estimate 99.999
+component Lb      "ALB"                 type lb       sla 99.99  estimate 99.995
+component App1    "app (1a)"            type vm       sla 99.5   mtbf "720h"  mttr "45m"
+component App2    "app (1c)"            type vm       sla 99.5   mtbf "720h"  mttr "45m"
+component NatA    "NAT gateway (1a)"    type nat      sla 99.99  estimate 99.99
+component NatB    "NAT gateway (1c)"    type nat      sla 99.99  estimate 99.99
+component Db1     "RDS primary (1a)"    type rdbms               mtbf "2000h" mttr "1h"
+component Db2     "RDS standby (1c)"    type rdbms               mtbf "2000h" mttr "1h"
+component Cache   "ElastiCache (1a)"    type cache    sla 99.9   estimate 99.9
+component PayGw   "payment gateway"     type external scope external  sla 99.95  estimate 99.95
+
+placed(Lb, Tokyo)
+placed(App1, Az1)
+placed(App2, Az2)
+placed(NatA, Az1)
+placed(NatB, Az2)
+placed(Db1, Az1)
+placed(Db2, Az2)
+placed(Cache, Az1)
+
+// ---- roles: what a group of components does, and how many must be up ------------------
+role Resolve  "名前解決"          needs 1
+role Ingress  "L7 負荷分散"       needs 1
+role AppTier  "注文 API"          needs 1
+role EgressA  "外向き通信 (1a)"    needs 1
+role EgressB  "外向き通信 (1c)"    needs 1
+role Database "注文 DB"           needs 1  mode failover  rto "60s"  sla 99.95  fencing on
+role Session  "セッションキャッシュ" needs 1
+role Payment  "決済"              needs 1
+
+fulfils(Dns, Resolve)
+fulfils(Lb, Ingress)
+fulfils(App1, AppTier)
+fulfils(App2, AppTier)
+fulfils(NatA, EgressA)
+fulfils(NatB, EgressB)
+fulfils(Db1, Database).primary()
+fulfils(Db2, Database)
+fulfils(Cache, Session)
+fulfils(PayGw, Payment)
+
+requires(AppTier, Database)
+requires(App1, EgressA)
+requires(App2, EgressB)
+requires(AppTier, Session).soft()
+
+// ---- services: what users see, and the objective they are promised --------------------
+service Checkout "注文確定" slo 99.9 window "30d"
+requires(Checkout, Resolve)
+requires(Checkout, Ingress)
+requires(Checkout, AppTier)
+requires(Checkout, Database)
+requires(Checkout, Payment)
+
+// ---- failure scenarios and resilience assertions ---------------------------------------
+scenario LoseAz1 "1a 全断"
+fails(LoseAz1, Az1)
+
+scenario LoseCache "キャッシュ喪失"
+fails(LoseCache, Cache)
+
+survives(Checkout, LoseAz1)
+survives(Checkout, LoseCache)
+tolerates(Checkout, 1).over(zone)
+
+property CheckoutSelfHeals "one zone failure recovers by failover alone"
+  recovers(Checkout).without(repair).over(zone).faults(1)
+
+property NoSplitBrain "the order DB never has two writers"
+  single_active(Database)
