@@ -80,6 +80,7 @@ pub enum Gate {
 ## P4 縮退の Rust 実装
 
 - [ ] 依存: P1 と P2 のマージ
+- [ ] 設計: [degraded.md](./degraded.md)
 - [ ] 変更: P2 で証明した 3 値レベルを `Circuit` の評価に入れる。`survives` の degraded 判定を、soft 依存の 2 回評価からレベル評価に置き換える
 - [ ] 検証: P2 の性質 3 と 4 を、ランダムなモデルに対するプロパティテストで Rust 側でも確かめる
 
