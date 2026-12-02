@@ -4,6 +4,8 @@
 # as a test failure. Run from the repository root.
 set -eu
 out=crates/infracle-cli/tests/oracle
+# The .sla.txt files stay the prototype's own output. The prototype lacks the VacuousUnderSla
+# rule, so crates/infracle-cli/tests/oracle.rs rewrites the lines where infracle differs.
 for f in samples/checkout/checkout samples/checkout/checkout-fixed samples/shared-zone/shared-zone; do
   for basis in estimate sla; do
     # shared-zone has no sla figures, so the prototype stops early where infracle prints a

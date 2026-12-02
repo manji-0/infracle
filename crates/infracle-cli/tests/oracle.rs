@@ -15,6 +15,57 @@ fn without_locations(output: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Where `--basis sla` output differs from the prototype on purpose.
+///
+/// The prototype is a throwaway oracle for numbers and plain verdicts. It has no
+/// `VacuousUnderSla` rule, so under `--basis sla` it prints `met` for an assertion whose
+/// failure events a contract folded out of the circuit. infracle reports those as
+/// `not decided` (docs/design.md, the SLA section). The `.sla.txt` oracle files stay the
+/// prototype's own output, so `scripts/gen-oracle.sh` can regenerate them; these pairs
+/// rewrite the prototype's lines into what infracle must print. Every pair must be used, so
+/// a rule that stops firing fails the test instead of passing silently.
+const SLA_VACUITY: &[(&str, &str, &str)] = &[
+    (
+        "checkout",
+        "survives(Checkout, LoseAz1): met  [up]",
+        "survives(Checkout, LoseAz1): not decided (VacuousUnderSla: Az1 absorbed by App1, Cache, Database, NatA)",
+    ),
+    (
+        "checkout",
+        "tolerates(Checkout, 1).over(zone): met",
+        "tolerates(Checkout, 1).over(zone): not decided (VacuousUnderSla: Az1 absorbed by App1, Database, NatA; Az2 absorbed by App2, Database)",
+    ),
+    (
+        "checkout-fixed",
+        "survives(Checkout, LoseAz1): met  [up]",
+        "survives(Checkout, LoseAz1): not decided (VacuousUnderSla: Az1 absorbed by App1, Cache, Database, NatA)",
+    ),
+    (
+        "checkout-fixed",
+        "tolerates(Checkout, 1).over(zone): met",
+        "tolerates(Checkout, 1).over(zone): not decided (VacuousUnderSla: Az1 absorbed by App1, Database, NatA; Az2 absorbed by App2, Database, NatB)",
+    ),
+];
+
+/// The oracle's lines with the deliberate sla differences applied.
+fn expected_lines(name: &str, basis: &str, oracle: &str) -> Vec<String> {
+    let mut lines: Vec<String> = oracle.lines().map(str::to_string).collect();
+    if basis != "sla" {
+        return lines;
+    }
+    for (sample, prototype, infracle) in SLA_VACUITY {
+        if *sample != name {
+            continue;
+        }
+        let at = lines
+            .iter()
+            .position(|l| l == prototype)
+            .unwrap_or_else(|| panic!("{name}: the prototype no longer prints `{prototype}`"));
+        lines[at] = infracle.to_string();
+    }
+    lines
+}
+
 #[test]
 fn verify_matches_the_prototype_line_for_line() {
     let cases = [
@@ -38,7 +89,7 @@ fn verify_matches_the_prototype_line_for_line() {
         ]);
         assert_eq!(
             without_locations(&run.stdout),
-            oracle.lines().collect::<Vec<_>>(),
+            expected_lines(name, basis, &oracle),
             "{file} --basis {basis}"
         );
     }

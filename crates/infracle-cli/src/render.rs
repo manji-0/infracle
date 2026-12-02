@@ -142,6 +142,19 @@ fn reason(model: &Model, r: &NotDecided) -> String {
             format!("FailoverRateMissing: {}", list.join("; "))
         }
         NotDecided::BddCapExceeded { cap } => format!("BDD node cap {cap} exceeded"),
+        NotDecided::VacuousUnderSla(hits) => {
+            let list: Vec<String> = hits
+                .iter()
+                .map(|h| {
+                    format!(
+                        "{} absorbed by {}",
+                        model.basic_name(h.event),
+                        names(model, &h.by)
+                    )
+                })
+                .collect();
+            format!("VacuousUnderSla: {}", list.join("; "))
+        }
     }
 }
 
