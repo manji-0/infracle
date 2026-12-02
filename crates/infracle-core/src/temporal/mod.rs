@@ -420,7 +420,7 @@ requires(Orders, Database)
         found.bridge.clear();
         let err = selfcheck::check_lasso(&sys, &found, &goal).unwrap_err();
         assert!(
-            err.contains("Detect(0)") && err.contains("weakly fair and enabled"),
+            err.contains("Detect(Database)") && err.contains("weakly fair and enabled"),
             "{err}"
         );
     }

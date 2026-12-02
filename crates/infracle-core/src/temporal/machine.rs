@@ -5,7 +5,6 @@
 //! them be tested on systems with cycles.
 
 use std::collections::HashMap;
-use std::fmt::Debug;
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -13,9 +12,12 @@ pub trait Machine {
     type State: Clone + Eq + Hash;
     /// Names one action across states: two moves with the same action are the same action
     /// enabled in two places, which is what weak fairness is about.
-    type Action: Copy + Eq + Hash + Debug;
+    type Action: Copy + Eq + Hash;
 
     fn initial(&self) -> Self::State;
+
+    /// The action as a counterexample shows it.
+    fn label(&self, action: Self::Action) -> String;
 
     /// Every action enabled at `state`, in a fixed order. A move that returns to `state`
     /// is stuttering, not a step: [`steps`] drops it.
@@ -156,6 +158,10 @@ pub(crate) mod toy {
 
         fn initial(&self) -> u8 {
             0
+        }
+
+        fn label(&self, action: &'static str) -> String {
+            action.to_string()
         }
 
         fn moves(&self, s: &u8) -> Vec<Move<&'static str, u8>> {

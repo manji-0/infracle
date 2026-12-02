@@ -216,22 +216,6 @@ impl<'a> System<'a> {
             .name
     }
 
-    /// `Fail(Az1)`, `Detect(Database)`, `Promote(Database,Db2)`.
-    pub fn label(&self, a: Action) -> String {
-        match a {
-            Action::Fail(e) => format!("Fail({})", self.event_name(e)),
-            Action::Repair(e) => format!("Repair({})", self.event_name(e)),
-            Action::Detect(r) => format!("Detect({})", self.role_name(r)),
-            Action::Resume(r) => format!("Resume({})", self.role_name(r)),
-            Action::Promote(r, m) => {
-                format!("Promote({},{})", self.role_name(r), self.member_name(r, m))
-            }
-            Action::StepDown(r, m) => {
-                format!("StepDown({},{})", self.role_name(r), self.member_name(r, m))
-            }
-        }
-    }
-
     fn is_fair(&self, a: Action) -> bool {
         match a {
             Action::Fail(_) => false,
@@ -365,6 +349,22 @@ impl Machine for System<'_> {
                     believes: Bits::new(r.members.len()).with(r.primary, true),
                 })
                 .collect(),
+        }
+    }
+
+    /// `Fail(Az1)`, `Detect(Database)`, `Promote(Database,Db2)`.
+    fn label(&self, a: Action) -> String {
+        match a {
+            Action::Fail(e) => format!("Fail({})", self.event_name(e)),
+            Action::Repair(e) => format!("Repair({})", self.event_name(e)),
+            Action::Detect(r) => format!("Detect({})", self.role_name(r)),
+            Action::Resume(r) => format!("Resume({})", self.role_name(r)),
+            Action::Promote(r, m) => {
+                format!("Promote({},{})", self.role_name(r), self.member_name(r, m))
+            }
+            Action::StepDown(r, m) => {
+                format!("StepDown({},{})", self.role_name(r), self.member_name(r, m))
+            }
         }
     }
 

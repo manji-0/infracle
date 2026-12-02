@@ -12,7 +12,12 @@ fn step<M: Machine>(m: &M, state: &M::State, action: M::Action) -> Result<M::Sta
         .into_iter()
         .find(|mv| mv.action == action)
         .map(|mv| mv.target)
-        .ok_or_else(|| format!("{action:?} is not enabled where the trace takes it"))
+        .ok_or_else(|| {
+            format!(
+                "{} is not enabled where the trace takes it",
+                m.label(action)
+            )
+        })
 }
 
 /// A safety trace must be enabled step by step and end in a state that satisfies `bad`.
@@ -65,7 +70,8 @@ pub fn check_lasso<M: Machine>(
         return match enabled(&state).into_iter().next() {
             None => Ok(()),
             Some(a) => Err(format!(
-                "the behavior stops, but {a:?} is weakly fair and enabled"
+                "the behavior stops, but {} is weakly fair and enabled",
+                m.label(a)
             )),
         };
     }
@@ -87,7 +93,8 @@ pub fn check_lasso<M: Machine>(
         let taken = lasso.cycle.contains(a);
         if !taken && here.iter().all(|set| set.contains(a)) {
             return Err(format!(
-                "{a:?} is weakly fair, enabled throughout the cycle and never taken"
+                "{} is weakly fair, enabled throughout the cycle and never taken",
+                m.label(*a)
             ));
         }
     }
@@ -138,7 +145,7 @@ mod tests {
         let wrong = lasso(&[], &["start"], &["b", "c"]);
         let err = check_lasso(&WITNESS, &wrong, &goal).unwrap_err();
         assert!(
-            err.contains("\"f\"") && err.contains("never taken"),
+            err.contains("f is weakly fair") && err.contains("never taken"),
             "{err}"
         );
     }

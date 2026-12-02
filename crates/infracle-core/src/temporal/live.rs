@@ -44,20 +44,10 @@ pub fn find_lasso<M: Machine>(
 ) -> Option<Lasso<M::Action>> {
     let n = g.len();
     let in_n: Vec<bool> = (0..n as u32).map(|i| !goal(g.state(i))).collect();
-    let successors = |i: u32| {
-        g.edges(i)
-            .iter()
-            .map(|e| e.to)
-            .filter(|&t| in_n[t as usize])
-            .collect::<Vec<u32>>()
-    };
     let adjacency: Vec<Vec<u32>> = (0..n as u32)
         .map(|i| {
-            if in_n[i as usize] {
-                successors(i)
-            } else {
-                Vec::new()
-            }
+            let inside = |e: &&Edge<M::Action>| in_n[i as usize] && in_n[e.to as usize];
+            g.edges(i).iter().filter(inside).map(|e| e.to).collect()
         })
         .collect();
 

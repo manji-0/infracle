@@ -326,13 +326,13 @@ fn property_lines(model: &Model, r: &PropertyReport, out: &mut String) {
             bridge,
             cycle,
         }) => {
-            let goal = match p.form {
-                Form::Recovers(node) => format!("{} never comes back up", model.node_name(node)),
-                _ => "the goal is never reached".to_string(),
+            let Form::Recovers(node) = p.form else {
+                unreachable!("only recovers has a lasso counterexample")
             };
             writeln!(
                 out,
-                "  counterexample, a weakly fair behavior where {goal}:"
+                "  counterexample, a weakly fair behavior where {} never comes back up:",
+                model.node_name(node)
             )
             .unwrap();
             numbered(prefix, 1, out);
