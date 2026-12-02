@@ -5,7 +5,10 @@ use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::model::*;
 use crate::num::{parse_hours, parse_percent, Ratio};
-use infracle_syntax::{self as syntax, Arg, Call, Clause, Decl, Item, Predicate, Span, Value};
+use infracle_syntax::{
+    self as syntax, Arg, Call, Clause, Decl, Expr, ExprKind, Ident, Item, Predicate, PropertyDecl,
+    Span, Value,
+};
 use num_traits::{Signed, Zero};
 use std::collections::HashMap;
 
@@ -38,8 +41,10 @@ pub fn load(sources: Vec<(String, String)>) -> (Model, Vec<Diagnostic>) {
     }
     for file in &files {
         for item in &file.items {
-            if let Item::Predicate(p) = item {
-                r.predicate(p);
+            match item {
+                Item::Predicate(p) => r.predicate(p),
+                Item::Property(p) => r.property(p),
+                Item::Decl(_) => {}
             }
         }
     }
@@ -62,7 +67,12 @@ const COMPONENT_CLAUSES: &[&str] = &[
     "mttr",
     "description",
 ];
-const ROLE_CLAUSES: &[&str] = &["sla", "needs", "mode", "rto", "description"];
+const ROLE_CLAUSES: &[&str] = &["sla", "needs", "mode", "rto", "fencing", "description"];
+/// The level word that names network partitions in `.over(...)`, so a domain cannot use it.
+const PARTITION: &str = "partition";
+/// The nodes a property can read the state of.
+const FORMS: [&str; 3] = ["single_active", "always", "recovers"];
+const STATE_KINDS: &[&str] = &["domain", "component", "role", "service"];
 const SERVICE_CLAUSES: &[&str] = &["slo", "window", "description"];
 const SCENARIO_CLAUSES: &[&str] = &["description"];
 
@@ -110,6 +120,15 @@ impl Resolver {
         let node = match d.kind.name.as_str() {
             "domain" => {
                 let level = self.word(&clauses, "level", None);
+                if let (Some(l), Some(c)) = (&level, clauses.map.get("level")) {
+                    if l == PARTITION {
+                        self.err(
+                            Code::InvalidClause,
+                            c.value_span,
+                            "`partition` is reserved for network partitions in `.over(partition)`",
+                        );
+                    }
+                }
                 let domain = Domain {
                     name: name.clone(),
                     label,
@@ -147,6 +166,16 @@ impl Resolver {
             "role" => {
                 let needs = self.needs(&clauses);
                 let failover = self.word(&clauses, "mode", Some(&["failover"])).is_some();
+                let fencing = self.word(&clauses, "fencing", Some(&["on", "off"]));
+                if let (Some(_), Some(c)) = (&fencing, clauses.map.get("fencing")) {
+                    if !failover {
+                        self.err(
+                            Code::InvalidClause,
+                            c.name.span,
+                            "`fencing` applies to a role with mode failover",
+                        );
+                    }
+                }
                 let role = Role {
                     name: name.clone(),
                     label,
@@ -155,6 +184,7 @@ impl Resolver {
                     failover,
                     rto_hours: self.hours(&clauses, "rto", false),
                     sla: self.percent(&clauses, "sla"),
+                    fencing: fencing.as_deref() == Some("on"),
                     members: Vec::new(),
                     primaries: Vec::new(),
                     requires: Vec::new(),
@@ -305,6 +335,16 @@ impl Resolver {
             "fulfils" => (2, &[("primary", 0)]),
             "requires" => (2, &[("soft", 0)]),
             "tolerates" => (2, &[("over", 1)]),
+            _ if FORMS.contains(&name) => {
+                self.err(
+                    Code::UnknownPredicate,
+                    call.name.span,
+                    format!(
+                        "`{name}` is a property form; write it after `property <Id> \"Label\"`"
+                    ),
+                );
+                return;
+            }
             _ => {
                 self.err(
                     Code::UnknownPredicate,
@@ -452,6 +492,194 @@ impl Resolver {
         }
     }
 
+    fn property(&mut self, p: &PropertyDecl) {
+        let name = p.id.name.clone();
+        if let Some(&first) = self.first_decl.get(&name) {
+            let at = self.model.sources.location(first);
+            self.err(
+                Code::DuplicateDeclaration,
+                p.id.span,
+                format!("`{name}` is already declared at {at}"),
+            );
+            return;
+        }
+        self.first_decl.insert(name.clone(), p.id.span);
+        let call = &p.form.call;
+        let form_name = call.name.name.as_str();
+        let methods: &[&str] = match form_name {
+            "single_active" | "always" => &["faults", "over"],
+            "recovers" => &["faults", "over", "without"],
+            _ => {
+                self.err(
+                    Code::UnknownPredicate,
+                    call.name.span,
+                    format!("unknown property form `{form_name}`; expected single_active, always or recovers"),
+                );
+                return;
+            }
+        };
+        let mut ok = self.arity(call, 1);
+        let (mut faults, mut over, mut without_repair) = (None, None, false);
+        let mut seen: Vec<&str> = Vec::new();
+        for m in &p.form.chain {
+            let method = m.name.name.as_str();
+            if !methods.contains(&method) {
+                self.err(
+                    Code::UnknownMethod,
+                    m.name.span,
+                    format!(
+                        "`{form_name}` has no method `.{method}`; expected {}",
+                        methods
+                            .iter()
+                            .map(|m| format!(".{m}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+                ok = false;
+            } else if seen.contains(&method) {
+                self.err(
+                    Code::InvalidClause,
+                    m.name.span,
+                    format!("`.{method}` is given twice"),
+                );
+                ok = false;
+            } else if !self.arity(m, 1) {
+                ok = false;
+            } else {
+                seen.push(method);
+                let good = match method {
+                    "faults" => self.faults_arg(&m.args[0]).map(|n| faults = Some(n)),
+                    "over" => self.over_arg(&m.args[0]).map(|o| over = Some(o)),
+                    _ => self.repair_arg(&m.args[0]).map(|()| without_repair = true),
+                };
+                ok &= good.is_some();
+            }
+        }
+        if !ok || call.args.len() != 1 {
+            return;
+        }
+        let form = match form_name {
+            "single_active" => self.failover_role(&call.args[0]).map(Form::SingleActive),
+            "always" => match &call.args[0] {
+                Arg::Expr(e) => self.cond(e).map(Form::Always),
+                other => {
+                    self.err(
+                        Code::WrongKind,
+                        other.span(),
+                        "`always` takes a condition such as `up(Node)`",
+                    );
+                    None
+                }
+            },
+            _ => self.node(&call.args[0], STATE_KINDS).map(Form::Recovers),
+        };
+        if let Some(form) = form {
+            self.model.properties.push(Property {
+                name,
+                label: p.label.clone(),
+                span: p.id.span,
+                form_span: p.form.span,
+                form,
+                faults,
+                over,
+                without_repair,
+            });
+        }
+    }
+
+    fn faults_arg(&mut self, arg: &Arg) -> Option<u32> {
+        let n = match arg {
+            Arg::Num { text, .. } if !text.contains('.') => text.parse::<u32>().ok(),
+            _ => None,
+        };
+        if n.is_none() {
+            self.err(
+                Code::WrongKind,
+                arg.span(),
+                "`.faults` takes a whole number of failures",
+            );
+        }
+        n
+    }
+
+    fn over_arg(&mut self, arg: &Arg) -> Option<Over> {
+        let Arg::Ident(level) = arg else {
+            self.err(
+                Code::WrongKind,
+                arg.span(),
+                "`.over` takes a level name or `partition`",
+            );
+            return None;
+        };
+        if level.name == PARTITION {
+            return Some(Over::Partition);
+        }
+        let declared = self
+            .model
+            .domains
+            .iter()
+            .any(|d| d.level.as_deref() == Some(&level.name));
+        if !declared {
+            self.err(
+                Code::UnknownReference,
+                level.span,
+                format!("no domain declares level `{}`", level.name),
+            );
+            return None;
+        }
+        Some(Over::Level(level.name.clone()))
+    }
+
+    fn repair_arg(&mut self, arg: &Arg) -> Option<()> {
+        match arg {
+            Arg::Ident(i) if i.name == "repair" => Some(()),
+            _ => {
+                self.err(Code::WrongKind, arg.span(), "`.without` takes `repair`");
+                None
+            }
+        }
+    }
+
+    fn failover_role(&mut self, arg: &Arg) -> Option<RoleId> {
+        let Some(Node::Role(r)) = self.node(arg, &["role"]) else {
+            return None;
+        };
+        if !self.model.role(r).failover {
+            self.err(
+                Code::WrongKind,
+                arg.span(),
+                format!(
+                    "role `{}` has no mode failover, so no member can be the active one",
+                    self.model.role(r).name
+                ),
+            );
+            return None;
+        }
+        Some(r)
+    }
+
+    fn cond(&mut self, e: &Expr) -> Option<Cond> {
+        match &e.kind {
+            ExprKind::Up(i) => self.state_node(i).map(Cond::Up),
+            ExprKind::Down(i) => self.state_node(i).map(Cond::Down),
+            ExprKind::Not(x) => self.cond(x).map(|c| Cond::Not(Box::new(c))),
+            ExprKind::And(a, b) | ExprKind::Or(a, b) => {
+                let (a, b) = (self.cond(a), self.cond(b));
+                let (a, b) = (Box::new(a?), Box::new(b?));
+                Some(if matches!(e.kind, ExprKind::And(..)) {
+                    Cond::And(a, b)
+                } else {
+                    Cond::Or(a, b)
+                })
+            }
+        }
+    }
+
+    fn state_node(&mut self, id: &Ident) -> Option<Node> {
+        self.node(&Arg::Ident(id.clone()), STATE_KINDS)
+    }
+
     fn arity(&mut self, call: &Call, want: usize) -> bool {
         let ok = call.args.len() == want;
         if !ok {
@@ -503,5 +731,148 @@ impl Resolver {
             );
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::check;
+    use crate::diag::has_errors;
+
+    const BASE: &str = r#"
+domain Az1 "a" level zone
+domain Az2 "b" level zone
+component Db1 "db1" type vm
+component Db2 "db2" type vm
+placed(Db1, Az1)
+placed(Db2, Az2)
+role Db "db" needs 1 mode failover rto "60s" fencing on
+fulfils(Db1, Db).primary()
+fulfils(Db2, Db)
+role Plain "plain" needs 1
+fulfils(Db1, Plain)
+service S "s"
+requires(S, Db)
+"#;
+
+    /// `code@line` of every error and the model, for a source made of `BASE` and `extra`.
+    fn errors(extra: &str) -> (Model, Vec<String>) {
+        let (model, mut diags) = load(vec![("t.infra".into(), format!("{BASE}{extra}"))]);
+        diags.extend(check(&model));
+        let base_lines = BASE.lines().count();
+        let out = diags
+            .iter()
+            .filter(|d| d.severity() == crate::diag::Severity::Error)
+            .map(|d| {
+                let at = model.sources.location(d.span);
+                format!("{}@{}", d.code, at.line.saturating_sub(base_lines))
+            })
+            .collect();
+        (model, out)
+    }
+
+    #[test]
+    fn the_three_forms_resolve_with_their_chains() {
+        let (model, errs) = errors(
+            r#"
+property A "a"
+  single_active(Db)
+property B "b"
+  always(up(S) and not down(Db1) or up(Az1))
+property C "c"
+  recovers(S).without(repair).over(zone).faults(2)
+property D "d"
+  single_active(Db).over(partition)
+"#,
+        );
+        assert!(errs.is_empty(), "{errs:?}");
+        let p = &model.properties;
+        assert_eq!(p.len(), 4);
+        assert!(matches!(p[0].form, Form::SingleActive(_)));
+        assert!(matches!(p[1].form, Form::Always(Cond::Or(..))));
+        assert!(matches!(p[2].form, Form::Recovers(Node::Service(_))));
+        assert_eq!(p[2].faults, Some(2));
+        assert_eq!(p[2].over, Some(Over::Level("zone".into())));
+        assert!(p[2].without_repair && !p[0].without_repair);
+        assert_eq!(p[3].over, Some(Over::Partition));
+        assert!(model.role(RoleId(0)).fencing && !model.role(RoleId(1)).fencing);
+    }
+
+    #[test]
+    fn bad_properties_get_one_error_each() {
+        let cases = [
+            ("property P \"p\"\n  never(Db)\n", "UnknownPredicate@2"),
+            ("property P \"p\"\n  single_active(Plain)\n", "WrongKind@2"),
+            ("property P \"p\"\n  single_active(Db1)\n", "WrongKind@2"),
+            (
+                "property P \"p\"\n  single_active(Nope)\n",
+                "UnknownReference@2",
+            ),
+            ("property P \"p\"\n  single_active(Db, Db)\n", "BadArity@2"),
+            (
+                "property P \"p\"\n  single_active(Db).without(repair)\n",
+                "UnknownMethod@2",
+            ),
+            (
+                "property P \"p\"\n  recovers(S).faults(1).faults(2)\n",
+                "InvalidClause@2",
+            ),
+            (
+                "property P \"p\"\n  recovers(S).faults(one)\n",
+                "WrongKind@2",
+            ),
+            (
+                "property P \"p\"\n  recovers(S).over(region)\n",
+                "UnknownReference@2",
+            ),
+            (
+                "property P \"p\"\n  recovers(S).without(retry)\n",
+                "WrongKind@2",
+            ),
+            (
+                "property P \"p\"\n  always(up(S) and up(Nope))\n",
+                "UnknownReference@2",
+            ),
+            (
+                "property P \"p\"\n  always(up(Scn))\nscenario Scn \"x\"\n",
+                "WrongKind@2",
+            ),
+            (
+                "property S \"p\"\n  recovers(S)\n",
+                "DuplicateDeclaration@1",
+            ),
+            ("single_active(Db)\n", "UnknownPredicate@1"),
+        ];
+        for (extra, want) in cases {
+            let (_, errs) = errors(extra);
+            assert_eq!(errs, [want], "{extra}");
+        }
+    }
+
+    #[test]
+    fn a_failover_role_needs_one_member() {
+        let (_, errs) = errors("role Two \"two\" needs 2 mode failover rto \"1m\"\nfulfils(Db1, Two).primary()\nfulfils(Db2, Two)\n");
+        assert_eq!(errs, ["FailoverNeedsOne@1"]);
+    }
+
+    #[test]
+    fn fencing_is_a_failover_clause_with_two_values() {
+        let (_, errs) = errors("role P2 \"p\" needs 1 fencing on\nfulfils(Db1, P2)\n");
+        assert_eq!(errs, ["InvalidClause@1"]);
+        let (_, errs) = errors("role F \"f\" needs 1 mode failover rto \"1m\" fencing maybe\nfulfils(Db1, F).primary()\n");
+        assert_eq!(errs, ["InvalidClause@1"]);
+    }
+
+    #[test]
+    fn partition_is_not_a_level_name() {
+        let (_, errs) = errors("domain Net \"n\" level partition\n");
+        assert_eq!(errs, ["InvalidClause@1"]);
+    }
+
+    #[test]
+    fn a_clean_model_has_no_errors() {
+        let (model, diags) = load(vec![("t.infra".into(), BASE.into())]);
+        assert!(!has_errors(&diags) && !has_errors(&check(&model)));
     }
 }

@@ -32,10 +32,27 @@ pub struct Decl {
     pub span: Span,
 }
 
+/// A condition over node states, the argument of `always`.
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum ExprKind {
+    Up(Ident),
+    Down(Ident),
+    Not(Box<Expr>),
+    And(Box<Expr>, Box<Expr>),
+    Or(Box<Expr>, Box<Expr>),
+}
+
 #[derive(Clone, Debug)]
 pub enum Arg {
     Ident(Ident),
     Num { text: String, span: Span },
+    Expr(Expr),
 }
 
 impl Arg {
@@ -43,6 +60,7 @@ impl Arg {
         match self {
             Arg::Ident(i) => i.span,
             Arg::Num { span, .. } => *span,
+            Arg::Expr(e) => e.span,
         }
     }
 }
@@ -62,10 +80,19 @@ pub struct Predicate {
     pub span: Span,
 }
 
+/// `property <Id> "Label"` and the form on the lines after it.
+#[derive(Clone, Debug)]
+pub struct PropertyDecl {
+    pub id: Ident,
+    pub label: String,
+    pub form: Predicate,
+}
+
 #[derive(Clone, Debug)]
 pub enum Item {
     Decl(Decl),
     Predicate(Predicate),
+    Property(PropertyDecl),
 }
 
 #[derive(Clone, Debug)]

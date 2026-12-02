@@ -67,6 +67,16 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                     ),
                 ));
             }
+            if role.needs != 1 {
+                out.push(Diagnostic::new(
+                    Code::FailoverNeedsOne,
+                    role.span,
+                    format!(
+                        "role `{}` has mode failover and needs {}; a failover role needs exactly 1",
+                        role.name, role.needs
+                    ),
+                ));
+            }
             if role.rto_hours.is_none() {
                 out.push(Diagnostic::new(
                     Code::RtoMissing,

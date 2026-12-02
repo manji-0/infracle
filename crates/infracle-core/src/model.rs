@@ -66,6 +66,8 @@ pub struct Role {
     pub failover: bool,
     pub rto_hours: Option<Ratio>,
     pub sla: Option<Ratio>,
+    /// A promotion revokes the old primary, even one the monitor cannot see.
+    pub fencing: bool,
     pub members: Vec<ComponentId>,
     pub primaries: Vec<ComponentId>,
     pub requires: Vec<Dep>,
@@ -104,6 +106,49 @@ pub enum Assertion {
     },
 }
 
+/// A condition over node states, the argument of `always`.
+#[derive(Clone, Debug)]
+pub enum Cond {
+    Up(Node),
+    Down(Node),
+    Not(Box<Cond>),
+    And(Box<Cond>, Box<Cond>),
+    Or(Box<Cond>, Box<Cond>),
+}
+
+#[derive(Clone, Debug)]
+pub enum Form {
+    /// At most one up member of the role believes it is the active one.
+    SingleActive(RoleId),
+    /// The condition holds in every reachable state.
+    Always(Cond),
+    /// Whenever the node is down it comes up again.
+    Recovers(Node),
+}
+
+/// Which failure events a property lets happen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// Only the fault domains with this `level`.
+    Level(String),
+    /// Only the loss of sight of a failover member, `Isolate:m`.
+    Partition,
+}
+
+#[derive(Clone, Debug)]
+pub struct Property {
+    pub name: String,
+    pub label: String,
+    pub span: Span,
+    /// The form with its chain as written, for display.
+    pub form_span: Span,
+    pub form: Form,
+    pub faults: Option<u32>,
+    pub over: Option<Over>,
+    /// `.without(repair)`: repairs are not weakly fair.
+    pub without_repair: bool,
+}
+
 #[derive(Default)]
 pub struct Model {
     pub sources: SourceMap,
@@ -113,6 +158,7 @@ pub struct Model {
     pub services: Vec<Service>,
     pub scenarios: Vec<Scenario>,
     pub assertions: Vec<Assertion>,
+    pub properties: Vec<Property>,
     pub(crate) names: HashMap<String, Node>,
 }
 
