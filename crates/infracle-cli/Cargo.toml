@@ -1,0 +1,16 @@
+[package]
+name = "infracle-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+
+[[bin]]
+name = "infracle"
+path = "src/main.rs"
+
+[dependencies]
+infracle-syntax = { path = "../infracle-syntax" }
+infracle-core   = { path = "../infracle-core" }
+clap    = { workspace = true }
+walkdir = { workspace = true }
