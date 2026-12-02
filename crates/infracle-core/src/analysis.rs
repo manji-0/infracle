@@ -76,7 +76,6 @@ pub struct SloReport {
 }
 
 pub struct AvailReport {
-    pub service: ServiceId,
     /// The basic events the service structurally depends on, sorted by name.
     pub support: Vec<Basic>,
     pub availability: Result<Ratio, NotDecided>,
@@ -112,10 +111,6 @@ impl<'m> Analysis<'m> {
             hard: Circuit::build(checked, basis, SoftMode::HardOnly),
             full: Circuit::build(checked, basis, SoftMode::SoftAsHard),
         }
-    }
-
-    pub fn hard_circuit(&self) -> &Circuit {
-        &self.hard
     }
 
     fn p_up(&self, b: Basic) -> Option<Ratio> {
@@ -244,7 +239,6 @@ impl<'m> Analysis<'m> {
         });
         let events = self.hard.support(self.hard.root(Node::Service(s)));
         AvailReport {
-            service: s,
             support: self.sorted_by_name(&self.hard, &events),
             availability,
             failover_term,
@@ -414,7 +408,7 @@ mod tests {
         let model = model_of(text);
         let checked = Checked::new(&model, Vec::new()).unwrap();
         let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
-        let c = a.hard_circuit();
+        let c = &a.hard;
         let root = c.root(Node::Service(ServiceId(0)));
         let database = RoleId(
             model

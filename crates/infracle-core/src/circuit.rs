@@ -109,10 +109,6 @@ impl Circuit {
         self.event_ids.get(&b).copied()
     }
 
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
     /// Whether the gate is up when `down` events are down. `role_override` can settle a
     /// failover role; without it every role is `needs`-of-members.
     pub fn eval(

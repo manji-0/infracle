@@ -47,11 +47,11 @@ pub enum Gate {
 
 ## P1 構文と静的検査
 
-- [ ] 依存: なし
-- [ ] ファイル: `Cargo.toml`, `crates/infracle-syntax/`, `crates/infracle-core/`, `crates/infracle-cli/`, `tests/`, `docs/language-reference.md`, `docs/cli-reference.md`
-- [ ] 変更: `.infra` を読み、`check`、`avail`、`cuts`、`verify` を実行する CLI `infracle`
-- [ ] 見える結果: `infracle verify samples/checkout/checkout.infra` が、プロトタイプと同じ数値と判定を出す
-- [ ] 検証: 全サンプルの `// expect` 行と CLI の判定を照合する統合テスト。プロトタイプの出力との数値照合。数値の欠け、`mtbf` の欠け、`requires` の閉路の 3 つの制御
+- [x] 依存: なし
+- [x] ファイル: `Cargo.toml`, `crates/infracle-syntax/`, `crates/infracle-core/`, `crates/infracle-cli/`, `crates/infracle-cli/tests/`, `scripts/gen-oracle.sh`, `docs/language-reference.md`, `docs/cli-reference.md`
+- [x] 変更: `.infra` を読み、`check`、`avail`、`cuts`、`verify` を実行する CLI `infracle`
+- [x] 見える結果: `infracle verify samples/checkout/checkout.infra` が、プロトタイプと同じ数値と判定を出す
+- [x] 検証: 全サンプルの `// expect` 行と CLI の判定を照合する統合テスト。プロトタイプの出力との数値照合。数値の欠け、`mtbf` の欠け、`requires` の閉路の 3 つの制御
 
 ## P2 Lean 4 による証明
 

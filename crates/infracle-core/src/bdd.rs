@@ -52,10 +52,6 @@ impl Bdd {
         }
     }
 
-    pub fn size(&self) -> usize {
-        self.nodes.len()
-    }
-
     fn node(&self, r: Ref) -> Node {
         self.nodes[r.0 as usize]
     }
