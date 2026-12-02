@@ -1,0 +1,2 @@
+NoSplitBrainOnPartition unmet states=32 steps=Fail(Isolate:Db1) ; Detect(Database) ; Promote(Database,Db2)
+NoSplitBrainOnCrash unmet states=32 steps=Fail(Az1) ; Detect(Database) ; Repair(Az1) ; Promote(Database,Db2)

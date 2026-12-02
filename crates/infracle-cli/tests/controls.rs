@@ -1,5 +1,5 @@
-//! Negative controls: a missing figure, a missing failover rate and a `requires` cycle must
-//! each fail closed. A verdict of `met` for any of them would be a bug.
+//! Negative controls: a missing figure, a missing failover rate, a `requires` cycle and a
+//! state cap must each fail closed. A verdict of `met` for any of them would be a bug.
 
 mod common;
 use common::*;
@@ -139,4 +139,104 @@ fn a_basis_without_figures_is_not_decided_not_one() {
         .stdout
         .contains("tolerates(Api, 1): unmet  counterexample {Az1}"));
     assert_eq!(run.code, 1, "an unmet assertion outranks not decided");
+}
+
+fn property_lines(out: &str) -> Vec<&str> {
+    out.lines().filter(|l| l.starts_with("property ")).collect()
+}
+
+#[test]
+fn a_state_cap_gives_not_decided_not_met() {
+    let path = format!("{}.infra", sample("failover/failover-fenced"));
+    let run = infracle(&["verify", &path, "--state-cap", "3"]);
+    assert_eq!(
+        property_lines(&run.stdout),
+        [
+            "property NoSplitBrain: not decided (state cap 3 reached)  [3 states]",
+            "property DbSelfHeals: not decided (state cap 3 reached)  [3 states]"
+        ]
+    );
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    let run = infracle(&["verify", &path, "--state-cap", "16"]);
+    assert_eq!(
+        property_lines(&run.stdout),
+        [
+            "property NoSplitBrain: met  [16 states]",
+            "property DbSelfHeals: met  [16 states]"
+        ],
+        "a graph of exactly the cap is complete"
+    );
+    assert_eq!(run.code, 0, "{}", run.stdout);
+}
+
+#[test]
+fn a_counterexample_inside_the_cap_is_a_verdict_and_outranks_not_decided() {
+    let path = format!("{}.infra", sample("failover/failover"));
+    let run = infracle(&["verify", &path, "--state-cap", "16"]);
+    assert_eq!(
+        property_lines(&run.stdout),
+        [
+            "property NoSplitBrain: unmet  [16 states]",
+            "property DbSelfHeals: not decided (state cap 16 reached)  [16 states]"
+        ]
+    );
+    assert_eq!(run.code, 1, "{}", run.stdout);
+}
+
+#[test]
+fn the_failure_budget_flag_sets_the_default_and_a_property_keeps_its_own() {
+    let path = format!("{}.infra", sample("failover/failover"));
+    let run = infracle(&["verify", &path, "--faults", "2"]);
+    assert_eq!(
+        property_lines(&run.stdout),
+        [
+            "property NoSplitBrain: unmet  [108 states]",
+            "property DbSelfHeals: met  [17 states]"
+        ],
+        "DbSelfHeals says .faults(1)"
+    );
+    let run = infracle(&["verify", &path, "--faults", "0"]);
+    assert_eq!(
+        property_lines(&run.stdout),
+        [
+            "property NoSplitBrain: met  [1 states]",
+            "property DbSelfHeals: met  [17 states]"
+        ]
+    );
+}
+
+#[test]
+fn property_errors_are_reported_with_locations_and_no_property_runs() {
+    let text = r#"domain Az1 "a" level zone
+component Db1 "d1" type vm
+component Db2 "d2" type vm
+placed(Db1, Az1)
+placed(Db2, Az1)
+role Db "db" needs 2 mode failover rto "1m"
+fulfils(Db1, Db).primary()
+fulfils(Db2, Db)
+service S "s"
+requires(S, Db)
+
+property P "p"
+  single_active(Nope)
+"#;
+    let (_dir, path) = fixture(text);
+    for command in ["check", "verify"] {
+        let run = infracle(&[command, &path]);
+        assert!(
+            run.stdout
+                .contains(&format!("{path}:6:6: error[FailoverNeedsOne]")),
+            "{command}: {}",
+            run.stdout
+        );
+        assert!(
+            run.stdout
+                .contains(&format!("{path}:13:17: error[UnknownReference]")),
+            "{command}: {}",
+            run.stdout
+        );
+        assert!(property_lines(&run.stdout).is_empty(), "{command}");
+        assert_eq!(run.code, 1, "{command}");
+    }
 }

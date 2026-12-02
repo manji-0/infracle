@@ -1,6 +1,6 @@
-// expect: slo Checkout met; tolerates(Checkout, 1).over(zone) met; survives(Checkout, LoseAz1) met; survives(Checkout, LoseCache) met
+// expect: slo Checkout met; tolerates(Checkout, 1).over(zone) met; survives(Checkout, LoseAz1) met; survives(Checkout, LoseCache) met; property CheckoutSelfHeals met; property NoSplitBrain met
 // The sla, mtbf, mttr and estimate figures are illustrative, not quoted from any vendor.
-module shop.checkout_fixed
+module shop.failover_checkout_fixed
 
 // ---- fault domains: one basic failure event each --------------------------------------
 domain Tokyo "ap-northeast-1"   level region  mtbf "43800h" mttr "2h"

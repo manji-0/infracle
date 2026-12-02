@@ -4,7 +4,6 @@ use crate::circuit::{Basis, Circuit, SoftMode};
 use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::model::{Model, Node};
-use infracle_syntax::Span;
 use std::collections::HashSet;
 
 /// A model that passed every check an analysis relies on. Warnings may remain.
@@ -179,16 +178,6 @@ fn edges(model: &Model, n: Node) -> Vec<Node> {
     }
 }
 
-fn node_name(model: &Model, n: Node) -> (&str, Span) {
-    match n {
-        Node::Domain(d) => (&model.domain(d).name, model.domain(d).span),
-        Node::Component(c) => (&model.component(c).name, model.component(c).span),
-        Node::Role(r) => (&model.role(r).name, model.role(r).span),
-        Node::Service(s) => (&model.service(s).name, model.service(s).span),
-        Node::Scenario(s) => (&model.scenario(s).name, model.scenario(s).span),
-    }
-}
-
 /// Depth-first search for back edges. Membership and placement edges count: a component that
 /// requires the role it fulfils is a cycle too, although no `requires` pair closes it alone.
 fn cycles(model: &Model) -> Vec<Diagnostic> {
@@ -215,7 +204,7 @@ fn cycles(model: &Model) -> Vec<Diagnostic> {
                     let names: Vec<&str> = cycle
                         .iter()
                         .chain([&next])
-                        .map(|&c| node_name(model, c).0)
+                        .map(|&c| model.node_name(c))
                         .collect();
                     let only_domains = cycle.iter().all(|c| matches!(c, Node::Domain(_)));
                     let code = if only_domains {
@@ -225,7 +214,7 @@ fn cycles(model: &Model) -> Vec<Diagnostic> {
                     };
                     out.push(Diagnostic::new(
                         code,
-                        node_name(model, next).1,
+                        model.node_span(next),
                         names.join(" -> "),
                     ));
                 }

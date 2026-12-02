@@ -198,6 +198,26 @@ impl Model {
             .chain(n(self.domains.len()).map(|i| Node::Domain(DomainId(i))))
     }
 
+    pub fn node_name(&self, n: Node) -> &str {
+        match n {
+            Node::Domain(d) => &self.domain(d).name,
+            Node::Component(c) => &self.component(c).name,
+            Node::Role(r) => &self.role(r).name,
+            Node::Service(s) => &self.service(s).name,
+            Node::Scenario(s) => &self.scenario(s).name,
+        }
+    }
+
+    pub fn node_span(&self, n: Node) -> Span {
+        match n {
+            Node::Domain(d) => self.domain(d).span,
+            Node::Component(c) => self.component(c).span,
+            Node::Role(r) => self.role(r).span,
+            Node::Service(s) => self.service(s).span,
+            Node::Scenario(s) => self.scenario(s).span,
+        }
+    }
+
     pub fn basic_name(&self, b: Basic) -> &str {
         match b {
             Basic::Domain(d) => &self.domain(d).name,

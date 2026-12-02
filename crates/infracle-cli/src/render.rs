@@ -3,8 +3,9 @@
 
 use crate::Mode;
 use infracle_core::ids::{Basic, ServiceId};
-use infracle_core::model::Assertion;
+use infracle_core::model::{Assertion, Form, Property};
 use infracle_core::num::{exact, fixed, percent, Ratio};
+use infracle_core::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
 use infracle_core::{
     Analysis, AssertionReport, AvailReport, Basis, Bounds, Counterexample, Diagnostic, Level,
     Model, NotDecided, Severity, Verdict,
@@ -12,12 +13,26 @@ use infracle_core::{
 use num_traits::One;
 use std::fmt::Write;
 
-pub fn bounds_line(mode: Mode, basis: Basis, b: Bounds) -> String {
+pub fn bounds_line(
+    mode: Mode,
+    basis: Basis,
+    b: Bounds,
+    config: Config,
+    has_properties: bool,
+) -> String {
     if mode == Mode::Check {
         return "bounds: static checks only; no numeric bound applies\n".to_string();
     }
+    let properties = if mode == Mode::Verify && has_properties {
+        format!(
+            "; properties by exhaustive search (state cap {}, faults {} unless a property sets its own)",
+            config.state_cap, config.faults
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "bounds: exact availability by ROBDD (node cap {}); cut sets up to size {}; basis {}; failover term first order\n",
+        "bounds: exact availability by ROBDD (node cap {}); cut sets up to size {}; basis {}; failover term first order{properties}\n",
         b.bdd_nodes,
         b.max_cut,
         basis.name()
@@ -65,7 +80,13 @@ impl Outcome {
 }
 
 /// Renders the analysis and returns the exit code.
-pub fn analysis(a: &Analysis, mode: Mode, out: &mut String) -> u8 {
+pub fn analysis(
+    a: &Analysis,
+    temporal: &Temporal,
+    config: Config,
+    mode: Mode,
+    out: &mut String,
+) -> u8 {
     let mut outcome = Outcome::default();
     for s in a.model.service_ids() {
         let svc = a.model.service(s);
@@ -83,6 +104,15 @@ pub fn analysis(a: &Analysis, mode: Mode, out: &mut String) -> u8 {
             let report = a.assertion(i);
             outcome.verdict(&report.verdict);
             assertion_lines(a.model, &report, out);
+        }
+        for i in 0..a.model.properties.len() {
+            let report = temporal.verify(i, config);
+            match report.verdict {
+                PropertyVerdict::Met => {}
+                PropertyVerdict::NotDecided { .. } => outcome.undecided = true,
+                PropertyVerdict::Unmet(_) | PropertyVerdict::ToolBug(_) => outcome.unmet = true,
+            }
+            property_lines(a.model, &report, out);
         }
     }
     outcome.code()
@@ -262,5 +292,72 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
                 writeln!(out, "  asserted at {}", model.sources.location(span)).unwrap();
             }
         }
+    }
+}
+
+/// The property as written, on one line: `recovers(Checkout).without(repair)`.
+fn form_text(model: &Model, p: &Property) -> String {
+    let span = p.form_span;
+    let text = &model.sources.text(span.file)[span.start as usize..span.end as usize];
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn property_lines(model: &Model, r: &PropertyReport, out: &mut String) {
+    let p = &model.properties[r.property];
+    let word = match &r.verdict {
+        PropertyVerdict::Met => "met".to_string(),
+        PropertyVerdict::Unmet(_) => "unmet".to_string(),
+        PropertyVerdict::NotDecided { state_cap } => {
+            format!("not decided (state cap {state_cap} reached)")
+        }
+        PropertyVerdict::ToolBug(_) => "tool bug".to_string(),
+    };
+    writeln!(out, "property {}: {word}  [{} states]", p.name, r.states).unwrap();
+    writeln!(out, "  declared at {}", model.sources.location(p.span)).unwrap();
+    writeln!(out, "  {}  \"{}\"", form_text(model, p), p.label).unwrap();
+    match &r.verdict {
+        PropertyVerdict::Unmet(Trace::Path { steps, end }) => {
+            writeln!(out, "  counterexample, a shortest path:").unwrap();
+            numbered(steps, 1, out);
+            writeln!(out, "  state reached: {end}").unwrap();
+        }
+        PropertyVerdict::Unmet(Trace::Lasso {
+            prefix,
+            bridge,
+            cycle,
+        }) => {
+            let goal = match p.form {
+                Form::Recovers(node) => format!("{} never comes back up", model.node_name(node)),
+                _ => "the goal is never reached".to_string(),
+            };
+            writeln!(
+                out,
+                "  counterexample, a weakly fair behavior where {goal}:"
+            )
+            .unwrap();
+            numbered(prefix, 1, out);
+            writeln!(out, "       --- down from here on").unwrap();
+            numbered(bridge, prefix.len() + 1, out);
+            if cycle.is_empty() {
+                writeln!(out, "       --- stops: no weakly fair action is enabled").unwrap();
+            } else {
+                writeln!(out, "       --- then repeats forever").unwrap();
+                numbered(cycle, prefix.len() + bridge.len() + 1, out);
+            }
+        }
+        PropertyVerdict::ToolBug(why) => {
+            writeln!(
+                out,
+                "  a counterexample failed its self-check: {why}\n  this is a bug in infracle, not a finding about the model"
+            )
+            .unwrap();
+        }
+        PropertyVerdict::Met | PropertyVerdict::NotDecided { .. } => {}
+    }
+}
+
+fn numbered(steps: &[String], first: usize, out: &mut String) {
+    for (i, step) in steps.iter().enumerate() {
+        writeln!(out, "    {}. {step}", first + i).unwrap();
     }
 }

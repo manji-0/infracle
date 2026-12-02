@@ -2,8 +2,8 @@
 // Without fencing, a partition alone gives two writers: no component has failed.
 module demo.failover_partition_unfenced
 
-domain Az1 "zone a" level zone estimate 99.95
-domain Az2 "zone c" level zone estimate 99.95
+domain Az1 "zone a" level zone estimate 99.95 mtbf "8760h" mttr "4h"
+domain Az2 "zone c" level zone estimate 99.95 mtbf "8760h" mttr "4h"
 
 component Db1 "db primary" type rdbms mtbf "2000h" mttr "1h"
 component Db2 "db standby" type rdbms mtbf "2000h" mttr "1h"

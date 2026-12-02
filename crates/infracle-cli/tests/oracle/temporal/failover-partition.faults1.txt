@@ -1,0 +1,2 @@
+NoSplitBrainOnPartition met states=8
+NoSplitBrainOnCrash met states=8

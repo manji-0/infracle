@@ -136,3 +136,96 @@ fn exit_codes_follow_the_verdicts() {
     let checkout = format!("{}.infra", sample("checkout/checkout"));
     assert_eq!(infracle(&["verify", &checkout]).code, 1);
 }
+
+/// The properties in `verify` output as the oracle writes them:
+/// `<Id> <verdict> states=<n>`, then `steps=...` for a counterexample and `end=here` or
+/// `end=later` for a liveness one, `here` when its first down state is already a fair end.
+fn property_results(output: &str) -> Vec<String> {
+    let mut results: Vec<String> = Vec::new();
+    let mut steps: Option<Vec<&str>> = None;
+    let mut end = None;
+    let mut seen_marker = false;
+    let finish =
+        |results: &mut Vec<String>, steps: &mut Option<Vec<&str>>, end: &mut Option<&str>| {
+            if let Some(steps) = steps.take() {
+                let last = results.last_mut().expect("steps follow a property line");
+                last.push_str(&format!(" steps={}", steps.join(" ; ")));
+                if let Some(end) = end.take() {
+                    last.push_str(&format!(" end={end}"));
+                }
+            }
+        };
+    for line in output.lines() {
+        if let Some(rest) = line.strip_prefix("property ") {
+            finish(&mut results, &mut steps, &mut end);
+            seen_marker = false;
+            let (id, rest) = rest.split_once(": ").expect("property line has a verdict");
+            let verdict = rest.split_whitespace().next().unwrap();
+            let states = rest
+                .split('[')
+                .nth(1)
+                .and_then(|t| t.strip_suffix(" states]"))
+                .expect("property line has a state count");
+            results.push(format!("{id} {verdict} states={states}"));
+        } else if line.starts_with("  counterexample") {
+            steps = Some(Vec::new());
+        } else if line.trim_start().starts_with("--- down from here on") {
+            seen_marker = true;
+            end = Some("here");
+        } else if let Some(step) = line
+            .strip_prefix("    ")
+            .and_then(|l| l.split_once(". "))
+            .filter(|(n, _)| n.chars().all(|c| c.is_ascii_digit()))
+            .map(|(_, step)| step)
+        {
+            match (&mut steps, seen_marker) {
+                (Some(steps), false) => steps.push(step),
+                (Some(_), true) => end = Some("later"),
+                (None, _) => panic!("a step outside a counterexample: {line}"),
+            }
+        }
+    }
+    finish(&mut results, &mut steps, &mut end);
+    results
+}
+
+#[test]
+fn properties_match_the_prototype_in_verdict_state_count_and_shortest_trace() {
+    let dir = repo_root().join("crates/infracle-cli/tests/oracle/temporal");
+    let mut compared = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_str().unwrap().to_string();
+        let (sample_name, faults) = name.rsplit_once(".faults").expect("<sample>.faults<n>.txt");
+        let oracle = std::fs::read_to_string(&path).unwrap();
+        let run = infracle(&[
+            "verify",
+            &sample(&format!("failover/{sample_name}.infra")),
+            "--faults",
+            faults,
+        ]);
+        assert_eq!(
+            property_results(&run.stdout),
+            oracle.lines().collect::<Vec<_>>(),
+            "{sample_name} --faults {faults}\n{}",
+            run.stdout
+        );
+        compared += oracle.lines().count();
+    }
+    assert_eq!(
+        compared, 24,
+        "six samples, two properties each, two budgets"
+    );
+}
+
+#[test]
+fn every_failover_sample_is_in_the_oracle_or_beyond_the_prototype() {
+    let dir = repo_root().join("crates/infracle-cli/tests/oracle/temporal");
+    for entry in std::fs::read_dir(repo_root().join("samples/failover")).unwrap() {
+        let path = entry.unwrap().path();
+        let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
+        let covered = dir.join(format!("{stem}.faults1.txt")).exists();
+        // The prototype has no `always`.
+        assert!(covered || stem == "failover-always", "{stem} has no oracle");
+    }
+}
