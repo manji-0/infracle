@@ -5,6 +5,7 @@
 //! is the infrastructure transition system. [`selfcheck`] replays every counterexample
 //! before it is reported.
 
+mod live;
 mod machine;
 mod selfcheck;
 mod system;
@@ -38,6 +39,14 @@ impl Default for Config {
 pub enum Trace {
     /// A shortest path to a state that breaks a safety property.
     Path { steps: Vec<String>, end: String },
+    /// A fair behavior that never reaches the goal: the actions up to a state outside the
+    /// goal, the actions that keep it outside until a fair end, and the actions that repeat
+    /// there forever. No cycle means the behavior stops, with no fair action enabled.
+    Lasso {
+        prefix: Vec<String>,
+        bridge: Vec<String>,
+        cycle: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,7 +101,7 @@ impl<'m> Temporal<'m> {
                 safety(&sys, &graph, config, |s| sys.live_believers(s, *role) > 1)
             }
             Form::Always(cond) => safety(&sys, &graph, config, |s| !sys.holds(s, cond)),
-            Form::Recovers(_) => unreachable!("liveness is added with the lasso"),
+            Form::Recovers(node) => liveness(&sys, &graph, config, |s| sys.is_up(s, *node)),
         };
         PropertyReport {
             property: index,
@@ -128,6 +137,33 @@ fn safety(
         Ok(()) => PropertyVerdict::Unmet(Trace::Path {
             steps: labels(sys, &path),
             end: sys.describe(graph.state(at)),
+        }),
+        Err(why) => PropertyVerdict::ToolBug(why),
+    }
+}
+
+/// A liveness property fails when a fair behavior can stay outside the goal forever. A
+/// capped search that found no such behavior has not seen every state.
+fn liveness(
+    sys: &System,
+    graph: &Graph<System>,
+    config: Config,
+    goal: impl Fn(&<System as Machine>::State) -> bool,
+) -> PropertyVerdict {
+    let Some(lasso) = live::find_lasso(graph, &goal) else {
+        return if graph.capped {
+            PropertyVerdict::NotDecided {
+                state_cap: config.state_cap,
+            }
+        } else {
+            PropertyVerdict::Met
+        };
+    };
+    match selfcheck::check_lasso(sys, &lasso, &goal) {
+        Ok(()) => PropertyVerdict::Unmet(Trace::Lasso {
+            prefix: labels(sys, &lasso.prefix),
+            bridge: labels(sys, &lasso.bridge),
+            cycle: labels(sys, &lasso.cycle),
         }),
         Err(why) => PropertyVerdict::ToolBug(why),
     }
@@ -304,5 +340,88 @@ requires(Orders, Database)
             ..Config::default()
         };
         assert_eq!(verify(&text, zero)[1].verdict, PropertyVerdict::Met);
+    }
+
+    /// One database with no standby: a zone failure takes `Orders` down for good unless the
+    /// zone is repaired.
+    fn lone_database(properties: &str) -> String {
+        format!(
+            r#"
+domain Az1 "zone a" level zone
+component Db1 "primary" type rdbms
+placed(Db1, Az1)
+role Database "db" needs 1 mode failover rto "60s"
+fulfils(Db1, Database).primary()
+service Orders "orders"
+requires(Orders, Database)
+{properties}"#
+        )
+    }
+
+    fn strs(v: &[String]) -> Vec<&str> {
+        v.iter().map(String::as_str).collect()
+    }
+
+    fn lasso(r: &PropertyReport) -> (Vec<&str>, Vec<&str>, Vec<&str>) {
+        let PropertyVerdict::Unmet(Trace::Lasso {
+            prefix,
+            bridge,
+            cycle,
+        }) = &r.verdict
+        else {
+            panic!("expected a lasso, got {r:?}");
+        };
+        (strs(prefix), strs(bridge), strs(cycle))
+    }
+
+    #[test]
+    fn failover_alone_recovers_a_replicated_database() {
+        for (fencing, states) in [("off", 17), ("on", 16)] {
+            let text = failover(
+                fencing,
+                "property P \"p\"\n  recovers(Orders).without(repair).faults(1)\n",
+            );
+            let r = &verify(&text, Config::default())[0];
+            assert_eq!((r.states, &r.verdict), (states, &PropertyVerdict::Met));
+        }
+    }
+
+    #[test]
+    fn without_repair_a_lone_database_never_recovers() {
+        let text = lone_database("property P \"p\"\n  recovers(Orders).without(repair)\n");
+        let r = &verify(&text, Config::default())[0];
+        assert_eq!(
+            lasso(r),
+            (vec!["Fail(Az1)"], vec!["Detect(Database)"], vec![])
+        );
+    }
+
+    #[test]
+    fn with_fair_repair_a_lone_database_recovers() {
+        let text = lone_database("property P \"p\"\n  recovers(Orders)\n");
+        let r = &verify(&text, Config::default())[0];
+        assert_eq!(r.verdict, PropertyVerdict::Met);
+    }
+
+    #[test]
+    fn a_lasso_cut_short_fails_the_self_check() {
+        let text = lone_database("property P \"p\"\n  recovers(Orders).without(repair)\n");
+        let (model, diags) = load(vec![("t.infra".into(), text)]);
+        let checked = Checked::new(&model, diags).unwrap();
+        let temporal = Temporal::new(&checked);
+        let sys = System::new(&model, &temporal.circuit, 1, false, None);
+        let Form::Recovers(node) = model.properties[0].form else {
+            panic!()
+        };
+        let goal = |s: &system::State| sys.is_up(s, node);
+        let graph = explore(&sys, 100);
+        let mut found = live::find_lasso(&graph, &goal).unwrap();
+        assert_eq!(selfcheck::check_lasso(&sys, &found, &goal), Ok(()));
+        found.bridge.clear();
+        let err = selfcheck::check_lasso(&sys, &found, &goal).unwrap_err();
+        assert!(
+            err.contains("Detect(0)") && err.contains("weakly fair and enabled"),
+            "{err}"
+        );
     }
 }
