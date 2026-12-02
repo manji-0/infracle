@@ -277,7 +277,9 @@ impl Parser {
         if self.peek(0) != Some(&Tok::RParen) {
             loop {
                 args.push(match self.peek(0) {
-                    Some(Tok::Ident(_)) if takes_condition => Arg::Expr(self.or_expr()?),
+                    Some(Tok::Ident(_) | Tok::LParen) if takes_condition => {
+                        Arg::Expr(self.or_expr()?)
+                    }
                     Some(Tok::Ident(_)) => Arg::Ident(self.ident("an argument")?),
                     Some(Tok::Num(_)) => {
                         let t = self.bump();
@@ -462,6 +464,10 @@ mod tests {
         assert_eq!(
             condition("not (up(A) or up(B)) and up(C)"),
             "(not (up(A) or up(B)) and up(C))"
+        );
+        assert_eq!(
+            condition("(up(A) or up(B)) and up(C)"),
+            "((up(A) or up(B)) and up(C))"
         );
         assert_eq!(
             condition("up(A) and up(B) and up(C)"),

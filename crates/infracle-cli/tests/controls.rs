@@ -240,3 +240,15 @@ property P "p"
         assert_eq!(run.code, 1, "{command}");
     }
 }
+
+#[test]
+fn properties_ignore_the_basis_because_a_contract_would_fold_the_failover_role() {
+    let path = format!("{}.infra", sample("failover/failover-checkout"));
+    let estimate = infracle(&["verify", &path]);
+    let sla = infracle(&["verify", &path, "--basis", "sla"]);
+    assert_eq!(
+        property_lines(&sla.stdout),
+        property_lines(&estimate.stdout)
+    );
+    assert_eq!(property_lines(&sla.stdout).len(), 2);
+}
