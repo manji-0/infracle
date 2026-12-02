@@ -124,13 +124,14 @@ property DbSelfHeals: met  [17 states]
 
 ## not decided
 
-判定を決められないとき、判定語は `not decided (理由)` になります。理由は 4 つです。
+判定を決められないとき、判定語は `not decided (理由)` になります。理由は 5 つです。
 
 | 理由 | 意味 |
 |---|---|
 | `no figure for A, B` | 基底が要る数値を持たない基本事象が、サービスの台にある。1.0 とみなさない |
 | `FailoverRateMissing: R: E has no mtbf` | ロール R のプライマリを止める基本事象 E が `mtbf` を持たず、故障率を出せない。部分和で判定しない |
 | `BDD node cap N exceeded` | BDD の節点数が上限を超えた |
+| `VacuousUnderSla: E absorbed by A, B` | `--basis sla` で、アサーションが故障させる事象 E が、サービスの回路にある `sla` ノード A、B に覆われて隠れている。`met` と読める出力は、検査していない構成を検査済みに見せるので出さない。残った回路が `unmet` を示す場合も `not decided` になる。複数の事象は `;` で区切る |
 | `state cap N reached` | 性質の探索が状態数の上限 N に達し、反例も見つかっていない。到達していない状態に反例があるかもしれないので、`met` とはしない。上限までに反例が見つかれば、その判定が優先する |
 
 稼働率が `not decided` でも、構造だけで決まるカットセットとアサーションは出ます。
@@ -146,4 +147,4 @@ $ infracle verify samples/failover/failover.infra --faults 2
 $ infracle verify samples/failover/failover-fenced.infra --state-cap 3
 ```
 
-2 つ目は、契約の下限だけを根拠にした稼働率です。SLO を満たさないので、終了コードは 1 です。5 つ目は、`.faults(n)` を持たない性質の故障の数を 2 にします。6 つ目は、状態数の上限が 3 なので、2 つの性質がどちらも `not decided` になり、終了コードは 2 です。
+2 つ目は、契約の下限だけを根拠にした稼働率です。SLO を満たさないので、終了コードは 1 です。同じ基底の `verify` では、ゾーンを故障させるアサーションが `not decided (VacuousUnderSla: ...)` になります。SLO を持たず、ほかに unmet がなければ、そのアサーションだけで終了コードは 2 です。5 つ目は、`.faults(n)` を持たない性質の故障の数を 2 にします。6 つ目は、状態数の上限が 3 なので、2 つの性質がどちらも `not decided` になり、終了コードは 2 です。
