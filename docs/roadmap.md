@@ -55,11 +55,11 @@ pub enum Gate {
 
 ## P2 Lean 4 による証明
 
-- [ ] 依存: なし
-- [ ] ファイル: `proofs/lean/`
-- [ ] 変更: 構造関数と 3 値の縮退レベルを Lean 4 で定義し、性質を証明する
-- [ ] 見える結果: `lake build` が `sorry` なしで通る
-- [ ] 検証: `lake build` の終了コード 0。`grep -r sorry proofs/lean` が空。証明した定理の一覧を `proofs/lean/README.md` に書く
+- [x] 依存: なし
+- [x] ファイル: `proofs/lean/`
+- [x] 変更: 構造関数と 3 値の縮退レベルを Lean 4 で定義し、性質を証明する
+- [x] 見える結果: `lake build` が `sorry` なしで通る
+- [x] 検証: `lake build` の終了コード 0。`grep -r sorry proofs/lean` が空。証明した定理の一覧を `proofs/lean/README.md` に書く
 
 証明する性質は次のとおりです。
 
