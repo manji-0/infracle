@@ -94,7 +94,7 @@ pub enum Gate {
 
 P1 の実装で見つかった課題です。段階を割り当てるまでここに置きます。
 
-- `--basis sla` では、契約で畳んだノードがドメインを回路から外すので、`survives` と `tolerates(...).over(zone)` が空虚に met になる。警告 `VacuousUnderSla` を出す。
+- `--basis sla` では、契約で畳んだノードがドメインを回路から外すので、`survives` と `tolerates(...).over(zone)` が空虚に met になる。決定 (2026-12-03): 警告ではなく判定を `not decided` にする。理由は `VacuousUnderSla`。シナリオの事象、または `.over(level)` の事象が、サービスの回路にない基本事象に畳まれているときに当たる。P3 は同じファイルを触るので、P3 のマージ後に直す。
 - `import` は構文解析するだけで、名前解決に使っていない。ディレクトリを読み込むと、同じ id を宣言する 2 ファイル (`samples/checkout/`) が `DuplicateDeclaration` になる。モジュール単位の名前空間を入れる。
 - `bounds:` 行が、コマンドが実際に使う上限だけを示していない。
 - 最小カットセットを組み合わせの列挙で求めているので、`C(n, k)` で遅くなる。BDD から直接取り出す。
