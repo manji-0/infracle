@@ -9,7 +9,7 @@
 
 ## 静的な検査では答えられない問い
 
-- フェイルオーバーのあと、古いプライマリが復帰すると、書き込みを受ける系が 2 つになるか (スプリットブレイン)。
+- 書き込みを受ける系が 2 つになるか (スプリットブレイン)。原因は 2 つあります。1 つは、故障した古いプライマリが修理されて戻る場合です。もう 1 つは、ネットワーク分断で、監視系から見えないプライマリが動き続ける場合です。
 - 1 つの障害のあと、修理を待たずにフェイルオーバーだけでサービスが戻るか。
 - 切り替えの途中で次の障害が起きたとき、サービスは戻るか。
 
@@ -23,9 +23,11 @@
 
 | 変数 | 値 | 初期値 |
 |---|---|---|
-| `down` | 故障中の基本事象の集合 | 空 |
+| `down` | 故障中の基本事象の集合。静的な検査の基本事象に、フェイルオーバーロールのメンバーごとの分断事象 `Isolate:m` を加える | 空 |
 | `used` | これまでに起きた故障の数。`0` から故障予算 `F` まで | `0` |
 | ロールごとの状態 | `mode failover` のロールそれぞれについて、現用系のメンバー、`serving` または `switching`、自分が現用系だと信じているメンバーの集合 `believes` | 現用系は `.primary()`、`serving`、`believes` は `{primary}` |
+
+分断事象 `Isolate:m` が故障中のとき、メンバー `m` は動き続けますが、監視系からは見えません。メンバーが稼働していて、その分断事象が故障中でないとき、メンバーは「見える」とします。
 
 ノードの稼働は、静的な検査と同じ `Circuit` で評価します。違いは `Gate::Failover` の読み方だけです。静的な検査は `needs` 台以上の稼働で真とします。探索器は、ロールが `serving` で、現用系のメンバーが稼働し、`requires` 先が稼働しているときに真とします。
 
@@ -33,16 +35,21 @@
 
 | 動作 | 有効になる条件 | 効果 | 弱公平 |
 |---|---|---|---|
-| `Fail(e)` | `e` が稼働中で、`used < F`。`.over(level)` があれば `e` はその level のドメイン | `e` を `down` に加え、`used` を 1 増やす | いいえ |
+| `Fail(e)` | `e` が稼働中で、`used < F`。`.over(level)` があれば `e` はその level のドメイン。`.over(partition)` なら `e` は分断事象 | `e` を `down` に加え、`used` を 1 増やす | いいえ |
 | `Repair(e)` | `e` が故障中 | `e` を `down` から除く | はい。`.without(repair)` のときはいいえ |
-| `Detect(r)` | `r` が `serving` で、現用系が稼働していない | `r` を `switching` にする | はい |
-| `Resume(r)` | `r` が `switching` で、現用系が稼働している | `r` を `serving` に戻す | はい |
-| `Promote(r, m)` | `r` が `switching` で、`m` は現用系でなく、稼働している | 現用系を `m` にし、`serving` にする。`m` を `believes` に加える。`fencing on` なら `believes` を `{m}` にする | はい |
-| `StepDown(r, m)` | `m` は `believes` にあり、現用系でなく、稼働している | `m` を `believes` から除く | はい |
+| `Detect(r)` | `r` が `serving` で、現用系が見えない | `r` を `switching` にする | はい |
+| `Resume(r)` | `r` が `switching` で、現用系が見える | `r` を `serving` に戻す | はい |
+| `Promote(r, m)` | `r` が `switching` で、`m` は現用系でなく、見える | 現用系を `m` にし、`serving` にする。`m` を `believes` に加える。`fencing on` なら `believes` を `{m}` にする | はい |
+| `StepDown(r, m)` | `m` は `believes` にあり、現用系でなく、見える | `m` を `believes` から除く | はい |
 
 `Fail` は故障予算で上限を持ちます。そのため、故障が無限に続く振る舞いはなく、活性の性質が意味を持ちます。故障予算は性質ごとに `.faults(n)` で、全体では `--faults` で決めます。既定は 1 です。
 
-`Resume` と `Promote` は、同じ `switching` の状態でどちらも有効になりえます。この競合が、復帰した古いプライマリと新しいプライマリが両方 `believes` に入る経路です。
+スプリットブレインには 2 つの経路があります。
+
+- 分断の経路。`Isolate:m` で現用系が見えなくなり、`Detect` と `Promote` が起きます。古いプライマリは動き続け、`believes` に残ります。
+- 修理の経路。`Resume` と `Promote` は、同じ `switching` の状態でどちらも有効になりえます。古いプライマリが修理されたあとに `Promote` が先に起きると、両方が `believes` に入ります。
+
+`fencing on` は、昇格のときに古いプライマリを確実に止められることを表します。分断の最中でも止められる必要があります。クラウドの API による停止や、ストレージ側での書き込み遮断がこれにあたります。フェンシングの指示が分断された同じネットワークを通るなら、`fencing on` と書いてはいけません。
 
 ## 言語への追加
 
@@ -62,7 +69,7 @@ property CheckoutSelfHeals "1 ゾーンの障害は修理なしで戻る"
 
 | 形 | 意味 | 種類 |
 |---|---|---|
-| `single_active(Role)` | どの到達可能な状態でも、`believes` のうち稼働中のメンバーは 1 つ以下 | 安全性 |
+| `single_active(Role)` | どの到達可能な状態でも、`believes` のうち稼働中のメンバーは 1 つ以下。分断で見えないメンバーも数える | 安全性 |
 | `always(expr)` | どの到達可能な状態でも `expr` が真 | 安全性 |
 | `recovers(Node)` | `Node` が停止している状態から、必ず `Node` が稼働する状態に至る。`leads_to(down(Node), up(Node))` と同じ | 活性 |
 
@@ -71,7 +78,7 @@ property CheckoutSelfHeals "1 ゾーンの障害は修理なしで戻る"
 | チェーンメソッド | 意味 |
 |---|---|
 | `.faults(n)` | 故障予算 `F` を `n` にする |
-| `.over(level)` | `Fail` を、その level のドメインに限る |
+| `.over(level)` | `Fail` を、その level のドメインに限る。`.over(partition)` は分断事象に限る |
 | `.without(repair)` | `Repair` を弱公平の対象から外す。修理が起きない振る舞いも反例になりうるので、フェイルオーバーだけで戻るかを問う |
 
 ## 探索
@@ -102,20 +109,24 @@ property CheckoutSelfHeals "1 ゾーンの障害は修理なしで戻る"
 
 | サンプル | 性質 | 状態数 | 判定 |
 |---|---|---|---|
-| failover | `single_active(Database)` | 13 | unmet。`Fail(Az1)`、`Detect(Database)`、`Repair(Az1)`、`Promote(Database,Db2)` |
-| failover | `recovers(Orders).without(repair).faults(1)` | 13 | met |
-| failover-fenced | `single_active(Database)` | 12 | met |
-| failover-fenced | `recovers(Orders).without(repair).faults(1)` | 12 | met |
+| failover | `single_active(Database)` | 17 | unmet。`Fail(Isolate:Db1)`、`Detect(Database)`、`Promote(Database,Db2)` |
+| failover | `recovers(Orders).without(repair).faults(1)` | 17 | met |
+| failover-fenced | `single_active(Database)` | 16 | met |
+| failover-fenced | `recovers(Orders).without(repair).faults(1)` | 16 | met |
+| failover-partition-unfenced | `single_active(Database).over(partition)` | 9 | unmet。`Fail(Isolate:Db1)`、`Detect(Database)`、`Promote(Database,Db2)` |
+| failover-partition-unfenced | `single_active(Database).over(zone)` | 9 | unmet。`Fail(Az1)`、`Detect(Database)`、`Repair(Az1)`、`Promote(Database,Db2)` |
+| failover-partition | `single_active(Database).over(partition)` | 8 | met |
+| failover-partition | `single_active(Database).over(zone)` | 8 | met |
 | checkout | `recovers(Checkout).without(repair).over(zone).faults(1)` | 8 | unmet。`Fail(Az1)` のあと、フェイルオーバーしても `NatA` が戻らない |
 | checkout-fixed | `recovers(Checkout).without(repair).over(zone).faults(1)` | 8 | met |
 
 checkout と checkout-fixed の `recovers` の判定は、静的な `tolerates(Checkout, 1).over(zone)` の判定と一致します。`.over(zone)` を外すと、checkout-fixed も `Fail(Dns)` で unmet になります。`Dns` は単一障害点なので、これは正しい判定です。
 
-failover の反例は、`Detect` のあとに古いプライマリが修理され、`Resume` より先に `Promote` が起きる経路です。`fencing on` にすると、`Promote` が古いプライマリを `believes` から外すので、この経路は消えます。
+failover-partition-unfenced は、分断の経路と修理の経路の両方の反例を出します。`fencing on` にすると、`Promote` が古いプライマリを `believes` から外すので、どちらの経路も消えます。
 
 ## 範囲外
 
-- ネットワーク分断。監視系から見えないが稼働しているプライマリは、まだ表せません。表すには、監視系と各メンバーの間の到達性を基本事象として持つ必要があります。
+- 部分的な分断。分断事象は「監視系からメンバーが見えない」の 1 種類だけです。クライアントの一部からだけ見える、レプリケーションだけが切れる、といった分断はまだ表せません。
 - 時間の長さ。検知の遅れや RTO は、遷移系では順序としてしか現れません。停止時間の長さは静的な検査のフェイルオーバー項が扱います。
 - 強公平。rdra-ish と同じく弱公平だけを扱います。
 - 対称性による状態削減。

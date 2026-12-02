@@ -56,8 +56,13 @@ class System:
     def __init__(self, m, faults, repair_fair, over=None):
         self.m, self.faults, self.repair_fair = m, faults, repair_fair
         self.events = sorted(m.basic)
-        self.fallible = [e for e in self.events if over is None or m.d[e].get("level") == over]
         self.roles = sorted(r for r, v in m.d.items() if v["kind"] == "role" and v.get("mode") == "failover")
+        # a partition event per failover member: the member runs, but the monitor cannot see it
+        self.isolations = [f"Isolate:{c}" for r in self.roles for c in m.members[r]]
+        self.events = self.events + self.isolations
+        self.fallible = [e for e in self.events
+                         if over is None or (over == "partition" and e in self.isolations)
+                         or (e in m.d and m.d[e].get("level") == over)]
 
     def initial(self):
         roles = tuple((self.m.members[r].index(self.m.primary[r]), "serving",
@@ -94,6 +99,9 @@ class System:
         memo[n] = r
         return r
 
+    def visible(self, s, c):
+        return self.up(s, c) and f"Isolate:{c}" not in s[0]
+
     def with_role(self, s, r, new):
         roles = list(s[2])
         roles[self.roles.index(r)] = new
@@ -112,17 +120,17 @@ class System:
             act, phase, believes = self.role_state(s, r)
             members = self.m.members[r]
             fenced = self.m.d[r].get("fencing") == "on"
-            if phase == "serving" and not self.up(s, members[act]):
+            if phase == "serving" and not self.visible(s, members[act]):
                 out.append((f"Detect({r})", True, self.with_role(s, r, (act, "switching", believes))))
             if phase == "switching":
-                if self.up(s, members[act]):
+                if self.visible(s, members[act]):
                     out.append((f"Resume({r})", True, self.with_role(s, r, (act, "serving", believes))))
                 for i, c in enumerate(members):
-                    if i != act and self.up(s, c):
+                    if i != act and self.visible(s, c):
                         nb = frozenset({c}) if fenced else believes | {c}
                         out.append((f"Promote({r},{c})", True, self.with_role(s, r, (i, "serving", nb))))
             for c in believes:
-                if c != members[act] and self.up(s, c):
+                if c != members[act] and self.visible(s, c):
                     out.append((f"StepDown({r},{c})", True, self.with_role(s, r, (act, phase, believes - {c}))))
         return out
 
