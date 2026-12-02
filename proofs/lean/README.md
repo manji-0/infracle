@@ -67,6 +67,8 @@ lake env lean CheckAxioms.lean      # 主定理ごとに #print axioms を出す
 
 `Circuit.eval` は、ゲートを手前から順に評価します。ゲートの読み方 `step` を引数に取ります。構造関数とレベルは、同じ `eval` に別の `step` を渡した結果です。
 
+`Circuit.All P c` は、回路 `c` のすべてのゲートが性質 `P` を満たすことです。`Gate.NoSpare` は、ゲートが容量の余裕を持たないこと (`atLeast` なら `spare = 0`) です。`Circuit.NoSpare c` は、`c` のすべてのゲートが `Gate.NoSpare` であること、つまり `degraded_below` を使わない回路です。
+
 `atLeast` の `spare` を `k` との差で持つのは、`k ≤ m` を型で保証するためです。`m < k` の回路は書けません。DSL の `degraded_below m` は `spare = m - k` に当たります。
 
 ### 設計のノードとゲートの対応
@@ -93,6 +95,8 @@ lake env lean CheckAxioms.lean      # 主定理ごとに #print axioms を出す
 | `Mode.full` | hard とみなす | `k + spare` | 何も欠けていない |
 
 `Circuit.sf md F c i` は、故障集合 `F` の下でゲート `i` が稼働するかを返します。`event` は `F e = false` のとき、`and` は読む辺がすべて稼働しているとき、`atLeast` は必要数以上のメンバーが稼働しているときに真です。`Mode.core` と `Mode.softHard` は、プロトタイプの `up(n, failed, with_soft=False)` と `with_soft=True` に当たります。
+
+`Circuit.Stops md c i F` は、故障集合 `F` がゲート `i` を止めること、つまり `Circuit.sf md F c i = false` です。止める故障集合の全体が、最小カットセットの探索の対象です。
 
 ### レベル
 
@@ -162,7 +166,7 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 - 何も故障していなければ `up`。
 - 2 台の VM のうち 1 台が故障しても `up`。両方が故障すれば `down`。
 - soft のキャッシュだけが故障すれば `degraded`。プロトタイプの `survives(Checkout, LoseCache)` と同じです。キャッシュと VM 2 台が故障すれば `down` で、soft の欠けは hard の欠けを隠しません。
-- 2 台の VM が同じゾーンにあるとき、ゾーンの故障で両方が止まり `down` です。別のゾーンの 3 台目があれば `up` です。
+- 2 台の VM が同じゾーンに置かれているとき、ゾーンの故障で両方が止まり `down` です。ゾーンに置かれていない 3 台目の VM があれば `up` です。
 - `degraded_below 2` のロールは、VM が 1 台欠けると `degraded` です。
 - soft 依存を失ったメンバーは `needs` に数えますが、`up` のメンバーには数えません。
 

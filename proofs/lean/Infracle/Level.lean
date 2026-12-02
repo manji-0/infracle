@@ -1,8 +1,9 @@
 /-!
 # Three availability levels
 
-`down < degraded < up`. A service is `up` when every dependency it needs is up, `degraded`
-when it still delivers its core function but has lost something soft, and `down` otherwise.
+`down < degraded < up`. A service is `up` when nothing is lost, `degraded` when it still
+delivers its core function but has lost something (a soft dependency, or the capacity margin of
+a role), and `down` otherwise. `Infracle/Degraded.lean` makes this precise.
 -/
 
 namespace Infracle

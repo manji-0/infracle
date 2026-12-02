@@ -10,7 +10,7 @@ repeat the verdicts of the prototype's `survives`.
 
 namespace Infracle.Example
 
-/-- Basic events: the zone `z`, two VMs in it, one VM in another zone, and a cache. -/
+/-- Basic events: a zone, three VMs (two are placed in the zone, one is not), and a cache. -/
 inductive Ev where
   | zone | vm1 | vm2 | vm3 | cache
   deriving DecidableEq
@@ -69,7 +69,7 @@ example : circuit.level (failing [vm1, cache]) svc = degraded := by decide +kern
 example : circuit.level (failing [vm1, vm2, cache]) svc = down := by decide +kernel
 -- Losing the shared zone takes both VMs at once: the redundancy was not independent.
 example : circuit.level (failing [zone]) svc = down := by decide +kernel
--- A third VM in another zone survives the zone loss.
+-- A third VM placed outside the zone survives the zone loss.
 example : circuit.level (failing [zone]) svc3 = up := by decide +kernel
 example : circuit.level (failing [zone, cache]) svc3 = degraded := by decide +kernel
 example : circuit.level (failing [zone, vm3]) svc3 = down := by decide +kernel
