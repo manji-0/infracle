@@ -71,7 +71,7 @@ pub enum Gate {
 
 ## P3 時相性質のネイティブ探索器
 
-- [ ] 依存: P1 のマージ
+- [x] 依存: P1 のマージ
 - [ ] ファイル: `crates/infracle-core/src/temporal/`, `crates/infracle-cli/`, `docs/temporal.md`, `samples/failover/`
 - [ ] 変更: [temporal.md](./temporal.md) の遷移系、性質、探索アルゴリズム
 - [ ] 見える結果: `infracle verify samples/failover/` が、フェンシングなしの構成でスプリットブレインの反例を出し、フェンシングありの構成で met を出す
@@ -88,3 +88,13 @@ pub enum Gate {
 - [ ] 依存: P1 のマージ
 - [ ] 変更: Mermaid の構成図、言語サーバー
 - [ ] 検証: 図のスナップショットテスト
+
+## 後続の課題
+
+P1 の実装で見つかった課題です。段階を割り当てるまでここに置きます。
+
+- `--basis sla` では、契約で畳んだノードがドメインを回路から外すので、`survives` と `tolerates(...).over(zone)` が空虚に met になる。警告 `VacuousUnderSla` を出す。
+- `import` は構文解析するだけで、名前解決に使っていない。ディレクトリを読み込むと、同じ id を宣言する 2 ファイル (`samples/checkout/`) が `DuplicateDeclaration` になる。モジュール単位の名前空間を入れる。
+- `bounds:` 行が、コマンドが実際に使う上限だけを示していない。
+- 最小カットセットを組み合わせの列挙で求めているので、`C(n, k)` で遅くなる。BDD から直接取り出す。
+- P4 で、`Gate::Failover` のレベルを定義する。P2 の証明は `Failover` を扱っていない。
