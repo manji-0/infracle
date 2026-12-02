@@ -21,3 +21,5 @@ elab "#check_axioms " ids:ident* : command => do
     logInfoAt id m!"{name} depends on axioms: {used.toList}"
 
 #check_axioms Infracle.Circuit.eval_rel
+#check_axioms Infracle.Circuit.sf_mono
+#check_axioms Infracle.Circuit.stops_upward_closed
