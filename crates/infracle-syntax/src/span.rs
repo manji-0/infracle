@@ -62,6 +62,11 @@ impl SourceMap {
         &self.files[file.0 as usize].text
     }
 
+    /// Whether a file was added under exactly this path.
+    pub fn has_path(&self, path: &str) -> bool {
+        self.files.iter().any(|f| f.path == path)
+    }
+
     pub fn location(&self, span: Span) -> Location {
         let file = &self.files[span.file.0 as usize];
         let start = span.start as usize;

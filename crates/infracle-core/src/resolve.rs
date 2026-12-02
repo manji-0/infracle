@@ -5,15 +5,22 @@ use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::model::*;
 use crate::num::{parse_hours, parse_percent, Ratio};
+use crate::presets::{self, Module};
 use infracle_syntax::{
     self as syntax, Arg, Call, Clause, Decl, Expr, ExprKind, Ident, Item, Predicate, PropertyDecl,
     Span, Value,
 };
 use num_traits::{Signed, Zero};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-/// Parses and resolves a set of `(path, text)` sources into one model.
+/// Parses and resolves a set of `(path, text)` sources into one model. `import` loads the
+/// built-in modules of [`presets::MODULES`].
 pub fn load(sources: Vec<(String, String)>) -> (Model, Vec<Diagnostic>) {
+    load_with(sources, presets::MODULES)
+}
+
+/// [`load`] with the built-in modules `import` may name given by the caller.
+pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, Vec<Diagnostic>) {
     let mut model = Model::default();
     let mut diags = Vec::new();
     let mut files = Vec::new();
@@ -27,11 +34,26 @@ pub fn load(sources: Vec<(String, String)>) -> (Model, Vec<Diagnostic>) {
         );
         files.push(file);
     }
-    let mut r = Resolver {
-        model,
-        diags,
-        first_decl: HashMap::new(),
-    };
+    let mut r = Resolver::new(model);
+    r.diags = diags;
+    let mut builtin: Vec<(String, Decl)> = Vec::new();
+    for file in &files {
+        for import in &file.imports {
+            r.import(import, modules, &mut builtin);
+        }
+    }
+    for file in &files {
+        for item in &file.items {
+            if let Item::Decl(d) = item {
+                if d.kind.name == PROFILE {
+                    r.register_profile(d.id.name.clone(), d);
+                }
+            }
+        }
+    }
+    for (module, d) in &builtin {
+        r.register_profile(format!("{module}.{}", d.id.name), d);
+    }
     for file in &files {
         for item in &file.items {
             if let Item::Decl(d) = item {
@@ -39,6 +61,10 @@ pub fn load(sources: Vec<(String, String)>) -> (Model, Vec<Diagnostic>) {
             }
         }
     }
+    for (module, d) in &builtin {
+        r.declare_profile(d, format!("{module}.{}", d.id.name));
+    }
+    r.check_unused_profiles();
     for file in &files {
         for item in &file.items {
             match item {
@@ -55,6 +81,82 @@ struct Resolver {
     model: Model,
     diags: Vec<Diagnostic>,
     first_decl: HashMap<String, Span>,
+    /// Every profile by key: the bare id for a local one, `module.Id` for a built-in one.
+    profiles: HashMap<String, Profile>,
+    profile_order: Vec<String>,
+    /// The built-in modules some file imports.
+    imported: HashSet<String>,
+    /// The profiles a `from` clause resolved to.
+    used: HashSet<String>,
+}
+
+struct Profile {
+    decl: Decl,
+    /// What `of` names, when it is valid.
+    kind: Option<&'static str>,
+}
+
+const PROFILE: &str = "profile";
+/// The kinds a profile can stand for, and so the kinds that take `from`.
+const PROFILE_KINDS: [&str; 3] = ["component", "role", "domain"];
+/// Clauses only a profile has. They are never inherited.
+const PROFILE_ONLY: [&str; 3] = ["of", "source", "as_of"];
+
+/// The clauses of a declaration kind, or `None` when the kind does not exist.
+fn kind_clauses(kind: &str) -> Option<&'static [&'static str]> {
+    Some(match kind {
+        "domain" => DOMAIN_CLAUSES,
+        "component" => COMPONENT_CLAUSES,
+        "role" => ROLE_CLAUSES,
+        "service" => SERVICE_CLAUSES,
+        "scenario" => SCENARIO_CLAUSES,
+        _ => return None,
+    })
+}
+
+/// The kind a profile's `of` names, or where and why it is wrong.
+fn profile_kind(d: &Decl) -> Result<&'static str, (Span, String)> {
+    let Some(of) = d.clauses.iter().find(|c| c.name.name == "of") else {
+        return Err((
+            d.id.span,
+            format!(
+                "profile `{}` needs `of component`, `of role` or `of domain`",
+                d.id.name
+            ),
+        ));
+    };
+    match &of.value {
+        Value::Ident(k) => PROFILE_KINDS.iter().find(|p| *p == k).copied(),
+        _ => None,
+    }
+    .ok_or((
+        of.value_span,
+        "`of` takes component, role or domain".to_string(),
+    ))
+}
+
+/// Whether `text` is a calendar date written `YYYY-MM-DD`.
+fn valid_date(text: &str) -> bool {
+    let b = text.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let digits = |r: std::ops::Range<usize>| {
+        text.get(r)
+            .filter(|t| t.bytes().all(|c| c.is_ascii_digit()))
+            .and_then(|t| t.parse::<u32>().ok())
+    };
+    let (Some(y), Some(m), Some(d)) = (digits(0..4), digits(5..7), digits(8..10)) else {
+        return false;
+    };
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => 28 + u32::from(leap),
+        _ => return false,
+    };
+    (1..=days).contains(&d)
 }
 
 const DOMAIN_CLAUSES: &[&str] = &["level", "estimate", "mtbf", "mttr", "description"];
@@ -85,25 +187,257 @@ impl Resolver {
         self.diags.push(Diagnostic::new(code, span, message));
     }
 
-    fn declare(&mut self, d: &Decl) {
-        let allowed = match d.kind.name.as_str() {
-            "domain" => DOMAIN_CLAUSES,
-            "component" => COMPONENT_CLAUSES,
-            "role" => ROLE_CLAUSES,
-            "service" => SERVICE_CLAUSES,
-            "scenario" => SCENARIO_CLAUSES,
-            other => {
-                self.err(
+    fn new(model: Model) -> Self {
+        Resolver {
+            model,
+            diags: Vec::new(),
+            first_decl: HashMap::new(),
+            profiles: HashMap::new(),
+            profile_order: Vec::new(),
+            imported: HashSet::new(),
+            used: HashSet::new(),
+        }
+    }
+
+    /// Loads the built-in module an `import` names, once per model.
+    fn import(
+        &mut self,
+        import: &syntax::Import,
+        modules: &[Module],
+        builtin: &mut Vec<(String, Decl)>,
+    ) {
+        let Some(module) = modules.iter().find(|m| m.name == import.path) else {
+            let known: Vec<_> = modules.iter().map(|m| m.name).collect();
+            self.err(
+                Code::UnknownModule,
+                import.span,
+                format!(
+                    "unknown module `{}`; the built-in modules are {}",
+                    import.path,
+                    known.join(", ")
+                ),
+            );
+            return;
+        };
+        if !self.imported.insert(module.name.to_string()) {
+            return;
+        }
+        let id = self
+            .model
+            .sources
+            .add(presets::module_path(module.name), module.source.to_string());
+        let (file, errors) = syntax::parse(id, self.model.sources.text(id));
+        self.diags.extend(
+            errors
+                .into_iter()
+                .map(|e| Diagnostic::new(Code::Syntax, e.span, e.message)),
+        );
+        for import in &file.imports {
+            self.err(
+                Code::UnknownKind,
+                import.span,
+                "a built-in module holds only `module` and `profile`",
+            );
+        }
+        for item in file.items {
+            match item {
+                Item::Decl(d) if d.kind.name == PROFILE => {
+                    builtin.push((module.name.to_string(), d));
+                }
+                Item::Decl(d) => self.err(
                     Code::UnknownKind,
                     d.kind.span,
-                    format!(
-                        "unknown declaration kind `{other}`; expected domain, component, role, service or scenario"
-                    ),
-                );
+                    "a built-in module holds only `module` and `profile`",
+                ),
+                Item::Predicate(p) => self.err(
+                    Code::UnknownKind,
+                    p.span,
+                    "a built-in module holds only `module` and `profile`",
+                ),
+                Item::Property(p) => self.err(
+                    Code::UnknownKind,
+                    p.id.span,
+                    "a built-in module holds only `module` and `profile`",
+                ),
+            }
+        }
+    }
+
+    /// Makes a profile reachable by `from`. The first of two with one key wins.
+    fn register_profile(&mut self, key: String, d: &Decl) {
+        if self.profiles.contains_key(&key) {
+            return;
+        }
+        let kind = profile_kind(d).ok();
+        self.profile_order.push(key.clone());
+        self.profiles.insert(
+            key,
+            Profile {
+                decl: d.clone(),
+                kind,
+            },
+        );
+    }
+
+    /// Checks what a profile says on its own: `of`, the clause names, `source` and `as_of`.
+    /// The values of the node's clauses are checked where `from` uses them, or in
+    /// [`Self::check_unused_profiles`].
+    fn declare_profile(&mut self, d: &Decl, key: String) {
+        if let Some(&first) = self.first_decl.get(&key) {
+            let at = self.model.sources.location(first);
+            self.err(
+                Code::DuplicateDeclaration,
+                d.id.span,
+                format!("`{key}` is already declared at {at}"),
+            );
+            return;
+        }
+        self.first_decl.insert(key, d.id.span);
+        let kind = match profile_kind(d) {
+            Ok(k) => k,
+            Err((span, message)) => {
+                self.err(Code::InvalidClause, span, message);
                 return;
             }
         };
-        let clauses = self.collect_clauses(d, allowed);
+        let mut allowed: Vec<&str> = PROFILE_ONLY.to_vec();
+        allowed.extend(
+            kind_clauses(kind)
+                .unwrap_or_default()
+                .iter()
+                .filter(|c| **c != "description"),
+        );
+        let clauses = self.collect_clauses(d, &allowed);
+        if let Some(c) = clauses.map.get("source") {
+            if !matches!(c.value, Value::Str(_)) {
+                self.err(
+                    Code::InvalidClause,
+                    c.value_span,
+                    "`source` takes a quoted string",
+                );
+            }
+        }
+        if let Some(c) = clauses.map.get("as_of") {
+            if !matches!(&c.value, Value::Str(s) if valid_date(s)) {
+                self.err(
+                    Code::InvalidClause,
+                    c.value_span,
+                    "`as_of` takes a quoted date such as \"2026-12-03\"",
+                );
+            }
+        }
+    }
+
+    /// A profile no `from` uses has its values checked where it is declared.
+    fn check_unused_profiles(&mut self) {
+        for key in self.profile_order.clone() {
+            let profile = &self.profiles[&key];
+            let Some(kind) = profile.kind else { continue };
+            let decl = profile.decl.clone();
+            if self.used.contains(&key) || self.first_decl.get(&key) != Some(&decl.id.span) {
+                continue;
+            }
+            let map = decl
+                .clauses
+                .iter()
+                .filter(|c| !PROFILE_ONLY.contains(&c.name.name.as_str()))
+                .map(|c| (c.name.name.as_str(), c))
+                .collect();
+            let mut scratch = Resolver::new(Model::default());
+            scratch.build(
+                kind,
+                &decl.id.name,
+                decl.label.clone(),
+                decl.id.span,
+                &Clauses { map },
+            );
+            self.diags.extend(scratch.diags);
+        }
+    }
+
+    /// The profile a `from` clause names, as its key and the clauses it passes on.
+    fn inherit(&mut self, d: &Decl, from: &Clause) -> Option<(String, Vec<Clause>)> {
+        let span = from.value_span;
+        let key = match &from.value {
+            Value::Ident(name) => name.clone(),
+            Value::Path(path) => {
+                let module = path.rsplit_once('.').map_or("", |(m, _)| m);
+                if !self.imported.contains(module) {
+                    self.err(
+                        Code::UnknownReference,
+                        span,
+                        format!("module `{module}` is not imported; add `import {module}`"),
+                    );
+                    return None;
+                }
+                path.clone()
+            }
+            _ => {
+                self.err(
+                    Code::InvalidClause,
+                    span,
+                    "`from` takes the name of a profile",
+                );
+                return None;
+            }
+        };
+        let Some(profile) = self.profiles.get(&key) else {
+            let what = if matches!(from.value, Value::Path(_)) {
+                "the module has no profile"
+            } else {
+                "no profile is declared"
+            };
+            self.err(
+                Code::UnknownReference,
+                span,
+                format!("{what} named `{key}`"),
+            );
+            return None;
+        };
+        let kind = profile.kind?;
+        if kind != d.kind.name {
+            self.err(
+                Code::WrongKind,
+                span,
+                format!(
+                    "profile `{key}` is `of {kind}`, but `{}` is a {}",
+                    d.id.name, d.kind.name
+                ),
+            );
+            return None;
+        }
+        let clauses = profile
+            .decl
+            .clauses
+            .iter()
+            .filter(|c| !PROFILE_ONLY.contains(&c.name.name.as_str()))
+            .cloned()
+            .collect();
+        self.used.insert(key.clone());
+        Some((key, clauses))
+    }
+
+    fn declare(&mut self, d: &Decl) {
+        if d.kind.name == PROFILE {
+            self.declare_profile(d, d.id.name.clone());
+            return;
+        }
+        let Some(base) = kind_clauses(&d.kind.name) else {
+            self.err(
+                Code::UnknownKind,
+                d.kind.span,
+                format!(
+                    "unknown declaration kind `{}`; expected domain, component, role, service, scenario or profile",
+                    d.kind.name
+                ),
+            );
+            return;
+        };
+        let mut allowed = base.to_vec();
+        if PROFILE_KINDS.contains(&d.kind.name.as_str()) {
+            allowed.push("from");
+        }
+        let own = self.collect_clauses(d, &allowed);
         let name = d.id.name.clone();
         if let Some(&first) = self.first_decl.get(&name) {
             let at = self.model.sources.location(first);
@@ -115,11 +449,49 @@ impl Resolver {
             return;
         }
         self.first_decl.insert(name.clone(), d.id.span);
-        let label = d.label.clone();
-        let span = d.id.span;
-        let node = match d.kind.name.as_str() {
+        let from = own.map.get("from").copied();
+        let (key, inherited) = from.and_then(|f| self.inherit(d, f)).unwrap_or_default();
+        let mut map = own.map.clone();
+        map.remove("from");
+        for c in &inherited {
+            map.entry(c.name.name.as_str()).or_insert(c);
+        }
+        let before = self.diags.len();
+        let node = self.build(
+            &d.kind.name,
+            &name,
+            d.label.clone(),
+            d.id.span,
+            &Clauses { map },
+        );
+        if let Some(from) = from {
+            let spans: HashSet<Span> = inherited
+                .iter()
+                .flat_map(|c| [c.name.span, c.value_span])
+                .collect();
+            for diag in &mut self.diags[before..] {
+                if spans.contains(&diag.span) {
+                    diag.span = from.value_span;
+                    diag.message.push_str(&format!(" (inherited from `{key}`)"));
+                }
+            }
+        }
+        self.model.names.insert(name, node);
+    }
+
+    /// Reads a declaration's clauses into the model.
+    fn build(
+        &mut self,
+        kind: &str,
+        name: &str,
+        label: String,
+        span: Span,
+        clauses: &Clauses,
+    ) -> Node {
+        let name = name.to_string();
+        match kind {
             "domain" => {
-                let level = self.word(&clauses, "level", None);
+                let level = self.word(clauses, "level", None);
                 if let (Some(l), Some(c)) = (&level, clauses.map.get("level")) {
                     if l == PARTITION {
                         self.err(
@@ -134,7 +506,7 @@ impl Resolver {
                     label,
                     span,
                     level,
-                    figures: self.figures(&clauses, false),
+                    figures: self.figures(clauses, false),
                     parents: Vec::new(),
                 };
                 self.model.domains.push(domain);
@@ -142,7 +514,7 @@ impl Resolver {
             }
             "component" => {
                 let scope = self
-                    .word(&clauses, "scope", Some(&["global", "external"]))
+                    .word(clauses, "scope", Some(&["global", "external"]))
                     .map(|s| {
                         if s == "global" {
                             Scope::Global
@@ -154,9 +526,9 @@ impl Resolver {
                     name: name.clone(),
                     label,
                     span,
-                    ty: self.word(&clauses, "type", None),
+                    ty: self.word(clauses, "type", None),
                     scope,
-                    figures: self.figures(&clauses, true),
+                    figures: self.figures(clauses, true),
                     placed: Vec::new(),
                     requires: Vec::new(),
                 };
@@ -164,9 +536,9 @@ impl Resolver {
                 Node::Component(ComponentId(self.model.components.len() as u32 - 1))
             }
             "role" => {
-                let needs = self.needs(&clauses);
-                let failover = self.word(&clauses, "mode", Some(&["failover"])).is_some();
-                let fencing = self.word(&clauses, "fencing", Some(&["on", "off"]));
+                let needs = self.needs(clauses);
+                let failover = self.word(clauses, "mode", Some(&["failover"])).is_some();
+                let fencing = self.word(clauses, "fencing", Some(&["on", "off"]));
                 if let (Some(_), Some(c)) = (&fencing, clauses.map.get("fencing")) {
                     if !failover {
                         self.err(
@@ -182,8 +554,8 @@ impl Resolver {
                     span,
                     needs,
                     failover,
-                    rto_hours: self.hours(&clauses, "rto", false),
-                    sla: self.percent(&clauses, "sla"),
+                    rto_hours: self.hours(clauses, "rto", false),
+                    sla: self.percent(clauses, "sla"),
                     fencing: fencing.as_deref() == Some("on"),
                     members: Vec::new(),
                     primaries: Vec::new(),
@@ -197,8 +569,8 @@ impl Resolver {
                     name: name.clone(),
                     label,
                     span,
-                    slo: self.percent(&clauses, "slo"),
-                    window_hours: self.hours(&clauses, "window", true),
+                    slo: self.percent(clauses, "slo"),
+                    window_hours: self.hours(clauses, "window", true),
                     requires: Vec::new(),
                 };
                 self.model.services.push(service);
@@ -214,8 +586,7 @@ impl Resolver {
                 self.model.scenarios.push(scenario);
                 Node::Scenario(ScenarioId(self.model.scenarios.len() as u32 - 1))
             }
-        };
-        self.model.names.insert(name, node);
+        }
     }
 
     fn collect_clauses<'a>(&mut self, d: &'a Decl, allowed: &[&str]) -> Clauses<'a> {

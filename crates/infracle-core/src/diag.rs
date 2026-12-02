@@ -16,6 +16,7 @@ pub enum Code {
     UnknownPredicate,
     UnknownMethod,
     UnknownReference,
+    UnknownModule,
     WrongKind,
     BadArity,
     DuplicateDeclaration,

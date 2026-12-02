@@ -28,6 +28,11 @@ enum Command {
     /// Everything: availability, cut sets, every survives and tolerates assertion, and every
     /// property.
     Verify(Run),
+    /// List the profiles of the built-in modules `import` loads.
+    Presets {
+        /// One module, such as `aws`. Without it, every module.
+        module: Option<String>,
+    },
 }
 
 #[derive(Args)]
@@ -75,7 +80,11 @@ fn main() -> ExitCode {
             return ExitCode::from(if e.use_stderr() { 1 } else { 0 });
         }
     };
-    let (mode, run) = match cli.command {
+    let command = match cli.command {
+        Command::Presets { module } => return presets(module.as_deref()),
+        other => other,
+    };
+    let (mode, run) = match command {
         Command::Check { path } => (
             Mode::Check,
             Run {
@@ -90,6 +99,7 @@ fn main() -> ExitCode {
         Command::Avail(r) => (Mode::Avail, r),
         Command::Cuts(r) => (Mode::Cuts, r),
         Command::Verify(r) => (Mode::Verify, r),
+        Command::Presets { .. } => unreachable!(),
     };
     let basis = match run.basis {
         BasisArg::Estimate => Basis::Estimate,
@@ -138,4 +148,28 @@ fn main() -> ExitCode {
     };
     print!("{out}");
     ExitCode::from(code)
+}
+
+fn presets(module: Option<&str>) -> ExitCode {
+    let all = infracle_core::presets::MODULES;
+    let chosen: Vec<_> = match module {
+        None => all.to_vec(),
+        Some(name) => match all.iter().find(|m| m.name == name) {
+            Some(m) => vec![*m],
+            None => {
+                let known: Vec<_> = all.iter().map(|m| m.name).collect();
+                eprintln!(
+                    "error: unknown module `{name}`; the built-in modules are {}",
+                    known.join(", ")
+                );
+                return ExitCode::from(1);
+            }
+        },
+    };
+    let presets = infracle_core::presets::list(&chosen);
+    if presets.is_empty() {
+        println!("no built-in profiles");
+    }
+    print!("{}", render::presets(&presets));
+    ExitCode::SUCCESS
 }

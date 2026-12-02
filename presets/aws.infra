@@ -1,0 +1,66 @@
+// Built-in profiles of the `aws` module, loaded by `import aws`.
+//
+// Only `profile` declarations belong here. Each profile carries `source` (the URL of the
+// vendor's SLA page it was read from) and `as_of` (the date it was read). See
+// docs/presets.md for which clauses a preset may hold.
+
+module aws
+
+profile Ec2Instance "EC2 単一インスタンス" of component
+  type vm  sla 99.5  source "https://aws.amazon.com/compute/sla/"  as_of "2026-12-03"
+profile Ec2MultiAz "EC2 複数 AZ 配置 (リージョン単位)" of role
+  sla 99.99  source "https://aws.amazon.com/compute/sla/"  as_of "2026-12-03"
+profile ElbSingleAz "ELB 単一 AZ ロードバランサー" of component
+  type lb  sla 99.9  source "https://aws.amazon.com/elasticloadbalancing/sla/"  as_of "2026-12-03"
+profile ElbMultiAz "ELB 複数 AZ ロードバランサー" of role
+  sla 99.99  source "https://aws.amazon.com/elasticloadbalancing/sla/"  as_of "2026-12-03"
+profile Route53HostedZone "Route 53 ホストゾーン (GovCloud 以外)" of component
+  type dns  sla 100  source "https://aws.amazon.com/route53/sla/"  as_of "2026-12-03"
+profile RdsSingleAz "RDS Single-DB インスタンス (単一 AZ)" of component
+  type rdbms  sla 99.5  source "https://aws.amazon.com/rds/sla/"  as_of "2026-12-03"
+profile RdsMultiAz "RDS Multi-AZ 配置 (DB インスタンス / DB クラスター)" of role
+  sla 99.95  source "https://aws.amazon.com/rds/sla/"  as_of "2026-12-03"
+profile AuroraSingleAz "Aurora 単一 AZ クラスター" of component
+  type rdbms  sla 99.9  source "https://aws.amazon.com/rds/aurora/sla/"  as_of "2026-12-03"
+profile AuroraMultiAz "Aurora 複数 AZ クラスター" of role
+  sla 99.99  source "https://aws.amazon.com/rds/aurora/sla/"  as_of "2026-12-03"
+profile DynamoDb "DynamoDB 標準 (リージョン)" of component
+  type nosql  sla 99.99  source "https://aws.amazon.com/dynamodb/sla/"  as_of "2026-12-03"
+profile DynamoDbGlobalTables "DynamoDB グローバルテーブル (複数リージョン)" of role
+  sla 99.999  source "https://aws.amazon.com/dynamodb/sla/"  as_of "2026-12-03"
+profile ElastiCacheServerless "ElastiCache Serverless" of component
+  type cache  sla 99.99  source "https://aws.amazon.com/elasticache/sla/"  as_of "2026-12-03"
+profile ElastiCacheMultiAz "ElastiCache (Valkey / Redis OSS) Multi-AZ 構成" of role
+  sla 99.99  source "https://aws.amazon.com/elasticache/sla/"  as_of "2026-12-03"
+profile ElastiCacheCrossAz "ElastiCache for Memcached Cross-AZ 構成" of role
+  sla 99.9  source "https://aws.amazon.com/elasticache/sla/"  as_of "2026-12-03"
+profile ElastiCacheSingleAz "ElastiCache 単一 AZ 構成" of component
+  type cache  sla 99.5  source "https://aws.amazon.com/elasticache/sla/"  as_of "2026-12-03"
+profile S3Standard "S3 Standard" of component
+  type object_store  sla 99.9  source "https://aws.amazon.com/s3/sla/"  as_of "2026-12-03"
+profile S3ExpressOneZone "S3 Express One Zone (単一 AZ)" of component
+  type object_store  sla 99.9  source "https://aws.amazon.com/s3/sla/"  as_of "2026-12-03"
+profile S3StandardIa "S3 Standard-IA / Intelligent-Tiering / Glacier Instant Retrieval" of component
+  type object_store  sla 99.0  source "https://aws.amazon.com/s3/sla/"  as_of "2026-12-03"
+profile S3OneZoneIa "S3 One Zone-IA (単一 AZ)" of component
+  type object_store  sla 99.0  source "https://aws.amazon.com/s3/sla/"  as_of "2026-12-03"
+profile Lambda "Lambda (リージョン)" of component
+  type function  sla 99.95  source "https://aws.amazon.com/lambda/sla/"  as_of "2026-12-03"
+profile EcsTask "ECS / Fargate 単一タスク・Pod" of component
+  type container  sla 99.5  source "https://aws.amazon.com/ecs/sla/"  as_of "2026-12-03"
+profile EcsMultiAz "ECS / Fargate 複数 AZ 配置" of role
+  sla 99.99  source "https://aws.amazon.com/ecs/sla/"  as_of "2026-12-03"
+profile EksControlPlane "EKS コントロールプレーン (Standard)" of component
+  type k8s_control_plane  sla 99.95  source "https://aws.amazon.com/eks/sla/"  as_of "2026-12-03"
+profile EksProvisionedControlPlane "EKS コントロールプレーン (Provisioned)" of component
+  type k8s_control_plane  sla 99.99  source "https://aws.amazon.com/eks/sla/"  as_of "2026-12-03"
+profile NatGateway "NAT Gateway" of component
+  type nat  sla 99.9  source "https://aws.amazon.com/vpc/sla/"  as_of "2026-12-03"
+profile CloudFront "CloudFront" of component
+  type cdn  sla 99.9  source "https://aws.amazon.com/cloudfront/sla/"  as_of "2026-12-03"
+profile ApiGateway "API Gateway (リージョン)" of component
+  type api_gateway  sla 99.95  source "https://aws.amazon.com/api-gateway/sla/"  as_of "2026-12-03"
+profile Sqs "SQS (リージョン)" of component
+  type queue  sla 99.9  source "https://aws.amazon.com/messaging/sla/"  as_of "2026-12-03"
+profile Sns "SNS (リージョン)" of component
+  type pubsub  sla 99.9  source "https://aws.amazon.com/messaging/sla/"  as_of "2026-12-03"

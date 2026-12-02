@@ -13,6 +13,8 @@ pub enum Value {
     Str(String),
     Num(String),
     Ident(String),
+    /// A dotted path such as `aws.RdsMultiAz`.
+    Path(String),
 }
 
 #[derive(Clone, Debug)]

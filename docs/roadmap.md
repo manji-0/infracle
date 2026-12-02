@@ -95,9 +95,9 @@ pub enum Gate {
 
 <!-- derived-from ./presets.md -->
 
-- [ ] 依存: P1 のマージ
-- [ ] 変更: `profile` 宣言、`from` 節、組み込みモジュール `aws` と `gcp` の `import`、`infracle presets`。設計は [presets.md](./presets.md)
-- [ ] 検証: 展開の等価性、既存の照合出力が不変、全プリセットが診断なしで読めて出典と確認日を持つ
+- [x] 依存: P1 のマージ
+- [x] 変更: `profile` 宣言、`from` 節、組み込みモジュール `aws` と `gcp` の `import`、`infracle presets`。設計は [presets.md](./presets.md)
+- [x] 検証: 展開の等価性、既存の照合出力が不変、全プリセットが診断なしで読めて出典と確認日を持つ
 
 ## 後続の課題
 

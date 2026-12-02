@@ -191,12 +191,20 @@ impl Parser {
         while self.starts_clause() {
             let name = self.ident("a clause name")?;
             let (value, value_span) = match self.peek(0) {
-                Some(Tok::Str(_) | Tok::Num(_) | Tok::Ident(_)) => {
+                Some(Tok::Ident(_)) => {
+                    let (path, span) = self.dotted("a clause value")?;
+                    let v = if path.contains('.') {
+                        Value::Path(path)
+                    } else {
+                        Value::Ident(path)
+                    };
+                    (v, span)
+                }
+                Some(Tok::Str(_) | Tok::Num(_)) => {
                     let t = self.bump();
                     let v = match t.tok {
                         Tok::Str(s) => Value::Str(s),
                         Tok::Num(s) => Value::Num(s),
-                        Tok::Ident(s) => Value::Ident(s),
                         _ => unreachable!(),
                     };
                     (v, t.span)
@@ -410,6 +418,18 @@ mod tests {
         assert_eq!(f.items.len(), 2);
         let Item::Decl(d) = &f.items[0] else { panic!() };
         assert_eq!(d.clauses.len(), 2);
+    }
+
+    #[test]
+    fn a_clause_value_may_be_a_dotted_path() {
+        let (f, errs) =
+            parse_str("role R \"r\" from aws.RdsMultiAz needs 1\ncomponent C \"c\" from P\n");
+        assert!(errs.is_empty(), "{errs:?}");
+        let Item::Decl(d) = &f.items[0] else { panic!() };
+        assert_eq!(d.clauses[0].value, Value::Path("aws.RdsMultiAz".into()));
+        assert_eq!(d.clauses.len(), 2);
+        let Item::Decl(d) = &f.items[1] else { panic!() };
+        assert_eq!(d.clauses[0].value, Value::Ident("P".into()));
     }
 
     #[test]

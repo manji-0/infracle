@@ -95,6 +95,28 @@ component Db1 "RDS (1a)" from aws.RdsSingleAz  mtbf "2000h" mttr "1h"
 
 `--basis sla` では、プロファイルの値だけで計算できます。
 
+### サンプルでの結果
+
+`samples/presets/checkout-aws.infra` は、`samples/checkout/checkout-fixed.infra` の契約値を `aws` のプリセットに置き換えたモデルです。見積もりの値は元のまま、`from` の隣に書いています。
+
+| 基底 | 稼働率 | SLO 99.9% | `survives(Checkout, LoseAz1)` | `tolerates(Checkout, 1).over(zone)` |
+|---|---|---|---|---|
+| `estimate` | 99.93809% | met | met | met |
+| `sla` | 99.88644% | unmet | not decided (`VacuousUnderSla`) | not decided (`VacuousUnderSla`) |
+
+`estimate` 基底の値は、元のモデルと同じです。NAT ゲートウェイの `estimate` を消すと、稼働率と SLO は `not decided (no figure for NatA, NatB)` になります。
+
+## 同梱しているプリセット
+
+`aws` に 29 件、`gcp` に 33 件あります。値はすべて、2026-12-03 に各社の SLA ページから取得した文面で確かめました。一覧は `infracle presets` で見られます。
+
+- 契約がゾーンやリージョンをまたぐ配置を条件にしているものは `of role` です。例: EC2 のリージョン単位、ELB、RDS、Aurora、ElastiCache の Multi-AZ、Compute Engine の複数ゾーン、Cloud SQL の HA、DynamoDB のグローバルテーブル、Spanner と Firestore のマルチリージョン。
+- リージョン単位やプロジェクト単位で測り、ゾーンを条件にしないマネージドサービスは `of component` です。例: DynamoDB、S3、Lambda、Cloud Run、Pub/Sub、Cloud Storage、Cloud NAT。これらをゾーンのドメインに `placed` すると、`--basis sla` でそのゾーンを吸収します。リージョンのドメインに置いてください。
+- AWS のページのいくつかは、約束を返金の表でだけ示します。「Less than X%」の最初の行の X を約束の値として読みました。
+- GCP の表は「Cloud Regions (excluding Stockholm)」の値です。ストックホルムの値や GovCloud の値は入れていません。
+- Route 53 と Cloud DNS は `sla 100` です。`--basis sla` では故障しない事象になります。
+- 入れなかったもの: SLA の対象から外されている構成 (Cloud SQL の単一ゾーン、共有コアなど)、ページに値のない構成 (Memorystore Basic Tier)、旧世代や代表的でないもの (ElastiCache の旧世代 Multi-AZ、Pub/Sub Lite など)。
+
 ## CLI
 
 `infracle presets [<module>]` は組み込みプロファイルを一覧します。モジュールを省くとすべてを出します。各行は修飾名、`of`、ラベル、節の値、`source`、`as_of` です。
