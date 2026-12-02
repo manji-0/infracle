@@ -134,3 +134,16 @@ fn a_syntax_error_is_reported_with_its_position() {
     assert!(has(&run.stdout, 2, 1, "error", "Syntax"), "{}", run.stdout);
     assert_eq!(run.code, 1);
 }
+
+#[test]
+fn a_usage_error_exits_1_not_2() {
+    let run = infracle(&[
+        "verify",
+        &sample("shared-zone/shared-zone.infra"),
+        "--basis",
+        "bogus",
+    ]);
+    assert_eq!(run.code, 1);
+    assert_eq!(infracle(&["verify"]).code, 1);
+    assert_eq!(infracle(&["--help"]).code, 0);
+}

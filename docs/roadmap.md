@@ -16,7 +16,7 @@
 
 | 段階 | 内容 | 依存 | 触るファイル |
 |---|---|---|---|
-| P1 | 構文、静的検査、構造関数、稼働率、カットセット、アサーション、CLI | なし | `Cargo.toml`, `crates/`, `tests/`, `docs/language-reference.md`, `docs/cli-reference.md` |
+| P1 | 構文、静的検査、構造関数、稼働率、カットセット、アサーション、CLI | なし | `Cargo.toml`, `crates/`, `scripts/gen-oracle.sh`, `docs/language-reference.md`, `docs/cli-reference.md` |
 | P2 | Lean 4 による構造関数と縮退の意味論の証明 | なし | `proofs/lean/` |
 | P3 | 時相性質のネイティブ探索器 | P1 | `crates/infracle-core/src/temporal/`, `crates/infracle-cli/`, `docs/temporal.md`, `samples/` |
 | P4 | 縮退の Rust 実装 | P1, P2 | `crates/infracle-core/`, `docs/language-reference.md` |

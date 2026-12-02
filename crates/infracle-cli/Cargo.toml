@@ -10,7 +10,6 @@ name = "infracle"
 path = "src/main.rs"
 
 [dependencies]
-infracle-syntax = { path = "../infracle-syntax" }
 infracle-core   = { path = "../infracle-core" }
 clap    = { workspace = true }
 walkdir = { workspace = true }

@@ -13,14 +13,6 @@ pub enum Node {
     Scenario(ScenarioId),
 }
 
-/// Something that can `requires` a role.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Requirer {
-    Component(ComponentId),
-    Role(RoleId),
-    Service(ServiceId),
-}
-
 #[derive(Clone, Debug)]
 pub struct Dep {
     pub target: RoleId,
@@ -184,14 +176,6 @@ impl Model {
                 sla: self.role(r).sla.clone(),
                 ..Figures::default()
             },
-        }
-    }
-
-    pub fn requires_of(&self, r: Requirer) -> &[Dep] {
-        match r {
-            Requirer::Component(c) => &self.component(c).requires,
-            Requirer::Role(r) => &self.role(r).requires,
-            Requirer::Service(s) => &self.service(s).requires,
         }
     }
 }

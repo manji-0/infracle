@@ -1,7 +1,7 @@
 # infracle CLI リファレンス
 
 <!-- constrained-by ./design.md#検査 -->
-<!-- derived-from ./language-reference.md -->
+<!-- constrained-by ./design.md#出力の約束 -->
 
 この文書は `infracle` コマンドのサブコマンド、フラグ、終了コード、出力の形を定めます。言語の構文は [language-reference.md](./language-reference.md) にあります。
 
@@ -36,7 +36,7 @@ infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 | コード | 意味 |
 |---|---|
 | 0 | すべての判定が met で、数値の欠けも上限超えもない |
-| 1 | unmet の判定が 1 つ以上ある、またはエラー (診断のエラー、読み込めないファイル) がある |
+| 1 | unmet の判定が 1 つ以上ある、またはエラー (診断のエラー、読み込めないファイル、フラグや引数の誤り) がある |
 | 2 | not decided が 1 つ以上あり、unmet はない |
 
 unmet は not decided より優先します。`not decided` を `met` とみなすことはありません。数値を出せない稼働率、フェイルオーバー項、カットセットも not decided に数えます。
