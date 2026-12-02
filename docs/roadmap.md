@@ -1,0 +1,90 @@
+# infracle 実装計画
+
+<!-- derived-from ./design.md -->
+
+この計画は、[design.md](./design.md) の設計を Rust のツールとして段階的に実装する順序を定めます。各段階は、検証できる 1 つの変更です。段階を終えるたびに、その段階が書いた文書と、この計画のチェックボックスを更新します。
+
+## 決まったこと
+
+2026-12-03 に operator が次を決めました。
+
+- 時相性質の検証を含めます。rdra-ish と同じく、TLC に頼らないネイティブの探索器を実装します。設計は [temporal.md](./temporal.md) にあります。
+- 縮退の意味論は、Lean 4 で安全性を証明してから Rust に実装します。実装するかどうかは段階ごとに判断します。
+- 実装は文書を書きながら段階的に進めます。
+
+## 段階と依存
+
+| 段階 | 内容 | 依存 | 触るファイル |
+|---|---|---|---|
+| P1 | 構文、静的検査、構造関数、稼働率、カットセット、アサーション、CLI | なし | `Cargo.toml`, `crates/`, `tests/`, `docs/language-reference.md`, `docs/cli-reference.md` |
+| P2 | Lean 4 による構造関数と縮退の意味論の証明 | なし | `proofs/lean/` |
+| P3 | 時相性質のネイティブ探索器 | P1 | `crates/infracle-core/src/temporal/`, `crates/infracle-cli/`, `docs/temporal.md`, `samples/` |
+| P4 | 縮退の Rust 実装 | P1, P2 | `crates/infracle-core/`, `docs/language-reference.md` |
+| P5 | 図、LSP | P1 | `crates/infracle-emit/`, `crates/infracle-lsp/` |
+
+P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
+
+## 共通の形
+
+<!-- constrained-by ./design.md#意味論の核-基本事象と構造関数 -->
+
+すべての検査は 1 つの `Circuit` を読みます。`Circuit` は、モデルから作るゲートの有向非巡回グラフです。
+
+```rust
+pub enum Gate {
+	Event(EventId),                          // 基本事象が稼働している
+	And(Vec<GateId>),
+	AtLeast { k: u32, of: Vec<GateId> },     // k-of-n
+	Failover { role: RoleId, members: Vec<GateId>, primary: usize },
+}
+```
+
+- 静的な検査 (稼働率、カットセット、`survives`、`tolerates`) は、`Failover` を `AtLeast { k: needs }` として読みます。
+- P3 の探索器は、`Failover` をロールの状態 (現用系、切替中か) から読みます。こうすると、静的な検査と時相の検査が同じ回路を共有します。
+- `Circuit` は基底 (`estimate` または `sla`) と soft 依存の扱い (hard のみ、または soft も hard とみなす) の組ごとに 1 つ作ります。
+
+数値は有理数で厳密に扱います。百分率の文字列は有理数に直接変換し、浮動小数点を経由しません。
+
+## P1 構文と静的検査
+
+- [ ] 依存: なし
+- [ ] ファイル: `Cargo.toml`, `crates/infracle-syntax/`, `crates/infracle-core/`, `crates/infracle-cli/`, `tests/`, `docs/language-reference.md`, `docs/cli-reference.md`
+- [ ] 変更: `.infra` を読み、`check`、`avail`、`cuts`、`verify` を実行する CLI `infracle`
+- [ ] 見える結果: `infracle verify samples/checkout/checkout.infra` が、プロトタイプと同じ数値と判定を出す
+- [ ] 検証: 全サンプルの `// expect` 行と CLI の判定を照合する統合テスト。プロトタイプの出力との数値照合。数値の欠け、`mtbf` の欠け、`requires` の閉路の 3 つの制御
+
+## P2 Lean 4 による証明
+
+- [ ] 依存: なし
+- [ ] ファイル: `proofs/lean/`
+- [ ] 変更: 構造関数と 3 値の縮退レベルを Lean 4 で定義し、性質を証明する
+- [ ] 見える結果: `lake build` が `sorry` なしで通る
+- [ ] 検証: `lake build` の終了コード 0。`grep -r sorry proofs/lean` が空。証明した定理の一覧を `proofs/lean/README.md` に書く
+
+証明する性質は次のとおりです。
+
+1. 構造関数は故障集合について単調である。故障を増やしても、停止したノードは稼働に戻らない。最小カットセットを大きさの昇順に列挙する手順は、この性質に依存する。
+2. 3 値レベル (down < degraded < up) は故障集合について単調である。
+3. レベルが degraded 以上であることは、hard 依存だけの構造関数が真であることと同値である。
+4. レベルが up であることは、soft 依存も hard とみなした構造関数が真であることと同値である。
+5. 容量の縮退 (`needs k`、`degraded_below m`。メンバーが m 台未満なら degraded) を加えても、性質 2 から 4 が成り立つ。
+
+## P3 時相性質のネイティブ探索器
+
+- [ ] 依存: P1 のマージ
+- [ ] ファイル: `crates/infracle-core/src/temporal/`, `crates/infracle-cli/`, `docs/temporal.md`, `samples/failover/`
+- [ ] 変更: [temporal.md](./temporal.md) の遷移系、性質、探索アルゴリズム
+- [ ] 見える結果: `infracle verify samples/failover/` が、フェンシングなしの構成でスプリットブレインの反例を出し、フェンシングありの構成で met を出す
+- [ ] 検証: 反例の自己検査 (再生と公平性の検査)。小さなモデルで、全状態を列挙する素朴な検査器との判定照合
+
+## P4 縮退の Rust 実装
+
+- [ ] 依存: P1 と P2 のマージ
+- [ ] 変更: P2 で証明した 3 値レベルを `Circuit` の評価に入れる。`survives` の degraded 判定を、soft 依存の 2 回評価からレベル評価に置き換える
+- [ ] 検証: P2 の性質 3 と 4 を、ランダムなモデルに対するプロパティテストで Rust 側でも確かめる
+
+## P5 図と LSP
+
+- [ ] 依存: P1 のマージ
+- [ ] 変更: Mermaid の構成図、言語サーバー
+- [ ] 検証: 図のスナップショットテスト
