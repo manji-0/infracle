@@ -21,6 +21,7 @@
 | P3 | 時相性質のネイティブ探索器 | P1 | `crates/infracle-core/src/temporal/`, `crates/infracle-cli/`, `docs/temporal.md`, `samples/` |
 | P4 | 縮退の Rust 実装 | P1, P2 | `crates/infracle-core/`, `docs/language-reference.md` |
 | P5 | 図、LSP | P1 | `crates/infracle-emit/`, `crates/infracle-lsp/` |
+| P6 | プロファイルと組み込みプリセット (`profile`、`from`、`import aws`) | P1 | `crates/infracle-syntax/`, `crates/infracle-core/src/resolve.rs`, `crates/infracle-cli/`, `presets/`, `docs/presets.md` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -89,6 +90,14 @@ pub enum Gate {
 - [ ] 依存: P1 のマージ
 - [ ] 変更: Mermaid の構成図、言語サーバー
 - [ ] 検証: 図のスナップショットテスト
+
+## P6 プロファイルと組み込みプリセット
+
+<!-- derived-from ./presets.md -->
+
+- [ ] 依存: P1 のマージ
+- [ ] 変更: `profile` 宣言、`from` 節、組み込みモジュール `aws` と `gcp` の `import`、`infracle presets`。設計は [presets.md](./presets.md)
+- [ ] 検証: 展開の等価性、既存の照合出力が不変、全プリセットが診断なしで読めて出典と確認日を持つ
 
 ## 後続の課題
 
