@@ -108,7 +108,7 @@ component Db1 "RDS (1a)" from aws.RdsSingleAz  mtbf "2000h" mttr "1h"
 
 ## 同梱しているプリセット
 
-`aws` に 29 件、`gcp` に 33 件あります。値はすべて、2026-12-03 に各社の SLA ページから取得した文面で確かめました。一覧は `infracle presets` で見られます。
+`aws` に 29 件、`gcp` に 33 件あります。値はすべて、2026-12-03 に各社の SLA ページから取得した文面で確かめました。一覧は `infracle presets` で見られます。各値の引用文と URL、入れなかったサービスとその理由は [presets/SOURCES.md](../presets/SOURCES.md) にあります。
 
 - 契約がゾーンやリージョンをまたぐ配置を条件にしているものは `of role` です。例: EC2 のリージョン単位、ELB、RDS、Aurora、ElastiCache の Multi-AZ、Compute Engine の複数ゾーン、Cloud SQL の HA、DynamoDB のグローバルテーブル、Spanner と Firestore のマルチリージョン。
 - リージョン単位やプロジェクト単位で測り、ゾーンを条件にしないマネージドサービスは `of component` です。例: DynamoDB、S3、Lambda、Cloud Run、Pub/Sub、Cloud Storage、Cloud NAT。これらをゾーンのドメインに `placed` すると、`--basis sla` でそのゾーンを吸収します。リージョンのドメインに置いてください。

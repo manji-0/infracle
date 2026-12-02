@@ -60,10 +60,10 @@ profile MemorystoreClusterMultiZone "Memorystore for Redis Cluster / Valkey HA (
   sla 99.99  source "https://cloud.google.com/memorystore/sla"  as_of "2026-12-03"
 profile MemorystoreClusterSingleZone "Memorystore for Redis Cluster / Valkey HA (単一ゾーン)" of component
   type cache  sla 99.9  source "https://cloud.google.com/memorystore/sla"  as_of "2026-12-03"
-profile MemorystoreRedisStandard "Memorystore for Redis Standard Tier" of role
-  sla 99.9  source "https://cloud.google.com/memorystore/sla"  as_of "2026-12-03"
-profile MemorystoreMemcached "Memorystore for Memcached" of component
+profile MemorystoreRedisStandard "Memorystore for Redis Standard Tier インスタンス" of component
   type cache  sla 99.9  source "https://cloud.google.com/memorystore/sla"  as_of "2026-12-03"
+profile MemorystoreMemcached "Memorystore for Memcached (2 ゾーン以上に分散)" of role
+  sla 99.9  source "https://cloud.google.com/memorystore/sla"  as_of "2026-12-03"
 profile FirestoreRegional "Firestore リージョン" of component
   type nosql  sla 99.99  source "https://cloud.google.com/firestore/sla"  as_of "2026-12-03"
 profile FirestoreMultiRegion "Firestore マルチリージョン" of role

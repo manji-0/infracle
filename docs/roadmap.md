@@ -103,7 +103,7 @@ pub enum Gate {
 
 P1 と P3 の実装で見つかった課題です。段階を割り当てるまでここに置きます。
 
-- `import` は構文解析するだけで、名前解決に使っていない。ディレクトリを読み込むと、同じ id を宣言する複数のファイル (`samples/checkout/`、`samples/failover/`) が `DuplicateDeclaration` になる。モジュール単位の名前空間を入れる。
+- `import` が解決するのは組み込みモジュール (`aws`、`gcp`) だけで、利用者のファイルは読めない。ディレクトリを読み込むと、同じ id を宣言する複数のファイル (`samples/checkout/`、`samples/failover/`) が `DuplicateDeclaration` になる。モジュール単位の名前空間と、利用者モジュールの `import` を入れる。
 - `bounds:` 行が、コマンドが実際に使う上限だけを示していない。
 - 最小カットセットを組み合わせの列挙で求めているので、`C(n, k)` で遅くなる。BDD から直接取り出す。
 - P4 で、`Gate::Failover` のレベルを定義する。P2 の証明は `Failover` を扱っていない。
