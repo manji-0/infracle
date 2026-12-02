@@ -7,7 +7,7 @@ use infracle_core::model::Assertion;
 use infracle_core::num::{exact, fixed, percent, Ratio};
 use infracle_core::{
     Analysis, AssertionReport, AvailReport, Basis, Bounds, Counterexample, Diagnostic, Level,
-    Model, NotDecided, Verdict,
+    Model, NotDecided, Severity, Verdict,
 };
 use num_traits::One;
 use std::fmt::Write;
@@ -24,8 +24,11 @@ pub fn bounds_line(mode: Mode, basis: Basis, b: Bounds) -> String {
     )
 }
 
+/// Errors first, then in source order.
 pub fn diagnostics(model: &Model, diags: &[Diagnostic]) -> String {
-    diags
+    let mut sorted: Vec<&Diagnostic> = diags.iter().collect();
+    sorted.sort_by_key(|d| (d.severity() != Severity::Error, d.span.file, d.span.start));
+    sorted
         .iter()
         .map(|d| format!("{}\n", d.render(&model.sources)))
         .collect()

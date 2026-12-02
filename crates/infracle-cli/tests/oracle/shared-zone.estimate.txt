@@ -1,0 +1,13 @@
+
+service Api "API"
+  basic events:            3: Az1, Vm1, Vm2
+  availability (exact):    99.94990%
+  failover rto term:       0.00000%
+  availability with rto:   99.94990%
+  full (soft deps up):     99.94990%
+  slo 99.99% / 30d: unmet  (expected downtime 21.6 min, budget 4.3 min)
+  minimal cut sets (size <= 3): 2
+    {Az1}
+    {Vm1, Vm2}
+
+tolerates(Api, 1): unmet  counterexample {Az1}

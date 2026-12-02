@@ -369,3 +369,66 @@ impl<'m> Analysis<'m> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resolve::load;
+
+    fn model_of(text: &str) -> Model {
+        let (model, diags) = load(vec![("t.infra".into(), text.into())]);
+        assert!(diags.is_empty(), "{diags:?}");
+        model
+    }
+
+    #[test]
+    fn the_bdd_agrees_with_the_circuit_on_every_failure_set() {
+        let text = include_str!("../../../samples/checkout/checkout-fixed.infra");
+        let model = model_of(text);
+        for basis in [Basis::Estimate, Basis::Sla] {
+            let checked = Checked::new(&model, Vec::new()).unwrap();
+            let a = Analysis::new(&checked, basis, Bounds::default());
+            let s = ServiceId(0);
+            let (bdd, root) = a.service_function(&a.hard, s).unwrap();
+            let gate = a.hard.root(Node::Service(s));
+            let events = a.hard.support(gate);
+            for mask in 0u32..1 << events.len() {
+                let down = |e: EventId| {
+                    events
+                        .iter()
+                        .position(|&x| x == e)
+                        .is_some_and(|i| mask >> i & 1 == 1)
+                };
+                assert_eq!(
+                    bdd.eval(root, &|e| !down(e)),
+                    a.hard.eval(gate, &down, None),
+                    "{basis:?} mask {mask:b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_role_override_replaces_the_member_count() {
+        let text = include_str!("../../../samples/checkout/checkout-fixed.infra");
+        let model = model_of(text);
+        let checked = Checked::new(&model, Vec::new()).unwrap();
+        let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
+        let c = a.hard_circuit();
+        let root = c.root(Node::Service(ServiceId(0)));
+        let database = RoleId(
+            model
+                .roles
+                .iter()
+                .position(|r| r.name == "Database")
+                .unwrap() as u32,
+        );
+        let none_down = |_: EventId| false;
+        assert!(c.eval(root, &none_down, None));
+        assert!(!c.eval(
+            root,
+            &none_down,
+            Some(&|r| (r == database).then_some(false))
+        ));
+    }
+}
