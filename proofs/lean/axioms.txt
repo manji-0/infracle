@@ -1,0 +1,11 @@
+'Infracle.Circuit.eval_rel' does not depend on any axioms
+'Infracle.Circuit.sf_mono' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.stops_upward_closed' depends on axioms: [propext, Quot.sound]
+'Infracle.Gate.atLeast_level_ge_iff' depends on axioms: [propext]
+'Infracle.Circuit.degraded_le_level_iff' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.level_eq_up_iff' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.level_mono' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.level_eq_ite' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.sf_full_le_sf_core' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.sf_full_eq_sf_softHard' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.level_eq_up_iff_softHard' depends on axioms: [propext, Quot.sound]

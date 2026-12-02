@@ -15,7 +15,9 @@ import Infracle.Structure
 * A basic event is `down` when it failed and `up` otherwise.
 
 Operationally, `degraded` means the service still delivers its core function (every hard
-dependency holds) while something soft is lost.
+dependency holds and every role has its `needs` members) while something is lost: a soft
+dependency, or the capacity margin of a role. Formally it is `Mode.core` true and `Mode.full`
+false (`level_eq_ite`).
 -/
 
 namespace Infracle

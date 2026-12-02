@@ -104,9 +104,8 @@ def Stops {E : Type} {n : Nat} (md : Mode) (c : Circuit E n) (i : Fin n)
   c.sf md F i = false
 
 /-- The sets that stop a gate are closed upward: a superset of a stopping set stops the gate.
-Minimal-cut-set enumeration by increasing size relies on this. It discards a candidate that
-contains a cut already found, because that candidate stops the gate and is not minimal; and it
-may stop growing a set once it stops the gate. -/
+Minimal-cut-set enumeration by increasing size relies on this. A candidate that contains a cut
+already found stops the gate, so it is not minimal and can be skipped. -/
 theorem stops_upward_closed {E : Type} {n : Nat} (md : Mode) {F G : E → Bool}
     (hFG : FailSubset F G) (c : Circuit E n) (i : Fin n) :
     Stops md c i F → Stops md c i G := by
