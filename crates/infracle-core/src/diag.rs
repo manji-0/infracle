@@ -25,6 +25,7 @@ pub enum Code {
     PrimaryMissing,
     PrimaryAmbiguous,
     RtoMissing,
+    FailoverNeedsOne,
     UnplacedComponent,
     OrphanComponent,
     VacuousScenario,

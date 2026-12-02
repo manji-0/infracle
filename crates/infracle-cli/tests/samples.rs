@@ -66,5 +66,5 @@ fn every_sample_meets_its_expect_header() {
             checked += 1;
         }
     }
-    assert!(checked >= 10, "only {checked} expect items found");
+    assert!(checked >= 35, "only {checked} expect items found");
 }

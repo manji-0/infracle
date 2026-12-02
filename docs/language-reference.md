@@ -28,20 +28,23 @@
 
 kind にない名前は `UnknownKind` です。kind に許されない節は `UnknownClause` です。
 
+`property` は宣言の kind ではありません。`property <Id> "Label"` の次に形を 1 つ書く文で、[性質](#性質)に書きます。性質の Id も同じ名前空間にあります。
+
 ### 節
 
 | 節 | 値の型 | 意味 | 既定 |
 |---|---|---|---|
-| `level` | 語 | ドメインの階層名。`tolerates(...).over(level)` が読む | なし |
+| `level` | 語 | ドメインの階層名。`tolerates(...).over(level)` と性質の `.over(level)` が読む。`partition` は分断のために予約されていて、使えない | なし |
 | `type` | 語 | コンポーネントの種別。計算は読まない | なし |
 | `scope` | `global` または `external` | ドメインに置かないことが意図どおりであると示す。`UnplacedComponent` を抑える | なし |
 | `sla` | 百分率 | ベンダー契約の稼働率。`--basis sla` の入力 | なし |
 | `estimate` | 百分率 | 稼働確率の見積もり。`--basis estimate` の入力 | なし |
 | `mtbf` | 時間 | 平均故障間隔。0 より大きい | なし |
 | `mttr` | 時間 | 平均復旧時間。0 以上 | なし |
-| `needs` | 1 以上の整数 | 稼働に必要なメンバー数 | 1 |
+| `needs` | 1 以上の整数 | 稼働に必要なメンバー数。`mode failover` のロールでは 1 でなければならない | 1 |
 | `mode` | `failover` | ロールの冗長方式。`failover` のとき `.primary()` と `rto` が要る | なし |
 | `rto` | 時間 | プライマリの故障ごとに起きる停止の長さ | なし |
+| `fencing` | `on` または `off` | 昇格のとき、分断で見えない古いプライマリも確実に止められるか。`mode failover` のロールにだけ書ける。`on` と書いてよいのは、止める指示が分断された同じネットワークを通らない場合だけ | `off` |
 | `slo` | 百分率 | サービスの目標稼働率 | なし |
 | `window` | 時間 | SLO の計測期間。0 より大きい | `30d` |
 | `description` | 文字列 | 説明。検査は読まない | なし |
@@ -112,6 +115,42 @@ kind にない名前は `UnknownKind` です。kind に許されない節は `Un
 
 `tolerates(S, n)` は、大きさ n 以下の最小カットセットがないときに met です。`.over(level)` を付けると、`level` を持つドメインだけを故障させ、他の基本事象は稼働したままにします。n は `--max-cut` と無関係に、n まで探索します。
 
+## 性質
+
+<!-- constrained-by ./temporal.md#遷移系 -->
+<!-- constrained-by ./temporal.md#言語への追加 -->
+
+性質は、障害、修理、フェイルオーバーの順序に対する問いです。`property <Id> "Label"` の次に、形を 1 つ書きます。形とチェーンは複数行にまたがれます。
+
+```text
+property NoSplitBrain "注文 DB の書き込み先は常に 1 つ"
+  single_active(Database)
+
+property CheckoutSelfHeals "1 ゾーンの障害は修理なしで戻る"
+  recovers(Checkout).without(repair).over(zone).faults(1)
+
+property ZonesStand "1 回の障害で両方のゾーンは落ちない"
+  always(up(Az1) or up(Az2))
+```
+
+| 形 | 引数 | 意味 | 種類 |
+|---|---|---|---|
+| `single_active(Role)` | `mode failover` のロール | どの到達可能な状態でも、自分が現用系だと信じていて、稼働中のメンバーは 1 つ以下。分断で見えないメンバーも数える | 安全性 |
+| `always(expr)` | 条件 | どの到達可能な状態でも `expr` が真 | 安全性 |
+| `recovers(Node)` | `domain`、`component`、`role`、`service` | `Node` が停止している状態から、必ず `Node` が稼働する状態に至る | 活性 |
+
+`expr` は `up(Node)`、`down(Node)`、`not`、`and`、`or`、括弧で書きます。`not` が最も強く、次に `and`、最後に `or` の順に結合します。`up(Node)` と `down(Node)` の `Node` は、`domain`、`component`、`role`、`service` のいずれかです。
+
+| チェーンメソッド | 付く形 | 意味 | 既定 |
+|---|---|---|---|
+| `.faults(n)` | すべて | 起きる故障の数を n 以下にする | `--faults` の値 |
+| `.over(level)` | すべて | 故障を、その `level` を持つドメインに限る。`.over(partition)` は、監視系からメンバーが見えなくなる事象 `Isolate:m` だけに限る | すべての基本事象と分断事象 |
+| `.without(repair)` | `recovers` | 修理を弱公平の対象から外す。修理が起きない振る舞いも反例になる | 修理は弱公平 |
+
+同じメソッドを 2 度書くと `InvalidClause` です。形にないメソッドは `UnknownMethod` です。`.over(level)` の `level` を宣言するドメインがなければ `UnknownReference` です。`single_active` の引数が `mode failover` でないロールなら `WrongKind` です。
+
+性質の検査は、`--basis` に関係なく `estimate` 基底の構造を読み、soft 依存を数えません。`sla` 基底は契約を持つロールを 1 つの基本事象に畳むので、フェイルオーバーの状態を持てないからです。数値の欠けは性質の判定に影響しません。判定の定義は [temporal.md](./temporal.md) にあります。
+
 ## 診断
 
 診断は `path:line:col: severity[Code]: message` の形で出ます。エラーが 1 つでもあると、`avail`、`cuts`、`verify` は数値を計算せず、終了コード 1 で止まります。
@@ -121,8 +160,8 @@ kind にない名前は `UnknownKind` です。kind に許されない節は `Un
 | `Syntax` | エラー | 字句または構文の誤り。次の行頭から読み直し、続きの誤りも報告する |
 | `UnknownKind` | エラー | 宣言の kind が 5 つのどれでもない |
 | `UnknownClause` | エラー | kind に許されない節 |
-| `InvalidClause` | エラー | 節の値が型に合わない、または節が重複している |
-| `UnknownPredicate` | エラー | 述語の名前がない |
+| `InvalidClause` | エラー | 節の値が型に合わない、節が重複している、`mode failover` でないロールの `fencing`、または `partition` というレベル名 |
+| `UnknownPredicate` | エラー | 述語の名前がない。性質の形の名前を `property` なしで書いた場合も含む |
 | `UnknownMethod` | エラー | 述語にないチェーンメソッド |
 | `UnknownReference` | エラー | 宣言のない名前、または宣言のない `level` |
 | `WrongKind` | エラー | 引数の kind が述語のシグネチャに合わない |
@@ -134,6 +173,7 @@ kind にない名前は `UnknownKind` です。kind に許されない節は `Un
 | `PrimaryMissing` | エラー | `mode failover` なのに `.primary()` がないロール |
 | `PrimaryAmbiguous` | エラー | `.primary()` が 2 つ以上あるロール |
 | `RtoMissing` | エラー | `mode failover` なのに `rto` がないロール |
+| `FailoverNeedsOne` | エラー | `mode failover` なのに `needs` が 1 でないロール |
 | `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
 | `OrphanComponent` | 警告 | どのロールにも属さないコンポーネント |
 | `VacuousScenario` | 警告 | どのサービスの台にも当たる基本事象を持たないシナリオ |
@@ -148,4 +188,4 @@ kind にない名前は `UnknownKind` です。kind に許されない節は `Un
 // expect: slo Checkout met; tolerates(Checkout, 1).over(zone) met; survives(Checkout, LoseAz1) met
 ```
 
-項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`survives(S, Sc)`、`tolerates(S, n)` (`.over(level)` 付きも可) のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。
+項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`survives(S, Sc)`、`tolerates(S, n)` (`.over(level)` 付きも可)、`property <Id>` のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。

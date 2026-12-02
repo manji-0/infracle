@@ -8,6 +8,9 @@ mod lexer;
 mod parser;
 mod span;
 
-pub use ast::{Arg, Call, Clause, Decl, File, Ident, Import, Item, ModuleDecl, Predicate, Value};
+pub use ast::{
+    Arg, Call, Clause, Decl, Expr, ExprKind, File, Ident, Import, Item, ModuleDecl, Predicate,
+    PropertyDecl, Value,
+};
 pub use parser::{parse, ParseError};
 pub use span::{FileId, Location, SourceMap, Span};

@@ -148,6 +148,22 @@ impl Parser {
                     span: kw.span.to(span),
                 });
             }
+            ("property", Some(Tok::Ident(_))) => {
+                self.bump();
+                let id = self.ident("a property name")?;
+                let label = self.label()?;
+                let at_form = matches!(self.peek(0), Some(Tok::Ident(_)))
+                    && self.peek(1) == Some(&Tok::LParen);
+                if !at_form {
+                    return Err(ParseError::new(
+                        self.here(),
+                        "expected a property form such as `single_active(Role)`",
+                    ));
+                }
+                let form = self.predicate()?;
+                out.items
+                    .push(Item::Property(PropertyDecl { id, label, form }));
+            }
             (_, Some(Tok::LParen)) => {
                 let predicate = self.predicate()?;
                 out.items.push(Item::Predicate(predicate));
@@ -169,14 +185,8 @@ impl Parser {
     fn decl(&mut self) -> Result<Decl> {
         let kind = self.ident("a declaration kind")?;
         let id = self.ident("an identifier")?;
-        let label_tok = match self.peek(0) {
-            Some(Tok::Str(_)) => self.bump(),
-            _ => return Err(ParseError::new(self.here(), "expected a quoted label")),
-        };
-        let Tok::Str(label) = label_tok.tok else {
-            unreachable!()
-        };
-        let mut span = kind.span.to(label_tok.span);
+        let (label, label_span) = self.label_with_span()?;
+        let mut span = kind.span.to(label_span);
         let mut clauses = Vec::new();
         while self.starts_clause() {
             let name = self.ident("a clause name")?;
@@ -214,6 +224,23 @@ impl Parser {
         })
     }
 
+    fn label(&mut self) -> Result<String> {
+        Ok(self.label_with_span()?.0)
+    }
+
+    fn label_with_span(&mut self) -> Result<(String, Span)> {
+        match self.peek(0) {
+            Some(Tok::Str(_)) => {
+                let t = self.bump();
+                let Tok::Str(label) = t.tok else {
+                    unreachable!()
+                };
+                Ok((label, t.span))
+            }
+            _ => Err(ParseError::new(self.here(), "expected a quoted label")),
+        }
+    }
+
     /// A clause starts at an identifier that does not begin the next statement: not a
     /// predicate call, not `module` or `import`, and not `<kind> <Id> "Label"`.
     fn starts_clause(&self) -> bool {
@@ -245,10 +272,14 @@ impl Parser {
     fn call(&mut self) -> Result<Call> {
         let name = self.ident("a predicate or method name")?;
         self.expect(&Tok::LParen, "`(`")?;
+        let takes_condition = name.name == "always";
         let mut args = Vec::new();
         if self.peek(0) != Some(&Tok::RParen) {
             loop {
                 args.push(match self.peek(0) {
+                    Some(Tok::Ident(_) | Tok::LParen) if takes_condition => {
+                        Arg::Expr(self.or_expr()?)
+                    }
                     Some(Tok::Ident(_)) => Arg::Ident(self.ident("an argument")?),
                     Some(Tok::Num(_)) => {
                         let t = self.bump();
@@ -272,6 +303,75 @@ impl Parser {
             name,
             args,
         })
+    }
+}
+
+/// The condition grammar of `always`: `or` binds loosest, then `and`, then `not`.
+impl Parser {
+    fn or_expr(&mut self) -> Result<Expr> {
+        let mut lhs = self.and_expr()?;
+        while self.at_word("or") {
+            self.bump();
+            let rhs = self.and_expr()?;
+            lhs = Expr {
+                span: lhs.span.to(rhs.span),
+                kind: ExprKind::Or(Box::new(lhs), Box::new(rhs)),
+            };
+        }
+        Ok(lhs)
+    }
+
+    fn and_expr(&mut self) -> Result<Expr> {
+        let mut lhs = self.not_expr()?;
+        while self.at_word("and") {
+            self.bump();
+            let rhs = self.not_expr()?;
+            lhs = Expr {
+                span: lhs.span.to(rhs.span),
+                kind: ExprKind::And(Box::new(lhs), Box::new(rhs)),
+            };
+        }
+        Ok(lhs)
+    }
+
+    fn not_expr(&mut self) -> Result<Expr> {
+        if self.at_word("not") {
+            let kw = self.bump();
+            let inner = self.not_expr()?;
+            return Ok(Expr {
+                span: kw.span.to(inner.span),
+                kind: ExprKind::Not(Box::new(inner)),
+            });
+        }
+        if self.peek(0) == Some(&Tok::LParen) {
+            self.bump();
+            let inner = self.or_expr()?;
+            self.expect(&Tok::RParen, "`)`")?;
+            return Ok(inner);
+        }
+        let up = self.at_word("up");
+        if !up && !self.at_word("down") {
+            return Err(ParseError::new(
+                self.here(),
+                "expected `up(Node)`, `down(Node)`, `not` or `(`",
+            ));
+        }
+        let kw = self.bump();
+        self.expect(&Tok::LParen, "`(`")?;
+        let node = self.ident("a node name")?;
+        let close = self.expect(&Tok::RParen, "`)`")?;
+        Ok(Expr {
+            span: kw.span.to(close.span),
+            kind: if up {
+                ExprKind::Up(node)
+            } else {
+                ExprKind::Down(node)
+            },
+        })
+    }
+
+    fn at_word(&self, word: &str) -> bool {
+        matches!(self.peek(0), Some(Tok::Ident(w)) if w == word)
     }
 }
 
@@ -310,6 +410,77 @@ mod tests {
         assert_eq!(f.items.len(), 2);
         let Item::Decl(d) = &f.items[0] else { panic!() };
         assert_eq!(d.clauses.len(), 2);
+    }
+
+    #[test]
+    fn a_property_pairs_a_label_with_the_form_after_it() {
+        let (f, errs) = parse_str(
+            "property P \"p\"\n  recovers(S)\n    .without(repair)\n    .faults(1)\nrole R \"r\"\n",
+        );
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(f.items.len(), 2);
+        let Item::Property(p) = &f.items[0] else {
+            panic!()
+        };
+        assert_eq!((p.id.name.as_str(), p.label.as_str()), ("P", "p"));
+        assert_eq!(p.form.call.name.name, "recovers");
+        assert_eq!(p.form.chain.len(), 2);
+    }
+
+    #[test]
+    fn a_property_without_a_form_is_a_syntax_error() {
+        let (_, errs) = parse_str("property P \"p\"\nrole R \"r\"\n");
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].message.contains("property form"));
+    }
+
+    fn condition(text: &str) -> String {
+        fn show(e: &Expr) -> String {
+            match &e.kind {
+                ExprKind::Up(i) => format!("up({})", i.name),
+                ExprKind::Down(i) => format!("down({})", i.name),
+                ExprKind::Not(x) => format!("not {}", show(x)),
+                ExprKind::And(a, b) => format!("({} and {})", show(a), show(b)),
+                ExprKind::Or(a, b) => format!("({} or {})", show(a), show(b)),
+            }
+        }
+        let (f, errs) = parse_str(&format!("property P \"p\" always({text})\n"));
+        assert!(errs.is_empty(), "{errs:?}");
+        let Item::Property(p) = &f.items[0] else {
+            panic!()
+        };
+        let Arg::Expr(e) = &p.form.call.args[0] else {
+            panic!()
+        };
+        show(e)
+    }
+
+    #[test]
+    fn conditions_bind_not_then_and_then_or() {
+        assert_eq!(
+            condition("up(A) or not down(B) and up(C)"),
+            "(up(A) or (not down(B) and up(C)))"
+        );
+        assert_eq!(
+            condition("not (up(A) or up(B)) and up(C)"),
+            "(not (up(A) or up(B)) and up(C))"
+        );
+        assert_eq!(
+            condition("(up(A) or up(B)) and up(C)"),
+            "((up(A) or up(B)) and up(C))"
+        );
+        assert_eq!(
+            condition("up(A) and up(B) and up(C)"),
+            "((up(A) and up(B)) and up(C))"
+        );
+    }
+
+    #[test]
+    fn a_malformed_condition_is_a_syntax_error() {
+        let (_, errs) = parse_str("property P \"p\" always(up(A) and)\n");
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        let (_, errs) = parse_str("property P \"p\" always(A)\n");
+        assert_eq!(errs.len(), 1, "{errs:?}");
     }
 
     #[test]

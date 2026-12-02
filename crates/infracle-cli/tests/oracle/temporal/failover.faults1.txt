@@ -1,0 +1,2 @@
+NoSplitBrain unmet states=17 steps=Fail(Isolate:Db1) ; Detect(Database) ; Promote(Database,Db2)
+DbSelfHeals met states=17

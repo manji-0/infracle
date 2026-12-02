@@ -9,6 +9,7 @@ pub mod ids;
 pub mod model;
 pub mod num;
 pub mod resolve;
+pub mod temporal;
 
 pub use analysis::{
     Analysis, AssertionReport, AvailReport, Bounds, Counterexample, Level, NotDecided, SloReport,

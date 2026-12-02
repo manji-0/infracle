@@ -2,6 +2,7 @@ mod load;
 mod render;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use infracle_core::temporal::{Config, Temporal};
 use infracle_core::{Analysis, Basis, Bounds, Checked};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -24,7 +25,8 @@ enum Command {
     Avail(Run),
     /// Minimal cut sets of each service.
     Cuts(Run),
-    /// Everything: availability, cut sets, and every survives and tolerates assertion.
+    /// Everything: availability, cut sets, every survives and tolerates assertion, and every
+    /// property.
     Verify(Run),
 }
 
@@ -41,6 +43,13 @@ struct Run {
     /// Node cap of the BDD. A calculation that needs more is not decided.
     #[arg(long, default_value_t = Bounds::default().bdd_nodes)]
     bdd_nodes: usize,
+    /// Failure budget of a property without `.faults(n)`.
+    #[arg(long, default_value_t = Config::default().faults)]
+    faults: u32,
+    /// Most states one property's search keeps. A search that reaches it without finding a
+    /// counterexample is not decided.
+    #[arg(long, default_value_t = Config::default().state_cap)]
+    state_cap: usize,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -74,6 +83,8 @@ fn main() -> ExitCode {
                 basis: BasisArg::Estimate,
                 max_cut: 3,
                 bdd_nodes: Bounds::default().bdd_nodes,
+                faults: Config::default().faults,
+                state_cap: Config::default().state_cap,
             },
         ),
         Command::Avail(r) => (Mode::Avail, r),
@@ -88,6 +99,10 @@ fn main() -> ExitCode {
         max_cut: run.max_cut,
         bdd_nodes: run.bdd_nodes,
     };
+    let config = Config {
+        faults: run.faults,
+        state_cap: run.state_cap,
+    };
     let sources = match load::read(&run.path) {
         Ok(s) => s,
         Err(e) => {
@@ -97,7 +112,13 @@ fn main() -> ExitCode {
     };
     let (model, diags) = infracle_core::load(sources);
     let mut out = String::new();
-    out.push_str(&render::bounds_line(mode, basis, bounds));
+    out.push_str(&render::bounds_line(
+        mode,
+        basis,
+        bounds,
+        config,
+        !model.properties.is_empty(),
+    ));
     let code = match Checked::new(&model, diags) {
         Err(diags) => {
             out.push_str(&render::diagnostics(&model, &diags));
@@ -110,7 +131,8 @@ fn main() -> ExitCode {
                 0
             } else {
                 let analysis = Analysis::new(&checked, basis, bounds);
-                render::analysis(&analysis, mode, &mut out)
+                let temporal = Temporal::new(&checked);
+                render::analysis(&analysis, &temporal, config, mode, &mut out)
             }
         }
     };

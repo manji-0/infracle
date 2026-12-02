@@ -11,7 +11,7 @@
 infracle check  <path>
 infracle avail  <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 infracle cuts   <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
-infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
+infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N] [--faults N] [--state-cap N]
 ```
 
 `<path>` は `.infra` ファイル、またはディレクトリです。ディレクトリは、その下の `.infra` ファイルをパスの順にすべて読み、1 つのモデルとして扱います。
@@ -21,7 +21,7 @@ infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 | `check` | 静的検査の診断だけ。数値は計算しない |
 | `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、RTO 込みの稼働率、soft 依存まで稼働する確率、SLO 判定 |
 | `cuts` | サービスごとの最小カットセット |
-| `verify` | `avail` と `cuts` の全部と、すべての `survives` と `tolerates` の判定 |
+| `verify` | `avail` と `cuts` の全部と、すべての `survives` と `tolerates` の判定と、すべての `property` の判定 |
 
 ## フラグ
 
@@ -30,6 +30,10 @@ infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 | `--basis estimate` または `sla` | `estimate` | 計算の基底。`estimate` は `estimate` と `mtbf`/`mttr` を、`sla` は `sla` だけを使う |
 | `--max-cut N` | 3 | 列挙する最小カットセットの最大の大きさ。`tolerates` の探索には効かない |
 | `--bdd-nodes N` | 500000 | BDD の節点数の上限。超える計算は `not decided` になる |
+| `--faults N` | 1 | `.faults(n)` を持たない性質が起こしてよい故障の数 |
+| `--state-cap N` | 1000000 | 性質 1 つの探索が保持する状態数の上限。反例が見つからないまま超える性質は `not decided` になる |
+
+`--faults` と `--state-cap` は `verify` だけが読みます。`avail` と `cuts` は受け取って使いません。`--basis` は性質に効きません。性質は常に `estimate` 基底の構造を読みます。
 
 ## 終了コード
 
@@ -41,7 +45,11 @@ infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 
 unmet は not decided より優先します。`not decided` を `met` とみなすことはありません。数値を出せない稼働率、フェイルオーバー項、カットセットも not decided に数えます。
 
+性質の反例は、出す前に自分で再生して、条件を破ることと、活性なら振る舞いの公平性を確かめます。確かめられない反例は、判定ではなく検査器の不具合です。そのとき判定語は `tool bug` になり、`a counterexample failed its self-check` と理由を出して、終了コードは 1 です。`unmet` とは区別します。
+
 ## 出力の形
+
+<!-- constrained-by ./temporal.md#探索 -->
 
 出力は標準出力に出ます。先頭は必ず `bounds:` 行です。
 
@@ -50,6 +58,8 @@ bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; ba
 ```
 
 `check` の `bounds:` 行は `bounds: static checks only; no numeric bound applies` です。
+
+性質を持つモデルの `verify` では、`bounds:` 行の終わりに `; properties by exhaustive search (state cap N, faults F unless a property sets its own)` が付きます。
 
 `bounds:` 行の次に診断が出ます。エラーを先に、ソース順に並べます。形は `path:line:col: severity[Code]: message` です。エラーがあると、そこで終わります。`check` は、エラーがなければ最後に `ok` を出します。
 
@@ -90,15 +100,38 @@ tolerates(Checkout, 1).over(zone): unmet  counterexample {Az1}
 - `survives` は判定の後に `[up]`、`[degraded]`、`[down]` を付けます。unmet のときは、アサーションの位置を `asserted at` で示します。
 - `tolerates` が unmet のときは、最小のカットセットを反例に出し、その基本事象の宣言位置を 1 つずつ示します。
 
+アサーションの次に、`property` を宣言の順に出します。
+
+```text
+property NoSplitBrain: unmet  [17 states]
+  declared at samples/failover/failover.infra:21:10
+  single_active(Database)  "two members never accept writes at once"
+  counterexample, a shortest path:
+    1. Fail(Isolate:Db1)
+    2. Detect(Database)
+    3. Promote(Database,Db2)
+  state reached: down {Isolate:Db1}; Database active Db2 (serving), believed by Db1, Db2
+property DbSelfHeals: met  [17 states]
+  declared at samples/failover/failover.infra:24:10
+  recovers(Orders).without(repair).faults(1)  "one failure recovers by failover alone"
+```
+
+- 先頭の行は `property <Id>: <判定>  [<状態数> states]` です。状態数は、その性質の探索が保持した状態の数です。
+- 次の 2 行は、宣言の位置 (`Id` の位置)、書いたとおりの形とチェーン、ラベルです。判定によらず出ます。
+- 安全性の反例は、条件を破る状態への最短の経路です。動作を番号付きで示し、最後に到達した状態を `state reached` で示します。
+- 活性の反例は、弱公平な振る舞いです。番号付きの動作は、前置き、橋、ループの順に並びます。`--- down from here on` の前が前置きで、後ろがその状態から公平な終端へ向かう橋です。終端が停止なら `--- stops: no weakly fair action is enabled` で終わります。公平な成分なら `--- then repeats forever` のあとに、繰り返す動作が続きます。
+- 動作の名前は `Fail(e)`、`Repair(e)`、`Detect(Role)`、`Resume(Role)`、`Promote(Role,Member)`、`StepDown(Role,Member)` です。分断事象は `Isolate:Member` で、`Fail(Isolate:Db1)` のように書きます。
+
 ## not decided
 
-判定を決められないとき、判定語は `not decided (理由)` になります。理由は 3 つです。
+判定を決められないとき、判定語は `not decided (理由)` になります。理由は 4 つです。
 
 | 理由 | 意味 |
 |---|---|
 | `no figure for A, B` | 基底が要る数値を持たない基本事象が、サービスの台にある。1.0 とみなさない |
 | `FailoverRateMissing: R: E has no mtbf` | ロール R のプライマリを止める基本事象 E が `mtbf` を持たず、故障率を出せない。部分和で判定しない |
 | `BDD node cap N exceeded` | BDD の節点数が上限を超えた |
+| `state cap N reached` | 性質の探索が状態数の上限 N に達し、反例も見つかっていない。到達していない状態に反例があるかもしれないので、`met` とはしない。上限までに反例が見つかれば、その判定が優先する |
 
 稼働率が `not decided` でも、構造だけで決まるカットセットとアサーションは出ます。
 
@@ -109,6 +142,8 @@ $ infracle verify samples/checkout/checkout-fixed.infra
 $ infracle avail samples/checkout/checkout-fixed.infra --basis sla
 $ infracle cuts samples/checkout/checkout.infra --max-cut 2
 $ infracle check models/
+$ infracle verify samples/failover/failover.infra --faults 2
+$ infracle verify samples/failover/failover-fenced.infra --state-cap 3
 ```
 
-2 つ目は、契約の下限だけを根拠にした稼働率です。SLO を満たさないので、終了コードは 1 です。
+2 つ目は、契約の下限だけを根拠にした稼働率です。SLO を満たさないので、終了コードは 1 です。5 つ目は、`.faults(n)` を持たない性質の故障の数を 2 にします。6 つ目は、状態数の上限が 3 なので、2 つの性質がどちらも `not decided` になり、終了コードは 2 です。
