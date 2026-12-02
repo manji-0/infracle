@@ -72,10 +72,10 @@ pub enum Gate {
 ## P3 時相性質のネイティブ探索器
 
 - [x] 依存: P1 のマージ
-- [ ] ファイル: `crates/infracle-core/src/temporal/`, `crates/infracle-cli/`, `docs/temporal.md`, `samples/failover/`
-- [ ] 変更: [temporal.md](./temporal.md) の遷移系、性質、探索アルゴリズム
-- [ ] 見える結果: `infracle verify samples/failover/` が、フェンシングなしの構成でスプリットブレインの反例を出し、フェンシングありの構成で met を出す
-- [ ] 検証: 反例の自己検査 (再生と公平性の検査)。小さなモデルで、全状態を列挙する素朴な検査器との判定照合
+- [x] ファイル: `crates/infracle-syntax/`, `crates/infracle-core/src/temporal/`, `crates/infracle-core/tests/`, `crates/infracle-cli/`, `scripts/gen-oracle.sh`, `docs/temporal.md`, `docs/language-reference.md`, `docs/cli-reference.md`, `samples/failover/`
+- [x] 変更: [temporal.md](./temporal.md) の遷移系、性質、探索アルゴリズム
+- [x] 見える結果: `infracle verify samples/failover/failover.infra` が、フェンシングなしの構成でスプリットブレインの反例を出し、`infracle verify samples/failover/failover-fenced.infra` が、フェンシングありの構成で met を出す。ディレクトリ全体は読めない。同じ ID を宣言するファイルが `DuplicateDeclaration` になるので、1 ファイルずつ検査する
+- [x] 検証: 反例の自己検査 (再生と公平性の検査)。プロトタイプの判定、状態数、最短の経路との照合。静的な `tolerates` との照合。状態数の上限が `not decided` になる制御
 
 ## P4 縮退の Rust 実装
 
@@ -91,10 +91,12 @@ pub enum Gate {
 
 ## 後続の課題
 
-P1 の実装で見つかった課題です。段階を割り当てるまでここに置きます。
+P1 と P3 の実装で見つかった課題です。段階を割り当てるまでここに置きます。
 
 - `--basis sla` では、契約で畳んだノードがドメインを回路から外すので、`survives` と `tolerates(...).over(zone)` が空虚に met になる。警告 `VacuousUnderSla` を出す。
-- `import` は構文解析するだけで、名前解決に使っていない。ディレクトリを読み込むと、同じ id を宣言する 2 ファイル (`samples/checkout/`) が `DuplicateDeclaration` になる。モジュール単位の名前空間を入れる。
+- `import` は構文解析するだけで、名前解決に使っていない。ディレクトリを読み込むと、同じ id を宣言する複数のファイル (`samples/checkout/`、`samples/failover/`) が `DuplicateDeclaration` になる。モジュール単位の名前空間を入れる。
 - `bounds:` 行が、コマンドが実際に使う上限だけを示していない。
 - 最小カットセットを組み合わせの列挙で求めているので、`C(n, k)` で遅くなる。BDD から直接取り出す。
 - P4 で、`Gate::Failover` のレベルを定義する。P2 の証明は `Failover` を扱っていない。
+- P3 の遷移系の到達可能グラフには閉路がなく、反例のループは常に空になる。公平な成分と自己検査のループの検査は、合成した系でだけ動く。再修理や再故障のように閉路を作る動作を足すときは、実モデルで確かめる。
+- [design.md](./design.md) の「v1 で扱わないもの」は、時間の性質と TLA+ への出力を v2 の案としている。P3 で時相性質を扱うようになったので、書き直す。
