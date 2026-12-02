@@ -4,11 +4,12 @@
 
 use crate::bdd::{Bdd, CapExceeded, Ref};
 use crate::check::Checked;
-use crate::circuit::{Basis, Circuit, Gate, SoftMode};
+use crate::circuit::{covered_by_contract, Basis, Circuit, Gate, SoftMode};
 use crate::ids::*;
 use crate::model::{Assertion, Model, Node};
 use crate::num::Ratio;
 use num_traits::{One, Zero};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The limits that make a check finish. Hitting one gives `NotDecided`, never a verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +36,17 @@ pub enum NotDecided {
     BddCapExceeded {
         cap: usize,
     },
+    /// Under `--basis sla`, a failure event the assertion injects has no effect on the
+    /// service because a contract folded it away, so a `met` would say nothing.
+    VacuousUnderSla(Vec<Absorbed>),
+}
+
+/// A basic event that a contract (`sla`) on other nodes hides from the service's circuit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Absorbed {
+    pub event: Basic,
+    /// The collapsed nodes that cover the event, in name order.
+    pub by: Vec<Basic>,
 }
 
 impl From<CapExceeded> for NotDecided {
@@ -100,6 +112,9 @@ pub struct Analysis<'m> {
     pub bounds: Bounds,
     hard: Circuit,
     full: Circuit,
+    /// Under `--basis sla`, the same two circuits on the estimate basis, to see what the
+    /// contracts fold away.
+    uncollapsed: Option<(Circuit, Circuit)>,
 }
 
 impl<'m> Analysis<'m> {
@@ -110,7 +125,88 @@ impl<'m> Analysis<'m> {
             bounds,
             hard: Circuit::build(checked, basis, SoftMode::HardOnly),
             full: Circuit::build(checked, basis, SoftMode::SoftAsHard),
+            uncollapsed: (basis == Basis::Sla).then(|| {
+                (
+                    Circuit::build(checked, Basis::Estimate, SoftMode::HardOnly),
+                    Circuit::build(checked, Basis::Estimate, SoftMode::SoftAsHard),
+                )
+            }),
         }
+    }
+
+    /// Every event that a collapsed node in the service's circuit covers, with the nodes that
+    /// cover it. An event the circuit still holds through another path counts too: the
+    /// contract hides its effect on the covered node, so the circuit under-reports it.
+    /// Empty under `--basis estimate`. `soft` picks the circuit pair: cut sets read the hard
+    /// one, the `survives` level reads both.
+    fn absorbed(&self, s: ServiceId, soft: SoftMode) -> Vec<Absorbed> {
+        let Some((est_hard, est_full)) = &self.uncollapsed else {
+            return Vec::new();
+        };
+        let (sla, est) = match soft {
+            SoftMode::HardOnly => (&self.hard, est_hard),
+            SoftMode::SoftAsHard => (&self.full, est_full),
+        };
+        let reached: BTreeSet<Basic> = sla
+            .support(sla.root(Node::Service(s)))
+            .into_iter()
+            .map(|e| sla.event_node(e))
+            .collect();
+        let model = self.model;
+        let collapsed = (0..model.components.len() as u32)
+            .map(|i| {
+                (
+                    Node::Component(ComponentId(i)),
+                    Basic::Component(ComponentId(i)),
+                )
+            })
+            .chain(
+                (0..model.roles.len() as u32)
+                    .map(|i| (Node::Role(RoleId(i)), Basic::Role(RoleId(i)))),
+            );
+        let mut by_event: BTreeMap<Basic, BTreeSet<Basic>> = BTreeMap::new();
+        for (node, own) in collapsed {
+            let Some(covered) = covered_by_contract(model, node) else {
+                continue;
+            };
+            if !reached.contains(&own) {
+                continue;
+            }
+            for inner in covered {
+                for e in est.support(est.root(inner)) {
+                    by_event.entry(est.event_node(e)).or_default().insert(own);
+                }
+            }
+        }
+        let by_name = |set: BTreeSet<Basic>| {
+            let mut v: Vec<Basic> = set.into_iter().collect();
+            v.sort_by(|a, b| model.basic_name(*a).cmp(model.basic_name(*b)));
+            v
+        };
+        let mut out: Vec<Absorbed> = by_event
+            .into_iter()
+            .map(|(event, by)| Absorbed {
+                event,
+                by: by_name(by),
+            })
+            .collect();
+        out.sort_by(|a, b| model.basic_name(a.event).cmp(model.basic_name(b.event)));
+        out
+    }
+
+    /// `NotDecided` when an event the assertion injects (`injects`) is absorbed.
+    fn vacuous(
+        &self,
+        s: ServiceId,
+        soft: SoftMode,
+        injects: &dyn Fn(Basic) -> bool,
+    ) -> Option<NotDecided> {
+        let hits: Vec<Absorbed> = self
+            .absorbed(s, soft)
+            .into_iter()
+            .filter(|a| injects(a.event))
+            .collect();
+        (!hits.is_empty()).then_some(NotDecided::VacuousUnderSla(hits))
     }
 
     fn p_up(&self, b: Basic) -> Option<Ratio> {
@@ -321,6 +417,16 @@ impl<'m> Analysis<'m> {
             Assertion::Survives {
                 service, scenario, ..
             } => {
+                let fails = &self.model.scenario(*scenario).fails;
+                if let Some(reason) =
+                    self.vacuous(*service, SoftMode::SoftAsHard, &|b| fails.contains(&b))
+                {
+                    return AssertionReport {
+                        assertion: index,
+                        verdict: Verdict::NotDecided { reason },
+                        level: None,
+                    };
+                }
                 let level = self.level_of(*service, *scenario);
                 let verdict = if level == Level::Down {
                     Verdict::Unmet {
@@ -345,6 +451,13 @@ impl<'m> Analysis<'m> {
                     }
                     _ => false,
                 };
+                if let Some(reason) = self.vacuous(*service, SoftMode::HardOnly, &in_level) {
+                    return AssertionReport {
+                        assertion: index,
+                        verdict: Verdict::NotDecided { reason },
+                        level: None,
+                    };
+                }
                 let verdict = match self.cut_sets(*service, *n as usize, &in_level) {
                     Ok(cuts) => match cuts.into_iter().next() {
                         None => Verdict::Met,

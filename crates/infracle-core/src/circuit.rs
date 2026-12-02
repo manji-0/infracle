@@ -192,6 +192,27 @@ impl Circuit {
     }
 }
 
+/// The nodes a contract folds away under `--basis sla`: the placement of a component with an
+/// `sla`, the members of a role with one. `None` when `n` carries no contract.
+pub fn covered_by_contract(model: &Model, n: Node) -> Option<Vec<Node>> {
+    match n {
+        Node::Component(c) => {
+            let comp = model.component(c);
+            comp.figures
+                .sla
+                .is_some()
+                .then(|| comp.placed.iter().map(|&d| Node::Domain(d)).collect())
+        }
+        Node::Role(r) => {
+            let role = model.role(r);
+            role.sla
+                .is_some()
+                .then(|| role.members.iter().map(|&c| Node::Component(c)).collect())
+        }
+        _ => None,
+    }
+}
+
 struct Builder<'m> {
     model: &'m Model,
     basis: Basis,
@@ -243,12 +264,7 @@ impl Builder<'_> {
     /// Under `--basis sla` a component or role with an `sla` is one basic event: the contract
     /// covers its members and its placement, but not what it requires.
     fn collapsed(&self, n: Node) -> bool {
-        self.basis == Basis::Sla
-            && match n {
-                Node::Component(c) => self.model.component(c).figures.sla.is_some(),
-                Node::Role(r) => self.model.role(r).sla.is_some(),
-                _ => false,
-            }
+        self.basis == Basis::Sla && covered_by_contract(self.model, n).is_some()
     }
 
     fn up(&mut self, n: Node) -> GateId {

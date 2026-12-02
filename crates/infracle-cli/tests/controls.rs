@@ -1,5 +1,6 @@
-//! Negative controls: a missing figure, a missing failover rate, a `requires` cycle and a
-//! state cap must each fail closed. A verdict of `met` for any of them would be a bug.
+//! Negative controls: a missing figure, a missing failover rate, a `requires` cycle, a state
+//! cap and a failure event that a contract folded out of the circuit must each fail closed.
+//! A verdict of `met` for any of them would be a bug.
 
 mod common;
 use common::*;
@@ -251,4 +252,185 @@ fn properties_ignore_the_basis_because_a_contract_would_fold_the_failover_role()
         property_lines(&estimate.stdout)
     );
     assert_eq!(property_lines(&sla.stdout).len(), 2);
+}
+
+/// Two components under contract, one per zone. `--basis sla` folds each zone into its
+/// component, so a zone failure has nothing to act on. Every sla figure is present and no
+/// service has an slo, so only the assertions can make the run undecided.
+const CONTRACT_PER_ZONE: &str = r#"
+domain Az1 "a" level zone mtbf "8760h" mttr "4h"
+domain Az2 "b" level zone mtbf "8760h" mttr "4h"
+component A1 "a1" type vm sla 99.9 estimate 99.9
+component A2 "a2" type vm sla 99.9 estimate 99.9
+placed(A1, Az1)
+placed(A2, Az2)
+role Web "web" needs 1
+fulfils(A1, Web)
+fulfils(A2, Web)
+service S "s"
+requires(S, Web)
+scenario LoseAz1 "zone a is gone"
+fails(LoseAz1, Az1)
+survives(S, LoseAz1)
+tolerates(S, 1).over(zone)
+tolerates(S, 1)
+"#;
+
+fn assertion_lines(out: &str) -> Vec<&str> {
+    out.lines()
+        .filter(|l| l.starts_with("survives(") || l.starts_with("tolerates("))
+        .collect()
+}
+
+#[test]
+fn a_zone_folded_into_a_contract_is_not_decided_under_sla() {
+    let (_dir, path) = fixture(CONTRACT_PER_ZONE);
+    let sla = infracle(&["verify", &path, "--basis", "sla"]);
+    assert_eq!(
+        assertion_lines(&sla.stdout),
+        [
+            "survives(S, LoseAz1): not decided (VacuousUnderSla: Az1 absorbed by A1)",
+            "tolerates(S, 1).over(zone): not decided (VacuousUnderSla: Az1 absorbed by A1; Az2 absorbed by A2)",
+            "tolerates(S, 1): not decided (VacuousUnderSla: Az1 absorbed by A1; Az2 absorbed by A2)",
+        ],
+        "{}",
+        sla.stdout
+    );
+    assert_eq!(sla.code, 2, "not decided and nothing unmet: {}", sla.stdout);
+    // Without the contracts the same assertions are decided.
+    let estimate = infracle(&["verify", &path]);
+    assert_eq!(
+        assertion_lines(&estimate.stdout),
+        [
+            "survives(S, LoseAz1): met  [up]",
+            "tolerates(S, 1).over(zone): met",
+            "tolerates(S, 1): met",
+        ],
+        "{}",
+        estimate.stdout
+    );
+}
+
+/// Web is two contracted components in Az1. Db is two plain components, one per zone, so Az1
+/// stays in the sla circuit through `B1` although the contracts on `A1` and `A2` hide what Az1
+/// does to Web. Estimate says a zone-1 loss stops S; sla still holds Az1, yet calling it
+/// `met` would be wrong.
+const ZONE_HELD_BY_ANOTHER_PATH: &str = r#"
+domain Az1 "a" level zone mtbf "8760h" mttr "4h"
+domain Az2 "b" level zone mtbf "8760h" mttr "4h"
+component A1 "a1" type vm sla 99.9 estimate 99.9
+component A2 "a2" type vm sla 99.9 estimate 99.9
+component B1 "b1" type vm estimate 99.9
+component B2 "b2" type vm estimate 99.9
+placed(A1, Az1)
+placed(A2, Az1)
+placed(B1, Az1)
+placed(B2, Az2)
+role Web "web" needs 1
+role Db "db" needs 1
+fulfils(A1, Web)
+fulfils(A2, Web)
+fulfils(B1, Db)
+fulfils(B2, Db)
+service S "s"
+requires(S, Web)
+requires(S, Db)
+scenario LoseAz1 "zone a is gone"
+fails(LoseAz1, Az1)
+survives(S, LoseAz1)
+tolerates(S, 1).over(zone)
+"#;
+
+#[test]
+fn a_zone_still_in_the_circuit_by_another_path_is_still_absorbed() {
+    let (_dir, path) = fixture(ZONE_HELD_BY_ANOTHER_PATH);
+    let events = infracle(&["avail", &path, "--basis", "sla"]);
+    assert!(
+        line(&events.stdout, "basic events:").contains("Az1"),
+        "the premise: Az1 is still a basic event under sla\n{}",
+        events.stdout
+    );
+    let estimate = infracle(&["verify", &path]);
+    assert_eq!(
+        assertion_lines(&estimate.stdout),
+        [
+            "survives(S, LoseAz1): unmet  [down]",
+            "tolerates(S, 1).over(zone): unmet  counterexample {Az1}",
+        ]
+    );
+    let sla = infracle(&["verify", &path, "--basis", "sla"]);
+    assert_eq!(
+        assertion_lines(&sla.stdout),
+        [
+            "survives(S, LoseAz1): not decided (VacuousUnderSla: Az1 absorbed by A1, A2)",
+            "tolerates(S, 1).over(zone): not decided (VacuousUnderSla: Az1 absorbed by A1, A2)",
+        ],
+        "{}",
+        sla.stdout
+    );
+}
+
+/// Contracts on components that carry no placement fold nothing away, and the zones live in
+/// plain components. Nothing is absorbed, so the sla verdicts stand.
+const NOTHING_ABSORBED: &str = r#"
+domain Az1 "a" level zone mtbf "8760h" mttr "4h"
+domain Az2 "b" level zone mtbf "8760h" mttr "4h"
+component Edge "edge" type lb scope global sla 99.99
+component V1 "v1" type vm estimate 99.9
+component V2 "v2" type vm estimate 99.9
+placed(V1, Az1)
+placed(V2, Az2)
+role Ingress "ingress" needs 1
+role Web "web" needs 1
+fulfils(Edge, Ingress)
+fulfils(V1, Web)
+fulfils(V2, Web)
+service S "s"
+requires(S, Ingress)
+requires(S, Web)
+scenario LoseAz1 "zone a is gone"
+fails(LoseAz1, Az1)
+survives(S, LoseAz1)
+tolerates(S, 1).over(zone)
+"#;
+
+#[test]
+fn an_sla_model_where_nothing_is_absorbed_still_gives_met() {
+    let (_dir, path) = fixture(NOTHING_ABSORBED);
+    let run = infracle(&["verify", &path, "--basis", "sla"]);
+    assert_eq!(
+        assertion_lines(&run.stdout),
+        [
+            "survives(S, LoseAz1): met  [up]",
+            "tolerates(S, 1).over(zone): met",
+        ],
+        "{}",
+        run.stdout
+    );
+}
+
+/// A zone no service depends on is irrelevant under both bases. That is
+/// `VacuousScenario`'s business, not a contract's, so the verdict stays `met`.
+#[test]
+fn an_event_irrelevant_under_both_bases_is_not_vacuity_under_sla() {
+    let text = format!(
+        "{CONTRACT_PER_ZONE}{}",
+        r#"
+domain Az3 "c" level zone mtbf "8760h" mttr "4h"
+component Idle "idle" type vm sla 99.9 estimate 99.9
+placed(Idle, Az3)
+role Spare "spare" needs 1
+fulfils(Idle, Spare)
+scenario LoseAz3 "zone c is gone"
+fails(LoseAz3, Az3)
+survives(S, LoseAz3)
+"#
+    );
+    let (_dir, path) = fixture(&text);
+    let run = infracle(&["verify", &path, "--basis", "sla"]);
+    assert!(
+        assertion_lines(&run.stdout).contains(&"survives(S, LoseAz3): met  [up]"),
+        "{}",
+        run.stdout
+    );
 }
