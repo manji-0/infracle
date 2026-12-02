@@ -1,0 +1,11 @@
+name = "Infracle"
+defaultTargets = ["Infracle", "CheckAxioms"]
+
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "Infracle"
+
+[[lean_lib]]
+name = "CheckAxioms"
