@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Throwaway evaluator for the infracle design. Not the product.
+
+Reads one .infra file and prints, per service: exact availability over the basic failure
+events, the naive edge-multiplication figure the design rejects, the failover RTO term,
+the SLO verdict, minimal cut sets, and every survives/tolerates assertion.
+
+usage: python3 -I infracle_proto.py FILE.infra [--max-cut N]
+"""
+import itertools
+import re
+import sys
+from fractions import Fraction
+
+KINDS = {"domain", "component", "role", "service", "scenario"}
+CLAUSES = {"level", "type", "sla", "estimate", "mtbf", "mttr", "needs", "mode", "rto",
+           "slo", "window", "description", "scope"}
+TOKEN = re.compile(r'\s*(?:(//[^\n]*)|("[^"]*")|([A-Za-z_][\w.]*|\d+(?:\.\d+)?)|([(),.]))')
+UNIT_H = {"s": Fraction(1, 3600), "m": Fraction(1, 60), "h": Fraction(1), "d": Fraction(24)}
+
+
+def tokens(text):
+    pos, out = 0, []
+    while pos < len(text):
+        m = TOKEN.match(text, pos)
+        if not m or m.end() == pos:
+            if text[pos:].strip() == "":
+                break
+            raise SystemExit(f"lex error at {text[pos:pos+20]!r}")
+        pos = m.end()
+        if m.group(1):
+            continue
+        out.append(m.group(2) or m.group(3) or m.group(4))
+    return out
+
+
+def parse(text):
+    t, i = tokens(text), 0
+    decls, preds = {}, []
+    while i < len(t):
+        if t[i] == "module":
+            i += 2
+        elif t[i] in KINDS:
+            kind, ident, label = t[i], t[i + 1], t[i + 2].strip('"')
+            i += 3
+            clauses = {}
+            while i + 1 < len(t) and t[i] in CLAUSES and t[i + 1] != "(":
+                clauses[t[i]] = t[i + 1].strip('"')
+                i += 2
+            decls[ident] = {"kind": kind, "id": ident, "label": label, **clauses}
+        else:
+            name = t[i]
+            i, args = group(t, i + 1)
+            chain = {}
+            while i < len(t) and t[i] == ".":
+                cname = t[i + 1]
+                i, cargs = group(t, i + 2)
+                chain[cname] = cargs
+            preds.append((name, args, chain))
+    return decls, preds
+
+
+def group(t, i):
+    assert t[i] == "(", t[i:i + 3]
+    args, i = [], i + 1
+    while t[i] != ")":
+        if t[i] != ",":
+            args.append(t[i])
+        i += 1
+    return i + 1, args
+
+
+def hours(s):
+    return Fraction(s[:-1]) * UNIT_H[s[-1]]
+
+
+def pct(s):
+    return Fraction(s) / 100
+
+
+class Model:
+    def __init__(self, decls, preds, basis="estimate"):
+        self.d = decls
+        self.basis = basis
+        self.parent = {}
+        self.placed = {}
+        self.members = {}
+        self.primary = {}
+        self.hard, self.soft = {}, {}
+        self.scen = {}
+        self.asserts = []
+        for name, a, ch in preds:
+            if name == "within":
+                self.parent[a[0]] = a[1]
+            elif name == "placed":
+                self.placed.setdefault(a[0], []).append(a[1])
+            elif name == "fulfils":
+                self.members.setdefault(a[1], []).append(a[0])
+                if "primary" in ch:
+                    self.primary[a[1]] = a[0]
+            elif name == "requires":
+                (self.soft if "soft" in ch else self.hard).setdefault(a[0], []).append(a[1])
+            elif name == "fails":
+                self.scen.setdefault(a[0], []).append(a[1])
+            elif name in ("survives", "tolerates"):
+                self.asserts.append((name, a, ch))
+            else:
+                raise SystemExit(f"unknown predicate {name}")
+        self.basic = [k for k, v in decls.items()
+                      if v["kind"] in ("domain", "component") or self.collapsed(k)]
+        self.check_acyclic()
+
+    # under --basis sla a node that carries an sla is one basic event: the contract covers
+    # its members and its placement, not what it requires
+    def collapsed(self, n):
+        return self.basis == "sla" and "sla" in self.d[n] and self.d[n]["kind"] in ("component", "role")
+
+    def diagnostics(self):
+        out = []
+        for n, v in self.d.items():
+            k = v["kind"]
+            if k == "component" and n not in self.placed and "scope" not in v:
+                out.append(f"warning UnplacedComponent: {n}")
+            if k == "component" and not any(n in ms for ms in self.members.values()):
+                out.append(f"warning OrphanComponent: {n}")
+            if k == "role" and int(v.get("needs", 1)) > len(self.members.get(n, [])):
+                out.append(f"error RoleUnderfilled: {n}")
+            if k == "role" and v.get("mode") == "failover" and n not in self.primary:
+                out.append(f"error PrimaryMissing: {n}")
+        return out
+
+    def check_acyclic(self):
+        state = {}
+
+        def visit(n, path):
+            if state.get(n) == 1:
+                raise SystemExit("RequiresCycle: " + " -> ".join(path + [n]))
+            if state.get(n) == 2:
+                return
+            state[n] = 1
+            for m in self.deps(n, True):
+                visit(m, path + [n])
+            state[n] = 2
+
+        for n in self.d:
+            visit(n, [])
+
+    def deps(self, n, with_soft):
+        out = list(self.hard.get(n, []))
+        if with_soft:
+            out += self.soft.get(n, [])
+        return out
+
+    # structure function: True = up, given the set of failed basic events
+    def up(self, n, failed, with_soft=False, memo=None):
+        memo = {} if memo is None else memo
+        if n in memo:
+            return memo[n]
+        v = self.d[n]
+        k = v["kind"]
+        if self.collapsed(n):
+            r = n not in failed and all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft))
+        elif k == "domain":
+            r = n not in failed and (n not in self.parent or self.up(self.parent[n], failed, with_soft, memo))
+        elif k == "component":
+            r = (n not in failed
+                 and all(self.up(x, failed, with_soft, memo) for x in self.placed.get(n, []))
+                 and all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft)))
+        elif k == "role":
+            live = sum(self.up(c, failed, with_soft, memo) for c in self.members.get(n, []))
+            r = live >= int(v.get("needs", 1)) and all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft))
+        elif k == "service":
+            r = all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft))
+        else:
+            raise SystemExit(f"{n} is a {k}, not a node")
+        memo[n] = r
+        return r
+
+    def support(self, n, with_soft=False, seen=None):
+        seen = set() if seen is None else seen
+        if n in seen:
+            return set()
+        seen.add(n)
+        out = {n} if n in self.basic else set()
+        nexts = list(self.deps(n, with_soft))
+        if not self.collapsed(n):
+            nexts += self.members.get(n, []) + self.placed.get(n, [])
+        if n in self.parent:
+            nexts.append(self.parent[n])
+        for m in nexts:
+            out |= self.support(m, with_soft, seen)
+        return out
+
+    def p_up(self, b):
+        v = self.d[b]
+        if self.basis == "sla":
+            return pct(v["sla"]) if "sla" in v else None
+        if "estimate" in v:
+            return pct(v["estimate"])
+        if "mtbf" in v and "mttr" in v:
+            f, r = hours(v["mtbf"]), hours(v["mttr"])
+            return f / (f + r)
+        return None
+
+    def rate(self, b):
+        v = self.d[b]
+        return 1 / hours(v["mtbf"]) if "mtbf" in v else None
+
+    def availability(self, n, with_soft=False):
+        sup = sorted(self.support(n, with_soft))
+        ps = {b: self.p_up(b) for b in sup}
+        missing = [b for b, p in ps.items() if p is None]
+        if missing:
+            return None, missing, len(sup)
+        total = Fraction(0)
+        for bits in itertools.product((True, False), repeat=len(sup)):
+            failed = {b for b, ok in zip(sup, bits) if not ok}
+            if self.up(n, failed, with_soft):
+                pr = Fraction(1)
+                for b, ok in zip(sup, bits):
+                    pr *= ps[b] if ok else 1 - ps[b]
+                total += pr
+        return total, [], len(sup)
+
+    # the figure the design rejects: multiply along each edge as if every path were independent
+    def naive(self, n):
+        v = self.d[n]
+        k = v["kind"]
+        if self.collapsed(n):
+            prod = self.p_up(n)
+            for x in self.deps(n, False):
+                prod *= self.naive(x)
+            return prod
+        if k == "domain":
+            return self.p_up(n) * (self.naive(self.parent[n]) if n in self.parent else 1)
+        deps = [self.naive(x) for x in self.deps(n, False)]
+        prod = Fraction(1)
+        for x in deps:
+            prod *= x
+        if k == "component":
+            for x in self.placed.get(n, []):
+                prod *= self.naive(x)
+            return self.p_up(n) * prod
+        if k == "role":
+            ms = [self.naive(c) for c in self.members.get(n, [])]
+            need = int(v.get("needs", 1))
+            ok = Fraction(0)
+            for bits in itertools.product((True, False), repeat=len(ms)):
+                if sum(bits) >= need:
+                    pr = Fraction(1)
+                    for p, b in zip(ms, bits):
+                        pr *= p if b else 1 - p
+                    ok += pr
+            return ok * prod
+        return prod
+
+    def roles_in(self, n, seen=None):
+        seen = set() if seen is None else seen
+        if n in seen:
+            return set()
+        seen.add(n)
+        out = {n} if self.d[n]["kind"] == "role" else set()
+        for m in self.deps(n, False) + self.members.get(n, []):
+            out |= self.roles_in(m, seen)
+        return out
+
+    # first-order failover term: each event that downs the primary but not the role costs rto
+    def failover_term(self, svc):
+        terms, missing = Fraction(0), []
+        for r in sorted(self.roles_in(svc)):
+            v = self.d[r]
+            if v.get("mode") != "failover" or self.collapsed(r):
+                continue
+            prim = self.primary.get(r)
+            if prim is None:
+                missing.append(f"{r}: no .primary()")
+                continue
+            rto = hours(v["rto"])
+            for b in sorted(self.support(prim)):
+                if not self.up(prim, {b}) and self.up(svc, {b}):
+                    lam = self.rate(b)
+                    if lam is None:
+                        missing.append(f"{r}: {b} has no mtbf")
+                    else:
+                        terms += lam * rto
+        return terms, missing
+
+    def min_cuts(self, n, max_size, over=None):
+        sup = sorted(self.support(n))
+        if over:
+            sup = [b for b in sup if self.d[b].get("level") == over]
+        cuts = []
+        for size in range(1, max_size + 1):
+            for combo in itertools.combinations(sup, size):
+                s = set(combo)
+                if any(c <= s for c in cuts):
+                    continue
+                if not self.up(n, s):
+                    cuts.append(s)
+        return cuts
+
+
+def fmt_pct(x):
+    return f"{float(x) * 100:.5f}%"
+
+
+def main():
+    path = sys.argv[1]
+    max_cut = int(sys.argv[sys.argv.index("--max-cut") + 1]) if "--max-cut" in sys.argv else 3
+    basis = sys.argv[sys.argv.index("--basis") + 1] if "--basis" in sys.argv else "estimate"
+    m = Model(*parse(open(path, encoding="utf-8").read()), basis=basis)
+    print(f"bounds: exact enumeration over each service's basic events; cut sets up to size {max_cut}; basis {basis}")
+    for line in m.diagnostics():
+        print(line)
+    for s, v in m.d.items():
+        if v["kind"] != "service":
+            continue
+        print(f"\nservice {s} \"{v['label']}\"")
+        a, miss, nsup = m.availability(s)
+        if a is None:
+            print(f"  availability: not decided (no figure for {', '.join(miss)})")
+            continue
+        full, _, _ = m.availability(s, with_soft=True)
+        fo, fo_missing = m.failover_term(s)
+        u = (1 - a) + fo
+        print(f"  basic events:            {nsup}: {', '.join(sorted(m.support(s)))}")
+        print(f"  availability (exact):    {fmt_pct(a)}")
+        print(f"  naive edge product:      {fmt_pct(m.naive(s))}")
+        print(f"  failover rto term:       {float(fo) * 100:.5f}%" + (f"  (not decided: {fo_missing})" if fo_missing else ""))
+        print(f"  availability with rto:   {fmt_pct(1 - u)}")
+        print(f"  full (soft deps up):     {fmt_pct(full)}")
+        if "slo" in v:
+            budget = 1 - pct(v["slo"])
+            win_min = hours(v.get("window", "30d")) * 60
+            verdict = "not decided (FailoverRateMissing)" if fo_missing else ("met" if u <= budget else "unmet")
+            print(f"  slo {v['slo']}% / {v.get('window', '30d')}: {verdict}  "
+                  f"(expected downtime {float(u * win_min):.1f} min, budget {float(budget * win_min):.1f} min)")
+        cuts = m.min_cuts(s, max_cut)
+        print(f"  minimal cut sets (size <= {max_cut}): {len(cuts)}")
+        for c in cuts:
+            print("    {" + ", ".join(sorted(c)) + "}")
+    print()
+    for name, a, ch in m.asserts:
+        if name == "survives":
+            svc, sc = a
+            failed = set(m.scen[sc])
+            ok = m.up(svc, failed)
+            full = m.up(svc, failed, with_soft=True)
+            state = "up" if full else ("degraded" if ok else "down")
+            print(f"survives({svc}, {sc}): {'met' if ok else 'unmet'}  [{state}]")
+        else:
+            svc, n = a[0], int(a[1])
+            over = ch.get("over", [None])[0]
+            cuts = [c for c in m.min_cuts(svc, n, over) if len(c) <= n]
+            tag = f".over({over})" if over else ""
+            if cuts:
+                print(f"tolerates({svc}, {n}){tag}: unmet  counterexample {{{', '.join(sorted(cuts[0]))}}}")
+            else:
+                print(f"tolerates({svc}, {n}){tag}: met")
+
+
+if __name__ == "__main__":
+    main()

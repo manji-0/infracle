@@ -1,0 +1,4 @@
+target/
+.audit/
+.dagayn/
+.claude/settings.local.json

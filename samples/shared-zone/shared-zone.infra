@@ -1,0 +1,21 @@
+// expect: slo Api unmet; tolerates(Api, 1) unmet
+// Two replicas share one zone. Multiplying along edges counts the zone once per replica,
+// as if each replica had its own zone, and hides the common cause: it reports 99.99978%,
+// which would meet the SLO.
+module demo.shared_zone
+
+domain Az1 "zone a" level zone estimate 99.95
+
+component Vm1 "vm 1" type vm estimate 99.9
+component Vm2 "vm 2" type vm estimate 99.9
+placed(Vm1, Az1)
+placed(Vm2, Az1)
+
+role Web "web" needs 1
+fulfils(Vm1, Web)
+fulfils(Vm2, Web)
+
+service Api "API" slo 99.99 window "30d"
+requires(Api, Web)
+
+tolerates(Api, 1)
