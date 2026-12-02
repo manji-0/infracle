@@ -223,11 +223,10 @@ impl Parser {
         if STATEMENT_WORDS.contains(&name.as_str()) {
             return false;
         }
-        match (self.peek(1), self.peek(2)) {
-            (Some(Tok::LParen), _) => false,
-            (Some(Tok::Ident(_)), Some(Tok::Str(_))) => false,
-            _ => true,
-        }
+        !matches!(
+            (self.peek(1), self.peek(2)),
+            (Some(Tok::LParen), _) | (Some(Tok::Ident(_)), Some(Tok::Str(_)))
+        )
     }
 
     fn predicate(&mut self) -> Result<Predicate> {

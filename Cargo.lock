@@ -117,6 +117,7 @@ dependencies = [
  "clap",
  "infracle-core",
  "infracle-syntax",
+ "num-traits",
  "walkdir",
 ]
 
