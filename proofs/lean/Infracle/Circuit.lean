@@ -23,8 +23,16 @@ inductive Gate (E : Type) (n : Nat) where
   | event (e : E)
   /-- All hard dependencies are up. Soft ones do not stop it. -/
   | and (deps : List (Dep n))
-  /-- At least `k` of the members are up (a role with `needs k`). -/
-  | atLeast (k : Nat) (members : List (Fin n))
+  /-- A role with `needs k`: at least `k` of the members are up. With `spare = 0` that is all.
+  `spare` is the capacity margin of `degraded_below m` with `m = k + spare`: the role is up
+  only with at least `k + spare` members up, and with fewer it is at most degraded.
+  Writing `m` as `k + spare` makes `k ≤ m` hold by construction. -/
+  | atLeast (k spare : Nat) (members : List (Fin n))
+
+/-- A gate has no capacity margin: `spare = 0` if it is an `atLeast`. -/
+def Gate.NoSpare {E : Type} {n : Nat} : Gate E n → Prop
+  | .atLeast _ spare _ => spare = 0
+  | _ => True
 
 /-- A circuit of `n` gates, built from the first gate to the last. -/
 inductive Circuit (E : Type) : Nat → Type where
@@ -55,6 +63,27 @@ theorem eval_rel {E α β : Type} (R : α → β → Prop)
       split
       · exact eval_rel R sa sb h c _
       · exact h _ _ g (eval_rel R sa sb h c)
+
+/-- Every gate of the circuit satisfies `P`. -/
+def All {E : Type} (P : ∀ {m : Nat}, Gate E m → Prop) : ∀ {n : Nat}, Circuit E n → Prop
+  | _, .empty => True
+  | _, .push c g => All P c ∧ P g
+
+/-- The circuit has no capacity margin anywhere. -/
+abbrev NoSpare {E : Type} {n : Nat} (c : Circuit E n) : Prop := c.All Gate.NoSpare
+
+/-- Two readings agree on a circuit whose gates they read alike. -/
+theorem eval_congr {E α : Type}
+    (sa sb : ∀ {m : Nat}, (Fin m → α) → Gate E m → α) (P : ∀ {m : Nat}, Gate E m → Prop)
+    (h : ∀ {m : Nat} (σ : Fin m → α) (g : Gate E m), P g → sa σ g = sb σ g) :
+    ∀ {n : Nat} (c : Circuit E n), c.All P → eval sa c = eval sb c
+  | _, .empty, _ => rfl
+  | _, @Circuit.push _ n c g, ⟨hc, hg⟩ => by
+      funext i
+      simp only [eval]
+      split
+      · rw [eval_congr sa sb P h c hc]
+      · rw [eval_congr sa sb P h c hc]; exact h _ g hg
 
 end Circuit
 

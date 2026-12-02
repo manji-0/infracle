@@ -23,8 +23,11 @@ elab "#check_axioms " ids:ident* : command => do
 #check_axioms Infracle.Circuit.eval_rel
 #check_axioms Infracle.Circuit.sf_mono
 #check_axioms Infracle.Circuit.stops_upward_closed
+#check_axioms Infracle.Gate.atLeast_level_ge_iff
 #check_axioms Infracle.Circuit.degraded_le_level_iff
 #check_axioms Infracle.Circuit.level_eq_up_iff
 #check_axioms Infracle.Circuit.level_mono
 #check_axioms Infracle.Circuit.level_eq_ite
-#check_axioms Infracle.Circuit.sf_soft_le_sf_hard
+#check_axioms Infracle.Circuit.sf_full_le_sf_core
+#check_axioms Infracle.Circuit.sf_full_eq_sf_softHard
+#check_axioms Infracle.Circuit.level_eq_up_iff_softHard
