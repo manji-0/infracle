@@ -12,7 +12,7 @@
 - 文字列は `"` で囲みます。改行は含められません。日本語を書けます。
 - 数値は `99.95` のような十進数です。符号と指数は使えません。
 
-`module a.b` はファイルにつき 1 つまで書けます。`import a.b` は構文として読みますが、P1 では解決しません。複数ファイルのモデルは、ディレクトリを渡して読み込みます。ディレクトリ内の `.infra` ファイルは、パスの順に 1 つのモデルへ結合されます。別ファイルの名前を参照するには、同じディレクトリに置きます。
+`module a.b` はファイルにつき 1 つまで書けます。`import <module>` は組み込みモジュールを読み込みます。[`import`](#import-と組み込みモジュール) に書きます。複数ファイルのモデルは、ディレクトリを渡して読み込みます。ディレクトリ内の `.infra` ファイルは、パスの順に 1 つのモデルへ結合されます。別ファイルの名前を参照するには、同じディレクトリに置きます。
 
 ## 宣言
 
@@ -25,8 +25,9 @@
 | `role` | コンポーネント群が果たす役割 | `needs`, `mode`, `rto`, `sla`, `description` |
 | `service` | 利用者に見える機能 | `slo`, `window`, `description` |
 | `scenario` | 名前付きの障害集合 | `description` |
+| `profile` | ノードの値を 1 か所にまとめた定義。ノードではない | `of`、`source`、`as_of`、`of` の kind の節 (`description` を除く) |
 
-kind にない名前は `UnknownKind` です。kind に許されない節は `UnknownClause` です。
+`domain`、`component`、`role` は、表の節に加えて `from` を書けます。kind にない名前は `UnknownKind` です。kind に許されない節は `UnknownClause` です。
 
 `property` は宣言の kind ではありません。`property <Id> "Label"` の次に形を 1 つ書く文で、[性質](#性質)に書きます。性質の Id も同じ名前空間にあります。
 
@@ -48,12 +49,17 @@ kind にない名前は `UnknownKind` です。kind に許されない節は `Un
 | `slo` | 百分率 | サービスの目標稼働率 | なし |
 | `window` | 時間 | SLO の計測期間。0 より大きい | `30d` |
 | `description` | 文字列 | 説明。検査は読まない | なし |
+| `of` | `component`、`role`、`domain` | `profile` だけ。プロファイルが値を渡せる宣言の kind。必須 | なし |
+| `from` | プロファイルの名前 | `domain`、`component`、`role` だけ。プロファイルの節を受け継ぐ | なし |
+| `source` | 文字列 | `profile` だけ。値の出典。検査は読まない | なし |
+| `as_of` | `"2026-12-03"` の形の日付の文字列 | `profile` だけ。出典を確かめた日。検査は読まない | なし |
 
 値の型は次のとおりです。
 
 - 百分率は `99.95` のような数値で、0 以上 100 以下です。百分率の文字列は、浮動小数点を経由せず有理数へ直接変換します。
 - 時間は `"45m"` のような文字列です。単位は `s` (秒)、`m` (分)、`h` (時間)、`d` (日) で、`"1.5h"` のような小数も書けます。
 - 語は識別子です。`level` と `type` は文字列でも書けます。
+- プロファイルの名前は、識別子か、`aws.RdsMultiAz` のようにモジュール名を付けた修飾名です。
 
 型に合わない値は `InvalidClause` です。
 
@@ -65,6 +71,40 @@ kind にない名前は `UnknownKind` です。kind に許されない節は `Un
 - `sla` 基底では、`sla` だけを使います。`domain` は `sla` を持てないので、`sla` 基底で構造関数に残った `domain` は確率を持ちません。
 
 確率のない基本事象が稼働率の台にあるとき、その稼働率は `not decided` です。1.0 とみなしません。
+
+## プロファイル
+
+<!-- derived-from ./presets.md#言語への追加 -->
+
+プロファイルは、同じ値を持つノードが共有する値の定義です。
+
+```text
+profile SmallVm "社内標準の VM" of component
+  type vm  sla 99.5  mtbf "720h"  mttr "45m"
+  source "社内運用記録 2026 上期"  as_of "2026-07-01"
+
+component Db1 "DB (1a)" from SmallVm  mtbf "2000h"
+```
+
+- `of` は必須です。`of` の kind が持つ節から `description` を除いたものと、`source`、`as_of` を書けます。ない節は `UnknownClause`、`of` がないか kind が違うときは `InvalidClause` です。
+- `from` を持つ宣言の節は、プロファイルの節に宣言自身の節を重ねたものです。両方にある節は宣言の値を使います。`source` と `as_of` は渡しません。
+- プロファイルから受け継いだ値の誤りは、`from` の値の位置で報告します。どの宣言からも参照されないプロファイルは、プロファイルの位置で報告します。
+- プロファイルの kind と宣言の kind が違うと `WrongKind` です。名前がなければ `UnknownReference` です。
+- プロファイルはノードではありません。基本事象にならず、構造関数にも、`OrphanComponent` などの診断にも現れません。述語の引数にもできません。
+- プロファイルの Id は、他の宣言と同じ名前空間にあります。重なると `DuplicateDeclaration` です。
+- `profile` に `from` は書けません (`UnknownClause`)。
+
+### `import` と組み込みモジュール
+
+`import aws` は、組み込みモジュール `aws` のプロファイルを `aws.<Id>` の名前で参照できるようにします。
+
+- 組み込みモジュールは `aws` と `gcp` です。ほかの名前は `UnknownModule` です。
+- `import` の有無はモデル全体で数えます。ディレクトリのどれか 1 つのファイルが `import` すれば、すべてのファイルが参照できます。
+- `import` していないモジュールの修飾名は `UnknownReference` で、`import <module>` の追加を促します。
+- 組み込みモジュールの Id は修飾名でだけ参照でき、モデルの名前空間には入りません。
+- `import` のないモデルは、組み込みモジュールを読みません。
+- 組み込みモジュールが持てるのは `module` と `profile` だけです。診断のパスは `<builtin>/<module>.infra` です。
+- 組み込みプロファイルの一覧は [`infracle presets`](./cli-reference.md#presets) が出します。値の方針は [presets.md](./presets.md) にあります。
 
 ## 述語
 
@@ -169,12 +209,13 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 | コード | 重さ | 条件 |
 |---|---|---|
 | `Syntax` | エラー | 字句または構文の誤り。次の行頭から読み直し、続きの誤りも報告する |
-| `UnknownKind` | エラー | 宣言の kind が 5 つのどれでもない |
+| `UnknownKind` | エラー | 宣言の kind が 6 つ (`profile` を含む) のどれでもない。組み込みモジュールに `profile` 以外の項目がある |
 | `UnknownClause` | エラー | kind に許されない節 |
-| `InvalidClause` | エラー | 節の値が型に合わない、節が重複している、`mode failover` でないロールの `fencing`、または `partition` というレベル名 |
+| `InvalidClause` | エラー | 節の値が型に合わない、プロファイルの `of` がない、または `as_of` が日付でない、節が重複している、`mode failover` でないロールの `fencing`、または `partition` というレベル名 |
 | `UnknownPredicate` | エラー | 述語の名前がない。性質の形の名前を `property` なしで書いた場合も含む |
 | `UnknownMethod` | エラー | 述語にないチェーンメソッド |
-| `UnknownReference` | エラー | 宣言のない名前、または宣言のない `level` |
+| `UnknownReference` | エラー | 宣言のない名前、宣言のない `level`、`import` していないモジュールの修飾名 |
+| `UnknownModule` | エラー | `import` が組み込みモジュールにない名前を指す |
 | `WrongKind` | エラー | 引数の kind が述語のシグネチャに合わない |
 | `BadArity` | エラー | 引数の数が合わない |
 | `DuplicateDeclaration` | エラー | 同じ名前を 2 度宣言した。ファイルをまたぐ場合も含む |

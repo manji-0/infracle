@@ -12,6 +12,7 @@ infracle check  <path>
 infracle avail  <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 infracle cuts   <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N] [--faults N] [--state-cap N]
+infracle presets [<module>]
 ```
 
 `<path>` は `.infra` ファイル、またはディレクトリです。ディレクトリは、その下の `.infra` ファイルをパスの順にすべて読み、1 つのモデルとして扱います。
@@ -22,6 +23,7 @@ infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N] [--f
 | `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、RTO 込みの稼働率、soft 依存まで稼働する確率、SLO 判定 |
 | `cuts` | サービスごとの最小カットセット |
 | `verify` | `avail` と `cuts` の全部と、すべての `survives` と `tolerates` の判定と、すべての `property` の判定 |
+| `presets` | 組み込みモジュールのプロファイルの一覧。[presets](#presets) を見る |
 
 ## フラグ
 
@@ -148,3 +150,16 @@ $ infracle verify samples/failover/failover-fenced.infra --state-cap 3
 ```
 
 2 つ目は、契約の下限だけを根拠にした稼働率です。SLO を満たさないので、終了コードは 1 です。同じ基底の `verify` では、ゾーンを故障させるアサーションが `not decided (VacuousUnderSla: ...)` になります。SLO を持たず、ほかに unmet がなければ、そのアサーションだけで終了コードは 2 です。5 つ目は、`.faults(n)` を持たない性質の故障の数を 2 にします。6 つ目は、状態数の上限が 3 なので、2 つの性質がどちらも `not decided` になり、終了コードは 2 です。
+
+## presets
+
+`infracle presets [<module>]` は、`import` で読める組み込みプロファイルを一覧します。モジュールを省くと、すべてのモジュールを出します。モデルは読みません。`bounds:` 行も出しません。
+
+```text
+<module>.<Id>  of <kind>  "<label>"  <clause> <value>...  source "<source>"  as_of "<date>"
+```
+
+- 1 つのプロファイルが 1 行です。モジュールの順、ファイルの順に並びます。
+- 節は `of`、`source`、`as_of` を除いて、書かれた順に出ます。`source` と `as_of` は最後です。
+- プロファイルがなければ `no built-in profiles` を出します。終了コードは 0 です。
+- 組み込みモジュールにない名前は、標準エラー出力に理由を出して終了コード 1 です。

@@ -79,6 +79,7 @@ pub enum Level {
     Up,
 }
 
+#[derive(Debug)]
 pub struct SloReport {
     pub target: Ratio,
     pub window_hours: Ratio,
@@ -87,6 +88,7 @@ pub struct SloReport {
     pub verdict: Verdict,
 }
 
+#[derive(Debug)]
 pub struct AvailReport {
     /// The basic events the service structurally depends on, sorted by name.
     pub support: Vec<Basic>,
@@ -97,6 +99,7 @@ pub struct AvailReport {
     pub slo: Option<SloReport>,
 }
 
+#[derive(Debug)]
 pub struct AssertionReport {
     pub assertion: usize,
     pub verdict: Verdict,

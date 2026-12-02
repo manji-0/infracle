@@ -374,3 +374,22 @@ fn numbered(steps: &[String], first: usize, out: &mut String) {
         writeln!(out, "    {}. {step}", first + i).unwrap();
     }
 }
+
+/// One line per built-in profile: name, `of`, label, clauses, `source`, `as_of`.
+pub fn presets(presets: &[infracle_core::presets::Preset]) -> String {
+    let mut out = String::new();
+    for p in presets {
+        write!(out, "{}  of {}  \"{}\"", p.name, p.of, p.label).unwrap();
+        for (name, value) in &p.clauses {
+            write!(out, "  {name} {value}").unwrap();
+        }
+        if let Some(source) = &p.source {
+            write!(out, "  source \"{source}\"").unwrap();
+        }
+        if let Some(as_of) = &p.as_of {
+            write!(out, "  as_of \"{as_of}\"").unwrap();
+        }
+        out.push('\n');
+    }
+    out
+}

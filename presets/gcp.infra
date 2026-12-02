@@ -1,0 +1,7 @@
+// Built-in profiles of the `gcp` module, loaded by `import gcp`.
+//
+// Only `profile` declarations belong here. Each profile carries `source` (the URL of the
+// vendor's SLA page it was read from) and `as_of` (the date it was read). See
+// docs/presets.md for which clauses a preset may hold.
+
+module gcp
