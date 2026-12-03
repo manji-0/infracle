@@ -56,7 +56,7 @@ lake env lean CheckAxioms.lean      # 主定理ごとに #print axioms を出す
 
 回路は、設計の `Circuit` と同じ形の有向非巡回グラフです。
 
-- `Dep n` は `and` ゲートの辺です。参照先 `target : Fin n` と、soft かどうかの印 `soft : Bool` を持ちます。`soft = true` は `requires(...).soft()` に当たります。
+- `Dep n` は `and` ゲートの辺です。参照先 `target : Fin n` と、soft かどうかの印 `soft : Bool` を持ちます。`soft = true` は `requires <Role> soft` に当たります。
 - `Gate E n` は、`n` 個のゲートの後ろに置かれる 1 つのゲートです。
   - `event e` は、基本事象 `e` が故障していないことを表します。
   - `and deps` は、`deps` の依存がすべて稼働していることを表します。soft の辺は縮退だけを起こします。
@@ -78,11 +78,11 @@ lake env lean CheckAxioms.lean      # 主定理ごとに #print axioms を出す
 | ノード | ゲート |
 |---|---|
 | `domain` | 自身の `event` ゲートと親ドメインのゲートを hard で束ねる `and` |
-| `component` | 自身の `event`、`placed` 先のドメイン、hard の `requires` の先を束ねる `and`。soft の `requires` は `soft = true` の辺にする |
-| `role` | `fulfils` するコンポーネントを `members` にした `atLeast needs spare` と、`requires` の先を束ねる `and` |
+| `component` | 自身の `event`、`in` で置かれたドメイン、hard の `requires` の先を束ねる `and`。`requires <Role> soft` は `soft = true` の辺にする |
+| `role` | `fulfils` 節で名前を挙げるコンポーネントを `members` にした `atLeast needs spare` と、`requires` の先を束ねる `and` |
 | `service` | `requires` の先を束ねる `and` |
 
-`fulfils` に soft はありません。したがって `soft` の印は `and` の辺にだけ付けます。
+`fulfils` の項目に付けられる語は `primary` だけで、soft はありません。したがって `soft` の印は `and` の辺にだけ付けます。
 
 ### 構造関数
 

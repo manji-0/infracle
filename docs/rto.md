@@ -35,7 +35,7 @@ RTO は業界ではサービスに課す目標を指します。いまロール�
 
 `max_repair` は `mttr` と別の節です。`mttr` は平均で、稼働率の計算に使います。`max_repair` は上限で、RTO の判定に使います。平均を上限の代わりにはしません。クラウドのゾーンやマネージドサービスの障害のように、自分で修理時間を約束できない事象には `max_repair` を書かないでください。
 
-`max_restore` は、`backs_up` が指すコンポーネントに書きます。バックアップが稼働している状態から、データを戻し終えるまでの時間の上限です。`max_repair` と同じく、約束できる時間だけを書きます。
+`max_restore` は、`backs_up` の節を持つコンポーネントに書きます。バックアップが稼働している状態から、データを戻し終えるまでの時間の上限です。`max_repair` と同じく、約束できる時間だけを書きます。
 
 ### 新しいアサーション
 
@@ -54,8 +54,8 @@ meets_rto(Checkout, LoseAz1)
 
 | ノード | `T` |
 |---|---|
-| `domain` | 自身、`within` の親のうち最大 |
-| `component` | 自身、`placed` 先、hard 依存のロールのうち最大 |
+| `domain` | 自身、`in` の親のうち最大 |
+| `component` | 自身、`in` のドメイン、hard 依存のロールのうち最大 |
 | `role` (k-of-n) | メンバーの `T` の k 番目に小さい値と、hard 依存のロールの `T` のうち最大 |
 | `role` (`mode failover`) | `min(T(primary), min(T(standby) + switchover))` と、hard 依存のロールの `T` のうち最大 |
 | `service` | hard 依存のロールの `T` のうち最大 |

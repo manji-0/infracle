@@ -1,6 +1,6 @@
 use crate::span::{FileId, Span};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Ident {
     pub name: String,
     pub span: Span,
@@ -17,6 +17,27 @@ pub enum Value {
     Ident(String),
     /// A dotted path such as `aws.RdsMultiAz`.
     Path(String),
+    /// The names of a relation clause (`in`, `fulfils`, `requires`, `backs_up`, `fails`,
+    /// `destroys`), separated by commas.
+    List(Vec<ListItem>),
+}
+
+/// One name in a relation clause, with the word that may follow it: `primary` after a
+/// `fulfils` item, `soft` after a `requires` item.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListItem {
+    pub name: Ident,
+    pub word: Option<Ident>,
+}
+
+impl ListItem {
+    /// The name and its word.
+    pub fn span(&self) -> Span {
+        match &self.word {
+            Some(w) => self.name.span.to(w.span),
+            None => self.name.span,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

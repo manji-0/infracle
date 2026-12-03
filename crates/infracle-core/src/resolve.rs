@@ -7,8 +7,8 @@ use crate::model::*;
 use crate::num::{parse_decimal, parse_hours, parse_percent, Ratio};
 use crate::presets::{self, Module};
 use infracle_syntax::{
-    self as syntax, Arg, Call, Clause, Decl, Expr, ExprKind, Ident, Item, Predicate, PropertyDecl,
-    Span, Value,
+    self as syntax, Arg, Call, Clause, Decl, Expr, ExprKind, Ident, Item, ListItem, Predicate,
+    PropertyDecl, Span, Value,
 };
 use num_traits::{Signed, Zero};
 use std::collections::{HashMap, HashSet};
@@ -65,6 +65,13 @@ pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, 
         r.declare_profile(d, format!("{module}.{}", d.id.name));
     }
     r.check_unused_profiles();
+    for file in &files {
+        for item in &file.items {
+            if let Item::Decl(d) = item {
+                r.relations(d);
+            }
+        }
+    }
     for file in &files {
         for item in &file.items {
             match item {
@@ -189,6 +196,18 @@ const ROLE_CLAUSES: &[&str] = &[
     "max_lag",
     "description",
 ];
+/// The relation clauses a declaration kind takes. They are not in [`kind_clauses`], so a
+/// profile, which defines values and not structure, has none.
+fn relation_clauses(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "domain" => &["in"],
+        "component" => &["in", "fulfils", "requires", "backs_up"],
+        "role" | "service" => &["requires"],
+        "scenario" => &["fails", "destroys"],
+        _ => &[],
+    }
+}
+
 /// The level word that names network partitions in `.over(...)`, so a domain cannot use it.
 const PARTITION: &str = "partition";
 /// The nodes a property can read the state of.
@@ -196,6 +215,25 @@ const FORMS: [&str; 3] = ["single_active", "always", "recovers"];
 const STATE_KINDS: &[&str] = &["domain", "component", "role", "service"];
 const SERVICE_CLAUSES: &[&str] = &["slo", "window", "rto", "rpo", "max_outages", "description"];
 const SCENARIO_CLAUSES: &[&str] = &["description"];
+
+/// The message for a predicate that became a clause, or `None` for any other name.
+fn removed_predicate(name: &str) -> Option<String> {
+    let replacement = match name {
+        "within" => "`in <Domain>` on the domain, as in `domain Az1 \"...\" in Tokyo`",
+        "placed" => "`in <Domain>` on the component",
+        "fulfils" => "`fulfils <Role>` (or `fulfils <Role> primary`) on the component",
+        "requires" => {
+            "`requires <Role>` (or `requires <Role> soft`) on the component, role or service"
+        }
+        "backs_up" => "`backs_up <Role>` on the component",
+        "fails" => "`fails <Domain or Component>` on the scenario",
+        "destroys" => "`destroys <Domain or Component>` on the scenario",
+        _ => return None,
+    };
+    Some(format!(
+        "`{name}` is no longer a predicate; write {replacement}"
+    ))
+}
 
 struct Clauses<'a> {
     map: HashMap<&'a str, &'a Clause>,
@@ -453,6 +491,7 @@ impl Resolver {
             return;
         };
         let mut allowed = base.to_vec();
+        allowed.extend(relation_clauses(&d.kind.name));
         if PROFILE_KINDS.contains(&d.kind.name.as_str()) {
             allowed.push("from");
         }
@@ -795,14 +834,162 @@ impl Resolver {
         word
     }
 
+    /// Reads the relation clauses of one declaration into the model. Only the declaration
+    /// that owns its name does; the clauses are read in the order they are written, and
+    /// declarations in the order of the files, so a role's members are in the order of the
+    /// components that name it.
+    fn relations(&mut self, d: &Decl) {
+        let allowed = relation_clauses(&d.kind.name);
+        if allowed.is_empty() || self.first_decl.get(&d.id.name) != Some(&d.id.span) {
+            return;
+        }
+        let Some(subject) = self.model.lookup(&d.id.name) else {
+            return;
+        };
+        let mut seen = HashSet::new();
+        for clause in &d.clauses {
+            let name = clause.name.name.as_str();
+            if !allowed.contains(&name) || !seen.insert(name) {
+                continue;
+            }
+            let Value::List(items) = &clause.value else {
+                continue;
+            };
+            self.relation(subject, clause, items);
+        }
+    }
+
+    /// The nodes a relation clause names, with their items. A name that is not declared, has
+    /// the wrong kind, or repeats an earlier item has its own error and is left out.
+    fn targets<'a>(
+        &mut self,
+        clause: &Clause,
+        items: &'a [ListItem],
+        kinds: &[&str],
+    ) -> Vec<(Node, &'a ListItem)> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for item in items {
+            if !seen.insert(item.name.name.as_str()) {
+                self.err(
+                    Code::InvalidClause,
+                    item.name.span,
+                    format!(
+                        "`{}` is listed twice in `{}`",
+                        item.name.name, clause.name.name
+                    ),
+                );
+            } else if let Some(node) = self.node(&Arg::Ident(item.name.clone()), kinds) {
+                out.push((node, item));
+            }
+        }
+        out
+    }
+
+    fn relation(&mut self, subject: Node, clause: &Clause, items: &[ListItem]) {
+        match (subject, clause.name.name.as_str()) {
+            (Node::Domain(d), "in") => {
+                for (target, _) in self.targets(clause, items, &["domain"]) {
+                    if let Node::Domain(parent) = target {
+                        self.model.domains[d.index()].parents.push(parent);
+                    }
+                }
+            }
+            (Node::Component(c), "in") => {
+                for (target, _) in self.targets(clause, items, &["domain"]) {
+                    if let Node::Domain(domain) = target {
+                        self.model.components[c.index()].placed.push(domain);
+                    }
+                }
+            }
+            (Node::Component(c), "fulfils") => {
+                for (target, item) in self.targets(clause, items, &["role"]) {
+                    let Node::Role(r) = target else { continue };
+                    let role = &mut self.model.roles[r.index()];
+                    if !role.members.contains(&c) {
+                        role.members.push(c);
+                    }
+                    if item.word.is_some() && !role.primaries.contains(&c) {
+                        role.primaries.push(c);
+                    }
+                }
+            }
+            (subject, "requires") => {
+                for (target, item) in self.targets(clause, items, &["role"]) {
+                    let Node::Role(target) = target else { continue };
+                    let dep = Dep {
+                        target,
+                        soft: item.word.is_some(),
+                        span: item.span(),
+                    };
+                    match subject {
+                        Node::Component(c) => self.model.components[c.index()].requires.push(dep),
+                        Node::Role(r) => self.model.roles[r.index()].requires.push(dep),
+                        Node::Service(s) => self.model.services[s.index()].requires.push(dep),
+                        _ => {}
+                    }
+                }
+            }
+            (Node::Component(c), "backs_up") => {
+                let mut interval_checked = false;
+                for (target, item) in self.targets(clause, items, &["role"]) {
+                    let Node::Role(r) = target else { continue };
+                    if !std::mem::replace(&mut interval_checked, true)
+                        && self.model.component(c).backup_interval_hours.is_none()
+                    {
+                        self.err(
+                            Code::BackupIntervalMissing,
+                            clause.name.span,
+                            format!(
+                                "`backs_up` needs component `{}` to have a `backup_interval` clause",
+                                self.model.component(c).name
+                            ),
+                        );
+                    }
+                    let role = &self.model.roles[r.index()];
+                    if role.replication.is_none() {
+                        let message = format!(
+                            "`backs_up` needs role `{}` to have a `replication` clause",
+                            role.name
+                        );
+                        self.err(Code::InvalidClause, item.name.span, message);
+                    }
+                    let role = &mut self.model.roles[r.index()];
+                    if !role.backups.contains(&c) {
+                        role.backups.push(c);
+                    }
+                }
+            }
+            (Node::Scenario(s), name @ ("fails" | "destroys")) => {
+                for (target, _) in self.targets(clause, items, &["domain", "component"]) {
+                    let basic = match target {
+                        Node::Domain(d) => Basic::Domain(d),
+                        Node::Component(c) => Basic::Component(c),
+                        _ => continue,
+                    };
+                    let scenario = &mut self.model.scenarios[s.index()];
+                    // A destroyed event is down too.
+                    if !scenario.fails.contains(&basic) {
+                        scenario.fails.push(basic);
+                    }
+                    if name == "destroys" && !scenario.destroys.contains(&basic) {
+                        scenario.destroys.push(basic);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn predicate(&mut self, p: &Predicate) {
         let call = &p.call;
         let name = call.name.name.as_str();
+        if let Some(message) = removed_predicate(name) {
+            self.err(Code::UnknownPredicate, call.name.span, message);
+            return;
+        }
         let (arity, methods): (usize, &[(&str, usize)]) = match name {
-            "within" | "placed" | "survives" | "fails" | "destroys" | "meets_rto" | "meets_rpo"
-            | "backs_up" => (2, &[]),
-            "fulfils" => (2, &[("primary", 0)]),
-            "requires" => (2, &[("soft", 0)]),
+            "survives" | "meets_rto" | "meets_rpo" => (2, &[]),
             "tolerates" => (2, &[("over", 1)]),
             _ if FORMS.contains(&name) => {
                 self.err(
@@ -819,7 +1006,7 @@ impl Resolver {
                     Code::UnknownPredicate,
                     call.name.span,
                     format!(
-                        "unknown predicate `{name}`; expected within, placed, fulfils, requires, fails, destroys, backs_up, survives, meets_rto, meets_rpo or tolerates"
+                        "unknown predicate `{name}`; expected survives, meets_rto, meets_rpo or tolerates"
                     ),
                 );
                 return;
@@ -840,104 +1027,7 @@ impl Resolver {
                 }
             }
         }
-        let has = |m: &str| p.chain.iter().any(|c| c.name.name == m);
         match name {
-            "within" => {
-                if let (Some(Node::Domain(a)), Some(Node::Domain(b))) = (
-                    self.node(&call.args[0], &["domain"]),
-                    self.node(&call.args[1], &["domain"]),
-                ) {
-                    self.model.domains[a.index()].parents.push(b);
-                }
-            }
-            "placed" => {
-                if let (Some(Node::Component(c)), Some(Node::Domain(d))) = (
-                    self.node(&call.args[0], &["component"]),
-                    self.node(&call.args[1], &["domain"]),
-                ) {
-                    self.model.components[c.index()].placed.push(d);
-                }
-            }
-            "fulfils" => {
-                if let (Some(Node::Component(c)), Some(Node::Role(r))) = (
-                    self.node(&call.args[0], &["component"]),
-                    self.node(&call.args[1], &["role"]),
-                ) {
-                    let role = &mut self.model.roles[r.index()];
-                    if !role.members.contains(&c) {
-                        role.members.push(c);
-                    }
-                    if has("primary") && !role.primaries.contains(&c) {
-                        role.primaries.push(c);
-                    }
-                }
-            }
-            "requires" => {
-                let from = self.node(&call.args[0], &["component", "role", "service"]);
-                let to = self.node(&call.args[1], &["role"]);
-                if let (Some(from), Some(Node::Role(target))) = (from, to) {
-                    let dep = Dep {
-                        target,
-                        soft: has("soft"),
-                        span: p.span,
-                    };
-                    match from {
-                        Node::Component(c) => self.model.components[c.index()].requires.push(dep),
-                        Node::Role(r) => self.model.roles[r.index()].requires.push(dep),
-                        Node::Service(s) => self.model.services[s.index()].requires.push(dep),
-                        _ => {}
-                    }
-                }
-            }
-            "fails" | "destroys" => {
-                if let (Some(Node::Scenario(s)), Some(target)) = (
-                    self.node(&call.args[0], &["scenario"]),
-                    self.node(&call.args[1], &["domain", "component"]),
-                ) {
-                    let basic = match target {
-                        Node::Domain(d) => Basic::Domain(d),
-                        Node::Component(c) => Basic::Component(c),
-                        _ => return,
-                    };
-                    let scenario = &mut self.model.scenarios[s.index()];
-                    // A destroyed event is down too.
-                    if !scenario.fails.contains(&basic) {
-                        scenario.fails.push(basic);
-                    }
-                    if name == "destroys" && !scenario.destroys.contains(&basic) {
-                        scenario.destroys.push(basic);
-                    }
-                }
-            }
-            "backs_up" => {
-                if let (Some(Node::Component(c)), Some(Node::Role(r))) = (
-                    self.node(&call.args[0], &["component"]),
-                    self.node(&call.args[1], &["role"]),
-                ) {
-                    if self.model.component(c).backup_interval_hours.is_none() {
-                        self.err(
-                            Code::BackupIntervalMissing,
-                            p.span,
-                            format!(
-                                "`backs_up` needs component `{}` to have a `backup_interval` clause",
-                                self.model.component(c).name
-                            ),
-                        );
-                    }
-                    let role = &mut self.model.roles[r.index()];
-                    if role.replication.is_none() {
-                        let message = format!(
-                            "`backs_up` needs role `{}` to have a `replication` clause",
-                            role.name
-                        );
-                        self.err(Code::InvalidClause, p.span, message);
-                    }
-                    let role = &mut self.model.roles[r.index()];
-                    if !role.backups.contains(&c) {
-                        role.backups.push(c);
-                    }
-                }
-            }
             "meets_rpo" => {
                 if let (Some(Node::Service(service)), Some(Node::Scenario(scenario))) = (
                     self.node(&call.args[0], &["service"]),
@@ -1285,17 +1375,11 @@ mod tests {
     const BASE: &str = r#"
 domain Az1 "a" level zone
 domain Az2 "b" level zone
-component Db1 "db1" type vm
-component Db2 "db2" type vm
-placed(Db1, Az1)
-placed(Db2, Az2)
+component Db1 "db1" type vm  in Az1  fulfils Db primary, Plain
+component Db2 "db2" type vm  in Az2  fulfils Db
 role Db "db" needs 1 mode failover switchover 60s fencing on
-fulfils(Db1, Db).primary()
-fulfils(Db2, Db)
 role Plain "plain" needs 1
-fulfils(Db1, Plain)
-service S "s"
-requires(S, Db)
+service S "s"  requires Db
 "#;
 
     /// `code@line` of every error and the model, for a source made of `BASE` and `extra`.
@@ -1393,22 +1477,23 @@ property D "d"
 
     #[test]
     fn a_failover_role_needs_one_member() {
-        let (_, errs) = errors("role Two \"two\" needs 2 mode failover switchover 1m\nfulfils(Db1, Two).primary()\nfulfils(Db2, Two)\n");
+        let (_, errs) = errors("role Two \"two\" needs 2 mode failover switchover 1m\ncomponent T1 \"t\" type vm  fulfils Two primary\ncomponent T2 \"t\" type vm  fulfils Two\n");
         assert_eq!(errs, ["FailoverNeedsOne@1"]);
     }
 
     #[test]
     fn fencing_is_a_failover_clause_with_two_values() {
-        let (_, errs) = errors("role P2 \"p\" needs 1 fencing on\nfulfils(Db1, P2)\n");
+        let (_, errs) =
+            errors("role P2 \"p\" needs 1 fencing on\ncomponent P2c \"p\" type vm  fulfils P2\n");
         assert_eq!(errs, ["InvalidClause@1"]);
-        let (_, errs) = errors("role F \"f\" needs 1 mode failover switchover 1m fencing maybe\nfulfils(Db1, F).primary()\n");
+        let (_, errs) = errors("role F \"f\" needs 1 mode failover switchover 1m fencing maybe\ncomponent Fc \"f\" type vm  fulfils F primary\n");
         assert_eq!(errs, ["InvalidClause@1"]);
     }
 
     #[test]
     fn the_old_role_clause_name_is_an_unknown_clause() {
         let (_, errs) =
-            errors("role Old \"o\" needs 1 mode failover rto 1m\nfulfils(Db1, Old).primary()\n");
+            errors("role Old \"o\" needs 1 mode failover rto 1m\ncomponent Oc \"o\" type vm  fulfils Old primary\n");
         assert!(
             errs.iter().any(|e| e.starts_with("UnknownClause@")),
             "{errs:?}"
@@ -1443,6 +1528,183 @@ property D "d"
             let (_, errs) = errors(&format!("domain D \"d\" {bad}\n"));
             assert!(!errs.is_empty(), "{bad}");
         }
+    }
+
+    #[test]
+    fn relation_clauses_fill_the_model_in_declaration_order() {
+        let (model, errs) = errors(
+            r#"domain Reg "r" level region
+component Far "f" type vm  in Reg, Az2  fulfils Plain, Db  requires Net soft
+component Nw "n" type vm  in Az1  fulfils Net, Needy
+component Dm "d" type db  in Az1  fulfils Data
+component Nas "n" type s3 backup_interval 1h  in Az1  backs_up Data
+role Net "n"
+role Data "d" replication none
+role Needy "n"  requires Db, Plain soft
+service Web "w"  requires Needy
+scenario Gone "g"  fails Az1  destroys Far, Db1
+"#,
+        );
+        assert!(errs.is_empty(), "{errs:?}");
+        let id = |name: &str| model.lookup(name).unwrap();
+        let (Node::Component(far), Node::Component(nas)) = (id("Far"), id("Nas")) else {
+            panic!()
+        };
+        let (Node::Role(db), Node::Role(plain), Node::Role(data), Node::Role(net)) =
+            (id("Db"), id("Plain"), id("Data"), id("Net"))
+        else {
+            panic!()
+        };
+        assert_eq!(model.component(far).placed.len(), 2);
+        // `Db1` is the primary, and `Far` joins `Db` after it and `Db2`.
+        let members = |r: RoleId| {
+            model
+                .role(r)
+                .members
+                .iter()
+                .map(|&c| model.component(c).name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(members(db), ["Db1", "Db2", "Far"]);
+        assert_eq!(members(plain), ["Db1", "Far"]);
+        assert_eq!(model.role(db).primaries, [ComponentId(0)]);
+        assert_eq!(model.role(data).backups, [nas]);
+        let dep = &model.component(far).requires[0];
+        assert!(dep.soft && dep.target == net);
+        let Node::Role(needy) = id("Needy") else {
+            panic!()
+        };
+        let softs: Vec<_> = model.role(needy).requires.iter().map(|d| d.soft).collect();
+        assert_eq!(softs, [false, true]);
+        let Node::Scenario(gone) = id("Gone") else {
+            panic!()
+        };
+        let scenario = model.scenario(gone);
+        assert_eq!(scenario.fails.len(), 3);
+        assert_eq!(scenario.destroys.len(), 2);
+    }
+
+    #[test]
+    fn a_bad_relation_clause_gets_one_error_each() {
+        let cases = [
+            (
+                "a name that is not declared",
+                "component X \"x\" type vm  fulfils Nope\n",
+                "UnknownReference@1",
+            ),
+            (
+                "a name of the wrong kind",
+                "component X \"x\" type vm  in Db\n",
+                "WrongKind@1",
+            ),
+            (
+                "a role where a domain or component belongs",
+                "scenario Sc \"s\"  fails Plain\n",
+                "WrongKind@1",
+            ),
+            (
+                "a name twice in one list",
+                "component X \"x\" type vm  in Az1, Az1\n",
+                "InvalidClause@1",
+            ),
+            (
+                "an unknown name and a good one",
+                "component X \"x\" type vm  in Nope, Az1\n",
+                "UnknownReference@1",
+            ),
+            (
+                "a clause twice",
+                "component X \"x\" type vm  in Az1  in Az2\n",
+                "InvalidClause@1",
+            ),
+            (
+                "a clause the kind does not take",
+                "role X \"x\"  in Az1\n",
+                "UnknownClause@1",
+            ),
+            (
+                "a domain with a role clause",
+                "domain X \"x\"  fulfils Db\n",
+                "UnknownClause@1",
+            ),
+            (
+                "a list on a value clause",
+                "component X \"x\" type vm sla 99, 98\n",
+                "Syntax@1",
+            ),
+            (
+                "a list on a value clause, a word",
+                "domain X \"x\" level zone, region\n",
+                "Syntax@1",
+            ),
+            (
+                "a clause with no names",
+                "component X \"x\" type vm  in\n",
+                "Syntax@1",
+            ),
+            (
+                "a trailing comma",
+                "component X \"x\" type vm  in Az1,\n",
+                "Syntax@1",
+            ),
+            (
+                "backs_up without a backup_interval",
+                "component X \"x\" type vm  backs_up Db\n",
+                "BackupIntervalMissing@1",
+            ),
+        ];
+        for (what, extra, want) in cases {
+            let (_, mut errs) = errors(extra);
+            // A role declared here has no members, and `Db` has no replication to back up: errors
+            // that are not the one a case is about.
+            errs.retain(|e| {
+                !e.starts_with("RoleUnderfilled")
+                    && (!e.starts_with("InvalidClause") || want.starts_with("InvalidClause"))
+            });
+            assert_eq!(errs, [want], "{what}");
+        }
+    }
+
+    #[test]
+    fn a_removed_predicate_is_one_error_that_names_its_clause() {
+        let cases = [
+            ("within(Az1, Az2)", "`in <Domain>` on the domain"),
+            ("placed(Db1, Az1)", "`in <Domain>` on the component"),
+            ("fulfils(Db1, Plain)", "`fulfils <Role>`"),
+            ("fulfils(Db1, Plain).primary()", "`fulfils <Role> primary`"),
+            ("requires(S, Plain)", "`requires <Role>`"),
+            ("requires(S, Plain).soft()", "`requires <Role> soft`"),
+            (
+                "fails(Nope, Az1)",
+                "`fails <Domain or Component>` on the scenario",
+            ),
+            (
+                "destroys(Nope, Az1)",
+                "`destroys <Domain or Component>` on the scenario",
+            ),
+            ("backs_up(Db1, Db)", "`backs_up <Role>` on the component"),
+        ];
+        for (call, replacement) in cases {
+            let (model, diags) = load(vec![("t.infra".into(), format!("{BASE}{call}\n"))]);
+            let errors: Vec<_> = diags
+                .iter()
+                .filter(|d| d.severity() == crate::diag::Severity::Error)
+                .collect();
+            assert_eq!(errors.len(), 1, "{call}: {diags:?}");
+            assert_eq!(errors[0].code, Code::UnknownPredicate, "{call}");
+            assert!(
+                errors[0].message.contains(replacement),
+                "{call}: {}",
+                errors[0].message
+            );
+            assert_eq!(model.sources.location(errors[0].span).col, 1);
+        }
+    }
+
+    #[test]
+    fn the_assertions_and_properties_stay_predicates() {
+        let (_, errs) = errors("survives(S, Gone)\nscenario Gone \"g\"  fails Az1\ntolerates(S, 1).over(zone)\nproperty P \"p\"\n  recovers(S)\n");
+        assert!(errs.is_empty(), "{errs:?}");
     }
 
     #[test]

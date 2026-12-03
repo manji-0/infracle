@@ -109,11 +109,11 @@ service Checkout "注文確定"
 
 ```text
 survives(Checkout, LoseAz1): unmet  [down]
-  asserted at samples/checkout/checkout.infra:74:1
+  asserted at samples/checkout/checkout.infra:51:1
 survives(Checkout, LoseCache): met  [degraded]
 meets_rto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
 meets_rto(Checkout, LoseApps): unmet  (recovers at 2h by repair of App1 via AppTier; objective 15m)
-  asserted at samples/checkout/checkout.infra:77:1
+  asserted at samples/checkout/checkout.infra:54:1
 meets_rto(Checkout, LoseCache): met  (recovers at 0s; objective 15m)
 meets_rpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
 tolerates(Checkout, 1).over(zone): unmet  counterexample {Az1}
@@ -142,7 +142,7 @@ meets_rto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4
 - unmet で `max_repair` のない故障事象が遅らせうるときは `recovers no earlier than T` です。`T` は、その事象がすぐ戻るとした場合の時刻で、最良の側です。
 - `by repair of X` は、`X` の修理が時刻を決めたことを、`by switchover of R` は、フェイルオーバーロール `R` が、すでに稼働しているスタンバイへ切り替わるまでの時間が決めたことを示します。時刻が 0 のときは、決めたものがないので `by` を付けません。
 - `via A -> B` は、サービスと `by` の対象の間にあるノードです。フェイルオーバーロールのスタンバイが修理を待ってから切り替わったときは、`R (switchover 60s)` と切り替えの時間を添えます。同じ時刻を決めた経路が複数あるときは、短い経路、それも同じなら宣言の早いものを示します。
-- `by restore of R from B` は、`destroys` でロールのデータを持つメンバーがすべて失われ、失われていないバックアップ `B` から戻した時刻です。`B` が先に戻る必要があるときは、経路に `B` が入ります。
+- `by restore of R from B` は、シナリオの `destroys` の節でロールのデータを持つメンバーがすべて失われ、失われていないバックアップ `B` から戻した時刻です。`B` が先に戻る必要があるときは、経路に `B` が入ります。
 - `not decided` の `RepairUnbounded` は、`max_repair` がなく、判定が修理を待つ事象と、`max_restore` がなく、判定が復元を待つバックアップを名前順に出します。`mean recovery` は、`mttr` を修理時間として求めた復旧時刻です。判定には使いません。必要な `mttr` がなければ出しません。
 - 時間は、1 より大きい個数になる最大の単位で示します。`60s`、`15m`、`4h`、`24h` の形です。
 
@@ -171,7 +171,7 @@ meets_rpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 a
 
 ```text
 property NoSplitBrain: unmet  [17 states]
-  declared at samples/failover/failover.infra:21:10
+  declared at samples/failover/failover.infra:16:10
   single_active(Database)  "two members never accept writes at once"
   counterexample, a shortest path:
     1. Fail(Isolate:Db1)
@@ -179,7 +179,7 @@ property NoSplitBrain: unmet  [17 states]
     3. Promote(Database,Db2)
   state reached: down {Isolate:Db1}; Database active Db2 (serving), believed by Db1, Db2
 property DbSelfHeals: met  [17 states]
-  declared at samples/failover/failover.infra:24:10
+  declared at samples/failover/failover.infra:19:10
   recovers(Orders).faults(1)  "one failure recovers by failover alone"
 ```
 

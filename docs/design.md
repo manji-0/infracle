@@ -24,9 +24,9 @@ infracle が答える問いは次の 4 つです。
 
 | ノード | 稼働する条件 |
 |---|---|
-| `domain` | 自身が故障しておらず、`within` で包む親ドメインが稼働している |
-| `component` | 自身が故障しておらず、`placed` 先のドメインが稼働し、`requires` するロールがすべて稼働している |
-| `role` | `fulfils` するコンポーネントのうち `needs` 個以上が稼働し、`requires` するロールがすべて稼働している |
+| `domain` | 自身が故障しておらず、`in` で挙げた親ドメインがすべて稼働している |
+| `component` | 自身が故障しておらず、`in` で挙げたドメインがすべて稼働し、`requires` するロールがすべて稼働している |
+| `role` | `fulfils` で自分を挙げたコンポーネントのうち `needs` 個以上が稼働し、`requires` するロールがすべて稼働している |
 | `service` | `requires` するロールがすべて稼働している |
 
 想定稼働率は、基本事象の稼働確率から構造関数が真になる確率を厳密に計算した値です。辺に沿って稼働率を掛け合わせる計算は採りません。共有された依存を 2 回数え、同じゾーンの冗長を独立とみなすからです。[shared-zone](../samples/shared-zone/shared-zone.infra) では、同じゾーンの VM 2 台について、掛け算が 99.99978% を出して SLO 99.99% を満たすと判定します。厳密な値は 99.94990% で、SLO を満たしません (プロトタイプで計測)。
@@ -67,18 +67,21 @@ rdra-ish と同じく、kind はそれを読む出力があるときだけ言語
 | `slo`, `window` | `service` | 目標稼働率と計測期間 |
 | `rto` | `service` | 復旧時間の目標。`meets_rto` が比べる |
 
-### 述語
+### 関係の節と述語
 
-この節と次の節の表は v1 の核です。P6 以降に足した節 (`switchover`、`rto`、`rpo`、`max_outages`、`max_repair`、`max_restore`、`replication` など) と述語 (`destroys`、`backs_up`、`meets_rto`、`meets_rpo`) は、[language-reference.md](./language-reference.md) にあります。
+関係は、主語になる宣言の節で書きます。値は `,` で区切った名前の並びです。
 
+| 節 | 付く kind | 意味 |
+|---|---|---|
+| `in` | `domain`、`component` | 並びのドメインに含まれる、または置かれる。複数書くと、すべてが稼働していることが要る |
+| `fulfils` | `component` | 並びのロールのメンバー。項目に `primary` を付けると、フェイルオーバーの現用系を示す |
+| `requires` | `component`、`role`、`service` | 並びのロールが稼働しないと稼働しない。項目に `soft` を付けると、縮退だけを起こす依存 |
+| `fails` | `scenario` | 並びの基本事象がシナリオで故障する |
+
+アサーションは述語の形で書きます。
 
 | 述語 | シグネチャ | 意味 |
 |---|---|---|
-| `within` | `(Domain, Domain)` | 前者は後者に含まれる |
-| `placed` | `(Component, Domain)` | コンポーネントはドメインに置かれる |
-| `fulfils` | `(Component, Role)` | コンポーネントはロールのメンバー。`.primary()` でフェイルオーバーの現用系を示す |
-| `requires` | `(Component \| Role \| Service, Role)` | 前者は後者が稼働しないと稼働しない。`.soft()` は縮退だけを起こす依存 |
-| `fails` | `(Scenario, Domain \| Component)` | シナリオで故障する基本事象 |
 | `survives` | `(Service, Scenario)` | シナリオの下でサービスが稼働する、というアサーション |
 | `tolerates` | `(Service, n)` | 任意の n 個以下の基本事象の故障でサービスが稼働する、というアサーション。`.over(level)` でその level のドメインに数え上げを絞る |
 | `meets_rto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に壊れたあと、サービスが `rto` 以内に戻る、というアサーション |
@@ -90,22 +93,19 @@ rdra-ish と同じく、kind はそれを読む出力があるときだけ言語
 [checkout](../samples/checkout/checkout.infra) の抜粋です。
 
 ```text
-domain Az1 "ap-northeast-1a" level zone mtbf 8760h mttr 4h
-within(Az1, Tokyo)
+domain Az1 "ap-northeast-1a" level zone mtbf 8760h mttr 4h  in Tokyo
 
 component Db1 "RDS primary (1a)" type rdbms mtbf 2000h mttr 1h
-placed(Db1, Az1)
+  in Az1  fulfils Database primary
+component Db2 "RDS standby (1c)" type rdbms mtbf 2000h mttr 1h
+  in Az2  fulfils Database
 
 role Database "注文 DB" needs 1 mode failover switchover 60s sla 99.95
-fulfils(Db1, Database).primary()
-fulfils(Db2, Database)
+role AppTier "注文 API" needs 1  requires Database, Session soft
 
-service Checkout "注文確定" slo 99.9 window 30d
-requires(Checkout, Database)
-requires(AppTier, Session).soft()
+service Checkout "注文確定" slo 99.9 window 30d  requires Database
 
-scenario LoseAz1 "1a 全断"
-fails(LoseAz1, Az1)
+scenario LoseAz1 "1a 全断"  fails Az1
 survives(Checkout, LoseAz1)
 tolerates(Checkout, 1).over(zone)
 ```
@@ -139,7 +139,7 @@ tolerates(Checkout, 1).over(zone)
 
 - `RequiresCycle` (エラー): `requires` の閉路。構造関数が定まりません。
 - `RoleUnderfilled` (エラー): `needs` がメンバー数を超えるロール。
-- `PrimaryMissing` (エラー): `mode failover` なのに `.primary()` がないロール。
+- `PrimaryMissing` (エラー): `mode failover` なのに `primary` を付けたメンバーがないロール。
 - `UnplacedComponent` (警告): どのドメインにも置かれず、`scope` も持たないコンポーネント。障害ドメインの共有を見落とします。
 - `OrphanComponent` (警告): どのロールにも属さないコンポーネント。どの出力も読みません。
 - `VacuousScenario` (警告): サービスの台に 1 つも当たらないシナリオ。

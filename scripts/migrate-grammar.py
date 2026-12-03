@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Rewrites infracle model text to the grammar of docs/grammar.md, in place.
 
-Stage 1 unquotes durations: `mtbf "720h"` becomes `mtbf 720h`.
+Stage 1 takes the quotes off durations: a quoted `720h` after `mtbf` becomes `mtbf 720h`.
 Stage 2 moves the relation predicates into declaration clauses:
 
-    within(Az1, Tokyo)           domain Az1 ...     in Tokyo
-    placed(App1, Az1)            component App1 ... in Az1
-    fulfils(Db1, Database).primary()               fulfils Database primary
-    requires(AppTier, Session).soft()              requires Session soft
-    backs_up / fails / destroys                    backs_up / fails / destroys
+    the predicate for a domain's parent            becomes `in <Domain>` on the domain
+    the predicate for a component's placement      becomes `in <Domain>` on the component
+    a component's role (with the primary method)   becomes `fulfils <Role> [primary]`
+    a dependency (with the soft method)            becomes `requires <Role> [soft]`
+    a backup, a failed or a destroyed event        becomes `backs_up`, `fails`, `destroys`
 
 The script refuses (exit 1, nothing written for that model) when the move would change what
 the checker sees: a role's member order (component declaration order against the original
@@ -81,7 +81,7 @@ def lex(text):
 # ---- stage 1 ---------------------------------------------------------------------------
 
 def stage1(text):
-    """Unquotes `<duration clause> "45m"`. Returns the new text."""
+    """Takes the quotes off a duration that follows a duration clause. Returns the new text."""
     toks, edits = lex(text), []
     for prev, t in zip(toks, toks[1:]):
         m = QUOTED_DURATION.match(t.text) if t.kind == "str" else None
@@ -145,7 +145,7 @@ def read(file, text):
         elif nxt and nxt.kind == "ident":
             kind, ident = w.text, nxt.text
             if kind not in KINDS:
-                raise Refuse(f"line {w.line}: unknown declaration kind `{kind}`")
+                raise Skip(f"line {w.line}: unknown declaration kind `{kind}`")
             i += 3  # kind Id "Label"
             last = t[i - 1]
             while i < len(t) and starts_clause(t, i):
@@ -159,7 +159,7 @@ def read(file, text):
                 last = t[i - 1]
             decls.append(Decl(kind, ident, file, last.end, w.line))
         else:
-            raise Refuse(f"line {w.line}: cannot read `{w.text}`")
+            raise Skip(f"line {w.line}: cannot read `{w.text}`")
     return decls, preds
 
 
@@ -348,6 +348,27 @@ def literals(src):
     return out
 
 
+NAMED = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def mask(text):
+    """Makes the text of a `format!` string readable: a `{name}` at the very end is set aside, and
+    one inside a line becomes an identifier. Any other brace is not understood."""
+    tail = ""
+    m = re.search(r"\n?(\{[A-Za-z_][A-Za-z0-9_]*\})\Z", text)
+    if m:
+        tail = text[m.start(1):]
+        text = text[:m.start(1)]
+    text = NAMED.sub(lambda m: f"PH_{m.group(1)}_", text)
+    if "{" in text or "}" in text:
+        raise Skip("a format string with `{}` or `{{`")
+    return text, tail
+
+
+def unmask(text, tail):
+    return re.sub(r"PH_([A-Za-z_][A-Za-z0-9_]*?)_(?![A-Za-z0-9_])", r"{\1}", text) + tail
+
+
 def unescape(raw):
     if re.search(r"\\[^n\"\\]", raw):
         raise Skip("a string with escapes other than \\n, \\\" and \\\\")
@@ -358,14 +379,14 @@ def escape(text):
     return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-# `mtbf "45m"` inside Rust text, where the quotes may be escaped as `\\"`.
+# A quoted duration after a duration clause inside Rust text, where the quotes may be escaped.
 UNQUOTE = re.compile(r'\b(' + "|".join(sorted(DURATION_CLAUSES)) + r')(\s+)(\\?)"(\d+(?:\.\d+)?[smhd])\\?"')
 RELATION_CALL = re.compile(r"\b(?:placed|within|fulfils|requires|fails|destroys|backs_up)\(")
 
 
 def migrate_rust(path, stage):
     src = path.read_text()
-    edits, notes = [], []
+    edits, notes, failed = [], [], False
     for start, end, raw, kind in literals(src):
         line = src.count("\n", 0, start) + 1
         if not re.search(r"\b(?:module|domain|component|role|service|scenario|profile)\s+\w+\s+\\?\"|"
@@ -378,19 +399,20 @@ def migrate_rust(path, stage):
             if stage in ("1", "all"):
                 new = UNQUOTE.sub(r"\1\2\4", new)
             if stage in ("2", "all") and RELATION_CALL.search(new):
-                if "{" in new or "}" in new:
-                    raise Skip("a format string")
                 text = unescape(new) if kind == "str" else new
-                text = stage2([(f"{path}:{line}", text)])[0]
+                text = unmask(stage2([(f"{path}:{line}", mask(text)[0])])[0], mask(text)[1])
                 multiline = "\n" in new
                 new = text if kind == "raw" else escape(text).replace("\\n", "\n") if multiline else escape(text)
         except Skip as e:
             notes.append(f"{path}:{line}: manual: {e}")
+        except Refuse as e:
+            notes.append(f"{path}:{line}: FAIL: {e}")
+            failed = True
         if new != raw:
             edits.append((start, end, new))
     if edits:
         path.write_text(apply_edits(src, edits))
-    return notes
+    return notes, failed
 
 
 def main(argv):
@@ -409,8 +431,10 @@ def main(argv):
         p = Path(a)
         try:
             if p.suffix == ".rs":
-                for note in migrate_rust(p, stage):
+                notes, bad = migrate_rust(p, stage)
+                for note in notes:
                     print(note, file=sys.stderr)
+                failed |= bad
                 continue
             paths = sorted(p.glob("*.infra")) if p.is_dir() else [p]
             files = [(str(q), q.read_text()) for q in paths]

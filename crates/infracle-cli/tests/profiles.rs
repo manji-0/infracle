@@ -7,25 +7,19 @@ const PROFILES: &str = r#"profile Zone "zone" of domain level zone estimate 99.9
 profile Vm "vm" of component type vm sla 99.5 estimate 99 mtbf 720h mttr 45m
 domain Az1 "a" from Zone
 domain Az2 "b" from Zone  estimate 99.5
-component App1 "app 1" from Vm
-component App2 "app 2" from Vm  estimate 98
+component App1 "app 1" from Vm  in Az1  fulfils Web
+component App2 "app 2" from Vm  estimate 98  in Az2  fulfils Web
 "#;
 
 const WRITTEN_OUT: &str = r#"domain Az1 "a" level zone estimate 99.95
 domain Az2 "b" level zone estimate 99.5
-component App1 "app 1" type vm sla 99.5 estimate 99 mtbf 720h mttr 45m
-component App2 "app 2" type vm sla 99.5 estimate 98 mtbf 720h mttr 45m
+component App1 "app 1" type vm sla 99.5 estimate 99 mtbf 720h mttr 45m  in Az1  fulfils Web
+component App2 "app 2" type vm sla 99.5 estimate 98 mtbf 720h mttr 45m  in Az2  fulfils Web
 "#;
 
-const SHAPE: &str = r#"placed(App1, Az1)
-placed(App2, Az2)
-role Web "web" needs 1
-fulfils(App1, Web)
-fulfils(App2, Web)
-service Shop "shop" slo 99.9
-requires(Shop, Web)
-scenario LoseAz1 "az1 down"
-fails(LoseAz1, Az1)
+const SHAPE: &str = r#"role Web "web" needs 1
+service Shop "shop" slo 99.9  requires Web
+scenario LoseAz1 "az1 down"  fails Az1
 survives(Shop, LoseAz1)
 tolerates(Shop, 1).over(zone)
 "#;

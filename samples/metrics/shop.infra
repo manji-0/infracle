@@ -8,72 +8,47 @@ import aws
 
 // ---- fault domains ----------------------------------------------------------------------
 domain Tokyo "ap-northeast-1"   level region  mtbf 43800h mttr 2h
-domain Az1   "ap-northeast-1a"  level zone    mtbf 8760h  mttr 4h
-domain Az2   "ap-northeast-1c"  level zone    mtbf 8760h  mttr 4h
+domain Az1   "ap-northeast-1a"  level zone    mtbf 8760h  mttr 4h  in Tokyo
+domain Az2   "ap-northeast-1c"  level zone    mtbf 8760h  mttr 4h  in Tokyo
 domain Osaka "ap-northeast-3"   level region  mtbf 43800h mttr 2h
-within(Az1, Tokyo)
-within(Az2, Tokyo)
 
 // ---- components -------------------------------------------------------------------------
 component Dns   "Route 53"          scope global  from aws.Route53HostedZone  mtbf 8000h mttr 10m
-component Lb    "ALB"               type lb  mtbf 8000h mttr 20m
+  fulfils Resolve
+component Lb    "ALB"               type lb  mtbf 8000h mttr 20m  in Tokyo  fulfils Ingress
 component App1  "app (1a)"          from aws.Ec2Instance  mtbf 720h mttr 45m max_repair 2h
+  in Az1  fulfils AppTier  requires EgressA
 component App2  "app (1c)"          from aws.Ec2Instance  mtbf 720h mttr 45m max_repair 2h
+  in Az2  fulfils AppTier  requires EgressB
 component NatA  "NAT gateway (1a)"  from aws.NatGateway  mtbf 4000h mttr 30m
+  in Az1  fulfils EgressA
 component NatB  "NAT gateway (1c)"  from aws.NatGateway  mtbf 4000h mttr 30m
-component Db1   "RDS primary (1a)"  type rdbms  mtbf 2000h mttr 1h
-component Db2   "RDS standby (1c)"  type rdbms  mtbf 2000h mttr 1h
+  in Az2  fulfils EgressB
+component Db1   "RDS primary (1a)"  type rdbms  mtbf 2000h mttr 1h  in Az1  fulfils Database primary
+component Db2   "RDS standby (1c)"  type rdbms  mtbf 2000h mttr 1h  in Az2  fulfils Database
 component Snap  "スナップショット (大阪)" from aws.S3Standard  backup_interval 1h max_restore 30m
+  in Osaka  backs_up Database
 component PayGw "payment gateway"   type external scope external  mtbf 4000h mttr 30m
-
-placed(Lb, Tokyo)
-placed(App1, Az1)
-placed(App2, Az2)
-placed(NatA, Az1)
-placed(NatB, Az2)
-placed(Db1, Az1)
-placed(Db2, Az2)
-placed(Snap, Osaka)
+  fulfils Payment
 
 // ---- roles ------------------------------------------------------------------------------
 role Resolve  "名前解決"        needs 1
 role Ingress  "L7 負荷分散"     needs 1  from aws.ElbMultiAz
-role AppTier  "注文 API"        needs 1
+role AppTier  "注文 API"        needs 1  requires Database
 role EgressA  "外向き通信 (1a)"  needs 1
 role EgressB  "外向き通信 (1c)"  needs 1
 role Database "注文 DB"         needs 1  mode failover  switchover 60s  fencing on
   replication sync  from aws.RdsMultiAz
 role Payment  "決済"            needs 1
 
-fulfils(Dns, Resolve)
-fulfils(Lb, Ingress)
-fulfils(App1, AppTier)
-fulfils(App2, AppTier)
-fulfils(NatA, EgressA)
-fulfils(NatB, EgressB)
-fulfils(Db1, Database).primary()
-fulfils(Db2, Database)
-fulfils(PayGw, Payment)
-backs_up(Snap, Database)
-
-requires(AppTier, Database)
-requires(App1, EgressA)
-requires(App2, EgressB)
-
 // ---- service and its objectives -----------------------------------------------------------
 service Checkout "注文確定" slo 99.9 window 30d max_outages 20 rto 15m rpo 5m
-requires(Checkout, Resolve)
-requires(Checkout, Ingress)
-requires(Checkout, AppTier)
-requires(Checkout, Database)
-requires(Checkout, Payment)
+  requires Resolve, Ingress, AppTier, Database, Payment
 
 // ---- scenarios and assertions -------------------------------------------------------------
-scenario LoseAz1 "1a 全断"
-fails(LoseAz1, Az1)
+scenario LoseAz1 "1a 全断"  fails Az1
 
-scenario LoseTokyoData "東京リージョンのデータ喪失"
-destroys(LoseTokyoData, Tokyo)
+scenario LoseTokyoData "東京リージョンのデータ喪失"  destroys Tokyo
 
 survives(Checkout, LoseAz1)
 tolerates(Checkout, 1).over(zone)

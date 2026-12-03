@@ -34,15 +34,11 @@ const LAGS: [&str; 4] = ["0s", "5s", "90s", "20m"];
 /// One data role `Data` (a failover role of two to four members, or one member) whose
 /// replication line is `replication`, backups of it, a network role the primary may need,
 /// and a service that needs the data role. Domains nest as zones in two regions.
+///
+/// The model is drawn first and written afterwards, in the order the declarations have always
+/// had, so a component has the same index as before.
 fn random_model(seed: u64, replication: &str) -> String {
     let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x5851_F42D);
-    let mut text = String::new();
-    for r in 0..2 {
-        text += &format!("domain Reg{r} \"r\" level region\n");
-    }
-    for z in 0..4 {
-        text += &format!("domain Z{z} \"z\" level zone\nwithin(Z{z}, Reg{})\n", z / 2);
-    }
     let place = |rng: &mut Rng| {
         if rng.chance(70) {
             format!("Z{}", rng.between(0, 3))
@@ -52,38 +48,46 @@ fn random_model(seed: u64, replication: &str) -> String {
     };
     let single = replication == "none" && rng.chance(25);
     let members = if single { 1 } else { rng.between(2, 4) };
-    for m in 0..members {
+    let member_places: Vec<String> = (0..members).map(|_| place(&mut rng)).collect();
+    let backups: Vec<(&str, String)> = (0..rng.between(0, 3))
+        .map(|_| {
+            let interval = INTERVALS[rng.between(0, INTERVALS.len() - 1)];
+            (interval, place(&mut rng))
+        })
+        .collect();
+    let net_place = place(&mut rng);
+    let primary_needs_net = rng.chance(50);
+
+    let mut text = String::new();
+    for r in 0..2 {
+        text += &format!("domain Reg{r} \"r\" level region\n");
+    }
+    for z in 0..4 {
+        text += &format!("domain Z{z} \"z\" level zone  in Reg{}\n", z / 2);
+    }
+    for (m, place) in member_places.iter().enumerate() {
+        let primary = if m == 0 && !single { " primary" } else { "" };
+        let net = if m == 0 && primary_needs_net {
+            "  requires Net"
+        } else {
+            ""
+        };
+        text += &format!("component M{m} \"m\" type db  in {place}  fulfils Data{primary}{net}\n");
+    }
+    for (b, (interval, place)) in backups.iter().enumerate() {
         text += &format!(
-            "component M{m} \"m\" type db\nplaced(M{m}, {})\n",
-            place(&mut rng)
+            "component B{b} \"b\" type s3 backup_interval {interval}  in {place}  backs_up Data\n"
         );
     }
+    text += &format!("component N \"n\" type net  in {net_place}  fulfils Net\n");
     let clause = if single {
         ""
     } else {
         "mode failover switchover 30s"
     };
     text += &format!("role Data \"d\" needs 1 {clause} replication {replication}\n");
-    text += &format!(
-        "fulfils(M0, Data){}\n",
-        if single { "" } else { ".primary()" }
-    );
-    for m in 1..members {
-        text += &format!("fulfils(M{m}, Data)\n");
-    }
-    for b in 0..rng.between(0, 3) {
-        let interval = INTERVALS[rng.between(0, INTERVALS.len() - 1)];
-        text += &format!(
-            "component B{b} \"b\" type s3 backup_interval {interval}\nplaced(B{b}, {})\nbacks_up(B{b}, Data)\n",
-            place(&mut rng)
-        );
-    }
-    text += "component N \"n\" type net\nrole Net \"n\" needs 1\nfulfils(N, Net)\n";
-    text += &format!("placed(N, {})\n", place(&mut rng));
-    if rng.chance(50) {
-        text += "requires(M0, Net)\n";
-    }
-    text += "service S \"s\" rpo 5m\nrequires(S, Data)\n";
+    text += "role Net \"n\" needs 1\n";
+    text += "service S \"s\" rpo 5m  requires Data\n";
     text
 }
 
@@ -161,7 +165,6 @@ fn destroying_more_never_lowers_the_loss_unless_a_standby_is_not_promoted() {
             }
         }
     }
-    // Every branch of the table is reached, or the property says little.
     assert!(exceptions >= 10, "exceptions {exceptions}");
     assert!(restores >= 200, "restores {restores}");
     assert!(lost >= 200, "lost {lost}");

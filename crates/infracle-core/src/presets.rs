@@ -44,6 +44,14 @@ fn show(v: &Value) -> String {
     match v {
         Value::Str(s) => format!("\"{s}\""),
         Value::Num(s) | Value::Dur(s) | Value::Ident(s) | Value::Path(s) => s.clone(),
+        Value::List(items) => items
+            .iter()
+            .map(|i| match &i.word {
+                Some(w) => format!("{} {}", i.name.name, w.name),
+                None => i.name.name.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
     }
 }
 

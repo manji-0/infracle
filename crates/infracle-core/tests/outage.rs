@@ -44,32 +44,34 @@ fn figures(rng: &mut Rng) -> String {
     )
 }
 
+/// A role as drawn: failover with a switchover, or k-of-n, over members given in the order
+/// the generator drew them. `requires` points at a lower role.
+struct RoleSpec {
+    switchover: Option<&'static str>,
+    needs: usize,
+    members: Vec<usize>,
+    requires: Option<(usize, bool)>,
+}
+
 /// Zones in an optional region, components placed in them, roles that are failover or k-of-n,
 /// `requires` edges (some soft) pointing at lower roles, and a service over one or two roles.
 /// Every event has `mtbf` and `mttr`, so at most 4 + 6 events: small enough to enumerate.
+///
+/// The model is drawn first and written afterwards, because a component declares the roles it
+/// fulfils: a role's members come out in component order, and the first drawn member of a
+/// failover role is its primary.
 fn random_model(seed: u64) -> String {
     let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x1234_5678);
-    let mut text = String::new();
     let zones = rng.between(2, 3);
     let comps = rng.between(4, 6);
     let roles = rng.between(2, 3);
-    if rng.chance(50) {
-        text += &format!("domain Reg \"r\" level region{}\n", figures(&mut rng));
-        for z in 0..zones {
-            text += &format!("within(Z{z}, Reg)\n");
-        }
-    }
-    for z in 0..zones {
-        text += &format!("domain Z{z} \"z\" level zone{}\n", figures(&mut rng));
-    }
-    for c in 0..comps {
-        text += &format!(
-            "component C{c} \"c\" type vm{}\nplaced(C{c}, Z{})\n",
-            figures(&mut rng),
-            rng.between(0, zones - 1)
-        );
-    }
+    let region = rng.chance(50).then(|| figures(&mut rng));
+    let zone_figures: Vec<String> = (0..zones).map(|_| figures(&mut rng)).collect();
+    let placed: Vec<(String, usize)> = (0..comps)
+        .map(|_| (figures(&mut rng), rng.between(0, zones - 1)))
+        .collect();
     let mut lowest = vec![roles; comps];
+    let mut specs: Vec<RoleSpec> = Vec::new();
     for r in 0..roles {
         let size = rng.between(2, comps.min(4));
         let mut members: Vec<usize> = Vec::new();
@@ -79,40 +81,69 @@ fn random_model(seed: u64) -> String {
                 members.push(c);
             }
         }
-        if rng.chance(55) {
-            let sw = SWITCHOVERS[rng.between(0, SWITCHOVERS.len() - 1)];
-            text += &format!("role R{r} \"r\" needs 1 mode failover switchover {sw}\n");
-            text += &format!("fulfils(C{}, R{r}).primary()\n", members[0]);
-            members
-                .iter()
-                .skip(1)
-                .for_each(|c| text += &format!("fulfils(C{c}, R{r})\n"));
+        let (switchover, needs) = if rng.chance(55) {
+            (Some(SWITCHOVERS[rng.between(0, SWITCHOVERS.len() - 1)]), 1)
         } else {
-            text += &format!("role R{r} \"r\" needs {}\n", rng.between(1, size));
-            members
-                .iter()
-                .for_each(|c| text += &format!("fulfils(C{c}, R{r})\n"));
-        }
+            (None, rng.between(1, size))
+        };
         for &c in &members {
             lowest[c] = lowest[c].min(r);
         }
-        if r > 0 && rng.chance(35) {
-            let soft = if rng.chance(25) { ".soft()" } else { "" };
-            text += &format!("requires(R{r}, R{}){soft}\n", rng.between(0, r - 1));
-        }
+        let requires = (r > 0 && rng.chance(35)).then(|| (rng.chance(25), rng.between(0, r - 1)));
+        specs.push(RoleSpec {
+            switchover,
+            needs,
+            members,
+            requires: requires.map(|(soft, to)| (to, soft)),
+        });
     }
-    for (c, &low) in lowest.iter().enumerate() {
-        if low > 0 && rng.chance(35) {
-            let soft = if rng.chance(25) { ".soft()" } else { "" };
-            text += &format!("requires(C{c}, R{}){soft}\n", rng.between(0, low - 1));
-        }
+    let needing: Vec<Option<(usize, bool)>> = lowest
+        .iter()
+        .map(|&low| (low > 0 && rng.chance(35)).then(|| (rng.chance(25), rng.between(0, low - 1))))
+        .map(|d| d.map(|(soft, to)| (to, soft)))
+        .collect();
+    let served: Vec<usize> = (0..roles).filter(|&r| r == 0 || rng.chance(50)).collect();
+
+    let dep = |(to, soft): (usize, bool)| format!("R{to}{}", if soft { " soft" } else { "" });
+    let mut text = String::new();
+    if let Some(f) = &region {
+        text += &format!("domain Reg \"r\" level region{f}\n");
     }
-    text += "service S \"s\"\n";
-    for r in 0..roles {
-        if r == 0 || rng.chance(50) {
-            text += &format!("requires(S, R{r})\n");
-        }
+    let parent = if region.is_some() { "  in Reg" } else { "" };
+    for (z, f) in zone_figures.iter().enumerate() {
+        text += &format!("domain Z{z} \"z\" level zone{f}{parent}\n");
     }
+    for (c, (f, zone)) in placed.iter().enumerate() {
+        let fulfils: Vec<String> = specs
+            .iter()
+            .enumerate()
+            .filter(|(_, spec)| spec.members.contains(&c))
+            .map(|(r, spec)| {
+                let primary = spec.switchover.is_some() && spec.members[0] == c;
+                format!("R{r}{}", if primary { " primary" } else { "" })
+            })
+            .collect();
+        text += &format!("component C{c} \"c\" type vm{f}  in Z{zone}");
+        if !fulfils.is_empty() {
+            text += &format!("  fulfils {}", fulfils.join(", "));
+        }
+        if let Some(d) = needing[c] {
+            text += &format!("  requires {}", dep(d));
+        }
+        text += "\n";
+    }
+    for (r, spec) in specs.iter().enumerate() {
+        match spec.switchover {
+            Some(sw) => text += &format!("role R{r} \"r\" needs 1 mode failover switchover {sw}"),
+            None => text += &format!("role R{r} \"r\" needs {}", spec.needs),
+        }
+        if let Some(d) = spec.requires {
+            text += &format!("  requires {}", dep(d));
+        }
+        text += "\n";
+    }
+    let served: Vec<String> = served.iter().map(|r| format!("R{r}")).collect();
+    text += &format!("service S \"s\"  requires {}\n", served.join(", "));
     text
 }
 
@@ -247,13 +278,13 @@ fn outages_of(text: &str, basis: Basis) -> infracle_core::OutageReport {
         .outages
 }
 
-const ONE_PART: &str = "component A \"a\" type vm mtbf 8760h mttr 1h\n\
-    role R \"r\" needs 1\nfulfils(A, R)\n";
+const ONE_PART: &str = "component A \"a\" type vm mtbf 8760h mttr 1h  fulfils R\n\
+    role R \"r\" needs 1\n";
 
 #[test]
 fn a_single_part_stops_once_per_mtbf_plus_mttr() {
     // w = 1 / 8761 per hour, so 8760 / 8761 per year; mean = mttr
-    let text = format!("{ONE_PART}service S \"s\" max_outages 1\nrequires(S, R)\n");
+    let text = format!("{ONE_PART}service S \"s\" max_outages 1  requires R\n");
     let report = outages_of(&text, Basis::Estimate);
     let f = report.figures.unwrap();
     assert_eq!(f.structure, Ratio::new(1.into(), 8761.into()));
@@ -265,15 +296,15 @@ fn a_single_part_stops_once_per_mtbf_plus_mttr() {
 #[test]
 fn max_outages_is_met_at_the_limit_and_unmet_above_it() {
     // mtbf 1000h and no repair time: exactly 8.76 stops per year
-    let part = "component A \"a\" type vm mtbf 1000h mttr 0s\n\
-        role R \"r\" needs 1\nfulfils(A, R)\n";
+    let part = "component A \"a\" type vm mtbf 1000h mttr 0s  fulfils R\n\
+        role R \"r\" needs 1\n";
     for (limit, met) in [
         ("8.75", false),
         ("8.76", true),
         ("8.77", true),
         ("1", false),
     ] {
-        let text = format!("{part}service S \"s\" max_outages {limit}\nrequires(S, R)\n");
+        let text = format!("{part}service S \"s\" max_outages {limit}  requires R\n");
         let report = outages_of(&text, Basis::Estimate);
         assert_eq!(report.figures.unwrap().mean(), Some(Ratio::zero()));
         let want = if met {
@@ -289,10 +320,10 @@ fn max_outages_is_met_at_the_limit_and_unmet_above_it() {
 
 #[test]
 fn a_missing_rate_or_the_sla_basis_leaves_it_not_decided() {
-    let text = "component A \"a\" type vm estimate 99.9 mtbf 100h\n\
-        component B \"b\" type vm sla 99.9 estimate 99.9 mtbf 100h mttr 1h\n\
-        role R \"r\" needs 1\nfulfils(A, R)\nfulfils(B, R)\n\
-        service S \"s\" max_outages 3\nrequires(S, R)\n";
+    let text = "component A \"a\" type vm estimate 99.9 mtbf 100h  fulfils R\n\
+        component B \"b\" type vm sla 99.9 estimate 99.9 mtbf 100h mttr 1h  fulfils R\n\
+        role R \"r\" needs 1\n\
+        service S \"s\" max_outages 3  requires R\n";
     let report = outages_of(text, Basis::Estimate);
     let want = NotDecided::RateMissing(vec![infracle_core::ids::Basic::Component(
         infracle_core::ids::ComponentId(0),
@@ -315,7 +346,7 @@ fn a_missing_rate_or_the_sla_basis_leaves_it_not_decided() {
 #[test]
 fn max_outages_takes_a_positive_number() {
     for bad in ["0", "0.0", "\"4\""] {
-        let text = format!("{ONE_PART}service S \"s\" max_outages {bad}\nrequires(S, R)\n");
+        let text = format!("{ONE_PART}service S \"s\" max_outages {bad}  requires R\n");
         let (_, diags) = load(vec![("m.infra".into(), text)]);
         assert!(
             diags
