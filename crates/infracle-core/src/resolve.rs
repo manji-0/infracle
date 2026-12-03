@@ -882,6 +882,9 @@ impl Resolver {
         let mut fields = Fields::default();
         self.lay_type_values(entry, &mut fields);
         let mut seen = HashSet::new();
+        // Fields whose written value broke a constraint: one error, and the field is not
+        // missing, nor is the value read again by the checks of the kind.
+        let mut rejected = HashSet::new();
         for (id, value) in &c.fields {
             let name = id.name.as_str();
             if name == "from" {
@@ -942,13 +945,15 @@ impl Resolver {
                 };
                 if let Some(message) = broken {
                     self.err(Code::ConstraintViolation, value.span, message);
+                    rejected.insert(name);
+                    continue;
                 }
             }
             fields.put(name, id.span, value.clone(), None);
         }
         for k in &entry.constraints {
             if let TypeExpr::Kind(kind, _) = &k.ty {
-                if fields.get(&k.name).is_none() {
+                if fields.get(&k.name).is_none() && !rejected.contains(k.name.as_str()) {
                     self.err(
                         Code::MissingField,
                         c.id.span,
@@ -1403,7 +1408,9 @@ impl Resolver {
     }
 
     /// The nodes a relation field names, with their items. A name that is not declared, has
-    /// the wrong kind or type, or repeats an earlier item has its own error and is left out.
+    /// the wrong kind or repeats an earlier item has its own error and is left out. One of the
+    /// wrong type has its own error too, but stays: the reference is well formed, and leaving
+    /// it out would add a second diagnostic for the same mistake.
     fn targets<'a>(
         &mut self,
         field: &Ident,
@@ -1440,7 +1447,6 @@ impl Resolver {
                         self.registry.types[want].name
                     );
                     self.err(Code::TypeMismatch, item.name.span, message);
-                    continue;
                 }
             }
             out.push((node, item));
