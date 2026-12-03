@@ -17,7 +17,8 @@ pub mod temporal;
 pub use analysis::{
     Absorbed, Analysis, AssertionReport, AvailReport, BlastRadius, BlastRow, Bounds,
     Counterexample, Importance, ImportanceReport, ImportanceRow, Level, LossReport, NotDecided,
-    Precision, RecoveryReport, SloReport, Verdict,
+    ObjectiveReport, OutageFigures, OutageReport, Precision, RecoveryReport, SloReport, Verdict,
+    HOURS_PER_YEAR,
 };
 pub use check::Checked;
 pub use circuit::Basis;
