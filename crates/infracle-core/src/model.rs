@@ -63,6 +63,9 @@ pub struct Component {
     /// The longest time to restore a role's data from this component once it is up
     /// (`max_restore`, docs/rto.md).
     pub max_restore_hours: Option<Ratio>,
+    /// How long a backup this component stores is kept at least (`retention`,
+    /// docs/corruption.md).
+    pub retention_hours: Option<Ratio>,
 }
 
 /// How the members of a role copy writes to each other (docs/rpo.md).
@@ -128,6 +131,41 @@ pub struct Scenario {
     pub fails: Vec<Basic>,
     /// The part of `fails` whose stored data is lost too (`destroys`).
     pub destroys: Vec<Basic>,
+    /// The roles whose data is logically corrupted (`corrupts`, docs/corruption.md).
+    pub corrupts: Vec<RoleId>,
+    /// The longest time between the corruption and noticing it (`max_detection`).
+    pub max_detection: Option<Ratio>,
+}
+
+impl Scenario {
+    /// The scenario's corruption, when it corrupts a role. A checked model gives every such
+    /// scenario a `max_detection`.
+    pub fn corruption(&self) -> Option<Corruption<'_>> {
+        if self.corrupts.is_empty() {
+            return None;
+        }
+        Some(Corruption {
+            roles: &self.corrupts,
+            max_detection: self
+                .max_detection
+                .as_ref()
+                .expect("a checked scenario that corrupts has a max_detection"),
+        })
+    }
+}
+
+/// What a scenario corrupts and how long it takes to notice (docs/corruption.md).
+#[derive(Clone, Copy, Debug)]
+pub struct Corruption<'a> {
+    pub roles: &'a [RoleId],
+    pub max_detection: &'a Ratio,
+}
+
+impl<'a> Corruption<'a> {
+    /// The detection time that applies to `role`, when the scenario corrupts it.
+    pub fn detection_of(&self, role: RoleId) -> Option<&'a Ratio> {
+        self.roles.contains(&role).then_some(self.max_detection)
+    }
 }
 
 #[derive(Clone, Debug)]

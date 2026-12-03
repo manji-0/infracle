@@ -28,6 +28,8 @@ pub enum Code {
     SwitchoverMissing,
     MaxLagMissing,
     BackupIntervalMissing,
+    DetectionMissing,
+    RetentionMissing,
     FailoverNeedsOne,
     UnplacedComponent,
     OrphanComponent,
