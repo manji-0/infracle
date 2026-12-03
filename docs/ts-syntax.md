@@ -61,8 +61,8 @@ const Db2: Rdbms = { label: "RDS standby (1c)", mtbf: 2000h, mttr: 1h,
   in: Az2, fulfils: Database }
 const Snap: S3Standard = { label: "スナップショット (大阪)", backupInterval: 1h, maxRestore: 30m,
   in: Osaka, backsUp: Database }
-const PayGw: External = { label: "payment gateway", mtbf: 4000h, mttr: 30m,
-  fulfils: Payment }
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+  mtbf: 4000h, mttr: 30m, fulfils: Payment }
 
 // ---- roles ---------------------------------------------------------------------
 const Resolve:  Role       = { label: "名前解決", needs: 1 }
@@ -90,25 +90,26 @@ meets_rpo(Checkout, LoseAz1)
 meets_rto(Checkout, LoseTokyoData)
 meets_rpo(Checkout, LoseTokyoData)
 
-property NoSplitBrain = single_active(Database)                  // "注文 DB の書き込み先は常に 1 つ"
-property CheckoutSelfHeals = recovers(Checkout).over("zone").faults(1)
+const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1 つ",
+  holds: single_active(Database) }
+const CheckoutSelfHeals: Property = { label: "1 ゾーンの障害は修理なしで戻る",
+  holds: recovers(Checkout).over("zone").faults(1) }
 ```
 
 プリセット側は次のようになります。
 
 ```ts
 export interface Ec2Instance extends Component {
-  label: "EC2 単一インスタンス"
-  type: "vm"
-  sla: 99.5
+  label = "EC2 単一インスタンス"   // 既定値。宣言で上書きできる
+  sla = 99.5
+  type: "vm"                       // 制約。宣言で別の値を書くと型エラー
   in: Zone
   source: "https://aws.amazon.com/compute/sla/"
   asOf: "2026-12-03"
 }
 export interface RdsMultiAz extends Role {
-  sla: 99.95
-  mode: "failover"            // フェイルオーバー以外の使い方を禁じる
-  ...
+  sla = 99.95
+  mode: "failover"                 // フェイルオーバー以外の使い方を禁じる
 }
 ```
 
@@ -116,7 +117,7 @@ export interface RdsMultiAz extends Role {
 
 | 観点 | 今の記法 | TS 寄せ |
 |---|---|---|
-| 量 (shop.infra、コメントと空行を除く) | 45 行、2352 文字 | 40 行、2805 文字 (型 `Rdbms` の定義を除く)。`{ }`、`:`、`,` と引用符で約 2 割増える |
+| 量 (shop.infra、コメントと空行を除く) | 45 行、2194 文字 | 49 行、2783 文字 (型 `Rdbms` の定義を除く)。行は約 1 割、文字は約 3 割増える。増えるのは `{ }`、`:`、`,`、引用符 |
 | 読み手 | 独自の語順を覚える必要がある | TS を知っていれば構造が読める |
 | エディタ支援 | 自前で作るしかない | 自前で作るしかない (本物の TS ではないため) |
 | 型の居場所 | `from` 節 1 つ | 注釈 `: X` で、どの宣言にも同じ位置 |
@@ -125,6 +126,6 @@ export interface RdsMultiAz extends Role {
 ## 決めること
 
 1. **本物の TypeScript にするか、似せた独自言語にするか。** 本物にすれば `tsc` とエディタ補完が手に入ります。その代わり、`720h` は書けず `h(720)` か `"720h"` になり、前回外した引用符が戻ります。宣言の順序 (`Resolve` を使う前に定義する) も TS の規則に縛られます。この試案は「似せた独自言語」です。
-2. **型注釈が既定値を運ぶか。** TS では型は値を持ちません。この試案では `const App1: Ec2Instance` が `sla 99.5` を運びます。TS に忠実にするなら、値は `{ ...aws.ec2Instance, ... }` のように展開で書き、型注釈は制約だけを持ちます。ただし同じ名前を 2 回書くことになります。
+2. **既定値と制約をどう書き分けるか。** TS では型は値を持たず、`sla: 99.5` は「99.5 以外は不可」という制約と読まれます。ところが型を入れる目的は、上書きできる既定値 (`sla`、`label`) と、破れない制約 (`mode: "failover"`、`in: Zone`) の両方を持たせることです。この試案では、TS のクラスの初期化子にならって、既定値を `sla = 99.5`、制約を `type: "vm"` と書き分けました。別案は、TS に忠実に、値を `{ ...aws.ec2Instance, ... }` の展開で書き、型注釈には制約だけを持たせる形です。この形では同じ名前を 2 回書くことになります。
 3. **関係の向き。** 今と同じく、部品の側に `fulfils: AppTier` を書きます。TS の感覚ではロール側に `members: [App1, App2]` と書く方が自然ですが、配置と使い方が離れてしまいます。
 4. **節名の綴り。** `max_repair` を TS 流の `maxRepair` にするか。検査名 (`meets_rto`) との揃え方も決めます。
