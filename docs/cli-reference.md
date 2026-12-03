@@ -24,7 +24,7 @@ infracle presets [<module>]
 | `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、switchover 込みの稼働率、soft 依存まで稼働する確率、SLO 判定 |
 | `cuts` | サービスごとの最小カットセット |
 | `impact` | 基本事象ごとの影響範囲と、サービスごとの重要度。[impact](#impact) を見る |
-| `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives`、`tolerates`、`meets_rto` の判定と、すべての `property` の判定 |
+| `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives`、`tolerates`、`meets_rto`、`meets_rpo` の判定と、すべての `property` の判定 |
 | `presets` | 組み込みモジュールのプロファイルの一覧。[presets](#presets) を見る |
 
 ## フラグ
@@ -37,7 +37,7 @@ infracle presets [<module>]
 | `--faults N` | 1 | `.faults(n)` を持たない性質が起こしてよい故障の数 |
 | `--state-cap N` | 1000000 | 性質 1 つの探索が保持する状態数の上限。反例が見つからないまま超える性質は `not decided` になる |
 
-`--faults` と `--state-cap` は `verify` だけが読みます。`avail`、`cuts`、`impact` は受け取って使いません。`--max-cut` は `impact` に効きません。`--basis` は性質と `meets_rto` に効きません。どちらも常に `estimate` 基底の構造を読みます。
+`--faults` と `--state-cap` は `verify` だけが読みます。`avail`、`cuts`、`impact` は受け取って使いません。`--max-cut` は `impact` に効きません。`--basis` は性質、`meets_rto`、`meets_rpo` に効きません。どちらも常に `estimate` 基底の構造を読みます。
 
 ## 終了コード
 
@@ -101,6 +101,7 @@ meets_rto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4
 meets_rto(Checkout, LoseApps): unmet  (recovers at 2h by repair of App1 via AppTier; objective 15m)
   asserted at samples/checkout/checkout.infra:77:1
 meets_rto(Checkout, LoseCache): met  (recovers at 0s; objective 15m)
+meets_rpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
 tolerates(Checkout, 1).over(zone): unmet  counterexample {Az1}
   Az1 declared at samples/checkout/checkout.infra:8:8
 ```
@@ -108,6 +109,7 @@ tolerates(Checkout, 1).over(zone): unmet  counterexample {Az1}
 - `survives` は判定の後に `[up]`、`[degraded]`、`[down]` を付けます。unmet のときは、アサーションの位置を `asserted at` で示します。
 - `tolerates` が unmet のときは、最小のカットセットを反例に出し、その基本事象の宣言位置を 1 つずつ示します。
 - `meets_rto` は、判定の後に括弧で、サービスが戻る時刻と、それを決めたノードの連鎖と、目標を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meets_rto`](#meets_rto) を見る。
+- `meets_rpo` は、判定の後に括弧で、失うデータの時間幅と、それを決めたロールと理由を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meets_rpo`](#meets_rpo) を見る。
 
 ### meets_rto
 
@@ -128,6 +130,27 @@ meets_rto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4
 - `via A -> B` は、サービスと `by` の対象の間にあるノードです。フェイルオーバーロールのスタンバイが修理を待ってから切り替わったときは、`R (switchover 60s)` と切り替えの時間を添えます。同じ時刻を決めた経路が複数あるときは、短い経路、それも同じなら宣言の早いものを示します。
 - `not decided` の `RepairUnbounded` は、`max_repair` がなく、判定が修理を待つ事象を名前順に出します。`mean recovery` は、`mttr` を修理時間として求めた復旧時刻です。判定には使いません。必要な `mttr` がなければ出しません。
 - 時間は、1 より大きい個数になる最大の単位で示します。`60s`、`15m`、`4h`、`24h` の形です。
+
+### meets_rpo
+
+<!-- derived-from ./rpo.md#判定 -->
+
+`meets_rpo(S, Sc)` の行は、判定の後に括弧で、損失と、損失を決めたロールと、その理由を示します。決めたロールは、サービスが hard 依存でたどれる、`replication` を持つロールのうち損失が最大のものです。同じなら宣言の早いロールです。
+
+```text
+meets_rpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
+meets_rpo(Checkout, LoseAz1): met  (loss 5s: Database fails over to Db2, replication async, max_lag 5s; objective 5m)
+meets_rpo(Checkout, LoseBothAzs): unmet  (loss 24h: Database restores from Snap, backup_interval 24h; objective 5m)
+meets_rpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 and its backups Snap)
+```
+
+- `R keeps its primary` は、プライマリが止まっていない行で、損失は 0 です。
+- `R fails over to X, replication sync` と `R fails over to X, replication async, max_lag T` は、失われていないスタンバイ `X` に昇格する行です。
+- `R waits for the repair of its only copy` は、データが残るメンバーがプライマリだけの行で、損失は 0 です。
+- `R restores from B, backup_interval T` は、すべてのメンバーが失われ、失われていないバックアップのうち `backup_interval` が最小の `B` から戻す行です。
+- `R lost A, B and its backups C` は、メンバーもバックアップも失われた行です。損失は `unbounded` で、上限がないので `objective` は添えません。バックアップがなければ `and has no backups` です。
+- 到達できる `replication` 付きのロールがないサービスは、損失 0 で `no role with replication is reachable` と出ます。
+- 損失は宣言された上限だけから決まるので、`not decided` にはなりません。
 
 アサーションの次に、`property` を宣言の順に出します。
 

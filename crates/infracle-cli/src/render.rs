@@ -3,13 +3,15 @@
 
 use crate::Mode;
 use infracle_core::ids::{Basic, ServiceId};
-use infracle_core::model::{Assertion, Form, Property};
+use infracle_core::loss::{data_members, Loss, Rule};
+use infracle_core::model::{Assertion, Form, Property, Replication};
 use infracle_core::num::{duration, exact, fixed, percent, Ratio};
 use infracle_core::recovery::{End, Time};
 use infracle_core::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
 use infracle_core::{
     Analysis, AssertionReport, AvailReport, Basis, BlastRadius, Bounds, Counterexample, Diagnostic,
-    ImportanceReport, Level, Model, NotDecided, Precision, RecoveryReport, Severity, Verdict,
+    ImportanceReport, Level, LossReport, Model, NotDecided, Precision, RecoveryReport, Severity,
+    Verdict,
 };
 use num_traits::One;
 use std::fmt::Write;
@@ -210,6 +212,65 @@ fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
         "{when} {time}{cause}{via}; objective {}",
         duration(&r.objective)
     )
+}
+
+/// What `meets_rpo` adds to its line: the loss, the role that set it and the reason.
+fn loss_text(model: &Model, r: &LossReport) -> String {
+    let Some(cause) = &r.loss.cause else {
+        return format!(
+            "loss 0s: no role with replication is reachable; objective {}",
+            duration(&r.objective)
+        );
+    };
+    let role = model.role(cause.role);
+    let name = |c| model.component(c).name.as_str();
+    let objective = format!("; objective {}", duration(&r.objective));
+    let loss = match &cause.loss {
+        Loss::Bounded(h) => format!("loss {}", duration(h)),
+        Loss::Unbounded => "loss unbounded".to_string(),
+    };
+    let why = match &cause.rule {
+        Rule::PrimaryUp => format!("{} keeps its primary", role.name),
+        Rule::Promote {
+            standby,
+            replication,
+        } => {
+            let how = match replication {
+                Replication::Sync => "replication sync".to_string(),
+                Replication::Async { max_lag } => {
+                    format!("replication async, max_lag {}", duration(max_lag))
+                }
+                Replication::None => unreachable!("a standby needs replication"),
+            };
+            format!("{} fails over to {}, {how}", role.name, name(*standby))
+        }
+        Rule::WaitForPrimary => format!("{} waits for the repair of its only copy", role.name),
+        Rule::Restore { backup } => {
+            let interval = model.component(*backup).backup_interval_hours.as_ref();
+            format!(
+                "{} restores from {}, backup_interval {}",
+                role.name,
+                name(*backup),
+                interval.map_or(String::new(), duration)
+            )
+        }
+        Rule::Lost => {
+            let lost: Vec<&str> = data_members(role).into_iter().map(name).collect();
+            let backups = if role.backups.is_empty() {
+                "has no backups".to_string()
+            } else {
+                let b: Vec<&str> = role.backups.iter().map(|&c| name(c)).collect();
+                format!("its backups {}", b.join(", "))
+            };
+            // An unbounded loss states no objective: nothing bounds it.
+            return format!(
+                "{loss}: {} lost {} and {backups}",
+                role.name,
+                lost.join(", ")
+            );
+        }
+    };
+    format!("{loss}: {why}{objective}")
 }
 
 fn figure(model: &Model, r: &Result<Ratio, NotDecided>, f: impl Fn(&Ratio) -> String) -> String {
@@ -424,6 +485,18 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
             ),
             *span,
         ),
+        Assertion::MeetsRpo {
+            service,
+            scenario,
+            span,
+        } => (
+            format!(
+                "meets_rpo({}, {})",
+                model.service(*service).name,
+                model.scenario(*scenario).name
+            ),
+            *span,
+        ),
     };
     let level = r.level.map_or(String::new(), |l| {
         format!(
@@ -452,9 +525,11 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
             }
         }
         _ => {
-            let detail = r.recovery.as_ref().map_or(String::new(), |r| {
-                format!("  ({})", recovery_text(model, r))
-            });
+            let detail = match (&r.recovery, &r.loss) {
+                (Some(r), _) => format!("  ({})", recovery_text(model, r)),
+                (None, Some(l)) => format!("  ({})", loss_text(model, l)),
+                (None, None) => String::new(),
+            };
             writeln!(out, "{head}: {word}{level}{detail}").unwrap();
             if matches!(r.verdict, Verdict::Unmet { .. }) {
                 writeln!(out, "  asserted at {}", model.sources.location(span)).unwrap();

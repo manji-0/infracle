@@ -95,6 +95,17 @@ pub fn recover(model: &Model, service: ServiceId, repair: &dyn Fn(Basic) -> Time
     }
 }
 
+/// When `node` is up again: `At(0)` for a node that never stopped. The same rules as
+/// `recover`, for any node.
+pub fn recover_node(model: &Model, node: Node, repair: &dyn Fn(Basic) -> Time) -> Time {
+    let mut solver = Solver {
+        model,
+        repair,
+        memo: HashMap::new(),
+    };
+    solver.solve(node).0
+}
+
 /// A node's time, what set it, and how many steps lie below the node on that path.
 type Entry = (Time, Cause, usize);
 

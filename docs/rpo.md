@@ -70,6 +70,7 @@ meets_rpo(Checkout, LoseTokyo)
 - 2 行目のスタンバイは、時刻 0 に止まっていても、データが残っていれば数えます。修理のあとに昇格できるからです。
 - `none` のロールでスタンバイはありません。メンバーのデータが失われればバックアップに頼ります。
 - 損失は、宣言された上限 (`max_lag`、`backup_interval`) だけから決まります。そのため `not decided` は起きません。
+- `async` のロールでスタンバイが失われると、損失は 0 に下がります。昇格先がなく、プライマリが修理を待つからです (3 行目)。書き込みは失わず、止まる時間が延びます。`sync` と `none` では、失われる事象を増やしても損失は下がりません。
 
 ## 判定
 
@@ -97,6 +98,8 @@ meets_rpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 a
 | `destroys(Sc, Az1)` と `destroys(Sc, Az2)` | 両メンバー喪失、`Snap` (東京) が残る | 24 時間 | unmet |
 | `destroys(Sc, Tokyo)` | 両メンバーと `Snap` を喪失 | 上限なし | unmet |
 | 同上、`Snap` を大阪のドメインに置く | 両メンバー喪失、`Snap` が残る | 24 時間 | unmet |
+
+実装は `samples/rpo/` の 3 つのサンプルでこの表の 6 行を再現し、手で求めた値と一致しました。結果は [metrics.md](./metrics.md#p10-rpo-済) に記録します。
 
 ## 範囲に入れないもの
 

@@ -6,6 +6,7 @@ use crate::bdd::{Bdd, CapExceeded, Ref};
 use crate::check::Checked;
 use crate::circuit::{covered_by_contract, Basis, Circuit, Gate, SoftMode};
 use crate::ids::*;
+use crate::loss::{service_loss, Loss, ServiceLoss};
 use crate::model::{Assertion, Model, Node};
 use crate::num::Ratio;
 use crate::recovery::{judge, Judgement, Recovery};
@@ -73,6 +74,8 @@ pub enum Counterexample {
     RecoversLate,
     /// The expected downtime exceeds the error budget.
     ExceedsBudget,
+    /// The scenario loses more data than the objective allows.
+    DataLost,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +120,14 @@ pub struct AssertionReport {
     pub level: Option<Level>,
     /// For `meets_rto` once decided, when and by what the service is back.
     pub recovery: Option<RecoveryReport>,
+    /// For `meets_rpo`, how much data is lost and by what.
+    pub loss: Option<LossReport>,
+}
+
+#[derive(Debug)]
+pub struct LossReport {
+    pub loss: ServiceLoss,
+    pub objective: Ratio,
 }
 
 #[derive(Debug)]
@@ -662,6 +673,7 @@ impl<'m> Analysis<'m> {
                         verdict: Verdict::NotDecided { reason },
                         level: None,
                         recovery: None,
+                        loss: None,
                     };
                 }
                 let level = self.level_of(*service, *scenario);
@@ -677,6 +689,7 @@ impl<'m> Analysis<'m> {
                     verdict,
                     level: Some(level),
                     recovery: None,
+                    loss: None,
                 }
             }
             Assertion::Tolerates {
@@ -695,6 +708,7 @@ impl<'m> Analysis<'m> {
                         verdict: Verdict::NotDecided { reason },
                         level: None,
                         recovery: None,
+                        loss: None,
                     };
                 }
                 let verdict = match self.cut_sets(*service, *n as usize, &in_level) {
@@ -711,6 +725,7 @@ impl<'m> Analysis<'m> {
                     verdict,
                     level: None,
                     recovery: None,
+                    loss: None,
                 }
             }
             Assertion::MeetsRto {
@@ -762,6 +777,33 @@ impl<'m> Analysis<'m> {
                     verdict,
                     level: None,
                     recovery,
+                    loss: None,
+                }
+            }
+            Assertion::MeetsRpo {
+                service, scenario, ..
+            } => {
+                let objective = self
+                    .model
+                    .service(*service)
+                    .rpo_hours
+                    .clone()
+                    .expect("resolve rejects `meets_rpo` on a service without `rpo`");
+                let sc = self.model.scenario(*scenario);
+                let loss = service_loss(self.model, *service, &sc.fails, &sc.destroys);
+                let verdict = if loss.loss <= Loss::Bounded(objective.clone()) {
+                    Verdict::Met
+                } else {
+                    Verdict::Unmet {
+                        counterexample: Counterexample::DataLost,
+                    }
+                };
+                AssertionReport {
+                    assertion: index,
+                    verdict,
+                    level: None,
+                    recovery: None,
+                    loss: Some(LossReport { loss, objective }),
                 }
             }
         }
