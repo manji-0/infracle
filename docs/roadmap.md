@@ -22,6 +22,10 @@
 | P4 | 縮退の Rust 実装 | P1, P2 | `crates/infracle-core/`, `docs/language-reference.md` |
 | P5 | 図、LSP | P1 | `crates/infracle-emit/`, `crates/infracle-lsp/` |
 | P6 | プロファイルと組み込みプリセット (`profile`、`from`、`import aws`) | P1 | `crates/infracle-syntax/`, `crates/infracle-core/src/resolve.rs`, `crates/infracle-cli/`, `presets/`, `docs/presets.md` |
+| P7 | 影響範囲と重要度 (`impact`) | P1 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-cli/`, `docs/metrics.md` |
+| P8 | 停止の頻度と長さ | P7 | `crates/infracle-core/`, `docs/metrics.md` |
+| P9 | RTO の検査 | P1 | 設計書を先に書く |
+| P10 | RPO の検査 | P9 | 設計書を先に書く |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -98,6 +102,17 @@ pub enum Gate {
 - [x] 依存: P1 のマージ
 - [x] 変更: `profile` 宣言、`from` 節、組み込みモジュール `aws` と `gcp` の `import`、`infracle presets`。設計は [presets.md](./presets.md)
 - [x] 検証: 展開の等価性、既存の照合出力が不変、全プリセットが診断なしで読めて出典と確認日を持つ
+
+## P7〜P10 主要指標
+
+<!-- derived-from ./metrics.md -->
+
+設計レビューの主要指標を検証できるようにする段階です。範囲と方針は [metrics.md](./metrics.md) にあります。P7、P9、P10、P8 の順に進めます。
+
+- [ ] P7 影響範囲と重要度
+- [ ] P9 RTO (設計書と試作が先)
+- [ ] P10 RPO (設計書と試作が先)
+- [ ] P8 停止の頻度と長さ
 
 ## 後続の課題
 
