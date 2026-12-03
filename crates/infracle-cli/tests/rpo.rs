@@ -1,4 +1,4 @@
-//! `meets_rpo` (docs/rpo.md): each row of the table of checked values, the clauses it needs,
+//! `meetsRpo` (docs/rpo.md): each row of the table of checked values, the clauses it needs,
 //! and `destroys` standing for `fails` everywhere else.
 
 mod common;

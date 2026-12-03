@@ -281,8 +281,8 @@ const DETECTIONS: [&str; 5] = ["0s", "30m", "1h", "3h", "6h"];
 /// A model for recovery times: a three-deep `in` chain (region, data centre, rack),
 /// components placed in racks or data centres, roles that are failover or k-of-n up to n,
 /// `requires` edges (some soft) pointing at lower roles, and a service over one to three
-/// roles. About a third of the domains and components have no `max_repair`. Some failover roles
-/// carry `replication`, and some of those have backup components, with or without `max_restore`.
+/// roles. About a third of the domains and components have no `maxRepair`. Some failover roles
+/// carry `replication`, and some of those have backup components, with or without `maxRestore`.
 /// The replication and backup choices come from a second stream, so the structure above is the
 /// one a model without them would have. The backups' intervals and retentions, and the two
 /// scenarios `Corrupt0` and `Corrupt1` that corrupt one or two replicated roles, come from a third.

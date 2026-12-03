@@ -282,7 +282,7 @@ fn a_usable_backup_without_max_restore_leaves_the_verdict_waiting() {
 #[test]
 fn a_backup_that_is_not_usable_does_not_make_the_verdict_wait() {
     // 12h is shorter than the 24h interval: the backup is never usable, so its missing
-    // max_restore decides nothing.
+    // maxRestore decides nothing.
     let text = model("retention: 12h", &format!("{BAD}meetsRto(Shop, Bad)\n"));
     assert_eq!(
         verdict_line(&verify(&text), "meetsRto(Shop, Bad)"),
@@ -353,7 +353,7 @@ const RESTORE_10M: &str =
     "met  (recovers at 10m by restore of Database from Snap via Database; objective 15m)";
 const NEVER: &str = "unmet  (recovers at never via Database; objective 15m)";
 
-/// The `meets_rpo`, `meets_rto` and `survives` lines of `scenario` in a sample.
+/// The `meetsRpo`, `meetsRto` and `survives` lines of `scenario` in a sample.
 fn row(file: &str, scenario: &str) -> [String; 3] {
     let run = infracle(&["verify", &sample(&format!("rpo/{file}.infra"))]);
     assert_eq!(run.code, 1, "{}", run.stdout);

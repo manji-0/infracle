@@ -1,4 +1,4 @@
-//! `avail` and `verify` print the outage frequency and the `max_outages` verdict
+//! `avail` and `verify` print the outage frequency and the `maxOutages` verdict
 //! (docs/outage.md).
 
 mod common;

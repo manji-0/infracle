@@ -1,4 +1,4 @@
-//! `meets_rto`: the three verdicts, the clauses it needs, and what each line says.
+//! `meetsRto`: the three verdicts, the clauses it needs, and what each line says.
 
 mod common;
 use common::*;
@@ -41,7 +41,7 @@ fn rto_line<'a>(out: &'a str, head: &str) -> &'a str {
 fn met_names_the_switchover_that_set_the_time() {
     let (_, out) = verify(&model("meetsRto(Shop, Primary)\n"));
     // Db2 is up, so the role is back one switchover after the primary failed. The primary has
-    // no max_repair, so 60s is the latest, not the exact time.
+    // no maxRepair, so 60s is the latest, not the exact time.
     assert_eq!(
         rto_line(&out, "Shop, Primary"),
         "met  (recovers within 60s by switchover of Db; objective 30m)"
@@ -103,7 +103,7 @@ fn repair_unbounded_lists_every_event_waited_on_by_name() {
         "const Db1: Component = { label: \"d1\", type: \"db\", mttr: 5m,",
     );
     let (_, out) = verify(&text);
-    // Both databases are down, neither has max_repair, and the role needs one of them.
+    // Both databases are down, neither has maxRepair, and the role needs one of them.
     // Repairing either alone is enough, so the verdict waits on both, in name order. The mean
     // counts Db1 at its mttr and Db2 as never, which already brings the role back.
     assert_eq!(
@@ -211,7 +211,7 @@ fn the_basis_does_not_change_the_recovery_verdicts() {
 // ---- destroyed data waits for a restore (docs/rto.md) ----------------------------------
 
 /// checkout-rpo with a repair bound on both databases and a scenario that destroys them.
-/// Without `max_restore` on `Snap`, the restore has no bound.
+/// Without `maxRestore` on `Snap`, the restore has no bound.
 fn restore_model(snap_clause: &str, extra: &str) -> String {
     let text = sample_text("rpo/checkout-rpo.infra")
         .edit(
@@ -287,7 +287,7 @@ fn losing_every_backup_too_means_the_service_never_recovers() {
 
 #[test]
 fn a_stopped_but_intact_backup_delays_the_restore_by_its_own_repair() {
-    // Snap's zone-level host stops for 4m (max_repair on Snap), then the restore takes 10m.
+    // Snap's zone-level host stops for 4m (maxRepair on Snap), then the restore takes 10m.
     let text = restore_model(
         ", maxRepair: 4m, maxRestore: 10m",
         "const LoseDbsStopSnap: Scenario = { label: \"dbs destroyed, snapshot store down\",\n  destroys: [Db1, Db2], fails: [Snap] }\nmeetsRto(Checkout, LoseDbsStopSnap)\n",
