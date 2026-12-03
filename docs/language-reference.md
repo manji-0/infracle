@@ -21,9 +21,9 @@
 | kind | 何か | 節 |
 |---|---|---|
 | `domain` | 障害ドメイン。基本事象になる | `level`, `estimate`, `mtbf`, `mttr`, `max_repair`, `description` |
-| `component` | 配置されるインフラ要素。基本事象になる | `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `max_repair`, `description` |
-| `role` | コンポーネント群が果たす役割 | `needs`, `mode`, `switchover`, `sla`, `description` |
-| `service` | 利用者に見える機能 | `slo`, `window`, `rto`, `description` |
+| `component` | 配置されるインフラ要素。基本事象になる | `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `max_repair`, `backup_interval`, `description` |
+| `role` | コンポーネント群が果たす役割 | `needs`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `max_lag`, `description` |
+| `service` | 利用者に見える機能 | `slo`, `window`, `rto`, `rpo`, `description` |
 | `scenario` | 名前付きの障害集合 | `description` |
 | `profile` | ノードの値を 1 か所にまとめた定義。ノードではない | `of`、`source`、`as_of`、`of` の kind の節 (`description` を除く) |
 
@@ -47,9 +47,13 @@
 | `mode` | `failover` | ロールの冗長方式。`failover` のとき `.primary()` と `switchover` が要る | なし |
 | `switchover` | 時間 | プライマリの停止を検知してからスタンバイが書き込みを受けるまでの時間の上限。プライマリの故障ごとに起きる停止の長さとして `avail` のフェイルオーバー項が使い、`meets_rto` の復旧時刻も使う | なし |
 | `fencing` | `on` または `off` | 昇格のとき、分断で見えない古いプライマリも確実に止められるか。`mode failover` のロールにだけ書ける。`on` と書いてよいのは、止める指示が分断された同じネットワークを通らない場合だけ | `off` |
+| `replication` | `sync`、`async`、`none` | ロールがデータを持つことと、メンバー間の複製の方式。`mode failover` のロールか、メンバーが 1 つのロールにだけ書ける。メンバーが 1 つなら `none` だけ。違反は `InvalidClause`。`meets_rpo` だけが読む | なし |
+| `max_lag` | 時間 | `replication async` の複製の遅れの上限。0 以上。`async` に `max_lag` がなければ `MaxLagMissing`。`async` でないロールの `max_lag` は読まない | なし |
+| `backup_interval` | 時間 | バックアップを取る間隔の上限。0 以上。`backs_up` のコンポーネントに要る。なければ `BackupIntervalMissing` | なし |
 | `slo` | 百分率 | サービスの目標稼働率 | なし |
 | `window` | 時間 | SLO の計測期間。0 より大きい | `30d` |
 | `rto` | 時間 | 復旧時間の目標。0 以上。`meets_rto` が比べる | なし |
+| `rpo` | 時間 | データ損失の目標。0 以上。`meets_rpo` が比べる | なし |
 | `description` | 文字列 | 説明。検査は読まない | なし |
 | `of` | `component`、`role`、`domain` | `profile` だけ。プロファイルが値を渡せる宣言の kind。必須 | なし |
 | `from` | プロファイルの名前 | `domain`、`component`、`role` だけ。プロファイルの節を受け継ぐ | なし |
@@ -119,9 +123,12 @@ component Db1 "DB (1a)" from SmallVm  mtbf "2000h"
 | `fulfils` | `(Component, Role)` | コンポーネントはロールのメンバー |
 | `requires` | `(Component \| Role \| Service, Role)` | 前者は後者が稼働しないと稼働しない |
 | `fails` | `(Scenario, Domain \| Component)` | シナリオで故障する基本事象 |
+| `destroys` | `(Scenario, Domain \| Component)` | シナリオでデータが失われる基本事象。止まることも含むので、`fails` と同じ事象を止める。ドメインなら、`within` をたどって置かれたすべてのコンポーネントのデータが失われる |
+| `backs_up` | `(Component, Role)` | コンポーネントがロールのバックアップを保存する。`backup_interval` が要る。ロールのメンバーではないので、`OrphanComponent` にならない |
 | `survives` | `(Service, Scenario)` | シナリオの下でサービスが稼働する、というアサーション |
 | `tolerates` | `(Service, n)` | 任意の n 個以下の基本事象の故障でサービスが稼働する、というアサーション |
 | `meets_rto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に同時に壊れたあと、サービスが `rto` 以内に戻る、というアサーション。サービスに `rto` がなければ `InvalidClause` |
+| `meets_rpo` | `(Service, Scenario)` | シナリオで失うデータの時間幅が `rpo` 以内、というアサーション。サービスに `rpo` がなければ `InvalidClause`。計算は [rpo.md](./rpo.md) |
 
 名前のない述語は `UnknownPredicate` です。
 
@@ -248,7 +255,7 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 | `Syntax` | エラー | 字句または構文の誤り。次の行頭から読み直し、続きの誤りも報告する |
 | `UnknownKind` | エラー | 宣言の kind が 6 つ (`profile` を含む) のどれでもない。組み込みモジュールに `profile` 以外の項目がある |
 | `UnknownClause` | エラー | kind に許されない節 |
-| `InvalidClause` | エラー | 節の値が型に合わない、プロファイルの `of` がない、または `as_of` が日付でない、節が重複している、`mode failover` でないロールの `fencing`、`partition` というレベル名、または `rto` のないサービスへの `meets_rto` |
+| `InvalidClause` | エラー | 節の値が型に合わない、プロファイルの `of` がない、または `as_of` が日付でない、節が重複している、`mode failover` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meets_rto`、`rpo` のないサービスへの `meets_rpo`、`mode failover` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication` |
 | `UnknownPredicate` | エラー | 述語の名前がない。性質の形の名前を `property` なしで書いた場合も含む |
 | `UnknownMethod` | エラー | 述語にないチェーンメソッド |
 | `UnknownReference` | エラー | 宣言のない名前、宣言のない `level`、`import` していないモジュールの修飾名 |
@@ -263,8 +270,10 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 | `PrimaryAmbiguous` | エラー | `.primary()` が 2 つ以上あるロール |
 | `SwitchoverMissing` | エラー | `mode failover` なのに `switchover` がないロール |
 | `FailoverNeedsOne` | エラー | `mode failover` なのに `needs` が 1 でないロール |
+| `MaxLagMissing` | エラー | `replication async` なのに `max_lag` がないロール |
+| `BackupIntervalMissing` | エラー | `backs_up` のコンポーネントに `backup_interval` がない |
 | `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
-| `OrphanComponent` | 警告 | どのロールにも属さないコンポーネント |
+| `OrphanComponent` | 警告 | どのロールにも属さず、`backs_up` もしないコンポーネント |
 | `VacuousScenario` | 警告 | どのサービスの台にも当たる基本事象を持たないシナリオ |
 
 `VacuousScenario` は基底によらず、soft 依存を含めた構造で判定します。エラーがあるときは判定しません。
@@ -277,4 +286,4 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 // expect: slo Checkout met; tolerates(Checkout, 1).over(zone) met; survives(Checkout, LoseAz1) met
 ```
 
-項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`survives(S, Sc)`、`tolerates(S, n)` (`.over(level)` 付きも可)、`meets_rto(S, Sc)`、`property <Id>` のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。
+項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`survives(S, Sc)`、`tolerates(S, n)` (`.over(level)` 付きも可)、`meets_rto(S, Sc)`、`meets_rpo(S, Sc)`、`property <Id>` のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。
