@@ -63,7 +63,9 @@ rdra-ish と同じく、kind はそれを読む出力があるときだけ言語
 | `mtbf`, `mttr` | `domain`, `component` | 平均故障間隔と平均復旧時間。`estimate` がなければ `mtbf / (mtbf + mttr)` を稼働確率にする。故障率 `1 / mtbf` はフェイルオーバー項が使う |
 | `needs` | `role` | 稼働に必要なメンバー数 k |
 | `mode`, `switchover` | `role` | `mode failover` のとき、プライマリの故障ごとに `switchover` の停止が起きる |
+| `max_repair` | `domain`, `component` | 故障してから稼働に戻るまでの時間の上限。`mttr` とは別で、`meets_rto` だけが読む |
 | `slo`, `window` | `service` | 目標稼働率と計測期間 |
+| `rto` | `service` | 復旧時間の目標。`meets_rto` が比べる |
 
 ### 述語
 
@@ -76,6 +78,7 @@ rdra-ish と同じく、kind はそれを読む出力があるときだけ言語
 | `fails` | `(Scenario, Domain \| Component)` | シナリオで故障する基本事象 |
 | `survives` | `(Service, Scenario)` | シナリオの下でサービスが稼働する、というアサーション |
 | `tolerates` | `(Service, n)` | 任意の n 個以下の基本事象の故障でサービスが稼働する、というアサーション。`.over(level)` でその level のドメインに数え上げを絞る |
+| `meets_rto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に壊れたあと、サービスが `rto` 以内に戻る、というアサーション |
 
 `requires` をコンポーネントに付けると、ゾーンに閉じた依存を書けます。[checkout-fixed](../samples/checkout/checkout-fixed.infra) では、`App1` は 1a の NAT だけを、`App2` は 1c の NAT だけを使います。ロールに付けると、メンバー全員に共通の依存になります。
 
@@ -159,6 +162,10 @@ tolerates(Checkout, 1).over(zone)
 
 `tolerates(S, n)` は、大きさ n 以下のカットセットがないときに met です。unmet のときは最小のカットセットを反例として、その基本事象の宣言位置とともに出します。
 
+### meets_rto
+
+`meets_rto(S, Sc)` は、シナリオの事象が時刻 0 に同時に壊れてから、サービスが戻るまでの時間を、各事象の `max_repair` とフェイルオーバーの `switchover` から求め、`rto` と比べます。`max_repair` のない事象は `not decided` の理由になりえます。計算と判定は [rto.md](./rto.md) が決め、構造は `estimate` 基底のものを読みます。
+
 ## 出力の約束
 
 rdra-ish の[検証の姿勢](../../rdra-ish-dsl/docs/vision.md#verification-is-bounded-fails-closed-and-points-at-the-model)をそのまま引き継ぎます。
@@ -189,7 +196,7 @@ rdra-ish の crate はそのまま使えません。`rdra-ish-syntax` の字句�
 
 <!-- constrained-by #意味論の核-基本事象と構造関数 -->
 
-- **時間の長さ。** 検知の遅れや RTO は、[temporal.md](./temporal.md) の遷移系では順序としてしか現れません。停止時間の長さは、この文書のフェイルオーバー項だけが扱います。復旧時間を目標と比べる検査は、[metrics.md](./metrics.md#p9-rto) の P9 で扱う予定です。
+- **時間の長さ。** 検知の遅れや RTO は、[temporal.md](./temporal.md) の遷移系では順序としてしか現れません。停止時間の長さは、この文書のフェイルオーバー項だけが扱います。復旧時間を目標と比べる検査は、実装済みです。[rto.md](./rto.md) の `meets_rto` が扱います。
 - **クォーラムと連鎖障害。** 過半数で動くロールの失い方や、負荷の移動による連鎖障害は、静的な検査にも遷移系にもまだありません。
 - **負荷に依存する `needs`。** ピーク時だけ 2 台必要、という条件は書けません。
 - **ドメイン以外の相関故障。** 同じ AMI の不具合や、同じ設定変更による同時故障は、共通の `domain` を宣言して表すしかありません。
@@ -218,7 +225,12 @@ rdra-ish の crate はそのまま使えません。`rdra-ish-syntax` の字句�
 | checkout | `survives(Checkout, LoseAz1)` | unmet。down |
 | checkout | `survives(Checkout, LoseCache)` | met。degraded |
 | checkout-fixed | `tolerates(Checkout, 1).over(zone)` | met |
+| checkout | `meets_rto(Checkout, LoseAz1)` | not decided。`RepairUnbounded: Az1`、平均は 4h |
+| checkout | `meets_rto(Checkout, LoseApps)` | unmet。2h、App1 の修理が決める |
+| checkout | `meets_rto(Checkout, LoseCache)` | met。0s |
 | checkout-fixed | `survives(Checkout, LoseAz1)` | met。degraded |
+| checkout-fixed | `meets_rto(Checkout, LoseAz1)` | met。60s 以内、Database の切り替えが決める |
+| checkout-fixed | `meets_rto(Checkout, LoseCache)` | met。0s |
 | shared-zone | `tolerates(Api, 1)` | unmet。反例は `{Az1}` |
 
 checkout の単一障害点は `Az1`、`NatA`、`Dns`、`Lb`、`PayGw`、`Tokyo` です。`Az1` と `NatA` は、NAT が 1a にしかないことから来ます。checkout-fixed は 1c に NAT を足し、各アプリを同じゾーンの NAT に依存させて、この 2 つを消しました。残る 4 つは、単一コンポーネントとして書いたマネージドサービスとリージョンです。

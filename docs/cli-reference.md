@@ -24,7 +24,7 @@ infracle presets [<module>]
 | `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、switchover 込みの稼働率、soft 依存まで稼働する確率、SLO 判定 |
 | `cuts` | サービスごとの最小カットセット |
 | `impact` | 基本事象ごとの影響範囲と、サービスごとの重要度。[impact](#impact) を見る |
-| `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives` と `tolerates` の判定と、すべての `property` の判定 |
+| `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives`、`tolerates`、`meets_rto` の判定と、すべての `property` の判定 |
 | `presets` | 組み込みモジュールのプロファイルの一覧。[presets](#presets) を見る |
 
 ## フラグ
@@ -37,7 +37,7 @@ infracle presets [<module>]
 | `--faults N` | 1 | `.faults(n)` を持たない性質が起こしてよい故障の数 |
 | `--state-cap N` | 1000000 | 性質 1 つの探索が保持する状態数の上限。反例が見つからないまま超える性質は `not decided` になる |
 
-`--faults` と `--state-cap` は `verify` だけが読みます。`avail`、`cuts`、`impact` は受け取って使いません。`--max-cut` は `impact` に効きません。`--basis` は性質に効きません。性質は常に `estimate` 基底の構造を読みます。
+`--faults` と `--state-cap` は `verify` だけが読みます。`avail`、`cuts`、`impact` は受け取って使いません。`--max-cut` は `impact` に効きません。`--basis` は性質と `meets_rto` に効きません。どちらも常に `estimate` 基底の構造を読みます。
 
 ## 終了コード
 
@@ -95,14 +95,39 @@ service Checkout "注文確定"
 
 ```text
 survives(Checkout, LoseAz1): unmet  [down]
-  asserted at samples/checkout/checkout.infra:69:1
+  asserted at samples/checkout/checkout.infra:74:1
 survives(Checkout, LoseCache): met  [degraded]
+meets_rto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
+meets_rto(Checkout, LoseApps): unmet  (recovers at 2h by repair of App1 via AppTier; objective 15m)
+  asserted at samples/checkout/checkout.infra:77:1
+meets_rto(Checkout, LoseCache): met  (recovers at 0s; objective 15m)
 tolerates(Checkout, 1).over(zone): unmet  counterexample {Az1}
-  Az1 declared at samples/checkout/checkout.infra:7:8
+  Az1 declared at samples/checkout/checkout.infra:8:8
 ```
 
 - `survives` は判定の後に `[up]`、`[degraded]`、`[down]` を付けます。unmet のときは、アサーションの位置を `asserted at` で示します。
 - `tolerates` が unmet のときは、最小のカットセットを反例に出し、その基本事象の宣言位置を 1 つずつ示します。
+- `meets_rto` は、判定の後に括弧で、サービスが戻る時刻と、それを決めたノードの連鎖と、目標を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meets_rto`](#meets_rto) を見る。
+
+### meets_rto
+
+<!-- derived-from ./rto.md#判定 -->
+
+`meets_rto(S, Sc)` の行は、判定の後に括弧で、次の順に示します。
+
+```text
+meets_rto(Checkout, LoseAz1): met  (recovers within 60s by switchover of Database; objective 15m)
+meets_rto(Checkout, LoseApps): unmet  (recovers at 2h by repair of App1 via AppTier; objective 15m)
+meets_rto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
+```
+
+- `recovers at T` は、`max_repair` のない故障事象がない、または結果に効かないときの、正確な復旧時刻です。
+- met で `max_repair` のない故障事象が早められるときは `recovers within T` です。`T` は、その事象が戻らないとした場合の時刻で、最悪の側です。
+- unmet で `max_repair` のない故障事象が遅らせうるときは `recovers no earlier than T` です。`T` は、その事象がすぐ戻るとした場合の時刻で、最良の側です。
+- `by repair of X` は、`X` の修理が時刻を決めたことを、`by switchover of R` は、フェイルオーバーロール `R` が、すでに稼働しているスタンバイへ切り替わるまでの時間が決めたことを示します。時刻が 0 のときは、決めたものがないので `by` を付けません。
+- `via A -> B` は、サービスと `by` の対象の間にあるノードです。フェイルオーバーロールのスタンバイが修理を待ってから切り替わったときは、`R (switchover 60s)` と切り替えの時間を添えます。同じ時刻を決めた経路が複数あるときは、短い経路、それも同じなら宣言の早いものを示します。
+- `not decided` の `RepairUnbounded` は、`max_repair` がなく、判定が修理を待つ事象を名前順に出します。`mean recovery` は、`mttr` を修理時間として求めた復旧時刻です。判定には使いません。必要な `mttr` がなければ出しません。
+- 時間は、1 より大きい個数になる最大の単位で示します。`60s`、`15m`、`4h`、`24h` の形です。
 
 アサーションの次に、`property` を宣言の順に出します。
 
@@ -128,7 +153,7 @@ property DbSelfHeals: met  [17 states]
 
 ## not decided
 
-判定を決められないとき、判定語は `not decided (理由)` になります。理由は 5 つです。`impact` も同じ理由を使います。
+判定を決められないとき、判定語は `not decided (理由)` になります。理由は 6 つです。`impact` も同じ理由を使います。
 
 | 理由 | 意味 |
 |---|---|
@@ -136,6 +161,7 @@ property DbSelfHeals: met  [17 states]
 | `FailoverRateMissing: R: E has no mtbf` | ロール R のプライマリを止める基本事象 E が `mtbf` を持たず、故障率を出せない。部分和で判定しない |
 | `BDD node cap N exceeded` | BDD の節点数が上限を超えた |
 | `VacuousUnderSla: E absorbed by A, B` | `--basis sla` で、アサーションが故障させる事象 E が、サービスの回路にある `sla` ノード A、B に覆われて隠れている。`met` と読める出力は、検査していない構成を検査済みに見せるので出さない。残った回路が `unmet` を示す場合も `not decided` になる。複数の事象は `;` で区切る |
+| `RepairUnbounded: E, F; mean recovery T from mttr` | `meets_rto` の判定が、`max_repair` のない故障事象 E、F の修理に左右される。上限のない修理を待つので、met とも unmet とも言えない。`mean recovery` は `mttr` から求めた参考値で、必要な `mttr` がなければ付かない |
 | `state cap N reached` | 性質の探索が状態数の上限 N に達し、反例も見つかっていない。到達していない状態に反例があるかもしれないので、`met` とはしない。上限までに反例が見つかれば、その判定が優先する |
 
 稼働率が `not decided` でも、構造だけで決まるカットセットとアサーションは出ます。
