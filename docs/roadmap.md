@@ -108,13 +108,13 @@ pub enum Gate {
 
 <!-- derived-from ./metrics.md -->
 
-設計レビューの主要指標を検証できるようにする段階です。範囲と方針は [metrics.md](./metrics.md) にあります。P7、P9、P10、P8 の順に進めます。
+設計レビューの主要指標を検証できるようにする段階です。範囲と方針は [metrics.md](./metrics.md) にあります。P7、P9、P10、P8、P11 の順に進めます。
 
 - [x] P7 影響範囲と重要度
 - [x] P9 RTO。設計は [rto.md](./rto.md)
 - [x] P10 RPO。設計は [rpo.md](./rpo.md)
 - [x] P8 停止の頻度と長さ。設計は [outage.md](./outage.md)
-- [ ] P11 論理的な破損と保持期間。設計は [corruption.md](./corruption.md)
+- [x] P11 論理的な破損と保持期間。設計は [corruption.md](./corruption.md)
 
 ## 後続の課題
 

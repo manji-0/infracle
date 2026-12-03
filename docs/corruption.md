@@ -158,3 +158,58 @@ meets_rto(Checkout, BadMigration): met  (recovers at 10m by restore of Database 
 - **破損のロール間の伝播。** 壊れたデータを読んだ別のロールが、さらに壊れることは扱いません。シナリオに `corrupts` を並べて書きます。
 - **破損の時刻を選べる復元。** トランザクションログによる任意の時点への復元は、`backup_interval` を小さく書いて近似します。
 - **RTO と RPO を同時に満たすバックアップの選択。** [復旧時刻の計算](#復旧時刻の計算)に書いたとおりです。
+
+## 実装の結果
+
+<!-- derived-from #検証 -->
+
+実装は設計のとおりで、規則を変えた点はありません。使えるバックアップの判定は `crates/infracle-core/src/loss.rs` の `usable_backups` の 1 か所で、損失の `role_rule` と、復旧時刻の `Solver` が呼びます。`corrupts`、`max_detection`、`retention` は [language-reference.md](./language-reference.md) に、出力の形は [cli-reference.md](./cli-reference.md#meets_rpo) に書きました。解釈した点は [metrics.md](./metrics.md#p11-論理的な破損と保持期間) の「P11 で解釈した点」にあります。
+
+表の 8 行は、`samples/rpo/` の 6 つのサンプルが再現します。
+
+| 行 | サンプル | シナリオ |
+|---|---|---|
+| 1、4 | `checkout-corruption.infra` | `BadMigration`、`BadMigrationAndSnap` |
+| 2 | `checkout-corruption-edge.infra` | `BadMigration` |
+| 3 | `checkout-corruption-short.infra` | `BadMigration` |
+| 5、6 | `checkout-corruption-pitr.infra` | `BadMigration`、`BadMigrationInstant` |
+| 7 | `checkout-corruption-async.infra` | `BadMigration` (比べる `LoseDb1` を含む) |
+| 8 | `checkout-corruption-below-interval.infra` | `BadMigrationInstant` |
+
+`crates/infracle-cli/tests/corruption.rs` が、8 行すべての `meets_rpo`、`meets_rto`、`survives` の出力を 1 行ずつ丸ごと照合します。`survives` は 8 行すべてで `unmet  [down]` です。設計の「判定と出力」の 3 行は、シナリオ名を除いて出力と同じです。`BadMigrationShort` の行は、サンプルでは `checkout-corruption-short.infra` の `BadMigration` に出ます。表の行 5 の損失 `6h5m` だけは、出力では `loss 365m` です。出力の時間は、1 より大きい個数になる最大の単位で書くからです。
+
+試作 `prototype/rto_proto.py` は、使えるバックアップを `retention >= backup_interval + max_detection` で決めません。バックアップの取り始めの時刻と破損の時刻を、3 つの時間の最大公約数の格子で総当たりし、破損より前に取った最新のものが、気づいた時刻にまだ残っているかを見ます。取った時刻が破損の時刻と同じものは、破損を含むので数えません。格子で最悪の場合が尽くされるのは、最新のものの年齢だけが効き、取り始めの時刻も破損の時刻も、その時刻に動かせるからです。
+
+| モデル | 比べた組 | 結果 |
+|---|---|---|
+| `checkout-corruption.infra` | 107 | すべて一致し、すべて単調 |
+| `checkout-corruption-pitr.infra` | 122 | すべて一致し、すべて単調 |
+| `checkout-corruption-async.infra` | 107 | すべて一致し、すべて単調 |
+| `checkout-corruption-edge.infra` | 106 | すべて一致し、すべて単調 |
+| `checkout-corruption-short.infra` | 106 | すべて一致し、すべて単調 |
+| `checkout-corruption-below-interval.infra` | 106 | すべて一致し、すべて単調 |
+
+組は、1 個と 2 個の故障と各シナリオで、`T_bound` と `T_free` の両方を数えています。試作が書いた復旧時刻と `meets_rto` の判定は、`crates/infracle-cli/tests/oracle.rs` が Rust の値に照合します。照合は 9 つのサンプルで、復旧時刻 17 行と判定 16 行です。既存の照合ファイルは変わりません。`scripts/gen-oracle.sh` で作り直しても、新しい 6 ファイルのほかに差分はありません。
+
+`crates/infracle-core/tests/cross_check.rs` は、ランダムなモデル 300 個、それぞれ 12 個の障害の組で、復旧時刻を時刻を進める模擬と比べます。バックアップには 1h、90m、3h の間隔と、30m から 12h の保持期間を付け、ランダムな 2 つのシナリオが 1 つか 2 つの複製付きのロールを `corrupts` します。模擬も使えるバックアップを列挙で決めます。
+
+| 項目 | 数 |
+|---|---|
+| 比べた回数 (`T_bound` と `T_free` を別に数える) | 7200 |
+| うち、破損のシナリオを含む回数 | 1474 |
+| 破損が復旧時刻を変えた回数 | 831 |
+| 使えたバックアップ (破損のロールのバックアップを数えた延べ数) | 952 |
+| 保持期間が足りず使えなかったバックアップ | 820 |
+| 保持期間がちょうど `backup_interval + max_detection` だったバックアップ | 116 |
+
+すべて一致しました。`retention >= backup_interval + max_detection` の `>=` を `>` に弱めると、この照合と `oracle.rs` の両方が落ちます。
+
+`crates/infracle-core/tests/corruption.rs` は、ランダムなモデルで次の性質を確かめます。各性質は、モデルを変えた比べ方の多くで結果が実際に変わることも確かめ、自明なモデルで通らないようにしています。
+
+| 性質 | 比べた回数 | 結果が変わった回数 |
+|---|---|---|
+| `retention` を長くしても、損失は増えず、復旧時刻は遅くならない | 48000 | 損失が下がった 6180、復旧が早まった 7302 |
+| `max_detection` を長くしても、損失は減らず、復旧時刻は早くならない | 57600 | 損失が上がった 45363、復旧が遅れた 4509 |
+| 破損したロールの損失と復旧時刻は、`sync`、`async`、`none` で同じ | 7200 | 損失が有限だった 5722 |
+
+テストは全体で 194 件が通ります。P10 までの 160 件に、34 件を足しました。`cargo fmt --check` と `cargo clippy --workspace --all-targets -- -D warnings` も通ります。
