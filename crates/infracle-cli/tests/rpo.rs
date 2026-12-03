@@ -84,6 +84,12 @@ fn an_unmet_loss_exits_1_and_names_the_assertion() {
 
 /// `Db1` is the primary of `Db`, `Db2` its standby, in two zones of one region.
 fn model(role_clause: &str, extra: &str) -> String {
+    // `backs_up` is an error on a role without `replication`.
+    let backup = if role_clause.contains("replication") {
+        "backs_up(Snap, Db)\n"
+    } else {
+        ""
+    };
     format!(
         r#"domain Reg "r" level region
 domain Z1 "z1" level zone
@@ -99,8 +105,7 @@ placed(Snap, Reg)
 role Db "db" needs 1 mode failover switchover "60s" {role_clause}
 fulfils(Db1, Db).primary()
 fulfils(Db2, Db)
-backs_up(Snap, Db)
-service Shop "shop" rpo "5m"
+{backup}service Shop "shop" rpo "5m"
 requires(Shop, Db)
 scenario Zone1 "zone 1"
 destroys(Zone1, Z1)
@@ -191,6 +196,34 @@ fn backs_up_without_a_backup_interval_is_an_error() {
     let text = model("replication sync", "").replace(" backup_interval \"1h\"", "");
     let out = error_of(&text);
     assert!(out.contains("error[BackupIntervalMissing]"), "{out}");
+}
+
+#[test]
+fn backs_up_a_role_without_replication_is_an_invalid_clause() {
+    let text = model("replication sync", "").replace(" replication sync", "");
+    let text = format!("{text}backs_up(Snap, Db)\n");
+    let out = error_of(&text);
+    assert!(
+        out.contains("error[InvalidClause]")
+            && out.contains("`backs_up` needs role `Db` to have a `replication` clause"),
+        "{out}"
+    );
+}
+
+#[test]
+fn max_lag_on_a_role_whose_replication_is_not_async_is_an_invalid_clause() {
+    for clause in ["replication sync", "replication none", ""] {
+        let text = model(&format!("{clause} max_lag \"5s\""), "");
+        let out = error_of(&text);
+        assert!(
+            out.contains("error[InvalidClause]")
+                && out.contains("`max_lag` applies to a role with `replication async`"),
+            "{clause}: {out}"
+        );
+    }
+    let ok = model("replication async max_lag \"5s\"", "");
+    let (_dir, path) = fixture(&ok);
+    assert_eq!(infracle(&["check", &path]).code, 0);
 }
 
 #[test]
