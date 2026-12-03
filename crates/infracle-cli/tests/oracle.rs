@@ -9,17 +9,36 @@ use infracle_core::model::Node;
 use infracle_core::num::Ratio;
 use infracle_core::recovery::{recover, Restore, Time};
 
+/// The prototype's spelling of a line the CLI printed. The oracle files stay the prototype's
+/// own output, written before the notation changed, so a level is `.over(zone)` there and
+/// `.over("zone")` here.
+fn in_prototype_spelling(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find(".over(\"") {
+        out.push_str(&rest[..at + ".over(".len()]);
+        rest = &rest[at + ".over(\"".len()..];
+        let end = rest.find("\")").expect("a closing quote");
+        out.push_str(&rest[..end]);
+        out.push(')');
+        rest = &rest[end + "\")".len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The prototype prints no locations; the CLI adds them under unmet verdicts.
-fn without_locations(output: &str) -> Vec<&str> {
+fn without_locations(output: &str) -> Vec<String> {
     output
         .lines()
         .filter(|l| {
             !l.starts_with("bounds:")
                 // judged against the recovery-time oracle below, not by infracle_proto.py
-                && !l.starts_with("meets_rto(")
+                && !l.starts_with("meetsRto(")
                 && !l.starts_with("  asserted at ")
                 && !l.contains(" declared at ")
         })
+        .map(in_prototype_spelling)
         .collect()
 }
 
@@ -343,7 +362,7 @@ fn recovery_times_match_the_prototype_simulation() {
                 let out = run
                     .stdout
                     .lines()
-                    .find_map(|l| l.strip_prefix(&format!("meets_rto({head}): ")))
+                    .find_map(|l| l.strip_prefix(&format!("meetsRto({head}): ")))
                     .unwrap_or_else(|| panic!("{name}: no line for {head}\n{}", run.stdout));
                 let mut want = tail.split(' ');
                 let verdict = want.next().unwrap();

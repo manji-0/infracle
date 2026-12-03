@@ -22,8 +22,8 @@ fn line<'a>(out: &'a str, label: &str) -> &'a str {
 fn a_missing_estimate_is_not_decided() {
     let text = edit(
         "checkout/checkout-fixed.infra",
-        "scope external  sla 99.95  estimate 99.95",
-        "scope external  sla 99.95",
+        "sla: 99.95, estimate: 99.95, fulfils: Payment",
+        "sla: 99.95, fulfils: Payment",
     );
     let (_dir, path) = fixture(&text);
     let run = infracle(&["avail", &path]);
@@ -39,8 +39,8 @@ fn a_missing_estimate_is_not_decided() {
 fn a_failover_primary_without_mtbf_is_not_decided() {
     let text = edit(
         "checkout/checkout-fixed.infra",
-        "type rdbms               mtbf 2000h mttr 1h\n  in Az1",
-        "type rdbms               estimate 99.95\n  in Az1",
+        "type: \"rdbms\", mtbf: 2000h, mttr: 1h, in: Az1",
+        "type: \"rdbms\", estimate: 99.95, in: Az1",
     );
     let (_dir, path) = fixture(&text);
     let run = infracle(&["avail", &path]);
@@ -62,10 +62,10 @@ fn a_failover_primary_without_mtbf_is_not_decided() {
 }
 
 const CYCLE: &str = r#"
-component C "c" type vm scope global estimate 99  fulfils R1
-role R1 "r1" needs 1  requires R2
-role R2 "r2" needs 1  requires R1
-service S "s" slo 99  requires R1
+const C: Component = { label: "c", type: "vm", scope: "global", estimate: 99, fulfils: R1 }
+const R1: Role = { label: "r1", needs: 1, requires: [R2] }
+const R2: Role = { label: "r2", needs: 1, requires: [R1] }
+const S: Service = { label: "s", slo: 99, requires: [R1] }
 "#;
 
 #[test]
@@ -89,9 +89,10 @@ fn a_requires_cycle_is_an_error() {
 #[test]
 fn a_component_that_requires_its_own_role_is_a_cycle() {
     let text = r#"
-component C "c" type vm scope global estimate 99  fulfils R  requires R
-role R "r" needs 1
-service S "s" slo 99  requires R
+const C: Component = { label: "c", type: "vm", scope: "global", estimate: 99, fulfils: R,
+  requires: [R] }
+const R: Role = { label: "r", needs: 1 }
+const S: Service = { label: "s", slo: 99, requires: [R] }
 "#;
     let (_dir, path) = fixture(text);
     let run = infracle(&["check", &path]);
@@ -201,27 +202,26 @@ fn the_failure_budget_flag_sets_the_default_and_a_property_keeps_its_own() {
 
 #[test]
 fn property_errors_are_reported_with_locations_and_no_property_runs() {
-    let text = r#"domain Az1 "a" level zone
-component Db1 "d1" type vm  in Az1  fulfils Db primary
-component Db2 "d2" type vm  in Az1  fulfils Db
-role Db "db" needs 2 mode failover switchover 1m
-service S "s"  requires Db
+    let text = r#"const Az1: Zone = { label: "a" }
+const Db1: Component = { label: "d1", type: "vm", in: Az1, fulfils: primary(Db) }
+const Db2: Component = { label: "d2", type: "vm", in: Az1, fulfils: Db }
+const Db: Role = { label: "db", needs: 2, mode: "failover", switchover: 1m }
+const S: Service = { label: "s", requires: [Db] }
 
-property P "p"
-  single_active(Nope)
+const P: Property = { label: "p", holds: singleActive(Nope) }
 "#;
     let (_dir, path) = fixture(text);
     for command in ["check", "verify"] {
         let run = infracle(&[command, &path]);
         assert!(
             run.stdout
-                .contains(&format!("{path}:4:6: error[FailoverNeedsOne]")),
+                .contains(&format!("{path}:4:7: error[FailoverNeedsOne]")),
             "{command}: {}",
             run.stdout
         );
         assert!(
             run.stdout
-                .contains(&format!("{path}:8:17: error[UnknownReference]")),
+                .contains(&format!("{path}:7:55: error[UnknownReference]")),
             "{command}: {}",
             run.stdout
         );
@@ -246,15 +246,15 @@ fn properties_ignore_the_basis_because_a_contract_would_fold_the_failover_role()
 /// component, so a zone failure has nothing to act on. Every sla figure is present and no
 /// service has an slo, so only the assertions can make the run undecided.
 const CONTRACT_PER_ZONE: &str = r#"
-domain Az1 "a" level zone mtbf 8760h mttr 4h
-domain Az2 "b" level zone mtbf 8760h mttr 4h
-component A1 "a1" type vm sla 99.9 estimate 99.9  in Az1  fulfils Web
-component A2 "a2" type vm sla 99.9 estimate 99.9  in Az2  fulfils Web
-role Web "web" needs 1
-service S "s"  requires Web
-scenario LoseAz1 "zone a is gone"  fails Az1
+const Az1: Zone = { label: "a", mtbf: 8760h, mttr: 4h }
+const Az2: Zone = { label: "b", mtbf: 8760h, mttr: 4h }
+const A1: Component = { label: "a1", type: "vm", sla: 99.9, estimate: 99.9, in: Az1, fulfils: Web }
+const A2: Component = { label: "a2", type: "vm", sla: 99.9, estimate: 99.9, in: Az2, fulfils: Web }
+const Web: Role = { label: "web", needs: 1 }
+const S: Service = { label: "s", requires: [Web] }
+const LoseAz1: Scenario = { label: "zone a is gone", fails: [Az1] }
 survives(S, LoseAz1)
-tolerates(S, 1).over(zone)
+tolerates(S, 1).over("zone")
 tolerates(S, 1)
 "#;
 
@@ -272,7 +272,7 @@ fn a_zone_folded_into_a_contract_is_not_decided_under_sla() {
         assertion_lines(&sla.stdout),
         [
             "survives(S, LoseAz1): not decided (VacuousUnderSla: Az1 absorbed by A1)",
-            "tolerates(S, 1).over(zone): not decided (VacuousUnderSla: Az1 absorbed by A1; Az2 absorbed by A2)",
+            "tolerates(S, 1).over(\"zone\"): not decided (VacuousUnderSla: Az1 absorbed by A1; Az2 absorbed by A2)",
             "tolerates(S, 1): not decided (VacuousUnderSla: Az1 absorbed by A1; Az2 absorbed by A2)",
         ],
         "{}",
@@ -285,7 +285,7 @@ fn a_zone_folded_into_a_contract_is_not_decided_under_sla() {
         assertion_lines(&estimate.stdout),
         [
             "survives(S, LoseAz1): met  [up]",
-            "tolerates(S, 1).over(zone): met",
+            "tolerates(S, 1).over(\"zone\"): met",
             "tolerates(S, 1): met",
         ],
         "{}",
@@ -298,18 +298,18 @@ fn a_zone_folded_into_a_contract_is_not_decided_under_sla() {
 /// does to Web. Estimate says a zone-1 loss stops S; sla still holds Az1, yet calling it
 /// `met` would be wrong.
 const ZONE_HELD_BY_ANOTHER_PATH: &str = r#"
-domain Az1 "a" level zone mtbf 8760h mttr 4h
-domain Az2 "b" level zone mtbf 8760h mttr 4h
-component A1 "a1" type vm sla 99.9 estimate 99.9  in Az1  fulfils Web
-component A2 "a2" type vm sla 99.9 estimate 99.9  in Az1  fulfils Web
-component B1 "b1" type vm estimate 99.9  in Az1  fulfils Db
-component B2 "b2" type vm estimate 99.9  in Az2  fulfils Db
-role Web "web" needs 1
-role Db "db" needs 1
-service S "s"  requires Web, Db
-scenario LoseAz1 "zone a is gone"  fails Az1
+const Az1: Zone = { label: "a", mtbf: 8760h, mttr: 4h }
+const Az2: Zone = { label: "b", mtbf: 8760h, mttr: 4h }
+const A1: Component = { label: "a1", type: "vm", sla: 99.9, estimate: 99.9, in: Az1, fulfils: Web }
+const A2: Component = { label: "a2", type: "vm", sla: 99.9, estimate: 99.9, in: Az1, fulfils: Web }
+const B1: Component = { label: "b1", type: "vm", estimate: 99.9, in: Az1, fulfils: Db }
+const B2: Component = { label: "b2", type: "vm", estimate: 99.9, in: Az2, fulfils: Db }
+const Web: Role = { label: "web", needs: 1 }
+const Db: Role = { label: "db", needs: 1 }
+const S: Service = { label: "s", requires: [Web, Db] }
+const LoseAz1: Scenario = { label: "zone a is gone", fails: [Az1] }
 survives(S, LoseAz1)
-tolerates(S, 1).over(zone)
+tolerates(S, 1).over("zone")
 "#;
 
 #[test]
@@ -326,7 +326,7 @@ fn a_zone_still_in_the_circuit_by_another_path_is_still_absorbed() {
         assertion_lines(&estimate.stdout),
         [
             "survives(S, LoseAz1): unmet  [down]",
-            "tolerates(S, 1).over(zone): unmet  counterexample {Az1}",
+            "tolerates(S, 1).over(\"zone\"): unmet  counterexample {Az1}",
         ]
     );
     let sla = infracle(&["verify", &path, "--basis", "sla"]);
@@ -334,7 +334,7 @@ fn a_zone_still_in_the_circuit_by_another_path_is_still_absorbed() {
         assertion_lines(&sla.stdout),
         [
             "survives(S, LoseAz1): not decided (VacuousUnderSla: Az1 absorbed by A1, A2)",
-            "tolerates(S, 1).over(zone): not decided (VacuousUnderSla: Az1 absorbed by A1, A2)",
+            "tolerates(S, 1).over(\"zone\"): not decided (VacuousUnderSla: Az1 absorbed by A1, A2)",
         ],
         "{}",
         sla.stdout
@@ -344,17 +344,17 @@ fn a_zone_still_in_the_circuit_by_another_path_is_still_absorbed() {
 /// Contracts on components that carry no placement fold nothing away, and the zones live in
 /// plain components. Nothing is absorbed, so the sla verdicts stand.
 const NOTHING_ABSORBED: &str = r#"
-domain Az1 "a" level zone mtbf 8760h mttr 4h
-domain Az2 "b" level zone mtbf 8760h mttr 4h
-component Edge "edge" type lb scope global sla 99.99  fulfils Ingress
-component V1 "v1" type vm estimate 99.9  in Az1  fulfils Web
-component V2 "v2" type vm estimate 99.9  in Az2  fulfils Web
-role Ingress "ingress" needs 1
-role Web "web" needs 1
-service S "s"  requires Ingress, Web
-scenario LoseAz1 "zone a is gone"  fails Az1
+const Az1: Zone = { label: "a", mtbf: 8760h, mttr: 4h }
+const Az2: Zone = { label: "b", mtbf: 8760h, mttr: 4h }
+const Edge: Component = { label: "edge", type: "lb", scope: "global", sla: 99.99, fulfils: Ingress }
+const V1: Component = { label: "v1", type: "vm", estimate: 99.9, in: Az1, fulfils: Web }
+const V2: Component = { label: "v2", type: "vm", estimate: 99.9, in: Az2, fulfils: Web }
+const Ingress: Role = { label: "ingress", needs: 1 }
+const Web: Role = { label: "web", needs: 1 }
+const S: Service = { label: "s", requires: [Ingress, Web] }
+const LoseAz1: Scenario = { label: "zone a is gone", fails: [Az1] }
 survives(S, LoseAz1)
-tolerates(S, 1).over(zone)
+tolerates(S, 1).over("zone")
 "#;
 
 #[test]
@@ -365,7 +365,7 @@ fn an_sla_model_where_nothing_is_absorbed_still_gives_met() {
         assertion_lines(&run.stdout),
         [
             "survives(S, LoseAz1): met  [up]",
-            "tolerates(S, 1).over(zone): met",
+            "tolerates(S, 1).over(\"zone\"): met",
         ],
         "{}",
         run.stdout
@@ -379,10 +379,11 @@ fn an_event_irrelevant_under_both_bases_is_not_vacuity_under_sla() {
     let text = format!(
         "{CONTRACT_PER_ZONE}{}",
         r#"
-domain Az3 "c" level zone mtbf 8760h mttr 4h
-component Idle "idle" type vm sla 99.9 estimate 99.9  in Az3  fulfils Spare
-role Spare "spare" needs 1
-scenario LoseAz3 "zone c is gone"  fails Az3
+const Az3: Zone = { label: "c", mtbf: 8760h, mttr: 4h }
+const Idle: Component = { label: "idle", type: "vm", sla: 99.9, estimate: 99.9, in: Az3,
+  fulfils: Spare }
+const Spare: Role = { label: "spare", needs: 1 }
+const LoseAz3: Scenario = { label: "zone c is gone", fails: [Az3] }
 survives(S, LoseAz3)
 "#
     );

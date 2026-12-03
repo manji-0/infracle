@@ -81,7 +81,7 @@ fn the_sla_basis_has_no_rates() {
 #[test]
 fn a_part_without_rates_names_itself_and_decides_nothing() {
     let text = sample_text("checkout/checkout-outage.infra")
-        .edit("estimate 99.995  mtbf 4000h mttr 30m", "estimate 99.995");
+        .edit("estimate: 99.995, mtbf: 4000h,\n  mttr: 30m,", "estimate: 99.995,");
     let (_dir, path) = fixture(&text);
     let run = infracle(&["avail", &path]);
     assert_eq!(run.code, 2, "{}", run.stdout);
@@ -104,7 +104,7 @@ fn without_max_outages_a_missing_rate_leaves_the_exit_code_alone() {
 
 #[test]
 fn a_met_objective_exits_zero() {
-    let text = sample_text("checkout/checkout-outage.infra").edit("max_outages 2", "max_outages 5");
+    let text = sample_text("checkout/checkout-outage.infra").edit("maxOutages: 2", "maxOutages: 5");
     let (_dir, path) = fixture(&text);
     let run = infracle(&["verify", &path]);
     assert_eq!(run.code, 0, "{}", run.stdout);

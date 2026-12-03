@@ -3,7 +3,7 @@
 
 mod common;
 use common::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 fn all_samples() -> Vec<std::path::PathBuf> {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -22,11 +22,41 @@ fn all_samples() -> Vec<std::path::PathBuf> {
     out
 }
 
-/// The second word of every line that starts with `keyword `.
-fn declared(text: &str, keyword: &str) -> Vec<String> {
+/// `type -> parent` for the built-in domain types, the presets and the interfaces of `text`.
+fn parents(text: &str) -> HashMap<String, String> {
+    let mut parents: HashMap<String, String> = [("Region", "Domain"), ("Zone", "Domain")]
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .into();
+    let presets = ["aws", "gcp"]
+        .map(|m| std::fs::read_to_string(repo_root().join(format!("presets/{m}.infra"))).unwrap());
+    for source in presets.iter().map(String::as_str).chain([text]) {
+        for line in source.lines() {
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            let Some(rest) = line.strip_prefix("interface ") else {
+                continue;
+            };
+            if let Some((name, tail)) = rest.split_once(" extends ") {
+                let parent = tail.split_whitespace().next().unwrap();
+                parents.insert(name.to_string(), parent.to_string());
+            }
+        }
+    }
+    parents
+}
+
+/// The names of the `const Name: Type = {` lines of `text` whose type is, or extends, one of
+/// the built-in types `roots`, in declaration order.
+fn declared(text: &str, roots: &[&str]) -> Vec<String> {
+    let parents = parents(text);
     text.lines()
-        .filter_map(|l| l.strip_prefix(keyword)?.strip_prefix(' '))
-        .filter_map(|rest| rest.split_whitespace().next().map(str::to_string))
+        .filter_map(|l| {
+            let (name, tail) = l.strip_prefix("const ")?.split_once(": ")?;
+            let mut ty = tail.split_whitespace().next()?;
+            while let Some(parent) = parents.get(ty) {
+                ty = parent;
+            }
+            roots.contains(&ty).then(|| name.to_string())
+        })
         .collect()
 }
 
@@ -79,14 +109,16 @@ fn the_blast_radius_is_survives_against_a_one_event_scenario() {
     let mut cells = 0;
     for path in all_samples() {
         let original = std::fs::read_to_string(&path).unwrap();
-        let services = declared(&original, "service");
-        let events: Vec<String> = declared(&original, "domain")
+        let services = declared(&original, &["Service"]);
+        let events: Vec<String> = declared(&original, &["Domain"])
             .into_iter()
-            .chain(declared(&original, "component"))
+            .chain(declared(&original, &["Component"]))
             .collect();
         let mut text = format!("{original}\n// one scenario per event\n");
         for e in &events {
-            text.push_str(&format!("scenario Alone_{e} \"{e} alone\"  fails {e}\n"));
+            text.push_str(&format!(
+                "const Alone_{e}: Scenario = {{ label: \"{e} alone\", fails: [{e}] }}\n"
+            ));
             for s in &services {
                 text.push_str(&format!("survives({s}, Alone_{e})\n"));
             }
@@ -191,8 +223,8 @@ fn under_sla_the_absorbed_events_are_not_decided() {
 #[test]
 fn a_missing_figure_makes_the_importance_not_decided_with_the_same_reason() {
     let text = sample_text("checkout/checkout-fixed.infra").edit(
-        "scope external  sla 99.95  estimate 99.95",
-        "scope external  sla 99.95",
+        "sla: 99.95, estimate: 99.95, fulfils: Payment",
+        "sla: 99.95, fulfils: Payment",
     );
     let (_dir, path) = fixture(&text);
     let run = infracle(&["impact", &path]);
@@ -209,8 +241,8 @@ fn a_missing_figure_makes_the_importance_not_decided_with_the_same_reason() {
 #[test]
 fn a_failover_primary_without_mtbf_leaves_only_its_switchover_share_not_decided() {
     let text = sample_text("checkout/checkout-fixed.infra").edit(
-        "type rdbms               mtbf 2000h mttr 1h\n  in Az1",
-        "type rdbms               estimate 99.95\n  in Az1",
+        "type: \"rdbms\", mtbf: 2000h, mttr: 1h, in: Az1",
+        "type: \"rdbms\", estimate: 99.95, in: Az1",
     );
     let (_dir, path) = fixture(&text);
     let run = infracle(&["impact", &path]);

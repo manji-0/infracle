@@ -6,8 +6,8 @@ use common::*;
 
 fn rpo_line(out: &str, head: &str) -> String {
     out.lines()
-        .find_map(|l| l.strip_prefix(&format!("meets_rpo({head}): ")))
-        .unwrap_or_else(|| panic!("no meets_rpo({head}) in:\n{out}"))
+        .find_map(|l| l.strip_prefix(&format!("meetsRpo({head}): ")))
+        .unwrap_or_else(|| panic!("no meetsRpo({head}) in:\n{out}"))
         .to_string()
 }
 
@@ -33,7 +33,7 @@ fn row_2_an_async_standby_loses_max_lag() {
     let out = verify_sample("rpo/checkout-rpo-async.infra");
     assert_eq!(
         rpo_line(&out, "Checkout, LoseAz1"),
-        "met  (loss 5s: Database fails over to Db2, replication async, max_lag 5s; objective 5m)"
+        "met  (loss 5s: Database fails over to Db2, replication async, maxLag 5s; objective 5m)"
     );
 }
 
@@ -51,7 +51,7 @@ fn row_4_both_members_lost_restores_from_the_backup() {
     let out = verify_sample("rpo/checkout-rpo.infra");
     assert_eq!(
         rpo_line(&out, "Checkout, LoseBothAzs"),
-        "unmet  (loss 24h: Database restores from Snap, backup_interval 24h; objective 5m)"
+        "unmet  (loss 24h: Database restores from Snap, backupInterval 24h; objective 5m)"
     );
 }
 
@@ -69,7 +69,7 @@ fn row_6_a_backup_in_another_region_survives_the_region() {
     let out = verify_sample("rpo/checkout-rpo-osaka.infra");
     assert_eq!(
         rpo_line(&out, "Checkout, LoseTokyo"),
-        "unmet  (loss 24h: Database restores from Snap, backup_interval 24h; objective 5m)"
+        "unmet  (loss 24h: Database restores from Snap, backupInterval 24h; objective 5m)"
     );
 }
 
@@ -82,25 +82,26 @@ fn an_unmet_loss_exits_1_and_names_the_assertion() {
 
 // ---- a model of its own for the remaining cases -------------------------------------------
 
-/// `Db1` is the primary of `Db`, `Db2` its standby, in two zones of one region.
-fn model(role_clause: &str, extra: &str) -> String {
-    // `backs_up` is an error on a role without `replication`.
-    let backup = if role_clause.contains("replication") {
-        "  backs_up Db"
+/// `Db1` is the primary of `Db`, `Db2` its standby, in two zones of one region. `role_fields` is
+/// the rest of the fields of `Db`.
+fn model(role_fields: &str, extra: &str) -> String {
+    // `backsUp` is an error on a role without `replication`.
+    let backup = if role_fields.contains("replication") {
+        ", backsUp: Db"
     } else {
         ""
     };
     format!(
-        r#"domain Reg "r" level region
-domain Z1 "z1" level zone  in Reg
-domain Z2 "z2" level zone  in Reg
-component Db1 "d1" type db  in Z1  fulfils Db primary
-component Db2 "d2" type db  in Z2  fulfils Db
-component Snap "s" type s3 backup_interval 1h  in Reg{backup}
-role Db "db" needs 1 mode failover switchover 60s {role_clause}
-service Shop "shop" rpo 5m  requires Db
-scenario Zone1 "zone 1"  destroys Z1
-scenario Zone1Down "zone 1 stops"  fails Z1
+        r#"const Reg: Region = {{ label: "r" }}
+const Z1: Zone = {{ label: "z1", in: Reg }}
+const Z2: Zone = {{ label: "z2", in: Reg }}
+const Db1: Component = {{ label: "d1", type: "db", in: Z1, fulfils: primary(Db) }}
+const Db2: Component = {{ label: "d2", type: "db", in: Z2, fulfils: Db }}
+const Snap: Component = {{ label: "s", type: "s3", backupInterval: 1h, in: Reg{backup} }}
+const Db: Role = {{ label: "db", needs: 1, mode: "failover", switchover: 60s, {role_fields} }}
+const Shop: Service = {{ label: "shop", rpo: 5m, requires: [Db] }}
+const Zone1: Scenario = {{ label: "zone 1", destroys: [Z1] }}
+const Zone1Down: Scenario = {{ label: "zone 1 stops", fails: [Z1] }}
 {extra}"#
     )
 }
@@ -120,7 +121,7 @@ fn error_of(text: &str) -> String {
 #[test]
 fn a_standby_that_is_down_but_not_destroyed_still_counts() {
     // Zone 1 stops and its data stays; Db2 takes over with nothing lost.
-    let out = verify(&model("replication sync", "meets_rpo(Shop, Zone1Down)\n"));
+    let out = verify(&model(r#"replication: "sync""#, "meetsRpo(Shop, Zone1Down)\n"));
     assert_eq!(
         rpo_line(&out, "Shop, Zone1Down"),
         "met  (loss 0s: Db fails over to Db2, replication sync; objective 5m)"
@@ -129,12 +130,12 @@ fn a_standby_that_is_down_but_not_destroyed_still_counts() {
 
 #[test]
 fn a_lone_surviving_primary_waits_for_its_repair_without_loss() {
-    let text = model("replication async max_lag 20m", "").edit(
-        "scenario Zone1 \"zone 1\"  destroys Z1\n",
-        "scenario Zone1 \"zone 1\"  destroys Z2  fails Z1\n",
+    let text = model(r#"replication: "async", maxLag: 20m"#, "").edit(
+        "const Zone1: Scenario = { label: \"zone 1\", destroys: [Z1] }\n",
+        "const Zone1: Scenario = { label: \"zone 1\", destroys: [Z2], fails: [Z1] }\n",
     );
     // Db2 is destroyed, Db1 is down but keeps its data: nothing to promote, nothing lost.
-    let out = verify(&format!("{text}meets_rpo(Shop, Zone1)\n"));
+    let out = verify(&format!("{text}meetsRpo(Shop, Zone1)\n"));
     assert_eq!(
         rpo_line(&out, "Shop, Zone1"),
         "met  (loss 0s: Db waits for the repair of its only copy; objective 5m)"
@@ -144,25 +145,25 @@ fn a_lone_surviving_primary_waits_for_its_repair_without_loss() {
 #[test]
 fn an_async_loss_above_the_objective_is_unmet() {
     let out = verify(&model(
-        "replication async max_lag 20m",
-        "meets_rpo(Shop, Zone1)\n",
+        r#"replication: "async", maxLag: 20m"#,
+        "meetsRpo(Shop, Zone1)\n",
     ));
     assert_eq!(
         rpo_line(&out, "Shop, Zone1"),
-        "unmet  (loss 20m: Db fails over to Db2, replication async, max_lag 20m; objective 5m)"
+        "unmet  (loss 20m: Db fails over to Db2, replication async, maxLag 20m; objective 5m)"
     );
 }
 
 #[test]
 fn a_service_without_a_data_role_is_not_decided() {
-    let out = verify(&model("", "meets_rpo(Shop, Zone1)\n"));
+    let out = verify(&model("", "meetsRpo(Shop, Zone1)\n"));
     assert_eq!(rpo_line(&out, "Shop, Zone1"), "not decided (NoDataRole)");
 }
 
 #[test]
 fn a_soft_dependency_is_outside_the_promise() {
-    let text = model("replication sync", "meets_rpo(Shop, Zone1)\n")
-        .edit("requires Db", "requires Db soft");
+    let text = model(r#"replication: "sync""#, "meetsRpo(Shop, Zone1)\n")
+        .edit("rpo: 5m, requires: [Db]", "rpo: 5m, requires: [soft(Db)]");
     let out = verify(&text);
     assert!(
         rpo_line(&out, "Shop, Zone1") == "not decided (NoDataRole)",
@@ -174,52 +175,50 @@ fn a_soft_dependency_is_outside_the_promise() {
 
 #[test]
 fn async_without_max_lag_is_an_error() {
-    let out = error_of(&model("replication async", ""));
+    let out = error_of(&model(r#"replication: "async""#, ""));
     assert!(out.contains("error[MaxLagMissing]"), "{out}");
 }
 
 #[test]
 fn backs_up_without_a_backup_interval_is_an_error() {
-    let text = model("replication sync", "").edit(" backup_interval 1h", "");
+    let text = model(r#"replication: "sync""#, "").edit("backupInterval: 1h, ", "");
     let out = error_of(&text);
     assert!(out.contains("error[BackupIntervalMissing]"), "{out}");
 }
 
 #[test]
 fn backs_up_a_role_without_replication_is_an_invalid_clause() {
-    let text = model("replication sync", "").edit(" replication sync", "");
+    let text = model(r#"replication: "sync""#, "").edit(", replication: \"sync\"", "");
     let out = error_of(&text);
     assert!(
         out.contains("error[InvalidClause]")
-            && out.contains("`backs_up` needs role `Db` to have a `replication` clause"),
+            && out.contains("`backsUp` needs role `Db` to have a `replication` field"),
         "{out}"
     );
 }
 
 #[test]
 fn max_lag_on_a_role_whose_replication_is_not_async_is_an_invalid_clause() {
-    for clause in ["replication sync", "replication none", ""] {
-        let text = model(&format!("{clause} max_lag 5s"), "");
+    for clause in [r#"replication: "sync", "#, r#"replication: "none", "#, ""] {
+        let text = model(&format!("{clause}maxLag: 5s"), "");
         let out = error_of(&text);
         assert!(
             out.contains("error[InvalidClause]")
-                && out.contains("`max_lag` applies to a role with `replication async`"),
+                && out.contains("`maxLag` applies to a role with `replication: \"async\"`"),
             "{clause}: {out}"
         );
     }
-    let ok = model("replication async max_lag 5s", "");
+    let ok = model(r#"replication: "async", maxLag: 5s"#, "");
     let (_dir, path) = fixture(&ok);
     assert_eq!(infracle(&["check", &path]).code, 0);
 }
 
 #[test]
 fn replication_needs_a_failover_role_or_a_single_member() {
-    let text = model("", "")
-        .edit(
-            " mode failover switchover 60s ",
-            " needs 1 replication sync ",
-        )
-        .edit("needs 1 needs 1", "needs 1");
+    let text = model("", "").edit(
+        r#"mode: "failover", switchover: 60s,"#,
+        r#"replication: "sync","#,
+    );
     let out = error_of(&text);
     assert!(
         out.contains("error[InvalidClause]") && out.contains("mode failover or a single member"),
@@ -229,27 +228,33 @@ fn replication_needs_a_failover_role_or_a_single_member() {
 
 #[test]
 fn a_single_member_role_takes_only_replication_none() {
-    let single =
-        "domain Z \"z\"\ncomponent A \"a\" type db  in Z  fulfils R\nrole R \"r\" needs 1 replication";
-    let rest = "\nservice S \"s\" rpo 5m  requires R\n";
-    let out = error_of(&format!("{single} sync{rest}"));
+    let single = |replication: &str| {
+        format!(
+            r#"const Z: Zone = {{ label: "z" }}
+const A: Component = {{ label: "a", type: "db", in: Z, fulfils: R }}
+const R: Role = {{ label: "r", needs: 1, replication: "{replication}" }}
+const S: Service = {{ label: "s", rpo: 5m, requires: [R] }}
+"#
+        )
+    };
+    let out = error_of(&single("sync"));
     assert!(
         out.contains("error[InvalidClause]") && out.contains("only `replication none` fits"),
         "{out}"
     );
-    let (_dir, path) = fixture(&format!("{single} none{rest}"));
+    let (_dir, path) = fixture(&single("none"));
     assert_eq!(infracle(&["check", &path]).code, 0);
 }
 
 #[test]
 fn meets_rpo_needs_an_rpo_on_the_service() {
-    let text = model("replication sync", "meets_rpo(Shop, Zone1)\n").edit(" rpo 5m", "");
+    let text = model(r#"replication: "sync""#, "meetsRpo(Shop, Zone1)\n").edit("rpo: 5m, ", "");
     let (_dir, path) = fixture(&text);
     for command in ["check", "verify"] {
         let run = infracle(&[command, &path]);
         assert!(
             run.stdout.contains("error[InvalidClause]")
-                && run.stdout.contains("`meets_rpo` needs service `Shop`"),
+                && run.stdout.contains("`meetsRpo` needs service `Shop`"),
             "{command}: {}",
             run.stdout
         );
@@ -263,7 +268,7 @@ fn meets_rpo_needs_an_rpo_on_the_service() {
 fn lines_of(out: &str, scenario: &str, other: &str) -> Vec<String> {
     out.lines()
         .filter(|l| {
-            l.starts_with("survives(") || l.starts_with("meets_rto(") || l.starts_with("meets_rpo(")
+            l.starts_with("survives(") || l.starts_with("meetsRto(") || l.starts_with("meetsRpo(")
         })
         .filter(|l| l.contains(scenario))
         .map(|l| l.replace(scenario, other))
@@ -274,7 +279,7 @@ fn lines_of(out: &str, scenario: &str, other: &str) -> Vec<String> {
 fn a_destroyed_event_is_down_for_survives_and_meets_rto() {
     let text = model(
         "",
-        "service Web \"w\" rto 1h  requires Db\nsurvives(Web, Zone1)\nsurvives(Web, Zone1Down)\nmeets_rto(Web, Zone1)\nmeets_rto(Web, Zone1Down)\n",
+        "const Web: Service = { label: \"w\", rto: 1h, requires: [Db] }\nsurvives(Web, Zone1)\nsurvives(Web, Zone1Down)\nmeetsRto(Web, Zone1)\nmeetsRto(Web, Zone1Down)\n",
     );
     let out = verify(&text);
     let destroyed = lines_of(&out, "Zone1)", "X)");
@@ -289,7 +294,7 @@ fn a_scenario_that_only_destroys_is_not_vacuous() {
     assert!(!out.contains("VacuousScenario"), "{out}");
     let text = model(
         "",
-        "component Far \"f\" type vm  in Z1\nscenario Idle \"idle\"  destroys Far\n",
+        "const Far: Component = { label: \"f\", type: \"vm\", in: Z1 }\nconst Idle: Scenario = { label: \"idle\", destroys: [Far] }\n",
     );
     assert!(verify(&text).contains("warning[VacuousScenario]"));
 }
@@ -297,8 +302,8 @@ fn a_scenario_that_only_destroys_is_not_vacuous() {
 #[test]
 fn naming_an_event_with_both_fails_and_destroys_counts_it_once() {
     let text = model("", "survives(Shop, Both)\n").edit(
-        "scenario Zone1 ",
-        "scenario Both \"both\"  fails Z1  destroys Z1\nscenario Zone1 ",
+        "const Zone1: Scenario",
+        "const Both: Scenario = { label: \"both\", fails: [Z1], destroys: [Z1] }\nconst Zone1: Scenario",
     );
     let out = verify(&text);
     assert!(out.contains("survives(Shop, Both)"), "{out}");
@@ -307,12 +312,12 @@ fn naming_an_event_with_both_fails_and_destroys_counts_it_once() {
 #[test]
 fn backup_clauses_on_a_component_that_backs_up_nothing_are_a_warning() {
     let text = format!(
-        "{}component Spare \"x\" type s3 backup_interval 1h max_restore 10m  in Reg\n",
-        model("replication sync", "")
+        "{}const Spare: Component = {{ label: \"x\", type: \"s3\", backupInterval: 1h, maxRestore: 10m, in: Reg }}\n",
+        model(r#"replication: "sync""#, "")
     );
     let (_dir, path) = fixture(&text);
     let out = infracle(&["check", &path]).stdout;
-    for clause in ["backup_interval", "max_restore"] {
+    for clause in ["backupInterval", "maxRestore"] {
         assert!(
             out.contains(&format!(
                 "warning[UnusedBackupClause]: component `Spare` has `{clause}` but backs up no role"
