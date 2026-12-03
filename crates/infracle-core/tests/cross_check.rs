@@ -748,14 +748,14 @@ impl Coverage {
                 else {
                     continue;
                 };
-                let needed = interval + detection;
-                if *retention >= needed {
+                if usable_by_enumeration(seconds(interval), seconds(retention), seconds(detection))
+                {
                     self.usable += 1;
-                }
-                if *retention < needed {
+                } else {
                     self.kept_too_short += 1;
                 }
-                if *retention == needed {
+                // Equal to interval + detection is the boundary the rule turns on.
+                if *retention == interval + detection {
                     self.exactly_enough += 1;
                 }
             }

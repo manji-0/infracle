@@ -311,13 +311,23 @@ fn the_members_that_hold_the_data_of_a_corrupted_role_are_stopped_for_survives()
 
 #[test]
 fn under_replication_none_only_the_primary_holds_the_data() {
-    let text = model("retention \"7d\"", &format!("{BAD}survives(Shop, Bad)\n"))
-        .replace("replication sync", "replication none");
+    let text = model(
+        "retention \"7d\" max_restore \"10m\"",
+        &format!("{BAD}survives(Shop, Bad)\nmeets_rto(Shop, Bad)\n"),
+    )
+    .replace("replication sync", "replication none");
     let out = verify(&text);
     // Db2 holds no data, so it is not stopped and takes over from the stopped primary.
     assert_eq!(
         verdict_line(&out, "survives(Shop, Bad)"),
         "met  [up]",
+        "{out}"
+    );
+    // meets_rto still waits for the restore, as it does for a destroyed `none` primary: a
+    // difference between the two checks that destroys already has (docs/metrics.md, P11).
+    assert_eq!(
+        verdict_line(&out, "meets_rto(Shop, Bad)"),
+        "met  (recovers at 10m by restore of Db from Snap via Db; objective 15m)",
         "{out}"
     );
 }
