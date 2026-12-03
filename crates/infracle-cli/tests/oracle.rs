@@ -79,6 +79,7 @@ fn verify_matches_the_prototype_line_for_line() {
         ("checkout/checkout", "sla"),
         ("checkout/checkout-fixed", "estimate"),
         ("checkout/checkout-fixed", "sla"),
+        ("checkout/checkout-outage", "estimate"),
         ("shared-zone/shared-zone", "estimate"),
     ];
     for (file, basis) in cases {

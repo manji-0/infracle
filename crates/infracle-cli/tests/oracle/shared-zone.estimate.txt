@@ -6,6 +6,7 @@ service Api "API"
   avail. with switchover:  99.94990%
   full (soft deps up):     99.94990%
   slo 99.99% / 30d: unmet  (expected downtime 21.6 min, budget 4.3 min)
+  outages:                 not decided (RateMissing: Az1, Vm1, Vm2)
   minimal cut sets (size <= 3): 2
     {Az1}
     {Vm1, Vm2}

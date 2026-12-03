@@ -10,10 +10,10 @@ use infracle_core::recovery::{End, Time};
 use infracle_core::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
 use infracle_core::{
     Analysis, AssertionReport, AvailReport, Basis, BlastRadius, Bounds, Counterexample, Diagnostic,
-    ImportanceReport, Level, LossReport, Model, NotDecided, Precision, RecoveryReport, Severity,
-    Verdict,
+    ImportanceReport, Level, LossReport, Model, NotDecided, OutageFigures, Precision,
+    RecoveryReport, Severity, SloReport, Verdict,
 };
-use num_traits::One;
+use num_traits::{One, Zero};
 use std::fmt::Write;
 
 pub fn bounds_line(
@@ -150,6 +150,8 @@ fn reason(model: &Model, r: &NotDecided) -> String {
                 .collect();
             format!("FailoverRateMissing: {}", list.join("; "))
         }
+        NotDecided::RateMissing(events) => format!("RateMissing: {}", names(model, events)),
+        NotDecided::NoRatesUnderSla => "NoRatesUnderSla".to_string(),
         NotDecided::BddCapExceeded { cap } => format!("BDD node cap {cap} exceeded"),
         NotDecided::RepairUnbounded { events, mean } => {
             let mean = mean.as_ref().map_or(String::new(), |m| {
@@ -306,7 +308,13 @@ fn avail_section(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut
     for (label, value) in lines {
         writeln!(out, "  {label:<24} {value}").unwrap();
     }
-    let Some(slo) = &r.slo else { return };
+    if let Some(slo) = &r.slo {
+        slo_line(model, slo, outcome, out);
+    }
+    outage_lines(a, r, outcome, out);
+}
+
+fn slo_line(model: &Model, slo: &SloReport, outcome: &mut Outcome, out: &mut String) {
     outcome.verdict(&slo.verdict);
     let minutes = |x: &Ratio| fixed(&(x * &slo.window_hours * Ratio::from_integer(60.into())), 1);
     let budget = minutes(&(Ratio::one() - &slo.target));
@@ -322,6 +330,65 @@ fn avail_section(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut
         verdict_word(model, &slo.verdict),
     )
     .unwrap();
+}
+
+/// `outages:` and the objective, after the SLO line. A model without `max_outages` is not
+/// held to a verdict, so a frequency that is not decided leaves its exit code alone.
+fn outage_lines(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut String) {
+    let model = a.model;
+    let line = |out: &mut String, label: &str, value: String| {
+        writeln!(out, "  {label:<24} {value}").unwrap();
+    };
+    let o = &r.outages;
+    match &o.figures {
+        Err(why) => line(
+            out,
+            "outages:",
+            format!("not decided ({})", reason(model, why)),
+        ),
+        Ok(f) => {
+            if r.availability.as_ref() != Ok(&f.availability) {
+                line(out, "avail. (mtbf/mttr):", percent(&f.availability));
+            }
+            let year = OutageFigures::per_year;
+            let minutes = |hours: &Ratio| {
+                format!(
+                    "{} min",
+                    fixed(&(hours * Ratio::from_integer(60.into())), 1)
+                )
+            };
+            let part = |count: &Ratio, down: &Ratio| {
+                let each = if count.is_zero() {
+                    String::new()
+                } else {
+                    format!(" x {}", minutes(&(down / count)))
+                };
+                format!("{}/y{each}", fixed(&year(count), 2))
+            };
+            let total = match f.mean() {
+                Some(mean) => format!(", mean {}", minutes(&mean)),
+                None => String::new(),
+            };
+            line(
+                out,
+                "outages:",
+                format!(
+                    "{} per year{total}  (structure {}; switchover {})",
+                    fixed(&year(&f.frequency()), 2),
+                    part(&f.structure, &f.structure_down()),
+                    part(&f.switchover, &f.switchover_term),
+                ),
+            );
+        }
+    }
+    if let Some(objective) = &o.objective {
+        outcome.verdict(&objective.verdict);
+        line(
+            out,
+            &format!("outage objective {}/y:", exact(&objective.max_per_year)),
+            verdict_word(model, &objective.verdict),
+        );
+    }
 }
 
 fn window_text(hours: &Ratio) -> String {

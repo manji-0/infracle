@@ -1,0 +1,78 @@
+
+service Checkout "注文確定"
+  basic events:            12: App1, App2, Az1, Az2, Db1, Db2, Dns, Lb, NatA, NatB, PayGw, Tokyo
+  availability (exact):    99.93911%
+  switchover term:         0.00102%
+  avail. with switchover:  99.93809%
+  full (soft deps up):     99.79370%
+  slo 99.9% / 30d: met  (expected downtime 26.7 min, budget 43.2 min)
+  avail. (mtbf/mttr):      99.95761%
+  outages:                 12.21 per year, mean 18.7 min  (structure 6.83/y x 32.6 min; switchover 5.38/y x 1.0 min)
+  outage objective 15/y:   met
+  minimal cut sets (size <= 3): 16
+    {Dns}
+    {Lb}
+    {PayGw}
+    {Tokyo}
+    {App1, App2}
+    {App1, Az2}
+    {App1, NatB}
+    {App2, Az1}
+    {App2, NatA}
+    {Az1, Az2}
+    {Az1, Db2}
+    {Az1, NatB}
+    {Az2, Db1}
+    {Az2, NatA}
+    {Db1, Db2}
+    {NatA, NatB}
+  importance (Birnbaum), by I(e) descending:
+    PayGw  I(e)  99.98911%  gain   0.04999%  switchover share   0.00000%
+    Lb     I(e)  99.94411%  gain   0.00500%  switchover share   0.00000%
+    Tokyo  I(e)  99.94368%  gain   0.00456%  switchover share   0.00000%
+    Dns    I(e)  99.94011%  gain   0.00100%  switchover share   0.00000%
+    Az1    I(e)   0.20918%  gain   0.00010%  switchover share   0.00019%
+    Az2    I(e)   0.20918%  gain   0.00010%  switchover share   0.00000%
+    App1   I(e)   0.15943%  gain   0.00017%  switchover share   0.00000%
+    App2   I(e)   0.15943%  gain   0.00017%  switchover share   0.00000%
+    NatA   I(e)   0.15928%  gain   0.00002%  switchover share   0.00000%
+    NatB   I(e)   0.15928%  gain   0.00002%  switchover share   0.00000%
+    Db1    I(e)   0.09544%  gain   0.00005%  switchover share   0.00083%
+    Db2    I(e)   0.09544%  gain   0.00005%  switchover share   0.00000%
+
+service Storefront "店頭"
+  basic events:            3: Dns, Lb, Tokyo
+  availability (exact):    99.98943%
+  switchover term:         0.00000%
+  avail. with switchover:  99.98943%
+  full (soft deps up):     99.98943%
+  avail. (mtbf/mttr):      99.97044%
+  outages:                 4.58 per year, mean 33.9 min  (structure 4.58/y x 33.9 min; switchover 0.00/y)
+  outage objective 2/y:    unmet
+  minimal cut sets (size <= 3): 3
+    {Dns}
+    {Lb}
+    {Tokyo}
+  importance (Birnbaum), by I(e) descending:
+    Lb     I(e)  99.99443%  gain   0.00500%  switchover share   0.00000%
+    Tokyo  I(e)  99.99400%  gain   0.00457%  switchover share   0.00000%
+    Dns    I(e)  99.99043%  gain   0.00100%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  App1: down -; degraded -
+  App2: down -; degraded -
+  Az1: down -; degraded Checkout
+  Az2: down -; degraded -
+  Cache: down -; degraded Checkout
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+  Dns: down Checkout, Storefront; degraded -
+  Lb: down Checkout, Storefront; degraded -
+  NatA: down -; degraded -
+  NatB: down -; degraded -
+  PayGw: down Checkout; degraded -
+  Tokyo: down Checkout, Storefront; degraded -
+
+survives(Checkout, LoseAz1): met  [degraded]
+survives(Checkout, LoseCache): met  [degraded]
+tolerates(Checkout, 1).over(zone): met

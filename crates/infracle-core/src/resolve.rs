@@ -4,7 +4,7 @@
 use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::model::*;
-use crate::num::{parse_hours, parse_percent, Ratio};
+use crate::num::{parse_decimal, parse_hours, parse_percent, Ratio};
 use crate::presets::{self, Module};
 use infracle_syntax::{
     self as syntax, Arg, Call, Clause, Decl, Expr, ExprKind, Ident, Item, Predicate, PropertyDecl,
@@ -193,7 +193,7 @@ const PARTITION: &str = "partition";
 /// The nodes a property can read the state of.
 const FORMS: [&str; 3] = ["single_active", "always", "recovers"];
 const STATE_KINDS: &[&str] = &["domain", "component", "role", "service"];
-const SERVICE_CLAUSES: &[&str] = &["slo", "window", "rto", "rpo", "description"];
+const SERVICE_CLAUSES: &[&str] = &["slo", "window", "rto", "rpo", "max_outages", "description"];
 const SCENARIO_CLAUSES: &[&str] = &["description"];
 
 struct Clauses<'a> {
@@ -595,6 +595,7 @@ impl Resolver {
                     window_hours: self.hours(clauses, "window", true),
                     rto_hours: self.hours(clauses, "rto", false),
                     rpo_hours: self.hours(clauses, "rpo", false),
+                    max_outages: self.positive(clauses, "max_outages"),
                     requires: Vec::new(),
                 };
                 self.model.services.push(service);
@@ -665,6 +666,24 @@ impl Resolver {
                 Code::InvalidClause,
                 clause.value_span,
                 format!("`{name}` takes a percentage between 0 and 100, such as 99.95"),
+            );
+        }
+        parsed
+    }
+
+    /// A number greater than 0, such as 4 or 0.5.
+    fn positive(&mut self, c: &Clauses, name: &str) -> Option<Ratio> {
+        let clause = c.map.get(name)?;
+        let parsed = match &clause.value {
+            Value::Num(text) => parse_decimal(text),
+            _ => None,
+        }
+        .filter(|n| !n.is_zero());
+        if parsed.is_none() {
+            self.err(
+                Code::InvalidClause,
+                clause.value_span,
+                format!("`{name}` takes a number greater than 0, such as 4 or 0.5"),
             );
         }
         parsed

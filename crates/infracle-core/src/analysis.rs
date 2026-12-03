@@ -38,6 +38,10 @@ pub enum NotDecided {
     BddCapExceeded {
         cap: usize,
     },
+    /// An event the service depends on lacks `mtbf` or `mttr`, so the outage frequency is unknown.
+    RateMissing(Vec<Basic>),
+    /// `--basis sla` has no failure rates, so there is no outage frequency.
+    NoRatesUnderSla,
     /// Under `--basis sla`, a failure event the assertion injects has no effect on the
     /// service because a contract folded it away, so a `met` would say nothing.
     VacuousUnderSla(Vec<Absorbed>),
@@ -74,6 +78,8 @@ pub enum Counterexample {
     RecoversLate,
     /// The expected downtime exceeds the error budget.
     ExceedsBudget,
+    /// The service stops more often per year than `max_outages`.
+    TooManyOutages,
     /// The scenario loses more data than the objective allows.
     DataLost,
 }
@@ -110,6 +116,66 @@ pub struct AvailReport {
     /// Availability with soft dependencies counted as hard: the chance of not being degraded.
     pub full: Result<Ratio, NotDecided>,
     pub slo: Option<SloReport>,
+    pub outages: OutageReport,
+}
+
+/// Hours in the year that outage frequencies are counted over (docs/outage.md).
+pub const HOURS_PER_YEAR: u32 = 8760;
+
+/// How often and how long the service stops, from the failure rates of its events. All
+/// figures are exact; frequencies are per hour.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutageFigures {
+    /// Availability from `mtbf / (mtbf + mttr)` of every event. `estimate` plays no part.
+    pub availability: Ratio,
+    /// Stops per hour from the structure: `sum I(e) * w_e`.
+    pub structure: Ratio,
+    /// Stops per hour from failover switchovers: the sum of the failover rates.
+    pub switchover: Ratio,
+    /// Unavailability from switchovers: the failover term.
+    pub switchover_term: Ratio,
+}
+
+impl OutageFigures {
+    /// Stops per hour, structure and switchover together.
+    pub fn frequency(&self) -> Ratio {
+        &self.structure + &self.switchover
+    }
+
+    /// Unavailability from the structure, `1 - A`.
+    pub fn structure_down(&self) -> Ratio {
+        Ratio::one() - &self.availability
+    }
+
+    /// Hours down per hour, `(1 - A) + U_sw`.
+    pub fn downtime(&self) -> Ratio {
+        self.structure_down() + &self.switchover_term
+    }
+
+    /// Stops per year.
+    pub fn per_year(rate_per_hour: &Ratio) -> Ratio {
+        rate_per_hour * Ratio::from_integer(HOURS_PER_YEAR.into())
+    }
+
+    /// Mean hours per stop, `None` when the service never stops.
+    pub fn mean(&self) -> Option<Ratio> {
+        let f = self.frequency();
+        (!f.is_zero()).then(|| self.downtime() / f)
+    }
+}
+
+#[derive(Debug)]
+pub struct ObjectiveReport {
+    /// `max_outages`, stops per year.
+    pub max_per_year: Ratio,
+    pub verdict: Verdict,
+}
+
+#[derive(Debug)]
+pub struct OutageReport {
+    pub figures: Result<OutageFigures, NotDecided>,
+    /// Set when the service has `max_outages`.
+    pub objective: Option<ObjectiveReport>,
 }
 
 #[derive(Debug)]
@@ -370,6 +436,15 @@ impl<'m> Analysis<'m> {
     /// The terms of the failover sum, one per (role, event): `rate * switchover`, or `None` when the
     /// event has no `mtbf`.
     fn failover_costs(&self, s: ServiceId) -> Vec<(RoleId, Basic, Option<Ratio>)> {
+        self.failover_rows(s)
+            .into_iter()
+            .map(|(role, b, switchover, rate)| (role, b, rate.map(|rate| rate * switchover)))
+            .collect()
+    }
+
+    /// The failover sum before it multiplies: per (role, event), the role's `switchover` and the
+    /// event's failure rate, `None` when it has no `mtbf`.
+    fn failover_rows(&self, s: ServiceId) -> Vec<(RoleId, Basic, Ratio, Option<Ratio>)> {
         let c = &self.hard;
         let root = c.root(Node::Service(s));
         let mut costs = Vec::new();
@@ -391,7 +466,7 @@ impl<'m> Analysis<'m> {
                 let e = c.event_of(b).expect("support events exist");
                 let down = |x: EventId| x == e;
                 if !c.eval(prim, &down, None) && c.eval(root, &down, None) {
-                    costs.push((*role, b, self.rate(b).map(|rate| rate * &switchover)));
+                    costs.push((*role, b, switchover.clone(), self.rate(b)));
                 }
             }
         }
@@ -435,13 +510,89 @@ impl<'m> Analysis<'m> {
             }
         });
         let events = self.hard.support(self.hard.root(Node::Service(s)));
+        let outages = self.outages(s);
         AvailReport {
             support: self.sorted_by_name(&self.hard, &events),
             availability,
             failover_term,
             full,
             slo,
+            outages,
         }
+    }
+
+    /// `mtbf / (mtbf + mttr)`: the probability the outage figures use, whatever `estimate` says.
+    fn p_rate(&self, b: Basic) -> Option<Ratio> {
+        let f = self.model.basic_figures(b);
+        match (f.mtbf_hours, f.mttr_hours) {
+            (Some(up), Some(down)) => Some(&up / (&up + down)),
+            _ => None,
+        }
+    }
+
+    /// How often the service stops and for how long, docs/outage.md. The structure part is
+    /// `sum I(e) * w_e` with `w_e = 1 / (mtbf + mttr)`; the switchover part counts the failover
+    /// rows of `failover_term` once each.
+    fn outage_figures(&self, s: ServiceId) -> Result<OutageFigures, NotDecided> {
+        if self.basis == Basis::Sla {
+            return Err(NotDecided::NoRatesUnderSla);
+        }
+        let c = &self.hard;
+        let support = c.support(c.root(Node::Service(s)));
+        let missing: Vec<EventId> = support
+            .iter()
+            .copied()
+            .filter(|&e| self.p_rate(c.event_node(e)).is_none())
+            .collect();
+        if !missing.is_empty() {
+            return Err(NotDecided::RateMissing(self.sorted_by_name(c, &missing)));
+        }
+        let (bdd, root) = self.service_function(c, s)?;
+        let p = |e: EventId| {
+            self.p_rate(c.event_node(e))
+                .expect("figures were checked above")
+        };
+        let mut structure = Ratio::zero();
+        for &e in &support {
+            let fixed =
+                |v: Ratio| bdd.probability(root, &|x| if x == e { v.clone() } else { p(x) });
+            let importance = fixed(Ratio::one()) - fixed(Ratio::zero());
+            let f = self.model.basic_figures(c.event_node(e));
+            let (up, down) = (f.mtbf_hours.unwrap(), f.mttr_hours.unwrap());
+            structure += importance / (up + down);
+        }
+        let (mut switchover, mut switchover_term) = (Ratio::zero(), Ratio::zero());
+        for (_, _, hours, rate) in self.failover_rows(s) {
+            let rate = rate.expect("every support event has an mtbf");
+            switchover_term += &rate * hours;
+            switchover += rate;
+        }
+        Ok(OutageFigures {
+            availability: bdd.probability(root, &p),
+            structure,
+            switchover,
+            switchover_term,
+        })
+    }
+
+    fn outages(&self, s: ServiceId) -> OutageReport {
+        let figures = self.outage_figures(s);
+        let objective = self.model.service(s).max_outages.clone().map(|max| {
+            let verdict = match &figures {
+                Err(reason) => Verdict::NotDecided {
+                    reason: reason.clone(),
+                },
+                Ok(f) if OutageFigures::per_year(&f.frequency()) <= max => Verdict::Met,
+                Ok(_) => Verdict::Unmet {
+                    counterexample: Counterexample::TooManyOutages,
+                },
+            };
+            ObjectiveReport {
+                max_per_year: max,
+                verdict,
+            }
+        });
+        OutageReport { figures, objective }
     }
 
     /// Minimal sets of events whose failure stops the service, by increasing size up to

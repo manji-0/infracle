@@ -17,19 +17,28 @@ fn verdict_word(rest: &str) -> &'static str {
     }
 }
 
-/// The verdict the output gives for one expect item: `slo <Service>`, `survives(...)` or
-/// `tolerates(...)`.
+/// The verdict the output gives for one expect item: `slo <Service>`, `outages <Service>`,
+/// `survives(...)` or `tolerates(...)`.
 fn verdict_of(output: &str, check: &str) -> &'static str {
-    if let Some(service) = check.strip_prefix("slo ") {
+    let line_prefix = [("slo ", "slo "), ("outages ", "outage objective ")]
+        .into_iter()
+        .find(|(item, _)| check.starts_with(item));
+    if let Some((item, prefix)) = line_prefix {
+        let service = &check[item.len()..];
         let block = output
             .split("\nservice ")
             .find(|b| b.starts_with(&format!("{service} ")))
             .unwrap_or_else(|| panic!("no service {service} in output:\n{output}"));
         let line = block
             .lines()
-            .find(|l| l.trim_start().starts_with("slo "))
-            .unwrap_or_else(|| panic!("no slo line for {service}"));
-        verdict_word(line.split_once(": ").expect("slo line has a verdict").1)
+            .find(|l| l.trim_start().starts_with(prefix))
+            .unwrap_or_else(|| panic!("no `{prefix}` line for {service}"));
+        verdict_word(
+            line.split_once(": ")
+                .expect("the line has a verdict")
+                .1
+                .trim_start(),
+        )
     } else {
         let line = output
             .lines()
