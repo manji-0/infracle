@@ -21,7 +21,7 @@
 | kind | 何か | 節 |
 |---|---|---|
 | `domain` | 障害ドメイン。基本事象になる | `level`, `estimate`, `mtbf`, `mttr`, `max_repair`, `description` |
-| `component` | 配置されるインフラ要素。基本事象になる | `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `max_repair`, `backup_interval`, `description` |
+| `component` | 配置されるインフラ要素。基本事象になる | `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `max_repair`, `backup_interval`, `max_restore`, `description` |
 | `role` | コンポーネント群が果たす役割 | `needs`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `max_lag`, `description` |
 | `service` | 利用者に見える機能 | `slo`, `window`, `rto`, `rpo`, `max_outages`, `description` |
 | `scenario` | 名前付きの障害集合 | `description` |
@@ -48,8 +48,9 @@
 | `switchover` | 時間 | プライマリの停止を検知してからスタンバイが書き込みを受けるまでの時間の上限。プライマリの故障ごとに起きる停止の長さとして `avail` のフェイルオーバー項が使い、`meets_rto` の復旧時刻も使う | なし |
 | `fencing` | `on` または `off` | 昇格のとき、分断で見えない古いプライマリも確実に止められるか。`mode failover` のロールにだけ書ける。`on` と書いてよいのは、止める指示が分断された同じネットワークを通らない場合だけ | `off` |
 | `replication` | `sync`、`async`、`none` | ロールがデータを持つことと、メンバー間の複製の方式。`mode failover` のロールか、メンバーが 1 つのロールにだけ書ける。メンバーが 1 つなら `none` だけ。違反は `InvalidClause`。`meets_rpo` だけが読む | なし |
-| `max_lag` | 時間 | `replication async` の複製の遅れの上限。0 以上。`async` に `max_lag` がなければ `MaxLagMissing`。`async` でないロールの `max_lag` は読まない | なし |
+| `max_lag` | 時間 | `replication async` の複製の遅れの上限。0 以上。`async` に `max_lag` がなければ `MaxLagMissing`。`async` でないロール (`replication` のないロールを含む) の `max_lag` は `InvalidClause` | なし |
 | `backup_interval` | 時間 | バックアップを取る間隔の上限。0 以上。`backs_up` のコンポーネントに要る。なければ `BackupIntervalMissing` | なし |
+| `max_restore` | 時間 | バックアップが稼働してから、ロールのデータを戻し終えるまでの時間の上限。0 以上。`meets_rto` だけが読む。ない場合は上限のない事象として数える | なし |
 | `slo` | 百分率 | サービスの目標稼働率 | なし |
 | `window` | 時間 | SLO の計測期間。0 より大きい | `30d` |
 | `rto` | 時間 | 復旧時間の目標。0 以上。`meets_rto` が比べる | なし |
@@ -125,11 +126,11 @@ component Db1 "DB (1a)" from SmallVm  mtbf "2000h"
 | `requires` | `(Component \| Role \| Service, Role)` | 前者は後者が稼働しないと稼働しない |
 | `fails` | `(Scenario, Domain \| Component)` | シナリオで故障する基本事象 |
 | `destroys` | `(Scenario, Domain \| Component)` | シナリオでデータが失われる基本事象。止まることも含むので、`fails` と同じ事象を止める。ドメインなら、`within` をたどって置かれたすべてのコンポーネントのデータが失われる |
-| `backs_up` | `(Component, Role)` | コンポーネントがロールのバックアップを保存する。`backup_interval` が要る。ロールのメンバーではないので、`OrphanComponent` にならない |
+| `backs_up` | `(Component, Role)` | コンポーネントがロールのバックアップを保存する。コンポーネントに `backup_interval`、ロールに `replication` が要る。ロールに `replication` がなければ `InvalidClause`。ロールのメンバーではないので、`OrphanComponent` にならない |
 | `survives` | `(Service, Scenario)` | シナリオの下でサービスが稼働する、というアサーション |
 | `tolerates` | `(Service, n)` | 任意の n 個以下の基本事象の故障でサービスが稼働する、というアサーション |
 | `meets_rto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に同時に壊れたあと、サービスが `rto` 以内に戻る、というアサーション。サービスに `rto` がなければ `InvalidClause` |
-| `meets_rpo` | `(Service, Scenario)` | シナリオで失うデータの時間幅が `rpo` 以内、というアサーション。サービスに `rpo` がなければ `InvalidClause`。計算は [rpo.md](./rpo.md) |
+| `meets_rpo` | `(Service, Scenario)` | シナリオで失うデータの時間幅が `rpo` 以内、というアサーション。サービスに `rpo` がなければ `InvalidClause`。サービスが hard 依存でたどれる `replication` 付きのロールがなければ `not decided` (`NoDataRole`)。計算は [rpo.md](./rpo.md) |
 
 名前のない述語は `UnknownPredicate` です。
 
@@ -194,10 +195,11 @@ component Db1 "DB (1a)" from SmallVm  mtbf "2000h"
 | `service` | hard 依存のロールの `T` のうち最大 |
 
 - soft 依存は数えません。縮退して動いていれば、戻ったとみなします。
+- `replication` を持つロールのデータを持つメンバーがすべて `destroys` で失われると、そのロールのメンバーの `T` は、`max(T, 復元の時刻)` になります。復元の時刻は、失われていないバックアップ `B` の `T(B) + max_restore(B)` のうち最小で、バックアップがなければ戻りません。データが残るメンバーが 1 つでもあれば、変わりません。詳細は [rto.md](./rto.md#データを失ったあとの復旧) です。
 - 構造は `estimate` 基底のものを読みます。`--basis` に関係せず、`VacuousUnderSla` も起きません。
 - 数は時間の型の有理数で、丸めません。
 
-`max_repair` のない事象は、2 通りに数えます。
+`max_repair` のない事象と、`max_restore` のない復元元のバックアップは、2 通りに数えます。
 
 - `T_bound`: 戻らないとみなす。
 - `T_free`: 時刻 0 に戻るとみなす。
@@ -208,7 +210,7 @@ component Db1 "DB (1a)" from SmallVm  mtbf "2000h"
 | `T_free > rto` | unmet |
 | それ以外 | `not decided`。理由は `RepairUnbounded` で、判定が修理を待つ事象を名前順に出す |
 
-判定が修理を待つ事象とは、ほかの `max_repair` のない事象の戻る側と戻らない側の分け方をうまく選ぶと、その事象を戻らない側から戻る側へ動かすだけで、`T > rto` が `T <= rto` に変わる事象です。分け方を試すのは 12 個までです。それを超えるときは、`max_repair` のない故障事象をすべて出します。
+判定が修理を待つ事象とは、ほかの `max_repair` のない事象の戻る側と戻らない側の分け方をうまく選ぶと、その事象を戻らない側から戻る側へ動かすだけで、`T > rto` が `T <= rto` に変わる事象です。分け方を試すのは 12 個までです。それを超えるときは、`max_repair` のない故障事象と `max_restore` のないバックアップをすべて出します。
 
 ## 性質
 
@@ -256,7 +258,7 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 | `Syntax` | エラー | 字句または構文の誤り。次の行頭から読み直し、続きの誤りも報告する |
 | `UnknownKind` | エラー | 宣言の kind が 6 つ (`profile` を含む) のどれでもない。組み込みモジュールに `profile` 以外の項目がある |
 | `UnknownClause` | エラー | kind に許されない節 |
-| `InvalidClause` | エラー | 節の値が型に合わない、プロファイルの `of` がない、または `as_of` が日付でない、節が重複している、`mode failover` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meets_rto`、`rpo` のないサービスへの `meets_rpo`、`mode failover` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication` |
+| `InvalidClause` | エラー | 節の値が型に合わない、プロファイルの `of` がない、または `as_of` が日付でない、節が重複している、`mode failover` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meets_rto`、`rpo` のないサービスへの `meets_rpo`、`mode failover` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication async` でないロールの `max_lag`、`replication` のないロールへの `backs_up` |
 | `UnknownPredicate` | エラー | 述語の名前がない。性質の形の名前を `property` なしで書いた場合も含む |
 | `UnknownMethod` | エラー | 述語にないチェーンメソッド |
 | `UnknownReference` | エラー | 宣言のない名前、宣言のない `level`、`import` していないモジュールの修飾名 |
