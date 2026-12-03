@@ -22,10 +22,10 @@
 | kind | 何か | 節 |
 |---|---|---|
 | `domain` | 障害ドメイン。基本事象になる | `level`, `estimate`, `mtbf`, `mttr`, `max_repair`, `description`, `in` |
-| `component` | 配置されるインフラ要素。基本事象になる | `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `max_repair`, `backup_interval`, `max_restore`, `description`, `in`, `fulfils`, `requires`, `backs_up` |
+| `component` | 配置されるインフラ要素。基本事象になる | `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `max_repair`, `backup_interval`, `max_restore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backs_up` |
 | `role` | コンポーネント群が果たす役割 | `needs`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `max_lag`, `description`, `requires` |
 | `service` | 利用者に見える機能 | `slo`, `window`, `rto`, `rpo`, `max_outages`, `description`, `requires` |
-| `scenario` | 名前付きの障害集合 | `description`, `fails`, `destroys` |
+| `scenario` | 名前付きの障害集合 | `max_detection`, `description`, `fails`, `destroys`, `corrupts` |
 | `profile` | ノードの値を 1 か所にまとめた定義。ノードではない | `of`、`source`、`as_of`、`of` の kind の値の節 (`description` と関係の節を除く) |
 
 `domain`、`component`、`role` は、表の節に加えて `from` を書けます。kind にない名前は `UnknownKind` です。kind に許されない節は `UnknownClause` です。
@@ -52,6 +52,8 @@
 | `max_lag` | 時間 | `replication async` の複製の遅れの上限。0 以上。`async` に `max_lag` がなければ `MaxLagMissing`。`async` でないロール (`replication` のないロールを含む) の `max_lag` は `InvalidClause` | なし |
 | `backup_interval` | 時間 | バックアップを取る間隔の上限。0 以上。`backs_up` の節を持つコンポーネントに要る。なければ `BackupIntervalMissing` | なし |
 | `max_restore` | 時間 | バックアップが稼働してから、ロールのデータを戻し終えるまでの時間の上限。0 以上。`meets_rto` だけが読む。ない場合は上限のない事象として数える | なし |
+| `retention` | 時間 | バックアップを消さずに残す時間の下限。0 以上。`corrupts` されるロールの `backs_up` のコンポーネントに要る。なければ `RetentionMissing`。`meets_rpo` と `meets_rto` が、破損したロールのバックアップを使えるかの判定に読む。計算は [corruption.md](./corruption.md#使えるバックアップ) | なし |
+| `max_detection` | 時間 | 破損が起きてから気づくまでの時間の上限。0 以上。`corrupts` を持つシナリオに要る。なければ `DetectionMissing`。`corrupts` のないシナリオに書くと `InvalidClause` | なし |
 | `slo` | 百分率 | サービスの目標稼働率 | なし |
 | `window` | 時間 | SLO の計測期間。0 より大きい | `30d` |
 | `rto` | 時間 | 復旧時間の目標。0 以上。`meets_rto` が比べる | なし |
@@ -128,6 +130,7 @@ component Db1 "DB (1a)" from SmallVm  mtbf 2000h
 | `backs_up` | `component` | ロールの並び | コンポーネントがロールのバックアップを保存する。コンポーネントに `backup_interval`、ロールに `replication` が要る。ロールに `replication` がなければ `InvalidClause`。ロールのメンバーではないので、`OrphanComponent` にならない |
 | `fails` | `scenario` | ドメインかコンポーネントの並び | シナリオで故障する基本事象 |
 | `destroys` | `scenario` | ドメインかコンポーネントの並び | シナリオでデータが失われる基本事象。止まることも含むので、`fails` と同じ事象を止める。ドメインなら、`in` をたどって置かれたすべてのコンポーネントのデータが失われる |
+| `corrupts` | `scenario` | ロールの並び | シナリオで、ロールのデータが論理的に壊れる。バックアップからしか戻せない。ロールに `replication` が要り、なければ `InvalidClause`。シナリオに `max_detection` が要る。計算は [corruption.md](./corruption.md) |
 
 ```text
 component Db1 "RDS primary (1a)"  type rdbms  in Az1  fulfils Database primary
@@ -155,7 +158,7 @@ scenario LoseAz1 "1a 全断"  fails Az1
 | `meets_rto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に同時に壊れたあと、サービスが `rto` 以内に戻る、というアサーション。サービスに `rto` がなければ `InvalidClause` |
 | `meets_rpo` | `(Service, Scenario)` | シナリオで失うデータの時間幅が `rpo` 以内、というアサーション。サービスに `rpo` がなければ `InvalidClause`。サービスが hard 依存でたどれる `replication` 付きのロールがなければ `not decided` (`NoDataRole`)。計算は [rpo.md](./rpo.md) |
 
-名前のない述語は `UnknownPredicate` です。関係の述語だった `within`、`placed`、`fulfils`、`requires`、`fails`、`destroys`、`backs_up` を述語の形で書いても `UnknownPredicate` で、メッセージが置き換え先の節を示します。
+名前のない述語は `UnknownPredicate` です。関係の述語だった `within`、`placed`、`fulfils`、`requires`、`fails`、`destroys`、`corrupts`、`backs_up` を述語の形で書いても `UnknownPredicate` で、メッセージが置き換え先の節を示します。
 
 ### チェーンメソッド
 
@@ -166,6 +169,8 @@ scenario LoseAz1 "1a 全断"  fails Az1
 述語にないメソッドは `UnknownMethod` です。`.over(level)` の `level` を宣言するドメインがなければ `UnknownReference` です。
 
 ## 稼働の条件
+
+<!-- constrained-by ./corruption.md#他の検査が読むもの -->
 
 構造関数は、故障した基本事象の集合から各ノードの稼働を決めます。
 
@@ -197,11 +202,14 @@ scenario LoseAz1 "1a 全断"  fails Az1
 | `degraded` | hard 依存だけの構造関数が真で、`up` ではない | met |
 | `down` | hard 依存だけの構造関数が偽 | unmet |
 
+シナリオに `corrupts` があると、破損したロールのすべてのメンバーは、気づいた時刻 0 に止まったものとして、`fails` の事象に加えて判定します。`replication none` のスタンバイも止まります。代わりに出せるデータを持たないからです。`meets_rto` も、すべてのメンバーを復元まで待たせるので、2 つの検査は食い違いません。破損は気づくまで動いているように見えますが、気づいて書き込みを止めたあとは、そのメンバーを使えないからです。詳細は [corruption.md](./corruption.md#他の検査が読むもの) です。
+
 `tolerates(S, n)` は、大きさ n 以下の最小カットセットがないときに met です。`.over(level)` を付けると、`level` を持つドメインだけを故障させ、他の基本事象は稼働したままにします。n は `--max-cut` と無関係に、n まで探索します。
 
 ## 復旧時間
 
 <!-- constrained-by ./rto.md#復旧時刻の計算 -->
+<!-- constrained-by ./corruption.md#復旧時刻の計算 -->
 
 `meets_rto(S, Sc)` は、`Sc` の事象が時刻 0 に同時に壊れてから、サービスが戻るまでの時間 `T` を `rto` と比べます。計算と判定の根拠は [rto.md](./rto.md) です。
 
@@ -217,6 +225,7 @@ scenario LoseAz1 "1a 全断"  fails Az1
 
 - soft 依存は数えません。縮退して動いていれば、戻ったとみなします。
 - `replication` を持つロールのデータを持つメンバーがすべて `destroys` で失われると、そのロールのメンバーの `T` は、`max(T, 復元の時刻)` になります。復元の時刻は、失われていないバックアップ `B` の `T(B) + max_restore(B)` のうち最小で、バックアップがなければ戻りません。データが残るメンバーが 1 つでもあれば、変わりません。詳細は [rto.md](./rto.md#データを失ったあとの復旧) です。
+- シナリオが `corrupts` するロールのメンバーの `T` も、`max(T, 復元の時刻)` になります。データが残るメンバーがあっても同じです。破損は複製を通ってすべてのメンバーに伝わるからです。復元の時刻の最小を取るバックアップは、使えるものだけです。使えるとは、`destroys` で失われておらず、`retention >= backup_interval + max_detection` を満たすことです。時刻 0 は破損に気づいた時刻なので、気づくまでの時間は復旧時間に入りません。使えるバックアップがなければ戻りません。詳細は [corruption.md](./corruption.md#復旧時刻の計算) です。
 - 構造は `estimate` 基底のものを読みます。`--basis` に関係せず、`VacuousUnderSla` も起きません。
 - 数は時間の型の有理数で、丸めません。
 
@@ -279,8 +288,8 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 | `Syntax` | エラー | 字句または構文の誤り。値の節に書いた `,`、名前のない関係の節、`,` の後ろの名前の欠けを含む。次の行頭から読み直し、続きの誤りも報告する |
 | `UnknownKind` | エラー | 宣言の kind が 6 つ (`profile` を含む) のどれでもない。組み込みモジュールに `profile` 以外の項目がある |
 | `UnknownClause` | エラー | kind に許されない節 |
-| `InvalidClause` | エラー | 節の値が型に合わない、プロファイルの `of` がない、または `as_of` が日付でない、節が重複している、`mode failover` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meets_rto`、`rpo` のないサービスへの `meets_rpo`、`mode failover` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication async` でないロールの `max_lag`、`replication` のないロールへの `backs_up`、関係の節の並びの中の重複、引用符で囲んだ時間 |
-| `UnknownPredicate` | エラー | 述語の名前がない。性質の形の名前を `property` なしで書いた場合と、節になった関係の述語 (`within`、`placed`、`fulfils`、`requires`、`fails`、`destroys`、`backs_up`) を含む。後者は置き換え先の節を示す |
+| `InvalidClause` | エラー | 節の値が型に合わない、プロファイルの `of` がない、または `as_of` が日付でない、節が重複している、`mode failover` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meets_rto`、`rpo` のないサービスへの `meets_rpo`、`mode failover` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication async` でないロールの `max_lag`、`replication` のないロールへの `backs_up` または `corrupts`、`corrupts` のないシナリオの `max_detection`、関係の節の並びの中の重複、引用符で囲んだ時間 |
+| `UnknownPredicate` | エラー | 述語の名前がない。性質の形の名前を `property` なしで書いた場合と、節になった関係の述語 (`within`、`placed`、`fulfils`、`requires`、`fails`、`destroys`、`corrupts`、`backs_up`) を含む。後者は置き換え先の節を示す |
 | `UnknownMethod` | エラー | 述語にないチェーンメソッド |
 | `UnknownReference` | エラー | 宣言のない名前 (関係の節の並びの名前を含む)、宣言のない `level`、`import` していないモジュールの修飾名 |
 | `UnknownModule` | エラー | `import` が組み込みモジュールにない名前を指す |
@@ -296,12 +305,14 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 | `FailoverNeedsOne` | エラー | `mode failover` なのに `needs` が 1 でないロール |
 | `MaxLagMissing` | エラー | `replication async` なのに `max_lag` がないロール |
 | `BackupIntervalMissing` | エラー | `backs_up` の節を持つコンポーネントに `backup_interval` がない。節ごとに 1 回 |
+| `DetectionMissing` | エラー | `corrupts` の節を持つのに `max_detection` がないシナリオ |
+| `RetentionMissing` | エラー | `corrupts` されるロールを `backs_up` するのに `retention` がないコンポーネント。コンポーネントごとに 1 つ出す |
 | `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
 | `OrphanComponent` | 警告 | どのロールにも属さず、`backs_up` もしないコンポーネント |
-| `UnusedBackupClause` | 警告 | `backup_interval` か `max_restore` を持つのに、どのロールも `backs_up` しないコンポーネント。どの検査もその節を読まない |
+| `UnusedBackupClause` | 警告 | `backup_interval`、`max_restore`、`retention` のどれかを持つのに、どのロールも `backs_up` しないコンポーネント。どの検査もその節を読まない |
 | `VacuousScenario` | 警告 | どのサービスの台にも当たる基本事象を持たないシナリオ |
 
-`VacuousScenario` は基底によらず、soft 依存を含めた構造で判定します。エラーがあるときは判定しません。
+`VacuousScenario` は基底によらず、soft 依存を含めた構造で判定します。`corrupts` のロールのすべてのメンバーは、`survives` と同じく、止まる事象として数えます。エラーがあるときは判定しません。
 
 ## `// expect` ヘッダ
 

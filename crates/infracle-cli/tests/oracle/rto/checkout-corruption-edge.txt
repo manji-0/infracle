@@ -1,0 +1,3 @@
+# 106 (service, failure set) pairs agree with the simulation and are monotone
+Checkout after BadMigration: bound=600 free=600
+meets_rto(Checkout, BadMigration) met

@@ -184,6 +184,7 @@ const COMPONENT_CLAUSES: &[&str] = &[
     "max_repair",
     "backup_interval",
     "max_restore",
+    "retention",
     "description",
 ];
 const ROLE_CLAUSES: &[&str] = &[
@@ -203,7 +204,7 @@ fn relation_clauses(kind: &str) -> &'static [&'static str] {
         "domain" => &["in"],
         "component" => &["in", "fulfils", "requires", "backs_up"],
         "role" | "service" => &["requires"],
-        "scenario" => &["fails", "destroys"],
+        "scenario" => &["fails", "destroys", "corrupts"],
         _ => &[],
     }
 }
@@ -214,7 +215,7 @@ const PARTITION: &str = "partition";
 const FORMS: [&str; 3] = ["single_active", "always", "recovers"];
 const STATE_KINDS: &[&str] = &["domain", "component", "role", "service"];
 const SERVICE_CLAUSES: &[&str] = &["slo", "window", "rto", "rpo", "max_outages", "description"];
-const SCENARIO_CLAUSES: &[&str] = &["description"];
+const SCENARIO_CLAUSES: &[&str] = &["max_detection", "description"];
 
 /// The message for a predicate that became a clause, or `None` for any other name.
 fn removed_predicate(name: &str) -> Option<String> {
@@ -228,6 +229,7 @@ fn removed_predicate(name: &str) -> Option<String> {
         "backs_up" => "`backs_up <Role>` on the component",
         "fails" => "`fails <Domain or Component>` on the scenario",
         "destroys" => "`destroys <Domain or Component>` on the scenario",
+        "corrupts" => "`corrupts <Role>` on the scenario",
         _ => return None,
     };
     Some(format!(
@@ -591,6 +593,7 @@ impl Resolver {
                     requires: Vec::new(),
                     backup_interval_hours: self.hours(clauses, "backup_interval", false),
                     max_restore_hours: self.hours(clauses, "max_restore", false),
+                    retention_hours: self.hours(clauses, "retention", false),
                 };
                 self.model.components.push(component);
                 Node::Component(ComponentId(self.model.components.len() as u32 - 1))
@@ -663,6 +666,8 @@ impl Resolver {
                     span,
                     fails: Vec::new(),
                     destroys: Vec::new(),
+                    corrupts: Vec::new(),
+                    max_detection: self.hours(clauses, "max_detection", false),
                 };
                 self.model.scenarios.push(scenario);
                 Node::Scenario(ScenarioId(self.model.scenarios.len() as u32 - 1))
@@ -974,6 +979,23 @@ impl Resolver {
                     }
                     if name == "destroys" && !scenario.destroys.contains(&basic) {
                         scenario.destroys.push(basic);
+                    }
+                }
+            }
+            (Node::Scenario(s), "corrupts") => {
+                for (target, item) in self.targets(clause, items, &["role"]) {
+                    let Node::Role(r) = target else { continue };
+                    let role = self.model.role(r);
+                    if role.replication.is_none() {
+                        let message = format!(
+                            "`corrupts` needs role `{}` to have a `replication` clause",
+                            role.name
+                        );
+                        self.err(Code::InvalidClause, item.name.span, message);
+                    }
+                    let scenario = &mut self.model.scenarios[s.index()];
+                    if !scenario.corrupts.contains(&r) {
+                        scenario.corrupts.push(r);
                     }
                 }
             }
@@ -1683,6 +1705,7 @@ scenario Gone "g"  fails Az1  destroys Far, Db1
                 "`destroys <Domain or Component>` on the scenario",
             ),
             ("backs_up(Db1, Db)", "`backs_up <Role>` on the component"),
+            ("corrupts(Nope, Db)", "`corrupts <Role>` on the scenario"),
         ];
         for (call, replacement) in cases {
             let (model, diags) = load(vec![("t.infra".into(), format!("{BASE}{call}\n"))]);

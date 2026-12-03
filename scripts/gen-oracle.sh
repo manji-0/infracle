@@ -53,3 +53,9 @@ for f in checkout checkout-fixed; do
 done
 # checkout-restore destroys data, so its recovery waits for a restore from a backup.
 python3 -I -B prototype/rto_proto.py samples/rpo/checkout-restore.infra > "$rout/checkout-restore.txt"
+# The corruption samples (docs/corruption.md): the usable backups come from the prototype's
+# enumeration of corruption times against backup times, not from the closed form.
+for f in checkout-corruption checkout-corruption-pitr checkout-corruption-async \
+         checkout-corruption-edge checkout-corruption-short checkout-corruption-below-interval; do
+  python3 -I -B prototype/rto_proto.py "samples/rpo/$f.infra" > "$rout/$f.txt"
+done

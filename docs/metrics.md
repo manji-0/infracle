@@ -13,6 +13,7 @@
 - 何が壊れると止まるか (単一障害点、冗長度、影響範囲)
 - 壊れたらどれだけで戻るか (RTO)
 - 壊れたらどれだけのデータを失うか (RPO)
+- 誤った書き込みで壊れたデータを、バックアップから戻せるか (論理的な破損と保持期間)
 - どこに手を入れると最も効くか (重要度)
 
 一覧は、障害の組み合わせから決まる信頼性の指標に絞っています。非機能要求の一覧にある性能、拡張性、コストは、[範囲に入れない指標](#範囲に入れない指標)に理由を書きます。
@@ -32,6 +33,7 @@
 | 停止の頻度と長さ | 年に何回止まり、1 回あたり平均何分止まるか | `avail` が、年あたりの停止回数、平均の長さ、構造と切り替えの内訳を出し、`max_outages` と比べる | 済 (P8) |
 | RTO | 指定した障害から、どれだけの時間で戻るか | `meets_rto(S, Sc)` が、`max_repair`、`max_restore`、`switchover` から復旧時刻を求め、`service` の `rto` と比べる | 済 (P9) |
 | RPO | 指定した障害で、どれだけの時間分のデータを失うか | `meets_rpo(S, Sc)` が、`replication`、`max_lag`、`backup_interval` と `destroys` の節から損失を求め、`service` の `rpo` と比べる | 済 (P10) |
+| 論理的な破損と保持期間 | 誤った書き込みで壊れたデータを戻せるか。失うデータと戻る時間はどれだけか | `corrupts`、`max_detection`、`retention` の節が、気づくまで残るバックアップだけを使えるものとし、`meets_rpo` と `meets_rto` が損失と復旧時刻を求める | 済 (P11) |
 
 ## 範囲に入れない指標
 
@@ -155,9 +157,38 @@
 - **`async` の単調性の例外。** 損失は、失われる事象を増やすと必ず増えるわけではありません。`async` のロールで、昇格先のスタンバイが失われると、昇格が起きずプライマリが修理を待つので、損失は `max_lag` から 0 に下がります。[rpo.md](./rpo.md#損失の計算) の表の 2 行目と 3 行目の帰結で、表のとおりです。サービスが長く止まる代わりに、書き込みは失いません。`sync` と `none` では起きません。
 - **`--basis`。** `meets_rpo` は `--basis sla` でも同じ出力です。
 
+### P11 論理的な破損と保持期間
+
+実装は `crates/infracle-core/src/loss.rs` の `usable_backups` と、`recovery.rs` の `Restore` です。設計は [corruption.md](./corruption.md)、出力の形は [cli-reference.md](./cli-reference.md#meets_rpo) にあります。解釈した点は節の終わりの「P11 で解釈した点」に書きます。
+
+- 節 `corrupts` と `max_detection` (シナリオ)、`retention` (コンポーネント) を足します。時刻 0 は破損に気づいた時刻です。
+- 破損したロールのバックアップは、`destroys` で失われておらず、`retention >= backup_interval + max_detection` のときに使えます。損失と復旧時刻は、同じ関数 `usable_backups` でこれを判定します。
+- 損失は、使えるバックアップの `backup_interval` の最小に `max_detection` を足したものです。使えるバックアップがなければ上限なしです。スタンバイと複製の方式は数えません。
+- 復旧時刻は、破損したロールのメンバーが `max(T, 復元の時刻)` を待つ規則です。`destroys` でデータを失ったロールと同じで、使えるバックアップだけが候補です。
+- `survives` と `VacuousScenario` は、破損したロールのすべてのメンバーを時刻 0 に止まった事象として数えます。
+- 検証: [corruption.md](./corruption.md#例で確かめる値) の 8 行を、手で求めた値と照合します。
+  - `samples/rpo/checkout-corruption*.infra` の 6 つのサンプルが 8 行を再現し、`// expect` ヘッダが判定を照合します。`crates/infracle-cli/tests/corruption.rs` が、各行の `meets_rpo`、`meets_rto`、`survives` の出力を 1 行ずつ丸ごと照合します。
+  - `prototype/rto_proto.py` が、使えるバックアップを、破損の時刻と取った時刻の列挙で求め、復旧時刻を `crates/infracle-cli/tests/oracle/rto/` に書きます。`crates/infracle-cli/tests/oracle.rs` が Rust の値と判定に照合します。
+  - `crates/infracle-core/tests/cross_check.rs` が、ランダムなモデルで、列挙で使えるバックアップを決める模擬と復旧時刻を比べます。
+  - `crates/infracle-core/tests/corruption.rs` が、保持期間、気づくまでの時間、複製の方式についての性質を、ランダムなモデルで確かめます。
+  - 結果は [corruption.md](./corruption.md#実装の結果) に記録します。
+
+#### P11 で解釈した点
+
+- **時間の書き方。** 出力の時間は P9 と同じ形です。設計の表の `6h5m` は、出力では `365m` です。1 より大きい個数になる最大の単位で書くからです。
+- **使えるバックアップの判定。** 保持期間と間隔の両方がなければ使えません。`retention` がなければ `RetentionMissing`、`backup_interval` がなければ `BackupIntervalMissing` で、どちらもエラーなので、検査の中でこの場合は起きません。
+- **損失を決めるバックアップ。** 使えるバックアップのうち `backup_interval` が最小のものです。同じなら宣言の早いものです。損失は `backup_interval + max_detection` で、`max_detection` はバックアップによらず同じなので、最小の間隔が最小の損失になります。
+- **`NoUsableBackup` の出力。** 上限のない損失の行は、従来の `Lost` の行が目標を添えないのに対し、破損の行は設計の例どおり `objective` を添えます。
+- **診断の位置。** `DetectionMissing` と、`corrupts` のないシナリオの `max_detection` の `InvalidClause` は、シナリオの宣言の位置です。節の位置を持たないからです。`RetentionMissing` はコンポーネントの宣言の位置で、コンポーネントごとに 1 つです。複数のシナリオが同じロールを `corrupts` しても、最初のシナリオの名前を出します。`corrupts` が `replication` のないロールに付く `InvalidClause` は、述語の位置です。
+- **`corrupts` と `fails` の併用。** 破損のシナリオに `fails` の事象があれば、それは従来どおり止まり、修理を待ちます。メンバー自身の修理と復元の大きい方がメンバーの `T` です。使えるバックアップ自身が止まっていれば、その修理を待ってから復元します。
+- **`corrupts` と `destroys` の併用。** 破損したロールのメンバーがすべて `destroys` で失われていても、損失は破損の規則で決まります。破損の規則は表より先で、`destroys` が影響するのは使えるバックアップの判定だけです。
+- **`survives` の止まるメンバー。** 破損したロールのメンバーは、`replication none` のスタンバイも含めて、すべて止まります。スタンバイは代わりに出せるデータを持たず、`meets_rto` もすべてのメンバーを復元まで待たせるからです。こうすると 2 つの検査は食い違いません。`destroys` で `replication none` のプライマリを失った場合は、スタンバイが止まらないまま `meets_rto` が復元を待つ食い違いが残っています (P9 の「データが残るメンバー」)。
+- **`--basis sla`。** `Database` のようにロールが `sla` を持つと、`survives` は `not decided (VacuousUnderSla: Db1 absorbed by Database; Db2 absorbed by Database)` です。止まるメンバーを契約が覆うからで、既存の `fails` と同じです。`meets_rpo` と `meets_rto` は `--basis` に関係しません。
+- **サービスが届かないロール。** サービスが hard 依存でたどれないロールの破損は、そのサービスの損失にも復旧時刻にも効きません。従来の `destroys` と同じです。
+
 ## 進め方
 
-段階は P7、P9、P10、P8 の順に実装し、すべて終えました。P4 (容量の縮退) は、必要になったときに実装するという以前の決定のまま、実装していません。
+段階は P7、P9、P10、P8、P11 の順に実装し、すべて終えました。P4 (容量の縮退) は、必要になったときに実装するという以前の決定のまま、実装していません。
 
 - P7 は新しい入力が要らず、既存のモデルですぐに使えたので最初にしました。
 - RTO と RPO は、設計レビューで稼働率の次に問われる指標なので、P8 より先にしました。

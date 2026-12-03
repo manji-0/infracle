@@ -19,13 +19,14 @@ impl ParseError {
 
 /// The clauses whose value is a comma-separated list of names, each with the word that may
 /// follow a name (`fulfils Database primary`, `requires Session soft`).
-pub const RELATION_CLAUSES: [(&str, Option<&str>); 6] = [
+pub const RELATION_CLAUSES: [(&str, Option<&str>); 7] = [
     ("in", None),
     ("fulfils", Some("primary")),
     ("requires", Some("soft")),
     ("backs_up", None),
     ("fails", None),
     ("destroys", None),
+    ("corrupts", None),
 ];
 
 /// Words that end a clause list because they start the next statement.
@@ -298,7 +299,7 @@ impl Parser {
         self.errors.push(ParseError::new(
             self.here(),
             format!(
-                "clause `{}` takes one value; only `in`, `fulfils`, `requires`, `backs_up`, `fails` and `destroys` take a list",
+                "clause `{}` takes one value; only `in`, `fulfils`, `requires`, `backs_up`, `fails`, `destroys` and `corrupts` take a list",
                 clause.name
             ),
         ));

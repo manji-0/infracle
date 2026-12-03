@@ -64,7 +64,7 @@ fn unmet_names_the_repair_and_the_nodes_on_the_way() {
 #[test]
 fn a_k_of_n_role_takes_the_kth_smallest_member() {
     let text = model("meets_rto(Shop, Vms)\n")
-        .replace("role Web \"web\" needs 2", "role Web \"web\" needs 1");
+        .edit("role Web \"web\" needs 2", "role Web \"web\" needs 1");
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Shop, Vms"),
@@ -85,7 +85,7 @@ fn an_event_without_max_repair_that_the_verdict_waits_on_is_named() {
 
 #[test]
 fn not_decided_adds_the_mean_recovery_when_mttr_gives_one() {
-    let text = model("meets_rto(Shop, Zone1)\n").replace(
+    let text = model("meets_rto(Shop, Zone1)\n").edit(
         "domain Z1 \"z1\" level zone",
         "domain Z1 \"z1\" level zone mttr 3h",
     );
@@ -98,7 +98,7 @@ fn not_decided_adds_the_mean_recovery_when_mttr_gives_one() {
 
 #[test]
 fn repair_unbounded_lists_every_event_waited_on_by_name() {
-    let text = model("meets_rto(Shop, Both)\n").replace(
+    let text = model("meets_rto(Shop, Both)\n").edit(
         "component Db1 \"d1\" type db",
         "component Db1 \"d1\" type db mttr 5m",
     );
@@ -115,7 +115,7 @@ fn repair_unbounded_lists_every_event_waited_on_by_name() {
 #[test]
 fn an_unbounded_event_the_service_does_not_wait_on_is_left_out() {
     // Db1 is unbounded too, but Db2 is up: the switchover covers it.
-    let text = model("meets_rto(Shop, Vms)\n").replace("fails Web1, Web2", "fails Web1, Web2, Db1");
+    let text = model("meets_rto(Shop, Vms)\n").edit("fails Web1, Web2", "fails Web1, Web2, Db1");
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Shop, Vms"),
@@ -127,7 +127,7 @@ fn an_unbounded_event_the_service_does_not_wait_on_is_left_out() {
 fn an_unmet_time_is_a_lower_bound_when_an_unbounded_event_could_add_to_it() {
     // Web2 takes 50m even if Z1 is repaired at once, so the verdict is unmet; Z1 itself has
     // no bound, so 50m is only the earliest.
-    let text = model("meets_rto(Shop, Vms)\n").replace("fails Web1, Web2", "fails Web1, Web2, Z1");
+    let text = model("meets_rto(Shop, Vms)\n").edit("fails Web1, Web2", "fails Web1, Web2, Z1");
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Shop, Vms"),
@@ -137,7 +137,7 @@ fn an_unmet_time_is_a_lower_bound_when_an_unbounded_event_could_add_to_it() {
 
 #[test]
 fn a_service_without_rto_cannot_be_asserted() {
-    let text = model("meets_rto(Shop, Primary)\n").replace(" rto 30m", "");
+    let text = model("meets_rto(Shop, Primary)\n").edit(" rto 30m", "");
     let (_dir, path) = fixture(&text);
     for command in ["check", "verify"] {
         let run = infracle(&[command, &path]);
@@ -154,7 +154,7 @@ fn a_service_without_rto_cannot_be_asserted() {
 
 #[test]
 fn max_repair_belongs_to_domains_and_components_only() {
-    let text = model("").replace(
+    let text = model("").edit(
         "role Web \"web\" needs 2",
         "role Web \"web\" needs 2 max_repair 1h",
     );
@@ -165,7 +165,7 @@ fn max_repair_belongs_to_domains_and_components_only() {
         "{}",
         run.stdout
     );
-    let text = model("").replace(
+    let text = model("").edit(
         "role Web \"web\" needs 2",
         "role Web \"web\" needs 2 rto 1h",
     );
@@ -181,8 +181,8 @@ fn max_repair_belongs_to_domains_and_components_only() {
 #[test]
 fn soft_dependencies_do_not_delay_recovery() {
     let text = model("meets_rto(Shop, Cached)\n")
-        .replace("requires Web, Db", "requires Web, Db, Cache soft")
-        .replace(
+        .edit("requires Web, Db", "requires Web, Db, Cache soft")
+        .edit(
             "service Shop",
             "component Cx \"c\" type cache  in Z1  fulfils Cache\nrole Cache \"cache\" needs 1\nscenario Cached \"cache\"  fails Cx\nservice Shop",
         );
@@ -214,15 +214,15 @@ fn the_basis_does_not_change_the_recovery_verdicts() {
 /// Without `max_restore` on `Snap`, the restore has no bound.
 fn restore_model(snap_clause: &str, extra: &str) -> String {
     let text = sample_text("rpo/checkout-rpo.infra")
-        .replace(
+        .edit(
             "mtbf 2000h mttr 1h\n  in Az1",
             "mtbf 2000h mttr 1h max_repair 5m\n  in Az1",
         )
-        .replace(
+        .edit(
             "mtbf 2000h mttr 1h\n  in Az2",
             "mtbf 2000h mttr 1h max_repair 5m\n  in Az2",
         )
-        .replace(
+        .edit(
             "backup_interval 24h",
             &format!("backup_interval 24h{snap_clause}"),
         );

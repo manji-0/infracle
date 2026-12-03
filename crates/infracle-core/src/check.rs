@@ -3,6 +3,7 @@
 use crate::circuit::{Basis, Circuit, SoftMode};
 use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
+use crate::loss::stopped_events;
 use crate::model::{Model, Node, Replication, Role};
 use std::collections::HashSet;
 
@@ -111,6 +112,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         let backup_clauses = [
             ("backup_interval", c.backup_interval_hours.is_some()),
             ("max_restore", c.max_restore_hours.is_some()),
+            ("retention", c.retention_hours.is_some()),
         ];
         if !backups.contains(&ComponentId(i as u32)) {
             for (clause, _) in backup_clauses.iter().filter(|(_, set)| *set) {
@@ -132,10 +134,61 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             ));
         }
     }
+    out.extend(corruption(model));
     if !has_errors(&out) {
         out.extend(vacuous_scenarios(model));
     }
     out.sort_by_key(|d| d.severity() != crate::diag::Severity::Error);
+    out
+}
+
+/// What a scenario that corrupts needs (docs/corruption.md): a `max_detection`, and a
+/// `retention` on every backup of a corrupted role. A `max_detection` with nothing to corrupt
+/// is read by no check.
+fn corruption(model: &Model) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let mut without_retention: HashSet<ComponentId> = HashSet::new();
+    for sc in &model.scenarios {
+        if sc.corrupts.is_empty() {
+            if sc.max_detection.is_some() {
+                out.push(Diagnostic::new(
+                    Code::InvalidClause,
+                    sc.span,
+                    format!(
+                        "scenario `{}` has `max_detection` but corrupts no role; no check reads it",
+                        sc.name
+                    ),
+                ));
+            }
+            continue;
+        }
+        if sc.max_detection.is_none() {
+            out.push(Diagnostic::new(
+                Code::DetectionMissing,
+                sc.span,
+                format!(
+                    "scenario `{}` corrupts a role but has no `max_detection`",
+                    sc.name
+                ),
+            ));
+        }
+        for &r in &sc.corrupts {
+            let role = model.role(r);
+            for &b in &role.backups {
+                let backup = model.component(b);
+                if backup.retention_hours.is_none() && without_retention.insert(b) {
+                    out.push(Diagnostic::new(
+                        Code::RetentionMissing,
+                        backup.span,
+                        format!(
+                            "component `{}` backs up role `{}`, which scenario `{}` corrupts, but has no `retention`",
+                            backup.name, role.name, sc.name
+                        ),
+                    ));
+                }
+            }
+        }
+    }
     out
 }
 
@@ -171,7 +224,11 @@ fn vacuous_scenarios(model: &Model) -> Vec<Diagnostic> {
     model
         .scenarios
         .iter()
-        .filter(|sc| !sc.fails.iter().any(|b| touched.contains(b)))
+        .filter(|sc| {
+            !stopped_events(model, sc)
+                .iter()
+                .any(|b| touched.contains(b))
+        })
         .map(|sc| {
             Diagnostic::new(
                 Code::VacuousScenario,

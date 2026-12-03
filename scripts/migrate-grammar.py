@@ -8,7 +8,8 @@ Stage 2 moves the relation predicates into declaration clauses:
     the predicate for a component's placement      becomes `in <Domain>` on the component
     a component's role (with the primary method)   becomes `fulfils <Role> [primary]`
     a dependency (with the soft method)            becomes `requires <Role> [soft]`
-    a backup, a failed or a destroyed event        becomes `backs_up`, `fails`, `destroys`
+    a backup, a failed, a destroyed or a corrupted event
+                                                    becomes `backs_up`, `fails`, `destroys`, `corrupts`
 
 The script refuses (exit 1, nothing written for that model) when the move would change what
 the checker sees: a role's member order (component declaration order against the original
@@ -27,7 +28,7 @@ import sys
 from pathlib import Path
 
 DURATION_CLAUSES = {"mtbf", "mttr", "max_repair", "switchover", "max_lag", "backup_interval",
-                    "max_restore", "window", "rto", "rpo"}
+                    "max_restore", "retention", "max_detection", "window", "rto", "rpo"}
 KINDS = {"domain", "component", "role", "service", "scenario", "profile"}
 # predicate -> (clause it becomes, kinds of subject, kinds of target are left to the checker)
 RELATIONS = {
@@ -38,10 +39,11 @@ RELATIONS = {
     "backs_up": ("backs_up", {"component"}),
     "fails": ("fails", {"scenario"}),
     "destroys": ("destroys", {"scenario"}),
+    "corrupts": ("corrupts", {"scenario"}),
 }
 MODIFIER = {"fulfils": ("primary", "primary"), "requires": ("soft", "soft")}  # predicate: (method, word)
 # The order the clauses are written in on one declaration.
-CLAUSE_ORDER = ["in", "fulfils", "requires", "backs_up", "fails", "destroys"]
+CLAUSE_ORDER = ["in", "fulfils", "requires", "backs_up", "fails", "destroys", "corrupts"]
 WIDTH = 100
 
 TOKEN = re.compile(
@@ -195,7 +197,7 @@ def stage2(files):
     where = {}
     for d in decls:
         where.setdefault(d.id, d)
-    old = {"fulfils": {}, "primary": {}, "backs_up": {}, "scenario": {}}
+    old = {"fulfils": {}, "primary": {}, "backs_up": {}, "scenario": {}, "corrupts": {}}
     deletes = [[] for _ in files]
     for p in preds:
         rel = RELATIONS.get(p.name)
@@ -234,6 +236,8 @@ def stage2(files):
             old["backs_up"].setdefault(target, []).append(subject)
         elif p.name in ("fails", "destroys"):
             old["scenario"].setdefault(subject, []).append((p.name, target))
+        elif p.name == "corrupts":
+            old["corrupts"].setdefault(subject, []).append(target)
         deletes[p.file].append(p)
     check_order(decls, old, files)
     return [rewrite(files[k][1], by_file[k][0], deletes[k]) for k in range(len(files))]
@@ -258,8 +262,8 @@ def check_order(decls, old, files):
         if d.kind != "scenario":
             continue
         want = dedupe([t for _, t in old["scenario"].get(d.id, [])])
-        got = dedupe([t for c in clause_order(d) for t, _ in d.rel[c]])
-        if want != got:
+        got = dedupe([t for c in clause_order(d) if c != "corrupts" for t, _ in d.rel[c]])
+        if want != got or old["corrupts"].get(d.id, []) != [t for t, _ in d.rel.get("corrupts", [])]:
             raise Refuse(f"scenario `{d.id}`: the event order would change from {', '.join(want)} to "
                          f"{', '.join(got)}")
 
@@ -381,7 +385,7 @@ def escape(text):
 
 # A quoted duration after a duration clause inside Rust text, where the quotes may be escaped.
 UNQUOTE = re.compile(r'\b(' + "|".join(sorted(DURATION_CLAUSES)) + r')(\s+)(\\?)"(\d+(?:\.\d+)?[smhd])\\?"')
-RELATION_CALL = re.compile(r"\b(?:placed|within|fulfils|requires|fails|destroys|backs_up)\(")
+RELATION_CALL = re.compile(r"\b(?:placed|within|fulfils|requires|fails|destroys|corrupts|backs_up)\(")
 
 
 def migrate_rust(path, stage):
@@ -390,8 +394,8 @@ def migrate_rust(path, stage):
     for start, end, raw, kind in literals(src):
         line = src.count("\n", 0, start) + 1
         if not re.search(r"\b(?:module|domain|component|role|service|scenario|profile)\s+\w+\s+\\?\"|"
-                         r"\b(?:placed|within|fulfils|requires|fails|destroys|backs_up)\(|"
-                         r"\b(?:mtbf|mttr|max_repair|switchover|max_lag|backup_interval|max_restore|window|rto|rpo)"
+                         r"\b(?:placed|within|fulfils|requires|fails|destroys|corrupts|backs_up)\(|"
+                         r"\b(?:mtbf|mttr|max_repair|switchover|max_lag|backup_interval|max_restore|retention|max_detection|window|rto|rpo)"
                          r"\s+\\?\"\d", raw):
             continue
         new = raw

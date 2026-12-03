@@ -32,7 +32,7 @@ pub fn parse_percent(text: &str) -> Option<Ratio> {
     (p <= Ratio::one()).then_some(p)
 }
 
-/// `"45m"`, `"60s"`, `"8760h"`, `"30d"` to hours.
+/// `45m`, `60s`, `8760h`, `30d` to hours.
 pub fn parse_hours(text: &str) -> Option<Ratio> {
     let unit = text.chars().last()?;
     let seconds: u32 = match unit {
