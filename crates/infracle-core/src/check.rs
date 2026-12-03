@@ -86,6 +86,11 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             }
         }
     }
+    let backups: HashSet<ComponentId> = model
+        .roles
+        .iter()
+        .flat_map(|r| r.backups.iter().copied())
+        .collect();
     // A component that only stores backups of a role is used too.
     let fulfilled: HashSet<ComponentId> = model
         .roles
@@ -102,6 +107,22 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                     c.name
                 ),
             ));
+        }
+        let backup_clauses = [
+            ("backup_interval", c.backup_interval_hours.is_some()),
+            ("max_restore", c.max_restore_hours.is_some()),
+        ];
+        if !backups.contains(&ComponentId(i as u32)) {
+            for (clause, _) in backup_clauses.iter().filter(|(_, set)| *set) {
+                out.push(Diagnostic::new(
+                    Code::UnusedBackupClause,
+                    c.span,
+                    format!(
+                        "component `{}` has `{clause}` but backs up no role; no check reads it",
+                        c.name
+                    ),
+                ));
+            }
         }
         if !fulfilled.contains(&ComponentId(i as u32)) {
             out.push(Diagnostic::new(

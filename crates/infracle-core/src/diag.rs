@@ -31,15 +31,17 @@ pub enum Code {
     FailoverNeedsOne,
     UnplacedComponent,
     OrphanComponent,
+    UnusedBackupClause,
     VacuousScenario,
 }
 
 impl Code {
     pub fn severity(self) -> Severity {
         match self {
-            Code::UnplacedComponent | Code::OrphanComponent | Code::VacuousScenario => {
-                Severity::Warning
-            }
+            Code::UnplacedComponent
+            | Code::OrphanComponent
+            | Code::UnusedBackupClause
+            | Code::VacuousScenario => Severity::Warning,
             _ => Severity::Error,
         }
     }

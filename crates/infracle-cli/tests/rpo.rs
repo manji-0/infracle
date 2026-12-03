@@ -311,3 +311,22 @@ fn naming_an_event_with_both_fails_and_destroys_counts_it_once() {
     let out = verify(&text);
     assert!(out.contains("survives(Shop, Both)"), "{out}");
 }
+
+#[test]
+fn backup_clauses_on_a_component_that_backs_up_nothing_are_a_warning() {
+    let text = format!(
+        "{}component Spare \"x\" type s3 backup_interval \"1h\" max_restore \"10m\"\nplaced(Spare, Reg)\n",
+        model("replication sync", "")
+    );
+    let (_dir, path) = fixture(&text);
+    let out = infracle(&["check", &path]).stdout;
+    for clause in ["backup_interval", "max_restore"] {
+        assert!(
+            out.contains(&format!(
+                "warning[UnusedBackupClause]: component `Spare` has `{clause}` but backs up no role"
+            )),
+            "{out}"
+        );
+    }
+    assert!(!out.contains("component `Snap` has"), "{out}");
+}

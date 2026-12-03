@@ -69,6 +69,9 @@ rdra-ish と同じく、kind はそれを読む出力があるときだけ言語
 
 ### 述語
 
+この節と次の節の表は v1 の核です。P6 以降に足した節 (`switchover`、`rto`、`rpo`、`max_outages`、`max_repair`、`max_restore`、`replication` など) と述語 (`destroys`、`backs_up`、`meets_rto`、`meets_rpo`) は、[language-reference.md](./language-reference.md) にあります。
+
+
 | 述語 | シグネチャ | 意味 |
 |---|---|---|
 | `within` | `(Domain, Domain)` | 前者は後者に含まれる |

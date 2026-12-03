@@ -277,6 +277,7 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 | `BackupIntervalMissing` | エラー | `backs_up` のコンポーネントに `backup_interval` がない |
 | `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
 | `OrphanComponent` | 警告 | どのロールにも属さず、`backs_up` もしないコンポーネント |
+| `UnusedBackupClause` | 警告 | `backup_interval` か `max_restore` を持つのに、どのロールも `backs_up` しないコンポーネント。どの検査もその節を読まない |
 | `VacuousScenario` | 警告 | どのサービスの台にも当たる基本事象を持たないシナリオ |
 
 `VacuousScenario` は基底によらず、soft 依存を含めた構造で判定します。エラーがあるときは判定しません。
