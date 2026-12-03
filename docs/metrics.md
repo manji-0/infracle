@@ -29,7 +29,7 @@
 | 容量の縮退 | 冗長を失ったとき、動いてはいるが余裕がない状態を区別できるか | 設計済み。実装は必要になったとき | P4 |
 | 影響範囲 | ある部品が壊れると、どのサービスが止まり、どれが縮退するか | `impact` が、基本事象ごとに止まるサービスと縮退するサービスを出す | 済 (P7) |
 | 重要度 | どの部品の改善が稼働率に最も効くか | `impact` が、サービスごとに Birnbaum 重要度、改善したときの利得、フェイルオーバー項の寄与を出す | 済 (P7) |
-| 停止の頻度と長さ | 年に何回止まり、1 回あたり平均何分止まるか | なし。稼働率は出るが、短い停止が多いのか長い停止が少ないのかを区別できない | P8 |
+| 停止の頻度と長さ | 年に何回止まり、1 回あたり平均何分止まるか | `avail` が、年あたりの停止回数、平均の長さ、構造と切り替えの内訳を出し、`max_outages` と比べる | 済 (P8) |
 | RTO | 指定した障害から、どれだけの時間で戻るか | `meets_rto(S, Sc)` が、`max_repair` と `switchover` から復旧時刻を求め、`service` の `rto` と比べる | 済 (P9) |
 | RPO | 指定した障害で、どれだけの時間分のデータを失うか | `meets_rpo(S, Sc)` が、`replication`、`max_lag`、`backup_interval` と `destroys` から損失を求め、`service` の `rpo` と比べる | 済 (P10) |
 
@@ -73,12 +73,30 @@
 - **並び。** 重要度は `I(e)` の降順、同値は名前順です。影響範囲は事象の名前順で、サービスの一覧も名前順です。
 - **単調性。** 構造関数は単調なので `I(e) ≥ 0` です。単体テストが確かめます。
 
-### P8 停止の頻度と長さ
+### P8 停止の頻度と長さ (済)
+
+実装は `crates/infracle-core/src/analysis.rs` の `Analysis::outage_figures` です。設計は [outage.md](./outage.md)、出力の形は [cli-reference.md](./cli-reference.md#出力の形) にあります。解釈した点は節の終わりの「P8 で解釈した点」に書きます。
 
 - サービスの停止頻度は `Σ_e I(e) × w_e` に、フェイルオーバーの切り替えによる停止の回数を足したものです。`w_e = 1 / (mtbf + mttr)` は事象 `e` の故障の頻度です。事象は稼働中にしか壊れないので、`1 / mtbf` ではありません。平均停止時間は、停止確率を停止頻度で割って求めます。
-- 頻度には `mtbf` と `mttr` が要ります。`estimate` だけを持つ事象が台にあれば、頻度は `not decided` です。`estimate` と `mtbf` を両方持つ事象でどちらを確率に使うかは、P8 の設計で決めます。
-- 検証: 停止頻度と平均停止時間の積が、`avail` の `avail. with switchover` の不稼働率と一致すること。
-- `service` に目標を書けるようにするかは、P8 の設計で決めます。
+- 頻度には `mtbf` と `mttr` が要ります。どちらかを持たない事象が台にあれば、頻度は `not decided` (`RateMissing`) です。`estimate` は使いません。
+- `service` の節 `max_outages` (年あたりの回数) で、`F + F_sw` の目標を書けます。
+- 検証: 停止頻度と平均停止時間の積が、不稼働率 `(1 - A) + U_sw` と一致すること。
+  - `prototype/infracle_proto.py` が、全状態の列挙で遷移の頻度を独立に求めます。`scripts/gen-oracle.sh` の出力として `crates/infracle-cli/tests/oracle/` に入り、`verify` の出力と 1 行ずつ照合します。サンプルは `samples/checkout/checkout-outage.infra` です。
+  - `crates/infracle-core/tests/outage.rs` が、ランダムなモデル 300 個で、`F` が総当たりの遷移頻度に有理数として一致すること、頻度と平均の積が不稼働率に一致することを確かめます。切り替えの項と回数は、実装の `failover_costs` の行をそのまま使うので、この照合の外です。
+  - 同じファイルが、[outage.md](./outage.md) の試作の数値 (構造による停止 6.8262 回、平均 32.6 分、`A` が 99.95761%) を再現します。
+  - 判定の 3 つの値は、`checkout-outage.infra` の `// expect` と `crates/infracle-cli/tests/outage.rs` が示します。
+
+#### P8 で解釈した点
+
+- **確率の基底。** 頻度の `I(e)` と `A` は、台のすべての事象で `mtbf / (mtbf + mttr)` から求めます。`estimate` を持つ事象でも使いません。`avail` の `availability (exact)` と値が違うときは、`avail. (mtbf/mttr)` の行に別に出します。`avail` が `not decided` のときも出します。
+- **切り替えの項。** `F_sw` は `failover_costs` の各行の故障率 `1 / mtbf` の和です。`U_sw` は `avail` の `switchover term` と同じ値です。`switchover` の値が 0 でも、`F_sw` は 0 になりません。1 つの事象が複数のロールのプライマリを止めれば、`avail` の項と同じく、ロールごとに数えます。
+- **単位と丸め。** 1 年は 8760 時間です。回数は小数点以下 2 桁、平均の長さは分で小数点以下 1 桁に、有理数のまま四捨五入します。[outage.md](./outage.md) の出力例は切り替えの平均を `1 min` と書きますが、出力は `1.0 min` です。
+- **回数が 0 のとき。** 構造と切り替えの回数が両方 0 なら、平均を出しません。片方が 0 なら、その内訳に平均を付けません。
+- **`not decided` と終了コード。** `max_outages` を持つサービスは、判定を `slo` と同じに扱います。unmet が 1、`not decided` が 2 です。`max_outages` を持たないサービスの `outages` 行が `not decided` でも、終了コードは変わりません。これがないと、`mtbf` を持たない既存のサンプルがすべて 2 になります。
+- **`--basis sla`。** `outages` 行と `outage objective` 行が、どちらも `not decided (NoRatesUnderSla)` です。
+- **`max_outages` の値。** 0 より大きい数値で、小数も書けます。文字列と 0 は `InvalidClause` です。負の数は字句の誤りで `Syntax` です。
+- **`// expect`。** 項目 `outages <Service> met|unmet|notdecided` が `outage objective` 行を読みます。
+- **未検証の項目。** 平均の停止時間が `mttr` を 0 に近づけると 0 に近づく性質は、`mttr` が 0 の単体テストだけで確かめています。極限は調べていません。
 
 ### P9 RTO (済)
 

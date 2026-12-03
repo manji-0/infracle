@@ -21,7 +21,7 @@ infracle presets [<module>]
 | サブコマンド | 出すもの |
 |---|---|
 | `check` | 静的検査の診断だけ。数値は計算しない |
-| `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、switchover 込みの稼働率、soft 依存まで稼働する確率、SLO 判定 |
+| `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、switchover 込みの稼働率、soft 依存まで稼働する確率、SLO 判定、停止の回数と平均の長さ、`max_outages` の判定 |
 | `cuts` | サービスごとの最小カットセット |
 | `impact` | 基本事象ごとの影響範囲と、サービスごとの重要度。[impact](#impact) を見る |
 | `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives`、`tolerates`、`meets_rto`、`meets_rpo` の判定と、すべての `property` の判定 |
@@ -37,7 +37,8 @@ infracle presets [<module>]
 | `--faults N` | 1 | `.faults(n)` を持たない性質が起こしてよい故障の数 |
 | `--state-cap N` | 1000000 | 性質 1 つの探索が保持する状態数の上限。反例が見つからないまま超える性質は `not decided` になる |
 
-`--faults` と `--state-cap` は `verify` だけが読みます。`avail`、`cuts`、`impact` は受け取って使いません。`--max-cut` は `impact` に効きません。`--basis` は性質、`meets_rto`、`meets_rpo` に効きません。どちらも常に `estimate` 基底の構造を読みます。
+`--faults` と `--state-cap` は `verify` だけが読みます。`avail`、`cuts`、`impact` は受け取って使いません。`--max-cut` は `impact` に効きません。`--basis` は性質、`meets_rto`、`meets_rpo` に効きません。どちらも常に `estimate` 基底の構造を読みます。停止の頻度は `--basis sla` では出ません。
+
 
 ## 終了コード
 
@@ -77,6 +78,7 @@ service Checkout "注文確定"
   avail. with switchover:  99.88280%
   full (soft deps up):     99.78375%
   slo 99.9% / 30d: unmet  (expected downtime 50.6 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: Dns, Lb, NatA, PayGw)
   minimal cut sets (size <= 3): 10
     {Az1}
     {Dns}
@@ -89,7 +91,19 @@ service Checkout "注文確定"
 - `avail. with switchover` は、`1 - ((1 - 稼働率) + フェイルオーバー項)` です。
 - `full (soft deps up)` は、soft 依存まで稼働する確率です。縮退していない確率にあたります。
 - `slo` 行は、不稼働率 `(1 - 稼働率) + フェイルオーバー項` を `1 - slo` と有理数で比べた判定です。想定停止時間とエラーバジェットを、期間に対する分で示します。`slo` を持たないサービスにこの行はありません。
+- `avail. (mtbf/mttr)` は、停止の頻度と矛盾しない稼働率です。各事象の `mtbf / (mtbf + mttr)` から求め、`estimate` を使いません。`availability (exact)` と違うときだけ出ます。
+- `outages` は、年あたりの停止回数 `F + F_sw`、1 回あたりの平均の長さ、内訳です。`structure` は構造による停止 `F = Σ I(e) × w_e` と、その 1 回あたりの平均 `(1 - A) / F` です。`switchover` は切り替えによる停止 `F_sw` と、その平均 `U_sw / F_sw` です。1 年は 8760 時間です。平均の長さは分で、小数点以下 1 桁です。回数は小数点以下 2 桁です。停止の回数が 0 の部分は、平均を出しません。サービスの台に `mtbf` と `mttr` のどちらかを持たない事象があれば `not decided (RateMissing: A, B)`、`--basis sla` なら `not decided (NoRatesUnderSla)` です。
+- `outage objective N/y` は、`max_outages` を持つサービスだけに出ます。`F + F_sw` が `N` 以下なら `met`、超えれば `unmet`、`outages` が `not decided` なら `not decided` で、理由は同じです。`outages` 行だけの `not decided` は、`max_outages` がなければ終了コードに入れません。
 - `minimal cut sets` は、大きさの昇順、同じ大きさでは名前順に並べます。大きさ 1 のカットセットが単一障害点です。
+
+`mtbf` と `mttr` がすべての事象にあるモデルでは、`outages` に数値が出ます。`samples/checkout/checkout-outage.infra` の `Checkout` です。
+
+```text
+  slo 99.9% / 30d: met  (expected downtime 26.7 min, budget 43.2 min)
+  avail. (mtbf/mttr):      99.95761%
+  outages:                 12.21 per year, mean 18.7 min  (structure 6.83/y x 32.6 min; switchover 5.38/y x 1.0 min)
+  outage objective 15/y:   met
+```
 
 `verify` は、サービスの節の末尾に重要度の表を足し、全サービスの節の後に影響範囲の表を出します。[impact](#impact) を見てください。その後に空行を置き、アサーションを宣言の順に出します。
 
@@ -176,13 +190,15 @@ property DbSelfHeals: met  [17 states]
 
 ## not decided
 
-判定を決められないとき、判定語は `not decided (理由)` になります。理由は 6 つです。`impact` も同じ理由を使います。
+判定を決められないとき、判定語は `not decided (理由)` になります。理由は 8 つです。`impact` も同じ理由を使います。
 
 | 理由 | 意味 |
 |---|---|
 | `no figure for A, B` | 基底が要る数値を持たない基本事象が、サービスの台にある。1.0 とみなさない |
 | `FailoverRateMissing: R: E has no mtbf` | ロール R のプライマリを止める基本事象 E が `mtbf` を持たず、故障率を出せない。部分和で判定しない |
 | `BDD node cap N exceeded` | BDD の節点数が上限を超えた |
+| `RateMissing: A, B` | 停止の頻度に、サービスの台にある基本事象 A、B の `mtbf` と `mttr` が要るが、どちらかがない。`estimate` は代わりにならない |
+| `NoRatesUnderSla` | `--basis sla` には故障率がないので、停止の頻度を出せない |
 | `VacuousUnderSla: E absorbed by A, B` | `--basis sla` で、アサーションが故障させる事象 E が、サービスの回路にある `sla` ノード A、B に覆われて隠れている。`met` と読める出力は、検査していない構成を検査済みに見せるので出さない。残った回路が `unmet` を示す場合も `not decided` になる。複数の事象は `;` で区切る |
 | `RepairUnbounded: E, F; mean recovery T from mttr` | `meets_rto` の判定が、`max_repair` のない故障事象 E、F の修理に左右される。上限のない修理を待つので、met とも unmet とも言えない。`mean recovery` は `mttr` から求めた参考値で、必要な `mttr` がなければ付かない |
 | `state cap N reached` | 性質の探索が状態数の上限 N に達し、反例も見つかっていない。到達していない状態に反例があるかもしれないので、`met` とはしない。上限までに反例が見つかれば、その判定が優先する |

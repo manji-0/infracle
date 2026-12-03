@@ -23,7 +23,7 @@
 | `domain` | 障害ドメイン。基本事象になる | `level`, `estimate`, `mtbf`, `mttr`, `max_repair`, `description` |
 | `component` | 配置されるインフラ要素。基本事象になる | `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `max_repair`, `backup_interval`, `description` |
 | `role` | コンポーネント群が果たす役割 | `needs`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `max_lag`, `description` |
-| `service` | 利用者に見える機能 | `slo`, `window`, `rto`, `rpo`, `description` |
+| `service` | 利用者に見える機能 | `slo`, `window`, `rto`, `rpo`, `max_outages`, `description` |
 | `scenario` | 名前付きの障害集合 | `description` |
 | `profile` | ノードの値を 1 か所にまとめた定義。ノードではない | `of`、`source`、`as_of`、`of` の kind の節 (`description` を除く) |
 
@@ -54,6 +54,7 @@
 | `window` | 時間 | SLO の計測期間。0 より大きい | `30d` |
 | `rto` | 時間 | 復旧時間の目標。0 以上。`meets_rto` が比べる | なし |
 | `rpo` | 時間 | データ損失の目標。0 以上。`meets_rpo` が比べる | なし |
+| `max_outages` | 数値 | 年あたりの停止回数の上限。0 より大きい。小数も書ける (`0.5`)。`avail` と `verify` が、停止の回数 `F + F_sw` と比べる。計算は [outage.md](./outage.md) | なし |
 | `description` | 文字列 | 説明。検査は読まない | なし |
 | `of` | `component`、`role`、`domain` | `profile` だけ。プロファイルが値を渡せる宣言の kind。必須 | なし |
 | `from` | プロファイルの名前 | `domain`、`component`、`role` だけ。プロファイルの節を受け継ぐ | なし |
@@ -283,7 +284,7 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 サンプルは先頭行に、期待する判定を書きます。
 
 ```text
-// expect: slo Checkout met; tolerates(Checkout, 1).over(zone) met; survives(Checkout, LoseAz1) met
+// expect: slo Checkout met; outages Checkout met; tolerates(Checkout, 1).over(zone) met; survives(Checkout, LoseAz1) met
 ```
 
-項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`survives(S, Sc)`、`tolerates(S, n)` (`.over(level)` 付きも可)、`meets_rto(S, Sc)`、`meets_rpo(S, Sc)`、`property <Id>` のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。
+項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`outages <Service>` (`max_outages` の判定)、`survives(S, Sc)`、`tolerates(S, n)` (`.over(level)` 付きも可)、`meets_rto(S, Sc)`、`meets_rpo(S, Sc)`、`property <Id>` のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。
