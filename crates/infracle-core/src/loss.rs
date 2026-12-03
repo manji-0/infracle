@@ -125,12 +125,13 @@ pub fn data_members(role: &Role) -> Vec<ComponentId> {
 }
 
 /// The events that are stopped at time 0 in `scenario`, for the checks that read a stopped
-/// set (`survives`, `VacuousScenario`): its `fails`, and the members that hold the data of each
-/// corrupted role, which stop when corruption is noticed (docs/corruption.md).
+/// set (`survives`, `VacuousScenario`): its `fails`, and every member of each corrupted role.
+/// They stop when corruption is noticed and wait for the restore, as `meets_rto` has them do;
+/// a `replication none` standby holds no data to serve instead (docs/corruption.md).
 pub fn stopped_events(model: &Model, scenario: &Scenario) -> Vec<Basic> {
     let mut stopped = scenario.fails.clone();
     for &r in &scenario.corrupts {
-        for c in data_members(model.role(r)) {
+        for &c in &model.role(r).members {
             if !stopped.contains(&Basic::Component(c)) {
                 stopped.push(Basic::Component(c));
             }

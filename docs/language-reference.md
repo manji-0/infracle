@@ -181,7 +181,7 @@ component Db1 "DB (1a)" from SmallVm  mtbf "2000h"
 | `degraded` | hard 依存だけの構造関数が真で、`up` ではない | met |
 | `down` | hard 依存だけの構造関数が偽 | unmet |
 
-シナリオに `corrupts` があると、破損したロールのデータを持つメンバー (`replication none` ならプライマリだけ、それ以外はすべて) は、気づいた時刻 0 に止まったものとして、`fails` の事象に加えて判定します。`replication none` のスタンバイは止まらないので、`survives` は met になりえますが、`meets_rto` はそのスタンバイも復元まで待たせます。破損は気づくまで動いているように見えますが、気づいて書き込みを止めたあとは、そのメンバーを使えないからです。詳細は [corruption.md](./corruption.md#他の検査が読むもの) です。
+シナリオに `corrupts` があると、破損したロールのすべてのメンバーは、気づいた時刻 0 に止まったものとして、`fails` の事象に加えて判定します。`replication none` のスタンバイも止まります。代わりに出せるデータを持たないからです。`meets_rto` も、すべてのメンバーを復元まで待たせるので、2 つの検査は食い違いません。破損は気づくまで動いているように見えますが、気づいて書き込みを止めたあとは、そのメンバーを使えないからです。詳細は [corruption.md](./corruption.md#他の検査が読むもの) です。
 
 `tolerates(S, n)` は、大きさ n 以下の最小カットセットがないときに met です。`.over(level)` を付けると、`level` を持つドメインだけを故障させ、他の基本事象は稼働したままにします。n は `--max-cut` と無関係に、n まで探索します。
 
@@ -291,7 +291,7 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 | `UnusedBackupClause` | 警告 | `backup_interval`、`max_restore`、`retention` のどれかを持つのに、どのロールも `backs_up` しないコンポーネント。どの検査もその節を読まない |
 | `VacuousScenario` | 警告 | どのサービスの台にも当たる基本事象を持たないシナリオ |
 
-`VacuousScenario` は基底によらず、soft 依存を含めた構造で判定します。`corrupts` のロールのデータを持つメンバーは、`survives` と同じく、止まる事象として数えます。エラーがあるときは判定しません。
+`VacuousScenario` は基底によらず、soft 依存を含めた構造で判定します。`corrupts` のロールのすべてのメンバーは、`survives` と同じく、止まる事象として数えます。エラーがあるときは判定しません。
 
 ## `// expect` ヘッダ
 

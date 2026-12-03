@@ -104,8 +104,8 @@ meets_rto(Checkout, BadMigration)
 |---|---|
 | `meets_rpo` | [損失の計算](#損失の計算) |
 | `meets_rto` | [復旧時刻の計算](#復旧時刻の計算) |
-| `survives` | 破損したロールのデータを持つメンバーが、時刻 0 に止まったとして判定する |
-| `VacuousScenario` | `survives` と同じく、データを持つメンバーを止まった事象として数える |
+| `survives` | 破損したロールのすべてのメンバーが、時刻 0 に止まったとして判定する。`replication none` のスタンバイも、代わりに出せるデータを持たないので止まる |
+| `VacuousScenario` | `survives` と同じく、破損したロールのすべてのメンバーを止まった事象として数える |
 | `impact`、`avail`、`cuts`、`tolerates` | シナリオを読まないので、変わらない |
 | 時相の探索器 | シナリオを読まないので、変わらない |
 

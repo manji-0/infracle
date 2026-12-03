@@ -165,7 +165,7 @@
 - 破損したロールのバックアップは、`destroys` で失われておらず、`retention >= backup_interval + max_detection` のときに使えます。損失と復旧時刻は、同じ関数 `usable_backups` でこれを判定します。
 - 損失は、使えるバックアップの `backup_interval` の最小に `max_detection` を足したものです。使えるバックアップがなければ上限なしです。スタンバイと複製の方式は数えません。
 - 復旧時刻は、破損したロールのメンバーが `max(T, 復元の時刻)` を待つ規則です。`destroys` でデータを失ったロールと同じで、使えるバックアップだけが候補です。
-- `survives` と `VacuousScenario` は、データを持つメンバーを時刻 0 に止まった事象として数えます。
+- `survives` と `VacuousScenario` は、破損したロールのすべてのメンバーを時刻 0 に止まった事象として数えます。
 - 検証: [corruption.md](./corruption.md#例で確かめる値) の 8 行を、手で求めた値と照合します。
   - `samples/rpo/checkout-corruption*.infra` の 6 つのサンプルが 8 行を再現し、`// expect` ヘッダが判定を照合します。`crates/infracle-cli/tests/corruption.rs` が、各行の `meets_rpo`、`meets_rto`、`survives` の出力を 1 行ずつ丸ごと照合します。
   - `prototype/rto_proto.py` が、使えるバックアップを、破損の時刻と取った時刻の列挙で求め、復旧時刻を `crates/infracle-cli/tests/oracle/rto/` に書きます。`crates/infracle-cli/tests/oracle.rs` が Rust の値と判定に照合します。
@@ -182,7 +182,7 @@
 - **診断の位置。** `DetectionMissing` と、`corrupts` のないシナリオの `max_detection` の `InvalidClause` は、シナリオの宣言の位置です。節の位置を持たないからです。`RetentionMissing` はコンポーネントの宣言の位置で、コンポーネントごとに 1 つです。複数のシナリオが同じロールを `corrupts` しても、最初のシナリオの名前を出します。`corrupts` が `replication` のないロールに付く `InvalidClause` は、述語の位置です。
 - **`corrupts` と `fails` の併用。** 破損のシナリオに `fails` の事象があれば、それは従来どおり止まり、修理を待ちます。メンバー自身の修理と復元の大きい方がメンバーの `T` です。使えるバックアップ自身が止まっていれば、その修理を待ってから復元します。
 - **`corrupts` と `destroys` の併用。** 破損したロールのメンバーがすべて `destroys` で失われていても、損失は破損の規則で決まります。破損の規則は表より先で、`destroys` が影響するのは使えるバックアップの判定だけです。
-- **`survives` の止まるメンバー。** `replication none` のロールは、データを持つプライマリだけが止まります。スタンバイは止まらないので、`survives` は met です。一方 `meets_rto` は、破損したロールのメンバーをすべて復元まで待たせるので、同じシナリオで復旧時刻は復元の時刻になります。`destroys` で `replication none` のプライマリを失った場合に、すでにある食い違いと同じです (P9 の「データが残るメンバー」)。設計は表の `survives` を「データを持つメンバーが止まる」とだけ定めているので、そのまま実装しました。それ以外の `replication` では、すべてのメンバーが止まり、2 つの検査は食い違いません。
+- **`survives` の止まるメンバー。** 破損したロールのメンバーは、`replication none` のスタンバイも含めて、すべて止まります。スタンバイは代わりに出せるデータを持たず、`meets_rto` もすべてのメンバーを復元まで待たせるからです。こうすると 2 つの検査は食い違いません。`destroys` で `replication none` のプライマリを失った場合は、スタンバイが止まらないまま `meets_rto` が復元を待つ食い違いが残っています (P9 の「データが残るメンバー」)。
 - **`--basis sla`。** `Database` のようにロールが `sla` を持つと、`survives` は `not decided (VacuousUnderSla: Db1 absorbed by Database; Db2 absorbed by Database)` です。止まるメンバーを契約が覆うからで、既存の `fails` と同じです。`meets_rpo` と `meets_rto` は `--basis` に関係しません。
 - **サービスが届かないロール。** サービスが hard 依存でたどれないロールの破損は、そのサービスの損失にも復旧時刻にも効きません。従来の `destroys` と同じです。
 
