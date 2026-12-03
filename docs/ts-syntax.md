@@ -1,8 +1,8 @@
-# TypeScript に寄せた記法 (試案)
+# TypeScript に寄せた型付きの記法
 
 <!-- derived-from ./grammar.md -->
 
-部品を型で書けるようにする試案です。記法は TypeScript に寄せます。実装はまだしていません。`samples/metrics/shop.infra` を書き換えて、今の記法と見比べます。
+部品を型で書けるようにする設計です。記法は TypeScript に寄せ、型は名前で区別します (公称型)。下の例は `samples/metrics/shop.infra` を書き換えたものです。
 
 ## 考え方
 
@@ -56,7 +56,7 @@ const NatA: NatGateway = { label: "NAT gateway (1a)", mtbf: 4000h, mttr: 30m,
 const NatB: NatGateway = { label: "NAT gateway (1c)", mtbf: 4000h, mttr: 30m,
   in: Az2, fulfils: EgressB }
 const Db1: Rdbms = { label: "RDS primary (1a)", mtbf: 2000h, mttr: 1h,
-  in: Az1, fulfils: Database, primary: true }
+  in: Az1, fulfils: primary(Database) }
 const Db2: Rdbms = { label: "RDS standby (1c)", mtbf: 2000h, mttr: 1h,
   in: Az2, fulfils: Database }
 const Snap: S3Standard = { label: "スナップショット (大阪)", backupInterval: 1h, maxRestore: 30m,
@@ -85,27 +85,27 @@ const LoseTokyoData: Scenario = { label: "東京リージョンのデータ喪�
 
 survives(Checkout, LoseAz1)
 tolerates(Checkout, 1).over("zone")
-meets_rto(Checkout, LoseAz1)
-meets_rpo(Checkout, LoseAz1)
-meets_rto(Checkout, LoseTokyoData)
-meets_rpo(Checkout, LoseTokyoData)
+meetsRto(Checkout, LoseAz1)
+meetsRpo(Checkout, LoseAz1)
+meetsRto(Checkout, LoseTokyoData)
+meetsRpo(Checkout, LoseTokyoData)
 
 const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1 つ",
-  holds: single_active(Database) }
+  holds: singleActive(Database) }
 const CheckoutSelfHeals: Property = { label: "1 ゾーンの障害は修理なしで戻る",
   holds: recovers(Checkout).over("zone").faults(1) }
 ```
 
-プリセット側は次のようになります。
+プリセット側は次のようになります。`type` と `in` の制約は、移行の 2 段目で足すものです。
 
 ```ts
 export interface Ec2Instance extends Component {
-  label = "EC2 単一インスタンス"   // 既定値。宣言で上書きできる
-  sla = 99.5
+  label = "EC2 単一インスタンス"   // 注記。宣言には受け継がれない
+  sla = 99.5                       // 既定値。宣言で上書きできる
   type: "vm"                       // 制約。宣言で別の値を書くと型エラー
   in: Zone
-  source: "https://aws.amazon.com/compute/sla/"
-  asOf: "2026-12-03"
+  source = "https://aws.amazon.com/compute/sla/"
+  asOf = "2026-12-03"
 }
 export interface RdsMultiAz extends Role {
   sla = 99.95
@@ -123,10 +123,95 @@ export interface RdsMultiAz extends Role {
 | 型の居場所 | `from` 節 1 つ | 注釈 `: X` で、どの宣言にも同じ位置 |
 | 検査の書き方 | 変わらない | 変わらない (もともと関数呼び出しの形) |
 
-## 決めること
+## 決めたこと
 
-1. **本物の TypeScript にはしない (決定)。** TS の型は構造的部分型です。形が同じなら別の型とみなされず、`Zone` と `Region` は同じ項目を持つので、`in: Zone` と書いてもリージョンを渡せてしまいます。`Ec2Instance` と `RdsSingleAz` も形が同じなので取り違えを止められません。infracle が型で止めたい誤りは、まさにこの取り違えです。そのため、記法だけを TS に似せた独自言語にし、型は名前で区別します (公称型)。ある型を別の型の代わりに使えるのは、`extends` で宣言したときだけです。代わりに `tsc` とエディタ補完は使えないので、エディタ支援は自前で用意します。
+1. **本物の TypeScript にはしない。** TS の型は構造的部分型です。形が同じなら別の型とみなされず、`Zone` と `Region` は同じ項目を持つので、`in: Zone` と書いてもリージョンを渡せてしまいます。`Ec2Instance` と `RdsSingleAz` も形が同じなので取り違えを止められません。infracle が型で止めたい誤りは、まさにこの取り違えです。そのため、記法だけを TS に似せた独自言語にし、型は名前で区別します。代わりに `tsc` とエディタ補完は使えないので、エディタ支援は自前で用意します。
+2. **既定値は `x = v`、制約は `x: T` と書き分ける。** TS の読み方では `sla: 99.5` は「99.5 以外は不可」という制約です。TS のクラスの初期化子にならい、上書きできる既定値は `=` で書きます。
+3. **関係は今と同じく部品の側に書く。** `fulfils: AppTier` です。ロールの側に `members: [App1, App2]` と書くと、配置と使い方が別の場所に分かれるためです。
+4. **項目名と検査名は camelCase にする。** `maxRepair`、`backsUp`、`meetsRto`、`singleActive` です。TS の見た目に揃えます。
 
-2. **既定値と制約をどう書き分けるか。** TS では型は値を持たず、`sla: 99.5` は「99.5 以外は不可」という制約と読まれます。ところが型を入れる目的は、上書きできる既定値 (`sla`、`label`) と、破れない制約 (`mode: "failover"`、`in: Zone`) の両方を持たせることです。この試案では、TS のクラスの初期化子にならって、既定値を `sla = 99.5`、制約を `type: "vm"` と書き分けました。別案は、TS に忠実に、値を `{ ...aws.ec2Instance, ... }` の展開で書き、型注釈には制約だけを持たせる形です。この形では同じ名前を 2 回書くことになります。
-3. **関係の向き。** 今と同じく、部品の側に `fulfils: AppTier` を書きます。TS の感覚ではロール側に `members: [App1, App2]` と書く方が自然ですが、配置と使い方が離れてしまいます。
-4. **節名の綴り。** `max_repair` を TS 流の `maxRepair` にするか。検査名 (`meets_rto`) との揃え方も決めます。
+## 規則
+
+### 組み込みの型
+
+| 型 | 元になる宣言 | 項目 |
+|---|---|---|
+| `Domain` | `domain` | `label`、`description`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`in` |
+| `Region`、`Zone` | `domain ... level region`、`level zone` | `Domain` と同じ。`interface Zone extends Domain { level: "zone" }` として組み込む |
+| `Component` | `component` | `label`、`description`、`type`、`scope`、`sla`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`backupInterval`、`maxRestore`、`retention`、`in`、`fulfils`、`requires`、`backsUp` |
+| `Role` | `role` | `label`、`description`、`sla`、`needs`、`mode`、`switchover`、`fencing`、`replication`、`maxLag`、`requires` |
+| `Service` | `service` | `label`、`description`、`slo`、`window`、`rto`、`rpo`、`maxOutages`、`requires` |
+| `Scenario` | `scenario` | `label`、`description`、`maxDetection`、`fails`、`destroys`、`corrupts` |
+| `Property` | `property` | `label`、`holds` |
+
+- ドメインの階層は型だけで決まります。`level` は宣言に書けません。`zone` と `region` 以外の階層は、`interface Rack extends Domain { level: "rack" }` のように型を作って使います。`Domain` で宣言したドメインは階層を持ちません。
+- `label` は必須です。今の宣言の `"Label"` に当たります。
+
+### `interface`
+
+```ts
+interface Rdbms extends Component {
+  type: "rdbms"       // 制約: 値がこれと等しい。宣言で省くと、この値になる
+  in: Zone            // 制約: 参照先の型が Zone か、Zone を extends した型
+  mode: "failover" | "quorum"   // 制約: どれかと等しい
+  mtbf: Duration      // 制約: 必須。型は Duration、number、string、boolean
+  sla = 99.5          // 既定値: 宣言で上書きできる
+}
+```
+
+- `extends` は 1 つだけです。組み込みの型か、別の `interface` を書きます。循環はエラーです。
+- 子の型は親の既定値を上書きできます。親の制約を緩めることはできず、親の制約と矛盾する既定値や制約はエラーです。
+- 1 つの項目に既定値と制約の両方は書けません。
+- 元の型が持たない項目はエラーです (今の `UnknownClause`)。
+- 今の `profile` のラベル、`source`、`as_of` は、`interface` の注記 `label = "..."`、`source = "..."`、`asOf = "..."` になります。`infracle presets` が表示し、宣言には受け継がれません。
+- 使われない `interface` は警告します (今の未使用プロファイルの警告)。
+
+### 宣言
+
+```ts
+const App1: Ec2Instance = { label: "app (1a)", mtbf: 720h, in: Az1, fulfils: AppTier }
+```
+
+- 型注釈は必須です。値は、型の既定値と制約のリテラルの上に、宣言の値を重ねたものです。宣言の値が勝つのは今と同じです。
+- 項目は `,` で区切ります。末尾の `,` は書けます。改行は意味を持ちません。
+- 値は、文字列 `"..."`、数、時間 `720h`、`true` と `false`、名前、並び `[A, B]` です。今の `on`/`off` は `true`/`false` に、`level`、`scope`、`type`、`mode`、`replication` の語は文字列になります。
+- 関係の項目 (`in`、`fulfils`、`requires`、`backsUp`、`fails`、`destroys`、`corrupts`) は、名前 1 つか並びをとります。今の `primary` と `soft` は、`fulfils: primary(Database)`、`requires: [Database, soft(Session)]` と書きます。
+- 名前は宣言の順序に関係なく参照できます。ロールのメンバーの順序は、今と同じくコンポーネントの宣言の順序です。
+
+### 検査と性質
+
+```ts
+survives(Checkout, LoseAz1)
+tolerates(Checkout, 1).over("zone")
+meetsRto(Checkout, LoseAz1)
+const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1 つ", holds: singleActive(Database) }
+```
+
+- 検査は関数呼び出しのまま、名前を camelCase にします。`.over(...)` の階層は文字列です。
+- `always(up(A) or up(B))` の式の形は変えません。
+
+### import
+
+- `import { Ec2Instance, RdsMultiAz } from "aws"` で、組み込みモジュールの型を名前で取り込みます。`aws.X` の形はなくなります。
+- 取り込んだ名前が別の宣言や型と重なると、エラーです。
+- `module` 宣言は今のまま残します。
+
+### 古い形への診断
+
+言語はまだ公開していないので、古い形を残す期間は設けません。古い宣言の語 (`domain`、`component`、`role`、`service`、`scenario`、`profile`、`property`) で始まる行と、`from` 節は、新しい形を示すエラー 1 つにします。古い検査名 (`meets_rto` など) と snake_case の項目名も、新しい名前を示すエラーにします。前回の移行で足した、関係の述語と引用符付きの時間への診断は消します。
+
+## 移行
+
+- 変換はスクリプト `scripts/migrate-ts.py` で行います。対象は、サンプル、組み込みプリセット、Rust のテストに埋め込んだモデル、プロトタイプの入力、文書のコード例です。
+- 2 段で進めます。
+  1. **記法だけを変える。** 今のプロファイルの値はすべて既定値 (`=`) に移します。意味は変わらないので、出力は変換前と一致します。
+  2. **プリセットに制約を足す。** 例えば `Ec2Instance` に `in: Zone`、`RdsMultiAz` に `mode: "failover"` です。足した制約にサンプルが反しないことを確かめます。反するサンプルは、モデルの誤りか制約の誤りかを判断して、文書に残します。
+- Python のプロトタイプ (`infracle_proto.py`、`temporal_proto.py`、`rto_proto.py`) のパーサーも新しい形に直します。照合用の出力はプロトタイプから作るからです。
+
+## 検証
+
+- 1 段目の前後で、すべてのサンプルの `check`、`avail`、`cuts`、`impact`、`verify` の出力と終了コードが、両方の基底で一致すること。違ってよいのは、行と列の番号、検査名と項目名の綴り (`meets_rto` と `meetsRto`、`.over(zone)` と `.over("zone")` など)、構文を引用する診断の文面だけです。綴りの違いは比較スクリプトの対応表で吸収し、その表を残します。
+- 照合用の出力ファイルが、プロトタイプを直したあとで作り直しても変わらないこと。
+- 新しい診断 (型の制約違反、参照先の型の違い、必須項目の欠落、元の型にない項目、`extends` の循環、名前の重なり、古い形) が、それぞれ 1 つの診断になること。
+- ランダムなモデルの生成器 (`cross_check.rs`、`outage.rs`、`rpo.rs`) を新しい形で生成するように直し、網羅の下限とテストの件数が前後で変わらないこと。
+- リポジトリ全体に古い宣言の語で始まる行が残っていないこと。残ってよいのは、古い形への診断を確かめるテストと、`docs/grammar.md` などの経緯の文書だけです。
