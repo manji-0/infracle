@@ -62,8 +62,10 @@ rdra-ish と同じく、kind はそれを読む出力があるときだけ言語
 | `estimate` | `domain`, `component` | 計算に使う稼働確率の見積もり (%) |
 | `mtbf`, `mttr` | `domain`, `component` | 平均故障間隔と平均復旧時間。`estimate` がなければ `mtbf / (mtbf + mttr)` を稼働確率にする。故障率 `1 / mtbf` はフェイルオーバー項が使う |
 | `needs` | `role` | 稼働に必要なメンバー数 k |
-| `mode`, `rto` | `role` | `mode failover` のとき、プライマリの故障ごとに `rto` の停止が起きる |
+| `mode`, `switchover` | `role` | `mode failover` のとき、プライマリの故障ごとに `switchover` の停止が起きる |
+| `max_repair` | `domain`, `component` | 故障してから稼働に戻るまでの時間の上限。`mttr` とは別で、`meets_rto` だけが読む |
 | `slo`, `window` | `service` | 目標稼働率と計測期間 |
+| `rto` | `service` | 復旧時間の目標。`meets_rto` が比べる |
 
 ### 述語
 
@@ -76,6 +78,7 @@ rdra-ish と同じく、kind はそれを読む出力があるときだけ言語
 | `fails` | `(Scenario, Domain \| Component)` | シナリオで故障する基本事象 |
 | `survives` | `(Service, Scenario)` | シナリオの下でサービスが稼働する、というアサーション |
 | `tolerates` | `(Service, n)` | 任意の n 個以下の基本事象の故障でサービスが稼働する、というアサーション。`.over(level)` でその level のドメインに数え上げを絞る |
+| `meets_rto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に壊れたあと、サービスが `rto` 以内に戻る、というアサーション |
 
 `requires` をコンポーネントに付けると、ゾーンに閉じた依存を書けます。[checkout-fixed](../samples/checkout/checkout-fixed.infra) では、`App1` は 1a の NAT だけを、`App2` は 1c の NAT だけを使います。ロールに付けると、メンバー全員に共通の依存になります。
 
@@ -90,7 +93,7 @@ within(Az1, Tokyo)
 component Db1 "RDS primary (1a)" type rdbms mtbf "2000h" mttr "1h"
 placed(Db1, Az1)
 
-role Database "注文 DB" needs 1 mode failover rto "60s" sla 99.95
+role Database "注文 DB" needs 1 mode failover switchover "60s" sla 99.95
 fulfils(Db1, Database).primary()
 fulfils(Db2, Database)
 
@@ -144,7 +147,7 @@ tolerates(Checkout, 1).over(zone)
 
 - 構造関数の台にある基本事象の数。
 - 厳密な稼働率。
-- フェイルオーバー項。`mode failover` のロールごとに、単独でプライマリを止めるがサービスは止めない基本事象を集めます。各事象の故障率に `rto` を掛け、その和を不稼働率に加えます。サービスを止める事象の停止は厳密な稼働率がすでに数えているので、加えません。この項は一次近似で、故障の重なりを無視します。結果にもそう書きます。
+- フェイルオーバー項。`mode failover` のロールごとに、単独でプライマリを止めるがサービスは止めない基本事象を集めます。各事象の故障率に `switchover` を掛け、その和を不稼働率に加えます。サービスを止める事象の停止は厳密な稼働率がすでに数えているので、加えません。この項は一次近似で、故障の重なりを無視します。結果にもそう書きます。
 - 集めた事象に `mtbf` がない場合は、SLO 判定を `not decided` にして `FailoverRateMissing` を出します。部分和で判定することはしません。
 - soft 依存まで稼働する確率 (縮退していない確率)。
 - SLO 判定。不稼働率 `(1 - 稼働率) + フェイルオーバー項` を `1 - slo` と比べます。比較は浮動小数点でなく有理数で行います。期間中の想定停止時間と、エラーバジェットを分で示します。
@@ -158,6 +161,10 @@ tolerates(Checkout, 1).over(zone)
 `survives(S, Sc)` はシナリオの基本事象を故障させ、S が稼働するかを判定します。結果は `up`、`degraded` (hard 依存は稼働し、soft 依存が止まる)、`down` のどれかです。`down` なら unmet です。
 
 `tolerates(S, n)` は、大きさ n 以下のカットセットがないときに met です。unmet のときは最小のカットセットを反例として、その基本事象の宣言位置とともに出します。
+
+### meets_rto
+
+`meets_rto(S, Sc)` は、シナリオの事象が時刻 0 に同時に壊れてから、サービスが戻るまでの時間を、各事象の `max_repair` とフェイルオーバーの `switchover` から求め、`rto` と比べます。`max_repair` のない事象は `not decided` の理由になりえます。計算と判定は [rto.md](./rto.md) が決め、構造は `estimate` 基底のものを読みます。
 
 ## 出力の約束
 
@@ -189,7 +196,7 @@ rdra-ish の crate はそのまま使えません。`rdra-ish-syntax` の字句�
 
 <!-- constrained-by #意味論の核-基本事象と構造関数 -->
 
-- **時間の長さ。** 検知の遅れや RTO は、[temporal.md](./temporal.md) の遷移系では順序としてしか現れません。停止時間の長さは、この文書のフェイルオーバー項だけが扱います。復旧時間を目標と比べる検査は、[metrics.md](./metrics.md#p9-rto) の P9 で扱う予定です。
+- **時間の長さ。** 検知の遅れや RTO は、[temporal.md](./temporal.md) の遷移系では順序としてしか現れません。停止時間の長さは、この文書のフェイルオーバー項だけが扱います。復旧時間を目標と比べる検査は、実装済みです。[rto.md](./rto.md) の `meets_rto` が扱います。
 - **クォーラムと連鎖障害。** 過半数で動くロールの失い方や、負荷の移動による連鎖障害は、静的な検査にも遷移系にもまだありません。
 - **負荷に依存する `needs`。** ピーク時だけ 2 台必要、という条件は書けません。
 - **ドメイン以外の相関故障。** 同じ AMI の不具合や、同じ設定変更による同時故障は、共通の `domain` を宣言して表すしかありません。
@@ -202,7 +209,7 @@ rdra-ish の crate はそのまま使えません。`rdra-ish-syntax` の字句�
 
 `python3 -I prototype/infracle_proto.py <file> [--basis sla]` で再現できます。サンプルの `sla`、`mtbf`、`mttr`、`estimate` は説明用の値で、ベンダーの公表値ではありません。
 
-| サンプル | 基底 | 厳密な稼働率 | 辺の掛け算 | RTO 込み | SLO 判定 (想定停止 / バジェット、30 日) |
+| サンプル | 基底 | 厳密な稼働率 | 辺の掛け算 | switchover 込み | SLO 判定 (想定停止 / バジェット、30 日) |
 |---|---|---|---|---|---|
 | checkout | estimate | 99.88363% | 99.87884% | 99.88280% | 99.9% unmet (50.6 分 / 43.2 分) |
 | checkout-fixed | estimate | 99.93911% | 99.93878% | 99.93809% | 99.9% met (26.7 分 / 43.2 分) |
@@ -218,7 +225,12 @@ rdra-ish の crate はそのまま使えません。`rdra-ish-syntax` の字句�
 | checkout | `survives(Checkout, LoseAz1)` | unmet。down |
 | checkout | `survives(Checkout, LoseCache)` | met。degraded |
 | checkout-fixed | `tolerates(Checkout, 1).over(zone)` | met |
+| checkout | `meets_rto(Checkout, LoseAz1)` | not decided。`RepairUnbounded: Az1`、平均は 4h |
+| checkout | `meets_rto(Checkout, LoseApps)` | unmet。2h、App1 の修理が決める |
+| checkout | `meets_rto(Checkout, LoseCache)` | met。0s |
 | checkout-fixed | `survives(Checkout, LoseAz1)` | met。degraded |
+| checkout-fixed | `meets_rto(Checkout, LoseAz1)` | met。60s 以内、Database の切り替えが決める |
+| checkout-fixed | `meets_rto(Checkout, LoseCache)` | met。0s |
 | shared-zone | `tolerates(Api, 1)` | unmet。反例は `{Az1}` |
 
 checkout の単一障害点は `Az1`、`NatA`、`Dns`、`Lb`、`PayGw`、`Tokyo` です。`Az1` と `NatA` は、NAT が 1a にしかないことから来ます。checkout-fixed は 1c に NAT を足し、各アプリを同じゾーンの NAT に依存させて、この 2 つを消しました。残る 4 つは、単一コンポーネントとして書いたマネージドサービスとリージョンです。

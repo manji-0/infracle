@@ -74,7 +74,7 @@ meets_rto(Checkout, LoseAz1)
 
 `LoseAz1` の復旧時刻は、checkout-fixed で 60 秒 (Database の切り替え)、checkout で 4 時間 (Az1 の修理を待つ) でした。
 
-試作では `mttr` を修理時間として使っています。式を確かめるためだけで、判定に使う節は `max_repair` です。
+この表の確認は、`mttr` を修理時間にした最初の試作の結果です。実装後の試作は `max_repair` を修理時間とし、`T_bound` と `T_free` の両方を模擬と比べます。結果は[実装の結果](#実装の結果)に書きます。
 
 ## 判定
 
@@ -106,3 +106,22 @@ meets_rto(Checkout, LoseNat): not decided (RepairUnbounded: NatA; mean recovery 
 - `prototype/rto_proto.py` の総当たりを、Rust の実装の照合に使います。サンプルと、ランダムなモデルの両方で比べます。
 - 名前の整理の前後で、`avail`、`cuts`、`verify` の数値がサンプルで変わらないことを確かめます。
 - 判定の 3 つの場合 (met、unmet、`not decided`) を、それぞれ 1 つ以上のサンプルで示します。
+
+## 実装の結果
+
+<!-- derived-from #検証 -->
+
+名前の整理は、数値、判定、状態数、反例を変えませんでした。`scripts/gen-oracle.sh` で作り直した `avail` と `verify` の照合ファイルは、見出しの 3 つの名前 (`switchover term`、`avail. with switchover`、`switchover share`) を戻すと、変更前と同じです。
+
+試作 `prototype/rto_proto.py` は、時刻を 1 秒ずつ進める代わりに、状態が変わりうる時刻 (`max_repair` と、切り替えの任意の和) だけを順に見ます。閉形式を呼ばないので、模擬は独立のままです。
+
+| モデル | 比べた組 | 結果 |
+|---|---|---|
+| `samples/checkout/checkout.infra` | 81 | すべて一致し、すべて単調 |
+| `samples/checkout/checkout-fixed.infra` | 93 | すべて一致し、すべて単調 |
+
+組は、1 個と 2 個の故障と各シナリオで、`T_bound` と `T_free` の両方を数えています。Rust の実装は、同じ値を `crates/infracle-cli/tests/oracle.rs` で、ランダムなモデルを `crates/infracle-core/tests/cross_check.rs` で比べています。
+
+この文書の出力例と実装は、1 点だけ違います。
+
+- 出力例の `recovers at 60s` は、実装では `recovers within 60s` です。checkout-fixed の `LoseAz1` では、`Az1` に `max_repair` がなく、`T_bound` の 60 秒は最悪の側の値だからです。正確な時刻は `Az1` がすぐ戻れば 0 秒まで早まります。`max_repair` のない事象が結果に効かないときだけ `recovers at` と書きます。

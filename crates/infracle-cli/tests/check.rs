@@ -29,7 +29,7 @@ placed(A, D)
 placed(B, D)
 database X "x"
 role R "r" needs 2
-role F "f" needs 1 mode failover rto "10s"
+role F "f" needs 1 mode failover switchover "10s"
 fulfils(A, R)
 fulfils(A, F)
 fulfils(B, Nope)

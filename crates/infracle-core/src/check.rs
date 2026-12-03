@@ -76,11 +76,11 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                     ),
                 ));
             }
-            if role.rto_hours.is_none() {
+            if role.switchover_hours.is_none() {
                 out.push(Diagnostic::new(
-                    Code::RtoMissing,
+                    Code::SwitchoverMissing,
                     role.span,
-                    format!("role `{}` has mode failover but no `rto`", role.name),
+                    format!("role `{}` has mode failover but no `switchover`", role.name),
                 ));
             }
         }

@@ -2,8 +2,8 @@
 service Checkout "注文確定"
   basic events:            7: App1, App2, Database, Dns, Lb, NatA, PayGw
   availability (exact):    99.87755%
-  failover rto term:       0.00000%
-  availability with rto:   99.87755%
+  switchover term:         0.00000%
+  avail. with switchover:  99.87755%
   full (soft deps up):     99.77767%
   slo 99.9% / 30d: unmet  (expected downtime 52.9 min, budget 43.2 min)
   minimal cut sets (size <= 3): 6
@@ -14,13 +14,13 @@ service Checkout "注文確定"
     {PayGw}
     {App1, App2}
   importance (Birnbaum), by I(e) descending:
-    Database  I(e)  99.92751%  gain   0.04996%  rto share   0.00000%
-    PayGw     I(e)  99.92751%  gain   0.04996%  rto share   0.00000%
-    Lb        I(e)  99.88754%  gain   0.00999%  rto share   0.00000%
-    NatA      I(e)  99.88754%  gain   0.00999%  rto share   0.00000%
-    Dns       I(e)  99.87755%  gain   0.00000%  rto share   0.00000%
-    App1      I(e)   0.49940%  gain   0.00250%  rto share   0.00000%
-    App2      I(e)   0.49940%  gain   0.00250%  rto share   0.00000%
+    Database  I(e)  99.92751%  gain   0.04996%  switchover share   0.00000%
+    PayGw     I(e)  99.92751%  gain   0.04996%  switchover share   0.00000%
+    Lb        I(e)  99.88754%  gain   0.00999%  switchover share   0.00000%
+    NatA      I(e)  99.88754%  gain   0.00999%  switchover share   0.00000%
+    Dns       I(e)  99.87755%  gain   0.00000%  switchover share   0.00000%
+    App1      I(e)   0.49940%  gain   0.00250%  switchover share   0.00000%
+    App2      I(e)   0.49940%  gain   0.00250%  switchover share   0.00000%
     Az1       not decided (VacuousUnderSla: Az1 absorbed by App1, Database, NatA)
     Az2       not decided (VacuousUnderSla: Az2 absorbed by App2, Database)
     Db1       not decided (VacuousUnderSla: Db1 absorbed by Database)

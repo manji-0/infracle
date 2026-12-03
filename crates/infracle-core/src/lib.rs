@@ -9,13 +9,14 @@ pub mod ids;
 pub mod model;
 pub mod num;
 pub mod presets;
+pub mod recovery;
 pub mod resolve;
 pub mod temporal;
 
 pub use analysis::{
     Absorbed, Analysis, AssertionReport, AvailReport, BlastRadius, BlastRow, Bounds,
-    Counterexample, Importance, ImportanceReport, ImportanceRow, Level, NotDecided, SloReport,
-    Verdict,
+    Counterexample, Importance, ImportanceReport, ImportanceRow, Level, NotDecided, Precision,
+    RecoveryReport, SloReport, Verdict,
 };
 pub use check::Checked;
 pub use circuit::Basis;

@@ -38,7 +38,7 @@ role Ingress  "L7 負荷分散"       needs 1  from aws.ElbMultiAz
 role AppTier  "注文 API"          needs 1
 role EgressA  "外向き通信 (1a)"    needs 1
 role EgressB  "外向き通信 (1c)"    needs 1
-role Database "注文 DB"           needs 1  mode failover  rto "60s"  from aws.RdsMultiAz
+role Database "注文 DB"           needs 1  mode failover  switchover "60s"  from aws.RdsMultiAz
 role Session  "セッションキャッシュ" needs 1
 role Payment  "決済"              needs 1
 

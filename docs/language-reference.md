@@ -20,10 +20,10 @@
 
 | kind | 何か | 節 |
 |---|---|---|
-| `domain` | 障害ドメイン。基本事象になる | `level`, `estimate`, `mtbf`, `mttr`, `description` |
-| `component` | 配置されるインフラ要素。基本事象になる | `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `description` |
-| `role` | コンポーネント群が果たす役割 | `needs`, `mode`, `rto`, `sla`, `description` |
-| `service` | 利用者に見える機能 | `slo`, `window`, `description` |
+| `domain` | 障害ドメイン。基本事象になる | `level`, `estimate`, `mtbf`, `mttr`, `max_repair`, `description` |
+| `component` | 配置されるインフラ要素。基本事象になる | `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `max_repair`, `description` |
+| `role` | コンポーネント群が果たす役割 | `needs`, `mode`, `switchover`, `sla`, `description` |
+| `service` | 利用者に見える機能 | `slo`, `window`, `rto`, `description` |
 | `scenario` | 名前付きの障害集合 | `description` |
 | `profile` | ノードの値を 1 か所にまとめた定義。ノードではない | `of`、`source`、`as_of`、`of` の kind の節 (`description` を除く) |
 
@@ -41,13 +41,15 @@
 | `sla` | 百分率 | ベンダー契約の稼働率。`--basis sla` の入力 | なし |
 | `estimate` | 百分率 | 稼働確率の見積もり。`--basis estimate` の入力 | なし |
 | `mtbf` | 時間 | 平均故障間隔。0 より大きい | なし |
-| `mttr` | 時間 | 平均復旧時間。0 以上 | なし |
+| `mttr` | 時間 | 平均復旧時間。0 以上。稼働率の計算に使う | なし |
+| `max_repair` | 時間 | 故障してから稼働に戻るまでの時間の上限。0 以上。`meets_rto` だけが読む。自分で修理を約束できない事象 (クラウドのゾーン、マネージドサービス) には書かない | なし |
 | `needs` | 1 以上の整数 | 稼働に必要なメンバー数。`mode failover` のロールでは 1 でなければならない | 1 |
-| `mode` | `failover` | ロールの冗長方式。`failover` のとき `.primary()` と `rto` が要る | なし |
-| `rto` | 時間 | プライマリの故障ごとに起きる停止の長さ | なし |
+| `mode` | `failover` | ロールの冗長方式。`failover` のとき `.primary()` と `switchover` が要る | なし |
+| `switchover` | 時間 | プライマリの停止を検知してからスタンバイが書き込みを受けるまでの時間の上限。プライマリの故障ごとに起きる停止の長さとして `avail` のフェイルオーバー項が使い、`meets_rto` の復旧時刻も使う | なし |
 | `fencing` | `on` または `off` | 昇格のとき、分断で見えない古いプライマリも確実に止められるか。`mode failover` のロールにだけ書ける。`on` と書いてよいのは、止める指示が分断された同じネットワークを通らない場合だけ | `off` |
 | `slo` | 百分率 | サービスの目標稼働率 | なし |
 | `window` | 時間 | SLO の計測期間。0 より大きい | `30d` |
+| `rto` | 時間 | 復旧時間の目標。0 以上。`meets_rto` が比べる | なし |
 | `description` | 文字列 | 説明。検査は読まない | なし |
 | `of` | `component`、`role`、`domain` | `profile` だけ。プロファイルが値を渡せる宣言の kind。必須 | なし |
 | `from` | プロファイルの名前 | `domain`、`component`、`role` だけ。プロファイルの節を受け継ぐ | なし |
@@ -119,6 +121,7 @@ component Db1 "DB (1a)" from SmallVm  mtbf "2000h"
 | `fails` | `(Scenario, Domain \| Component)` | シナリオで故障する基本事象 |
 | `survives` | `(Service, Scenario)` | シナリオの下でサービスが稼働する、というアサーション |
 | `tolerates` | `(Service, n)` | 任意の n 個以下の基本事象の故障でサービスが稼働する、というアサーション |
+| `meets_rto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に同時に壊れたあと、サービスが `rto` 以内に戻る、というアサーション。サービスに `rto` がなければ `InvalidClause` |
 
 名前のない述語は `UnknownPredicate` です。
 
@@ -166,6 +169,39 @@ component Db1 "DB (1a)" from SmallVm  mtbf "2000h"
 
 `tolerates(S, n)` は、大きさ n 以下の最小カットセットがないときに met です。`.over(level)` を付けると、`level` を持つドメインだけを故障させ、他の基本事象は稼働したままにします。n は `--max-cut` と無関係に、n まで探索します。
 
+## 復旧時間
+
+<!-- constrained-by ./rto.md#復旧時刻の計算 -->
+
+`meets_rto(S, Sc)` は、`Sc` の事象が時刻 0 に同時に壊れてから、サービスが戻るまでの時間 `T` を `rto` と比べます。計算と判定の根拠は [rto.md](./rto.md) です。
+
+各ノードの `T` は、依存をたどって決まります。故障していない事象の `T` は 0、故障した事象の `T` は `max_repair` です。
+
+| ノード | `T` |
+|---|---|
+| `domain` | 自身、`within` の親のうち最大 |
+| `component` | 自身、`placed` 先、hard 依存のロールのうち最大 |
+| `role` (k-of-n) | メンバーの `T` の k 番目に小さい値と、hard 依存のロールの `T` のうち最大 |
+| `role` (`mode failover`) | `min(T(primary), min(T(standby) + switchover))` と、hard 依存のロールの `T` のうち最大 |
+| `service` | hard 依存のロールの `T` のうち最大 |
+
+- soft 依存は数えません。縮退して動いていれば、戻ったとみなします。
+- 構造は `estimate` 基底のものを読みます。`--basis` に関係せず、`VacuousUnderSla` も起きません。
+- 数は時間の型の有理数で、丸めません。
+
+`max_repair` のない事象は、2 通りに数えます。
+
+- `T_bound`: 戻らないとみなす。
+- `T_free`: 時刻 0 に戻るとみなす。
+
+| 条件 | 判定 |
+|---|---|
+| `T_bound <= rto` | met |
+| `T_free > rto` | unmet |
+| それ以外 | `not decided`。理由は `RepairUnbounded` で、判定が修理を待つ事象を名前順に出す |
+
+判定が修理を待つ事象とは、ほかの `max_repair` のない事象の戻る側と戻らない側の分け方をうまく選ぶと、その事象を戻らない側から戻る側へ動かすだけで、`T > rto` が `T <= rto` に変わる事象です。分け方を試すのは 12 個までです。それを超えるときは、`max_repair` のない故障事象をすべて出します。
+
 ## 性質
 
 <!-- constrained-by ./temporal.md#遷移系 -->
@@ -212,7 +248,7 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 | `Syntax` | エラー | 字句または構文の誤り。次の行頭から読み直し、続きの誤りも報告する |
 | `UnknownKind` | エラー | 宣言の kind が 6 つ (`profile` を含む) のどれでもない。組み込みモジュールに `profile` 以外の項目がある |
 | `UnknownClause` | エラー | kind に許されない節 |
-| `InvalidClause` | エラー | 節の値が型に合わない、プロファイルの `of` がない、または `as_of` が日付でない、節が重複している、`mode failover` でないロールの `fencing`、または `partition` というレベル名 |
+| `InvalidClause` | エラー | 節の値が型に合わない、プロファイルの `of` がない、または `as_of` が日付でない、節が重複している、`mode failover` でないロールの `fencing`、`partition` というレベル名、または `rto` のないサービスへの `meets_rto` |
 | `UnknownPredicate` | エラー | 述語の名前がない。性質の形の名前を `property` なしで書いた場合も含む |
 | `UnknownMethod` | エラー | 述語にないチェーンメソッド |
 | `UnknownReference` | エラー | 宣言のない名前、宣言のない `level`、`import` していないモジュールの修飾名 |
@@ -225,7 +261,7 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 | `RoleUnderfilled` | エラー | `needs` がメンバー数を超えるロール |
 | `PrimaryMissing` | エラー | `mode failover` なのに `.primary()` がないロール |
 | `PrimaryAmbiguous` | エラー | `.primary()` が 2 つ以上あるロール |
-| `RtoMissing` | エラー | `mode failover` なのに `rto` がないロール |
+| `SwitchoverMissing` | エラー | `mode failover` なのに `switchover` がないロール |
 | `FailoverNeedsOne` | エラー | `mode failover` なのに `needs` が 1 でないロール |
 | `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
 | `OrphanComponent` | 警告 | どのロールにも属さないコンポーネント |
@@ -241,4 +277,4 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 // expect: slo Checkout met; tolerates(Checkout, 1).over(zone) met; survives(Checkout, LoseAz1) met
 ```
 
-項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`survives(S, Sc)`、`tolerates(S, n)` (`.over(level)` 付きも可)、`property <Id>` のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。
+項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`survives(S, Sc)`、`tolerates(S, n)` (`.over(level)` 付きも可)、`meets_rto(S, Sc)`、`property <Id>` のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。

@@ -36,7 +36,7 @@ profile SmallVm "社内標準の VM" of component
 import aws
 
 component Db1 "RDS (1a)" type rdbms  from aws.RdsSingleAz  mtbf "2000h" mttr "1h"
-role Database "注文 DB"  needs 1  mode failover  rto "60s"  from aws.RdsMultiAz
+role Database "注文 DB"  needs 1  mode failover  switchover "60s"  from aws.RdsMultiAz
 ```
 
 - `from` は `component`、`role`、`domain` に書ける節です。値は、同じモデルのプロファイルの Id か、`import` したモジュールのプロファイルの修飾名 (`aws.RdsMultiAz`) です。
@@ -65,7 +65,7 @@ role Database "注文 DB"  needs 1  mode failover  rto "60s"  from aws.RdsMultiA
 | `type` | 入れる | 種別の名前で、計算は読まない |
 | `source`、`as_of` | 必ず入れる | 改定に追従するための出典と確認日 |
 | `estimate`、`mtbf`、`mttr` | 入れない | ベンダーは公表していない。推測で埋めると、根拠のない数値が判定に混ざる |
-| `rto`、`mode`、`needs` | 入れない | 構成で決まる値で、契約値ではない。フェイルオーバー時間の「典型値」も保証ではない |
+| `switchover`、`mode`、`needs` | 入れない | 構成で決まる値で、契約値ではない。フェイルオーバー時間の「典型値」も保証ではない |
 
 ### 値の確かめ方
 

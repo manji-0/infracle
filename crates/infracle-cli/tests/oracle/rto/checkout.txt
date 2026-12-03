@@ -1,0 +1,7 @@
+# 81 (service, failure set) pairs agree with the simulation and are monotone
+Checkout after LoseAz1: bound=never free=0
+Checkout after LoseApps: bound=7200 free=7200
+Checkout after LoseCache: bound=0 free=0
+meets_rto(Checkout, LoseAz1) notdecided waiting=Az1 mean=14400
+meets_rto(Checkout, LoseApps) unmet
+meets_rto(Checkout, LoseCache) met

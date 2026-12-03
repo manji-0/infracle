@@ -36,3 +36,14 @@ for f in failover failover-fenced failover-partition failover-partition-unfenced
       > "$tout/$f.faults$n.txt"
   done
 done
+
+# The recovery-time oracle (docs/rto.md): the prototype's time-stepped simulation, checked
+# against its closed form on every one- and two-event failure set and every scenario, then
+# T_bound and T_free for each service after each scenario and the verdict of each
+# `meets_rto`. It does not read --basis, so one file serves both. No pipe, so a crash of the
+# prototype stops the script instead of writing a short file.
+rout=crates/infracle-cli/tests/oracle/rto
+mkdir -p "$rout"
+for f in checkout checkout-fixed; do
+  python3 -I -B prototype/rto_proto.py "samples/checkout/$f.infra" > "$rout/$f.txt"
+done

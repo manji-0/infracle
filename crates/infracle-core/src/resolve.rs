@@ -159,7 +159,14 @@ fn valid_date(text: &str) -> bool {
     (1..=days).contains(&d)
 }
 
-const DOMAIN_CLAUSES: &[&str] = &["level", "estimate", "mtbf", "mttr", "description"];
+const DOMAIN_CLAUSES: &[&str] = &[
+    "level",
+    "estimate",
+    "mtbf",
+    "mttr",
+    "max_repair",
+    "description",
+];
 const COMPONENT_CLAUSES: &[&str] = &[
     "type",
     "scope",
@@ -167,15 +174,23 @@ const COMPONENT_CLAUSES: &[&str] = &[
     "estimate",
     "mtbf",
     "mttr",
+    "max_repair",
     "description",
 ];
-const ROLE_CLAUSES: &[&str] = &["sla", "needs", "mode", "rto", "fencing", "description"];
+const ROLE_CLAUSES: &[&str] = &[
+    "sla",
+    "needs",
+    "mode",
+    "switchover",
+    "fencing",
+    "description",
+];
 /// The level word that names network partitions in `.over(...)`, so a domain cannot use it.
 const PARTITION: &str = "partition";
 /// The nodes a property can read the state of.
 const FORMS: [&str; 3] = ["single_active", "always", "recovers"];
 const STATE_KINDS: &[&str] = &["domain", "component", "role", "service"];
-const SERVICE_CLAUSES: &[&str] = &["slo", "window", "description"];
+const SERVICE_CLAUSES: &[&str] = &["slo", "window", "rto", "description"];
 const SCENARIO_CLAUSES: &[&str] = &["description"];
 
 struct Clauses<'a> {
@@ -554,7 +569,7 @@ impl Resolver {
                     span,
                     needs,
                     failover,
-                    rto_hours: self.hours(clauses, "rto", false),
+                    switchover_hours: self.hours(clauses, "switchover", false),
                     sla: self.percent(clauses, "sla"),
                     fencing: fencing.as_deref() == Some("on"),
                     members: Vec::new(),
@@ -571,6 +586,7 @@ impl Resolver {
                     span,
                     slo: self.percent(clauses, "slo"),
                     window_hours: self.hours(clauses, "window", true),
+                    rto_hours: self.hours(clauses, "rto", false),
                     requires: Vec::new(),
                 };
                 self.model.services.push(service);
@@ -625,6 +641,7 @@ impl Resolver {
             estimate: self.percent(c, "estimate"),
             mtbf_hours: mtbf,
             mttr_hours: self.hours(c, "mttr", false),
+            max_repair_hours: self.hours(c, "max_repair", false),
         }
     }
 
@@ -702,7 +719,7 @@ impl Resolver {
         let call = &p.call;
         let name = call.name.name.as_str();
         let (arity, methods): (usize, &[(&str, usize)]) = match name {
-            "within" | "placed" | "survives" | "fails" => (2, &[]),
+            "within" | "placed" | "survives" | "fails" | "meets_rto" => (2, &[]),
             "fulfils" => (2, &[("primary", 0)]),
             "requires" => (2, &[("soft", 0)]),
             "tolerates" => (2, &[("over", 1)]),
@@ -721,7 +738,7 @@ impl Resolver {
                     Code::UnknownPredicate,
                     call.name.span,
                     format!(
-                        "unknown predicate `{name}`; expected within, placed, fulfils, requires, fails, survives or tolerates"
+                        "unknown predicate `{name}`; expected within, placed, fulfils, requires, fails, survives, meets_rto or tolerates"
                     ),
                 );
                 return;
@@ -802,6 +819,29 @@ impl Resolver {
                         _ => return,
                     };
                     self.model.scenarios[s.index()].fails.push(basic);
+                }
+            }
+            "meets_rto" => {
+                if let (Some(Node::Service(service)), Some(Node::Scenario(scenario))) = (
+                    self.node(&call.args[0], &["service"]),
+                    self.node(&call.args[1], &["scenario"]),
+                ) {
+                    if self.model.service(service).rto_hours.is_none() {
+                        self.err(
+                            Code::InvalidClause,
+                            p.span,
+                            format!(
+                                "`meets_rto` needs service `{}` to have an `rto` clause",
+                                self.model.service(service).name
+                            ),
+                        );
+                    } else {
+                        self.model.assertions.push(Assertion::MeetsRto {
+                            service,
+                            scenario,
+                            span: p.span,
+                        });
+                    }
                 }
             }
             "survives" => {
@@ -1109,7 +1149,7 @@ component Db1 "db1" type vm
 component Db2 "db2" type vm
 placed(Db1, Az1)
 placed(Db2, Az2)
-role Db "db" needs 1 mode failover rto "60s" fencing on
+role Db "db" needs 1 mode failover switchover "60s" fencing on
 fulfils(Db1, Db).primary()
 fulfils(Db2, Db)
 role Plain "plain" needs 1
@@ -1213,7 +1253,7 @@ property D "d"
 
     #[test]
     fn a_failover_role_needs_one_member() {
-        let (_, errs) = errors("role Two \"two\" needs 2 mode failover rto \"1m\"\nfulfils(Db1, Two).primary()\nfulfils(Db2, Two)\n");
+        let (_, errs) = errors("role Two \"two\" needs 2 mode failover switchover \"1m\"\nfulfils(Db1, Two).primary()\nfulfils(Db2, Two)\n");
         assert_eq!(errs, ["FailoverNeedsOne@1"]);
     }
 
@@ -1221,8 +1261,19 @@ property D "d"
     fn fencing_is_a_failover_clause_with_two_values() {
         let (_, errs) = errors("role P2 \"p\" needs 1 fencing on\nfulfils(Db1, P2)\n");
         assert_eq!(errs, ["InvalidClause@1"]);
-        let (_, errs) = errors("role F \"f\" needs 1 mode failover rto \"1m\" fencing maybe\nfulfils(Db1, F).primary()\n");
+        let (_, errs) = errors("role F \"f\" needs 1 mode failover switchover \"1m\" fencing maybe\nfulfils(Db1, F).primary()\n");
         assert_eq!(errs, ["InvalidClause@1"]);
+    }
+
+    #[test]
+    fn the_old_role_clause_name_is_an_unknown_clause() {
+        let (_, errs) = errors(
+            "role Old \"o\" needs 1 mode failover rto \"1m\"\nfulfils(Db1, Old).primary()\n",
+        );
+        assert!(
+            errs.iter().any(|e| e.starts_with("UnknownClause@")),
+            "{errs:?}"
+        );
     }
 
     #[test]

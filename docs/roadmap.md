@@ -110,7 +110,7 @@ pub enum Gate {
 設計レビューの主要指標を検証できるようにする段階です。範囲と方針は [metrics.md](./metrics.md) にあります。P7、P9、P10、P8 の順に進めます。
 
 - [x] P7 影響範囲と重要度
-- [ ] P9 RTO。設計は [rto.md](./rto.md)
+- [x] P9 RTO。設計は [rto.md](./rto.md)
 - [ ] P10 RPO (設計書と試作が先)
 - [ ] P8 停止の頻度と長さ
 
