@@ -17,6 +17,18 @@ impl ParseError {
     }
 }
 
+/// The clauses whose value is a comma-separated list of names, each with the word that may
+/// follow a name (`fulfils Database primary`, `requires Session soft`).
+pub const RELATION_CLAUSES: [(&str, Option<&str>); 7] = [
+    ("in", None),
+    ("fulfils", Some("primary")),
+    ("requires", Some("soft")),
+    ("backs_up", None),
+    ("fails", None),
+    ("destroys", None),
+    ("corrupts", None),
+];
+
 /// Words that end a clause list because they start the next statement.
 const STATEMENT_WORDS: [&str; 2] = ["module", "import"];
 
@@ -28,6 +40,7 @@ pub fn parse(file: FileId, text: &str) -> (File, Vec<ParseError>) {
         tokens,
         pos: 0,
         file,
+        errors: Vec::new(),
     };
     let mut out = File {
         id: file,
@@ -42,6 +55,7 @@ pub fn parse(file: FileId, text: &str) -> (File, Vec<ParseError>) {
             p.recover(start);
         }
     }
+    errors.append(&mut p.errors);
     (out, errors)
 }
 
@@ -49,6 +63,8 @@ struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     file: FileId,
+    /// Errors the parser reports and goes on from, without losing the declaration.
+    errors: Vec<ParseError>,
 }
 
 type Result<T> = std::result::Result<T, ParseError>;
@@ -190,31 +206,13 @@ impl Parser {
         let mut clauses = Vec::new();
         while self.starts_clause() {
             let name = self.ident("a clause name")?;
-            let (value, value_span) = match self.peek(0) {
-                Some(Tok::Ident(_)) => {
-                    let (path, span) = self.dotted("a clause value")?;
-                    let v = if path.contains('.') {
-                        Value::Path(path)
-                    } else {
-                        Value::Ident(path)
-                    };
-                    (v, span)
-                }
-                Some(Tok::Str(_) | Tok::Num(_)) => {
-                    let t = self.bump();
-                    let v = match t.tok {
-                        Tok::Str(s) => Value::Str(s),
-                        Tok::Num(s) => Value::Num(s),
-                        _ => unreachable!(),
-                    };
-                    (v, t.span)
-                }
-                _ => {
-                    return Err(ParseError::new(
-                        self.here(),
-                        format!("clause `{}` needs a value", name.name),
-                    ))
-                }
+            let relation = RELATION_CLAUSES.iter().find(|(n, _)| *n == name.name);
+            let (value, value_span) = if let Some((_, word)) = relation {
+                self.names(&name, *word)?
+            } else {
+                let parsed = self.value(&name)?;
+                self.stray_commas(&name);
+                parsed
             };
             span = span.to(value_span);
             clauses.push(Clause {
@@ -230,6 +228,90 @@ impl Parser {
             clauses,
             span,
         })
+    }
+
+    /// The value of a clause that is not a relation: a word, a dotted path, a string or a number.
+    fn value(&mut self, name: &Ident) -> Result<(Value, Span)> {
+        Ok(match self.peek(0) {
+            Some(Tok::Ident(_)) => {
+                let (path, span) = self.dotted("a clause value")?;
+                let v = if path.contains('.') {
+                    Value::Path(path)
+                } else {
+                    Value::Ident(path)
+                };
+                (v, span)
+            }
+            Some(Tok::Str(_) | Tok::Num(_) | Tok::Dur(_)) => {
+                let t = self.bump();
+                let v = match t.tok {
+                    Tok::Str(s) => Value::Str(s),
+                    Tok::Num(s) => Value::Num(s),
+                    Tok::Dur(s) => Value::Dur(s),
+                    _ => unreachable!(),
+                };
+                (v, t.span)
+            }
+            _ => {
+                return Err(ParseError::new(
+                    self.here(),
+                    format!("clause `{}` needs a value", name.name),
+                ))
+            }
+        })
+    }
+
+    /// The names of a relation clause: `A`, `A, B`, or `A primary, B` where the clause has a
+    /// word. Any other identifier after a name starts the next clause.
+    fn names(&mut self, clause: &Ident, word: Option<&str>) -> Result<(Value, Span)> {
+        let mut items: Vec<ListItem> = Vec::new();
+        loop {
+            let what = if items.is_empty() {
+                format!("clause `{}` needs a name", clause.name)
+            } else {
+                "expected a name after `,`".to_string()
+            };
+            let name = match self.peek(0) {
+                Some(Tok::Ident(_)) => self.ident("a name")?,
+                _ => return Err(ParseError::new(self.here(), what)),
+            };
+            let word = match (self.peek(0), word) {
+                (Some(Tok::Ident(w)), Some(m)) if w == m => Some(self.ident("a word")?),
+                _ => None,
+            };
+            items.push(ListItem { name, word });
+            if self.peek(0) == Some(&Tok::Comma) {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        let span = items[0].name.span.to(items[items.len() - 1].span());
+        Ok((Value::List(items), span))
+    }
+
+    /// A `,` after the value of a clause that takes one value is an error, but the
+    /// declaration is kept: the parser reports it, skips the extra values and goes on.
+    fn stray_commas(&mut self, clause: &Ident) {
+        if self.peek(0) != Some(&Tok::Comma) {
+            return;
+        }
+        self.errors.push(ParseError::new(
+            self.here(),
+            format!(
+                "clause `{}` takes one value; only `in`, `fulfils`, `requires`, `backs_up`, `fails`, `destroys` and `corrupts` take a list",
+                clause.name
+            ),
+        ));
+        while self.peek(0) == Some(&Tok::Comma) {
+            self.bump();
+            if matches!(
+                self.peek(0),
+                Some(Tok::Ident(_) | Tok::Str(_) | Tok::Num(_) | Tok::Dur(_))
+            ) {
+                self.bump();
+            }
+        }
     }
 
     fn label(&mut self) -> Result<String> {
@@ -394,17 +476,17 @@ mod tests {
     #[test]
     fn parses_decl_predicate_and_chain() {
         let (f, errs) = parse_str(
-            "module a.b\nrole R \"r\" needs 1 mode failover switchover \"60s\"\nfulfils(C, R).primary()\ntolerates(S, 2).over(zone)\n",
+            "module a.b\nrole R \"r\" needs 1 mode failover switchover 60s\nsurvives(S, C).over(zone)\ntolerates(S, 2).over(zone)\n",
         );
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(f.module.unwrap().path, "a.b");
         let Item::Decl(d) = &f.items[0] else { panic!() };
         assert_eq!(d.clauses.len(), 3);
-        assert_eq!(d.clauses[2].value, Value::Str("60s".into()));
+        assert_eq!(d.clauses[2].value, Value::Dur("60s".into()));
         let Item::Predicate(p) = &f.items[1] else {
             panic!()
         };
-        assert_eq!(p.chain[0].name.name, "primary");
+        assert_eq!(p.chain[0].name.name, "over");
         let Item::Predicate(p) = &f.items[2] else {
             panic!()
         };
@@ -430,6 +512,81 @@ mod tests {
         assert_eq!(d.clauses.len(), 2);
         let Item::Decl(d) = &f.items[1] else { panic!() };
         assert_eq!(d.clauses[0].value, Value::Ident("P".into()));
+    }
+
+    /// The names of a list clause, each with its word.
+    fn list(v: &Value) -> Vec<(String, Option<String>)> {
+        let Value::List(items) = v else {
+            panic!("not a list: {v:?}")
+        };
+        items
+            .iter()
+            .map(|i| (i.name.name.clone(), i.word.as_ref().map(|w| w.name.clone())))
+            .collect()
+    }
+
+    #[test]
+    fn relation_clauses_take_comma_lists_with_the_words_primary_and_soft() {
+        let (f, errs) = parse_str(
+            "component C \"c\" type vm in Az1, Az2 fulfils Db primary, Web requires Net soft, Dns\nrole R \"r\"\n",
+        );
+        assert!(errs.is_empty(), "{errs:?}");
+        let Item::Decl(d) = &f.items[0] else { panic!() };
+        let clauses: Vec<_> = d.clauses.iter().map(|c| c.name.name.as_str()).collect();
+        assert_eq!(clauses, ["type", "in", "fulfils", "requires"]);
+        assert_eq!(list(&d.clauses[1].value).len(), 2);
+        assert_eq!(
+            list(&d.clauses[2].value),
+            [("Db".into(), Some("primary".into())), ("Web".into(), None)]
+        );
+        assert_eq!(
+            list(&d.clauses[3].value),
+            [("Net".into(), Some("soft".into())), ("Dns".into(), None)]
+        );
+        assert_eq!(f.items.len(), 2);
+    }
+
+    #[test]
+    fn a_word_belongs_to_one_clause_only() {
+        // `soft` after a `fulfils` name is not a word: it starts a clause, which has no value.
+        let (_, errs) = parse_str("component C \"c\" fulfils Db soft\n");
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        let (f, errs) = parse_str("component C \"c\" in Az1 fulfils Db primary\n");
+        assert!(errs.is_empty(), "{errs:?}");
+        let Item::Decl(d) = &f.items[0] else { panic!() };
+        assert_eq!(list(&d.clauses[0].value), [("Az1".into(), None)]);
+    }
+
+    #[test]
+    fn a_list_ends_where_the_next_statement_starts() {
+        let (f, errs) = parse_str(
+            "service S \"s\" requires A, B\nsurvives(S, X)\nscenario X \"x\" fails A\nmodule m\n",
+        );
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(f.items.len(), 3);
+        assert!(f.module.is_some());
+    }
+
+    #[test]
+    fn a_comma_after_a_value_clause_is_one_error_and_the_declaration_is_kept() {
+        let (f, errs) = parse_str("component C \"c\" sla 99.9, 99.5 type vm\nrole R \"r\"\n");
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].message.contains("takes one value"), "{errs:?}");
+        let Item::Decl(d) = &f.items[0] else { panic!() };
+        assert_eq!(d.clauses.len(), 2);
+        assert_eq!(f.items.len(), 2);
+    }
+
+    #[test]
+    fn a_list_needs_a_name_after_each_comma() {
+        for text in [
+            "component C \"c\" in\n",
+            "component C \"c\" in Az1,\n",
+            "component C \"c\" in , Az1\n",
+        ] {
+            let (_, errs) = parse_str(text);
+            assert_eq!(errs.len(), 1, "{text}: {errs:?}");
+        }
     }
 
     #[test]
@@ -504,7 +661,7 @@ mod tests {
 
     #[test]
     fn reports_every_error_and_recovers_at_line_starts() {
-        let (f, errs) = parse_str("component A\nrole R \"r\"\n@\nplaced(A,\n)\nrole S \"s\"\n");
+        let (f, errs) = parse_str("component A\nrole R \"r\"\n@\nsurvives(A,\n)\nrole S \"s\"\n");
         assert_eq!(errs.len(), 4, "{errs:?}");
         assert_eq!(f.items.len(), 2);
     }

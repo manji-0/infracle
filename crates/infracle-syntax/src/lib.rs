@@ -9,8 +9,8 @@ mod parser;
 mod span;
 
 pub use ast::{
-    Arg, Call, Clause, Decl, Expr, ExprKind, File, Ident, Import, Item, ModuleDecl, Predicate,
-    PropertyDecl, Value,
+    Arg, Call, Clause, Decl, Expr, ExprKind, File, Ident, Import, Item, ListItem, ModuleDecl,
+    Predicate, PropertyDecl, Value,
 };
-pub use parser::{parse, ParseError};
+pub use parser::{parse, ParseError, RELATION_CLAUSES};
 pub use span::{FileId, Location, SourceMap, Span};

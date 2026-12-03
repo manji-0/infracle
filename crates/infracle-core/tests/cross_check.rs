@@ -37,38 +37,85 @@ impl Rng {
     }
 }
 
+/// One role as drawn: failover with its fencing, or k-of-n, over members in the order they
+/// were drawn, and the lower role it requires.
+struct RoleDraw {
+    /// `Some(fencing)` for a failover role. Its first member is the primary.
+    fencing: Option<&'static str>,
+    needs: usize,
+    members: Vec<usize>,
+    requires: Option<Need>,
+}
+
+/// A dependency on a lower role, as `requires R<role>` with `soft` when it is.
+#[derive(Clone, Copy)]
+struct Need {
+    role: usize,
+    soft: bool,
+}
+
+impl Need {
+    fn text(self) -> String {
+        format!("R{}{}", self.role, if self.soft { " soft" } else { "" })
+    }
+}
+
+/// `in`, `fulfils` and `requires` clauses of component `c`: the roles that list it as a member
+/// (in role order, the primary of a failover role marked) and the role it requires. A role's
+/// members come out in component order, since the components declare the roles they fulfil.
+fn component_clauses(c: usize, roles: &[RoleDraw], requires: Option<Need>) -> String {
+    let fulfils: Vec<String> = roles
+        .iter()
+        .enumerate()
+        .filter(|(_, role)| role.members.contains(&c))
+        .map(|(r, role)| {
+            let primary = role.fencing.is_some() && role.members[0] == c;
+            format!("R{r}{}", if primary { " primary" } else { "" })
+        })
+        .collect();
+    let mut text = String::new();
+    if !fulfils.is_empty() {
+        text += &format!("  fulfils {}", fulfils.join(", "));
+    }
+    if let Some(dep) = requires {
+        text += &format!("  requires {}", dep.text());
+    }
+    text
+}
+
 /// A model with zones, components placed in them, roles over random members (about half of
 /// them failover), `requires` edges that only point at lower roles, and one service.
+///
+/// The model is drawn first and written afterwards, because a component declares the roles it
+/// fulfils and the domains it is in.
 fn random_model(seed: u64) -> String {
     let mut rng = Rng(seed);
-    let mut text = String::new();
     let zones = rng.between(2, 4);
     let comps = rng.between(4, 8);
-    let roles = rng.between(2, 4);
+    let nroles = rng.between(2, 4);
     let region = rng.chance(40);
-    for z in 0..zones {
-        text += &format!("domain Z{z} \"z\" level zone\n");
-    }
-    if region {
-        text += "domain Reg \"r\" level region\n";
-        for z in 0..zones {
-            text += &format!("within(Z{z}, Reg)\n");
-        }
-    }
-    for c in 0..comps {
-        let zone = if rng.chance(75) {
-            c % zones
-        } else {
-            rng.between(0, zones - 1)
-        };
-        text += &format!("component C{c} \"c\" type vm\nplaced(C{c}, Z{zone})\n");
-        if rng.chance(10) {
-            text += &format!("placed(C{c}, Z{})\n", rng.between(0, zones - 1));
-        }
-    }
+    // A component is in one zone, and now and then in a second one too.
+    let placed: Vec<Vec<usize>> = (0..comps)
+        .map(|c| {
+            let zone = if rng.chance(75) {
+                c % zones
+            } else {
+                rng.between(0, zones - 1)
+            };
+            let mut placed = vec![zone];
+            if rng.chance(10) {
+                let second = rng.between(0, zones - 1);
+                if second != zone {
+                    placed.push(second);
+                }
+            }
+            placed
+        })
+        .collect();
     // The lowest role each component belongs to bounds the roles it may require.
-    let mut lowest = vec![roles; comps];
-    for r in 0..roles {
+    let mut lowest = vec![nroles; comps];
+    let mut roles: Vec<RoleDraw> = Vec::new();
+    for r in 0..nroles {
         let size = rng.between(2, comps.min(4));
         let mut members: Vec<usize> = Vec::new();
         while members.len() < size {
@@ -77,50 +124,78 @@ fn random_model(seed: u64) -> String {
                 members.push(c);
             }
         }
-        if rng.chance(60) {
-            let fencing = if rng.chance(50) { "on" } else { "off" };
-            text += &format!(
-                "role R{r} \"r\" needs 1 mode failover switchover \"1m\" fencing {fencing}\n"
-            );
-            text += &format!("fulfils(C{}, R{r}).primary()\n", members[0]);
-            members
-                .iter()
-                .skip(1)
-                .for_each(|c| text += &format!("fulfils(C{c}, R{r})\n"));
+        let (fencing, needs) = if rng.chance(60) {
+            (Some(if rng.chance(50) { "on" } else { "off" }), 1)
         } else {
-            text += &format!(
-                "role R{r} \"r\" needs {}\n",
-                rng.between(1, members.len() / 2 + 1)
-            );
-            members
-                .iter()
-                .for_each(|c| text += &format!("fulfils(C{c}, R{r})\n"));
-        }
+            (None, rng.between(1, members.len() / 2 + 1))
+        };
         for &c in &members {
             lowest[c] = lowest[c].min(r);
         }
-        if r > 0 && rng.chance(25) {
-            text += &format!("requires(R{r}, R{})\n", rng.between(0, r - 1));
-        }
+        let requires = (r > 0 && rng.chance(25)).then(|| Need {
+            role: rng.between(0, r - 1),
+            soft: false,
+        });
+        roles.push(RoleDraw {
+            fencing,
+            needs,
+            members,
+            requires,
+        });
     }
-    for (c, &low) in lowest.iter().enumerate() {
-        if low > 0 && rng.chance(30) {
-            let soft = if rng.chance(20) { ".soft()" } else { "" };
-            text += &format!("requires(C{c}, R{}){soft}\n", rng.between(0, low - 1));
-        }
-    }
-    text += "service S \"s\"\n";
-    let wanted = rng.between(1, roles.min(2));
+    let comp_requires: Vec<Option<Need>> = lowest
+        .iter()
+        .map(|&low| {
+            (low > 0 && rng.chance(30)).then(|| {
+                let soft = rng.chance(20);
+                Need {
+                    role: rng.between(0, low - 1),
+                    soft,
+                }
+            })
+        })
+        .collect();
+    let wanted = rng.between(1, nroles.min(2));
     let mut required: Vec<usize> = Vec::new();
     while required.len() < wanted {
-        let r = rng.between(0, roles - 1);
+        let r = rng.between(0, nroles - 1);
         if !required.contains(&r) {
             required.push(r);
         }
     }
-    required
-        .iter()
-        .for_each(|r| text += &format!("requires(S, R{r})\n"));
+
+    let mut text = String::new();
+    let parent = if region { "  in Reg" } else { "" };
+    for z in 0..zones {
+        text += &format!("domain Z{z} \"z\" level zone{parent}\n");
+    }
+    if region {
+        text += "domain Reg \"r\" level region\n";
+    }
+    for (c, zones) in placed.iter().enumerate() {
+        let zones: Vec<String> = zones.iter().map(|z| format!("Z{z}")).collect();
+        text += &format!(
+            "component C{c} \"c\" type vm  in {}{}\n",
+            zones.join(", "),
+            component_clauses(c, &roles, comp_requires[c])
+        );
+    }
+    for (r, role) in roles.iter().enumerate() {
+        match role.fencing {
+            Some(fencing) => {
+                text += &format!(
+                    "role R{r} \"r\" needs 1 mode failover switchover 1m fencing {fencing}"
+                );
+            }
+            None => text += &format!("role R{r} \"r\" needs {}", role.needs),
+        }
+        if let Some(dep) = role.requires {
+            text += &format!("  requires {}", dep.text());
+        }
+        text += "\n";
+    }
+    let required: Vec<String> = required.iter().map(|r| format!("R{r}")).collect();
+    text += &format!("service S \"s\"  requires {}\n", required.join(", "));
     for n in 1..=2 {
         text += &format!("tolerates(S, {n}).over(zone)\n");
         text += &format!("property P{n} \"p\"\n  recovers(S).over(zone).faults({n})\n");
@@ -168,7 +243,6 @@ fn recovery_without_repair_is_tolerance_on_random_models() {
             failover_paths += 1;
         }
     }
-    // A generator that never meets or never breaks the property would test nothing.
     assert!(met >= 150 && unmet >= 150, "met {met}, unmet {unmet}");
     assert!(
         failover_paths >= 250,
@@ -190,7 +264,7 @@ const INTERVALS: [&str; 3] = ["1h", "90m", "3h"];
 const RETENTIONS: [&str; 6] = ["30m", "1h", "2h", "4h", "7h", "12h"];
 const DETECTIONS: [&str; 5] = ["0s", "30m", "1h", "3h", "6h"];
 
-/// A model for recovery times: a three-deep `within` chain (region, data centre, rack),
+/// A model for recovery times: a three-deep `in` chain (region, data centre, rack),
 /// components placed in racks or data centres, roles that are failover or k-of-n up to n,
 /// `requires` edges (some soft) pointing at lower roles, and a service over one to three
 /// roles. About a third of the domains and components have no `max_repair`. Some failover roles
@@ -198,50 +272,44 @@ const DETECTIONS: [&str; 5] = ["0s", "30m", "1h", "3h", "6h"];
 /// The replication and backup choices come from a second stream, so the structure above is the
 /// one a model without them would have. The backups' intervals and retentions, and the two
 /// scenarios `Corrupt0` and `Corrupt1` that corrupt one or two replicated roles, come from a third.
+///
+/// The model is drawn first and written afterwards, because a component declares the roles it
+/// fulfils and the domains it is in.
 fn random_timed_model(seed: u64) -> String {
     let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x5851_F42D);
     let mut data = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x1357_9BDF);
     let mut corr = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) ^ 0x2468_ACE0);
     let mut replicated: Vec<usize> = Vec::new();
-    let mut text = String::new();
     let repair = |rng: &mut Rng, percent: u64| {
         if rng.chance(percent) {
-            format!(
-                " max_repair \"{}\"",
-                REPAIRS[rng.between(0, REPAIRS.len() - 1)]
-            )
+            format!(" max_repair {}", REPAIRS[rng.between(0, REPAIRS.len() - 1)])
         } else {
             String::new()
         }
     };
     let dcs = rng.between(2, 3);
     let racks = rng.between(3, 5);
-    text += &format!("domain Reg \"r\" level region{}\n", repair(&mut rng, 50));
-    for d in 0..dcs {
-        text += &format!(
-            "domain Dc{d} \"d\" level dc{}\nwithin(Dc{d}, Reg)\n",
-            repair(&mut rng, 50)
-        );
-    }
-    for k in 0..racks {
-        text += &format!(
-            "domain Rk{k} \"k\" level rack{}\nwithin(Rk{k}, Dc{})\n",
-            repair(&mut rng, 60),
-            k % dcs
-        );
-    }
+    let reg_repair = repair(&mut rng, 50);
+    let dc_repairs: Vec<String> = (0..dcs).map(|_| repair(&mut rng, 50)).collect();
+    let rack_repairs: Vec<String> = (0..racks).map(|_| repair(&mut rng, 60)).collect();
     let comps = rng.between(5, 9);
-    for c in 0..comps {
-        text += &format!("component C{c} \"c\" type vm{}\n", repair(&mut rng, 65));
-        if rng.chance(80) {
-            text += &format!("placed(C{c}, Rk{})\n", rng.between(0, racks - 1));
-        } else {
-            text += &format!("placed(C{c}, Dc{})\n", rng.between(0, dcs - 1));
-        }
-    }
-    let roles = rng.between(2, 4);
-    let mut lowest = vec![roles; comps];
-    for r in 0..roles {
+    let placed: Vec<(String, String)> = (0..comps)
+        .map(|_| {
+            let figures = repair(&mut rng, 65);
+            let place = if rng.chance(80) {
+                format!("Rk{}", rng.between(0, racks - 1))
+            } else {
+                format!("Dc{}", rng.between(0, dcs - 1))
+            };
+            (figures, place)
+        })
+        .collect();
+    let nroles = rng.between(2, 4);
+    let mut lowest = vec![nroles; comps];
+    let mut roles: Vec<RoleDraw> = Vec::new();
+    // The switchover and replication text of each failover role.
+    let mut failover_text: Vec<String> = Vec::new();
+    for r in 0..nroles {
         let size = rng.between(2, comps.min(4));
         let mut members: Vec<usize> = Vec::new();
         while members.len() < size {
@@ -250,47 +318,55 @@ fn random_timed_model(seed: u64) -> String {
                 members.push(c);
             }
         }
-        if rng.chance(50) {
+        let (fencing, needs) = if rng.chance(50) {
             let sw = SWITCHOVERS[rng.between(0, SWITCHOVERS.len() - 1)];
             let replication = if data.chance(60) {
                 replicated.push(r);
                 match data.between(0, 2) {
                     0 => " replication sync",
-                    1 => " replication async max_lag \"30s\"",
+                    1 => " replication async max_lag 30s",
                     _ => " replication none",
                 }
             } else {
                 ""
             };
-            text += &format!(
-                "role R{r} \"r\" needs 1 mode failover switchover \"{sw}\"{replication}\n"
-            );
-            text += &format!("fulfils(C{}, R{r}).primary()\n", members[0]);
-            members
-                .iter()
-                .skip(1)
-                .for_each(|c| text += &format!("fulfils(C{c}, R{r})\n"));
+            failover_text.push(format!(" mode failover switchover {sw}{replication}"));
+            (Some("off"), 1)
         } else {
-            text += &format!("role R{r} \"r\" needs {}\n", rng.between(1, size));
-            members
-                .iter()
-                .for_each(|c| text += &format!("fulfils(C{c}, R{r})\n"));
-        }
+            failover_text.push(String::new());
+            (None, rng.between(1, size))
+        };
         for &c in &members {
             lowest[c] = lowest[c].min(r);
         }
-        if r > 0 && rng.chance(35) {
-            let soft = if rng.chance(25) { ".soft()" } else { "" };
-            text += &format!("requires(R{r}, R{}){soft}\n", rng.between(0, r - 1));
-        }
+        let requires = (r > 0 && rng.chance(35)).then(|| {
+            let soft = rng.chance(25);
+            Need {
+                role: rng.between(0, r - 1),
+                soft,
+            }
+        });
+        roles.push(RoleDraw {
+            fencing,
+            needs,
+            members,
+            requires,
+        });
     }
-    for (c, &low) in lowest.iter().enumerate() {
-        if low > 0 && rng.chance(35) {
-            let soft = if rng.chance(25) { ".soft()" } else { "" };
-            text += &format!("requires(C{c}, R{}){soft}\n", rng.between(0, low - 1));
-        }
-    }
-    let mut backups = 0;
+    let comp_requires: Vec<Option<Need>> = lowest
+        .iter()
+        .map(|&low| {
+            (low > 0 && rng.chance(35)).then(|| {
+                let soft = rng.chance(25);
+                Need {
+                    role: rng.between(0, low - 1),
+                    soft,
+                }
+            })
+        })
+        .collect();
+    // Backup components: where each is, what it restores in, and what role it backs up.
+    let mut backups: Vec<(String, String, String, usize)> = Vec::new();
     for &r in &replicated {
         for _ in 0..data.between(0, 2) {
             let place = if data.chance(70) {
@@ -300,46 +376,78 @@ fn random_timed_model(seed: u64) -> String {
             };
             let restore = if data.chance(60) {
                 format!(
-                    " max_restore \"{}\"",
+                    " max_restore {}",
                     RESTORES[data.between(0, RESTORES.len() - 1)]
                 )
             } else {
                 String::new()
             };
-            text += &format!(
-                "component B{backups} \"b\" type s3 backup_interval \"{}\" retention \"{}\"{}{restore}\nplaced(B{backups}, {place})\nbacks_up(B{backups}, R{r})\n",
-                INTERVALS[corr.between(0, INTERVALS.len() - 1)],
-                RETENTIONS[corr.between(0, RETENTIONS.len() - 1)],
-                repair(&mut data, 50)
-            );
-            backups += 1;
+            let interval = INTERVALS[corr.between(0, INTERVALS.len() - 1)];
+            let retention = RETENTIONS[corr.between(0, RETENTIONS.len() - 1)];
+            backups.push((
+                format!(
+                    " backup_interval {interval} retention {retention}{}",
+                    repair(&mut data, 50)
+                ),
+                restore,
+                place,
+                r,
+            ));
         }
     }
-    text += "service S \"s\"\n";
-    for r in 0..roles {
+    let mut served: Vec<String> = Vec::new();
+    for r in 0..nroles {
         if r == 0 || rng.chance(50) {
-            let soft = if r > 0 && rng.chance(20) {
-                ".soft()"
-            } else {
-                ""
-            };
-            text += &format!("requires(S, R{r}){soft}\n");
+            let soft = r > 0 && rng.chance(20);
+            served.push(format!("R{r}{}", if soft { " soft" } else { "" }));
         }
     }
+
+    let mut text = String::new();
+    text += &format!("domain Reg \"r\" level region{reg_repair}\n");
+    for (d, repair) in dc_repairs.iter().enumerate() {
+        text += &format!("domain Dc{d} \"d\" level dc{repair}  in Reg\n");
+    }
+    for (k, repair) in rack_repairs.iter().enumerate() {
+        text += &format!("domain Rk{k} \"k\" level rack{repair}  in Dc{}\n", k % dcs);
+    }
+    for (c, (figures, place)) in placed.iter().enumerate() {
+        text += &format!(
+            "component C{c} \"c\" type vm{figures}  in {place}{}\n",
+            component_clauses(c, &roles, comp_requires[c])
+        );
+    }
+    for (n, (repair, restore, place, r)) in backups.iter().enumerate() {
+        text +=
+            &format!("component B{n} \"b\" type s3{repair}{restore}  in {place}  backs_up R{r}\n");
+    }
+    for (r, role) in roles.iter().enumerate() {
+        match role.fencing {
+            Some(_) => text += &format!("role R{r} \"r\" needs 1{}", failover_text[r]),
+            None => text += &format!("role R{r} \"r\" needs {}", role.needs),
+        }
+        if let Some(dep) = role.requires {
+            text += &format!("  requires {}", dep.text());
+        }
+        text += "\n";
+    }
+    text += &format!("service S \"s\"  requires {}\n", served.join(", "));
     if !replicated.is_empty() {
         for k in 0..2 {
-            text += &format!(
-                "scenario Corrupt{k} \"c\" max_detection \"{}\"\n",
-                DETECTIONS[corr.between(0, DETECTIONS.len() - 1)]
-            );
-            let mut roles: Vec<usize> = Vec::new();
+            let detection = DETECTIONS[corr.between(0, DETECTIONS.len() - 1)];
+            let mut hit: Vec<usize> = Vec::new();
             for _ in 0..corr.between(1, 2) {
                 let r = replicated[corr.between(0, replicated.len() - 1)];
-                if !roles.contains(&r) {
-                    roles.push(r);
-                    text += &format!("corrupts(Corrupt{k}, R{r})\n");
+                if !hit.contains(&r) {
+                    hit.push(r);
                 }
             }
+            let list: Vec<String> = hit.iter().map(|r| format!("R{r}")).collect();
+            text += &format!(
+                "scenario Corrupt{k} \"c\"  max_detection {detection}  corrupts {}
+",
+                list.join(", ")
+            );
         }
     }
     text
@@ -661,7 +769,6 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
             }
         }
     }
-    // A generator whose cases all end the same way tests one branch of the rule.
     assert!(seen.never >= 100, "never {}", seen.never);
     assert!(seen.zero >= 200, "zero {}", seen.zero);
     assert!(

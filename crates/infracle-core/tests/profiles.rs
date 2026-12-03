@@ -10,10 +10,10 @@ const FX: Module = Module {
     name: "fx",
     source: r#"module fx
 profile Vm "plain vm" of component
-  type vm  sla 99.5  estimate 99  mtbf "720h"  mttr "45m"
+  type vm  sla 99.5  estimate 99  mtbf 720h  mttr 45m
   source "https://example.invalid/sla"  as_of "2026-12-03"
 profile Pair "failover pair" of role
-  needs 1  mode failover  switchover "60s"  sla 99.9
+  needs 1  mode failover  switchover 60s  sla 99.9
   source "https://example.invalid/sla"  as_of "2026-03-01"
 "#,
 };
@@ -60,18 +60,9 @@ fn render(model: &infracle_core::Model, diags: &[Diagnostic]) -> String {
 }
 
 const SHAPE: &str = r#"
-placed(Db1, Az1)
-placed(Db2, Az2)
-placed(App, Az1)
-fulfils(Db1, Database).primary()
-fulfils(Db2, Database)
-fulfils(App, Web)
-role Web "web" needs 1 sla 99.9
-service Orders "orders" slo 99.9
-requires(Orders, Web)
-requires(Web, Database)
-scenario LoseAz1 "az1 down"
-fails(LoseAz1, Az1)
+role Web "web" needs 1 sla 99.9  requires Database
+service Orders "orders" slo 99.9  requires Web
+scenario LoseAz1 "az1 down"  fails Az1
 survives(Orders, LoseAz1)
 tolerates(Orders, 1).over(zone)
 property NoSplitBrain "one primary"
@@ -88,19 +79,19 @@ profile Zone "zone" of domain level zone estimate 99.95
 profile Own "own vm" of component type vm estimate 98
 domain Az1 "a" from Zone
 domain Az2 "b" from Zone  estimate 99.5
-component Db1 "d1" from fx.Vm  mtbf "2000h"
-component Db2 "d2" from fx.Vm  estimate 98
-component App "app" from Own  sla 99.5
+component Db1 "d1" from fx.Vm  mtbf 2000h  in Az1  fulfils Database primary
+component Db2 "d2" from fx.Vm  estimate 98  in Az2  fulfils Database
+component App "app" from Own  sla 99.5  in Az1  fulfils Web
 role Database "db" from fx.Pair  fencing on
 {SHAPE}"#
     );
     let written_out = format!(
         r#"domain Az1 "a" level zone estimate 99.95
 domain Az2 "b" level zone estimate 99.5
-component Db1 "d1" type vm sla 99.5 estimate 99 mtbf "2000h" mttr "45m"
-component Db2 "d2" type vm sla 99.5 estimate 98 mtbf "720h" mttr "45m"
-component App "app" type vm estimate 98 sla 99.5
-role Database "db" needs 1 mode failover switchover "60s" sla 99.9 fencing on
+component Db1 "d1" type vm sla 99.5 estimate 99 mtbf 2000h mttr 45m  in Az1  fulfils Database primary
+component Db2 "d2" type vm sla 99.5 estimate 98 mtbf 720h mttr 45m  in Az2  fulfils Database
+component App "app" type vm estimate 98 sla 99.5  in Az1  fulfils Web
+role Database "db" needs 1 mode failover switchover 60s sla 99.9 fencing on
 {SHAPE}"#
     );
     let got = outputs(&with_profiles);
@@ -182,6 +173,11 @@ fn one_diagnostic_for_each_mistake() {
             "a profile id used twice",
             "profile P \"p\" of component\ncomponent P \"c\" type vm\n",
             "DuplicateDeclaration@2:11",
+        ),
+        (
+            "a relation clause on a profile",
+            "profile P \"p\" of component in Az1\n",
+            "UnknownClause@1:28",
         ),
         (
             "a clause the profile's kind lacks",

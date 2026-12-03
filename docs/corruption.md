@@ -20,7 +20,7 @@
 
 | 追加 | 付く先 | 値 | 意味 |
 |---|---|---|---|
-| 述語 `corrupts(Scenario, Role)` | | | シナリオで、ロールのデータが論理的に壊れる |
+| 節 `corrupts` | `scenario` | ロールの並び | シナリオで、ロールのデータが論理的に壊れる |
 | 節 `max_detection` | `scenario` | 時間 | 破損が起きてから気づくまでの時間の上限。0 以上 |
 | 節 `retention` | `component` | 時間 | バックアップを消さずに残す時間の下限。0 以上 |
 
@@ -31,11 +31,10 @@
 - `retention` は `UnusedBackupClause` の対象に入れます。`backs_up` しないコンポーネントの `retention` は、どの検査も読まないからです。
 
 ```text
-component Snap "スナップショット (S3)" type s3 backup_interval "24h" retention "7d" max_restore "10m"
-backs_up(Snap, Database)
+component Snap "スナップショット (S3)" type s3 backup_interval 24h retention 7d max_restore 10m
+  in Tokyo  backs_up Database
 
-scenario BadMigration "誤ったマイグレーション" max_detection "6h"
-corrupts(BadMigration, Database)
+scenario BadMigration "誤ったマイグレーション" max_detection 6h  corrupts Database
 
 meets_rpo(Checkout, BadMigration)
 meets_rto(Checkout, BadMigration)
@@ -124,18 +123,18 @@ meets_rto(Checkout, BadMigration): met  (recovers at 10m by restore of Database 
 
 ## 例で確かめる値
 
-`samples/rpo/checkout-restore.infra` に、`retention` と破損のシナリオを足したモデルで、期待する値を手で求めました。`Snap` は `backup_interval "24h"`、`max_restore "10m"` で、`Checkout` は `rto "15m"`、`rpo "5m"` です。`Snap` は停止しないので、`T(Snap)` は 0 です。
+`samples/rpo/checkout-restore.infra` に、`retention` と破損のシナリオを足したモデルで、期待する値を手で求めました。`Snap` は `backup_interval 24h`、`max_restore 10m` で、`Checkout` は `rto 15m`、`rpo 5m` です。`Snap` は停止しないので、`T(Snap)` は 0 です。
 
 | 行 | 変更 | 使えるバックアップ | 損失 | `rpo` | 復旧時刻 | `rto` |
 |---|---|---|---|---|---|---|
-| 1 | `retention "7d"`、`max_detection "6h"` | `Snap` | 30h | unmet | 10m | met |
-| 2 | `retention "30h"` (等号) | `Snap` | 30h | unmet | 10m | met |
-| 3 | `retention "29h"` | なし | 上限なし | unmet | 戻らない | unmet |
-| 4 | 行 1 に `destroys(Sc, Snap)` | なし | 上限なし | unmet | 戻らない | unmet |
-| 5 | 行 1 に `Pitr` (`backup_interval "5m"`、`retention "7d"`、`max_restore "30m"`) | `Snap`、`Pitr` | 6h5m (`Pitr`) | unmet | 10m (`Snap`) | met |
-| 6 | 行 5 で `max_detection "0s"` | `Snap`、`Pitr` | 5m (`Pitr`) | met | 10m (`Snap`) | met |
-| 7 | 行 1 で `Database` を `replication async max_lag "5s"` | `Snap` | 30h | unmet | 10m | met |
-| 8 | `retention "12h"`、`max_detection "0s"` | なし | 上限なし | unmet | 戻らない | unmet |
+| 1 | `retention 7d`、`max_detection 6h` | `Snap` | 30h | unmet | 10m | met |
+| 2 | `retention 30h` (等号) | `Snap` | 30h | unmet | 10m | met |
+| 3 | `retention 29h` | なし | 上限なし | unmet | 戻らない | unmet |
+| 4 | 行 1 に `destroys Snap` (シナリオの節) | なし | 上限なし | unmet | 戻らない | unmet |
+| 5 | 行 1 に `Pitr` (`backup_interval 5m`、`retention 7d`、`max_restore 30m`) | `Snap`、`Pitr` | 6h5m (`Pitr`) | unmet | 10m (`Snap`) | met |
+| 6 | 行 5 で `max_detection 0s` | `Snap`、`Pitr` | 5m (`Pitr`) | met | 10m (`Snap`) | met |
+| 7 | 行 1 で `Database` を `replication async max_lag 5s` | `Snap` | 30h | unmet | 10m | met |
+| 8 | `retention 12h`、`max_detection 0s` | なし | 上限なし | unmet | 戻らない | unmet |
 
 - 行 2 は等号の境界です。行 3 は 1 時間足りず、清浄なバックアップが消えている場合があります。
 - 行 5 は、`meets_rpo` と `meets_rto` が違うバックアップを選ぶ例です。

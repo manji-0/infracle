@@ -12,7 +12,7 @@ is one gate; the structural-function table of `docs/design.md` is read off the g
 
 namespace Infracle
 
-/-- An edge of an `and` gate. A soft edge (`requires(...).soft()`) can only degrade. -/
+/-- An edge of an `and` gate. A soft edge (`requires <Role> soft`) can only degrade. -/
 structure Dep (n : Nat) where
   target : Fin n
   soft : Bool

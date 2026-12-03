@@ -179,15 +179,10 @@ mod tests {
             r#"
 domain Az1 "zone a" level zone
 domain Az2 "zone c" level zone
-component Db1 "primary" type rdbms
-component Db2 "standby" type rdbms
-placed(Db1, Az1)
-placed(Db2, Az2)
-role Database "db" needs 1 mode failover switchover "60s" fencing {fencing}
-fulfils(Db1, Database).primary()
-fulfils(Db2, Database)
-service Orders "orders"
-requires(Orders, Database)
+component Db1 "primary" type rdbms  in Az1  fulfils Database primary
+component Db2 "standby" type rdbms  in Az2  fulfils Database
+role Database "db" needs 1 mode failover switchover 60s fencing {fencing}
+service Orders "orders"  requires Database
 {properties}"#
         )
     }
@@ -347,12 +342,9 @@ requires(Orders, Database)
         format!(
             r#"
 domain Az1 "zone a" level zone
-component Db1 "primary" type rdbms
-placed(Db1, Az1)
-role Database "db" needs 1 mode failover switchover "60s"
-fulfils(Db1, Database).primary()
-service Orders "orders"
-requires(Orders, Database)
+component Db1 "primary" type rdbms  in Az1  fulfils Database primary
+role Database "db" needs 1 mode failover switchover 60s
+service Orders "orders"  requires Database
 {properties}"#
         )
     }

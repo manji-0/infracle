@@ -42,3 +42,16 @@ pub fn fixture(text: &str) -> (tempfile::TempDir, String) {
 pub fn sample_text(name: &str) -> String {
     std::fs::read_to_string(sample(name)).expect("sample exists")
 }
+
+/// A replace that must find its pattern. A test that rewrites a model with `str::replace`
+/// passes vacuously when a change of syntax stops the pattern from matching.
+pub trait Edit {
+    fn edit(&self, from: &str, to: &str) -> String;
+}
+
+impl Edit for str {
+    fn edit(&self, from: &str, to: &str) -> String {
+        assert!(self.contains(from), "pattern {from:?} is not in:\n{self}");
+        self.replace(from, to)
+    }
+}

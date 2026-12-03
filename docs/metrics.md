@@ -32,8 +32,8 @@
 | 重要度 | どの部品の改善が稼働率に最も効くか | `impact` が、サービスごとに Birnbaum 重要度、改善したときの利得、フェイルオーバー項の寄与を出す | 済 (P7) |
 | 停止の頻度と長さ | 年に何回止まり、1 回あたり平均何分止まるか | `avail` が、年あたりの停止回数、平均の長さ、構造と切り替えの内訳を出し、`max_outages` と比べる | 済 (P8) |
 | RTO | 指定した障害から、どれだけの時間で戻るか | `meets_rto(S, Sc)` が、`max_repair`、`max_restore`、`switchover` から復旧時刻を求め、`service` の `rto` と比べる | 済 (P9) |
-| RPO | 指定した障害で、どれだけの時間分のデータを失うか | `meets_rpo(S, Sc)` が、`replication`、`max_lag`、`backup_interval` と `destroys` から損失を求め、`service` の `rpo` と比べる | 済 (P10) |
-| 論理的な破損と保持期間 | 誤った書き込みで壊れたデータを戻せるか。失うデータと戻る時間はどれだけか | `corrupts`、`max_detection`、`retention` が、気づくまで残るバックアップだけを使えるものとし、`meets_rpo` と `meets_rto` が損失と復旧時刻を求める | 済 (P11) |
+| RPO | 指定した障害で、どれだけの時間分のデータを失うか | `meets_rpo(S, Sc)` が、`replication`、`max_lag`、`backup_interval` と `destroys` の節から損失を求め、`service` の `rpo` と比べる | 済 (P10) |
+| 論理的な破損と保持期間 | 誤った書き込みで壊れたデータを戻せるか。失うデータと戻る時間はどれだけか | `corrupts`、`max_detection`、`retention` の節が、気づくまで残るバックアップだけを使えるものとし、`meets_rpo` と `meets_rto` が損失と復旧時刻を求める | 済 (P11) |
 
 ## 範囲に入れない指標
 
@@ -60,7 +60,7 @@
 - 新しい数値は要りません。`avail` が計算できるモデルでは、重要度も計算できます。
 - 検証: すべての事象で `A = A(e が故障) + p_e × I(e)` が有理数として成り立ち、`A` が `avail` の値と一致すること。影響範囲が `survives` の総当たりと一致すること。
   - 恒等式は、全サンプルの全サービスの全事象で、両方の基底について `crates/infracle-core/src/analysis.rs` の単体テストが確かめます。
-  - 影響範囲は、事象ごとに 1 つの事象だけを `fails` するシナリオと `survives` を足したモデルを作り、`impact` の表と照合します。`crates/infracle-cli/tests/impact.rs` です。
+  - 影響範囲は、事象ごとに 1 つの事象だけを `fails` の節に持つシナリオと `survives` を足したモデルを作り、`impact` の表と照合します。`crates/infracle-cli/tests/impact.rs` です。
   - 重要度は、`prototype/infracle_proto.py` が全状態の列挙で独立に求め、`scripts/gen-oracle.sh` の出力として `crates/infracle-cli/tests/oracle/` に入っています。`verify` の出力と 1 行ずつ照合します。
 
 #### P7 で解釈した点
@@ -112,7 +112,7 @@
 - 構造は、性質の検査と同じく `estimate` 基底のものを読みます。
 - 検証: 時刻を進めて各時刻の状態を直接評価する模擬が、閉形式の復旧時刻と一致すること。
   - Python の試作 `prototype/rto_proto.py` が、サンプルの全事象の 1 個と 2 個の組と各シナリオで、`T_bound` と `T_free` の両方を模擬と比べ、単調性も確かめます。模擬は、状態が変わりうる時刻 (`max_repair` と切り替えの和) だけを順に見ます。出力は `scripts/gen-oracle.sh` が `crates/infracle-cli/tests/oracle/rto/` に書き、`crates/infracle-cli/tests/oracle.rs` が Rust の値と判定に照合します。
-  - Rust は `crates/infracle-core/tests/cross_check.rs` で、ランダムなモデル 300 個、それぞれ 12 個の故障の組、`T_bound` と `T_free` の両方を、実装とは別に書いた模擬と比べます。フェイルオーバーのロール、k-of-n のロール、`within` の連鎖、soft 依存、`max_repair` のない事象を含みます。
+  - Rust は `crates/infracle-core/tests/cross_check.rs` で、ランダムなモデル 300 個、それぞれ 12 個の故障の組、`T_bound` と `T_free` の両方を、実装とは別に書いた模擬と比べます。フェイルオーバーのロール、k-of-n のロール、`in` の連鎖、soft 依存、`max_repair` のない事象を含みます。
   - 3 つの判定は `samples/checkout/` の 2 つのサンプルと `crates/infracle-cli/tests/rto.rs` が示します。
 
 #### P9 で解釈した点
@@ -135,8 +135,8 @@
 
 実装は `crates/infracle-core/src/loss.rs` です。設計は [rpo.md](./rpo.md)、出力の形は [cli-reference.md](./cli-reference.md#meets_rpo) にあります。解釈した点は節の終わりの「P10 で解釈した点」に書きます。
 
-- データを持つロールに、複製の方式 `replication` (`sync`、`async`、`none`) と、`async` の遅れの上限 `max_lag` を書けます。バックアップを保存するコンポーネントには、`backup_interval` と `backs_up(Component, Role)` を書きます。
-- 記憶が壊れる事象は、新しい述語 `destroys(Scenario, Domain | Component)` で書きます。`fails` を含むので、`survives`、`meets_rto`、`VacuousScenario`、`impact` の意味は変わりません。
+- データを持つロールに、複製の方式 `replication` (`sync`、`async`、`none`) と、`async` の遅れの上限 `max_lag` を書けます。バックアップを保存するコンポーネントには、`backup_interval` と節 `backs_up <Role>` を書きます。
+- 記憶が壊れる事象は、シナリオの新しい節 `destroys <Domain か Component>` で書きます。`fails` を含むので、`survives`、`meets_rto`、`VacuousScenario`、`impact` の意味は変わりません。
 - シナリオごとに失うデータの時間幅を計算し、`service` の `rpo` と比べます。アサーションは `meets_rpo(Service, Scenario)` です。損失の表は、型付きの列挙 `Rule` の 5 行で、[rpo.md](./rpo.md#損失の計算) の表と同じ順です。
 - 損失は、宣言された上限だけから決まるので、データを持つロールがあれば `not decided` は起きません。サービスが hard 依存でたどれる `replication` 付きのロールがなければ、検査したデータがないので `not decided` (`NoDataRole`) です。
 - 検証: [rpo.md](./rpo.md#例で確かめる値) の 6 行を、手で求めた値と照合します。
@@ -147,9 +147,9 @@
 #### P10 で解釈した点
 
 - **`destroys` は `fails` を含む。** 実装は、`destroys` の事象を `fails` にも入れます。すでに `fails` にある事象を `destroys` に書いても、故障の集合は変わりません。
-- **失われたデータ。** コンポーネントのデータは、そのコンポーネント、またはそれが置かれたドメインが `destroys` に書かれていれば、あるいはそのドメインが `within` をたどった先のドメインに含まれれば、失われます。
-- **止まっているか。** プライマリが止まっているかは、`estimate` 基底の構造 (配置、`within`、メンバー、hard 依存) で、`recover_node` が時刻 0 に戻っていないかを見て決めます。
-- **プライマリ。** `mode failover` のロールは `.primary()` のメンバーです。メンバーが 1 つのロールは、そのメンバーです。
+- **失われたデータ。** コンポーネントのデータは、そのコンポーネント、またはそれが置かれたドメインが `destroys` に書かれていれば、あるいはそのドメインが `in` をたどった先のドメインに含まれれば、失われます。
+- **止まっているか。** プライマリが止まっているかは、`estimate` 基底の構造 (配置、`in`、メンバー、hard 依存) で、`recover_node` が時刻 0 に戻っていないかを見て決めます。
+- **プライマリ。** `mode failover` のロールは `primary` を付けたメンバーです。メンバーが 1 つのロールは、そのメンバーです。
 - **`none` のロール。** メンバーのデータを持つのはプライマリだけです。スタンバイは数えません。プライマリが失われればバックアップに頼ります。
 - **ロールの選び方。** サービスの損失は、到達できるロールの損失の最大です。同じなら宣言の早いロールの理由を出します。
 - **`max_lag` と `backup_interval` の範囲。** どちらも 0 を書けます。`async` でないロールの `max_lag` と、`replication` のないロールへの `backs_up` は、読まれない設定を検査済みに見せないため、`InvalidClause` です。
@@ -161,7 +161,7 @@
 
 実装は `crates/infracle-core/src/loss.rs` の `usable_backups` と、`recovery.rs` の `Restore` です。設計は [corruption.md](./corruption.md)、出力の形は [cli-reference.md](./cli-reference.md#meets_rpo) にあります。解釈した点は節の終わりの「P11 で解釈した点」に書きます。
 
-- 述語 `corrupts(Scenario, Role)` と、節 `max_detection` (シナリオ)、`retention` (コンポーネント) を足します。時刻 0 は破損に気づいた時刻です。
+- 節 `corrupts` と `max_detection` (シナリオ)、`retention` (コンポーネント) を足します。時刻 0 は破損に気づいた時刻です。
 - 破損したロールのバックアップは、`destroys` で失われておらず、`retention >= backup_interval + max_detection` のときに使えます。損失と復旧時刻は、同じ関数 `usable_backups` でこれを判定します。
 - 損失は、使えるバックアップの `backup_interval` の最小に `max_detection` を足したものです。使えるバックアップがなければ上限なしです。スタンバイと複製の方式は数えません。
 - 復旧時刻は、破損したロールのメンバーが `max(T, 復元の時刻)` を待つ規則です。`destroys` でデータを失ったロールと同じで、使えるバックアップだけが候補です。

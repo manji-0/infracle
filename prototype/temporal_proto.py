@@ -25,12 +25,8 @@ def parse(text):
         if t[i] == "module":
             i += 2
         elif t[i] in ip.KINDS or t[i] == "property":
-            kind, ident, label = t[i], t[i + 1], t[i + 2].strip('"')
-            i += 3
-            clauses = {}
-            while i + 1 < len(t) and t[i] in ip.CLAUSES | {"fencing"} and t[i + 1] != "(":
-                clauses[t[i]] = t[i + 1].strip('"')
-                i += 2
+            i, kind, ident, label, clauses, relations = ip.declaration(t, i, {"fencing"})
+            preds.extend(relations)
             if kind == "property":
                 current = ident
                 props.append({"id": ident, "label": label})

@@ -116,6 +116,13 @@ pub enum Gate {
 - [x] P8 停止の頻度と長さ。設計は [outage.md](./outage.md)
 - [x] P11 論理的な破損と保持期間。設計は [corruption.md](./corruption.md)
 
+## 文法の整理
+
+<!-- derived-from ./grammar.md -->
+
+- [x] 変更: 関係を述語から宣言の節 (`in`、`fulfils`、`requires`、`backs_up`、`fails`、`destroys`) に移し、時間を引用符なしで書く。設計は [grammar.md](./grammar.md)
+- [x] 検証: 全サンプルの `check`、`avail`、`cuts`、`impact`、`verify` の出力が、変換の前後で行と列の番号を除いて一致する。照合用の出力は作り直しても変わらない。変換は `scripts/migrate-grammar.py`
+
 ## 後続の課題
 
 P1 と P3 の実装で見つかった課題です。段階を割り当てるまでここに置きます。

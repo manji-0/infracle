@@ -7,7 +7,7 @@
 
 ## 理由
 
-サンプル全体の 788 行のうち 382 行 (48%) が、`placed`、`fulfils`、`requires`、`within`、`fails`、`destroys`、`backs_up` の関係述語でした。ほとんどは宣言と 1 対 1 に対応しています。読む人は、1 つの部品について宣言と 2〜3 本の述語を探して合わせる必要があります。
+サンプル全体の 788 行のうち 382 行 (48%) が、`placed`、`fulfils`、`requires`、`within`、`fails`、`destroys`、`corrupts`、`backs_up` の関係述語でした。ほとんどは宣言と 1 対 1 に対応しています。読む人は、1 つの部品について宣言と 2〜3 本の述語を探して合わせる必要があります。
 
 関係を宣言の節にすると、部品の性質と置き場所と役割が 1 か所にまとまり、行数はほぼ半分になります。
 
@@ -26,6 +26,7 @@
 | `backs_up` | `component` | ロールの並び | `backs_up(C, R)` |
 | `fails` | `scenario` | ドメインかコンポーネントの並び | `fails(Sc, X)` |
 | `destroys` | `scenario` | ドメインかコンポーネントの並び | `destroys(Sc, X)` |
+| `corrupts` | `scenario` | ロールの並び | `corrupts(Sc, R)` |
 
 - 並びは `,` で区切ります。`requires Resolve, Ingress, AppTier` のように書きます。
 - 並びの項目の後ろに、元のチェーンメソッドと同じ語を付けられます。`fulfils Database primary` は `.primary()`、`requires Session soft` は `.soft()` にあたります。付けられる語は、`fulfils` では `primary`、`requires` では `soft` だけです。ほかの語は、次の節の名前として読みます。

@@ -39,8 +39,8 @@ fn a_missing_estimate_is_not_decided() {
 fn a_failover_primary_without_mtbf_is_not_decided() {
     let text = edit(
         "checkout/checkout-fixed.infra",
-        "type rdbms               mtbf \"2000h\" mttr \"1h\"\ncomponent Db2",
-        "type rdbms               estimate 99.95\ncomponent Db2",
+        "type rdbms               mtbf 2000h mttr 1h\n  in Az1",
+        "type rdbms               estimate 99.95\n  in Az1",
     );
     let (_dir, path) = fixture(&text);
     let run = infracle(&["avail", &path]);
@@ -62,14 +62,10 @@ fn a_failover_primary_without_mtbf_is_not_decided() {
 }
 
 const CYCLE: &str = r#"
-component C "c" type vm scope global estimate 99
-role R1 "r1" needs 1
-role R2 "r2" needs 1
-fulfils(C, R1)
-requires(R1, R2)
-requires(R2, R1)
-service S "s" slo 99
-requires(S, R1)
+component C "c" type vm scope global estimate 99  fulfils R1
+role R1 "r1" needs 1  requires R2
+role R2 "r2" needs 1  requires R1
+service S "s" slo 99  requires R1
 "#;
 
 #[test]
@@ -93,12 +89,9 @@ fn a_requires_cycle_is_an_error() {
 #[test]
 fn a_component_that_requires_its_own_role_is_a_cycle() {
     let text = r#"
-component C "c" type vm scope global estimate 99
+component C "c" type vm scope global estimate 99  fulfils R  requires R
 role R "r" needs 1
-fulfils(C, R)
-requires(C, R)
-service S "s" slo 99
-requires(S, R)
+service S "s" slo 99  requires R
 "#;
     let (_dir, path) = fixture(text);
     let run = infracle(&["check", &path]);
@@ -209,15 +202,10 @@ fn the_failure_budget_flag_sets_the_default_and_a_property_keeps_its_own() {
 #[test]
 fn property_errors_are_reported_with_locations_and_no_property_runs() {
     let text = r#"domain Az1 "a" level zone
-component Db1 "d1" type vm
-component Db2 "d2" type vm
-placed(Db1, Az1)
-placed(Db2, Az1)
-role Db "db" needs 2 mode failover switchover "1m"
-fulfils(Db1, Db).primary()
-fulfils(Db2, Db)
-service S "s"
-requires(S, Db)
+component Db1 "d1" type vm  in Az1  fulfils Db primary
+component Db2 "d2" type vm  in Az1  fulfils Db
+role Db "db" needs 2 mode failover switchover 1m
+service S "s"  requires Db
 
 property P "p"
   single_active(Nope)
@@ -227,13 +215,13 @@ property P "p"
         let run = infracle(&[command, &path]);
         assert!(
             run.stdout
-                .contains(&format!("{path}:6:6: error[FailoverNeedsOne]")),
+                .contains(&format!("{path}:4:6: error[FailoverNeedsOne]")),
             "{command}: {}",
             run.stdout
         );
         assert!(
             run.stdout
-                .contains(&format!("{path}:13:17: error[UnknownReference]")),
+                .contains(&format!("{path}:8:17: error[UnknownReference]")),
             "{command}: {}",
             run.stdout
         );
@@ -258,19 +246,13 @@ fn properties_ignore_the_basis_because_a_contract_would_fold_the_failover_role()
 /// component, so a zone failure has nothing to act on. Every sla figure is present and no
 /// service has an slo, so only the assertions can make the run undecided.
 const CONTRACT_PER_ZONE: &str = r#"
-domain Az1 "a" level zone mtbf "8760h" mttr "4h"
-domain Az2 "b" level zone mtbf "8760h" mttr "4h"
-component A1 "a1" type vm sla 99.9 estimate 99.9
-component A2 "a2" type vm sla 99.9 estimate 99.9
-placed(A1, Az1)
-placed(A2, Az2)
+domain Az1 "a" level zone mtbf 8760h mttr 4h
+domain Az2 "b" level zone mtbf 8760h mttr 4h
+component A1 "a1" type vm sla 99.9 estimate 99.9  in Az1  fulfils Web
+component A2 "a2" type vm sla 99.9 estimate 99.9  in Az2  fulfils Web
 role Web "web" needs 1
-fulfils(A1, Web)
-fulfils(A2, Web)
-service S "s"
-requires(S, Web)
-scenario LoseAz1 "zone a is gone"
-fails(LoseAz1, Az1)
+service S "s"  requires Web
+scenario LoseAz1 "zone a is gone"  fails Az1
 survives(S, LoseAz1)
 tolerates(S, 1).over(zone)
 tolerates(S, 1)
@@ -316,27 +298,16 @@ fn a_zone_folded_into_a_contract_is_not_decided_under_sla() {
 /// does to Web. Estimate says a zone-1 loss stops S; sla still holds Az1, yet calling it
 /// `met` would be wrong.
 const ZONE_HELD_BY_ANOTHER_PATH: &str = r#"
-domain Az1 "a" level zone mtbf "8760h" mttr "4h"
-domain Az2 "b" level zone mtbf "8760h" mttr "4h"
-component A1 "a1" type vm sla 99.9 estimate 99.9
-component A2 "a2" type vm sla 99.9 estimate 99.9
-component B1 "b1" type vm estimate 99.9
-component B2 "b2" type vm estimate 99.9
-placed(A1, Az1)
-placed(A2, Az1)
-placed(B1, Az1)
-placed(B2, Az2)
+domain Az1 "a" level zone mtbf 8760h mttr 4h
+domain Az2 "b" level zone mtbf 8760h mttr 4h
+component A1 "a1" type vm sla 99.9 estimate 99.9  in Az1  fulfils Web
+component A2 "a2" type vm sla 99.9 estimate 99.9  in Az1  fulfils Web
+component B1 "b1" type vm estimate 99.9  in Az1  fulfils Db
+component B2 "b2" type vm estimate 99.9  in Az2  fulfils Db
 role Web "web" needs 1
 role Db "db" needs 1
-fulfils(A1, Web)
-fulfils(A2, Web)
-fulfils(B1, Db)
-fulfils(B2, Db)
-service S "s"
-requires(S, Web)
-requires(S, Db)
-scenario LoseAz1 "zone a is gone"
-fails(LoseAz1, Az1)
+service S "s"  requires Web, Db
+scenario LoseAz1 "zone a is gone"  fails Az1
 survives(S, LoseAz1)
 tolerates(S, 1).over(zone)
 "#;
@@ -373,23 +344,15 @@ fn a_zone_still_in_the_circuit_by_another_path_is_still_absorbed() {
 /// Contracts on components that carry no placement fold nothing away, and the zones live in
 /// plain components. Nothing is absorbed, so the sla verdicts stand.
 const NOTHING_ABSORBED: &str = r#"
-domain Az1 "a" level zone mtbf "8760h" mttr "4h"
-domain Az2 "b" level zone mtbf "8760h" mttr "4h"
-component Edge "edge" type lb scope global sla 99.99
-component V1 "v1" type vm estimate 99.9
-component V2 "v2" type vm estimate 99.9
-placed(V1, Az1)
-placed(V2, Az2)
+domain Az1 "a" level zone mtbf 8760h mttr 4h
+domain Az2 "b" level zone mtbf 8760h mttr 4h
+component Edge "edge" type lb scope global sla 99.99  fulfils Ingress
+component V1 "v1" type vm estimate 99.9  in Az1  fulfils Web
+component V2 "v2" type vm estimate 99.9  in Az2  fulfils Web
 role Ingress "ingress" needs 1
 role Web "web" needs 1
-fulfils(Edge, Ingress)
-fulfils(V1, Web)
-fulfils(V2, Web)
-service S "s"
-requires(S, Ingress)
-requires(S, Web)
-scenario LoseAz1 "zone a is gone"
-fails(LoseAz1, Az1)
+service S "s"  requires Ingress, Web
+scenario LoseAz1 "zone a is gone"  fails Az1
 survives(S, LoseAz1)
 tolerates(S, 1).over(zone)
 "#;
@@ -416,13 +379,10 @@ fn an_event_irrelevant_under_both_bases_is_not_vacuity_under_sla() {
     let text = format!(
         "{CONTRACT_PER_ZONE}{}",
         r#"
-domain Az3 "c" level zone mtbf "8760h" mttr "4h"
-component Idle "idle" type vm sla 99.9 estimate 99.9
-placed(Idle, Az3)
+domain Az3 "c" level zone mtbf 8760h mttr 4h
+component Idle "idle" type vm sla 99.9 estimate 99.9  in Az3  fulfils Spare
 role Spare "spare" needs 1
-fulfils(Idle, Spare)
-scenario LoseAz3 "zone c is gone"
-fails(LoseAz3, Az3)
+scenario LoseAz3 "zone c is gone"  fails Az3
 survives(S, LoseAz3)
 "#
     );

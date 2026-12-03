@@ -9,33 +9,17 @@ fn model(extra: &str) -> String {
     format!(
         r#"domain Z1 "z1" level zone
 domain Z2 "z2" level zone
-component Web1 "w1" type vm max_repair "20m"
-component Web2 "w2" type vm max_repair "50m"
-component Db1 "d1" type db
-component Db2 "d2" type db
-placed(Web1, Z1)
-placed(Web2, Z2)
-placed(Db1, Z1)
-placed(Db2, Z2)
+component Web1 "w1" type vm max_repair 20m  in Z1  fulfils Web
+component Web2 "w2" type vm max_repair 50m  in Z2  fulfils Web
+component Db1 "d1" type db  in Z1  fulfils Db primary
+component Db2 "d2" type db  in Z2  fulfils Db
 role Web "web" needs 2
-role Db "db" needs 1 mode failover switchover "60s"
-fulfils(Web1, Web)
-fulfils(Web2, Web)
-fulfils(Db1, Db).primary()
-fulfils(Db2, Db)
-service Shop "shop" rto "30m"
-requires(Shop, Web)
-requires(Shop, Db)
-scenario Vms "both vms"
-fails(Vms, Web1)
-fails(Vms, Web2)
-scenario Zone1 "zone 1"
-fails(Zone1, Z1)
-scenario Primary "primary"
-fails(Primary, Db1)
-scenario Both "both dbs"
-fails(Both, Db1)
-fails(Both, Db2)
+role Db "db" needs 1 mode failover switchover 60s
+service Shop "shop" rto 30m  requires Web, Db
+scenario Vms "both vms"  fails Web1, Web2
+scenario Zone1 "zone 1"  fails Z1
+scenario Primary "primary"  fails Db1
+scenario Both "both dbs"  fails Db1, Db2
 {extra}"#
     )
 }
@@ -80,7 +64,7 @@ fn unmet_names_the_repair_and_the_nodes_on_the_way() {
 #[test]
 fn a_k_of_n_role_takes_the_kth_smallest_member() {
     let text = model("meets_rto(Shop, Vms)\n")
-        .replace("role Web \"web\" needs 2", "role Web \"web\" needs 1");
+        .edit("role Web \"web\" needs 2", "role Web \"web\" needs 1");
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Shop, Vms"),
@@ -101,9 +85,9 @@ fn an_event_without_max_repair_that_the_verdict_waits_on_is_named() {
 
 #[test]
 fn not_decided_adds_the_mean_recovery_when_mttr_gives_one() {
-    let text = model("meets_rto(Shop, Zone1)\n").replace(
+    let text = model("meets_rto(Shop, Zone1)\n").edit(
         "domain Z1 \"z1\" level zone",
-        "domain Z1 \"z1\" level zone mttr \"3h\"",
+        "domain Z1 \"z1\" level zone mttr 3h",
     );
     let (_, out) = verify(&text);
     assert_eq!(
@@ -114,9 +98,9 @@ fn not_decided_adds_the_mean_recovery_when_mttr_gives_one() {
 
 #[test]
 fn repair_unbounded_lists_every_event_waited_on_by_name() {
-    let text = model("meets_rto(Shop, Both)\n").replace(
+    let text = model("meets_rto(Shop, Both)\n").edit(
         "component Db1 \"d1\" type db",
-        "component Db1 \"d1\" type db mttr \"5m\"",
+        "component Db1 \"d1\" type db mttr 5m",
     );
     let (_, out) = verify(&text);
     // Both databases are down, neither has max_repair, and the role needs one of them.
@@ -131,8 +115,7 @@ fn repair_unbounded_lists_every_event_waited_on_by_name() {
 #[test]
 fn an_unbounded_event_the_service_does_not_wait_on_is_left_out() {
     // Db1 is unbounded too, but Db2 is up: the switchover covers it.
-    let text = model("meets_rto(Shop, Vms)\n")
-        .replace("fails(Vms, Web2)\n", "fails(Vms, Web2)\nfails(Vms, Db1)\n");
+    let text = model("meets_rto(Shop, Vms)\n").edit("fails Web1, Web2", "fails Web1, Web2, Db1");
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Shop, Vms"),
@@ -144,8 +127,7 @@ fn an_unbounded_event_the_service_does_not_wait_on_is_left_out() {
 fn an_unmet_time_is_a_lower_bound_when_an_unbounded_event_could_add_to_it() {
     // Web2 takes 50m even if Z1 is repaired at once, so the verdict is unmet; Z1 itself has
     // no bound, so 50m is only the earliest.
-    let text = model("meets_rto(Shop, Vms)\n")
-        .replace("fails(Vms, Web2)\n", "fails(Vms, Web2)\nfails(Vms, Z1)\n");
+    let text = model("meets_rto(Shop, Vms)\n").edit("fails Web1, Web2", "fails Web1, Web2, Z1");
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Shop, Vms"),
@@ -155,7 +137,7 @@ fn an_unmet_time_is_a_lower_bound_when_an_unbounded_event_could_add_to_it() {
 
 #[test]
 fn a_service_without_rto_cannot_be_asserted() {
-    let text = model("meets_rto(Shop, Primary)\n").replace(" rto \"30m\"", "");
+    let text = model("meets_rto(Shop, Primary)\n").edit(" rto 30m", "");
     let (_dir, path) = fixture(&text);
     for command in ["check", "verify"] {
         let run = infracle(&[command, &path]);
@@ -172,9 +154,9 @@ fn a_service_without_rto_cannot_be_asserted() {
 
 #[test]
 fn max_repair_belongs_to_domains_and_components_only() {
-    let text = model("").replace(
+    let text = model("").edit(
         "role Web \"web\" needs 2",
-        "role Web \"web\" needs 2 max_repair \"1h\"",
+        "role Web \"web\" needs 2 max_repair 1h",
     );
     let (_dir, path) = fixture(&text);
     let run = infracle(&["check", &path]);
@@ -183,9 +165,9 @@ fn max_repair_belongs_to_domains_and_components_only() {
         "{}",
         run.stdout
     );
-    let text = model("").replace(
+    let text = model("").edit(
         "role Web \"web\" needs 2",
-        "role Web \"web\" needs 2 rto \"1h\"",
+        "role Web \"web\" needs 2 rto 1h",
     );
     let (_dir, path) = fixture(&text);
     let run = infracle(&["check", &path]);
@@ -198,10 +180,12 @@ fn max_repair_belongs_to_domains_and_components_only() {
 
 #[test]
 fn soft_dependencies_do_not_delay_recovery() {
-    let text = model("requires(Shop, Cache).soft()\nmeets_rto(Shop, Cached)\n").replace(
-        "service Shop",
-        "component Cx \"c\" type cache\nplaced(Cx, Z1)\nrole Cache \"cache\" needs 1\nfulfils(Cx, Cache)\nscenario Cached \"cache\"\nfails(Cached, Cx)\nservice Shop",
-    );
+    let text = model("meets_rto(Shop, Cached)\n")
+        .edit("requires Web, Db", "requires Web, Db, Cache soft")
+        .edit(
+            "service Shop",
+            "component Cx \"c\" type cache  in Z1  fulfils Cache\nrole Cache \"cache\" needs 1\nscenario Cached \"cache\"  fails Cx\nservice Shop",
+        );
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Shop, Cached"),
@@ -230,22 +214,20 @@ fn the_basis_does_not_change_the_recovery_verdicts() {
 /// Without `max_restore` on `Snap`, the restore has no bound.
 fn restore_model(snap_clause: &str, extra: &str) -> String {
     let text = sample_text("rpo/checkout-rpo.infra")
-        .replace(
-            "mtbf \"2000h\" mttr \"1h\"\ncomponent Db2",
-            "mtbf \"2000h\" mttr \"1h\" max_repair \"5m\"\ncomponent Db2",
+        .edit(
+            "mtbf 2000h mttr 1h\n  in Az1",
+            "mtbf 2000h mttr 1h max_repair 5m\n  in Az1",
         )
-        .replace(
-            "mtbf \"2000h\" mttr \"1h\"\ncomponent Cache",
-            "mtbf \"2000h\" mttr \"1h\" max_repair \"5m\"\ncomponent Cache",
+        .edit(
+            "mtbf 2000h mttr 1h\n  in Az2",
+            "mtbf 2000h mttr 1h max_repair 5m\n  in Az2",
         )
-        .replace(
-            "backup_interval \"24h\"",
-            &format!("backup_interval \"24h\"{snap_clause}"),
+        .edit(
+            "backup_interval 24h",
+            &format!("backup_interval 24h{snap_clause}"),
         );
-    assert_eq!(text.matches("max_repair \"5m\"").count(), 2);
-    format!(
-        "{text}\nscenario LoseDbs \"both databases destroyed\"\ndestroys(LoseDbs, Db1)\ndestroys(LoseDbs, Db2)\n{extra}"
-    )
+    assert_eq!(text.matches("max_repair 5m").count(), 2);
+    format!("{text}\nscenario LoseDbs \"both databases destroyed\"  destroys Db1, Db2\n{extra}")
 }
 
 #[test]
@@ -259,7 +241,7 @@ fn a_restore_without_max_restore_is_not_decided_even_when_repair_is_bounded() {
 
 #[test]
 fn a_restore_within_the_objective_is_met_and_names_the_backup() {
-    let text = restore_model(" max_restore \"10m\"", "meets_rto(Checkout, LoseDbs)\n");
+    let text = restore_model(" max_restore 10m", "meets_rto(Checkout, LoseDbs)\n");
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Checkout, LoseDbs"),
@@ -269,7 +251,7 @@ fn a_restore_within_the_objective_is_met_and_names_the_backup() {
 
 #[test]
 fn a_restore_beyond_the_objective_is_unmet() {
-    let text = restore_model(" max_restore \"30m\"", "meets_rto(Checkout, LoseDbs)\n");
+    let text = restore_model(" max_restore 30m", "meets_rto(Checkout, LoseDbs)\n");
     let (run, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Checkout, LoseDbs"),
@@ -291,8 +273,8 @@ fn a_surviving_member_keeps_the_old_behaviour() {
 #[test]
 fn losing_every_backup_too_means_the_service_never_recovers() {
     let text = restore_model(
-        " max_restore \"10m\"",
-        "scenario LoseAll \"dbs and snapshot destroyed\"\ndestroys(LoseAll, Db1)\ndestroys(LoseAll, Db2)\ndestroys(LoseAll, Snap)\nmeets_rto(Checkout, LoseAll)\n",
+        " max_restore 10m",
+        "scenario LoseAll \"dbs and snapshot destroyed\"  destroys Db1, Db2, Snap\nmeets_rto(Checkout, LoseAll)\n",
     );
     let (_, out) = verify(&text);
     assert!(
@@ -305,8 +287,8 @@ fn losing_every_backup_too_means_the_service_never_recovers() {
 fn a_stopped_but_intact_backup_delays_the_restore_by_its_own_repair() {
     // Snap's zone-level host stops for 4m (max_repair on Snap), then the restore takes 10m.
     let text = restore_model(
-        " max_repair \"4m\" max_restore \"10m\"",
-        "scenario LoseDbsStopSnap \"dbs destroyed, snapshot store down\"\ndestroys(LoseDbsStopSnap, Db1)\ndestroys(LoseDbsStopSnap, Db2)\nfails(LoseDbsStopSnap, Snap)\nmeets_rto(Checkout, LoseDbsStopSnap)\n",
+        " max_repair 4m max_restore 10m",
+        "scenario LoseDbsStopSnap \"dbs destroyed, snapshot store down\"  destroys Db1, Db2  fails Snap\nmeets_rto(Checkout, LoseDbsStopSnap)\n",
     );
     let (_, out) = verify(&text);
     let line = rto_line(&out, "Checkout, LoseDbsStopSnap");
@@ -317,8 +299,8 @@ fn a_stopped_but_intact_backup_delays_the_restore_by_its_own_repair() {
 fn a_backup_that_needs_the_role_it_restores_never_comes_back() {
     // Snap hard-requires Database, and Database waits for Snap: a deadlock, not a crash.
     let text = restore_model(
-        " max_restore \"10m\"",
-        "requires(Snap, Database)\nmeets_rto(Checkout, LoseDbs)\n",
+        " max_restore 10m  requires Database",
+        "meets_rto(Checkout, LoseDbs)\n",
     );
     let (_, out) = verify(&text);
     assert!(

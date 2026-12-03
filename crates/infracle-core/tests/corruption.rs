@@ -48,7 +48,7 @@ fn random_model(seed: u64, replication: &str, step: usize, detection: &str) -> S
         text += &format!("domain Reg{r} \"r\" level region\n");
     }
     for z in 0..4 {
-        text += &format!("domain Z{z} \"z\" level zone\nwithin(Z{z}, Reg{})\n", z / 2);
+        text += &format!("domain Z{z} \"z\" level zone  in Reg{}\n", z / 2);
     }
     let place = |rng: &mut Rng| {
         if rng.chance(70) {
@@ -59,30 +59,27 @@ fn random_model(seed: u64, replication: &str, step: usize, detection: &str) -> S
     };
     let members = rng.between(2, 4);
     for m in 0..members {
+        let primary = if m == 0 { " primary" } else { "" };
         text += &format!(
-            "component M{m} \"m\" type db\nplaced(M{m}, {})\n",
+            "component M{m} \"m\" type db  in {}  fulfils Data{primary}\n",
             place(&mut rng)
         );
     }
     text += &format!(
-        "role Data \"d\" needs 1 mode failover switchover \"30s\" replication {replication}\n"
+        "role Data \"d\" needs 1 mode failover switchover 30s replication {replication}\n"
     );
-    text += "fulfils(M0, Data).primary()\n";
-    for m in 1..members {
-        text += &format!("fulfils(M{m}, Data)\n");
-    }
     for b in 0..rng.between(1, 4) {
         let interval = INTERVALS[rng.between(0, INTERVALS.len() - 1)];
         let base = rng.between(0, RETENTIONS.len() - 1);
         let retention = RETENTIONS[(base + step).min(RETENTIONS.len() - 1)];
         let restore = RESTORES[rng.between(0, RESTORES.len() - 1)];
         text += &format!(
-            "component B{b} \"b\" type s3 backup_interval \"{interval}\" retention \"{retention}\" max_restore \"{restore}\"\nplaced(B{b}, {})\nbacks_up(B{b}, Data)\n",
+            "component B{b} \"b\" type s3 backup_interval {interval} retention {retention} max_restore {restore}  in {}  backs_up Data\n",
             place(&mut rng)
         );
     }
-    text += "service S \"s\" rpo \"5m\"\nrequires(S, Data)\n";
-    text += &format!("scenario Bad \"b\" max_detection \"{detection}\"\ncorrupts(Bad, Data)\n");
+    text += "service S \"s\" rpo 5m  requires Data\n";
+    text += &format!("scenario Bad \"b\" max_detection {detection}  corrupts Data\n");
     text
 }
 
@@ -172,7 +169,7 @@ fn recovery_of(model: &Model, case: &Case) -> Time {
 #[test]
 fn a_longer_retention_never_raises_the_loss_or_delays_the_recovery() {
     let (mut cases_run, mut loss_drops, mut recovery_drops, mut unbounded) = (0, 0, 0, 0);
-    for mode in ["sync", "async max_lag \"90s\"", "none"] {
+    for mode in ["sync", "async max_lag 90s", "none"] {
         for seed in 0..200u64 {
             for detection in DETECTIONS {
                 let models: Vec<Model> = (0..3)
@@ -211,7 +208,7 @@ fn a_longer_retention_never_raises_the_loss_or_delays_the_recovery() {
 #[test]
 fn a_longer_max_detection_never_lowers_the_loss() {
     let (mut cases_run, mut loss_rises, mut recovery_rises) = (0, 0, 0);
-    for mode in ["sync", "async max_lag \"90s\"", "none"] {
+    for mode in ["sync", "async max_lag 90s", "none"] {
         for seed in 0..200u64 {
             for step in [0, 2, 4] {
                 let models: Vec<Model> = DETECTIONS
@@ -251,15 +248,10 @@ fn the_loss_and_recovery_of_a_corrupted_role_do_not_depend_on_its_replication() 
     let (mut cases_run, mut rollbacks) = (0, 0);
     for seed in 0..300u64 {
         for detection in ["0s", "1h", "6h"] {
-            let models: Vec<Model> = [
-                "sync",
-                "async max_lag \"90s\"",
-                "async max_lag \"20m\"",
-                "none",
-            ]
-            .iter()
-            .map(|mode| load_model(seed, &random_model(seed, mode, 2, detection)))
-            .collect();
+            let models: Vec<Model> = ["sync", "async max_lag 90s", "async max_lag 20m", "none"]
+                .iter()
+                .map(|mode| load_model(seed, &random_model(seed, mode, 2, detection)))
+                .collect();
             for case in cases(&models[0], seed) {
                 let first = loss_of(&models[0], &case);
                 let time = recovery_of(&models[0], &case);

@@ -52,7 +52,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                     Code::PrimaryMissing,
                     role.span,
                     format!(
-                        "role `{}` has mode failover but no `.primary()` member",
+                        "role `{}` has mode failover but no member marked `primary`",
                         role.name
                     ),
                 ));

@@ -19,7 +19,7 @@ CLAUSES = {"level", "type", "sla", "estimate", "mtbf", "mttr", "needs", "mode", 
            "max_repair", "rto", "slo", "window", "max_outages", "description", "scope",
            "replication", "max_lag", "backup_interval", "max_restore", "rpo",
            "retention", "max_detection"}
-TOKEN = re.compile(r'\s*(?:(//[^\n]*)|("[^"]*")|([A-Za-z_][\w.]*|\d+(?:\.\d+)?)|([(),.]))')
+TOKEN = re.compile(r'\s*(?:(//[^\n]*)|("[^"]*")|([A-Za-z_][\w.]*|\d+(?:\.\d+)?[smhd](?!\w)|\d+(?:\.\d+)?)|([(),.]))')
 UNIT_H = {"s": Fraction(1, 3600), "m": Fraction(1, 60), "h": Fraction(1), "d": Fraction(24)}
 
 
@@ -38,6 +38,43 @@ def tokens(text):
     return out
 
 
+# The relation clauses of a declaration, each a comma list of names. A name may be followed by
+# the word that is its chain method in the Model below: `fulfils Db primary`, `requires S soft`.
+RELATIONS = {"in", "fulfils", "requires", "backs_up", "fails", "destroys", "corrupts"}
+WORDS = {"fulfils": "primary", "requires": "soft"}
+
+
+def declaration(t, i, extra=()):
+    """`kind Id "Label" clause...` at t[i]: the index after it, the kind, id and label, the value
+    clauses, and the relations as predicate tuples (name, args, chain) in the order written."""
+    kind, ident, label = t[i], t[i + 1], t[i + 2].strip('"')
+    i += 3
+    clauses, preds = {}, []
+    while i + 1 < len(t) and (t[i] in CLAUSES or t[i] in extra or t[i] in RELATIONS) and t[i + 1] != "(":
+        name = t[i]
+        i += 1
+        if name not in RELATIONS:
+            clauses[name] = t[i].strip('"')
+            i += 1
+            continue
+        while True:
+            item, i = t[i], i + 1
+            chain = {}
+            if i < len(t) and t[i] == WORDS.get(name):
+                chain[t[i]] = []
+                i += 1
+            if name == "in":
+                name_out = "within" if kind == "domain" else "placed"
+            else:
+                name_out = name
+            preds.append((name_out, [ident, item], chain))
+            if i < len(t) and t[i] == ",":
+                i += 1
+                continue
+            break
+    return i, kind, ident, label, clauses, preds
+
+
 def parse(text):
     t, i = tokens(text), 0
     decls, preds = {}, []
@@ -45,13 +82,9 @@ def parse(text):
         if t[i] == "module":
             i += 2
         elif t[i] in KINDS:
-            kind, ident, label = t[i], t[i + 1], t[i + 2].strip('"')
-            i += 3
-            clauses = {}
-            while i + 1 < len(t) and t[i] in CLAUSES and t[i + 1] != "(":
-                clauses[t[i]] = t[i + 1].strip('"')
-                i += 2
+            i, kind, ident, label, clauses, relations = declaration(t, i)
             decls[ident] = {"kind": kind, "id": ident, "label": label, **clauses}
+            preds.extend(relations)
         else:
             name = t[i]
             i, args = group(t, i + 1)
@@ -305,7 +338,7 @@ class Model:
                 continue
             prim = self.primary.get(r)
             if prim is None:
-                no_primary.append(f"{r}: no .primary()")
+                no_primary.append(f"{r}: no primary member")
                 continue
             switchover = hours(v["switchover"])
             for b in sorted(self.support(prim)):

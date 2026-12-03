@@ -19,7 +19,7 @@
 
 ```text
 profile SmallVm "社内標準の VM" of component
-  type vm  sla 99.5  mtbf "720h"  mttr "45m"
+  type vm  sla 99.5  mtbf 720h  mttr 45m
   source "社内運用記録 2026 上期"  as_of "2026-07-01"
 ```
 
@@ -35,8 +35,8 @@ profile SmallVm "社内標準の VM" of component
 ```text
 import aws
 
-component Db1 "RDS (1a)" type rdbms  from aws.RdsSingleAz  mtbf "2000h" mttr "1h"
-role Database "注文 DB"  needs 1  mode failover  switchover "60s"  from aws.RdsMultiAz
+component Db1 "RDS (1a)" type rdbms  from aws.RdsSingleAz  mtbf 2000h mttr 1h
+role Database "注文 DB"  needs 1  mode failover  switchover 60s  from aws.RdsMultiAz
 ```
 
 - `from` は `component`、`role`、`domain` に書ける節です。値は、同じモデルのプロファイルの Id か、`import` したモジュールのプロファイルの修飾名 (`aws.RdsMultiAz`) です。
@@ -90,7 +90,7 @@ SLA がどの単位の稼働を約束しているかで、`of` を決めます�
 見積もりで計算するには、宣言で `estimate` か `mtbf` と `mttr` を書き足します。
 
 ```text
-component Db1 "RDS (1a)" from aws.RdsSingleAz  mtbf "2000h" mttr "1h"
+component Db1 "RDS (1a)" from aws.RdsSingleAz  mtbf 2000h mttr 1h
 ```
 
 `--basis sla` では、プロファイルの値だけで計算できます。
@@ -111,7 +111,7 @@ component Db1 "RDS (1a)" from aws.RdsSingleAz  mtbf "2000h" mttr "1h"
 `aws` に 29 件、`gcp` に 33 件あります。値はすべて、2026-12-03 に各社の SLA ページから取得した文面で確かめました。一覧は `infracle presets` で見られます。各値の引用文と URL、入れなかったサービスとその理由は [presets/SOURCES.md](../presets/SOURCES.md) にあります。
 
 - 契約がゾーンやリージョンをまたぐ配置を条件にしているものは `of role` です。例: EC2 のリージョン単位、ELB、RDS、Aurora、ElastiCache の Multi-AZ、Compute Engine の複数ゾーン、Cloud SQL の HA、DynamoDB のグローバルテーブル、Spanner と Firestore のマルチリージョン。
-- リージョン単位やプロジェクト単位で測り、ゾーンを条件にしないマネージドサービスは `of component` です。例: DynamoDB、S3、Lambda、Cloud Run、Pub/Sub、Cloud Storage、Cloud NAT。これらをゾーンのドメインに `placed` すると、`--basis sla` でそのゾーンを吸収します。リージョンのドメインに置いてください。
+- リージョン単位やプロジェクト単位で測り、ゾーンを条件にしないマネージドサービスは `of component` です。例: DynamoDB、S3、Lambda、Cloud Run、Pub/Sub、Cloud Storage、Cloud NAT。これらをゾーンのドメインに `in` で置くと、`--basis sla` でそのゾーンを吸収します。リージョンのドメインに置いてください。
 - AWS のページのいくつかは、約束を返金の表でだけ示します。「Less than X%」の最初の行の X を約束の値として読みました。
 - GCP の表は「Cloud Regions (excluding Stockholm)」の値です。ストックホルムの値や GovCloud の値は入れていません。
 - Route 53 と Cloud DNS は `sla 100` です。`--basis sla` では故障しない事象になります。

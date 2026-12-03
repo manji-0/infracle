@@ -86,9 +86,7 @@ fn the_blast_radius_is_survives_against_a_one_event_scenario() {
             .collect();
         let mut text = format!("{original}\n// one scenario per event\n");
         for e in &events {
-            text.push_str(&format!(
-                "scenario Alone_{e} \"{e} alone\"\nfails(Alone_{e}, {e})\n"
-            ));
+            text.push_str(&format!("scenario Alone_{e} \"{e} alone\"  fails {e}\n"));
             for s in &services {
                 text.push_str(&format!("survives({s}, Alone_{e})\n"));
             }
@@ -192,7 +190,7 @@ fn under_sla_the_absorbed_events_are_not_decided() {
 
 #[test]
 fn a_missing_figure_makes_the_importance_not_decided_with_the_same_reason() {
-    let text = sample_text("checkout/checkout-fixed.infra").replace(
+    let text = sample_text("checkout/checkout-fixed.infra").edit(
         "scope external  sla 99.95  estimate 99.95",
         "scope external  sla 99.95",
     );
@@ -210,9 +208,9 @@ fn a_missing_figure_makes_the_importance_not_decided_with_the_same_reason() {
 
 #[test]
 fn a_failover_primary_without_mtbf_leaves_only_its_switchover_share_not_decided() {
-    let text = sample_text("checkout/checkout-fixed.infra").replace(
-        "type rdbms               mtbf \"2000h\" mttr \"1h\"\ncomponent Db2",
-        "type rdbms               estimate 99.95\ncomponent Db2",
+    let text = sample_text("checkout/checkout-fixed.infra").edit(
+        "type rdbms               mtbf 2000h mttr 1h\n  in Az1",
+        "type rdbms               estimate 99.95\n  in Az1",
     );
     let (_dir, path) = fixture(&text);
     let run = infracle(&["impact", &path]);

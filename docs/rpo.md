@@ -16,9 +16,9 @@
 
 これまでのモデルの故障は「止まる」だけでした。ゾーン障害のあとに修理されると、そのゾーンのディスクも戻ります。データを失うには、記憶そのものが壊れる事象が要ります。
 
-- `fails(Sc, X)` は、これまでどおり `X` が止まることを表します。データは残ります。
-- 新しい述語 `destroys(Sc, X)` は、`X` が止まり、`X` に置かれたデータが失われることを表します。`fails(Sc, X)` も含みます。
-- `X` がドメインなら、そのドメインに (`within` をたどって) 置かれたすべてのコンポーネントのデータが失われます。
+- シナリオの `fails X` は、これまでどおり `X` が止まることを表します。データは残ります。
+- 新しい節 `destroys X` は、`X` が止まり、`X` に置かれたデータが失われることを表します。`fails X` も含みます。
+- `X` がドメインなら、そのドメインに (`in` をたどって) 置かれたすべてのコンポーネントのデータが失われます。
 
 ## 言語への追加
 
@@ -27,8 +27,8 @@
 | 節 `replication` | `role` | `sync`、`async`、`none` | このロールはデータを持つ。メンバー間の複製の方式 |
 | 節 `max_lag` | `role` | 時間 | `async` の複製の遅れの上限 |
 | 節 `backup_interval` | `component` | 時間 | バックアップを取る間隔の上限 |
-| 述語 `backs_up(Component, Role)` | | | コンポーネントがロールのバックアップを保存する |
-| 述語 `destroys(Scenario, Domain \| Component)` | | | シナリオでデータが失われる |
+| 節 `backs_up` | `component` | ロールの並び | コンポーネントがロールのバックアップを保存する |
+| 節 `destroys` | `scenario` | ドメインかコンポーネントの並び | シナリオでデータが失われる |
 | 節 `rpo` | `service` | 時間 | データ損失の目標 |
 | アサーション `meets_rpo(Service, Scenario)` | | | シナリオでの損失が `rpo` 以内 |
 
@@ -40,15 +40,12 @@
 - `meets_rpo` のサービスに `rpo` がなければ `InvalidClause` です。
 
 ```text
-role Database "注文 DB" needs 1 mode failover switchover "60s" replication sync
-component Snap "スナップショット (S3)" from aws.S3Standard backup_interval "24h"
-placed(Snap, Tokyo)
-backs_up(Snap, Database)
+role Database "注文 DB" needs 1 mode failover switchover 60s replication sync
+component Snap "スナップショット (S3)" from aws.S3Standard backup_interval 24h  in Tokyo  backs_up Database
 
-scenario LoseTokyo "東京リージョンの喪失"
-destroys(LoseTokyo, Tokyo)
+scenario LoseTokyo "東京リージョンの喪失"  destroys Tokyo
 
-service Checkout "注文確定" slo 99.9 rto "15m" rpo "5m"
+service Checkout "注文確定" slo 99.9 rto 15m rpo 5m
 meets_rpo(Checkout, LoseTokyo)
 ```
 
@@ -96,13 +93,13 @@ meets_rpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 a
 
 上の例のモデル (checkout-fixed に `Snap` を足したもの) で、期待する値を手で求めました。実装はこの表を照合テストにします。
 
-| シナリオ | `Database` の状態 | 損失 | `rpo "5m"` |
+| シナリオ | `Database` の状態 | 損失 | `rpo 5m` |
 |---|---|---|---|
-| `fails(Sc, Az1)` | プライマリ停止、`Db2` が残る、`sync` | 0 | met |
-| 同上、`replication async max_lag "5s"` | 同上 | 5 秒 | met |
-| `destroys(Sc, Db1)` | プライマリ喪失、`Db2` が残る | 0 | met |
-| `destroys(Sc, Az1)` と `destroys(Sc, Az2)` | 両メンバー喪失、`Snap` (東京) が残る | 24 時間 | unmet |
-| `destroys(Sc, Tokyo)` | 両メンバーと `Snap` を喪失 | 上限なし | unmet |
+| `fails Az1` | プライマリ停止、`Db2` が残る、`sync` | 0 | met |
+| 同上、`replication async max_lag 5s` | 同上 | 5 秒 | met |
+| `destroys Db1` | プライマリ喪失、`Db2` が残る | 0 | met |
+| `destroys Az1, Az2` | 両メンバー喪失、`Snap` (東京) が残る | 24 時間 | unmet |
+| `destroys Tokyo` | 両メンバーと `Snap` を喪失 | 上限なし | unmet |
 | 同上、`Snap` を大阪のドメインに置く | 両メンバー喪失、`Snap` が残る | 24 時間 | unmet |
 
 実装は `samples/rpo/` の 3 つのサンプルでこの表の 6 行を再現し、手で求めた値と一致しました。結果は [metrics.md](./metrics.md#p10-rpo) に記録します。
