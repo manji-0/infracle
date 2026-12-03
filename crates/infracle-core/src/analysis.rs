@@ -945,7 +945,13 @@ impl<'m> Analysis<'m> {
                     .clone()
                     .expect("resolve rejects `meets_rpo` on a service without `rpo`");
                 let sc = self.model.scenario(*scenario);
-                let loss = service_loss(self.model, *service, &sc.fails, &sc.destroys);
+                let loss = service_loss(
+                    self.model,
+                    *service,
+                    &sc.fails,
+                    &sc.destroys,
+                    sc.corruption(),
+                );
                 let verdict = if loss.cause.is_none() {
                     Verdict::NotDecided {
                         reason: NotDecided::NoDataRole,

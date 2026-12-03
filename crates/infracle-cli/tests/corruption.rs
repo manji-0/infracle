@@ -142,3 +142,83 @@ fn retention_and_max_detection_take_a_duration_of_zero_or_more() {
     ));
     assert_eq!(run.code, 0, "{}", run.stdout);
 }
+
+// ---- the loss -----------------------------------------------------------------------------
+
+fn verdict_line(out: &str, head: &str) -> String {
+    out.lines()
+        .find_map(|l| l.strip_prefix(&format!("{head}: ")))
+        .unwrap_or_else(|| panic!("no {head} in:\n{out}"))
+        .to_string()
+}
+
+fn verify(text: &str) -> String {
+    let (_dir, path) = fixture(text);
+    infracle(&["verify", &path]).stdout
+}
+
+#[test]
+fn a_corrupted_role_rolls_back_to_a_backup_and_loses_interval_plus_detection() {
+    let text = model("retention \"7d\"", &format!("{BAD}meets_rpo(Shop, Bad)\n"));
+    assert_eq!(
+        verdict_line(&verify(&text), "meets_rpo(Shop, Bad)"),
+        "unmet  (loss 30h: Db rolls back to Snap, backup_interval 24h + max_detection 6h; objective 5m)"
+    );
+}
+
+#[test]
+fn a_backup_kept_for_less_than_interval_plus_detection_is_not_usable() {
+    // 29h is one hour short of 24h + 6h; 30h is exactly enough.
+    let line = |retention: &str| {
+        let text = model(
+            &format!("retention \"{retention}\""),
+            &format!("{BAD}meets_rpo(Shop, Bad)\n"),
+        );
+        verdict_line(&verify(&text), "meets_rpo(Shop, Bad)")
+    };
+    assert_eq!(
+        line("30h"),
+        "unmet  (loss 30h: Db rolls back to Snap, backup_interval 24h + max_detection 6h; objective 5m)"
+    );
+    assert_eq!(
+        line("29h"),
+        "unmet  (loss unbounded: Db corrupted and no backup outlives detection; objective 5m)"
+    );
+}
+
+#[test]
+fn a_destroyed_backup_is_not_usable() {
+    let extra = format!("{BAD}destroys(Bad, Snap)\nmeets_rpo(Shop, Bad)\n");
+    assert_eq!(
+        verdict_line(
+            &verify(&model("retention \"7d\"", &extra)),
+            "meets_rpo(Shop, Bad)"
+        ),
+        "unmet  (loss unbounded: Db corrupted and no backup outlives detection; objective 5m)"
+    );
+}
+
+#[test]
+fn replication_does_not_shield_a_corrupted_role() {
+    for replication in ["sync", "async max_lag \"5s\"", "none"] {
+        let text = model("retention \"7d\"", &format!("{BAD}meets_rpo(Shop, Bad)\n"))
+            .replace("replication sync", &format!("replication {replication}"));
+        assert_eq!(
+            verdict_line(&verify(&text), "meets_rpo(Shop, Bad)"),
+            "unmet  (loss 30h: Db rolls back to Snap, backup_interval 24h + max_detection 6h; objective 5m)",
+            "{replication}"
+        );
+    }
+}
+
+#[test]
+fn a_role_the_scenario_does_not_corrupt_keeps_the_ordinary_loss() {
+    let text = model(
+        "retention \"7d\"",
+        "scenario Other \"o\" max_detection \"6h\"\ncorrupts(Other, Db)\nrole Aux \"a\" needs 1 mode failover switchover \"60s\" replication sync\ncomponent A1 \"a\" type db\ncomponent A2 \"a\" type db\nplaced(A1, Reg)\nplaced(A2, Reg)\nfulfils(A1, Aux).primary()\nfulfils(A2, Aux)\nservice Side \"s\" rpo \"5m\"\nrequires(Side, Aux)\nmeets_rpo(Side, Other)\n",
+    );
+    assert_eq!(
+        verdict_line(&verify(&text), "meets_rpo(Side, Other)"),
+        "met  (loss 0s: Aux keeps its primary; objective 5m)"
+    );
+}
