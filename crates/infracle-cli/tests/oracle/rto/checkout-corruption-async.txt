@@ -1,0 +1,4 @@
+# 107 (service, failure set) pairs agree with the simulation and are monotone
+Checkout after LoseDb1: bound=60 free=60
+Checkout after BadMigration: bound=600 free=600
+meets_rto(Checkout, BadMigration) met
