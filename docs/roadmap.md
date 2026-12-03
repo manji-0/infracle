@@ -112,7 +112,7 @@ pub enum Gate {
 - [x] P7 影響範囲と重要度
 - [x] P9 RTO。設計は [rto.md](./rto.md)
 - [x] P10 RPO。設計は [rpo.md](./rpo.md)
-- [ ] P8 停止の頻度と長さ
+- [ ] P8 停止の頻度と長さ。設計は [outage.md](./outage.md)
 
 ## 後続の課題
 
