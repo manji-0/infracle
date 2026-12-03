@@ -25,7 +25,7 @@
 | P7 | 影響範囲と重要度 (`impact`) | P1 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-cli/`, `docs/metrics.md` |
 | P8 | 停止の頻度と長さ | P7 | `crates/infracle-core/`, `docs/metrics.md` |
 | P9 | RTO の検査 | P1 | `crates/`, `samples/`, `prototype/rto_proto.py`, `docs/rto.md` |
-| P10 | RPO の検査 | P9 | 設計書を先に書く |
+| P10 | RPO の検査 | P9 | `crates/`, `samples/`, `docs/rpo.md` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -111,7 +111,7 @@ pub enum Gate {
 
 - [x] P7 影響範囲と重要度
 - [x] P9 RTO。設計は [rto.md](./rto.md)
-- [ ] P10 RPO (設計書と試作が先)
+- [ ] P10 RPO。設計は [rpo.md](./rpo.md)
 - [ ] P8 停止の頻度と長さ
 
 ## 後続の課題
