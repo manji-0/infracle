@@ -3,12 +3,16 @@
 //!
 //! The structure is the `estimate` one: nodes follow placement, `within`, membership and hard
 //! `requires`, whatever `--basis` says. Soft dependencies do not count.
+//!
+//! A role with `replication` whose data every member lost is back only after a restore from a
+//! surviving backup, so its members wait for `restore` as well as for their repair.
 
 use crate::ids::*;
+use crate::loss::{data_members, destroyed_components};
 use crate::model::{Dep, Model, Node};
 use crate::num::Ratio;
 use num_traits::Zero;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A time in hours, or never.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,6 +49,8 @@ enum Cause {
     Input(Node),
     /// A failover role switched over to this standby.
     Standby(ComponentId),
+    /// The role's data was restored from this backup.
+    Restore { role: RoleId, backup: ComponentId },
 }
 
 /// How a path ends at the node that set the time.
@@ -56,6 +62,8 @@ pub enum End {
     Repair(Basic),
     /// A failover role promoted a standby that was already up.
     Switchover(RoleId),
+    /// A role restored its data from a backup that was already up.
+    Restore(RoleId, ComponentId),
 }
 
 /// One node on the path from the service to the node that set its time.
@@ -64,6 +72,9 @@ pub struct Step {
     pub node: Node,
     /// For a failover role whose standby was repaired first: the switchover that followed.
     pub switchover: Option<Ratio>,
+    /// For a member that waited for its role's restore from the next node: how long the
+    /// restore takes, when the backup declares it.
+    pub restore: Option<Ratio>,
 }
 
 /// The chain of nodes that decided the recovery time, service first.
@@ -79,14 +90,25 @@ pub struct Recovery {
     pub path: Path,
 }
 
+/// What a scenario that destroys data adds to the recovery time.
+pub struct Restore<'a> {
+    /// The components whose stored data is gone (`loss::destroyed_components`).
+    pub destroyed: &'a HashSet<ComponentId>,
+    /// How long restoring from a backup takes once it is up: its `max_restore`, or the
+    /// caller's stand-in for one that has none.
+    pub time: &'a dyn Fn(ComponentId) -> Time,
+}
+
 /// When the service is up again if each basic event `b` is back at `repair(b)`: `At(0)` for an
-/// event that did not fail.
-pub fn recover(model: &Model, service: ServiceId, repair: &dyn Fn(Basic) -> Time) -> Recovery {
-    let mut solver = Solver {
-        model,
-        repair,
-        memo: HashMap::new(),
-    };
+/// event that did not fail. With `restore`, a role that lost every copy of its data waits for
+/// a backup.
+pub fn recover(
+    model: &Model,
+    service: ServiceId,
+    repair: &dyn Fn(Basic) -> Time,
+    restore: Option<&Restore>,
+) -> Recovery {
+    let mut solver = Solver::new(model, repair, restore);
     let root = Node::Service(service);
     let (time, ..) = solver.solve(root);
     Recovery {
@@ -98,12 +120,7 @@ pub fn recover(model: &Model, service: ServiceId, repair: &dyn Fn(Basic) -> Time
 /// When `node` is up again: `At(0)` for a node that never stopped. The same rules as
 /// `recover`, for any node.
 pub fn recover_node(model: &Model, node: Node, repair: &dyn Fn(Basic) -> Time) -> Time {
-    let mut solver = Solver {
-        model,
-        repair,
-        memo: HashMap::new(),
-    };
-    solver.solve(node).0
+    Solver::new(model, repair, None).solve(node).0
 }
 
 /// A node's time, what set it, and how many steps lie below the node on that path.
@@ -112,7 +129,15 @@ type Entry = (Time, Cause, usize);
 struct Solver<'a> {
     model: &'a Model,
     repair: &'a dyn Fn(Basic) -> Time,
+    restore: Option<&'a Restore<'a>>,
+    /// The roles with `replication` whose every data member is destroyed.
+    lost: Vec<RoleId>,
     memo: HashMap<Node, Entry>,
+    restored: HashMap<RoleId, Entry>,
+    /// The roles whose restore is being worked out, to cut a restore that waits on itself.
+    active: Vec<RoleId>,
+    /// How many restores were cut. A result that depends on a cut is not remembered.
+    cuts: usize,
 }
 
 /// The largest candidate. Of equal ones the shortest path wins, then the first. Zero means
@@ -127,11 +152,39 @@ fn largest(candidates: Vec<Entry>) -> Entry {
     best
 }
 
-impl Solver<'_> {
+impl<'a> Solver<'a> {
+    fn new(
+        model: &'a Model,
+        repair: &'a dyn Fn(Basic) -> Time,
+        restore: Option<&'a Restore<'a>>,
+    ) -> Self {
+        let lost = restore.map_or_else(Vec::new, |rs| {
+            (0..model.roles.len() as u32)
+                .map(RoleId)
+                .filter(|&r| {
+                    let role = model.role(r);
+                    role.replication.is_some()
+                        && data_members(role).iter().all(|c| rs.destroyed.contains(c))
+                })
+                .collect()
+        });
+        Solver {
+            model,
+            repair,
+            restore,
+            lost,
+            memo: HashMap::new(),
+            restored: HashMap::new(),
+            active: Vec::new(),
+            cuts: 0,
+        }
+    }
+
     fn solve(&mut self, n: Node) -> Entry {
         if let Some(hit) = self.memo.get(&n) {
             return hit.clone();
         }
+        let cuts = self.cuts;
         let m = self.model;
         let mut candidates: Vec<Entry> = Vec::new();
         let result = match n {
@@ -148,6 +201,12 @@ impl Solver<'_> {
                     candidates.push(self.input(Node::Domain(d)));
                 }
                 self.hard(&m.component(c).requires, &mut candidates);
+                // A member of a role that lost all its data is back with the data.
+                for r in self.lost.clone() {
+                    if m.role(r).members.contains(&c) {
+                        candidates.push(self.restoration(r));
+                    }
+                }
                 largest(candidates)
             }
             Node::Role(r) => {
@@ -182,8 +241,47 @@ impl Solver<'_> {
         } else {
             result
         };
-        self.memo.insert(n, result.clone());
+        if self.cuts == cuts {
+            self.memo.insert(n, result.clone());
+        }
         result
+    }
+
+    /// When the data of `r` is back: the earliest of its surviving backups, each once it is up
+    /// and its restore has run. Never when none survives.
+    fn restoration(&mut self, r: RoleId) -> Entry {
+        if let Some(hit) = self.restored.get(&r) {
+            return hit.clone();
+        }
+        if self.active.contains(&r) {
+            self.cuts += 1;
+            return (Time::Never, Cause::Nothing, 0);
+        }
+        let rs = self
+            .restore
+            .expect("a lost role exists only with a restore");
+        self.active.push(r);
+        let cuts = self.cuts;
+        let mut best = (Time::Never, Cause::Nothing, 0);
+        for &b in &self.model.role(r).backups {
+            if rs.destroyed.contains(&b) {
+                continue;
+            }
+            let (up, _, below) = self.solve(Node::Component(b));
+            let time = match (&up, (rs.time)(b)) {
+                (Time::At(a), Time::At(d)) => Time::At(a + d),
+                _ => Time::Never,
+            };
+            let depth = if up.is_zero() { 0 } else { below + 1 };
+            if time < best.0 || (time == best.0 && time != Time::Never && depth < best.2) {
+                best = (time, Cause::Restore { role: r, backup: b }, depth);
+            }
+        }
+        self.active.pop();
+        if self.cuts == cuts {
+            self.restored.insert(r, best.clone());
+        }
+        best
     }
 
     /// `n` as a candidate for the node above it.
@@ -235,6 +333,7 @@ impl Solver<'_> {
             let mut step = Step {
                 node: n,
                 switchover: None,
+                restore: None,
             };
             match cause {
                 Cause::Nothing => {
@@ -276,6 +375,19 @@ impl Solver<'_> {
                     steps.push(step);
                     n = next;
                 }
+                Cause::Restore { role, backup } => {
+                    let next = Node::Component(backup);
+                    if self.solve(next).0.is_zero() {
+                        steps.push(step);
+                        return Path {
+                            steps,
+                            end: End::Restore(role, backup),
+                        };
+                    }
+                    step.restore = self.model.component(backup).max_restore_hours.clone();
+                    steps.push(step);
+                    n = next;
+                }
             }
         }
     }
@@ -303,21 +415,66 @@ pub enum Judgement {
     },
 }
 
-/// Judges `service` against `objective` hours after `fails` fail together at time 0.
+/// The backups whose `max_restore` the verdict may need but that declare none: the surviving
+/// backups of every role with `replication` that lost all its data.
+fn restores_without_bound(model: &Model, destroyed: &HashSet<ComponentId>) -> Vec<Basic> {
+    let mut out: Vec<ComponentId> = Vec::new();
+    for role in &model.roles {
+        if role.replication.is_none() || !data_members(role).iter().all(|c| destroyed.contains(c)) {
+            continue;
+        }
+        for &b in &role.backups {
+            if !destroyed.contains(&b)
+                && model.component(b).max_restore_hours.is_none()
+                && !out.contains(&b)
+            {
+                out.push(b);
+            }
+        }
+    }
+    out.into_iter().map(Basic::Component).collect()
+}
+
+/// Judges `service` against `objective` hours after `fails` fail together at time 0 and
+/// `destroys` lose their data.
 ///
-/// Recovery time grows with every repair time, so two runs bound it: `T_bound` counts an event
-/// without `max_repair` as never repaired, `T_free` as repaired at once.
-pub fn judge(model: &Model, service: ServiceId, fails: &[Basic], objective: &Ratio) -> Judgement {
+/// Recovery time grows with every repair and restore time, so two runs bound it: `T_bound`
+/// counts an event without `max_repair`, and a surviving backup without `max_restore`, as never
+/// done, `T_free` as done at once. A backup that also failed without `max_repair` is one event
+/// for both.
+pub fn judge(
+    model: &Model,
+    service: ServiceId,
+    fails: &[Basic],
+    destroys: &[Basic],
+    objective: &Ratio,
+) -> Judgement {
     let objective = Time::At(objective.clone());
+    let destroyed = destroyed_components(model, destroys);
     let bounded = |b: Basic| model.basic_figures(b).max_repair_hours.map(Time::At);
     let run = |unbounded: &dyn Fn(Basic) -> Time| {
-        recover(model, service, &|b| {
-            if fails.contains(&b) {
-                bounded(b).unwrap_or_else(|| unbounded(b))
-            } else {
-                Time::zero()
-            }
-        })
+        let restore_time = |c: ComponentId| {
+            model
+                .component(c)
+                .max_restore_hours
+                .clone()
+                .map_or_else(|| unbounded(Basic::Component(c)), Time::At)
+        };
+        recover(
+            model,
+            service,
+            &|b| {
+                if fails.contains(&b) {
+                    bounded(b).unwrap_or_else(|| unbounded(b))
+                } else {
+                    Time::zero()
+                }
+            },
+            Some(&Restore {
+                destroyed: &destroyed,
+                time: &restore_time,
+            }),
+        )
     };
     let bound = run(&|_| Time::Never);
     let free = run(&|_| Time::zero());
@@ -334,11 +491,16 @@ pub fn judge(model: &Model, service: ServiceId, fails: &[Basic], objective: &Rat
             exact,
         };
     }
-    let unbounded: Vec<Basic> = fails
+    let mut unbounded: Vec<Basic> = fails
         .iter()
         .copied()
         .filter(|&b| bounded(b).is_none())
         .collect();
+    for b in restores_without_bound(model, &destroyed) {
+        if !unbounded.contains(&b) {
+            unbounded.push(b);
+        }
+    }
     let late = |never: &[Basic]| {
         run(&|b| {
             if never.contains(&b) {
@@ -375,22 +537,43 @@ pub fn judge(model: &Model, service: ServiceId, fails: &[Basic], objective: &Rat
         unbounded
     };
     events.sort_by(|a, b| model.basic_name(*a).cmp(model.basic_name(*b)));
-    let mean = match run_with_mttr(model, service, fails).time {
+    let mean = match run_with_mttr(model, service, fails, destroys).time {
         Time::At(t) => Some(t),
         Time::Never => None,
     };
     Judgement::Waiting { events, mean }
 }
 
-fn run_with_mttr(model: &Model, service: ServiceId, fails: &[Basic]) -> Recovery {
-    recover(model, service, &|b| {
-        if fails.contains(&b) {
-            model
-                .basic_figures(b)
-                .mttr_hours
-                .map_or(Time::Never, Time::At)
-        } else {
-            Time::zero()
-        }
-    })
+fn run_with_mttr(
+    model: &Model,
+    service: ServiceId,
+    fails: &[Basic],
+    destroys: &[Basic],
+) -> Recovery {
+    let destroyed = destroyed_components(model, destroys);
+    let restore_time = |c: ComponentId| {
+        model
+            .component(c)
+            .max_restore_hours
+            .clone()
+            .map_or(Time::Never, Time::At)
+    };
+    recover(
+        model,
+        service,
+        &|b| {
+            if fails.contains(&b) {
+                model
+                    .basic_figures(b)
+                    .mttr_hours
+                    .map_or(Time::Never, Time::At)
+            } else {
+                Time::zero()
+            }
+        },
+        Some(&Restore {
+            destroyed: &destroyed,
+            time: &restore_time,
+        }),
+    )
 }

@@ -891,8 +891,9 @@ impl<'m> Analysis<'m> {
                     .rto_hours
                     .clone()
                     .expect("resolve rejects `meets_rto` on a service without `rto`");
-                let fails = &self.model.scenario(*scenario).fails;
-                let (verdict, recovery) = match judge(self.model, *service, fails, &objective) {
+                let sc = self.model.scenario(*scenario);
+                let judged = judge(self.model, *service, &sc.fails, &sc.destroys, &objective);
+                let (verdict, recovery) = match judged {
                     Judgement::Met { recovery, exact } => (
                         Verdict::Met,
                         Some(RecoveryReport {
@@ -961,7 +962,10 @@ impl<'m> Analysis<'m> {
                     verdict,
                     level: None,
                     recovery: None,
-                    loss: loss.cause.is_some().then_some(LossReport { loss, objective }),
+                    loss: loss
+                        .cause
+                        .is_some()
+                        .then_some(LossReport { loss, objective }),
                 }
             }
         }

@@ -407,13 +407,19 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
                     repair: &|b| bounded(b).or_else(|| (!never).then(Ratio::zero)),
                 }
                 .first_up(s);
-                let got = recover(&model, s, &|b| {
-                    if !failed.contains(&b) {
-                        Time::zero()
-                    } else {
-                        bounded(b).map_or(if never { Time::Never } else { Time::zero() }, Time::At)
-                    }
-                });
+                let got = recover(
+                    &model,
+                    s,
+                    &|b| {
+                        if !failed.contains(&b) {
+                            Time::zero()
+                        } else {
+                            bounded(b)
+                                .map_or(if never { Time::Never } else { Time::zero() }, Time::At)
+                        }
+                    },
+                    None,
+                );
                 let want = simulated.map_or(Time::Never, Time::At);
                 assert_eq!(
                     got.time,
@@ -467,6 +473,7 @@ impl Coverage {
         }
         match r.path.end {
             End::Switchover(_) => self.by_switchover += 1,
+            End::Restore(..) => {}
             End::Repair(Basic::Domain(d)) => {
                 self.by_repair += 1;
                 if !model.domain(d).parents.is_empty() {

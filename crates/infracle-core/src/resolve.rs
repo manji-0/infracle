@@ -176,6 +176,7 @@ const COMPONENT_CLAUSES: &[&str] = &[
     "mttr",
     "max_repair",
     "backup_interval",
+    "max_restore",
     "description",
 ];
 const ROLE_CLAUSES: &[&str] = &[
@@ -550,6 +551,7 @@ impl Resolver {
                     placed: Vec::new(),
                     requires: Vec::new(),
                     backup_interval_hours: self.hours(clauses, "backup_interval", false),
+                    max_restore_hours: self.hours(clauses, "max_restore", false),
                 };
                 self.model.components.push(component);
                 Node::Component(ComponentId(self.model.components.len() as u32 - 1))

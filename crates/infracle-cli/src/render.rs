@@ -192,6 +192,11 @@ fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
         End::Nothing => String::new(),
         End::Repair(b) => format!(" by repair of {}", model.basic_name(*b)),
         End::Switchover(role) => format!(" by switchover of {}", model.role(*role).name),
+        End::Restore(role, backup) => format!(
+            " by restore of {} from {}",
+            model.role(*role).name,
+            model.component(*backup).name
+        ),
     };
     let between: Vec<String> = path
         .steps
@@ -200,9 +205,10 @@ fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
         .take(path.steps.len().saturating_sub(2))
         .map(|step| {
             let name = model.node_name(step.node);
-            match &step.switchover {
-                Some(sw) => format!("{name} (switchover {})", duration(sw)),
-                None => name.to_string(),
+            match (&step.switchover, &step.restore) {
+                (Some(sw), _) => format!("{name} (switchover {})", duration(sw)),
+                (None, Some(rs)) => format!("{name} (restore {})", duration(rs)),
+                (None, None) => name.to_string(),
             }
         })
         .collect();

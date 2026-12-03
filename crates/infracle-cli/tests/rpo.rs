@@ -166,10 +166,7 @@ fn an_async_loss_above_the_objective_is_unmet() {
 #[test]
 fn a_service_without_a_data_role_is_not_decided() {
     let out = verify(&model("", "meets_rpo(Shop, Zone1)\n"));
-    assert_eq!(
-        rpo_line(&out, "Shop, Zone1"),
-        "not decided (NoDataRole)"
-    );
+    assert_eq!(rpo_line(&out, "Shop, Zone1"), "not decided (NoDataRole)");
 }
 
 #[test]

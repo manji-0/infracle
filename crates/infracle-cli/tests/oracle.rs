@@ -367,16 +367,21 @@ fn recovery_times_match_the_prototype_simulation() {
             };
             let fails = &model.scenario(sc).fails;
             let run_with = |missing: Time| {
-                recover(&model, s, &|b| {
-                    if !fails.contains(&b) {
-                        Time::zero()
-                    } else {
-                        model
-                            .basic_figures(b)
-                            .max_repair_hours
-                            .map_or_else(|| missing.clone(), Time::At)
-                    }
-                })
+                recover(
+                    &model,
+                    s,
+                    &|b| {
+                        if !fails.contains(&b) {
+                            Time::zero()
+                        } else {
+                            model
+                                .basic_figures(b)
+                                .max_repair_hours
+                                .map_or_else(|| missing.clone(), Time::At)
+                        }
+                    },
+                    None,
+                )
                 .time
             };
             let got = format!(
