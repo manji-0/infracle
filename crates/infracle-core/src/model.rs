@@ -60,6 +60,9 @@ pub struct Component {
     pub requires: Vec<Dep>,
     /// The longest time between two backups, when the component stores backups of a role.
     pub backup_interval_hours: Option<Ratio>,
+    /// The longest time to restore a role's data from this component once it is up
+    /// (`max_restore`, docs/rto.md).
+    pub max_restore_hours: Option<Ratio>,
 }
 
 /// How the members of a role copy writes to each other (docs/rpo.md).

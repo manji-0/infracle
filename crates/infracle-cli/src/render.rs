@@ -153,6 +153,7 @@ fn reason(model: &Model, r: &NotDecided) -> String {
         NotDecided::RateMissing(events) => format!("RateMissing: {}", names(model, events)),
         NotDecided::NoRatesUnderSla => "NoRatesUnderSla".to_string(),
         NotDecided::BddCapExceeded { cap } => format!("BDD node cap {cap} exceeded"),
+        NotDecided::NoDataRole => "NoDataRole".to_string(),
         NotDecided::RepairUnbounded { events, mean } => {
             let mean = mean.as_ref().map_or(String::new(), |m| {
                 format!("; mean recovery {} from mttr", duration(m))
@@ -191,6 +192,11 @@ fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
         End::Nothing => String::new(),
         End::Repair(b) => format!(" by repair of {}", model.basic_name(*b)),
         End::Switchover(role) => format!(" by switchover of {}", model.role(*role).name),
+        End::Restore(role, backup) => format!(
+            " by restore of {} from {}",
+            model.role(*role).name,
+            model.component(*backup).name
+        ),
     };
     let between: Vec<String> = path
         .steps
@@ -199,9 +205,10 @@ fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
         .take(path.steps.len().saturating_sub(2))
         .map(|step| {
             let name = model.node_name(step.node);
-            match &step.switchover {
-                Some(sw) => format!("{name} (switchover {})", duration(sw)),
-                None => name.to_string(),
+            match (&step.switchover, &step.restore) {
+                (Some(sw), _) => format!("{name} (switchover {})", duration(sw)),
+                (None, Some(rs)) => format!("{name} (restore {})", duration(rs)),
+                (None, None) => name.to_string(),
             }
         })
         .collect();
@@ -218,12 +225,11 @@ fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
 
 /// What `meets_rpo` adds to its line: the loss, the role that set it and the reason.
 fn loss_text(model: &Model, r: &LossReport) -> String {
-    let Some(cause) = &r.loss.cause else {
-        return format!(
-            "loss 0s: no role with replication is reachable; objective {}",
-            duration(&r.objective)
-        );
-    };
+    let cause = r
+        .loss
+        .cause
+        .as_ref()
+        .expect("a loss report exists only when a data role was reached");
     let role = model.role(cause.role);
     let name = |c| model.component(c).name.as_str();
     let objective = format!("; objective {}", duration(&r.objective));

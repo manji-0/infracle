@@ -2,10 +2,12 @@
 
 mod common;
 use common::*;
+use infracle_core::ids::ComponentId;
 use infracle_core::load;
+use infracle_core::loss::destroyed_components;
 use infracle_core::model::Node;
 use infracle_core::num::Ratio;
-use infracle_core::recovery::{recover, Time};
+use infracle_core::recovery::{recover, Restore, Time};
 
 /// The prototype prints no locations; the CLI adds them under unmet verdicts.
 fn without_locations(output: &str) -> Vec<&str> {
@@ -317,9 +319,13 @@ fn oracle_seconds(t: &Time) -> String {
 fn recovery_times_match_the_prototype_simulation() {
     let dir = repo_root().join("crates/infracle-cli/tests/oracle/rto");
     let (mut times, mut verdicts) = (0, 0);
-    for name in ["checkout", "checkout-fixed"] {
+    for (folder, name) in [
+        ("checkout", "checkout"),
+        ("checkout", "checkout-fixed"),
+        ("rpo", "checkout-restore"),
+    ] {
         let oracle = std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap();
-        let path = sample(&format!("checkout/{name}.infra"));
+        let path = sample(&format!("{folder}/{name}.infra"));
         let text = std::fs::read_to_string(&path).unwrap();
         let (model, diags) = load(vec![(path.clone(), text)]);
         assert!(diags.is_empty(), "{name}: {diags:?}");
@@ -366,17 +372,33 @@ fn recovery_times_match_the_prototype_simulation() {
                 panic!("no scenario {scenario}")
             };
             let fails = &model.scenario(sc).fails;
+            let destroyed = destroyed_components(&model, &model.scenario(sc).destroys);
             let run_with = |missing: Time| {
-                recover(&model, s, &|b| {
-                    if !fails.contains(&b) {
-                        Time::zero()
-                    } else {
-                        model
-                            .basic_figures(b)
-                            .max_repair_hours
-                            .map_or_else(|| missing.clone(), Time::At)
-                    }
-                })
+                let restore_time = |c: ComponentId| {
+                    model
+                        .component(c)
+                        .max_restore_hours
+                        .clone()
+                        .map_or_else(|| missing.clone(), Time::At)
+                };
+                recover(
+                    &model,
+                    s,
+                    &|b| {
+                        if !fails.contains(&b) {
+                            Time::zero()
+                        } else {
+                            model
+                                .basic_figures(b)
+                                .max_repair_hours
+                                .map_or_else(|| missing.clone(), Time::At)
+                        }
+                    },
+                    Some(&Restore {
+                        destroyed: &destroyed,
+                        time: &restore_time,
+                    }),
+                )
                 .time
             };
             let got = format!(
@@ -388,5 +410,5 @@ fn recovery_times_match_the_prototype_simulation() {
             times += 1;
         }
     }
-    assert_eq!((times, verdicts), (5, 5));
+    assert_eq!((times, verdicts), (8, 8));
 }

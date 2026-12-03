@@ -7,9 +7,10 @@
 //! the other explores failure, failover and stopping.
 
 use infracle_core::ids::{Basic, ComponentId, DomainId, ServiceId};
-use infracle_core::model::{Dep, Model, Node};
+use infracle_core::loss::destroyed_components;
+use infracle_core::model::{Dep, Model, Node, Replication};
 use infracle_core::num::Ratio;
-use infracle_core::recovery::{recover, End, Recovery, Time};
+use infracle_core::recovery::{recover, End, Recovery, Restore, Time};
 use infracle_core::temporal::{Config, PropertyVerdict, Temporal};
 use infracle_core::{load, Analysis, Basis, Bounds, Checked, Verdict};
 use num_traits::Zero;
@@ -181,13 +182,19 @@ fn recovery_without_repair_is_tolerance_on_random_models() {
 /// sums of repairs and switchovers rarely coincide by accident.
 const REPAIRS: [&str; 7] = ["20s", "75s", "4m", "13m", "1h", "95m", "3h"];
 const SWITCHOVERS: [&str; 4] = ["5s", "30s", "1m", "7m"];
+const RESTORES: [&str; 4] = ["10s", "3m", "11m", "50m"];
 
 /// A model for recovery times: a three-deep `within` chain (region, data centre, rack),
 /// components placed in racks or data centres, roles that are failover or k-of-n up to n,
 /// `requires` edges (some soft) pointing at lower roles, and a service over one to three
-/// roles. About a third of the domains and components have no `max_repair`.
+/// roles. About a third of the domains and components have no `max_repair`. Some failover roles
+/// carry `replication`, and some of those have backup components, with or without `max_restore`.
+/// The replication and backup choices come from a second stream, so the structure above is the
+/// one a model without them would have.
 fn random_timed_model(seed: u64) -> String {
     let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x5851_F42D);
+    let mut data = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x1357_9BDF);
+    let mut replicated: Vec<usize> = Vec::new();
     let mut text = String::new();
     let repair = |rng: &mut Rng, percent: u64| {
         if rng.chance(percent) {
@@ -237,7 +244,19 @@ fn random_timed_model(seed: u64) -> String {
         }
         if rng.chance(50) {
             let sw = SWITCHOVERS[rng.between(0, SWITCHOVERS.len() - 1)];
-            text += &format!("role R{r} \"r\" needs 1 mode failover switchover \"{sw}\"\n");
+            let replication = if data.chance(60) {
+                replicated.push(r);
+                match data.between(0, 2) {
+                    0 => " replication sync",
+                    1 => " replication async max_lag \"30s\"",
+                    _ => " replication none",
+                }
+            } else {
+                ""
+            };
+            text += &format!(
+                "role R{r} \"r\" needs 1 mode failover switchover \"{sw}\"{replication}\n"
+            );
             text += &format!("fulfils(C{}, R{r}).primary()\n", members[0]);
             members
                 .iter()
@@ -263,6 +282,29 @@ fn random_timed_model(seed: u64) -> String {
             text += &format!("requires(C{c}, R{}){soft}\n", rng.between(0, low - 1));
         }
     }
+    let mut backups = 0;
+    for &r in &replicated {
+        for _ in 0..data.between(0, 2) {
+            let place = if data.chance(70) {
+                format!("Rk{}", data.between(0, racks - 1))
+            } else {
+                format!("Dc{}", data.between(0, dcs - 1))
+            };
+            let restore = if data.chance(60) {
+                format!(
+                    " max_restore \"{}\"",
+                    RESTORES[data.between(0, RESTORES.len() - 1)]
+                )
+            } else {
+                String::new()
+            };
+            text += &format!(
+                "component B{backups} \"b\" type s3 backup_interval \"1h\"{}{restore}\nplaced(B{backups}, {place})\nbacks_up(B{backups}, R{r})\n",
+                repair(&mut data, 50)
+            );
+            backups += 1;
+        }
+    }
     text += "service S \"s\"\n";
     for r in 0..roles {
         if r == 0 || rng.chance(50) {
@@ -279,17 +321,67 @@ fn random_timed_model(seed: u64) -> String {
 
 /// The state of every node at time `t` after `failed` fail at 0, evaluated directly: a
 /// failover role is up at `t` when its primary is up at `t` or a standby was up at
-/// `t - switchover`. It reads the model's fields and nothing from `recovery`.
+/// `t - switchover`. A member of a role with `replication` whose data every member lost is up
+/// at `t` only when some surviving backup was up at `t - restore`. It reads the model's fields
+/// and nothing from `recovery` or `loss`.
 struct Simulation<'a> {
     model: &'a Model,
     failed: &'a [Basic],
+    /// The events whose stored data is lost.
+    destroys: &'a [Basic],
     /// The repair time of a failed event, `None` for never.
     repair: &'a dyn Fn(Basic) -> Option<Ratio>,
+    /// The time to restore from a backup, `None` for never.
+    restore: &'a dyn Fn(ComponentId) -> Option<Ratio>,
 }
 
 impl Simulation<'_> {
     fn own_up(&self, b: Basic, t: &Ratio) -> bool {
         !self.failed.contains(&b) || (self.repair)(b).is_some_and(|r| r <= *t)
+    }
+
+    fn domain_destroyed(&self, d: DomainId) -> bool {
+        self.destroys.contains(&Basic::Domain(d))
+            || self
+                .model
+                .domain(d)
+                .parents
+                .iter()
+                .any(|&p| self.domain_destroyed(p))
+    }
+
+    fn destroyed(&self, c: ComponentId) -> bool {
+        self.destroys.contains(&Basic::Component(c))
+            || self
+                .model
+                .component(c)
+                .placed
+                .iter()
+                .any(|&d| self.domain_destroyed(d))
+    }
+
+    /// Whether `c` has its data at `t`: unless it belongs to a role with `replication` that
+    /// lost every copy, a backup that survived must have been up a restore ago.
+    fn data_back(&self, c: ComponentId, t: &Ratio) -> bool {
+        self.model.roles.iter().all(|role| {
+            let Some(clause) = &role.replication else {
+                return true;
+            };
+            if !role.members.contains(&c) {
+                return true;
+            }
+            let holders = match clause.mode {
+                Replication::None => {
+                    vec![role.primaries.first().copied().unwrap_or(role.members[0])]
+                }
+                _ => role.members.clone(),
+            };
+            holders.iter().any(|&h| !self.destroyed(h))
+                || role.backups.iter().any(|&b| {
+                    !self.destroyed(b)
+                        && (self.restore)(b).is_some_and(|d| self.up(Node::Component(b), &(t - d)))
+                })
+        })
     }
 
     fn hard_up(&self, deps: &[Dep], t: &Ratio) -> bool {
@@ -316,6 +408,7 @@ impl Simulation<'_> {
                 self.own_up(Basic::Component(c), t)
                     && comp.placed.iter().all(|&d| self.up(Node::Domain(d), t))
                     && self.hard_up(&comp.requires, t)
+                    && self.data_back(c, t)
             }
             Node::Role(r) => {
                 let role = m.role(r);
@@ -344,18 +437,21 @@ impl Simulation<'_> {
     }
 
     /// The times the state can change at: 0, a finite repair, or a repair plus the
-    /// switchovers of any set of failover roles. The state is constant between them, so the
+    /// switchovers of any set of failover roles and the restores of any set of backups. The state is constant between them, so the
     /// first of them at which the service is up is the first time it is up. `None` when it
     /// never is. Panics if the service goes down again after being up.
     fn first_up(&self, s: ServiceId) -> Option<Ratio> {
         let mut base = vec![Ratio::zero()];
         base.extend(self.failed.iter().filter_map(|&b| (self.repair)(b)));
-        let switchovers: Vec<Ratio> = self
+        let mut switchovers: Vec<Ratio> = self
             .model
             .roles
             .iter()
             .filter_map(|r| r.switchover_hours.clone())
             .collect();
+        for role in &self.model.roles {
+            switchovers.extend(role.backups.iter().filter_map(|&b| (self.restore)(b)));
+        }
         let mut times = Vec::new();
         for mask in 0..1u32 << switchovers.len() {
             let sum = switchovers
@@ -394,26 +490,65 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
             .chain((0..model.components.len() as u32).map(|i| Basic::Component(ComponentId(i))))
             .collect();
         let mut rng = Rng(seed ^ 0xDEAD_BEEF);
+        let mut drng = Rng(seed ^ 0xFEED_F00D);
         for _ in 0..12 {
             let size = rng.between(0, 4);
-            let failed: Vec<Basic> = (0..size)
+            let mut failed: Vec<Basic> = (0..size)
                 .map(|_| events[rng.between(0, events.len() - 1)])
                 .collect();
+            // About half the cases destroy data, mostly whole domains. A destroyed event is down.
+            let destroys: Vec<Basic> = if drng.chance(50) {
+                (0..drng.between(1, 2))
+                    .map(|_| {
+                        if drng.chance(70) {
+                            Basic::Domain(DomainId(drng.between(0, model.domains.len() - 1) as u32))
+                        } else {
+                            events[drng.between(0, events.len() - 1)]
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            failed.extend(destroys.iter().copied());
+            let destroyed = destroyed_components(&model, &destroys);
             for never in [true, false] {
                 let bounded = |b: Basic| model.basic_figures(b).max_repair_hours;
+                let restoring = |c: ComponentId| {
+                    model
+                        .component(c)
+                        .max_restore_hours
+                        .clone()
+                        .or_else(|| (!never).then(Ratio::zero))
+                };
                 let simulated = Simulation {
                     model: &model,
                     failed: &failed,
+                    destroys: &destroys,
                     repair: &|b| bounded(b).or_else(|| (!never).then(Ratio::zero)),
+                    restore: &restoring,
                 }
                 .first_up(s);
-                let got = recover(&model, s, &|b| {
+                let stand_in = |c: ComponentId| restoring(c).map_or(Time::Never, Time::At);
+                let repair = |b: Basic| {
                     if !failed.contains(&b) {
                         Time::zero()
                     } else {
                         bounded(b).map_or(if never { Time::Never } else { Time::zero() }, Time::At)
                     }
-                });
+                };
+                let got = recover(
+                    &model,
+                    s,
+                    &repair,
+                    Some(&Restore {
+                        destroyed: &destroyed,
+                        time: &stand_in,
+                    }),
+                );
+                if !destroys.is_empty() && got.time != recover(&model, s, &repair, None).time {
+                    seen.restore_matters += 1;
+                }
                 let want = simulated.map_or(Time::Never, Time::At);
                 assert_eq!(
                     got.time,
@@ -441,6 +576,17 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
     );
     assert!(seen.kth >= 100, "k-th {}", seen.kth);
     assert!(seen.within >= 100, "within {}", seen.within);
+    assert!(
+        seen.restore_matters >= 200,
+        "restore matters {}",
+        seen.restore_matters
+    );
+    assert!(seen.by_restore >= 20, "by restore {}", seen.by_restore);
+    assert!(
+        seen.through_backup >= 3,
+        "through backup {}",
+        seen.through_backup
+    );
 }
 
 /// How often the recovery path used each branch of the rule.
@@ -456,6 +602,12 @@ struct Coverage {
     kth: usize,
     /// A repair of a domain below another one.
     within: usize,
+    /// Cases where the restore rule changed the time against a run without it.
+    restore_matters: usize,
+    /// A path that ends in a restore from a backup that was up, or waits for one.
+    by_restore: usize,
+    /// A path that goes through a backup that had to come up first.
+    through_backup: usize,
 }
 
 impl Coverage {
@@ -467,6 +619,7 @@ impl Coverage {
         }
         match r.path.end {
             End::Switchover(_) => self.by_switchover += 1,
+            End::Restore(..) => self.by_restore += 1,
             End::Repair(Basic::Domain(d)) => {
                 self.by_repair += 1;
                 if !model.domain(d).parents.is_empty() {
@@ -476,6 +629,7 @@ impl Coverage {
             End::Repair(_) => self.by_repair += 1,
             End::Nothing => {}
         }
+        self.through_backup += r.path.steps.iter().filter(|s| s.restore.is_some()).count();
         if r.time != Time::Never {
             self.through_standby += r
                 .path

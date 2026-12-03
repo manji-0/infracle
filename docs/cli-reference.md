@@ -142,7 +142,8 @@ meets_rto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4
 - unmet で `max_repair` のない故障事象が遅らせうるときは `recovers no earlier than T` です。`T` は、その事象がすぐ戻るとした場合の時刻で、最良の側です。
 - `by repair of X` は、`X` の修理が時刻を決めたことを、`by switchover of R` は、フェイルオーバーロール `R` が、すでに稼働しているスタンバイへ切り替わるまでの時間が決めたことを示します。時刻が 0 のときは、決めたものがないので `by` を付けません。
 - `via A -> B` は、サービスと `by` の対象の間にあるノードです。フェイルオーバーロールのスタンバイが修理を待ってから切り替わったときは、`R (switchover 60s)` と切り替えの時間を添えます。同じ時刻を決めた経路が複数あるときは、短い経路、それも同じなら宣言の早いものを示します。
-- `not decided` の `RepairUnbounded` は、`max_repair` がなく、判定が修理を待つ事象を名前順に出します。`mean recovery` は、`mttr` を修理時間として求めた復旧時刻です。判定には使いません。必要な `mttr` がなければ出しません。
+- `by restore of R from B` は、`destroys` でロールのデータを持つメンバーがすべて失われ、失われていないバックアップ `B` から戻した時刻です。`B` が先に戻る必要があるときは、経路に `B` が入ります。
+- `not decided` の `RepairUnbounded` は、`max_repair` がなく、判定が修理を待つ事象と、`max_restore` がなく、判定が復元を待つバックアップを名前順に出します。`mean recovery` は、`mttr` を修理時間として求めた復旧時刻です。判定には使いません。必要な `mttr` がなければ出しません。
 - 時間は、1 より大きい個数になる最大の単位で示します。`60s`、`15m`、`4h`、`24h` の形です。
 
 ### meets_rpo
@@ -163,8 +164,8 @@ meets_rpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 a
 - `R waits for the repair of its only copy` は、データが残るメンバーがプライマリだけの行で、損失は 0 です。
 - `R restores from B, backup_interval T` は、すべてのメンバーが失われ、失われていないバックアップのうち `backup_interval` が最小の `B` から戻す行です。
 - `R lost A, B and its backups C` は、メンバーもバックアップも失われた行です。損失は `unbounded` で、上限がないので `objective` は添えません。バックアップがなければ `and has no backups` です。
-- 到達できる `replication` 付きのロールがないサービスは、損失 0 で `no role with replication is reachable` と出ます。
-- 損失は宣言された上限だけから決まるので、`not decided` にはなりません。
+- 到達できる `replication` 付きのロールがないサービスは、`not decided (NoDataRole)` です。検査したデータがないので、損失 0 の met とは言いません。
+- 損失は宣言された上限だけから決まるので、データを持つロールがあれば `not decided` にはなりません。
 
 アサーションの次に、`property` を宣言の順に出します。
 
@@ -190,7 +191,7 @@ property DbSelfHeals: met  [17 states]
 
 ## not decided
 
-判定を決められないとき、判定語は `not decided (理由)` になります。理由は 8 つです。`impact` も同じ理由を使います。
+判定を決められないとき、判定語は `not decided (理由)` になります。理由は 9 つです。`impact` も同じ理由を使います。
 
 | 理由 | 意味 |
 |---|---|
@@ -200,7 +201,8 @@ property DbSelfHeals: met  [17 states]
 | `RateMissing: A, B` | 停止の頻度に、サービスの台にある基本事象 A、B の `mtbf` と `mttr` が要るが、どちらかがない。`estimate` は代わりにならない |
 | `NoRatesUnderSla` | `--basis sla` には故障率がないので、停止の頻度を出せない |
 | `VacuousUnderSla: E absorbed by A, B` | `--basis sla` で、アサーションが故障させる事象 E が、サービスの回路にある `sla` ノード A、B に覆われて隠れている。`met` と読める出力は、検査していない構成を検査済みに見せるので出さない。残った回路が `unmet` を示す場合も `not decided` になる。複数の事象は `;` で区切る |
-| `RepairUnbounded: E, F; mean recovery T from mttr` | `meets_rto` の判定が、`max_repair` のない故障事象 E、F の修理に左右される。上限のない修理を待つので、met とも unmet とも言えない。`mean recovery` は `mttr` から求めた参考値で、必要な `mttr` がなければ付かない |
+| `RepairUnbounded: E, F; mean recovery T from mttr` | `meets_rto` の判定が、`max_repair` のない故障事象 E、F の修理、または `max_restore` のないバックアップ E、F の復元に左右される。上限のない時間を待つので、met とも unmet とも言えない。`mean recovery` は `mttr` から求めた参考値で、必要な `mttr` がなければ付かない |
+| `NoDataRole` | `meets_rpo` のサービスが、hard 依存で `replication` 付きのロールに到達しない。損失を求めるデータがないので、met としない |
 | `state cap N reached` | 性質の探索が状態数の上限 N に達し、反例も見つかっていない。到達していない状態に反例があるかもしれないので、`met` とはしない。上限までに反例が見つかれば、その判定が優先する |
 
 稼働率が `not decided` でも、構造だけで決まるカットセットとアサーションは出ます。

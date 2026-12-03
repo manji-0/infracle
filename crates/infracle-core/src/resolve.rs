@@ -176,6 +176,7 @@ const COMPONENT_CLAUSES: &[&str] = &[
     "mttr",
     "max_repair",
     "backup_interval",
+    "max_restore",
     "description",
 ];
 const ROLE_CLAUSES: &[&str] = &[
@@ -550,6 +551,7 @@ impl Resolver {
                     placed: Vec::new(),
                     requires: Vec::new(),
                     backup_interval_hours: self.hours(clauses, "backup_interval", false),
+                    max_restore_hours: self.hours(clauses, "max_restore", false),
                 };
                 self.model.components.push(component);
                 Node::Component(ComponentId(self.model.components.len() as u32 - 1))
@@ -568,6 +570,20 @@ impl Resolver {
                     }
                 }
                 let replication = self.replication(clauses);
+                if let Some(c) = clauses.map.get("max_lag") {
+                    let applies = match &replication {
+                        Some(r) => matches!(r.mode, Replication::Async { .. }),
+                        // An async clause with a bad `max_lag` already has its error.
+                        None => clauses.map.contains_key("replication"),
+                    };
+                    if !applies {
+                        self.err(
+                            Code::InvalidClause,
+                            c.name.span,
+                            "`max_lag` applies to a role with `replication async`",
+                        );
+                    }
+                }
                 let role = Role {
                     name: name.clone(),
                     label,
@@ -899,6 +915,14 @@ impl Resolver {
                                 self.model.component(c).name
                             ),
                         );
+                    }
+                    let role = &mut self.model.roles[r.index()];
+                    if role.replication.is_none() {
+                        let message = format!(
+                            "`backs_up` needs role `{}` to have a `replication` clause",
+                            role.name
+                        );
+                        self.err(Code::InvalidClause, p.span, message);
                     }
                     let role = &mut self.model.roles[r.index()];
                     if !role.backups.contains(&c) {

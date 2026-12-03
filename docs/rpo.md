@@ -34,6 +34,8 @@
 
 - `replication` は、`mode failover` のロールか、メンバーが 1 つのロールにだけ書けます。メンバーが 1 つなら `none` だけが書けます。k-of-n のロールの複製 (クォーラムの書き込み) は v1 に入れません。
 - `replication async` なのに `max_lag` がなければエラー `MaxLagMissing` です。
+- `replication async` でないロールの `max_lag` は、エラー `InvalidClause` です。`replication` のないロールも含みます。読まれない上限を、検査済みの設定に見せないためです。
+- `backs_up` のロールに `replication` がなければ、エラー `InvalidClause` です。メッセージは `` `backs_up` needs role `R` to have a `replication` clause `` です。引数の kind は合っているので `WrongKind` ではなく、「節が足りない」を表す `meets_rpo` の `rpo` のない場合と同じ `InvalidClause` にしました。
 - `backs_up` のコンポーネントに `backup_interval` がなければエラー `BackupIntervalMissing` です。
 - `meets_rpo` のサービスに `rpo` がなければ `InvalidClause` です。
 
@@ -69,15 +71,19 @@ meets_rpo(Checkout, LoseTokyo)
 - プライマリが止まると、自動のフェイルオーバーが起きるとみなします。プライマリが `switchover` より早く戻る場合もありますが、その場合を数えないので、損失は多めに出ます。安全側の誤差です。
 - 2 行目のスタンバイは、時刻 0 に止まっていても、データが残っていれば数えます。修理のあとに昇格できるからです。
 - `none` のロールでスタンバイはありません。メンバーのデータが失われればバックアップに頼ります。
-- 損失は、宣言された上限 (`max_lag`、`backup_interval`) だけから決まります。そのため `not decided` は起きません。
+- 損失は、宣言された上限 (`max_lag`、`backup_interval`) だけから決まります。そのため、データを持つロールがあれば `not decided` は起きません。`NoDataRole` だけが例外です。
+- バックアップから戻す時間は、損失ではなく復旧時間です。`max_restore` として [rto.md](./rto.md#データを失ったあとの復旧) の `meets_rto` が読みます。
 - `async` のロールでスタンバイが失われると、損失は 0 に下がります。昇格先がなく、プライマリが修理を待つからです (3 行目)。書き込みは失わず、止まる時間が延びます。`sync` と `none` では、失われる事象を増やしても損失は下がりません。
 
 ## 判定
 
 | 条件 | 判定 |
 |---|---|
+| サービスが hard 依存でたどれる、`replication` を持つロールがない | `not decided`。理由は `NoDataRole` |
 | 損失が `rpo` 以下 | met |
 | 損失が `rpo` を超える、または上限なし | unmet |
+
+データを持つロールがなければ、検査したデータがありません。損失 0 の met は、何も検査していないものを検査済みに見せるので出しません。`replication` を持つロールがあっても、`soft` 依存でしかたどれなければ、サービスの約束の外なので同じです。
 
 出力は、損失を決めたロールと理由を 1 行で示します。
 
