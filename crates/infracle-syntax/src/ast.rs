@@ -6,65 +6,126 @@ pub struct Ident {
     pub span: Span,
 }
 
-/// A clause value as written: the number keeps its source text so that percentages can be
-/// converted to exact rationals without passing through a float.
+/// A value as written. A number keeps its source text so that percentages can be converted to
+/// exact rationals without passing through a float.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Value {
+pub struct Value {
+    pub kind: ValueKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ValueKind {
     Str(String),
     Num(String),
     /// A duration as written, such as `45m`.
     Dur(String),
-    Ident(String),
-    /// A dotted path such as `aws.RdsMultiAz`.
-    Path(String),
-    /// The names of a relation clause (`in`, `fulfils`, `requires`, `backs_up`, `fails`,
-    /// `destroys`), separated by commas.
-    List(Vec<ListItem>),
+    Bool(bool),
+    /// A reference to a declaration.
+    Name(String),
+    /// `[A, B]`
+    List(Vec<Value>),
+    /// `primary(Database)`, `soft(Session)` or the form of a property, such as
+    /// `recovers(Checkout).over("zone")`.
+    Call(Predicate),
 }
 
-/// One name in a relation clause, with the word that may follow it: `primary` after a
-/// `fulfils` item, `soft` after a `requires` item.
+/// The value kinds an `interface` can require of a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Duration,
+    Number,
+    String,
+    Boolean,
+}
+
+impl Kind {
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Duration => "Duration",
+            Kind::Number => "number",
+            Kind::String => "string",
+            Kind::Boolean => "boolean",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Kind> {
+        Some(match word {
+            "Duration" => Kind::Duration,
+            "number" => Kind::Number,
+            "string" => Kind::String,
+            "boolean" => Kind::Boolean,
+            _ => return None,
+        })
+    }
+}
+
+/// What a constraint `name: T` of an `interface` asks of a field.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ListItem {
-    pub name: Ident,
-    pub word: Option<Ident>,
+pub enum TypeExpr {
+    /// `"vm"`: the value must equal it, and a declaration that omits the field gets it.
+    Literal(Value),
+    /// `"sync" | "async"`: the value must be one of them.
+    Union(Vec<Value>),
+    /// `Zone`: a reference to a declaration whose type is `Zone` or extends it.
+    Named(Ident),
+    /// `Duration`, `number`, `string` or `boolean`: the field is required and has this kind.
+    Kind(Kind, Span),
 }
 
-impl ListItem {
-    /// The name and its word.
+impl TypeExpr {
     pub fn span(&self) -> Span {
-        match &self.word {
-            Some(w) => self.name.span.to(w.span),
-            None => self.name.span,
+        match self {
+            TypeExpr::Literal(v) => v.span,
+            TypeExpr::Union(vs) => vs[0].span.to(vs[vs.len() - 1].span),
+            TypeExpr::Named(i) => i.span,
+            TypeExpr::Kind(_, span) => *span,
         }
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Clause {
-    pub name: Ident,
-    pub value: Value,
-    pub value_span: Span,
+/// One line of an `interface` body: `name = value` or `name: type`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Field {
+    Default(Ident, Value),
+    Constraint(Ident, TypeExpr),
 }
 
-/// `<kind> <Id> "Label" [clause value]...`
+impl Field {
+    pub fn name(&self) -> &Ident {
+        match self {
+            Field::Default(n, _) | Field::Constraint(n, _) => n,
+        }
+    }
+}
+
+/// `[export] interface Id extends Parent { fields }`
 #[derive(Clone, Debug)]
-pub struct Decl {
-    pub kind: Ident,
+pub struct Interface {
     pub id: Ident,
-    pub label: String,
-    pub clauses: Vec<Clause>,
+    pub extends: Ident,
+    pub exported: bool,
+    pub fields: Vec<Field>,
+    pub span: Span,
+}
+
+/// `const Id: Type = { name: value, ... }`
+#[derive(Clone, Debug)]
+pub struct Const {
+    pub id: Ident,
+    pub ty: Ident,
+    pub fields: Vec<(Ident, Value)>,
     pub span: Span,
 }
 
 /// A condition over node states, the argument of `always`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ExprKind {
     Up(Ident),
     Down(Ident),
@@ -73,10 +134,11 @@ pub enum ExprKind {
     Or(Box<Expr>, Box<Expr>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Arg {
     Ident(Ident),
     Num { text: String, span: Span },
+    Str { text: String, span: Span },
     Expr(Expr),
 }
 
@@ -84,13 +146,13 @@ impl Arg {
     pub fn span(&self) -> Span {
         match self {
             Arg::Ident(i) => i.span,
-            Arg::Num { span, .. } => *span,
+            Arg::Num { span, .. } | Arg::Str { span, .. } => *span,
             Arg::Expr(e) => e.span,
         }
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Call {
     pub name: Ident,
     pub args: Vec<Arg>,
@@ -98,26 +160,18 @@ pub struct Call {
 }
 
 /// `name(A, B)` followed by zero or more `.method(...)` calls.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Predicate {
     pub call: Call,
     pub chain: Vec<Call>,
     pub span: Span,
 }
 
-/// `property <Id> "Label"` and the form on the lines after it.
-#[derive(Clone, Debug)]
-pub struct PropertyDecl {
-    pub id: Ident,
-    pub label: String,
-    pub form: Predicate,
-}
-
 #[derive(Clone, Debug)]
 pub enum Item {
-    Decl(Decl),
+    Interface(Interface),
+    Const(Const),
     Predicate(Predicate),
-    Property(PropertyDecl),
 }
 
 #[derive(Clone, Debug)]
@@ -126,9 +180,12 @@ pub struct ModuleDecl {
     pub span: Span,
 }
 
+/// `import { A, B } from "module"`
 #[derive(Clone, Debug)]
 pub struct Import {
-    pub path: String,
+    pub names: Vec<Ident>,
+    pub module: String,
+    pub module_span: Span,
     pub span: Span,
 }
 
