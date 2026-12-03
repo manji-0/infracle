@@ -111,6 +111,8 @@ pub struct Service {
     pub rto_hours: Option<Ratio>,
     /// The data loss objective `meets_rpo` checks against.
     pub rpo_hours: Option<Ratio>,
+    /// The most outages per year the service may have (`max_outages`, docs/outage.md).
+    pub max_outages: Option<Ratio>,
     pub requires: Vec<Dep>,
 }
 
