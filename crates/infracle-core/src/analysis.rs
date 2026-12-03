@@ -6,7 +6,7 @@ use crate::bdd::{Bdd, CapExceeded, Ref};
 use crate::check::Checked;
 use crate::circuit::{covered_by_contract, Basis, Circuit, Gate, SoftMode};
 use crate::ids::*;
-use crate::loss::{service_loss, Loss, ServiceLoss};
+use crate::loss::{service_loss, stopped_events, Loss, ServiceLoss};
 use crate::model::{Assertion, Model, Node};
 use crate::num::Ratio;
 use crate::recovery::{judge, Judgement, Recovery};
@@ -652,10 +652,6 @@ impl<'m> Analysis<'m> {
         self.cut_sets(s, self.bounds.max_cut, &|_| true)
     }
 
-    fn level_of(&self, s: ServiceId, scenario: ScenarioId) -> Level {
-        self.level_failing(s, &self.model.scenario(scenario).fails)
-    }
-
     fn level_failing(&self, s: ServiceId, fails: &[Basic]) -> Level {
         let up = |c: &Circuit| {
             let down = |e: EventId| fails.contains(&c.event_node(e));
@@ -818,9 +814,9 @@ impl<'m> Analysis<'m> {
             Assertion::Survives {
                 service, scenario, ..
             } => {
-                let fails = &self.model.scenario(*scenario).fails;
+                let stopped = stopped_events(self.model, self.model.scenario(*scenario));
                 if let Some(reason) =
-                    self.vacuous(*service, SoftMode::SoftAsHard, &|b| fails.contains(&b))
+                    self.vacuous(*service, SoftMode::SoftAsHard, &|b| stopped.contains(&b))
                 {
                     return AssertionReport {
                         assertion: index,
@@ -830,7 +826,7 @@ impl<'m> Analysis<'m> {
                         loss: None,
                     };
                 }
-                let level = self.level_of(*service, *scenario);
+                let level = self.level_failing(*service, &stopped);
                 let verdict = if level == Level::Down {
                     Verdict::Unmet {
                         counterexample: Counterexample::ScenarioDown,
@@ -892,7 +888,14 @@ impl<'m> Analysis<'m> {
                     .clone()
                     .expect("resolve rejects `meets_rto` on a service without `rto`");
                 let sc = self.model.scenario(*scenario);
-                let judged = judge(self.model, *service, &sc.fails, &sc.destroys, &objective);
+                let judged = judge(
+                    self.model,
+                    *service,
+                    &sc.fails,
+                    &sc.destroys,
+                    sc.corruption(),
+                    &objective,
+                );
                 let (verdict, recovery) = match judged {
                     Judgement::Met { recovery, exact } => (
                         Verdict::Met,
@@ -945,7 +948,13 @@ impl<'m> Analysis<'m> {
                     .clone()
                     .expect("resolve rejects `meets_rpo` on a service without `rpo`");
                 let sc = self.model.scenario(*scenario);
-                let loss = service_loss(self.model, *service, &sc.fails, &sc.destroys);
+                let loss = service_loss(
+                    self.model,
+                    *service,
+                    &sc.fails,
+                    &sc.destroys,
+                    sc.corruption(),
+                );
                 let verdict = if loss.cause.is_none() {
                     Verdict::NotDecided {
                         reason: NotDecided::NoDataRole,

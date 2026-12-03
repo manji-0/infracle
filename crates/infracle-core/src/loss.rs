@@ -5,7 +5,7 @@
 //! hard `requires`. "Destroyed" follows placement and `within` only.
 
 use crate::ids::*;
-use crate::model::{Model, Node, Replication, Role};
+use crate::model::{Corruption, Model, Node, Replication, Role, Scenario};
 use crate::num::Ratio;
 use crate::recovery::{recover_node, Time};
 use num_traits::Zero;
@@ -34,6 +34,14 @@ pub enum Rule {
     Restore { backup: ComponentId },
     /// Every copy and every backup is gone.
     Lost,
+    /// The role is corrupted and a backup that outlives detection remains. Restoring it loses
+    /// everything written since the backup, at most its interval plus `detection`.
+    Rollback {
+        backup: ComponentId,
+        detection: Ratio,
+    },
+    /// The role is corrupted and no backup outlives detection.
+    NoUsableBackup,
 }
 
 /// The loss of one role, and the row that set it.
@@ -116,14 +124,88 @@ pub fn data_members(role: &Role) -> Vec<ComponentId> {
     }
 }
 
-/// The loss of one role with `replication`, when `fails` stop and `destroyed` lose their data.
-fn role_loss(
+/// The events that are stopped at time 0 in `scenario`, for the checks that read a stopped
+/// set (`survives`, `VacuousScenario`): its `fails`, and every member of each corrupted role.
+/// They stop when corruption is noticed and wait for the restore, as `meets_rto` has them do;
+/// a `replication none` standby holds no data to serve instead (docs/corruption.md).
+pub fn stopped_events(model: &Model, scenario: &Scenario) -> Vec<Basic> {
+    let mut stopped = scenario.fails.clone();
+    for &r in &scenario.corrupts {
+        for &c in &model.role(r).members {
+            if !stopped.contains(&Basic::Component(c)) {
+                stopped.push(Basic::Component(c));
+            }
+        }
+    }
+    stopped
+}
+
+/// The backups of `role` a restore may use: those whose data the scenario did not destroy and,
+/// when the role is corrupted (`detection` is its scenario's `max_detection`), those kept at
+/// least `backup_interval + detection` (docs/corruption.md). Both the loss and the recovery
+/// time of a scenario judge a backup by this one rule.
+pub fn usable_backups<'a>(
+    model: &'a Model,
+    role: RoleId,
+    destroyed: &'a HashSet<ComponentId>,
+    detection: Option<&'a Ratio>,
+) -> impl Iterator<Item = ComponentId> + 'a {
+    model
+        .role(role)
+        .backups
+        .iter()
+        .copied()
+        .filter(move |c| !destroyed.contains(c))
+        .filter(move |&c| {
+            detection.is_none_or(|d| {
+                let backup = model.component(c);
+                matches!(
+                    (&backup.retention_hours, &backup.backup_interval_hours),
+                    (Some(retention), Some(interval)) if *retention >= interval + d
+                )
+            })
+        })
+}
+
+/// The usable backup with the shortest interval, and that interval. Of equal ones the first
+/// declared.
+fn newest_backup(
+    model: &Model,
+    role: RoleId,
+    destroyed: &HashSet<ComponentId>,
+    detection: Option<&Ratio>,
+) -> Option<(Ratio, ComponentId)> {
+    usable_backups(model, role, destroyed, detection)
+        .filter_map(|c| {
+            model
+                .component(c)
+                .backup_interval_hours
+                .clone()
+                .map(|h| (h, c))
+        })
+        .min()
+}
+
+/// The row of the loss tables that sets the loss of one role with `replication`, when `fails`
+/// stop and `destroyed` lose their data. A corrupted role is judged by its backups alone:
+/// corruption reaches every copy.
+fn role_rule(
     model: &Model,
     r: RoleId,
     replication: &Replication,
     fails: &[Basic],
     destroyed: &HashSet<ComponentId>,
-) -> RoleLoss {
+    corruption: Option<Corruption>,
+) -> Rule {
+    if let Some(detection) = corruption.and_then(|c| c.detection_of(r)) {
+        return match newest_backup(model, r, destroyed, Some(detection)) {
+            Some((_, backup)) => Rule::Rollback {
+                backup,
+                detection: detection.clone(),
+            },
+            None => Rule::NoUsableBackup,
+        };
+    }
     let role = model.role(r);
     let primary = primary_of(role);
     let stopped = recover_node(model, Node::Component(primary), &|b| {
@@ -133,12 +215,10 @@ fn role_loss(
             Time::zero()
         }
     }) != Time::zero();
-    let holders = data_members(role);
-    let standby = holders
-        .iter()
-        .copied()
+    let standby = data_members(role)
+        .into_iter()
         .find(|&c| c != primary && !destroyed.contains(&c));
-    let rule = if !stopped {
+    if !stopped {
         Rule::PrimaryUp
     } else if let Some(standby) = standby {
         Rule::Promote {
@@ -148,53 +228,44 @@ fn role_loss(
     } else if !destroyed.contains(&primary) {
         Rule::WaitForPrimary
     } else {
-        let newest = role
-            .backups
-            .iter()
-            .copied()
-            .filter(|c| !destroyed.contains(c))
-            .filter_map(|c| {
-                model
-                    .component(c)
-                    .backup_interval_hours
-                    .clone()
-                    .map(|h| (h, c))
-            })
-            .min();
-        match newest {
+        match newest_backup(model, r, destroyed, None) {
             Some((_, backup)) => Rule::Restore { backup },
             None => Rule::Lost,
         }
-    };
-    let loss = match &rule {
-        Rule::PrimaryUp | Rule::WaitForPrimary => Loss::Bounded(Ratio::zero()),
-        Rule::Promote { replication, .. } => match replication {
-            Replication::Async { max_lag } => Loss::Bounded(max_lag.clone()),
-            _ => Loss::Bounded(Ratio::zero()),
-        },
-        Rule::Restore { backup } => Loss::Bounded(
+    }
+}
+
+impl Rule {
+    /// The loss the row gives.
+    fn loss(&self, model: &Model) -> Loss {
+        let interval = |backup: &ComponentId| {
             model
                 .component(*backup)
                 .backup_interval_hours
                 .clone()
-                .expect("a restore names a component with a backup interval"),
-        ),
-        Rule::Lost => Loss::Unbounded,
-    };
-    RoleLoss {
-        role: r,
-        loss,
-        rule,
+                .expect("a restore names a component with a backup interval")
+        };
+        match self {
+            Rule::PrimaryUp | Rule::WaitForPrimary => Loss::Bounded(Ratio::zero()),
+            Rule::Promote { replication, .. } => match replication {
+                Replication::Async { max_lag } => Loss::Bounded(max_lag.clone()),
+                _ => Loss::Bounded(Ratio::zero()),
+            },
+            Rule::Restore { backup } => Loss::Bounded(interval(backup)),
+            Rule::Rollback { backup, detection } => Loss::Bounded(interval(backup) + detection),
+            Rule::Lost | Rule::NoUsableBackup => Loss::Unbounded,
+        }
     }
 }
 
-/// What `service` loses when the events of `fails` stop and those of `destroys` lose their
-/// data. The worst role wins; of equal ones the first declared.
+/// What `service` loses when the events of `fails` stop, those of `destroys` lose their data
+/// and `corruption` corrupts its roles. The worst role wins; of equal ones the first declared.
 pub fn service_loss(
     model: &Model,
     service: ServiceId,
     fails: &[Basic],
     destroys: &[Basic],
+    corruption: Option<Corruption>,
 ) -> ServiceLoss {
     let destroyed = destroyed_components(model, destroys);
     let mut worst: Option<RoleLoss> = None;
@@ -202,7 +273,12 @@ pub fn service_loss(
         let Some(clause) = &model.role(r).replication else {
             continue;
         };
-        let candidate = role_loss(model, r, &clause.mode, fails, &destroyed);
+        let rule = role_rule(model, r, &clause.mode, fails, &destroyed, corruption);
+        let candidate = RoleLoss {
+            role: r,
+            loss: rule.loss(model),
+            rule,
+        };
         if worst.as_ref().is_none_or(|w| candidate.loss > w.loss) {
             worst = Some(candidate);
         }

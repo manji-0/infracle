@@ -6,14 +6,14 @@
 //! says. The two share a `Circuit` but no search code: one enumerates cut sets over a BDD,
 //! the other explores failure, failover and stopping.
 
-use infracle_core::ids::{Basic, ComponentId, DomainId, ServiceId};
+use infracle_core::ids::{Basic, ComponentId, DomainId, RoleId, ScenarioId, ServiceId};
 use infracle_core::loss::destroyed_components;
 use infracle_core::model::{Dep, Model, Node, Replication};
 use infracle_core::num::Ratio;
 use infracle_core::recovery::{recover, End, Recovery, Restore, Time};
 use infracle_core::temporal::{Config, PropertyVerdict, Temporal};
 use infracle_core::{load, Analysis, Basis, Bounds, Checked, Verdict};
-use num_traits::Zero;
+use num_traits::{ToPrimitive, Zero};
 
 /// splitmix64: a seeded stream, so a failing model replays from its index.
 struct Rng(u64);
@@ -183,6 +183,12 @@ fn recovery_without_repair_is_tolerance_on_random_models() {
 const REPAIRS: [&str; 7] = ["20s", "75s", "4m", "13m", "1h", "95m", "3h"];
 const SWITCHOVERS: [&str; 4] = ["5s", "30s", "1m", "7m"];
 const RESTORES: [&str; 4] = ["10s", "3m", "11m", "50m"];
+/// Backup intervals, retentions and detection times of the corruption scenarios, all multiples
+/// of 30 minutes. They are small sets so that a retention often equals an interval plus a
+/// detection time exactly, which is where the usable-backup rule changes.
+const INTERVALS: [&str; 3] = ["1h", "90m", "3h"];
+const RETENTIONS: [&str; 6] = ["30m", "1h", "2h", "4h", "7h", "12h"];
+const DETECTIONS: [&str; 5] = ["0s", "30m", "1h", "3h", "6h"];
 
 /// A model for recovery times: a three-deep `within` chain (region, data centre, rack),
 /// components placed in racks or data centres, roles that are failover or k-of-n up to n,
@@ -190,10 +196,12 @@ const RESTORES: [&str; 4] = ["10s", "3m", "11m", "50m"];
 /// roles. About a third of the domains and components have no `max_repair`. Some failover roles
 /// carry `replication`, and some of those have backup components, with or without `max_restore`.
 /// The replication and backup choices come from a second stream, so the structure above is the
-/// one a model without them would have.
+/// one a model without them would have. The backups' intervals and retentions, and the two
+/// scenarios `Corrupt0` and `Corrupt1` that corrupt one or two replicated roles, come from a third.
 fn random_timed_model(seed: u64) -> String {
     let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x5851_F42D);
     let mut data = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x1357_9BDF);
+    let mut corr = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) ^ 0x2468_ACE0);
     let mut replicated: Vec<usize> = Vec::new();
     let mut text = String::new();
     let repair = |rng: &mut Rng, percent: u64| {
@@ -299,7 +307,9 @@ fn random_timed_model(seed: u64) -> String {
                 String::new()
             };
             text += &format!(
-                "component B{backups} \"b\" type s3 backup_interval \"1h\"{}{restore}\nplaced(B{backups}, {place})\nbacks_up(B{backups}, R{r})\n",
+                "component B{backups} \"b\" type s3 backup_interval \"{}\" retention \"{}\"{}{restore}\nplaced(B{backups}, {place})\nbacks_up(B{backups}, R{r})\n",
+                INTERVALS[corr.between(0, INTERVALS.len() - 1)],
+                RETENTIONS[corr.between(0, RETENTIONS.len() - 1)],
                 repair(&mut data, 50)
             );
             backups += 1;
@@ -316,7 +326,58 @@ fn random_timed_model(seed: u64) -> String {
             text += &format!("requires(S, R{r}){soft}\n");
         }
     }
+    if !replicated.is_empty() {
+        for k in 0..2 {
+            text += &format!(
+                "scenario Corrupt{k} \"c\" max_detection \"{}\"\n",
+                DETECTIONS[corr.between(0, DETECTIONS.len() - 1)]
+            );
+            let mut roles: Vec<usize> = Vec::new();
+            for _ in 0..corr.between(1, 2) {
+                let r = replicated[corr.between(0, replicated.len() - 1)];
+                if !roles.contains(&r) {
+                    roles.push(r);
+                    text += &format!("corrupts(Corrupt{k}, R{r})\n");
+                }
+            }
+        }
+    }
     text
+}
+
+/// Seconds in a number of hours that is a whole number of them.
+fn seconds(hours: &Ratio) -> i64 {
+    let s = hours * Ratio::from_integer(3600.into());
+    assert!(s.is_integer(), "{hours}h");
+    s.to_integer().to_i64().expect("a small duration")
+}
+
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
+}
+
+/// Whether a backup that snapshots every `interval` seconds and keeps each snapshot for
+/// `retention` seconds still holds, at the time the corruption is noticed (0), a snapshot taken
+/// before the corruption, whenever the corruption happened in `[-detection, 0]` and whatever
+/// phase the snapshots have. Found by trying every phase and every corruption time on the grid
+/// of the gcd of the three durations; it never evaluates `retention >= interval + detection`.
+///
+/// A snapshot taken at the very moment of the corruption holds it, so the newest usable one is
+/// the newest strictly before. The worst case lies on the grid: only the newest snapshot before
+/// the corruption matters, and the corruption time and the phase can both be moved onto it.
+fn usable_by_enumeration(interval: i64, retention: i64, detection: i64) -> bool {
+    let grid = gcd(gcd(interval, detection), retention).max(1);
+    (0..interval).step_by(grid as usize).all(|phase| {
+        (-detection..=0).step_by(grid as usize).all(|corrupted_at| {
+            let before = corrupted_at - grid;
+            let newest = before - (before - phase).rem_euclid(interval);
+            -newest <= retention
+        })
+    })
 }
 
 /// The state of every node at time `t` after `failed` fail at 0, evaluated directly: a
@@ -333,6 +394,9 @@ struct Simulation<'a> {
     repair: &'a dyn Fn(Basic) -> Option<Ratio>,
     /// The time to restore from a backup, `None` for never.
     restore: &'a dyn Fn(ComponentId) -> Option<Ratio>,
+    /// The roles whose data is corrupted, and the longest time to notice it in seconds.
+    corrupts: &'a [RoleId],
+    detection: i64,
 }
 
 impl Simulation<'_> {
@@ -360,25 +424,40 @@ impl Simulation<'_> {
                 .any(|&d| self.domain_destroyed(d))
     }
 
+    /// Whether the backup `b` can restore a corrupted role: it was kept long enough, found by
+    /// enumerating the corruption time against the snapshot times.
+    fn usable(&self, b: ComponentId) -> bool {
+        let backup = self.model.component(b);
+        match (&backup.backup_interval_hours, &backup.retention_hours) {
+            (Some(interval), Some(retention)) => {
+                usable_by_enumeration(seconds(interval), seconds(retention), self.detection)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether `c` has its data at `t`: unless it belongs to a role with `replication` that
-    /// lost every copy, a backup that survived must have been up a restore ago.
+    /// lost every copy or is corrupted, a backup that survived, and that a corruption left
+    /// usable, must have been up a restore ago.
     fn data_back(&self, c: ComponentId, t: &Ratio) -> bool {
-        self.model.roles.iter().all(|role| {
+        self.model.roles.iter().enumerate().all(|(i, role)| {
             let Some(clause) = &role.replication else {
                 return true;
             };
             if !role.members.contains(&c) {
                 return true;
             }
+            let corrupted = self.corrupts.contains(&RoleId(i as u32));
             let holders = match clause.mode {
                 Replication::None => {
                     vec![role.primaries.first().copied().unwrap_or(role.members[0])]
                 }
                 _ => role.members.clone(),
             };
-            holders.iter().any(|&h| !self.destroyed(h))
+            (!corrupted && holders.iter().any(|&h| !self.destroyed(h)))
                 || role.backups.iter().any(|&b| {
                     !self.destroyed(b)
+                        && (!corrupted || self.usable(b))
                         && (self.restore)(b).is_some_and(|d| self.up(Node::Component(b), &(t - d)))
                 })
         })
@@ -491,6 +570,7 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
             .collect();
         let mut rng = Rng(seed ^ 0xDEAD_BEEF);
         let mut drng = Rng(seed ^ 0xFEED_F00D);
+        let mut crng = Rng(seed ^ 0xC0DE_C0DE);
         for _ in 0..12 {
             let size = rng.between(0, 4);
             let mut failed: Vec<Basic> = (0..size)
@@ -512,6 +592,13 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
             };
             failed.extend(destroys.iter().copied());
             let destroyed = destroyed_components(&model, &destroys);
+            // About a third of the cases, in a model that has them, also corrupt data.
+            let corrupting = (!model.scenarios.is_empty() && crng.chance(35)).then(|| {
+                model.scenario(ScenarioId(crng.between(0, model.scenarios.len() - 1) as u32))
+            });
+            let corruption = corrupting.and_then(|sc| sc.corruption());
+            let corrupts = corrupting.map_or(&[][..], |sc| &sc.corrupts[..]);
+            let detection = corruption.map_or(0, |c| seconds(c.max_detection));
             for never in [true, false] {
                 let bounded = |b: Basic| model.basic_figures(b).max_repair_hours;
                 let restoring = |c: ComponentId| {
@@ -527,6 +614,8 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
                     destroys: &destroys,
                     repair: &|b| bounded(b).or_else(|| (!never).then(Ratio::zero)),
                     restore: &restoring,
+                    corrupts,
+                    detection,
                 }
                 .first_up(s);
                 let stand_in = |c: ComponentId| restoring(c).map_or(Time::Never, Time::At);
@@ -543,11 +632,23 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
                     &repair,
                     Some(&Restore {
                         destroyed: &destroyed,
+                        corruption,
                         time: &stand_in,
                     }),
                 );
                 if !destroys.is_empty() && got.time != recover(&model, s, &repair, None).time {
                     seen.restore_matters += 1;
+                }
+                if let Some(c) = corruption {
+                    let plain = Restore {
+                        destroyed: &destroyed,
+                        corruption: None,
+                        time: &stand_in,
+                    };
+                    seen.corrupted += 1;
+                    seen.corruption_matters +=
+                        usize::from(got.time != recover(&model, s, &repair, Some(&plain)).time);
+                    seen.note_backups(&model, c.roles, c.max_detection);
                 }
                 let want = simulated.map_or(Time::Never, Time::At);
                 assert_eq!(
@@ -587,6 +688,24 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
         "through backup {}",
         seen.through_backup
     );
+    // The corruption cases reach the usable-backup rule from both sides and on its boundary.
+    assert!(seen.corrupted >= 1000, "corrupted {}", seen.corrupted);
+    assert!(
+        seen.corruption_matters >= 500,
+        "corruption matters {}",
+        seen.corruption_matters
+    );
+    assert!(seen.usable >= 500, "usable {}", seen.usable);
+    assert!(
+        seen.kept_too_short >= 500,
+        "kept too short {}",
+        seen.kept_too_short
+    );
+    assert!(
+        seen.exactly_enough >= 80,
+        "exactly enough {}",
+        seen.exactly_enough
+    );
 }
 
 /// How often the recovery path used each branch of the rule.
@@ -608,9 +727,41 @@ struct Coverage {
     by_restore: usize,
     /// A path that goes through a backup that had to come up first.
     through_backup: usize,
+    /// Cases that corrupt a role, and those where that changed the time against a run that
+    /// only destroys.
+    corrupted: usize,
+    corruption_matters: usize,
+    /// Backups of a corrupted role that are usable, that retention made unusable, and the
+    /// usable ones whose retention is exactly the interval plus the detection time.
+    usable: usize,
+    kept_too_short: usize,
+    exactly_enough: usize,
 }
 
 impl Coverage {
+    fn note_backups(&mut self, model: &Model, roles: &[RoleId], detection: &Ratio) {
+        for &r in roles {
+            for &b in &model.role(r).backups {
+                let c = model.component(b);
+                let (Some(interval), Some(retention)) =
+                    (&c.backup_interval_hours, &c.retention_hours)
+                else {
+                    continue;
+                };
+                if usable_by_enumeration(seconds(interval), seconds(retention), seconds(detection))
+                {
+                    self.usable += 1;
+                } else {
+                    self.kept_too_short += 1;
+                }
+                // Equal to interval + detection is the boundary the rule turns on.
+                if *retention == interval + detection {
+                    self.exactly_enough += 1;
+                }
+            }
+        }
+    }
+
     fn note(&mut self, model: &Model, r: &Recovery) {
         match r.time {
             Time::Never => self.never += 1,

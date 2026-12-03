@@ -4,12 +4,13 @@
 //! The structure is the `estimate` one: nodes follow placement, `within`, membership and hard
 //! `requires`, whatever `--basis` says. Soft dependencies do not count.
 //!
-//! A role with `replication` whose data every member lost is back only after a restore from a
-//! surviving backup, so its members wait for `restore` as well as for their repair.
+//! A role with `replication` whose data every member lost, or that the scenario corrupts, is
+//! back only after a restore from a usable backup (`loss::usable_backups`), so its members
+//! wait for `restore` as well as for their repair.
 
 use crate::ids::*;
-use crate::loss::{data_members, destroyed_components};
-use crate::model::{Dep, Model, Node};
+use crate::loss::{data_members, destroyed_components, usable_backups};
+use crate::model::{Corruption, Dep, Model, Node};
 use crate::num::Ratio;
 use num_traits::Zero;
 use std::collections::{HashMap, HashSet};
@@ -90,10 +91,13 @@ pub struct Recovery {
     pub path: Path,
 }
 
-/// What a scenario that destroys data adds to the recovery time.
+/// What a scenario that destroys or corrupts data adds to the recovery time.
 pub struct Restore<'a> {
     /// The components whose stored data is gone (`loss::destroyed_components`).
     pub destroyed: &'a HashSet<ComponentId>,
+    /// The roles the scenario corrupts, and how long it takes to notice. A corrupted role
+    /// restores like one whose every copy is gone, from the backups that outlive detection.
+    pub corruption: Option<Corruption<'a>>,
     /// How long restoring from a backup takes once it is up: its `max_restore`, or the
     /// caller's stand-in for one that has none.
     pub time: &'a dyn Fn(ComponentId) -> Time,
@@ -130,7 +134,7 @@ struct Solver<'a> {
     model: &'a Model,
     repair: &'a dyn Fn(Basic) -> Time,
     restore: Option<&'a Restore<'a>>,
-    /// The roles with `replication` whose every data member is destroyed.
+    /// The roles with `replication` whose every data member is destroyed, or that are corrupted.
     lost: Vec<RoleId>,
     memo: HashMap<Node, Entry>,
     restored: HashMap<RoleId, Entry>,
@@ -164,7 +168,8 @@ impl<'a> Solver<'a> {
                 .filter(|&r| {
                     let role = model.role(r);
                     role.replication.is_some()
-                        && data_members(role).iter().all(|c| rs.destroyed.contains(c))
+                        && (rs.corruption.is_some_and(|c| c.detection_of(r).is_some())
+                            || data_members(role).iter().all(|c| rs.destroyed.contains(c)))
                 })
                 .collect()
         });
@@ -247,8 +252,8 @@ impl<'a> Solver<'a> {
         result
     }
 
-    /// When the data of `r` is back: the earliest of its surviving backups, each once it is up
-    /// and its restore has run. Never when none survives.
+    /// When the data of `r` is back: the earliest of its usable backups, each once it is up
+    /// and its restore has run. Never when none is usable.
     fn restoration(&mut self, r: RoleId) -> Entry {
         if let Some(hit) = self.restored.get(&r) {
             return hit.clone();
@@ -263,10 +268,10 @@ impl<'a> Solver<'a> {
         self.active.push(r);
         let cuts = self.cuts;
         let mut best = (Time::Never, Cause::Nothing, 0);
-        for &b in &self.model.role(r).backups {
-            if rs.destroyed.contains(&b) {
-                continue;
-            }
+        let detection = rs.corruption.and_then(|c| c.detection_of(r));
+        let usable: Vec<ComponentId> =
+            usable_backups(self.model, r, rs.destroyed, detection).collect();
+        for b in usable {
             let (up, _, below) = self.solve(Node::Component(b));
             let time = match (&up, (rs.time)(b)) {
                 (Time::At(a), Time::At(d)) => Time::At(a + d),
@@ -415,19 +420,24 @@ pub enum Judgement {
     },
 }
 
-/// The backups whose `max_restore` the verdict may need but that declare none: the surviving
-/// backups of every role with `replication` that lost all its data.
-fn restores_without_bound(model: &Model, destroyed: &HashSet<ComponentId>) -> Vec<Basic> {
+/// The backups whose `max_restore` the verdict may need but that declare none: the usable
+/// backups of every role with `replication` that lost all its data or is corrupted.
+fn restores_without_bound(
+    model: &Model,
+    destroyed: &HashSet<ComponentId>,
+    corruption: Option<Corruption>,
+) -> Vec<Basic> {
     let mut out: Vec<ComponentId> = Vec::new();
-    for role in &model.roles {
-        if role.replication.is_none() || !data_members(role).iter().all(|c| destroyed.contains(c)) {
+    for (i, role) in model.roles.iter().enumerate() {
+        let r = RoleId(i as u32);
+        let detection = corruption.and_then(|c| c.detection_of(r));
+        if role.replication.is_none()
+            || !(detection.is_some() || data_members(role).iter().all(|c| destroyed.contains(c)))
+        {
             continue;
         }
-        for &b in &role.backups {
-            if !destroyed.contains(&b)
-                && model.component(b).max_restore_hours.is_none()
-                && !out.contains(&b)
-            {
+        for b in usable_backups(model, r, destroyed, detection) {
+            if model.component(b).max_restore_hours.is_none() && !out.contains(&b) {
                 out.push(b);
             }
         }
@@ -435,8 +445,8 @@ fn restores_without_bound(model: &Model, destroyed: &HashSet<ComponentId>) -> Ve
     out.into_iter().map(Basic::Component).collect()
 }
 
-/// Judges `service` against `objective` hours after `fails` fail together at time 0 and
-/// `destroys` lose their data.
+/// Judges `service` against `objective` hours after `fails` fail together at time 0, `destroys`
+/// lose their data and `corruption` corrupts its roles.
 ///
 /// Recovery time grows with every repair and restore time, so two runs bound it: `T_bound`
 /// counts an event without `max_repair`, and a surviving backup without `max_restore`, as never
@@ -447,6 +457,7 @@ pub fn judge(
     service: ServiceId,
     fails: &[Basic],
     destroys: &[Basic],
+    corruption: Option<Corruption>,
     objective: &Ratio,
 ) -> Judgement {
     let objective = Time::At(objective.clone());
@@ -472,6 +483,7 @@ pub fn judge(
             },
             Some(&Restore {
                 destroyed: &destroyed,
+                corruption,
                 time: &restore_time,
             }),
         )
@@ -496,7 +508,7 @@ pub fn judge(
         .copied()
         .filter(|&b| bounded(b).is_none())
         .collect();
-    for b in restores_without_bound(model, &destroyed) {
+    for b in restores_without_bound(model, &destroyed, corruption) {
         if !unbounded.contains(&b) {
             unbounded.push(b);
         }
@@ -537,7 +549,7 @@ pub fn judge(
         unbounded
     };
     events.sort_by(|a, b| model.basic_name(*a).cmp(model.basic_name(*b)));
-    let mean = match run_with_mttr(model, service, fails, destroys).time {
+    let mean = match run_with_mttr(model, service, fails, destroys, corruption).time {
         Time::At(t) => Some(t),
         Time::Never => None,
     };
@@ -549,6 +561,7 @@ fn run_with_mttr(
     service: ServiceId,
     fails: &[Basic],
     destroys: &[Basic],
+    corruption: Option<Corruption>,
 ) -> Recovery {
     let destroyed = destroyed_components(model, destroys);
     let restore_time = |c: ComponentId| {
@@ -573,6 +586,7 @@ fn run_with_mttr(
         },
         Some(&Restore {
             destroyed: &destroyed,
+            corruption,
             time: &restore_time,
         }),
     )

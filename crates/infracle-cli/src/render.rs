@@ -262,6 +262,22 @@ fn loss_text(model: &Model, r: &LossReport) -> String {
                 interval.map_or(String::new(), duration)
             )
         }
+        Rule::Rollback { backup, detection } => {
+            let interval = model.component(*backup).backup_interval_hours.as_ref();
+            format!(
+                "{} rolls back to {}, backup_interval {} + max_detection {}",
+                role.name,
+                name(*backup),
+                interval.map_or(String::new(), duration),
+                duration(detection)
+            )
+        }
+        Rule::NoUsableBackup => {
+            return format!(
+                "{loss}: {} corrupted and no backup outlives detection{objective}",
+                role.name
+            );
+        }
         Rule::Lost => {
             let lost: Vec<&str> = data_members(role).into_iter().map(name).collect();
             let backups = if role.backups.is_empty() {

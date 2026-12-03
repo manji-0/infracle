@@ -19,6 +19,16 @@ some surviving backup of the role was up at t - restore, restore being the backu
 `max_restore`. A backup without one is `never` or `free` like an event without `max_repair`
 (one flag per component). Where a member keeps its data, repair alone brings it back.
 
+Corruption (docs/corruption.md). A scenario that `corrupts` a role is noticed at time 0 and the
+corruption happened at some time c in [-max_detection, 0]. A backup takes a snapshot every
+`backup_interval` at some phase and keeps each for `retention`. The newest snapshot taken
+strictly before c is the one a restore uses (one taken at c holds the corruption), and it is
+still there at time 0 when its age is at most `retention`. A backup is usable when that holds
+for every phase and every c. `usable()` enumerates them on the grid of the gcd of the three
+durations, which holds the worst case, and never evaluates `retention >= interval +
+max_detection`. A corrupted role is then `lost` like one whose every copy is destroyed, but
+only its usable backups restore it.
+
 Output, on stdout and stable for tests/oracle:
 
     <Service> after <Scenario>: bound=<seconds|never> free=<seconds>
@@ -26,6 +36,7 @@ Output, on stdout and stable for tests/oracle:
 """
 
 import itertools
+import math
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -36,10 +47,25 @@ import infracle_proto as ip  # noqa: E402
 INF = float("inf")
 
 
-class Data:
-    """What destroyed data adds: which roles lost every copy, and what a restore costs."""
+def usable(interval, retention, detection):
+    """Whether a backup kept `retention` that snapshots every `interval` always has a snapshot
+    from before the corruption left at time 0, whenever it happened in [-detection, 0] and
+    whatever phase the snapshots have. All three are whole seconds; the answer is found by
+    trying every phase and corruption time on the grid of their gcd."""
+    g = math.gcd(math.gcd(interval, detection), retention) or interval
+    for phase in range(0, interval, g):
+        for c in range(-detection, 1, g):
+            newest = (c - g) - ((c - g - phase) % interval)  # the newest snapshot before c
+            if -newest > retention:
+                return False
+    return True
 
-    def __init__(self, m, destroys, rest):
+
+class Data:
+    """What destroyed or corrupted data adds: which roles lost every copy or are corrupted, and
+    what a restore costs."""
+
+    def __init__(self, m, destroys, rest, corrupts=(), detection=0):
         self.rest = rest
         self.destroyed = set()
         for c, v in m.d.items():
@@ -51,6 +77,16 @@ class Data:
                 holders = [m.primary.get(r, m.members[r][0])] if v["replication"] == "none" else m.members[r]
                 if all(h in self.destroyed for h in holders):
                     self.lost[r] = [b for b in m.backups.get(r, []) if b not in self.destroyed]
+        for r in corrupts:
+            self.lost[r] = [b for b in m.backups.get(r, []) if b not in self.destroyed and self.fresh(m, b, detection)]
+
+    @staticmethod
+    def fresh(m, b, detection):
+        """A backup that outlives detection, by enumeration."""
+        v = m.d[b]
+        if "retention" not in v or "backup_interval" not in v:
+            return False
+        return usable(secs(ip.hours(v["backup_interval"])), secs(ip.hours(v["retention"])), detection)
 
     @staticmethod
     def under(m, d, destroys):
@@ -186,12 +222,18 @@ def simulate(m, n, failed, rep, x):
     return first
 
 
-def both(m, s, failed, destroys=()):
+def corruption(m, scenario):
+    """(corrupted roles, max_detection in seconds) of a scenario."""
+    roles = m.corrupts.get(scenario, ())
+    return roles, secs(ip.hours(m.d[scenario]["max_detection"])) if roles else 0
+
+
+def both(m, s, failed, destroys=(), corrupt=((), 0)):
     """(T_bound, T_free) from the closed form, each checked against the simulation."""
     out = []
     for name, missing in (("never", INF), ("free", 0)):
         rep = policy(m, missing)
-        x = Data(m, set(destroys), restore_policy(m, missing))
+        x = Data(m, set(destroys), restore_policy(m, missing), *corrupt)
         a = earliest(m, s, failed, rep, {}, x)
         b = simulate(m, s, failed, rep, x)
         if a != b:
@@ -204,11 +246,11 @@ def text(t):
     return "never" if t == INF else str(t)
 
 
-def waiting(m, s, failed, rto, destroys=()):
+def waiting(m, s, failed, rto, destroys=(), corrupt=((), 0)):
     """The events without max_repair, and the surviving backups without max_restore, whose
     time decides the verdict: those that, for some choice of the others being never or free,
     flip it."""
-    wait = Data(m, set(destroys), restore_policy(m, 0))
+    wait = Data(m, set(destroys), restore_policy(m, 0), *corrupt)
     unbounded = {e for e in failed if not m.d[e].get("max_repair")}
     unbounded |= {b for bs in wait.lost.values() for b in bs if not m.d[b].get("max_restore")}
     unbounded = sorted(unbounded)
@@ -217,7 +259,7 @@ def waiting(m, s, failed, rto, destroys=()):
         rep = policy(m, 0)
         bounded = lambda e: rep(e) if m.d[e].get("max_repair") else (INF if e in never else 0)  # noqa: E731
         rest = lambda b: secs(ip.hours(m.d[b]["max_restore"])) if m.d[b].get("max_restore") else (INF if b in never else 0)  # noqa: E731
-        return earliest(m, s, failed, bounded, {}, Data(m, set(destroys), rest)) > rto
+        return earliest(m, s, failed, bounded, {}, Data(m, set(destroys), rest, *corrupt)) > rto
 
     out = []
     for e in unbounded:
@@ -235,30 +277,31 @@ def main():
     m = ip.Model(decls, preds)
     events = [e for e in m.basic]
     services = [n for n, v in decls.items() if v["kind"] == "service"]
-    sets = [(set(c), ()) for k in (1, 2) for c in itertools.combinations(events, k)]
-    sets += [(set(v), m.destroys.get(name, ())) for name, v in m.scen.items()]
+    sets = [(set(c), (), ((), 0)) for k in (1, 2) for c in itertools.combinations(events, k)]
+    sets += [(set(v), m.destroys.get(name, ()), corruption(m, name)) for name, v in m.scen.items()]
     checked = 0
-    for failed, destroys in sets:
+    for failed, destroys, corrupt in sets:
         for s in services:
-            both(m, s, failed, destroys)
+            both(m, s, failed, destroys, corrupt)
             checked += 1
     print(f"# {checked} (service, failure set) pairs agree with the simulation and are monotone")
     for name, fs in m.scen.items():
         for s in services:
-            bound, free = both(m, s, set(fs), m.destroys.get(name, ()))
+            bound, free = both(m, s, set(fs), m.destroys.get(name, ()), corruption(m, name))
             print(f"{s} after {name}: bound={text(bound)} free={text(free)}")
     for svc, sc in m.rto_asserts:
         rto = secs(ip.hours(m.d[svc]["rto"]))
         failed = set(m.scen[sc])
         destroys = m.destroys.get(sc, ())
-        bound, free = both(m, svc, failed, destroys)
+        corrupt = corruption(m, sc)
+        bound, free = both(m, svc, failed, destroys, corrupt)
         if bound <= rto:
             print(f"meets_rto({svc}, {sc}) met")
         elif free > rto:
             print(f"meets_rto({svc}, {sc}) unmet")
         else:
-            mean = earliest(m, svc, failed, mttr_policy(m), {}, Data(m, set(destroys), restore_policy(m, INF)))
-            names = ",".join(waiting(m, svc, failed, rto, destroys))
+            mean = earliest(m, svc, failed, mttr_policy(m), {}, Data(m, set(destroys), restore_policy(m, INF), *corrupt))
+            names = ",".join(waiting(m, svc, failed, rto, destroys, corrupt))
             print(f"meets_rto({svc}, {sc}) notdecided waiting={names} mean={'none' if mean == INF else mean}")
 
 

@@ -323,6 +323,12 @@ fn recovery_times_match_the_prototype_simulation() {
         ("checkout", "checkout"),
         ("checkout", "checkout-fixed"),
         ("rpo", "checkout-restore"),
+        ("rpo", "checkout-corruption"),
+        ("rpo", "checkout-corruption-pitr"),
+        ("rpo", "checkout-corruption-async"),
+        ("rpo", "checkout-corruption-edge"),
+        ("rpo", "checkout-corruption-short"),
+        ("rpo", "checkout-corruption-below-interval"),
     ] {
         let oracle = std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap();
         let path = sample(&format!("{folder}/{name}.infra"));
@@ -373,6 +379,7 @@ fn recovery_times_match_the_prototype_simulation() {
             };
             let fails = &model.scenario(sc).fails;
             let destroyed = destroyed_components(&model, &model.scenario(sc).destroys);
+            let corruption = model.scenario(sc).corruption();
             let run_with = |missing: Time| {
                 let restore_time = |c: ComponentId| {
                     model
@@ -396,6 +403,7 @@ fn recovery_times_match_the_prototype_simulation() {
                     },
                     Some(&Restore {
                         destroyed: &destroyed,
+                        corruption,
                         time: &restore_time,
                     }),
                 )
@@ -410,5 +418,5 @@ fn recovery_times_match_the_prototype_simulation() {
             times += 1;
         }
     }
-    assert_eq!((times, verdicts), (8, 8));
+    assert_eq!((times, verdicts), (17, 16));
 }

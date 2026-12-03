@@ -177,6 +177,7 @@ const COMPONENT_CLAUSES: &[&str] = &[
     "max_repair",
     "backup_interval",
     "max_restore",
+    "retention",
     "description",
 ];
 const ROLE_CLAUSES: &[&str] = &[
@@ -195,7 +196,7 @@ const PARTITION: &str = "partition";
 const FORMS: [&str; 3] = ["single_active", "always", "recovers"];
 const STATE_KINDS: &[&str] = &["domain", "component", "role", "service"];
 const SERVICE_CLAUSES: &[&str] = &["slo", "window", "rto", "rpo", "max_outages", "description"];
-const SCENARIO_CLAUSES: &[&str] = &["description"];
+const SCENARIO_CLAUSES: &[&str] = &["max_detection", "description"];
 
 struct Clauses<'a> {
     map: HashMap<&'a str, &'a Clause>,
@@ -552,6 +553,7 @@ impl Resolver {
                     requires: Vec::new(),
                     backup_interval_hours: self.hours(clauses, "backup_interval", false),
                     max_restore_hours: self.hours(clauses, "max_restore", false),
+                    retention_hours: self.hours(clauses, "retention", false),
                 };
                 self.model.components.push(component);
                 Node::Component(ComponentId(self.model.components.len() as u32 - 1))
@@ -624,6 +626,8 @@ impl Resolver {
                     span,
                     fails: Vec::new(),
                     destroys: Vec::new(),
+                    corrupts: Vec::new(),
+                    max_detection: self.hours(clauses, "max_detection", false),
                 };
                 self.model.scenarios.push(scenario);
                 Node::Scenario(ScenarioId(self.model.scenarios.len() as u32 - 1))
@@ -792,7 +796,7 @@ impl Resolver {
         let name = call.name.name.as_str();
         let (arity, methods): (usize, &[(&str, usize)]) = match name {
             "within" | "placed" | "survives" | "fails" | "destroys" | "meets_rto" | "meets_rpo"
-            | "backs_up" => (2, &[]),
+            | "backs_up" | "corrupts" => (2, &[]),
             "fulfils" => (2, &[("primary", 0)]),
             "requires" => (2, &[("soft", 0)]),
             "tolerates" => (2, &[("over", 1)]),
@@ -811,7 +815,7 @@ impl Resolver {
                     Code::UnknownPredicate,
                     call.name.span,
                     format!(
-                        "unknown predicate `{name}`; expected within, placed, fulfils, requires, fails, destroys, backs_up, survives, meets_rto, meets_rpo or tolerates"
+                        "unknown predicate `{name}`; expected within, placed, fulfils, requires, fails, destroys, corrupts, backs_up, survives, meets_rto, meets_rpo or tolerates"
                     ),
                 );
                 return;
@@ -898,6 +902,25 @@ impl Resolver {
                     }
                     if name == "destroys" && !scenario.destroys.contains(&basic) {
                         scenario.destroys.push(basic);
+                    }
+                }
+            }
+            "corrupts" => {
+                if let (Some(Node::Scenario(s)), Some(Node::Role(r))) = (
+                    self.node(&call.args[0], &["scenario"]),
+                    self.node(&call.args[1], &["role"]),
+                ) {
+                    let role = self.model.role(r);
+                    if role.replication.is_none() {
+                        let message = format!(
+                            "`corrupts` needs role `{}` to have a `replication` clause",
+                            role.name
+                        );
+                        self.err(Code::InvalidClause, p.span, message);
+                    }
+                    let scenario = &mut self.model.scenarios[s.index()];
+                    if !scenario.corrupts.contains(&r) {
+                        scenario.corrupts.push(r);
                     }
                 }
             }

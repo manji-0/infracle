@@ -17,7 +17,8 @@ from fractions import Fraction
 KINDS = {"domain", "component", "role", "service", "scenario"}
 CLAUSES = {"level", "type", "sla", "estimate", "mtbf", "mttr", "needs", "mode", "switchover",
            "max_repair", "rto", "slo", "window", "max_outages", "description", "scope",
-           "replication", "max_lag", "backup_interval", "max_restore", "rpo"}
+           "replication", "max_lag", "backup_interval", "max_restore", "rpo",
+           "retention", "max_detection"}
 TOKEN = re.compile(r'\s*(?:(//[^\n]*)|("[^"]*")|([A-Za-z_][\w.]*|\d+(?:\.\d+)?)|([(),.]))')
 UNIT_H = {"s": Fraction(1, 3600), "m": Fraction(1, 60), "h": Fraction(1), "d": Fraction(24)}
 
@@ -96,6 +97,7 @@ class Model:
         self.rto_asserts = []
         self.destroys = {}   # scenario -> destroyed events (also in scen: a destroyed event is down)
         self.backups = {}    # role -> components that store its backups
+        self.corrupts = {}   # scenario -> roles whose data is logically corrupted
         for name, a, ch in preds:
             if name == "within":
                 self.parent[a[0]] = a[1]
@@ -112,6 +114,9 @@ class Model:
             elif name == "destroys":
                 self.scen.setdefault(a[0], []).append(a[1])
                 self.destroys.setdefault(a[0], []).append(a[1])
+            elif name == "corrupts":
+                self.scen.setdefault(a[0], [])
+                self.corrupts.setdefault(a[0], []).append(a[1])
             elif name == "backs_up":
                 self.backups.setdefault(a[1], []).append(a[0])
             elif name == "meets_rpo":

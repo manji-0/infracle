@@ -68,6 +68,16 @@ bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; ba
 
 `bounds:` 行の次に診断が出ます。エラーを先に、ソース順に並べます。形は `path:line:col: severity[Code]: message` です。エラーがあると、そこで終わります。`check` は、エラーがなければ最後に `ok` を出します。
 
+破損の節 (`corrupts`、`max_detection`、`retention`) の診断は、次の形です。コードの条件は [language-reference.md](./language-reference.md#診断) にあります。
+
+```text
+m.infra:14:10: error[DetectionMissing]: scenario `Bad` corrupts a role but has no `max_detection`
+m.infra:4:11: error[RetentionMissing]: component `Snap` backs up role `Db`, which scenario `Bad` corrupts, but has no `retention`
+m.infra:14:10: error[InvalidClause]: scenario `Idle` has `max_detection` but corrupts no role; no check reads it
+m.infra:20:1: error[InvalidClause]: `corrupts` needs role `Cache` to have a `replication` clause
+m.infra:9:11: warning[UnusedBackupClause]: component `Spare` has `retention` but backs up no role; no check reads it
+```
+
 診断の後に、サービスごとの節が続きます。
 
 ```text
@@ -120,7 +130,7 @@ tolerates(Checkout, 1).over(zone): unmet  counterexample {Az1}
   Az1 declared at samples/checkout/checkout.infra:8:8
 ```
 
-- `survives` は判定の後に `[up]`、`[degraded]`、`[down]` を付けます。unmet のときは、アサーションの位置を `asserted at` で示します。
+- `survives` は判定の後に `[up]`、`[degraded]`、`[down]` を付けます。unmet のときは、アサーションの位置を `asserted at` で示します。`corrupts` のロールのデータを持つメンバーは、時刻 0 に止まったものとして判定します。
 - `tolerates` が unmet のときは、最小のカットセットを反例に出し、その基本事象の宣言位置を 1 つずつ示します。
 - `meets_rto` は、判定の後に括弧で、サービスが戻る時刻と、それを決めたノードの連鎖と、目標を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meets_rto`](#meets_rto) を見る。
 - `meets_rpo` は、判定の後に括弧で、失うデータの時間幅と、それを決めたロールと理由を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meets_rpo`](#meets_rpo) を見る。
@@ -142,7 +152,7 @@ meets_rto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4
 - unmet で `max_repair` のない故障事象が遅らせうるときは `recovers no earlier than T` です。`T` は、その事象がすぐ戻るとした場合の時刻で、最良の側です。
 - `by repair of X` は、`X` の修理が時刻を決めたことを、`by switchover of R` は、フェイルオーバーロール `R` が、すでに稼働しているスタンバイへ切り替わるまでの時間が決めたことを示します。時刻が 0 のときは、決めたものがないので `by` を付けません。
 - `via A -> B` は、サービスと `by` の対象の間にあるノードです。フェイルオーバーロールのスタンバイが修理を待ってから切り替わったときは、`R (switchover 60s)` と切り替えの時間を添えます。同じ時刻を決めた経路が複数あるときは、短い経路、それも同じなら宣言の早いものを示します。
-- `by restore of R from B` は、`destroys` でロールのデータを持つメンバーがすべて失われ、失われていないバックアップ `B` から戻した時刻です。`B` が先に戻る必要があるときは、経路に `B` が入ります。
+- `by restore of R from B` は、`destroys` でロールのデータを持つメンバーがすべて失われた、または `corrupts` で壊れた `R` を、使えるバックアップ `B` から戻した時刻です。破損の場合の時刻 0 は、破損に気づいた時刻で、気づくまでの時間は入りません。`B` が先に戻る必要があるときは、経路に `B` が入ります。使えるバックアップがなければ `recovers at never` です。
 - `not decided` の `RepairUnbounded` は、`max_repair` がなく、判定が修理を待つ事象と、`max_restore` がなく、判定が復元を待つバックアップを名前順に出します。`mean recovery` は、`mttr` を修理時間として求めた復旧時刻です。判定には使いません。必要な `mttr` がなければ出しません。
 - 時間は、1 より大きい個数になる最大の単位で示します。`60s`、`15m`、`4h`、`24h` の形です。
 
@@ -157,6 +167,8 @@ meets_rpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replica
 meets_rpo(Checkout, LoseAz1): met  (loss 5s: Database fails over to Db2, replication async, max_lag 5s; objective 5m)
 meets_rpo(Checkout, LoseBothAzs): unmet  (loss 24h: Database restores from Snap, backup_interval 24h; objective 5m)
 meets_rpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 and its backups Snap)
+meets_rpo(Checkout, BadMigration): unmet  (loss 30h: Database rolls back to Snap, backup_interval 24h + max_detection 6h; objective 5m)
+meets_rpo(Checkout, BadMigrationShort): unmet  (loss unbounded: Database corrupted and no backup outlives detection; objective 5m)
 ```
 
 - `R keeps its primary` は、プライマリが止まっていない行で、損失は 0 です。
@@ -164,6 +176,8 @@ meets_rpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 a
 - `R waits for the repair of its only copy` は、データが残るメンバーがプライマリだけの行で、損失は 0 です。
 - `R restores from B, backup_interval T` は、すべてのメンバーが失われ、失われていないバックアップのうち `backup_interval` が最小の `B` から戻す行です。
 - `R lost A, B and its backups C` は、メンバーもバックアップも失われた行です。損失は `unbounded` で、上限がないので `objective` は添えません。バックアップがなければ `and has no backups` です。
+- `R rolls back to B, backup_interval T + max_detection D` は、シナリオが `corrupts` する `R` を、使えるバックアップのうち `backup_interval` が最小の `B` へ戻す行です。損失は `T + D` です。スタンバイと複製の方式は数えません。
+- `R corrupted and no backup outlives detection` は、`R` が `corrupts` され、使えるバックアップがない行です。`destroys` で失われたバックアップしかない場合も、この形です。損失は `unbounded` ですが、破損の行は `objective` を添えます。使えるバックアップとは、`destroys` で失われておらず、`retention >= backup_interval + max_detection` を満たすものです。
 - 到達できる `replication` 付きのロールがないサービスは、`not decided (NoDataRole)` です。検査したデータがないので、損失 0 の met とは言いません。
 - 損失は宣言された上限だけから決まるので、データを持つロールがあれば `not decided` にはなりません。
 
