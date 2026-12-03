@@ -396,6 +396,7 @@ fn recovery_times_match_the_prototype_simulation() {
                     },
                     Some(&Restore {
                         destroyed: &destroyed,
+                        corruption: None,
                         time: &restore_time,
                     }),
                 )

@@ -892,7 +892,14 @@ impl<'m> Analysis<'m> {
                     .clone()
                     .expect("resolve rejects `meets_rto` on a service without `rto`");
                 let sc = self.model.scenario(*scenario);
-                let judged = judge(self.model, *service, &sc.fails, &sc.destroys, &objective);
+                let judged = judge(
+                    self.model,
+                    *service,
+                    &sc.fails,
+                    &sc.destroys,
+                    sc.corruption(),
+                    &objective,
+                );
                 let (verdict, recovery) = match judged {
                     Judgement::Met { recovery, exact } => (
                         Verdict::Met,

@@ -222,3 +222,76 @@ fn a_role_the_scenario_does_not_corrupt_keeps_the_ordinary_loss() {
         "met  (loss 0s: Aux keeps its primary; objective 5m)"
     );
 }
+
+// ---- the recovery time --------------------------------------------------------------------
+
+#[test]
+fn a_corrupted_role_is_back_after_a_restore_from_a_usable_backup() {
+    let text = model(
+        "retention \"7d\" max_restore \"10m\"",
+        &format!("{BAD}meets_rto(Shop, Bad)\n"),
+    );
+    assert_eq!(
+        verdict_line(&verify(&text), "meets_rto(Shop, Bad)"),
+        "met  (recovers at 10m by restore of Db from Snap via Db; objective 15m)"
+    );
+}
+
+#[test]
+fn detection_time_is_not_part_of_the_recovery_time() {
+    let at = |detection: &str| {
+        let extra = format!(
+            "scenario Bad \"bad\" max_detection \"{detection}\"\ncorrupts(Bad, Db)\nmeets_rto(Shop, Bad)\n"
+        );
+        verdict_line(
+            &verify(&model("retention \"7d\" max_restore \"10m\"", &extra)),
+            "meets_rto(Shop, Bad)",
+        )
+    };
+    assert_eq!(at("0s"), at("6h"));
+}
+
+#[test]
+fn a_corrupted_role_with_no_usable_backup_never_comes_back() {
+    let text = model(
+        "retention \"29h\" max_restore \"10m\"",
+        &format!("{BAD}meets_rto(Shop, Bad)\n"),
+    );
+    assert_eq!(
+        verdict_line(&verify(&text), "meets_rto(Shop, Bad)"),
+        "unmet  (recovers at never via Db; objective 15m)"
+    );
+}
+
+#[test]
+fn a_usable_backup_that_is_down_delays_the_restore_until_it_is_repaired() {
+    let extra = format!("{BAD}fails(Bad, Snap)\nmeets_rto(Shop, Bad)\n");
+    let text = model(
+        "retention \"7d\" max_restore \"10m\" max_repair \"1h\"",
+        &extra,
+    );
+    assert_eq!(
+        verdict_line(&verify(&text), "meets_rto(Shop, Bad)"),
+        "unmet  (recovers at 70m by repair of Snap via Db -> Db1 (restore 10m); objective 15m)"
+    );
+}
+
+#[test]
+fn a_usable_backup_without_max_restore_leaves_the_verdict_waiting() {
+    let text = model("retention \"7d\"", &format!("{BAD}meets_rto(Shop, Bad)\n"));
+    assert_eq!(
+        verdict_line(&verify(&text), "meets_rto(Shop, Bad)"),
+        "not decided (RepairUnbounded: Snap)"
+    );
+}
+
+#[test]
+fn a_backup_that_is_not_usable_does_not_make_the_verdict_wait() {
+    // 12h is shorter than the 24h interval: the backup is never usable, so its missing
+    // max_restore decides nothing.
+    let text = model("retention \"12h\"", &format!("{BAD}meets_rto(Shop, Bad)\n"));
+    assert_eq!(
+        verdict_line(&verify(&text), "meets_rto(Shop, Bad)"),
+        "unmet  (recovers at never via Db; objective 15m)"
+    );
+}

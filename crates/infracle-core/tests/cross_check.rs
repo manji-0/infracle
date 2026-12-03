@@ -543,6 +543,7 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
                     &repair,
                     Some(&Restore {
                         destroyed: &destroyed,
+                        corruption: None,
                         time: &stand_in,
                     }),
                 );
