@@ -6,6 +6,7 @@ service Checkout "注文確定"
   avail. with switchover:  99.93809%
   full (soft deps up):     99.79370%
   slo 99.9% / 30d: met  (expected downtime 26.7 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: Dns, Lb, NatA, NatB, PayGw)
   minimal cut sets (size <= 3): 16
     {Dns}
     {Lb}

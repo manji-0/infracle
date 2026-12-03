@@ -16,7 +16,7 @@ from fractions import Fraction
 
 KINDS = {"domain", "component", "role", "service", "scenario"}
 CLAUSES = {"level", "type", "sla", "estimate", "mtbf", "mttr", "needs", "mode", "switchover",
-           "max_repair", "rto", "slo", "window", "description", "scope"}
+           "max_repair", "rto", "slo", "window", "max_outages", "description", "scope"}
 TOKEN = re.compile(r'\s*(?:(//[^\n]*)|("[^"]*")|([A-Za-z_][\w.]*|\d+(?:\.\d+)?)|([(),.]))')
 UNIT_H = {"s": Fraction(1, 3600), "m": Fraction(1, 60), "h": Fraction(1), "d": Fraction(24)}
 
@@ -278,6 +278,11 @@ class Model:
     def failover_costs(self, svc):
         """(role, event, rate * switchover or None when the event has no mtbf) per term, plus the
         roles that lack a primary."""
+        rows, no_primary = self.failover_rows(svc)
+        return [(r, b, None if lam is None else lam * sw) for r, b, sw, lam in rows], no_primary
+
+    def failover_rows(self, svc):
+        """(role, event, switchover, rate or None when the event has no mtbf) per term."""
         costs, no_primary = [], []
         for r in sorted(self.roles_in(svc)):
             v = self.d[r]
@@ -290,8 +295,7 @@ class Model:
             switchover = hours(v["switchover"])
             for b in sorted(self.support(prim)):
                 if not self.up(prim, {b}) and self.up(svc, {b}):
-                    lam = self.rate(b)
-                    costs.append((r, b, None if lam is None else lam * switchover))
+                    costs.append((r, b, switchover, self.rate(b)))
         return costs, no_primary
 
     def failover_term(self, svc):
@@ -344,6 +348,87 @@ def exact_pct(x):
     sign = "-" if q < 0 else ""
     q = abs(q)
     return f"{sign}{q // 10**5}.{q % 10**5:05d}%"
+
+
+def fixed(x, places):
+    """x rounded half up to `places` decimals, as text."""
+    q = (2 * abs(x) * 10**places + 1) // 2
+    sign = "-" if x < 0 and q else ""
+    text = f"{q:0{places + 1}d}"
+    return f"{sign}{text[:-places]}.{text[-places:]}" if places else f"{sign}{text}"
+
+
+def exact(x):
+    """x in the fewest decimals that write it exactly."""
+    return fixed(x, next(d for d in range(13) if (x * 10**d).denominator == 1))
+
+
+HOURS_PER_YEAR = 8760
+
+
+def transition_frequency(m, s, ps):
+    """Stops per hour by enumerating every state x: when the service is up in x, each up event
+    whose failure alone stops it adds P(x) * (1 / mtbf), the rate of its up-to-down step."""
+    sup = sorted(m.support(s))
+    total = Fraction(0)
+    for bits in itertools.product((True, False), repeat=len(sup)):
+        failed = {b for b, ok in zip(sup, bits) if not ok}
+        if not m.up(s, failed):
+            continue
+        pr = Fraction(1)
+        for b, ok in zip(sup, bits):
+            pr *= ps[b] if ok else 1 - ps[b]
+        total += pr * sum((m.rate(b) for b in sup if b not in failed and not m.up(s, failed | {b})), Fraction(0))
+    return total
+
+
+def outage_lines(m, s, v, a):
+    """The outages line and the max_outages verdict of one service (docs/outage.md)."""
+    sup = sorted(m.support(s))
+    out = []
+    if m.basis == "sla":
+        why = "NoRatesUnderSla"
+    else:
+        missing = [b for b in sup if "mtbf" not in m.d[b] or "mttr" not in m.d[b]]
+        why = f"RateMissing: {', '.join(missing)}" if missing else None
+    if why:
+        out.append(f"  {'outages:':<24} not decided ({why})")
+        if "max_outages" in v:
+            out.append(f"  {'outage objective ' + exact(Fraction(v['max_outages'])) + '/y:':<24} not decided ({why})")
+        return out
+    ps = {b: hours(m.d[b]["mtbf"]) / (hours(m.d[b]["mtbf"]) + hours(m.d[b]["mttr"])) for b in sup}
+    rates_a = Fraction(0)
+    for bits in itertools.product((True, False), repeat=len(sup)):
+        if m.up(s, {b for b, ok in zip(sup, bits) if not ok}):
+            pr = Fraction(1)
+            for b, ok in zip(sup, bits):
+                pr *= ps[b] if ok else 1 - ps[b]
+            rates_a += pr
+    structure = transition_frequency(m, s, ps)
+    rows, _ = m.failover_rows(s)
+    switchover = sum((lam for _, _, _, lam in rows), Fraction(0))
+    term = sum((lam * sw for _, _, sw, lam in rows), Fraction(0))
+    structure_down = 1 - rates_a
+    total = structure + switchover
+
+    def year(x):
+        return fixed(x * HOURS_PER_YEAR, 2)
+
+    def mins(x):
+        return f"{fixed(x * 60, 1)} min"
+
+    def part(count, down):
+        return f"{year(count)}/y" + (f" x {mins(down / count)}" if count else "")
+
+    if a is None or rates_a != a:
+        out.append(f"  {'avail. (mtbf/mttr):':<24} {fmt_pct(rates_a)}")
+    mean = f", mean {mins((structure_down + term) / total)}" if total else ""
+    out.append(f"  {'outages:':<24} {year(total)} per year{mean}  "
+               f"(structure {part(structure, structure_down)}; switchover {part(switchover, term)})")
+    if "max_outages" in v:
+        limit = Fraction(v["max_outages"])
+        out.append(f"  {'outage objective ' + exact(limit) + '/y:':<24} {'met' if total * HOURS_PER_YEAR <= limit else 'unmet'}")
+    return out
 
 
 def importance_lines(m, s):
@@ -436,6 +521,7 @@ def main():
             verdict = "not decided (FailoverRateMissing)" if fo_missing else ("met" if u <= budget else "unmet")
             print(f"  slo {v['slo']}% / {v.get('window', '30d')}: {verdict}  "
                   f"(expected downtime {float(u * win_min):.1f} min, budget {float(budget * win_min):.1f} min)")
+        print("\n".join(outage_lines(m, s, v, a)))
         cuts = m.min_cuts(s, max_cut)
         print(f"  minimal cut sets (size <= {max_cut}): {len(cuts)}")
         for c in cuts:
