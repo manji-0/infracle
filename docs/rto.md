@@ -1,0 +1,108 @@
+# RTO の検査 (P9)
+
+<!-- derived-from ./metrics.md#p9-rto -->
+<!-- constrained-by ./design.md#意味論の核-基本事象と構造関数 -->
+
+この文書は、指定した障害からサービスが戻るまでの時間を計算し、目標の RTO と比べる検査を定めます。
+
+## 問い
+
+「`LoseAz1` が起きたとき、`Checkout` は 15 分以内に戻るか」に答えます。戻り方は 2 つあります。
+
+- フェイルオーバーで戻る。時間は切り替えの時間で決まります。
+- 修理で戻る。時間は修理の時間で決まります。
+
+どちらでも、判定が保証として読めるように、上限として宣言された時間だけで met を出します。
+
+## 言語への追加
+
+### 名前の整理: ロールの `rto` を `switchover` にする
+
+RTO は業界ではサービスに課す目標を指します。いまロールが持つ `rto` は、切り替えにかかる時間という入力です。入力と目標を同じ名前にしないため、ロールの節を `switchover` に改めます。`sla` (入力) と `slo` (目標) を分けたのと同じ理由です。
+
+- `switchover` は、プライマリの停止を検知してからスタンバイが書き込みを受けるまでの時間の上限です。
+- `avail` のフェイルオーバー項も `switchover` を読みます。上限を 1 回の停止時間として使うので、稼働率は低めに出ます。安全側の誤差です。
+- 診断 `RtoMissing` は `SwitchoverMissing` になります。
+- 古い名前を残す移行期間は設けません。言語はまだ公開していないので、サンプル、テスト、文書をまとめて直します。
+
+### 新しい節
+
+| 節 | 付く kind | 値 | 意味 |
+|---|---|---|---|
+| `rto` | `service` | 時間 | 復旧時間の目標 |
+| `max_repair` | `domain`、`component` | 時間 | 故障してから稼働に戻るまでの時間の上限 |
+
+`max_repair` は `mttr` と別の節です。`mttr` は平均で、稼働率の計算に使います。`max_repair` は上限で、RTO の判定に使います。平均を上限の代わりにはしません。クラウドのゾーンやマネージドサービスの障害のように、自分で修理時間を約束できない事象には `max_repair` を書かないでください。
+
+### 新しいアサーション
+
+```text
+service Checkout "注文確定" slo 99.9 rto "15m"
+meets_rto(Checkout, LoseAz1)
+```
+
+`meets_rto(Service, Scenario)` は、シナリオの事象が時刻 0 に同時に壊れたあと、サービスが `rto` 以内に戻ることを主張します。サービスに `rto` がなければ `InvalidClause` です。
+
+## 復旧時刻の計算
+
+<!-- constrained-by ./language-reference.md#稼働の条件 -->
+
+各ノードについて、稼働に戻る最も早い時刻 `T` を、依存をたどって求めます。故障していない事象の `T` は 0、故障した事象の `T` は `max_repair` です。
+
+| ノード | `T` |
+|---|---|
+| `domain` | 自身、`within` の親のうち最大 |
+| `component` | 自身、`placed` 先、hard 依存のロールのうち最大 |
+| `role` (k-of-n) | メンバーの `T` の k 番目に小さい値と、hard 依存のロールの `T` のうち最大 |
+| `role` (`mode failover`) | `min(T(primary), min(T(standby) + switchover))` と、hard 依存のロールの `T` のうち最大 |
+| `service` | hard 依存のロールの `T` のうち最大 |
+
+- スタンバイは、自身が稼働に戻ってから `switchover` の後に書き込みを受けます。
+- 復旧時刻はサービスの `T` です。soft 依存は数えません。縮退して動いていれば、戻ったとみなします。
+- 構造は、性質の検査と同じく `estimate` 基底のものを読みます。`--basis` に関係しません。
+
+### 時刻についての単調性
+
+この式は、各ノードが一度稼働に戻ったら再び止まらないことを前提にしています。修理済みの事象は増える一方で、切り替えも取り消されないので、成り立つはずです。Lean の証明は `Failover` を扱っていないので、総当たりの試作で確かめました。
+
+`prototype/rto_proto.py` は、上の式と、時刻を 1 秒ずつ進めて各時刻の状態を直接評価する模擬を比べます。模擬では、フェイルオーバーのロールは「時刻 `t` にプライマリが稼働しているか、時刻 `t - switchover` にスタンバイが稼働している」ときに稼働します。サンプルの全事象について、1 個と 2 個の故障の組と各シナリオで比べました。
+
+| モデル | 比べた組 | 結果 |
+|---|---|---|
+| `samples/checkout/checkout-fixed.infra` (全事象に `mttr` を補ったもの) | 93 | すべて一致し、すべて単調 |
+| `samples/checkout/checkout.infra` (同上) | 80 | すべて一致し、すべて単調 |
+
+`LoseAz1` の復旧時刻は、checkout-fixed で 60 秒 (Database の切り替え)、checkout で 4 時間 (Az1 の修理を待つ) でした。
+
+試作では `mttr` を修理時間として使っています。式を確かめるためだけで、判定に使う節は `max_repair` です。
+
+## 判定
+
+上限のない事象があっても、判定できる場合があります。復旧時刻は修理時間について単調なので、次の 2 つを計算します。
+
+- `T_bound`: `max_repair` のない事象は戻らないとみなした復旧時刻
+- `T_free`: `max_repair` のない事象は時刻 0 に戻るとみなした復旧時刻
+
+| 条件 | 判定 |
+|---|---|
+| `T_bound <= rto` | met。上限のない事象の修理を待たずに戻る |
+| `T_free > rto` | unmet。上限のない事象がすぐ直っても間に合わない |
+| それ以外 | `not decided`。理由は `RepairUnbounded` で、修理を待つ事象を名前で示す |
+
+`switchover` のないフェイルオーバーロールは、すでに `SwitchoverMissing` エラーなので、ここでは起きません。
+
+出力は次の形です。
+
+```text
+meets_rto(Checkout, LoseAz1): met  (recovers at 60s by switchover of Database; objective 15m)
+meets_rto(Checkout, LoseNat): not decided (RepairUnbounded: NatA; mean recovery 30m from mttr)
+```
+
+- met と unmet では、復旧時刻を決めたノードの連鎖を 1 行で示します。
+- `not decided` では、参考として `mttr` から求めた平均の復旧時刻を添えます。判定には使いません。`mttr` もなければ添えません。
+
+## 検証
+
+- `prototype/rto_proto.py` の総当たりを、Rust の実装の照合に使います。サンプルと、ランダムなモデルの両方で比べます。
+- 名前の整理の前後で、`avail`、`cuts`、`verify` の数値がサンプルで変わらないことを確かめます。
+- 判定の 3 つの場合 (met、unmet、`not decided`) を、それぞれ 1 つ以上のサンプルで示します。
