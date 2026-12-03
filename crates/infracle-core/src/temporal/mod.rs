@@ -177,12 +177,13 @@ mod tests {
     fn failover(fencing: &str, properties: &str) -> String {
         format!(
             r#"
-domain Az1 "zone a" level zone
-domain Az2 "zone c" level zone
-component Db1 "primary" type rdbms  in Az1  fulfils Database primary
-component Db2 "standby" type rdbms  in Az2  fulfils Database
-role Database "db" needs 1 mode failover switchover 60s fencing {fencing}
-service Orders "orders"  requires Database
+const Az1: Zone = {{ label: "zone a" }}
+const Az2: Zone = {{ label: "zone c" }}
+const Db1: Component = {{ label: "primary", type: "rdbms", in: Az1, fulfils: primary(Database) }}
+const Db2: Component = {{ label: "standby", type: "rdbms", in: Az2, fulfils: Database }}
+const Database: Role = {{ label: "db", needs: 1, mode: "failover", switchover: 60s,
+  fencing: {fencing} }}
+const Orders: Service = {{ label: "orders", requires: [Database] }}
 {properties}"#
         )
     }
@@ -208,7 +209,7 @@ service Orders "orders"  requires Database
     #[test]
     fn without_fencing_a_partition_gives_two_writers() {
         let r = &verify(
-            &failover("off", "property P \"p\"\n  single_active(Database)\n"),
+            &failover("false", "const P: Property = { label: \"p\", holds: singleActive(Database) }\n"),
             Config::default(),
         )[0];
         assert_eq!(r.states, 17);
@@ -232,8 +233,8 @@ service Orders "orders"  requires Database
     #[test]
     fn a_crash_and_repair_also_gives_two_writers() {
         let text = failover(
-            "off",
-            "property P \"p\"\n  single_active(Database).over(zone)\nproperty Q \"q\"\n  single_active(Database).over(partition)\n",
+            "false",
+            "const P: Property = { label: \"p\", holds: singleActive(Database).over(\"zone\") }\nconst Q: Property = { label: \"q\", holds: singleActive(Database).over(\"partition\") }\n",
         );
         let r = verify(&text, Config::default());
         assert_eq!(r[0].states, 9);
@@ -260,8 +261,8 @@ service Orders "orders"  requires Database
     #[test]
     fn fencing_removes_both_routes_to_two_writers() {
         let text = failover(
-            "on",
-            "property P \"p\"\n  single_active(Database)\nproperty Q \"q\"\n  single_active(Database).over(partition)\nproperty R \"r\"\n  single_active(Database).over(zone)\n",
+            "true",
+            "const P: Property = { label: \"p\", holds: singleActive(Database) }\nconst Q: Property = { label: \"q\", holds: singleActive(Database).over(\"partition\") }\nconst R: Property = { label: \"r\", holds: singleActive(Database).over(\"zone\") }\n",
         );
         let r = verify(&text, Config::default());
         assert_eq!(
@@ -277,8 +278,8 @@ service Orders "orders"  requires Database
     #[test]
     fn always_is_checked_in_every_reachable_state() {
         let text = failover(
-            "on",
-            "property A \"a\"\n  always(up(Orders))\nproperty B \"b\"\n  always(up(Az1) or up(Az2))\nproperty C \"c\"\n  always(not (down(Az1) and down(Az2))).faults(2)\n",
+            "true",
+            "const A: Property = { label: \"a\", holds: always(up(Orders)) }\nconst B: Property = { label: \"b\", holds: always(up(Az1) or up(Az2)) }\nconst C: Property = { label: \"c\", holds: always(not (down(Az1) and down(Az2))).faults(2) }\n",
         );
         let r = verify(&text, Config::default());
         assert_eq!(path(&r[0]), ["Fail(Az1)"]);
@@ -289,8 +290,8 @@ service Orders "orders"  requires Database
     #[test]
     fn a_state_cap_decides_only_what_a_counterexample_settles() {
         let text = failover(
-            "off",
-            "property P \"p\"\n  single_active(Database).over(zone)\nproperty Q \"q\"\n  always(up(Az1) or up(Az2)).over(zone)\n",
+            "false",
+            "const P: Property = { label: \"p\", holds: singleActive(Database).over(\"zone\") }\nconst Q: Property = { label: \"q\", holds: always(up(Az1) or up(Az2)).over(\"zone\") }\n",
         );
         let capped = Config {
             state_cap: 4,
@@ -323,8 +324,8 @@ service Orders "orders"  requires Database
     #[test]
     fn a_property_budget_overrides_the_default() {
         let text = failover(
-            "on",
-            "property A \"a\"\n  always(not down(Az2)).faults(0)\nproperty B \"b\"\n  always(not down(Az2))\n",
+            "true",
+            "const A: Property = { label: \"a\", holds: always(not down(Az2)).faults(0) }\nconst B: Property = { label: \"b\", holds: always(not down(Az2)) }\n",
         );
         let r = verify(&text, Config::default());
         assert_eq!(r[0].verdict, PropertyVerdict::Met);
@@ -341,10 +342,10 @@ service Orders "orders"  requires Database
     fn lone_database(properties: &str) -> String {
         format!(
             r#"
-domain Az1 "zone a" level zone
-component Db1 "primary" type rdbms  in Az1  fulfils Database primary
-role Database "db" needs 1 mode failover switchover 60s
-service Orders "orders"  requires Database
+const Az1: Zone = {{ label: "zone a" }}
+const Db1: Component = {{ label: "primary", type: "rdbms", in: Az1, fulfils: primary(Database) }}
+const Database: Role = {{ label: "db", needs: 1, mode: "failover", switchover: 60s }}
+const Orders: Service = {{ label: "orders", requires: [Database] }}
 {properties}"#
         )
     }
@@ -367,8 +368,8 @@ service Orders "orders"  requires Database
 
     #[test]
     fn failover_alone_recovers_a_replicated_database() {
-        for (fencing, states) in [("off", 17), ("on", 16)] {
-            let text = failover(fencing, "property P \"p\"\n  recovers(Orders).faults(1)\n");
+        for (fencing, states) in [("false", 17), ("true", 16)] {
+            let text = failover(fencing, "const P: Property = { label: \"p\", holds: recovers(Orders).faults(1) }\n");
             let r = &verify(&text, Config::default())[0];
             assert_eq!((r.states, &r.verdict), (states, &PropertyVerdict::Met));
         }
@@ -376,7 +377,7 @@ service Orders "orders"  requires Database
 
     #[test]
     fn a_lone_database_does_not_recover_by_failover_alone() {
-        let text = lone_database("property P \"p\"\n  recovers(Orders)\n");
+        let text = lone_database("const P: Property = { label: \"p\", holds: recovers(Orders) }\n");
         let r = &verify(&text, Config::default())[0];
         assert_eq!(
             lasso(r),
@@ -386,7 +387,7 @@ service Orders "orders"  requires Database
 
     #[test]
     fn a_lasso_cut_short_fails_the_self_check() {
-        let text = lone_database("property P \"p\"\n  recovers(Orders)\n");
+        let text = lone_database("const P: Property = { label: \"p\", holds: recovers(Orders) }\n");
         let (model, diags) = load(vec![("t.infra".into(), text)]);
         let checked = Checked::new(&model, diags).unwrap();
         let temporal = Temporal::new(&checked);

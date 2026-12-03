@@ -45,10 +45,10 @@ pub enum NotDecided {
     /// Under `--basis sla`, a failure event the assertion injects has no effect on the
     /// service because a contract folded it away, so a `met` would say nothing.
     VacuousUnderSla(Vec<Absorbed>),
-    /// A `meets_rpo` service that reaches no role with `replication`: no data was checked, so
+    /// A `meetsRpo` service that reaches no role with `replication`: no data was checked, so
     /// a loss of 0 would be a vacuous `met`.
     NoDataRole,
-    /// A recovery time objective that depends on the repair of events with no `max_repair`.
+    /// A recovery time objective that depends on the repair of events with no `maxRepair`.
     RepairUnbounded {
         /// The events waited on, by name.
         events: Vec<Basic>,
@@ -81,7 +81,7 @@ pub enum Counterexample {
     RecoversLate,
     /// The expected downtime exceeds the error budget.
     ExceedsBudget,
-    /// The service stops more often per year than `max_outages`.
+    /// The service stops more often per year than `maxOutages`.
     TooManyOutages,
     /// The scenario loses more data than the objective allows.
     DataLost,
@@ -169,7 +169,7 @@ impl OutageFigures {
 
 #[derive(Debug)]
 pub struct ObjectiveReport {
-    /// `max_outages`, stops per year.
+    /// `maxOutages`, stops per year.
     pub max_per_year: Ratio,
     pub verdict: Verdict,
 }
@@ -177,7 +177,7 @@ pub struct ObjectiveReport {
 #[derive(Debug)]
 pub struct OutageReport {
     pub figures: Result<OutageFigures, NotDecided>,
-    /// Set when the service has `max_outages`.
+    /// Set when the service has `maxOutages`.
     pub objective: Option<ObjectiveReport>,
 }
 
@@ -187,9 +187,9 @@ pub struct AssertionReport {
     pub verdict: Verdict,
     /// For `survives`, how far the service falls.
     pub level: Option<Level>,
-    /// For `meets_rto` once decided, when and by what the service is back.
+    /// For `meetsRto` once decided, when and by what the service is back.
     pub recovery: Option<RecoveryReport>,
-    /// For `meets_rpo`, how much data is lost and by what.
+    /// For `meetsRpo`, how much data is lost and by what.
     pub loss: Option<LossReport>,
 }
 
@@ -206,13 +206,13 @@ pub struct RecoveryReport {
     pub precision: Precision,
 }
 
-/// How far to trust the time of a decided `meets_rto`.
+/// How far to trust the time of a decided `meetsRto`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Precision {
     Exact,
-    /// A failed event without `max_repair` could make the service recover sooner.
+    /// A failed event without `maxRepair` could make the service recover sooner.
     Latest,
-    /// A failed event without `max_repair` could make the service recover later.
+    /// A failed event without `maxRepair` could make the service recover later.
     Earliest,
 }
 
@@ -886,7 +886,7 @@ impl<'m> Analysis<'m> {
                     .service(*service)
                     .rto_hours
                     .clone()
-                    .expect("resolve rejects `meets_rto` on a service without `rto`");
+                    .expect("resolve rejects `meetsRto` on a service without `rto`");
                 let sc = self.model.scenario(*scenario);
                 let judged = judge(
                     self.model,
@@ -946,7 +946,7 @@ impl<'m> Analysis<'m> {
                     .service(*service)
                     .rpo_hours
                     .clone()
-                    .expect("resolve rejects `meets_rpo` on a service without `rpo`");
+                    .expect("resolve rejects `meetsRpo` on a service without `rpo`");
                 let sc = self.model.scenario(*scenario);
                 let loss = service_loss(
                     self.model,

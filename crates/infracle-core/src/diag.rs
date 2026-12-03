@@ -10,6 +10,8 @@ pub enum Severity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
     Syntax,
+    /// The text is a form of the notation before the TypeScript-like one.
+    OldForm,
     UnknownKind,
     UnknownClause,
     InvalidClause,
@@ -20,6 +22,16 @@ pub enum Code {
     WrongKind,
     BadArity,
     DuplicateDeclaration,
+    /// A name is also the name of a built-in type or of an imported one.
+    NameOverlap,
+    /// A value does not meet a constraint of its type, or an interface loosens its parent's.
+    ConstraintViolation,
+    /// A name refers to a declaration whose type is not the one the field asks for.
+    TypeMismatch,
+    /// A field the type requires is not written.
+    MissingField,
+    /// Interfaces extend each other in a cycle.
+    ExtendsCycle,
     RequiresCycle,
     WithinCycle,
     RoleUnderfilled,
@@ -35,6 +47,7 @@ pub enum Code {
     OrphanComponent,
     UnusedBackupClause,
     VacuousScenario,
+    UnusedInterface,
 }
 
 impl Code {
@@ -43,7 +56,8 @@ impl Code {
             Code::UnplacedComponent
             | Code::OrphanComponent
             | Code::UnusedBackupClause
-            | Code::VacuousScenario => Severity::Warning,
+            | Code::VacuousScenario
+            | Code::UnusedInterface => Severity::Warning,
             _ => Severity::Error,
         }
     }

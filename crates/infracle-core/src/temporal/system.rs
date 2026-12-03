@@ -254,7 +254,7 @@ impl<'a> System<'a> {
 
     /// How many of the members that believe they are active are up.
     pub fn live_believers(&self, s: &State, role: RoleId) -> usize {
-        let slot = self.role_slot[role.index()].expect("single_active names a failover role");
+        let slot = self.role_slot[role.index()].expect("singleActive names a failover role");
         let view = View::new(self, s);
         (0..self.roles[slot].members.len())
             .filter(|&m| s.roles[slot].believes.get(m) && view.member_up(slot, m))

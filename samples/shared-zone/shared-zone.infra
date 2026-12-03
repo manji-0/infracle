@@ -4,13 +4,13 @@
 // which would meet the SLO.
 module demo.shared_zone
 
-domain Az1 "zone a" level zone estimate 99.95
+const Az1: Zone = { label: "zone a", estimate: 99.95 }
 
-component Vm1 "vm 1" type vm estimate 99.9  in Az1  fulfils Web
-component Vm2 "vm 2" type vm estimate 99.9  in Az1  fulfils Web
+const Vm1: Component = { label: "vm 1", type: "vm", estimate: 99.9, in: Az1, fulfils: Web }
+const Vm2: Component = { label: "vm 2", type: "vm", estimate: 99.9, in: Az1, fulfils: Web }
 
-role Web "web" needs 1
+const Web: Role = { label: "web", needs: 1 }
 
-service Api "API" slo 99.99 window 30d  requires Web
+const Api: Service = { label: "API", slo: 99.99, window: 30d, requires: [Web] }
 
 tolerates(Api, 1)

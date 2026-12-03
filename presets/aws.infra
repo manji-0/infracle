@@ -1,66 +1,203 @@
-// Built-in profiles of the `aws` module, loaded by `import aws`.
+// Built-in profiles of the `aws` module, loaded by `import { ... } from "aws"`.
 //
-// Only `profile` declarations belong here. Each profile carries `source` (the URL of the
-// vendor's SLA page it was read from) and `as_of` (the date it was read). See
+// Only `export interface` declarations belong here. Each profile carries `source` (the URL of the
+// vendor's SLA page it was read from) and `asOf` (the date it was read). See
 // docs/presets.md for which clauses a preset may hold.
 
 module aws
 
-profile Ec2Instance "EC2 単一インスタンス" of component
-  type vm  sla 99.5  source "https://aws.amazon.com/compute/sla/"  as_of "2026-12-03"
-profile Ec2MultiAz "EC2 複数 AZ 配置 (リージョン単位)" of role
-  sla 99.99  source "https://aws.amazon.com/compute/sla/"  as_of "2026-12-03"
-profile ElbSingleAz "ELB 単一 AZ ロードバランサー" of component
-  type lb  sla 99.9  source "https://aws.amazon.com/elasticloadbalancing/sla/"  as_of "2026-12-03"
-profile ElbMultiAz "ELB 複数 AZ ロードバランサー" of role
-  sla 99.99  source "https://aws.amazon.com/elasticloadbalancing/sla/"  as_of "2026-12-03"
-profile Route53HostedZone "Route 53 ホストゾーン (GovCloud 以外)" of component
-  type dns  sla 100  source "https://aws.amazon.com/route53/sla/"  as_of "2026-12-03"
-profile RdsSingleAz "RDS Single-DB インスタンス (単一 AZ)" of component
-  type rdbms  sla 99.5  source "https://aws.amazon.com/rds/sla/"  as_of "2026-12-03"
-profile RdsMultiAz "RDS Multi-AZ 配置 (DB インスタンス / DB クラスター)" of role
-  sla 99.95  source "https://aws.amazon.com/rds/sla/"  as_of "2026-12-03"
-profile AuroraSingleAz "Aurora 単一 AZ クラスター" of component
-  type rdbms  sla 99.9  source "https://aws.amazon.com/rds/aurora/sla/"  as_of "2026-12-03"
-profile AuroraMultiAz "Aurora 複数 AZ クラスター" of role
-  sla 99.99  source "https://aws.amazon.com/rds/aurora/sla/"  as_of "2026-12-03"
-profile DynamoDb "DynamoDB 標準 (リージョン)" of component
-  type nosql  sla 99.99  source "https://aws.amazon.com/dynamodb/sla/"  as_of "2026-12-03"
-profile DynamoDbGlobalTables "DynamoDB グローバルテーブル (複数リージョン)" of role
-  sla 99.999  source "https://aws.amazon.com/dynamodb/sla/"  as_of "2026-12-03"
-profile ElastiCacheServerless "ElastiCache Serverless" of component
-  type cache  sla 99.99  source "https://aws.amazon.com/elasticache/sla/"  as_of "2026-12-03"
-profile ElastiCacheMultiAz "ElastiCache (Valkey / Redis OSS) Multi-AZ 構成" of role
-  sla 99.99  source "https://aws.amazon.com/elasticache/sla/"  as_of "2026-12-03"
-profile ElastiCacheCrossAz "ElastiCache for Memcached Cross-AZ 構成" of role
-  sla 99.9  source "https://aws.amazon.com/elasticache/sla/"  as_of "2026-12-03"
-profile ElastiCacheSingleAz "ElastiCache 単一 AZ 構成" of component
-  type cache  sla 99.5  source "https://aws.amazon.com/elasticache/sla/"  as_of "2026-12-03"
-profile S3Standard "S3 Standard" of component
-  type object_store  sla 99.9  source "https://aws.amazon.com/s3/sla/"  as_of "2026-12-03"
-profile S3ExpressOneZone "S3 Express One Zone (単一 AZ)" of component
-  type object_store  sla 99.9  source "https://aws.amazon.com/s3/sla/"  as_of "2026-12-03"
-profile S3StandardIa "S3 Standard-IA / Intelligent-Tiering / Glacier Instant Retrieval" of component
-  type object_store  sla 99.0  source "https://aws.amazon.com/s3/sla/"  as_of "2026-12-03"
-profile S3OneZoneIa "S3 One Zone-IA (単一 AZ)" of component
-  type object_store  sla 99.0  source "https://aws.amazon.com/s3/sla/"  as_of "2026-12-03"
-profile Lambda "Lambda (リージョン)" of component
-  type function  sla 99.95  source "https://aws.amazon.com/lambda/sla/"  as_of "2026-12-03"
-profile EcsTask "ECS / Fargate 単一タスク・Pod" of component
-  type container  sla 99.5  source "https://aws.amazon.com/ecs/sla/"  as_of "2026-12-03"
-profile EcsMultiAz "ECS / Fargate 複数 AZ 配置" of role
-  sla 99.99  source "https://aws.amazon.com/ecs/sla/"  as_of "2026-12-03"
-profile EksControlPlane "EKS コントロールプレーン (Standard)" of component
-  type k8s_control_plane  sla 99.95  source "https://aws.amazon.com/eks/sla/"  as_of "2026-12-03"
-profile EksProvisionedControlPlane "EKS コントロールプレーン (Provisioned)" of component
-  type k8s_control_plane  sla 99.99  source "https://aws.amazon.com/eks/sla/"  as_of "2026-12-03"
-profile NatGateway "NAT Gateway" of component
-  type nat  sla 99.9  source "https://aws.amazon.com/vpc/sla/"  as_of "2026-12-03"
-profile CloudFront "CloudFront" of component
-  type cdn  sla 99.9  source "https://aws.amazon.com/cloudfront/sla/"  as_of "2026-12-03"
-profile ApiGateway "API Gateway (リージョン)" of component
-  type api_gateway  sla 99.95  source "https://aws.amazon.com/api-gateway/sla/"  as_of "2026-12-03"
-profile Sqs "SQS (リージョン)" of component
-  type queue  sla 99.9  source "https://aws.amazon.com/messaging/sla/"  as_of "2026-12-03"
-profile Sns "SNS (リージョン)" of component
-  type pubsub  sla 99.9  source "https://aws.amazon.com/messaging/sla/"  as_of "2026-12-03"
+export interface Ec2Instance extends Component {
+  label = "EC2 単一インスタンス"
+  type = "vm"
+  sla = 99.5
+  source = "https://aws.amazon.com/compute/sla/"
+  asOf = "2026-12-03"
+}
+export interface Ec2MultiAz extends Role {
+  label = "EC2 複数 AZ 配置 (リージョン単位)"
+  sla = 99.99
+  source = "https://aws.amazon.com/compute/sla/"
+  asOf = "2026-12-03"
+}
+export interface ElbSingleAz extends Component {
+  label = "ELB 単一 AZ ロードバランサー"
+  type = "lb"
+  sla = 99.9
+  source = "https://aws.amazon.com/elasticloadbalancing/sla/"
+  asOf = "2026-12-03"
+}
+export interface ElbMultiAz extends Role {
+  label = "ELB 複数 AZ ロードバランサー"
+  sla = 99.99
+  source = "https://aws.amazon.com/elasticloadbalancing/sla/"
+  asOf = "2026-12-03"
+}
+export interface Route53HostedZone extends Component {
+  label = "Route 53 ホストゾーン (GovCloud 以外)"
+  type = "dns"
+  sla = 100
+  source = "https://aws.amazon.com/route53/sla/"
+  asOf = "2026-12-03"
+}
+export interface RdsSingleAz extends Component {
+  label = "RDS Single-DB インスタンス (単一 AZ)"
+  type = "rdbms"
+  sla = 99.5
+  source = "https://aws.amazon.com/rds/sla/"
+  asOf = "2026-12-03"
+}
+export interface RdsMultiAz extends Role {
+  label = "RDS Multi-AZ 配置 (DB インスタンス / DB クラスター)"
+  sla = 99.95
+  source = "https://aws.amazon.com/rds/sla/"
+  asOf = "2026-12-03"
+}
+export interface AuroraSingleAz extends Component {
+  label = "Aurora 単一 AZ クラスター"
+  type = "rdbms"
+  sla = 99.9
+  source = "https://aws.amazon.com/rds/aurora/sla/"
+  asOf = "2026-12-03"
+}
+export interface AuroraMultiAz extends Role {
+  label = "Aurora 複数 AZ クラスター"
+  sla = 99.99
+  source = "https://aws.amazon.com/rds/aurora/sla/"
+  asOf = "2026-12-03"
+}
+export interface DynamoDb extends Component {
+  label = "DynamoDB 標準 (リージョン)"
+  type = "nosql"
+  sla = 99.99
+  source = "https://aws.amazon.com/dynamodb/sla/"
+  asOf = "2026-12-03"
+}
+export interface DynamoDbGlobalTables extends Role {
+  label = "DynamoDB グローバルテーブル (複数リージョン)"
+  sla = 99.999
+  source = "https://aws.amazon.com/dynamodb/sla/"
+  asOf = "2026-12-03"
+}
+export interface ElastiCacheServerless extends Component {
+  label = "ElastiCache Serverless"
+  type = "cache"
+  sla = 99.99
+  source = "https://aws.amazon.com/elasticache/sla/"
+  asOf = "2026-12-03"
+}
+export interface ElastiCacheMultiAz extends Role {
+  label = "ElastiCache (Valkey / Redis OSS) Multi-AZ 構成"
+  sla = 99.99
+  source = "https://aws.amazon.com/elasticache/sla/"
+  asOf = "2026-12-03"
+}
+export interface ElastiCacheCrossAz extends Role {
+  label = "ElastiCache for Memcached Cross-AZ 構成"
+  sla = 99.9
+  source = "https://aws.amazon.com/elasticache/sla/"
+  asOf = "2026-12-03"
+}
+export interface ElastiCacheSingleAz extends Component {
+  label = "ElastiCache 単一 AZ 構成"
+  type = "cache"
+  sla = 99.5
+  source = "https://aws.amazon.com/elasticache/sla/"
+  asOf = "2026-12-03"
+}
+export interface S3Standard extends Component {
+  label = "S3 Standard"
+  type = "object_store"
+  sla = 99.9
+  source = "https://aws.amazon.com/s3/sla/"
+  asOf = "2026-12-03"
+}
+export interface S3ExpressOneZone extends Component {
+  label = "S3 Express One Zone (単一 AZ)"
+  type = "object_store"
+  sla = 99.9
+  source = "https://aws.amazon.com/s3/sla/"
+  asOf = "2026-12-03"
+}
+export interface S3StandardIa extends Component {
+  label = "S3 Standard-IA / Intelligent-Tiering / Glacier Instant Retrieval"
+  type = "object_store"
+  sla = 99.0
+  source = "https://aws.amazon.com/s3/sla/"
+  asOf = "2026-12-03"
+}
+export interface S3OneZoneIa extends Component {
+  label = "S3 One Zone-IA (単一 AZ)"
+  type = "object_store"
+  sla = 99.0
+  source = "https://aws.amazon.com/s3/sla/"
+  asOf = "2026-12-03"
+}
+export interface Lambda extends Component {
+  label = "Lambda (リージョン)"
+  type = "function"
+  sla = 99.95
+  source = "https://aws.amazon.com/lambda/sla/"
+  asOf = "2026-12-03"
+}
+export interface EcsTask extends Component {
+  label = "ECS / Fargate 単一タスク・Pod"
+  type = "container"
+  sla = 99.5
+  source = "https://aws.amazon.com/ecs/sla/"
+  asOf = "2026-12-03"
+}
+export interface EcsMultiAz extends Role {
+  label = "ECS / Fargate 複数 AZ 配置"
+  sla = 99.99
+  source = "https://aws.amazon.com/ecs/sla/"
+  asOf = "2026-12-03"
+}
+export interface EksControlPlane extends Component {
+  label = "EKS コントロールプレーン (Standard)"
+  type = "k8s_control_plane"
+  sla = 99.95
+  source = "https://aws.amazon.com/eks/sla/"
+  asOf = "2026-12-03"
+}
+export interface EksProvisionedControlPlane extends Component {
+  label = "EKS コントロールプレーン (Provisioned)"
+  type = "k8s_control_plane"
+  sla = 99.99
+  source = "https://aws.amazon.com/eks/sla/"
+  asOf = "2026-12-03"
+}
+export interface NatGateway extends Component {
+  label = "NAT Gateway"
+  type = "nat"
+  sla = 99.9
+  source = "https://aws.amazon.com/vpc/sla/"
+  asOf = "2026-12-03"
+}
+export interface CloudFront extends Component {
+  label = "CloudFront"
+  type = "cdn"
+  sla = 99.9
+  source = "https://aws.amazon.com/cloudfront/sla/"
+  asOf = "2026-12-03"
+}
+export interface ApiGateway extends Component {
+  label = "API Gateway (リージョン)"
+  type = "api_gateway"
+  sla = 99.95
+  source = "https://aws.amazon.com/api-gateway/sla/"
+  asOf = "2026-12-03"
+}
+export interface Sqs extends Component {
+  label = "SQS (リージョン)"
+  type = "queue"
+  sla = 99.9
+  source = "https://aws.amazon.com/messaging/sla/"
+  asOf = "2026-12-03"
+}
+export interface Sns extends Component {
+  label = "SNS (リージョン)"
+  type = "pubsub"
+  sla = 99.9
+  source = "https://aws.amazon.com/messaging/sla/"
+  asOf = "2026-12-03"
+}

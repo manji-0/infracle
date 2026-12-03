@@ -110,8 +110,8 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             ));
         }
         let backup_clauses = [
-            ("backup_interval", c.backup_interval_hours.is_some()),
-            ("max_restore", c.max_restore_hours.is_some()),
+            ("backupInterval", c.backup_interval_hours.is_some()),
+            ("maxRestore", c.max_restore_hours.is_some()),
             ("retention", c.retention_hours.is_some()),
         ];
         if !backups.contains(&ComponentId(i as u32)) {
@@ -142,8 +142,8 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
     out
 }
 
-/// What a scenario that corrupts needs (docs/corruption.md): a `max_detection`, and a
-/// `retention` on every backup of a corrupted role. A `max_detection` with nothing to corrupt
+/// What a scenario that corrupts needs (docs/corruption.md): a `maxDetection`, and a
+/// `retention` on every backup of a corrupted role. A `maxDetection` with nothing to corrupt
 /// is read by no check.
 fn corruption(model: &Model) -> Vec<Diagnostic> {
     let mut out = Vec::new();
@@ -155,7 +155,7 @@ fn corruption(model: &Model) -> Vec<Diagnostic> {
                     Code::InvalidClause,
                     sc.span,
                     format!(
-                        "scenario `{}` has `max_detection` but corrupts no role; no check reads it",
+                        "scenario `{}` has `maxDetection` but corrupts no role; no check reads it",
                         sc.name
                     ),
                 ));
@@ -167,7 +167,7 @@ fn corruption(model: &Model) -> Vec<Diagnostic> {
                 Code::DetectionMissing,
                 sc.span,
                 format!(
-                    "scenario `{}` corrupts a role but has no `max_detection`",
+                    "scenario `{}` corrupts a role but has no `maxDetection`",
                     sc.name
                 ),
             ));
