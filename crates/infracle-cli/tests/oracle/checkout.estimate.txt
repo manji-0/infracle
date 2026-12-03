@@ -17,6 +17,32 @@ service Checkout "注文確定"
     {App1, Az2}
     {Az2, Db1}
     {Db1, Db2}
+  importance (Birnbaum), by I(e) descending:
+    PayGw  I(e)  99.93360%  gain   0.04997%  rto share   0.00000%
+    Az1    I(e)  99.92924%  gain   0.04561%  rto share   0.00000%
+    NatA   I(e)  99.89362%  gain   0.00999%  rto share   0.00000%
+    Lb     I(e)  99.88863%  gain   0.00499%  rto share   0.00000%
+    Tokyo  I(e)  99.88819%  gain   0.00456%  rto share   0.00000%
+    Dns    I(e)  99.88463%  gain   0.00100%  rto share   0.00000%
+    Az2    I(e)   0.15367%  gain   0.00007%  rto share   0.00000%
+    App1   I(e)   0.14946%  gain   0.00016%  rto share   0.00000%
+    App2   I(e)   0.10389%  gain   0.00011%  rto share   0.00000%
+    Db1    I(e)   0.09543%  gain   0.00005%  rto share   0.00083%
+    Db2    I(e)   0.04989%  gain   0.00002%  rto share   0.00000%
+
+blast radius (one basic event down at a time):
+  App1: down -; degraded -
+  App2: down -; degraded -
+  Az1: down Checkout; degraded -
+  Az2: down -; degraded -
+  Cache: down -; degraded Checkout
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+  Dns: down Checkout; degraded -
+  Lb: down Checkout; degraded -
+  NatA: down Checkout; degraded -
+  PayGw: down Checkout; degraded -
+  Tokyo: down Checkout; degraded -
 
 survives(Checkout, LoseAz1): unmet  [down]
 survives(Checkout, LoseCache): met  [degraded]

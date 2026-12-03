@@ -7,8 +7,8 @@ use infracle_core::model::{Assertion, Form, Property};
 use infracle_core::num::{exact, fixed, percent, Ratio};
 use infracle_core::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
 use infracle_core::{
-    Analysis, AssertionReport, AvailReport, Basis, Bounds, Counterexample, Diagnostic, Level,
-    Model, NotDecided, Severity, Verdict,
+    Analysis, AssertionReport, AvailReport, Basis, BlastRadius, Bounds, Counterexample, Diagnostic,
+    ImportanceReport, Level, Model, NotDecided, Severity, Verdict,
 };
 use num_traits::One;
 use std::fmt::Write;
@@ -91,12 +91,18 @@ pub fn analysis(
     for s in a.model.service_ids() {
         let svc = a.model.service(s);
         write!(out, "\nservice {} \"{}\"\n", svc.name, svc.label).unwrap();
-        if mode != Mode::Cuts {
+        if matches!(mode, Mode::Avail | Mode::Verify) {
             avail_section(a, &a.avail(s), &mut outcome, out);
         }
-        if mode != Mode::Avail {
+        if matches!(mode, Mode::Cuts | Mode::Verify) {
             cuts_section(a, s, &mut outcome, out);
         }
+        if matches!(mode, Mode::Impact | Mode::Verify) {
+            importance_section(a, &a.importance(s), &mut outcome, out);
+        }
+    }
+    if matches!(mode, Mode::Impact | Mode::Verify) {
+        blast_section(a, &a.blast_radius(), &mut outcome, out);
     }
     if mode == Mode::Verify {
         out.push('\n');
@@ -240,6 +246,89 @@ fn cuts_section(a: &Analysis, s: ServiceId, outcome: &mut Outcome, out: &mut Str
                 reason(a.model, &why)
             )
             .unwrap();
+        }
+    }
+}
+
+fn importance_section(a: &Analysis, r: &ImportanceReport, outcome: &mut Outcome, out: &mut String) {
+    let model = a.model;
+    outcome.figure(&r.availability);
+    if let Err(why) = &r.availability {
+        let why = reason(model, why);
+        writeln!(out, "  importance: not decided ({why})").unwrap();
+        return;
+    }
+    writeln!(out, "  importance (Birnbaum), by I(e) descending:").unwrap();
+    let width = r
+        .rows
+        .iter()
+        .map(|row| model.basic_name(row.event).len())
+        .max()
+        .unwrap_or(0);
+    for row in &r.rows {
+        let name = model.basic_name(row.event);
+        match &row.importance {
+            Err(why) => {
+                outcome.undecided = true;
+                let why = reason(model, why);
+                writeln!(out, "    {name:<width$}  not decided ({why})").unwrap();
+            }
+            Ok(i) => {
+                let share = match &row.rto_share {
+                    Ok(x) => format!("{:>10}", percent(x)),
+                    Err(why) => {
+                        outcome.undecided = true;
+                        format!("not decided ({})", reason(model, why))
+                    }
+                };
+                writeln!(
+                    out,
+                    "    {name:<width$}  I(e) {:>10}  gain {:>10}  rto share {share}",
+                    percent(&i.birnbaum),
+                    percent(&i.gain),
+                )
+                .unwrap();
+            }
+        }
+    }
+}
+
+fn blast_section(a: &Analysis, r: &BlastRadius, outcome: &mut Outcome, out: &mut String) {
+    let model = a.model;
+    out.push_str("\nblast radius (one basic event down at a time):\n");
+    for row in &r.rows {
+        let mut down = Vec::new();
+        let mut degraded = Vec::new();
+        let mut undecided = Vec::new();
+        for (s, level) in &row.services {
+            let name = model.service(*s).name.as_str();
+            match level {
+                Ok(Level::Down) => down.push(name),
+                Ok(Level::Degraded) => degraded.push(name),
+                Ok(Level::Up) => {}
+                Err(why) => undecided.push((name, why)),
+            }
+        }
+        let list = |mut names: Vec<&str>| {
+            names.sort_unstable();
+            if names.is_empty() {
+                "-".to_string()
+            } else {
+                names.join(", ")
+            }
+        };
+        writeln!(
+            out,
+            "  {}: down {}; degraded {}",
+            model.basic_name(row.event),
+            list(down),
+            list(degraded)
+        )
+        .unwrap();
+        undecided.sort_by_key(|(name, _)| *name);
+        for (name, why) in undecided {
+            outcome.undecided = true;
+            writeln!(out, "    {name}: not decided ({})", reason(model, why)).unwrap();
         }
     }
 }

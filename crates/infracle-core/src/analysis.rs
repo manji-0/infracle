@@ -107,6 +107,54 @@ pub struct AssertionReport {
     pub level: Option<Level>,
 }
 
+/// What one basic event is worth to one service. All four figures are exact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Importance {
+    /// Availability when the event is up for certain.
+    pub up: Ratio,
+    /// Availability when the event is down for certain.
+    pub down: Ratio,
+    /// Birnbaum importance `up - down`: the availability gained per unit of the event's own
+    /// availability.
+    pub birnbaum: Ratio,
+    /// What the service gains if the event were perfect: `up - availability`, which is
+    /// `birnbaum * (1 - p_e)`.
+    pub gain: Ratio,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportanceRow {
+    pub event: Basic,
+    /// `VacuousUnderSla` when a contract hides the event from the service's circuit.
+    pub importance: Result<Importance, NotDecided>,
+    /// The part of the service's failover rto term that this event causes: `rate * rto`
+    /// summed over the failover roles whose primary it stops without stopping the service.
+    pub rto_share: Result<Ratio, NotDecided>,
+}
+
+#[derive(Debug)]
+pub struct ImportanceReport {
+    /// The availability the rows refine. When it is not decided, so is every row, for the
+    /// same reason, and `rows` is empty.
+    pub availability: Result<Ratio, NotDecided>,
+    /// Decided rows by descending Birnbaum importance, ties by name; not-decided rows last,
+    /// by name.
+    pub rows: Vec<ImportanceRow>,
+}
+
+/// Every basic event of the model, failing alone: how each service ends up.
+#[derive(Debug)]
+pub struct BlastRadius {
+    /// By event name. Each row lists every service, in declaration order.
+    pub rows: Vec<BlastRow>,
+}
+
+#[derive(Debug)]
+pub struct BlastRow {
+    pub event: Basic,
+    pub services: Vec<(ServiceId, Result<Level, NotDecided>)>,
+}
+
 type CutSets = Vec<Vec<Basic>>;
 
 pub struct Analysis<'m> {
@@ -264,10 +312,27 @@ impl<'m> Analysis<'m> {
     /// stops the primary but not the service costs `rate * rto`. Events that stop the service
     /// are already counted by the exact availability. Overlapping failures are ignored.
     fn failover_term(&self, s: ServiceId) -> Result<Ratio, NotDecided> {
-        let c = &self.hard;
-        let root = c.root(Node::Service(s));
         let mut total = Ratio::zero();
         let mut missing = Vec::new();
+        for (role, b, cost) in self.failover_costs(s) {
+            match cost {
+                Some(cost) => total += cost,
+                None => missing.push((role, b)),
+            }
+        }
+        if missing.is_empty() {
+            Ok(total)
+        } else {
+            Err(NotDecided::FailoverRateMissing(missing))
+        }
+    }
+
+    /// The terms of the failover sum, one per (role, event): `rate * rto`, or `None` when the
+    /// event has no `mtbf`.
+    fn failover_costs(&self, s: ServiceId) -> Vec<(RoleId, Basic, Option<Ratio>)> {
+        let c = &self.hard;
+        let root = c.root(Node::Service(s));
+        let mut costs = Vec::new();
         for g in c.reach(root) {
             let Gate::Failover {
                 role,
@@ -286,18 +351,11 @@ impl<'m> Analysis<'m> {
                 let e = c.event_of(b).expect("support events exist");
                 let down = |x: EventId| x == e;
                 if !c.eval(prim, &down, None) && c.eval(root, &down, None) {
-                    match self.rate(b) {
-                        Some(rate) => total += rate * &rto,
-                        None => missing.push((*role, b)),
-                    }
+                    costs.push((*role, b, self.rate(b).map(|rate| rate * &rto)));
                 }
             }
         }
-        if missing.is_empty() {
-            Ok(total)
-        } else {
-            Err(NotDecided::FailoverRateMissing(missing))
-        }
+        costs
     }
 
     pub fn avail(&self, s: ServiceId) -> AvailReport {
@@ -401,7 +459,10 @@ impl<'m> Analysis<'m> {
     }
 
     fn level_of(&self, s: ServiceId, scenario: ScenarioId) -> Level {
-        let fails = &self.model.scenario(scenario).fails;
+        self.level_failing(s, &self.model.scenario(scenario).fails)
+    }
+
+    fn level_failing(&self, s: ServiceId, fails: &[Basic]) -> Level {
         let up = |c: &Circuit| {
             let down = |e: EventId| fails.contains(&c.event_node(e));
             c.eval(c.root(Node::Service(s)), &down, None)
@@ -413,6 +474,149 @@ impl<'m> Analysis<'m> {
         } else {
             Level::Up
         }
+    }
+
+    /// Birnbaum importance of every basic event in the service's support, from the BDD of the
+    /// hard circuit. `I(e) = A(e up) - A(e down)`; both are the same BDD with `p_e` set to 1
+    /// or 0, so `A = A(e down) + p_e * I(e)` holds exactly.
+    pub fn importance(&self, s: ServiceId) -> ImportanceReport {
+        let c = &self.hard;
+        let availability = self.exact(c, s);
+        let Ok(a) = &availability else {
+            return ImportanceReport {
+                availability,
+                rows: Vec::new(),
+            };
+        };
+        let (bdd, root) = match self.service_function(c, s) {
+            Ok(built) => built,
+            Err(over) => {
+                return ImportanceReport {
+                    availability: Err(over.into()),
+                    rows: Vec::new(),
+                }
+            }
+        };
+        let p = |e: EventId| {
+            self.p_up(c.event_node(e))
+                .expect("figures were checked above")
+        };
+        let mut costs: BTreeMap<Basic, Result<Ratio, Vec<(RoleId, Basic)>>> = BTreeMap::new();
+        for (role, b, cost) in self.failover_costs(s) {
+            let entry = costs.entry(b).or_insert_with(|| Ok(Ratio::zero()));
+            match (entry, cost) {
+                (Ok(total), Some(cost)) => *total += cost,
+                (Ok(_), None) => {
+                    costs.insert(b, Err(vec![(role, b)]));
+                }
+                (Err(missing), None) => missing.push((role, b)),
+                (Err(_), Some(_)) => {}
+            }
+        }
+        let absorbed = self.absorbed(s, SoftMode::HardOnly);
+        let mut rows: Vec<ImportanceRow> = Vec::new();
+        let mut seen: BTreeSet<Basic> = BTreeSet::new();
+        for e in c.support(c.root(Node::Service(s))) {
+            let b = c.event_node(e);
+            if absorbed.iter().any(|h| h.event == b) {
+                continue;
+            }
+            seen.insert(b);
+            let fixed =
+                |v: Ratio| bdd.probability(root, &|x| if x == e { v.clone() } else { p(x) });
+            let (up, down) = (fixed(Ratio::one()), fixed(Ratio::zero()));
+            let importance = Importance {
+                birnbaum: &up - &down,
+                gain: &up - a,
+                up,
+                down,
+            };
+            let rto_share = match costs.remove(&b) {
+                None => Ok(Ratio::zero()),
+                Some(Ok(total)) => Ok(total),
+                Some(Err(missing)) => Err(NotDecided::FailoverRateMissing(missing)),
+            };
+            rows.push(ImportanceRow {
+                event: b,
+                importance: Ok(importance),
+                rto_share,
+            });
+        }
+        rows.sort_by(|x, y| {
+            let key = |r: &ImportanceRow| r.importance.as_ref().ok().map(|i| i.birnbaum.clone());
+            key(y).cmp(&key(x)).then_with(|| {
+                self.model
+                    .basic_name(x.event)
+                    .cmp(self.model.basic_name(y.event))
+            })
+        });
+        let mut hidden: Vec<ImportanceRow> = absorbed
+            .into_iter()
+            .map(|hit| {
+                let reason = NotDecided::VacuousUnderSla(vec![hit.clone()]);
+                ImportanceRow {
+                    event: hit.event,
+                    importance: Err(reason.clone()),
+                    rto_share: Err(reason),
+                }
+            })
+            .collect();
+        hidden.sort_by(|x, y| {
+            self.model
+                .basic_name(x.event)
+                .cmp(self.model.basic_name(y.event))
+        });
+        rows.extend(hidden);
+        ImportanceReport { availability, rows }
+    }
+
+    /// The basic events a table of failures ranges over: every fault domain and component,
+    /// and under `--basis sla` every role with a contract, by name.
+    fn failure_events(&self) -> Vec<Basic> {
+        let m = self.model;
+        let mut events: Vec<Basic> = (0..m.domains.len() as u32)
+            .map(|i| Basic::Domain(DomainId(i)))
+            .chain((0..m.components.len() as u32).map(|i| Basic::Component(ComponentId(i))))
+            .collect();
+        if self.basis == Basis::Sla {
+            events.extend(
+                (0..m.roles.len() as u32)
+                    .filter(|&i| m.roles[i as usize].sla.is_some())
+                    .map(|i| Basic::Role(RoleId(i))),
+            );
+        }
+        events.sort_by(|a, b| m.basic_name(*a).cmp(m.basic_name(*b)));
+        events
+    }
+
+    /// For each basic event failing alone, whether each service is down, degraded or up. It
+    /// is `survives` against a one-event scenario, so an event a contract hides from a
+    /// service is `VacuousUnderSla` for it, as there.
+    pub fn blast_radius(&self) -> BlastRadius {
+        let absorbed: Vec<(ServiceId, Vec<Absorbed>)> = self
+            .model
+            .service_ids()
+            .map(|s| (s, self.absorbed(s, SoftMode::SoftAsHard)))
+            .collect();
+        let rows = self
+            .failure_events()
+            .into_iter()
+            .map(|event| BlastRow {
+                event,
+                services: absorbed
+                    .iter()
+                    .map(|(s, hidden)| {
+                        let hit = hidden.iter().find(|h| h.event == event);
+                        let level = match hit {
+                            Some(hit) => Err(NotDecided::VacuousUnderSla(vec![hit.clone()])),
+                            None => Ok(self.level_failing(*s, &[event])),
+                        };
+                        (*s, level)
+                    })
+                    .collect(),
+            })
+            .collect();
+        BlastRadius { rows }
     }
 
     pub fn assertion(&self, index: usize) -> AssertionReport {
@@ -516,6 +720,103 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every sample model that loads without errors, by path.
+    fn sample_models() -> Vec<(String, Model)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|x| x == "infra") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
+        let mut paths = Vec::new();
+        walk(&root, &mut paths);
+        paths.sort();
+        let models: Vec<_> = paths
+            .into_iter()
+            .map(|p| {
+                let text = std::fs::read_to_string(&p).unwrap();
+                let (model, diags) = load(vec![(p.display().to_string(), text)]);
+                assert!(diags.iter().all(|d| d.severity() != crate::Severity::Error));
+                (p.display().to_string(), model)
+            })
+            .collect();
+        assert!(models.len() >= 10, "samples were found");
+        models
+    }
+
+    #[test]
+    fn importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample() {
+        let mut events = 0;
+        for (name, model) in sample_models() {
+            for basis in [Basis::Estimate, Basis::Sla] {
+                let checked = Checked::new(&model, Vec::new()).unwrap();
+                let a = Analysis::new(&checked, basis, Bounds::default());
+                for s in model.service_ids() {
+                    let report = a.importance(s);
+                    let avail = a.avail(s);
+                    let ctx = format!("{name} {basis:?} {}", model.service(s).name);
+                    assert_eq!(report.availability, avail.availability, "{ctx}");
+                    let Ok(whole) = &report.availability else {
+                        assert!(report.rows.is_empty(), "{ctx}");
+                        continue;
+                    };
+                    let mut decided: Vec<Basic> = Vec::new();
+                    for row in &report.rows {
+                        let Ok(i) = &row.importance else { continue };
+                        let p = a.p_up(row.event).unwrap();
+                        let ctx = format!("{ctx} {}", model.basic_name(row.event));
+                        assert_eq!(whole, &(&i.down + &p * &i.birnbaum), "{ctx}");
+                        assert_eq!(i.birnbaum, &i.up - &i.down, "{ctx}");
+                        assert_eq!(i.gain, &i.up - whole, "{ctx}");
+                        assert_eq!(i.gain, &i.birnbaum * (Ratio::one() - &p), "{ctx}");
+                        assert!(i.birnbaum >= Ratio::zero(), "monotone: {ctx}");
+                        decided.push(row.event);
+                        events += 1;
+                    }
+                    if basis == Basis::Estimate {
+                        decided.sort_by_key(|&b| model.basic_name(b).to_string());
+                        assert_eq!(decided, avail.support, "{ctx}: one row per support event");
+                    }
+                    let order: Vec<_> = report
+                        .rows
+                        .iter()
+                        .filter_map(|r| r.importance.as_ref().ok().map(|i| i.birnbaum.clone()))
+                        .collect();
+                    assert!(order.windows(2).all(|w| w[0] >= w[1]), "{ctx}: sorted");
+                }
+            }
+        }
+        assert!(events > 100, "{events} events were checked");
+    }
+
+    #[test]
+    fn the_rto_shares_add_up_to_the_failover_term() {
+        let mut with_failover = 0;
+        for (name, model) in sample_models() {
+            let checked = Checked::new(&model, Vec::new()).unwrap();
+            let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
+            for s in model.service_ids() {
+                let report = a.importance(s);
+                let (Ok(term), Ok(_)) = (a.avail(s).failover_term, &report.availability) else {
+                    continue;
+                };
+                let sum = report
+                    .rows
+                    .iter()
+                    .map(|r| r.rto_share.clone().unwrap())
+                    .fold(Ratio::zero(), |acc, x| acc + x);
+                assert_eq!(sum, term, "{name}");
+                with_failover += usize::from(!term.is_zero());
+            }
+        }
+        assert!(with_failover >= 2, "samples with a failover term");
     }
 
     #[test]

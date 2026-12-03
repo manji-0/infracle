@@ -3,7 +3,9 @@
 
 Reads one .infra file and prints, per service: exact availability over the basic failure
 events, the naive edge-multiplication figure the design rejects, the failover RTO term,
-the SLO verdict, minimal cut sets, and every survives/tolerates assertion.
+the SLO verdict, minimal cut sets, and the Birnbaum importance of every basic event by
+exhaustive enumeration; then the blast radius of every basic event failing alone, and every
+survives/tolerates assertion.
 
 usage: python3 -I infracle_proto.py FILE.infra [--max-cut N]
 """
@@ -81,6 +83,7 @@ def pct(s):
 class Model:
     def __init__(self, decls, preds, basis="estimate"):
         self.d = decls
+        self.preds = preds
         self.basis = basis
         self.parent = {}
         self.placed = {}
@@ -206,9 +209,12 @@ class Model:
         v = self.d[b]
         return 1 / hours(v["mtbf"]) if "mtbf" in v else None
 
-    def availability(self, n, with_soft=False):
+    def availability(self, n, with_soft=False, fix=None):
+        """`fix` = (event, up) conditions on one event being certainly up or down."""
         sup = sorted(self.support(n, with_soft))
         ps = {b: self.p_up(b) for b in sup}
+        if fix is not None and fix[0] in ps:
+            ps[fix[0]] = Fraction(1) if fix[1] else Fraction(0)
         missing = [b for b, p in ps.items() if p is None]
         if missing:
             return None, missing, len(sup)
@@ -265,25 +271,52 @@ class Model:
         return out
 
     # first-order failover term: each event that downs the primary but not the role costs rto
-    def failover_term(self, svc):
-        terms, missing = Fraction(0), []
+    def failover_costs(self, svc):
+        """(role, event, rate * rto or None when the event has no mtbf) per term, plus the
+        roles that lack a primary."""
+        costs, no_primary = [], []
         for r in sorted(self.roles_in(svc)):
             v = self.d[r]
             if v.get("mode") != "failover" or self.collapsed(r):
                 continue
             prim = self.primary.get(r)
             if prim is None:
-                missing.append(f"{r}: no .primary()")
+                no_primary.append(f"{r}: no .primary()")
                 continue
             rto = hours(v["rto"])
             for b in sorted(self.support(prim)):
                 if not self.up(prim, {b}) and self.up(svc, {b}):
                     lam = self.rate(b)
-                    if lam is None:
-                        missing.append(f"{r}: {b} has no mtbf")
-                    else:
-                        terms += lam * rto
+                    costs.append((r, b, None if lam is None else lam * rto))
+        return costs, no_primary
+
+    def failover_term(self, svc):
+        terms, missing = Fraction(0), []
+        costs, no_primary = self.failover_costs(svc)
+        missing += no_primary
+        for r, b, cost in costs:
+            if cost is None:
+                missing.append(f"{r}: {b} has no mtbf")
+            else:
+                terms += cost
         return terms, missing
+
+    # events a contract hides from the service: members and placement of a collapsed node
+    # the service reaches, as the estimate-basis structure sees them
+    def absorbed(self, svc, with_soft):
+        if self.basis != "sla":
+            return {}
+        est = Model(self.d, self.preds, "estimate")
+        reached = self.support(svc, with_soft)
+        by = {}
+        for n in sorted(reached):
+            if not self.collapsed(n):
+                continue
+            covered = self.placed.get(n, []) if self.d[n]["kind"] == "component" else self.members.get(n, [])
+            for x in covered:
+                for e in est.support(x, with_soft):
+                    by.setdefault(e, set()).add(n)
+        return {e: sorted(ns) for e, ns in by.items()}
 
     def min_cuts(self, n, max_size, over=None):
         sup = sorted(self.support(n))
@@ -298,6 +331,69 @@ class Model:
                 if not self.up(n, s):
                     cuts.append(s)
         return cuts
+
+
+def exact_pct(x):
+    """Five decimals of a percentage, rounded half up on the exact value."""
+    n = x * 100 * 10**5
+    q = (2 * n.numerator + n.denominator) // (2 * n.denominator)
+    sign = "-" if q < 0 else ""
+    q = abs(q)
+    return f"{sign}{q // 10**5}.{q % 10**5:05d}%"
+
+
+def importance_lines(m, s):
+    """The importance section of one service, by exhaustive enumeration."""
+    a, miss, _ = m.availability(s)
+    if a is None:
+        return [f"  importance: not decided (no figure for {', '.join(miss)})"]
+    costs, _ = m.failover_costs(s)
+    share = {}
+    for r, b, cost in costs:
+        have = share.setdefault(b, [Fraction(0), []])
+        if cost is None:
+            have[1].append(f"{r}: {b} has no mtbf")
+        else:
+            have[0] += cost
+    hidden = m.absorbed(s, False)
+    rows = []
+    for e in sorted(m.support(s)):
+        if e in hidden:
+            continue
+        up, _, _ = m.availability(s, fix=(e, True))
+        down, _, _ = m.availability(s, fix=(e, False))
+        rows.append((up - down, up - a, e))
+    rows.sort(key=lambda r: (-r[0], r[2]))
+    table = [(r[2], r) for r in rows] + [(e, None) for e in sorted(hidden)]
+    width = max((len(e) for e, _ in table), default=0)
+    out = ["  importance (Birnbaum), by I(e) descending:"]
+    for e, r in table:
+        if r is None:
+            out.append(f"    {e:<{width}}  not decided (VacuousUnderSla: {e} absorbed by {', '.join(hidden[e])})")
+            continue
+        total, missing = share.get(e, [Fraction(0), []])
+        rto = f"not decided (FailoverRateMissing: {'; '.join(missing)})" if missing else f"{exact_pct(total):>10}"
+        out.append(f"    {e:<{width}}  I(e) {exact_pct(r[0]):>10}  gain {exact_pct(r[1]):>10}  rto share {rto}")
+    return out
+
+
+def blast_lines(m):
+    """Every basic event failing alone: the services down, degraded or not decided."""
+    services = sorted(k for k, v in m.d.items() if v["kind"] == "service")
+    hidden = {s: m.absorbed(s, True) for s in services}
+    out = ["", "blast radius (one basic event down at a time):"]
+    for e in sorted(m.basic):
+        down, degraded, undecided = [], [], []
+        for s in services:
+            if e in hidden[s]:
+                undecided.append(f"    {s}: not decided (VacuousUnderSla: {e} absorbed by {', '.join(hidden[s][e])})")
+            elif not m.up(s, {e}):
+                down.append(s)
+            elif not m.up(s, {e}, with_soft=True):
+                degraded.append(s)
+        out.append(f"  {e}: down {', '.join(down) or '-'}; degraded {', '.join(degraded) or '-'}")
+        out += undecided
+    return out
 
 
 def fmt_pct(x):
@@ -319,6 +415,7 @@ def main():
         a, miss, nsup = m.availability(s)
         if a is None:
             print(f"  availability: not decided (no figure for {', '.join(miss)})")
+            print(f"  importance: not decided (no figure for {', '.join(miss)})")
             continue
         full, _, _ = m.availability(s, with_soft=True)
         fo, fo_missing = m.failover_term(s)
@@ -339,6 +436,8 @@ def main():
         print(f"  minimal cut sets (size <= {max_cut}): {len(cuts)}")
         for c in cuts:
             print("    {" + ", ".join(sorted(c)) + "}")
+        print("\n".join(importance_lines(m, s)))
+    print("\n".join(blast_lines(m)))
     print()
     for name, a, ch in m.asserts:
         if name == "survives":

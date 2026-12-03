@@ -11,6 +11,7 @@
 infracle check  <path>
 infracle avail  <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 infracle cuts   <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
+infracle impact <path> [--basis estimate|sla] [--bdd-nodes N]
 infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N] [--faults N] [--state-cap N]
 infracle presets [<module>]
 ```
@@ -22,7 +23,8 @@ infracle presets [<module>]
 | `check` | 静的検査の診断だけ。数値は計算しない |
 | `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、RTO 込みの稼働率、soft 依存まで稼働する確率、SLO 判定 |
 | `cuts` | サービスごとの最小カットセット |
-| `verify` | `avail` と `cuts` の全部と、すべての `survives` と `tolerates` の判定と、すべての `property` の判定 |
+| `impact` | 基本事象ごとの影響範囲と、サービスごとの重要度。[impact](#impact) を見る |
+| `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives` と `tolerates` の判定と、すべての `property` の判定 |
 | `presets` | 組み込みモジュールのプロファイルの一覧。[presets](#presets) を見る |
 
 ## フラグ
@@ -35,7 +37,7 @@ infracle presets [<module>]
 | `--faults N` | 1 | `.faults(n)` を持たない性質が起こしてよい故障の数 |
 | `--state-cap N` | 1000000 | 性質 1 つの探索が保持する状態数の上限。反例が見つからないまま超える性質は `not decided` になる |
 
-`--faults` と `--state-cap` は `verify` だけが読みます。`avail` と `cuts` は受け取って使いません。`--basis` は性質に効きません。性質は常に `estimate` 基底の構造を読みます。
+`--faults` と `--state-cap` は `verify` だけが読みます。`avail`、`cuts`、`impact` は受け取って使いません。`--max-cut` は `impact` に効きません。`--basis` は性質に効きません。性質は常に `estimate` 基底の構造を読みます。
 
 ## 終了コード
 
@@ -89,7 +91,7 @@ service Checkout "注文確定"
 - `slo` 行は、不稼働率 `(1 - 稼働率) + フェイルオーバー項` を `1 - slo` と有理数で比べた判定です。想定停止時間とエラーバジェットを、期間に対する分で示します。`slo` を持たないサービスにこの行はありません。
 - `minimal cut sets` は、大きさの昇順、同じ大きさでは名前順に並べます。大きさ 1 のカットセットが単一障害点です。
 
-`verify` は節の後に空行を置き、アサーションを宣言の順に出します。
+`verify` は、サービスの節の末尾に重要度の表を足し、全サービスの節の後に影響範囲の表を出します。[impact](#impact) を見てください。その後に空行を置き、アサーションを宣言の順に出します。
 
 ```text
 survives(Checkout, LoseAz1): unmet  [down]
@@ -126,7 +128,7 @@ property DbSelfHeals: met  [17 states]
 
 ## not decided
 
-判定を決められないとき、判定語は `not decided (理由)` になります。理由は 5 つです。
+判定を決められないとき、判定語は `not decided (理由)` になります。理由は 5 つです。`impact` も同じ理由を使います。
 
 | 理由 | 意味 |
 |---|---|
@@ -144,12 +146,51 @@ property DbSelfHeals: met  [17 states]
 $ infracle verify samples/checkout/checkout-fixed.infra
 $ infracle avail samples/checkout/checkout-fixed.infra --basis sla
 $ infracle cuts samples/checkout/checkout.infra --max-cut 2
+$ infracle impact samples/checkout/checkout-fixed.infra --basis sla
 $ infracle check models/
 $ infracle verify samples/failover/failover.infra --faults 2
 $ infracle verify samples/failover/failover-fenced.infra --state-cap 3
 ```
 
-2 つ目は、契約の下限だけを根拠にした稼働率です。SLO を満たさないので、終了コードは 1 です。同じ基底の `verify` では、ゾーンを故障させるアサーションが `not decided (VacuousUnderSla: ...)` になります。SLO を持たず、ほかに unmet がなければ、そのアサーションだけで終了コードは 2 です。5 つ目は、`.faults(n)` を持たない性質の故障の数を 2 にします。6 つ目は、状態数の上限が 3 なので、2 つの性質がどちらも `not decided` になり、終了コードは 2 です。
+2 つ目は、契約の下限だけを根拠にした稼働率です。SLO を満たさないので、終了コードは 1 です。同じ基底の `verify` では、ゾーンを故障させるアサーションが `not decided (VacuousUnderSla: ...)` になります。SLO を持たず、ほかに unmet がなければ、そのアサーションだけで終了コードは 2 です。4 つ目は、契約の下限だけを根拠にした影響範囲と重要度です。契約に覆われた事象が `not decided` なので、終了コードは 2 です。6 つ目は、`.faults(n)` を持たない性質の故障の数を 2 にします。7 つ目は、状態数の上限が 3 なので、2 つの性質がどちらも `not decided` になり、終了コードは 2 です。
+
+## impact
+
+`infracle impact <path>` は、サービスごとの重要度の表と、モデル全体の影響範囲の表を出します。先頭の `bounds:` 行と診断は、ほかのコマンドと同じです。`verify` は同じ表を出します。重要度は各サービスの節の末尾に、影響範囲は全サービスの節の後に付きます。
+
+```text
+service Checkout "注文確定"
+  importance (Birnbaum), by I(e) descending:
+    PayGw  I(e)  99.98911%  gain   0.04999%  rto share   0.00000%
+    Lb     I(e)  99.94411%  gain   0.00500%  rto share   0.00000%
+    ...
+    Az1    I(e)   0.20918%  gain   0.00010%  rto share   0.00019%
+    ...
+    Db1    I(e)   0.09544%  gain   0.00005%  rto share   0.00083%
+
+blast radius (one basic event down at a time):
+  Az1: down -; degraded Checkout
+  Db1: down -; degraded -
+  Dns: down Checkout; degraded -
+```
+
+- 重要度の表は、サービスの台の基本事象ごとに 1 行です。`I(e)` の降順、同値は名前順に並べます。
+- `I(e)` は Birnbaum 重要度 `A(e が稼働) - A(e が故障)` です。事象を他の事象と同じ BDD 上で稼働か故障に固定して、有理数のまま求めます。`A = A(e が故障) + p_e × I(e)` が成り立ちます。
+- `gain` は、その事象が壊れなくなったときの稼働率の増分 `A(e が稼働) - A` です。`I(e) × (1 - p_e)` に等しくなります。
+- `rto share` は、`failover rto term` のうち、その事象が起こす分です。プライマリを止めてサービスは止めない事象の `故障率 × rto` を、ロールをまたいで足します。全事象の和が `failover rto term` です。`I(e)` には含めません。フェイルオーバーのプライマリは、スタンバイが代わるので `I(e)` が小さく、`rto share` が大きくなります。
+- 百分率は小数点以下 5 桁で、有理数のまま丸めます。
+- 影響範囲の表は、事象の名前順に 1 事象 1 行です。その事象だけが壊れたとき、止まるサービス (`down`) と縮退するサービス (`degraded`) を名前順に出します。どちらもなければ `-` です。止まるのも縮退するのもないサービスは、どちらにも出ません。事象だけを故障させるシナリオに対する `survives` と同じ判定です。
+- 事象は、すべての障害ドメインとコンポーネントです。`--basis sla` では、`sla` を持つロールも加わります。
+
+`--basis sla` で、サービスの回路にある `sla` ノードに覆われた事象は、`not decided` です。重要度の表では、数値の行の後に名前順で出します。影響範囲の表では、そのサービスの行を事象の行の下に字下げして出します。
+
+```text
+    Az1       not decided (VacuousUnderSla: Az1 absorbed by App1, Database, NatA)
+  Az1: down -; degraded -
+    Checkout: not decided (VacuousUnderSla: Az1 absorbed by App1, Cache, Database, NatA)
+```
+
+稼働率が `not decided` のサービスは、表の代わりに `  importance: not decided (理由)` の 1 行を出します。理由は稼働率と同じです。`mtbf` を持たない事象の `rto share` だけが、その行の中で `not decided (FailoverRateMissing: ...)` になります。`not decided` があれば、終了コードは 2 です。
 
 ## presets
 

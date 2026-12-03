@@ -13,6 +13,39 @@ service Checkout "注文確定"
     {NatA}
     {PayGw}
     {App1, App2}
+  importance (Birnbaum), by I(e) descending:
+    Database  I(e)  99.92751%  gain   0.04996%  rto share   0.00000%
+    PayGw     I(e)  99.92751%  gain   0.04996%  rto share   0.00000%
+    Lb        I(e)  99.88754%  gain   0.00999%  rto share   0.00000%
+    NatA      I(e)  99.88754%  gain   0.00999%  rto share   0.00000%
+    Dns       I(e)  99.87755%  gain   0.00000%  rto share   0.00000%
+    App1      I(e)   0.49940%  gain   0.00250%  rto share   0.00000%
+    App2      I(e)   0.49940%  gain   0.00250%  rto share   0.00000%
+    Az1       not decided (VacuousUnderSla: Az1 absorbed by App1, Database, NatA)
+    Az2       not decided (VacuousUnderSla: Az2 absorbed by App2, Database)
+    Db1       not decided (VacuousUnderSla: Db1 absorbed by Database)
+    Db2       not decided (VacuousUnderSla: Db2 absorbed by Database)
+    Tokyo     not decided (VacuousUnderSla: Tokyo absorbed by App1, App2, Database, Lb, NatA)
+
+blast radius (one basic event down at a time):
+  App1: down -; degraded -
+  App2: down -; degraded -
+  Az1: down -; degraded -
+    Checkout: not decided (VacuousUnderSla: Az1 absorbed by App1, Cache, Database, NatA)
+  Az2: down -; degraded -
+    Checkout: not decided (VacuousUnderSla: Az2 absorbed by App2, Database)
+  Cache: down -; degraded Checkout
+  Database: down Checkout; degraded -
+  Db1: down -; degraded -
+    Checkout: not decided (VacuousUnderSla: Db1 absorbed by Database)
+  Db2: down -; degraded -
+    Checkout: not decided (VacuousUnderSla: Db2 absorbed by Database)
+  Dns: down Checkout; degraded -
+  Lb: down Checkout; degraded -
+  NatA: down Checkout; degraded -
+  PayGw: down Checkout; degraded -
+  Tokyo: down -; degraded -
+    Checkout: not decided (VacuousUnderSla: Tokyo absorbed by App1, App2, Cache, Database, Lb, NatA)
 
 survives(Checkout, LoseAz1): met  [up]
 survives(Checkout, LoseCache): met  [degraded]

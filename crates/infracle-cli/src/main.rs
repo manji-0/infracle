@@ -25,6 +25,9 @@ enum Command {
     Avail(Run),
     /// Minimal cut sets of each service.
     Cuts(Run),
+    /// Which services each basic event takes down or degrades, and which events matter most
+    /// to each service's availability.
+    Impact(Run),
     /// Everything: availability, cut sets, every survives and tolerates assertion, and every
     /// property.
     Verify(Run),
@@ -68,6 +71,7 @@ pub enum Mode {
     Check,
     Avail,
     Cuts,
+    Impact,
     Verify,
 }
 
@@ -98,6 +102,7 @@ fn main() -> ExitCode {
         ),
         Command::Avail(r) => (Mode::Avail, r),
         Command::Cuts(r) => (Mode::Cuts, r),
+        Command::Impact(r) => (Mode::Impact, r),
         Command::Verify(r) => (Mode::Verify, r),
         Command::Presets { .. } => unreachable!(),
     };
