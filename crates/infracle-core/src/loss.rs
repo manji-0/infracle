@@ -1,5 +1,5 @@
 //! Data loss: how much written data a scenario takes with it (docs/rpo.md). A closed form over
-//! the declared bounds `max_lag` and `backup_interval`, in exact hours.
+//! the declared bounds `maxLag` and `backupInterval`, in exact hours.
 //!
 //! "Stopped" is the `estimate` structure of `recovery`: placement, `within`, membership and
 //! hard `requires`. "Destroyed" follows placement and `within` only.
@@ -126,7 +126,7 @@ pub fn data_members(role: &Role) -> Vec<ComponentId> {
 
 /// The events that are stopped at time 0 in `scenario`, for the checks that read a stopped
 /// set (`survives`, `VacuousScenario`): its `fails`, and every member of each corrupted role.
-/// They stop when corruption is noticed and wait for the restore, as `meets_rto` has them do;
+/// They stop when corruption is noticed and wait for the restore, as `meetsRto` has them do;
 /// a `replication none` standby holds no data to serve instead (docs/corruption.md).
 pub fn stopped_events(model: &Model, scenario: &Scenario) -> Vec<Basic> {
     let mut stopped = scenario.fails.clone();
@@ -141,8 +141,8 @@ pub fn stopped_events(model: &Model, scenario: &Scenario) -> Vec<Basic> {
 }
 
 /// The backups of `role` a restore may use: those whose data the scenario did not destroy and,
-/// when the role is corrupted (`detection` is its scenario's `max_detection`), those kept at
-/// least `backup_interval + detection` (docs/corruption.md). Both the loss and the recovery
+/// when the role is corrupted (`detection` is its scenario's `maxDetection`), those kept at
+/// least `backupInterval + detection` (docs/corruption.md). Both the loss and the recovery
 /// time of a scenario judge a backup by this one rule.
 pub fn usable_backups<'a>(
     model: &'a Model,

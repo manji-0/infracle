@@ -1,0 +1,436 @@
+//! The type registry: every `interface` by name, with its root kind, parent, and the defaults
+//! and constraints it carries once its parents' are merged in.
+//!
+//! Types are nominal. `Zone` and `Region` have the same fields, and a name of one is never
+//! accepted where the other is asked for; a subtype is found by walking the parent chain.
+
+use infracle_syntax::{Kind, Span, TypeExpr, Value, ValueKind};
+use std::collections::HashMap;
+
+/// The built-in kind every type descends from, and so which model nodes its declarations make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Root {
+    Domain,
+    Component,
+    Role,
+    Service,
+    Scenario,
+    Property,
+}
+
+impl Root {
+    pub const ALL: [Root; 6] = [
+        Root::Domain,
+        Root::Component,
+        Root::Role,
+        Root::Service,
+        Root::Scenario,
+        Root::Property,
+    ];
+
+    /// The name of the built-in type, as written after `extends`.
+    pub fn type_name(self) -> &'static str {
+        match self {
+            Root::Domain => "Domain",
+            Root::Component => "Component",
+            Root::Role => "Role",
+            Root::Service => "Service",
+            Root::Scenario => "Scenario",
+            Root::Property => "Property",
+        }
+    }
+
+    /// The word the diagnostics use for a declaration of this root.
+    pub fn word(self) -> &'static str {
+        match self {
+            Root::Domain => "domain",
+            Root::Component => "component",
+            Root::Role => "role",
+            Root::Service => "service",
+            Root::Scenario => "scenario",
+            Root::Property => "property",
+        }
+    }
+
+    pub fn fields(self) -> &'static [FieldSpec] {
+        match self {
+            Root::Domain => DOMAIN,
+            Root::Component => COMPONENT,
+            Root::Role => ROLE,
+            Root::Service => SERVICE,
+            Root::Scenario => SCENARIO,
+            Root::Property => PROPERTY,
+        }
+    }
+
+    pub fn field(self, name: &str) -> Option<&'static FieldSpec> {
+        self.fields().iter().find(|f| f.name == name)
+    }
+}
+
+/// How the value of a field is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Any string.
+    Text,
+    /// One of these strings.
+    Words(&'static [&'static str]),
+    /// A number from 0 to 100.
+    Percent,
+    /// A number of at least 1, or above 0.
+    Number,
+    Duration,
+    Flag,
+    /// Names of declarations of these roots. A name may be wrapped in `word(...)`.
+    Relation {
+        to: &'static [Root],
+        word: Option<&'static str>,
+    },
+    /// The form of a property.
+    Form,
+}
+
+impl Shape {
+    /// The kind of literal a field of this shape takes, or `None` for a relation or a form.
+    pub fn kind(self) -> Option<Kind> {
+        match self {
+            Shape::Text | Shape::Words(_) => Some(Kind::String),
+            Shape::Percent | Shape::Number => Some(Kind::Number),
+            Shape::Duration => Some(Kind::Duration),
+            Shape::Flag => Some(Kind::Boolean),
+            Shape::Relation { .. } | Shape::Form => None,
+        }
+    }
+
+    pub fn is_relation(self) -> bool {
+        matches!(self, Shape::Relation { .. })
+    }
+}
+
+#[derive(Debug)]
+pub struct FieldSpec {
+    pub name: &'static str,
+    pub shape: Shape,
+    /// Only an `interface` may set it: a declaration takes it from its type.
+    pub interface_only: bool,
+}
+
+const fn field(name: &'static str, shape: Shape) -> FieldSpec {
+    FieldSpec {
+        name,
+        shape,
+        interface_only: false,
+    }
+}
+
+const fn relation(
+    name: &'static str,
+    to: &'static [Root],
+    word: Option<&'static str>,
+) -> FieldSpec {
+    field(name, Shape::Relation { to, word })
+}
+
+const DOMAIN: &[FieldSpec] = &[
+    field("label", Shape::Text),
+    field("description", Shape::Text),
+    FieldSpec {
+        name: "level",
+        shape: Shape::Text,
+        interface_only: true,
+    },
+    field("estimate", Shape::Percent),
+    field("mtbf", Shape::Duration),
+    field("mttr", Shape::Duration),
+    field("maxRepair", Shape::Duration),
+    relation("in", &[Root::Domain], None),
+];
+
+const COMPONENT: &[FieldSpec] = &[
+    field("label", Shape::Text),
+    field("description", Shape::Text),
+    field("type", Shape::Text),
+    field("scope", Shape::Words(&["global", "external"])),
+    field("sla", Shape::Percent),
+    field("estimate", Shape::Percent),
+    field("mtbf", Shape::Duration),
+    field("mttr", Shape::Duration),
+    field("maxRepair", Shape::Duration),
+    field("backupInterval", Shape::Duration),
+    field("maxRestore", Shape::Duration),
+    field("retention", Shape::Duration),
+    relation("in", &[Root::Domain], None),
+    relation("fulfils", &[Root::Role], Some("primary")),
+    relation("requires", &[Root::Role], Some("soft")),
+    relation("backsUp", &[Root::Role], None),
+];
+
+const ROLE: &[FieldSpec] = &[
+    field("label", Shape::Text),
+    field("description", Shape::Text),
+    field("sla", Shape::Percent),
+    field("needs", Shape::Number),
+    field("mode", Shape::Words(&["failover"])),
+    field("switchover", Shape::Duration),
+    field("fencing", Shape::Flag),
+    field("replication", Shape::Words(&["sync", "async", "none"])),
+    field("maxLag", Shape::Duration),
+    relation("requires", &[Root::Role], Some("soft")),
+];
+
+const SERVICE: &[FieldSpec] = &[
+    field("label", Shape::Text),
+    field("description", Shape::Text),
+    field("slo", Shape::Percent),
+    field("window", Shape::Duration),
+    field("rto", Shape::Duration),
+    field("rpo", Shape::Duration),
+    field("maxOutages", Shape::Number),
+    relation("requires", &[Root::Role], Some("soft")),
+];
+
+const SCENARIO: &[FieldSpec] = &[
+    field("label", Shape::Text),
+    field("description", Shape::Text),
+    field("maxDetection", Shape::Duration),
+    relation("fails", &[Root::Domain, Root::Component], None),
+    relation("destroys", &[Root::Domain, Root::Component], None),
+    relation("corrupts", &[Root::Role], None),
+];
+
+const PROPERTY: &[FieldSpec] = &[field("label", Shape::Text), field("holds", Shape::Form)];
+
+/// The fields an `interface` may set on its own account, whatever its root: they describe the
+/// interface, are listed by `infracle presets`, and are never inherited.
+pub const NOTES: [&str; 3] = ["label", "source", "asOf"];
+
+/// A default an interface sets, with the interface that wrote it.
+#[derive(Clone, Debug)]
+pub struct FieldDefault {
+    pub name: String,
+    pub name_span: Span,
+    pub value: Value,
+    pub origin: String,
+}
+
+/// A constraint an interface states, with the interface that wrote it.
+#[derive(Clone, Debug)]
+pub struct Constraint {
+    pub name: String,
+    pub name_span: Span,
+    pub ty: TypeExpr,
+    /// For a constraint that names a type, the key of that type.
+    pub named: Option<String>,
+    pub origin: String,
+}
+
+/// An interface after its parents are merged in: a child's default replaces a parent's, and a
+/// child's constraint replaces a parent's only when it is at least as strict.
+#[derive(Clone, Debug)]
+pub struct TypeEntry {
+    /// The name in messages: `Zone`, or `aws.Ec2Instance` for a built-in module's.
+    pub name: String,
+    pub root: Root,
+    /// The key of the type it extends. `None` for a root.
+    pub parent: Option<String>,
+    pub defaults: Vec<FieldDefault>,
+    pub constraints: Vec<Constraint>,
+    /// Where it is declared. `None` for a built-in type.
+    pub decl: Option<Span>,
+    /// Whether the registry holds the finished entry. A type whose `extends` chain is broken
+    /// is declared but unusable, and says nothing more.
+    pub usable: bool,
+}
+
+impl TypeEntry {
+    pub fn default(&self, name: &str) -> Option<&FieldDefault> {
+        self.defaults.iter().find(|d| d.name == name)
+    }
+
+    pub fn constraint(&self, name: &str) -> Option<&Constraint> {
+        self.constraints.iter().find(|c| c.name == name)
+    }
+}
+
+/// The span of a type that has no source text.
+pub const BUILTIN_SPAN: Span = Span {
+    file: infracle_syntax::FileId(u32::MAX),
+    start: 0,
+    end: 0,
+};
+
+#[derive(Default)]
+pub struct Registry {
+    /// Every type by key: the bare name for a built-in or local one, `module.Name` for a
+    /// type of a built-in module.
+    pub types: HashMap<String, TypeEntry>,
+    /// The names a file can write, and the key each one stands for.
+    pub scope: HashMap<String, String>,
+}
+
+impl Registry {
+    /// The built-in types: the six roots, and `Region` and `Zone` under `Domain`.
+    pub fn with_builtins() -> Registry {
+        let mut r = Registry::default();
+        for root in Root::ALL {
+            r.insert_builtin(root.type_name(), root, None, &[]);
+        }
+        r.insert_builtin("Region", Root::Domain, Some("Domain"), &["region"]);
+        r.insert_builtin("Zone", Root::Domain, Some("Domain"), &["zone"]);
+        r
+    }
+
+    fn insert_builtin(&mut self, name: &str, root: Root, parent: Option<&str>, level: &[&str]) {
+        let constraints = level
+            .iter()
+            .map(|l| Constraint {
+                name: "level".into(),
+                name_span: BUILTIN_SPAN,
+                ty: TypeExpr::Literal(Value {
+                    kind: ValueKind::Str((*l).into()),
+                    span: BUILTIN_SPAN,
+                }),
+                named: None,
+                origin: name.into(),
+            })
+            .collect();
+        self.types.insert(
+            name.into(),
+            TypeEntry {
+                name: name.into(),
+                root,
+                parent: parent.map(String::from),
+                defaults: Vec::new(),
+                constraints,
+                decl: None,
+                usable: true,
+            },
+        );
+        self.scope.insert(name.into(), name.into());
+    }
+
+    /// The type a name stands for in a file.
+    pub fn lookup(&self, name: &str) -> Option<&TypeEntry> {
+        self.types.get(self.scope.get(name)?)
+    }
+
+    pub fn key(&self, name: &str) -> Option<&str> {
+        self.scope.get(name).map(String::as_str)
+    }
+
+    /// Nominal subtyping: `key` is `ancestor`, or its parent chain reaches it.
+    pub fn is_a(&self, key: &str, ancestor: &str) -> bool {
+        let mut at = Some(key);
+        let mut hops = 0;
+        while let Some(k) = at {
+            if k == ancestor {
+                return true;
+            }
+            hops += 1;
+            if hops > self.types.len() {
+                return false;
+            }
+            at = self.types.get(k).and_then(|t| t.parent.as_deref());
+        }
+        false
+    }
+}
+
+/// Whether two literals are the same value.
+pub fn same_literal(a: &Value, b: &Value) -> bool {
+    a.kind == b.kind
+}
+
+/// Whether a value of this kind of literal is of the given kind.
+pub fn has_kind(value: &Value, kind: Kind) -> bool {
+    matches!(
+        (&value.kind, kind),
+        (ValueKind::Dur(_), Kind::Duration)
+            | (ValueKind::Num(_), Kind::Number)
+            | (ValueKind::Str(_), Kind::String)
+            | (ValueKind::Bool(_), Kind::Boolean)
+    )
+}
+
+/// The members of a constraint that lists literals.
+fn literals(ty: &TypeExpr) -> Option<Vec<&Value>> {
+    match ty {
+        TypeExpr::Literal(v) => Some(vec![v]),
+        TypeExpr::Union(vs) => Some(vs.iter().collect()),
+        _ => None,
+    }
+}
+
+/// Whether a literal value satisfies a constraint that is not a reference.
+pub fn satisfies(ty: &TypeExpr, value: &Value) -> bool {
+    match ty {
+        TypeExpr::Literal(_) | TypeExpr::Union(_) => literals(ty)
+            .into_iter()
+            .flatten()
+            .any(|l| same_literal(l, value)),
+        TypeExpr::Kind(k, _) => has_kind(value, *k),
+        TypeExpr::Named(_) => false,
+    }
+}
+
+/// Whether every value `child` allows is one `parent` allows, so that `child` does not loosen
+/// `parent`. A type is below another when its parent chain reaches it.
+pub fn implies(child: &Constraint, parent: &Constraint, registry: &Registry) -> bool {
+    match (&child.ty, &parent.ty) {
+        (TypeExpr::Named(_), TypeExpr::Named(_)) => match (&child.named, &parent.named) {
+            (Some(c), Some(p)) => registry.is_a(c, p),
+            _ => false,
+        },
+        (TypeExpr::Kind(c, _), TypeExpr::Kind(p, _)) => c == p,
+        (TypeExpr::Kind(..), _) | (_, TypeExpr::Named(_)) | (TypeExpr::Named(_), _) => false,
+        (child, parent) => literals(child)
+            .into_iter()
+            .flatten()
+            .all(|l| satisfies(parent, l)),
+    }
+}
+
+/// A constraint as it is written, for a message.
+pub fn describe(ty: &TypeExpr) -> String {
+    fn lit(v: &Value) -> String {
+        match &v.kind {
+            ValueKind::Str(s) => format!("\"{s}\""),
+            ValueKind::Num(s) | ValueKind::Dur(s) | ValueKind::Name(s) => s.clone(),
+            ValueKind::Bool(b) => b.to_string(),
+            ValueKind::List(_) | ValueKind::Call(_) => "...".into(),
+        }
+    }
+    match ty {
+        TypeExpr::Literal(v) => lit(v),
+        TypeExpr::Union(vs) => vs.iter().map(lit).collect::<Vec<_>>().join(" | "),
+        TypeExpr::Named(i) => i.name.clone(),
+        TypeExpr::Kind(k, _) => k.word().into(),
+    }
+}
+
+/// A value as it is written, for a message.
+pub fn show(v: &Value) -> String {
+    match &v.kind {
+        ValueKind::Str(s) => format!("\"{s}\""),
+        ValueKind::Num(s) | ValueKind::Dur(s) | ValueKind::Name(s) => s.clone(),
+        ValueKind::Bool(b) => b.to_string(),
+        ValueKind::List(items) => format!(
+            "[{}]",
+            items.iter().map(show).collect::<Vec<_>>().join(", ")
+        ),
+        ValueKind::Call(p) => {
+            let args: Vec<String> = p
+                .call
+                .args
+                .iter()
+                .map(|a| match a {
+                    infracle_syntax::Arg::Ident(i) => i.name.clone(),
+                    infracle_syntax::Arg::Num { text, .. } => text.clone(),
+                    infracle_syntax::Arg::Str { text, .. } => format!("\"{text}\""),
+                    infracle_syntax::Arg::Expr(_) => "...".into(),
+                })
+                .collect();
+            format!("{}({})", p.call.name.name, args.join(", "))
+        }
+    }
+}

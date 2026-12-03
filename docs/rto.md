@@ -18,47 +18,47 @@
 
 ### 名前の整理: ロールの `rto` を `switchover` にする
 
-RTO は業界ではサービスに課す目標を指します。いまロールが持つ `rto` は、切り替えにかかる時間という入力です。入力と目標を同じ名前にしないため、ロールの節を `switchover` に改めます。`sla` (入力) と `slo` (目標) を分けたのと同じ理由です。
+RTO は業界ではサービスに課す目標を指します。いまロールが持つ `rto` は、切り替えにかかる時間という入力です。入力と目標を同じ名前にしないため、ロールの項目を `switchover` に改めます。`sla` (入力) と `slo` (目標) を分けたのと同じ理由です。
 
 - `switchover` は、プライマリの停止を検知してからスタンバイが書き込みを受けるまでの時間の上限です。
 - `avail` のフェイルオーバー項も `switchover` を読みます。上限を 1 回の停止時間として使うので、稼働率は低めに出ます。安全側の誤差です。
 - 診断 `RtoMissing` は `SwitchoverMissing` になります。
 - 古い名前を残す移行期間は設けません。言語はまだ公開していないので、サンプル、テスト、文書をまとめて直します。
 
-### 新しい節
+### 新しい項目
 
-| 節 | 付く kind | 値 | 意味 |
+| 項目 | 付く型 | 値 | 意味 |
 |---|---|---|---|
-| `rto` | `service` | 時間 | 復旧時間の目標 |
-| `max_repair` | `domain`、`component` | 時間 | 故障してから稼働に戻るまでの時間の上限 |
-| `max_restore` | `component` | 時間 | バックアップとして使うコンポーネントから、ロールのデータを戻す時間の上限 |
+| `rto` | `Service` | 時間 | 復旧時間の目標 |
+| `maxRepair` | `Domain`、`Component` | 時間 | 故障してから稼働に戻るまでの時間の上限 |
+| `maxRestore` | `Component` | 時間 | バックアップとして使うコンポーネントから、ロールのデータを戻す時間の上限 |
 
-`max_repair` は `mttr` と別の節です。`mttr` は平均で、稼働率の計算に使います。`max_repair` は上限で、RTO の判定に使います。平均を上限の代わりにはしません。クラウドのゾーンやマネージドサービスの障害のように、自分で修理時間を約束できない事象には `max_repair` を書かないでください。
+`maxRepair` は `mttr` と別の項目です。`mttr` は平均で、稼働率の計算に使います。`maxRepair` は上限で、RTO の判定に使います。平均を上限の代わりにはしません。クラウドのゾーンやマネージドサービスの障害のように、自分で修理時間を約束できない事象には `maxRepair` を書かないでください。
 
-`max_restore` は、`backs_up` の節を持つコンポーネントに書きます。バックアップが稼働している状態から、データを戻し終えるまでの時間の上限です。`max_repair` と同じく、約束できる時間だけを書きます。
+`maxRestore` は、`backsUp` の項目を持つコンポーネントに書きます。バックアップが稼働している状態から、データを戻し終えるまでの時間の上限です。`maxRepair` と同じく、約束できる時間だけを書きます。
 
 ### 新しいアサーション
 
 ```text
-service Checkout "注文確定" slo 99.9 rto 15m
-meets_rto(Checkout, LoseAz1)
+const Checkout: Service = { label: "注文確定", slo: 99.9, rto: 15m }
+meetsRto(Checkout, LoseAz1)
 ```
 
-`meets_rto(Service, Scenario)` は、シナリオの事象が時刻 0 に同時に壊れたあと、サービスが `rto` 以内に戻ることを主張します。サービスに `rto` がなければ `InvalidClause` です。
+`meetsRto(Service, Scenario)` は、シナリオの事象が時刻 0 に同時に壊れたあと、サービスが `rto` 以内に戻ることを主張します。サービスに `rto` がなければ `InvalidClause` です。
 
 ## 復旧時刻の計算
 
 <!-- constrained-by ./language-reference.md#稼働の条件 -->
 
-各ノードについて、稼働に戻る最も早い時刻 `T` を、依存をたどって求めます。故障していない事象の `T` は 0、故障した事象の `T` は `max_repair` です。
+各ノードについて、稼働に戻る最も早い時刻 `T` を、依存をたどって求めます。故障していない事象の `T` は 0、故障した事象の `T` は `maxRepair` です。
 
 | ノード | `T` |
 |---|---|
-| `domain` | 自身、`in` の親のうち最大 |
-| `component` | 自身、`in` のドメイン、hard 依存のロールのうち最大 |
-| `role` (k-of-n) | メンバーの `T` の k 番目に小さい値と、hard 依存のロールの `T` のうち最大 |
-| `role` (`mode failover`) | `min(T(primary), min(T(standby) + switchover))` と、hard 依存のロールの `T` のうち最大 |
-| `service` | hard 依存のロールの `T` のうち最大 |
+| `Domain` | 自身、`in` の親のうち最大 |
+| `Component` | 自身、`in` のドメイン、hard 依存のロールのうち最大 |
+| `Role` (k-of-n) | メンバーの `T` の k 番目に小さい値と、hard 依存のロールの `T` のうち最大 |
+| `Role` (`mode: "failover"`) | `min(T(primary), min(T(standby) + switchover))` と、hard 依存のロールの `T` のうち最大 |
+| `Service` | hard 依存のロールの `T` のうち最大 |
 
 - スタンバイは、自身が稼働に戻ってから `switchover` の後に書き込みを受けます。
 - 復旧時刻はサービスの `T` です。soft 依存は数えません。縮退して動いていれば、戻ったとみなします。
@@ -68,7 +68,7 @@ meets_rto(Checkout, LoseAz1)
 
 <!-- constrained-by ./rpo.md#止まることと失われること -->
 
-`destroys` でデータが失われると、修理だけではロールは戻りません。修理されたメンバーには、データがないからです。`replication` を持つロールについて、次の順に決めます。ロール `R` のデータを持つメンバーは、[rpo.md](./rpo.md#損失の計算) と同じです。`replication none` ではプライマリだけ、それ以外ではすべてのメンバーです。
+`destroys` でデータが失われると、修理だけではロールは戻りません。修理されたメンバーには、データがないからです。`replication` を持つロールについて、次の順に決めます。ロール `R` のデータを持つメンバーは、[rpo.md](./rpo.md#損失の計算) と同じです。`replication: "none"` ではプライマリだけ、それ以外ではすべてのメンバーです。
 
 | 条件 | メンバーの `T` |
 |---|---|
@@ -76,9 +76,9 @@ meets_rto(Checkout, LoseAz1)
 | すべてのデータを持つメンバーが失われた | 上の表の `T` と、`R` の復元の時刻のうち大きい方。`R` のすべてのメンバーに同じ時刻がかかる |
 
 - データが残るメンバーがあるなら、サービスは止まらずに済みます。昇格できるか、その修理を待てるからです。失われたメンバーに複製を作り直す時間は、サービスの復旧に数えません。
-- `R` の復元の時刻は、失われていない `backs_up` のコンポーネント `B` ごとに `T(B) + max_restore(B)` を求め、最小のものです。`B` が稼働してからでないと戻せないので、足します。
+- `R` の復元の時刻は、失われていない `backsUp` のコンポーネント `B` ごとに `T(B) + maxRestore(B)` を求め、最小のものです。`B` が稼働してからでないと戻せないので、足します。
 - 失われていないバックアップがなければ、復元の時刻は戻らない (`never`) です。
-- バックアップに `max_restore` がなければ、その復元は上限のない事象です。次の[判定](#判定)で、`max_repair` のない事象と同じに数え、`T_bound` では戻らない、`T_free` では時刻 0 とします。
+- バックアップに `maxRestore` がなければ、その復元は上限のない事象です。次の[判定](#判定)で、`maxRepair` のない事象と同じに数え、`T_bound` では戻らない、`T_free` では時刻 0 とします。
 - `B` が `R` の復元を待つ依存 (`B` が `R` に hard 依存するなど) があると、復元は自分を待ちます。この場合は戻らない (`never`) とみなします。
 - コンポーネントが、データを失った複数のロールのメンバーなら、それらの復元の時刻のうち最大を使います。
 - シナリオが `corrupts` するロールは、すべてのデータを持つメンバーが失われたロールと同じに扱います。使うバックアップは、[corruption.md](./corruption.md#使えるバックアップ) の規則で使えるものに限ります。
@@ -96,14 +96,14 @@ meets_rto(Checkout, LoseAz1)
 
 `LoseAz1` の復旧時刻は、checkout-fixed で 60 秒 (Database の切り替え)、checkout で 4 時間 (Az1 の修理を待つ) でした。
 
-この表の確認は、`mttr` を修理時間にした最初の試作の結果です。実装後の試作は `max_repair` を修理時間とし、`T_bound` と `T_free` の両方を模擬と比べます。結果は[実装の結果](#実装の結果)に書きます。
+この表の確認は、`mttr` を修理時間にした最初の試作の結果です。実装後の試作は `maxRepair` を修理時間とし、`T_bound` と `T_free` の両方を模擬と比べます。結果は[実装の結果](#実装の結果)に書きます。
 
 ## 判定
 
 上限のない事象があっても、判定できる場合があります。復旧時刻は修理時間について単調なので、次の 2 つを計算します。
 
-- `T_bound`: `max_repair` のない事象は戻らないとみなした復旧時刻
-- `T_free`: `max_repair` のない事象は時刻 0 に戻るとみなした復旧時刻
+- `T_bound`: `maxRepair` のない事象は戻らないとみなした復旧時刻
+- `T_free`: `maxRepair` のない事象は時刻 0 に戻るとみなした復旧時刻
 
 | 条件 | 判定 |
 |---|---|
@@ -111,22 +111,22 @@ meets_rto(Checkout, LoseAz1)
 | `T_free > rto` | unmet。上限のない事象がすぐ直っても間に合わない |
 | それ以外 | `not decided`。理由は `RepairUnbounded` で、修理を待つ事象を名前で示す |
 
-`max_restore` のないバックアップは、上限のない事象として同じ表に入ります。`RepairUnbounded` は、そのバックアップのコンポーネント名を、故障事象と並べて名前順に出します。故障事象とバックアップが同じコンポーネントのときは、1 つの事象として、修理と復元の両方が上限のないものとみなします。
+`maxRestore` のないバックアップは、上限のない事象として同じ表に入ります。`RepairUnbounded` は、そのバックアップのコンポーネント名を、故障事象と並べて名前順に出します。故障事象とバックアップが同じコンポーネントのときは、1 つの事象として、修理と復元の両方が上限のないものとみなします。
 
 `switchover` のないフェイルオーバーロールは、すでに `SwitchoverMissing` エラーなので、ここでは起きません。
 
 復元で戻る場合の出力は、`by restore of ロール from バックアップ` です。
 
 ```text
-meets_rto(Checkout, LoseDbs): met  (recovers at 10m by restore of Database from Snap via Database; objective 15m)
-meets_rto(Checkout, LoseDbs): not decided (RepairUnbounded: Snap)
+meetsRto(Checkout, LoseDbs): met  (recovers at 10m by restore of Database from Snap via Database; objective 15m)
+meetsRto(Checkout, LoseDbs): not decided (RepairUnbounded: Snap)
 ```
 
 出力は次の形です。
 
 ```text
-meets_rto(Checkout, LoseAz1): met  (recovers at 60s by switchover of Database; objective 15m)
-meets_rto(Checkout, LoseNat): not decided (RepairUnbounded: NatA; mean recovery 30m from mttr)
+meetsRto(Checkout, LoseAz1): met  (recovers at 60s by switchover of Database; objective 15m)
+meetsRto(Checkout, LoseNat): not decided (RepairUnbounded: NatA; mean recovery 30m from mttr)
 ```
 
 - met と unmet では、復旧時刻を決めたノードの連鎖を 1 行で示します。
@@ -137,7 +137,7 @@ meets_rto(Checkout, LoseNat): not decided (RepairUnbounded: NatA; mean recovery 
 - `prototype/rto_proto.py` の総当たりを、Rust の実装の照合に使います。サンプルと、ランダムなモデルの両方で比べます。
 - 名前の整理の前後で、`avail`、`cuts`、`verify` の数値がサンプルで変わらないことを確かめます。
 - 判定の 3 つの場合 (met、unmet、`not decided`) を、それぞれ 1 つ以上のサンプルで示します。
-- 復元の規則は、`prototype/rto_proto.py` と `crates/infracle-core/tests/cross_check.rs` の模擬が、それぞれ別に書いた式で確かめます。模擬は、メンバーが時刻 `t` に稼働するのを、「失われていないバックアップが `t - max_restore` に稼働していた」ときとします。ランダムなモデルは、複製を持つロール、バックアップ、失われたデータを含みます。`samples/rpo/checkout-restore.infra` が、met、unmet、データが残るメンバーのある場合を示します。
+- 復元の規則は、`prototype/rto_proto.py` と `crates/infracle-core/tests/cross_check.rs` の模擬が、それぞれ別に書いた式で確かめます。模擬は、メンバーが時刻 `t` に稼働するのを、「失われていないバックアップが `t - maxRestore` に稼働していた」ときとします。ランダムなモデルは、複製を持つロール、バックアップ、失われたデータを含みます。`samples/rpo/checkout-restore.infra` が、met、unmet、データが残るメンバーのある場合を示します。
 
 ## 実装の結果
 
@@ -145,7 +145,7 @@ meets_rto(Checkout, LoseNat): not decided (RepairUnbounded: NatA; mean recovery 
 
 名前の整理は、数値、判定、状態数、反例を変えませんでした。`scripts/gen-oracle.sh` で作り直した `avail` と `verify` の照合ファイルは、見出しの 3 つの名前 (`switchover term`、`avail. with switchover`、`switchover share`) を戻すと、変更前と同じです。
 
-試作 `prototype/rto_proto.py` は、時刻を 1 秒ずつ進める代わりに、状態が変わりうる時刻 (`max_repair` と、切り替えの任意の和) だけを順に見ます。閉形式を呼ばないので、模擬は独立のままです。
+試作 `prototype/rto_proto.py` は、時刻を 1 秒ずつ進める代わりに、状態が変わりうる時刻 (`maxRepair` と、切り替えの任意の和) だけを順に見ます。閉形式を呼ばないので、模擬は独立のままです。
 
 | モデル | 比べた組 | 結果 |
 |---|---|---|
@@ -156,4 +156,4 @@ meets_rto(Checkout, LoseNat): not decided (RepairUnbounded: NatA; mean recovery 
 
 この文書の出力例と実装は、1 点だけ違います。
 
-- 出力例の `recovers at 60s` は、実装では `recovers within 60s` です。checkout-fixed の `LoseAz1` では、`Az1` に `max_repair` がなく、`T_bound` の 60 秒は最悪の側の値だからです。正確な時刻は `Az1` がすぐ戻れば 0 秒まで早まります。`max_repair` のない事象が結果に効かないときだけ `recovers at` と書きます。
+- 出力例の `recovers at 60s` は、実装では `recovers within 60s` です。checkout-fixed の `LoseAz1` では、`Az1` に `maxRepair` がなく、`T_bound` の 60 秒は最悪の側の値だからです。正確な時刻は `Az1` がすぐ戻れば 0 秒まで早まります。`maxRepair` のない事象が結果に効かないときだけ `recovers at` と書きます。

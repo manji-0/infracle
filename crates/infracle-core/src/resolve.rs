@@ -1,14 +1,23 @@
 //! Name resolution: syntax trees to a typed [`Model`], with a diagnostic for every name,
-//! clause, predicate or reference that does not fit.
+//! field, check or reference that does not fit.
+//!
+//! The passes run in this order, so that a mistake is reported where it is made and not again
+//! by a later pass: the names of every file, the types (parents, cycles, merged defaults and
+//! constraints, see [`crate::types`]), the declarations, their relations, and last the checks
+//! and properties.
 
 use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::model::*;
 use crate::num::{parse_decimal, parse_hours, parse_percent, Ratio};
 use crate::presets::{self, Module};
+use crate::types::{
+    describe, has_kind, implies, satisfies, show, Constraint, FieldDefault, Registry, Root, Shape,
+    TypeEntry, BUILTIN_SPAN, NOTES,
+};
 use infracle_syntax::{
-    self as syntax, Arg, Call, Clause, Decl, Expr, ExprKind, Ident, Item, ListItem, Predicate,
-    PropertyDecl, Span, Value,
+    self as syntax, Arg, Call, Const, Expr, ExprKind, Field, Ident, Interface, Item, Predicate,
+    Span, TypeExpr, Value, ValueKind,
 };
 use num_traits::{Signed, Zero};
 use std::collections::{HashMap, HashSet};
@@ -19,6 +28,15 @@ pub fn load(sources: Vec<(String, String)>) -> (Model, Vec<Diagnostic>) {
     load_with(sources, presets::MODULES)
 }
 
+fn syntax_error(e: syntax::ParseError) -> Diagnostic {
+    let code = if e.old_form {
+        Code::OldForm
+    } else {
+        Code::Syntax
+    };
+    Diagnostic::new(code, e.span, e.message)
+}
+
 /// [`load`] with the built-in modules `import` may name given by the caller.
 pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, Vec<Diagnostic>) {
     let mut model = Model::default();
@@ -27,57 +45,45 @@ pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, 
     for (path, text) in sources {
         let id = model.sources.add(path, text);
         let (file, errors) = syntax::parse(id, model.sources.text(id));
-        diags.extend(
-            errors
-                .into_iter()
-                .map(|e| Diagnostic::new(Code::Syntax, e.span, e.message)),
-        );
+        diags.extend(errors.into_iter().map(syntax_error));
         files.push(file);
     }
     let mut r = Resolver::new(model);
     r.diags = diags;
-    let mut builtin: Vec<(String, Decl)> = Vec::new();
     for file in &files {
         for import in &file.imports {
-            r.import(import, modules, &mut builtin);
+            r.load_module(import, modules);
         }
     }
+    let mut consts = Vec::new();
     for file in &files {
         for item in &file.items {
-            if let Item::Decl(d) = item {
-                if d.kind.name == PROFILE {
-                    r.register_profile(d.id.name.clone(), d);
-                }
+            match item {
+                Item::Interface(i) => r.declare_interface(i, None),
+                Item::Const(c) => r.declare_const(c, &mut consts),
+                Item::Predicate(_) => {}
             }
         }
     }
-    for (module, d) in &builtin {
-        r.register_profile(format!("{module}.{}", d.id.name), d);
-    }
     for file in &files {
-        for item in &file.items {
-            if let Item::Decl(d) = item {
-                r.declare(d);
-            }
+        for import in &file.imports {
+            r.bind_imports(import);
         }
     }
-    for (module, d) in &builtin {
-        r.declare_profile(d, format!("{module}.{}", d.id.name));
+    r.resolve_types();
+    for c in &consts {
+        r.build_const(c);
     }
-    r.check_unused_profiles();
-    for file in &files {
-        for item in &file.items {
-            if let Item::Decl(d) = item {
-                r.relations(d);
-            }
-        }
+    r.check_unused_interfaces();
+    for c in &consts {
+        r.relations(c);
     }
     for file in &files {
         for item in &file.items {
             match item {
                 Item::Predicate(p) => r.predicate(p),
-                Item::Property(p) => r.property(p),
-                Item::Decl(_) => {}
+                Item::Const(c) if r.properties.contains(&c.id.span) => r.property(c),
+                _ => {}
             }
         }
     }
@@ -88,58 +94,99 @@ struct Resolver {
     model: Model,
     diags: Vec<Diagnostic>,
     first_decl: HashMap<String, Span>,
-    /// Every profile by key: the bare id for a local one, `module.Id` for a built-in one.
-    profiles: HashMap<String, Profile>,
-    profile_order: Vec<String>,
+    registry: Registry,
+    /// The interfaces to resolve, in the order they were declared.
+    pending: Vec<Pending>,
     /// The built-in modules some file imports.
     imported: HashSet<String>,
-    /// The profiles a `from` clause resolved to.
+    /// The keys of the types a declaration or another interface builds on.
     used: HashSet<String>,
+    /// The type of each declaration, by name, for the types a relation asks for.
+    node_types: HashMap<String, String>,
+    /// Names declared with a type that cannot be used. A reference to one says nothing more.
+    poisoned: HashSet<String>,
+    /// Names an `import` asked for and did not get. Its error is the only one for the name.
+    failed_imports: HashSet<String>,
+    /// The declarations whose type is `Property`, by the span of their name.
+    properties: HashSet<Span>,
 }
 
-struct Profile {
-    decl: Decl,
-    /// What `of` names, when it is valid.
-    kind: Option<&'static str>,
+#[derive(Clone)]
+struct Pending {
+    key: String,
+    decl: Interface,
+    /// The built-in module the interface belongs to. `None` for one of the model's files.
+    module: Option<String>,
 }
 
-const PROFILE: &str = "profile";
-/// The kinds a profile can stand for, and so the kinds that take `from`.
-const PROFILE_KINDS: [&str; 3] = ["component", "role", "domain"];
-/// Clauses only a profile has. They are never inherited.
-const PROFILE_ONLY: [&str; 3] = ["of", "source", "as_of"];
-
-/// The clauses of a declaration kind, or `None` when the kind does not exist.
-fn kind_clauses(kind: &str) -> Option<&'static [&'static str]> {
-    Some(match kind {
-        "domain" => DOMAIN_CLAUSES,
-        "component" => COMPONENT_CLAUSES,
-        "role" => ROLE_CLAUSES,
-        "service" => SERVICE_CLAUSES,
-        "scenario" => SCENARIO_CLAUSES,
-        _ => return None,
-    })
+/// What a declaration's fields are once its type's defaults are laid under them.
+#[derive(Default)]
+struct Fields {
+    map: HashMap<String, Slot>,
 }
 
-/// The kind a profile's `of` names, or where and why it is wrong.
-fn profile_kind(d: &Decl) -> Result<&'static str, (Span, String)> {
-    let Some(of) = d.clauses.iter().find(|c| c.name.name == "of") else {
-        return Err((
-            d.id.span,
-            format!(
-                "profile `{}` needs `of component`, `of role` or `of domain`",
-                d.id.name
-            ),
-        ));
-    };
-    match &of.value {
-        Value::Ident(k) => PROFILE_KINDS.iter().find(|p| *p == k).copied(),
-        _ => None,
+struct Slot {
+    name_span: Span,
+    value: Value,
+    /// The interface that supplied the value, for a default or a literal constraint.
+    origin: Option<String>,
+}
+
+impl Fields {
+    fn get(&self, name: &str) -> Option<&Slot> {
+        self.map.get(name)
     }
-    .ok_or((
-        of.value_span,
-        "`of` takes component, role or domain".to_string(),
-    ))
+
+    fn put(&mut self, name: &str, name_span: Span, value: Value, origin: Option<String>) {
+        self.map.insert(
+            name.to_string(),
+            Slot {
+                name_span,
+                value,
+                origin,
+            },
+        );
+    }
+}
+
+/// One name in a relation field, with the word that wraps it (`primary(Db)`, `soft(Net)`).
+struct RelItem {
+    name: Ident,
+    word: Option<Ident>,
+    span: Span,
+}
+
+/// Names that cannot be a declaration or an interface: the primitive kinds of constraints.
+const RESERVED: [&str; 4] = ["Duration", "number", "string", "boolean"];
+/// The level word that names network partitions in `.over("partition")`, so a domain cannot
+/// use it.
+const PARTITION: &str = "partition";
+/// The forms of a property.
+const FORMS: [&str; 3] = ["singleActive", "always", "recovers"];
+const STATE_KINDS: &[Root] = &[Root::Domain, Root::Component, Root::Role, Root::Service];
+
+/// The spellings of the earlier notation, and what replaced them.
+const OLD_FIELDS: [(&str, &str); 8] = [
+    ("max_repair", "maxRepair"),
+    ("backup_interval", "backupInterval"),
+    ("max_restore", "maxRestore"),
+    ("max_lag", "maxLag"),
+    ("max_outages", "maxOutages"),
+    ("max_detection", "maxDetection"),
+    ("backs_up", "backsUp"),
+    ("as_of", "asOf"),
+];
+const OLD_CHECKS: [(&str, &str); 3] = [
+    ("meets_rto", "meetsRto"),
+    ("meets_rpo", "meetsRpo"),
+    ("single_active", "singleActive"),
+];
+
+fn old_name(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    table
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map(|(_, new)| *new)
 }
 
 /// Whether `text` is a calendar date written `YYYY-MM-DD`.
@@ -166,79 +213,13 @@ fn valid_date(text: &str) -> bool {
     (1..=days).contains(&d)
 }
 
-const DOMAIN_CLAUSES: &[&str] = &[
-    "level",
-    "estimate",
-    "mtbf",
-    "mttr",
-    "max_repair",
-    "description",
-];
-const COMPONENT_CLAUSES: &[&str] = &[
-    "type",
-    "scope",
-    "sla",
-    "estimate",
-    "mtbf",
-    "mttr",
-    "max_repair",
-    "backup_interval",
-    "max_restore",
-    "retention",
-    "description",
-];
-const ROLE_CLAUSES: &[&str] = &[
-    "sla",
-    "needs",
-    "mode",
-    "switchover",
-    "fencing",
-    "replication",
-    "max_lag",
-    "description",
-];
-/// The relation clauses a declaration kind takes. They are not in [`kind_clauses`], so a
-/// profile, which defines values and not structure, has none.
-fn relation_clauses(kind: &str) -> &'static [&'static str] {
-    match kind {
-        "domain" => &["in"],
-        "component" => &["in", "fulfils", "requires", "backs_up"],
-        "role" | "service" => &["requires"],
-        "scenario" => &["fails", "destroys", "corrupts"],
-        _ => &[],
-    }
-}
-
-/// The level word that names network partitions in `.over(...)`, so a domain cannot use it.
-const PARTITION: &str = "partition";
-/// The nodes a property can read the state of.
-const FORMS: [&str; 3] = ["single_active", "always", "recovers"];
-const STATE_KINDS: &[&str] = &["domain", "component", "role", "service"];
-const SERVICE_CLAUSES: &[&str] = &["slo", "window", "rto", "rpo", "max_outages", "description"];
-const SCENARIO_CLAUSES: &[&str] = &["max_detection", "description"];
-
-/// The message for a predicate that became a clause, or `None` for any other name.
-fn removed_predicate(name: &str) -> Option<String> {
-    let replacement = match name {
-        "within" => "`in <Domain>` on the domain, as in `domain Az1 \"...\" in Tokyo`",
-        "placed" => "`in <Domain>` on the component",
-        "fulfils" => "`fulfils <Role>` (or `fulfils <Role> primary`) on the component",
-        "requires" => {
-            "`requires <Role>` (or `requires <Role> soft`) on the component, role or service"
-        }
-        "backs_up" => "`backs_up <Role>` on the component",
-        "fails" => "`fails <Domain or Component>` on the scenario",
-        "destroys" => "`destroys <Domain or Component>` on the scenario",
-        "corrupts" => "`corrupts <Role>` on the scenario",
-        _ => return None,
-    };
-    Some(format!(
-        "`{name}` is no longer a predicate; write {replacement}"
-    ))
-}
-
-struct Clauses<'a> {
-    map: HashMap<&'a str, &'a Clause>,
+fn field_names(root: Root) -> String {
+    root.fields()
+        .iter()
+        .filter(|f| !f.interface_only)
+        .map(|f| f.name)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl Resolver {
@@ -251,28 +232,30 @@ impl Resolver {
             model,
             diags: Vec::new(),
             first_decl: HashMap::new(),
-            profiles: HashMap::new(),
-            profile_order: Vec::new(),
+            registry: Registry::with_builtins(),
+            pending: Vec::new(),
             imported: HashSet::new(),
             used: HashSet::new(),
+            node_types: HashMap::new(),
+            poisoned: HashSet::new(),
+            failed_imports: HashSet::new(),
+            properties: HashSet::new(),
         }
     }
 
-    /// Loads the built-in module an `import` names, once per model.
-    fn import(
-        &mut self,
-        import: &syntax::Import,
-        modules: &[Module],
-        builtin: &mut Vec<(String, Decl)>,
-    ) {
-        let Some(module) = modules.iter().find(|m| m.name == import.path) else {
+    // ---- names and imports -----------------------------------------------------------
+
+    /// Loads the built-in module an `import` names, once per model, and registers its
+    /// interfaces as `module.Name`.
+    fn load_module(&mut self, import: &syntax::Import, modules: &[Module]) {
+        let Some(module) = modules.iter().find(|m| m.name == import.module) else {
             let known: Vec<_> = modules.iter().map(|m| m.name).collect();
             self.err(
                 Code::UnknownModule,
-                import.span,
+                import.module_span,
                 format!(
                     "unknown module `{}`; the built-in modules are {}",
-                    import.path,
+                    import.module,
                     known.join(", ")
                 ),
             );
@@ -286,278 +269,815 @@ impl Resolver {
             .sources
             .add(presets::module_path(module.name), module.source.to_string());
         let (file, errors) = syntax::parse(id, self.model.sources.text(id));
-        self.diags.extend(
-            errors
-                .into_iter()
-                .map(|e| Diagnostic::new(Code::Syntax, e.span, e.message)),
-        );
+        self.diags.extend(errors.into_iter().map(syntax_error));
+        const ONLY: &str = "a built-in module holds only `module` and `export interface`";
         for import in &file.imports {
-            self.err(
-                Code::UnknownKind,
-                import.span,
-                "a built-in module holds only `module` and `profile`",
-            );
+            self.err(Code::UnknownKind, import.span, ONLY);
         }
         for item in file.items {
             match item {
-                Item::Decl(d) if d.kind.name == PROFILE => {
-                    builtin.push((module.name.to_string(), d));
-                }
-                Item::Decl(d) => self.err(
-                    Code::UnknownKind,
-                    d.kind.span,
-                    "a built-in module holds only `module` and `profile`",
-                ),
-                Item::Predicate(p) => self.err(
-                    Code::UnknownKind,
-                    p.span,
-                    "a built-in module holds only `module` and `profile`",
-                ),
-                Item::Property(p) => self.err(
-                    Code::UnknownKind,
-                    p.id.span,
-                    "a built-in module holds only `module` and `profile`",
-                ),
+                Item::Interface(i) if i.exported => self.declare_interface(&i, Some(module.name)),
+                Item::Interface(i) => self.err(Code::UnknownKind, i.id.span, ONLY),
+                Item::Const(c) => self.err(Code::UnknownKind, c.id.span, ONLY),
+                Item::Predicate(p) => self.err(Code::UnknownKind, p.span, ONLY),
             }
         }
     }
 
-    /// Makes a profile reachable by `from`. The first of two with one key wins.
-    fn register_profile(&mut self, key: String, d: &Decl) {
-        if self.profiles.contains_key(&key) {
-            return;
+    /// Whether `name` may not be declared because a built-in type or kind has it.
+    fn reserved(&mut self, id: &Ident) -> bool {
+        let builtin = self
+            .registry
+            .types
+            .get(&id.name)
+            .is_some_and(|t| t.decl.is_none());
+        if builtin || RESERVED.contains(&id.name.as_str()) {
+            self.err(
+                Code::NameOverlap,
+                id.span,
+                format!("`{}` is the name of a built-in type", id.name),
+            );
         }
-        let kind = profile_kind(d).ok();
-        self.profile_order.push(key.clone());
-        self.profiles.insert(
-            key,
-            Profile {
-                decl: d.clone(),
-                kind,
-            },
-        );
+        builtin || RESERVED.contains(&id.name.as_str())
     }
 
-    /// Checks what a profile says on its own: `of`, the clause names, `source` and `as_of`.
-    /// The values of the node's clauses are checked where `from` uses them, or in
-    /// [`Self::check_unused_profiles`].
-    fn declare_profile(&mut self, d: &Decl, key: String) {
+    /// Registers an interface by name. The first of two with one name wins.
+    fn declare_interface(&mut self, i: &Interface, module: Option<&str>) {
+        let name = &i.id.name;
+        if module.is_none() {
+            if i.exported {
+                self.err(
+                    Code::InvalidClause,
+                    i.id.span,
+                    "`export` is for the interfaces of a built-in module; an interface of a model is visible to every file of it",
+                );
+            }
+            if self.reserved(&i.id) {
+                return;
+            }
+        }
+        let key = match module {
+            Some(m) => format!("{m}.{name}"),
+            None => name.clone(),
+        };
         if let Some(&first) = self.first_decl.get(&key) {
             let at = self.model.sources.location(first);
             self.err(
                 Code::DuplicateDeclaration,
-                d.id.span,
-                format!("`{key}` is already declared at {at}"),
+                i.id.span,
+                format!("`{name}` is already declared at {at}"),
             );
             return;
         }
-        self.first_decl.insert(key, d.id.span);
-        let kind = match profile_kind(d) {
-            Ok(k) => k,
-            Err((span, message)) => {
-                self.err(Code::InvalidClause, span, message);
-                return;
-            }
-        };
-        let mut allowed: Vec<&str> = PROFILE_ONLY.to_vec();
-        allowed.extend(
-            kind_clauses(kind)
-                .unwrap_or_default()
-                .iter()
-                .filter(|c| **c != "description"),
+        self.first_decl.insert(key.clone(), i.id.span);
+        let display = key.clone();
+        // A placeholder: its root and parent are filled in by `resolve_types`.
+        self.registry.types.insert(
+            key.clone(),
+            TypeEntry {
+                name: display,
+                root: Root::Domain,
+                parent: None,
+                defaults: Vec::new(),
+                constraints: Vec::new(),
+                decl: Some(i.id.span),
+                usable: false,
+            },
         );
-        let clauses = self.collect_clauses(d, &allowed);
-        if let Some(c) = clauses.map.get("source") {
-            if !matches!(c.value, Value::Str(_)) {
-                self.err(
-                    Code::InvalidClause,
-                    c.value_span,
-                    "`source` takes a quoted string",
-                );
-            }
+        if module.is_none() {
+            self.registry.scope.insert(name.clone(), key.clone());
         }
-        if let Some(c) = clauses.map.get("as_of") {
-            if !matches!(&c.value, Value::Str(s) if valid_date(s)) {
+        self.pending.push(Pending {
+            key,
+            decl: i.clone(),
+            module: module.map(String::from),
+        });
+    }
+
+    /// Registers a declaration by name. The first of two with one name wins.
+    fn declare_const<'a>(&mut self, c: &'a Const, consts: &mut Vec<&'a Const>) {
+        let name = &c.id.name;
+        if self.reserved(&c.id) {
+            self.poisoned.insert(name.clone());
+            return;
+        }
+        if let Some(&first) = self.first_decl.get(name) {
+            let at = self.model.sources.location(first);
+            self.err(
+                Code::DuplicateDeclaration,
+                c.id.span,
+                format!("`{name}` is already declared at {at}"),
+            );
+            return;
+        }
+        self.first_decl.insert(name.clone(), c.id.span);
+        consts.push(c);
+    }
+
+    /// Brings the names of an `import { ... } from "module"` into scope.
+    fn bind_imports(&mut self, import: &syntax::Import) {
+        if !self.imported.contains(&import.module) {
+            self.failed_imports
+                .extend(import.names.iter().map(|id| id.name.clone()));
+            return;
+        }
+        for id in &import.names {
+            let key = format!("{}.{}", import.module, id.name);
+            if !self.registry.types.contains_key(&key) {
+                self.failed_imports.insert(id.name.clone());
                 self.err(
-                    Code::InvalidClause,
-                    c.value_span,
-                    "`as_of` takes a quoted date such as \"2026-12-03\"",
+                    Code::UnknownReference,
+                    id.span,
+                    format!("module `{}` has no type `{}`", import.module, id.name),
                 );
+                continue;
+            }
+            match self.registry.scope.get(&id.name) {
+                Some(existing) if *existing == key => {}
+                Some(_) => self.err(
+                    Code::NameOverlap,
+                    id.span,
+                    format!("`{}` is already the name of another type", id.name),
+                ),
+                None if self.first_decl.contains_key(&id.name) => self.err(
+                    Code::NameOverlap,
+                    id.span,
+                    format!("`{}` is already declared in the model", id.name),
+                ),
+                None => {
+                    self.registry.scope.insert(id.name.clone(), key);
+                }
             }
         }
     }
 
-    /// A profile no `from` uses has its values checked where it is declared.
-    fn check_unused_profiles(&mut self) {
-        for key in self.profile_order.clone() {
-            let profile = &self.profiles[&key];
-            let Some(kind) = profile.kind else { continue };
-            let decl = profile.decl.clone();
-            if self.used.contains(&key) || self.first_decl.get(&key) != Some(&decl.id.span) {
+    // ---- types -------------------------------------------------------------------------
+
+    /// The key of the type `name` stands for in an interface of `module`: its own module's
+    /// types first, then the names every file sees.
+    fn find_type(&self, module: Option<&str>, name: &str) -> Option<String> {
+        if let Some(m) = module {
+            let key = format!("{m}.{name}");
+            if self.registry.types.contains_key(&key) {
+                return Some(key);
+            }
+        }
+        self.registry.scope.get(name).cloned()
+    }
+
+    /// Links every interface to its parent, finds the cycles, then merges each one's defaults
+    /// and constraints over its parent's, checking them as it goes.
+    fn resolve_types(&mut self) {
+        for p in self.pending.clone() {
+            match self.find_type(p.module.as_deref(), &p.decl.extends.name) {
+                Some(parent) => {
+                    self.registry.types.get_mut(&p.key).unwrap().parent = Some(parent);
+                }
+                None if self.failed_imports.contains(&p.decl.extends.name) => {}
+                None => self.err(
+                    Code::UnknownReference,
+                    p.decl.extends.span,
+                    format!("no type is named `{}`", p.decl.extends.name),
+                ),
+            }
+        }
+        let mut roots: HashMap<String, Option<Root>> = HashMap::new();
+        for p in self.pending.clone() {
+            self.root_of(&p.key, &mut Vec::new(), &mut roots);
+        }
+        for p in self.pending.clone() {
+            if let Some(Some(root)) = roots.get(&p.key) {
+                let entry = self.registry.types.get_mut(&p.key).unwrap();
+                entry.root = *root;
+                entry.usable = true;
+            }
+        }
+        let mut merged = HashSet::new();
+        for p in self.pending.clone() {
+            if self.registry.types[&p.key].usable {
+                self.merge(&p.key, &mut merged);
+            }
+        }
+    }
+
+    /// The root a type descends from, or `None` when its chain is broken or loops. A loop is
+    /// reported once, at the member declared first.
+    fn root_of(
+        &mut self,
+        key: &str,
+        path: &mut Vec<String>,
+        roots: &mut HashMap<String, Option<Root>>,
+    ) -> Option<Root> {
+        if let Some(known) = roots.get(key) {
+            return *known;
+        }
+        let (builtin, root, parent) = {
+            let entry = &self.registry.types[key];
+            (entry.decl.is_none(), entry.root, entry.parent.clone())
+        };
+        if builtin {
+            return Some(root);
+        }
+        if let Some(at) = path.iter().position(|k| k == key) {
+            let members: Vec<String> = path[at..].to_vec();
+            let first = self
+                .pending
+                .iter()
+                .find(|p| members.contains(&p.key))
+                .expect("a member of a cycle is pending");
+            let span = first.decl.id.span;
+            let cycle = members
+                .iter()
+                .chain(std::iter::once(&members[0]))
+                .map(|k| self.registry.types[k].name.clone())
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            self.err(
+                Code::ExtendsCycle,
+                span,
+                format!("interfaces extend each other in a cycle: {cycle}"),
+            );
+            for m in members {
+                roots.insert(m, None);
+            }
+            return None;
+        }
+        let Some(parent) = parent else {
+            roots.insert(key.to_string(), None);
+            return None;
+        };
+        path.push(key.to_string());
+        let root = self.root_of(&parent, path, roots);
+        path.pop();
+        roots.entry(key.to_string()).or_insert(root);
+        roots[key]
+    }
+
+    fn merge(&mut self, key: &str, merged: &mut HashSet<String>) {
+        if !merged.insert(key.to_string()) {
+            return;
+        }
+        let Some(p) = self.pending.iter().find(|p| p.key == key).cloned() else {
+            return;
+        };
+        let parent_key = self.registry.types[key]
+            .parent
+            .clone()
+            .expect("a usable interface has a parent");
+        if self.pending.iter().any(|q| q.key == parent_key) {
+            self.merge(&parent_key, merged);
+        }
+        let parent = self.registry.types[&parent_key].clone();
+        let root = parent.root;
+        let mut defaults = parent.defaults;
+        let mut constraints = parent.constraints;
+        let name = &p.decl.id.name;
+        let mut seen: HashMap<String, bool> = HashMap::new();
+        for field in &p.decl.fields {
+            let id = field.name();
+            let fname = id.name.as_str();
+            let is_default = matches!(field, Field::Default(..));
+            match seen.insert(fname.to_string(), is_default) {
+                Some(before) if before != is_default => {
+                    self.err(
+                        Code::InvalidClause,
+                        id.span,
+                        format!("`{fname}` has a default and a constraint in `{name}`; a field takes one"),
+                    );
+                    continue;
+                }
+                Some(_) => {
+                    self.err(
+                        Code::InvalidClause,
+                        id.span,
+                        format!("field `{fname}` is given twice"),
+                    );
+                    continue;
+                }
+                None => {}
+            }
+            if NOTES.contains(&fname) {
+                self.note(field);
                 continue;
             }
-            let map = decl
-                .clauses
-                .iter()
-                .filter(|c| !PROFILE_ONLY.contains(&c.name.name.as_str()))
-                .map(|c| (c.name.name.as_str(), c))
-                .collect();
+            if let Some(new) = old_name(&OLD_FIELDS, fname) {
+                self.err(
+                    Code::OldForm,
+                    id.span,
+                    format!("`{fname}` is now written `{new}`"),
+                );
+                continue;
+            }
+            let Some(spec) = root.field(fname) else {
+                self.err(
+                    Code::UnknownClause,
+                    id.span,
+                    format!(
+                        "field `{fname}` is not valid on `{}`; expected one of {}",
+                        root.type_name(),
+                        field_names(root)
+                    ),
+                );
+                continue;
+            };
+            match field {
+                Field::Default(_, value) => {
+                    if spec.shape.is_relation() {
+                        self.err(
+                            Code::InvalidClause,
+                            id.span,
+                            format!(
+                                "`{fname}` is a relation; an interface constrains it, as in `{fname}: Zone`, and a declaration sets it"
+                            ),
+                        );
+                        continue;
+                    }
+                    let broken = constraints
+                        .iter()
+                        .find(|c| c.name == fname)
+                        .filter(|c| !satisfies(&c.ty, value));
+                    if let Some(c) = broken {
+                        let message = format!(
+                            "default `{fname} = {}` does not satisfy `{fname}: {}` of `{}`",
+                            show(value),
+                            describe(&c.ty),
+                            self.registry.types[&c.origin].name
+                        );
+                        self.err(Code::ConstraintViolation, value.span, message);
+                        continue;
+                    }
+                    let new = FieldDefault {
+                        name: fname.to_string(),
+                        name_span: id.span,
+                        value: value.clone(),
+                        origin: key.to_string(),
+                    };
+                    match defaults.iter_mut().find(|d| d.name == fname) {
+                        Some(d) => *d = new,
+                        None => defaults.push(new),
+                    }
+                }
+                Field::Constraint(_, ty) => {
+                    let Some(named) = self.fit(p.module.as_deref(), fname, spec.shape, ty) else {
+                        continue;
+                    };
+                    let new = Constraint {
+                        name: fname.to_string(),
+                        name_span: id.span,
+                        ty: ty.clone(),
+                        named,
+                        origin: key.to_string(),
+                    };
+                    if let Some(old) = constraints.iter().find(|c| c.name == fname) {
+                        if !implies(&new, old, &self.registry) {
+                            let message = format!(
+                                "`{fname}: {}` loosens `{fname}: {}` of `{}`",
+                                describe(ty),
+                                describe(&old.ty),
+                                self.registry.types[&old.origin].name
+                            );
+                            self.err(Code::ConstraintViolation, ty.span(), message);
+                            continue;
+                        }
+                    }
+                    let broken = defaults
+                        .iter()
+                        .find(|d| d.name == fname)
+                        .filter(|d| !spec.shape.is_relation() && !satisfies(ty, &d.value));
+                    if let Some(d) = broken {
+                        let message = format!(
+                            "the default `{fname} = {}` of `{}` does not satisfy `{fname}: {}`",
+                            show(&d.value),
+                            self.registry.types[&d.origin].name,
+                            describe(ty)
+                        );
+                        self.err(Code::ConstraintViolation, ty.span(), message);
+                        continue;
+                    }
+                    match constraints.iter_mut().find(|c| c.name == fname) {
+                        Some(c) => *c = new,
+                        None => constraints.push(new),
+                    }
+                }
+            }
+        }
+        let entry = self.registry.types.get_mut(key).unwrap();
+        entry.defaults = defaults;
+        entry.constraints = constraints;
+    }
+
+    /// An interface's own `label`, `source` and `asOf`: a string, and for `asOf` a date.
+    fn note(&mut self, field: &Field) {
+        let id = field.name();
+        let Field::Default(_, value) = field else {
+            let Field::Constraint(_, ty) = field else {
+                return;
+            };
+            self.err(
+                Code::InvalidClause,
+                ty.span(),
+                format!(
+                    "`{0}` describes the interface; write `{0} = \"...\"`",
+                    id.name
+                ),
+            );
+            return;
+        };
+        let ok = match (&value.kind, id.name.as_str()) {
+            (ValueKind::Str(s), "asOf") => valid_date(s),
+            (ValueKind::Str(_), _) => true,
+            _ => false,
+        };
+        if !ok {
+            let what = if id.name == "asOf" {
+                "a quoted date such as \"2026-12-03\""
+            } else {
+                "a quoted string"
+            };
+            self.err(
+                Code::InvalidClause,
+                value.span,
+                format!("`{}` takes {what}", id.name),
+            );
+        }
+    }
+
+    /// Whether a constraint `name: ty` fits the field it constrains. Returns the key of the
+    /// type a reference constraint names, `Some(None)` for any other fit, and `None` after
+    /// reporting a misfit.
+    fn fit(
+        &mut self,
+        module: Option<&str>,
+        name: &str,
+        shape: Shape,
+        ty: &TypeExpr,
+    ) -> Option<Option<String>> {
+        match (shape, ty) {
+            (Shape::Relation { to, .. }, TypeExpr::Named(id)) => {
+                let Some(key) = self.find_type(module, &id.name) else {
+                    self.err(
+                        Code::UnknownReference,
+                        id.span,
+                        format!("no type is named `{}`", id.name),
+                    );
+                    return None;
+                };
+                let entry = &self.registry.types[&key];
+                if !entry.usable {
+                    return None;
+                }
+                if !to.contains(&entry.root) {
+                    let wants: Vec<_> = to.iter().map(|r| r.word()).collect();
+                    let message = format!(
+                        "`{name}` refers to a {}, and `{}` is a {} type",
+                        wants.join(" or a "),
+                        id.name,
+                        entry.root.word()
+                    );
+                    self.err(Code::ConstraintViolation, id.span, message);
+                    return None;
+                }
+                Some(Some(key))
+            }
+            (Shape::Relation { .. }, _) => {
+                self.err(
+                    Code::ConstraintViolation,
+                    ty.span(),
+                    format!(
+                        "`{name}` is a relation; its constraint names a type, as in `{name}: Zone`"
+                    ),
+                );
+                None
+            }
+            (Shape::Form, _) => {
+                self.err(
+                    Code::ConstraintViolation,
+                    ty.span(),
+                    format!("`{name}` is the form of a property; it takes no constraint"),
+                );
+                None
+            }
+            (shape, TypeExpr::Named(id)) => {
+                let kind = shape.kind().expect("a value field has a kind").word();
+                self.err(
+                    Code::ConstraintViolation,
+                    id.span,
+                    format!("`{name}` holds a {kind}, not a reference to a declaration"),
+                );
+                None
+            }
+            (shape, TypeExpr::Kind(k, span)) => {
+                if shape.kind() == Some(*k) {
+                    Some(None)
+                } else {
+                    let kind = shape.kind().expect("a value field has a kind").word();
+                    self.err(
+                        Code::ConstraintViolation,
+                        *span,
+                        format!("`{name}` holds a {kind}, which `{}` does not fit", k.word()),
+                    );
+                    None
+                }
+            }
+            (shape, TypeExpr::Literal(_) | TypeExpr::Union(_)) => {
+                let literals: Vec<&Value> = match ty {
+                    TypeExpr::Literal(v) => vec![v],
+                    TypeExpr::Union(vs) => vs.iter().collect(),
+                    _ => unreachable!(),
+                };
+                let kind = shape.kind().expect("a value field has a kind");
+                let mut fits = true;
+                for v in literals {
+                    let word_ok = match (shape, &v.kind) {
+                        (Shape::Words(words), ValueKind::Str(s)) => words.contains(&s.as_str()),
+                        _ => true,
+                    };
+                    if !has_kind(v, kind) || !word_ok {
+                        let hint = match shape {
+                            Shape::Words(words) => format!(
+                                "one of {}",
+                                words
+                                    .iter()
+                                    .map(|w| format!("\"{w}\""))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                            _ => format!("a {}", kind.word()),
+                        };
+                        self.err(
+                            Code::ConstraintViolation,
+                            v.span,
+                            format!(
+                                "`{name}` takes {hint}, so `{}` cannot be required of it",
+                                show(v)
+                            ),
+                        );
+                        fits = false;
+                    }
+                }
+                fits.then_some(None)
+            }
+        }
+    }
+
+    /// Marks a type and every type above it as used.
+    fn use_type(&mut self, key: &str) {
+        let mut at = Some(key.to_string());
+        while let Some(k) = at {
+            if !self.used.insert(k.clone()) {
+                return;
+            }
+            at = self.registry.types.get(&k).and_then(|t| t.parent.clone());
+        }
+    }
+
+    /// A model's interface that nothing builds on is warned about, and its values are checked
+    /// here, since no declaration will.
+    fn check_unused_interfaces(&mut self) {
+        let extended: HashSet<String> = self
+            .registry
+            .types
+            .values()
+            .filter_map(|t| t.parent.clone())
+            .collect();
+        for p in self.pending.clone() {
+            let entry = self.registry.types[&p.key].clone();
+            if p.module.is_some()
+                || !entry.usable
+                || self.used.contains(&p.key)
+                || extended.contains(&p.key)
+            {
+                continue;
+            }
+            self.err(
+                Code::UnusedInterface,
+                p.decl.id.span,
+                format!(
+                    "interface `{}` is not used: no declaration has it as its type and no interface extends it",
+                    p.decl.id.name
+                ),
+            );
+            if entry.root == Root::Property {
+                continue;
+            }
+            let mut fields = Fields::default();
+            self.lay_type_values(&entry, &mut fields);
             let mut scratch = Resolver::new(Model::default());
             scratch.build(
-                kind,
-                &decl.id.name,
-                decl.label.clone(),
-                decl.id.span,
-                &Clauses { map },
+                entry.root,
+                &p.decl.id.name,
+                p.decl.id.name.clone(),
+                p.decl.id.span,
+                &fields,
             );
             self.diags.extend(scratch.diags);
         }
     }
 
-    /// The profile a `from` clause names, as its key and the clauses it passes on.
-    fn inherit(&mut self, d: &Decl, from: &Clause) -> Option<(String, Vec<Clause>)> {
-        let span = from.value_span;
-        let key = match &from.value {
-            Value::Ident(name) => name.clone(),
-            Value::Path(path) => {
-                let module = path.rsplit_once('.').map_or("", |(m, _)| m);
-                if !self.imported.contains(module) {
-                    self.err(
-                        Code::UnknownReference,
-                        span,
-                        format!("module `{module}` is not imported; add `import {module}`"),
-                    );
-                    return None;
-                }
-                path.clone()
-            }
-            _ => {
-                self.err(
-                    Code::InvalidClause,
-                    span,
-                    "`from` takes the name of a profile",
-                );
-                return None;
-            }
-        };
-        let Some(profile) = self.profiles.get(&key) else {
-            let what = if matches!(from.value, Value::Path(_)) {
-                "the module has no profile"
-            } else {
-                "no profile is declared"
-            };
-            self.err(
-                Code::UnknownReference,
-                span,
-                format!("{what} named `{key}`"),
+    // ---- declarations ------------------------------------------------------------------
+
+    /// The defaults of a type, and the literals its constraints fix, as a declaration's base.
+    fn lay_type_values(&self, entry: &TypeEntry, fields: &mut Fields) {
+        for d in &entry.defaults {
+            fields.put(
+                &d.name,
+                d.name_span,
+                d.value.clone(),
+                Some(d.origin.clone()),
             );
-            return None;
-        };
-        let kind = profile.kind?;
-        if kind != d.kind.name {
-            self.err(
-                Code::WrongKind,
-                span,
-                format!(
-                    "profile `{key}` is `of {kind}`, but `{}` is a {}",
-                    d.id.name, d.kind.name
-                ),
-            );
-            return None;
         }
-        let clauses = profile
-            .decl
-            .clauses
-            .iter()
-            .filter(|c| !PROFILE_ONLY.contains(&c.name.name.as_str()))
-            .cloned()
-            .collect();
-        self.used.insert(key.clone());
-        Some((key, clauses))
+        for c in &entry.constraints {
+            if let TypeExpr::Literal(v) = &c.ty {
+                fields.put(&c.name, c.name_span, v.clone(), Some(c.origin.clone()));
+            }
+        }
     }
 
-    fn declare(&mut self, d: &Decl) {
-        if d.kind.name == PROFILE {
-            self.declare_profile(d, d.id.name.clone());
-            return;
+    /// The fields of a declaration: its type's defaults and literals, with the written fields
+    /// over them. Checks each written field against the type's field table and constraints.
+    fn effective(&mut self, c: &Const, entry: &TypeEntry) -> Fields {
+        let root = entry.root;
+        let mut fields = Fields::default();
+        self.lay_type_values(entry, &mut fields);
+        let mut seen = HashSet::new();
+        // Fields whose written value broke a constraint: one error, and the field is not
+        // missing, nor is the value read again by the checks of the kind.
+        let mut rejected = HashSet::new();
+        for (id, value) in &c.fields {
+            let name = id.name.as_str();
+            if name == "from" {
+                self.err(
+                    Code::OldForm,
+                    id.span,
+                    "a type is written as the annotation, as in `const A: Type = { ... }`",
+                );
+                continue;
+            }
+            if let Some(new) = old_name(&OLD_FIELDS, name) {
+                self.err(
+                    Code::OldForm,
+                    id.span,
+                    format!("`{name}` is now written `{new}`"),
+                );
+                continue;
+            }
+            let Some(spec) = root.field(name) else {
+                self.err(
+                    Code::UnknownClause,
+                    id.span,
+                    format!(
+                        "field `{name}` is not valid on `{}`; expected one of {}",
+                        entry.name,
+                        field_names(root)
+                    ),
+                );
+                continue;
+            };
+            if !seen.insert(name) {
+                self.err(
+                    Code::InvalidClause,
+                    id.span,
+                    format!("field `{name}` is given twice"),
+                );
+                continue;
+            }
+            if spec.interface_only {
+                self.err(
+                    Code::InvalidClause,
+                    id.span,
+                    format!("`{name}` comes from the type; declare it as `Zone`, `Region` or a type that extends Domain"),
+                );
+                continue;
+            }
+            if spec.shape.is_relation() {
+                continue;
+            }
+            if let Some(k) = entry.constraint(name) {
+                let broken = match &k.ty {
+                    TypeExpr::Kind(kind, _) => (!has_kind(value, *kind)).then(|| {
+                        format!(
+                            "`{name}` must be a {}, found `{}`",
+                            kind.word(),
+                            show(value)
+                        )
+                    }),
+                    ty => (!satisfies(ty, value)).then(|| {
+                        format!(
+                            "`{name}` must be {} (required by `{}`), found `{}`",
+                            describe(ty),
+                            self.registry.types[&k.origin].name,
+                            show(value)
+                        )
+                    }),
+                };
+                if let Some(message) = broken {
+                    self.err(Code::ConstraintViolation, value.span, message);
+                    rejected.insert(name);
+                    continue;
+                }
+            }
+            fields.put(name, id.span, value.clone(), None);
         }
-        let Some(base) = kind_clauses(&d.kind.name) else {
-            self.err(
-                Code::UnknownKind,
-                d.kind.span,
-                format!(
-                    "unknown declaration kind `{}`; expected domain, component, role, service, scenario or profile",
-                    d.kind.name
-                ),
-            );
-            return;
-        };
-        let mut allowed = base.to_vec();
-        allowed.extend(relation_clauses(&d.kind.name));
-        if PROFILE_KINDS.contains(&d.kind.name.as_str()) {
-            allowed.push("from");
-        }
-        let own = self.collect_clauses(d, &allowed);
-        let name = d.id.name.clone();
-        if let Some(&first) = self.first_decl.get(&name) {
-            let at = self.model.sources.location(first);
-            self.err(
-                Code::DuplicateDeclaration,
-                d.id.span,
-                format!("`{name}` is already declared at {at}"),
-            );
-            return;
-        }
-        self.first_decl.insert(name.clone(), d.id.span);
-        let from = own.map.get("from").copied();
-        let (key, inherited) = from.and_then(|f| self.inherit(d, f)).unwrap_or_default();
-        let mut map = own.map.clone();
-        map.remove("from");
-        for c in &inherited {
-            map.entry(c.name.name.as_str()).or_insert(c);
-        }
-        let before = self.diags.len();
-        let node = self.build(
-            &d.kind.name,
-            &name,
-            d.label.clone(),
-            d.id.span,
-            &Clauses { map },
-        );
-        if let Some(from) = from {
-            let spans: HashSet<Span> = inherited
-                .iter()
-                .flat_map(|c| [c.name.span, c.value_span])
-                .collect();
-            for diag in &mut self.diags[before..] {
-                if spans.contains(&diag.span) {
-                    diag.span = from.value_span;
-                    diag.message.push_str(&format!(" (inherited from `{key}`)"));
+        for k in &entry.constraints {
+            if let TypeExpr::Kind(kind, _) = &k.ty {
+                if fields.get(&k.name).is_none() && !rejected.contains(k.name.as_str()) {
+                    self.err(
+                        Code::MissingField,
+                        c.id.span,
+                        format!(
+                            "`{}` needs `{}`, a {} (required by `{}`)",
+                            c.id.name,
+                            k.name,
+                            kind.word(),
+                            self.registry.types[&k.origin].name
+                        ),
+                    );
                 }
             }
         }
+        fields
+    }
+
+    /// Builds the node of a declaration whose type is known, or says why it cannot.
+    fn build_const(&mut self, c: &Const) {
+        let name = c.id.name.clone();
+        let Some(key) = self.registry.key(&c.ty.name).map(String::from) else {
+            if !self.failed_imports.contains(&c.ty.name) {
+                self.err(
+                    Code::UnknownReference,
+                    c.ty.span,
+                    format!("no type is named `{}`", c.ty.name),
+                );
+            }
+            self.poisoned.insert(name);
+            return;
+        };
+        let entry = self.registry.types[&key].clone();
+        if !entry.usable {
+            self.poisoned.insert(name);
+            return;
+        }
+        self.use_type(&key);
+        let before = self.diags.len();
+        let fields = self.effective(c, &entry);
+        let label = match fields.get("label").map(|s| &s.value.kind) {
+            Some(ValueKind::Str(s)) => s.clone(),
+            Some(_) => {
+                let at = fields.get("label").unwrap().value.span;
+                self.err(Code::InvalidClause, at, "`label` takes a quoted string");
+                name.clone()
+            }
+            None => {
+                self.err(
+                    Code::MissingField,
+                    c.id.span,
+                    format!("`{name}` needs a `label`"),
+                );
+                name.clone()
+            }
+        };
+        self.node_types.insert(name.clone(), key);
+        if entry.root == Root::Property {
+            self.properties.insert(c.id.span);
+            self.relocate(before, &fields, &c.ty);
+            return;
+        }
+        let node = self.build(entry.root, &name, label, c.id.span, &fields);
+        self.relocate(before, &fields, &c.ty);
         self.model.names.insert(name, node);
     }
 
-    /// Reads a declaration's clauses into the model.
-    fn build(
-        &mut self,
-        kind: &str,
-        name: &str,
-        label: String,
-        span: Span,
-        clauses: &Clauses,
-    ) -> Node {
+    /// An error in a value the type supplied is shown at the annotation that brought it in.
+    fn relocate(&mut self, before: usize, fields: &Fields, ty: &Ident) {
+        let from: HashMap<Span, String> = fields
+            .map
+            .values()
+            .filter_map(|s| s.origin.clone().map(|o| (s, o)))
+            .flat_map(|(s, o)| [(s.name_span, o.clone()), (s.value.span, o)])
+            .filter(|(span, _)| *span != BUILTIN_SPAN)
+            .collect();
+        for diag in &mut self.diags[before..] {
+            if let Some(origin) = from.get(&diag.span) {
+                let origin = &self.registry.types[origin].name;
+                diag.span = ty.span;
+                diag.message
+                    .push_str(&format!(" (inherited from `{origin}`)"));
+            }
+        }
+    }
+
+    /// Reads a declaration's fields into the model.
+    fn build(&mut self, root: Root, name: &str, label: String, span: Span, c: &Fields) -> Node {
         let name = name.to_string();
-        match kind {
-            "domain" => {
-                let level = self.word(clauses, "level", None);
-                if let (Some(l), Some(c)) = (&level, clauses.map.get("level")) {
+        match root {
+            Root::Domain => {
+                let level = self.word(c, "level", None);
+                if let (Some(l), Some(slot)) = (&level, c.get("level")) {
                     if l == PARTITION {
                         self.err(
                             Code::InvalidClause,
-                            c.value_span,
-                            "`partition` is reserved for network partitions in `.over(partition)`",
+                            slot.value.span,
+                            "`partition` is reserved for network partitions in `.over(\"partition\")`",
                         );
                     }
                 }
@@ -566,15 +1086,15 @@ impl Resolver {
                     label,
                     span,
                     level,
-                    figures: self.figures(clauses, false),
+                    figures: self.figures(c, false),
                     parents: Vec::new(),
                 };
                 self.model.domains.push(domain);
                 Node::Domain(DomainId(self.model.domains.len() as u32 - 1))
             }
-            "component" => {
+            Root::Component => {
                 let scope = self
-                    .word(clauses, "scope", Some(&["global", "external"]))
+                    .word(c, "scope", Some(&["global", "external"]))
                     .map(|s| {
                         if s == "global" {
                             Scope::Global
@@ -586,43 +1106,43 @@ impl Resolver {
                     name: name.clone(),
                     label,
                     span,
-                    ty: self.word(clauses, "type", None),
+                    ty: self.word(c, "type", None),
                     scope,
-                    figures: self.figures(clauses, true),
+                    figures: self.figures(c, true),
                     placed: Vec::new(),
                     requires: Vec::new(),
-                    backup_interval_hours: self.hours(clauses, "backup_interval", false),
-                    max_restore_hours: self.hours(clauses, "max_restore", false),
-                    retention_hours: self.hours(clauses, "retention", false),
+                    backup_interval_hours: self.hours(c, "backupInterval", false),
+                    max_restore_hours: self.hours(c, "maxRestore", false),
+                    retention_hours: self.hours(c, "retention", false),
                 };
                 self.model.components.push(component);
                 Node::Component(ComponentId(self.model.components.len() as u32 - 1))
             }
-            "role" => {
-                let needs = self.needs(clauses);
-                let failover = self.word(clauses, "mode", Some(&["failover"])).is_some();
-                let fencing = self.word(clauses, "fencing", Some(&["on", "off"]));
-                if let (Some(_), Some(c)) = (&fencing, clauses.map.get("fencing")) {
+            Root::Role => {
+                let needs = self.needs(c);
+                let failover = self.word(c, "mode", Some(&["failover"])).is_some();
+                let fencing = self.flag(c, "fencing");
+                if let (Some(_), Some(slot)) = (fencing, c.get("fencing")) {
                     if !failover {
                         self.err(
                             Code::InvalidClause,
-                            c.name.span,
-                            "`fencing` applies to a role with mode failover",
+                            slot.name_span,
+                            "`fencing` applies to a role with mode \"failover\"",
                         );
                     }
                 }
-                let replication = self.replication(clauses);
-                if let Some(c) = clauses.map.get("max_lag") {
+                let replication = self.replication(c);
+                if let Some(slot) = c.get("maxLag") {
                     let applies = match &replication {
                         Some(r) => matches!(r.mode, Replication::Async { .. }),
-                        // An async clause with a bad `max_lag` already has its error.
-                        None => clauses.map.contains_key("replication"),
+                        // An async role with a bad `maxLag` already has its error.
+                        None => c.get("replication").is_some(),
                     };
                     if !applies {
                         self.err(
                             Code::InvalidClause,
-                            c.name.span,
-                            "`max_lag` applies to a role with `replication async`",
+                            slot.name_span,
+                            "`maxLag` applies to a role with `replication: \"async\"`",
                         );
                     }
                 }
@@ -632,9 +1152,9 @@ impl Resolver {
                     span,
                     needs,
                     failover,
-                    switchover_hours: self.hours(clauses, "switchover", false),
-                    sla: self.percent(clauses, "sla"),
-                    fencing: fencing.as_deref() == Some("on"),
+                    switchover_hours: self.hours(c, "switchover", false),
+                    sla: self.percent(c, "sla"),
+                    fencing: fencing == Some(true),
                     members: Vec::new(),
                     primaries: Vec::new(),
                     requires: Vec::new(),
@@ -644,22 +1164,22 @@ impl Resolver {
                 self.model.roles.push(role);
                 Node::Role(RoleId(self.model.roles.len() as u32 - 1))
             }
-            "service" => {
+            Root::Service => {
                 let service = Service {
                     name: name.clone(),
                     label,
                     span,
-                    slo: self.percent(clauses, "slo"),
-                    window_hours: self.hours(clauses, "window", true),
-                    rto_hours: self.hours(clauses, "rto", false),
-                    rpo_hours: self.hours(clauses, "rpo", false),
-                    max_outages: self.positive(clauses, "max_outages"),
+                    slo: self.percent(c, "slo"),
+                    window_hours: self.hours(c, "window", true),
+                    rto_hours: self.hours(c, "rto", false),
+                    rpo_hours: self.hours(c, "rpo", false),
+                    max_outages: self.positive(c, "maxOutages"),
                     requires: Vec::new(),
                 };
                 self.model.services.push(service);
                 Node::Service(ServiceId(self.model.services.len() as u32 - 1))
             }
-            _ => {
+            Root::Scenario => {
                 let scenario = Scenario {
                     name: name.clone(),
                     label,
@@ -667,40 +1187,16 @@ impl Resolver {
                     fails: Vec::new(),
                     destroys: Vec::new(),
                     corrupts: Vec::new(),
-                    max_detection: self.hours(clauses, "max_detection", false),
+                    max_detection: self.hours(c, "maxDetection", false),
                 };
                 self.model.scenarios.push(scenario);
                 Node::Scenario(ScenarioId(self.model.scenarios.len() as u32 - 1))
             }
+            Root::Property => unreachable!("a property is not a node"),
         }
     }
 
-    fn collect_clauses<'a>(&mut self, d: &'a Decl, allowed: &[&str]) -> Clauses<'a> {
-        let mut map = HashMap::new();
-        for c in &d.clauses {
-            let name = c.name.name.as_str();
-            if !allowed.contains(&name) {
-                self.err(
-                    Code::UnknownClause,
-                    c.name.span,
-                    format!(
-                        "clause `{name}` is not valid on `{}`; expected one of {}",
-                        d.kind.name,
-                        allowed.join(", ")
-                    ),
-                );
-            } else if map.insert(name, c).is_some() {
-                self.err(
-                    Code::InvalidClause,
-                    c.name.span,
-                    format!("clause `{name}` is given twice"),
-                );
-            }
-        }
-        Clauses { map }
-    }
-
-    fn figures(&mut self, c: &Clauses, has_sla: bool) -> Figures {
+    fn figures(&mut self, c: &Fields, has_sla: bool) -> Figures {
         let mtbf = self.hours(c, "mtbf", true);
         Figures {
             sla: if has_sla {
@@ -711,20 +1207,20 @@ impl Resolver {
             estimate: self.percent(c, "estimate"),
             mtbf_hours: mtbf,
             mttr_hours: self.hours(c, "mttr", false),
-            max_repair_hours: self.hours(c, "max_repair", false),
+            max_repair_hours: self.hours(c, "maxRepair", false),
         }
     }
 
-    fn percent(&mut self, c: &Clauses, name: &str) -> Option<Ratio> {
-        let clause = c.map.get(name)?;
-        let parsed = match &clause.value {
-            Value::Num(text) => parse_percent(text),
+    fn percent(&mut self, c: &Fields, name: &str) -> Option<Ratio> {
+        let slot = c.get(name)?;
+        let parsed = match &slot.value.kind {
+            ValueKind::Num(text) => parse_percent(text),
             _ => None,
         };
         if parsed.is_none() {
             self.err(
                 Code::InvalidClause,
-                clause.value_span,
+                slot.value.span,
                 format!("`{name}` takes a percentage between 0 and 100, such as 99.95"),
             );
         }
@@ -732,64 +1228,56 @@ impl Resolver {
     }
 
     /// A number greater than 0, such as 4 or 0.5.
-    fn positive(&mut self, c: &Clauses, name: &str) -> Option<Ratio> {
-        let clause = c.map.get(name)?;
-        let parsed = match &clause.value {
-            Value::Num(text) => parse_decimal(text),
+    fn positive(&mut self, c: &Fields, name: &str) -> Option<Ratio> {
+        let slot = c.get(name)?;
+        let parsed = match &slot.value.kind {
+            ValueKind::Num(text) => parse_decimal(text),
             _ => None,
         }
         .filter(|n| !n.is_zero());
         if parsed.is_none() {
             self.err(
                 Code::InvalidClause,
-                clause.value_span,
+                slot.value.span,
                 format!("`{name}` takes a number greater than 0, such as 4 or 0.5"),
             );
         }
         parsed
     }
 
-    fn hours(&mut self, c: &Clauses, name: &str, nonzero: bool) -> Option<Ratio> {
-        let clause = c.map.get(name)?;
-        let parsed = match &clause.value {
-            Value::Dur(text) => parse_hours(text),
-            Value::Str(text) if parse_hours(text).is_some() => {
-                self.err(
-                    Code::InvalidClause,
-                    clause.value_span,
-                    format!("write the duration without quotes: `{name} {text}`"),
-                );
-                return None;
-            }
+    fn hours(&mut self, c: &Fields, name: &str, nonzero: bool) -> Option<Ratio> {
+        let slot = c.get(name)?;
+        let parsed = match &slot.value.kind {
+            ValueKind::Dur(text) => parse_hours(text),
             _ => None,
         }
         .filter(|h| !h.is_negative() && (!nonzero || !h.is_zero()));
         if parsed.is_none() {
             self.err(
                 Code::InvalidClause,
-                clause.value_span,
+                slot.value.span,
                 format!("`{name}` takes a duration such as 45m, 60s, 8760h or 30d"),
             );
         }
         parsed
     }
 
-    /// The `replication` clause with its `max_lag`. A mode that is wrong for the role's members
+    /// The `replication` field with its `maxLag`. A mode that is wrong for the role's members
     /// is for `check`, which knows them.
-    fn replication(&mut self, c: &Clauses) -> Option<ReplicationClause> {
-        let clause = c.map.get("replication")?;
+    fn replication(&mut self, c: &Fields) -> Option<ReplicationClause> {
+        let slot = c.get("replication")?;
         let word = self.word(c, "replication", Some(&["sync", "async", "none"]))?;
         let mode = match word.as_str() {
             "sync" => Replication::Sync,
             "none" => Replication::None,
-            _ => match self.hours(c, "max_lag", false) {
+            _ => match self.hours(c, "maxLag", false) {
                 Some(max_lag) => Replication::Async { max_lag },
                 None => {
-                    if !c.map.contains_key("max_lag") {
+                    if c.get("maxLag").is_none() {
                         self.err(
                             Code::MaxLagMissing,
-                            clause.name.span,
-                            "`replication async` needs a `max_lag`",
+                            slot.name_span,
+                            "`replication: \"async\"` needs a `maxLag`",
                         );
                     }
                     return None;
@@ -798,80 +1286,167 @@ impl Resolver {
         };
         Some(ReplicationClause {
             mode,
-            span: clause.name.span,
+            span: slot.name_span,
         })
     }
 
-    fn needs(&mut self, c: &Clauses) -> u32 {
-        let Some(clause) = c.map.get("needs") else {
+    fn needs(&mut self, c: &Fields) -> u32 {
+        let Some(slot) = c.get("needs") else {
             return 1;
         };
-        let n = match &clause.value {
-            Value::Num(text) if !text.contains('.') => text.parse::<u32>().ok().filter(|&n| n >= 1),
+        let n = match &slot.value.kind {
+            ValueKind::Num(text) if !text.contains('.') => {
+                text.parse::<u32>().ok().filter(|&n| n >= 1)
+            }
             _ => None,
         };
         n.unwrap_or_else(|| {
             self.err(
                 Code::InvalidClause,
-                clause.value_span,
+                slot.value.span,
                 "`needs` takes a whole number of at least 1",
             );
             1
         })
     }
 
-    fn word(&mut self, c: &Clauses, name: &str, allowed: Option<&[&str]>) -> Option<String> {
-        let clause = c.map.get(name)?;
-        let word = match &clause.value {
-            Value::Ident(s) => Some(s.clone()),
-            Value::Str(s) if allowed.is_none() => Some(s.clone()),
+    /// A string field, optionally one of a fixed set.
+    fn word(&mut self, c: &Fields, name: &str, allowed: Option<&[&str]>) -> Option<String> {
+        let slot = c.get(name)?;
+        let word = match &slot.value.kind {
+            ValueKind::Str(s) => Some(s.clone()),
             _ => None,
         }
         .filter(|w| allowed.is_none_or(|a| a.contains(&w.as_str())));
         if word.is_none() {
-            let hint = allowed.map_or("a word".to_string(), |a| format!("one of {}", a.join(", ")));
+            let hint = allowed.map_or("a quoted string".to_string(), |a| {
+                format!(
+                    "one of {}",
+                    a.iter()
+                        .map(|w| format!("\"{w}\""))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            });
             self.err(
                 Code::InvalidClause,
-                clause.value_span,
+                slot.value.span,
                 format!("`{name}` takes {hint}"),
             );
         }
         word
     }
 
-    /// Reads the relation clauses of one declaration into the model. Only the declaration
-    /// that owns its name does; the clauses are read in the order they are written, and
-    /// declarations in the order of the files, so a role's members are in the order of the
-    /// components that name it.
-    fn relations(&mut self, d: &Decl) {
-        let allowed = relation_clauses(&d.kind.name);
-        if allowed.is_empty() || self.first_decl.get(&d.id.name) != Some(&d.id.span) {
+    fn flag(&mut self, c: &Fields, name: &str) -> Option<bool> {
+        let slot = c.get(name)?;
+        let flag = match &slot.value.kind {
+            ValueKind::Bool(b) => Some(*b),
+            _ => None,
+        };
+        if flag.is_none() {
+            self.err(
+                Code::InvalidClause,
+                slot.value.span,
+                format!("`{name}` takes true or false"),
+            );
+        }
+        flag
+    }
+
+    // ---- relations ---------------------------------------------------------------------
+
+    /// Reads the relation fields of one declaration into the model, in the order they are
+    /// written. Only the declaration that owns its name does, and declarations go in the order
+    /// of the files, so a role's members are in the order of the components that name it.
+    fn relations(&mut self, c: &Const) {
+        if self.first_decl.get(&c.id.name) != Some(&c.id.span) {
             return;
         }
-        let Some(subject) = self.model.lookup(&d.id.name) else {
+        let Some(subject) = self.model.lookup(&c.id.name) else {
             return;
         };
+        let Some(key) = self.node_types.get(&c.id.name).cloned() else {
+            return;
+        };
+        let entry = self.registry.types[&key].clone();
         let mut seen = HashSet::new();
-        for clause in &d.clauses {
-            let name = clause.name.name.as_str();
-            if !allowed.contains(&name) || !seen.insert(name) {
-                continue;
-            }
-            let Value::List(items) = &clause.value else {
+        for (id, value) in &c.fields {
+            let Some(spec) = entry.root.field(&id.name) else {
                 continue;
             };
-            self.relation(subject, clause, items);
+            let Shape::Relation { to, word } = spec.shape else {
+                continue;
+            };
+            if !seen.insert(id.name.as_str()) {
+                continue;
+            }
+            let items = self.items(id, value, word);
+            let constraint = entry.constraint(&id.name).cloned();
+            self.relation(subject, id, &items, to, constraint.as_ref(), &entry.name);
         }
     }
 
-    /// The nodes a relation clause names, with their items. A name that is not declared, has
-    /// the wrong kind, or repeats an earlier item has its own error and is left out.
+    /// The names in the value of a relation field: one name, or a list of them, each possibly
+    /// wrapped in the word the field takes.
+    fn items(&mut self, field: &Ident, value: &Value, word: Option<&str>) -> Vec<RelItem> {
+        let mut out = Vec::new();
+        let list: Vec<&Value> = match &value.kind {
+            ValueKind::List(vs) => vs.iter().collect(),
+            _ => vec![value],
+        };
+        for v in list {
+            match &v.kind {
+                ValueKind::Name(n) => out.push(RelItem {
+                    name: Ident {
+                        name: n.clone(),
+                        span: v.span,
+                    },
+                    word: None,
+                    span: v.span,
+                }),
+                ValueKind::Call(p)
+                    if p.chain.is_empty()
+                        && p.call.args.len() == 1
+                        && matches!(p.call.args[0], Arg::Ident(_))
+                        && Some(p.call.name.name.as_str()) == word =>
+                {
+                    let Arg::Ident(target) = &p.call.args[0] else {
+                        unreachable!()
+                    };
+                    out.push(RelItem {
+                        name: target.clone(),
+                        word: Some(p.call.name.clone()),
+                        span: v.span,
+                    });
+                }
+                _ => {
+                    let wrap = word.map_or(String::new(), |w| format!(" or `{w}(Name)`"));
+                    self.err(
+                        Code::InvalidClause,
+                        v.span,
+                        format!(
+                            "`{}` takes a name{wrap}, or a list of them, as in `{0}: [A, B]`",
+                            field.name
+                        ),
+                    );
+                }
+            }
+        }
+        out
+    }
+
+    /// The nodes a relation field names, with their items. A name that is not declared, has
+    /// the wrong kind or repeats an earlier item has its own error and is left out. One of the
+    /// wrong type has its own error too, but stays: the reference is well formed, and leaving
+    /// it out would add a second diagnostic for the same mistake.
     fn targets<'a>(
         &mut self,
-        clause: &Clause,
-        items: &'a [ListItem],
-        kinds: &[&str],
-    ) -> Vec<(Node, &'a ListItem)> {
+        field: &Ident,
+        items: &'a [RelItem],
+        kinds: &[Root],
+        constraint: Option<&Constraint>,
+        owner: &str,
+    ) -> Vec<(Node, &'a RelItem)> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for item in items {
@@ -879,36 +1454,57 @@ impl Resolver {
                 self.err(
                     Code::InvalidClause,
                     item.name.span,
-                    format!(
-                        "`{}` is listed twice in `{}`",
-                        item.name.name, clause.name.name
-                    ),
+                    format!("`{}` is listed twice in `{}`", item.name.name, field.name),
                 );
-            } else if let Some(node) = self.node(&Arg::Ident(item.name.clone()), kinds) {
-                out.push((node, item));
+                continue;
             }
+            let Some(node) = self.node(&Arg::Ident(item.name.clone()), kinds) else {
+                continue;
+            };
+            if let Some(want) = constraint.and_then(|c| c.named.as_deref()) {
+                let have = &self.node_types[&item.name.name];
+                if !self.registry.is_a(have, want) {
+                    let message = format!(
+                        "`{}` is a {}, but `{}` of `{owner}` asks for a {}",
+                        item.name.name,
+                        self.registry.types[have].name,
+                        field.name,
+                        self.registry.types[want].name
+                    );
+                    self.err(Code::TypeMismatch, item.name.span, message);
+                }
+            }
+            out.push((node, item));
         }
         out
     }
 
-    fn relation(&mut self, subject: Node, clause: &Clause, items: &[ListItem]) {
-        match (subject, clause.name.name.as_str()) {
+    fn relation(
+        &mut self,
+        subject: Node,
+        field: &Ident,
+        items: &[RelItem],
+        kinds: &[Root],
+        constraint: Option<&Constraint>,
+        owner: &str,
+    ) {
+        match (subject, field.name.as_str()) {
             (Node::Domain(d), "in") => {
-                for (target, _) in self.targets(clause, items, &["domain"]) {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
                     if let Node::Domain(parent) = target {
                         self.model.domains[d.index()].parents.push(parent);
                     }
                 }
             }
             (Node::Component(c), "in") => {
-                for (target, _) in self.targets(clause, items, &["domain"]) {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
                     if let Node::Domain(domain) = target {
                         self.model.components[c.index()].placed.push(domain);
                     }
                 }
             }
             (Node::Component(c), "fulfils") => {
-                for (target, item) in self.targets(clause, items, &["role"]) {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     let Node::Role(r) = target else { continue };
                     let role = &mut self.model.roles[r.index()];
                     if !role.members.contains(&c) {
@@ -920,12 +1516,12 @@ impl Resolver {
                 }
             }
             (subject, "requires") => {
-                for (target, item) in self.targets(clause, items, &["role"]) {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     let Node::Role(target) = target else { continue };
                     let dep = Dep {
                         target,
                         soft: item.word.is_some(),
-                        span: item.span(),
+                        span: item.span,
                     };
                     match subject {
                         Node::Component(c) => self.model.components[c.index()].requires.push(dep),
@@ -935,18 +1531,18 @@ impl Resolver {
                     }
                 }
             }
-            (Node::Component(c), "backs_up") => {
+            (Node::Component(c), "backsUp") => {
                 let mut interval_checked = false;
-                for (target, item) in self.targets(clause, items, &["role"]) {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     let Node::Role(r) = target else { continue };
                     if !std::mem::replace(&mut interval_checked, true)
                         && self.model.component(c).backup_interval_hours.is_none()
                     {
                         self.err(
                             Code::BackupIntervalMissing,
-                            clause.name.span,
+                            field.span,
                             format!(
-                                "`backs_up` needs component `{}` to have a `backup_interval` clause",
+                                "`backsUp` needs component `{}` to have a `backupInterval` field",
                                 self.model.component(c).name
                             ),
                         );
@@ -954,7 +1550,7 @@ impl Resolver {
                     let role = &self.model.roles[r.index()];
                     if role.replication.is_none() {
                         let message = format!(
-                            "`backs_up` needs role `{}` to have a `replication` clause",
+                            "`backsUp` needs role `{}` to have a `replication` field",
                             role.name
                         );
                         self.err(Code::InvalidClause, item.name.span, message);
@@ -966,7 +1562,7 @@ impl Resolver {
                 }
             }
             (Node::Scenario(s), name @ ("fails" | "destroys")) => {
-                for (target, _) in self.targets(clause, items, &["domain", "component"]) {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
                     let basic = match target {
                         Node::Domain(d) => Basic::Domain(d),
                         Node::Component(c) => Basic::Component(c),
@@ -983,12 +1579,12 @@ impl Resolver {
                 }
             }
             (Node::Scenario(s), "corrupts") => {
-                for (target, item) in self.targets(clause, items, &["role"]) {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     let Node::Role(r) = target else { continue };
                     let role = self.model.role(r);
                     if role.replication.is_none() {
                         let message = format!(
-                            "`corrupts` needs role `{}` to have a `replication` clause",
+                            "`corrupts` needs role `{}` to have a `replication` field",
                             role.name
                         );
                         self.err(Code::InvalidClause, item.name.span, message);
@@ -1003,22 +1599,28 @@ impl Resolver {
         }
     }
 
+    // ---- checks and properties ---------------------------------------------------------
+
     fn predicate(&mut self, p: &Predicate) {
         let call = &p.call;
         let name = call.name.name.as_str();
-        if let Some(message) = removed_predicate(name) {
-            self.err(Code::UnknownPredicate, call.name.span, message);
+        if let Some(new) = old_name(&OLD_CHECKS, name) {
+            self.err(
+                Code::OldForm,
+                call.name.span,
+                format!("`{name}` is now written `{new}`"),
+            );
             return;
         }
         let (arity, methods): (usize, &[(&str, usize)]) = match name {
-            "survives" | "meets_rto" | "meets_rpo" => (2, &[]),
+            "survives" | "meetsRto" | "meetsRpo" => (2, &[]),
             "tolerates" => (2, &[("over", 1)]),
             _ if FORMS.contains(&name) => {
                 self.err(
                     Code::UnknownPredicate,
                     call.name.span,
                     format!(
-                        "`{name}` is a property form; write it after `property <Id> \"Label\"`"
+                        "`{name}` is a property form; write it as `holds: {name}(...)` of a `Property`"
                     ),
                 );
                 return;
@@ -1028,7 +1630,7 @@ impl Resolver {
                     Code::UnknownPredicate,
                     call.name.span,
                     format!(
-                        "unknown predicate `{name}`; expected survives, meets_rto, meets_rpo or tolerates"
+                        "unknown check `{name}`; expected survives, meetsRto, meetsRpo or tolerates"
                     ),
                 );
                 return;
@@ -1050,17 +1652,17 @@ impl Resolver {
             }
         }
         match name {
-            "meets_rpo" => {
+            "meetsRpo" => {
                 if let (Some(Node::Service(service)), Some(Node::Scenario(scenario))) = (
-                    self.node(&call.args[0], &["service"]),
-                    self.node(&call.args[1], &["scenario"]),
+                    self.node(&call.args[0], &[Root::Service]),
+                    self.node(&call.args[1], &[Root::Scenario]),
                 ) {
                     if self.model.service(service).rpo_hours.is_none() {
                         self.err(
                             Code::InvalidClause,
                             p.span,
                             format!(
-                                "`meets_rpo` needs service `{}` to have an `rpo` clause",
+                                "`meetsRpo` needs service `{}` to have an `rpo` field",
                                 self.model.service(service).name
                             ),
                         );
@@ -1073,17 +1675,17 @@ impl Resolver {
                     }
                 }
             }
-            "meets_rto" => {
+            "meetsRto" => {
                 if let (Some(Node::Service(service)), Some(Node::Scenario(scenario))) = (
-                    self.node(&call.args[0], &["service"]),
-                    self.node(&call.args[1], &["scenario"]),
+                    self.node(&call.args[0], &[Root::Service]),
+                    self.node(&call.args[1], &[Root::Scenario]),
                 ) {
                     if self.model.service(service).rto_hours.is_none() {
                         self.err(
                             Code::InvalidClause,
                             p.span,
                             format!(
-                                "`meets_rto` needs service `{}` to have an `rto` clause",
+                                "`meetsRto` needs service `{}` to have an `rto` field",
                                 self.model.service(service).name
                             ),
                         );
@@ -1098,8 +1700,8 @@ impl Resolver {
             }
             "survives" => {
                 if let (Some(Node::Service(service)), Some(Node::Scenario(scenario))) = (
-                    self.node(&call.args[0], &["service"]),
-                    self.node(&call.args[1], &["scenario"]),
+                    self.node(&call.args[0], &[Root::Service]),
+                    self.node(&call.args[1], &[Root::Scenario]),
                 ) {
                     self.model.assertions.push(Assertion::Survives {
                         service,
@@ -1109,7 +1711,7 @@ impl Resolver {
                 }
             }
             _ => {
-                let service = self.node(&call.args[0], &["service"]);
+                let service = self.node(&call.args[0], &[Root::Service]);
                 let n = match &call.args[1] {
                     Arg::Num { text, .. } if !text.contains('.') => text.parse::<u32>().ok(),
                     _ => None,
@@ -1125,29 +1727,21 @@ impl Resolver {
                     .chain
                     .iter()
                     .find(|c| c.name.name == "over" && c.args.len() == 1)
-                    .and_then(|c| match &c.args[0] {
-                        Arg::Ident(i) => Some(i.clone()),
-                        _ => None,
-                    });
+                    .and_then(|c| self.level_arg(&c.args[0]));
                 if let (Some(Node::Service(service)), Some(n)) = (service, n) {
-                    if let Some(level) = &over {
-                        if !self
-                            .model
-                            .domains
-                            .iter()
-                            .any(|d| d.level.as_deref() == Some(&level.name))
-                        {
+                    if let Some((level, span)) = &over {
+                        if !self.has_level(level) {
                             self.err(
                                 Code::UnknownReference,
-                                level.span,
-                                format!("no domain declares level `{}`", level.name),
+                                *span,
+                                format!("no domain declares level `{level}`"),
                             );
                         }
                     }
                     self.model.assertions.push(Assertion::Tolerates {
                         service,
                         n,
-                        over: over.map(|l| l.name),
+                        over: over.map(|(level, _)| level),
                         span: p.span,
                     });
                 }
@@ -1155,28 +1749,82 @@ impl Resolver {
         }
     }
 
-    fn property(&mut self, p: &PropertyDecl) {
-        let name = p.id.name.clone();
-        if let Some(&first) = self.first_decl.get(&name) {
-            let at = self.model.sources.location(first);
+    /// Whether some domain has this level, which its type decides.
+    fn has_level(&self, level: &str) -> bool {
+        self.model
+            .domains
+            .iter()
+            .any(|d| d.level.as_deref() == Some(level))
+    }
+
+    /// The level a `.over("...")` names, with where it is written. A bare word is the earlier
+    /// form.
+    fn level_arg(&mut self, arg: &Arg) -> Option<(String, Span)> {
+        match arg {
+            Arg::Str { text, span } => Some((text.clone(), *span)),
+            Arg::Ident(i) => {
+                self.err(
+                    Code::OldForm,
+                    i.span,
+                    format!("a level is a string; write `.over(\"{}\")`", i.name),
+                );
+                None
+            }
+            other => {
+                self.err(
+                    Code::WrongKind,
+                    other.span(),
+                    "`.over` takes a level name in quotes, such as `.over(\"zone\")`",
+                );
+                None
+            }
+        }
+    }
+
+    /// A declaration of type `Property`: its `label` and the form in `holds`.
+    fn property(&mut self, c: &Const) {
+        let name = c.id.name.clone();
+        let label = c
+            .fields
+            .iter()
+            .find_map(|(n, v)| match (&n.name[..], &v.kind) {
+                ("label", ValueKind::Str(s)) => Some(s.clone()),
+                _ => None,
+            });
+        let holds = c.fields.iter().find(|(n, _)| n.name == "holds");
+        let Some((_, form)) = holds else {
             self.err(
-                Code::DuplicateDeclaration,
-                p.id.span,
-                format!("`{name}` is already declared at {at}"),
+                Code::MissingField,
+                c.id.span,
+                format!("`{name}` needs a `holds` form such as `holds: singleActive(Role)`"),
+            );
+            return;
+        };
+        let ValueKind::Call(form) = &form.kind else {
+            self.err(
+                Code::InvalidClause,
+                form.span,
+                "`holds` takes a form such as `singleActive(Role)`",
+            );
+            return;
+        };
+        let call = &form.call;
+        let form_name = call.name.name.as_str();
+        if let Some(new) = old_name(&OLD_CHECKS, form_name) {
+            self.err(
+                Code::OldForm,
+                call.name.span,
+                format!("`{form_name}` is now written `{new}`"),
             );
             return;
         }
-        self.first_decl.insert(name.clone(), p.id.span);
-        let call = &p.form.call;
-        let form_name = call.name.name.as_str();
         let methods: &[&str] = match form_name {
-            "single_active" | "always" => &["faults", "over"],
-            "recovers" => &["faults", "over"],
+            "singleActive" | "always" | "recovers" => &["faults", "over"],
             _ => {
                 self.err(
                     Code::UnknownPredicate,
                     call.name.span,
-                    format!("unknown property form `{form_name}`; expected single_active, always or recovers"),
+                    format!("unknown property form `{form_name}`; expected singleActive, always or recovers"),
                 );
                 return;
             }
@@ -1184,7 +1832,7 @@ impl Resolver {
         let mut ok = self.arity(call, 1);
         let (mut faults, mut over) = (None, None);
         let mut seen: Vec<&str> = Vec::new();
-        for m in &p.form.chain {
+        for m in &form.chain {
             let method = m.name.name.as_str();
             if !methods.contains(&method) {
                 let expected = methods
@@ -1224,8 +1872,8 @@ impl Resolver {
         if !ok || call.args.len() != 1 {
             return;
         }
-        let form = match form_name {
-            "single_active" => self.failover_role(&call.args[0]).map(Form::SingleActive),
+        let parsed = match form_name {
+            "singleActive" => self.failover_role(&call.args[0]).map(Form::SingleActive),
             "always" => match &call.args[0] {
                 Arg::Expr(e) => self.cond(e).map(Form::Always),
                 other => {
@@ -1239,13 +1887,13 @@ impl Resolver {
             },
             _ => self.node(&call.args[0], STATE_KINDS).map(Form::Recovers),
         };
-        if let Some(form) = form {
+        if let Some(form_value) = parsed {
             self.model.properties.push(Property {
                 name,
-                label: p.label.clone(),
-                span: p.id.span,
-                form_span: p.form.span,
-                form,
+                label: label.unwrap_or_else(|| c.id.name.clone()),
+                span: c.id.span,
+                form_span: form.span,
+                form: form_value,
                 faults,
                 over,
             });
@@ -1268,35 +1916,23 @@ impl Resolver {
     }
 
     fn over_arg(&mut self, arg: &Arg) -> Option<Over> {
-        let Arg::Ident(level) = arg else {
-            self.err(
-                Code::WrongKind,
-                arg.span(),
-                "`.over` takes a level name or `partition`",
-            );
-            return None;
-        };
-        if level.name == PARTITION {
+        let (level, span) = self.level_arg(arg)?;
+        if level == PARTITION {
             return Some(Over::Partition);
         }
-        let declared = self
-            .model
-            .domains
-            .iter()
-            .any(|d| d.level.as_deref() == Some(&level.name));
-        if !declared {
+        if !self.has_level(&level) {
             self.err(
                 Code::UnknownReference,
-                level.span,
-                format!("no domain declares level `{}`", level.name),
+                span,
+                format!("no domain declares level `{level}`"),
             );
             return None;
         }
-        Some(Over::Level(level.name.clone()))
+        Some(Over::Level(level))
     }
 
     fn failover_role(&mut self, arg: &Arg) -> Option<RoleId> {
-        let Some(Node::Role(r)) = self.node(arg, &["role"]) else {
+        let Some(Node::Role(r)) = self.node(arg, &[Root::Role]) else {
             return None;
         };
         if !self.model.role(r).failover {
@@ -1304,7 +1940,7 @@ impl Resolver {
                 Code::WrongKind,
                 arg.span(),
                 format!(
-                    "role `{}` has no mode failover, so no member can be the active one",
+                    "role `{}` has no mode \"failover\", so no member can be the active one",
                     self.model.role(r).name
                 ),
             );
@@ -1350,12 +1986,15 @@ impl Resolver {
         ok
     }
 
-    /// Resolves an argument that must name a declaration of one of the given kinds.
-    fn node(&mut self, arg: &Arg, kinds: &[&str]) -> Option<Node> {
+    /// Resolves an argument that must name a declaration of one of the given roots.
+    fn node(&mut self, arg: &Arg, roots: &[Root]) -> Option<Node> {
         let Arg::Ident(id) = arg else {
             self.err(Code::WrongKind, arg.span(), "expected a name");
             return None;
         };
+        if self.poisoned.contains(&id.name) {
+            return None;
+        }
         let Some(node) = self.model.lookup(&id.name) else {
             self.err(
                 Code::UnknownReference,
@@ -1364,23 +2003,28 @@ impl Resolver {
             );
             return None;
         };
-        let kind = match node {
-            Node::Domain(_) => "domain",
-            Node::Component(_) => "component",
-            Node::Role(_) => "role",
-            Node::Service(_) => "service",
-            Node::Scenario(_) => "scenario",
+        let root = match node {
+            Node::Domain(_) => Root::Domain,
+            Node::Component(_) => Root::Component,
+            Node::Role(_) => Root::Role,
+            Node::Service(_) => Root::Service,
+            Node::Scenario(_) => Root::Scenario,
         };
-        if kinds.contains(&kind) {
+        if roots.contains(&root) {
             Some(node)
         } else {
             self.err(
                 Code::WrongKind,
                 id.span,
                 format!(
-                    "`{}` is a {kind}, expected a {}",
+                    "`{}` is a {}, expected a {}",
                     id.name,
-                    kinds.join(" or a ")
+                    root.word(),
+                    roots
+                        .iter()
+                        .map(|r| r.word())
+                        .collect::<Vec<_>>()
+                        .join(" or a ")
                 ),
             );
             None
@@ -1395,13 +2039,13 @@ mod tests {
     use crate::diag::has_errors;
 
     const BASE: &str = r#"
-domain Az1 "a" level zone
-domain Az2 "b" level zone
-component Db1 "db1" type vm  in Az1  fulfils Db primary, Plain
-component Db2 "db2" type vm  in Az2  fulfils Db
-role Db "db" needs 1 mode failover switchover 60s fencing on
-role Plain "plain" needs 1
-service S "s"  requires Db
+const Az1: Zone = { label: "a" }
+const Az2: Zone = { label: "b" }
+const Db1: Component = { label: "db1", type: "vm", in: Az1, fulfils: [primary(Db), Plain] }
+const Db2: Component = { label: "db2", type: "vm", in: Az2, fulfils: Db }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, fencing: true }
+const Plain: Role = { label: "plain", needs: 1 }
+const S: Service = { label: "s", requires: [Db] }
 "#;
 
     /// `code@line` of every error and the model, for a source made of `BASE` and `extra`.
@@ -1424,14 +2068,10 @@ service S "s"  requires Db
     fn the_three_forms_resolve_with_their_chains() {
         let (model, errs) = errors(
             r#"
-property A "a"
-  single_active(Db)
-property B "b"
-  always(up(S) and not down(Db1) or up(Az1))
-property C "c"
-  recovers(S).over(zone).faults(2)
-property D "d"
-  single_active(Db).over(partition)
+const A: Property = { label: "a", holds: singleActive(Db) }
+const B: Property = { label: "b", holds: always(up(S) and not down(Db1) or up(Az1)) }
+const C: Property = { label: "c", holds: recovers(S).over("zone").faults(2) }
+const D: Property = { label: "d", holds: singleActive(Db).over("partition") }
 "#,
         );
         assert!(errs.is_empty(), "{errs:?}");
@@ -1449,73 +2089,68 @@ property D "d"
     #[test]
     fn bad_properties_get_one_error_each() {
         let cases = [
-            ("property P \"p\"\n  never(Db)\n", "UnknownPredicate@2"),
-            ("property P \"p\"\n  single_active(Plain)\n", "WrongKind@2"),
-            ("property P \"p\"\n  single_active(Db1)\n", "WrongKind@2"),
+            (r#"const P: Property = { label: "p", holds: never(Db) }"#, "UnknownPredicate@1"),
+            (r#"const P: Property = { label: "p", holds: singleActive(Plain) }"#, "WrongKind@1"),
+            (r#"const P: Property = { label: "p", holds: singleActive(Db1) }"#, "WrongKind@1"),
+            (r#"const P: Property = { label: "p", holds: singleActive(Nope) }"#, "UnknownReference@1"),
+            (r#"const P: Property = { label: "p", holds: singleActive(Db, Db) }"#, "BadArity@1"),
+            (r#"const P: Property = { label: "p", holds: singleActive(Db).without(repair) }"#, "UnknownMethod@1"),
+            (r#"const P: Property = { label: "p", holds: recovers(S).faults(1).faults(2) }"#, "InvalidClause@1"),
+            (r#"const P: Property = { label: "p", holds: recovers(S).faults(one) }"#, "WrongKind@1"),
+            (r#"const P: Property = { label: "p", holds: recovers(S).over("region") }"#, "UnknownReference@1"),
+            (r#"const P: Property = { label: "p", holds: recovers(S).without(repair) }"#, "UnknownMethod@1"),
+            (r#"const P: Property = { label: "p", holds: always(up(S) and up(Nope)) }"#, "UnknownReference@1"),
             (
-                "property P \"p\"\n  single_active(Nope)\n",
-                "UnknownReference@2",
+                "const P: Property = { label: \"p\", holds: always(up(Scn)) }\nconst Scn: Scenario = { label: \"x\" }\n",
+                "WrongKind@1",
             ),
-            ("property P \"p\"\n  single_active(Db, Db)\n", "BadArity@2"),
-            (
-                "property P \"p\"\n  single_active(Db).without(repair)\n",
-                "UnknownMethod@2",
-            ),
-            (
-                "property P \"p\"\n  recovers(S).faults(1).faults(2)\n",
-                "InvalidClause@2",
-            ),
-            (
-                "property P \"p\"\n  recovers(S).faults(one)\n",
-                "WrongKind@2",
-            ),
-            (
-                "property P \"p\"\n  recovers(S).over(region)\n",
-                "UnknownReference@2",
-            ),
-            (
-                "property P \"p\"\n  recovers(S).without(repair)\n",
-                "UnknownMethod@2",
-            ),
-            (
-                "property P \"p\"\n  always(up(S) and up(Nope))\n",
-                "UnknownReference@2",
-            ),
-            (
-                "property P \"p\"\n  always(up(Scn))\nscenario Scn \"x\"\n",
-                "WrongKind@2",
-            ),
-            (
-                "property S \"p\"\n  recovers(S)\n",
-                "DuplicateDeclaration@1",
-            ),
-            ("single_active(Db)\n", "UnknownPredicate@1"),
+            (r#"const S: Property = { label: "p", holds: recovers(S) }"#, "DuplicateDeclaration@1"),
+            (r#"const P: Property = { label: "p" }"#, "MissingField@1"),
+            (r#"const P: Property = { label: "p", holds: Db }"#, "InvalidClause@1"),
+            ("singleActive(Db)", "UnknownPredicate@1"),
         ];
         for (extra, want) in cases {
-            let (_, errs) = errors(extra);
+            let (_, errs) = errors(&format!("{extra}\n"));
             assert_eq!(errs, [want], "{extra}");
         }
     }
 
     #[test]
     fn a_failover_role_needs_one_member() {
-        let (_, errs) = errors("role Two \"two\" needs 2 mode failover switchover 1m\ncomponent T1 \"t\" type vm  fulfils Two primary\ncomponent T2 \"t\" type vm  fulfils Two\n");
+        let (_, errs) = errors(
+            r#"const Two: Role = { label: "two", needs: 2, mode: "failover", switchover: 1m }
+const T1: Component = { label: "t", type: "vm", fulfils: primary(Two) }
+const T2: Component = { label: "t", type: "vm", fulfils: Two }
+"#,
+        );
         assert_eq!(errs, ["FailoverNeedsOne@1"]);
     }
 
     #[test]
-    fn fencing_is_a_failover_clause_with_two_values() {
-        let (_, errs) =
-            errors("role P2 \"p\" needs 1 fencing on\ncomponent P2c \"p\" type vm  fulfils P2\n");
+    fn fencing_is_a_failover_field_with_two_values() {
+        let (_, errs) = errors(
+            r#"const P2: Role = { label: "p", needs: 1, fencing: true }
+const P2c: Component = { label: "p", type: "vm", fulfils: P2 }
+"#,
+        );
         assert_eq!(errs, ["InvalidClause@1"]);
-        let (_, errs) = errors("role F \"f\" needs 1 mode failover switchover 1m fencing maybe\ncomponent Fc \"f\" type vm  fulfils F primary\n");
-        assert_eq!(errs, ["InvalidClause@1"]);
+        for bad in [r#""maybe""#, "on"] {
+            let (_, errs) = errors(&format!(
+                r#"const F: Role = {{ label: "f", needs: 1, mode: "failover", switchover: 1m, fencing: {bad} }}
+const Fc: Component = {{ label: "f", type: "vm", fulfils: primary(F) }}
+"#
+            ));
+            assert_eq!(errs, ["InvalidClause@1"], "{bad}");
+        }
     }
 
     #[test]
-    fn the_old_role_clause_name_is_an_unknown_clause() {
-        let (_, errs) =
-            errors("role Old \"o\" needs 1 mode failover rto 1m\ncomponent Oc \"o\" type vm  fulfils Old primary\n");
+    fn the_old_role_field_name_is_an_unknown_field() {
+        let (_, errs) = errors(
+            r#"const Old: Role = { label: "o", needs: 1, mode: "failover", rto: 1m }
+const Oc: Component = { label: "o", type: "vm", fulfils: primary(Old) }
+"#,
+        );
         assert!(
             errs.iter().any(|e| e.starts_with("UnknownClause@")),
             "{errs:?}"
@@ -1523,11 +2158,9 @@ property D "d"
     }
 
     #[test]
-    fn a_quoted_duration_is_one_error_that_shows_the_unquoted_form() {
-        let (model, diags) = load(vec![(
-            "t.infra".into(),
-            "component A \"a\" type vm mtbf \"720h\"\n".into(),
-        )]);
+    fn a_quoted_duration_is_one_error_at_the_value() {
+        let text = "const A: Component = { label: \"a\", type: \"vm\", mtbf: \"720h\" }\n";
+        let (model, diags) = load(vec![("t.infra".into(), text.into())]);
         let errors: Vec<_> = diags
             .iter()
             .filter(|d| d.severity() == crate::diag::Severity::Error)
@@ -1535,36 +2168,40 @@ property D "d"
         assert_eq!(errors.len(), 1, "{diags:?}");
         assert_eq!(errors[0].code, Code::InvalidClause);
         assert!(
-            errors[0].message.contains("mtbf 720h"),
+            errors[0].message.contains("takes a duration"),
             "{}",
             errors[0].message
         );
-        assert_eq!(model.sources.location(errors[0].span).col, 30);
+        assert_eq!(
+            model.sources.location(errors[0].span).col,
+            text.find("\"720h\"").unwrap() + 1
+        );
     }
 
     #[test]
     fn durations_are_written_with_the_unit_attached() {
-        let (_, errs) = errors("domain D \"d\" mtbf 1.5h mttr 30s\n");
+        let (_, errs) = errors("const D: Zone = { label: \"d\", mtbf: 1.5h, mttr: 30s }\n");
         assert!(errs.is_empty(), "{errs:?}");
-        for bad in ["mtbf 45min", "mtbf 45", "mtbf 45 m", "mtbf 1h30m"] {
-            let (_, errs) = errors(&format!("domain D \"d\" {bad}\n"));
+        for bad in ["mtbf: 45min", "mtbf: 45", "mtbf: 45 m", "mtbf: 1h30m"] {
+            let (_, errs) = errors(&format!("const D: Zone = {{ label: \"d\", {bad} }}\n"));
             assert!(!errs.is_empty(), "{bad}");
         }
     }
 
     #[test]
-    fn relation_clauses_fill_the_model_in_declaration_order() {
+    fn relation_fields_fill_the_model_in_declaration_order() {
         let (model, errs) = errors(
-            r#"domain Reg "r" level region
-component Far "f" type vm  in Reg, Az2  fulfils Plain, Db  requires Net soft
-component Nw "n" type vm  in Az1  fulfils Net, Needy
-component Dm "d" type db  in Az1  fulfils Data
-component Nas "n" type s3 backup_interval 1h  in Az1  backs_up Data
-role Net "n"
-role Data "d" replication none
-role Needy "n"  requires Db, Plain soft
-service Web "w"  requires Needy
-scenario Gone "g"  fails Az1  destroys Far, Db1
+            r#"const Reg: Region = { label: "r" }
+const Far: Component = { label: "f", type: "vm", in: [Reg, Az2], fulfils: [Plain, Db],
+  requires: [soft(Net)] }
+const Nw: Component = { label: "n", type: "vm", in: Az1, fulfils: [Net, Needy] }
+const Dm: Component = { label: "d", type: "db", in: Az1, fulfils: Data }
+const Nas: Component = { label: "n", type: "s3", backupInterval: 1h, in: Az1, backsUp: Data }
+const Net: Role = { label: "n" }
+const Data: Role = { label: "d", replication: "none" }
+const Needy: Role = { label: "n", requires: [Db, soft(Plain)] }
+const Web: Service = { label: "w", requires: [Needy] }
+const Gone: Scenario = { label: "g", fails: [Az1], destroys: [Far, Db1] }
 "#,
         );
         assert!(errs.is_empty(), "{errs:?}");
@@ -1607,71 +2244,66 @@ scenario Gone "g"  fails Az1  destroys Far, Db1
     }
 
     #[test]
-    fn a_bad_relation_clause_gets_one_error_each() {
+    fn a_bad_relation_field_gets_one_error_each() {
         let cases = [
             (
                 "a name that is not declared",
-                "component X \"x\" type vm  fulfils Nope\n",
+                "const X: Component = { label: \"x\", type: \"vm\", fulfils: Nope }\n",
                 "UnknownReference@1",
             ),
             (
                 "a name of the wrong kind",
-                "component X \"x\" type vm  in Db\n",
+                "const X: Component = { label: \"x\", type: \"vm\", in: Db }\n",
                 "WrongKind@1",
             ),
             (
                 "a role where a domain or component belongs",
-                "scenario Sc \"s\"  fails Plain\n",
+                "const Sc: Scenario = { label: \"s\", fails: [Plain] }\n",
                 "WrongKind@1",
             ),
             (
                 "a name twice in one list",
-                "component X \"x\" type vm  in Az1, Az1\n",
+                "const X: Component = { label: \"x\", type: \"vm\", in: [Az1, Az1] }\n",
                 "InvalidClause@1",
             ),
             (
                 "an unknown name and a good one",
-                "component X \"x\" type vm  in Nope, Az1\n",
+                "const X: Component = { label: \"x\", type: \"vm\", in: [Nope, Az1] }\n",
                 "UnknownReference@1",
             ),
             (
-                "a clause twice",
-                "component X \"x\" type vm  in Az1  in Az2\n",
+                "a field twice",
+                "const X: Component = { label: \"x\", type: \"vm\", in: Az1, in: Az2 }\n",
                 "InvalidClause@1",
             ),
             (
-                "a clause the kind does not take",
-                "role X \"x\"  in Az1\n",
+                "a field the type does not take",
+                "const X: Role = { label: \"x\", in: Az1 }\n",
                 "UnknownClause@1",
             ),
             (
-                "a domain with a role clause",
-                "domain X \"x\"  fulfils Db\n",
+                "a zone with a role field",
+                "const X: Zone = { label: \"x\", fulfils: Db }\n",
                 "UnknownClause@1",
             ),
             (
-                "a list on a value clause",
-                "component X \"x\" type vm sla 99, 98\n",
+                "a list on a value field",
+                "const X: Component = { label: \"x\", type: \"vm\", sla: [99, 98] }\n",
+                "InvalidClause@1",
+            ),
+            (
+                "the level, which only a type sets",
+                "const X: Zone = { label: \"x\", level: \"region\" }\n",
+                "InvalidClause@1",
+            ),
+            (
+                "a field with no value",
+                "const X: Component = { label: \"x\", type: \"vm\", in: }\n",
                 "Syntax@1",
             ),
             (
-                "a list on a value clause, a word",
-                "domain X \"x\" level zone, region\n",
-                "Syntax@1",
-            ),
-            (
-                "a clause with no names",
-                "component X \"x\" type vm  in\n",
-                "Syntax@1",
-            ),
-            (
-                "a trailing comma",
-                "component X \"x\" type vm  in Az1,\n",
-                "Syntax@1",
-            ),
-            (
-                "backs_up without a backup_interval",
-                "component X \"x\" type vm  backs_up Db\n",
+                "backsUp without a backupInterval",
+                "const X: Component = { label: \"x\", type: \"vm\", backsUp: Db }\n",
                 "BackupIntervalMissing@1",
             ),
         ];
@@ -1688,26 +2320,15 @@ scenario Gone "g"  fails Az1  destroys Far, Db1
     }
 
     #[test]
-    fn a_removed_predicate_is_one_error_that_names_its_clause() {
-        let cases = [
-            ("within(Az1, Az2)", "`in <Domain>` on the domain"),
-            ("placed(Db1, Az1)", "`in <Domain>` on the component"),
-            ("fulfils(Db1, Plain)", "`fulfils <Role>`"),
-            ("fulfils(Db1, Plain).primary()", "`fulfils <Role> primary`"),
-            ("requires(S, Plain)", "`requires <Role>`"),
-            ("requires(S, Plain).soft()", "`requires <Role> soft`"),
-            (
-                "fails(Nope, Az1)",
-                "`fails <Domain or Component>` on the scenario",
-            ),
-            (
-                "destroys(Nope, Az1)",
-                "`destroys <Domain or Component>` on the scenario",
-            ),
-            ("backs_up(Db1, Db)", "`backs_up <Role>` on the component"),
-            ("corrupts(Nope, Db)", "`corrupts <Role>` on the scenario"),
-        ];
-        for (call, replacement) in cases {
+    fn a_relation_predicate_is_an_unknown_check() {
+        for call in [
+            "within(Az1, Az2)",
+            "placed(Db1, Az1)",
+            "fulfils(Db1, Plain)",
+            "requires(S, Plain).soft()",
+            "fails(Nope, Az1)",
+            "backs_up(Db1, Db)",
+        ] {
             let (model, diags) = load(vec![("t.infra".into(), format!("{BASE}{call}\n"))]);
             let errors: Vec<_> = diags
                 .iter()
@@ -1715,25 +2336,25 @@ scenario Gone "g"  fails Az1  destroys Far, Db1
                 .collect();
             assert_eq!(errors.len(), 1, "{call}: {diags:?}");
             assert_eq!(errors[0].code, Code::UnknownPredicate, "{call}");
-            assert!(
-                errors[0].message.contains(replacement),
-                "{call}: {}",
-                errors[0].message
-            );
             assert_eq!(model.sources.location(errors[0].span).col, 1);
         }
     }
 
     #[test]
-    fn the_assertions_and_properties_stay_predicates() {
-        let (_, errs) = errors("survives(S, Gone)\nscenario Gone \"g\"  fails Az1\ntolerates(S, 1).over(zone)\nproperty P \"p\"\n  recovers(S)\n");
+    fn the_checks_and_properties_stay_predicates() {
+        let (_, errs) = errors(
+            "survives(S, Gone)\nconst Gone: Scenario = { label: \"g\", fails: [Az1] }\ntolerates(S, 1).over(\"zone\")\nconst P: Property = { label: \"p\", holds: recovers(S) }\n",
+        );
         assert!(errs.is_empty(), "{errs:?}");
     }
 
     #[test]
     fn partition_is_not_a_level_name() {
-        let (_, errs) = errors("domain Net \"n\" level partition\n");
-        assert_eq!(errs, ["InvalidClause@1"]);
+        let (_, errs) = errors(
+            "interface Net extends Domain { level: \"partition\" }\nconst N: Net = { label: \"n\" }\n",
+        );
+        // The domain that carries the level reports it, naming the type it came from.
+        assert_eq!(errs, ["InvalidClause@2"]);
     }
 
     #[test]

@@ -1,64 +1,66 @@
-// expect: slo Checkout met; outages Checkout met; survives(Checkout, LoseAz1) met; tolerates(Checkout, 1).over(zone) met; meets_rto(Checkout, LoseAz1) met; meets_rpo(Checkout, LoseAz1) met; meets_rto(Checkout, LoseTokyoData) unmet; meets_rpo(Checkout, LoseTokyoData) unmet; property NoSplitBrain met; property CheckoutSelfHeals met
+// expect: slo Checkout met; outages Checkout met; survives(Checkout, LoseAz1) met; tolerates(Checkout, 1).over("zone") met; meetsRto(Checkout, LoseAz1) met; meetsRpo(Checkout, LoseAz1) met; meetsRto(Checkout, LoseTokyoData) unmet; meetsRpo(Checkout, LoseTokyoData) unmet; property NoSplitBrain met; property CheckoutSelfHeals met
 // One model that exercises every key metric of docs/metrics.md: availability and SLO, outage
 // frequency, single points of failure, zone tolerance, failover safety, RTO and RPO.
-// The sla figures come from the built-in aws presets. Every estimate, mtbf, mttr, max_repair,
-// max_restore, max_lag and backup_interval is illustrative, not quoted from any vendor.
+// The sla figures come from the built-in aws presets. Every estimate, mtbf, mttr, maxRepair,
+// maxRestore, maxLag and backupInterval is illustrative, not quoted from any vendor.
 module shop.metrics
-import aws
+import { Route53HostedZone, Ec2Instance, NatGateway, S3Standard, ElbMultiAz, RdsMultiAz } from "aws"
 
 // ---- fault domains ----------------------------------------------------------------------
-domain Tokyo "ap-northeast-1"   level region  mtbf 43800h mttr 2h
-domain Az1   "ap-northeast-1a"  level zone    mtbf 8760h  mttr 4h  in Tokyo
-domain Az2   "ap-northeast-1c"  level zone    mtbf 8760h  mttr 4h  in Tokyo
-domain Osaka "ap-northeast-3"   level region  mtbf 43800h mttr 2h
+const Tokyo: Region = { label: "ap-northeast-1", mtbf: 43800h, mttr: 2h }
+const Az1: Zone = { label: "ap-northeast-1a", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const Az2: Zone = { label: "ap-northeast-1c", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const Osaka: Region = { label: "ap-northeast-3", mtbf: 43800h, mttr: 2h }
 
 // ---- components -------------------------------------------------------------------------
-component Dns   "Route 53"          scope global  from aws.Route53HostedZone  mtbf 8000h mttr 10m
-  fulfils Resolve
-component Lb    "ALB"               type lb  mtbf 8000h mttr 20m  in Tokyo  fulfils Ingress
-component App1  "app (1a)"          from aws.Ec2Instance  mtbf 720h mttr 45m max_repair 2h
-  in Az1  fulfils AppTier  requires EgressA
-component App2  "app (1c)"          from aws.Ec2Instance  mtbf 720h mttr 45m max_repair 2h
-  in Az2  fulfils AppTier  requires EgressB
-component NatA  "NAT gateway (1a)"  from aws.NatGateway  mtbf 4000h mttr 30m
-  in Az1  fulfils EgressA
-component NatB  "NAT gateway (1c)"  from aws.NatGateway  mtbf 4000h mttr 30m
-  in Az2  fulfils EgressB
-component Db1   "RDS primary (1a)"  type rdbms  mtbf 2000h mttr 1h  in Az1  fulfils Database primary
-component Db2   "RDS standby (1c)"  type rdbms  mtbf 2000h mttr 1h  in Az2  fulfils Database
-component Snap  "スナップショット (大阪)" from aws.S3Standard  backup_interval 1h max_restore 30m
-  in Osaka  backs_up Database
-component PayGw "payment gateway"   type external scope external  mtbf 4000h mttr 30m
-  fulfils Payment
+const Dns: Route53HostedZone = { label: "Route 53", scope: "global", mtbf: 8000h, mttr: 10m,
+  fulfils: Resolve }
+const Lb: Component = { label: "ALB", type: "lb", mtbf: 8000h, mttr: 20m, in: Tokyo,
+  fulfils: Ingress }
+const App1: Ec2Instance = { label: "app (1a)", mtbf: 720h, mttr: 45m, maxRepair: 2h, in: Az1,
+  fulfils: AppTier, requires: [EgressA] }
+const App2: Ec2Instance = { label: "app (1c)", mtbf: 720h, mttr: 45m, maxRepair: 2h, in: Az2,
+  fulfils: AppTier, requires: [EgressB] }
+const NatA: NatGateway = { label: "NAT gateway (1a)", mtbf: 4000h, mttr: 30m, in: Az1,
+  fulfils: EgressA }
+const NatB: NatGateway = { label: "NAT gateway (1c)", mtbf: 4000h, mttr: 30m, in: Az2,
+  fulfils: EgressB }
+const Db1: Component = { label: "RDS primary (1a)", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az1,
+  fulfils: primary(Database) }
+const Db2: Component = { label: "RDS standby (1c)", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az2,
+  fulfils: Database }
+const Snap: S3Standard = { label: "スナップショット (大阪)", backupInterval: 1h, maxRestore: 30m, in: Osaka,
+  backsUp: Database }
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+  mtbf: 4000h, mttr: 30m, fulfils: Payment }
 
 // ---- roles ------------------------------------------------------------------------------
-role Resolve  "名前解決"        needs 1
-role Ingress  "L7 負荷分散"     needs 1  from aws.ElbMultiAz
-role AppTier  "注文 API"        needs 1  requires Database
-role EgressA  "外向き通信 (1a)"  needs 1
-role EgressB  "外向き通信 (1c)"  needs 1
-role Database "注文 DB"         needs 1  mode failover  switchover 60s  fencing on
-  replication sync  from aws.RdsMultiAz
-role Payment  "決済"            needs 1
+const Resolve: Role = { label: "名前解決", needs: 1 }
+const Ingress: ElbMultiAz = { label: "L7 負荷分散", needs: 1 }
+const AppTier: Role = { label: "注文 API", needs: 1, requires: [Database] }
+const EgressA: Role = { label: "外向き通信 (1a)", needs: 1 }
+const EgressB: Role = { label: "外向き通信 (1c)", needs: 1 }
+const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", switchover: 60s,
+  fencing: true, replication: "sync" }
+const Payment: Role = { label: "決済", needs: 1 }
 
 // ---- service and its objectives -----------------------------------------------------------
-service Checkout "注文確定" slo 99.9 window 30d max_outages 20 rto 15m rpo 5m
-  requires Resolve, Ingress, AppTier, Database, Payment
+const Checkout: Service = { label: "注文確定", slo: 99.9, window: 30d, maxOutages: 20, rto: 15m,
+  rpo: 5m, requires: [Resolve, Ingress, AppTier, Database, Payment] }
 
 // ---- scenarios and assertions -------------------------------------------------------------
-scenario LoseAz1 "1a 全断"  fails Az1
+const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }
 
-scenario LoseTokyoData "東京リージョンのデータ喪失"  destroys Tokyo
+const LoseTokyoData: Scenario = { label: "東京リージョンのデータ喪失", destroys: [Tokyo] }
 
 survives(Checkout, LoseAz1)
-tolerates(Checkout, 1).over(zone)
-meets_rto(Checkout, LoseAz1)
-meets_rpo(Checkout, LoseAz1)
-meets_rto(Checkout, LoseTokyoData)
-meets_rpo(Checkout, LoseTokyoData)
+tolerates(Checkout, 1).over("zone")
+meetsRto(Checkout, LoseAz1)
+meetsRpo(Checkout, LoseAz1)
+meetsRto(Checkout, LoseTokyoData)
+meetsRpo(Checkout, LoseTokyoData)
 
-property NoSplitBrain "注文 DB の書き込み先は常に 1 つ"
-  single_active(Database)
+const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1 つ", holds: singleActive(Database) }
 
-property CheckoutSelfHeals "1 ゾーンの障害は修理なしで戻る"
-  recovers(Checkout).over(zone).faults(1)
+const CheckoutSelfHeals: Property = { label: "1 ゾーンの障害は修理なしで戻る",
+  holds: recovers(Checkout).over("zone").faults(1) }

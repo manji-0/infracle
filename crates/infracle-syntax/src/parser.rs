@@ -6,6 +6,8 @@ use crate::span::{FileId, Span};
 pub struct ParseError {
     pub span: Span,
     pub message: String,
+    /// The text is a form of the earlier grammar. The message shows the new form.
+    pub old_form: bool,
 }
 
 impl ParseError {
@@ -13,24 +15,50 @@ impl ParseError {
         ParseError {
             span,
             message: message.into(),
+            old_form: false,
+        }
+    }
+
+    fn old_form(span: Span, message: impl Into<String>) -> Self {
+        ParseError {
+            old_form: true,
+            ..ParseError::new(span, message)
         }
     }
 }
 
-/// The clauses whose value is a comma-separated list of names, each with the word that may
-/// follow a name (`fulfils Database primary`, `requires Session soft`).
-pub const RELATION_CLAUSES: [(&str, Option<&str>); 7] = [
-    ("in", None),
-    ("fulfils", Some("primary")),
-    ("requires", Some("soft")),
-    ("backs_up", None),
-    ("fails", None),
-    ("destroys", None),
-    ("corrupts", None),
+/// The words that began a declaration before the TypeScript-like notation. A line that starts
+/// with one is reported as one error that shows the new form.
+pub const OLD_DECLARATION_WORDS: [&str; 7] = [
+    "domain",
+    "component",
+    "role",
+    "service",
+    "scenario",
+    "profile",
+    "property",
 ];
 
-/// Words that end a clause list because they start the next statement.
-const STATEMENT_WORDS: [&str; 2] = ["module", "import"];
+/// Words that begin a statement, so that error recovery can resume at one.
+const STATEMENT_WORDS: [&str; 5] = ["module", "import", "export", "interface", "const"];
+
+fn old_declaration(word: &str, id: &str) -> String {
+    let new = match word {
+        "domain" => format!(
+            "const {id}: Domain = {{ label: \"...\", ... }}, with Region or Zone as the type for a level"
+        ),
+        "profile" => format!(
+            "interface {id} extends Component {{ ... }}, with Role or Domain for the other kinds"
+        ),
+        "property" => format!("const {id}: Property = {{ label: \"...\", holds: <form> }}"),
+        _ => {
+            let mut ty = word.to_string();
+            ty[..1].make_ascii_uppercase();
+            format!("const {id}: {ty} = {{ label: \"...\", ... }}")
+        }
+    };
+    format!("`{word} {id}` is the earlier declaration form; write `{new}`")
+}
 
 /// Parses one file. Errors do not stop the parse: the parser skips to the next line that
 /// starts a statement and goes on, so one run reports every syntax error.
@@ -94,11 +122,53 @@ impl Parser {
         t
     }
 
+    fn err_here<T>(&self, message: impl Into<String>) -> Result<T> {
+        Err(ParseError::new(self.here(), message))
+    }
+
+    /// Skips to the next line that starts a statement.
     fn recover(&mut self, start: usize) {
         if self.pos <= start {
             self.pos = start + 1;
         }
-        while self.pos < self.tokens.len() && !self.tokens[self.pos].first_on_line {
+        while self.pos < self.tokens.len() && !self.starts_statement(self.pos) {
+            self.pos += 1;
+        }
+    }
+
+    fn starts_statement(&self, at: usize) -> bool {
+        let t = &self.tokens[at];
+        let Tok::Ident(word) = &t.tok else {
+            return false;
+        };
+        if !t.first_on_line {
+            return false;
+        }
+        let next = self.tokens.get(at + 1).map(|t| &t.tok);
+        STATEMENT_WORDS.contains(&word.as_str())
+            || matches!(next, Some(Tok::LParen))
+            || (OLD_DECLARATION_WORDS.contains(&word.as_str())
+                && matches!(next, Some(Tok::Ident(_))))
+    }
+
+    /// Inside `{ }` after an error: skips to the `,` that ends the field, or to the `}`.
+    fn skip_field(&mut self) {
+        let mut depth = 0usize;
+        while let Some(t) = self.tokens.get(self.pos) {
+            if depth == 0 && self.starts_statement(self.pos) {
+                return;
+            }
+            match t.tok {
+                Tok::LBrace | Tok::LBracket | Tok::LParen => depth += 1,
+                Tok::RBracket | Tok::RParen => depth = depth.saturating_sub(1),
+                Tok::RBrace if depth == 0 => return,
+                Tok::RBrace => depth -= 1,
+                Tok::Comma if depth == 0 => {
+                    self.pos += 1;
+                    return;
+                }
+                _ => {}
+            }
             self.pos += 1;
         }
     }
@@ -107,7 +177,7 @@ impl Parser {
         if self.peek(0) == Some(want) {
             Ok(self.bump())
         } else {
-            Err(ParseError::new(self.here(), format!("expected {what}")))
+            self.err_here(format!("expected {what}"))
         }
     }
 
@@ -120,7 +190,7 @@ impl Parser {
                 };
                 Ok(Ident { name, span: t.span })
             }
-            _ => Err(ParseError::new(self.here(), format!("expected {what}"))),
+            _ => self.err_here(format!("expected {what}")),
         }
     }
 
@@ -139,11 +209,9 @@ impl Parser {
 
     fn statement(&mut self, out: &mut File) -> Result<()> {
         let Some(Tok::Ident(word)) = self.peek(0) else {
-            return Err(ParseError::new(
-                self.here(),
-                "expected a declaration or a predicate",
-            ));
+            return self.err_here("expected a declaration or a check");
         };
+        let word = word.clone();
         match (word.as_str(), self.peek(1)) {
             ("module", Some(Tok::Ident(_))) => {
                 let kw = self.bump();
@@ -156,194 +224,310 @@ impl Parser {
                     span: kw.span.to(span),
                 });
             }
-            ("import", Some(Tok::Ident(_))) => {
-                let kw = self.bump();
-                let (path, span) = self.dotted("a module path")?;
-                out.imports.push(Import {
-                    path,
-                    span: kw.span.to(span),
-                });
+            ("import", Some(Tok::LBrace)) => {
+                let import = self.import()?;
+                out.imports.push(import);
             }
-            ("property", Some(Tok::Ident(_))) => {
+            ("import", Some(Tok::Ident(module))) => {
+                return Err(ParseError::old_form(
+                    self.here(),
+                    format!(
+                        "`import {module}` is the earlier form; write `import {{ Type, ... }} from \"{module}\"`"
+                    ),
+                ));
+            }
+            ("export", Some(Tok::Ident(w))) if w == "interface" => {
                 self.bump();
-                let id = self.ident("a property name")?;
-                let label = self.label()?;
-                let at_form = matches!(self.peek(0), Some(Tok::Ident(_)))
-                    && self.peek(1) == Some(&Tok::LParen);
-                if !at_form {
-                    return Err(ParseError::new(
-                        self.here(),
-                        "expected a property form such as `single_active(Role)`",
-                    ));
+                let item = self.interface(true)?;
+                out.items.push(Item::Interface(item));
+            }
+            ("interface", Some(Tok::Ident(_))) => {
+                let item = self.interface(false)?;
+                out.items.push(Item::Interface(item));
+            }
+            ("const", Some(Tok::Ident(_))) => {
+                let item = self.constant()?;
+                out.items.push(Item::Const(item));
+            }
+            (w, Some(Tok::Ident(id))) if OLD_DECLARATION_WORDS.contains(&w) => {
+                let error = ParseError::old_form(self.here(), old_declaration(w, id));
+                if w == "property" {
+                    // The form on the lines after it belongs to the same old declaration.
+                    self.pos += 2;
+                    if matches!(self.peek(0), Some(Tok::Str(_))) {
+                        self.pos += 1;
+                    }
+                    if matches!(self.peek(0), Some(Tok::Ident(_)))
+                        && self.peek(1) == Some(&Tok::LParen)
+                    {
+                        let _ = self.predicate();
+                    }
                 }
-                let form = self.predicate()?;
-                out.items
-                    .push(Item::Property(PropertyDecl { id, label, form }));
+                return Err(error);
             }
             (_, Some(Tok::LParen)) => {
                 let predicate = self.predicate()?;
                 out.items.push(Item::Predicate(predicate));
             }
-            (_, Some(Tok::Ident(_))) => {
-                let decl = self.decl()?;
-                out.items.push(Item::Decl(decl));
-            }
-            _ => {
-                return Err(ParseError::new(
-                    self.here(),
-                    "expected a declaration or a predicate",
-                ))
-            }
+            _ => return self.err_here("expected a declaration or a check"),
         }
         Ok(())
     }
 
-    fn decl(&mut self) -> Result<Decl> {
-        let kind = self.ident("a declaration kind")?;
-        let id = self.ident("an identifier")?;
-        let (label, label_span) = self.label_with_span()?;
-        let mut span = kind.span.to(label_span);
-        let mut clauses = Vec::new();
-        while self.starts_clause() {
-            let name = self.ident("a clause name")?;
-            let relation = RELATION_CLAUSES.iter().find(|(n, _)| *n == name.name);
-            let (value, value_span) = if let Some((_, word)) = relation {
-                self.names(&name, *word)?
-            } else {
-                let parsed = self.value(&name)?;
-                self.stray_commas(&name);
-                parsed
-            };
-            span = span.to(value_span);
-            clauses.push(Clause {
-                name,
-                value,
-                value_span,
-            });
-        }
-        Ok(Decl {
-            kind,
-            id,
-            label,
-            clauses,
-            span,
-        })
-    }
-
-    /// The value of a clause that is not a relation: a word, a dotted path, a string or a number.
-    fn value(&mut self, name: &Ident) -> Result<(Value, Span)> {
-        Ok(match self.peek(0) {
-            Some(Tok::Ident(_)) => {
-                let (path, span) = self.dotted("a clause value")?;
-                let v = if path.contains('.') {
-                    Value::Path(path)
-                } else {
-                    Value::Ident(path)
-                };
-                (v, span)
-            }
-            Some(Tok::Str(_) | Tok::Num(_) | Tok::Dur(_)) => {
-                let t = self.bump();
-                let v = match t.tok {
-                    Tok::Str(s) => Value::Str(s),
-                    Tok::Num(s) => Value::Num(s),
-                    Tok::Dur(s) => Value::Dur(s),
-                    _ => unreachable!(),
-                };
-                (v, t.span)
-            }
-            _ => {
-                return Err(ParseError::new(
-                    self.here(),
-                    format!("clause `{}` needs a value", name.name),
-                ))
-            }
-        })
-    }
-
-    /// The names of a relation clause: `A`, `A, B`, or `A primary, B` where the clause has a
-    /// word. Any other identifier after a name starts the next clause.
-    fn names(&mut self, clause: &Ident, word: Option<&str>) -> Result<(Value, Span)> {
-        let mut items: Vec<ListItem> = Vec::new();
-        loop {
-            let what = if items.is_empty() {
-                format!("clause `{}` needs a name", clause.name)
-            } else {
-                "expected a name after `,`".to_string()
-            };
-            let name = match self.peek(0) {
-                Some(Tok::Ident(_)) => self.ident("a name")?,
-                _ => return Err(ParseError::new(self.here(), what)),
-            };
-            let word = match (self.peek(0), word) {
-                (Some(Tok::Ident(w)), Some(m)) if w == m => Some(self.ident("a word")?),
-                _ => None,
-            };
-            items.push(ListItem { name, word });
+    /// `import { A, B } from "module"`
+    fn import(&mut self) -> Result<Import> {
+        let kw = self.bump();
+        self.expect(&Tok::LBrace, "`{`")?;
+        let mut names = Vec::new();
+        while self.peek(0) != Some(&Tok::RBrace) {
+            names.push(self.ident("a type name")?);
             if self.peek(0) == Some(&Tok::Comma) {
                 self.bump();
-            } else {
-                break;
+            } else if self.peek(0) != Some(&Tok::RBrace) {
+                return self.err_here("expected `,` or `}`");
             }
         }
-        let span = items[0].name.span.to(items[items.len() - 1].span());
-        Ok((Value::List(items), span))
-    }
-
-    /// A `,` after the value of a clause that takes one value is an error, but the
-    /// declaration is kept: the parser reports it, skips the extra values and goes on.
-    fn stray_commas(&mut self, clause: &Ident) {
-        if self.peek(0) != Some(&Tok::Comma) {
-            return;
+        self.bump();
+        if !self.at_word("from") {
+            return self.err_here("expected `from`");
         }
-        self.errors.push(ParseError::new(
-            self.here(),
-            format!(
-                "clause `{}` takes one value; only `in`, `fulfils`, `requires`, `backs_up`, `fails`, `destroys` and `corrupts` take a list",
-                clause.name
-            ),
-        ));
-        while self.peek(0) == Some(&Tok::Comma) {
-            self.bump();
-            if matches!(
-                self.peek(0),
-                Some(Tok::Ident(_) | Tok::Str(_) | Tok::Num(_) | Tok::Dur(_))
-            ) {
-                self.bump();
-            }
-        }
-    }
-
-    fn label(&mut self) -> Result<String> {
-        Ok(self.label_with_span()?.0)
-    }
-
-    fn label_with_span(&mut self) -> Result<(String, Span)> {
-        match self.peek(0) {
+        self.bump();
+        let (module, module_span) = match self.peek(0) {
             Some(Tok::Str(_)) => {
                 let t = self.bump();
-                let Tok::Str(label) = t.tok else {
-                    unreachable!()
-                };
-                Ok((label, t.span))
+                let Tok::Str(m) = t.tok else { unreachable!() };
+                (m, t.span)
             }
-            _ => Err(ParseError::new(self.here(), "expected a quoted label")),
+            _ => return self.err_here("expected a quoted module name such as \"aws\""),
+        };
+        Ok(Import {
+            names,
+            module,
+            module_span,
+            span: kw.span.to(module_span),
+        })
+    }
+
+    /// `interface Id extends Parent { name = value  name: type ... }`. Fields may be separated
+    /// by `,`, and need not be.
+    fn interface(&mut self, exported: bool) -> Result<Interface> {
+        let kw = self.bump();
+        let id = self.ident("an interface name")?;
+        if !self.at_word("extends") {
+            return self.err_here(format!(
+                "an interface extends a type; write `interface {} extends Component {{ ... }}`",
+                id.name
+            ));
+        }
+        self.bump();
+        let extends = self.ident("a type name")?;
+        self.expect(&Tok::LBrace, "`{`")?;
+        let mut fields = Vec::new();
+        let close = loop {
+            match self.peek(0) {
+                Some(Tok::RBrace) => break self.bump(),
+                None => return self.err_here("expected `}` to close the interface"),
+                Some(_) if self.starts_statement(self.pos) => {
+                    return self.err_here("expected `}` to close the interface")
+                }
+                _ => {}
+            }
+            match self.interface_field() {
+                Ok(f) => fields.push(f),
+                Err(e) => {
+                    self.errors.push(e);
+                    self.skip_field();
+                }
+            }
+            if self.peek(0) == Some(&Tok::Comma) {
+                self.bump();
+            }
+        };
+        Ok(Interface {
+            span: kw.span.to(close.span),
+            id,
+            extends,
+            exported,
+            fields,
+        })
+    }
+
+    fn interface_field(&mut self) -> Result<Field> {
+        let name = self.ident("a field name")?;
+        match self.peek(0) {
+            Some(Tok::Eq) => {
+                self.bump();
+                Ok(Field::Default(name, self.value()?))
+            }
+            Some(Tok::Colon) => {
+                self.bump();
+                Ok(Field::Constraint(name, self.type_expr()?))
+            }
+            _ => self.err_here(format!(
+                "expected `=` for a default or `:` for a constraint after `{}`",
+                name.name
+            )),
         }
     }
 
-    /// A clause starts at an identifier that does not begin the next statement: not a
-    /// predicate call, not `module` or `import`, and not `<kind> <Id> "Label"`.
-    fn starts_clause(&self) -> bool {
-        let Some(Tok::Ident(name)) = self.peek(0) else {
-            return false;
-        };
-        if STATEMENT_WORDS.contains(&name.as_str()) {
-            return false;
+    /// `"vm"`, `"a" | "b"`, `Zone`, or `Duration`, `number`, `string`, `boolean`.
+    fn type_expr(&mut self) -> Result<TypeExpr> {
+        if let Some(Tok::Ident(w)) = self.peek(0) {
+            if w != "true" && w != "false" {
+                let id = self.ident("a type")?;
+                if self.peek(0) == Some(&Tok::Pipe) {
+                    return self.err_here("a union holds literals only, such as `\"a\" | \"b\"`");
+                }
+                return Ok(match Kind::parse(&id.name) {
+                    Some(k) => TypeExpr::Kind(k, id.span),
+                    None => TypeExpr::Named(id),
+                });
+            }
         }
-        !matches!(
-            (self.peek(1), self.peek(2)),
-            (Some(Tok::LParen), _) | (Some(Tok::Ident(_)), Some(Tok::Str(_)))
-        )
+        let mut literals = vec![self.literal()?];
+        while self.peek(0) == Some(&Tok::Pipe) {
+            self.bump();
+            literals.push(self.literal()?);
+        }
+        Ok(if literals.len() == 1 {
+            TypeExpr::Literal(literals.remove(0))
+        } else {
+            TypeExpr::Union(literals)
+        })
+    }
+
+    fn literal(&mut self) -> Result<Value> {
+        match self.peek(0) {
+            Some(Tok::Str(_) | Tok::Num(_) | Tok::Dur(_)) => {
+                let t = self.bump();
+                let kind = match t.tok {
+                    Tok::Str(s) => ValueKind::Str(s),
+                    Tok::Num(s) => ValueKind::Num(s),
+                    Tok::Dur(s) => ValueKind::Dur(s),
+                    _ => unreachable!(),
+                };
+                Ok(Value { kind, span: t.span })
+            }
+            Some(Tok::Ident(w)) if w == "true" || w == "false" => {
+                let t = self.bump();
+                Ok(Value {
+                    kind: ValueKind::Bool(matches!(&t.tok, Tok::Ident(w) if w == "true")),
+                    span: t.span,
+                })
+            }
+            _ => self.err_here(
+                "expected a type: a literal such as `\"vm\"`, a union of literals, a type name, or Duration, number, string or boolean",
+            ),
+        }
+    }
+
+    /// `const Id: Type = { name: value, ... }`
+    fn constant(&mut self) -> Result<Const> {
+        let kw = self.bump();
+        let id = self.ident("a name")?;
+        if self.peek(0) != Some(&Tok::Colon) {
+            return self.err_here(format!(
+                "a declaration names its type; write `const {}: Type = {{ ... }}`",
+                id.name
+            ));
+        }
+        self.bump();
+        let ty = self.ident("a type name")?;
+        self.expect(&Tok::Eq, "`=`")?;
+        self.expect(&Tok::LBrace, "`{`")?;
+        let mut fields = Vec::new();
+        let close = loop {
+            match self.peek(0) {
+                Some(Tok::RBrace) => break self.bump(),
+                None => return self.err_here("expected `}` to close the declaration"),
+                Some(_) if self.starts_statement(self.pos) => {
+                    return self.err_here("expected `}` to close the declaration")
+                }
+                _ => {}
+            }
+            match self.const_field() {
+                Ok(f) => {
+                    fields.push(f);
+                    match self.peek(0) {
+                        Some(Tok::Comma) => {
+                            self.bump();
+                        }
+                        Some(Tok::RBrace) => {}
+                        _ => {
+                            self.errors
+                                .push(ParseError::new(self.here(), "expected `,` or `}`"));
+                            self.skip_field();
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.errors.push(e);
+                    self.skip_field();
+                }
+            }
+        };
+        Ok(Const {
+            span: kw.span.to(close.span),
+            id,
+            ty,
+            fields,
+        })
+    }
+
+    fn const_field(&mut self) -> Result<(Ident, Value)> {
+        let name = self.ident("a field name")?;
+        if self.peek(0) != Some(&Tok::Colon) {
+            return self.err_here(format!(
+                "expected `:` after `{}`; a field is written `{}: value`",
+                name.name, name.name
+            ));
+        }
+        self.bump();
+        Ok((name, self.value()?))
+    }
+
+    /// A string, number, duration, `true`, `false`, name, `[list]` or `call(...)`.
+    fn value(&mut self) -> Result<Value> {
+        match self.peek(0) {
+            Some(Tok::Str(_) | Tok::Num(_) | Tok::Dur(_)) => self.literal(),
+            Some(Tok::Ident(w))
+                if (w == "true" || w == "false") && self.peek(1) != Some(&Tok::LParen) =>
+            {
+                self.literal()
+            }
+            Some(Tok::Ident(_)) if self.peek(1) == Some(&Tok::LParen) => {
+                let p = self.predicate()?;
+                Ok(Value {
+                    span: p.span,
+                    kind: ValueKind::Call(p),
+                })
+            }
+            Some(Tok::Ident(_)) => {
+                let id = self.ident("a value")?;
+                Ok(Value {
+                    kind: ValueKind::Name(id.name),
+                    span: id.span,
+                })
+            }
+            Some(Tok::LBracket) => {
+                let open = self.bump();
+                let mut items = Vec::new();
+                while self.peek(0) != Some(&Tok::RBracket) {
+                    items.push(self.value()?);
+                    if self.peek(0) == Some(&Tok::Comma) {
+                        self.bump();
+                    } else if self.peek(0) != Some(&Tok::RBracket) {
+                        return self.err_here("expected `,` or `]`");
+                    }
+                }
+                let close = self.bump();
+                Ok(Value {
+                    kind: ValueKind::List(items),
+                    span: open.span.to(close.span),
+                })
+            }
+            _ => self.err_here("expected a value"),
+        }
     }
 
     fn predicate(&mut self) -> Result<Predicate> {
@@ -360,7 +544,7 @@ impl Parser {
     }
 
     fn call(&mut self) -> Result<Call> {
-        let name = self.ident("a predicate or method name")?;
+        let name = self.ident("a check or method name")?;
         self.expect(&Tok::LParen, "`(`")?;
         let takes_condition = name.name == "always";
         let mut args = Vec::new();
@@ -378,7 +562,14 @@ impl Parser {
                         };
                         Arg::Num { text, span: t.span }
                     }
-                    _ => return Err(ParseError::new(self.here(), "expected an argument")),
+                    Some(Tok::Str(_)) => {
+                        let t = self.bump();
+                        let Tok::Str(text) = t.tok else {
+                            unreachable!()
+                        };
+                        Arg::Str { text, span: t.span }
+                    }
+                    _ => return self.err_here("expected an argument"),
                 });
                 if self.peek(0) == Some(&Tok::Comma) {
                     self.bump();
@@ -473,116 +664,138 @@ mod tests {
         parse(FileId(0), text)
     }
 
+    fn only_const(f: &File) -> &Const {
+        let Item::Const(c) = &f.items[0] else {
+            panic!("not a const: {:?}", f.items[0])
+        };
+        c
+    }
+
+    fn kind(v: &Value) -> &ValueKind {
+        &v.kind
+    }
+
     #[test]
-    fn parses_decl_predicate_and_chain() {
+    fn parses_a_const_with_every_value_form() {
         let (f, errs) = parse_str(
-            "module a.b\nrole R \"r\" needs 1 mode failover switchover 60s\nsurvives(S, C).over(zone)\ntolerates(S, 2).over(zone)\n",
+            "const App1: Ec2Instance = { label: \"app\", mtbf: 720h, sla: 99.5, fencing: true,\n  in: Az1, requires: [EgressA, soft(Session)], fulfils: primary(Db), }\n",
+        );
+        assert!(errs.is_empty(), "{errs:?}");
+        let c = only_const(&f);
+        assert_eq!(
+            (c.id.name.as_str(), c.ty.name.as_str()),
+            ("App1", "Ec2Instance")
+        );
+        let fields: Vec<_> = c.fields.iter().map(|(n, _)| n.name.as_str()).collect();
+        assert_eq!(
+            fields,
+            ["label", "mtbf", "sla", "fencing", "in", "requires", "fulfils"]
+        );
+        assert_eq!(kind(&c.fields[0].1), &ValueKind::Str("app".into()));
+        assert_eq!(kind(&c.fields[1].1), &ValueKind::Dur("720h".into()));
+        assert_eq!(kind(&c.fields[2].1), &ValueKind::Num("99.5".into()));
+        assert_eq!(kind(&c.fields[3].1), &ValueKind::Bool(true));
+        assert_eq!(kind(&c.fields[4].1), &ValueKind::Name("Az1".into()));
+        let ValueKind::List(items) = kind(&c.fields[5].1) else {
+            panic!()
+        };
+        assert_eq!(items.len(), 2);
+        assert!(matches!(&items[1].kind, ValueKind::Call(p) if p.call.name.name == "soft"));
+        assert!(
+            matches!(kind(&c.fields[6].1), ValueKind::Call(p) if p.call.name.name == "primary")
+        );
+    }
+
+    #[test]
+    fn an_interface_has_defaults_and_constraints() {
+        let (f, errs) = parse_str(
+            "export interface Rdbms extends Component {\n  label = \"r\"\n  sla = 99.5,\n  type: \"rdbms\"\n  mode: \"failover\" | \"quorum\"\n  in: Zone\n  mtbf: Duration\n  needs: number\n}\n",
+        );
+        assert!(errs.is_empty(), "{errs:?}");
+        let Item::Interface(i) = &f.items[0] else {
+            panic!()
+        };
+        assert!(i.exported);
+        assert_eq!(
+            (i.id.name.as_str(), i.extends.name.as_str()),
+            ("Rdbms", "Component")
+        );
+        assert_eq!(i.fields.len(), 7);
+        assert!(matches!(&i.fields[0], Field::Default(n, _) if n.name == "label"));
+        assert!(matches!(
+            &i.fields[2],
+            Field::Constraint(_, TypeExpr::Literal(_))
+        ));
+        assert!(matches!(&i.fields[3], Field::Constraint(_, TypeExpr::Union(u)) if u.len() == 2));
+        assert!(
+            matches!(&i.fields[4], Field::Constraint(_, TypeExpr::Named(n)) if n.name == "Zone")
+        );
+        assert!(matches!(
+            &i.fields[5],
+            Field::Constraint(_, TypeExpr::Kind(Kind::Duration, _))
+        ));
+        assert!(matches!(
+            &i.fields[6],
+            Field::Constraint(_, TypeExpr::Kind(Kind::Number, _))
+        ));
+    }
+
+    #[test]
+    fn module_import_and_checks_parse_in_any_order_without_newlines_meaning_anything() {
+        let (f, errs) = parse_str(
+            "module a.b\nimport { A, B } from \"aws\"\nsurvives(S, C)\ntolerates(S, 2).over(\"zone\") meetsRto(S, C)\n",
         );
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(f.module.unwrap().path, "a.b");
-        let Item::Decl(d) = &f.items[0] else { panic!() };
-        assert_eq!(d.clauses.len(), 3);
-        assert_eq!(d.clauses[2].value, Value::Dur("60s".into()));
+        let names: Vec<_> = f.imports[0].names.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(
+            (names, f.imports[0].module.as_str()),
+            (vec!["A", "B"], "aws")
+        );
+        assert_eq!(f.items.len(), 3);
         let Item::Predicate(p) = &f.items[1] else {
             panic!()
         };
         assert_eq!(p.chain[0].name.name, "over");
-        let Item::Predicate(p) = &f.items[2] else {
-            panic!()
-        };
+        assert!(matches!(&p.chain[0].args[0], Arg::Str { text, .. } if text == "zone"));
         assert!(matches!(&p.call.args[1], Arg::Num { text, .. } if text == "2"));
     }
 
     #[test]
-    fn clauses_may_continue_on_the_next_line_and_stop_at_the_next_decl() {
-        let (f, errs) = parse_str("component A \"a\" type vm\n  sla 99.5\ncomponent B \"b\"\n");
-        assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(f.items.len(), 2);
-        let Item::Decl(d) = &f.items[0] else { panic!() };
-        assert_eq!(d.clauses.len(), 2);
-    }
-
-    #[test]
-    fn a_clause_value_may_be_a_dotted_path() {
+    fn a_declaration_without_a_type_is_one_error() {
         let (f, errs) =
-            parse_str("role R \"r\" from aws.RdsMultiAz needs 1\ncomponent C \"c\" from P\n");
-        assert!(errs.is_empty(), "{errs:?}");
-        let Item::Decl(d) = &f.items[0] else { panic!() };
-        assert_eq!(d.clauses[0].value, Value::Path("aws.RdsMultiAz".into()));
-        assert_eq!(d.clauses.len(), 2);
-        let Item::Decl(d) = &f.items[1] else { panic!() };
-        assert_eq!(d.clauses[0].value, Value::Ident("P".into()));
-    }
-
-    /// The names of a list clause, each with its word.
-    fn list(v: &Value) -> Vec<(String, Option<String>)> {
-        let Value::List(items) = v else {
-            panic!("not a list: {v:?}")
-        };
-        items
-            .iter()
-            .map(|i| (i.name.name.clone(), i.word.as_ref().map(|w| w.name.clone())))
-            .collect()
-    }
-
-    #[test]
-    fn relation_clauses_take_comma_lists_with_the_words_primary_and_soft() {
-        let (f, errs) = parse_str(
-            "component C \"c\" type vm in Az1, Az2 fulfils Db primary, Web requires Net soft, Dns\nrole R \"r\"\n",
-        );
-        assert!(errs.is_empty(), "{errs:?}");
-        let Item::Decl(d) = &f.items[0] else { panic!() };
-        let clauses: Vec<_> = d.clauses.iter().map(|c| c.name.name.as_str()).collect();
-        assert_eq!(clauses, ["type", "in", "fulfils", "requires"]);
-        assert_eq!(list(&d.clauses[1].value).len(), 2);
-        assert_eq!(
-            list(&d.clauses[2].value),
-            [("Db".into(), Some("primary".into())), ("Web".into(), None)]
-        );
-        assert_eq!(
-            list(&d.clauses[3].value),
-            [("Net".into(), Some("soft".into())), ("Dns".into(), None)]
-        );
-        assert_eq!(f.items.len(), 2);
-    }
-
-    #[test]
-    fn a_word_belongs_to_one_clause_only() {
-        // `soft` after a `fulfils` name is not a word: it starts a clause, which has no value.
-        let (_, errs) = parse_str("component C \"c\" fulfils Db soft\n");
+            parse_str("const A = { label: \"a\", in: Az1 }\nconst B: Role = { label: \"b\" }\n");
         assert_eq!(errs.len(), 1, "{errs:?}");
-        let (f, errs) = parse_str("component C \"c\" in Az1 fulfils Db primary\n");
-        assert!(errs.is_empty(), "{errs:?}");
-        let Item::Decl(d) = &f.items[0] else { panic!() };
-        assert_eq!(list(&d.clauses[0].value), [("Az1".into(), None)]);
+        assert!(errs[0].message.contains("const A: Type"), "{errs:?}");
+        assert_eq!(f.items.len(), 1);
     }
 
     #[test]
-    fn a_list_ends_where_the_next_statement_starts() {
-        let (f, errs) = parse_str(
-            "service S \"s\" requires A, B\nsurvives(S, X)\nscenario X \"x\" fails A\nmodule m\n",
-        );
-        assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(f.items.len(), 3);
-        assert!(f.module.is_some());
-    }
-
-    #[test]
-    fn a_comma_after_a_value_clause_is_one_error_and_the_declaration_is_kept() {
-        let (f, errs) = parse_str("component C \"c\" sla 99.9, 99.5 type vm\nrole R \"r\"\n");
+    fn fields_of_a_declaration_are_separated_by_commas() {
+        let (f, errs) = parse_str("const A: Role = { label: \"a\" needs: 1 }\nconst B: Role = { label: \"b\", needs: 2, }\n");
         assert_eq!(errs.len(), 1, "{errs:?}");
-        assert!(errs[0].message.contains("takes one value"), "{errs:?}");
-        let Item::Decl(d) = &f.items[0] else { panic!() };
-        assert_eq!(d.clauses.len(), 2);
+        assert!(errs[0].message.contains("`,` or `}`"), "{errs:?}");
         assert_eq!(f.items.len(), 2);
+        assert!(!errs[0].old_form);
     }
 
     #[test]
-    fn a_list_needs_a_name_after_each_comma() {
+    fn a_bad_field_is_one_error_and_the_declaration_and_the_next_field_are_kept() {
+        let (f, errs) = parse_str("const A: Role = { label = \"a\", needs: 1, sla: , mode: \"failover\" }\nconst B: Role = { label: \"b\" }\n");
+        assert_eq!(errs.len(), 2, "{errs:?}");
+        assert_eq!(f.items.len(), 2);
+        let c = only_const(&f);
+        let fields: Vec<_> = c.fields.iter().map(|(n, _)| n.name.as_str()).collect();
+        assert_eq!(fields, ["needs", "mode"]);
+    }
+
+    #[test]
+    fn a_union_holds_literals_and_a_constraint_needs_a_type() {
         for text in [
-            "component C \"c\" in\n",
-            "component C \"c\" in Az1,\n",
-            "component C \"c\" in , Az1\n",
+            "interface A extends Role { mode: Zone | Region }\n",
+            "interface A extends Role { mode: \"a\" | }\n",
+            "interface A extends Role { mode: }\n",
+            "interface A extends Role { mode }\n",
         ] {
             let (_, errs) = parse_str(text);
             assert_eq!(errs.len(), 1, "{text}: {errs:?}");
@@ -590,24 +803,54 @@ mod tests {
     }
 
     #[test]
-    fn a_property_pairs_a_label_with_the_form_after_it() {
-        let (f, errs) =
-            parse_str("property P \"p\"\n  recovers(S)\n    .faults(1)\nrole R \"r\"\n");
-        assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(f.items.len(), 2);
-        let Item::Property(p) = &f.items[0] else {
-            panic!()
-        };
-        assert_eq!((p.id.name.as_str(), p.label.as_str()), ("P", "p"));
-        assert_eq!(p.form.call.name.name, "recovers");
-        assert_eq!(p.form.chain.len(), 1);
+    fn an_interface_extends_one_type() {
+        let (_, errs) = parse_str("interface A { sla = 1 }\n");
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].message.contains("extends"));
     }
 
     #[test]
-    fn a_property_without_a_form_is_a_syntax_error() {
-        let (_, errs) = parse_str("property P \"p\"\nrole R \"r\"\n");
-        assert_eq!(errs.len(), 1, "{errs:?}");
-        assert!(errs[0].message.contains("property form"));
+    fn an_old_declaration_is_one_error_that_shows_the_new_form() {
+        let cases = [
+            ("domain Az1 \"a\" level zone", "const Az1: Domain"),
+            (
+                "component C \"c\" type vm in Az1 fulfils R",
+                "const C: Component",
+            ),
+            ("role R \"r\" needs 1", "const R: Role"),
+            ("service S \"s\" requires R", "const S: Service"),
+            ("scenario X \"x\" fails Az1", "const X: Scenario"),
+            (
+                "profile P \"p\" of component type vm",
+                "interface P extends Component",
+            ),
+            (
+                "property Q \"q\"\n  single_active(R)\n    .over(zone)",
+                "const Q: Property",
+            ),
+            ("import aws", "import { Type, ... } from \"aws\""),
+        ];
+        for (text, new) in cases {
+            let (f, errs) = parse_str(&format!("{text}\nconst Ok: Role = {{ label: \"k\" }}\n"));
+            assert_eq!(errs.len(), 1, "{text}: {errs:?}");
+            assert!(errs[0].old_form, "{text}");
+            assert!(errs[0].message.contains(new), "{text}: {}", errs[0].message);
+            assert_eq!(f.items.len(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_property_is_a_const_with_a_form() {
+        let (f, errs) = parse_str(
+            "const P: Property = { label: \"p\", holds: recovers(S).over(\"zone\").faults(2) }\n",
+        );
+        assert!(errs.is_empty(), "{errs:?}");
+        let c = only_const(&f);
+        let ValueKind::Call(form) = kind(&c.fields[1].1) else {
+            panic!()
+        };
+        assert_eq!(form.call.name.name, "recovers");
+        assert_eq!(form.chain.len(), 2);
     }
 
     fn condition(text: &str) -> String {
@@ -620,12 +863,14 @@ mod tests {
                 ExprKind::Or(a, b) => format!("({} or {})", show(a), show(b)),
             }
         }
-        let (f, errs) = parse_str(&format!("property P \"p\" always({text})\n"));
+        let (f, errs) = parse_str(&format!(
+            "const P: Property = {{ label: \"p\", holds: always({text}) }}\n"
+        ));
         assert!(errs.is_empty(), "{errs:?}");
-        let Item::Property(p) = &f.items[0] else {
+        let ValueKind::Call(form) = kind(&only_const(&f).fields[1].1) else {
             panic!()
         };
-        let Arg::Expr(e) = &p.form.call.args[0] else {
+        let Arg::Expr(e) = &form.call.args[0] else {
             panic!()
         };
         show(e)
@@ -653,16 +898,30 @@ mod tests {
 
     #[test]
     fn a_malformed_condition_is_a_syntax_error() {
-        let (_, errs) = parse_str("property P \"p\" always(up(A) and)\n");
+        let (_, errs) =
+            parse_str("const P: Property = { label: \"p\", holds: always(up(A) and) }\n");
         assert_eq!(errs.len(), 1, "{errs:?}");
-        let (_, errs) = parse_str("property P \"p\" always(A)\n");
+        let (_, errs) = parse_str("const P: Property = { label: \"p\", holds: always(A) }\n");
         assert_eq!(errs.len(), 1, "{errs:?}");
     }
 
     #[test]
-    fn reports_every_error_and_recovers_at_line_starts() {
-        let (f, errs) = parse_str("component A\nrole R \"r\"\n@\nsurvives(A,\n)\nrole S \"s\"\n");
-        assert_eq!(errs.len(), 4, "{errs:?}");
+    fn reports_every_error_and_recovers_at_statement_starts() {
+        let (f, errs) = parse_str(
+            "const A\nconst R: Role = { label: \"r\" }\n@\nsurvives(A,\n)\nconst S: Role = { label: \"s\" }\n",
+        );
+        assert_eq!(errs.len(), 3, "{errs:?}");
         assert_eq!(f.items.len(), 2);
+    }
+
+    #[test]
+    fn an_unclosed_body_is_one_error_and_the_next_statement_is_kept() {
+        let (f, errs) =
+            parse_str("const A: Role = { label: \"a\"\nconst B: Role = { label: \"b\" }\n");
+        assert!(!errs.is_empty(), "{errs:?}");
+        assert!(f
+            .items
+            .iter()
+            .any(|i| matches!(i, Item::Const(c) if c.id.name == "B")));
     }
 }

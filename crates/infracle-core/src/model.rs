@@ -61,7 +61,7 @@ pub struct Component {
     /// The longest time between two backups, when the component stores backups of a role.
     pub backup_interval_hours: Option<Ratio>,
     /// The longest time to restore a role's data from this component once it is up
-    /// (`max_restore`, docs/rto.md).
+    /// (`maxRestore`, docs/rto.md).
     pub max_restore_hours: Option<Ratio>,
     /// How long a backup this component stores is kept at least (`retention`,
     /// docs/corruption.md).
@@ -73,7 +73,7 @@ pub struct Component {
 pub enum Replication {
     /// A write reaches a standby before it is acknowledged.
     Sync,
-    /// A standby may lag the primary by up to `max_lag`.
+    /// A standby may lag the primary by up to `maxLag`.
     Async { max_lag: Ratio },
     /// The members do not copy each other.
     None,
@@ -102,7 +102,7 @@ pub struct Role {
     pub requires: Vec<Dep>,
     /// Set for a role that holds data.
     pub replication: Option<ReplicationClause>,
-    /// The components that store backups of the role's data (`backs_up`).
+    /// The components that store backups of the role's data (`backsUp`).
     pub backups: Vec<ComponentId>,
 }
 
@@ -113,11 +113,11 @@ pub struct Service {
     pub span: Span,
     pub slo: Option<Ratio>,
     pub window_hours: Option<Ratio>,
-    /// The recovery time objective `meets_rto` checks against.
+    /// The recovery time objective `meetsRto` checks against.
     pub rto_hours: Option<Ratio>,
-    /// The data loss objective `meets_rpo` checks against.
+    /// The data loss objective `meetsRpo` checks against.
     pub rpo_hours: Option<Ratio>,
-    /// The most outages per year the service may have (`max_outages`, docs/outage.md).
+    /// The most outages per year the service may have (`maxOutages`, docs/outage.md).
     pub max_outages: Option<Ratio>,
     pub requires: Vec<Dep>,
 }
@@ -133,13 +133,13 @@ pub struct Scenario {
     pub destroys: Vec<Basic>,
     /// The roles whose data is logically corrupted (`corrupts`, docs/corruption.md).
     pub corrupts: Vec<RoleId>,
-    /// The longest time between the corruption and noticing it (`max_detection`).
+    /// The longest time between the corruption and noticing it (`maxDetection`).
     pub max_detection: Option<Ratio>,
 }
 
 impl Scenario {
     /// The scenario's corruption, when it corrupts a role. A checked model gives every such
-    /// scenario a `max_detection`.
+    /// scenario a `maxDetection`.
     pub fn corruption(&self) -> Option<Corruption<'_>> {
         if self.corrupts.is_empty() {
             return None;

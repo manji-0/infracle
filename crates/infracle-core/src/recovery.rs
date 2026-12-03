@@ -98,7 +98,7 @@ pub struct Restore<'a> {
     /// The roles the scenario corrupts, and how long it takes to notice. A corrupted role
     /// restores like one whose every copy is gone, from the backups that outlive detection.
     pub corruption: Option<Corruption<'a>>,
-    /// How long restoring from a backup takes once it is up: its `max_restore`, or the
+    /// How long restoring from a backup takes once it is up: its `maxRestore`, or the
     /// caller's stand-in for one that has none.
     pub time: &'a dyn Fn(ComponentId) -> Time,
 }
@@ -404,23 +404,23 @@ const PIVOT_LIMIT: usize = 12;
 /// How a scenario compares with a recovery time objective.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Judgement {
-    /// Back within the objective even if every event without `max_repair` never recovers.
-    /// The time is that worst case, so `exact` is false when an event without `max_repair`
+    /// Back within the objective even if every event without `maxRepair` never recovers.
+    /// The time is that worst case, so `exact` is false when an event without `maxRepair`
     /// could make it earlier.
     Met { recovery: Recovery, exact: bool },
-    /// Too late even if every event without `max_repair` recovers at once. The time is that
-    /// best case, so `exact` is false when an event without `max_repair` could make it later.
+    /// Too late even if every event without `maxRepair` recovers at once. The time is that
+    /// best case, so `exact` is false when an event without `maxRepair` could make it later.
     Unmet { recovery: Recovery, exact: bool },
-    /// The answer depends on events with no `max_repair`.
+    /// The answer depends on events with no `maxRepair`.
     Waiting {
-        /// The failed events without `max_repair` whose repair the verdict depends on, by name.
+        /// The failed events without `maxRepair` whose repair the verdict depends on, by name.
         events: Vec<Basic>,
         /// The recovery time with `mttr` as the repair time, when every event it needs has one.
         mean: Option<Ratio>,
     },
 }
 
-/// The backups whose `max_restore` the verdict may need but that declare none: the usable
+/// The backups whose `maxRestore` the verdict may need but that declare none: the usable
 /// backups of every role with `replication` that lost all its data or is corrupted.
 fn restores_without_bound(
     model: &Model,
@@ -449,8 +449,8 @@ fn restores_without_bound(
 /// lose their data and `corruption` corrupts its roles.
 ///
 /// Recovery time grows with every repair and restore time, so two runs bound it: `T_bound`
-/// counts an event without `max_repair`, and a surviving backup without `max_restore`, as never
-/// done, `T_free` as done at once. A backup that also failed without `max_repair` is one event
+/// counts an event without `maxRepair`, and a surviving backup without `maxRestore`, as never
+/// done, `T_free` as done at once. A backup that also failed without `maxRepair` is one event
 /// for both.
 pub fn judge(
     model: &Model,

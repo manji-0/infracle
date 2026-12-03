@@ -10,8 +10,15 @@ pub enum Tok {
     Dur(String),
     LParen,
     RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
     Comma,
     Dot,
+    Colon,
+    Eq,
+    Pipe,
 }
 
 #[derive(Clone, Debug)]
@@ -65,12 +72,19 @@ pub fn lex(file: FileId, text: &str) -> (Vec<Token>, Vec<ParseError>) {
                     errors.push(ParseError::new(span(start, i), "unterminated string"));
                 }
             }
-            b'(' | b')' | b',' | b'.' => {
+            b'(' | b')' | b'{' | b'}' | b'[' | b']' | b',' | b'.' | b':' | b'=' | b'|' => {
                 let tok = match b {
                     b'(' => Tok::LParen,
                     b')' => Tok::RParen,
+                    b'{' => Tok::LBrace,
+                    b'}' => Tok::RBrace,
+                    b'[' => Tok::LBracket,
+                    b']' => Tok::RBracket,
                     b',' => Tok::Comma,
-                    _ => Tok::Dot,
+                    b'.' => Tok::Dot,
+                    b':' => Tok::Colon,
+                    b'=' => Tok::Eq,
+                    _ => Tok::Pipe,
                 };
                 push(&mut tokens, &mut line_has_token, tok, span(i, i + 1));
                 i += 1;
@@ -167,6 +181,28 @@ mod tests {
             [Tok::Num("45".into()), Tok::Ident("m".into())]
         );
         assert_eq!(kinds("45"), [Tok::Num("45".into())]);
+    }
+
+    #[test]
+    fn the_punctuation_of_declarations_is_one_token_each() {
+        assert_eq!(
+            kinds("{ a: 1 | 2, b = [C] }"),
+            [
+                Tok::LBrace,
+                Tok::Ident("a".into()),
+                Tok::Colon,
+                Tok::Num("1".into()),
+                Tok::Pipe,
+                Tok::Num("2".into()),
+                Tok::Comma,
+                Tok::Ident("b".into()),
+                Tok::Eq,
+                Tok::LBracket,
+                Tok::Ident("C".into()),
+                Tok::RBracket,
+                Tok::RBrace,
+            ]
+        );
     }
 
     #[test]

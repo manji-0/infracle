@@ -22,17 +22,17 @@ fn the_samples_have_no_diagnostics() {
     }
 }
 
-const ERRORS: &str = r#"domain D "d" level zone estimate 99
-component A "a" type vm estimate 99 colour red  in D  fulfils R, F, Q
-component B "b" type vm estimate 99  in D  fulfils Nope
-database X "x"
-role R "r" needs 2
-role F "f" needs 1 mode failover switchover 10s
-role Q "q" requires D
+const ERRORS: &str = r#"const D: Zone = { label: "d", estimate: 99 }
+const A: Component = { label: "a", type: "vm", estimate: 99, colour: red, in: D, fulfils: [R, F, Q] }
+const B: Component = { label: "b", type: "vm", estimate: 99, in: D, fulfils: Nope }
+const X: Database = { label: "x" }
+const R: Role = { label: "r", needs: 2 }
+const F: Role = { label: "f", needs: 1, mode: "failover", switchover: 10s }
+const Q: Role = { label: "q", requires: [D] }
 bogus(A, B)
 placed(A, D)
-service S "s" slo 99  requires R, R
-component A "again" type vm
+const S: Service = { label: "s", slo: 99, requires: [R, R] }
+const A: Component = { label: "again", type: "vm" }
 "#;
 
 /// The 1-based column of the first `needle` on 1-based line `line` of `ERRORS`.
@@ -53,32 +53,35 @@ fn unknown_names_and_structural_errors_point_at_the_source() {
         has(out, 3, col(3, "Nope"), "error", "UnknownReference"),
         "{out}"
     );
-    assert!(has(out, 4, 1, "error", "UnknownKind"), "{out}");
+    assert!(
+        has(out, 4, col(4, "Database"), "error", "UnknownReference"),
+        "{out}"
+    );
     assert!(has(out, 7, col(7, "D"), "error", "WrongKind"), "{out}");
     assert!(has(out, 8, 1, "error", "UnknownPredicate"), "{out}");
     assert!(has(out, 9, 1, "error", "UnknownPredicate"), "{out}");
     assert!(
-        out.contains("write `in <Domain>` on the component"),
-        "the removed predicate names its clause: {out}"
+        out.contains("unknown check `placed`"),
+        "a relation is a field now, not a check: {out}"
     );
     assert!(
         has(out, 10, col(10, "R, R") + 3, "error", "InvalidClause"),
         "{out}"
     );
-    assert!(has(out, 11, 11, "error", "DuplicateDeclaration"), "{out}");
-    assert!(has(out, 5, 6, "error", "RoleUnderfilled"), "{out}");
-    assert!(has(out, 6, 6, "error", "PrimaryMissing"), "{out}");
+    assert!(has(out, 11, 7, "error", "DuplicateDeclaration"), "{out}");
+    assert!(has(out, 5, 7, "error", "RoleUnderfilled"), "{out}");
+    assert!(has(out, 6, 7, "error", "PrimaryMissing"), "{out}");
     assert_eq!(out.matches("error[").count(), 10, "{out}");
     assert_eq!(run.code, 1);
 }
 
-const WARNINGS: &str = r#"domain D "d" level zone estimate 99
-component Lone "lone" type vm estimate 99  fulfils R
-component Edge "edge" type dns scope global estimate 99  fulfils R
-component Spare "spare" type vm estimate 99  in D
-role R "r" needs 1
-service S "s" slo 99  requires R
-scenario Quiet "touches nothing"  fails Spare
+const WARNINGS: &str = r#"const D: Zone = { label: "d", estimate: 99 }
+const Lone: Component = { label: "lone", type: "vm", estimate: 99, fulfils: R }
+const Edge: Component = { label: "edge", type: "dns", scope: "global", estimate: 99, fulfils: R }
+const Spare: Component = { label: "spare", type: "vm", estimate: 99, in: D }
+const R: Role = { label: "r", needs: 1 }
+const S: Service = { label: "s", slo: 99, requires: [R] }
+const Quiet: Scenario = { label: "touches nothing", fails: [Spare] }
 "#;
 
 #[test]
@@ -86,14 +89,14 @@ fn warnings_do_not_fail_the_run_and_scope_suppresses_unplaced() {
     let (_dir, path) = fixture(WARNINGS);
     let run = infracle(&["check", &path]);
     let out = &run.stdout;
-    assert!(has(out, 2, 11, "warning", "UnplacedComponent"), "{out}");
+    assert!(has(out, 2, 7, "warning", "UnplacedComponent"), "{out}");
     assert!(
         !out.contains("`Edge` is placed"),
         "scope global suppresses it: {out}"
     );
     assert_eq!(out.matches("UnplacedComponent").count(), 1, "{out}");
-    assert!(has(out, 4, 11, "warning", "OrphanComponent"), "{out}");
-    assert!(has(out, 7, 10, "warning", "VacuousScenario"), "{out}");
+    assert!(has(out, 4, 7, "warning", "OrphanComponent"), "{out}");
+    assert!(has(out, 7, 7, "warning", "VacuousScenario"), "{out}");
     assert_eq!(run.code, 0);
 }
 
@@ -102,12 +105,12 @@ fn a_directory_is_one_model_and_repeated_ids_across_files_are_errors() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("a.infra"),
-        "component C \"c\" type vm scope global estimate 99 fulfils R\nrole R \"r\" needs 1\n",
+        "const C: Component = { label: \"c\", type: \"vm\", scope: \"global\", estimate: 99, fulfils: R }\nconst R: Role = { label: \"r\", needs: 1 }\n",
     )
     .unwrap();
     std::fs::write(
         dir.path().join("b.infra"),
-        "service S \"s\" slo 90 window 30d requires R\n",
+        "const S: Service = { label: \"s\", slo: 90, window: 30d, requires: [R] }\n",
     )
     .unwrap();
     let run = infracle(&["avail", &dir.path().display().to_string()]);
@@ -118,11 +121,15 @@ fn a_directory_is_one_model_and_repeated_ids_across_files_are_errors() {
         run.stdout
     );
 
-    std::fs::write(dir.path().join("c.infra"), "role R \"again\" needs 1\n").unwrap();
+    std::fs::write(
+        dir.path().join("c.infra"),
+        "const R: Role = { label: \"again\", needs: 1 }\n",
+    )
+    .unwrap();
     let run = infracle(&["check", &dir.path().display().to_string()]);
     assert!(
         run.stdout
-            .contains("c.infra:1:6: error[DuplicateDeclaration]"),
+            .contains("c.infra:1:7: error[DuplicateDeclaration]"),
         "{}",
         run.stdout
     );
@@ -139,9 +146,26 @@ fn a_directory_is_one_model_and_repeated_ids_across_files_are_errors() {
 
 #[test]
 fn a_syntax_error_is_reported_with_its_position() {
-    let (_dir, path) = fixture("component A\nrole R \"r\"\n");
+    let (_dir, path) =
+        fixture("const A: Component = { label: \"a\" }\nconst R Role = { label: \"r\" }\n");
     let run = infracle(&["check", &path]);
-    assert!(has(&run.stdout, 2, 1, "error", "Syntax"), "{}", run.stdout);
+    assert!(has(&run.stdout, 2, 9, "error", "Syntax"), "{}", run.stdout);
+    assert_eq!(run.stdout.matches("error[").count(), 1, "{}", run.stdout);
+    assert_eq!(run.code, 1);
+}
+
+#[test]
+fn an_earlier_declaration_form_is_one_error_that_shows_the_new_form() {
+    let (_dir, path) = fixture("component A \"a\" type vm  in D\n");
+    let run = infracle(&["check", &path]);
+    assert!(has(&run.stdout, 1, 1, "error", "OldForm"), "{}", run.stdout);
+    assert!(
+        run.stdout
+            .contains("const A: Component = { label: \"...\", ... }"),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(run.stdout.matches("error[").count(), 1, "{}", run.stdout);
     assert_eq!(run.code, 1);
 }
 

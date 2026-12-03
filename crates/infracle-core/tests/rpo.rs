@@ -31,8 +31,13 @@ impl Rng {
 const INTERVALS: [&str; 4] = ["15m", "1h", "6h", "24h"];
 const LAGS: [&str; 4] = ["0s", "5s", "90s", "20m"];
 
+/// The replication fields of `Data`.
+const SYNC: &str = r#"replication: "sync""#;
+const ASYNC_90S: &str = r#"replication: "async", maxLag: 90s"#;
+const NONE: &str = r#"replication: "none""#;
+
 /// One data role `Data` (a failover role of two to four members, or one member) whose
-/// replication line is `replication`, backups of it, a network role the primary may need,
+/// replication fields are `replication`, backups of it, a network role the primary may need,
 /// and a service that needs the data role. Domains nest as zones in two regions.
 ///
 /// The model is drawn first and written afterwards, in the order the declarations have always
@@ -46,7 +51,7 @@ fn random_model(seed: u64, replication: &str) -> String {
             format!("Reg{}", rng.between(0, 1))
         }
     };
-    let single = replication == "none" && rng.chance(25);
+    let single = replication == NONE && rng.chance(25);
     let members = if single { 1 } else { rng.between(2, 4) };
     let member_places: Vec<String> = (0..members).map(|_| place(&mut rng)).collect();
     let backups: Vec<(&str, String)> = (0..rng.between(0, 3))
@@ -60,34 +65,42 @@ fn random_model(seed: u64, replication: &str) -> String {
 
     let mut text = String::new();
     for r in 0..2 {
-        text += &format!("domain Reg{r} \"r\" level region\n");
+        text += &format!("const Reg{r}: Region = {{ label: \"r\" }}\n");
     }
     for z in 0..4 {
-        text += &format!("domain Z{z} \"z\" level zone  in Reg{}\n", z / 2);
+        text += &format!("const Z{z}: Zone = {{ label: \"z\", in: Reg{} }}\n", z / 2);
     }
     for (m, place) in member_places.iter().enumerate() {
-        let primary = if m == 0 && !single { " primary" } else { "" };
+        let fulfils = if m == 0 && !single {
+            "primary(Data)"
+        } else {
+            "Data"
+        };
         let net = if m == 0 && primary_needs_net {
-            "  requires Net"
+            ", requires: [Net]"
         } else {
             ""
         };
-        text += &format!("component M{m} \"m\" type db  in {place}  fulfils Data{primary}{net}\n");
+        text += &format!(
+            "const M{m}: Component = {{ label: \"m\", type: \"db\", in: {place}, fulfils: {fulfils}{net} }}\n"
+        );
     }
     for (b, (interval, place)) in backups.iter().enumerate() {
         text += &format!(
-            "component B{b} \"b\" type s3 backup_interval {interval}  in {place}  backs_up Data\n"
+            "const B{b}: Component = {{ label: \"b\", type: \"s3\", backupInterval: {interval}, in: {place}, backsUp: Data }}\n"
         );
     }
-    text += &format!("component N \"n\" type net  in {net_place}  fulfils Net\n");
-    let clause = if single {
+    text += &format!(
+        "const N: Component = {{ label: \"n\", type: \"net\", in: {net_place}, fulfils: Net }}\n"
+    );
+    let failover = if single {
         ""
     } else {
-        "mode failover switchover 30s"
+        "mode: \"failover\", switchover: 30s, "
     };
-    text += &format!("role Data \"d\" needs 1 {clause} replication {replication}\n");
-    text += "role Net \"n\" needs 1\n";
-    text += "service S \"s\" rpo 5m  requires Data\n";
+    text += &format!("const Data: Role = {{ label: \"d\", needs: 1, {failover}{replication} }}\n");
+    text += "const Net: Role = { label: \"n\", needs: 1 }\n";
+    text += "const S: Service = { label: \"s\", rpo: 5m, requires: [Data] }\n";
     text
 }
 
@@ -121,7 +134,7 @@ fn destroying_more_never_lowers_the_loss_unless_a_standby_is_not_promoted() {
     let mut exceptions = 0;
     let mut restores = 0;
     let mut lost = 0;
-    for mode in ["sync", "async max_lag 90s", "none"] {
+    for mode in [SYNC, ASYNC_90S, NONE] {
         for seed in 0..300u64 {
             let model = load_model(seed, &random_model(seed, mode));
             let all = events(&model);
@@ -150,7 +163,7 @@ fn destroying_more_never_lowers_the_loss_unless_a_standby_is_not_promoted() {
                     b.cause.as_ref().map(|c| &c.rule),
                 );
                 assert!(
-                    mode.starts_with("async")
+                    mode.contains("async")
                         && matches!(
                             rules,
                             (
@@ -175,8 +188,11 @@ fn a_sync_role_never_loses_more_than_the_same_role_with_any_lag() {
     let mut strictly_less = 0;
     for lag in LAGS {
         for seed in 0..300u64 {
-            let sync = load_model(seed, &random_model(seed, "sync"));
-            let lagged = load_model(seed, &random_model(seed, &format!("async max_lag {lag}")));
+            let sync = load_model(seed, &random_model(seed, SYNC));
+            let lagged = load_model(
+                seed,
+                &random_model(seed, &format!(r#"replication: "async", maxLag: {lag}"#)),
+            );
             let all = events(&sync);
             let mut rng = Rng(seed ^ 0xFACE);
             for _ in 0..20 {

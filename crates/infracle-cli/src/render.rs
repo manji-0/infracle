@@ -176,7 +176,7 @@ fn reason(model: &Model, r: &NotDecided) -> String {
     }
 }
 
-/// What `meets_rto` adds to its line once decided: when the service is back and by what.
+/// What `meetsRto` adds to its line once decided: when the service is back and by what.
 fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
     let time = match &r.recovery.time {
         Time::At(t) => duration(t),
@@ -223,7 +223,7 @@ fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
     )
 }
 
-/// What `meets_rpo` adds to its line: the loss, the role that set it and the reason.
+/// What `meetsRpo` adds to its line: the loss, the role that set it and the reason.
 fn loss_text(model: &Model, r: &LossReport) -> String {
     let cause = r
         .loss
@@ -246,7 +246,7 @@ fn loss_text(model: &Model, r: &LossReport) -> String {
             let how = match replication {
                 Replication::Sync => "replication sync".to_string(),
                 Replication::Async { max_lag } => {
-                    format!("replication async, max_lag {}", duration(max_lag))
+                    format!("replication async, maxLag {}", duration(max_lag))
                 }
                 Replication::None => unreachable!("a standby needs replication"),
             };
@@ -256,7 +256,7 @@ fn loss_text(model: &Model, r: &LossReport) -> String {
         Rule::Restore { backup } => {
             let interval = model.component(*backup).backup_interval_hours.as_ref();
             format!(
-                "{} restores from {}, backup_interval {}",
+                "{} restores from {}, backupInterval {}",
                 role.name,
                 name(*backup),
                 interval.map_or(String::new(), duration)
@@ -265,7 +265,7 @@ fn loss_text(model: &Model, r: &LossReport) -> String {
         Rule::Rollback { backup, detection } => {
             let interval = model.component(*backup).backup_interval_hours.as_ref();
             format!(
-                "{} rolls back to {}, backup_interval {} + max_detection {}",
+                "{} rolls back to {}, backupInterval {} + maxDetection {}",
                 role.name,
                 name(*backup),
                 interval.map_or(String::new(), duration),
@@ -354,7 +354,7 @@ fn slo_line(model: &Model, slo: &SloReport, outcome: &mut Outcome, out: &mut Str
     .unwrap();
 }
 
-/// `outages:` and the objective, after the SLO line. A model without `max_outages` is not
+/// `outages:` and the objective, after the SLO line. A model without `maxOutages` is not
 /// held to a verdict, so a frequency that is not decided leaves its exit code alone.
 fn outage_lines(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut String) {
     let model = a.model;
@@ -556,7 +556,7 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
         } => {
             let over = over
                 .as_ref()
-                .map_or(String::new(), |l| format!(".over({l})"));
+                .map_or(String::new(), |l| format!(".over(\"{l}\")"));
             (
                 format!("tolerates({}, {n}){over}", model.service(*service).name),
                 *span,
@@ -568,7 +568,7 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
             span,
         } => (
             format!(
-                "meets_rto({}, {})",
+                "meetsRto({}, {})",
                 model.service(*service).name,
                 model.scenario(*scenario).name
             ),
@@ -580,7 +580,7 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
             span,
         } => (
             format!(
-                "meets_rpo({}, {})",
+                "meetsRpo({}, {})",
                 model.service(*service).name,
                 model.scenario(*scenario).name
             ),
@@ -694,19 +694,23 @@ fn numbered(steps: &[String], first: usize, out: &mut String) {
     }
 }
 
-/// One line per built-in profile: name, `of`, label, clauses, `source`, `as_of`.
+/// One line per built-in interface: name, `extends`, label, defaults and constraints, `source`,
+/// `asOf`.
 pub fn presets(presets: &[infracle_core::presets::Preset]) -> String {
     let mut out = String::new();
     for p in presets {
-        write!(out, "{}  of {}  \"{}\"", p.name, p.of, p.label).unwrap();
-        for (name, value) in &p.clauses {
-            write!(out, "  {name} {value}").unwrap();
+        write!(out, "{}  extends {}", p.name, p.extends).unwrap();
+        if let Some(label) = &p.label {
+            write!(out, "  \"{label}\"").unwrap();
+        }
+        for field in &p.fields {
+            write!(out, "  {field}").unwrap();
         }
         if let Some(source) = &p.source {
-            write!(out, "  source \"{source}\"").unwrap();
+            write!(out, "  source = \"{source}\"").unwrap();
         }
         if let Some(as_of) = &p.as_of {
-            write!(out, "  as_of \"{as_of}\"").unwrap();
+            write!(out, "  asOf = \"{as_of}\"").unwrap();
         }
         out.push('\n');
     }

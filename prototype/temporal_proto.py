@@ -15,37 +15,10 @@ from collections import deque
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import infracle_proto as ip  # noqa: E402
 
-FORMS = {"single_active", "recovers", "always"}
-
 
 def parse(text):
-    t, i = ip.tokens(text), 0
-    decls, preds, props, current = {}, [], [], None
-    while i < len(t):
-        if t[i] == "module":
-            i += 2
-        elif t[i] in ip.KINDS or t[i] == "property":
-            i, kind, ident, label, clauses, relations = ip.declaration(t, i, {"fencing"})
-            preds.extend(relations)
-            if kind == "property":
-                current = ident
-                props.append({"id": ident, "label": label})
-            else:
-                decls[ident] = {"kind": kind, "id": ident, "label": label, **clauses}
-        else:
-            name = t[i]
-            i, args = ip.group(t, i + 1)
-            chain = {}
-            while i < len(t) and t[i] == ".":
-                cname = t[i + 1]
-                i, cargs = ip.group(t, i + 2)
-                chain[cname] = cargs
-            if name in FORMS:
-                props[-1].update(form=name, args=args, chain=chain)
-                assert props[-1]["id"] == current
-            else:
-                preds.append((name, args, chain))
-    return decls, preds, props
+    """The declarations, the predicates and the properties of a model in the typed notation."""
+    return ip.parse_all(text)
 
 
 class System:

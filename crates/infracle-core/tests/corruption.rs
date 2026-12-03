@@ -1,5 +1,5 @@
 //! Logical corruption (docs/corruption.md) on random models: a longer retention never raises
-//! the loss or delays the recovery, a longer max_detection never lowers the loss, and what
+//! the loss or delays the recovery, a longer maxDetection never lowers the loss, and what
 //! replication a corrupted role has changes neither.
 
 use infracle_core::ids::{Basic, ComponentId, DomainId, ScenarioId, ServiceId};
@@ -37,7 +37,13 @@ const RETENTIONS: [&str; 9] = ["30m", "1h", "2h", "4h", "7h", "12h", "24h", "30h
 const DETECTIONS: [&str; 5] = ["0s", "30m", "1h", "6h", "12h"];
 const RESTORES: [&str; 3] = ["5m", "20m", "1h"];
 
-/// One data role `Data` (a failover role of two to four members) whose replication line is
+/// The replication fields of `Data`.
+const SYNC: &str = r#"replication: "sync""#;
+const ASYNC_90S: &str = r#"replication: "async", maxLag: 90s"#;
+const ASYNC_20M: &str = r#"replication: "async", maxLag: 20m"#;
+const NONE: &str = r#"replication: "none""#;
+
+/// One data role `Data` (a failover role of two to four members) whose replication fields are
 /// `replication`, backups of it with a first retention that `step` raises by that many entries
 /// of `RETENTIONS`, and a service that needs it. The scenario `Bad` corrupts `Data` and is
 /// noticed within `detection`. The structure depends on the seed alone.
@@ -45,10 +51,10 @@ fn random_model(seed: u64, replication: &str, step: usize, detection: &str) -> S
     let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x5851_F42D);
     let mut text = String::new();
     for r in 0..2 {
-        text += &format!("domain Reg{r} \"r\" level region\n");
+        text += &format!("const Reg{r}: Region = {{ label: \"r\" }}\n");
     }
     for z in 0..4 {
-        text += &format!("domain Z{z} \"z\" level zone  in Reg{}\n", z / 2);
+        text += &format!("const Z{z}: Zone = {{ label: \"z\", in: Reg{} }}\n", z / 2);
     }
     let place = |rng: &mut Rng| {
         if rng.chance(70) {
@@ -59,14 +65,14 @@ fn random_model(seed: u64, replication: &str, step: usize, detection: &str) -> S
     };
     let members = rng.between(2, 4);
     for m in 0..members {
-        let primary = if m == 0 { " primary" } else { "" };
+        let fulfils = if m == 0 { "primary(Data)" } else { "Data" };
         text += &format!(
-            "component M{m} \"m\" type db  in {}  fulfils Data{primary}\n",
+            "const M{m}: Component = {{ label: \"m\", type: \"db\", in: {}, fulfils: {fulfils} }}\n",
             place(&mut rng)
         );
     }
     text += &format!(
-        "role Data \"d\" needs 1 mode failover switchover 30s replication {replication}\n"
+        "const Data: Role = {{ label: \"d\", needs: 1, mode: \"failover\", switchover: 30s, {replication} }}\n"
     );
     for b in 0..rng.between(1, 4) {
         let interval = INTERVALS[rng.between(0, INTERVALS.len() - 1)];
@@ -74,12 +80,14 @@ fn random_model(seed: u64, replication: &str, step: usize, detection: &str) -> S
         let retention = RETENTIONS[(base + step).min(RETENTIONS.len() - 1)];
         let restore = RESTORES[rng.between(0, RESTORES.len() - 1)];
         text += &format!(
-            "component B{b} \"b\" type s3 backup_interval {interval} retention {retention} max_restore {restore}  in {}  backs_up Data\n",
+            "const B{b}: Component = {{ label: \"b\", type: \"s3\", backupInterval: {interval}, retention: {retention}, maxRestore: {restore}, in: {}, backsUp: Data }}\n",
             place(&mut rng)
         );
     }
-    text += "service S \"s\" rpo 5m  requires Data\n";
-    text += &format!("scenario Bad \"b\" max_detection {detection}  corrupts Data\n");
+    text += "const S: Service = { label: \"s\", rpo: 5m, requires: [Data] }\n";
+    text += &format!(
+        "const Bad: Scenario = {{ label: \"b\", maxDetection: {detection}, corrupts: [Data] }}\n"
+    );
     text
 }
 
@@ -169,7 +177,7 @@ fn recovery_of(model: &Model, case: &Case) -> Time {
 #[test]
 fn a_longer_retention_never_raises_the_loss_or_delays_the_recovery() {
     let (mut cases_run, mut loss_drops, mut recovery_drops, mut unbounded) = (0, 0, 0, 0);
-    for mode in ["sync", "async max_lag 90s", "none"] {
+    for mode in [SYNC, ASYNC_90S, NONE] {
         for seed in 0..200u64 {
             for detection in DETECTIONS {
                 let models: Vec<Model> = (0..3)
@@ -208,7 +216,7 @@ fn a_longer_retention_never_raises_the_loss_or_delays_the_recovery() {
 #[test]
 fn a_longer_max_detection_never_lowers_the_loss() {
     let (mut cases_run, mut loss_rises, mut recovery_rises) = (0, 0, 0);
-    for mode in ["sync", "async max_lag 90s", "none"] {
+    for mode in [SYNC, ASYNC_90S, NONE] {
         for seed in 0..200u64 {
             for step in [0, 2, 4] {
                 let models: Vec<Model> = DETECTIONS
@@ -248,7 +256,7 @@ fn the_loss_and_recovery_of_a_corrupted_role_do_not_depend_on_its_replication() 
     let (mut cases_run, mut rollbacks) = (0, 0);
     for seed in 0..300u64 {
         for detection in ["0s", "1h", "6h"] {
-            let models: Vec<Model> = ["sync", "async max_lag 90s", "async max_lag 20m", "none"]
+            let models: Vec<Model> = [SYNC, ASYNC_90S, ASYNC_20M, NONE]
                 .iter()
                 .map(|mode| load_model(seed, &random_model(seed, mode, 2, detection)))
                 .collect();

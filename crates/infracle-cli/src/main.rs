@@ -31,7 +31,7 @@ enum Command {
     /// Everything: availability, cut sets, every survives and tolerates assertion, and every
     /// property.
     Verify(Run),
-    /// List the profiles of the built-in modules `import` loads.
+    /// List the interfaces of the built-in modules `import` loads.
     Presets {
         /// One module, such as `aws`. Without it, every module.
         module: Option<String>,
@@ -173,7 +173,7 @@ fn presets(module: Option<&str>) -> ExitCode {
     };
     let presets = infracle_core::presets::list(&chosen);
     if presets.is_empty() {
-        println!("no built-in profiles");
+        println!("no built-in interfaces");
     }
     print!("{}", render::presets(&presets));
     ExitCode::SUCCESS

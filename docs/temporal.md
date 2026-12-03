@@ -25,7 +25,7 @@
 |---|---|---|
 | `down` | 故障中の基本事象の集合。静的な検査の基本事象に、フェイルオーバーロールのメンバーごとの分断事象 `Isolate:m` を加える | 空 |
 | `used` | これまでに起きた故障の数。`0` から故障予算 `F` まで | `0` |
-| ロールごとの状態 | `mode failover` のロールそれぞれについて、現用系のメンバー、`serving` または `switching`、自分が現用系だと信じているメンバーの集合 `believes` | 現用系は `primary` を付けたメンバー、`serving`、`believes` は `{primary}` |
+| ロールごとの状態 | `mode: "failover"` のロールそれぞれについて、現用系のメンバー、`serving` または `switching`、自分が現用系だと信じているメンバーの集合 `believes` | 現用系は `primary` を付けたメンバー、`serving`、`believes` は `{primary}` |
 
 分断事象 `Isolate:m` が故障中のとき、メンバー `m` は動き続けますが、監視系からは見えません。メンバーが稼働していて、その分断事象が故障中でないとき、メンバーは「見える」とします。
 
@@ -35,11 +35,11 @@
 
 | 動作 | 有効になる条件 | 効果 | 弱公平 |
 |---|---|---|---|
-| `Fail(e)` | `e` が `down` になく、`used < F`。`.over(level)` があれば `e` はその level のドメイン。`.over(partition)` なら `e` は分断事象 | `e` を `down` に加え、`used` を 1 増やす | いいえ |
+| `Fail(e)` | `e` が `down` になく、`used < F`。`.over("level")` があれば `e` はその level のドメイン。`.over("partition")` なら `e` は分断事象 | `e` を `down` に加え、`used` を 1 増やす | いいえ |
 | `Repair(e)` | `e` が故障中 | `e` を `down` から除く | いいえ |
 | `Detect(r)` | `r` が `serving` で、現用系が見えない | `r` を `switching` にする | はい |
 | `Resume(r)` | `r` が `switching` で、現用系が見える | `r` を `serving` に戻す | はい |
-| `Promote(r, m)` | `r` が `switching` で、`m` は現用系でなく、見える | 現用系を `m` にし、`serving` にする。`m` を `believes` に加える。`fencing on` なら `believes` を `{m}` にする | はい |
+| `Promote(r, m)` | `r` が `switching` で、`m` は現用系でなく、見える | 現用系を `m` にし、`serving` にする。`m` を `believes` に加える。`fencing: true` なら `believes` を `{m}` にする | はい |
 | `StepDown(r, m)` | `m` は `believes` にあり、現用系でなく、見える | `m` を `believes` から除く | はい |
 
 `Repair` は弱公平としません。`Fail` に上限があるので、`Repair` を弱公平にすると、冗長性がなくても、どのノードもいずれ修理されて戻ります。それでは `recovers` がほとんどのモデルで成り立ち、フェイルオーバーだけで戻るかを問えません。公平性は活性の判定だけに使うので、安全性の到達可能な状態は変わりません。`.without(repair)` は言語にありません。
@@ -51,27 +51,26 @@
 - 分断の経路。`Isolate:m` で現用系が見えなくなり、`Detect` と `Promote` が起きます。古いプライマリは動き続け、`believes` に残ります。
 - 修理の経路。`Resume` と `Promote` は、同じ `switching` の状態でどちらも有効になりえます。古いプライマリが修理されたあとに `Promote` が先に起きると、両方が `believes` に入ります。
 
-`fencing on` は、昇格のときに古いプライマリを確実に止められることを表します。分断の最中でも止められる必要があります。クラウドの API による停止や、ストレージ側での書き込み遮断がこれにあたります。フェンシングの指示が分断された同じネットワークを通るなら、`fencing on` と書いてはいけません。
+`fencing: true` は、昇格のときに古いプライマリを確実に止められることを表します。分断の最中でも止められる必要があります。クラウドの API による停止や、ストレージ側での書き込み遮断がこれにあたります。フェンシングの指示が分断された同じネットワークを通るなら、`fencing: true` と書いてはいけません。
 
 ## 言語への追加
 
 <!-- constrained-by #遷移系 -->
 
-`mode failover` のロールに節 `fencing on` または `fencing off` を加えます。既定は `off` です。`mode failover` でないロールの `fencing` は `InvalidClause` です。レベル名 `partition` は `.over(partition)` のために予約し、ドメインの `level` には使えません。`mode failover` のロールの `needs` は 1 でなければならず、違反は `FailoverNeedsOne` エラーです。
+`mode: "failover"` のロールに項目 `fencing: true` または `fencing: false` を加えます。既定は `false` です。`mode: "failover"` でないロールの `fencing` は `InvalidClause` です。階層名 `"partition"` は `.over("partition")` のために予約し、`interface` の `level` には使えません。`mode: "failover"` のロールの `needs` は 1 でなければならず、違反は `FailoverNeedsOne` エラーです。
 
-性質は rdra-ish と同じく `property` で宣言し、次の行に形を書きます。
+性質は型 `Property` の `const` で宣言し、`holds` に形を書きます。
 
 ```text
-property NoSplitBrain "注文 DB の書き込み先は常に 1 つ"
-  single_active(Database)
+const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1 つ", holds: singleActive(Database) }
 
-property CheckoutSelfHeals "1 ゾーンの障害は修理なしで戻る"
-  recovers(Checkout).over(zone).faults(1)
+const CheckoutSelfHeals: Property = { label: "1 ゾーンの障害は修理なしで戻る",
+  holds: recovers(Checkout).over("zone").faults(1) }
 ```
 
 | 形 | 意味 | 種類 |
 |---|---|---|
-| `single_active(Role)` | どの到達可能な状態でも、`believes` のうち稼働中のメンバーは 1 つ以下。分断で見えないメンバーも数える | 安全性 |
+| `singleActive(Role)` | どの到達可能な状態でも、`believes` のうち稼働中のメンバーは 1 つ以下。分断で見えないメンバーも数える | 安全性 |
 | `always(expr)` | どの到達可能な状態でも `expr` が真 | 安全性 |
 | `recovers(Node)` | `Node` が停止している状態から、修理なしで、必ず `Node` が稼働する状態に至る。`Repair` を弱公平としない `leads_to(down(Node), up(Node))` と同じ | 活性 |
 
@@ -80,7 +79,7 @@ property CheckoutSelfHeals "1 ゾーンの障害は修理なしで戻る"
 | チェーンメソッド | 意味 |
 |---|---|
 | `.faults(n)` | 故障予算 `F` を `n` にする |
-| `.over(level)` | `Fail` を、その level のドメインに限る。`.over(partition)` は分断事象に限る |
+| `.over("level")` | `Fail` を、その level のドメインに限る。`.over("partition")` は分断事象に限る |
 
 ## 探索
 
@@ -102,7 +101,7 @@ property CheckoutSelfHeals "1 ゾーンの障害は修理なしで戻る"
 
 - 反例は自分で自分を確かめます。間違った `met` だけが検査の対象です。自己検査が間違った反例を退けることは、公平な証人を落としたループと、公平な動作が有効なままの停止で確かめます。
 - `samples/failover/` のサンプルのうち、プロトタイプが読める 6 つを、故障予算 1 と 2 で、判定、状態数、最短の経路について [temporal_proto.py](../prototype/temporal_proto.py) と照合します (`crates/infracle-cli/tests/oracle.rs`)。`always` はプロトタイプにないので、このテストの対象外です。
-- 静的な検査との照合を行います。すべてのフェイルオーバーロールが稼働中のどのメンバーにも昇格できるモデルでは、`recovers(S).over(L).faults(n)` は `tolerates(S, n).over(L)` と同じ判定になります。シード付きの 400 個のランダムなモデルで、n が 1 と 2 のこの一致を確かめます (`crates/infracle-core/tests/cross_check.rs`)。
+- 静的な検査との照合を行います。すべてのフェイルオーバーロールが稼働中のどのメンバーにも昇格できるモデルでは、`recovers(S).over("L").faults(n)` は `tolerates(S, n).over("L")` と同じ判定になります。シード付きの 400 個のランダムなモデルで、n が 1 と 2 のこの一致を確かめます (`crates/infracle-core/tests/cross_check.rs`)。
 
 ## プロトタイプの結果
 
@@ -112,20 +111,20 @@ property CheckoutSelfHeals "1 ゾーンの障害は修理なしで戻る"
 
 | サンプル | 性質 | 状態数 | 判定 |
 |---|---|---|---|
-| failover | `single_active(Database)` | 17 | unmet。`Fail(Isolate:Db1)`、`Detect(Database)`、`Promote(Database,Db2)` |
+| failover | `singleActive(Database)` | 17 | unmet。`Fail(Isolate:Db1)`、`Detect(Database)`、`Promote(Database,Db2)` |
 | failover | `recovers(Orders).faults(1)` | 17 | met |
-| failover-fenced | `single_active(Database)` | 16 | met |
+| failover-fenced | `singleActive(Database)` | 16 | met |
 | failover-fenced | `recovers(Orders).faults(1)` | 16 | met |
-| failover-partition-unfenced | `single_active(Database).over(partition)` | 9 | unmet。`Fail(Isolate:Db1)`、`Detect(Database)`、`Promote(Database,Db2)` |
-| failover-partition-unfenced | `single_active(Database).over(zone)` | 9 | unmet。`Fail(Az1)`、`Detect(Database)`、`Repair(Az1)`、`Promote(Database,Db2)` |
-| failover-partition | `single_active(Database).over(partition)` | 8 | met |
-| failover-partition | `single_active(Database).over(zone)` | 8 | met |
-| failover-checkout | `recovers(Checkout).over(zone).faults(1)` | 8 | unmet。`Fail(Az1)` のあと、フェイルオーバーしても `NatA` が戻らない |
-| failover-checkout-fixed | `recovers(Checkout).over(zone).faults(1)` | 8 | met |
+| failover-partition-unfenced | `singleActive(Database).over("partition")` | 9 | unmet。`Fail(Isolate:Db1)`、`Detect(Database)`、`Promote(Database,Db2)` |
+| failover-partition-unfenced | `singleActive(Database).over("zone")` | 9 | unmet。`Fail(Az1)`、`Detect(Database)`、`Repair(Az1)`、`Promote(Database,Db2)` |
+| failover-partition | `singleActive(Database).over("partition")` | 8 | met |
+| failover-partition | `singleActive(Database).over("zone")` | 8 | met |
+| failover-checkout | `recovers(Checkout).over("zone").faults(1)` | 8 | unmet。`Fail(Az1)` のあと、フェイルオーバーしても `NatA` が戻らない |
+| failover-checkout-fixed | `recovers(Checkout).over("zone").faults(1)` | 8 | met |
 
-failover-checkout と failover-checkout-fixed の `recovers` の判定は、静的な `tolerates(Checkout, 1).over(zone)` の判定と一致します。`.over(zone)` を外すと、failover-checkout-fixed も `Fail(Dns)` で unmet になります。`Dns` は単一障害点なので、これは正しい判定です。
+failover-checkout と failover-checkout-fixed の `recovers` の判定は、静的な `tolerates(Checkout, 1).over("zone")` の判定と一致します。`.over("zone")` を外すと、failover-checkout-fixed も `Fail(Dns)` で unmet になります。`Dns` は単一障害点なので、これは正しい判定です。
 
-failover-partition-unfenced は、分断の経路と修理の経路の両方の反例を出します。`fencing on` にすると、`Promote` が古いプライマリを `believes` から外すので、どちらの経路も消えます。
+failover-partition-unfenced は、分断の経路と修理の経路の両方の反例を出します。`fencing: true` にすると、`Promote` が古いプライマリを `believes` から外すので、どちらの経路も消えます。
 
 ## 範囲外
 

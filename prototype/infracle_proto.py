@@ -14,12 +14,19 @@ import re
 import sys
 from fractions import Fraction
 
-KINDS = {"domain", "component", "role", "service", "scenario"}
-CLAUSES = {"level", "type", "sla", "estimate", "mtbf", "mttr", "needs", "mode", "switchover",
-           "max_repair", "rto", "slo", "window", "max_outages", "description", "scope",
-           "replication", "max_lag", "backup_interval", "max_restore", "rpo",
-           "retention", "max_detection"}
-TOKEN = re.compile(r'\s*(?:(//[^\n]*)|("[^"]*")|([A-Za-z_][\w.]*|\d+(?:\.\d+)?[smhd](?!\w)|\d+(?:\.\d+)?)|([(),.]))')
+# The type of a `const` and the kind of node it declares. A type from `interface` or from a
+# built-in module is not read here: the prototype evaluates models written with the built-in
+# types alone.
+TYPES = {"Domain": "domain", "Region": "domain", "Zone": "domain", "Component": "component",
+         "Role": "role", "Service": "service", "Scenario": "scenario", "Property": "property"}
+LEVELS = {"Region": "region", "Zone": "zone"}
+# The names the prototype keeps inside: the fields and checks of the earlier notation. Its
+# output is the oracle the CLI tests read, so it prints them the way it always has.
+INNER = {"maxRepair": "max_repair", "backupInterval": "backup_interval", "maxRestore": "max_restore",
+         "maxLag": "max_lag", "maxOutages": "max_outages", "maxDetection": "max_detection",
+         "backsUp": "backs_up", "meetsRto": "meets_rto", "meetsRpo": "meets_rpo",
+         "singleActive": "single_active"}
+TOKEN = re.compile(r'\s*(?:(//[^\n]*)|("[^"]*")|([A-Za-z_][\w.]*|\d+(?:\.\d+)?[smhd](?!\w)|\d+(?:\.\d+)?)|([(),.{}\[\]:=|]))')
 UNIT_H = {"s": Fraction(1, 3600), "m": Fraction(1, 60), "h": Fraction(1), "d": Fraction(24)}
 
 
@@ -38,62 +45,116 @@ def tokens(text):
     return out
 
 
-# The relation clauses of a declaration, each a comma list of names. A name may be followed by
-# the word that is its chain method in the Model below: `fulfils Db primary`, `requires S soft`.
+# The relation fields of a declaration, each a name or a list of names. A name may be wrapped
+# in the word that is its chain method in the Model below: `fulfils: primary(Db)`,
+# `requires: [soft(S)]`.
 RELATIONS = {"in", "fulfils", "requires", "backs_up", "fails", "destroys", "corrupts"}
 WORDS = {"fulfils": "primary", "requires": "soft"}
 
 
-def declaration(t, i, extra=()):
-    """`kind Id "Label" clause...` at t[i]: the index after it, the kind, id and label, the value
-    clauses, and the relations as predicate tuples (name, args, chain) in the order written."""
-    kind, ident, label = t[i], t[i + 1], t[i + 2].strip('"')
-    i += 3
-    clauses, preds = {}, []
-    while i + 1 < len(t) and (t[i] in CLAUSES or t[i] in extra or t[i] in RELATIONS) and t[i + 1] != "(":
-        name = t[i]
-        i += 1
-        if name not in RELATIONS:
-            clauses[name] = t[i].strip('"')
-            i += 1
-            continue
-        while True:
-            item, i = t[i], i + 1
-            chain = {}
-            if i < len(t) and t[i] == WORDS.get(name):
-                chain[t[i]] = []
-                i += 1
-            if name == "in":
-                name_out = "within" if kind == "domain" else "placed"
-            else:
-                name_out = name
-            preds.append((name_out, [ident, item], chain))
-            if i < len(t) and t[i] == ",":
+def value(t, i):
+    """The value at t[i]: ("list", [...]), ("call", name, args, chain) or ("atom", token)."""
+    if t[i] == "[":
+        items, i = [], i + 1
+        while t[i] != "]":
+            if t[i] == ",":
                 i += 1
                 continue
-            break
-    return i, kind, ident, label, clauses, preds
+            item, i = value(t, i)
+            items.append(item)
+        return ("list", items), i + 1
+    if i + 1 < len(t) and t[i + 1] == "(":
+        name = t[i]
+        i, args = group(t, i + 1)
+        chain = {}
+        while i < len(t) and t[i] == ".":
+            cname = t[i + 1]
+            i, cargs = group(t, i + 2)
+            chain[cname] = cargs
+        return ("call", name, args, chain), i
+    return ("atom", t[i]), i + 1
 
 
-def parse(text):
+def unquote(token):
+    return token.strip('"')
+
+
+def constant(t, i):
+    """`const Id: Type = { field: value, ... }` at t[i]: the index after it, the kind, id and
+    label, the value fields, and the relations as predicate tuples (name, args, chain) in the
+    order written. A property has its form too: (name, args, chain)."""
+    ident, ty = t[i + 1], t[i + 3]
+    if t[i + 2] != ":" or t[i + 4] != "=" or t[i + 5] != "{":
+        raise SystemExit(f"const {ident}: expected `: Type = {{`")
+    if ty not in TYPES:
+        raise SystemExit(f"const {ident}: the prototype reads the built-in types only, not `{ty}`")
+    kind = TYPES[ty]
+    i += 6
+    clauses, preds, form = {}, [], None
+    if ty in LEVELS:
+        clauses["level"] = LEVELS[ty]
+    while t[i] != "}":
+        if t[i] == ",":
+            i += 1
+            continue
+        name, i = INNER.get(t[i], t[i]), i + 2
+        v, i = value(t, i)
+        if name == "holds":
+            _, form_name, args, chain = v
+            form = (INNER.get(form_name, form_name), [unquote(a) for a in args],
+                    {k: [unquote(a) for a in vs] for k, vs in chain.items()})
+        elif name in RELATIONS:
+            items = v[1] if v[0] == "list" else [v]
+            for item in items:
+                chain = {}
+                if item[0] == "call":
+                    assert item[1] == WORDS.get(name), f"{ident}: {item[1]}(...) in {name}"
+                    chain[item[1]] = []
+                    item = ("atom", item[2][0])
+                name_out = ("within" if kind == "domain" else "placed") if name == "in" else name
+                preds.append((name_out, [ident, item[1]], chain))
+        else:
+            word = unquote(v[1])
+            clauses[name] = {"true": "on", "false": "off"}.get(word, word)
+    label = clauses.pop("label", ident)
+    return i + 1, kind, ident, label, clauses, preds, form
+
+
+def parse_all(text):
+    """The declarations by id, the predicates in the order written, and the properties."""
     t, i = tokens(text), 0
-    decls, preds = {}, []
+    decls, preds, props = {}, [], []
     while i < len(t):
         if t[i] == "module":
             i += 2
-        elif t[i] in KINDS:
-            i, kind, ident, label, clauses, relations = declaration(t, i)
-            decls[ident] = {"kind": kind, "id": ident, "label": label, **clauses}
+        elif t[i] == "import":
+            while t[i] != "from":
+                i += 1
+            i += 2
+        elif t[i] in ("interface", "export"):
+            raise SystemExit("the prototype reads models without `interface`")
+        elif t[i] == "const":
+            i, kind, ident, label, clauses, relations, form = constant(t, i)
             preds.extend(relations)
+            if kind == "property":
+                props.append({"id": ident, "label": label, "form": form[0], "args": form[1],
+                              "chain": form[2]})
+            else:
+                decls[ident] = {"kind": kind, "id": ident, "label": label, **clauses}
         else:
-            name = t[i]
+            name = INNER.get(t[i], t[i])
             i, args = group(t, i + 1)
             chain = {}
             while i < len(t) and t[i] == ".":
                 cname = t[i + 1]
                 i, cargs = group(t, i + 2)
-                chain[cname] = cargs
-            preds.append((name, args, chain))
+                chain[cname] = [unquote(a) for a in cargs]
+            preds.append((name, [unquote(a) for a in args], chain))
+    return decls, preds, props
+
+
+def parse(text):
+    decls, preds, _ = parse_all(text)
     return decls, preds
 
 
