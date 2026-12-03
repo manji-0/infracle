@@ -3,19 +3,19 @@
 // believing it is primary, so two members accept writes.
 module demo.failover
 
-domain Az1 "zone a" level zone estimate 99.95 mtbf "8760h" mttr "4h"
-domain Az2 "zone c" level zone estimate 99.95 mtbf "8760h" mttr "4h"
+domain Az1 "zone a" level zone estimate 99.95 mtbf 8760h mttr 4h
+domain Az2 "zone c" level zone estimate 99.95 mtbf 8760h mttr 4h
 
-component Db1 "db primary" type rdbms mtbf "2000h" mttr "1h"
-component Db2 "db standby" type rdbms mtbf "2000h" mttr "1h"
+component Db1 "db primary" type rdbms mtbf 2000h mttr 1h
+component Db2 "db standby" type rdbms mtbf 2000h mttr 1h
 placed(Db1, Az1)
 placed(Db2, Az2)
 
-role Database "db" needs 1 mode failover switchover "60s" fencing off
+role Database "db" needs 1 mode failover switchover 60s fencing off
 fulfils(Db1, Database).primary()
 fulfils(Db2, Database)
 
-service Orders "orders" slo 99.9 window "30d"
+service Orders "orders" slo 99.9 window 30d
 requires(Orders, Database)
 
 property NoSplitBrain "two members never accept writes at once"

@@ -29,7 +29,7 @@ placed(A, D)
 placed(B, D)
 database X "x"
 role R "r" needs 2
-role F "f" needs 1 mode failover switchover "10s"
+role F "f" needs 1 mode failover switchover 10s
 fulfils(A, R)
 fulfils(A, F)
 fulfils(B, Nope)
@@ -97,7 +97,7 @@ fn a_directory_is_one_model_and_repeated_ids_across_files_are_errors() {
     .unwrap();
     std::fs::write(
         dir.path().join("b.infra"),
-        "service S \"s\" slo 90 window \"30d\"\nrequires(S, R)\n",
+        "service S \"s\" slo 90 window 30d\nrequires(S, R)\n",
     )
     .unwrap();
     let run = infracle(&["avail", &dir.path().display().to_string()]);

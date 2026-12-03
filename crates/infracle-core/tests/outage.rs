@@ -38,7 +38,7 @@ const SWITCHOVERS: [&str; 3] = ["30s", "1m", "7m"];
 
 fn figures(rng: &mut Rng) -> String {
     format!(
-        " mtbf \"{}\" mttr \"{}\"",
+        " mtbf {} mttr {}",
         MTBFS[rng.between(0, MTBFS.len() - 1)],
         MTTRS[rng.between(0, MTTRS.len() - 1)]
     )
@@ -81,7 +81,7 @@ fn random_model(seed: u64) -> String {
         }
         if rng.chance(55) {
             let sw = SWITCHOVERS[rng.between(0, SWITCHOVERS.len() - 1)];
-            text += &format!("role R{r} \"r\" needs 1 mode failover switchover \"{sw}\"\n");
+            text += &format!("role R{r} \"r\" needs 1 mode failover switchover {sw}\n");
             text += &format!("fulfils(C{}, R{r}).primary()\n", members[0]);
             members
                 .iter()
@@ -208,14 +208,14 @@ fn the_structure_frequency_is_the_transition_frequency_on_random_models() {
     );
 }
 
-/// The design's prototype: checkout-fixed with `mtbf "4000h" mttr "30m"` on the parts that
+/// The design's prototype: checkout-fixed with `mtbf 4000h mttr 30m` on the parts that
 /// carry only an `estimate`.
 fn checkout_with_rates() -> String {
     include_str!("../../../samples/checkout/checkout-fixed.infra")
         .lines()
         .map(|l| {
             if l.starts_with("component") && l.contains("estimate") && !l.contains("mtbf") {
-                format!("{l}  mtbf \"4000h\" mttr \"30m\"")
+                format!("{l}  mtbf 4000h mttr 30m")
             } else {
                 l.to_string()
             }
@@ -247,7 +247,7 @@ fn outages_of(text: &str, basis: Basis) -> infracle_core::OutageReport {
         .outages
 }
 
-const ONE_PART: &str = "component A \"a\" type vm mtbf \"8760h\" mttr \"1h\"\n\
+const ONE_PART: &str = "component A \"a\" type vm mtbf 8760h mttr 1h\n\
     role R \"r\" needs 1\nfulfils(A, R)\n";
 
 #[test]
@@ -265,7 +265,7 @@ fn a_single_part_stops_once_per_mtbf_plus_mttr() {
 #[test]
 fn max_outages_is_met_at_the_limit_and_unmet_above_it() {
     // mtbf 1000h and no repair time: exactly 8.76 stops per year
-    let part = "component A \"a\" type vm mtbf \"1000h\" mttr \"0s\"\n\
+    let part = "component A \"a\" type vm mtbf 1000h mttr 0s\n\
         role R \"r\" needs 1\nfulfils(A, R)\n";
     for (limit, met) in [
         ("8.75", false),
@@ -289,8 +289,8 @@ fn max_outages_is_met_at_the_limit_and_unmet_above_it() {
 
 #[test]
 fn a_missing_rate_or_the_sla_basis_leaves_it_not_decided() {
-    let text = "component A \"a\" type vm estimate 99.9 mtbf \"100h\"\n\
-        component B \"b\" type vm sla 99.9 estimate 99.9 mtbf \"100h\" mttr \"1h\"\n\
+    let text = "component A \"a\" type vm estimate 99.9 mtbf 100h\n\
+        component B \"b\" type vm sla 99.9 estimate 99.9 mtbf 100h mttr 1h\n\
         role R \"r\" needs 1\nfulfils(A, R)\nfulfils(B, R)\n\
         service S \"s\" max_outages 3\nrequires(S, R)\n";
     let report = outages_of(text, Basis::Estimate);

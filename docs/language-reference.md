@@ -65,7 +65,7 @@
 値の型は次のとおりです。
 
 - 百分率は `99.95` のような数値で、0 以上 100 以下です。百分率の文字列は、浮動小数点を経由せず有理数へ直接変換します。
-- 時間は `"45m"` のような文字列です。単位は `s` (秒)、`m` (分)、`h` (時間)、`d` (日) で、`"1.5h"` のような小数も書けます。
+- 時間は `45m` のように、数値の直後に単位を続けて書きます。単位は `s` (秒)、`m` (分)、`h` (時間)、`d` (日) で、`1.5h` のような小数も書けます。引用符は付けません。引用符で囲んだ時間は `InvalidClause` で、引用符を外すよう促します。
 - 語は識別子です。`level` と `type` は文字列でも書けます。
 - プロファイルの名前は、識別子か、`aws.RdsMultiAz` のようにモジュール名を付けた修飾名です。
 
@@ -88,10 +88,10 @@
 
 ```text
 profile SmallVm "社内標準の VM" of component
-  type vm  sla 99.5  mtbf "720h"  mttr "45m"
+  type vm  sla 99.5  mtbf 720h  mttr 45m
   source "社内運用記録 2026 上期"  as_of "2026-07-01"
 
-component Db1 "DB (1a)" from SmallVm  mtbf "2000h"
+component Db1 "DB (1a)" from SmallVm  mtbf 2000h
 ```
 
 - `of` は必須です。`of` の kind が持つ節から `description` を除いたものと、`source`、`as_of` を書けます。ない節は `UnknownClause`、`of` がないか kind が違うときは `InvalidClause` です。

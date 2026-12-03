@@ -39,7 +39,7 @@ fn a_missing_estimate_is_not_decided() {
 fn a_failover_primary_without_mtbf_is_not_decided() {
     let text = edit(
         "checkout/checkout-fixed.infra",
-        "type rdbms               mtbf \"2000h\" mttr \"1h\"\ncomponent Db2",
+        "type rdbms               mtbf 2000h mttr 1h\ncomponent Db2",
         "type rdbms               estimate 99.95\ncomponent Db2",
     );
     let (_dir, path) = fixture(&text);
@@ -213,7 +213,7 @@ component Db1 "d1" type vm
 component Db2 "d2" type vm
 placed(Db1, Az1)
 placed(Db2, Az1)
-role Db "db" needs 2 mode failover switchover "1m"
+role Db "db" needs 2 mode failover switchover 1m
 fulfils(Db1, Db).primary()
 fulfils(Db2, Db)
 service S "s"
@@ -258,8 +258,8 @@ fn properties_ignore_the_basis_because_a_contract_would_fold_the_failover_role()
 /// component, so a zone failure has nothing to act on. Every sla figure is present and no
 /// service has an slo, so only the assertions can make the run undecided.
 const CONTRACT_PER_ZONE: &str = r#"
-domain Az1 "a" level zone mtbf "8760h" mttr "4h"
-domain Az2 "b" level zone mtbf "8760h" mttr "4h"
+domain Az1 "a" level zone mtbf 8760h mttr 4h
+domain Az2 "b" level zone mtbf 8760h mttr 4h
 component A1 "a1" type vm sla 99.9 estimate 99.9
 component A2 "a2" type vm sla 99.9 estimate 99.9
 placed(A1, Az1)
@@ -316,8 +316,8 @@ fn a_zone_folded_into_a_contract_is_not_decided_under_sla() {
 /// does to Web. Estimate says a zone-1 loss stops S; sla still holds Az1, yet calling it
 /// `met` would be wrong.
 const ZONE_HELD_BY_ANOTHER_PATH: &str = r#"
-domain Az1 "a" level zone mtbf "8760h" mttr "4h"
-domain Az2 "b" level zone mtbf "8760h" mttr "4h"
+domain Az1 "a" level zone mtbf 8760h mttr 4h
+domain Az2 "b" level zone mtbf 8760h mttr 4h
 component A1 "a1" type vm sla 99.9 estimate 99.9
 component A2 "a2" type vm sla 99.9 estimate 99.9
 component B1 "b1" type vm estimate 99.9
@@ -373,8 +373,8 @@ fn a_zone_still_in_the_circuit_by_another_path_is_still_absorbed() {
 /// Contracts on components that carry no placement fold nothing away, and the zones live in
 /// plain components. Nothing is absorbed, so the sla verdicts stand.
 const NOTHING_ABSORBED: &str = r#"
-domain Az1 "a" level zone mtbf "8760h" mttr "4h"
-domain Az2 "b" level zone mtbf "8760h" mttr "4h"
+domain Az1 "a" level zone mtbf 8760h mttr 4h
+domain Az2 "b" level zone mtbf 8760h mttr 4h
 component Edge "edge" type lb scope global sla 99.99
 component V1 "v1" type vm estimate 99.9
 component V2 "v2" type vm estimate 99.9
@@ -416,7 +416,7 @@ fn an_event_irrelevant_under_both_bases_is_not_vacuity_under_sla() {
     let text = format!(
         "{CONTRACT_PER_ZONE}{}",
         r#"
-domain Az3 "c" level zone mtbf "8760h" mttr "4h"
+domain Az3 "c" level zone mtbf 8760h mttr 4h
 component Idle "idle" type vm sla 99.9 estimate 99.9
 placed(Idle, Az3)
 role Spare "spare" needs 1

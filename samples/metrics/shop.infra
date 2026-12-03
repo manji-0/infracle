@@ -7,24 +7,24 @@ module shop.metrics
 import aws
 
 // ---- fault domains ----------------------------------------------------------------------
-domain Tokyo "ap-northeast-1"   level region  mtbf "43800h" mttr "2h"
-domain Az1   "ap-northeast-1a"  level zone    mtbf "8760h"  mttr "4h"
-domain Az2   "ap-northeast-1c"  level zone    mtbf "8760h"  mttr "4h"
-domain Osaka "ap-northeast-3"   level region  mtbf "43800h" mttr "2h"
+domain Tokyo "ap-northeast-1"   level region  mtbf 43800h mttr 2h
+domain Az1   "ap-northeast-1a"  level zone    mtbf 8760h  mttr 4h
+domain Az2   "ap-northeast-1c"  level zone    mtbf 8760h  mttr 4h
+domain Osaka "ap-northeast-3"   level region  mtbf 43800h mttr 2h
 within(Az1, Tokyo)
 within(Az2, Tokyo)
 
 // ---- components -------------------------------------------------------------------------
-component Dns   "Route 53"          scope global  from aws.Route53HostedZone  mtbf "8000h" mttr "10m"
-component Lb    "ALB"               type lb  mtbf "8000h" mttr "20m"
-component App1  "app (1a)"          from aws.Ec2Instance  mtbf "720h" mttr "45m" max_repair "2h"
-component App2  "app (1c)"          from aws.Ec2Instance  mtbf "720h" mttr "45m" max_repair "2h"
-component NatA  "NAT gateway (1a)"  from aws.NatGateway  mtbf "4000h" mttr "30m"
-component NatB  "NAT gateway (1c)"  from aws.NatGateway  mtbf "4000h" mttr "30m"
-component Db1   "RDS primary (1a)"  type rdbms  mtbf "2000h" mttr "1h"
-component Db2   "RDS standby (1c)"  type rdbms  mtbf "2000h" mttr "1h"
-component Snap  "スナップショット (大阪)" from aws.S3Standard  backup_interval "1h" max_restore "30m"
-component PayGw "payment gateway"   type external scope external  mtbf "4000h" mttr "30m"
+component Dns   "Route 53"          scope global  from aws.Route53HostedZone  mtbf 8000h mttr 10m
+component Lb    "ALB"               type lb  mtbf 8000h mttr 20m
+component App1  "app (1a)"          from aws.Ec2Instance  mtbf 720h mttr 45m max_repair 2h
+component App2  "app (1c)"          from aws.Ec2Instance  mtbf 720h mttr 45m max_repair 2h
+component NatA  "NAT gateway (1a)"  from aws.NatGateway  mtbf 4000h mttr 30m
+component NatB  "NAT gateway (1c)"  from aws.NatGateway  mtbf 4000h mttr 30m
+component Db1   "RDS primary (1a)"  type rdbms  mtbf 2000h mttr 1h
+component Db2   "RDS standby (1c)"  type rdbms  mtbf 2000h mttr 1h
+component Snap  "スナップショット (大阪)" from aws.S3Standard  backup_interval 1h max_restore 30m
+component PayGw "payment gateway"   type external scope external  mtbf 4000h mttr 30m
 
 placed(Lb, Tokyo)
 placed(App1, Az1)
@@ -41,7 +41,7 @@ role Ingress  "L7 負荷分散"     needs 1  from aws.ElbMultiAz
 role AppTier  "注文 API"        needs 1
 role EgressA  "外向き通信 (1a)"  needs 1
 role EgressB  "外向き通信 (1c)"  needs 1
-role Database "注文 DB"         needs 1  mode failover  switchover "60s"  fencing on
+role Database "注文 DB"         needs 1  mode failover  switchover 60s  fencing on
   replication sync  from aws.RdsMultiAz
 role Payment  "決済"            needs 1
 
@@ -61,7 +61,7 @@ requires(App1, EgressA)
 requires(App2, EgressB)
 
 // ---- service and its objectives -----------------------------------------------------------
-service Checkout "注文確定" slo 99.9 window "30d" max_outages 20 rto "15m" rpo "5m"
+service Checkout "注文確定" slo 99.9 window 30d max_outages 20 rto 15m rpo 5m
 requires(Checkout, Resolve)
 requires(Checkout, Ingress)
 requires(Checkout, AppTier)

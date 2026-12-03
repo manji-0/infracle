@@ -80,10 +80,8 @@ fn the_sla_basis_has_no_rates() {
 
 #[test]
 fn a_part_without_rates_names_itself_and_decides_nothing() {
-    let text = sample_text("checkout/checkout-outage.infra").replace(
-        "estimate 99.995  mtbf \"4000h\" mttr \"30m\"",
-        "estimate 99.995",
-    );
+    let text = sample_text("checkout/checkout-outage.infra")
+        .replace("estimate 99.995  mtbf 4000h mttr 30m", "estimate 99.995");
     let (_dir, path) = fixture(&text);
     let run = infracle(&["avail", &path]);
     assert_eq!(run.code, 2, "{}", run.stdout);

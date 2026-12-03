@@ -79,9 +79,8 @@ fn random_model(seed: u64) -> String {
         }
         if rng.chance(60) {
             let fencing = if rng.chance(50) { "on" } else { "off" };
-            text += &format!(
-                "role R{r} \"r\" needs 1 mode failover switchover \"1m\" fencing {fencing}\n"
-            );
+            text +=
+                &format!("role R{r} \"r\" needs 1 mode failover switchover 1m fencing {fencing}\n");
             text += &format!("fulfils(C{}, R{r}).primary()\n", members[0]);
             members
                 .iter()
@@ -198,10 +197,7 @@ fn random_timed_model(seed: u64) -> String {
     let mut text = String::new();
     let repair = |rng: &mut Rng, percent: u64| {
         if rng.chance(percent) {
-            format!(
-                " max_repair \"{}\"",
-                REPAIRS[rng.between(0, REPAIRS.len() - 1)]
-            )
+            format!(" max_repair {}", REPAIRS[rng.between(0, REPAIRS.len() - 1)])
         } else {
             String::new()
         }
@@ -248,15 +244,14 @@ fn random_timed_model(seed: u64) -> String {
                 replicated.push(r);
                 match data.between(0, 2) {
                     0 => " replication sync",
-                    1 => " replication async max_lag \"30s\"",
+                    1 => " replication async max_lag 30s",
                     _ => " replication none",
                 }
             } else {
                 ""
             };
-            text += &format!(
-                "role R{r} \"r\" needs 1 mode failover switchover \"{sw}\"{replication}\n"
-            );
+            text +=
+                &format!("role R{r} \"r\" needs 1 mode failover switchover {sw}{replication}\n");
             text += &format!("fulfils(C{}, R{r}).primary()\n", members[0]);
             members
                 .iter()
@@ -292,14 +287,14 @@ fn random_timed_model(seed: u64) -> String {
             };
             let restore = if data.chance(60) {
                 format!(
-                    " max_restore \"{}\"",
+                    " max_restore {}",
                     RESTORES[data.between(0, RESTORES.len() - 1)]
                 )
             } else {
                 String::new()
             };
             text += &format!(
-                "component B{backups} \"b\" type s3 backup_interval \"1h\"{}{restore}\nplaced(B{backups}, {place})\nbacks_up(B{backups}, R{r})\n",
+                "component B{backups} \"b\" type s3 backup_interval 1h{}{restore}\nplaced(B{backups}, {place})\nbacks_up(B{backups}, R{r})\n",
                 repair(&mut data, 50)
             );
             backups += 1;

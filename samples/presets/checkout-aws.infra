@@ -5,21 +5,21 @@ module shop.checkout_aws
 import aws
 
 // ---- fault domains: one basic failure event each --------------------------------------
-domain Tokyo "ap-northeast-1"   level region  mtbf "43800h" mttr "2h"
-domain Az1   "ap-northeast-1a"  level zone    mtbf "8760h"  mttr "4h"
-domain Az2   "ap-northeast-1c"  level zone    mtbf "8760h"  mttr "4h"
+domain Tokyo "ap-northeast-1"   level region  mtbf 43800h mttr 2h
+domain Az1   "ap-northeast-1a"  level zone    mtbf 8760h  mttr 4h
+domain Az2   "ap-northeast-1c"  level zone    mtbf 8760h  mttr 4h
 within(Az1, Tokyo)
 within(Az2, Tokyo)
 
 // ---- components: what is deployed, where, and how often it fails ----------------------
 component Dns     "Route 53"            scope global  from aws.Route53HostedZone  estimate 99.999
 component Lb      "ALB"                 type lb  estimate 99.995
-component App1    "app (1a)"            from aws.Ec2Instance  mtbf "720h"  mttr "45m"
-component App2    "app (1c)"            from aws.Ec2Instance  mtbf "720h"  mttr "45m"
+component App1    "app (1a)"            from aws.Ec2Instance  mtbf 720h  mttr 45m
+component App2    "app (1c)"            from aws.Ec2Instance  mtbf 720h  mttr 45m
 component NatA    "NAT gateway (1a)"    from aws.NatGateway  estimate 99.99
 component NatB    "NAT gateway (1c)"    from aws.NatGateway  estimate 99.99
-component Db1     "RDS primary (1a)"    type rdbms               mtbf "2000h" mttr "1h"
-component Db2     "RDS standby (1c)"    type rdbms               mtbf "2000h" mttr "1h"
+component Db1     "RDS primary (1a)"    type rdbms               mtbf 2000h mttr 1h
+component Db2     "RDS standby (1c)"    type rdbms               mtbf 2000h mttr 1h
 component Cache   "ElastiCache (1a)"    from aws.ElastiCacheSingleAz  estimate 99.9
 component PayGw   "payment gateway"     type external scope external  sla 99.95  estimate 99.95
 
@@ -38,7 +38,7 @@ role Ingress  "L7 負荷分散"       needs 1  from aws.ElbMultiAz
 role AppTier  "注文 API"          needs 1
 role EgressA  "外向き通信 (1a)"    needs 1
 role EgressB  "外向き通信 (1c)"    needs 1
-role Database "注文 DB"           needs 1  mode failover  switchover "60s"  from aws.RdsMultiAz
+role Database "注文 DB"           needs 1  mode failover  switchover 60s  from aws.RdsMultiAz
 role Session  "セッションキャッシュ" needs 1
 role Payment  "決済"              needs 1
 
@@ -59,7 +59,7 @@ requires(App2, EgressB)
 requires(AppTier, Session).soft()
 
 // ---- services: what users see, and the objective they are promised --------------------
-service Checkout "注文確定" slo 99.9 window "30d"
+service Checkout "注文確定" slo 99.9 window 30d
 requires(Checkout, Resolve)
 requires(Checkout, Ingress)
 requires(Checkout, AppTier)

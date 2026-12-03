@@ -40,7 +40,7 @@ RTO は業界ではサービスに課す目標を指します。いまロール�
 ### 新しいアサーション
 
 ```text
-service Checkout "注文確定" slo 99.9 rto "15m"
+service Checkout "注文確定" slo 99.9 rto 15m
 meets_rto(Checkout, LoseAz1)
 ```
 

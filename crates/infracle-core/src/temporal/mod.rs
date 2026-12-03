@@ -183,7 +183,7 @@ component Db1 "primary" type rdbms
 component Db2 "standby" type rdbms
 placed(Db1, Az1)
 placed(Db2, Az2)
-role Database "db" needs 1 mode failover switchover "60s" fencing {fencing}
+role Database "db" needs 1 mode failover switchover 60s fencing {fencing}
 fulfils(Db1, Database).primary()
 fulfils(Db2, Database)
 service Orders "orders"
@@ -349,7 +349,7 @@ requires(Orders, Database)
 domain Az1 "zone a" level zone
 component Db1 "primary" type rdbms
 placed(Db1, Az1)
-role Database "db" needs 1 mode failover switchover "60s"
+role Database "db" needs 1 mode failover switchover 60s
 fulfils(Db1, Database).primary()
 service Orders "orders"
 requires(Orders, Database)

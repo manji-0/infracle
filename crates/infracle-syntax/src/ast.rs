@@ -12,6 +12,8 @@ pub struct Ident {
 pub enum Value {
     Str(String),
     Num(String),
+    /// A duration as written, such as `45m`.
+    Dur(String),
     Ident(String),
     /// A dotted path such as `aws.RdsMultiAz`.
     Path(String),

@@ -211,7 +211,7 @@ fn a_missing_figure_makes_the_importance_not_decided_with_the_same_reason() {
 #[test]
 fn a_failover_primary_without_mtbf_leaves_only_its_switchover_share_not_decided() {
     let text = sample_text("checkout/checkout-fixed.infra").replace(
-        "type rdbms               mtbf \"2000h\" mttr \"1h\"\ncomponent Db2",
+        "type rdbms               mtbf 2000h mttr 1h\ncomponent Db2",
         "type rdbms               estimate 99.95\ncomponent Db2",
     );
     let (_dir, path) = fixture(&text);

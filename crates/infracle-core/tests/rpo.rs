@@ -61,7 +61,7 @@ fn random_model(seed: u64, replication: &str) -> String {
     let clause = if single {
         ""
     } else {
-        "mode failover switchover \"30s\""
+        "mode failover switchover 30s"
     };
     text += &format!("role Data \"d\" needs 1 {clause} replication {replication}\n");
     text += &format!(
@@ -74,7 +74,7 @@ fn random_model(seed: u64, replication: &str) -> String {
     for b in 0..rng.between(0, 3) {
         let interval = INTERVALS[rng.between(0, INTERVALS.len() - 1)];
         text += &format!(
-            "component B{b} \"b\" type s3 backup_interval \"{interval}\"\nplaced(B{b}, {})\nbacks_up(B{b}, Data)\n",
+            "component B{b} \"b\" type s3 backup_interval {interval}\nplaced(B{b}, {})\nbacks_up(B{b}, Data)\n",
             place(&mut rng)
         );
     }
@@ -83,7 +83,7 @@ fn random_model(seed: u64, replication: &str) -> String {
     if rng.chance(50) {
         text += "requires(M0, Net)\n";
     }
-    text += "service S \"s\" rpo \"5m\"\nrequires(S, Data)\n";
+    text += "service S \"s\" rpo 5m\nrequires(S, Data)\n";
     text
 }
 
@@ -117,7 +117,7 @@ fn destroying_more_never_lowers_the_loss_unless_a_standby_is_not_promoted() {
     let mut exceptions = 0;
     let mut restores = 0;
     let mut lost = 0;
-    for mode in ["sync", "async max_lag \"90s\"", "none"] {
+    for mode in ["sync", "async max_lag 90s", "none"] {
         for seed in 0..300u64 {
             let model = load_model(seed, &random_model(seed, mode));
             let all = events(&model);
@@ -173,10 +173,7 @@ fn a_sync_role_never_loses_more_than_the_same_role_with_any_lag() {
     for lag in LAGS {
         for seed in 0..300u64 {
             let sync = load_model(seed, &random_model(seed, "sync"));
-            let lagged = load_model(
-                seed,
-                &random_model(seed, &format!("async max_lag \"{lag}\"")),
-            );
+            let lagged = load_model(seed, &random_model(seed, &format!("async max_lag {lag}")));
             let all = events(&sync);
             let mut rng = Rng(seed ^ 0xFACE);
             for _ in 0..20 {

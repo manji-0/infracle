@@ -708,7 +708,15 @@ impl Resolver {
     fn hours(&mut self, c: &Clauses, name: &str, nonzero: bool) -> Option<Ratio> {
         let clause = c.map.get(name)?;
         let parsed = match &clause.value {
-            Value::Str(text) => parse_hours(text),
+            Value::Dur(text) => parse_hours(text),
+            Value::Str(text) if parse_hours(text).is_some() => {
+                self.err(
+                    Code::InvalidClause,
+                    clause.value_span,
+                    format!("write the duration without quotes: `{name} {text}`"),
+                );
+                return None;
+            }
             _ => None,
         }
         .filter(|h| !h.is_negative() && (!nonzero || !h.is_zero()));
@@ -716,7 +724,7 @@ impl Resolver {
             self.err(
                 Code::InvalidClause,
                 clause.value_span,
-                format!("`{name}` takes a duration string such as \"45m\", \"60s\", \"8760h\" or \"30d\""),
+                format!("`{name}` takes a duration such as 45m, 60s, 8760h or 30d"),
             );
         }
         parsed
@@ -1281,7 +1289,7 @@ component Db1 "db1" type vm
 component Db2 "db2" type vm
 placed(Db1, Az1)
 placed(Db2, Az2)
-role Db "db" needs 1 mode failover switchover "60s" fencing on
+role Db "db" needs 1 mode failover switchover 60s fencing on
 fulfils(Db1, Db).primary()
 fulfils(Db2, Db)
 role Plain "plain" needs 1
@@ -1385,7 +1393,7 @@ property D "d"
 
     #[test]
     fn a_failover_role_needs_one_member() {
-        let (_, errs) = errors("role Two \"two\" needs 2 mode failover switchover \"1m\"\nfulfils(Db1, Two).primary()\nfulfils(Db2, Two)\n");
+        let (_, errs) = errors("role Two \"two\" needs 2 mode failover switchover 1m\nfulfils(Db1, Two).primary()\nfulfils(Db2, Two)\n");
         assert_eq!(errs, ["FailoverNeedsOne@1"]);
     }
 
@@ -1393,19 +1401,48 @@ property D "d"
     fn fencing_is_a_failover_clause_with_two_values() {
         let (_, errs) = errors("role P2 \"p\" needs 1 fencing on\nfulfils(Db1, P2)\n");
         assert_eq!(errs, ["InvalidClause@1"]);
-        let (_, errs) = errors("role F \"f\" needs 1 mode failover switchover \"1m\" fencing maybe\nfulfils(Db1, F).primary()\n");
+        let (_, errs) = errors("role F \"f\" needs 1 mode failover switchover 1m fencing maybe\nfulfils(Db1, F).primary()\n");
         assert_eq!(errs, ["InvalidClause@1"]);
     }
 
     #[test]
     fn the_old_role_clause_name_is_an_unknown_clause() {
-        let (_, errs) = errors(
-            "role Old \"o\" needs 1 mode failover rto \"1m\"\nfulfils(Db1, Old).primary()\n",
-        );
+        let (_, errs) =
+            errors("role Old \"o\" needs 1 mode failover rto 1m\nfulfils(Db1, Old).primary()\n");
         assert!(
             errs.iter().any(|e| e.starts_with("UnknownClause@")),
             "{errs:?}"
         );
+    }
+
+    #[test]
+    fn a_quoted_duration_is_one_error_that_shows_the_unquoted_form() {
+        let (model, diags) = load(vec![(
+            "t.infra".into(),
+            "component A \"a\" type vm mtbf \"720h\"\n".into(),
+        )]);
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity() == crate::diag::Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{diags:?}");
+        assert_eq!(errors[0].code, Code::InvalidClause);
+        assert!(
+            errors[0].message.contains("mtbf 720h"),
+            "{}",
+            errors[0].message
+        );
+        assert_eq!(model.sources.location(errors[0].span).col, 30);
+    }
+
+    #[test]
+    fn durations_are_written_with_the_unit_attached() {
+        let (_, errs) = errors("domain D \"d\" mtbf 1.5h mttr 30s\n");
+        assert!(errs.is_empty(), "{errs:?}");
+        for bad in ["mtbf 45min", "mtbf 45", "mtbf 45 m", "mtbf 1h30m"] {
+            let (_, errs) = errors(&format!("domain D \"d\" {bad}\n"));
+            assert!(!errs.is_empty(), "{bad}");
+        }
     }
 
     #[test]

@@ -19,7 +19,7 @@
 
 ```text
 profile SmallVm "社内標準の VM" of component
-  type vm  sla 99.5  mtbf "720h"  mttr "45m"
+  type vm  sla 99.5  mtbf 720h  mttr 45m
   source "社内運用記録 2026 上期"  as_of "2026-07-01"
 ```
 
@@ -35,8 +35,8 @@ profile SmallVm "社内標準の VM" of component
 ```text
 import aws
 
-component Db1 "RDS (1a)" type rdbms  from aws.RdsSingleAz  mtbf "2000h" mttr "1h"
-role Database "注文 DB"  needs 1  mode failover  switchover "60s"  from aws.RdsMultiAz
+component Db1 "RDS (1a)" type rdbms  from aws.RdsSingleAz  mtbf 2000h mttr 1h
+role Database "注文 DB"  needs 1  mode failover  switchover 60s  from aws.RdsMultiAz
 ```
 
 - `from` は `component`、`role`、`domain` に書ける節です。値は、同じモデルのプロファイルの Id か、`import` したモジュールのプロファイルの修飾名 (`aws.RdsMultiAz`) です。
@@ -90,7 +90,7 @@ SLA がどの単位の稼働を約束しているかで、`of` を決めます�
 見積もりで計算するには、宣言で `estimate` か `mtbf` と `mttr` を書き足します。
 
 ```text
-component Db1 "RDS (1a)" from aws.RdsSingleAz  mtbf "2000h" mttr "1h"
+component Db1 "RDS (1a)" from aws.RdsSingleAz  mtbf 2000h mttr 1h
 ```
 
 `--basis sla` では、プロファイルの値だけで計算できます。

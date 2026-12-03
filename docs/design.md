@@ -90,17 +90,17 @@ rdra-ish と同じく、kind はそれを読む出力があるときだけ言語
 [checkout](../samples/checkout/checkout.infra) の抜粋です。
 
 ```text
-domain Az1 "ap-northeast-1a" level zone mtbf "8760h" mttr "4h"
+domain Az1 "ap-northeast-1a" level zone mtbf 8760h mttr 4h
 within(Az1, Tokyo)
 
-component Db1 "RDS primary (1a)" type rdbms mtbf "2000h" mttr "1h"
+component Db1 "RDS primary (1a)" type rdbms mtbf 2000h mttr 1h
 placed(Db1, Az1)
 
-role Database "注文 DB" needs 1 mode failover switchover "60s" sla 99.95
+role Database "注文 DB" needs 1 mode failover switchover 60s sla 99.95
 fulfils(Db1, Database).primary()
 fulfils(Db2, Database)
 
-service Checkout "注文確定" slo 99.9 window "30d"
+service Checkout "注文確定" slo 99.9 window 30d
 requires(Checkout, Database)
 requires(AppTier, Session).soft()
 

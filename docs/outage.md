@@ -74,7 +74,7 @@ F = Σ_e I(e) × w_e
 
 ## 試作で確かめたこと
 
-`samples/checkout/checkout-fixed.infra` の `estimate` だけを持つ部品に `mtbf "4000h" mttr "30m"` を補ったモデルで、2 つの式を有理数で計算しました。
+`samples/checkout/checkout-fixed.infra` の `estimate` だけを持つ部品に `mtbf 4000h mttr 30m` を補ったモデルで、2 つの式を有理数で計算しました。
 
 | 量 | 値 |
 |---|---|
@@ -89,7 +89,7 @@ F = Σ_e I(e) × w_e
 
 実装は `crates/infracle-core/src/analysis.rs` の `Analysis::outage_figures` です。解釈した点は [metrics.md](./metrics.md#p8-で解釈した点) にあります。
 
-- 試作の数値は、テストが再現します。`checkout-fixed` の `estimate` だけの部品に `mtbf "4000h" mttr "30m"` を補うと、構造による停止は年 6.8262 回、平均は 32.6 分、`A` は 99.95761% です。`crates/infracle-core/tests/outage.rs` です。
+- 試作の数値は、テストが再現します。`checkout-fixed` の `estimate` だけの部品に `mtbf 4000h mttr 30m` を補うと、構造による停止は年 6.8262 回、平均は 32.6 分、`A` は 99.95761% です。`crates/infracle-core/tests/outage.rs` です。
 - 総当たりの遷移頻度は、`prototype/infracle_proto.py` と Rust のテストの両方で、`Σ_e I(e) × w_e` に有理数として一致します。ランダムなモデル 300 個で、頻度と平均の積が `(1 - A) + U_sw` にも一致します。
 - `samples/checkout/checkout-outage.infra` は、同じ補った部品に `max_outages` を足したサンプルです。`Checkout` は年 12.21 回 (構造 6.83、切り替え 5.38) で `max_outages 15` を満たし、`Storefront` は年 4.58 回で `max_outages 2` を超えます。
 - 上の出力例の `1 min` は、実装では `1.0 min` です。平均の分は小数点以下 1 桁にそろえます。

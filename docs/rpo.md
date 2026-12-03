@@ -40,15 +40,15 @@
 - `meets_rpo` のサービスに `rpo` がなければ `InvalidClause` です。
 
 ```text
-role Database "注文 DB" needs 1 mode failover switchover "60s" replication sync
-component Snap "スナップショット (S3)" from aws.S3Standard backup_interval "24h"
+role Database "注文 DB" needs 1 mode failover switchover 60s replication sync
+component Snap "スナップショット (S3)" from aws.S3Standard backup_interval 24h
 placed(Snap, Tokyo)
 backs_up(Snap, Database)
 
 scenario LoseTokyo "東京リージョンの喪失"
 destroys(LoseTokyo, Tokyo)
 
-service Checkout "注文確定" slo 99.9 rto "15m" rpo "5m"
+service Checkout "注文確定" slo 99.9 rto 15m rpo 5m
 meets_rpo(Checkout, LoseTokyo)
 ```
 
@@ -96,10 +96,10 @@ meets_rpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 a
 
 上の例のモデル (checkout-fixed に `Snap` を足したもの) で、期待する値を手で求めました。実装はこの表を照合テストにします。
 
-| シナリオ | `Database` の状態 | 損失 | `rpo "5m"` |
+| シナリオ | `Database` の状態 | 損失 | `rpo 5m` |
 |---|---|---|---|
 | `fails(Sc, Az1)` | プライマリ停止、`Db2` が残る、`sync` | 0 | met |
-| 同上、`replication async max_lag "5s"` | 同上 | 5 秒 | met |
+| 同上、`replication async max_lag 5s` | 同上 | 5 秒 | met |
 | `destroys(Sc, Db1)` | プライマリ喪失、`Db2` が残る | 0 | met |
 | `destroys(Sc, Az1)` と `destroys(Sc, Az2)` | 両メンバー喪失、`Snap` (東京) が残る | 24 時間 | unmet |
 | `destroys(Sc, Tokyo)` | 両メンバーと `Snap` を喪失 | 上限なし | unmet |

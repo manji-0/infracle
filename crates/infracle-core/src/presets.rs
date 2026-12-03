@@ -43,7 +43,7 @@ pub struct Preset {
 fn show(v: &Value) -> String {
     match v {
         Value::Str(s) => format!("\"{s}\""),
-        Value::Num(s) | Value::Ident(s) | Value::Path(s) => s.clone(),
+        Value::Num(s) | Value::Dur(s) | Value::Ident(s) | Value::Path(s) => s.clone(),
     }
 }
 

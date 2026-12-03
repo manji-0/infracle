@@ -18,7 +18,7 @@ KINDS = {"domain", "component", "role", "service", "scenario"}
 CLAUSES = {"level", "type", "sla", "estimate", "mtbf", "mttr", "needs", "mode", "switchover",
            "max_repair", "rto", "slo", "window", "max_outages", "description", "scope",
            "replication", "max_lag", "backup_interval", "max_restore", "rpo"}
-TOKEN = re.compile(r'\s*(?:(//[^\n]*)|("[^"]*")|([A-Za-z_][\w.]*|\d+(?:\.\d+)?)|([(),.]))')
+TOKEN = re.compile(r'\s*(?:(//[^\n]*)|("[^"]*")|([A-Za-z_][\w.]*|\d+(?:\.\d+)?[smhd](?!\w)|\d+(?:\.\d+)?)|([(),.]))')
 UNIT_H = {"s": Fraction(1, 3600), "m": Fraction(1, 60), "h": Fraction(1), "d": Fraction(24)}
 
 

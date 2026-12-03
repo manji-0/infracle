@@ -6,6 +6,8 @@ pub enum Tok {
     Ident(String),
     Str(String),
     Num(String),
+    /// A number directly followed by `s`, `m`, `h` or `d`, such as `45m` or `1.5h`.
+    Dur(String),
     LParen,
     RParen,
     Comma,
@@ -84,7 +86,13 @@ pub fn lex(file: FileId, text: &str) -> (Vec<Token>, Vec<ParseError>) {
                         i += 1;
                     }
                 }
-                let tok = Tok::Num(text[start..i].to_string());
+                let number_end = i;
+                let tok = if is_duration_unit(bytes, i) {
+                    i += 1;
+                    Tok::Dur(text[start..i].to_string())
+                } else {
+                    Tok::Num(text[start..number_end].to_string())
+                };
                 push(&mut tokens, &mut line_has_token, tok, span(start, i));
             }
             b'A'..=b'Z' | b'a'..=b'z' | b'_' => {
@@ -111,6 +119,15 @@ pub fn lex(file: FileId, text: &str) -> (Vec<Token>, Vec<ParseError>) {
     (tokens, errors)
 }
 
+/// Whether a unit letter at `at` ends a duration: `s`, `m`, `h` or `d` with no identifier
+/// character after it, so `45m` is one token and `45min` is not.
+fn is_duration_unit(bytes: &[u8], at: usize) -> bool {
+    matches!(bytes.get(at), Some(b's' | b'm' | b'h' | b'd'))
+        && !bytes
+            .get(at + 1)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
 fn push(tokens: &mut Vec<Token>, line_has_token: &mut bool, tok: Tok, span: Span) {
     tokens.push(Token {
         tok,
@@ -118,4 +135,45 @@ fn push(tokens: &mut Vec<Token>, line_has_token: &mut bool, tok: Tok, span: Span
         first_on_line: !*line_has_token,
     });
     *line_has_token = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(text: &str) -> Vec<Tok> {
+        lex(FileId(0), text).0.into_iter().map(|t| t.tok).collect()
+    }
+
+    #[test]
+    fn a_number_with_a_unit_right_after_it_is_a_duration() {
+        for text in ["45m", "60s", "8760h", "30d", "1.5h", "0s"] {
+            assert_eq!(kinds(text), [Tok::Dur(text.into())], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_unit_followed_by_an_identifier_character_is_not_a_duration() {
+        assert_eq!(
+            kinds("45min"),
+            [Tok::Num("45".into()), Tok::Ident("min".into())]
+        );
+        assert_eq!(
+            kinds("45m_x"),
+            [Tok::Num("45".into()), Tok::Ident("m_x".into())]
+        );
+        assert_eq!(
+            kinds("45 m"),
+            [Tok::Num("45".into()), Tok::Ident("m".into())]
+        );
+        assert_eq!(kinds("45"), [Tok::Num("45".into())]);
+    }
+
+    #[test]
+    fn a_duration_ends_at_punctuation() {
+        assert_eq!(
+            kinds("(5m)"),
+            [Tok::LParen, Tok::Dur("5m".into()), Tok::RParen]
+        );
+    }
 }

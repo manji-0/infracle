@@ -200,11 +200,12 @@ impl Parser {
                     };
                     (v, span)
                 }
-                Some(Tok::Str(_) | Tok::Num(_)) => {
+                Some(Tok::Str(_) | Tok::Num(_) | Tok::Dur(_)) => {
                     let t = self.bump();
                     let v = match t.tok {
                         Tok::Str(s) => Value::Str(s),
                         Tok::Num(s) => Value::Num(s),
+                        Tok::Dur(s) => Value::Dur(s),
                         _ => unreachable!(),
                     };
                     (v, t.span)
@@ -394,13 +395,13 @@ mod tests {
     #[test]
     fn parses_decl_predicate_and_chain() {
         let (f, errs) = parse_str(
-            "module a.b\nrole R \"r\" needs 1 mode failover switchover \"60s\"\nfulfils(C, R).primary()\ntolerates(S, 2).over(zone)\n",
+            "module a.b\nrole R \"r\" needs 1 mode failover switchover 60s\nfulfils(C, R).primary()\ntolerates(S, 2).over(zone)\n",
         );
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(f.module.unwrap().path, "a.b");
         let Item::Decl(d) = &f.items[0] else { panic!() };
         assert_eq!(d.clauses.len(), 3);
-        assert_eq!(d.clauses[2].value, Value::Str("60s".into()));
+        assert_eq!(d.clauses[2].value, Value::Dur("60s".into()));
         let Item::Predicate(p) = &f.items[1] else {
             panic!()
         };
