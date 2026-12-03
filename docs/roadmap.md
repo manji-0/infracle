@@ -73,7 +73,7 @@ pub enum Gate {
 2. 3 値レベル (down < degraded < up) は故障集合について単調である。
 3. レベルが degraded 以上であることは、hard 依存だけの構造関数が真であることと同値である。
 4. レベルが up であることは、soft 依存も hard とみなした構造関数が真であることと同値である。
-5. 容量の縮退 (`needs k`、`degraded_below m`。メンバーが m 台未満なら degraded) を加えても、性質 2 から 4 が成り立つ。
+5. 容量の縮退 (`needs k`、`degradedBelow: m`。メンバーが m 台未満なら degraded) を加えても、性質 2 から 4 が成り立つ。
 
 ## P3 時相性質のネイティブ探索器
 
@@ -101,7 +101,7 @@ pub enum Gate {
 <!-- derived-from ./presets.md -->
 
 - [x] 依存: P1 のマージ
-- [x] 変更: `profile` 宣言、`from` 節、組み込みモジュール `aws` と `gcp` の `import`、`infracle presets`。設計は [presets.md](./presets.md)
+- [x] 変更: `profile` 宣言、`from` 項目、組み込みモジュール `aws` と `gcp` の `import`、`infracle presets`。設計は [presets.md](./presets.md)
 - [x] 検証: 展開の等価性、既存の照合出力が不変、全プリセットが診断なしで読めて出典と確認日を持つ
 
 ## P7〜P10 主要指標
@@ -120,8 +120,16 @@ pub enum Gate {
 
 <!-- derived-from ./grammar.md -->
 
-- [x] 変更: 関係を述語から宣言の節 (`in`、`fulfils`、`requires`、`backs_up`、`fails`、`destroys`) に移し、時間を引用符なしで書く。設計は [grammar.md](./grammar.md)
+- [x] 変更: 関係を述語から宣言の項目 (`in`、`fulfils`、`requires`、`backsUp`、`fails`、`destroys`) に移し、時間を引用符なしで書く。設計は [grammar.md](./grammar.md)
 - [x] 検証: 全サンプルの `check`、`avail`、`cuts`、`impact`、`verify` の出力が、変換の前後で行と列の番号を除いて一致する。照合用の出力は作り直しても変わらない。変換は `scripts/migrate-grammar.py`
+
+## TypeScript 寄せの記法
+
+<!-- derived-from ./ts-syntax.md -->
+
+- [x] 1 段目: 記法を `interface` と `const` に変え、プロファイルの値をすべて既定値にする。公称型、`extends`、制約 (リテラル、和、型の名前、必須)、新しい診断、古い形への診断。設計は [ts-syntax.md](./ts-syntax.md)
+- [x] 検証: 全サンプルの `check`、`avail`、`cuts`、`impact`、`verify` の出力と終了コードが、両方の基底で一致する (`scripts/check-ts-equivalence.sh`)。照合用の出力は、プロトタイプを直したあとで作り直しても変わらない。変換は `scripts/migrate-ts.py`
+- [ ] 2 段目: 組み込みのプリセットに制約を足す
 
 ## 後続の課題
 

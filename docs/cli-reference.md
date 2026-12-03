@@ -21,11 +21,11 @@ infracle presets [<module>]
 | サブコマンド | 出すもの |
 |---|---|
 | `check` | 静的検査の診断だけ。数値は計算しない |
-| `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、switchover 込みの稼働率、soft 依存まで稼働する確率、SLO 判定、停止の回数と平均の長さ、`max_outages` の判定 |
+| `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、switchover 込みの稼働率、soft 依存まで稼働する確率、SLO 判定、停止の回数と平均の長さ、`maxOutages` の判定 |
 | `cuts` | サービスごとの最小カットセット |
 | `impact` | 基本事象ごとの影響範囲と、サービスごとの重要度。[impact](#impact) を見る |
-| `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives`、`tolerates`、`meets_rto`、`meets_rpo` の判定と、すべての `property` の判定 |
-| `presets` | 組み込みモジュールのプロファイルの一覧。[presets](#presets) を見る |
+| `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives`、`tolerates`、`meetsRto`、`meetsRpo` の判定と、すべての `property` の判定 |
+| `presets` | 組み込みモジュールの `interface` の一覧。[presets](#presets) を見る |
 
 ## フラグ
 
@@ -37,7 +37,7 @@ infracle presets [<module>]
 | `--faults N` | 1 | `.faults(n)` を持たない性質が起こしてよい故障の数 |
 | `--state-cap N` | 1000000 | 性質 1 つの探索が保持する状態数の上限。反例が見つからないまま超える性質は `not decided` になる |
 
-`--faults` と `--state-cap` は `verify` だけが読みます。`avail`、`cuts`、`impact` は受け取って使いません。`--max-cut` は `impact` に効きません。`--basis` は性質、`meets_rto`、`meets_rpo` に効きません。どちらも常に `estimate` 基底の構造を読みます。停止の頻度は `--basis sla` では出ません。
+`--faults` と `--state-cap` は `verify` だけが読みます。`avail`、`cuts`、`impact` は受け取って使いません。`--max-cut` は `impact` に効きません。`--basis` は性質、`meetsRto`、`meetsRpo` に効きません。どちらも常に `estimate` 基底の構造を読みます。停止の頻度は `--basis sla` では出ません。
 
 
 ## 終了コード
@@ -68,12 +68,12 @@ bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; ba
 
 `bounds:` 行の次に診断が出ます。エラーを先に、ソース順に並べます。形は `path:line:col: severity[Code]: message` です。エラーがあると、そこで終わります。`check` は、エラーがなければ最後に `ok` を出します。
 
-破損の節 (`corrupts`、`max_detection`、`retention`) の診断は、次の形です。コードの条件は [language-reference.md](./language-reference.md#診断) にあります。
+破損の項目 (`corrupts`、`maxDetection`、`retention`) の診断は、次の形です。コードの条件は [language-reference.md](./language-reference.md#診断) にあります。
 
 ```text
-m.infra:14:10: error[DetectionMissing]: scenario `Bad` corrupts a role but has no `max_detection`
+m.infra:14:10: error[DetectionMissing]: scenario `Bad` corrupts a role but has no `maxDetection`
 m.infra:4:11: error[RetentionMissing]: component `Snap` backs up role `Db`, which scenario `Bad` corrupts, but has no `retention`
-m.infra:14:10: error[InvalidClause]: scenario `Idle` has `max_detection` but corrupts no role; no check reads it
+m.infra:14:10: error[InvalidClause]: scenario `Idle` has `maxDetection` but corrupts no role; no check reads it
 m.infra:20:1: error[InvalidClause]: `corrupts` needs role `Cache` to have a `replication` clause
 m.infra:9:11: warning[UnusedBackupClause]: component `Spare` has `retention` but backs up no role; no check reads it
 ```
@@ -97,13 +97,13 @@ service Checkout "注文確定"
 
 - `basic events` は、サービスが構造として依存する基本事象の数と、名前順の一覧です。
 - `availability (exact)` は、ROBDD で求めた厳密な稼働率です。百分率を小数点以下 5 桁で示します。丸めは有理数のまま行います。
-- `switchover term` は、`mode failover` のロールごとに、プライマリだけを止めてサービスは止めない基本事象の故障率に `switchover` を掛けた和です。一次近似で、故障の重なりを無視します。
+- `switchover term` は、`mode: "failover"` のロールごとに、プライマリだけを止めてサービスは止めない基本事象の故障率に `switchover` を掛けた和です。一次近似で、故障の重なりを無視します。
 - `avail. with switchover` は、`1 - ((1 - 稼働率) + フェイルオーバー項)` です。
 - `full (soft deps up)` は、soft 依存まで稼働する確率です。縮退していない確率にあたります。
 - `slo` 行は、不稼働率 `(1 - 稼働率) + フェイルオーバー項` を `1 - slo` と有理数で比べた判定です。想定停止時間とエラーバジェットを、期間に対する分で示します。`slo` を持たないサービスにこの行はありません。
 - `avail. (mtbf/mttr)` は、停止の頻度と矛盾しない稼働率です。各事象の `mtbf / (mtbf + mttr)` から求め、`estimate` を使いません。`availability (exact)` と違うときだけ出ます。
 - `outages` は、年あたりの停止回数 `F + F_sw`、1 回あたりの平均の長さ、内訳です。`structure` は構造による停止 `F = Σ I(e) × w_e` と、その 1 回あたりの平均 `(1 - A) / F` です。`switchover` は切り替えによる停止 `F_sw` と、その平均 `U_sw / F_sw` です。1 年は 8760 時間です。平均の長さは分で、小数点以下 1 桁です。回数は小数点以下 2 桁です。停止の回数が 0 の部分は、平均を出しません。サービスの台に `mtbf` と `mttr` のどちらかを持たない事象があれば `not decided (RateMissing: A, B)`、`--basis sla` なら `not decided (NoRatesUnderSla)` です。
-- `outage objective N/y` は、`max_outages` を持つサービスだけに出ます。`F + F_sw` が `N` 以下なら `met`、超えれば `unmet`、`outages` が `not decided` なら `not decided` で、理由は同じです。`outages` 行だけの `not decided` は、`max_outages` がなければ終了コードに入れません。
+- `outage objective N/y` は、`maxOutages` を持つサービスだけに出ます。`F + F_sw` が `N` 以下なら `met`、超えれば `unmet`、`outages` が `not decided` なら `not decided` で、理由は同じです。`outages` 行だけの `not decided` は、`maxOutages` がなければ終了コードに入れません。
 - `minimal cut sets` は、大きさの昇順、同じ大きさでは名前順に並べます。大きさ 1 のカットセットが単一障害点です。
 
 `mtbf` と `mttr` がすべての事象にあるモデルでは、`outages` に数値が出ます。`samples/checkout/checkout-outage.infra` の `Checkout` です。
@@ -121,63 +121,63 @@ service Checkout "注文確定"
 survives(Checkout, LoseAz1): unmet  [down]
   asserted at samples/checkout/checkout.infra:51:1
 survives(Checkout, LoseCache): met  [degraded]
-meets_rto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
-meets_rto(Checkout, LoseApps): unmet  (recovers at 2h by repair of App1 via AppTier; objective 15m)
+meetsRto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
+meetsRto(Checkout, LoseApps): unmet  (recovers at 2h by repair of App1 via AppTier; objective 15m)
   asserted at samples/checkout/checkout.infra:54:1
-meets_rto(Checkout, LoseCache): met  (recovers at 0s; objective 15m)
-meets_rpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
-tolerates(Checkout, 1).over(zone): unmet  counterexample {Az1}
+meetsRto(Checkout, LoseCache): met  (recovers at 0s; objective 15m)
+meetsRpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
+tolerates(Checkout, 1).over("zone"): unmet  counterexample {Az1}
   Az1 declared at samples/checkout/checkout.infra:8:8
 ```
 
 - `survives` は判定の後に `[up]`、`[degraded]`、`[down]` を付けます。unmet のときは、アサーションの位置を `asserted at` で示します。`corrupts` のロールのデータを持つメンバーは、時刻 0 に止まったものとして判定します。
 - `tolerates` が unmet のときは、最小のカットセットを反例に出し、その基本事象の宣言位置を 1 つずつ示します。
-- `meets_rto` は、判定の後に括弧で、サービスが戻る時刻と、それを決めたノードの連鎖と、目標を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meets_rto`](#meets_rto) を見る。
-- `meets_rpo` は、判定の後に括弧で、失うデータの時間幅と、それを決めたロールと理由を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meets_rpo`](#meets_rpo) を見る。
+- `meetsRto` は、判定の後に括弧で、サービスが戻る時刻と、それを決めたノードの連鎖と、目標を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meetsRto`](#meetsrto) を見る。
+- `meetsRpo` は、判定の後に括弧で、失うデータの時間幅と、それを決めたロールと理由を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meetsRpo`](#meetsrpo) を見る。
 
-### meets_rto
+### meetsRto
 
 <!-- derived-from ./rto.md#判定 -->
 
-`meets_rto(S, Sc)` の行は、判定の後に括弧で、次の順に示します。
+`meetsRto(S, Sc)` の行は、判定の後に括弧で、次の順に示します。
 
 ```text
-meets_rto(Checkout, LoseAz1): met  (recovers within 60s by switchover of Database; objective 15m)
-meets_rto(Checkout, LoseApps): unmet  (recovers at 2h by repair of App1 via AppTier; objective 15m)
-meets_rto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
+meetsRto(Checkout, LoseAz1): met  (recovers within 60s by switchover of Database; objective 15m)
+meetsRto(Checkout, LoseApps): unmet  (recovers at 2h by repair of App1 via AppTier; objective 15m)
+meetsRto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
 ```
 
-- `recovers at T` は、`max_repair` のない故障事象がない、または結果に効かないときの、正確な復旧時刻です。
-- met で `max_repair` のない故障事象が早められるときは `recovers within T` です。`T` は、その事象が戻らないとした場合の時刻で、最悪の側です。
-- unmet で `max_repair` のない故障事象が遅らせうるときは `recovers no earlier than T` です。`T` は、その事象がすぐ戻るとした場合の時刻で、最良の側です。
+- `recovers at T` は、`maxRepair` のない故障事象がない、または結果に効かないときの、正確な復旧時刻です。
+- met で `maxRepair` のない故障事象が早められるときは `recovers within T` です。`T` は、その事象が戻らないとした場合の時刻で、最悪の側です。
+- unmet で `maxRepair` のない故障事象が遅らせうるときは `recovers no earlier than T` です。`T` は、その事象がすぐ戻るとした場合の時刻で、最良の側です。
 - `by repair of X` は、`X` の修理が時刻を決めたことを、`by switchover of R` は、フェイルオーバーロール `R` が、すでに稼働しているスタンバイへ切り替わるまでの時間が決めたことを示します。時刻が 0 のときは、決めたものがないので `by` を付けません。
 - `via A -> B` は、サービスと `by` の対象の間にあるノードです。フェイルオーバーロールのスタンバイが修理を待ってから切り替わったときは、`R (switchover 60s)` と切り替えの時間を添えます。同じ時刻を決めた経路が複数あるときは、短い経路、それも同じなら宣言の早いものを示します。
-- `by restore of R from B` は、`destroys` の節でロールのデータを持つメンバーがすべて失われた、または `corrupts` の節で壊れた `R` を、使えるバックアップ `B` から戻した時刻です。破損の場合の時刻 0 は、破損に気づいた時刻で、気づくまでの時間は入りません。`B` が先に戻る必要があるときは、経路に `B` が入ります。使えるバックアップがなければ `recovers at never` です。
-- `not decided` の `RepairUnbounded` は、`max_repair` がなく、判定が修理を待つ事象と、`max_restore` がなく、判定が復元を待つバックアップを名前順に出します。`mean recovery` は、`mttr` を修理時間として求めた復旧時刻です。判定には使いません。必要な `mttr` がなければ出しません。
+- `by restore of R from B` は、`destroys` の項目でロールのデータを持つメンバーがすべて失われた、または `corrupts` の項目で壊れた `R` を、使えるバックアップ `B` から戻した時刻です。破損の場合の時刻 0 は、破損に気づいた時刻で、気づくまでの時間は入りません。`B` が先に戻る必要があるときは、経路に `B` が入ります。使えるバックアップがなければ `recovers at never` です。
+- `not decided` の `RepairUnbounded` は、`maxRepair` がなく、判定が修理を待つ事象と、`maxRestore` がなく、判定が復元を待つバックアップを名前順に出します。`mean recovery` は、`mttr` を修理時間として求めた復旧時刻です。判定には使いません。必要な `mttr` がなければ出しません。
 - 時間は、1 より大きい個数になる最大の単位で示します。`60s`、`15m`、`4h`、`24h` の形です。
 
-### meets_rpo
+### meetsRpo
 
 <!-- derived-from ./rpo.md#判定 -->
 
-`meets_rpo(S, Sc)` の行は、判定の後に括弧で、損失と、損失を決めたロールと、その理由を示します。決めたロールは、サービスが hard 依存でたどれる、`replication` を持つロールのうち損失が最大のものです。同じなら宣言の早いロールです。
+`meetsRpo(S, Sc)` の行は、判定の後に括弧で、損失と、損失を決めたロールと、その理由を示します。決めたロールは、サービスが hard 依存でたどれる、`replication` を持つロールのうち損失が最大のものです。同じなら宣言の早いロールです。
 
 ```text
-meets_rpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
-meets_rpo(Checkout, LoseAz1): met  (loss 5s: Database fails over to Db2, replication async, max_lag 5s; objective 5m)
-meets_rpo(Checkout, LoseBothAzs): unmet  (loss 24h: Database restores from Snap, backup_interval 24h; objective 5m)
-meets_rpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 and its backups Snap)
-meets_rpo(Checkout, BadMigration): unmet  (loss 30h: Database rolls back to Snap, backup_interval 24h + max_detection 6h; objective 5m)
-meets_rpo(Checkout, BadMigrationShort): unmet  (loss unbounded: Database corrupted and no backup outlives detection; objective 5m)
+meetsRpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
+meetsRpo(Checkout, LoseAz1): met  (loss 5s: Database fails over to Db2, replication async, maxLag 5s; objective 5m)
+meetsRpo(Checkout, LoseBothAzs): unmet  (loss 24h: Database restores from Snap, backupInterval 24h; objective 5m)
+meetsRpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 and its backups Snap)
+meetsRpo(Checkout, BadMigration): unmet  (loss 30h: Database rolls back to Snap, backupInterval 24h + maxDetection 6h; objective 5m)
+meetsRpo(Checkout, BadMigrationShort): unmet  (loss unbounded: Database corrupted and no backup outlives detection; objective 5m)
 ```
 
 - `R keeps its primary` は、プライマリが止まっていない行で、損失は 0 です。
-- `R fails over to X, replication sync` と `R fails over to X, replication async, max_lag T` は、失われていないスタンバイ `X` に昇格する行です。
+- `R fails over to X, replication sync` と `R fails over to X, replication async, maxLag T` は、失われていないスタンバイ `X` に昇格する行です。
 - `R waits for the repair of its only copy` は、データが残るメンバーがプライマリだけの行で、損失は 0 です。
-- `R restores from B, backup_interval T` は、すべてのメンバーが失われ、失われていないバックアップのうち `backup_interval` が最小の `B` から戻す行です。
+- `R restores from B, backupInterval T` は、すべてのメンバーが失われ、失われていないバックアップのうち `backupInterval` が最小の `B` から戻す行です。
 - `R lost A, B and its backups C` は、メンバーもバックアップも失われた行です。損失は `unbounded` で、上限がないので `objective` は添えません。バックアップがなければ `and has no backups` です。
-- `R rolls back to B, backup_interval T + max_detection D` は、シナリオが `corrupts` する `R` を、使えるバックアップのうち `backup_interval` が最小の `B` へ戻す行です。損失は `T + D` です。スタンバイと複製の方式は数えません。
-- `R corrupted and no backup outlives detection` は、`R` が `corrupts` され、使えるバックアップがない行です。`destroys` で失われたバックアップしかない場合も、この形です。損失は `unbounded` ですが、破損の行は `objective` を添えます。使えるバックアップとは、`destroys` で失われておらず、`retention >= backup_interval + max_detection` を満たすものです。
+- `R rolls back to B, backupInterval T + maxDetection D` は、シナリオが `corrupts` する `R` を、使えるバックアップのうち `backupInterval` が最小の `B` へ戻す行です。損失は `T + D` です。スタンバイと複製の方式は数えません。
+- `R corrupted and no backup outlives detection` は、`R` が `corrupts` され、使えるバックアップがない行です。`destroys` で失われたバックアップしかない場合も、この形です。損失は `unbounded` ですが、破損の行は `objective` を添えます。使えるバックアップとは、`destroys` で失われておらず、`retention >= backupInterval + maxDetection` を満たすものです。
 - 到達できる `replication` 付きのロールがないサービスは、`not decided (NoDataRole)` です。検査したデータがないので、損失 0 の met とは言いません。
 - 損失は宣言された上限だけから決まるので、データを持つロールがあれば `not decided` にはなりません。
 
@@ -186,7 +186,7 @@ meets_rpo(Checkout, BadMigrationShort): unmet  (loss unbounded: Database corrupt
 ```text
 property NoSplitBrain: unmet  [17 states]
   declared at samples/failover/failover.infra:16:10
-  single_active(Database)  "two members never accept writes at once"
+  singleActive(Database)  "two members never accept writes at once"
   counterexample, a shortest path:
     1. Fail(Isolate:Db1)
     2. Detect(Database)
@@ -215,8 +215,8 @@ property DbSelfHeals: met  [17 states]
 | `RateMissing: A, B` | 停止の頻度に、サービスの台にある基本事象 A、B の `mtbf` と `mttr` が要るが、どちらかがない。`estimate` は代わりにならない |
 | `NoRatesUnderSla` | `--basis sla` には故障率がないので、停止の頻度を出せない |
 | `VacuousUnderSla: E absorbed by A, B` | `--basis sla` で、アサーションが故障させる事象 E が、サービスの回路にある `sla` ノード A、B に覆われて隠れている。`met` と読める出力は、検査していない構成を検査済みに見せるので出さない。残った回路が `unmet` を示す場合も `not decided` になる。複数の事象は `;` で区切る |
-| `RepairUnbounded: E, F; mean recovery T from mttr` | `meets_rto` の判定が、`max_repair` のない故障事象 E、F の修理、または `max_restore` のないバックアップ E、F の復元に左右される。上限のない時間を待つので、met とも unmet とも言えない。`mean recovery` は `mttr` から求めた参考値で、必要な `mttr` がなければ付かない |
-| `NoDataRole` | `meets_rpo` のサービスが、hard 依存で `replication` 付きのロールに到達しない。損失を求めるデータがないので、met としない |
+| `RepairUnbounded: E, F; mean recovery T from mttr` | `meetsRto` の判定が、`maxRepair` のない故障事象 E、F の修理、または `maxRestore` のないバックアップ E、F の復元に左右される。上限のない時間を待つので、met とも unmet とも言えない。`mean recovery` は `mttr` から求めた参考値で、必要な `mttr` がなければ付かない |
+| `NoDataRole` | `meetsRpo` のサービスが、hard 依存で `replication` 付きのロールに到達しない。損失を求めるデータがないので、met としない |
 | `state cap N reached` | 性質の探索が状態数の上限 N に達し、反例も見つかっていない。到達していない状態に反例があるかもしれないので、`met` とはしない。上限までに反例が見つかれば、その判定が優先する |
 
 稼働率が `not decided` でも、構造だけで決まるカットセットとアサーションは出ます。
@@ -275,13 +275,13 @@ blast radius (one basic event down at a time):
 
 ## presets
 
-`infracle presets [<module>]` は、`import` で読める組み込みプロファイルを一覧します。モジュールを省くと、すべてのモジュールを出します。モデルは読みません。`bounds:` 行も出しません。
+`infracle presets [<module>]` は、`import` で読める組み込みの `interface` を一覧します。モジュールを省くと、すべてのモジュールを出します。モデルは読みません。`bounds:` 行も出しません。
 
 ```text
-<module>.<Id>  of <kind>  "<label>"  <clause> <value>...  source "<source>"  as_of "<date>"
+<module>.<Id>  extends <Type>  "<label>"  <name> = <value>...  source = "<source>"  asOf = "<date>"
 ```
 
-- 1 つのプロファイルが 1 行です。モジュールの順、ファイルの順に並びます。
-- 節は `of`、`source`、`as_of` を除いて、書かれた順に出ます。`source` と `as_of` は最後です。
-- プロファイルがなければ `no built-in profiles` を出します。終了コードは 0 です。
+- 1 つの `interface` が 1 行です。モジュールの順、ファイルの順に並びます。
+- 既定値は、`label`、`source`、`asOf` を除いて、書かれた順に出ます。`source` と `asOf` は最後です。ラベルは `extends` の次に出ます。
+- `interface` がなければ `no built-in interfaces` を出します。終了コードは 0 です。
 - 組み込みモジュールにない名前は、標準エラー出力に理由を出して終了コード 1 です。

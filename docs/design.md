@@ -35,56 +35,56 @@ infracle が答える問いは次の 4 つです。
 
 ## 言語
 
-宣言の形は rdra-ish の[インスタンス宣言](../../rdra-ish-dsl/docs/language-reference.md#instance-declarations)と同じ `<kind> <Id> "Label" [clause value]...` です。関係は、rdra-ish の関係述語ではなく宣言の節 (`in`、`fulfils`、`requires` など) で書きます。理由は [grammar.md](./grammar.md) にあります。アサーションと性質は述語 `name(A, B)` とチェーンメソッド `.name(...)` で書きます。`module` と `import` は rdra-ish の規則に従います。
+宣言の形は TypeScript に寄せた `const <Id>: <Type> = { <field>: <value>, ... }` です。型は名前で区別します (公称型)。設計の理由は [ts-syntax.md](./ts-syntax.md) にあります。以前の `<kind> <Id> "Label" [clause value]...` の形は [grammar.md](./grammar.md) に経緯として残っています。関係は、宣言の項目 (`in`、`fulfils`、`requires` など) で書きます。アサーションは検査 `name(A, B)` とチェーンメソッド `.name(...)` で書きます。性質は `const <Id>: Property` の `holds` に書きます。`module` は rdra-ish の規則に従います。`import` は `import { A, B } from "aws"` の形です。
 
-rdra-ish と同じく、kind はそれを読む出力があるときだけ言語に入れます。v1 の kind は次の 5 つです。
+rdra-ish と同じく、ノードの型はそれを読む出力があるときだけ言語に入れます。v1 のノードの根の型は次の 5 つです。ほかに、ノードではない `Property` があります。
 
-| kind | 何か | 読む出力 |
+| 型 | 何か | 読む出力 |
 |---|---|---|
-| `domain` | 障害ドメイン。`level` (region, zone など) を持つ | 構造関数、`tolerates(...).over(level)`、図 |
-| `component` | 配置されるインフラ要素。`type` (lb, vm, rdbms など) を持つ | 構造関数、カットセット、図 |
-| `role` | コンポーネント群が果たす役割。`needs` で k-of-n の冗長を表す | 構造関数、フェイルオーバー項、図 |
-| `service` | 利用者に見える機能。`slo` と `window` を持つ | SLO 判定、全アサーション |
-| `scenario` | 名前付きの障害集合 | `survives` |
+| `Domain` | 障害ドメイン。階層 (`Region`、`Zone` など) は、型が決める | 構造関数、`tolerates(...).over("level")`、図 |
+| `Component` | 配置されるインフラ要素。`type` (lb, vm, rdbms など) を持つ | 構造関数、カットセット、図 |
+| `Role` | コンポーネント群が果たす役割。`needs` で k-of-n の冗長を表す | 構造関数、フェイルオーバー項、図 |
+| `Service` | 利用者に見える機能。`slo` と `window` を持つ | SLO 判定、全アサーション |
+| `Scenario` | 名前付きの障害集合 | `survives` |
 
-設計レビューの主要な指標のうち、どれをこの言語で検証できるかは [metrics.md](./metrics.md) にまとめています。ノードではない宣言として `profile` があります。節の値に名前を付け、`from` で複数のノードから参照します。AWS と GCP の SLA は、組み込みモジュールのプロファイルとして同梱しています。[presets.md](./presets.md) に定めます。
+設計レビューの主要な指標のうち、どれをこの言語で検証できるかは [metrics.md](./metrics.md) にまとめています。ノードではない宣言として `interface` があります。項目の値に型として名前を付け、`const` の型注釈で複数のノードから参照します。AWS と GCP の SLA は、組み込みモジュールの `interface` として同梱しています。[presets.md](./presets.md) に定めます。
 
-役割をノードにしたのは、冗長の判定をロールに置くためです。「注文 DB」というロールは、プライマリとスタンバイのどちらか 1 台が動けば果たせます。この判定を `needs 1` として書き、検査器が読みます。
+役割をノードにしたのは、冗長の判定をロールに置くためです。「注文 DB」というロールは、プライマリとスタンバイのどちらか 1 台が動けば果たせます。この判定を `needs: 1` として書き、検査器が読みます。
 
-### 節
+### 項目
 
-| 節 | 付く kind | 意味 |
+| 項目 | 付く型 | 意味 |
 |---|---|---|
-| `level` | `domain` | ドメインの階層名。`tolerates(...).over(...)` が読む |
-| `type` | `component` | 種別。図と一覧が読み、計算は読まない |
-| `scope` | `component` | `global` または `external`。ドメインに置かないことが意図どおりであると示し、`UnplacedComponent` を抑える |
-| `sla` | `component`, `role` | ベンダーが契約で約束する稼働率 (%)。契約が覆う単位に付ける |
-| `estimate` | `domain`, `component` | 計算に使う稼働確率の見積もり (%) |
-| `mtbf`, `mttr` | `domain`, `component` | 平均故障間隔と平均復旧時間。`estimate` がなければ `mtbf / (mtbf + mttr)` を稼働確率にする。故障率 `1 / mtbf` はフェイルオーバー項が使う |
-| `needs` | `role` | 稼働に必要なメンバー数 k |
-| `mode`, `switchover` | `role` | `mode failover` のとき、プライマリの故障ごとに `switchover` の停止が起きる |
-| `max_repair` | `domain`, `component` | 故障してから稼働に戻るまでの時間の上限。`mttr` とは別で、`meets_rto` だけが読む |
-| `slo`, `window` | `service` | 目標稼働率と計測期間 |
-| `rto` | `service` | 復旧時間の目標。`meets_rto` が比べる |
+| `level` | `Domain` | ドメインの階層名。型が決める。`tolerates(...).over("level")` が読む |
+| `type` | `Component` | 種別。図と一覧が読み、計算は読まない |
+| `scope` | `Component` | `"global"` または `"external"`。ドメインに置かないことが意図どおりであると示し、`UnplacedComponent` を抑える |
+| `sla` | `Component`, `Role` | ベンダーが契約で約束する稼働率 (%)。契約が覆う単位に付ける |
+| `estimate` | `Domain`, `Component` | 計算に使う稼働確率の見積もり (%) |
+| `mtbf`, `mttr` | `Domain`, `Component` | 平均故障間隔と平均復旧時間。`estimate` がなければ `mtbf / (mtbf + mttr)` を稼働確率にする。故障率 `1 / mtbf` はフェイルオーバー項が使う |
+| `needs` | `Role` | 稼働に必要なメンバー数 k |
+| `mode`, `switchover` | `Role` | `mode: "failover"` のとき、プライマリの故障ごとに `switchover` の停止が起きる |
+| `maxRepair` | `Domain`, `Component` | 故障してから稼働に戻るまでの時間の上限。`mttr` とは別で、`meetsRto` だけが読む |
+| `slo`, `window` | `Service` | 目標稼働率と計測期間 |
+| `rto` | `Service` | 復旧時間の目標。`meetsRto` が比べる |
 
-### 関係の節と述語
+### 関係の項目と検査
 
-関係は、主語になる宣言の節で書きます。値は `,` で区切った名前の並びです。
+関係は、主語になる宣言の項目で書きます。値は名前 1 つか、`[A, B]` の形の名前の並びです。
 
-| 節 | 付く kind | 意味 |
+| 項目 | 付く型 | 意味 |
 |---|---|---|
-| `in` | `domain`、`component` | 並びのドメインに含まれる、または置かれる。複数書くと、すべてが稼働していることが要る |
-| `fulfils` | `component` | 並びのロールのメンバー。項目に `primary` を付けると、フェイルオーバーの現用系を示す |
-| `requires` | `component`、`role`、`service` | 並びのロールが稼働しないと稼働しない。項目に `soft` を付けると、縮退だけを起こす依存 |
-| `fails` | `scenario` | 並びの基本事象がシナリオで故障する |
+| `in` | `Domain`、`Component` | 並びのドメインに含まれる、または置かれる。複数書くと、すべてが稼働していることが要る |
+| `fulfils` | `Component` | 並びのロールのメンバー。名前を `primary(...)` で包むと、フェイルオーバーの現用系を示す |
+| `requires` | `Component`、`Role`、`Service` | 並びのロールが稼働しないと稼働しない。名前を `soft(...)` で包むと、縮退だけを起こす依存 |
+| `fails` | `Scenario` | 並びの基本事象がシナリオで故障する |
 
-アサーションは述語の形で書きます。
+アサーションは検査の形で書きます。
 
-| 述語 | シグネチャ | 意味 |
+| 検査 | シグネチャ | 意味 |
 |---|---|---|
 | `survives` | `(Service, Scenario)` | シナリオの下でサービスが稼働する、というアサーション |
-| `tolerates` | `(Service, n)` | 任意の n 個以下の基本事象の故障でサービスが稼働する、というアサーション。`.over(level)` でその level のドメインに数え上げを絞る |
-| `meets_rto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に壊れたあと、サービスが `rto` 以内に戻る、というアサーション |
+| `tolerates` | `(Service, n)` | 任意の n 個以下の基本事象の故障でサービスが稼働する、というアサーション。`.over("level")` でその level のドメインに数え上げを絞る |
+| `meetsRto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に壊れたあと、サービスが `rto` 以内に戻る、というアサーション |
 
 `requires` をコンポーネントに付けると、ゾーンに閉じた依存を書けます。[checkout-fixed](../samples/checkout/checkout-fixed.infra) では、`App1` は 1a の NAT だけを、`App2` は 1c の NAT だけを使います。ロールに付けると、メンバー全員に共通の依存になります。
 
@@ -93,21 +93,21 @@ rdra-ish と同じく、kind はそれを読む出力があるときだけ言語
 [checkout](../samples/checkout/checkout.infra) の抜粋です。
 
 ```text
-domain Az1 "ap-northeast-1a" level zone mtbf 8760h mttr 4h  in Tokyo
+const Az1: Zone = { label: "ap-northeast-1a", mtbf: 8760h, mttr: 4h, in: Tokyo }
 
-component Db1 "RDS primary (1a)" type rdbms mtbf 2000h mttr 1h
-  in Az1  fulfils Database primary
-component Db2 "RDS standby (1c)" type rdbms mtbf 2000h mttr 1h
-  in Az2  fulfils Database
+const Db1: Component = { label: "RDS primary (1a)", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az1,
+  fulfils: primary(Database) }
+const Db2: Component = { label: "RDS standby (1c)", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az2,
+  fulfils: Database }
 
-role Database "注文 DB" needs 1 mode failover switchover 60s sla 99.95
-role AppTier "注文 API" needs 1  requires Database, Session soft
+const Database: Role = { label: "注文 DB", needs: 1, mode: "failover", switchover: 60s, sla: 99.95 }
+const AppTier: Role = { label: "注文 API", needs: 1, requires: [Database, soft(Session)] }
 
-service Checkout "注文確定" slo 99.9 window 30d  requires Database
+const Checkout: Service = { label: "注文確定", slo: 99.9, window: 30d, requires: [Database] }
 
-scenario LoseAz1 "1a 全断"  fails Az1
+const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }
 survives(Checkout, LoseAz1)
-tolerates(Checkout, 1).over(zone)
+tolerates(Checkout, 1).over("zone")
 ```
 
 ## SLA、SLO、見積もりの区別
@@ -139,7 +139,7 @@ tolerates(Checkout, 1).over(zone)
 
 - `RequiresCycle` (エラー): `requires` の閉路。構造関数が定まりません。
 - `RoleUnderfilled` (エラー): `needs` がメンバー数を超えるロール。
-- `PrimaryMissing` (エラー): `mode failover` なのに `primary` を付けたメンバーがないロール。
+- `PrimaryMissing` (エラー): `mode: "failover"` なのに `primary` を付けたメンバーがないロール。
 - `UnplacedComponent` (警告): どのドメインにも置かれず、`scope` も持たないコンポーネント。障害ドメインの共有を見落とします。
 - `OrphanComponent` (警告): どのロールにも属さないコンポーネント。どの出力も読みません。
 - `VacuousScenario` (警告): サービスの台に 1 つも当たらないシナリオ。
@@ -150,7 +150,7 @@ tolerates(Checkout, 1).over(zone)
 
 - 構造関数の台にある基本事象の数。
 - 厳密な稼働率。
-- フェイルオーバー項。`mode failover` のロールごとに、単独でプライマリを止めるがサービスは止めない基本事象を集めます。各事象の故障率に `switchover` を掛け、その和を不稼働率に加えます。サービスを止める事象の停止は厳密な稼働率がすでに数えているので、加えません。この項は一次近似で、故障の重なりを無視します。結果にもそう書きます。
+- フェイルオーバー項。`mode: "failover"` のロールごとに、単独でプライマリを止めるがサービスは止めない基本事象を集めます。各事象の故障率に `switchover` を掛け、その和を不稼働率に加えます。サービスを止める事象の停止は厳密な稼働率がすでに数えているので、加えません。この項は一次近似で、故障の重なりを無視します。結果にもそう書きます。
 - 集めた事象に `mtbf` がない場合は、SLO 判定を `not decided` にして `FailoverRateMissing` を出します。部分和で判定することはしません。
 - soft 依存まで稼働する確率 (縮退していない確率)。
 - SLO 判定。不稼働率 `(1 - 稼働率) + フェイルオーバー項` を `1 - slo` と比べます。比較は浮動小数点でなく有理数で行います。期間中の想定停止時間と、エラーバジェットを分で示します。
@@ -165,9 +165,9 @@ tolerates(Checkout, 1).over(zone)
 
 `tolerates(S, n)` は、大きさ n 以下のカットセットがないときに met です。unmet のときは最小のカットセットを反例として、その基本事象の宣言位置とともに出します。
 
-### meets_rto
+### meetsRto
 
-`meets_rto(S, Sc)` は、シナリオの事象が時刻 0 に同時に壊れてから、サービスが戻るまでの時間を、各事象の `max_repair` とフェイルオーバーの `switchover` から求め、`rto` と比べます。`max_repair` のない事象は `not decided` の理由になりえます。計算と判定は [rto.md](./rto.md) が決め、構造は `estimate` 基底のものを読みます。
+`meetsRto(S, Sc)` は、シナリオの事象が時刻 0 に同時に壊れてから、サービスが戻るまでの時間を、各事象の `maxRepair` とフェイルオーバーの `switchover` から求め、`rto` と比べます。`maxRepair` のない事象は `not decided` の理由になりえます。計算と判定は [rto.md](./rto.md) が決め、構造は `estimate` 基底のものを読みます。
 
 ## 出力の約束
 
@@ -199,7 +199,7 @@ rdra-ish の crate はそのまま使えません。`rdra-ish-syntax` の字句�
 
 <!-- constrained-by #意味論の核-基本事象と構造関数 -->
 
-- **時間の長さ。** 検知の遅れや RTO は、[temporal.md](./temporal.md) の遷移系では順序としてしか現れません。停止時間の長さは、この文書のフェイルオーバー項だけが扱います。復旧時間を目標と比べる検査は、実装済みです。[rto.md](./rto.md) の `meets_rto` が扱います。
+- **時間の長さ。** 検知の遅れや RTO は、[temporal.md](./temporal.md) の遷移系では順序としてしか現れません。停止時間の長さは、この文書のフェイルオーバー項だけが扱います。復旧時間を目標と比べる検査は、実装済みです。[rto.md](./rto.md) の `meetsRto` が扱います。
 - **クォーラムと連鎖障害。** 過半数で動くロールの失い方や、負荷の移動による連鎖障害は、静的な検査にも遷移系にもまだありません。
 - **負荷に依存する `needs`。** ピーク時だけ 2 台必要、という条件は書けません。
 - **ドメイン以外の相関故障。** 同じ AMI の不具合や、同じ設定変更による同時故障は、共通の `domain` を宣言して表すしかありません。
@@ -224,16 +224,16 @@ rdra-ish の crate はそのまま使えません。`rdra-ish-syntax` の字句�
 
 | サンプル | アサーション | 判定 |
 |---|---|---|
-| checkout | `tolerates(Checkout, 1).over(zone)` | unmet。反例は `{Az1}` |
+| checkout | `tolerates(Checkout, 1).over("zone")` | unmet。反例は `{Az1}` |
 | checkout | `survives(Checkout, LoseAz1)` | unmet。down |
 | checkout | `survives(Checkout, LoseCache)` | met。degraded |
-| checkout-fixed | `tolerates(Checkout, 1).over(zone)` | met |
-| checkout | `meets_rto(Checkout, LoseAz1)` | not decided。`RepairUnbounded: Az1`、平均は 4h |
-| checkout | `meets_rto(Checkout, LoseApps)` | unmet。2h、App1 の修理が決める |
-| checkout | `meets_rto(Checkout, LoseCache)` | met。0s |
+| checkout-fixed | `tolerates(Checkout, 1).over("zone")` | met |
+| checkout | `meetsRto(Checkout, LoseAz1)` | not decided。`RepairUnbounded: Az1`、平均は 4h |
+| checkout | `meetsRto(Checkout, LoseApps)` | unmet。2h、App1 の修理が決める |
+| checkout | `meetsRto(Checkout, LoseCache)` | met。0s |
 | checkout-fixed | `survives(Checkout, LoseAz1)` | met。degraded |
-| checkout-fixed | `meets_rto(Checkout, LoseAz1)` | met。60s 以内、Database の切り替えが決める |
-| checkout-fixed | `meets_rto(Checkout, LoseCache)` | met。0s |
+| checkout-fixed | `meetsRto(Checkout, LoseAz1)` | met。60s 以内、Database の切り替えが決める |
+| checkout-fixed | `meetsRto(Checkout, LoseCache)` | met。0s |
 | shared-zone | `tolerates(Api, 1)` | unmet。反例は `{Az1}` |
 
 checkout の単一障害点は `Az1`、`NatA`、`Dns`、`Lb`、`PayGw`、`Tokyo` です。`Az1` と `NatA` は、NAT が 1a にしかないことから来ます。checkout-fixed は 1c に NAT を足し、各アプリを同じゾーンの NAT に依存させて、この 2 つを消しました。残る 4 つは、単一コンポーネントとして書いたマネージドサービスとリージョンです。

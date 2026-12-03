@@ -571,6 +571,76 @@ def already_new(text):
     return bool(NEW_FORM.search(text)) and not OLD_DECL.search(text)
 
 
+# ---- code spans in prose ----------------------------------------------------------------------
+
+STRING_FIELDS = {"type", "scope", "mode", "replication"}
+VALUE_FIELDS = STRING_FIELDS | {
+    "sla", "estimate", "mtbf", "mttr", "maxRepair", "backupInterval", "maxRestore", "retention",
+    "needs", "switchover", "fencing", "maxLag", "slo", "window", "rto", "rpo", "maxOutages",
+    "maxDetection", "degradedBelow"}
+RELATION_FIELDS = {"in", "fulfils", "requires", "backsUp", "fails", "destroys", "corrupts"}
+NAME = r"(?:[A-Z][A-Za-z0-9_]*|<[^<>`]+>)"
+NUMBER = r"[0-9]+(?:\.[0-9]+)?[smhd]?"
+# A value is a word only for the fields that take one, so `switchover term` (the heading of an
+# output column) stays as it is.
+FIELD_VALUE = re.compile(
+    r"(?:(" + "|".join(sorted(STRING_FIELDS, key=len, reverse=True)) + r") ([a-z][a-z0-9]*)"
+    r"|(fencing) (on|off)"
+    r"|(" + "|".join(sorted(VALUE_FIELDS - STRING_FIELDS - {"fencing"}, key=len, reverse=True))
+    + r") (" + NUMBER + r"))(?= |$)")
+RELATION_SPAN = re.compile(
+    r"^(" + "|".join(sorted(RELATION_FIELDS, key=len, reverse=True)) + r") (" + NAME + r"(?:, " + NAME
+    + r")*)(?: (primary|soft))?$")
+
+
+def field_value(name, value):
+    if name == "fencing":
+        return {"on": "true", "off": "false"}.get(value, value)
+    if name in STRING_FIELDS:
+        return f'"{value}"'
+    return value
+
+
+def inline_span(code):
+    """The new spelling of a code span that holds one or more clauses of the earlier notation:
+    `fulfils A, B primary`, `replication async maxLag 5s`, `mtbf 4000h mttr 30m`. Any other span
+    comes back as it is."""
+    m = RELATION_SPAN.match(code)
+    if m:
+        field, names, word = m.groups()
+        items = names.split(", ")
+        if word:
+            items = [f"{word}({n})" for n in items]
+        return f"{field}: [{', '.join(items)}]"
+    if " " not in code:
+        return code
+    parts, rest = [], code
+    while rest:
+        v = FIELD_VALUE.match(rest)
+        if not v:
+            return code
+        name, value = [(v.group(i), v.group(i + 1)) for i in (1, 3, 5) if v.group(i)][0]
+        parts.append(f"{name}: {field_value(name, value)}")
+        rest = rest[v.end():].lstrip(" ")
+    return ", ".join(parts)
+
+
+CODE_SPAN = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+
+
+def prose(text):
+    """The table, the clause words and the code spans of text between fences."""
+    # A line about the `OldForm` diagnostic names the earlier spellings on purpose.
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if "OldForm" in line:
+            continue
+        line = spell(line)
+        line = CODE_SPAN.sub(lambda m: "`" + inline_span(m.group(1)) + "`", line)
+        lines[i] = re.sub(r"節(?= ?`)", "項目", line)
+    return "\n".join(lines)
+
+
 # ---- drivers --------------------------------------------------------------------------------
 
 def migrate_model(files, builtin=False):
@@ -705,7 +775,7 @@ def migrate_markdown(path, check):
         line = src.count("\n", 0, m.start()) + 1
         new = body
         if re.search(r"^\s*(?:domain|component|role|service|scenario|profile|property)\s+\w+\s+\"", body, re.M) \
-                and not re.search(r"^\s+(?:basic events|availability|slo|minimal cut sets)", body, re.M):
+                and not re.search(r"^\s+(?:basic events|availability|slo|minimal cut sets|importance)", body, re.M):
             try:
                 new = convert([(f"{path}:{line}", body)])[0]
             except (Skip, Refuse) as e:
@@ -717,7 +787,15 @@ def migrate_markdown(path, check):
             changed = True
         return m.group(1) + "\n" + new + "```"
 
-    out = FENCE.sub(block, src)
+    # Prose names the checks and fields too, so the table applies between the fences.
+    out, pos = [], 0
+    for m in FENCE.finditer(src):
+        out.append(prose(src[pos:m.start()]))
+        out.append(block(m))
+        pos = m.end()
+    out.append(prose(src[pos:]))
+    out = "".join(out)
+    changed = changed or out != src
     if changed and not check:
         Path(path).write_text(out)
     return notes, failed, changed

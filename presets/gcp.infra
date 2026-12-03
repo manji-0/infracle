@@ -1,8 +1,8 @@
-// Built-in profiles of the `gcp` module, loaded by `import { ... } from "gcp"`.
+// Built-in types of the `gcp` module, loaded by `import { ... } from "gcp"`.
 //
-// Only `export interface` declarations belong here. Each profile carries `source` (the URL of the
+// Only `export interface` declarations belong here. Each interface carries `source` (the URL of the
 // vendor's SLA page it was read from) and `asOf` (the date it was read). See
-// docs/presets.md for which clauses a preset may hold.
+// docs/presets.md for which fields a preset may hold.
 
 module gcp
 

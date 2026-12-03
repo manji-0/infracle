@@ -16,37 +16,38 @@
 
 これまでのモデルの故障は「止まる」だけでした。ゾーン障害のあとに修理されると、そのゾーンのディスクも戻ります。データを失うには、記憶そのものが壊れる事象が要ります。
 
-- シナリオの `fails X` は、これまでどおり `X` が止まることを表します。データは残ります。
-- 新しい節 `destroys X` は、`X` が止まり、`X` に置かれたデータが失われることを表します。`fails X` も含みます。
+- シナリオの `fails: [X]` は、これまでどおり `X` が止まることを表します。データは残ります。
+- 新しい項目 `destroys: [X]` は、`X` が止まり、`X` に置かれたデータが失われることを表します。`fails: [X]` も含みます。
 - `X` がドメインなら、そのドメインに (`in` をたどって) 置かれたすべてのコンポーネントのデータが失われます。
 
 ## 言語への追加
 
 | 追加 | 付く先 | 値 | 意味 |
 |---|---|---|---|
-| 節 `replication` | `role` | `sync`、`async`、`none` | このロールはデータを持つ。メンバー間の複製の方式 |
-| 節 `max_lag` | `role` | 時間 | `async` の複製の遅れの上限 |
-| 節 `backup_interval` | `component` | 時間 | バックアップを取る間隔の上限 |
-| 節 `backs_up` | `component` | ロールの並び | コンポーネントがロールのバックアップを保存する |
-| 節 `destroys` | `scenario` | ドメインかコンポーネントの並び | シナリオでデータが失われる |
-| 節 `rpo` | `service` | 時間 | データ損失の目標 |
-| アサーション `meets_rpo(Service, Scenario)` | | | シナリオでの損失が `rpo` 以内 |
+| 項目 `replication` | `Role` | `"sync"`、`"async"`、`"none"` | このロールはデータを持つ。メンバー間の複製の方式 |
+| 項目 `maxLag` | `Role` | 時間 | `async` の複製の遅れの上限 |
+| 項目 `backupInterval` | `Component` | 時間 | バックアップを取る間隔の上限 |
+| 項目 `backsUp` | `Component` | ロールの並び | コンポーネントがロールのバックアップを保存する |
+| 項目 `destroys` | `Scenario` | ドメインかコンポーネントの並び | シナリオでデータが失われる |
+| 項目 `rpo` | `Service` | 時間 | データ損失の目標 |
+| アサーション `meetsRpo(Service, Scenario)` | | | シナリオでの損失が `rpo` 以内 |
 
-- `replication` は、`mode failover` のロールか、メンバーが 1 つのロールにだけ書けます。メンバーが 1 つなら `none` だけが書けます。k-of-n のロールの複製 (クォーラムの書き込み) は v1 に入れません。
-- `replication async` なのに `max_lag` がなければエラー `MaxLagMissing` です。
-- `replication async` でないロールの `max_lag` は、エラー `InvalidClause` です。`replication` のないロールも含みます。読まれない上限を、検査済みの設定に見せないためです。
-- `backs_up` のロールに `replication` がなければ、エラー `InvalidClause` です。メッセージは `` `backs_up` needs role `R` to have a `replication` clause `` です。引数の kind は合っているので `WrongKind` ではなく、「節が足りない」を表す `meets_rpo` の `rpo` のない場合と同じ `InvalidClause` にしました。
-- `backs_up` のコンポーネントに `backup_interval` がなければエラー `BackupIntervalMissing` です。
-- `meets_rpo` のサービスに `rpo` がなければ `InvalidClause` です。
+- `replication` は、`mode: "failover"` のロールか、メンバーが 1 つのロールにだけ書けます。メンバーが 1 つなら `none` だけが書けます。k-of-n のロールの複製 (クォーラムの書き込み) は v1 に入れません。
+- `replication: "async"` なのに `maxLag` がなければエラー `MaxLagMissing` です。
+- `replication: "async"` でないロールの `maxLag` は、エラー `InvalidClause` です。`replication` のないロールも含みます。読まれない上限を、検査済みの設定に見せないためです。
+- `backsUp` のロールに `replication` がなければ、エラー `InvalidClause` です。メッセージは `` `backsUp` needs role `R` to have a `replication` field `` です。引数の型は合っているので `WrongKind` ではなく、「項目が足りない」を表す `meetsRpo` の `rpo` のない場合と同じ `InvalidClause` にしました。
+- `backsUp` のコンポーネントに `backupInterval` がなければエラー `BackupIntervalMissing` です。
+- `meetsRpo` のサービスに `rpo` がなければ `InvalidClause` です。
 
 ```text
-role Database "注文 DB" needs 1 mode failover switchover 60s replication sync
-component Snap "スナップショット (S3)" from aws.S3Standard backup_interval 24h  in Tokyo  backs_up Database
+const Database: Role = { label: "注文 DB", needs: 1, mode: "failover", switchover: 60s,
+  replication: "sync" }
+const Snap: S3Standard = { label: "スナップショット (S3)", backupInterval: 24h, in: Tokyo, backsUp: Database }
 
-scenario LoseTokyo "東京リージョンの喪失"  destroys Tokyo
+const LoseTokyo: Scenario = { label: "東京リージョンの喪失", destroys: [Tokyo] }
 
-service Checkout "注文確定" slo 99.9 rto 15m rpo 5m
-meets_rpo(Checkout, LoseTokyo)
+const Checkout: Service = { label: "注文確定", slo: 99.9, rto: 15m, rpo: 5m }
+meetsRpo(Checkout, LoseTokyo)
 ```
 
 ## 損失の計算
@@ -60,16 +61,16 @@ meets_rpo(Checkout, LoseTokyo)
 | 条件 | 損失 |
 |---|---|
 | プライマリが止まっていない | 0 |
-| プライマリが止まった。失われていないスタンバイがある | `sync` なら 0、`async` なら `max_lag` |
+| プライマリが止まった。失われていないスタンバイがある | `sync` なら 0、`async` なら `maxLag` |
 | プライマリが止まった。データが残るメンバーはプライマリだけ | 0 (プライマリの修理を待つ) |
-| すべてのメンバーのデータが失われた。失われていない `backs_up` のコンポーネントがある | その `backup_interval` のうち最小 |
+| すべてのメンバーのデータが失われた。失われていない `backsUp` のコンポーネントがある | その `backupInterval` のうち最小 |
 | すべてのメンバーとバックアップのデータが失われた | 上限なし |
 
 - プライマリが止まると、自動のフェイルオーバーが起きるとみなします。プライマリが `switchover` より早く戻る場合もありますが、その場合を数えないので、損失は多めに出ます。安全側の誤差です。
 - 2 行目のスタンバイは、時刻 0 に止まっていても、データが残っていれば数えます。修理のあとに昇格できるからです。
 - `none` のロールでスタンバイはありません。メンバーのデータが失われればバックアップに頼ります。
-- 損失は、宣言された上限 (`max_lag`、`backup_interval`) だけから決まります。そのため、データを持つロールがあれば `not decided` は起きません。`NoDataRole` だけが例外です。
-- バックアップから戻す時間は、損失ではなく復旧時間です。`max_restore` として [rto.md](./rto.md#データを失ったあとの復旧) の `meets_rto` が読みます。
+- 損失は、宣言された上限 (`maxLag`、`backupInterval`) だけから決まります。そのため、データを持つロールがあれば `not decided` は起きません。`NoDataRole` だけが例外です。
+- バックアップから戻す時間は、損失ではなく復旧時間です。`maxRestore` として [rto.md](./rto.md#データを失ったあとの復旧) の `meetsRto` が読みます。
 - `async` のロールでスタンバイが失われると、損失は 0 に下がります。昇格先がなく、プライマリが修理を待つからです (3 行目)。書き込みは失わず、止まる時間が延びます。`sync` と `none` では、失われる事象を増やしても損失は下がりません。
 
 ## 判定
@@ -85,21 +86,21 @@ meets_rpo(Checkout, LoseTokyo)
 出力は、損失を決めたロールと理由を 1 行で示します。
 
 ```text
-meets_rpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
-meets_rpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 and its backups Snap)
+meetsRpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
+meetsRpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 and its backups Snap)
 ```
 
 ## 例で確かめる値
 
 上の例のモデル (checkout-fixed に `Snap` を足したもの) で、期待する値を手で求めました。実装はこの表を照合テストにします。
 
-| シナリオ | `Database` の状態 | 損失 | `rpo 5m` |
+| シナリオ | `Database` の状態 | 損失 | `rpo: 5m` |
 |---|---|---|---|
-| `fails Az1` | プライマリ停止、`Db2` が残る、`sync` | 0 | met |
-| 同上、`replication async max_lag 5s` | 同上 | 5 秒 | met |
-| `destroys Db1` | プライマリ喪失、`Db2` が残る | 0 | met |
-| `destroys Az1, Az2` | 両メンバー喪失、`Snap` (東京) が残る | 24 時間 | unmet |
-| `destroys Tokyo` | 両メンバーと `Snap` を喪失 | 上限なし | unmet |
+| `fails: [Az1]` | プライマリ停止、`Db2` が残る、`sync` | 0 | met |
+| 同上、`replication: "async", maxLag: 5s` | 同上 | 5 秒 | met |
+| `destroys: [Db1]` | プライマリ喪失、`Db2` が残る | 0 | met |
+| `destroys: [Az1, Az2]` | 両メンバー喪失、`Snap` (東京) が残る | 24 時間 | unmet |
+| `destroys: [Tokyo]` | 両メンバーと `Snap` を喪失 | 上限なし | unmet |
 | 同上、`Snap` を大阪のドメインに置く | 両メンバー喪失、`Snap` が残る | 24 時間 | unmet |
 
 実装は `samples/rpo/` の 3 つのサンプルでこの表の 6 行を再現し、手で求めた値と一致しました。結果は [metrics.md](./metrics.md#p10-rpo) に記録します。

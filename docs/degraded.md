@@ -13,17 +13,17 @@ P1 の `survives` は、hard 依存だけの回路と、soft 依存も hard と�
 
 <!-- constrained-by #いま縮退をどう出しているか -->
 
-ロールに節 `degraded_below m` を加えます。稼働しているメンバーが `m` 台未満なら、ロールは `needs` を満たしていても `degraded` です。
+ロールに項目 `degradedBelow: m` を加えます。稼働しているメンバーが `m` 台未満なら、ロールは `needs` を満たしていても `degraded` です。
 
 ```text
-role AppTier "注文 API" needs 1 degraded_below 2
+const AppTier: Role = { label: "注文 API", needs: 1, degradedBelow: 2 }
 ```
 
 - `m` は `needs` 以上でなければなりません。違反は `DegradedBelowUnderNeeds` エラーです。Lean は `m = k + spare` と書くことで、この条件を型で保証しています。
 - `m` がメンバー数を超えるロールは、決して `up` になりません。これは `DegradedBelowUnreachable` 警告です。
-- 節がなければ `m = needs` で、容量の縮退はありません。
+- 項目がなければ `m = needs` で、容量の縮退はありません。
 
-`mode failover` のロールも同じ節を持てます。静的な検査では、`Gate::Failover` を `atLeast 1 spare (m - 1)` として読みます。`degraded_below 2` を付けたフェイルオーバーロールは、スタンバイを失うと `degraded` になります。冗長を失ったことが、停止する前に出力に現れます。
+`mode: "failover"` のロールも同じ項目を持てます。静的な検査では、`Gate::Failover` を `atLeast 1 spare (m - 1)` として読みます。`degradedBelow: 2` を付けたフェイルオーバーロールは、スタンバイを失うと `degraded` になります。冗長を失ったことが、停止する前に出力に現れます。
 
 ## Rust の変更
 
@@ -51,4 +51,4 @@ Rust の実装が Lean の定義と一致することは、Lean の証明の外�
 
 ## 実装するかどうか
 
-operator の方針は「必要に応じて実装する」です。`degraded_below` が必要になるのは、冗長を失った状態を停止とは別に検出したいときです。checkout のサンプルでは、1a 全断で `survives` が `degraded` を返しますが、これは soft 依存のキャッシュによるものです。アプリ層の冗長が 1 台に減ったことは、いまの出力には現れません。この区別が要る構成が出てきた時点で P4 を始めます。
+operator の方針は「必要に応じて実装する」です。`degradedBelow` が必要になるのは、冗長を失った状態を停止とは別に検出したいときです。checkout のサンプルでは、1a 全断で `survives` が `degraded` を返しますが、これは soft 依存のキャッシュによるものです。アプリ層の冗長が 1 台に減ったことは、いまの出力には現れません。この区別が要る構成が出てきた時点で P4 を始めます。

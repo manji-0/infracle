@@ -153,7 +153,7 @@ export interface RdsMultiAz extends Role {
 interface Rdbms extends Component {
   type: "rdbms"       // 制約: 値がこれと等しい。宣言で省くと、この値になる
   in: Zone            // 制約: 参照先の型が Zone か、Zone を extends した型
-  mode: "failover" | "quorum"   // 制約: どれかと等しい
+  scope: "global" | "external"  // 制約: どれかと等しい
   mtbf: Duration      // 制約: 必須。型は Duration、number、string、boolean
   sla = 99.5          // 既定値: 宣言で上書きできる
 }
@@ -215,3 +215,41 @@ const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1
 - 新しい診断 (型の制約違反、参照先の型の違い、必須項目の欠落、元の型にない項目、`extends` の循環、名前の重なり、古い形) が、それぞれ 1 つの診断になること。
 - ランダムなモデルの生成器 (`cross_check.rs`、`outage.rs`、`rpo.rs`) を新しい形で生成するように直し、網羅の下限とテストの件数が前後で変わらないこと。
 - リポジトリ全体に古い宣言の語で始まる行が残っていないこと。残ってよいのは、古い形への診断を確かめるテストと、`docs/grammar.md` などの経緯の文書だけです。
+
+## 実装で決めたこと
+
+1 段目の実装で、この文書が決めていなかった点や、実装すると誤りだった点を、次のように決めました。
+
+<!-- derived-from #規則 -->
+
+### 規則の補足
+
+- **同じ名前の `interface` と `const` は `DuplicateDeclaration` です。** `NameOverlap` は、組み込みの型の名前 (`Zone`、`Component` など) と、`import` した名前が別の型、宣言、別の `import` と重なる場合に使います。名前の重なりはどちらの場合も 1 つの診断です。
+- **`interface` の本体の関係の項目は、制約だけを書けます。** `in = A` のような既定値は `InvalidClause` です。関係は宣言ごとの構成で、型の既定値にすると、使われ方が型の側に隠れるからです。
+- **型から受け継いだ値の誤りは、`const` の型注釈の位置に出します。** メッセージに `(inherited from `X`)` を付けます。宣言が書いた値の誤りは、その値の位置です。今の `from` 項目の規則と同じです。
+- **制約に反した値は、読まなかったものとして捨てます。** そのため、1 つの誤りが `ConstraintViolation` と `InvalidClause` の 2 つにならず、必須の項目を書いた値が反した場合も `MissingField` を重ねません。
+- **`TypeMismatch` でも関係は残します。** 参照先の型が違う名前も、ノードとしてはそこに置かれたままにします。そうしないと、置かれなくなった部品に `UnplacedComponent` が続けて出て、1 つの誤りが 2 つの診断になるからです。
+- **取り込めなかった `import` の名前は、`import` の位置で 1 回だけ報告します。** その名前を型に使う宣言には、続けて診断を出しません。`UnknownModule` の位置は、モジュールの文字列です。
+- **`extends` を省いた `interface` は `Syntax` です。** `interface X extends Component { ... }` の書き方をメッセージで示します。
+- **`export` は組み込みモジュールの `interface` にだけ付けられます。** モデルのファイルに書くと `InvalidClause` です。組み込みモジュールに `export interface` 以外の項目があると `UnknownKind` です。
+- **`label` は必須です。** 書かないと `MissingField` です。`Property` は `holds` も必須です。`interface` の `label = "..."` は注記で、宣言には受け継がれません。
+- **仕様の例の誤りを直しました。** `interface` の例の `mode: "failover" | "quorum"` は、`Component` にない項目でした。和の制約の例を `scope: "global" | "external"` に改めました。
+- **既定値の誤りも制約と同じ扱いです。** 既定値が自分の型の制約に反する、または子の型の既定値や制約が親の制約に反すると、`ConstraintViolation` です。子の制約が親の制約を満たす範囲に狭まるときは、書けます。
+- **`level` を書けるのは `interface` だけです。** 宣言に書くと `InvalidClause` で、型の注釈で決めるよう促します。階層名 `"partition"` は、`.over("partition")` のために予約するので、`interface` の `level` に書けません。
+- **`fencing` は `true` と `false` です。** 今の `on` と `off` は `InvalidClause` です。`level`、`scope`、`type`、`mode`、`replication` の語は、引用符のない語を書くと同じく `InvalidClause` です。
+
+### 古い形への診断
+
+- 古い宣言の語で始まる行は、`OldForm` の 1 つの診断にします。メッセージは `const A: Component = { label: "...", ... }` の形を示します。続く項目は読み飛ばし、続けて別の診断を出しません。
+- `import aws`、`from` 項目、古い検査名 (`meets_rto`、`meets_rpo`、`single_active`)、snake_case の項目名 (`max_repair`、`backup_interval`、`max_restore`、`max_lag`、`max_outages`、`max_detection`、`backs_up`、`as_of`)、引用符のない階層名 `.over(zone)` も、それぞれ `OldForm` の 1 つの診断で、新しい書き方を示します。
+- 前回の移行で足した診断のうち、引用符付きの時間への専用の診断は消しました。引用符付きの時間は、ほかの型に合わない値と同じ `InvalidClause` です。関係の述語 (`placed(A, D)` など) への専用の診断も消しました。`UnknownPredicate` が使える検査の名前を示します。
+
+### 出力と移行
+
+- **コマンドの出力の見出しは変えません。** `service Checkout "注文確定"`、`property NoSplitBrain: ...` などです。出力は読み手の言葉で、書く記法とは別だからです。検証の「違ってよいもの」を、行と列の番号、検査名と項目名の綴り (`meetsRto` など、`.over("zone")`)、構文を引用する診断の文面に限るためにも、見出しは同じでなければなりません。
+- **`infracle presets` の 1 行の形は `<module>.<Id>  extends <Type>  "<label>"  <name> = <value>...  source = "..."  asOf = "..."` です。** 比較スクリプトは、前の形をこの形へ書き換えてから照合します。
+- **移行スクリプトは、組み込みの型の名前と同じ Id のプロファイルに `Profile` を足します。** 例: `profile Zone` は `interface ZoneProfile`。衝突しない場合は Id をそのまま使います。
+- **ドメインの階層は、`interface` で作ります。** `level rack` は `interface Rack extends Domain { level: "rack" }` と `const R1: Rack = { ... }` に移ります。`level zone` と `level region` は、組み込みの `Zone` と `Region` です。
+- **照合用の出力ファイルは、プロトタイプの綴りのままです。** プロトタイプは新しい記法を読み、内部では前の名前 (`max_repair`、`meets_rto`) を使って出力します。そのため、`scripts/gen-oracle.sh` で作り直しても `crates/infracle-cli/tests/oracle/` は 1 バイトも変わりません。テストは、検査名と `.over("zone")` を前の綴りへ戻して照合します。
+- **見比べの表の数値は、実測と違いました。** 実測では、`samples/metrics/shop.infra` はコメントと空行を除いて、移行前が 45 行 2365 文字 (改行を含む)、移行後が 47 行 2821 文字です。行は約 4%、文字は約 19% 増えました。型 `Rdbms` を使わないためです。表の 49 行、2783 文字は、型の定義を除いた見積もりで、規模の見当としては合っています。
+- **2 段目は未着手です。** 組み込みのプリセットはすべて既定値 (`=`) のままで、制約を足していません。制約の仕組み (リテラル、和、型の名前、必須、`extends` の連鎖、新しい診断) は実装し、テスト用のモデルで確かめました (`crates/infracle-core/tests/interfaces.rs`)。
