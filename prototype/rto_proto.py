@@ -13,6 +13,12 @@ time 0":
 Repair times are `max_repair`. An event with none is either `never` repaired or repaired at 0
 (`free`), which gives the two bounds the verdict uses: T_bound and T_free.
 
+Data. A role with `replication` whose every data holder is destroyed (every member, or the
+primary alone under `replication none`) is back only after a restore: a member is up at t when
+some surviving backup of the role was up at t - restore, restore being the backup's
+`max_restore`. A backup without one is `never` or `free` like an event without `max_repair`
+(one flag per component). Where a member keeps its data, repair alone brings it back.
+
 Output, on stdout and stable for tests/oracle:
 
     <Service> after <Scenario>: bound=<seconds|never> free=<seconds>
@@ -28,6 +34,43 @@ sys.path.insert(0, str(Path(__file__).parent))
 import infracle_proto as ip  # noqa: E402
 
 INF = float("inf")
+
+
+class Data:
+    """What destroyed data adds: which roles lost every copy, and what a restore costs."""
+
+    def __init__(self, m, destroys, rest):
+        self.rest = rest
+        self.destroyed = set()
+        for c, v in m.d.items():
+            if v["kind"] == "component" and (c in destroys or any(self.under(m, d, destroys) for d in m.placed.get(c, []))):
+                self.destroyed.add(c)
+        self.lost = {}
+        for r, v in m.d.items():
+            if v["kind"] == "role" and "replication" in v:
+                holders = [m.primary.get(r, m.members[r][0])] if v["replication"] == "none" else m.members[r]
+                if all(h in self.destroyed for h in holders):
+                    self.lost[r] = [b for b in m.backups.get(r, []) if b not in self.destroyed]
+
+    @staticmethod
+    def under(m, d, destroys):
+        while True:
+            if d in destroys:
+                return True
+            if d not in m.parent:
+                return False
+            d = m.parent[d]
+
+    def roles_of(self, m, c):
+        return [r for r in self.lost if c in m.members[r]]
+
+
+def restore_policy(m, missing):
+    """Seconds to restore from a backup: its `max_restore`, or `missing` (INF or 0) without."""
+    def rest(b):
+        v = m.d[b].get("max_restore")
+        return secs(ip.hours(v)) if v else missing
+    return rest
 
 
 def secs(h):
@@ -56,19 +99,21 @@ def switch(m, r):
     return secs(ip.hours(v)) if v else None
 
 
-def earliest(m, n, failed, rep, memo):
+def earliest(m, n, failed, rep, memo, x):
     if n in memo:
         return memo[n]
     v = m.d[n]
     k = v["kind"]
-    sub = lambda x: earliest(m, x, failed, rep, memo)  # noqa: E731
-    deps = [sub(x) for x in m.deps(n, False)]
+    sub = lambda y: earliest(m, y, failed, rep, memo, x)  # noqa: E731
+    deps = [sub(y) for y in m.deps(n, False)]
     if k in ("domain", "component"):
         inputs = [rep(n) if n in failed else 0] + deps
         if k == "domain" and n in m.parent:
             inputs.append(sub(m.parent[n]))
         if k == "component":
-            inputs += [sub(x) for x in m.placed.get(n, [])]
+            inputs += [sub(y) for y in m.placed.get(n, [])]
+            for role in x.roles_of(m, n):
+                inputs.append(min([sub(b) + x.rest(b) for b in x.lost[role]] + [INF]))
         r = max(inputs)
     elif k == "role":
         if v.get("mode") == "failover":
@@ -86,7 +131,7 @@ def earliest(m, n, failed, rep, memo):
     return r
 
 
-def up_at(m, n, failed, rep, t, memo):
+def up_at(m, n, failed, rep, t, memo, x):
     key = (n, t)
     if key in memo:
         return memo[key]
@@ -94,14 +139,15 @@ def up_at(m, n, failed, rep, t, memo):
         return False
     v = m.d[n]
     k = v["kind"]
-    sub = lambda x, at=t: up_at(m, x, failed, rep, at, memo)  # noqa: E731
-    deps = all(sub(x) for x in m.deps(n, False))
+    sub = lambda y, at=t: up_at(m, y, failed, rep, at, memo, x)  # noqa: E731
+    deps = all(sub(y) for y in m.deps(n, False))
     if k in ("domain", "component"):
         r = (n not in failed or rep(n) <= t) and deps
         if k == "domain" and n in m.parent:
             r = r and sub(m.parent[n])
         if k == "component":
-            r = r and all(sub(x) for x in m.placed.get(n, []))
+            r = r and all(sub(y) for y in m.placed.get(n, []))
+            r = r and all(any(sub(b, t - x.rest(b)) for b in x.lost[role]) for role in x.roles_of(m, n))
     elif k == "role":
         if v.get("mode") == "failover":
             p = m.primary[n]
@@ -117,19 +163,21 @@ def up_at(m, n, failed, rep, t, memo):
     return r
 
 
-def change_times(m, failed, rep):
-    """Every time the state can change: a repair time plus any sum of distinct switchovers."""
+def change_times(m, failed, rep, x):
+    """Every time the state can change: a repair time plus any sum of distinct switchovers and
+    restores."""
     base = {0} | {rep(e) for e in failed} - {INF}
     sws = [switch(m, r) for r, v in m.d.items() if v.get("mode") == "failover"]
+    sws += [x.rest(b) for r in m.backups for b in m.backups[r] if x.rest(b) != INF]
     sums = {sum(c) for k in range(len(sws) + 1) for c in itertools.combinations(sws, k)}
     return sorted({b + x for b in base for x in sums})
 
 
-def simulate(m, n, failed, rep):
+def simulate(m, n, failed, rep, x):
     memo = {}
     first, prev = INF, False
-    for t in change_times(m, failed, rep):
-        now = up_at(m, n, failed, rep, t, memo)
+    for t in change_times(m, failed, rep, x):
+        now = up_at(m, n, failed, rep, t, memo, x)
         if prev and not now:
             raise SystemExit(f"not monotone: {n} under {sorted(failed)} goes down at {t}s")
         if now and first == INF:
@@ -138,13 +186,14 @@ def simulate(m, n, failed, rep):
     return first
 
 
-def both(m, s, failed):
+def both(m, s, failed, destroys=()):
     """(T_bound, T_free) from the closed form, each checked against the simulation."""
     out = []
     for name, missing in (("never", INF), ("free", 0)):
         rep = policy(m, missing)
-        a = earliest(m, s, failed, rep, {})
-        b = simulate(m, s, failed, rep)
+        x = Data(m, set(destroys), restore_policy(m, missing))
+        a = earliest(m, s, failed, rep, {}, x)
+        b = simulate(m, s, failed, rep, x)
         if a != b:
             raise SystemExit(f"mismatch {s} {sorted(failed)} {name}: closed {a} vs simulated {b}")
         out.append(a)
@@ -155,15 +204,20 @@ def text(t):
     return "never" if t == INF else str(t)
 
 
-def waiting(m, s, failed, rto):
-    """The failed events without max_repair whose repair decides the verdict: those that,
-    for some choice of the others being never or free, flip it."""
-    unbounded = sorted(e for e in failed if not m.d[e].get("max_repair"))
+def waiting(m, s, failed, rto, destroys=()):
+    """The events without max_repair, and the surviving backups without max_restore, whose
+    time decides the verdict: those that, for some choice of the others being never or free,
+    flip it."""
+    wait = Data(m, set(destroys), restore_policy(m, 0))
+    unbounded = {e for e in failed if not m.d[e].get("max_repair")}
+    unbounded |= {b for bs in wait.lost.values() for b in bs if not m.d[b].get("max_restore")}
+    unbounded = sorted(unbounded)
 
     def late(never):
         rep = policy(m, 0)
         bounded = lambda e: rep(e) if m.d[e].get("max_repair") else (INF if e in never else 0)  # noqa: E731
-        return earliest(m, s, failed, bounded, {}) > rto
+        rest = lambda b: secs(ip.hours(m.d[b]["max_restore"])) if m.d[b].get("max_restore") else (INF if b in never else 0)  # noqa: E731
+        return earliest(m, s, failed, bounded, {}, Data(m, set(destroys), rest)) > rto
 
     out = []
     for e in unbounded:
@@ -181,29 +235,30 @@ def main():
     m = ip.Model(decls, preds)
     events = [e for e in m.basic]
     services = [n for n, v in decls.items() if v["kind"] == "service"]
-    sets = [set(c) for k in (1, 2) for c in itertools.combinations(events, k)]
-    sets += [set(v) for v in m.scen.values()]
+    sets = [(set(c), ()) for k in (1, 2) for c in itertools.combinations(events, k)]
+    sets += [(set(v), m.destroys.get(name, ())) for name, v in m.scen.items()]
     checked = 0
-    for failed in sets:
+    for failed, destroys in sets:
         for s in services:
-            both(m, s, failed)
+            both(m, s, failed, destroys)
             checked += 1
     print(f"# {checked} (service, failure set) pairs agree with the simulation and are monotone")
     for name, fs in m.scen.items():
         for s in services:
-            bound, free = both(m, s, set(fs))
+            bound, free = both(m, s, set(fs), m.destroys.get(name, ()))
             print(f"{s} after {name}: bound={text(bound)} free={text(free)}")
     for svc, sc in m.rto_asserts:
         rto = secs(ip.hours(m.d[svc]["rto"]))
         failed = set(m.scen[sc])
-        bound, free = both(m, svc, failed)
+        destroys = m.destroys.get(sc, ())
+        bound, free = both(m, svc, failed, destroys)
         if bound <= rto:
             print(f"meets_rto({svc}, {sc}) met")
         elif free > rto:
             print(f"meets_rto({svc}, {sc}) unmet")
         else:
-            mean = earliest(m, svc, failed, mttr_policy(m), {})
-            names = ",".join(waiting(m, svc, failed, rto))
+            mean = earliest(m, svc, failed, mttr_policy(m), {}, Data(m, set(destroys), restore_policy(m, INF)))
+            names = ",".join(waiting(m, svc, failed, rto, destroys))
             print(f"meets_rto({svc}, {sc}) notdecided waiting={names} mean={'none' if mean == INF else mean}")
 
 

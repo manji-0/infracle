@@ -51,3 +51,5 @@ mkdir -p "$rout"
 for f in checkout checkout-fixed; do
   python3 -I -B prototype/rto_proto.py "samples/checkout/$f.infra" > "$rout/$f.txt"
 done
+# checkout-restore destroys data, so its recovery waits for a restore from a backup.
+python3 -I -B prototype/rto_proto.py samples/rpo/checkout-restore.infra > "$rout/checkout-restore.txt"
