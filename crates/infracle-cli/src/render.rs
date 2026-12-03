@@ -153,6 +153,7 @@ fn reason(model: &Model, r: &NotDecided) -> String {
         NotDecided::RateMissing(events) => format!("RateMissing: {}", names(model, events)),
         NotDecided::NoRatesUnderSla => "NoRatesUnderSla".to_string(),
         NotDecided::BddCapExceeded { cap } => format!("BDD node cap {cap} exceeded"),
+        NotDecided::NoDataRole => "NoDataRole".to_string(),
         NotDecided::RepairUnbounded { events, mean } => {
             let mean = mean.as_ref().map_or(String::new(), |m| {
                 format!("; mean recovery {} from mttr", duration(m))
@@ -218,12 +219,11 @@ fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
 
 /// What `meets_rpo` adds to its line: the loss, the role that set it and the reason.
 fn loss_text(model: &Model, r: &LossReport) -> String {
-    let Some(cause) = &r.loss.cause else {
-        return format!(
-            "loss 0s: no role with replication is reachable; objective {}",
-            duration(&r.objective)
-        );
-    };
+    let cause = r
+        .loss
+        .cause
+        .as_ref()
+        .expect("a loss report exists only when a data role was reached");
     let role = model.role(cause.role);
     let name = |c| model.component(c).name.as_str();
     let objective = format!("; objective {}", duration(&r.objective));

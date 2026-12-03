@@ -45,6 +45,9 @@ pub enum NotDecided {
     /// Under `--basis sla`, a failure event the assertion injects has no effect on the
     /// service because a contract folded it away, so a `met` would say nothing.
     VacuousUnderSla(Vec<Absorbed>),
+    /// A `meets_rpo` service that reaches no role with `replication`: no data was checked, so
+    /// a loss of 0 would be a vacuous `met`.
+    NoDataRole,
     /// A recovery time objective that depends on the repair of events with no `max_repair`.
     RepairUnbounded {
         /// The events waited on, by name.
@@ -942,7 +945,11 @@ impl<'m> Analysis<'m> {
                     .expect("resolve rejects `meets_rpo` on a service without `rpo`");
                 let sc = self.model.scenario(*scenario);
                 let loss = service_loss(self.model, *service, &sc.fails, &sc.destroys);
-                let verdict = if loss.loss <= Loss::Bounded(objective.clone()) {
+                let verdict = if loss.cause.is_none() {
+                    Verdict::NotDecided {
+                        reason: NotDecided::NoDataRole,
+                    }
+                } else if loss.loss <= Loss::Bounded(objective.clone()) {
                     Verdict::Met
                 } else {
                     Verdict::Unmet {
@@ -954,7 +961,7 @@ impl<'m> Analysis<'m> {
                     verdict,
                     level: None,
                     recovery: None,
-                    loss: Some(LossReport { loss, objective }),
+                    loss: loss.cause.is_some().then_some(LossReport { loss, objective }),
                 }
             }
         }

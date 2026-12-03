@@ -159,11 +159,11 @@ fn an_async_loss_above_the_objective_is_unmet() {
 }
 
 #[test]
-fn a_service_without_a_data_role_loses_nothing() {
+fn a_service_without_a_data_role_is_not_decided() {
     let out = verify(&model("", "meets_rpo(Shop, Zone1)\n"));
     assert_eq!(
         rpo_line(&out, "Shop, Zone1"),
-        "met  (loss 0s: no role with replication is reachable; objective 5m)"
+        "not decided (NoDataRole)"
     );
 }
 
@@ -173,7 +173,7 @@ fn a_soft_dependency_is_outside_the_promise() {
         .replace("requires(Shop, Db)", "requires(Shop, Db).soft()");
     let out = verify(&text);
     assert!(
-        rpo_line(&out, "Shop, Zone1").contains("no role with replication is reachable"),
+        rpo_line(&out, "Shop, Zone1") == "not decided (NoDataRole)",
         "{out}"
     );
 }
