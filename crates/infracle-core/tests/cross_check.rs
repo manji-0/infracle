@@ -47,7 +47,7 @@ struct RoleDraw {
     requires: Option<Need>,
 }
 
-/// A dependency on a lower role, as `requires R<role>` with `soft` when it is.
+/// A dependency on a lower role, as `requires: [R<role>]` with `soft(...)` when it is.
 #[derive(Clone, Copy)]
 struct Need {
     role: usize,
@@ -56,13 +56,18 @@ struct Need {
 
 impl Need {
     fn text(self) -> String {
-        format!("R{}{}", self.role, if self.soft { " soft" } else { "" })
+        if self.soft {
+            format!("soft(R{})", self.role)
+        } else {
+            format!("R{}", self.role)
+        }
     }
 }
 
-/// `in`, `fulfils` and `requires` clauses of component `c`: the roles that list it as a member
-/// (in role order, the primary of a failover role marked) and the role it requires. A role's
-/// members come out in component order, since the components declare the roles they fulfil.
+/// The `fulfils` and `requires` fields of component `c`, each led by a comma: the roles that
+/// list it as a member (in role order, the primary of a failover role marked) and the role it
+/// requires. A role's members come out in component order, since the components declare the
+/// roles they fulfil.
 fn component_clauses(c: usize, roles: &[RoleDraw], requires: Option<Need>) -> String {
     let fulfils: Vec<String> = roles
         .iter()
@@ -70,15 +75,19 @@ fn component_clauses(c: usize, roles: &[RoleDraw], requires: Option<Need>) -> St
         .filter(|(_, role)| role.members.contains(&c))
         .map(|(r, role)| {
             let primary = role.fencing.is_some() && role.members[0] == c;
-            format!("R{r}{}", if primary { " primary" } else { "" })
+            if primary {
+                format!("primary(R{r})")
+            } else {
+                format!("R{r}")
+            }
         })
         .collect();
     let mut text = String::new();
     if !fulfils.is_empty() {
-        text += &format!("  fulfils {}", fulfils.join(", "));
+        text += &format!(", fulfils: [{}]", fulfils.join(", "));
     }
     if let Some(dep) = requires {
-        text += &format!("  requires {}", dep.text());
+        text += &format!(", requires: [{}]", dep.text());
     }
     text
 }
@@ -125,7 +134,7 @@ fn random_model(seed: u64) -> String {
             }
         }
         let (fencing, needs) = if rng.chance(60) {
-            (Some(if rng.chance(50) { "on" } else { "off" }), 1)
+            (Some(if rng.chance(50) { "true" } else { "false" }), 1)
         } else {
             (None, rng.between(1, members.len() / 2 + 1))
         };
@@ -165,17 +174,17 @@ fn random_model(seed: u64) -> String {
     }
 
     let mut text = String::new();
-    let parent = if region { "  in Reg" } else { "" };
+    let parent = if region { ", in: Reg" } else { "" };
     for z in 0..zones {
-        text += &format!("domain Z{z} \"z\" level zone{parent}\n");
+        text += &format!("const Z{z}: Zone = {{ label: \"z\"{parent} }}\n");
     }
     if region {
-        text += "domain Reg \"r\" level region\n";
+        text += "const Reg: Region = { label: \"r\" }\n";
     }
     for (c, zones) in placed.iter().enumerate() {
         let zones: Vec<String> = zones.iter().map(|z| format!("Z{z}")).collect();
         text += &format!(
-            "component C{c} \"c\" type vm  in {}{}\n",
+            "const C{c}: Component = {{ label: \"c\", type: \"vm\", in: [{}]{} }}\n",
             zones.join(", "),
             component_clauses(c, &roles, comp_requires[c])
         );
@@ -184,21 +193,26 @@ fn random_model(seed: u64) -> String {
         match role.fencing {
             Some(fencing) => {
                 text += &format!(
-                    "role R{r} \"r\" needs 1 mode failover switchover 1m fencing {fencing}"
+                    "const R{r}: Role = {{ label: \"r\", needs: 1, mode: \"failover\", switchover: 1m, fencing: {fencing}"
                 );
             }
-            None => text += &format!("role R{r} \"r\" needs {}", role.needs),
+            None => text += &format!("const R{r}: Role = {{ label: \"r\", needs: {}", role.needs),
         }
         if let Some(dep) = role.requires {
-            text += &format!("  requires {}", dep.text());
+            text += &format!(", requires: [{}]", dep.text());
         }
-        text += "\n";
+        text += " }\n";
     }
     let required: Vec<String> = required.iter().map(|r| format!("R{r}")).collect();
-    text += &format!("service S \"s\"  requires {}\n", required.join(", "));
+    text += &format!(
+        "const S: Service = {{ label: \"s\", requires: [{}] }}\n",
+        required.join(", ")
+    );
     for n in 1..=2 {
-        text += &format!("tolerates(S, {n}).over(zone)\n");
-        text += &format!("property P{n} \"p\"\n  recovers(S).over(zone).faults({n})\n");
+        text += &format!("tolerates(S, {n}).over(\"zone\")\n");
+        text += &format!(
+            "const P{n}: Property = {{ label: \"p\", holds: recovers(S).over(\"zone\").faults({n}) }}\n"
+        );
     }
     text
 }
@@ -282,7 +296,7 @@ fn random_timed_model(seed: u64) -> String {
     let mut replicated: Vec<usize> = Vec::new();
     let repair = |rng: &mut Rng, percent: u64| {
         if rng.chance(percent) {
-            format!(" max_repair {}", REPAIRS[rng.between(0, REPAIRS.len() - 1)])
+            format!(", maxRepair: {}", REPAIRS[rng.between(0, REPAIRS.len() - 1)])
         } else {
             String::new()
         }
@@ -323,15 +337,17 @@ fn random_timed_model(seed: u64) -> String {
             let replication = if data.chance(60) {
                 replicated.push(r);
                 match data.between(0, 2) {
-                    0 => " replication sync",
-                    1 => " replication async max_lag 30s",
-                    _ => " replication none",
+                    0 => r#", replication: "sync""#,
+                    1 => r#", replication: "async", maxLag: 30s"#,
+                    _ => r#", replication: "none""#,
                 }
             } else {
                 ""
             };
-            failover_text.push(format!(" mode failover switchover {sw}{replication}"));
-            (Some("off"), 1)
+            failover_text.push(format!(
+                r#", mode: "failover", switchover: {sw}{replication}"#
+            ));
+            (Some("false"), 1)
         } else {
             failover_text.push(String::new());
             (None, rng.between(1, size))
@@ -376,7 +392,7 @@ fn random_timed_model(seed: u64) -> String {
             };
             let restore = if data.chance(60) {
                 format!(
-                    " max_restore {}",
+                    ", maxRestore: {}",
                     RESTORES[data.between(0, RESTORES.len() - 1)]
                 )
             } else {
@@ -386,7 +402,7 @@ fn random_timed_model(seed: u64) -> String {
             let retention = RETENTIONS[corr.between(0, RETENTIONS.len() - 1)];
             backups.push((
                 format!(
-                    " backup_interval {interval} retention {retention}{}",
+                    ", backupInterval: {interval}, retention: {retention}{}",
                     repair(&mut data, 50)
                 ),
                 restore,
@@ -399,39 +415,55 @@ fn random_timed_model(seed: u64) -> String {
     for r in 0..nroles {
         if r == 0 || rng.chance(50) {
             let soft = r > 0 && rng.chance(20);
-            served.push(format!("R{r}{}", if soft { " soft" } else { "" }));
+            served.push(if soft {
+                format!("soft(R{r})")
+            } else {
+                format!("R{r}")
+            });
         }
     }
 
     let mut text = String::new();
-    text += &format!("domain Reg \"r\" level region{reg_repair}\n");
+    // The levels below a region are types of their own; a rack and a data centre are no zone.
+    text += "interface Dc extends Domain { level: \"dc\" }\n";
+    text += "interface Rack extends Domain { level: \"rack\" }\n";
+    text += &format!("const Reg: Region = {{ label: \"r\"{reg_repair} }}\n");
     for (d, repair) in dc_repairs.iter().enumerate() {
-        text += &format!("domain Dc{d} \"d\" level dc{repair}  in Reg\n");
+        text += &format!("const Dc{d}: Dc = {{ label: \"d\"{repair}, in: Reg }}\n");
     }
     for (k, repair) in rack_repairs.iter().enumerate() {
-        text += &format!("domain Rk{k} \"k\" level rack{repair}  in Dc{}\n", k % dcs);
+        text += &format!(
+            "const Rk{k}: Rack = {{ label: \"k\"{repair}, in: Dc{} }}\n",
+            k % dcs
+        );
     }
     for (c, (figures, place)) in placed.iter().enumerate() {
         text += &format!(
-            "component C{c} \"c\" type vm{figures}  in {place}{}\n",
+            "const C{c}: Component = {{ label: \"c\", type: \"vm\"{figures}, in: {place}{} }}\n",
             component_clauses(c, &roles, comp_requires[c])
         );
     }
     for (n, (repair, restore, place, r)) in backups.iter().enumerate() {
-        text +=
-            &format!("component B{n} \"b\" type s3{repair}{restore}  in {place}  backs_up R{r}\n");
+        text += &format!(
+            "const B{n}: Component = {{ label: \"b\", type: \"s3\"{repair}{restore}, in: {place}, backsUp: R{r} }}\n"
+        );
     }
     for (r, role) in roles.iter().enumerate() {
         match role.fencing {
-            Some(_) => text += &format!("role R{r} \"r\" needs 1{}", failover_text[r]),
-            None => text += &format!("role R{r} \"r\" needs {}", role.needs),
+            Some(_) => {
+                text += &format!("const R{r}: Role = {{ label: \"r\", needs: 1{}", failover_text[r])
+            }
+            None => text += &format!("const R{r}: Role = {{ label: \"r\", needs: {}", role.needs),
         }
         if let Some(dep) = role.requires {
-            text += &format!("  requires {}", dep.text());
+            text += &format!(", requires: [{}]", dep.text());
         }
-        text += "\n";
+        text += " }\n";
     }
-    text += &format!("service S \"s\"  requires {}\n", served.join(", "));
+    text += &format!(
+        "const S: Service = {{ label: \"s\", requires: [{}] }}\n",
+        served.join(", ")
+    );
     if !replicated.is_empty() {
         for k in 0..2 {
             let detection = DETECTIONS[corr.between(0, DETECTIONS.len() - 1)];
@@ -444,8 +476,7 @@ fn random_timed_model(seed: u64) -> String {
             }
             let list: Vec<String> = hit.iter().map(|r| format!("R{r}")).collect();
             text += &format!(
-                "scenario Corrupt{k} \"c\"  max_detection {detection}  corrupts {}
-",
+                "const Corrupt{k}: Scenario = {{ label: \"c\", maxDetection: {detection}, corrupts: [{}] }}\n",
                 list.join(", ")
             );
         }

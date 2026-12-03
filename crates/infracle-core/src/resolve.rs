@@ -105,6 +105,8 @@ struct Resolver {
     node_types: HashMap<String, String>,
     /// Names declared with a type that cannot be used. A reference to one says nothing more.
     poisoned: HashSet<String>,
+    /// Names an `import` asked for and did not get. Its error is the only one for the name.
+    failed_imports: HashSet<String>,
     /// The declarations whose type is `Property`, by the span of their name.
     properties: HashSet<Span>,
 }
@@ -233,6 +235,7 @@ impl Resolver {
             used: HashSet::new(),
             node_types: HashMap::new(),
             poisoned: HashSet::new(),
+            failed_imports: HashSet::new(),
             properties: HashSet::new(),
         }
     }
@@ -371,11 +374,14 @@ impl Resolver {
     /// Brings the names of an `import { ... } from "module"` into scope.
     fn bind_imports(&mut self, import: &syntax::Import) {
         if !self.imported.contains(&import.module) {
+            self.failed_imports
+                .extend(import.names.iter().map(|id| id.name.clone()));
             return;
         }
         for id in &import.names {
             let key = format!("{}.{}", import.module, id.name);
             if !self.registry.types.contains_key(&key) {
+                self.failed_imports.insert(id.name.clone());
                 self.err(
                     Code::UnknownReference,
                     id.span,
@@ -424,6 +430,7 @@ impl Resolver {
                 Some(parent) => {
                     self.registry.types.get_mut(&p.key).unwrap().parent = Some(parent);
                 }
+                None if self.failed_imports.contains(&p.decl.extends.name) => {}
                 None => self.err(
                     Code::UnknownReference,
                     p.decl.extends.span,
@@ -963,11 +970,13 @@ impl Resolver {
     fn build_const(&mut self, c: &Const) {
         let name = c.id.name.clone();
         let Some(key) = self.registry.key(&c.ty.name).map(String::from) else {
-            self.err(
-                Code::UnknownReference,
-                c.ty.span,
-                format!("no type is named `{}`", c.ty.name),
-            );
+            if !self.failed_imports.contains(&c.ty.name) {
+                self.err(
+                    Code::UnknownReference,
+                    c.ty.span,
+                    format!("no type is named `{}`", c.ty.name),
+                );
+            }
             self.poisoned.insert(name);
             return;
         };

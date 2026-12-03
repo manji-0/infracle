@@ -38,7 +38,7 @@ const SWITCHOVERS: [&str; 3] = ["30s", "1m", "7m"];
 
 fn figures(rng: &mut Rng) -> String {
     format!(
-        " mtbf {} mttr {}",
+        "mtbf: {}, mttr: {}",
         MTBFS[rng.between(0, MTBFS.len() - 1)],
         MTTRS[rng.between(0, MTTRS.len() - 1)]
     )
@@ -104,14 +104,20 @@ fn random_model(seed: u64) -> String {
         .collect();
     let served: Vec<usize> = (0..roles).filter(|&r| r == 0 || rng.chance(50)).collect();
 
-    let dep = |(to, soft): (usize, bool)| format!("R{to}{}", if soft { " soft" } else { "" });
+    let dep = |(to, soft): (usize, bool)| {
+        if soft {
+            format!("soft(R{to})")
+        } else {
+            format!("R{to}")
+        }
+    };
     let mut text = String::new();
     if let Some(f) = &region {
-        text += &format!("domain Reg \"r\" level region{f}\n");
+        text += &format!("const Reg: Region = {{ label: \"r\", {f} }}\n");
     }
-    let parent = if region.is_some() { "  in Reg" } else { "" };
+    let parent = if region.is_some() { ", in: Reg" } else { "" };
     for (z, f) in zone_figures.iter().enumerate() {
-        text += &format!("domain Z{z} \"z\" level zone{f}{parent}\n");
+        text += &format!("const Z{z}: Zone = {{ label: \"z\", {f}{parent} }}\n");
     }
     for (c, (f, zone)) in placed.iter().enumerate() {
         let fulfils: Vec<String> = specs
@@ -120,30 +126,41 @@ fn random_model(seed: u64) -> String {
             .filter(|(_, spec)| spec.members.contains(&c))
             .map(|(r, spec)| {
                 let primary = spec.switchover.is_some() && spec.members[0] == c;
-                format!("R{r}{}", if primary { " primary" } else { "" })
+                if primary {
+                    format!("primary(R{r})")
+                } else {
+                    format!("R{r}")
+                }
             })
             .collect();
-        text += &format!("component C{c} \"c\" type vm{f}  in Z{zone}");
+        text += &format!("const C{c}: Component = {{ label: \"c\", type: \"vm\", {f}, in: Z{zone}");
         if !fulfils.is_empty() {
-            text += &format!("  fulfils {}", fulfils.join(", "));
+            text += &format!(", fulfils: [{}]", fulfils.join(", "));
         }
         if let Some(d) = needing[c] {
-            text += &format!("  requires {}", dep(d));
+            text += &format!(", requires: [{}]", dep(d));
         }
-        text += "\n";
+        text += " }\n";
     }
     for (r, spec) in specs.iter().enumerate() {
         match spec.switchover {
-            Some(sw) => text += &format!("role R{r} \"r\" needs 1 mode failover switchover {sw}"),
-            None => text += &format!("role R{r} \"r\" needs {}", spec.needs),
+            Some(sw) => {
+                text += &format!(
+                    "const R{r}: Role = {{ label: \"r\", needs: 1, mode: \"failover\", switchover: {sw}"
+                )
+            }
+            None => text += &format!("const R{r}: Role = {{ label: \"r\", needs: {}", spec.needs),
         }
         if let Some(d) = spec.requires {
-            text += &format!("  requires {}", dep(d));
+            text += &format!(", requires: [{}]", dep(d));
         }
-        text += "\n";
+        text += " }\n";
     }
     let served: Vec<String> = served.iter().map(|r| format!("R{r}")).collect();
-    text += &format!("service S \"s\"  requires {}\n", served.join(", "));
+    text += &format!(
+        "const S: Service = {{ label: \"s\", requires: [{}] }}\n",
+        served.join(", ")
+    );
     text
 }
 
@@ -239,16 +256,32 @@ fn the_structure_frequency_is_the_transition_frequency_on_random_models() {
     );
 }
 
-/// The design's prototype: checkout-fixed with `mtbf 4000h mttr 30m` on the parts that
+/// The design's prototype: checkout-fixed with `mtbf: 4000h, mttr: 30m` on the parts that
 /// carry only an `estimate`.
 fn checkout_with_rates() -> String {
-    include_str!("../../../samples/checkout/checkout-fixed.infra")
-        .lines()
-        .map(|l| {
-            if l.starts_with("component") && l.contains("estimate") && !l.contains("mtbf") {
-                format!("{l}  mtbf 4000h mttr 30m")
+    let mut declarations: Vec<String> = Vec::new();
+    for line in include_str!("../../../samples/checkout/checkout-fixed.infra").lines() {
+        match declarations.last_mut() {
+            // A declaration goes on over the lines that are indented.
+            Some(last) if line.starts_with(' ') => {
+                last.push('\n');
+                last.push_str(line);
+            }
+            _ => declarations.push(line.to_string()),
+        }
+    }
+    declarations
+        .into_iter()
+        .map(|d| {
+            if d.starts_with("const ")
+                && d.contains(": Component = {")
+                && d.contains("estimate:")
+                && !d.contains("mtbf:")
+            {
+                let open = d.strip_suffix(" }").expect("a declaration ends with `}`");
+                format!("{open}, mtbf: 4000h, mttr: 30m }}")
             } else {
-                l.to_string()
+                d
             }
         })
         .collect::<Vec<_>>()
@@ -278,13 +311,15 @@ fn outages_of(text: &str, basis: Basis) -> infracle_core::OutageReport {
         .outages
 }
 
-const ONE_PART: &str = "component A \"a\" type vm mtbf 8760h mttr 1h  fulfils R\n\
-    role R \"r\" needs 1\n";
+const ONE_PART: &str = "const A: Component = { label: \"a\", type: \"vm\", mtbf: 8760h, mttr: 1h, fulfils: R }\n\
+    const R: Role = { label: \"r\", needs: 1 }\n";
 
 #[test]
 fn a_single_part_stops_once_per_mtbf_plus_mttr() {
     // w = 1 / 8761 per hour, so 8760 / 8761 per year; mean = mttr
-    let text = format!("{ONE_PART}service S \"s\" max_outages 1  requires R\n");
+    let text = format!(
+        "{ONE_PART}const S: Service = {{ label: \"s\", maxOutages: 1, requires: [R] }}\n"
+    );
     let report = outages_of(&text, Basis::Estimate);
     let f = report.figures.unwrap();
     assert_eq!(f.structure, Ratio::new(1.into(), 8761.into()));
@@ -296,15 +331,17 @@ fn a_single_part_stops_once_per_mtbf_plus_mttr() {
 #[test]
 fn max_outages_is_met_at_the_limit_and_unmet_above_it() {
     // mtbf 1000h and no repair time: exactly 8.76 stops per year
-    let part = "component A \"a\" type vm mtbf 1000h mttr 0s  fulfils R\n\
-        role R \"r\" needs 1\n";
+    let part = "const A: Component = { label: \"a\", type: \"vm\", mtbf: 1000h, mttr: 0s, fulfils: R }\n\
+        const R: Role = { label: \"r\", needs: 1 }\n";
     for (limit, met) in [
         ("8.75", false),
         ("8.76", true),
         ("8.77", true),
         ("1", false),
     ] {
-        let text = format!("{part}service S \"s\" max_outages {limit}  requires R\n");
+        let text = format!(
+            "{part}const S: Service = {{ label: \"s\", maxOutages: {limit}, requires: [R] }}\n"
+        );
         let report = outages_of(&text, Basis::Estimate);
         assert_eq!(report.figures.unwrap().mean(), Some(Ratio::zero()));
         let want = if met {
@@ -320,10 +357,10 @@ fn max_outages_is_met_at_the_limit_and_unmet_above_it() {
 
 #[test]
 fn a_missing_rate_or_the_sla_basis_leaves_it_not_decided() {
-    let text = "component A \"a\" type vm estimate 99.9 mtbf 100h  fulfils R\n\
-        component B \"b\" type vm sla 99.9 estimate 99.9 mtbf 100h mttr 1h  fulfils R\n\
-        role R \"r\" needs 1\n\
-        service S \"s\" max_outages 3  requires R\n";
+    let text = "const A: Component = { label: \"a\", type: \"vm\", estimate: 99.9, mtbf: 100h, fulfils: R }\n\
+        const B: Component = { label: \"b\", type: \"vm\", sla: 99.9, estimate: 99.9, mtbf: 100h, mttr: 1h, fulfils: R }\n\
+        const R: Role = { label: \"r\", needs: 1 }\n\
+        const S: Service = { label: \"s\", maxOutages: 3, requires: [R] }\n";
     let report = outages_of(text, Basis::Estimate);
     let want = NotDecided::RateMissing(vec![infracle_core::ids::Basic::Component(
         infracle_core::ids::ComponentId(0),
@@ -346,13 +383,15 @@ fn a_missing_rate_or_the_sla_basis_leaves_it_not_decided() {
 #[test]
 fn max_outages_takes_a_positive_number() {
     for bad in ["0", "0.0", "\"4\""] {
-        let text = format!("{ONE_PART}service S \"s\" max_outages {bad}  requires R\n");
+        let text = format!(
+            "{ONE_PART}const S: Service = {{ label: \"s\", maxOutages: {bad}, requires: [R] }}\n"
+        );
         let (_, diags) = load(vec![("m.infra".into(), text)]);
         assert!(
             diags
                 .iter()
                 .any(|d| d.code == infracle_core::Code::InvalidClause),
-            "max_outages {bad}: {diags:?}"
+            "maxOutages {bad}: {diags:?}"
         );
     }
 }
