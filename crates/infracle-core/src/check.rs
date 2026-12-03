@@ -3,7 +3,7 @@
 use crate::circuit::{Basis, Circuit, SoftMode};
 use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
-use crate::model::{Model, Node};
+use crate::model::{Model, Node, Replication, Role};
 use std::collections::HashSet;
 
 /// A model that passed every check an analysis relies on. Warnings may remain.
@@ -44,6 +44,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                 ),
             ));
         }
+        out.extend(replication(role));
         if role.failover {
             if role.primaries.is_empty() {
                 out.push(Diagnostic::new(
@@ -85,10 +86,11 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             }
         }
     }
+    // A component that only stores backups of a role is used too.
     let fulfilled: HashSet<ComponentId> = model
         .roles
         .iter()
-        .flat_map(|r| r.members.iter().copied())
+        .flat_map(|r| r.members.iter().chain(&r.backups).copied())
         .collect();
     for (i, c) in model.components.iter().enumerate() {
         if c.placed.is_empty() && c.scope.is_none() {
@@ -114,6 +116,25 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
     }
     out.sort_by_key(|d| d.severity() != crate::diag::Severity::Error);
     out
+}
+
+/// `replication` copies between members, so it needs a failover role or a single member, and
+/// a single member has nothing to copy to.
+fn replication(role: &Role) -> Option<Diagnostic> {
+    let clause = role.replication.as_ref()?;
+    let single = role.members.len() == 1;
+    let problem = if !role.failover && !single {
+        "`replication` applies to a role with mode failover or a single member"
+    } else if single && clause.mode != Replication::None {
+        "a role with a single member has no one to replicate to; only `replication none` fits"
+    } else {
+        return None;
+    };
+    Some(Diagnostic::new(
+        Code::InvalidClause,
+        clause.span,
+        format!("role `{}`: {problem}", role.name),
+    ))
 }
 
 /// A scenario is vacuous when none of its events can stop or degrade any service, whichever

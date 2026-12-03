@@ -26,6 +26,8 @@ pub enum Code {
     PrimaryMissing,
     PrimaryAmbiguous,
     SwitchoverMissing,
+    MaxLagMissing,
+    BackupIntervalMissing,
     FailoverNeedsOne,
     UnplacedComponent,
     OrphanComponent,

@@ -58,6 +58,26 @@ pub struct Component {
     pub figures: Figures,
     pub placed: Vec<DomainId>,
     pub requires: Vec<Dep>,
+    /// The longest time between two backups, when the component stores backups of a role.
+    pub backup_interval_hours: Option<Ratio>,
+}
+
+/// How the members of a role copy writes to each other (docs/rpo.md).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Replication {
+    /// A write reaches a standby before it is acknowledged.
+    Sync,
+    /// A standby may lag the primary by up to `max_lag`.
+    Async { max_lag: Ratio },
+    /// The members do not copy each other.
+    None,
+}
+
+/// A `replication` clause with where it was written.
+#[derive(Clone, Debug)]
+pub struct ReplicationClause {
+    pub mode: Replication,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -74,6 +94,10 @@ pub struct Role {
     pub members: Vec<ComponentId>,
     pub primaries: Vec<ComponentId>,
     pub requires: Vec<Dep>,
+    /// Set for a role that holds data.
+    pub replication: Option<ReplicationClause>,
+    /// The components that store backups of the role's data (`backs_up`).
+    pub backups: Vec<ComponentId>,
 }
 
 #[derive(Clone, Debug)]
@@ -85,6 +109,8 @@ pub struct Service {
     pub window_hours: Option<Ratio>,
     /// The recovery time objective `meets_rto` checks against.
     pub rto_hours: Option<Ratio>,
+    /// The data loss objective `meets_rpo` checks against.
+    pub rpo_hours: Option<Ratio>,
     pub requires: Vec<Dep>,
 }
 
@@ -93,7 +119,10 @@ pub struct Scenario {
     pub name: String,
     pub label: String,
     pub span: Span,
+    /// Everything that stops, destroyed things included.
     pub fails: Vec<Basic>,
+    /// The part of `fails` whose stored data is lost too (`destroys`).
+    pub destroys: Vec<Basic>,
 }
 
 #[derive(Clone, Debug)]
@@ -110,6 +139,11 @@ pub enum Assertion {
         span: Span,
     },
     MeetsRto {
+        service: ServiceId,
+        scenario: ScenarioId,
+        span: Span,
+    },
+    MeetsRpo {
         service: ServiceId,
         scenario: ScenarioId,
         span: Span,

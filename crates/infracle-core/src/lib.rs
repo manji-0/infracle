@@ -6,6 +6,7 @@ pub mod check;
 pub mod circuit;
 pub mod diag;
 pub mod ids;
+pub mod loss;
 pub mod model;
 pub mod num;
 pub mod presets;
@@ -15,8 +16,8 @@ pub mod temporal;
 
 pub use analysis::{
     Absorbed, Analysis, AssertionReport, AvailReport, BlastRadius, BlastRow, Bounds,
-    Counterexample, Importance, ImportanceReport, ImportanceRow, Level, NotDecided, Precision,
-    RecoveryReport, SloReport, Verdict,
+    Counterexample, Importance, ImportanceReport, ImportanceRow, Level, LossReport, NotDecided,
+    Precision, RecoveryReport, SloReport, Verdict,
 };
 pub use check::Checked;
 pub use circuit::Basis;

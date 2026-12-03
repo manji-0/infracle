@@ -175,6 +175,7 @@ const COMPONENT_CLAUSES: &[&str] = &[
     "mtbf",
     "mttr",
     "max_repair",
+    "backup_interval",
     "description",
 ];
 const ROLE_CLAUSES: &[&str] = &[
@@ -183,6 +184,8 @@ const ROLE_CLAUSES: &[&str] = &[
     "mode",
     "switchover",
     "fencing",
+    "replication",
+    "max_lag",
     "description",
 ];
 /// The level word that names network partitions in `.over(...)`, so a domain cannot use it.
@@ -190,7 +193,7 @@ const PARTITION: &str = "partition";
 /// The nodes a property can read the state of.
 const FORMS: [&str; 3] = ["single_active", "always", "recovers"];
 const STATE_KINDS: &[&str] = &["domain", "component", "role", "service"];
-const SERVICE_CLAUSES: &[&str] = &["slo", "window", "rto", "description"];
+const SERVICE_CLAUSES: &[&str] = &["slo", "window", "rto", "rpo", "description"];
 const SCENARIO_CLAUSES: &[&str] = &["description"];
 
 struct Clauses<'a> {
@@ -546,6 +549,7 @@ impl Resolver {
                     figures: self.figures(clauses, true),
                     placed: Vec::new(),
                     requires: Vec::new(),
+                    backup_interval_hours: self.hours(clauses, "backup_interval", false),
                 };
                 self.model.components.push(component);
                 Node::Component(ComponentId(self.model.components.len() as u32 - 1))
@@ -563,6 +567,7 @@ impl Resolver {
                         );
                     }
                 }
+                let replication = self.replication(clauses);
                 let role = Role {
                     name: name.clone(),
                     label,
@@ -575,6 +580,8 @@ impl Resolver {
                     members: Vec::new(),
                     primaries: Vec::new(),
                     requires: Vec::new(),
+                    replication,
+                    backups: Vec::new(),
                 };
                 self.model.roles.push(role);
                 Node::Role(RoleId(self.model.roles.len() as u32 - 1))
@@ -587,6 +594,7 @@ impl Resolver {
                     slo: self.percent(clauses, "slo"),
                     window_hours: self.hours(clauses, "window", true),
                     rto_hours: self.hours(clauses, "rto", false),
+                    rpo_hours: self.hours(clauses, "rpo", false),
                     requires: Vec::new(),
                 };
                 self.model.services.push(service);
@@ -598,6 +606,7 @@ impl Resolver {
                     label,
                     span,
                     fails: Vec::new(),
+                    destroys: Vec::new(),
                 };
                 self.model.scenarios.push(scenario);
                 Node::Scenario(ScenarioId(self.model.scenarios.len() as u32 - 1))
@@ -678,6 +687,34 @@ impl Resolver {
         parsed
     }
 
+    /// The `replication` clause with its `max_lag`. A mode that is wrong for the role's members
+    /// is for `check`, which knows them.
+    fn replication(&mut self, c: &Clauses) -> Option<ReplicationClause> {
+        let clause = c.map.get("replication")?;
+        let word = self.word(c, "replication", Some(&["sync", "async", "none"]))?;
+        let mode = match word.as_str() {
+            "sync" => Replication::Sync,
+            "none" => Replication::None,
+            _ => match self.hours(c, "max_lag", false) {
+                Some(max_lag) => Replication::Async { max_lag },
+                None => {
+                    if !c.map.contains_key("max_lag") {
+                        self.err(
+                            Code::MaxLagMissing,
+                            clause.name.span,
+                            "`replication async` needs a `max_lag`",
+                        );
+                    }
+                    return None;
+                }
+            },
+        };
+        Some(ReplicationClause {
+            mode,
+            span: clause.name.span,
+        })
+    }
+
     fn needs(&mut self, c: &Clauses) -> u32 {
         let Some(clause) = c.map.get("needs") else {
             return 1;
@@ -719,7 +756,8 @@ impl Resolver {
         let call = &p.call;
         let name = call.name.name.as_str();
         let (arity, methods): (usize, &[(&str, usize)]) = match name {
-            "within" | "placed" | "survives" | "fails" | "meets_rto" => (2, &[]),
+            "within" | "placed" | "survives" | "fails" | "destroys" | "meets_rto" | "meets_rpo"
+            | "backs_up" => (2, &[]),
             "fulfils" => (2, &[("primary", 0)]),
             "requires" => (2, &[("soft", 0)]),
             "tolerates" => (2, &[("over", 1)]),
@@ -738,7 +776,7 @@ impl Resolver {
                     Code::UnknownPredicate,
                     call.name.span,
                     format!(
-                        "unknown predicate `{name}`; expected within, placed, fulfils, requires, fails, survives, meets_rto or tolerates"
+                        "unknown predicate `{name}`; expected within, placed, fulfils, requires, fails, destroys, backs_up, survives, meets_rto, meets_rpo or tolerates"
                     ),
                 );
                 return;
@@ -808,7 +846,7 @@ impl Resolver {
                     }
                 }
             }
-            "fails" => {
+            "fails" | "destroys" => {
                 if let (Some(Node::Scenario(s)), Some(target)) = (
                     self.node(&call.args[0], &["scenario"]),
                     self.node(&call.args[1], &["domain", "component"]),
@@ -818,7 +856,58 @@ impl Resolver {
                         Node::Component(c) => Basic::Component(c),
                         _ => return,
                     };
-                    self.model.scenarios[s.index()].fails.push(basic);
+                    let scenario = &mut self.model.scenarios[s.index()];
+                    // A destroyed event is down too.
+                    if !scenario.fails.contains(&basic) {
+                        scenario.fails.push(basic);
+                    }
+                    if name == "destroys" && !scenario.destroys.contains(&basic) {
+                        scenario.destroys.push(basic);
+                    }
+                }
+            }
+            "backs_up" => {
+                if let (Some(Node::Component(c)), Some(Node::Role(r))) = (
+                    self.node(&call.args[0], &["component"]),
+                    self.node(&call.args[1], &["role"]),
+                ) {
+                    if self.model.component(c).backup_interval_hours.is_none() {
+                        self.err(
+                            Code::BackupIntervalMissing,
+                            p.span,
+                            format!(
+                                "`backs_up` needs component `{}` to have a `backup_interval` clause",
+                                self.model.component(c).name
+                            ),
+                        );
+                    }
+                    let role = &mut self.model.roles[r.index()];
+                    if !role.backups.contains(&c) {
+                        role.backups.push(c);
+                    }
+                }
+            }
+            "meets_rpo" => {
+                if let (Some(Node::Service(service)), Some(Node::Scenario(scenario))) = (
+                    self.node(&call.args[0], &["service"]),
+                    self.node(&call.args[1], &["scenario"]),
+                ) {
+                    if self.model.service(service).rpo_hours.is_none() {
+                        self.err(
+                            Code::InvalidClause,
+                            p.span,
+                            format!(
+                                "`meets_rpo` needs service `{}` to have an `rpo` clause",
+                                self.model.service(service).name
+                            ),
+                        );
+                    } else {
+                        self.model.assertions.push(Assertion::MeetsRpo {
+                            service,
+                            scenario,
+                            span: p.span,
+                        });
+                    }
                 }
             }
             "meets_rto" => {
