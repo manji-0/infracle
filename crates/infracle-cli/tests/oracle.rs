@@ -105,7 +105,7 @@ fn avail_line(out: &str, label: &str) -> String {
 
 #[test]
 fn the_design_table_numbers() {
-    // sample, basis, exact availability, availability with rto, SLO line tail
+    // sample, basis, exact availability, availability with switchover, SLO line tail
     let table = [
         (
             "checkout/checkout",
@@ -143,7 +143,7 @@ fn the_design_table_numbers() {
             "unmet  (expected downtime 21.6 min, budget 4.3 min)",
         ),
     ];
-    for (file, basis, exact, with_rto, slo) in table {
+    for (file, basis, exact, with_switchover, slo) in table {
         let run = infracle(&[
             "avail",
             &format!("{}.infra", sample(file)),
@@ -157,8 +157,8 @@ fn the_design_table_numbers() {
             "{ctx}"
         );
         assert_eq!(
-            avail_line(&run.stdout, "availability with rto:"),
-            with_rto,
+            avail_line(&run.stdout, "avail. with switchover:"),
+            with_switchover,
             "{ctx}"
         );
         assert!(

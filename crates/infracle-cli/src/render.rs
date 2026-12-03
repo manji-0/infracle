@@ -177,7 +177,7 @@ fn avail_section(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut
     outcome.figure(&r.availability);
     outcome.figure(&r.failover_term);
     outcome.figure(&r.full);
-    let with_rto = match (&r.availability, &r.failover_term) {
+    let with_switchover = match (&r.availability, &r.failover_term) {
         (Ok(av), Ok(fo)) => Ok(Ratio::one() - ((Ratio::one() - av) + fo)),
         (Err(e), _) | (_, Err(e)) => Err(e.clone()),
     };
@@ -187,8 +187,11 @@ fn avail_section(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut
             format!("{}: {}", r.support.len(), names(model, &r.support)),
         ),
         ("availability (exact):", figure(model, &r.availability, pct)),
-        ("failover rto term:", figure(model, &r.failover_term, pct)),
-        ("availability with rto:", figure(model, &with_rto, pct)),
+        ("switchover term:", figure(model, &r.failover_term, pct)),
+        (
+            "avail. with switchover:",
+            figure(model, &with_switchover, pct),
+        ),
         ("full (soft deps up):", figure(model, &r.full, pct)),
     ];
     for (label, value) in lines {
@@ -274,7 +277,7 @@ fn importance_section(a: &Analysis, r: &ImportanceReport, outcome: &mut Outcome,
                 writeln!(out, "    {name:<width$}  not decided ({why})").unwrap();
             }
             Ok(i) => {
-                let share = match &row.rto_share {
+                let share = match &row.switchover_share {
                     Ok(x) => format!("{:>10}", percent(x)),
                     Err(why) => {
                         outcome.undecided = true;
@@ -283,7 +286,7 @@ fn importance_section(a: &Analysis, r: &ImportanceReport, outcome: &mut Outcome,
                 };
                 writeln!(
                     out,
-                    "    {name:<width$}  I(e) {:>10}  gain {:>10}  rto share {share}",
+                    "    {name:<width$}  I(e) {:>10}  gain {:>10}  switchover share {share}",
                     percent(&i.birnbaum),
                     percent(&i.gain),
                 )

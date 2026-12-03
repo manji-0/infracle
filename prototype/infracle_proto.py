@@ -2,7 +2,7 @@
 """Throwaway evaluator for the infracle design. Not the product.
 
 Reads one .infra file and prints, per service: exact availability over the basic failure
-events, the naive edge-multiplication figure the design rejects, the failover RTO term,
+events, the naive edge-multiplication figure the design rejects, the failover switchover term,
 the SLO verdict, minimal cut sets, and the Birnbaum importance of every basic event by
 exhaustive enumeration; then the blast radius of every basic event failing alone, and every
 survives/tolerates assertion.
@@ -15,7 +15,7 @@ import sys
 from fractions import Fraction
 
 KINDS = {"domain", "component", "role", "service", "scenario"}
-CLAUSES = {"level", "type", "sla", "estimate", "mtbf", "mttr", "needs", "mode", "rto",
+CLAUSES = {"level", "type", "sla", "estimate", "mtbf", "mttr", "needs", "mode", "switchover",
            "slo", "window", "description", "scope"}
 TOKEN = re.compile(r'\s*(?:(//[^\n]*)|("[^"]*")|([A-Za-z_][\w.]*|\d+(?:\.\d+)?)|([(),.]))')
 UNIT_H = {"s": Fraction(1, 3600), "m": Fraction(1, 60), "h": Fraction(1), "d": Fraction(24)}
@@ -270,9 +270,9 @@ class Model:
             out |= self.roles_in(m, seen)
         return out
 
-    # first-order failover term: each event that downs the primary but not the role costs rto
+    # first-order failover term: each event that downs the primary but not the role costs switchover
     def failover_costs(self, svc):
-        """(role, event, rate * rto or None when the event has no mtbf) per term, plus the
+        """(role, event, rate * switchover or None when the event has no mtbf) per term, plus the
         roles that lack a primary."""
         costs, no_primary = [], []
         for r in sorted(self.roles_in(svc)):
@@ -283,11 +283,11 @@ class Model:
             if prim is None:
                 no_primary.append(f"{r}: no .primary()")
                 continue
-            rto = hours(v["rto"])
+            switchover = hours(v["switchover"])
             for b in sorted(self.support(prim)):
                 if not self.up(prim, {b}) and self.up(svc, {b}):
                     lam = self.rate(b)
-                    costs.append((r, b, None if lam is None else lam * rto))
+                    costs.append((r, b, None if lam is None else lam * switchover))
         return costs, no_primary
 
     def failover_term(self, svc):
@@ -372,8 +372,8 @@ def importance_lines(m, s):
             out.append(f"    {e:<{width}}  not decided (VacuousUnderSla: {e} absorbed by {', '.join(hidden[e])})")
             continue
         total, missing = share.get(e, [Fraction(0), []])
-        rto = f"not decided (FailoverRateMissing: {'; '.join(missing)})" if missing else f"{exact_pct(total):>10}"
-        out.append(f"    {e:<{width}}  I(e) {exact_pct(r[0]):>10}  gain {exact_pct(r[1]):>10}  rto share {rto}")
+        share_txt = f"not decided (FailoverRateMissing: {'; '.join(missing)})" if missing else f"{exact_pct(total):>10}"
+        out.append(f"    {e:<{width}}  I(e) {exact_pct(r[0]):>10}  gain {exact_pct(r[1]):>10}  switchover share {share_txt}")
     return out
 
 
@@ -423,8 +423,8 @@ def main():
         print(f"  basic events:            {nsup}: {', '.join(sorted(m.support(s)))}")
         print(f"  availability (exact):    {fmt_pct(a)}")
         print(f"  naive edge product:      {fmt_pct(m.naive(s))}")
-        print(f"  failover rto term:       {float(fo) * 100:.5f}%" + (f"  (not decided: {fo_missing})" if fo_missing else ""))
-        print(f"  availability with rto:   {fmt_pct(1 - u)}")
+        print(f"  switchover term:         {float(fo) * 100:.5f}%" + (f"  (not decided: {fo_missing})" if fo_missing else ""))
+        print(f"  avail. with switchover:  {fmt_pct(1 - u)}")
         print(f"  full (soft deps up):     {fmt_pct(full)}")
         if "slo" in v:
             budget = 1 - pct(v["slo"])

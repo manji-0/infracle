@@ -64,7 +64,7 @@ pub struct Role {
     pub span: Span,
     pub needs: u32,
     pub failover: bool,
-    pub rto_hours: Option<Ratio>,
+    pub switchover_hours: Option<Ratio>,
     pub sla: Option<Ratio>,
     /// A promotion revokes the old primary, even one the monitor cannot see.
     pub fencing: bool,

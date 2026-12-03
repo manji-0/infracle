@@ -33,7 +33,7 @@ def repair(m, e):
 
 
 def switch(m, r):
-    v = m.d[r].get("rto")
+    v = m.d[r].get("switchover")
     return secs(ip.hours(v)) if v else None
 
 

@@ -73,8 +73,9 @@ fn random_model(seed: u64) -> String {
         }
         if rng.chance(60) {
             let fencing = if rng.chance(50) { "on" } else { "off" };
-            text +=
-                &format!("role R{r} \"r\" needs 1 mode failover rto \"1m\" fencing {fencing}\n");
+            text += &format!(
+                "role R{r} \"r\" needs 1 mode failover switchover \"1m\" fencing {fencing}\n"
+            );
             text += &format!("fulfils(C{}, R{r}).primary()\n", members[0]);
             members
                 .iter()

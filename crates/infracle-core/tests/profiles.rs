@@ -13,7 +13,7 @@ profile Vm "plain vm" of component
   type vm  sla 99.5  estimate 99  mtbf "720h"  mttr "45m"
   source "https://example.invalid/sla"  as_of "2026-12-03"
 profile Pair "failover pair" of role
-  needs 1  mode failover  rto "60s"  sla 99.9
+  needs 1  mode failover  switchover "60s"  sla 99.9
   source "https://example.invalid/sla"  as_of "2026-03-01"
 "#,
 };
@@ -100,7 +100,7 @@ domain Az2 "b" level zone estimate 99.5
 component Db1 "d1" type vm sla 99.5 estimate 99 mtbf "2000h" mttr "45m"
 component Db2 "d2" type vm sla 99.5 estimate 98 mtbf "720h" mttr "45m"
 component App "app" type vm estimate 98 sla 99.5
-role Database "db" needs 1 mode failover rto "60s" sla 99.9 fencing on
+role Database "db" needs 1 mode failover switchover "60s" sla 99.9 fencing on
 {SHAPE}"#
     );
     let got = outputs(&with_profiles);

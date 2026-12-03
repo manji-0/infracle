@@ -22,7 +22,7 @@
 |---|---|---|
 | `domain` | 障害ドメイン。基本事象になる | `level`, `estimate`, `mtbf`, `mttr`, `description` |
 | `component` | 配置されるインフラ要素。基本事象になる | `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `description` |
-| `role` | コンポーネント群が果たす役割 | `needs`, `mode`, `rto`, `sla`, `description` |
+| `role` | コンポーネント群が果たす役割 | `needs`, `mode`, `switchover`, `sla`, `description` |
 | `service` | 利用者に見える機能 | `slo`, `window`, `description` |
 | `scenario` | 名前付きの障害集合 | `description` |
 | `profile` | ノードの値を 1 か所にまとめた定義。ノードではない | `of`、`source`、`as_of`、`of` の kind の節 (`description` を除く) |
@@ -43,8 +43,8 @@
 | `mtbf` | 時間 | 平均故障間隔。0 より大きい | なし |
 | `mttr` | 時間 | 平均復旧時間。0 以上 | なし |
 | `needs` | 1 以上の整数 | 稼働に必要なメンバー数。`mode failover` のロールでは 1 でなければならない | 1 |
-| `mode` | `failover` | ロールの冗長方式。`failover` のとき `.primary()` と `rto` が要る | なし |
-| `rto` | 時間 | プライマリの故障ごとに起きる停止の長さ | なし |
+| `mode` | `failover` | ロールの冗長方式。`failover` のとき `.primary()` と `switchover` が要る | なし |
+| `switchover` | 時間 | プライマリの故障ごとに起きる停止の長さ | なし |
 | `fencing` | `on` または `off` | 昇格のとき、分断で見えない古いプライマリも確実に止められるか。`mode failover` のロールにだけ書ける。`on` と書いてよいのは、止める指示が分断された同じネットワークを通らない場合だけ | `off` |
 | `slo` | 百分率 | サービスの目標稼働率 | なし |
 | `window` | 時間 | SLO の計測期間。0 より大きい | `30d` |
@@ -225,7 +225,7 @@ property ZonesStand "1 回の障害で両方のゾーンは落ちない"
 | `RoleUnderfilled` | エラー | `needs` がメンバー数を超えるロール |
 | `PrimaryMissing` | エラー | `mode failover` なのに `.primary()` がないロール |
 | `PrimaryAmbiguous` | エラー | `.primary()` が 2 つ以上あるロール |
-| `RtoMissing` | エラー | `mode failover` なのに `rto` がないロール |
+| `SwitchoverMissing` | エラー | `mode failover` なのに `switchover` がないロール |
 | `FailoverNeedsOne` | エラー | `mode failover` なのに `needs` が 1 でないロール |
 | `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
 | `OrphanComponent` | 警告 | どのロールにも属さないコンポーネント |

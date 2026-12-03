@@ -62,7 +62,7 @@ rdra-ish と同じく、kind はそれを読む出力があるときだけ言語
 | `estimate` | `domain`, `component` | 計算に使う稼働確率の見積もり (%) |
 | `mtbf`, `mttr` | `domain`, `component` | 平均故障間隔と平均復旧時間。`estimate` がなければ `mtbf / (mtbf + mttr)` を稼働確率にする。故障率 `1 / mtbf` はフェイルオーバー項が使う |
 | `needs` | `role` | 稼働に必要なメンバー数 k |
-| `mode`, `rto` | `role` | `mode failover` のとき、プライマリの故障ごとに `rto` の停止が起きる |
+| `mode`, `switchover` | `role` | `mode failover` のとき、プライマリの故障ごとに `switchover` の停止が起きる |
 | `slo`, `window` | `service` | 目標稼働率と計測期間 |
 
 ### 述語
@@ -90,7 +90,7 @@ within(Az1, Tokyo)
 component Db1 "RDS primary (1a)" type rdbms mtbf "2000h" mttr "1h"
 placed(Db1, Az1)
 
-role Database "注文 DB" needs 1 mode failover rto "60s" sla 99.95
+role Database "注文 DB" needs 1 mode failover switchover "60s" sla 99.95
 fulfils(Db1, Database).primary()
 fulfils(Db2, Database)
 
@@ -144,7 +144,7 @@ tolerates(Checkout, 1).over(zone)
 
 - 構造関数の台にある基本事象の数。
 - 厳密な稼働率。
-- フェイルオーバー項。`mode failover` のロールごとに、単独でプライマリを止めるがサービスは止めない基本事象を集めます。各事象の故障率に `rto` を掛け、その和を不稼働率に加えます。サービスを止める事象の停止は厳密な稼働率がすでに数えているので、加えません。この項は一次近似で、故障の重なりを無視します。結果にもそう書きます。
+- フェイルオーバー項。`mode failover` のロールごとに、単独でプライマリを止めるがサービスは止めない基本事象を集めます。各事象の故障率に `switchover` を掛け、その和を不稼働率に加えます。サービスを止める事象の停止は厳密な稼働率がすでに数えているので、加えません。この項は一次近似で、故障の重なりを無視します。結果にもそう書きます。
 - 集めた事象に `mtbf` がない場合は、SLO 判定を `not decided` にして `FailoverRateMissing` を出します。部分和で判定することはしません。
 - soft 依存まで稼働する確率 (縮退していない確率)。
 - SLO 判定。不稼働率 `(1 - 稼働率) + フェイルオーバー項` を `1 - slo` と比べます。比較は浮動小数点でなく有理数で行います。期間中の想定停止時間と、エラーバジェットを分で示します。
@@ -202,7 +202,7 @@ rdra-ish の crate はそのまま使えません。`rdra-ish-syntax` の字句�
 
 `python3 -I prototype/infracle_proto.py <file> [--basis sla]` で再現できます。サンプルの `sla`、`mtbf`、`mttr`、`estimate` は説明用の値で、ベンダーの公表値ではありません。
 
-| サンプル | 基底 | 厳密な稼働率 | 辺の掛け算 | RTO 込み | SLO 判定 (想定停止 / バジェット、30 日) |
+| サンプル | 基底 | 厳密な稼働率 | 辺の掛け算 | switchover 込み | SLO 判定 (想定停止 / バジェット、30 日) |
 |---|---|---|---|---|---|
 | checkout | estimate | 99.88363% | 99.87884% | 99.88280% | 99.9% unmet (50.6 分 / 43.2 分) |
 | checkout-fixed | estimate | 99.93911% | 99.93878% | 99.93809% | 99.9% met (26.7 分 / 43.2 分) |

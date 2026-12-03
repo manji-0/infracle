@@ -149,7 +149,7 @@ fn impact_prints_the_bounds_line_the_services_and_the_blast_radius() {
 }
 
 #[test]
-fn the_failover_primary_has_a_small_importance_and_a_large_rto_share() {
+fn the_failover_primary_has_a_small_importance_and_a_large_switchover_share() {
     let run = infracle(&[
         "impact",
         &format!("{}.infra", sample("checkout/checkout-fixed")),
@@ -162,12 +162,12 @@ fn the_failover_primary_has_a_small_importance_and_a_large_rto_share() {
             .to_string()
     };
     assert!(
-        row("Db1").ends_with("rto share   0.00083%"),
+        row("Db1").ends_with("switchover share   0.00083%"),
         "{}",
         row("Db1")
     );
     assert!(
-        row("Db2").ends_with("rto share   0.00000%"),
+        row("Db2").ends_with("switchover share   0.00000%"),
         "{}",
         row("Db2")
     );
@@ -209,7 +209,7 @@ fn a_missing_figure_makes_the_importance_not_decided_with_the_same_reason() {
 }
 
 #[test]
-fn a_failover_primary_without_mtbf_leaves_only_its_rto_share_not_decided() {
+fn a_failover_primary_without_mtbf_leaves_only_its_switchover_share_not_decided() {
     let text = sample_text("checkout/checkout-fixed.infra").replace(
         "type rdbms               mtbf \"2000h\" mttr \"1h\"\ncomponent Db2",
         "type rdbms               estimate 99.95\ncomponent Db2",
@@ -224,7 +224,7 @@ fn a_failover_primary_without_mtbf_leaves_only_its_rto_share_not_decided() {
     assert!(
         db1.contains("I(e)")
             && db1.ends_with(
-                "rto share not decided (FailoverRateMissing: Database: Db1 has no mtbf)"
+                "switchover share not decided (FailoverRateMissing: Database: Db1 has no mtbf)"
             ),
         "{db1}"
     );

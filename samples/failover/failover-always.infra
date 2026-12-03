@@ -10,7 +10,7 @@ component Db2 "db standby" type rdbms mtbf "2000h" mttr "1h"
 placed(Db1, Az1)
 placed(Db2, Az2)
 
-role Database "db" needs 1 mode failover rto "60s" fencing on
+role Database "db" needs 1 mode failover switchover "60s" fencing on
 fulfils(Db1, Database).primary()
 fulfils(Db2, Database)
 

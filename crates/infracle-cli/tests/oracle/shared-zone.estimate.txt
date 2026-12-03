@@ -2,17 +2,17 @@
 service Api "API"
   basic events:            3: Az1, Vm1, Vm2
   availability (exact):    99.94990%
-  failover rto term:       0.00000%
-  availability with rto:   99.94990%
+  switchover term:         0.00000%
+  avail. with switchover:  99.94990%
   full (soft deps up):     99.94990%
   slo 99.99% / 30d: unmet  (expected downtime 21.6 min, budget 4.3 min)
   minimal cut sets (size <= 3): 2
     {Az1}
     {Vm1, Vm2}
   importance (Birnbaum), by I(e) descending:
-    Az1  I(e)  99.99990%  gain   0.05000%  rto share   0.00000%
-    Vm1  I(e)   0.09995%  gain   0.00010%  rto share   0.00000%
-    Vm2  I(e)   0.09995%  gain   0.00010%  rto share   0.00000%
+    Az1  I(e)  99.99990%  gain   0.05000%  switchover share   0.00000%
+    Vm1  I(e)   0.09995%  gain   0.00010%  switchover share   0.00000%
+    Vm2  I(e)   0.09995%  gain   0.00010%  switchover share   0.00000%
 
 blast radius (one basic event down at a time):
   Az1: down Api; degraded -

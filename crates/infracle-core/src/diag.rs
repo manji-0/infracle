@@ -25,7 +25,7 @@ pub enum Code {
     RoleUnderfilled,
     PrimaryMissing,
     PrimaryAmbiguous,
-    RtoMissing,
+    SwitchoverMissing,
     FailoverNeedsOne,
     UnplacedComponent,
     OrphanComponent,

@@ -50,7 +50,7 @@ fn a_failover_primary_without_mtbf_is_not_decided() {
         "availability still prints: {availability}"
     );
     assert_eq!(
-        line(&run.stdout, "failover rto term:"),
+        line(&run.stdout, "switchover term:"),
         "not decided (FailoverRateMissing: Database: Db1 has no mtbf)"
     );
     assert!(
@@ -213,7 +213,7 @@ component Db1 "d1" type vm
 component Db2 "d2" type vm
 placed(Db1, Az1)
 placed(Db2, Az1)
-role Db "db" needs 2 mode failover rto "1m"
+role Db "db" needs 2 mode failover switchover "1m"
 fulfils(Db1, Db).primary()
 fulfils(Db2, Db)
 service S "s"

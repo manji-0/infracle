@@ -21,7 +21,7 @@ infracle presets [<module>]
 | サブコマンド | 出すもの |
 |---|---|
 | `check` | 静的検査の診断だけ。数値は計算しない |
-| `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、RTO 込みの稼働率、soft 依存まで稼働する確率、SLO 判定 |
+| `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、switchover 込みの稼働率、soft 依存まで稼働する確率、SLO 判定 |
 | `cuts` | サービスごとの最小カットセット |
 | `impact` | 基本事象ごとの影響範囲と、サービスごとの重要度。[impact](#impact) を見る |
 | `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives` と `tolerates` の判定と、すべての `property` の判定 |
@@ -73,8 +73,8 @@ bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; ba
 service Checkout "注文確定"
   basic events:            11: App1, App2, Az1, Az2, Db1, Db2, Dns, Lb, NatA, PayGw, Tokyo
   availability (exact):    99.88363%
-  failover rto term:       0.00083%
-  availability with rto:   99.88280%
+  switchover term:         0.00083%
+  avail. with switchover:  99.88280%
   full (soft deps up):     99.78375%
   slo 99.9% / 30d: unmet  (expected downtime 50.6 min, budget 43.2 min)
   minimal cut sets (size <= 3): 10
@@ -85,8 +85,8 @@ service Checkout "注文確定"
 
 - `basic events` は、サービスが構造として依存する基本事象の数と、名前順の一覧です。
 - `availability (exact)` は、ROBDD で求めた厳密な稼働率です。百分率を小数点以下 5 桁で示します。丸めは有理数のまま行います。
-- `failover rto term` は、`mode failover` のロールごとに、プライマリだけを止めてサービスは止めない基本事象の故障率に `rto` を掛けた和です。一次近似で、故障の重なりを無視します。
-- `availability with rto` は、`1 - ((1 - 稼働率) + フェイルオーバー項)` です。
+- `switchover term` は、`mode failover` のロールごとに、プライマリだけを止めてサービスは止めない基本事象の故障率に `switchover` を掛けた和です。一次近似で、故障の重なりを無視します。
+- `avail. with switchover` は、`1 - ((1 - 稼働率) + フェイルオーバー項)` です。
 - `full (soft deps up)` は、soft 依存まで稼働する確率です。縮退していない確率にあたります。
 - `slo` 行は、不稼働率 `(1 - 稼働率) + フェイルオーバー項` を `1 - slo` と有理数で比べた判定です。想定停止時間とエラーバジェットを、期間に対する分で示します。`slo` を持たないサービスにこの行はありません。
 - `minimal cut sets` は、大きさの昇順、同じ大きさでは名前順に並べます。大きさ 1 のカットセットが単一障害点です。
@@ -161,12 +161,12 @@ $ infracle verify samples/failover/failover-fenced.infra --state-cap 3
 ```text
 service Checkout "注文確定"
   importance (Birnbaum), by I(e) descending:
-    PayGw  I(e)  99.98911%  gain   0.04999%  rto share   0.00000%
-    Lb     I(e)  99.94411%  gain   0.00500%  rto share   0.00000%
+    PayGw  I(e)  99.98911%  gain   0.04999%  switchover share   0.00000%
+    Lb     I(e)  99.94411%  gain   0.00500%  switchover share   0.00000%
     ...
-    Az1    I(e)   0.20918%  gain   0.00010%  rto share   0.00019%
+    Az1    I(e)   0.20918%  gain   0.00010%  switchover share   0.00019%
     ...
-    Db1    I(e)   0.09544%  gain   0.00005%  rto share   0.00083%
+    Db1    I(e)   0.09544%  gain   0.00005%  switchover share   0.00083%
 
 blast radius (one basic event down at a time):
   Az1: down -; degraded Checkout
@@ -177,7 +177,7 @@ blast radius (one basic event down at a time):
 - 重要度の表は、サービスの台の基本事象ごとに 1 行です。`I(e)` の降順、同値は名前順に並べます。
 - `I(e)` は Birnbaum 重要度 `A(e が稼働) - A(e が故障)` です。事象を他の事象と同じ BDD 上で稼働か故障に固定して、有理数のまま求めます。`A = A(e が故障) + p_e × I(e)` が成り立ちます。
 - `gain` は、その事象が壊れなくなったときの稼働率の増分 `A(e が稼働) - A` です。`I(e) × (1 - p_e)` に等しくなります。
-- `rto share` は、`failover rto term` のうち、その事象が起こす分です。プライマリを止めてサービスは止めない事象の `故障率 × rto` を、ロールをまたいで足します。全事象の和が `failover rto term` です。`I(e)` には含めません。フェイルオーバーのプライマリは、スタンバイが代わるので `I(e)` が小さく、`rto share` が大きくなります。
+- `switchover share` は、`switchover term` のうち、その事象が起こす分です。プライマリを止めてサービスは止めない事象の `故障率 × switchover` を、ロールをまたいで足します。全事象の和が `switchover term` です。`I(e)` には含めません。フェイルオーバーのプライマリは、スタンバイが代わるので `I(e)` が小さく、`switchover share` が大きくなります。
 - 百分率は小数点以下 5 桁で、有理数のまま丸めます。
 - 影響範囲の表は、事象の名前順に 1 事象 1 行です。その事象だけが壊れたとき、止まるサービス (`down`) と縮退するサービス (`degraded`) を名前順に出します。どちらもなければ `-` です。止まるのも縮退するのもないサービスは、どちらにも出ません。事象だけを故障させるシナリオに対する `survives` と同じ判定です。
 - 事象は、すべての障害ドメインとコンポーネントです。`--basis sla` では、`sla` を持つロールも加わります。
@@ -190,7 +190,7 @@ blast radius (one basic event down at a time):
     Checkout: not decided (VacuousUnderSla: Az1 absorbed by App1, Cache, Database, NatA)
 ```
 
-稼働率が `not decided` のサービスは、表の代わりに `  importance: not decided (理由)` の 1 行を出します。理由は稼働率と同じです。`mtbf` を持たない事象の `rto share` だけが、その行の中で `not decided (FailoverRateMissing: ...)` になります。`not decided` があれば、終了コードは 2 です。
+稼働率が `not decided` のサービスは、表の代わりに `  importance: not decided (理由)` の 1 行を出します。理由は稼働率と同じです。`mtbf` を持たない事象の `switchover share` だけが、その行の中で `not decided (FailoverRateMissing: ...)` になります。`not decided` があれば、終了コードは 2 です。
 
 ## presets
 

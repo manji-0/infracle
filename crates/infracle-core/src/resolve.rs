@@ -169,7 +169,14 @@ const COMPONENT_CLAUSES: &[&str] = &[
     "mttr",
     "description",
 ];
-const ROLE_CLAUSES: &[&str] = &["sla", "needs", "mode", "rto", "fencing", "description"];
+const ROLE_CLAUSES: &[&str] = &[
+    "sla",
+    "needs",
+    "mode",
+    "switchover",
+    "fencing",
+    "description",
+];
 /// The level word that names network partitions in `.over(...)`, so a domain cannot use it.
 const PARTITION: &str = "partition";
 /// The nodes a property can read the state of.
@@ -554,7 +561,7 @@ impl Resolver {
                     span,
                     needs,
                     failover,
-                    rto_hours: self.hours(clauses, "rto", false),
+                    switchover_hours: self.hours(clauses, "switchover", false),
                     sla: self.percent(clauses, "sla"),
                     fencing: fencing.as_deref() == Some("on"),
                     members: Vec::new(),
@@ -1109,7 +1116,7 @@ component Db1 "db1" type vm
 component Db2 "db2" type vm
 placed(Db1, Az1)
 placed(Db2, Az2)
-role Db "db" needs 1 mode failover rto "60s" fencing on
+role Db "db" needs 1 mode failover switchover "60s" fencing on
 fulfils(Db1, Db).primary()
 fulfils(Db2, Db)
 role Plain "plain" needs 1
@@ -1213,7 +1220,7 @@ property D "d"
 
     #[test]
     fn a_failover_role_needs_one_member() {
-        let (_, errs) = errors("role Two \"two\" needs 2 mode failover rto \"1m\"\nfulfils(Db1, Two).primary()\nfulfils(Db2, Two)\n");
+        let (_, errs) = errors("role Two \"two\" needs 2 mode failover switchover \"1m\"\nfulfils(Db1, Two).primary()\nfulfils(Db2, Two)\n");
         assert_eq!(errs, ["FailoverNeedsOne@1"]);
     }
 
@@ -1221,8 +1228,19 @@ property D "d"
     fn fencing_is_a_failover_clause_with_two_values() {
         let (_, errs) = errors("role P2 \"p\" needs 1 fencing on\nfulfils(Db1, P2)\n");
         assert_eq!(errs, ["InvalidClause@1"]);
-        let (_, errs) = errors("role F \"f\" needs 1 mode failover rto \"1m\" fencing maybe\nfulfils(Db1, F).primary()\n");
+        let (_, errs) = errors("role F \"f\" needs 1 mode failover switchover \"1m\" fencing maybe\nfulfils(Db1, F).primary()\n");
         assert_eq!(errs, ["InvalidClause@1"]);
+    }
+
+    #[test]
+    fn the_old_role_clause_name_is_an_unknown_clause() {
+        let (_, errs) = errors(
+            "role Old \"o\" needs 1 mode failover rto \"1m\"\nfulfils(Db1, Old).primary()\n",
+        );
+        assert!(
+            errs.iter().any(|e| e.starts_with("UnknownClause@")),
+            "{errs:?}"
+        );
     }
 
     #[test]
