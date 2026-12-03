@@ -35,7 +35,7 @@ infracle が答える問いは次の 4 つです。
 
 ## 言語
 
-構文は rdra-ish の[インスタンス宣言](../../rdra-ish-dsl/docs/language-reference.md#instance-declarations)と[関係述語](../../rdra-ish-dsl/docs/language-reference.md#relationship-predicates)と同じ形です。宣言は `<kind> <Id> "Label" [clause value]...`、関係は述語 `name(A, B)` とチェーンメソッド `.name(...)` で書きます。`module` と `import` も rdra-ish の規則に従います。
+宣言の形は rdra-ish の[インスタンス宣言](../../rdra-ish-dsl/docs/language-reference.md#instance-declarations)と同じ `<kind> <Id> "Label" [clause value]...` です。関係は、rdra-ish の関係述語ではなく宣言の節 (`in`、`fulfils`、`requires` など) で書きます。理由は [grammar.md](./grammar.md) にあります。アサーションと性質は述語 `name(A, B)` とチェーンメソッド `.name(...)` で書きます。`module` と `import` は rdra-ish の規則に従います。
 
 rdra-ish と同じく、kind はそれを読む出力があるときだけ言語に入れます。v1 の kind は次の 5 つです。
 
