@@ -105,7 +105,7 @@ meets_rpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 a
 | `destroys(Sc, Tokyo)` | 両メンバーと `Snap` を喪失 | 上限なし | unmet |
 | 同上、`Snap` を大阪のドメインに置く | 両メンバー喪失、`Snap` が残る | 24 時間 | unmet |
 
-実装は `samples/rpo/` の 3 つのサンプルでこの表の 6 行を再現し、手で求めた値と一致しました。結果は [metrics.md](./metrics.md#p10-rpo-済) に記録します。
+実装は `samples/rpo/` の 3 つのサンプルでこの表の 6 行を再現し、手で求めた値と一致しました。結果は [metrics.md](./metrics.md#p10-rpo) に記録します。
 
 ## 範囲に入れないもの
 
