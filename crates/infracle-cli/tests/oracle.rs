@@ -2,6 +2,10 @@
 
 mod common;
 use common::*;
+use infracle_core::load;
+use infracle_core::model::Node;
+use infracle_core::num::Ratio;
+use infracle_core::recovery::{recover, Time};
 
 /// The prototype prints no locations; the CLI adds them under unmet verdicts.
 fn without_locations(output: &str) -> Vec<&str> {
@@ -9,6 +13,8 @@ fn without_locations(output: &str) -> Vec<&str> {
         .lines()
         .filter(|l| {
             !l.starts_with("bounds:")
+                // judged against the recovery-time oracle below, not by infracle_proto.py
+                && !l.starts_with("meets_rto(")
                 && !l.starts_with("  asserted at ")
                 && !l.contains(" declared at ")
         })
@@ -279,4 +285,107 @@ fn every_failover_sample_is_in_the_oracle_or_beyond_the_prototype() {
         // The prototype has no `always`.
         assert!(covered || stem == "failover-always", "{stem} has no oracle");
     }
+}
+
+/// Seconds in a duration as `infracle verify` prints it: `60s`, `15m`, `4h`, `2d`.
+fn seconds(text: &str) -> i64 {
+    let (n, unit) = text.split_at(text.len() - 1);
+    let unit = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86400,
+        _ => panic!("no unit in {text}"),
+    };
+    n.parse::<i64>().unwrap() * unit
+}
+
+/// A recovery time as the oracle writes it: whole seconds, or `never`.
+fn oracle_seconds(t: &Time) -> String {
+    match t {
+        Time::At(h) => {
+            let s = h * Ratio::from_integer(3600.into());
+            assert!(s.is_integer(), "{h}h");
+            s.to_integer().to_string()
+        }
+        Time::Never => "never".to_string(),
+    }
+}
+
+#[test]
+fn recovery_times_match_the_prototype_simulation() {
+    let dir = repo_root().join("crates/infracle-cli/tests/oracle/rto");
+    let (mut times, mut verdicts) = (0, 0);
+    for name in ["checkout", "checkout-fixed"] {
+        let oracle = std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap();
+        let path = sample(&format!("checkout/{name}.infra"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (model, diags) = load(vec![(path.clone(), text)]);
+        assert!(diags.is_empty(), "{name}: {diags:?}");
+        let run = infracle(&["verify", &path]);
+        for line in oracle.lines().filter(|l| !l.starts_with('#')) {
+            if let Some(rest) = line.strip_prefix("meets_rto(") {
+                // meets_rto(S, Sc) <verdict> [waiting=<events> mean=<seconds|none>]
+                let (head, tail) = rest.split_once(") ").unwrap();
+                let out = run
+                    .stdout
+                    .lines()
+                    .find_map(|l| l.strip_prefix(&format!("meets_rto({head}): ")))
+                    .unwrap_or_else(|| panic!("{name}: no line for {head}\n{}", run.stdout));
+                let mut want = tail.split(' ');
+                let verdict = want.next().unwrap();
+                let word = match verdict {
+                    "notdecided" => "not decided",
+                    v => v,
+                };
+                assert!(out.starts_with(word), "{name} {head}: {out}");
+                if verdict == "notdecided" {
+                    let waiting = want.next().unwrap().strip_prefix("waiting=").unwrap();
+                    let mean = want.next().unwrap().strip_prefix("mean=").unwrap();
+                    let reason = out.split("RepairUnbounded: ").nth(1).unwrap();
+                    let events = reason.split(';').next().unwrap().trim_end_matches(')');
+                    assert_eq!(events.replace(", ", ","), waiting, "{name} {head}");
+                    let printed = reason
+                        .split("mean recovery ")
+                        .nth(1)
+                        .map(|m| seconds(m.split(' ').next().unwrap()).to_string())
+                        .unwrap_or_else(|| "none".to_string());
+                    assert_eq!(printed, mean, "{name} {head}");
+                }
+                verdicts += 1;
+                continue;
+            }
+            // <Service> after <Scenario>: bound=<s|never> free=<s>
+            let (who, figures) = line.split_once(": ").unwrap();
+            let (service, scenario) = who.split_once(" after ").unwrap();
+            let Some(Node::Service(s)) = model.lookup(service) else {
+                panic!("no service {service}")
+            };
+            let Some(Node::Scenario(sc)) = model.lookup(scenario) else {
+                panic!("no scenario {scenario}")
+            };
+            let fails = &model.scenario(sc).fails;
+            let run_with = |missing: Time| {
+                recover(&model, s, &|b| {
+                    if !fails.contains(&b) {
+                        Time::zero()
+                    } else {
+                        model
+                            .basic_figures(b)
+                            .max_repair_hours
+                            .map_or_else(|| missing.clone(), Time::At)
+                    }
+                })
+                .time
+            };
+            let got = format!(
+                "bound={} free={}",
+                oracle_seconds(&run_with(Time::Never)),
+                oracle_seconds(&run_with(Time::zero()))
+            );
+            assert_eq!(got, figures, "{name}: {who}");
+            times += 1;
+        }
+    }
+    assert_eq!((times, verdicts), (5, 5));
 }

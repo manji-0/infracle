@@ -16,7 +16,7 @@ from fractions import Fraction
 
 KINDS = {"domain", "component", "role", "service", "scenario"}
 CLAUSES = {"level", "type", "sla", "estimate", "mtbf", "mttr", "needs", "mode", "switchover",
-           "slo", "window", "description", "scope"}
+           "max_repair", "rto", "slo", "window", "description", "scope"}
 TOKEN = re.compile(r'\s*(?:(//[^\n]*)|("[^"]*")|([A-Za-z_][\w.]*|\d+(?:\.\d+)?)|([(),.]))')
 UNIT_H = {"s": Fraction(1, 3600), "m": Fraction(1, 60), "h": Fraction(1), "d": Fraction(24)}
 
@@ -92,6 +92,7 @@ class Model:
         self.hard, self.soft = {}, {}
         self.scen = {}
         self.asserts = []
+        self.rto_asserts = []
         for name, a, ch in preds:
             if name == "within":
                 self.parent[a[0]] = a[1]
@@ -107,6 +108,9 @@ class Model:
                 self.scen.setdefault(a[0], []).append(a[1])
             elif name in ("survives", "tolerates"):
                 self.asserts.append((name, a, ch))
+            elif name == "meets_rto":
+                # judged by prototype/rto_proto.py, not here
+                self.rto_asserts.append(a)
             else:
                 raise SystemExit(f"unknown predicate {name}")
         self.basic = [k for k, v in decls.items()
