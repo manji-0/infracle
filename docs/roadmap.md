@@ -26,6 +26,7 @@
 | P8 | 停止の頻度と長さ | P7 | `crates/infracle-core/`, `docs/metrics.md` |
 | P9 | RTO の検査 | P1 | `crates/`, `samples/`, `prototype/rto_proto.py`, `docs/rto.md` |
 | P10 | RPO の検査 | P9 | `crates/`, `samples/`, `docs/rpo.md` |
+| P11 | 論理的な破損と保持期間 | P10 | `crates/`, `samples/rpo/`, `prototype/rto_proto.py`, `docs/corruption.md` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -113,6 +114,7 @@ pub enum Gate {
 - [x] P9 RTO。設計は [rto.md](./rto.md)
 - [x] P10 RPO。設計は [rpo.md](./rpo.md)
 - [x] P8 停止の頻度と長さ。設計は [outage.md](./outage.md)
+- [ ] P11 論理的な破損と保持期間。設計は [corruption.md](./corruption.md)
 
 ## 後続の課題
 
