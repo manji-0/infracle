@@ -339,3 +339,115 @@ fn a_scenario_that_corrupts_a_role_no_service_depends_on_is_vacuous() {
         "{out}"
     );
 }
+
+// ---- the table "例で確かめる値", one test per row -----------------------------------------
+
+const ROLLBACK_30H: &str =
+    "unmet  (loss 30h: Database rolls back to Snap, backup_interval 24h + max_detection 6h; objective 5m)";
+const NO_BACKUP: &str =
+    "unmet  (loss unbounded: Database corrupted and no backup outlives detection; objective 5m)";
+const RESTORE_10M: &str =
+    "met  (recovers at 10m by restore of Database from Snap via Database; objective 15m)";
+const NEVER: &str = "unmet  (recovers at never via Database; objective 15m)";
+
+/// The `meets_rpo`, `meets_rto` and `survives` lines of `scenario` in a sample.
+fn row(file: &str, scenario: &str) -> [String; 3] {
+    let run = infracle(&["verify", &sample(&format!("rpo/{file}.infra"))]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(!run.stdout.contains("warning"), "{}", run.stdout);
+    ["meets_rpo", "meets_rto", "survives"]
+        .map(|check| verdict_line(&run.stdout, &format!("{check}(Checkout, {scenario})")))
+}
+
+fn assert_row(file: &str, scenario: &str, rpo: &str, rto: &str) {
+    assert_eq!(
+        row(file, scenario),
+        [rpo, rto, "unmet  [down]"],
+        "{file} {scenario}"
+    );
+}
+
+#[test]
+fn row_1_a_backup_kept_a_week_rolls_back_30h() {
+    assert_row(
+        "checkout-corruption",
+        "BadMigration",
+        ROLLBACK_30H,
+        RESTORE_10M,
+    );
+}
+
+#[test]
+fn row_2_retention_equal_to_interval_plus_detection_is_usable() {
+    assert_row(
+        "checkout-corruption-edge",
+        "BadMigration",
+        ROLLBACK_30H,
+        RESTORE_10M,
+    );
+}
+
+#[test]
+fn row_3_an_hour_short_of_interval_plus_detection_is_not_usable() {
+    assert_row(
+        "checkout-corruption-short",
+        "BadMigration",
+        NO_BACKUP,
+        NEVER,
+    );
+}
+
+#[test]
+fn row_4_a_destroyed_backup_is_not_usable() {
+    assert_row(
+        "checkout-corruption",
+        "BadMigrationAndSnap",
+        NO_BACKUP,
+        NEVER,
+    );
+}
+
+#[test]
+fn row_5_loss_and_recovery_pick_different_backups() {
+    assert_row(
+        "checkout-corruption-pitr",
+        "BadMigration",
+        "unmet  (loss 365m: Database rolls back to Pitr, backup_interval 5m + max_detection 6h; objective 5m)",
+        RESTORE_10M,
+    );
+}
+
+#[test]
+fn row_6_noticing_at_once_leaves_only_the_interval() {
+    assert_row(
+        "checkout-corruption-pitr",
+        "BadMigrationInstant",
+        "met  (loss 5m: Database rolls back to Pitr, backup_interval 5m + max_detection 0s; objective 5m)",
+        RESTORE_10M,
+    );
+}
+
+#[test]
+fn row_7_a_surviving_standby_does_not_lower_the_loss() {
+    assert_row(
+        "checkout-corruption-async",
+        "BadMigration",
+        ROLLBACK_30H,
+        RESTORE_10M,
+    );
+    let run = infracle(&["verify", &sample("rpo/checkout-corruption-async.infra")]);
+    assert_eq!(
+        verdict_line(&run.stdout, "meets_rpo(Checkout, LoseDb1)"),
+        "met  (loss 5s: Database fails over to Db2, replication async, max_lag 5s; objective 5m)"
+    );
+}
+
+#[test]
+fn row_8_a_backup_kept_for_less_than_its_interval_is_never_usable() {
+    assert_row(
+        "checkout-corruption-below-interval",
+        "BadMigrationInstant",
+        NO_BACKUP,
+        NEVER,
+    );
+}
