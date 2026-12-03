@@ -27,6 +27,9 @@ pub struct Figures {
     pub estimate: Option<Ratio>,
     pub mtbf_hours: Option<Ratio>,
     pub mttr_hours: Option<Ratio>,
+    /// An upper bound on the time from failing to being up again. Only the operator who
+    /// controls the repair can state one; `recovery` reads it.
+    pub max_repair_hours: Option<Ratio>,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +83,8 @@ pub struct Service {
     pub span: Span,
     pub slo: Option<Ratio>,
     pub window_hours: Option<Ratio>,
+    /// The recovery time objective `meets_rto` checks against.
+    pub rto_hours: Option<Ratio>,
     pub requires: Vec<Dep>,
 }
 
@@ -102,6 +107,11 @@ pub enum Assertion {
         service: ServiceId,
         n: u32,
         over: Option<String>,
+        span: Span,
+    },
+    MeetsRto {
+        service: ServiceId,
+        scenario: ScenarioId,
         span: Span,
     },
 }

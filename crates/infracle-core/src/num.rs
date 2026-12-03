@@ -77,6 +77,23 @@ pub fn exact(x: &Ratio) -> String {
     fixed(x, places)
 }
 
+/// Hours as the largest unit that divides them and counts at least 2, so 60s stays `60s` and
+/// 15 minutes is `15m`. A time that is not a whole number of seconds is shown in seconds.
+pub fn duration(hours: &Ratio) -> String {
+    let seconds = hours * Ratio::from_integer(3600.into());
+    if !seconds.is_integer() {
+        return format!("{}s", exact(&seconds));
+    }
+    let seconds = seconds.to_integer();
+    for (unit, size) in [("d", 86400), ("h", 3600), ("m", 60)] {
+        let size = BigInt::from(size);
+        if (&seconds % &size).is_zero() && seconds >= &size * 2 {
+            return format!("{}{unit}", &seconds / &size);
+        }
+    }
+    format!("{seconds}s")
+}
+
 /// A probability as a percentage with five decimals, e.g. `99.88363%`.
 pub fn percent(p: &Ratio) -> String {
     format!("{}%", fixed(&(p * BigInt::from(100)), 5))
@@ -85,6 +102,19 @@ pub fn percent(p: &Ratio) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations_use_the_largest_unit_that_counts_twice() {
+        let text = |h: &str| duration(&parse_hours(h).unwrap());
+        assert_eq!(text("60s"), "60s");
+        assert_eq!(text("15m"), "15m");
+        assert_eq!(text("1h"), "60m");
+        assert_eq!(text("4h"), "4h");
+        assert_eq!(text("1d"), "24h");
+        assert_eq!(text("90m"), "90m");
+        assert_eq!(text("0s"), "0s");
+        assert_eq!(text("1.5s"), "1.5s");
+    }
 
     #[test]
     fn parses_without_a_float() {

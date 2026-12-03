@@ -159,7 +159,14 @@ fn valid_date(text: &str) -> bool {
     (1..=days).contains(&d)
 }
 
-const DOMAIN_CLAUSES: &[&str] = &["level", "estimate", "mtbf", "mttr", "description"];
+const DOMAIN_CLAUSES: &[&str] = &[
+    "level",
+    "estimate",
+    "mtbf",
+    "mttr",
+    "max_repair",
+    "description",
+];
 const COMPONENT_CLAUSES: &[&str] = &[
     "type",
     "scope",
@@ -167,6 +174,7 @@ const COMPONENT_CLAUSES: &[&str] = &[
     "estimate",
     "mtbf",
     "mttr",
+    "max_repair",
     "description",
 ];
 const ROLE_CLAUSES: &[&str] = &[
@@ -182,7 +190,7 @@ const PARTITION: &str = "partition";
 /// The nodes a property can read the state of.
 const FORMS: [&str; 3] = ["single_active", "always", "recovers"];
 const STATE_KINDS: &[&str] = &["domain", "component", "role", "service"];
-const SERVICE_CLAUSES: &[&str] = &["slo", "window", "description"];
+const SERVICE_CLAUSES: &[&str] = &["slo", "window", "rto", "description"];
 const SCENARIO_CLAUSES: &[&str] = &["description"];
 
 struct Clauses<'a> {
@@ -578,6 +586,7 @@ impl Resolver {
                     span,
                     slo: self.percent(clauses, "slo"),
                     window_hours: self.hours(clauses, "window", true),
+                    rto_hours: self.hours(clauses, "rto", false),
                     requires: Vec::new(),
                 };
                 self.model.services.push(service);
@@ -632,6 +641,7 @@ impl Resolver {
             estimate: self.percent(c, "estimate"),
             mtbf_hours: mtbf,
             mttr_hours: self.hours(c, "mttr", false),
+            max_repair_hours: self.hours(c, "max_repair", false),
         }
     }
 
@@ -709,7 +719,7 @@ impl Resolver {
         let call = &p.call;
         let name = call.name.name.as_str();
         let (arity, methods): (usize, &[(&str, usize)]) = match name {
-            "within" | "placed" | "survives" | "fails" => (2, &[]),
+            "within" | "placed" | "survives" | "fails" | "meets_rto" => (2, &[]),
             "fulfils" => (2, &[("primary", 0)]),
             "requires" => (2, &[("soft", 0)]),
             "tolerates" => (2, &[("over", 1)]),
@@ -728,7 +738,7 @@ impl Resolver {
                     Code::UnknownPredicate,
                     call.name.span,
                     format!(
-                        "unknown predicate `{name}`; expected within, placed, fulfils, requires, fails, survives or tolerates"
+                        "unknown predicate `{name}`; expected within, placed, fulfils, requires, fails, survives, meets_rto or tolerates"
                     ),
                 );
                 return;
@@ -809,6 +819,29 @@ impl Resolver {
                         _ => return,
                     };
                     self.model.scenarios[s.index()].fails.push(basic);
+                }
+            }
+            "meets_rto" => {
+                if let (Some(Node::Service(service)), Some(Node::Scenario(scenario))) = (
+                    self.node(&call.args[0], &["service"]),
+                    self.node(&call.args[1], &["scenario"]),
+                ) {
+                    if self.model.service(service).rto_hours.is_none() {
+                        self.err(
+                            Code::InvalidClause,
+                            p.span,
+                            format!(
+                                "`meets_rto` needs service `{}` to have an `rto` clause",
+                                self.model.service(service).name
+                            ),
+                        );
+                    } else {
+                        self.model.assertions.push(Assertion::MeetsRto {
+                            service,
+                            scenario,
+                            span: p.span,
+                        });
+                    }
                 }
             }
             "survives" => {

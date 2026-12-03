@@ -8,6 +8,7 @@ use crate::circuit::{covered_by_contract, Basis, Circuit, Gate, SoftMode};
 use crate::ids::*;
 use crate::model::{Assertion, Model, Node};
 use crate::num::Ratio;
+use crate::recovery::{judge, Judgement, Recovery};
 use num_traits::{One, Zero};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,6 +40,13 @@ pub enum NotDecided {
     /// Under `--basis sla`, a failure event the assertion injects has no effect on the
     /// service because a contract folded it away, so a `met` would say nothing.
     VacuousUnderSla(Vec<Absorbed>),
+    /// A recovery time objective that depends on the repair of events with no `max_repair`.
+    RepairUnbounded {
+        /// The events waited on, by name.
+        events: Vec<Basic>,
+        /// The recovery time from `mttr`, when every event it needs has one.
+        mean: Option<Ratio>,
+    },
 }
 
 /// A basic event that a contract (`sla`) on other nodes hides from the service's circuit.
@@ -61,6 +69,8 @@ pub enum Counterexample {
     CutSet(Vec<Basic>),
     /// The scenario leaves the service down.
     ScenarioDown,
+    /// The service is back, but after the objective.
+    RecoversLate,
     /// The expected downtime exceeds the error budget.
     ExceedsBudget,
 }
@@ -105,6 +115,25 @@ pub struct AssertionReport {
     pub verdict: Verdict,
     /// For `survives`, how far the service falls.
     pub level: Option<Level>,
+    /// For `meets_rto` once decided, when and by what the service is back.
+    pub recovery: Option<RecoveryReport>,
+}
+
+#[derive(Debug)]
+pub struct RecoveryReport {
+    pub recovery: Recovery,
+    pub objective: Ratio,
+    pub precision: Precision,
+}
+
+/// How far to trust the time of a decided `meets_rto`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precision {
+    Exact,
+    /// A failed event without `max_repair` could make the service recover sooner.
+    Latest,
+    /// A failed event without `max_repair` could make the service recover later.
+    Earliest,
 }
 
 /// What one basic event is worth to one service. All four figures are exact.
@@ -632,6 +661,7 @@ impl<'m> Analysis<'m> {
                         assertion: index,
                         verdict: Verdict::NotDecided { reason },
                         level: None,
+                        recovery: None,
                     };
                 }
                 let level = self.level_of(*service, *scenario);
@@ -646,6 +676,7 @@ impl<'m> Analysis<'m> {
                     assertion: index,
                     verdict,
                     level: Some(level),
+                    recovery: None,
                 }
             }
             Assertion::Tolerates {
@@ -663,6 +694,7 @@ impl<'m> Analysis<'m> {
                         assertion: index,
                         verdict: Verdict::NotDecided { reason },
                         level: None,
+                        recovery: None,
                     };
                 }
                 let verdict = match self.cut_sets(*service, *n as usize, &in_level) {
@@ -678,6 +710,58 @@ impl<'m> Analysis<'m> {
                     assertion: index,
                     verdict,
                     level: None,
+                    recovery: None,
+                }
+            }
+            Assertion::MeetsRto {
+                service, scenario, ..
+            } => {
+                let objective = self
+                    .model
+                    .service(*service)
+                    .rto_hours
+                    .clone()
+                    .expect("resolve rejects `meets_rto` on a service without `rto`");
+                let fails = &self.model.scenario(*scenario).fails;
+                let (verdict, recovery) = match judge(self.model, *service, fails, &objective) {
+                    Judgement::Met { recovery, exact } => (
+                        Verdict::Met,
+                        Some(RecoveryReport {
+                            recovery,
+                            objective,
+                            precision: if exact {
+                                Precision::Exact
+                            } else {
+                                Precision::Latest
+                            },
+                        }),
+                    ),
+                    Judgement::Unmet { recovery, exact } => (
+                        Verdict::Unmet {
+                            counterexample: Counterexample::RecoversLate,
+                        },
+                        Some(RecoveryReport {
+                            recovery,
+                            objective,
+                            precision: if exact {
+                                Precision::Exact
+                            } else {
+                                Precision::Earliest
+                            },
+                        }),
+                    ),
+                    Judgement::Waiting { events, mean } => (
+                        Verdict::NotDecided {
+                            reason: NotDecided::RepairUnbounded { events, mean },
+                        },
+                        None,
+                    ),
+                };
+                AssertionReport {
+                    assertion: index,
+                    verdict,
+                    level: None,
+                    recovery,
                 }
             }
         }

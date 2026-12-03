@@ -4,11 +4,12 @@
 use crate::Mode;
 use infracle_core::ids::{Basic, ServiceId};
 use infracle_core::model::{Assertion, Form, Property};
-use infracle_core::num::{exact, fixed, percent, Ratio};
+use infracle_core::num::{duration, exact, fixed, percent, Ratio};
+use infracle_core::recovery::{End, Time};
 use infracle_core::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
 use infracle_core::{
     Analysis, AssertionReport, AvailReport, Basis, BlastRadius, Bounds, Counterexample, Diagnostic,
-    ImportanceReport, Level, Model, NotDecided, Severity, Verdict,
+    ImportanceReport, Level, Model, NotDecided, Precision, RecoveryReport, Severity, Verdict,
 };
 use num_traits::One;
 use std::fmt::Write;
@@ -148,6 +149,12 @@ fn reason(model: &Model, r: &NotDecided) -> String {
             format!("FailoverRateMissing: {}", list.join("; "))
         }
         NotDecided::BddCapExceeded { cap } => format!("BDD node cap {cap} exceeded"),
+        NotDecided::RepairUnbounded { events, mean } => {
+            let mean = mean.as_ref().map_or(String::new(), |m| {
+                format!("; mean recovery {} from mttr", duration(m))
+            });
+            format!("RepairUnbounded: {}{mean}", names(model, events))
+        }
         NotDecided::VacuousUnderSla(hits) => {
             let list: Vec<String> = hits
                 .iter()
@@ -162,6 +169,47 @@ fn reason(model: &Model, r: &NotDecided) -> String {
             format!("VacuousUnderSla: {}", list.join("; "))
         }
     }
+}
+
+/// What `meets_rto` adds to its line once decided: when the service is back and by what.
+fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
+    let time = match &r.recovery.time {
+        Time::At(t) => duration(t),
+        Time::Never => "never".to_string(),
+    };
+    let when = match r.precision {
+        Precision::Exact => "recovers at",
+        Precision::Latest => "recovers within",
+        Precision::Earliest => "recovers no earlier than",
+    };
+    let path = &r.recovery.path;
+    let cause = match &path.end {
+        End::Nothing => String::new(),
+        End::Repair(b) => format!(" by repair of {}", model.basic_name(*b)),
+        End::Switchover(role) => format!(" by switchover of {}", model.role(*role).name),
+    };
+    let between: Vec<String> = path
+        .steps
+        .iter()
+        .skip(1)
+        .take(path.steps.len().saturating_sub(2))
+        .map(|step| {
+            let name = model.node_name(step.node);
+            match &step.switchover {
+                Some(sw) => format!("{name} (switchover {})", duration(sw)),
+                None => name.to_string(),
+            }
+        })
+        .collect();
+    let via = if between.is_empty() {
+        String::new()
+    } else {
+        format!(" via {}", between.join(" -> "))
+    };
+    format!(
+        "{when} {time}{cause}{via}; objective {}",
+        duration(&r.objective)
+    )
 }
 
 fn figure(model: &Model, r: &Result<Ratio, NotDecided>, f: impl Fn(&Ratio) -> String) -> String {
@@ -364,6 +412,18 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
                 *span,
             )
         }
+        Assertion::MeetsRto {
+            service,
+            scenario,
+            span,
+        } => (
+            format!(
+                "meets_rto({}, {})",
+                model.service(*service).name,
+                model.scenario(*scenario).name
+            ),
+            *span,
+        ),
     };
     let level = r.level.map_or(String::new(), |l| {
         format!(
@@ -392,7 +452,10 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
             }
         }
         _ => {
-            writeln!(out, "{head}: {word}{level}").unwrap();
+            let detail = r.recovery.as_ref().map_or(String::new(), |r| {
+                format!("  ({})", recovery_text(model, r))
+            });
+            writeln!(out, "{head}: {word}{level}{detail}").unwrap();
             if matches!(r.verdict, Verdict::Unmet { .. }) {
                 writeln!(out, "  asserted at {}", model.sources.location(span)).unwrap();
             }
