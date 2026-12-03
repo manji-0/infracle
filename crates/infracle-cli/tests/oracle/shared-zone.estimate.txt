@@ -9,5 +9,14 @@ service Api "API"
   minimal cut sets (size <= 3): 2
     {Az1}
     {Vm1, Vm2}
+  importance (Birnbaum), by I(e) descending:
+    Az1  I(e)  99.99990%  gain   0.05000%  rto share   0.00000%
+    Vm1  I(e)   0.09995%  gain   0.00010%  rto share   0.00000%
+    Vm2  I(e)   0.09995%  gain   0.00010%  rto share   0.00000%
+
+blast radius (one basic event down at a time):
+  Az1: down Api; degraded -
+  Vm1: down -; degraded -
+  Vm2: down -; degraded -
 
 tolerates(Api, 1): unmet  counterexample {Az1}

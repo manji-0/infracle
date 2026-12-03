@@ -13,8 +13,9 @@ pub mod resolve;
 pub mod temporal;
 
 pub use analysis::{
-    Absorbed, Analysis, AssertionReport, AvailReport, Bounds, Counterexample, Level, NotDecided,
-    SloReport, Verdict,
+    Absorbed, Analysis, AssertionReport, AvailReport, BlastRadius, BlastRow, Bounds,
+    Counterexample, Importance, ImportanceReport, ImportanceRow, Level, NotDecided, SloReport,
+    Verdict,
 };
 pub use check::Checked;
 pub use circuit::Basis;
