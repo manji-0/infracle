@@ -44,7 +44,10 @@ fn a_model_with_retention_and_detection_checks_clean() {
 
 #[test]
 fn corrupts_without_max_detection_is_an_error() {
-    let text = model("retention: 7d", "const Bad: Scenario = { label: \"bad\", corrupts: [Db] }\n");
+    let text = model(
+        "retention: 7d",
+        "const Bad: Scenario = { label: \"bad\", corrupts: [Db] }\n",
+    );
     let out = error_of(&text);
     assert!(
         out.contains(

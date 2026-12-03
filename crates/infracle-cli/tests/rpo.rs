@@ -121,7 +121,10 @@ fn error_of(text: &str) -> String {
 #[test]
 fn a_standby_that_is_down_but_not_destroyed_still_counts() {
     // Zone 1 stops and its data stays; Db2 takes over with nothing lost.
-    let out = verify(&model(r#"replication: "sync""#, "meetsRpo(Shop, Zone1Down)\n"));
+    let out = verify(&model(
+        r#"replication: "sync""#,
+        "meetsRpo(Shop, Zone1Down)\n",
+    ));
     assert_eq!(
         rpo_line(&out, "Shop, Zone1Down"),
         "met  (loss 0s: Db fails over to Db2, replication sync; objective 5m)"

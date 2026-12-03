@@ -63,8 +63,10 @@ fn unmet_names_the_repair_and_the_nodes_on_the_way() {
 
 #[test]
 fn a_k_of_n_role_takes_the_kth_smallest_member() {
-    let text = model("meetsRto(Shop, Vms)\n")
-        .edit("const Web: Role = { label: \"web\", needs: 2 }", "const Web: Role = { label: \"web\", needs: 1 }");
+    let text = model("meetsRto(Shop, Vms)\n").edit(
+        "const Web: Role = { label: \"web\", needs: 2 }",
+        "const Web: Role = { label: \"web\", needs: 1 }",
+    );
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Shop, Vms"),
@@ -115,7 +117,8 @@ fn repair_unbounded_lists_every_event_waited_on_by_name() {
 #[test]
 fn an_unbounded_event_the_service_does_not_wait_on_is_left_out() {
     // Db1 is unbounded too, but Db2 is up: the switchover covers it.
-    let text = model("meetsRto(Shop, Vms)\n").edit("fails: [Web1, Web2]", "fails: [Web1, Web2, Db1]");
+    let text =
+        model("meetsRto(Shop, Vms)\n").edit("fails: [Web1, Web2]", "fails: [Web1, Web2, Db1]");
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Shop, Vms"),
@@ -127,7 +130,8 @@ fn an_unbounded_event_the_service_does_not_wait_on_is_left_out() {
 fn an_unmet_time_is_a_lower_bound_when_an_unbounded_event_could_add_to_it() {
     // Web2 takes 50m even if Z1 is repaired at once, so the verdict is unmet; Z1 itself has
     // no bound, so 50m is only the earliest.
-    let text = model("meetsRto(Shop, Vms)\n").edit("fails: [Web1, Web2]", "fails: [Web1, Web2, Z1]");
+    let text =
+        model("meetsRto(Shop, Vms)\n").edit("fails: [Web1, Web2]", "fails: [Web1, Web2, Z1]");
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Shop, Vms"),

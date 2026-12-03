@@ -244,7 +244,10 @@ fn a_built_in_module_holds_only_interfaces() {
         name: "bad",
         source: "module bad\nconst C: Component = { label: \"c\", type: \"vm\" }\n",
     };
-    let (_, diags) = load_with(vec![("t.infra".into(), "import {} from \"bad\"\n".into())], &[bad]);
+    let (_, diags) = load_with(
+        vec![("t.infra".into(), "import {} from \"bad\"\n".into())],
+        &[bad],
+    );
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(format!("{}", diags[0].code), "UnknownKind");
 }
@@ -262,7 +265,10 @@ fn built_in_types_are_reachable_only_by_import() {
 fn every_built_in_module_loads_clean_and_cites_its_source() {
     for m in presets::MODULES {
         let (model, mut diags) = load_with(
-            vec![("t.infra".into(), format!("import {{}} from \"{}\"\n", m.name))],
+            vec![(
+                "t.infra".into(),
+                format!("import {{}} from \"{}\"\n", m.name),
+            )],
             presets::MODULES,
         );
         diags.extend(check(&model));

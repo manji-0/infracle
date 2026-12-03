@@ -71,7 +71,11 @@ fn random_model(seed: u64, replication: &str) -> String {
         text += &format!("const Z{z}: Zone = {{ label: \"z\", in: Reg{} }}\n", z / 2);
     }
     for (m, place) in member_places.iter().enumerate() {
-        let fulfils = if m == 0 && !single { "primary(Data)" } else { "Data" };
+        let fulfils = if m == 0 && !single {
+            "primary(Data)"
+        } else {
+            "Data"
+        };
         let net = if m == 0 && primary_needs_net {
             ", requires: [Net]"
         } else {
@@ -94,9 +98,7 @@ fn random_model(seed: u64, replication: &str) -> String {
     } else {
         "mode: \"failover\", switchover: 30s, "
     };
-    text += &format!(
-        "const Data: Role = {{ label: \"d\", needs: 1, {failover}{replication} }}\n"
-    );
+    text += &format!("const Data: Role = {{ label: \"d\", needs: 1, {failover}{replication} }}\n");
     text += "const Net: Role = { label: \"n\", needs: 1 }\n";
     text += "const S: Service = { label: \"s\", rpo: 5m, requires: [Data] }\n";
     text
@@ -187,7 +189,10 @@ fn a_sync_role_never_loses_more_than_the_same_role_with_any_lag() {
     for lag in LAGS {
         for seed in 0..300u64 {
             let sync = load_model(seed, &random_model(seed, SYNC));
-            let lagged = load_model(seed, &random_model(seed, &format!(r#"replication: "async", maxLag: {lag}"#)));
+            let lagged = load_model(
+                seed,
+                &random_model(seed, &format!(r#"replication: "async", maxLag: {lag}"#)),
+            );
             let all = events(&sync);
             let mut rng = Rng(seed ^ 0xFACE);
             for _ in 0..20 {

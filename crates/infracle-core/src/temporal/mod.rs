@@ -209,7 +209,10 @@ const Orders: Service = {{ label: "orders", requires: [Database] }}
     #[test]
     fn without_fencing_a_partition_gives_two_writers() {
         let r = &verify(
-            &failover("false", "const P: Property = { label: \"p\", holds: singleActive(Database) }\n"),
+            &failover(
+                "false",
+                "const P: Property = { label: \"p\", holds: singleActive(Database) }\n",
+            ),
             Config::default(),
         )[0];
         assert_eq!(r.states, 17);
@@ -369,7 +372,10 @@ const Orders: Service = {{ label: "orders", requires: [Database] }}
     #[test]
     fn failover_alone_recovers_a_replicated_database() {
         for (fencing, states) in [("false", 17), ("true", 16)] {
-            let text = failover(fencing, "const P: Property = { label: \"p\", holds: recovers(Orders).faults(1) }\n");
+            let text = failover(
+                fencing,
+                "const P: Property = { label: \"p\", holds: recovers(Orders).faults(1) }\n",
+            );
             let r = &verify(&text, Config::default())[0];
             assert_eq!((r.states, &r.verdict), (states, &PropertyVerdict::Met));
         }

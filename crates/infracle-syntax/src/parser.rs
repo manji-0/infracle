@@ -147,7 +147,8 @@ impl Parser {
         let next = self.tokens.get(at + 1).map(|t| &t.tok);
         STATEMENT_WORDS.contains(&word.as_str())
             || matches!(next, Some(Tok::LParen))
-            || (OLD_DECLARATION_WORDS.contains(&word.as_str()) && matches!(next, Some(Tok::Ident(_))))
+            || (OLD_DECLARATION_WORDS.contains(&word.as_str())
+                && matches!(next, Some(Tok::Ident(_))))
     }
 
     /// Inside `{ }` after an error: skips to the `,` that ends the field, or to the `}`.
@@ -256,7 +257,9 @@ impl Parser {
                     if matches!(self.peek(0), Some(Tok::Str(_))) {
                         self.pos += 1;
                     }
-                    if matches!(self.peek(0), Some(Tok::Ident(_))) && self.peek(1) == Some(&Tok::LParen) {
+                    if matches!(self.peek(0), Some(Tok::Ident(_)))
+                        && self.peek(1) == Some(&Tok::LParen)
+                    {
                         let _ = self.predicate();
                     }
                 }
@@ -487,7 +490,9 @@ impl Parser {
     fn value(&mut self) -> Result<Value> {
         match self.peek(0) {
             Some(Tok::Str(_) | Tok::Num(_) | Tok::Dur(_)) => self.literal(),
-            Some(Tok::Ident(w)) if (w == "true" || w == "false") && self.peek(1) != Some(&Tok::LParen) => {
+            Some(Tok::Ident(w))
+                if (w == "true" || w == "false") && self.peek(1) != Some(&Tok::LParen) =>
+            {
                 self.literal()
             }
             Some(Tok::Ident(_)) if self.peek(1) == Some(&Tok::LParen) => {
@@ -651,7 +656,6 @@ impl Parser {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,9 +682,15 @@ mod tests {
         );
         assert!(errs.is_empty(), "{errs:?}");
         let c = only_const(&f);
-        assert_eq!((c.id.name.as_str(), c.ty.name.as_str()), ("App1", "Ec2Instance"));
+        assert_eq!(
+            (c.id.name.as_str(), c.ty.name.as_str()),
+            ("App1", "Ec2Instance")
+        );
         let fields: Vec<_> = c.fields.iter().map(|(n, _)| n.name.as_str()).collect();
-        assert_eq!(fields, ["label", "mtbf", "sla", "fencing", "in", "requires", "fulfils"]);
+        assert_eq!(
+            fields,
+            ["label", "mtbf", "sla", "fencing", "in", "requires", "fulfils"]
+        );
         assert_eq!(kind(&c.fields[0].1), &ValueKind::Str("app".into()));
         assert_eq!(kind(&c.fields[1].1), &ValueKind::Dur("720h".into()));
         assert_eq!(kind(&c.fields[2].1), &ValueKind::Num("99.5".into()));
@@ -691,7 +701,9 @@ mod tests {
         };
         assert_eq!(items.len(), 2);
         assert!(matches!(&items[1].kind, ValueKind::Call(p) if p.call.name.name == "soft"));
-        assert!(matches!(kind(&c.fields[6].1), ValueKind::Call(p) if p.call.name.name == "primary"));
+        assert!(
+            matches!(kind(&c.fields[6].1), ValueKind::Call(p) if p.call.name.name == "primary")
+        );
     }
 
     #[test]
@@ -704,14 +716,28 @@ mod tests {
             panic!()
         };
         assert!(i.exported);
-        assert_eq!((i.id.name.as_str(), i.extends.name.as_str()), ("Rdbms", "Component"));
+        assert_eq!(
+            (i.id.name.as_str(), i.extends.name.as_str()),
+            ("Rdbms", "Component")
+        );
         assert_eq!(i.fields.len(), 7);
         assert!(matches!(&i.fields[0], Field::Default(n, _) if n.name == "label"));
-        assert!(matches!(&i.fields[2], Field::Constraint(_, TypeExpr::Literal(_))));
+        assert!(matches!(
+            &i.fields[2],
+            Field::Constraint(_, TypeExpr::Literal(_))
+        ));
         assert!(matches!(&i.fields[3], Field::Constraint(_, TypeExpr::Union(u)) if u.len() == 2));
-        assert!(matches!(&i.fields[4], Field::Constraint(_, TypeExpr::Named(n)) if n.name == "Zone"));
-        assert!(matches!(&i.fields[5], Field::Constraint(_, TypeExpr::Kind(Kind::Duration, _))));
-        assert!(matches!(&i.fields[6], Field::Constraint(_, TypeExpr::Kind(Kind::Number, _))));
+        assert!(
+            matches!(&i.fields[4], Field::Constraint(_, TypeExpr::Named(n)) if n.name == "Zone")
+        );
+        assert!(matches!(
+            &i.fields[5],
+            Field::Constraint(_, TypeExpr::Kind(Kind::Duration, _))
+        ));
+        assert!(matches!(
+            &i.fields[6],
+            Field::Constraint(_, TypeExpr::Kind(Kind::Number, _))
+        ));
     }
 
     #[test]
@@ -722,7 +748,10 @@ mod tests {
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(f.module.unwrap().path, "a.b");
         let names: Vec<_> = f.imports[0].names.iter().map(|n| n.name.as_str()).collect();
-        assert_eq!((names, f.imports[0].module.as_str()), (vec!["A", "B"], "aws"));
+        assert_eq!(
+            (names, f.imports[0].module.as_str()),
+            (vec!["A", "B"], "aws")
+        );
         assert_eq!(f.items.len(), 3);
         let Item::Predicate(p) = &f.items[1] else {
             panic!()
@@ -734,7 +763,8 @@ mod tests {
 
     #[test]
     fn a_declaration_without_a_type_is_one_error() {
-        let (f, errs) = parse_str("const A = { label: \"a\", in: Az1 }\nconst B: Role = { label: \"b\" }\n");
+        let (f, errs) =
+            parse_str("const A = { label: \"a\", in: Az1 }\nconst B: Role = { label: \"b\" }\n");
         assert_eq!(errs.len(), 1, "{errs:?}");
         assert!(errs[0].message.contains("const A: Type"), "{errs:?}");
         assert_eq!(f.items.len(), 1);
@@ -783,12 +813,21 @@ mod tests {
     fn an_old_declaration_is_one_error_that_shows_the_new_form() {
         let cases = [
             ("domain Az1 \"a\" level zone", "const Az1: Domain"),
-            ("component C \"c\" type vm in Az1 fulfils R", "const C: Component"),
+            (
+                "component C \"c\" type vm in Az1 fulfils R",
+                "const C: Component",
+            ),
             ("role R \"r\" needs 1", "const R: Role"),
             ("service S \"s\" requires R", "const S: Service"),
             ("scenario X \"x\" fails Az1", "const X: Scenario"),
-            ("profile P \"p\" of component type vm", "interface P extends Component"),
-            ("property Q \"q\"\n  single_active(R)\n    .over(zone)", "const Q: Property"),
+            (
+                "profile P \"p\" of component type vm",
+                "interface P extends Component",
+            ),
+            (
+                "property Q \"q\"\n  single_active(R)\n    .over(zone)",
+                "const Q: Property",
+            ),
             ("import aws", "import { Type, ... } from \"aws\""),
         ];
         for (text, new) in cases {
@@ -859,7 +898,8 @@ mod tests {
 
     #[test]
     fn a_malformed_condition_is_a_syntax_error() {
-        let (_, errs) = parse_str("const P: Property = { label: \"p\", holds: always(up(A) and) }\n");
+        let (_, errs) =
+            parse_str("const P: Property = { label: \"p\", holds: always(up(A) and) }\n");
         assert_eq!(errs.len(), 1, "{errs:?}");
         let (_, errs) = parse_str("const P: Property = { label: \"p\", holds: always(A) }\n");
         assert_eq!(errs.len(), 1, "{errs:?}");
@@ -876,8 +916,12 @@ mod tests {
 
     #[test]
     fn an_unclosed_body_is_one_error_and_the_next_statement_is_kept() {
-        let (f, errs) = parse_str("const A: Role = { label: \"a\"\nconst B: Role = { label: \"b\" }\n");
+        let (f, errs) =
+            parse_str("const A: Role = { label: \"a\"\nconst B: Role = { label: \"b\" }\n");
         assert!(!errs.is_empty(), "{errs:?}");
-        assert!(f.items.iter().any(|i| matches!(i, Item::Const(c) if c.id.name == "B")));
+        assert!(f
+            .items
+            .iter()
+            .any(|i| matches!(i, Item::Const(c) if c.id.name == "B")));
     }
 }

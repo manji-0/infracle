@@ -123,7 +123,11 @@ const fn field(name: &'static str, shape: Shape) -> FieldSpec {
     }
 }
 
-const fn relation(name: &'static str, to: &'static [Root], word: Option<&'static str>) -> FieldSpec {
+const fn relation(
+    name: &'static str,
+    to: &'static [Root],
+    word: Option<&'static str>,
+) -> FieldSpec {
     field(name, Shape::Relation { to, word })
 }
 

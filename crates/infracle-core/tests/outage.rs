@@ -311,15 +311,15 @@ fn outages_of(text: &str, basis: Basis) -> infracle_core::OutageReport {
         .outages
 }
 
-const ONE_PART: &str = "const A: Component = { label: \"a\", type: \"vm\", mtbf: 8760h, mttr: 1h, fulfils: R }\n\
+const ONE_PART: &str =
+    "const A: Component = { label: \"a\", type: \"vm\", mtbf: 8760h, mttr: 1h, fulfils: R }\n\
     const R: Role = { label: \"r\", needs: 1 }\n";
 
 #[test]
 fn a_single_part_stops_once_per_mtbf_plus_mttr() {
     // w = 1 / 8761 per hour, so 8760 / 8761 per year; mean = mttr
-    let text = format!(
-        "{ONE_PART}const S: Service = {{ label: \"s\", maxOutages: 1, requires: [R] }}\n"
-    );
+    let text =
+        format!("{ONE_PART}const S: Service = {{ label: \"s\", maxOutages: 1, requires: [R] }}\n");
     let report = outages_of(&text, Basis::Estimate);
     let f = report.figures.unwrap();
     assert_eq!(f.structure, Ratio::new(1.into(), 8761.into()));
@@ -331,7 +331,8 @@ fn a_single_part_stops_once_per_mtbf_plus_mttr() {
 #[test]
 fn max_outages_is_met_at_the_limit_and_unmet_above_it() {
     // mtbf 1000h and no repair time: exactly 8.76 stops per year
-    let part = "const A: Component = { label: \"a\", type: \"vm\", mtbf: 1000h, mttr: 0s, fulfils: R }\n\
+    let part =
+        "const A: Component = { label: \"a\", type: \"vm\", mtbf: 1000h, mttr: 0s, fulfils: R }\n\
         const R: Role = { label: \"r\", needs: 1 }\n";
     for (limit, met) in [
         ("8.75", false),

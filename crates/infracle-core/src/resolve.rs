@@ -183,7 +183,10 @@ const OLD_CHECKS: [(&str, &str); 3] = [
 ];
 
 fn old_name(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
-    table.iter().find(|(old, _)| *old == name).map(|(_, new)| *new)
+    table
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map(|(_, new)| *new)
 }
 
 /// Whether `text` is a calendar date written `YYYY-MM-DD`.
@@ -667,11 +670,16 @@ impl Resolver {
     fn note(&mut self, field: &Field) {
         let id = field.name();
         let Field::Default(_, value) = field else {
-            let Field::Constraint(_, ty) = field else { return };
+            let Field::Constraint(_, ty) = field else {
+                return;
+            };
             self.err(
                 Code::InvalidClause,
                 ty.span(),
-                format!("`{0}` describes the interface; write `{0} = \"...\"`", id.name),
+                format!(
+                    "`{0}` describes the interface; write `{0} = \"...\"`",
+                    id.name
+                ),
             );
             return;
         };
@@ -735,7 +743,9 @@ impl Resolver {
                 self.err(
                     Code::ConstraintViolation,
                     ty.span(),
-                    format!("`{name}` is a relation; its constraint names a type, as in `{name}: Zone`"),
+                    format!(
+                        "`{name}` is a relation; its constraint names a type, as in `{name}: Zone`"
+                    ),
                 );
                 None
             }
@@ -797,7 +807,10 @@ impl Resolver {
                         self.err(
                             Code::ConstraintViolation,
                             v.span,
-                            format!("`{name}` takes {hint}, so `{}` cannot be required of it", show(v)),
+                            format!(
+                                "`{name}` takes {hint}, so `{}` cannot be required of it",
+                                show(v)
+                            ),
                         );
                         fits = false;
                     }
@@ -866,7 +879,12 @@ impl Resolver {
     /// The defaults of a type, and the literals its constraints fix, as a declaration's base.
     fn lay_type_values(&self, entry: &TypeEntry, fields: &mut Fields) {
         for d in &entry.defaults {
-            fields.put(&d.name, d.name_span, d.value.clone(), Some(d.origin.clone()));
+            fields.put(
+                &d.name,
+                d.name_span,
+                d.value.clone(),
+                Some(d.origin.clone()),
+            );
         }
         for c in &entry.constraints {
             if let TypeExpr::Literal(v) = &c.ty {
@@ -896,7 +914,11 @@ impl Resolver {
                 continue;
             }
             if let Some(new) = old_name(&OLD_FIELDS, name) {
-                self.err(Code::OldForm, id.span, format!("`{name}` is now written `{new}`"));
+                self.err(
+                    Code::OldForm,
+                    id.span,
+                    format!("`{name}` is now written `{new}`"),
+                );
                 continue;
             }
             let Some(spec) = root.field(name) else {
@@ -932,8 +954,13 @@ impl Resolver {
             }
             if let Some(k) = entry.constraint(name) {
                 let broken = match &k.ty {
-                    TypeExpr::Kind(kind, _) => (!has_kind(value, *kind))
-                        .then(|| format!("`{name}` must be a {}, found `{}`", kind.word(), show(value))),
+                    TypeExpr::Kind(kind, _) => (!has_kind(value, *kind)).then(|| {
+                        format!(
+                            "`{name}` must be a {}, found `{}`",
+                            kind.word(),
+                            show(value)
+                        )
+                    }),
                     ty => (!satisfies(ty, value)).then(|| {
                         format!(
                             "`{name}` must be {} (required by `{}`), found `{}`",
@@ -1033,7 +1060,8 @@ impl Resolver {
             if let Some(origin) = from.get(&diag.span) {
                 let origin = &self.registry.types[origin].name;
                 diag.span = ty.span;
-                diag.message.push_str(&format!(" (inherited from `{origin}`)"));
+                diag.message
+                    .push_str(&format!(" (inherited from `{origin}`)"));
             }
         }
     }
@@ -1426,10 +1454,7 @@ impl Resolver {
                 self.err(
                     Code::InvalidClause,
                     item.name.span,
-                    format!(
-                        "`{}` is listed twice in `{}`",
-                        item.name.name, field.name
-                    ),
+                    format!("`{}` is listed twice in `{}`", item.name.name, field.name),
                 );
                 continue;
             }
@@ -1759,10 +1784,13 @@ impl Resolver {
     /// A declaration of type `Property`: its `label` and the form in `holds`.
     fn property(&mut self, c: &Const) {
         let name = c.id.name.clone();
-        let label = c.fields.iter().find_map(|(n, v)| match (&n.name[..], &v.kind) {
-            ("label", ValueKind::Str(s)) => Some(s.clone()),
-            _ => None,
-        });
+        let label = c
+            .fields
+            .iter()
+            .find_map(|(n, v)| match (&n.name[..], &v.kind) {
+                ("label", ValueKind::Str(s)) => Some(s.clone()),
+                _ => None,
+            });
         let holds = c.fields.iter().find(|(n, _)| n.name == "holds");
         let Some((_, form)) = holds else {
             self.err(

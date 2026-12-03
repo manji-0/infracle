@@ -12,7 +12,8 @@ use infracle_core::{load_with, Model};
 
 const FX: Module = Module {
     name: "fx",
-    source: "module fx\nexport interface Vm extends Component {\n  label = \"vm\"\n  type = \"vm\"\n}\n",
+    source:
+        "module fx\nexport interface Vm extends Component {\n  label = \"vm\"\n  type = \"vm\"\n}\n",
 };
 
 const GX: Module = Module {
@@ -30,16 +31,12 @@ const S: Service = { label: "s", requires: [R] }
 
 /// A component of the right place and role, of type `ty`, with `more` after its fields.
 fn component(name: &str, ty: &str, more: &str) -> String {
-    format!(
-        "const {name}: {ty} = {{ label: \"{name}\", in: Z, fulfils: R{more} }}\n"
-    )
+    format!("const {name}: {ty} = {{ label: \"{name}\", in: Z, fulfils: R{more} }}\n")
 }
 
 fn load_text(text: &str) -> (Model, Vec<String>) {
-    let (model, mut diags) = load_with(
-        vec![("t.infra".into(), format!("{BASE}{text}"))],
-        &[FX, GX],
-    );
+    let (model, mut diags) =
+        load_with(vec![("t.infra".into(), format!("{BASE}{text}"))], &[FX, GX]);
     diags.extend(check(&model));
     let base_lines = BASE.lines().count();
     let out = diags
@@ -312,15 +309,24 @@ fn an_interface_constraint_on_a_field_the_base_type_lacks_is_one_diagnostic() {
 fn an_earlier_declaration_word_is_one_diagnostic_that_shows_the_new_form() {
     for (text, word) in [
         ("domain D \"d\" level zone\n", "const D: Domain"),
-        ("component A \"a\" type vm  in Z  fulfils R\n", "const A: Component"),
+        (
+            "component A \"a\" type vm  in Z  fulfils R\n",
+            "const A: Component",
+        ),
         ("role Q \"q\" needs 1\n", "const Q: Role"),
         ("service T \"t\"  requires R\n", "const T: Service"),
         ("scenario X \"x\"  fails Z\n", "const X: Scenario"),
-        ("profile P \"p\" of component  type vm\n", "interface P extends Component"),
+        (
+            "profile P \"p\" of component  type vm\n",
+            "interface P extends Component",
+        ),
         ("property P \"p\"\n  recovers(S)\n", "const P: Property"),
     ] {
         let (model, diags) = load_with(vec![("t.infra".into(), format!("{BASE}{text}"))], &[]);
-        let old: Vec<_> = diags.iter().filter(|d| d.code.to_string() == "OldForm").collect();
+        let old: Vec<_> = diags
+            .iter()
+            .filter(|d| d.code.to_string() == "OldForm")
+            .collect();
         assert_eq!(old.len(), 1, "{text}: {diags:?}");
         assert_eq!(diags.len(), 1, "{text}: {diags:?}");
         let at = model.sources.location(old[0].span);

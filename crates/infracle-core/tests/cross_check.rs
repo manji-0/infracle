@@ -296,7 +296,10 @@ fn random_timed_model(seed: u64) -> String {
     let mut replicated: Vec<usize> = Vec::new();
     let repair = |rng: &mut Rng, percent: u64| {
         if rng.chance(percent) {
-            format!(", maxRepair: {}", REPAIRS[rng.between(0, REPAIRS.len() - 1)])
+            format!(
+                ", maxRepair: {}",
+                REPAIRS[rng.between(0, REPAIRS.len() - 1)]
+            )
         } else {
             String::new()
         }
@@ -451,7 +454,10 @@ fn random_timed_model(seed: u64) -> String {
     for (r, role) in roles.iter().enumerate() {
         match role.fencing {
             Some(_) => {
-                text += &format!("const R{r}: Role = {{ label: \"r\", needs: 1{}", failover_text[r])
+                text += &format!(
+                    "const R{r}: Role = {{ label: \"r\", needs: 1{}",
+                    failover_text[r]
+                )
             }
             None => text += &format!("const R{r}: Role = {{ label: \"r\", needs: {}", role.needs),
         }

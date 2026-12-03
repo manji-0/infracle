@@ -121,7 +121,11 @@ fn a_directory_is_one_model_and_repeated_ids_across_files_are_errors() {
         run.stdout
     );
 
-    std::fs::write(dir.path().join("c.infra"), "const R: Role = { label: \"again\", needs: 1 }\n").unwrap();
+    std::fs::write(
+        dir.path().join("c.infra"),
+        "const R: Role = { label: \"again\", needs: 1 }\n",
+    )
+    .unwrap();
     let run = infracle(&["check", &dir.path().display().to_string()]);
     assert!(
         run.stdout
@@ -142,7 +146,8 @@ fn a_directory_is_one_model_and_repeated_ids_across_files_are_errors() {
 
 #[test]
 fn a_syntax_error_is_reported_with_its_position() {
-    let (_dir, path) = fixture("const A: Component = { label: \"a\" }\nconst R Role = { label: \"r\" }\n");
+    let (_dir, path) =
+        fixture("const A: Component = { label: \"a\" }\nconst R Role = { label: \"r\" }\n");
     let run = infracle(&["check", &path]);
     assert!(has(&run.stdout, 2, 9, "error", "Syntax"), "{}", run.stdout);
     assert_eq!(run.stdout.matches("error[").count(), 1, "{}", run.stdout);
@@ -155,7 +160,8 @@ fn an_earlier_declaration_form_is_one_error_that_shows_the_new_form() {
     let run = infracle(&["check", &path]);
     assert!(has(&run.stdout, 1, 1, "error", "OldForm"), "{}", run.stdout);
     assert!(
-        run.stdout.contains("const A: Component = { label: \"...\", ... }"),
+        run.stdout
+            .contains("const A: Component = { label: \"...\", ... }"),
         "{}",
         run.stdout
     );
