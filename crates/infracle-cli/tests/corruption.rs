@@ -46,7 +46,7 @@ fn error_of(text: &str) -> String {
 fn a_model_with_retention_and_detection_checks_clean() {
     let run = check(&model("retention \"7d\"", BAD));
     assert_eq!(run.code, 0, "{}", run.stdout);
-    assert!(!run.stdout.contains("UnusedBackupClause"), "{}", run.stdout);
+    assert!(!run.stdout.contains("warning"), "{}", run.stdout);
 }
 
 #[test]
@@ -293,5 +293,49 @@ fn a_backup_that_is_not_usable_does_not_make_the_verdict_wait() {
     assert_eq!(
         verdict_line(&verify(&text), "meets_rto(Shop, Bad)"),
         "unmet  (recovers at never via Db; objective 15m)"
+    );
+}
+
+// ---- survives and VacuousScenario ---------------------------------------------------------
+
+#[test]
+fn the_members_that_hold_the_data_of_a_corrupted_role_are_stopped_for_survives() {
+    let text = model("retention \"7d\"", &format!("{BAD}survives(Shop, Bad)\n"));
+    let out = verify(&text);
+    assert_eq!(
+        verdict_line(&out, "survives(Shop, Bad)"),
+        "unmet  [down]",
+        "{out}"
+    );
+}
+
+#[test]
+fn under_replication_none_only_the_primary_holds_the_data() {
+    let text = model("retention \"7d\"", &format!("{BAD}survives(Shop, Bad)\n"))
+        .replace("replication sync", "replication none");
+    let out = verify(&text);
+    // Db2 holds no data, so it is not stopped and takes over from the stopped primary.
+    assert_eq!(
+        verdict_line(&out, "survives(Shop, Bad)"),
+        "met  [up]",
+        "{out}"
+    );
+}
+
+#[test]
+fn a_scenario_that_only_corrupts_is_not_vacuous() {
+    let out = verify(&model("retention \"7d\"", BAD));
+    assert!(!out.contains("VacuousScenario"), "{out}");
+}
+
+#[test]
+fn a_scenario_that_corrupts_a_role_no_service_depends_on_is_vacuous() {
+    let extra = "scenario Idle \"i\" max_detection \"6h\"\ncorrupts(Idle, Spare)\nrole Spare \"s\" needs 1 mode failover switchover \"60s\" replication sync\ncomponent S1 \"s\" type db\ncomponent S2 \"s\" type db\nplaced(S1, Reg)\nplaced(S2, Reg)\nfulfils(S1, Spare).primary()\nfulfils(S2, Spare)\n";
+    let out = verify(&model("retention \"7d\"", extra));
+    assert!(
+        out.contains(
+            "warning[VacuousScenario]: scenario `Idle` fails nothing any service depends on"
+        ),
+        "{out}"
     );
 }

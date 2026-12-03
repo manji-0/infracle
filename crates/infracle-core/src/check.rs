@@ -3,6 +3,7 @@
 use crate::circuit::{Basis, Circuit, SoftMode};
 use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
+use crate::loss::stopped_events;
 use crate::model::{Model, Node, Replication, Role};
 use std::collections::HashSet;
 
@@ -223,7 +224,11 @@ fn vacuous_scenarios(model: &Model) -> Vec<Diagnostic> {
     model
         .scenarios
         .iter()
-        .filter(|sc| !sc.fails.iter().any(|b| touched.contains(b)))
+        .filter(|sc| {
+            !stopped_events(model, sc)
+                .iter()
+                .any(|b| touched.contains(b))
+        })
         .map(|sc| {
             Diagnostic::new(
                 Code::VacuousScenario,

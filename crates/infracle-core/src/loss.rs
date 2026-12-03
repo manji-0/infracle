@@ -5,7 +5,7 @@
 //! hard `requires`. "Destroyed" follows placement and `within` only.
 
 use crate::ids::*;
-use crate::model::{Corruption, Model, Node, Replication, Role};
+use crate::model::{Corruption, Model, Node, Replication, Role, Scenario};
 use crate::num::Ratio;
 use crate::recovery::{recover_node, Time};
 use num_traits::Zero;
@@ -122,6 +122,21 @@ pub fn data_members(role: &Role) -> Vec<ComponentId> {
         Some(Replication::None) => vec![primary_of(role)],
         _ => role.members.clone(),
     }
+}
+
+/// The events that are stopped at time 0 in `scenario`, for the checks that read a stopped
+/// set (`survives`, `VacuousScenario`): its `fails`, and the members that hold the data of each
+/// corrupted role, which stop when corruption is noticed (docs/corruption.md).
+pub fn stopped_events(model: &Model, scenario: &Scenario) -> Vec<Basic> {
+    let mut stopped = scenario.fails.clone();
+    for &r in &scenario.corrupts {
+        for c in data_members(model.role(r)) {
+            if !stopped.contains(&Basic::Component(c)) {
+                stopped.push(Basic::Component(c));
+            }
+        }
+    }
+    stopped
 }
 
 /// The backups of `role` a restore may use: those whose data the scenario did not destroy and,
