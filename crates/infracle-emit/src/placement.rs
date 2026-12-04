@@ -32,7 +32,8 @@ fn ancestors(model: &Model, d: DomainId) -> HashSet<DomainId> {
 }
 
 /// The domain a thing placed in `placed` is drawn in, and the other domains it is joined to
-/// by a dotted line. A domain with another of them as an ancestor is left out.
+/// by a dotted line. A domain that is an ancestor of another of them is left out: the innermost
+/// domain is the narrowest thing that takes the placed thing down.
 fn home(model: &Model, placed: &[DomainId]) -> (Option<DomainId>, Vec<DomainId>) {
     let mut unique: Vec<DomainId> = Vec::new();
     for &p in placed {
@@ -43,10 +44,7 @@ fn home(model: &Model, placed: &[DomainId]) -> (Option<DomainId>, Vec<DomainId>)
     let kept: Vec<DomainId> = unique
         .iter()
         .copied()
-        .filter(|&p| {
-            let up = ancestors(model, p);
-            !unique.iter().any(|q| *q != p && up.contains(q))
-        })
+        .filter(|&p| !unique.iter().any(|&q| q != p && ancestors(model, q).contains(&p)))
         .collect();
     // a cycle of `in` can leave nothing; the check reports it
     let kept = if kept.is_empty() { unique } else { kept };

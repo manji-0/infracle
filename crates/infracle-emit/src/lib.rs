@@ -188,7 +188,7 @@ const C: Component = { label: "c", type: "vm", estimate: 99, in: [R1, R2] }
     }
 
     #[test]
-    fn a_thing_in_a_domain_and_one_of_its_ancestors_is_drawn_in_the_ancestor() {
+    fn a_thing_in_a_domain_and_one_of_its_ancestors_is_drawn_in_the_inner_domain() {
         let model = r#"const R: Region = { label: "r", estimate: 99 }
 const Z: Zone = { label: "z", estimate: 99, in: R }
 const C: Component = { label: "c", type: "vm", estimate: 99, in: [Z, R] }
@@ -196,8 +196,9 @@ const C: Component = { label: "c", type: "vm", estimate: 99, in: [Z, R] }
         let text = build(&[("m.infra", model)], View::Placement);
         let lines = body(&text);
         let pos = |n: &str| lines.iter().position(|l| l.contains(n)).unwrap();
-        // C is a child of R's subgraph, after the Z subgraph that ends before it
-        assert!(pos("end") < pos("C[\""), "{text}");
+        // C is inside Z's subgraph: the zone is the narrowest thing that takes it down
+        assert!(pos("subgraph Z[") < pos("C[\""), "{text}");
+        assert!(pos("C[\"") < pos("end"), "{text}");
         assert!(!text.contains("-.-"), "{text}");
     }
 }
