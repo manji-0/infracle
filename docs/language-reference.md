@@ -29,13 +29,13 @@
 |---|---|---|
 | `Domain` | 障害ドメイン。基本事象になる。階層を持たない | `label`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in` |
 | `Region`、`Zone` | `Domain` を extends した組み込みの型。階層を `"region"`、`"zone"` に固定する | `Domain` と同じ |
-| `Component` | 配置されるインフラ要素。基本事象になる | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches` |
-| `Role` | コンポーネント群が果たす役割 | `label`, `needs`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires` |
+| `Component` | 配置されるインフラ要素。基本事象になる | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `terraform` |
+| `Role` | コンポーネント群が果たす役割 | `label`, `needs`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires`, `terraform` |
 | `Service` | 利用者に見える機能 | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `description`, `requires` |
 | `Scenario` | 名前付きの障害集合 | `label`, `maxDetection`, `description`, `fails`, `destroys`, `corrupts` |
 | `Property` | 性質。ノードではない | `label`, `holds` |
-| `Network` | パケットが経路表に従って運ばれる区画 (VPC、サブネット、インターネット、オンプレミスの LAN)。`sla`、`estimate`、`mtbf`、`mttr` のどれかを書いたときだけ基本事象になる | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `partOf`, `routes` |
-| `Link` | 2 つのネットワークをつなぐ回線 (専用線、VPN、ピアリング)。基本事象になる | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between` |
+| `Network` | パケットが経路表に従って運ばれる区画 (VPC、サブネット、インターネット、オンプレミスの LAN)。`sla`、`estimate`、`mtbf`、`mttr` のどれかを書いたときだけ基本事象になる | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `partOf`, `routes`, `terraform` |
+| `Link` | 2 つのネットワークをつなぐ回線 (専用線、VPN、ピアリング)。基本事象になる | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between`, `terraform` |
 | `Flow` | 端点から端点への接続 (土管)。基本事象にならず、回路のゲートになる | `label`, `description`, `from`, `to` |
 
 `Zone` と `Region` のほかの階層は、`interface Rack extends Domain { level: "rack" }` のように型を作って使います。型の名前がなければ `UnknownReference`、型に許されない項目は `UnknownClause` です。上の 11 の名前 (`Region` と `Zone` を含む) は組み込みの型の名前なので、宣言や `interface` の名前にすると `NameOverlap` です。
@@ -75,6 +75,7 @@
 | `description` | 文字列 | 説明。検査は読まない | なし |
 | `holds` | 性質の形 | `Property` だけ。性質の形を 1 つ書く。必須。[性質](#性質)に書く | なし |
 | `routes` | 経路表 | `Network` だけ。`{ 宛先: ホップ, ... }` の形。[ネットワークと接続](#ネットワークと接続) | なし |
+| `terraform` | 文字列 | `Network`、`Link`、`Component`、`Role` だけ。この宣言が写す Terraform のリソースのアドレス (`aws_subnet.private["a"]`)。`infracle drift` だけが読み、計算は読まない。同じアドレスを 2 つの宣言に書くと、2 つ目が `InvalidClause`。[terraform.md](./terraform.md) | なし |
 | `in`、`fulfils`、`requires`、`backsUp`、`attaches`、`partOf`、`between`、`from`、`to`、`fails`、`destroys`、`corrupts` | 名前、または名前の並び | [関係の項目](#関係の項目) | なし |
 
 値の型は次のとおりです。
@@ -368,7 +369,7 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `OldForm` | エラー | 古い形。古い宣言の語 (`domain`、`component`、`role`、`service`、`scenario`、`profile`、`property`) で始まる行、`import aws`、`from` 項目、古い検査名 (`meets_rto` など)、snake_case の項目名 (`max_repair` など)、引用符のない階層名 `.over(zone)`。メッセージが新しい形を示す。1 つの誤りに 1 つだけ出す |
 | `UnknownKind` | エラー | 組み込みモジュールに `module` と `export interface` 以外の項目がある |
 | `UnknownClause` | エラー | 型に許されない項目 |
-| `InvalidClause` | エラー | 経路表のキーが、そのネットワーク自身かその祖先 (ローカル経路は上書きできない)、`between` の名前が 2 つでない、同じ名前が `between` の並びか経路表に 2 回ある、経路表の形が誤り、`partOf` に 2 つ以上、`default` という名前のネットワーク、項目の値が型に合わない、`asOf` が日付でない、既定値と制約の両方を持つ項目、関係の項目の既定値、宣言に書いた `level`、`export` を組み込みモジュールの外で使った `interface`、項目が重複している、`mode: "failover"` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meetsRto`、`rpo` のないサービスへの `meetsRpo`、`mode: "failover"` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication: "async"` でないロールの `maxLag`、`replication` のないロールへの `backsUp` または `corrupts`、`corrupts` のないシナリオの `maxDetection`、関係の項目の並びの中の重複、引用符で囲んだ時間、引用符のない語の文字列 |
+| `InvalidClause` | エラー | 経路表のキーが、そのネットワーク自身かその祖先 (ローカル経路は上書きできない)、`between` の名前が 2 つでない、同じ名前が `between` の並びか経路表に 2 回ある、経路表の形が誤り、`partOf` に 2 つ以上、`default` という名前のネットワーク、同じ `terraform` のアドレスを 2 つ目の宣言に書いた、項目の値が型に合わない、`asOf` が日付でない、既定値と制約の両方を持つ項目、関係の項目の既定値、宣言に書いた `level`、`export` を組み込みモジュールの外で使った `interface`、項目が重複している、`mode: "failover"` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meetsRto`、`rpo` のないサービスへの `meetsRpo`、`mode: "failover"` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication: "async"` でないロールの `maxLag`、`replication` のないロールへの `backsUp` または `corrupts`、`corrupts` のないシナリオの `maxDetection`、関係の項目の並びの中の重複、引用符で囲んだ時間、引用符のない語の文字列 |
 | `UnknownPredicate` | エラー | 検査または性質の形の名前がない。項目になった関係の述語 (`within`、`placed`、`fulfils` など) を含む。メッセージが使える名前を示す |
 | `UnknownMethod` | エラー | 検査にないチェーンメソッド |
 | `UnknownReference` | エラー | 宣言のない名前 (関係の項目の並びの名前を含む)、型の名前がない型注釈と `extends`、その階層を持つドメインがない `.over("level")`、モジュールにない `import` の名前 |

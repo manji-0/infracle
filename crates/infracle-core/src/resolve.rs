@@ -114,6 +114,8 @@ struct Resolver {
     /// A field the network checks read (`routes`, `partOf`, `between`, `from`, `to`) had an
     /// error. The paths of the flows are not searched then.
     network_broken: bool,
+    /// The declaration that wrote each `terraform` address first.
+    terraform_seen: HashMap<String, String>,
 }
 
 #[derive(Clone)]
@@ -254,6 +256,7 @@ impl Resolver {
             failed_imports: HashSet::new(),
             properties: HashSet::new(),
             network_broken: false,
+            terraform_seen: HashMap::new(),
         }
     }
 
@@ -1145,6 +1148,7 @@ impl Resolver {
                     backup_interval_hours: self.hours(c, "backupInterval", false),
                     max_restore_hours: self.hours(c, "maxRestore", false),
                     retention_hours: self.hours(c, "retention", false),
+                    terraform: self.terraform(c, &name),
                 };
                 self.model.components.push(component);
                 Node::Component(ComponentId(self.model.components.len() as u32 - 1))
@@ -1191,6 +1195,7 @@ impl Resolver {
                     requires: Vec::new(),
                     replication,
                     backups: Vec::new(),
+                    terraform: self.terraform(c, &name),
                 };
                 self.model.roles.push(role);
                 Node::Role(RoleId(self.model.roles.len() as u32 - 1))
@@ -1239,6 +1244,7 @@ impl Resolver {
                     placed: Vec::new(),
                     part_of: None,
                     routes: Vec::new(),
+                    terraform: self.terraform(c, &name),
                 };
                 self.model.networks.push(network);
                 Node::Network(NetworkId(self.model.networks.len() as u32 - 1))
@@ -1252,6 +1258,7 @@ impl Resolver {
                     figures: self.figures(c, true),
                     placed: Vec::new(),
                     between: None,
+                    terraform: self.terraform(c, &name),
                 };
                 self.model.links.push(link);
                 Node::Link(LinkId(self.model.links.len() as u32 - 1))
@@ -1411,6 +1418,24 @@ impl Resolver {
             );
         }
         word
+    }
+
+    /// The `terraform` address of a declaration. An address one declaration already wrote is an
+    /// error on the second, which then has none: `drift` reads each address once.
+    fn terraform(&mut self, c: &Fields, owner: &str) -> Option<TerraformRef> {
+        let address = self.word(c, "terraform", None)?;
+        let span = c.get("terraform")?.value.span;
+        if let Some(first) = self.terraform_seen.get(&address) {
+            let message = format!(
+                "`{}` is already the `terraform` address of `{first}`",
+                infracle_syntax::escape(&address)
+            );
+            self.err(Code::InvalidClause, span, message);
+            return None;
+        }
+        self.terraform_seen
+            .insert(address.clone(), owner.to_string());
+        Some(TerraformRef { address, span })
     }
 
     fn flag(&mut self, c: &Fields, name: &str) -> Option<bool> {

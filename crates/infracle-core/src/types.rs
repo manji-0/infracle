@@ -187,6 +187,7 @@ const COMPONENT: &[FieldSpec] = &[
     relation("requires", &[Root::Role, Root::Flow], Some("soft")),
     relation("backsUp", &[Root::Role], None),
     relation("attaches", &[Root::Network], None),
+    field("terraform", Shape::Text),
 ];
 
 const ROLE: &[FieldSpec] = &[
@@ -200,6 +201,7 @@ const ROLE: &[FieldSpec] = &[
     field("replication", Shape::Words(&["sync", "async", "none"])),
     field("maxLag", Shape::Duration),
     relation("requires", &[Root::Role, Root::Flow], Some("soft")),
+    field("terraform", Shape::Text),
 ];
 
 const SERVICE: &[FieldSpec] = &[
@@ -243,6 +245,7 @@ const NETWORK: &[FieldSpec] = &[
     relation("in", &[Root::Domain], None),
     relation("partOf", &[Root::Network], None),
     field("routes", Shape::Routes),
+    field("terraform", Shape::Text),
 ];
 
 const LINK: &[FieldSpec] = &[
@@ -256,6 +259,7 @@ const LINK: &[FieldSpec] = &[
     field("maxRepair", Shape::Duration),
     relation("in", &[Root::Domain], None),
     relation("between", &[Root::Network], None),
+    field("terraform", Shape::Text),
 ];
 
 const FLOW: &[FieldSpec] = &[

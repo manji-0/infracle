@@ -48,6 +48,14 @@ pub struct Dep {
     pub span: Span,
 }
 
+/// The Terraform resource a declaration writes (`terraform`, docs/terraform.md), by the address
+/// as written, with where the string is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TerraformRef {
+    pub address: String,
+    pub span: Span,
+}
+
 /// Where a figure for a basic event comes from.
 #[derive(Clone, Debug, Default)]
 pub struct Figures {
@@ -96,6 +104,7 @@ pub struct Component {
     /// How long a backup this component stores is kept at least (`retention`,
     /// docs/corruption.md).
     pub retention_hours: Option<Ratio>,
+    pub terraform: Option<TerraformRef>,
 }
 
 /// How the members of a role copy writes to each other (docs/rpo.md).
@@ -134,6 +143,7 @@ pub struct Role {
     pub replication: Option<ReplicationClause>,
     /// The components that store backups of the role's data (`backsUp`).
     pub backups: Vec<ComponentId>,
+    pub terraform: Option<TerraformRef>,
 }
 
 #[derive(Clone, Debug)]
@@ -238,6 +248,7 @@ pub struct Network {
     /// The network this one is part of. A network stops when its parent does.
     pub part_of: Option<NetworkId>,
     pub routes: Vec<Route>,
+    pub terraform: Option<TerraformRef>,
 }
 
 impl Network {
@@ -260,6 +271,7 @@ pub struct Link {
     pub placed: Vec<DomainId>,
     /// The two ends. `None` when `between` was missing or wrong, which is an error.
     pub between: Option<(NetworkId, NetworkId)>,
+    pub terraform: Option<TerraformRef>,
 }
 
 /// An end of a flow: a component, which is on the networks it `attaches` to, or one network.
