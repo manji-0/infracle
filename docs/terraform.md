@@ -148,7 +148,7 @@ ToDbA  app (1a) → DB standby
 
 - `PayA` の最小カットセットは {ApNortheast1}、{ApNortheast1a}、{InternetGatewayIgw}、{NatGatewayNatA} です。手で書いた `shop-network.infra` の `PayA` と同じ形です。
 - インターネットから `InstanceAppA` への接続は `Unreachable` です。`Internet` の経路表のキーは、インターネットゲートウェイへの経路を持つパブリックサブネットだけだからです。
-- VPN ゲートウェイへの経路 `192.168.0.0/16` は、写さずに `// note:` に残ります。`aws_vpn_connection`、`aws_vpn_gateway`、`aws_customer_gateway`、`aws_dx_connection` は `// not modeled:` に並びます。
+- T1 の生成では、VPN ゲートウェイへの経路 `192.168.0.0/16` は写さずに `// note:` に残り、`aws_vpn_connection`、`aws_vpn_gateway`、`aws_customer_gateway`、`aws_dx_connection` は `// not modeled:` に並びました。T2 では、これらを写します ([T1 への波及](#t1-への波及))。上の `paths` は、VPN を通る接続を足していないので変わりません。
 
 実装は、この生成結果 (宣言の集合と note の並び) と `paths` の出力を再現するテストを持ちます。`drift` は、state を次のように書き換えて、それぞれちょうど 1 つの診断が出ることを確かめます。
 
@@ -198,7 +198,7 @@ ToDbA  app (1a) → DB standby
 - 比べる値は集合です。`attaches` や `in` の順と重なりは、食い違いにしません。
 - アドレスを持たない宣言への参照 (`Internet` や、手で書いたネットワークなど) は、比べません。アドレスで置き換えられないからです。state の側も、対応表の型のうち、どの宣言の `terraform` にも書かれていないリソースへの参照は比べません。そのリソースは `DriftUnmodeled` が 1 つで言い表すので、参照した側 (その NAT ゲートウェイやロードバランサー) に食い違いを重ねないためです。
 - モデルが state にないアドレスを参照しているとき、その参照は比べません。リソースがないことは、その宣言の `DriftMissing` が 1 つで言い表しているので、参照した側に食い違いを重ねません。例の `nat["a"]` を消す書き換えが 1 つの診断になるのは、このためです。
-- `DriftKind` の「型」は、宣言が写すものの種類 (ネットワーク、回線、コンポーネント、ロール) です。型の名前ではありません。`Ec2Instance` を `Component` に書き換えても、型を継ぐ別の型を使っても、食い違いにはしません。`DriftKind` が出た宣言は、項目を比べません。
+- `DriftKind` の「型」は、宣言が写すものの種類 (ネットワーク、回線、コンポーネント、ロール) です。型の名前ではありません。ただし T2 の Transit Gateway は、`TransitGatewayMultiAz` を継ぐかどうかも見ます ([T2 で解釈した点](#t2-で解釈した点))。`Ec2Instance` を `Component` に書き換えても、型を継ぐ別の型を使っても、食い違いにはしません。`DriftKind` が出た宣言は、項目を比べません。
 - ロールのメンバーのゾーンは、state がメンバーを持つロール (Multi-AZ の RDS) についてだけ比べます。モデルのメンバーのうち `terraform` を持たないものだけを数えます。`terraform` を持つメンバー (ターゲットグループのインスタンス) は、自分の宣言で比べます。`fulfils` は比べません。
 - `DriftUnmodeled` は、宣言を作る型のリソースだけが対象です。畳み込む型や、何も作らない型 (`aws_route_table`、`aws_eip` など) は、モデルに宣言がなくて当然だからです。このリソースには、モデルの中の位置がないので、診断の位置は state のファイルです。
 - 終了コードは、診断が `DriftUnmodeled` の警告だけでも 1 です。「食い違いがあれば 1」と読み、警告かどうかでは分けません。`check` の警告は、終了コードに数えません。
@@ -354,6 +354,7 @@ ToShared  app → shared (Transit Gateway) {ApNortheast1} {ApNortheast1a} {Ec2Tr
 - `vgw2` は東京のカスタマーゲートウェイを `vgw` と共有するので、宣言を作らず、向こう側は `VpnGatewayVgw` です。2 つ目の VPC からの接続は `SubnetApp2 -> VpnConnectionApp2 -> CustomerGatewayTokyo -> local(VpnGatewayVgw) -> Cidr192_168_0_0_16` で、宛先は `app` からの接続と同じ `Cidr192_168_0_0_16` です。
 - `partner` の 2 つの宛先は、どちらもホップが `VpcPeeringConnectionPartner` なので、キー `PeerVpcVpc0partner` 1 つにまとまります。`10.1.5.0/24` は写さず、`// note:` に残ります。
 - Transit Gateway の否定側を、state を書き換えて確かめました。アタッチメントの伝播を `false` にする、関連付けの属性を消す、Transit Gateway の経路表のリソースを足す、のどれでも、Transit Gateway をホップにする経路はなくなり、`// note:` が 1 つ出ます。
+- [samples/terraform-hybrid](../samples/terraform-hybrid/) は、このほかに、取引先への `ToPartner`、`shared` から `app` への `SharedToApp`、`data` から `app` への `DataToApp`、2 つ目の VPC の `app2` から台帳への `App2ToLedger` を持ちます。
 - `// note:` には、Transit Gateway で終わる VPN `tgw`、VIF のない専用線 `os1`、BGP の `backup` と `ty2`、VPN ゲートウェイから伝播する `app["c"]` の経路表が並びます。
 
 実装は、この生成結果と `paths`、`cuts` を再現するテストを持ちます。`drift` は、hybrid の state を次のように書き換えて、ちょうど次の診断が出ることを確かめます。
@@ -373,10 +374,55 @@ ToShared  app → shared (Transit Gateway) {ApNortheast1} {ApNortheast1a} {Ec2Tr
 - T1 の生成結果で書いたモデルに `drift` をかけると、VPN 類が `DriftUnmodeled` になり、終了コード 1 になります。生成し直すか、宣言を足してください。
 - それ以外のモデルの出力は、1 バイトも変えません。
 
+### T2 で解釈した点
+
+<!-- constrained-by #t2-ハイブリッド接続と-vpc-間 -->
+<!-- constrained-by #t1-で解釈した点 -->
+
+この文書が定めていなかったり、試作と食い違ったりした点を、T2 の実装で次のように読みました。迷ったところは、証明できるホップが少ない読みにしました。T1 の解釈は、ここに書かない限り、そのままです。上の「T2 の食い違いの検査」の表の 4 つの書き換えと、手で足す 2 つの例は、実装で動かして、診断の数も書いたとおりになりました。
+
+**生成の入力**
+
+- 静的経路は、VPN 接続の属性 `routes` だけから読みます。`static_routes_only` が真でない接続と、その属性のない接続は、BGP として扱います。`aws_vpn_connection_route` は、表のとおり畳み込みますが、読みません。接続の `routes` に載らない `aws_vpn_connection_route` は、何も証明しないからです。接続の `routes` から経路を消すと、接続はその宛先を運ぶと証明できなくなります。
+- VPN ゲートウェイが付く VPC は、`vpc_id` と `aws_vpn_gateway_attachment` の `vpc_id` の和で決めます。ちょうど 1 つで、state に `aws_vpc` があるときだけ、付いているとします。2 つ以上や、state にない VPC は、付いていないものとして扱います。
+- VPC に付いていない VPN ゲートウェイ自身は、`// not modeled:` ではなく `// note:` に残します。表にある型のリソースだからです。その VPN 接続の note は、表のとおりです。
+- カスタマーゲートウェイが state にない VPN 接続は、遠端が決まらないので、写さずに `// note:` に残します。どの VPN 接続の遠端にもならないカスタマーゲートウェイも、宣言を作らず、`// note:` に残します (試作は `// not modeled:` に並べます)。
+- 「そのゲートウェイの接続が BGP の 1 本だけ」の規則は、BGP の VPN 接続だけを数えます。専用線が 1 本だけのゲートウェイは、ホップを写しません。試作は専用線も BGP として数えますが、この文書は「BGP の接続」と「専用線」を別のものとして書いています。「1 本だけ」の数え方は、VPN と専用線を合わせたゲートウェイの接続の数です。
+- ゲートウェイへの経路のうち、サブネットの VPC に付いていないゲートウェイへのものは、写さずに `// note:` に残します。
+- 宛先が IPv4 の CIDR でない経路 (IPv6、プレフィックスリスト) は、ゲートウェイ、ピアリング、Transit Gateway のどれがターゲットでも、写さずに `// note:` に残します。
+- ピアリングは、要求側が state に `aws_vpc` で、`peer_vpc_id` がある場合だけ写します。相手が state にない、または VPC でない ID は、「state にない相手の VPC」として書きます。
+- Direct Connect は、VIF が届く VPN ゲートウェイのうち、VPC に付いているものだけを数えます。
+- Transit Gateway のアタッチメントに `vpc_id` がない、またはサブネットが state にない場合、そのサブネットは `attaches` に入りません。型の判定は、state にあるサブネットのゾーンだけで行います。
+
+**生成の出力**
+
+- 経路は、キーを先に決めてから、ホップを証明します。キーが決まり、ホップが 1 本も証明できない経路 (証明できない Transit Gateway、アタッチメントのないゾーン、静的経路にない宛先) は、ホップのない項目として持ちます。ファイルには書かず、`drift` は比べます。
+- 証明できない Transit Gateway と、アタッチメントのないゾーンの `// note:` は、サブネットごとです。Transit Gateway 自身の `// note:` は、1 つです。
+- `// note:` の順は、試作と同じです。接続、専用線、ゲートウェイ、BGP、ピアリング、Transit Gateway の順で、そのあとにサブネットごとの順です。名前を含む 2 つの `// note:` は、全部の宣言を書いたあとで名前を入れます。
+- 宣言の順は、リージョン、ゾーン、ロケーション、`Internet`、そして対応表の型の順です。対応表の型の順は、VPC、サブネット、VPN ゲートウェイ (向こう側のネットワークと宛先の CIDR)、カスタマーゲートウェイ、インターネットゲートウェイ、NAT ゲートウェイ、VPN 接続、専用線、ピアリング (相手の VPC を先に)、Transit Gateway、ターゲットグループ、インスタンス、ロードバランサー、データベースです。同じ型の中は state の順です。試作の順とは違い、試作との比較は宣言の名前で行います。
+- 宛先の CIDR のネットワークは、`label` が CIDR で、`partOf` と `cidr` を持ちます。`terraform` は書きません。
+
+**食い違いの検査**
+
+- ホップの規則は、証明したホップがすべてモデルにあり、モデルのほかのホップは、生成が足してよいとするものだけです。足してよいのは、同じ VPN ゲートウェイの BGP の接続と専用線です。キー `default` は、足してよいものがなく、T1 と同じです。
+- 比べる経路のキーは、state に項目があるキーと `default` です。モデルだけが持つキーは、`cidr` を持つ宛先のネットワークでも比べません。モデルの `Cidr...` が、state にもうない宛先を指していても、`drift` は気づきません。
+- `terraform` を持たない宛先のネットワークの宣言は、それだけでは比べません。アドレスがないからです。経路のキーとして `cidr` と `partOf` が合うときだけ、state の宛先と結び付きます。
+- Direct Connect の `in` は、ロケーションの `Domain` (`level` のないドメイン) のラベルで比べます。ほかの種類の宣言の `in` は、これまでどおり、リージョンとゾーンだけです。
+- Transit Gateway が `TransitGatewayMultiAz` を継ぐかどうかの食い違いは、`DriftKind` です。表は診断を決めていません。種類 (コンポーネント) は合っていて、型の選び方が違うので、`DriftKind` としました。モデルは、宣言の型が継ぐ型の名前を持つので、別の型が `TransitGatewayMultiAz` を継いでも、同じとみなします。
+- `DriftUnmodeled` は、生成が宣言を作ったリソースだけが対象です。T1 では「宣言を作る型のリソース」と同じでした。T2 では、同じ型でも宣言を作らないリソース (Transit Gateway で終わる VPN、VIF のない専用線、2 つ目以降の VPN ゲートウェイ) があるので、型ではなく、生成した宣言で決めます。
+- モデルが `terraform` に書いたリソースを、state が宣言として作らなくなったとき (VPN ゲートウェイが、向こう側のネットワークの代表でなくなったなど) は、診断を出しません。T1 の、対応表にない型のリソースと同じ読みです。
+- 経路の食い違いのメッセージは、キーごとに `キー: ホップ` を並べます。ホップがなければ `none` です。宛先の CIDR のキーは `CIDR behind アドレス` と書きます。
+
+**サンプルとテスト**
+
+- [samples/terraform-hybrid](../samples/terraform-hybrid/) は、生成したファイルと、端点、接続、シナリオ、検査を書いた `intent.infra` の 2 つで 1 つのモデルです。社内、支店、取引先の端点は `scope: "external"` の外部のコンポーネントで、ゾーンは持ちません。VPC の中の 3 つの端点は、サブネットのゾーンに置きます。`UnplacedComponent` の警告は出ません。
+- `paths` の出力は、フローごとに長い道を先に出すので、「T2 の例」の道の並びとは違うものがあります (`ToShared`)。テストは、道を並べ替えてから比べます。「T2 の例」の表は、道を書かないフロー (`ToBranch`) を持つので、そのフローの道は比べません。
+- 試作の出力との比較は、T1 と同じ項目に `between` を加え、`cidr` を除きます。`// note:` は、順も含めて、試作と同じです。`scripts/gen-oracle.sh` は、`tf_import.py` が `hybrid.py` を同じディレクトリから読むので、`-I` を付けずに動かします。
+
 ## 段階
 
 1. **T1 (実装済み):** 上の対応表、`import terraform`、`drift`、`terraform` の項目、文字列のエスケープ。
-2. **T2 ハイブリッド接続と VPC 間:** [上の節](#t2-ハイブリッド接続と-vpc-間)。VPN ゲートウェイ、Site-to-Site VPN、Direct Connect、VPC ピアリング、Transit Gateway と、宛先の CIDR をネットワークに対応させる規則、項目 `cidr`。Transit Gateway で終わる VPN と専用線、Transit Gateway の独自の経路表は、T2 の後に回します。
+2. **T2 ハイブリッド接続と VPC 間 (実装済み):** [上の節](#t2-ハイブリッド接続と-vpc-間)。VPN ゲートウェイ、Site-to-Site VPN、Direct Connect、VPC ピアリング、Transit Gateway と、宛先の CIDR をネットワークに対応させる規則、項目 `cidr`。Transit Gateway で終わる VPN と専用線、Transit Gateway の独自の経路表は、T2 の後に回します。
 3. **T3 GCP:** `google_compute_network`、`google_compute_subnetwork`、`google_compute_router_nat` など。
 4. **T4 `plan` の読み込み:** 式を評価せずに参照を確定できる場合 (添字のない参照、`count.index` と `each.key` だけの添字) に限って、適用前の構成も読みます。確定できない参照はエラーにします。
 
