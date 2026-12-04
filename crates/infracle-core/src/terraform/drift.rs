@@ -130,7 +130,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         .filter(|e| e.key == RouteKey::Default)
         .flat_map(|e| e.hops.iter().cloned())
         .collect();
-    let member_zones = decl.address.as_ref().and_then(|role| {
+    let member_zones = decl.address().and_then(|role| {
         let parts: Vec<&Decl> = skeleton.parts_of(role).collect();
         (!parts.is_empty()).then(|| {
             parts

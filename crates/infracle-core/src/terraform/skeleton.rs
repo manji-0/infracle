@@ -183,19 +183,37 @@ pub enum Field {
     Replication(&'static str),
 }
 
-/// A declaration the generator writes. `label` is the text of the `label` field. A declaration
-/// with an `address` carries it as `terraform`; the others are the regions, the zones, the
-/// Internet and the members of a Multi-AZ role, which no single resource backs.
+/// What a declaration is, so that a reference to it is written with its name. A declaration of a
+/// resource carries the address as `terraform`; the others are things no single resource backs.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Identity {
+    Resource(Address),
+    /// A region or a zone, known by its label.
+    Place(Place),
+    Internet,
+    /// One member of a Multi-AZ role, which the role's resource backs.
+    Part,
+}
+
+/// A declaration the generator writes. `label` is the text of the `label` field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decl {
     pub name: DeclName,
     pub ty: Ty,
     pub label: String,
-    pub address: Option<Address>,
+    pub identity: Identity,
     pub fields: Vec<Field>,
 }
 
 impl Decl {
+    /// The resource the declaration writes as `terraform`.
+    pub fn address(&self) -> Option<&Address> {
+        match &self.identity {
+            Identity::Resource(a) => Some(a),
+            _ => None,
+        }
+    }
+
     pub fn places(&self) -> Vec<&Place> {
         self.fields
             .iter()
@@ -266,7 +284,7 @@ impl Skeleton {
     pub fn decl(&self, address: &Address) -> Option<&Decl> {
         self.decls
             .iter()
-            .find(|d| d.address.as_ref() == Some(address))
+            .find(|d| d.address() == Some(address))
     }
 
     /// The declarations that fulfil `role` and that no single resource backs: the primary and
@@ -274,7 +292,7 @@ impl Skeleton {
     pub fn parts_of<'a>(&'a self, role: &'a Address) -> impl Iterator<Item = &'a Decl> {
         self.decls
             .iter()
-            .filter(move |d| d.address.is_none() && d.fulfils().iter().any(|f| &f.role == role))
+            .filter(move |d| d.identity == Identity::Part && d.fulfils().iter().any(|f| &f.role == role))
     }
 
     /// The presets the declarations use, for the `import` line.

@@ -1,6 +1,8 @@
 //! A [`Skeleton`] as the text of a `.infra` file.
 
-use super::skeleton::{Decl, Field, Fulfil, Place, Preset, RouteKey, Skeleton, Target, Ty};
+use super::skeleton::{
+    Decl, Field, Fulfil, Identity, Place, Preset, RouteKey, Skeleton, Target,
+};
 use super::state::Address;
 use infracle_syntax::escape;
 use std::collections::BTreeMap;
@@ -53,19 +55,16 @@ impl Names {
         };
         for d in &skeleton.decls {
             let name = d.name.as_str().to_string();
-            match (&d.address, d.ty) {
-                (Some(address), _) => {
+            match &d.identity {
+                Identity::Resource(address) => {
                     names.resources.insert(address.clone(), name);
                 }
                 // A place is known by its label, the name AWS gives it.
-                (None, Ty::Region) => {
-                    names.places.insert(Place::Region(d.label.clone()), name);
+                Identity::Place(place) => {
+                    names.places.insert(place.clone(), name);
                 }
-                (None, Ty::Zone) => {
-                    names.places.insert(Place::Zone(d.label.clone()), name);
-                }
-                (None, Ty::Network) => names.internet = Some(name),
-                (None, _) => {}
+                Identity::Internet => names.internet = Some(name),
+                Identity::Part => {}
             }
         }
         names
@@ -97,7 +96,7 @@ impl Names {
 fn decl_line(decl: &Decl, names: &Names) -> String {
     let mut fields = vec![format!("label: \"{}\"", escape(&decl.label))];
     fields.extend(decl.fields.iter().map(|f| field(f, names)));
-    if let Some(address) = &decl.address {
+    if let Some(address) = decl.address() {
         fields.push(format!("terraform: \"{}\"", escape(address.as_str())));
     }
     format!(

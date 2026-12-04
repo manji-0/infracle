@@ -4,7 +4,7 @@
 
 use super::registry::{self, Disposition};
 use super::skeleton::{
-    Decl, DeclName, Field, NotModeled, Place, Preset, RouteEntry, RouteKey, Skeleton, Ty,
+    Decl, DeclName, Field, Identity, NotModeled, Place, Preset, RouteEntry, RouteKey, Skeleton, Ty,
 };
 use super::state::{Address, Resource, State};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -177,7 +177,7 @@ impl<'a> Pass<'a> {
             name: name.clone(),
             ty,
             label: r.address.to_string(),
-            address: Some(r.address.clone()),
+            identity: Identity::Resource(r.address.clone()),
             fields,
         });
         name
@@ -198,7 +198,7 @@ impl<'a> Pass<'a> {
             name,
             ty,
             label: format!("{} ({})", r.address, suffix.to_lowercase()),
-            address: None,
+            identity: Identity::Part,
             fields,
         });
     }
@@ -210,7 +210,7 @@ impl<'a> Pass<'a> {
                 name: self.names.claim(camel(region)),
                 ty: Ty::Region,
                 label: region.clone(),
-                address: None,
+                identity: Identity::Place(Place::Region(region.clone())),
                 fields: Vec::new(),
             });
         }
@@ -219,7 +219,7 @@ impl<'a> Pass<'a> {
                 name: self.names.claim(camel(zone)),
                 ty: Ty::Zone,
                 label: zone.clone(),
-                address: None,
+                identity: Identity::Place(Place::Zone(zone.clone())),
                 fields: vec![Field::In(vec![Place::Region(region.clone())])],
             });
         }
@@ -237,7 +237,7 @@ impl<'a> Pass<'a> {
                 name: self.names.claim("Internet".to_string()),
                 ty: Ty::Network,
                 label: "インターネット".to_string(),
-                address: None,
+                identity: Identity::Internet,
                 fields: if entries.is_empty() {
                     Vec::new()
                 } else {
