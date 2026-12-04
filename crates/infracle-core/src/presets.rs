@@ -83,3 +83,36 @@ pub fn list(modules: &[Module]) -> Vec<Preset> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// The names a module exports, without the module.
+    fn exported(m: &Module) -> BTreeSet<String> {
+        list(std::slice::from_ref(m))
+            .into_iter()
+            .map(|p| p.name.split_once('.').expect("module.Id").1.to_string())
+            .collect()
+    }
+
+    /// A model may import from every built-in module at once, with no alias syntax: so no two
+    /// modules export a type of one name (docs/terraform.md, 型の名前の衝突).
+    #[test]
+    fn no_two_built_in_modules_export_a_type_of_one_name() {
+        for (i, a) in MODULES.iter().enumerate() {
+            let names = exported(a);
+            assert!(!names.is_empty(), "{} exports nothing", a.name);
+            for b in &MODULES[i + 1..] {
+                let shared: Vec<String> = names.intersection(&exported(b)).cloned().collect();
+                assert!(
+                    shared.is_empty(),
+                    "`{}` and `{}` both export {shared:?}",
+                    a.name,
+                    b.name
+                );
+            }
+        }
+    }
+}
