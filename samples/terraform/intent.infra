@@ -1,0 +1,19 @@
+// expect: tolerates(PayA, 1) unmet; survives(PayA, LoseAz1) unmet; survives(UserIn, LoseAz1) met; tolerates(ToDbA, 1) unmet; survives(ToDbA, LoseAz1) unmet
+// The hand-written half of the model whose generated half is generated.infra, which
+// `infracle import terraform prototype/terraform/shop.tfstate.json` wrote. A state holds no
+// figure, service, flow or scenario, so they are written here; docs/terraform.md describes the
+// flow. The three flows are the ones the `paths` block of the document lists.
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+  attaches: [Internet] }
+
+const UserIn: Flow = { label: "利用者 → ALB", from: Internet, to: LbAlb }
+const PayA: Flow = { label: "app (1a) → 決済", from: InstanceAppA, to: PayGw }
+const ToDbA: Flow = { label: "app (1a) → DB standby", from: InstanceAppA, to: DbInstanceOrdersStandby }
+
+const LoseAz1: Scenario = { label: "1a 全断", fails: [ApNortheast1a] }
+
+tolerates(PayA, 1)
+survives(PayA, LoseAz1)
+survives(UserIn, LoseAz1)
+tolerates(ToDbA, 1)
+survives(ToDbA, LoseAz1)

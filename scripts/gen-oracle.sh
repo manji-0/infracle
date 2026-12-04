@@ -65,3 +65,11 @@ done
 # separately, simulating the forwarding), its paths and its minimal cut sets, for the two
 # models of samples/network/. The prototype also lists the flows that have no path.
 python3 -I -B prototype/network_proto.py > "$out/network.txt"
+
+# The Terraform import oracle (docs/terraform.md): the prototype's declarations, notes and
+# not-modeled list for the state of prototype/terraform/. It writes root types and keeps the
+# address in the label, so crates/infracle-cli/tests/terraform.rs reads both outputs as the set
+# of declarations they share before comparing them with `infracle import terraform`.
+mkdir -p "$out/terraform"
+python3 -I -B prototype/terraform/tf_import.py prototype/terraform/shop.tfstate.json \
+  > "$out/terraform/shop.tf_import.txt"
