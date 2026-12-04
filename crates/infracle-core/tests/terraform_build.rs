@@ -162,7 +162,9 @@ fn flag(b: bool) -> Attr {
 }
 
 fn block(attrs: &[(&str, Attr)]) -> Attr {
-    Attr::Block(Attrs::new(attrs.iter().map(|(k, v)| (k.to_string(), v.clone()))))
+    Attr::Block(Attrs::new(
+        attrs.iter().map(|(k, v)| (k.to_string(), v.clone())),
+    ))
 }
 
 /// A VPC with one subnet whose route table sends `192.168.0.0/16` (or `route`) to the gateway
@@ -188,7 +190,10 @@ fn with_gateway(route: Attr, vgw_vpc: &str) -> Vec<Resource> {
         resource(
             "aws_route_table_association.a",
             "aws_route_table_association",
-            &[("subnet_id", text("subnet-a")), ("route_table_id", text("rt-1"))],
+            &[
+                ("subnet_id", text("subnet-a")),
+                ("route_table_id", text("rt-1")),
+            ],
         ),
         resource(
             "aws_vpn_gateway.vgw",
@@ -204,7 +209,10 @@ fn with_gateway(route: Attr, vgw_vpc: &str) -> Vec<Resource> {
 }
 
 fn to_gateway() -> Attr {
-    block(&[("cidr_block", text("192.168.0.0/16")), ("gateway_id", text("vgw-1"))])
+    block(&[
+        ("cidr_block", text("192.168.0.0/16")),
+        ("gateway_id", text("vgw-1")),
+    ])
 }
 
 fn vpn(address: &str, id: &str, static_cidrs: Option<&[&str]>) -> Resource {
@@ -234,7 +242,11 @@ fn subnet_line(out: &str) -> &str {
 #[test]
 fn a_static_route_of_a_connection_makes_it_the_hop_and_a_bgp_one_beside_it_is_not() {
     let mut rs = with_gateway(to_gateway(), "vpc-1");
-    rs.push(vpn("aws_vpn_connection.s", "vpn-s", Some(&["192.168.0.0/16"])));
+    rs.push(vpn(
+        "aws_vpn_connection.s",
+        "vpn-s",
+        Some(&["192.168.0.0/16"]),
+    ));
     rs.push(vpn("aws_vpn_connection.b", "vpn-b", None));
     let out = text_of(&state(rs));
     assert!(
@@ -250,8 +262,16 @@ fn a_static_route_of_a_connection_makes_it_the_hop_and_a_bgp_one_beside_it_is_no
 #[test]
 fn a_static_route_for_another_destination_proves_nothing_for_this_one() {
     let mut rs = with_gateway(to_gateway(), "vpc-1");
-    rs.push(vpn("aws_vpn_connection.s", "vpn-s", Some(&["172.16.0.0/12"])));
-    rs.push(vpn("aws_vpn_connection.t", "vpn-t", Some(&["172.16.0.0/12"])));
+    rs.push(vpn(
+        "aws_vpn_connection.s",
+        "vpn-s",
+        Some(&["172.16.0.0/12"]),
+    ));
+    rs.push(vpn(
+        "aws_vpn_connection.t",
+        "vpn-t",
+        Some(&["172.16.0.0/12"]),
+    ));
     let out = text_of(&state(rs));
     // The destination is a network, so a BGP connection can be added to its key; no hop is
     // written.
@@ -261,7 +281,9 @@ fn a_static_route_for_another_destination_proves_nothing_for_this_one() {
     );
     assert!(!subnet_line(&out).contains("routes"), "{out}");
     assert!(
-        out.contains("route 192.168.0.0/16 -> aws_vpn_gateway.vgw: no connection is proven to carry it"),
+        out.contains(
+            "route 192.168.0.0/16 -> aws_vpn_gateway.vgw: no connection is proven to carry it"
+        ),
         "{out}"
     );
 }
@@ -276,7 +298,10 @@ fn a_connection_that_does_not_say_it_is_static_is_a_bgp_one() {
         subnet_line(&out).contains("routes: { Cidr192_168_0_0_16: VpnConnectionU }"),
         "{out}"
     );
-    assert!(out.contains("is the gateway's only connection; that it carries the route is assumed"), "{out}");
+    assert!(
+        out.contains("is the gateway's only connection; that it carries the route is assumed"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -290,10 +315,16 @@ fn a_lone_dedicated_line_is_no_hop_because_the_document_names_a_bgp_vpn_only() {
     rs.push(resource(
         "aws_dx_private_virtual_interface.v",
         "aws_dx_private_virtual_interface",
-        &[("connection_id", text("dxcon-1")), ("vpn_gateway_id", text("vgw-1"))],
+        &[
+            ("connection_id", text("dxcon-1")),
+            ("vpn_gateway_id", text("vgw-1")),
+        ],
     ));
     let out = text_of(&state(rs));
-    assert!(out.contains("const DxConnectionD: DirectConnect = "), "{out}");
+    assert!(
+        out.contains("const DxConnectionD: DirectConnect = "),
+        "{out}"
+    );
     assert!(!subnet_line(&out).contains("routes"), "{out}");
     assert!(out.contains("no connection is proven to carry it"), "{out}");
 }
@@ -306,22 +337,38 @@ fn a_route_to_a_gateway_attached_to_another_vpc_is_a_note_and_no_destination() {
         "aws_vpc",
         &[("id", text("vpc-2")), ("region", text("us-east-1"))],
     ));
-    rs.push(vpn("aws_vpn_connection.s", "vpn-s", Some(&["192.168.0.0/16"])));
+    rs.push(vpn(
+        "aws_vpn_connection.s",
+        "vpn-s",
+        Some(&["192.168.0.0/16"]),
+    ));
     let out = text_of(&state(rs));
     assert!(!subnet_line(&out).contains("routes"), "{out}");
     assert!(!out.contains("const Cidr"), "{out}");
-    assert!(out.contains("the gateway is attached to another VPC"), "{out}");
+    assert!(
+        out.contains("the gateway is attached to another VPC"),
+        "{out}"
+    );
 }
 
 #[test]
 fn an_ipv6_destination_is_not_a_key() {
-    let route = block(&[("ipv6_cidr_block", text("2001:db8::/32")), ("gateway_id", text("vgw-1"))]);
+    let route = block(&[
+        ("ipv6_cidr_block", text("2001:db8::/32")),
+        ("gateway_id", text("vgw-1")),
+    ]);
     let mut rs = with_gateway(route, "vpc-1");
-    rs.push(vpn("aws_vpn_connection.s", "vpn-s", Some(&["192.168.0.0/16"])));
+    rs.push(vpn(
+        "aws_vpn_connection.s",
+        "vpn-s",
+        Some(&["192.168.0.0/16"]),
+    ));
     let out = text_of(&state(rs));
     assert!(!subnet_line(&out).contains("routes"), "{out}");
     assert!(
-        out.contains("route 2001:db8::/32 -> aws_vpn_gateway.vgw: only an IPv4 destination maps to a key"),
+        out.contains(
+            "route 2001:db8::/32 -> aws_vpn_gateway.vgw: only an IPv4 destination maps to a key"
+        ),
         "{out}"
     );
 }
@@ -330,7 +377,11 @@ fn an_ipv6_destination_is_not_a_key() {
 fn a_connection_whose_customer_gateway_is_not_in_the_state_is_not_a_link() {
     let mut rs = with_gateway(to_gateway(), "vpc-1");
     rs.retain(|r| r.tf_type != "aws_customer_gateway");
-    rs.push(vpn("aws_vpn_connection.s", "vpn-s", Some(&["192.168.0.0/16"])));
+    rs.push(vpn(
+        "aws_vpn_connection.s",
+        "vpn-s",
+        Some(&["192.168.0.0/16"]),
+    ));
     let out = text_of(&state(rs));
     assert!(!out.contains("const VpnConnectionS"), "{out}");
     assert!(
@@ -352,10 +403,17 @@ fn a_gateway_attached_by_an_attachment_and_by_vpc_id_to_two_vpcs_is_attached_to_
         "aws_vpn_gateway_attachment",
         &[("vpn_gateway_id", text("vgw-1")), ("vpc_id", text("vpc-2"))],
     ));
-    rs.push(vpn("aws_vpn_connection.s", "vpn-s", Some(&["192.168.0.0/16"])));
+    rs.push(vpn(
+        "aws_vpn_connection.s",
+        "vpn-s",
+        Some(&["192.168.0.0/16"]),
+    ));
     let out = text_of(&state(rs));
     assert!(!out.contains("const VpnGatewayVgw"), "{out}");
-    assert!(out.contains("// note: aws_vpn_gateway.vgw: not attached to a VPC of the state"), "{out}");
+    assert!(
+        out.contains("// note: aws_vpn_gateway.vgw: not attached to a VPC of the state"),
+        "{out}"
+    );
     assert!(
         out.contains("aws_vpn_connection.s: its virtual private gateway is not attached to a VPC in the state"),
         "{out}"
@@ -367,7 +425,11 @@ fn two_far_sides_that_both_name_one_cidr_get_two_destination_networks() {
     // Two gateways that share no customer gateway are two far sides, and may not be the same
     // site: the destination is a network of each.
     let mut rs = with_gateway(to_gateway(), "vpc-1");
-    rs.push(vpn("aws_vpn_connection.s", "vpn-s", Some(&["192.168.0.0/16"])));
+    rs.push(vpn(
+        "aws_vpn_connection.s",
+        "vpn-s",
+        Some(&["192.168.0.0/16"]),
+    ));
     let mut second = resource(
         "aws_vpc.two",
         "aws_vpc",
@@ -405,7 +467,10 @@ fn two_far_sides_that_both_name_one_cidr_get_two_destination_networks() {
     rs.push(resource(
         "aws_route_table_association.b",
         "aws_route_table_association",
-        &[("subnet_id", text("subnet-b")), ("route_table_id", text("rt-2"))],
+        &[
+            ("subnet_id", text("subnet-b")),
+            ("route_table_id", text("rt-2")),
+        ],
     ));
     rs.push(resource(
         "aws_vpn_gateway.vgw2",
@@ -427,7 +492,10 @@ fn two_far_sides_that_both_name_one_cidr_get_two_destination_networks() {
             ("static_routes_only", flag(true)),
             (
                 "routes",
-                Attr::List(vec![block(&[("destination_cidr_block", text("192.168.0.0/16"))])]),
+                Attr::List(vec![block(&[(
+                    "destination_cidr_block",
+                    text("192.168.0.0/16"),
+                )])]),
             ),
         ]
         .map(|(k, a)| (k.to_string(), a)),
@@ -442,5 +510,24 @@ fn two_far_sides_that_both_name_one_cidr_get_two_destination_networks() {
         out.contains("const Cidr192_168_0_0_162: Network = { label: \"192.168.0.0/16\", partOf: VpnGatewayVgw2, cidr:"),
         "{out}"
     );
-    assert!(out.contains("routes: { Cidr192_168_0_0_162: VpnConnectionT }"), "{out}");
+    assert!(
+        out.contains("routes: { Cidr192_168_0_0_162: VpnConnectionT }"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_customer_gateway_no_connection_ends_on_a_vpc_through_is_a_note_and_no_network() {
+    let mut rs = with_gateway(to_gateway(), "vpc-1");
+    rs.push(resource(
+        "aws_customer_gateway.unused",
+        "aws_customer_gateway",
+        &[("id", text("cgw-9"))],
+    ));
+    let out = text_of(&state(rs));
+    assert!(!out.contains("CustomerGatewayUnused"), "{out}");
+    assert!(
+        out.contains("// note: aws_customer_gateway.unused: no VPN connection ends on a VPC through it; no network is written"),
+        "{out}"
+    );
 }

@@ -1,8 +1,6 @@
 //! A [`Skeleton`] as the text of a `.infra` file.
 
-use super::skeleton::{
-    Decl, Field, Fulfil, Identity, Place, Preset, Skeleton, Target,
-};
+use super::skeleton::{Decl, Field, Fulfil, Identity, Place, Preset, Skeleton, Target};
 use super::state::Address;
 use infracle_syntax::escape;
 use std::collections::BTreeMap;

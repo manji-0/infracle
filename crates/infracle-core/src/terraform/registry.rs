@@ -145,7 +145,9 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
         ));
         return Vec::new();
     };
-    let table_resource = ids.by_id(table_id).filter(|t| t.tf_type == "aws_route_table");
+    let table_resource = ids
+        .by_id(table_id)
+        .filter(|t| t.tf_type == "aws_route_table");
     if table_resource.is_none() {
         p.note(format!(
             "{}: route table {table_id} is not in the state",

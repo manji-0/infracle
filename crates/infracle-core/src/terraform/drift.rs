@@ -174,7 +174,9 @@ fn route(routes: &BTreeMap<RouteKey, Hops>, keys: &[RouteKey]) -> String {
         format!("{name}: {hops}")
     };
     if matches!(keys, [RouteKey::Default])
-        && routes.get(&RouteKey::Default).is_none_or(|h| h.proven.is_empty())
+        && routes
+            .get(&RouteKey::Default)
+            .is_none_or(|h| h.proven.is_empty())
     {
         return "no default route".to_string();
     }

@@ -41,7 +41,11 @@ impl Conn<'_> {
     fn is_dynamic(&self) -> bool {
         matches!(
             self.via,
-            Via::DirectConnect | Via::Vpn { static_cidrs: None, .. }
+            Via::DirectConnect
+                | Via::Vpn {
+                    static_cidrs: None,
+                    ..
+                }
         )
     }
 
@@ -126,17 +130,23 @@ impl<'a> Hybrid<'a> {
         let mut conns = Vec::new();
         for c in ids.of_type("aws_vpn_connection") {
             if c.attrs.text("transit_gateway_id").is_some() {
-                say(&mut notes, format!(
-                    "{}: ends on a Transit Gateway, not on a VPC; not modeled yet",
-                    c.address
-                ));
+                say(
+                    &mut notes,
+                    format!(
+                        "{}: ends on a Transit Gateway, not on a VPC; not modeled yet",
+                        c.address
+                    ),
+                );
                 continue;
             }
             let Some(gateway) = gateway_of(c.attrs.text("vpn_gateway_id")) else {
-                say(&mut notes, format!(
-                    "{}: its virtual private gateway is not attached to a VPC in the state",
-                    c.address
-                ));
+                say(
+                    &mut notes,
+                    format!(
+                        "{}: its virtual private gateway is not attached to a VPC in the state",
+                        c.address
+                    ),
+                );
                 continue;
             };
             let customer = c
@@ -145,10 +155,13 @@ impl<'a> Hybrid<'a> {
                 .and_then(|id| ids.by_id(id))
                 .filter(|r| r.tf_type == "aws_customer_gateway");
             let Some(customer) = customer else {
-                say(&mut notes, format!(
-                    "{}: its customer gateway is not in the state; no link is written",
-                    c.address
-                ));
+                say(
+                    &mut notes,
+                    format!(
+                        "{}: its customer gateway is not in the state; no link is written",
+                        c.address
+                    ),
+                );
                 continue;
             };
             // Only what the connection itself lists is a static route: an
@@ -203,10 +216,13 @@ impl<'a> Hybrid<'a> {
                 .extend(gws.into_iter().filter(|g| gateway_of(Some(g)).is_some()));
         }
         for vif in ids.of_type("aws_dx_transit_virtual_interface") {
-            say(&mut notes, format!(
-                "{}: a transit virtual interface ends on a Transit Gateway; not modeled yet",
-                vif.address
-            ));
+            say(
+                &mut notes,
+                format!(
+                    "{}: a transit virtual interface ends on a Transit Gateway; not modeled yet",
+                    vif.address
+                ),
+            );
         }
         for d in ids.of_type("aws_dx_connection") {
             let gws = d.id().and_then(|id| reached.get(id));
@@ -216,14 +232,20 @@ impl<'a> Hybrid<'a> {
                     gateway: gateway_of(Some(only)).expect("reached gateways are attached"),
                     via: Via::DirectConnect,
                 }),
-                Some([_, _, ..]) => say(&mut notes, format!(
+                Some([_, _, ..]) => say(
+                    &mut notes,
+                    format!(
                     "{}: its virtual interfaces reach more than one gateway; no link is written",
                     d.address
-                )),
-                _ => say(&mut notes, format!(
-                    "{}: no private virtual interface reaches a VPC; no link is written",
-                    d.address
-                )),
+                ),
+                ),
+                _ => say(
+                    &mut notes,
+                    format!(
+                        "{}: no private virtual interface reaches a VPC; no link is written",
+                        d.address
+                    ),
+                ),
             }
         }
 
@@ -261,10 +283,13 @@ impl<'a> Hybrid<'a> {
         // Notes on gateways, in the order of the state.
         for g in ids.of_type("aws_vpn_gateway") {
             if unattached.iter().any(|u| std::ptr::eq(*u, *g)) {
-                say(&mut notes, format!(
-                    "{}: not attached to a VPC of the state; nothing is reached through it",
-                    g.address
-                ));
+                say(
+                    &mut notes,
+                    format!(
+                        "{}: not attached to a VPC of the state; nothing is reached through it",
+                        g.address
+                    ),
+                );
                 continue;
             }
             let i = gateways
@@ -272,10 +297,13 @@ impl<'a> Hybrid<'a> {
                 .position(|x| std::ptr::eq(x.resource, *g))
                 .expect("attached");
             match far[i] {
-                None => say(&mut notes, format!(
-                    "{}: no connection in the state; nothing is reached through it",
-                    g.address
-                )),
+                None => say(
+                    &mut notes,
+                    format!(
+                        "{}: no connection in the state; nothing is reached through it",
+                        g.address
+                    ),
+                ),
                 Some(root) if root != i => notes.push(vec![
                     Piece::Text(format!(
                         "{}: shares a customer gateway with {}; both reach the network ",
@@ -284,6 +312,21 @@ impl<'a> Hybrid<'a> {
                     Piece::Name(gateways[root].resource.address.clone()),
                 ]),
                 Some(_) => {}
+            }
+        }
+        for cg in ids.of_type("aws_customer_gateway") {
+            let used = conns.iter().any(|c| match &c.via {
+                Via::Vpn { customer, .. } => std::ptr::eq(*customer, *cg),
+                Via::DirectConnect => false,
+            });
+            if !used {
+                say(
+                    &mut notes,
+                    format!(
+                        "{}: no VPN connection ends on a VPC through it; no network is written",
+                        cg.address
+                    ),
+                );
             }
         }
         // Connections whose destinations the state does not give: in the order of their
@@ -298,11 +341,14 @@ impl<'a> Hybrid<'a> {
             let of_gateway: Vec<&Conn> = conns.iter().filter(|c| c.gateway == g).collect();
             if of_gateway.len() > 1 {
                 for c in of_gateway.iter().filter(|c| c.is_dynamic()) {
-                    say(&mut notes, format!(
-                        "{}: BGP; which destinations it carries is not in the state, so no \
+                    say(
+                        &mut notes,
+                        format!(
+                            "{}: BGP; which destinations it carries is not in the state, so no \
                          route names it",
-                        c.resource.address
-                    ));
+                            c.resource.address
+                        ),
+                    );
                 }
             }
         }
@@ -318,9 +364,7 @@ impl<'a> Hybrid<'a> {
             }
         }
 
-        let custom = TGW_ROUTE_TYPES
-            .iter()
-            .any(|t| !ids.of_type(t).is_empty());
+        let custom = TGW_ROUTE_TYPES.iter().any(|t| !ids.of_type(t).is_empty());
         let mut tgws = HashMap::new();
         for t in ids.of_type("aws_ec2_transit_gateway") {
             let Some(id) = t.id() else { continue };
@@ -358,17 +402,22 @@ impl<'a> Hybrid<'a> {
                         .flag("transit_gateway_default_route_table_propagation")
                         != Some(true)
             }) {
-                Some("an attachment is not associated with or propagated to the default route table")
+                Some(
+                    "an attachment is not associated with or propagated to the default route table",
+                )
             } else if custom {
                 Some("the state has its own route tables or routes")
             } else {
                 None
             };
             if let Some(why) = why {
-                say(&mut notes, format!(
+                say(
+                    &mut notes,
+                    format!(
                     "{}: {why}; which attachment reaches which is not proven, so no route names it",
                     t.address
-                ));
+                ),
+                );
             }
             tgws.insert(id, Tgw { per_vpc, why });
         }
@@ -419,7 +468,10 @@ pub(super) fn sides<'a>(ids: &Ids<'a>, pcx: &'a Resource) -> Option<Sides<'a>> {
         Some(vpc) => Peer::Vpc(vpc),
         None => Peer::Outside(peer),
     };
-    Some(Sides { requester, accepter })
+    Some(Sides {
+        requester,
+        accepter,
+    })
 }
 
 // ---- the rules of the registry --------------------------------------------------------------
@@ -431,7 +483,10 @@ pub(super) fn vpn_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
     let Some(i) = hy.gateway_index(r) else {
         return Ok(());
     };
-    if hy.far_of(i).is_none_or(|far| !std::ptr::eq(far.resource, r)) {
+    if hy
+        .far_of(i)
+        .is_none_or(|far| !std::ptr::eq(far.resource, r))
+    {
         return Ok(());
     }
     p.declare(r, Ty::Network, Vec::new());
@@ -457,7 +512,11 @@ pub(super) fn customer_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), Bui
         _ => None,
     });
     if let Some(far) = far {
-        p.declare(r, Ty::Network, vec![Field::PartOf(far.resource.address.clone())]);
+        p.declare(
+            r,
+            Ty::Network,
+            vec![Field::PartOf(far.resource.address.clone())],
+        );
     }
     Ok(())
 }
@@ -492,7 +551,9 @@ pub(super) fn direct_connect(r: &Resource, p: &mut Pass<'_>) -> Result<(), Build
     let Some(c) = hy.conn(r) else {
         return Ok(());
     };
-    let far = hy.far_of(c.gateway).expect("a gateway with a connection has a far side");
+    let far = hy
+        .far_of(c.gateway)
+        .expect("a gateway with a connection has a far side");
     let location = p.location(require(r, "location")?);
     p.declare(
         r,
@@ -535,7 +596,10 @@ pub(super) fn peering(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> 
         vec![
             Field::Type("peering"),
             Field::In(vec![region]),
-            Field::Between(vec![Target::Resource(sides.requester.address.clone()), accepter]),
+            Field::Between(vec![
+                Target::Resource(sides.requester.address.clone()),
+                accepter,
+            ]),
         ],
     );
     Ok(())
@@ -617,7 +681,13 @@ fn via_gateway(
     let g = hy.gateway_index(target)?;
     let far = hy.far_of(g)?;
     if hy.gateways[g].vpc.id() != subnet.attrs.text("vpc_id") {
-        skipped(p, subnet, cidr, target, "the gateway is attached to another VPC".into());
+        skipped(
+            p,
+            subnet,
+            cidr,
+            target,
+            "the gateway is attached to another VPC".into(),
+        );
         return None;
     }
     let far = far.resource.address.clone();
@@ -635,7 +705,15 @@ fn via_gateway(
         match conns.as_slice() {
             // The gateway's only connection, and a BGP one: traffic for the route can leave the
             // gateway by no other way. That it is advertised is assumed, and noted.
-            [only] if matches!(only.via, Via::Vpn { static_cidrs: None, .. }) => {
+            [only]
+                if matches!(
+                    only.via,
+                    Via::Vpn {
+                        static_cidrs: None,
+                        ..
+                    }
+                ) =>
+            {
                 hops = vec![*only];
                 may_add.clear();
                 skipped(
@@ -649,7 +727,13 @@ fn via_gateway(
                     ),
                 );
             }
-            _ => skipped(p, subnet, cidr, target, "no connection is proven to carry it".into()),
+            _ => skipped(
+                p,
+                subnet,
+                cidr,
+                target,
+                "no connection is proven to carry it".into(),
+            ),
         }
     }
     let addresses = |cs: &[&Conn]| cs.iter().map(|c| c.resource.address.clone()).collect();
@@ -677,7 +761,13 @@ fn via_peering(
         _ => None,
     });
     let Some(other) = other else {
-        skipped(p, subnet, cidr, target, "the subnet's VPC is not a side of the peering".into());
+        skipped(
+            p,
+            subnet,
+            cidr,
+            target,
+            "the subnet's VPC is not a side of the peering".into(),
+        );
         return None;
     };
     let hop = vec![target.address.clone()];
@@ -772,7 +862,9 @@ fn via_transit_gateway(
                 subnet,
                 cidr,
                 target,
-                format!("{cidr} is not the CIDR of one network of another attached VPC in the state"),
+                format!(
+                    "{cidr} is not the CIDR of one network of another attached VPC in the state"
+                ),
             );
             None
         }
@@ -781,10 +873,9 @@ fn via_transit_gateway(
 
 /// The VPCs and the subnets of the VPCs `vpcs` whose CIDR is exactly `cidr`.
 fn exact<'a>(ids: &Ids<'a>, cidr: &str, vpcs: &[&str]) -> Vec<&'a Resource> {
-    let vpc_list = ids
-        .of_type("aws_vpc")
-        .iter()
-        .filter(|v| v.attrs.text("cidr_block") == Some(cidr) && v.id().is_some_and(|i| vpcs.contains(&i)));
+    let vpc_list = ids.of_type("aws_vpc").iter().filter(|v| {
+        v.attrs.text("cidr_block") == Some(cidr) && v.id().is_some_and(|i| vpcs.contains(&i))
+    });
     let subnet_list = ids.of_type("aws_subnet").iter().filter(|s| {
         s.attrs.text("cidr_block") == Some(cidr)
             && s.attrs.text("vpc_id").is_some_and(|i| vpcs.contains(&i))
@@ -811,7 +902,9 @@ pub(super) fn propagation_notes(
         }
     }
     for g in gateways {
-        let name = ids.by_id(g).map_or_else(|| g.to_string(), |r| r.address.to_string());
+        let name = ids
+            .by_id(g)
+            .map_or_else(|| g.to_string(), |r| r.address.to_string());
         p.note(format!(
             "{}: routes propagated from {name} are not in the state; write their keys by hand",
             subnet.address

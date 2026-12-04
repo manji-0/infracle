@@ -188,7 +188,10 @@ pub enum RouteKey {
     Default,
     Network(Address),
     /// A destination CIDR behind the far side `far` of a VPN gateway.
-    Cidr { far: Address, cidr: String },
+    Cidr {
+        far: Address,
+        cidr: String,
+    },
     /// The VPC of a peering that the state does not have, by its id.
     Foreign(String),
 }
@@ -256,7 +259,10 @@ pub enum Identity {
     Place(Place),
     Internet,
     /// A destination CIDR behind the far side `far`, which has no resource of its own.
-    Cidr { far: Address, cidr: String },
+    Cidr {
+        far: Address,
+        cidr: String,
+    },
     /// The VPC of a peering that the state does not have, by its id.
     Foreign(String),
     /// One member of a Multi-AZ role, which the role's resource backs.
@@ -361,17 +367,15 @@ pub struct Skeleton {
 impl Skeleton {
     /// The declaration written for a resource.
     pub fn decl(&self, address: &Address) -> Option<&Decl> {
-        self.decls
-            .iter()
-            .find(|d| d.address() == Some(address))
+        self.decls.iter().find(|d| d.address() == Some(address))
     }
 
     /// The declarations that fulfil `role` and that no single resource backs: the primary and
     /// the standby of a Multi-AZ database.
     pub fn parts_of<'a>(&'a self, role: &'a Address) -> impl Iterator<Item = &'a Decl> {
-        self.decls
-            .iter()
-            .filter(move |d| d.identity == Identity::Part && d.fulfils().iter().any(|f| &f.role == role))
+        self.decls.iter().filter(move |d| {
+            d.identity == Identity::Part && d.fulfils().iter().any(|f| &f.role == role)
+        })
     }
 
     /// The presets the declarations use, for the `import` line.

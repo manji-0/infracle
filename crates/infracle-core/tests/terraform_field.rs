@@ -161,7 +161,10 @@ const B: Network = { label: "b" }
 #[test]
 fn only_a_network_takes_a_cidr() {
     for (decl, body) in [
-        ("Component", r#"{ label: "x", scope: "global", cidr: "10.0.0.0/8" }"#),
+        (
+            "Component",
+            r#"{ label: "x", scope: "global", cidr: "10.0.0.0/8" }"#,
+        ),
         ("Role", r#"{ label: "x", cidr: "10.0.0.0/8" }"#),
         (
             "Link",
@@ -183,5 +186,8 @@ fn only_a_network_takes_a_cidr() {
 #[test]
 fn the_cidr_is_a_quoted_string() {
     let (_, out) = load_text("const A: Network = { label: \"a\", cidr: 3 }\n");
-    assert!(out.iter().any(|d| d.starts_with("InvalidClause@1:")), "{out:?}");
+    assert!(
+        out.iter().any(|d| d.starts_with("InvalidClause@1:")),
+        "{out:?}"
+    );
 }
