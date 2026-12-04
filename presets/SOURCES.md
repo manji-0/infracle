@@ -108,3 +108,21 @@ Conventions:
 - **Compute Engine single instance** is split by machine family (memory-optimized 99.95% vs all other 99.9%), and multi-zone and load balancing are split by Network Service Tier (Premium 99.99% vs Standard 99.9%).
 - **Cloud Run GPU** has two rows (zonal redundancy 99.95%, none 99.5%); both are components, labelled by configuration.
 - **Type words**: Spanner is `rdbms`; SNS is `pubsub`; ECS/Fargate task and Cloud Run are `container`; Cloud Run functions is `function`.
+
+## 4. Constraints
+
+Added 2026-12-04 (docs/presets.md#プリセットが持つ制約). A constraint rests either on words of the quote or unit in section 1, or on what the product is by definition. Every component preset also fixes its `type`.
+
+| Constraint | Presets | Basis |
+|---|---|---|
+| `in: Zone` | aws.ElbSingleAz, aws.AuroraSingleAz, aws.ElastiCacheSingleAz | quote: "deployed in only one AZ", "deployed to one AZ", "Single-AZ Configuration" |
+| `in: Zone` | aws.S3ExpressOneZone | unit: "the AWS Availability Zone (AZ)" |
+| `in: Zone` | aws.S3OneZoneIa, gcp.GcsRapidZonal, gcp.GkeZonalControlPlane, gcp.MemorystoreClusterSingleZone | the product name: One Zone, "zonal location", "Zonal Cluster", "Single-Zone" |
+| `in: Zone` | aws.Ec2Instance, aws.RdsSingleAz, aws.EcsTask, gcp.GceInstance, gcp.GceMemoryOptimizedInstance | definition: one instance, one Single-DB instance, one task or pod runs in one zone |
+| `in: Region` | aws.DynamoDb, aws.Lambda, aws.ApiGateway, aws.Sqs, aws.Sns, gcp.CloudNat | quote: "for each AWS region", "NAT gateway for a Region" |
+| `in: Region` | aws.S3Standard, aws.S3StandardIa | unit: "storage class in the AWS Region" |
+| `in: Region` | gcp.SpannerRegional, gcp.GcsStandardRegional, gcp.GcsColdRegional, gcp.FirestoreRegional | the product name: "Regional Instance", "regional location", "Firestore Regional" |
+| `in: Region` | aws.ElastiCacheServerless, aws.EksControlPlane, aws.EksProvisionedControlPlane, gcp.CloudRun, gcp.CloudRunGpuZonalRedundancy, gcp.CloudFunctions | definition: a regional managed service; the quote names no zone |
+| `mode: "failover"` | aws.RdsMultiAz, aws.AuroraMultiAz, gcp.CloudSqlEnterpriseHa | definition: one writer and standbys it fails over to ("Multi-AZ DB Instance", "Multi-AZ Cluster", "high availability (HA)") |
+
+Not constrained, with the reason: aws.NatGateway (the quote says only "each NAT Gateway"), aws.ElastiCacheMultiAz and gcp.MemorystoreClusterMultiZone (cluster configurations have a primary per shard), gcp.CloudSqlEnterprisePlusHa (its SLA also covers read pools), gcp.CloudRunGpu and gcp.MemorystoreRedisStandard (placement depends on the configuration), and the global or multi-region presets.

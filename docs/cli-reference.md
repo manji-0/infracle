@@ -278,10 +278,16 @@ blast radius (one basic event down at a time):
 `infracle presets [<module>]` は、`import` で読める組み込みの `interface` を一覧します。モジュールを省くと、すべてのモジュールを出します。モデルは読みません。`bounds:` 行も出しません。
 
 ```text
-<module>.<Id>  extends <Type>  "<label>"  <name> = <value>...  source = "<source>"  asOf = "<date>"
+<module>.<Id>  extends <Type>  "<label>"  <field>...  source = "<source>"  asOf = "<date>"
+```
+
+例:
+
+```text
+aws.Ec2Instance  extends Component  "EC2 単一インスタンス"  type: "vm"  sla = 99.5  in: Zone  source = "https://aws.amazon.com/compute/sla/"  asOf = "2026-12-03"
 ```
 
 - 1 つの `interface` が 1 行です。モジュールの順、ファイルの順に並びます。
-- 既定値は、`label`、`source`、`asOf` を除いて、書かれた順に出ます。`source` と `asOf` は最後です。ラベルは `extends` の次に出ます。
+- `<field>` は既定値 `name = value` か制約 `name: constraint` で、`label`、`source`、`asOf` を除いて、書かれた順に出ます。`source` と `asOf` は最後です。ラベルは `extends` の次に出ます。
 - `interface` がなければ `no built-in interfaces` を出します。終了コードは 0 です。
 - 組み込みモジュールにない名前は、標準エラー出力に理由を出して終了コード 1 です。

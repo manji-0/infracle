@@ -96,7 +96,6 @@ export interface ElastiCacheServerless extends Component {
 export interface ElastiCacheMultiAz extends Role {
   label = "ElastiCache (Valkey / Redis OSS) Multi-AZ 構成"
   sla = 99.99
-  mode: "failover"
   source = "https://aws.amazon.com/elasticache/sla/"
   asOf = "2026-12-03"
 }
@@ -188,7 +187,6 @@ export interface NatGateway extends Component {
   label = "NAT Gateway"
   type: "nat"
   sla = 99.9
-  in: Zone
   source = "https://aws.amazon.com/vpc/sla/"
   asOf = "2026-12-03"
 }

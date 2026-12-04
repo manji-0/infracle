@@ -1,7 +1,7 @@
 # 文法の整理: 関係を宣言の節にする
 
 <!-- constrained-by ./design.md#言語 -->
-<!-- constrained-by ./language-reference.md#宣言 -->
+<!-- constrained-by ./language-reference.md#型と宣言 -->
 
 この文書は、関係の書き方を述語から宣言の節へ移し、時間を引用符なしで書く変更を定めます。
 

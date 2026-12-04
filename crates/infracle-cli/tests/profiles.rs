@@ -170,3 +170,64 @@ survives(Svc, LoseDb1)
         infracle(&["verify", &implied]).stdout
     );
 }
+
+/// Every built-in preset that constrains `in`, placed once where it belongs and once where it
+/// does not: the first gives no error, the second exactly one, on its own line.
+#[test]
+fn every_placement_constraint_accepts_its_level_and_rejects_the_other() {
+    for module in ["aws", "gcp"] {
+        let listing = infracle(&["presets", module]).stdout;
+        let constrained: Vec<(String, &str)> = listing
+            .lines()
+            .filter_map(|line| {
+                let name = line
+                    .split_whitespace()
+                    .next()?
+                    .split('.')
+                    .nth(1)?
+                    .to_string();
+                let level = if line.contains("  in: Zone") {
+                    "Zone"
+                } else if line.contains("  in: Region") {
+                    "Region"
+                } else {
+                    return None;
+                };
+                Some((name, level))
+            })
+            .collect();
+        assert!(constrained.len() > 10, "{module}: {listing}");
+        let names: Vec<&str> = constrained.iter().map(|(n, _)| n.as_str()).collect();
+        let mut text = format!(
+            "import {{ {} }} from \"{module}\"\n{ZONES}{PLACES}",
+            names.join(", ")
+        );
+        let mut bad_lines = Vec::new();
+        for (name, level) in &constrained {
+            let (right, wrong) = if *level == "Zone" {
+                ("Az1", "Tokyo")
+            } else {
+                ("Tokyo", "Az1")
+            };
+            text += &format!(
+                "const Ok{name}: {name} = {{ label: \"ok\", in: {right}, fulfils: Tier }}\n"
+            );
+            text += &format!(
+                "const Bad{name}: {name} = {{ label: \"bad\", in: {wrong}, fulfils: Tier }}\n"
+            );
+            bad_lines.push(text.lines().count());
+        }
+        let (_dir, path) = fixture(&text);
+        let run = infracle(&["check", &path]);
+        let errors: Vec<usize> = run
+            .stdout
+            .lines()
+            .filter(|l| l.contains("error["))
+            .map(|l| {
+                assert!(l.contains("error[TypeMismatch]"), "{module}: {l}");
+                l.split(':').nth(1).unwrap().parse().unwrap()
+            })
+            .collect();
+        assert_eq!(errors, bad_lines, "{module}: {}", run.stdout);
+    }
+}

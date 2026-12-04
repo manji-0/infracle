@@ -186,7 +186,6 @@ export interface CloudFunctions extends Component {
 export interface MemorystoreClusterMultiZone extends Role {
   label = "Memorystore for Redis Cluster / Valkey HA (複数ゾーン)"
   sla = 99.99
-  mode: "failover"
   source = "https://cloud.google.com/memorystore/sla"
   asOf = "2026-12-03"
 }

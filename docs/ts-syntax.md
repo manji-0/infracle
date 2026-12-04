@@ -247,7 +247,7 @@ const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1
 ### 出力と移行
 
 - **コマンドの出力の見出しは変えません。** `service Checkout "注文確定"`、`property NoSplitBrain: ...` などです。出力は読み手の言葉で、書く記法とは別だからです。検証の「違ってよいもの」を、行と列の番号、検査名と項目名の綴り (`meetsRto` など、`.over("zone")`)、構文を引用する診断の文面に限るためにも、見出しは同じでなければなりません。
-- **`infracle presets` の 1 行の形は `<module>.<Id>  extends <Type>  "<label>"  <name> = <value>...  source = "..."  asOf = "..."` です。** 比較スクリプトは、前の形をこの形へ書き換えてから照合します。
+- **`infracle presets` の 1 行の形は `<module>.<Id>  extends <Type>  "<label>"  <name> = <value> か <name>: <constraint>...  source = "..."  asOf = "..."` です。** 項目は `interface` に書いた順に並びます。比較スクリプトは、前の形をこの形へ書き換え、2 段目で足した制約を新しい一覧から除いてから照合します。
 - **移行スクリプトは、組み込みの型の名前と同じ Id のプロファイルに `Profile` を足します。** 例: `profile Zone` は `interface ZoneProfile`。衝突しない場合は Id をそのまま使います。
 - **ドメインの階層は、`interface` で作ります。** `level rack` は `interface Rack extends Domain { level: "rack" }` と `const R1: Rack = { ... }` に移ります。`level zone` と `level region` は、組み込みの `Zone` と `Region` です。
 - **照合用の出力ファイルは、プロトタイプの綴りのままです。** プロトタイプは新しい記法を読み、内部では前の名前 (`max_repair`、`meets_rto`) を使って出力します。そのため、`scripts/gen-oracle.sh` で作り直しても `crates/infracle-cli/tests/oracle/` は 1 バイトも変わりません。テストは、検査名と `.over("zone")` を前の綴りへ戻して照合します。

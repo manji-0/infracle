@@ -64,12 +64,12 @@ const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", s
 
 <!-- constrained-by ./design.md#slaslo見積もりの区別 -->
 
-プリセットに入れるのは、ベンダーが SLA の文書で約束している値と、`type` だけです。
+プリセットに入れるのは、ベンダーが SLA の文書で約束している値と、`type` と、SLA が対象とする構成の形を表す制約です。
 
 | 項目 | 入れるか | 理由 |
 |---|---|---|
 | `sla` | 入れる | SLA の文書に月間稼働率として書かれている |
-| `type` | 入れる | 種別の名前で、計算は読まない |
+| `type` | 制約として入れる | 種別の名前で、計算は読まない。宣言で別の種別を書く取り違えを止める |
 | `source`、`asOf` | 必ず入れる | 改定に追従するための出典と確認日 |
 | `estimate`、`mtbf`、`mttr` | 入れない | ベンダーは公表していない。推測で埋めると、根拠のない数値が判定に混ざる |
 | `switchover`、`needs` | 入れない | 構成で決まる値で、契約値ではない。フェイルオーバー時間の「典型値」も保証ではない |
@@ -84,18 +84,20 @@ const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", s
 | 制約 | 付けるプリセット | 止める誤り |
 |---|---|---|
 | `type: "..."` | 部品のプリセットすべて | `Ec2Instance` に `type: "rdbms"` と書くような、種別の取り違え |
-| `in: Zone` | 1 つのゾーンで動く部品: `Ec2Instance`、`ElbSingleAz`、`RdsSingleAz`、`AuroraSingleAz`、`ElastiCacheSingleAz`、`S3ExpressOneZone`、`S3OneZoneIa`、`EcsTask`、`NatGateway`、`GceInstance`、`GceMemoryOptimizedInstance`、`GcsRapidZonal`、`GkeZonalControlPlane`、`MemorystoreClusterSingleZone` | ゾーン単位の部品をリージョンに置き、ゾーン障害を見落とす |
+| `in: Zone` | 1 つのゾーンで動く部品: `Ec2Instance`、`ElbSingleAz`、`RdsSingleAz`、`AuroraSingleAz`、`ElastiCacheSingleAz`、`S3ExpressOneZone`、`S3OneZoneIa`、`EcsTask`、`GceInstance`、`GceMemoryOptimizedInstance`、`GcsRapidZonal`、`GkeZonalControlPlane`、`MemorystoreClusterSingleZone` | ゾーン単位の部品をリージョンに置き、ゾーン障害を見落とす |
 | `in: Region` | リージョン単位の部品: `DynamoDb`、`ElastiCacheServerless`、`S3Standard`、`S3StandardIa`、`Lambda`、`ApiGateway`、`Sqs`、`Sns`、`EksControlPlane`、`EksProvisionedControlPlane`、`SpannerRegional`、`GcsStandardRegional`、`GcsColdRegional`、`CloudRun`、`CloudRunGpuZonalRedundancy`、`CloudFunctions`、`FirestoreRegional`、`CloudNat` | リージョン単位の部品をゾーンに置き、1 ゾーンの障害で止まると誤って判定する |
-| `mode: "failover"` | 主系と待機系で動くロール: `RdsMultiAz`、`AuroraMultiAz`、`ElastiCacheMultiAz`、`CloudSqlEnterpriseHa`、`MemorystoreClusterMultiZone` | フェイルオーバーの構成を、全員が同時に動く冗長として計算する。宣言で `mode` を省くと `"failover"` になる |
+| `mode: "failover"` | 書き込み先が 1 つで、待機系へ切り替わるロール: `RdsMultiAz`、`AuroraMultiAz`、`CloudSqlEnterpriseHa` | フェイルオーバーの構成を、全員が同時に動く冗長として計算する。宣言で `mode` を省くと `"failover"` になる |
 
 次のプリセットには、置き場所の制約を付けていません。
 
 - グローバルな部品 (`Route53HostedZone`、`CloudDns`、`CloudFront`、`CloudLoadBalancing`、`CloudLoadBalancingStandardTier`、`PubSub`) と、複数リージョンの部品 (`GcsStandardMultiRegion`、`GcsColdMultiRegion`)。ゾーンにもリージョンにも当てはまらないため。
 - 置き場所が構成で決まる部品 (`CloudRunGpu`、`MemorystoreRedisStandard`)。前者はゾーン冗長のない GPU サービスで、後者は別ゾーンにレプリカを持つインスタンスで、どちらの型とも決めきれないため。
+- `NatGateway` の置き場所。SLA の文面は「each NAT Gateway」だけで、ゾーン単位とは限らないため。
 - `CloudSqlEnterprisePlusHa` の `mode`。SLA の対象に、フェイルオーバーしない読み取りプールが含まれるため。
+- `ElastiCacheMultiAz` と `MemorystoreClusterMultiZone` の `mode`。シャードごとに主系を持つクラスター構成を含み、書き込み先が 1 つとは限らないため。
 - 複数ゾーンのロール (`Ec2MultiAz` など) の「`mode` を持たない」こと。今の制約は「値がこれと等しい」しか書けず、項目がないことを求められないため。
 
-この制約を足したとき、どのサンプルも制約に反しませんでした。
+制約ごとの根拠 (SLA の文面の語か、製品の定義か) は [SOURCES.md](../presets/SOURCES.md#4-constraints) にあります。この制約を足したとき、どのサンプルも制約に反しませんでした。
 
 ### 値の確かめ方
 
