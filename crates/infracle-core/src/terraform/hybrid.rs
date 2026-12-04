@@ -1,0 +1,957 @@
+//! Hybrid connections and connections between VPCs (docs/terraform.md, T2): VPN gateways,
+//! customer gateways, Site-to-Site VPN, Direct Connect, VPC peering and Transit Gateway.
+//!
+//! The rule is the one of the whole generator: a link or a route hop is written only when ids in
+//! the state prove it. What the state cannot prove goes into a note. [`Hybrid::analyze`] reads
+//! the state once for everything the rules share (which gateway a connection ends on, which
+//! gateways share a far side, what a Transit Gateway's default route table proves). The rules
+//! of the [registry](super::registry) and [`route`] read it, so `import` and `drift` get the
+//! same answer.
+
+use super::build::{require, BuildError, Ids, Pass, Piece};
+use super::skeleton::{Field, Identity, Preset, RouteEntry, RouteKey, Target, Ty};
+use super::state::{Address, Resource};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// A VPN gateway attached to a VPC of the state.
+struct Gateway<'a> {
+    resource: &'a Resource,
+    vpc: &'a Resource,
+}
+
+/// How a connection reaches the far side.
+enum Via<'a> {
+    Vpn {
+        customer: &'a Resource,
+        /// The destinations the connection's static routes carry; `None` for BGP.
+        static_cidrs: Option<Vec<&'a str>>,
+    },
+    DirectConnect,
+}
+
+/// A VPN or Direct Connect connection that ends on a gateway attached to a VPC.
+pub(super) struct Conn<'a> {
+    pub resource: &'a Resource,
+    gateway: usize,
+    via: Via<'a>,
+}
+
+impl Conn<'_> {
+    /// Which destinations it carries is not in the state: BGP, or a dedicated line.
+    fn is_dynamic(&self) -> bool {
+        matches!(
+            self.via,
+            Via::DirectConnect
+                | Via::Vpn {
+                    static_cidrs: None,
+                    ..
+                }
+        )
+    }
+
+    fn carries_statically(&self, cidr: &str) -> bool {
+        matches!(&self.via, Via::Vpn { static_cidrs: Some(c), .. } if c.contains(&cidr))
+    }
+}
+
+/// What a Transit Gateway's default route table proves.
+pub(super) struct Tgw<'a> {
+    /// The subnets the attachments of each VPC use, in the order of the state.
+    per_vpc: Vec<(&'a str, Vec<&'a Resource>)>,
+    /// Why the state does not prove which attachment reaches which. `None`: all reach all.
+    why: Option<&'static str>,
+}
+
+/// The two sides of a VPC peering.
+pub(super) struct Sides<'a> {
+    pub requester: &'a Resource,
+    pub accepter: Peer<'a>,
+}
+
+pub(super) enum Peer<'a> {
+    Vpc(&'a Resource),
+    /// A VPC the state does not have, by its id.
+    Outside(&'a str),
+}
+
+pub(super) struct Hybrid<'a> {
+    gateways: Vec<Gateway<'a>>,
+    /// The connections that are kept: VPN connections in the order of the state, then Direct
+    /// Connect connections.
+    conns: Vec<Conn<'a>>,
+    /// The gateway each gateway reaches the far side through: the first of the gateways that
+    /// share a customer gateway. `None` for a gateway with no connection.
+    far: Vec<Option<usize>>,
+    tgws: HashMap<&'a str, Tgw<'a>>,
+}
+
+const TGW_ROUTE_TYPES: [&str; 4] = [
+    "aws_ec2_transit_gateway_route_table",
+    "aws_ec2_transit_gateway_route",
+    "aws_ec2_transit_gateway_route_table_association",
+    "aws_ec2_transit_gateway_route_table_propagation",
+];
+
+fn text(name: &str) -> Vec<Piece> {
+    vec![Piece::Text(name.to_string())]
+}
+
+impl<'a> Hybrid<'a> {
+    /// Reads the state. The notes that say what is left out come with it, in the order the
+    /// prototype writes them: connections, gateways, the far sides, peerings, Transit Gateways.
+    pub(super) fn analyze(ids: &Ids<'a>) -> (Hybrid<'a>, Vec<Vec<Piece>>) {
+        let mut notes: Vec<Vec<Piece>> = Vec::new();
+        let say = |notes: &mut Vec<Vec<Piece>>, s: String| notes.push(text(&s));
+
+        // The gateways that are attached to a VPC of the state: by `vpc_id`, or by an
+        // attachment. Two VPCs for one gateway prove neither.
+        let mut gateways = Vec::new();
+        let mut unattached = Vec::new();
+        for g in ids.of_type("aws_vpn_gateway") {
+            let mut vpcs: BTreeSet<&str> = g.attrs.text("vpc_id").into_iter().collect();
+            for a in ids.of_type("aws_vpn_gateway_attachment") {
+                if a.attrs.text("vpn_gateway_id") == g.id() {
+                    vpcs.extend(a.attrs.text("vpc_id"));
+                }
+            }
+            let vpc = match vpcs.iter().collect::<Vec<_>>().as_slice() {
+                [only] => ids.by_id(only).filter(|v| v.tf_type == "aws_vpc"),
+                _ => None,
+            };
+            match vpc {
+                Some(vpc) => gateways.push(Gateway { resource: g, vpc }),
+                None => unattached.push(*g),
+            }
+        }
+        let gateway_of = |id: Option<&str>| {
+            id.and_then(|id| gateways.iter().position(|g| g.resource.id() == Some(id)))
+        };
+
+        let mut conns = Vec::new();
+        for c in ids.of_type("aws_vpn_connection") {
+            if c.attrs.text("transit_gateway_id").is_some() {
+                say(
+                    &mut notes,
+                    format!(
+                        "{}: ends on a Transit Gateway, not on a VPC; not modeled yet",
+                        c.address
+                    ),
+                );
+                continue;
+            }
+            let Some(gateway) = gateway_of(c.attrs.text("vpn_gateway_id")) else {
+                say(
+                    &mut notes,
+                    format!(
+                        "{}: its virtual private gateway is not attached to a VPC in the state",
+                        c.address
+                    ),
+                );
+                continue;
+            };
+            let customer = c
+                .attrs
+                .text("customer_gateway_id")
+                .and_then(|id| ids.by_id(id))
+                .filter(|r| r.tf_type == "aws_customer_gateway");
+            let Some(customer) = customer else {
+                say(
+                    &mut notes,
+                    format!(
+                        "{}: its customer gateway is not in the state; no link is written",
+                        c.address
+                    ),
+                );
+                continue;
+            };
+            // Only what the connection itself lists is a static route: an
+            // `aws_vpn_connection_route` the connection does not list proves nothing.
+            let static_cidrs = (c.attrs.flag("static_routes_only") == Some(true)).then(|| {
+                c.attrs
+                    .blocks("routes")
+                    .into_iter()
+                    .filter_map(|r| r.text("destination_cidr_block"))
+                    .collect()
+            });
+            conns.push(Conn {
+                resource: c,
+                gateway,
+                via: Via::Vpn {
+                    customer,
+                    static_cidrs,
+                },
+            });
+        }
+
+        // Direct Connect: a connection reaches a gateway through its private virtual
+        // interfaces, directly or by a Direct Connect gateway.
+        let mut dx_gateways: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        for a in ids.of_type("aws_dx_gateway_association") {
+            if let (Some(dx), Some(vgw)) = (
+                a.attrs.text("dx_gateway_id"),
+                a.attrs.text("associated_gateway_id"),
+            ) {
+                if gateway_of(Some(vgw)).is_some() {
+                    dx_gateways.entry(dx).or_default().insert(vgw);
+                }
+            }
+        }
+        let mut reached: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        for vif in ids.of_type("aws_dx_private_virtual_interface") {
+            let Some(connection) = vif.attrs.text("connection_id") else {
+                continue;
+            };
+            let gws: BTreeSet<&str> = match vif.attrs.text("vpn_gateway_id") {
+                Some(g) => [g].into(),
+                None => vif
+                    .attrs
+                    .text("dx_gateway_id")
+                    .and_then(|d| dx_gateways.get(d))
+                    .cloned()
+                    .unwrap_or_default(),
+            };
+            reached
+                .entry(connection)
+                .or_default()
+                .extend(gws.into_iter().filter(|g| gateway_of(Some(g)).is_some()));
+        }
+        for vif in ids.of_type("aws_dx_transit_virtual_interface") {
+            say(
+                &mut notes,
+                format!(
+                    "{}: a transit virtual interface ends on a Transit Gateway; not modeled yet",
+                    vif.address
+                ),
+            );
+        }
+        for d in ids.of_type("aws_dx_connection") {
+            let gws = d.id().and_then(|id| reached.get(id));
+            match gws.map(|g| g.iter().collect::<Vec<_>>()).as_deref() {
+                Some([only]) => conns.push(Conn {
+                    resource: d,
+                    gateway: gateway_of(Some(only)).expect("reached gateways are attached"),
+                    via: Via::DirectConnect,
+                }),
+                Some([_, _, ..]) => say(
+                    &mut notes,
+                    format!(
+                    "{}: its virtual interfaces reach more than one gateway; no link is written",
+                    d.address
+                ),
+                ),
+                _ => say(
+                    &mut notes,
+                    format!(
+                        "{}: no private virtual interface reaches a VPC; no link is written",
+                        d.address
+                    ),
+                ),
+            }
+        }
+
+        // The far side: gateways that share a customer gateway are one group. A customer
+        // gateway is one device, so what is behind it is behind every gateway it serves. The
+        // first gateway of the group, in the order of the state, stands for it.
+        let mut group: Vec<usize> = (0..gateways.len()).collect();
+        fn find(group: &[usize], mut g: usize) -> usize {
+            while group[g] != g {
+                g = group[g];
+            }
+            g
+        }
+        let mut first_gateway: HashMap<&Address, usize> = HashMap::new();
+        for c in &conns {
+            if let Via::Vpn { customer, .. } = &c.via {
+                match first_gateway.get(&customer.address) {
+                    Some(&first) => {
+                        let (a, b) = (find(&group, first), find(&group, c.gateway));
+                        if a != b {
+                            group[a.max(b)] = a.min(b);
+                        }
+                    }
+                    None => {
+                        first_gateway.insert(&customer.address, c.gateway);
+                    }
+                }
+            }
+        }
+        let with_conns: BTreeSet<usize> = conns.iter().map(|c| c.gateway).collect();
+        let far: Vec<Option<usize>> = (0..gateways.len())
+            .map(|g| with_conns.contains(&g).then(|| find(&group, g)))
+            .collect();
+
+        // Notes on gateways, in the order of the state.
+        for g in ids.of_type("aws_vpn_gateway") {
+            if unattached.iter().any(|u| std::ptr::eq(*u, *g)) {
+                say(
+                    &mut notes,
+                    format!(
+                        "{}: not attached to a VPC of the state; nothing is reached through it",
+                        g.address
+                    ),
+                );
+                continue;
+            }
+            let i = gateways
+                .iter()
+                .position(|x| std::ptr::eq(x.resource, *g))
+                .expect("attached");
+            match far[i] {
+                None => say(
+                    &mut notes,
+                    format!(
+                        "{}: no connection in the state; nothing is reached through it",
+                        g.address
+                    ),
+                ),
+                Some(root) if root != i => notes.push(vec![
+                    Piece::Text(format!(
+                        "{}: shares a customer gateway with {}; both reach the network ",
+                        g.address, gateways[root].resource.address
+                    )),
+                    Piece::Name(gateways[root].resource.address.clone()),
+                ]),
+                Some(_) => {}
+            }
+        }
+        for cg in ids.of_type("aws_customer_gateway") {
+            let used = conns.iter().any(|c| match &c.via {
+                Via::Vpn { customer, .. } => std::ptr::eq(*customer, *cg),
+                Via::DirectConnect => false,
+            });
+            if !used {
+                say(
+                    &mut notes,
+                    format!(
+                        "{}: no VPN connection ends on a VPC through it; no network is written",
+                        cg.address
+                    ),
+                );
+            }
+        }
+        // Connections whose destinations the state does not give: in the order of their
+        // gateways' first connection.
+        let mut order: Vec<usize> = Vec::new();
+        for c in &conns {
+            if !order.contains(&c.gateway) {
+                order.push(c.gateway);
+            }
+        }
+        for g in order {
+            let of_gateway: Vec<&Conn> = conns.iter().filter(|c| c.gateway == g).collect();
+            if of_gateway.len() > 1 {
+                for c in of_gateway.iter().filter(|c| c.is_dynamic()) {
+                    say(
+                        &mut notes,
+                        format!(
+                            "{}: BGP; which destinations it carries is not in the state, so no \
+                         route names it",
+                            c.resource.address
+                        ),
+                    );
+                }
+            }
+        }
+
+        for pcx in ids.of_type("aws_vpc_peering_connection") {
+            if sides(ids, pcx).is_none() {
+                let what = if pcx.attrs.text("peer_vpc_id").is_some() {
+                    "the requester VPC is not in the state"
+                } else {
+                    "the accepter VPC is not named"
+                };
+                say(&mut notes, format!("{}: {what}", pcx.address));
+            }
+        }
+
+        let custom = TGW_ROUTE_TYPES.iter().any(|t| !ids.of_type(t).is_empty());
+        let mut tgws = HashMap::new();
+        for t in ids.of_type("aws_ec2_transit_gateway") {
+            let Some(id) = t.id() else { continue };
+            let attachments: Vec<&&Resource> = ids
+                .of_type("aws_ec2_transit_gateway_vpc_attachment")
+                .iter()
+                .filter(|a| a.attrs.text("transit_gateway_id") == Some(id))
+                .collect();
+            let mut per_vpc: Vec<(&str, Vec<&Resource>)> = Vec::new();
+            for a in &attachments {
+                let Some(vpc) = a.attrs.text("vpc_id") else {
+                    continue;
+                };
+                let subnets = a
+                    .attrs
+                    .texts("subnet_ids")
+                    .into_iter()
+                    .filter_map(|s| ids.by_id(s))
+                    .filter(|s| s.tf_type == "aws_subnet");
+                match per_vpc.iter_mut().find(|(v, _)| *v == vpc) {
+                    Some((_, list)) => list.extend(subnets),
+                    None => per_vpc.push((vpc, subnets.collect())),
+                }
+            }
+            // A value the state does not hold is not proven.
+            let why = if t.attrs.text("default_route_table_association") != Some("enable")
+                || t.attrs.text("default_route_table_propagation") != Some("enable")
+            {
+                Some("default route table association or propagation is off")
+            } else if attachments.iter().any(|a| {
+                a.attrs
+                    .flag("transit_gateway_default_route_table_association")
+                    != Some(true)
+                    || a.attrs
+                        .flag("transit_gateway_default_route_table_propagation")
+                        != Some(true)
+            }) {
+                Some(
+                    "an attachment is not associated with or propagated to the default route table",
+                )
+            } else if custom {
+                Some("the state has its own route tables or routes")
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                say(
+                    &mut notes,
+                    format!(
+                    "{}: {why}; which attachment reaches which is not proven, so no route names it",
+                    t.address
+                ),
+                );
+            }
+            tgws.insert(id, Tgw { per_vpc, why });
+        }
+
+        (
+            Hybrid {
+                gateways,
+                conns,
+                far,
+                tgws,
+            },
+            notes,
+        )
+    }
+
+    fn gateway_index(&self, r: &Resource) -> Option<usize> {
+        self.gateways
+            .iter()
+            .position(|g| std::ptr::eq(g.resource, r))
+    }
+
+    fn conn(&self, r: &Resource) -> Option<&Conn<'a>> {
+        self.conns.iter().find(|c| std::ptr::eq(c.resource, r))
+    }
+
+    /// The gateway that stands for the far side of connections that end on gateway `g`.
+    fn far_of(&self, g: usize) -> Option<&Gateway<'a>> {
+        self.far[g].map(|root| &self.gateways[root])
+    }
+
+    fn conns_of(&self, g: usize) -> Vec<&Conn<'a>> {
+        self.conns.iter().filter(|c| c.gateway == g).collect()
+    }
+
+    fn tgw(&self, r: &Resource) -> Option<&Tgw<'a>> {
+        self.tgws.get(r.id()?)
+    }
+}
+
+/// The sides of a peering: the requester must be a VPC of the state. The accepter is a VPC of
+/// the state, or an id outside it.
+pub(super) fn sides<'a>(ids: &Ids<'a>, pcx: &'a Resource) -> Option<Sides<'a>> {
+    let requester = ids
+        .by_id(pcx.attrs.text("vpc_id")?)
+        .filter(|v| v.tf_type == "aws_vpc")?;
+    let peer = pcx.attrs.text("peer_vpc_id")?;
+    let accepter = match ids.by_id(peer).filter(|v| v.tf_type == "aws_vpc") {
+        Some(vpc) => Peer::Vpc(vpc),
+        None => Peer::Outside(peer),
+    };
+    Some(Sides {
+        requester,
+        accepter,
+    })
+}
+
+// ---- the rules of the registry --------------------------------------------------------------
+
+/// The network behind a VPN gateway: one for the gateways that share a customer gateway, written
+/// for the first of them. The destinations that routes name are part of it.
+pub(super) fn vpn_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let hy = p.hybrid;
+    let Some(i) = hy.gateway_index(r) else {
+        return Ok(());
+    };
+    if hy
+        .far_of(i)
+        .is_none_or(|far| !std::ptr::eq(far.resource, r))
+    {
+        return Ok(());
+    }
+    p.declare(r, Ty::Network, Vec::new());
+    for cidr in p.cidrs_behind(&r.address) {
+        p.declare_anon(
+            Identity::Cidr {
+                far: r.address.clone(),
+                cidr: cidr.clone(),
+            },
+            cidr_name(&cidr),
+            cidr.clone(),
+            vec![Field::PartOf(r.address.clone()), Field::Cidr(cidr)],
+        );
+    }
+    Ok(())
+}
+
+/// The customer gateway is on the far side of the gateways its connections end on.
+pub(super) fn customer_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let hy = p.hybrid;
+    let far = hy.conns.iter().find_map(|c| match &c.via {
+        Via::Vpn { customer, .. } if std::ptr::eq(*customer, r) => hy.far_of(c.gateway),
+        _ => None,
+    });
+    if let Some(far) = far {
+        p.declare(
+            r,
+            Ty::Network,
+            vec![Field::PartOf(far.resource.address.clone())],
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn vpn_connection(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let hy = p.hybrid;
+    let Some(c) = hy.conn(r) else {
+        return Ok(());
+    };
+    let Via::Vpn { customer, .. } = &c.via else {
+        return Ok(());
+    };
+    let region = p.region(r)?;
+    p.declare(
+        r,
+        Ty::Preset(Preset::SiteToSiteVpn),
+        vec![
+            Field::In(vec![region]),
+            Field::Between(vec![
+                Target::Resource(hy.gateways[c.gateway].vpc.address.clone()),
+                Target::Resource(customer.address.clone()),
+            ]),
+        ],
+    );
+    Ok(())
+}
+
+/// A dedicated line ends on the VPN gateway's far side: the router behind it is not in the
+/// state.
+pub(super) fn direct_connect(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let hy = p.hybrid;
+    let Some(c) = hy.conn(r) else {
+        return Ok(());
+    };
+    let far = hy
+        .far_of(c.gateway)
+        .expect("a gateway with a connection has a far side");
+    let location = p.location(require(r, "location")?);
+    p.declare(
+        r,
+        Ty::Preset(Preset::DirectConnect),
+        vec![
+            Field::In(vec![location]),
+            Field::Between(vec![
+                Target::Resource(hy.gateways[c.gateway].vpc.address.clone()),
+                Target::Resource(far.resource.address.clone()),
+            ]),
+        ],
+    );
+    Ok(())
+}
+
+/// A peering is a link between two VPCs. The accepter outside the state is a network of its
+/// own, named by its id: the peering reaches nothing but what is in it.
+pub(super) fn peering(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let Some(sides) = sides(p.ids, r) else {
+        return Ok(());
+    };
+    let region = p.region(sides.requester)?;
+    let accepter = match sides.accepter {
+        Peer::Vpc(vpc) => Target::Resource(vpc.address.clone()),
+        Peer::Outside(id) => {
+            if p.first_foreign(id) {
+                p.declare_anon(
+                    Identity::Foreign(id.to_string()),
+                    format!("PeerVpc{}", camel_word(id)),
+                    id.to_string(),
+                    Vec::new(),
+                );
+            }
+            Target::Foreign(id.to_string())
+        }
+    };
+    p.declare(
+        r,
+        Ty::Link,
+        vec![
+            Field::Type("peering"),
+            Field::In(vec![region]),
+            Field::Between(vec![
+                Target::Resource(sides.requester.address.clone()),
+                accepter,
+            ]),
+        ],
+    );
+    Ok(())
+}
+
+/// A Transit Gateway attaches to the subnets of its attachments. Its type is the one with the
+/// higher SLA when every attached VPC has its attachments in two zones or more.
+pub(super) fn transit_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let hy = p.hybrid;
+    let Some(t) = hy.tgw(r) else {
+        return Ok(());
+    };
+    let region = p.region(r)?;
+    let mut attaches: Vec<Target> = Vec::new();
+    for subnet in t.per_vpc.iter().flat_map(|(_, s)| s) {
+        let target = Target::Resource(subnet.address.clone());
+        if !attaches.contains(&target) {
+            attaches.push(target);
+        }
+    }
+    let multi_az = !t.per_vpc.is_empty()
+        && t.per_vpc.iter().all(|(_, subnets)| {
+            subnets
+                .iter()
+                .filter_map(|s| s.attrs.text("availability_zone"))
+                .collect::<BTreeSet<_>>()
+                .len()
+                >= 2
+        });
+    let preset = if multi_az {
+        Preset::TransitGatewayMultiAz
+    } else {
+        Preset::TransitGateway
+    };
+    p.declare(
+        r,
+        Ty::Preset(preset),
+        vec![Field::In(vec![region]), Field::Attaches(attaches)],
+    );
+    Ok(())
+}
+
+// ---- routes ----------------------------------------------------------------------------------
+
+/// The entry of a subnet's route table for a route to a VPN gateway, a peering or a Transit
+/// Gateway. `None`, with a note when there is something to say, when the state does not say
+/// which network the destination is.
+///
+/// The key is found first and the hops are proven after, so that a key whose hops cannot be
+/// proven is still an entry with no hop: `drift` compares it.
+pub(super) fn route(
+    p: &mut Pass<'_>,
+    subnet: &Resource,
+    cidr: &str,
+    target: &Resource,
+) -> Option<RouteEntry> {
+    match target.tf_type.as_str() {
+        "aws_vpn_gateway" => via_gateway(p, subnet, cidr, target),
+        "aws_vpc_peering_connection" => via_peering(p, subnet, cidr, target),
+        _ => via_transit_gateway(p, subnet, cidr, target),
+    }
+}
+
+fn skipped(p: &mut Pass<'_>, subnet: &Resource, cidr: &str, target: &Resource, why: String) {
+    p.note(format!(
+        "{}: route {cidr} -> {}: {why}",
+        subnet.address, target.address
+    ));
+}
+
+fn via_gateway(
+    p: &mut Pass<'_>,
+    subnet: &Resource,
+    cidr: &str,
+    target: &Resource,
+) -> Option<RouteEntry> {
+    let hy = p.hybrid;
+    // A gateway with no connection, or none attached: the note is the gateway's.
+    let g = hy.gateway_index(target)?;
+    let far = hy.far_of(g)?;
+    if hy.gateways[g].vpc.id() != subnet.attrs.text("vpc_id") {
+        skipped(
+            p,
+            subnet,
+            cidr,
+            target,
+            "the gateway is attached to another VPC".into(),
+        );
+        return None;
+    }
+    let far = far.resource.address.clone();
+    // The destination is written even when no hop is proven, so that a BGP connection can be
+    // added to its key by hand.
+    p.use_cidr(&far, cidr);
+    let conns = hy.conns_of(g);
+    let mut hops: Vec<&Conn> = conns
+        .iter()
+        .copied()
+        .filter(|c| c.carries_statically(cidr))
+        .collect();
+    let mut may_add: Vec<&Conn> = conns.iter().copied().filter(|c| c.is_dynamic()).collect();
+    if hops.is_empty() {
+        match conns.as_slice() {
+            // The gateway's only connection, and a BGP one: traffic for the route can leave the
+            // gateway by no other way. That it is advertised is assumed, and noted.
+            [only]
+                if matches!(
+                    only.via,
+                    Via::Vpn {
+                        static_cidrs: None,
+                        ..
+                    }
+                ) =>
+            {
+                hops = vec![*only];
+                may_add.clear();
+                skipped(
+                    p,
+                    subnet,
+                    cidr,
+                    target,
+                    format!(
+                        "{} is the gateway's only connection; that it carries the route is assumed",
+                        only.resource.address
+                    ),
+                );
+            }
+            _ => skipped(
+                p,
+                subnet,
+                cidr,
+                target,
+                "no connection is proven to carry it".into(),
+            ),
+        }
+    }
+    let addresses = |cs: &[&Conn]| cs.iter().map(|c| c.resource.address.clone()).collect();
+    Some(RouteEntry {
+        key: RouteKey::Cidr {
+            far,
+            cidr: cidr.to_string(),
+        },
+        hops: addresses(&hops),
+        may_add: addresses(&may_add),
+    })
+}
+
+fn via_peering(
+    p: &mut Pass<'_>,
+    subnet: &Resource,
+    cidr: &str,
+    target: &Resource,
+) -> Option<RouteEntry> {
+    let ids = p.ids;
+    let own = subnet.attrs.text("vpc_id");
+    let other = sides(ids, target).and_then(|s| match s.accepter {
+        _ if own == s.requester.id() => Some(s.accepter),
+        Peer::Vpc(a) if own == a.id() => Some(Peer::Vpc(s.requester)),
+        _ => None,
+    });
+    let Some(other) = other else {
+        skipped(
+            p,
+            subnet,
+            cidr,
+            target,
+            "the subnet's VPC is not a side of the peering".into(),
+        );
+        return None;
+    };
+    let hop = vec![target.address.clone()];
+    match other {
+        // The peering reaches only the VPC outside the state, so every destination is in it.
+        Peer::Outside(id) => Some(RouteEntry {
+            key: RouteKey::Foreign(id.to_string()),
+            hops: hop,
+            may_add: Vec::new(),
+        }),
+        Peer::Vpc(vpc) => match exact(ids, cidr, &[vpc.id()?]).as_slice() {
+            [found] => Some(RouteEntry {
+                key: RouteKey::Network(found.address.clone()),
+                hops: hop,
+                may_add: Vec::new(),
+            }),
+            _ => {
+                let note = vec![
+                    Piece::Text(format!(
+                        "{}: route {cidr} -> {}: {cidr} is not the CIDR of one network of ",
+                        subnet.address, target.address
+                    )),
+                    Piece::Name(vpc.address.clone()),
+                    Piece::Text(" in the state".into()),
+                ];
+                p.note_pieces(note);
+                None
+            }
+        },
+    }
+}
+
+fn via_transit_gateway(
+    p: &mut Pass<'_>,
+    subnet: &Resource,
+    cidr: &str,
+    target: &Resource,
+) -> Option<RouteEntry> {
+    let hy = p.hybrid;
+    let ids = p.ids;
+    let t = hy.tgw(target)?;
+    let own = subnet.attrs.text("vpc_id");
+    let others: Vec<&str> = t
+        .per_vpc
+        .iter()
+        .map(|(v, _)| *v)
+        .filter(|v| Some(*v) != own)
+        .collect();
+    let found = exact(ids, cidr, &others);
+    let key = match found.as_slice() {
+        [only] => Some(RouteKey::Network(only.address.clone())),
+        _ => None,
+    };
+    // Why no hop is proven, when none is. A Transit Gateway that proves nothing has said so in
+    // a note of its own.
+    let blocked: Option<Option<String>> = if t.why.is_some() {
+        Some(None)
+    } else {
+        match t.per_vpc.iter().find(|(v, _)| Some(*v) == own) {
+            None => Some(Some("the subnet's VPC has no attachment".to_string())),
+            Some((_, attached)) => {
+                let zone = subnet.attrs.text("availability_zone");
+                (!attached
+                    .iter()
+                    .any(|s| s.attrs.text("availability_zone") == zone && zone.is_some()))
+                .then(|| {
+                    Some(format!(
+                        "no attachment subnet in {}, so traffic from this subnet cannot reach it",
+                        zone.unwrap_or("its zone")
+                    ))
+                })
+            }
+        }
+    };
+    if let Some(Some(why)) = &blocked {
+        skipped(p, subnet, cidr, target, why.clone());
+    }
+    match (key, blocked) {
+        (Some(key), blocked) => Some(RouteEntry {
+            key,
+            hops: if blocked.is_some() {
+                Vec::new()
+            } else {
+                vec![target.address.clone()]
+            },
+            may_add: Vec::new(),
+        }),
+        (None, Some(_)) => None,
+        (None, None) => {
+            skipped(
+                p,
+                subnet,
+                cidr,
+                target,
+                format!(
+                    "{cidr} is not the CIDR of one network of another attached VPC in the state"
+                ),
+            );
+            None
+        }
+    }
+}
+
+/// The VPCs and the subnets of the VPCs `vpcs` whose CIDR is exactly `cidr`.
+fn exact<'a>(ids: &Ids<'a>, cidr: &str, vpcs: &[&str]) -> Vec<&'a Resource> {
+    let vpc_list = ids.of_type("aws_vpc").iter().filter(|v| {
+        v.attrs.text("cidr_block") == Some(cidr) && v.id().is_some_and(|i| vpcs.contains(&i))
+    });
+    let subnet_list = ids.of_type("aws_subnet").iter().filter(|s| {
+        s.attrs.text("cidr_block") == Some(cidr)
+            && s.attrs.text("vpc_id").is_some_and(|i| vpcs.contains(&i))
+    });
+    vpc_list.chain(subnet_list).copied().collect()
+}
+
+/// Notes that routes propagated from VPN gateways are not in the state.
+pub(super) fn propagation_notes(
+    p: &mut Pass<'_>,
+    subnet: &Resource,
+    table: &str,
+    table_resource: Option<&Resource>,
+) {
+    let ids = p.ids;
+    let mut gateways: BTreeSet<&str> = table_resource
+        .map(|t| t.attrs.texts("propagating_vgws"))
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    for prop in ids.of_type("aws_vpn_gateway_route_propagation") {
+        if prop.attrs.text("route_table_id") == Some(table) {
+            gateways.extend(prop.attrs.text("vpn_gateway_id"));
+        }
+    }
+    for g in gateways {
+        let name = ids
+            .by_id(g)
+            .map_or_else(|| g.to_string(), |r| r.address.to_string());
+        p.note(format!(
+            "{}: routes propagated from {name} are not in the state; write their keys by hand",
+            subnet.address
+        ));
+    }
+}
+
+/// `Cidr192_168_0_0_16`: the name a destination's network starts from.
+fn cidr_name(cidr: &str) -> String {
+    let words: Vec<&str> = cidr
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    format!("Cidr{}", words.join("_"))
+}
+
+fn camel_word(text: &str) -> String {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let (first, rest) = w.split_at(1);
+            format!("{}{rest}", first.to_ascii_uppercase())
+        })
+        .collect()
+}
+
+/// A map of the keys that two entries of one route table share, with the entries.
+pub(super) fn merge_keys(entries: Vec<RouteEntry>) -> (Vec<RouteEntry>, Vec<RouteKey>) {
+    let mut merged: BTreeMap<usize, RouteEntry> = BTreeMap::new();
+    let mut conflicts: Vec<RouteKey> = Vec::new();
+    let mut first_at: HashMap<RouteKey, usize> = HashMap::new();
+    for (i, e) in entries.into_iter().enumerate() {
+        match first_at.get(&e.key) {
+            None => {
+                first_at.insert(e.key.clone(), i);
+                merged.insert(i, e);
+            }
+            Some(&at) => match merged.get(&at) {
+                Some(kept) if kept.hops == e.hops && kept.may_add == e.may_add => {}
+                Some(_) => {
+                    merged.remove(&at);
+                    conflicts.push(e.key.clone());
+                }
+                // Already a conflict: neither is written.
+                None => {}
+            },
+        }
+    }
+    (merged.into_values().collect(), conflicts)
+}

@@ -1,5 +1,6 @@
-//! `infracle import terraform` and `infracle drift` (docs/terraform.md), on the state of
-//! `prototype/terraform/`: a `terraform show -json` of `shop.tf` made without an AWS account.
+//! `infracle import terraform` and `infracle drift` (docs/terraform.md), on the states of
+//! `prototype/terraform/`: a `terraform show -json` of `shop.tf` (T1) and of `hybrid.tf` (T2),
+//! made without an AWS account.
 
 mod common;
 use common::*;
@@ -9,6 +10,10 @@ use std::path::PathBuf;
 
 fn state_path() -> PathBuf {
     repo_root().join("prototype/terraform/shop.tfstate.json")
+}
+
+fn hybrid_state_path() -> PathBuf {
+    repo_root().join("prototype/terraform/hybrid.tfstate.json")
 }
 
 fn read(path: PathBuf) -> String {
@@ -90,7 +95,12 @@ fn kind_of(ty: &str) -> (&'static str, Option<&'static str>) {
     match ty {
         "Region" => ("region", None),
         "Zone" => ("zone", None),
+        "Domain" => ("domain", None),
         "Network" | "Vpc" | "Subnet" => ("network", None),
+        "Link" => ("link", None),
+        "SiteToSiteVpn" => ("link", Some("vpn")),
+        "DirectConnect" => ("link", Some("directconnect")),
+        "TransitGateway" | "TransitGatewayMultiAz" => ("component", Some("tgw")),
         "Component" => ("component", None),
         "InternetGateway" => ("component", Some("igw")),
         "NatGateway" => ("component", Some("nat")),
@@ -145,7 +155,8 @@ fn canonical_decl(line: &str) -> (String, String) {
     for field in top_level(body) {
         let (key, value) = field.split_once(": ").unwrap();
         let value = match key {
-            "label" | "terraform" => continue,
+            // `cidr` is the Rust generator's: the prototype names a destination by its label.
+            "label" | "terraform" | "cidr" => continue,
             "routes" => {
                 let entries = value
                     .strip_prefix("{ ")
@@ -162,7 +173,7 @@ fn canonical_decl(line: &str) -> (String, String) {
                 routes.sort();
                 routes.join(" ")
             }
-            "in" | "partOf" | "attaches" | "fulfils" => items(value),
+            "in" | "partOf" | "attaches" | "between" | "fulfils" => items(value),
             _ => value.to_string(),
         };
         fields.insert(key.to_string(), value);
@@ -193,13 +204,19 @@ fn shared(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
     (decls, comments)
 }
 
-#[test]
-fn import_makes_the_declarations_the_prototype_makes() {
-    let oracle =
-        read(repo_root().join("crates/infracle-cli/tests/oracle/terraform/shop.tf_import.txt"));
+/// The declarations and the comment lines that `import` writes for `state` are the ones the
+/// prototype wrote into `oracle` (`scripts/gen-oracle.sh`), and the counts say what they are.
+fn assert_matches_prototype(state: PathBuf, oracle: &str, decls: usize, comments: usize) {
+    let oracle = read(
+        repo_root()
+            .join("crates/infracle-cli/tests/oracle/terraform")
+            .join(oracle),
+    );
     let (prototype, prototype_comments) = shared(&oracle);
-    let (rust, rust_comments) = shared(&import_fixture().stdout);
-    assert_eq!(prototype.len(), 19, "the declarations of the prototype");
+    let run = infracle(&["import", "terraform", &state.display().to_string()]);
+    assert_eq!(run.code, 0);
+    let (rust, rust_comments) = shared(&run.stdout);
+    assert_eq!(prototype.len(), decls, "the declarations of the prototype");
     assert_eq!(
         rust.keys().collect::<Vec<_>>(),
         prototype.keys().collect::<Vec<_>>(),
@@ -208,11 +225,38 @@ fn import_makes_the_declarations_the_prototype_makes() {
     for (name, decl) in &prototype {
         assert_eq!(&rust[name], decl, "{name}");
     }
-    assert_eq!(rust_comments, prototype_comments);
     assert_eq!(
-        rust_comments.len(),
-        7,
-        "three notes (two routes, the typical switchover) and four resources not modeled"
+        rust_comments, prototype_comments,
+        "the same comments, in the same order"
+    );
+    assert_eq!(rust_comments.len(), comments);
+}
+
+#[test]
+fn import_makes_the_declarations_the_prototype_makes() {
+    // Four notes (the dedicated line with no interface, two routes to the one connection of
+    // the gateway, the typical switchover); nothing is left out of the table.
+    assert_matches_prototype(state_path(), "shop.tf_import.txt", 23, 4);
+}
+
+#[test]
+fn import_of_the_hybrid_state_makes_the_declarations_the_prototype_makes() {
+    assert_matches_prototype(hybrid_state_path(), "hybrid.tf_import.txt", 28, 8);
+}
+
+/// Regenerate it with
+/// `infracle import terraform prototype/terraform/hybrid.tfstate.json > samples/terraform-hybrid/generated.infra`.
+#[test]
+fn import_writes_the_generated_half_of_the_hybrid_sample() {
+    let run = infracle(&[
+        "import",
+        "terraform",
+        &hybrid_state_path().display().to_string(),
+    ]);
+    assert_eq!(run.code, 0);
+    assert_eq!(
+        run.stdout,
+        read(repo_root().join("samples/terraform-hybrid/generated.infra"))
     );
 }
 
@@ -222,13 +266,13 @@ fn the_declarations_carry_their_terraform_address_and_the_presets_of_the_aws_mod
     assert!(
         out.contains(
             "const SubnetPrivateA: Subnet = { label: \"aws_subnet.private[\\\"a\\\"]\", in: ApNortheast1a, \
-             partOf: VpcShop, routes: { default: NatGatewayNatA }, \
+             partOf: VpcShop, routes: { default: NatGatewayNatA, Cidr192_168_0_0_16: VpnConnectionOnprem }, \
              terraform: \"aws_subnet.private[\\\"a\\\"]\" }"
         ),
         "{out}"
     );
     assert!(out.contains(
-        "import { Ec2Instance, InternetGateway, NatGateway, RdsMultiAz, Subnet, Vpc } from \"aws\""
+        "import { Ec2Instance, InternetGateway, NatGateway, RdsMultiAz, SiteToSiteVpn, Subnet, Vpc } from \"aws\""
     ));
     // The members of the Multi-AZ role are no resource: only the role has the address.
     assert!(out.contains("const DbInstanceOrders: RdsMultiAz = { label: \"aws_db_instance.orders\", needs: 1, switchover: 120s, replication: \"sync\", terraform: \"aws_db_instance.orders\" }"));
@@ -637,8 +681,8 @@ fn a_standby_zone_that_left_the_subnet_group_is_a_mismatch_of_the_role() {
 fn an_error_in_the_model_stops_the_comparison() {
     let (_dir, model) = model_with(|text| {
         text.edit(
-            "partOf: VpcShop, routes: { default: NatGatewayNatA }",
-            "partOf: Nowhere, routes: { default: NatGatewayNatA }",
+            "partOf: VpcShop, routes: { default: NatGatewayNatA,",
+            "partOf: Nowhere, routes: { default: NatGatewayNatA,",
         )
     });
     let mut state = fixture_state();
@@ -679,4 +723,607 @@ fn a_plan_is_not_a_state() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("plan"));
+}
+
+// ---- T2: hybrid connections and connections between VPCs --------------------------------------
+
+fn hybrid_state() -> Value {
+    serde_json::from_str(&read(hybrid_state_path())).unwrap()
+}
+
+fn import_of(state: &Value) -> String {
+    let (_dir, path) = state_file(state);
+    let run = infracle(&["import", "terraform", &path]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    run.stdout
+}
+
+fn decl_line<'a>(out: &'a str, name: &str) -> &'a str {
+    out.lines()
+        .find(|l| l.starts_with(&format!("const {name}:")))
+        .unwrap_or_else(|| panic!("no declaration {name} in\n{out}"))
+}
+
+fn notes(out: &str) -> Vec<&str> {
+    out.lines().filter(|l| l.starts_with("// note:")).collect()
+}
+
+#[test]
+fn the_hybrid_declarations_are_typed_with_the_presets_and_carry_address_and_cidr() {
+    let out = import_of(&hybrid_state());
+    assert!(
+        out.contains(
+            "import { DirectConnect, Ec2Instance, SiteToSiteVpn, Subnet, TransitGateway, Vpc } from \"aws\""
+        ),
+        "{out}"
+    );
+    assert_eq!(
+        decl_line(&out, "VpnConnectionTokyo"),
+        "const VpnConnectionTokyo: SiteToSiteVpn = { label: \"aws_vpn_connection.tokyo\", in: ApNortheast1, \
+         between: [VpcApp, CustomerGatewayTokyo], terraform: \"aws_vpn_connection.tokyo\" }"
+    );
+    assert_eq!(
+        decl_line(&out, "DxConnectionTy2"),
+        "const DxConnectionTy2: DirectConnect = { label: \"aws_dx_connection.ty2\", in: DxLocationEqTY2, \
+         between: [VpcApp, VpnGatewayVgw], terraform: \"aws_dx_connection.ty2\" }"
+    );
+    assert_eq!(
+        decl_line(&out, "DxLocationEqTY2"),
+        "const DxLocationEqTY2: Domain = { label: \"EqTY2\" }"
+    );
+    assert_eq!(
+        decl_line(&out, "Cidr192_168_0_0_16"),
+        "const Cidr192_168_0_0_16: Network = { label: \"192.168.0.0/16\", partOf: VpnGatewayVgw, cidr: \"192.168.0.0/16\" }"
+    );
+    // The destination has no resource: no address. The far side of the gateway has one.
+    assert_eq!(
+        decl_line(&out, "VpnGatewayVgw"),
+        "const VpnGatewayVgw: Network = { label: \"aws_vpn_gateway.vgw\", terraform: \"aws_vpn_gateway.vgw\" }"
+    );
+    assert_eq!(
+        decl_line(&out, "PeerVpcVpc0partner"),
+        "const PeerVpcVpc0partner: Network = { label: \"vpc-0partner\" }"
+    );
+    assert!(decl_line(&out, "Ec2TransitGatewayHub").contains(": TransitGateway = "));
+    // The gateway `vgw2` shares the customer gateway of `vgw`: no declaration, one note.
+    assert!(!out.contains("const VpnGatewayVgw2"), "{out}");
+    // Every CIDR network is part of the far side and names its CIDR as its label.
+    for line in out.lines().filter(|l| l.starts_with("const Cidr")) {
+        let label = line
+            .split("label: \"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        assert!(line.contains(&format!("cidr: \"{label}\"")), "{line}");
+    }
+}
+
+#[test]
+fn the_hybrid_sample_checks_with_no_error_and_no_warning() {
+    let run = infracle(&["check", &sample("terraform-hybrid")]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+}
+
+/// One flow of the block of `docs/terraform.md` (T2 の例): its name and label, the cut sets on
+/// the first line, and the paths below.
+struct DocFlow {
+    name: String,
+    label: String,
+    cuts: Vec<String>,
+    paths: Vec<String>,
+}
+
+fn doc_block() -> Vec<DocFlow> {
+    let doc = read(repo_root().join("docs/terraform.md"));
+    let block = doc
+        .split("```text\n")
+        .find(|b| b.starts_with("ToLedger "))
+        .and_then(|b| b.split("```").next())
+        .expect("docs/terraform.md has the T2 block");
+    let mut flows: Vec<DocFlow> = Vec::new();
+    for line in block.lines() {
+        if let Some(path) = line.strip_prefix("  ") {
+            flows.last_mut().unwrap().paths.push(path.to_string());
+            continue;
+        }
+        let (name, rest) = line.split_once("  ").unwrap();
+        let at = rest.find('{').expect("the cut sets are on the first line");
+        let cuts = rest[at..]
+            .split("} ")
+            .map(|s| format!("{}}}", s.trim_end_matches('}')))
+            .collect();
+        flows.push(DocFlow {
+            name: name.to_string(),
+            label: rest[..at].trim().to_string(),
+            cuts,
+            paths: Vec::new(),
+        });
+    }
+    flows
+}
+
+#[test]
+fn paths_and_cut_sets_of_the_hybrid_sample_are_the_block_of_the_document() {
+    let flows = doc_block();
+    assert_eq!(
+        flows.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+        ["ToLedger", "ToBranch", "ToData", "ToShared"]
+    );
+    let paths = infracle(&["paths", &sample("terraform-hybrid")]).stdout;
+    let cuts = infracle(&["cuts", &sample("terraform-hybrid")]).stdout;
+    for f in &flows {
+        let section = paths
+            .split(&format!("\n{}  ", f.name))
+            .nth(1)
+            .unwrap_or_else(|| panic!("no flow {} in\n{paths}", f.name));
+        let mut lines = section.lines();
+        assert_eq!(lines.next().unwrap(), f.label, "{}", f.name);
+        let mut actual: Vec<String> = lines
+            .take_while(|l| l.starts_with("  "))
+            .map(|l| l[2..].to_string())
+            .collect();
+        // The block lists the paths of a flow in the order that reads best; the command
+        // prints the longer ones first. A flow the block lists no path for is left alone.
+        if !f.paths.is_empty() {
+            let mut expected = f.paths.clone();
+            expected.sort();
+            actual.sort();
+            assert_eq!(actual, expected, "{}", f.name);
+        }
+        let section = cuts
+            .split(&format!("flow {} ", f.name))
+            .nth(1)
+            .and_then(|s| s.split("\n\n").next())
+            .unwrap();
+        let sets: Vec<String> = section
+            .lines()
+            .filter(|l| l.trim_start().starts_with('{'))
+            .map(|l| l.trim().to_string())
+            .collect();
+        assert_eq!(sets, f.cuts, "{}", f.name);
+    }
+}
+
+#[test]
+fn only_static_routes_make_connections_the_hops_of_a_destination_behind_the_gateway() {
+    let paths = infracle(&["paths", &sample("terraform-hybrid")]).stdout;
+    // Static routes prove the hops: both connections carry 192.168.0.0/16, only Osaka the other.
+    assert!(
+        paths.contains("SubnetAppA -> VpnConnectionTokyo -> CustomerGatewayTokyo"),
+        "{paths}"
+    );
+    assert!(
+        !paths.contains("Backup"),
+        "the BGP connection is no hop: {paths}"
+    );
+    assert!(
+        !paths.contains("DxConnectionTy2"),
+        "the dedicated line is no hop: {paths}"
+    );
+    // A second gateway behind the same customer gateway reaches the same far side.
+    assert!(
+        paths.contains(
+            "SubnetApp2 -> VpnConnectionApp2 -> CustomerGatewayTokyo -> local(VpnGatewayVgw) -> Cidr192_168_0_0_16"
+        ),
+        "{paths}"
+    );
+}
+
+#[test]
+fn a_route_to_the_one_connection_of_a_gateway_is_a_hop_only_when_it_is_a_bgp_vpn() {
+    // The shop: the only connection of the gateway is a BGP VPN, so the route's only exit.
+    let out = fs_import(&state_path());
+    assert!(
+        out.contains(
+            "routes: { default: NatGatewayNatA, Cidr192_168_0_0_16: VpnConnectionOnprem }"
+        ),
+        "{out}"
+    );
+    assert!(
+        notes(&out).iter().any(|n| n.contains("aws_vpn_connection.onprem is the gateway's only connection; that it carries the route is assumed")),
+        "{out}"
+    );
+    // The dedicated line with no virtual interface moved from a line left out to a note.
+    assert!(!out.contains("// not modeled:"), "{out}");
+    assert!(
+        notes(&out).contains(&"// note: aws_dx_connection.ty2: no private virtual interface reaches a VPC; no link is written"),
+        "{out}"
+    );
+}
+
+fn fs_import(path: &std::path::Path) -> String {
+    let run = infracle(&["import", "terraform", &path.display().to_string()]);
+    assert_eq!(run.code, 0);
+    run.stdout
+}
+
+/// A Transit Gateway whose default route table does not prove which attachment reaches which
+/// is declared and attached, and no route names it; a note says why.
+fn assert_transit_gateway_unproven(state: &Value, why: &str) {
+    let out = import_of(state);
+    let baseline = import_of(&hybrid_state());
+    for line in out.lines().filter(|l| l.starts_with("const Subnet")) {
+        assert!(!line.contains("Ec2TransitGatewayHub"), "{why}: {line}");
+    }
+    assert!(decl_line(&out, "Ec2TransitGatewayHub")
+        .contains("attaches: [SubnetAppA, SubnetAppC, SubnetShared]"));
+    let about: Vec<&str> = notes(&out)
+        .into_iter()
+        .filter(|n| n.starts_with("// note: aws_ec2_transit_gateway.hub:"))
+        .collect();
+    assert_eq!(about.len(), 1, "{why}: {out}");
+    assert!(about[0].contains(why), "{about:?}");
+    assert_eq!(
+        notes(&out).len(),
+        notes(&baseline).len() + 1,
+        "{why}: one note more, no other"
+    );
+}
+
+#[test]
+fn a_transit_gateway_whose_attachment_does_not_propagate_names_no_route() {
+    let mut state = hybrid_state();
+    set_attr(
+        &mut state,
+        "aws_ec2_transit_gateway_vpc_attachment.shared",
+        "transit_gateway_default_route_table_propagation",
+        json!(false),
+    );
+    assert_transit_gateway_unproven(
+        &state,
+        "an attachment is not associated with or propagated to the default route table",
+    );
+}
+
+#[test]
+fn a_transit_gateway_whose_association_is_not_in_the_state_names_no_route() {
+    let mut state = hybrid_state();
+    remove_attr(
+        &mut state,
+        "aws_ec2_transit_gateway_vpc_attachment.app",
+        "transit_gateway_default_route_table_association",
+    );
+    assert_transit_gateway_unproven(
+        &state,
+        "an attachment is not associated with or propagated to the default route table",
+    );
+    let mut state = hybrid_state();
+    remove_attr(
+        &mut state,
+        "aws_ec2_transit_gateway.hub",
+        "default_route_table_association",
+    );
+    assert_transit_gateway_unproven(
+        &state,
+        "default route table association or propagation is off",
+    );
+}
+
+#[test]
+fn a_transit_gateway_route_table_of_its_own_means_no_route_names_the_transit_gateway() {
+    let mut state = hybrid_state();
+    resources(&mut state).push(json!({
+        "address": "aws_ec2_transit_gateway_route_table.own",
+        "mode": "managed",
+        "type": "aws_ec2_transit_gateway_route_table",
+        "name": "own",
+        "values": {
+            "id": "tgw-rtb-own",
+            "region": "ap-northeast-1",
+            "transit_gateway_id": "ec2_transit_gateway-hub"
+        }
+    }));
+    assert_transit_gateway_unproven(&state, "the state has its own route tables or routes");
+    // The route table is read, not listed as left out.
+    assert!(!import_of(&state).contains("// not modeled:"));
+}
+
+// ---- T2: drift on the hybrid sample -----------------------------------------------------------
+
+fn drift_hybrid(state: &Value) -> Run {
+    drift_with(&sample("terraform-hybrid"), state)
+}
+
+/// The files of `samples/terraform-hybrid/` in a temporary directory, with `edit` applied to the
+/// text of the generated one.
+fn hybrid_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["generated.infra", "intent.infra"] {
+        let text = read(repo_root().join("samples/terraform-hybrid").join(name));
+        let text = if name == "generated.infra" {
+            edit(text)
+        } else {
+            text
+        };
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let path = dir.path().display().to_string();
+    (dir, path)
+}
+
+/// A resource of the state as a mutable JSON value: the edits of the hybrid tests.
+fn remove_route(state: &mut Value, address: &str, cidr: &str) {
+    let routes = resource(state, address)["values"]["routes"]
+        .as_array_mut()
+        .unwrap();
+    let before = routes.len();
+    routes.retain(|r| r["destination_cidr_block"] != cidr);
+    assert_eq!(
+        routes.len(),
+        before - 1,
+        "{address} has no static route {cidr}"
+    );
+}
+
+#[test]
+fn the_state_the_hybrid_model_was_generated_from_has_no_drift() {
+    let run = drift_hybrid(&hybrid_state());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(findings(&run).is_empty(), "{}", run.stdout);
+    assert!(run.stdout.ends_with("\nok\n"), "{}", run.stdout);
+    let direct = infracle(&[
+        "drift",
+        &sample("terraform-hybrid"),
+        &hybrid_state_path().display().to_string(),
+    ]);
+    assert_eq!(direct.code, 0, "{}", direct.stdout);
+}
+
+#[test]
+fn a_destination_no_connection_is_proven_to_carry_is_a_routes_mismatch_on_each_subnet_that_has_it()
+{
+    let mut state = hybrid_state();
+    remove_route(&mut state, "aws_vpn_connection.osaka", "172.16.0.0/12");
+    let run = drift_hybrid(&state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 2, "{}", run.stdout);
+    for (line, subnet) in found.iter().zip(["SubnetAppA", "SubnetAppC"]) {
+        assert!(
+            line.contains("error[DriftMismatch]")
+                && line.contains(&format!("`{subnet}`"))
+                && line.contains("routes: model { 172.16.0.0/12 behind `aws_vpn_gateway.vgw`: `aws_vpn_connection.osaka` }, state { 172.16.0.0/12 behind `aws_vpn_gateway.vgw`: none }"),
+            "{line}"
+        );
+        assert!(
+            !line.contains("in:") && !line.contains("attaches:"),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_static_route_resource_the_connection_does_not_list_proves_nothing() {
+    // The connection's own `routes` is what the state says it carries.
+    let mut state = hybrid_state();
+    remove_resource(
+        &mut state,
+        "aws_vpn_connection_route.osaka[\"172.16.0.0/12\"]",
+    );
+    let run = drift_hybrid(&state);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+}
+
+#[test]
+fn a_dedicated_line_at_another_location_is_one_mismatch_of_in() {
+    let mut state = hybrid_state();
+    set_attr(
+        &mut state,
+        "aws_dx_connection.ty2",
+        "location",
+        json!("EqOS1"),
+    );
+    let run = drift_hybrid(&state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftMismatch]")
+            && found[0].contains("`DxConnectionTy2`")
+            && found[0].contains("in: model [`EqTY2`], state [`EqOS1`]"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_subnet_that_left_the_attachment_is_a_mismatch_of_the_gateway_and_of_the_subnet_that_lost_its_route(
+) {
+    let mut state = hybrid_state();
+    set_attr(
+        &mut state,
+        "aws_ec2_transit_gateway_vpc_attachment.app",
+        "subnet_ids",
+        json!(["subnet-app-a"]),
+    );
+    let run = drift_hybrid(&state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 2, "{}", run.stdout);
+    // The findings are in the order of the model's declarations: the subnet, then the gateway.
+    // Zone 1c has no attachment: traffic from `app["c"]` cannot reach the gateway, so the
+    // state proves no hop for the route to the shared VPC.
+    assert!(
+        found[0].contains("error[DriftMismatch]")
+            && found[0].contains("`SubnetAppC`")
+            && found[0].contains("routes: model { `aws_vpc.shared`: `aws_ec2_transit_gateway.hub` }, state { `aws_vpc.shared`: none }"),
+        "{}",
+        found[0]
+    );
+    assert!(
+        found[1].contains("error[DriftMismatch]")
+            && found[1].contains("`Ec2TransitGatewayHub`")
+            && found[1].contains("attaches: model [`aws_subnet.app[\"a\"]`, `aws_subnet.app[\"c\"]`, `aws_subnet.shared`], state [`aws_subnet.app[\"a\"]`, `aws_subnet.shared`]"),
+        "{}",
+        found[1]
+    );
+}
+
+#[test]
+fn a_removed_vpn_connection_is_one_missing_declaration() {
+    let mut state = hybrid_state();
+    remove_resource(&mut state, "aws_vpn_connection.backup");
+    let run = drift_hybrid(&state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftMissing]")
+            && found[0].contains("`VpnConnectionBackup`")
+            && found[0].contains("`aws_vpn_connection.backup`"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_bgp_connection_of_the_gateway_may_be_added_to_a_destination_by_hand() {
+    // The generated note says to: which destinations BGP carries is not in the state.
+    let (_dir, model) = hybrid_model_with(|text| {
+        text.edit(
+            "routes: { Cidr172_16_0_0_12: VpnConnectionOsaka, VpcData: VpcPeeringConnectionData, Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+            "routes: { Cidr172_16_0_0_12: VpnConnectionOsaka, VpcData: VpcPeeringConnectionData, Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo, VpnConnectionBackup, DxConnectionTy2], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+        )
+    });
+    let run = drift_with(&model, &hybrid_state());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+}
+
+#[test]
+fn a_peering_added_to_a_destination_by_hand_is_a_routes_mismatch() {
+    let (_dir, model) = hybrid_model_with(|text| {
+        text.edit(
+            "Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+            "Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo, VpcPeeringConnectionData], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+        )
+    });
+    let run = drift_with(&model, &hybrid_state());
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftMismatch]")
+            && found[0].contains("`SubnetAppA`")
+            && found[0].contains("routes:"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_static_connection_added_to_a_destination_it_does_not_carry_is_a_routes_mismatch() {
+    // Only a BGP connection or a dedicated line may be added: the state says the static
+    // connection `tokyo` carries 192.168.0.0/16 and not 172.16.0.0/12.
+    let (_dir, model) = hybrid_model_with(|text| {
+        text.edit(
+            "routes: { Cidr172_16_0_0_12: VpnConnectionOsaka, VpcData: VpcPeeringConnectionData, Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+            "routes: { Cidr172_16_0_0_12: [VpnConnectionOsaka, VpnConnectionTokyo], VpcData: VpcPeeringConnectionData, Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+        )
+    });
+    let run = drift_with(&model, &hybrid_state());
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("`SubnetAppA`")
+            && found[0].contains("172.16.0.0/12 behind `aws_vpn_gateway.vgw`: `aws_vpn_connection.osaka`, `aws_vpn_connection.tokyo`"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_transit_gateway_of_the_wrong_variant_is_a_kind_drift_both_ways() {
+    // The model says Multi-AZ; the shared VPC's attachment is in one zone.
+    let (_dir, model) = hybrid_model_with(|text| {
+        text.edit(
+            "import { DirectConnect, ",
+            "import { DirectConnect, TransitGatewayMultiAz, ",
+        )
+        .edit(
+            "const Ec2TransitGatewayHub: TransitGateway = ",
+            "const Ec2TransitGatewayHub: TransitGatewayMultiAz = ",
+        )
+    });
+    let run = drift_with(&model, &hybrid_state());
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftKind]")
+            && found[0].contains("`Ec2TransitGatewayHub` extends `TransitGatewayMultiAz`, but the state's `aws_ec2_transit_gateway.hub` is a `TransitGateway`"),
+        "{}",
+        found[0]
+    );
+    // The state has both VPCs' attachments in two zones; the model says the single-AZ type.
+    let mut state = hybrid_state();
+    set_attr(
+        &mut state,
+        "aws_ec2_transit_gateway_vpc_attachment.shared",
+        "subnet_ids",
+        json!(["subnet-shared", "subnet-app-c"]),
+    );
+    let run = drift_hybrid(&state);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftKind]")
+            && found[0].contains("`Ec2TransitGatewayHub` does not extend `TransitGatewayMultiAz`"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_model_written_before_t2_drifts_by_the_vpn_resources_it_does_not_declare() {
+    // The T1 sample as it was: no gateway, customer gateway, connection or destination.
+    let (_dir, model) = model_with(|text| {
+        let kept: Vec<&str> = text
+            .lines()
+            .filter(|l| {
+                [
+                    "VpnGatewayVgw:",
+                    "CustomerGatewayOnprem:",
+                    "Cidr192_168_0_0_16:",
+                    "VpnConnectionOnprem:",
+                ]
+                .iter()
+                .all(|name| !l.starts_with(&format!("const {name}")))
+            })
+            .collect();
+        kept.join("\n")
+            .replace(", Cidr192_168_0_0_16: VpnConnectionOnprem", "")
+            .replace("SiteToSiteVpn, ", "")
+    });
+    let run = drift_with(&model, &fixture_state());
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 3, "{}", run.stdout);
+    // In the order of the state.
+    for address in [
+        "aws_vpn_gateway.vgw",
+        "aws_customer_gateway.onprem",
+        "aws_vpn_connection.onprem",
+    ] {
+        assert!(
+            found
+                .iter()
+                .any(|l| l.contains("warning[DriftUnmodeled]")
+                    && l.contains(&format!("`{address}`"))),
+            "{address} in {found:?}"
+        );
+    }
+}
+
+#[test]
+fn what_the_state_leaves_out_of_the_model_is_no_unmodeled_resource() {
+    // The Transit Gateway VPN, the line with no interface and the second gateway of a group
+    // have no declaration, and the model cannot write one: no warning, no difference.
+    let run = drift_hybrid(&hybrid_state());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(!run.stdout.contains("DriftUnmodeled"), "{}", run.stdout);
 }

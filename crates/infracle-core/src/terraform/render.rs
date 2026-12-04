@@ -1,6 +1,6 @@
 //! A [`Skeleton`] as the text of a `.infra` file.
 
-use super::skeleton::{Decl, Field, Fulfil, Place, Preset, RouteKey, Skeleton, Target, Ty};
+use super::skeleton::{Decl, Field, Fulfil, Identity, Place, Preset, Skeleton, Target};
 use super::state::Address;
 use infracle_syntax::escape;
 use std::collections::BTreeMap;
@@ -39,53 +39,47 @@ pub fn render(skeleton: &Skeleton, source: &str) -> String {
 
 /// The names the references of a skeleton are written with.
 struct Names {
-    resources: BTreeMap<Address, String>,
-    places: BTreeMap<Place, String>,
+    by_identity: BTreeMap<Identity, String>,
     internet: Option<String>,
 }
 
 impl Names {
     fn of(skeleton: &Skeleton) -> Self {
         let mut names = Names {
-            resources: BTreeMap::new(),
-            places: BTreeMap::new(),
+            by_identity: BTreeMap::new(),
             internet: None,
         };
         for d in &skeleton.decls {
             let name = d.name.as_str().to_string();
-            match (&d.address, d.ty) {
-                (Some(address), _) => {
-                    names.resources.insert(address.clone(), name);
+            match &d.identity {
+                Identity::Internet => names.internet = Some(name),
+                Identity::Part => {}
+                other => {
+                    names.by_identity.insert(other.clone(), name);
                 }
-                // A place is known by its label, the name AWS gives it.
-                (None, Ty::Region) => {
-                    names.places.insert(Place::Region(d.label.clone()), name);
-                }
-                (None, Ty::Zone) => {
-                    names.places.insert(Place::Zone(d.label.clone()), name);
-                }
-                (None, Ty::Network) => names.internet = Some(name),
-                (None, _) => {}
             }
         }
         names
     }
 
+    fn of_identity(&self, identity: Identity) -> &str {
+        self.by_identity
+            .get(&identity)
+            .unwrap_or_else(|| panic!("{identity:?} is referenced but not declared"))
+    }
+
     fn resource(&self, address: &Address) -> &str {
-        self.resources
-            .get(address)
-            .unwrap_or_else(|| panic!("{address} is referenced but not declared"))
+        self.of_identity(Identity::Resource(address.clone()))
     }
 
     fn place(&self, place: &Place) -> &str {
-        self.places
-            .get(place)
-            .unwrap_or_else(|| panic!("{place:?} is referenced but not declared"))
+        self.of_identity(Identity::Place(place.clone()))
     }
 
     fn target(&self, target: &Target) -> &str {
         match target {
             Target::Resource(address) => self.resource(address),
+            Target::Foreign(id) => self.of_identity(Identity::Foreign(id.clone())),
             Target::Internet => self
                 .internet
                 .as_deref()
@@ -96,8 +90,8 @@ impl Names {
 
 fn decl_line(decl: &Decl, names: &Names) -> String {
     let mut fields = vec![format!("label: \"{}\"", escape(&decl.label))];
-    fields.extend(decl.fields.iter().map(|f| field(f, names)));
-    if let Some(address) = &decl.address {
+    fields.extend(decl.fields.iter().filter_map(|f| field(f, names)));
+    if let Some(address) = decl.address() {
         fields.push(format!("terraform: \"{}\"", escape(address.as_str())));
     }
     format!(
@@ -108,37 +102,37 @@ fn decl_line(decl: &Decl, names: &Names) -> String {
     )
 }
 
-fn field(field: &Field, names: &Names) -> String {
-    match field {
+/// The text of a field, or none when there is nothing to write: a route table whose entries
+/// have no hop the state proves.
+fn field(field: &Field, names: &Names) -> Option<String> {
+    let text = match field {
         Field::Type(word) => format!("type: \"{word}\""),
         Field::In(places) => format!(
             "in: {}",
             one_or_list(places.iter().map(|p| names.place(p).to_string()).collect())
         ),
         Field::PartOf(parent) => format!("partOf: {}", names.resource(parent)),
-        Field::Attaches(targets) => format!(
-            "attaches: [{}]",
-            targets
+        Field::Attaches(targets) => format!("attaches: [{}]", targets_text(targets, names)),
+        Field::Between(targets) => format!("between: [{}]", targets_text(targets, names)),
+        Field::Cidr(cidr) => format!("cidr: \"{}\"", escape(cidr)),
+        Field::Routes(entries) => {
+            let written: Vec<String> = entries
                 .iter()
-                .map(|t| names.target(t))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        Field::Routes(entries) => format!(
-            "routes: {{ {} }}",
-            entries
-                .iter()
+                .filter(|e| !e.hops.is_empty())
                 .map(|e| {
-                    let key = match &e.key {
-                        RouteKey::Default => "default",
-                        RouteKey::Network(subnet) => names.resource(subnet),
+                    let key = match e.key.identity() {
+                        None => "default",
+                        Some(identity) => names.of_identity(identity),
                     };
                     let hops = e.hops.iter().map(|h| names.resource(h).to_string());
                     format!("{key}: {}", one_or_list(hops.collect()))
                 })
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+                .collect();
+            if written.is_empty() {
+                return None;
+            }
+            format!("routes: {{ {} }}", written.join(", "))
+        }
         Field::Fulfils(roles) => format!(
             "fulfils: [{}]",
             roles
@@ -150,7 +144,16 @@ fn field(field: &Field, names: &Names) -> String {
         Field::Needs(n) => format!("needs: {n}"),
         Field::Switchover(time) => format!("switchover: {time}"),
         Field::Replication(mode) => format!("replication: \"{mode}\""),
-    }
+    };
+    Some(text)
+}
+
+fn targets_text(targets: &[Target], names: &Names) -> String {
+    targets
+        .iter()
+        .map(|t| names.target(t))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn fulfil(f: &Fulfil, names: &Names) -> String {

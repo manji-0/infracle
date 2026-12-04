@@ -8,6 +8,7 @@
 
 mod build;
 mod drift;
+mod hybrid;
 mod registry;
 mod render;
 pub mod skeleton;

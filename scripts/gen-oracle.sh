@@ -70,6 +70,10 @@ python3 -I -B prototype/network_proto.py > "$out/network.txt"
 # not-modeled list for the state of prototype/terraform/. It writes root types and keeps the
 # address in the label, so crates/infracle-cli/tests/terraform.rs reads both outputs as the set
 # of declarations they share before comparing them with `infracle import terraform`.
+# tf_import.py imports hybrid.py from its own directory, which isolated mode (-I) does not
+# put on the path, so these run with -B only.
 mkdir -p "$out/terraform"
-python3 -I -B prototype/terraform/tf_import.py prototype/terraform/shop.tfstate.json \
+python3 -B prototype/terraform/tf_import.py prototype/terraform/shop.tfstate.json \
   > "$out/terraform/shop.tf_import.txt"
+python3 -B prototype/terraform/tf_import.py prototype/terraform/hybrid.tfstate.json \
+  > "$out/terraform/hybrid.tf_import.txt"

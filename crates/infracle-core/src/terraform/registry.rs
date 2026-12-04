@@ -3,6 +3,7 @@
 //! not modeled. Adding a type is adding an entry and its rule.
 
 use super::build::{require, BuildError, Pass};
+use super::hybrid;
 use super::skeleton::{Field, Fulfil, Place, Preset, RouteEntry, RouteKey, Target, Ty};
 use super::state::{Attrs, Resource};
 use std::collections::BTreeSet;
@@ -55,10 +56,39 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_route_table"),
     folded("aws_route"),
     folded("aws_route_table_association"),
+    // The far side of the VPN gateways, and the customer gateways in it. After the subnets, whose
+    // routes name the destinations behind it.
+    declares("aws_vpn_gateway", hybrid::vpn_gateway),
+    declares("aws_customer_gateway", hybrid::customer_gateway),
+    // An attachment says which VPC a gateway is attached to; a propagation, which route tables
+    // would carry its routes, which a note says.
+    folded("aws_vpn_gateway_attachment"),
+    folded("aws_vpn_gateway_route_propagation"),
     declares("aws_internet_gateway", internet_gateway),
     declares("aws_nat_gateway", nat_gateway),
     // The address of a NAT gateway does not fail apart from the gateway.
     ignored("aws_eip"),
+    declares("aws_vpn_connection", hybrid::vpn_connection),
+    // The static routes of a connection are listed in the connection.
+    folded("aws_vpn_connection_route"),
+    declares("aws_dx_connection", hybrid::direct_connect),
+    // These say which gateway a dedicated line reaches. A transit interface ends on a Transit
+    // Gateway: a note says so.
+    folded("aws_dx_private_virtual_interface"),
+    folded("aws_dx_transit_virtual_interface"),
+    folded("aws_dx_gateway"),
+    folded("aws_dx_gateway_association"),
+    declares("aws_vpc_peering_connection", hybrid::peering),
+    // The peering's declaration is the accepter's too.
+    folded("aws_vpc_peering_connection_accepter"),
+    declares("aws_ec2_transit_gateway", hybrid::transit_gateway),
+    // The attachments are the subnets a Transit Gateway attaches to. Its own route tables are
+    // not read: while the state has any, no route names the Transit Gateway.
+    folded("aws_ec2_transit_gateway_vpc_attachment"),
+    folded("aws_ec2_transit_gateway_route_table"),
+    folded("aws_ec2_transit_gateway_route"),
+    folded("aws_ec2_transit_gateway_route_table_association"),
+    folded("aws_ec2_transit_gateway_route_table_propagation"),
     declares("aws_lb_target_group", target_group),
     // An attachment makes the instance fulfil the target group.
     folded("aws_lb_target_group_attachment"),
@@ -75,11 +105,6 @@ pub(super) fn mapping_of(tf_type: &str) -> Option<&'static Mapping> {
     MAPPINGS.iter().find(|m| m.tf_type == tf_type)
 }
 
-/// Whether the type has a rule that declares: the resources `drift` expects a declaration for.
-pub(super) fn declares_type(tf_type: &str) -> bool {
-    mapping_of(tf_type).is_some_and(|m| matches!(m.disposition, Disposition::Declares(_)))
-}
-
 fn vpc(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let region = p.region(r)?;
     p.declare(r, Ty::Preset(Preset::Vpc), vec![Field::In(vec![region])]);
@@ -92,16 +117,19 @@ fn subnet(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     if let Some(vpc) = p.resolve(r, "vpc_id", "aws_vpc") {
         fields.push(Field::PartOf(vpc.address.clone()));
     }
-    if let Some(entry) = default_route(r, p) {
-        fields.push(Field::Routes(vec![entry]));
+    let entries = routes_of(r, p);
+    if !entries.is_empty() {
+        fields.push(Field::Routes(entries));
     }
     p.declare(r, Ty::Preset(Preset::Subnet), fields);
     Ok(())
 }
 
-/// The route to `0.0.0.0/0` of the route table a subnet is associated with. The other routes
-/// stay out, with a note each.
-fn default_route(subnet: &Resource, p: &mut Pass<'_>) -> Option<RouteEntry> {
+/// The entries of the route table a subnet is associated with that the state proves: the route
+/// to `0.0.0.0/0` through an internet gateway or a NAT gateway, and the routes through a VPN
+/// gateway, a peering or a Transit Gateway ([`hybrid::route`]). The other routes stay out, with
+/// a note each.
+fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
     let ids = p.ids;
     let table_id = subnet.id().and_then(|id| {
         ids.of_type("aws_route_table_association")
@@ -115,18 +143,19 @@ fn default_route(subnet: &Resource, p: &mut Pass<'_>) -> Option<RouteEntry> {
              so the subnet has no routes",
             subnet.address
         ));
-        return None;
+        return Vec::new();
     };
-    if ids
+    let table_resource = ids
         .by_id(table_id)
-        .is_none_or(|t| t.tf_type != "aws_route_table")
-    {
+        .filter(|t| t.tf_type == "aws_route_table");
+    if table_resource.is_none() {
         p.note(format!(
             "{}: route table {table_id} is not in the state",
             subnet.address
         ));
     }
-    let table = ids.by_id(table_id).map(|t| t.attrs.blocks("route"));
+    hybrid::propagation_notes(p, subnet, table_id, table_resource);
+    let table = table_resource.map(|t| t.attrs.blocks("route"));
     let separate = ids
         .of_type("aws_route")
         .iter()
@@ -134,7 +163,7 @@ fn default_route(subnet: &Resource, p: &mut Pass<'_>) -> Option<RouteEntry> {
         .map(|r| &r.attrs);
     let routes: Vec<&Attrs> = table.into_iter().flatten().chain(separate).collect();
 
-    let mut default = None;
+    let mut entries: Vec<RouteEntry> = Vec::new();
     for route in routes {
         let (cidr, target) = route_of(route);
         let Some(raw) = target else {
@@ -151,47 +180,85 @@ fn default_route(subnet: &Resource, p: &mut Pass<'_>) -> Option<RouteEntry> {
             ));
             continue;
         };
+        if matches!(
+            target.tf_type.as_str(),
+            "aws_vpn_gateway" | "aws_vpc_peering_connection" | "aws_ec2_transit_gateway"
+        ) {
+            if !cidr.ipv4 {
+                p.note(format!(
+                    "{}: route {} -> {}: only an IPv4 destination maps to a key",
+                    subnet.address, cidr.text, target.address
+                ));
+            } else if let Some(entry) = hybrid::route(p, subnet, cidr.text, target) {
+                entries.push(entry);
+            }
+            continue;
+        }
         let is_gateway = target.tf_type == "aws_internet_gateway";
         if !is_gateway && target.tf_type != "aws_nat_gateway" {
             p.note(format!(
-                "{}: route {cidr} -> {}: {} is not modeled yet",
-                subnet.address, target.address, target.tf_type
+                "{}: route {} -> {}: {} is not modeled yet",
+                subnet.address, cidr.text, target.address, target.tf_type
             ));
             continue;
         }
-        if cidr != "0.0.0.0/0" {
+        if cidr.text != "0.0.0.0/0" {
             p.note(format!(
-                "{}: route {cidr}: only 0.0.0.0/0 maps to a key",
-                subnet.address
+                "{}: route {}: only 0.0.0.0/0 maps to a key",
+                subnet.address, cidr.text
             ));
             continue;
         }
-        if default.is_some() {
+        if entries.iter().any(|e| e.key == RouteKey::Default) {
             p.note(format!(
-                "{}: route {cidr} -> {}: the subnet already has a default route",
-                subnet.address, target.address
+                "{}: route {} -> {}: the subnet already has a default route",
+                subnet.address, cidr.text, target.address
             ));
             continue;
         }
         if is_gateway {
             p.public_subnet(&subnet.address, &target.address);
         }
-        default = Some(RouteEntry {
+        entries.push(RouteEntry {
             key: RouteKey::Default,
             hops: vec![target.address.clone()],
+            may_add: Vec::new(),
         });
     }
-    default
+    // Two routes may name one key (two destinations in a VPC outside the state). The same hops
+    // are written once; different hops cannot be told apart, so neither is.
+    let (entries, conflicts) = hybrid::merge_keys(entries);
+    for key in conflicts {
+        p.note(format!(
+            "{}: routes to {} go by different hops; neither is written",
+            subnet.address,
+            match &key {
+                RouteKey::Foreign(id) => format!("the VPC {id} outside the state"),
+                RouteKey::Network(a) => a.to_string(),
+                RouteKey::Cidr { cidr, .. } => cidr.clone(),
+                RouteKey::Default => "default".to_string(),
+            }
+        ));
+    }
+    entries
+}
+
+/// The destination of a route as written in the state, and whether it is an IPv4 CIDR.
+struct Destination<'r> {
+    text: &'r str,
+    ipv4: bool,
+}
+
+impl std::fmt::Display for Destination<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.text)
+    }
 }
 
 /// The destination of a route, and the id it sends to, from a `route` block or an `aws_route`.
-fn route_of(route: &Attrs) -> (&str, Option<&str>) {
-    const DESTINATIONS: [&str; 4] = [
-        "cidr_block",
-        "destination_cidr_block",
-        "ipv6_cidr_block",
-        "destination_ipv6_cidr_block",
-    ];
+fn route_of(route: &Attrs) -> (Destination<'_>, Option<&str>) {
+    const IPV4: [&str; 2] = ["cidr_block", "destination_cidr_block"];
+    const IPV6: [&str; 2] = ["ipv6_cidr_block", "destination_ipv6_cidr_block"];
     const TARGETS: [&str; 5] = [
         "gateway_id",
         "nat_gateway_id",
@@ -199,11 +266,17 @@ fn route_of(route: &Attrs) -> (&str, Option<&str>) {
         "vpc_peering_connection_id",
         "network_interface_id",
     ];
-    let cidr = DESTINATIONS
-        .iter()
-        .find_map(|a| route.text(a))
-        .unwrap_or("(no destination)");
-    (cidr, TARGETS.iter().find_map(|a| route.text(a)))
+    let destination = match IPV4.iter().find_map(|a| route.text(a)) {
+        Some(text) => Destination { text, ipv4: true },
+        None => Destination {
+            text: IPV6
+                .iter()
+                .find_map(|a| route.text(a))
+                .unwrap_or("(no destination)"),
+            ipv4: false,
+        },
+    };
+    (destination, TARGETS.iter().find_map(|a| route.text(a)))
 }
 
 fn internet_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
