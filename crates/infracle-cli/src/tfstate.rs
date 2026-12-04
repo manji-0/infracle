@@ -1,0 +1,161 @@
+//! The boundary of the Terraform commands: the JSON `terraform show -json` writes for a state,
+//! read into the typed records the generator takes. Nothing past this file sees JSON.
+
+use infracle_core::terraform::state::{Address, Attr, Attrs, Index, Resource, State};
+use serde_json::{Map, Value};
+
+/// The managed resources of a state document, with their modules' resources, in document order.
+pub fn read(text: &str) -> Result<State, String> {
+    let doc: Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+    let Some(top) = doc.as_object() else {
+        return Err("expected the JSON object `terraform show -json` writes".into());
+    };
+    if top.contains_key("planned_values") || top.contains_key("resource_changes") {
+        return Err(
+            "this is the JSON of a plan; read the JSON of a state (`terraform show -json` \
+             without a plan file)"
+                .into(),
+        );
+    }
+    if !top.contains_key("format_version") {
+        return Err("not the output of `terraform show -json`: no `format_version`".into());
+    }
+    let mut state = State::default();
+    // A state with no resources has no `values`.
+    if let Some(root) = top.get("values").and_then(|v| v.get("root_module")) {
+        module(root, &mut state)?;
+    }
+    Ok(state)
+}
+
+fn module(module: &Value, state: &mut State) -> Result<(), String> {
+    for resource in module
+        .get("resources")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        // A data source is read, not managed: nothing to model.
+        if resource.get("mode").and_then(Value::as_str) == Some("data") {
+            continue;
+        }
+        state.resources.push(parse(resource)?);
+    }
+    for child in module
+        .get("child_modules")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        self::module(child, state)?;
+    }
+    Ok(())
+}
+
+fn parse(resource: &Value) -> Result<Resource, String> {
+    let text = |key: &str| -> Result<String, String> {
+        resource
+            .get(key)
+            .and_then(Value::as_str)
+            .map(String::from)
+            .ok_or_else(|| format!("a resource of the state has no `{key}`: {resource}"))
+    };
+    let index = match resource.get("index") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(key)) => Some(Index::Key(key.clone())),
+        Some(Value::Number(n)) => n.as_u64().map(Index::Count),
+        Some(other) => return Err(format!("unexpected `index` {other} in a resource")),
+    };
+    Ok(Resource {
+        address: Address::new(text("address")?),
+        tf_type: text("type")?,
+        name: text("name")?,
+        index,
+        attrs: resource
+            .get("values")
+            .and_then(Value::as_object)
+            .map(attrs)
+            .unwrap_or_default(),
+    })
+}
+
+fn attrs(object: &Map<String, Value>) -> Attrs {
+    Attrs::new(
+        object
+            .iter()
+            .filter_map(|(k, v)| attr(v).map(|a| (k.clone(), a))),
+    )
+}
+
+/// The kinds of value a mapping reads. A number or a null is left out and reads as absent.
+fn attr(value: &Value) -> Option<Attr> {
+    match value {
+        Value::String(s) => Some(Attr::Text(s.clone())),
+        Value::Bool(b) => Some(Attr::Flag(*b)),
+        Value::Array(items) => Some(Attr::List(items.iter().filter_map(attr).collect())),
+        Value::Object(o) => Some(Attr::Block(attrs(o))),
+        Value::Number(_) | Value::Null => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn err(text: &str) -> String {
+        read(text).unwrap_err()
+    }
+
+    #[test]
+    fn a_state_without_resources_is_empty() {
+        assert_eq!(
+            read(r#"{"format_version":"1.0","terraform_version":"1.9.0"}"#).unwrap(),
+            State::default()
+        );
+    }
+
+    #[test]
+    fn a_plan_is_refused_with_the_reason() {
+        let message = err(r#"{"format_version":"1.2","planned_values":{"root_module":{}}}"#);
+        assert!(message.contains("plan"), "{message}");
+    }
+
+    #[test]
+    fn json_that_is_not_the_output_of_show_is_refused() {
+        assert!(err("[]").contains("object"));
+        assert!(err("{").contains("not JSON"));
+        assert!(err(r#"{"values":{}}"#).contains("format_version"));
+    }
+
+    #[test]
+    fn modules_data_sources_indexes_and_attributes_are_read() {
+        let text = r#"{"format_version":"1.0","values":{"root_module":{
+          "resources":[
+            {"address":"aws_subnet.a[\"x\"]","mode":"managed","type":"aws_subnet","name":"a",
+             "index":"x","values":{"id":"s-1","count":3,"gone":null,"on":true,
+               "list":["p","q",1],"route":[{"cidr_block":"0.0.0.0/0"}]}},
+            {"address":"data.aws_region.current","mode":"data","type":"aws_region",
+             "name":"current","values":{}}],
+          "child_modules":[{"address":"module.m","resources":[
+            {"address":"module.m.aws_vpc.v[0]","mode":"managed","type":"aws_vpc","name":"v",
+             "index":0,"values":{}}]}]}}}"#;
+        let state = read(text).unwrap();
+        let addresses: Vec<_> = state.resources.iter().map(|r| r.address.as_str()).collect();
+        assert_eq!(addresses, ["aws_subnet.a[\"x\"]", "module.m.aws_vpc.v[0]"]);
+        let subnet = &state.resources[0];
+        assert_eq!(subnet.index, Some(Index::Key("x".into())));
+        assert_eq!(subnet.id(), Some("s-1"));
+        assert_eq!(subnet.attrs.flag("on"), Some(true));
+        assert_eq!(subnet.attrs.text("count"), None, "numbers are not kept");
+        assert_eq!(subnet.attrs.texts("list"), ["p", "q"]);
+        assert_eq!(subnet.attrs.blocks("route").len(), 1);
+        assert_eq!(state.resources[1].index, Some(Index::Count(0)));
+    }
+
+    #[test]
+    fn a_resource_without_its_address_is_refused() {
+        let text = r#"{"format_version":"1.0","values":{"root_module":{"resources":[
+            {"mode":"managed","type":"aws_vpc","name":"v"}]}}}"#;
+        assert!(err(text).contains("`address`"));
+    }
+}

@@ -48,6 +48,11 @@ pub fn bounds_line(
     )
 }
 
+/// The first line of `infracle drift`.
+pub fn drift_bounds_line() -> String {
+    "bounds: declarations with a `terraform` address, compared on in, partOf, attaches, the default route and the zones of a role's parts; no figure is read\n".to_string()
+}
+
 /// Errors first, then in source order.
 pub fn diagnostics(model: &Model, diags: &[Diagnostic]) -> String {
     let mut sorted: Vec<&Diagnostic> = diags.iter().collect();

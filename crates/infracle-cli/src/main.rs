@@ -1,5 +1,7 @@
 mod load;
 mod render;
+mod terraform;
+mod tfstate;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use infracle_core::temporal::{Config, Temporal};
@@ -33,10 +35,33 @@ enum Command {
     /// Everything: availability, cut sets, every survives and tolerates assertion, and every
     /// property.
     Verify(Run),
+    /// Write a skeleton model from the state of another tool.
+    Import {
+        #[command(subcommand)]
+        from: ImportFrom,
+    },
+    /// Report where a model and a Terraform state disagree, for the declarations that write a
+    /// `terraform` address.
+    Drift {
+        /// A `.infra` file, or a directory whose `.infra` files form one model.
+        model: PathBuf,
+        /// The JSON `terraform show -json` writes for a state.
+        state: PathBuf,
+    },
     /// List the interfaces of the built-in modules `import` loads.
     Presets {
         /// One module, such as `aws`. Without it, every module.
         module: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ImportFrom {
+    /// Declarations for the AWS resources of a Terraform state: placement, networks, routes and
+    /// redundancy. No figure, service or flow: those are not in a state.
+    Terraform {
+        /// The JSON `terraform show -json` writes for a state.
+        state: PathBuf,
     },
 }
 
@@ -89,6 +114,10 @@ fn main() -> ExitCode {
     };
     let command = match cli.command {
         Command::Presets { module } => return presets(module.as_deref()),
+        Command::Import {
+            from: ImportFrom::Terraform { state },
+        } => return terraform::import(&state),
+        Command::Drift { model, state } => return terraform::drift(&model, &state),
         other => other,
     };
     let (mode, run) = match command {
@@ -118,7 +147,7 @@ fn main() -> ExitCode {
         ),
         Command::Impact(r) => (Mode::Impact, r),
         Command::Verify(r) => (Mode::Verify, r),
-        Command::Presets { .. } => unreachable!(),
+        Command::Presets { .. } | Command::Import { .. } | Command::Drift { .. } => unreachable!(),
     };
     let basis = match run.basis {
         BasisArg::Estimate => Basis::Estimate,
