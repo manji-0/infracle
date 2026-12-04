@@ -93,9 +93,11 @@ pub enum Gate {
 ## P5 図と LSP
 
 - [ ] 依存: P1 のマージ
-- [ ] 設計: 構成図は [diagram.md](./diagram.md)。言語サーバーは未設計
-- [ ] 変更: Mermaid の構成図、言語サーバー
-- [ ] 検証: 図のスナップショットテスト
+- [x] 設計 (構成図): [diagram.md](./diagram.md)
+- [ ] 設計 (言語サーバー): 未設計
+- [x] 変更 (構成図): `infracle diagram`。`crates/infracle-emit/`
+- [ ] 変更 (言語サーバー)
+- [x] 検証 (構成図): 図のスナップショットテスト
 
 ## P6 プロファイルと組み込みプリセット
 

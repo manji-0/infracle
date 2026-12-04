@@ -15,6 +15,7 @@ infracle cuts   <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 infracle impact <path> [--basis estimate|sla] [--bdd-nodes N]
 infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N] [--faults N] [--state-cap N]
 infracle paths  <path>
+infracle diagram <path> [--view placement|network]
 infracle presets [<module>]
 infracle import terraform <state.json>
 infracle drift  <path> <state.json>
@@ -30,6 +31,7 @@ infracle drift  <path> <state.json>
 | `impact` | 基本事象ごとの影響範囲と、サービスごとの重要度。[impact](#impact) を見る |
 | `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives`、`tolerates`、`meetsRto`、`meetsRpo` の判定と、すべての `property` の判定 |
 | `paths` | 接続ごとの道を 1 行ずつ。数値を読まないので基底によらない。[paths](#paths) を見る |
+| `diagram` | モデルの Mermaid の構成図を標準出力へ。単一障害点に印を付ける。[diagram](#diagram) を見る |
 | `presets` | 組み込みモジュールの `interface` の一覧。[presets](#presets) を見る |
 | `import terraform` | Terraform の state から生成した `.infra` を標準出力へ。[import terraform](#import-terraform) を見る |
 | `drift` | モデルと Terraform の state の食い違い。[drift](#drift) を見る |
@@ -264,6 +266,37 @@ LedgerA  app (1a) → 台帳 (社内)
 - 道の 1 行は、通るネットワークを、ホップ (コンポーネントか回線) で結んだものです。ローカル経路で届いたところは `local(P)` と書きます。`P` は、そのローカル経路が通る共通の祖先のネットワークです。
 - 道は、経路表のホップの順、始点と終点のネットワークの組の順に並びます。
 - 接続が 1 つもなければ `no flows` を出します。終了コードは 0 です。
+
+## diagram
+
+<!-- constrained-by ./diagram.md -->
+
+`infracle diagram [--view placement|network] <path>` は、モデルの Mermaid の `flowchart` を標準出力へ書き、単一障害点に赤い太線を付けます。図の作り方と規則は [diagram.md](./diagram.md) にあります。
+
+- `--view` は `placement` (既定) と `network` です。`--basis` とそのほかの計算のフラグは受け付けません。単一障害点は構造だけで決まるからです。
+- 標準出力は図だけで、先頭の `bounds:` 行も、Markdown の囲みもありません。診断は標準エラー出力へ出します。
+- モデルにエラーがあれば、`check` と同じ診断を出し、図は出さずに終了コード 1 です。警告だけなら、警告を出したうえで図を出し、終了コード 0 です。
+- 単一障害点の計算が BDD の節点数の上限を超えたときは、理由を出し、図は出さずに終了コード 2 です。
+
+`samples/failover/failover.infra` の配置の図です。
+
+```text
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph Az1["Az1<br/>zone a"]
+    Db1["Db1<br/>db primary"]
+  end
+  subgraph Az2["Az2<br/>zone c"]
+    Db2["Db2<br/>db standby"]
+  end
+  Database(["Database<br/>db<br/>failover, 1 of 2"])
+  Orders[["Orders<br/>orders"]]
+  Db1 -->|primary| Database
+  Db2 --> Database
+  Orders --> Database
+  classDef spof stroke:#c00,stroke-width:3px
+```
 
 ## not decided
 

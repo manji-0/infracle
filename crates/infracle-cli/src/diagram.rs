@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 /// Prints the Mermaid diagram to standard output. The diagnostics go to standard error, so the
-/// output is the diagram and nothing else. Exit code 1 for an error in the model.
+/// output is the diagram and nothing else. Exit code 1 for an error in the model, 2 when the cut sets are not decided.
 pub fn run(path: &Path, view: View) -> ExitCode {
     let sources = match load::read(path) {
         Ok(s) => s,
@@ -33,7 +33,7 @@ pub fn run(path: &Path, view: View) -> ExitCode {
         Err(why) => {
             let why = render::reason(&model, &why);
             eprintln!("error: single points of failure not decided ({why})");
-            ExitCode::from(1)
+            ExitCode::from(2)
         }
     }
 }
