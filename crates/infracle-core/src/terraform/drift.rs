@@ -3,7 +3,8 @@
 //! The state is read by [`build`], the same pass `import` uses. For each declaration of the
 //! model that writes a `terraform` address, the declaration the state generates for that
 //! address is the expected one. Only what the generator makes from a state is compared: `in`,
-//! `partOf`, `attaches`, `between`, the routes it proves and the zones of the parts of a role.
+//! `partOf`, `attaches`, `between`, the routes it proves and the zones and
+//! attachments of the parts of a role.
 //! Numbers, `requires` and hand-written roles are the model's own.
 
 use super::build::{build, BuildError};
@@ -52,6 +53,10 @@ struct View {
     routes: BTreeMap<RouteKey, Hops>,
     /// For a role: the zones of the members no resource backs. `None` for a role that has none.
     member_zones: Option<BTreeSet<String>>,
+    /// For a role: the networks the members no resource backs attach to, and whether one
+    /// attaches to the Internet (`None` when that is not compared). `None` for a role that has
+    /// no such member.
+    member_attaches: Option<(BTreeSet<Address>, Option<bool>)>,
     /// For a role whose members are resources (a backend service): the zones of each member,
     /// by address. `None` when the state does not say which resources fulfil the role.
     members: Option<BTreeMap<Address, BTreeSet<String>>>,
@@ -69,6 +74,9 @@ impl View {
         self.between.retain(|a| !apart.contains(a));
         if let Some(members) = &mut self.members {
             members.retain(|a, _| !apart.contains(a));
+        }
+        if let Some((attaches, _)) = &mut self.member_attaches {
+            attaches.retain(|a| !apart.contains(a));
         }
         self.routes.retain(|key, _| match key {
             RouteKey::Network(a) => !apart.contains(a),
@@ -162,6 +170,17 @@ impl View {
                     "member zones: model {}, state {}",
                     list(&found),
                     list(expected)
+                ));
+            }
+        }
+        if let Some((expected, expected_internet)) = &state.member_attaches {
+            let (found, found_internet) = self.member_attaches.clone().unwrap_or_default();
+            let internet = |i: Option<bool>| expected_internet.is_some() && i == Some(true);
+            if &found != expected || internet(found_internet) != internet(*expected_internet) {
+                out.push(format!(
+                    "member attaches: model {}, state {}",
+                    attached(&found, internet(found_internet)),
+                    attached(expected, internet(*expected_internet))
                 ));
             }
         }
@@ -271,7 +290,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
                 .collect()
         })
     });
-    let addresses = |targets: Vec<&Target>| {
+    let addresses = |targets: Vec<&Target>| -> BTreeSet<Address> {
         targets
             .into_iter()
             .filter_map(|t| match t {
@@ -280,6 +299,18 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             })
             .collect()
     };
+    let member_attaches = decl.address().and_then(|role| {
+        let parts: Vec<&Decl> = skeleton.parts_of(role).collect();
+        (!parts.is_empty()).then(|| {
+            let attaches = parts.iter().flat_map(|d| addresses(d.attaches())).collect();
+            let internet = skeleton.internet_compared.contains(role).then(|| {
+                parts
+                    .iter()
+                    .any(|d| d.attaches().contains(&&Target::Internet))
+            });
+            (attaches, internet)
+        })
+    });
     let internet = decl
         .address()
         .filter(|a| skeleton.internet_compared.contains(*a))
@@ -304,6 +335,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         between: addresses(decl.between()),
         routes,
         member_zones,
+        member_attaches,
         members,
     }
 }
@@ -423,6 +455,18 @@ impl ModelView<'_> {
             .filter(|m| self.model.component(**m).terraform.is_none())
             .flat_map(|m| self.places(&self.model.component(*m).placed, false))
             .collect();
+        let parts = members
+            .iter()
+            .filter(|m| self.model.component(**m).terraform.is_none());
+        let member_attaches = parts
+            .clone()
+            .flat_map(|m| self.model.component(*m).attaches.iter())
+            .filter_map(|n| self.address_of_network(*n))
+            .collect();
+        let member_internet = parts.clone().any(|m| {
+            self.internet
+                .is_some_and(|i| self.model.component(*m).attaches.contains(&i))
+        });
         // The members that are resources; a hand-written one is the model's own.
         let addressed = members
             .iter()
@@ -436,6 +480,7 @@ impl ModelView<'_> {
             .collect();
         View {
             member_zones: Some(zones),
+            member_attaches: Some((member_attaches, Some(member_internet))),
             members: Some(addressed),
             ..View::default()
         }

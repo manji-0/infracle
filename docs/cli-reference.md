@@ -424,7 +424,7 @@ const SubnetPrivateA: Subnet = { label: "aws_subnet.private[\"a\"]", in: ApNorth
 `infracle drift <path> <state.json>` は、`terraform` の項目を持つ宣言について、モデルと state の食い違いを出します。`<path>` は `.infra` ファイル、またはディレクトリです。比べる項目と診断の意味は [terraform.md](./terraform.md#食い違いの検査) にあります。
 
 ```text
-bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones of a role's parts; no figure is read
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
 samples/terraform/generated.infra:14:7: error[DriftMissing]: `NatGatewayNatA` writes terraform `aws_nat_gateway.nat["a"]`, which the state does not have
 ```
 

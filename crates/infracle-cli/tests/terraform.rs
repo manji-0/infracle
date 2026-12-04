@@ -2157,3 +2157,85 @@ fn a_removed_member_instance_is_one_missing_declaration_and_no_member_zones_mism
         "{line}"
     );
 }
+
+// ---- the parts of a database role: their attachments ----------------------------------------
+
+/// Sets an attribute of the `ip_configuration` of a Cloud SQL instance to a value it does not
+/// have yet.
+fn set_ip_configuration(state: &mut Value, address: &str, attr: &str, value: Value) {
+    let ip = &mut resource(state, address)["values"]["settings"][0]["ip_configuration"][0];
+    assert!(ip.is_object(), "{address} has no ip_configuration");
+    assert_ne!(
+        ip[attr], value,
+        "{address}.ip_configuration.{attr} already is {value}"
+    );
+    ip[attr] = value;
+}
+
+#[test]
+fn a_database_moved_to_other_subnets_is_one_mismatch_of_its_members_attachments() {
+    // The primary and the standby carry no address; the role compares what they attach to,
+    // or moving the database into the public subnets would pass as no drift.
+    let mut state = fixture_state();
+    let public: Vec<Value> = ["aws_subnet.public[\"a\"]", "aws_subnet.public[\"c\"]"]
+        .iter()
+        .map(|a| resource(&mut state, a)["values"]["id"].clone())
+        .collect();
+    set_attr(
+        &mut state,
+        "aws_db_subnet_group.db",
+        "subnet_ids",
+        json!(public),
+    );
+    let run = drift_sample(&state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftMismatch]")
+            && found[0].contains("`DbInstanceOrders`")
+            && found[0].contains("member attaches:"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_cloud_sql_instance_without_its_private_network_is_a_mismatch_of_its_members() {
+    let mut state = gshop_state();
+    set_ip_configuration(
+        &mut state,
+        "google_sql_database_instance.orders",
+        "private_network",
+        Value::Null,
+    );
+    let line = one_finding(
+        &drift_gcp(&state),
+        "DriftMismatch",
+        "SqlDatabaseInstanceOrders",
+    );
+    assert!(
+        line.contains("member attaches: model [`google_compute_network.shop`], state []"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_cloud_sql_instance_given_a_public_ip_is_a_mismatch_of_its_members() {
+    let mut state = gshop_state();
+    set_ip_configuration(
+        &mut state,
+        "google_sql_database_instance.orders",
+        "ipv4_enabled",
+        json!(true),
+    );
+    let line = one_finding(
+        &drift_gcp(&state),
+        "DriftMismatch",
+        "SqlDatabaseInstanceOrders",
+    );
+    assert!(
+        line.contains("member attaches:") && line.contains("Internet"),
+        "{line}"
+    );
+}

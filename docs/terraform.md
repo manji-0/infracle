@@ -123,7 +123,7 @@ const SubnetPrivateA: Network = { label: "private (1a)", in: ApNortheast1a, part
 | `DriftUnmodeled` | 警告 | 対応表にあるリソースが state にあるのに、どの宣言の `terraform` にもない |
 
 - 参照は、名前ではなくアドレスで比べます。`attaches: [SubnetPrivateA]` は、`SubnetPrivateA` の `terraform` のアドレスに置き換えて比べます。宣言の名前を変えても、食い違いになりません。
-- 比べる項目は、`in`、`partOf`、`attaches`、`routes`、ロールのメンバーのゾーンの集合、型 (Multi-AZ かどうか) です。
+- 比べる項目は、`in`、`partOf`、`attaches`、`routes`、ロールのメンバーのゾーンの集合と `attaches` の和集合、型 (Multi-AZ かどうか) です。メンバーの `attaches` は、T3 のマージのあとに足しました。それまでは、RDS のサブネットグループをパブリックサブネットに替えても、Cloud SQL のプライベート接続を外しても、`drift` は食い違いなしと言いました。プライマリとスタンバイが `terraform` を持たず、比べる宣言がなかったためです。
 - `routes` は、写した経路 (キー `default` とその宛先) だけを比べます。手で足したキー (`OnPrem` など) は比べません。
 - 手で足した項目 (数値、`requires`、`fulfils` の手書きのロールなど) は比べません。
 - `drift` は検査と同じくモデル全体を読み込み、モデルにエラーがあれば先にそれを出して止まります。
