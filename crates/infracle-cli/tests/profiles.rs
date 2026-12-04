@@ -171,63 +171,218 @@ survives(Svc, LoseDb1)
     );
 }
 
+/// One line of `infracle presets <module>`: the name without its module, the root it extends,
+/// and the text of its defaults and constraints.
+struct Listed {
+    name: String,
+    root: String,
+    fields: String,
+}
+
+fn listed(module: &str) -> Vec<Listed> {
+    let listing = infracle(&["presets", module]).stdout;
+    listing
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let name = words.next()?.split('.').nth(1)?.to_string();
+            assert_eq!(words.next(), Some("extends"), "{line}");
+            let root = words.next()?.to_string();
+            Some(Listed {
+                name,
+                root,
+                fields: line.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The clauses that make a declaration of a type of this root valid on its own, besides `in`.
+fn body(root: &str) -> &'static str {
+    match root {
+        "Component" => ", fulfils: Tier",
+        "Link" => ", between: [NetA, NetB]",
+        "Network" => "",
+        other => panic!("no body for a preset that extends {other}"),
+    }
+}
+
+const NETS: &str = r#"const NetA: Network = { label: "a", estimate: 99 }
+const NetB: Network = { label: "b", estimate: 99 }
+"#;
+
+/// The line numbers of the errors, each of which must be a `TypeMismatch` or the code given.
+fn error_lines(stdout: &str, code: &str) -> Vec<usize> {
+    stdout
+        .lines()
+        .filter(|l| l.contains("error["))
+        .map(|l| {
+            assert!(l.contains(&format!("error[{code}]")), "{l}");
+            l.split(':').nth(1).unwrap().parse().unwrap()
+        })
+        .collect()
+}
+
 /// Every built-in preset that constrains `in`, placed once where it belongs and once where it
-/// does not: the first gives no error, the second exactly one, on its own line.
+/// does not: the first gives no error, the second exactly one, on its own line. A component,
+/// a link and a network are all covered, each with the clauses its root needs.
 #[test]
 fn every_placement_constraint_accepts_its_level_and_rejects_the_other() {
     for module in ["aws", "gcp"] {
-        let listing = infracle(&["presets", module]).stdout;
-        let constrained: Vec<(String, &str)> = listing
-            .lines()
-            .filter_map(|line| {
-                let name = line
-                    .split_whitespace()
-                    .next()?
-                    .split('.')
-                    .nth(1)?
-                    .to_string();
-                let level = if line.contains("  in: Zone") {
+        let constrained: Vec<(Listed, &str)> = listed(module)
+            .into_iter()
+            .filter_map(|p| {
+                let level = if p.fields.contains("  in: Zone") {
                     "Zone"
-                } else if line.contains("  in: Region") {
+                } else if p.fields.contains("  in: Region") {
                     "Region"
                 } else {
                     return None;
                 };
-                Some((name, level))
+                Some((p, level))
             })
             .collect();
-        assert!(constrained.len() > 10, "{module}: {listing}");
-        let names: Vec<&str> = constrained.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(constrained.len() > 10, "{module}");
+        for root in ["Component", "Link", "Network"] {
+            assert!(
+                constrained.iter().any(|(p, _)| p.root == root),
+                "{module} has no {root} that constrains `in`"
+            );
+        }
+        let names: Vec<&str> = constrained.iter().map(|(p, _)| p.name.as_str()).collect();
         let mut text = format!(
-            "import {{ {} }} from \"{module}\"\n{ZONES}{PLACES}",
+            "import {{ {} }} from \"{module}\"\n{ZONES}{PLACES}{NETS}",
             names.join(", ")
         );
         let mut bad_lines = Vec::new();
-        for (name, level) in &constrained {
+        for (p, level) in &constrained {
             let (right, wrong) = if *level == "Zone" {
                 ("Az1", "Tokyo")
             } else {
                 ("Tokyo", "Az1")
             };
+            let name = &p.name;
+            let rest = body(&p.root);
+            text += &format!("const Ok{name}: {name} = {{ label: \"ok\", in: {right}{rest} }}\n");
+            text += &format!("const Bad{name}: {name} = {{ label: \"bad\", in: {wrong}{rest} }}\n");
+            bad_lines.push(text.lines().count());
+        }
+        let (_dir, path) = fixture(&text);
+        let run = infracle(&["check", &path]);
+        let errors = error_lines(&run.stdout, "TypeMismatch");
+        assert_eq!(errors, bad_lines, "{module}: {}", run.stdout);
+    }
+}
+
+/// Every built-in preset that constrains `partOf` to a type, given a parent of that type and
+/// a plain `Network`: the first gives no error, the second exactly one.
+#[test]
+fn every_parent_constraint_accepts_its_type_and_rejects_a_plain_network() {
+    for module in ["aws", "gcp"] {
+        let all = listed(module);
+        let children: Vec<(&Listed, String)> = all
+            .iter()
+            .filter_map(|p| {
+                let parent = p
+                    .fields
+                    .split("  partOf: ")
+                    .nth(1)?
+                    .split_whitespace()
+                    .next()?;
+                Some((p, parent.to_string()))
+            })
+            .collect();
+        assert!(!children.is_empty(), "{module} has no partOf constraint");
+        for (child, parent) in &children {
+            // The parent type may itself constrain `in`; give it the level it asks for.
+            let parent_line = all
+                .iter()
+                .find(|p| &p.name == parent)
+                .expect("parent preset");
+            let place = if parent_line.fields.contains("  in: Region") {
+                ", in: Tokyo"
+            } else {
+                ""
+            };
+            let (child, parent) = (&child.name, parent);
+            let text = format!(
+                "import {{ {child}, {parent} }} from \"{module}\"\n{ZONES}\
+const Net: {parent} = {{ label: \"net\"{place} }}
+const Plain: Network = {{ label: \"plain\", in: Tokyo }}
+const Ok{child}: {child} = {{ label: \"ok\", in: {zone}, partOf: Net }}
+const Bad{child}: {child} = {{ label: \"bad\", in: {zone}, partOf: Plain }}
+",
+                zone = if all
+                    .iter()
+                    .any(|p| &p.name == child && p.fields.contains("  in: Zone"))
+                {
+                    "Az1"
+                } else {
+                    "Tokyo"
+                }
+            );
+            let (_dir, path) = fixture(&text);
+            let run = infracle(&["check", &path]);
+            let errors = error_lines(&run.stdout, "TypeMismatch");
+            assert_eq!(errors, vec![7], "{module}.{child}: {}", run.stdout);
+            assert!(
+                run.stdout.contains(&format!(
+                    "`Plain` is a Network, but `partOf` of `{module}.{child}` asks for a {module}.{parent}"
+                )),
+                "{}",
+                run.stdout
+            );
+        }
+    }
+}
+
+/// Every built-in preset that fixes `type`, declared with that type (no error) and with
+/// another (exactly one, `ConstraintViolation`, on its own line).
+#[test]
+fn every_type_constraint_rejects_another_type() {
+    for module in ["aws", "gcp"] {
+        let typed: Vec<(Listed, String)> = listed(module)
+            .into_iter()
+            .filter(|p| p.root != "Role")
+            .filter_map(|p| {
+                let ty = p
+                    .fields
+                    .split("  type: \"")
+                    .nth(1)?
+                    .split('"')
+                    .next()?
+                    .to_string();
+                Some((p, ty))
+            })
+            .collect();
+        assert!(typed.len() > 20, "{module}");
+        let names: Vec<&str> = typed.iter().map(|(p, _)| p.name.as_str()).collect();
+        let mut text = format!(
+            "import {{ {} }} from \"{module}\"\n{ZONES}{PLACES}{NETS}",
+            names.join(", ")
+        );
+        let mut bad_lines = Vec::new();
+        for (p, ty) in &typed {
+            let name = &p.name;
+            let rest = body(&p.root);
+            let level = if p.fields.contains("  in: Zone") {
+                ", in: Az1"
+            } else if p.fields.contains("  in: Region") {
+                ", in: Tokyo"
+            } else {
+                ""
+            };
             text += &format!(
-                "const Ok{name}: {name} = {{ label: \"ok\", in: {right}, fulfils: Tier }}\n"
+                "const Ok{name}: {name} = {{ label: \"ok\", type: \"{ty}\"{level}{rest} }}\n"
             );
             text += &format!(
-                "const Bad{name}: {name} = {{ label: \"bad\", in: {wrong}, fulfils: Tier }}\n"
+                "const Bad{name}: {name} = {{ label: \"bad\", type: \"not-{ty}\"{level}{rest} }}\n"
             );
             bad_lines.push(text.lines().count());
         }
         let (_dir, path) = fixture(&text);
         let run = infracle(&["check", &path]);
-        let errors: Vec<usize> = run
-            .stdout
-            .lines()
-            .filter(|l| l.contains("error["))
-            .map(|l| {
-                assert!(l.contains("error[TypeMismatch]"), "{module}: {l}");
-                l.split(':').nth(1).unwrap().parse().unwrap()
-            })
-            .collect();
+        let errors = error_lines(&run.stdout, "ConstraintViolation");
         assert_eq!(errors, bad_lines, "{module}: {}", run.stdout);
     }
 }

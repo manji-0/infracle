@@ -221,3 +221,59 @@ export interface Sns extends Component {
   source = "https://aws.amazon.com/messaging/sla/"
   asOf = "2026-12-03"
 }
+
+// ---- network elements ---------------------------------------------------------------------
+// Network and Link presets. A Vpc and a Subnet carry no figure: AWS publishes no SLA for them,
+// and a Network without a figure is not a basic event (docs/network.md). They exist for the
+// constraints below. A Link takes the figure of the one resource the SLA page measures.
+export interface Vpc extends Network {
+  label = "VPC (リージョン)"
+  in: Region
+  source = "https://aws.amazon.com/vpc/faqs/"
+  asOf = "2026-12-04"
+}
+export interface Subnet extends Network {
+  label = "サブネット (単一 AZ)"
+  in: Zone
+  partOf: Vpc
+  source = "https://docs.aws.amazon.com/vpc/latest/userguide/configure-subnets.html"
+  asOf = "2026-12-04"
+}
+export interface InternetGateway extends Component {
+  label = "インターネットゲートウェイ"
+  type: "igw"
+  in: Region
+  source = "https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Internet_Gateway.html"
+  asOf = "2026-12-04"
+}
+export interface TransitGateway extends Component {
+  label = "Transit Gateway (単体)"
+  type: "tgw"
+  sla = 99.9
+  in: Region
+  source = "https://aws.amazon.com/transit-gateway/sla/"
+  asOf = "2026-12-04"
+}
+export interface TransitGatewayMultiAz extends Component {
+  label = "Transit Gateway (アタッチメントを 2 AZ 以上に配置)"
+  type: "tgw"
+  sla = 99.99
+  in: Region
+  source = "https://aws.amazon.com/transit-gateway/sla/"
+  asOf = "2026-12-04"
+}
+export interface SiteToSiteVpn extends Link {
+  label = "Site-to-Site VPN 接続 (AWS VPN 接続カテゴリ)"
+  type: "vpn"
+  sla = 99.95
+  in: Region
+  source = "https://aws.amazon.com/vpn/site-to-site-vpn-sla/"
+  asOf = "2026-12-04"
+}
+export interface DirectConnect extends Link {
+  label = "Direct Connect 専用接続 1 本 (Single Connection SLA)"
+  type: "directconnect"
+  sla = 95.0
+  source = "https://aws.amazon.com/directconnect/sla/"
+  asOf = "2026-12-04"
+}
