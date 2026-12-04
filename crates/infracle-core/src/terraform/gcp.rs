@@ -12,7 +12,7 @@
 //! rules share (the default route of each network, the instances of each backend service).
 
 use super::build::{path, require, BuildError, Ids, Pass};
-use super::skeleton::{Field, Fulfil, Preset, RouteEntry, RouteKey, Target, Ty};
+use super::skeleton::{Field, Fulfil, Identity, Preset, RouteEntry, RouteKey, Target, Ty};
 use super::state::{Address, Attrs, Resource};
 use std::collections::HashMap;
 
@@ -448,10 +448,7 @@ pub(super) fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError>
         .backends
         .iter()
         .filter(|(_, members)| members.iter().any(|m| m.address == r.address))
-        .map(|(service, _)| Fulfil {
-            role: service.address.clone(),
-            primary: false,
-        })
+        .map(|(service, _)| Fulfil::of(&service.address))
         .collect();
     // The provider writes the machine type by name; a URL ends in it.
     let machine = r
@@ -675,7 +672,7 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
             fields.push(Field::Attaches(attaches.clone()));
         }
         fields.push(Field::Fulfils(vec![Fulfil {
-            role: r.address.clone(),
+            role: Identity::Resource(r.address.clone()),
             primary,
         }]));
         p.declare_part(&role, suffix, r, Ty::Component, fields);

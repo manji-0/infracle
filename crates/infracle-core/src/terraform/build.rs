@@ -2,11 +2,13 @@
 //! something runs over the resources of its type, and the pass collects what they declare.
 //! `import` and `drift` both call [`build`], so they read the state by the same rules.
 
+use super::cloudflare::Origins;
 use super::gcp::Gcp;
 use super::hybrid::Hybrid;
 use super::registry::{self, Disposition};
 use super::skeleton::{
-    Decl, DeclName, Field, Identity, NotModeled, Place, Preset, RouteEntry, RouteKey, Skeleton, Ty,
+    Decl, DeclName, Field, Fulfil, Identity, NotModeled, Place, Preset, RouteEntry, RouteKey,
+    Skeleton, Ty,
 };
 use super::state::{Address, Resource, State};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -54,7 +56,12 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
     if ids.has_prefix("google_") {
         pass.names.reserve("gcp");
     }
+    if ids.has_prefix("cloudflare_") {
+        pass.names.reserve("cloudflare");
+    }
     for mapping in registry::MAPPINGS {
+        // The notes of Cloudflare come after those of AWS and Google Cloud, the late ones too.
+        pass.after = mapping.tf_type.starts_with("cloudflare_");
         if let Disposition::Declares(rule) = mapping.disposition {
             for resource in ids.of_type(mapping.tf_type) {
                 rule(resource, &mut pass)?;
@@ -143,6 +150,8 @@ pub struct Pass<'a> {
     notes: Vec<Vec<Piece>>,
     /// The notes written after all the others.
     late: Vec<Vec<Piece>>,
+    /// Whether the rule that runs writes its notes after all the others.
+    after: bool,
     /// The declarations whose attachment to the Internet `drift` compares.
     internet_compared: BTreeSet<Address>,
     /// The name of the declaration of each resource.
@@ -159,6 +168,13 @@ pub struct Pass<'a> {
     /// one entry for it.
     public: Vec<(Address, Address)>,
     internet: bool,
+    /// The resources of a declaring type that a rule declined, listed as not modeled: a DNS
+    /// record Cloudflare does not proxy.
+    unmodeled: BTreeSet<Address>,
+    /// The Cloudflare zones.
+    proxies: BTreeSet<Address>,
+    /// The origins of Cloudflare roles that are no resource of the state, declared last.
+    pub(super) origins: Origins,
 }
 
 impl<'a> Pass<'a> {
@@ -176,6 +192,7 @@ impl<'a> Pass<'a> {
             decls: Vec::new(),
             notes,
             late: Vec::new(),
+            after: false,
             internet_compared: BTreeSet::new(),
             named: HashMap::new(),
             cidr_keys: Vec::new(),
@@ -185,12 +202,15 @@ impl<'a> Pass<'a> {
             zones: BTreeMap::new(),
             public: Vec::new(),
             internet: false,
+            unmodeled: BTreeSet::new(),
+            proxies: BTreeSet::new(),
+            origins: Origins::default(),
         }
     }
 
     /// Writes what the generator left out of the file, and why.
     pub fn note(&mut self, text: impl Into<String>) {
-        self.notes.push(vec![Piece::Text(text.into())]);
+        self.note_pieces(vec![Piece::Text(text.into())]);
     }
 
     /// A note written after all the others, whichever rule finds it.
@@ -200,7 +220,11 @@ impl<'a> Pass<'a> {
 
     /// A note that names declarations.
     pub(super) fn note_pieces(&mut self, pieces: Vec<Piece>) {
-        self.notes.push(pieces);
+        if self.after {
+            self.late.push(pieces);
+        } else {
+            self.notes.push(pieces);
+        }
     }
 
     /// The region a resource is in.
@@ -332,6 +356,70 @@ impl<'a> Pass<'a> {
         self.public.push((subnet.clone(), gateway.clone()));
     }
 
+    /// Lists `r` as not modeled, though its type has a mapping.
+    pub(super) fn not_modeled(&mut self, r: &Resource) {
+        self.unmodeled.insert(r.address.clone());
+    }
+
+    /// Records that `r` is a Cloudflare zone, whose type `drift` reads by its plan.
+    pub(super) fn proxy(&mut self, r: &Resource) {
+        self.proxies.insert(r.address.clone());
+    }
+
+    /// The name of the declaration of a resource, once it is declared.
+    pub(super) fn name_of(&self, address: &Address) -> Option<&DeclName> {
+        self.named.get(address)
+    }
+
+    /// Adds `role` to the `fulfils` of the declaration of `member`, once. Whether `member` is
+    /// declared is the caller's to know.
+    pub(super) fn add_fulfil(&mut self, member: &Address, role: Identity) {
+        let Some(decl) = self.decls.iter_mut().find(|d| d.address() == Some(member)) else {
+            return;
+        };
+        let fulfil = Fulfil {
+            role,
+            primary: false,
+        };
+        match decl.fields.iter_mut().find_map(|f| match f {
+            Field::Fulfils(roles) => Some(roles),
+            _ => None,
+        }) {
+            Some(roles) => {
+                if !roles.contains(&fulfil) {
+                    roles.push(fulfil);
+                }
+            }
+            None => decl.fields.push(Field::Fulfils(vec![fulfil])),
+        }
+    }
+
+    /// Declares a node no resource writes as `terraform`, known by `identity`: the edge of a
+    /// Cloudflare zone, an origin outside the state.
+    pub(super) fn declare_identity(
+        &mut self,
+        identity: Identity,
+        base: String,
+        ty: Ty,
+        label: String,
+        fields: Vec<Field>,
+    ) -> DeclName {
+        let name = self.names.claim(base);
+        self.decls.push(Decl {
+            name: name.clone(),
+            ty,
+            label,
+            identity,
+            fields,
+        });
+        name
+    }
+
+    /// Claims a name for a declaration that is made later.
+    pub(super) fn claim(&mut self, base: String) -> DeclName {
+        self.names.claim(base)
+    }
+
     /// Declares what the resource `r` writes and returns the name of the declaration.
     pub fn declare(&mut self, r: &Resource, ty: Ty, fields: Vec<Field>) -> DeclName {
         let name = self.names.claim(base_name(r));
@@ -385,6 +473,10 @@ impl<'a> Pass<'a> {
     }
 
     fn finish(mut self, state: &State) -> Skeleton {
+        // The origins outside the state come after every declaration of a resource.
+        for origin in std::mem::take(&mut self.origins).into_decls() {
+            self.decls.push(origin);
+        }
         let mut head = Vec::new();
         for region in &self.regions {
             head.push(Decl {
@@ -440,7 +532,9 @@ impl<'a> Pass<'a> {
         let not_modeled = state
             .resources
             .iter()
-            .filter(|r| registry::mapping_of(&r.tf_type).is_none())
+            .filter(|r| {
+                registry::mapping_of(&r.tf_type).is_none() || self.unmodeled.contains(&r.address)
+            })
             .map(|r| NotModeled {
                 address: r.address.clone(),
                 tf_type: r.tf_type.clone(),
@@ -468,6 +562,7 @@ impl<'a> Pass<'a> {
             notes,
             not_modeled,
             internet_compared: self.internet_compared,
+            proxies: self.proxies,
         }
     }
 }
@@ -481,7 +576,7 @@ pub fn require<'r>(r: &'r Resource, attr: &'static str) -> Result<&'r str, Build
 }
 
 /// CamelCase from the words of a name: `ap-northeast-1a` is `ApNortheast1a`.
-fn camel(text: &str) -> String {
+pub(super) fn camel(text: &str) -> String {
     text.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(|w| {
@@ -493,13 +588,20 @@ fn camel(text: &str) -> String {
 
 /// The name a resource's declaration starts from: `aws_subnet.private["a"]` is
 /// `SubnetPrivateA`, and a resource in modules has the module names in front. The type loses the
-/// front its provider gives every type: `aws_`, `google_compute_`, else `google_`.
+/// front its provider gives every type: `aws_`, `google_compute_`, else `google_`; Cloudflare's
+/// `cloudflare_` becomes `Cf`.
 fn base_name(r: &Resource) -> String {
     let mut name: String = r.address.module_names().into_iter().map(camel).collect();
-    let ty = ["aws_", "google_compute_", "google_"]
-        .iter()
-        .find_map(|front| r.tf_type.strip_prefix(front))
-        .unwrap_or(&r.tf_type);
+    let ty = match r.tf_type.strip_prefix("cloudflare_") {
+        Some(rest) => {
+            name.push_str("Cf");
+            rest
+        }
+        None => ["aws_", "google_compute_", "google_"]
+            .iter()
+            .find_map(|front| r.tf_type.strip_prefix(front))
+            .unwrap_or(&r.tf_type),
+    };
     name.push_str(&camel(ty));
     name.push_str(&camel(&r.name));
     match &r.index {

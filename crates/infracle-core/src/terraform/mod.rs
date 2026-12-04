@@ -7,6 +7,7 @@
 //! what a state says.
 
 mod build;
+mod cloudflare;
 mod drift;
 mod gcp;
 mod hybrid;
