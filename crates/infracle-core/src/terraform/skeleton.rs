@@ -15,12 +15,16 @@ pub enum Preset {
     Ec2Instance,
     RdsMultiAz,
     RdsSingleAz,
+    SiteToSiteVpn,
+    DirectConnect,
+    TransitGateway,
+    TransitGatewayMultiAz,
 }
 
 impl Preset {
     pub const MODULE: &'static str = "aws";
 
-    pub const ALL: [Preset; 7] = [
+    pub const ALL: [Preset; 11] = [
         Preset::Vpc,
         Preset::Subnet,
         Preset::InternetGateway,
@@ -28,6 +32,10 @@ impl Preset {
         Preset::Ec2Instance,
         Preset::RdsMultiAz,
         Preset::RdsSingleAz,
+        Preset::SiteToSiteVpn,
+        Preset::DirectConnect,
+        Preset::TransitGateway,
+        Preset::TransitGatewayMultiAz,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -39,6 +47,22 @@ impl Preset {
             Preset::Ec2Instance => "Ec2Instance",
             Preset::RdsMultiAz => "RdsMultiAz",
             Preset::RdsSingleAz => "RdsSingleAz",
+            Preset::SiteToSiteVpn => "SiteToSiteVpn",
+            Preset::DirectConnect => "DirectConnect",
+            Preset::TransitGateway => "TransitGateway",
+            Preset::TransitGatewayMultiAz => "TransitGatewayMultiAz",
+        }
+    }
+
+    /// For a type that has a Multi-AZ variant of the same kind: the variant. A declaration is
+    /// of the right type only when it extends the variant exactly when the state calls for it,
+    /// which `drift` reads (`DriftKind`). `None` when the kind of the declaration says it all.
+    pub const fn multi_az_variant(self) -> Option<Preset> {
+        match self {
+            Preset::TransitGateway | Preset::TransitGatewayMultiAz => {
+                Some(Preset::TransitGatewayMultiAz)
+            }
+            _ => None,
         }
     }
 
@@ -48,7 +72,10 @@ impl Preset {
             Preset::InternetGateway
             | Preset::NatGateway
             | Preset::Ec2Instance
-            | Preset::RdsSingleAz => Kind::Component,
+            | Preset::RdsSingleAz
+            | Preset::TransitGateway
+            | Preset::TransitGatewayMultiAz => Kind::Component,
+            Preset::SiteToSiteVpn | Preset::DirectConnect => Kind::Link,
             Preset::RdsMultiAz => Kind::Role,
         }
     }
@@ -81,7 +108,10 @@ impl Kind {
 pub enum Ty {
     Region,
     Zone,
+    /// A domain with no level: a Direct Connect location.
+    Domain,
     Network,
+    Link,
     Component,
     Role,
     Preset(Preset),
@@ -92,7 +122,9 @@ impl Ty {
         match self {
             Ty::Region => "Region",
             Ty::Zone => "Zone",
+            Ty::Domain => "Domain",
             Ty::Network => "Network",
+            Ty::Link => "Link",
             Ty::Component => "Component",
             Ty::Role => "Role",
             Ty::Preset(p) => p.name(),
@@ -101,8 +133,9 @@ impl Ty {
 
     pub fn kind(self) -> Kind {
         match self {
-            Ty::Region | Ty::Zone => Kind::Domain,
+            Ty::Region | Ty::Zone | Ty::Domain => Kind::Domain,
             Ty::Network => Kind::Network,
+            Ty::Link => Kind::Link,
             Ty::Component => Kind::Component,
             Ty::Role => Kind::Role,
             Ty::Preset(p) => p.kind(),
@@ -120,19 +153,20 @@ impl DeclName {
     }
 }
 
-/// Where a declaration sits: the region or the availability zone, by the name AWS gives it.
-/// Neither has a Terraform address. A model's `Region` or `Zone` is this place when its label
-/// is the name.
+/// Where a declaration sits: the region, the availability zone or the Direct Connect location,
+/// by the name AWS gives it. None has a Terraform address. A model's `Region` or `Zone` is this
+/// place when its label is the name; so is a location's plain `Domain`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Place {
     Region(String),
     Zone(String),
+    Location(String),
 }
 
 impl Place {
     pub fn name(&self) -> &str {
         match self {
-            Place::Region(n) | Place::Zone(n) => n,
+            Place::Region(n) | Place::Zone(n) | Place::Location(n) => n,
         }
     }
 }
@@ -143,21 +177,47 @@ impl Place {
 pub enum Target {
     Resource(Address),
     Internet,
+    /// The VPC of a peering that the state does not have, by its id.
+    Foreign(String),
 }
 
 /// The destination a route table entry is for: every destination, or one network. Only
 /// `0.0.0.0/0` becomes `Default`; the Internet's table has one entry per public subnet.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RouteKey {
     Default,
     Network(Address),
+    /// A destination CIDR behind the far side `far` of a VPN gateway.
+    Cidr { far: Address, cidr: String },
+    /// The VPC of a peering that the state does not have, by its id.
+    Foreign(String),
+}
+
+impl RouteKey {
+    /// What the key names, for the networks that are not `Default`.
+    pub fn identity(&self) -> Option<Identity> {
+        match self {
+            RouteKey::Default => None,
+            RouteKey::Network(a) => Some(Identity::Resource(a.clone())),
+            RouteKey::Cidr { far, cidr } => Some(Identity::Cidr {
+                far: far.clone(),
+                cidr: cidr.clone(),
+            }),
+            RouteKey::Foreign(id) => Some(Identity::Foreign(id.clone())),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteEntry {
     pub key: RouteKey,
-    /// The resources a packet may go through, as addresses.
+    /// The resources a packet may go through that the state proves, as addresses. Empty when
+    /// the state has a route to the key and proves no hop: the entry is not written, but
+    /// `drift` still compares it.
     pub hops: Vec<Address>,
+    /// Resources a model may add to `hops` without a difference: the generator cannot tell
+    /// whether they carry the route, and says so in a note.
+    pub may_add: Vec<Address>,
 }
 
 /// One role a component fulfils.
@@ -175,7 +235,11 @@ pub enum Field {
     In(Vec<Place>),
     PartOf(Address),
     Attaches(Vec<Target>),
+    /// The two ends of a link.
+    Between(Vec<Target>),
     Routes(Vec<RouteEntry>),
+    /// The destination CIDR a network stands for.
+    Cidr(String),
     Fulfils(Vec<Fulfil>),
     Needs(u32),
     /// A figure the model must state for the type to check, not one the state holds.
@@ -191,6 +255,10 @@ pub enum Identity {
     /// A region or a zone, known by its label.
     Place(Place),
     Internet,
+    /// A destination CIDR behind the far side `far`, which has no resource of its own.
+    Cidr { far: Address, cidr: String },
+    /// The VPC of a peering that the state does not have, by its id.
+    Foreign(String),
     /// One member of a Multi-AZ role, which the role's resource backs.
     Part,
 }
@@ -237,6 +305,17 @@ impl Decl {
             .iter()
             .filter_map(|f| match f {
                 Field::Attaches(targets) => Some(targets.iter()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    pub fn between(&self) -> Vec<&Target> {
+        self.fields
+            .iter()
+            .filter_map(|f| match f {
+                Field::Between(targets) => Some(targets.iter()),
                 _ => None,
             })
             .flatten()

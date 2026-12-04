@@ -2,6 +2,7 @@
 //! something runs over the resources of its type, and the pass collects what they declare.
 //! `import` and `drift` both call [`build`], so they read the state by the same rules.
 
+use super::hybrid::Hybrid;
 use super::registry::{self, Disposition};
 use super::skeleton::{
     Decl, DeclName, Field, Identity, NotModeled, Place, Preset, RouteEntry, RouteKey, Skeleton, Ty,
@@ -34,7 +35,8 @@ impl std::error::Error for BuildError {}
 /// The declarations and notes of a state, by the mappings of the registry.
 pub fn build(state: &State) -> Result<Skeleton, BuildError> {
     let ids = Ids::new(state);
-    let mut pass = Pass::new(&ids);
+    let (hybrid, notes) = Hybrid::analyze(&ids);
+    let mut pass = Pass::new(&ids, &hybrid, notes);
     for mapping in registry::MAPPINGS {
         if let Disposition::Declares(rule) = mapping.disposition {
             for resource in ids.of_type(mapping.tf_type) {
@@ -76,12 +78,28 @@ impl<'a> Ids<'a> {
     }
 }
 
+/// A piece of a note: its text, or the name of the declaration of a resource. A name is known
+/// only when every declaration has been made, so a note that has one is finished last.
+#[derive(Clone, Debug)]
+pub(super) enum Piece {
+    Text(String),
+    Name(Address),
+}
+
 /// What the mappings write into while they run.
 pub struct Pass<'a> {
     pub ids: &'a Ids<'a>,
+    pub(super) hybrid: &'a Hybrid<'a>,
     names: Names,
     decls: Vec<Decl>,
-    notes: Vec<String>,
+    notes: Vec<Vec<Piece>>,
+    /// The name of the declaration of each resource.
+    named: HashMap<Address, DeclName>,
+    /// The destination CIDRs behind each far side that a route names, in the order found.
+    cidr_keys: Vec<(Address, String)>,
+    /// The ids of the VPCs outside the state that a peering names.
+    foreign: BTreeSet<String>,
+    locations: BTreeSet<String>,
     regions: BTreeSet<String>,
     /// The region of each availability zone a resource names.
     zones: BTreeMap<String, String>,
@@ -92,12 +110,17 @@ pub struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
-    fn new(ids: &'a Ids<'a>) -> Self {
+    fn new(ids: &'a Ids<'a>, hybrid: &'a Hybrid<'a>, notes: Vec<Vec<Piece>>) -> Self {
         Pass {
             ids,
+            hybrid,
             names: Names::new(),
             decls: Vec::new(),
-            notes: Vec::new(),
+            notes,
+            named: HashMap::new(),
+            cidr_keys: Vec::new(),
+            foreign: BTreeSet::new(),
+            locations: BTreeSet::new(),
             regions: BTreeSet::new(),
             zones: BTreeMap::new(),
             public: Vec::new(),
@@ -107,7 +130,12 @@ impl<'a> Pass<'a> {
 
     /// Writes what the generator left out of the file, and why.
     pub fn note(&mut self, text: impl Into<String>) {
-        self.notes.push(text.into());
+        self.notes.push(vec![Piece::Text(text.into())]);
+    }
+
+    /// A note that names declarations.
+    pub(super) fn note_pieces(&mut self, pieces: Vec<Piece>) {
+        self.notes.push(pieces);
     }
 
     /// The region a resource is in.
@@ -115,6 +143,34 @@ impl<'a> Pass<'a> {
         let region = require(r, "region")?;
         self.regions.insert(region.to_string());
         Ok(Place::Region(region.to_string()))
+    }
+
+    /// The Direct Connect location `name`.
+    pub(super) fn location(&mut self, name: &str) -> Place {
+        self.locations.insert(name.to_string());
+        Place::Location(name.to_string())
+    }
+
+    /// Records that a route names the destination `cidr` behind the far side `far`.
+    pub(super) fn use_cidr(&mut self, far: &Address, cidr: &str) {
+        let key = (far.clone(), cidr.to_string());
+        if !self.cidr_keys.contains(&key) {
+            self.cidr_keys.push(key);
+        }
+    }
+
+    /// The destinations behind the far side `far` that a route names, in the order found.
+    pub(super) fn cidrs_behind(&self, far: &Address) -> Vec<String> {
+        self.cidr_keys
+            .iter()
+            .filter(|(f, _)| f == far)
+            .map(|(_, c)| c.clone())
+            .collect()
+    }
+
+    /// Whether this is the first time the VPC outside the state `id` is named.
+    pub(super) fn first_foreign(&mut self, id: &str) -> bool {
+        self.foreign.insert(id.to_string())
     }
 
     /// The availability zone `zone`, in the region of `r`.
@@ -173,6 +229,7 @@ impl<'a> Pass<'a> {
     /// Declares what the resource `r` writes and returns the name of the declaration.
     pub fn declare(&mut self, r: &Resource, ty: Ty, fields: Vec<Field>) -> DeclName {
         let name = self.names.claim(base_name(r));
+        self.named.insert(r.address.clone(), name.clone());
         self.decls.push(Decl {
             name: name.clone(),
             ty,
@@ -181,6 +238,24 @@ impl<'a> Pass<'a> {
             fields,
         });
         name
+    }
+
+    /// Declares something no resource of its own backs: a destination, a VPC outside the state.
+    pub(super) fn declare_anon(
+        &mut self,
+        identity: Identity,
+        base: String,
+        label: String,
+        fields: Vec<Field>,
+    ) {
+        let name = self.names.claim(base);
+        self.decls.push(Decl {
+            name,
+            ty: Ty::Network,
+            label,
+            identity,
+            fields,
+        });
     }
 
     /// Declares a part of what the resource `r` writes, with no address of its own: the name
@@ -223,6 +298,15 @@ impl<'a> Pass<'a> {
                 fields: vec![Field::In(vec![Place::Region(region.clone())])],
             });
         }
+        for location in &self.locations {
+            head.push(Decl {
+                name: self.names.claim(camel(&format!("dx location {location}"))),
+                ty: Ty::Domain,
+                label: location.clone(),
+                identity: Identity::Place(Place::Location(location.clone())),
+                fields: Vec::new(),
+            });
+        }
         if self.internet {
             self.public.sort();
             let entries: Vec<RouteEntry> = self
@@ -231,6 +315,7 @@ impl<'a> Pass<'a> {
                 .map(|(subnet, gateway)| RouteEntry {
                     key: RouteKey::Network(subnet.clone()),
                     hops: vec![gateway.clone()],
+                    may_add: Vec::new(),
                 })
                 .collect();
             head.push(Decl {
@@ -255,9 +340,25 @@ impl<'a> Pass<'a> {
                 tf_type: r.tf_type.clone(),
             })
             .collect();
+        let notes = self
+            .notes
+            .iter()
+            .map(|pieces| {
+                pieces
+                    .iter()
+                    .map(|p| match p {
+                        Piece::Text(t) => t.clone(),
+                        Piece::Name(a) => self
+                            .named
+                            .get(a)
+                            .map_or_else(|| a.to_string(), |n| n.as_str().to_string()),
+                    })
+                    .collect::<String>()
+            })
+            .collect();
         Skeleton {
             decls: head,
-            notes: self.notes,
+            notes,
             not_modeled,
         }
     }

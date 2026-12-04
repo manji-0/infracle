@@ -1,0 +1,41 @@
+// expect: survives(ToLedger, LoseOsaka) met; survives(ToLedger, LoseVpns) unmet; survives(ToBranch, LoseOsaka) unmet; survives(ToData, LoseTgw) met; survives(ToShared, LoseTgw) unmet
+// The hand-written half of the model whose generated half is generated.infra, which
+// `infracle import terraform prototype/terraform/hybrid.tfstate.json` wrote. A state holds no
+// endpoint, flow or scenario, so they are written here; docs/terraform.md (T2 の例) lists the
+// paths and cut sets of the flows.
+//
+// The on-premises and partner endpoints are outside every domain of the model, so they are
+// external components and need no zone. The three endpoints in the VPCs sit in the zone of
+// their subnet.
+const Ledger: Component = { label: "台帳 (社内)", type: "external", scope: "external",
+  attaches: [Cidr192_168_0_0_16] }
+const Branch: Component = { label: "支店 (172.16.0.0/12)", type: "external", scope: "external",
+  attaches: [Cidr172_16_0_0_12] }
+const Partner: Component = { label: "取引先の VPC", type: "external", scope: "external",
+  attaches: [PeerVpcVpc0partner] }
+const DataHost: Component = { label: "data", type: "vm", in: ApNortheast1a,
+  attaches: [SubnetData] }
+const SharedHost: Component = { label: "shared", type: "vm", in: ApNortheast1a,
+  attaches: [SubnetShared] }
+const App2Host: Component = { label: "app2", type: "vm", in: ApNortheast1a,
+  attaches: [SubnetApp2] }
+
+const ToLedger: Flow = { label: "app → 台帳", from: InstanceApp, to: Ledger }
+const ToBranch: Flow = { label: "app → 支店 (172.16.0.0/12)", from: InstanceApp, to: Branch }
+const ToData: Flow = { label: "app → data (ピアリング)", from: InstanceApp, to: DataHost }
+const ToPartner: Flow = { label: "app → 取引先 (ピアリング)", from: InstanceApp, to: Partner }
+const ToShared: Flow = { label: "app → shared (Transit Gateway)", from: InstanceApp, to: SharedHost }
+const SharedToApp: Flow = { label: "shared → app (Transit Gateway)", from: SharedHost, to: InstanceApp }
+const DataToApp: Flow = { label: "data → app (ピアリング)", from: DataHost, to: InstanceApp }
+const App2ToLedger: Flow = { label: "app2 → 台帳", from: App2Host, to: Ledger }
+
+const LoseOsaka: Scenario = { label: "大阪の VPN 断", fails: [VpnConnectionOsaka] }
+const LoseVpns: Scenario = { label: "東京と大阪の VPN 断",
+  fails: [VpnConnectionOsaka, VpnConnectionTokyo] }
+const LoseTgw: Scenario = { label: "Transit Gateway 断", fails: [Ec2TransitGatewayHub] }
+
+survives(ToLedger, LoseOsaka)
+survives(ToLedger, LoseVpns)
+survives(ToBranch, LoseOsaka)
+survives(ToData, LoseTgw)
+survives(ToShared, LoseTgw)

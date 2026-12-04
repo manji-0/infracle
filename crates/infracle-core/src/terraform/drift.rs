@@ -7,7 +7,6 @@
 //! `requires` and hand-written roles are the model's own.
 
 use super::build::{build, BuildError};
-use super::registry::declares_type;
 use super::skeleton::{Decl, Kind, RouteKey, Skeleton, Target};
 use super::state::{Address, State};
 use crate::diag::Code;
@@ -148,7 +147,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             .into_iter()
             .filter_map(|t| match t {
                 Target::Resource(a) => Some(a.clone()),
-                Target::Internet => None,
+                Target::Internet | Target::Foreign(_) => None,
             })
             .collect(),
         default_hops,
@@ -305,7 +304,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
     let unwritten: BTreeSet<Address> = state
         .resources
         .iter()
-        .filter(|r| declares_type(&r.tf_type) && !written.contains(&r.address))
+        .filter(|r| skeleton.decl(&r.address).is_some() && !written.contains(&r.address))
         .map(|r| r.address.clone())
         .collect();
 
