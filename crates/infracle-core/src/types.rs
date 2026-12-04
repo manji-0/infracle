@@ -397,7 +397,7 @@ pub fn describe(ty: &TypeExpr) -> String {
             ValueKind::Str(s) => format!("\"{s}\""),
             ValueKind::Num(s) | ValueKind::Dur(s) | ValueKind::Name(s) => s.clone(),
             ValueKind::Bool(b) => b.to_string(),
-            ValueKind::List(_) | ValueKind::Call(_) => "...".into(),
+            ValueKind::List(_) | ValueKind::Call(_) | ValueKind::Object(_) => "...".into(),
         }
     }
     match ty {
@@ -417,6 +417,14 @@ pub fn show(v: &Value) -> String {
         ValueKind::List(items) => format!(
             "[{}]",
             items.iter().map(show).collect::<Vec<_>>().join(", ")
+        ),
+        ValueKind::Object(entries) => format!(
+            "{{ {} }}",
+            entries
+                .iter()
+                .map(|(k, v)| format!("{}: {}", k.name, show(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         ValueKind::Call(p) => {
             let args: Vec<String> = p

@@ -28,6 +28,9 @@ pub enum ValueKind {
     /// `primary(Database)`, `soft(Session)` or the form of a property, such as
     /// `recovers(Checkout).over("zone")`.
     Call(Predicate),
+    /// `{ OnPrem: [Dx1, Dx2], default: NatA }`: the route table of a network. Only `routes`
+    /// reads one; any other field that gets one has a value of the wrong kind.
+    Object(Vec<(Ident, Value)>),
 }
 
 /// The value kinds an `interface` can require of a field.

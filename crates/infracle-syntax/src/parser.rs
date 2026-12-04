@@ -434,14 +434,27 @@ impl Parser {
         self.bump();
         let ty = self.ident("a type name")?;
         self.expect(&Tok::Eq, "`=`")?;
+        let (fields, close) = self.body("declaration")?;
+        Ok(Const {
+            span: kw.span.to(close),
+            id,
+            ty,
+            fields,
+        })
+    }
+
+    /// `{ name: value, ... }`, the body of a declaration or an object value, up to and
+    /// including the `}`, whose span is returned. A bad field is reported and skipped, so the
+    /// braces stay balanced and the rest of the body is read.
+    fn body(&mut self, what: &str) -> Result<(Vec<(Ident, Value)>, Span)> {
         self.expect(&Tok::LBrace, "`{`")?;
         let mut fields = Vec::new();
         let close = loop {
             match self.peek(0) {
                 Some(Tok::RBrace) => break self.bump(),
-                None => return self.err_here("expected `}` to close the declaration"),
+                None => return self.err_here(format!("expected `}}` to close the {what}")),
                 Some(_) if self.starts_statement(self.pos) => {
-                    return self.err_here("expected `}` to close the declaration")
+                    return self.err_here(format!("expected `}}` to close the {what}"))
                 }
                 _ => {}
             }
@@ -466,12 +479,7 @@ impl Parser {
                 }
             }
         };
-        Ok(Const {
-            span: kw.span.to(close.span),
-            id,
-            ty,
-            fields,
-        })
+        Ok((fields, close.span))
     }
 
     fn const_field(&mut self) -> Result<(Ident, Value)> {
@@ -486,7 +494,7 @@ impl Parser {
         Ok((name, self.value()?))
     }
 
-    /// A string, number, duration, `true`, `false`, name, `[list]` or `call(...)`.
+    /// A string, number, duration, `true`, `false`, name, `[list]`, `{ object }` or `call(...)`.
     fn value(&mut self) -> Result<Value> {
         match self.peek(0) {
             Some(Tok::Str(_) | Tok::Num(_) | Tok::Dur(_)) => self.literal(),
@@ -507,6 +515,14 @@ impl Parser {
                 Ok(Value {
                     kind: ValueKind::Name(id.name),
                     span: id.span,
+                })
+            }
+            Some(Tok::LBrace) => {
+                let open = self.here();
+                let (fields, close) = self.body("object")?;
+                Ok(Value {
+                    kind: ValueKind::Object(fields),
+                    span: open.to(close),
                 })
             }
             Some(Tok::LBracket) => {
@@ -704,6 +720,62 @@ mod tests {
         assert!(
             matches!(kind(&c.fields[6].1), ValueKind::Call(p) if p.call.name.name == "primary")
         );
+    }
+
+    #[test]
+    fn a_route_table_is_an_object_of_names_and_lists() {
+        let (f, errs) = parse_str(
+            "const Pa: Network = { label: \"p\", routes: { default: NatA, OnPrem: [Dx1, Dx2], } }\n",
+        );
+        assert!(errs.is_empty(), "{errs:?}");
+        let c = only_const(&f);
+        assert_eq!(c.fields.len(), 2);
+        let ValueKind::Object(routes) = kind(&c.fields[1].1) else {
+            panic!("not an object: {:?}", c.fields[1].1)
+        };
+        let keys: Vec<_> = routes.iter().map(|(k, _)| k.name.as_str()).collect();
+        assert_eq!(keys, ["default", "OnPrem"]);
+        assert_eq!(kind(&routes[0].1), &ValueKind::Name("NatA".into()));
+        assert!(matches!(kind(&routes[1].1), ValueKind::List(hops) if hops.len() == 2));
+    }
+
+    #[test]
+    fn an_empty_object_and_a_nested_one_parse() {
+        let (f, errs) =
+            parse_str("const A: Network = { label: \"a\", routes: {}, x: { y: { z: 1 } } }\n");
+        assert!(errs.is_empty(), "{errs:?}");
+        let c = only_const(&f);
+        assert_eq!(kind(&c.fields[1].1), &ValueKind::Object(Vec::new()));
+        assert!(matches!(kind(&c.fields[2].1), ValueKind::Object(o) if o.len() == 1));
+    }
+
+    #[test]
+    fn a_bad_route_entry_is_one_error_and_the_declaration_and_the_next_entry_are_kept() {
+        let (f, errs) = parse_str(
+            "const A: Network = { label: \"a\", routes: { default = X, OnPrem: Dx1 } }\nconst B: Role = { label: \"b\" }\n",
+        );
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert_eq!(f.items.len(), 2);
+        let Item::Const(a) = &f.items[0] else {
+            panic!()
+        };
+        let ValueKind::Object(routes) = kind(&a.fields[1].1) else {
+            panic!()
+        };
+        let keys: Vec<_> = routes.iter().map(|(k, _)| k.name.as_str()).collect();
+        assert_eq!(keys, ["OnPrem"]);
+    }
+
+    #[test]
+    fn an_unclosed_object_is_one_error_and_the_next_statement_is_kept() {
+        let (f, errs) = parse_str(
+            "const A: Network = { label: \"a\", routes: { default: X\nconst B: Role = { label: \"b\" }\n",
+        );
+        assert!(!errs.is_empty(), "{errs:?}");
+        assert!(f
+            .items
+            .iter()
+            .any(|i| matches!(i, Item::Const(c) if c.id.name == "B")));
     }
 
     #[test]
