@@ -1519,7 +1519,7 @@ impl Resolver {
                 for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     let Node::Role(target) = target else { continue };
                     let dep = Dep {
-                        target,
+                        target: Target::Role(target),
                         soft: item.word.is_some(),
                         span: item.span,
                     };
@@ -2229,7 +2229,7 @@ const Gone: Scenario = { label: "g", fails: [Az1], destroys: [Far, Db1] }
         assert_eq!(model.role(db).primaries, [ComponentId(0)]);
         assert_eq!(model.role(data).backups, [nas]);
         let dep = &model.component(far).requires[0];
-        assert!(dep.soft && dep.target == net);
+        assert!(dep.soft && dep.target == Target::Role(net));
         let Node::Role(needy) = id("Needy") else {
             panic!()
         };

@@ -256,7 +256,7 @@ fn edges(model: &Model, n: Node) -> Vec<Node> {
             comp.placed
                 .iter()
                 .map(|&d| Node::Domain(d))
-                .chain(comp.requires.iter().map(|d| Node::Role(d.target)))
+                .chain(comp.requires.iter().map(|d| d.target.node()))
                 .collect()
         }
         Node::Role(r) => {
@@ -264,14 +264,14 @@ fn edges(model: &Model, n: Node) -> Vec<Node> {
             role.members
                 .iter()
                 .map(|&c| Node::Component(c))
-                .chain(role.requires.iter().map(|d| Node::Role(d.target)))
+                .chain(role.requires.iter().map(|d| d.target.node()))
                 .collect()
         }
         Node::Service(s) => model
             .service(s)
             .requires
             .iter()
-            .map(|d| Node::Role(d.target))
+            .map(|d| d.target.node())
             .collect(),
         Node::Scenario(_) => Vec::new(),
     }

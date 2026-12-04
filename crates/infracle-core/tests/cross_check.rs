@@ -611,7 +611,7 @@ impl Simulation<'_> {
     fn hard_up(&self, deps: &[Dep], t: &Ratio) -> bool {
         deps.iter()
             .filter(|d| !d.soft)
-            .all(|d| self.up(Node::Role(d.target), t))
+            .all(|d| self.up(d.target.node(), t))
     }
 
     fn up(&self, n: Node, t: &Ratio) -> bool {

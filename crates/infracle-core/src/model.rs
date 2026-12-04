@@ -13,9 +13,31 @@ pub enum Node {
     Scenario(ScenarioId),
 }
 
+/// What a `requires` names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+    Role(RoleId),
+}
+
+impl Target {
+    /// The node whose stopping stops the one that requires it.
+    pub fn node(self) -> Node {
+        match self {
+            Target::Role(r) => Node::Role(r),
+        }
+    }
+
+    /// The role, for the checks that follow roles only.
+    pub fn role(self) -> Option<RoleId> {
+        match self {
+            Target::Role(r) => Some(r),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Dep {
-    pub target: RoleId,
+    pub target: Target,
     pub soft: bool,
     pub span: Span,
 }

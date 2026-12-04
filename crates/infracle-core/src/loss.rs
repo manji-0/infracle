@@ -104,7 +104,10 @@ fn reachable_roles(model: &Model, service: ServiceId) -> BTreeSet<RoleId> {
 }
 
 fn hard(deps: &[crate::model::Dep]) -> Vec<RoleId> {
-    deps.iter().filter(|d| !d.soft).map(|d| d.target).collect()
+    deps.iter()
+        .filter(|d| !d.soft)
+        .filter_map(|d| d.target.role())
+        .collect()
 }
 
 /// The member that takes writes: the primary of a failover role, or the only member.

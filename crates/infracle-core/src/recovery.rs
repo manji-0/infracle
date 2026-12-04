@@ -298,7 +298,7 @@ impl<'a> Solver<'a> {
     /// The hard dependencies as candidates. A soft dependency never delays recovery.
     fn hard(&mut self, deps: &[Dep], out: &mut Vec<Entry>) {
         for d in deps.iter().filter(|d| !d.soft) {
-            out.push(self.input(Node::Role(d.target)));
+            out.push(self.input(d.target.node()));
         }
     }
 

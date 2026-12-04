@@ -255,7 +255,7 @@ impl Builder<'_> {
         let mut gates = Vec::new();
         for d in requires {
             if !d.soft || self.soft == SoftMode::SoftAsHard {
-                gates.push(self.up(Node::Role(d.target)));
+                gates.push(self.up(d.target.node()));
             }
         }
         gates
