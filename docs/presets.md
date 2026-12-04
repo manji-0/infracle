@@ -32,7 +32,7 @@ interface SmallVm extends Component {
 - 形は TypeScript の `interface X extends Y { ... }` です。規則の全体は [language-reference.md](./language-reference.md#interface) にあります。
 - `extends` は必須で、値は組み込みの型 (`Domain`、`Component`、`Role` など) か、別の `interface` です。宣言できるノードの種類は、`extends` をたどった先の根の型で決まります。
 - 書ける項目は、根の型が持つ項目に、`source` と `asOf` を足したものです。根の型にない項目は `UnknownClause` です。
-- `name = value` は既定値で、宣言で上書きできます。`name: constraint` は制約です。組み込みのプリセットが持つ制約は、[次の節](#プリセットが持つ制約) の 3 種類です。
+- `name = value` は既定値で、宣言で上書きできます。`name: constraint` は制約です。組み込みのプリセットが持つ制約は、[次の節](#プリセットが持つ制約) の 4 種類です。
 - `source` は文字列です。`asOf` は `"2026-12-03"` の形の日付の文字列です。どちらも検査は読みません。
 - `interface` はノードではありません。基本事象にならず、構造関数にも、`OrphanComponent` などの検査にも現れません。
 - `interface` の Id は、他の宣言と同じ名前空間にあります。
@@ -73,7 +73,8 @@ const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", s
 | `source`、`asOf` | 必ず入れる | 改定に追従するための出典と確認日 |
 | `estimate`、`mtbf`、`mttr` | 入れない | ベンダーは公表していない。推測で埋めると、根拠のない数値が判定に混ざる |
 | `switchover`、`needs` | 入れない | 構成で決まる値で、契約値ではない。フェイルオーバー時間の「典型値」も保証ではない |
-| `in`、`mode` の制約 | 入れる | SLA が対象とする構成の形。値ではなく、使い方の誤りを止める制約として持つ (次の節) |
+| `in`、`mode`、`partOf` の制約 | 入れる | SLA が対象とする構成の形。値ではなく、使い方の誤りを止める制約として持つ (次の節) |
+| `sla` を持たない型 | `Network` と、置き場所の制約が実在する誤りを止める部品だけ | [SLA のないネットワークの型](#sla-のないネットワークの型) |
 
 ### プリセットが持つ制約
 
@@ -83,15 +84,18 @@ const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", s
 
 | 制約 | 付けるプリセット | 止める誤り |
 |---|---|---|
-| `type: "..."` | 部品のプリセットすべて | `Ec2Instance` に `type: "rdbms"` と書くような、種別の取り違え |
-| `in: Zone` | 1 つのゾーンで動く部品: `Ec2Instance`、`ElbSingleAz`、`RdsSingleAz`、`AuroraSingleAz`、`ElastiCacheSingleAz`、`S3ExpressOneZone`、`S3OneZoneIa`、`EcsTask`、`GceInstance`、`GceMemoryOptimizedInstance`、`GcsRapidZonal`、`GkeZonalControlPlane`、`MemorystoreClusterSingleZone` | ゾーン単位の部品をリージョンに置き、ゾーン障害を見落とす |
-| `in: Region` | リージョン単位の部品: `DynamoDb`、`ElastiCacheServerless`、`S3Standard`、`S3StandardIa`、`Lambda`、`ApiGateway`、`Sqs`、`Sns`、`EksControlPlane`、`EksProvisionedControlPlane`、`SpannerRegional`、`GcsStandardRegional`、`GcsColdRegional`、`CloudRun`、`CloudRunGpuZonalRedundancy`、`CloudFunctions`、`FirestoreRegional`、`CloudNat` | リージョン単位の部品をゾーンに置き、1 ゾーンの障害で止まると誤って判定する |
+| `type: "..."` | 部品と回線のプリセットすべて。`Network` は `type` を持たない | `Ec2Instance` に `type: "rdbms"` と書くような、種別の取り違え |
+| `in: Zone` | 1 つのゾーンで動く部品: `Ec2Instance`、`ElbSingleAz`、`RdsSingleAz`、`AuroraSingleAz`、`ElastiCacheSingleAz`、`S3ExpressOneZone`、`S3OneZoneIa`、`EcsTask`、`GceInstance`、`GceMemoryOptimizedInstance`、`GcsRapidZonal`、`GkeZonalControlPlane`、`MemorystoreClusterSingleZone`。ネットワーク: aws の `Subnet` | ゾーン単位の部品をリージョンに置き、ゾーン障害を見落とす |
+| `in: Region` | リージョン単位の部品: `DynamoDb`、`ElastiCacheServerless`、`S3Standard`、`S3StandardIa`、`Lambda`、`ApiGateway`、`Sqs`、`Sns`、`EksControlPlane`、`EksProvisionedControlPlane`、`SpannerRegional`、`GcsStandardRegional`、`GcsColdRegional`、`CloudRun`、`CloudRunGpuZonalRedundancy`、`CloudFunctions`、`FirestoreRegional`、`CloudNat`。ネットワーク: aws の `Vpc`、`InternetGateway`、`TransitGateway`、`TransitGatewayMultiAz`、`SiteToSiteVpn`、gcp の `Subnet`、`HaVpn`、`ClassicVpn` | リージョン単位の部品をゾーンに置き、1 ゾーンの障害で止まると誤って判定する |
 | `mode: "failover"` | 書き込み先が 1 つで、待機系へ切り替わるロール: `RdsMultiAz`、`AuroraMultiAz`、`CloudSqlEnterpriseHa` | フェイルオーバーの構成を、全員が同時に動く冗長として計算する。宣言で `mode` を省くと `"failover"` になる |
+| `partOf: <型>` | aws の `Subnet` (`Vpc`)、gcp の `Subnet` (`VpcNetwork`) | サブネットの親に、別の種類のネットワークを書く誤り。VPC と書いたつもりの `Network` が、名前の違いで止まる |
 
 次のプリセットには、置き場所の制約を付けていません。
 
 - グローバルな部品 (`Route53HostedZone`、`CloudDns`、`CloudFront`、`CloudLoadBalancing`、`CloudLoadBalancingStandardTier`、`PubSub`) と、複数リージョンの部品 (`GcsStandardMultiRegion`、`GcsColdMultiRegion`)。ゾーンにもリージョンにも当てはまらないため。
 - 置き場所が構成で決まる部品 (`CloudRunGpu`、`MemorystoreRedisStandard`)。前者はゾーン冗長のない GPU サービスで、後者は別ゾーンにレプリカを持つインスタンスで、どちらの型とも決めきれないため。
+- `DirectConnect` の置き場所。専用接続は Direct Connect のロケーションにあり、ロケーションはモデルが自分のドメインとして宣言するため。
+- gcp の `VpcNetwork`。グローバルだが、制約は項目が「ない」ことを求められず、`in` を禁じられないため。型だけを持ち、`Subnet` の `partOf` の行き先として働く。
 - `NatGateway` の置き場所。SLA の文面は「each NAT Gateway」だけで、ゾーン単位とは限らないため。
 - `CloudSqlEnterprisePlusHa` の `mode`。SLA の対象に、フェイルオーバーしない読み取りプールが含まれるため。
 - `ElastiCacheMultiAz` と `MemorystoreClusterMultiZone` の `mode`。シャードごとに主系を持つクラスター構成を含み、書き込み先が 1 つとは限らないため。
@@ -102,7 +106,7 @@ const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", s
 ### 値の確かめ方
 
 - 値は記憶から書きません。各サービスの SLA ページを取得し、その URL を `source` に、取得した日を `asOf` に書きます。
-- ページで値を確かめられなかったサービスは、プリセットに入れません。
+- ページで値を確かめられなかったサービスは、プリセットに入れません。ただし、SLA を公表していないことをページで確かめ、制約が実在する誤りを止めるネットワークの型は、`sla` なしで入れます ([SLA のないネットワークの型](#sla-のないネットワークの型))。
 - SLA が構成や階層で変わるサービスは、構成ごとに別の `interface` にします。例: ストレージクラス、エディション、単一ゾーンと複数ゾーン。
 
 ### 適用単位と `extends`
@@ -112,6 +116,8 @@ SLA がどの単位の稼働を約束しているかで、`extends` の先を決
 - 1 つのリソースに対する SLA (単一インスタンス、単一 AZ のデータベースなど) は `extends Component` にします。
 - 複数ゾーンにまたがる構成全体に対する SLA (Multi-AZ のデータベース、複数ゾーンに置いたインスタンス群など) は `extends Role` にします。その構成を表すロールの `sla` に当たります。ラベルに構成を書きます。
 - ゾーンやリージョンについて公表された SLA はないので、`extends Domain` の組み込みの `interface` はありません。
+- 2 つのネットワークをつなぐ 1 つの接続、ゲートウェイ、専用接続に対する SLA は `extends Link` にします。ページが測る単位が 1 つのリソースであるものだけです。VPN トンネルや専用接続の組み合わせ全体 (冗長構成) に対する SLA は、`Link` に載せられません ([冗長構成に対する SLA](#冗長構成に対する-sla))。
+- 2 つのネットワークの間にある 1 つのゲートウェイ (Transit Gateway など) に対する SLA は、`extends Component` にします。経路表のホップになれるのは、コンポーネントと回線だけだからです。
 
 複数ゾーン構成の SLA を `Component` に付けると、`--basis sla` でその部品がゾーンの故障を吸収し、ゾーンの判定が `VacuousUnderSla` になります。`extends Role` にしておけば、型が `Role` なので、`Component` の項目の `in` や `fulfils` を書いた時点で `UnknownClause` になり、この取り違えを止められます。
 
@@ -138,15 +144,77 @@ const Db1: RdsSingleAz = { label: "RDS (1a)", mtbf: 2000h, mttr: 1h }
 
 `estimate` 基底の値は、元のモデルと同じです。NAT ゲートウェイの `estimate` を消すと、稼働率と SLO は `not decided (no figure for NatA, NatB)` になります。
 
+`samples/network/shop-network-aws.infra` は、`samples/network/shop-network-split.infra` を `aws` のネットワークの型で書き直したモデルです。VPC は型の名前と重なるので `ShopVpc` にしました。
+
+| 基底 | 違い |
+|---|---|
+| `estimate` | `check`、`avail`、`cuts`、`impact`、`paths` の出力が、`ShopVpc` を `Vpc` に読み替えれば 1 バイトも違いません。`verify` はソースの行番号だけが違います。判定は `slo Shop met; survives(Shop, LoseAz1) met; survives(LedgerA, LoseTY2) met; survives(LedgerA, LoseDx) unmet; tolerates(LedgerA, 1) unmet; tolerates(UserIn, 1) unmet` のままです。 |
+| `sla` | `Dx1` と `Dx2` が 95.00000%、`NatA` と `NatB` が 99.9% の figure を持ち、「figure がない」の一覧から消えます。`Dx1` と `Dx2` の `sla` は、拠点 `TY2` と `OS1` を吸収するので、最小カットセット `{Dx1, OS1}`、`{Dx2, TY2}`、`{OS1, TY2}` がなくなります。`survives(LedgerA, LoseTY2)` は met から `not decided (VacuousUnderSla)`、`tolerates(LedgerA, 1)` は unmet から `not decided (VacuousUnderSla)` に変わります。型を付けない版は拠点に figure がなく、吸収しません。 |
+
+どちらの基底でも、サブネットを通る接続の稼働率は `--basis sla` では `not decided` のままです。サブネットは `sla` を持たず、置かれたゾーンに figure がないからです。
+
+## ネットワークのプリセット
+
+<!-- constrained-by ./network.md#段階 -->
+
+段階 N2 で、`aws` と `gcp` にネットワークの型を足しました ([network.md](./network.md#段階))。値は 2026-12-04 に取得し、`scripts/check-network-preset-sources.py` が引用文と、プリセットのファイルが書いた値の一致を確かめます。
+
+| 型 | 根 | 値 | 制約 |
+|---|---|---|---|
+| aws `Vpc` | `Network` | なし | `in: Region` |
+| aws `Subnet` | `Network` | なし | `in: Zone`、`partOf: Vpc` |
+| aws `InternetGateway` | `Component` | なし | `type: "igw"`、`in: Region` |
+| aws `TransitGateway` | `Component` | 99.9 | `type: "tgw"`、`in: Region` |
+| aws `TransitGatewayMultiAz` | `Component` | 99.99 | `type: "tgw"`、`in: Region` |
+| aws `SiteToSiteVpn` | `Link` | 99.95 | `type: "vpn"`、`in: Region` |
+| aws `DirectConnect` | `Link` | 95.0 | `type: "directconnect"` |
+| gcp `VpcNetwork` | `Network` | なし | なし |
+| gcp `Subnet` | `Network` | なし | `in: Region`、`partOf: VpcNetwork` |
+| gcp `HaVpn` | `Link` | 99.99 | `type: "vpn"`、`in: Region` |
+| gcp `ClassicVpn` | `Link` | 99.9 | `type: "vpn"`、`in: Region` |
+
+gcp の `CloudNat` は 2 段目からあります。根拠 (引用文と URL)、入れなかったもの、判断は [SOURCES.md](../presets/SOURCES.md) の 1、2、3、4 にあります。
+
+### SLA のないネットワークの型
+
+AWS も Google も、VPC、サブネット、インターネットゲートウェイ、VPC ネットワークの SLA を公表していません (AWS の VPC の SLA のページは NAT ゲートウェイだけを扱います)。それでも `aws.Vpc`、`aws.Subnet`、`gcp.VpcNetwork`、`gcp.Subnet` は入れます。理由は 2 つです。
+
+- 数値を持たない `Network` は、基本事象になりません ([network.md](./network.md#言語への追加))。値を埋めずに型の名前と制約だけが残るので、「推測で埋めると根拠のない数値が判定に混ざる」という上の方針に反しません。
+- 置き場所の制約が、実在する誤りを止めます。AWS のサブネットは 1 つのゾーン、GCP のサブネットは 1 つのリージョンにあります。AWS のサブネットをリージョンに置くと、サブネットの停止がゾーンの停止にならず、ゾーン障害を見落とします。GCP のサブネットをゾーンに置くと、別ゾーンのインスタンスが使えるサブネットを、1 つのゾーンの故障で止めます。サブネットの親は、型の名前で VPC に限ります。
+
+この方針は、これまでの「SLA のないものは入れない」を、`Network` について改めたものです。`aws.InternetGateway` は `Component` で、同じ理由 (VPC のコンポーネントで、リージョンにある) から値なしで入れましたが、`Component` は数値がなければ `not decided` になります。その宣言が `estimate` か `mtbf` と `mttr` を足したときだけ、判定が決まります。
+
+数値を持たない `Network` は、`--basis sla` でも自分のドメインとともに止まります。ゾーンやリージョンには `sla` を書けないので、サブネットを通る接続の稼働率は、`--basis sla` では `not decided (no figure for Az1, ...)` になります。型を付けない書き方でも同じです ([samples/network/shop-network-aws.infra](../samples/network/shop-network-aws.infra))。
+
+### 冗長構成に対する SLA
+
+次の SLA は、1 つのリソースではなく、お客様が複数の回線やトンネルを並べた構成全体に対する約束です。言語には、リンクの集合に対する SLA を書く場所がありません (`Flow` に `sla` はなく、ロールのメンバーはコンポーネントです)。仕組みは作らず、型にしていません。
+
+- Direct Connect の Multi-Site Redundant (99.99) と Multi-Site Non-Redundant (99.9)。2 つ以上のロケーションにまたがる接続の組 (Deployment) の稼働率で、条件にサポートの契約と構成の審査があります。
+- Cloud Interconnect の本番用 (99.99) と非重要用 (99.9)。Dedicated Interconnect の 1 本、または 1 つのエッジ可用性ドメインの中の複数本は、「No SLA」です。
+- 「HA VPN を Cloud Interconnect の上だけで使う非重要用」(99.9)。値を決めるのは、土台の Interconnect の構成です。
+
+`aws.DirectConnect` は、ページが 1 つのリソースを測る行 (Single Connection SLA、95.0) だけを持ちます。`gcp.HaVpn` は、ページが測る 1 つの HA VPN ゲートウェイ (両方のインターフェースにトンネルがあるもの) の 99.99 を持ちます。2 本のトンネルを別の `Link` として 99.99 ずつ置くと、二重に数えます。1 つのゲートウェイは 1 つの `HaVpn` です。
+
+### ユーザーが決めること
+
+- **リンクの集合に対する SLA を書く言語の変更。** たとえば、`Link` を束ねる型 (`Role` に回線を入れる、`Flow` に `sla` を書く、`Deployment` を新しく作る) です。決まるまでは、冗長構成の値はモデルに書くか、書かないかです。Direct Connect を 2 本の `DirectConnect` (95.0 ずつ、ほかの事象と共有しない) で書くと、`--basis sla` の値は 99.75% です。ベンダーの約束 99.9 や 99.99 とは別の数で、構成の条件を満たすことも確かめません。
+- **`import` の別名。** `aws.Subnet` と `gcp.Subnet` は同じ名前なので、1 つのモデルで両方は `import` できません (`NameOverlap`)。AWS と GCP をつなぐモデルで当たります。`import { Subnet as GcpSubnet }` の形を許すか、型の名前を変える (`GcpSubnet`) かを決めます。後者は、Terraform から作る段が出す型の名前を決める話です。
+- **Transit Gateway の Multi-AZ の置き方。** 99.99 は、アタッチメントを 2 つ以上の AZ に置くという、お客様の構成が条件です。ELB の Multi-AZ は条件をロールにしましたが、Transit Gateway は 1 つのリソースを測り、ホップになれないロールは使えません。そこで `Component` にしました。条件を守るかどうかは、型の名前を選ぶことが表します。
+- **Transit Gateway のアタッチメント。** [network.md](./network.md#言語への追加) は、Transit Gateway の経路表を `Network`、アタッチメントを `Link` と書きます。この書き方では、数値のないアタッチメントごとに `not decided` が出るので、プリセットはゲートウェイを 1 つのコンポーネントにして、VPC を `attaches` で付けます。アタッチメントを `Link` にする書き方も、モデルには書けます。
+- **Terraform から作る段の対応。** `google_compute_ha_vpn_gateway` と `google_compute_vpn_tunnel` を 1 つの `HaVpn` にまとめる、`aws_dx_connection` と LAG を 1 つの `DirectConnect` にする、という対応は、その段が決めます。
+- **非重要用の HA VPN。** `HaVpn` は本番用の行です。非重要用の 99.9 の構成は、宣言に `sla: 99.9` を書きます。
+
 ## 同梱しているプリセット
 
-`aws` に 29 件、`gcp` に 33 件あります。値はすべて、2026-12-03 に各社の SLA ページから取得した文面で確かめました。一覧は `infracle presets` で見られます。各値の引用文と URL、入れなかったサービスとその理由は [presets/SOURCES.md](../presets/SOURCES.md) にあります。
+`aws` に 36 件、`gcp` に 37 件あります。ネットワークの型を除く値はすべて、2026-12-03 に、ネットワークの型は 2026-12-04 に、各社の SLA ページから取得した文面で確かめました。一覧は `infracle presets` で見られます。各値の引用文と URL、入れなかったサービスとその理由は [presets/SOURCES.md](../presets/SOURCES.md) にあります。
 
 - 契約がゾーンやリージョンをまたぐ配置を条件にしているものは `extends Role` です。例: EC2 のリージョン単位、ELB、RDS、Aurora、ElastiCache の Multi-AZ、Compute Engine の複数ゾーン、Cloud SQL の HA、DynamoDB のグローバルテーブル、Spanner と Firestore のマルチリージョン。
 - リージョン単位やプロジェクト単位で測り、ゾーンを条件にしないマネージドサービスは `extends Component` です。例: DynamoDB、S3、Lambda、Cloud Run、Pub/Sub、Cloud Storage、Cloud NAT。これらをゾーンのドメインに `in` で置くと、`--basis sla` でそのゾーンを吸収します。リージョンのドメインに置いてください。
 - AWS のページのいくつかは、約束を返金の表でだけ示します。「Less than X%」の最初の行の X を約束の値として読みました。
 - GCP の表は「Cloud Regions (excluding Stockholm)」の値です。ストックホルムの値や GovCloud の値は入れていません。
 - Route 53 と Cloud DNS は `sla = 100` です。`--basis sla` では故障しない事象になります。
+- ネットワークの型 (上の節) だけが、`extends Link` と `extends Network` を持ちます。
 - 入れなかったもの: SLA の対象から外されている構成 (Cloud SQL の単一ゾーン、共有コアなど)、ページに値のない構成 (Memorystore Basic Tier)、旧世代や代表的でないもの (ElastiCache の旧世代 Multi-AZ、Pub/Sub Lite など)。
 
 ## CLI
@@ -157,5 +225,6 @@ const Db1: RdsSingleAz = { label: "RDS (1a)", mtbf: 2000h, mttr: 1h }
 
 - 展開の等価性: 型注釈を使うモデルと、同じ値を直接書いたモデルで、`check`、`avail`、`cuts`、`verify` の出力が両方の基底で一致する。
 - 既存のサンプルと照合用の出力が、バイト単位で変わらない。
+- ネットワークの型は 1 つずつ、正しい置き場所と親と `type` が 0 件、誤りがちょうど 1 件の診断になる (`crates/infracle-cli/tests/network_presets.rs`)。型のそれぞれの値は、`--basis sla` で接続の稼働率になる。
 - すべての組み込みモジュールが、診断なしで読み込める。すべての組み込みの `interface` が `source` と `asOf` を持ち、`asOf` は日付として読める。
 - 誤りの例: 未定義の型、`import` していない型の名前、未知のモジュール、モジュールにない名前の `import`、重なった名前、型にない項目、受け継いだ値の型の誤り。それぞれ 1 つの診断になる。

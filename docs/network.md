@@ -211,7 +211,7 @@ LedgerA  app (1a) → 台帳 (社内)
 ## 段階
 
 1. **N1 言語と回路。** 3 つの型、`attaches`、`requires` の接続、`survives` と `tolerates` の接続、経路の選び方、診断、`avail`、`cuts`、`paths`、`meetsRto`、`sla` 基底、時相探索器。上の表の値を、テストとサンプルで再現します。ネットワークを書かない既存のサンプルの出力は、`check`、`avail`、`cuts`、`impact`、`verify` の両基底で、作業前の出力と 1 バイトも違わないことを確かめます。
-2. **N2 組み込みの型。** `aws` と `gcp` に、Transit Gateway、Direct Connect、Site-to-Site VPN、Cloud Interconnect、Cloud VPN などの回線とネットワークの型を、SLA の根拠付きで加えます。[presets.md](./presets.md) の方針に従います。
+2. **N2 組み込みの型。** `aws` と `gcp` に、Transit Gateway、Direct Connect、Site-to-Site VPN、Cloud Interconnect、Cloud VPN などの回線とネットワークの型を、SLA の根拠付きで加えます。[presets.md](./presets.md) の方針に従います。実装済みです。入れた型、入れなかった冗長構成の SLA、決めることは [presets.md](./presets.md#ネットワークのプリセット) にあります。Cloud Interconnect は、1 本には SLA がなく、SLA は構成全体に付くので、型にしていません。
 3. **N3 既存のサンプルの書き換え。** `shop.infra` の `EgressA` と `EgressB` を、経路表と接続に書き換えた版を足します。古い書き方も、引き続き書けます。
 
 ### N1 で解釈した点
