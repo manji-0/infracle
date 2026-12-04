@@ -177,7 +177,7 @@ drift は、state を次のように書き換えて確かめます。
 | ゾーンの `plan.legacy_id` を `pro` にする | `DriftKind` 1 つ |
 | プール `gcp` の `enabled` を偽にする | `DriftMismatch` 1 つ (`CfLoadBalancerWww` のメンバー) |
 | プール `aws` のオリジン `alb` のアドレスを変える | `DriftMismatch` 1 つ (`CfLoadBalancerWww` のメンバー) |
-| プール `gcp` の `monitor` を消す | `DriftMismatch` 1 つ (`CfLoadBalancerWww` の `needs` とメンバー) |
+| プール `gcp` の `monitor` を消す | `DriftMismatch` 1 つ (`CfLoadBalancerWww` のメンバー。最初のプール `gcp` だけを使い、`needs` はそのオリジンの数 1 のまま) |
 | レコード `api` の `proxied` を偽にする | `DriftKind` 1 つ |
 | `cloudflare_load_balancer.www` を消す | `DriftMissing` 1 つ |
 | 外部のオリジンの `label` を書き換える (モデル側) | 診断なし |

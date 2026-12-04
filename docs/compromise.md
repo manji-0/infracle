@@ -28,6 +28,7 @@
 | 項目 `allowsAll` | `Firewall` | 真偽 | 真なら、すべての発信元を許す。`0.0.0.0/0` を許す規則 |
 | 項目 `guardedBy` | `Component` | `Firewall` の並び | この部品への接続を受け入れる規則。どれか 1 つが許せば許す |
 | 項目 `forwardsTo` | `Component` | `Role` の並び | この部品が受けた要求を、ロールのメンバーに中継する。ロードバランサーとリバースプロキシ |
+| 項目 `managed` | `Component` | 真偽 | 真なら、ベンダーが動かす部品で、乗っ取りの対象にしない。既定は偽 |
 | 検査 `resistsCompromise` | | `(Component か Role, n)` | 攻撃者が n 個以下の部品を乗っ取っても、標的に接続できない、というアサーション |
 | チェーンメソッド `.from(N)` | `resistsCompromise` | `Network` | 攻撃者がいるネットワーク。省くと `Internet` という名前のネットワーク |
 
@@ -44,16 +45,16 @@
 
 ### 部品の役割
 
-部品は、攻撃者から見て次の 4 つのどれかです。宣言から決まり、新しい項目は要りません。
+**乗っ取れるかどうかは、`managed` だけで決めます。** `managed: true` の部品は乗っ取りの対象にせず、それ以外はすべて乗っ取れます。中継、経路のホップ、外部の部品も、`managed` でなければ乗っ取れます。VM で動く nginx、NAT インスタンス、ファイアウォールが名指しで許す取引先のサーバーは、どれも足場になり得るからです。「分からないものは届く側に倒す」の方針どおり、既定は乗っ取れる側です。
 
-| 役割 | 決まり方 | 振る舞い |
-|---|---|---|
-| 中継 | `forwardsTo` がある | 接続できれば、その部品の名で、`forwardsTo` のメンバーに接続できる。乗っ取りの対象にしない (マネージドのロードバランサー) |
-| 経路のホップ | どれかのネットワークの `routes` にホップとして現れる | 乗っ取りの対象にしない。ネットワークの一部として、経路の規則が扱う |
-| 外部 | `scope: "external"` | 乗っ取りの対象にしない。攻撃者の側にある |
-| 乗っ取れる部品 | それ以外 | 接続できれば、1 回の侵害で乗っ取れる。乗っ取ると、自分の `attaches` から次の部品に接続できる |
+| 部品 | 振る舞い |
+|---|---|
+| `forwardsTo` がある (中継) | 接続できれば、その部品の名で、`forwardsTo` のメンバーに接続できる。乗っ取りは要らない。メンバーがまた中継なら、同じくその名で先に進む (Cloudflare → ロードバランサー → app) |
+| `managed` でない | 接続できれば、1 回の侵害で乗っ取れる。乗っ取ると、自分の `attaches` から次の部品に接続できる。中継でもあれば、両方の道がある |
+| `managed` | 乗っ取らない。標的にはなる |
 
-中継をたどるとき、次の接続の発信元は中継の部品です。ロードバランサーの背後の部品のファイアウォールが、ロードバランサーのセキュリティグループを許していれば、攻撃者はロードバランサーを通って背後に要求を送れます。中継から接続できるのは `forwardsTo` のメンバーだけで、中継の部品の `attaches` のほかの部品には接続しません。
+- **組み込みの型の既定:** ベンダーが動かすサービスの型は、既定 `managed = true` を持ちます。利用者のコードを動かす型 (`Ec2Instance`、`EcsTask`、`Lambda`、`GceInstance`、`GceMemoryOptimizedInstance`、`CloudRun` とその GPU 版、`CloudFunctions`) は持ちません。どの型に付けたかは、[presets.md](./presets.md#プリセットに入れる値) の表に加えます。宣言で `managed: false` と書けば、既定を上書きできます。
+- 中継をたどるとき、次の接続の発信元は中継の部品です。ロードバランサーの背後の部品のファイアウォールが、ロードバランサーのセキュリティグループを許していれば、攻撃者はロードバランサーを通って背後に要求を送れます。中継から接続できるのは `forwardsTo` のメンバーだけです。
 
 ### 接続できる条件
 
@@ -69,7 +70,7 @@
 最小侵害集合を、大きさの上限 (`--max-set`、既定 3) まで、正確に求めます。
 
 - 乗っ取れる部品の集合 `S` ごとに、`S` だけを乗っ取ってよいときに攻撃者が着ける足場の閉包を求め、標的に接続できるかを調べます。集合は大きさの小さい順に調べ、すでに見つけた集合を含むものは飛ばします。
-- `resistsCompromise(T, n)` は、大きさ n 以下の最小侵害集合がなければ `met` です。大きさ 0 の集合 (空集合) は、何も乗っ取らずに起点から標的に接続できることを表します。
+- `resistsCompromise(T, n)` は、大きさ n 以下の最小侵害集合がなければ `met` です。足場の閉包は、中継を何段でもたどります。大きさ 0 の集合 (空集合) は、何も乗っ取らずに起点から標的に接続できることを表します。
 - `n` が `--max-set` を超えると、`n` までを調べます。
 
 [試作](../prototype/compromise_proto.py) は、同じ答えを 2 つの独立な方法で求め、一致を確かめます。集合を数え上げる方法と、足場のグラフの単純道を数え上げて、道ごとに乗っ取った部品を集める方法です。
@@ -78,7 +79,7 @@
 
 | 診断 | 重さ | 条件 |
 |---|---|---|
-| `Unguarded` | 警告 | `resistsCompromise` の検査があり、攻撃者が接続できる乗っ取れる部品に `guardedBy` がない。部品ごとに 1 つ。誰からでも接続できるとみなしたことを知らせる |
+| `Unguarded` | 警告 | `managed` でなく `guardedBy` もない部品に、どれかの `resistsCompromise` の起点から、何でも乗っ取ってよいときに攻撃者が接続できる。部品ごとに 1 つ。誰からでも接続できるとみなしたことを知らせる |
 | `NoAttackerOrigin` | エラー | `.from` を省いた `resistsCompromise` があり、`Internet` という名前のネットワークがない |
 | `WrongKind` | エラー | `guardedBy` にファイアウォールでないもの、`forwardsTo` にロールでないもの、`allows` にファイアウォール、部品、ネットワークのどれでもないもの |
 | `InvalidClause` | エラー | `allowsAll: true` と `allows` を両方書いた。`forwardsTo` を持つ部品が、経路のホップでもある |
@@ -87,7 +88,7 @@
 
 | コマンド | 出力 |
 |---|---|
-| `infracle compromise MODEL [--max-set N]` | `resistsCompromise` の検査ごとに、最小侵害集合と判定。集合ごとに、攻撃者のたどる道を 1 本 |
+| `infracle compromise MODEL [--max-set N]` | `resistsCompromise` の検査ごとに、最小侵害集合と判定。集合は、大きさの順、同じ大きさでは名前の順。攻撃者のたどる道は S1 では出さない |
 | `infracle verify` | ほかの検査と並べて、`resistsCompromise` の判定 |
 
 出力の例です。
@@ -98,8 +99,8 @@ warning[Unguarded]: `Metrics` has no `guardedBy`: anyone the routes carry can co
 
 resistsCompromise(Orders, 1) from Internet: unmet
   minimal compromise sets (size <= 3): 2
-    {AppA}      Internet -> Alb (relay) -> AppA => Orders
-    {AppC}      Internet -> Alb (relay) -> AppC => Orders
+    {AppA}
+    {AppC}
 ```
 
 ## 例で確かめる値
@@ -121,9 +122,9 @@ const PublicC: Network = { label: "public (1c)", in: Az2, partOf: Vpc, routes: {
 const PrivateA: Network = { label: "private (1a)", in: Az1, partOf: Vpc, routes: { default: NatA, CorpLan: Vpn } }
 const PrivateC: Network = { label: "private (1c)", in: Az2, partOf: Vpc, routes: { default: NatC, CorpLan: Vpn } }
 const Vpn: Link = { label: "社内 VPN", type: "vpn", in: Tokyo, between: [Vpc, CorpLan] }
-const Igw: Component = { label: "internet gateway", type: "igw", in: Tokyo, attaches: [Vpc, Internet] }
-const NatA: Component = { label: "NAT (1a)", type: "nat", in: Az1, attaches: [PublicA] }
-const NatC: Component = { label: "NAT (1c)", type: "nat", in: Az2, attaches: [PublicC] }
+const Igw: Component = { label: "internet gateway", type: "igw", in: Tokyo, attaches: [Vpc, Internet], managed: true }
+const NatA: Component = { label: "NAT (1a)", type: "nat", in: Az1, attaches: [PublicA], managed: true }
+const NatC: Component = { label: "NAT (1c)", type: "nat", in: Az2, attaches: [PublicC], managed: true }
 
 const AlbSg: Firewall = { label: "alb", allowsAll: true }
 const AppSg: Firewall = { label: "app", allows: [AlbSg] }
@@ -134,12 +135,12 @@ const AuditSg: Firewall = { label: "audit", allows: [BastionSg] }
 
 const AppRole: Role = { label: "app", needs: 1 }
 const Orders: Role = { label: "注文 DB", needs: 1 }
-const Alb: Component = { label: "ALB", type: "lb", in: Tokyo, attaches: [PublicA, PublicC], guardedBy: [AlbSg], forwardsTo: [AppRole] }
+const Alb: Component = { label: "ALB", type: "lb", in: Tokyo, attaches: [PublicA, PublicC], guardedBy: [AlbSg], forwardsTo: [AppRole], managed: true }
 const AppA: Component = { label: "app (1a)", type: "vm", in: Az1, attaches: [PrivateA], guardedBy: [AppSg], fulfils: [AppRole] }
 const AppC: Component = { label: "app (1c)", type: "vm", in: Az2, attaches: [PrivateC], guardedBy: [AppSg], fulfils: [AppRole] }
 const Bastion: Component = { label: "踏み台", type: "vm", in: Az1, attaches: [PublicA], guardedBy: [BastionSg] }
-const DbA: Component = { label: "DB (1a)", type: "rdbms", in: Az1, attaches: [PrivateA], guardedBy: [DbSg], fulfils: [Orders] }
-const DbC: Component = { label: "DB (1c)", type: "rdbms", in: Az2, attaches: [PrivateC], guardedBy: [DbSg], fulfils: [Orders] }
+const DbA: Component = { label: "DB (1a)", type: "rdbms", in: Az1, attaches: [PrivateA], guardedBy: [DbSg], fulfils: [Orders], managed: true }
+const DbC: Component = { label: "DB (1c)", type: "rdbms", in: Az2, attaches: [PrivateC], guardedBy: [DbSg], fulfils: [Orders], managed: true }
 const Reports: Component = { label: "社内レポート", type: "vm", in: Az2, attaches: [PrivateC], guardedBy: [ReportsSg] }
 const Metrics: Component = { label: "メトリクス (FW なし)", type: "vm", in: Az1, attaches: [PrivateA] }
 const Audit: Component = { label: "監査ログ", type: "rdbms", in: Az2, attaches: [PrivateC], guardedBy: [AuditSg] }
@@ -152,7 +153,9 @@ resistsCompromise(Audit, 3)
 resistsCompromise(Audit, 1).from(CorpLan)
 ```
 
-試作の出力です。実装は、これと同じ集合と判定を出すことをテストで確かめます。
+経路は、新しい構文を除いた同じモデルに接続 (`Flow`) を書き、今の `infracle paths` で確かめました。インターネットから踏み台、社内からレポート、`AppA` からメトリクスへは届き、インターネットからレポートへは `Unreachable` です。試作の経路の計算と一致します。
+
+試作の出力です。実装は、これと同じ集合と判定を出すことをテストで確かめます。試作は、モデルを 2 通りに変えた場合も確かめます。CDN を ALB の前に置き、ALB が CDN だけを許すと、注文 DB への集合は変わりません (中継の連鎖)。NAT を `managed` でない VM にすると、メトリクスへの集合に {NatA} が加わります (経路のホップも乗っ取れる)。
 
 ```text
 unguarded: Metrics
@@ -169,11 +172,15 @@ resistsCompromise(Audit, 1).from(CorpLan): unmet  sets: {Bastion}
 - **踏み台の SSH は社内からだけなので、インターネットからは踏み台を経由できません。** 監査ログは踏み台からだけ接続を許すので、インターネットから 3 台を乗っ取っても届きません。
 - **メトリクスにはファイアウォールがありません。** app を 1 台乗っ取れば届きます。`Unguarded` の警告が出ます。
 
+**`check` での扱い:** `guardedBy` か `forwardsTo` を持つ部品と、`resistsCompromise` の標的は、ロールを果たさなくても `OrphanComponent` を出しません。セキュリティの検査に使われているからです。サンプルでは、メトリクスだけが `OrphanComponent` の警告を受けます。
+
+**既存の出力:** 型の名前 `Firewall` は組み込みの型の名前として予約されます。`Firewall` という名前の宣言を持たない既存のモデルの出力は、1 バイトも変えません。
+
 ## 段階
 
 1. **S1:** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。
 2. **S2:** Terraform からの生成と食い違いの検査。`aws_security_group` とその規則、`google_compute_firewall` (タグとサービスアカウントで対象と発信元を決める)、ロードバランサーの `forwardsTo` (AWS のリスナーのターゲットグループ、GCP のバックエンドサービス、Cloudflare のロール)。GCP の拒否の規則と優先度は、許す側に倒して読みます。
-3. **後の段:** 認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
+3. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
 
 ## 範囲に入れないもの
 
