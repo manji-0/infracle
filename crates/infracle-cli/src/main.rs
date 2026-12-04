@@ -1,3 +1,4 @@
+mod diagram;
 mod load;
 mod render;
 mod terraform;
@@ -35,6 +36,14 @@ enum Command {
     /// Everything: availability, cut sets, every survives and tolerates assertion, and every
     /// property.
     Verify(Run),
+    /// A Mermaid flowchart of the model, with its single points of failure marked.
+    Diagram {
+        /// A `.infra` file, or a directory whose `.infra` files form one model.
+        model: PathBuf,
+        /// What to draw.
+        #[arg(long, value_enum, default_value_t = ViewArg::Placement)]
+        view: ViewArg,
+    },
     /// Write a skeleton model from the state of another tool.
     Import {
         #[command(subcommand)]
@@ -88,6 +97,12 @@ struct Run {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum ViewArg {
+    Placement,
+    Network,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum BasisArg {
     Estimate,
     Sla,
@@ -118,6 +133,15 @@ fn main() -> ExitCode {
             from: ImportFrom::Terraform { state },
         } => return terraform::import(&state),
         Command::Drift { model, state } => return terraform::drift(&model, &state),
+        Command::Diagram { model, view } => {
+            return diagram::run(
+                &model,
+                match view {
+                    ViewArg::Placement => infracle_emit::View::Placement,
+                    ViewArg::Network => infracle_emit::View::Network,
+                },
+            )
+        }
         other => other,
     };
     let (mode, run) = match command {
@@ -147,7 +171,10 @@ fn main() -> ExitCode {
         ),
         Command::Impact(r) => (Mode::Impact, r),
         Command::Verify(r) => (Mode::Verify, r),
-        Command::Presets { .. } | Command::Import { .. } | Command::Drift { .. } => unreachable!(),
+        Command::Presets { .. }
+        | Command::Import { .. }
+        | Command::Drift { .. }
+        | Command::Diagram { .. } => unreachable!(),
     };
     let basis = match run.basis {
         BasisArg::Estimate => Basis::Estimate,

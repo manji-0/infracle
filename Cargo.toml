@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/infracle-syntax",
     "crates/infracle-core",
+    "crates/infracle-emit",
     "crates/infracle-cli",
 ]
 

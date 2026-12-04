@@ -1,0 +1,10 @@
+[package]
+name = "infracle-emit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+
+[dependencies]
+infracle-core = { path = "../infracle-core" }
+infracle-syntax = { path = "../infracle-syntax" }

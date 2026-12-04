@@ -155,6 +155,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "infracle-core",
+ "infracle-emit",
  "num-traits",
  "serde_json",
  "tempfile",
@@ -170,6 +171,14 @@ dependencies = [
  "num-integer",
  "num-rational",
  "num-traits",
+]
+
+[[package]]
+name = "infracle-emit"
+version = "0.1.0"
+dependencies = [
+ "infracle-core",
+ "infracle-syntax",
 ]
 
 [[package]]

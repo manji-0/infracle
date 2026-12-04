@@ -153,7 +153,7 @@ fn names(model: &Model, set: &[Basic]) -> String {
         .join(", ")
 }
 
-fn reason(model: &Model, r: &NotDecided) -> String {
+pub fn reason(model: &Model, r: &NotDecided) -> String {
     match r {
         NotDecided::NoFigure(events) => format!("no figure for {}", names(model, events)),
         NotDecided::FailoverRateMissing(pairs) => {
