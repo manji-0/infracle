@@ -99,7 +99,7 @@
 
 ```text
 bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
-warning[Unguarded]: `Metrics` has no `guardedBy`: anyone the routes carry can connect to it
+samples/compromise/shop.infra:37:7: warning[Unguarded]: `Metrics` has no `guardedBy`: anyone the routes carry can connect to it
 
 resistsCompromise(Orders, 1) from Internet: unmet
   minimal compromise sets (size <= 3): 2
@@ -180,7 +180,7 @@ resistsCompromise(Audit, 1).from(CorpLan): unmet  sets: {Bastion}
 
 ```text
 bounds: static checks only; no numeric bound applies
-samples/compromise/shop.infra:LINE:7: warning[Unguarded]: `Metrics` has no `guardedBy`: anyone the routes carry can connect to it
+samples/compromise/shop.infra:37:7: warning[Unguarded]: `Metrics` has no `guardedBy`: anyone the routes carry can connect to it
 
 ok
 ```
@@ -189,9 +189,32 @@ ok
 
 ## 段階
 
-1. **S1:** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。
+1. **S1 (実装済み):** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。テストは `crates/infracle-cli/tests/compromise.rs` で、サンプルと 4 つの変形と、試作の `office` モデル (`python3 prototype/compromise_proto.py office`) を、試作の出力 (`crates/infracle-cli/tests/oracle/compromise*.txt`) と照らします。
 2. **S2:** Terraform からの生成と食い違いの検査。`aws_security_group` とその規則、`google_compute_firewall` (タグとサービスアカウントで対象と発信元を決める)、ロードバランサーの `forwardsTo` (AWS のリスナーのターゲットグループ、GCP のバックエンドサービス、Cloudflare のロール)。GCP の拒否の規則と優先度は、許す側に倒して読みます。
 3. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
+
+### S1 で解釈した点
+
+<!-- constrained-by #言語への追加 -->
+<!-- constrained-by #計算 -->
+<!-- constrained-by #診断 -->
+
+この文書が決めていない点は、安全を少なく言う側 (届くと数える側) で読みました。出力の形だけに関わる点は、既存の出力を変えない側で決めました。
+
+- **`type` の比べ方:** `"vm"`、`"container"`、`"function"` と文字どおり (大文字と小文字を区別して) 比べます。`type` を書かない部品は、`compromisable: true` を書かなければ乗っ取れません。
+- **`not decided` の出力:** 検査の行は `resistsCompromise(T, n) from N: not decided (the target attaches to no network)` で、ほかの `not decided` と同じく理由を括弧に入れます。調べていないので、集合の数の行と集合は出しません。`verify` でも同じ判定で、終了コードは unmet、not decided、met の順に優先します。ロールは、メンバーのどれかが `attaches` を持てば、ふつうに調べます。
+- **`guardedBy: []`:** 空の並びは `guardedBy` がないのと同じに読みます。誰からでも接続でき、`Unguarded` の対象です。何も許さないと読むと、書き損じで安全に見えるからです。
+- **`allowsAll: false`:** `allows` と並べて書いても誤りにしません。`InvalidClause` は `allowsAll: true` と `allows` の組だけです。
+- **発信元がネットワークの起点のとき:** ファイアウォールを発信元に書く規則と部品を書く規則は、起点 (ネットワーク) には当たりません。起点を許すのは `allowsAll` と、起点かその祖先のネットワークだけです。
+- **中継の連鎖:** 中継が自分自身を `forwardsTo` のメンバーに持つときは、自分への中継をたどりません (試作と同じ)。
+- **`Internet` が部品などネットワークでない宣言のとき:** `.from` を省いた検査は `NoAttackerOrigin` です。
+- **`.from` を 2 回書いたとき:** `InvalidClause` です。
+- **`forwardsTo` を持つ部品が経路のホップのとき:** `InvalidClause` は、その部品を書いた経路表のホップの位置に、ホップごとに出します。
+- **`n`:** 0 以上の整数です。`n = 0` は空集合 (何も乗っ取らずに届く) があるかを問います。
+- **`Unguarded` を出すコマンド:** 診断の表に挙げた `check`、`compromise`、`verify` だけです。`avail`、`cuts`、`impact`、`paths` と、標準エラーを診断だけに使う `diagram` には出しません。`resistsCompromise` のないモデルでは出しません (起点がないため)。
+- **`verify` の大きさの上限:** `verify` に `--max-set` はなく、既定の 3 (と、それより大きい `n`) まで調べます。`resistsCompromise` を持つモデルの `verify` だけ、`bounds:` 行の終わりに `; minimal compromise sets up to size 3, routes and firewalls only, no port, egress rule or credential is read; every element is up` が付きます。持たないモデルの出力は変わりません。
+- **出力の並び:** `compromise` は検査ごとに空行を置いて、検査の行、集合の数の行 (`minimal compromise sets (size <= L): K`、`L` は `--max-set` と `n` の大きい方)、集合を 1 行ずつ出します。判定が `met` で集合がなくても、数の行 (`0`) は出します。`verify` は、ほかの判定と性質の後に、同じ形の行を空行なしで続けます。名前の順は、名前の文字列の順 (Unicode のコードポイント順) です。
+- **出力の例の位置:** 上の出力の例は、診断の位置 (`path:line:col`) を省いていました。ほかの診断と同じく位置を出すので、例を実際の出力に合わせました。
 
 ## 範囲に入れないもの
 
