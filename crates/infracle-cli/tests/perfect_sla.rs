@@ -136,3 +136,17 @@ fn the_aws_preset_sample_warns_about_its_hosted_zone() {
     .stdout;
     assert_eq!(warned(&out), vec!["Dns"], "{out}");
 }
+
+/// A role with a contract of 100 is a basic event under `--basis sla` and warns by its own
+/// name; its member, folded away, does not.
+#[test]
+fn a_role_with_sla_100_warns_by_its_name() {
+    let text = "const App: Component = { label: \"app\", type: \"vm\", scope: \"global\", sla: 99.9, estimate: 99.9, fulfils: Tier }
+const Tier: Role = { label: \"tier\", needs: 1, sla: 100 }
+const Shop: Service = { label: \"shop\", slo: 99.9, requires: [Tier] }
+";
+    for cmd in ["avail", "impact", "verify"] {
+        let out = run(text, &[cmd, "--basis", "sla"]).stdout;
+        assert_eq!(warned(&out), vec!["Tier"], "{cmd}:\n{out}");
+    }
+}

@@ -153,7 +153,7 @@ const Db1: Rdbms = { label: "DB (1a)", mtbf: 2000h, in: Az1 }
 
 `import { Ec2Instance, RdsMultiAz } from "aws"` は、組み込みモジュール `aws` の型を、名前で取り込みます。`aws.Ec2Instance` の形はありません。
 
-- 組み込みモジュールは `aws` と `gcp` です。ほかの名前は `UnknownModule` で、位置はモジュールの文字列です。
+- 組み込みモジュールは `aws`、`gcp`、`cloudflare` です。ほかの名前は `UnknownModule` で、位置はモジュールの文字列です。
 - モジュールにない型の名前は `UnknownReference` です。取り込めなかった名前を使う宣言は、続けて診断を出しません。
 - 取り込んだ名前が、別の型や宣言、別の `import` と重なると `NameOverlap` です。
 - `import` の有無はモデル全体で数えます。ディレクトリのどれか 1 つのファイルが `import` すれば、すべてのファイルが参照できます。
@@ -361,6 +361,8 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 性質の検査は、`--basis` に関係なく `estimate` 基底の構造を読み、soft 依存を数えません。`sla` 基底は契約を持つロールを 1 つの基本事象に畳むので、フェイルオーバーの状態を持てないからです。数値の欠けは性質の判定に影響しません。判定の定義は [temporal.md](./temporal.md) にあります。
 
 ## 診断
+
+<!-- constrained-by ./cloudflare.md#100-の-sla-の警告 -->
 
 診断は `path:line:col: severity[Code]: message` の形で出ます。エラーが 1 つでもあると、`avail`、`cuts`、`verify` は数値を計算せず、終了コード 1 で止まります。
 

@@ -10,7 +10,7 @@
 同じ種類のサービスを使う部品は、同じ契約値を持ちます。いまは部品ごとに `sla: 99.95` を書き写すので、改定に追従するときに漏れが出ます。値の出典もモデルに残りません。
 
 - 値の定義を `interface` として 1 か所に書き、宣言の型注釈 `: X` で参照します。
-- ベンダーが公表する値は、組み込みモジュール `aws` と `gcp` の `interface` として同梱します。モデルは `import { RdsMultiAz } from "aws"` と書いて参照します。
+- ベンダーが公表する値は、組み込みモジュール `aws`、`gcp`、`cloudflare` の `interface` として同梱します。モデルは `import { RdsMultiAz } from "aws"` と書いて参照します。
 - `interface` には出典 (`source`) と確認日 (`asOf`) を書けます。組み込みの `interface` では必須です。
 
 ## 言語への追加
@@ -54,7 +54,7 @@ const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", s
 
 ### `import` と組み込みモジュール
 
-- `import { A, B } from "<module>"` は、組み込みモジュールの型を名前で取り込みます。v1 の組み込みモジュールは `aws` と `gcp` です。それ以外の名前は `UnknownModule` です。
+- `import { A, B } from "<module>"` は、組み込みモジュールの型を名前で取り込みます。組み込みモジュールは `aws`、`gcp`、`cloudflare` です (`cloudflare` は [cloudflare.md](./cloudflare.md#c1-組み込みモジュール-cloudflare) で加えました)。それ以外の名前は `UnknownModule` です。
 - 組み込みモジュールは `presets/<module>.infra` に置き、バイナリに埋め込みます。診断のパスは `<builtin>/<module>.infra` です。
 - 組み込みモジュールが持てるのは `module` と `export interface` だけです。その名前は `import` した名前でだけ参照でき、`import` しない名前はモデルの名前空間に入りません。
 - `import` のないモデルは組み込みモジュールを読みません。取り込んだ名前が別の宣言や型と重なると `NameOverlap` です。
