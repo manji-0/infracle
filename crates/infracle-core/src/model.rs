@@ -122,6 +122,9 @@ pub struct Component {
     /// An attacker who connects to it can take it over (docs/compromise.md, 部品の役割): it
     /// runs code (`type` "vm", "container" or "function"), unless `compromisable` says otherwise.
     pub compromisable: bool,
+    /// It has no `type` and writes no `compromisable`, so it is not compromisable by default
+    /// only: the `Untyped` warning names it when the attacker can connect to it.
+    pub untyped: bool,
 }
 
 /// What a firewall's `allows` names: a source it admits.

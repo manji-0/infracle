@@ -123,24 +123,30 @@ impl<'m> Attack<'m> {
         }
     }
 
-    /// The `Unguarded` warnings: a compromisable component with no firewall that the attacker
-    /// of some check can connect to, allowed to take over anything. One per component, in
-    /// declaration order.
+    /// The `Unguarded` and `Untyped` warnings, for the components the attacker of some check can
+    /// connect to, allowed to take over anything: `Unguarded` for a compromisable one with no
+    /// firewall, `Untyped` for one with no `type` and no `compromisable`. One per component and
+    /// code, in declaration order, `Unguarded` first.
     pub fn unguarded(&mut self) -> Vec<Diagnostic> {
         let model = self.model;
         let origins: BTreeSet<NetworkId> = model.compromise.iter().map(|c| c.origin).collect();
         let all: HashSet<ComponentId> = self.compromisable().collect();
         let mut found: BTreeSet<ComponentId> = BTreeSet::new();
+        let mut untyped: BTreeSet<ComponentId> = BTreeSet::new();
         for origin in origins {
             for p in self.closure(origin, &all) {
                 let (actor, pool) = self.pool(p);
                 for x in pool {
                     let comp = model.component(x);
-                    if comp.guarded_by.is_empty()
-                        && comp.compromisable
-                        && Actor::Component(x) != actor
-                        && self.can_connect(actor, x)
+                    if Actor::Component(x) == actor
+                        || !(comp.untyped || comp.guarded_by.is_empty() && comp.compromisable)
+                        || !self.can_connect(actor, x)
                     {
+                        continue;
+                    }
+                    if comp.untyped {
+                        untyped.insert(x);
+                    } else {
                         found.insert(x);
                     }
                 }
@@ -159,6 +165,18 @@ impl<'m> Attack<'m> {
                     ),
                 )
             })
+            .chain(untyped.into_iter().map(|x| {
+                let comp = model.component(x);
+                Diagnostic::new(
+                    Code::Untyped,
+                    comp.span,
+                    format!(
+                        "`{}` has no `type` and no `compromisable`, and the attacker can connect \
+                         to it: it is counted as one that cannot be taken over",
+                        comp.name
+                    ),
+                )
+            }))
             .collect()
     }
 

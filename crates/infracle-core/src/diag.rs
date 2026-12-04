@@ -73,6 +73,9 @@ pub enum Code {
     /// A compromisable component that has no `guardedBy`, which the attacker of some
     /// `resistsCompromise` can connect to (docs/compromise.md).
     Unguarded,
+    /// A component with no `type` and no `compromisable`, which the attacker of some
+    /// `resistsCompromise` can connect to: it was counted as not compromisable (docs/compromise.md).
+    Untyped,
     /// A `resistsCompromise` without `.from`, and no network is named `Internet`.
     NoAttackerOrigin,
 }
@@ -87,7 +90,8 @@ impl Code {
             | Code::UnusedInterface
             | Code::PerfectSla
             | Code::DriftUnmodeled
-            | Code::Unguarded => Severity::Warning,
+            | Code::Unguarded
+            | Code::Untyped => Severity::Warning,
             _ => Severity::Error,
         }
     }

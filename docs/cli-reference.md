@@ -81,7 +81,7 @@ bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; ba
 
 性質を持つモデルの `verify` では、`bounds:` 行の終わりに `; properties by exhaustive search (state cap N, faults F unless a property sets its own)` が付きます。`resistsCompromise` を持つモデルの `verify` では、さらに `; minimal compromise sets up to size 3, routes and firewalls only, no port, egress rule or credential is read; every element is up` が付きます。`compromise` の `bounds:` 行は [compromise](#compromise) にあります。
 
-`check`、`compromise`、`verify` は、`resistsCompromise` を持つモデルで `Unguarded` の警告を出します ([compromise.md](./compromise.md#診断))。ほかのコマンドは出しません。
+`check`、`compromise`、`verify` は、`resistsCompromise` を持つモデルで `Unguarded` と `Untyped` の警告を出します ([compromise.md](./compromise.md#診断))。ほかのコマンドは出しません。
 
 `bounds:` 行の次に診断が出ます。エラーを先に、ソース順に並べます。形は `path:line:col: severity[Code]: message` です。エラーがあると、そこで終わります。`check` は、エラーがなければ最後に `ok` を出します。`avail`、`impact`、`verify` を `--basis sla` で実行すると、`sla` が 100 の事象に `PerfectSla` の警告が加わり、ほかの警告と同じ並びに入ります ([cloudflare.md](./cloudflare.md#100-の-sla-の警告))。警告は終了コードを変えません。
 

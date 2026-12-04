@@ -1167,8 +1167,9 @@ impl Resolver {
                         }
                     });
                 let ty = self.word(c, "type", None);
-                let compromisable = self
-                    .flag(c, "compromisable")
+                let written = self.flag(c, "compromisable");
+                let untyped = ty.is_none() && written.is_none();
+                let compromisable = written
                     .unwrap_or_else(|| ty.as_deref().is_some_and(|t| COMPUTE_TYPES.contains(&t)));
                 let component = Component {
                     name: name.clone(),
@@ -1188,6 +1189,7 @@ impl Resolver {
                     guarded_by: Vec::new(),
                     forwards_to: Vec::new(),
                     compromisable,
+                    untyped,
                 };
                 self.model.components.push(component);
                 Node::Component(ComponentId(self.model.components.len() as u32 - 1))

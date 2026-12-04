@@ -488,6 +488,49 @@ resistsCompromise(Vendor, 1)
 }
 
 #[test]
+fn untyped_names_the_reachable_component_with_no_type_and_no_compromisable() {
+    // A component with no `type` is counted as one that cannot be taken over; the warning says
+    // so where the attacker can connect to it (docs/compromise.md, 診断).
+    let (_dir, path) = with_net(
+        r#"const Box: Component = { label: "box", in: Site, attaches: [Pub] }
+const Hidden: Component = { label: "hidden", in: Site, attaches: [Isle] }
+const Written: Component = { label: "written", compromisable: false, in: Site, attaches: [Pub] }
+const Db: Component = { label: "db", type: "rdbms", in: Site, attaches: [Pub] }
+resistsCompromise(Db, 1)
+"#,
+    );
+    for cmd in ["check", "compromise", "verify"] {
+        let run = infracle(&[cmd, &path]);
+        let untyped: Vec<String> = diagnostics(&run.stdout)
+            .into_iter()
+            .filter(|d| d.contains("[Untyped]"))
+            .collect();
+        assert_eq!(
+            untyped,
+            ["warning[Untyped]: `Box` has no `type` and no `compromisable`, and the attacker can \
+              connect to it: it is counted as one that cannot be taken over"],
+            "{cmd}: {}",
+            run.stdout
+        );
+        // It is not compromisable, so it is no `Unguarded` component.
+        assert!(!run.stdout.contains("[Unguarded]"), "{cmd}: {}", run.stdout);
+    }
+    // `compromisable: true` makes it a compute: `Unguarded` instead of `Untyped`.
+    let (_dir, path) = with_net(
+        r#"const Box: Component = { label: "box", compromisable: true, in: Site, attaches: [Pub] }
+const Db: Component = { label: "db", type: "rdbms", in: Site, attaches: [Pub] }
+resistsCompromise(Db, 1)
+"#,
+    );
+    let found = diagnostics(&compromise(&path).stdout);
+    assert!(
+        found.iter().any(|d| d.contains("[Unguarded]: `Box`")),
+        "{found:?}"
+    );
+    assert!(!found.iter().any(|d| d.contains("[Untyped]")), "{found:?}");
+}
+
+#[test]
 fn unguarded_is_not_a_warning_of_avail_or_the_diagram() {
     let run = infracle(&["avail", &sample(SHOP)]);
     assert!(!run.stdout.contains("Unguarded"), "{}", run.stdout);
