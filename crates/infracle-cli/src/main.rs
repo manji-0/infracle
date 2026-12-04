@@ -6,7 +6,7 @@ mod tfstate;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use infracle_core::temporal::{Config, Temporal};
-use infracle_core::{Analysis, Basis, Bounds, Checked};
+use infracle_core::{Analysis, Basis, Bounds, Checked, Reads};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -210,15 +210,27 @@ fn main() -> ExitCode {
             1
         }
         Ok(checked) => {
-            out.push_str(&render::diagnostics(&model, &checked.warnings));
             if mode == Mode::Check {
+                out.push_str(&render::diagnostics(&model, &checked.warnings));
                 out.push_str("\nok\n");
                 0
             } else if mode == Mode::Paths {
+                out.push_str(&render::diagnostics(&model, &checked.warnings));
                 render::paths(&model, &mut out);
                 0
             } else {
                 let analysis = Analysis::new(&checked, basis, bounds);
+                let mut warnings = checked.warnings.clone();
+                let reads = match mode {
+                    Mode::Avail | Mode::Verify => Some(Reads::Availability),
+                    Mode::Impact => Some(Reads::Importance),
+                    // `cuts` reads no figure.
+                    _ => None,
+                };
+                if let Some(reads) = reads {
+                    warnings.extend(analysis.perfect_sla(reads));
+                }
+                out.push_str(&render::diagnostics(&model, &warnings));
                 let temporal = Temporal::new(&checked);
                 render::analysis(&analysis, &temporal, config, mode, &mut out)
             }

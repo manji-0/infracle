@@ -38,7 +38,12 @@ fn without_locations(output: &str) -> Vec<String> {
                 && !l.starts_with("  asserted at ")
                 && !l.contains(" declared at ")
         })
-        .map(in_prototype_spelling)
+        .map(|l| match l.find(": warning[") {
+            // The prototype prints no diagnostics; keep a warning's code and message only.
+            Some(at) => l[at + 2..].to_string(),
+            None => l.to_string(),
+        })
+        .map(|l| in_prototype_spelling(&l))
         .collect()
 }
 
@@ -80,6 +85,9 @@ fn expected_lines(name: &str, basis: &str, oracle: &str) -> Vec<String> {
     if basis != "sla" {
         return lines;
     }
+    // The prototype does not warn about a 100% SLA (docs/cloudflare.md); infracle prints the
+    // warning first, before the first service.
+    lines.insert(0, "warning[PerfectSla]: `Dns` has sla 100: under --basis sla it never fails, so no availability figure counts its outages; a 100% SLA promises credits, not availability; write `estimate` to count them".to_string());
     for (sample, prototype, infracle) in SLA_VACUITY {
         if *sample != name {
             continue;

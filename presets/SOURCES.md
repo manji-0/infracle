@@ -4,7 +4,9 @@ Fetched 2026-12-03 with `curl` from the vendor SLA pages listed below. Every quo
 
 The 11 network presets (stage N2, docs/network.md) were fetched on 2026-12-04 and are checked by `scripts/check-network-preset-sources.py`. It fetches the pages itself, checks every quote the same way, checks that every `sla` value appears in its quote, and compares what `presets/aws.infra` and `presets/gcp.infra` say (`sla`, `type`, `in`, `partOf`, `source`, `asOf`) with the table below, so a preset that states a value the table does not, or a table row the file does not state, fails it. It also checks the page words quoted in sections 2 and 3.
 
-Counts: 36 AWS + 37 GCP = 73 profiles (45 component, 20 role, 4 link, 4 network). Stage 2 gave 62 (29 AWS + 33 GCP; 42 component, 20 role); stage N2 added 7 AWS and 4 GCP: 3 component, 4 link and 4 network.
+The 3 Cloudflare presets (stage C1, docs/cloudflare.md) were read on 2026-12-04. Their quotes are copied from docs/cloudflare.md, which recorded them from the pages on that date; no script checks them, and they were not re-fetched for this table.
+
+Counts: 36 AWS + 37 GCP + 3 Cloudflare = 76 profiles (48 component, 20 role, 4 link, 4 network). Stage 2 gave 62 (29 AWS + 33 GCP; 42 component, 20 role); stage N2 added 7 AWS and 4 GCP: 3 component, 4 link and 4 network; stage C1 added 3 Cloudflare components.
 
 Conventions:
 
@@ -90,6 +92,9 @@ Conventions:
 | gcp.Subnetwork | network | サブネット (リージョン) | — | — | https://cloud.google.com/vpc/docs/subnets | — | (no SLA) |
 | gcp.HaVpn | link | HA VPN ゲートウェイ (両インターフェースにトンネル) | 99.99 | vpn | https://cloud.google.com/network-connectivity/docs/vpn/sla | “High-availability (HA) VPN (including use of HA VPN over Cloud Interconnect service for production-level applications) >=99.99%” … “where an HA VPN gateway includes at least one VPN tunnel on each interface” | an HA VPN gateway with at least one tunnel on each interface (Downtime = the gateway serves no traffic through any of its tunnels); “determined on a calendar month basis per Project” |
 | gcp.ClassicVpn | link | Classic VPN ゲートウェイ | 99.9 | vpn | https://cloud.google.com/network-connectivity/docs/vpn/sla | “Classic VPN >=99.9%” … “"Downtime" means a properly-configured Classic VPN gateway or HA VPN gateway under the Covered Service is not able to serve any traffic directed through any of its component tunnels.” | a Classic VPN gateway (Downtime = the gateway serves no traffic through any of its tunnels); “determined on a calendar month basis per Project” |
+| cloudflare.BusinessProxy | component | Cloudflare ゾーン (Business プラン) | 100 | cdn | https://www.cloudflare.com/business-sla/ | “1.1 100% Uptime. The Service will serve Customer Content 100% of the time without qualification.” | The Service ... Customer Content |
+| cloudflare.EnterpriseProxy | component | Cloudflare ゾーン (Enterprise プラン) | 100 | cdn | https://www.cloudflare.com/enterprise_support_sla/ | “2.2. 100% Uptime . The Service will serve Customer Content globally 100% of the time.” | The Service ... Customer Content globally |
+| cloudflare.R2 | component | R2 (SLA は Enterprise の契約でだけ付く場合がある) | 99.9 | object_store | https://www.cloudflare.com/r2-service-level-agreement/ | “2.1. Cloudflare will provide a Monthly Uptime Percentage of 99.9% for Customer's use of R2 (" Service Level Objective ").” | Customer's use of R2 |
 
 ## 2. Dropped or not included
 
@@ -128,7 +133,9 @@ Stage N2 (2026-12-04), not shipped, each with the page words that show why:
 
 ## 3. Judgment calls
 
-- **`sla 100`** for Route 53 and Cloud DNS. `parse_percent` accepts `[0, 100]` (`crates/infracle-core/src/num.rs`), so the presets load. Under `--basis sla` these components never fail. That is what the contract says, but it may surprise users.
+- **`sla 100`** for Route 53, Cloud DNS and the Cloudflare Business and Enterprise zones. `parse_percent` accepts `[0, 100]` (`crates/infracle-core/src/num.rs`), so the presets load. Under `--basis sla` these components never fail. That is what the contract says, but it may surprise users, so `avail`, `impact` and `verify` under `--basis sla` warn `PerfectSla` for each such event a service, flow or link depends on (docs/cloudflare.md).
+- **R2 and Enterprise.** The R2 page says it uses the Enterprise SLA's terms for claims and exclusions. Whether the R2 SLA applies only under an Enterprise agreement cannot be read from the page, so the label says it may.
+- **Cloudflare zones are `cdn` components with no placement constraint.** None of the three sits in a region; like `gcp.CloudLoadBalancing`, the type has no `scope` and a declaration writes `scope: "global"`. Free and Pro plans have no SLA page and get no type; Load Balancing, Workers and Tunnel have no SLA of their own that was found.
 - **Route 53 100%** is read from the credit table ("Less than 100% but greater than or equal to 99.99% 10%"); the page has no "at least 100%" sentence.
 - **S3 values** are read from credit tables keyed by storage class. S3 Standard and S3 Express One Zone share the 99.9% row; Standard-IA, Intelligent-Tiering, Glacier Instant Retrieval and One Zone-IA share the 99.0% row. One Zone-IA and Express One Zone get their own profiles because they are single-AZ classes, even though the number matches a regional class. Express One Zone is measured per AZ.
 - **RDS Multi-AZ DB instance vs Multi-AZ DB cluster**: one SLA covers both at 99.95%, so one profile `RdsMultiAz`.

@@ -20,6 +20,10 @@ pub const MODULES: &[Module] = &[
         name: "gcp",
         source: include_str!("../../../presets/gcp.infra"),
     },
+    Module {
+        name: "cloudflare",
+        source: include_str!("../../../presets/cloudflare.infra"),
+    },
 ];
 
 /// The path a built-in module's diagnostics show.

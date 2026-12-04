@@ -48,6 +48,9 @@ pub enum Code {
     UnusedBackupClause,
     VacuousScenario,
     UnusedInterface,
+    /// Under `--basis sla`, an event a checked target depends on has `sla` 100, so it never
+    /// fails. Added by the commands that read figures, not by `check`.
+    PerfectSla,
     /// A flow has no path from its start to its end.
     Unreachable,
     /// A component a route or a flow uses has no `attaches`.
@@ -77,6 +80,7 @@ impl Code {
             | Code::UnusedBackupClause
             | Code::VacuousScenario
             | Code::UnusedInterface
+            | Code::PerfectSla
             | Code::DriftUnmodeled => Severity::Warning,
             _ => Severity::Error,
         }

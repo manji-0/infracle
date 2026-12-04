@@ -404,6 +404,7 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `UnusedBackupClause` | 警告 | `backupInterval`、`maxRestore`、`retention` のどれかを持つのに、どのロールも `backsUp` しないコンポーネント。どの検査もその項目を読まない |
 | `VacuousScenario` | 警告 | どのサービスにも接続にも当たる基本事象を持たないシナリオ。数値を持たないネットワークを `fails` か `destroys` に書いたときは、そのネットワークの名前の位置にも出す |
 | `UnusedInterface` | 警告 | どの宣言の型でもなく、どの `interface` の親でもない `interface` |
+| `PerfectSla` | 警告 | `avail`、`impact`、`verify` を `--basis sla` で実行したとき、検査の対象が依存する事象の `sla` が 100。事象ごとに 1 つ。`check`、`cuts`、`--basis estimate` では出さない。依存の意味は [cloudflare.md](./cloudflare.md#100-の-sla-の警告) にある |
 
 `DriftMissing`、`DriftMismatch`、`DriftKind`、`DriftUnmodeled` は、`infracle drift` だけが出す診断で、`check` や `verify` は出しません。意味は [terraform.md](./terraform.md#食い違いの検査) にあります。
 

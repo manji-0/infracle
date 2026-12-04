@@ -5,6 +5,7 @@
 use crate::bdd::{Bdd, CapExceeded, Ref};
 use crate::check::Checked;
 use crate::circuit::{covered_by_contract, Basis, Circuit, Gate, SoftMode};
+use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::{service_loss, stopped_events, Loss, ServiceLoss};
 use crate::model::{Assertion, Model, Node};
@@ -266,6 +267,16 @@ pub struct BlastRow {
 
 type CutSets = Vec<Vec<Basic>>;
 
+/// The figures a command reads, which decide what [`Analysis::perfect_sla`] warns about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reads {
+    /// `avail` and `verify`: the availability of every service (hard and with soft
+    /// dependencies), flow and link.
+    Availability,
+    /// `impact`: the importance table, read from each service's hard circuit.
+    Importance,
+}
+
 pub struct Analysis<'m> {
     pub model: &'m Model,
     pub basis: Basis,
@@ -360,6 +371,50 @@ impl<'m> Analysis<'m> {
             .collect();
         out.sort_by(|a, b| model.basic_name(a.event).cmp(model.basic_name(b.event)));
         out
+    }
+
+    /// `PerfectSla` for every basic event with `sla` 100 that a figure `reads` reads under
+    /// `--basis sla` depends on, one per event, in name order (docs/cloudflare.md). An event
+    /// depends on it when it is in the support of the target's circuit, whether or not the
+    /// figure is decided; an event a contract folds away is not. Empty under `--basis estimate`.
+    pub fn perfect_sla(&self, reads: Reads) -> Vec<Diagnostic> {
+        if self.basis != Basis::Sla {
+            return Vec::new();
+        }
+        let model = self.model;
+        let mut roots: Vec<(&Circuit, Node)> = Vec::new();
+        for s in model.service_ids() {
+            roots.push((&self.hard, Node::Service(s)));
+            if reads == Reads::Availability {
+                roots.push((&self.full, Node::Service(s)));
+            }
+        }
+        if reads == Reads::Availability {
+            roots.extend(model.flow_ids().map(|f| (&self.hard, Node::Flow(f))));
+            roots.extend(model.link_ids().map(|l| (&self.hard, Node::Link(l))));
+        }
+        let mut events: BTreeSet<Basic> = BTreeSet::new();
+        for (c, node) in roots {
+            events.extend(c.support(c.root(node)).into_iter().map(|e| c.event_node(e)));
+        }
+        let mut perfect: Vec<Basic> = events
+            .into_iter()
+            .filter(|&b| model.basic_figures(b).sla.is_some_and(|p| p.is_one()))
+            .collect();
+        perfect.sort_by(|a, b| model.basic_name(*a).cmp(model.basic_name(*b)));
+        perfect
+            .into_iter()
+            .map(|b| {
+                Diagnostic::new(
+                    Code::PerfectSla,
+                    model.basic_span(b),
+                    format!(
+                        "`{}` has sla 100: under --basis sla it never fails, so no availability figure counts its outages; a 100% SLA promises credits, not availability; write `estimate` to count them",
+                        model.basic_name(b)
+                    ),
+                )
+            })
+            .collect()
     }
 
     /// `NotDecided` when an event the assertion injects (`injects`) is absorbed.
