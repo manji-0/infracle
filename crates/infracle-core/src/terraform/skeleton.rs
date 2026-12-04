@@ -183,7 +183,7 @@ pub enum Target {
 
 /// The destination a route table entry is for: every destination, or one network. Only
 /// `0.0.0.0/0` becomes `Default`; the Internet's table has one entry per public subnet.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RouteKey {
     Default,
     Network(Address),

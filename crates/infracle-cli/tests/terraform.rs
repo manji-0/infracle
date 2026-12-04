@@ -988,3 +988,276 @@ fn a_transit_gateway_route_table_of_its_own_means_no_route_names_the_transit_gat
     // The route table is read, not listed as left out.
     assert!(!import_of(&state).contains("// not modeled:"));
 }
+
+// ---- T2: drift on the hybrid sample -----------------------------------------------------------
+
+fn drift_hybrid(state: &Value) -> Run {
+    drift_with(&sample("terraform-hybrid"), state)
+}
+
+/// The files of `samples/terraform-hybrid/` in a temporary directory, with `edit` applied to the
+/// text of the generated one.
+fn hybrid_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["generated.infra", "intent.infra"] {
+        let text = read(repo_root().join("samples/terraform-hybrid").join(name));
+        let text = if name == "generated.infra" { edit(text) } else { text };
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let path = dir.path().display().to_string();
+    (dir, path)
+}
+
+/// A resource of the state as a mutable JSON value: the edits of the hybrid tests.
+fn remove_route(state: &mut Value, address: &str, cidr: &str) {
+    let routes = resource(state, address)["values"]["routes"].as_array_mut().unwrap();
+    let before = routes.len();
+    routes.retain(|r| r["destination_cidr_block"] != cidr);
+    assert_eq!(routes.len(), before - 1, "{address} has no static route {cidr}");
+}
+
+#[test]
+fn the_state_the_hybrid_model_was_generated_from_has_no_drift() {
+    let run = drift_hybrid(&hybrid_state());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(findings(&run).is_empty(), "{}", run.stdout);
+    assert!(run.stdout.ends_with("\nok\n"), "{}", run.stdout);
+    let direct = infracle(&[
+        "drift",
+        &sample("terraform-hybrid"),
+        &hybrid_state_path().display().to_string(),
+    ]);
+    assert_eq!(direct.code, 0, "{}", direct.stdout);
+}
+
+#[test]
+fn a_destination_no_connection_is_proven_to_carry_is_a_routes_mismatch_on_each_subnet_that_has_it() {
+    let mut state = hybrid_state();
+    remove_route(&mut state, "aws_vpn_connection.osaka", "172.16.0.0/12");
+    let run = drift_hybrid(&state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 2, "{}", run.stdout);
+    for (line, subnet) in found.iter().zip(["SubnetAppA", "SubnetAppC"]) {
+        assert!(
+            line.contains("error[DriftMismatch]")
+                && line.contains(&format!("`{subnet}`"))
+                && line.contains("routes: model { 172.16.0.0/12 behind `aws_vpn_gateway.vgw`: `aws_vpn_connection.osaka` }, state { 172.16.0.0/12 behind `aws_vpn_gateway.vgw`: none }"),
+            "{line}"
+        );
+        assert!(!line.contains("in:") && !line.contains("attaches:"), "{line}");
+    }
+}
+
+#[test]
+fn a_static_route_resource_the_connection_does_not_list_proves_nothing() {
+    // The connection's own `routes` is what the state says it carries.
+    let mut state = hybrid_state();
+    remove_resource(&mut state, "aws_vpn_connection_route.osaka[\"172.16.0.0/12\"]");
+    let run = drift_hybrid(&state);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+}
+
+#[test]
+fn a_dedicated_line_at_another_location_is_one_mismatch_of_in() {
+    let mut state = hybrid_state();
+    set_attr(&mut state, "aws_dx_connection.ty2", "location", json!("EqOS1"));
+    let run = drift_hybrid(&state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftMismatch]")
+            && found[0].contains("`DxConnectionTy2`")
+            && found[0].contains("in: model [`EqTY2`], state [`EqOS1`]"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_subnet_that_left_the_attachment_is_a_mismatch_of_the_gateway_and_of_the_subnet_that_lost_its_route() {
+    let mut state = hybrid_state();
+    set_attr(
+        &mut state,
+        "aws_ec2_transit_gateway_vpc_attachment.app",
+        "subnet_ids",
+        json!(["subnet-app-a"]),
+    );
+    let run = drift_hybrid(&state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 2, "{}", run.stdout);
+    // The findings are in the order of the model's declarations: the subnet, then the gateway.
+    // Zone 1c has no attachment: traffic from `app["c"]` cannot reach the gateway, so the
+    // state proves no hop for the route to the shared VPC.
+    assert!(
+        found[0].contains("error[DriftMismatch]")
+            && found[0].contains("`SubnetAppC`")
+            && found[0].contains("routes: model { `aws_vpc.shared`: `aws_ec2_transit_gateway.hub` }, state { `aws_vpc.shared`: none }"),
+        "{}",
+        found[0]
+    );
+    assert!(
+        found[1].contains("error[DriftMismatch]")
+            && found[1].contains("`Ec2TransitGatewayHub`")
+            && found[1].contains("attaches: model [`aws_subnet.app[\"a\"]`, `aws_subnet.app[\"c\"]`, `aws_subnet.shared`], state [`aws_subnet.app[\"a\"]`, `aws_subnet.shared`]"),
+        "{}",
+        found[1]
+    );
+}
+
+#[test]
+fn a_removed_vpn_connection_is_one_missing_declaration() {
+    let mut state = hybrid_state();
+    remove_resource(&mut state, "aws_vpn_connection.backup");
+    let run = drift_hybrid(&state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftMissing]")
+            && found[0].contains("`VpnConnectionBackup`")
+            && found[0].contains("`aws_vpn_connection.backup`"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_bgp_connection_of_the_gateway_may_be_added_to_a_destination_by_hand() {
+    // The generated note says to: which destinations BGP carries is not in the state.
+    let (_dir, model) = hybrid_model_with(|text| {
+        text.edit(
+            "routes: { Cidr172_16_0_0_12: VpnConnectionOsaka, VpcData: VpcPeeringConnectionData, Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+            "routes: { Cidr172_16_0_0_12: VpnConnectionOsaka, VpcData: VpcPeeringConnectionData, Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo, VpnConnectionBackup, DxConnectionTy2], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+        )
+    });
+    let run = drift_with(&model, &hybrid_state());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+}
+
+#[test]
+fn a_peering_added_to_a_destination_by_hand_is_a_routes_mismatch() {
+    let (_dir, model) = hybrid_model_with(|text| {
+        text.edit(
+            "Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+            "Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo, VpcPeeringConnectionData], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+        )
+    });
+    let run = drift_with(&model, &hybrid_state());
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftMismatch]")
+            && found[0].contains("`SubnetAppA`")
+            && found[0].contains("routes:"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_static_connection_added_to_a_destination_it_does_not_carry_is_a_routes_mismatch() {
+    // Only a BGP connection or a dedicated line may be added: the state says the static
+    // connection `tokyo` carries 192.168.0.0/16 and not 172.16.0.0/12.
+    let (_dir, model) = hybrid_model_with(|text| {
+        text.edit(
+            "routes: { Cidr172_16_0_0_12: VpnConnectionOsaka, VpcData: VpcPeeringConnectionData, Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+            "routes: { Cidr172_16_0_0_12: [VpnConnectionOsaka, VpnConnectionTokyo], VpcData: VpcPeeringConnectionData, Cidr192_168_0_0_16: [VpnConnectionOsaka, VpnConnectionTokyo], PeerVpcVpc0partner: VpcPeeringConnectionPartner, VpcShared: Ec2TransitGatewayHub }, terraform: \"aws_subnet.app[\\\"a\\\"]\"",
+        )
+    });
+    let run = drift_with(&model, &hybrid_state());
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("`SubnetAppA`")
+            && found[0].contains("172.16.0.0/12 behind `aws_vpn_gateway.vgw`: `aws_vpn_connection.osaka`, `aws_vpn_connection.tokyo`"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_transit_gateway_of_the_wrong_variant_is_a_kind_drift_both_ways() {
+    // The model says Multi-AZ; the shared VPC's attachment is in one zone.
+    let (_dir, model) = hybrid_model_with(|text| {
+        text.edit("import { DirectConnect, ", "import { DirectConnect, TransitGatewayMultiAz, ")
+            .edit(
+                "const Ec2TransitGatewayHub: TransitGateway = ",
+                "const Ec2TransitGatewayHub: TransitGatewayMultiAz = ",
+            )
+    });
+    let run = drift_with(&model, &hybrid_state());
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftKind]")
+            && found[0].contains("`Ec2TransitGatewayHub` extends `TransitGatewayMultiAz`, but the state's `aws_ec2_transit_gateway.hub` is a `TransitGateway`"),
+        "{}",
+        found[0]
+    );
+    // The state has both VPCs' attachments in two zones; the model says the single-AZ type.
+    let mut state = hybrid_state();
+    set_attr(
+        &mut state,
+        "aws_ec2_transit_gateway_vpc_attachment.shared",
+        "subnet_ids",
+        json!(["subnet-shared", "subnet-app-c"]),
+    );
+    let run = drift_hybrid(&state);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftKind]")
+            && found[0].contains("`Ec2TransitGatewayHub` does not extend `TransitGatewayMultiAz`"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_model_written_before_t2_drifts_by_the_vpn_resources_it_does_not_declare() {
+    // The T1 sample as it was: no gateway, customer gateway, connection or destination.
+    let (_dir, model) = model_with(|text| {
+        let kept: Vec<&str> = text
+            .lines()
+            .filter(|l| {
+                ["VpnGatewayVgw:", "CustomerGatewayOnprem:", "Cidr192_168_0_0_16:", "VpnConnectionOnprem:"]
+                    .iter()
+                    .all(|name| !l.starts_with(&format!("const {name}")))
+            })
+            .collect();
+        kept.join("\n")
+            .replace(", Cidr192_168_0_0_16: VpnConnectionOnprem", "")
+            .replace("SiteToSiteVpn, ", "")
+    });
+    let run = drift_with(&model, &fixture_state());
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 3, "{}", run.stdout);
+    // In the order of the state.
+    for address in [
+        "aws_vpn_gateway.vgw",
+        "aws_customer_gateway.onprem",
+        "aws_vpn_connection.onprem",
+    ] {
+        assert!(
+            found.iter().any(|l| l.contains("warning[DriftUnmodeled]")
+                && l.contains(&format!("`{address}`"))),
+            "{address} in {found:?}"
+        );
+    }
+}
+
+#[test]
+fn what_the_state_leaves_out_of_the_model_is_no_unmodeled_resource() {
+    // The Transit Gateway VPN, the line with no interface and the second gateway of a group
+    // have no declaration, and the model cannot write one: no warning, no difference.
+    let run = drift_hybrid(&hybrid_state());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(!run.stdout.contains("DriftUnmodeled"), "{}", run.stdout);
+}

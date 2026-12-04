@@ -54,6 +54,9 @@ pub struct Dep {
 pub struct TerraformRef {
     pub address: String,
     pub span: Span,
+    /// The names of the declaration's type and of the types it extends, nearest first
+    /// (`aws.TransitGatewayMultiAz`, `Component`). `drift` asks whether a type is among them.
+    pub types: Vec<String>,
 }
 
 /// Where a figure for a basic event comes from.

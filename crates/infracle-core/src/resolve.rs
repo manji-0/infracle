@@ -1069,15 +1069,40 @@ impl Resolver {
                 name.clone()
             }
         };
-        self.node_types.insert(name.clone(), key);
+        self.node_types.insert(name.clone(), key.clone());
         if entry.root == Root::Property {
             self.properties.insert(c.id.span);
             self.relocate(before, &fields, &c.ty);
             return;
         }
         let node = self.build(entry.root, &name, label, c.id.span, &fields);
+        self.record_types(node, &key);
         self.relocate(before, &fields, &c.ty);
         self.model.names.insert(name, node);
+    }
+
+    /// The type of a declaration and the types it extends, for the `terraform` address it
+    /// writes: `drift` asks whether a type is among them.
+    fn record_types(&mut self, node: Node, key: &str) {
+        let mut names = Vec::new();
+        let mut at = Some(key);
+        while let Some(k) = at {
+            let Some(entry) = self.registry.types.get(k) else {
+                break;
+            };
+            names.push(entry.name.clone());
+            at = entry.parent.as_deref();
+        }
+        let slot = match node {
+            Node::Network(n) => &mut self.model.networks[n.index()].terraform,
+            Node::Link(l) => &mut self.model.links[l.index()].terraform,
+            Node::Component(c) => &mut self.model.components[c.index()].terraform,
+            Node::Role(r) => &mut self.model.roles[r.index()].terraform,
+            _ => return,
+        };
+        if let Some(t) = slot {
+            t.types = names;
+        }
     }
 
     /// An error in a value the type supplied is shown at the annotation that brought it in.
@@ -1436,7 +1461,11 @@ impl Resolver {
         }
         self.terraform_seen
             .insert(address.clone(), owner.to_string());
-        Some(TerraformRef { address, span })
+        Some(TerraformRef {
+            address,
+            span,
+            types: Vec::new(),
+        })
     }
 
     fn flag(&mut self, c: &Fields, name: &str) -> Option<bool> {

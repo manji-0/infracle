@@ -3,17 +3,17 @@
 //! The state is read by [`build`], the same pass `import` uses. For each declaration of the
 //! model that writes a `terraform` address, the declaration the state generates for that
 //! address is the expected one. Only what the generator makes from a state is compared: `in`,
-//! `partOf`, `attaches`, the default route and the zones of the parts of a role. Numbers,
-//! `requires` and hand-written roles are the model's own.
+//! `partOf`, `attaches`, `between`, the routes it proves and the zones of the parts of a role.
+//! Numbers, `requires` and hand-written roles are the model's own.
 
 use super::build::{build, BuildError};
-use super::skeleton::{Decl, Kind, RouteKey, Skeleton, Target};
+use super::skeleton::{Decl, Kind, Preset, RouteKey, Skeleton, Target, Ty};
 use super::state::{Address, State};
 use crate::diag::Code;
 use crate::ids::{ComponentId, LinkId, NetworkId, RoleId};
 use crate::model::{Hop, Model, RouteKey as ModelRouteKey};
 use infracle_syntax::Span;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One difference between a model and a state. `span` is the declaration of the model, or
 /// none for a resource the model does not declare.
@@ -24,17 +24,28 @@ pub struct Finding {
     pub message: String,
 }
 
+/// The hops of one route table entry. For the model, the hops it writes. For the state, the
+/// hops the state proves, and the ones the model may add.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Hops {
+    proven: BTreeSet<Address>,
+    may_add: BTreeSet<Address>,
+}
+
 /// What is compared of a declaration, whether it is read from the model or from the state.
 /// A reference to a declaration with no address is not part of it: the Internet of the
 /// generated file has none, and a hand-written network cannot be told from the resource.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct View {
-    /// The regions and zones of `in`, by label.
+    /// The regions, zones and locations of `in`, by label.
     places: BTreeSet<String>,
     part_of: Option<Address>,
     attaches: BTreeSet<Address>,
-    /// The hops of the route to every destination.
-    default_hops: BTreeSet<Address>,
+    /// The two ends of a link.
+    between: BTreeSet<Address>,
+    /// The entries of the route table, by destination. The route to every destination is always
+    /// compared; the others are the ones the state has an entry for.
+    routes: BTreeMap<RouteKey, Hops>,
     /// For a role: the zones of the members no resource backs. `None` for a role that has none.
     member_zones: Option<BTreeSet<String>>,
 }
@@ -48,8 +59,35 @@ impl View {
             self.part_of = None;
         }
         self.attaches.retain(|a| !apart.contains(a));
-        self.default_hops.retain(|a| !apart.contains(a));
+        self.between.retain(|a| !apart.contains(a));
+        self.routes.retain(|key, _| match key {
+            RouteKey::Network(a) => !apart.contains(a),
+            RouteKey::Cidr { far, .. } => !apart.contains(far),
+            RouteKey::Default | RouteKey::Foreign(_) => true,
+        });
+        for hops in self.routes.values_mut() {
+            hops.proven.retain(|a| !apart.contains(a));
+            hops.may_add.retain(|a| !apart.contains(a));
+        }
         self
+    }
+
+    /// The routes in which `self`, read from the model, differs from `state`: a route the state
+    /// proves is missing, or one the state does not allow is there.
+    fn route_differences(&self, state: &View) -> Vec<RouteKey> {
+        let mut compared: BTreeSet<&RouteKey> = state.routes.keys().collect();
+        compared.insert(&RouteKey::Default);
+        let none = Hops::default();
+        compared
+            .into_iter()
+            .filter(|key| {
+                let model = self.routes.get(*key).unwrap_or(&none);
+                let state = state.routes.get(*key).unwrap_or(&none);
+                !(state.proven.is_subset(&model.proven)
+                    && model.proven.is_subset(&(&state.proven | &state.may_add)))
+            })
+            .cloned()
+            .collect()
     }
 
     /// The fields in which `self`, read from the model, differs from `state`.
@@ -76,11 +114,19 @@ impl View {
                 list(&state.attaches)
             ));
         }
-        if self.default_hops != state.default_hops {
+        if self.between != state.between {
+            out.push(format!(
+                "between: model {}, state {}",
+                list(&self.between),
+                list(&state.between)
+            ));
+        }
+        let keys = self.route_differences(state);
+        if !keys.is_empty() {
             out.push(format!(
                 "routes: model {}, state {}",
-                route(&self.default_hops),
-                route(&state.default_hops)
+                route(&self.routes, &keys),
+                route(&state.routes, &keys)
             ));
         }
         if let Some(expected) = &state.member_zones {
@@ -107,12 +153,35 @@ fn one(item: &Option<Address>) -> String {
         .map_or("none".to_string(), |a| quoted(a.as_str()))
 }
 
-fn route(hops: &BTreeSet<Address>) -> String {
-    if hops.is_empty() {
+/// The entries of `routes` for `keys`, written as a route table.
+fn route(routes: &BTreeMap<RouteKey, Hops>, keys: &[RouteKey]) -> String {
+    let text = |key: &RouteKey| -> String {
+        let hops: Vec<String> = routes
+            .get(key)
+            .map(|h| h.proven.iter().map(|a| quoted(a.as_str())).collect())
+            .unwrap_or_default();
+        let name = match key {
+            RouteKey::Default => "default".to_string(),
+            RouteKey::Network(a) => quoted(a.as_str()),
+            RouteKey::Cidr { far, cidr } => format!("{cidr} behind {}", quoted(far.as_str())),
+            RouteKey::Foreign(id) => quoted(id),
+        };
+        let hops = if hops.is_empty() {
+            "none".to_string()
+        } else {
+            hops.join(", ")
+        };
+        format!("{name}: {hops}")
+    };
+    if matches!(keys, [RouteKey::Default])
+        && routes.get(&RouteKey::Default).is_none_or(|h| h.proven.is_empty())
+    {
         return "no default route".to_string();
     }
-    let hops: Vec<String> = hops.iter().map(|h| quoted(h.as_str())).collect();
-    format!("{{ default: {} }}", hops.join(", "))
+    format!(
+        "{{ {} }}",
+        keys.iter().map(text).collect::<Vec<_>>().join("; ")
+    )
 }
 
 /// An address or a name in a message. Addresses hold quotes, so backticks mark them.
@@ -122,12 +191,21 @@ fn quoted(text: &str) -> String {
 
 /// The view of what the state generates for a declaration.
 fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
-    let default_hops = decl
+    let routes = decl
         .routes()
         .into_iter()
         .flatten()
-        .filter(|e| e.key == RouteKey::Default)
-        .flat_map(|e| e.hops.iter().cloned())
+        // A VPC outside the state has no address, so a route to it cannot be compared.
+        .filter(|e| !matches!(e.key, RouteKey::Foreign(_)))
+        .map(|e| {
+            (
+                e.key.clone(),
+                Hops {
+                    proven: e.hops.iter().cloned().collect(),
+                    may_add: e.may_add.iter().cloned().collect(),
+                },
+            )
+        })
         .collect();
     let member_zones = decl.address().and_then(|role| {
         let parts: Vec<&Decl> = skeleton.parts_of(role).collect();
@@ -139,18 +217,21 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
                 .collect()
         })
     });
-    View {
-        places: decl.places().iter().map(|p| p.name().to_string()).collect(),
-        part_of: decl.part_of().cloned(),
-        attaches: decl
-            .attaches()
+    let addresses = |targets: Vec<&Target>| {
+        targets
             .into_iter()
             .filter_map(|t| match t {
                 Target::Resource(a) => Some(a.clone()),
                 Target::Internet | Target::Foreign(_) => None,
             })
-            .collect(),
-        default_hops,
+            .collect()
+    };
+    View {
+        places: decl.places().iter().map(|p| p.name().to_string()).collect(),
+        part_of: decl.part_of().cloned(),
+        attaches: addresses(decl.attaches()),
+        between: addresses(decl.between()),
+        routes,
         member_zones,
     }
 }
@@ -177,39 +258,71 @@ impl ModelView<'_> {
     }
 
     /// The regions and zones a declaration sits in, by label. A domain of another level (a
-    /// rack, say) is the model's own.
-    fn places(&self, placed: &[crate::ids::DomainId]) -> BTreeSet<String> {
+    /// rack, say) is the model's own. A link may also sit in a domain with no level: the
+    /// location of a dedicated line.
+    fn places(&self, placed: &[crate::ids::DomainId], locations: bool) -> BTreeSet<String> {
         placed
             .iter()
             .map(|d| self.model.domain(*d))
-            .filter(|d| matches!(d.level.as_deref(), Some("zone" | "region")))
+            .filter(|d| match d.level.as_deref() {
+                Some("zone" | "region") => true,
+                None => locations,
+                Some(_) => false,
+            })
             .map(|d| d.label.clone())
             .collect()
     }
 
+    /// The key of a route table entry as the state writes it: the network by its address, or a
+    /// destination network by its CIDR and the far side it is part of. `None` for a network
+    /// that is neither: the model's own.
+    fn route_key(&self, key: ModelRouteKey) -> Option<RouteKey> {
+        match key {
+            ModelRouteKey::Default => Some(RouteKey::Default),
+            ModelRouteKey::Network(id) => {
+                if let Some(address) = self.address_of_network(id) {
+                    return Some(RouteKey::Network(address));
+                }
+                let n = self.model.network(id);
+                Some(RouteKey::Cidr {
+                    far: self.address_of_network(n.part_of?)?,
+                    cidr: n.cidr.clone()?,
+                })
+            }
+        }
+    }
+
     fn network(&self, id: NetworkId) -> View {
         let n = self.model.network(id);
-        let default_hops = n
-            .routes
-            .iter()
-            .filter(|r| r.key == ModelRouteKey::Default)
-            .flat_map(|r| r.hops.iter())
-            .filter_map(|h| match h.hop {
+        let mut routes: BTreeMap<RouteKey, Hops> = BTreeMap::new();
+        for r in &n.routes {
+            let Some(key) = self.route_key(r.key) else {
+                continue;
+            };
+            let hops = r.hops.iter().filter_map(|h| match h.hop {
                 Hop::Component(c) => self.address_of_component(c),
                 Hop::Link(l) => self.address_of_link(l),
-            })
-            .collect();
+            });
+            routes.entry(key).or_default().proven.extend(hops);
+        }
         View {
-            places: self.places(&n.placed),
+            places: self.places(&n.placed, false),
             part_of: n.part_of.and_then(|p| self.address_of_network(p)),
-            default_hops,
+            routes,
             ..View::default()
         }
     }
 
     fn link(&self, id: LinkId) -> View {
+        let l = self.model.link(id);
         View {
-            places: self.places(&self.model.link(id).placed),
+            places: self.places(&l.placed, true),
+            between: l
+                .between
+                .into_iter()
+                .flat_map(|(a, b)| [a, b])
+                .filter_map(|n| self.address_of_network(n))
+                .collect(),
             ..View::default()
         }
     }
@@ -217,7 +330,7 @@ impl ModelView<'_> {
     fn component(&self, id: ComponentId) -> View {
         let c = self.model.component(id);
         View {
-            places: self.places(&c.placed),
+            places: self.places(&c.placed, false),
             attaches: c
                 .attaches
                 .iter()
@@ -234,7 +347,7 @@ impl ModelView<'_> {
             .members
             .iter()
             .filter(|m| self.model.component(**m).terraform.is_none())
-            .flat_map(|m| self.places(&self.model.component(*m).placed))
+            .flat_map(|m| self.places(&self.model.component(*m).placed, false))
             .collect();
         View {
             member_zones: Some(zones),
@@ -249,6 +362,8 @@ struct Tracked {
     name: String,
     span: Span,
     address: Address,
+    /// The type of the declaration and the types it extends.
+    types: Vec<String>,
     view: View,
 }
 
@@ -262,6 +377,7 @@ fn tracked(model: &Model) -> Vec<Tracked> {
                 name: name.to_string(),
                 span,
                 address: Address::new(&t.address),
+                types: t.types.clone(),
                 view,
             });
         }
@@ -284,6 +400,37 @@ fn tracked(model: &Model) -> Vec<Tracked> {
     }
     out.sort_by_key(|t| (t.span.file, t.span.start));
     out
+}
+
+/// A declaration of the kind the state makes but not of the variant: a Transit Gateway whose
+/// attachments are in one zone only, written as the Multi-AZ type, or the other way round.
+fn variant_finding(t: &Tracked, decl: &Decl, at: &str) -> Option<Finding> {
+    let Ty::Preset(preset) = decl.ty else {
+        return None;
+    };
+    let variant = preset.multi_az_variant()?;
+    let extends = t
+        .types
+        .iter()
+        .any(|n| *n == format!("{}.{}", Preset::MODULE, variant.name()));
+    if extends == (preset == variant) {
+        return None;
+    }
+    Some(Finding {
+        code: Code::DriftKind,
+        span: Some(t.span),
+        message: format!(
+            "`{}` {} `{}`, but the state's {at} is a `{}`",
+            t.name,
+            if extends {
+                "extends"
+            } else {
+                "does not extend"
+            },
+            variant.name(),
+            decl.ty.name()
+        ),
+    })
 }
 
 /// The differences between `model` and `state`, in the order of the declarations of the model,
@@ -339,6 +486,10 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
                     decl.ty.name()
                 ),
             });
+            continue;
+        }
+        if let Some(finding) = variant_finding(t, decl, &at) {
+            findings.push(finding);
             continue;
         }
         let differences = t
