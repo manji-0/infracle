@@ -23,6 +23,7 @@ const DbInstanceOrdersStandby: Component = { label: "aws_db_instance.orders (sta
 
 // note: aws_subnet.private["a"]: route 192.168.0.0/16 -> aws_vpn_gateway.vgw: aws_vpn_gateway is not modeled yet
 // note: aws_subnet.private["c"]: route 192.168.0.0/16 -> aws_vpn_gateway.vgw: aws_vpn_gateway is not modeled yet
+// note: aws_db_instance.orders: switchover 120s is AWS's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
 // not modeled: aws_customer_gateway.onprem (aws_customer_gateway)
 // not modeled: aws_dx_connection.ty2 (aws_dx_connection)
 // not modeled: aws_vpn_connection.onprem (aws_vpn_connection)

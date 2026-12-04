@@ -243,6 +243,9 @@ class Gen:
             primary_az = v.get("availability_zone")
             att = ", ".join(self.name(x) for x in sns)
             if v.get("multi_az"):
+                self.notes.append(f"{tf(db)}: switchover 120s is AWS's typical failover time, "
+                                  "not an upper bound; meetsRto reads it as one, so replace it "
+                                  "with a bound you can stand behind")
                 role = self.name(db)
                 out.append(self.const(db, "RdsMultiAz", [f'label: "{tf(db)}"', "needs: 1",
                                                          "switchover: 120s", 'replication: "sync"',

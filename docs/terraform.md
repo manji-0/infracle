@@ -184,7 +184,7 @@ ToDbA  app (1a) → DB standby
 **生成**
 
 - 対応表の「`Network`」「`Component`」は、上の表の組み込みの型で書きます。`label` は、アドレスをそのまま (エスケープして) 書きます。人が読む名前に直して構いません。`drift` は `label` を読みません。
-- `RdsMultiAz` には、型が検査に要る `switchover: 120s` と `replication: "sync"` を書きます。state にない値で、AWS が文書にしているフェイルオーバーの 60 から 120 秒と、同期の複製に合わせました。「数値を作らない」の対象の `mtbf`、`mttr`、`estimate`、`sla` とは別で、`drift` は読みません。
+- `RdsMultiAz` には、型が検査に要る `switchover: 120s` と `replication: "sync"` を書きます。state にない値で、AWS が文書にしているフェイルオーバーの 60 から 120 秒と、同期の複製に合わせました。120 秒は典型の値で、上限ではありません。`meetsRto` はこれを上限として読むので、生成は `// note:` で、信頼できる上限に書き換えるよう促します。「数値を作らない」の対象の `mtbf`、`mttr`、`estimate`、`sla` とは別で、`drift` は読みません。
 - Multi-AZ の RDS のスタンバイのゾーンは、サブネットグループのゾーンのうち、プライマリでないものがちょうど 1 つのときだけ書きます。0 個でも 2 個以上でも、スタンバイの `in` は書かず `// note:` に残します。メンバーの名前は、ロールの名前に `Primary` と `Standby` を付けたものです。
 - 経路は、経路表の `route` ブロックと、別のリソースの `aws_route` の両方から読みます。ターゲットは `gateway_id`、`nat_gateway_id`、`transit_gateway_id`、`vpc_peering_connection_id`、`network_interface_id` を見て、インターネットゲートウェイと NAT ゲートウェイだけを写します。ほかのターゲットは `// note:` に「not modeled yet」と残します。宛先が `0.0.0.0/0` でないもの (IPv6 の `::/0` を含む) と、2 つ目の `0.0.0.0/0` も `// note:` に残します。
 - 経路表が state にないときは `// note:` に残します (別のリソースの `aws_route` があれば、それは読みます)。経路のターゲットが state にないときは、`// note:` に残して、その経路は写しません。state に参照先がないからといって、エラーにはしません。

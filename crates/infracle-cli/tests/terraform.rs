@@ -211,8 +211,8 @@ fn import_makes_the_declarations_the_prototype_makes() {
     assert_eq!(rust_comments, prototype_comments);
     assert_eq!(
         rust_comments.len(),
-        6,
-        "two notes and four resources not modeled"
+        7,
+        "three notes (two routes, the typical switchover) and four resources not modeled"
     );
 }
 

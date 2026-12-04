@@ -360,6 +360,11 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
             None
         }
     };
+    p.note(format!(
+        "{}: switchover 120s is AWS's typical failover time, not an upper bound; \
+         meetsRto reads it as one, so replace it with a bound you can stand behind",
+        r.address
+    ));
     let role = r.address.clone();
     // The figures a failover role must state to check. The state holds neither: AWS documents
     // a failover of 60 to 120 seconds and a synchronous copy to the standby.
