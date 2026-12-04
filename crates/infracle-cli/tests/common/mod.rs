@@ -5,6 +5,7 @@ use std::process::Command;
 
 pub struct Run {
     pub stdout: String,
+    pub stderr: String,
     pub code: i32,
 }
 
@@ -20,6 +21,7 @@ pub fn infracle(args: &[&str]) -> Run {
         .expect("infracle runs");
     Run {
         stdout: String::from_utf8(out.stdout).expect("utf-8 output"),
+        stderr: String::from_utf8(out.stderr).expect("utf-8 stderr"),
         code: out.status.code().expect("exit code"),
     }
 }

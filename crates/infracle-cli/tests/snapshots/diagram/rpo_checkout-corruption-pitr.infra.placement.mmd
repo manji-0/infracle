@@ -1,0 +1,52 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: Dns (Checkout), Lb (Checkout), PayGw (Checkout), Tokyo (Checkout)
+  subgraph Tokyo["Tokyo<br/>ap-northeast-1"]
+    subgraph Az1["Az1<br/>ap-northeast-1a"]
+      App1["App1<br/>app (1a)"]
+      NatA["NatA<br/>NAT gateway (1a)"]
+      Db1["Db1<br/>RDS primary (1a)"]
+      Cache["Cache<br/>ElastiCache (1a)"]
+    end
+    subgraph Az2["Az2<br/>ap-northeast-1c"]
+      App2["App2<br/>app (1c)"]
+      NatB["NatB<br/>NAT gateway (1c)"]
+      Db2["Db2<br/>RDS standby (1c)"]
+    end
+    Lb["Lb<br/>ALB"]
+    Snap["Snap<br/>スナップショット (S3)"]
+    Pitr["Pitr<br/>PITR ログ (S3)"]
+  end
+  Dns["Dns<br/>Route 53"]
+  PayGw["PayGw<br/>payment gateway"]
+  Resolve(["Resolve<br/>名前解決<br/>1 of 1"])
+  Ingress(["Ingress<br/>L7 負荷分散<br/>1 of 1"])
+  AppTier(["AppTier<br/>注文 API<br/>1 of 2"])
+  EgressA(["EgressA<br/>外向き通信 (1a)<br/>1 of 1"])
+  EgressB(["EgressB<br/>外向き通信 (1c)<br/>1 of 1"])
+  Database(["Database<br/>注文 DB<br/>failover, 1 of 2"])
+  Session(["Session<br/>セッションキャッシュ<br/>1 of 1"])
+  Payment(["Payment<br/>決済<br/>1 of 1"])
+  Checkout[["Checkout<br/>注文確定"]]
+  Dns --> Resolve
+  Lb --> Ingress
+  App1 --> AppTier
+  App2 --> AppTier
+  NatA --> EgressA
+  NatB --> EgressB
+  Db1 -->|primary| Database
+  Db2 --> Database
+  Cache --> Session
+  PayGw --> Payment
+  App1 --> EgressA
+  App2 --> EgressB
+  AppTier --> Database
+  AppTier -.->|soft| Session
+  Checkout --> Resolve
+  Checkout --> Ingress
+  Checkout --> AppTier
+  Checkout --> Database
+  Checkout --> Payment
+  classDef spof stroke:#c00,stroke-width:3px
+  class Dns,Lb,PayGw spof
+  style Tokyo stroke:#c00,stroke-width:3px

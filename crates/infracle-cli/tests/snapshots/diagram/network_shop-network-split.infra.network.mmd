@@ -1,0 +1,44 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: Az1 (LedgerA, PayA), Az2 (LedgerB, PayB), Igw (PayA, PayB, UserIn), Internet (PayA, PayB, UserIn), NatA (PayA), NatB (PayB), Tokyo (LedgerA, LedgerB, PayA, PayB, UserIn)
+  subgraph Internet["Internet<br/>インターネット"]
+    PayGw["PayGw<br/>payment gateway"]
+  end
+  subgraph Vpc["Vpc<br/>shop VPC"]
+    subgraph PublicA["PublicA<br/>public (1a)"]
+      NatA["NatA<br/>NAT (1a)"]
+    end
+    subgraph PublicB["PublicB<br/>public (1c)"]
+      NatB["NatB<br/>NAT (1c)"]
+    end
+    subgraph PrivateA["PrivateA<br/>private (1a)"]
+      App1["App1<br/>app (1a)"]
+    end
+    subgraph PrivateB["PrivateB<br/>private (1c)"]
+      App2["App2<br/>app (1c)"]
+    end
+    Lb["Lb<br/>ALB"]
+  end
+  subgraph OnPrem["OnPrem<br/>社内 LAN"]
+    Ledger["Ledger<br/>台帳 (社内)"]
+  end
+  Igw["Igw<br/>internet gateway"]
+  Igw --- Vpc
+  Igw --- Internet
+  Lb --- PublicA
+  Lb --- PublicB
+  Vpc <-->|"Dx1 (TY2)"| OnPrem
+  Vpc <-->|"Dx2 (OS1)"| OnPrem
+  Internet -.->|"PublicA, PublicB"| Igw
+  PublicA -.->|default| Igw
+  PublicB -.->|default| Igw
+  PrivateA -.->|default| NatA
+  PrivateB -.->|default| NatB
+  Internet ==>|UserIn| Lb
+  App1 ==>|PayA| PayGw
+  App2 ==>|PayB| PayGw
+  App1 ==>|LedgerA| Ledger
+  App2 ==>|LedgerB| Ledger
+  classDef spof stroke:#c00,stroke-width:3px
+  class Igw,NatA,NatB spof
+  style Internet stroke:#c00,stroke-width:3px

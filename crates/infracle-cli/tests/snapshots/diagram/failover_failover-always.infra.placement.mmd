@@ -1,0 +1,15 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph Az1["Az1<br/>zone a"]
+    Db1["Db1<br/>db primary"]
+  end
+  subgraph Az2["Az2<br/>zone c"]
+    Db2["Db2<br/>db standby"]
+  end
+  Database(["Database<br/>db<br/>failover, 1 of 2"])
+  Orders[["Orders<br/>orders"]]
+  Db1 -->|primary| Database
+  Db2 --> Database
+  Orders --> Database
+  classDef spof stroke:#c00,stroke-width:3px

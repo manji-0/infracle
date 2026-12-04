@@ -1,0 +1,50 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: Igw (Shop), Internet (Shop), Lb (Shop), Tokyo (Shop)
+  subgraph Tokyo["Tokyo<br/>ap-northeast-1"]
+    subgraph Az1["Az1<br/>ap-northeast-1a"]
+      PublicA{{"PublicA<br/>public (1a)"}}
+      PrivateA{{"PrivateA<br/>private (1a)"}}
+      NatA["NatA<br/>NAT (1a)"]
+      App1["App1<br/>app (1a)"]
+    end
+    subgraph Az2["Az2<br/>ap-northeast-1c"]
+      PublicB{{"PublicB<br/>public (1c)"}}
+      PrivateB{{"PrivateB<br/>private (1c)"}}
+      NatB["NatB<br/>NAT (1c)"]
+      App2["App2<br/>app (1c)"]
+    end
+    Vpc{{"Vpc<br/>shop VPC"}}
+    Igw["Igw<br/>internet gateway"]
+    Lb["Lb<br/>ALB"]
+  end
+  subgraph TY2["TY2<br/>Direct Connect (TY2)"]
+    Dx1[/"Dx1<br/>専用線 1 (TY2)"/]
+  end
+  subgraph OS1["OS1<br/>Direct Connect (OS1)"]
+    Dx2[/"Dx2<br/>専用線 2 (OS1)"/]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  OnPrem{{"OnPrem<br/>社内 LAN"}}
+  PayGw["PayGw<br/>payment gateway"]
+  Ledger["Ledger<br/>台帳 (社内)"]
+  UserIn>"UserIn<br/>利用者 → ALB"]
+  PayA>"PayA<br/>app (1a) → 決済"]
+  PayB>"PayB<br/>app (1c) → 決済"]
+  LedgerA>"LedgerA<br/>app (1a) → 台帳 (社内)"]
+  LedgerB>"LedgerB<br/>app (1c) → 台帳 (社内)"]
+  Ingress(["Ingress<br/>L7 負荷分散<br/>1 of 1"])
+  AppTier(["AppTier<br/>注文 API<br/>1 of 2"])
+  Shop[["Shop<br/>shop"]]
+  Lb --> Ingress
+  App1 --> AppTier
+  App2 --> AppTier
+  App1 --> PayA
+  App1 --> LedgerA
+  App2 --> PayB
+  App2 --> LedgerB
+  Shop --> Ingress
+  Shop --> AppTier
+  classDef spof stroke:#c00,stroke-width:3px
+  class Internet,Igw,Lb spof
+  style Tokyo stroke:#c00,stroke-width:3px
