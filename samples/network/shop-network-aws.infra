@@ -3,9 +3,11 @@
 // (docs/presets.md): the VPC, the subnets, the internet gateway, the NAT gateways and the two
 // Direct Connect connections take their type, and the constraints and the vendor figures that
 // come with it. The model values are the same, so the default basis gives the same figures.
-// Under `--basis sla` the Direct Connect figure (95.0) belongs to the connection and absorbs its
-// location domain, so survives(LedgerA, LoseTY2) and tolerates(LedgerA, 1) are `not decided`
-// (VacuousUnderSla) where the untyped sample says met and unmet. The default basis is unchanged.
+// Under `--basis sla` three verdicts of the untyped sample become `not decided` (VacuousUnderSla).
+// The Direct Connect figure (95.0) belongs to the connection and absorbs its location domain, so
+// survives(LedgerA, LoseTY2) (met) and tolerates(LedgerA, 1) (unmet) change. The NAT gateway
+// figure (aws.NatGateway, stage 2, 99.9) absorbs the zone it is placed in, so survives(Shop,
+// LoseAz1) (met) changes. The default basis is unchanged.
 // The VPC is `ShopVpc` here because `Vpc` is the name of the type. The two dedicated circuits
 // are at two locations (TY2 and OS1), both attached to the VPC. Either private subnet reaches the on-premises LAN over
 // either circuit, so the loss of one location no longer cuts LedgerA: the single point of

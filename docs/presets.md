@@ -148,10 +148,10 @@ const Db1: RdsSingleAz = { label: "RDS (1a)", mtbf: 2000h, mttr: 1h }
 
 | 基底 | 違い |
 |---|---|
-| `estimate` | `check`、`avail`、`cuts`、`impact`、`paths` の出力が、`ShopVpc` を `Vpc` に読み替えれば 1 バイトも違いません。`verify` はソースの行番号だけが違います。判定は `slo Shop met; survives(Shop, LoseAz1) met; survives(LedgerA, LoseTY2) met; survives(LedgerA, LoseDx) unmet; tolerates(LedgerA, 1) unmet; tolerates(UserIn, 1) unmet` のままです。 |
-| `sla` | `Dx1` と `Dx2` が 95.00000%、`NatA` と `NatB` が 99.9% の figure を持ち、「figure がない」の一覧から消えます。`Dx1` と `Dx2` の `sla` は、拠点 `TY2` と `OS1` を吸収するので、最小カットセット `{Dx1, OS1}`、`{Dx2, TY2}`、`{OS1, TY2}` がなくなります。`survives(LedgerA, LoseTY2)` は met から `not decided (VacuousUnderSla)`、`tolerates(LedgerA, 1)` は unmet から `not decided (VacuousUnderSla)` に変わります。型を付けない版は拠点に figure がなく、吸収しません。 |
+| `estimate` | `check`、`avail`、`cuts`、`impact`、`paths` の出力が、`ShopVpc` を `Vpc` に読み替えれば 1 バイトも違いません (`check` と `paths` は `--basis` を取りません)。`verify` はソースの行番号だけが違います。判定は `slo Shop met; survives(Shop, LoseAz1) met; survives(LedgerA, LoseTY2) met; survives(LedgerA, LoseDx) unmet; tolerates(LedgerA, 1) unmet; tolerates(UserIn, 1) unmet` のままです。 |
+| `sla` | `Dx1` と `Dx2` が 95.00000%、`NatA` と `NatB` が 99.9% の figure を持ち、「figure がない」の一覧から消えます。`Dx1` と `Dx2` の `sla` は、拠点 `TY2` と `OS1` を吸収するので、最小カットセット `{Dx1, OS1}`、`{Dx2, TY2}`、`{OS1, TY2}` がなくなります。`survives(LedgerA, LoseTY2)` は met から、`tolerates(LedgerA, 1)` は unmet から、`not decided (VacuousUnderSla)` に変わります。型を付けない版は、専用線に figure がなく、拠点を吸収しません。`survives(Shop, LoseAz1)` も met から `not decided (VacuousUnderSla: Az1 absorbed by NatA)` に変わります。これは 2 段目の `aws.NatGateway` の figure (99.9) が、置かれたゾーンを吸収するためで、今回の型の効果ではありません。判定は 3 つ変わります。 |
 
-どちらの基底でも、サブネットを通る接続の稼働率は `--basis sla` では `not decided` のままです。サブネットは `sla` を持たず、置かれたゾーンに figure がないからです。
+どちらのサンプルでも、サブネットを通る接続の稼働率は `--basis sla` では `not decided` のままです。サブネットは `sla` を持たず、置かれたゾーンに figure がないからです。
 
 ## ネットワークのプリセット
 

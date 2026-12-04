@@ -313,13 +313,19 @@ fn the_sample_with_aws_types_gives_the_untyped_figures_on_the_default_basis() {
         sample("network/shop-network-split.infra"),
     );
     for command in ["check", "avail", "cuts", "impact", "paths"] {
-        let (a, b) = (
-            infracle(&[command, "--basis", "estimate", &typed]),
-            infracle(&[command, "--basis", "estimate", &plain]),
-        );
+        // `check` and `paths` take no `--basis`; given one they print nothing and exit 1.
+        let basis: &[&str] = if ["check", "paths"].contains(&command) {
+            &[]
+        } else {
+            &["--basis", "estimate"]
+        };
+        let run = |path: &str| infracle(&[&[command, path], basis].concat());
+        let (a, b) = (run(&typed), run(&plain));
+        assert_eq!(a.code, 0, "{command}: {}", a.stdout);
+        assert_eq!(b.code, 0, "{command}: {}", b.stdout);
+        assert!(a.stdout.len() > 20, "{command}: {}", a.stdout);
         let a_out = a.stdout.replace("ShopVpc", "Vpc");
         assert_eq!(a_out, b.stdout, "{command}");
-        assert_eq!(a.code, b.code, "{command}");
     }
     let paths = infracle(&["paths", &typed]).stdout;
     assert!(paths.contains("ShopVpc"), "{paths}");

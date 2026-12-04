@@ -77,12 +77,12 @@ ROWS = [
    'partOf': ('VpcNetwork', 'quote', [('gcp_subnet_doc', 'Each VPC network consists of one or more IP address ranges called subnets')])}),
  ('gcp', 'HaVpn', 'Link', '99.99', 'vpn', 'gcp_vpn_sla',
   ['High-availability (HA) VPN (including use of HA VPN over Cloud Interconnect service for production-level applications) >=99.99%', 'where an HA VPN gateway includes at least one VPN tunnel on each interface'],
-  'an HA VPN gateway with at least one tunnel on each interface (Downtime = the gateway serves no traffic through any of its tunnels)',
+  'an HA VPN gateway with at least one tunnel on each interface (Downtime = the gateway serves no traffic through any of its tunnels); “determined on a calendar month basis per Project”',
   {'type': ('vpn', 'name', [('gcp_vpn_sla', 'Cloud VPN Service Level Agreement (SLA)')]),
    'in': ('Region', 'quote', [('gcp_vpn_doc', 'Each Cloud VPN gateway is a regional resource.')])}),
  ('gcp', 'ClassicVpn', 'Link', '99.9', 'vpn', 'gcp_vpn_sla',
   ['Classic VPN >=99.9%', '"Downtime" means a properly-configured Classic VPN gateway or HA VPN gateway under the Covered Service is not able to serve any traffic directed through any of its component tunnels.'],
-  'a Classic VPN gateway (Downtime = the gateway serves no traffic through any of its tunnels)',
+  'a Classic VPN gateway (Downtime = the gateway serves no traffic through any of its tunnels); “determined on a calendar month basis per Project”',
   {'type': ('vpn', 'name', [('gcp_vpn_sla', 'Cloud VPN Service Level Agreement (SLA)')]),
    'in': ('Region', 'quote', [('gcp_vpn_doc', 'Each Cloud VPN gateway is a regional resource.')])}),
 ]
@@ -109,6 +109,7 @@ PROSE = [
  ('aws_tgw_sla', 'when all attempts to connect to and from a Virtual Private Cloud through a Multi-AZ Transit Gateway attachment fail for a period of greater than 60 consecutive seconds, despite those Multi-AZ Transit Gateway attachments being deployed in two or more Availability Zones'),
  ('gcp_vpn_sla', 'VPN tunnels under the Google-managed VPN service with Google Cloud Router, where an HA VPN gateway includes at least one VPN tunnel on each interface'),
  ('gcp_vpn_sla', 'is not able to serve any traffic directed through any of its component tunnels'),
+ ('gcp_vpn_sla', 'Monthly Uptime Percentage and Financial Credit are determined on a calendar month basis per Project'),
 ]
 # Pages that must not mention a word: (page, lower-case word)
 ABSENT = [('aws_vpc_sla', 'internet gateway'), ('aws_vpc_sla', 'subnet'), ('aws_vpc_sla', 'transit gateway')]
