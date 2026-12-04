@@ -7,14 +7,19 @@
 //! attachments of the parts of a role; for a Cloudflare role, `needs`, its members and whether
 //! it requires the edge of its zone.
 //! Numbers, other `requires` and hand-written roles are the model's own.
+//!
+//! A model with a `resistsCompromise` is compared on its security too (docs/compromise.md, S2a,
+//! 食い違いの検査): the firewalls, `guardedBy`, and a load balancer's `forwardsTo` and
+//! `keepsSource`. Any other model is compared as before S2a: a firewall's address is checked to
+//! be in the state, and nothing else of it.
 
 use super::build::{build, BuildError};
 use super::cloudflare::normal;
-use super::skeleton::{Decl, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty};
+use super::skeleton::{Decl, Identity, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty};
 use super::state::{Address, State};
 use crate::diag::Code;
-use crate::ids::{ComponentId, LinkId, NetworkId, RoleId};
-use crate::model::{Hop, Model, RouteKey as ModelRouteKey, Target as Required};
+use crate::ids::{ComponentId, FirewallId, LinkId, NetworkId, RoleId};
+use crate::model::{Hop, Model, RouteKey as ModelRouteKey, Source, Target as Required};
 use infracle_syntax::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,6 +78,17 @@ struct View {
     /// generated with; for the model, the zones of the members of the roles it requires (not
     /// softly). `None` for any other role.
     edges: Option<BTreeSet<Address>>,
+    /// For a firewall: `allowsAll`, and the sources of `allows` by [key](identity_key). `None`
+    /// when not compared.
+    allows: Option<(bool, BTreeSet<String>)>,
+    /// The firewalls of `guardedBy`, by key. `None` when not compared.
+    guarded: Option<BTreeSet<String>>,
+    /// For a role: the firewalls of the `guardedBy` of the members no resource backs. `None`
+    /// when not compared.
+    member_guarded: Option<BTreeSet<String>>,
+    /// For a load balancer: the roles of `forwardsTo` by key, and `keepsSource`. `None` when not
+    /// compared.
+    relay: Option<(BTreeSet<String>, bool)>,
 }
 
 impl View {
@@ -98,6 +114,19 @@ impl View {
         }
         if let Some(edges) = &mut self.edges {
             edges.retain(|a| !apart.contains(a));
+        }
+        let keep = |keys: &mut BTreeSet<String>| keys.retain(|k| !apart.contains(&Address::new(k)));
+        if let Some((_, sources)) = &mut self.allows {
+            keep(sources);
+        }
+        for keys in [&mut self.guarded, &mut self.member_guarded]
+            .into_iter()
+            .flatten()
+        {
+            keep(keys);
+        }
+        if let Some((roles, _)) = &mut self.relay {
+            keep(roles);
         }
         self.routes.retain(|key, _| match key {
             RouteKey::Network(a) => !apart.contains(a),
@@ -255,7 +284,84 @@ impl View {
                 ));
             }
         }
+        out.extend(self.security_differences(state));
         out
+    }
+
+    /// The differences of a model with a `resistsCompromise` (docs/compromise.md, S2a).
+    fn security_differences(&self, state: &View) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some((all, sources)) = &state.allows {
+            let (found_all, found) = self.allows.clone().unwrap_or_default();
+            if found_all != *all {
+                out.push(format!("allowsAll: model {found_all}, state {all}"));
+            } else if !all && &found != sources {
+                out.push(format!(
+                    "allows: model {}, state {}",
+                    list(&found),
+                    list(sources)
+                ));
+            }
+        }
+        let sets = [
+            ("guardedBy", &self.guarded, &state.guarded),
+            (
+                "member guardedBy",
+                &self.member_guarded,
+                &state.member_guarded,
+            ),
+        ];
+        for (field, found, expected) in sets {
+            if let Some(expected) = expected {
+                let found = found.clone().unwrap_or_default();
+                if &found != expected {
+                    out.push(format!(
+                        "{field}: model {}, state {}",
+                        list(&found),
+                        list(expected)
+                    ));
+                }
+            }
+        }
+        if let Some((roles, keeps)) = &state.relay {
+            let (found, found_keeps) = self.relay.clone().unwrap_or_default();
+            if &found != roles {
+                out.push(format!(
+                    "forwardsTo: model {}, state {}",
+                    list(&found),
+                    list(roles)
+                ));
+            }
+            if found_keeps != *keeps {
+                out.push(format!("keepsSource: model {found_keeps}, state {keeps}"));
+            }
+        }
+        out
+    }
+
+    /// Leaves the security out: a model with no `resistsCompromise` is not compared on it.
+    fn without_security(self) -> View {
+        View {
+            allows: None,
+            guarded: None,
+            member_guarded: None,
+            relay: None,
+            ..self
+        }
+    }
+}
+
+/// How a reference of a firewall, `guardedBy` or `forwardsTo` is compared: the address of a
+/// declaration of a resource, the CIDR of a destination network or of an external source, and
+/// the label the generator gives a part of a role.
+fn identity_key(identity: &Identity) -> String {
+    match identity {
+        Identity::Resource(a) => a.to_string(),
+        Identity::Cidr { cidr, .. } | Identity::External(cidr) => cidr.clone(),
+        Identity::Member { role, primary } => {
+            format!("{role} ({})", if *primary { "primary" } else { "standby" })
+        }
+        other => format!("{other:?}"),
     }
 }
 
@@ -397,7 +503,39 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             .collect()
     });
     let origins = decl.origins();
+    let address_keys = |addresses: Vec<&Address>| -> BTreeSet<String> {
+        addresses.into_iter().map(|a| a.to_string()).collect()
+    };
+    let guarded_resource = decl.address().filter(|a| skeleton.guarded.contains(*a));
+    let (guarded, member_guarded) = match (guarded_resource, decl.ty.kind()) {
+        (Some(_), Kind::Component) => (Some(address_keys(decl.guarded_by())), None),
+        (Some(role), Kind::Role) => (
+            None,
+            Some(
+                skeleton
+                    .parts_of(role)
+                    .flat_map(|d| address_keys(d.guarded_by()))
+                    .collect(),
+            ),
+        ),
+        _ => (None, None),
+    };
+    let relay = decl
+        .address()
+        .filter(|a| skeleton.relays.contains(*a))
+        .map(|_| {
+            let (roles, keeps) = decl.relay();
+            (address_keys(roles), keeps)
+        });
+    let allows = (decl.ty == Ty::Firewall).then(|| {
+        let (all, sources) = decl.allows();
+        (all, sources.into_iter().map(identity_key).collect())
+    });
     View {
+        allows,
+        guarded,
+        member_guarded,
+        relay,
         places: decl.places().iter().map(|p| p.name().to_string()).collect(),
         part_of: decl.part_of().cloned(),
         attaches: addresses(decl.attaches()),
@@ -436,6 +574,65 @@ impl ModelView<'_> {
     fn address_of_component(&self, id: ComponentId) -> Option<Address> {
         let t = self.model.component(id).terraform.as_ref()?;
         Some(Address::new(&t.address))
+    }
+
+    /// How the model's reference to a firewall, a component, a network or a role is compared
+    /// with the state's ([`identity_key`]): by its `terraform` address; a network with none by
+    /// its `cidr`; any other by its label.
+    fn firewall_key(&self, id: FirewallId) -> String {
+        let f = self.model.firewall(id);
+        f.terraform
+            .as_ref()
+            .map_or_else(|| f.label.clone(), |t| t.address.clone())
+    }
+
+    fn component_key(&self, id: ComponentId) -> String {
+        let c = self.model.component(id);
+        c.terraform
+            .as_ref()
+            .map_or_else(|| c.label.clone(), |t| t.address.clone())
+    }
+
+    fn network_key(&self, id: NetworkId) -> String {
+        let n = self.model.network(id);
+        match (&n.terraform, &n.cidr) {
+            (Some(t), _) => t.address.clone(),
+            (None, Some(cidr)) => cidr.clone(),
+            (None, None) => n.label.clone(),
+        }
+    }
+
+    fn role_key(&self, id: RoleId) -> String {
+        let r = self.model.role(id);
+        r.terraform
+            .as_ref()
+            .map_or_else(|| r.label.clone(), |t| t.address.clone())
+    }
+
+    fn guards(&self, id: ComponentId) -> BTreeSet<String> {
+        self.model
+            .component(id)
+            .guarded_by
+            .iter()
+            .map(|f| self.firewall_key(*f))
+            .collect()
+    }
+
+    fn firewall(&self, id: FirewallId) -> View {
+        let f = self.model.firewall(id);
+        let sources = f
+            .allows
+            .iter()
+            .map(|s| match *s {
+                Source::Firewall(g) => self.firewall_key(g),
+                Source::Component(c) => self.component_key(c),
+                Source::Network(n) => self.network_key(n),
+            })
+            .collect();
+        View {
+            allows: Some((f.allows_all, sources)),
+            ..View::default()
+        }
     }
 
     fn address_of_link(&self, id: LinkId) -> Option<Address> {
@@ -523,6 +720,11 @@ impl ModelView<'_> {
                 .filter_map(|n| self.address_of_network(*n))
                 .collect(),
             internet: Some(self.internet.is_some_and(|i| c.attaches.contains(&i))),
+            guarded: Some(self.guards(id)),
+            relay: Some((
+                c.forwards_to.iter().map(|r| self.role_key(*r)).collect(),
+                c.keeps_source,
+            )),
             ..View::default()
         }
     }
@@ -582,7 +784,13 @@ impl ModelView<'_> {
             .flat_map(|r| self.model.role(r).members.iter())
             .filter_map(|m| self.address_of_component(*m))
             .collect();
+        let member_guarded = members
+            .iter()
+            .filter(|m| self.model.component(**m).terraform.is_none())
+            .flat_map(|m| self.guards(*m))
+            .collect();
         View {
+            member_guarded: Some(member_guarded),
             member_zones: Some(zones),
             member_attaches: Some((member_attaches, Some(member_internet))),
             members: Some(addressed),
@@ -641,6 +849,10 @@ fn tracked(model: &Model) -> Vec<Tracked> {
         let view = views.role(RoleId(i as u32));
         add(Kind::Role, &r.name, r.span, &r.terraform, view);
     }
+    for (i, f) in model.firewalls.iter().enumerate() {
+        let view = views.firewall(FirewallId(i as u32));
+        add(Kind::Firewall, &f.name, f.span, &f.terraform, view);
+    }
     out.sort_by_key(|t| (t.span.file, t.span.start));
     out
 }
@@ -694,6 +906,9 @@ fn group_finding(t: &Tracked, skeleton: &Skeleton, decl: &Decl, at: &str) -> Opt
 /// then the resources of the state the model does not declare.
 pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
     let skeleton = build(state)?;
+    // The security is compared only for a model that checks it.
+    let security = !model.compromise.is_empty();
+    let compared = |d: &&Decl| security || d.ty != Ty::Firewall;
     let in_state: BTreeSet<&Address> = state.resources.iter().map(|r| &r.address).collect();
     let tracked = tracked(model);
     let missing: BTreeSet<Address> = tracked
@@ -708,7 +923,9 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
     let unwritten: BTreeSet<Address> = state
         .resources
         .iter()
-        .filter(|r| skeleton.decl(&r.address).is_some() && !written.contains(&r.address))
+        .filter(|r| {
+            skeleton.decl(&r.address).filter(compared).is_some() && !written.contains(&r.address)
+        })
         .map(|r| r.address.clone())
         .collect();
 
@@ -726,10 +943,14 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
             });
             continue;
         }
+        // A firewall of a model with no `resistsCompromise` is only checked to be in the state.
+        if t.kind == Kind::Firewall && !security {
+            continue;
+        }
         // A resource of a type no mapping declares is in the state, but there is nothing to
         // compare it with. A DNS record and a load balancer are the exceptions: the role of one
         // the state makes none for says traffic goes through Cloudflare when it no longer does.
-        let Some(decl) = skeleton.decl(&t.address) else {
+        let Some(decl) = skeleton.decl(&t.address).filter(compared) else {
             let why = match state.get(&t.address).map(|r| r.tf_type.as_str()) {
                 Some("cloudflare_dns_record") => Some(
                     "a record is a role when Cloudflare proxies it (type A, AAAA or CNAME), it \
@@ -770,11 +991,11 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
             findings.push(finding);
             continue;
         }
-        let differences = t
-            .view
-            .clone()
-            .without(&missing)
-            .differences(&state_view(&skeleton, decl).without(&unwritten));
+        let mut expected = state_view(&skeleton, decl).without(&unwritten);
+        if !security {
+            expected = expected.without_security();
+        }
+        let differences = t.view.clone().without(&missing).differences(&expected);
         if !differences.is_empty() {
             findings.push(Finding {
                 code: Code::DriftMismatch,
