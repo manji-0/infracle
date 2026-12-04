@@ -81,6 +81,9 @@ compare() { # name
 }
 
 for f in $(find samples -name '*.infra' | sort); do
+  # The files of a model directory (it has a file named MODEL) are one model, and have no
+  # baseline as single files.
+  [ -e "$(dirname "$f")/MODEL" ] && continue
   key=$(echo "$f" | tr / _)
   for cmd in check avail cuts impact verify; do
     for basis in estimate sla; do

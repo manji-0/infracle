@@ -55,3 +55,75 @@ impl Edit for str {
         self.replace(from, to)
     }
 }
+
+/// The marker of a model directory: the `.infra` files of the directory that has a file of this
+/// name are one model, to be loaded together. Any other directory under `samples/` only groups
+/// models that are one file each.
+pub const MODEL_MARKER: &str = "MODEL";
+
+/// Every model under `samples/`, in path order: a `.infra` file, or a model directory.
+pub fn sample_models() -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        if dir.join(MODEL_MARKER).exists() {
+            out.push(dir.to_path_buf());
+            return;
+        }
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|x| x == "infra") {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&repo_root().join("samples"), &mut out);
+    out.sort();
+    out
+}
+
+/// The `.infra` files of a model: the file, or those of a model directory in path order.
+pub fn model_files(model: &Path) -> Vec<PathBuf> {
+    if !model.is_dir() {
+        return vec![model.to_path_buf()];
+    }
+    let mut files: Vec<_> = std::fs::read_dir(model)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "infra"))
+        .collect();
+    files.sort();
+    files
+}
+
+/// The text of a model: its files one after the other, which loads as the same model.
+pub fn model_text(model: &Path) -> String {
+    model_files(model)
+        .iter()
+        .map(|f| std::fs::read_to_string(f).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+const EXPECT: &str = "// expect: ";
+
+/// The `// expect:` header of a sample, from the first line of its file. A model directory
+/// states it in exactly one of its files.
+pub fn expect_header(model: &Path) -> Option<String> {
+    let headers: Vec<String> = model_files(model)
+        .iter()
+        .filter_map(|f| {
+            let text = std::fs::read_to_string(f).unwrap();
+            let first = text.lines().next()?;
+            first.strip_prefix(EXPECT).map(String::from)
+        })
+        .collect();
+    assert!(
+        headers.len() <= 1,
+        "{} states its `// expect:` header in {} files",
+        model.display(),
+        headers.len()
+    );
+    headers.into_iter().next()
+}

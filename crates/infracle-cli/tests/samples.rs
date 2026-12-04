@@ -2,7 +2,6 @@
 
 mod common;
 use common::*;
-use walkdir::WalkDir;
 
 /// The verdict word that opens `rest`: `met`, `unmet`, or `notdecided`.
 fn verdict_word(rest: &str) -> &'static str {
@@ -51,16 +50,8 @@ fn verdict_of(output: &str, check: &str) -> &'static str {
 #[test]
 fn every_sample_meets_its_expect_header() {
     let mut checked = 0;
-    for entry in WalkDir::new(repo_root().join("samples")) {
-        let path = entry.unwrap().into_path();
-        if path.extension().is_none_or(|e| e != "infra") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).unwrap();
-        let header = text
-            .lines()
-            .next()
-            .and_then(|l| l.strip_prefix("// expect: "))
+    for path in sample_models() {
+        let header = expect_header(&path)
             .unwrap_or_else(|| panic!("{} has no `// expect:` first line", path.display()));
         let run = infracle(&["verify", &path.display().to_string()]);
         for item in header.split("; ") {

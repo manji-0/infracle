@@ -6,20 +6,7 @@ use common::*;
 use std::collections::{BTreeMap, HashMap};
 
 fn all_samples() -> Vec<std::path::PathBuf> {
-    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|x| x == "infra") {
-                out.push(path);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(&repo_root().join("samples"), &mut out);
-    out.sort();
-    out
+    sample_models()
 }
 
 /// `type -> parent` for the built-in domain types, the presets and the interfaces of `text`.
@@ -108,7 +95,7 @@ fn blast_table(out: &str, services: &[String]) -> BTreeMap<String, BTreeMap<Stri
 fn the_blast_radius_is_survives_against_a_one_event_scenario() {
     let mut cells = 0;
     for path in all_samples() {
-        let original = std::fs::read_to_string(&path).unwrap();
+        let original = model_text(&path);
         let services = declared(&original, &["Service"]);
         let events: Vec<String> = declared(&original, &["Domain"])
             .into_iter()

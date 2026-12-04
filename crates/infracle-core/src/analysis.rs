@@ -1053,7 +1053,13 @@ mod tests {
 
     /// Every sample model that loads without errors, by path.
     fn sample_models() -> Vec<(String, Model)> {
+        /// A model is a `.infra` file, or a directory with a file named `MODEL`, whose files
+        /// are loaded together.
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            if dir.join("MODEL").exists() {
+                out.push(dir.to_path_buf());
+                return;
+            }
             for entry in std::fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
@@ -1063,6 +1069,24 @@ mod tests {
                 }
             }
         }
+        fn sources(model: &std::path::Path) -> Vec<(String, String)> {
+            let mut files = vec![model.to_path_buf()];
+            if model.is_dir() {
+                files = std::fs::read_dir(model)
+                    .unwrap()
+                    .map(|e| e.unwrap().path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "infra"))
+                    .collect();
+                files.sort();
+            }
+            files
+                .into_iter()
+                .map(|f| {
+                    let text = std::fs::read_to_string(&f).unwrap();
+                    (f.display().to_string(), text)
+                })
+                .collect()
+        }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
         let mut paths = Vec::new();
         walk(&root, &mut paths);
@@ -1070,8 +1094,7 @@ mod tests {
         let models: Vec<_> = paths
             .into_iter()
             .map(|p| {
-                let text = std::fs::read_to_string(&p).unwrap();
-                let (model, diags) = load(vec![(p.display().to_string(), text)]);
+                let (model, diags) = load(sources(&p));
                 assert!(diags.iter().all(|d| d.severity() != crate::Severity::Error));
                 (p.display().to_string(), model)
             })
