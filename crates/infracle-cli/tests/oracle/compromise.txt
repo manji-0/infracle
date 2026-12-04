@@ -9,3 +9,7 @@ variant relay chain: Orders from Internet: {AppA}, {AppC}
 variant NAT instance: Metrics from Internet: {AppA}, {AppC}, {NatA}
 variant bastion not compromisable: Audit from CorpLan: none
 variant NAT compromisable: Metrics from Internet: {AppA}, {AppC}, {NatA}
+variant NLB without keepsSource: Batch from Internet: none
+variant NLB with keepsSource: Batch from Internet: {Partner}
+variant NLB keepsSource, batch allows nothing: Batch from Internet: none
+variant NLB keepsSource, batch allows the NLB: Batch from Internet: {}

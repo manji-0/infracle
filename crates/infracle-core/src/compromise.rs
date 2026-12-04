@@ -18,22 +18,26 @@ pub const DEFAULT_MAX_SET: usize = 3;
 
 /// Who opens a connection: the attacker on its starting network, or a component, which is a
 /// taken-over component or a relay passing a request on in its own name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Actor {
     Network(NetworkId),
     Component(ComponentId),
 }
 
+/// The sources a relay that keeps the source (`keepsSource`) carries to what it forwards to:
+/// whoever connected to it, and what that one carried. Empty for any other position.
+type Kept = BTreeSet<Actor>;
+
 /// Where the attacker stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Position {
     Origin(NetworkId),
     /// A component the attacker took over: it connects anywhere the routes and firewalls let
     /// the component.
     Owned(ComponentId),
     /// A relay the attacker sends requests through: it connects only to the members of the
-    /// roles it forwards to.
-    Relay(ComponentId),
+    /// roles it forwards to, and a firewall there admits it or one of the sources it kept.
+    Relay(ComponentId, Kept),
 }
 
 /// The minimal compromise sets of one `resistsCompromise`.
@@ -63,13 +67,17 @@ pub enum CompromiseVerdict {
 
 /// Why a check whose target is on no network is not decided.
 pub const NO_NETWORK: &str = "the target attaches to no network";
+/// Why a check whose origin reaches nothing is not decided (docs/compromise.md, S2a): the routes
+/// carry the attacker to no component, firewalls aside.
+pub const NO_REACH: &str = "the origin reaches no component";
 
 /// The connections of one model, worked out once and kept.
 pub struct Attack<'m> {
     model: &'m Model,
     /// For each destination network, the networks the routes carry packets to it from.
     reach: HashMap<NetworkId, HashSet<NetworkId>>,
-    connect: HashMap<(Actor, ComponentId), bool>,
+    routes: HashMap<(Actor, ComponentId), bool>,
+    admits: HashMap<(Actor, ComponentId), bool>,
 }
 
 impl<'m> Attack<'m> {
@@ -77,7 +85,8 @@ impl<'m> Attack<'m> {
         Attack {
             model,
             reach: HashMap::new(),
-            connect: HashMap::new(),
+            routes: HashMap::new(),
+            admits: HashMap::new(),
         }
     }
 
@@ -109,6 +118,18 @@ impl<'m> Attack<'m> {
                 verdict: CompromiseVerdict::NotDecided(NO_NETWORK),
             };
         }
+        let everyone = 0..model.components.len() as u32;
+        if !everyone
+            .map(ComponentId)
+            .any(|x| self.routes_carry(Actor::Network(origin), x))
+        {
+            return CompromiseReport {
+                check,
+                limit,
+                sets: Vec::new(),
+                verdict: CompromiseVerdict::NotDecided(NO_REACH),
+            };
+        }
         let sets = self.minimal_sets(target, origin, limit);
         let verdict = if sets.iter().all(|s| s.len() > n) {
             CompromiseVerdict::Met
@@ -135,12 +156,12 @@ impl<'m> Attack<'m> {
         let mut untyped: BTreeSet<ComponentId> = BTreeSet::new();
         for origin in origins {
             for p in self.closure(origin, &all) {
-                let (actor, pool) = self.pool(p);
+                let (actor, pool, kept) = self.pool(&p);
                 for x in pool {
                     let comp = model.component(x);
                     if Actor::Component(x) == actor
                         || !(comp.untyped || comp.guarded_by.is_empty() && comp.compromisable)
-                        || !self.can_connect(actor, x)
+                        || !self.can_connect(actor, kept, x)
                     {
                         continue;
                     }
@@ -251,7 +272,7 @@ impl<'m> Attack<'m> {
             }
             let allowed: HashSet<ComponentId> = chosen.iter().copied().collect();
             let positions = self.closure(origin, &allowed);
-            if positions.into_iter().any(|p| self.hits(p, target)) {
+            if positions.iter().any(|p| self.hits(p, target)) {
                 found.push(chosen.clone());
             }
             return;
@@ -270,18 +291,18 @@ impl<'m> Attack<'m> {
     /// components of `allowed`. Relays are passed through any number of times.
     fn closure(&mut self, origin: NetworkId, allowed: &HashSet<ComponentId>) -> Vec<Position> {
         let start = Position::Origin(origin);
-        let mut seen: HashSet<Position> = HashSet::from([start]);
-        let mut order = vec![start];
+        let mut seen: HashSet<Position> = HashSet::from([start.clone()]);
+        let mut order = vec![start.clone()];
         let mut stack = vec![start];
         while let Some(p) = stack.pop() {
-            for next in self.moves(p) {
+            for next in self.moves(&p) {
                 if let Position::Owned(c) = next {
                     if !allowed.contains(&c) {
                         continue;
                     }
                 }
-                if seen.insert(next) {
-                    order.push(next);
+                if seen.insert(next.clone()) {
+                    order.push(next.clone());
                     stack.push(next);
                 }
             }
@@ -289,8 +310,9 @@ impl<'m> Attack<'m> {
         order
     }
 
-    /// Who connects from a position, and to which components it may try.
-    fn pool(&self, p: Position) -> (Actor, Vec<ComponentId>) {
+    /// Who connects from a position, to which components it may try, and the sources it kept.
+    fn pool<'p>(&self, p: &'p Position) -> (Actor, Vec<ComponentId>, &'p Kept) {
+        static NONE: Kept = BTreeSet::new();
         let model = self.model;
         let everyone = || {
             (0..model.components.len() as u32)
@@ -298,33 +320,43 @@ impl<'m> Attack<'m> {
                 .collect()
         };
         match p {
-            Position::Origin(n) => (Actor::Network(n), everyone()),
-            Position::Owned(c) => (Actor::Component(c), everyone()),
-            Position::Relay(c) => (
-                Actor::Component(c),
+            Position::Origin(n) => (Actor::Network(*n), everyone(), &NONE),
+            Position::Owned(c) => (Actor::Component(*c), everyone(), &NONE),
+            Position::Relay(c, kept) => (
+                Actor::Component(*c),
                 model
-                    .component(c)
+                    .component(*c)
                     .forwards_to
                     .iter()
                     .flat_map(|&r| model.role(r).members.iter().copied())
                     .collect(),
+                kept,
             ),
         }
     }
 
     /// Where the attacker can go from `p`: through a relay it connects to, at no cost, and
     /// into a compromisable component it connects to, at the cost of taking it over.
-    fn moves(&mut self, p: Position) -> Vec<Position> {
+    fn moves(&mut self, p: &Position) -> Vec<Position> {
         let model = self.model;
-        let (actor, pool) = self.pool(p);
+        let (actor, pool, kept) = self.pool(p);
         let mut out = Vec::new();
         for x in pool {
-            if Actor::Component(x) == actor || !self.can_connect(actor, x) {
+            if Actor::Component(x) == actor || !self.can_connect(actor, kept, x) {
                 continue;
             }
             let comp = model.component(x);
             if !comp.forwards_to.is_empty() {
-                out.push(Position::Relay(x));
+                // A relay that keeps the source carries whoever connected to it, and what that
+                // one carried; any other relay carries nothing.
+                let carried = if comp.keeps_source {
+                    let mut carried = kept.clone();
+                    carried.insert(actor);
+                    carried
+                } else {
+                    Kept::new()
+                };
+                out.push(Position::Relay(x, carried));
             }
             if comp.compromisable {
                 out.push(Position::Owned(x));
@@ -334,25 +366,31 @@ impl<'m> Attack<'m> {
     }
 
     /// Whether the attacker at `p` connects to the target: to any member, for a role.
-    fn hits(&mut self, p: Position, target: Asset) -> bool {
+    fn hits(&mut self, p: &Position, target: Asset) -> bool {
         let model = self.model;
         let members: Vec<ComponentId> = match target {
             Asset::Component(c) => vec![c],
             Asset::Role(r) => model.role(r).members.clone(),
         };
-        let (actor, pool) = self.pool(p);
+        let (actor, pool, kept) = self.pool(p);
         members
             .into_iter()
-            .any(|m| pool.contains(&m) && self.can_connect(actor, m))
+            .any(|m| pool.contains(&m) && self.can_connect(actor, kept, m))
     }
 
-    /// The routes carry `actor`'s packets to `x`, and `x`'s firewalls admit `actor`.
-    fn can_connect(&mut self, actor: Actor, x: ComponentId) -> bool {
-        if let Some(&hit) = self.connect.get(&(actor, x)) {
+    /// The routes carry `actor`'s packets to `x`, and `x`'s firewalls admit `actor` or one of the
+    /// sources `kept` that a relay `actor` kept (docs/compromise.md, S2a, `keepsSource`).
+    fn can_connect(&mut self, actor: Actor, kept: &Kept, x: ComponentId) -> bool {
+        self.routes_carry(actor, x)
+            && (self.admitted(x, actor) || kept.iter().any(|&k| self.admitted(x, k)))
+    }
+
+    fn admitted(&mut self, x: ComponentId, actor: Actor) -> bool {
+        if let Some(&hit) = self.admits.get(&(actor, x)) {
             return hit;
         }
-        let ok = self.admits(x, actor) && self.routes_carry(actor, x);
-        self.connect.insert((actor, x), ok);
+        let ok = self.admits(x, actor);
+        self.admits.insert((actor, x), ok);
         ok
     }
 
@@ -364,12 +402,17 @@ impl<'m> Attack<'m> {
     }
 
     fn routes_carry(&mut self, actor: Actor, x: ComponentId) -> bool {
+        if let Some(&hit) = self.routes.get(&(actor, x)) {
+            return hit;
+        }
         let model = self.model;
         let from = self.networks_of(actor);
-        model.component(x).attaches.iter().any(|&d| {
+        let ok = model.component(x).attaches.iter().any(|&d| {
             let reach = self.reach.entry(d).or_insert_with(|| reaching(model, d));
             from.iter().any(|s| reach.contains(s))
-        })
+        });
+        self.routes.insert((actor, x), ok);
+        ok
     }
 
     /// No firewall guards `x`, or one of them admits `actor` (docs/compromise.md, 発信元の許し方).

@@ -4,7 +4,7 @@ use crate::circuit::{Basis, Circuit, SoftMode};
 use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::stopped_events;
-use crate::model::{Asset, Endpoint, Hop, Model, Node, Replication, Role};
+use crate::model::{Asset, Endpoint, Hop, Model, Node, Replication, Role, Source};
 use std::collections::HashSet;
 
 /// A model that passed every check an analysis relies on. Warnings may remain.
@@ -94,7 +94,8 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         .collect();
     // A component that only stores backups of a role is used too, and so is one that a route
     // table sends traffic through or that a flow starts or ends at, and one the compromise
-    // check reads: guarded by a firewall, a relay, or the target of a `resistsCompromise`.
+    // check reads: guarded by a firewall, a relay, the target of a `resistsCompromise`, or a
+    // source a firewall allows.
     let fulfilled: HashSet<ComponentId> = model
         .roles
         .iter()
@@ -129,6 +130,18 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             Asset::Component(c) => Some(c),
             Asset::Role(_) => None,
         }))
+        // A source a firewall names (docs/compromise.md, S2a): an external source the generator
+        // writes, or a component a `/32` rule names.
+        .chain(
+            model
+                .firewalls
+                .iter()
+                .flat_map(|f| &f.allows)
+                .filter_map(|s| match s {
+                    Source::Component(c) => Some(*c),
+                    Source::Firewall(_) | Source::Network(_) => None,
+                }),
+        )
         .collect();
     for (i, c) in model.components.iter().enumerate() {
         if c.placed.is_empty() && c.scope.is_none() {

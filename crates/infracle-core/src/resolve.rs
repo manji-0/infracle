@@ -79,6 +79,7 @@ pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, 
     for c in &consts {
         r.relations(c);
     }
+    r.check_keeps_source();
     r.finish_networks();
     for file in &files {
         for item in &file.items {
@@ -116,6 +117,9 @@ struct Resolver {
     network_broken: bool,
     /// The declaration that wrote each `terraform` address first.
     terraform_seen: HashMap<String, String>,
+    /// The components that write `keepsSource`, with the field's name: it applies to a relay
+    /// only, which is known once the relations are read.
+    keeps_source: Vec<(ComponentId, Span)>,
 }
 
 #[derive(Clone)]
@@ -262,6 +266,7 @@ impl Resolver {
             properties: HashSet::new(),
             network_broken: false,
             terraform_seen: HashMap::new(),
+            keeps_source: Vec::new(),
         }
     }
 
@@ -871,6 +876,21 @@ impl Resolver {
 
     /// A model's interface that nothing builds on is warned about, and its values are checked
     /// here, since no declaration will.
+    /// `keepsSource` on a component with no `forwardsTo` (docs/compromise.md, S2a): it says what
+    /// a relay passes on, and the component relays nothing.
+    fn check_keeps_source(&mut self) {
+        for (c, span) in std::mem::take(&mut self.keeps_source) {
+            let comp = self.model.component(c);
+            if comp.forwards_to.is_empty() {
+                let message = format!(
+                    "component `{}` has `keepsSource` and no `forwardsTo`; only a relay keeps the source of what it passes on",
+                    comp.name
+                );
+                self.err(Code::InvalidClause, span, message);
+            }
+        }
+    }
+
     fn check_unused_interfaces(&mut self) {
         let extended: HashSet<String> = self
             .registry
@@ -1188,11 +1208,16 @@ impl Resolver {
                     terraform: self.terraform(c, &name),
                     guarded_by: Vec::new(),
                     forwards_to: Vec::new(),
+                    keeps_source: self.flag(c, "keepsSource") == Some(true),
                     compromisable,
                     untyped,
                 };
                 self.model.components.push(component);
-                Node::Component(ComponentId(self.model.components.len() as u32 - 1))
+                let id = ComponentId(self.model.components.len() as u32 - 1);
+                if let Some(slot) = c.get("keepsSource") {
+                    self.keeps_source.push((id, slot.name_span));
+                }
+                Node::Component(id)
             }
             Root::Role => {
                 let needs = self.needs(c);

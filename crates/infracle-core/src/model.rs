@@ -119,6 +119,10 @@ pub struct Component {
     /// The roles whose members it relays requests to (`forwardsTo`): a load balancer or a
     /// reverse proxy.
     pub forwards_to: Vec<RoleId>,
+    /// A relay that keeps the source (`keepsSource`, docs/compromise.md, S2a): a firewall behind
+    /// it admits the relay or whoever reached the relay. A Network Load Balancer that preserves
+    /// the client's IP.
+    pub keeps_source: bool,
     /// An attacker who connects to it can take it over (docs/compromise.md, 部品の役割): it
     /// runs code (`type` "vm", "container" or "function"), unless `compromisable` says otherwise.
     pub compromisable: bool,

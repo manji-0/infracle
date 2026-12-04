@@ -1,7 +1,9 @@
 //! Compromise resilience (docs/compromise.md), through the binary: the sample's sets and
 //! verdicts against the prototype's oracle, its two variants, the prototype's own office model,
 //! the `check` block of the doc, every diagnostic of the table "診断", the empty set, the exit
-//! codes, `--max-set`, and each way a firewall admits a source.
+//! codes, `--max-set`, and each way a firewall admits a source. S2a's additions to S1:
+//! `keepsSource` (the prototype's four variants, and chains of relays), the `not decided` of an
+//! origin that reaches nothing, and no `OrphanComponent` for a source a firewall names.
 
 mod common;
 use common::*;
@@ -1111,4 +1113,207 @@ resistsCompromise(S, 0)
         "resistsCompromise(S, 0).from(Internet): unmet  sets: {}"
     );
     assert_eq!(run.code, 1);
+}
+
+// ---- S2a: keepsSource, an origin that reaches nothing, a source named in `allows` ------------
+
+/// The prototype's S2a variant of the sample: a partner's server on the Internet reaches batch
+/// through a Network Load Balancer with no firewall. `keeps` is the NLB's `keepsSource` and
+/// `allows` what batch's firewall allows.
+fn nlb_variant(keeps: &str, allows: &str) -> String {
+    sample_text(SHOP).edit(
+        "resistsCompromise(Orders, 1)\n",
+        &format!(
+            r#"const Partner: Component = {{ label: "partner", type: "external", scope: "external", attaches: [Internet], compromisable: true }}
+const BatchRole: Role = {{ label: "batch", needs: 1 }}
+const Nlb: Component = {{ label: "NLB", type: "lb", in: Tokyo, attaches: [PublicA], forwardsTo: [BatchRole]{keeps} }}
+const BatchSg: Firewall = {{ label: "batch", allows: [{allows}] }}
+const Batch: Component = {{ label: "batch", type: "vm", in: Az2, attaches: [PrivateC], guardedBy: [BatchSg], fulfils: [BatchRole] }}
+resistsCompromise(Batch, 1)
+resistsCompromise(Orders, 1)
+"#
+        ),
+    )
+}
+
+#[test]
+fn the_four_nlb_variants_of_the_prototype() {
+    for (keeps, allows, line) in [
+        (
+            "",
+            "Partner",
+            "variant NLB without keepsSource: Batch from Internet: ",
+        ),
+        (
+            ", keepsSource: true",
+            "Partner",
+            "variant NLB with keepsSource: Batch from Internet: ",
+        ),
+        (
+            ", keepsSource: true",
+            "",
+            "variant NLB keepsSource, batch allows nothing: Batch from Internet: ",
+        ),
+        (
+            ", keepsSource: true",
+            "Nlb",
+            "variant NLB keepsSource, batch allows the NLB: Batch from Internet: ",
+        ),
+    ] {
+        let (_dir, path) = fixture(&nlb_variant(keeps, allows));
+        let run = compromise(&path);
+        let got = verdict_of(&run.stdout, "resistsCompromise(Batch, 1).from(Internet)");
+        assert_eq!(sets_of(&got), variant(line), "{line}\n{}", run.stdout);
+        // The partner is a foothold with no firewall in every variant.
+        assert!(
+            run.stdout.contains("warning[Unguarded]: `Partner`"),
+            "{}",
+            run.stdout
+        );
+    }
+}
+
+/// The sets of `Batch` behind `Partner` -> `Front` -> `Back`, by the two relays' `keepsSource`
+/// and what batch's firewall allows. The back admits the front only.
+fn chain(front_keeps: bool, back_keeps: bool, allows: &str) -> String {
+    let keeps = |k: bool| if k { ", keepsSource: true" } else { "" };
+    let (_dir, path) = with_net(&format!(
+        r#"const Partner: Component = {{ label: "partner", type: "external", scope: "external", attaches: [Internet], compromisable: true }}
+const FrontRole: Role = {{ label: "front", needs: 1 }}
+const BackRole: Role = {{ label: "back", needs: 1 }}
+const Front: Component = {{ label: "front", type: "lb", in: Site, attaches: [Pub], forwardsTo: [FrontRole]{} }}
+const BackSg: Firewall = {{ label: "back", allows: [Front] }}
+const Back: Component = {{ label: "back", type: "lb", in: Site, attaches: [Pub], guardedBy: [BackSg], forwardsTo: [BackRole], fulfils: [FrontRole]{} }}
+const BatchSg: Firewall = {{ label: "batch", allows: [{allows}] }}
+const Batch: Component = {{ label: "batch", type: "vm", in: Site, attaches: [Priv], guardedBy: [BatchSg], fulfils: [BackRole] }}
+resistsCompromise(Batch, 1)
+"#,
+        keeps(front_keeps),
+        keeps(back_keeps)
+    ));
+    let run = compromise(&path);
+    sets_of(&verdict_of(&run.stdout, "resistsCompromise(Batch, 1)")).to_string()
+}
+
+#[test]
+fn a_chain_of_relays_keeps_the_source_only_while_each_relay_keeps_it() {
+    // Both keep: the partner's address reaches batch through two relays.
+    assert_eq!(chain(true, true, "Partner"), "{Partner}");
+    // The front keeps and the back does not: batch sees the back only.
+    assert_eq!(chain(true, false, "Partner"), "none");
+    assert_eq!(chain(true, false, "Back"), "{}");
+    // The front does not keep: the back keeps the front, not the partner.
+    assert_eq!(chain(false, true, "Partner"), "none");
+    assert_eq!(chain(false, true, "Front"), "{}");
+    // Neither keeps: the partner is not seen.
+    assert_eq!(chain(false, false, "Partner"), "none");
+}
+
+#[test]
+fn keeps_source_on_a_component_with_no_forwards_to_is_invalid_clause() {
+    for value in ["true", "false"] {
+        let (_dir, path) = with_net(&format!(
+            r#"const Box: Component = {{ label: "box", type: "vm", in: Site, attaches: [Pub], keepsSource: {value} }}
+resistsCompromise(Box, 1)
+"#
+        ));
+        let run = infracle(&["check", &path]);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        assert_eq!(
+            diagnostics(&run.stdout),
+            ["error[InvalidClause]: component `Box` has `keepsSource` and no `forwardsTo`; only a relay keeps the source of what it passes on"],
+            "{}",
+            run.stdout
+        );
+    }
+    // With an empty `forwardsTo`, the component relays nothing either.
+    let (_dir, path) = with_net(
+        r#"const Box: Component = { label: "box", type: "lb", in: Site, attaches: [Pub], forwardsTo: [], keepsSource: true }
+resistsCompromise(Box, 1)
+"#,
+    );
+    assert!(infracle(&["check", &path])
+        .stdout
+        .contains("error[InvalidClause]: component `Box` has `keepsSource`"));
+    // On a relay it is no error.
+    let (_dir, path) = with_net(
+        r#"const R: Role = { label: "r", needs: 1 }
+const Box: Component = { label: "box", type: "lb", in: Site, attaches: [Pub], forwardsTo: [R], keepsSource: true }
+const App: Component = { label: "app", type: "vm", in: Site, attaches: [Priv], fulfils: [R] }
+resistsCompromise(App, 1)
+"#,
+    );
+    let run = infracle(&["check", &path]);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+}
+
+#[test]
+fn an_origin_the_routes_carry_to_no_component_is_not_decided() {
+    // Isle has no route and no component: whatever the firewalls, nothing is reached.
+    let (_dir, path) = with_net(
+        r#"const Db: Component = { label: "db", type: "db", in: Site, attaches: [Pub] }
+resistsCompromise(Db, 1).from(Isle)
+"#,
+    );
+    let run = compromise(&path);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(
+        run.stdout.ends_with(
+            "\nresistsCompromise(Db, 1) from Isle: not decided (the origin reaches no component)\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    let run = infracle(&["verify", &path]);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(run.stdout.contains(
+        "resistsCompromise(Db, 1) from Isle: not decided (the origin reaches no component)\n"
+    ));
+    // A component on Isle is reached, even one its firewall shuts: the check is decided.
+    let (_dir, path) = with_net(
+        r#"const Db: Component = { label: "db", type: "db", in: Site, attaches: [Pub] }
+const Shut: Firewall = { label: "shut" }
+const Box: Component = { label: "box", type: "vm", in: Site, attaches: [Isle], guardedBy: [Shut] }
+resistsCompromise(Db, 1).from(Isle)
+"#,
+    );
+    let run = compromise(&path);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(
+        run.stdout
+            .contains("resistsCompromise(Db, 1) from Isle: met\n"),
+        "{}",
+        run.stdout
+    );
+    // A target on no network is the reason given first.
+    let (_dir, path) = with_net(
+        r#"const Db: Component = { label: "db", type: "db", in: Site }
+resistsCompromise(Db, 1).from(Isle)
+"#,
+    );
+    assert!(compromise(&path)
+        .stdout
+        .contains("from Isle: not decided (the target attaches to no network)\n"));
+}
+
+#[test]
+fn a_component_a_firewall_allows_is_no_orphan() {
+    let orphans = |allows: &str| -> Vec<String> {
+        let (_dir, path) = with_net(&format!(
+            r#"const Partner: Component = {{ label: "partner", type: "external", scope: "external", attaches: [Internet], compromisable: true }}
+const DbSg: Firewall = {{ label: "db", allows: [{allows}] }}
+const Db: Component = {{ label: "db", type: "db", in: Site, attaches: [Pub], guardedBy: [DbSg] }}
+resistsCompromise(Db, 1)
+"#
+        ));
+        diagnostics(&infracle(&["check", &path]).stdout)
+            .into_iter()
+            .filter(|d| d.starts_with("warning[OrphanComponent]"))
+            .collect()
+    };
+    assert!(orphans("Partner").is_empty());
+    assert_eq!(
+        orphans("Internet"),
+        ["warning[OrphanComponent]: component `Partner` fulfils no role"]
+    );
 }
