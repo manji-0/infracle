@@ -630,7 +630,7 @@ T1 と T2 の生成と `drift` は、AWS だけを前提にした所がありま
 - 項目の順は、グローバルのロードバランサーが `label`、`scope`、`attaches`、`terraform`、Cloud SQL の HA のロールが `needs`、`mode`、`switchover`、`replication` です。
 - `scope: "global"` は、この文書のとおりグローバルの転送ルールに書きます。試作は書きません。試作との比較は、`cidr` と同じく `scope` を除きます。
 - グローバルの転送ルールは、`network_tier` によらず `CloudLoadBalancing` です。試作は `STANDARD` なら `CloudLoadBalancingStandardTier` にしますが、この文書の型の表に従いました。
-- ルーターが state にない Cloud NAT も、宣言を作ります。`in` は NAT 自身の `region` (ルーターを引くのに使うリージョンと同じ)、`attaches` は `Internet` だけです。どのサブネットも受け持たず、`// note:` が理由を言います。試作は宣言を作らず、そのため `drift` が NAT を `DriftUnmodeled` にも出せませんでした。
+- ルーターが state にない Cloud NAT も、宣言を作ります。`in` は NAT 自身の `region` (ルーターを引くのに使うリージョンと同じ)、`attaches` は `Internet` だけです。どのサブネットも受け持たず、`// note:` が理由を言います。試作は宣言を作りません。宣言がなければ、`drift` はその NAT を比べられず、`DriftUnmodeled` にもできないためです。
 - `source_subnetwork_ip_ranges_to_nat` が 3 つの値のどれでもない NAT は、どのサブネットも受け持たないとして、`// note:` に残します。
 - サブネットを名前に持たないネットワークインターフェース、`subnetwork` を持たない内部の転送ルール、バックエンドサービスもターゲットも持たない転送ルール、ネットワークが state にない外部 IP は、それぞれ `// note:` に残します。
 - 中身のない `attaches` は書きません (試作は `attaches: []` と書きます)。

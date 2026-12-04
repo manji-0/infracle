@@ -2108,3 +2108,52 @@ fn gcp_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, String
     let path = dir.path().display().to_string();
     (dir, path)
 }
+
+#[test]
+fn an_aws_state_keeps_the_names_of_the_gcp_presets_for_its_declarations() {
+    // The names of `gcp`'s types are taken only when the state has Google Cloud resources, so
+    // the AWS output does not change: `aws_vpc.network` is still `VpcNetwork`.
+    let mut state = fixture_state();
+    let vpc = resource(&mut state, "aws_vpc.shop");
+    vpc["address"] = json!("aws_vpc.network");
+    vpc["name"] = json!("network");
+    let out = import_of(&state);
+    assert!(out.contains("const VpcNetwork: Vpc = "), "{out}");
+    assert!(out.contains("partOf: VpcNetwork,"), "{out}");
+}
+
+#[test]
+fn a_zone_whose_region_the_name_does_not_give_is_an_error_naming_the_resource() {
+    let mut state = gshop_state();
+    set_attr(
+        &mut state,
+        "google_compute_instance.bastion",
+        "zone",
+        json!("asia-northeast1"),
+    );
+    let (_dir, path) = state_file(&state);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_infracle"))
+        .args(["import", "terraform", &path])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("google_compute_instance.bastion") && err.contains("`asia-northeast1`"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_removed_member_instance_is_one_missing_declaration_and_no_member_zones_mismatch() {
+    // The backend service loses the instance's zone in the state, and the model's member is
+    // the missing declaration: the one cause, not a second finding at the role.
+    let mut state = gshop_state();
+    remove_resource(&mut state, "google_compute_instance.app[\"a\"]");
+    let line = one_finding(&drift_gcp(&state), "DriftMissing", "InstanceAppA");
+    assert!(
+        line.contains("`google_compute_instance.app[\"a\"]`"),
+        "{line}"
+    );
+}

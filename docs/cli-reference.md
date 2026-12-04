@@ -392,6 +392,7 @@ aws.Ec2Instance  extends Component  "EC2 単一インスタンス"  type: "vm"  
 ## import terraform
 
 <!-- constrained-by ./terraform.md#対応表-t1aws -->
+<!-- constrained-by ./terraform.md#t3-gcp -->
 
 `infracle import terraform <state.json>` は、`terraform show -json` が state について出す JSON から、骨組みのモデルを標準出力に書きます。モデルは読みません。`bounds:` 行も出しません。対応するリソース、生成する宣言、決めた点は [terraform.md](./terraform.md) にあります。
 
@@ -418,6 +419,7 @@ const SubnetPrivateA: Subnet = { label: "aws_subnet.private[\"a\"]", in: ApNorth
 ## drift
 
 <!-- constrained-by ./terraform.md#食い違いの検査 -->
+<!-- constrained-by ./terraform.md#t3-の食い違いの検査 -->
 
 `infracle drift <path> <state.json>` は、`terraform` の項目を持つ宣言について、モデルと state の食い違いを出します。`<path>` は `.infra` ファイル、またはディレクトリです。比べる項目と診断の意味は [terraform.md](./terraform.md#食い違いの検査) にあります。
 
