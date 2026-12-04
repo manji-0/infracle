@@ -154,7 +154,7 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
             subnet.address
         ));
     }
-    hybrid::propagation_notes(p, subnet, table_id, table_resource);
+    let propagated = hybrid::propagation(p, subnet, table_id, table_resource);
     let table = table_resource.map(|t| t.attrs.blocks("route"));
     let separate = ids
         .of_type("aws_route")
@@ -237,10 +237,11 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
                 RouteKey::Network(a) => a.to_string(),
                 RouteKey::Cidr { cidr, .. } => cidr.clone(),
                 RouteKey::Default => "default".to_string(),
+                RouteKey::Propagated { far } => format!("everything behind {far}"),
             }
         ));
     }
-    entries
+    entries.into_iter().chain(propagated).collect()
 }
 
 /// The destination of a route as written in the state, and whether it is an IPv4 CIDR.

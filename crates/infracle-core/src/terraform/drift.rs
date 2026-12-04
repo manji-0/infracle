@@ -62,7 +62,7 @@ impl View {
         self.between.retain(|a| !apart.contains(a));
         self.routes.retain(|key, _| match key {
             RouteKey::Network(a) => !apart.contains(a),
-            RouteKey::Cidr { far, .. } => !apart.contains(far),
+            RouteKey::Cidr { far, .. } | RouteKey::Propagated { far } => !apart.contains(far),
             RouteKey::Default | RouteKey::Foreign(_) => true,
         });
         for hops in self.routes.values_mut() {
@@ -73,16 +73,30 @@ impl View {
     }
 
     /// The routes in which `self`, read from the model, differs from `state`: a route the state
-    /// proves is missing, or one the state does not allow is there.
+    /// proves is missing, or one the state does not allow is there. A key only the model has is
+    /// compared too, so a route removed from the state is a difference. Hops with no address
+    /// are the model's own and never compared; behind a side the table takes propagated routes
+    /// from, that side's connections are allowed.
     fn route_differences(&self, state: &View) -> Vec<RouteKey> {
-        let mut compared: BTreeSet<&RouteKey> = state.routes.keys().collect();
+        let mut compared: BTreeSet<&RouteKey> = state
+            .routes
+            .keys()
+            .chain(self.routes.keys())
+            .filter(|k| !matches!(k, RouteKey::Propagated { .. }))
+            .collect();
         compared.insert(&RouteKey::Default);
         let none = Hops::default();
         compared
             .into_iter()
             .filter(|key| {
                 let model = self.routes.get(*key).unwrap_or(&none);
-                let state = state.routes.get(*key).unwrap_or(&none);
+                let propagated = match key {
+                    RouteKey::Cidr { far, .. } => {
+                        state.routes.get(&RouteKey::Propagated { far: far.clone() })
+                    }
+                    _ => None,
+                };
+                let state = state.routes.get(*key).or(propagated).unwrap_or(&none);
                 !(state.proven.is_subset(&model.proven)
                     && model.proven.is_subset(&(&state.proven | &state.may_add)))
             })
@@ -165,6 +179,7 @@ fn route(routes: &BTreeMap<RouteKey, Hops>, keys: &[RouteKey]) -> String {
             RouteKey::Network(a) => quoted(a.as_str()),
             RouteKey::Cidr { far, cidr } => format!("{cidr} behind {}", quoted(far.as_str())),
             RouteKey::Foreign(id) => quoted(id),
+            RouteKey::Propagated { far } => format!("everything behind {}", quoted(far.as_str())),
         };
         let hops = if hops.is_empty() {
             "none".to_string()

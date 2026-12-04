@@ -194,6 +194,12 @@ pub enum RouteKey {
     },
     /// The VPC of a peering that the state does not have, by its id.
     Foreign(String),
+    /// Every destination behind the far side `far`: the route table takes routes propagated from
+    /// a gateway on that side, which the state does not hold. Never written; it tells `drift`
+    /// which hops a hand-written key behind `far` may have.
+    Propagated {
+        far: Address,
+    },
 }
 
 impl RouteKey {
@@ -207,6 +213,7 @@ impl RouteKey {
                 cidr: cidr.clone(),
             }),
             RouteKey::Foreign(id) => Some(Identity::Foreign(id.clone())),
+            RouteKey::Propagated { .. } => None,
         }
     }
 }

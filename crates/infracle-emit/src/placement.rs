@@ -44,7 +44,11 @@ fn home(model: &Model, placed: &[DomainId]) -> (Option<DomainId>, Vec<DomainId>)
     let kept: Vec<DomainId> = unique
         .iter()
         .copied()
-        .filter(|&p| !unique.iter().any(|&q| q != p && ancestors(model, q).contains(&p)))
+        .filter(|&p| {
+            !unique
+                .iter()
+                .any(|&q| q != p && ancestors(model, q).contains(&p))
+        })
         .collect();
     // a cycle of `in` can leave nothing; the check reports it
     let kept = if kept.is_empty() { unique } else { kept };

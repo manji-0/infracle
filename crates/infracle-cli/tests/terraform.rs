@@ -1327,3 +1327,78 @@ fn what_the_state_leaves_out_of_the_model_is_no_unmodeled_resource() {
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert!(!run.stdout.contains("DriftUnmodeled"), "{}", run.stdout);
 }
+
+#[test]
+fn a_route_removed_from_the_state_is_a_routes_mismatch_for_each_target() {
+    // A key only the model has is compared too: a route the state no longer has must not pass
+    // as no drift. One route each to a VPN gateway, a peering and a Transit Gateway.
+    for (route, key) in [
+        ("aws_route.app_onprem[\"a\"]", "192.168.0.0/16 behind"),
+        ("aws_route.app_data[\"a\"]", "`aws_vpc.data`"),
+        ("aws_route.app_shared[\"a\"]", "`aws_vpc.shared`"),
+    ] {
+        let mut state = hybrid_state();
+        remove_resource(&mut state, route);
+        let run = drift_hybrid(&state);
+        assert_eq!(run.code, 1, "{route}: {}", run.stdout);
+        let found = findings(&run);
+        assert_eq!(found.len(), 1, "{route}: {}", run.stdout);
+        assert!(
+            found[0].contains("error[DriftMismatch]")
+                && found[0].contains("`SubnetAppA`")
+                && found[0].contains(key),
+            "{route}: {}",
+            found[0]
+        );
+    }
+}
+
+const HAND_KEY: &str =
+    "const Cidr10_50_0_0_16: Network = { label: \"10.50.0.0/16\", partOf: VpnGatewayVgw, cidr: \"10.50.0.0/16\" }\n";
+
+/// The hybrid model with a hand-written key 10.50.0.0/16 behind the gateway on `subnet`.
+fn hybrid_model_with_hand_key(subnet: &str, hops: &str) -> (tempfile::TempDir, String) {
+    let decl = format!("const {subnet}: Subnet = {{");
+    let hops = hops.to_string();
+    hybrid_model_with(move |text| {
+        assert_eq!(text.matches(&decl).count(), 1, "{decl}");
+        let at = text.find(&decl).unwrap();
+        let routes = at + text[at..].find("routes: { ").unwrap() + "routes: { ".len();
+        format!(
+            "{}Cidr10_50_0_0_16: [{hops}], {}{HAND_KEY}",
+            &text[..routes],
+            &text[routes..]
+        )
+    })
+}
+
+#[test]
+fn a_hand_written_key_behind_a_gateway_the_table_propagates_from_may_use_its_connections() {
+    // app["c"] takes routes propagated from the gateway; their destinations are not in the state.
+    let (_dir, model) =
+        hybrid_model_with_hand_key("SubnetAppC", "VpnConnectionBackup, DxConnectionTy2");
+    let run = drift_with(&model, &hybrid_state());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+}
+
+#[test]
+fn a_hand_written_key_behind_a_gateway_is_a_mismatch_without_propagation_or_with_another_hop() {
+    for (subnet, hops) in [
+        ("SubnetAppA", "VpnConnectionBackup, DxConnectionTy2"),
+        (
+            "SubnetAppC",
+            "VpnConnectionBackup, VpcPeeringConnectionData",
+        ),
+    ] {
+        let (_dir, model) = hybrid_model_with_hand_key(subnet, hops);
+        let run = drift_with(&model, &hybrid_state());
+        assert_eq!(run.code, 1, "{subnet}: {}", run.stdout);
+        let found = findings(&run);
+        assert_eq!(found.len(), 1, "{subnet}: {}", run.stdout);
+        assert!(
+            found[0].contains("error[DriftMismatch]") && found[0].contains(&format!("`{subnet}`")),
+            "{}",
+            found[0]
+        );
+    }
+}

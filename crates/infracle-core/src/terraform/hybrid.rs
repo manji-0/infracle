@@ -883,13 +883,15 @@ fn exact<'a>(ids: &Ids<'a>, cidr: &str, vpcs: &[&str]) -> Vec<&'a Resource> {
     vpc_list.chain(subnet_list).copied().collect()
 }
 
-/// Notes that routes propagated from VPN gateways are not in the state.
-pub(super) fn propagation_notes(
+/// Notes that routes propagated from VPN gateways are not in the state, and returns, for each
+/// such gateway with a far side, the hops a hand-written key behind that side may have: the
+/// gateway's connections. The entries have no hops, so they are never written.
+pub(super) fn propagation(
     p: &mut Pass<'_>,
     subnet: &Resource,
     table: &str,
     table_resource: Option<&Resource>,
-) {
+) -> Vec<RouteEntry> {
     let ids = p.ids;
     let mut gateways: BTreeSet<&str> = table_resource
         .map(|t| t.attrs.texts("propagating_vgws"))
@@ -901,15 +903,34 @@ pub(super) fn propagation_notes(
             gateways.extend(prop.attrs.text("vpn_gateway_id"));
         }
     }
+    let hy = p.hybrid;
+    let mut entries = Vec::new();
     for g in gateways {
-        let name = ids
-            .by_id(g)
-            .map_or_else(|| g.to_string(), |r| r.address.to_string());
+        let resource = ids.by_id(g);
+        let name = resource.map_or_else(|| g.to_string(), |r| r.address.to_string());
         p.note(format!(
             "{}: routes propagated from {name} are not in the state; write their keys by hand",
             subnet.address
         ));
+        let Some(i) = resource.and_then(|r| hy.gateway_index(r)) else {
+            continue;
+        };
+        let Some(far) = hy.far_of(i) else {
+            continue;
+        };
+        entries.push(RouteEntry {
+            key: RouteKey::Propagated {
+                far: far.resource.address.clone(),
+            },
+            hops: Vec::new(),
+            may_add: hy
+                .conns_of(i)
+                .iter()
+                .map(|c| c.resource.address.clone())
+                .collect(),
+        });
     }
+    entries
 }
 
 /// `Cidr192_168_0_0_16`: the name a destination's network starts from.
