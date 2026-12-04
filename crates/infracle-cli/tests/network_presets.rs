@@ -303,3 +303,24 @@ const F: Flow = {{ label: \"f\", from: A, to: B }}\n",
         );
     }
 }
+
+/// The sample written with the `aws` types gives the same figures as the one written with
+/// plain types on the default basis. Only the VPC's name differs (`ShopVpc` for `Vpc`).
+#[test]
+fn the_sample_with_aws_types_gives_the_untyped_figures_on_the_default_basis() {
+    let (typed, plain) = (
+        sample("network/shop-network-aws.infra"),
+        sample("network/shop-network-split.infra"),
+    );
+    for command in ["check", "avail", "cuts", "impact", "paths"] {
+        let (a, b) = (
+            infracle(&[command, "--basis", "estimate", &typed]),
+            infracle(&[command, "--basis", "estimate", &plain]),
+        );
+        let a_out = a.stdout.replace("ShopVpc", "Vpc");
+        assert_eq!(a_out, b.stdout, "{command}");
+        assert_eq!(a.code, b.code, "{command}");
+    }
+    let paths = infracle(&["paths", &typed]).stdout;
+    assert!(paths.contains("ShopVpc"), "{paths}");
+}
