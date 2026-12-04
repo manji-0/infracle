@@ -663,6 +663,8 @@ T1 と T2 の生成と `drift` は、AWS だけを前提にした所がありま
 4. **T3b GCP のハイブリッド接続:** HA VPN、Classic VPN、Cloud Interconnect、VPC ネットワークピアリング、Cloud Router の BGP。
 5. **T4 `plan` の読み込み:** 式を評価せずに参照を確定できる場合 (添字のない参照、`count.index` と `each.key` だけの添字) に限って、適用前の構成も読みます。確定できない参照はエラーにします。
 
+Cloudflare のリソース (`cloudflare_*`) の生成と食い違いの検査は、[cloudflare.md](./cloudflare.md#c2-terraform-からの生成) が定めます (C2、実装済み)。生成するファイルの `import` の行は、`aws`、`gcp`、`cloudflare` の順です。
+
 ## 範囲に入れないもの
 
 - HCL の読み込みと式の評価。Terraform 自身が評価した state を読みます。

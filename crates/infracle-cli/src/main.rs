@@ -66,8 +66,9 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ImportFrom {
-    /// Declarations for the AWS resources of a Terraform state: placement, networks, routes and
-    /// redundancy. No figure, service or flow: those are not in a state.
+    /// Declarations for the AWS, Google Cloud and Cloudflare resources of a Terraform state:
+    /// placement, networks, routes and redundancy. No figure, service or flow: those are not in
+    /// a state.
     Terraform {
         /// The JSON `terraform show -json` writes for a state.
         state: PathBuf,
