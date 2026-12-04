@@ -5,7 +5,8 @@
 use super::state::Address;
 use std::collections::BTreeSet;
 
-/// The built-in types the generator uses (docs/presets.md), of the `aws` and the `gcp` module.
+/// The built-in types the generator uses (docs/presets.md), of the `aws`, the `gcp` and the
+/// `cloudflare` module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Preset {
     Vpc,
@@ -28,13 +29,16 @@ pub enum Preset {
     CloudLoadBalancingStandardTier,
     CloudSqlEnterpriseHa,
     CloudSqlEnterprisePlusHa,
+    BusinessProxy,
+    EnterpriseProxy,
+    R2,
 }
 
 /// The modules of the presets, in the order the `import` lines are written.
-pub const MODULES: [&str; 2] = ["aws", "gcp"];
+pub const MODULES: [&str; 3] = ["aws", "gcp", "cloudflare"];
 
 impl Preset {
-    pub const ALL: [Preset; 20] = [
+    pub const ALL: [Preset; 23] = [
         Preset::Vpc,
         Preset::Subnet,
         Preset::InternetGateway,
@@ -55,7 +59,15 @@ impl Preset {
         Preset::CloudLoadBalancingStandardTier,
         Preset::CloudSqlEnterpriseHa,
         Preset::CloudSqlEnterprisePlusHa,
+        Preset::BusinessProxy,
+        Preset::EnterpriseProxy,
+        Preset::R2,
     ];
+
+    /// The types of a Cloudflare zone by its plan. A plan with no SLA page is a root
+    /// `Component`, which is the default of the group: `drift` reads a zone written with a
+    /// root type as right only when the state's plan has no type.
+    pub const PROXIES: &'static [Preset] = &[Preset::BusinessProxy, Preset::EnterpriseProxy];
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -79,6 +91,9 @@ impl Preset {
             Preset::CloudLoadBalancingStandardTier => "CloudLoadBalancingStandardTier",
             Preset::CloudSqlEnterpriseHa => "CloudSqlEnterpriseHa",
             Preset::CloudSqlEnterprisePlusHa => "CloudSqlEnterprisePlusHa",
+            Preset::BusinessProxy => "BusinessProxy",
+            Preset::EnterpriseProxy => "EnterpriseProxy",
+            Preset::R2 => "R2",
         }
     }
 
@@ -105,6 +120,7 @@ impl Preset {
             | Preset::CloudLoadBalancingStandardTier
             | Preset::CloudSqlEnterpriseHa
             | Preset::CloudSqlEnterprisePlusHa => "gcp",
+            Preset::BusinessProxy | Preset::EnterpriseProxy | Preset::R2 => "cloudflare",
         }
     }
 
@@ -152,7 +168,10 @@ impl Preset {
             | Preset::GceInstance
             | Preset::GceMemoryOptimizedInstance
             | Preset::CloudLoadBalancing
-            | Preset::CloudLoadBalancingStandardTier => Kind::Component,
+            | Preset::CloudLoadBalancingStandardTier
+            | Preset::BusinessProxy
+            | Preset::EnterpriseProxy
+            | Preset::R2 => Kind::Component,
             Preset::SiteToSiteVpn | Preset::DirectConnect => Kind::Link,
             Preset::RdsMultiAz
             | Preset::CloudSqlEnterpriseHa
@@ -310,11 +329,29 @@ pub struct RouteEntry {
     pub may_add: Vec<Address>,
 }
 
-/// One role a component fulfils.
+/// One role a component fulfils: the role of a resource, or the edge of a Cloudflare zone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fulfil {
-    pub role: Address,
+    pub role: Identity,
     pub primary: bool,
+}
+
+impl Fulfil {
+    /// A plain membership in the role of the resource `role`.
+    pub fn of(role: &Address) -> Self {
+        Fulfil {
+            role: Identity::Resource(role.clone()),
+            primary: false,
+        }
+    }
+}
+
+/// A member of a Cloudflare role: the declaration of a resource of the state, or an origin the
+/// state does not have, by its address as compared (lower case, no trailing dot).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Origin {
+    Resource(Address),
+    External(String),
 }
 
 /// One field of a generated declaration, in the order the declaration writes them.
@@ -342,6 +379,13 @@ pub enum Field {
     /// The resources whose declarations fulfil the role. Not written (each member writes its
     /// `fulfils`); `drift` compares the zones of the members.
     Members(Vec<Address>),
+    /// The roles a role needs: the edge of a Cloudflare zone.
+    Requires(Vec<Identity>),
+    /// The host name or IP address an origin outside the state stands for.
+    Address(String),
+    /// The members of a Cloudflare role. Not written (each member writes its `fulfils`);
+    /// `drift` compares them, with `needs`.
+    Origins(Vec<Origin>),
 }
 
 /// What a declaration is, so that a reference to it is written with its name. A declaration of a
@@ -361,6 +405,11 @@ pub enum Identity {
     Foreign(String),
     /// One member of a Multi-AZ role, which the role's resource backs.
     Part,
+    /// The edge of the Cloudflare zone of this address: the role its component fulfils.
+    Edge(Address),
+    /// An origin of a Cloudflare role that is no resource of the state, by its address as
+    /// compared.
+    Origin(String),
 }
 
 /// A declaration the generator writes. `label` is the text of the `label` field.
@@ -429,6 +478,30 @@ impl Decl {
         })
     }
 
+    /// The members of a Cloudflare role.
+    pub fn origins(&self) -> Option<&[Origin]> {
+        self.fields.iter().find_map(|f| match f {
+            Field::Origins(o) => Some(o.as_slice()),
+            _ => None,
+        })
+    }
+
+    /// The zones whose edge the role requires.
+    pub fn edges(&self) -> Vec<&Address> {
+        self.fields
+            .iter()
+            .filter_map(|f| match f {
+                Field::Requires(roles) => Some(roles.iter()),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|i| match i {
+                Identity::Edge(zone) => Some(zone),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The resources that fulfil the role, when the state says which.
     pub fn members(&self) -> Option<&[Address]> {
         self.fields.iter().find_map(|f| match f {
@@ -467,6 +540,9 @@ pub struct Skeleton {
     /// The declarations whose attachment to the Internet `drift` compares: those of Google
     /// Cloud, where it is the way out of an instance and the way into a load balancer.
     pub internet_compared: BTreeSet<Address>,
+    /// The Cloudflare zones: their type is chosen among [`Preset::PROXIES`] and a root
+    /// `Component`.
+    pub proxies: BTreeSet<Address>,
 }
 
 impl Skeleton {
@@ -479,7 +555,10 @@ impl Skeleton {
     /// the standby of a Multi-AZ database.
     pub fn parts_of<'a>(&'a self, role: &'a Address) -> impl Iterator<Item = &'a Decl> {
         self.decls.iter().filter(move |d| {
-            d.identity == Identity::Part && d.fulfils().iter().any(|f| &f.role == role)
+            d.identity == Identity::Part
+                && d.fulfils()
+                    .iter()
+                    .any(|f| f.role == Identity::Resource(role.clone()))
         })
     }
 

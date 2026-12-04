@@ -129,6 +129,18 @@ impl Attrs {
         }
     }
 
+    /// A nested object, such as a Cloudflare zone's `plan` or a load balancer's `region_pools`.
+    pub fn block(&self, name: &str) -> Option<&Attrs> {
+        match self.0.get(name) {
+            Some(Attr::Block(b)) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The nested blocks of a list-of-blocks attribute, such as a route table's `route`.
     pub fn blocks(&self, name: &str) -> Vec<&Attrs> {
         match self.0.get(name) {

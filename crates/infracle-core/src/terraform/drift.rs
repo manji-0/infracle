@@ -4,15 +4,17 @@
 //! model that writes a `terraform` address, the declaration the state generates for that
 //! address is the expected one. Only what the generator makes from a state is compared: `in`,
 //! `partOf`, `attaches`, `between`, the routes it proves and the zones and
-//! attachments of the parts of a role.
-//! Numbers, `requires` and hand-written roles are the model's own.
+//! attachments of the parts of a role; for a Cloudflare role, `needs`, its members and whether
+//! it requires the edge of its zone.
+//! Numbers, other `requires` and hand-written roles are the model's own.
 
 use super::build::{build, BuildError};
-use super::skeleton::{Decl, Kind, RouteKey, Skeleton, Target, Ty};
+use super::cloudflare::normal;
+use super::skeleton::{Decl, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty};
 use super::state::{Address, State};
 use crate::diag::Code;
 use crate::ids::{ComponentId, LinkId, NetworkId, RoleId};
-use crate::model::{Hop, Model, RouteKey as ModelRouteKey};
+use crate::model::{Hop, Model, RouteKey as ModelRouteKey, Target as Required};
 use infracle_syntax::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,6 +62,17 @@ struct View {
     /// For a role whose members are resources (a backend service): the zones of each member,
     /// by address. `None` when the state does not say which resources fulfil the role.
     members: Option<BTreeMap<Address, BTreeSet<String>>>,
+    /// For a Cloudflare role: `needs`, and the members by address. `None` for any other.
+    needs: Option<u32>,
+    origins: Option<BTreeSet<Origin>>,
+    /// For the model: a member of a Cloudflare role that the state no longer has was left out.
+    /// The state then makes an origin outside it from the same address, which is not compared:
+    /// the missing declaration is the one finding of that cause.
+    lost_member: bool,
+    /// For a Cloudflare role: the zones whose edge it requires. For the state, the edge it was
+    /// generated with; for the model, the zones of the members of the roles it requires (not
+    /// softly). `None` for any other role.
+    edges: Option<BTreeSet<Address>>,
 }
 
 impl View {
@@ -77,6 +90,14 @@ impl View {
         }
         if let Some((attaches, _)) = &mut self.member_attaches {
             attaches.retain(|a| !apart.contains(a));
+        }
+        if let Some(origins) = &mut self.origins {
+            let before = origins.len();
+            origins.retain(|o| !matches!(o, Origin::Resource(a) if apart.contains(a)));
+            self.lost_member |= origins.len() != before;
+        }
+        if let Some(edges) = &mut self.edges {
+            edges.retain(|a| !apart.contains(a));
         }
         self.routes.retain(|key, _| match key {
             RouteKey::Network(a) => !apart.contains(a),
@@ -199,6 +220,41 @@ impl View {
                 ));
             }
         }
+        if let Some(expected) = state.needs {
+            if self.needs != Some(expected) {
+                out.push(format!(
+                    "needs: model {}, state {expected}",
+                    self.needs.map_or("none".to_string(), |n| n.to_string())
+                ));
+            }
+        }
+        if let Some(expected) = &state.origins {
+            let found = self.origins.clone().unwrap_or_default();
+            let differ = if self.lost_member {
+                !found.is_subset(expected)
+                    || expected
+                        .difference(&found)
+                        .any(|o| matches!(o, Origin::Resource(_)))
+            } else {
+                &found != expected
+            };
+            if differ {
+                out.push(format!(
+                    "members: model {}, state {}",
+                    origins(&found),
+                    origins(expected)
+                ));
+            }
+        }
+        if let Some(expected) = &state.edges {
+            let found = self.edges.clone().unwrap_or_default();
+            if let Some(zone) = expected.iter().find(|z| !found.contains(*z)) {
+                out.push(format!(
+                    "requires: model has no edge of {}",
+                    quoted(zone.as_str())
+                ));
+            }
+        }
         out
     }
 }
@@ -215,6 +271,19 @@ fn attached(addresses: &BTreeSet<Address>, internet: bool) -> String {
 
 fn list<T: std::fmt::Display>(items: &BTreeSet<T>) -> String {
     let items: Vec<String> = items.iter().map(|i| quoted(&i.to_string())).collect();
+    format!("[{}]", items.join(", "))
+}
+
+/// The members of a Cloudflare role: addresses of the state, and the addresses of origins
+/// outside it.
+fn origins(items: &BTreeSet<Origin>) -> String {
+    let items: Vec<String> = items
+        .iter()
+        .map(|o| match o {
+            Origin::Resource(a) => quoted(a.as_str()),
+            Origin::External(host) => format!("origin {}", quoted(host)),
+        })
+        .collect();
     format!("[{}]", items.join(", "))
 }
 
@@ -327,6 +396,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             })
             .collect()
     });
+    let origins = decl.origins();
     View {
         places: decl.places().iter().map(|p| p.name().to_string()).collect(),
         part_of: decl.part_of().cloned(),
@@ -337,6 +407,15 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         member_zones,
         member_attaches,
         members,
+        needs: origins.and_then(|_| {
+            decl.fields.iter().find_map(|f| match f {
+                super::skeleton::Field::Needs(n) => Some(*n),
+                _ => None,
+            })
+        }),
+        origins: origins.map(|o| o.iter().cloned().collect()),
+        lost_member: false,
+        edges: origins.map(|_| decl.edges().into_iter().cloned().collect()),
     }
 }
 
@@ -478,10 +557,38 @@ impl ModelView<'_> {
                 ))
             })
             .collect();
+        let role = self.model.role(id);
+        // A member is a resource by its `terraform`, or an origin outside the state by its
+        // `address`; one with neither is the model's own.
+        let origins = members
+            .iter()
+            .filter_map(|m| {
+                let c = self.model.component(*m);
+                match (&c.terraform, &c.address) {
+                    (Some(t), _) => Some(Origin::Resource(Address::new(&t.address))),
+                    (None, Some(host)) => Some(Origin::External(normal(host))),
+                    (None, None) => None,
+                }
+            })
+            .collect();
+        let edges = role
+            .requires
+            .iter()
+            .filter(|d| !d.soft)
+            .filter_map(|d| match d.target {
+                Required::Role(r) => Some(r),
+                Required::Flow(_) => None,
+            })
+            .flat_map(|r| self.model.role(r).members.iter())
+            .filter_map(|m| self.address_of_component(*m))
+            .collect();
         View {
             member_zones: Some(zones),
             member_attaches: Some((member_attaches, Some(member_internet))),
             members: Some(addressed),
+            needs: Some(role.needs),
+            origins: Some(origins),
+            edges: Some(edges),
             ..View::default()
         }
     }
@@ -544,19 +651,28 @@ fn tracked(model: &Model) -> Vec<Tracked> {
 /// memory-optimized instance written as `GceInstance`. The finding names the first type of the
 /// group the declaration extends without the state calling for it, or does not extend while
 /// the state does.
-fn group_finding(t: &Tracked, decl: &Decl, at: &str) -> Option<Finding> {
-    let Ty::Preset(chosen) = decl.ty else {
-        return None;
+///
+/// A Cloudflare zone is chosen among [`Preset::PROXIES`], whose default is a root `Component`:
+/// a plan with no SLA.
+fn group_finding(t: &Tracked, skeleton: &Skeleton, decl: &Decl, at: &str) -> Option<Finding> {
+    let chosen = match decl.ty {
+        Ty::Preset(p) => Some(p),
+        _ => None,
     };
-    let group = chosen.group()?;
-    let extends = |p: &super::skeleton::Preset| t.types.iter().any(|n| *n == p.qualified());
-    let default = *group.last()?;
+    let (group, default) = match decl.address() {
+        Some(a) if skeleton.proxies.contains(a) => (Preset::PROXIES, None),
+        _ => {
+            let group = chosen?.group()?;
+            (group, Some(*group.last()?))
+        }
+    };
+    let extends = |p: &Preset| t.types.iter().any(|n| *n == p.qualified());
     // A type outside the group says nothing of what the group tells apart: right when the
     // state calls for the default.
     if chosen == default && !group.iter().any(extends) {
         return None;
     }
-    let wrong = group.iter().find(|p| extends(p) != (**p == chosen))?;
+    let wrong = group.iter().find(|p| extends(p) != (Some(**p) == chosen))?;
     Some(Finding {
         code: Code::DriftKind,
         span: Some(t.span),
@@ -611,8 +727,24 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
             continue;
         }
         // A resource of a type no mapping declares is in the state, but there is nothing to
-        // compare it with.
+        // compare it with. A DNS record is the exception: the role of a record the state makes
+        // none for says traffic goes through Cloudflare when it no longer does.
         let Some(decl) = skeleton.decl(&t.address) else {
+            let record = state
+                .get(&t.address)
+                .is_some_and(|r| r.tf_type == "cloudflare_dns_record");
+            if record && t.kind == Kind::Role {
+                findings.push(Finding {
+                    code: Code::DriftKind,
+                    span: Some(t.span),
+                    message: format!(
+                        "`{}` is a role, but the state's {at} makes none: a record is a role \
+                         when Cloudflare proxies it (type A, AAAA or CNAME), it is the first of \
+                         its host name, and no load balancer has the name",
+                        t.name
+                    ),
+                });
+            }
             continue;
         };
         if decl.ty.kind() != t.kind {
@@ -629,7 +761,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
             });
             continue;
         }
-        if let Some(finding) = group_finding(t, decl, &at) {
+        if let Some(finding) = group_finding(t, &skeleton, decl, &at) {
             findings.push(finding);
             continue;
         }

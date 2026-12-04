@@ -1,0 +1,40 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: AsiaNortheast1 (LbToApp, PayA, ToDbStandby, ToInternalLb, ToPublicSql), RouterNatNat (PayA, ToPublicSql)
+  subgraph Internet["Internet<br/>インターネット"]
+    SqlDatabaseInstanceCache["SqlDatabaseInstanceCache<br/>google_sql_database_instance.cache"]
+    CfZoneShop["CfZoneShop<br/>cloudflare_zone.shop"]
+    CfOriginShopAlb123ApNortheast1ElbAmazonawsCom["CfOriginShopAlb123ApNortheast1ElbAmazonawsCom<br/>shop-alb-123.ap-northeast-1.elb.amazonaws.com"]
+    PayGw["PayGw<br/>payment gateway"]
+  end
+  subgraph NetworkShop["NetworkShop<br/>google_compute_network.shop"]
+    subgraph SubnetworkApp["SubnetworkApp<br/>google_compute_subnetwork.app"]
+      InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]"]
+      InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]"]
+      ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch"]
+      BatchA["BatchA<br/>batch (マネージドグループのインスタンス)"]
+    end
+    subgraph SubnetworkWeb["SubnetworkWeb<br/>google_compute_subnetwork.web"]
+    end
+    SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)"]
+    SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)"]
+  end
+  RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+  InstanceBastion["InstanceBastion<br/>google_compute_instance.bastion"]
+  GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
+  RouterNatNat --- NetworkShop
+  RouterNatNat --- Internet
+  InstanceBastion --- SubnetworkWeb
+  InstanceBastion --- Internet
+  GlobalForwardingRuleApp --- Internet
+  GlobalForwardingRuleApp --- SubnetworkApp
+  SubnetworkApp -.->|default| RouterNatNat
+  InstanceAppA ==>|PayA| PayGw
+  InstanceBastion ==>|PayBastion| PayGw
+  Internet ==>|UserIn| GlobalForwardingRuleApp
+  GlobalForwardingRuleApp ==>|LbToApp| InstanceAppA
+  InstanceAppA ==>|ToDbStandby| SqlDatabaseInstanceOrdersStandby
+  InstanceAppA ==>|ToPublicSql| SqlDatabaseInstanceCache
+  InstanceAppA ==>|ToInternalLb| ForwardingRuleBatch
+  classDef spof stroke:#c00,stroke-width:3px
+  class RouterNatNat spof

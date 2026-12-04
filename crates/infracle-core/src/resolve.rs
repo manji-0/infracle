@@ -1173,6 +1173,7 @@ impl Resolver {
                     backup_interval_hours: self.hours(c, "backupInterval", false),
                     max_restore_hours: self.hours(c, "maxRestore", false),
                     retention_hours: self.hours(c, "retention", false),
+                    address: self.word(c, "address", None),
                     terraform: self.terraform(c, &name),
                 };
                 self.model.components.push(component);

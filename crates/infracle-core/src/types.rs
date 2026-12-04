@@ -187,6 +187,7 @@ const COMPONENT: &[FieldSpec] = &[
     relation("requires", &[Root::Role, Root::Flow], Some("soft")),
     relation("backsUp", &[Root::Role], None),
     relation("attaches", &[Root::Network], None),
+    field("address", Shape::Text),
     field("terraform", Shape::Text),
 ];
 

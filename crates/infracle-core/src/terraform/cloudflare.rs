@@ -1,0 +1,443 @@
+//! The rules for Cloudflare (docs/cloudflare.md, C2): a zone is a component and the role of its
+//! edge; a load balancer and a proxied host name are roles that require the edge, whose members
+//! are their origins. An origin is the declaration of the resource of the state with its
+//! address, or a component of its own when the state has none or more than one.
+
+use super::build::{camel, BuildError, Pass};
+use super::skeleton::{Decl, DeclName, Field, Fulfil, Identity, Origin, Preset, Target, Ty};
+use super::state::Resource;
+
+const ZONE: &str = "cloudflare_zone";
+const POOL: &str = "cloudflare_load_balancer_pool";
+const LOAD_BALANCER: &str = "cloudflare_load_balancer";
+const RECORD: &str = "cloudflare_dns_record";
+
+/// The record types Cloudflare proxies to an origin.
+const PROXIED_TYPES: [&str; 3] = ["A", "AAAA", "CNAME"];
+
+/// The resources an origin's address may name, and the attributes that hold their addresses
+/// (docs/cloudflare.md, オリジンの解決).
+const ORIGIN_TYPES: [&str; 6] = [
+    "aws_lb",
+    "aws_instance",
+    "aws_eip",
+    "google_compute_global_forwarding_rule",
+    "google_compute_forwarding_rule",
+    "google_compute_instance",
+];
+
+/// A host name or an IP address as compared: lower case, without a trailing dot.
+pub(super) fn normal(address: &str) -> String {
+    address.strip_suffix('.').unwrap_or(address).to_lowercase()
+}
+
+/// An origin no resource of the state stands for, declared after every declaration of a
+/// resource.
+struct External {
+    host: String,
+    name: DeclName,
+    roles: Vec<Identity>,
+}
+
+/// The origins outside the state, in the order they are found.
+#[derive(Default)]
+pub(super) struct Origins {
+    list: Vec<External>,
+}
+
+impl Origins {
+    pub(super) fn into_decls(self) -> Vec<Decl> {
+        self.list
+            .into_iter()
+            .map(|o| Decl {
+                name: o.name,
+                ty: Ty::Component,
+                label: o.host.clone(),
+                identity: Identity::Origin(o.host.clone()),
+                fields: vec![
+                    Field::Type("origin"),
+                    Field::Scope("external"),
+                    Field::Attaches(vec![Target::Internet]),
+                    Field::Fulfils(
+                        o.roles
+                            .into_iter()
+                            .map(|role| Fulfil {
+                                role,
+                                primary: false,
+                            })
+                            .collect(),
+                    ),
+                    Field::Address(o.host),
+                ],
+            })
+            .collect()
+    }
+}
+
+/// A zone is one component, typed by its plan, and the role of its edge, which the component
+/// fulfils alone.
+pub(super) fn zone(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let plan = r.attrs.block("plan").and_then(|b| b.text("legacy_id"));
+    let mut fields = Vec::new();
+    let ty = match plan {
+        Some("business") => Ty::Preset(Preset::BusinessProxy),
+        Some("enterprise") => Ty::Preset(Preset::EnterpriseProxy),
+        other => {
+            if other.is_none() {
+                p.note(format!(
+                    "{}: the state has no plan.legacy_id; the zone is a Component, with no SLA",
+                    r.address
+                ));
+            }
+            fields.push(Field::Type("cdn"));
+            Ty::Component
+        }
+    };
+    let edge = Identity::Edge(r.address.clone());
+    fields.push(Field::Scope("global"));
+    fields.push(Field::Attaches(vec![Target::Internet]));
+    fields.push(Field::Fulfils(vec![Fulfil {
+        role: edge.clone(),
+        primary: false,
+    }]));
+    p.use_internet();
+    p.proxy(r);
+    let name = p.declare(r, ty, fields);
+    p.declare_identity(
+        edge,
+        format!("{}Edge", name.as_str()),
+        Ty::Role,
+        format!("{} (edge)", r.address),
+        vec![Field::Needs(1)],
+    );
+    Ok(())
+}
+
+/// The edge of the zone `owner` names by `zone_id`, with a note when the state has no such zone.
+fn edge_of(p: &mut Pass<'_>, owner: &Resource) -> Option<Identity> {
+    match p.resolve(owner, "zone_id", ZONE) {
+        Some(zone) => Some(Identity::Edge(zone.address.clone())),
+        None => {
+            if owner.attrs.text("zone_id").is_none() {
+                p.note(format!(
+                    "{}: names no zone; the role requires no edge",
+                    owner.address
+                ));
+            }
+            None
+        }
+    }
+}
+
+/// The origins of a pool that may receive traffic: not disabled, and not of weight 0.
+fn usable(pool: &Resource) -> Vec<&super::state::Attrs> {
+    pool.attrs
+        .blocks("origins")
+        .into_iter()
+        .filter(|o| o.flag("enabled") != Some(false) && o.int("weight") != Some(0))
+        .collect()
+}
+
+/// A pool's `minimum_origins`; 1, the provider's default, when the state has none.
+fn minimum(pool: &Resource) -> u32 {
+    pool.attrs
+        .int("minimum_origins")
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(1)
+}
+
+/// A load balancer is the role of the origins of the pools it uses (docs/cloudflare.md,
+/// ロードバランサーのメンバー).
+pub(super) fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    if r.attrs.flag("enabled") == Some(false) {
+        p.note(format!(
+            "{}: the load balancer is disabled, so it sends to no origin; no role",
+            r.address
+        ));
+        return Ok(());
+    }
+    for attr in ["region_pools", "pop_pools", "country_pools"] {
+        if r.attrs.block(attr).is_some_and(|b| !b.is_empty()) {
+            p.note(format!(
+                "{}: {attr} steer some clients only, so they are not counted",
+                r.address
+            ));
+        }
+    }
+    let defaults: Vec<&Resource> = r
+        .attrs
+        .texts("default_pools")
+        .into_iter()
+        .filter_map(|id| p.resolve_id(r, "default_pools", id, POOL))
+        .collect();
+    let fallback = p.resolve(r, "fallback_pool", POOL);
+    let mut used: Vec<&Resource> = Vec::new();
+    for pool in defaults.into_iter().chain(fallback) {
+        if pool.attrs.flag("enabled") != Some(false)
+            && !used.iter().any(|u| u.address == pool.address)
+        {
+            used.push(pool);
+        }
+    }
+    // The first pool used is the first of `default_pools` that is enabled, or the fallback.
+    enum Choice {
+        None,
+        Unmonitored,
+        Union,
+        First,
+    }
+    let choice = if used.is_empty() {
+        Choice::None
+    } else if used.iter().any(|u| u.attrs.text("monitor").is_none()) {
+        Choice::Unmonitored
+    } else if used.len() == 1 || used.iter().all(|u| minimum(u) == 1) {
+        Choice::Union
+    } else {
+        Choice::First
+    };
+    let counted: Vec<&Resource> = match choice {
+        Choice::None => Vec::new(),
+        Choice::Union => used.clone(),
+        Choice::Unmonitored | Choice::First => vec![used[0]],
+    };
+    let role = Identity::Resource(r.address.clone());
+    let mut members: Vec<Origin> = Vec::new();
+    for pool in &counted {
+        for o in usable(pool) {
+            let Some(address) = o.text("address") else {
+                p.note(format!("{}: an origin has no address", pool.address));
+                continue;
+            };
+            let member = origin(p, pool, address, &role);
+            if !members.contains(&member) {
+                members.push(member);
+            }
+        }
+    }
+    let needs = match choice {
+        Choice::None => {
+            p.note(format!(
+                "{}: no pool it sends to is enabled; the role has no member",
+                r.address
+            ));
+            1
+        }
+        Choice::Unmonitored => {
+            let bare = used
+                .iter()
+                .find(|u| u.attrs.text("monitor").is_none())
+                .expect("a pool has no monitor");
+            p.note(format!(
+                "{}: {} has no monitor, so traffic is steered without health; only the first \
+                 pool {} counts, and needs is the number of its origins",
+                r.address, bare.address, used[0].address
+            ));
+            u32::try_from(members.len()).unwrap_or(u32::MAX).max(1)
+        }
+        // With one pool, the role is that pool. With more, each is healthy while one origin is.
+        Choice::Union if used.len() == 1 => minimum(used[0]),
+        Choice::Union => 1,
+        Choice::First => {
+            p.note(format!(
+                "{}: a pool needs more than one origin, which a role cannot write across pools; \
+                 only the first pool {} counts, so the other pools add no redundancy",
+                r.address, used[0].address
+            ));
+            minimum(used[0])
+        }
+    };
+    let mut fields = vec![Field::Needs(needs)];
+    if let Some(edge) = edge_of(p, r) {
+        fields.push(Field::Requires(vec![edge]));
+    }
+    fields.push(Field::Origins(members));
+    p.declare(r, Ty::Role, fields);
+    Ok(())
+}
+
+/// Whether Cloudflare proxies the record to an origin.
+fn proxies(record: &Resource) -> bool {
+    record.attrs.flag("proxied") == Some(true)
+        && record
+            .attrs
+            .text("type")
+            .is_some_and(|t| PROXIED_TYPES.contains(&t))
+}
+
+/// Whether `r` is in the zone `zone` and has the host name `host`.
+fn named(r: &Resource, zone: Option<&str>, host: &str) -> bool {
+    r.attrs.text("zone_id") == zone && r.attrs.text("name").map(normal).as_deref() == Some(host)
+}
+
+/// The proxied records of one host name are one role, written by the first of them in the
+/// state (docs/cloudflare.md, プロキシするレコード). A host name a load balancer has is the
+/// load balancer's.
+pub(super) fn dns_record(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    if !proxies(r) {
+        p.not_modeled(r);
+        return Ok(());
+    }
+    let Some(name) = r.attrs.text("name") else {
+        p.note(format!("{}: the record has no name; no role", r.address));
+        return Ok(());
+    };
+    let host = normal(name);
+    let zone = r.attrs.text("zone_id");
+    let ids = p.ids;
+    if let Some(lb) = ids
+        .of_type(LOAD_BALANCER)
+        .iter()
+        .find(|lb| named(lb, zone, &host))
+    {
+        p.note(format!(
+            "{}: {} has the host name {host} too and takes precedence; no role",
+            r.address, lb.address
+        ));
+        return Ok(());
+    }
+    let group: Vec<&Resource> = ids
+        .of_type(RECORD)
+        .iter()
+        .copied()
+        .filter(|o| proxies(o) && named(o, zone, &host))
+        .collect();
+    // The first record of the host name writes the role; the others are in it.
+    if group.first().map(|g| &g.address) != Some(&r.address) {
+        return Ok(());
+    }
+    let role = Identity::Resource(r.address.clone());
+    let mut members: Vec<Origin> = Vec::new();
+    for record in &group {
+        let Some(content) = record.attrs.text("content") else {
+            p.note(format!("{}: the record has no content", record.address));
+            continue;
+        };
+        let member = origin(p, record, content, &role);
+        if !members.contains(&member) {
+            members.push(member);
+        }
+    }
+    // Cloudflare does not steer the records of a host name by health: any one failing fails
+    // some requests.
+    let needs = u32::try_from(members.len()).unwrap_or(u32::MAX).max(1);
+    let mut fields = vec![Field::Needs(needs)];
+    if let Some(edge) = edge_of(p, r) {
+        fields.push(Field::Requires(vec![edge]));
+    }
+    fields.push(Field::Origins(members));
+    let name = p.declare(r, Ty::Role, fields);
+    for other in &group[1..] {
+        p.note(format!(
+            "{}: has the host name {host} of {}; {} stands for both",
+            other.address,
+            r.address,
+            name.as_str()
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn r2_bucket(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    p.declare(r, Ty::Preset(Preset::R2), vec![Field::Scope("global")]);
+    Ok(())
+}
+
+/// The addresses a resource answers on, by the attributes of docs/cloudflare.md.
+fn addresses_of(r: &Resource) -> Vec<&str> {
+    match r.tf_type.as_str() {
+        "aws_lb" => r.attrs.text("dns_name").into_iter().collect(),
+        "aws_instance" => ["public_ip", "public_dns"]
+            .iter()
+            .filter_map(|a| r.attrs.text(a))
+            .collect(),
+        "aws_eip" => r.attrs.text("public_ip").into_iter().collect(),
+        "google_compute_global_forwarding_rule" | "google_compute_forwarding_rule" => {
+            r.attrs.text("ip_address").into_iter().collect()
+        }
+        "google_compute_instance" => r
+            .attrs
+            .blocks("network_interface")
+            .into_iter()
+            .flat_map(|nic| nic.blocks("access_config"))
+            .filter_map(|c| c.text("nat_ip"))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The member an origin's address makes of `role`. When one resource of the state has the
+/// address, its declaration fulfils the role; an elastic IP stands for the instance it is
+/// associated with. Otherwise the origin is a component of its own, with a note.
+fn origin(p: &mut Pass<'_>, owner: &Resource, address: &str, role: &Identity) -> Origin {
+    let host = normal(address);
+    let ids = p.ids;
+    // The resources whose declarations the address names, and the elastic IPs that name none.
+    let mut found: Vec<&Resource> = Vec::new();
+    let mut loose: Vec<&Resource> = Vec::new();
+    for r in ids.of_types(&ORIGIN_TYPES) {
+        if !addresses_of(r).into_iter().any(|a| normal(a) == host) {
+            continue;
+        }
+        let target = if r.tf_type == "aws_eip" {
+            match r
+                .attrs
+                .text("instance")
+                .and_then(|id| ids.by_id(id))
+                .filter(|i| i.tf_type == "aws_instance")
+            {
+                Some(instance) => instance,
+                None => {
+                    loose.push(r);
+                    continue;
+                }
+            }
+        } else {
+            r
+        };
+        if p.name_of(&target.address).is_some()
+            && !found.iter().any(|f| f.address == target.address)
+        {
+            found.push(target);
+        }
+    }
+    let why = match (found.as_slice(), loose.as_slice()) {
+        ([one], []) => {
+            p.add_fulfil(&one.address, role.clone());
+            return Origin::Resource(one.address.clone());
+        }
+        ([], []) => "is no resource of the state".to_string(),
+        ([], [eip]) => format!(
+            "is the address of {}, which is associated with no instance of the state",
+            eip.address
+        ),
+        _ => format!(
+            "is the address of {}, so none of them is chosen",
+            found
+                .iter()
+                .chain(&loose)
+                .map(|r| r.address.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    if let Some(known) = p.origins.list.iter_mut().find(|o| o.host == host) {
+        if !known.roles.contains(role) {
+            known.roles.push(role.clone());
+        }
+        return Origin::External(host);
+    }
+    let name = p.claim(format!("CfOrigin{}", camel(&host)));
+    p.note(format!(
+        "{}: origin {host} {why}; {} stands for it",
+        owner.address,
+        name.as_str()
+    ));
+    p.use_internet();
+    p.origins.list.push(External {
+        host: host.clone(),
+        name,
+        roles: vec![role.clone()],
+    });
+    Origin::External(host)
+}

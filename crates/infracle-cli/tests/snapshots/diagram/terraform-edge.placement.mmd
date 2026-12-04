@@ -1,0 +1,56 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: CfZoneShop (Api, Www), GlobalForwardingRuleApp (Api)
+  subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1"]
+    subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
+      InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]"]
+      InstanceBastion["InstanceBastion<br/>google_compute_instance.bastion"]
+      SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)"]
+      BatchA["BatchA<br/>batch (マネージドグループのインスタンス)"]
+    end
+    subgraph AsiaNortheast1B["AsiaNortheast1B<br/>asia-northeast1-b"]
+      InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]"]
+      SqlDatabaseInstanceCache["SqlDatabaseInstanceCache<br/>google_sql_database_instance.cache"]
+      SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)"]
+    end
+    SubnetworkApp{{"SubnetworkApp<br/>google_compute_subnetwork.app"}}
+    SubnetworkWeb{{"SubnetworkWeb<br/>google_compute_subnetwork.web"}}
+    RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+    ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  NetworkShop{{"NetworkShop<br/>google_compute_network.shop"}}
+  BackendServiceApp(["BackendServiceApp<br/>google_compute_backend_service.app<br/>1 of 2"])
+  RegionBackendServiceBatch(["RegionBackendServiceBatch<br/>google_compute_region_backend_service.batch<br/>1 of 1"])
+  GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
+  SqlDatabaseInstanceOrders(["SqlDatabaseInstanceOrders<br/>google_sql_database_instance.orders<br/>failover, 1 of 2"])
+  CfZoneShop["CfZoneShop<br/>cloudflare_zone.shop"]
+  CfZoneShopEdge(["CfZoneShopEdge<br/>cloudflare_zone.shop (edge)<br/>1 of 1"])
+  CfLoadBalancerWww(["CfLoadBalancerWww<br/>cloudflare_load_balancer.www<br/>1 of 2"])
+  CfDnsRecordApi(["CfDnsRecordApi<br/>cloudflare_dns_record.api<br/>1 of 1"])
+  CfOriginShopAlb123ApNortheast1ElbAmazonawsCom["CfOriginShopAlb123ApNortheast1ElbAmazonawsCom<br/>shop-alb-123.ap-northeast-1.elb.amazonaws.com"]
+  PayGw["PayGw<br/>payment gateway"]
+  PayA>"PayA<br/>app (a、外部 IP なし) → 決済"]
+  PayBastion>"PayBastion<br/>bastion (外部 IP あり) → 決済"]
+  UserIn>"UserIn<br/>利用者 → グローバル LB"]
+  LbToApp>"LbToApp<br/>グローバル LB → app (a)"]
+  ToDbStandby>"ToDbStandby<br/>app (a) → DB スタンバイ"]
+  ToPublicSql>"ToPublicSql<br/>app (a) → 公開 IP の Cloud SQL"]
+  ToInternalLb>"ToInternalLb<br/>app (a) → 内部 LB"]
+  Www[["Www<br/>www"]]
+  Api[["Api<br/>api"]]
+  InstanceAppA --> BackendServiceApp
+  InstanceAppB --> BackendServiceApp
+  BatchA --> RegionBackendServiceBatch
+  SqlDatabaseInstanceOrdersPrimary -->|primary| SqlDatabaseInstanceOrders
+  SqlDatabaseInstanceOrdersStandby --> SqlDatabaseInstanceOrders
+  CfZoneShop --> CfZoneShopEdge
+  GlobalForwardingRuleApp --> CfLoadBalancerWww
+  CfOriginShopAlb123ApNortheast1ElbAmazonawsCom --> CfLoadBalancerWww
+  GlobalForwardingRuleApp --> CfDnsRecordApi
+  CfLoadBalancerWww --> CfZoneShopEdge
+  CfDnsRecordApi --> CfZoneShopEdge
+  Www --> CfLoadBalancerWww
+  Api --> CfDnsRecordApi
+  classDef spof stroke:#c00,stroke-width:3px
+  class GlobalForwardingRuleApp,CfZoneShop spof

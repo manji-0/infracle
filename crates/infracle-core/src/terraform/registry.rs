@@ -3,9 +3,10 @@
 //! not modeled. Adding a type is adding an entry and its rule.
 
 use super::build::{require, BuildError, Pass};
+use super::cloudflare;
 use super::gcp;
 use super::hybrid;
-use super::skeleton::{Field, Fulfil, Place, Preset, RouteEntry, RouteKey, Target, Ty};
+use super::skeleton::{Field, Fulfil, Identity, Place, Preset, RouteEntry, RouteKey, Target, Ty};
 use super::state::{Attrs, Resource};
 use std::collections::BTreeSet;
 
@@ -143,6 +144,17 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     ignored("google_compute_region_health_check"),
     ignored("google_compute_global_address"),
     ignored("google_compute_address"),
+    // ---- Cloudflare (docs/cloudflare.md, C2) ----
+    declares("cloudflare_zone", cloudflare::zone),
+    // The plan is read from the zone.
+    ignored("cloudflare_zone_subscription"),
+    declares("cloudflare_load_balancer", cloudflare::load_balancer),
+    // A pool's origins are the members of the load balancers that use it.
+    folded("cloudflare_load_balancer_pool"),
+    // Only whether a pool has a monitor is read.
+    ignored("cloudflare_load_balancer_monitor"),
+    declares("cloudflare_dns_record", cloudflare::dns_record),
+    declares("cloudflare_r2_bucket", cloudflare::r2_bucket),
 ];
 
 pub(super) fn mapping_of(tf_type: &str) -> Option<&'static Mapping> {
@@ -392,10 +404,7 @@ fn target_groups_of(instance: &Resource, p: &Pass<'_>) -> Vec<Fulfil> {
                     && a.attrs.text("target_group_arn") == tg.arn()
             })
         })
-        .map(|tg| Fulfil {
-            role: tg.address.clone(),
-            primary: false,
-        })
+        .map(|tg| Fulfil::of(&tg.address))
         .collect()
 }
 
@@ -509,7 +518,7 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
             }
         }
         fields.push(Field::Fulfils(vec![Fulfil {
-            role: role.clone(),
+            role: Identity::Resource(role.clone()),
             primary: primary_member,
         }]));
         p.declare_part(&name, suffix, r, Ty::Component, fields);
