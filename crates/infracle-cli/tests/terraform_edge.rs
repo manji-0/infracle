@@ -327,6 +327,19 @@ fn a_removed_load_balancer_is_one_missing_declaration() {
 }
 
 #[test]
+fn a_removed_origin_resource_is_one_missing_declaration_and_no_members_mismatch() {
+    // The state then makes an origin outside it from 198.51.100.7, for both roles. The missing
+    // declaration is the one finding of that cause.
+    let mut state = edge_state();
+    remove_resource(&mut state, "google_compute_global_forwarding_rule.app");
+    one_finding(
+        &drift_edge(&state),
+        "DriftMissing",
+        "GlobalForwardingRuleApp",
+    );
+}
+
+#[test]
 fn a_new_label_of_an_external_origin_is_no_drift() {
     let (_dir, model) = edge_model_with(|text| {
         text.edit(

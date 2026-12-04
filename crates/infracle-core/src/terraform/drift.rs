@@ -65,6 +65,10 @@ struct View {
     /// For a Cloudflare role: `needs`, and the members by address. `None` for any other.
     needs: Option<u32>,
     origins: Option<BTreeSet<Origin>>,
+    /// For the model: a member of a Cloudflare role that the state no longer has was left out.
+    /// The state then makes an origin outside it from the same address, which is not compared:
+    /// the missing declaration is the one finding of that cause.
+    lost_member: bool,
     /// For a Cloudflare role: the zones whose edge it requires. For the state, the edge it was
     /// generated with; for the model, the zones of the members of the roles it requires (not
     /// softly). `None` for any other role.
@@ -88,7 +92,9 @@ impl View {
             attaches.retain(|a| !apart.contains(a));
         }
         if let Some(origins) = &mut self.origins {
+            let before = origins.len();
             origins.retain(|o| !matches!(o, Origin::Resource(a) if apart.contains(a)));
+            self.lost_member |= origins.len() != before;
         }
         if let Some(edges) = &mut self.edges {
             edges.retain(|a| !apart.contains(a));
@@ -224,7 +230,15 @@ impl View {
         }
         if let Some(expected) = &state.origins {
             let found = self.origins.clone().unwrap_or_default();
-            if &found != expected {
+            let differ = if self.lost_member {
+                !found.is_subset(expected)
+                    || expected
+                        .difference(&found)
+                        .any(|o| matches!(o, Origin::Resource(_)))
+            } else {
+                &found != expected
+            };
+            if differ {
                 out.push(format!(
                     "members: model {}, state {}",
                     origins(&found),
@@ -400,6 +414,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             })
         }),
         origins: origins.map(|o| o.iter().cloned().collect()),
+        lost_member: false,
         edges: origins.map(|_| decl.edges().into_iter().cloned().collect()),
     }
 }
