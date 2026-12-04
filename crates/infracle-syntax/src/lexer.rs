@@ -56,11 +56,21 @@ pub fn lex(file: FileId, text: &str) -> (Vec<Token>, Vec<ParseError>) {
             b'"' => {
                 let start = i;
                 i += 1;
+                let mut body = String::new();
+                let mut run = i;
                 while i < bytes.len() && bytes[i] != b'"' && bytes[i] != b'\n' {
-                    i += 1;
+                    // Only `\"` and `\\` are escapes; any other backslash is itself.
+                    if bytes[i] == b'\\' && matches!(bytes.get(i + 1), Some(b'"' | b'\\')) {
+                        body.push_str(&text[run..i]);
+                        body.push(char::from(bytes[i + 1]));
+                        i += 2;
+                        run = i;
+                    } else {
+                        i += 1;
+                    }
                 }
                 if bytes.get(i) == Some(&b'"') {
-                    let body = text[start + 1..i].to_string();
+                    body.push_str(&text[run..i]);
                     i += 1;
                     push(
                         &mut tokens,
@@ -133,6 +143,11 @@ pub fn lex(file: FileId, text: &str) -> (Vec<Token>, Vec<ParseError>) {
     (tokens, errors)
 }
 
+/// A string as it is written between the quotes: `"` and `\` get their escape.
+pub fn escape(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 /// Whether a unit letter at `at` ends a duration: `s`, `m`, `h` or `d` with no identifier
 /// character after it, so `45m` is one token and `45min` is not.
 fn is_duration_unit(bytes: &[u8], at: usize) -> bool {
@@ -203,6 +218,38 @@ mod tests {
                 Tok::RBrace,
             ]
         );
+    }
+
+    #[test]
+    fn a_string_escapes_the_quote_and_the_backslash() {
+        assert_eq!(kinds(r#""a\"b""#), [Tok::Str("a\"b".into())]);
+        assert_eq!(kinds(r#""a\\""#), [Tok::Str("a\\".into())]);
+        assert_eq!(kinds(r#""\\\"""#), [Tok::Str("\\\"".into())]);
+        assert_eq!(
+            kinds(r#""aws_subnet.private[\"a\"]""#),
+            [Tok::Str("aws_subnet.private[\"a\"]".into())]
+        );
+    }
+
+    #[test]
+    fn any_other_backslash_stays_in_the_string() {
+        assert_eq!(kinds(r#""C:\dir\n""#), [Tok::Str("C:\\dir\\n".into())]);
+        assert_eq!(kinds(r#""注\文""#), [Tok::Str("注\\文".into())]);
+    }
+
+    #[test]
+    fn escape_is_the_inverse_of_the_lexer() {
+        for text in ["plain", "a\"b", "a\\b", "\\\"", "C:\\dir\\n", "注文 \"x\""] {
+            let source = format!("\"{}\"", escape(text));
+            assert_eq!(kinds(&source), [Tok::Str(text.into())], "{text}");
+        }
+    }
+
+    #[test]
+    fn an_escaped_quote_does_not_end_the_string() {
+        let (tokens, errors) = lex(FileId(0), r#""a\""#);
+        assert!(tokens.is_empty());
+        assert_eq!(errors.len(), 1);
     }
 
     #[test]

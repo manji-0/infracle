@@ -459,7 +459,7 @@ pub fn implies(child: &Constraint, parent: &Constraint, registry: &Registry) -> 
 pub fn describe(ty: &TypeExpr) -> String {
     fn lit(v: &Value) -> String {
         match &v.kind {
-            ValueKind::Str(s) => format!("\"{s}\""),
+            ValueKind::Str(s) => format!("\"{}\"", infracle_syntax::escape(s)),
             ValueKind::Num(s) | ValueKind::Dur(s) | ValueKind::Name(s) => s.clone(),
             ValueKind::Bool(b) => b.to_string(),
             ValueKind::List(_) | ValueKind::Call(_) | ValueKind::Object(_) => "...".into(),
@@ -476,7 +476,7 @@ pub fn describe(ty: &TypeExpr) -> String {
 /// A value as it is written, for a message.
 pub fn show(v: &Value) -> String {
     match &v.kind {
-        ValueKind::Str(s) => format!("\"{s}\""),
+        ValueKind::Str(s) => format!("\"{}\"", infracle_syntax::escape(s)),
         ValueKind::Num(s) | ValueKind::Dur(s) | ValueKind::Name(s) => s.clone(),
         ValueKind::Bool(b) => b.to_string(),
         ValueKind::List(items) => format!(

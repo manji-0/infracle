@@ -12,5 +12,6 @@ pub use ast::{
     Arg, Call, Const, Expr, ExprKind, Field, File, Ident, Import, Interface, Item, Kind,
     ModuleDecl, Predicate, TypeExpr, Value, ValueKind,
 };
+pub use lexer::escape;
 pub use parser::{parse, ParseError, OLD_DECLARATION_WORDS};
 pub use span::{FileId, Location, SourceMap, Span};
