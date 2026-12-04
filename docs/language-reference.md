@@ -34,7 +34,7 @@
 | `Service` | 利用者に見える機能 | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `description`, `requires` |
 | `Scenario` | 名前付きの障害集合 | `label`, `maxDetection`, `description`, `fails`, `destroys`, `corrupts` |
 | `Property` | 性質。ノードではない | `label`, `holds` |
-| `Network` | パケットが経路表に従って運ばれる区画 (VPC、サブネット、インターネット、オンプレミスの LAN)。`sla`、`estimate`、`mtbf`、`mttr` のどれかを書いたときだけ基本事象になる | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `partOf`, `routes`, `terraform` |
+| `Network` | パケットが経路表に従って運ばれる区画 (VPC、サブネット、インターネット、オンプレミスの LAN)。`sla`、`estimate`、`mtbf`、`mttr` のどれかを書いたときだけ基本事象になる | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `partOf`, `routes`, `cidr`, `terraform` |
 | `Link` | 2 つのネットワークをつなぐ回線 (専用線、VPN、ピアリング)。基本事象になる | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between`, `terraform` |
 | `Flow` | 端点から端点への接続 (土管)。基本事象にならず、回路のゲートになる | `label`, `description`, `from`, `to` |
 
@@ -75,6 +75,7 @@
 | `description` | 文字列 | 説明。検査は読まない | なし |
 | `holds` | 性質の形 | `Property` だけ。性質の形を 1 つ書く。必須。[性質](#性質)に書く | なし |
 | `routes` | 経路表 | `Network` だけ。`{ 宛先: ホップ, ... }` の形。[ネットワークと接続](#ネットワークと接続) | なし |
+| `cidr` | 文字列 | `Network` だけ。このネットワークが表す宛先の CIDR (`"192.168.0.0/16"`)。`infracle drift` だけが読み、計算は読まない。アドレスのない宛先のネットワークを、経路のキーとして state の経路の宛先と照らすために書く。値の形は検査しない。[terraform.md](./terraform.md#言語への追加-1) | なし |
 | `terraform` | 文字列 | `Network`、`Link`、`Component`、`Role` だけ。この宣言が写す Terraform のリソースのアドレス (`aws_subnet.private["a"]`)。`infracle drift` だけが読み、計算は読まない。同じアドレスを 2 つの宣言に書くと、2 つ目が `InvalidClause`。[terraform.md](./terraform.md) | なし |
 | `in`、`fulfils`、`requires`、`backsUp`、`attaches`、`partOf`、`between`、`from`、`to`、`fails`、`destroys`、`corrupts` | 名前、または名前の並び | [関係の項目](#関係の項目) | なし |
 

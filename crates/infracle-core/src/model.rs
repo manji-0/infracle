@@ -248,6 +248,9 @@ pub struct Network {
     /// The network this one is part of. A network stops when its parent does.
     pub part_of: Option<NetworkId>,
     pub routes: Vec<Route>,
+    /// The destination CIDR the network stands for (`cidr`, docs/terraform.md). Only `drift`
+    /// reads it.
+    pub cidr: Option<String>,
     pub terraform: Option<TerraformRef>,
 }
 

@@ -245,6 +245,7 @@ const NETWORK: &[FieldSpec] = &[
     relation("in", &[Root::Domain], None),
     relation("partOf", &[Root::Network], None),
     field("routes", Shape::Routes),
+    field("cidr", Shape::Text),
     field("terraform", Shape::Text),
 ];
 

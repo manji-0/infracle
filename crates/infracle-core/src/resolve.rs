@@ -1244,6 +1244,7 @@ impl Resolver {
                     placed: Vec::new(),
                     part_of: None,
                     routes: Vec::new(),
+                    cidr: self.word(c, "cidr", None),
                     terraform: self.terraform(c, &name),
                 };
                 self.model.networks.push(network);

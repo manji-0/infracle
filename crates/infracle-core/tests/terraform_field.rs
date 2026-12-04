@@ -137,3 +137,51 @@ const C: Role = { label: "c", terraform: ["x"] }
         .collect();
     assert_eq!(invalid.len(), 3, "{out:?}");
 }
+
+// ---- cidr (docs/terraform.md, T2) ---------------------------------------------------------
+
+fn cidr_of(model: &Model, name: &str) -> Option<String> {
+    match model.lookup(name).unwrap_or_else(|| panic!("no {name}")) {
+        Node::Network(n) => model.network(n).cidr.clone(),
+        other => panic!("{name} is a {other:?}, which has no cidr field"),
+    }
+}
+
+#[test]
+fn a_network_holds_its_cidr_as_written() {
+    let text = r#"const A: Network = { label: "a", cidr: "192.168.0.0/16" }
+const B: Network = { label: "b" }
+"#;
+    let (model, out) = load_text(text);
+    assert_eq!(out, Vec::<String>::new());
+    assert_eq!(cidr_of(&model, "A").as_deref(), Some("192.168.0.0/16"));
+    assert_eq!(cidr_of(&model, "B"), None);
+}
+
+#[test]
+fn only_a_network_takes_a_cidr() {
+    for (decl, body) in [
+        ("Component", r#"{ label: "x", scope: "global", cidr: "10.0.0.0/8" }"#),
+        ("Role", r#"{ label: "x", cidr: "10.0.0.0/8" }"#),
+        (
+            "Link",
+            r#"{ label: "x", estimate: 99, between: [N, N], cidr: "10.0.0.0/8" }"#,
+        ),
+        ("Zone", r#"{ label: "x", cidr: "10.0.0.0/8" }"#),
+    ] {
+        let text = format!(
+            "const N: Network = {{ label: \"n\", estimate: 99 }}\nconst X: {decl} = {body}\n"
+        );
+        let (_, out) = load_text(&text);
+        assert!(
+            out.iter().any(|d| d.starts_with("UnknownClause@2:")),
+            "{decl}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn the_cidr_is_a_quoted_string() {
+    let (_, out) = load_text("const A: Network = { label: \"a\", cidr: 3 }\n");
+    assert!(out.iter().any(|d| d.starts_with("InvalidClause@1:")), "{out:?}");
+}
