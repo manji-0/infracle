@@ -259,7 +259,7 @@ impl<'a> Solver<'a> {
                 largest(candidates)
             }
             Node::Flow(f) => self.flow(f),
-            Node::Scenario(_) => (Time::zero(), Cause::Nothing, 0),
+            Node::Scenario(_) | Node::Firewall(_) => (Time::zero(), Cause::Nothing, 0),
         };
         // A time of 0 has no cause to name, whichever input reached it.
         let result = if result.0.is_zero() {

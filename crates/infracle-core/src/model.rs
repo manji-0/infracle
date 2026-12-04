@@ -14,6 +14,8 @@ pub enum Node {
     Network(NetworkId),
     Link(LinkId),
     Flow(FlowId),
+    /// A firewall: a rule, never a basic event, and not part of the structure function.
+    Firewall(FirewallId),
 }
 
 /// What a `requires` names: a role, or a flow (docs/network.md).
@@ -111,6 +113,57 @@ pub struct Component {
     /// an origin outside the state. Only `drift` reads it.
     pub address: Option<String>,
     pub terraform: Option<TerraformRef>,
+    /// The firewalls that admit connections to it (`guardedBy`, docs/compromise.md). Empty
+    /// when it has none, and then anyone the routes carry can connect to it.
+    pub guarded_by: Vec<FirewallId>,
+    /// The roles whose members it relays requests to (`forwardsTo`): a load balancer or a
+    /// reverse proxy.
+    pub forwards_to: Vec<RoleId>,
+    /// An attacker who connects to it can take it over (docs/compromise.md, 部品の役割): it
+    /// runs code (`type` "vm", "container" or "function"), unless `compromisable` says otherwise.
+    pub compromisable: bool,
+}
+
+/// What a firewall's `allows` names: a source it admits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The component itself.
+    Component(ComponentId),
+    /// Every component this firewall guards.
+    Firewall(FirewallId),
+    /// Whatever is on this network or on a network that is part of it.
+    Network(NetworkId),
+}
+
+/// A rule that admits connections to the components it guards (docs/compromise.md).
+#[derive(Clone, Debug)]
+pub struct Firewall {
+    pub name: String,
+    pub label: String,
+    pub span: Span,
+    /// Admits every source, inside or outside (`allowsAll`, `0.0.0.0/0`).
+    pub allows_all: bool,
+    /// The sources it admits (`allows`). A firewall with neither this nor `allows_all` admits
+    /// nothing.
+    pub allows: Vec<Source>,
+    pub terraform: Option<TerraformRef>,
+}
+
+/// What `resistsCompromise` protects: a component, or a role reached through any member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asset {
+    Component(ComponentId),
+    Role(RoleId),
+}
+
+/// `resistsCompromise(T, n).from(N)`: an attacker on `origin` who takes over at most `n`
+/// components cannot connect to `target` (docs/compromise.md).
+#[derive(Clone, Debug)]
+pub struct CompromiseCheck {
+    pub target: Asset,
+    pub n: u32,
+    pub origin: NetworkId,
+    pub span: Span,
 }
 
 /// How the members of a role copy writes to each other (docs/rpo.md).
@@ -459,6 +512,9 @@ pub struct Model {
     pub flows: Vec<Flow>,
     pub assertions: Vec<Assertion>,
     pub properties: Vec<Property>,
+    pub firewalls: Vec<Firewall>,
+    /// The `resistsCompromise` checks, in source order.
+    pub compromise: Vec<CompromiseCheck>,
     pub(crate) names: HashMap<String, Node>,
 }
 
@@ -490,6 +546,9 @@ impl Model {
     }
     pub fn flow(&self, id: FlowId) -> &Flow {
         &self.flows[id.index()]
+    }
+    pub fn firewall(&self, id: FirewallId) -> &Firewall {
+        &self.firewalls[id.index()]
     }
 
     pub fn service_ids(&self) -> impl Iterator<Item = ServiceId> {
@@ -536,6 +595,7 @@ impl Model {
             Node::Network(n) => &self.network(n).name,
             Node::Link(l) => &self.link(l).name,
             Node::Flow(f) => &self.flow(f).name,
+            Node::Firewall(f) => &self.firewall(f).name,
         }
     }
 
@@ -549,6 +609,7 @@ impl Model {
             Node::Network(n) => self.network(n).span,
             Node::Link(l) => self.link(l).span,
             Node::Flow(f) => self.flow(f).span,
+            Node::Firewall(f) => self.firewall(f).span,
         }
     }
 

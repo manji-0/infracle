@@ -381,6 +381,7 @@ impl Builder<'_> {
                 self.any(paths)
             }
             Node::Scenario(_) => unreachable!("scenarios have no gate"),
+            Node::Firewall(_) => unreachable!("firewalls have no gate"),
         };
         self.circuit.roots.insert(n, gate);
         gate
