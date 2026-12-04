@@ -44,16 +44,16 @@ FIREWALLS = {
     "AuditSg": (False, ["BastionSg"]),
 }
 COMPONENTS = {
-    # name: (attaches, guardedBy, forwardsTo, scope)
-    "Igw": (["Vpc", "Internet"], None, None, None),
-    "NatA": (["PublicA"], None, None, None),
-    "NatC": (["PublicC"], None, None, None),
-    "Alb": (["PublicA", "PublicC"], ["AlbSg"], ["AppRole"], None),
+    # name: (attaches, guardedBy, forwardsTo, managed)
+    "Igw": (["Vpc", "Internet"], None, None, True),
+    "NatA": (["PublicA"], None, None, True),
+    "NatC": (["PublicC"], None, None, True),
+    "Alb": (["PublicA", "PublicC"], ["AlbSg"], ["AppRole"], True),
     "AppA": (["PrivateA"], ["AppSg"], None, None),
     "AppC": (["PrivateC"], ["AppSg"], None, None),
     "Bastion": (["PublicA"], ["BastionSg"], None, None),
-    "DbA": (["PrivateA"], ["DbSg"], None, None),
-    "DbC": (["PrivateC"], ["DbSg"], None, None),
+    "DbA": (["PrivateA"], ["DbSg"], None, True),
+    "DbC": (["PrivateC"], ["DbSg"], None, True),
     "Reports": (["PrivateC"], ["ReportsSg"], None, None),
     "Metrics": (["PrivateA"], None, None, None),
     "Audit": (["PrivateC"], ["AuditSg"], None, None),
@@ -98,8 +98,6 @@ def candidates(cur, dst):
         return None
     return max(cands, key=lambda c: c[0])[1]
 
-
-HOPS = {c for n in NETWORKS.values() for hops in n[1].values() for c in hops}
 
 
 def routes_reach(src, dst, seen=()):
@@ -155,7 +153,9 @@ def relay(c):
 
 
 def compromisable(c):
-    return not relay(c) and c not in HOPS and COMPONENTS[c][3] != "external"
+    """Every component the vendor does not run (`managed: true`) can be taken over: a relay on a
+    VM, a NAT instance and a partner's server alike."""
+    return not COMPONENTS[c][3]
 
 
 def members(target):
@@ -166,16 +166,18 @@ def forwards(c):
     return [m for r in COMPONENTS[c][2] for m in ROLES[r]]
 
 
-def edges(pos, relayed_from=None):
-    """Where the attacker can go from `pos`: (next position, is a compromise)."""
+def edges(pos, relayed=False):
+    """Where the attacker can go from `pos`: (next position, is a compromise). From a relay it
+    connects, in the relay's name, to the members of what the relay forwards to only; a member
+    that is itself a relay is passed through in turn (Cloudflare -> load balancer -> app)."""
     out = []
-    targets = forwards(pos) if relayed_from else COMPONENTS
+    targets = forwards(pos) if relayed else COMPONENTS
     for c in targets:
         if c == pos or not can_connect(pos, c):
             continue
-        if relay(c) and not relayed_from:
+        if relay(c):
             out.append((("relay", c), False))
-        elif compromisable(c):
+        if compromisable(c):
             out.append((c, True))
     return out
 
@@ -241,12 +243,61 @@ def by_paths(target, origin):
     return sorted((c for c in minimal if len(c) <= MAX), key=lambda s: (len(s), s))
 
 
-if __name__ == "__main__":
-    unguarded = sorted(c for c in COMPONENTS if compromisable(c) and COMPONENTS[c][1] is None)
-    print("unguarded:", ", ".join(unguarded))
+def main():
+    # Unguarded: a component with no firewall that the attacker can connect to from the origin of
+    # some check, allowed to take over anything.
+    unguarded = set()
+    for _, origin, _ in CHECKS:
+        for p in closure(origin, set(COMPONENTS)):
+            name, via = (p[1], True) if isinstance(p, tuple) else (p, False)
+            pool = forwards(name) if via else list(COMPONENTS)
+            unguarded |= {c for c in pool if COMPONENTS[c][1] is None and compromisable(c) and c != name
+                          and can_connect(name, c)}
+    print("unguarded:", ", ".join(sorted(unguarded)))
     for target, origin, k in CHECKS:
         a, b = by_subsets(target, origin), by_paths(target, origin)
         assert a == b, (target, origin, a, b)
         verdict = "met" if all(len(s) > k for s in a) else "unmet"
         sets = ", ".join("{" + ", ".join(s) + "}" for s in a) or "none"
         print(f"resistsCompromise({target}, {k}).from({origin}): {verdict}  sets: {sets}")
+    variants()
+
+
+def fmt(sets):
+    return ", ".join("{" + ", ".join(s) + "}" for s in sets) or "none"
+
+
+def both(target, origin):
+    a, b = by_subsets(target, origin), by_paths(target, origin)
+    assert a == b, (target, origin, a, b)
+    return fmt(a)
+
+
+def variants():
+    """Two changes of the model, each checked against what the rules must give."""
+    import copy
+    saved = copy.deepcopy((COMPONENTS, FIREWALLS, ROLES))
+
+    # A relay in front of a relay: a CDN on the Internet forwards to the ALB, and the ALB admits
+    # only the CDN. The only way in is through both relays.
+    COMPONENTS["Cdn"] = (["Internet"], None, ["Front"], True)
+    ROLES["Front"] = ["Alb"]
+    FIREWALLS["AlbSg"] = (False, ["Cdn"])
+    got = both("Orders", "Internet")
+    print(f"variant relay chain: Orders from Internet: {got}")
+    assert got == "{AppA}, {AppC}", got
+    COMPONENTS.clear(), FIREWALLS.clear(), ROLES.clear()
+    COMPONENTS.update(saved[0]), FIREWALLS.update(saved[1]), ROLES.update(saved[2])
+
+    # A NAT instance: a VM the default route goes through, with no firewall. It is a route hop
+    # and can still be taken over.
+    attaches, guards, fwd, _ = COMPONENTS["NatA"]
+    COMPONENTS["NatA"] = (attaches, guards, fwd, False)
+    got = both("Metrics", "Internet")
+    print(f"variant NAT instance: Metrics from Internet: {got}")
+    assert got == "{AppA}, {AppC}, {NatA}", got
+    COMPONENTS["NatA"] = (attaches, guards, fwd, True)
+
+
+if __name__ == "__main__":
+    main()
