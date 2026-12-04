@@ -421,12 +421,192 @@ ToShared  app → shared (Transit Gateway) {ApNortheast1} {ApNortheast1a} {Ec2Tr
 - `paths` の出力は、フローごとに長い道を先に出すので、「T2 の例」の道の並びとは違うものがあります (`ToShared`)。テストは、道を並べ替えてから比べます。「T2 の例」の表は、道を書かないフロー (`ToBranch`) を持つので、そのフローの道は比べません。
 - 試作の出力との比較は、T1 と同じ項目に `between` を加え、`cidr` を除きます。`// note:` は、順も含めて、試作と同じです。`scripts/gen-oracle.sh` は、`tf_import.py` が `hybrid.py` を同じディレクトリから読むので、`-I` を付けずに動かします。
 
+## T3 GCP
+
+<!-- constrained-by #対応表-t1aws -->
+<!-- constrained-by ./network.md#経路の選び方 -->
+
+T3 は、Google Cloud のリソース (`google_*`) を生成の対象に加えます。範囲は T1 と同じで、ネットワーク、サブネット、NAT、インスタンス、ロードバランサー、データベースです。判定の基準も T1、T2 と同じで、**state の ID で証明できるものだけを書きます。**
+
+GCP のネットワークは、次の 3 点で AWS と違います。T3 の規則の大半は、この違いから来ます。
+
+- **VPC ネットワークはグローバルです。** リージョンにもゾーンにも置かれません。サブネットはリージョンに置かれ、ゾーンには置かれません。
+- **経路は VPC ネットワークに付きます。** サブネットごとの経路表はありません。インターネットへの既定の経路は GCP が自動で作るので、state にリソースとして現れません。インターネットゲートウェイのリソースもありません。
+- **外への出口はインスタンスごとに決まります。** 外部 IP (`access_config`) のあるインスタンスは直接出ます。外部 IP のないインスタンスは、サブネットを受け持つ Cloud NAT を通ります。
+
+### T3 の対応表
+
+| Terraform のリソース | 生成する宣言 | 読む属性 |
+|---|---|---|
+| (リソースの `region`) | `Region` | `region` |
+| (インスタンスと Cloud SQL のゾーン) | `Zone`、`in` はゾーン名から末尾の `-<文字>` を除いたリージョン | `zone`、`location_preference` |
+| `google_compute_network` | `VpcNetwork`。`in` は書かない | `delete_default_routes_on_create` |
+| `google_compute_subnetwork` | `Subnetwork`、`in` はリージョン、`partOf` はネットワーク、`routes` は [T3 の経路の規則](#t3-の経路の規則) | `region`、`network` |
+| `google_compute_route` | サブネットの `routes` に畳み込む | `network`、`dest_range`、`priority`、`tags`、`next_hop_gateway` |
+| `google_compute_router_nat` | `CloudNat`、`in` はルーターのリージョン、`attaches` はルーターのネットワークと `Internet` | `router`、`region`、`source_subnetwork_ip_ranges_to_nat`、`subnetwork` |
+| `google_compute_router` | NAT に畳み込む | `network`、`region` |
+| `google_compute_instance` | `GceInstance` か `GceMemoryOptimizedInstance`、`in` はゾーン、`attaches` はネットワークインターフェースのサブネット (外部 IP があれば `Internet` も)、`fulfils` はバックエンドサービス | `zone`、`machine_type`、`network_interface` |
+| `google_compute_backend_service`、`google_compute_region_backend_service` | ロール (`needs: 1`)。非マネージドのインスタンスグループのインスタンスが `fulfils` する | `backend[].group` |
+| `google_compute_instance_group` | バックエンドサービスのメンバーに畳み込む | `instances` |
+| `google_compute_instance_group_manager`、`google_compute_region_instance_group_manager` | 何も作らない。インスタンスが state にないので、ロールのメンバーは空。`// note:` に残す | `instance_group` |
+| `google_compute_global_forwarding_rule` | `CloudLoadBalancing`、`scope: "global"`、`attaches` は下の規則 | `load_balancing_scheme`、`target` |
+| `google_compute_forwarding_rule` | `CloudLoadBalancing` か `CloudLoadBalancingStandardTier`、`in` はリージョン、`attaches` は下の規則 | `load_balancing_scheme`、`network_tier`、`subnetwork`、`target`、`backend_service` |
+| `google_compute_target_http_proxy`、`google_compute_target_https_proxy` とリージョンの同種、`google_compute_url_map`、`google_compute_region_url_map` | 転送ルールからバックエンドサービスまでの結び付きに畳み込む | `url_map`、`default_service`、`path_matcher` |
+| `google_sql_database_instance` (可用性が `REGIONAL`) | フェイルオーバーのロールと、プライマリとスタンバイの 2 つのメンバー | `settings[0]` の `effective_availability_type`、`edition`、`location_preference`、`ip_configuration` |
+| `google_sql_database_instance` (可用性が `ZONAL`) | `Component`、`type: "rdbms"`、`in` はゾーン | 同上 |
+| `google_compute_instance_template`、`google_compute_region_instance_template`、`google_service_networking_connection` | 何も作らない。インスタンスやロールの結び付きを決めない | |
+| `google_compute_health_check`、`google_compute_region_health_check`、`google_compute_global_address`、`google_compute_address` | 何も作らない。単独では故障しない | |
+
+**ロードバランサーの `attaches`:** 外部の転送ルール (`load_balancing_scheme` が `EXTERNAL` か `EXTERNAL_MANAGED`) は `Internet` に付けます。内部の転送ルールは、自分の `subnetwork` に付けます。どちらも、背後のバックエンドサービスのインスタンスのサブネットにも付けます。背後のバックエンドサービスは、`backend_service` か、`target` のプロキシから URL マップの `default_service`、`path_matcher[].default_service`、`path_rule[].service` をたどって決めます。T1 と同じく、ロードバランサーはバックエンドのロールを `requires` しません。
+
+**Cloud SQL の `attaches`:** `private_network` のネットワークに付けます。`ipv4_enabled` が真なら `Internet` にも付けます。プライベート接続の実体はサービスプロデューサーの VPC とのピアリングですが、state はその VPC を持たないので、利用者のネットワークに直接付けます。メンバーはゾーンに置くので、ゾーンの故障はメンバーの `in` が表します。
+
+**Cloud SQL の HA のメンバー:** プライマリは `location_preference.zone`、スタンバイは `location_preference.secondary_zone` に置きます。値がなければ、そのメンバーの `in` を書かず、`// note:` に残します。今の provider (7.x) には、実際のゾーンを持つ計算される属性がないためです。ロールには `switchover: 60s` と `replication: "sync"` を書きます。どちらも Google の文書が根拠です ([High availability](https://docs.cloud.google.com/sql/docs/postgres/high-availability))。
+
+- 複製: "Through synchronous replication to each zone's persistent disk, all writes made to the primary instance are replicated to disks in both zones before a transaction is reported as committed."
+- 切り替え: "When a failover occurs, you can expect the instance to be unavailable for about sixty seconds. This duration might differ based on your Cloud SQL environment." これは目安で、上限ではありません。RDS の `120s` と同じく、`// note:` で置き換えを求めます。
+
+### T3 の型の選び方
+
+| 条件 | 書く型 |
+|---|---|
+| `machine_type` が `m1-`、`m2-`、`m3-`、`m4-`、`x4-` で始まる (メモリ最適化のマシンファミリー) | `GceMemoryOptimizedInstance` |
+| それ以外のインスタンス | `GceInstance` |
+| グローバルの転送ルール | `CloudLoadBalancing` (グローバルの転送ルールは Premium Tier だけ) |
+| リージョンの転送ルールで `network_tier` が `STANDARD` | `CloudLoadBalancingStandardTier` |
+| リージョンの転送ルールで、それ以外 | `CloudLoadBalancing` |
+| Cloud SQL の HA で `edition` が `ENTERPRISE_PLUS` | `CloudSqlEnterprisePlusHa`。型が `mode` を決めないので、`mode: "failover"` を書く |
+| Cloud SQL の HA で、それ以外 | `CloudSqlEnterpriseHa` |
+| Cloud SQL の `ZONAL` | `Component`。Cloud SQL の SLA は単一ゾーンのインスタンスを対象から外すので、型はない ([SOURCES.md](../presets/SOURCES.md)) |
+| バックエンドサービス | `Role` (`needs: 1`)。`GceMultiZone` は SLA の主張で、構成の条件を確かめないので使わない。T1 のターゲットグループと同じ |
+
+可用性は `effective_availability_type` を読み、なければ `availability_type` を読みます。前者は、API が返す実際の値です。
+
+### 型の名前の衝突
+
+組み込みの型 `aws.Subnet` と `gcp.Subnet` は同じ名前で、1 つのモデルで両方は `import` できませんでした ([presets.md](./presets.md))。T3 では、`gcp.Subnet` を **`gcp.Subnetwork`** に改めます。GCP の API と Terraform のリソースの名前 (`google_compute_subnetwork`) に合わせた名前です。
+
+- **組み込みモジュールどうしで、型の名前は重ならない。** これをテストで確かめます。新しい型を足して重なれば、テストが落ちます。
+- **`import` の別名は足しません。** 名前が重ならなければ、AWS と GCP の両方を持つ state から生成したファイルも、手で書いた AWS のモデルと同じディレクトリに置けます。
+- 生成するファイルは、使うモジュールごとに `import` を 1 行ずつ書きます。`aws` が先です。
+
+### T3 の経路の規則
+
+<!-- constrained-by ./network.md#経路の選び方 -->
+
+**インターネットへの既定の経路。** VPC ネットワークごとに、タグのない `0.0.0.0/0` の経路の候補を集めます。
+
+- **システムの既定の経路:** `delete_default_routes_on_create` が偽なら、GCP がネットワークを作るときに既定のインターネットゲートウェイへの経路 (優先度 1000) を作ります。state にはありませんが、この属性が根拠です。
+- **`google_compute_route`:** そのネットワークの、`dest_range` が `0.0.0.0/0` で、`tags` が空の経路です。
+
+優先度の値が最も小さい候補が、すべて既定のインターネットゲートウェイ (`next_hop_gateway` が `default-internet-gateway` で終わる) に向かうときだけ、ネットワークは「インターネットへの既定の経路を持つ」とします。ほかの次ホップ (インスタンス、内部 LB、IP、VPN トンネル) が混じれば、既定の経路を持たないとして、`// note:` に残します。T3 はそれらの次ホップを写さないので、インターネットに出られるとは言いません。
+
+**サブネットの `routes`。** ネットワークがインターネットへの既定の経路を持ち、サブネットを受け持つ Cloud NAT があれば、`default` にその NAT を書きます。それ以外の場合、`routes` は書きません。Cloud NAT が受け持つサブネットは、次で決めます。
+
+- NAT のルーターと同じネットワークの、同じリージョンのサブネットです。
+- `source_subnetwork_ip_ranges_to_nat` が `ALL_SUBNETWORKS_ALL_IP_RANGES` か `ALL_SUBNETWORKS_ALL_PRIMARY_IP_RANGES` なら、そのすべてのサブネットです。
+- `LIST_OF_SUBNETWORKS` なら、`subnetwork[]` に挙がり、`source_ip_ranges_to_nat` が `ALL_IP_RANGES` か `PRIMARY_IP_RANGE` を含むサブネットです。セカンダリの範囲だけなら、`// note:` に残します。
+
+NAT がサブネットを受け持つのに、ネットワークがインターネットへの既定の経路を持たなければ、`// note:` に残します。
+
+**外部 IP のあるインスタンス。** インスタンスの `attaches` に `Internet` を加えます。そのインスタンスの外向きの通信は、NAT を通りません。サブネットの `routes` は外部 IP のないインスタンスのためのもので、外部 IP のあるインスタンスは自分の `attaches` から直接 `Internet` に出ます。インターフェースのネットワークがインターネットへの既定の経路を持たなければ、`Internet` に付けず、`// note:` に残します。
+
+サブネットに外部 IP のあるものとないものが混じっていても、この書き方なら区別できます。直接の道と NAT の道を、サブネットの経路の OR にはしません。OR にすると、NAT しか使えないインスタンスについて、NAT を単一障害点から外してしまいます。
+
+外部 IP のあるインスタンスから `Internet` への接続の道は、`Internet` だけで、最小カットセットは空です。リージョンやゾーンの故障は、接続ではなく、インスタンス自身の `in` が表します。接続は端点を含まないからです ([network.md](./network.md#経路が稼働する条件))。インスタンスを `requires` するサービスでは、両方が数えられます。
+
+**`Internet` の `routes`。** 書きません。GCP には、インターネットからサブネットに入る経路の表がありません。インターネットから届くのは、`Internet` に付いたもの (外部 IP のあるインスタンス、外部のロードバランサー、公開 IP の Cloud SQL) だけです。
+
+**写さない経路。** `0.0.0.0/0` 以外の宛先の経路と、タグのある経路は、`// note:` に残します。タグのある経路は、タグを持つインスタンスにだけ効くので、サブネットの経路として書けません。
+
+### 参照の解決
+
+GCP の provider は、参照を 3 つの形で state に書きます。
+
+| 形 | 例 | 使う属性の例 |
+|---|---|---|
+| 完全な URL | `https://www.googleapis.com/compute/v1/projects/P/global/networks/shop` | サブネットの `network`、インスタンスのサブネット、インスタンスグループの `instances`、バックエンドの `group` |
+| 相対の ID | `projects/P/global/networks/shop` | Cloud SQL の `private_network` |
+| 名前だけ | `nat-router` | NAT の `router` |
+
+- URL は、`https://www.googleapis.com/compute/<バージョン>/` を除いた残りで比べます。リソースは、`id` と、同じように前を除いた `self_link` の両方で引けます。完全な URL と相対の ID は、同じリソースを指します。
+- NAT の `router` は名前だけなので、NAT の `project` と `region` を合わせて、`projects/<project>/regions/<region>/routers/<router>` として引きます。
+- 解決できない参照は、黙って捨てずに `// note:` に残します。黙って捨てると、`drift` が「食い違いなし」と言います。
+
+試験用の state ([make_gcp_state.py](../prototype/terraform/make_gcp_state.py)) は、3 つの形をすべて使います。provider の文書と schema が、属性ごとの形を決めていないからです。
+
+### T3 で写さないもの
+
+対応表にないリソースは、T1 と同じく `// not modeled:` に並べます。T3 の後に回すものは次のとおりです。
+
+- **HA VPN、Classic VPN、Cloud Interconnect、VPC ネットワークピアリング、Cloud Router の BGP。** T2 の GCP 版で、別の段 (T3b) にします。組み込みの型は `HaVpn` と `ClassicVpn` があります。
+- **リードレプリカ (`master_instance_name` のある Cloud SQL)。** `// note:` に残します。
+- **ネットワークエンドポイントグループ (NEG) のバックエンド、ターゲットプール。** バックエンドのメンバーを決められないので、`// note:` に残します。
+- **マネージドインスタンスグループのインスタンス。** state にないので、ロールのメンバーは空です。`check` は `RoleUnderfilled` のエラーで気づかせます。T1 の Auto Scaling と同じ読みです。インスタンステンプレートからサブネットは分かりますが、ロードバランサーの `attaches` には使いません。テンプレートは、インスタンスがあることを示さないからです。
+- **ファイアウォールのルール。** セキュリティグループと同じく範囲の外です。
+
+### T3 の食い違いの検査
+
+T1 と同じ項目を比べます。`in`、`partOf`、`attaches`、`routes`、ロールのメンバーのゾーンの集合、型です。
+
+- **型の選び方の食い違いは `DriftKind` です。** T2 の Transit Gateway の Multi-AZ と同じ扱いを、3 つの組に広げます。インスタンス (`GceInstance`、`GceMemoryOptimizedInstance`)、ロードバランサー (`CloudLoadBalancing`、`CloudLoadBalancingStandardTier`)、Cloud SQL の HA (`CloudSqlEnterpriseHa`、`CloudSqlEnterprisePlusHa`) です。宣言の型が state の選ぶ型を継ぎ、組のほかの型を継がなければ、合っているとします。
+- **`scope`、`switchover`、`replication`、`mode` は比べません。** `scope` は型と転送ルールの種類で決まり、ほかの 3 つは利用者が書き換えてよい値です。
+- [試作](../prototype/terraform/gcp_import.py) の state を次のように書き換えて、診断を確かめます。
+
+| state の書き換え | 診断 |
+|---|---|
+| `google_compute_instance.bastion` を消す | `DriftMissing` 1 つ |
+| `google_compute_instance.app["a"]` の `machine_type` を `m3-ultramem-32` にする | `DriftKind` 1 つ |
+| `google_sql_database_instance.orders` の `edition` を `ENTERPRISE_PLUS` にする | `DriftKind` 1 つ |
+| `google_sql_database_instance.orders` の可用性を `ZONAL` にする | `DriftKind` 1 つ |
+| `google_compute_forwarding_rule.batch` の `network_tier` を `STANDARD` にする | `DriftKind` 1 つ |
+| NAT の `source_subnetwork_ip_ranges_to_nat` を `ALL_SUBNETWORKS_ALL_IP_RANGES` にする | `DriftMismatch` 1 つ (`SubnetworkWeb` の `routes`) |
+| ネットワークの `delete_default_routes_on_create` を真にする | `DriftMismatch` 2 つ (`SubnetworkApp` の `routes`、`InstanceBastion` の `attaches`) |
+| タグのない `0.0.0.0/0` の経路 (次ホップは IP、優先度 500) を足す | 上と同じ 2 つ |
+| `google_compute_instance_group.app["b"]` の `instances` を空にする | `DriftMismatch` 1 つ (`BackendServiceApp` のメンバーのゾーン) |
+| `google_compute_instance` を 1 つ足す | `DriftUnmodeled` 1 つ |
+
+### T3 の例
+
+[試作](../prototype/terraform/gcp_import.py) は、[gshop.tf](../prototype/terraform/gshop.tf) の state から生成します。state は、T1 と同じく、GCP のプロジェクトを使わずに作りました。`terraform plan -refresh=false` (provider 7.x、ダミーのアクセストークン) の本物の出力に、[make_gcp_state.py](../prototype/terraform/make_gcp_state.py) が ID と参照を埋めたものです。
+
+生成したモデルに、手で書いた接続と、マネージドグループのメンバーを 1 つ足すと、`check` はエラーなしで通りました。`paths` と最小カットセットは次のとおりです。
+
+| 接続 | 道 | 最小カットセット |
+|---|---|---|
+| app (a、外部 IP なし) → 決済 | `SubnetworkApp -> RouterNatNat -> Internet` | {AsiaNortheast1}、{RouterNatNat} |
+| bastion (外部 IP あり) → 決済 | `Internet` | なし |
+| 利用者 → グローバル LB | `Internet` | なし |
+| グローバル LB → app (a) | `SubnetworkApp` | {AsiaNortheast1} |
+| app (a) → DB スタンバイ | `SubnetworkApp -> local(NetworkShop) -> NetworkShop` | {AsiaNortheast1} |
+| app (a) → 公開 IP の Cloud SQL | `SubnetworkApp -> RouterNatNat -> Internet` | {AsiaNortheast1}、{RouterNatNat} |
+| app (a) → 内部 LB | `SubnetworkApp` | {AsiaNortheast1} |
+
+- 外部 IP のない app は、Cloud NAT を単一障害点として持ちます。bastion は NAT を通りません。
+- タグ `proxy` の経路は `// note:` に残り、どの道にも現れません。
+- マネージドグループのロール `RegionBackendServiceBatch` は、手でメンバーを足すまで `RoleUnderfilled` のエラーです。
+
+### 骨組みへの波及
+
+T1 と T2 の生成と `drift` は、AWS だけを前提にした所があります。T3 で次のように広げます。AWS の state の生成結果と `drift` の出力は、1 バイトも変えません。
+
+- **組み込みの型は、自分のモジュールを持ちます。** `import` の行は、モジュールごとに 1 行です。
+- **ゾーンのリージョン。** AWS ではリソースの `region` から取ります。GCP では、ゾーンの名前から取ります。
+- **`in` のない宣言。** VPC ネットワークとグローバルのロードバランサーは `in` を書きません。`drift` は、`in` がないことも値として比べます。
+- **参照の解決。** `id` に加えて、前を除いた `self_link` でも引きます。AWS の ID は `https://` で始まらないので、引き方は変わりません。
+- **型の組。** `DriftKind` を読む Multi-AZ の組を、2 つ以上の型の組に広げます。
+
+### T3 で解釈した点
+
+（実装のあとで書きます。）
+
 ## 段階
 
 1. **T1 (実装済み):** 上の対応表、`import terraform`、`drift`、`terraform` の項目、文字列のエスケープ。
 2. **T2 ハイブリッド接続と VPC 間 (実装済み):** [上の節](#t2-ハイブリッド接続と-vpc-間)。VPN ゲートウェイ、Site-to-Site VPN、Direct Connect、VPC ピアリング、Transit Gateway と、宛先の CIDR をネットワークに対応させる規則、項目 `cidr`。Transit Gateway で終わる VPN と専用線、Transit Gateway の独自の経路表は、T2 の後に回します。
-3. **T3 GCP:** `google_compute_network`、`google_compute_subnetwork`、`google_compute_router_nat` など。
-4. **T4 `plan` の読み込み:** 式を評価せずに参照を確定できる場合 (添字のない参照、`count.index` と `each.key` だけの添字) に限って、適用前の構成も読みます。確定できない参照はエラーにします。
+3. **T3 GCP:** [上の節](#t3-gcp)。VPC ネットワーク、サブネット、Cloud NAT、インスタンス、バックエンドサービス、ロードバランサー、Cloud SQL。
+4. **T3b GCP のハイブリッド接続:** HA VPN、Classic VPN、Cloud Interconnect、VPC ネットワークピアリング、Cloud Router の BGP。
+5. **T4 `plan` の読み込み:** 式を評価せずに参照を確定できる場合 (添字のない参照、`count.index` と `each.key` だけの添字) に限って、適用前の構成も読みます。確定できない参照はエラーにします。
 
 ## 範囲に入れないもの
 

@@ -199,7 +199,7 @@ AWS も Google も、VPC、サブネット、インターネットゲートウ�
 ### ユーザーが決めること
 
 - **リンクの集合に対する SLA を書く言語の変更。** たとえば、`Link` を束ねる型 (`Role` に回線を入れる、`Flow` に `sla` を書く、`Deployment` を新しく作る) です。決まるまでは、冗長構成の値はモデルに書くか、書かないかです。Direct Connect を 2 本の `DirectConnect` (95.0 ずつ、ほかの事象と共有しない) で書くと、`--basis sla` の値は 99.75% です。ベンダーの約束 99.9 や 99.99 とは別の数で、構成の条件を満たすことも確かめません。
-- **`import` の別名。** `aws.Subnet` と `gcp.Subnet` は同じ名前なので、1 つのモデルで両方は `import` できません (`NameOverlap`)。AWS と GCP をつなぐモデルで当たります。`import { Subnet as GcpSubnet }` の形を許すか、型の名前を変える (`GcpSubnet`) かを決めます。後者は、Terraform から作る段が出す型の名前を決める話です。
+- **`import` の別名 (T3 で決めました)。** `aws.Subnet` と `gcp.Subnet` が同じ名前で、1 つのモデルで両方を `import` できませんでした。別名の構文は足さず、`gcp.Subnet` を `gcp.Subnetwork` に改めます。組み込みモジュールどうしで型の名前が重ならないことは、テストで確かめます ([terraform.md](./terraform.md#型の名前の衝突))。
 - **Transit Gateway の Multi-AZ の置き方。** 99.99 は、アタッチメントを 2 つ以上の AZ に置くという、お客様の構成が条件です。ELB の Multi-AZ は条件をロールにしましたが、Transit Gateway は 1 つのリソースを測り、ホップになれないロールは使えません。そこで `Component` にしました。条件を守るかどうかは、型の名前を選ぶことが表します。
 - **Transit Gateway のアタッチメント。** [network.md](./network.md#言語への追加) は、Transit Gateway の経路表を `Network`、アタッチメントを `Link` と書きます。この書き方では、数値のないアタッチメントごとに `not decided` が出るので、プリセットはゲートウェイを 1 つのコンポーネントにして、VPC を `attaches` で付けます。アタッチメントを `Link` にする書き方も、モデルには書けます。
 - **Terraform から作る段の対応。** `google_compute_ha_vpn_gateway` と `google_compute_vpn_tunnel` を 1 つの `HaVpn` にまとめる、`aws_dx_connection` と LAG を 1 つの `DirectConnect` にする、という対応は、その段が決めます。

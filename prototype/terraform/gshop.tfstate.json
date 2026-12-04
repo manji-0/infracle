@@ -1,0 +1,1604 @@
+{
+  "format_version": "1.0",
+  "terraform_version": "1.17.0",
+  "values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "google_compute_backend_service.app",
+          "identity": {
+            "name": null,
+            "project": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 1,
+          "sensitive_values": {
+            "backend": [
+              {
+                "custom_metrics": []
+              },
+              {
+                "custom_metrics": []
+              }
+            ],
+            "cdn_policy": [],
+            "circuit_breakers": [],
+            "consistent_hash": [],
+            "custom_metrics": [],
+            "health_checks": [],
+            "iap": [],
+            "locality_lb_policies": [],
+            "log_config": [],
+            "max_stream_duration": [],
+            "outlier_detection": [],
+            "params": [],
+            "security_settings": [],
+            "strong_session_affinity_cookie": [],
+            "tls_settings": []
+          },
+          "type": "google_compute_backend_service",
+          "values": {
+            "affinity_cookie_ttl_sec": null,
+            "backend": [
+              {
+                "balancing_mode": "UTILIZATION",
+                "capacity_scaler": 1,
+                "custom_metrics": [],
+                "description": "",
+                "group": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-a/instanceGroups/app-a",
+                "preference": ""
+              },
+              {
+                "balancing_mode": "UTILIZATION",
+                "capacity_scaler": 1,
+                "custom_metrics": [],
+                "description": "",
+                "group": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-b/instanceGroups/app-b",
+                "preference": ""
+              }
+            ],
+            "circuit_breakers": [],
+            "compression_mode": null,
+            "connection_draining_timeout_sec": 300,
+            "consistent_hash": [],
+            "custom_metrics": [],
+            "custom_request_headers": null,
+            "custom_response_headers": null,
+            "deletion_policy": "DELETE",
+            "description": null,
+            "edge_security_policy": null,
+            "enable_cdn": null,
+            "external_managed_migration_state": null,
+            "external_managed_migration_testing_percentage": null,
+            "health_checks": [
+              "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/healthChecks/app"
+            ],
+            "iap": [],
+            "id": "projects/shop-synthetic/global/backendServices/app",
+            "ip_address_selection_policy": null,
+            "load_balancing_scheme": "EXTERNAL_MANAGED",
+            "locality_lb_policies": [],
+            "locality_lb_policy": null,
+            "max_stream_duration": [],
+            "name": "app",
+            "outlier_detection": [],
+            "params": [],
+            "project": "shop-synthetic",
+            "security_policy": null,
+            "security_settings": [],
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/backendServices/app",
+            "service_lb_policy": null,
+            "strong_session_affinity_cookie": [],
+            "timeouts": null,
+            "tls_settings": []
+          }
+        },
+        {
+          "address": "google_compute_forwarding_rule.batch",
+          "identity": {
+            "name": null,
+            "project": null,
+            "region": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "batch",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "effective_labels": {},
+            "ports": [
+              false
+            ],
+            "service_directory_registrations": [],
+            "terraform_labels": {}
+          },
+          "type": "google_compute_forwarding_rule",
+          "values": {
+            "all_ports": null,
+            "allow_global_access": null,
+            "allow_psc_global_access": null,
+            "backend_service": "projects/shop-synthetic/regions/asia-northeast1/backendServices/batch",
+            "deletion_policy": "DELETE",
+            "description": null,
+            "id": "projects/shop-synthetic/regions/asia-northeast1/forwardingRules/batch",
+            "ip_collection": null,
+            "is_mirroring_collector": null,
+            "labels": null,
+            "load_balancing_scheme": "INTERNAL",
+            "name": "batch",
+            "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+            "network_tier": "PREMIUM",
+            "no_automate_dns_zone": null,
+            "ports": [
+              "9000"
+            ],
+            "project": "shop-synthetic",
+            "recreate_closed_psc": false,
+            "region": "asia-northeast1",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/forwardingRules/batch",
+            "service_label": null,
+            "source_ip_ranges": null,
+            "subnetwork": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/subnetworks/app",
+            "target": null,
+            "timeouts": null
+          }
+        },
+        {
+          "address": "google_compute_global_address.sql",
+          "identity": {
+            "name": null,
+            "project": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "sql",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "effective_labels": {},
+            "terraform_labels": {}
+          },
+          "type": "google_compute_global_address",
+          "values": {
+            "address_type": "INTERNAL",
+            "deletion_policy": "DELETE",
+            "description": null,
+            "effective_labels": {
+              "goog-terraform-provisioned": "true"
+            },
+            "id": "projects/shop-synthetic/global/addresses/sql-range",
+            "ip_version": null,
+            "labels": null,
+            "name": "sql-range",
+            "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+            "prefix_length": 16,
+            "project": "shop-synthetic",
+            "purpose": "VPC_PEERING",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/addresses/sql-range",
+            "terraform_labels": {
+              "goog-terraform-provisioned": "true"
+            },
+            "timeouts": null
+          }
+        },
+        {
+          "address": "google_compute_global_forwarding_rule.app",
+          "identity": {
+            "name": null,
+            "project": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "effective_labels": {},
+            "metadata_filters": [],
+            "service_directory_registrations": [],
+            "terraform_labels": {}
+          },
+          "type": "google_compute_global_forwarding_rule",
+          "values": {
+            "deletion_policy": "DELETE",
+            "description": null,
+            "external_managed_backend_bucket_migration_state": null,
+            "external_managed_backend_bucket_migration_testing_percentage": null,
+            "id": "projects/shop-synthetic/global/forwardingRules/app",
+            "ip_address": "198.51.100.7",
+            "ip_version": null,
+            "labels": null,
+            "load_balancing_scheme": "EXTERNAL_MANAGED",
+            "metadata_filters": [],
+            "name": "app",
+            "network_tier": "PREMIUM",
+            "no_automate_dns_zone": null,
+            "port_range": "80",
+            "project": "shop-synthetic",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/forwardingRules/app",
+            "source_ip_ranges": null,
+            "target": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/targetHttpProxies/app",
+            "timeouts": null
+          }
+        },
+        {
+          "address": "google_compute_health_check.app",
+          "identity": {
+            "name": null,
+            "project": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "grpc_health_check": [],
+            "grpc_tls_health_check": [],
+            "http2_health_check": [],
+            "http_health_check": [
+              {}
+            ],
+            "https_health_check": [],
+            "log_config": [],
+            "ssl_health_check": [],
+            "tcp_health_check": []
+          },
+          "type": "google_compute_health_check",
+          "values": {
+            "check_interval_sec": 5,
+            "deletion_policy": "DELETE",
+            "description": null,
+            "grpc_health_check": [],
+            "grpc_tls_health_check": [],
+            "healthy_threshold": 2,
+            "http2_health_check": [],
+            "http_health_check": [
+              {
+                "host": null,
+                "port": 8080,
+                "port_name": null,
+                "port_specification": null,
+                "proxy_header": "NONE",
+                "request_path": "/",
+                "response": null
+              }
+            ],
+            "https_health_check": [],
+            "id": "projects/shop-synthetic/global/healthChecks/app",
+            "name": "app",
+            "project": "shop-synthetic",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/healthChecks/app",
+            "source_regions": null,
+            "ssl_health_check": [],
+            "tcp_health_check": [],
+            "timeout_sec": 5,
+            "timeouts": null,
+            "unhealthy_threshold": 2
+          }
+        },
+        {
+          "address": "google_compute_instance.app[\"a\"]",
+          "identity": {
+            "name": null,
+            "project": null,
+            "zone": null
+          },
+          "identity_schema_version": 1,
+          "index": "a",
+          "mode": "managed",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 6,
+          "sensitive_values": {
+            "advanced_machine_features": [],
+            "attached_disk": [],
+            "boot_disk": [
+              {
+                "disk_encryption_key_raw": true,
+                "disk_encryption_key_rsa": true,
+                "guest_os_features": [],
+                "initialize_params": [
+                  {
+                    "labels": {},
+                    "resource_policies": [],
+                    "source_image_encryption_key": [],
+                    "source_snapshot_encryption_key": []
+                  }
+                ]
+              }
+            ],
+            "confidential_instance_config": [],
+            "effective_labels": {},
+            "guest_accelerator": [],
+            "instance_encryption_key": [],
+            "network_interface": [
+              {
+                "access_config": [],
+                "alias_ip_range": [],
+                "ipv6_access_config": []
+              }
+            ],
+            "network_performance_config": [],
+            "params": [],
+            "reservation_affinity": [],
+            "scheduling": [],
+            "scratch_disk": [],
+            "service_account": [],
+            "shielded_instance_config": [],
+            "terraform_labels": {},
+            "workload_identity_config": []
+          },
+          "type": "google_compute_instance",
+          "values": {
+            "advanced_machine_features": [],
+            "allow_stopping_for_update": null,
+            "attached_disk": [],
+            "boot_disk": [
+              {
+                "auto_delete": true,
+                "disk_encryption_key_raw": null,
+                "disk_encryption_key_rsa": null,
+                "disk_encryption_service_account": null,
+                "force_attach": null,
+                "initialize_params": [
+                  {
+                    "enable_confidential_compute": null,
+                    "image": "debian-cloud/debian-12",
+                    "replica_zones": null,
+                    "resource_manager_tags": null,
+                    "source_image_encryption_key": [],
+                    "source_snapshot_encryption_key": [],
+                    "storage_pool": null
+                  }
+                ],
+                "interface": null,
+                "mode": "READ_WRITE"
+              }
+            ],
+            "can_ip_forward": false,
+            "deletion_policy": "DELETE",
+            "deletion_protection": false,
+            "description": null,
+            "desired_status": null,
+            "effective_labels": {
+              "goog-terraform-provisioned": "true"
+            },
+            "enable_display": null,
+            "hostname": null,
+            "id": "projects/shop-synthetic/zones/asia-northeast1-a/instances/app-a",
+            "instance_encryption_key": [],
+            "key_revocation_action_type": null,
+            "labels": null,
+            "machine_type": "e2-medium",
+            "metadata": null,
+            "metadata_startup_script": null,
+            "name": "app-a",
+            "network_interface": [
+              {
+                "access_config": [],
+                "alias_ip_range": [],
+                "ipv6_access_config": [],
+                "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+                "nic_type": null,
+                "queue_count": null,
+                "subnetwork": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/subnetworks/app",
+                "vlan": null
+              }
+            ],
+            "network_performance_config": [],
+            "params": [],
+            "project": "shop-synthetic",
+            "resource_policies": null,
+            "scratch_disk": [],
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-a/instances/app-a",
+            "service_account": [],
+            "shielded_instance_config": [],
+            "tags": null,
+            "terraform_labels": {
+              "goog-terraform-provisioned": "true"
+            },
+            "timeouts": null,
+            "workload_identity_config": [],
+            "zone": "asia-northeast1-a"
+          }
+        },
+        {
+          "address": "google_compute_instance.app[\"b\"]",
+          "identity": {
+            "name": null,
+            "project": null,
+            "zone": null
+          },
+          "identity_schema_version": 1,
+          "index": "b",
+          "mode": "managed",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 6,
+          "sensitive_values": {
+            "advanced_machine_features": [],
+            "attached_disk": [],
+            "boot_disk": [
+              {
+                "disk_encryption_key_raw": true,
+                "disk_encryption_key_rsa": true,
+                "guest_os_features": [],
+                "initialize_params": [
+                  {
+                    "labels": {},
+                    "resource_policies": [],
+                    "source_image_encryption_key": [],
+                    "source_snapshot_encryption_key": []
+                  }
+                ]
+              }
+            ],
+            "confidential_instance_config": [],
+            "effective_labels": {},
+            "guest_accelerator": [],
+            "instance_encryption_key": [],
+            "network_interface": [
+              {
+                "access_config": [],
+                "alias_ip_range": [],
+                "ipv6_access_config": []
+              }
+            ],
+            "network_performance_config": [],
+            "params": [],
+            "reservation_affinity": [],
+            "scheduling": [],
+            "scratch_disk": [],
+            "service_account": [],
+            "shielded_instance_config": [],
+            "terraform_labels": {},
+            "workload_identity_config": []
+          },
+          "type": "google_compute_instance",
+          "values": {
+            "advanced_machine_features": [],
+            "allow_stopping_for_update": null,
+            "attached_disk": [],
+            "boot_disk": [
+              {
+                "auto_delete": true,
+                "disk_encryption_key_raw": null,
+                "disk_encryption_key_rsa": null,
+                "disk_encryption_service_account": null,
+                "force_attach": null,
+                "initialize_params": [
+                  {
+                    "enable_confidential_compute": null,
+                    "image": "debian-cloud/debian-12",
+                    "replica_zones": null,
+                    "resource_manager_tags": null,
+                    "source_image_encryption_key": [],
+                    "source_snapshot_encryption_key": [],
+                    "storage_pool": null
+                  }
+                ],
+                "interface": null,
+                "mode": "READ_WRITE"
+              }
+            ],
+            "can_ip_forward": false,
+            "deletion_policy": "DELETE",
+            "deletion_protection": false,
+            "description": null,
+            "desired_status": null,
+            "effective_labels": {
+              "goog-terraform-provisioned": "true"
+            },
+            "enable_display": null,
+            "hostname": null,
+            "id": "projects/shop-synthetic/zones/asia-northeast1-b/instances/app-b",
+            "instance_encryption_key": [],
+            "key_revocation_action_type": null,
+            "labels": null,
+            "machine_type": "e2-medium",
+            "metadata": null,
+            "metadata_startup_script": null,
+            "name": "app-b",
+            "network_interface": [
+              {
+                "access_config": [],
+                "alias_ip_range": [],
+                "ipv6_access_config": [],
+                "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+                "nic_type": null,
+                "queue_count": null,
+                "subnetwork": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/subnetworks/app",
+                "vlan": null
+              }
+            ],
+            "network_performance_config": [],
+            "params": [],
+            "project": "shop-synthetic",
+            "resource_policies": null,
+            "scratch_disk": [],
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-b/instances/app-b",
+            "service_account": [],
+            "shielded_instance_config": [],
+            "tags": null,
+            "terraform_labels": {
+              "goog-terraform-provisioned": "true"
+            },
+            "timeouts": null,
+            "workload_identity_config": [],
+            "zone": "asia-northeast1-b"
+          }
+        },
+        {
+          "address": "google_compute_instance.bastion",
+          "identity": {
+            "name": null,
+            "project": null,
+            "zone": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "bastion",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 6,
+          "sensitive_values": {
+            "advanced_machine_features": [],
+            "attached_disk": [],
+            "boot_disk": [
+              {
+                "disk_encryption_key_raw": true,
+                "disk_encryption_key_rsa": true,
+                "guest_os_features": [],
+                "initialize_params": [
+                  {
+                    "labels": {},
+                    "resource_policies": [],
+                    "source_image_encryption_key": [],
+                    "source_snapshot_encryption_key": []
+                  }
+                ]
+              }
+            ],
+            "confidential_instance_config": [],
+            "effective_labels": {},
+            "guest_accelerator": [],
+            "instance_encryption_key": [],
+            "network_interface": [
+              {
+                "access_config": [
+                  {}
+                ],
+                "alias_ip_range": [],
+                "ipv6_access_config": []
+              }
+            ],
+            "network_performance_config": [],
+            "params": [],
+            "reservation_affinity": [],
+            "scheduling": [],
+            "scratch_disk": [],
+            "service_account": [],
+            "shielded_instance_config": [],
+            "terraform_labels": {},
+            "workload_identity_config": []
+          },
+          "type": "google_compute_instance",
+          "values": {
+            "advanced_machine_features": [],
+            "allow_stopping_for_update": null,
+            "attached_disk": [],
+            "boot_disk": [
+              {
+                "auto_delete": true,
+                "disk_encryption_key_raw": null,
+                "disk_encryption_key_rsa": null,
+                "disk_encryption_service_account": null,
+                "force_attach": null,
+                "initialize_params": [
+                  {
+                    "enable_confidential_compute": null,
+                    "image": "debian-cloud/debian-12",
+                    "replica_zones": null,
+                    "resource_manager_tags": null,
+                    "source_image_encryption_key": [],
+                    "source_snapshot_encryption_key": [],
+                    "storage_pool": null
+                  }
+                ],
+                "interface": null,
+                "mode": "READ_WRITE"
+              }
+            ],
+            "can_ip_forward": false,
+            "deletion_policy": "DELETE",
+            "deletion_protection": false,
+            "description": null,
+            "desired_status": null,
+            "effective_labels": {
+              "goog-terraform-provisioned": "true"
+            },
+            "enable_display": null,
+            "hostname": null,
+            "id": "projects/shop-synthetic/zones/asia-northeast1-a/instances/bastion",
+            "instance_encryption_key": [],
+            "key_revocation_action_type": null,
+            "labels": null,
+            "machine_type": "e2-small",
+            "metadata": null,
+            "metadata_startup_script": null,
+            "name": "bastion",
+            "network_interface": [
+              {
+                "access_config": [
+                  {
+                    "nat_ip": "203.0.113.10",
+                    "public_ptr_domain_name": null
+                  }
+                ],
+                "alias_ip_range": [],
+                "ipv6_access_config": [],
+                "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+                "nic_type": null,
+                "queue_count": null,
+                "subnetwork": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/subnetworks/web",
+                "vlan": null
+              }
+            ],
+            "network_performance_config": [],
+            "params": [],
+            "project": "shop-synthetic",
+            "resource_policies": null,
+            "scratch_disk": [],
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-a/instances/bastion",
+            "service_account": [],
+            "shielded_instance_config": [],
+            "tags": null,
+            "terraform_labels": {
+              "goog-terraform-provisioned": "true"
+            },
+            "timeouts": null,
+            "workload_identity_config": [],
+            "zone": "asia-northeast1-a"
+          }
+        },
+        {
+          "address": "google_compute_instance_group.app[\"a\"]",
+          "index": "a",
+          "mode": "managed",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 2,
+          "sensitive_values": {
+            "instances": [],
+            "named_port": [
+              {}
+            ]
+          },
+          "type": "google_compute_instance_group",
+          "values": {
+            "deletion_policy": "DELETE",
+            "description": null,
+            "id": "projects/shop-synthetic/zones/asia-northeast1-a/instanceGroups/app-a",
+            "instances": [
+              "https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-a/instances/app-a"
+            ],
+            "name": "app-a",
+            "named_port": [
+              {
+                "name": "http",
+                "port": 8080
+              }
+            ],
+            "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+            "project": "shop-synthetic",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-a/instanceGroups/app-a",
+            "timeouts": null,
+            "zone": "asia-northeast1-a"
+          }
+        },
+        {
+          "address": "google_compute_instance_group.app[\"b\"]",
+          "index": "b",
+          "mode": "managed",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 2,
+          "sensitive_values": {
+            "instances": [],
+            "named_port": [
+              {}
+            ]
+          },
+          "type": "google_compute_instance_group",
+          "values": {
+            "deletion_policy": "DELETE",
+            "description": null,
+            "id": "projects/shop-synthetic/zones/asia-northeast1-b/instanceGroups/app-b",
+            "instances": [
+              "https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-b/instances/app-b"
+            ],
+            "name": "app-b",
+            "named_port": [
+              {
+                "name": "http",
+                "port": 8080
+              }
+            ],
+            "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+            "project": "shop-synthetic",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-b/instanceGroups/app-b",
+            "timeouts": null,
+            "zone": "asia-northeast1-b"
+          }
+        },
+        {
+          "address": "google_compute_instance_template.batch",
+          "mode": "managed",
+          "name": "batch",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 1,
+          "sensitive_values": {
+            "advanced_machine_features": [],
+            "confidential_instance_config": [],
+            "disk": [
+              {
+                "disk_encryption_key": [],
+                "source_image_encryption_key": [],
+                "source_snapshot_encryption_key": []
+              }
+            ],
+            "effective_labels": {},
+            "guest_accelerator": [],
+            "network_interface": [
+              {
+                "access_config": [],
+                "alias_ip_range": [],
+                "ipv6_access_config": []
+              }
+            ],
+            "network_performance_config": [],
+            "reservation_affinity": [],
+            "scheduling": [],
+            "service_account": [],
+            "shielded_instance_config": [],
+            "terraform_labels": {},
+            "workload_identity_config": []
+          },
+          "type": "google_compute_instance_template",
+          "values": {
+            "advanced_machine_features": [],
+            "can_ip_forward": false,
+            "description": null,
+            "disk": [
+              {
+                "auto_delete": true,
+                "disk_encryption_key": [],
+                "disk_name": null,
+                "guest_os_features": null,
+                "labels": null,
+                "resource_manager_tags": null,
+                "resource_policies": null,
+                "source": null,
+                "source_image": "debian-cloud/debian-12",
+                "source_image_encryption_key": [],
+                "source_snapshot": null,
+                "source_snapshot_encryption_key": [],
+                "storage_pool": null
+              }
+            ],
+            "effective_labels": {
+              "goog-terraform-provisioned": "true"
+            },
+            "guest_accelerator": [],
+            "id": "projects/shop-synthetic/global/instanceTemplates/batch-20261204",
+            "instance_description": null,
+            "key_revocation_action_type": null,
+            "labels": null,
+            "machine_type": "e2-medium",
+            "metadata": null,
+            "metadata_startup_script": null,
+            "min_cpu_platform": null,
+            "name": "batch-20261204",
+            "name_prefix": "batch-",
+            "network_interface": [
+              {
+                "access_config": [],
+                "alias_ip_range": [],
+                "ipv6_access_config": [],
+                "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+                "network_ip": null,
+                "nic_type": null,
+                "queue_count": null,
+                "subnetwork": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/subnetworks/app",
+                "vlan": null
+              }
+            ],
+            "network_performance_config": [],
+            "project": "shop-synthetic",
+            "reservation_affinity": [],
+            "resource_manager_tags": null,
+            "resource_policies": null,
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/instanceTemplates/batch-20261204",
+            "service_account": [],
+            "shielded_instance_config": [],
+            "tags": null,
+            "terraform_labels": {
+              "goog-terraform-provisioned": "true"
+            },
+            "timeouts": null,
+            "workload_identity_config": []
+          }
+        },
+        {
+          "address": "google_compute_network.shop",
+          "identity": {
+            "name": null,
+            "project": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "shop",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "params": []
+          },
+          "type": "google_compute_network",
+          "values": {
+            "auto_create_subnetworks": false,
+            "delete_bgp_always_compare_med": false,
+            "delete_default_routes_on_create": false,
+            "deletion_policy": "DELETE",
+            "description": null,
+            "enable_ula_internal_ipv6": null,
+            "id": "projects/shop-synthetic/global/networks/shop",
+            "name": "shop",
+            "network_firewall_policy_enforcement_order": "AFTER_CLASSIC_FIREWALL",
+            "network_profile": null,
+            "params": [],
+            "project": "shop-synthetic",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+            "timeouts": null
+          }
+        },
+        {
+          "address": "google_compute_region_backend_service.batch",
+          "identity": {
+            "name": null,
+            "project": null,
+            "region": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "batch",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 1,
+          "sensitive_values": {
+            "backend": [
+              {
+                "custom_metrics": []
+              }
+            ],
+            "cdn_policy": [],
+            "circuit_breakers": [],
+            "connection_tracking_policy": [],
+            "consistent_hash": [],
+            "custom_metrics": [],
+            "failover_policy": [],
+            "ha_policy": [],
+            "health_checks": [],
+            "iap": [],
+            "log_config": [],
+            "network_pass_through_lb_traffic_policy": [],
+            "outlier_detection": [],
+            "params": [],
+            "strong_session_affinity_cookie": [],
+            "tls_settings": []
+          },
+          "type": "google_compute_region_backend_service",
+          "values": {
+            "affinity_cookie_ttl_sec": null,
+            "backend": [
+              {
+                "balancing_mode": "UTILIZATION",
+                "capacity_scaler": null,
+                "custom_metrics": [],
+                "description": "",
+                "group": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/instanceGroups/batch",
+                "max_connections": null,
+                "max_connections_per_endpoint": null,
+                "max_connections_per_instance": null,
+                "max_rate": null,
+                "max_rate_per_endpoint": null,
+                "max_rate_per_instance": null,
+                "max_utilization": null
+              }
+            ],
+            "circuit_breakers": [],
+            "connection_draining_timeout_sec": 300,
+            "connection_tracking_policy": [],
+            "consistent_hash": [],
+            "custom_metrics": [],
+            "deletion_policy": "DELETE",
+            "description": null,
+            "enable_cdn": null,
+            "failover_policy": [],
+            "ha_policy": [],
+            "health_checks": [
+              "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/healthChecks/batch"
+            ],
+            "id": "projects/shop-synthetic/regions/asia-northeast1/backendServices/batch",
+            "ip_address_selection_policy": null,
+            "load_balancing_scheme": "INTERNAL",
+            "locality_lb_policy": null,
+            "name": "batch",
+            "network": null,
+            "network_pass_through_lb_traffic_policy": [],
+            "outlier_detection": [],
+            "params": [],
+            "project": "shop-synthetic",
+            "region": "asia-northeast1",
+            "security_policy": null,
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/backendServices/batch",
+            "strong_session_affinity_cookie": [],
+            "timeouts": null,
+            "tls_settings": []
+          }
+        },
+        {
+          "address": "google_compute_region_health_check.batch",
+          "identity": {
+            "name": null,
+            "project": null,
+            "region": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "batch",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "grpc_health_check": [],
+            "grpc_tls_health_check": [],
+            "http2_health_check": [],
+            "http_health_check": [],
+            "https_health_check": [],
+            "log_config": [],
+            "ssl_health_check": [],
+            "tcp_health_check": [
+              {}
+            ]
+          },
+          "type": "google_compute_region_health_check",
+          "values": {
+            "check_interval_sec": 5,
+            "deletion_policy": "DELETE",
+            "description": null,
+            "grpc_health_check": [],
+            "grpc_tls_health_check": [],
+            "healthy_threshold": 2,
+            "http2_health_check": [],
+            "http_health_check": [],
+            "https_health_check": [],
+            "id": "projects/shop-synthetic/regions/asia-northeast1/healthChecks/batch",
+            "name": "batch",
+            "project": "shop-synthetic",
+            "region": "asia-northeast1",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/healthChecks/batch",
+            "ssl_health_check": [],
+            "tcp_health_check": [
+              {
+                "port": 9000,
+                "port_name": null,
+                "port_specification": null,
+                "proxy_header": "NONE",
+                "request": null,
+                "response": null
+              }
+            ],
+            "timeout_sec": 5,
+            "timeouts": null,
+            "unhealthy_threshold": 2
+          }
+        },
+        {
+          "address": "google_compute_region_instance_group_manager.batch",
+          "mode": "managed",
+          "name": "batch",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "all_instances_config": [],
+            "auto_healing_policies": [],
+            "distribution_policy_zones": [],
+            "instance_flexibility_policy": [],
+            "instance_lifecycle_policy": [],
+            "named_port": [],
+            "resource_policies": [],
+            "standby_policy": [],
+            "stateful_disk": [],
+            "stateful_external_ip": [],
+            "stateful_internal_ip": [],
+            "status": [],
+            "target_size_policy": [],
+            "update_policy": [],
+            "version": [
+              {
+                "target_size": []
+              }
+            ]
+          },
+          "type": "google_compute_region_instance_group_manager",
+          "values": {
+            "all_instances_config": [],
+            "auto_healing_policies": [],
+            "base_instance_name": "batch",
+            "deletion_policy": "DELETE",
+            "description": null,
+            "id": "projects/shop-synthetic/regions/asia-northeast1/instanceGroupManagers/batch",
+            "instance_flexibility_policy": [],
+            "instance_group": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/instanceGroups/batch",
+            "list_managed_instances_results": "PAGELESS",
+            "name": "batch",
+            "named_port": [],
+            "project": "shop-synthetic",
+            "region": "asia-northeast1",
+            "resource_policies": [],
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/instanceGroupManagers/batch",
+            "stateful_disk": [],
+            "stateful_external_ip": [],
+            "stateful_internal_ip": [],
+            "target_pools": null,
+            "target_size": 2,
+            "timeouts": null,
+            "version": [
+              {
+                "instance_template": "projects/shop-synthetic/global/instanceTemplates/batch-20261204",
+                "name": null,
+                "target_size": []
+              }
+            ],
+            "wait_for_instances": false,
+            "wait_for_instances_status": "STABLE"
+          }
+        },
+        {
+          "address": "google_compute_route.proxy",
+          "identity": {
+            "name": null,
+            "project": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "proxy",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "as_paths": [],
+            "params": [],
+            "tags": [
+              false
+            ],
+            "warnings": []
+          },
+          "type": "google_compute_route",
+          "values": {
+            "deletion_policy": "DELETE",
+            "description": null,
+            "dest_range": "0.0.0.0/0",
+            "id": "projects/shop-synthetic/global/routes/egress-proxy",
+            "name": "egress-proxy",
+            "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+            "next_hop_gateway": "default-internet-gateway",
+            "next_hop_ilb": null,
+            "next_hop_instance": null,
+            "next_hop_vpn_tunnel": null,
+            "params": [],
+            "priority": 900,
+            "project": "shop-synthetic",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/routes/egress-proxy",
+            "tags": [
+              "proxy"
+            ],
+            "timeouts": null
+          }
+        },
+        {
+          "address": "google_compute_router.nat",
+          "identity": {
+            "name": null,
+            "project": null,
+            "region": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "nat",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "bgp": [],
+            "md5_authentication_keys": [],
+            "params": []
+          },
+          "type": "google_compute_router",
+          "values": {
+            "bgp": [],
+            "deletion_policy": "DELETE",
+            "description": null,
+            "encrypted_interconnect_router": null,
+            "id": "projects/shop-synthetic/regions/asia-northeast1/routers/nat-router",
+            "md5_authentication_keys": [],
+            "name": "nat-router",
+            "ncc_gateway": null,
+            "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+            "params": [],
+            "project": "shop-synthetic",
+            "region": "asia-northeast1",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/routers/nat-router",
+            "timeouts": null
+          }
+        },
+        {
+          "address": "google_compute_router_nat.nat",
+          "identity": {
+            "name": null,
+            "project": null,
+            "region": null,
+            "router": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "nat",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "drain_nat_ips": [],
+            "endpoint_types": [],
+            "log_config": [],
+            "nat64_subnetwork": [],
+            "nat_ips": [],
+            "rules": [],
+            "subnetwork": [
+              {
+                "secondary_ip_range_names": [],
+                "source_ip_ranges_to_nat": [
+                  false
+                ]
+              }
+            ]
+          },
+          "type": "google_compute_router_nat",
+          "values": {
+            "deletion_policy": "DELETE",
+            "icmp_idle_timeout_sec": 30,
+            "id": "shop-synthetic/asia-northeast1/nat-router/nat",
+            "initial_nat_ips": null,
+            "log_config": [],
+            "max_ports_per_vm": null,
+            "name": "nat",
+            "nat64_subnetwork": [],
+            "nat_ip_allocate_option": "AUTO_ONLY",
+            "project": "shop-synthetic",
+            "region": "asia-northeast1",
+            "router": "nat-router",
+            "rules": [],
+            "source_subnetwork_ip_ranges_to_nat": "LIST_OF_SUBNETWORKS",
+            "source_subnetwork_ip_ranges_to_nat64": null,
+            "subnetwork": [
+              {
+                "name": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/subnetworks/app",
+                "secondary_ip_range_names": [],
+                "source_ip_ranges_to_nat": [
+                  "ALL_IP_RANGES"
+                ]
+              }
+            ],
+            "tcp_established_idle_timeout_sec": 1200,
+            "tcp_time_wait_timeout_sec": 120,
+            "tcp_transitory_idle_timeout_sec": 30,
+            "timeouts": null,
+            "type": "PUBLIC",
+            "udp_idle_timeout_sec": 30
+          }
+        },
+        {
+          "address": "google_compute_subnetwork.app",
+          "identity": {
+            "name": null,
+            "project": null,
+            "region": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "log_config": [],
+            "params": [],
+            "secondary_ip_range": []
+          },
+          "type": "google_compute_subnetwork",
+          "values": {
+            "deletion_policy": "DELETE",
+            "description": null,
+            "id": "projects/shop-synthetic/regions/asia-northeast1/subnetworks/app",
+            "ip_cidr_range": "10.0.0.0/20",
+            "ip_collection": null,
+            "ipv6_access_type": null,
+            "log_config": [],
+            "name": "app",
+            "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+            "params": [],
+            "project": "shop-synthetic",
+            "region": "asia-northeast1",
+            "reserved_internal_range": null,
+            "resolve_subnet_mask": null,
+            "role": null,
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/subnetworks/app",
+            "send_secondary_ip_range_if_empty": null,
+            "timeouts": null
+          }
+        },
+        {
+          "address": "google_compute_subnetwork.web",
+          "identity": {
+            "name": null,
+            "project": null,
+            "region": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "web",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "log_config": [],
+            "params": [],
+            "secondary_ip_range": []
+          },
+          "type": "google_compute_subnetwork",
+          "values": {
+            "deletion_policy": "DELETE",
+            "description": null,
+            "id": "projects/shop-synthetic/regions/asia-northeast1/subnetworks/web",
+            "ip_cidr_range": "10.0.16.0/20",
+            "ip_collection": null,
+            "ipv6_access_type": null,
+            "log_config": [],
+            "name": "web",
+            "network": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/shop",
+            "params": [],
+            "project": "shop-synthetic",
+            "region": "asia-northeast1",
+            "reserved_internal_range": null,
+            "resolve_subnet_mask": null,
+            "role": null,
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/subnetworks/web",
+            "send_secondary_ip_range_if_empty": null,
+            "timeouts": null
+          }
+        },
+        {
+          "address": "google_compute_target_http_proxy.app",
+          "identity": {
+            "name": null,
+            "project": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {},
+          "type": "google_compute_target_http_proxy",
+          "values": {
+            "deletion_policy": "DELETE",
+            "description": null,
+            "http_keep_alive_timeout_sec": null,
+            "id": "projects/shop-synthetic/global/targetHttpProxies/app",
+            "name": "app",
+            "project": "shop-synthetic",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/targetHttpProxies/app",
+            "timeouts": null,
+            "url_map": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/urlMaps/app"
+          }
+        },
+        {
+          "address": "google_compute_url_map.app",
+          "identity": {
+            "name": null,
+            "project": null
+          },
+          "identity_schema_version": 1,
+          "mode": "managed",
+          "name": "app",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "default_custom_error_response_policy": [],
+            "default_route_action": [],
+            "default_url_redirect": [],
+            "header_action": [],
+            "host_rule": [],
+            "path_matcher": [],
+            "test": []
+          },
+          "type": "google_compute_url_map",
+          "values": {
+            "default_custom_error_response_policy": [],
+            "default_route_action": [],
+            "default_service": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/backendServices/app",
+            "default_url_redirect": [],
+            "deletion_policy": "DELETE",
+            "description": null,
+            "header_action": [],
+            "host_rule": [],
+            "id": "projects/shop-synthetic/global/urlMaps/app",
+            "name": "app",
+            "path_matcher": [],
+            "project": "shop-synthetic",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/urlMaps/app",
+            "test": [],
+            "timeouts": null
+          }
+        },
+        {
+          "address": "google_service_networking_connection.sql",
+          "mode": "managed",
+          "name": "sql",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "reserved_peering_ranges": [
+              false
+            ]
+          },
+          "type": "google_service_networking_connection",
+          "values": {
+            "deletion_policy": "DELETE",
+            "id": "projects/shop-synthetic/global/networks/shop:servicenetworking.googleapis.com",
+            "network": "projects/shop-synthetic/global/networks/shop",
+            "project": "shop-synthetic",
+            "reserved_peering_ranges": [
+              "sql-range"
+            ],
+            "service": "servicenetworking.googleapis.com",
+            "timeouts": null,
+            "update_on_creation_fail": null
+          }
+        },
+        {
+          "address": "google_sql_database_instance.cache",
+          "mode": "managed",
+          "name": "cache",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "available_maintenance_versions": [],
+            "clone": [],
+            "dns_names": [],
+            "ip_address": [],
+            "point_in_time_restore_context": [],
+            "replica_configuration": [],
+            "replica_names": [],
+            "replication_cluster": [],
+            "restore_backup_context": [],
+            "root_password": true,
+            "server_ca_cert": true,
+            "settings": [
+              {
+                "active_directory_config": [],
+                "advanced_machine_features": [],
+                "backup_configuration": [],
+                "connection_pool_config": [],
+                "data_cache_config": [],
+                "database_flags": [],
+                "deny_maintenance_period": [],
+                "entraid_config": [],
+                "final_backup_config": [],
+                "insights_config": [],
+                "ip_configuration": [],
+                "location_preference": [
+                  {}
+                ],
+                "maintenance_window": [],
+                "password_validation_policy": [],
+                "read_pool_auto_scale_config": [],
+                "sql_server_audit_config": [],
+                "user_labels": {}
+              }
+            ]
+          },
+          "type": "google_sql_database_instance",
+          "values": {
+            "backupdr_backup": null,
+            "clone": [],
+            "database_version": "MYSQL_8_0",
+            "deletion_policy": "DELETE",
+            "deletion_protection": true,
+            "final_backup_description": null,
+            "id": "audit",
+            "include_replicas_for_major_version_upgrade": null,
+            "name": "audit",
+            "point_in_time_restore_context": [],
+            "project": "shop-synthetic",
+            "public_ip_address": "198.51.100.20",
+            "region": "asia-northeast1",
+            "restore_backup_context": [],
+            "root_password": null,
+            "root_password_wo": null,
+            "root_password_wo_version": null,
+            "self_link": "https://sqladmin.googleapis.com/sql/v1beta4/projects/shop-synthetic/instances/audit",
+            "settings": [
+              {
+                "activation_policy": "ALWAYS",
+                "active_directory_config": [],
+                "advanced_machine_features": [],
+                "auto_upgrade_enabled": null,
+                "availability_type": "ZONAL",
+                "collation": null,
+                "database_flags": [],
+                "deletion_protection_enabled": null,
+                "deny_maintenance_period": [],
+                "disk_autoresize": true,
+                "disk_autoresize_limit": 0,
+                "edition": "ENTERPRISE",
+                "effective_availability_type": "ZONAL",
+                "enable_dataplex_integration": null,
+                "enable_google_ml_integration": null,
+                "entraid_config": [],
+                "final_backup_config": [],
+                "ip_configuration": [
+                  {
+                    "ipv4_enabled": true,
+                    "private_network": null
+                  }
+                ],
+                "location_preference": [
+                  {
+                    "follow_gae_application": null,
+                    "secondary_zone": null,
+                    "zone": "asia-northeast1-b"
+                  }
+                ],
+                "maintenance_window": [],
+                "password_validation_policy": [],
+                "pricing_plan": "PER_USE",
+                "retain_backups_on_delete": null,
+                "sql_server_audit_config": [],
+                "tier": "db-f1-micro",
+                "time_zone": null
+              }
+            ],
+            "switch_transaction_logs_to_cloud_storage_enabled": null,
+            "timeouts": null
+          }
+        },
+        {
+          "address": "google_sql_database_instance.orders",
+          "mode": "managed",
+          "name": "orders",
+          "provider_name": "registry.terraform.io/hashicorp/google",
+          "schema_version": 0,
+          "sensitive_values": {
+            "available_maintenance_versions": [],
+            "clone": [],
+            "dns_names": [],
+            "ip_address": [],
+            "point_in_time_restore_context": [],
+            "replica_configuration": [],
+            "replica_names": [],
+            "replication_cluster": [],
+            "restore_backup_context": [],
+            "root_password": true,
+            "server_ca_cert": true,
+            "settings": [
+              {
+                "active_directory_config": [],
+                "advanced_machine_features": [],
+                "backup_configuration": [],
+                "connection_pool_config": [],
+                "data_cache_config": [],
+                "database_flags": [],
+                "deny_maintenance_period": [],
+                "entraid_config": [],
+                "final_backup_config": [],
+                "insights_config": [],
+                "ip_configuration": [
+                  {
+                    "authorized_networks": [],
+                    "psc_config": []
+                  }
+                ],
+                "location_preference": [
+                  {}
+                ],
+                "maintenance_window": [],
+                "password_validation_policy": [],
+                "read_pool_auto_scale_config": [],
+                "sql_server_audit_config": [],
+                "user_labels": {}
+              }
+            ]
+          },
+          "type": "google_sql_database_instance",
+          "values": {
+            "backupdr_backup": null,
+            "clone": [],
+            "database_version": "POSTGRES_16",
+            "deletion_policy": "DELETE",
+            "deletion_protection": true,
+            "final_backup_description": null,
+            "id": "orders",
+            "include_replicas_for_major_version_upgrade": null,
+            "name": "orders",
+            "point_in_time_restore_context": [],
+            "private_ip_address": "10.10.0.3",
+            "project": "shop-synthetic",
+            "region": "asia-northeast1",
+            "restore_backup_context": [],
+            "root_password": null,
+            "root_password_wo": null,
+            "root_password_wo_version": null,
+            "self_link": "https://sqladmin.googleapis.com/sql/v1beta4/projects/shop-synthetic/instances/orders",
+            "settings": [
+              {
+                "activation_policy": "ALWAYS",
+                "active_directory_config": [],
+                "advanced_machine_features": [],
+                "auto_upgrade_enabled": null,
+                "availability_type": "REGIONAL",
+                "collation": null,
+                "database_flags": [],
+                "deletion_protection_enabled": null,
+                "deny_maintenance_period": [],
+                "disk_autoresize": true,
+                "disk_autoresize_limit": 0,
+                "edition": "ENTERPRISE",
+                "effective_availability_type": "REGIONAL",
+                "enable_dataplex_integration": null,
+                "enable_google_ml_integration": null,
+                "entraid_config": [],
+                "final_backup_config": [],
+                "ip_configuration": [
+                  {
+                    "allocated_ip_range": null,
+                    "authorized_networks": [],
+                    "custom_subject_alternative_names": null,
+                    "enable_private_path_for_google_cloud_services": null,
+                    "ipv4_enabled": false,
+                    "private_network": "projects/shop-synthetic/global/networks/shop",
+                    "psc_config": [],
+                    "server_ca_pool": null,
+                    "server_certificate_rotation_mode": null
+                  }
+                ],
+                "location_preference": [
+                  {
+                    "follow_gae_application": null,
+                    "secondary_zone": "asia-northeast1-b",
+                    "zone": "asia-northeast1-a"
+                  }
+                ],
+                "maintenance_window": [],
+                "password_validation_policy": [],
+                "pricing_plan": "PER_USE",
+                "retain_backups_on_delete": null,
+                "sql_server_audit_config": [],
+                "tier": "db-custom-2-7680",
+                "time_zone": null
+              }
+            ],
+            "switch_transaction_logs_to_cloud_storage_enabled": null,
+            "timeouts": null
+          }
+        }
+      ]
+    }
+  }
+}
