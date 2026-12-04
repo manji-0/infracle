@@ -1,0 +1,182 @@
+# 侵害耐性: 重要なデータへの到達
+
+<!-- constrained-by ./network.md#経路の選び方 -->
+<!-- constrained-by ./language-reference.md#検査 -->
+
+この文書は、攻撃者がいくつのコンポーネントを乗っ取れば重要なデータに届くかを求める検査を定めます。これまでの検査は「止まる」ことを扱いました。この検査は「乗っ取られる」ことを扱います。
+
+## 問い
+
+「インターネットにいる攻撃者は、1 台を乗っ取るだけで注文 DB に接続できるか。できるなら、どの 1 台か」に答えます。
+
+故障の最小カットセットと同じ形で答えます。**最小侵害集合**は、攻撃者がそれをすべて乗っ取れば標的に届き、どの 1 つを除いても届かなくなるコンポーネントの集合です。大きさ 1 の最小侵害集合は、単一の侵害点です。
+
+## 方針
+
+- **届くかどうかは、経路とファイアウォールの両方で決めます。** 経路は [network.md](./network.md#経路の選び方) の規則をそのまま使います。ファイアウォールは、この文書で言語に加えます。
+- **乗っ取った部品は、次の足場になります。** 足場から、経路とファイアウォールが許す部品に接続できます。接続できる部品を乗っ取ることが、1 回の侵害です。
+- **標的に接続できれば、届いたとします。** ファイアウォールが許す接続元は、正規の利用者として認証情報を持つとみなします。認証情報と権限 (IAM) は、後の段で扱います。
+- **分からないものは、届く側に倒します。** 可用性の検査では、分からない冗長性を数えませんでした。この検査では、分からない制限を数えません。ファイアウォールのない部品は、誰からでも接続できるとみなします。ポート、外向きの規則、ネットワーク ACL も読みません。どれも、実際より届きやすく見せる側の近似です。
+- **故障は考えません。** すべての部品と経路が動いている状態で、届くかどうかを調べます。
+
+## 言語への追加
+
+| 追加 | 付く先 | 値 | 意味 |
+|---|---|---|---|
+| 型 `Firewall` | (根の型) | | 接続を受け入れる規則。基本事象にならない。項目は `label`、`allows`、`allowsAll`、`description`、`terraform` |
+| 項目 `allows` | `Firewall` | `Firewall`、`Component`、`Network` の並び | 接続を許す発信元 |
+| 項目 `allowsAll` | `Firewall` | 真偽 | 真なら、すべての発信元を許す。`0.0.0.0/0` を許す規則 |
+| 項目 `guardedBy` | `Component` | `Firewall` の並び | この部品への接続を受け入れる規則。どれか 1 つが許せば許す |
+| 項目 `forwardsTo` | `Component` | `Role` の並び | この部品が受けた要求を、ロールのメンバーに中継する。ロードバランサーとリバースプロキシ |
+| 検査 `resistsCompromise` | | `(Component か Role, n)` | 攻撃者が n 個以下の部品を乗っ取っても、標的に接続できない、というアサーション |
+| チェーンメソッド `.from(N)` | `resistsCompromise` | `Network` | 攻撃者がいるネットワーク。省くと `Internet` という名前のネットワーク |
+
+**発信元の許し方:** ファイアウォール `F` が発信元 `P` を許すのは、次のどれかのときです。
+
+- `F` の `allowsAll` が真。
+- `F` の `allows` に `P` 自身がある。
+- `F` の `allows` に、`P` の `guardedBy` のファイアウォールがある。AWS のセキュリティグループを発信元に書く規則と同じです。`F` 自身を書けば、`F` が守る部品どうしの接続を許します。
+- `F` の `allows` に、`P` が付くネットワーク (`P` が攻撃者の起点なら、そのネットワーク) か、その祖先がある。CIDR を発信元に書く規則と同じです。
+
+`allows: [Internet]` は、`Internet` というネットワークにいる発信元だけを許します。`0.0.0.0/0` は内部の発信元も含むので、`allowsAll: true` と書きます。
+
+**検査が読まないもの:** `allows` と `allowsAll` のないファイアウォールは、何も許しません。`guardedBy` のない部品は、誰からでも接続できます。
+
+### 部品の役割
+
+部品は、攻撃者から見て次の 4 つのどれかです。宣言から決まり、新しい項目は要りません。
+
+| 役割 | 決まり方 | 振る舞い |
+|---|---|---|
+| 中継 | `forwardsTo` がある | 接続できれば、その部品の名で、`forwardsTo` のメンバーに接続できる。乗っ取りの対象にしない (マネージドのロードバランサー) |
+| 経路のホップ | どれかのネットワークの `routes` にホップとして現れる | 乗っ取りの対象にしない。ネットワークの一部として、経路の規則が扱う |
+| 外部 | `scope: "external"` | 乗っ取りの対象にしない。攻撃者の側にある |
+| 乗っ取れる部品 | それ以外 | 接続できれば、1 回の侵害で乗っ取れる。乗っ取ると、自分の `attaches` から次の部品に接続できる |
+
+中継をたどるとき、次の接続の発信元は中継の部品です。ロードバランサーの背後の部品のファイアウォールが、ロードバランサーのセキュリティグループを許していれば、攻撃者はロードバランサーを通って背後に要求を送れます。中継から接続できるのは `forwardsTo` のメンバーだけで、中継の部品の `attaches` のほかの部品には接続しません。
+
+### 接続できる条件
+
+足場 `P` (攻撃者の起点のネットワーク、乗っ取った部品、通った中継) から部品 `X` に接続できるのは、次の両方が成り立つときです。
+
+1. **経路:** `P` のネットワーク (起点ならそれ自身、部品なら `attaches`) のどれかから、`X` の `attaches` のどれかへ、経路の規則で届く。故障は考えないので、道が 1 本あれば届きます。
+2. **ファイアウォール:** `X` に `guardedBy` がないか、そのどれかが `P` を許す。
+
+標的がロールなら、メンバーのどれかに接続できれば届きます。
+
+## 計算
+
+最小侵害集合を、大きさの上限 (`--max-set`、既定 3) まで、正確に求めます。
+
+- 乗っ取れる部品の集合 `S` ごとに、`S` だけを乗っ取ってよいときに攻撃者が着ける足場の閉包を求め、標的に接続できるかを調べます。集合は大きさの小さい順に調べ、すでに見つけた集合を含むものは飛ばします。
+- `resistsCompromise(T, n)` は、大きさ n 以下の最小侵害集合がなければ `met` です。大きさ 0 の集合 (空集合) は、何も乗っ取らずに起点から標的に接続できることを表します。
+- `n` が `--max-set` を超えると、`n` までを調べます。
+
+[試作](../prototype/compromise_proto.py) は、同じ答えを 2 つの独立な方法で求め、一致を確かめます。集合を数え上げる方法と、足場のグラフの単純道を数え上げて、道ごとに乗っ取った部品を集める方法です。
+
+## 診断
+
+| 診断 | 重さ | 条件 |
+|---|---|---|
+| `Unguarded` | 警告 | `resistsCompromise` の検査があり、攻撃者が接続できる乗っ取れる部品に `guardedBy` がない。部品ごとに 1 つ。誰からでも接続できるとみなしたことを知らせる |
+| `NoAttackerOrigin` | エラー | `.from` を省いた `resistsCompromise` があり、`Internet` という名前のネットワークがない |
+| `WrongKind` | エラー | `guardedBy` にファイアウォールでないもの、`forwardsTo` にロールでないもの、`allows` にファイアウォール、部品、ネットワークのどれでもないもの |
+| `InvalidClause` | エラー | `allowsAll: true` と `allows` を両方書いた。`forwardsTo` を持つ部品が、経路のホップでもある |
+
+## コマンド
+
+| コマンド | 出力 |
+|---|---|
+| `infracle compromise MODEL [--max-set N]` | `resistsCompromise` の検査ごとに、最小侵害集合と判定。集合ごとに、攻撃者のたどる道を 1 本 |
+| `infracle verify` | ほかの検査と並べて、`resistsCompromise` の判定 |
+
+出力の例です。
+
+```text
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+warning[Unguarded]: `Metrics` has no `guardedBy`: anyone the routes carry can connect to it
+
+resistsCompromise(Orders, 1) from Internet: unmet
+  minimal compromise sets (size <= 3): 2
+    {AppA}      Internet -> Alb (relay) -> AppA => Orders
+    {AppC}      Internet -> Alb (relay) -> AppC => Orders
+```
+
+## 例で確かめる値
+
+<!-- constrained-by #計算 -->
+
+サンプル `samples/compromise/shop.infra` は、次のモデルです。[試作](../prototype/compromise_proto.py) は同じモデルを Python で持ちます。
+
+```ts
+const Tokyo: Region = { label: "東京" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+const Az2: Zone = { label: "1c", in: Tokyo }
+
+const Internet: Network = { label: "インターネット", routes: { PublicA: Igw, PublicC: Igw } }
+const CorpLan: Network = { label: "社内 LAN", routes: { Vpc: Vpn } }
+const Vpc: Network = { label: "shop VPC", in: Tokyo }
+const PublicA: Network = { label: "public (1a)", in: Az1, partOf: Vpc, routes: { default: Igw } }
+const PublicC: Network = { label: "public (1c)", in: Az2, partOf: Vpc, routes: { default: Igw } }
+const PrivateA: Network = { label: "private (1a)", in: Az1, partOf: Vpc, routes: { default: NatA, CorpLan: Vpn } }
+const PrivateC: Network = { label: "private (1c)", in: Az2, partOf: Vpc, routes: { default: NatC, CorpLan: Vpn } }
+const Vpn: Link = { label: "社内 VPN", type: "vpn", in: Tokyo, between: [Vpc, CorpLan] }
+const Igw: Component = { label: "internet gateway", type: "igw", in: Tokyo, attaches: [Vpc, Internet] }
+const NatA: Component = { label: "NAT (1a)", type: "nat", in: Az1, attaches: [PublicA] }
+const NatC: Component = { label: "NAT (1c)", type: "nat", in: Az2, attaches: [PublicC] }
+
+const AlbSg: Firewall = { label: "alb", allowsAll: true }
+const AppSg: Firewall = { label: "app", allows: [AlbSg] }
+const BastionSg: Firewall = { label: "bastion (社内から SSH)", allows: [CorpLan] }
+const DbSg: Firewall = { label: "db", allows: [AppSg, BastionSg, ReportsSg] }
+const ReportsSg: Firewall = { label: "reports (誤って全開)", allowsAll: true }
+const AuditSg: Firewall = { label: "audit", allows: [BastionSg] }
+
+const AppRole: Role = { label: "app", needs: 1 }
+const Orders: Role = { label: "注文 DB", needs: 1, mode: "failover" }
+const Alb: Component = { label: "ALB", type: "lb", in: Tokyo, attaches: [PublicA, PublicC], guardedBy: [AlbSg], forwardsTo: [AppRole] }
+const AppA: Component = { label: "app (1a)", type: "vm", in: Az1, attaches: [PrivateA], guardedBy: [AppSg], fulfils: [AppRole] }
+const AppC: Component = { label: "app (1c)", type: "vm", in: Az2, attaches: [PrivateC], guardedBy: [AppSg], fulfils: [AppRole] }
+const Bastion: Component = { label: "踏み台", type: "vm", in: Az1, attaches: [PublicA], guardedBy: [BastionSg] }
+const DbA: Component = { label: "DB (1a)", type: "rdbms", in: Az1, attaches: [PrivateA], guardedBy: [DbSg], fulfils: [primary(Orders)] }
+const DbC: Component = { label: "DB (1c)", type: "rdbms", in: Az2, attaches: [PrivateC], guardedBy: [DbSg], fulfils: [Orders] }
+const Reports: Component = { label: "社内レポート", type: "vm", in: Az2, attaches: [PrivateC], guardedBy: [ReportsSg] }
+const Metrics: Component = { label: "メトリクス (FW なし)", type: "vm", in: Az1, attaches: [PrivateA] }
+const Audit: Component = { label: "監査ログ", type: "rdbms", in: Az2, attaches: [PrivateC], guardedBy: [AuditSg] }
+
+resistsCompromise(Orders, 1)
+resistsCompromise(Orders, 1).from(CorpLan)
+resistsCompromise(Metrics, 1)
+resistsCompromise(Reports, 1)
+resistsCompromise(Audit, 3)
+resistsCompromise(Audit, 1).from(CorpLan)
+```
+
+試作の出力です。実装は、これと同じ集合と判定を出すことをテストで確かめます。
+
+```text
+unguarded: Metrics
+resistsCompromise(Orders, 1).from(Internet): unmet  sets: {AppA}, {AppC}
+resistsCompromise(Orders, 1).from(CorpLan): unmet  sets: {AppA}, {AppC}, {Bastion}, {Reports}
+resistsCompromise(Metrics, 1).from(Internet): unmet  sets: {AppA}, {AppC}
+resistsCompromise(Reports, 1).from(Internet): unmet  sets: {AppA}, {AppC}
+resistsCompromise(Audit, 3).from(Internet): met  sets: none
+resistsCompromise(Audit, 1).from(CorpLan): unmet  sets: {Bastion}
+```
+
+- **注文 DB には、app を 1 台乗っ取れば届きます。** 3 層の構成では避けられません。app は正規の利用者として DB に接続するからです。この検査が見つけたいのは、それ以外の道です。
+- **社内からは、踏み台とレポートも単一の侵害点です。** レポートのファイアウォールは全開 (`allowsAll`) ですが、プライベートサブネットにあるので、インターネットからは経路がなく届きません。社内からは VPN で届きます。経路とファイアウォールの両方を見る理由です。
+- **踏み台の SSH は社内からだけなので、インターネットからは踏み台を経由できません。** 監査ログは踏み台からだけ接続を許すので、インターネットから 3 台を乗っ取っても届きません。
+- **メトリクスにはファイアウォールがありません。** app を 1 台乗っ取れば届きます。`Unguarded` の警告が出ます。
+
+## 段階
+
+1. **S1:** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。
+2. **S2:** Terraform からの生成と食い違いの検査。`aws_security_group` とその規則、`google_compute_firewall` (タグとサービスアカウントで対象と発信元を決める)、ロードバランサーの `forwardsTo` (AWS のリスナーのターゲットグループ、GCP のバックエンドサービス、Cloudflare のロール)。GCP の拒否の規則と優先度は、許す側に倒して読みます。
+3. **後の段:** 認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
+
+## 範囲に入れないもの
+
+- 脆弱性があるかどうか。接続できる部品は、乗っ取れるとみなします。
+- 侵害の確率や攻撃にかかる時間。
+- 侵害のあとの可用性 (乗っ取った部品を止める攻撃)。故障のシナリオで書けます。

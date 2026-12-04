@@ -1,0 +1,252 @@
+"""Prototype of the compromise analysis of docs/compromise.md.
+
+The attacker starts on a network (the origin: `Internet` unless a check says `.from(N)`). From a
+position (the origin, a compromised component, or a relay the attacker sends requests through) it
+can connect to a component when (1) the routes carry packets from a network of the position to a
+network of the component, and (2) the component's firewalls admit the position. Compromising a
+component it can connect to is one compromise event. A target is reached when some position can
+connect to it (to any member, for a role).
+
+The minimal compromise sets of a target are computed in two independent ways that must agree:
+
+1. `by_subsets`: for every set of compromisable components of size <= MAX, the closure of what the
+   attacker can reach with exactly those compromised; the minimal sets that reach the target.
+2. `by_paths`: the simple paths of the position graph from the origin to the target; each path's
+   compromised components form a candidate; the minimal candidates.
+
+Run: python3 prototype/compromise_proto.py
+"""
+
+from itertools import combinations
+
+MAX = 3
+
+# ---- the model (samples/compromise/shop.infra) ------------------------------------------------
+
+NETWORKS = {
+    # name: (partOf, routes {key: [hops]})
+    "Internet": (None, {"PublicA": ["Igw"], "PublicC": ["Igw"]}),
+    "CorpLan": (None, {"Vpc": ["Vpn"]}),
+    "Vpc": (None, {}),
+    "PublicA": ("Vpc", {"default": ["Igw"]}),
+    "PublicC": ("Vpc", {"default": ["Igw"]}),
+    "PrivateA": ("Vpc", {"default": ["NatA"], "CorpLan": ["Vpn"]}),
+    "PrivateC": ("Vpc", {"default": ["NatC"], "CorpLan": ["Vpn"]}),
+}
+LINKS = {"Vpn": ("Vpc", "CorpLan")}
+FIREWALLS = {
+    # name: (allowsAll, allows)
+    "AlbSg": (True, []),
+    "AppSg": (False, ["AlbSg"]),
+    "BastionSg": (False, ["CorpLan"]),
+    "DbSg": (False, ["AppSg", "BastionSg", "ReportsSg"]),
+    "ReportsSg": (True, []),
+    "AuditSg": (False, ["BastionSg"]),
+}
+COMPONENTS = {
+    # name: (attaches, guardedBy, forwardsTo, scope)
+    "Igw": (["Vpc", "Internet"], None, None, None),
+    "NatA": (["PublicA"], None, None, None),
+    "NatC": (["PublicC"], None, None, None),
+    "Alb": (["PublicA", "PublicC"], ["AlbSg"], ["AppRole"], None),
+    "AppA": (["PrivateA"], ["AppSg"], None, None),
+    "AppC": (["PrivateC"], ["AppSg"], None, None),
+    "Bastion": (["PublicA"], ["BastionSg"], None, None),
+    "DbA": (["PrivateA"], ["DbSg"], None, None),
+    "DbC": (["PrivateC"], ["DbSg"], None, None),
+    "Reports": (["PrivateC"], ["ReportsSg"], None, None),
+    "Metrics": (["PrivateA"], None, None, None),
+    "Audit": (["PrivateC"], ["AuditSg"], None, None),
+}
+ROLES = {"AppRole": ["AppA", "AppC"], "Orders": ["DbA", "DbC"]}
+CHECKS = [
+    ("Orders", "Internet", 1),
+    ("Orders", "CorpLan", 1),
+    ("Metrics", "Internet", 1),
+    ("Reports", "Internet", 1),
+    ("Audit", "Internet", 3),
+    ("Audit", "CorpLan", 1),
+]
+
+
+# ---- routes (docs/network.md#経路の選び方, reachability only: every element is up) -------------
+
+def ancestors(n):
+    out = []
+    while n is not None:
+        out.append(n)
+        n = NETWORKS[n][0]
+    return out
+
+
+def depth(n):
+    return len(ancestors(n))
+
+
+def candidates(cur, dst):
+    """The routes the rules pick at `cur` toward `dst`: (kind, hops)."""
+    cands = []
+    common = [a for a in ancestors(cur) if a in ancestors(dst)]
+    if common:
+        cands.append((depth(common[0]), ("local", [common[0]])))
+    for key, hops in NETWORKS[cur][1].items():
+        if key == "default":
+            cands.append((0, ("route", hops)))
+        elif key in ancestors(dst):
+            cands.append((depth(key), ("route", hops)))
+    if not cands:
+        return None
+    return max(cands, key=lambda c: c[0])[1]
+
+
+HOPS = {c for n in NETWORKS.values() for hops in n[1].values() for c in hops}
+
+
+def routes_reach(src, dst, seen=()):
+    if src == dst:
+        return True
+    seen = seen + (src,)
+    pick = candidates(src, dst)
+    if pick is None:
+        return False
+    kind, hops = pick
+    nexts = []
+    if kind == "local":
+        nexts = [dst]
+    else:
+        for h in hops:
+            if h in LINKS:
+                a, b = LINKS[h]
+                nexts.append(b if a in ancestors(src) else a)
+            else:
+                nexts += [n for n in COMPONENTS[h][0] if n != src]
+    return any(routes_reach(n, dst, seen) for n in nexts if n not in seen)
+
+
+# ---- positions and firewalls --------------------------------------------------------------------
+
+def networks_of(pos):
+    return [pos] if pos in NETWORKS else COMPONENTS[pos][0]
+
+
+def admits(target, pos):
+    guards = COMPONENTS[target][1]
+    if guards is None:
+        return True
+    for fw in guards:
+        all_, allows = FIREWALLS[fw]
+        if all_:
+            return True
+        for a in allows:
+            if a in NETWORKS and any(a in ancestors(n) for n in networks_of(pos)):
+                return True
+            if pos in COMPONENTS and (a == pos or a in (COMPONENTS[pos][1] or [])):
+                return True
+    return False
+
+
+def can_connect(pos, target):
+    return admits(target, pos) and any(
+        routes_reach(s, d) for s in networks_of(pos) for d in COMPONENTS[target][0])
+
+
+def relay(c):
+    return COMPONENTS[c][2] is not None
+
+
+def compromisable(c):
+    return not relay(c) and c not in HOPS and COMPONENTS[c][3] != "external"
+
+
+def members(target):
+    return ROLES.get(target, [target])
+
+
+def forwards(c):
+    return [m for r in COMPONENTS[c][2] for m in ROLES[r]]
+
+
+def edges(pos, relayed_from=None):
+    """Where the attacker can go from `pos`: (next position, is a compromise)."""
+    out = []
+    targets = forwards(pos) if relayed_from else COMPONENTS
+    for c in targets:
+        if c == pos or not can_connect(pos, c):
+            continue
+        if relay(c) and not relayed_from:
+            out.append((("relay", c), False))
+        elif compromisable(c):
+            out.append((c, True))
+    return out
+
+
+def reached(target, pos):
+    return any(can_connect(p, m) for p in [pos] for m in members(target))
+
+
+# ---- 1: subsets ---------------------------------------------------------------------------------
+
+def closure(origin, allowed):
+    positions, frontier = {origin}, [origin]
+    while frontier:
+        p = frontier.pop()
+        name, via = (p[1], True) if isinstance(p, tuple) else (p, False)
+        for nxt, comp in edges(name, via):
+            if comp and nxt not in allowed:
+                continue
+            if nxt not in positions:
+                positions.add(nxt)
+                frontier.append(nxt)
+    return positions
+
+
+def hits(target, positions):
+    for p in positions:
+        name, via = (p[1], True) if isinstance(p, tuple) else (p, False)
+        pool = forwards(name) if via else [c for c in COMPONENTS]
+        if any(m in pool and can_connect(name, m) for m in members(target)):
+            return True
+    return False
+
+
+def by_subsets(target, origin):
+    comps = sorted(c for c in COMPONENTS if compromisable(c))
+    found = []
+    for k in range(0, MAX + 1):
+        for s in combinations(comps, k):
+            if any(set(f) <= set(s) for f in found):
+                continue
+            if hits(target, closure(origin, set(s))):
+                found.append(s)
+    return sorted(found, key=lambda s: (len(s), s))
+
+
+# ---- 2: simple paths ----------------------------------------------------------------------------
+
+def by_paths(target, origin):
+    cands = set()
+
+    def walk(pos, comp, seen):
+        name, via = (pos[1], True) if isinstance(pos, tuple) else (pos, False)
+        pool = forwards(name) if via else list(COMPONENTS)
+        if any(m in pool and can_connect(name, m) for m in members(target)):
+            cands.add(tuple(sorted(comp)))
+        for nxt, is_comp in edges(name, via):
+            if nxt in seen:
+                continue
+            walk(nxt, comp + ([nxt] if is_comp else []), seen | {nxt})
+
+    walk(origin, [], {origin})
+    minimal = [c for c in cands if not any(set(o) < set(c) for o in cands)]
+    return sorted((c for c in minimal if len(c) <= MAX), key=lambda s: (len(s), s))
+
+
+if __name__ == "__main__":
+    unguarded = sorted(c for c in COMPONENTS if compromisable(c) and COMPONENTS[c][1] is None)
+    print("unguarded:", ", ".join(unguarded))
+    for target, origin, k in CHECKS:
+        a, b = by_subsets(target, origin), by_paths(target, origin)
+        assert a == b, (target, origin, a, b)
+        verdict = "met" if all(len(s) > k for s in a) else "unmet"
+        sets = ", ".join("{" + ", ".join(s) + "}" for s in a) or "none"
+        print(f"resistsCompromise({target}, {k}).from({origin}): {verdict}  sets: {sets}")
