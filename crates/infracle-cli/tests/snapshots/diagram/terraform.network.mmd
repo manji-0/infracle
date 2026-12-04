@@ -21,11 +21,18 @@ flowchart LR
     end
     LbAlb["LbAlb<br/>aws_lb.alb"]
   end
+  subgraph VpnGatewayVgw["VpnGatewayVgw<br/>aws_vpn_gateway.vgw"]
+    subgraph Cidr192_168_0_0_16["Cidr192_168_0_0_16<br/>192.168.0.0/16"]
+    end
+    subgraph CustomerGatewayOnprem["CustomerGatewayOnprem<br/>aws_customer_gateway.onprem"]
+    end
+  end
   InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
   InternetGatewayIgw --- VpcShop
   InternetGatewayIgw --- Internet
   LbAlb --- SubnetPublicA
   LbAlb --- SubnetPublicC
+  VpcShop <-->|"VpnConnectionOnprem (ApNortheast1)"| CustomerGatewayOnprem
   Internet -.->|"SubnetPublicA, SubnetPublicC"| InternetGatewayIgw
   SubnetPrivateA -.->|default| NatGatewayNatA
   SubnetPrivateC -.->|default| NatGatewayNatC

@@ -1,0 +1,65 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: ApNortheast1 (App2ToLedger, DataToApp, SharedToApp, ToBranch, ToData, ToLedger, ToPartner, ToShared), ApNortheast1a (App2ToLedger, DataToApp, SharedToApp, ToBranch, ToData, ToLedger, ToPartner, ToShared), Ec2TransitGatewayHub (SharedToApp, ToShared), VpcPeeringConnectionData (DataToApp, ToData), VpcPeeringConnectionPartner (ToPartner), VpnConnectionApp2 (App2ToLedger), VpnConnectionOsaka (ToBranch)
+  subgraph VpcApp["VpcApp<br/>aws_vpc.app"]
+    subgraph SubnetAppA["SubnetAppA<br/>aws_subnet.app[#quot;a#quot;]"]
+      InstanceApp["InstanceApp<br/>aws_instance.app"]
+    end
+    subgraph SubnetAppC["SubnetAppC<br/>aws_subnet.app[#quot;c#quot;]"]
+    end
+  end
+  subgraph VpcApp2["VpcApp2<br/>aws_vpc.app2"]
+    subgraph SubnetApp2["SubnetApp2<br/>aws_subnet.app2"]
+      App2Host["App2Host<br/>app2"]
+    end
+  end
+  subgraph VpcData["VpcData<br/>aws_vpc.data"]
+    subgraph SubnetData["SubnetData<br/>aws_subnet.data"]
+      DataHost["DataHost<br/>data"]
+    end
+  end
+  subgraph VpcShared["VpcShared<br/>aws_vpc.shared"]
+    subgraph SubnetShared["SubnetShared<br/>aws_subnet.shared"]
+      SharedHost["SharedHost<br/>shared"]
+    end
+  end
+  subgraph VpnGatewayVgw["VpnGatewayVgw<br/>aws_vpn_gateway.vgw"]
+    subgraph Cidr192_168_0_0_16["Cidr192_168_0_0_16<br/>192.168.0.0/16"]
+      Ledger["Ledger<br/>台帳 (社内)"]
+    end
+    subgraph Cidr172_16_0_0_12["Cidr172_16_0_0_12<br/>172.16.0.0/12"]
+      Branch["Branch<br/>支店 (172.16.0.0/12)"]
+    end
+    subgraph CustomerGatewayOsaka["CustomerGatewayOsaka<br/>aws_customer_gateway.osaka"]
+    end
+    subgraph CustomerGatewayTokyo["CustomerGatewayTokyo<br/>aws_customer_gateway.tokyo"]
+    end
+  end
+  subgraph PeerVpcVpc0partner["PeerVpcVpc0partner<br/>vpc-0partner"]
+    Partner["Partner<br/>取引先の VPC"]
+  end
+  Ec2TransitGatewayHub["Ec2TransitGatewayHub<br/>aws_ec2_transit_gateway.hub"]
+  Ec2TransitGatewayHub --- SubnetAppA
+  Ec2TransitGatewayHub --- SubnetAppC
+  Ec2TransitGatewayHub --- SubnetShared
+  VpcApp2 <-->|"VpnConnectionApp2 (ApNortheast1)"| CustomerGatewayTokyo
+  VpcApp <-->|"VpnConnectionBackup (ApNortheast1)"| CustomerGatewayTokyo
+  VpcApp <-->|"VpnConnectionOsaka (ApNortheast1)"| CustomerGatewayOsaka
+  VpcApp <-->|"VpnConnectionTokyo (ApNortheast1)"| CustomerGatewayTokyo
+  VpcApp <-->|"DxConnectionTy2 (DxLocationEqTY2)"| VpnGatewayVgw
+  VpcApp <-->|"VpcPeeringConnectionData (ApNortheast1)"| VpcData
+  VpcApp <-->|"VpcPeeringConnectionPartner (ApNortheast1)"| PeerVpcVpc0partner
+  SubnetAppA -.->|VpcShared| Ec2TransitGatewayHub
+  SubnetAppC -.->|VpcShared| Ec2TransitGatewayHub
+  SubnetShared -.->|VpcApp| Ec2TransitGatewayHub
+  InstanceApp ==>|ToLedger| Ledger
+  InstanceApp ==>|ToBranch| Branch
+  InstanceApp ==>|ToData| DataHost
+  InstanceApp ==>|ToPartner| Partner
+  InstanceApp ==>|ToShared| SharedHost
+  SharedHost ==>|SharedToApp| InstanceApp
+  DataHost ==>|DataToApp| InstanceApp
+  App2Host ==>|App2ToLedger| Ledger
+  classDef spof stroke:#c00,stroke-width:3px
+  class Ec2TransitGatewayHub spof
+  linkStyle 3,5,8,9 stroke:#c00,stroke-width:3px
