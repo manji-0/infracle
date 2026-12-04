@@ -7,10 +7,15 @@
 use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::model::*;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The most paths one flow may have. A flow with more is an error.
 pub const PATH_LIMIT: usize = 1024;
+
+/// The most moves the search of one flow makes. A search that needs more is an error, as one
+/// that finds more paths is: route tables that branch this much and end nowhere would
+/// otherwise keep the search going for as long as it takes.
+pub const WALK_LIMIT: usize = 1 << 20;
 
 /// `n`, the network it is part of, and so on up. `finish` breaks every `partOf` cycle before
 /// anything calls this.
@@ -103,7 +108,7 @@ fn next_networks(model: &Model, hop: Hop, from: NetworkId) -> Vec<NetworkId> {
     }
 }
 
-/// Every simple path between two ends, and where the search ran out.
+/// What a search for the paths of a flow found, and where it ran out.
 #[derive(Debug, Default)]
 pub struct Found {
     pub paths: Vec<Path>,
@@ -111,22 +116,35 @@ pub struct Found {
     pub dead_ends: BTreeSet<NetworkId>,
     /// There are more than [`PATH_LIMIT`] paths. `paths` holds the first ones.
     pub over_limit: bool,
+    /// The search made more than [`WALK_LIMIT`] moves and stopped.
+    pub over_budget: bool,
 }
 
-/// Every simple path from `from` to `to`, for each pair of a network `from` is on and one `to`
-/// is on, found by following the route tables from the start until the destination is
-/// reached. A path never crosses a network twice.
+/// Every simple path between two ends, and where the search ran out.
+///
+/// A network is only entered when the destination can be reached from it by some way of
+/// following the route tables, ignoring the networks already crossed. The networks that cannot
+/// are not walked: the ones where routing ends from there are the dead ends.
 pub fn find_paths(model: &Model, from: Endpoint, to: Endpoint) -> Found {
     let mut walker = Walker {
         model,
         target: NetworkId(0),
         found: Found::default(),
+        next: HashMap::new(),
+        reaches: HashSet::new(),
+        sinks: HashMap::new(),
+        moves: 0,
     };
     let targets = model.endpoint_networks(to);
     for start in model.endpoint_networks(from) {
         for &target in &targets {
-            walker.target = target;
-            walker.walk(&mut vec![start], &mut Vec::new());
+            walker.aim(target);
+            if walker.reaches.contains(&start) {
+                walker.walk(&mut vec![start], &mut Vec::new());
+            } else {
+                let ends = walker.sinks_from(start);
+                walker.found.dead_ends.extend(ends);
+            }
         }
     }
     walker.found
@@ -136,9 +154,79 @@ struct Walker<'m> {
     model: &'m Model,
     target: NetworkId,
     found: Found,
+    /// Where a packet bound for `target` can go from each network, whatever it crossed before.
+    next: HashMap<NetworkId, Vec<NetworkId>>,
+    /// The networks from which `target` can be reached along `next`.
+    reaches: HashSet<NetworkId>,
+    /// The networks routing ends at when it starts from a network, memoised.
+    sinks: HashMap<NetworkId, Vec<NetworkId>>,
+    moves: usize,
 }
 
 impl Walker<'_> {
+    /// Works out where packets bound for `target` can go from every network, and which
+    /// networks can reach it.
+    fn aim(&mut self, target: NetworkId) {
+        self.target = target;
+        self.sinks.clear();
+        self.next.clear();
+        for n in 0..self.model.networks.len() {
+            let at = NetworkId(n as u32);
+            let successors = match choose(self.model, at, target) {
+                None | Some(Choice::Deliver) => Vec::new(),
+                Some(Choice::Local(_)) => vec![target],
+                Some(Choice::Route(route)) => route
+                    .hops
+                    .iter()
+                    .flat_map(|rh| next_networks(self.model, rh.hop, at))
+                    .collect(),
+            };
+            self.next.insert(at, successors);
+        }
+        let mut before: HashMap<NetworkId, Vec<NetworkId>> = HashMap::new();
+        for (&n, successors) in &self.next {
+            for &m in successors {
+                before.entry(m).or_default().push(n);
+            }
+        }
+        self.reaches = HashSet::from([target]);
+        let mut stack = vec![target];
+        while let Some(n) = stack.pop() {
+            for &m in before.get(&n).into_iter().flatten() {
+                if self.reaches.insert(m) {
+                    stack.push(m);
+                }
+            }
+        }
+    }
+
+    /// The networks, reachable from `n`, where routing to the target ends: no entry fits, or
+    /// nothing leads on. When `n` is in a cycle that leads nowhere, `n` itself.
+    fn sinks_from(&mut self, n: NetworkId) -> Vec<NetworkId> {
+        if let Some(hit) = self.sinks.get(&n) {
+            return hit.clone();
+        }
+        let mut seen = HashSet::from([n]);
+        let mut stack = vec![n];
+        let mut ends = Vec::new();
+        while let Some(at) = stack.pop() {
+            let successors = &self.next[&at];
+            if successors.is_empty() && at != self.target {
+                ends.push(at);
+            }
+            for &m in successors {
+                if seen.insert(m) {
+                    stack.push(m);
+                }
+            }
+        }
+        if ends.is_empty() {
+            ends.push(n);
+        }
+        self.sinks.insert(n, ends.clone());
+        ends
+    }
+
     fn finish_path(&mut self, networks: &[NetworkId], steps: &[Step]) {
         if self.found.paths.len() == PATH_LIMIT {
             self.found.over_limit = true;
@@ -151,7 +239,11 @@ impl Walker<'_> {
     }
 
     fn walk(&mut self, networks: &mut Vec<NetworkId>, steps: &mut Vec<Step>) {
-        if self.found.over_limit {
+        self.moves += 1;
+        if self.moves > WALK_LIMIT {
+            self.found.over_budget = true;
+        }
+        if self.found.over_limit || self.found.over_budget {
             return;
         }
         let at = *networks.last().expect("a path has a start");
@@ -179,6 +271,11 @@ impl Walker<'_> {
                             continue;
                         }
                         moved = true;
+                        if !self.reaches.contains(&next) {
+                            let ends = self.sinks_from(next);
+                            self.found.dead_ends.extend(ends);
+                            continue;
+                        }
                         networks.push(next);
                         steps.push(Step::Hop(rh.hop));
                         self.walk(networks, steps);
@@ -223,6 +320,15 @@ pub(crate) fn finish(model: &mut Model, diags: &mut Vec<Diagnostic>, broken: boo
                     "flow `{}` has at least {} paths; a flow may have at most {PATH_LIMIT}",
                     flow.name,
                     PATH_LIMIT + 1
+                ),
+            ));
+        } else if found.over_budget {
+            diags.push(Diagnostic::new(
+                Code::PathLimit,
+                flow.span,
+                format!(
+                    "flow `{}` needs more than {WALK_LIMIT} moves to search its paths; its route tables branch too much",
+                    flow.name
                 ),
             ));
         } else if found.paths.is_empty() {

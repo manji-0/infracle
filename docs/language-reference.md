@@ -387,7 +387,7 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `NotAttached` | エラー | 接続の端点か、経路のホップのコンポーネントに `attaches` がない。コンポーネントごとに 1 回 |
 | `LinkNotAttached` | エラー | 経路表のホップの回線が、そのネットワークにもその祖先にも付いていない。位置は経路表のその名前 |
 | `PartOfCycle` | エラー | `partOf` が循環する。`A -> B -> A` と経路を出す。位置は宣言の最初のネットワーク |
-| `PathLimit` | エラー | 1 つの接続の道が 1024 本を超える。メッセージは本数の下限 (`at least 1025 paths`) |
+| `PathLimit` | エラー | 1 つの接続の道が 1024 本を超える。メッセージは本数の下限 (`at least 1025 paths`)。道を探す手数が 2^20 を超えるときも同じコードで、メッセージは手数の上限を示す |
 | `RoleUnderfilled` | エラー | `needs` がメンバー数を超えるロール |
 | `PrimaryMissing` | エラー | `mode: "failover"` なのに `primary` を付けたメンバーがないロール |
 | `PrimaryAmbiguous` | エラー | `primary` を付けたメンバーが 2 つ以上あるロール |

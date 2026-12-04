@@ -563,8 +563,9 @@ fn part_of_cycles_are_reported_once_in_declaration_order() {
     assert_eq!(found[0], (Code::PartOfCycle, "Vpc -> Vpc".to_string()));
 }
 
-/// A chain of `stages` hops, each a pair of gateways: 2^stages paths from `N0` to the last.
-fn ladder(stages: usize) -> String {
+/// A chain of `stages` hops, each a pair of gateways: 2^stages paths from `N0` to the last, and
+/// a flow `Chain` from `N0` to `to`.
+fn ladder_to(stages: usize, to: &str) -> String {
     let mut text = String::from("module t\n");
     for i in 0..=stages {
         if i < stages {
@@ -584,8 +585,13 @@ fn ladder(stages: usize) -> String {
             );
         }
     }
-    text += &format!("const Chain: Flow = {{ label: \"c\", from: N0, to: N{stages} }}\n");
+    text += "const Iso: Network = { label: \"iso\" }\n";
+    text += &format!("const Chain: Flow = {{ label: \"c\", from: N0, to: {to} }}\n");
     text
+}
+
+fn ladder(stages: usize) -> String {
+    ladder_to(stages, &format!("N{stages}"))
 }
 
 #[test]
@@ -600,6 +606,65 @@ fn a_flow_may_have_1024_paths_and_not_more() {
     assert_eq!(
         over[0].1,
         "flow `Chain` has at least 1025 paths; a flow may have at most 1024"
+    );
+}
+
+#[test]
+fn a_ladder_that_leads_nowhere_is_unreachable_at_once() {
+    // 2^40 ways to walk the ladder, none of which ends at an isolated network: the search must
+    // see that the destination cannot be reached, not try every way.
+    let found = errors(&ladder_to(40, "Iso"));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, Code::Unreachable);
+    assert_eq!(
+        found[0].1,
+        "flow `Chain` has no path: routing runs out at N40 on the way to Iso"
+    );
+}
+
+/// `N0` reaches `T` at once and also through a ladder of `stages` hops that ends back at `N0`:
+/// one path, and 2^stages walks that end at a network already crossed.
+fn ladder_back(stages: usize) -> String {
+    let mut text = String::from("module t\nconst T: Network = { label: \"t\" }\n");
+    text += "const N0: Network = { label: \"n\", routes: { T: [Gt, Ga1, Gb1] } }\n";
+    for i in 1..=stages {
+        let hops = if i < stages {
+            format!("[Ga{n}, Gb{n}]", n = i + 1)
+        } else {
+            "Back".to_string()
+        };
+        text += &format!("const N{i}: Network = {{ label: \"n\", routes: {{ T: {hops} }} }}\n");
+    }
+    text += "const Gt: Component = { label: \"g\", type: \"igw\", scope: \"external\", attaches: [N0, T] }\n";
+    for i in 1..=stages {
+        for side in ["a", "b"] {
+            text += &format!(
+                "const G{side}{i}: Component = {{ label: \"g\", type: \"igw\", scope: \"external\", attaches: [N{}, N{i}] }}\n",
+                i - 1
+            );
+        }
+    }
+    text += &format!(
+        "const Back: Component = {{ label: \"b\", type: \"igw\", scope: \"external\", attaches: [N{stages}, N0] }}\n"
+    );
+    text += "const Chain: Flow = { label: \"c\", from: N0, to: T }\n";
+    text
+}
+
+#[test]
+fn a_search_that_makes_too_many_moves_is_a_path_limit_error() {
+    // A few stages are searched in full: the one path through `Gt` is found.
+    let small = ladder_back(6);
+    assert_eq!(errors(&small), []);
+    assert_eq!(path_lines(&small, "Chain"), ["N0 -> Gt -> T"]);
+    // 2^22 walks that all end at N0 exceed the budget, though no path is lost to a limit.
+    let found = errors(&ladder_back(22));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, Code::PathLimit);
+    assert!(
+        found[0].1.contains("moves to search its paths"),
+        "{}",
+        found[0].1
     );
 }
 
@@ -1106,4 +1171,86 @@ fn a_flow_holds_no_data_so_meets_rpo_finds_no_data_role_through_it() {
         line_starting(&lines, "meetsRpo(Svc, Cut)"),
         "meetsRpo(Svc, Cut): not decided (NoDataRole)"
     );
+}
+
+#[test]
+fn the_prototypes_first_model_as_written_has_a_route_through_a_link_attached_elsewhere() {
+    // The prototype's model 1 gives PrivateB the route `OnPrem: [Dx1, Dx2]`, but both circuits
+    // are attached to PrivateA: the language rejects the route, so LedgerB is never searched
+    // for a path. samples/network/shop-network.infra leaves that route out.
+    let text = sample_text(TY2).edit(
+        "const PrivateB: Network = { label: \"private (1c)\", in: Az2, partOf: Vpc,\n  routes: { default: NatB } }",
+        "const PrivateB: Network = { label: \"private (1c)\", in: Az2, partOf: Vpc,\n  routes: { default: NatB, OnPrem: [Dx1, Dx2] } }",
+    ) + "const LedgerB: Flow = { label: \"app (1c) → 台帳\", from: App2, to: Ledger }\n";
+    let found = errors(&text);
+    let codes: Vec<Code> = found.iter().map(|(c, _)| *c).collect();
+    assert_eq!(
+        codes,
+        [Code::LinkNotAttached, Code::LinkNotAttached],
+        "{found:?}"
+    );
+    assert!(
+        found[0].1.contains("`Dx1`") && found[1].1.contains("`Dx2`"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn destroying_a_link_or_a_network_stops_it_and_loses_no_data() {
+    let text = "module t
+const X: Network = { label: \"x\", estimate: 99, maxRepair: 3h, routes: { Y: L } }
+const Y: Network = { label: \"y\", partOf: Hub }
+const Hub: Network = { label: \"hub\", estimate: 99.9, maxRepair: 5h }
+const L: Link = { label: \"l\", estimate: 99, maxRepair: 4h, between: [X, Y] }
+const A: Component = { label: \"a\", type: \"vm\", scope: \"external\", attaches: [X] }
+const B: Component = { label: \"b\", type: \"vm\", scope: \"external\", attaches: [Y] }
+const F: Flow = { label: \"f\", from: A, to: B }
+const Db: Role = { label: \"db\", needs: 1, replication: \"none\" }
+const Dbc: Component = { label: \"dbc\", type: \"rdbms\", scope: \"external\", estimate: 99, fulfils: Db, requires: [F] }
+const Svc: Service = { label: \"svc\", slo: 99, window: 30d, rto: 6h, rpo: 5m, requires: [Db] }
+const KillLink: Scenario = { label: \"kl\", destroys: [L] }
+const KillNet: Scenario = { label: \"kn\", destroys: [Hub] }
+const KillBoth: Scenario = { label: \"kb\", destroys: [L, X] }
+survives(Svc, KillLink)
+survives(F, KillNet)
+meetsRto(Svc, KillLink)
+meetsRto(Svc, KillNet)
+meetsRto(Svc, KillBoth)
+meetsRpo(Svc, KillLink)
+meetsRpo(Svc, KillNet)
+";
+    let lines = verify_lines(text, &[]);
+    for (prefix, want) in [
+        ("survives(Svc, KillLink)", "survives(Svc, KillLink): unmet  [down]"),
+        ("survives(F, KillNet)", "survives(F, KillNet): unmet  [down]"),
+        (
+            "meetsRto(Svc, KillLink)",
+            "meetsRto(Svc, KillLink): met  (recovers at 4h by repair of L via Db -> Dbc -> F; objective 6h)",
+        ),
+        (
+            "meetsRto(Svc, KillNet)",
+            "meetsRto(Svc, KillNet): met  (recovers at 5h by repair of Hub via Db -> Dbc -> F -> Y; objective 6h)",
+        ),
+        // The circuit takes 4h and the network X 3h: the later one decides.
+        (
+            "meetsRto(Svc, KillBoth)",
+            "meetsRto(Svc, KillBoth): met  (recovers at 4h by repair of L via Db -> Dbc -> F; objective 6h)",
+        ),
+        (
+            "meetsRpo(Svc, KillLink)",
+            "meetsRpo(Svc, KillLink): met  (loss 0s: Db waits for the repair of its only copy; objective 5m)",
+        ),
+    ] {
+        assert_eq!(line_starting(&lines, prefix), want);
+    }
+}
+
+#[test]
+fn network_link_and_flow_are_names_of_built_in_types() {
+    for name in ["Network", "Link", "Flow"] {
+        let text = format!(
+            "const Az: Zone = {{ label: \"z\", estimate: 99 }}\nconst {name}: Component = {{ label: \"x\", type: \"vm\", in: Az }}\n"
+        );
+        assert_eq!(error_codes(&text), [Code::NameOverlap], "{name}");
+    }
 }
