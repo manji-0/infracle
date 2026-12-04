@@ -544,7 +544,7 @@ fn model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, String) {
 #[test]
 fn drift_compares_by_address_so_the_names_and_the_order_do_not_matter() {
     let (_dir, model) = model_with(|text| {
-        let text = text.replace("SubnetPrivateA", "PrivA");
+        let text = text.edit("SubnetPrivateA", "PrivA");
         // The order of a list is the order a state happens to list it in.
         text.edit(
             "attaches: [SubnetPublicA, SubnetPublicC]",
@@ -568,9 +568,10 @@ fn what_the_generator_does_not_make_is_the_models_own() {
 }
 
 #[test]
-fn a_declaration_without_an_address_is_not_read() {
+fn a_declaration_without_an_address_is_not_read_and_its_resource_is_the_one_finding() {
     // The subnet drops its address and is given the wrong zone. Nothing ties it to a resource,
-    // so its zone is not compared; the resource is reported as one the model does not write.
+    // so its zone is not compared, and the NAT gateway and the load balancer that attach to the
+    // resource are not reported either: the resource no declaration writes is the one cause.
     let (_dir, model) = model_with(|text| {
         let old = "const SubnetPublicC: Subnet = { label: \"aws_subnet.public[\\\"c\\\"]\", in: ApNortheast1c, partOf: VpcShop, routes: { default: InternetGatewayIgw }, terraform: \"aws_subnet.public[\\\"c\\\"]\" }";
         text.edit(
@@ -579,19 +580,14 @@ fn a_declaration_without_an_address_is_not_read() {
         )
     });
     let run = drift_with(&model, &fixture_state());
+    assert_eq!(run.code, 1, "{}", run.stdout);
     let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
     assert!(
-        found
-            .iter()
-            .any(|l| l.contains("warning[DriftUnmodeled]")
-                && l.contains("`aws_subnet.public[\"c\"]`")),
+        found[0].contains("warning[DriftUnmodeled]")
+            && found[0].contains("`aws_subnet.public[\"c\"]`"),
         "{}",
-        run.stdout
-    );
-    assert!(
-        found.iter().all(|l| !l.contains("`SubnetPublicC` differs")),
-        "{}",
-        run.stdout
+        found[0]
     );
 }
 

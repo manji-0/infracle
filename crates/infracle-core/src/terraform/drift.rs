@@ -41,14 +41,15 @@ struct View {
 }
 
 impl View {
-    /// The addresses of the declarations the state does not have are not compared here: the
-    /// missing declaration is the one finding of their cause.
-    fn without(mut self, missing: &BTreeSet<Address>) -> View {
-        if self.part_of.as_ref().is_some_and(|a| missing.contains(a)) {
+    /// The references to `apart` are not compared. For the model, `apart` is the addresses the
+    /// state does not have: the missing declaration is the one finding of their cause. For the
+    /// state, it is the resources no declaration writes: the `DriftUnmodeled` warning is.
+    fn without(mut self, apart: &BTreeSet<Address>) -> View {
+        if self.part_of.as_ref().is_some_and(|a| apart.contains(a)) {
             self.part_of = None;
         }
-        self.attaches.retain(|a| !missing.contains(a));
-        self.default_hops.retain(|a| !missing.contains(a));
+        self.attaches.retain(|a| !apart.contains(a));
+        self.default_hops.retain(|a| !apart.contains(a));
         self
     }
 
@@ -298,6 +299,16 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         .map(|t| t.address.clone())
         .collect();
 
+    let written: BTreeSet<&Address> = tracked.iter().map(|t| &t.address).collect();
+    // The resources of a declaring type that no declaration writes. The model cannot name
+    // them, so a reference to one from a resource that is written is not a difference.
+    let unwritten: BTreeSet<Address> = state
+        .resources
+        .iter()
+        .filter(|r| declares_type(&r.tf_type) && !written.contains(&r.address))
+        .map(|r| r.address.clone())
+        .collect();
+
     let mut findings = Vec::new();
     for t in &tracked {
         let at = quoted(t.address.as_str());
@@ -335,7 +346,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
             .view
             .clone()
             .without(&missing)
-            .differences(&state_view(&skeleton, decl));
+            .differences(&state_view(&skeleton, decl).without(&unwritten));
         if !differences.is_empty() {
             findings.push(Finding {
                 code: Code::DriftMismatch,
@@ -349,9 +360,8 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         }
     }
 
-    let written: BTreeSet<&Address> = tracked.iter().map(|t| &t.address).collect();
     for r in &state.resources {
-        if declares_type(&r.tf_type) && !written.contains(&r.address) {
+        if unwritten.contains(&r.address) {
             findings.push(Finding {
                 code: Code::DriftUnmodeled,
                 span: None,
