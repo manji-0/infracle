@@ -1,0 +1,29 @@
+// Built-in types of the `cloudflare` module, loaded by `import { ... } from "cloudflare"`.
+//
+// Only `export interface` declarations belong here. Each interface carries `source` (the URL of the
+// vendor's SLA page it was read from) and `asOf` (the date it was read). See
+// docs/presets.md for which fields a preset may hold, and docs/cloudflare.md for why these three.
+
+module cloudflare
+
+export interface BusinessProxy extends Component {
+  label = "Cloudflare ゾーン (Business プラン)"
+  type: "cdn"
+  sla = 100
+  source = "https://www.cloudflare.com/business-sla/"
+  asOf = "2026-12-04"
+}
+export interface EnterpriseProxy extends Component {
+  label = "Cloudflare ゾーン (Enterprise プラン)"
+  type: "cdn"
+  sla = 100
+  source = "https://www.cloudflare.com/enterprise_support_sla/"
+  asOf = "2026-12-04"
+}
+export interface R2 extends Component {
+  label = "R2 (SLA は Enterprise の契約でだけ付く場合がある)"
+  type: "object_store"
+  sla = 99.9
+  source = "https://www.cloudflare.com/r2-service-level-agreement/"
+  asOf = "2026-12-04"
+}

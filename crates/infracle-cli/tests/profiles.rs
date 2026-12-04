@@ -340,7 +340,7 @@ const Bad{child}: {child} = {{ label: \"bad\", in: {zone}, partOf: Plain }}
 /// another (exactly one, `ConstraintViolation`, on its own line).
 #[test]
 fn every_type_constraint_rejects_another_type() {
-    for module in ["aws", "gcp"] {
+    for (module, at_least) in [("aws", 21), ("gcp", 21), ("cloudflare", 3)] {
         let typed: Vec<(Listed, String)> = listed(module)
             .into_iter()
             .filter(|p| p.root != "Role")
@@ -355,7 +355,7 @@ fn every_type_constraint_rejects_another_type() {
                 Some((p, ty))
             })
             .collect();
-        assert!(typed.len() > 20, "{module}");
+        assert!(typed.len() >= at_least, "{module}");
         let names: Vec<&str> = typed.iter().map(|(p, _)| p.name.as_str()).collect();
         let mut text = format!(
             "import {{ {} }} from \"{module}\"\n{ZONES}{PLACES}{NETS}",

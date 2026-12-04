@@ -153,7 +153,7 @@ const Db1: Rdbms = { label: "DB (1a)", mtbf: 2000h, in: Az1 }
 
 `import { Ec2Instance, RdsMultiAz } from "aws"` は、組み込みモジュール `aws` の型を、名前で取り込みます。`aws.Ec2Instance` の形はありません。
 
-- 組み込みモジュールは `aws` と `gcp` です。ほかの名前は `UnknownModule` で、位置はモジュールの文字列です。
+- 組み込みモジュールは `aws`、`gcp`、`cloudflare` です。ほかの名前は `UnknownModule` で、位置はモジュールの文字列です。
 - モジュールにない型の名前は `UnknownReference` です。取り込めなかった名前を使う宣言は、続けて診断を出しません。
 - 取り込んだ名前が、別の型や宣言、別の `import` と重なると `NameOverlap` です。
 - `import` の有無はモデル全体で数えます。ディレクトリのどれか 1 つのファイルが `import` すれば、すべてのファイルが参照できます。
@@ -362,6 +362,8 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 
 ## 診断
 
+<!-- constrained-by ./cloudflare.md#100-の-sla-の警告 -->
+
 診断は `path:line:col: severity[Code]: message` の形で出ます。エラーが 1 つでもあると、`avail`、`cuts`、`verify` は数値を計算せず、終了コード 1 で止まります。
 
 | コード | 重さ | 条件 |
@@ -404,6 +406,7 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `UnusedBackupClause` | 警告 | `backupInterval`、`maxRestore`、`retention` のどれかを持つのに、どのロールも `backsUp` しないコンポーネント。どの検査もその項目を読まない |
 | `VacuousScenario` | 警告 | どのサービスにも接続にも当たる基本事象を持たないシナリオ。数値を持たないネットワークを `fails` か `destroys` に書いたときは、そのネットワークの名前の位置にも出す |
 | `UnusedInterface` | 警告 | どの宣言の型でもなく、どの `interface` の親でもない `interface` |
+| `PerfectSla` | 警告 | `avail`、`impact`、`verify` を `--basis sla` で実行したとき、検査の対象が依存する事象の `sla` が 100。事象ごとに 1 つ。`check`、`cuts`、`--basis estimate` では出さない。依存の意味は [cloudflare.md](./cloudflare.md#100-の-sla-の警告) にある |
 
 `DriftMissing`、`DriftMismatch`、`DriftKind`、`DriftUnmodeled` は、`infracle drift` だけが出す診断で、`check` や `verify` は出しません。意味は [terraform.md](./terraform.md#食い違いの検査) にあります。
 

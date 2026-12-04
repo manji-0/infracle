@@ -10,7 +10,7 @@
 同じ種類のサービスを使う部品は、同じ契約値を持ちます。いまは部品ごとに `sla: 99.95` を書き写すので、改定に追従するときに漏れが出ます。値の出典もモデルに残りません。
 
 - 値の定義を `interface` として 1 か所に書き、宣言の型注釈 `: X` で参照します。
-- ベンダーが公表する値は、組み込みモジュール `aws` と `gcp` の `interface` として同梱します。モデルは `import { RdsMultiAz } from "aws"` と書いて参照します。
+- ベンダーが公表する値は、組み込みモジュール `aws`、`gcp`、`cloudflare` の `interface` として同梱します。モデルは `import { RdsMultiAz } from "aws"` と書いて参照します。
 - `interface` には出典 (`source`) と確認日 (`asOf`) を書けます。組み込みの `interface` では必須です。
 
 ## 言語への追加
@@ -54,7 +54,7 @@ const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", s
 
 ### `import` と組み込みモジュール
 
-- `import { A, B } from "<module>"` は、組み込みモジュールの型を名前で取り込みます。v1 の組み込みモジュールは `aws` と `gcp` です。それ以外の名前は `UnknownModule` です。
+- `import { A, B } from "<module>"` は、組み込みモジュールの型を名前で取り込みます。組み込みモジュールは `aws`、`gcp`、`cloudflare` です (`cloudflare` は [cloudflare.md](./cloudflare.md#c1-組み込みモジュール-cloudflare) で加えました)。それ以外の名前は `UnknownModule` です。
 - 組み込みモジュールは `presets/<module>.infra` に置き、バイナリに埋め込みます。診断のパスは `<builtin>/<module>.infra` です。
 - 組み込みモジュールが持てるのは `module` と `export interface` だけです。その名前は `import` した名前でだけ参照でき、`import` しない名前はモデルの名前空間に入りません。
 - `import` のないモデルは組み込みモジュールを読みません。取り込んだ名前が別の宣言や型と重なると `NameOverlap` です。
@@ -207,13 +207,13 @@ AWS も Google も、VPC、サブネット、インターネットゲートウ�
 
 ## 同梱しているプリセット
 
-`aws` に 36 件、`gcp` に 37 件あります。ネットワークの型を除く値はすべて、2026-12-03 に、ネットワークの型は 2026-12-04 に、各社の SLA ページから取得した文面で確かめました。一覧は `infracle presets` で見られます。各値の引用文と URL、入れなかったサービスとその理由は [presets/SOURCES.md](../presets/SOURCES.md) にあります。
+`aws` に 36 件、`gcp` に 37 件、`cloudflare` に 3 件あります。`aws` と `gcp` のネットワークの型を除く値はすべて、2026-12-03 に、ネットワークの型と `cloudflare` の型は 2026-12-04 に、各社の SLA ページから取得した文面で確かめました。`cloudflare` の型は [cloudflare.md](./cloudflare.md#c1-組み込みモジュール-cloudflare) が定めます。一覧は `infracle presets` で見られます。各値の引用文と URL、入れなかったサービスとその理由は [presets/SOURCES.md](../presets/SOURCES.md) にあります。
 
 - 契約がゾーンやリージョンをまたぐ配置を条件にしているものは `extends Role` です。例: EC2 のリージョン単位、ELB、RDS、Aurora、ElastiCache の Multi-AZ、Compute Engine の複数ゾーン、Cloud SQL の HA、DynamoDB のグローバルテーブル、Spanner と Firestore のマルチリージョン。
 - リージョン単位やプロジェクト単位で測り、ゾーンを条件にしないマネージドサービスは `extends Component` です。例: DynamoDB、S3、Lambda、Cloud Run、Pub/Sub、Cloud Storage、Cloud NAT。これらをゾーンのドメインに `in` で置くと、`--basis sla` でそのゾーンを吸収します。リージョンのドメインに置いてください。
 - AWS のページのいくつかは、約束を返金の表でだけ示します。「Less than X%」の最初の行の X を約束の値として読みました。
 - GCP の表は「Cloud Regions (excluding Stockholm)」の値です。ストックホルムの値や GovCloud の値は入れていません。
-- Route 53 と Cloud DNS は `sla = 100` です。`--basis sla` では故障しない事象になります。
+- Route 53 と Cloud DNS は `sla = 100` です。Cloudflare の `BusinessProxy` と `EnterpriseProxy` も同じです。`--basis sla` では故障しない事象になります。そこで `avail`、`impact`、`verify` は `--basis sla` で、検査の対象が依存するこれらの事象ごとに `PerfectSla` の警告を出します ([cloudflare.md](./cloudflare.md#100-の-sla-の警告))。
 - ネットワークの型 (上の節) だけが、`extends Link` と `extends Network` を持ちます。
 - 入れなかったもの: SLA の対象から外されている構成 (Cloud SQL の単一ゾーン、共有コアなど)、ページに値のない構成 (Memorystore Basic Tier)、旧世代や代表的でないもの (ElastiCache の旧世代 Multi-AZ、Pub/Sub Lite など)。
 

@@ -27,9 +27,9 @@
 |---|---|---|---|---|
 | `BusinessProxy` | `Component` | 100 | `type: "cdn"` | https://www.cloudflare.com/business-sla/ |
 | `EnterpriseProxy` | `Component` | 100 | `type: "cdn"` | https://www.cloudflare.com/enterprise_support_sla/ |
-| `R2` | `Component` | 99.9 | `type: "objectstore"` | https://www.cloudflare.com/r2-service-level-agreement/ |
+| `R2` | `Component` | 99.9 | `type: "object_store"` | https://www.cloudflare.com/r2-service-level-agreement/ |
 
-型の名前は、障害ドメインの `Zone` と紛れないように、ゾーンではなくプロキシと呼びます。
+型の名前は、障害ドメインの `Zone` と紛れないように、ゾーンではなくプロキシと呼びます。`R2` の `type` は、`aws` と `gcp` のオブジェクトストレージと同じ語 `object_store` です。
 
 引用は 2026-12-04 に取得した文面です。[presets/SOURCES.md](../presets/SOURCES.md) に同じ書式で加えます。
 
@@ -59,6 +59,13 @@ warning[PerfectSla]: `CfZoneShop` has sla 100: under --basis sla it never fails,
 
 - 対象は、`avail`、`impact`、`verify` が `--basis sla` で読む事象です。`cuts` は数値を読まないので出しません。ゾーンは、数値によらずカットセットに現れます。
 - `--basis estimate` では出しません。`estimate` は利用者の見積もりで、100 と書いたのは利用者自身だからです。
+- **依存する事象** は、コマンドが数値を読む対象の、`--basis sla` の回路の台 (support) にある事象です。数値が `not decided` でも、台にあれば出します。
+  - `avail` は、サービスの稼働率 (hard の回路) と、soft 依存も数えた稼働率 (`full`)、接続と回線の稼働率を読みます。この 4 つの台の和です。
+  - `impact` は、重要度の表をサービスの hard の回路から読みます。その台だけです。影響範囲の表は、事象ごとの水準だけで、数値を読みません。soft 依存の先だけにある事象には、`impact` は警告を出さず、`avail` は出します。
+  - `verify` は `avail` と同じです。
+  - 契約 (`sla`) を持つロールやノードに覆われた事象は、`--basis sla` の回路から畳まれて台にありません。その事象の `sla` は読まれないので、警告を出しません。どのロールにも属さない事象も同じです。
+  - 対象は `sla` が 100 の基本事象すべてで、型が組み込みかどうかによりません。宣言に `sla: 100` と書いたコンポーネントや、`sla: 100` のロールにも出します。
+- 警告は、`check` の警告と同じ並び (エラーが先、ソース順) に入ります。終了コードは変わりません。
 - 既存の組み込みの型 `aws.Route53HostedZone` と `gcp.CloudDns` (どちらも 100) を使うモデルにも出ます。サンプルの `--basis sla` の出力に、この警告の行が加わります。**ほかの行は変わりません。** C1 で許す出力の差は、この警告の行と、`infracle presets` の一覧に加わる 3 行だけです。
 
 ## C2 Terraform からの生成
