@@ -148,7 +148,8 @@ T1 と同じく、`terraform` を持つ宣言を比べます。
 - **ロール:** `needs` と、メンバーの集合を比べます。メンバーは、state の宣言ならアドレスで、外部のコンポーネントなら `address` で比べます。
 - **ロールの `requires`:** 生成したエッジのロールが含まれることだけを比べます。利用者が足した `requires` は比べません。
 - 外部のオリジンのコンポーネントとエッジのロールは `terraform` を持たず、それ自身は比べません。
-- **プロキシをやめたレコードは `DriftKind` です。** T2 は、モデルが `terraform` に書いたリソースを state が宣言として作らなくなっても、診断を出さないと決めました ([T2 の食い違いの検査](./terraform.md#t2-の食い違いの検査))。プロキシをやめたレコードでその規則のままだと、モデルは Cloudflare を通ると言い続け、`drift` は黙ります。`cloudflare_dns_record` に限って、ロールを書いたレコードが state でロールを作らないものなら `DriftKind` を出します。ほかの型の規則は変えません。
+- **プロキシをやめたレコードと、無効にしたロードバランサーは `DriftKind` です。** T2 は、モデルが `terraform` に書いたリソースを state が宣言として作らなくなっても、診断を出さないと決めました ([T2 の食い違いの検査](./terraform.md#t2-の食い違いの検査))。プロキシをやめたレコードや無効にしたロードバランサーでその規則のままだと、モデルは Cloudflare を通って届くと言い続け、`drift` は黙ります。`cloudflare_dns_record` と `cloudflare_load_balancer` に限って、ロールを書いたリソースが state でロールを作らないものなら `DriftKind` を出します。ほかの型の規則は変えません。
+- **ロードバランサーの `proxied` は読みません。** プロキシしないロードバランサーも、Cloudflare の DNS が答えを返すので、ゾーンに頼ることは変わりません。生成も `drift` も、`proxied` が偽のロードバランサーをプロキシするものと同じに扱います。オリジンが利用者から直接見えるかどうかは、侵害耐性の S2 で扱います。
 
 ### C2 の例
 
@@ -187,6 +188,7 @@ drift は、state を次のように書き換えて確かめます。
 | プール `gcp` の `monitor` を消す | `DriftMismatch` 1 つ (`CfLoadBalancerWww` のメンバー。最初のプール `gcp` だけを使い、`needs` はそのオリジンの数 1 のまま) |
 | レコード `api` の `proxied` を偽にする | `DriftKind` 1 つ |
 | `cloudflare_load_balancer.www` を消す | `DriftMissing` 1 つ |
+| `cloudflare_load_balancer.www` の `enabled` を偽にする | `DriftKind` 1 つ |
 | 外部のオリジンの `label` を書き換える (モデル側) | 診断なし |
 
 ### C2 で解釈した点
@@ -194,7 +196,7 @@ drift は、state を次のように書き換えて確かめます。
 <!-- constrained-by #c2-terraform-からの生成 -->
 <!-- constrained-by ./terraform.md#t3-で解釈した点 -->
 
-この文書が定めていなかった点を、C2 の実装で次のように読みました。迷ったところは、証明できるものが少ない読みにしました。T1 から T3 の解釈は、ここに書かない限り、そのままです。生成は [edge.expected.infra](../prototype/terraform/edge.expected.infra) と 1 バイトも違わず、直した所はありません。「C2 の食い違いの検査」の表の 7 つの書き換えは、実装で動かして、診断の数と宣言も書いたとおりになりました。「C2 の例」の最小カットセットも、サンプルで同じになりました。
+この文書が定めていなかった点を、C2 の実装で次のように読みました。迷ったところは、証明できるものが少ない読みにしました。T1 から T3 の解釈は、ここに書かない限り、そのままです。生成は [edge.expected.infra](../prototype/terraform/edge.expected.infra) と 1 バイトも違わず、直した所はありません。「C2 の食い違いの検査」の表の 8 つの書き換えは、実装で動かして、診断の数と宣言も書いたとおりになりました。「C2 の例」の最小カットセットも、サンプルで同じになりました。
 
 **生成の出力**
 
@@ -238,14 +240,14 @@ drift は、state を次のように書き換えて確かめます。
 - **メンバーの比べ方:** `terraform` を持つメンバーはそのアドレス、持たずに `address` を持つメンバーは比べる形にした `address` です。どちらも持たないメンバーは、手で足したものとして比べません。T1 と同じく、モデルが書いて state にないアドレス (それ自身が `DriftMissing`) と、state にあってどの宣言も書かないリソース (それ自身が `DriftUnmodeled`) は除いて比べます。モデルのメンバーを state にないために除いたロールでは、state が作る外部のオリジンが多いことも食い違いにしません。消えたリソースのアドレスは state から分からず、state はそのアドレスのオリジンを外部のコンポーネントにするからです。そうしないと、例の `GlobalForwardingRuleApp` を消す書き換えは、`DriftMissing` に `CfLoadBalancerWww` と `CfDnsRecordApi` の `DriftMismatch` が重なって 3 つになります。
 - **`requires`:** エッジのロールは `terraform` を持たないので、メンバーで照らします。モデルのロールが `requires` するロールのどれかに、`terraform` がそのゾーンのアドレスのメンバーがあれば、エッジを含むとします。`soft(...)` の `requires` は数えません。ゾーンが止まってもロールを止めないので、生成したエッジの意味を持たないからです。
 - **プロキシをやめたレコード:** `DriftKind` は、モデルが `Role` で書き、state にそのレコードがあり、そのレコードからロールができないときに出します。プロキシをやめたときのほか、同じホスト名の 2 つ目になったときと、ロードバランサーに名前を譲ったときも同じです。
-- **無効にしたロードバランサー:** ロールを作りませんが、`cloudflare_dns_record` だけを変える規則なので、T2 のまま診断を出しません。
+- **無効にしたロードバランサー:** 実装の当初は、文書の規則が `cloudflare_dns_record` だけを変えていたので、T2 のまま診断を出しませんでした。モデルが止まったロードバランサーを動いていると言い続けるので、マージの前にレコードと同じ `DriftKind` に直しました。
 - メッセージは、`needs: model 2, state 1`、`members: model [...], state [...]` (外部のオリジンは `origin` を前に付けたアドレス)、`requires: model has no edge of ...` の形です。
 - `bounds:` の行は変えていません。行を変えると、AWS と Google Cloud の `drift` の出力が変わるためです。
 
 **サンプルとテスト**
 
 - [samples/terraform-edge](../samples/terraform-edge/) は、`generated.infra` (生成の出力、`edge.expected.infra` と同じ) と `intent.infra` の 2 つで 1 つのモデルです。`intent.infra` は [edge.intent.infra](../prototype/terraform/edge.intent.infra) で、先頭のコメントの state の名前だけを `edge.tfstate.json` に直しました。`check` はエラーも警告もなく通ります。`--basis sla` では、C1 の `PerfectSla` が `CfZoneShop` に出ます。
-- 表の 7 つの書き換えと、監視のないプール、プールが 1 つ、`minimum_origins` が 2 以上、無効なロードバランサー、`region_pools`、同じ名前のレコード、ロードバランサーとレコード、どれも選ばないオリジン、属性ごとのオリジンの解決を、テストが確かめます。
+- 表の 8 つの書き換えと、監視のないプール、プールが 1 つ、`minimum_origins` が 2 以上、無効なロードバランサー、`region_pools`、同じ名前のレコード、ロードバランサーとレコード、どれも選ばないオリジン、属性ごとのオリジンの解決を、テストが確かめます。
 
 ## 範囲に入れないもの
 
@@ -257,5 +259,5 @@ drift は、state を次のように書き換えて確かめます。
 
 ## 段階
 
-1. **C1:** 組み込みモジュール `cloudflare` と、警告 `PerfectSla`。
+1. **C1 (実装済み):** 組み込みモジュール `cloudflare` と、警告 `PerfectSla`。
 2. **C2 (実装済み):** Terraform からの生成、項目 `address`、食い違いの検査。[C2 で解釈した点](#c2-で解釈した点) を見る。

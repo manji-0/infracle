@@ -478,14 +478,18 @@ fn a_record_whose_host_name_a_load_balancer_takes_is_a_kind_drift() {
 }
 
 #[test]
-fn a_disabled_load_balancer_keeps_the_rule_of_t2_and_is_no_drift() {
-    // Only a DNS record that makes no role is a difference; a load balancer that makes none
-    // keeps the rule of T2 (docs/cloudflare.md, C2 の食い違いの検査).
+fn a_disabled_load_balancer_is_a_kind_drift() {
+    // Like a record that is no longer proxied, a disabled load balancer makes no role, and the
+    // model's role would say traffic still reaches the origins (docs/cloudflare.md, C2 の食い違いの検査).
     let mut state = edge_state();
     edit_values(&mut state, "cloudflare_load_balancer.www", |v| {
         v["enabled"] = json!(false)
     });
-    no_drift(&drift_edge(&state));
+    let line = one_finding(&drift_edge(&state), "DriftKind", "CfLoadBalancerWww");
+    assert!(
+        line.contains("a load balancer is a role when it is enabled"),
+        "{line}"
+    );
 }
 
 #[test]

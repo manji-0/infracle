@@ -727,20 +727,25 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
             continue;
         }
         // A resource of a type no mapping declares is in the state, but there is nothing to
-        // compare it with. A DNS record is the exception: the role of a record the state makes
-        // none for says traffic goes through Cloudflare when it no longer does.
+        // compare it with. A DNS record and a load balancer are the exceptions: the role of one
+        // the state makes none for says traffic goes through Cloudflare when it no longer does.
         let Some(decl) = skeleton.decl(&t.address) else {
-            let record = state
-                .get(&t.address)
-                .is_some_and(|r| r.tf_type == "cloudflare_dns_record");
-            if record && t.kind == Kind::Role {
+            let why = match state.get(&t.address).map(|r| r.tf_type.as_str()) {
+                Some("cloudflare_dns_record") => Some(
+                    "a record is a role when Cloudflare proxies it (type A, AAAA or CNAME), it \
+                     is the first of its host name, and no load balancer has the name",
+                ),
+                Some("cloudflare_load_balancer") => {
+                    Some("a load balancer is a role when it is enabled")
+                }
+                _ => None,
+            };
+            if let Some(why) = why.filter(|_| t.kind == Kind::Role) {
                 findings.push(Finding {
                     code: Code::DriftKind,
                     span: Some(t.span),
                     message: format!(
-                        "`{}` is a role, but the state's {at} makes none: a record is a role \
-                         when Cloudflare proxies it (type A, AAAA or CNAME), it is the first of \
-                         its host name, and no load balancer has the name",
+                        "`{}` is a role, but the state's {at} makes none: {why}",
                         t.name
                     ),
                 });
