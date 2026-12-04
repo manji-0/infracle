@@ -1173,6 +1173,18 @@ fn the_four_nlb_variants_of_the_prototype() {
     }
 }
 
+#[test]
+fn keeps_source_false_is_no_keeps_source() {
+    let sets = |keeps: &str| {
+        let (_dir, path) = fixture(&nlb_variant(keeps, "Partner"));
+        let run = compromise(&path);
+        let line = verdict_of(&run.stdout, "resistsCompromise(Batch, 1).from(Internet)");
+        sets_of(&line).to_string()
+    };
+    assert_eq!(sets(", keepsSource: false"), sets(""));
+    assert_ne!(sets(", keepsSource: false"), sets(", keepsSource: true"));
+}
+
 /// The sets of `Batch` behind `Partner` -> `Front` -> `Back`, by the two relays' `keepsSource`
 /// and what batch's firewall allows. The back admits the front only.
 fn chain(front_keeps: bool, back_keeps: bool, allows: &str) -> String {

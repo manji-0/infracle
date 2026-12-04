@@ -1098,3 +1098,121 @@ fn a_model_that_writes_the_wrong_security_is_a_mismatch() {
         assert!(found.contains(difference), "{found}");
     }
 }
+
+// ---- lists the language would refuse, and names -----------------------------------------------
+
+#[test]
+fn a_group_named_twice_is_guarded_by_once() {
+    let mut state = secure_state();
+    edit_values(&mut state, "aws_instance.batch", |v| {
+        v["vpc_security_group_ids"] = json!(["security_group-batch", "security_group-batch"]);
+    });
+    let out = import_of(&state);
+    assert_eq!(
+        field(decl_line(&out, "InstanceBatch"), "guardedBy"),
+        Some("guardedBy: [SecurityGroupBatch]")
+    );
+    round_trip(&state);
+}
+
+#[test]
+fn a_target_group_found_twice_is_forwarded_to_once() {
+    let mut state = secure_state();
+    add_resource(
+        &mut state,
+        "aws_lb_listener_rule",
+        "app",
+        json!({"id": "rule-app", "listener_arn": "arn:aws:synthetic:lb_listener-https",
+               "action": [{"type": "forward", "target_group_arn": APP_ARN}]}),
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        field(decl_line(&out, "LbAlb"), "forwardsTo"),
+        Some("forwardsTo: [LbTargetGroupApp]")
+    );
+    round_trip(&state);
+}
+
+#[test]
+fn the_same_note_is_written_once() {
+    let out = import_of(&probe_state(
+        vec![ingress(&[], &[], &[], false, &["pl-1"])],
+        vec![(
+            "aws_vpc_security_group_ingress_rule",
+            json!({"prefix_list_id": "pl-1"}),
+        )],
+    ));
+    assert_eq!(probe_of(&out).1.len(), 1, "{out}");
+}
+
+#[test]
+fn preserve_client_ip_is_read_in_any_case() {
+    let mut state = secure_state();
+    values(&mut state, "aws_lb_target_group.batch")["preserve_client_ip"] = json!("FALSE");
+    let out = import_of(&state);
+    assert_eq!(field(decl_line(&out, "LbNlb"), "keepsSource"), None);
+}
+
+#[test]
+fn an_external_name_has_no_underscore_at_its_ends() {
+    let out = import_of(&probe_state(
+        vec![ingress(&[], &["::1/128"], &[], false, &[])],
+        vec![],
+    ));
+    assert_eq!(probe_of(&out).0, probe_line("allows: [External1_128], "));
+}
+
+#[test]
+fn an_external_source_brings_the_internet_into_a_state_with_no_gateway() {
+    // The VPC, its subnets, the instances and the groups: no gateway makes the Internet.
+    let mut state = secure_state();
+    resources(&mut state).retain(|r| {
+        let t = r["type"].as_str().unwrap();
+        ["aws_vpc", "aws_subnet", "aws_instance"].contains(&t)
+            || t.starts_with("aws_security_group")
+            || t == "aws_vpc_security_group_ingress_rule"
+    });
+    let out = import_of(&state);
+    assert!(!out.contains("aws_internet_gateway"), "{out}");
+    assert!(
+        out.lines().any(|l| l.starts_with("const Internet:")),
+        "{out}"
+    );
+    let (_dir, path) = fixture(&format!("{out}resistsCompromise(InstanceBatch, 1)\n"));
+    let run = infracle(&["compromise", &path]);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+}
+
+// ---- drift: what is compared how ----------------------------------------------------------------
+
+#[test]
+fn a_network_with_no_address_is_compared_by_its_cidr_not_its_label() {
+    let generated = read(
+        repo_root()
+            .join("samples")
+            .join(SAMPLE)
+            .join("generated.infra"),
+    )
+    .edit(
+        r#"const Cidr192_168_0_0_16: Network = { label: "192.168.0.0/16""#,
+        r#"const Cidr192_168_0_0_16: Network = { label: "オンプレミス""#,
+    );
+    let (_dir, path) = model_with(&generated, true);
+    no_drift(&drift_with(&path, &secure_state()));
+}
+
+#[test]
+fn a_firewall_on_another_resource_is_only_looked_for_without_resists_compromise() {
+    let generated = read(repo_root().join("samples").join(SAMPLE).join("generated.infra")).edit(
+        r#"const InstanceMetrics: Ec2Instance = { label: "aws_instance.metrics", in: ApNortheast1a, attaches: [SubnetPrivateA], terraform: "aws_instance.metrics" }"#,
+        r#"const InstanceMetrics: Firewall = { label: "metrics", terraform: "aws_instance.metrics" }"#,
+    );
+    let (_dir, path) = model_with(&generated, false);
+    no_drift(&drift_with(&path, &secure_state()));
+    let (_dir, path) = model_with(&generated, true);
+    one_finding(
+        &drift_with(&path, &secure_state()),
+        "DriftKind",
+        "InstanceMetrics",
+    );
+}
