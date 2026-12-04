@@ -188,11 +188,112 @@ ok
 
 **既存の出力:** 型の名前 `Firewall` は組み込みの型の名前として予約されます。既存のサンプルとプリセットに `Firewall` という名前の宣言はありません。既存の出力は 1 バイトも変えません。プリセットも変えません。
 
+## S2a: AWS からの生成
+
+<!-- constrained-by #言語への追加 -->
+<!-- constrained-by ./terraform.md#対応表-t1aws -->
+
+`infracle import terraform` は、AWS のセキュリティグループとロードバランサーの転送先を、この文書の言語で書きます。`infracle drift` は、`resistsCompromise` を持つモデルについてだけ、それを比べます。GCP (S2b) と Cloudflare (S2c) は後の段です。
+
+### 言語と S1 への追加
+
+| 追加 | 付く先 | 値 | 意味 |
+|---|---|---|---|
+| 項目 `keepsSource` | `Component` (`forwardsTo` を持つもの) | 真偽 | 真なら、この中継の先の部品のファイアウォールは、中継自身か、中継に接続した発信元のどちらかを許せば接続を許す。クライアントの IP を保つ Network Load Balancer。`forwardsTo` のない部品に書くと `InvalidClause` |
+| `not decided` の理由 `the origin reaches no component` | `resistsCompromise` | | ファイアウォールを無視し、何でも乗っ取ってよいとしても、起点から経路でどの部品にも届かない。T2 の生成は state が示す経路だけを書くので、社内のネットワークには戻りの経路がないことがあり、そのままでは何の知らせもなく `met` になる |
+| `OrphanComponent` を出さない部品 | | | S1 の 3 つ (`guardedBy` か `forwardsTo` を持つ、標的) に、ファイアウォールの `allows` に名指しされた部品を加える。生成した外部の発信元と、`/32` の規則で名指しした部品 |
+
+**`keepsSource` の意味:** 中継 `R` に発信元の集合 `K` で着いたとき、`R` から `R` の `forwardsTo` のメンバー `X` への接続は、経路は `R` から調べ、ファイアウォールは `R` か `K` のどれかを許せば許します。`R` に接続したのが `P` なら、`K` は `R` が `keepsSource` を持つとき `{P}` と `P` が持ってきた集合の和で、持たないとき空です。AWS の文書は、クライアントの IP を保つとターゲットにはクライアントのアドレスが見えること ("When you disable client IP preservation, the source IP address is the private IP address of the Network Load Balancer")、また NLB のセキュリティグループをターゲットの規則に書けば、IP を保っていても通ること ("Referencing the security group associated with your Network Load Balancer in the security groups associated with your targets ensures that your targets accept traffic from your Network Load Balancer even if you enable client IP preservation") を書いています。両方を許すのは、この 2 つの文の和です。
+
+### 生成
+
+| state | 生成 |
+|---|---|
+| `aws_security_group` | `Firewall`。名前は `SecurityGroup` に resource 名 (T1 の名前の規則)。`label` と `terraform` はアドレス |
+| 規則 (グループの `ingress`、`aws_security_group_rule` の `type = "ingress"`、`aws_vpc_security_group_ingress_rule`) | `security_group_id` (インラインならそのグループ) の `allows` に、下の規則で発信元を足す。3 つの形は和で読み、同じ発信元は 1 つにする。refresh した state では、別のリソースの規則もグループの `ingress` に現れるので、同じ規則に 2 度会う |
+| `aws_instance.vpc_security_group_ids`、`aws_lb.security_groups`、`aws_db_instance.vpc_security_group_ids` | `guardedBy`。RDS の Multi-AZ は、ロールでなくプライマリとスタンバイの部品に書く |
+| `aws_lb_listener` と `aws_lb_listener_rule` の `forward` の動作 (`target_group_arn` と `forward.target_group`) | ロードバランサーの `forwardsTo` に、ターゲットグループのロールを足す。ほかの動作 (`redirect`、`fixed_response` など) は何も足さない |
+| `load_balancer_type = "network"` で、転送先のターゲットグループのどれかの `preserve_client_ip` が `"false"` でない | `keepsSource: true` |
+
+**発信元の規則:**
+
+- `0.0.0.0/0` と `::/0` は `allowsAll: true`。`allowsAll` のグループは `allows` を書きません。
+- `self` はそのグループ自身。
+- グループの参照 (`security_groups`、`source_security_group_id`、`referenced_security_group_id`) は、state にあればその `Firewall`。state にないグループ (VPC の既定のグループなど) なら、そのグループを `vpc_security_group_ids` か `security_groups` に持つ部品を並べ、`// note:` を残します。
+- プレフィックスリスト (`prefix_list_ids`、`prefix_list_id`) は読めないので `allowsAll` とし、`// note:` を残します。届く側に倒す読みです。
+- CIDR は、モデルの CIDR を持つネットワーク (state の VPC とサブネットの `cidr_block`、T2 が `cidr` を書いたネットワーク) と照らします。
+  1. CIDR に含まれるネットワークがあれば、そのうち最も広いもの (ほかに含まれないもの) をすべて。子のネットワークは祖先を許せば許されるので、祖先だけで足ります。
+  2. なければ、`/32` (または `/128`) で、インスタンスの `private_ip` に等しければ、その部品。
+  3. なければ、CIDR を含む最も狭いネットワーク。CIDR より広く許すので `// note:` を残します。
+  4. どれにも当たらなければ、外部の発信元のコンポーネント `External<CIDR>` (`type: "external"`、`scope: "external"`、`attaches: [Internet]`、`compromisable: true`) を作り、それを許します。取引先のサーバーを乗っ取れる足場として数えます。コンピュートだけを乗っ取るという S1 の規則の、明示した例外です。ファイアウォールがないので `Unguarded` を受けます。
+
+**`guardedBy` を書かない場合:** 部品のグループに state にないものが 1 つでもあれば、`guardedBy` を書かず (誰からでも接続できる)、`// note:` を残します。分かるグループだけを書くと、分からないグループが許す接続を数えず、届く範囲を少なく見積もるからです。グループの属性が state にない部品 (古い fixture) も `guardedBy` を書きません。`security_groups` が空の NLB も書きません。AWS の文書は "If you don't assign a security group to your Network Load Balancer, all client traffic can reach the Network Load Balancer listeners" と書いています。
+
+**ターゲットグループが分からない場合:** `forward` の動作が state にないターゲットグループを指すか、何も指さないときは、`// note:` を残します。ターゲットが state にない (Auto Scaling グループ、IP、Lambda) ターゲットグループは、T1 のとおりメンバーのないロールになり、`RoleUnderfilled` で止まります。
+
+**並び:** `guardedBy`、`forwardsTo`、`keepsSource` は `fulfils` と `terraform` の前に書きます。`Firewall` と外部の発信元は、最後の宣言の後に、それぞれ state の順、CIDR の文字列の順で並べます。`allows` は名前の順です (state はグループの規則の順を保たない)。S2a の `// note:` は、既存の `// note:` の後、`// not modeled:` の前です。生成した 3 つのリソース型は `// not modeled:` から消えます。
+
+### 食い違いの検査
+
+モデルが `resistsCompromise` を 1 つでも持つときだけ、次を比べます。持たないモデルの `drift` の出力は変わりません。セキュリティの項目は、その検査だけが読むからです。
+
+- `terraform` を持つ `Firewall`: `allowsAll` と、`allows` の集合。`allows` の要素は、`terraform` を持つ宣言ならアドレス、外部の発信元なら `label` (CIDR)、`cidr` を持つネットワークならその CIDR で比べます。
+- `terraform` を持つ部品の `guardedBy` と、ロールのプライマリとスタンバイの `guardedBy` (T3 の部品の `attaches` と同じく、ロールの宣言の位置に出す)。モデルが書き、state にないファイアウォール (それ自身が `DriftMissing`) は、比べる前に除きます。
+- ロードバランサーの `forwardsTo` と `keepsSource`。
+- state にあり、どの宣言も書かないセキュリティグループは `DriftUnmodeled` です。
+
+| state の書き換え | 診断 |
+|---|---|
+| グループ `db` の `ingress` に `0.0.0.0/0` を足す | `DriftMismatch` 1 つ (`SecurityGroupDb` の `allowsAll`) |
+| `aws_security_group_rule.db_from_app` を消し、グループ `db` の `ingress` からも消す (refresh の後) | `DriftMismatch` 1 つ (`SecurityGroupDb` の `allows`) |
+| `aws_instance.reports` の `vpc_security_group_ids` に `bastion` のグループを足す | `DriftMismatch` 1 つ (`InstanceReports` の `guardedBy`) |
+| `aws_db_instance.orders` の `vpc_security_group_ids` を `app` のグループにする | `DriftMismatch` 1 つ (`DbInstanceOrders`、部品の `guardedBy`) |
+| リスナー `https` の転送先を `batch` のターゲットグループにする | `DriftMismatch` 1 つ (`LbAlb` の `forwardsTo`) |
+| ターゲットグループ `batch` の `preserve_client_ip` を `"false"` にする | `DriftMismatch` 1 つ (`LbNlb` の `keepsSource`) |
+| `aws_security_group.bastion` を消す (インスタンスは ID を持ったまま) | `DriftMissing` 1 つ |
+| 何も守らないグループを足す | `DriftUnmodeled` 1 つ |
+| モデルから `resistsCompromise` を除き、上のどれかをする | 消したリソースの `DriftMissing` のほかは診断なし |
+
+### S2a の例
+
+<!-- constrained-by #s2a-aws-からの生成 -->
+
+[secure.tf](../prototype/terraform/secure.tf) は、shop.tf から Direct Connect を除き、3 つの形のセキュリティグループ、踏み台、レポート、メトリクス (グループを書かないので VPC の既定のグループ)、グループのない NLB の背後の batch を足した構成です。provider 6.x で認証なしに取った本物の `plan` を、[make_secure_state.py](../prototype/terraform/make_secure_state.py) が apply と refresh の後の state ([secure.tfstate.json](../prototype/terraform/secure.tfstate.json)) にします。[sg_import.py](../prototype/terraform/sg_import.py) は、今の生成の出力にこの節の規則を足す試作で、期待する出力の全体は [secure.expected.infra](../prototype/terraform/secure.expected.infra) です。セキュリティの部分は次のとおりです。
+
+```ts
+const LbAlb: Component = { label: "aws_lb.alb", type: "lb", in: ApNortheast1, attaches: [SubnetPublicA, SubnetPublicC], guardedBy: [SecurityGroupAlb], forwardsTo: [LbTargetGroupApp], terraform: "aws_lb.alb" }
+const LbNlb: Component = { label: "aws_lb.nlb", type: "lb", in: ApNortheast1, attaches: [SubnetPublicA, SubnetPublicC], forwardsTo: [LbTargetGroupBatch], keepsSource: true, terraform: "aws_lb.nlb" }
+const SecurityGroupAlb: Firewall = { label: "aws_security_group.alb", allowsAll: true, terraform: "aws_security_group.alb" }
+const SecurityGroupApp: Firewall = { label: "aws_security_group.app", allows: [SecurityGroupAlb, SecurityGroupApp], terraform: "aws_security_group.app" }
+const SecurityGroupBastion: Firewall = { label: "aws_security_group.bastion", allows: [Cidr192_168_0_0_16], terraform: "aws_security_group.bastion" }
+const SecurityGroupBatch: Firewall = { label: "aws_security_group.batch", allows: [External198_51_100_0_24], terraform: "aws_security_group.batch" }
+const SecurityGroupDb: Firewall = { label: "aws_security_group.db", allows: [InstanceBastion, SecurityGroupApp, SecurityGroupReports], terraform: "aws_security_group.db" }
+const SecurityGroupReports: Firewall = { label: "aws_security_group.reports", allowsAll: true, terraform: "aws_security_group.reports" }
+const External198_51_100_0_24: Component = { label: "198.51.100.0/24", type: "external", scope: "external", attaches: [Internet], compromisable: true }
+// note: aws_instance.metrics: security group sg-default-shop is no security group of the state, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
+```
+
+[secure.intent.infra](../prototype/terraform/secure.intent.infra) の 3 つの検査の答えです。`keepsSource` を除いたモデルを S1 の実装に通した答え (下の 1 行目と、batch が `met` になること) と、試作の `keepsSource` の変形 (取引先 → NLB → batch) から求めました。
+
+```text
+resistsCompromise(DbInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppC}, {External198_51_100_0_24, InstanceBatch, InstanceReports}
+resistsCompromise(DbInstanceOrders, 1) from Cidr192_168_0_0_16: not decided (the origin reaches no component)
+resistsCompromise(InstanceBatch, 1) from Internet: unmet  sets: {External198_51_100_0_24}
+```
+
+- **取引先を乗っ取れば、3 台で注文 DB に届きます。** NLB はクライアントの IP を保つので、取引先だけを許す batch のグループが、NLB を通った取引先からの接続を許します。batch は全開のレポートと同じサブネットにあり、DB はレポートのグループを許します。`keepsSource` がなければ、この道は見えません。
+- **社内からの検査は `not decided` です。** T2 の生成は、社内のネットワークから VPC への経路を書きません (state が示さない)。社内のネットワークの `routes` を手で書けば調べられます。
+- 警告は、`InstanceMetrics` (既定のグループで `guardedBy` なし) と `External198_51_100_0_24` の `Unguarded` です。`InstanceMetrics` は T1 のとおり `OrphanComponent` も受けます。
+
+**既存の出力:** `import.shop.out` に `// note: aws_lb_listener.http: a forward action names no target group the state has` の 1 行が加わります (shop の fixture のリスナーは、ターゲットグループを持たない)。ほかの出力は 1 バイトも変えません。
+
 ## 段階
 
 1. **S1 (実装済み):** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。テストは `crates/infracle-cli/tests/compromise.rs` で、サンプルと 4 つの変形と、試作の `office` モデル (`python3 prototype/compromise_proto.py office`) を、試作の出力 (`crates/infracle-cli/tests/oracle/compromise*.txt`) と照らします。
-2. **S2:** Terraform からの生成と食い違いの検査。`aws_security_group` とその規則、`google_compute_firewall` (タグとサービスアカウントで対象と発信元を決める)、ロードバランサーの `forwardsTo` (AWS のリスナーのターゲットグループ、GCP のバックエンドサービス、Cloudflare のロール)。GCP の拒否の規則と優先度は、許す側に倒して読みます。
-3. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
+2. **S2a:** AWS の生成と食い違いの検査 ([S2a: AWS からの生成](#s2a-aws-からの生成))。`keepsSource`、起点から何にも届かないときの `not decided`、`allows` に名指しされた部品の `OrphanComponent` の除外。
+3. **S2b:** GCP。`google_compute_firewall` (タグとサービスアカウントで対象と発信元を決める)、暗黙の拒否、Google のプロキシの範囲、バックエンドサービスの `forwardsTo`。拒否の規則と優先度は、許す側に倒して読みます。
+4. **S2c:** Cloudflare。ゾーンからオリジンへの中継、プロキシしないレコードとロードバランサーでオリジンが直接見えること、Cloudflare の IP の範囲を許すオリジンの規則。
+5. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
 
 ### S1 で解釈した点
 

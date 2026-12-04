@@ -146,9 +146,24 @@ def admits(target, pos):
     return False
 
 
-def can_connect(pos, target):
-    return admits(target, pos) and any(
+def can_connect(pos, target, kept=frozenset()):
+    """`pos` connects to `target`: a route from `pos`'s networks, and the firewall admits `pos`
+    or, through a relay that keeps the source (`keepsSource`), one of the sources it kept."""
+    return (admits(target, pos) or any(admits(target, k) for k in kept)) and any(
         routes_reach(s, d) for s in networks_of(pos) for d in COMPONENTS[target][0])
+
+
+# Relays that keep the source (`keepsSource: true`, S2a): a Network Load Balancer that preserves
+# the client's IP. The next connection is admitted for the relay or for whoever reached it.
+KEEPS = set()
+
+
+def unpack(p):
+    """A position: an origin network, a component taken over, or ("relay", c, kept) where kept
+    is the set of sources a source-keeping relay carries."""
+    if isinstance(p, tuple):
+        return p[1], True, p[2]
+    return p, False, frozenset()
 
 
 def relay(c):
@@ -169,17 +184,18 @@ def forwards(c):
     return [m for r in COMPONENTS[c][2] for m in ROLES[r]]
 
 
-def edges(pos, relayed=False):
+def edges(pos, relayed=False, kept=frozenset()):
     """Where the attacker can go from `pos`: (next position, is a compromise). From a relay it
     connects, in the relay's name, to the members of what the relay forwards to only; a member
     that is itself a relay is passed through in turn (Cloudflare -> load balancer -> app)."""
     out = []
     targets = forwards(pos) if relayed else COMPONENTS
     for c in targets:
-        if c == pos or not can_connect(pos, c):
+        if c == pos or not can_connect(pos, c, kept):
             continue
         if relay(c):
-            out.append((("relay", c), False))
+            carried = frozenset({pos}) | kept if c in KEEPS else frozenset()
+            out.append((("relay", c, carried), False))
         if compromisable(c):
             out.append((c, True))
     return out
@@ -195,8 +211,8 @@ def closure(origin, allowed):
     positions, frontier = {origin}, [origin]
     while frontier:
         p = frontier.pop()
-        name, via = (p[1], True) if isinstance(p, tuple) else (p, False)
-        for nxt, comp in edges(name, via):
+        name, via, kept = unpack(p)
+        for nxt, comp in edges(name, via, kept):
             if comp and nxt not in allowed:
                 continue
             if nxt not in positions:
@@ -207,9 +223,9 @@ def closure(origin, allowed):
 
 def hits(target, positions):
     for p in positions:
-        name, via = (p[1], True) if isinstance(p, tuple) else (p, False)
+        name, via, kept = unpack(p)
         pool = forwards(name) if via else [c for c in COMPONENTS]
-        if any(m in pool and can_connect(name, m) for m in members(target)):
+        if any(m in pool and can_connect(name, m, kept) for m in members(target)):
             return True
     return False
 
@@ -232,11 +248,11 @@ def by_paths(target, origin):
     cands = set()
 
     def walk(pos, comp, seen):
-        name, via = (pos[1], True) if isinstance(pos, tuple) else (pos, False)
+        name, via, kept = unpack(pos)
         pool = forwards(name) if via else list(COMPONENTS)
-        if any(m in pool and can_connect(name, m) for m in members(target)):
+        if any(m in pool and can_connect(name, m, kept) for m in members(target)):
             cands.add(tuple(sorted(comp)))
-        for nxt, is_comp in edges(name, via):
+        for nxt, is_comp in edges(name, via, kept):
             if nxt in seen:
                 continue
             walk(nxt, comp + ([nxt] if is_comp else []), seen | {nxt})
@@ -252,10 +268,10 @@ def main():
     unguarded = set()
     for _, origin, _ in CHECKS:
         for p in closure(origin, set(COMPONENTS)):
-            name, via = (p[1], True) if isinstance(p, tuple) else (p, False)
+            name, via, kept = unpack(p)
             pool = forwards(name) if via else list(COMPONENTS)
             unguarded |= {c for c in pool if COMPONENTS[c][1] is None and compromisable(c) and c != name
-                          and can_connect(name, c)}
+                          and can_connect(name, c, kept)}
     print("unguarded:", ", ".join(sorted(unguarded)))
     for target, origin, k in CHECKS:
         a, b = by_subsets(target, origin), by_paths(target, origin)
@@ -315,6 +331,39 @@ def variants():
     assert got == "{AppA}, {AppC}, {NatA}", got
     OVERRIDES.clear()
 
+    # S2a: a partner's server (an external CIDR a group allows) reaches batch through a Network
+    # Load Balancer with no security group. The balancer keeps the client's address, so batch's
+    # group, which allows only the partner, admits the partner through it; an attacker on the
+    # Internet who has not taken over the partner is refused.
+    COMPONENTS["Partner"] = (["Internet"], None, None, "external")
+    OVERRIDES["Partner"] = True
+    COMPONENTS["Nlb"] = (["PublicA"], None, ["BatchRole"], "lb")
+    COMPONENTS["Batch"] = (["PrivateC"], ["BatchSg"], None, "vm")
+    ROLES["BatchRole"] = ["Batch"]
+    FIREWALLS["BatchSg"] = (False, ["Partner"])
+    got = both("Batch", "Internet")
+    print(f"variant NLB without keepsSource: Batch from Internet: {got}")
+    assert got == "none", got
+    KEEPS.add("Nlb")
+    got = both("Batch", "Internet")
+    print(f"variant NLB with keepsSource: Batch from Internet: {got}")
+    assert got == "{Partner}", got
+    # The balancer's own name still counts: a group that allows the relay admits it too.
+    FIREWALLS["BatchSg"] = (False, [])
+    COMPONENTS["Batch"] = (["PrivateC"], ["BatchSg"], None, "vm")
+    got = both("Batch", "Internet")
+    print(f"variant NLB keepsSource, batch allows nothing: Batch from Internet: {got}")
+    assert got == "none", got
+    FIREWALLS["BatchSg"] = (False, ["Nlb"])
+    got = both("Batch", "Internet")
+    print(f"variant NLB keepsSource, batch allows the NLB: Batch from Internet: {got}")
+    assert got == "{}", got
+    KEEPS.clear()
+    OVERRIDES.clear()
+    for c in ("Partner", "Nlb", "Batch"):
+        del COMPONENTS[c]
+    del ROLES["BatchRole"], FIREWALLS["BatchSg"]
+
 
 # ---- a second model, not from the doc: python3 prototype/compromise_proto.py office --------------
 
@@ -372,10 +421,10 @@ def office():
     unguarded = set()
     for _, origin, _ in CHECKS:
         for p in closure(origin, set(COMPONENTS)):
-            name, via = (p[1], True) if isinstance(p, tuple) else (p, False)
+            name, via, kept = unpack(p)
             pool = forwards(name) if via else list(COMPONENTS)
             unguarded |= {c for c in pool if COMPONENTS[c][1] is None and compromisable(c) and c != name
-                          and can_connect(name, c)}
+                          and can_connect(name, c, kept)}
     print("unguarded:", ", ".join(sorted(unguarded)))
     for target, origin, k in CHECKS:
         a, b = by_subsets(target, origin), by_paths(target, origin)

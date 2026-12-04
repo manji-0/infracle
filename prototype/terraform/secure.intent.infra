@@ -1,0 +1,5 @@
+// The hand-written part of the model of secure.tfstate.json (docs/compromise.md, S2a の例):
+// infracle import terraform prototype/terraform/secure.tfstate.json writes the rest.
+resistsCompromise(DbInstanceOrders, 1)
+resistsCompromise(DbInstanceOrders, 1).from(Cidr192_168_0_0_16)
+resistsCompromise(InstanceBatch, 1)
