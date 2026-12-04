@@ -1,0 +1,194 @@
+//! The records of a Terraform state, as the generator reads them. A reader of
+//! `terraform show -json` builds these at the boundary (`infracle-cli`); nothing here knows
+//! JSON.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+/// The address of a managed resource: `module.net.aws_subnet.private["a"]`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Address(String);
+
+impl Address {
+    pub fn new(text: impl Into<String>) -> Self {
+        Address(text.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The names of the modules the address is inside, outermost first, without their
+    /// indexes: `module.net["a"].module.db.aws_db_instance.x` is `net`, `db`.
+    pub fn module_names(&self) -> Vec<&str> {
+        let segments = split_segments(&self.0);
+        let mut names = Vec::new();
+        let mut at = segments.iter();
+        while let Some(&word) = at.next() {
+            if word != "module" {
+                break;
+            }
+            match at.next() {
+                Some(&name) => names.push(name.split('[').next().unwrap_or(name)),
+                None => break,
+            }
+        }
+        names
+    }
+}
+
+/// The dot-separated parts of an address, keeping a quoted index such as `["a.b"]` whole.
+fn split_segments(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut start, mut depth, mut quoted, mut escaped) = (0, 0, false, false);
+    for (i, c) in text.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '[' if !quoted => depth += 1,
+            ']' if !quoted => depth -= 1,
+            '.' if !quoted && depth == 0 => {
+                parts.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+impl fmt::Display for Address {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The `for_each` key or `count` index of an instance of a resource.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Index {
+    Key(String),
+    Count(u64),
+}
+
+/// An attribute value. Numbers and nulls are not kept: no mapping reads one, and an attribute
+/// that is not here reads as absent.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Attr {
+    Text(String),
+    Flag(bool),
+    List(Vec<Attr>),
+    Block(Attrs),
+}
+
+/// The attributes of a resource, or of one of its nested blocks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Attrs(BTreeMap<String, Attr>);
+
+impl Attrs {
+    pub fn new(entries: impl IntoIterator<Item = (String, Attr)>) -> Self {
+        Attrs(entries.into_iter().collect())
+    }
+
+    /// A string attribute. An empty string reads as absent: the provider writes `""` for a
+    /// reference that is not set.
+    pub fn text(&self, name: &str) -> Option<&str> {
+        match self.0.get(name) {
+            Some(Attr::Text(s)) if !s.is_empty() => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn flag(&self, name: &str) -> Option<bool> {
+        match self.0.get(name) {
+            Some(Attr::Flag(b)) => Some(*b),
+            _ => None,
+        }
+    }
+
+    /// The strings of a list attribute; none when it is absent or not a list.
+    pub fn texts(&self, name: &str) -> Vec<&str> {
+        match self.0.get(name) {
+            Some(Attr::List(items)) => items
+                .iter()
+                .filter_map(|a| match a {
+                    Attr::Text(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The nested blocks of a list-of-blocks attribute, such as a route table's `route`.
+    pub fn blocks(&self, name: &str) -> Vec<&Attrs> {
+        match self.0.get(name) {
+            Some(Attr::List(items)) => items
+                .iter()
+                .filter_map(|a| match a {
+                    Attr::Block(b) => Some(b),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// One managed resource instance of the state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resource {
+    pub address: Address,
+    /// The Terraform resource type: `aws_subnet`.
+    pub tf_type: String,
+    pub name: String,
+    pub index: Option<Index>,
+    pub attrs: Attrs,
+}
+
+impl Resource {
+    /// The `id` the provider gave the resource. Other resources name it in their attributes.
+    pub fn id(&self) -> Option<&str> {
+        self.attrs.text("id")
+    }
+
+    pub fn arn(&self) -> Option<&str> {
+        self.attrs.text("arn")
+    }
+}
+
+/// The managed resources of a state, in the order `terraform show -json` lists them. Data
+/// sources are not part of it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    pub resources: Vec<Resource>,
+}
+
+impl State {
+    pub fn get(&self, address: &Address) -> Option<&Resource> {
+        self.resources.iter().find(|r| &r.address == address)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_names_are_the_module_steps_without_their_index() {
+        let names = |a: &str| {
+            Address::new(a)
+                .module_names()
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("aws_vpc.shop"), Vec::<String>::new());
+        assert_eq!(names("module.net.aws_vpc.main"), ["net"]);
+        assert_eq!(
+            names("module.net[\"a.b\"].module.db[0].aws_db_instance.x[\"k\"]"),
+            ["net", "db"]
+        );
+    }
+}

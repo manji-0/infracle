@@ -58,6 +58,15 @@ pub enum Code {
     PartOfCycle,
     /// A flow has more paths than the limit.
     PathLimit,
+    /// A declaration writes a `terraform` address the state does not have.
+    DriftMissing,
+    /// A declaration and the state's resource differ in a field the generator makes.
+    DriftMismatch,
+    /// A declaration is of another kind than the state's resource makes (a Role for a
+    /// database that is not Multi-AZ).
+    DriftKind,
+    /// A resource the generator declares is in the state, and no declaration writes its address.
+    DriftUnmodeled,
 }
 
 impl Code {
@@ -67,7 +76,8 @@ impl Code {
             | Code::OrphanComponent
             | Code::UnusedBackupClause
             | Code::VacuousScenario
-            | Code::UnusedInterface => Severity::Warning,
+            | Code::UnusedInterface
+            | Code::DriftUnmodeled => Severity::Warning,
             _ => Severity::Error,
         }
     }

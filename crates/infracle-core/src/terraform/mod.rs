@@ -1,0 +1,20 @@
+//! Terraform state to a skeleton model, and a model compared with a state (docs/terraform.md).
+//!
+//! A reader of `terraform show -json` (in `infracle-cli`) makes a [`State`]. [`build`] reads it
+//! by the table of [`registry`] and gives a [`Skeleton`]: the declarations the state generates,
+//! as typed data. [`render`] writes that as the text of `infracle import terraform`; `drift`
+//! compares it with a loaded model. Both go through the one table, so they cannot disagree on
+//! what a state says.
+
+mod build;
+mod drift;
+mod registry;
+mod render;
+pub mod skeleton;
+pub mod state;
+
+pub use build::{build, BuildError};
+pub use drift::{drift, Finding};
+pub use render::render;
+pub use skeleton::Skeleton;
+pub use state::State;

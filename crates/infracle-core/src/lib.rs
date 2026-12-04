@@ -14,6 +14,7 @@ pub mod presets;
 pub mod recovery;
 pub mod resolve;
 pub mod temporal;
+pub mod terraform;
 pub mod types;
 
 pub use analysis::{
