@@ -667,3 +667,430 @@ fn a_scenario_that_fails_only_a_network_without_a_figure_fails_nothing() {
         diags[0].message
     );
 }
+
+// ---- how a route is chosen: docs/network.md#経路の選び方 -------------------------------------------
+
+/// A source network `Core` whose table has `default` and two named keys. The destinations sit
+/// at different depths of a tree: `Cloud` > `Zone1` > `Rack1`, and `Cloud` > `Zone2`.
+const DEPTH: &str = r#"module t
+const Cloud: Network = { label: "cloud" }
+const Zone1: Network = { label: "z1", partOf: Cloud }
+const Rack1: Network = { label: "r1", partOf: Zone1 }
+const Zone2: Network = { label: "z2", partOf: Cloud }
+const Other: Network = { label: "other" }
+const Core: Network = { label: "core", routes: { default: G0, Cloud: G1, Zone1: G2 } }
+const G0: Component = { label: "g0", type: "igw", scope: "external", attaches: [Core, Other] }
+const G1: Component = { label: "g1", type: "igw", scope: "external", attaches: [Core, Cloud] }
+const G2: Component = { label: "g2", type: "igw", scope: "external", attaches: [Core, Zone1] }
+const Src: Component = { label: "s", type: "vm", scope: "external", attaches: [Core] }
+const InRack: Component = { label: "r", type: "vm", scope: "external", attaches: [Rack1] }
+const InZone2: Component = { label: "z", type: "vm", scope: "external", attaches: [Zone2] }
+const Far: Component = { label: "f", type: "vm", scope: "external", attaches: [Other] }
+const ToRack: Flow = { label: "to rack", from: Src, to: InRack }
+const ToZone2: Flow = { label: "to zone 2", from: Src, to: InZone2 }
+const ToOther: Flow = { label: "to other", from: Src, to: Far }
+"#;
+
+#[test]
+fn the_deepest_key_that_covers_the_destination_wins() {
+    assert_eq!(errors(DEPTH), []);
+    // Rack1 is under Zone1 and Cloud: the key Zone1 (depth 2) beats Cloud (1) and default (0).
+    assert_eq!(
+        path_lines(DEPTH, "ToRack"),
+        ["Core -> G2 -> Zone1 -> local(Zone1) -> Rack1"]
+    );
+    // Zone2 is under Cloud only.
+    assert_eq!(
+        path_lines(DEPTH, "ToZone2"),
+        ["Core -> G1 -> Cloud -> local(Cloud) -> Zone2"]
+    );
+    // Other is under nothing named: default.
+    assert_eq!(path_lines(DEPTH, "ToOther"), ["Core -> G0 -> Other"]);
+}
+
+/// `SubA` has a default route to a gateway that also reaches `SubB`; `Leaf` is under `Mid`,
+/// and `SubA` names `Mid` itself.
+const LOCAL: &str = r#"module t
+const Vpc: Network = { label: "vpc" }
+const SubA: Network = { label: "a", partOf: Vpc, routes: { default: Gw, Mid: GwM } }
+const SubB: Network = { label: "b", partOf: Vpc }
+const Mid: Network = { label: "mid", partOf: Vpc }
+const Leaf: Network = { label: "leaf", partOf: Mid }
+const Gw: Component = { label: "gw", type: "igw", scope: "external", attaches: [SubA, SubB] }
+const GwM: Component = { label: "gwm", type: "igw", scope: "external", attaches: [SubA, Mid] }
+const Vm: Component = { label: "vm", type: "vm", scope: "external", attaches: [SubA] }
+const Peer: Component = { label: "peer", type: "vm", scope: "external", attaches: [SubB] }
+const Deep: Component = { label: "deep", type: "vm", scope: "external", attaches: [Leaf] }
+const Sibling: Flow = { label: "sibling", from: Vm, to: Peer }
+const Down: Flow = { label: "down", from: Vm, to: Deep }
+"#;
+
+#[test]
+fn the_local_route_beats_default_and_a_deeper_key_beats_the_local_route() {
+    assert_eq!(errors(LOCAL), []);
+    // SubA and SubB share Vpc (depth 1), which beats default (0): the gateway is not used.
+    assert_eq!(path_lines(LOCAL, "Sibling"), ["SubA -> local(Vpc) -> SubB"]);
+    // SubA and Leaf share Vpc (1), but the key Mid (2) is deeper: the named route is used.
+    assert_eq!(
+        path_lines(LOCAL, "Down"),
+        ["SubA -> GwM -> Mid -> local(Mid) -> Leaf"]
+    );
+}
+
+#[test]
+fn a_route_does_not_turn_back_to_a_network_already_crossed() {
+    // The gateway is on both ends of the route and leads back to the start: simple paths only.
+    let text =
+        format!("{SMALL}const Echo: Flow = {{ label: \"echo\", from: Client, to: Client }}\n");
+    assert_eq!(errors(&text), []);
+    assert_eq!(path_lines(&text, "Echo"), ["SubA"]);
+}
+
+#[test]
+fn a_component_in_two_networks_is_an_endpoint_in_each() {
+    // A load balancer on two subnets is reached through either: one path per network.
+    let both = "module t\nconst Sub1: Network = { label: \"1\", estimate: 99 }\nconst Sub2: Network = { label: \"2\", estimate: 99 }\nconst Inet: Network = { label: \"i\", routes: { default: G } }\nconst G: Component = { label: \"g\", type: \"igw\", scope: \"external\", attaches: [Inet, Sub1, Sub2] }\nconst Lb: Component = { label: \"lb\", type: \"lb\", scope: \"external\", attaches: [Sub1, Sub2] }\nconst Users: Flow = { label: \"u\", from: Inet, to: Lb }\n";
+    assert_eq!(errors(both), []);
+    assert_eq!(
+        path_lines(both, "Users"),
+        ["Inet -> G -> Sub1", "Inet -> G -> Sub2"]
+    );
+}
+
+// ---- survives, tolerates and soft requires take a flow ------------------------------------------
+
+/// Two parallel links between `X` and `Y` and nothing else with an event.
+const PARALLEL: &str = r#"module t
+const X: Network = { label: "x", routes: { Y: [L1, L2] } }
+const Y: Network = { label: "y" }
+const L1: Link = { label: "l1", estimate: 99, mtbf: 1000h, mttr: 10h, between: [X, Y] }
+const L2: Link = { label: "l2", estimate: 99, mtbf: 1000h, mttr: 10h, between: [X, Y] }
+const A: Component = { label: "a", type: "vm", scope: "external", attaches: [X] }
+const B: Component = { label: "b", type: "vm", scope: "external", attaches: [Y] }
+const F: Flow = { label: "f", from: A, to: B }
+const One: Scenario = { label: "one", fails: [L1] }
+const Both: Scenario = { label: "both", fails: [L1, L2] }
+"#;
+
+fn verify_lines(text: &str, extra: &[&str]) -> Vec<String> {
+    let (_dir, path) = fixture(text);
+    let mut args = vec!["verify", path.as_str()];
+    args.extend_from_slice(extra);
+    infracle(&args)
+        .stdout
+        .lines()
+        .filter(|l| !l.starts_with(' '))
+        .map(str::to_string)
+        .collect()
+}
+
+fn line_starting<'a>(lines: &'a [String], prefix: &str) -> &'a str {
+    lines
+        .iter()
+        .find(|l| l.starts_with(prefix))
+        .unwrap_or_else(|| panic!("no line {prefix:?} in {lines:#?}"))
+}
+
+#[test]
+fn survives_and_tolerates_accept_a_flow() {
+    let text = format!(
+        "{PARALLEL}survives(F, One)\nsurvives(F, Both)\ntolerates(F, 1)\ntolerates(F, 2)\n"
+    );
+    let lines = verify_lines(&text, &[]);
+    assert_eq!(
+        line_starting(&lines, "survives(F, One)"),
+        "survives(F, One): met  [up]"
+    );
+    assert_eq!(
+        line_starting(&lines, "survives(F, Both)"),
+        "survives(F, Both): unmet  [down]"
+    );
+    assert_eq!(
+        line_starting(&lines, "tolerates(F, 1)"),
+        "tolerates(F, 1): met"
+    );
+    assert_eq!(
+        line_starting(&lines, "tolerates(F, 2)"),
+        "tolerates(F, 2): unmet  counterexample {L1, L2}"
+    );
+}
+
+#[test]
+fn survives_and_tolerates_on_a_flow_follow_where_the_circuits_end() {
+    // The two circuits at one location are cut by that location; at two locations they are not.
+    let scenario = "const LoseSite: Scenario = { label: \"site\", fails: [TY2] }\nsurvives(LedgerA, LoseSite)\n";
+    let one = verify_lines(&format!("{}{scenario}", sample_text(TY2)), &[]);
+    assert_eq!(
+        line_starting(&one, "survives(LedgerA, LoseSite)"),
+        "survives(LedgerA, LoseSite): unmet  [down]"
+    );
+    let two = verify_lines(&format!("{}{scenario}", sample_text(SPLIT)), &[]);
+    assert_eq!(
+        line_starting(&two, "survives(LedgerA, LoseSite)"),
+        "survives(LedgerA, LoseSite): met  [up]"
+    );
+}
+
+#[test]
+fn a_soft_flow_degrades_the_service_that_requires_it() {
+    let text = format!(
+        "{PARALLEL}const Soft: Service = {{ label: \"soft\", slo: 99, window: 30d, requires: [soft(F)] }}\nsurvives(Soft, Both)\n"
+    );
+    let lines = verify_lines(&text, &[]);
+    assert_eq!(
+        line_starting(&lines, "survives(Soft, Both)"),
+        "survives(Soft, Both): met  [degraded]"
+    );
+}
+
+// ---- the recovery time of a flow (docs/network.md#各検査への波及) -------------------------------------
+
+/// `F` has two paths, over `L1` (4h to repair) and `L2` (2h); `Y` is part of `Hub` (6h), so
+/// both paths cross `Hub`.
+const RTO: &str = r#"module t
+const X: Network = { label: "x", routes: { Y: [L1, L2] } }
+const Y: Network = { label: "y", partOf: Hub }
+const Hub: Network = { label: "hub", estimate: 99, mtbf: 1000h, mttr: 10h, maxRepair: 6h }
+const L1: Link = { label: "l1", estimate: 99, mtbf: 1000h, mttr: 10h, maxRepair: 4h, between: [X, Y] }
+const L2: Link = { label: "l2", estimate: 99, mtbf: 1000h, mttr: 10h, maxRepair: 2h, between: [X, Y] }
+const A: Component = { label: "a", type: "vm", scope: "external", attaches: [X] }
+const B: Component = { label: "b", type: "vm", scope: "external", attaches: [Y] }
+const F: Flow = { label: "f", from: A, to: B }
+const Svc: Service = { label: "svc", slo: 99, window: 30d, rto: RTO_OBJECTIVE, requires: [F] }
+const Both: Scenario = { label: "both", fails: [L1, L2] }
+const WithHub: Scenario = { label: "hub", fails: [Hub, L1, L2] }
+const OneLink: Scenario = { label: "one", fails: [L2] }
+meetsRto(Svc, Both)
+meetsRto(Svc, WithHub)
+meetsRto(Svc, OneLink)
+"#;
+
+#[test]
+fn the_recovery_time_of_a_flow_is_the_earliest_path_of_the_slowest_element() {
+    let at = |objective: &str| verify_lines(&RTO.edit("RTO_OBJECTIVE", objective), &[]);
+    let lines = at("3h");
+    // Both circuits down: the faster one, L2 (2h), brings the flow back, not the slower L1.
+    assert_eq!(
+        line_starting(&lines, "meetsRto(Svc, Both)"),
+        "meetsRto(Svc, Both): met  (recovers at 2h by repair of L2 via F; objective 3h)"
+    );
+    // The hub is on every path: 6h, whichever circuit is back first.
+    assert_eq!(
+        line_starting(&lines, "meetsRto(Svc, WithHub)"),
+        "meetsRto(Svc, WithHub): unmet  (recovers at 6h by repair of Hub via F -> Y; objective 3h)"
+    );
+    // A circuit that is down while the other carries the flow costs nothing.
+    assert_eq!(
+        line_starting(&lines, "meetsRto(Svc, OneLink)"),
+        "meetsRto(Svc, OneLink): met  (recovers at 0s; objective 3h)"
+    );
+    // 90 minutes is before the faster circuit.
+    let tight = at("90m");
+    assert!(line_starting(&tight, "meetsRto(Svc, Both)").starts_with("meetsRto(Svc, Both): unmet"));
+}
+
+// ---- --basis sla: links and networks with an sla fold like components ----------------------------
+
+/// `Core` and `Line` have an `sla` and sit in `Az`; `Edge` has one and no domain; `Child` is
+/// part of `Core`.
+const SLA: &str = r#"module t
+const Az: Zone = { label: "z", estimate: 99.9 }
+const Core: Network = { label: "core", sla: 99.9, estimate: 99.5, in: Az, routes: { Edge: Line } }
+const Child: Network = { label: "child", sla: 99.99, estimate: 99.7, in: Az, partOf: Core, routes: { Edge: Line } }
+const Edge: Network = { label: "edge", sla: 99.99, estimate: 99.8 }
+const Line: Link = { label: "line", sla: 99.9, estimate: 99.6, in: Az, between: [Core, Edge] }
+const A: Component = { label: "a", type: "vm", scope: "external", attaches: [Core] }
+const A2: Component = { label: "a2", type: "vm", scope: "external", attaches: [Child] }
+const B: Component = { label: "b", type: "vm", scope: "external", attaches: [Edge] }
+const F: Flow = { label: "f", from: A, to: B }
+const G: Flow = { label: "g", from: A2, to: B }
+const LoseAz: Scenario = { label: "az", fails: [Az] }
+survives(F, LoseAz)
+"#;
+
+fn flow_figure(text: &str, flow: &str, basis: Basis) -> Ratio {
+    with_analysis(text, basis, |m, a| {
+        a.flow_avail(flow_id(m, flow)).expect("a decided figure")
+    })
+}
+
+#[test]
+fn a_link_and_a_network_with_an_sla_hide_their_domain_under_the_sla_basis() {
+    // sla basis: Az is folded into Core and Line, so only their contracts count.
+    assert_eq!(
+        flow_figure(SLA, "F", Basis::Sla),
+        rational("999/1000") * rational("999/1000") * rational("9999/10000")
+    );
+    // estimate basis: Az is an event of its own, counted once for both.
+    assert_eq!(
+        flow_figure(SLA, "F", Basis::Estimate),
+        rational("999/1000") * rational("995/1000") * rational("996/1000") * rational("998/1000")
+    );
+}
+
+#[test]
+fn a_domain_hidden_by_a_contract_of_a_link_makes_a_scenario_vacuous() {
+    let sla = verify_lines(SLA, &["--basis", "sla"]);
+    assert_eq!(
+        line_starting(&sla, "survives(F, LoseAz)"),
+        "survives(F, LoseAz): not decided (VacuousUnderSla: Az absorbed by Core, Line)"
+    );
+    let estimate = verify_lines(SLA, &[]);
+    assert_eq!(
+        line_starting(&estimate, "survives(F, LoseAz)"),
+        "survives(F, LoseAz): unmet  [down]"
+    );
+}
+
+#[test]
+fn a_parent_network_is_not_folded_into_its_child_by_a_contract() {
+    // Child has an sla, and keeps Core: its failure is still an event of the flow G.
+    assert_eq!(
+        flow_cut_sets(SLA, "G", Basis::Sla),
+        ["Child", "Core", "Edge", "Line"]
+    );
+}
+
+// ---- outage counts, impact, the temporal explorer ------------------------------------------------
+
+/// One circuit and nothing else with an event: the service stops when the circuit does.
+const ONE_CIRCUIT: &str = r#"module t
+const X: Network = { label: "x", routes: { Y: L } }
+const Y: Network = { label: "y" }
+const L: Link = { label: "l", estimate: 99, mtbf: 1000h, mttr: 10h, between: [X, Y] }
+const A: Component = { label: "a", type: "vm", scope: "external", attaches: [X] }
+const B: Component = { label: "b", type: "vm", scope: "external", attaches: [Y] }
+const F: Flow = { label: "f", from: A, to: B }
+const Svc: Service = { label: "svc", slo: 99, window: 30d, maxOutages: 5, requires: [F] }
+"#;
+
+#[test]
+fn a_circuit_failure_counts_as_an_outage_of_the_service_that_needs_its_flow() {
+    let (_dir, path) = fixture(ONE_CIRCUIT);
+    let out = infracle(&["avail", &path]).stdout;
+    // 8760 / (1000 + 10) failures a year, each lasting 10 hours.
+    let value = |label: &str| {
+        out.lines()
+            .find_map(|l| l.trim_start().strip_prefix(label))
+            .unwrap_or_else(|| panic!("no {label} line in:\n{out}"))
+            .trim_start()
+    };
+    assert!(
+        value("outages:").starts_with("8.67 per year, mean 600.0 min"),
+        "{out}"
+    );
+    assert_eq!(value("outage objective 5/y:"), "unmet");
+}
+
+#[test]
+fn the_events_of_links_and_networks_are_in_the_importance_table_and_the_blast_radius() {
+    let (_dir, path) = fixture(&sample_text(TY2));
+    let out = infracle(&["impact", &path]).stdout;
+    // The circuits are rows of the importance table...
+    assert!(
+        out.lines()
+            .any(|l| l.trim_start().starts_with("Dx1 ") && l.contains("I(e)")),
+        "{out}"
+    );
+    // ...and of the blast radius: one circuit alone stops no service, the location does.
+    assert!(out.contains("\n  Dx1: down -; degraded -\n"), "{out}");
+    assert!(out.contains("\n  TY2: down Shop; degraded -\n"), "{out}");
+    assert!(
+        out.contains("\n  Internet: down Shop; degraded -\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_temporal_explorer_fails_and_repairs_links_and_networks() {
+    let both_links = format!(
+        "{PARALLEL}const OneAlways: Property = {{ label: \"f stays up\", holds: always(up(F)) }}\nconst TwoAlways: Property = {{ label: \"f stays up under two\", holds: always(up(F)).faults(2) }}\n"
+    );
+    let (_dir, path) = fixture(&both_links);
+    let out = infracle(&["verify", &path]).stdout;
+    assert!(out.contains("property OneAlways: met"), "{out}");
+    // Two faults: the explorer fails both circuits, and the flow stops.
+    assert!(out.contains("property TwoAlways: unmet"), "{out}");
+    assert!(out.contains("1. Fail(L1)\n    2. Fail(L2)"), "{out}");
+    // A network with a figure is an event of its own.
+    let network = "module t\nconst Vpc: Network = { label: \"vpc\", estimate: 99, mtbf: 1000h, mttr: 10h }\nconst Sub1: Network = { label: \"1\", partOf: Vpc }\nconst Sub2: Network = { label: \"2\", partOf: Vpc }\nconst A: Component = { label: \"a\", type: \"vm\", scope: \"external\", attaches: [Sub1] }\nconst B: Component = { label: \"b\", type: \"vm\", scope: \"external\", attaches: [Sub2] }\nconst F: Flow = { label: \"f\", from: A, to: B }\nconst Up: Property = { label: \"f stays up\", holds: always(up(F)) }\n";
+    let (_dir, path) = fixture(network);
+    let out = infracle(&["verify", &path]).stdout;
+    assert!(out.contains("property Up: unmet"), "{out}");
+    assert!(out.contains("1. Fail(Vpc)"), "{out}");
+}
+
+// ---- opt-in --------------------------------------------------------------------------------------
+
+#[test]
+fn a_model_without_network_elements_prints_no_flow_or_link_section() {
+    for command in ["avail", "cuts", "verify", "impact"] {
+        let out = infracle(&[command, &sample("checkout/checkout.infra")]).stdout;
+        assert!(
+            !out.contains("\nflows\n") && !out.contains("\nlinks\n"),
+            "{command}"
+        );
+        assert!(!out.contains("\nflow "), "{command}");
+    }
+}
+
+#[test]
+fn paths_lists_every_path_and_is_independent_of_the_basis() {
+    let (_dir, path) = fixture(&sample_text(TY2));
+    let out = infracle(&["paths", &path]).stdout;
+    let body: Vec<&str> = out.lines().skip(2).collect();
+    assert_eq!(
+        body,
+        [
+            "UserIn  利用者 → ALB",
+            "  Internet -> Igw -> Vpc -> local(Vpc) -> PublicA",
+            "  Internet -> Igw -> Vpc -> local(Vpc) -> PublicB",
+            "PayA  app (1a) → 決済",
+            "  PrivateA -> NatA -> PublicA -> Igw -> Internet",
+            "PayB  app (1c) → 決済",
+            "  PrivateB -> NatB -> PublicB -> Igw -> Internet",
+            "LedgerA  app (1a) → 台帳 (社内)",
+            "  PrivateA -> Dx1 -> OnPrem",
+            "  PrivateA -> Dx2 -> OnPrem",
+        ]
+    );
+}
+
+#[test]
+fn paths_of_a_model_with_a_flow_error_prints_the_error_and_exits_1() {
+    let text = format!(
+        "{}\nconst UserToApp1: Flow = {{ label: \"x\", from: Internet, to: App1 }}\n",
+        sample_text(TY2)
+    );
+    let (_dir, path) = fixture(&text);
+    let run = infracle(&["paths", &path]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(run.stdout.contains("error[Unreachable]"), "{}", run.stdout);
+}
+
+#[test]
+fn paths_of_a_model_without_flows_says_so() {
+    let run = infracle(&["paths", &sample("shared-zone/shared-zone.infra")]);
+    assert_eq!(run.code, 0);
+    assert!(run.stdout.ends_with("\nno flows\n"), "{}", run.stdout);
+}
+
+#[test]
+fn the_flow_and_link_columns_line_up_by_display_width() {
+    // Wide characters take two columns: the figures start in the same column on every line.
+    let (_dir, path) = fixture(&sample_text(TY2));
+    let out = infracle(&["avail", &path]).stdout;
+    let widths: Vec<usize> = out
+        .lines()
+        .filter(|l| l.ends_with("%") && l.starts_with("  ") && l.contains("  ") && !l.contains(':'))
+        .map(|l| {
+            let figure = l.rsplit("  ").next().unwrap();
+            l[..l.len() - figure.len()]
+                .chars()
+                .map(|c| if (c as u32) >= 0x2E80 { 2 } else { 1 })
+                .sum()
+        })
+        .collect();
+    assert_eq!(widths.len(), 6, "{out}");
+    assert!(widths.iter().all(|&w| w == widths[0]), "{widths:?}\n{out}");
+}
