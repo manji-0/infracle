@@ -2,6 +2,7 @@
 //! something runs over the resources of its type, and the pass collects what they declare.
 //! `import` and `drift` both call [`build`], so they read the state by the same rules.
 
+use super::gcp::Gcp;
 use super::hybrid::Hybrid;
 use super::registry::{self, Disposition};
 use super::skeleton::{
@@ -41,8 +42,13 @@ impl std::error::Error for BuildError {}
 /// The declarations and notes of a state, by the mappings of the registry.
 pub fn build(state: &State) -> Result<Skeleton, BuildError> {
     let ids = Ids::new(state);
-    let (hybrid, notes) = Hybrid::analyze(&ids);
-    let mut pass = Pass::new(&ids, &hybrid, notes);
+    let (hybrid, mut notes) = Hybrid::analyze(&ids);
+    let (gcp, gcp_notes) = Gcp::analyze(&ids);
+    notes.extend(gcp_notes.first.iter().map(|n| vec![Piece::Text(n.clone())]));
+    let mut pass = Pass::new(&ids, &hybrid, &gcp, notes);
+    for note in gcp_notes.last {
+        pass.note_late(note);
+    }
     // The names of the presets of a module are taken when the file may import from it: always
     // those of `aws`, as before Google Cloud; those of `gcp` when the state has its resources.
     if ids.has_prefix("google_") {
@@ -131,6 +137,7 @@ pub(super) enum Piece {
 pub struct Pass<'a> {
     pub ids: &'a Ids<'a>,
     pub(super) hybrid: &'a Hybrid<'a>,
+    pub(super) gcp: &'a Gcp<'a>,
     names: Names,
     decls: Vec<Decl>,
     notes: Vec<Vec<Piece>>,
@@ -155,10 +162,16 @@ pub struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
-    fn new(ids: &'a Ids<'a>, hybrid: &'a Hybrid<'a>, notes: Vec<Vec<Piece>>) -> Self {
+    fn new(
+        ids: &'a Ids<'a>,
+        hybrid: &'a Hybrid<'a>,
+        gcp: &'a Gcp<'a>,
+        notes: Vec<Vec<Piece>>,
+    ) -> Self {
         Pass {
             ids,
             hybrid,
+            gcp,
             names: Names::new(),
             decls: Vec::new(),
             notes,
@@ -255,12 +268,6 @@ impl<'a> Pass<'a> {
         self.regions.insert(region.clone());
         self.zones.entry(zone.to_string()).or_insert(region);
         Ok(Place::Zone(zone.to_string()))
-    }
-
-    /// The region `name`, as a Google Cloud resource names it.
-    pub(super) fn region_named(&mut self, name: &str) -> Place {
-        self.regions.insert(name.to_string());
-        Place::Region(name.to_string())
     }
 
     /// The resource `owner` names by `id` in `attr`, when it is a resource of the type `expect`.

@@ -8,6 +8,7 @@
 
 mod build;
 mod drift;
+mod gcp;
 mod hybrid;
 mod registry;
 mod render;
