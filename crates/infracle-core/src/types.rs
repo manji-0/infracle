@@ -19,10 +19,12 @@ pub enum Root {
     Network,
     Link,
     Flow,
+    /// A rule that admits connections (docs/compromise.md). Not a basic event.
+    Firewall,
 }
 
 impl Root {
-    pub const ALL: [Root; 9] = [
+    pub const ALL: [Root; 10] = [
         Root::Domain,
         Root::Component,
         Root::Role,
@@ -32,6 +34,7 @@ impl Root {
         Root::Network,
         Root::Link,
         Root::Flow,
+        Root::Firewall,
     ];
 
     /// The name of the built-in type, as written after `extends`.
@@ -46,6 +49,7 @@ impl Root {
             Root::Network => "Network",
             Root::Link => "Link",
             Root::Flow => "Flow",
+            Root::Firewall => "Firewall",
         }
     }
 
@@ -61,6 +65,7 @@ impl Root {
             Root::Network => "network",
             Root::Link => "link",
             Root::Flow => "flow",
+            Root::Firewall => "firewall",
         }
     }
 
@@ -75,6 +80,7 @@ impl Root {
             Root::Network => NETWORK,
             Root::Link => LINK,
             Root::Flow => FLOW,
+            Root::Firewall => FIREWALL,
         }
     }
 
@@ -187,6 +193,9 @@ const COMPONENT: &[FieldSpec] = &[
     relation("requires", &[Root::Role, Root::Flow], Some("soft")),
     relation("backsUp", &[Root::Role], None),
     relation("attaches", &[Root::Network], None),
+    relation("guardedBy", &[Root::Firewall], None),
+    relation("forwardsTo", &[Root::Role], None),
+    field("compromisable", Shape::Flag),
     field("address", Shape::Text),
     field("terraform", Shape::Text),
 ];
@@ -269,6 +278,18 @@ const FLOW: &[FieldSpec] = &[
     field("description", Shape::Text),
     relation("from", &[Root::Component, Root::Network], None),
     relation("to", &[Root::Component, Root::Network], None),
+];
+
+const FIREWALL: &[FieldSpec] = &[
+    field("label", Shape::Text),
+    field("description", Shape::Text),
+    relation(
+        "allows",
+        &[Root::Firewall, Root::Component, Root::Network],
+        None,
+    ),
+    field("allowsAll", Shape::Flag),
+    field("terraform", Shape::Text),
 ];
 
 /// The fields an `interface` may set on its own account, whatever its root: they describe the

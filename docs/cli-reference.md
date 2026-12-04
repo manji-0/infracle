@@ -3,6 +3,7 @@
 <!-- constrained-by ./design.md#検査 -->
 <!-- constrained-by ./design.md#出力の約束 -->
 <!-- constrained-by ./network.md#各検査への波及 -->
+<!-- constrained-by ./compromise.md#コマンド -->
 
 この文書は `infracle` コマンドのサブコマンド、フラグ、終了コード、出力の形を定めます。言語の構文は [language-reference.md](./language-reference.md) にあります。
 
@@ -15,6 +16,7 @@ infracle cuts   <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 infracle impact <path> [--basis estimate|sla] [--bdd-nodes N]
 infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N] [--faults N] [--state-cap N]
 infracle paths  <path>
+infracle compromise <path> [--max-set N]
 infracle diagram <path> [--view placement|network]
 infracle presets [<module>]
 infracle import terraform <state.json>
@@ -29,8 +31,9 @@ infracle drift  <path> <state.json>
 | `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、switchover 込みの稼働率、soft 依存まで稼働する確率、SLO 判定、停止の回数と平均の長さ、`maxOutages` の判定。接続 (`Flow`) と回線 (`Link`) があれば、サービスの後に、接続ごとの稼働率 (端から端) と回線ごとの稼働率 (単体)。[接続と回線](#接続と回線) を見る |
 | `cuts` | サービスごとの最小カットセットと、接続ごとの最小カットセット |
 | `impact` | 基本事象ごとの影響範囲と、サービスごとの重要度。[impact](#impact) を見る |
-| `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives`、`tolerates`、`meetsRto`、`meetsRpo` の判定と、すべての `property` の判定 |
+| `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives`、`tolerates`、`meetsRto`、`meetsRpo` の判定と、すべての `property` の判定と、すべての `resistsCompromise` の判定 |
 | `paths` | 接続ごとの道を 1 行ずつ。数値を読まないので基底によらない。[paths](#paths) を見る |
+| `compromise` | `resistsCompromise` の検査ごとの最小侵害集合と判定。数値を読まない。[compromise](#compromise) を見る |
 | `diagram` | モデルの Mermaid の構成図を標準出力へ。単一障害点に印を付ける。[diagram](#diagram) を見る |
 | `presets` | 組み込みモジュールの `interface` の一覧。[presets](#presets) を見る |
 | `import terraform` | Terraform の state から生成した `.infra` を標準出力へ。[import terraform](#import-terraform) を見る |
@@ -45,6 +48,7 @@ infracle drift  <path> <state.json>
 | `--bdd-nodes N` | 500000 | BDD の節点数の上限。超える計算は `not decided` になる |
 | `--faults N` | 1 | `.faults(n)` を持たない性質が起こしてよい故障の数 |
 | `--state-cap N` | 1000000 | 性質 1 つの探索が保持する状態数の上限。反例が見つからないまま超える性質は `not decided` になる |
+| `--max-set N` | 3 | `compromise` だけ。列挙する最小侵害集合の最大の大きさ。`resistsCompromise(T, n)` の `n` がこれより大きい検査は `n` まで調べる |
 
 `--faults` と `--state-cap` は `verify` だけが読みます。`avail`、`cuts`、`impact` は受け取って使いません。`--max-cut` は `impact` に効きません。`--basis` は性質、`meetsRto`、`meetsRpo` に効きません。どちらも常に `estimate` 基底の構造を読みます。停止の頻度は `--basis sla` では出ません。
 
@@ -56,6 +60,8 @@ infracle drift  <path> <state.json>
 | 0 | すべての判定が met で、数値の欠けも上限超えもない |
 | 1 | unmet の判定が 1 つ以上ある、またはエラー (診断のエラー、読み込めないファイル、フラグや引数の誤り) がある |
 | 2 | not decided が 1 つ以上あり、unmet はない |
+
+`resistsCompromise` の判定も同じ規則に従います。`compromise` は `resistsCompromise` の判定だけで、`verify` はほかの判定と合わせて終了コードを決めます。`resistsCompromise` のないモデルでは、`compromise` は判定を出さず 0 で終わります。
 
 unmet は not decided より優先します。`not decided` を `met` とみなすことはありません。数値を出せない稼働率、フェイルオーバー項、カットセットも not decided に数えます。
 
@@ -73,7 +79,9 @@ bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; ba
 
 `check` の `bounds:` 行は `bounds: static checks only; no numeric bound applies` です。`paths` の `bounds:` 行は `bounds: simple paths from the route tables, at most 1024 per flow; no figure is read` です。
 
-性質を持つモデルの `verify` では、`bounds:` 行の終わりに `; properties by exhaustive search (state cap N, faults F unless a property sets its own)` が付きます。
+性質を持つモデルの `verify` では、`bounds:` 行の終わりに `; properties by exhaustive search (state cap N, faults F unless a property sets its own)` が付きます。`resistsCompromise` を持つモデルの `verify` では、さらに `; minimal compromise sets up to size 3, routes and firewalls only, no port, egress rule or credential is read; every element is up` が付きます。`compromise` の `bounds:` 行は [compromise](#compromise) にあります。
+
+`check`、`compromise`、`verify` は、`resistsCompromise` を持つモデルで `Unguarded` の警告を出します ([compromise.md](./compromise.md#診断))。ほかのコマンドは出しません。
 
 `bounds:` 行の次に診断が出ます。エラーを先に、ソース順に並べます。形は `path:line:col: severity[Code]: message` です。エラーがあると、そこで終わります。`check` は、エラーがなければ最後に `ok` を出します。`avail`、`impact`、`verify` を `--basis sla` で実行すると、`sla` が 100 の事象に `PerfectSla` の警告が加わり、ほかの警告と同じ並びに入ります ([cloudflare.md](./cloudflare.md#100-の-sla-の警告))。警告は終了コードを変えません。
 
@@ -243,7 +251,7 @@ flow PayA "app (1a) → 決済"
     {Tokyo}
 ```
 
-`verify` の出力の順は、サービスの節、`flows` と `links`、接続ごとのカットセット、影響範囲の表、アサーション、性質です。`survives` と `tolerates` は、サービスのほかに接続も引数に取り、判定の形は同じです。`impact` の影響範囲の表と重要度の表には、回線と、数値を持つネットワークの基本事象も並びます。
+`verify` の出力の順は、サービスの節、`flows` と `links`、接続ごとのカットセット、影響範囲の表、アサーション、性質、`resistsCompromise` です。`resistsCompromise` の行の形は [compromise](#compromise) と同じで、検査のあいだに空行を置きません。`survives` と `tolerates` は、サービスのほかに接続も引数に取り、判定の形は同じです。`impact` の影響範囲の表と重要度の表には、回線と、数値を持つネットワークの基本事象も並びます。
 
 ## paths
 
@@ -266,6 +274,32 @@ LedgerA  app (1a) → 台帳 (社内)
 - 道の 1 行は、通るネットワークを、ホップ (コンポーネントか回線) で結んだものです。ローカル経路で届いたところは `local(P)` と書きます。`P` は、そのローカル経路が通る共通の祖先のネットワークです。
 - 道は、経路表のホップの順、始点と終点のネットワークの組の順に並びます。
 - 接続が 1 つもなければ `no flows` を出します。終了コードは 0 です。
+
+## compromise
+
+<!-- constrained-by ./compromise.md#計算 -->
+
+`infracle compromise [--max-set N] <path>` は、`resistsCompromise` の検査ごとに、最小侵害集合と判定を出します。数値を読まないので、`--basis` も、そのほかの計算のフラグも持ちません。先頭の `bounds:` 行と診断は、ほかのコマンドと同じで、エラーがあるとそこで終わります。`samples/compromise/shop.infra` の出力の始まりです。
+
+```text
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+samples/compromise/shop.infra:37:7: warning[Unguarded]: `Metrics` has no `guardedBy`: anyone the routes carry can connect to it
+
+resistsCompromise(Orders, 1) from Internet: unmet
+  minimal compromise sets (size <= 3): 2
+    {AppA}
+    {AppC}
+
+resistsCompromise(Audit, 3) from Internet: met
+  minimal compromise sets (size <= 3): 0
+```
+
+- 検査ごとに、空行、`resistsCompromise(T, n) from N: 判定` の行、集合の数の行、集合が 1 行ずつ続きます。検査は宣言の順です。`N` は起点のネットワークで、`.from` を省いた検査では `Internet` です。
+- 数の行の `size <= L` の `L` は、`--max-set` と `n` の大きい方です。判定は、大きさ `n` 以下の集合がなければ `met` です。
+- 標的 (ロールならメンバーすべて) が `attaches` を持たない検査は、`resistsCompromise(T, n) from N: not decided (the target attaches to no network)` の 1 行だけを出し、数の行と集合を出しません。ほかに unmet がなければ終了コードは 2 です。
+- 集合は大きさの順、同じ大きさでは名前の順に並び、集合の中も名前の順です。空集合は `{}` と書き、あればそれだけが集合です。
+- 攻撃者のたどる道は出しません。
+- `resistsCompromise` が 1 つもなければ、`bounds:` 行と診断だけを出し、終了コードは 0 です。
 
 ## diagram
 

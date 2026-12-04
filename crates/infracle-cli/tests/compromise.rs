@@ -1,0 +1,1071 @@
+//! Compromise resilience (docs/compromise.md), through the binary: the sample's sets and
+//! verdicts against the prototype's oracle, its two variants, the prototype's own office model,
+//! the `check` block of the doc, every diagnostic of the table "診断", the empty set, the exit
+//! codes, `--max-set`, and each way a firewall admits a source.
+
+mod common;
+use common::*;
+
+const SHOP: &str = "compromise/shop.infra";
+
+/// The lines of an oracle file of the prototype.
+fn oracle(name: &str) -> Vec<String> {
+    std::fs::read_to_string(
+        repo_root()
+            .join("crates/infracle-cli/tests/oracle")
+            .join(name),
+    )
+    .expect("the oracle exists")
+    .lines()
+    .map(String::from)
+    .collect()
+}
+
+/// The `resistsCompromise` blocks of `compromise` output in the prototype's spelling:
+/// `resistsCompromise(T, n).from(N): verdict  sets: {A}, {B, C}` or `sets: none`.
+fn verdicts(stdout: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut sets: Vec<String> = Vec::new();
+    let mut head: Option<String> = None;
+    let flush = |head: &mut Option<String>, sets: &mut Vec<String>, out: &mut Vec<String>| {
+        if let Some(h) = head.take() {
+            let listed = if sets.is_empty() {
+                "none".to_string()
+            } else {
+                sets.join(", ")
+            };
+            out.push(format!("{h}  sets: {listed}"));
+            sets.clear();
+        }
+    };
+    for line in stdout.lines() {
+        if let Some(rest) = line.strip_prefix("resistsCompromise(") {
+            flush(&mut head, &mut sets, &mut out);
+            let (call, tail) = rest.split_once(") from ").expect("`) from ` in the head");
+            let (origin, verdict) = tail.split_once(": ").expect("a verdict");
+            head = Some(format!(
+                "resistsCompromise({call}).from({origin}): {verdict}"
+            ));
+        } else if let Some(set) = line.strip_prefix("    {") {
+            sets.push(format!("{{{set}"));
+        }
+    }
+    flush(&mut head, &mut sets, &mut out);
+    // The count line agrees with the sets listed under it.
+    for block in stdout.split("resistsCompromise(").skip(1) {
+        if block.lines().next().unwrap().contains(": not decided (") {
+            // Nothing was searched: no count line, no set.
+            assert_eq!(
+                block.lines().filter(|l| !l.is_empty()).count(),
+                1,
+                "{block}"
+            );
+            continue;
+        }
+        let count: usize = block
+            .lines()
+            .find_map(|l| l.strip_prefix("  minimal compromise sets (size <= "))
+            .and_then(|l| l.rsplit_once(": "))
+            .map(|(_, n)| n.parse().unwrap())
+            .expect("a count line");
+        let listed = block.lines().filter(|l| l.starts_with("    {")).count();
+        assert_eq!(count, listed, "{block}");
+    }
+    out
+}
+
+/// The components `Unguarded` names, sorted, as the prototype's `unguarded:` line.
+fn unguarded(stdout: &str) -> String {
+    let mut names: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.contains("warning[Unguarded]: `"))
+        .map(|l| {
+            l.split_once("warning[Unguarded]: `")
+                .unwrap()
+                .1
+                .split('`')
+                .next()
+                .unwrap()
+        })
+        .collect();
+    names.sort_unstable();
+    format!("unguarded: {}", names.join(", "))
+}
+
+fn compromise(path: &str) -> Run {
+    infracle(&["compromise", path])
+}
+
+/// The one verdict line, in the prototype's spelling, whose head starts with `head`.
+fn verdict_of(stdout: &str, head: &str) -> String {
+    verdicts(stdout)
+        .into_iter()
+        .find(|l| l.starts_with(head))
+        .unwrap_or_else(|| panic!("no {head} in\n{stdout}"))
+}
+
+fn sets_of(line: &str) -> &str {
+    line.split_once("  sets: ").unwrap().1
+}
+
+// ---- the sample against the prototype ----------------------------------------------------------
+
+#[test]
+fn the_sample_gives_the_prototypes_six_verdicts_and_sets() {
+    let run = compromise(&sample(SHOP));
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let want = oracle("compromise.txt");
+    assert_eq!(unguarded(&run.stdout), want[0]);
+    let checks: Vec<String> = want
+        .iter()
+        .filter(|l| l.starts_with("resistsCompromise("))
+        .cloned()
+        .collect();
+    assert_eq!(checks.len(), 6);
+    assert_eq!(verdicts(&run.stdout), checks);
+}
+
+#[test]
+fn the_sample_output_has_the_shape_of_the_doc() {
+    let run = infracle(&["compromise", "samples/compromise/shop.infra"]);
+    let head = "\
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+samples/compromise/shop.infra:37:7: warning[Unguarded]: `Metrics` has no `guardedBy`: anyone the routes carry can connect to it
+
+resistsCompromise(Orders, 1) from Internet: unmet
+  minimal compromise sets (size <= 3): 2
+    {AppA}
+    {AppC}
+
+resistsCompromise(Orders, 1) from CorpLan: unmet
+";
+    assert!(run.stdout.starts_with(head), "{}", run.stdout);
+    assert!(run.stdout.contains(
+        "\nresistsCompromise(Audit, 3) from Internet: met\n  minimal compromise sets (size <= 3): 0\n"
+    ));
+}
+
+#[test]
+fn verify_carries_the_verdicts_and_the_warning() {
+    let run = infracle(&["verify", &sample(SHOP)]);
+    assert_eq!(run.code, 1);
+    assert_eq!(unguarded(&run.stdout), "unguarded: Metrics");
+    assert_eq!(
+        verdicts(&run.stdout),
+        oracle("compromise.txt")
+            .into_iter()
+            .filter(|l| l.starts_with("resistsCompromise("))
+            .collect::<Vec<_>>()
+    );
+    assert!(run
+        .stdout
+        .lines()
+        .next()
+        .unwrap()
+        .ends_with("; minimal compromise sets up to size 3, routes and firewalls only, no port, egress rule or credential is read; every element is up"));
+}
+
+#[test]
+fn the_check_block_of_the_doc_with_no_orphan_component() {
+    let run = infracle(&["check", "samples/compromise/shop.infra"]);
+    assert_eq!(run.code, 0);
+    assert_eq!(
+        run.stdout,
+        "\
+bounds: static checks only; no numeric bound applies
+samples/compromise/shop.infra:37:7: warning[Unguarded]: `Metrics` has no `guardedBy`: anyone the routes carry can connect to it
+
+ok
+"
+    );
+}
+
+#[test]
+fn without_the_new_syntax_the_five_are_orphans() {
+    // The doc's count: the same model before S1 gives these five `OrphanComponent`.
+    let mut text = String::new();
+    for line in sample_text(SHOP).lines() {
+        if line.starts_with("resistsCompromise") || line.contains(": Firewall = ") {
+            continue;
+        }
+        let mut line = line.to_string();
+        for field in [", guardedBy: [", ", forwardsTo: ["] {
+            if let Some(at) = line.find(field) {
+                let end = at + line[at..].find(']').unwrap() + 1;
+                line.replace_range(at..end, "");
+            }
+        }
+        text.push_str(&line);
+        text.push('\n');
+    }
+    let (_dir, path) = fixture(&text);
+    let run = infracle(&["check", &path]);
+    let mut orphans: Vec<&str> = run
+        .stdout
+        .lines()
+        .filter(|l| l.contains("warning[OrphanComponent]"))
+        .map(|l| l.split('`').nth(1).unwrap())
+        .collect();
+    orphans.sort_unstable();
+    assert_eq!(
+        orphans,
+        ["Alb", "Audit", "Bastion", "Metrics", "Reports"],
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn a_cdn_in_front_of_the_alb_leaves_the_order_sets_unchanged() {
+    let text = sample_text(SHOP)
+        .edit(
+            r#"const AlbSg: Firewall = { label: "alb", allowsAll: true }"#,
+            r#"const AlbSg: Firewall = { label: "alb", allows: [Cdn] }
+const Front: Role = { label: "front", needs: 1 }
+const Cdn: Component = { label: "CDN", type: "cdn", scope: "global", attaches: [Internet], forwardsTo: [Front] }"#,
+        )
+        .edit("forwardsTo: [AppRole]", "forwardsTo: [AppRole], fulfils: [Front]");
+    let (_dir, path) = fixture(&text);
+    let run = compromise(&path);
+    let want = oracle("compromise.txt");
+    let chain = want
+        .iter()
+        .find_map(|l| l.strip_prefix("variant relay chain: Orders from Internet: "))
+        .unwrap();
+    let got = verdict_of(&run.stdout, "resistsCompromise(Orders, 1).from(Internet)");
+    assert_eq!(sets_of(&got), chain, "{}", run.stdout);
+    // The ALB admits only the CDN: the attacker cannot skip it.
+    let direct = text.edit("forwardsTo: [Front]", "");
+    let (_dir2, path2) = fixture(&direct);
+    let run = compromise(&path2);
+    let got = verdict_of(&run.stdout, "resistsCompromise(Orders, 1).from(Internet)");
+    assert_eq!(sets_of(&got), "none", "{}", run.stdout);
+}
+
+/// The sets the prototype prints for one of its variants.
+fn variant(prefix: &str) -> String {
+    oracle("compromise.txt")
+        .iter()
+        .find_map(|l| l.strip_prefix(prefix))
+        .unwrap_or_else(|| panic!("no {prefix}"))
+        .to_string()
+}
+
+const NAT_A: &str =
+    r#"const NatA: Component = { label: "NAT (1a)", type: "nat", in: Az1, attaches: [PublicA] }"#;
+
+#[test]
+fn a_nat_instance_is_a_hop_that_can_be_taken_over() {
+    let text = sample_text(SHOP).edit(
+        NAT_A,
+        r#"const NatA: Component = { label: "NAT (1a)", type: "vm", in: Az1, attaches: [PublicA] }"#,
+    );
+    let (_dir, path) = fixture(&text);
+    let run = compromise(&path);
+    let got = verdict_of(&run.stdout, "resistsCompromise(Metrics, 1).from(Internet)");
+    assert_eq!(
+        sets_of(&got),
+        variant("variant NAT instance: Metrics from Internet: ")
+    );
+    // The prototype's `unguarded` rule on this variant gives both.
+    assert_eq!(unguarded(&run.stdout), "unguarded: Metrics, NatA");
+}
+
+#[test]
+fn compromisable_true_makes_the_nat_a_foothold_without_changing_its_type() {
+    let text = sample_text(SHOP).edit(
+        NAT_A,
+        r#"const NatA: Component = { label: "NAT (1a)", type: "nat", in: Az1, attaches: [PublicA], compromisable: true }"#,
+    );
+    let (_dir, path) = fixture(&text);
+    let run = compromise(&path);
+    let got = verdict_of(&run.stdout, "resistsCompromise(Metrics, 1).from(Internet)");
+    assert_eq!(
+        sets_of(&got),
+        variant("variant NAT compromisable: Metrics from Internet: ")
+    );
+    assert_eq!(unguarded(&run.stdout), "unguarded: Metrics, NatA");
+}
+
+#[test]
+fn compromisable_false_takes_the_bastion_out() {
+    let text = sample_text(SHOP).edit(
+        "guardedBy: [BastionSg] }",
+        "guardedBy: [BastionSg], compromisable: false }",
+    );
+    let (_dir, path) = fixture(&text);
+    let run = compromise(&path);
+    let got = verdict_of(&run.stdout, "resistsCompromise(Audit, 1).from(CorpLan)");
+    assert_eq!(
+        sets_of(&got),
+        variant("variant bastion not compromisable: Audit from CorpLan: ")
+    );
+    assert!(got.contains(": met "), "{got}");
+    // Orders from CorpLan loses {Bastion} too.
+    let orders = verdict_of(&run.stdout, "resistsCompromise(Orders, 1).from(CorpLan)");
+    assert_eq!(sets_of(&orders), "{AppA}, {AppC}, {Reports}");
+}
+
+#[test]
+fn only_compute_types_are_compromisable_by_default() {
+    // The same unguarded component on the Internet's network, under each type.
+    for (ty, sets) in [
+        ("vm", "{Box}"),
+        ("container", "{Box}"),
+        ("function", "{Box}"),
+        ("lb", "none"),
+        ("nat", "none"),
+        ("rdbms", "none"),
+        ("Vm", "none"),
+    ] {
+        let (_dir, path) = with_net(&format!(
+            r#"const Box: Component = {{ label: "box", type: "{ty}", in: Site, attaches: [Pub] }}
+const TSg: Firewall = {{ label: "t", allows: [Box] }}
+const T: Component = {{ label: "t", type: "db", in: Site, attaches: [Pub], guardedBy: [TSg] }}
+resistsCompromise(T, 3)
+"#
+        ));
+        let run = compromise(&path);
+        let got = verdict_of(&run.stdout, "resistsCompromise(T, 3)");
+        assert_eq!(sets_of(&got), sets, "{ty}: {}", run.stdout);
+        let warned = run.stdout.contains("warning[Unguarded]: `Box`");
+        assert_eq!(warned, sets != "none", "{ty}: {}", run.stdout);
+    }
+    // A component with no `type` is not compute either.
+    let (_dir, path) = with_net(
+        r#"const Box: Component = { label: "box", in: Site, attaches: [Pub] }
+const TSg: Firewall = { label: "t", allows: [Box] }
+const T: Component = { label: "t", type: "db", in: Site, attaches: [Pub], guardedBy: [TSg] }
+resistsCompromise(T, 3)
+"#,
+    );
+    let run = compromise(&path);
+    assert_eq!(
+        sets_of(&verdict_of(&run.stdout, "resistsCompromise(T, 3)")),
+        "none"
+    );
+}
+
+// ---- a model of our own against the prototype --------------------------------------------------
+
+/// The prototype's `office` model (`python3 prototype/compromise_proto.py office`).
+const OFFICE: &str = r#"const Site: Region = { label: "本社" }
+const Internet: Network = { label: "インターネット", routes: { Dmz: Gw } }
+const Corp: Network = { label: "社内", in: Site }
+const Dmz: Network = { label: "DMZ", in: Site, partOf: Corp, routes: { default: Gw } }
+const Apps: Network = { label: "アプリ", in: Site, partOf: Corp }
+const Ops: Network = { label: "運用", in: Site, partOf: Corp }
+const Data: Network = { label: "データ", in: Site, partOf: Corp }
+const Gw: Component = { label: "gateway", type: "igw", in: Site, attaches: [Internet, Dmz] }
+
+const ProxySg: Firewall = { label: "proxy", allowsAll: true }
+const WebSg: Firewall = { label: "web", allows: [ProxySg] }
+const JumpSg: Firewall = { label: "jump", allows: [WebSg] }
+const AdminSg: Firewall = { label: "admin", allows: [JumpSg, AdminSg] }
+const BackupSg: Firewall = { label: "backup", allows: [Corp] }
+const VaultSg: Firewall = { label: "vault", allows: [AdminSg, BackupSg, Monitor] }
+
+const WebRole: Role = { label: "web", needs: 1 }
+const Secrets: Role = { label: "secrets", needs: 1 }
+const Proxy: Component = { label: "nginx (VM)", type: "lb", compromisable: true, in: Site, attaches: [Dmz], guardedBy: [ProxySg], forwardsTo: [WebRole] }
+const Web1: Component = { label: "web 1", type: "container", in: Site, attaches: [Apps], guardedBy: [WebSg], fulfils: [WebRole] }
+const Web2: Component = { label: "web 2", type: "container", in: Site, attaches: [Apps], guardedBy: [WebSg], fulfils: [WebRole] }
+const Jump: Component = { label: "jump", type: "vm", in: Site, attaches: [Dmz], guardedBy: [JumpSg] }
+const Admin: Component = { label: "admin", type: "vm", in: Site, attaches: [Ops], guardedBy: [AdminSg] }
+const Admin2: Component = { label: "admin 2", type: "vm", compromisable: false, in: Site, attaches: [Ops], guardedBy: [AdminSg] }
+const Monitor: Component = { label: "monitor", type: "function", in: Site, attaches: [Ops] }
+const Backup: Component = { label: "backup", type: "nas", compromisable: true, in: Site, attaches: [Data], guardedBy: [BackupSg] }
+const Vault: Component = { label: "vault", type: "kms", in: Site, attaches: [Data], guardedBy: [VaultSg], fulfils: [Secrets] }
+
+resistsCompromise(Vault, 1)
+resistsCompromise(Secrets, 4)
+resistsCompromise(Vault, 0).from(Corp)
+resistsCompromise(Admin2, 3)
+"#;
+
+#[test]
+fn the_office_model_matches_both_methods_of_the_prototype() {
+    let (_dir, path) = fixture(OFFICE);
+    let run = compromise(&path);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let want = oracle("compromise-office.txt");
+    assert_eq!(unguarded(&run.stdout), want[0]);
+    assert_eq!(verdicts(&run.stdout), want[1..].to_vec(), "{}", run.stdout);
+    // The check whose n is above the default largest set is searched up to n.
+    assert!(run
+        .stdout
+        .contains("resistsCompromise(Secrets, 4) from Internet: unmet\n  minimal compromise sets (size <= 4): 8\n"));
+}
+
+#[test]
+fn max_set_below_n_still_searches_up_to_n() {
+    let (_dir, path) = fixture(OFFICE);
+    let run = infracle(&["compromise", "--max-set", "1", &path]);
+    assert!(run
+        .stdout
+        .starts_with("bounds: minimal compromise sets up to size 1;"));
+    // n = 1: only sets of size 1 are searched, and there are none.
+    assert!(run.stdout.contains(
+        "resistsCompromise(Vault, 1) from Internet: met\n  minimal compromise sets (size <= 1): 0\n"
+    ));
+    // n = 4 > 1: searched up to 4, the same ten sets.
+    let office = oracle("compromise-office.txt");
+    let secrets = verdict_of(&run.stdout, "resistsCompromise(Secrets, 4).from(Internet)");
+    assert_eq!(secrets, office[2]);
+    // n = 3 > 1: the two sets of size 2.
+    let admin = verdict_of(&run.stdout, "resistsCompromise(Admin2, 3).from(Internet)");
+    assert_eq!(admin, office[4]);
+    // --max-set 0 with n = 0: only the empty set is tried.
+    let run = infracle(&["compromise", "--max-set", "0", &path]);
+    assert!(run.stdout.contains(
+        "resistsCompromise(Vault, 0) from Corp: met\n  minimal compromise sets (size <= 0): 0\n"
+    ));
+    assert_eq!(run.code, 1, "Secrets and Admin2 stay unmet");
+}
+
+#[test]
+fn a_larger_max_set_lists_larger_sets_without_changing_the_verdict() {
+    let (_dir, path) = fixture(OFFICE);
+    let run = infracle(&["compromise", "--max-set", "2", &path]);
+    let vault = verdict_of(&run.stdout, "resistsCompromise(Vault, 1).from(Internet)");
+    assert_eq!(
+        vault,
+        "resistsCompromise(Vault, 1).from(Internet): met  sets: {Backup, Proxy}, {Backup, Web1}, {Backup, Web2}, {Monitor, Proxy}, {Monitor, Web1}, {Monitor, Web2}"
+    );
+}
+
+// ---- diagnostics -------------------------------------------------------------------------------
+
+const NET: &str = r#"const Site: Region = { label: "site" }
+const Internet: Network = { label: "internet", routes: { Pub: Gw } }
+const Vpc: Network = { label: "vpc", in: Site }
+const Pub: Network = { label: "public", in: Site, partOf: Vpc, routes: { default: Gw } }
+const Priv: Network = { label: "private", in: Site, partOf: Vpc }
+const Isle: Network = { label: "isolated", in: Site }
+const Gw: Component = { label: "gw", type: "igw", in: Site, attaches: [Internet, Pub] }
+"#;
+
+fn with_net(extra: &str) -> (tempfile::TempDir, String) {
+    fixture(&format!("{NET}{extra}"))
+}
+
+/// The `code` and message of every error and warning line.
+fn diagnostics(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .filter_map(|l| {
+            let at = l.find(": error[").or_else(|| l.find(": warning["))?;
+            Some(l[at + 2..].to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn unguarded_names_only_the_reachable_compute_without_a_firewall() {
+    let (_dir, path) = with_net(
+        r#"const Open: Component = { label: "open", type: "vm", in: Site, attaches: [Pub] }
+const Hidden: Component = { label: "hidden", type: "vm", in: Site, attaches: [Isle] }
+const Vendor: Component = { label: "vendor", type: "db", in: Site, attaches: [Pub] }
+resistsCompromise(Vendor, 1)
+"#,
+    );
+    let run = compromise(&path);
+    let unguarded: Vec<String> = diagnostics(&run.stdout)
+        .into_iter()
+        .filter(|d| d.contains("[Unguarded]"))
+        .collect();
+    assert_eq!(
+        unguarded,
+        ["warning[Unguarded]: `Open` has no `guardedBy`: anyone the routes carry can connect to it"]
+    );
+    // No check, no attacker: no warning.
+    let (_dir, path) = with_net(
+        r#"const Open: Component = { label: "open", type: "vm", in: Site, attaches: [Pub] }
+"#,
+    );
+    let run = infracle(&["check", &path]);
+    assert!(!run.stdout.contains("Unguarded"), "{}", run.stdout);
+}
+
+#[test]
+fn unguarded_is_not_a_warning_of_avail_or_the_diagram() {
+    let run = infracle(&["avail", &sample(SHOP)]);
+    assert!(!run.stdout.contains("Unguarded"), "{}", run.stdout);
+    let run = infracle(&["diagram", &sample(SHOP)]);
+    assert!(run.stderr.is_empty(), "{}", run.stderr);
+}
+
+#[test]
+fn no_attacker_origin_without_a_network_named_internet() {
+    let text = r#"const Site: Region = { label: "site" }
+const Lan: Network = { label: "lan", in: Site }
+const Db: Component = { label: "db", type: "db", in: Site, attaches: [Lan] }
+resistsCompromise(Db, 1)
+resistsCompromise(Db, 1).from(Lan)
+"#;
+    let (_dir, path) = fixture(text);
+    let run = compromise(&path);
+    assert_eq!(run.code, 1);
+    let diags = diagnostics(&run.stdout);
+    assert_eq!(diags.len(), 1, "{}", run.stdout);
+    assert!(
+        diags[0].starts_with("error[NoAttackerOrigin]: "),
+        "{diags:?}"
+    );
+    // A declaration named Internet that is not a network does not help.
+    let (_dir, path) = fixture(&text.edit(
+        "const Lan:",
+        "const Internet: Component = { label: \"i\", type: \"vm\", in: Site, attaches: [Lan] }\nconst Lan:",
+    ));
+    let run = compromise(&path);
+    assert!(
+        run.stdout.contains("error[NoAttackerOrigin]"),
+        "{}",
+        run.stdout
+    );
+    // With the `.from` only, no error.
+    let (_dir, path) = fixture(&text.edit("resistsCompromise(Db, 1)\n", ""));
+    let run = compromise(&path);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+}
+
+#[test]
+fn wrong_kind_in_each_new_field_and_argument() {
+    let cases = [
+        (
+            r#"const R: Role = { label: "r", needs: 1 }
+const A: Component = { label: "a", type: "vm", in: Site, attaches: [Pub], guardedBy: [R], fulfils: [R] }"#,
+            "`R` is a role, expected a firewall",
+        ),
+        (
+            r#"const B: Component = { label: "b", type: "vm", in: Site, attaches: [Pub] }
+const A: Component = { label: "a", type: "lb", in: Site, attaches: [Pub], forwardsTo: [B] }"#,
+            "`B` is a component, expected a role",
+        ),
+        (
+            r#"const R: Role = { label: "r", needs: 1 }
+const M: Component = { label: "m", type: "vm", in: Site, attaches: [Pub], fulfils: [R] }
+const F: Firewall = { label: "f", allows: [R] }"#,
+            "`R` is a role, expected a firewall or a component or a network",
+        ),
+        (
+            r#"const S: Service = { label: "s" }
+resistsCompromise(S, 1)"#,
+            "`S` is a service, expected a component or a role",
+        ),
+        (
+            r#"const A: Component = { label: "a", type: "vm", in: Site, attaches: [Pub] }
+resistsCompromise(A, 1).from(Gw)"#,
+            "`Gw` is a component, expected a network",
+        ),
+        (
+            r#"const A: Component = { label: "a", type: "vm", in: Site, attaches: [Pub] }
+resistsCompromise(A, 1.5)"#,
+            "`resistsCompromise` takes a whole number of compromised components",
+        ),
+    ];
+    for (extra, message) in cases {
+        let (_dir, path) = with_net(extra);
+        let run = compromise(&path);
+        assert_eq!(run.code, 1, "{extra}");
+        let errors: Vec<String> = diagnostics(&run.stdout)
+            .into_iter()
+            .filter(|d| d.starts_with("error"))
+            .collect();
+        assert_eq!(errors, [format!("error[WrongKind]: {message}")], "{extra}");
+    }
+}
+
+#[test]
+fn invalid_clause_for_allows_all_with_allows_and_for_a_relay_that_is_a_hop() {
+    let (_dir, path) = with_net(
+        r#"const F: Firewall = { label: "f", allowsAll: true, allows: [Pub] }
+"#,
+    );
+    let run = compromise(&path);
+    assert_eq!(
+        diagnostics(&run.stdout),
+        ["error[InvalidClause]: firewall `F` has `allowsAll: true`, which admits every source; it takes no `allows` besides"]
+    );
+    // `allowsAll: false` beside `allows` is no error.
+    let (_dir, path) = with_net(
+        r#"const F: Firewall = { label: "f", allowsAll: false, allows: [Pub] }
+"#,
+    );
+    assert!(!compromise(&path).stdout.contains("error["));
+    let text = NET.edit(
+        "const Gw: Component = { label: \"gw\", type: \"igw\", in: Site, attaches: [Internet, Pub] }",
+        "const Gw: Component = { label: \"gw\", type: \"igw\", in: Site, attaches: [Internet, Pub], forwardsTo: [R] }\nconst R: Role = { label: \"r\", needs: 1 }\nconst A: Component = { label: \"a\", type: \"vm\", in: Site, attaches: [Priv], fulfils: [R] }",
+    );
+    let (_dir, path) = fixture(&text);
+    let run = compromise(&path);
+    let errors = diagnostics(&run.stdout);
+    assert_eq!(errors.len(), 2, "{}", run.stdout);
+    for e in errors {
+        assert!(
+            e.starts_with(
+                "error[InvalidClause]: component `Gw` has `forwardsTo` and is a hop of a route of "
+            ),
+            "{e}"
+        );
+    }
+}
+
+// ---- sets, verdicts and exit codes ---------------------------------------------------------------
+
+#[test]
+fn the_empty_set_is_printed_and_is_the_only_set() {
+    let (_dir, path) = with_net(
+        r#"const Open: Component = { label: "open", type: "vm", in: Site, attaches: [Pub] }
+const Db: Component = { label: "db", type: "db", in: Site, attaches: [Pub] }
+resistsCompromise(Db, 0)
+"#,
+    );
+    let run = compromise(&path);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stdout.ends_with(
+            "resistsCompromise(Db, 0) from Internet: unmet\n  minimal compromise sets (size <= 3): 1\n    {}\n"
+        ),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn exit_codes() {
+    // all met: 0
+    let (_dir, path) = with_net(
+        r#"const Closed: Firewall = { label: "closed" }
+const Db: Component = { label: "db", type: "db", in: Site, attaches: [Pub], guardedBy: [Closed] }
+resistsCompromise(Db, 3)
+"#,
+    );
+    let run = compromise(&path);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(run
+        .stdout
+        .contains("resistsCompromise(Db, 3) from Internet: met\n"));
+    // no resistsCompromise: no verdict, 0
+    let (_dir, path) = with_net(
+        r#"const Db: Component = { label: "db", type: "db", in: Site, attaches: [Pub] }
+"#,
+    );
+    let run = compromise(&path);
+    assert_eq!(run.code, 0);
+    assert!(!run.stdout.contains("resistsCompromise"));
+    assert_eq!(
+        run.stdout.lines().count(),
+        2,
+        "bounds and an orphan warning: {}",
+        run.stdout
+    );
+    // an error: 1
+    let (_dir, path) = with_net("resistsCompromise(Nope, 1)\n");
+    assert_eq!(compromise(&path).code, 1);
+    // unmet: 1 (the sample)
+    assert_eq!(compromise(&sample(SHOP)).code, 1);
+}
+
+#[test]
+fn verify_exits_one_on_an_unmet_compromise_check_alone() {
+    let (_dir, path) = with_net(
+        r#"const Db: Component = { label: "db", type: "db", estimate: 99, in: Site, attaches: [Pub], fulfils: [R] }
+const R: Role = { label: "r", needs: 1 }
+const S: Service = { label: "s", slo: 90, requires: [R] }
+resistsCompromise(Db, 0)
+"#,
+    );
+    let run = infracle(&["verify", &path]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    // The compromise check is the only unmet verdict.
+    let unmet: Vec<&str> = run.stdout.lines().filter(|l| l.contains("unmet")).collect();
+    assert_eq!(
+        unmet,
+        ["resistsCompromise(Db, 0) from Internet: unmet"],
+        "{}",
+        run.stdout
+    );
+    // Without it, nothing is unmet. (The gateway has no figure, so a flow-less verify can still
+    // say not decided about it: 2, never 1.)
+    let (_dir, path) = fixture(
+        &std::fs::read_to_string(&path)
+            .unwrap()
+            .edit("resistsCompromise(Db, 0)\n", ""),
+    );
+    assert_ne!(infracle(&["verify", &path]).code, 1);
+}
+
+// ---- how a firewall admits a source --------------------------------------------------------------
+
+/// The sets of `resistsCompromise(T, 3)` for a model on `NET`: a front component `Front` and the
+/// target `T`, both on the public network the Internet routes to; `Front` has the firewalls
+/// `front_guards`, and `T` admits what `rule` gives its firewall `TSg`.
+fn sets_for(rule: &str, front_guards: &str) -> String {
+    let (_dir, path) = with_net(&format!(
+        r#"const Open: Firewall = {{ label: "open", allowsAll: true }}
+const FrontSg: Firewall = {{ label: "front", allows: [FrontSg] }}
+const TSg: Firewall = {{ label: "t"{rule} }}
+const Front: Component = {{ label: "front", type: "vm", in: Site, attaches: [Pub], guardedBy: [{front_guards}] }}
+const T: Component = {{ label: "t", type: "db", in: Site, attaches: [Pub], guardedBy: [TSg] }}
+resistsCompromise(T, 3)
+"#
+    ));
+    let run = compromise(&path);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+    sets_of(&verdict_of(&run.stdout, "resistsCompromise(T, 3)")).to_string()
+}
+
+#[test]
+fn firewall_source_rules() {
+    // allowsAll: the attacker on the Internet connects straight away.
+    assert_eq!(sets_for(", allowsAll: true", "Open"), "{}");
+    // neither allows nor allowsAll: nothing is admitted.
+    assert_eq!(sets_for("", "Open"), "none");
+    assert_eq!(sets_for(", allowsAll: false", "Open"), "none");
+    // a component: only that component, once taken over.
+    assert_eq!(sets_for(", allows: [Front]", "Open"), "{Front}");
+    // a firewall: whatever it guards.
+    assert_eq!(sets_for(", allows: [Open]", "Open"), "{Front}");
+    assert_eq!(sets_for(", allows: [FrontSg]", "Open"), "none");
+    assert_eq!(sets_for(", allows: [FrontSg]", "Open, FrontSg"), "{Front}");
+    // a firewall that admits itself: the components it guards reach each other.
+    assert_eq!(sets_for(", allows: [TSg]", "Open, TSg"), "{Front}");
+    assert_eq!(sets_for(", allows: [TSg]", "Open"), "none");
+    // a network: whatever is on it, the attacker's origin included.
+    assert_eq!(sets_for(", allows: [Pub]", "Open"), "{Front}");
+    assert_eq!(sets_for(", allows: [Internet]", "Open"), "{}");
+    assert_eq!(sets_for(", allows: [Priv]", "Open"), "none");
+}
+
+#[test]
+fn a_network_source_admits_what_is_on_a_network_part_of_it() {
+    let text = format!(
+        "{NET}{}",
+        r#"const Corp: Network = { label: "corp", in: Site }
+const Lan: Network = { label: "lan", in: Site, partOf: Corp }
+const Db: Component = { label: "db", type: "db", in: Site, attaches: [Lan], guardedBy: [DbSg] }
+const DbSg: Firewall = { label: "db", allows: [Corp] }
+const Desk: Component = { label: "desk", type: "vm", in: Site, attaches: [Lan] }
+resistsCompromise(Db, 0).from(Lan)
+resistsCompromise(Desk, 0).from(Corp)
+"#
+    );
+    let (_dir, path) = fixture(&text);
+    let run = compromise(&path);
+    // The origin Lan is part of Corp, which DbSg admits.
+    assert_eq!(
+        verdict_of(&run.stdout, "resistsCompromise(Db, 0).from(Lan)"),
+        "resistsCompromise(Db, 0).from(Lan): unmet  sets: {}"
+    );
+    // Corp reaches Lan by its own fabric.
+    assert_eq!(
+        verdict_of(&run.stdout, "resistsCompromise(Desk, 0).from(Corp)"),
+        "resistsCompromise(Desk, 0).from(Corp): unmet  sets: {}"
+    );
+    // An admitted source the routes do not carry stays out: the Internet has no route to Lan.
+    let (_dir, path) = fixture(&text.edit(
+        "const DbSg: Firewall = { label: \"db\", allows: [Corp] }",
+        "const DbSg: Firewall = { label: \"db\", allowsAll: true }\nresistsCompromise(Db, 3)",
+    ));
+    let run = compromise(&path);
+    assert_eq!(
+        verdict_of(&run.stdout, "resistsCompromise(Db, 3).from(Internet)"),
+        "resistsCompromise(Db, 3).from(Internet): met  sets: none"
+    );
+}
+
+#[test]
+fn a_preset_takes_the_rule_of_its_type_and_compromisable_overrides_it_both_ways() {
+    let text = sample_text(SHOP)
+        .edit(
+            "const Tokyo:",
+            "import { NatGateway, Ec2Instance } from \"aws\"\nconst Tokyo:",
+        )
+        .edit(
+            NAT_A,
+            r#"const NatA: NatGateway = { label: "NAT (1a)", in: Az1, attaches: [PublicA] }"#,
+        )
+        .edit(
+            r#"const Bastion: Component = { label: "踏み台", type: "vm", in: Az1, attaches: [PublicA], guardedBy: [BastionSg] }"#,
+            r#"const Bastion: Ec2Instance = { label: "踏み台", in: Az1, attaches: [PublicA], guardedBy: [BastionSg] }"#,
+        );
+    let metrics = |text: &str| {
+        let (_dir, path) = fixture(text);
+        let run = compromise(&path);
+        assert!(!run.stdout.contains("error["), "{}", run.stdout);
+        (
+            sets_of(&verdict_of(
+                &run.stdout,
+                "resistsCompromise(Metrics, 1).from(Internet)",
+            ))
+            .to_string(),
+            sets_of(&verdict_of(
+                &run.stdout,
+                "resistsCompromise(Audit, 1).from(CorpLan)",
+            ))
+            .to_string(),
+        )
+    };
+    // aws.NatGateway is "nat", aws.Ec2Instance is "vm".
+    assert_eq!(
+        metrics(&text),
+        ("{AppA}, {AppC}".to_string(), "{Bastion}".to_string())
+    );
+    let overridden = text
+        .edit(
+            "attaches: [PublicA] }",
+            "attaches: [PublicA], compromisable: true }",
+        )
+        .edit(
+            "guardedBy: [BastionSg] }",
+            "guardedBy: [BastionSg], compromisable: false }",
+        );
+    assert_eq!(
+        metrics(&overridden),
+        ("{AppA}, {AppC}, {NatA}".to_string(), "none".to_string())
+    );
+}
+
+#[test]
+fn a_role_target_is_reached_through_any_member() {
+    let (_dir, path) = with_net(
+        r#"const Closed: Firewall = { label: "closed" }
+const Shut: Component = { label: "shut", type: "db", in: Site, attaches: [Pub], guardedBy: [Closed], fulfils: [R] }
+const Open: Component = { label: "open", type: "db", in: Site, attaches: [Pub], fulfils: [R] }
+const R: Role = { label: "r", needs: 2 }
+resistsCompromise(R, 0)
+resistsCompromise(Shut, 0)
+"#,
+    );
+    let run = compromise(&path);
+    assert_eq!(
+        verdict_of(&run.stdout, "resistsCompromise(R, 0)"),
+        "resistsCompromise(R, 0).from(Internet): unmet  sets: {}"
+    );
+    assert_eq!(
+        verdict_of(&run.stdout, "resistsCompromise(Shut, 0)"),
+        "resistsCompromise(Shut, 0).from(Internet): met  sets: none"
+    );
+}
+
+#[test]
+fn a_relay_passes_requests_only_to_the_members_it_forwards_to() {
+    let (_dir, path) = with_net(
+        r#"const LbSg: Firewall = { label: "lb", allowsAll: true }
+const BackSg: Firewall = { label: "back", allows: [LbSg] }
+const Pool: Role = { label: "pool", needs: 1 }
+const Lb: Component = { label: "lb", type: "lb", in: Site, attaches: [Pub], guardedBy: [LbSg], forwardsTo: [Pool] }
+const App: Component = { label: "app", type: "vm", in: Site, attaches: [Priv], guardedBy: [BackSg], fulfils: [Pool] }
+const Admin: Component = { label: "admin", type: "vm", in: Site, attaches: [Priv], guardedBy: [BackSg] }
+resistsCompromise(App, 0)
+resistsCompromise(Admin, 3)
+"#,
+    );
+    let run = compromise(&path);
+    // The load balancer cannot be taken over, so the attacker reaches App only through it, in its name.
+    assert_eq!(
+        verdict_of(&run.stdout, "resistsCompromise(App, 0)"),
+        "resistsCompromise(App, 0).from(Internet): unmet  sets: {}"
+    );
+    // Admin admits the load balancer too, but it forwards only to the pool: App first.
+    assert_eq!(
+        verdict_of(&run.stdout, "resistsCompromise(Admin, 3)"),
+        "resistsCompromise(Admin, 3).from(Internet): met  sets: none"
+    );
+}
+
+/// The text block that follows `marker` in docs/compromise.md.
+fn doc_block(marker: &str) -> String {
+    let doc = std::fs::read_to_string(repo_root().join("docs/compromise.md")).unwrap();
+    let at = doc.find(marker).unwrap_or_else(|| panic!("no {marker}"));
+    let start = at + doc[at..].find("```text\n").unwrap() + "```text\n".len();
+    let end = start + doc[start..].find("```").unwrap();
+    doc[start..end].to_string()
+}
+
+#[test]
+fn the_docs_check_block_and_output_example_are_the_output() {
+    let run = infracle(&["check", "samples/compromise/shop.infra"]);
+    assert_eq!(run.stdout, doc_block("**`check` での扱い:**"));
+    let run = infracle(&["compromise", "samples/compromise/shop.infra"]);
+    let example = doc_block("出力の例です。");
+    assert!(
+        run.stdout.starts_with(&example),
+        "{example}\n---\n{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn a_relay_alone_is_no_orphan_and_from_twice_is_an_error() {
+    let (_dir, path) = with_net(
+        r#"const Pool: Role = { label: "pool", needs: 1 }
+const Lb: Component = { label: "lb", type: "lb", in: Site, attaches: [Pub], forwardsTo: [Pool] }
+const App: Component = { label: "app", type: "vm", in: Site, attaches: [Priv], fulfils: [Pool] }
+"#,
+    );
+    let run = infracle(&["check", &path]);
+    assert!(
+        !run.stdout.contains("`Lb` fulfils no role"),
+        "{}",
+        run.stdout
+    );
+    let (_dir, path) = with_net(
+        r#"const App: Component = { label: "app", type: "vm", in: Site, attaches: [Priv] }
+resistsCompromise(App, 1).from(Pub).from(Priv)
+"#,
+    );
+    let run = compromise(&path);
+    assert_eq!(
+        diagnostics(&run.stdout)
+            .into_iter()
+            .filter(|d| d.starts_with("error"))
+            .collect::<Vec<_>>(),
+        ["error[InvalidClause]: `.from` is given twice"]
+    );
+}
+
+#[test]
+fn verify_without_resists_compromise_keeps_its_bounds_line() {
+    let run = infracle(&["verify", &sample("checkout/checkout.infra")]);
+    assert_eq!(
+        run.stdout.lines().next().unwrap(),
+        "bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order"
+    );
+}
+
+#[test]
+fn unguarded_reads_the_origin_of_every_check() {
+    let (_dir, path) = with_net(
+        r#"const Desk: Component = { label: "desk", type: "vm", in: Site, attaches: [Isle] }
+const Db: Component = { label: "db", type: "db", in: Site, attaches: [Pub] }
+resistsCompromise(Db, 1)
+resistsCompromise(Desk, 0).from(Isle)
+"#,
+    );
+    let run = compromise(&path);
+    assert_eq!(unguarded(&run.stdout), "unguarded: Desk", "{}", run.stdout);
+}
+
+/// The nine Component presets that run the user's code (docs/compromise.md, 部品の役割).
+const USER_CODE: [&str; 9] = [
+    "aws.Ec2Instance",
+    "aws.EcsTask",
+    "aws.Lambda",
+    "gcp.GceInstance",
+    "gcp.GceMemoryOptimizedInstance",
+    "gcp.CloudRun",
+    "gcp.CloudRunGpu",
+    "gcp.CloudRunGpuZonalRedundancy",
+    "gcp.CloudFunctions",
+];
+
+#[test]
+fn the_compute_presets_are_exactly_the_nine_the_doc_names() {
+    let run = infracle(&["presets"]);
+    assert_eq!(run.code, 0);
+    let compute: Vec<&str> = run
+        .stdout
+        .lines()
+        .filter(|l| l.contains("  extends Component  "))
+        .filter(|l| {
+            ["\"vm\"", "\"container\"", "\"function\""]
+                .iter()
+                .any(|t| l.contains(&format!("  type: {t}  ")))
+        })
+        .map(|l| l.split("  ").next().unwrap())
+        .collect();
+    let mut want = USER_CODE.to_vec();
+    let mut got = compute.clone();
+    want.sort_unstable();
+    got.sort_unstable();
+    assert_eq!(got, want);
+    assert!(!run.stdout.contains("compromisable"));
+}
+
+// ---- a target on no network ----------------------------------------------------------------------
+
+#[test]
+fn a_target_on_no_network_is_not_decided() {
+    let (_dir, path) = fixture(
+        r#"const Site: Region = { label: "site" }
+const Internet: Network = { label: "internet" }
+const Db: Component = { label: "db", type: "db", in: Site }
+resistsCompromise(Db, 0)
+"#,
+    );
+    let run = compromise(&path);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(
+        run.stdout.ends_with(
+            "\nresistsCompromise(Db, 0) from Internet: not decided (the target attaches to no network)\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    // verify gives the same 2 when nothing else is unmet or not decided.
+    let run = infracle(&["verify", &path]);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(run.stdout.ends_with(
+        "\nresistsCompromise(Db, 0) from Internet: not decided (the target attaches to no network)\n"
+    ));
+    // unmet wins over not decided, in either order.
+    for checks in [
+        "resistsCompromise(Lost, 3)\nresistsCompromise(Open, 0)\n",
+        "resistsCompromise(Open, 0)\nresistsCompromise(Lost, 3)\n",
+    ] {
+        let (_dir, path) = with_net(&format!(
+            r#"const Lost: Component = {{ label: "lost", type: "db", in: Site }}
+const Open: Component = {{ label: "open", type: "db", in: Site, attaches: [Pub] }}
+{checks}"#
+        ));
+        assert_eq!(compromise(&path).code, 1, "{checks}");
+        let run = infracle(&["verify", &path]);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        assert!(run.stdout.contains(
+            "resistsCompromise(Lost, 3) from Internet: not decided (the target attaches to no network)\n"
+        ));
+    }
+}
+
+#[test]
+fn verify_keeps_an_unmet_of_its_other_verdicts_over_a_compromise_not_decided() {
+    // checkout-outage has an unmet `outages`; a check on a component with no `attaches`.
+    let text = sample_text("checkout/checkout-outage.infra")
+        + "\nconst Internet: Network = { label: \"internet\" }\nresistsCompromise(Dns, 0)\n";
+    let (_dir, path) = fixture(&text);
+    let run = infracle(&["verify", &path]);
+    assert!(run.stdout.contains(
+        "resistsCompromise(Dns, 0) from Internet: not decided (the target attaches to no network)\n"
+    ), "{}", run.stdout);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+}
+
+#[test]
+fn a_role_is_not_decided_only_when_no_member_attaches() {
+    let (_dir, path) = with_net(
+        r#"const A: Component = { label: "a", type: "db", in: Site, fulfils: [R] }
+const B: Component = { label: "b", type: "db", in: Site, fulfils: [R] }
+const C: Component = { label: "c", type: "db", in: Site, attaches: [Pub], fulfils: [S] }
+const D: Component = { label: "d", type: "db", in: Site, fulfils: [S] }
+const R: Role = { label: "r", needs: 1 }
+const S: Role = { label: "s", needs: 1 }
+resistsCompromise(R, 0)
+resistsCompromise(S, 0)
+"#,
+    );
+    let run = compromise(&path);
+    assert!(
+        run.stdout.contains(
+            "resistsCompromise(R, 0) from Internet: not decided (the target attaches to no network)\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(
+        verdict_of(&run.stdout, "resistsCompromise(S, 0)"),
+        "resistsCompromise(S, 0).from(Internet): unmet  sets: {}"
+    );
+    assert_eq!(run.code, 1);
+}

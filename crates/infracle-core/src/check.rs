@@ -4,7 +4,7 @@ use crate::circuit::{Basis, Circuit, SoftMode};
 use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::stopped_events;
-use crate::model::{Endpoint, Hop, Model, Node, Replication, Role};
+use crate::model::{Asset, Endpoint, Hop, Model, Node, Replication, Role};
 use std::collections::HashSet;
 
 /// A model that passed every check an analysis relies on. Warnings may remain.
@@ -93,7 +93,8 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         .flat_map(|r| r.backups.iter().copied())
         .collect();
     // A component that only stores backups of a role is used too, and so is one that a route
-    // table sends traffic through or that a flow starts or ends at.
+    // table sends traffic through or that a flow starts or ends at, and one the compromise
+    // check reads: guarded by a firewall, a relay, or the target of a `resistsCompromise`.
     let fulfilled: HashSet<ComponentId> = model
         .roles
         .iter()
@@ -115,6 +116,18 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                     Endpoint::Component(c) => Some(c),
                     Endpoint::Network(_) => None,
                 })
+        }))
+        .chain(
+            model
+                .components
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.guarded_by.is_empty() || !c.forwards_to.is_empty())
+                .map(|(i, _)| ComponentId(i as u32)),
+        )
+        .chain(model.compromise.iter().filter_map(|c| match c.target {
+            Asset::Component(c) => Some(c),
+            Asset::Role(_) => None,
         }))
         .collect();
     for (i, c) in model.components.iter().enumerate() {
@@ -154,10 +167,34 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         }
     }
     out.extend(corruption(model));
+    out.extend(relay_hops(model));
     if !has_errors(&out) {
         out.extend(vacuous_scenarios(model));
     }
     out.sort_by_key(|d| d.severity() != crate::diag::Severity::Error);
+    out
+}
+
+/// A relay (`forwardsTo`) passes requests on in its own name; a route hop carries packets as
+/// they are. One component cannot be both (docs/compromise.md).
+fn relay_hops(model: &Model) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for net in &model.networks {
+        for rh in net.routes.iter().flat_map(|r| &r.hops) {
+            let Hop::Component(c) = rh.hop else { continue };
+            let comp = model.component(c);
+            if !comp.forwards_to.is_empty() {
+                out.push(Diagnostic::new(
+                    Code::InvalidClause,
+                    rh.span,
+                    format!(
+                        "component `{}` has `forwardsTo` and is a hop of a route of `{}`; a relay passes requests on and cannot also carry packets for a route",
+                        comp.name, net.name
+                    ),
+                ));
+            }
+        }
+    }
     out
 }
 
@@ -298,7 +335,7 @@ fn edges(model: &Model, n: Node) -> Vec<Node> {
             .iter()
             .map(|d| d.target.node())
             .collect(),
-        Node::Scenario(_) => Vec::new(),
+        Node::Scenario(_) | Node::Firewall(_) => Vec::new(),
         Node::Network(n) => {
             let net = model.network(n);
             net.placed

@@ -20,7 +20,8 @@ id!(
     GateId,
     NetworkId,
     LinkId,
-    FlowId
+    FlowId,
+    FirewallId
 );
 
 /// A node that can be a basic failure event: a fault domain, a component, a link, a network

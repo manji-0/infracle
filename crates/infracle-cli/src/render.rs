@@ -2,9 +2,10 @@
 //! `docs/cli-reference.md`; `crates/infracle-cli/tests` reads it back.
 
 use crate::Mode;
+use infracle_core::compromise::{CompromiseReport, CompromiseVerdict};
 use infracle_core::ids::{Basic, FlowId, ServiceId};
 use infracle_core::loss::{data_members, Loss, Rule};
-use infracle_core::model::{Assertion, Form, Hop, Property, Replication, Step};
+use infracle_core::model::{Assertion, Asset, Form, Hop, Property, Replication, Step};
 use infracle_core::num::{duration, exact, fixed, percent, Ratio};
 use infracle_core::recovery::{End, Time};
 use infracle_core::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
@@ -22,7 +23,13 @@ pub fn bounds_line(
     b: Bounds,
     config: Config,
     has_properties: bool,
+    compromise: Option<usize>,
 ) -> String {
+    const COMPROMISE: &str = "routes and firewalls only, no port, egress rule or credential is read; every element is up";
+    if mode == Mode::Compromise {
+        let max_set = compromise.expect("`compromise` has a largest set");
+        return format!("bounds: minimal compromise sets up to size {max_set}; {COMPROMISE}\n");
+    }
     if mode == Mode::Check {
         return "bounds: static checks only; no numeric bound applies\n".to_string();
     }
@@ -40,8 +47,11 @@ pub fn bounds_line(
     } else {
         String::new()
     };
+    let compromise = compromise.map_or(String::new(), |max_set| {
+        format!("; minimal compromise sets up to size {max_set}, {COMPROMISE}")
+    });
     format!(
-        "bounds: exact availability by ROBDD (node cap {}); cut sets up to size {}; basis {}; failover term first order{properties}\n",
+        "bounds: exact availability by ROBDD (node cap {}); cut sets up to size {}; basis {}; failover term first order{properties}{compromise}\n",
         b.bdd_nodes,
         b.max_cut,
         basis.name()
@@ -753,6 +763,62 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
             }
         }
     }
+}
+
+/// The verdict and minimal compromise sets of every `resistsCompromise` (docs/compromise.md),
+/// and the exit code they give: 1 when one is unmet, else 2 when one is not decided. With `gap`, each check follows a blank
+/// line, as in `compromise`; `verify` lists them under its other verdicts.
+pub fn compromise(model: &Model, reports: &[CompromiseReport], gap: bool, out: &mut String) -> u8 {
+    let mut code = 0;
+    for r in reports {
+        let check = &model.compromise[r.check];
+        let target = match check.target {
+            Asset::Component(c) => &model.component(c).name,
+            Asset::Role(role) => &model.role(role).name,
+        };
+        let word = match &r.verdict {
+            CompromiseVerdict::Met => "met".to_string(),
+            CompromiseVerdict::Unmet => {
+                code = 1;
+                "unmet".to_string()
+            }
+            CompromiseVerdict::NotDecided(why) => {
+                if code == 0 {
+                    code = 2;
+                }
+                format!("not decided ({why})")
+            }
+        };
+        if gap {
+            out.push('\n');
+        }
+        writeln!(
+            out,
+            "resistsCompromise({target}, {}) from {}: {word}",
+            check.n,
+            model.network(check.origin).name
+        )
+        .unwrap();
+        if matches!(r.verdict, CompromiseVerdict::NotDecided(_)) {
+            // Nothing was searched.
+            continue;
+        }
+        writeln!(
+            out,
+            "  minimal compromise sets (size <= {}): {}",
+            r.limit,
+            r.sets.len()
+        )
+        .unwrap();
+        for set in &r.sets {
+            let names: Vec<&str> = set
+                .iter()
+                .map(|&c| model.component(c).name.as_str())
+                .collect();
+            writeln!(out, "    {{{}}}", names.join(", ")).unwrap();
+        }
+    }
+    code
 }
 
 /// The property as written, on one line: `recovers(Checkout).over(zone)`.

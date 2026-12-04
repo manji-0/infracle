@@ -36,6 +36,16 @@ enum Command {
     /// Everything: availability, cut sets, every survives and tolerates assertion, and every
     /// property.
     Verify(Run),
+    /// The minimal compromise sets and the verdict of each `resistsCompromise`: which
+    /// components an attacker must take over to connect to a target.
+    Compromise {
+        /// A `.infra` file, or a directory whose `.infra` files form one model.
+        model: PathBuf,
+        /// Largest minimal compromise set to list. A check whose `n` is larger is searched up
+        /// to `n`.
+        #[arg(long, default_value_t = infracle_core::compromise::DEFAULT_MAX_SET)]
+        max_set: usize,
+    },
     /// A Mermaid flowchart of the model, with its single points of failure marked.
     Diagram {
         /// A `.infra` file, or a directory whose `.infra` files form one model.
@@ -117,6 +127,19 @@ pub enum Mode {
     Impact,
     Verify,
     Paths,
+    Compromise,
+}
+
+/// The `Run` of a command that takes no figure flags: the defaults.
+fn checked_run(path: PathBuf) -> Run {
+    Run {
+        path,
+        basis: BasisArg::Estimate,
+        max_cut: 3,
+        bdd_nodes: Bounds::default().bdd_nodes,
+        faults: Config::default().faults,
+        state_cap: Config::default().state_cap,
+    }
 }
 
 fn main() -> ExitCode {
@@ -145,31 +168,16 @@ fn main() -> ExitCode {
         }
         other => other,
     };
+    let mut max_set = infracle_core::compromise::DEFAULT_MAX_SET;
     let (mode, run) = match command {
-        Command::Check { path } => (
-            Mode::Check,
-            Run {
-                path,
-                basis: BasisArg::Estimate,
-                max_cut: 3,
-                bdd_nodes: Bounds::default().bdd_nodes,
-                faults: Config::default().faults,
-                state_cap: Config::default().state_cap,
-            },
-        ),
+        Command::Check { path } => (Mode::Check, checked_run(path)),
         Command::Avail(r) => (Mode::Avail, r),
         Command::Cuts(r) => (Mode::Cuts, r),
-        Command::Paths { path } => (
-            Mode::Paths,
-            Run {
-                path,
-                basis: BasisArg::Estimate,
-                max_cut: 3,
-                bdd_nodes: Bounds::default().bdd_nodes,
-                faults: Config::default().faults,
-                state_cap: Config::default().state_cap,
-            },
-        ),
+        Command::Paths { path } => (Mode::Paths, checked_run(path)),
+        Command::Compromise { model, max_set: m } => {
+            max_set = m;
+            (Mode::Compromise, checked_run(model))
+        }
         Command::Impact(r) => (Mode::Impact, r),
         Command::Verify(r) => (Mode::Verify, r),
         Command::Presets { .. }
@@ -198,12 +206,19 @@ fn main() -> ExitCode {
     };
     let (model, diags) = infracle_core::load(sources);
     let mut out = String::new();
+    // `verify` lists the compromise sets up to the default size, `compromise` up to its flag.
+    let compromise_bound = match mode {
+        Mode::Compromise => Some(max_set),
+        Mode::Verify if !model.compromise.is_empty() => Some(max_set),
+        _ => None,
+    };
     out.push_str(&render::bounds_line(
         mode,
         basis,
         bounds,
         config,
         !model.properties.is_empty(),
+        compromise_bound,
     ));
     let code = match Checked::new(&model, diags) {
         Err(diags) => {
@@ -211,10 +226,24 @@ fn main() -> ExitCode {
             1
         }
         Ok(checked) => {
+            let mut attack = infracle_core::compromise::Attack::new(&model);
+            // `Unguarded` is a warning of the commands that read the compromise checks.
+            let unguarded = match mode {
+                Mode::Check | Mode::Compromise | Mode::Verify => attack.unguarded(),
+                _ => Vec::new(),
+            };
             if mode == Mode::Check {
-                out.push_str(&render::diagnostics(&model, &checked.warnings));
+                let mut warnings = checked.warnings.clone();
+                warnings.extend(unguarded);
+                out.push_str(&render::diagnostics(&model, &warnings));
                 out.push_str("\nok\n");
                 0
+            } else if mode == Mode::Compromise {
+                let mut warnings = checked.warnings.clone();
+                warnings.extend(unguarded);
+                out.push_str(&render::diagnostics(&model, &warnings));
+                let reports = attack.reports(max_set);
+                render::compromise(&model, &reports, true, &mut out)
             } else if mode == Mode::Paths {
                 out.push_str(&render::diagnostics(&model, &checked.warnings));
                 render::paths(&model, &mut out);
@@ -231,9 +260,21 @@ fn main() -> ExitCode {
                 if let Some(reads) = reads {
                     warnings.extend(analysis.perfect_sla(reads));
                 }
+                warnings.extend(unguarded);
                 out.push_str(&render::diagnostics(&model, &warnings));
                 let temporal = Temporal::new(&checked);
-                render::analysis(&analysis, &temporal, config, mode, &mut out)
+                let code = render::analysis(&analysis, &temporal, config, mode, &mut out);
+                if mode == Mode::Verify {
+                    let reports = attack.reports(max_set);
+                    // unmet over not decided over met, as for every other verdict
+                    match render::compromise(&model, &reports, false, &mut out) {
+                        1 => 1,
+                        2 if code == 0 => 2,
+                        _ => code,
+                    }
+                } else {
+                    code
+                }
             }
         }
     };

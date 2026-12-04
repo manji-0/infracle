@@ -150,6 +150,22 @@ pub fn find_paths(model: &Model, from: Endpoint, to: Endpoint) -> Found {
     walker.found
 }
 
+/// The networks from which the route tables carry a packet to `target`, `target` included,
+/// with every element up (docs/compromise.md reads reachability only, never the paths).
+pub fn reaching(model: &Model, target: NetworkId) -> HashSet<NetworkId> {
+    let mut walker = Walker {
+        model,
+        target,
+        found: Found::default(),
+        next: HashMap::new(),
+        reaches: HashSet::new(),
+        sinks: HashMap::new(),
+        moves: 0,
+    };
+    walker.aim(target);
+    walker.reaches
+}
+
 struct Walker<'m> {
     model: &'m Model,
     target: NetworkId,

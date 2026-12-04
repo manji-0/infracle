@@ -168,6 +168,11 @@ const RESERVED: [&str; 4] = ["Duration", "number", "string", "boolean"];
 /// The level word that names network partitions in `.over("partition")`, so a domain cannot
 /// use it.
 const PARTITION: &str = "partition";
+/// The `type`s of the components that run code, which an attacker can take over by default
+/// (docs/compromise.md, 部品の役割).
+const COMPUTE_TYPES: [&str; 3] = ["vm", "container", "function"];
+/// The network the attacker of a `resistsCompromise` without `.from` starts on.
+const INTERNET: &str = "Internet";
 /// The forms of a property.
 const FORMS: [&str; 3] = ["singleActive", "always", "recovers"];
 const STATE_KINDS: &[Root] = &[
@@ -1098,6 +1103,7 @@ impl Resolver {
             Node::Link(l) => &mut self.model.links[l.index()].terraform,
             Node::Component(c) => &mut self.model.components[c.index()].terraform,
             Node::Role(r) => &mut self.model.roles[r.index()].terraform,
+            Node::Firewall(f) => &mut self.model.firewalls[f.index()].terraform,
             _ => return,
         };
         if let Some(t) = slot {
@@ -1160,11 +1166,15 @@ impl Resolver {
                             Scope::External
                         }
                     });
+                let ty = self.word(c, "type", None);
+                let compromisable = self
+                    .flag(c, "compromisable")
+                    .unwrap_or_else(|| ty.as_deref().is_some_and(|t| COMPUTE_TYPES.contains(&t)));
                 let component = Component {
                     name: name.clone(),
                     label,
                     span,
-                    ty: self.word(c, "type", None),
+                    ty,
                     scope,
                     figures: self.figures(c, true),
                     placed: Vec::new(),
@@ -1175,6 +1185,9 @@ impl Resolver {
                     retention_hours: self.hours(c, "retention", false),
                     address: self.word(c, "address", None),
                     terraform: self.terraform(c, &name),
+                    guarded_by: Vec::new(),
+                    forwards_to: Vec::new(),
+                    compromisable,
                 };
                 self.model.components.push(component);
                 Node::Component(ComponentId(self.model.components.len() as u32 - 1))
@@ -1301,6 +1314,18 @@ impl Resolver {
                 };
                 self.model.flows.push(flow);
                 Node::Flow(FlowId(self.model.flows.len() as u32 - 1))
+            }
+            Root::Firewall => {
+                let firewall = Firewall {
+                    name: name.clone(),
+                    label,
+                    span,
+                    allows_all: self.flag(c, "allowsAll") == Some(true),
+                    allows: Vec::new(),
+                    terraform: self.terraform(c, &name),
+                };
+                self.model.firewalls.push(firewall);
+                Node::Firewall(FirewallId(self.model.firewalls.len() as u32 - 1))
             }
             Root::Property => unreachable!("a property is not a node"),
         }
@@ -1849,6 +1874,38 @@ impl Resolver {
                     }
                 }
             }
+            (Node::Component(c), "guardedBy") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Firewall(f) = target {
+                        self.model.components[c.index()].guarded_by.push(f);
+                    }
+                }
+            }
+            (Node::Component(c), "forwardsTo") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Role(r) = target {
+                        self.model.components[c.index()].forwards_to.push(r);
+                    }
+                }
+            }
+            (Node::Firewall(f), "allows") => {
+                if self.model.firewall(f).allows_all {
+                    let message = format!(
+                        "firewall `{}` has `allowsAll: true`, which admits every source; it takes no `allows` besides",
+                        self.model.firewall(f).name
+                    );
+                    self.err(Code::InvalidClause, field.span, message);
+                }
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    let source = match target {
+                        Node::Component(c) => Source::Component(c),
+                        Node::Firewall(g) => Source::Firewall(g),
+                        Node::Network(n) => Source::Network(n),
+                        _ => continue,
+                    };
+                    self.model.firewalls[f.index()].allows.push(source);
+                }
+            }
             (Node::Network(n), "partOf") => {
                 let targets = self.targets(field, items, kinds, constraint, owner);
                 if items.len() != 1 || targets.len() != 1 {
@@ -1978,6 +2035,7 @@ impl Resolver {
         let (arity, methods): (usize, &[(&str, usize)]) = match name {
             "survives" | "meetsRto" | "meetsRpo" => (2, &[]),
             "tolerates" => (2, &[("over", 1)]),
+            "resistsCompromise" => (2, &[("from", 1)]),
             _ if FORMS.contains(&name) => {
                 self.err(
                     Code::UnknownPredicate,
@@ -1993,7 +2051,7 @@ impl Resolver {
                     Code::UnknownPredicate,
                     call.name.span,
                     format!(
-                        "unknown check `{name}`; expected survives, meetsRto, meetsRpo or tolerates"
+                        "unknown check `{name}`; expected survives, meetsRto, meetsRpo, tolerates or resistsCompromise"
                     ),
                 );
                 return;
@@ -2061,6 +2119,7 @@ impl Resolver {
                     }
                 }
             }
+            "resistsCompromise" => self.resists_compromise(p),
             "survives" => {
                 if let (Some(subject), Some(Node::Scenario(scenario))) = (
                     self.subject(&call.args[0]),
@@ -2109,6 +2168,67 @@ impl Resolver {
                     });
                 }
             }
+        }
+    }
+
+    /// `resistsCompromise(T, n).from(N)` (docs/compromise.md): `T` a component or a role, `n` a
+    /// whole number, `N` a network, `Internet` when `.from` is left out.
+    fn resists_compromise(&mut self, p: &Predicate) {
+        let call = &p.call;
+        let target = match self.node(&call.args[0], &[Root::Component, Root::Role]) {
+            Some(Node::Component(c)) => Some(Asset::Component(c)),
+            Some(Node::Role(r)) => Some(Asset::Role(r)),
+            _ => None,
+        };
+        let n = match &call.args[1] {
+            Arg::Num { text, .. } if !text.contains('.') => text.parse::<u32>().ok(),
+            _ => None,
+        };
+        if n.is_none() {
+            self.err(
+                Code::WrongKind,
+                call.args[1].span(),
+                "`resistsCompromise` takes a whole number of compromised components",
+            );
+        }
+        let froms: Vec<&Call> = p.chain.iter().filter(|c| c.name.name == "from").collect();
+        if let Some(second) = froms.get(1) {
+            self.err(
+                Code::InvalidClause,
+                second.name.span,
+                "`.from` is given twice",
+            );
+            return;
+        }
+        let origin = match froms.first() {
+            Some(from) if from.args.len() == 1 => {
+                match self.node(&from.args[0], &[Root::Network]) {
+                    Some(Node::Network(net)) => Some(net),
+                    _ => return,
+                }
+            }
+            Some(_) => return,
+            None => match self.model.lookup(INTERNET) {
+                Some(Node::Network(net)) => Some(net),
+                _ => {
+                    self.err(
+                        Code::NoAttackerOrigin,
+                        p.span,
+                        format!(
+                            "`resistsCompromise` without `.from` puts the attacker on the network `{INTERNET}`, and no network is named so; declare it or write `.from(Network)`"
+                        ),
+                    );
+                    None
+                }
+            },
+        };
+        if let (Some(target), Some(n), Some(origin)) = (target, n, origin) {
+            self.model.compromise.push(CompromiseCheck {
+                target,
+                n,
+                origin,
+                span: p.span,
+            });
         }
     }
 
@@ -2384,6 +2504,7 @@ impl Resolver {
             Node::Network(_) => Root::Network,
             Node::Link(_) => Root::Link,
             Node::Flow(_) => Root::Flow,
+            Node::Firewall(_) => Root::Firewall,
         };
         if roots.contains(&root) {
             Some(node)

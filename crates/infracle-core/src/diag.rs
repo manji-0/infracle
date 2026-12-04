@@ -70,6 +70,11 @@ pub enum Code {
     DriftKind,
     /// A resource the generator declares is in the state, and no declaration writes its address.
     DriftUnmodeled,
+    /// A compromisable component that has no `guardedBy`, which the attacker of some
+    /// `resistsCompromise` can connect to (docs/compromise.md).
+    Unguarded,
+    /// A `resistsCompromise` without `.from`, and no network is named `Internet`.
+    NoAttackerOrigin,
 }
 
 impl Code {
@@ -81,7 +86,8 @@ impl Code {
             | Code::VacuousScenario
             | Code::UnusedInterface
             | Code::PerfectSla
-            | Code::DriftUnmodeled => Severity::Warning,
+            | Code::DriftUnmodeled
+            | Code::Unguarded => Severity::Warning,
             _ => Severity::Error,
         }
     }

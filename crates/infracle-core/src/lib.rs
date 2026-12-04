@@ -4,6 +4,7 @@ pub mod analysis;
 pub mod bdd;
 pub mod check;
 pub mod circuit;
+pub mod compromise;
 pub mod diag;
 pub mod ids;
 pub mod loss;

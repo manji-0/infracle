@@ -316,5 +316,77 @@ def variants():
     OVERRIDES.clear()
 
 
+# ---- a second model, not from the doc: python3 prototype/compromise_proto.py office --------------
+
+def office():
+    """An office behind a reverse proxy: the proxy is nginx on a VM, written `type: "lb"` with
+    `compromisable: true`, that relays to two web containers and can be taken over; a backup
+    appliance written `compromisable: true` and an admin host written `compromisable: false`;
+    a monitor that is a function; minimal sets of size 2 and 3; a firewall that admits itself, one that admits a
+    component and one that admits an ancestor network; a check whose n is above the default
+    largest set, and one with n = 0. Prints what `main` prints for the sample."""
+    global MAX
+    for table in (NETWORKS, LINKS, FIREWALLS, COMPONENTS, ROLES):
+        table.clear()
+    NETWORKS.update({
+        "Internet": (None, {"Dmz": ["Gw"]}),
+        "Corp": (None, {}),
+        "Dmz": ("Corp", {"default": ["Gw"]}),
+        "Apps": ("Corp", {}),
+        "Ops": ("Corp", {}),
+        "Data": ("Corp", {}),
+    })
+    FIREWALLS.update({
+        "ProxySg": (True, []),
+        "WebSg": (False, ["ProxySg"]),
+        "JumpSg": (False, ["WebSg"]),
+        "AdminSg": (False, ["JumpSg", "AdminSg"]),
+        "BackupSg": (False, ["Corp"]),
+        "VaultSg": (False, ["AdminSg", "BackupSg", "Monitor"]),
+    })
+    COMPONENTS.update({
+        "Gw": (["Internet", "Dmz"], None, None, "igw"),
+        "Proxy": (["Dmz"], ["ProxySg"], ["WebRole"], "lb"),
+        "Web1": (["Apps"], ["WebSg"], None, "container"),
+        "Web2": (["Apps"], ["WebSg"], None, "container"),
+        "Jump": (["Dmz"], ["JumpSg"], None, "vm"),
+        "Admin": (["Ops"], ["AdminSg"], None, "vm"),
+        "Admin2": (["Ops"], ["AdminSg"], None, "vm"),
+        "Monitor": (["Ops"], None, None, "function"),
+        "Backup": (["Data"], ["BackupSg"], None, "nas"),
+        "Vault": (["Data"], ["VaultSg"], None, "kms"),
+    })
+    # nginx on a VM, written as a load balancer; a backup appliance that runs a partner's agent;
+    # an admin host the vendor locks down.
+    OVERRIDES.clear()
+    OVERRIDES.update({"Proxy": True, "Backup": True, "Admin2": False})
+    ROLES.update({"WebRole": ["Web1", "Web2"], "Secrets": ["Vault"]})
+    CHECKS[:] = [
+        ("Vault", "Internet", 1),
+        ("Secrets", "Internet", 4),
+        ("Vault", "Corp", 0),
+        ("Admin2", "Internet", 3),
+    ]
+    # A check searches up to its n when that is above the largest set.
+    MAX = max([MAX] + [k for _, _, k in CHECKS])
+    unguarded = set()
+    for _, origin, _ in CHECKS:
+        for p in closure(origin, set(COMPONENTS)):
+            name, via = (p[1], True) if isinstance(p, tuple) else (p, False)
+            pool = forwards(name) if via else list(COMPONENTS)
+            unguarded |= {c for c in pool if COMPONENTS[c][1] is None and compromisable(c) and c != name
+                          and can_connect(name, c)}
+    print("unguarded:", ", ".join(sorted(unguarded)))
+    for target, origin, k in CHECKS:
+        a, b = by_subsets(target, origin), by_paths(target, origin)
+        assert a == b, (target, origin, a, b)
+        verdict = "met" if all(len(s) > k for s in a) else "unmet"
+        print(f"resistsCompromise({target}, {k}).from({origin}): {verdict}  sets: {fmt(a)}")
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+    if sys.argv[1:] == ["office"]:
+        office()
+    else:
+        main()
