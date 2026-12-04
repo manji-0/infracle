@@ -29,3 +29,4 @@ const DbInstanceOrdersStandby: Component = { label: "aws_db_instance.orders (sta
 // note: aws_subnet.private["a"]: route 192.168.0.0/16 -> aws_vpn_gateway.vgw: aws_vpn_connection.onprem is the gateway's only connection; that it carries the route is assumed
 // note: aws_subnet.private["c"]: route 192.168.0.0/16 -> aws_vpn_gateway.vgw: aws_vpn_connection.onprem is the gateway's only connection; that it carries the route is assumed
 // note: aws_db_instance.orders: switchover 120s is AWS's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
+// note: aws_lb_listener.http: a forward action names no target group the state has

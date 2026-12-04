@@ -6,6 +6,7 @@ use super::cloudflare::Origins;
 use super::gcp::Gcp;
 use super::hybrid::Hybrid;
 use super::registry::{self, Disposition};
+use super::security;
 use super::skeleton::{
     Decl, DeclName, Field, Fulfil, Identity, NotModeled, Place, Preset, RouteEntry, RouteKey,
     Skeleton, Ty,
@@ -68,6 +69,8 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
             }
         }
     }
+    // The security groups and what they guard, once everything they name is declared.
+    security::aws(&mut pass);
     Ok(pass.finish(state))
 }
 
@@ -175,6 +178,14 @@ pub struct Pass<'a> {
     proxies: BTreeSet<Address>,
     /// The origins of Cloudflare roles that are no resource of the state, declared last.
     pub(super) origins: Origins,
+    /// The firewalls and the external sources of S2a, declared after the origins.
+    security: Vec<Decl>,
+    /// The notes of S2a, written after every other.
+    security_notes: Vec<String>,
+    /// The declarations whose `guardedBy` `drift` compares, and the load balancers whose
+    /// `forwardsTo` and `keepsSource` it compares.
+    guarded: BTreeSet<Address>,
+    relays: BTreeSet<Address>,
 }
 
 impl<'a> Pass<'a> {
@@ -205,7 +216,102 @@ impl<'a> Pass<'a> {
             unmodeled: BTreeSet::new(),
             proxies: BTreeSet::new(),
             origins: Origins::default(),
+            security: Vec::new(),
+            security_notes: Vec::new(),
+            guarded: BTreeSet::new(),
+            relays: BTreeSet::new(),
         }
+    }
+
+    /// The declarations made so far, in the order of the file.
+    pub(super) fn decls(&self) -> &[Decl] {
+        &self.decls
+    }
+
+    /// The index of the declaration of the resource `address`.
+    pub(super) fn index_of(&self, address: &Address) -> Option<usize> {
+        self.decls.iter().position(|d| d.address() == Some(address))
+    }
+
+    /// The members of the role `role` that no resource backs (the primary and the standby of a
+    /// Multi-AZ database), by index, each known by the role and whether it is the primary.
+    pub(super) fn parts_of(&self, role: &Address) -> Vec<(usize, Identity)> {
+        let backed = Identity::Resource(role.clone());
+        self.decls
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.identity == Identity::Part)
+            .filter_map(|(i, d)| {
+                let f = d.fulfils().into_iter().find(|f| f.role == backed)?;
+                Some((
+                    i,
+                    Identity::Member {
+                        role: role.clone(),
+                        primary: f.primary,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// Adds `fields` to the declaration at `i`, before its `fulfils` (docs/compromise.md, S2a,
+    /// 並び).
+    pub(super) fn add_fields(&mut self, i: usize, fields: Vec<Field>) {
+        let decl = &mut self.decls[i];
+        let at = decl
+            .fields
+            .iter()
+            .position(|f| matches!(f, Field::Fulfils(_)))
+            .unwrap_or(decl.fields.len());
+        decl.fields.splice(at..at, fields);
+    }
+
+    /// Records that `drift` compares the `guardedBy` of the declaration of `r` (of its parts,
+    /// for a Multi-AZ database).
+    pub(super) fn compare_guard(&mut self, r: &Resource) {
+        self.guarded.insert(r.address.clone());
+    }
+
+    /// Records that `drift` compares the `forwardsTo` and `keepsSource` of the load balancer `r`.
+    pub(super) fn compare_relay(&mut self, r: &Resource) {
+        self.relays.insert(r.address.clone());
+    }
+
+    /// Declares what the resource `r` writes after every other declaration: a firewall.
+    pub(super) fn declare_security(&mut self, r: &Resource, ty: Ty, fields: Vec<Field>) {
+        let name = self.names.claim(base_name(r));
+        self.named.insert(r.address.clone(), name.clone());
+        self.security.push(Decl {
+            name,
+            ty,
+            label: r.address.to_string(),
+            identity: Identity::Resource(r.address.clone()),
+            fields,
+        });
+    }
+
+    /// Declares a component no resource backs after every other declaration: an external
+    /// source.
+    pub(super) fn declare_security_identity(
+        &mut self,
+        identity: Identity,
+        base: String,
+        label: String,
+        fields: Vec<Field>,
+    ) {
+        let name = self.names.claim(base);
+        self.security.push(Decl {
+            name,
+            ty: Ty::Component,
+            label,
+            identity,
+            fields,
+        });
+    }
+
+    /// The notes of S2a, which follow every other note.
+    pub(super) fn security_notes(&mut self, notes: Vec<String>) {
+        self.security_notes = notes;
     }
 
     /// Writes what the generator left out of the file, and why.
@@ -477,6 +583,8 @@ impl<'a> Pass<'a> {
         for origin in std::mem::take(&mut self.origins).into_decls() {
             self.decls.push(origin);
         }
+        // Then the firewalls and the external sources.
+        self.decls.append(&mut self.security);
         let mut head = Vec::new();
         for region in &self.regions {
             head.push(Decl {
@@ -556,6 +664,7 @@ impl<'a> Pass<'a> {
                     })
                     .collect::<String>()
             })
+            .chain(self.security_notes)
             .collect();
         Skeleton {
             decls: head,
@@ -563,6 +672,8 @@ impl<'a> Pass<'a> {
             not_modeled,
             internet_compared: self.internet_compared,
             proxies: self.proxies,
+            guarded: self.guarded,
+            relays: self.relays,
         }
     }
 }
@@ -632,6 +743,7 @@ impl Names {
             "Network",
             "Link",
             "Flow",
+            "Firewall",
         ];
         let mut names = Names {
             taken: builtins.into_iter().map(String::from).collect(),
