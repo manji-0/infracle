@@ -188,6 +188,7 @@ pub enum Kind {
     Link,
     Component,
     Role,
+    Firewall,
 }
 
 impl Kind {
@@ -198,6 +199,7 @@ impl Kind {
             Kind::Link => "link",
             Kind::Component => "component",
             Kind::Role => "role",
+            Kind::Firewall => "firewall",
         }
     }
 }
@@ -213,6 +215,8 @@ pub enum Ty {
     Link,
     Component,
     Role,
+    /// A security group (docs/compromise.md, S2a).
+    Firewall,
     Preset(Preset),
 }
 
@@ -226,6 +230,7 @@ impl Ty {
             Ty::Link => "Link",
             Ty::Component => "Component",
             Ty::Role => "Role",
+            Ty::Firewall => "Firewall",
             Ty::Preset(p) => p.name(),
         }
     }
@@ -237,6 +242,7 @@ impl Ty {
             Ty::Link => Kind::Link,
             Ty::Component => Kind::Component,
             Ty::Role => Kind::Role,
+            Ty::Firewall => Kind::Firewall,
             Ty::Preset(p) => p.kind(),
         }
     }
@@ -386,6 +392,18 @@ pub enum Field {
     /// The members of a Cloudflare role. Not written (each member writes its `fulfils`);
     /// `drift` compares them, with `needs`.
     Origins(Vec<Origin>),
+    /// The security groups that guard a component, by address, in the order of their ids
+    /// (docs/compromise.md, S2a).
+    GuardedBy(Vec<Address>),
+    /// The target groups a load balancer forwards to, as roles, in the order found.
+    ForwardsTo(Vec<Address>),
+    /// `keepsSource: true`: a Network Load Balancer that keeps the client's address.
+    KeepsSource,
+    /// `allowsAll: true`: a group that allows every source.
+    AllowsAll,
+    /// The sources a group allows. Written by name, each once.
+    Allows(Vec<Identity>),
+    Compromisable(bool),
 }
 
 /// What a declaration is, so that a reference to it is written with its name. A declaration of a
@@ -410,6 +428,15 @@ pub enum Identity {
     /// An origin of a Cloudflare role that is no resource of the state, by its address as
     /// compared.
     Origin(String),
+    /// A source outside the model that a security group allows, by the CIDR the rule writes
+    /// (docs/compromise.md, S2a).
+    External(String),
+    /// The primary or the standby of the role `role`, as a source a security group allows: the
+    /// declaration whose identity is [`Identity::Part`].
+    Member {
+        role: Address,
+        primary: bool,
+    },
 }
 
 /// A declaration the generator writes. `label` is the text of the `label` field.
@@ -510,6 +537,46 @@ impl Decl {
         })
     }
 
+    /// The security groups that guard it, when it writes `guardedBy`.
+    pub fn guarded_by(&self) -> Vec<&Address> {
+        self.fields
+            .iter()
+            .filter_map(|f| match f {
+                Field::GuardedBy(groups) => Some(groups.iter()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// The roles a load balancer forwards to, and whether it keeps the source.
+    pub fn relay(&self) -> (Vec<&Address>, bool) {
+        let roles = self
+            .fields
+            .iter()
+            .filter_map(|f| match f {
+                Field::ForwardsTo(roles) => Some(roles.iter()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        (roles, self.fields.contains(&Field::KeepsSource))
+    }
+
+    /// For a firewall: whether it allows every source, and the sources it allows.
+    pub fn allows(&self) -> (bool, Vec<&Identity>) {
+        let sources = self
+            .fields
+            .iter()
+            .filter_map(|f| match f {
+                Field::Allows(sources) => Some(sources.iter()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        (self.fields.contains(&Field::AllowsAll), sources)
+    }
+
     pub fn fulfils(&self) -> Vec<&Fulfil> {
         self.fields
             .iter()
@@ -543,6 +610,11 @@ pub struct Skeleton {
     /// The Cloudflare zones: their type is chosen among [`Preset::PROXIES`] and a root
     /// `Component`.
     pub proxies: BTreeSet<Address>,
+    /// The resources whose `guardedBy` `drift` compares: the instances, the load balancers and
+    /// the databases (the parts of a Multi-AZ one, at its role).
+    pub guarded: BTreeSet<Address>,
+    /// The load balancers, whose `forwardsTo` and `keepsSource` `drift` compares.
+    pub relays: BTreeSet<Address>,
 }
 
 impl Skeleton {

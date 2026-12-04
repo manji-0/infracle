@@ -29,7 +29,7 @@
 |---|---|---|
 | `Domain` | 障害ドメイン。基本事象になる。階層を持たない | `label`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in` |
 | `Region`、`Zone` | `Domain` を extends した組み込みの型。階層を `"region"`、`"zone"` に固定する | `Domain` と同じ |
-| `Component` | 配置されるインフラ要素。基本事象になる | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `compromisable`, `address`, `terraform` |
+| `Component` | 配置されるインフラ要素。基本事象になる | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `keepsSource`, `compromisable`, `address`, `terraform` |
 | `Role` | コンポーネント群が果たす役割 | `label`, `needs`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires`, `terraform` |
 | `Service` | 利用者に見える機能 | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `description`, `requires` |
 | `Scenario` | 名前付きの障害集合 | `label`, `maxDetection`, `description`, `fails`, `destroys`, `corrupts` |
@@ -79,6 +79,7 @@
 | `cidr` | 文字列 | `Network` だけ。このネットワークが表す宛先の CIDR (`"192.168.0.0/16"`)。`infracle drift` だけが読み、計算は読まない。アドレスのない宛先のネットワークを、経路のキーとして state の経路の宛先と照らすために書く。値の形は検査しない。[terraform.md](./terraform.md#言語への追加-1) | なし |
 | `address` | 文字列 | `Component` だけ。このコンポーネントが表すホスト名か IP アドレス (`"shop-alb-123.ap-northeast-1.elb.amazonaws.com"`)。`infracle drift` だけが読み、計算は読まない。state にない Cloudflare のオリジンを、`label` によらず state のオリジンのアドレスと照らすために書く。値の形は検査しない。[cloudflare.md](./cloudflare.md#言語への追加) | なし |
 | `compromisable` | `true` または `false` | `Component` だけ。侵害の検査で、接続した攻撃者が乗っ取れる部品か。書けば `type` による既定を上書きする。[侵害耐性](#侵害耐性) | `type` が `"vm"`、`"container"`、`"function"` なら `true`、それ以外 (`type` なしを含む) は `false` |
+| `keepsSource` | `true` または `false` | `forwardsTo` を持つ `Component` だけ。侵害の検査で、中継の先のファイアウォールが、中継に接続した発信元も許すか。[侵害耐性](#侵害耐性) | `false` |
 | `allowsAll` | `true` または `false` | `Firewall` だけ。`true` なら、すべての発信元 (`0.0.0.0/0`) を許す。`allows` と両方を書くと `InvalidClause` | `false` |
 | `terraform` | 文字列 | `Network`、`Link`、`Component`、`Role`、`Firewall` だけ。この宣言が写す Terraform のリソースのアドレス (`aws_subnet.private["a"]`)。`infracle drift` だけが読み、計算は読まない。同じアドレスを 2 つの宣言に書くと、2 つ目が `InvalidClause`。[terraform.md](./terraform.md) | なし |
 | `in`、`fulfils`、`requires`、`backsUp`、`attaches`、`guardedBy`、`forwardsTo`、`allows`、`partOf`、`between`、`from`、`to`、`fails`、`destroys`、`corrupts` | 名前、または名前の並び | [関係の項目](#関係の項目) | なし |
@@ -88,7 +89,7 @@
 - 百分率は `99.95` のような数値で、0 以上 100 以下です。百分率の文字列は、浮動小数点を経由せず有理数へ直接変換します。
 - 時間は `45m` のように、数値の直後に単位を続けて書きます。単位は `s` (秒)、`m` (分)、`h` (時間)、`d` (日) で、`1.5h` のような小数も書けます。引用符は付けません。引用符で囲んだ時間は、ほかの型に合わない値と同じく `InvalidClause` です。
 - 文字列は `"vm"` のように引用符で囲みます。`type`、`scope`、`mode`、`replication` の値は、語ではなく文字列で書きます。引用符のない語は `InvalidClause` です。
-- 真偽は `true` と `false` です。`fencing`、`compromisable`、`allowsAll` が読みます。
+- 真偽は `true` と `false` です。`fencing`、`compromisable`、`keepsSource`、`allowsAll` が読みます。
 - 経路表は `{ 宛先: ホップ, ... }` の形の、項目と値の並びです。`routes` だけが読みます。キーは名前で、値は名前か、`[A, B]` の形の名前の並びです。ほかの項目に書くと `InvalidClause` です。
 
 型に合わない値は `InvalidClause` です。`interface` の制約に反する値は `ConstraintViolation` です。
@@ -233,8 +234,9 @@ const App1: Component = { label: "app (1a)", in: Az1, attaches: [PrivateA], requ
 
 <!-- constrained-by ./compromise.md#言語への追加 -->
 <!-- constrained-by ./compromise.md#接続できる条件 -->
+<!-- constrained-by ./compromise.md#言語と-s1-への追加 -->
 
-`Firewall`、`guardedBy`、`forwardsTo`、`compromisable` と検査 `resistsCompromise` で、攻撃者がいくつの部品を乗っ取れば標的に接続できるかを書きます。設計の理由と計算は [compromise.md](./compromise.md) にあります。
+`Firewall`、`guardedBy`、`forwardsTo`、`keepsSource`、`compromisable` と検査 `resistsCompromise` で、攻撃者がいくつの部品を乗っ取れば標的に接続できるかを書きます。設計の理由と計算は [compromise.md](./compromise.md) にあります。
 
 ```text
 const AlbSg: Firewall = { label: "alb", allowsAll: true }
@@ -250,8 +252,9 @@ resistsCompromise(Orders, 1).from(CorpLan)
 - 足場 (攻撃者の起点のネットワーク、乗っ取った部品、通った中継) から部品に接続できるのは、足場のネットワークから部品の `attaches` のどれかへ[経路](#ネットワークと接続)で届き、部品に `guardedBy` がないか、そのどれかが足場を許すときです。故障は考えません。
 - ファイアウォールが発信元を許すのは、`allowsAll: true` のとき、`allows` に発信元自身、発信元の `guardedBy` のファイアウォール (自分自身を書けば、自分が守る部品どうし)、発信元が付くネットワーク (起点ならそのネットワーク) かその祖先があるときです。`allows` も `allowsAll` もないファイアウォールは何も許しません。
 - 乗っ取れる部品 (コンピュート: `type` が `"vm"`、`"container"`、`"function"` のもの。`compromisable` を書けばそれに従う) は、接続できれば 1 回の侵害で乗っ取れます。ほかの部品は乗っ取らず、標的と中継にだけなります。中継 (`forwardsTo`) には、乗っ取らずに、その名で `forwardsTo` のメンバーへ要求を送れます。
-- `guardedBy` か `forwardsTo` を持つ部品と、`resistsCompromise` の標的の部品は、ロールのメンバーでなくても `OrphanComponent` になりません。
-- 標的 (ロールならメンバーすべて) が `attaches` を持たない検査は、`not decided` (`the target attaches to no network`) です。
+- `keepsSource: true` の中継 (クライアントの IP を保つ Network Load Balancer) の先では、ファイアウォールは中継自身か、中継に接続した発信元 (それがまた発信元を保つ中継なら、それが持ってきた発信元も) のどれかを許せば接続を許します。`forwardsTo` のない部品に `keepsSource` を書くと、値が `true` でも `false` でも `InvalidClause` です。
+- `guardedBy` か `forwardsTo` を持つ部品、`resistsCompromise` の標的の部品、ファイアウォールの `allows` に名指しされた部品は、ロールのメンバーでなくても `OrphanComponent` になりません。
+- 標的 (ロールならメンバーすべて) が `attaches` を持たない検査は、`not decided` (`the target attaches to no network`) です。そうでなく、起点から経路でどの部品にも届かない (ファイアウォールは見ない) 検査は、`not decided` (`the origin reaches no component`) です。
 - `infracle compromise` が、検査ごとの最小侵害集合と判定を出します。[`compromise`](./cli-reference.md#compromise) に書きます。
 
 ## 検査
@@ -406,7 +409,7 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `OldForm` | エラー | 古い形。古い宣言の語 (`domain`、`component`、`role`、`service`、`scenario`、`profile`、`property`) で始まる行、`import aws`、`from` 項目、古い検査名 (`meets_rto` など)、snake_case の項目名 (`max_repair` など)、引用符のない階層名 `.over(zone)`。メッセージが新しい形を示す。1 つの誤りに 1 つだけ出す |
 | `UnknownKind` | エラー | 組み込みモジュールに `module` と `export interface` 以外の項目がある |
 | `UnknownClause` | エラー | 型に許されない項目 |
-| `InvalidClause` | エラー | 経路表のキーが、そのネットワーク自身かその祖先 (ローカル経路は上書きできない)、`between` の名前が 2 つでない、同じ名前が `between` の並びか経路表に 2 回ある、経路表の形が誤り、`partOf` に 2 つ以上、`default` という名前のネットワーク、同じ `terraform` のアドレスを 2 つ目の宣言に書いた、項目の値が型に合わない、`asOf` が日付でない、既定値と制約の両方を持つ項目、関係の項目の既定値、宣言に書いた `level`、`export` を組み込みモジュールの外で使った `interface`、項目が重複している、`mode: "failover"` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meetsRto`、`rpo` のないサービスへの `meetsRpo`、`mode: "failover"` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication: "async"` でないロールの `maxLag`、`replication` のないロールへの `backsUp` または `corrupts`、`corrupts` のないシナリオの `maxDetection`、関係の項目の並びの中の重複、引用符で囲んだ時間、引用符のない語の文字列、`allowsAll: true` と `allows` の両方を書いたファイアウォール、経路のホップになった `forwardsTo` を持つ部品 (位置はそのホップ)、`.from` を 2 回書いた `resistsCompromise` |
+| `InvalidClause` | エラー | 経路表のキーが、そのネットワーク自身かその祖先 (ローカル経路は上書きできない)、`between` の名前が 2 つでない、同じ名前が `between` の並びか経路表に 2 回ある、経路表の形が誤り、`partOf` に 2 つ以上、`default` という名前のネットワーク、同じ `terraform` のアドレスを 2 つ目の宣言に書いた、項目の値が型に合わない、`asOf` が日付でない、既定値と制約の両方を持つ項目、関係の項目の既定値、宣言に書いた `level`、`export` を組み込みモジュールの外で使った `interface`、項目が重複している、`mode: "failover"` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meetsRto`、`rpo` のないサービスへの `meetsRpo`、`mode: "failover"` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication: "async"` でないロールの `maxLag`、`replication` のないロールへの `backsUp` または `corrupts`、`corrupts` のないシナリオの `maxDetection`、関係の項目の並びの中の重複、引用符で囲んだ時間、引用符のない語の文字列、`allowsAll: true` と `allows` の両方を書いたファイアウォール、経路のホップになった `forwardsTo` を持つ部品 (位置はそのホップ)、`.from` を 2 回書いた `resistsCompromise`、`forwardsTo` のない部品の `keepsSource` |
 | `UnknownPredicate` | エラー | 検査または性質の形の名前がない。項目になった関係の述語 (`within`、`placed`、`fulfils` など) を含む。メッセージが使える名前を示す |
 | `UnknownMethod` | エラー | 検査にないチェーンメソッド |
 | `UnknownReference` | エラー | 宣言のない名前 (関係の項目の並びの名前を含む)、型の名前がない型注釈と `extends`、その階層を持つドメインがない `.over("level")`、モジュールにない `import` の名前 |
@@ -437,7 +440,7 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `DetectionMissing` | エラー | `corrupts` の項目を持つのに `maxDetection` がないシナリオ |
 | `RetentionMissing` | エラー | `corrupts` されるロールを `backsUp` するのに `retention` がないコンポーネント。コンポーネントごとに 1 つ出す |
 | `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
-| `OrphanComponent` | 警告 | どのロールにも属さず、`backsUp` もせず、経路のホップにも接続の端点にもならず、`guardedBy` も `forwardsTo` も持たず、`resistsCompromise` の標的でもないコンポーネント |
+| `OrphanComponent` | 警告 | どのロールにも属さず、`backsUp` もせず、経路のホップにも接続の端点にもならず、`guardedBy` も `forwardsTo` も持たず、`resistsCompromise` の標的でも、ファイアウォールの `allows` に名指しされたものでもないコンポーネント |
 | `UnusedBackupClause` | 警告 | `backupInterval`、`maxRestore`、`retention` のどれかを持つのに、どのロールも `backsUp` しないコンポーネント。どの検査もその項目を読まない |
 | `VacuousScenario` | 警告 | どのサービスにも接続にも当たる基本事象を持たないシナリオ。数値を持たないネットワークを `fails` か `destroys` に書いたときは、そのネットワークの名前の位置にも出す |
 | `UnusedInterface` | 警告 | どの宣言の型でもなく、どの `interface` の親でもない `interface` |

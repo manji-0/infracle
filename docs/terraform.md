@@ -74,12 +74,13 @@ const SubnetPrivateA: Network = { label: "private (1a)", in: ApNortheast1a, part
 | `aws_internet_gateway` | `Component`、`in` はリージョン、`attaches` は VPC と `Internet` | `vpc_id` |
 | (インターネットゲートウェイへの経路を持つサブネット) | `Internet` の `routes` に、そのサブネットをキーとして加える | |
 | `aws_nat_gateway` | `Component`、`in` は置いたサブネットのゾーン、`attaches` はそのサブネット | `subnet_id` |
-| `aws_eip`、`aws_lb_listener` | 何も作らない。NAT のアドレスとリスナーは、単独では故障しない | |
-| `aws_instance` | `Component`、`in` はゾーン、`attaches` はサブネット | `availability_zone`、`subnet_id` |
-| `aws_lb` | `Component`、`in` はリージョン、`attaches` はサブネット | `subnets` |
+| `aws_eip`、`aws_lb_listener` | 何も作らない。NAT のアドレスとリスナーは、単独では故障しない。リスナー (と `aws_lb_listener_rule`) の `forward` の動作は、S2a でロードバランサーの `forwardsTo` になる ([compromise.md](./compromise.md#生成)) | `default_action`、`action` |
+| `aws_instance` | `Component`、`in` はゾーン、`attaches` はサブネット。S2a で `guardedBy` | `availability_zone`、`subnet_id`、`vpc_security_group_ids` |
+| `aws_lb` | `Component`、`in` はリージョン、`attaches` はサブネット。S2a で `guardedBy`、`forwardsTo`、`keepsSource` | `subnets`、`security_groups`、`load_balancer_type` |
+| `aws_security_group`、`aws_security_group_rule`、`aws_vpc_security_group_ingress_rule` | S2a: `Firewall` と、その `allows` か `allowsAll`。規則の CIDR が何にも当たらなければ、外部の発信元のコンポーネント ([compromise.md](./compromise.md#生成)) | `ingress`、`security_group_id`、`cidr_blocks` など |
 | `aws_lb_target_group` と `aws_lb_target_group_attachment` | ロール (`needs: 1`)。対象のインスタンスが `fulfils` する | `target_group_arn`、`target_id` |
-| `aws_db_instance` (`multi_az = false`) | `Component`、`in` はゾーン、`attaches` はそのゾーンのサブネット | `availability_zone`、`db_subnet_group_name` |
-| `aws_db_instance` (`multi_az = true`) | フェイルオーバーのロールと、プライマリとスタンバイの 2 つのメンバー | 同上 |
+| `aws_db_instance` (`multi_az = false`) | `Component`、`in` はゾーン、`attaches` はそのゾーンのサブネット。S2a で `guardedBy` | `availability_zone`、`db_subnet_group_name`、`vpc_security_group_ids` |
+| `aws_db_instance` (`multi_az = true`) | フェイルオーバーのロールと、プライマリとスタンバイの 2 つのメンバー。S2a で、メンバーに `guardedBy` | 同上 |
 | `aws_db_subnet_group` | RDS の `attaches` に畳み込む | `subnet_ids` |
 
 型は、[N2](./network.md#段階) の `aws` モジュールの組み込みの型があればそれを使います。
@@ -95,6 +96,7 @@ const SubnetPrivateA: Network = { label: "private (1a)", in: ApNortheast1a, part
 | `aws_db_instance` (`multi_az` が偽か未設定) | `RdsSingleAz` |
 | `aws_lb` | `Component` と `type: "lb"`。`ElbSingleAz` は 1 つのゾーンに置く型で、ロードバランサーはリージョンに置くため使わない |
 | `aws_lb_target_group` | `Role` (`needs: 1`)。`ElbMultiAz` はロードバランサー全体のロールで、ターゲットグループとは別のもの |
+| `aws_security_group` | `Firewall` (S2a) |
 | リージョン、ゾーン、`Internet` | `Region`、`Zone`、`Network` |
 
 組み込みの型は、`type` や `mode` を型から入れるので、生成する宣言はそれを書きません。型を使う宣言だけを、先頭の `import { ... } from "aws"` に並べます。

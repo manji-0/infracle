@@ -96,11 +96,18 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_lb_target_group_attachment"),
     declares("aws_instance", instance),
     declares("aws_lb", load_balancer),
-    // A listener does not fail apart from its load balancer.
-    ignored("aws_lb_listener"),
+    // A listener does not fail apart from its load balancer. Its `forward` actions are the
+    // load balancer's `forwardsTo` (security.rs); a listener rule is not in the table and stays
+    // not modeled, as the prototype has it.
+    folded("aws_lb_listener"),
     declares("aws_db_instance", db_instance),
     // The subnet group gives a database the subnets it attaches to.
     folded("aws_db_subnet_group"),
+    // A security group is a `Firewall`, and its rules in the three forms its `allows`. They are
+    // read after every mapping (security.rs): their declarations go after every other.
+    folded("aws_security_group"),
+    folded("aws_security_group_rule"),
+    folded("aws_vpc_security_group_ingress_rule"),
     // ---- Google Cloud (T3) ----
     declares("google_compute_network", gcp::network),
     declares("google_compute_subnetwork", gcp::subnetwork),

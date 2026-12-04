@@ -290,7 +290,7 @@ resistsCompromise(InstanceBatch, 1) from Internet: unmet  sets: {External198_51_
 ## 段階
 
 1. **S1 (実装済み):** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。テストは `crates/infracle-cli/tests/compromise.rs` で、サンプルと 4 つの変形と、試作の `office` モデル (`python3 prototype/compromise_proto.py office`) を、試作の出力 (`crates/infracle-cli/tests/oracle/compromise*.txt`) と照らします。
-2. **S2a:** AWS の生成と食い違いの検査 ([S2a: AWS からの生成](#s2a-aws-からの生成))。`keepsSource`、起点から何にも届かないときの `not decided`、`allows` に名指しされた部品の `OrphanComponent` の除外。
+2. **S2a (実装済み):** AWS の生成と食い違いの検査 ([S2a: AWS からの生成](#s2a-aws-からの生成))。`keepsSource`、起点から何にも届かないときの `not decided`、`allows` に名指しされた部品の `OrphanComponent` の除外。サンプルは `samples/terraform-secure/` です。S1 への追加のテストは `crates/infracle-cli/tests/compromise.rs` で、試作の `keepsSource` の 4 つの変形を試作の出力と照らします。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_secure.rs` で、`secure.expected.infra` との一致、例の 3 つの判定、発信元の規則と `guardedBy` とリスナーの場合ごとの state の書き換え、食い違いの表の行ごとの診断を確かめます。
 3. **S2b:** GCP。`google_compute_firewall` (タグとサービスアカウントで対象と発信元を決める)、暗黙の拒否、Google のプロキシの範囲、バックエンドサービスの `forwardsTo`。拒否の規則と優先度は、許す側に倒して読みます。
 4. **S2c:** Cloudflare。ゾーンからオリジンへの中継、プロキシしないレコードとロードバランサーでオリジンが直接見えること、Cloudflare の IP の範囲を許すオリジンの規則。
 5. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
@@ -317,6 +317,47 @@ resistsCompromise(InstanceBatch, 1) from Internet: unmet  sets: {External198_51_
 - **`verify` の大きさの上限:** `verify` に `--max-set` はなく、既定の 3 (と、それより大きい `n`) まで調べます。`resistsCompromise` を持つモデルの `verify` だけ、`bounds:` 行の終わりに `; minimal compromise sets up to size 3, routes and firewalls only, no port, egress rule or credential is read; every element is up` が付きます。持たないモデルの出力は変わりません。
 - **出力の並び:** `compromise` は検査ごとに空行を置いて、検査の行、集合の数の行 (`minimal compromise sets (size <= L): K`、`L` は `--max-set` と `n` の大きい方)、集合を 1 行ずつ出します。判定が `met` で集合がなくても、数の行 (`0`) は出します。`verify` は、ほかの判定と性質の後に、同じ形の行を空行なしで続けます。名前の順は、名前の文字列の順 (Unicode のコードポイント順) です。
 - **出力の例の位置:** 上の出力の例は、診断の位置 (`path:line:col`) を省いていました。ほかの診断と同じく位置を出すので、例を実際の出力に合わせました。
+
+### S2a で解釈した点
+
+<!-- constrained-by #言語と-s1-への追加 -->
+<!-- constrained-by #生成 -->
+<!-- constrained-by #食い違いの検査 -->
+
+S1 と同じく、決めていない点は届くと数える側で読みました。生成の並びとメモの文は、[sg_import.py](../prototype/terraform/sg_import.py) に合わせました。
+
+**S1 への追加**
+
+- **`not decided` の 2 つの理由:** 標的が `attaches` を持たず、起点も何にも届かない検査は、標的の理由 (`the target attaches to no network`) を出します。S1 の出力を変えないためです。
+- **起点が届く:** 起点のネットワークから、どれかの部品の `attaches` のどれかへ経路で届けば、届くとします。ファイアウォールは見ません。起点に直接付く部品も届く部品です。
+- **`keepsSource` の連鎖:** 中継が持ってくる発信元の集合は、`keepsSource` の中継を通るたびに、接続した者 (起点のネットワーク、乗っ取った部品、前の中継) と、それが持ってきた集合を足します。`keepsSource` のない中継を通ると、空に戻ります。試作のとおりです。
+- **`keepsSource` を書いてよい部品:** `forwardsTo` が空 (`forwardsTo: []`) か、ない部品に書くと、値が `false` でも `InvalidClause` です。位置は `keepsSource` の項目の名前です。
+- **`OrphanComponent` の除外:** `allows` に部品として名指しされたものだけです。`allows` のネットワークに付く部品や、`allows` のファイアウォールが守る部品は、この理由では除きません。
+
+**生成**
+
+- **`guardedBy` の並び:** グループの ID の順です。`allows` は名前の順で、同じ名前は 1 つにします。`forwardsTo` は、リスナー (state の順)、リスナーの規則 (state の順) で見つけた順で、同じロールは 1 つにします。
+- **S2a のメモの並び:** `guardedBy` のメモ (インスタンス、ロードバランサー、データベースの順に、それぞれ state の順)、グループのメモ (グループの state の順に、インラインの `ingress`、`aws_security_group_rule`、`aws_vpc_security_group_ingress_rule` の順で規則ごとに、CIDR、グループの参照、プレフィックスリストの順)、リスナーとリスナーの規則のメモの順です。同じ文のメモは 1 つにします。
+- **`aws_lb_listener_rule`:** 転送先を読みますが、`// not modeled:` に残します。この文書は消える型をセキュリティグループの 3 つと書き、試作もそうするからです。リスナーの `load_balancer_arn` か、規則の `listener_arn` が state にないものは、メモなしに読みません。
+- **CIDR として読めない値:** `allowsAll` とし、`// note:` に `<CIDR> is not a CIDR block; it is counted as allowing every source` と残します。届く側に倒す読みです。
+- **CIDR の読み方:** ホストのビットは落とします (`10.0.11.7/24` は `10.0.11.0/24`)。照らすネットワークは、VPC とサブネットの `cidr_block` (IPv4) と T2 が `cidr` を書いたネットワークで、同じ版 (IPv4 か IPv6) どうしだけを比べます。`/32` に当たるのは IPv4 の `private_ip` で、同じアドレスのインスタンスが 2 つあれば state の後のものです。
+- **外部の発信元の名前:** CIDR の文字列の英数字でない文字を 1 つずつ `_` にし、両端の `_` を除いて `External` の後に付けます (`2001:db8::/32` は `External2001_db8___32`)。規則に書かれた文字列ごとに 1 つ作るので、同じ範囲を別の書き方で書けば別の発信元です。外部の発信元を作れば、インターネットゲートウェイがなくても `Internet` を書きます。
+- **state にないグループを持つ部品:** RDS の Multi-AZ なら、そのプライマリとスタンバイを並べます。
+- **`keepsSource`:** `preserve_client_ip` が文字列の `"false"` (大文字と小文字は区別しない) か真偽の `false` のときだけ、IP を保たないと読みます。属性がなければ保ちます (AWS の既定)。転送先のロールが 1 つもない NLB は、`forwardsTo` も `keepsSource` も書きません。
+- **`Firewall` という名前:** 生成する宣言の名前に使いません (組み込みの型の名前と同じ扱い)。
+
+**食い違いの検査**
+
+- **比べる値:** `allows`、`guardedBy`、`forwardsTo` の要素は、`terraform` を持つ宣言ならアドレス、持たないネットワークなら `cidr`、それ以外 (外部の発信元、RDS のメンバー、手で書いた宣言) は `label` で比べます。生成は RDS のメンバーに `aws_db_instance.orders (primary)` の形の `label` を書くので、`allows` に書いたメンバーはこれで比べます。
+- **`allowsAll` が違うとき:** `allowsAll` の違いだけを出し、`allows` は比べません。両方が `allowsAll` なら `allows` は比べません。
+- **`guardedBy` を比べる部品:** `aws_instance`、`aws_lb`、`aws_db_instance` (Multi-AZ ならロールの位置で、メンバーの和) だけです。ほかの部品 (NAT ゲートウェイ、GCP や Cloudflare の部品) は state が何も示さないので比べません。属性のない古い fixture の部品は、空と比べます。`forwardsTo` と `keepsSource` は `aws_lb` だけを比べます。
+- **`resistsCompromise` のないモデル:** `terraform` を持つ `Firewall` は、state にあるか (`DriftMissing`) だけを見ます。`DriftKind` も出しません。
+- **メッセージ:** `allowsAll: model false, state true`、`allows: model [...], state [...]`、`guardedBy: ...`、`member guardedBy: ...` (ロールの位置)、`forwardsTo: ...`、`keepsSource: model true, state false` の形です。`bounds:` 行は変えません。
+
+**サンプルとテスト**
+
+- `samples/terraform-secure/intent.infra` は、[secure.intent.infra](../prototype/terraform/secure.intent.infra) の前に `// expect:` の行を足したものです。サンプルを走査するテストが、その行を要るためです。
+- 図のテストは、サンプルの標準エラー出力が空であることを求めていました。この例は `InstanceMetrics` の `OrphanComponent` を出すので (上の「S2a の例」)、警告だけなら許すように変えました。
 
 ## 範囲に入れないもの
 

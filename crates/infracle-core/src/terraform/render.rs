@@ -60,7 +60,19 @@ impl Names {
             let name = d.name.as_str().to_string();
             match &d.identity {
                 Identity::Internet => names.internet = Some(name),
-                Identity::Part => {}
+                // A part is named, as a source a security group allows, by its role and whether
+                // it is the primary.
+                Identity::Part => {
+                    for f in d.fulfils() {
+                        if let Identity::Resource(role) = &f.role {
+                            let member = Identity::Member {
+                                role: role.clone(),
+                                primary: f.primary,
+                            };
+                            names.by_identity.insert(member, name.clone());
+                        }
+                    }
+                }
                 other => {
                     names.by_identity.insert(other.clone(), name);
                 }
@@ -162,6 +174,35 @@ fn field(field: &Field, names: &Names) -> Option<String> {
                 .join(", ")
         ),
         Field::Address(address) => format!("address: \"{}\"", escape(address)),
+        Field::GuardedBy(groups) => format!(
+            "guardedBy: [{}]",
+            groups
+                .iter()
+                .map(|g| names.resource(g))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Field::ForwardsTo(roles) => format!(
+            "forwardsTo: [{}]",
+            roles
+                .iter()
+                .map(|r| names.resource(r))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Field::KeepsSource => "keepsSource: true".to_string(),
+        Field::AllowsAll => "allowsAll: true".to_string(),
+        // By name, each once: the state does not keep the order of a group's rules.
+        Field::Allows(sources) => {
+            let mut list: Vec<&str> = sources
+                .iter()
+                .map(|s| names.of_identity(s.clone()))
+                .collect();
+            list.sort_unstable();
+            list.dedup();
+            format!("allows: [{}]", list.join(", "))
+        }
+        Field::Compromisable(b) => format!("compromisable: {b}"),
         Field::Members(_) | Field::Origins(_) => return None,
     };
     Some(text)

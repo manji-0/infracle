@@ -13,6 +13,7 @@ mod gcp;
 mod hybrid;
 mod registry;
 mod render;
+mod security;
 pub mod skeleton;
 pub mod state;
 

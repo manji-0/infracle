@@ -97,7 +97,14 @@ fn every_sample_matches_its_snapshots() {
         for view in VIEWS {
             let run = diagram(view, &model.display().to_string());
             assert_eq!(run.code, 0, "{}: {}", model.display(), run.stderr);
-            assert!(run.stderr.is_empty(), "{}: {}", model.display(), run.stderr);
+            // Standard error has the diagnostics only, and a sample has no error. A warning is
+            // part of a sample: the S2a example's `InstanceMetrics` is an `OrphanComponent`.
+            assert!(
+                run.stderr.lines().all(|l| l.contains(": warning[")),
+                "{}: {}",
+                model.display(),
+                run.stderr
+            );
             let name = snapshot_name(&model, view);
             let file = snapshot_dir().join(&name);
             if update {

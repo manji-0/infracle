@@ -1,0 +1,541 @@
+//! The security of an AWS state (docs/compromise.md, S2a): a `Firewall` for each security group,
+//! with the sources its ingress rules allow; `guardedBy` on what the groups guard; `forwardsTo`
+//! and `keepsSource` on load balancers; a component for each external CIDR a rule allows; and
+//! the notes. It runs once every mapping has declared what it declares, because a rule names
+//! instances, networks and roles, and its declarations go after every other.
+
+use super::build::Pass;
+use super::skeleton::{Field, Identity, Target, Ty};
+use super::state::{Address, Attrs, Resource};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+/// The three forms of an ingress rule, by resource type.
+pub(super) const RULE_TYPES: [&str; 2] = [
+    "aws_security_group_rule",
+    "aws_vpc_security_group_ingress_rule",
+];
+
+/// Writes the security of the state into the pass: the fields of the declarations already made,
+/// and the firewalls, the external sources and the notes, which go last.
+pub(super) fn aws(p: &mut Pass<'_>) {
+    let ids = p.ids;
+    let groups: Vec<&Resource> = ids.of_type("aws_security_group").to_vec();
+    let by_id: HashMap<&str, &Resource> =
+        groups.iter().filter_map(|g| Some((g.id()?, *g))).collect();
+    let mut notes: Vec<String> = Vec::new();
+
+    // ---- what the groups guard ----
+    // The declarations that carry each group, by its id, whether the state has the group or not.
+    let mut carriers: HashMap<&str, Vec<Identity>> = HashMap::new();
+    let guarded: [(&str, &str); 3] = [
+        ("aws_instance", "vpc_security_group_ids"),
+        ("aws_lb", "security_groups"),
+        ("aws_db_instance", "vpc_security_group_ids"),
+    ];
+    for (tf_type, attr) in guarded {
+        for r in ids.of_type(tf_type) {
+            p.compare_guard(r);
+            let mut gids = r.attrs.texts(attr);
+            if gids.is_empty() {
+                continue;
+            }
+            gids.sort_unstable();
+            gids.dedup();
+            // An RDS Multi-AZ is guarded on its primary and standby, not on its role.
+            let mut targets: Vec<(usize, Identity)> = p.parts_of(&r.address);
+            if targets.is_empty() {
+                if let Some(i) = p.index_of(&r.address) {
+                    targets.push((i, Identity::Resource(r.address.clone())));
+                }
+            }
+            let missing: Vec<&str> = gids
+                .iter()
+                .copied()
+                .filter(|g| !by_id.contains_key(g))
+                .collect();
+            for (i, identity) in targets {
+                for g in &gids {
+                    carriers.entry(g).or_default().push(identity.clone());
+                }
+                if missing.is_empty() {
+                    let addresses = gids.iter().map(|g| by_id[g].address.clone()).collect();
+                    p.add_fields(i, vec![Field::GuardedBy(addresses)]);
+                }
+            }
+            if !missing.is_empty() {
+                notes.push(format!(
+                    "{}: security group {} is no security group of the state, so its rules are \
+                     unknown; no guardedBy is written and anyone the routes carry can connect",
+                    r.address,
+                    missing.join(", ")
+                ));
+            }
+        }
+    }
+
+    // ---- the firewalls ----
+    let networks = Networks::of(p);
+    let mut externals: BTreeSet<String> = BTreeSet::new();
+    let mut firewalls: Vec<(&Resource, Vec<Field>)> = Vec::new();
+    for g in &groups {
+        let mut allows_all = false;
+        let mut allows: Vec<Identity> = Vec::new();
+        for rule in rules_of(g, p) {
+            for cidr in &rule.cidrs {
+                match networks.sources(cidr, &g.address, &mut notes) {
+                    Sources::All => allows_all = true,
+                    Sources::These(found) => allows.extend(found),
+                    Sources::External => {
+                        externals.insert(cidr.clone());
+                        allows.push(Identity::External(cidr.clone()));
+                    }
+                }
+            }
+            for s in &rule.groups {
+                match by_id.get(s.as_str()) {
+                    Some(source) => allows.push(Identity::Resource(source.address.clone())),
+                    None => {
+                        // A group outside the state: the components that carry it.
+                        allows.extend(carriers.get(s.as_str()).into_iter().flatten().cloned());
+                        notes.push(format!(
+                            "{}: source security group {s} is no security group of the state; \
+                             the components that carry it are allowed",
+                            g.address
+                        ));
+                    }
+                }
+            }
+            if rule.itself {
+                allows.push(Identity::Resource(g.address.clone()));
+            }
+            if !rule.prefix_lists.is_empty() {
+                allows_all = true;
+                notes.push(format!(
+                    "{}: prefix list {} is not read; it is counted as allowing every source",
+                    g.address,
+                    rule.prefix_lists.join(", ")
+                ));
+            }
+        }
+        let fields = if allows_all {
+            vec![Field::AllowsAll]
+        } else if allows.is_empty() {
+            Vec::new()
+        } else {
+            vec![Field::Allows(allows)]
+        };
+        firewalls.push((g, fields));
+    }
+
+    // ---- what the load balancers forward to ----
+    let tg_by_arn: HashMap<&str, &Resource> = ids
+        .of_type("aws_lb_target_group")
+        .iter()
+        .filter_map(|t| Some((t.arn()?, *t)))
+        .collect();
+    let lb_by_arn: HashMap<&str, &Resource> = ids
+        .of_type("aws_lb")
+        .iter()
+        .filter_map(|l| Some((l.arn()?, *l)))
+        .collect();
+    let mut forwards: BTreeMap<&Address, Vec<&Resource>> = BTreeMap::new();
+    let mut listener_lb: HashMap<&str, &Address> = HashMap::new();
+    for l in ids.of_type("aws_lb_listener") {
+        let Some(lb) = l
+            .attrs
+            .text("load_balancer_arn")
+            .and_then(|a| lb_by_arn.get(a))
+        else {
+            continue;
+        };
+        if let Some(arn) = l.arn() {
+            listener_lb.insert(arn, &lb.address);
+        }
+        let found = targets(&l.attrs.blocks("default_action"), l, &tg_by_arn, &mut notes);
+        forwards.entry(&lb.address).or_default().extend(found);
+    }
+    for rule in ids.of_type("aws_lb_listener_rule") {
+        let Some(lb) = rule
+            .attrs
+            .text("listener_arn")
+            .and_then(|a| listener_lb.get(a))
+        else {
+            continue;
+        };
+        let found = targets(&rule.attrs.blocks("action"), rule, &tg_by_arn, &mut notes);
+        forwards.entry(lb).or_default().extend(found);
+    }
+    for lb in ids.of_type("aws_lb") {
+        p.compare_relay(lb);
+        let Some(tgs) = forwards.get(&lb.address) else {
+            continue;
+        };
+        let mut roles: Vec<Address> = Vec::new();
+        for t in tgs {
+            if !roles.contains(&t.address) {
+                roles.push(t.address.clone());
+            }
+        }
+        if roles.is_empty() {
+            continue;
+        }
+        let keeps = lb.attrs.text("load_balancer_type") == Some("network")
+            && tgs.iter().any(|t| !disables_client_ip(&t.attrs));
+        let mut fields = vec![Field::ForwardsTo(roles)];
+        if keeps {
+            fields.push(Field::KeepsSource);
+        }
+        if let Some(i) = p.index_of(&lb.address) {
+            p.add_fields(i, fields);
+        }
+    }
+
+    // ---- the declarations that go last, and the notes ----
+    for (g, fields) in firewalls {
+        p.declare_security(g, Ty::Firewall, fields);
+    }
+    if !externals.is_empty() {
+        p.use_internet();
+    }
+    for cidr in externals {
+        let base = format!(
+            "External{}",
+            cidr.chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .collect::<String>()
+                .trim_matches('_')
+        );
+        p.declare_security_identity(
+            Identity::External(cidr.clone()),
+            base,
+            cidr,
+            vec![
+                Field::Type("external"),
+                Field::Scope("external"),
+                Field::Attaches(vec![Target::Internet]),
+                Field::Compromisable(true),
+            ],
+        );
+    }
+    let mut seen = BTreeSet::new();
+    notes.retain(|n| seen.insert(n.clone()));
+    p.security_notes(notes);
+}
+
+/// `preserve_client_ip` is `"false"`: the target group shows the balancer's address. The provider
+/// writes it as a string; any other value, or none, keeps the client's.
+fn disables_client_ip(tg: &Attrs) -> bool {
+    tg.text("preserve_client_ip")
+        .is_some_and(|t| t.eq_ignore_ascii_case("false"))
+        || tg.flag("preserve_client_ip") == Some(false)
+}
+
+/// The target groups the `forward` actions of a listener or a listener rule name: the
+/// `target_group_arn` of the action and those of its `forward` block. A forward action that
+/// names none, or names one the state does not have, has a note.
+fn targets<'a>(
+    actions: &[&Attrs],
+    owner: &Resource,
+    tg_by_arn: &HashMap<&str, &'a Resource>,
+    notes: &mut Vec<String>,
+) -> Vec<&'a Resource> {
+    let mut out = Vec::new();
+    for a in actions {
+        if a.text("type") != Some("forward") {
+            continue;
+        }
+        let mut arns: Vec<&str> = a.text("target_group_arn").into_iter().collect();
+        for f in a.blocks("forward") {
+            arns.extend(
+                f.blocks("target_group")
+                    .iter()
+                    .filter_map(|t| t.text("arn")),
+            );
+        }
+        if arns.is_empty() {
+            notes.push(format!(
+                "{}: a forward action names no target group the state has",
+                owner.address
+            ));
+        }
+        for arn in arns {
+            match tg_by_arn.get(arn) {
+                Some(tg) => out.push(*tg),
+                None => notes.push(format!(
+                    "{}: target group {arn} is not in the state",
+                    owner.address
+                )),
+            }
+        }
+    }
+    out
+}
+
+/// One ingress rule, in any of its three forms.
+struct Rule {
+    cidrs: Vec<String>,
+    /// The groups it names as sources, by id.
+    groups: Vec<String>,
+    /// `self`: the group itself.
+    itself: bool,
+    prefix_lists: Vec<String>,
+}
+
+/// Every ingress rule of the group `g`: its `ingress` blocks, then the `aws_security_group_rule`
+/// of `type = "ingress"` and the `aws_vpc_security_group_ingress_rule` that name it. A refreshed
+/// state has a rule of another resource in the group's `ingress` too; the sources are a set.
+fn rules_of(g: &Resource, p: &Pass<'_>) -> Vec<Rule> {
+    let texts = |a: &Attrs, names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .flat_map(|n| a.texts(n))
+            .map(String::from)
+            .collect()
+    };
+    let one = |a: &Attrs, names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .filter_map(|n| a.text(n))
+            .map(String::from)
+            .collect()
+    };
+    let mut out: Vec<Rule> = g
+        .attrs
+        .blocks("ingress")
+        .into_iter()
+        .map(|r| Rule {
+            cidrs: texts(r, &["cidr_blocks", "ipv6_cidr_blocks"]),
+            groups: texts(r, &["security_groups"]),
+            itself: r.flag("self") == Some(true),
+            prefix_lists: texts(r, &["prefix_list_ids"]),
+        })
+        .collect();
+    let Some(gid) = g.id() else {
+        return out;
+    };
+    for r in p.ids.of_type(RULE_TYPES[0]) {
+        let a = &r.attrs;
+        if a.text("type") == Some("ingress") && a.text("security_group_id") == Some(gid) {
+            out.push(Rule {
+                cidrs: texts(a, &["cidr_blocks", "ipv6_cidr_blocks"]),
+                groups: one(a, &["source_security_group_id"]),
+                itself: a.flag("self") == Some(true),
+                prefix_lists: texts(a, &["prefix_list_ids"]),
+            });
+        }
+    }
+    for r in p.ids.of_type(RULE_TYPES[1]) {
+        let a = &r.attrs;
+        if a.text("security_group_id") == Some(gid) {
+            out.push(Rule {
+                cidrs: one(a, &["cidr_ipv4", "cidr_ipv6"]),
+                groups: one(a, &["referenced_security_group_id"]),
+                itself: false,
+                prefix_lists: one(a, &["prefix_list_id"]),
+            });
+        }
+    }
+    out
+}
+
+/// What a CIDR of a rule allows.
+enum Sources {
+    /// `0.0.0.0/0`, `::/0`: every source.
+    All,
+    These(Vec<Identity>),
+    /// No network or instance of the model: the external source of the CIDR.
+    External,
+}
+
+/// A CIDR block: its family, its network address with the host bits cleared, and its length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Block {
+    v6: bool,
+    bits: u128,
+    len: u32,
+}
+
+impl Block {
+    /// A CIDR as `ipaddress.ip_network(text, strict=False)` reads it: host bits are dropped.
+    fn parse(text: &str) -> Option<Block> {
+        let (addr, len) = text.split_once('/')?;
+        let len: u32 = len.parse().ok()?;
+        let (v6, bits) = match addr.parse::<Ipv4Addr>() {
+            Ok(a) => (false, u128::from(u32::from(a))),
+            Err(_) => (true, u128::from(addr.parse::<Ipv6Addr>().ok()?)),
+        };
+        let width = if v6 { 128 } else { 32 };
+        if len > width {
+            return None;
+        }
+        Some(Block {
+            v6,
+            bits: mask(bits, len, width),
+            len,
+        })
+    }
+
+    fn width(self) -> u32 {
+        if self.v6 {
+            128
+        } else {
+            32
+        }
+    }
+
+    /// `self` is inside `other`, or is it.
+    fn within(self, other: Block) -> bool {
+        self.v6 == other.v6
+            && self.len >= other.len
+            && mask(self.bits, other.len, self.width()) == other.bits
+    }
+
+    fn is_host(self) -> bool {
+        self.len == self.width()
+    }
+}
+
+impl fmt::Display for Block {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.v6 {
+            write!(f, "{}/{}", Ipv6Addr::from(self.bits), self.len)
+        } else {
+            write!(f, "{}/{}", Ipv4Addr::from(self.bits as u32), self.len)
+        }
+    }
+}
+
+/// `bits` with all but the first `len` of `width` bits cleared.
+fn mask(bits: u128, len: u32, width: u32) -> u128 {
+    if len == 0 {
+        return 0;
+    }
+    let keep = u128::MAX << (128 - len);
+    (bits << (128 - width) & keep) >> (128 - width)
+}
+
+/// The networks of the model that have a CIDR, and the instances by private IP.
+struct Networks {
+    /// VPCs and subnets with the `cidr_block` of the state, then the networks T2 wrote a `cidr`
+    /// for, with the name of their declaration.
+    list: Vec<(Block, Identity, String)>,
+    instances: HashMap<u128, Address>,
+}
+
+impl Networks {
+    fn of(p: &Pass<'_>) -> Self {
+        let mut list = Vec::new();
+        let ids = p.ids;
+        for r in ids
+            .of_type("aws_vpc")
+            .iter()
+            .chain(ids.of_type("aws_subnet"))
+        {
+            let (Some(block), Some(name)) = (
+                r.attrs.text("cidr_block").and_then(Block::parse),
+                p.name_of(&r.address),
+            ) else {
+                continue;
+            };
+            list.push((
+                block,
+                Identity::Resource(r.address.clone()),
+                name.as_str().to_string(),
+            ));
+        }
+        for d in p.decls() {
+            let Some(block) = d.fields.iter().find_map(|f| match f {
+                Field::Cidr(c) => Block::parse(c),
+                _ => None,
+            }) else {
+                continue;
+            };
+            list.push((block, d.identity.clone(), d.name.as_str().to_string()));
+        }
+        let mut instances = HashMap::new();
+        for r in p.ids.of_type("aws_instance") {
+            if let Some(ip) = r
+                .attrs
+                .text("private_ip")
+                .and_then(|t| t.parse::<Ipv4Addr>().ok())
+            {
+                instances.insert(u128::from(u32::from(ip)), r.address.clone());
+            }
+        }
+        Networks { list, instances }
+    }
+
+    /// What `cidr`, a source of a rule of `group`, allows (docs/compromise.md, S2a, 発信元の規則).
+    fn sources(&self, cidr: &str, group: &Address, notes: &mut Vec<String>) -> Sources {
+        let Some(net) = Block::parse(cidr) else {
+            notes.push(format!(
+                "{group}: {cidr} is not a CIDR block; it is counted as allowing every source"
+            ));
+            return Sources::All;
+        };
+        if net.len == 0 {
+            return Sources::All;
+        }
+        // 1. The widest networks inside it: a narrower one is part of a wider one.
+        let inside: Vec<&(Block, Identity, String)> =
+            self.list.iter().filter(|(n, _, _)| n.within(net)).collect();
+        if !inside.is_empty() {
+            return Sources::These(
+                inside
+                    .iter()
+                    .filter(|(n, _, _)| !inside.iter().any(|(m, _, _)| m != n && n.within(*m)))
+                    .map(|(_, identity, _)| identity.clone())
+                    .collect(),
+            );
+        }
+        // 2. One address: the instance that has it.
+        if net.is_host() && !net.v6 {
+            if let Some(instance) = self.instances.get(&net.bits) {
+                return Sources::These(vec![Identity::Resource(instance.clone())]);
+            }
+        }
+        // 3. The narrowest network it is part of, which allows more than the rule.
+        let mut holder: Option<&(Block, Identity, String)> = None;
+        for entry in self.list.iter().filter(|(n, _, _)| net.within(*n)) {
+            if holder.is_none_or(|h| entry.0.len > h.0.len) {
+                holder = Some(entry);
+            }
+        }
+        if let Some((n, identity, name)) = holder {
+            notes.push(format!(
+                "{group}: {cidr} is part of {n}; the whole of {name} is allowed"
+            ));
+            return Sources::These(vec![identity.clone()]);
+        }
+        // 4. Nothing of the model: a source outside it.
+        Sources::External
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_drops_its_host_bits_and_knows_what_it_is_inside() {
+        let b = |t: &str| Block::parse(t).unwrap();
+        assert_eq!(b("10.0.0.10/16").to_string(), "10.0.0.0/16");
+        assert!(b("10.0.1.0/24").within(b("10.0.0.0/16")));
+        assert!(!b("10.0.0.0/16").within(b("10.0.1.0/24")));
+        assert!(b("10.0.0.0/16").within(b("10.0.0.0/16")));
+        assert!(!b("10.1.0.0/24").within(b("10.0.0.0/16")));
+        assert!(b("2001:db8:1::/48").within(b("2001:db8::/32")));
+        assert!(
+            !b("2001:db8::/32").within(b("0.0.0.0/0")),
+            "families differ"
+        );
+        assert_eq!(b("2001:db8::1/32").to_string(), "2001:db8::/32");
+        assert!(b("10.0.0.10/32").is_host() && b("::1/128").is_host());
+        assert_eq!(b("0.0.0.0/0").len, 0);
+        for bad in ["10.0.0.0", "10.0.0.0/33", "x/8", "::/129"] {
+            assert_eq!(Block::parse(bad), None, "{bad}");
+        }
+    }
+}

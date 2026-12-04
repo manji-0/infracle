@@ -83,7 +83,7 @@ python3 -I -B prototype/terraform/gcp_import.py prototype/terraform/gshop.tfstat
   > "$out/terraform/gshop.gcp_import.txt"
 
 # The compromise oracle (docs/compromise.md): the minimal compromise sets of the shop sample and
-# of its two variants, then of the prototype's own office model, each found by enumerating the
+# of its variants (the four of S2a's keepsSource among them), then of the prototype's own office model, each found by enumerating the
 # subsets and, separately, the simple paths of the attacker's positions.
 python3 -I -B prototype/compromise_proto.py > "$out/compromise.txt"
 python3 -I -B prototype/compromise_proto.py office > "$out/compromise-office.txt"

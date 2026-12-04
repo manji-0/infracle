@@ -213,13 +213,30 @@ fn shared(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
 
 /// The declarations and the comment lines that `import` writes for `state` are the ones the
 /// prototype wrote into `oracle` (`scripts/gen-oracle.sh`), and the counts say what they are.
-fn assert_matches_prototype(state: PathBuf, oracle: &str, decls: usize, comments: usize) {
+/// The prototypes before S2a write no note of its rules: `s2a` is the notes S2a adds after the
+/// others (docs/compromise.md, S2a, 既存の出力).
+fn assert_matches_prototype(
+    state: PathBuf,
+    oracle: &str,
+    decls: usize,
+    comments: usize,
+    s2a: &[&str],
+) {
     let oracle = read(
         repo_root()
             .join("crates/infracle-cli/tests/oracle/terraform")
             .join(oracle),
     );
-    let (prototype, prototype_comments) = shared(&oracle);
+    let (prototype, mut prototype_comments) = shared(&oracle);
+    let notes = prototype_comments
+        .iter()
+        .take_while(|c| c.starts_with("// note:"))
+        .count();
+    prototype_comments.splice(
+        notes..notes,
+        s2a.iter()
+            .map(|n| format!("// note: {n}").replace('"', "'")),
+    );
     let run = infracle(&["import", "terraform", &state.display().to_string()]);
     assert_eq!(run.code, 0);
     let (rust, rust_comments) = shared(&run.stdout);
@@ -243,12 +260,19 @@ fn assert_matches_prototype(state: PathBuf, oracle: &str, decls: usize, comments
 fn import_makes_the_declarations_the_prototype_makes() {
     // Four notes (the dedicated line with no interface, two routes to the one connection of
     // the gateway, the typical switchover); nothing is left out of the table.
-    assert_matches_prototype(state_path(), "shop.tf_import.txt", 23, 4);
+    // S2a adds a fifth: the listener's forward action names no target group.
+    assert_matches_prototype(
+        state_path(),
+        "shop.tf_import.txt",
+        23,
+        5,
+        &["aws_lb_listener.http: a forward action names no target group the state has"],
+    );
 }
 
 #[test]
 fn import_of_the_hybrid_state_makes_the_declarations_the_prototype_makes() {
-    assert_matches_prototype(hybrid_state_path(), "hybrid.tf_import.txt", 28, 8);
+    assert_matches_prototype(hybrid_state_path(), "hybrid.tf_import.txt", 28, 8, &[]);
 }
 
 /// Regenerate it with
@@ -1453,7 +1477,7 @@ fn gshop_state() -> Value {
 #[test]
 fn import_of_the_gcp_state_makes_the_declarations_the_prototype_makes() {
     // Three notes: the tagged route, the typical switchover, the managed group's instances.
-    assert_matches_prototype(gshop_state_path(), "gshop.gcp_import.txt", 19, 3);
+    assert_matches_prototype(gshop_state_path(), "gshop.gcp_import.txt", 19, 3, &[]);
 }
 
 /// Regenerate it with
