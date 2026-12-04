@@ -1,0 +1,40 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+  end
+  subgraph CorpLan["CorpLan<br/>社内 LAN"]
+  end
+  subgraph Vpc["Vpc<br/>shop VPC"]
+    subgraph PublicA["PublicA<br/>public (1a)"]
+      NatA["NatA<br/>NAT (1a)"]
+      Bastion["Bastion<br/>踏み台"]
+    end
+    subgraph PublicC["PublicC<br/>public (1c)"]
+      NatC["NatC<br/>NAT (1c)"]
+    end
+    subgraph PrivateA["PrivateA<br/>private (1a)"]
+      AppA["AppA<br/>app (1a)"]
+      DbA["DbA<br/>DB (1a)"]
+      Metrics["Metrics<br/>メトリクス (FW なし)"]
+    end
+    subgraph PrivateC["PrivateC<br/>private (1c)"]
+      AppC["AppC<br/>app (1c)"]
+      DbC["DbC<br/>DB (1c)"]
+      Reports["Reports<br/>社内レポート"]
+      Audit["Audit<br/>監査ログ"]
+    end
+    Alb["Alb<br/>ALB"]
+  end
+  Igw["Igw<br/>internet gateway"]
+  Igw --- Vpc
+  Igw --- Internet
+  Alb --- PublicA
+  Alb --- PublicC
+  Vpc <-->|"Vpn (Tokyo)"| CorpLan
+  Internet -.->|"PublicA, PublicC"| Igw
+  PublicA -.->|default| Igw
+  PublicC -.->|default| Igw
+  PrivateA -.->|default| NatA
+  PrivateC -.->|default| NatC
+  classDef spof stroke:#c00,stroke-width:3px

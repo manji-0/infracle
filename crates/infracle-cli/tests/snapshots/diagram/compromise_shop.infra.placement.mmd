@@ -1,0 +1,36 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph Tokyo["Tokyo<br/>東京"]
+    subgraph Az1["Az1<br/>1a"]
+      PublicA{{"PublicA<br/>public (1a)"}}
+      PrivateA{{"PrivateA<br/>private (1a)"}}
+      NatA["NatA<br/>NAT (1a)"]
+      AppA["AppA<br/>app (1a)"]
+      Bastion["Bastion<br/>踏み台"]
+      DbA["DbA<br/>DB (1a)"]
+      Metrics["Metrics<br/>メトリクス (FW なし)"]
+    end
+    subgraph Az2["Az2<br/>1c"]
+      PublicC{{"PublicC<br/>public (1c)"}}
+      PrivateC{{"PrivateC<br/>private (1c)"}}
+      NatC["NatC<br/>NAT (1c)"]
+      AppC["AppC<br/>app (1c)"]
+      DbC["DbC<br/>DB (1c)"]
+      Reports["Reports<br/>社内レポート"]
+      Audit["Audit<br/>監査ログ"]
+    end
+    Vpc{{"Vpc<br/>shop VPC"}}
+    Vpn[/"Vpn<br/>社内 VPN"/]
+    Igw["Igw<br/>internet gateway"]
+    Alb["Alb<br/>ALB"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  CorpLan{{"CorpLan<br/>社内 LAN"}}
+  AppRole(["AppRole<br/>app<br/>1 of 2"])
+  Orders(["Orders<br/>注文 DB<br/>1 of 2"])
+  AppA --> AppRole
+  AppC --> AppRole
+  DbA --> Orders
+  DbC --> Orders
+  classDef spof stroke:#c00,stroke-width:3px
