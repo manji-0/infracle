@@ -18,6 +18,8 @@ pub enum BuildError {
         address: Address,
         attr: &'static str,
     },
+    /// A Google Cloud zone whose name does not end in `-<letter>`, so its region is not known.
+    ZoneName { address: Address, zone: String },
 }
 
 impl fmt::Display for BuildError {
@@ -26,6 +28,10 @@ impl fmt::Display for BuildError {
             BuildError::MissingAttr { address, attr } => {
                 write!(f, "{address}: the state has no `{attr}`")
             }
+            BuildError::ZoneName { address, zone } => write!(
+                f,
+                "{address}: the zone `{zone}` does not end in `-<letter>`, so its region is not known"
+            ),
         }
     }
 }
@@ -37,6 +43,11 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
     let ids = Ids::new(state);
     let (hybrid, notes) = Hybrid::analyze(&ids);
     let mut pass = Pass::new(&ids, &hybrid, notes);
+    // The names of the presets of a module are taken when the file may import from it: always
+    // those of `aws`, as before Google Cloud; those of `gcp` when the state has its resources.
+    if ids.has_prefix("google_") {
+        pass.names.reserve("gcp");
+    }
     for mapping in registry::MAPPINGS {
         if let Disposition::Declares(rule) = mapping.disposition {
             for resource in ids.of_type(mapping.tf_type) {
@@ -49,19 +60,34 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
 
 /// The resources of a state found by `id` and by type.
 pub struct Ids<'a> {
+    all: &'a [Resource],
     by_id: HashMap<&'a str, &'a Resource>,
     by_type: HashMap<&'a str, Vec<&'a Resource>>,
+}
+
+/// The front of a Google Cloud reference that is a URL: `https://www.googleapis.com/compute/v1/`.
+const COMPUTE_URL: &str = "https://www.googleapis.com/compute/";
+
+/// A reference as it is compared: a Compute Engine URL without its front, so that it is the
+/// relative id of the same resource. Any other text, an AWS id included, is itself.
+pub(super) fn path(reference: &str) -> &str {
+    reference
+        .strip_prefix(COMPUTE_URL)
+        .and_then(|rest| rest.split_once('/'))
+        .map_or(reference, |(_version, path)| path)
 }
 
 impl<'a> Ids<'a> {
     fn new(state: &'a State) -> Self {
         let mut ids = Ids {
+            all: &state.resources,
             by_id: HashMap::new(),
             by_type: HashMap::new(),
         };
         for r in &state.resources {
-            if let Some(id) = r.id() {
-                ids.by_id.entry(id).or_insert(r);
+            // A Google Cloud resource is named by its id or by its `self_link`.
+            for key in [r.id(), r.attrs.text("self_link")].into_iter().flatten() {
+                ids.by_id.entry(path(key)).or_insert(r);
             }
             ids.by_type.entry(&r.tf_type).or_default().push(r);
         }
@@ -73,8 +99,23 @@ impl<'a> Ids<'a> {
         self.by_type.get(tf_type).map_or(&[], Vec::as_slice)
     }
 
+    /// The resources of any of the types, in the order of the state.
+    pub fn of_types(&self, tf_types: &[&str]) -> Vec<&'a Resource> {
+        self.all
+            .iter()
+            .filter(|r| tf_types.contains(&r.tf_type.as_str()))
+            .collect()
+    }
+
+    /// The resource an id or a reference names: an `id`, or a Google Cloud URL or relative id
+    /// (`self_link` or `id`).
     pub fn by_id(&self, id: &str) -> Option<&'a Resource> {
-        self.by_id.get(id).copied()
+        self.by_id.get(path(id)).copied()
+    }
+
+    /// Whether the state has a resource whose type starts with `prefix`.
+    fn has_prefix(&self, prefix: &str) -> bool {
+        self.all.iter().any(|r| r.tf_type.starts_with(prefix))
     }
 }
 
@@ -93,6 +134,10 @@ pub struct Pass<'a> {
     names: Names,
     decls: Vec<Decl>,
     notes: Vec<Vec<Piece>>,
+    /// The notes written after all the others.
+    late: Vec<Vec<Piece>>,
+    /// The declarations whose attachment to the Internet `drift` compares.
+    internet_compared: BTreeSet<Address>,
     /// The name of the declaration of each resource.
     named: HashMap<Address, DeclName>,
     /// The destination CIDRs behind each far side that a route names, in the order found.
@@ -117,6 +162,8 @@ impl<'a> Pass<'a> {
             names: Names::new(),
             decls: Vec::new(),
             notes,
+            late: Vec::new(),
+            internet_compared: BTreeSet::new(),
             named: HashMap::new(),
             cidr_keys: Vec::new(),
             foreign: BTreeSet::new(),
@@ -131,6 +178,11 @@ impl<'a> Pass<'a> {
     /// Writes what the generator left out of the file, and why.
     pub fn note(&mut self, text: impl Into<String>) {
         self.notes.push(vec![Piece::Text(text.into())]);
+    }
+
+    /// A note written after all the others, whichever rule finds it.
+    pub(super) fn note_late(&mut self, text: impl Into<String>) {
+        self.late.push(vec![Piece::Text(text.into())]);
     }
 
     /// A note that names declarations.
@@ -182,6 +234,35 @@ impl<'a> Pass<'a> {
         Ok(Place::Zone(zone.to_string()))
     }
 
+    /// The Google Cloud zone `zone`, in the region its name gives: the name without its last
+    /// `-<letter>`. `r` is the resource that names it, for the error.
+    pub(super) fn zone_named(&mut self, r: &Resource, zone: &str) -> Result<Place, BuildError> {
+        let region = match zone.rsplit_once('-') {
+            Some((region, letter))
+                if !region.is_empty()
+                    && letter.len() == 1
+                    && letter.bytes().all(|b| b.is_ascii_lowercase()) =>
+            {
+                region.to_string()
+            }
+            _ => {
+                return Err(BuildError::ZoneName {
+                    address: r.address.clone(),
+                    zone: zone.to_string(),
+                })
+            }
+        };
+        self.regions.insert(region.clone());
+        self.zones.entry(zone.to_string()).or_insert(region);
+        Ok(Place::Zone(zone.to_string()))
+    }
+
+    /// The region `name`, as a Google Cloud resource names it.
+    pub(super) fn region_named(&mut self, name: &str) -> Place {
+        self.regions.insert(name.to_string());
+        Place::Region(name.to_string())
+    }
+
     /// The resource `owner` names by `id` in `attr`, when it is a resource of the type `expect`.
     /// `None` when the attribute is not set; `None` and a note when the state has no such
     /// resource, or one of another type.
@@ -197,12 +278,25 @@ impl<'a> Pass<'a> {
         id: &str,
         expect: &str,
     ) -> Option<&'a Resource> {
+        self.resolve_any(owner, attr, id, &[expect])
+    }
+
+    /// The resource `owner` names by `id` in `attr`, when it is of one of the types `expect`.
+    pub(super) fn resolve_any(
+        &mut self,
+        owner: &Resource,
+        attr: &str,
+        id: &str,
+        expect: &[&str],
+    ) -> Option<&'a Resource> {
         match self.ids.by_id(id) {
-            Some(found) if found.tf_type == expect => Some(found),
+            Some(found) if expect.contains(&found.tf_type.as_str()) => Some(found),
             Some(found) => {
                 self.note(format!(
-                    "{}: {attr} {id} is {}, which is not an {expect}",
-                    owner.address, found.address
+                    "{}: {attr} {id} is {}, which is not an {}",
+                    owner.address,
+                    found.address,
+                    expect.join(" or ")
                 ));
                 None
             }
@@ -219,6 +313,11 @@ impl<'a> Pass<'a> {
     /// Records that the Internet is a network of the file: an internet gateway attaches to it.
     pub fn use_internet(&mut self) {
         self.internet = true;
+    }
+
+    /// Records that `drift` compares whether the declaration of `r` attaches to the Internet.
+    pub(super) fn compare_internet(&mut self, r: &Resource) {
+        self.internet_compared.insert(r.address.clone());
     }
 
     /// Records that `subnet` sends its default route to the internet gateway `gateway`.
@@ -343,6 +442,7 @@ impl<'a> Pass<'a> {
         let notes = self
             .notes
             .iter()
+            .chain(&self.late)
             .map(|pieces| {
                 pieces
                     .iter()
@@ -360,6 +460,7 @@ impl<'a> Pass<'a> {
             decls: head,
             notes,
             not_modeled,
+            internet_compared: self.internet_compared,
         }
     }
 }
@@ -384,10 +485,15 @@ fn camel(text: &str) -> String {
 }
 
 /// The name a resource's declaration starts from: `aws_subnet.private["a"]` is
-/// `SubnetPrivateA`, and a resource in modules has the module names in front.
+/// `SubnetPrivateA`, and a resource in modules has the module names in front. The type loses the
+/// front its provider gives every type: `aws_`, `google_compute_`, else `google_`.
 fn base_name(r: &Resource) -> String {
     let mut name: String = r.address.module_names().into_iter().map(camel).collect();
-    name.push_str(&camel(r.tf_type.strip_prefix("aws_").unwrap_or(&r.tf_type)));
+    let ty = ["aws_", "google_compute_", "google_"]
+        .iter()
+        .find_map(|front| r.tf_type.strip_prefix(front))
+        .unwrap_or(&r.tf_type);
+    name.push_str(&camel(ty));
     name.push_str(&camel(&r.name));
     match &r.index {
         Some(super::state::Index::Key(key)) => name.push_str(&camel(key)),
@@ -418,12 +524,21 @@ impl Names {
             "Link",
             "Flow",
         ];
-        let taken = builtins
-            .into_iter()
-            .chain(Preset::ALL.map(Preset::name))
-            .map(String::from)
-            .collect();
-        Names { taken }
+        let mut names = Names {
+            taken: builtins.into_iter().map(String::from).collect(),
+        };
+        names.reserve("aws");
+        names
+    }
+
+    /// Takes the names of the presets of `module`.
+    fn reserve(&mut self, module: &str) {
+        self.taken.extend(
+            Preset::ALL
+                .iter()
+                .filter(|p| p.module() == module)
+                .map(|p| p.name().to_string()),
+        );
     }
 
     /// `base`, or `base` with the first number from 2 that makes it new. A name an identifier

@@ -7,7 +7,7 @@
 //! Numbers, `requires` and hand-written roles are the model's own.
 
 use super::build::{build, BuildError};
-use super::skeleton::{Decl, Kind, Preset, RouteKey, Skeleton, Target, Ty};
+use super::skeleton::{Decl, Kind, RouteKey, Skeleton, Target, Ty};
 use super::state::{Address, State};
 use crate::diag::Code;
 use crate::ids::{ComponentId, LinkId, NetworkId, RoleId};
@@ -41,6 +41,10 @@ struct View {
     places: BTreeSet<String>,
     part_of: Option<Address>,
     attaches: BTreeSet<Address>,
+    /// Whether it attaches to the Internet. `None` when that is not compared: the Internet has
+    /// no address, and only a Google Cloud declaration's attachment to it is read from the
+    /// state (an instance's external IP, a load balancer's scheme).
+    internet: Option<bool>,
     /// The two ends of a link.
     between: BTreeSet<Address>,
     /// The entries of the route table, by destination. The route to every destination is always
@@ -48,6 +52,9 @@ struct View {
     routes: BTreeMap<RouteKey, Hops>,
     /// For a role: the zones of the members no resource backs. `None` for a role that has none.
     member_zones: Option<BTreeSet<String>>,
+    /// For a role whose members are resources (a backend service): the zones of each member,
+    /// by address. `None` when the state does not say which resources fulfil the role.
+    members: Option<BTreeMap<Address, BTreeSet<String>>>,
 }
 
 impl View {
@@ -60,6 +67,9 @@ impl View {
         }
         self.attaches.retain(|a| !apart.contains(a));
         self.between.retain(|a| !apart.contains(a));
+        if let Some(members) = &mut self.members {
+            members.retain(|a, _| !apart.contains(a));
+        }
         self.routes.retain(|key, _| match key {
             RouteKey::Network(a) => !apart.contains(a),
             RouteKey::Cidr { far, .. } | RouteKey::Propagated { far } => !apart.contains(far),
@@ -121,11 +131,13 @@ impl View {
                 one(&state.part_of)
             ));
         }
-        if self.attaches != state.attaches {
+        // The Internet is compared only where the state says whether a declaration attaches to it.
+        let internet = |v: &View| state.internet.is_some() && v.internet == Some(true);
+        if self.attaches != state.attaches || internet(self) != internet(state) {
             out.push(format!(
                 "attaches: model {}, state {}",
-                list(&self.attaches),
-                list(&state.attaches)
+                attached(&self.attaches, internet(self)),
+                attached(&state.attaches, internet(state))
             ));
         }
         if self.between != state.between {
@@ -153,8 +165,33 @@ impl View {
                 ));
             }
         }
+        if let Some(expected) = &state.members {
+            let zones = |m: Option<&BTreeMap<Address, BTreeSet<String>>>| -> BTreeSet<String> {
+                m.into_iter()
+                    .flat_map(|m| m.values().flatten().cloned())
+                    .collect()
+            };
+            let (found, expected) = (zones(self.members.as_ref()), zones(Some(expected)));
+            if found != expected {
+                out.push(format!(
+                    "member zones: model {}, state {}",
+                    list(&found),
+                    list(&expected)
+                ));
+            }
+        }
         out
     }
+}
+
+/// The addresses a declaration attaches to, and the Internet when it does.
+fn attached(addresses: &BTreeSet<Address>, internet: bool) -> String {
+    if !internet {
+        return list(addresses);
+    }
+    let mut items: Vec<String> = addresses.iter().map(|a| quoted(a.as_str())).collect();
+    items.push("Internet".to_string());
+    format!("[{}]", items.join(", "))
 }
 
 fn list<T: std::fmt::Display>(items: &BTreeSet<T>) -> String {
@@ -243,19 +280,40 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             })
             .collect()
     };
+    let internet = decl
+        .address()
+        .filter(|a| skeleton.internet_compared.contains(*a))
+        .map(|_| decl.attaches().contains(&&Target::Internet));
+    let members = decl.members().map(|members| {
+        members
+            .iter()
+            .map(|a| {
+                let zones = skeleton
+                    .decl(a)
+                    .map(|m| m.places().iter().map(|p| p.name().to_string()).collect())
+                    .unwrap_or_default();
+                (a.clone(), zones)
+            })
+            .collect()
+    });
     View {
         places: decl.places().iter().map(|p| p.name().to_string()).collect(),
         part_of: decl.part_of().cloned(),
         attaches: addresses(decl.attaches()),
+        internet,
         between: addresses(decl.between()),
         routes,
         member_zones,
+        members,
     }
 }
 
 /// What a declaration of the model says, with the same fields.
 struct ModelView<'m> {
     model: &'m Model,
+    /// The network the generated file declares as `Internet`, which has no address: the
+    /// network of that name without a `terraform`.
+    internet: Option<NetworkId>,
 }
 
 impl ModelView<'_> {
@@ -353,21 +411,32 @@ impl ModelView<'_> {
                 .iter()
                 .filter_map(|n| self.address_of_network(*n))
                 .collect(),
+            internet: Some(self.internet.is_some_and(|i| c.attaches.contains(&i))),
             ..View::default()
         }
     }
 
     fn role(&self, id: RoleId) -> View {
-        let zones = self
-            .model
-            .role(id)
-            .members
+        let members = &self.model.role(id).members;
+        let zones = members
             .iter()
             .filter(|m| self.model.component(**m).terraform.is_none())
             .flat_map(|m| self.places(&self.model.component(*m).placed, false))
             .collect();
+        // The members that are resources; a hand-written one is the model's own.
+        let addressed = members
+            .iter()
+            .filter_map(|m| {
+                let address = self.address_of_component(*m)?;
+                Some((
+                    address,
+                    self.places(&self.model.component(*m).placed, false),
+                ))
+            })
+            .collect();
         View {
             member_zones: Some(zones),
+            members: Some(addressed),
             ..View::default()
         }
     }
@@ -385,7 +454,12 @@ struct Tracked {
 }
 
 fn tracked(model: &Model) -> Vec<Tracked> {
-    let views = ModelView { model };
+    let internet = model
+        .networks
+        .iter()
+        .position(|n| n.name == "Internet" && n.terraform.is_none())
+        .map(|i| NetworkId(i as u32));
+    let views = ModelView { model, internet };
     let mut out = Vec::new();
     let mut add = |kind, name: &str, span, terraform: &Option<crate::model::TerraformRef>, view| {
         if let Some(t) = terraform {
@@ -419,32 +493,37 @@ fn tracked(model: &Model) -> Vec<Tracked> {
     out
 }
 
-/// A declaration of the kind the state makes but not of the variant: a Transit Gateway whose
-/// attachments are in one zone only, written as the Multi-AZ type, or the other way round.
-fn variant_finding(t: &Tracked, decl: &Decl, at: &str) -> Option<Finding> {
-    let Ty::Preset(preset) = decl.ty else {
+/// A declaration of the kind the state makes but not of the type the state calls for, among
+/// the types the generator chooses between ([`Preset::group`](super::skeleton::Preset::group)):
+/// a Transit Gateway whose attachments are in one zone only, written as the Multi-AZ type, or a
+/// memory-optimized instance written as `GceInstance`. The finding names the first type of the
+/// group the declaration extends without the state calling for it, or does not extend while
+/// the state does.
+fn group_finding(t: &Tracked, decl: &Decl, at: &str) -> Option<Finding> {
+    let Ty::Preset(chosen) = decl.ty else {
         return None;
     };
-    let variant = preset.multi_az_variant()?;
-    let extends = t
-        .types
-        .iter()
-        .any(|n| *n == format!("{}.{}", Preset::MODULE, variant.name()));
-    if extends == (preset == variant) {
+    let group = chosen.group()?;
+    let extends = |p: &super::skeleton::Preset| t.types.iter().any(|n| *n == p.qualified());
+    let default = *group.last()?;
+    // A type outside the group says nothing of what the group tells apart: right when the
+    // state calls for the default.
+    if chosen == default && !group.iter().any(extends) {
         return None;
     }
+    let wrong = group.iter().find(|p| extends(p) != (**p == chosen))?;
     Some(Finding {
         code: Code::DriftKind,
         span: Some(t.span),
         message: format!(
             "`{}` {} `{}`, but the state's {at} is a `{}`",
             t.name,
-            if extends {
+            if extends(wrong) {
                 "extends"
             } else {
                 "does not extend"
             },
-            variant.name(),
+            wrong.name(),
             decl.ty.name()
         ),
     })
@@ -505,7 +584,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
             });
             continue;
         }
-        if let Some(finding) = variant_finding(t, decl, &at) {
+        if let Some(finding) = group_finding(t, decl, &at) {
             findings.push(finding);
             continue;
         }

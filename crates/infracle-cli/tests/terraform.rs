@@ -1279,6 +1279,36 @@ fn a_transit_gateway_of_the_wrong_variant_is_a_kind_drift_both_ways() {
 }
 
 #[test]
+fn a_transit_gateway_of_the_root_type_is_right_only_for_the_single_az_state() {
+    // The root type extends no type of the group: it claims nothing the state can contradict
+    // when the state calls for the default, `TransitGateway`, as before the groups of T3.
+    let (_dir, model) = hybrid_model_with(|text| {
+        text.edit(
+            "const Ec2TransitGatewayHub: TransitGateway = { label: \"aws_ec2_transit_gateway.hub\",",
+            "const Ec2TransitGatewayHub: Component = { label: \"aws_ec2_transit_gateway.hub\", type: \"tgw\",",
+        )
+    });
+    let run = drift_with(&model, &hybrid_state());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let mut state = hybrid_state();
+    set_attr(
+        &mut state,
+        "aws_ec2_transit_gateway_vpc_attachment.shared",
+        "subnet_ids",
+        json!(["subnet-shared", "subnet-app-c"]),
+    );
+    let run = drift_with(&model, &state);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftKind]")
+            && found[0].contains("`Ec2TransitGatewayHub` does not extend `TransitGatewayMultiAz`, but the state's `aws_ec2_transit_gateway.hub` is a `TransitGatewayMultiAz`"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
 fn a_model_written_before_t2_drifts_by_the_vpn_resources_it_does_not_declare() {
     // The T1 sample as it was: no gateway, customer gateway, connection or destination.
     let (_dir, model) = model_with(|text| {

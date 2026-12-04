@@ -5,7 +5,7 @@
 use super::state::Address;
 use std::collections::BTreeSet;
 
-/// The built-in types of the `aws` module the generator uses (docs/presets.md).
+/// The built-in types the generator uses (docs/presets.md), of the `aws` and the `gcp` module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Preset {
     Vpc,
@@ -19,12 +19,22 @@ pub enum Preset {
     DirectConnect,
     TransitGateway,
     TransitGatewayMultiAz,
+    VpcNetwork,
+    Subnetwork,
+    CloudNat,
+    GceInstance,
+    GceMemoryOptimizedInstance,
+    CloudLoadBalancing,
+    CloudLoadBalancingStandardTier,
+    CloudSqlEnterpriseHa,
+    CloudSqlEnterprisePlusHa,
 }
 
-impl Preset {
-    pub const MODULE: &'static str = "aws";
+/// The modules of the presets, in the order the `import` lines are written.
+pub const MODULES: [&str; 2] = ["aws", "gcp"];
 
-    pub const ALL: [Preset; 11] = [
+impl Preset {
+    pub const ALL: [Preset; 20] = [
         Preset::Vpc,
         Preset::Subnet,
         Preset::InternetGateway,
@@ -36,6 +46,15 @@ impl Preset {
         Preset::DirectConnect,
         Preset::TransitGateway,
         Preset::TransitGatewayMultiAz,
+        Preset::VpcNetwork,
+        Preset::Subnetwork,
+        Preset::CloudNat,
+        Preset::GceInstance,
+        Preset::GceMemoryOptimizedInstance,
+        Preset::CloudLoadBalancing,
+        Preset::CloudLoadBalancingStandardTier,
+        Preset::CloudSqlEnterpriseHa,
+        Preset::CloudSqlEnterprisePlusHa,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -51,32 +70,93 @@ impl Preset {
             Preset::DirectConnect => "DirectConnect",
             Preset::TransitGateway => "TransitGateway",
             Preset::TransitGatewayMultiAz => "TransitGatewayMultiAz",
+            Preset::VpcNetwork => "VpcNetwork",
+            Preset::Subnetwork => "Subnetwork",
+            Preset::CloudNat => "CloudNat",
+            Preset::GceInstance => "GceInstance",
+            Preset::GceMemoryOptimizedInstance => "GceMemoryOptimizedInstance",
+            Preset::CloudLoadBalancing => "CloudLoadBalancing",
+            Preset::CloudLoadBalancingStandardTier => "CloudLoadBalancingStandardTier",
+            Preset::CloudSqlEnterpriseHa => "CloudSqlEnterpriseHa",
+            Preset::CloudSqlEnterprisePlusHa => "CloudSqlEnterprisePlusHa",
         }
     }
 
-    /// For a type that has a Multi-AZ variant of the same kind: the variant. A declaration is
-    /// of the right type only when it extends the variant exactly when the state calls for it,
-    /// which `drift` reads (`DriftKind`). `None` when the kind of the declaration says it all.
-    pub const fn multi_az_variant(self) -> Option<Preset> {
+    /// The built-in module the type is exported from.
+    pub const fn module(self) -> &'static str {
+        match self {
+            Preset::Vpc
+            | Preset::Subnet
+            | Preset::InternetGateway
+            | Preset::NatGateway
+            | Preset::Ec2Instance
+            | Preset::RdsMultiAz
+            | Preset::RdsSingleAz
+            | Preset::SiteToSiteVpn
+            | Preset::DirectConnect
+            | Preset::TransitGateway
+            | Preset::TransitGatewayMultiAz => "aws",
+            Preset::VpcNetwork
+            | Preset::Subnetwork
+            | Preset::CloudNat
+            | Preset::GceInstance
+            | Preset::GceMemoryOptimizedInstance
+            | Preset::CloudLoadBalancing
+            | Preset::CloudLoadBalancingStandardTier
+            | Preset::CloudSqlEnterpriseHa
+            | Preset::CloudSqlEnterprisePlusHa => "gcp",
+        }
+    }
+
+    /// `module.Name`, as a model's type names it.
+    pub fn qualified(self) -> String {
+        format!("{}.{}", self.module(), self.name())
+    }
+
+    /// For a type the generator chooses among others of the same kind by an attribute of the
+    /// resource: the group, with the type chosen by default last. `drift` reads it
+    /// (`DriftKind`): a declaration is of the right type when it extends the type the state
+    /// calls for and no other of the group. One that extends none of them is right only when
+    /// the state calls for the default, as a root `Component` was for a single-AZ Transit
+    /// Gateway before the groups. `None` when the kind of the declaration says it all.
+    pub const fn group(self) -> Option<&'static [Preset]> {
         match self {
             Preset::TransitGateway | Preset::TransitGatewayMultiAz => {
-                Some(Preset::TransitGatewayMultiAz)
+                Some(&[Preset::TransitGatewayMultiAz, Preset::TransitGateway])
             }
+            Preset::GceInstance | Preset::GceMemoryOptimizedInstance => {
+                Some(&[Preset::GceMemoryOptimizedInstance, Preset::GceInstance])
+            }
+            Preset::CloudLoadBalancing | Preset::CloudLoadBalancingStandardTier => Some(&[
+                Preset::CloudLoadBalancingStandardTier,
+                Preset::CloudLoadBalancing,
+            ]),
+            Preset::CloudSqlEnterpriseHa | Preset::CloudSqlEnterprisePlusHa => Some(&[
+                Preset::CloudSqlEnterprisePlusHa,
+                Preset::CloudSqlEnterpriseHa,
+            ]),
             _ => None,
         }
     }
 
     const fn kind(self) -> Kind {
         match self {
-            Preset::Vpc | Preset::Subnet => Kind::Network,
+            Preset::Vpc | Preset::Subnet | Preset::VpcNetwork | Preset::Subnetwork => Kind::Network,
             Preset::InternetGateway
             | Preset::NatGateway
             | Preset::Ec2Instance
             | Preset::RdsSingleAz
             | Preset::TransitGateway
-            | Preset::TransitGatewayMultiAz => Kind::Component,
+            | Preset::TransitGatewayMultiAz
+            | Preset::CloudNat
+            | Preset::GceInstance
+            | Preset::GceMemoryOptimizedInstance
+            | Preset::CloudLoadBalancing
+            | Preset::CloudLoadBalancingStandardTier => Kind::Component,
             Preset::SiteToSiteVpn | Preset::DirectConnect => Kind::Link,
-            Preset::RdsMultiAz => Kind::Role,
+            Preset::RdsMultiAz
+            | Preset::CloudSqlEnterpriseHa
+            | Preset::CloudSqlEnterprisePlusHa => Kind::Role,
         }
     }
 }
@@ -103,7 +183,7 @@ impl Kind {
     }
 }
 
-/// The type annotation of a declaration: a built-in root, or a preset of `aws`.
+/// The type annotation of a declaration: a built-in root, or a preset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ty {
     Region,
@@ -255,6 +335,13 @@ pub enum Field {
     /// A figure the model must state for the type to check, not one the state holds.
     Switchover(&'static str),
     Replication(&'static str),
+    /// The `mode` of a role whose type does not give one.
+    Mode(&'static str),
+    /// The `scope` of a component that sits in no domain on purpose.
+    Scope(&'static str),
+    /// The resources whose declarations fulfil the role. Not written (each member writes its
+    /// `fulfils`); `drift` compares the zones of the members.
+    Members(Vec<Address>),
 }
 
 /// What a declaration is, so that a reference to it is written with its name. A declaration of a
@@ -342,6 +429,14 @@ impl Decl {
         })
     }
 
+    /// The resources that fulfil the role, when the state says which.
+    pub fn members(&self) -> Option<&[Address]> {
+        self.fields.iter().find_map(|f| match f {
+            Field::Members(m) => Some(m.as_slice()),
+            _ => None,
+        })
+    }
+
     pub fn fulfils(&self) -> Vec<&Fulfil> {
         self.fields
             .iter()
@@ -369,6 +464,9 @@ pub struct Skeleton {
     /// What the generator left out of a declaration, and why.
     pub notes: Vec<String>,
     pub not_modeled: Vec<NotModeled>,
+    /// The declarations whose attachment to the Internet `drift` compares: those of Google
+    /// Cloud, where it is the way out of an instance and the way into a load balancer.
+    pub internet_compared: BTreeSet<Address>,
 }
 
 impl Skeleton {

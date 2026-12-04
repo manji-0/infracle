@@ -72,12 +72,13 @@ pub enum Index {
     Count(u64),
 }
 
-/// An attribute value. Numbers and nulls are not kept: no mapping reads one, and an attribute
-/// that is not here reads as absent.
+/// An attribute value. Of the numbers, only integers are kept (a route's `priority`), and no
+/// null: an attribute that is not here reads as absent.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Attr {
     Text(String),
     Flag(bool),
+    Int(i64),
     List(Vec<Attr>),
     Block(Attrs),
 }
@@ -103,6 +104,13 @@ impl Attrs {
     pub fn flag(&self, name: &str) -> Option<bool> {
         match self.0.get(name) {
             Some(Attr::Flag(b)) => Some(*b),
+            _ => None,
+        }
+    }
+
+    pub fn int(&self, name: &str) -> Option<i64> {
+        match self.0.get(name) {
+            Some(Attr::Int(n)) => Some(*n),
             _ => None,
         }
     }
