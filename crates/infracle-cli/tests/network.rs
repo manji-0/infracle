@@ -1094,3 +1094,16 @@ fn the_flow_and_link_columns_line_up_by_display_width() {
     assert_eq!(widths.len(), 6, "{out}");
     assert!(widths.iter().all(|&w| w == widths[0]), "{widths:?}\n{out}");
 }
+
+#[test]
+fn a_flow_holds_no_data_so_meets_rpo_finds_no_data_role_through_it() {
+    let text = ONE_CIRCUIT
+        .edit("maxOutages: 5,", "maxOutages: 5, rpo: 5m,")
+        .to_string()
+        + "const Cut: Scenario = { label: \"cut\", fails: [L] }\nmeetsRpo(Svc, Cut)\n";
+    let lines = verify_lines(&text, &[]);
+    assert_eq!(
+        line_starting(&lines, "meetsRpo(Svc, Cut)"),
+        "meetsRpo(Svc, Cut): not decided (NoDataRole)"
+    );
+}
