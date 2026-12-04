@@ -59,3 +59,9 @@ for f in checkout-corruption checkout-corruption-pitr checkout-corruption-async 
          checkout-corruption-edge checkout-corruption-short checkout-corruption-below-interval; do
   python3 -I -B prototype/rto_proto.py "samples/rpo/$f.infra" > "$rout/$f.txt"
 done
+
+# The network oracle (docs/network.md): the prototype's flows, each with its availability as a
+# percentage and an exact rational (from enumerating every state of the 13 basic events and,
+# separately, simulating the forwarding), its paths and its minimal cut sets, for the two
+# models of samples/network/. The prototype also lists the flows that have no path.
+python3 -I -B prototype/network_proto.py > "$out/network.txt"

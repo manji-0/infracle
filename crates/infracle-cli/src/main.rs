@@ -23,11 +23,13 @@ enum Command {
     Check { path: PathBuf },
     /// Exact availability, the failover term and the SLO verdict of each service.
     Avail(Run),
-    /// Minimal cut sets of each service.
+    /// Minimal cut sets of each service and each flow.
     Cuts(Run),
     /// Which services each basic event takes down or degrades, and which events matter most
     /// to each service's availability.
     Impact(Run),
+    /// The paths of each flow, found by following the route tables. No figure is read.
+    Paths { path: PathBuf },
     /// Everything: availability, cut sets, every survives and tolerates assertion, and every
     /// property.
     Verify(Run),
@@ -73,6 +75,7 @@ pub enum Mode {
     Cuts,
     Impact,
     Verify,
+    Paths,
 }
 
 fn main() -> ExitCode {
@@ -102,6 +105,17 @@ fn main() -> ExitCode {
         ),
         Command::Avail(r) => (Mode::Avail, r),
         Command::Cuts(r) => (Mode::Cuts, r),
+        Command::Paths { path } => (
+            Mode::Paths,
+            Run {
+                path,
+                basis: BasisArg::Estimate,
+                max_cut: 3,
+                bdd_nodes: Bounds::default().bdd_nodes,
+                faults: Config::default().faults,
+                state_cap: Config::default().state_cap,
+            },
+        ),
         Command::Impact(r) => (Mode::Impact, r),
         Command::Verify(r) => (Mode::Verify, r),
         Command::Presets { .. } => unreachable!(),
@@ -143,6 +157,9 @@ fn main() -> ExitCode {
             out.push_str(&render::diagnostics(&model, &checked.warnings));
             if mode == Mode::Check {
                 out.push_str("\nok\n");
+                0
+            } else if mode == Mode::Paths {
+                render::paths(&model, &mut out);
                 0
             } else {
                 let analysis = Analysis::new(&checked, basis, bounds);

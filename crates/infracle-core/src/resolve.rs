@@ -1858,11 +1858,20 @@ impl Resolver {
                 }
             }
             (Node::Scenario(s), name @ ("fails" | "destroys")) => {
-                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     let basic = match target {
                         Node::Domain(d) => Basic::Domain(d),
                         Node::Component(c) => Basic::Component(c),
-                        Node::Network(n) => Basic::Network(n),
+                        Node::Network(n) if self.model.network(n).has_event() => Basic::Network(n),
+                        Node::Network(n) => {
+                            // Without a figure a network has no event of its own to fail.
+                            let message = format!(
+                                "network `{}` has no `sla`, `estimate`, `mtbf` or `mttr`, so it has no event of its own and `{name}` cannot stop it; name the domain it is in",
+                                self.model.network(n).name
+                            );
+                            self.err(Code::VacuousScenario, item.name.span, message);
+                            continue;
+                        }
                         Node::Link(l) => Basic::Link(l),
                         _ => continue,
                     };

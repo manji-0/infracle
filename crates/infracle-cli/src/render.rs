@@ -2,9 +2,9 @@
 //! `docs/cli-reference.md`; `crates/infracle-cli/tests` reads it back.
 
 use crate::Mode;
-use infracle_core::ids::{Basic, ServiceId};
+use infracle_core::ids::{Basic, FlowId, ServiceId};
 use infracle_core::loss::{data_members, Loss, Rule};
-use infracle_core::model::{Assertion, Form, Property, Replication};
+use infracle_core::model::{Assertion, Form, Hop, Property, Replication, Step};
 use infracle_core::num::{duration, exact, fixed, percent, Ratio};
 use infracle_core::recovery::{End, Time};
 use infracle_core::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
@@ -25,6 +25,12 @@ pub fn bounds_line(
 ) -> String {
     if mode == Mode::Check {
         return "bounds: static checks only; no numeric bound applies\n".to_string();
+    }
+    if mode == Mode::Paths {
+        return format!(
+            "bounds: simple paths from the route tables, at most {} per flow; no figure is read\n",
+            infracle_core::network::PATH_LIMIT
+        );
     }
     let properties = if mode == Mode::Verify && has_properties {
         format!(
@@ -102,6 +108,14 @@ pub fn analysis(
         }
         if matches!(mode, Mode::Impact | Mode::Verify) {
             importance_section(a, &a.importance(s), &mut outcome, out);
+        }
+    }
+    if matches!(mode, Mode::Avail | Mode::Verify) {
+        flow_and_link_avail(a, &mut outcome, out);
+    }
+    if matches!(mode, Mode::Cuts | Mode::Verify) {
+        for f in a.model.flow_ids() {
+            flow_cuts_section(a, f, &mut outcome, out);
         }
     }
     if matches!(mode, Mode::Impact | Mode::Verify) {
@@ -430,9 +444,118 @@ fn verdict_word(model: &Model, v: &Verdict) -> String {
     }
 }
 
+/// How many columns `s` takes on a terminal: a wide character, such as kanji or kana, takes two.
+fn display_width(s: &str) -> usize {
+    s.chars()
+        .map(|c| match c as u32 {
+            0x1100..=0x115F
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE6F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6 => 2,
+            _ => 1,
+        })
+        .sum()
+}
+
+/// `text` followed by enough spaces to take `width` columns.
+fn pad(text: &str, width: usize) -> String {
+    let fill = width.saturating_sub(display_width(text));
+    format!("{text}{}", " ".repeat(fill))
+}
+
+/// The end-to-end availability of each flow and the availability alone of each link, one line
+/// each: name, label, figure. The columns are as wide as the widest entry of either list, so
+/// the figures line up even where labels are in wide characters.
+fn flow_and_link_avail(a: &Analysis, outcome: &mut Outcome, out: &mut String) {
+    let model = a.model;
+    type Row<'m> = (&'m str, &'m str, Result<Ratio, NotDecided>);
+    let flows: Vec<Row> = model
+        .flow_ids()
+        .map(|f| {
+            let flow = model.flow(f);
+            (flow.name.as_str(), flow.label.as_str(), a.flow_avail(f))
+        })
+        .collect();
+    let links: Vec<Row> = model
+        .link_ids()
+        .map(|l| {
+            let link = model.link(l);
+            (link.name.as_str(), link.label.as_str(), a.link_avail(l))
+        })
+        .collect();
+    let all = || flows.iter().chain(&links);
+    let name_width = all().map(|r| display_width(r.0)).max().unwrap_or(0) + 2;
+    let label_width = all().map(|r| display_width(r.1)).max().unwrap_or(0) + 2;
+    for (heading, rows) in [("flows", flows), ("links", links)] {
+        if rows.is_empty() {
+            continue;
+        }
+        // One blank line before the first heading only: `links` follows `flows` directly.
+        if heading == "flows" || model.flows.is_empty() {
+            out.push('\n');
+        }
+        writeln!(out, "{heading}").unwrap();
+        for (name, label, avail) in rows {
+            outcome.figure(&avail);
+            writeln!(
+                out,
+                "  {}{}{}",
+                pad(name, name_width),
+                pad(label, label_width),
+                figure(model, &avail, percent)
+            )
+            .unwrap();
+        }
+    }
+}
+
+fn flow_cuts_section(a: &Analysis, f: FlowId, outcome: &mut Outcome, out: &mut String) {
+    let flow = a.model.flow(f);
+    write!(out, "\nflow {} \"{}\"\n", flow.name, flow.label).unwrap();
+    cut_lines(a, a.flow_cuts(f), outcome, out);
+}
+
+/// One path per line: the networks it crosses, each pair joined by the hop between them, or by
+/// `local(P)` where the fabric of their common ancestor `P` carried the packet.
+pub fn paths(model: &Model, out: &mut String) {
+    out.push('\n');
+    if model.flows.is_empty() {
+        out.push_str("no flows\n");
+        return;
+    }
+    for f in model.flow_ids() {
+        let flow = model.flow(f);
+        writeln!(out, "{}  {}", flow.name, flow.label).unwrap();
+        for path in &flow.paths {
+            let mut line = model.network(path.networks[0]).name.clone();
+            for (step, next) in path.steps.iter().zip(&path.networks[1..]) {
+                let via = match step {
+                    Step::Hop(Hop::Component(c)) => model.component(*c).name.clone(),
+                    Step::Hop(Hop::Link(l)) => model.link(*l).name.clone(),
+                    Step::Local(p) => format!("local({})", model.network(*p).name),
+                };
+                write!(line, " -> {via} -> {}", model.network(*next).name).unwrap();
+            }
+            writeln!(out, "  {line}").unwrap();
+        }
+    }
+}
+
 fn cuts_section(a: &Analysis, s: ServiceId, outcome: &mut Outcome, out: &mut String) {
+    cut_lines(a, a.cuts(s), outcome, out);
+}
+
+fn cut_lines(
+    a: &Analysis,
+    cuts: Result<Vec<Vec<Basic>>, NotDecided>,
+    outcome: &mut Outcome,
+    out: &mut String,
+) {
     let max = a.bounds.max_cut;
-    match a.cuts(s) {
+    match cuts {
         Ok(cuts) => {
             writeln!(out, "  minimal cut sets (size <= {max}): {}", cuts.len()).unwrap();
             for c in cuts {

@@ -661,6 +661,22 @@ impl<'m> Analysis<'m> {
         self.cut_sets(Node::Service(s), self.bounds.max_cut, &|_| true)
     }
 
+    /// The availability of a flow, end to end: up when some path is. Read from the same hard
+    /// circuit as the services, so a zone or a circuit that two paths share is counted once.
+    pub fn flow_avail(&self, f: FlowId) -> Result<Ratio, NotDecided> {
+        self.exact(&self.hard, Node::Flow(f))
+    }
+
+    /// The availability of a link alone: its own event and the domains it is in.
+    pub fn link_avail(&self, l: LinkId) -> Result<Ratio, NotDecided> {
+        self.exact(&self.hard, Node::Link(l))
+    }
+
+    /// Minimal cut sets of a flow up to `bounds.max_cut`.
+    pub fn flow_cuts(&self, f: FlowId) -> Result<CutSets, NotDecided> {
+        self.cut_sets(Node::Flow(f), self.bounds.max_cut, &|_| true)
+    }
+
     fn level_failing(&self, node: Node, fails: &[Basic]) -> Level {
         let up = |c: &Circuit| {
             let down = |e: EventId| fails.contains(&c.event_node(e));

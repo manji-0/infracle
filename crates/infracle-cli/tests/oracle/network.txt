@@ -1,0 +1,44 @@
+hand checks: LedgerA, PayA match; naive product differs by 8.420e-04
+
+== circuits at one location (TY2), attached to PrivateA
+UserIn   99.98441%  (597266748572787/597359854437500)
+    path Internet -> Igw -> Vpc -> local(Vpc) -> PublicA
+    path Internet -> Igw -> Vpc -> local(Vpc) -> PublicB
+    cuts {Igw}, {Internet}, {Tokyo}, {Az1, Az2}
+PayA     99.92631%  (484401255939/484758476125)
+    path PrivateA -> NatA -> PublicA -> Igw -> Internet
+    cuts {Az1}, {Igw}, {Internet}, {NatA}, {Tokyo}
+PayB     99.92631%  (484401255939/484758476125)
+    path PrivateB -> NatB -> PublicB -> Igw -> Internet
+    cuts {Az2}, {Igw}, {Internet}, {NatB}, {Tokyo}
+LedgerA  99.91549%  (2628523438059375/2630746577271659)
+    path PrivateA -> Dx1 -> OnPrem
+    path PrivateA -> Dx2 -> OnPrem
+    cuts {Az1}, {TY2}, {Tokyo}, {Dx1, Dx2}
+LedgerB  0.00000%  (0)
+    cuts 
+UserToApp1 0.00000%  (0)
+    cuts 
+
+== circuits at TY2 and OS1, attached to the VPC
+UserIn   99.98441%  (597266748572787/597359854437500)
+    path Internet -> Igw -> Vpc -> local(Vpc) -> PublicA
+    path Internet -> Igw -> Vpc -> local(Vpc) -> PublicB
+    cuts {Igw}, {Internet}, {Tokyo}, {Az1, Az2}
+PayA     99.92631%  (484401255939/484758476125)
+    path PrivateA -> NatA -> PublicA -> Igw -> Internet
+    cuts {Az1}, {Igw}, {Internet}, {NatA}, {Tokyo}
+PayB     99.92631%  (484401255939/484758476125)
+    path PrivateB -> NatB -> PublicB -> Igw -> Internet
+    cuts {Az2}, {Igw}, {Internet}, {NatB}, {Tokyo}
+LedgerA  99.94964%  (7680540693806325000/7684410752210515939)
+    path PrivateA -> Dx1 -> OnPrem
+    path PrivateA -> Dx2 -> OnPrem
+    cuts {Az1}, {Tokyo}, {Dx1, Dx2}, {Dx1, OS1}, {Dx2, TY2}, {OS1, TY2}
+LedgerB  99.94964%  (7680540693806325000/7684410752210515939)
+    path PrivateB -> Dx1 -> OnPrem
+    path PrivateB -> Dx2 -> OnPrem
+    cuts {Az2}, {Tokyo}, {Dx1, Dx2}, {Dx1, OS1}, {Dx2, TY2}, {OS1, TY2}
+UserToApp1 0.00000%  (0)
+    cuts 
+
