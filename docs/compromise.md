@@ -28,7 +28,7 @@
 | 項目 `allowsAll` | `Firewall` | 真偽 | 真なら、すべての発信元を許す。`0.0.0.0/0` を許す規則 |
 | 項目 `guardedBy` | `Component` | `Firewall` の並び | この部品への接続を受け入れる規則。どれか 1 つが許せば許す |
 | 項目 `forwardsTo` | `Component` | `Role` の並び | この部品が受けた要求を、ロールのメンバーに中継する。ロードバランサーとリバースプロキシ |
-| 項目 `managed` | `Component` | 真偽 | 真なら、ベンダーが動かす部品で、乗っ取りの対象にしない。既定は偽 |
+| 項目 `compromisable` | `Component` | 真偽 | 乗っ取れるかどうか。既定は `type` で決まる ([部品の役割](#部品の役割))。書けば、型の規則を上書きする |
 | 検査 `resistsCompromise` | | `(Component か Role, n)` | 攻撃者が n 個以下の部品を乗っ取っても、標的に接続できない、というアサーション |
 | チェーンメソッド `.from(N)` | `resistsCompromise` | `Network` | 攻撃者がいるネットワーク。省くと `Internet` という名前のネットワーク |
 
@@ -45,16 +45,16 @@
 
 ### 部品の役割
 
-**乗っ取れるかどうかは、`managed` だけで決めます。** `managed: true` の部品は乗っ取りの対象にせず、それ以外はすべて乗っ取れます。中継、経路のホップ、外部の部品も、`managed` でなければ乗っ取れます。VM で動く nginx、NAT インスタンス、ファイアウォールが名指しで許す取引先のサーバーは、どれも足場になり得るからです。「分からないものは届く側に倒す」の方針どおり、既定は乗っ取れる側です。
+**乗っ取れるのは、コードを動かす部品 (コンピュート) だけです。** 攻撃者は、届いた要求でコードを実行させる脆弱性 (RCE) を突いて、コンピュートを乗っ取るとみなします。部品の `type` が `"vm"`、`"container"`、`"function"` のどれかならコンピュートで、乗っ取れます。それ以外 (ロードバランサー、NAT ゲートウェイ、DB、オブジェクトストレージ、CDN など) は乗っ取らず、標的と中継にだけなります。ロードバランサーなどの境界面に接続するコンピュートは、この規則で自動的に乗っ取れる側になります。型で決まらないもの (VM で動く NAT インスタンスを `type: "nat"` で書いた場合、取引先のサーバー、オンプレミスの機器) は、宣言に `compromisable: true` か `compromisable: false` を書いて決めます。
 
 | 部品 | 振る舞い |
 |---|---|
 | `forwardsTo` がある (中継) | 接続できれば、その部品の名で、`forwardsTo` のメンバーに接続できる。乗っ取りは要らない。メンバーがまた中継なら、同じくその名で先に進む (Cloudflare → ロードバランサー → app) |
-| `managed` でない | 接続できれば、1 回の侵害で乗っ取れる。乗っ取ると、自分の `attaches` から次の部品に接続できる。中継でもあれば、両方の道がある |
-| `managed` | 乗っ取らない。標的にはなる |
+| 乗っ取れる | 接続できれば、1 回の侵害で乗っ取れる。乗っ取ると、自分の `attaches` から次の部品に接続できる。中継でもあれば、両方の道がある |
+| 乗っ取れない | 乗っ取らない。標的にはなる |
 
-- **組み込みの型の既定:** `Component` を継ぐ組み込みの型は、利用者のコードを動かす 9 つを除き、既定 `managed = true` を持ちます。除く 9 つは `aws.Ec2Instance`、`aws.EcsTask`、`aws.Lambda`、`gcp.GceInstance`、`gcp.GceMemoryOptimizedInstance`、`gcp.CloudRun`、`gcp.CloudRunGpu`、`gcp.CloudRunGpuZonalRedundancy`、`gcp.CloudFunctions` です。S1 の時点で、既定を持つのは残りの 40 の型です (`cloudflare` の 3 つを含む)。どの型に付けたかは、[presets.md](./presets.md#プリセットに入れる値) の表に加えます。宣言で `managed: false` と書けば、既定を上書きできます。
-- **ロールとリンクとネットワーク:** `managed` は `Component` の項目です。`Role` を継ぐ組み込みの型 (`aws.RdsMultiAz`、`gcp.CloudSqlEnterpriseHa` など) は持ちません。ロールのメンバーは素の `Component` なので、`managed: true` を書かなければ乗っ取れます。「分からないものは届く側に倒す」の方針どおりです。S2 の生成は、ベンダーが動かすロールの型のメンバーに `managed: true` を書きます。`Link` と `Network` は乗っ取りの対象にしません。接続を運ぶだけで、足場になるコードを動かさないからです。リンクの向こうの攻撃者は、`.from` でそのネットワークを起点にして書きます。
+- **組み込みの型:** 組み込みの型は `type` を持つので、同じ規則で決まります。コンピュートになるのは 9 つ (`aws.Ec2Instance`、`aws.EcsTask`、`aws.Lambda`、`gcp.GceInstance`、`gcp.GceMemoryOptimizedInstance`、`gcp.CloudRun`、`gcp.CloudRunGpu`、`gcp.CloudRunGpuZonalRedundancy`、`gcp.CloudFunctions`) で、どれも `type` が `"vm"`、`"container"`、`"function"` のどれかです。プリセットには何も足しません。
+- **ロールとリンクとネットワーク:** `compromisable` は `Component` の項目です。ロールのメンバーは、それぞれの `type` で決まります (RDS Multi-AZ のプライマリとスタンバイは `"rdbms"` なので乗っ取りません)。`Link` と `Network` は乗っ取りの対象にしません。接続を運ぶだけで、足場になるコードを動かさないからです。リンクの向こうの攻撃者は、`.from` でそのネットワークを起点にして書きます。
 - 中継をたどるとき、次の接続の発信元は中継の部品です。ロードバランサーの背後の部品のファイアウォールが、ロードバランサーのセキュリティグループを許していれば、攻撃者はロードバランサーを通って背後に要求を送れます。中継から接続できるのは `forwardsTo` のメンバーだけです。
 
 ### 接続できる条件
@@ -73,6 +73,7 @@
 - 乗っ取れる部品の集合 `S` ごとに、`S` だけを乗っ取ってよいときに攻撃者が着ける足場の閉包を求め、標的に接続できるかを調べます。集合は大きさの小さい順に調べ、すでに見つけた集合を含むものは飛ばします。
 - `resistsCompromise(T, n)` は、大きさ n 以下の最小侵害集合がなければ `met` です。足場の閉包は、中継を何段でもたどります。大きさ 0 の集合 (空集合) は、何も乗っ取らずに起点から標的に接続できることを表します。
 - `n` が `--max-set` を超えると、`n` までを調べます。
+- **届くかどうか分からない標的:** 標的 (ロールならそのメンバーすべて) が `attaches` を持たないと、どこからも経路がなく、誰も届きません。モデルの書き漏れで安全と答えないよう、この検査は `met` にせず `not decided` とし、理由 `the target attaches to no network` を出します。終了コードは [cli-reference.md](./cli-reference.md#終了コード) の規則どおり、ほかに unmet がなければ 2 です。
 - 空集合は `{}` と書きます。空集合があれば、それだけが最小侵害集合です。ほかの集合はすべて空集合を含むからです。
 - 終了コードは [cli-reference.md](./cli-reference.md#終了コード) の規則のままです。`unmet` が 1 つでもあれば 1 です。`compromise` は `resistsCompromise` の判定だけで決め、`verify` はほかの判定と合わせて決めます。`resistsCompromise` がないモデルでは、`compromise` は判定を出さず 0 で終わります。
 
@@ -82,7 +83,7 @@
 
 | 診断 | 重さ | 条件 |
 |---|---|---|
-| `Unguarded` | 警告 | `managed` でなく `guardedBy` もない部品に、どれかの `resistsCompromise` の起点から、何でも乗っ取ってよいときに攻撃者が接続できる。部品ごとに 1 つ。誰からでも接続できるとみなしたことを知らせる。ほかの警告と同じく、`check`、`compromise`、`verify` に出る |
+| `Unguarded` | 警告 | 乗っ取れる部品で `guardedBy` のないものに、どれかの `resistsCompromise` の起点から、何でも乗っ取ってよいときに攻撃者が接続できる。部品ごとに 1 つ。誰からでも接続できるとみなしたことを知らせる。ほかの警告と同じく、`check`、`compromise`、`verify` に出る |
 | `NoAttackerOrigin` | エラー | `.from` を省いた `resistsCompromise` があり、`Internet` という名前のネットワークがない |
 | `WrongKind` | エラー | `guardedBy` にファイアウォールでないもの、`forwardsTo` にロールでないもの、`allows` にファイアウォール、部品、ネットワークのどれでもないもの |
 | `InvalidClause` | エラー | `allowsAll: true` と `allows` を両方書いた。`forwardsTo` を持つ部品が、経路のホップでもある |
@@ -125,9 +126,9 @@ const PublicC: Network = { label: "public (1c)", in: Az2, partOf: Vpc, routes: {
 const PrivateA: Network = { label: "private (1a)", in: Az1, partOf: Vpc, routes: { default: NatA, CorpLan: Vpn } }
 const PrivateC: Network = { label: "private (1c)", in: Az2, partOf: Vpc, routes: { default: NatC, CorpLan: Vpn } }
 const Vpn: Link = { label: "社内 VPN", type: "vpn", in: Tokyo, between: [Vpc, CorpLan] }
-const Igw: Component = { label: "internet gateway", type: "igw", in: Tokyo, attaches: [Vpc, Internet], managed: true }
-const NatA: Component = { label: "NAT (1a)", type: "nat", in: Az1, attaches: [PublicA], managed: true }
-const NatC: Component = { label: "NAT (1c)", type: "nat", in: Az2, attaches: [PublicC], managed: true }
+const Igw: Component = { label: "internet gateway", type: "igw", in: Tokyo, attaches: [Vpc, Internet] }
+const NatA: Component = { label: "NAT (1a)", type: "nat", in: Az1, attaches: [PublicA] }
+const NatC: Component = { label: "NAT (1c)", type: "nat", in: Az2, attaches: [PublicC] }
 
 const AlbSg: Firewall = { label: "alb", allowsAll: true }
 const AppSg: Firewall = { label: "app", allows: [AlbSg] }
@@ -138,12 +139,12 @@ const AuditSg: Firewall = { label: "audit", allows: [BastionSg] }
 
 const AppRole: Role = { label: "app", needs: 1 }
 const Orders: Role = { label: "注文 DB", needs: 1 }
-const Alb: Component = { label: "ALB", type: "lb", in: Tokyo, attaches: [PublicA, PublicC], guardedBy: [AlbSg], forwardsTo: [AppRole], managed: true }
+const Alb: Component = { label: "ALB", type: "lb", in: Tokyo, attaches: [PublicA, PublicC], guardedBy: [AlbSg], forwardsTo: [AppRole] }
 const AppA: Component = { label: "app (1a)", type: "vm", in: Az1, attaches: [PrivateA], guardedBy: [AppSg], fulfils: [AppRole] }
 const AppC: Component = { label: "app (1c)", type: "vm", in: Az2, attaches: [PrivateC], guardedBy: [AppSg], fulfils: [AppRole] }
 const Bastion: Component = { label: "踏み台", type: "vm", in: Az1, attaches: [PublicA], guardedBy: [BastionSg] }
-const DbA: Component = { label: "DB (1a)", type: "rdbms", in: Az1, attaches: [PrivateA], guardedBy: [DbSg], fulfils: [Orders], managed: true }
-const DbC: Component = { label: "DB (1c)", type: "rdbms", in: Az2, attaches: [PrivateC], guardedBy: [DbSg], fulfils: [Orders], managed: true }
+const DbA: Component = { label: "DB (1a)", type: "rdbms", in: Az1, attaches: [PrivateA], guardedBy: [DbSg], fulfils: [Orders] }
+const DbC: Component = { label: "DB (1c)", type: "rdbms", in: Az2, attaches: [PrivateC], guardedBy: [DbSg], fulfils: [Orders] }
 const Reports: Component = { label: "社内レポート", type: "vm", in: Az2, attaches: [PrivateC], guardedBy: [ReportsSg] }
 const Metrics: Component = { label: "メトリクス (FW なし)", type: "vm", in: Az1, attaches: [PrivateA] }
 const Audit: Component = { label: "監査ログ", type: "rdbms", in: Az2, attaches: [PrivateC], guardedBy: [AuditSg] }
@@ -158,7 +159,7 @@ resistsCompromise(Audit, 1).from(CorpLan)
 
 経路は、新しい構文を除いた同じモデルに接続 (`Flow`) を書き、今の `infracle paths` で確かめました。インターネットから踏み台、社内からレポート、`AppA` からメトリクスへは届き、インターネットからレポートへは `Unreachable` です。試作の経路の計算と一致します。
 
-試作の出力です。実装は、これと同じ集合と判定を出すことをテストで確かめます。試作は、モデルを 2 通りに変えた場合も確かめます。CDN を ALB の前に置き、ALB が CDN だけを許すと、注文 DB への集合は変わりません (中継の連鎖)。NAT を `managed` でない VM にすると、メトリクスへの集合に {NatA} が加わります (経路のホップも乗っ取れる)。
+試作の出力です。実装は、これと同じ集合と判定を出すことをテストで確かめます。試作は、モデルを 4 通りに変えた場合も確かめます。CDN を ALB の前に置き、ALB が CDN だけを許すと、注文 DB への集合は変わりません (中継の連鎖)。NAT を `type: "vm"` の NAT インスタンスにすると、メトリクスへの集合に {NatA} が加わります (経路のホップも、コンピュートなら乗っ取れる)。`type` を変えずに NAT に `compromisable: true` を書いても同じです。踏み台に `compromisable: false` を書くと、社内から監査ログへの集合はなくなります。
 
 ```text
 unguarded: Metrics
@@ -184,7 +185,7 @@ samples/compromise/shop.infra:LINE:7: warning[Unguarded]: `Metrics` has no `guar
 ok
 ```
 
-**既存の出力:** 型の名前 `Firewall` は組み込みの型の名前として予約されます。既存のサンプルとプリセットに `Firewall` という名前の宣言はありません。既存の出力で変わるのは、`presets` の一覧で既定 `managed = true` を持つ 40 の型の行に、その既定が加わることだけです。ほかは 1 バイトも変えません。
+**既存の出力:** 型の名前 `Firewall` は組み込みの型の名前として予約されます。既存のサンプルとプリセットに `Firewall` という名前の宣言はありません。既存の出力は 1 バイトも変えません。プリセットも変えません。
 
 ## 段階
 

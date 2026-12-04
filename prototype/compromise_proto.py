@@ -44,20 +44,23 @@ FIREWALLS = {
     "AuditSg": (False, ["BastionSg"]),
 }
 COMPONENTS = {
-    # name: (attaches, guardedBy, forwardsTo, managed)
-    "Igw": (["Vpc", "Internet"], None, None, True),
-    "NatA": (["PublicA"], None, None, True),
-    "NatC": (["PublicC"], None, None, True),
-    "Alb": (["PublicA", "PublicC"], ["AlbSg"], ["AppRole"], True),
-    "AppA": (["PrivateA"], ["AppSg"], None, None),
-    "AppC": (["PrivateC"], ["AppSg"], None, None),
-    "Bastion": (["PublicA"], ["BastionSg"], None, None),
-    "DbA": (["PrivateA"], ["DbSg"], None, True),
-    "DbC": (["PrivateC"], ["DbSg"], None, True),
-    "Reports": (["PrivateC"], ["ReportsSg"], None, None),
-    "Metrics": (["PrivateA"], None, None, None),
-    "Audit": (["PrivateC"], ["AuditSg"], None, None),
+    # name: (attaches, guardedBy, forwardsTo, type)
+    "Igw": (["Vpc", "Internet"], None, None, "igw"),
+    "NatA": (["PublicA"], None, None, "nat"),
+    "NatC": (["PublicC"], None, None, "nat"),
+    "Alb": (["PublicA", "PublicC"], ["AlbSg"], ["AppRole"], "lb"),
+    "AppA": (["PrivateA"], ["AppSg"], None, "vm"),
+    "AppC": (["PrivateC"], ["AppSg"], None, "vm"),
+    "Bastion": (["PublicA"], ["BastionSg"], None, "vm"),
+    "DbA": (["PrivateA"], ["DbSg"], None, "rdbms"),
+    "DbC": (["PrivateC"], ["DbSg"], None, "rdbms"),
+    "Reports": (["PrivateC"], ["ReportsSg"], None, "vm"),
+    "Metrics": (["PrivateA"], None, None, "vm"),
+    "Audit": (["PrivateC"], ["AuditSg"], None, "rdbms"),
 }
+# `compromisable` written on a declaration, overriding the rule of its type.
+OVERRIDES = {}
+COMPUTE = {"vm", "container", "function"}
 ROLES = {"AppRole": ["AppA", "AppC"], "Orders": ["DbA", "DbC"]}
 CHECKS = [
     ("Orders", "Internet", 1),
@@ -153,9 +156,9 @@ def relay(c):
 
 
 def compromisable(c):
-    """Every component the vendor does not run (`managed: true`) can be taken over: a relay on a
-    VM, a NAT instance and a partner's server alike."""
-    return not COMPONENTS[c][3]
+    """A component that runs code can be taken over (RCE): its `type` is "vm", "container" or
+    "function", unless the declaration writes `compromisable`."""
+    return OVERRIDES.get(c, COMPONENTS[c][3] in COMPUTE)
 
 
 def members(target):
@@ -280,7 +283,7 @@ def variants():
 
     # A relay in front of a relay: a CDN on the Internet forwards to the ALB, and the ALB admits
     # only the CDN. The only way in is through both relays.
-    COMPONENTS["Cdn"] = (["Internet"], None, ["Front"], True)
+    COMPONENTS["Cdn"] = (["Internet"], None, ["Front"], "cdn")
     ROLES["Front"] = ["Alb"]
     FIREWALLS["AlbSg"] = (False, ["Cdn"])
     got = both("Orders", "Internet")
@@ -291,12 +294,26 @@ def variants():
 
     # A NAT instance: a VM the default route goes through, with no firewall. It is a route hop
     # and can still be taken over.
-    attaches, guards, fwd, _ = COMPONENTS["NatA"]
-    COMPONENTS["NatA"] = (attaches, guards, fwd, False)
+    attaches, guards, fwd, ty = COMPONENTS["NatA"]
+    COMPONENTS["NatA"] = (attaches, guards, fwd, "vm")
     got = both("Metrics", "Internet")
     print(f"variant NAT instance: Metrics from Internet: {got}")
     assert got == "{AppA}, {AppC}, {NatA}", got
-    COMPONENTS["NatA"] = (attaches, guards, fwd, True)
+    COMPONENTS["NatA"] = (attaches, guards, fwd, ty)
+
+    # The override, both ways: a bastion written `compromisable: false` is no foothold, so the
+    # only way to Audit from the corporate LAN is gone; a NAT written `compromisable: true` is
+    # the NAT instance again.
+    OVERRIDES["Bastion"] = False
+    got = both("Audit", "CorpLan")
+    print(f"variant bastion not compromisable: Audit from CorpLan: {got}")
+    assert got == "none", got
+    OVERRIDES.clear()
+    OVERRIDES["NatA"] = True
+    got = both("Metrics", "Internet")
+    print(f"variant NAT compromisable: Metrics from Internet: {got}")
+    assert got == "{AppA}, {AppC}, {NatA}", got
+    OVERRIDES.clear()
 
 
 if __name__ == "__main__":
