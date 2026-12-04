@@ -8,8 +8,9 @@ module aws
 
 export interface Ec2Instance extends Component {
   label = "EC2 単一インスタンス"
-  type = "vm"
+  type: "vm"
   sla = 99.5
+  in: Zone
   source = "https://aws.amazon.com/compute/sla/"
   asOf = "2026-12-03"
 }
@@ -21,8 +22,9 @@ export interface Ec2MultiAz extends Role {
 }
 export interface ElbSingleAz extends Component {
   label = "ELB 単一 AZ ロードバランサー"
-  type = "lb"
+  type: "lb"
   sla = 99.9
+  in: Zone
   source = "https://aws.amazon.com/elasticloadbalancing/sla/"
   asOf = "2026-12-03"
 }
@@ -34,41 +36,46 @@ export interface ElbMultiAz extends Role {
 }
 export interface Route53HostedZone extends Component {
   label = "Route 53 ホストゾーン (GovCloud 以外)"
-  type = "dns"
+  type: "dns"
   sla = 100
   source = "https://aws.amazon.com/route53/sla/"
   asOf = "2026-12-03"
 }
 export interface RdsSingleAz extends Component {
   label = "RDS Single-DB インスタンス (単一 AZ)"
-  type = "rdbms"
+  type: "rdbms"
   sla = 99.5
+  in: Zone
   source = "https://aws.amazon.com/rds/sla/"
   asOf = "2026-12-03"
 }
 export interface RdsMultiAz extends Role {
   label = "RDS Multi-AZ 配置 (DB インスタンス / DB クラスター)"
   sla = 99.95
+  mode: "failover"
   source = "https://aws.amazon.com/rds/sla/"
   asOf = "2026-12-03"
 }
 export interface AuroraSingleAz extends Component {
   label = "Aurora 単一 AZ クラスター"
-  type = "rdbms"
+  type: "rdbms"
   sla = 99.9
+  in: Zone
   source = "https://aws.amazon.com/rds/aurora/sla/"
   asOf = "2026-12-03"
 }
 export interface AuroraMultiAz extends Role {
   label = "Aurora 複数 AZ クラスター"
   sla = 99.99
+  mode: "failover"
   source = "https://aws.amazon.com/rds/aurora/sla/"
   asOf = "2026-12-03"
 }
 export interface DynamoDb extends Component {
   label = "DynamoDB 標準 (リージョン)"
-  type = "nosql"
+  type: "nosql"
   sla = 99.99
+  in: Region
   source = "https://aws.amazon.com/dynamodb/sla/"
   asOf = "2026-12-03"
 }
@@ -80,14 +87,16 @@ export interface DynamoDbGlobalTables extends Role {
 }
 export interface ElastiCacheServerless extends Component {
   label = "ElastiCache Serverless"
-  type = "cache"
+  type: "cache"
   sla = 99.99
+  in: Region
   source = "https://aws.amazon.com/elasticache/sla/"
   asOf = "2026-12-03"
 }
 export interface ElastiCacheMultiAz extends Role {
   label = "ElastiCache (Valkey / Redis OSS) Multi-AZ 構成"
   sla = 99.99
+  mode: "failover"
   source = "https://aws.amazon.com/elasticache/sla/"
   asOf = "2026-12-03"
 }
@@ -99,50 +108,57 @@ export interface ElastiCacheCrossAz extends Role {
 }
 export interface ElastiCacheSingleAz extends Component {
   label = "ElastiCache 単一 AZ 構成"
-  type = "cache"
+  type: "cache"
   sla = 99.5
+  in: Zone
   source = "https://aws.amazon.com/elasticache/sla/"
   asOf = "2026-12-03"
 }
 export interface S3Standard extends Component {
   label = "S3 Standard"
-  type = "object_store"
+  type: "object_store"
   sla = 99.9
+  in: Region
   source = "https://aws.amazon.com/s3/sla/"
   asOf = "2026-12-03"
 }
 export interface S3ExpressOneZone extends Component {
   label = "S3 Express One Zone (単一 AZ)"
-  type = "object_store"
+  type: "object_store"
   sla = 99.9
+  in: Zone
   source = "https://aws.amazon.com/s3/sla/"
   asOf = "2026-12-03"
 }
 export interface S3StandardIa extends Component {
   label = "S3 Standard-IA / Intelligent-Tiering / Glacier Instant Retrieval"
-  type = "object_store"
+  type: "object_store"
   sla = 99.0
+  in: Region
   source = "https://aws.amazon.com/s3/sla/"
   asOf = "2026-12-03"
 }
 export interface S3OneZoneIa extends Component {
   label = "S3 One Zone-IA (単一 AZ)"
-  type = "object_store"
+  type: "object_store"
   sla = 99.0
+  in: Zone
   source = "https://aws.amazon.com/s3/sla/"
   asOf = "2026-12-03"
 }
 export interface Lambda extends Component {
   label = "Lambda (リージョン)"
-  type = "function"
+  type: "function"
   sla = 99.95
+  in: Region
   source = "https://aws.amazon.com/lambda/sla/"
   asOf = "2026-12-03"
 }
 export interface EcsTask extends Component {
   label = "ECS / Fargate 単一タスク・Pod"
-  type = "container"
+  type: "container"
   sla = 99.5
+  in: Zone
   source = "https://aws.amazon.com/ecs/sla/"
   asOf = "2026-12-03"
 }
@@ -154,50 +170,56 @@ export interface EcsMultiAz extends Role {
 }
 export interface EksControlPlane extends Component {
   label = "EKS コントロールプレーン (Standard)"
-  type = "k8s_control_plane"
+  type: "k8s_control_plane"
   sla = 99.95
+  in: Region
   source = "https://aws.amazon.com/eks/sla/"
   asOf = "2026-12-03"
 }
 export interface EksProvisionedControlPlane extends Component {
   label = "EKS コントロールプレーン (Provisioned)"
-  type = "k8s_control_plane"
+  type: "k8s_control_plane"
   sla = 99.99
+  in: Region
   source = "https://aws.amazon.com/eks/sla/"
   asOf = "2026-12-03"
 }
 export interface NatGateway extends Component {
   label = "NAT Gateway"
-  type = "nat"
+  type: "nat"
   sla = 99.9
+  in: Zone
   source = "https://aws.amazon.com/vpc/sla/"
   asOf = "2026-12-03"
 }
 export interface CloudFront extends Component {
   label = "CloudFront"
-  type = "cdn"
+  type: "cdn"
   sla = 99.9
   source = "https://aws.amazon.com/cloudfront/sla/"
   asOf = "2026-12-03"
 }
 export interface ApiGateway extends Component {
   label = "API Gateway (リージョン)"
-  type = "api_gateway"
+  type: "api_gateway"
   sla = 99.95
+  in: Region
   source = "https://aws.amazon.com/api-gateway/sla/"
   asOf = "2026-12-03"
 }
 export interface Sqs extends Component {
   label = "SQS (リージョン)"
-  type = "queue"
+  type: "queue"
   sla = 99.9
+  in: Region
   source = "https://aws.amazon.com/messaging/sla/"
   asOf = "2026-12-03"
 }
 export interface Sns extends Component {
   label = "SNS (リージョン)"
-  type = "pubsub"
+  type: "pubsub"
   sla = 99.9
+  in: Region
   source = "https://aws.amazon.com/messaging/sla/"
   asOf = "2026-12-03"
 }

@@ -18,6 +18,9 @@
 #   4. `presets` (syntax quoted as a listing): the listing line of an interface reads
 #                   `extends Component` for `of component`, `type = "vm"` for `type vm`,
 #                   `sla = 99.5` for `sla 99.5`, `source = "..."`, `asOf = "..."`.
+#   5. stage 2 (docs/presets.md#プリセットが持つ制約): the new listing's constraints are
+#                   undone before comparing: `type: "vm"` reads `type = "vm"`, and `in: Zone`,
+#                   `in: Region` and `mode: "failover"` are dropped.
 #
 # usage: scripts/check-ts-equivalence.sh BASELINE_DIR
 set -eu
@@ -94,8 +97,10 @@ done
 for module in aws gcp; do
   name=presets.$module
   set +e
-  $bin presets $module > "$out/$name.out" 2>&1
+  $bin presets $module > "$out/$name.raw" 2>&1
   echo $? > "$out/$name.code"
+  sed -E -e 's/  type: "/  type = "/' -e 's/  in: (Zone|Region)//' -e 's/  mode: "failover"//' \
+    "$out/$name.raw" > "$out/$name.out"
   set -e
   compare "$name"
 done

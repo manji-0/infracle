@@ -129,7 +129,7 @@ pub enum Gate {
 
 - [x] 1 段目: 記法を `interface` と `const` に変え、プロファイルの値をすべて既定値にする。公称型、`extends`、制約 (リテラル、和、型の名前、必須)、新しい診断、古い形への診断。設計は [ts-syntax.md](./ts-syntax.md)
 - [x] 検証: 全サンプルの `check`、`avail`、`cuts`、`impact`、`verify` の出力と終了コードが、両方の基底で一致する (`scripts/check-ts-equivalence.sh`)。照合用の出力は、プロトタイプを直したあとで作り直しても変わらない。変換は `scripts/migrate-ts.py`
-- [ ] 2 段目: 組み込みのプリセットに制約を足す
+- [x] 2 段目: 組み込みのプリセットに制約 (`type`、`in: Zone`、`in: Region`、`mode: "failover"`) を足す。どのサンプルも反しない。一覧は [presets.md](./presets.md#プリセットが持つ制約)
 
 ## 後続の課題
 

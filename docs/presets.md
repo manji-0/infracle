@@ -32,7 +32,7 @@ interface SmallVm extends Component {
 - 形は TypeScript の `interface X extends Y { ... }` です。規則の全体は [language-reference.md](./language-reference.md#interface) にあります。
 - `extends` は必須で、値は組み込みの型 (`Domain`、`Component`、`Role` など) か、別の `interface` です。宣言できるノードの種類は、`extends` をたどった先の根の型で決まります。
 - 書ける項目は、根の型が持つ項目に、`source` と `asOf` を足したものです。根の型にない項目は `UnknownClause` です。
-- `name = value` は既定値で、宣言で上書きできます。`name: constraint` は制約です。組み込みのプリセットは、移行の 1 段目では既定値だけを持ちます。制約は 2 段目で足します ([ts-syntax.md](./ts-syntax.md#移行))。
+- `name = value` は既定値で、宣言で上書きできます。`name: constraint` は制約です。組み込みのプリセットが持つ制約は、[次の節](#プリセットが持つ制約) の 3 種類です。
 - `source` は文字列です。`asOf` は `"2026-12-03"` の形の日付の文字列です。どちらも検査は読みません。
 - `interface` はノードではありません。基本事象にならず、構造関数にも、`OrphanComponent` などの検査にも現れません。
 - `interface` の Id は、他の宣言と同じ名前空間にあります。
@@ -72,7 +72,30 @@ const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", s
 | `type` | 入れる | 種別の名前で、計算は読まない |
 | `source`、`asOf` | 必ず入れる | 改定に追従するための出典と確認日 |
 | `estimate`、`mtbf`、`mttr` | 入れない | ベンダーは公表していない。推測で埋めると、根拠のない数値が判定に混ざる |
-| `switchover`、`mode`、`needs` | 入れない | 構成で決まる値で、契約値ではない。フェイルオーバー時間の「典型値」も保証ではない |
+| `switchover`、`needs` | 入れない | 構成で決まる値で、契約値ではない。フェイルオーバー時間の「典型値」も保証ではない |
+| `in`、`mode` の制約 | 入れる | SLA が対象とする構成の形。値ではなく、使い方の誤りを止める制約として持つ (次の節) |
+
+### プリセットが持つ制約
+
+<!-- constrained-by ./ts-syntax.md#interface -->
+
+プリセットは、SLA が約束する構成の形を制約として持ちます。宣言がこの形から外れると、計算の前にエラーになります。
+
+| 制約 | 付けるプリセット | 止める誤り |
+|---|---|---|
+| `type: "..."` | 部品のプリセットすべて | `Ec2Instance` に `type: "rdbms"` と書くような、種別の取り違え |
+| `in: Zone` | 1 つのゾーンで動く部品: `Ec2Instance`、`ElbSingleAz`、`RdsSingleAz`、`AuroraSingleAz`、`ElastiCacheSingleAz`、`S3ExpressOneZone`、`S3OneZoneIa`、`EcsTask`、`NatGateway`、`GceInstance`、`GceMemoryOptimizedInstance`、`GcsRapidZonal`、`GkeZonalControlPlane`、`MemorystoreClusterSingleZone` | ゾーン単位の部品をリージョンに置き、ゾーン障害を見落とす |
+| `in: Region` | リージョン単位の部品: `DynamoDb`、`ElastiCacheServerless`、`S3Standard`、`S3StandardIa`、`Lambda`、`ApiGateway`、`Sqs`、`Sns`、`EksControlPlane`、`EksProvisionedControlPlane`、`SpannerRegional`、`GcsStandardRegional`、`GcsColdRegional`、`CloudRun`、`CloudRunGpuZonalRedundancy`、`CloudFunctions`、`FirestoreRegional`、`CloudNat` | リージョン単位の部品をゾーンに置き、1 ゾーンの障害で止まると誤って判定する |
+| `mode: "failover"` | 主系と待機系で動くロール: `RdsMultiAz`、`AuroraMultiAz`、`ElastiCacheMultiAz`、`CloudSqlEnterpriseHa`、`MemorystoreClusterMultiZone` | フェイルオーバーの構成を、全員が同時に動く冗長として計算する。宣言で `mode` を省くと `"failover"` になる |
+
+次のプリセットには、置き場所の制約を付けていません。
+
+- グローバルな部品 (`Route53HostedZone`、`CloudDns`、`CloudFront`、`CloudLoadBalancing`、`CloudLoadBalancingStandardTier`、`PubSub`) と、複数リージョンの部品 (`GcsStandardMultiRegion`、`GcsColdMultiRegion`)。ゾーンにもリージョンにも当てはまらないため。
+- 置き場所が構成で決まる部品 (`CloudRunGpu`、`MemorystoreRedisStandard`)。前者はゾーン冗長のない GPU サービスで、後者は別ゾーンにレプリカを持つインスタンスで、どちらの型とも決めきれないため。
+- `CloudSqlEnterprisePlusHa` の `mode`。SLA の対象に、フェイルオーバーしない読み取りプールが含まれるため。
+- 複数ゾーンのロール (`Ec2MultiAz` など) の「`mode` を持たない」こと。今の制約は「値がこれと等しい」しか書けず、項目がないことを求められないため。
+
+この制約を足したとき、どのサンプルも制約に反しませんでした。
 
 ### 値の確かめ方
 

@@ -89,3 +89,84 @@ fn presets_lists_the_built_in_modules() {
     let run = infracle(&["presets", "nope"]);
     assert_eq!(run.code, 1);
 }
+
+const ZONES: &str = r#"const Tokyo: Region = { label: "t", mtbf: 43800h, mttr: 2h }
+const Az1: Zone = { label: "a", mtbf: 8760h, mttr: 4h, in: Tokyo }
+"#;
+
+const PLACES: &str = r#"const Tier: Role = { label: "tier", needs: 1 }
+const S: Service = { label: "s", slo: 99, requires: [Tier] }
+"#;
+
+#[test]
+fn the_built_in_presets_reject_a_wrong_place_or_type_with_one_error_each() {
+    let (_dir, path) = fixture(&format!(
+        "import {{ Ec2Instance, S3Standard }} from \"aws\"\n{ZONES}{PLACES}\
+const App: Ec2Instance = {{ label: \"vm\", mtbf: 720h, mttr: 1h, in: Tokyo, fulfils: Tier }}
+const Bucket: S3Standard = {{ label: \"bucket\", in: Az1, fulfils: Tier }}
+const Vm: Ec2Instance = {{ label: \"db\", type: \"rdbms\", mtbf: 720h, mttr: 1h, in: Az1, fulfils: Tier }}
+"
+    ));
+    let run = infracle(&["check", &path]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let errors: Vec<&str> = run
+        .stdout
+        .lines()
+        .filter(|l| l.contains("error["))
+        .collect();
+    assert_eq!(errors.len(), 3, "{}", run.stdout);
+    assert!(
+        errors[0].contains(":6:")
+            && errors[0]
+                .contains("`Tokyo` is a Region, but `in` of `aws.Ec2Instance` asks for a Zone"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        errors[1].contains(":7:")
+            && errors[1]
+                .contains("`Az1` is a Zone, but `in` of `aws.S3Standard` asks for a Region"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        errors[2].contains(":8:")
+            && errors[2].contains("error[ConstraintViolation]: `type` must be \"vm\""),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn a_multi_az_database_preset_is_a_failover_role_without_writing_the_mode() {
+    let members = r#"const Db1: Component = { label: "db 1", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az1, fulfils: primary(Db) }
+const Db2: Component = { label: "db 2", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az1, fulfils: Db }
+const Svc: Service = { label: "svc", slo: 99, requires: [Db] }
+const LoseDb1: Scenario = { label: "db1 down", fails: [Db1] }
+survives(Svc, LoseDb1)
+"#;
+    let model =
+        |role: &str| format!("import {{ RdsMultiAz }} from \"aws\"\n{ZONES}{role}\n{members}");
+    let (_a, implied) = fixture(&model(
+        r#"const Db: RdsMultiAz = { label: "db", needs: 1, switchover: 60s }"#,
+    ));
+    let (_b, written) = fixture(&model(
+        r#"const Db: RdsMultiAz = { label: "db", needs: 1, mode: "failover", switchover: 60s }"#,
+    ));
+    for basis in ["estimate", "sla"] {
+        let (a, b) = (
+            infracle(&["verify", &implied, "--basis", basis]),
+            infracle(&["verify", &written, "--basis", basis]),
+        );
+        assert_eq!(a.code, b.code, "{basis}");
+        assert_eq!(a.stdout, b.stdout, "{basis}");
+        assert!(a.stdout.contains("failover"), "{}", a.stdout);
+    }
+    let (_c, plain) = fixture(&model(
+        r#"const Db: Role = { label: "db", needs: 1, switchover: 60s }"#,
+    ));
+    assert_ne!(
+        infracle(&["verify", &plain]).stdout,
+        infracle(&["verify", &implied]).stdout
+    );
+}

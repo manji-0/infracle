@@ -8,15 +8,17 @@ module gcp
 
 export interface GceInstance extends Component {
   label = "Compute Engine 単一インスタンス (メモリ最適化以外)"
-  type = "vm"
+  type: "vm"
   sla = 99.9
+  in: Zone
   source = "https://cloud.google.com/compute/sla"
   asOf = "2026-12-03"
 }
 export interface GceMemoryOptimizedInstance extends Component {
   label = "Compute Engine 単一インスタンス (メモリ最適化)"
-  type = "vm"
+  type: "vm"
   sla = 99.95
+  in: Zone
   source = "https://cloud.google.com/compute/sla"
   asOf = "2026-12-03"
 }
@@ -34,21 +36,21 @@ export interface GceMultiZoneStandardTier extends Role {
 }
 export interface CloudLoadBalancing extends Component {
   label = "Cloud Load Balancing (Premium Tier)"
-  type = "lb"
+  type: "lb"
   sla = 99.99
   source = "https://cloud.google.com/compute/sla"
   asOf = "2026-12-03"
 }
 export interface CloudLoadBalancingStandardTier extends Component {
   label = "Cloud Load Balancing (Standard Tier)"
-  type = "lb"
+  type: "lb"
   sla = 99.9
   source = "https://cloud.google.com/compute/sla"
   asOf = "2026-12-03"
 }
 export interface CloudDns extends Component {
   label = "Cloud DNS"
-  type = "dns"
+  type: "dns"
   sla = 100
   source = "https://cloud.google.com/dns/sla"
   asOf = "2026-12-03"
@@ -62,13 +64,15 @@ export interface CloudSqlEnterprisePlusHa extends Role {
 export interface CloudSqlEnterpriseHa extends Role {
   label = "Cloud SQL Enterprise (HA)"
   sla = 99.95
+  mode: "failover"
   source = "https://cloud.google.com/sql/sla"
   asOf = "2026-12-03"
 }
 export interface SpannerRegional extends Component {
   label = "Spanner リージョン インスタンス"
-  type = "rdbms"
+  type: "rdbms"
   sla = 99.99
+  in: Region
   source = "https://cloud.google.com/spanner/sla"
   asOf = "2026-12-03"
 }
@@ -86,43 +90,47 @@ export interface SpannerMultiRegion extends Role {
 }
 export interface GcsStandardMultiRegion extends Component {
   label = "Cloud Storage Standard (マルチ / デュアルリージョン)"
-  type = "object_store"
+  type: "object_store"
   sla = 99.95
   source = "https://cloud.google.com/storage/sla"
   asOf = "2026-12-03"
 }
 export interface GcsStandardRegional extends Component {
   label = "Cloud Storage Standard (リージョン)"
-  type = "object_store"
+  type: "object_store"
   sla = 99.9
+  in: Region
   source = "https://cloud.google.com/storage/sla"
   asOf = "2026-12-03"
 }
 export interface GcsColdMultiRegion extends Component {
   label = "Cloud Storage Nearline/Coldline/Archive (マルチ / デュアルリージョン)"
-  type = "object_store"
+  type: "object_store"
   sla = 99.9
   source = "https://cloud.google.com/storage/sla"
   asOf = "2026-12-03"
 }
 export interface GcsRapidZonal extends Component {
   label = "Cloud Storage Rapid (ゾーン)"
-  type = "object_store"
+  type: "object_store"
   sla = 99.9
+  in: Zone
   source = "https://cloud.google.com/storage/sla"
   asOf = "2026-12-03"
 }
 export interface GcsColdRegional extends Component {
   label = "Cloud Storage Nearline/Coldline/Archive (リージョン)"
-  type = "object_store"
+  type: "object_store"
   sla = 99.0
+  in: Region
   source = "https://cloud.google.com/storage/sla"
   asOf = "2026-12-03"
 }
 export interface GkeZonalControlPlane extends Component {
   label = "GKE ゾーンクラスター (コントロールプレーン)"
-  type = "k8s_control_plane"
+  type: "k8s_control_plane"
   sla = 99.5
+  in: Zone
   source = "https://cloud.google.com/kubernetes-engine/sla"
   asOf = "2026-12-03"
 }
@@ -146,48 +154,53 @@ export interface GkeAutopilotPodsMultiZone extends Role {
 }
 export interface CloudRun extends Component {
   label = "Cloud Run サービス (GPU なし)"
-  type = "container"
+  type: "container"
   sla = 99.95
+  in: Region
   source = "https://cloud.google.com/run/sla"
   asOf = "2026-12-03"
 }
 export interface CloudRunGpuZonalRedundancy extends Component {
   label = "Cloud Run サービス GPU (ゾーン冗長あり)"
-  type = "container"
+  type: "container"
   sla = 99.95
+  in: Region
   source = "https://cloud.google.com/run/sla"
   asOf = "2026-12-03"
 }
 export interface CloudRunGpu extends Component {
   label = "Cloud Run サービス GPU (ゾーン冗長なし)"
-  type = "container"
+  type: "container"
   sla = 99.5
   source = "https://cloud.google.com/run/sla"
   asOf = "2026-12-03"
 }
 export interface CloudFunctions extends Component {
   label = "Cloud Run functions (旧 Cloud Functions)"
-  type = "function"
+  type: "function"
   sla = 99.95
+  in: Region
   source = "https://cloud.google.com/functions/sla"
   asOf = "2026-12-03"
 }
 export interface MemorystoreClusterMultiZone extends Role {
   label = "Memorystore for Redis Cluster / Valkey HA (複数ゾーン)"
   sla = 99.99
+  mode: "failover"
   source = "https://cloud.google.com/memorystore/sla"
   asOf = "2026-12-03"
 }
 export interface MemorystoreClusterSingleZone extends Component {
   label = "Memorystore for Redis Cluster / Valkey HA (単一ゾーン)"
-  type = "cache"
+  type: "cache"
   sla = 99.9
+  in: Zone
   source = "https://cloud.google.com/memorystore/sla"
   asOf = "2026-12-03"
 }
 export interface MemorystoreRedisStandard extends Component {
   label = "Memorystore for Redis Standard Tier インスタンス"
-  type = "cache"
+  type: "cache"
   sla = 99.9
   source = "https://cloud.google.com/memorystore/sla"
   asOf = "2026-12-03"
@@ -200,8 +213,9 @@ export interface MemorystoreMemcached extends Role {
 }
 export interface FirestoreRegional extends Component {
   label = "Firestore リージョン"
-  type = "nosql"
+  type: "nosql"
   sla = 99.99
+  in: Region
   source = "https://cloud.google.com/firestore/sla"
   asOf = "2026-12-03"
 }
@@ -213,15 +227,16 @@ export interface FirestoreMultiRegion extends Role {
 }
 export interface PubSub extends Component {
   label = "Pub/Sub"
-  type = "pubsub"
+  type: "pubsub"
   sla = 99.95
   source = "https://cloud.google.com/pubsub/sla"
   asOf = "2026-12-03"
 }
 export interface CloudNat extends Component {
   label = "Cloud NAT ゲートウェイ (リージョン)"
-  type = "nat"
+  type: "nat"
   sla = 99.99
+  in: Region
   source = "https://cloud.google.com/nat/sla"
   asOf = "2026-12-03"
 }

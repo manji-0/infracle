@@ -252,4 +252,4 @@ const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1
 - **ドメインの階層は、`interface` で作ります。** `level rack` は `interface Rack extends Domain { level: "rack" }` と `const R1: Rack = { ... }` に移ります。`level zone` と `level region` は、組み込みの `Zone` と `Region` です。
 - **照合用の出力ファイルは、プロトタイプの綴りのままです。** プロトタイプは新しい記法を読み、内部では前の名前 (`max_repair`、`meets_rto`) を使って出力します。そのため、`scripts/gen-oracle.sh` で作り直しても `crates/infracle-cli/tests/oracle/` は 1 バイトも変わりません。テストは、検査名と `.over("zone")` を前の綴りへ戻して照合します。
 - **見比べの表の数値は、実測と違いました。** 実測では、`samples/metrics/shop.infra` はコメントと空行を除いて、移行前が 45 行 2365 文字 (改行を含む)、移行後が 47 行 2821 文字です。行は約 4%、文字は約 19% 増えました。型 `Rdbms` を使わないためです。表の 49 行、2783 文字は、型の定義を除いた見積もりで、規模の見当としては合っています。
-- **2 段目は未着手です。** 組み込みのプリセットはすべて既定値 (`=`) のままで、制約を足していません。制約の仕組み (リテラル、和、型の名前、必須、`extends` の連鎖、新しい診断) は実装し、テスト用のモデルで確かめました (`crates/infracle-core/tests/interfaces.rs`)。
+- **2 段目は済みです。** 組み込みのプリセットに制約を足しました。一覧と、付けなかったものの理由は [presets.md](./presets.md#プリセットが持つ制約) にあります。以下は 1 段目の時点の記録です: 組み込みのプリセットはすべて既定値 (`=`) のままで、制約を足していません。制約の仕組み (リテラル、和、型の名前、必須、`extends` の連鎖、新しい診断) は実装し、テスト用のモデルで確かめました (`crates/infracle-core/tests/interfaces.rs`)。
