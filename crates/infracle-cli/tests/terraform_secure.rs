@@ -1216,3 +1216,15 @@ fn a_firewall_on_another_resource_is_only_looked_for_without_resists_compromise(
         "InstanceMetrics",
     );
 }
+
+#[test]
+fn a_member_with_its_own_address_is_not_a_part_of_the_database() {
+    // The reports instance fulfils the database's role too: its guardedBy is compared on its
+    // own declaration, not as a part of the role's.
+    let generated = read(repo_root().join("samples").join(SAMPLE).join("generated.infra")).edit(
+        r#"guardedBy: [SecurityGroupReports], terraform: "aws_instance.reports" }"#,
+        r#"guardedBy: [SecurityGroupReports], fulfils: [DbInstanceOrders], terraform: "aws_instance.reports" }"#,
+    );
+    let (_dir, path) = model_with(&generated, true);
+    no_drift(&drift_with(&path, &secure_state()));
+}
