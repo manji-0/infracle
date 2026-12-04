@@ -53,7 +53,8 @@
 | `managed` でない | 接続できれば、1 回の侵害で乗っ取れる。乗っ取ると、自分の `attaches` から次の部品に接続できる。中継でもあれば、両方の道がある |
 | `managed` | 乗っ取らない。標的にはなる |
 
-- **組み込みの型の既定:** ベンダーが動かすサービスの型は、既定 `managed = true` を持ちます。利用者のコードを動かす型 (`Ec2Instance`、`EcsTask`、`Lambda`、`GceInstance`、`GceMemoryOptimizedInstance`、`CloudRun` とその GPU 版、`CloudFunctions`) は持ちません。どの型に付けたかは、[presets.md](./presets.md#プリセットに入れる値) の表に加えます。宣言で `managed: false` と書けば、既定を上書きできます。
+- **組み込みの型の既定:** `Component` を継ぐ組み込みの型は、利用者のコードを動かす 9 つを除き、既定 `managed = true` を持ちます。除く 9 つは `aws.Ec2Instance`、`aws.EcsTask`、`aws.Lambda`、`gcp.GceInstance`、`gcp.GceMemoryOptimizedInstance`、`gcp.CloudRun`、`gcp.CloudRunGpu`、`gcp.CloudRunGpuZonalRedundancy`、`gcp.CloudFunctions` です。S1 の時点で、既定を持つのは残りの 40 の型です (`cloudflare` の 3 つを含む)。どの型に付けたかは、[presets.md](./presets.md#プリセットに入れる値) の表に加えます。宣言で `managed: false` と書けば、既定を上書きできます。
+- **ロールとリンクとネットワーク:** `managed` は `Component` の項目です。`Role` を継ぐ組み込みの型 (`aws.RdsMultiAz`、`gcp.CloudSqlEnterpriseHa` など) は持ちません。ロールのメンバーは素の `Component` なので、`managed: true` を書かなければ乗っ取れます。「分からないものは届く側に倒す」の方針どおりです。S2 の生成は、ベンダーが動かすロールの型のメンバーに `managed: true` を書きます。`Link` と `Network` は乗っ取りの対象にしません。接続を運ぶだけで、足場になるコードを動かさないからです。リンクの向こうの攻撃者は、`.from` でそのネットワークを起点にして書きます。
 - 中継をたどるとき、次の接続の発信元は中継の部品です。ロードバランサーの背後の部品のファイアウォールが、ロードバランサーのセキュリティグループを許していれば、攻撃者はロードバランサーを通って背後に要求を送れます。中継から接続できるのは `forwardsTo` のメンバーだけです。
 
 ### 接続できる条件
@@ -72,6 +73,8 @@
 - 乗っ取れる部品の集合 `S` ごとに、`S` だけを乗っ取ってよいときに攻撃者が着ける足場の閉包を求め、標的に接続できるかを調べます。集合は大きさの小さい順に調べ、すでに見つけた集合を含むものは飛ばします。
 - `resistsCompromise(T, n)` は、大きさ n 以下の最小侵害集合がなければ `met` です。足場の閉包は、中継を何段でもたどります。大きさ 0 の集合 (空集合) は、何も乗っ取らずに起点から標的に接続できることを表します。
 - `n` が `--max-set` を超えると、`n` までを調べます。
+- 空集合は `{}` と書きます。空集合があれば、それだけが最小侵害集合です。ほかの集合はすべて空集合を含むからです。
+- 終了コードは [cli-reference.md](./cli-reference.md#終了コード) の規則のままです。`unmet` が 1 つでもあれば 1 です。`compromise` は `resistsCompromise` の判定だけで決め、`verify` はほかの判定と合わせて決めます。`resistsCompromise` がないモデルでは、`compromise` は判定を出さず 0 で終わります。
 
 [試作](../prototype/compromise_proto.py) は、同じ答えを 2 つの独立な方法で求め、一致を確かめます。集合を数え上げる方法と、足場のグラフの単純道を数え上げて、道ごとに乗っ取った部品を集める方法です。
 
@@ -79,7 +82,7 @@
 
 | 診断 | 重さ | 条件 |
 |---|---|---|
-| `Unguarded` | 警告 | `managed` でなく `guardedBy` もない部品に、どれかの `resistsCompromise` の起点から、何でも乗っ取ってよいときに攻撃者が接続できる。部品ごとに 1 つ。誰からでも接続できるとみなしたことを知らせる |
+| `Unguarded` | 警告 | `managed` でなく `guardedBy` もない部品に、どれかの `resistsCompromise` の起点から、何でも乗っ取ってよいときに攻撃者が接続できる。部品ごとに 1 つ。誰からでも接続できるとみなしたことを知らせる。ほかの警告と同じく、`check`、`compromise`、`verify` に出る |
 | `NoAttackerOrigin` | エラー | `.from` を省いた `resistsCompromise` があり、`Internet` という名前のネットワークがない |
 | `WrongKind` | エラー | `guardedBy` にファイアウォールでないもの、`forwardsTo` にロールでないもの、`allows` にファイアウォール、部品、ネットワークのどれでもないもの |
 | `InvalidClause` | エラー | `allowsAll: true` と `allows` を両方書いた。`forwardsTo` を持つ部品が、経路のホップでもある |
@@ -172,9 +175,16 @@ resistsCompromise(Audit, 1).from(CorpLan): unmet  sets: {Bastion}
 - **踏み台の SSH は社内からだけなので、インターネットからは踏み台を経由できません。** 監査ログは踏み台からだけ接続を許すので、インターネットから 3 台を乗っ取っても届きません。
 - **メトリクスにはファイアウォールがありません。** app を 1 台乗っ取れば届きます。`Unguarded` の警告が出ます。
 
-**`check` での扱い:** `guardedBy` か `forwardsTo` を持つ部品と、`resistsCompromise` の標的は、ロールを果たさなくても `OrphanComponent` を出しません。セキュリティの検査に使われているからです。サンプルでは、メトリクスだけが `OrphanComponent` の警告を受けます。
+**`check` での扱い:** `guardedBy` か `forwardsTo` を持つ部品と、`resistsCompromise` の標的は、ロールを果たさなくても `OrphanComponent` を出しません。セキュリティの検査に使われているからです。新しい構文を除いたサンプルを今の `check` に通すと、`Alb`、`Bastion`、`Reports`、`Metrics`、`Audit` の 5 つが `OrphanComponent` を受けます。S1 では 5 つとも上のどれかに当たるので、サンプルの `check` は次のとおりで、`OrphanComponent` は出ません。
 
-**既存の出力:** 型の名前 `Firewall` は組み込みの型の名前として予約されます。`Firewall` という名前の宣言を持たない既存のモデルの出力は、1 バイトも変えません。
+```text
+bounds: static checks only; no numeric bound applies
+samples/compromise/shop.infra:LINE:7: warning[Unguarded]: `Metrics` has no `guardedBy`: anyone the routes carry can connect to it
+
+ok
+```
+
+**既存の出力:** 型の名前 `Firewall` は組み込みの型の名前として予約されます。既存のサンプルとプリセットに `Firewall` という名前の宣言はありません。既存の出力で変わるのは、`presets` の一覧で既定 `managed = true` を持つ 40 の型の行に、その既定が加わることだけです。ほかは 1 バイトも変えません。
 
 ## 段階
 
