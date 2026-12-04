@@ -209,10 +209,174 @@ ToDbA  app (1a) → DB standby
 - [samples/terraform](../samples/terraform/) は、生成したファイル (`generated.infra`) と手で書いたファイル (`intent.infra`) の 2 つで 1 つのモデルです。2 つを 1 ファイルずつ読むと、`intent.infra` は宣言のない参照でエラーになります。ディレクトリに `MODEL` というファイルを置くと、サンプルを走査するテストは、その `.infra` をまとめて 1 つのモデルとして読みます。
 - 試作の出力との比較は、型の名前、`label`、`terraform` を除いた宣言の集合で行います。試作は根の型を書き、アドレスを `label` に使い、`terraform` を書かないためです。比べるのは、種類、`type`、`in`、`partOf`、`attaches`、`routes`、`fulfils`、`needs`、`switchover`、`replication` と、`// note:`、`// not modeled:` の行です。
 
+## T2 ハイブリッド接続と VPC 間
+
+<!-- constrained-by #対応表-t1aws -->
+<!-- constrained-by ./network.md#経路の選び方 -->
+
+T2 は、VPN、Direct Connect、VPC ピアリング、Transit Gateway を生成の対象に加えます。判定の基準は T1 と同じで、**state の ID で証明できる回線と経路のホップだけを書きます。** 証明できないものは書かずに `// note:` に残します。
+
+回線を「たぶん使える」として経路のホップに並べると、存在しない冗長性を主張することになり、最小カットセットから回線が消えます。RDS の `switchover: 120s` を上限として読ませたのと同じ種類の誤りなので、避けます。
+
+### 対応表
+
+| Terraform のリソース | 生成する宣言 | 読む属性 |
+|---|---|---|
+| `aws_vpn_gateway` (VPN ゲートウェイ) | `Network`。「ゲートウェイの向こう側」を表す。`in` は書かない。カスタマーゲートウェイを共有するゲートウェイの組に 1 つ ([回線の遠端](#回線の遠端)) | `vpc_id`、または `aws_vpn_gateway_attachment` |
+| `aws_customer_gateway` | `Network`、`partOf` は向こう側のネットワーク | VPN 接続の `customer_gateway_id` |
+| `aws_vpn_connection` (`vpn_gateway_id` あり) | `SiteToSiteVpn`、`in` はリージョン、`between` は VPC とカスタマーゲートウェイ | `vpn_gateway_id`、`customer_gateway_id`、`static_routes_only`、`routes` |
+| `aws_vpn_connection_route` | 接続の静的経路に畳み込む | `destination_cidr_block` |
+| `aws_dx_connection` | `DirectConnect`、`in` はロケーションのドメイン、`between` は VPC と向こう側のネットワーク | `location`、VIF の `connection_id` |
+| `aws_dx_private_virtual_interface`、`aws_dx_gateway`、`aws_dx_gateway_association` | 専用線から VPN ゲートウェイまでの結び付きに畳み込む | `connection_id`、`vpn_gateway_id`、`dx_gateway_id`、`associated_gateway_id` |
+| (専用線の `location`) | `Domain`、`label` はロケーションの名前 | `location` |
+| (VPN ゲートウェイへの経路の宛先 CIDR) | `Network`、`partOf` は向こう側のネットワーク、`cidr` はその CIDR | `destination_cidr_block` |
+| `aws_vpc_peering_connection` | `Link`、`type: "peering"`、`in` は要求側のリージョン、`between` は 2 つの VPC | `vpc_id`、`peer_vpc_id` |
+| (state にない相手の VPC) | `Network`、`label` は相手の VPC の ID | `peer_vpc_id` |
+| `aws_vpc_peering_connection_accepter` | 何も作らない。ピアリングの宣言が表す | |
+| `aws_ec2_transit_gateway` | `TransitGatewayMultiAz` か `TransitGateway`、`in` はリージョン、`attaches` はアタッチメントのサブネット | `default_route_table_association`、`default_route_table_propagation` |
+| `aws_ec2_transit_gateway_vpc_attachment` | Transit Gateway の `attaches` に畳み込む | `subnet_ids`、`vpc_id`、既定の経路表の 2 つの属性 |
+| `aws_vpn_gateway_route_propagation`、経路表の `propagating_vgws` | 何も作らない。`// note:` に残す | |
+
+### 言語への追加
+
+| 追加 | 付く型 | 値 | 意味 |
+|---|---|---|---|
+| 項目 `cidr` | `Network` | 文字列 | このネットワークが表す宛先の CIDR。`drift` だけが読む。アドレスのない宛先のネットワークを、経路のキーとして state と照らすため |
+
+ゾーンを `label` で照らす T1 の方法は、CIDR には使いません。CIDR のネットワークは、利用者が `label` を「社内 LAN」のように書き換えたくなるものだからです。
+
+### 回線の遠端
+
+VPN の遠端は、カスタマーゲートウェイのネットワークです。宛先 CIDR のネットワークとカスタマーゲートウェイのネットワークは、どちらも「向こう側」のネットワークを `partOf` にします。VPN で遠端に着いたあと、共通の祖先 (向こう側のネットワーク) を通るローカル経路で宛先に届きます。
+
+**向こう側のネットワークは、カスタマーゲートウェイを共有する VPN ゲートウェイの組に 1 つです。** VPC ごとに VPN ゲートウェイがあり、どれも同じカスタマーゲートウェイにつなぐ構成はよくあります。カスタマーゲートウェイは 1 台の機器なので、その向こうにあるものは、それを使うどのゲートウェイからも向こうにあります。これは state の ID で証明できます。組は、ゲートウェイを頂点、共有するカスタマーゲートウェイを辺とした連結成分です。組のネットワークは、state で最初に出るゲートウェイの名前とアドレスで書きます。ほかのゲートウェイには宣言を作らず、`// note:` に残します。カスタマーゲートウェイを共有しないゲートウェイは、別の組です。同じ拠点かもしれませんが、state からは分からないので、別の向こう側として書きます。
+
+```text
+SubnetAppA -> VpnConnectionTokyo -> CustomerGatewayTokyo -> local(VpnGatewayVgw) -> Cidr192_168_0_0_16
+```
+
+- **同じカスタマーゲートウェイは、同じ遠端です。** state が証明できるのはここまでです。別のカスタマーゲートウェイの 2 本を同じ拠点とはみなしません。
+- **カスタマーゲートウェイには数値を書きません。** 社内のルーターなので、数値は利用者が知っています。`mtbf` などを書き足すと基本事象になり、同じカスタマーゲートウェイに着く 2 本の VPN の共有の故障点として、カットセットに現れます (試作で `{CustomerGatewayTokyo, VpnConnectionOsaka}` を確かめました)。
+- **向こう側のネットワークにも数値を書きません。** これは VPN ゲートウェイ自身ではなく、ゲートウェイの向こうにある社内のネットワーク全体です。AWS の VPN の SLA は、VPN ゲートウェイを含む接続を測るので、VPN ゲートウェイ自身の故障は回線の数値に含めて数えます。同じゲートウェイを使う VPN と専用線が、ゲートウェイの故障を共有することは表しません。
+- **専用線の遠端は、VPN ゲートウェイのネットワークそのものです。** 専用線の向こうのルーターは state にありません。専用線の `in` はロケーションのドメインなので、同じロケーションの 2 本は `{DxLocationEqTY2}` を共有します ([N1 の {TY2}](./network.md#例で確かめる値) と同じ)。
+
+### 経路の規則
+
+VPN ゲートウェイ、ピアリング、Transit Gateway をターゲットにする経路を、次の規則でキーとホップにします。
+
+**宛先のネットワーク (キー)**
+
+キーは、ターゲットが届けられる側のネットワークの中からだけ選びます。無関係な VPC の CIDR に一致しても、その VPC はキーにしません。
+
+| ターゲット | キー |
+|---|---|
+| VPN ゲートウェイ | 宛先 CIDR のネットワーク。向こう側のネットワークと CIDR の組に 1 つ作る。名前は `Cidr192_168_0_0_16` の形で、重なれば末尾に番号 (2 から) を付ける。ホップが 1 本も証明できない経路でも作る。BGP の回線を、利用者がそのキーに足せるようにするため |
+| ピアリング (相手の VPC が state にある) | 相手の VPC とそのサブネットのうち、`cidr_block` が宛先とちょうど等しいもの。ちょうど 1 つでなければ、`// note:` に残して写さない。VPC の一部だけを指す宛先も、写さない |
+| ピアリング (相手の VPC が state にない) | 相手の VPC のネットワーク。ピアリングは相手の VPC の中にしか届けないので、どの宛先も相手の VPC にある |
+| Transit Gateway | 同じ Transit Gateway に付いた、ほかの VPC とそのサブネットのうち、`cidr_block` が宛先とちょうど等しいもの。ちょうど 1 つでなければ、`// note:` に残して写さない |
+
+**同じキーが 2 回出たとき:** 相手の VPC が state にないピアリングに 2 つの宛先があると、どちらも相手の VPC のキーになります。ホップが同じなら 1 つにまとめます。ホップが違えば、どちらが正しいか決められないので、どちらも写さずに `// note:` に残します。
+
+**ホップ**
+
+| ターゲット | ホップ | 証明 |
+|---|---|---|
+| VPN ゲートウェイ | 静的経路にその CIDR をちょうど持つ VPN 接続のすべて | `routes` |
+| VPN ゲートウェイ (静的経路で決まらない) | そのゲートウェイの接続が、BGP の 1 本だけなら、その 1 本 | ほかに出口がない。広告していることは仮定なので、`// note:` に書く |
+| ピアリング | そのピアリング | ID |
+| Transit Gateway | Transit Gateway。ただし下の条件をすべて満たすときだけ | 既定の経路表 |
+
+- **BGP の接続は、経路のホップに書きません** (上の 1 本だけの場合を除きます)。どの宛先を広告しているかは state にないからです。回線の宣言は書くので、利用者が経路表に足せます。`// note:` でそう促します。
+- **伝播した経路は写しません。** `propagating_vgws` や `aws_vpn_gateway_route_propagation` の経路は、宛先が state にありません。サブネットごとに `// note:` に残します。
+- **Transit Gateway の条件:** (1) Transit Gateway の既定の関連付けと伝播が `enable`。(2) どのアタッチメントも、既定の経路表への関連付けと伝播が `true`。値がないものは、証明できないものとして扱います。(3) state に Transit Gateway の経路表、経路、関連付け、伝播のリソースがない。このとき既定の経路表は、すべてのアタッチメントを互いに届かせます。どれかが欠ければ、どのアタッチメントからどこへ届くかが証明できないので、経路を写さずに `// note:` に残します。
+- **Transit Gateway の始点のゾーン:** サブネットのゾーンに、同じ VPC のアタッチメントのサブネットがなければ、そのサブネットから Transit Gateway には届きません。経路を写さずに `// note:` に残します。
+
+### 型の選び方
+
+- **Transit Gateway:** どの VPC のアタッチメントも 2 つ以上のゾーンにサブネットを持てば `TransitGatewayMultiAz` (SLA 99.99%)、そうでなければ `TransitGateway` (99.9%) です。
+- **ピアリング:** 組み込みの型がないので `Link` と `type: "peering"` です。AWS はピアリングに SLA を出していません。`Link` は数値の有無によらず基本事象なので、ピアリングを通る接続は、利用者が `estimate` などを書くまで、どちらの basis でも `not decided` です。これは意図どおりで、根拠のない数値を作らないためです。
+- **冗長構成の SLA:** Direct Connect を 2 本以上使う構成の SLA (99.9% や 99.99%) を表す構文は加えません。生成は専用線ごとに `DirectConnect` (1 本の SLA の 95%) を書き、冗長性はカットセットと厳密な計算が構造から求めます。契約上の値を構成全体に当てると、2 本が同じロケーションにあるときの共有の故障を隠すからです。
+
+### 写さないもの
+
+次のものは宣言を作らず、`// note:` に残します。`drift` の `DriftUnmodeled` の対象にもしません。
+
+- Transit Gateway で終わる VPN 接続 (`transit_gateway_id`) と、transit VIF。回線の近端がネットワークにならないためです。
+- VIF が VPN ゲートウェイに届かない専用線。VIF が 2 つ以上のゲートウェイに届く専用線。
+- VPC に付いていない VPN ゲートウェイの VPN 接続。
+- 接続のない VPN ゲートウェイ。
+- カスタマーゲートウェイを共有する組の、2 つ目以降の VPN ゲートウェイ。組の向こう側のネットワークが表します。
+
+### T2 の食い違いの検査
+
+T1 の規則に、次を加えます。
+
+| 宣言 | 比べる項目 |
+|---|---|
+| 向こう側のネットワーク | あるかないかだけ。組の最初のゲートウェイのアドレスで照らす |
+| カスタマーゲートウェイのネットワーク | `partOf` |
+| 宛先 CIDR のネットワーク | `cidr` と `partOf` の組で、state の経路の宛先と照らす。同じ CIDR が 2 つの向こう側にあるとき、`cidr` だけでは決まらないため |
+| VPN、専用線、ピアリングの回線 | `in`、`between` |
+| Transit Gateway | `in`、`attaches`、型が `TransitGatewayMultiAz` を継ぐかどうか |
+
+- **比べる経路のキー:** サブネットの経路表に、モデルが扱うターゲット (VPN ゲートウェイ、ピアリング、Transit Gateway) への経路があり、その宛先がモデルのキーと同じもの (アドレスか `cidr` で照らす) です。証明できるホップが 0 本になったキーも比べます。手で足したキーは、T1 と同じく比べません。
+- **経路のホップ:** 生成の規則が証明するホップは、モデルにすべてなければなりません。モデルは、同じ VPN ゲートウェイの BGP の接続と専用線を足しても構いません。生成の note が足すよう促したものだからです。それ以外の回線を足すと `DriftMismatch` です。
+- **ロケーションのドメイン:** ゾーンと同じく `label` で照らします。
+- **アドレスのないネットワーク** (state にない相手の VPC) への参照は、T1 と同じく比べません。
+- `DriftUnmodeled` は、生成が宣言を作るリソースだけが対象です。「写さないもの」に挙げたリソースは対象にしません。
+
+### T2 の例
+
+<!-- constrained-by #経路の規則 -->
+
+[hybrid.tf](../prototype/terraform/hybrid.tf) は、次の構成です。
+
+- VPN ゲートウェイ `vgw` に、静的経路の VPN 2 本 (東京、大阪)、BGP の VPN 1 本、専用線 1 本。
+- 2 つ目の VPC と VPN ゲートウェイ `vgw2`。VPN は東京と同じカスタマーゲートウェイにつなぐ。
+- ピアリング 2 つ。相手の VPC が state にあるもの (`data`) と、ないもの (`partner`、宛先 2 つ)。`data` の VPC の一部だけを指す経路 `10.1.5.0/24`。
+- Transit Gateway 1 つ。state は [make_hybrid_state.py](../prototype/terraform/make_hybrid_state.py) が、本物の `plan` の設定の式の `references` から参照を埋めて作りました。[試作](../prototype/terraform/hybrid.py) の生成に、端点と接続を手で足すと、`check` はエラーなく通り、`paths` と `cuts` は次のとおりです。
+
+```text
+ToLedger  app → 台帳                     {ApNortheast1} {ApNortheast1a} {VpnConnectionOsaka, VpnConnectionTokyo}
+  SubnetAppA -> VpnConnectionOsaka -> CustomerGatewayOsaka -> local(VpnGatewayVgw) -> Cidr192_168_0_0_16
+  SubnetAppA -> VpnConnectionTokyo -> CustomerGatewayTokyo -> local(VpnGatewayVgw) -> Cidr192_168_0_0_16
+ToBranch  app → 支店 (172.16.0.0/12)     {ApNortheast1} {ApNortheast1a} {VpnConnectionOsaka}
+ToData    app → data (ピアリング)        {ApNortheast1} {ApNortheast1a} {VpcPeeringConnectionData}
+  SubnetAppA -> VpcPeeringConnectionData -> VpcData -> local(VpcData) -> SubnetData
+ToShared  app → shared (Transit Gateway) {ApNortheast1} {ApNortheast1a} {Ec2TransitGatewayHub}
+  SubnetAppA -> Ec2TransitGatewayHub -> SubnetShared
+  SubnetAppA -> Ec2TransitGatewayHub -> SubnetAppC -> Ec2TransitGatewayHub -> SubnetShared
+```
+
+- `172.16.0.0/12` を静的経路に持つのは大阪の 1 本だけなので、`ToBranch` のホップは 1 本で、単独でカットセットになります。BGP の `backup` と専用線 `ty2` はどの経路のホップにもならず、回線の宣言と `// note:` だけが出ます。
+- `ToShared` の 2 本目の道は、Transit Gateway をもう一度通ります。コンポーネントは道の中で重複してよいからです。この道は 1 本目の事象をすべて含むので、稼働率とカットセットを変えません。
+- Transit Gateway の型は `TransitGateway` です。shared の VPC のアタッチメントが 1 つのゾーンだけだからです。
+- `vgw2` は東京のカスタマーゲートウェイを `vgw` と共有するので、宣言を作らず、向こう側は `VpnGatewayVgw` です。2 つ目の VPC からの接続は `SubnetApp2 -> VpnConnectionApp2 -> CustomerGatewayTokyo -> local(VpnGatewayVgw) -> Cidr192_168_0_0_16` で、宛先は `app` からの接続と同じ `Cidr192_168_0_0_16` です。
+- `partner` の 2 つの宛先は、どちらもホップが `VpcPeeringConnectionPartner` なので、キー `PeerVpcVpc0partner` 1 つにまとまります。`10.1.5.0/24` は写さず、`// note:` に残ります。
+- Transit Gateway の否定側を、state を書き換えて確かめました。アタッチメントの伝播を `false` にする、関連付けの属性を消す、Transit Gateway の経路表のリソースを足す、のどれでも、Transit Gateway をホップにする経路はなくなり、`// note:` が 1 つ出ます。
+- `// note:` には、Transit Gateway で終わる VPN `tgw`、VIF のない専用線 `os1`、BGP の `backup` と `ty2`、VPN ゲートウェイから伝播する `app["c"]` の経路表が並びます。
+
+実装は、この生成結果と `paths`、`cuts` を再現するテストを持ちます。`drift` は、hybrid の state を次のように書き換えて、ちょうど次の診断が出ることを確かめます。
+
+| state の書き換え | 診断 |
+|---|---|
+| `aws_vpn_connection.osaka` の静的経路から `172.16.0.0/12` を消す | `DriftMismatch` (`routes`) が `SubnetAppA` と `SubnetAppC` に 1 つずつ。`Cidr172_16_0_0_12` を運ぶ接続が証明できなくなり、モデルに残る `VpnConnectionOsaka` は静的経路の接続なので、足してよいホップでもない |
+| `aws_dx_connection.ty2` の `location` を `EqOS1` にする | `DriftMismatch` (`in`) が 1 つ |
+| `aws_ec2_transit_gateway_vpc_attachment.app` の `subnet_ids` から `app["c"]` を外す | `DriftMismatch` が 2 つ。Transit Gateway の `attaches` と、`SubnetAppC` の `routes` (ゾーン 1c にアタッチメントがなくなり、`VpcShared` へ届かない) |
+| `aws_vpn_connection.backup` を消す | `DriftMissing` が 1 つ |
+
+モデルの `app["a"]` の経路の `Cidr192_168_0_0_16` に `VpnConnectionBackup` を足しても、食い違いになりません。`VpcPeeringConnectionData` を足すと `DriftMismatch` です。
+
+### T1 への波及
+
+- [shop.tf](../prototype/terraform/shop.tf) の state の生成結果が変わります。VPN ゲートウェイの接続が BGP の 1 本だけなので、`192.168.0.0/16` の経路が `VpnConnectionOnprem` をホップに写り、VPN ゲートウェイ、カスタマーゲートウェイ、宛先 CIDR のネットワークと VPN の回線が加わります。VIF のない専用線 `ty2` は `// note:` に移ります。`samples/terraform` と、生成結果を固定するテストは、意図して更新します。
+- T1 の生成結果で書いたモデルに `drift` をかけると、VPN 類が `DriftUnmodeled` になり、終了コード 1 になります。生成し直すか、宣言を足してください。
+- それ以外のモデルの出力は、1 バイトも変えません。
+
 ## 段階
 
 1. **T1 (実装済み):** 上の対応表、`import terraform`、`drift`、`terraform` の項目、文字列のエスケープ。
-2. **T2 ハイブリッドとリージョン間:** VPN ゲートウェイ、Site-to-Site VPN、Direct Connect、Transit Gateway、VPC ピアリング。宛先の CIDR をネットワークに対応させる規則を、ここで決めます。
+2. **T2 ハイブリッド接続と VPC 間:** [上の節](#t2-ハイブリッド接続と-vpc-間)。VPN ゲートウェイ、Site-to-Site VPN、Direct Connect、VPC ピアリング、Transit Gateway と、宛先の CIDR をネットワークに対応させる規則、項目 `cidr`。Transit Gateway で終わる VPN と専用線、Transit Gateway の独自の経路表は、T2 の後に回します。
 3. **T3 GCP:** `google_compute_network`、`google_compute_subnetwork`、`google_compute_router_nat` など。
 4. **T4 `plan` の読み込み:** 式を評価せずに参照を確定できる場合 (添字のない参照、`count.index` と `each.key` だけの添字) に限って、適用前の構成も読みます。確定できない参照はエラーにします。
 

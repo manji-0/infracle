@@ -58,7 +58,10 @@ def tf(r):
     return r["address"].replace('"', "'")
 
 
-class Gen:
+from hybrid import Hybrid
+
+
+class Gen(Hybrid):
     def __init__(self, state):
         self.s = state
         self.lines = []
@@ -67,6 +70,10 @@ class Gen:
         self.zones = {}
         self.used = set()
         self.notes = []
+        self.locations = {}
+        self.imports = set()
+        self.hybrid_networks = []
+        self.hybrid_decls = []
 
     def name(self, r):
         return self.names[r["address"]]
@@ -109,6 +116,7 @@ class Gen:
             if v.get("route_table_id") in routes:
                 routes[v["route_table_id"]].append(self.route_entry(v))
 
+        self.prepare_hybrid()
         public = set()  # subnets with a route to an internet gateway
         body = []
         for sn in subnets:
@@ -135,6 +143,8 @@ class Gen:
             out.append(f'const {n}: Region = {{ label: "{reg}" }}')
         for az, (n, reg) in sorted(self.zones.items()):
             out.append(f'const {n}: Zone = {{ label: "{az}", in: {reg} }}')
+        for loc, n in sorted(self.locations.items()):
+            out.append(f'const {n}: Domain = {{ label: "{loc}" }}')
         if igws:
             keys = ", ".join(f"{p}: {self.name(igws[0])}" for p in sorted(public))
             rt = f", routes: {{ {keys} }}" if keys else ""
@@ -145,6 +155,7 @@ class Gen:
                                                      f'terraform: "{tf(vpc)}"']))
             self.used.add(vpc["address"])
         out += body
+        out += self.hybrid_networks
         for g in igws:
             vpc = self.s.by_id.get(g["values"].get("vpc_id"))
             att = [self.name(vpc), "Internet"] if vpc else ["Internet"]
@@ -163,6 +174,7 @@ class Gen:
             eip = self.s.by_id.get(n["values"].get("allocation_id"))
             if eip:
                 self.used.add(eip["address"])  # the NAT gateway's address, not a failure point
+        out += self.hybrid_decls
         out += self.compute()
         out += self.notes_text()
         return out
@@ -176,6 +188,12 @@ class Gen:
         return (cidr, None, None)
 
     def route_table(self, sn, rid, entries):
+        if rid is not None:
+            rt = next(r for r in self.s.of_type("aws_route_table") if r["values"]["id"] == rid)
+            for g in sorted(set(rt["values"].get("propagating_vgws") or []) | self.propagated.get(rid, set())):
+                gw = self.s.by_id.get(g)
+                self.notes.append(f"{tf(sn)}: routes propagated from {gw['address'] if gw else g} "
+                                  "are not in the state; write their keys by hand")
         if rid is None:
             self.notes.append(f"{tf(sn)}: no route table association; the VPC main route table "
                               "is not in the state, so the subnet has no routes")
@@ -186,6 +204,12 @@ class Gen:
             if target is None:
                 self.notes.append(f"{tf(sn)}: route {cidr} -> {raw}: target not in the state")
                 continue
+            if target["type"] in ("aws_vpn_gateway", "aws_vpc_peering_connection",
+                                  "aws_ec2_transit_gateway"):
+                kh = self.hybrid_route(sn, cidr, target)
+                if kh:
+                    keys.append(kh)
+                continue
             if target["type"] not in ("aws_internet_gateway", "aws_nat_gateway"):
                 self.notes.append(f"{tf(sn)}: route {cidr} -> {target['address']}: "
                                   f"{target['type']} is not modeled yet")
@@ -195,6 +219,19 @@ class Gen:
                 continue
             keys.append(f"default: {self.name(target)}")
             public = public or target["type"] == "aws_internet_gateway"
+        # Two routes may name one key (two destinations behind a peer VPC outside the state).
+        # The same hops are written once; different hops cannot be told apart, so neither is.
+        merged = {}
+        for k in keys:
+            name, hops = k.split(": ", 1)
+            merged.setdefault(name, []).append(hops)
+        out = []
+        for name, hs in merged.items():
+            if len(set(hs)) == 1:
+                out.append(f"{name}: {hs[0]}")
+            else:
+                self.notes.append(f"{tf(sn)}: routes to {name} go by different hops; neither is written")
+        keys = out
         return (f"routes: {{ {', '.join(keys)} }}" if keys else None), public
 
     def compute(self):
@@ -225,6 +262,7 @@ class Gen:
                 fields.append(f"fulfils: [{', '.join(member_of[i['address']])}]")
             fields.append(f'terraform: "{tf(i)}"')
             out.append(self.const(i, "Ec2Instance", fields))
+            self.imports.add("Ec2Instance")
             self.used.add(i["address"])
         for lb in s.of_type("aws_lb"):
             sns = [s.by_id[x] for x in lb["values"].get("subnets") or [] if x in s.by_id]
@@ -247,6 +285,7 @@ class Gen:
                                   "not an upper bound; meetsRto reads it as one, so replace it "
                                   "with a bound you can stand behind")
                 role = self.name(db)
+                self.imports.add("RdsMultiAz")
                 out.append(self.const(db, "RdsMultiAz", [f'label: "{tf(db)}"', "needs: 1",
                                                          "switchover: 120s", 'replication: "sync"',
                                                          f'terraform: "{tf(db)}"']))
@@ -271,6 +310,7 @@ class Gen:
                 if att:
                     f.append(f"attaches: [{att}]")
                 f.append(f'terraform: "{tf(db)}"')
+                self.imports.add("RdsSingleAz")
                 out.append(self.const(db, "RdsSingleAz", f))
             self.used.add(db["address"])
         return out
@@ -296,7 +336,7 @@ def main():
     g = Gen(state)
     body = g.run()
     print(f"// generated by tf_import.py from {sys.argv[1].split('/')[-1]}")
-    print('import { Ec2Instance, RdsMultiAz, RdsSingleAz } from "aws"')
+    print('import { ' + ", ".join(sorted(g.imports)) + ' } from "aws"')
     print()
     for line in body:
         print(line)
