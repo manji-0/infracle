@@ -16,16 +16,22 @@ pub enum Root {
     Service,
     Scenario,
     Property,
+    Network,
+    Link,
+    Flow,
 }
 
 impl Root {
-    pub const ALL: [Root; 6] = [
+    pub const ALL: [Root; 9] = [
         Root::Domain,
         Root::Component,
         Root::Role,
         Root::Service,
         Root::Scenario,
         Root::Property,
+        Root::Network,
+        Root::Link,
+        Root::Flow,
     ];
 
     /// The name of the built-in type, as written after `extends`.
@@ -37,6 +43,9 @@ impl Root {
             Root::Service => "Service",
             Root::Scenario => "Scenario",
             Root::Property => "Property",
+            Root::Network => "Network",
+            Root::Link => "Link",
+            Root::Flow => "Flow",
         }
     }
 
@@ -49,6 +58,9 @@ impl Root {
             Root::Service => "service",
             Root::Scenario => "scenario",
             Root::Property => "property",
+            Root::Network => "network",
+            Root::Link => "link",
+            Root::Flow => "flow",
         }
     }
 
@@ -60,6 +72,9 @@ impl Root {
             Root::Service => SERVICE,
             Root::Scenario => SCENARIO,
             Root::Property => PROPERTY,
+            Root::Network => NETWORK,
+            Root::Link => LINK,
+            Root::Flow => FLOW,
         }
     }
 
@@ -88,6 +103,8 @@ pub enum Shape {
     },
     /// The form of a property.
     Form,
+    /// The route table of a network: `{ OnPrem: [Dx1, Dx2], default: NatA }`.
+    Routes,
 }
 
 impl Shape {
@@ -98,12 +115,18 @@ impl Shape {
             Shape::Percent | Shape::Number => Some(Kind::Number),
             Shape::Duration => Some(Kind::Duration),
             Shape::Flag => Some(Kind::Boolean),
-            Shape::Relation { .. } | Shape::Form => None,
+            Shape::Relation { .. } | Shape::Form | Shape::Routes => None,
         }
     }
 
     pub fn is_relation(self) -> bool {
         matches!(self, Shape::Relation { .. })
+    }
+
+    /// Whether the value is names of declarations, read when the relations are, and so not
+    /// a literal a constraint or a default can hold.
+    pub fn is_read_with_relations(self) -> bool {
+        matches!(self, Shape::Relation { .. } | Shape::Routes)
     }
 }
 
@@ -161,8 +184,9 @@ const COMPONENT: &[FieldSpec] = &[
     field("retention", Shape::Duration),
     relation("in", &[Root::Domain], None),
     relation("fulfils", &[Root::Role], Some("primary")),
-    relation("requires", &[Root::Role], Some("soft")),
+    relation("requires", &[Root::Role, Root::Flow], Some("soft")),
     relation("backsUp", &[Root::Role], None),
+    relation("attaches", &[Root::Network], None),
 ];
 
 const ROLE: &[FieldSpec] = &[
@@ -175,7 +199,7 @@ const ROLE: &[FieldSpec] = &[
     field("fencing", Shape::Flag),
     field("replication", Shape::Words(&["sync", "async", "none"])),
     field("maxLag", Shape::Duration),
-    relation("requires", &[Root::Role], Some("soft")),
+    relation("requires", &[Root::Role, Root::Flow], Some("soft")),
 ];
 
 const SERVICE: &[FieldSpec] = &[
@@ -186,19 +210,60 @@ const SERVICE: &[FieldSpec] = &[
     field("rto", Shape::Duration),
     field("rpo", Shape::Duration),
     field("maxOutages", Shape::Number),
-    relation("requires", &[Root::Role], Some("soft")),
+    relation("requires", &[Root::Role, Root::Flow], Some("soft")),
 ];
 
 const SCENARIO: &[FieldSpec] = &[
     field("label", Shape::Text),
     field("description", Shape::Text),
     field("maxDetection", Shape::Duration),
-    relation("fails", &[Root::Domain, Root::Component], None),
-    relation("destroys", &[Root::Domain, Root::Component], None),
+    relation(
+        "fails",
+        &[Root::Domain, Root::Component, Root::Network, Root::Link],
+        None,
+    ),
+    relation(
+        "destroys",
+        &[Root::Domain, Root::Component, Root::Network, Root::Link],
+        None,
+    ),
     relation("corrupts", &[Root::Role], None),
 ];
 
 const PROPERTY: &[FieldSpec] = &[field("label", Shape::Text), field("holds", Shape::Form)];
+
+const NETWORK: &[FieldSpec] = &[
+    field("label", Shape::Text),
+    field("description", Shape::Text),
+    field("sla", Shape::Percent),
+    field("estimate", Shape::Percent),
+    field("mtbf", Shape::Duration),
+    field("mttr", Shape::Duration),
+    field("maxRepair", Shape::Duration),
+    relation("in", &[Root::Domain], None),
+    relation("partOf", &[Root::Network], None),
+    field("routes", Shape::Routes),
+];
+
+const LINK: &[FieldSpec] = &[
+    field("label", Shape::Text),
+    field("description", Shape::Text),
+    field("type", Shape::Text),
+    field("sla", Shape::Percent),
+    field("estimate", Shape::Percent),
+    field("mtbf", Shape::Duration),
+    field("mttr", Shape::Duration),
+    field("maxRepair", Shape::Duration),
+    relation("in", &[Root::Domain], None),
+    relation("between", &[Root::Network], None),
+];
+
+const FLOW: &[FieldSpec] = &[
+    field("label", Shape::Text),
+    field("description", Shape::Text),
+    relation("from", &[Root::Component, Root::Network], None),
+    relation("to", &[Root::Component, Root::Network], None),
+];
 
 /// The fields an `interface` may set on its own account, whatever its root: they describe the
 /// interface, are listed by `infracle presets`, and are never inherited.
@@ -269,7 +334,7 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// The built-in types: the six roots, and `Region` and `Zone` under `Domain`.
+    /// The built-in types: the nine roots, and `Region` and `Zone` under `Domain`.
     pub fn with_builtins() -> Registry {
         let mut r = Registry::default();
         for root in Root::ALL {

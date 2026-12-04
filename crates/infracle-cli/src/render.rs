@@ -537,19 +537,19 @@ fn blast_section(a: &Analysis, r: &BlastRadius, outcome: &mut Outcome, out: &mut
 fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
     let (head, span) = match &model.assertions[r.assertion] {
         Assertion::Survives {
-            service,
+            subject,
             scenario,
             span,
         } => (
             format!(
                 "survives({}, {})",
-                model.service(*service).name,
+                model.node_name(subject.node()),
                 model.scenario(*scenario).name
             ),
             *span,
         ),
         Assertion::Tolerates {
-            service,
+            subject,
             n,
             over,
             span,
@@ -558,7 +558,7 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
                 .as_ref()
                 .map_or(String::new(), |l| format!(".over(\"{l}\")"));
             (
-                format!("tolerates({}, {n}){over}", model.service(*service).name),
+                format!("tolerates({}, {n}){over}", model.node_name(subject.node())),
                 *span,
             )
         }

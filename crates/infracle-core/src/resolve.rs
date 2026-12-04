@@ -9,6 +9,7 @@
 use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::model::*;
+use crate::network;
 use crate::num::{parse_decimal, parse_hours, parse_percent, Ratio};
 use crate::presets::{self, Module};
 use crate::types::{
@@ -78,6 +79,7 @@ pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, 
     for c in &consts {
         r.relations(c);
     }
+    r.finish_networks();
     for file in &files {
         for item in &file.items {
             match item {
@@ -109,6 +111,9 @@ struct Resolver {
     failed_imports: HashSet<String>,
     /// The declarations whose type is `Property`, by the span of their name.
     properties: HashSet<Span>,
+    /// A field the network checks read (`routes`, `partOf`, `between`, `from`, `to`) had an
+    /// error. The paths of the flows are not searched then.
+    network_broken: bool,
 }
 
 #[derive(Clone)]
@@ -163,7 +168,15 @@ const RESERVED: [&str; 4] = ["Duration", "number", "string", "boolean"];
 const PARTITION: &str = "partition";
 /// The forms of a property.
 const FORMS: [&str; 3] = ["singleActive", "always", "recovers"];
-const STATE_KINDS: &[Root] = &[Root::Domain, Root::Component, Root::Role, Root::Service];
+const STATE_KINDS: &[Root] = &[
+    Root::Domain,
+    Root::Component,
+    Root::Role,
+    Root::Service,
+    Root::Network,
+    Root::Link,
+    Root::Flow,
+];
 
 /// The spellings of the earlier notation, and what replaced them.
 const OLD_FIELDS: [(&str, &str); 8] = [
@@ -240,6 +253,7 @@ impl Resolver {
             poisoned: HashSet::new(),
             failed_imports: HashSet::new(),
             properties: HashSet::new(),
+            network_broken: false,
         }
     }
 
@@ -582,6 +596,14 @@ impl Resolver {
             };
             match field {
                 Field::Default(_, value) => {
+                    if spec.shape == Shape::Routes {
+                        self.err(
+                            Code::InvalidClause,
+                            id.span,
+                            "`routes` is set by a declaration; an interface gives no route table",
+                        );
+                        continue;
+                    }
                     if spec.shape.is_relation() {
                         self.err(
                             Code::InvalidClause,
@@ -757,6 +779,14 @@ impl Resolver {
                 );
                 None
             }
+            (Shape::Routes, _) => {
+                self.err(
+                    Code::ConstraintViolation,
+                    ty.span(),
+                    format!("`{name}` is a route table; it takes no constraint"),
+                );
+                None
+            }
             (shape, TypeExpr::Named(id)) => {
                 let kind = shape.kind().expect("a value field has a kind").word();
                 self.err(
@@ -905,7 +935,7 @@ impl Resolver {
         let mut rejected = HashSet::new();
         for (id, value) in &c.fields {
             let name = id.name.as_str();
-            if name == "from" {
+            if name == "from" && root.field("from").is_none() {
                 self.err(
                     Code::OldForm,
                     id.span,
@@ -949,7 +979,7 @@ impl Resolver {
                 );
                 continue;
             }
-            if spec.shape.is_relation() {
+            if spec.shape.is_read_with_relations() {
                 continue;
             }
             if let Some(k) = entry.constraint(name) {
@@ -1111,6 +1141,7 @@ impl Resolver {
                     figures: self.figures(c, true),
                     placed: Vec::new(),
                     requires: Vec::new(),
+                    attaches: Vec::new(),
                     backup_interval_hours: self.hours(c, "backupInterval", false),
                     max_restore_hours: self.hours(c, "maxRestore", false),
                     retention_hours: self.hours(c, "retention", false),
@@ -1191,6 +1222,51 @@ impl Resolver {
                 };
                 self.model.scenarios.push(scenario);
                 Node::Scenario(ScenarioId(self.model.scenarios.len() as u32 - 1))
+            }
+            Root::Network => {
+                if name == "default" {
+                    self.err(
+                        Code::InvalidClause,
+                        span,
+                        "`default` is the route key for every destination; a network cannot be named so",
+                    );
+                }
+                let network = Network {
+                    name: name.clone(),
+                    label,
+                    span,
+                    figures: self.figures(c, true),
+                    placed: Vec::new(),
+                    part_of: None,
+                    routes: Vec::new(),
+                };
+                self.model.networks.push(network);
+                Node::Network(NetworkId(self.model.networks.len() as u32 - 1))
+            }
+            Root::Link => {
+                let link = Link {
+                    name: name.clone(),
+                    label,
+                    span,
+                    ty: self.word(c, "type", None),
+                    figures: self.figures(c, true),
+                    placed: Vec::new(),
+                    between: None,
+                };
+                self.model.links.push(link);
+                Node::Link(LinkId(self.model.links.len() as u32 - 1))
+            }
+            Root::Flow => {
+                let flow = Flow {
+                    name: name.clone(),
+                    label,
+                    span,
+                    from: None,
+                    to: None,
+                    paths: Vec::new(),
+                };
+                self.model.flows.push(flow);
+                Node::Flow(FlowId(self.model.flows.len() as u32 - 1))
             }
             Root::Property => unreachable!("a property is not a node"),
         }
@@ -1374,6 +1450,12 @@ impl Resolver {
             let Some(spec) = entry.root.field(&id.name) else {
                 continue;
             };
+            if spec.shape == Shape::Routes {
+                if seen.insert(id.name.as_str()) {
+                    self.routes(subject, value);
+                }
+                continue;
+            }
             let Shape::Relation { to, word } = spec.shape else {
                 continue;
             };
@@ -1384,6 +1466,131 @@ impl Resolver {
             let constraint = entry.constraint(&id.name).cloned();
             self.relation(subject, id, &items, to, constraint.as_ref(), &entry.name);
         }
+        let required: &[&str] = match subject {
+            Node::Link(_) => &["between"],
+            Node::Flow(_) => &["from", "to"],
+            _ => &[],
+        };
+        for name in required {
+            if !seen.contains(name) {
+                self.network_broken = true;
+                self.err(
+                    Code::MissingField,
+                    c.id.span,
+                    format!("`{}` needs `{name}`", c.id.name),
+                );
+            }
+        }
+    }
+
+    /// The route table of a network: `{ OnPrem: [Dx1, Dx2], default: NatA }`. A key is a
+    /// network or `default`, and each is given once; a hop is a component or a link.
+    fn routes(&mut self, subject: Node, value: &Value) {
+        let Node::Network(n) = subject else { return };
+        let ValueKind::Object(entries) = &value.kind else {
+            self.network_broken = true;
+            self.err(
+                Code::InvalidClause,
+                value.span,
+                "`routes` takes a route table such as `{ default: NatA, OnPrem: [Dx1, Dx2] }`",
+            );
+            return;
+        };
+        let mut routes: Vec<Route> = Vec::new();
+        for (key, hops) in entries {
+            let route_key = if key.name == "default" {
+                Some(RouteKey::Default)
+            } else {
+                match self.node(&Arg::Ident(key.clone()), &[Root::Network]) {
+                    Some(Node::Network(k)) => Some(RouteKey::Network(k)),
+                    _ => None,
+                }
+            };
+            let Some(route_key) = route_key else {
+                self.network_broken = true;
+                continue;
+            };
+            if routes.iter().any(|r| r.key == route_key) {
+                self.network_broken = true;
+                self.err(
+                    Code::InvalidClause,
+                    key.span,
+                    format!(
+                        "`{}` has a route for `{}` twice",
+                        self.model.node_name(subject),
+                        key.name
+                    ),
+                );
+                continue;
+            }
+            let hops = self.hops(hops);
+            if hops.is_empty() {
+                self.network_broken = true;
+                continue;
+            }
+            routes.push(Route {
+                key: route_key,
+                span: key.span,
+                hops,
+            });
+        }
+        self.model.networks[n.index()].routes = routes;
+    }
+
+    /// The hops of one route entry: a name, or a list of names, each a component or a link.
+    fn hops(&mut self, value: &Value) -> Vec<RouteHop> {
+        let list: Vec<&Value> = match &value.kind {
+            ValueKind::List(vs) => vs.iter().collect(),
+            _ => vec![value],
+        };
+        let mut out: Vec<RouteHop> = Vec::new();
+        for v in &list {
+            let ValueKind::Name(name) = &v.kind else {
+                self.network_broken = true;
+                self.err(
+                    Code::InvalidClause,
+                    v.span,
+                    "a route takes a component or a link, or a list of them, as in `OnPrem: [Dx1, Dx2]`",
+                );
+                continue;
+            };
+            let ident = Ident {
+                name: name.clone(),
+                span: v.span,
+            };
+            let hop = match self.node(&Arg::Ident(ident), &[Root::Component, Root::Link]) {
+                Some(Node::Component(c)) => Hop::Component(c),
+                Some(Node::Link(l)) => Hop::Link(l),
+                _ => {
+                    self.network_broken = true;
+                    continue;
+                }
+            };
+            if out.iter().any(|h| h.hop == hop) {
+                self.network_broken = true;
+                self.err(
+                    Code::InvalidClause,
+                    v.span,
+                    format!("`{name}` is listed twice in one route"),
+                );
+                continue;
+            }
+            out.push(RouteHop { hop, span: v.span });
+        }
+        if list.is_empty() {
+            self.network_broken = true;
+            self.err(
+                Code::InvalidClause,
+                value.span,
+                "a route needs at least one hop",
+            );
+        }
+        out
+    }
+
+    /// Checks the networks against each other and finds the paths of every flow.
+    fn finish_networks(&mut self) {
+        network::finish(&mut self.model, &mut self.diags, self.network_broken);
     }
 
     /// The names in the value of a relation field: one name, or a list of them, each possibly
@@ -1517,9 +1724,13 @@ impl Resolver {
             }
             (subject, "requires") => {
                 for (target, item) in self.targets(field, items, kinds, constraint, owner) {
-                    let Node::Role(target) = target else { continue };
+                    let target = match target {
+                        Node::Role(r) => Target::Role(r),
+                        Node::Flow(f) => Target::Flow(f),
+                        _ => continue,
+                    };
                     let dep = Dep {
-                        target: Target::Role(target),
+                        target,
                         soft: item.word.is_some(),
                         span: item.span,
                     };
@@ -1561,11 +1772,98 @@ impl Resolver {
                     }
                 }
             }
+            (Node::Network(n), "in") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Domain(domain) = target {
+                        self.model.networks[n.index()].placed.push(domain);
+                    }
+                }
+            }
+            (Node::Link(l), "in") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Domain(domain) = target {
+                        self.model.links[l.index()].placed.push(domain);
+                    }
+                }
+            }
+            (Node::Component(c), "attaches") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Network(n) = target {
+                        self.model.components[c.index()].attaches.push(n);
+                    }
+                }
+            }
+            (Node::Network(n), "partOf") => {
+                let targets = self.targets(field, items, kinds, constraint, owner);
+                if items.len() != 1 || targets.len() != 1 {
+                    self.network_broken = true;
+                }
+                if items.len() > 1 {
+                    self.err(
+                        Code::InvalidClause,
+                        items[1].span,
+                        "`partOf` takes one network",
+                    );
+                } else if let Some((Node::Network(parent), _)) = targets.first() {
+                    self.model.networks[n.index()].part_of = Some(*parent);
+                }
+            }
+            (Node::Link(l), "between") => {
+                let targets = self.targets(field, items, kinds, constraint, owner);
+                let ends: Vec<NetworkId> = targets
+                    .iter()
+                    .filter_map(|(t, _)| match t {
+                        Node::Network(n) => Some(*n),
+                        _ => None,
+                    })
+                    .collect();
+                if items.len() != 2 {
+                    self.err(
+                        Code::InvalidClause,
+                        field.span,
+                        "`between` takes the two networks the link joins",
+                    );
+                }
+                match ends[..] {
+                    [a, b] if items.len() == 2 => {
+                        self.model.links[l.index()].between = Some((a, b));
+                    }
+                    _ => self.network_broken = true,
+                }
+            }
+            (Node::Flow(f), name @ ("from" | "to")) => {
+                let targets = self.targets(field, items, kinds, constraint, owner);
+                if items.len() != 1 {
+                    self.err(
+                        Code::InvalidClause,
+                        field.span,
+                        format!("`{name}` takes one component or network"),
+                    );
+                }
+                let end = match targets.first() {
+                    Some((Node::Component(c), _)) if items.len() == 1 => {
+                        Some(Endpoint::Component(*c))
+                    }
+                    Some((Node::Network(n), _)) if items.len() == 1 => Some(Endpoint::Network(*n)),
+                    _ => None,
+                };
+                if end.is_none() {
+                    self.network_broken = true;
+                }
+                let flow = &mut self.model.flows[f.index()];
+                if name == "from" {
+                    flow.from = end;
+                } else {
+                    flow.to = end;
+                }
+            }
             (Node::Scenario(s), name @ ("fails" | "destroys")) => {
                 for (target, _) in self.targets(field, items, kinds, constraint, owner) {
                     let basic = match target {
                         Node::Domain(d) => Basic::Domain(d),
                         Node::Component(c) => Basic::Component(c),
+                        Node::Network(n) => Basic::Network(n),
+                        Node::Link(l) => Basic::Link(l),
                         _ => continue,
                     };
                     let scenario = &mut self.model.scenarios[s.index()];
@@ -1699,19 +1997,19 @@ impl Resolver {
                 }
             }
             "survives" => {
-                if let (Some(Node::Service(service)), Some(Node::Scenario(scenario))) = (
-                    self.node(&call.args[0], &[Root::Service]),
+                if let (Some(subject), Some(Node::Scenario(scenario))) = (
+                    self.subject(&call.args[0]),
                     self.node(&call.args[1], &[Root::Scenario]),
                 ) {
                     self.model.assertions.push(Assertion::Survives {
-                        service,
+                        subject,
                         scenario,
                         span: p.span,
                     });
                 }
             }
             _ => {
-                let service = self.node(&call.args[0], &[Root::Service]);
+                let subject = self.subject(&call.args[0]);
                 let n = match &call.args[1] {
                     Arg::Num { text, .. } if !text.contains('.') => text.parse::<u32>().ok(),
                     _ => None,
@@ -1728,7 +2026,7 @@ impl Resolver {
                     .iter()
                     .find(|c| c.name.name == "over" && c.args.len() == 1)
                     .and_then(|c| self.level_arg(&c.args[0]));
-                if let (Some(Node::Service(service)), Some(n)) = (service, n) {
+                if let (Some(subject), Some(n)) = (subject, n) {
                     if let Some((level, span)) = &over {
                         if !self.has_level(level) {
                             self.err(
@@ -1739,7 +2037,7 @@ impl Resolver {
                         }
                     }
                     self.model.assertions.push(Assertion::Tolerates {
-                        service,
+                        subject,
                         n,
                         over: over.map(|(level, _)| level),
                         span: p.span,
@@ -1970,6 +2268,15 @@ impl Resolver {
         self.node(&Arg::Ident(id.clone()), STATE_KINDS)
     }
 
+    /// The first argument of `survives` and `tolerates`: a service or a flow.
+    fn subject(&mut self, arg: &Arg) -> Option<Subject> {
+        match self.node(arg, &[Root::Service, Root::Flow])? {
+            Node::Service(s) => Some(Subject::Service(s)),
+            Node::Flow(f) => Some(Subject::Flow(f)),
+            _ => None,
+        }
+    }
+
     fn arity(&mut self, call: &Call, want: usize) -> bool {
         let ok = call.args.len() == want;
         if !ok {
@@ -2009,6 +2316,9 @@ impl Resolver {
             Node::Role(_) => Root::Role,
             Node::Service(_) => Root::Service,
             Node::Scenario(_) => Root::Scenario,
+            Node::Network(_) => Root::Network,
+            Node::Link(_) => Root::Link,
+            Node::Flow(_) => Root::Flow,
         };
         if roots.contains(&root) {
             Some(node)

@@ -192,8 +192,9 @@ impl Circuit {
     }
 }
 
-/// The nodes a contract folds away under `--basis sla`: the placement of a component with an
-/// `sla`, the members of a role with one. `None` when `n` carries no contract.
+/// The nodes a contract folds away under `--basis sla`: the placement of a component, a link
+/// or a network with an `sla`, the members of a role with one. `None` when `n` carries no
+/// contract.
 pub fn covered_by_contract(model: &Model, n: Node) -> Option<Vec<Node>> {
     match n {
         Node::Component(c) => {
@@ -208,6 +209,20 @@ pub fn covered_by_contract(model: &Model, n: Node) -> Option<Vec<Node>> {
             role.sla
                 .is_some()
                 .then(|| role.members.iter().map(|&c| Node::Component(c)).collect())
+        }
+        Node::Network(n) => {
+            let net = model.network(n);
+            net.figures
+                .sla
+                .is_some()
+                .then(|| net.placed.iter().map(|&d| Node::Domain(d)).collect())
+        }
+        Node::Link(l) => {
+            let link = model.link(l);
+            link.figures
+                .sla
+                .is_some()
+                .then(|| link.placed.iter().map(|&d| Node::Domain(d)).collect())
         }
         _ => None,
     }
@@ -249,6 +264,13 @@ impl Builder<'_> {
         of.sort();
         of.dedup();
         self.intern(Gate::And(of))
+    }
+
+    /// Up when at least one of `of` is. No path, no gate that is up.
+    fn any(&mut self, mut of: Vec<GateId>) -> GateId {
+        of.sort();
+        of.dedup();
+        self.intern(Gate::AtLeast { k: 1, of })
     }
 
     fn deps(&mut self, requires: &[Dep]) -> Vec<GateId> {
@@ -322,6 +344,41 @@ impl Builder<'_> {
             Node::Service(s) => {
                 let of = self.deps(&model.service(s).requires);
                 self.and(of)
+            }
+            Node::Network(n) => {
+                let net = model.network(n);
+                let mut of = Vec::new();
+                if net.has_event() {
+                    of.push(self.event(Basic::Network(n)));
+                }
+                if !collapsed {
+                    of.extend(net.placed.iter().map(|&d| self.up(Node::Domain(d))));
+                }
+                // A contract covers the network's placement but not the network it is part of.
+                of.extend(net.part_of.map(|p| self.up(Node::Network(p))));
+                self.and(of)
+            }
+            Node::Link(l) => {
+                let link = model.link(l);
+                let mut of = vec![self.event(Basic::Link(l))];
+                if !collapsed {
+                    of.extend(link.placed.iter().map(|&d| self.up(Node::Domain(d))));
+                }
+                self.and(of)
+            }
+            Node::Flow(f) => {
+                // Up when some path is up. Paths share networks, hops and domains, so the
+                // paths are gates over the same events, never probabilities to multiply.
+                let paths: Vec<GateId> = model
+                    .flow(f)
+                    .paths
+                    .iter()
+                    .map(|path| {
+                        let of = path.elements().map(|e| self.up(e)).collect();
+                        self.and(of)
+                    })
+                    .collect();
+                self.any(paths)
             }
             Node::Scenario(_) => unreachable!("scenarios have no gate"),
         };

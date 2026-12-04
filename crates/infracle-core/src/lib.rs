@@ -8,6 +8,7 @@ pub mod diag;
 pub mod ids;
 pub mod loss;
 pub mod model;
+pub mod network;
 pub mod num;
 pub mod presets;
 pub mod recovery;

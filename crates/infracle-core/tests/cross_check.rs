@@ -656,6 +656,24 @@ impl Simulation<'_> {
                 members_up && self.hard_up(&role.requires, t)
             }
             Node::Service(s) => self.hard_up(&m.service(s).requires, t),
+            Node::Network(n) => {
+                let net = m.network(n);
+                self.own_up(Basic::Network(n), t)
+                    && net.placed.iter().all(|&d| self.up(Node::Domain(d), t))
+                    && net.part_of.is_none_or(|p| self.up(Node::Network(p), t))
+            }
+            Node::Link(l) => {
+                self.own_up(Basic::Link(l), t)
+                    && m.link(l)
+                        .placed
+                        .iter()
+                        .all(|&d| self.up(Node::Domain(d), t))
+            }
+            Node::Flow(f) => m
+                .flow(f)
+                .paths
+                .iter()
+                .any(|p| p.elements().all(|e| self.up(e, t))),
             Node::Scenario(_) => true,
         }
     }

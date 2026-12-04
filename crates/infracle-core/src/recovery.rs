@@ -238,6 +238,27 @@ impl<'a> Solver<'a> {
                 self.hard(&m.service(s).requires, &mut candidates);
                 largest(candidates)
             }
+            Node::Network(n) => {
+                let net = m.network(n);
+                if net.has_event() {
+                    candidates.push((self.own(Basic::Network(n)), Cause::Repair, 0));
+                }
+                for &d in &net.placed {
+                    candidates.push(self.input(Node::Domain(d)));
+                }
+                if let Some(p) = net.part_of {
+                    candidates.push(self.input(Node::Network(p)));
+                }
+                largest(candidates)
+            }
+            Node::Link(l) => {
+                candidates.push((self.own(Basic::Link(l)), Cause::Repair, 0));
+                for &d in &m.link(l).placed {
+                    candidates.push(self.input(Node::Domain(d)));
+                }
+                largest(candidates)
+            }
+            Node::Flow(f) => self.flow(f),
             Node::Scenario(_) => (Time::zero(), Cause::Nothing, 0),
         };
         // A time of 0 has no cause to name, whichever input reached it.
@@ -287,6 +308,23 @@ impl<'a> Solver<'a> {
             self.restored.insert(r, best.clone());
         }
         best
+    }
+
+    /// The earliest path of a flow: each path is back when the last of its elements is, and
+    /// the flow when its first path is. Of equal ones the shorter chain wins, then the first.
+    fn flow(&mut self, f: FlowId) -> Entry {
+        let mut best: Option<Entry> = None;
+        for path in &self.model.flow(f).paths {
+            let inputs: Vec<Entry> = path.elements().map(|e| self.input(e)).collect();
+            let candidate = largest(inputs);
+            if best
+                .as_ref()
+                .is_none_or(|b| candidate.0 < b.0 || (candidate.0 == b.0 && candidate.2 < b.2))
+            {
+                best = Some(candidate);
+            }
+        }
+        best.unwrap_or((Time::Never, Cause::Nothing, 0))
     }
 
     /// `n` as a candidate for the node above it.
@@ -353,7 +391,9 @@ impl<'a> Solver<'a> {
                     let basic = match n {
                         Node::Domain(d) => Basic::Domain(d),
                         Node::Component(c) => Basic::Component(c),
-                        _ => unreachable!("only a domain or a component repairs itself"),
+                        Node::Network(n) => Basic::Network(n),
+                        Node::Link(l) => Basic::Link(l),
+                        _ => unreachable!("only an event repairs itself"),
                     };
                     return Path {
                         steps,

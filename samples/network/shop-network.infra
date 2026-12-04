@@ -1,0 +1,62 @@
+// expect: slo Shop unmet; survives(PayA, LoseAz1) unmet; survives(UserIn, LoseAz1) met; tolerates(LedgerA, 1) unmet
+// The network layer of docs/network.md: a VPC with public and private subnets, the Internet,
+// an on-premises LAN, and two dedicated circuits that both end at one location (TY2).
+// Each Flow is a connection, a "pipe", between two endpoints; its availability is the OR of its
+// paths, computed over the basic events once, so the shared zone Az1 and the shared location TY2
+// are counted once. PrivateB is left without the circuits, which are not attached to it.
+module shop.network
+
+// ---- fault domains ----------------------------------------------------------------------
+const Tokyo: Region = { label: "ap-northeast-1", mtbf: 43800h, mttr: 2h }
+const Az1: Zone = { label: "ap-northeast-1a", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const Az2: Zone = { label: "ap-northeast-1c", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const TY2: Region = { label: "Direct Connect (TY2)", mtbf: 17520h, mttr: 6h }
+
+// ---- networks ---------------------------------------------------------------------------
+const Internet: Network = { label: "インターネット", estimate: 99.99,
+  routes: { PublicA: Igw, PublicB: Igw } }
+const Vpc: Network = { label: "shop VPC", in: Tokyo }
+const PublicA: Network = { label: "public (1a)", in: Az1, partOf: Vpc, routes: { default: Igw } }
+const PublicB: Network = { label: "public (1c)", in: Az2, partOf: Vpc, routes: { default: Igw } }
+const PrivateA: Network = { label: "private (1a)", in: Az1, partOf: Vpc,
+  routes: { default: NatA, OnPrem: [Dx1, Dx2] } }
+const PrivateB: Network = { label: "private (1c)", in: Az2, partOf: Vpc,
+  routes: { default: NatB } }
+const OnPrem: Network = { label: "社内 LAN", routes: { Vpc: [Dx1, Dx2] } }
+
+// ---- links ------------------------------------------------------------------------------
+const Dx1: Link = { label: "専用線 1 (TY2)", type: "directconnect", mtbf: 4380h, mttr: 4h, in: TY2,
+  between: [PrivateA, OnPrem] }
+const Dx2: Link = { label: "専用線 2 (TY2)", type: "directconnect", mtbf: 4380h, mttr: 4h, in: TY2,
+  between: [PrivateA, OnPrem] }
+
+// ---- components -------------------------------------------------------------------------
+const Igw: Component = { label: "internet gateway", type: "igw", estimate: 99.999, in: Tokyo,
+  attaches: [Vpc, Internet] }
+const NatA: Component = { label: "NAT (1a)", type: "nat", mtbf: 4000h, mttr: 30m, in: Az1,
+  attaches: [PublicA] }
+const NatB: Component = { label: "NAT (1c)", type: "nat", mtbf: 4000h, mttr: 30m, in: Az2,
+  attaches: [PublicB] }
+const Lb: Component = { label: "ALB", type: "lb", in: Tokyo, attaches: [PublicA, PublicB] }
+const App1: Component = { label: "app (1a)", type: "vm", in: Az1, attaches: [PrivateA] }
+const App2: Component = { label: "app (1c)", type: "vm", in: Az2, attaches: [PrivateB] }
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+  attaches: [Internet] }
+const Ledger: Component = { label: "台帳 (社内)", type: "onprem", scope: "external",
+  attaches: [OnPrem] }
+
+// ---- flows ------------------------------------------------------------------------------
+const UserIn: Flow = { label: "利用者 → ALB", from: Internet, to: Lb }
+const PayA: Flow = { label: "app (1a) → 決済", from: App1, to: PayGw }
+const PayB: Flow = { label: "app (1c) → 決済", from: App2, to: PayGw }
+const LedgerA: Flow = { label: "app (1a) → 台帳 (社内)", from: App1, to: Ledger }
+
+// ---- service and assertions ---------------------------------------------------------------
+const Shop: Service = { label: "shop", slo: 99.99, window: 30d,
+  requires: [UserIn, PayA, LedgerA] }
+
+const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }
+
+survives(PayA, LoseAz1)
+survives(UserIn, LoseAz1)
+tolerates(LedgerA, 1)

@@ -48,6 +48,16 @@ pub enum Code {
     UnusedBackupClause,
     VacuousScenario,
     UnusedInterface,
+    /// A flow has no path from its start to its end.
+    Unreachable,
+    /// A component a route or a flow uses has no `attaches`.
+    NotAttached,
+    /// A route sends through a link that is not attached to the network or any it is part of.
+    LinkNotAttached,
+    /// Networks are `partOf` each other in a cycle.
+    PartOfCycle,
+    /// A flow has more paths than the limit.
+    PathLimit,
 }
 
 impl Code {

@@ -4,7 +4,7 @@ use crate::circuit::{Basis, Circuit, SoftMode};
 use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::stopped_events;
-use crate::model::{Model, Node, Replication, Role};
+use crate::model::{Endpoint, Hop, Model, Node, Replication, Role};
 use std::collections::HashSet;
 
 /// A model that passed every check an analysis relies on. Warnings may remain.
@@ -92,11 +92,30 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         .iter()
         .flat_map(|r| r.backups.iter().copied())
         .collect();
-    // A component that only stores backups of a role is used too.
+    // A component that only stores backups of a role is used too, and so is one that a route
+    // table sends traffic through or that a flow starts or ends at.
     let fulfilled: HashSet<ComponentId> = model
         .roles
         .iter()
         .flat_map(|r| r.members.iter().chain(&r.backups).copied())
+        .chain(model.networks.iter().flat_map(|n| {
+            n.routes
+                .iter()
+                .flat_map(|r| &r.hops)
+                .filter_map(|h| match h.hop {
+                    Hop::Component(c) => Some(c),
+                    Hop::Link(_) => None,
+                })
+        }))
+        .chain(model.flows.iter().flat_map(|f| {
+            [f.from, f.to]
+                .into_iter()
+                .flatten()
+                .filter_map(|e| match e {
+                    Endpoint::Component(c) => Some(c),
+                    Endpoint::Network(_) => None,
+                })
+        }))
         .collect();
     for (i, c) in model.components.iter().enumerate() {
         if c.placed.is_empty() && c.scope.is_none() {
@@ -215,9 +234,14 @@ fn replication(role: &Role) -> Option<Diagnostic> {
 /// basis is used: it is judged against the full structure, soft dependencies included.
 fn vacuous_scenarios(model: &Model) -> Vec<Diagnostic> {
     let circuit = Circuit::build_unchecked(model, Basis::Estimate, SoftMode::SoftAsHard);
+    // A scenario that only a flow depends on is not vacuous: `survives(Flow, ...)` reads it.
     let mut touched = HashSet::new();
-    for s in model.service_ids() {
-        for e in circuit.support(circuit.root(Node::Service(s))) {
+    let roots = model
+        .service_ids()
+        .map(Node::Service)
+        .chain(model.flow_ids().map(Node::Flow));
+    for root in roots {
+        for e in circuit.support(circuit.root(root)) {
             touched.insert(circuit.event_node(e));
         }
     }
@@ -242,7 +266,8 @@ fn vacuous_scenarios(model: &Model) -> Vec<Diagnostic> {
         .collect()
 }
 
-/// The nodes a node's stopping depends on: parents, placement, membership and `requires`.
+/// The nodes a node's stopping depends on: parents, placement, membership, `requires`, and for
+/// a flow what its paths cross.
 fn edges(model: &Model, n: Node) -> Vec<Node> {
     match n {
         Node::Domain(d) => model
@@ -274,6 +299,26 @@ fn edges(model: &Model, n: Node) -> Vec<Node> {
             .map(|d| d.target.node())
             .collect(),
         Node::Scenario(_) => Vec::new(),
+        Node::Network(n) => {
+            let net = model.network(n);
+            net.placed
+                .iter()
+                .map(|&d| Node::Domain(d))
+                .chain(net.part_of.map(Node::Network))
+                .collect()
+        }
+        Node::Link(l) => model
+            .link(l)
+            .placed
+            .iter()
+            .map(|&d| Node::Domain(d))
+            .collect(),
+        Node::Flow(f) => model
+            .flow(f)
+            .paths
+            .iter()
+            .flat_map(|p| p.elements())
+            .collect(),
     }
 }
 

@@ -1,0 +1,383 @@
+//! Routes and paths: how a flow gets from its start to its end (docs/network.md#経路の選び方).
+//!
+//! This is the only place that reads route tables. [`finish`] runs once, at the end of name
+//! resolution, and stores every flow's simple paths in the model; the circuit, the recovery
+//! time, the dependency check and `infracle paths` all read those paths and never route.
+
+use crate::diag::{Code, Diagnostic};
+use crate::ids::*;
+use crate::model::*;
+use std::collections::{BTreeSet, HashSet};
+
+/// The most paths one flow may have. A flow with more is an error.
+pub const PATH_LIMIT: usize = 1024;
+
+/// `n`, the network it is part of, and so on up. `finish` breaks every `partOf` cycle before
+/// anything calls this.
+pub fn ancestors_or_self(model: &Model, n: NetworkId) -> Vec<NetworkId> {
+    let mut out = vec![n];
+    let mut at = n;
+    while let Some(parent) = model.network(at).part_of {
+        out.push(parent);
+        at = parent;
+    }
+    out
+}
+
+/// How deep `n` is in the `partOf` tree: 1 for a network that is part of none.
+fn depth(model: &Model, n: NetworkId) -> usize {
+    ancestors_or_self(model, n).len()
+}
+
+/// What a network does with traffic bound for a destination network.
+#[derive(Clone, Copy, Debug)]
+pub enum Choice<'m> {
+    /// The network is the destination.
+    Deliver,
+    /// The two share an ancestor, whose fabric carries the traffic straight to the
+    /// destination. The ancestor is the deepest one they share.
+    Local(NetworkId),
+    /// The network's route table sends it through these hops.
+    Route(&'m Route),
+}
+
+/// The entry `at` uses for traffic bound for `dest`: among the local route and the entries
+/// whose key is `dest` or a network `dest` is part of, the one whose key is deepest in the
+/// `partOf` tree, and `default` at depth 0. `None` when nothing fits.
+///
+/// No two candidates are as deep: a key that is `at` or one of its ancestors is an error, so
+/// the shared ancestor of the local route is never a key, and a key is written once.
+pub fn choose<'m>(model: &'m Model, at: NetworkId, dest: NetworkId) -> Option<Choice<'m>> {
+    if at == dest {
+        return Some(Choice::Deliver);
+    }
+    let mine = ancestors_or_self(model, at);
+    let theirs = ancestors_or_self(model, dest);
+    let mut best: Option<(usize, Choice<'m>)> = None;
+    let mut consider = |depth: usize, choice: Choice<'m>| {
+        if best.is_none_or(|(d, _)| depth > d) {
+            best = Some((depth, choice));
+        }
+    };
+    // The deepest ancestor of `dest` that `at` shares: the first of `theirs` that is in `mine`.
+    if let Some(&shared) = theirs.iter().find(|a| mine.contains(a)) {
+        consider(depth(model, shared), Choice::Local(shared));
+    }
+    for route in &model.network(at).routes {
+        match route.key {
+            RouteKey::Default => consider(0, Choice::Route(route)),
+            RouteKey::Network(k) if theirs.contains(&k) => {
+                consider(depth(model, k), Choice::Route(route))
+            }
+            RouteKey::Network(_) => {}
+        }
+    }
+    best.map(|(_, choice)| choice)
+}
+
+/// Where a packet that goes through `hop` from network `from` comes out: a component carries
+/// it to every network it is on but `from`, and a link to its other end. A link's end is
+/// `from` or a network `from` is part of; `finish` rejects a route through any other link.
+fn next_networks(model: &Model, hop: Hop, from: NetworkId) -> Vec<NetworkId> {
+    match hop {
+        Hop::Component(c) => model
+            .component(c)
+            .attaches
+            .iter()
+            .copied()
+            .filter(|&m| m != from)
+            .collect(),
+        Hop::Link(l) => {
+            let Some((a, b)) = model.link(l).between else {
+                return Vec::new();
+            };
+            let here = ancestors_or_self(model, from);
+            if here.contains(&a) {
+                vec![b]
+            } else if here.contains(&b) {
+                vec![a]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+}
+
+/// Every simple path between two ends, and where the search ran out.
+#[derive(Debug, Default)]
+pub struct Found {
+    pub paths: Vec<Path>,
+    /// The networks where no entry fit, or every way on led back to a network already crossed.
+    pub dead_ends: BTreeSet<NetworkId>,
+    /// There are more than [`PATH_LIMIT`] paths. `paths` holds the first ones.
+    pub over_limit: bool,
+}
+
+/// Every simple path from `from` to `to`, for each pair of a network `from` is on and one `to`
+/// is on, found by following the route tables from the start until the destination is
+/// reached. A path never crosses a network twice.
+pub fn find_paths(model: &Model, from: Endpoint, to: Endpoint) -> Found {
+    let mut walker = Walker {
+        model,
+        target: NetworkId(0),
+        found: Found::default(),
+    };
+    let targets = model.endpoint_networks(to);
+    for start in model.endpoint_networks(from) {
+        for &target in &targets {
+            walker.target = target;
+            walker.walk(&mut vec![start], &mut Vec::new());
+        }
+    }
+    walker.found
+}
+
+struct Walker<'m> {
+    model: &'m Model,
+    target: NetworkId,
+    found: Found,
+}
+
+impl Walker<'_> {
+    fn finish_path(&mut self, networks: &[NetworkId], steps: &[Step]) {
+        if self.found.paths.len() == PATH_LIMIT {
+            self.found.over_limit = true;
+            return;
+        }
+        self.found.paths.push(Path {
+            networks: networks.to_vec(),
+            steps: steps.to_vec(),
+        });
+    }
+
+    fn walk(&mut self, networks: &mut Vec<NetworkId>, steps: &mut Vec<Step>) {
+        if self.found.over_limit {
+            return;
+        }
+        let at = *networks.last().expect("a path has a start");
+        match choose(self.model, at, self.target) {
+            None => {
+                self.found.dead_ends.insert(at);
+            }
+            Some(Choice::Deliver) => self.finish_path(networks, steps),
+            Some(Choice::Local(shared)) => {
+                if networks.contains(&self.target) {
+                    self.found.dead_ends.insert(at);
+                    return;
+                }
+                networks.push(self.target);
+                steps.push(Step::Local(shared));
+                self.finish_path(networks, steps);
+                steps.pop();
+                networks.pop();
+            }
+            Some(Choice::Route(route)) => {
+                let mut moved = false;
+                for rh in &route.hops {
+                    for next in next_networks(self.model, rh.hop, at) {
+                        if networks.contains(&next) {
+                            continue;
+                        }
+                        moved = true;
+                        networks.push(next);
+                        steps.push(Step::Hop(rh.hop));
+                        self.walk(networks, steps);
+                        steps.pop();
+                        networks.pop();
+                    }
+                }
+                if !moved {
+                    self.found.dead_ends.insert(at);
+                }
+            }
+        }
+    }
+}
+
+/// Checks the networks, links and flows against each other and finds every flow's paths.
+///
+/// `broken` says an error already stands in the fields these checks read (a name that does not
+/// resolve, a `between` that is not two networks). The checks that read them would only add
+/// errors the first one causes, so the paths are not searched then, and a model with a broken
+/// structure never reports a flow `Unreachable` for the sake of a table it could not read.
+pub(crate) fn finish(model: &mut Model, diags: &mut Vec<Diagnostic>, broken: bool) {
+    let mut sound = !broken;
+    sound &= break_part_of_cycles(model, diags);
+    sound &= check_routes(model, diags);
+    sound &= check_attached(model, diags);
+    if !sound {
+        return;
+    }
+    for f in 0..model.flows.len() {
+        let flow = &model.flows[f];
+        let (Some(from), Some(to)) = (flow.from, flow.to) else {
+            continue;
+        };
+        let found = find_paths(model, from, to);
+        let flow = &model.flows[f];
+        if found.over_limit {
+            diags.push(Diagnostic::new(
+                Code::PathLimit,
+                flow.span,
+                format!(
+                    "flow `{}` has at least {} paths; a flow may have at most {PATH_LIMIT}",
+                    flow.name,
+                    PATH_LIMIT + 1
+                ),
+            ));
+        } else if found.paths.is_empty() {
+            let named = |set: Vec<NetworkId>| {
+                let mut names: Vec<&str> = set
+                    .into_iter()
+                    .map(|n| model.network(n).name.as_str())
+                    .collect();
+                names.sort_unstable();
+                names.dedup();
+                names.join(", ")
+            };
+            let stuck = named(found.dead_ends.iter().copied().collect());
+            let dest = named(model.endpoint_networks(to));
+            diags.push(Diagnostic::new(
+                Code::Unreachable,
+                flow.span,
+                format!(
+                    "flow `{}` has no path: routing runs out at {stuck} on the way to {dest}",
+                    flow.name
+                ),
+            ));
+        } else {
+            model.flows[f].paths = found.paths;
+        }
+    }
+}
+
+/// `partOf` cycles are errors, reported at the member declared first as `A -> B -> A`. The
+/// cycle is cut there, so that every walk up the tree ends.
+fn break_part_of_cycles(model: &mut Model, diags: &mut Vec<Diagnostic>) -> bool {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mark {
+        New,
+        OnPath,
+        Done,
+    }
+    let mut marks = vec![Mark::New; model.networks.len()];
+    let mut sound = true;
+    for start in 0..model.networks.len() {
+        let mut path: Vec<usize> = Vec::new();
+        let mut at = Some(start);
+        while let Some(cur) = at {
+            match marks[cur] {
+                Mark::Done => break,
+                Mark::OnPath => {
+                    let from = path.iter().position(|&p| p == cur).expect("on the path");
+                    let mut members: Vec<usize> = path[from..].to_vec();
+                    let last = *members.last().expect("a cycle has a member");
+                    let first = (0..members.len())
+                        .min_by_key(|&i| members[i])
+                        .expect("a cycle has a member");
+                    members.rotate_left(first);
+                    let names: Vec<&str> = members
+                        .iter()
+                        .chain([&members[0]])
+                        .map(|&i| model.networks[i].name.as_str())
+                        .collect();
+                    diags.push(Diagnostic::new(
+                        Code::PartOfCycle,
+                        model.networks[members[0]].span,
+                        names.join(" -> "),
+                    ));
+                    model.networks[last].part_of = None;
+                    sound = false;
+                    break;
+                }
+                Mark::New => {
+                    marks[cur] = Mark::OnPath;
+                    path.push(cur);
+                    at = model.networks[cur].part_of.map(NetworkId::index);
+                }
+            }
+        }
+        for p in path {
+            marks[p] = Mark::Done;
+        }
+    }
+    sound
+}
+
+/// A route table may not override the local route, and may send only through a link that is
+/// attached to the network or to one it is part of.
+fn check_routes(model: &Model, diags: &mut Vec<Diagnostic>) -> bool {
+    let mut sound = true;
+    for (n, net) in model.networks.iter().enumerate() {
+        let here = ancestors_or_self(model, NetworkId(n as u32));
+        for route in &net.routes {
+            if let RouteKey::Network(k) = route.key {
+                if here.contains(&k) {
+                    diags.push(Diagnostic::new(
+                        Code::InvalidClause,
+                        route.span,
+                        format!(
+                            "network `{}` cannot route to `{}`: it is the network itself or one it is part of, and the local route cannot be overridden",
+                            net.name,
+                            model.network(k).name
+                        ),
+                    ));
+                    sound = false;
+                }
+            }
+            for rh in &route.hops {
+                let Hop::Link(l) = rh.hop else { continue };
+                let link = model.link(l);
+                let Some((a, b)) = link.between else { continue };
+                if !here.contains(&a) && !here.contains(&b) {
+                    diags.push(Diagnostic::new(
+                        Code::LinkNotAttached,
+                        rh.span,
+                        format!(
+                            "link `{}` is attached to neither `{}` nor a network it is part of",
+                            link.name, net.name
+                        ),
+                    ));
+                    sound = false;
+                }
+            }
+        }
+    }
+    sound
+}
+
+/// A component a route sends through, and one a flow starts or ends at, is on some network.
+/// Each is reported once, at its first use.
+fn check_attached(model: &Model, diags: &mut Vec<Diagnostic>) -> bool {
+    let mut reported: HashSet<ComponentId> = HashSet::new();
+    let mut sound = true;
+    let mut report = |c: ComponentId, span| {
+        let comp = model.component(c);
+        if comp.attaches.is_empty() && reported.insert(c) {
+            diags.push(Diagnostic::new(
+                Code::NotAttached,
+                span,
+                format!(
+                    "component `{}` is on no network: it has no `attaches`, so no route reaches or leaves it",
+                    comp.name
+                ),
+            ));
+            sound = false;
+        }
+    };
+    for net in &model.networks {
+        for rh in net.routes.iter().flat_map(|r| &r.hops) {
+            if let Hop::Component(c) = rh.hop {
+                report(c, rh.span);
+            }
+        }
+    }
+    for flow in &model.flows {
+        for e in [flow.from, flow.to].into_iter().flatten() {
+            if let Endpoint::Component(c) = e {
+                report(c, flow.span);
+            }
+        }
+    }
+    sound
+}

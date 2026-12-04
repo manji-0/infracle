@@ -11,12 +11,16 @@ pub enum Node {
     Role(RoleId),
     Service(ServiceId),
     Scenario(ScenarioId),
+    Network(NetworkId),
+    Link(LinkId),
+    Flow(FlowId),
 }
 
-/// What a `requires` names.
+/// What a `requires` names: a role, or a flow (docs/network.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
     Role(RoleId),
+    Flow(FlowId),
 }
 
 impl Target {
@@ -24,13 +28,15 @@ impl Target {
     pub fn node(self) -> Node {
         match self {
             Target::Role(r) => Node::Role(r),
+            Target::Flow(f) => Node::Flow(f),
         }
     }
 
-    /// The role, for the checks that follow roles only.
+    /// The role, for the checks that follow roles only: a flow holds no data.
     pub fn role(self) -> Option<RoleId> {
         match self {
             Target::Role(r) => Some(r),
+            Target::Flow(_) => None,
         }
     }
 }
@@ -80,6 +86,8 @@ pub struct Component {
     pub figures: Figures,
     pub placed: Vec<DomainId>,
     pub requires: Vec<Dep>,
+    /// The networks the component sends and receives on (`attaches`).
+    pub attaches: Vec<NetworkId>,
     /// The longest time between two backups, when the component stores backups of a role.
     pub backup_interval_hours: Option<Ratio>,
     /// The longest time to restore a role's data from this component once it is up
@@ -176,6 +184,151 @@ impl Scenario {
     }
 }
 
+/// A part of the network a packet crosses: a component, or a link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Hop {
+    Component(ComponentId),
+    Link(LinkId),
+}
+
+impl Hop {
+    pub fn node(self) -> Node {
+        match self {
+            Hop::Component(c) => Node::Component(c),
+            Hop::Link(l) => Node::Link(l),
+        }
+    }
+}
+
+/// The destination a route table entry is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteKey {
+    /// Every destination.
+    Default,
+    /// This network and every network that is part of it.
+    Network(NetworkId),
+}
+
+/// A hop of a route, with where its name is written.
+#[derive(Clone, Copy, Debug)]
+pub struct RouteHop {
+    pub hop: Hop,
+    pub span: Span,
+}
+
+/// One entry of a network's route table: where it sends traffic bound for `key`.
+#[derive(Clone, Debug)]
+pub struct Route {
+    pub key: RouteKey,
+    /// Where the key is written.
+    pub span: Span,
+    /// The candidate hops, in the order written. Any one that carries the traffic is enough.
+    pub hops: Vec<RouteHop>,
+}
+
+/// A region packets are carried in following route tables: a VPC, a subnet, the Internet, a
+/// LAN (docs/network.md). It is a basic event only when it carries a figure.
+#[derive(Clone, Debug)]
+pub struct Network {
+    pub name: String,
+    pub label: String,
+    pub span: Span,
+    pub figures: Figures,
+    pub placed: Vec<DomainId>,
+    /// The network this one is part of. A network stops when its parent does.
+    pub part_of: Option<NetworkId>,
+    pub routes: Vec<Route>,
+}
+
+impl Network {
+    /// A network with an `sla`, `estimate`, `mtbf` or `mttr` can fail by itself. `maxRepair`
+    /// alone says nothing about the chance of failing.
+    pub fn has_event(&self) -> bool {
+        let f = &self.figures;
+        f.sla.is_some() || f.estimate.is_some() || f.mtbf_hours.is_some() || f.mttr_hours.is_some()
+    }
+}
+
+/// A line that joins two networks: a dedicated circuit, a VPN tunnel, a peering.
+#[derive(Clone, Debug)]
+pub struct Link {
+    pub name: String,
+    pub label: String,
+    pub span: Span,
+    pub ty: Option<String>,
+    pub figures: Figures,
+    pub placed: Vec<DomainId>,
+    /// The two ends. `None` when `between` was missing or wrong, which is an error.
+    pub between: Option<(NetworkId, NetworkId)>,
+}
+
+/// An end of a flow: a component, which is on the networks it `attaches` to, or one network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Endpoint {
+    Component(ComponentId),
+    Network(NetworkId),
+}
+
+/// One move of a packet along a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Through a hop to the next network.
+    Hop(Hop),
+    /// Straight to the next network over the fabric of this common ancestor of the two.
+    Local(NetworkId),
+}
+
+/// One simple path of a flow: the networks it crosses, and how it gets from each to the next.
+/// `steps` has one entry fewer than `networks`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Path {
+    pub networks: Vec<NetworkId>,
+    pub steps: Vec<Step>,
+}
+
+impl Path {
+    /// The hops the path goes through, in order.
+    pub fn hops(&self) -> impl Iterator<Item = Hop> + '_ {
+        self.steps.iter().filter_map(|s| match s {
+            Step::Hop(h) => Some(*h),
+            Step::Local(_) => None,
+        })
+    }
+
+    /// The common ancestors whose fabric the local steps use, in order.
+    pub fn locals(&self) -> impl Iterator<Item = NetworkId> + '_ {
+        self.steps.iter().filter_map(|s| match s {
+            Step::Local(p) => Some(*p),
+            Step::Hop(_) => None,
+        })
+    }
+
+    /// Everything the path needs to be up: its networks, the common ancestors of its local
+    /// steps, and its hops. The one list the circuit, the recovery time and the dependency
+    /// check read.
+    pub fn elements(&self) -> impl Iterator<Item = Node> + '_ {
+        self.networks
+            .iter()
+            .copied()
+            .chain(self.locals())
+            .map(Node::Network)
+            .chain(self.hops().map(Hop::node))
+    }
+}
+
+/// A connection from one end to another, over the paths the route tables allow.
+#[derive(Clone, Debug)]
+pub struct Flow {
+    pub name: String,
+    pub label: String,
+    pub span: Span,
+    pub from: Option<Endpoint>,
+    pub to: Option<Endpoint>,
+    /// Every simple path from `from` to `to`, found once when the model is resolved. Empty
+    /// when the flow is unreachable, which is an error.
+    pub paths: Vec<Path>,
+}
+
 /// What a scenario corrupts and how long it takes to notice (docs/corruption.md).
 #[derive(Clone, Copy, Debug)]
 pub struct Corruption<'a> {
@@ -190,15 +343,31 @@ impl<'a> Corruption<'a> {
     }
 }
 
+/// What `survives` and `tolerates` are about: a service, or a flow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Subject {
+    Service(ServiceId),
+    Flow(FlowId),
+}
+
+impl Subject {
+    pub fn node(self) -> Node {
+        match self {
+            Subject::Service(s) => Node::Service(s),
+            Subject::Flow(f) => Node::Flow(f),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Assertion {
     Survives {
-        service: ServiceId,
+        subject: Subject,
         scenario: ScenarioId,
         span: Span,
     },
     Tolerates {
-        service: ServiceId,
+        subject: Subject,
         n: u32,
         over: Option<String>,
         span: Span,
@@ -264,6 +433,9 @@ pub struct Model {
     pub roles: Vec<Role>,
     pub services: Vec<Service>,
     pub scenarios: Vec<Scenario>,
+    pub networks: Vec<Network>,
+    pub links: Vec<Link>,
+    pub flows: Vec<Flow>,
     pub assertions: Vec<Assertion>,
     pub properties: Vec<Property>,
     pub(crate) names: HashMap<String, Node>,
@@ -289,13 +461,38 @@ impl Model {
     pub fn scenario(&self, id: ScenarioId) -> &Scenario {
         &self.scenarios[id.index()]
     }
+    pub fn network(&self, id: NetworkId) -> &Network {
+        &self.networks[id.index()]
+    }
+    pub fn link(&self, id: LinkId) -> &Link {
+        &self.links[id.index()]
+    }
+    pub fn flow(&self, id: FlowId) -> &Flow {
+        &self.flows[id.index()]
+    }
 
     pub fn service_ids(&self) -> impl Iterator<Item = ServiceId> {
         (0..self.services.len() as u32).map(ServiceId)
     }
 
+    pub fn flow_ids(&self) -> impl Iterator<Item = FlowId> {
+        (0..self.flows.len() as u32).map(FlowId)
+    }
+
+    pub fn link_ids(&self) -> impl Iterator<Item = LinkId> {
+        (0..self.links.len() as u32).map(LinkId)
+    }
+
+    /// The networks an end of a flow is on.
+    pub fn endpoint_networks(&self, e: Endpoint) -> Vec<NetworkId> {
+        match e {
+            Endpoint::Component(c) => self.component(c).attaches.clone(),
+            Endpoint::Network(n) => vec![n],
+        }
+    }
+
     /// Every node that takes part in the structure function (everything but scenarios),
-    /// services first.
+    /// services first, then roles, components, domains, networks, links and flows.
     pub fn nodes(&self) -> impl Iterator<Item = Node> {
         let n = |len: usize| 0..len as u32;
         n(self.services.len())
@@ -303,6 +500,9 @@ impl Model {
             .chain(n(self.roles.len()).map(|i| Node::Role(RoleId(i))))
             .chain(n(self.components.len()).map(|i| Node::Component(ComponentId(i))))
             .chain(n(self.domains.len()).map(|i| Node::Domain(DomainId(i))))
+            .chain(n(self.networks.len()).map(|i| Node::Network(NetworkId(i))))
+            .chain(n(self.links.len()).map(|i| Node::Link(LinkId(i))))
+            .chain(n(self.flows.len()).map(|i| Node::Flow(FlowId(i))))
     }
 
     pub fn node_name(&self, n: Node) -> &str {
@@ -312,6 +512,9 @@ impl Model {
             Node::Role(r) => &self.role(r).name,
             Node::Service(s) => &self.service(s).name,
             Node::Scenario(s) => &self.scenario(s).name,
+            Node::Network(n) => &self.network(n).name,
+            Node::Link(l) => &self.link(l).name,
+            Node::Flow(f) => &self.flow(f).name,
         }
     }
 
@@ -322,6 +525,9 @@ impl Model {
             Node::Role(r) => self.role(r).span,
             Node::Service(s) => self.service(s).span,
             Node::Scenario(s) => self.scenario(s).span,
+            Node::Network(n) => self.network(n).span,
+            Node::Link(l) => self.link(l).span,
+            Node::Flow(f) => self.flow(f).span,
         }
     }
 
@@ -330,6 +536,8 @@ impl Model {
             Basic::Domain(d) => &self.domain(d).name,
             Basic::Component(c) => &self.component(c).name,
             Basic::Role(r) => &self.role(r).name,
+            Basic::Network(n) => &self.network(n).name,
+            Basic::Link(l) => &self.link(l).name,
         }
     }
 
@@ -338,6 +546,8 @@ impl Model {
             Basic::Domain(d) => self.domain(d).span,
             Basic::Component(c) => self.component(c).span,
             Basic::Role(r) => self.role(r).span,
+            Basic::Network(n) => self.network(n).span,
+            Basic::Link(l) => self.link(l).span,
         }
     }
 
@@ -349,6 +559,8 @@ impl Model {
                 sla: self.role(r).sla.clone(),
                 ..Figures::default()
             },
+            Basic::Network(n) => self.network(n).figures.clone(),
+            Basic::Link(l) => self.link(l).figures.clone(),
         }
     }
 }

@@ -17,14 +17,19 @@ id!(
     ServiceId,
     ScenarioId,
     EventId,
-    GateId
+    GateId,
+    NetworkId,
+    LinkId,
+    FlowId
 );
 
-/// A node that can be a basic failure event: a fault domain, a component, or (under
-/// `--basis sla`) a role whose contract covers its members.
+/// A node that can be a basic failure event: a fault domain, a component, a link, a network
+/// that carries a figure, or (under `--basis sla`) a role whose contract covers its members.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Basic {
     Domain(DomainId),
     Component(ComponentId),
     Role(RoleId),
+    Network(NetworkId),
+    Link(LinkId),
 }

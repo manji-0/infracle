@@ -115,6 +115,8 @@ impl<'a> System<'a> {
         let mut basics: Vec<(Basic, EventId)> = (0..model.domains.len() as u32)
             .map(|i| Basic::Domain(DomainId(i)))
             .chain((0..model.components.len() as u32).map(|i| Basic::Component(ComponentId(i))))
+            .chain((0..model.networks.len() as u32).map(|i| Basic::Network(NetworkId(i))))
+            .chain((0..model.links.len() as u32).map(|i| Basic::Link(LinkId(i))))
             .filter_map(|b| circuit.event_of(b).map(|e| (b, e)))
             .collect();
         basics.sort_by(|a, b| model.basic_name(a.0).cmp(model.basic_name(b.0)));

@@ -323,6 +323,14 @@ impl<'m> Analysis<'m> {
             .chain(
                 (0..model.roles.len() as u32)
                     .map(|i| (Node::Role(RoleId(i)), Basic::Role(RoleId(i)))),
+            )
+            .chain(
+                (0..model.networks.len() as u32)
+                    .map(|i| (Node::Network(NetworkId(i)), Basic::Network(NetworkId(i)))),
+            )
+            .chain(
+                (0..model.links.len() as u32)
+                    .map(|i| (Node::Link(LinkId(i)), Basic::Link(LinkId(i)))),
             );
         let mut by_event: BTreeMap<Basic, BTreeSet<Basic>> = BTreeMap::new();
         for (node, own) in collapsed {
@@ -761,13 +769,20 @@ impl<'m> Analysis<'m> {
         ImportanceReport { availability, rows }
     }
 
-    /// The basic events a table of failures ranges over: every fault domain and component,
-    /// and under `--basis sla` every role with a contract, by name.
+    /// The basic events a table of failures ranges over: every fault domain, component and
+    /// link, every network that carries a figure, and under `--basis sla` every role with a
+    /// contract, by name.
     fn failure_events(&self) -> Vec<Basic> {
         let m = self.model;
         let mut events: Vec<Basic> = (0..m.domains.len() as u32)
             .map(|i| Basic::Domain(DomainId(i)))
             .chain((0..m.components.len() as u32).map(|i| Basic::Component(ComponentId(i))))
+            .chain(
+                (0..m.networks.len() as u32)
+                    .filter(|&i| m.networks[i as usize].has_event())
+                    .map(|i| Basic::Network(NetworkId(i))),
+            )
+            .chain((0..m.links.len() as u32).map(|i| Basic::Link(LinkId(i))))
             .collect();
         if self.basis == Basis::Sla {
             events.extend(
@@ -813,14 +828,12 @@ impl<'m> Analysis<'m> {
     pub fn assertion(&self, index: usize) -> AssertionReport {
         match &self.model.assertions[index] {
             Assertion::Survives {
-                service, scenario, ..
+                subject, scenario, ..
             } => {
                 let stopped = stopped_events(self.model, self.model.scenario(*scenario));
-                if let Some(reason) =
-                    self.vacuous(Node::Service(*service), SoftMode::SoftAsHard, &|b| {
-                        stopped.contains(&b)
-                    })
-                {
+                if let Some(reason) = self.vacuous(subject.node(), SoftMode::SoftAsHard, &|b| {
+                    stopped.contains(&b)
+                }) {
                     return AssertionReport {
                         assertion: index,
                         verdict: Verdict::NotDecided { reason },
@@ -829,7 +842,7 @@ impl<'m> Analysis<'m> {
                         loss: None,
                     };
                 }
-                let level = self.level_failing(Node::Service(*service), &stopped);
+                let level = self.level_failing(subject.node(), &stopped);
                 let verdict = if level == Level::Down {
                     Verdict::Unmet {
                         counterexample: Counterexample::ScenarioDown,
@@ -846,7 +859,7 @@ impl<'m> Analysis<'m> {
                 }
             }
             Assertion::Tolerates {
-                service, n, over, ..
+                subject, n, over, ..
             } => {
                 let in_level = |b: Basic| match (over, b) {
                     (None, _) => true,
@@ -855,9 +868,7 @@ impl<'m> Analysis<'m> {
                     }
                     _ => false,
                 };
-                if let Some(reason) =
-                    self.vacuous(Node::Service(*service), SoftMode::HardOnly, &in_level)
-                {
+                if let Some(reason) = self.vacuous(subject.node(), SoftMode::HardOnly, &in_level) {
                     return AssertionReport {
                         assertion: index,
                         verdict: Verdict::NotDecided { reason },
@@ -866,7 +877,7 @@ impl<'m> Analysis<'m> {
                         loss: None,
                     };
                 }
-                let verdict = match self.cut_sets(Node::Service(*service), *n as usize, &in_level) {
+                let verdict = match self.cut_sets(subject.node(), *n as usize, &in_level) {
                     Ok(cuts) => match cuts.into_iter().next() {
                         None => Verdict::Met,
                         Some(cut) => Verdict::Unmet {
