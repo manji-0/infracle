@@ -430,6 +430,8 @@ pub(super) fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError>
                 "{}: has an external IP, but its network has no default route to the internet gateway",
                 r.address
             )),
+            // The note of the interface's own `network` says why.
+            None if nic.text("network").is_some() => {}
             None => p.note(format!(
                 "{}: has an external IP, but its network is not in the state",
                 r.address

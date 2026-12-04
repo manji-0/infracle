@@ -598,13 +598,68 @@ T1 と T2 の生成と `drift` は、AWS だけを前提にした所がありま
 
 ### T3 で解釈した点
 
-（実装のあとで書きます。）
+<!-- constrained-by #t3-gcp -->
+<!-- constrained-by #t1-で解釈した点 -->
+
+この文書が定めていなかったり、試作と食い違ったりした点を、T3 の実装で次のように読みました。迷ったところは、証明できるものが少ない読みにしました。T1 と T2 の解釈は、ここに書かない限り、そのままです。「T3 の食い違いの検査」の表の 10 の書き換えは、実装で動かして、診断の数と宣言も書いたとおりになりました。「T3 の例」の表の道と最小カットセットも、サンプルで同じになりました。
+
+**入力**
+
+- 数値の属性のうち、整数だけを読みます。経路の `priority` に要るためです。T1 の「数値は読まない」は、整数でない数値と `null` についてだけ残ります。AWS の規則は数値を読まないので、AWS の生成結果は変わりません。
+- `priority` のない経路は、provider の既定の 1000 とします。`delete_default_routes_on_create` がない、または偽のネットワークは、システムの既定の経路を持つとします。provider の既定の値です。
+- 既定のインターネットゲートウェイは、`next_hop_gateway` が `default-internet-gateway` そのものか、`/default-internet-gateway` で終わる URL のときです。
+- ゾーンのリージョンは、名前の末尾の `-` と小文字 1 字を除いたものです。末尾がその形でないゾーンは、リージョンが決まらないので、属性のない state と同じくエラーにします (終了コード 1、標準出力は空)。
+- `machine_type` は、`/` のあとの最後の部分で判定します。provider は名前で書きますが、URL で書かれても同じ型になるようにするためです。
+- `load_balancing_scheme` のない転送ルールは、provider の既定の `EXTERNAL` とします。
+- Cloud SQL の可用性 (`effective_availability_type` と `availability_type`) がどちらもなければ、`ZONAL` と同じに扱います。冗長を主張しない側です。`ipv4_enabled` は、真のときだけ `Internet` に付けます。
+- ネットワークインターフェースに `network` がなければ、サブネットの `network` を使います。
+
+**参照の解決**
+
+- `id` と `self_link` の両方を、前の `https://www.googleapis.com/compute/<バージョン>/` を除いて引きます。AWS の ID も同じ表で引きますが、前が付かないので、引き方は変わりません。同じ値を 2 つのリソースが持てば、state で先のものです。
+- 解決できない参照の `// note:` は、AWS と同じ形 (`<リソース>: <属性> <参照> is not in the state`) です。別の型のリソースを指すときは、`which is not an <型>` に、許す型を ` or ` でつないで書きます。
+- 試作は、多くの参照を、解決できなければ黙って捨てます。インスタンスのサブネット、Cloud SQL の `private_network`、NAT の `subnetwork[]`、URL マップのサービス、インスタンスグループの `instances` などです。この文書に合わせて、どれも `// note:` に残します。ネットワークが state にない経路も、`// note:` に残します (試作は読みません)。
+- 1 か所で解決した参照を、別の規則がもう一度引くとき (NAT のルーターのネットワークをサブネットの規則で引く、など) は、2 つ目の `// note:` を書きません。同じ原因の note を重ねないためです。
+
+**生成の出力**
+
+- 名前は、型から `google_compute_` を、なければ `google_` を除いて作ります。`google_compute_router_nat.nat` は `RouterNatNat`、`google_sql_database_instance.orders` は `SqlDatabaseInstanceOrders` です。試作と同じです。
+- `gcp` の組み込みの型の名前は、state に `google_` のリソースがあるときだけ、使い切ったものとして扱います。いつも扱うと、`aws_vpc.network` の宣言の名前が `VpcNetwork` から `VpcNetwork2` に変わり、AWS の生成結果が変わるためです。
+- 宣言の順は、AWS の型のあとに、VPC ネットワーク、サブネット、Cloud NAT、バックエンドサービス (グローバル、リージョンの順)、インスタンス、転送ルール (グローバル、リージョンの順)、Cloud SQL です。試作と同じ順です。
+- `// note:` の順も試作と同じです。規則の順に書き、バックエンドサービスのメンバーについての note (マネージドグループ、インスタンスグループでないバックエンド、state にないインスタンス) は、全部の note のあとです。ネットワークが state にない経路の note は、先頭です。Cloud SQL の HA では、切り替えの note がメンバーのゾーンの note より先です (RDS とは逆で、試作の順です)。
+- 項目の順は、グローバルのロードバランサーが `label`、`scope`、`attaches`、`terraform`、Cloud SQL の HA のロールが `needs`、`mode`、`switchover`、`replication` です。
+- `scope: "global"` は、この文書のとおりグローバルの転送ルールに書きます。試作は書きません。試作との比較は、`cidr` と同じく `scope` を除きます。
+- グローバルの転送ルールは、`network_tier` によらず `CloudLoadBalancing` です。試作は `STANDARD` なら `CloudLoadBalancingStandardTier` にしますが、この文書の型の表に従いました。
+- ルーターが state にない Cloud NAT も、宣言を作ります。`in` は NAT 自身の `region` (ルーターを引くのに使うリージョンと同じ)、`attaches` は `Internet` だけです。どのサブネットも受け持たず、`// note:` が理由を言います。試作は宣言を作らず、そのため `drift` が NAT を `DriftUnmodeled` にも出せませんでした。
+- `source_subnetwork_ip_ranges_to_nat` が 3 つの値のどれでもない NAT は、どのサブネットも受け持たないとして、`// note:` に残します。
+- サブネットを名前に持たないネットワークインターフェース、`subnetwork` を持たない内部の転送ルール、バックエンドサービスもターゲットも持たない転送ルール、ネットワークが state にない外部 IP は、それぞれ `// note:` に残します。
+- 中身のない `attaches` は書きません (試作は `attaches: []` と書きます)。
+- ネットワークにインターネットへの既定の経路の候補が 1 つもない (`delete_default_routes_on_create` が真で、経路もない) ときは、ネットワーク自身には `// note:` を書きません。試作と同じです。それで経路を失うサブネットとインスタンスの note が、理由を言います。
+- マネージドインスタンスグループの `// note:` は、それを使うバックエンドサービスの note として書きます。どのバックエンドサービスにも使われないマネージドグループは、何も書きません。メンバーのないロールがないので、気づかせるものがないためです。
+- リードレプリカは、`// note:` だけで宣言を作らず、`DriftUnmodeled` の対象にもしません。T2 の「写さないもの」と同じ扱いです。
+
+**食い違いの検査**
+
+- **`Internet` への接続:** T1 は「アドレスのない宣言への参照は比べない」として、`Internet` を比べませんでした。この表の「`InstanceBastion` の `attaches`」は、`Internet` を比べないと出ません。そこで、GCP の宣言 (Cloud NAT、インスタンス、転送ルール、Cloud SQL) に限って、`Internet` に付くかどうかを比べます。モデルの `Internet` は、`terraform` を持たない `Internet` という名前のネットワークです。生成したファイルがそう書きます。名前を変えると、GCP の宣言は `Internet` に付かないものとして比べられます。AWS の宣言は、これまでどおり比べません。メッセージは、`attaches` の並びの末尾に `Internet` を足して書きます。
+- **バックエンドサービスのメンバーのゾーン:** T1 は、アドレスのないメンバー (RDS のメンバー) のゾーンだけを比べ、`fulfils` を比べませんでした。この表の「`instance_group.app["b"]` の `instances` を空にする」は、それでは出ません。バックエンドサービスについてだけ、`terraform` を持つメンバー (インスタンス) のゾーンの集合を、state のインスタンスグループが示すインスタンスのゾーンの集合と比べます。モデルの側のゾーンは、モデルのメンバーの `in` です。`terraform` を持たないメンバー (マネージドグループに手で足したもの) は比べません。比べると、手でメンバーを足したサンプルが食い違いになるためです。state にないメンバーと、モデルが書かないインスタンスは、T1 と同じく除いて比べます。T1 のターゲットグループは、これまでどおり比べません。
+- **型の組:** 「宣言の型が state の選ぶ型を継ぎ、組のほかの型を継がなければ合っている」を文字どおり読むと、型の組のどれも継がない宣言 (根の `Component` で書いた Transit Gateway) が、state が `TransitGateway` を選ぶときに `DriftKind` になります。T2 の実装はこれを食い違いにしておらず、T1 も「`Ec2Instance` を `Component` に書き換えても食い違いにしない」としています。「AWS の `drift` の出力は 1 バイトも変えない」と合わせるため、組のどれも継がない宣言は、state が組の既定の型 (属性が何も主張しないときに選ぶ型: `TransitGateway`、`GceInstance`、`CloudLoadBalancing`、`CloudSqlEnterpriseHa`) を選ぶときだけ合っているとしました。既定でない型を state が選べば、`DriftKind` です。
+- `DriftKind` のメッセージは、組の型を、既定でない型を先にした順に見て、「継ぐのに state が選ばない」か「継がないのに state が選ぶ」最初の型を挙げます。T2 の Transit Gateway のメッセージは、この順で前と同じになります。
+- `in` は集合で比べるので、`in` のない VPC ネットワークとグローバルのロードバランサーに `in` を足すと、`in: model [...], state []` の食い違いです。
+- `bounds:` の行は変えていません。比べる項目に `Internet` とバックエンドサービスのメンバーが加わりましたが、行を変えると AWS の `drift` の出力が変わるためです。
+- 「可用性を `ZONAL` にする」書き換えは、`effective_availability_type` と `availability_type` の両方を変えます。前者を先に読むからです。
+- 「タグのない `0.0.0.0/0` の経路 (次ホップは IP、優先度 500)」は、優先度を読まなくても、システムの経路 (1000) と同じ優先度になるので同じ診断が出ます。優先度を読むことは、優先度 1500 の同じ経路を足しても食い違いにならないことで確かめます。
+
+**サンプルとテスト**
+
+- [samples/terraform-gcp](../samples/terraform-gcp/) は、生成したファイルと `intent.infra` の 2 つで 1 つのモデルです。決済の端点は `scope: "external"` の外部のコンポーネントです。マネージドグループのロールのメンバーは、ゾーン a に置き、サブネット `app` に付けた `BatchA` を手で書きました。`check` はエラーも警告もなく通ります。
+- 接続の `label` は、「T3 の例」の表の 1 列目と同じにしました。テストは表を読み、`label` で接続を引いて、道と最小カットセットを比べます。
+- 試作の出力との比較は、T2 と同じ項目で行い、`scope` を除きます。`// note:` は、順も含めて試作と同じです。`scripts/gen-oracle.sh` は `gcp_import.py` を `-I` で動かします。同じディレクトリから何も読まないためです。
 
 ## 段階
 
 1. **T1 (実装済み):** 上の対応表、`import terraform`、`drift`、`terraform` の項目、文字列のエスケープ。
 2. **T2 ハイブリッド接続と VPC 間 (実装済み):** [上の節](#t2-ハイブリッド接続と-vpc-間)。VPN ゲートウェイ、Site-to-Site VPN、Direct Connect、VPC ピアリング、Transit Gateway と、宛先の CIDR をネットワークに対応させる規則、項目 `cidr`。Transit Gateway で終わる VPN と専用線、Transit Gateway の独自の経路表は、T2 の後に回します。
-3. **T3 GCP:** [上の節](#t3-gcp)。VPC ネットワーク、サブネット、Cloud NAT、インスタンス、バックエンドサービス、ロードバランサー、Cloud SQL。
+3. **T3 GCP (実装済み):** [上の節](#t3-gcp)。VPC ネットワーク、サブネット、Cloud NAT、インスタンス、バックエンドサービス、ロードバランサー、Cloud SQL。
 4. **T3b GCP のハイブリッド接続:** HA VPN、Classic VPN、Cloud Interconnect、VPC ネットワークピアリング、Cloud Router の BGP。
 5. **T4 `plan` の読み込み:** 式を評価せずに参照を確定できる場合 (添字のない参照、`count.index` と `each.key` だけの添字) に限って、適用前の構成も読みます。確定できない参照はエラーにします。
 
