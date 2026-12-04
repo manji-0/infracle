@@ -82,7 +82,22 @@ const SubnetPrivateA: Network = { label: "private (1a)", in: ApNortheast1a, part
 | `aws_db_instance` (`multi_az = true`) | フェイルオーバーのロールと、プライマリとスタンバイの 2 つのメンバー | 同上 |
 | `aws_db_subnet_group` | RDS の `attaches` に畳み込む | `subnet_ids` |
 
-型は、[N2](./network.md#段階) の組み込みの型があればそれを使います (`Vpc`、`Subnet`、`NatGateway`、`Ec2Instance`、`RdsMultiAz` など)。なければ、根の型 (`Network`、`Component`、`Role`) と `type` の文字列を使います。
+型は、[N2](./network.md#段階) の `aws` モジュールの組み込みの型があればそれを使います。
+
+| Terraform のリソース | 書く型 |
+|---|---|
+| `aws_vpc` | `Vpc` |
+| `aws_subnet` | `Subnet` |
+| `aws_internet_gateway` | `InternetGateway` |
+| `aws_nat_gateway` | `NatGateway` |
+| `aws_instance` | `Ec2Instance` |
+| `aws_db_instance` (`multi_az` が真) | `RdsMultiAz` (メンバーは `Component` と `type: "rdbms"`) |
+| `aws_db_instance` (`multi_az` が偽か未設定) | `RdsSingleAz` |
+| `aws_lb` | `Component` と `type: "lb"`。`ElbSingleAz` は 1 つのゾーンに置く型で、ロードバランサーはリージョンに置くため使わない |
+| `aws_lb_target_group` | `Role` (`needs: 1`)。`ElbMultiAz` はロードバランサー全体のロールで、ターゲットグループとは別のもの |
+| リージョン、ゾーン、`Internet` | `Region`、`Zone`、`Network` |
+
+組み込みの型は、`type` や `mode` を型から入れるので、生成する宣言はそれを書きません。型を使う宣言だけを、先頭の `import { ... } from "aws"` に並べます。
 
 ### 決めた点
 
@@ -147,9 +162,56 @@ ToDbA  app (1a) → DB standby
 
 インスタンスのサブネットとゾーンを変えると、項目は 2 つ違います。診断は、宣言ごとに 1 つにまとめ、違う項目を並べます。
 
+## T1 で解釈した点
+
+<!-- constrained-by #対応表-t1aws -->
+<!-- constrained-by #食い違いの検査 -->
+
+この文書が定めていなかったり、試作と食い違ったりした点を、T1 の実装で次のように読みました。迷ったところは、保守的な読みにしました。
+
+**入力**
+
+- `terraform show -json` の出力は、`format_version` を持つ JSON のオブジェクトとして読みます。`planned_values` か `resource_changes` があれば、`plan` の JSON とみなし、理由を出して終了コード 1 にします。`values` がなければ、リソースのない state です。
+- 読むのは管理対象のリソース (`mode` が `managed`) だけです。`child_modules` は再帰して読みます。`index` は文字列でも整数でも受け取ります。
+- 値は文字列、真偽値、その並び、入れ子のブロックだけを読みます。数値と `null` の属性は、ないものとして読みます。写す属性に数値はありません。
+- `region` は、リソースの `region` 属性だけから読み、ARN などからは補いません。`region` や `availability_zone` のような、規則に要る属性のないリソースは、アドレスと属性名を挙げてエラーにします (終了コード 1、標準出力は空)。`region` を持たない provider の state は、このエラーになります。
+
+**言語**
+
+- 文字列のエスケープは、`\"` と `\\` だけです。ほかのバックスラッシュは、これまでどおり文字のままです。既存の文字列の意味を変えないためです。
+- 同じアドレスの 2 つ目の宣言に `InvalidClause` を出し、その宣言は `terraform` を持たないものとして扱います。診断の位置は、2 つ目の値です。
+
+**生成**
+
+- 対応表の「`Network`」「`Component`」は、上の表の組み込みの型で書きます。`label` は、アドレスをそのまま (エスケープして) 書きます。人が読む名前に直して構いません。`drift` は `label` を読みません。
+- `RdsMultiAz` には、型が検査に要る `switchover: 120s` と `replication: "sync"` を書きます。state にない値で、AWS が文書にしているフェイルオーバーの 60 から 120 秒と、同期の複製に合わせました。「数値を作らない」の対象の `mtbf`、`mttr`、`estimate`、`sla` とは別で、`drift` は読みません。
+- Multi-AZ の RDS のスタンバイのゾーンは、サブネットグループのゾーンのうち、プライマリでないものがちょうど 1 つのときだけ書きます。0 個でも 2 個以上でも、スタンバイの `in` は書かず `// note:` に残します。メンバーの名前は、ロールの名前に `Primary` と `Standby` を付けたものです。
+- 経路は、経路表の `route` ブロックと、別のリソースの `aws_route` の両方から読みます。ターゲットは `gateway_id`、`nat_gateway_id`、`transit_gateway_id`、`vpc_peering_connection_id`、`network_interface_id` を見て、インターネットゲートウェイと NAT ゲートウェイだけを写します。ほかのターゲットは `// note:` に「not modeled yet」と残します。宛先が `0.0.0.0/0` でないもの (IPv6 の `::/0` を含む) と、2 つ目の `0.0.0.0/0` も `// note:` に残します。
+- 経路表が state にないときは `// note:` に残します (別のリソースの `aws_route` があれば、それは読みます)。経路のターゲットが state にないときは、`// note:` に残して、その経路は写しません。state に参照先がないからといって、エラーにはしません。
+- `aws_eip`、`aws_lb_listener` と、畳み込む型 (経路表、経路、関連付け、ターゲットグループのアタッチメント、サブネットグループ) は、対応表が「何も作らない」か「畳み込む」としているので、`// not modeled:` に並べません。`// not modeled:` は、対応表に型のないリソースだけで、state の順です。
+- 宣言の順は、リージョン、ゾーン、`Internet`、そして対応表の型の順 (VPC、サブネット、インターネットゲートウェイ、NAT ゲートウェイ、ターゲットグループ、インスタンス、ロードバランサー、データベース) で、同じ型の中では state の順です。
+- 名前は、モジュールの名前、型 (`aws_` を除く)、リソースの名前、添字の順に、英数字以外で区切った語をキャメルケースで並べます。組み込みの型の名前とプリセットの名前は、使い切ったものとして扱い、重なれば番号 (2 から) を付けます。識別子の先頭にできない名前には `_` を前に付けます。英数字以外の文字 (日本語など) は区切りとして落ち、語が残らなければ名前に入りません。
+
+**食い違いの検査**
+
+- ゾーンとリージョンにはアドレスがないので、ラベルで同じものとみなします。`Zone` の `label` が AWS のゾーン名 (`ap-northeast-1a`) と同じなら、そのゾーンです。生成したファイルはそう書きます。`label` を変えた手書きのゾーンは、`in` の食い違いとして出ます。`in` は、リージョンとゾーンの宣言だけを比べ、ラックなど、ほかの階層の宣言は手で足したものとして読みません。
+- 比べる値は集合です。`attaches` や `in` の順と重なりは、食い違いにしません。
+- アドレスを持たない宣言への参照 (`Internet` や、手で書いたネットワークなど) は、比べません。アドレスで置き換えられないからです。
+- モデルが state にないアドレスを参照しているとき、その参照は比べません。リソースがないことは、その宣言の `DriftMissing` が 1 つで言い表しているので、参照した側に食い違いを重ねません。例の `nat["a"]` を消す書き換えが 1 つの診断になるのは、このためです。
+- `DriftKind` の「型」は、宣言が写すものの種類 (ネットワーク、回線、コンポーネント、ロール) です。型の名前ではありません。`Ec2Instance` を `Component` に書き換えても、型を継ぐ別の型を使っても、食い違いにはしません。`DriftKind` が出た宣言は、項目を比べません。
+- ロールのメンバーのゾーンは、state がメンバーを持つロール (Multi-AZ の RDS) についてだけ比べます。モデルのメンバーのうち `terraform` を持たないものだけを数えます。`terraform` を持つメンバー (ターゲットグループのインスタンス) は、自分の宣言で比べます。`fulfils` は比べません。
+- `DriftUnmodeled` は、宣言を作る型のリソースだけが対象です。畳み込む型や、何も作らない型 (`aws_route_table`、`aws_eip` など) は、モデルに宣言がなくて当然だからです。このリソースには、モデルの中の位置がないので、診断の位置は state のファイルです。
+- 終了コードは、診断が `DriftUnmodeled` の警告だけでも 1 です。「食い違いがあれば 1」と読み、警告かどうかでは分けません。`check` の警告は、終了コードに数えません。
+- `drift` の出力は、`bounds:` の行、`check` の診断、食い違いの診断の順です。食い違いがなければ、空行と `ok` で終わります。
+
+**サンプルとテスト**
+
+- [samples/terraform](../samples/terraform/) は、生成したファイル (`generated.infra`) と手で書いたファイル (`intent.infra`) の 2 つで 1 つのモデルです。2 つを 1 ファイルずつ読むと、`intent.infra` は宣言のない参照でエラーになります。ディレクトリに `MODEL` というファイルを置くと、サンプルを走査するテストは、その `.infra` をまとめて 1 つのモデルとして読みます。
+- 試作の出力との比較は、型の名前、`label`、`terraform` を除いた宣言の集合で行います。試作は根の型を書き、アドレスを `label` に使い、`terraform` を書かないためです。比べるのは、種類、`type`、`in`、`partOf`、`attaches`、`routes`、`fulfils`、`needs`、`switchover`、`replication` と、`// note:`、`// not modeled:` の行です。
+
 ## 段階
 
-1. **T1:** 上の対応表、`import terraform`、`drift`、`terraform` の項目、文字列のエスケープ。
+1. **T1 (実装済み):** 上の対応表、`import terraform`、`drift`、`terraform` の項目、文字列のエスケープ。
 2. **T2 ハイブリッドとリージョン間:** VPN ゲートウェイ、Site-to-Site VPN、Direct Connect、Transit Gateway、VPC ピアリング。宛先の CIDR をネットワークに対応させる規則を、ここで決めます。
 3. **T3 GCP:** `google_compute_network`、`google_compute_subnetwork`、`google_compute_router_nat` など。
 4. **T4 `plan` の読み込み:** 式を評価せずに参照を確定できる場合 (添字のない参照、`count.index` と `each.key` だけの添字) に限って、適用前の構成も読みます。確定できない参照はエラーにします。
