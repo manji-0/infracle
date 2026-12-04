@@ -2,6 +2,7 @@
 
 <!-- constrained-by ./design.md#検査 -->
 <!-- constrained-by ./design.md#出力の約束 -->
+<!-- constrained-by ./network.md#各検査への波及 -->
 
 この文書は `infracle` コマンドのサブコマンド、フラグ、終了コード、出力の形を定めます。言語の構文は [language-reference.md](./language-reference.md) にあります。
 
@@ -13,6 +14,7 @@ infracle avail  <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 infracle cuts   <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 infracle impact <path> [--basis estimate|sla] [--bdd-nodes N]
 infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N] [--faults N] [--state-cap N]
+infracle paths  <path>
 infracle presets [<module>]
 ```
 
@@ -21,10 +23,11 @@ infracle presets [<module>]
 | サブコマンド | 出すもの |
 |---|---|
 | `check` | 静的検査の診断だけ。数値は計算しない |
-| `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、switchover 込みの稼働率、soft 依存まで稼働する確率、SLO 判定、停止の回数と平均の長さ、`maxOutages` の判定 |
-| `cuts` | サービスごとの最小カットセット |
+| `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、switchover 込みの稼働率、soft 依存まで稼働する確率、SLO 判定、停止の回数と平均の長さ、`maxOutages` の判定。接続 (`Flow`) と回線 (`Link`) があれば、サービスの後に、接続ごとの稼働率 (端から端) と回線ごとの稼働率 (単体)。[接続と回線](#接続と回線) を見る |
+| `cuts` | サービスごとの最小カットセットと、接続ごとの最小カットセット |
 | `impact` | 基本事象ごとの影響範囲と、サービスごとの重要度。[impact](#impact) を見る |
 | `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives`、`tolerates`、`meetsRto`、`meetsRpo` の判定と、すべての `property` の判定 |
+| `paths` | 接続ごとの道を 1 行ずつ。数値を読まないので基底によらない。[paths](#paths) を見る |
 | `presets` | 組み込みモジュールの `interface` の一覧。[presets](#presets) を見る |
 
 ## フラグ
@@ -62,7 +65,7 @@ unmet は not decided より優先します。`not decided` を `met` とみな�
 bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
 ```
 
-`check` の `bounds:` 行は `bounds: static checks only; no numeric bound applies` です。
+`check` の `bounds:` 行は `bounds: static checks only; no numeric bound applies` です。`paths` の `bounds:` 行は `bounds: simple paths from the route tables, at most 1024 per flow; no figure is read` です。
 
 性質を持つモデルの `verify` では、`bounds:` 行の終わりに `; properties by exhaustive search (state cap N, faults F unless a property sets its own)` が付きます。
 
@@ -203,6 +206,61 @@ property DbSelfHeals: met  [17 states]
 - 活性の反例は、弱公平な振る舞いです。番号付きの動作は、前置き、橋、ループの順に並びます。`--- down from here on` の前が前置きで、後ろがその状態から公平な終端へ向かう橋です。終端が停止なら `--- stops: no weakly fair action is enabled` で終わります。公平な成分なら `--- then repeats forever` のあとに、繰り返す動作が続きます。
 - 動作の名前は `Fail(e)`、`Repair(e)`、`Detect(Role)`、`Resume(Role)`、`Promote(Role,Member)`、`StepDown(Role,Member)` です。分断事象は `Isolate:Member` で、`Fail(Isolate:Db1)` のように書きます。
 
+### 接続と回線
+
+<!-- derived-from ./network.md#出力の例 -->
+
+モデルに `Flow` か `Link` があると、`avail` と `verify` は、全サービスの節の後に、`flows` と `links` の表を出します。`flows` は接続ごとの稼働率 (端から端) で、`links` は回線ごとの稼働率 (単体) です。どちらもなければ、その表と見出しを出しません。
+
+```text
+flows
+  UserIn   利用者 → ALB            99.98441%
+  PayA     app (1a) → 決済         99.92631%
+  LedgerA  app (1a) → 台帳 (社内)  99.91549%
+links
+  Dx1      専用線 1 (TY2)          99.87456%
+```
+
+- 1 行は、名前、ラベル、稼働率です。名前の列とラベルの列は、`flows` と `links` を合わせて最も長い値より 2 桁広く、稼働率の列を揃えます。幅は表示の幅で数えます。漢字とかなは 2 桁、ほかは 1 桁です。
+- 接続の稼働率は、`estimate` 基底なら `estimate` と `mtbf`/`mttr`、`sla` 基底なら `sla` から求めます。道が共有するゾーンや回線は 1 度だけ数えます。回線の稼働率は、回線自身と `in` のドメインの AND です。
+- 数値を持たない事象が台にある接続や回線は、`not decided (no figure for A, B)` です。終了コードは 2 になります。
+
+`cuts` と `verify` は、サービスの節の後に、接続ごとの節を宣言の順に出します。形は、サービスの最小カットセットと同じです。
+
+```text
+flow PayA "app (1a) → 決済"
+  minimal cut sets (size <= 3): 5
+    {Az1}
+    {Igw}
+    {Internet}
+    {NatA}
+    {Tokyo}
+```
+
+`verify` の出力の順は、サービスの節、`flows` と `links`、接続ごとのカットセット、影響範囲の表、アサーション、性質です。`survives` と `tolerates` は、サービスのほかに接続も引数に取り、判定の形は同じです。`impact` の影響範囲の表と重要度の表には、回線と、数値を持つネットワークの基本事象も並びます。
+
+## paths
+
+`infracle paths <path>` は、接続ごとの道を出します。数値を読まないので、`--basis` も、そのほかのフラグも持ちません。道は、モデルを読み込むときに経路表から求めたもので、`avail`、`cuts`、`verify` が読む回路の道と同じです。先頭の `bounds:` 行と診断は、ほかのコマンドと同じで、エラーがあるとそこで終わります。
+
+```text
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+UserIn  利用者 → ALB
+  Internet -> Igw -> Vpc -> local(Vpc) -> PublicA
+  Internet -> Igw -> Vpc -> local(Vpc) -> PublicB
+PayA  app (1a) → 決済
+  PrivateA -> NatA -> PublicA -> Igw -> Internet
+LedgerA  app (1a) → 台帳 (社内)
+  PrivateA -> Dx1 -> OnPrem
+  PrivateA -> Dx2 -> OnPrem
+```
+
+- 接続ごとに、`名前  ラベル` の行と、道が 1 行ずつ続きます。接続は宣言の順です。
+- 道の 1 行は、通るネットワークを、ホップ (コンポーネントか回線) で結んだものです。ローカル経路で届いたところは `local(P)` と書きます。`P` は、そのローカル経路が通る共通の祖先のネットワークです。
+- 道は、経路表のホップの順、始点と終点のネットワークの組の順に並びます。
+- 接続が 1 つもなければ `no flows` を出します。終了コードは 0 です。
+
 ## not decided
 
 判定を決められないとき、判定語は `not decided (理由)` になります。理由は 9 つです。`impact` も同じ理由を使います。
@@ -231,9 +289,11 @@ $ infracle impact samples/checkout/checkout-fixed.infra --basis sla
 $ infracle check models/
 $ infracle verify samples/failover/failover.infra --faults 2
 $ infracle verify samples/failover/failover-fenced.infra --state-cap 3
+$ infracle paths samples/network/shop-network.infra
+$ infracle cuts samples/network/shop-network-split.infra
 ```
 
-2 つ目は、契約の下限だけを根拠にした稼働率です。SLO を満たさないので、終了コードは 1 です。同じ基底の `verify` では、ゾーンを故障させるアサーションが `not decided (VacuousUnderSla: ...)` になります。SLO を持たず、ほかに unmet がなければ、そのアサーションだけで終了コードは 2 です。4 つ目は、契約の下限だけを根拠にした影響範囲と重要度です。契約に覆われた事象が `not decided` なので、終了コードは 2 です。6 つ目は、`.faults(n)` を持たない性質の故障の数を 2 にします。7 つ目は、状態数の上限が 3 なので、2 つの性質がどちらも `not decided` になり、終了コードは 2 です。
+2 つ目は、契約の下限だけを根拠にした稼働率です。SLO を満たさないので、終了コードは 1 です。同じ基底の `verify` では、ゾーンを故障させるアサーションが `not decided (VacuousUnderSla: ...)` になります。SLO を持たず、ほかに unmet がなければ、そのアサーションだけで終了コードは 2 です。4 つ目は、契約の下限だけを根拠にした影響範囲と重要度です。契約に覆われた事象が `not decided` なので、終了コードは 2 です。6 つ目は、`.faults(n)` を持たない性質の故障の数を 2 にします。7 つ目は、状態数の上限が 3 なので、2 つの性質がどちらも `not decided` になり、終了コードは 2 です。8 つ目は、ネットワークの例の接続ごとの道、9 つ目は、専用線を 2 拠点に分けた版の、サービスと接続ごとの最小カットセットです。
 
 ## impact
 
@@ -261,7 +321,7 @@ blast radius (one basic event down at a time):
 - `switchover share` は、`switchover term` のうち、その事象が起こす分です。プライマリを止めてサービスは止めない事象の `故障率 × switchover` を、ロールをまたいで足します。全事象の和が `switchover term` です。`I(e)` には含めません。フェイルオーバーのプライマリは、スタンバイが代わるので `I(e)` が小さく、`switchover share` が大きくなります。
 - 百分率は小数点以下 5 桁で、有理数のまま丸めます。
 - 影響範囲の表は、事象の名前順に 1 事象 1 行です。その事象だけが壊れたとき、止まるサービス (`down`) と縮退するサービス (`degraded`) を名前順に出します。どちらもなければ `-` です。止まるのも縮退するのもないサービスは、どちらにも出ません。事象だけを故障させるシナリオに対する `survives` と同じ判定です。
-- 事象は、すべての障害ドメインとコンポーネントです。`--basis sla` では、`sla` を持つロールも加わります。
+- 事象は、すべての障害ドメイン、コンポーネント、回線と、数値を持つネットワークです。`--basis sla` では、`sla` を持つロールも加わります。表のサービスの列は、サービスだけです。接続は並びません。
 
 `--basis sla` で、サービスの回路にある `sla` ノードに覆われた事象は、`not decided` です。重要度の表では、数値の行の後に名前順で出します。影響範囲の表では、そのサービスの行を事象の行の下に字下げして出します。
 

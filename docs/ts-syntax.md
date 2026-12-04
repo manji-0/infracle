@@ -1,6 +1,7 @@
 # TypeScript に寄せた型付きの記法
 
 <!-- derived-from ./grammar.md -->
+<!-- constrained-by ./network.md#言語への追加 -->
 
 部品を型で書けるようにする設計です。記法は TypeScript に寄せ、型は名前で区別します (公称型)。下の例は `samples/metrics/shop.infra` を書き換えたものです。
 
@@ -138,11 +139,14 @@ export interface RdsMultiAz extends Role {
 |---|---|---|
 | `Domain` | `domain` | `label`、`description`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`in` |
 | `Region`、`Zone` | `domain ... level region`、`level zone` | `Domain` と同じ。`interface Zone extends Domain { level: "zone" }` として組み込む |
-| `Component` | `component` | `label`、`description`、`type`、`scope`、`sla`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`backupInterval`、`maxRestore`、`retention`、`in`、`fulfils`、`requires`、`backsUp` |
+| `Component` | `component` | `label`、`description`、`type`、`scope`、`sla`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`backupInterval`、`maxRestore`、`retention`、`in`、`fulfils`、`requires`、`backsUp`、`attaches` |
 | `Role` | `role` | `label`、`description`、`sla`、`needs`、`mode`、`switchover`、`fencing`、`replication`、`maxLag`、`requires` |
 | `Service` | `service` | `label`、`description`、`slo`、`window`、`rto`、`rpo`、`maxOutages`、`requires` |
 | `Scenario` | `scenario` | `label`、`description`、`maxDetection`、`fails`、`destroys`、`corrupts` |
 | `Property` | `property` | `label`、`holds` |
+| `Network` | なし (ネットワークの追加) | `label`、`description`、`sla`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`in`、`partOf`、`routes` |
+| `Link` | なし (ネットワークの追加) | `label`、`description`、`type`、`sla`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`in`、`between` |
+| `Flow` | なし (ネットワークの追加) | `label`、`description`、`from`、`to` |
 
 - ドメインの階層は型だけで決まります。`level` は宣言に書けません。`zone` と `region` 以外の階層は、`interface Rack extends Domain { level: "rack" }` のように型を作って使います。`Domain` で宣言したドメインは階層を持ちません。
 - `label` は必須です。今の宣言の `"Label"` に当たります。
@@ -174,8 +178,8 @@ const App1: Ec2Instance = { label: "app (1a)", mtbf: 720h, in: Az1, fulfils: App
 
 - 型注釈は必須です。値は、型の既定値と制約のリテラルの上に、宣言の値を重ねたものです。宣言の値が勝つのは今と同じです。
 - 項目は `,` で区切ります。末尾の `,` は書けます。改行は意味を持ちません。
-- 値は、文字列 `"..."`、数、時間 `720h`、`true` と `false`、名前、並び `[A, B]` です。今の `on`/`off` は `true`/`false` に、`level`、`scope`、`type`、`mode`、`replication` の語は文字列になります。
-- 関係の項目 (`in`、`fulfils`、`requires`、`backsUp`、`fails`、`destroys`、`corrupts`) は、名前 1 つか並びをとります。今の `primary` と `soft` は、`fulfils: primary(Database)`、`requires: [Database, soft(Session)]` と書きます。
+- 値は、文字列 `"..."`、数、時間 `720h`、`true` と `false`、名前、並び `[A, B]` です。`routes` だけは、オブジェクトリテラル `{ 宛先: ホップ, ... }` も取ります。キーは名前か `default` で、値は名前か名前の並びです。入れ子にはできず、ほかの項目に書くと `InvalidClause` です。今の `on`/`off` は `true`/`false` に、`level`、`scope`、`type`、`mode`、`replication` の語は文字列になります。
+- 関係の項目 (`in`、`fulfils`、`requires`、`backsUp`、`attaches`、`partOf`、`between`、`from`、`to`、`fails`、`destroys`、`corrupts`) は、名前 1 つか並びをとります。今の `primary` と `soft` は、`fulfils: primary(Database)`、`requires: [Database, soft(Session)]` と書きます。
 - 名前は宣言の順序に関係なく参照できます。ロールのメンバーの順序は、今と同じくコンポーネントの宣言の順序です。
 
 ### 検査と性質

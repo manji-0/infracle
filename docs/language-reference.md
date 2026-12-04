@@ -1,6 +1,7 @@
 # infracle 言語リファレンス
 
 <!-- constrained-by ./design.md#意味論の核-基本事象と構造関数 -->
+<!-- constrained-by ./network.md#言語への追加 -->
 
 この文書は `.infra` ファイルの構文と、検査器が各要素に与える意味を定めます。設計の理由は [design.md](./design.md) にあります。コマンドの使い方は [cli-reference.md](./cli-reference.md) にあります。
 
@@ -28,15 +29,20 @@
 |---|---|---|
 | `Domain` | 障害ドメイン。基本事象になる。階層を持たない | `label`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in` |
 | `Region`、`Zone` | `Domain` を extends した組み込みの型。階層を `"region"`、`"zone"` に固定する | `Domain` と同じ |
-| `Component` | 配置されるインフラ要素。基本事象になる | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp` |
+| `Component` | 配置されるインフラ要素。基本事象になる | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches` |
 | `Role` | コンポーネント群が果たす役割 | `label`, `needs`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires` |
 | `Service` | 利用者に見える機能 | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `description`, `requires` |
 | `Scenario` | 名前付きの障害集合 | `label`, `maxDetection`, `description`, `fails`, `destroys`, `corrupts` |
 | `Property` | 性質。ノードではない | `label`, `holds` |
+| `Network` | パケットが経路表に従って運ばれる区画 (VPC、サブネット、インターネット、オンプレミスの LAN)。`sla`、`estimate`、`mtbf`、`mttr` のどれかを書いたときだけ基本事象になる | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `partOf`, `routes` |
+| `Link` | 2 つのネットワークをつなぐ回線 (専用線、VPN、ピアリング)。基本事象になる | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between` |
+| `Flow` | 端点から端点への接続 (土管)。基本事象にならず、回路のゲートになる | `label`, `description`, `from`, `to` |
 
-`Zone` と `Region` のほかの階層は、`interface Rack extends Domain { level: "rack" }` のように型を作って使います。型の名前がなければ `UnknownReference`、型に許されない項目は `UnknownClause` です。上の 8 つは組み込みの型の名前なので、宣言や `interface` の名前にすると `NameOverlap` です。
+`Zone` と `Region` のほかの階層は、`interface Rack extends Domain { level: "rack" }` のように型を作って使います。型の名前がなければ `UnknownReference`、型に許されない項目は `UnknownClause` です。上の 11 の名前 (`Region` と `Zone` を含む) は組み込みの型の名前なので、宣言や `interface` の名前にすると `NameOverlap` です。
 
 性質は `const <Id>: Property` で書き、[性質](#性質)に書きます。性質の Id も同じ名前空間にあります。
+
+`Network`、`Link`、`Flow` は、ネットワークと接続の型です。項目の意味と経路の選び方は [ネットワークと接続](#ネットワークと接続) に書きます。これらも根の型なので、`interface` で extends できます。
 
 ### 項目
 
@@ -68,7 +74,8 @@
 | `maxOutages` | 数値 | 年あたりの停止回数の上限。0 より大きい。小数も書ける (`0.5`)。`avail` と `verify` が、停止の回数 `F + F_sw` と比べる。計算は [outage.md](./outage.md) | なし |
 | `description` | 文字列 | 説明。検査は読まない | なし |
 | `holds` | 性質の形 | `Property` だけ。性質の形を 1 つ書く。必須。[性質](#性質)に書く | なし |
-| `in`、`fulfils`、`requires`、`backsUp`、`fails`、`destroys`、`corrupts` | 名前、または名前の並び | [関係の項目](#関係の項目) | なし |
+| `routes` | 経路表 | `Network` だけ。`{ 宛先: ホップ, ... }` の形。[ネットワークと接続](#ネットワークと接続) | なし |
+| `in`、`fulfils`、`requires`、`backsUp`、`attaches`、`partOf`、`between`、`from`、`to`、`fails`、`destroys`、`corrupts` | 名前、または名前の並び | [関係の項目](#関係の項目) | なし |
 
 値の型は次のとおりです。
 
@@ -76,6 +83,7 @@
 - 時間は `45m` のように、数値の直後に単位を続けて書きます。単位は `s` (秒)、`m` (分)、`h` (時間)、`d` (日) で、`1.5h` のような小数も書けます。引用符は付けません。引用符で囲んだ時間は、ほかの型に合わない値と同じく `InvalidClause` です。
 - 文字列は `"vm"` のように引用符で囲みます。`type`、`scope`、`mode`、`replication` の値は、語ではなく文字列で書きます。引用符のない語は `InvalidClause` です。
 - 真偽は `true` と `false` です。`fencing` が読みます。
+- 経路表は `{ 宛先: ホップ, ... }` の形の、項目と値の並びです。`routes` だけが読みます。キーは名前で、値は名前か、`[A, B]` の形の名前の並びです。ほかの項目に書くと `InvalidClause` です。
 
 型に合わない値は `InvalidClause` です。`interface` の制約に反する値は `ConstraintViolation` です。
 
@@ -85,6 +93,8 @@
 
 - `estimate` 基底では、`estimate` があればそれを使います。なければ `mtbf` と `mttr` が両方あるときに `mtbf / (mtbf + mttr)` を使います。どちらもなければ、確率はありません。
 - `sla` 基底では、`sla` だけを使います。`domain` は `sla` を持てないので、`sla` 基底で構造関数に残った `domain` は確率を持ちません。
+
+`Network` は、`sla`、`estimate`、`mtbf`、`mttr` のどれかがあるときだけ基本事象になります。`maxRepair` だけでは基本事象になりません。数値を 1 つも持たないネットワークは、自分だけで止まることがなく、置かれたドメインと親とともに止まります。`Link` は、数値の有無によらず基本事象で、数値がなければコンポーネントと同じく `not decided` です。
 
 確率のない基本事象が稼働率の台にあるとき、その稼働率は `not decided` です。1.0 とみなしません。
 
@@ -159,10 +169,15 @@ const Db1: Rdbms = { label: "DB (1a)", mtbf: 2000h, in: Az1 }
 | `in` | `Domain` (`Region`、`Zone` を含む) | ドメインの並び | 並びのドメインに含まれる。複数書くと、すべてが稼働していることが要る |
 | `in` | `Component` | ドメインの並び | コンポーネントはドメインに置かれる。複数書くと、すべてが稼働していることが要る |
 | `fulfils` | `Component` | ロールの並び。名前を `primary(...)` で包める | コンポーネントはロールのメンバー |
-| `requires` | `Component`、`Role`、`Service` | ロールの並び。名前を `soft(...)` で包める | 主語は並びのロールが稼働しないと稼働しない |
+| `requires` | `Component`、`Role`、`Service` | ロールか接続の並び。名前を `soft(...)` で包める | 主語は並びのロールと接続が稼働しないと稼働しない。接続も `soft(...)` で包める |
+| `in` | `Network`、`Link` | ドメインの並び | 置かれたドメイン。`Component` の `in` と同じ |
+| `partOf` | `Network` | ネットワーク 1 つ | 親のネットワーク。親が止まると止まる。親を共有するネットワークどうしは、ローカル経路で届く。循環すると `PartOfCycle` |
+| `attaches` | `Component` | ネットワークの並び | コンポーネントがそのネットワークで送り、受ける。接続の端点と、経路のホップになるコンポーネントに要る |
+| `between` | `Link` | ネットワークちょうど 2 つの並び | 回線の両端。向きはない。必須。2 つでなければ `InvalidClause`、なければ `MissingField` |
+| `from`、`to` | `Flow` | コンポーネントかネットワーク 1 つ | 接続の始点と終点。どちらも必須で、なければ `MissingField` |
 | `backsUp` | `Component` | ロールの並び | コンポーネントがロールのバックアップを保存する。コンポーネントに `backupInterval`、ロールに `replication` が要る。ロールに `replication` がなければ `InvalidClause`。ロールのメンバーではないので、`OrphanComponent` にならない |
-| `fails` | `Scenario` | ドメインかコンポーネントの並び | シナリオで故障する基本事象 |
-| `destroys` | `Scenario` | ドメインかコンポーネントの並び | シナリオでデータが失われる基本事象。止まることも含むので、`fails` と同じ事象を止める。ドメインなら、`in` をたどって置かれたすべてのコンポーネントのデータが失われる |
+| `fails` | `Scenario` | ドメイン、コンポーネント、ネットワーク、回線の並び | シナリオで故障する基本事象。数値を持たないネットワークは基本事象ではないので、`VacuousScenario` の警告を出し、止めない。置かれたドメインを書く |
+| `destroys` | `Scenario` | ドメイン、コンポーネント、ネットワーク、回線の並び | シナリオでデータが失われる基本事象。止まることも含むので、`fails` と同じ事象を止める。ドメインなら、`in` をたどって置かれたすべてのコンポーネントのデータが失われる |
 | `corrupts` | `Scenario` | ロールの並び | シナリオで、ロールのデータが論理的に壊れる。バックアップからしか戻せない。ロールに `replication` が要り、なければ `InvalidClause`。シナリオに `maxDetection` が要る。計算は [corruption.md](./corruption.md) |
 
 ```text
@@ -173,7 +188,7 @@ const Checkout: Service = { label: "注文確定", requires: [Resolve, Ingress, 
 const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }
 ```
 
-- 名前は関数の形の語で包めます。`fulfils: primary(Database)` はそのコンポーネントを `Database` の現用系にし、`requires: [Database, soft(Session)]` は依存が止まっても主語が止まらず縮退するようにします。包める語は、`fulfils` では `primary`、`requires` では `soft` だけです。ほかの語は `InvalidClause` です。
+- 名前は関数の形の語で包めます。`fulfils: primary(Database)` はそのコンポーネントを `Database` の現用系にし、`requires: [Database, soft(Session)]` は依存が止まっても主語が止まらず縮退するようにします。包める語は、`fulfils` では `primary`、`requires` では `soft` だけです。ほかの語は `InvalidClause` です。`requires` は、ロールのほかに接続 (`Flow`) も書けます。`soft(...)` で包んでもかまいません。
 - 並び `[A, B]` を書けるのは関係の項目だけです。値の項目に並びを書くと `InvalidClause` です。関係の項目に文字列や数値を書いても `InvalidClause` です。
 - 同じ項目を 2 回書くと `InvalidClause` です。並びにまとめます。同じ並びに同じ名前を 2 回書くと、2 つ目の名前の位置で `InvalidClause` です。項目と項目のあいだの `,` を忘れると `Syntax` です。
 - 並びの名前は、ほかの宣言と同じく、前方参照も別ファイルへの参照もできます。名前がなければ `UnknownReference`、ノードの種類が違えば `WrongKind` で、どちらも並びのその名前の位置で報告します。型の名前を指定する制約 (`in: Zone`) があるときは、参照先の型が合わなければ `TypeMismatch` で、これも並びのその名前の位置で報告します。
@@ -181,14 +196,38 @@ const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }
 - ロールのメンバーの順序は、`fulfils` を書いたコンポーネントの宣言の順序です。`backsUp` のコンポーネントの順序も同じです。複数のファイルにまたがるときは、ファイルのパスの順、ファイル内の宣言の順です。
 - `primary` を付けたメンバーは、`mode: "failover"` のロールに 1 つ要ります。`PrimaryMissing` と `PrimaryAmbiguous` の規則は、これまでと同じです。
 
+## ネットワークと接続
+
+<!-- constrained-by ./network.md#言語への追加 -->
+<!-- constrained-by ./network.md#経路の選び方 -->
+
+`Network`、`Link`、`Flow` で、どこからどこへ通信が届くかを書きます。接続 (`Flow`) の稼働率は、経路表から求めた道ごとの稼働の OR です。設計の理由と計算は [network.md](./network.md) にあります。
+
+```text
+const Vpc: Network = { label: "shop VPC", in: Tokyo }
+const PrivateA: Network = { label: "private (1a)", in: Az1, partOf: Vpc,
+  routes: { default: NatA, OnPrem: [Dx1, Dx2] } }
+const Dx1: Link = { label: "専用線 1", mtbf: 4380h, mttr: 4h, in: TY2, between: [PrivateA, OnPrem] }
+const NatA: Component = { label: "NAT (1a)", mtbf: 4000h, mttr: 30m, in: Az1, attaches: [PublicA] }
+const PayA: Flow = { label: "app (1a) → 決済", from: App1, to: PayGw }
+const App1: Component = { label: "app (1a)", in: Az1, attaches: [PrivateA], requires: [PayA] }
+```
+
+- 経路表 `routes` のキーは、宛先のネットワークの名前か `default` です。値は、ホップ 1 つか、`[A, B]` の形のホップの並びです。ホップはコンポーネントか回線です。どれか 1 つのホップで届けば届きます。
+- 経路の選び方は、[network.md](./network.md#経路の選び方) のとおりです。宛先のネットワークの祖先か自身をキーに持つ項目と、共通の祖先を通るローカル経路のうち、`partOf` の木で最も深いものを選びます。`default` の深さは 0 です。
+- 接続の端点がコンポーネントなら、その `attaches` のネットワークが始点と終点です。ネットワークなら、それ自身です。端点のコンポーネント自身の稼働は、接続に含めません。
+- 道は、ネットワークを重複せずにたどる単純道です。接続ごとに、モデルを読み込むときに 1 度だけ求めます。1 つの接続の道は 1024 本までです。
+- 経路のホップになったコンポーネントと、接続の端点のコンポーネントは、ロールのメンバーでなくても `OrphanComponent` になりません。
+- `infracle paths` が、接続ごとの道を出します。[`paths`](./cli-reference.md#paths) に書きます。
+
 ## 検査
 
 検査は `name(A, B)` の形の関数呼び出しで、チェーンメソッド `.method(...)` を後ろに付けられます。アサーションだけが検査です。引数は宣言済みの識別子です。引数の数が違うと `BadArity`、宣言のない名前は `UnknownReference`、ノードの種類の合わない名前は `WrongKind` です。
 
 | 検査 | シグネチャ | 意味 |
 |---|---|---|
-| `survives` | `(Service, Scenario)` | シナリオの下でサービスが稼働する、というアサーション |
-| `tolerates` | `(Service, n)` | 任意の n 個以下の基本事象の故障でサービスが稼働する、というアサーション |
+| `survives` | `(Service か Flow, Scenario)` | シナリオの下でサービスか接続が稼働する、というアサーション |
+| `tolerates` | `(Service か Flow, n)` | 任意の n 個以下の基本事象の故障でサービスか接続が稼働する、というアサーション |
 | `meetsRto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に同時に壊れたあと、サービスが `rto` 以内に戻る、というアサーション。サービスに `rto` がなければ `InvalidClause` |
 | `meetsRpo` | `(Service, Scenario)` | シナリオで失うデータの時間幅が `rpo` 以内、というアサーション。サービスに `rpo` がなければ `InvalidClause`。サービスが hard 依存でたどれる `replication` 付きのロールがなければ `not decided` (`NoDataRole`)。計算は [rpo.md](./rpo.md) |
 
@@ -213,9 +252,14 @@ const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }
 | `domain` | 自身が故障しておらず、`in` の親がすべて稼働している |
 | `component` | 自身が故障しておらず、`in` のドメインがすべて稼働し、`requires` する hard 依存のロールがすべて稼働している |
 | `role` | メンバーのうち `needs` 個以上が稼働し、`requires` する hard 依存のロールがすべて稼働している |
-| `service` | `requires` する hard 依存のロールがすべて稼働している |
+| `service` | `requires` する hard 依存のロールと接続がすべて稼働している |
+| `network` | 自身の基本事象 (あれば) が故障しておらず、`in` のドメインがすべて稼働し、`partOf` の親が稼働している |
+| `link` | 自身が故障しておらず、`in` のドメインがすべて稼働している |
+| `flow` | 道のどれかが稼働している。道は、通るすべてのネットワーク、ローカル経路で通った共通の祖先、すべてのホップが稼働していること。端点のコンポーネントは含まない |
 
-`sla` 基底では、`sla` を持つコンポーネントとロールが 1 つの基本事象になります。その配置とメンバーは構造関数から外れます。`requires` の先は外れません。契約の下限を独立に組み合わせた値なので、契約をまたぐゾーンの共有は見えません。
+コンポーネントとロールの `requires` が接続を含むときも、hard 依存の接続がすべて稼働していることが要ります。接続の稼働は回路のゲートで、道ごとの稼働率を掛け合わせず、同じ基本事象を共有する道を 1 度だけ数えます。計算は [network.md](./network.md#経路が稼働する条件) です。
+
+`sla` 基底では、`sla` を持つコンポーネント、ネットワーク、回線とロールが 1 つの基本事象になります。コンポーネント、ネットワーク、回線は `in` の配置が、ロールはメンバーが構造関数から外れます。ネットワークの `partOf` の親は外れません。`requires` の先は外れません。契約の下限を独立に組み合わせた値なので、契約をまたぐゾーンの共有は見えません。
 
 `sla` 基底で、アサーションが故障させる事象がこの畳み込みで隠れているときの判定は、`not decided` で、理由は `VacuousUnderSla` です。隠れた事象とは、サービスの回路にある `sla` ノードが覆う配置先のドメインと、覆うロールのメンバー (とそのメンバーの `requires` 先) です。事象が別の経路で回路に残っていても、契約が覆うノードへの影響は見えないので、隠れたものとして数えます。
 
@@ -255,7 +299,10 @@ const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }
 | `component` | 自身、`in` のドメイン、hard 依存のロールのうち最大 |
 | `role` (k-of-n) | メンバーの `T` の k 番目に小さい値と、hard 依存のロールの `T` のうち最大 |
 | `role` (`mode: "failover"`) | `min(T(primary), min(T(standby) + switchover))` と、hard 依存のロールの `T` のうち最大 |
-| `service` | hard 依存のロールの `T` のうち最大 |
+| `service` | hard 依存のロールと接続の `T` のうち最大 |
+| `network` | 自身 (基本事象があるとき)、`in` のドメイン、`partOf` の親のうち最大 |
+| `link` | 自身、`in` のドメインのうち最大 |
+| `flow` | 道ごとの `T` のうち最小。道の `T` は、道の要素 (通るネットワーク、ローカル経路の共通の祖先、ホップ) の `T` の最大 |
 
 - soft 依存は数えません。縮退して動いていれば、戻ったとみなします。
 - `replication` を持つロールのデータを持つメンバーがすべて `destroys` で失われると、そのロールのメンバーの `T` は、`max(T, 復元の時刻)` になります。復元の時刻は、失われていないバックアップ `B` の `T(B) + maxRestore(B)` のうち最小で、バックアップがなければ戻りません。データが残るメンバーが 1 つでもあれば、変わりません。詳細は [rto.md](./rto.md#データを失ったあとの復旧) です。
@@ -296,9 +343,9 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 |---|---|---|---|
 | `singleActive(Role)` | `mode: "failover"` のロール | どの到達可能な状態でも、自分が現用系だと信じていて、稼働中のメンバーは 1 つ以下。分断で見えないメンバーも数える | 安全性 |
 | `always(expr)` | 条件 | どの到達可能な状態でも `expr` が真 | 安全性 |
-| `recovers(Node)` | ドメイン、コンポーネント、ロール、サービス | `Node` が停止している状態から、修理なしで、必ず `Node` が稼働する状態に至る | 活性 |
+| `recovers(Node)` | ドメイン、コンポーネント、ロール、サービス、ネットワーク、回線、接続 | `Node` が停止している状態から、修理なしで、必ず `Node` が稼働する状態に至る | 活性 |
 
-`expr` は `up(Node)`、`down(Node)`、`not`、`and`、`or`、括弧で書きます。`not` が最も強く、次に `and`、最後に `or` の順に結合します。`up(Node)` と `down(Node)` の `Node` は、ドメイン、コンポーネント、ロール、サービスのいずれかです。
+`expr` は `up(Node)`、`down(Node)`、`not`、`and`、`or`、括弧で書きます。`not` が最も強く、次に `and`、最後に `or` の順に結合します。`up(Node)` と `down(Node)` の `Node` は、ドメイン、コンポーネント、ロール、サービス、ネットワーク、回線、接続のいずれかです。
 
 | チェーンメソッド | 付く形 | 意味 | 既定 |
 |---|---|---|---|
@@ -321,7 +368,7 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `OldForm` | エラー | 古い形。古い宣言の語 (`domain`、`component`、`role`、`service`、`scenario`、`profile`、`property`) で始まる行、`import aws`、`from` 項目、古い検査名 (`meets_rto` など)、snake_case の項目名 (`max_repair` など)、引用符のない階層名 `.over(zone)`。メッセージが新しい形を示す。1 つの誤りに 1 つだけ出す |
 | `UnknownKind` | エラー | 組み込みモジュールに `module` と `export interface` 以外の項目がある |
 | `UnknownClause` | エラー | 型に許されない項目 |
-| `InvalidClause` | エラー | 項目の値が型に合わない、`asOf` が日付でない、既定値と制約の両方を持つ項目、関係の項目の既定値、宣言に書いた `level`、`export` を組み込みモジュールの外で使った `interface`、項目が重複している、`mode: "failover"` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meetsRto`、`rpo` のないサービスへの `meetsRpo`、`mode: "failover"` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication: "async"` でないロールの `maxLag`、`replication` のないロールへの `backsUp` または `corrupts`、`corrupts` のないシナリオの `maxDetection`、関係の項目の並びの中の重複、引用符で囲んだ時間、引用符のない語の文字列 |
+| `InvalidClause` | エラー | 経路表のキーが、そのネットワーク自身かその祖先 (ローカル経路は上書きできない)、`between` の名前が 2 つでない、同じ名前が `between` の並びか経路表に 2 回ある、経路表の形が誤り、`partOf` に 2 つ以上、`default` という名前のネットワーク、項目の値が型に合わない、`asOf` が日付でない、既定値と制約の両方を持つ項目、関係の項目の既定値、宣言に書いた `level`、`export` を組み込みモジュールの外で使った `interface`、項目が重複している、`mode: "failover"` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meetsRto`、`rpo` のないサービスへの `meetsRpo`、`mode: "failover"` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication: "async"` でないロールの `maxLag`、`replication` のないロールへの `backsUp` または `corrupts`、`corrupts` のないシナリオの `maxDetection`、関係の項目の並びの中の重複、引用符で囲んだ時間、引用符のない語の文字列 |
 | `UnknownPredicate` | エラー | 検査または性質の形の名前がない。項目になった関係の述語 (`within`、`placed`、`fulfils` など) を含む。メッセージが使える名前を示す |
 | `UnknownMethod` | エラー | 検査にないチェーンメソッド |
 | `UnknownReference` | エラー | 宣言のない名前 (関係の項目の並びの名前を含む)、型の名前がない型注釈と `extends`、その階層を持つドメインがない `.over("level")`、モジュールにない `import` の名前 |
@@ -329,13 +376,18 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `NameOverlap` | エラー | 宣言や `interface` の名前が組み込みの型の名前と同じ、`import` した名前が別の型、宣言、別の `import` と重なる |
 | `ConstraintViolation` | エラー | 宣言の値が `interface` の制約に反する、`interface` の既定値が制約に反する、子の `interface` が親の制約を緩める。型から受け継いだ値の誤りは、型の注釈の位置に出る |
 | `TypeMismatch` | エラー | 関係の項目の参照先の型が、制約 (`in: Zone` など) の型でも、それを extends した型でもない |
-| `MissingField` | エラー | 型が必須とする項目 (`label`、`holds`、`mtbf: Duration` など) を書いていない |
+| `MissingField` | エラー | 型が必須とする項目 (`label`、`holds`、`mtbf: Duration`、回線の `between`、接続の `from` と `to` など) を書いていない |
 | `ExtendsCycle` | エラー | `interface` が `extends` で閉路を作る。`A -> B -> A` と経路を出す。位置は閉路の最初の `interface` |
-| `WrongKind` | エラー | 引数、または関係の項目の並びの名前が指すノードの種類が合わない |
+| `WrongKind` | エラー | 引数、または関係の項目の並びの名前が指すノードの種類が合わない。経路表のキーがネットワークでない、ホップがコンポーネントでも回線でもない、を含む |
 | `BadArity` | エラー | 引数の数が合わない |
 | `DuplicateDeclaration` | エラー | 同じ名前を 2 度宣言した。`interface` と `const` の名前の重なりと、ファイルをまたぐ場合も含む |
 | `RequiresCycle` | エラー | `requires`、メンバー、`in` をたどる依存の閉路。`A -> B -> A` と経路を出す |
 | `WithinCycle` | エラー | ドメインの `in` だけの閉路 |
+| `Unreachable` | エラー | 接続に道が 1 本もない。メッセージは、経路が尽きたネットワークと宛先を、名前順に挙げる |
+| `NotAttached` | エラー | 接続の端点か、経路のホップのコンポーネントに `attaches` がない。コンポーネントごとに 1 回 |
+| `LinkNotAttached` | エラー | 経路表のホップの回線が、そのネットワークにもその祖先にも付いていない。位置は経路表のその名前 |
+| `PartOfCycle` | エラー | `partOf` が循環する。`A -> B -> A` と経路を出す。位置は宣言の最初のネットワーク |
+| `PathLimit` | エラー | 1 つの接続の道が 1024 本を超える。メッセージは本数の下限 (`at least 1025 paths`) |
 | `RoleUnderfilled` | エラー | `needs` がメンバー数を超えるロール |
 | `PrimaryMissing` | エラー | `mode: "failover"` なのに `primary` を付けたメンバーがないロール |
 | `PrimaryAmbiguous` | エラー | `primary` を付けたメンバーが 2 つ以上あるロール |
@@ -346,9 +398,9 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `DetectionMissing` | エラー | `corrupts` の項目を持つのに `maxDetection` がないシナリオ |
 | `RetentionMissing` | エラー | `corrupts` されるロールを `backsUp` するのに `retention` がないコンポーネント。コンポーネントごとに 1 つ出す |
 | `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
-| `OrphanComponent` | 警告 | どのロールにも属さず、`backsUp` もしないコンポーネント |
+| `OrphanComponent` | 警告 | どのロールにも属さず、`backsUp` もせず、経路のホップにも接続の端点にもならないコンポーネント |
 | `UnusedBackupClause` | 警告 | `backupInterval`、`maxRestore`、`retention` のどれかを持つのに、どのロールも `backsUp` しないコンポーネント。どの検査もその項目を読まない |
-| `VacuousScenario` | 警告 | どのサービスの台にも当たる基本事象を持たないシナリオ |
+| `VacuousScenario` | 警告 | どのサービスにも接続にも当たる基本事象を持たないシナリオ。数値を持たないネットワークを `fails` か `destroys` に書いたときは、そのネットワークの名前の位置にも出す |
 | `UnusedInterface` | 警告 | どの宣言の型でもなく、どの `interface` の親でもない `interface` |
 
 `VacuousScenario` は基底によらず、soft 依存を含めた構造で判定します。`corrupts` のロールのすべてのメンバーは、`survives` と同じく、止まる事象として数えます。エラーがあるときは判定しません。
