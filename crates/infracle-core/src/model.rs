@@ -107,6 +107,9 @@ pub struct Component {
     /// How long a backup this component stores is kept at least (`retention`,
     /// docs/corruption.md).
     pub retention_hours: Option<Ratio>,
+    /// The host name or IP address the component stands for (`address`, docs/cloudflare.md):
+    /// an origin outside the state. Only `drift` reads it.
+    pub address: Option<String>,
     pub terraform: Option<TerraformRef>,
 }
 

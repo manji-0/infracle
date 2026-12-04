@@ -29,7 +29,7 @@
 |---|---|---|
 | `Domain` | 障害ドメイン。基本事象になる。階層を持たない | `label`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in` |
 | `Region`、`Zone` | `Domain` を extends した組み込みの型。階層を `"region"`、`"zone"` に固定する | `Domain` と同じ |
-| `Component` | 配置されるインフラ要素。基本事象になる | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `terraform` |
+| `Component` | 配置されるインフラ要素。基本事象になる | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `address`, `terraform` |
 | `Role` | コンポーネント群が果たす役割 | `label`, `needs`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires`, `terraform` |
 | `Service` | 利用者に見える機能 | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `description`, `requires` |
 | `Scenario` | 名前付きの障害集合 | `label`, `maxDetection`, `description`, `fails`, `destroys`, `corrupts` |
@@ -76,6 +76,7 @@
 | `holds` | 性質の形 | `Property` だけ。性質の形を 1 つ書く。必須。[性質](#性質)に書く | なし |
 | `routes` | 経路表 | `Network` だけ。`{ 宛先: ホップ, ... }` の形。[ネットワークと接続](#ネットワークと接続) | なし |
 | `cidr` | 文字列 | `Network` だけ。このネットワークが表す宛先の CIDR (`"192.168.0.0/16"`)。`infracle drift` だけが読み、計算は読まない。アドレスのない宛先のネットワークを、経路のキーとして state の経路の宛先と照らすために書く。値の形は検査しない。[terraform.md](./terraform.md#言語への追加-1) | なし |
+| `address` | 文字列 | `Component` だけ。このコンポーネントが表すホスト名か IP アドレス (`"shop-alb-123.ap-northeast-1.elb.amazonaws.com"`)。`infracle drift` だけが読み、計算は読まない。state にない Cloudflare のオリジンを、`label` によらず state のオリジンのアドレスと照らすために書く。値の形は検査しない。[cloudflare.md](./cloudflare.md#言語への追加) | なし |
 | `terraform` | 文字列 | `Network`、`Link`、`Component`、`Role` だけ。この宣言が写す Terraform のリソースのアドレス (`aws_subnet.private["a"]`)。`infracle drift` だけが読み、計算は読まない。同じアドレスを 2 つの宣言に書くと、2 つ目が `InvalidClause`。[terraform.md](./terraform.md) | なし |
 | `in`、`fulfils`、`requires`、`backsUp`、`attaches`、`partOf`、`between`、`from`、`to`、`fails`、`destroys`、`corrupts` | 名前、または名前の並び | [関係の項目](#関係の項目) | なし |
 

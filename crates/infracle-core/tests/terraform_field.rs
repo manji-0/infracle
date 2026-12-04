@@ -191,3 +191,55 @@ fn the_cidr_is_a_quoted_string() {
         "{out:?}"
     );
 }
+
+// ---- address (docs/cloudflare.md, C2) -------------------------------------------------------
+
+fn host_of(model: &Model, name: &str) -> Option<String> {
+    match model.lookup(name).unwrap_or_else(|| panic!("no {name}")) {
+        Node::Component(c) => model.component(c).address.clone(),
+        other => panic!("{name} is a {other:?}, which has no address field"),
+    }
+}
+
+#[test]
+fn a_component_holds_its_address_as_written() {
+    let text = r#"const A: Component = { label: "a", scope: "external", address: "Origin.Example." }
+const B: Component = { label: "b", scope: "external" }
+"#;
+    let (model, out) = load_text(text);
+    assert_eq!(out, Vec::<String>::new());
+    assert_eq!(host_of(&model, "A").as_deref(), Some("Origin.Example."));
+    assert_eq!(host_of(&model, "B"), None);
+}
+
+#[test]
+fn only_a_component_takes_an_address() {
+    for (decl, body) in [
+        ("Network", r#"{ label: "x", address: "198.51.100.7" }"#),
+        ("Role", r#"{ label: "x", address: "198.51.100.7" }"#),
+        (
+            "Link",
+            r#"{ label: "x", estimate: 99, between: [N, N], address: "198.51.100.7" }"#,
+        ),
+        ("Zone", r#"{ label: "x", address: "198.51.100.7" }"#),
+    ] {
+        let text = format!(
+            "const N: Network = {{ label: \"n\", estimate: 99 }}\nconst X: {decl} = {body}\n"
+        );
+        let (_, out) = load_text(&text);
+        assert!(
+            out.iter().any(|d| d.starts_with("UnknownClause@2:")),
+            "{decl}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn the_address_is_a_quoted_string() {
+    let (_, out) =
+        load_text("const A: Component = { label: \"a\", scope: \"global\", address: 3 }\n");
+    assert!(
+        out.iter().any(|d| d.starts_with("InvalidClause@1:")),
+        "{out:?}"
+    );
+}
