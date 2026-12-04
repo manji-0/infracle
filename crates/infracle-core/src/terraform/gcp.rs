@@ -1,0 +1,684 @@
+//! Google Cloud (docs/terraform.md, T3 GCP): VPC networks, subnetworks, Cloud NAT, instances,
+//! backend services, load balancers and Cloud SQL.
+//!
+//! Three things differ from AWS, and most rules follow from them. A VPC network is global, and
+//! a subnetwork regional. Routes belong to the network, and the system route to the default
+//! internet gateway is not a resource. The way out is decided per instance: one with an external
+//! IP goes out by itself, one without goes through the Cloud NAT that serves its subnetwork.
+//!
+//! References come in three forms (a URL, a relative id, a bare name), and [`Ids`] matches the
+//! first two. A reference the state cannot resolve is a note, never dropped in silence: a
+//! dropped one would let `drift` say there is no difference. [`Gcp::analyze`] reads what the
+//! rules share (the default route of each network, the instances of each backend service).
+
+use super::build::{path, require, BuildError, Ids, Pass};
+use super::skeleton::{Field, Fulfil, Preset, RouteEntry, RouteKey, Target, Ty};
+use super::state::{Address, Attrs, Resource};
+use std::collections::HashMap;
+
+const NETWORK: &str = "google_compute_network";
+const SUBNETWORK: &str = "google_compute_subnetwork";
+const ROUTE: &str = "google_compute_route";
+const ROUTER: &str = "google_compute_router";
+const NAT: &str = "google_compute_router_nat";
+const INSTANCE: &str = "google_compute_instance";
+const INSTANCE_GROUP: &str = "google_compute_instance_group";
+const MANAGED_GROUPS: [&str; 2] = [
+    "google_compute_instance_group_manager",
+    "google_compute_region_instance_group_manager",
+];
+const BACKEND_SERVICES: [&str; 2] = [
+    "google_compute_backend_service",
+    "google_compute_region_backend_service",
+];
+const PROXIES: [&str; 4] = [
+    "google_compute_target_http_proxy",
+    "google_compute_target_https_proxy",
+    "google_compute_region_target_http_proxy",
+    "google_compute_region_target_https_proxy",
+];
+const URL_MAPS: [&str; 2] = ["google_compute_url_map", "google_compute_region_url_map"];
+
+/// The machine families Google calls memory-optimized (`GceMemoryOptimizedInstance`).
+const MEMORY_OPTIMIZED: [&str; 5] = ["m1-", "m2-", "m3-", "m4-", "x4-"];
+/// The schemes of a forwarding rule that faces the Internet.
+const EXTERNAL: [&str; 2] = ["EXTERNAL", "EXTERNAL_MANAGED"];
+/// The priority the system route to the default internet gateway has, and the one the provider
+/// gives a route that does not set its own.
+const DEFAULT_PRIORITY: i64 = 1000;
+
+/// What the rules share, read once from the state.
+pub(super) struct Gcp<'a> {
+    /// The networks whose best untagged route to `0.0.0.0/0` goes to the default internet
+    /// gateway, by address.
+    internet: HashMap<&'a Address, bool>,
+    /// The notes of each network about its routes, written by the network's rule.
+    network_notes: HashMap<&'a Address, Vec<String>>,
+    /// The backend services, in the order of the state, with the instances of the unmanaged
+    /// instance groups they send to.
+    backends: Vec<(&'a Resource, Vec<&'a Resource>)>,
+}
+
+/// What the analysis cannot write into a declaration: the notes about routes whose network is
+/// not in the state, and those about the members of backend services, which the prototype
+/// writes after all others.
+pub(super) struct Notes {
+    pub first: Vec<String>,
+    pub last: Vec<String>,
+}
+
+/// A candidate for the route to every destination: its priority, whether it goes to the default
+/// internet gateway, and the route resource (none for the system route).
+struct Candidate<'a> {
+    priority: i64,
+    gateway: bool,
+    route: Option<&'a Resource>,
+}
+
+impl<'a> Gcp<'a> {
+    pub(super) fn analyze(ids: &Ids<'a>) -> (Gcp<'a>, Notes) {
+        let mut notes = Notes {
+            first: Vec::new(),
+            last: Vec::new(),
+        };
+        let mut routes: HashMap<&'a Address, Vec<&'a Resource>> = HashMap::new();
+        for route in ids.of_type(ROUTE) {
+            match route.attrs.text("network") {
+                Some(reference) => match ids.by_id(reference).filter(|n| n.tf_type == NETWORK) {
+                    Some(net) => routes.entry(&net.address).or_default().push(route),
+                    None => notes.first.push(format!(
+                        "{}: network {reference} is not a network in the state; the route is not read",
+                        route.address
+                    )),
+                },
+                None => notes.first.push(format!(
+                    "{}: no network; the route is not read",
+                    route.address
+                )),
+            }
+        }
+        let mut internet = HashMap::new();
+        let mut network_notes: HashMap<&'a Address, Vec<String>> = HashMap::new();
+        for net in ids.of_type(NETWORK) {
+            let said = network_notes.entry(&net.address).or_default();
+            let mut candidates = Vec::new();
+            // GCP makes the route to the default internet gateway when it makes the network,
+            // unless told not to. The state has no resource for it; the attribute is the proof.
+            if net.attrs.flag("delete_default_routes_on_create") != Some(true) {
+                candidates.push(Candidate {
+                    priority: DEFAULT_PRIORITY,
+                    gateway: true,
+                    route: None,
+                });
+            }
+            for route in routes.get(&net.address).into_iter().flatten() {
+                let destination = route.attrs.text("dest_range").unwrap_or("(no destination)");
+                if destination != "0.0.0.0/0" {
+                    said.push(format!(
+                        "{}: route {destination} is not modeled",
+                        route.address
+                    ));
+                    continue;
+                }
+                let mut tags = route.attrs.texts("tags");
+                if !tags.is_empty() {
+                    tags.sort_unstable();
+                    said.push(format!(
+                        "{}: route 0.0.0.0/0 applies only to instances tagged {}; not modeled",
+                        route.address,
+                        tags.join(", ")
+                    ));
+                    continue;
+                }
+                let gateway = route.attrs.text("next_hop_gateway").is_some_and(|g| {
+                    g == "default-internet-gateway" || g.ends_with("/default-internet-gateway")
+                });
+                candidates.push(Candidate {
+                    priority: route.attrs.int("priority").unwrap_or(DEFAULT_PRIORITY),
+                    gateway,
+                    route: Some(route),
+                });
+            }
+            let best = candidates.iter().map(|c| c.priority).min();
+            let at_best: Vec<&Candidate> = candidates
+                .iter()
+                .filter(|c| Some(c.priority) == best)
+                .collect();
+            let to_gateway = !at_best.is_empty() && at_best.iter().all(|c| c.gateway);
+            if !at_best.is_empty() && !to_gateway {
+                let mut others: Vec<&str> = at_best
+                    .iter()
+                    .filter(|c| !c.gateway)
+                    .filter_map(|c| c.route.map(|r| r.address.as_str()))
+                    .collect();
+                others.sort_unstable();
+                said.push(format!(
+                    "{}: the best route to 0.0.0.0/0 is {}, which is not modeled; no default route is written",
+                    net.address,
+                    others.join(", ")
+                ));
+            }
+            internet.insert(&net.address, to_gateway);
+        }
+
+        let mut backends = Vec::new();
+        for service in ids.of_types(&BACKEND_SERVICES) {
+            let mut instances: Vec<&'a Resource> = Vec::new();
+            for backend in service.attrs.blocks("backend") {
+                let Some(group) = backend.text("group") else {
+                    continue;
+                };
+                match ids.by_id(group).filter(|g| g.tf_type == INSTANCE_GROUP) {
+                    Some(g) => {
+                        for reference in g.attrs.texts("instances") {
+                            match ids.by_id(reference).filter(|i| i.tf_type == INSTANCE) {
+                                Some(i) if !instances.contains(&i) => instances.push(i),
+                                Some(_) => {}
+                                None => notes.last.push(format!(
+                                    "{}: instance {reference} of {} is not in the state; it is not a member",
+                                    service.address, g.address
+                                )),
+                            }
+                        }
+                    }
+                    None => {
+                        let managed = ids.of_types(&MANAGED_GROUPS).into_iter().find(|m| {
+                            m.attrs
+                                .text("instance_group")
+                                .is_some_and(|ig| path(ig) == path(group))
+                        });
+                        notes.last.push(match managed {
+                            Some(m) => format!(
+                                "{}: the instances of {} are not in the state; the role has no member",
+                                service.address, m.address
+                            ),
+                            None => format!(
+                                "{}: backend {group} is not an instance group in the state",
+                                service.address
+                            ),
+                        });
+                    }
+                }
+            }
+            backends.push((service, instances));
+        }
+        (
+            Gcp {
+                internet,
+                network_notes,
+                backends,
+            },
+            notes,
+        )
+    }
+
+    /// Whether the network sends `0.0.0.0/0` to the default internet gateway.
+    fn reaches_internet(&self, net: &Resource) -> bool {
+        self.internet.get(&net.address).copied().unwrap_or(false)
+    }
+
+    fn members(&self, service: &Resource) -> &[&'a Resource] {
+        self.backends
+            .iter()
+            .find(|(s, _)| s.address == service.address)
+            .map_or(&[], |(_, m)| m.as_slice())
+    }
+}
+
+/// The router of a NAT. The NAT names it by name only, so it is found by the relative id the
+/// NAT's project and region make with it.
+fn router_of<'a>(nat: &Resource, ids: &Ids<'a>) -> Option<&'a Resource> {
+    let (project, region, router) = (
+        nat.attrs.text("project")?,
+        nat.attrs.text("region")?,
+        nat.attrs.text("router")?,
+    );
+    ids.by_id(&format!(
+        "projects/{project}/regions/{region}/routers/{router}"
+    ))
+    .filter(|r| r.tf_type == ROUTER)
+}
+
+/// The resource of a type in `expect` that `reference` names, with no note: for a reference
+/// whose note another rule writes.
+fn quiet<'a>(ids: &Ids<'a>, reference: Option<&str>, expect: &[&str]) -> Option<&'a Resource> {
+    ids.by_id(reference?)
+        .filter(|r| expect.contains(&r.tf_type.as_str()))
+}
+
+/// The resource of a type in `expect` that `owner` names in `attr` of `attrs`: a note when the
+/// state does not have it. `None` with no note when the attribute is not set.
+fn resolve<'a>(
+    p: &mut Pass<'a>,
+    owner: &Resource,
+    attrs: &Attrs,
+    attr: &str,
+    expect: &[&str],
+) -> Option<&'a Resource> {
+    let reference = attrs.text(attr)?;
+    p.resolve_any(owner, attr, reference, expect)
+}
+
+pub(super) fn network(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let gcp = p.gcp;
+    for note in gcp.network_notes.get(&r.address).into_iter().flatten() {
+        p.note(note.clone());
+    }
+    p.declare(r, Ty::Preset(Preset::VpcNetwork), Vec::new());
+    Ok(())
+}
+
+pub(super) fn subnetwork(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let region = p.region(r)?;
+    let mut fields = vec![Field::In(vec![region])];
+    let net = resolve(p, r, &r.attrs, "network", &[NETWORK]);
+    if let Some(net) = net {
+        fields.push(Field::PartOf(net.address.clone()));
+    }
+    let nats = nats_serving(r, net, p);
+    if let (Some(net), false) = (net, nats.is_empty()) {
+        if p.gcp.reaches_internet(net) {
+            fields.push(Field::Routes(vec![RouteEntry {
+                key: RouteKey::Default,
+                hops: nats.iter().map(|n| n.address.clone()).collect(),
+                may_add: Vec::new(),
+            }]));
+        } else {
+            p.note(format!(
+                "{}: {} serves it, but the network has no default route to the internet gateway",
+                r.address,
+                nats.iter()
+                    .map(|n| n.address.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+    p.declare(r, Ty::Preset(Preset::Subnetwork), fields);
+    Ok(())
+}
+
+/// The Cloud NATs that serve a subnetwork's primary range: those of a router in its network and
+/// region that serve every subnetwork, or list it with its primary range.
+fn nats_serving<'a>(
+    subnet: &Resource,
+    net: Option<&Resource>,
+    p: &mut Pass<'a>,
+) -> Vec<&'a Resource> {
+    let ids = p.ids;
+    let Some(net) = net else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for nat in ids.of_type(NAT) {
+        let Some(router) = router_of(nat, ids) else {
+            continue;
+        };
+        let same_network = quiet(ids, router.attrs.text("network"), &[NETWORK])
+            .is_some_and(|n| n.address == net.address);
+        if !same_network || router.attrs.text("region") != subnet.attrs.text("region") {
+            continue;
+        }
+        match nat.attrs.text("source_subnetwork_ip_ranges_to_nat") {
+            Some("ALL_SUBNETWORKS_ALL_IP_RANGES" | "ALL_SUBNETWORKS_ALL_PRIMARY_IP_RANGES") => {
+                out.push(*nat);
+            }
+            Some("LIST_OF_SUBNETWORKS") => {
+                for entry in nat.attrs.blocks("subnetwork") {
+                    let listed = quiet(ids, entry.text("name"), &[SUBNETWORK])
+                        .is_some_and(|s| s.address == subnet.address);
+                    if !listed {
+                        continue;
+                    }
+                    let ranges = entry.texts("source_ip_ranges_to_nat");
+                    if ranges
+                        .iter()
+                        .any(|r| matches!(*r, "ALL_IP_RANGES" | "PRIMARY_IP_RANGE"))
+                    {
+                        if !out.contains(nat) {
+                            out.push(*nat);
+                        }
+                    } else {
+                        p.note(format!(
+                            "{}: {} serves only secondary ranges, which are not modeled",
+                            subnet.address, nat.address
+                        ));
+                    }
+                }
+            }
+            // The NAT's rule notes a mode it does not read.
+            _ => {}
+        }
+    }
+    out
+}
+
+pub(super) fn router_nat(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let mut attaches = Vec::new();
+    let region = match router_of(r, p.ids) {
+        Some(router) => {
+            if let Some(net) = resolve(p, router, &router.attrs, "network", &[NETWORK]) {
+                attaches.push(Target::Resource(net.address.clone()));
+            }
+            p.region(router)?
+        }
+        None => {
+            p.note(format!(
+                "{}: its router {} is not in the state",
+                r.address,
+                r.attrs.text("router").unwrap_or("(none)")
+            ));
+            p.region(r)?
+        }
+    };
+    match r.attrs.text("source_subnetwork_ip_ranges_to_nat") {
+        Some("ALL_SUBNETWORKS_ALL_IP_RANGES" | "ALL_SUBNETWORKS_ALL_PRIMARY_IP_RANGES") => {}
+        Some("LIST_OF_SUBNETWORKS") => {
+            for entry in r.attrs.blocks("subnetwork") {
+                resolve(p, r, entry, "name", &[SUBNETWORK]);
+            }
+        }
+        other => p.note(format!(
+            "{}: source_subnetwork_ip_ranges_to_nat {} is not read; it serves no subnetwork here",
+            r.address,
+            other.unwrap_or("(none)")
+        )),
+    }
+    attaches.push(Target::Internet);
+    p.use_internet();
+    p.compare_internet(r);
+    p.declare(
+        r,
+        Ty::Preset(Preset::CloudNat),
+        vec![Field::In(vec![region]), Field::Attaches(attaches)],
+    );
+    Ok(())
+}
+
+/// A backend service is the role of the instances it sends to; an instance fulfils it
+/// ([`instance`]). `GceMultiZone` is not used: it states an SLA and checks no configuration.
+pub(super) fn backend_service(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let members = p.gcp.members(r).iter().map(|i| i.address.clone()).collect();
+    p.declare(r, Ty::Role, vec![Field::Needs(1), Field::Members(members)]);
+    Ok(())
+}
+
+pub(super) fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let zone = p.zone_named(r, require(r, "zone")?)?;
+    let mut attaches = Vec::new();
+    let mut external = false;
+    for nic in r.attrs.blocks("network_interface") {
+        let subnet = resolve(p, r, nic, "subnetwork", &[SUBNETWORK]);
+        match subnet {
+            Some(s) => attaches.push(Target::Resource(s.address.clone())),
+            None if nic.text("subnetwork").is_none() => p.note(format!(
+                "{}: a network interface names no subnetwork",
+                r.address
+            )),
+            None => {}
+        }
+        if nic.blocks("access_config").is_empty() {
+            continue;
+        }
+        let net = match nic.text("network") {
+            Some(_) => resolve(p, r, nic, "network", &[NETWORK]),
+            None => subnet.and_then(|s| quiet(p.ids, s.attrs.text("network"), &[NETWORK])),
+        };
+        match net {
+            Some(net) if p.gcp.reaches_internet(net) => external = true,
+            Some(_) => p.note(format!(
+                "{}: has an external IP, but its network has no default route to the internet gateway",
+                r.address
+            )),
+            // The note of the interface's own `network` says why.
+            None if nic.text("network").is_some() => {}
+            None => p.note(format!(
+                "{}: has an external IP, but its network is not in the state",
+                r.address
+            )),
+        }
+    }
+    if external {
+        attaches.push(Target::Internet);
+        p.use_internet();
+    }
+    p.compare_internet(r);
+    let fulfils: Vec<Fulfil> = p
+        .gcp
+        .backends
+        .iter()
+        .filter(|(_, members)| members.iter().any(|m| m.address == r.address))
+        .map(|(service, _)| Fulfil {
+            role: service.address.clone(),
+            primary: false,
+        })
+        .collect();
+    // The provider writes the machine type by name; a URL ends in it.
+    let machine = r
+        .attrs
+        .text("machine_type")
+        .map(|m| m.rsplit('/').next().unwrap_or(m))
+        .unwrap_or("");
+    let preset = if MEMORY_OPTIMIZED.iter().any(|f| machine.starts_with(f)) {
+        Preset::GceMemoryOptimizedInstance
+    } else {
+        Preset::GceInstance
+    };
+    let mut fields = vec![Field::In(vec![zone])];
+    if !attaches.is_empty() {
+        fields.push(Field::Attaches(attaches));
+    }
+    if !fulfils.is_empty() {
+        fields.push(Field::Fulfils(fulfils));
+    }
+    p.declare(r, Ty::Preset(preset), fields);
+    Ok(())
+}
+
+/// The backend services behind a forwarding rule: its `backend_service`, or the services the
+/// URL map of its target proxy names.
+fn services_behind<'a>(r: &Resource, p: &mut Pass<'a>) -> Vec<&'a Resource> {
+    if r.attrs.text("backend_service").is_some() {
+        return resolve(p, r, &r.attrs, "backend_service", &BACKEND_SERVICES)
+            .into_iter()
+            .collect();
+    }
+    let Some(target) = r.attrs.text("target") else {
+        p.note(format!(
+            "{}: no backend service and no target; no backend is read",
+            r.address
+        ));
+        return Vec::new();
+    };
+    let proxy = match p.ids.by_id(target) {
+        Some(found) if PROXIES.contains(&found.tf_type.as_str()) => found,
+        Some(_) => {
+            p.note(format!(
+                "{}: its target is not a proxy in the state; no backend is read",
+                r.address
+            ));
+            return Vec::new();
+        }
+        None => {
+            p.note(format!(
+                "{}: target {target} is not in the state; no backend is read",
+                r.address
+            ));
+            return Vec::new();
+        }
+    };
+    let url_map = quiet(p.ids, proxy.attrs.text("url_map"), &URL_MAPS);
+    let Some(url_map) = url_map else {
+        p.note(format!(
+            "{}: the URL map of {} is not in the state",
+            r.address, proxy.address
+        ));
+        return Vec::new();
+    };
+    // The services, in the order the map names them: its default, then each path matcher's
+    // default and its path rules.
+    let mut refs: Vec<(&Attrs, &str)> = vec![(&url_map.attrs, "default_service")];
+    for matcher in url_map.attrs.blocks("path_matcher") {
+        refs.push((matcher, "default_service"));
+        for rule in matcher.blocks("path_rule") {
+            refs.push((rule, "service"));
+        }
+    }
+    let mut out: Vec<&'a Resource> = Vec::new();
+    for (attrs, attr) in refs {
+        if let Some(s) = resolve(p, url_map, attrs, attr, &BACKEND_SERVICES) {
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+/// A forwarding rule is a load balancer. An external one attaches to the Internet, an internal
+/// one to its subnetwork; both attach to the subnetworks of the instances of the services
+/// behind them. It does not `requires` their role, as in T1.
+pub(super) fn forwarding_rule(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let global = r.tf_type == "google_compute_global_forwarding_rule";
+    let scheme = r.attrs.text("load_balancing_scheme").unwrap_or("EXTERNAL");
+    let mut attaches = Vec::new();
+    if EXTERNAL.contains(&scheme) {
+        attaches.push(Target::Internet);
+        p.use_internet();
+    } else if r.attrs.text("subnetwork").is_some() {
+        if let Some(s) = resolve(p, r, &r.attrs, "subnetwork", &[SUBNETWORK]) {
+            attaches.push(Target::Resource(s.address.clone()));
+        }
+    } else {
+        p.note(format!(
+            "{}: an internal forwarding rule that names no subnetwork",
+            r.address
+        ));
+    }
+    for service in services_behind(r, p) {
+        for instance in p.gcp.members(service) {
+            for nic in instance.attrs.blocks("network_interface") {
+                if let Some(s) = quiet(p.ids, nic.text("subnetwork"), &[SUBNETWORK]) {
+                    let target = Target::Resource(s.address.clone());
+                    if !attaches.contains(&target) {
+                        attaches.push(target);
+                    }
+                }
+            }
+        }
+    }
+    p.compare_internet(r);
+    let mut fields = Vec::new();
+    let preset = if global {
+        // A global forwarding rule is Premium Tier only.
+        fields.push(Field::Scope("global"));
+        Preset::CloudLoadBalancing
+    } else {
+        fields.push(Field::In(vec![p.region(r)?]));
+        if r.attrs.text("network_tier") == Some("STANDARD") {
+            Preset::CloudLoadBalancingStandardTier
+        } else {
+            Preset::CloudLoadBalancing
+        }
+    };
+    if !attaches.is_empty() {
+        fields.push(Field::Attaches(attaches));
+    }
+    p.declare(r, Ty::Preset(preset), fields);
+    Ok(())
+}
+
+/// A Cloud SQL instance: a failover role with a primary and a standby member when it is
+/// `REGIONAL`, a component in its zone otherwise. A read replica is not modeled.
+pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    if let Some(master) = r.attrs.text("master_instance_name") {
+        p.note(format!(
+            "{}: a read replica of {master} is not modeled",
+            r.address
+        ));
+        return Ok(());
+    }
+    let settings = r
+        .attrs
+        .blocks("settings")
+        .into_iter()
+        .next()
+        .ok_or_else(|| BuildError::MissingAttr {
+            address: r.address.clone(),
+            attr: "settings",
+        })?;
+    let first = |name: &str| settings.blocks(name).into_iter().next();
+    let availability = settings
+        .text("effective_availability_type")
+        .or_else(|| settings.text("availability_type"));
+    let location = first("location_preference");
+    let zone_of = |key: &str| location.and_then(|l| l.text(key));
+    let mut attaches = Vec::new();
+    if let Some(ip) = first("ip_configuration") {
+        if let Some(net) = resolve(p, r, ip, "private_network", &[NETWORK]) {
+            attaches.push(Target::Resource(net.address.clone()));
+        }
+        if ip.flag("ipv4_enabled") == Some(true) {
+            attaches.push(Target::Internet);
+            p.use_internet();
+        }
+    }
+    p.compare_internet(r);
+    if availability != Some("REGIONAL") {
+        let mut fields = vec![Field::Type("rdbms")];
+        match zone_of("zone") {
+            Some(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
+            None => p.note(format!(
+                "{}: the state has no zone; no `in` is written",
+                r.address
+            )),
+        }
+        if !attaches.is_empty() {
+            fields.push(Field::Attaches(attaches));
+        }
+        p.declare(r, Ty::Component, fields);
+        return Ok(());
+    }
+    let plus = settings.text("edition") == Some("ENTERPRISE_PLUS");
+    let mut fields = vec![Field::Needs(1)];
+    let preset = if plus {
+        // The type does not give the mode.
+        fields.push(Field::Mode("failover"));
+        Preset::CloudSqlEnterprisePlusHa
+    } else {
+        Preset::CloudSqlEnterpriseHa
+    };
+    // Google documents a synchronous copy to the standby's zone and a failover of about sixty
+    // seconds; the state holds neither.
+    fields.push(Field::Switchover("60s"));
+    fields.push(Field::Replication("sync"));
+    let role = p.declare(r, Ty::Preset(preset), fields);
+    p.note(format!(
+        "{}: switchover 60s is Google's typical failover time, not an upper bound; \
+         meetsRto reads it as one, so replace it with a bound you can stand behind",
+        r.address
+    ));
+    for (suffix, key, primary) in [
+        ("Primary", "zone", true),
+        ("Standby", "secondary_zone", false),
+    ] {
+        let mut fields = vec![Field::Type("rdbms")];
+        match zone_of(key) {
+            Some(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
+            None => p.note(format!(
+                "{}: the state has no {key}; the {} has no `in`",
+                r.address,
+                suffix.to_lowercase()
+            )),
+        }
+        if !attaches.is_empty() {
+            fields.push(Field::Attaches(attaches.clone()));
+        }
+        fields.push(Field::Fulfils(vec![Fulfil {
+            role: r.address.clone(),
+            primary,
+        }]));
+        p.declare_part(&role, suffix, r, Ty::Component, fields);
+    }
+    Ok(())
+}

@@ -72,7 +72,7 @@ ROWS = [
   'each Connection (a dedicated connection; ports joined as a LAG count as one)',
   {'type': ('directconnect', 'name', [('aws_dx_sla', '“Connection” is an AWS Direct Connect dedicated connection under your AWS account.')])}),
  ('gcp', 'VpcNetwork', 'Network', None, None, 'gcp_subnet_doc', None, '(no SLA)', {}),
- ('gcp', 'Subnet', 'Network', None, None, 'gcp_subnet_doc', None, '(no SLA)',
+ ('gcp', 'Subnetwork', 'Network', None, None, 'gcp_subnet_doc', None, '(no SLA)',
   {'in': ('Region', 'quote', [('gcp_subnet_doc', 'Subnets are regional resources')]),
    'partOf': ('VpcNetwork', 'quote', [('gcp_subnet_doc', 'Each VPC network consists of one or more IP address ranges called subnets')])}),
  ('gcp', 'HaVpn', 'Link', '99.99', 'vpn', 'gcp_vpn_sla',

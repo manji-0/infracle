@@ -86,16 +86,16 @@ const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", s
 |---|---|---|
 | `type: "..."` | 部品と回線のプリセットすべて。`Network` は `type` を持たない | `Ec2Instance` に `type: "rdbms"` と書くような、種別の取り違え |
 | `in: Zone` | 1 つのゾーンで動く部品: `Ec2Instance`、`ElbSingleAz`、`RdsSingleAz`、`AuroraSingleAz`、`ElastiCacheSingleAz`、`S3ExpressOneZone`、`S3OneZoneIa`、`EcsTask`、`GceInstance`、`GceMemoryOptimizedInstance`、`GcsRapidZonal`、`GkeZonalControlPlane`、`MemorystoreClusterSingleZone`。ネットワーク: aws の `Subnet` | ゾーン単位の部品をリージョンに置き、ゾーン障害を見落とす |
-| `in: Region` | リージョン単位の部品: `DynamoDb`、`ElastiCacheServerless`、`S3Standard`、`S3StandardIa`、`Lambda`、`ApiGateway`、`Sqs`、`Sns`、`EksControlPlane`、`EksProvisionedControlPlane`、`SpannerRegional`、`GcsStandardRegional`、`GcsColdRegional`、`CloudRun`、`CloudRunGpuZonalRedundancy`、`CloudFunctions`、`FirestoreRegional`、`CloudNat`。ネットワーク: aws の `Vpc`、`InternetGateway`、`TransitGateway`、`TransitGatewayMultiAz`、`SiteToSiteVpn`、gcp の `Subnet`、`HaVpn`、`ClassicVpn` | リージョン単位の部品をゾーンに置き、1 ゾーンの障害で止まると誤って判定する |
+| `in: Region` | リージョン単位の部品: `DynamoDb`、`ElastiCacheServerless`、`S3Standard`、`S3StandardIa`、`Lambda`、`ApiGateway`、`Sqs`、`Sns`、`EksControlPlane`、`EksProvisionedControlPlane`、`SpannerRegional`、`GcsStandardRegional`、`GcsColdRegional`、`CloudRun`、`CloudRunGpuZonalRedundancy`、`CloudFunctions`、`FirestoreRegional`、`CloudNat`。ネットワーク: aws の `Vpc`、`InternetGateway`、`TransitGateway`、`TransitGatewayMultiAz`、`SiteToSiteVpn`、gcp の `Subnetwork`、`HaVpn`、`ClassicVpn` | リージョン単位の部品をゾーンに置き、1 ゾーンの障害で止まると誤って判定する |
 | `mode: "failover"` | 書き込み先が 1 つで、待機系へ切り替わるロール: `RdsMultiAz`、`AuroraMultiAz`、`CloudSqlEnterpriseHa` | フェイルオーバーの構成を、全員が同時に動く冗長として計算する。宣言で `mode` を省くと `"failover"` になる |
-| `partOf: <型>` | aws の `Subnet` (`Vpc`)、gcp の `Subnet` (`VpcNetwork`) | サブネットの親に、別の種類のネットワークを書く誤り。VPC と書いたつもりの `Network` が、名前の違いで止まる |
+| `partOf: <型>` | aws の `Subnet` (`Vpc`)、gcp の `Subnetwork` (`VpcNetwork`) | サブネットの親に、別の種類のネットワークを書く誤り。VPC と書いたつもりの `Network` が、名前の違いで止まる |
 
 次のプリセットには、置き場所の制約を付けていません。
 
 - グローバルな部品 (`Route53HostedZone`、`CloudDns`、`CloudFront`、`CloudLoadBalancing`、`CloudLoadBalancingStandardTier`、`PubSub`) と、複数リージョンの部品 (`GcsStandardMultiRegion`、`GcsColdMultiRegion`)。ゾーンにもリージョンにも当てはまらないため。
 - 置き場所が構成で決まる部品 (`CloudRunGpu`、`MemorystoreRedisStandard`)。前者はゾーン冗長のない GPU サービスで、後者は別ゾーンにレプリカを持つインスタンスで、どちらの型とも決めきれないため。
 - `DirectConnect` の置き場所。専用接続は Direct Connect のロケーションにあり、ロケーションはモデルが自分のドメインとして宣言するため。
-- gcp の `VpcNetwork`。グローバルだが、制約は項目が「ない」ことを求められず、`in` を禁じられないため。型だけを持ち、`Subnet` の `partOf` の行き先として働く。
+- gcp の `VpcNetwork`。グローバルだが、制約は項目が「ない」ことを求められず、`in` を禁じられないため。型だけを持ち、`Subnetwork` の `partOf` の行き先として働く。
 - `NatGateway` の置き場所。SLA の文面は「each NAT Gateway」だけで、ゾーン単位とは限らないため。
 - `CloudSqlEnterprisePlusHa` の `mode`。SLA の対象に、フェイルオーバーしない読み取りプールが含まれるため。
 - `ElastiCacheMultiAz` と `MemorystoreClusterMultiZone` の `mode`。シャードごとに主系を持つクラスター構成を含み、書き込み先が 1 つとは限らないため。
@@ -169,7 +169,7 @@ const Db1: RdsSingleAz = { label: "RDS (1a)", mtbf: 2000h, mttr: 1h }
 | aws `SiteToSiteVpn` | `Link` | 99.95 | `type: "vpn"`、`in: Region` |
 | aws `DirectConnect` | `Link` | 95.0 | `type: "directconnect"` |
 | gcp `VpcNetwork` | `Network` | なし | なし |
-| gcp `Subnet` | `Network` | なし | `in: Region`、`partOf: VpcNetwork` |
+| gcp `Subnetwork` | `Network` | なし | `in: Region`、`partOf: VpcNetwork` |
 | gcp `HaVpn` | `Link` | 99.99 | `type: "vpn"`、`in: Region` |
 | gcp `ClassicVpn` | `Link` | 99.9 | `type: "vpn"`、`in: Region` |
 
@@ -177,7 +177,7 @@ gcp の `CloudNat` は 2 段目からあります。根拠 (引用文と URL)、
 
 ### SLA のないネットワークの型
 
-AWS も Google も、VPC、サブネット、インターネットゲートウェイ、VPC ネットワークの SLA を公表していません (AWS の VPC の SLA のページは NAT ゲートウェイだけを扱います)。それでも `aws.Vpc`、`aws.Subnet`、`gcp.VpcNetwork`、`gcp.Subnet` は入れます。理由は 2 つです。
+AWS も Google も、VPC、サブネット、インターネットゲートウェイ、VPC ネットワークの SLA を公表していません (AWS の VPC の SLA のページは NAT ゲートウェイだけを扱います)。それでも `aws.Vpc`、`aws.Subnet`、`gcp.VpcNetwork`、`gcp.Subnetwork` は入れます。理由は 2 つです。
 
 - 数値を持たない `Network` は、基本事象になりません ([network.md](./network.md#言語への追加))。値を埋めずに型の名前と制約だけが残るので、「推測で埋めると根拠のない数値が判定に混ざる」という上の方針に反しません。
 - 置き場所の制約が、実在する誤りを止めます。AWS のサブネットは 1 つのゾーン、GCP のサブネットは 1 つのリージョンにあります。AWS のサブネットをリージョンに置くと、サブネットの停止がゾーンの停止にならず、ゾーン障害を見落とします。GCP のサブネットをゾーンに置くと、別ゾーンのインスタンスが使えるサブネットを、1 つのゾーンの故障で止めます。サブネットの親は、型の名前で VPC に限ります。

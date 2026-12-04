@@ -3,6 +3,7 @@
 //! not modeled. Adding a type is adding an entry and its rule.
 
 use super::build::{require, BuildError, Pass};
+use super::gcp;
 use super::hybrid;
 use super::skeleton::{Field, Fulfil, Place, Preset, RouteEntry, RouteKey, Target, Ty};
 use super::state::{Attrs, Resource};
@@ -99,6 +100,49 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     declares("aws_db_instance", db_instance),
     // The subnet group gives a database the subnets it attaches to.
     folded("aws_db_subnet_group"),
+    // ---- Google Cloud (T3) ----
+    declares("google_compute_network", gcp::network),
+    declares("google_compute_subnetwork", gcp::subnetwork),
+    // The routes of a network decide whether its subnetworks and instances reach the Internet.
+    folded("google_compute_route"),
+    declares("google_compute_router_nat", gcp::router_nat),
+    // A NAT's router gives its network and region.
+    folded("google_compute_router"),
+    declares("google_compute_backend_service", gcp::backend_service),
+    declares(
+        "google_compute_region_backend_service",
+        gcp::backend_service,
+    ),
+    // An unmanaged group makes its instances fulfil the backend services that send to it. The
+    // instances of a managed group are not in the state: a note says so.
+    folded("google_compute_instance_group"),
+    ignored("google_compute_instance_group_manager"),
+    ignored("google_compute_region_instance_group_manager"),
+    declares("google_compute_instance", gcp::instance),
+    // A template says no instance exists.
+    ignored("google_compute_instance_template"),
+    ignored("google_compute_region_instance_template"),
+    declares(
+        "google_compute_global_forwarding_rule",
+        gcp::forwarding_rule,
+    ),
+    declares("google_compute_forwarding_rule", gcp::forwarding_rule),
+    // A proxy and a URL map lead from a forwarding rule to its backend services.
+    folded("google_compute_target_http_proxy"),
+    folded("google_compute_target_https_proxy"),
+    folded("google_compute_region_target_http_proxy"),
+    folded("google_compute_region_target_https_proxy"),
+    folded("google_compute_url_map"),
+    folded("google_compute_region_url_map"),
+    declares("google_sql_database_instance", gcp::sql_instance),
+    // The peering to the service producer's VPC, which the state does not have: a Cloud SQL
+    // instance attaches to the network itself.
+    ignored("google_service_networking_connection"),
+    // These do not fail apart from what uses them.
+    ignored("google_compute_health_check"),
+    ignored("google_compute_region_health_check"),
+    ignored("google_compute_global_address"),
+    ignored("google_compute_address"),
 ];
 
 pub(super) fn mapping_of(tf_type: &str) -> Option<&'static Mapping> {

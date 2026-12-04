@@ -77,3 +77,7 @@ python3 -B prototype/terraform/tf_import.py prototype/terraform/shop.tfstate.jso
   > "$out/terraform/shop.tf_import.txt"
 python3 -B prototype/terraform/tf_import.py prototype/terraform/hybrid.tfstate.json \
   > "$out/terraform/hybrid.tf_import.txt"
+# The Google Cloud prototype (T3) imports nothing of its own directory. It writes the preset
+# types, but no `scope` (docs/terraform.md has it), which the comparison leaves out.
+python3 -I -B prototype/terraform/gcp_import.py prototype/terraform/gshop.tfstate.json \
+  > "$out/terraform/gshop.gcp_import.txt"

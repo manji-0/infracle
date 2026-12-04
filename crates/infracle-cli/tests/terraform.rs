@@ -107,6 +107,11 @@ fn kind_of(ty: &str) -> (&'static str, Option<&'static str>) {
         "Ec2Instance" => ("component", Some("vm")),
         "RdsSingleAz" => ("component", Some("rdbms")),
         "Role" | "RdsMultiAz" => ("role", None),
+        "VpcNetwork" | "Subnetwork" => ("network", None),
+        "CloudNat" => ("component", Some("nat")),
+        "GceInstance" | "GceMemoryOptimizedInstance" => ("component", Some("vm")),
+        "CloudLoadBalancing" | "CloudLoadBalancingStandardTier" => ("component", Some("lb")),
+        "CloudSqlEnterpriseHa" | "CloudSqlEnterprisePlusHa" => ("role", None),
         other => panic!("a type the comparison does not know: {other}"),
     }
 }
@@ -156,7 +161,9 @@ fn canonical_decl(line: &str) -> (String, String) {
         let (key, value) = field.split_once(": ").unwrap();
         let value = match key {
             // `cidr` is the Rust generator's: the prototype names a destination by its label.
-            "label" | "terraform" | "cidr" => continue,
+            // `scope` is too: docs/terraform.md (T3) has the global load balancer write it,
+            // the prototype does not.
+            "label" | "terraform" | "cidr" | "scope" => continue,
             "routes" => {
                 let entries = value
                     .strip_prefix("{ ")
@@ -1279,6 +1286,36 @@ fn a_transit_gateway_of_the_wrong_variant_is_a_kind_drift_both_ways() {
 }
 
 #[test]
+fn a_transit_gateway_of_the_root_type_is_right_only_for_the_single_az_state() {
+    // The root type extends no type of the group: it claims nothing the state can contradict
+    // when the state calls for the default, `TransitGateway`, as before the groups of T3.
+    let (_dir, model) = hybrid_model_with(|text| {
+        text.edit(
+            "const Ec2TransitGatewayHub: TransitGateway = { label: \"aws_ec2_transit_gateway.hub\",",
+            "const Ec2TransitGatewayHub: Component = { label: \"aws_ec2_transit_gateway.hub\", type: \"tgw\",",
+        )
+    });
+    let run = drift_with(&model, &hybrid_state());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let mut state = hybrid_state();
+    set_attr(
+        &mut state,
+        "aws_ec2_transit_gateway_vpc_attachment.shared",
+        "subnet_ids",
+        json!(["subnet-shared", "subnet-app-c"]),
+    );
+    let run = drift_with(&model, &state);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftKind]")
+            && found[0].contains("`Ec2TransitGatewayHub` does not extend `TransitGatewayMultiAz`, but the state's `aws_ec2_transit_gateway.hub` is a `TransitGatewayMultiAz`"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
 fn a_model_written_before_t2_drifts_by_the_vpn_resources_it_does_not_declare() {
     // The T1 sample as it was: no gateway, customer gateway, connection or destination.
     let (_dir, model) = model_with(|text| {
@@ -1401,4 +1438,804 @@ fn a_hand_written_key_behind_a_gateway_is_a_mismatch_without_propagation_or_with
             found[0]
         );
     }
+}
+
+// ---- T3: Google Cloud ------------------------------------------------------------------------
+
+fn gshop_state_path() -> PathBuf {
+    repo_root().join("prototype/terraform/gshop.tfstate.json")
+}
+
+fn gshop_state() -> Value {
+    serde_json::from_str(&read(gshop_state_path())).unwrap()
+}
+
+#[test]
+fn import_of_the_gcp_state_makes_the_declarations_the_prototype_makes() {
+    // Three notes: the tagged route, the typical switchover, the managed group's instances.
+    assert_matches_prototype(gshop_state_path(), "gshop.gcp_import.txt", 19, 3);
+}
+
+/// Regenerate it with
+/// `infracle import terraform prototype/terraform/gshop.tfstate.json > samples/terraform-gcp/generated.infra`.
+#[test]
+fn import_writes_the_generated_half_of_the_gcp_sample() {
+    let run = infracle(&[
+        "import",
+        "terraform",
+        &gshop_state_path().display().to_string(),
+    ]);
+    assert_eq!(run.code, 0);
+    assert_eq!(
+        run.stdout,
+        read(repo_root().join("samples/terraform-gcp/generated.infra"))
+    );
+}
+
+#[test]
+fn the_gcp_declarations_are_typed_with_the_gcp_presets_and_the_global_ones_sit_nowhere() {
+    let out = import_of(&gshop_state());
+    assert!(
+        out.contains(
+            "import { CloudLoadBalancing, CloudNat, CloudSqlEnterpriseHa, GceInstance, Subnetwork, VpcNetwork } from \"gcp\"\n"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("from \"aws\""), "{out}");
+    // The network and the global load balancer are global: no `in`; the balancer says so.
+    assert_eq!(
+        decl_line(&out, "NetworkShop"),
+        "const NetworkShop: VpcNetwork = { label: \"google_compute_network.shop\", terraform: \"google_compute_network.shop\" }"
+    );
+    assert_eq!(
+        decl_line(&out, "GlobalForwardingRuleApp"),
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", \
+         scope: \"global\", attaches: [Internet, SubnetworkApp], terraform: \"google_compute_global_forwarding_rule.app\" }"
+    );
+    // A zone's region is its name without the last `-<letter>`; the instances have no region.
+    assert_eq!(
+        decl_line(&out, "AsiaNortheast1B"),
+        "const AsiaNortheast1B: Zone = { label: \"asia-northeast1-b\", in: AsiaNortheast1 }"
+    );
+    // The instance with an external IP attaches to the Internet itself; the subnetwork's
+    // default route is for the instances without one.
+    assert!(decl_line(&out, "InstanceBastion").contains("attaches: [SubnetworkWeb, Internet]"));
+    assert!(decl_line(&out, "InstanceAppA")
+        .contains("attaches: [SubnetworkApp], fulfils: [BackendServiceApp]"));
+    assert!(decl_line(&out, "SubnetworkApp").contains("routes: { default: RouterNatNat }"));
+    assert!(!decl_line(&out, "SubnetworkWeb").contains("routes"));
+    // GCP has no table of routes into a subnetwork from the Internet.
+    assert_eq!(
+        decl_line(&out, "Internet"),
+        "const Internet: Network = { label: \"インターネット\" }"
+    );
+    assert!(decl_line(&out, "SqlDatabaseInstanceOrders")
+        .contains("needs: 1, switchover: 60s, replication: \"sync\""));
+    // Nothing the table lists is left out; the managed group, the template, the proxy and the
+    // URL map are read or ignored.
+    assert!(!out.contains("// not modeled:"), "{out}");
+}
+
+#[test]
+fn the_gcp_sample_checks_with_no_error_and_no_warning() {
+    let run = infracle(&["check", &sample("terraform-gcp")]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+}
+
+#[test]
+fn the_managed_groups_role_is_underfilled_until_a_member_is_written_by_hand() {
+    let dir = tempfile::tempdir().unwrap();
+    let generated = read(repo_root().join("samples/terraform-gcp/generated.infra"));
+    std::fs::write(dir.path().join("generated.infra"), generated).unwrap();
+    let run = infracle(&["check", &dir.path().display().to_string()]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let errors: Vec<&str> = run
+        .stdout
+        .lines()
+        .filter(|l| l.contains("error["))
+        .collect();
+    assert_eq!(errors.len(), 1, "{}", run.stdout);
+    assert!(
+        errors[0].contains("error[RoleUnderfilled]")
+            && errors[0].contains("`RegionBackendServiceBatch`"),
+        "{}",
+        errors[0]
+    );
+}
+
+/// One row of the table of `docs/terraform.md` (T3 の例): the flow's label, its one path, and
+/// its minimal cut sets.
+struct GcpRow {
+    label: String,
+    path: String,
+    cuts: Vec<String>,
+}
+
+fn gcp_example_rows() -> Vec<GcpRow> {
+    let doc = read(repo_root().join("docs/terraform.md"));
+    let section = doc
+        .split("### T3 の例")
+        .nth(1)
+        .expect("docs/terraform.md has T3 の例");
+    let table = section
+        .split("| 接続 | 道 | 最小カットセット |\n|---|---|---|\n")
+        .nth(1)
+        .expect("the table of T3 の例");
+    table
+        .lines()
+        .take_while(|l| l.starts_with('|'))
+        .map(|l| {
+            let cells: Vec<&str> = l.trim_matches('|').split(" | ").map(str::trim).collect();
+            let cuts = if cells[2] == "なし" {
+                Vec::new()
+            } else {
+                cells[2].split('、').map(String::from).collect()
+            };
+            GcpRow {
+                label: cells[0].to_string(),
+                path: cells[1].trim_matches('`').to_string(),
+                cuts,
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn paths_and_cut_sets_of_the_gcp_sample_are_the_table_of_the_document() {
+    let rows = gcp_example_rows();
+    assert_eq!(rows.len(), 7);
+    let paths = infracle(&["paths", &sample("terraform-gcp")]);
+    assert_eq!(paths.code, 0, "{}", paths.stdout);
+    let cuts = infracle(&["cuts", &sample("terraform-gcp")]);
+    assert_eq!(cuts.code, 0, "{}", cuts.stdout);
+    for row in &rows {
+        // `paths`: `Name  label`, then one indented line per path.
+        let mut lines = paths.stdout.lines();
+        lines
+            .find(|l| {
+                l.split_once("  ")
+                    .is_some_and(|(_, label)| label == row.label)
+            })
+            .unwrap_or_else(|| panic!("no flow {} in\n{}", row.label, paths.stdout));
+        let found: Vec<&str> = lines
+            .take_while(|l| l.starts_with("  "))
+            .map(|l| &l[2..])
+            .collect();
+        assert_eq!(found, [row.path.as_str()], "{}", row.label);
+        let block = cuts
+            .stdout
+            .split("\n\n")
+            .find(|b| b.contains(&format!("\"{}\"\n", row.label)))
+            .unwrap_or_else(|| panic!("no flow {} in\n{}", row.label, cuts.stdout));
+        let sets: Vec<String> = block
+            .lines()
+            .filter(|l| l.trim_start().starts_with('{'))
+            .map(|l| l.trim().to_string())
+            .collect();
+        assert_eq!(sets, row.cuts, "{}", row.label);
+    }
+}
+
+#[test]
+fn a_tagged_route_is_a_note_and_on_no_path() {
+    let out = import_of(&gshop_state());
+    assert!(notes(&out).contains(
+        &"// note: google_compute_route.proxy: route 0.0.0.0/0 applies only to instances tagged proxy; not modeled"
+    ));
+    let paths = infracle(&["paths", &sample("terraform-gcp")]).stdout;
+    assert!(!paths.contains("Proxy"), "{paths}");
+}
+
+#[test]
+fn the_type_follows_the_machine_family_the_tier_the_edition_and_the_availability() {
+    let mut state = gshop_state();
+    set_attr(
+        &mut state,
+        "google_compute_instance.app[\"a\"]",
+        "machine_type",
+        json!("m3-ultramem-32"),
+    );
+    set_attr(
+        &mut state,
+        "google_compute_forwarding_rule.batch",
+        "network_tier",
+        json!("STANDARD"),
+    );
+    // A global forwarding rule is Premium Tier only: its tier does not choose the type.
+    set_attr(
+        &mut state,
+        "google_compute_global_forwarding_rule.app",
+        "network_tier",
+        json!("STANDARD"),
+    );
+    set_setting(
+        &mut state,
+        "google_sql_database_instance.orders",
+        "edition",
+        json!("ENTERPRISE_PLUS"),
+    );
+    let out = import_of(&state);
+    assert!(decl_line(&out, "InstanceAppA").contains(": GceMemoryOptimizedInstance = "));
+    assert!(decl_line(&out, "InstanceAppB").contains(": GceInstance = "));
+    assert!(decl_line(&out, "ForwardingRuleBatch").contains(": CloudLoadBalancingStandardTier = "));
+    assert!(decl_line(&out, "GlobalForwardingRuleApp").contains(": CloudLoadBalancing = "));
+    // The Enterprise Plus type gives no mode, so the role writes it.
+    assert!(
+        decl_line(&out, "SqlDatabaseInstanceOrders").contains(
+            ": CloudSqlEnterprisePlusHa = { label: \"google_sql_database_instance.orders\", needs: 1, mode: \"failover\", switchover: 60s"
+        ),
+        "{out}"
+    );
+    let mut state = gshop_state();
+    set_availability(&mut state, "google_sql_database_instance.orders", "ZONAL");
+    let out = import_of(&state);
+    assert!(decl_line(&out, "SqlDatabaseInstanceOrders").contains(
+        ": Component = { label: \"google_sql_database_instance.orders\", type: \"rdbms\", in: AsiaNortheast1A, attaches: [NetworkShop]"
+    ));
+    assert!(!out.contains("SqlDatabaseInstanceOrdersPrimary"), "{out}");
+}
+
+#[test]
+fn every_reference_the_state_cannot_resolve_is_a_note() {
+    let mut state = gshop_state();
+    // A full URL, a relative id and a bare name: one of each form, none in the state.
+    let gone = "https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/subnetworks/gone";
+    resource(&mut state, "google_compute_instance.bastion")["values"]["network_interface"][0]
+        ["subnetwork"] = json!(gone);
+    set_setting(
+        &mut state,
+        "google_sql_database_instance.orders",
+        "ip_configuration",
+        json!([{"ipv4_enabled": false, "private_network": "projects/shop-synthetic/global/networks/gone"}]),
+    );
+    set_attr(
+        &mut state,
+        "google_compute_router_nat.nat",
+        "router",
+        json!("gone-router"),
+    );
+    let baseline = import_of(&gshop_state());
+    let out = import_of(&state);
+    for note in [
+        format!("// note: google_compute_instance.bastion: subnetwork {gone} is not in the state"),
+        "// note: google_sql_database_instance.orders: private_network projects/shop-synthetic/global/networks/gone is not in the state".to_string(),
+        "// note: google_compute_router_nat.nat: its router gone-router is not in the state".to_string(),
+    ] {
+        assert!(notes(&out).contains(&note.as_str()), "{note} in\n{out}");
+    }
+    assert_eq!(notes(&out).len(), notes(&baseline).len() + 3, "{out}");
+    // Without its router, the NAT serves no subnetwork and attaches to the Internet only.
+    assert!(
+        !decl_line(&out, "SubnetworkApp").contains("routes"),
+        "{out}"
+    );
+    assert!(decl_line(&out, "RouterNatNat").contains("in: AsiaNortheast1, attaches: [Internet]"));
+    assert!(decl_line(&out, "InstanceBastion").contains("attaches: [Internet]"));
+}
+
+#[test]
+fn a_nat_that_serves_only_secondary_ranges_is_no_default_route_and_a_note() {
+    let mut state = gshop_state();
+    resource(&mut state, "google_compute_router_nat.nat")["values"]["subnetwork"][0]
+        ["source_ip_ranges_to_nat"] = json!(["LIST_OF_SECONDARY_IP_RANGES"]);
+    let out = import_of(&state);
+    assert!(
+        !decl_line(&out, "SubnetworkApp").contains("routes"),
+        "{out}"
+    );
+    assert!(notes(&out).contains(
+        &"// note: google_compute_subnetwork.app: google_compute_router_nat.nat serves only secondary ranges, which are not modeled"
+    ));
+}
+
+#[test]
+fn a_better_route_to_another_next_hop_takes_the_internet_from_the_network() {
+    let mut state = gshop_state();
+    resources(&mut state).push(ip_route(500));
+    let out = import_of(&state);
+    assert!(notes(&out).contains(
+        &"// note: google_compute_network.shop: the best route to 0.0.0.0/0 is google_compute_route.appliance, which is not modeled; no default route is written"
+    ));
+    assert!(notes(&out).contains(
+        &"// note: google_compute_subnetwork.app: google_compute_router_nat.nat serves it, but the network has no default route to the internet gateway"
+    ));
+    assert!(notes(&out).contains(
+        &"// note: google_compute_instance.bastion: has an external IP, but its network has no default route to the internet gateway"
+    ));
+    assert!(decl_line(&out, "InstanceBastion").contains("attaches: [SubnetworkWeb], terraform"));
+}
+
+/// An untagged route to every destination through an IP, at `priority`.
+fn ip_route(priority: i64) -> Value {
+    json!({
+        "address": "google_compute_route.appliance",
+        "mode": "managed",
+        "type": "google_compute_route",
+        "name": "appliance",
+        "values": {
+            "dest_range": "0.0.0.0/0",
+            "id": "projects/shop-synthetic/global/routes/appliance",
+            "name": "appliance",
+            "network": "projects/shop-synthetic/global/networks/shop",
+            "next_hop_gateway": null,
+            "next_hop_ip": "10.0.0.5",
+            "priority": priority,
+            "project": "shop-synthetic",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/routes/appliance",
+            "tags": []
+        }
+    })
+}
+
+/// Sets an attribute of the `settings` block of a Cloud SQL instance to a value it does not
+/// have yet.
+fn set_setting(state: &mut Value, address: &str, attr: &str, value: Value) {
+    let settings = &mut resource(state, address)["values"]["settings"][0];
+    assert!(settings.is_object(), "{address} has no settings");
+    assert_ne!(
+        settings[attr], value,
+        "{address}.settings.{attr} already is {value}"
+    );
+    settings[attr] = value;
+}
+
+/// Sets both availability attributes of a Cloud SQL instance: the API's and the requested one.
+fn set_availability(state: &mut Value, address: &str, availability: &str) {
+    for attr in ["effective_availability_type", "availability_type"] {
+        set_setting(state, address, attr, json!(availability));
+    }
+}
+
+#[test]
+fn a_state_with_aws_and_gcp_resources_makes_a_model_that_loads() {
+    // Both modules have a subnet type: `Subnet` and `Subnetwork`, so one file imports both.
+    let mut state = fixture_state();
+    let gcp = gshop_state();
+    let google = gcp["values"]["root_module"]["resources"]
+        .as_array()
+        .unwrap()
+        .clone();
+    resources(&mut state).extend(google);
+    let out = import_of(&state);
+    let imports: Vec<&str> = out.lines().filter(|l| l.starts_with("import ")).collect();
+    assert_eq!(imports.len(), 2, "{out}");
+    assert!(imports[0].ends_with(" from \"aws\"") && imports[0].contains(" Subnet,"));
+    assert!(imports[1].ends_with(" from \"gcp\"") && imports[1].contains(" Subnetwork,"));
+    let (_dir, path) = fixture(&out);
+    let run = infracle(&["check", &path]);
+    assert!(!run.stdout.contains("NameOverlap"), "{}", run.stdout);
+    // The managed group's role is the one error a generated file has before the hand-written
+    // half (as in the GCP sample alone).
+    let errors: Vec<&str> = run
+        .stdout
+        .lines()
+        .filter(|l| l.contains("error["))
+        .collect();
+    assert_eq!(errors.len(), 1, "{}", run.stdout);
+    assert!(
+        errors[0].contains("error[RoleUnderfilled]"),
+        "{}",
+        errors[0]
+    );
+}
+
+// ---- T3: drift on the GCP sample --------------------------------------------------------------
+
+fn drift_gcp(state: &Value) -> Run {
+    drift_with(&sample("terraform-gcp"), state)
+}
+
+/// The one diagnostic a drift run reports, which must have `code` and name `name`.
+fn one_finding(run: &Run, code: &str, name: &str) -> String {
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains(&format!("error[{code}]")) && found[0].contains(&format!("`{name}`")),
+        "{}",
+        found[0]
+    );
+    found[0].to_string()
+}
+
+#[test]
+fn the_state_the_gcp_model_was_generated_from_has_no_drift() {
+    let run = infracle(&[
+        "drift",
+        &sample("terraform-gcp"),
+        &gshop_state_path().display().to_string(),
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(findings(&run).is_empty(), "{}", run.stdout);
+    assert!(run.stdout.ends_with("\nok\n"), "{}", run.stdout);
+}
+
+#[test]
+fn a_removed_instance_is_one_missing_declaration() {
+    let mut state = gshop_state();
+    remove_resource(&mut state, "google_compute_instance.bastion");
+    let line = one_finding(&drift_gcp(&state), "DriftMissing", "InstanceBastion");
+    assert!(line.contains("`google_compute_instance.bastion`"), "{line}");
+}
+
+#[test]
+fn a_memory_optimized_machine_is_one_kind_drift() {
+    let mut state = gshop_state();
+    set_attr(
+        &mut state,
+        "google_compute_instance.app[\"a\"]",
+        "machine_type",
+        json!("m3-ultramem-32"),
+    );
+    let line = one_finding(&drift_gcp(&state), "DriftKind", "InstanceAppA");
+    assert!(
+        line.contains("`InstanceAppA` does not extend `GceMemoryOptimizedInstance`, but the state's `google_compute_instance.app[\"a\"]` is a `GceMemoryOptimizedInstance`"),
+        "{line}"
+    );
+}
+
+#[test]
+fn an_enterprise_plus_database_is_one_kind_drift() {
+    let mut state = gshop_state();
+    set_setting(
+        &mut state,
+        "google_sql_database_instance.orders",
+        "edition",
+        json!("ENTERPRISE_PLUS"),
+    );
+    let line = one_finding(&drift_gcp(&state), "DriftKind", "SqlDatabaseInstanceOrders");
+    assert!(
+        line.contains("does not extend `CloudSqlEnterprisePlusHa`, but the state's `google_sql_database_instance.orders` is a `CloudSqlEnterprisePlusHa`"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_zonal_database_is_one_kind_drift() {
+    let mut state = gshop_state();
+    set_availability(&mut state, "google_sql_database_instance.orders", "ZONAL");
+    let line = one_finding(&drift_gcp(&state), "DriftKind", "SqlDatabaseInstanceOrders");
+    assert!(
+        line.contains("`SqlDatabaseInstanceOrders` is a role, but the state's `google_sql_database_instance.orders` is a component (`Component`)"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_standard_tier_forwarding_rule_is_one_kind_drift() {
+    let mut state = gshop_state();
+    set_attr(
+        &mut state,
+        "google_compute_forwarding_rule.batch",
+        "network_tier",
+        json!("STANDARD"),
+    );
+    let line = one_finding(&drift_gcp(&state), "DriftKind", "ForwardingRuleBatch");
+    assert!(
+        line.contains("does not extend `CloudLoadBalancingStandardTier`"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_type_of_the_group_the_state_does_not_choose_is_a_kind_drift_and_the_root_type_is_not() {
+    // The model says memory-optimized; the state's machine is not.
+    let (_dir, model) = gcp_model_with(|text| {
+        text.edit(
+            "import { CloudLoadBalancing, ",
+            "import { GceMemoryOptimizedInstance, CloudLoadBalancing, ",
+        )
+        .edit(
+            "const InstanceAppB: GceInstance = ",
+            "const InstanceAppB: GceMemoryOptimizedInstance = ",
+        )
+    });
+    let line = one_finding(
+        &drift_with(&model, &gshop_state()),
+        "DriftKind",
+        "InstanceAppB",
+    );
+    assert!(
+        line.contains("`InstanceAppB` extends `GceMemoryOptimizedInstance`, but the state's `google_compute_instance.app[\"b\"]` is a `GceInstance`"),
+        "{line}"
+    );
+    // A root `Component` claims nothing of the group, so it is right for the default type.
+    let (_dir, model) = gcp_model_with(|text| {
+        text.edit(
+            "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\",",
+            "const InstanceAppB: Component = { label: \"google_compute_instance.app[\\\"b\\\"]\", type: \"vm\",",
+        )
+    });
+    let run = drift_with(&model, &gshop_state());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+}
+
+#[test]
+fn a_nat_that_serves_every_subnetwork_is_one_routes_mismatch_of_the_other_subnetwork() {
+    let mut state = gshop_state();
+    set_attr(
+        &mut state,
+        "google_compute_router_nat.nat",
+        "source_subnetwork_ip_ranges_to_nat",
+        json!("ALL_SUBNETWORKS_ALL_IP_RANGES"),
+    );
+    let line = one_finding(&drift_gcp(&state), "DriftMismatch", "SubnetworkWeb");
+    assert!(
+        line.contains(
+            "routes: model no default route, state { default: `google_compute_router_nat.nat` }"
+        ),
+        "{line}"
+    );
+}
+
+/// The two differences a network that no longer sends `0.0.0.0/0` to the default internet
+/// gateway makes: the subnetwork the NAT serves loses its default route, and the instance with
+/// an external IP its way out.
+fn assert_no_way_out(run: &Run) {
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(run);
+    assert_eq!(found.len(), 2, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftMismatch]")
+            && found[0].contains("`SubnetworkApp`")
+            && found[0].contains("routes: model { default: `google_compute_router_nat.nat` }, state no default route"),
+        "{}",
+        found[0]
+    );
+    assert!(
+        found[1].contains("error[DriftMismatch]")
+            && found[1].contains("`InstanceBastion`")
+            && found[1].contains("attaches: model [`google_compute_subnetwork.web`, Internet], state [`google_compute_subnetwork.web`]"),
+        "{}",
+        found[1]
+    );
+}
+
+#[test]
+fn a_network_without_its_default_routes_is_a_mismatch_of_the_served_subnetwork_and_the_external_instance(
+) {
+    let mut state = gshop_state();
+    set_attr(
+        &mut state,
+        "google_compute_network.shop",
+        "delete_default_routes_on_create",
+        json!(true),
+    );
+    assert_no_way_out(&drift_gcp(&state));
+}
+
+#[test]
+fn a_better_untagged_route_to_an_ip_is_the_same_two_mismatches() {
+    let mut state = gshop_state();
+    resources(&mut state).push(ip_route(500));
+    assert_no_way_out(&drift_gcp(&state));
+}
+
+#[test]
+fn a_worse_untagged_route_to_an_ip_is_no_difference() {
+    // The system route, priority 1000, stays the best.
+    let mut state = gshop_state();
+    resources(&mut state).push(ip_route(1500));
+    let run = drift_gcp(&state);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+}
+
+#[test]
+fn an_instance_group_that_lost_its_instance_is_one_mismatch_of_the_member_zones() {
+    let mut state = gshop_state();
+    set_attr(
+        &mut state,
+        "google_compute_instance_group.app[\"b\"]",
+        "instances",
+        json!([]),
+    );
+    let line = one_finding(&drift_gcp(&state), "DriftMismatch", "BackendServiceApp");
+    assert!(
+        line.contains(
+            "member zones: model [`asia-northeast1-a`, `asia-northeast1-b`], state [`asia-northeast1-a`]"
+        ),
+        "{line}"
+    );
+}
+
+#[test]
+fn an_instance_the_gcp_model_does_not_write_is_a_warning() {
+    let mut state = gshop_state();
+    let mut extra = resource(&mut state, "google_compute_instance.bastion").clone();
+    extra["address"] = json!("google_compute_instance.extra");
+    extra["name"] = json!("extra");
+    extra["values"]["id"] =
+        json!("projects/shop-synthetic/zones/asia-northeast1-a/instances/extra");
+    extra["values"]["self_link"] = json!(
+        "https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-a/instances/extra"
+    );
+    resources(&mut state).push(extra);
+    let run = drift_gcp(&state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("warning[DriftUnmodeled]")
+            && found[0].contains("`google_compute_instance.extra`"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn the_scope_and_the_figures_of_the_role_are_the_models_own() {
+    let (_dir, model) = gcp_model_with(|text| {
+        text.edit("scope: \"global\", ", "").edit(
+            "switchover: 60s, replication: \"sync\"",
+            "switchover: 30s, replication: \"async\", maxLag: 5s",
+        )
+    });
+    let run = drift_with(&model, &gshop_state());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+}
+
+#[test]
+fn a_global_load_balancer_given_a_region_is_a_mismatch_of_in() {
+    // `in` that is absent is a value too.
+    let (_dir, model) =
+        gcp_model_with(|text| text.edit("scope: \"global\", ", "in: AsiaNortheast1, "));
+    let line = one_finding(
+        &drift_with(&model, &gshop_state()),
+        "DriftMismatch",
+        "GlobalForwardingRuleApp",
+    );
+    assert!(
+        line.contains("in: model [`asia-northeast1`], state []"),
+        "{line}"
+    );
+}
+
+/// The files of `samples/terraform-gcp/` in a temporary directory, with `edit` applied to the
+/// text of the generated one.
+fn gcp_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["generated.infra", "intent.infra"] {
+        let text = read(repo_root().join("samples/terraform-gcp").join(name));
+        let text = if name == "generated.infra" {
+            edit(text)
+        } else {
+            text
+        };
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let path = dir.path().display().to_string();
+    (dir, path)
+}
+
+#[test]
+fn an_aws_state_keeps_the_names_of_the_gcp_presets_for_its_declarations() {
+    // The names of `gcp`'s types are taken only when the state has Google Cloud resources, so
+    // the AWS output does not change: `aws_vpc.network` is still `VpcNetwork`.
+    let mut state = fixture_state();
+    let vpc = resource(&mut state, "aws_vpc.shop");
+    vpc["address"] = json!("aws_vpc.network");
+    vpc["name"] = json!("network");
+    let out = import_of(&state);
+    assert!(out.contains("const VpcNetwork: Vpc = "), "{out}");
+    assert!(out.contains("partOf: VpcNetwork,"), "{out}");
+}
+
+#[test]
+fn a_zone_whose_region_the_name_does_not_give_is_an_error_naming_the_resource() {
+    let mut state = gshop_state();
+    set_attr(
+        &mut state,
+        "google_compute_instance.bastion",
+        "zone",
+        json!("asia-northeast1"),
+    );
+    let (_dir, path) = state_file(&state);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_infracle"))
+        .args(["import", "terraform", &path])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("google_compute_instance.bastion") && err.contains("`asia-northeast1`"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_removed_member_instance_is_one_missing_declaration_and_no_member_zones_mismatch() {
+    // The backend service loses the instance's zone in the state, and the model's member is
+    // the missing declaration: the one cause, not a second finding at the role.
+    let mut state = gshop_state();
+    remove_resource(&mut state, "google_compute_instance.app[\"a\"]");
+    let line = one_finding(&drift_gcp(&state), "DriftMissing", "InstanceAppA");
+    assert!(
+        line.contains("`google_compute_instance.app[\"a\"]`"),
+        "{line}"
+    );
+}
+
+// ---- the parts of a database role: their attachments ----------------------------------------
+
+/// Sets an attribute of the `ip_configuration` of a Cloud SQL instance to a value it does not
+/// have yet.
+fn set_ip_configuration(state: &mut Value, address: &str, attr: &str, value: Value) {
+    let ip = &mut resource(state, address)["values"]["settings"][0]["ip_configuration"][0];
+    assert!(ip.is_object(), "{address} has no ip_configuration");
+    assert_ne!(
+        ip[attr], value,
+        "{address}.ip_configuration.{attr} already is {value}"
+    );
+    ip[attr] = value;
+}
+
+#[test]
+fn a_database_moved_to_other_subnets_is_one_mismatch_of_its_members_attachments() {
+    // The primary and the standby carry no address; the role compares what they attach to,
+    // or moving the database into the public subnets would pass as no drift.
+    let mut state = fixture_state();
+    let public: Vec<Value> = ["aws_subnet.public[\"a\"]", "aws_subnet.public[\"c\"]"]
+        .iter()
+        .map(|a| resource(&mut state, a)["values"]["id"].clone())
+        .collect();
+    set_attr(
+        &mut state,
+        "aws_db_subnet_group.db",
+        "subnet_ids",
+        json!(public),
+    );
+    let run = drift_sample(&state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = findings(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftMismatch]")
+            && found[0].contains("`DbInstanceOrders`")
+            && found[0].contains("member attaches:"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_cloud_sql_instance_without_its_private_network_is_a_mismatch_of_its_members() {
+    let mut state = gshop_state();
+    set_ip_configuration(
+        &mut state,
+        "google_sql_database_instance.orders",
+        "private_network",
+        Value::Null,
+    );
+    let line = one_finding(
+        &drift_gcp(&state),
+        "DriftMismatch",
+        "SqlDatabaseInstanceOrders",
+    );
+    assert!(
+        line.contains("member attaches: model [`google_compute_network.shop`], state []"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_cloud_sql_instance_given_a_public_ip_is_a_mismatch_of_its_members() {
+    let mut state = gshop_state();
+    set_ip_configuration(
+        &mut state,
+        "google_sql_database_instance.orders",
+        "ipv4_enabled",
+        json!(true),
+    );
+    let line = one_finding(
+        &drift_gcp(&state),
+        "DriftMismatch",
+        "SqlDatabaseInstanceOrders",
+    );
+    assert!(
+        line.contains("member attaches:") && line.contains("Internet"),
+        "{line}"
+    );
 }

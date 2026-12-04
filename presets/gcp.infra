@@ -241,16 +241,16 @@ export interface CloudNat extends Component {
 }
 
 // ---- network elements ---------------------------------------------------------------------
-// Network and Link presets. A VpcNetwork and a Subnet carry no figure: Google publishes no SLA
+// Network and Link presets. A VpcNetwork and a Subnetwork carry no figure: Google publishes no SLA
 // for them. A VpcNetwork is global, which no constraint can state (a constraint cannot require
-// that `in` is absent), so it is a type only; the Subnet's `partOf` makes it count. A Link takes
+// that `in` is absent), so it is a type only; the Subnetwork's `partOf` makes it count. A Link takes
 // the figure of the one resource the SLA page measures: a VPN gateway.
 export interface VpcNetwork extends Network {
   label = "VPC ネットワーク (グローバル)"
   source = "https://cloud.google.com/vpc/docs/subnets"
   asOf = "2026-12-04"
 }
-export interface Subnet extends Network {
+export interface Subnetwork extends Network {
   label = "サブネット (リージョン)"
   in: Region
   partOf: VpcNetwork

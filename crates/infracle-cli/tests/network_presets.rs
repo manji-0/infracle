@@ -88,7 +88,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             level: Some("Region"),
             parent: Some("VpcNetwork"),
-            ..preset("gcp", "Subnet", NETWORK)
+            ..preset("gcp", "Subnetwork", NETWORK)
         },
         Preset {
             level: Some("Region"),
@@ -179,11 +179,14 @@ fn a_network_preset_accepts_its_place_and_rejects_the_other_level() {
 
 #[test]
 fn a_subnet_of_aws_is_not_in_a_region_and_one_of_gcp_is_not_in_a_zone() {
-    for (module, wrong, asks) in [("aws", "Tokyo", "Zone"), ("gcp", "Az1", "Region")] {
+    for (module, ty, wrong, asks) in [
+        ("aws", "Subnet", "Tokyo", "Zone"),
+        ("gcp", "Subnetwork", "Az1", "Region"),
+    ] {
         let (right, _) = places(asks);
         let text = format!(
-            "import {{ Subnet }} from \"{module}\"\n{ZONES}\
-const Ok: Subnet = {{ label: \"ok\", in: {right} }}\nconst Bad: Subnet = {{ label: \"bad\", in: {wrong} }}\n"
+            "import {{ {ty} }} from \"{module}\"\n{ZONES}\
+const Ok: {ty} = {{ label: \"ok\", in: {right} }}\nconst Bad: {ty} = {{ label: \"bad\", in: {wrong} }}\n"
         );
         let errors = errors_of(&text);
         assert_eq!(errors.len(), 1, "{module}: {errors:?}");
@@ -191,7 +194,7 @@ const Ok: Subnet = {{ label: \"ok\", in: {right} }}\nconst Bad: Subnet = {{ labe
         assert!(
             errors[0]
                 .1
-                .contains(&format!("`in` of `{module}.Subnet` asks for a {asks}")),
+                .contains(&format!("`in` of `{module}.{ty}` asks for a {asks}")),
             "{module}: {errors:?}"
         );
     }

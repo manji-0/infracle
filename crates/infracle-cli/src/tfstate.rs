@@ -87,14 +87,16 @@ fn attrs(object: &Map<String, Value>) -> Attrs {
     )
 }
 
-/// The kinds of value a mapping reads. A number or a null is left out and reads as absent.
+/// The kinds of value a mapping reads. A null, or a number that is not an integer, is left out
+/// and reads as absent.
 fn attr(value: &Value) -> Option<Attr> {
     match value {
         Value::String(s) => Some(Attr::Text(s.clone())),
         Value::Bool(b) => Some(Attr::Flag(*b)),
+        Value::Number(n) => n.as_i64().map(Attr::Int),
         Value::Array(items) => Some(Attr::List(items.iter().filter_map(attr).collect())),
         Value::Object(o) => Some(Attr::Block(attrs(o))),
-        Value::Number(_) | Value::Null => None,
+        Value::Null => None,
     }
 }
 
@@ -146,7 +148,9 @@ mod tests {
         assert_eq!(subnet.index, Some(Index::Key("x".into())));
         assert_eq!(subnet.id(), Some("s-1"));
         assert_eq!(subnet.attrs.flag("on"), Some(true));
-        assert_eq!(subnet.attrs.text("count"), None, "numbers are not kept");
+        assert_eq!(subnet.attrs.text("count"), None, "a number is not text");
+        assert_eq!(subnet.attrs.int("count"), Some(3));
+        assert_eq!(subnet.attrs.int("gone"), None, "a null is not kept");
         assert_eq!(subnet.attrs.texts("list"), ["p", "q"]);
         assert_eq!(subnet.attrs.blocks("route").len(), 1);
         assert_eq!(state.resources[1].index, Some(Index::Count(0)));

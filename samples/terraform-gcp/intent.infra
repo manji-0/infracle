@@ -1,0 +1,31 @@
+// expect: tolerates(PayA, 1) unmet; survives(PayA, LoseNat) unmet; survives(PayBastion, LoseNat) met; survives(LbToApp, LoseNat) met; survives(ToPublicSql, LoseNat) unmet
+// The hand-written half of the model whose generated half is generated.infra, which
+// `infracle import terraform prototype/terraform/gshop.tfstate.json` wrote. A state holds no
+// endpoint, flow or scenario, so they are written here; docs/terraform.md (T3 の例) lists the
+// paths and cut sets of the flows, by their labels.
+//
+// The payment gateway is outside every domain of the model, so it is an external component.
+// The instances of the managed group behind the internal load balancer are not in the state, so
+// its role has no member until one is written by hand: BatchA is that member.
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+  attaches: [Internet] }
+const BatchA: Component = { label: "batch (マネージドグループのインスタンス)", type: "vm",
+  in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [RegionBackendServiceBatch] }
+
+const PayA: Flow = { label: "app (a、外部 IP なし) → 決済", from: InstanceAppA, to: PayGw }
+const PayBastion: Flow = { label: "bastion (外部 IP あり) → 決済", from: InstanceBastion, to: PayGw }
+const UserIn: Flow = { label: "利用者 → グローバル LB", from: Internet, to: GlobalForwardingRuleApp }
+const LbToApp: Flow = { label: "グローバル LB → app (a)", from: GlobalForwardingRuleApp, to: InstanceAppA }
+const ToDbStandby: Flow = { label: "app (a) → DB スタンバイ", from: InstanceAppA,
+  to: SqlDatabaseInstanceOrdersStandby }
+const ToPublicSql: Flow = { label: "app (a) → 公開 IP の Cloud SQL", from: InstanceAppA,
+  to: SqlDatabaseInstanceCache }
+const ToInternalLb: Flow = { label: "app (a) → 内部 LB", from: InstanceAppA, to: ForwardingRuleBatch }
+
+const LoseNat: Scenario = { label: "Cloud NAT 断", fails: [RouterNatNat] }
+
+tolerates(PayA, 1)
+survives(PayA, LoseNat)
+survives(PayBastion, LoseNat)
+survives(LbToApp, LoseNat)
+survives(ToPublicSql, LoseNat)
