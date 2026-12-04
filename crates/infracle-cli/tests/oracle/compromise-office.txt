@@ -1,0 +1,5 @@
+unguarded: Monitor
+resistsCompromise(Vault, 1).from(Internet): met  sets: {Backup, Proxy}, {Backup, Web1}, {Backup, Web2}, {Monitor, Proxy}, {Monitor, Web1}, {Monitor, Web2}, {Admin, Jump, Web1}, {Admin, Jump, Web2}
+resistsCompromise(Secrets, 4).from(Internet): unmet  sets: {Backup, Proxy}, {Backup, Web1}, {Backup, Web2}, {Monitor, Proxy}, {Monitor, Web1}, {Monitor, Web2}, {Admin, Jump, Web1}, {Admin, Jump, Web2}
+resistsCompromise(Vault, 0).from(Corp): met  sets: {Backup}, {Monitor}, {Admin, Jump, Web1}, {Admin, Jump, Web2}
+resistsCompromise(Admin2, 3).from(Internet): unmet  sets: {Jump, Web1}, {Jump, Web2}

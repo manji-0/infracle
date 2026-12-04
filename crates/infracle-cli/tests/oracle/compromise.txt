@@ -1,0 +1,11 @@
+unguarded: Metrics
+resistsCompromise(Orders, 1).from(Internet): unmet  sets: {AppA}, {AppC}
+resistsCompromise(Orders, 1).from(CorpLan): unmet  sets: {AppA}, {AppC}, {Bastion}, {Reports}
+resistsCompromise(Metrics, 1).from(Internet): unmet  sets: {AppA}, {AppC}
+resistsCompromise(Reports, 1).from(Internet): unmet  sets: {AppA}, {AppC}
+resistsCompromise(Audit, 3).from(Internet): met  sets: none
+resistsCompromise(Audit, 1).from(CorpLan): unmet  sets: {Bastion}
+variant relay chain: Orders from Internet: {AppA}, {AppC}
+variant NAT instance: Metrics from Internet: {AppA}, {AppC}, {NatA}
+variant bastion not compromisable: Audit from CorpLan: none
+variant NAT compromisable: Metrics from Internet: {AppA}, {AppC}, {NatA}

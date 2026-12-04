@@ -81,3 +81,9 @@ python3 -B prototype/terraform/tf_import.py prototype/terraform/hybrid.tfstate.j
 # types, but no `scope` (docs/terraform.md has it), which the comparison leaves out.
 python3 -I -B prototype/terraform/gcp_import.py prototype/terraform/gshop.tfstate.json \
   > "$out/terraform/gshop.gcp_import.txt"
+
+# The compromise oracle (docs/compromise.md): the minimal compromise sets of the shop sample and
+# of its two variants, then of the prototype's own office model, each found by enumerating the
+# subsets and, separately, the simple paths of the attacker's positions.
+python3 -I -B prototype/compromise_proto.py > "$out/compromise.txt"
+python3 -I -B prototype/compromise_proto.py office > "$out/compromise-office.txt"
