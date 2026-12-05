@@ -1,0 +1,9 @@
+// The application server profile, shared by every model of the shop. A library holds only
+// `module`, `import` and `export interface`; its `import` is visible inside it alone.
+module shop.lib.app
+import { Ec2Instance } from "aws"
+
+export interface AppVm extends Ec2Instance {
+  mtbf = 720h
+  mttr = 45m
+}

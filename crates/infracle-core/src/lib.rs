@@ -29,4 +29,4 @@ pub use check::Checked;
 pub use circuit::Basis;
 pub use diag::{Code, Diagnostic, Severity};
 pub use model::Model;
-pub use resolve::{load, load_with};
+pub use resolve::{load, load_reading, load_with, Reader};

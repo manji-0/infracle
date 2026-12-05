@@ -1,0 +1,52 @@
+// expect: slo Checkout met; tolerates(Checkout, 1).over("zone") met; survives(Checkout, LoseAz1) met; survives(Checkout, LoseCache) met
+// The same shop as samples/presets/checkout-aws.infra, with its profiles taken from the
+// libraries under lib/. The model states only what is its own: where each component is, what
+// it fulfils, and what the shop promises.
+module shop.library
+import { Route53HostedZone, NatGateway, ElbMultiAz } from "aws"
+import { WebVm, ApiVm } from "./lib/web.infra"
+import { OrderDb, SessionStore } from "./lib/data.infra"
+
+// ---- fault domains: one basic failure event each --------------------------------------
+const Tokyo: Region = { label: "ap-northeast-1", mtbf: 43800h, mttr: 2h }
+const Az1: Zone = { label: "ap-northeast-1a", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const Az2: Zone = { label: "ap-northeast-1c", mtbf: 8760h, mttr: 4h, in: Tokyo }
+
+// ---- components: what is deployed, where, and how often it fails ----------------------
+const Dns: Route53HostedZone = { label: "Route 53", scope: "global", estimate: 99.999,
+  fulfils: Resolve }
+const Lb: Component = { label: "ALB", type: "lb", estimate: 99.995, in: Tokyo, fulfils: Ingress }
+const App1: WebVm = { label: "app (1a)", in: Az1, fulfils: AppTier, requires: [EgressA] }
+const App2: ApiVm = { label: "app (1c)", in: Az2, fulfils: AppTier, requires: [EgressB] }
+const NatA: NatGateway = { label: "NAT gateway (1a)", estimate: 99.99, in: Az1, fulfils: EgressA }
+const NatB: NatGateway = { label: "NAT gateway (1c)", estimate: 99.99, in: Az2, fulfils: EgressB }
+const Db1: Component = { label: "RDS primary (1a)", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az1,
+  fulfils: primary(Database) }
+const Db2: Component = { label: "RDS standby (1c)", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az2,
+  fulfils: Database }
+const Cache: SessionStore = { label: "ElastiCache (1a)", estimate: 99.9, in: Az1,
+  fulfils: Session }
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+  sla: 99.95, estimate: 99.95, fulfils: Payment }
+
+// ---- roles: what a group of components does, and how many must be up ------------------
+const Resolve: Role = { label: "名前解決", needs: 1 }
+const Ingress: ElbMultiAz = { label: "L7 負荷分散", needs: 1 }
+const AppTier: Role = { label: "注文 API", needs: 1, requires: [Database, soft(Session)] }
+const EgressA: Role = { label: "外向き通信 (1a)", needs: 1 }
+const EgressB: Role = { label: "外向き通信 (1c)", needs: 1 }
+const Database: OrderDb = { label: "注文 DB" }
+const Session: Role = { label: "セッションキャッシュ", needs: 1 }
+const Payment: Role = { label: "決済", needs: 1 }
+
+// ---- services: what users see, and the objective they are promised --------------------
+const Checkout: Service = { label: "注文確定", slo: 99.9, window: 30d,
+  requires: [Resolve, Ingress, AppTier, Database, Payment] }
+
+// ---- failure scenarios and resilience assertions ---------------------------------------
+const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }
+const LoseCache: Scenario = { label: "キャッシュ喪失", fails: [Cache] }
+
+survives(Checkout, LoseAz1)
+survives(Checkout, LoseCache)
+tolerates(Checkout, 1).over("zone")

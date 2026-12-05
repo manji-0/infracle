@@ -12,10 +12,12 @@ use crate::model::*;
 use crate::presets::{self, Module};
 use crate::types::{Registry, Root};
 use infracle_syntax::{self as syntax, Interface, Item, Span, Value};
+use modules::Library;
 use std::collections::{HashMap, HashSet};
 
 /// Parses and resolves a set of `(path, text)` sources into one model. `import` loads the
-/// built-in modules of [`presets::MODULES`].
+/// built-in modules of [`presets::MODULES`]; a path import finds no file to read, so a library
+/// is only seen if it is among `sources`.
 pub fn load(sources: Vec<(String, String)>) -> (Model, Vec<Diagnostic>) {
     load_with(sources, presets::MODULES)
 }
@@ -29,26 +31,57 @@ fn syntax_error(e: syntax::ParseError) -> Diagnostic {
     Diagnostic::new(code, e.span, e.message)
 }
 
+/// What a caller gives `load` to read the library a path `import` names that is not among its
+/// sources: the normalized path, and the text if there is a file.
+pub type Reader<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 /// [`load`] with the built-in modules `import` may name given by the caller.
 pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, Vec<Diagnostic>) {
+    load_reading(sources, modules, &|_| None)
+}
+
+/// [`load_with`] where a path `import` of a file that is not among `sources` reads it with
+/// `read`. The core does no I/O: the command passes the file system, a test a table.
+pub fn load_reading(
+    sources: Vec<(String, String)>,
+    modules: &[Module],
+    read: Reader,
+) -> (Model, Vec<Diagnostic>) {
     let mut model = Model::default();
     let mut diags = Vec::new();
     let mut files = Vec::new();
     for (path, text) in sources {
-        let id = model.sources.add(path, text);
+        let id = model.sources.add(path.clone(), text);
         let (file, errors) = syntax::parse(id, model.sources.text(id));
         diags.extend(errors.into_iter().map(syntax_error));
-        files.push(file);
+        files.push((path, file));
     }
     let mut r = Resolver::new(model);
     r.diags = diags;
-    for file in &files {
+    let (libraries, members): (Vec<_>, Vec<_>) =
+        files.into_iter().partition(|(_, file)| is_library(file));
+    for (path, file) in &libraries {
+        r.given.insert(modules::normalize(path), file.clone());
+    }
+    for (path, _) in &members {
+        r.libraries.insert(modules::normalize(path), Library::Plain);
+    }
+    // Every file is a library or a member. Libraries load when something imports them, or, in
+    // a set of files that has no member, to be checked on their own.
+    if members.is_empty() {
+        for (path, _) in &libraries {
+            let _ = r.import_library(&modules::normalize(path), modules, read);
+        }
+    }
+    let files: Vec<_> = members;
+    let mut targets = Vec::new();
+    for (path, file) in &files {
         for import in &file.imports {
-            r.load_module(import, modules);
+            targets.push(r.resolve_import(import, path, modules, read));
         }
     }
     let mut consts = Vec::new();
-    for file in &files {
+    for (_, file) in &files {
         for item in &file.items {
             match item {
                 Item::Interface(i) => r.declare_interface(i, None),
@@ -57,9 +90,10 @@ pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, 
             }
         }
     }
-    for file in &files {
+    let mut targets = targets.into_iter();
+    for (_, file) in &files {
         for import in &file.imports {
-            r.bind_imports(import);
+            r.bind_imports(import, targets.next().flatten().as_deref(), None);
         }
     }
     r.resolve_types();
@@ -72,7 +106,7 @@ pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, 
     }
     r.check_keeps_source();
     r.finish_networks();
-    for file in &files {
+    for (_, file) in &files {
         for item in &file.items {
             match item {
                 Item::Predicate(p) => r.predicate(p),
@@ -84,6 +118,14 @@ pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, 
     (r.model, r.diags)
 }
 
+/// A file with an `export interface` is a library, whatever imports it. It holds no member of
+/// a model.
+fn is_library(file: &syntax::File) -> bool {
+    file.items
+        .iter()
+        .any(|item| matches!(item, Item::Interface(i) if i.exported))
+}
+
 struct Resolver {
     model: Model,
     diags: Vec<Diagnostic>,
@@ -93,6 +135,12 @@ struct Resolver {
     pending: Vec<Pending>,
     /// The built-in modules some file imports.
     imported: HashSet<String>,
+    /// The libraries by normalized path: what was found when something first imported each.
+    libraries: HashMap<String, Library>,
+    /// The library files among the sources, by normalized path.
+    given: HashMap<String, syntax::File>,
+    /// The names each module's own interfaces and imports stand for, inside that module.
+    module_scopes: HashMap<String, HashMap<String, String>>,
     /// The keys of the types a declaration or another interface builds on.
     used: HashSet<String>,
     /// The type of each declaration, by name, for the types a relation asks for.
@@ -117,7 +165,8 @@ struct Resolver {
 struct Pending {
     key: String,
     decl: Interface,
-    /// The built-in module the interface belongs to. `None` for one of the model's files.
+    /// The module the interface belongs to: a built-in module's name, or a library's
+    /// normalized path. `None` for one of the model's files.
     module: Option<String>,
 }
 
@@ -201,6 +250,9 @@ impl Resolver {
             registry: Registry::with_builtins(),
             pending: Vec::new(),
             imported: HashSet::new(),
+            libraries: HashMap::new(),
+            given: HashMap::new(),
+            module_scopes: HashMap::new(),
             used: HashSet::new(),
             node_types: HashMap::new(),
             poisoned: HashSet::new(),

@@ -1153,7 +1153,7 @@ impl<'m> Analysis<'m> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resolve::load;
+    use crate::resolve::{load, load_reading};
 
     fn model_of(text: &str) -> Model {
         let (model, diags) = load(vec![("t.infra".into(), text.into())]);
@@ -1231,7 +1231,9 @@ mod tests {
         let models: Vec<_> = paths
             .into_iter()
             .map(|p| {
-                let (model, diags) = load(sources(&p));
+                // A library under the model's directory is read when imported, not loaded as a member.
+                let read = |f: &str| std::fs::read_to_string(f).ok();
+                let (model, diags) = load_reading(sources(&p), crate::presets::MODULES, &read);
                 assert!(diags.iter().all(|d| d.severity() != crate::Severity::Error));
                 (p.display().to_string(), model)
             })

@@ -1,0 +1,1 @@
+The .infra files of this directory are one model, except the files under lib/: they are libraries (each has an `export interface`), and load only when a file imports them. shop.infra is the model; lib/ is what another model of the shop could import as well (docs/import.md).
