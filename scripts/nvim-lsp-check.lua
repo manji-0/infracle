@@ -1,5 +1,5 @@
--- Connects a real client (Neovim) to `infracle lsp` and checks that diagnostics and go to
--- definition come back (docs/lsp.md, 確かめ方).
+-- Connects a real client (Neovim) to `infracle lsp` and checks that diagnostics, go to
+-- definition, completion and rename come back (docs/lsp.md, 確かめ方).
 --
 -- usage, from the repository root after `cargo build --release`:
 --   nvim --headless -u NONE -l scripts/nvim-lsp-check.lua
@@ -71,6 +71,60 @@ for _, d in ipairs(vim.diagnostic.get(buf)) do
   still = still or d.code == "UnknownReference"
 end
 check(not still, "the diagnostic is cleared after the edit, with the file unsaved")
+
+-- 1b. completion in text that does not parse yet, from the last text that did.
+local function complete_at(b, row, col)
+  local r = vim.lsp.buf_request_sync(b, "textDocument/completion", {
+    textDocument = { uri = vim.uri_from_bufnr(b) },
+    position = { line = row, character = col },
+  }, 10000)
+  local res = r and r[client.id] and r[client.id].result
+  local items = res and (res.items or res) or {}
+  local names = {}
+  for _, item in ipairs(items) do
+    names[item.label] = item
+  end
+  return names
+end
+local function tail_complete(line)
+  vim.api.nvim_buf_set_lines(buf, 2, -1, false, { line })
+  vim.wait(300)
+  return complete_at(buf, 2, #line)
+end
+local types = tail_complete("const C: ")
+check(types["Zone"] ~= nil and types["Component"] ~= nil, "completion after `const C: ` offers the types")
+local fields = tail_complete('const D: Role = { label: "d", ')
+check(fields["needs"] ~= nil and fields["label"] == nil, "completion in a body offers the fields not yet written")
+local relation = tail_complete('const E: Component = { label: "e", in: ')
+check(relation["A"] ~= nil and relation["B"] == nil, "completion after `in: ` offers the domains only")
+check(next(tail_complete('const F: Component = { label: "f" ')) == nil, "completion after a value offers nothing")
+vim.api.nvim_buf_set_lines(buf, 2, -1, false, {})
+
+-- 1c. rename a declaration from its name, and refuse a built-in kind.
+local function rename_request(b, c, method, row, col, new)
+  local params = {
+    textDocument = { uri = vim.uri_from_bufnr(b) },
+    position = { line = row, character = col },
+    newName = new,
+  }
+  local r = vim.lsp.buf_request_sync(b, method, params, 10000)
+  return r and r[c.id]
+end
+vim.wait(300)
+local builtin = rename_request(buf, client, "textDocument/prepareRename", 0, 11)
+check(builtin ~= nil and builtin.err ~= nil, "prepareRename on the built-in kind `Zone` is refused")
+local prepared = rename_request(buf, client, "textDocument/prepareRename", 0, 6)
+check(prepared ~= nil and prepared.err == nil and prepared.result ~= nil, "prepareRename on `A` answers")
+local renamed = rename_request(buf, client, "textDocument/rename", 0, 6, "Zone1")
+check(renamed ~= nil and renamed.err == nil and renamed.result ~= nil, "rename of `A` answers with edits")
+if renamed and renamed.result then
+  vim.lsp.util.apply_workspace_edit(renamed.result, client.offset_encoding)
+end
+local after = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+check(after[1] == 'const Zone1: Zone = { label: "a" }' and after[2]:find("in: Zone1,", 1, true) ~= nil,
+  "the declaration and its use were renamed in the buffer")
+local clash = rename_request(buf, client, "textDocument/rename", 0, 6, "B")
+check(clash ~= nil and clash.err ~= nil, "renaming onto an existing name is refused")
 
 -- 2. go to definition from a model into a library.
 local model = root .. "/samples/library/shop.infra"

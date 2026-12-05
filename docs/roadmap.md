@@ -107,7 +107,7 @@ pub enum Gate {
 - [x] 変更 (構成図): `infracle diagram`。`crates/infracle-emit/`
 - [x] 変更 (言語サーバー): `infracle lsp`、`crates/infracle-lsp/`。`Model.refs`、`check::diagnose`
 - [x] 検証 (構成図): 図のスナップショットテスト
-- [ ] 変更 (言語サーバー 2 段目): 補完、名前の変更、ディスク上の変更の通知。設計は [lsp.md](./lsp.md#2-段目-補完名前の変更ディスクの変更)
+- [x] 変更 (言語サーバー 2 段目): 補完、名前の変更、ディスク上の変更の通知。設計は [lsp.md](./lsp.md#2-段目-補完名前の変更ディスクの変更)
 - [x] 検証 (言語サーバー): 全サンプルで診断が `check` と一致、JSON-RPC の統合テスト、Neovim (`scripts/nvim-lsp-check.lua`)
 
 ## P12 利用者モジュールの import

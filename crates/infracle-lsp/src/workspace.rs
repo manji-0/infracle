@@ -8,13 +8,14 @@ use crate::position::{Encoding, LineIndex};
 use infracle_core::diag::Severity;
 use infracle_core::presets::{is_module_path, MODULES};
 use infracle_core::resolve::{is_library, normalize_path};
-use infracle_core::{check::diagnose, load_reading, Diagnostic, Model};
+use infracle_core::{check::diagnose, load_reading, Code, Diagnostic, Model};
 use infracle_syntax::FileId;
 use lsp_types::{DiagnosticSeverity, NumberOrString, PublishDiagnosticsParams, Uri};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
 use walkdir::WalkDir;
 
 /// The file whose presence marks a directory as one model (docs/cli-reference.md).
@@ -35,6 +36,28 @@ pub struct Resolved {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+impl Resolved {
+    /// Whether any file of the model failed to parse. A model resolved from broken text lacks
+    /// the declarations that did not parse.
+    pub fn has_syntax_errors(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|d| matches!(d.code, Code::Syntax | Code::OldForm))
+    }
+
+    /// How many diagnostics there are of each code.
+    pub fn counts(&self) -> BTreeMap<String, usize> {
+        let mut counts = BTreeMap::new();
+        for d in &self.diagnostics {
+            *counts.entry(d.code.to_string()).or_insert(0) += 1;
+        }
+        counts
+    }
+}
+
+/// Text that stands in for the files of a resolution: what a rename would write.
+pub type Overlay = HashMap<String, String>;
+
 pub struct Workspace {
     encoding: Encoding,
     /// The open documents' text, by absolute path.
@@ -42,7 +65,12 @@ pub struct Workspace {
     /// Each open document's scope, as of the last resolution.
     homes: HashMap<String, Scope>,
     /// The models that have an open document, as of the last resolution.
-    resolved: BTreeMap<Scope, Resolved>,
+    resolved: BTreeMap<Scope, Arc<Resolved>>,
+    /// The last resolution of each scope whose files parsed, which completion reads: the text
+    /// being typed is broken and resolves to less than it means.
+    good: BTreeMap<Scope, Arc<Resolved>>,
+    /// The workspace folders the client opened, as absolute paths.
+    folders: Vec<String>,
     /// Files the last publication gave a non-empty list.
     published: BTreeSet<String>,
 }
@@ -54,12 +82,18 @@ impl Workspace {
             docs: BTreeMap::new(),
             homes: HashMap::new(),
             resolved: BTreeMap::new(),
+            good: BTreeMap::new(),
+            folders: Vec::new(),
             published: BTreeSet::new(),
         }
     }
 
     pub fn encoding(&self) -> Encoding {
         self.encoding
+    }
+
+    pub fn set_folders(&mut self, folders: Vec<String>) {
+        self.folders = folders;
     }
 
     pub fn set(&mut self, path: String, text: String) {
@@ -76,7 +110,48 @@ impl Workspace {
 
     /// The model an open document belongs to.
     pub fn model_of(&self, path: &str) -> Option<&Resolved> {
-        self.resolved.get(self.homes.get(path)?)
+        self.resolved.get(self.homes.get(path)?).map(Arc::as_ref)
+    }
+
+    /// The scope an open document belongs to.
+    pub fn scope_of_open(&self, path: &str) -> Option<&Scope> {
+        self.homes.get(path)
+    }
+
+    /// The last resolution of an open document's model in which every file parsed, or the
+    /// latest one if none did.
+    pub fn good_model_of(&self, path: &str) -> Option<&Resolved> {
+        let scope = self.homes.get(path)?;
+        self.good
+            .get(scope)
+            .or(self.resolved.get(scope))
+            .map(Arc::as_ref)
+    }
+
+    /// The scopes a rename or a search of references must read: the open documents', and every
+    /// model under the workspace folders (a directory with a `MODEL` file, and each other
+    /// `.infra` file).
+    pub fn workspace_scopes(&self) -> BTreeSet<Scope> {
+        let mut scopes: BTreeSet<Scope> = self.homes.values().cloned().collect();
+        for folder in &self.folders {
+            let walk = WalkDir::new(folder).into_iter().filter_entry(|e| {
+                let name = e.file_name().to_string_lossy();
+                e.depth() == 0
+                    || !(name.starts_with('.') || name == "target" || name == "node_modules")
+            });
+            for entry in walk.filter_map(Result::ok) {
+                if !entry.file_type().is_file()
+                    || entry.path().extension().is_none_or(|x| x != "infra")
+                {
+                    continue;
+                }
+                let path = normalize_path(&entry.path().display().to_string());
+                if let Some(text) = self.read(&path, &Overlay::new()) {
+                    scopes.insert(scope_of(&path, &text));
+                }
+            }
+        }
+        scopes
     }
 
     /// Resolves every model that has an open document again, and returns the diagnostics to send:
@@ -92,10 +167,17 @@ impl Workspace {
         self.resolved = scopes
             .into_iter()
             .map(|scope| {
-                let resolved = self.resolve(&scope);
+                let resolved = Arc::new(self.resolve(&scope, &Overlay::new()));
                 (scope, resolved)
             })
             .collect();
+        for (scope, resolved) in &self.resolved {
+            if !resolved.has_syntax_errors() || !self.good.contains_key(scope) {
+                self.good.insert(scope.clone(), Arc::clone(resolved));
+            }
+        }
+        let open: BTreeSet<_> = self.resolved.keys().cloned().collect();
+        self.good.retain(|scope, _| open.contains(scope));
         let mut files: BTreeMap<String, Vec<lsp_types::Diagnostic>> = BTreeMap::new();
         for (scope, resolved) in &self.resolved {
             for (id, path) in resolved.model.sources.files() {
@@ -131,25 +213,27 @@ impl Workspace {
         out
     }
 
-    fn resolve(&self, scope: &Scope) -> Resolved {
+    /// Resolves a scope as the buffers and the disk hold it, with `overlay` over both.
+    pub fn resolve(&self, scope: &Scope, overlay: &Overlay) -> Resolved {
         let paths = match scope {
             Scope::File(path) => vec![path.clone()],
             Scope::Dir(dir) => self.dir_files(dir),
         };
         let sources: Vec<_> = paths
             .into_iter()
-            .filter_map(|p| Some((p.clone(), self.read(&p)?)))
+            .filter_map(|p| Some((p.clone(), self.read(&p, overlay)?)))
             .collect();
-        let read = |path: &str| self.read(path);
+        let read = |path: &str| self.read(path, overlay);
         let (model, diags) = load_reading(sources, MODULES, &read);
         let diagnostics = diagnose(&model, diags);
         Resolved { model, diagnostics }
     }
 
-    /// The open buffer if there is one, else the file.
-    fn read(&self, path: &str) -> Option<String> {
-        self.docs
+    /// The overlay if it has the file, else the open buffer, else the file.
+    pub fn read(&self, path: &str, overlay: &Overlay) -> Option<String> {
+        overlay
             .get(path)
+            .or_else(|| self.docs.get(path))
             .cloned()
             .or_else(|| fs::read_to_string(path).ok())
     }

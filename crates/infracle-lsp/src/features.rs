@@ -2,6 +2,7 @@
 
 use crate::paths::path_to_uri;
 use crate::position::LineIndex;
+use crate::rename;
 use crate::workspace::{Resolved, Workspace};
 use infracle_core::model::{Ref, RefTarget};
 use infracle_core::presets::is_module_path;
@@ -15,7 +16,11 @@ use lsp_types::{
 use std::str::FromStr;
 
 /// The reference under the cursor and the model that holds it.
-fn ref_at<'w>(ws: &'w Workspace, path: &str, at: Position) -> Option<(&'w Resolved, &'w Ref)> {
+pub(crate) fn ref_at<'w>(
+    ws: &'w Workspace,
+    path: &str,
+    at: Position,
+) -> Option<(&'w Resolved, &'w Ref)> {
     let resolved = ws.model_of(path)?;
     let model = &resolved.model;
     let file = model.sources.file_id(path)?;
@@ -46,15 +51,6 @@ fn declaration(to: &RefTarget) -> Option<Span> {
     }
 }
 
-/// Whether two targets are the same declaration.
-fn same(a: &RefTarget, b: &RefTarget) -> bool {
-    match (a, b) {
-        (RefTarget::Decl(x), RefTarget::Decl(y)) => x == y,
-        (RefTarget::Type { key: x, .. }, RefTarget::Type { key: y, .. }) => x == y,
-        _ => false,
-    }
-}
-
 /// Where a span is. A built-in module has no file, so no location.
 fn location(model: &Model, span: Span, ws: &Workspace) -> Option<Location> {
     let path = model.sources.path(span.file);
@@ -79,20 +75,17 @@ pub fn references(
     at: Position,
     include_declaration: bool,
 ) -> Vec<Location> {
-    let Some((resolved, target)) = ref_at(ws, path, at) else {
+    let Some(found) = rename::find(ws, path, at) else {
         return Vec::new();
     };
-    let model = &resolved.model;
-    let mut found: Vec<&Ref> = model
-        .refs
-        .iter()
-        .filter(|r| same(&r.to, &target.to))
-        .filter(|r| include_declaration || declaration(&r.to) != Some(r.at))
-        .collect();
-    found.sort_by_key(|r| (model.sources.path(r.at.file), r.at.start));
+    let declaration = rename::declaration_site(&found).map(|(p, s, e)| (p.to_string(), s, e));
     found
-        .into_iter()
-        .filter_map(|r| location(model, r.at, ws))
+        .sites
+        .iter()
+        .filter(|s| {
+            include_declaration || declaration.as_ref() != Some(&(s.path.clone(), s.start, s.end))
+        })
+        .filter_map(rename::location)
         .collect()
 }
 
@@ -148,7 +141,7 @@ fn const_text(model: &Model, decl: Span) -> Option<String> {
 
 /// What a declaration of the type gets without writing it: the defaults, and the literals the
 /// constraints fix, each with the key of the interface that wrote it.
-fn folded(entry: &TypeEntry) -> Vec<(&str, String, &str)> {
+pub(crate) fn folded(entry: &TypeEntry) -> Vec<(&str, String, &str)> {
     let defaults = entry
         .defaults
         .iter()
@@ -166,7 +159,7 @@ fn folded(entry: &TypeEntry) -> Vec<(&str, String, &str)> {
 }
 
 /// The name a type is written with, or its key if the registry has no such type.
-fn type_name<'a>(model: &'a Model, key: &'a str) -> &'a str {
+pub(crate) fn type_name<'a>(model: &'a Model, key: &'a str) -> &'a str {
     model
         .registry
         .types

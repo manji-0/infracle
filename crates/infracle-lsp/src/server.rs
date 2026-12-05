@@ -1,20 +1,27 @@
 //! The JSON-RPC loop: capabilities, document notifications and the four requests.
 
+use crate::complete;
 use crate::features;
 use crate::paths::uri_to_path;
 use crate::position::Encoding;
+use crate::rename;
 use crate::workspace::Workspace;
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
+use lsp_types::notification::DidChangeWatchedFiles;
 use lsp_types::notification::{
     DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Notification as _,
     PublishDiagnostics,
 };
 use lsp_types::request::{
-    DocumentSymbolRequest, GotoDefinition, HoverRequest, References, Request as _,
+    Completion, DocumentSymbolRequest, GotoDefinition, HoverRequest, PrepareRenameRequest,
+    References, RegisterCapability, Rename, Request as _,
 };
 use lsp_types::{
-    DocumentSymbolResponse, GotoDefinitionResponse, HoverProviderCapability, InitializeParams,
-    OneOf, ServerCapabilities, TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
+    CompletionOptions, CompletionResponse, DidChangeWatchedFilesRegistrationOptions,
+    DocumentSymbolResponse, FileSystemWatcher, GlobPattern, GotoDefinitionResponse,
+    HoverProviderCapability, InitializeParams, OneOf, PrepareRenameResponse, Registration,
+    RegistrationParams, RenameOptions, ServerCapabilities, TextDocumentSyncCapability,
+    TextDocumentSyncKind, Uri,
 };
 use serde::de::DeserializeOwned;
 
@@ -38,6 +45,24 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
         .and_then(|g| g.position_encodings)
         .unwrap_or_default();
     let encoding = Encoding::choose(&offered);
+    let watches = params
+        .capabilities
+        .workspace
+        .and_then(|w| w.did_change_watched_files)
+        .and_then(|w| w.dynamic_registration)
+        .unwrap_or(false);
+    #[allow(deprecated)]
+    let folders: Vec<String> = match params.workspace_folders {
+        Some(folders) => folders
+            .iter()
+            .filter_map(|f| uri_to_path(f.uri.as_str()))
+            .collect(),
+        None => params
+            .root_uri
+            .and_then(|u| uri_to_path(u.as_str()))
+            .into_iter()
+            .collect(),
+    };
     let capabilities = ServerCapabilities {
         position_encoding: Some(encoding.kind()),
         text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
@@ -45,6 +70,18 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
         references_provider: Some(OneOf::Left(true)),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
+        completion_provider: Some(CompletionOptions {
+            trigger_characters: Some(
+                [":", ",", "[", "(", "{", "/", " "]
+                    .map(String::from)
+                    .to_vec(),
+            ),
+            ..Default::default()
+        }),
+        rename_provider: Some(OneOf::Right(RenameOptions {
+            prepare_provider: Some(true),
+            work_done_progress_options: Default::default(),
+        })),
         ..Default::default()
     };
     connection.initialize_finish(
@@ -55,6 +92,7 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
         }),
     )?;
     let mut ws = Workspace::new(encoding);
+    ws.set_folders(folders);
     for message in &connection.receiver {
         match message {
             Message::Request(request) => {
@@ -65,6 +103,11 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
                 connection.sender.send(Message::Response(response))?;
             }
             Message::Notification(note) => {
+                if watches && note.method == "initialized" {
+                    connection
+                        .sender
+                        .send(Message::Request(watch_registration()))?;
+                }
                 if notify(&mut ws, note) {
                     for params in ws.refresh() {
                         connection
@@ -80,6 +123,29 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// The request that asks the client to tell us when `.infra` and `MODEL` files change on disk.
+/// Its id is a string, which no client request's id is.
+fn watch_registration() -> Request {
+    let watcher = |glob: &str| FileSystemWatcher {
+        glob_pattern: GlobPattern::String(glob.into()),
+        kind: None,
+    };
+    let options = DidChangeWatchedFilesRegistrationOptions {
+        watchers: vec![watcher("**/*.infra"), watcher("**/MODEL")],
+    };
+    Request::new(
+        RequestId::from("infracle-watch".to_string()),
+        RegisterCapability::METHOD.into(),
+        RegistrationParams {
+            registrations: vec![Registration {
+                id: "infracle-watch".into(),
+                method: DidChangeWatchedFiles::METHOD.into(),
+                register_options: serde_json::to_value(options).ok(),
+            }],
+        },
+    )
 }
 
 fn params<P: DeserializeOwned>(value: serde_json::Value) -> Option<P> {
@@ -127,6 +193,8 @@ fn notify(ws: &mut Workspace, note: Notification) -> bool {
             ws.close(&path);
             true
         }
+        // The disk is read afresh by every resolution, so a change on disk needs only one.
+        DidChangeWatchedFiles::METHOD => true,
         _ => false,
     }
 }
@@ -158,6 +226,51 @@ fn respond(ws: &Workspace, request: Request) -> Response {
                 Some(DocumentSymbolResponse::Nested(symbols))
             })
         }
+        Completion::METHOD => query(ws, params, |ws, p: lsp_types::CompletionParams| {
+            let at = p.text_document_position;
+            let items = complete::complete(ws, &path(&at.text_document.uri)?, at.position);
+            Some(CompletionResponse::Array(items))
+        }),
+        PrepareRenameRequest::METHOD => {
+            let prepared = serde_json::from_value::<lsp_types::TextDocumentPositionParams>(params)
+                .ok()
+                .and_then(|p| {
+                    Some(rename::prepare(
+                        ws,
+                        &path(&p.text_document.uri)?,
+                        p.position,
+                    ))
+                });
+            match prepared {
+                Some(Err(message)) => return refused(id, message),
+                Some(Ok(Some((range, placeholder)))) => {
+                    serde_json::to_value(PrepareRenameResponse::RangeWithPlaceholder {
+                        range,
+                        placeholder,
+                    })
+                    .unwrap_or(serde_json::Value::Null)
+                }
+                _ => serde_json::Value::Null,
+            }
+        }
+        Rename::METHOD => {
+            let edit = serde_json::from_value::<lsp_types::RenameParams>(params)
+                .ok()
+                .and_then(|p| {
+                    let at = p.text_document_position;
+                    Some(rename::rename(
+                        ws,
+                        &path(&at.text_document.uri)?,
+                        at.position,
+                        &p.new_name,
+                    ))
+                });
+            match edit {
+                Some(Err(message)) => return refused(id, message),
+                Some(Ok(edit)) => serde_json::to_value(edit).unwrap_or(serde_json::Value::Null),
+                None => serde_json::Value::Null,
+            }
+        }
         _ => return unsupported(id, &method),
     };
     Response {
@@ -178,6 +291,11 @@ fn query<P: DeserializeOwned, R: serde::Serialize>(
         .map_or(serde_json::Value::Null, |r| {
             serde_json::to_value(r).unwrap_or(serde_json::Value::Null)
         })
+}
+
+/// A request the server understood and will not carry out.
+fn refused(id: RequestId, message: String) -> Response {
+    Response::new_err(id, lsp_server::ErrorCode::RequestFailed as i32, message)
 }
 
 fn unsupported(id: RequestId, method: &str) -> Response {

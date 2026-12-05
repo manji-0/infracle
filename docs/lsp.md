@@ -130,7 +130,7 @@ LSP の位置は、既定で UTF-16 の符号単位で数えます。`.infra` �
 
 ## 実装の状態
 
-実装済みです (最初の段)。
+実装済みです (最初の段と 2 段目)。
 
 - **診断の組み立て:** `check::diagnose(model, diags)` (`crates/infracle-core/src/check.rs`) が、`load_reading` の診断、`Checked::new` の診断、エラーがないときの侵害の警告 (`Unguarded` など) を 1 つにします。`infracle check` と言語サーバーが呼びます。`check` の出力は変わらず、`scripts/snap.sh` の 1040 ファイルは作業前と 1 バイトも違いません。
 - **参照の索引:** `Model.refs: Vec<Ref>` です。`Ref { at: Span, to: RefTarget }`、`RefTarget = Decl(Span) | Type { key, span: Option<Span> }` です。`Type` の `key` は型の表のキー (`Model.registry` で引く。組み込みの型は `span` が `None`) で、組み込みモジュールの `interface` かどうかは、`span` のあるファイルのパス (`<builtin>/aws.infra`) で分かります。記録する場所は、`Resolver.node`、`Resolver.find_type`、`import` した名前の登録 (`bind_imports`)、`const` の型の注釈 (`build_const`)、宣言の名前 (自分を指す) です。名前を使う位置の識別子がすべて `Ref` か診断を持つことは `crates/infracle-core/tests/refs.rs` が全サンプルで確かめます (経路表の `default` は名前ではないので除きます)。
@@ -138,7 +138,17 @@ LSP の位置は、既定で UTF-16 の符号単位で数えます。`.infra` �
 - **診断を送る先:** 変更のたびに、開いた文書のあるモデルをすべて解決し直し、そのモデルのファイルの診断を送ります。開いているファイルには、空でも毎回送ります。前に診断があって今はないファイルには空の一覧を送ります。開いているファイルは、そのファイルの範囲のモデルだけが送ります。たとえば、開いたライブラリの診断は、それを `import` するモデルの解決からは送らず、ライブラリ 1 つのモデルが送ります。
 - **位置:** `crates/infracle-lsp/src/position.rs` の `LineIndex` が、バイト位置と LSP の位置の変換を 1 か所でします。初期化のとき、クライアントが `utf-8` を挙げていれば `utf-8`、なければ UTF-16 を選びます。日本語と絵文字を含む行を、両方の単位でテストしています。URI とパスの変換は `paths.rs` です (`.` と `..` を文字列で畳み、日本語や空白はパーセントエンコードします)。
 - **答え:** 定義への移動、参照の一覧 (`includeDeclaration` に従う)、hover、アウトラインです。hover は `const` なら、書いた項目に、型の既定値と `interface` が固定する値を畳み込み、畳み込んだ項目に `// from <interface>` で出どころを付けます。型の名前なら、`extends`、既定値、制約 (継承したものは出どころ付き) を見せ、組み込みモジュールの `interface` では、その本文も付けます。組み込みモジュールの `interface` の定義は何も返しません。参照の一覧は、組み込みモジュールの本文の中の位置を返しません。
-- **入れていないもの:** 保存と、ディスク上のファイルの変更の通知 (`didSave`、`workspace/didChangeWatchedFiles`) は読みません。開いていないファイルの変更は、次に何かの文書が変わったときに反映されます。補完、名前の変更、分析の結果は、範囲のとおり次の段です。
+- **入れていないもの:** `didSave` は読みません (本文は `didChange` で届きます)。分析の結果 (`verify`、`avail` など) は範囲のとおり入れていません。
+
+### 2 段目の実装
+
+- **型の表:** 補完は、resolver が検査に使う表をそのまま読みます。項目の名前と形は `Root::fields()` (`crates/infracle-core/src/types.rs`)、関係の項目の相手の種類は `Shape::Relation { to, word }` です。補完のために足した表はありません。「必ず書く項目」は表の `FieldSpec.required` を新しく持たせ、`label` (全部の根)、`holds` (`Property`)、`between` (`Link`)、`from` と `to` (`Flow`) に付けました。`MissingField` を出す resolver も、`Link` と `Flow` の項目をこの印から引きます (`resolve/relations.rs`)。型が `Duration` などの種類を要求する項目 (`TypeEntry.constraints` の `Kind`) も必須に数えます。型が既定値を持つ項目は必須に数えません。
+- **補完の文脈:** `crates/infracle-lsp/src/complete.rs`。カーソル行が文字列の中ならパスの文脈 (`from "` の直後だけ)、コメントの中なら空です。そうでなければ、字句 (`infracle_syntax::lex`) をカーソルから後ろへ読み、括弧の入れ子ごとに、直近の区切り (`,`、または行頭の `項目名:`) からの印の並びを集めます。文のはじまり (行頭の `const`、`interface`、`import`、`export`、`module`) で読むのをやめます。打ちかけの識別子は文脈に入れません。並びが 5 つの形のどれかに当たれば候補を出し、当たらなければ空です。
+- **候補の元:** `Workspace.good` が、範囲ごとに「構文の誤りがなく解決できた最後のモデル」を持ちます。誤りのある解決は置き換えません (まだ一度も構文の誤りなく解決できていない範囲は、最新の解決を使います)。型注釈は `Registry.scope`、項目の名前は `Registry.lookup` した型の根、関係の値は `Model::declarations()` (宣言の名前と種類) から出します。`import { }` の名前と `from "./` のパスは、モデルではなく、モジュールの本文 (組み込みなら `MODULES`、ライブラリならバッファかディスクのファイル) とディレクトリから出します。まだ取り込んでいないモジュールの名前が要るからです。
+- **ディスクの変更:** 初期化のとき、クライアントが `workspace.didChangeWatchedFiles.dynamicRegistration` を挙げていれば、`initialized` のあとに `client/registerCapability` (ID は文字列 `infracle-watch`) で `**/*.infra` と `**/MODEL` を登録します。通知を受けたら、開いた文書のあるモデルをすべて解決し直します。読み手はいつもバッファかディスクを読み直すので、捨てるべきディスクの写しはありません。`MODEL` の増減は、解決のたびに範囲を決め直すので、そのまま反映されます。
+- **名前の変更:** `crates/infracle-lsp/src/rename.rs`。名前の同一性は、宣言の名前のファイルのパスとバイト位置 (組み込みの種類は型のキー) です。モデルごとにファイルの番号が違うからです。宣言がライブラリのファイルにあるときだけ、ワークスペースのフォルダーの下 (`.`で始まるディレクトリ、`target`、`node_modules` を除く) のすべての範囲を解決して、参照を集めます。それ以外の名前は、文書の範囲だけを見ます。参照の一覧 (`textDocument/references`) も同じ関数が答えるので、ライブラリの名前の参照は開いていないモデルの位置も返します。
+- **名前の変更の検査:** 識別子の字句 1 つで、予約語 (`const`、`interface`、`import`、`export`、`module`、`extends`、`from`、`true`、`false`) でないこと。変更を書き込んだ本文で、参照を持つすべての範囲を解決し直し、診断のコードごとの数が 1 つでも増えるなら、変更を返さずに誤りを返します。現在の本文と比べる診断も同じ関数で解決し直したものです。診断の数の増減で見るので、名前に意味がある宣言は変更できません。`.from` を省いた `resistsCompromise` が探す `Internet` という名前のネットワークを変えると `NoAttackerOrigin` が増えるので、拒みます (サンプルの `Internet` の宣言 10 個のうち、`resistsCompromise` が頼る 4 個)。
+- **位置の単位:** 参照の位置は、その参照を見つけたモデルのバッファまたはディスクの本文から、選んだ単位で数えます。補完の位置は、開いている文書の本文から同じ `LineIndex` で数えます。
 
 ### 解決の時間
 
@@ -155,3 +165,25 @@ LSP の位置は、既定で UTF-16 の符号単位で数えます。`.infra` �
   ```
 
   スクリプトは `vim.lsp.start` で `target/release/infracle lsp` につなぎ (別のバイナリは環境変数 `INFRACLE`)、保存していない誤りの診断が `vim.diagnostic` に出て、直すと消えること、`samples/library/shop.infra` の `WebVm` の定義が `samples/library/lib/web.infra` に返ることを確かめ、すべて通れば終了コード 0 です。Neovim は `utf-8` を挙げるので、この実行は `utf-8` の位置で動きます。
+
+### 確かめた手順 (2 段目)
+
+- **補完:** `crates/infracle-cli/tests/lsp_edit.rs`。型注釈、項目の名前 (10 の根の種類ごとに、表から出した集合と、必須の項目が先頭に並ぶことを確かめる)、書いた項目が候補から外れること、既定値が詳細に出ること、関係の項目の値 (`in`、`fulfils`、`fulfils: [A, `、`primary(`、`requires: [soft(`、`attaches`、`guardedBy`、`senders`、`Flow` の `from`)、`import { }` の名前 (組み込みとライブラリ。取り込み済みを除く)、`from "./` のパス (ライブラリとディレクトリだけ)、文脈のない位置 (値のあと、コメント、文字列) で空であること、構文の誤りのある本文でも最後に解決できたモデルから出ること。
+- **名前の変更:** モデルの中の名前 (宣言からも使う位置からも同じ変更)、`import` の名前の書き換え、開いていないモデルが `import` するライブラリの名前 (参照の一覧と変更)、重なる名前 (`DuplicateDeclaration`、`NameOverlap`) の拒否、識別子でない名前の拒否、組み込みの種類と組み込みモジュールの名前の拒否。
+- **全サンプルの掃引:** 同じファイルの `renaming_every_declaration_of_every_sample_keeps_the_model_and_is_undone_by_renaming_back` が、`samples` を複製し、すべてのサンプルのすべての宣言 (`const`、`interface`、`export interface`、872 個) を `名前Renamed` に変更します。書き換えたあと、そのファイルを読むすべてのモデルの `infracle check` の出力が、新しい名前を元に戻し、桁を除くと元の出力と一致すること、逆向きの変更で、書き換えたファイルが元の 1 バイトも違わず戻ることを確かめます。ライブラリの名前の変更 (56 個) は、開いていないファイルも書き換えます。`Internet` の 4 つ (上) は、拒まれることを確かめます。
+- **ディスクの変更:** 開いていないファイルをディスク上で書き換えて通知を送ると、開いたモデルの診断が変わること。`MODEL` の増減で範囲が変わること。登録の要求の中身 (2 つのパターン) と、動的登録を挙げないクライアントには要求を送らないこと。
+- **Neovim:** `scripts/nvim-lsp-check.lua` に、補完 (型、項目、関係の値、値のあとは空) と名前の変更 (組み込みの `prepareRename` の拒否、変更を適用した本文、重なる名前の拒否) を足しました。
+
+  ```text
+  ok   completion after `const C: ` offers the types
+  ok   completion in a body offers the fields not yet written
+  ok   completion after `in: ` offers the domains only
+  ok   completion after a value offers nothing
+  ok   prepareRename on the built-in kind `Zone` is refused
+  ok   prepareRename on `A` answers
+  ok   rename of `A` answers with edits
+  ok   the declaration and its use were renamed in the buffer
+  ok   renaming onto an existing name is refused
+  ```
+
+- **既存の出力:** `scripts/snap.sh` の 1040 ファイルは、作業前と 1 バイトも違いません。
