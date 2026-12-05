@@ -102,7 +102,7 @@ pub enum Gate {
 
 - [ ] 依存: P1 のマージ
 - [x] 設計 (構成図): [diagram.md](./diagram.md)
-- [ ] 設計 (言語サーバー): 未設計
+- [x] 設計 (言語サーバー): [lsp.md](./lsp.md)。実装は [P12](#p12-利用者モジュールの-import) の後
 - [x] 変更 (構成図): `infracle diagram`。`crates/infracle-emit/`
 - [ ] 変更 (言語サーバー)
 - [x] 検証 (構成図): 図のスナップショットテスト
