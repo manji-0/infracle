@@ -58,7 +58,7 @@ const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", s
 - 組み込みモジュールは `presets/<module>.infra` に置き、バイナリに埋め込みます。診断のパスは `<builtin>/<module>.infra` です。
 - 組み込みモジュールが持てるのは `module` と `export interface` だけです。その名前は `import` した名前でだけ参照でき、`import` しない名前はモデルの名前空間に入りません。
 - `import` のないモデルは組み込みモジュールを読みません。取り込んだ名前が別の宣言や型と重なると `NameOverlap` です。
-- 利用者が書いたファイルを `import` で読む仕組みは [import.md](./import.md) にあります。利用者の `interface` は、ディレクトリにまとめて読み込むモデルの 1 ファイル (`types.infra` など) に置けば、`import` なしで参照できます。モジュール単位の名前空間は [roadmap.md](./roadmap.md#後続の課題) の別の課題です。
+- 利用者が書いたファイルを `import` で読む仕組みは [import.md](./import.md) にあります (P12 で入りました)。`export interface` を持つファイルはライブラリで、`import { A } from "./lib/x.infra"` で読みます。`export` のない `interface` は、ディレクトリにまとめて読み込むモデルの 1 ファイル (`types.infra` など) に置けば、今までどおり `import` なしで参照できます。
 
 ## プリセットに入れる値
 
