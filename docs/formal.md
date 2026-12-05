@@ -65,8 +65,8 @@
 
 **確かめと未証明のこと。**
 
-- 証明済み: Lean の `Circuit.sf_mono` (構造関数の単調性) と `Circuit.stops_upward_closed` (止める集合の上方閉包)。どちらも Lean の `Circuit` についての定理で、`Failover` ゲートを持ちません。
-- Rust の `Circuit` と Lean の `Circuit` が同じ意味であることは、証明していません。ゲートの対応は [README](../proofs/lean/README.md#設計のノードとゲートの対応) の文章だけです。F3 で `Failover` に k を持たせ、ゲートごとに対応させる計画です。
+- 証明済み: Lean の `Circuit.sf_mono` (構造関数の単調性) と `Circuit.stops_upward_closed` (止める集合の上方閉包)。どちらも Lean の `Circuit` についての定理です。F3 で Lean の `Circuit` に `Failover` ゲートを足し、静的に読むと `atLeast k 0` と同じであること (`Gate.failover_static`) を示しました。両方の定理は `Failover` を含む回路で成り立ちます。
+- Rust の `Circuit` と Lean の `Circuit` が同じ意味であることは、証明していません。ゲートの対応は [README](../proofs/lean/README.md#設計のノードとゲートの対応) の文章だけです。F3 で `Failover` が k を持つようになり、Rust と Lean のゲートは 1 対 1 に並びます。
 - モデルから回路を作る変換 (名前解決、`--basis sla` の畳み方) は、定義も証明もしていません。
 - BDD と回路の一致は、`analysis.rs:1095` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
 
