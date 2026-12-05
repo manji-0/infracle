@@ -202,7 +202,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 - 証明済み (Lean の定義について): `Circuit.level_mono`、`Circuit.degraded_le_level_iff`、`Circuit.level_eq_up_iff`、`Circuit.level_eq_up_iff_softHard`、`Circuit.level_eq_ite`。
 - Rust の 2 回の評価と Lean の `level` が一致することは、上のゲートの対応が文章であるのと同じ理由で、証明していません。
-- 容量の縮退 (P4、`degradedBelow`) は実装していません。`crates/` に `degradedBelow` はありません。Lean の `Failover` のレベルも未定義です。
+- 容量の縮退 (P4、`degradedBelow`) は実装していません。`crates/` に `degradedBelow` はありません。Lean の `Failover` のレベルは F3 で定めました (`Gate.level_failover`)。静的に読むと `atLeast k 0` と同じで、容量の余裕はまだ持ちません。
 
 ## 影響範囲と重要度
 

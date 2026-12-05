@@ -23,18 +23,22 @@ const AppTier: Role = { label: "注文 API", needs: 1, degradedBelow: 2 }
 - `m` がメンバー数を超えるロールは、決して `up` になりません。これは `DegradedBelowUnreachable` 警告です。
 - 項目がなければ `m = needs` で、容量の縮退はありません。
 
-`mode: "failover"` のロールも同じ項目を持てます。静的な検査では、`Gate::Failover` を `atLeast 1 spare (m - 1)` として読みます。`degradedBelow: 2` を付けたフェイルオーバーロールは、スタンバイを失うと `degraded` になります。冗長を失ったことが、停止する前に出力に現れます。
+`mode: "failover"` のロールも同じ項目を持てます。静的な検査では、`needs: k` のフェイルオーバーロールを `atLeast k (m - k)` として読みます。F3 で `Gate::Failover` が `k` を持つようになったので、`spare = m - k` を足すだけです。`degradedBelow: 2` を付けたフェイルオーバーロールは、スタンバイを失うと `degraded` になります。冗長を失ったことが、停止する前に出力に現れます。
 
 ## Rust の変更
 
 <!-- constrained-by #言語への追加 -->
 
-- `Gate::AtLeast` と `Gate::Failover` に `spare` を持たせます。
-- `Circuit` を作る組を、基底と Lean の `Mode` (`core`、`full`) の組にします。P1 の「soft を hard とみなす」回路は、`Mode.full` で置き換えます。`Mode.softHard` は Rust には要りません。
-- `Circuit::level(root, down)` を加えます。Lean の `Circuit.level` を、ゲートごとに同じ式で写します。
+- 回路は基底ごとに 1 つだけ作ります。Lean の `Circuit` と同じく、`And` の辺は soft かどうかを持ち、`AtLeast` と `Failover` は `spare` を持ちます。いまの「hard だけの回路」と「soft を hard とみなす回路」の 2 本と `SoftMode` はなくなります。
+- 読み方は評価のときに選びます。構造関数と BDD は Lean の `Mode` (`Core`、`Full`) を引数に取ります。`Core` は soft の辺を読まず、`AtLeast` に `k` 台を求めます。`Full` は soft の辺も読み、`k + spare` 台を求めます。`Mode.softHard` は Rust には要りません。
+- カットセット、`absorbed`、`vacuous`、BDD の変数は、`Mode::Core` で届く事象だけを見ます。soft の辺だけで届く事象を数えると、`bounds:` の行や `not decided` の境目が変わるからです。
+- `Circuit::level(root, down)` を加えます。Lean の `Circuit.level` を、ゲートごとに同じ式で写します。`RoleOverride` は受け取りません。時相の探索器がレベルを読まないことを、型で守ります。
 - `survives` は `level` を直接出します。2 回の評価はやめます。
 - `avail` の `full (soft deps up)` の行は、`Mode.full` の回路の確率に置き換え、`fully up` と表示します。Lean の `level_eq_up_iff` により、これはレベルが `up` である確率です。
-- SLO 判定は `Mode.core` の回路のままです。縮退はサービスが動いている状態なので、SLO の停止には数えません。
+- SLO 判定は `Mode::Core` の読み方のままです。縮退はサービスが動いている状態なので、SLO の停止には数えません。
+- `--basis sla` で `sla` を持つロールは 1 つの事象に畳まれるので、`degradedBelow` を読めません。黙って `up` と答えず、読まれない句として警告を出します。
+
+**判定は変わりません。** `degraded` は `survives` で met です。`up` を求める表明はないので、`degradedBelow` を書いても met と unmet は 1 つも入れ替わりません。変わるのは、`survives` が出すレベルと、`avail` の `fully up` の確率です。冗長を失ったことを判定で止めたい場合は、`up` を求める表明を別に足す必要があります。それはこの段の範囲外です。
 
 時相の探索器 (P3) は、この段階ではレベルを読みません。フェイルオーバーの状態遷移とレベルを組み合わせるには、Lean の定義に `Failover` の状態を足す必要があるからです。
 
