@@ -220,6 +220,18 @@ fn main() -> ExitCode {
         !model.properties.is_empty(),
         compromise_bound,
     ));
+    if mode == Mode::Check {
+        let diags = infracle_core::check::diagnose(&model, diags);
+        out.push_str(&render::diagnostics(&model, &diags));
+        let code = if infracle_core::diag::has_errors(&diags) {
+            1
+        } else {
+            out.push_str("\nok\n");
+            0
+        };
+        print!("{out}");
+        return ExitCode::from(code);
+    }
     let code = match Checked::new(&model, diags) {
         Err(diags) => {
             out.push_str(&render::diagnostics(&model, &diags));
@@ -229,16 +241,10 @@ fn main() -> ExitCode {
             let mut attack = infracle_core::compromise::Attack::new(&model);
             // `Unguarded`, `Untyped` and `UnrestrictedChannel` are warnings of the commands that read the compromise checks.
             let unguarded = match mode {
-                Mode::Check | Mode::Compromise | Mode::Verify => attack.warnings(),
+                Mode::Compromise | Mode::Verify => attack.warnings(),
                 _ => Vec::new(),
             };
-            if mode == Mode::Check {
-                let mut warnings = checked.warnings.clone();
-                warnings.extend(unguarded);
-                out.push_str(&render::diagnostics(&model, &warnings));
-                out.push_str("\nok\n");
-                0
-            } else if mode == Mode::Compromise {
+            if mode == Mode::Compromise {
                 let mut warnings = checked.warnings.clone();
                 warnings.extend(unguarded);
                 out.push_str(&render::diagnostics(&model, &warnings));

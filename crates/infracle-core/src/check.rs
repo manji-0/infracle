@@ -28,6 +28,20 @@ impl<'m> Checked<'m> {
     }
 }
 
+/// The diagnostics of `infracle check`: `diags` (what loading found), the structural checks, and,
+/// when none is an error, the warnings of the compromise checks (`Unguarded`, `Untyped`,
+/// `UnrestrictedChannel`). Every consumer of these diagnostics calls this, so they agree.
+pub fn diagnose(model: &Model, diags: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    match Checked::new(model, diags) {
+        Err(diags) => diags,
+        Ok(checked) => {
+            let mut warnings = checked.warnings;
+            warnings.extend(crate::compromise::Attack::new(model).warnings());
+            warnings
+        }
+    }
+}
+
 /// Every diagnostic the model's structure raises, errors first.
 pub fn check(model: &Model) -> Vec<Diagnostic> {
     let mut out = Vec::new();
