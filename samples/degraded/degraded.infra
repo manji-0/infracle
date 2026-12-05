@@ -1,4 +1,4 @@
-// expect: survives(Api, LoseAz2) met; survives(Api, LoseStandby) met; survives(Api, LoseApps) unmet; survives(Orders, LoseStandby) met; survives(Orders, LoseAz1) met; survives(Orders, LoseAz2) met
+// expect: survives(Api, LoseAz2) met; survives(Api, LoseStandby) met; survives(Api, LoseApps) unmet; survives(Orders, LoseStandby) met; survives(Orders, LoseAz1) met; survives(Orders, LoseAz2) met; survives(Api, LoseAz2).fullyUp() unmet; survives(Api, LoseStandby).fullyUp() met; tolerates(Api, 0).fullyUp() met; tolerates(Api, 1).fullyUp() unmet; tolerates(Api, 1).over("zone").fullyUp() unmet
 // Spare members that do not change the verdict. The app tier needs 1 of 2 VMs, and the database
 // is a primary and a standby, but each role says it has lost its redundancy at 1 member left:
 // `degradedBelow: 2`. `survives` then answers degraded, not up, while the verdict stays met;
@@ -35,3 +35,10 @@ survives(Api, LoseApps)
 survives(Orders, LoseStandby)
 survives(Orders, LoseAz1)
 survives(Orders, LoseAz2)
+// `.fullyUp()` asks for that level: the check fails when a spare is gone, where plain `survives`
+// and `tolerates` stop only at down.
+survives(Api, LoseAz2).fullyUp()
+survives(Api, LoseStandby).fullyUp()
+tolerates(Api, 0).fullyUp()
+tolerates(Api, 1).fullyUp()
+tolerates(Api, 1).over("zone").fullyUp()

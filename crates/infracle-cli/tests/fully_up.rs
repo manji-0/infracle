@@ -25,6 +25,15 @@ const Api: Service = { label: "api", requires: [AppTier, soft(CacheTier)] }
 const LoseCache: Scenario = { label: "cache down", fails: [Cache] }
 "#;
 
+/// The sample without its own assertions.
+fn declarations() -> String {
+    let text = model();
+    let at = text
+        .find("\nsurvives(Api, LoseAz2)\n")
+        .expect("the sample's checks");
+    text[..at].to_string()
+}
+
 fn run(args: &[&str], text: &str) -> Run {
     let (_dir, path) = fixture(text);
     let mut all = vec![args[0], path.as_str()];
@@ -51,8 +60,9 @@ fn with(text: &str, assertions: &[&str]) -> String {
 #[test]
 fn survives_fully_up_is_unmet_when_the_service_is_degraded_and_met_when_it_is_up() {
     let text = with(
-        &model(),
+        &declarations(),
         &[
+            "survives(Api, LoseAz2)",
             "survives(Api, LoseAz2).fullyUp()",
             "survives(Api, LoseStandby).fullyUp()",
             "survives(Api, LoseApps).fullyUp()",
@@ -83,7 +93,7 @@ fn survives_fully_up_is_unmet_when_the_service_is_degraded_and_met_when_it_is_up
 fn a_service_with_no_spare_to_lose_is_up_in_every_scenario_that_leaves_it_serving() {
     // Without `degradedBelow` a role is up as long as it serves, so `.fullyUp()` agrees with
     // plain `survives` on whether the service stands.
-    let plain = model().edit(", degradedBelow: 2", "");
+    let plain = declarations().edit(", degradedBelow: 2", "");
     let text = with(
         &plain,
         &[
@@ -102,7 +112,7 @@ fn a_service_with_no_spare_to_lose_is_up_in_every_scenario_that_leaves_it_servin
 #[test]
 fn tolerates_fully_up_lists_the_events_that_cost_the_service_its_spare() {
     let text = with(
-        &model(),
+        &declarations(),
         &[
             "tolerates(Api, 1)",
             "tolerates(Api, 1).fullyUp()",
@@ -126,7 +136,7 @@ fn tolerates_fully_up_lists_the_events_that_cost_the_service_its_spare() {
 fn tolerates_fully_up_counts_the_failures_the_service_survives_as_degraded() {
     // Orders is a primary and a standby with `degradedBelow: 2`: losing either is degraded.
     let text = with(
-        &model(),
+        &declarations(),
         &["tolerates(Orders, 1)", "tolerates(Orders, 1).fullyUp()"],
     );
     let out = verify(&text, "estimate");
@@ -164,7 +174,7 @@ fn a_soft_dependency_failure_makes_fully_up_unmet_while_plain_survives_is_met() 
 #[test]
 fn over_combines_with_fully_up_in_either_order() {
     let text = with(
-        &model(),
+        &declarations(),
         &[
             "tolerates(Api, 1).over(\"zone\").fullyUp()",
             "tolerates(Api, 1).fullyUp().over(\"zone\")",
@@ -214,7 +224,7 @@ fn a_role_that_is_never_up_is_unmet_even_for_no_failures() {
     // `degradedBelow: 3` over 2 members: no state is up, so the empty set already keeps the
     // service from `up`.
     let text = with(
-        &model().edit("degradedBelow: 2 }", "degradedBelow: 3 }"),
+        &declarations().edit("degradedBelow: 2 }", "degradedBelow: 3 }"),
         &["tolerates(Api, 0)", "tolerates(Api, 0).fullyUp()"],
     );
     let out = verify(&text, "estimate");
@@ -227,12 +237,7 @@ fn a_role_that_is_never_up_is_unmet_even_for_no_failures() {
 
 #[test]
 fn the_exit_code_follows_the_verdict() {
-    // The sample's own `LoseApps` is unmet, so start from its declarations alone.
-    let declarations = model()
-        .split("\nsurvives(Api, LoseAz2)\n")
-        .next()
-        .unwrap()
-        .to_string();
+    let declarations = declarations();
     let code = |check: &str| run(&["verify"], &with(&declarations, &[check])).code;
     assert_eq!(code("survives(Api, LoseStandby).fullyUp()"), 0);
     assert_eq!(code("survives(Api, LoseAz2).fullyUp()"), 1);
@@ -244,7 +249,7 @@ fn under_the_sla_basis_a_folded_role_with_spare_is_not_decided() {
     // Orders reads `Database`, which its `sla` folds into one event: it never loses a member
     // there, so a plain read says `up` for a scenario that cannot touch the role.
     let text = with(
-        &model(),
+        &declarations(),
         &[
             "survives(Orders, LoseApps)",
             "survives(Orders, LoseApps).fullyUp()",
@@ -264,7 +269,7 @@ fn under_the_sla_basis_a_folded_role_with_spare_is_not_decided() {
 #[test]
 fn under_the_sla_basis_a_check_that_does_not_read_the_folded_role_is_decided() {
     let text = with(
-        &model(),
+        &declarations(),
         &[
             "survives(Api, LoseStandby).fullyUp()",
             "survives(Api, LoseApps).fullyUp()",
@@ -285,7 +290,7 @@ fn under_the_sla_basis_a_check_that_does_not_read_the_folded_role_is_decided() {
 fn under_the_sla_basis_an_absorbed_event_is_vacuous_before_the_spare_is_looked_at() {
     // `LoseAz1` is hidden from Orders by the `Database` contract, and the contract also folds
     // the spare: the first reason shown is the vacuous one.
-    let text = with(&model(), &["survives(Orders, LoseAz1).fullyUp()"]);
+    let text = with(&declarations(), &["survives(Orders, LoseAz1).fullyUp()"]);
     let out = verify(&text, "sla");
     assert_eq!(
         verdict(&out, "survives(Orders, LoseAz1).fullyUp()"),
@@ -324,7 +329,7 @@ fn errors(text: &str) -> Vec<String> {
 #[test]
 fn fully_up_on_the_other_checks_is_an_unknown_method() {
     let text = with(
-        &model(),
+        &declarations(),
         &[
             "meetsRto(Api, LoseAz2).fullyUp()",
             "meetsRpo(Api, LoseAz2).fullyUp()",
@@ -347,20 +352,23 @@ fn fully_up_on_the_other_checks_is_an_unknown_method() {
 
 #[test]
 fn fully_up_given_twice_or_with_arguments_is_an_error() {
-    let twice = with(&model(), &["survives(Api, LoseAz2).fullyUp().fullyUp()"]);
+    let twice = with(
+        &declarations(),
+        &["survives(Api, LoseAz2).fullyUp().fullyUp()"],
+    );
     assert_eq!(
         errors(&twice),
         ["InvalidClause]: `.fullyUp` is given twice"]
     );
     let twice = with(
-        &model(),
+        &declarations(),
         &["tolerates(Api, 1).fullyUp().over(\"zone\").fullyUp()"],
     );
     assert_eq!(
         errors(&twice),
         ["InvalidClause]: `.fullyUp` is given twice"]
     );
-    let args = with(&model(), &["survives(Api, LoseAz2).fullyUp(1)"]);
+    let args = with(&declarations(), &["survives(Api, LoseAz2).fullyUp(1)"]);
     assert_eq!(
         errors(&args),
         ["BadArity]: `fullyUp` takes 0 argument(s), found 1"]
@@ -370,7 +378,7 @@ fn fully_up_given_twice_or_with_arguments_is_an_error() {
 #[test]
 fn a_model_with_fully_up_assertions_checks_clean() {
     let text = with(
-        &model(),
+        &declarations(),
         &[
             "survives(Api, LoseAz2).fullyUp()",
             "tolerates(Api, 1).over(\"zone\").fullyUp()",

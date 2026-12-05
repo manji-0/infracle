@@ -1,6 +1,6 @@
 //! `degradedBelow` (docs/degraded.md): a role with fewer than `m` members up is `degraded`
-//! though `needs` is met. Verdicts stay as they were; the `survives` level and the `fully up`
-//! line change.
+//! though `needs` is met. The verdicts of the checks without `.fullyUp()` stay as they were; the
+//! `survives` level and the `fully up` line change. `tests/fully_up.rs` covers `.fullyUp()`.
 
 mod common;
 use common::*;
@@ -30,8 +30,17 @@ fn figure(out: &str, service: &str, label: &str) -> String {
         .to_string()
 }
 
+/// The `survives` lines of the checks that do not ask for `up`.
 fn survives_lines(out: &str) -> Vec<&str> {
-    out.lines().filter(|l| l.starts_with("survives(")).collect()
+    out.lines()
+        .filter(|l| l.starts_with("survives(") && !l.contains(".fullyUp()"))
+        .collect()
+}
+
+fn fully_up_lines(out: &str) -> Vec<&str> {
+    out.lines()
+        .filter(|l| l.starts_with("survives(") && l.contains(".fullyUp()"))
+        .collect()
 }
 
 #[test]
@@ -46,6 +55,13 @@ fn a_role_that_lost_a_member_is_degraded_and_the_verdict_stays_met() {
             "survives(Orders, LoseStandby): met  [degraded]",
             "survives(Orders, LoseAz1): met  [degraded]",
             "survives(Orders, LoseAz2): met  [degraded]",
+        ]
+    );
+    assert_eq!(
+        fully_up_lines(&out),
+        [
+            "survives(Api, LoseAz2).fullyUp(): unmet  [degraded]",
+            "survives(Api, LoseStandby).fullyUp(): met  [up]",
         ]
     );
 }
@@ -64,6 +80,14 @@ fn without_degraded_below_the_same_scenarios_stay_up_and_the_verdicts_do_not_mov
         .map(|l| l.split("  [").next().unwrap().to_string())
         .collect();
     assert_eq!(verdicts, with_verdicts);
+    // Nothing is lost in redundancy, so asking for `up` changes no verdict either.
+    assert_eq!(
+        fully_up_lines(&out),
+        [
+            "survives(Api, LoseAz2).fullyUp(): met  [up]",
+            "survives(Api, LoseStandby).fullyUp(): met  [up]",
+        ]
+    );
     assert!(
         survives_lines(&out)
             .iter()
