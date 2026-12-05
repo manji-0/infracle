@@ -314,3 +314,40 @@ fn a_backup_that_needs_the_role_it_restores_never_comes_back() {
         "{out}"
     );
 }
+
+#[test]
+fn a_restore_that_waits_on_a_member_of_its_role_gets_a_verdict() {
+    // C2 is a member of R0 and a standby of R3. B0 backs up R3 but requires R0, and both
+    // members of R0 are back at 1h. `verify` used to follow that chain forever.
+    let text = r#"const Reg: Region = { label: "r" }
+const Z: Zone = { label: "z", in: Reg }
+const C2: Component = { label: "c", type: "vm", maxRepair: 20s, in: Z, fulfils: [R0, R3] }
+const C3: Component = { label: "c", type: "vm", in: Z, fulfils: [primary(R3)] }
+const C4: Component = { label: "c", type: "vm", maxRepair: 1h, in: Z, fulfils: [R0] }
+const B0: Component = { label: "b", type: "s3", maxRestore: 0s, backupInterval: 3h, retention: 7h, requires: [R0], in: Z, backsUp: R3 }
+const R0: Role = { label: "r", needs: 1 }
+const R3: Role = { label: "r", needs: 1, mode: "failover", switchover: 1m, replication: "none" }
+const S: Service = { label: "s", requires: [R0], rto: 2h }
+const Corrupt: Scenario = { label: "c", maxDetection: 0s, corrupts: [R3], fails: [C2, C4] }
+meetsRto(S, Corrupt)
+"#;
+    let (_dir, path) = fixture(text);
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_infracle"))
+        .args(["verify", &path])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("infracle runs");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while child.try_wait().expect("wait").is_none() {
+        if std::time::Instant::now() > deadline {
+            child.kill().expect("kill");
+            panic!("verify did not return within 10s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let out = String::from_utf8(child.wait_with_output().expect("output").stdout).unwrap();
+    assert_eq!(
+        rto_line(&out, "S, Corrupt"),
+        "met  (recovers at 60m by repair of C4 via R0 -> C2 (restore 0s) -> B0 -> R0; objective 2h)"
+    );
+}
