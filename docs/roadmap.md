@@ -102,10 +102,11 @@ pub enum Gate {
 
 - [ ] 依存: P1 のマージ
 - [x] 設計 (構成図): [diagram.md](./diagram.md)
-- [x] 設計 (言語サーバー): [lsp.md](./lsp.md)。実装は [P12](#p12-利用者モジュールの-import) の後
+- [x] 設計 (言語サーバー): [lsp.md](./lsp.md)。実装は [P12](#p12-利用者モジュールの-import) の後 (済み)
 - [x] 変更 (構成図): `infracle diagram`。`crates/infracle-emit/`
-- [ ] 変更 (言語サーバー)
+- [x] 変更 (言語サーバー): `infracle lsp`、`crates/infracle-lsp/`。`Model.refs`、`check::diagnose`
 - [x] 検証 (構成図): 図のスナップショットテスト
+- [x] 検証 (言語サーバー): 全サンプルで診断が `check` と一致、JSON-RPC の統合テスト、Neovim (`scripts/nvim-lsp-check.lua`)
 
 ## P12 利用者モジュールの import
 

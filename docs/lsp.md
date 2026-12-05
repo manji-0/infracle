@@ -36,7 +36,7 @@
 
 ## 読み手
 
-`resolve::load` が受ける読み手 ([import.md](./import.md#実装の形)) に、開いているバッファを優先し、なければディスクを読むものを渡します。保存していない変更も、ほかのファイルの診断に反映されます。
+`resolve::load_reading` が受ける読み手 (`Reader`、[import.md](./import.md#実装の形)) に、開いているバッファを優先し、なければディスクを読むものを渡します。保存していない変更も、ほかのファイルの診断に反映されます。
 
 - 同期は全文 (`TextDocumentSyncKind::Full`) です。変更のたびに、開いている文書が属するすべてのモデルを解決し直します。変更した文書のモデルだけでは足りません。ライブラリを書き換えると、それを `import` する開いたモデルの診断も変わるからです。解決は構文解析と名前の解決と型の検査だけで、分析はしません。サンプルの中で最も大きいモデルでかかる時間を測り、文書に書きます。
 - 解決し直したら、モデルのすべてのファイルの診断を送り直します。直った診断は空の一覧を送って消します。
@@ -85,8 +85,32 @@ LSP の位置は、既定で UTF-16 の符号単位で数えます。`.infra` �
 
 ## 依存
 
-[P12](./roadmap.md#p12-利用者モジュールの-import) のあとに実装します。読み手を引数で受ける `resolve::load` と、ライブラリの解決を使うからです。
+[P12](./roadmap.md#p12-利用者モジュールの-import) のあとに実装します。読み手を引数で受ける `resolve::load_reading` と、ライブラリの解決を使うからです。
 
 ## 実装の状態
 
-未着手です。
+実装済みです (最初の段)。
+
+- **診断の組み立て:** `check::diagnose(model, diags)` (`crates/infracle-core/src/check.rs`) が、`load_reading` の診断、`Checked::new` の診断、エラーがないときの侵害の警告 (`Unguarded` など) を 1 つにします。`infracle check` と言語サーバーが呼びます。`check` の出力は変わらず、`scripts/snap.sh` の 1040 ファイルは作業前と 1 バイトも違いません。
+- **参照の索引:** `Model.refs: Vec<Ref>` です。`Ref { at: Span, to: RefTarget }`、`RefTarget = Decl(Span) | Type { key, span: Option<Span> }` です。`Type` の `key` は型の表のキー (`Model.registry` で引く。組み込みの型は `span` が `None`) で、組み込みモジュールの `interface` かどうかは、`span` のあるファイルのパス (`<builtin>/aws.infra`) で分かります。記録する場所は、`Resolver.node`、`Resolver.find_type`、`import` した名前の登録 (`bind_imports`)、`const` の型の注釈 (`build_const`)、宣言の名前 (自分を指す) です。名前を使う位置の識別子がすべて `Ref` か診断を持つことは `crates/infracle-core/tests/refs.rs` が全サンプルで確かめます (経路表の `default` は名前ではないので除きます)。
+- **範囲の規則:** ライブラリ (`export interface` を持つ。開いているバッファの中身で判定)、次に `MODEL` のある最も近い祖先ディレクトリ、なければファイル 1 つ、の順です。ディレクトリのモデルは、ディスクの `.infra` ファイルと、そのディレクトリの下で開いている (ディスクにまだない) バッファを読みます。読み手は、開いているバッファを先に、なければディスクです。
+- **診断を送る先:** 変更のたびに、開いた文書のあるモデルをすべて解決し直し、そのモデルのファイルの診断を送ります。開いているファイルには、空でも毎回送ります。前に診断があって今はないファイルには空の一覧を送ります。開いているファイルは、そのファイルの範囲のモデルだけが送ります。たとえば、開いたライブラリの診断は、それを `import` するモデルの解決からは送らず、ライブラリ 1 つのモデルが送ります。
+- **位置:** `crates/infracle-lsp/src/position.rs` の `LineIndex` が、バイト位置と LSP の位置の変換を 1 か所でします。初期化のとき、クライアントが `utf-8` を挙げていれば `utf-8`、なければ UTF-16 を選びます。日本語と絵文字を含む行を、両方の単位でテストしています。URI とパスの変換は `paths.rs` です (`.` と `..` を文字列で畳み、日本語や空白はパーセントエンコードします)。
+- **答え:** 定義への移動、参照の一覧 (`includeDeclaration` に従う)、hover、アウトラインです。hover は `const` なら、書いた項目に、型の既定値と `interface` が固定する値を畳み込み、畳み込んだ項目に `// from <interface>` で出どころを付けます。型の名前なら、`extends`、既定値、制約 (継承したものは出どころ付き) を見せ、組み込みモジュールの `interface` では、その本文も付けます。組み込みモジュールの `interface` の定義は何も返しません。参照の一覧は、組み込みモジュールの本文の中の位置を返しません。
+- **入れていないもの:** 保存と、ディスク上のファイルの変更の通知 (`didSave`、`workspace/didChangeWatchedFiles`) は読みません。開いていないファイルの変更は、次に何かの文書が変わったときに反映されます。補完、名前の変更、分析の結果は、範囲のとおり次の段です。
+
+### 解決の時間
+
+サンプルの中で最も大きいモデルは `samples/terraform-gcp-secure` (2 ファイル、9268 バイト) です。リリースビルドで、`scripts/lsp-resolve-time.py samples/terraform-gcp-secure 100` が、開いたファイルへ全文の `didChange` を 100 回送り、各回に続けて送る要求の答えが返るまでを測ります。サーバーは順に処理するので、この間に解決と診断の送信が終わっています。結果は、最小 0.45 ミリ秒、中央値 0.61 ミリ秒、最大 1.89 ミリ秒でした (2026-12-05、Apple のノート機)。パイプの往復を含むので、解決だけの時間の上限です。ほかに `samples/library` (4 ファイル) は中央値 0.84 ミリ秒、`samples/network` (3 ファイルが 3 つのモデル、14040 バイト) は 0.60 ミリ秒です。打鍵ごとに解決し直しても足ります。
+
+### 確かめた手順
+
+- **診断の一致:** `crates/infracle-cli/tests/lsp.rs` の `the_server_publishes_what_check_prints_for_every_sample_model` が、`scripts/snap.sh` と同じ対象 (39 モデル) について、サーバーが送った診断 (ファイル、行、桁、重さ、コード、メッセージ) と `infracle check` の出力を比べます。
+- **統合テスト:** 同じファイルのほかのテストが `infracle lsp` を起動し、`initialize` の位置の単位の選択、`didOpen`、`didChange`、`didClose`、`definition` (モデルから `samples/library/lib` のライブラリへ)、`references`、`hover`、`documentSymbol`、日本語の後ろの位置 (UTF-16 と UTF-8)、開いたライブラリの編集による開いたモデルの診断の送り直し、`MODEL` の有無を確かめます。
+- **Neovim:** `nvim` 0.12 を headless で起動します。リポジトリのルートで、`cargo build --release` のあと次を走らせます。
+
+  ```text
+  nvim --headless -u NONE -l scripts/nvim-lsp-check.lua
+  ```
+
+  スクリプトは `vim.lsp.start` で `target/release/infracle lsp` につなぎ (別のバイナリは環境変数 `INFRACLE`)、保存していない誤りの診断が `vim.diagnostic` に出て、直すと消えること、`samples/library/shop.infra` の `WebVm` の定義が `samples/library/lib/web.infra` に返ることを確かめ、すべて通れば終了コード 0 です。Neovim は `utf-8` を挙げるので、この実行は `utf-8` の位置で動きます。

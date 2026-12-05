@@ -21,6 +21,7 @@ infracle diagram <path> [--view placement|network]
 infracle presets [<module>]
 infracle import terraform <state.json>
 infracle drift  <path> <state.json>
+infracle lsp
 ```
 
 `<path>` は `.infra` ファイル、またはディレクトリです。ディレクトリは、その下の `.infra` ファイルをパスの順にすべて読み、1 つのモデルとして扱います。ただし `export interface` を持つファイル (ライブラリ) はメンバーにならず、`import` されたときにだけ読みます。モデルのディレクトリの外のライブラリも、`import` のパスで読めます。ライブラリのファイル (またはライブラリしかないディレクトリ) を渡すと、そのライブラリを解決して診断を出し、サービスのないモデルとして扱います ([import.md](./import.md))。
@@ -38,6 +39,7 @@ infracle drift  <path> <state.json>
 | `presets` | 組み込みモジュールの `interface` の一覧。[presets](#presets) を見る |
 | `import terraform` | Terraform の state から生成した `.infra` を標準出力へ。[import terraform](#import-terraform) を見る |
 | `drift` | モデルと Terraform の state の食い違い。[drift](#drift) を見る |
+| `lsp` | 言語サーバーを標準入出力で動かす。[lsp](#lsp) を見る |
 
 ## フラグ
 
@@ -484,3 +486,19 @@ samples/terraform/generated.infra:14:7: error[DriftMissing]: `NatGatewayNatA` wr
 - 食い違いの診断が 1 つもなければ、空行と `ok` を出して終了コード 0 です。`check` の警告だけでは、終了コードは変わりません。
 - 食い違いの診断が 1 つでもあれば、警告だけでも終了コード 1 です。
 - 読めない state、`plan` の JSON、読めないモデルは、標準エラー出力に理由を出して終了コード 1 です。
+
+## lsp
+
+<!-- constrained-by ./lsp.md#範囲 -->
+
+`infracle lsp` は、エディタ向けの言語サーバー (LSP) を標準入出力で動かします。引数はありません。クライアントが `shutdown` と `exit` を送るまで動き、そのまま終了コード 0 で終わります。送る診断は `check` と同じで、定義へ移動、参照の一覧、hover、アウトラインを答えます。ふるまいと範囲は [lsp.md](./lsp.md) にあります。
+
+## MODEL
+
+<!-- constrained-by ./lsp.md#モデルの範囲 -->
+
+`MODEL` という名前のファイルは、そのディレクトリを 1 つのモデルとする印です。`scripts/snap.sh` と言語サーバーが、同じこの印を読みます。中身は読みません。置いてあるサンプルの `MODEL` には、ディレクトリの説明を書いています。
+
+- 言語サーバーは、開いたファイルから上へたどって `MODEL` のある最初のディレクトリを探し、その下の `.infra` ファイルを 1 つのモデルとして解決します。ライブラリ (`export interface` を持つファイル) は、`MODEL` の下にあっても、先にファイル 1 つで解決します。
+- `scripts/snap.sh` は、`MODEL` のあるディレクトリを 1 つの対象として、それ以外の `.infra` ファイルを 1 つずつの対象として、サンプルを走らせます。
+- **CLI は `MODEL` を読みません。** `infracle check <dir>` は、`MODEL` がなくても、ディレクトリの下の `.infra` ファイルを 1 つのモデルとして読みます。ディレクトリを 1 つのモデルとして書く人は、言語サーバーのために `MODEL` を置きます。置かないと、言語サーバーはファイルを 1 つずつ解決し、別のファイルの名前を `UnknownReference` と報告します。
