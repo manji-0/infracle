@@ -28,6 +28,7 @@
 | P10 | RPO の検査 | P9 | `crates/`, `samples/`, `docs/rpo.md` |
 | P11 | 論理的な破損と保持期間 | P10 | `crates/`, `samples/rpo/`, `prototype/rto_proto.py`, `docs/corruption.md` |
 | F | 形式化、リファクタ、証明。詳細は [F の節](#f-形式化リファクタ証明) | P2, P9 | `crates/infracle-core/`, `proofs/lean/`, `docs/formal.md`, `scripts/snap.sh` |
+| P12 | 利用者モジュールの `import` (ライブラリの `export interface`) | P6 | `crates/infracle-core/src/resolve/`, `crates/infracle-cli/`, `samples/library/`, `docs/import.md` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -105,6 +106,15 @@ pub enum Gate {
 - [x] 変更 (構成図): `infracle diagram`。`crates/infracle-emit/`
 - [ ] 変更 (言語サーバー)
 - [x] 検証 (構成図): 図のスナップショットテスト
+
+## P12 利用者モジュールの import
+
+<!-- derived-from ./import.md -->
+
+- [x] 依存: P6 のマージ
+- [x] 設計: [import.md](./import.md)
+- [ ] 変更: `from "./x.infra"` で利用者のライブラリ (`export interface` を持つファイル) を読む。ライブラリはディレクトリのモデルのメンバーにならない。`ImportCycle`。`resolve::load` は読み手を引数で受ける
+- [ ] 検証: 既存の出力 936 ファイルが変わらない。`import` したモデルと直接書いたモデルの出力が一致する。誤りの例がそれぞれ決まった診断を出す
 
 ## P6 プロファイルと組み込みプリセット
 
@@ -310,7 +320,7 @@ meetsRto(S, Corrupt)
 
 P1 と P3 の実装で見つかった課題です。段階を割り当てるまでここに置きます。
 
-- `import` が解決するのは組み込みモジュール (`aws`、`gcp`) だけで、利用者のファイルは読めない。ディレクトリを読み込むと、同じ id を宣言する複数のファイル (`samples/checkout/`、`samples/failover/`) が `DuplicateDeclaration` になる。モジュール単位の名前空間と、利用者モジュールの `import` を入れる。
+- ディレクトリを読み込むと、同じ id を宣言する複数のファイル (`samples/checkout/`、`samples/failover/`) が `DuplicateDeclaration` になる。モデルの名前空間と、`const` を別のファイルから読む仕組みが要る。利用者モジュールの `interface` の `import` は [P12](#p12-利用者モジュールの-import) で入れる。
 - `bounds:` 行が、コマンドが実際に使う上限だけを示していない。
 - 最小カットセットを組み合わせの列挙で求めているので、`C(n, k)` で遅くなる。BDD から直接取り出す。
 - P3 の遷移系の到達可能グラフには閉路がなく、反例のループは常に空になる。公平な成分と自己検査のループの検査は、合成した系でだけ動く。再修理や再故障のように閉路を作る動作を足すときは、実モデルで確かめる。
