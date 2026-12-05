@@ -10,7 +10,7 @@
 //! name is the last segment of the reference.
 
 use super::build::{Ids, Pass};
-use super::security::{whole, Block, Networks, Sources};
+use super::security::{single_host, whole, Block, Networks, Sources};
 use super::skeleton::{Field, Identity, Ty};
 use super::state::{Address, Attrs, Resource};
 use std::collections::BTreeSet;
@@ -448,6 +448,8 @@ pub(super) fn gcp(p: &mut Pass<'_>, externals: &mut BTreeSet<String>) -> Vec<Str
         let mut allows_all = false;
         let mut allows: Vec<Identity> = Vec::new();
         for cidr in a.texts("source_ranges") {
+            let cidr = single_host(cidr);
+            let cidr = cidr.as_str();
             match sources.of(cidr, &r.address, &mut notes) {
                 Sources::All => allows_all = true,
                 Sources::These(found) => allows.extend(found),

@@ -221,6 +221,7 @@ ok
 - `self` はそのグループ自身。
 - グループの参照 (`security_groups`、`source_security_group_id`、`referenced_security_group_id`) は、state にあればその `Firewall`。state にないグループ (VPC の既定のグループなど) なら、そのグループを `vpc_security_group_ids` か `security_groups` に持つ部品を並べ、`// note:` を残します。
 - プレフィックスリスト (`prefix_list_ids`、`prefix_list_id`) は読めないので `allowsAll` とし、`// note:` を残します。届く側に倒す読みです。
+- `/` のない IP アドレス (`10.0.16.2`、`2001:db8::1`) は、そのホスト 1 つを指します。IPv4 は `/32`、IPv6 は `/128` を付けた CIDR と同じ読みで、外部の発信元の名前もメモも、長さを書いた場合と同じです。
 - CIDR は、モデルの CIDR を持つネットワーク (state の VPC とサブネットの `cidr_block`、T2 が `cidr` を書いたネットワーク) と照らします。
   1. CIDR に含まれるネットワークがあれば、そのうち最も広いもの (ほかに含まれないもの) をすべて。子のネットワークは祖先を許せば許されるので、祖先だけで足ります。
   2. なければ、`/32` (または `/128`) で、インスタンスの `private_ip` に等しければ、その部品。
@@ -336,7 +337,7 @@ GCP の VPC ファイアウォールは、AWS のセキュリティグループ�
 
 **発信元の規則:** `source_ranges` の CIDR は、上から順に照らし、最初に当たったもので決めます。
 
-1. `0.0.0.0/0` と `::/0` は `allowsAll: true`。CIDR として読めない値も `allowsAll` とし、`// note:` を残します (S2a と同じ)。
+1. `0.0.0.0/0` と `::/0` は `allowsAll: true`。`/` のない IP アドレスは、IPv4 なら `/32`、IPv6 なら `/128` の CIDR と同じに読みます (S2a と同じ)。CIDR としても IP アドレスとしても読めない値は `allowsAll` とし、`// note:` を残します。
 2. Google のフロントエンドとヘルスチェックの範囲 (`130.211.0.0/22`、`35.191.0.0/16`) に含まれる CIDR は、グローバルの外部ロードバランサー (`google_compute_global_forwarding_rule` で、`load_balancing_scheme` が `EXTERNAL` か `EXTERNAL_MANAGED`、`target` がプロキシ) をすべて許します。グローバル外部 Application Load Balancer のバックエンドへの接続はこの範囲から来ます ([External Application Load Balancer overview](https://docs.cloud.google.com/load-balancing/docs/https))。該当する LB がなければ何も許さず、`// note:` を残します。この範囲は Google のもので、攻撃者の足場にはならないからです。ほかの利用者の LB がインターネット NEG から外部 IP に送る接続は、別の範囲 (`34.96.0.0/20`、`34.127.192.0/18`) から来ます ([Internet network endpoint groups overview](https://docs.cloud.google.com/load-balancing/docs/negs/internet-neg-concepts))。
 3. Identity-Aware Proxy の TCP 転送の範囲 (`35.235.240.0/20`) に含まれる CIDR は、何も許さず `// note:` を残します。IAP を通る道は、この段では見えません ([範囲に入れないもの](#範囲に入れないもの))。
 4. プロキシ専用サブネット (`purpose` が `REGIONAL_MANAGED_PROXY`、`GLOBAL_MANAGED_PROXY`、`INTERNAL_HTTPS_LOAD_BALANCER` のサブネットワーク) と重なる CIDR は、そのサブネットを使うロードバランサーを許します。使う LB は、同じネットワークの転送ルールで、`load_balancing_scheme` が `INTERNAL_MANAGED` か `EXTERNAL_MANAGED`、`target` がプロキシのものです。`GLOBAL_MANAGED_PROXY` ならグローバルの転送ルール、ほかは同じリージョンの転送ルールです。使う LB がなければ `// note:` を残します。CIDR がプロキシ専用サブネットに含まれるならここで決まり、より広ければ 5 も照らして和を取ります。
@@ -498,9 +499,10 @@ S1 と同じく、決めていない点は届くと数える側で読みまし�
 - **`guardedBy` の並び:** グループの ID の順です。`allows` は名前の順で、同じ名前は 1 つにします。`forwardsTo` は、リスナー (state の順)、リスナーの規則 (state の順) で見つけた順で、同じロールは 1 つにします。
 - **S2a のメモの並び:** `guardedBy` のメモ (インスタンス、ロードバランサー、データベースの順に、それぞれ state の順)、グループのメモ (グループの state の順に、インラインの `ingress`、`aws_security_group_rule`、`aws_vpc_security_group_ingress_rule` の順で規則ごとに、CIDR、グループの参照、プレフィックスリストの順)、リスナーとリスナーの規則のメモの順です。同じ文のメモは 1 つにします。
 - **`aws_lb_listener_rule`:** 転送先を読みますが、`// not modeled:` に残します。この文書は消える型をセキュリティグループの 3 つと書き、試作もそうするからです。リスナーの `load_balancer_arn` か、規則の `listener_arn` が state にないものは、メモなしに読みません。
-- **CIDR として読めない値:** `allowsAll` とし、`// note:` に `<CIDR> is not a CIDR block; it is counted as allowing every source` と残します。届く側に倒す読みです。
+- **CIDR としても IP アドレスとしても読めない値:** `allowsAll` とし、`// note:` に `<CIDR> is not a CIDR block; it is counted as allowing every source` と残します。届く側に倒す読みです。
+- **`/` のない IP アドレス:** 1 つのホストとして読みます。IPv4 は `/32`、IPv6 は `/128` を、書かれた文字列の後ろに足して、以降は長さを書いた場合と同じに扱います。`10.0.16.2` と `10.0.16.2/32` は 1 つの外部の発信元で、名前は `External10_0_16_2_32` です。
 - **CIDR の読み方:** ホストのビットは落とします (`10.0.11.7/24` は `10.0.11.0/24`)。照らすネットワークは、VPC とサブネットの `cidr_block` (IPv4) と T2 が `cidr` を書いたネットワークで、同じ版 (IPv4 か IPv6) どうしだけを比べます。`/32` に当たるのは IPv4 の `private_ip` で、同じアドレスのインスタンスが 2 つあれば state の後のものです。
-- **外部の発信元の名前:** CIDR の文字列の英数字でない文字を 1 つずつ `_` にし、両端の `_` を除いて `External` の後に付けます (`2001:db8::/32` は `External2001_db8___32`)。規則に書かれた文字列ごとに 1 つ作るので、同じ範囲を別の書き方で書けば別の発信元です。外部の発信元を作れば、インターネットゲートウェイがなくても `Internet` を書きます。
+- **外部の発信元の名前:** CIDR の文字列の英数字でない文字を 1 つずつ `_` にし、両端の `_` を除いて `External` の後に付けます (`2001:db8::/32` は `External2001_db8___32`)。規則に書かれた文字列ごとに 1 つ作るので、同じ範囲を別の書き方で書けば別の発信元です (長さのない IP アドレスと、その `/32` か `/128` は同じ書き方です)。外部の発信元を作れば、インターネットゲートウェイがなくても `Internet` を書きます。
 - **state にないグループを持つ部品:** RDS の Multi-AZ なら、そのプライマリとスタンバイを並べます。
 - **`keepsSource`:** `preserve_client_ip` が文字列の `"false"` (大文字と小文字は区別しない) か真偽の `false` のときだけ、IP を保たないと読みます。属性がなければ保ちます (AWS の既定)。転送先のロールが 1 つもない NLB は、`forwardsTo` も `keepsSource` も書きません。
 - **`Firewall` という名前:** 生成する宣言の名前に使いません (組み込みの型の名前と同じ扱い)。
@@ -538,7 +540,7 @@ S2a と同じく、決めていない点は届くと数える側で読みまし�
 - **参照の解き方:** `target`、`url_map`、`backend_service`、`network` は、指す型のどれかの `self_link` か `id` に等しいリソース、なければ末尾の名前 (`name`) が等しいただ 1 つのリソースに解きます。試作のとおりで、T3 のほかの参照の解き方とは別です。
 - **転送先が state にないメモ:** 試作は値のない参照を Python の `None` と書きますが、`(none)` と書きます (`backend service (none) is not in the state`、`URL map (none) is not in the state`)。fixture と gshop、edge では起きません。
 - **TCP と SSL のプロキシ:** `forwardsTo` は書きますが、T3 の「`target` がプロキシでない」のメモはそのまま残ります。T3 の出力を変えないためです。
-- **CIDR の読み方:** S2a のとおりです。`/` のない値 (`10.0.0.1`) は CIDR として読めないとして `allowsAll` にし、メモを残します。試作 (Python の `ip_network`) は `/32` と読むので、生成が試作と違うのはここだけです (メモの `(none)` と、メモのない state の空行を除く)。届く側に倒す読みを保ちました。
+- **CIDR の読み方:** S2a のとおりです。`/` のない IP アドレス (`10.0.16.2`) は、1 つのホストとして `/32` (IPv6 は `/128`) と読みます。試作 (Python の `ip_network`) と同じ読みです。外部の発信元の名前は、書かれた文字列に長さを足したものです (`External10_0_16_2_32`)。IP アドレスでも CIDR でもない値は `allowsAll` にし、メモを残します。生成が試作と違うのは、メモの `(none)` と、メモのない state の空行だけです。
 - **照らすネットワーク:** GCP の規則は、GCP のサブネットワークと `cidr` を書いたネットワークだけに照らします。AWS のグループは、AWS の VPC とサブネットと `cidr` を書いたネットワークだけに照らします。`/32` に当たるのも、同じクラウドのインスタンスだけです。
 - **`guardedBy` の並び:** 規則は名前の順です。暗黙の拒否だけのときは、ネットワークインターフェースの順です (試作のとおり)。
 - **ネットワークインターフェースのないインスタンス:** 当たる規則も暗黙の拒否もないので、`guardedBy: []` を書きます (試作のとおり)。S1 は空の並びを `guardedBy` がないのと同じに読み、誰からでも接続できる側になります。

@@ -95,8 +95,18 @@ private_ip = {r["values"]["private_ip"]: name_of[r["address"]]
 externals = {}  # cidr -> declaration name
 
 
+def single_host(source):
+    """A bare address is one host: `10.0.16.2` is `10.0.16.2/32`, `2001:db8::1` is `/128`."""
+    try:
+        a = ipaddress.ip_address(source)
+    except ValueError:
+        return source
+    return f"{source}/{a.max_prefixlen}"
+
+
 def cidr_sources(cidr, group_address):
     """The `allows` entries a CIDR rule gives (docs/compromise.md, S2a, CIDR の発信元)."""
+    cidr = single_host(cidr)
     net = ipaddress.ip_network(cidr, strict=False)
     if net.prefixlen == 0:
         return "all"

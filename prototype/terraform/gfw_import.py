@@ -202,8 +202,18 @@ def lbs_of_proxy_subnet(purpose, region, network):
     return out
 
 
+def single_host(source):
+    """A bare address is one host: `10.0.16.2` is `10.0.16.2/32`, `2001:db8::1` is `/128`."""
+    try:
+        a = ipaddress.ip_address(source)
+    except ValueError:
+        return source
+    return f"{source}/{a.max_prefixlen}"
+
+
 def cidr_sources(cidr, address):
     """The `allows` entries a CIDR gives (docs/compromise.md, S2b, 発信元の規則)."""
+    cidr = single_host(cidr)
     try:
         net = ipaddress.ip_network(cidr, strict=False)
     except ValueError:

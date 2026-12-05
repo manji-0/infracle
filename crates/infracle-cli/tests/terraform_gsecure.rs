@@ -1392,24 +1392,77 @@ const CASES: &[Case] = &[
     ]),
 ];
 
-#[test]
-fn a_bare_address_is_not_a_cidr_block_as_in_s2a() {
-    // The one place this generator and gfw_import.py part (docs/compromise.md, S2b で解釈した点):
-    // Python's ip_network reads `10.0.16.2` as `/32`, the bastion; S2a's reading, kept here,
-    // counts a value with no length as allowing every source.
+/// The import of the state whose `allow_partner` rule has `sources`; its drift is none.
+fn partner_with(sources: serde_json::Value) -> String {
     let mut state = gsecure_state();
-    set(
-        &mut state,
-        &rule("allow_partner"),
-        "source_ranges",
-        json!(["10.0.16.2"]),
-    );
+    set(&mut state, &rule("allow_partner"), "source_ranges", sources);
     let out = import_of(&state);
+    let (_dir, path) = model_with(&out, true);
+    no_drift(&drift_with(&path, &state));
+    out
+}
+
+const PARTNER: &str =
+    r#"const FirewallAllowPartner: Firewall = { label: "google_compute_firewall.allow_partner", "#;
+const PARTNER_END: &str = r#"terraform: "google_compute_firewall.allow_partner" }"#;
+
+#[test]
+fn a_bare_ipv4_address_is_one_host_as_in_s2a() {
+    // docs/compromise.md, S2b で解釈した点: `10.0.16.2` is `10.0.16.2/32`, the bastion.
+    let bare = partner_with(json!(["10.0.16.2"]));
+    let sized = partner_with(json!(["10.0.16.2/32"]));
+    assert_eq!(bare, sized);
+    assert!(
+        decl_line(&bare, "FirewallAllowPartner").contains("allows: [InstanceBastion]"),
+        "{bare}"
+    );
+    assert!(notes(&bare).iter().all(|n| !n.contains("not a CIDR")));
+}
+
+#[test]
+fn a_bare_address_outside_the_model_is_the_external_of_its_host_length() {
+    let v4 = partner_with(json!(["198.51.100.7"]));
+    assert_eq!(
+        decl_line(&v4, "FirewallAllowPartner"),
+        format!("{PARTNER}allows: [External198_51_100_7_32], {PARTNER_END}")
+    );
+    assert_eq!(
+        decl_line(&v4, "External198_51_100_7_32"),
+        r#"const External198_51_100_7_32: Component = { label: "198.51.100.7/32", type: "external", scope: "external", attaches: [Internet], compromisable: true }"#
+    );
+    let v6 = partner_with(json!(["2001:db8::1"]));
+    assert_eq!(
+        decl_line(&v6, "FirewallAllowPartner"),
+        format!("{PARTNER}allows: [External2001_db8__1_128], {PARTNER_END}")
+    );
+    assert_eq!(
+        decl_line(&v6, "External2001_db8__1_128"),
+        r#"const External2001_db8__1_128: Component = { label: "2001:db8::1/128", type: "external", scope: "external", attaches: [Internet], compromisable: true }"#
+    );
+    assert_eq!(v6, partner_with(json!(["2001:db8::1/128"])));
+}
+
+#[test]
+fn a_bare_address_and_its_host_length_in_one_rule_are_one_external() {
+    let out = partner_with(json!(["198.51.100.7", "198.51.100.7/32"]));
+    assert_eq!(
+        out.lines()
+            .filter(|l| l.starts_with("const External198"))
+            .count(),
+        1,
+        "{out}"
+    );
+    assert_eq!(out, partner_with(json!(["198.51.100.7/32"])));
+}
+
+#[test]
+fn a_value_that_is_neither_a_cidr_nor_an_address_still_allows_every_source() {
+    let out = partner_with(json!(["10.0.16.2.5"]));
     assert!(
         decl_line(&out, "FirewallAllowPartner").contains("allowsAll: true"),
         "{out}"
     );
     assert!(notes(&out).contains(
-        &"// note: google_compute_firewall.allow_partner: 10.0.16.2 is not a CIDR block; it is counted as allowing every source"
+        &"// note: google_compute_firewall.allow_partner: 10.0.16.2.5 is not a CIDR block; it is counted as allowing every source"
     ));
 }
