@@ -29,6 +29,7 @@
 | P11 | 論理的な破損と保持期間 | P10 | `crates/`, `samples/rpo/`, `prototype/rto_proto.py`, `docs/corruption.md` |
 | F | 形式化、リファクタ、証明。詳細は [F の節](#f-形式化リファクタ証明) | P2, P9 | `crates/infracle-core/`, `proofs/lean/`, `docs/formal.md`, `scripts/snap.sh` |
 | P12 | 利用者モジュールの `import` (ライブラリの `export interface`) | P6 | `crates/infracle-core/src/resolve/`, `crates/infracle-cli/`, `samples/library/`, `docs/import.md` |
+| P13 | 最小カットセットを BDD から取り出す | P4, F2 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-core/src/bdd.rs`, `proofs/lean/`, `docs/formal.md` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -116,6 +117,26 @@ pub enum Gate {
 - [x] 設計: [import.md](./import.md)
 - [x] 変更: `from "./x.infra"` で利用者のライブラリ (`export interface` を持つファイル) を読む。ライブラリはディレクトリのモデルのメンバーにならない。`ImportCycle`。`resolve::load` は読み手を引数で受ける
 - [x] 検証: 既存の出力 936 ファイルが変わらない。`import` したモデルと直接書いたモデルの出力が一致する。誤りの例がそれぞれ決まった診断を出す
+
+## P13 最小カットセットを BDD から取り出す
+
+<!-- constrained-by ./formal.md -->
+
+最小カットセットを、候補の組み合わせの総当たり (`minimal.rs` の `minimal_sets`) ではなく、BDD の再帰で取り出します。総当たりは `C(n, k)` 回 BDD を評価するので、事象が多いと遅くなります。
+
+| 形 | k=3 | k=4 |
+|---|---|---|
+| 40 ロール × 4 台、3 ゾーン (事象 123) | 0.20 秒 | 6.60 秒 |
+| 40 ロール × 4 台、3 ゾーン (事象 163) | 0.53 秒 | 25.26 秒 |
+| 1 ロール 40 台、`needs: 37` (カットセット 91,391) | 0.00 秒 | 4.67 秒 |
+
+測り方: `da2c932` 以降の main の release ビルドで `infracle cuts --max-cut k`、`/usr/bin/time -p` の real。モデルの生成器は `scripts/bench/cutsets_tiers.py` (`30 4` と `40 4`) と `scripts/bench/cutsets_wide.py` (`40`)。
+
+- [x] 依存: P4 と F2 のマージ
+- [ ] 段 R (Rust): `analysis.rs` の `cut_sets` だけを、BDD の再帰に置き換える。大きさの上限は再帰の中で使い、メモは (ノード、残りの大きさ) で引く。上限のない集合族は作らない。`only` に入らない事象は、今と同じく常に稼働とする。出力の順は、大きさ、次に名前の順で、取り出したあとに並べる。`tolerates` の反例は、その最初の集合。`not decided` になる道は増やさない。侵害集合 (`compromise.rs`) は `minimal_sets` のまま
+- [ ] 段 R の前提の確かめ: 取り出しは、止める関数が単調であることに頼る (Lean の `stops_upward_closed`)。Rust の BDD がこれを満たすことを、テストで確かめる。サービスとフロー、`Core` と `Full`、両方の基底で、BDD のすべてのノードについて low ⇒ high
+- [ ] 段 L2 (Lean、R と並行): 決定木 (共有のない BDD) の上の再帰を定義し、単調性を仮定して、大きさ `k` 以下の答えが F2 の仕様 (`Minimal` の最小集合) とちょうど一致することを示す。メモと共有は Rust の側の橋として残す
+- [ ] 検証: 作業前の出力 1040 ファイルが 1 バイトも変わらない。ランダムな回路 (フェイルオーバー、`spare`、soft の辺、両方の読み方、ランダムな `only`、k は 0 から n+2) で、新しい取り出しと `minimal_sets` が一致する。作業前のバイナリとの差分スイープ (`--max-cut` は 5 まで、`tolerates`、`.fullyUp()`、`.over()` を含むモデル) で差が 0。上の表の 3 つの形と、どのサンプルも遅くならない
 
 ## P6 プロファイルと組み込みプリセット
 
