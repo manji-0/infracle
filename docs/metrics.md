@@ -79,19 +79,22 @@
 
 実装は `crates/infracle-core/src/analysis.rs` の `Analysis::outage_figures` です。設計は [outage.md](./outage.md)、出力の形は [cli-reference.md](./cli-reference.md#出力の形) にあります。解釈した点は節の終わりの「P8 で解釈した点」に書きます。
 
-- サービスの停止頻度は `Σ_e I(e) × w_e` に、フェイルオーバーの切り替えによる停止の回数を足したものです。`w_e = 1 / (mtbf + mttr)` は事象 `e` の故障の頻度です。事象は稼働中にしか壊れないので、`1 / mtbf` ではありません。平均停止時間は、停止確率を停止頻度で割って求めます。
+- サービスの停止頻度は `Σ_e I(e) × w_e` に、フェイルオーバーの切り替えによる停止の回数 `F_sw` を足したものです。`w_e = 1 / (mtbf + mttr)` は事象 `e` の故障の頻度です。事象は稼働中にしか壊れないので、`1 / mtbf` ではありません。平均停止時間は、停止確率を停止頻度で割って求めます。
 - 頻度には `mtbf` と `mttr` が要ります。どちらかを持たない事象が台にあれば、頻度は `not decided` (`RateMissing`) です。`estimate` は使いません。
 - `Service` の項目 `maxOutages` (年あたりの回数) で、`F + F_sw` の目標を書けます。
 - 検証: 停止頻度と平均停止時間の積が、不稼働率 `(1 - A) + U_sw` と一致すること。
   - `prototype/infracle_proto.py` が、全状態の列挙で遷移の頻度を独立に求めます。`scripts/gen-oracle.sh` の出力として `crates/infracle-cli/tests/oracle/` に入り、`verify` の出力と 1 行ずつ照合します。サンプルは `samples/checkout/checkout-outage.infra` です。
-  - `crates/infracle-core/tests/outage.rs` が、ランダムなモデル 300 個で、`F` が総当たりの遷移頻度に有理数として一致すること、頻度と平均の積が不稼働率に一致することを確かめます。切り替えの項と回数は、実装の `failover_costs` の行をそのまま使うので、この照合の外です。
+  - `crates/infracle-core/tests/outage.rs` が、ランダムなモデル 300 個で、`F`、`F_sw`、`U_sw` が総当たりの遷移頻度に有理数として一致すること、頻度と平均の積が不稼働率に一致することを確かめます。
+  - `prototype/outage_proto.py` が、切り替えの頻度の閉じた式を、遷移の数え上げと、連鎖の時間を進めるシミュレーションに照らします (FO)。
   - 同じファイルが、[outage.md](./outage.md) の試作の数値 (構造による停止 6.8262 回、平均 32.6 分、`A` が 99.95761%) を再現します。
   - 判定の 3 つの値は、`checkout-outage.infra` の `// expect` と `crates/infracle-cli/tests/outage.rs` が示します。
 
 #### P8 で解釈した点
 
 - **確率の基底。** 頻度の `I(e)` と `A` は、台のすべての事象で `mtbf / (mtbf + mttr)` から求めます。`estimate` を持つ事象でも使いません。`avail` の `availability (exact)` と値が違うときは、`avail. (mtbf/mttr)` の行に別に出します。`avail` が `not decided` のときも出します。
-- **切り替えの項。** `F_sw` は `failover_costs` の各行の故障率 `1 / mtbf` の和です。`U_sw` は `avail` の `switchover term` と同じ値です。`switchover` の値が 0 でも、`F_sw` は 0 になりません。1 つの事象が複数のロールのプライマリを止めれば、`avail` の項と同じく、ロールごとに数えます。
+- **切り替えの項。** `F_sw` は、サービスが稼働していて、事象 1 つの故障でフェイルオーバーのプライマリが止まり、サービスは止まらない遷移の頻度です。事象 `e` ごとに `w_e × Pr[その遷移が起きる状態]` を足します。構造の項と同じ遷移の数え方で、サービスが止まる遷移は構造の項だけが数えます。式は [formal.md](./formal.md#稼働率と-slo-の判定) にあります。FO の前は、単独でプライマリを止める事象の `1 / mtbf` の和で、`e` が故障中の時間も数え、サービスを止める遷移を構造の項と二重に数えていました。
+- **`U_sw` の確率。** 頻度の `U_sw` は `mtbf / (mtbf + mttr)` の確率で求めます。`avail` の `switchover term` は稼働率と同じ基底の確率で求めるので、`estimate` を持つ事象があれば値が違います。その事象の `w_e` は、`avail` の側で `estimate / mtbf`、頻度の側で `1 / (mtbf + mttr)` です。
+- **切り替えの数え方の細部。** `switchover` の値が 0 でも、`F_sw` は 0 になりません。1 つの遷移が複数のロールのプライマリを止めれば、`avail` の項と同じく、ロールごとに数えます。
 - **単位と丸め。** 1 年は 8760 時間です。回数は小数点以下 2 桁、平均の長さは分で小数点以下 1 桁に、有理数のまま四捨五入します。[outage.md](./outage.md) の出力例は切り替えの平均を `1 min` と書きますが、出力は `1.0 min` です。
 - **回数が 0 のとき。** 構造と切り替えの回数が両方 0 なら、平均を出しません。片方が 0 なら、その内訳に平均を付けません。
 - **`not decided` と終了コード。** `maxOutages` を持つサービスは、判定を `slo` と同じに扱います。unmet が 1、`not decided` が 2 です。`maxOutages` を持たないサービスの `outages` 行が `not decided` でも、終了コードは変わりません。これがないと、`mtbf` を持たない既存のサンプルがすべて 2 になります。
