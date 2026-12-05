@@ -100,7 +100,7 @@ m.infra:9:11: warning[UnusedBackupClause]: component `Spare` has `retention` but
 ```text
 m.infra:20:54: error[DegradedBelowUnderNeeds]: role `AppTier` has degradedBelow 1 under its needs 2; a role that serves is not degraded
 m.infra:20:54: warning[DegradedBelowUnreachable]: role `AppTier` has degradedBelow 3 but 2 member(s); it is never up
-samples/degraded/degraded.infra:21:49: warning[DegradedBelowUnderSla]: role `Database` has `degradedBelow` but its `sla` covers its members under --basis sla; no level read sees it lose them; write `estimate` to count them
+samples/degraded/degraded.infra:21:49: warning[DegradedBelowUnderSla]: role `Database` has `degradedBelow` but its `sla` covers its members under --basis sla; no level read sees it lose them; use --basis estimate to count them
 ```
 
 診断の後に、サービスごとの節が続きます。

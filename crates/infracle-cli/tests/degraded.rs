@@ -163,7 +163,7 @@ fn a_role_with_an_sla_warns_under_the_sla_basis_for_every_command_that_reads_lev
         let out = run(&[cmd, "--basis", "sla"], &model()).stdout;
         assert_eq!(
             under_sla(&out),
-            ["21:49: warning[DegradedBelowUnderSla]: role `Database` has `degradedBelow` but its `sla` covers its members under --basis sla; no level read sees it lose them; write `estimate` to count them"],
+            ["21:49: warning[DegradedBelowUnderSla]: role `Database` has `degradedBelow` but its `sla` covers its members under --basis sla; no level read sees it lose them; use --basis estimate to count them"],
             "{cmd}:\n{out}"
         );
     }
@@ -191,4 +191,17 @@ fn a_role_no_service_reads_is_not_warned_about() {
     let text = model().edit("requires: [Database]", "requires: [AppTier]");
     let out = run(&["avail", "--basis", "sla"], &text).stdout;
     assert_eq!(under_sla(&out), Vec::<&str>::new(), "{out}");
+}
+
+#[test]
+fn an_interface_default_sets_degraded_below() {
+    let text = model().edit(
+        "const AppTier: Role = { label: \"app tier\", needs: 1, degradedBelow: 2 }",
+        "interface Redundant extends Role { degradedBelow = 2 }\nconst AppTier: Redundant = { label: \"app tier\", needs: 1 }",
+    );
+    let out = run(&["verify"], &text).stdout;
+    assert!(
+        out.contains("survives(Api, LoseAz2): met  [degraded]"),
+        "{out}"
+    );
 }

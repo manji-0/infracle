@@ -446,7 +446,7 @@ impl<'m> Analysis<'m> {
                     Code::DegradedBelowUnderSla,
                     clause.span,
                     format!(
-                        "role `{name}` has `degradedBelow` but its `sla` covers its members under --basis sla; no level read sees it lose them; write `estimate` to count them"
+                        "role `{name}` has `degradedBelow` but its `sla` covers its members under --basis sla; no level read sees it lose them; use --basis estimate to count them"
                     ),
                 )
             })
