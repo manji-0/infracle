@@ -25,3 +25,4 @@
 'Infracle.Game.minimal_owned_in_closure_all' depends on axioms: [propext, Quot.sound]
 'Infracle.Game.breaksIdx_upClosed' depends on axioms: [propext, Quot.sound]
 'Infracle.Game.breaks_restrict' depends on axioms: [propext, Quot.sound]
+'Infracle.Gate.failover_static' depends on axioms: [propext]

@@ -59,6 +59,13 @@ def sf {E : Type} {n : Nat} (md : Mode) (F : E → Bool) (σ : Fin n → Bool) :
   | .event e => !F e
   | .and deps => deps.all fun d => (d.soft && !md.softIsHard) || σ d.target
   | .atLeast k spare members => decide (md.need k spare ≤ members.countP σ)
+  | .failover k members _ => decide (md.need k 0 ≤ members.countP σ)
+
+/-- A failover gate reads as `atLeast k 0` in the structure function, in every mode. -/
+theorem sf_failover {E : Type} {n : Nat} (md : Mode) (F : E → Bool) (σ : Fin n → Bool) (k : Nat)
+    (members : List (Fin n)) (primary : Nat) :
+    (Gate.failover k members primary : Gate E n).sf md F σ =
+      (Gate.atLeast k 0 members : Gate E n).sf md F σ := rfl
 
 /-- More failures never turn a stopped gate back on, gate by gate. -/
 theorem sf_mono {E : Type} {n : Nat} (md : Mode) {F G : E → Bool}
@@ -78,6 +85,10 @@ theorem sf_mono {E : Type} {n : Nat} (md : Mode) {F G : E → Bool}
     simp only [Bool.or_eq_true] at this ⊢
     exact this.imp_right (hσ _)
   | atLeast k spare members =>
+    simp only [sf, decide_eq_true_eq]
+    intro h
+    exact Nat.le_trans h (List.countP_mono_left fun j _ hj => hσ j hj)
+  | failover k members _ =>
     simp only [sf, decide_eq_true_eq]
     intro h
     exact Nat.le_trans h (List.countP_mono_left fun j _ hj => hσ j hj)
