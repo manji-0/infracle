@@ -466,3 +466,29 @@ fn a_directory_without_a_model_marker_is_resolved_file_by_file() {
     let published = server.settle();
     assert!(!has_unknown(&published), "{published:?}");
 }
+
+#[test]
+fn a_directory_below_a_model_with_its_own_marker_is_another_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = fs::canonicalize(tmp.path()).unwrap();
+    let inner = dir.join("inner");
+    fs::create_dir_all(&inner).unwrap();
+    let text = "const A: Zone = { label: \"a\" }\n";
+    for at in [&dir, &inner] {
+        fs::write(at.join("MODEL"), "").unwrap();
+        fs::write(at.join("m.infra"), text).unwrap();
+    }
+    let (mut server, _) = Client::start(&[]);
+    // One file open in each model, so each model reads the other's buffer if it reaches it.
+    server.open(&dir.join("m.infra"), text);
+    server.open(&inner.join("m.infra"), text);
+    let published = server.settle();
+    for file in [dir.join("m.infra"), inner.join("m.infra")] {
+        assert!(
+            published[&uri(&file)]
+                .iter()
+                .all(|d| d["code"] != "DuplicateDeclaration"),
+            "{published:?}"
+        );
+    }
+}

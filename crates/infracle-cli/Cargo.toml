@@ -14,7 +14,6 @@ infracle-core   = { path = "../infracle-core" }
 infracle-emit   = { path = "../infracle-emit" }
 infracle-lsp    = { path = "../infracle-lsp" }
 clap    = { workspace = true }
-walkdir = { workspace = true }
 num-traits = { workspace = true }
 serde_json = { workspace = true }
 

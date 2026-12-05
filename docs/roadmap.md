@@ -30,6 +30,7 @@
 | F | 形式化、リファクタ、証明。詳細は [F の節](#f-形式化リファクタ証明) | P2, P9 | `crates/infracle-core/`, `proofs/lean/`, `docs/formal.md`, `scripts/snap.sh` |
 | P12 | 利用者モジュールの `import` (ライブラリの `export interface`) | P6 | `crates/infracle-core/src/resolve/`, `crates/infracle-cli/`, `samples/library/`, `docs/import.md` |
 | P13 | 最小カットセットを BDD から取り出す | P4, F2 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-core/src/bdd.rs`, `proofs/lean/`, `docs/formal.md` |
+| P14 | モデルの境界と変種の共有 | P5, P12 | `crates/infracle-cli/src/load.rs`, `crates/infracle-lsp/src/workspace.rs`, `docs/cli-reference.md` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -142,6 +143,15 @@ pub enum Gate {
 - [x] 段 R の前提の確かめ: 取り出した答えが止める集合の全体を表すことは、止める関数が単調であることに頼る (Lean の `stops_upward_closed`、`CutTree.pred_iff_covered`)。取り出しの正しさそのものは単調性に頼らない (段 L2)。Rust の BDD がこれを満たすことを、テストで確かめる。サービスとフロー、`Core` と `Full`、両方の基底で、BDD のすべてのノードについて low ⇒ high
 - [x] 段 L2 (Lean、R と並行): 決定木 (共有のない BDD) の上の再帰を定義し、単調性を仮定して、大きさ `k` 以下の答えが F2 の仕様 (`Minimal` の最小集合) とちょうど一致することを示す。メモと共有は Rust の側の橋として残す。結果: `CutTree.mem_minsol`。一致に単調性は要らず、要るのは読み 1 回 (道ごとに同じ事象を 2 回調べない) だけだった。単調性は、答えが関数を表すこと (`CutTree.pred_iff_covered`) と、含むかの判定を `low` の評価に置き換えることに要る ([Lean の README](../proofs/lean/README.md#決定木からの取り出し))
 - [x] 検証: 作業前の出力 1040 ファイルが 1 バイトも変わらない。ランダムな回路 (フェイルオーバー、`spare`、soft の辺、両方の読み方、ランダムな `only`、k は 0 から n+2) で、新しい取り出しと `minimal_sets` が一致する。作業前のバイナリとの差分スイープ (`--max-cut` は 5 まで、`tolerates`、`.fullyUp()`、`.over()` を含むモデル) で差が 0。上の表の 3 つの形と、どのサンプルも遅くならない。結果: 1040 ファイルが `cmp` で一致。`bdd.rs` の `false_sets_are_the_minimal_sets_of_the_circuit` が一致し、包含の判定を外すと失敗する。`scripts/sweep-cutsets.py` (ランダムなモデル 1,000 個とサンプル) の 12,468 回で差は 0、包含の判定を外したビルドでは 1,068 回中 483 回が食い違う
+
+## P14 モデルの境界と変種の共有
+
+<!-- constrained-by ./lsp.md#モデルの範囲 -->
+
+`samples/checkout/` と `samples/failover/` のファイルは、1 つのモデルを分けたものではなく、同じ設計の変種 (元、修正版、停止版など) です。`module` の名前も、期待する答えの行も別々です。ディレクトリとして渡すと `DuplicateDeclaration` で止まっていたのは、CLI が `MODEL` のないディレクトリも 1 つのモデルとして読み、言語サーバーと規則が違ったためです。`const` を取り込めないことは原因ではありません。
+
+- [x] 段 A: CLI も `MODEL` のあるディレクトリだけを 1 つのモデルとして読む。`MODEL` のないディレクトリは、案内を出して読まない。モデルのディレクトリの下の、自分の `MODEL` を持つディレクトリは別のモデルとし、CLI と言語サーバーが同じ関数 (`model_files`) でファイルを集める ([cli-reference.md](./cli-reference.md#model))。検証: 出力 1040 ファイルが変わらない (`MODEL` のないディレクトリを渡す実行がない)。`MODEL` のない `samples/checkout` と、入れ子の `MODEL` の CLI と言語サーバーのテスト
+- [ ] 段 B: 変種どうしの共有。変種は内容の大半が同じ写しである。名前で `const` を取り込むことはできない。`fulfils` や `backsUp` は相手のロールの中身を変えるので、ロールだけを取り込むとメンバーのない別物になる。そのため、共通のファイルを丸ごと取り込み、一部の宣言を差し替える形を設計する。`checkout-fixed` が `App1` と `NatA` を書き換える例が、差し替えの要る実例になる
 
 ## P6 プロファイルと組み込みプリセット
 
@@ -347,6 +357,5 @@ meetsRto(S, Corrupt)
 
 P1 と P3 の実装で見つかった課題です。段階を割り当てるまでここに置きます。
 
-- ディレクトリを読み込むと、同じ id を宣言する複数のファイル (`samples/checkout/`、`samples/failover/`) が `DuplicateDeclaration` になる。モデルの名前空間と、`const` を別のファイルから読む仕組みが要る。利用者モジュールの `interface` の `import` は [P12](#p12-利用者モジュールの-import) で入りました。
 - `bounds:` 行が、コマンドが実際に使う上限だけを示していない。
 - P3 の遷移系の到達可能グラフには閉路がなく、反例のループは常に空になる。公平な成分と自己検査のループの検査は、合成した系でだけ動く。再修理や再故障のように閉路を作る動作を足すときは、実モデルで確かめる。

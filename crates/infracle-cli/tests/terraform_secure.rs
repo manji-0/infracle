@@ -190,6 +190,7 @@ fn no_drift(run: &Run) {
 /// intent with or without the `resistsCompromise` checks.
 fn model_with(generated: &str, checks: bool) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("MODEL"), "").unwrap();
     std::fs::write(dir.path().join("generated.infra"), generated).unwrap();
     let intent = read(
         repo_root()

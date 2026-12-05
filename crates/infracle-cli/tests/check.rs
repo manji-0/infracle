@@ -103,6 +103,7 @@ fn warnings_do_not_fail_the_run_and_scope_suppresses_unplaced() {
 #[test]
 fn a_directory_is_one_model_and_repeated_ids_across_files_are_errors() {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("MODEL"), "").unwrap();
     std::fs::write(
         dir.path().join("a.infra"),
         "const C: Component = { label: \"c\", type: \"vm\", scope: \"global\", estimate: 99, fulfils: R }\nconst R: Role = { label: \"r\", needs: 1 }\n",
@@ -134,14 +135,60 @@ fn a_directory_is_one_model_and_repeated_ids_across_files_are_errors() {
         run.stdout
     );
     assert_eq!(run.code, 1);
+}
 
+#[test]
+fn a_directory_without_a_model_file_is_not_read_as_one_model() {
+    // `samples/checkout` holds three variants of one design, each a model of its own.
     let run = infracle(&["check", &sample("checkout")]);
+    assert_eq!(run.code, 1);
+    assert!(run.stdout.is_empty(), "{}", run.stdout);
+    assert!(
+        run.stderr.contains("has no MODEL file")
+            && run.stderr.contains("Pass a single .infra file"),
+        "{}",
+        run.stderr
+    );
+    // Each variant is read alone.
+    for file in [
+        "checkout.infra",
+        "checkout-fixed.infra",
+        "checkout-outage.infra",
+    ] {
+        let run = infracle(&["check", &format!("{}/{file}", sample("checkout"))]);
+        assert!(
+            !run.stdout.contains("DuplicateDeclaration"),
+            "{}",
+            run.stdout
+        );
+    }
+}
+
+#[test]
+fn a_directory_below_a_model_with_its_own_model_file_is_another_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let inner = dir.path().join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    let model = "const C: Component = { label: \"c\", type: \"vm\", scope: \"global\", estimate: 99, fulfils: R }\n\
+                 const R: Role = { label: \"r\", needs: 1 }\n\
+                 const S: Service = { label: \"s\", slo: 90, window: 30d, requires: [R] }\n";
+    for at in [dir.path(), inner.as_path()] {
+        std::fs::write(at.join("MODEL"), "").unwrap();
+        std::fs::write(at.join("m.infra"), model).unwrap();
+    }
+    // The same names twice, but in two models: neither reads the other.
+    for at in [dir.path(), inner.as_path()] {
+        let run = infracle(&["check", &at.display().to_string()]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    }
+    // Without the inner marker, the inner file is a member of the outer model.
+    std::fs::remove_file(inner.join("MODEL")).unwrap();
+    let run = infracle(&["check", &dir.path().display().to_string()]);
     assert!(
         run.stdout.contains("DuplicateDeclaration"),
         "{}",
         run.stdout
     );
-    assert_eq!(run.code, 1);
 }
 
 #[test]

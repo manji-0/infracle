@@ -208,7 +208,7 @@ ToDbA  app (1a) → DB standby
 
 **サンプルとテスト**
 
-- [samples/terraform](../samples/terraform/) は、生成したファイル (`generated.infra`) と手で書いたファイル (`intent.infra`) の 2 つで 1 つのモデルです。2 つを 1 ファイルずつ読むと、`intent.infra` は宣言のない参照でエラーになります。ディレクトリに `MODEL` というファイルを置くと、サンプルを走査するテストは、その `.infra` をまとめて 1 つのモデルとして読みます。
+- [samples/terraform](../samples/terraform/) は、生成したファイル (`generated.infra`) と手で書いたファイル (`intent.infra`) の 2 つで 1 つのモデルです。2 つを 1 ファイルずつ読むと、`intent.infra` は宣言のない参照でエラーになります。ディレクトリに `MODEL` というファイルを置くと、CLI とサンプルを走査するテストは、その `.infra` をまとめて 1 つのモデルとして読みます。
 - 試作の出力との比較は、型の名前、`label`、`terraform` を除いた宣言の集合で行います。試作は根の型を書き、アドレスを `label` に使い、`terraform` を書かないためです。比べるのは、種類、`type`、`in`、`partOf`、`attaches`、`routes`、`fulfils`、`needs`、`switchover`、`replication` と、`// note:`、`// not modeled:` の行です。
 
 ## T2 ハイブリッド接続と VPC 間

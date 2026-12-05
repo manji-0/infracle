@@ -56,7 +56,7 @@ fn a_model_that_imports_its_interfaces_answers_as_the_model_that_writes_them_in(
 #[test]
 fn a_library_given_to_a_command_is_resolved_with_no_service_to_analyse() {
     let lib = sample("library/lib");
-    for target in [lib.clone(), format!("{lib}/web.infra")] {
+    for target in [format!("{lib}/web.infra"), format!("{lib}/data.infra")] {
         for cmd in [
             "check",
             "avail",

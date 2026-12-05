@@ -603,6 +603,7 @@ fn an_instance_the_model_does_not_write_is_a_warning_and_still_a_difference() {
 /// of the generated one.
 fn model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("MODEL"), "").unwrap();
     for name in ["generated.infra", "intent.infra"] {
         let text = read(repo_root().join("samples/terraform").join(name));
         let text = if name == "generated.infra" {
@@ -1063,6 +1064,7 @@ fn drift_hybrid(state: &Value) -> Run {
 /// text of the generated one.
 fn hybrid_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("MODEL"), "").unwrap();
     for name in ["generated.infra", "intent.infra"] {
         let text = read(repo_root().join("samples/terraform-hybrid").join(name));
         let text = if name == "generated.infra" {
@@ -1555,6 +1557,7 @@ fn the_gcp_sample_checks_with_no_error_and_no_warning() {
 #[test]
 fn the_managed_groups_role_is_underfilled_until_a_member_is_written_by_hand() {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("MODEL"), "").unwrap();
     let generated = read(repo_root().join("samples/terraform-gcp/generated.infra"));
     std::fs::write(dir.path().join("generated.infra"), generated).unwrap();
     let run = infracle(&["check", &dir.path().display().to_string()]);
@@ -2124,6 +2127,7 @@ fn a_global_load_balancer_given_a_region_is_a_mismatch_of_in() {
 /// text of the generated one.
 fn gcp_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("MODEL"), "").unwrap();
     for name in ["generated.infra", "intent.infra"] {
         let text = read(repo_root().join("samples/terraform-gcp").join(name));
         let text = if name == "generated.infra" {

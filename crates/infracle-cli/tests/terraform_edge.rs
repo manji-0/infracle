@@ -119,6 +119,7 @@ fn no_drift(run: &Run) {
 /// text of the generated one.
 fn edge_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("MODEL"), "").unwrap();
     for name in ["generated.infra", "intent.infra"] {
         let text = read(repo_root().join("samples/terraform-edge").join(name));
         let text = if name == "generated.infra" {

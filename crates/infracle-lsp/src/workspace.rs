@@ -21,6 +21,29 @@ use walkdir::WalkDir;
 /// The file whose presence marks a directory as one model (docs/cli-reference.md).
 pub const MODEL_MARKER: &str = "MODEL";
 
+/// The `.infra` files on disk of the model a `MODEL` directory holds, in path order: every one
+/// under it, except under a directory below it that holds a `MODEL` of its own, which is
+/// another model. `infracle check <dir>` reads these.
+pub fn model_files(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut files: Vec<_> = WalkDir::new(dir)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !e.path().join(MODEL_MARKER).is_file())
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file() && e.path().extension().is_some_and(|x| x == "infra"))
+        .map(|e| e.into_path())
+        .collect();
+    files.sort();
+    files
+}
+
+/// The directory of the nearest `MODEL` file above a file, if any.
+fn model_dir(path: &str) -> Option<&Path> {
+    Path::new(path)
+        .ancestors()
+        .skip(1)
+        .find(|dir| dir.join(MODEL_MARKER).is_file())
+}
+
 /// What one resolution reads.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scope {
@@ -241,19 +264,14 @@ impl Workspace {
     /// Every `.infra` file under `dir` on disk or open, in path order, as `infracle check`
     /// reads a directory.
     fn dir_files(&self, dir: &str) -> Vec<String> {
-        let mut files: BTreeSet<String> = WalkDir::new(dir)
-            .into_iter()
-            .filter_map(Result::ok)
-            .filter(|e| {
-                e.file_type().is_file() && e.path().extension().is_some_and(|x| x == "infra")
-            })
-            .map(|e| normalize_path(&e.path().display().to_string()))
+        let mut files: BTreeSet<String> = model_files(Path::new(dir))
+            .iter()
+            .map(|p| normalize_path(&p.display().to_string()))
             .collect();
-        let prefix = format!("{}/", dir.trim_end_matches('/'));
         files.extend(
             self.docs
                 .keys()
-                .filter(|p| p.starts_with(&prefix) && p.ends_with(".infra"))
+                .filter(|p| p.ends_with(".infra") && model_dir(p) == Some(Path::new(dir)))
                 .cloned(),
         );
         files.into_iter().collect()
@@ -267,12 +285,10 @@ pub fn scope_of(path: &str, text: &str) -> Scope {
     if is_library(&file) {
         return Scope::File(path.to_string());
     }
-    for dir in Path::new(path).ancestors().skip(1) {
-        if dir.join(MODEL_MARKER).is_file() {
-            return Scope::Dir(dir.display().to_string());
-        }
+    match model_dir(path) {
+        Some(dir) => Scope::Dir(dir.display().to_string()),
+        None => Scope::File(path.to_string()),
     }
-    Scope::File(path.to_string())
 }
 
 fn publish(path: &str, diagnostics: Vec<lsp_types::Diagnostic>) -> PublishDiagnosticsParams {

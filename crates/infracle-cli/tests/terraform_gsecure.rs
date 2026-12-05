@@ -142,6 +142,7 @@ fn no_drift(run: &Run) {
 /// intent with or without the `resistsCompromise` checks.
 fn model_with(generated: &str, checks: bool) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("MODEL"), "").unwrap();
     std::fs::write(dir.path().join("generated.infra"), generated).unwrap();
     let mut intent = read(
         repo_root()
@@ -673,6 +674,7 @@ fn a_mixed_state_writes_aws_then_gcp_firewalls_then_denies_then_externals_and_s2
     // The merged state round-trips through drift with the Google Cloud intent (the AWS half has
     // no check of its own here).
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("MODEL"), "").unwrap();
     std::fs::write(dir.path().join("generated.infra"), &out).unwrap();
     let intent = read(repo_root().join("prototype/terraform/gsecure.intent.infra"));
     std::fs::write(dir.path().join("intent.infra"), intent).unwrap();
