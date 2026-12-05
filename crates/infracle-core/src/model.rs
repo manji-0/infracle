@@ -609,6 +609,9 @@ pub struct Model {
     /// The `resistsCompromise` checks, in source order.
     pub compromise: Vec<CompromiseCheck>,
     pub(crate) names: HashMap<String, Node>,
+    /// The key in [`Model::registry`] of each declaration's type, by the declaration's name. A
+    /// `Property` is here too.
+    pub types: HashMap<String, String>,
 }
 
 impl Model {

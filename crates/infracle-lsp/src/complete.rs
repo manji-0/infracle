@@ -417,7 +417,7 @@ fn fields(model: &Model, ty: &str, written: &BTreeSet<String>) -> Vec<Completion
 }
 
 /// A relation field's values: the declarations of the kinds the field accepts, by the table
-/// the resolver checks the field with.
+/// the resolver checks the field with, and of the type the field's constraint names, if any.
 fn relation(model: &Model, ty: &str, field: &str, wrap: Option<&str>) -> Vec<CompletionItem> {
     let Some(entry) = model.registry.lookup(ty) else {
         return Vec::new();
@@ -429,10 +429,19 @@ fn relation(model: &Model, ty: &str, field: &str, wrap: Option<&str>) -> Vec<Com
     if wrap.is_some() && wrap != word {
         return Vec::new();
     }
+    let want = entry.constraint(field).and_then(|c| c.named.as_deref());
+    let fits = |name: &str| {
+        want.is_none_or(|want| {
+            model
+                .types
+                .get(name)
+                .is_some_and(|have| model.registry.is_a(have, want))
+        })
+    };
     model
         .declarations()
         .into_iter()
-        .filter(|(_, root): &(&str, Root)| to.contains(root))
+        .filter(|(name, root): &(&str, Root)| to.contains(root) && fits(name))
         .map(|(name, root)| {
             item(
                 name,

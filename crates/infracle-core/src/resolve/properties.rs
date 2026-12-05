@@ -26,13 +26,8 @@ impl Resolver {
                 ("label", ValueKind::Str(s)) => Some(s.clone()),
                 _ => None,
             });
-        let holds = c.fields.iter().find(|(n, _)| n.name == "holds");
-        let Some((_, form)) = holds else {
-            self.err(
-                Code::MissingField,
-                c.id.span,
-                format!("`{name}` needs a `holds` form such as `holds: singleActive(Role)`"),
-            );
+        // A missing `holds` was reported with the declaration, from the table of fields.
+        let Some((_, form)) = c.fields.iter().find(|(n, _)| n.name == "holds") else {
             return;
         };
         let ValueKind::Call(form) = &form.kind else {

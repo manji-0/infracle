@@ -97,7 +97,7 @@ impl Resolver {
         let Some(subject) = self.model.lookup(&c.id.name) else {
             return;
         };
-        let Some(key) = self.node_types.get(&c.id.name).cloned() else {
+        let Some(key) = self.model.types.get(&c.id.name).cloned() else {
             return;
         };
         let entry = self.registry.types[&key].clone();
@@ -125,20 +125,10 @@ impl Resolver {
         if let Node::Component(id) = subject {
             self.check_channel(id, c);
         }
-        let required = entry
-            .root
-            .fields()
-            .iter()
-            .filter(|f| f.required && f.shape.is_relation())
-            .map(|f| f.name);
-        for name in required {
-            if !seen.contains(name) {
+        for spec in entry.root.fields() {
+            if spec.required && spec.shape.is_read_with_relations() && !seen.contains(spec.name) {
                 self.network_broken = true;
-                self.err(
-                    Code::MissingField,
-                    c.id.span,
-                    format!("`{}` needs `{name}`", c.id.name),
-                );
+                self.err(Code::MissingField, c.id.span, spec.missing(&c.id.name));
             }
         }
     }
@@ -324,7 +314,7 @@ impl Resolver {
                 continue;
             };
             if let Some(want) = constraint.and_then(|c| c.named.as_deref()) {
-                let have = &self.node_types[&item.name.name];
+                let have = &self.model.types[&item.name.name];
                 if !self.registry.is_a(have, want) {
                     let message = format!(
                         "`{}` is a {}, but `{}` of `{owner}` asks for a {}",

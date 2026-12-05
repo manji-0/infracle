@@ -146,6 +146,20 @@ pub struct FieldSpec {
     pub required: bool,
 }
 
+impl FieldSpec {
+    /// The `MissingField` message for the declaration `decl` that does not give this field.
+    pub fn missing(&self, decl: &str) -> String {
+        let name = self.name;
+        match self.shape {
+            Shape::Form => {
+                format!("`{decl}` needs a `{name}` form such as `{name}: singleActive(Role)`")
+            }
+            Shape::Relation { .. } | Shape::Routes => format!("`{decl}` needs `{name}`"),
+            _ => format!("`{decl}` needs a `{name}`"),
+        }
+    }
+}
+
 const fn field(name: &'static str, shape: Shape) -> FieldSpec {
     FieldSpec {
         name,

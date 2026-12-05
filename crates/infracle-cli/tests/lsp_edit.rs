@@ -253,6 +253,35 @@ fn a_relation_field_offers_the_declarations_of_the_kinds_it_accepts() {
 }
 
 #[test]
+fn a_relation_field_offers_only_the_type_its_constraint_names() {
+    // The completion reads the last good resolution, so the constrained types are in it.
+    let model = format!(
+        "{MODEL}interface Zonal extends Component {{ in: Zone }}\n\
+         interface Tiered extends Role {{ }}\n\
+         interface OnTiered extends Component {{ fulfils: Tiered }}\n\
+         const Tier2: Tiered = {{ label: \"tier2\" }}\n"
+    );
+    let (tmp, dir) = temp();
+    let path = dir.join("a.infra");
+    let (mut server, _) = Client::start(&[]);
+    server.open(&path, &model);
+    server.settle();
+    let mut at = |body: &str| label_set(&items_at(&mut server, &path, &format!("{model}{body}")));
+    // `Tokyo` is a Region: `in: Zone` turns it away, as `check` would.
+    assert_eq!(at("const X: Zonal = { label: \"x\", in: §"), set(&["Az1"]));
+    assert_eq!(
+        at("const X: OnTiered = { label: \"x\", fulfils: §"),
+        set(&["Tier2"])
+    );
+    // With no constraint, every role.
+    assert_eq!(
+        at("const X: Component = { label: \"x\", fulfils: §"),
+        set(&["Tier", "Tier2"])
+    );
+    drop(tmp);
+}
+
+#[test]
 fn import_names_are_the_exports_of_the_module_not_yet_imported() {
     let (mut server, _tmp, path) = open_model();
     let aws = label_set(&items_at(&mut server, &path, "import { § } from \"aws\"\n"));

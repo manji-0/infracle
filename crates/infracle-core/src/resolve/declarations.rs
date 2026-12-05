@@ -156,6 +156,15 @@ impl Resolver {
         self.use_type(&key);
         let before = self.diags.len();
         let fields = self.effective(c, &entry);
+        // A relation is read, and so found missing, with the relations.
+        for spec in entry.root.fields() {
+            if spec.required
+                && !spec.shape.is_read_with_relations()
+                && fields.get(spec.name).is_none()
+            {
+                self.err(Code::MissingField, c.id.span, spec.missing(&name));
+            }
+        }
         let label = match fields.get("label").map(|s| &s.value.kind) {
             Some(ValueKind::Str(s)) => s.clone(),
             Some(_) => {
@@ -163,16 +172,9 @@ impl Resolver {
                 self.err(Code::InvalidClause, at, "`label` takes a quoted string");
                 name.clone()
             }
-            None => {
-                self.err(
-                    Code::MissingField,
-                    c.id.span,
-                    format!("`{name}` needs a `label`"),
-                );
-                name.clone()
-            }
+            None => name.clone(),
         };
-        self.node_types.insert(name.clone(), key.clone());
+        self.model.types.insert(name.clone(), key.clone());
         if entry.root == Root::Property {
             self.properties.insert(c.id.span);
             self.relocate(before, &fields, &c.ty);

@@ -101,7 +101,7 @@ LSP の位置は、既定で UTF-16 の符号単位で数えます。`.infra` �
 |---|---|---|
 | 型注釈 | `const X: |` | 範囲の `interface`、`import` した名前、組み込みの種類 (`Component`、`Role` など) |
 | 項目の名前 | `const X: Vm = { label: "x", |` | その型の根の種類が持てる項目のうち、まだ書いていないもの。必須の項目を先に並べ、型の既定値があれば詳細に出す |
-| 関係の項目の値 | `in: |`、`fulfils: [A, |`、`requires: [|` | 範囲の宣言のうち、その項目が受ける種類のもの (`in` なら障害ドメイン、`fulfils` ならロール) |
+| 関係の項目の値 | `in: |`、`fulfils: [A, |`、`requires: [|` | 範囲の宣言のうち、その項目が受ける種類のもの (`in` なら障害ドメイン、`fulfils` ならロール)。型がその項目を `in: Zone` のように型で縛っていれば、その型とその子の型の宣言だけ。検査の `TypeMismatch` と同じ判定 (`Registry::is_a`) を使う |
 | `import` の名前 | `import { | } from "aws"` | そのモジュールが `export` する名前のうち、まだ取り込んでいないもの |
 | `import` のパス | `from "./|` | `import` を書いたファイルからの相対パスにある `.infra` ファイルとディレクトリ。ライブラリだけを出す |
 
@@ -142,7 +142,7 @@ LSP の位置は、既定で UTF-16 の符号単位で数えます。`.infra` �
 
 ### 2 段目の実装
 
-- **型の表:** 補完は、resolver が検査に使う表をそのまま読みます。項目の名前と形は `Root::fields()` (`crates/infracle-core/src/types.rs`)、関係の項目の相手の種類は `Shape::Relation { to, word }` です。補完のために足した表はありません。「必ず書く項目」は表の `FieldSpec.required` を新しく持たせ、`label` (全部の根)、`holds` (`Property`)、`between` (`Link`)、`from` と `to` (`Flow`) に付けました。`MissingField` を出す resolver も、`Link` と `Flow` の項目をこの印から引きます (`resolve/relations.rs`)。型が `Duration` などの種類を要求する項目 (`TypeEntry.constraints` の `Kind`) も必須に数えます。型が既定値を持つ項目は必須に数えません。`label` と `holds` の欠落の検査は resolver に書いたままで、この 2 つの印は補完の並びだけが読みます。
+- **型の表:** 補完は、resolver が検査に使う表をそのまま読みます。項目の名前と形は `Root::fields()` (`crates/infracle-core/src/types.rs`)、関係の項目の相手の種類は `Shape::Relation { to, word }` です。補完のために足した表はありません。「必ず書く項目」は表の `FieldSpec.required` を新しく持たせ、`label` (全部の根)、`holds` (`Property`)、`between` (`Link`)、`from` と `to` (`Flow`) に付けました。`MissingField` を出す resolver も、どの項目が欠けているかをこの印から引きます。関係の項目 (`between`、`from`、`to`) は関係を読むとき (`resolve/relations.rs`)、それ以外 (`label`、`holds`) は宣言を組み立てるとき (`resolve/declarations.rs`) に確かめ、文言は `FieldSpec::missing` が項目の形から作ります。型が `Duration` などの種類を要求する項目 (`TypeEntry.constraints` の `Kind`) も必須に数えます。型が既定値を持つ項目は必須に数えません。
 - **補完の文脈:** `crates/infracle-lsp/src/complete.rs`。カーソル行が文字列の中ならパスの文脈 (`from "` の直後だけ)、コメントの中なら空です。そうでなければ、字句 (`infracle_syntax::lex`) をカーソルから後ろへ読み、括弧の入れ子ごとに、直近の区切り (`,`、または行頭の `項目名:`) からの印の並びを集めます。文のはじまり (行頭の `const`、`interface`、`import`、`export`、`module`) で読むのをやめます。打ちかけの識別子は文脈に入れません。並びが 5 つの形のどれかに当たれば候補を出し、当たらなければ空です。
 - **候補の元:** `Workspace.good` が、範囲ごとに「構文の誤りがなく解決できた最後のモデル」を持ちます。誤りのある解決は置き換えません (まだ一度も構文の誤りなく解決できていない範囲は、最新の解決を使います)。型注釈は `Registry.scope`、項目の名前は `Registry.lookup` した型の根、関係の値は `Model::declarations()` (宣言の名前と種類) から出します。`import { }` の名前と `from "./` のパスは、モデルではなく、モジュールの本文 (組み込みなら `MODULES`、ライブラリならバッファかディスクのファイル) とディレクトリから出します。まだ取り込んでいないモジュールの名前が要るからです。
 - **ディスクの変更:** 初期化のとき、クライアントが `workspace.didChangeWatchedFiles.dynamicRegistration` を挙げていれば、`initialized` のあとに `client/registerCapability` (ID は文字列 `infracle-watch`) で `**/*.infra` と `**/MODEL` を登録します。通知を受けたら、開いた文書のあるモデルをすべて解決し直します。読み手はいつもバッファかディスクを読み直すので、捨てるべきディスクの写しはありません。`MODEL` の増減は、解決のたびに範囲を決め直すので、そのまま反映されます。
@@ -168,7 +168,7 @@ LSP の位置は、既定で UTF-16 の符号単位で数えます。`.infra` �
 
 ### 確かめた手順 (2 段目)
 
-- **補完:** `crates/infracle-cli/tests/lsp_edit.rs`。型注釈、項目の名前 (10 の根の種類ごとに、表から出した集合と、必須の項目が先頭に並ぶことを確かめる)、書いた項目が候補から外れること、既定値が詳細に出ること、関係の項目の値 (`in`、`fulfils`、`fulfils: [A, `、`primary(`、`requires: [soft(`、`attaches`、`guardedBy`、`senders`、`Flow` の `from`)、`import { }` の名前 (組み込みとライブラリ。取り込み済みを除く)、`from "./` のパス (ライブラリとディレクトリだけ)、文脈のない位置 (値のあと、コメント、文字列) で空であること、構文の誤りのある本文でも最後に解決できたモデルから出ること。
+- **補完:** `crates/infracle-cli/tests/lsp_edit.rs`。型注釈、項目の名前 (10 の根の種類ごとに、表から出した集合と、必須の項目が先頭に並ぶことを確かめる)、書いた項目が候補から外れること、既定値が詳細に出ること、関係の項目の値 (`in`、`fulfils`、`fulfils: [A, `、`primary(`、`requires: [soft(`、`attaches`、`guardedBy`、`senders`、`Flow` の `from`、型の制約が相手の型を絞る `in` と `fulfils`)、`import { }` の名前 (組み込みとライブラリ。取り込み済みを除く)、`from "./` のパス (ライブラリとディレクトリだけ)、文脈のない位置 (値のあと、コメント、文字列) で空であること、構文の誤りのある本文でも最後に解決できたモデルから出ること。
 - **名前の変更:** モデルの中の名前 (宣言からも使う位置からも同じ変更)、`import` の名前の書き換え、開いていないモデルが `import` するライブラリの名前 (参照の一覧と変更)、重なる名前 (`DuplicateDeclaration`、`NameOverlap`) の拒否、識別子でない名前の拒否、組み込みの種類と組み込みモジュールの名前の拒否。
 - **全サンプルの掃引:** 同じファイルの `renaming_every_declaration_of_every_sample_keeps_the_model_and_is_undone_by_renaming_back` が、`samples` を複製し、すべてのサンプルのすべての宣言 (`const`、`interface`、`export interface`、872 個) を `名前Renamed` に変更します。書き換えたあと、そのファイルを読むすべてのモデルの `infracle check` の出力が、新しい名前を元に戻し、桁を除くと元の出力と一致すること、逆向きの変更で、書き換えたファイルが元の 1 バイトも違わず戻ることを確かめます。ライブラリの名前の変更 (56 個) は、開いていないファイルも書き換えます。`Internet` の 4 つ (上) は、拒まれることを確かめます。
 - **ディスクの変更:** 開いていないファイルをディスク上で書き換えて通知を送ると、開いたモデルの診断が変わること。`MODEL` の増減で範囲が変わること。登録の要求の中身 (2 つのパターン) と、動的登録を挙げないクライアントには要求を送らないこと。

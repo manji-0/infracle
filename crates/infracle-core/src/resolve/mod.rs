@@ -146,8 +146,6 @@ struct Resolver {
     module_scopes: HashMap<String, HashMap<String, String>>,
     /// The keys of the types a declaration or another interface builds on.
     used: HashSet<String>,
-    /// The type of each declaration, by name, for the types a relation asks for.
-    node_types: HashMap<String, String>,
     /// Names declared with a type that cannot be used. A reference to one says nothing more.
     poisoned: HashSet<String>,
     /// Names an `import` asked for and did not get. Its error is the only one for the name.
@@ -274,7 +272,6 @@ impl Resolver {
             given: HashMap::new(),
             module_scopes: HashMap::new(),
             used: HashSet::new(),
-            node_types: HashMap::new(),
             poisoned: HashSet::new(),
             failed_imports: HashSet::new(),
             properties: HashSet::new(),
