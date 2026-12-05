@@ -1,6 +1,6 @@
 //! Static checks of the model: the diagnostics of `infracle check`.
 
-use crate::circuit::{Basis, Circuit, SoftMode};
+use crate::circuit::{Basis, Circuit, Mode};
 use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::stopped_events;
@@ -304,7 +304,7 @@ fn replication(role: &Role) -> Option<Diagnostic> {
 /// A scenario is vacuous when none of its events can stop or degrade any service, whichever
 /// basis is used: it is judged against the full structure, soft dependencies included.
 fn vacuous_scenarios(model: &Model) -> Vec<Diagnostic> {
-    let circuit = Circuit::build_unchecked(model, Basis::Estimate, SoftMode::SoftAsHard);
+    let circuit = Circuit::build_unchecked(model, Basis::Estimate);
     // A scenario that only a flow depends on is not vacuous: `survives(Flow, ...)` reads it.
     let mut touched = HashSet::new();
     let roots = model
@@ -312,7 +312,7 @@ fn vacuous_scenarios(model: &Model) -> Vec<Diagnostic> {
         .map(Node::Service)
         .chain(model.flow_ids().map(Node::Flow));
     for root in roots {
-        for e in circuit.support(circuit.root(root)) {
+        for e in circuit.support(circuit.root(root), Mode::Full) {
             touched.insert(circuit.event_node(e));
         }
     }
