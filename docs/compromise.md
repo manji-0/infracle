@@ -450,7 +450,7 @@ resistsCompromise(SqlDatabaseInstanceCache, 0) from Internet: unmet  sets: {}
 
 1. **S1 (実装済み):** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。テストは `crates/infracle-cli/tests/compromise.rs` で、サンプルと 4 つの変形と、試作の `office` モデル (`python3 prototype/compromise_proto.py office`) を、試作の出力 (`crates/infracle-cli/tests/oracle/compromise*.txt`) と照らします。
 2. **S2a (実装済み):** AWS の生成と食い違いの検査 ([S2a: AWS からの生成](#s2a-aws-からの生成))。`keepsSource`、起点から何にも届かないときの `not decided`、`allows` に名指しされた部品の `OrphanComponent` の除外。サンプルは `samples/terraform-secure/` です。S1 への追加のテストは `crates/infracle-cli/tests/compromise.rs` で、試作の `keepsSource` の 4 つの変形を試作の出力と照らします。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_secure.rs` で、`secure.expected.infra` との一致、例の 3 つの判定、発信元の規則と `guardedBy` とリスナーの場合ごとの state の書き換え、食い違いの表の行ごとの診断を確かめます。
-3. **S2b:** GCP の生成と食い違いの検査 ([S2b: GCP からの生成](#s2b-gcp-からの生成))。言語に `passthrough` を足します。試作の oracle (`crates/infracle-cli/tests/oracle/compromise.txt`) には、試作の変形の 3 行 (`variant NLB keepsSource, batch allows the NLB's subnet` と `variant passthrough` の 2 つ) が加わります。
+3. **S2b (実装済み):** GCP の生成と食い違いの検査 ([S2b: GCP からの生成](#s2b-gcp-からの生成))。言語に `passthrough` を足します。試作の oracle (`crates/infracle-cli/tests/oracle/compromise.txt`) には、試作の変形の 3 行 (`variant NLB keepsSource, batch allows the NLB's subnet` と `variant passthrough` の 2 つ) が加わります。サンプルは `samples/terraform-gcp-secure/` です。`passthrough` のテストは `crates/infracle-cli/tests/compromise.rs` で、3 つの変形を試作の出力と照らし、中継が自分では発信元にならないこと (`Internet` からも、横からも) と連鎖を確かめます。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_gsecure.rs` で、`gsecure.expected.infra` との一致、例の 5 つの判定、fixture が通らない場合ごとの state の書き換え (行は `gfw_import.py` の出力から取った)、食い違いの表の行ごとの診断、AWS と GCP を合わせた state を確かめます。gshop と edge の生成は、`scripts/gen-oracle.sh` が `gfw_import.py` で作る oracle (`crates/infracle-cli/tests/oracle/terraform/gshop.gfw_import.txt`、`edge.gfw_import.txt`) と照らします。
 4. **S2c:** Cloudflare。ゾーンからオリジンへの中継、プロキシしないレコードとロードバランサーでオリジンが直接見えること、Cloudflare の IP の範囲を許すオリジンの規則。
 5. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
 
@@ -517,6 +517,44 @@ S1 と同じく、決めていない点は届くと数える側で読みまし�
 
 - `samples/terraform-secure/intent.infra` は、[secure.intent.infra](../prototype/terraform/secure.intent.infra) の前に `// expect:` の行を足したものです。サンプルを走査するテストが、その行を要るためです。
 - 図のテストは、サンプルの標準エラー出力が空であることを求めていました。この例は `InstanceMetrics` の `OrphanComponent` を出すので (上の「S2a の例」)、警告だけなら許すように変えました。
+
+### S2b で解釈した点
+
+<!-- constrained-by #言語と-s1-への追加-s2b -->
+<!-- constrained-by #s2b-の生成 -->
+<!-- constrained-by #s2b-の食い違いの検査 -->
+
+S2a と同じく、決めていない点は届くと数える側で読みました。生成の文と並びは、[gfw_import.py](../prototype/terraform/gfw_import.py) に合わせました。試作と違う点は、そう書きます。
+
+**言語と S1 への追加**
+
+- **`passthrough` を書いてよい部品:** `keepsSource` と同じく、`forwardsTo` が空か、ない部品に書くと、値が `false` でも `InvalidClause` です。位置は `passthrough` の項目の名前です。
+- **`keepsSource` との組:** 両方が `true` のときだけ `InvalidClause` で、位置は `passthrough` の項目です。片方が `false` なら誤りにしません (`allowsAll: false` と `allows` の組と同じ扱い)。
+- **連鎖:** 発信元の集合は、`keepsSource` か `passthrough` の中継を通るたびに、接続した者と、それが持ってきた集合を足します。`passthrough` の中継の先の中継から見ると、`passthrough` の中継自身も「接続した者」なので集合に入ります。この文書の `K` の定義どおりです。先のファイアウォールがその中継を許すかは、中継自身が発信元でないことと別に、その先の中継の読みで決まります。
+- **自分では発信元にならない:** `passthrough` の中継を乗っ取っても、中継の位置から直接ほかの部品に接続する手は数えません (中継に入った後の手は、持ってきた発信元だけで決まります)。`Unguarded` の検査も同じです。
+
+**生成**
+
+- **参照の解き方:** `target`、`url_map`、`backend_service`、`network` は、指す型のどれかの `self_link` か `id` に等しいリソース、なければ末尾の名前 (`name`) が等しいただ 1 つのリソースに解きます。試作のとおりで、T3 のほかの参照の解き方とは別です。
+- **転送先が state にないメモ:** 試作は値のない参照を Python の `None` と書きますが、`(none)` と書きます (`backend service (none) is not in the state`、`URL map (none) is not in the state`)。fixture と gshop、edge では起きません。
+- **TCP と SSL のプロキシ:** `forwardsTo` は書きますが、T3 の「`target` がプロキシでない」のメモはそのまま残ります。T3 の出力を変えないためです。
+- **CIDR の読み方:** S2a のとおりです。`/` のない値 (`10.0.0.1`) は CIDR として読めないとして `allowsAll` にします。試作 (Python の `ip_network`) は `/32` と読みます。
+- **照らすネットワーク:** GCP の規則は、GCP のサブネットワークと `cidr` を書いたネットワークだけに照らします。AWS のグループは、AWS の VPC とサブネットと `cidr` を書いたネットワークだけに照らします。`/32` に当たるのも、同じクラウドのインスタンスだけです。
+- **`guardedBy` の並び:** 規則は名前の順です。暗黙の拒否だけのときは、ネットワークインターフェースの順です (試作のとおり)。
+- **ネットワークインターフェースのないインスタンス:** 当たる規則も暗黙の拒否もないので、`guardedBy: []` を書きます (試作のとおり)。S1 は空の並びを `guardedBy` がないのと同じに読み、誰からでも接続できる側になります。
+- **メモのない state:** 試作は `// note:` が 1 つもない state で、`// not modeled:` の前に空行を 1 つ残します。この実装は残しません。
+- **AWS と GCP を合わせた state:** 宣言は、AWS のグループの `Firewall` (state の順)、GCP の規則の `Firewall` (state の順)、暗黙の拒否 (state のネットワークの順)、外部の発信元 (CIDR の文字列ごとに 1 つ、両方のクラウドで共有し、文字列の順) の順です。メモは、S2a のメモの後に S2b のメモです。同じ文は全体で 1 つにします。
+
+**食い違いの検査**
+
+- **比べる値:** 暗黙の拒否は `label` (`google_compute_network.ops (implied deny)`) で比べます。`passthrough` の違いは `passthrough: model false, state true` の形です。`forwardsTo` と `passthrough` は転送ルール (`google_compute_global_forwarding_rule`、`google_compute_forwarding_rule`) を比べ、`guardedBy` は `google_compute_instance` を比べます。
+- **`Firewall` にならない規則:** `DriftKind` の文は ``` `X` is a firewall, but the state's `<address>` makes none: a rule is a firewall when it is an enabled ingress rule that allows ``` です。許可も拒否もない規則も含みます。その規則は、`guardedBy` を比べる前に両側から除きます。
+
+**サンプルとテスト**
+
+- `samples/terraform-gcp-secure/` は `generated.infra` (`gsecure.expected.infra` と同じ) と、[gsecure.intent.infra](../prototype/terraform/gsecure.intent.infra) の前に `// expect:` の行を足した `intent.infra` です。
+- edge の生成のテストは、T3 の試作の出力 (`edge.expected.infra`) と照らしていました。S2b の生成は `forwardsTo` とメモを足すので、`gfw_import.py` でその出力から作った oracle と照らすように変えました。`edge.expected.infra` は変えていません。
+- fixture が通らない場合 (state にないネットワーク、規則のないネットワーク、ファイアウォールポリシー、ターゲットプールとターゲットインスタンス、TCP と SSL のプロキシ、state にない参照、ルートアクション、LB のない範囲、プロキシ専用サブネットより広い CIDR、`network_ip` に等しい `/32`、サブネットに含まれる CIDR、読めない CIDR、テンプレートに当たる発信元と対象、2 つのネットワークのインスタンス、`::/0` など 30 の書き換え) は、`gfw_import.py` が S2b の前の生成の出力に足す行と照らします。
 
 ## 範囲に入れないもの
 

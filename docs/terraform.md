@@ -447,16 +447,17 @@ GCP のネットワークは、次の 3 点で AWS と違います。T3 の規�
 | `google_compute_route` | サブネットの `routes` に畳み込む | `network`、`dest_range`、`priority`、`tags`、`next_hop_gateway` |
 | `google_compute_router_nat` | `CloudNat`、`in` はルーターのリージョン、`attaches` はルーターのネットワークと `Internet` | `router`、`region`、`source_subnetwork_ip_ranges_to_nat`、`subnetwork` |
 | `google_compute_router` | NAT に畳み込む | `network`、`region` |
-| `google_compute_instance` | `GceInstance` か `GceMemoryOptimizedInstance`、`in` はゾーン、`attaches` はネットワークインターフェースのサブネット (外部 IP があれば `Internet` も)、`fulfils` はバックエンドサービス | `zone`、`machine_type`、`network_interface` |
+| `google_compute_instance` | `GceInstance` か `GceMemoryOptimizedInstance`、`in` はゾーン、`attaches` はネットワークインターフェースのサブネット (外部 IP があれば `Internet` も)、`fulfils` はバックエンドサービス。S2b で `guardedBy` ([compromise.md](./compromise.md#s2b-の生成)) | `zone`、`machine_type`、`network_interface`、`tags`、`service_account` |
 | `google_compute_backend_service`、`google_compute_region_backend_service` | ロール (`needs: 1`)。非マネージドのインスタンスグループのインスタンスが `fulfils` する | `backend[].group` |
 | `google_compute_instance_group` | バックエンドサービスのメンバーに畳み込む | `instances` |
 | `google_compute_instance_group_manager`、`google_compute_region_instance_group_manager` | 何も作らない。インスタンスが state にないので、ロールのメンバーは空。`// note:` に残す | `instance_group` |
-| `google_compute_global_forwarding_rule` | `CloudLoadBalancing`、`scope: "global"`、`attaches` は下の規則 | `load_balancing_scheme`、`target` |
-| `google_compute_forwarding_rule` | `CloudLoadBalancing` か `CloudLoadBalancingStandardTier`、`in` はリージョン、`attaches` は下の規則 | `load_balancing_scheme`、`network_tier`、`subnetwork`、`target`、`backend_service` |
-| `google_compute_target_http_proxy`、`google_compute_target_https_proxy` とリージョンの同種、`google_compute_url_map`、`google_compute_region_url_map` | 転送ルールからバックエンドサービスまでの結び付きに畳み込む | `url_map`、`default_service`、`path_matcher` |
+| `google_compute_global_forwarding_rule` | `CloudLoadBalancing`、`scope: "global"`、`attaches` は下の規則。S2b で `forwardsTo` | `load_balancing_scheme`、`target` |
+| `google_compute_forwarding_rule` | `CloudLoadBalancing` か `CloudLoadBalancingStandardTier`、`in` はリージョン、`attaches` は下の規則。S2b で `forwardsTo`、`backend_service` を持つ (パススルーの) ものは `passthrough: true` も | `load_balancing_scheme`、`network_tier`、`subnetwork`、`target`、`backend_service`、`network`、`region` |
+| `google_compute_target_http_proxy`、`google_compute_target_https_proxy` とリージョンの同種、`google_compute_url_map`、`google_compute_region_url_map` | 転送ルールからバックエンドサービスまでの結び付きに畳み込む。S2b の `forwardsTo` は `path_matcher[].route_rules[].service` も読む | `url_map`、`default_service`、`path_matcher` |
+| `google_compute_firewall` | S2b: 有効な受信の許可の規則は `Firewall` と、その `allows` か `allowsAll`。拒否と無効の規則は `// note:`、外向きの規則は何も作らない ([compromise.md](./compromise.md#s2b-の生成)) | `network`、`direction`、`disabled`、`allow`、`deny`、`source_ranges`、`source_tags`、`source_service_accounts`、`target_tags`、`target_service_accounts` |
 | `google_sql_database_instance` (可用性が `REGIONAL`) | フェイルオーバーのロールと、プライマリとスタンバイの 2 つのメンバー | `settings[0]` の `effective_availability_type`、`edition`、`location_preference`、`ip_configuration` |
 | `google_sql_database_instance` (可用性が `ZONAL`) | `Component`、`type: "rdbms"`、`in` はゾーン | 同上 |
-| `google_compute_instance_template`、`google_compute_region_instance_template`、`google_service_networking_connection` | 何も作らない。インスタンスやロールの結び付きを決めない | |
+| `google_compute_instance_template`、`google_compute_region_instance_template`、`google_service_networking_connection` | 何も作らない。インスタンスやロールの結び付きを決めない。S2b で、テンプレートのタグとサービスアカウントに当たる規則は `// note:` に残す | `tags`、`service_account` |
 | `google_compute_health_check`、`google_compute_region_health_check`、`google_compute_global_address`、`google_compute_address` | 何も作らない。単独では故障しない | |
 
 **ロードバランサーの `attaches`:** 外部の転送ルール (`load_balancing_scheme` が `EXTERNAL` か `EXTERNAL_MANAGED`) は `Internet` に付けます。内部の転送ルールは、自分の `subnetwork` に付けます。どちらも、背後のバックエンドサービスのインスタンスのサブネットにも付けます。背後のバックエンドサービスは、`backend_service` か、`target` のプロキシから URL マップの `default_service`、`path_matcher[].default_service`、`path_rule[].service` をたどって決めます。T1 と同じく、ロードバランサーはバックエンドのロールを `requires` しません。
@@ -481,6 +482,7 @@ GCP のネットワークは、次の 3 点で AWS と違います。T3 の規�
 | Cloud SQL の HA で、それ以外 | `CloudSqlEnterpriseHa` |
 | Cloud SQL の `ZONAL` | `Component`。Cloud SQL の SLA は単一ゾーンのインスタンスを対象から外すので、型はない ([SOURCES.md](../presets/SOURCES.md)) |
 | バックエンドサービス | `Role` (`needs: 1`)。`GceMultiZone` は SLA の主張で、構成の条件を確かめないので使わない。T1 のターゲットグループと同じ |
+| `google_compute_firewall` (有効な受信の許可) | `Firewall` (S2b)。当たる規則のないインスタンスには、ネットワークの暗黙の拒否の `Firewall` (`terraform` なし) |
 
 可用性は `effective_availability_type` を読み、なければ `availability_type` を読みます。前者は、API が返す実際の値です。
 
@@ -545,7 +547,7 @@ GCP の provider は、参照を 3 つの形で state に書きます。
 - **リードレプリカ (`master_instance_name` のある Cloud SQL)。** `// note:` に残します。
 - **ネットワークエンドポイントグループ (NEG) のバックエンド、ターゲットプール。** バックエンドのメンバーを決められないので、`// note:` に残します。
 - **マネージドインスタンスグループのインスタンス。** state にないので、ロールのメンバーは空です。`check` は `RoleUnderfilled` のエラーで気づかせます。T1 の Auto Scaling と同じ読みです。インスタンステンプレートからサブネットは分かりますが、ロードバランサーの `attaches` には使いません。テンプレートは、インスタンスがあることを示さないからです。
-- **ファイアウォールのルール。** セキュリティグループと同じく範囲の外です。
+- **ファイアウォールのルール。** T3 では範囲の外でした。侵害耐性の S2b で `Firewall` と `guardedBy` に写します ([compromise.md](./compromise.md#s2b-gcp-からの生成))。ファイアウォールポリシー、ターゲットプール、TCP と SSL のプロキシのリソースは、`// not modeled:` に残ります。
 
 ### T3 の食い違いの検査
 
