@@ -1,0 +1,15 @@
+[package]
+name = "infracle-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Language server for .infra files"
+
+[dependencies]
+infracle-core   = { path = "../infracle-core" }
+infracle-syntax = { path = "../infracle-syntax" }
+lsp-server = { workspace = true }
+lsp-types  = { workspace = true }
+serde      = "1"
+serde_json = { workspace = true }
+walkdir    = { workspace = true }

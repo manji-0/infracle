@@ -290,6 +290,7 @@ mod checks;
 mod declarations;
 mod fields;
 mod modules;
+pub use modules::normalize as normalize_path;
 mod properties;
 mod relations;
 mod routing;

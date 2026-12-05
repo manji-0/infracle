@@ -10,7 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn infra_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
     entries.sort();
     for p in entries {
         if p.is_dir() {
@@ -50,12 +53,7 @@ fn sample_models() -> Vec<Vec<PathBuf>> {
 fn load(files: &[PathBuf]) -> (Model, Vec<Diagnostic>) {
     let sources = files
         .iter()
-        .map(|p| {
-            (
-                p.display().to_string(),
-                fs::read_to_string(p).unwrap(),
-            )
-        })
+        .map(|p| (p.display().to_string(), fs::read_to_string(p).unwrap()))
         .collect();
     load_reading(sources, MODULES, &|p| fs::read_to_string(p).ok())
 }
@@ -169,9 +167,10 @@ fn every_identifier_in_a_reference_position_has_a_ref_or_a_diagnostic() {
 
 #[test]
 fn a_declaration_stands_for_itself_and_a_use_points_at_it() {
-    let (model, diags) = load(&[
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/checkout/checkout.infra")
-    ]);
+    let (model, diags) =
+        load(
+            &[Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/checkout/checkout.infra")],
+        );
     assert!(!infracle_core::diag::has_errors(&diags));
     let used = model.refs.iter().any(|use_| match use_.to {
         RefTarget::Decl(d) if d != use_.at => model

@@ -1,7 +1,7 @@
 use super::{is_library, syntax_error, Pending, Reader, Resolver};
 use crate::diag::Code;
-use crate::presets::{self, Module};
 use crate::model::RefTarget;
+use crate::presets::{self, Module};
 use crate::types::{Root, TypeEntry};
 use infracle_syntax::{self as syntax, Const, Ident, Interface, Item};
 
@@ -23,7 +23,7 @@ pub(super) enum Library {
 
 /// A path with `.` and `..` folded away by the text alone: no symbolic link is followed and
 /// nothing is read, so the result does not depend on the machine.
-pub(super) fn normalize(path: &str) -> String {
+pub fn normalize(path: &str) -> String {
     let rooted = path.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {

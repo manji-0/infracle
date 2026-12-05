@@ -67,6 +67,8 @@ enum Command {
         /// The JSON `terraform show -json` writes for a state.
         state: PathBuf,
     },
+    /// Run the language server on the standard input and output.
+    Lsp,
     /// List the interfaces of the built-in modules `import` loads.
     Presets {
         /// One module, such as `aws`. Without it, every module.
@@ -153,6 +155,7 @@ fn main() -> ExitCode {
     };
     let command = match cli.command {
         Command::Presets { module } => return presets(module.as_deref()),
+        Command::Lsp => return lsp(),
         Command::Import {
             from: ImportFrom::Terraform { state },
         } => return terraform::import(&state),
@@ -181,6 +184,7 @@ fn main() -> ExitCode {
         Command::Impact(r) => (Mode::Impact, r),
         Command::Verify(r) => (Mode::Verify, r),
         Command::Presets { .. }
+        | Command::Lsp
         | Command::Import { .. }
         | Command::Drift { .. }
         | Command::Diagram { .. } => unreachable!(),
@@ -287,6 +291,16 @@ fn main() -> ExitCode {
     };
     print!("{out}");
     ExitCode::from(code)
+}
+
+fn lsp() -> ExitCode {
+    match infracle_lsp::run_stdio() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn presets(module: Option<&str>) -> ExitCode {

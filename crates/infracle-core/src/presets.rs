@@ -28,7 +28,14 @@ pub const MODULES: &[Module] = &[
 
 /// The path a built-in module's diagnostics show.
 pub fn module_path(name: &str) -> String {
-    format!("<builtin>/{name}.infra")
+    format!("{BUILTIN_DIR}{name}.infra")
+}
+
+const BUILTIN_DIR: &str = "<builtin>/";
+
+/// Whether a source path is a built-in module's, which has no file.
+pub fn is_module_path(path: &str) -> bool {
+    path.starts_with(BUILTIN_DIR)
 }
 
 /// One built-in interface, as `infracle presets` lists it.
