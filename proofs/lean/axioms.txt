@@ -25,7 +25,9 @@
 'Infracle.Game.minimal_owned_in_closure_all' depends on axioms: [propext, Quot.sound]
 'Infracle.Game.breaksIdx_upClosed' depends on axioms: [propext, Quot.sound]
 'Infracle.Game.breaks_restrict' depends on axioms: [propext, Quot.sound]
-'Infracle.Gate.failover_static' depends on axioms: [propext]
+'Infracle.Gate.sf_failover' does not depend on any axioms
+'Infracle.Gate.level_failover' does not depend on any axioms
+'Infracle.Gate.failover_static' does not depend on any axioms
 'Infracle.Recovery.Net.eval_mono' depends on axioms: [propext, Quot.sound]
 'Infracle.Recovery.Model.solve_mono' depends on axioms: [propext, Quot.sound]
 'Infracle.Recovery.Model.time_mono' depends on axioms: [propext, Quot.sound]

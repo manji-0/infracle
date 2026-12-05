@@ -50,16 +50,16 @@ def level {E : Type} {n : Nat} (F : E → Bool) (ρ : Fin n → Level) : Gate E 
     if k + spare ≤ count ρ .up members then .up
     else if k ≤ count ρ .degraded members then .degraded
     else .down
-  | .failover k members _ =>
-    if k ≤ count ρ .up members then .up
+  | .failover k spare members _ =>
+    if k + spare ≤ count ρ .up members then .up
     else if k ≤ count ρ .degraded members then .degraded
     else .down
 
-/-- A failover gate reads as `atLeast k 0` in the level function. -/
-theorem level_failover {E : Type} {n : Nat} (F : E → Bool) (ρ : Fin n → Level) (k : Nat)
-    (members : List (Fin n)) (primary : Nat) :
-    level F ρ (.failover k members primary : Gate E n) = level F ρ (.atLeast k 0 members) := by
-  simp [level]
+/-- A failover gate reads as `atLeast k spare` in the level function. -/
+theorem level_failover {E : Type} {n : Nat} (F : E → Bool) (ρ : Fin n → Level)
+    (k spare : Nat) (members : List (Fin n)) (primary : Nat) :
+    level F ρ (.failover k spare members primary : Gate E n) =
+      level F ρ (.atLeast k spare members) := rfl
 
 /-- Without a capacity margin, `atLeast k` is the `k`-th best level among its members: it is at
 least `ℓ` exactly when at least `k` members are at least `ℓ`, for `ℓ` above `down`. -/
@@ -134,9 +134,9 @@ theorem degraded_le_level_iff {E : Type} {n : Nat} (F : E → Bool)
     · simp [Dep.level, hs, h]
     · simp [Dep.level, hs, Level.degraded_le_softened]
   | atLeast k spare members => exact degraded_le_level_iff_atLeast F ρ σ h k spare members
-  | failover k members p =>
+  | failover k spare members p =>
     rw [level_failover, sf_failover]
-    exact degraded_le_level_iff_atLeast F ρ σ h k 0 members
+    exact degraded_le_level_iff_atLeast F ρ σ h k spare members
 
 /-- Property 4 at one gate: exactly `up` when the full function holds. -/
 theorem level_eq_up_iff {E : Type} {n : Nat} (F : E → Bool)
@@ -152,23 +152,24 @@ theorem level_eq_up_iff {E : Type} {n : Nat} (F : E → Bool)
     · simp [Dep.level, hs, ← Level.eq_up_iff, h]
     · simp [Dep.level, hs, ← Level.eq_up_iff, Level.softened_eq_up_iff, h]
   | atLeast k spare members => exact level_eq_up_iff_atLeast F ρ σ h k spare members
-  | failover k members p =>
+  | failover k spare members p =>
     rw [level_failover, sf_failover]
-    exact level_eq_up_iff_atLeast F ρ σ h k 0 members
+    exact level_eq_up_iff_atLeast F ρ σ h k spare members
 
-/-- **F3.** Statically a failover gate is `atLeast k 0` over its members: the structure function
-(in every mode) and the level agree, whatever the primary. This is why the Rust `Circuit` keeps
-`k` in the gate and no longer in a side table by role. -/
-theorem failover_static {E : Type} {n : Nat} (F : E → Bool) (k : Nat) (members : List (Fin n))
-    (primary : Nat) :
+/-- **F3, with capacity.** Statically a failover gate is `atLeast k spare` over its members:
+the structure function (in every mode) and the level agree, whatever the primary. This is why
+the Rust `Circuit` keeps `k` and `spare` in the gate and no longer in a side table by role.
+`docs/degraded.md` reads `needs: k, degradedBelow: m` as `atLeast k (m - k)`. -/
+theorem failover_static {E : Type} {n : Nat} (F : E → Bool) (k spare : Nat)
+    (members : List (Fin n)) (primary : Nat) :
     (∀ (md : Mode) (σ : Fin n → Bool),
-      (Gate.failover k members primary : Gate E n).sf md F σ =
-        (Gate.atLeast k 0 members : Gate E n).sf md F σ) ∧
+      (Gate.failover k spare members primary : Gate E n).sf md F σ =
+        (Gate.atLeast k spare members : Gate E n).sf md F σ) ∧
     (∀ ρ : Fin n → Level,
-      (Gate.failover k members primary : Gate E n).level F ρ =
-        (Gate.atLeast k 0 members : Gate E n).level F ρ) :=
-  ⟨fun md σ => sf_failover md F σ k members primary,
-   fun ρ => level_failover F ρ k members primary⟩
+      (Gate.failover k spare members primary : Gate E n).level F ρ =
+        (Gate.atLeast k spare members : Gate E n).level F ρ) :=
+  ⟨fun md σ => sf_failover md F σ k spare members primary,
+   fun ρ => level_failover F ρ k spare members primary⟩
 
 end Gate
 
@@ -250,7 +251,10 @@ theorem sf_full_eq_sf_softHard {E : Type} {n : Nat} (F : E → Bool) (c : Circui
         have : spare = 0 := hg
         subst this
         simp [Gate.sf, Mode.need, Mode.full, Mode.softHard]
-      | failover k members p => rfl)
+      | failover k spare members p =>
+        have : spare = 0 := hg
+        subst this
+        simp [Gate.sf, Mode.need, Mode.full, Mode.softHard])
     c hc
 
 /-- **Property 4, without capacity** (the statement before `degraded_below` is added): on a

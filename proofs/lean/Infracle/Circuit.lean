@@ -28,14 +28,17 @@ inductive Gate (E : Type) (n : Nat) where
   only with at least `k + spare` members up, and with fewer it is at most degraded.
   Writing `m` as `k + spare` makes `k ≤ m` hold by construction. -/
   | atLeast (k spare : Nat) (members : List (Fin n))
-  /-- A failover role with `needs k`: `primary` indexes the member that serves. Read statically
-  it is `atLeast k 0 members` (`Gate.sf_failover`, `Gate.level_failover`); the primary matters
-  only to failover timing, which the circuit does not model. -/
-  | failover (k : Nat) (members : List (Fin n)) (primary : Nat)
+  /-- A failover role with `needs k` and capacity margin `spare` (`degraded_below m`, `m = k +
+  spare`): `primary` indexes the member that serves. Read statically it is
+  `atLeast k spare members` (`Gate.sf_failover`, `Gate.level_failover`); the primary matters
+  only to failover timing, which the circuit does not model. A failover role that has lost its
+  standby is `degraded` when `spare > 0`. -/
+  | failover (k spare : Nat) (members : List (Fin n)) (primary : Nat)
 
-/-- A gate has no capacity margin: `spare = 0` if it is an `atLeast`. -/
+/-- A gate has no capacity margin: `spare = 0` if it is an `atLeast` or a `failover`. -/
 def Gate.NoSpare {E : Type} {n : Nat} : Gate E n → Prop
   | .atLeast _ spare _ => spare = 0
+  | .failover _ spare _ _ => spare = 0
   | _ => True
 
 /-- A circuit of `n` gates, built from the first gate to the last. -/

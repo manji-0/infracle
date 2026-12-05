@@ -1,5 +1,5 @@
 name = "Infracle"
-defaultTargets = ["Infracle", "CheckAxioms"]
+defaultTargets = ["Infracle", "CheckAxioms", "level-oracle"]
 
 [leanOptions]
 autoImplicit = false
@@ -9,3 +9,7 @@ name = "Infracle"
 
 [[lean_lib]]
 name = "CheckAxioms"
+
+[[lean_exe]]
+name = "level-oracle"
+root = "LevelOracle"

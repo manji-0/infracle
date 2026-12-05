@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Generates oracle/level.json: seeded random circuits and the answers of the Lean definitions.
+
+Run `python3 -I proofs/lean/scripts/gen-level-oracle` from anywhere. It builds `level-oracle`
+(`lake build level-oracle`), feeds it the circuits, and writes `proofs/lean/oracle/level.json`.
+The answers come from Lean's `Circuit.level` and `Circuit.sf`, never from this script. The
+Rust tests read the file (docs/degraded.md, "一致の確かめ方").
+
+  --check   regenerate in memory and fail when the committed file differs
+  LAKE      path of `lake`, else `lake` on PATH, else ~/.elan/bin/lake
+
+Circuit shape: gates in topological order; a gate refers only to earlier gates. The last gate
+is an `and` over every gate that nothing else uses, so the root level reflects the whole
+circuit. Circuits have 5 to 20 gates.
+"""
+import json
+import os
+import pathlib
+import random
+import shutil
+import subprocess
+import sys
+
+SEED = 20260407
+CASES = 300
+MAX_GATES = 20
+MAX_COST = 60000  # bounds the oracle's work: Circuit.eval re-evaluates shared gates
+
+LEAN = pathlib.Path(__file__).resolve().parent.parent
+OUT = LEAN / "oracle" / "level.json"
+SCHEMA = "infracle-level-oracle/1"
+
+# Minimum number of cases that must show each feature, or the script fails.
+MIN_FEATURE = 20
+
+
+def lake():
+    for c in (os.environ.get("LAKE"), shutil.which("lake"), str(pathlib.Path.home() / ".elan/bin/lake")):
+        if c and os.access(c, os.X_OK):
+            return c
+    sys.exit("gen-level-oracle: lake not found; set LAKE")
+
+
+def refs(g):
+    if g["kind"] == "and":
+        return [d["target"] for d in g["deps"]]
+    if g["kind"] in ("atLeast", "failover"):
+        return list(g["members"])
+    return []
+
+
+def cost(gates):
+    """Number of gate evaluations Circuit.eval makes for the last gate; the level function
+    reads each member twice, so role gates count twice."""
+    c = []
+    for g in gates:
+        mult = 2 if g["kind"] in ("atLeast", "failover") else 1
+        c.append(1 + mult * sum(c[r] for r in refs(g)))
+    return max(c)
+
+
+def circuit(rng):
+    n = rng.randint(5, MAX_GATES)
+    events = rng.randint(2, min(7, n - 2))
+    gates = [{"kind": "event", "event": f"e{i}"} for i in range(events)]
+    body = n - events - 1  # one gate is left for the root
+    while len(gates) < events + body:
+        m = len(gates)
+        # Prefer recent gates, so circuits have depth, but any earlier gate can be shared.
+        pool = list(range(m))
+        weights = [1 + 3 * (j >= m - 4) for j in pool]
+        want = rng.randint(2, 4)
+        picks = []
+        while len(picks) < min(want, m):
+            j = rng.choices(pool, weights)[0]
+            if j not in picks:
+                picks.append(j)
+        kind = rng.choices(["and", "atLeast", "failover"], [4, 4, 2])[0]
+        if kind == "and":
+            deps = [{"target": j, "soft": rng.random() < 0.3} for j in picks[: rng.randint(1, 3)]]
+            g = {"kind": "and", "deps": deps}
+        else:
+            k = rng.randint(1, len(picks))
+            spare = rng.randint(0, len(picks) - k) if rng.random() < 0.6 else 0
+            g = {"kind": kind, "k": k, "spare": spare, "members": picks}
+            if kind == "failover":
+                g["primary"] = rng.randrange(len(picks))
+        trial = gates + [g]
+        if cost(trial) <= MAX_COST:
+            gates = trial
+    used = {r for g in gates for r in refs(g)}
+    sinks = [j for j in range(len(gates)) if j not in used]
+    gates.append({"kind": "and", "deps": [{"target": j, "soft": rng.random() < 0.2} for j in sinks]})
+    return gates
+
+
+def cases():
+    rng = random.Random(SEED)
+    out = []
+    while len(out) < CASES:
+        gates = circuit(rng)
+        if cost(gates) > MAX_COST:
+            continue
+        evs = [g["event"] for g in gates if g["kind"] == "event"]
+        p = rng.choice([0.0, 0.1, 0.2, 0.3, 0.45])
+        failed = [e for e in evs if rng.random() < p]
+        out.append({"gates": gates, "failed": failed})
+    return out
+
+
+def run_oracle(inputs):
+    cmd = [lake(), "build", "level-oracle"]
+    subprocess.run(cmd, cwd=LEAN, check=True, stdout=subprocess.DEVNULL)
+    exe = LEAN / ".lake/build/bin/level-oracle"
+    r = subprocess.run([str(exe)], input=json.dumps(inputs), capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("gen-level-oracle: level-oracle failed: " + r.stderr.strip())
+    answers = json.loads(r.stdout)
+    assert len(answers) == len(inputs)
+    return answers
+
+
+def sanity(case, a):
+    """The answers satisfy Lean's properties 3 and 4; a mismatch means a broken pipeline."""
+    n = len(case["gates"])
+    assert len(a["levels"]) == len(a["sf_core"]) == len(a["sf_full"]) == n
+    for lv, core, full in zip(a["levels"], a["sf_core"], a["sf_full"]):
+        assert (lv != "down") == core and (lv == "up") == full, (case, a)
+
+
+def coverage(data):
+    c = {k: 0 for k in ("cases", "atLeast spare>0", "failover spare>0", "soft edges",
+                        "root up", "root degraded", "root down", "failover spare>0 degraded")}
+    gates = {"event": 0, "and": 0, "atLeast": 0, "failover": 0}
+    for case in data:
+        c["cases"] += 1
+        gs = case["gates"]
+        for g in gs:
+            gates[g["kind"]] += 1
+        c["atLeast spare>0"] += any(g["kind"] == "atLeast" and g["spare"] > 0 for g in gs)
+        c["failover spare>0"] += any(g["kind"] == "failover" and g["spare"] > 0 for g in gs)
+        c["soft edges"] += any(d["soft"] for g in gs if g["kind"] == "and" for d in g["deps"])
+        c["root " + case["levels"][-1]] += 1
+        c["failover spare>0 degraded"] += any(
+            g["kind"] == "failover" and g["spare"] > 0 and lv == "degraded"
+            for g, lv in zip(gs, case["levels"]))
+    return c, gates
+
+
+def render(data):
+    lines = ",\n".join("  " + json.dumps(c, separators=(",", ":")) for c in data)
+    return (f'{{"schema":"{SCHEMA}","seed":{SEED},"cases":[\n{lines}\n]}}\n')
+
+
+def main():
+    check = "--check" in sys.argv[1:]
+    inputs = cases()
+    answers = run_oracle(inputs)
+    data = []
+    for case, a in zip(inputs, answers):
+        sanity(case, a)
+        data.append({**case, **a})
+    c, gates = coverage(data)
+    print("cases:", c["cases"], " gates:", gates, " max gates/case:", max(len(d["gates"]) for d in data))
+    for k, v in c.items():
+        print(f"  {k}: {v}")
+    for k, v in c.items():
+        if k not in ("cases",):
+            assert v >= MIN_FEATURE, f"too few cases with {k}: {v} < {MIN_FEATURE}"
+    text = render(data)
+    json.loads(text)
+    if check:
+        if OUT.read_text() != text:
+            sys.exit("gen-level-oracle: oracle/level.json is stale; rerun without --check")
+        print("oracle/level.json is up to date")
+    else:
+        OUT.parent.mkdir(exist_ok=True)
+        OUT.write_text(text)
+        print("wrote", OUT, f"({len(text)} bytes)")
+
+
+main()

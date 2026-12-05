@@ -28,10 +28,12 @@ open Ev
 * 12 `SvcCap`: requires `Cap`.
 * 13 `A'`: `vm1` placed in `zone`, with a soft dependency on `cache`.
 * 14 `Both`: a role needing 2 of {A', B}, no spare.
-* 15 `SvcBoth`: requires `Both`. -/
-def circuit : Circuit Ev 16 :=
+* 15 `SvcBoth`: requires `Both`.
+* 16 `Fo`: a failover role needing 1 of {A, B} with primary A, `degraded_below 2` (`spare = 1`).
+* 17 `SvcFo`: requires `Fo`. -/
+def circuit : Circuit Ev 18 :=
   .push (.push (.push (.push (.push (.push (.push (.push (.push (.push (.push (.push (.push
-   (.push (.push (.push .empty
+   (.push (.push (.push (.push (.push .empty
     (.event zone)) (.event vm1)) (.event vm2)) (.event vm3)) (.event cache))
     (.and [⟨0, false⟩, ⟨1, false⟩]))
     (.and [⟨0, false⟩, ⟨2, false⟩]))
@@ -43,15 +45,20 @@ def circuit : Circuit Ev 16 :=
     (.and [⟨11, false⟩]))
     (.and [⟨0, false⟩, ⟨1, false⟩, ⟨4, true⟩]))
     (.atLeast 2 0 [13, 6]))
-    (.and [⟨14, false⟩])
+    (.and [⟨14, false⟩]))
+    (.failover 1 1 [5, 6] 0))
+    (.and [⟨16, false⟩])
 
 def failing (xs : List Ev) : Ev → Bool := fun e => decide (e ∈ xs)
 
 /-- Gate indices, named. -/
-def svc : Fin 16 := 9
-def svc3 : Fin 16 := 10
-def svcCap : Fin 16 := 12
-def svcBoth : Fin 16 := 15
+def svc : Fin 18 := 9
+def svc3 : Fin 18 := 10
+def svcCap : Fin 18 := 12
+def svcBoth : Fin 18 := 15
+def cap : Fin 18 := 11
+def fo : Fin 18 := 16
+def svcFo : Fin 18 := 17
 
 section
 open Level
@@ -83,6 +90,20 @@ example : circuit.level (failing []) svcBoth = up := by decide +kernel
 example : circuit.level (failing [cache]) svcBoth = degraded := by decide +kernel
 example : circuit.level (failing [vm2]) svcBoth = down := by decide +kernel
 example : circuit.level (failing [vm2, cache]) svcBoth = down := by decide +kernel
+-- A failover role with `spare = 1` (needs 1, degraded below 2): losing the standby leaves it
+-- degraded, losing both members takes it down. The primary is A (`vm1`), the standby B (`vm2`).
+example : circuit.level (failing []) svcFo = up := by decide +kernel
+example : circuit.level (failing [vm2]) svcFo = degraded := by decide +kernel
+example : circuit.level (failing [vm1]) svcFo = degraded := by decide +kernel
+example : circuit.level (failing [vm1, vm2]) svcFo = down := by decide +kernel
+example : circuit.level (failing [zone]) svcFo = down := by decide +kernel
+-- Statically it reads as the `atLeast 1 1` role `Cap` (`failover_static`), here on a few sets.
+example : ∀ xs ∈ [[], [vm2], [vm1], [vm1, vm2], [zone], [cache]],
+    circuit.level (failing xs) fo = circuit.level (failing xs) cap := by decide +kernel
+example : ∀ xs ∈ [[], [vm2], [vm1], [vm1, vm2], [zone], [cache]],
+    [Mode.core, Mode.softHard, Mode.full].all
+      (fun md => circuit.sf md (failing xs) fo == circuit.sf md (failing xs) cap) = true := by
+  decide +kernel
 end
 
 end Infracle.Example

@@ -47,6 +47,8 @@ elab "#check_axioms " ids:ident* : command => do
 #check_axioms Infracle.Game.minimal_owned_in_closure_all
 #check_axioms Infracle.Game.breaksIdx_upClosed
 #check_axioms Infracle.Game.breaks_restrict
+#check_axioms Infracle.Gate.sf_failover
+#check_axioms Infracle.Gate.level_failover
 #check_axioms Infracle.Gate.failover_static
 #check_axioms Infracle.Recovery.Net.eval_mono
 #check_axioms Infracle.Recovery.Model.solve_mono

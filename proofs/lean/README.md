@@ -31,9 +31,10 @@ Lean のツールチェーンは [`lean-toolchain`](./lean-toolchain) が固定�
 cd proofs/lean
 lake build                          # 定理、例、公理の検査をまとめてビルドする
 lake env lean CheckAxioms.lean      # 主定理ごとに #print axioms を出す
+lake exe level-oracle < cases.json  # 回路のレベルを Lean の定義で評価する (下の「Rust との照合」)
 ```
 
-`lake build` は `Infracle` (定義、定理、例) と `CheckAxioms` をビルドします。どちらかが失敗すると終了コードは 0 になりません。
+`lake build` は `Infracle` (定義、定理、例)、`CheckAxioms`、`level-oracle` をビルドします。どちらかが失敗すると終了コードは 0 になりません。
 
 [`CheckAxioms.lean`](./CheckAxioms.lean) は主定理ごとに `#check_axioms` を呼びます。このコマンドは、定理が Lean の標準の 3 公理 (`propext`、`Classical.choice`、`Quot.sound`) の外に依存すると、ビルドを失敗させます。そのうえで `#print axioms` を実行します。出力は [`axioms.txt`](./axioms.txt) に記録してあります。主定理が使う公理は `propext` と `Quot.sound` だけで、`Classical.choice` は使いません。
 
@@ -51,6 +52,35 @@ lake env lean CheckAxioms.lean      # 主定理ごとに #print axioms を出す
 | [`Infracle/Minimal.lean`](./Infracle/Minimal.lean) | 最小集合の列挙の手順と、性質 6 |
 | [`Infracle/Reach.lean`](./Infracle/Reach.lean) | 頂点を絞った到達、侵害の閉包、性質 7 と 8 |
 | [`CheckAxioms.lean`](./CheckAxioms.lean) | 主定理の公理の検査 |
+| [`LevelOracle.lean`](./LevelOracle.lean) | 実行ファイル `level-oracle`。JSON の回路に `Circuit.level` と `Circuit.sf` を適用する |
+| [`scripts/gen-level-oracle`](./scripts/gen-level-oracle) | 乱数の回路を作り、`level-oracle` の答えと合わせて `oracle/level.json` に書く |
+| [`oracle/level.json`](./oracle/level.json) | Rust のテストが読む、回路と Lean の答え |
+
+## Rust との照合
+
+<!-- constrained-by ../../docs/degraded.md#一致の確かめ方 -->
+
+`level-oracle` は、Lean の定義そのものを実行します。`Circuit.level` と `Circuit.sf` を呼び、定義の写しは持ちません。標準入力から JSON の配列を読みます。要素は 1 つの事例で、`gates` (回路、手前から順) と `failed` (故障した基本事象の名前の配列) を持ちます。ほかの項目は無視します。
+
+```text
+{"gates": [{"kind": "event", "event": "a"},
+           {"kind": "and", "deps": [{"target": 0, "soft": false}]},
+           {"kind": "atLeast", "k": 1, "spare": 0, "members": [0]},
+           {"kind": "failover", "k": 1, "spare": 1, "members": [0, 1], "primary": 0}],
+ "failed": ["a"]}
+```
+
+出力は、入力と同じ順の配列です。要素は `{"levels": ["down" | "degraded" | "up", ...], "sf_core": [bool, ...], "sf_full": [bool, ...]}` で、ゲート 1 つにつき 1 つの値を持ちます。`sf_core` と `sf_full` は `Circuit.sf Mode.core` と `Mode.full` です。
+
+ゲート `j` は、`j` より前のゲートだけを参照できます。後ろのゲート、自分自身、負の数や整数でない値を参照すると、黙って直さずに標準エラー出力へ理由を書き、終了コード 1 で終わります。
+
+`scripts/gen-level-oracle` は、シード固定の乱数で事例を 300 個作ります (ゲートは 5 から 20 個)。`level-oracle` に通して、入力と答えを [`oracle/level.json`](./oracle/level.json) に書きます。`atLeast` と `failover` の `spare > 0`、soft の辺、根のレベルの `up`、`degraded`、`down` が、それぞれ 20 事例以上に現れなければ、スクリプトは失敗します。`--check` は、コミット済みのファイルが最新かを確かめます。
+
+```text
+LAKE=/path/to/lake python3 -I proofs/lean/scripts/gen-level-oracle
+```
+
+`oracle/level.json` の形は、`{"schema": "infracle-level-oracle/1", "seed": 整数, "cases": [事例...]}` です。事例は上の入力の項目に、出力の 3 つの配列を足したものです。根は最後のゲートです。
 
 ## 定義
 
@@ -69,14 +99,14 @@ lake env lean CheckAxioms.lean      # 主定理ごとに #print axioms を出す
   - `event e` は、基本事象 `e` が故障していないことを表します。
   - `and deps` は、`deps` の依存がすべて稼働していることを表します。soft の辺は縮退だけを起こします。
   - `atLeast k spare members` は、`needs k` と `degraded_below m` を持つロールです。`m = k + spare` です。`members` のうち `k` 個以上が稼働していれば役割を果たし、`m` 個以上が稼働していれば縮退しません。
-  - `failover k members primary` は、Rust の `Gate::Failover` に当たります。静的な読み (構造関数とレベル) は `atLeast k 0 members` と同じです (`Gate.failover_static`)。`primary` は静的な読みに効きません。
+  - `failover k spare members primary` は、Rust の `Gate::Failover` に当たります。`atLeast` と同じく `needs k` と `degraded_below m` (`m = k + spare`) を持ちます。静的な読み (構造関数とレベル) は `atLeast k spare members` と同じです (`Gate.failover_static`)。`primary` は静的な読みに効きません。スタンバイを失った `spare = 1` のロールは `degraded` です (`Examples.lean`)。
 - `Circuit E n` は、`empty` から `push` でゲートを 1 つずつ足して作る、`n` 個のゲートの回路です。
 
 `n` 番目に足すゲートが参照できるのは、手前の `n` 個だけです (`Fin n`)。したがって閉路は書けません。1 つのゲートを複数の親が参照できるので、共有された依存を 2 回数える誤りは起きません。
 
 `Circuit.eval` は、ゲートを手前から順に評価します。ゲートの読み方 `step` を引数に取ります。構造関数とレベルは、同じ `eval` に別の `step` を渡した結果です。
 
-`Circuit.All P c` は、回路 `c` のすべてのゲートが性質 `P` を満たすことです。`Gate.NoSpare` は、ゲートが容量の余裕を持たないこと (`atLeast` なら `spare = 0`) です。`Circuit.NoSpare c` は、`c` のすべてのゲートが `Gate.NoSpare` であること、つまり `degraded_below` を使わない回路です。
+`Circuit.All P c` は、回路 `c` のすべてのゲートが性質 `P` を満たすことです。`Gate.NoSpare` は、ゲートが容量の余裕を持たないこと (`atLeast` と `failover` なら `spare = 0`) です。`Circuit.NoSpare c` は、`c` のすべてのゲートが `Gate.NoSpare` であること、つまり `degraded_below` を使わない回路です。
 
 `atLeast` の `spare` を `k` との差で持つのは、`k ≤ m` を型で保証するためです。`m < k` の回路は書けません。DSL の `degraded_below m` は `spare = m - k` に当たります。
 
@@ -158,7 +188,7 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 | `Circuit.sf_full_le_sf_core` | `Mode.full` が真なら `Mode.core` も真である |
 | `Circuit.sf_full_eq_sf_softHard` | 容量の余裕がない回路では、`Mode.full` と `Mode.softHard` の構造関数は等しい |
 | `Gate.atLeast_level_ge_iff` | `spare = 0` の `atLeast k` のレベルは、`ℓ` 以上であることと、`ℓ` 以上のメンバーが `k` 個以上あることが同値である (`ℓ` が `down` でないとき) |
-| `Gate.failover_static` | `failover k members primary` の構造関数 (どの `Mode` でも) とレベルは、`atLeast k 0 members` のものと等しい。性質 1 から 4 は、`failover` を含む回路にそのまま成り立つ |
+| `Gate.failover_static` | `failover k spare members primary` の構造関数 (どの `Mode` でも) とレベルは、`atLeast k spare members` のものと等しい。性質 1 から 4 は、`failover` を含む回路にそのまま成り立つ |
 | `Circuit.eval_rel` | 2 つの評価が、ゲートごとに関係を保つなら、回路全体でも関係を保つ。性質 1、3、4 は、この帰納法を 1 回使い、ゲートごとの補題を示すだけで済む |
 
 性質 2 は、性質 1、3、4 から導きます。レベルは「`degraded` 以上か」と「`up` か」の 2 つの事実で決まり、どちらも故障集合について単調だからです。
@@ -251,22 +281,23 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 
 ## 例
 
-[`Infracle/Examples.lean`](./Infracle/Examples.lean) は、基本事象 5 つ、ゲート 16 個の回路を作り、サービスのレベルを `decide +kernel` で確かめます。定理が見逃す誤り (比較の向きの取り違え、しきい値の 1 のずれ) を捕まえるためです。確かめる内容は次のとおりです。
+[`Infracle/Examples.lean`](./Infracle/Examples.lean) は、基本事象 5 つ、ゲート 18 個の回路を作り、サービスのレベルを `decide +kernel` で確かめます。定理が見逃す誤り (比較の向きの取り違え、しきい値の 1 のずれ) を捕まえるためです。確かめる内容は次のとおりです。
 
 - 何も故障していなければ `up`。
 - 2 台の VM のうち 1 台が故障しても `up`。両方が故障すれば `down`。
 - soft のキャッシュだけが故障すれば `degraded`。プロトタイプの `survives(Checkout, LoseCache)` と同じです。キャッシュと VM 2 台が故障すれば `down` で、soft の欠けは hard の欠けを隠しません。
 - 2 台の VM が同じゾーンに置かれているとき、ゾーンの故障で両方が止まり `down` です。ゾーンに置かれていない 3 台目の VM があれば `up` です。
 - `degraded_below 2` のロールは、VM が 1 台欠けると `degraded` です。
+- `degraded_below 2` を付けたフェイルオーバーロール (`failover 1 1`) は、スタンバイを失うと `degraded`、2 台とも失うと `down` です。同じメンバーの `atLeast 1 1` と、どの故障集合でもレベルと構造関数が等しいことも確かめます。
 - soft 依存を失ったメンバーは `needs` に数えますが、`up` のメンバーには数えません。
 
 間違った期待値を書くと、ビルドが失敗することを確かめてあります。
 
 ## 証明が扱わないこと
 
-- **Rust の実装がこの Lean の定義と一致すること。** この証明は、ここで定義した回路と評価について成り立ちます。`infracle-core` の `Circuit` が同じ意味を持つことは、P4 のプロパティテストで確かめます。
+- **Rust の実装がこの Lean の定義と一致すること。** この証明は、ここで定義した回路と評価について成り立ちます。`infracle-core` の `Circuit` が同じ意味を持つことは、`level-oracle` の答え ([Rust との照合](#rust-との照合)) を使った P4 のテストで確かめます。
 - **モデルから回路を作る変換。** 名前解決、`--basis sla` での崩し方、`Failover` ゲートの読み替えは定義していません。上のノードとゲートの対応表は文章です。
-- **`Failover` ゲートの時相の読み。** 静的な読みは `failover` ゲートとして定義し、`atLeast k 0` と同じであることを `Gate.failover_static` で証明しました。時相の検査が `Failover` を状態 (切り替え、フェンシング) として読む部分は扱いません。
+- **`Failover` ゲートの時相の読み。** 静的な読みは `failover` ゲートとして定義し、`atLeast k spare` と同じであることを `Gate.failover_static` で証明しました。時相の検査が `Failover` を状態 (切り替え、フェンシング) として読む部分は扱いません。
 - **確率と BDD。** 稼働率の計算、BDD への変換の正しさは扱いません。構造関数が単調であることだけを示します。
 - **`degraded` の意味づけが設計に合っているか。** 証明するのは、レベルの定義が 2 つの構造関数と整合することです。soft の先が `degraded` のとき依存元も `degraded` にする、`up` に `m` 個を求める、といった選択が運用で正しいかは、この証明の外です。
 - **`needs` がメンバー数を超える回路。** `atLeast 3 0 [a, b]` は常に `down` で、定理はこの回路にも成り立ちます。`RoleUnderfilled` のような静的検査は Rust の仕事です。同じく、`m` がメンバー数を超えるロールは `up` になれません。
