@@ -484,12 +484,17 @@ pub enum Assertion {
     Survives {
         subject: Subject,
         scenario: ScenarioId,
+        /// `.fullyUp()`: met only when the level is `up`, not for `degraded` too.
+        fully_up: bool,
         span: Span,
     },
     Tolerates {
         subject: Subject,
         n: u32,
         over: Option<String>,
+        /// `.fullyUp()`: the sets counted are those that keep the service from `up`, which
+        /// `Mode::Full` reads, not only those that stop it.
+        fully_up: bool,
         span: Span,
     },
     MeetsRto {

@@ -189,6 +189,13 @@ pub fn reason(model: &Model, r: &NotDecided) -> String {
             });
             format!("RepairUnbounded: {}{mean}", names(model, events))
         }
+        NotDecided::DegradedBelowUnderSla(roles) => {
+            let list: Vec<&str> = roles.iter().map(|&r| model.role(r).name.as_str()).collect();
+            format!(
+                "DegradedBelowUnderSla: {} folded by its sla",
+                list.join(", ")
+            )
+        }
         NotDecided::VacuousUnderSla(hits) => {
             let list: Vec<String> = hits
                 .iter()
@@ -672,17 +679,28 @@ fn blast_section(a: &Analysis, r: &BlastRadius, outcome: &mut Outcome, out: &mut
     }
 }
 
+/// The `.fullyUp()` an assertion was written with.
+fn fully_up_text(fully_up: bool) -> &'static str {
+    if fully_up {
+        ".fullyUp()"
+    } else {
+        ""
+    }
+}
+
 fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
     let (head, span) = match &model.assertions[r.assertion] {
         Assertion::Survives {
             subject,
             scenario,
+            fully_up,
             span,
         } => (
             format!(
-                "survives({}, {})",
+                "survives({}, {}){}",
                 model.node_name(subject.node()),
-                model.scenario(*scenario).name
+                model.scenario(*scenario).name,
+                fully_up_text(*fully_up)
             ),
             *span,
         ),
@@ -690,13 +708,18 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
             subject,
             n,
             over,
+            fully_up,
             span,
         } => {
             let over = over
                 .as_ref()
                 .map_or(String::new(), |l| format!(".over(\"{l}\")"));
             (
-                format!("tolerates({}, {n}){over}", model.node_name(subject.node())),
+                format!(
+                    "tolerates({}, {n}){over}{}",
+                    model.node_name(subject.node()),
+                    fully_up_text(*fully_up)
+                ),
                 *span,
             )
         }
