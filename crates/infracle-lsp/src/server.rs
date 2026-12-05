@@ -1,4 +1,4 @@
-//! The JSON-RPC loop: capabilities, document notifications and the four requests.
+//! The JSON-RPC loop: capabilities, document and file notifications, and the requests.
 
 use crate::complete;
 use crate::features;

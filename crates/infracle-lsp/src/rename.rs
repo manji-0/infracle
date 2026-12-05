@@ -199,23 +199,11 @@ pub fn prepare(
     }
 }
 
-const KEYWORDS: [&str; 9] = [
-    "const",
-    "interface",
-    "import",
-    "export",
-    "module",
-    "extends",
-    "from",
-    "true",
-    "false",
-];
-
 /// Whether `name` is written as one identifier of the notation.
 fn is_name(name: &str) -> bool {
     let (tokens, errors) = lex(FileId(0), name);
     errors.is_empty()
-        && matches!(tokens.as_slice(), [t] if matches!(&t.tok, Tok::Ident(w) if w == name && !KEYWORDS.contains(&w.as_str())))
+        && matches!(tokens.as_slice(), [t] if matches!(&t.tok, Tok::Ident(w) if w == name))
 }
 
 /// The edits that rename the name at a position everywhere it is written. An error says why

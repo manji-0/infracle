@@ -491,7 +491,7 @@ samples/terraform/generated.infra:14:7: error[DriftMissing]: `NatGatewayNatA` wr
 
 <!-- constrained-by ./lsp.md#範囲 -->
 
-`infracle lsp` は、エディタ向けの言語サーバー (LSP) を標準入出力で動かします。引数はありません。クライアントが `shutdown` と `exit` を送るまで動き、そのまま終了コード 0 で終わります。送る診断は `check` と同じで、定義へ移動、参照の一覧、hover、アウトラインを答えます。ふるまいと範囲は [lsp.md](./lsp.md) にあります。
+`infracle lsp` は、エディタ向けの言語サーバー (LSP) を標準入出力で動かします。引数はありません。クライアントが `shutdown` と `exit` を送るまで動き、そのまま終了コード 0 で終わります。送る診断は `check` と同じで、定義へ移動、参照の一覧、hover、アウトライン、補完、名前の変更を答え、ディスク上の `.infra` と `MODEL` の変更の通知を読みます。ふるまいと範囲は [lsp.md](./lsp.md) にあります。
 
 ## MODEL
 
