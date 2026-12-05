@@ -216,9 +216,8 @@
             "deletion_policy": "DELETE",
             "deny": [],
             "description": null,
-            "destination_ranges": [],
             "direction": "INGRESS",
-            "disabled": false,
+            "disabled": null,
             "id": "projects/shop-synthetic/global/firewalls/allow-batch",
             "log_config": [],
             "name": "allow-batch",
@@ -230,9 +229,9 @@
             "source_ranges": [
               "10.0.0.0/20"
             ],
-            "source_service_accounts": [],
-            "source_tags": [],
-            "target_service_accounts": [],
+            "source_service_accounts": null,
+            "source_tags": null,
+            "target_service_accounts": null,
             "target_tags": [
               "batch"
             ],
@@ -340,9 +339,8 @@
             "deletion_policy": "DELETE",
             "deny": [],
             "description": null,
-            "destination_ranges": [],
             "direction": "INGRESS",
-            "disabled": false,
+            "disabled": null,
             "id": "projects/shop-synthetic/global/firewalls/allow-gfe",
             "log_config": [],
             "name": "allow-gfe",
@@ -355,9 +353,9 @@
               "130.211.0.0/22",
               "35.191.0.0/16"
             ],
-            "source_service_accounts": [],
-            "source_tags": [],
-            "target_service_accounts": [],
+            "source_service_accounts": null,
+            "source_tags": null,
+            "target_service_accounts": null,
             "target_tags": [
               "app"
             ],
@@ -407,9 +405,8 @@
             "deletion_policy": "DELETE",
             "deny": [],
             "description": null,
-            "destination_ranges": [],
             "direction": "INGRESS",
-            "disabled": false,
+            "disabled": null,
             "id": "projects/shop-synthetic/global/firewalls/allow-iap",
             "log_config": [],
             "name": "allow-iap",
@@ -421,9 +418,9 @@
             "source_ranges": [
               "35.235.240.0/20"
             ],
-            "source_service_accounts": [],
-            "source_tags": [],
-            "target_service_accounts": [],
+            "source_service_accounts": null,
+            "source_tags": null,
+            "target_service_accounts": null,
             "target_tags": [
               "app"
             ],
@@ -469,7 +466,6 @@
             "deletion_policy": "DELETE",
             "deny": [],
             "description": null,
-            "destination_ranges": [],
             "direction": "INGRESS",
             "disabled": true,
             "id": "projects/shop-synthetic/global/firewalls/allow-metrics",
@@ -483,9 +479,9 @@
             "source_ranges": [
               "0.0.0.0/0"
             ],
-            "source_service_accounts": [],
-            "source_tags": [],
-            "target_service_accounts": [],
+            "source_service_accounts": null,
+            "source_tags": null,
+            "target_service_accounts": null,
             "target_tags": [
               "metrics"
             ],
@@ -531,9 +527,8 @@
             "deletion_policy": "DELETE",
             "deny": [],
             "description": null,
-            "destination_ranges": [],
             "direction": "INGRESS",
-            "disabled": false,
+            "disabled": null,
             "id": "projects/shop-synthetic/global/firewalls/allow-partner",
             "log_config": [],
             "name": "allow-partner",
@@ -545,12 +540,12 @@
             "source_ranges": [
               "198.51.100.0/24"
             ],
-            "source_service_accounts": [],
-            "source_tags": [],
+            "source_service_accounts": null,
+            "source_tags": null,
             "target_service_accounts": [
               "shop-reports@shop-synthetic.iam.gserviceaccount.com"
             ],
-            "target_tags": [],
+            "target_tags": null,
             "timeouts": null
           }
         },
@@ -593,9 +588,8 @@
             "deletion_policy": "DELETE",
             "deny": [],
             "description": null,
-            "destination_ranges": [],
             "direction": "INGRESS",
-            "disabled": false,
+            "disabled": null,
             "id": "projects/shop-synthetic/global/firewalls/allow-proxy-only",
             "log_config": [],
             "name": "allow-proxy-only",
@@ -607,12 +601,12 @@
             "source_ranges": [
               "10.0.32.0/23"
             ],
-            "source_service_accounts": [],
-            "source_tags": [],
+            "source_service_accounts": null,
+            "source_tags": null,
             "target_service_accounts": [
               "shop-reports@shop-synthetic.iam.gserviceaccount.com"
             ],
-            "target_tags": [],
+            "target_tags": null,
             "timeouts": null
           }
         },
@@ -655,9 +649,8 @@
             "deletion_policy": "DELETE",
             "deny": [],
             "description": null,
-            "destination_ranges": [],
             "direction": "INGRESS",
-            "disabled": false,
+            "disabled": null,
             "id": "projects/shop-synthetic/global/firewalls/allow-reports-from-app",
             "log_config": [],
             "name": "allow-reports-from-app",
@@ -666,15 +659,15 @@
             "priority": 1000,
             "project": "shop-synthetic",
             "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/firewalls/allow-reports-from-app",
-            "source_ranges": [],
+            "source_ranges": null,
             "source_service_accounts": [
               "shop-app@shop-synthetic.iam.gserviceaccount.com"
             ],
-            "source_tags": [],
+            "source_tags": null,
             "target_service_accounts": [
               "shop-reports@shop-synthetic.iam.gserviceaccount.com"
             ],
-            "target_tags": [],
+            "target_tags": null,
             "timeouts": null
           }
         },
@@ -783,9 +776,8 @@
               }
             ],
             "description": null,
-            "destination_ranges": [],
             "direction": "INGRESS",
-            "disabled": false,
+            "disabled": null,
             "id": "projects/shop-synthetic/global/firewalls/deny-blocklist",
             "log_config": [],
             "name": "deny-blocklist",
@@ -797,9 +789,9 @@
             "source_ranges": [
               "203.0.113.0/24"
             ],
-            "source_service_accounts": [],
-            "source_tags": [],
-            "target_service_accounts": [],
+            "source_service_accounts": null,
+            "source_tags": null,
+            "target_service_accounts": null,
             "target_tags": [
               "app"
             ],
@@ -845,7 +837,7 @@
               "0.0.0.0/0"
             ],
             "direction": "EGRESS",
-            "disabled": false,
+            "disabled": null,
             "id": "projects/shop-synthetic/global/firewalls/egress-block",
             "log_config": [],
             "name": "egress-block",
@@ -854,11 +846,11 @@
             "priority": 1000,
             "project": "shop-synthetic",
             "self_link": "https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/firewalls/egress-block",
-            "source_ranges": [],
-            "source_service_accounts": [],
-            "source_tags": [],
-            "target_service_accounts": [],
-            "target_tags": [],
+            "source_ranges": null,
+            "source_service_accounts": null,
+            "source_tags": null,
+            "target_service_accounts": null,
+            "target_tags": null,
             "timeouts": null
           }
         },

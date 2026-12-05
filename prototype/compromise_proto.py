@@ -146,16 +146,22 @@ def admits(target, pos):
     return False
 
 
-def can_connect(pos, target, kept=frozenset()):
+def can_connect(pos, target, kept=frozenset(), via=False):
     """`pos` connects to `target`: a route from `pos`'s networks, and the firewall admits `pos`
-    or, through a relay that keeps the source (`keepsSource`), one of the sources it kept."""
-    return (admits(target, pos) or any(admits(target, k) for k in kept)) and any(
+    or, through a relay that keeps the source (`keepsSource`), one of the sources it kept. A
+    passthrough relay (`passthrough`, S2b) is never a source itself: only what it kept counts."""
+    own = not (via and pos in PASSTHROUGH)
+    return ((own and admits(target, pos)) or any(admits(target, k) for k in kept)) and any(
         routes_reach(s, d) for s in networks_of(pos) for d in COMPONENTS[target][0])
 
 
 # Relays that keep the source (`keepsSource: true`, S2a): a Network Load Balancer that preserves
 # the client's IP. The next connection is admitted for the relay or for whoever reached it.
 KEEPS = set()
+# Passthrough relays (`passthrough: true`, S2b): a GCP passthrough Network Load Balancer, which
+# never puts its own address on a packet. It keeps the source like `keepsSource`, and the next
+# firewall sees only the sources it kept.
+PASSTHROUGH = set()
 
 
 def unpack(p):
@@ -191,10 +197,10 @@ def edges(pos, relayed=False, kept=frozenset()):
     out = []
     targets = forwards(pos) if relayed else COMPONENTS
     for c in targets:
-        if c == pos or not can_connect(pos, c, kept):
+        if c == pos or not can_connect(pos, c, kept, relayed):
             continue
         if relay(c):
-            carried = frozenset({pos}) | kept if c in KEEPS else frozenset()
+            carried = frozenset({pos}) | kept if c in KEEPS or c in PASSTHROUGH else frozenset()
             out.append((("relay", c, carried), False))
         if compromisable(c):
             out.append((c, True))
@@ -225,7 +231,7 @@ def hits(target, positions):
     for p in positions:
         name, via, kept = unpack(p)
         pool = forwards(name) if via else [c for c in COMPONENTS]
-        if any(m in pool and can_connect(name, m, kept) for m in members(target)):
+        if any(m in pool and can_connect(name, m, kept, via) for m in members(target)):
             return True
     return False
 
@@ -250,7 +256,7 @@ def by_paths(target, origin):
     def walk(pos, comp, seen):
         name, via, kept = unpack(pos)
         pool = forwards(name) if via else list(COMPONENTS)
-        if any(m in pool and can_connect(name, m, kept) for m in members(target)):
+        if any(m in pool and can_connect(name, m, kept, via) for m in members(target)):
             cands.add(tuple(sorted(comp)))
         for nxt, is_comp in edges(name, via, kept):
             if nxt in seen:
@@ -271,7 +277,7 @@ def main():
             name, via, kept = unpack(p)
             pool = forwards(name) if via else list(COMPONENTS)
             unguarded |= {c for c in pool if COMPONENTS[c][1] is None and compromisable(c) and c != name
-                          and can_connect(name, c, kept)}
+                          and can_connect(name, c, kept, via)}
     print("unguarded:", ", ".join(sorted(unguarded)))
     for target, origin, k in CHECKS:
         a, b = by_subsets(target, origin), by_paths(target, origin)
@@ -358,6 +364,24 @@ def variants():
     got = both("Batch", "Internet")
     print(f"variant NLB keepsSource, batch allows the NLB: Batch from Internet: {got}")
     assert got == "{}", got
+    # S2b: the same balancer as a GCP passthrough load balancer. Batch allows the balancer's
+    # subnet: through a relay that keeps the source, the relay's own name is admitted, so the
+    # Internet reaches batch; through a passthrough relay only the Internet's address arrives,
+    # and it is refused. A partner the group allows still gets through.
+    FIREWALLS["BatchSg"] = (False, ["PublicA"])
+    got = both("Batch", "Internet")
+    print(f"variant NLB keepsSource, batch allows the NLB's subnet: Batch from Internet: {got}")
+    assert got == "{}", got
+    KEEPS.clear()
+    PASSTHROUGH.add("Nlb")
+    got = both("Batch", "Internet")
+    print(f"variant passthrough, batch allows the balancer's subnet: Batch from Internet: {got}")
+    assert got == "none", got
+    FIREWALLS["BatchSg"] = (False, ["Partner"])
+    got = both("Batch", "Internet")
+    print(f"variant passthrough, batch allows the partner: Batch from Internet: {got}")
+    assert got == "{Partner}", got
+    PASSTHROUGH.clear()
     KEEPS.clear()
     OVERRIDES.clear()
     for c in ("Partner", "Nlb", "Batch"):
@@ -424,7 +448,7 @@ def office():
             name, via, kept = unpack(p)
             pool = forwards(name) if via else list(COMPONENTS)
             unguarded |= {c for c in pool if COMPONENTS[c][1] is None and compromisable(c) and c != name
-                          and can_connect(name, c, kept)}
+                          and can_connect(name, c, kept, via)}
     print("unguarded:", ", ".join(sorted(unguarded)))
     for target, origin, k in CHECKS:
         a, b = by_subsets(target, origin), by_paths(target, origin)

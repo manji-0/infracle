@@ -6,9 +6,11 @@ and two more instances. This script runs make_gcp_state.py on the plan (every gs
 still there under the same address) and then fills in what `apply` would for the added resources,
 the same way: ids, self links, references as the provider writes them, and computed attributes.
 
-Firewall rules come out as the provider stores them after a refresh: `network` is the network's
-self link, `direction` is INGRESS unless written, `disabled` is false unless written, and an
-unset source or target list is empty.
+Firewall rules: `network` is the network's self link and `direction` is INGRESS unless written,
+as the API returns them. This script does not know whether the provider stores an unset list as
+null or as an empty list, or an unset `disabled` as null or false, so it writes both: the rules
+allow_ssh and allow_from_bastion get empty lists and `disabled = false`, the others keep the
+plan's null. The generator must read both shapes the same.
 
 usage: python3 make_gsecure_state.py PLAN_JSON > gsecure.tfstate.json
 """
@@ -63,11 +65,12 @@ for r in res:
         place(r["address"], "global", "firewalls")
         v["network"] = self_link("google_compute_network.ops" if r["name"] == "allow_metrics" else net)
         v["direction"] = v.get("direction") or "INGRESS"
-        v["disabled"] = bool(v.get("disabled"))
-        for k in ["source_ranges", "source_tags", "source_service_accounts", "target_tags",
-                  "target_service_accounts", "destination_ranges"]:
-            v[k] = v.get(k) or []
-        FILLED.append(f"{r['address']}.(id, network, direction, disabled, lists)")
+        if r["name"] in ("allow_ssh", "allow_from_bastion"):
+            v["disabled"] = bool(v.get("disabled"))
+            for k in ["source_ranges", "source_tags", "source_service_accounts", "target_tags",
+                      "target_service_accounts", "destination_ranges"]:
+                v[k] = v.get(k) or []
+        FILLED.append(f"{r['address']}.(id, network, direction)")
     if r["type"] == "google_service_account":
         v["name"] = f"projects/{P}/serviceAccounts/{v['email']}"
         v["id"] = v["name"]

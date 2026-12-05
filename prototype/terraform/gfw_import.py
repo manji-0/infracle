@@ -2,8 +2,8 @@
 
 Reads a state and the output `infracle import terraform` gives for it today, and writes the output
 S2b must give: a `Firewall` per enabled ingress allow rule, an implied-deny `Firewall` per network
-that needs one, `guardedBy` on instances, `forwardsTo` (and `keepsSource` for passthrough) on
-forwarding rules, a component per external CIDR, and the notes. Every rule is in
+that needs one, `guardedBy` on instances, `forwardsTo` (and `passthrough` for a passthrough load
+balancer) on forwarding rules, a component per external CIDR, and the notes. Every rule is in
 docs/compromise.md (S2b); this script is the oracle of gsecure.expected.infra.
 
 usage: python3 gfw_import.py STATE GENERATED > EXPECTED
@@ -124,7 +124,7 @@ def services_of_url_map(um):
     return [x for x in refs if x]
 
 
-relay = {}  # forwarding rule declaration -> (roles, keeps source)
+relay = {}  # forwarding rule declaration -> (roles, passthrough)
 proxy_lbs = []  # (forwarding rule address, scheme, region or None, network or None)
 for r in of_type(*RULES):
     v = r["values"]
@@ -214,7 +214,7 @@ def cidr_sources(cidr, address):
     if any(net.version == g.version and net.subnet_of(g) for g in GFE):
         lbs = [name_of[a] for a, scheme, reg, n in proxy_lbs if reg is None and scheme in ("EXTERNAL", "EXTERNAL_MANAGED")]
         if not lbs:
-            note(f"{address}: {cidr} is a range of Google's front ends and health checks, and no global external load balancer is in the state; nothing is allowed")
+            note(f"{address}: {cidr} is a range of Google's front ends and health checks, and no global external load balancer is in the state; nothing is allowed, and a load balancer outside the state is not seen")
         return lbs
     if net.version == IAP.version and net.subnet_of(IAP):
         note(f"{address}: {cidr} is the range of Identity-Aware Proxy TCP forwarding; the path through IAP is not modeled and nothing is allowed")
@@ -310,6 +310,7 @@ def applies(rule, nets, tags, sas):
     return bool(tags & tt) if tt else bool(set(sas) & ts)
 
 
+ruled = {network_of(r["values"].get("network")) for r in of_type("google_compute_firewall")}
 guarded = {}
 deny_nets = []  # networks whose implied deny some instance needs
 for a, d, nets, tags, sas, ips in instances:
@@ -321,6 +322,10 @@ for a, d, nets, tags, sas, ips in instances:
     if with_policy:
         note(f"{a}: a firewall policy is associated with {', '.join(with_policy)} and is not read; no guardedBy is written and anyone the routes carry can connect")
         continue
+    unruled = [n for n in nets if n not in ruled]
+    if unruled:
+        note(f"{a}: no firewall rule of the state is on {', '.join(unruled)}, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect")
+        continue
     hit = sorted({name for rule, name, network in firewalls if network in nets and applies(rule, nets, tags, sas)})
     if not hit:
         hit = []
@@ -330,6 +335,7 @@ for a, d, nets, tags, sas, ips in instances:
                 hit.append(dn)
             if n not in deny_nets:
                 deny_nets.append(n)
+                note(f"{n}: no rule of the state admits {a}, which is counted as refusing every connection; a rule made outside the state is not seen")
     guarded[d] = hit
 for rule, name, network in firewalls:
     for ta, tnets, ttags, tsas in templates:
@@ -354,7 +360,7 @@ for line in generated.splitlines():
             roles, keeps = relay[name]
             extra += f", forwardsTo: [{', '.join(roles)}]"
             if keeps:
-                extra += ", keepsSource: true"
+                extra += ", passthrough: true"
         if extra:
             body = m.group(3)
             cut = min([i for i in (body.find(", fulfils: "), body.find(", terraform: ")) if i >= 0],
