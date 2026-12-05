@@ -670,7 +670,8 @@ fn a_mixed_state_writes_aws_then_gcp_firewalls_then_denies_then_externals_and_s2
     // A rule of either cloud is read against its own networks only: GCP's /20 inside no AWS
     // network, AWS's 192.168.0.0/16 inside no GCP one.
     assert!(decl_line(&out, "FirewallAllowBatch").contains("allows: [SubnetworkApp]"));
-    // The merged state round-trips through drift with both intents.
+    // The merged state round-trips through drift with the Google Cloud intent (the AWS half has
+    // no check of its own here).
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("generated.infra"), &out).unwrap();
     let intent = read(repo_root().join("prototype/terraform/gsecure.intent.infra"));
@@ -955,6 +956,47 @@ fn apply(name: &str, s: &mut Value) {
                     "network_ip": "10.1.0.9", "access_config": [], "alias_ip_range": [],
                 }));
         }
+        "global gfe and proxy on a global subnet" => {
+            set(
+                s,
+                "google_compute_subnetwork.proxy",
+                "purpose",
+                json!("GLOBAL_MANAGED_PROXY"),
+            );
+            set(
+                s,
+                GLOBAL_RULE,
+                "network",
+                json!(format!("{URL}global/networks/shop")),
+            );
+        }
+        "proxy-only subnet of the old purpose" => set(
+            s,
+            "google_compute_subnetwork.proxy",
+            "purpose",
+            json!("INTERNAL_HTTPS_LOAD_BALANCER"),
+        ),
+        "proxy-only subnet global" => set(
+            s,
+            "google_compute_subnetwork.proxy",
+            "purpose",
+            json!("GLOBAL_MANAGED_PROXY"),
+        ),
+        "cidr wider than a gfe range" => set(
+            s,
+            &rule("allow_partner"),
+            "source_ranges",
+            json!(["130.211.0.0/16"]),
+        ),
+        "cidr wider than the iap range" => set(
+            s,
+            &rule("allow_partner"),
+            "source_ranges",
+            json!(["35.235.0.0/16"]),
+        ),
+        "path matcher with no default service" => {
+            values(s, url_map)["path_matcher"][0]["default_service"] = Value::Null;
+        }
         other => panic!("no edit {other}"),
     }
 }
@@ -983,8 +1025,9 @@ fn every_edit_gives_the_lines_the_prototype_gives() {
 fn every_edit_round_trips_through_drift() {
     // The state's own import, with the sample's intent and checks, has no drift from the state:
     // the generator and `drift` read the security the same way.
-    // Two edits make a model `check` refuses, for what T3 writes: a role with no member, and
-    // an instance attached twice to one subnetwork.
+    // Three edits make a model `check` refuses, for what T3 writes: a role with no member, and
+    // an instance attached twice to one subnetwork. `drift` stops at the model's errors, so
+    // they are only seen to fail there.
     const T3_ERRORS: [&str; 3] = [
         "two backend services named app",
         "a reference by a name two have",
@@ -1316,4 +1359,57 @@ const CASES: &[Case] = &[
     ], &[
         "const InstanceMetrics: GceInstance = { label: \"google_compute_instance.metrics\", in: AsiaNortheast1B, attaches: [SubnetworkOps, SubnetworkOps, Internet], guardedBy: [NetworkOpsImpliedDeny], terraform: \"google_compute_instance.metrics\" }",
     ]),
+    ("global gfe and proxy on a global subnet", &[
+        "const FirewallAllowProxyOnly: Firewall = { label: \"google_compute_firewall.allow_proxy_only\", allows: [ForwardingRuleAdmin], terraform: \"google_compute_firewall.allow_proxy_only\" }",
+    ], &[
+        "const FirewallAllowProxyOnly: Firewall = { label: \"google_compute_firewall.allow_proxy_only\", allows: [GlobalForwardingRuleApp], terraform: \"google_compute_firewall.allow_proxy_only\" }",
+    ]),
+    ("proxy-only subnet of the old purpose", &[
+    ], &[
+    ]),
+    ("proxy-only subnet global", &[
+        "const FirewallAllowProxyOnly: Firewall = { label: \"google_compute_firewall.allow_proxy_only\", allows: [ForwardingRuleAdmin], terraform: \"google_compute_firewall.allow_proxy_only\" }",
+    ], &[
+        "const FirewallAllowProxyOnly: Firewall = { label: \"google_compute_firewall.allow_proxy_only\", terraform: \"google_compute_firewall.allow_proxy_only\" }",
+        "// note: google_compute_firewall.allow_proxy_only: 10.0.32.0/23 reaches the proxy-only subnet google_compute_subnetwork.proxy, and no load balancer of the state uses it; nothing is allowed for it",
+    ]),
+    ("cidr wider than a gfe range", &[
+        "const FirewallAllowPartner: Firewall = { label: \"google_compute_firewall.allow_partner\", allows: [External198_51_100_0_24], terraform: \"google_compute_firewall.allow_partner\" }",
+        "const External198_51_100_0_24: Component = { label: \"198.51.100.0/24\", type: \"external\", scope: \"external\", attaches: [Internet], compromisable: true }",
+    ], &[
+        "const FirewallAllowPartner: Firewall = { label: \"google_compute_firewall.allow_partner\", allows: [External130_211_0_0_16], terraform: \"google_compute_firewall.allow_partner\" }",
+        "const External130_211_0_0_16: Component = { label: \"130.211.0.0/16\", type: \"external\", scope: \"external\", attaches: [Internet], compromisable: true }",
+    ]),
+    ("cidr wider than the iap range", &[
+        "const FirewallAllowPartner: Firewall = { label: \"google_compute_firewall.allow_partner\", allows: [External198_51_100_0_24], terraform: \"google_compute_firewall.allow_partner\" }",
+        "const External198_51_100_0_24: Component = { label: \"198.51.100.0/24\", type: \"external\", scope: \"external\", attaches: [Internet], compromisable: true }",
+    ], &[
+        "const FirewallAllowPartner: Firewall = { label: \"google_compute_firewall.allow_partner\", allows: [External35_235_0_0_16], terraform: \"google_compute_firewall.allow_partner\" }",
+        "const External35_235_0_0_16: Component = { label: \"35.235.0.0/16\", type: \"external\", scope: \"external\", attaches: [Internet], compromisable: true }",
+    ]),
+    ("path matcher with no default service", &[
+    ], &[
+    ]),
 ];
+
+#[test]
+fn a_bare_address_is_not_a_cidr_block_as_in_s2a() {
+    // The one place this generator and gfw_import.py part (docs/compromise.md, S2b で解釈した点):
+    // Python's ip_network reads `10.0.16.2` as `/32`, the bastion; S2a's reading, kept here,
+    // counts a value with no length as allowing every source.
+    let mut state = gsecure_state();
+    set(
+        &mut state,
+        &rule("allow_partner"),
+        "source_ranges",
+        json!(["10.0.16.2"]),
+    );
+    let out = import_of(&state);
+    assert!(
+        decl_line(&out, "FirewallAllowPartner").contains("allowsAll: true"),
+        "{out}"
+    );
+    assert!(notes(&out).contains(
+        &"// note: google_compute_firewall.allow_partner: 10.0.16.2 is not a CIDR block; it is counted as allowing every source"
+    ));
+}
