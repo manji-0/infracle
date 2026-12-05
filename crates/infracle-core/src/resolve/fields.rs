@@ -1,0 +1,192 @@
+use super::{Fields, Resolver};
+use crate::diag::Code;
+use crate::model::*;
+use crate::num::{parse_decimal, parse_hours, parse_percent, Ratio};
+use infracle_syntax::ValueKind;
+use num_traits::{Signed, Zero};
+
+impl Resolver {
+    pub(super) fn figures(&mut self, c: &Fields, has_sla: bool) -> Figures {
+        let mtbf = self.hours(c, "mtbf", true);
+        Figures {
+            sla: if has_sla {
+                self.percent(c, "sla")
+            } else {
+                None
+            },
+            estimate: self.percent(c, "estimate"),
+            mtbf_hours: mtbf,
+            mttr_hours: self.hours(c, "mttr", false),
+            max_repair_hours: self.hours(c, "maxRepair", false),
+        }
+    }
+
+    pub(super) fn percent(&mut self, c: &Fields, name: &str) -> Option<Ratio> {
+        let slot = c.get(name)?;
+        let parsed = match &slot.value.kind {
+            ValueKind::Num(text) => parse_percent(text),
+            _ => None,
+        };
+        if parsed.is_none() {
+            self.err(
+                Code::InvalidClause,
+                slot.value.span,
+                format!("`{name}` takes a percentage between 0 and 100, such as 99.95"),
+            );
+        }
+        parsed
+    }
+
+    /// A number greater than 0, such as 4 or 0.5.
+    pub(super) fn positive(&mut self, c: &Fields, name: &str) -> Option<Ratio> {
+        let slot = c.get(name)?;
+        let parsed = match &slot.value.kind {
+            ValueKind::Num(text) => parse_decimal(text),
+            _ => None,
+        }
+        .filter(|n| !n.is_zero());
+        if parsed.is_none() {
+            self.err(
+                Code::InvalidClause,
+                slot.value.span,
+                format!("`{name}` takes a number greater than 0, such as 4 or 0.5"),
+            );
+        }
+        parsed
+    }
+
+    pub(super) fn hours(&mut self, c: &Fields, name: &str, nonzero: bool) -> Option<Ratio> {
+        let slot = c.get(name)?;
+        let parsed = match &slot.value.kind {
+            ValueKind::Dur(text) => parse_hours(text),
+            _ => None,
+        }
+        .filter(|h| !h.is_negative() && (!nonzero || !h.is_zero()));
+        if parsed.is_none() {
+            self.err(
+                Code::InvalidClause,
+                slot.value.span,
+                format!("`{name}` takes a duration such as 45m, 60s, 8760h or 30d"),
+            );
+        }
+        parsed
+    }
+
+    /// The `replication` field with its `maxLag`. A mode that is wrong for the role's members
+    /// is for `check`, which knows them.
+    pub(super) fn replication(&mut self, c: &Fields) -> Option<ReplicationClause> {
+        let slot = c.get("replication")?;
+        let word = self.word(c, "replication", Some(&["sync", "async", "none"]))?;
+        let mode = match word.as_str() {
+            "sync" => Replication::Sync,
+            "none" => Replication::None,
+            _ => match self.hours(c, "maxLag", false) {
+                Some(max_lag) => Replication::Async { max_lag },
+                None => {
+                    if c.get("maxLag").is_none() {
+                        self.err(
+                            Code::MaxLagMissing,
+                            slot.name_span,
+                            "`replication: \"async\"` needs a `maxLag`",
+                        );
+                    }
+                    return None;
+                }
+            },
+        };
+        Some(ReplicationClause {
+            mode,
+            span: slot.name_span,
+        })
+    }
+
+    pub(super) fn needs(&mut self, c: &Fields) -> u32 {
+        let Some(slot) = c.get("needs") else {
+            return 1;
+        };
+        let n = match &slot.value.kind {
+            ValueKind::Num(text) if !text.contains('.') => {
+                text.parse::<u32>().ok().filter(|&n| n >= 1)
+            }
+            _ => None,
+        };
+        n.unwrap_or_else(|| {
+            self.err(
+                Code::InvalidClause,
+                slot.value.span,
+                "`needs` takes a whole number of at least 1",
+            );
+            1
+        })
+    }
+
+    /// A string field, optionally one of a fixed set.
+    pub(super) fn word(
+        &mut self,
+        c: &Fields,
+        name: &str,
+        allowed: Option<&[&str]>,
+    ) -> Option<String> {
+        let slot = c.get(name)?;
+        let word = match &slot.value.kind {
+            ValueKind::Str(s) => Some(s.clone()),
+            _ => None,
+        }
+        .filter(|w| allowed.is_none_or(|a| a.contains(&w.as_str())));
+        if word.is_none() {
+            let hint = allowed.map_or("a quoted string".to_string(), |a| {
+                format!(
+                    "one of {}",
+                    a.iter()
+                        .map(|w| format!("\"{w}\""))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            });
+            self.err(
+                Code::InvalidClause,
+                slot.value.span,
+                format!("`{name}` takes {hint}"),
+            );
+        }
+        word
+    }
+
+    /// The `terraform` address of a declaration. An address one declaration already wrote is an
+    /// error on the second, which then has none: `drift` reads each address once.
+    pub(super) fn terraform(&mut self, c: &Fields, owner: &str) -> Option<TerraformRef> {
+        let address = self.word(c, "terraform", None)?;
+        let span = c.get("terraform")?.value.span;
+        if let Some(first) = self.terraform_seen.get(&address) {
+            let message = format!(
+                "`{}` is already the `terraform` address of `{first}`",
+                infracle_syntax::escape(&address)
+            );
+            self.err(Code::InvalidClause, span, message);
+            return None;
+        }
+        self.terraform_seen
+            .insert(address.clone(), owner.to_string());
+        Some(TerraformRef {
+            address,
+            span,
+            types: Vec::new(),
+        })
+    }
+
+    pub(super) fn flag(&mut self, c: &Fields, name: &str) -> Option<bool> {
+        let slot = c.get(name)?;
+        let flag = match &slot.value.kind {
+            ValueKind::Bool(b) => Some(*b),
+            _ => None,
+        };
+        if flag.is_none() {
+            self.err(
+                Code::InvalidClause,
+                slot.value.span,
+                format!("`{name}` takes true or false"),
+            );
+        }
+        flag
+    }
+}

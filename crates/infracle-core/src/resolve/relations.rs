@@ -1,0 +1,543 @@
+use super::Resolver;
+use crate::diag::Code;
+use crate::ids::*;
+use crate::model::*;
+use crate::types::{Constraint, Root, Shape};
+use infracle_syntax::{Arg, Const, Ident, Span, Value, ValueKind};
+use std::collections::HashSet;
+
+/// One name in a relation field, with the word that wraps it (`primary(Db)`, `soft(Net)`).
+struct RelItem {
+    name: Ident,
+    word: Option<Ident>,
+    span: Span,
+}
+
+impl Resolver {
+    /// A model's interface that nothing builds on is warned about, and its values are checked
+    /// here, since no declaration will.
+    /// `keepsSource` or `passthrough` on a component with no `forwardsTo` (docs/compromise.md,
+    /// S2a, S2b): it says what a relay passes on, and the component relays nothing. And
+    /// `passthrough: true` with `keepsSource: true`: the relay either is a source itself or is
+    /// not.
+    pub(super) fn check_keeps_source(&mut self) {
+        for (c, field, span) in std::mem::take(&mut self.keeps_source) {
+            let comp = self.model.component(c);
+            if comp.forwards_to.is_empty() {
+                let message = format!(
+                    "component `{}` has `{field}` and no `forwardsTo`; only a relay keeps the source of what it passes on",
+                    comp.name
+                );
+                self.err(Code::InvalidClause, span, message);
+            } else if field == "passthrough" && comp.passthrough && comp.keeps_source {
+                let message = format!(
+                    "component `{}` has both `keepsSource: true` and `passthrough: true`; a passthrough relay is never a source itself",
+                    comp.name
+                );
+                self.err(Code::InvalidClause, span, message);
+            }
+        }
+    }
+
+    /// Reads the relation fields of one declaration into the model, in the order they are
+    /// written. Only the declaration that owns its name does, and declarations go in the order
+    /// of the files, so a role's members are in the order of the components that name it.
+    pub(super) fn relations(&mut self, c: &Const) {
+        if self.first_decl.get(&c.id.name) != Some(&c.id.span) {
+            return;
+        }
+        let Some(subject) = self.model.lookup(&c.id.name) else {
+            return;
+        };
+        let Some(key) = self.node_types.get(&c.id.name).cloned() else {
+            return;
+        };
+        let entry = self.registry.types[&key].clone();
+        let mut seen = HashSet::new();
+        for (id, value) in &c.fields {
+            let Some(spec) = entry.root.field(&id.name) else {
+                continue;
+            };
+            if spec.shape == Shape::Routes {
+                if seen.insert(id.name.as_str()) {
+                    self.routes(subject, value);
+                }
+                continue;
+            }
+            let Shape::Relation { to, word } = spec.shape else {
+                continue;
+            };
+            if !seen.insert(id.name.as_str()) {
+                continue;
+            }
+            let items = self.items(id, value, word);
+            let constraint = entry.constraint(&id.name).cloned();
+            self.relation(subject, id, &items, to, constraint.as_ref(), &entry.name);
+        }
+        let required: &[&str] = match subject {
+            Node::Link(_) => &["between"],
+            Node::Flow(_) => &["from", "to"],
+            _ => &[],
+        };
+        for name in required {
+            if !seen.contains(name) {
+                self.network_broken = true;
+                self.err(
+                    Code::MissingField,
+                    c.id.span,
+                    format!("`{}` needs `{name}`", c.id.name),
+                );
+            }
+        }
+    }
+
+    /// The route table of a network: `{ OnPrem: [Dx1, Dx2], default: NatA }`. A key is a
+    /// network or `default`, and each is given once; a hop is a component or a link.
+    fn routes(&mut self, subject: Node, value: &Value) {
+        let Node::Network(n) = subject else { return };
+        let ValueKind::Object(entries) = &value.kind else {
+            self.network_broken = true;
+            self.err(
+                Code::InvalidClause,
+                value.span,
+                "`routes` takes a route table such as `{ default: NatA, OnPrem: [Dx1, Dx2] }`",
+            );
+            return;
+        };
+        let mut routes: Vec<Route> = Vec::new();
+        for (key, hops) in entries {
+            let route_key = if key.name == "default" {
+                Some(RouteKey::Default)
+            } else {
+                match self.node(&Arg::Ident(key.clone()), &[Root::Network]) {
+                    Some(Node::Network(k)) => Some(RouteKey::Network(k)),
+                    _ => None,
+                }
+            };
+            let Some(route_key) = route_key else {
+                self.network_broken = true;
+                continue;
+            };
+            if routes.iter().any(|r| r.key == route_key) {
+                self.network_broken = true;
+                self.err(
+                    Code::InvalidClause,
+                    key.span,
+                    format!(
+                        "`{}` has a route for `{}` twice",
+                        self.model.node_name(subject),
+                        key.name
+                    ),
+                );
+                continue;
+            }
+            let hops = self.hops(hops);
+            if hops.is_empty() {
+                self.network_broken = true;
+                continue;
+            }
+            routes.push(Route {
+                key: route_key,
+                span: key.span,
+                hops,
+            });
+        }
+        self.model.networks[n.index()].routes = routes;
+    }
+
+    /// The hops of one route entry: a name, or a list of names, each a component or a link.
+    fn hops(&mut self, value: &Value) -> Vec<RouteHop> {
+        let list: Vec<&Value> = match &value.kind {
+            ValueKind::List(vs) => vs.iter().collect(),
+            _ => vec![value],
+        };
+        let mut out: Vec<RouteHop> = Vec::new();
+        for v in &list {
+            let ValueKind::Name(name) = &v.kind else {
+                self.network_broken = true;
+                self.err(
+                    Code::InvalidClause,
+                    v.span,
+                    "a route takes a component or a link, or a list of them, as in `OnPrem: [Dx1, Dx2]`",
+                );
+                continue;
+            };
+            let ident = Ident {
+                name: name.clone(),
+                span: v.span,
+            };
+            let hop = match self.node(&Arg::Ident(ident), &[Root::Component, Root::Link]) {
+                Some(Node::Component(c)) => Hop::Component(c),
+                Some(Node::Link(l)) => Hop::Link(l),
+                _ => {
+                    self.network_broken = true;
+                    continue;
+                }
+            };
+            if out.iter().any(|h| h.hop == hop) {
+                self.network_broken = true;
+                self.err(
+                    Code::InvalidClause,
+                    v.span,
+                    format!("`{name}` is listed twice in one route"),
+                );
+                continue;
+            }
+            out.push(RouteHop { hop, span: v.span });
+        }
+        if list.is_empty() {
+            self.network_broken = true;
+            self.err(
+                Code::InvalidClause,
+                value.span,
+                "a route needs at least one hop",
+            );
+        }
+        out
+    }
+
+    /// The names in the value of a relation field: one name, or a list of them, each possibly
+    /// wrapped in the word the field takes.
+    fn items(&mut self, field: &Ident, value: &Value, word: Option<&str>) -> Vec<RelItem> {
+        let mut out = Vec::new();
+        let list: Vec<&Value> = match &value.kind {
+            ValueKind::List(vs) => vs.iter().collect(),
+            _ => vec![value],
+        };
+        for v in list {
+            match &v.kind {
+                ValueKind::Name(n) => out.push(RelItem {
+                    name: Ident {
+                        name: n.clone(),
+                        span: v.span,
+                    },
+                    word: None,
+                    span: v.span,
+                }),
+                ValueKind::Call(p)
+                    if p.chain.is_empty()
+                        && p.call.args.len() == 1
+                        && matches!(p.call.args[0], Arg::Ident(_))
+                        && Some(p.call.name.name.as_str()) == word =>
+                {
+                    let Arg::Ident(target) = &p.call.args[0] else {
+                        unreachable!()
+                    };
+                    out.push(RelItem {
+                        name: target.clone(),
+                        word: Some(p.call.name.clone()),
+                        span: v.span,
+                    });
+                }
+                _ => {
+                    let wrap = word.map_or(String::new(), |w| format!(" or `{w}(Name)`"));
+                    self.err(
+                        Code::InvalidClause,
+                        v.span,
+                        format!(
+                            "`{}` takes a name{wrap}, or a list of them, as in `{0}: [A, B]`",
+                            field.name
+                        ),
+                    );
+                }
+            }
+        }
+        out
+    }
+
+    /// The nodes a relation field names, with their items. A name that is not declared, has
+    /// the wrong kind or repeats an earlier item has its own error and is left out. One of the
+    /// wrong type has its own error too, but stays: the reference is well formed, and leaving
+    /// it out would add a second diagnostic for the same mistake.
+    fn targets<'a>(
+        &mut self,
+        field: &Ident,
+        items: &'a [RelItem],
+        kinds: &[Root],
+        constraint: Option<&Constraint>,
+        owner: &str,
+    ) -> Vec<(Node, &'a RelItem)> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for item in items {
+            if !seen.insert(item.name.name.as_str()) {
+                self.err(
+                    Code::InvalidClause,
+                    item.name.span,
+                    format!("`{}` is listed twice in `{}`", item.name.name, field.name),
+                );
+                continue;
+            }
+            let Some(node) = self.node(&Arg::Ident(item.name.clone()), kinds) else {
+                continue;
+            };
+            if let Some(want) = constraint.and_then(|c| c.named.as_deref()) {
+                let have = &self.node_types[&item.name.name];
+                if !self.registry.is_a(have, want) {
+                    let message = format!(
+                        "`{}` is a {}, but `{}` of `{owner}` asks for a {}",
+                        item.name.name,
+                        self.registry.types[have].name,
+                        field.name,
+                        self.registry.types[want].name
+                    );
+                    self.err(Code::TypeMismatch, item.name.span, message);
+                }
+            }
+            out.push((node, item));
+        }
+        out
+    }
+
+    fn relation(
+        &mut self,
+        subject: Node,
+        field: &Ident,
+        items: &[RelItem],
+        kinds: &[Root],
+        constraint: Option<&Constraint>,
+        owner: &str,
+    ) {
+        match (subject, field.name.as_str()) {
+            (Node::Domain(d), "in") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Domain(parent) = target {
+                        self.model.domains[d.index()].parents.push(parent);
+                    }
+                }
+            }
+            (Node::Component(c), "in") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Domain(domain) = target {
+                        self.model.components[c.index()].placed.push(domain);
+                    }
+                }
+            }
+            (Node::Component(c), "fulfils") => {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
+                    let Node::Role(r) = target else { continue };
+                    let role = &mut self.model.roles[r.index()];
+                    if !role.members.contains(&c) {
+                        role.members.push(c);
+                    }
+                    if item.word.is_some() && !role.primaries.contains(&c) {
+                        role.primaries.push(c);
+                    }
+                }
+            }
+            (subject, "requires") => {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
+                    let target = match target {
+                        Node::Role(r) => Target::Role(r),
+                        Node::Flow(f) => Target::Flow(f),
+                        _ => continue,
+                    };
+                    let dep = Dep {
+                        target,
+                        soft: item.word.is_some(),
+                        span: item.span,
+                    };
+                    match subject {
+                        Node::Component(c) => self.model.components[c.index()].requires.push(dep),
+                        Node::Role(r) => self.model.roles[r.index()].requires.push(dep),
+                        Node::Service(s) => self.model.services[s.index()].requires.push(dep),
+                        _ => {}
+                    }
+                }
+            }
+            (Node::Component(c), "backsUp") => {
+                let mut interval_checked = false;
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
+                    let Node::Role(r) = target else { continue };
+                    if !std::mem::replace(&mut interval_checked, true)
+                        && self.model.component(c).backup_interval_hours.is_none()
+                    {
+                        self.err(
+                            Code::BackupIntervalMissing,
+                            field.span,
+                            format!(
+                                "`backsUp` needs component `{}` to have a `backupInterval` field",
+                                self.model.component(c).name
+                            ),
+                        );
+                    }
+                    let role = &self.model.roles[r.index()];
+                    if role.replication.is_none() {
+                        let message = format!(
+                            "`backsUp` needs role `{}` to have a `replication` field",
+                            role.name
+                        );
+                        self.err(Code::InvalidClause, item.name.span, message);
+                    }
+                    let role = &mut self.model.roles[r.index()];
+                    if !role.backups.contains(&c) {
+                        role.backups.push(c);
+                    }
+                }
+            }
+            (Node::Network(n), "in") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Domain(domain) = target {
+                        self.model.networks[n.index()].placed.push(domain);
+                    }
+                }
+            }
+            (Node::Link(l), "in") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Domain(domain) = target {
+                        self.model.links[l.index()].placed.push(domain);
+                    }
+                }
+            }
+            (Node::Component(c), "attaches") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Network(n) = target {
+                        self.model.components[c.index()].attaches.push(n);
+                    }
+                }
+            }
+            (Node::Component(c), "guardedBy") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Firewall(f) = target {
+                        self.model.components[c.index()].guarded_by.push(f);
+                    }
+                }
+            }
+            (Node::Component(c), "forwardsTo") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Role(r) = target {
+                        self.model.components[c.index()].forwards_to.push(r);
+                    }
+                }
+            }
+            (Node::Firewall(f), "allows") => {
+                if self.model.firewall(f).allows_all {
+                    let message = format!(
+                        "firewall `{}` has `allowsAll: true`, which admits every source; it takes no `allows` besides",
+                        self.model.firewall(f).name
+                    );
+                    self.err(Code::InvalidClause, field.span, message);
+                }
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    let source = match target {
+                        Node::Component(c) => Source::Component(c),
+                        Node::Firewall(g) => Source::Firewall(g),
+                        Node::Network(n) => Source::Network(n),
+                        _ => continue,
+                    };
+                    self.model.firewalls[f.index()].allows.push(source);
+                }
+            }
+            (Node::Network(n), "partOf") => {
+                let targets = self.targets(field, items, kinds, constraint, owner);
+                if items.len() != 1 || targets.len() != 1 {
+                    self.network_broken = true;
+                }
+                if items.len() > 1 {
+                    self.err(
+                        Code::InvalidClause,
+                        items[1].span,
+                        "`partOf` takes one network",
+                    );
+                } else if let Some((Node::Network(parent), _)) = targets.first() {
+                    self.model.networks[n.index()].part_of = Some(*parent);
+                }
+            }
+            (Node::Link(l), "between") => {
+                let targets = self.targets(field, items, kinds, constraint, owner);
+                let ends: Vec<NetworkId> = targets
+                    .iter()
+                    .filter_map(|(t, _)| match t {
+                        Node::Network(n) => Some(*n),
+                        _ => None,
+                    })
+                    .collect();
+                if items.len() != 2 {
+                    self.err(
+                        Code::InvalidClause,
+                        field.span,
+                        "`between` takes the two networks the link joins",
+                    );
+                }
+                match ends[..] {
+                    [a, b] if items.len() == 2 => {
+                        self.model.links[l.index()].between = Some((a, b));
+                    }
+                    _ => self.network_broken = true,
+                }
+            }
+            (Node::Flow(f), name @ ("from" | "to")) => {
+                let targets = self.targets(field, items, kinds, constraint, owner);
+                if items.len() != 1 {
+                    self.err(
+                        Code::InvalidClause,
+                        field.span,
+                        format!("`{name}` takes one component or network"),
+                    );
+                }
+                let end = match targets.first() {
+                    Some((Node::Component(c), _)) if items.len() == 1 => {
+                        Some(Endpoint::Component(*c))
+                    }
+                    Some((Node::Network(n), _)) if items.len() == 1 => Some(Endpoint::Network(*n)),
+                    _ => None,
+                };
+                if end.is_none() {
+                    self.network_broken = true;
+                }
+                let flow = &mut self.model.flows[f.index()];
+                if name == "from" {
+                    flow.from = end;
+                } else {
+                    flow.to = end;
+                }
+            }
+            (Node::Scenario(s), name @ ("fails" | "destroys")) => {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
+                    let basic = match target {
+                        Node::Domain(d) => Basic::Domain(d),
+                        Node::Component(c) => Basic::Component(c),
+                        Node::Network(n) if self.model.network(n).has_event() => Basic::Network(n),
+                        Node::Network(n) => {
+                            // Without a figure a network has no event of its own to fail.
+                            let message = format!(
+                                "network `{}` has no `sla`, `estimate`, `mtbf` or `mttr`, so it has no event of its own and `{name}` cannot stop it; name the domain it is in",
+                                self.model.network(n).name
+                            );
+                            self.err(Code::VacuousScenario, item.name.span, message);
+                            continue;
+                        }
+                        Node::Link(l) => Basic::Link(l),
+                        _ => continue,
+                    };
+                    let scenario = &mut self.model.scenarios[s.index()];
+                    // A destroyed event is down too.
+                    if !scenario.fails.contains(&basic) {
+                        scenario.fails.push(basic);
+                    }
+                    if name == "destroys" && !scenario.destroys.contains(&basic) {
+                        scenario.destroys.push(basic);
+                    }
+                }
+            }
+            (Node::Scenario(s), "corrupts") => {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
+                    let Node::Role(r) = target else { continue };
+                    let role = self.model.role(r);
+                    if role.replication.is_none() {
+                        let message = format!(
+                            "`corrupts` needs role `{}` to have a `replication` field",
+                            role.name
+                        );
+                        self.err(Code::InvalidClause, item.name.span, message);
+                    }
+                    let scenario = &mut self.model.scenarios[s.index()];
+                    if !scenario.corrupts.contains(&r) {
+                        scenario.corrupts.push(r);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}

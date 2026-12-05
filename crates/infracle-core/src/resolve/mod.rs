@@ -1,0 +1,226 @@
+//! Name resolution: syntax trees to a typed [`Model`], with a diagnostic for every name,
+//! field, check or reference that does not fit.
+//!
+//! The passes run in this order, so that a mistake is reported where it is made and not again
+//! by a later pass: the names of every file, the types (parents, cycles, merged defaults and
+//! constraints, see [`crate::types`]), the declarations, their relations, and last the checks
+//! and properties.
+
+use crate::diag::{Code, Diagnostic};
+use crate::ids::*;
+use crate::model::*;
+use crate::presets::{self, Module};
+use crate::types::{Registry, Root};
+use infracle_syntax::{self as syntax, Interface, Item, Span, Value};
+use std::collections::{HashMap, HashSet};
+
+/// Parses and resolves a set of `(path, text)` sources into one model. `import` loads the
+/// built-in modules of [`presets::MODULES`].
+pub fn load(sources: Vec<(String, String)>) -> (Model, Vec<Diagnostic>) {
+    load_with(sources, presets::MODULES)
+}
+
+fn syntax_error(e: syntax::ParseError) -> Diagnostic {
+    let code = if e.old_form {
+        Code::OldForm
+    } else {
+        Code::Syntax
+    };
+    Diagnostic::new(code, e.span, e.message)
+}
+
+/// [`load`] with the built-in modules `import` may name given by the caller.
+pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, Vec<Diagnostic>) {
+    let mut model = Model::default();
+    let mut diags = Vec::new();
+    let mut files = Vec::new();
+    for (path, text) in sources {
+        let id = model.sources.add(path, text);
+        let (file, errors) = syntax::parse(id, model.sources.text(id));
+        diags.extend(errors.into_iter().map(syntax_error));
+        files.push(file);
+    }
+    let mut r = Resolver::new(model);
+    r.diags = diags;
+    for file in &files {
+        for import in &file.imports {
+            r.load_module(import, modules);
+        }
+    }
+    let mut consts = Vec::new();
+    for file in &files {
+        for item in &file.items {
+            match item {
+                Item::Interface(i) => r.declare_interface(i, None),
+                Item::Const(c) => r.declare_const(c, &mut consts),
+                Item::Predicate(_) => {}
+            }
+        }
+    }
+    for file in &files {
+        for import in &file.imports {
+            r.bind_imports(import);
+        }
+    }
+    r.resolve_types();
+    for c in &consts {
+        r.build_const(c);
+    }
+    r.check_unused_interfaces();
+    for c in &consts {
+        r.relations(c);
+    }
+    r.check_keeps_source();
+    r.finish_networks();
+    for file in &files {
+        for item in &file.items {
+            match item {
+                Item::Predicate(p) => r.predicate(p),
+                Item::Const(c) if r.properties.contains(&c.id.span) => r.property(c),
+                _ => {}
+            }
+        }
+    }
+    (r.model, r.diags)
+}
+
+struct Resolver {
+    model: Model,
+    diags: Vec<Diagnostic>,
+    first_decl: HashMap<String, Span>,
+    registry: Registry,
+    /// The interfaces to resolve, in the order they were declared.
+    pending: Vec<Pending>,
+    /// The built-in modules some file imports.
+    imported: HashSet<String>,
+    /// The keys of the types a declaration or another interface builds on.
+    used: HashSet<String>,
+    /// The type of each declaration, by name, for the types a relation asks for.
+    node_types: HashMap<String, String>,
+    /// Names declared with a type that cannot be used. A reference to one says nothing more.
+    poisoned: HashSet<String>,
+    /// Names an `import` asked for and did not get. Its error is the only one for the name.
+    failed_imports: HashSet<String>,
+    /// The declarations whose type is `Property`, by the span of their name.
+    properties: HashSet<Span>,
+    /// A field the network checks read (`routes`, `partOf`, `between`, `from`, `to`) had an
+    /// error. The paths of the flows are not searched then.
+    network_broken: bool,
+    /// The declaration that wrote each `terraform` address first.
+    terraform_seen: HashMap<String, String>,
+    /// The components that write `keepsSource` or `passthrough`, with the field and the span of
+    /// its name: they apply to a relay only, which is known once the relations are read.
+    keeps_source: Vec<(ComponentId, &'static str, Span)>,
+}
+
+#[derive(Clone)]
+struct Pending {
+    key: String,
+    decl: Interface,
+    /// The built-in module the interface belongs to. `None` for one of the model's files.
+    module: Option<String>,
+}
+
+/// What a declaration's fields are once its type's defaults are laid under them.
+#[derive(Default)]
+struct Fields {
+    map: HashMap<String, Slot>,
+}
+
+struct Slot {
+    name_span: Span,
+    value: Value,
+    /// The interface that supplied the value, for a default or a literal constraint.
+    origin: Option<String>,
+}
+
+impl Fields {
+    fn get(&self, name: &str) -> Option<&Slot> {
+        self.map.get(name)
+    }
+
+    fn put(&mut self, name: &str, name_span: Span, value: Value, origin: Option<String>) {
+        self.map.insert(
+            name.to_string(),
+            Slot {
+                name_span,
+                value,
+                origin,
+            },
+        );
+    }
+}
+
+/// The level word that names network partitions in `.over("partition")`, so a domain cannot
+/// use it.
+const PARTITION: &str = "partition";
+
+/// The spellings of the earlier notation, and what replaced them.
+const OLD_FIELDS: [(&str, &str); 8] = [
+    ("max_repair", "maxRepair"),
+    ("backup_interval", "backupInterval"),
+    ("max_restore", "maxRestore"),
+    ("max_lag", "maxLag"),
+    ("max_outages", "maxOutages"),
+    ("max_detection", "maxDetection"),
+    ("backs_up", "backsUp"),
+    ("as_of", "asOf"),
+];
+const OLD_CHECKS: [(&str, &str); 3] = [
+    ("meets_rto", "meetsRto"),
+    ("meets_rpo", "meetsRpo"),
+    ("single_active", "singleActive"),
+];
+
+fn old_name(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    table
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map(|(_, new)| *new)
+}
+
+fn field_names(root: Root) -> String {
+    root.fields()
+        .iter()
+        .filter(|f| !f.interface_only)
+        .map(|f| f.name)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl Resolver {
+    fn err(&mut self, code: Code, span: Span, message: impl Into<String>) {
+        self.diags.push(Diagnostic::new(code, span, message));
+    }
+
+    fn new(model: Model) -> Self {
+        Resolver {
+            model,
+            diags: Vec::new(),
+            first_decl: HashMap::new(),
+            registry: Registry::with_builtins(),
+            pending: Vec::new(),
+            imported: HashSet::new(),
+            used: HashSet::new(),
+            node_types: HashMap::new(),
+            poisoned: HashSet::new(),
+            failed_imports: HashSet::new(),
+            properties: HashSet::new(),
+            network_broken: false,
+            terraform_seen: HashMap::new(),
+            keeps_source: Vec::new(),
+        }
+    }
+}
+
+mod args;
+mod checks;
+mod declarations;
+mod fields;
+mod modules;
+mod properties;
+mod relations;
+mod routing;
+#[cfg(test)]
+mod tests;
+mod types;

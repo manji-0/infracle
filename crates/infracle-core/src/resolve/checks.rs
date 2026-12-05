@@ -1,0 +1,265 @@
+use super::{old_name, Resolver, OLD_CHECKS};
+use crate::diag::Code;
+use crate::model::*;
+use crate::types::Root;
+use infracle_syntax::{Arg, Call, Predicate, Span};
+
+/// The network the attacker of a `resistsCompromise` without `.from` starts on.
+const INTERNET: &str = "Internet";
+
+/// The forms of a property.
+const FORMS: [&str; 3] = ["singleActive", "always", "recovers"];
+
+impl Resolver {
+    pub(super) fn predicate(&mut self, p: &Predicate) {
+        let call = &p.call;
+        let name = call.name.name.as_str();
+        if let Some(new) = old_name(&OLD_CHECKS, name) {
+            self.err(
+                Code::OldForm,
+                call.name.span,
+                format!("`{name}` is now written `{new}`"),
+            );
+            return;
+        }
+        let (arity, methods): (usize, &[(&str, usize)]) = match name {
+            "survives" | "meetsRto" | "meetsRpo" => (2, &[]),
+            "tolerates" => (2, &[("over", 1)]),
+            "resistsCompromise" => (2, &[("from", 1)]),
+            _ if FORMS.contains(&name) => {
+                self.err(
+                    Code::UnknownPredicate,
+                    call.name.span,
+                    format!(
+                        "`{name}` is a property form; write it as `holds: {name}(...)` of a `Property`"
+                    ),
+                );
+                return;
+            }
+            _ => {
+                self.err(
+                    Code::UnknownPredicate,
+                    call.name.span,
+                    format!(
+                        "unknown check `{name}`; expected survives, meetsRto, meetsRpo, tolerates or resistsCompromise"
+                    ),
+                );
+                return;
+            }
+        };
+        if !self.arity(call, arity) {
+            return;
+        }
+        for m in &p.chain {
+            match methods.iter().find(|(n, _)| *n == m.name.name) {
+                None => self.err(
+                    Code::UnknownMethod,
+                    m.name.span,
+                    format!("`{name}` has no method `.{}`", m.name.name),
+                ),
+                Some(&(_, n)) => {
+                    self.arity(m, n);
+                }
+            }
+        }
+        match name {
+            "meetsRpo" => {
+                if let (Some(Node::Service(service)), Some(Node::Scenario(scenario))) = (
+                    self.node(&call.args[0], &[Root::Service]),
+                    self.node(&call.args[1], &[Root::Scenario]),
+                ) {
+                    if self.model.service(service).rpo_hours.is_none() {
+                        self.err(
+                            Code::InvalidClause,
+                            p.span,
+                            format!(
+                                "`meetsRpo` needs service `{}` to have an `rpo` field",
+                                self.model.service(service).name
+                            ),
+                        );
+                    } else {
+                        self.model.assertions.push(Assertion::MeetsRpo {
+                            service,
+                            scenario,
+                            span: p.span,
+                        });
+                    }
+                }
+            }
+            "meetsRto" => {
+                if let (Some(Node::Service(service)), Some(Node::Scenario(scenario))) = (
+                    self.node(&call.args[0], &[Root::Service]),
+                    self.node(&call.args[1], &[Root::Scenario]),
+                ) {
+                    if self.model.service(service).rto_hours.is_none() {
+                        self.err(
+                            Code::InvalidClause,
+                            p.span,
+                            format!(
+                                "`meetsRto` needs service `{}` to have an `rto` field",
+                                self.model.service(service).name
+                            ),
+                        );
+                    } else {
+                        self.model.assertions.push(Assertion::MeetsRto {
+                            service,
+                            scenario,
+                            span: p.span,
+                        });
+                    }
+                }
+            }
+            "resistsCompromise" => self.resists_compromise(p),
+            "survives" => {
+                if let (Some(subject), Some(Node::Scenario(scenario))) = (
+                    self.subject(&call.args[0]),
+                    self.node(&call.args[1], &[Root::Scenario]),
+                ) {
+                    self.model.assertions.push(Assertion::Survives {
+                        subject,
+                        scenario,
+                        span: p.span,
+                    });
+                }
+            }
+            _ => {
+                let subject = self.subject(&call.args[0]);
+                let n = match &call.args[1] {
+                    Arg::Num { text, .. } if !text.contains('.') => text.parse::<u32>().ok(),
+                    _ => None,
+                };
+                if n.is_none() {
+                    self.err(
+                        Code::WrongKind,
+                        call.args[1].span(),
+                        "`tolerates` takes a whole number of failures",
+                    );
+                }
+                let over = p
+                    .chain
+                    .iter()
+                    .find(|c| c.name.name == "over" && c.args.len() == 1)
+                    .and_then(|c| self.level_arg(&c.args[0]));
+                if let (Some(subject), Some(n)) = (subject, n) {
+                    if let Some((level, span)) = &over {
+                        if !self.has_level(level) {
+                            self.err(
+                                Code::UnknownReference,
+                                *span,
+                                format!("no domain declares level `{level}`"),
+                            );
+                        }
+                    }
+                    self.model.assertions.push(Assertion::Tolerates {
+                        subject,
+                        n,
+                        over: over.map(|(level, _)| level),
+                        span: p.span,
+                    });
+                }
+            }
+        }
+    }
+
+    /// `resistsCompromise(T, n).from(N)` (docs/compromise.md): `T` a component or a role, `n` a
+    /// whole number, `N` a network, `Internet` when `.from` is left out.
+    fn resists_compromise(&mut self, p: &Predicate) {
+        let call = &p.call;
+        let target = match self.node(&call.args[0], &[Root::Component, Root::Role]) {
+            Some(Node::Component(c)) => Some(Asset::Component(c)),
+            Some(Node::Role(r)) => Some(Asset::Role(r)),
+            _ => None,
+        };
+        let n = match &call.args[1] {
+            Arg::Num { text, .. } if !text.contains('.') => text.parse::<u32>().ok(),
+            _ => None,
+        };
+        if n.is_none() {
+            self.err(
+                Code::WrongKind,
+                call.args[1].span(),
+                "`resistsCompromise` takes a whole number of compromised components",
+            );
+        }
+        let froms: Vec<&Call> = p.chain.iter().filter(|c| c.name.name == "from").collect();
+        if let Some(second) = froms.get(1) {
+            self.err(
+                Code::InvalidClause,
+                second.name.span,
+                "`.from` is given twice",
+            );
+            return;
+        }
+        let origin = match froms.first() {
+            Some(from) if from.args.len() == 1 => {
+                match self.node(&from.args[0], &[Root::Network]) {
+                    Some(Node::Network(net)) => Some(net),
+                    _ => return,
+                }
+            }
+            Some(_) => return,
+            None => match self.model.lookup(INTERNET) {
+                Some(Node::Network(net)) => Some(net),
+                _ => {
+                    self.err(
+                        Code::NoAttackerOrigin,
+                        p.span,
+                        format!(
+                            "`resistsCompromise` without `.from` puts the attacker on the network `{INTERNET}`, and no network is named so; declare it or write `.from(Network)`"
+                        ),
+                    );
+                    None
+                }
+            },
+        };
+        if let (Some(target), Some(n), Some(origin)) = (target, n, origin) {
+            self.model.compromise.push(CompromiseCheck {
+                target,
+                n,
+                origin,
+                span: p.span,
+            });
+        }
+    }
+
+    /// Whether some domain has this level, which its type decides.
+    pub(super) fn has_level(&self, level: &str) -> bool {
+        self.model
+            .domains
+            .iter()
+            .any(|d| d.level.as_deref() == Some(level))
+    }
+
+    /// The level a `.over("...")` names, with where it is written. A bare word is the earlier
+    /// form.
+    pub(super) fn level_arg(&mut self, arg: &Arg) -> Option<(String, Span)> {
+        match arg {
+            Arg::Str { text, span } => Some((text.clone(), *span)),
+            Arg::Ident(i) => {
+                self.err(
+                    Code::OldForm,
+                    i.span,
+                    format!("a level is a string; write `.over(\"{}\")`", i.name),
+                );
+                None
+            }
+            other => {
+                self.err(
+                    Code::WrongKind,
+                    other.span(),
+                    "`.over` takes a level name in quotes, such as `.over(\"zone\")`",
+                );
+                None
+            }
+        }
+    }
+
+    /// The first argument of `survives` and `tolerates`: a service or a flow.
+    fn subject(&mut self, arg: &Arg) -> Option<Subject> {
+        match self.node(arg, &[Root::Service, Root::Flow])? {
+            Node::Service(s) => Some(Subject::Service(s)),
+            Node::Flow(f) => Some(Subject::Flow(f)),
+            _ => None,
+        }
+    }
+}
