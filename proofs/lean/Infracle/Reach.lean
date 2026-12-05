@@ -15,8 +15,9 @@ set matters to its callers.
 `Game` is the compromise search of `crates/infracle-core/src/compromise.rs` with the moves left
 abstract. A position may own a component (`Position::Owned(c)`). The moves out of a position do
 not read which components may be taken over; only entering an owned position does
-(`Game.enter`), as in the Rust `closure`. Routes, firewalls, relays and channels all live inside
-`moves`.
+(`Game.enter`), as in the Rust `closure`. Routes, firewalls and relays live inside `moves`. S3
+channels are not in the Rust code yet; by docs/compromise.md they depend only on the position,
+so they fit inside `moves` too.
 -/
 
 namespace Infracle
@@ -339,6 +340,37 @@ theorem minimal_owned_in_closure_all [DecidableEq C] {hit : P → Bool} {o : P}
   · obtain ⟨p, _, hp⟩ := List.any_eq_true.1 hany
     rw [Bool.and_eq_true] at hp
     exact ⟨p, hp.1, of_decide_eq_true hp.2⟩
+
+/-- **Pruning keeps every verdict.** Let `U` hold `A` (in Rust, every compromisable component)
+and `K` hold every component owned at a position reached under `U` (the candidates). If taking
+over `A` breaks the target, so does taking over only the members of `A` in `K`: no set outside
+the candidates is needed to find the smallest breaking set. -/
+theorem breaks_restrict {hit : P → Bool} {o : P} (ho : o ∈ g.univ) {A U K : C → Bool}
+    (hAU : ∀ c, A c = true → U c = true)
+    (hK : ∀ p c, g.reach U o p = true → g.owned p = some c → K c = true)
+    (h : g.breaks hit A o = true) : g.breaks hit (fun c => A c && K c) o = true := by
+  have hreach : ∀ p, Reach g.moves (g.enter A) o p →
+      Reach g.moves (g.enter fun c => A c && K c) o p := by
+    intro p hp
+    induction hp with
+    | refl => exact .refl
+    | @step u v hu hv hokv ih =>
+      refine .step ih hv ?_
+      have hU : g.reach U o v = true :=
+        (g.reach_iff ho).2 (Reach.mono (g.enter_mono hAU) (.step hu hv hokv))
+      unfold enter at hokv ⊢
+      split
+      · rename_i c hc
+        rw [hc] at hokv
+        have hA : A c = true := hokv
+        show (A c && K c) = true
+        rw [hA, hK v c hU hc]
+        rfl
+      · rfl
+  obtain ⟨p, hp, hr⟩ := List.any_eq_true.1 h
+  rw [Bool.and_eq_true] at hr
+  refine List.any_eq_true.2 ⟨p, hp, Bool.and_eq_true _ _ ▸ ⟨?_, hr.2⟩⟩
+  exact (g.reach_iff ho).2 (hreach p ((g.reach_iff ho).1 hr.1))
 
 /-- The predicate `minimal_sets` is handed: candidate indices `S` (into `cand`) break the
 target. It is upward closed, so `Minimal.pred_iff_covered` applies to it. -/

@@ -46,3 +46,4 @@ elab "#check_axioms " ids:ident* : command => do
 #check_axioms Infracle.Game.breaks_mono
 #check_axioms Infracle.Game.minimal_owned_in_closure_all
 #check_axioms Infracle.Game.breaksIdx_upClosed
+#check_axioms Infracle.Game.breaks_restrict
