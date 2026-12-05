@@ -15,6 +15,12 @@
 
 加えて、最小カットセットを大きさの昇順に列挙する手順が頼る補題も証明しました。サービスを止める故障集合の全体は、上に閉じています。
 
+[ロードマップ F2](../../docs/roadmap.md#f2-最小集合の列挙と閉包の単調性の証明) で、次の 3 点を加えました。
+
+6. 最小集合を列挙する手順 (`minimal_sets`) は、大きさ k 以下の極小の集合をちょうど返します。`tolerates` と `resistsCompromise` の `met` は、この結果から正しく決まります。
+7. 侵害の閉包は、乗っ取ってよい部品の集合について単調です。
+8. 候補を「すべてを乗っ取ってよいときの閉包に現れる部品」に絞っても、極小の集合を失わず、判定も変わりません。
+
 Mathlib は使いません。Lean 4 の標準ライブラリだけで書いています。
 
 ## ビルドと検査
@@ -42,6 +48,8 @@ lake env lean CheckAxioms.lean      # 主定理ごとに #print axioms を出す
 | [`Infracle/Structure.lean`](./Infracle/Structure.lean) | 2 値の構造関数、性質 1、上方閉包の補題 |
 | [`Infracle/Degraded.lean`](./Infracle/Degraded.lean) | レベルの評価、性質 2 から 5 |
 | [`Infracle/Examples.lean`](./Infracle/Examples.lean) | 小さな回路の判定を `decide` で確かめる例 |
+| [`Infracle/Minimal.lean`](./Infracle/Minimal.lean) | 最小集合の列挙の手順と、性質 6 |
+| [`Infracle/Reach.lean`](./Infracle/Reach.lean) | 頂点を絞った到達、侵害の閉包、性質 7 と 8 |
 | [`CheckAxioms.lean`](./CheckAxioms.lean) | 主定理の公理の検査 |
 
 ## 定義
@@ -157,7 +165,87 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 
 最小カットセットを大きさの昇順に列挙する手順 (`cuts`) は、`stops_upward_closed` に頼ります。すでに見つけたカットセットを含む候補は、ゲートを止めますが最小ではないので、読み飛ばせます。ゲートを止める集合を、大きさ `n` から `n + 1` に広げても、止まったままです。
 
-この補題が言うのは上方閉包だけです。最小カットセットの存在や、列挙が全部を拾うことは、まだ証明していません。
+この補題が言うのは上方閉包だけです。列挙が極小の集合をちょうど返すことは、[最小集合の列挙](#最小集合の列挙)で証明しました。
+
+## 最小集合の列挙
+
+<!-- constrained-by ../../docs/roadmap.md#f2-最小集合の列挙と閉包の単調性の証明 -->
+
+[`Infracle/Minimal.lean`](./Infracle/Minimal.lean) は、Rust の `minimal_sets(n, k, pred)` ([`minimal.rs`](../../crates/infracle-core/src/minimal.rs)) と同じ形の手順 `Minimal.minimalSets n k pred` を定義し、その正しさを証明します。
+
+### 表し方
+
+- **添字の集合**は、`n` 未満の自然数の増加列です。Rust が `pred` に渡す `&[usize]` と同じ形です。証明では、これを `List.range n` の部分列 (`S <+ List.range n`) として扱います。部分集合も部分列 (`T <+ S`) です。2 つの読み方が同じであることは `sublist_range_iff` が示します。
+- **`combos n size`** は、大きさ `size` の組み合わせを辞書順に並べます。先頭を取るものを先に、取らないものを後に並べる再帰です。`mem_combos` が、これが大きさ `size` の添字の集合をちょうど並べることを示します。順序は `decide` の例 (`combos 4 2`) で固定しました。
+- **手順** `minimalSets` は、大きさ `0` から `min k n` までの各大きさについて組み合わせを順にたどり、見つけた集合を含む組み合わせを飛ばし、`pred` を満たすものを足します。含むかどうかの判定 `covered` は Rust と同じく、見つけた集合の各要素が組み合わせに `contains` されるかを見ます。
+- **極小** (`IsMinimal n pred S`) は、`S` が添字の集合で、`pred S` が真で、`pred` を満たす `S` の部分列が `S` 自身だけであることです。
+
+### 定理
+
+| Lean の名前 | 主張 |
+|---|---|
+| `Minimal.mem_minimalSets` | `S ∈ minimalSets n k pred ↔ IsMinimal n pred S ∧ S.length ≤ k`。`pred` に仮定を置かない |
+| `Minimal.covered_minimalSets` | `pred` を満たす大きさ k 以下の添字の集合は、結果のどれかを部分列として含む |
+| `Minimal.exists_small_iff` | `m ≤ k` のとき、結果に大きさ `m` 以下の集合があることと、`pred` を満たす大きさ `m` 以下の添字の集合があることは同値である。`tolerates` と `resistsCompromise` の判定の根拠 |
+| `Minimal.pred_iff_covered` | `pred` が上に閉じていれば (`UpClosed`)、大きさ k 以下の添字の集合で `pred` が真であることと、結果のどれかを含むことは同値である |
+| `Minimal.minimalSets_eq_nil_iff` | 結果が `[[]]` であることと、`pred []` が真であることは同値である |
+| `Minimal.mem_combos` | `combos n size` は、大きさ `size` の添字の集合をちょうど並べる |
+| `Minimal.sublist_range_iff` | `List.range n` の部分列であることと、`n` 未満の増加列であることは同値である |
+
+`mem_minimalSets` と `exists_small_iff` は、`pred` が上に閉じていることを仮定しません。極小を「`pred` を満たす真部分集合がない」と定めると、上方閉包なしでも手順は極小の集合をちょうど返します。上方閉包が要るのは、結果が `pred` 自体を表すこと (`pred_iff_covered`) を言うときです。
+
+証明は、大きさ `s` を処理し終えた時点の不変条件 `Inv` に頼ります。見つけた集合はすべて極小で `s` より小さく、`pred` を満たす `s` より小さい添字の集合は、見つけたどれかを含みます。極小の集合が存在することを別に示す必要はありません。
+
+### Rust との橋
+
+形が同じです。Rust の `minimal_sets` と Lean の `minimalSets` は、大きさの範囲、組み合わせの順序、`covered` の判定、足す条件が 1 行ずつ対応します。組み合わせの作り方だけが違います。Rust は添字の配列を次の組み合わせへ進め、Lean は再帰で列を作ります。どちらも辞書順で、`combos 4 2` の例と Rust のテストが順序を確かめます。
+
+照合もあります。`minimal.rs` のテストは、Rust の結果を総当たりの仕様と比べます。総当たりは「`pred` を満たし、`pred` を満たす真部分集合がない、大きさ k 以下の集合を、大きさと辞書順に並べたもの」で、`IsMinimal` と同じ定義です。ランダムな上に閉じた述語に加え、定理が上方閉包を仮定しないので、ランダムな任意の述語でも比べます。`k` は `n` を超える値まで動かします。
+
+## 侵害の閉包
+
+<!-- constrained-by ../../docs/compromise.md#計算 -->
+
+[`Infracle/Reach.lean`](./Infracle/Reach.lean) は、頂点を絞った到達と、侵害の閉包 ([compromise.rs](../../crates/infracle-core/src/compromise.rs) の `closure`) の単調性を証明します。
+
+### 頂点を絞った到達
+
+有限のグラフを、後続の関数 `succ : V → List V` と、すべての後続を含む頂点の列 `univ` で表します。`Graph.Reach succ ok s v` は、`s` から、`ok` を通る頂点にだけ入って `v` に着けることです。始点は `ok` によらず着いています。Rust の `closure` も、始点の `Origin` を絞りません。
+
+`Graph.closure succ ok univ s` は、同じ集合を不動点として計算します。`{s}` から始め、`ok` を通り、集合の中に前の頂点を持つ頂点を足すことを、`univ.length` 回繰り返します。結果は `V → Bool` の所属関数です。各回で不動点に達していなければ `univ` の頂点が 1 つ以上増えるので、`univ.length` 回で不動点に達します (`closure_fixed`)。
+
+### 足場のゲーム
+
+`Game P C` は、足場 `P` と部品 `C` の上の探索です。
+
+- `moves p` は、`p` から 1 手で着ける足場です。乗っ取ってよい部品の集合を引数に取りません。経路、ファイアウォール、中継 (`keepsSource`、`passthrough`) は、すべて `moves` の中にあり、具体的には定義しません。S3 のチャネルは、この commit の Rust にはまだありません。[チャネルの規則](../../docs/compromise.md#チャネルの規則)では、送れる者と配られる者は足場だけで決まり、乗っ取ってよい部品の集合を読まないので、チャネルの手も `moves` に入ります。
+- `owned p = some c` は、`p` が `Position::Owned(c)` であることです。
+- `enter allowed q` は、`q` に入ってよいかです。`owned q = some c` なら `allowed c`、そうでなければ真です。Rust の `closure` の絞り込みと同じです。
+- `reach allowed o` は `Graph.closure moves (enter allowed) univ o`、`breaks hit allowed o` は着いた足場のどれかが標的に `hit` することです。`hit` も `allowed` を引数に取りません。Rust の `hits` と同じです。
+
+`allowed` を読むのは `enter` だけで、`moves` と `hit` は読みません。この形が、単調性の仮定そのものです。
+
+### 定理
+
+| Lean の名前 | 主張 |
+|---|---|
+| `Graph.Reach.mono` | `ok ≤ ok'` なら、`ok` で着ける頂点は `ok'` でも着ける |
+| `Graph.closure_iff` | 始点とすべての後続が `univ` にあれば、`closure` の所属は `Reach` と同値である |
+| `Graph.closure_mono` | `ok ≤ ok'` なら、`closure` も単調である。グラフに仮定を置かない |
+| `Game.reach_iff` | 侵害の閉包は、`enter allowed` で絞った `Reach` と同値である |
+| `Game.reach_mono` | 乗っ取ってよい部品を増やしても、着ける足場は減らない |
+| `Game.breaks_mono` | 乗っ取ってよい部品を増やしても、標的に届くことは変わらない |
+| `Game.breaks_restrict` | `A ⊆ U` で、`K` が `U` の閉包に `Owned` として現れる部品をすべて含むとき、`A` で標的に届くなら、`A ∩ K` でも届く。Rust では `U` は乗っ取れる部品のすべて、`K` は候補である。候補の外の部品を使う集合は、候補に絞っても届くので、判定 (`exists_small_iff`) は候補の上だけで正しい |
+| `Game.minimal_owned_in_closure_all` | 極小の侵害集合 (`MinimalBreak`) の部品は、すべてを乗っ取ってよいときの閉包のどこかで `Owned` として現れる |
+| `Game.breaksIdx_upClosed` | 候補の列 `cand` の添字の集合 `S` に対する述語「`S` の部品を乗っ取ってよければ標的に届く」は、上に閉じている |
+
+`minimal_owned_in_closure_all` の証明は次のとおりです。極小の集合 `A` の部品 `c` が、すべてを許した閉包のどこにも `Owned` として現れないとします。`A` で着ける足場は、単調性から、すべてを許しても着けます。だから `A` で着ける道は `Owned(c)` に入りません。`A` から `c` を除いても、同じ道で同じ足場に着き、標的に届きます。これは `A` の極小性に反します。
+
+`breaksIdx_upClosed` は、`compromise.rs` が `minimal_sets` に渡す述語が上に閉じていることを示します。したがって `Minimal.pred_iff_covered` がそのまま使えます。
+
+### Rust との橋
+
+`compromise.rs` の `closure` は、深さ優先の探索で、`seen` に足場を集めます。Lean の `closure` は、同じ集合を不動点として計算します。2 つが同じ集合を返すことは、文章での議論です。どちらも `Reach` の集合を返し、Lean の側は `closure_iff` で証明しました。呼び出し側は集合しか使いません (標的に届くか、`Owned` の部品を候補にするか)。
 
 ## 例
 
@@ -178,8 +266,12 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 - **モデルから回路を作る変換。** 名前解決、`--basis sla` での崩し方、`Failover` ゲートの読み替えは定義していません。上のノードとゲートの対応表は文章です。
 - **`Failover` ゲート。** 静的な検査は `Failover` を `AtLeast { k: needs }` として読みます。この証明はその読み方の後の回路を扱います。時相の検査が `Failover` を状態として読む部分は P3 の範囲です。
 - **確率と BDD。** 稼働率の計算、BDD への変換の正しさは扱いません。構造関数が単調であることだけを示します。
-- **カットセット列挙の完全性。** 上方閉包だけを証明しました。
 - **`degraded` の意味づけが設計に合っているか。** 証明するのは、レベルの定義が 2 つの構造関数と整合することです。soft の先が `degraded` のとき依存元も `degraded` にする、`up` に `m` 個を求める、といった選択が運用で正しいかは、この証明の外です。
 - **`needs` がメンバー数を超える回路。** `atLeast 3 0 [a, b]` は常に `down` で、定理はこの回路にも成り立ちます。`RoleUnderfilled` のような静的検査は Rust の仕事です。同じく、`m` がメンバー数を超えるロールは `up` になれません。
 - **評価の速さ。** `Circuit.eval` は、共有されたゲートを参照のたびに評価し直します。証明のための定義で、評価器ではありません。評価器は Rust にあります。例を `decide +kernel` で確かめるのは、このためです。
+- **侵害の 1 手の中身。** 経路、ファイアウォール、中継が運ぶ送信元は `Game.moves` の中にあり、定義していません。`moves` と `hits` が乗っ取ってよい部品の集合を読まないことは、Rust を読んで確かめた事実で、定理ではありません。チャネルは Rust にまだなく、文書の規則から `moves` に入ると判断しました。
+- **集合の大きさ。** `breaks_restrict` は `A ∩ K ⊆ A` を言いますが、部品の集合を `C → Bool` で表すので、大きさは数えません。「部分集合は大きくない」ことは文章での議論です。
+- **深さ優先の探索と不動点が同じ集合を返すこと。** 文章での議論です。[侵害の閉包](#侵害の閉包)を参照してください。
+- **添字と部品の対応。** Rust は候補の部品を名前の順に並べ、添字の集合を部品の集合に写し、結果を名前の順に並べ直します。この並べ替えは定義していません。`breaksIdx_upClosed` は、添字の上の述語が上に閉じていることだけを示します。
+- **カットセットの述語。** `analysis.rs` の `cut_sets` が `minimal_sets` に渡す述語 (候補の事象が故障すればサービスが止まる) が上に閉じていることは、回路の上では `stops_upward_closed` です。Rust の候補の列から回路の故障集合への写像は定義していません。
 - **信頼の基盤。** Lean のカーネルと、標準の公理 `propext` と `Quot.sound` です。
