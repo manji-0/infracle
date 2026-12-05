@@ -33,3 +33,59 @@ pub fn minimal_sets(
     }
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small deterministic generator; the tests need no more than this.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            self.0 >> 33
+        }
+    }
+
+    fn mask(set: &[usize]) -> u32 {
+        set.iter().fold(0, |m, &i| m | 1 << i)
+    }
+
+    /// Every subset (as a mask) of at most `k` of `n` candidates satisfying `pred`, none with a
+    /// satisfying proper subset, ordered by size and then lexicographically by indices.
+    fn brute(n: usize, k: usize, pred: &dyn Fn(u32) -> bool) -> Vec<Vec<usize>> {
+        let mut sets: Vec<Vec<usize>> = (0u32..1 << n)
+            .filter(|&m| m.count_ones() as usize <= k && pred(m))
+            .filter(|&m| (0u32..1 << n).all(|s| s == m || s & m != s || !pred(s)))
+            .map(|m| (0..n).filter(|&i| m >> i & 1 == 1).collect())
+            .collect();
+        sets.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+        sets
+    }
+
+    #[test]
+    fn matches_brute_force_on_random_upward_closed_predicates() {
+        let mut rng = Lcg(7);
+        for n in 0..=8usize {
+            for _ in 0..40 {
+                let generators: Vec<u32> = (0..rng.next() % 5)
+                    .map(|_| (rng.next() as u32) & ((1 << n) - 1))
+                    .collect();
+                let pred = |m: u32| generators.iter().any(|&g| g & !m == 0);
+                for k in 0..=n {
+                    let got = minimal_sets(n, k, |s| pred(mask(s)));
+                    assert_eq!(got, brute(n, k, &pred), "n={n} k={k} gens={generators:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_predicate_that_holds_for_the_empty_set_gives_only_it() {
+        assert_eq!(minimal_sets(4, 3, |_| true), vec![Vec::<usize>::new()]);
+    }
+}
