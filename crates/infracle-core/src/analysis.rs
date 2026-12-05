@@ -8,6 +8,7 @@ use crate::circuit::{covered_by_contract, Basis, Circuit, Gate, SoftMode};
 use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::{service_loss, stopped_events, Loss, ServiceLoss};
+use crate::minimal::minimal_sets;
 use crate::model::{Assertion, Model, Node};
 use crate::num::Ratio;
 use crate::recovery::{judge, Judgement, Recovery};
@@ -682,29 +683,7 @@ impl<'m> Analysis<'m> {
             let down = |e: EventId| set.iter().any(|&i| candidates[i].1 == e);
             !bdd.eval(root, &|e| !down(e))
         };
-        let mut cuts: Vec<Vec<usize>> = Vec::new();
-        if stops(&[]) {
-            return Ok(vec![Vec::new()]);
-        }
-        for size in 1..=max_size.min(candidates.len()) {
-            let mut combo: Vec<usize> = (0..size).collect();
-            loop {
-                let covered = cuts.iter().any(|c| c.iter().all(|i| combo.contains(i)));
-                if !covered && stops(&combo) {
-                    cuts.push(combo.clone());
-                }
-                let Some(at) = (0..size)
-                    .rev()
-                    .find(|&i| combo[i] < candidates.len() - (size - i))
-                else {
-                    break;
-                };
-                combo[at] += 1;
-                for j in at + 1..size {
-                    combo[j] = combo[j - 1] + 1;
-                }
-            }
-        }
+        let cuts = minimal_sets(candidates.len(), max_size, stops);
         Ok(cuts
             .into_iter()
             .map(|c| c.into_iter().map(|i| candidates[i].0).collect())

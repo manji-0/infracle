@@ -9,6 +9,7 @@
 
 use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
+use crate::minimal::minimal_sets;
 use crate::model::*;
 use crate::network::{ancestors_or_self, reaching};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -229,19 +230,14 @@ impl<'m> Attack<'m> {
             })
             .collect();
         candidates.sort_by(|a, b| model.component(*a).name.cmp(&model.component(*b).name));
-        let mut found: Vec<Vec<ComponentId>> = Vec::new();
-        for size in 0..=limit.min(candidates.len()) {
-            let mut chosen = Vec::with_capacity(size);
-            self.subsets(
-                &candidates,
-                0,
-                size,
-                &mut chosen,
-                &mut found,
-                target,
-                origin,
-            );
-        }
+        let mut found: Vec<Vec<ComponentId>> = minimal_sets(candidates.len(), limit, |set| {
+            let allowed: HashSet<ComponentId> = set.iter().map(|&i| candidates[i]).collect();
+            let positions = self.closure(origin, &allowed);
+            positions.iter().any(|p| self.hits(p, target))
+        })
+        .into_iter()
+        .map(|set| set.into_iter().map(|i| candidates[i]).collect())
+        .collect();
         let name = |c: &ComponentId| model.component(*c).name.as_str();
         for set in &mut found {
             set.sort_by(|a, b| name(a).cmp(name(b)));
@@ -252,40 +248,6 @@ impl<'m> Attack<'m> {
                 .then_with(|| a.iter().map(name).cmp(b.iter().map(name)))
         });
         found
-    }
-
-    /// Tries every set of `size` components from `candidates[from..]` added to `chosen`, in
-    /// order, skipping those that hold a set already found.
-    #[allow(clippy::too_many_arguments)]
-    fn subsets(
-        &mut self,
-        candidates: &[ComponentId],
-        from: usize,
-        size: usize,
-        chosen: &mut Vec<ComponentId>,
-        found: &mut Vec<Vec<ComponentId>>,
-        target: Asset,
-        origin: NetworkId,
-    ) {
-        if chosen.len() == size {
-            if found.iter().any(|f| f.iter().all(|c| chosen.contains(c))) {
-                return;
-            }
-            let allowed: HashSet<ComponentId> = chosen.iter().copied().collect();
-            let positions = self.closure(origin, &allowed);
-            if positions.iter().any(|p| self.hits(p, target)) {
-                found.push(chosen.clone());
-            }
-            return;
-        }
-        for i in from..candidates.len() {
-            if candidates.len() - i < size - chosen.len() {
-                break;
-            }
-            chosen.push(candidates[i]);
-            self.subsets(candidates, i + 1, size, chosen, found, target, origin);
-            chosen.pop();
-        }
     }
 
     /// Every position the attacker reaches from `origin` when it may take over exactly the
