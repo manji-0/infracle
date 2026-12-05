@@ -48,12 +48,12 @@
 
 回路は、基底ごとに 1 つ作ります。読み方は評価のときに `Mode` で選びます (Lean の `Mode.core` と `Mode.full`)。
 
-- `And` の辺は soft かどうかを持ちます。`AtLeast` と `Failover` は余裕の台数 `spare` を持ちます。`spare` は、言語がまだ設定しないので常に 0 です。同じ目標への辺が hard と soft の両方にあれば、hard の 1 本にまとめます。
+- `And` の辺は soft かどうかを持ちます。`AtLeast` と `Failover` は余裕の台数 `spare` を持ちます。`spare` は、ロールの `degradedBelow: m` から `m - needs` として決まり、項目がなければ 0 です。同じ目標への辺が hard と soft の両方にあれば、hard の 1 本にまとめます。
 - `Mode::Core` は soft の辺を読まず、`AtLeast` に `k` 台を求めます。`Mode::Full` は soft の辺も hard と同じに読み、`k + spare` 台を求めます。
 - `Basis::Sla` では、`sla` を持つコンポーネント、ロール、ネットワーク、回線を畳みます。コンポーネントは自身の `Event` と `requires` だけになり、配置のドメインを外します。ロールはメンバーの代わりに 1 つの `Event` (ロールの事象) になります。`requires` の先は外しません。
 - 同じ形のゲートは 1 つにまとめます。共有された依存は 1 つのゲートを指すので、2 回数えません。
 
-`Failover` の静的な読みは `AtLeast { k: needs }` と同じです。`FailoverNeedsOne` の検査があるので、`needs` は常に 1 です。k はゲート自身が持ちます (`Failover { k, .. }`)。`role` と `primary` は、`RoleOverride` と時相の検査、切替の計算だけが読みます。Lean では `Gate.failover_static` が、この同じ読みを構造関数とレベルの両方について証明します。時相の検査だけが、この読みを状態で置き換えます ([時相性質](#時相性質))。
+`Failover` の静的な読みは `AtLeast { k: needs, spare }` と同じです。`FailoverNeedsOne` の検査があるので、`needs` は常に 1 です。k はゲート自身が持ちます (`Failover { k, .. }`)。`role` と `primary` は、`RoleOverride` と時相の検査、切替の計算だけが読みます。Lean では `Gate.failover_static` が、この同じ読みを構造関数とレベルの両方について証明します。時相の検査だけが、この読みを状態で置き換えます ([時相性質](#時相性質))。
 
 **手順と頼る性質。** `Circuit::eval` は、`Mode` の読み方でゲートをメモ付きで再帰的に評価します。どのゲートも入力について単調なので、構造関数は `F` について単調です。`F ⊆ G` で `up(n, G)` なら `up(n, F)` です。単調性は、カットセット、`tolerates`、RTO の挟み込み、重要度が 0 以上であることの前提です。
 

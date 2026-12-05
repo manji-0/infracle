@@ -45,7 +45,7 @@ const AppTier: Role = { label: "注文 API", needs: 1, degradedBelow: 2 }
 - SLO 判定は `Mode::Core` の読み方のままです。縮退はサービスが動いている状態なので、SLO の停止には数えません。
 - `--basis sla` で `sla` を持つロールは 1 つの事象に畳まれるので、`degradedBelow` を読めません。黙って `up` と答えず、`DegradedBelowUnderSla` の警告を出します。どの検査も読まない項目を知らせる点で `UnusedBackupClause` と同じ種類なので、警告です。`UnusedBackupClause` は基底に依らないので `check` が出します。この警告は基底に依るので、`PerfectSla` と同じく、レベルを読む `avail`、`impact`、`verify` が `--basis sla` のときに出します。サービスの回路が畳まれたロールを読まなければ出しません。`degradedBelow` が `needs` と等しいロールも、失う余裕がないので出しません。
 
-**判定は変わりません。** `degraded` は `survives` で met です。`up` を求める表明はないので、`degradedBelow` を書いても met と unmet は 1 つも入れ替わりません。変わるのは、`survives` が出すレベルと、`avail` の `fully up` の確率です。冗長を失ったことを判定で止めたい場合は、`up` を求める表明を別に足す必要があります。それはこの段の範囲外です。
+**判定は変わりません。** `degraded` は `survives` で met です。`up` を求める表明はないので、`degradedBelow` を書いても met と unmet は 1 つも入れ替わりません。変わるのは次の 3 つです。`survives` が出すレベル、`avail` の `fully up` の確率、`impact` の影響範囲の表の `degraded` の列です。影響範囲の表は、事象 1 つだけを故障させた `survives` と同じ判定なので、余裕を失わせる事象の行に、そのサービスが `degraded` として現れます。冗長を失ったことを判定で止めたい場合は、`up` を求める表明を別に足す必要があります。それはこの段の範囲外です。
 
 時相の探索器 (P3) は、レベルを読みません。フェイルオーバーの状態遷移とレベルを組み合わせるには、Lean の定義に `Failover` の状態を足す必要があるからです。
 
