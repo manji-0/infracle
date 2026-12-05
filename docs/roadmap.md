@@ -248,12 +248,12 @@ F0、FD、FB は最初に、並行して進めます。F4 は FB を待ちます
 
 ### F5 `resolve.rs` をパスごとのファイルに分ける
 
-- [ ] 依存: F0
-- [ ] ファイル: `crates/infracle-core/src/resolve.rs` → `crates/infracle-core/src/resolve/`
-- [ ] 変更: 2,899 行を 7 つのパス (モジュール、型、宣言、項目の読み取り、関係、検査、性質) に分けて 1 ファイルずつにする。経路の計算 (`finish_networks`) は、解決のあとの独立したパスにする。関数の中身は変えない
-- [ ] 見える結果: 1 ファイルが 1 つのパスだけを持つ
-- [ ] 検証 (単体): `cargo test --workspace`、clippy、fmt
-- [ ] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する。診断の行と列も一致する
+- [x] 依存: F0
+- [x] ファイル: `crates/infracle-core/src/resolve.rs` → `crates/infracle-core/src/resolve/`
+- [x] 変更: 2,899 行を 7 つのパス (モジュール、型、宣言、項目の読み取り、関係、検査、性質) に分けて 1 ファイルずつにする。経路の計算 (`finish_networks`) は、解決のあとの独立したパスにする。関数の中身は変えない
+- [x] 見える結果: 1 ファイルが 1 つのパスだけを持つ。いちばん大きいのは `relations.rs` の 543 行。経路の計算は `routing.rs` に移したが、診断の順を変えないため呼ぶ位置は変えていない。`relations.rs` は経路の項目の読み取りも持つので、次に分けられる
+- [x] 検証 (単体): `cargo test --workspace`、clippy、fmt
+- [x] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する。診断の行と列も一致する
 
 ### 前提の確かめ
 
