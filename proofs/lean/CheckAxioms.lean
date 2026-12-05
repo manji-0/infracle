@@ -31,3 +31,15 @@ elab "#check_axioms " ids:ident* : command => do
 #check_axioms Infracle.Circuit.sf_full_le_sf_core
 #check_axioms Infracle.Circuit.sf_full_eq_sf_softHard
 #check_axioms Infracle.Circuit.level_eq_up_iff_softHard
+#check_axioms Infracle.Recovery.Net.eval_mono
+#check_axioms Infracle.Recovery.Model.solve_mono
+#check_axioms Infracle.Recovery.Model.time_mono
+#check_axioms Infracle.Recovery.Model.solve_fuel
+#check_axioms Infracle.Recovery.Model.time_eq_solve
+#check_axioms Infracle.Recovery.Model.sandwich
+#check_axioms Infracle.Recovery.Model.judge_met_sound
+#check_axioms Infracle.Recovery.Model.judge_unmet_sound
+#check_axioms Infracle.Recovery.Model.judge_waiting_undecided
+#check_axioms Infracle.Recovery.Model.late_mono
+#check_axioms Infracle.Recovery.kth_le_fin_iff
+#check_axioms Infracle.Recovery.Net.time_le_iff_up

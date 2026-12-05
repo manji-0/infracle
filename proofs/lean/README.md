@@ -183,3 +183,84 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 - **`needs` がメンバー数を超える回路。** `atLeast 3 0 [a, b]` は常に `down` で、定理はこの回路にも成り立ちます。`RoleUnderfilled` のような静的検査は Rust の仕事です。同じく、`m` がメンバー数を超えるロールは `up` になれません。
 - **評価の速さ。** `Circuit.eval` は、共有されたゲートを参照のたびに評価し直します。証明のための定義で、評価器ではありません。評価器は Rust にあります。例を `decide +kernel` で確かめるのは、このためです。
 - **信頼の基盤。** Lean のカーネルと、標準の公理 `propext` と `Quot.sound` です。
+
+## RTO の単調性と判定の正しさ (F4)
+
+<!-- derived-from ../../docs/formal.md#rto -->
+<!-- derived-from ../../docs/rto.md#復旧時刻の計算 -->
+<!-- derived-from ../../docs/rto.md#判定 -->
+<!-- derived-from ../../docs/roadmap.md#f4-rto-の単調性と判定の正しさの証明 -->
+
+[`Infracle/Recovery.lean`](./Infracle/Recovery.lean) は、`crates/infracle-core/src/recovery.rs` の `Solver::solve` が計算する復旧時刻 `T` を、表の行ごとに写した定義です。ほかのファイルに依存しません。名前は `Infracle.Recovery.` を省いて書きます。
+
+### 定義と Rust の対応
+
+| Lean | Rust (`recovery.rs`) | 内容 |
+|---|---|---|
+| `Time` (`fin t`, `never`) | `Time` (`At`, `Never`) | 時刻。`never` が最大 |
+| `maxList` | `largest` (149) | 最大。空なら 0 |
+| `minList` | `flow` (317)、`restoration` (280) の `best` | 最小。空なら `never` |
+| `kth k` | `solve` の `Node::Role` (217) の並べ替えと `nth(needs - 1)` | k 番目に小さい値。k 個に足りなければ `never` |
+| `Gate.domain` | `Node::Domain` (196) | 自身の修理と親の最大 |
+| `Gate.component` | `Node::Component` (203) | 自身、置かれたドメイン、hard の `requires`、属するデータを失ったロールの復元の最大 |
+| `Gate.role` と `Pick.kOfN` | `Node::Role` (217) | k 番目のメンバーと hard の `requires` の最大 |
+| `Gate.role` と `Pick.failover` | `failover` (352) | `min(T(primary), min(T(standby) + switchover))` と hard の `requires` の最大 |
+| `Gate.service` | `Node::Service` (239) | hard の `requires` の最大 |
+| `Gate.network` | `Node::Network` (243) | 自身 (事象があれば)、ドメイン、`partOf` の最大 |
+| `Gate.link` | `Node::Link` (256) | 自身とドメインの最大 |
+| `Gate.flow` | `flow` (317) | 道ごとの最大の、道についての最小 |
+| `Gate.zero` | `Node::Scenario`、`Node::Firewall` | 0 |
+| `Model.restoration` | `restoration` (280) | 使えるバックアップについて `min(T(b) + restore(b))`。そのロールが計算中 (`active`) なら `never` |
+| `Model.solve`、`Model.time` | `Solver::solve` (188) | 計算中のロールの集合 `A` と、残りの段数 (fuel) を持つ再帰 |
+| `Model.judge` | `judge` (503) | `T_bound ≤ obj` なら met、`T_free > obj` なら unmet、それ以外は waiting |
+
+復元を除いた構造は非巡回で、`Net` はノードを位相順に並べます。`Infracle/Circuit.lean` と同じ形です。復元だけが位相順をさかのぼります (バックアップがロールを `requires` できるため)。そこで `Model.solve` は、ロールの復元の時刻を環境 `Fin k → Time` として外から渡し、その環境を 1 段少ない fuel と、そのロールを足した `A` で再帰的に作ります。
+
+### 定理
+
+| Lean の名前 | 主張 |
+|---|---|
+| `Model.time_mono` | 修理と復元の入力を点ごとに遅くしても、どのノードの `T` も早くならない |
+| `Model.solve_mono` | 同じことが、任意の fuel と計算中の集合 `A` で成り立つ。「自分を待つ復元は `never`」という切り方を含む |
+| `Net.eval_mono` | 復元の時刻を固定した、構造の上での単調性 |
+| `Model.solve_fuel` | 計算中でないロールの数以上の fuel があれば、fuel の量は結果を変えない |
+| `Model.time_eq_solve` | `time` は、ロールの数以上の任意の fuel での `solve` に等しい |
+| `Model.sandwich` | 仕様が許すどの入力 `x` でも `T(free) ≤ T(x) ≤ T(bound)` |
+| `Model.judge_met_sound` | met なら、`bound` の入力以下のどの入力でも `T ≤ obj` |
+| `Model.judge_unmet_sound` | unmet なら、`free` の入力以上のどの入力でも `T > obj` |
+| `Model.judge_waiting_undecided` | waiting なら、仕様が許す入力で目標を満たすものと満たさないものが両方ある |
+| `Model.late_mono` | never にする集合を広げると `T` は遅くなる。`judge` の `RepairUnbounded` の事象選び (`PIVOT_LIMIT`、450) が読む `late` は単調 |
+| `kth_le_fin_iff` | `kth k l ≤ t` は、`l` のうち `t` 以下の値が k 個以上あることと同値 |
+| `Net.time_le_iff_up` | failover のないモデルでは、`T(i) ≤ t` は、「事象 `e` は修理時刻以降に稼働、復元は終わった時刻以降に完了」とした構造関数が時刻 `t` で真であることと同値 |
+
+単調性で「自分を待つ復元は `never`」の切り方が問題にならない理由は、切るかどうかが計算中の集合 `A` だけで決まり、時刻に依存しないからです。`solve_mono` は `A` を固定して fuel について帰納法で示します。
+
+`Spec` は入力ごとに、上限があるもの (`some v`: 故障した事象の `maxRepair`、故障していない事象の 0、バックアップの `maxRestore`) と、上限のないもの (`none`) を表します。`Spec.Admits x` は、上限のある入力が `v` に等しく、上限のない入力は任意であることです。`judge` が 1 つのバックアップの修理と復元に同じ値を使う場合も、別の値を使う場合も含みます。
+
+`Net.time_le_iff_up` の構造関数 `Net.up` は、この Lean ファイルの中の定義で、`Infracle/Structure.lean` の `Circuit.sf` そのものではありません。各行は `Mode.core` のゲートに読めます (入力の `and`、k-of-n ロールの `atLeast k`、接続は道ごとの `and` の `or`)。この読み替えは文章で、定理ではありません。
+
+例として、バックアップが自分のロールを `requires` する手書きのモデル (作業前の確かめの手書きモデル 0) で、切り方が `never` を返し、もう 1 つのバックアップから復元することを `decide +kernel` で確かめます。期待値を変えるとビルドが失敗することを確かめてあります。
+
+### 時刻を自然数にしてよい理由
+
+Rust の時刻は 0 以上の有理数です。1 つのモデルと 1 つの入力の組に現れる数 (修理時刻、復元時刻、`switchover`、目標) は有限個なので、その分母の公倍数 `D` を掛けるとすべて自然数になります。`x ↦ D·x` は順序と和を保ち、`Never` を `Never` に写します。`T` は最大、最小、k 番目、和だけでできているので、この写像と交換します。したがって、2 つの入力の組についての主張 (単調性、挟み込み、判定) は、有理数で反例があれば自然数でも反例があります。
+
+### Rust と定義の対応で、証明していないこと
+
+- **メモと切り方。** Rust は `memo` と `restored` に結果を残し、切り方に頼った結果 (`cuts` が増えたもの) は残しません。Lean の定義はメモを持ちません。両者が同じ値を返す理由は、次の議論です (証明ではありません)。残した結果は計算中のロールに一度も当たっていない。その計算が通ったロールの復元は、すべて `restored` に残っているので、二度と計算中になりません。したがって、あとでその結果を読むどの文脈でも、計算中の集合はその計算が通ったロールと交わらず、Lean の `solve` は同じ値を返します。
+- **時刻以外の出力。** `Cause` と経路の深さは、同じ時刻の候補のどれを選ぶかだけを決め、時刻を変えません。Lean は時刻だけを定義します。`Solver::path` は扱いません。
+- **静的な入力。** `estimate` 基底の構造、hard の依存の選び方、データを失ったロール (`lost`)、使えるバックアップ (`loss::usable_backups`) は、モデルを作る側で決まる入力として扱います。これらの計算は証明していません。
+- **k 番目の定義。** Lean の `kth` は「k 個の部分列の最大の最小」です。並べ替えて k 番目を取ることと同じですが、その同値は証明していません (`kth_le_fin_iff` と例で確かめます)。`needs` が 0 のロールは、Lean では 0、Rust では `needs - 1` の桁あふれです。検査がこのロールを通すかは確かめていません。
+- **unmet の前提。** unmet は、上限のある事象がちょうど `maxRepair` に戻るとしたときの主張です (`judge_unmet_sound` は `free` の入力以上の入力について述べます)。met は、上限のある事象が `maxRepair` より早く戻る場合も含みます。
+- **`RepairUnbounded` の事象の列挙。** `late_mono` は `late` が単調であることだけを示します。列挙が全部を拾うこと、`PIVOT_LIMIT` を超えたときにすべてを出すこと、`mttr` での平均時刻は扱いません。
+- **failover を含む構造関数との対応。** `Net.time_le_iff_up` は failover のないモデルだけです。standby は `t - switchover` の時刻で数えるので、1 つの時刻の構造関数になりません。
+
+### Rust の常設のテスト
+
+`crates/infracle-core/src/recovery/monotone.rs` の `recovery_is_monotone_and_judge_is_sound` が、作業前の確かめを常設にしたテストです。手書きの 3 モデルと 150 個のランダムなモデルで、次を確かめます。
+
+- 修理または復元の入力を 1 つ遅くしても (大きい値、わずかに大きい値、`Never`)、サービスの時刻は早くならない。修理の入力には、ドメイン、コンポーネント、事象を持つネットワーク、回線を含む。
+- `free ≤ T ≤ bound` が、上限のない入力のランダムな値で成り立つ。met の時刻は `bound`、unmet の時刻は `free` に等しく、met ならどの値でも目標以下、unmet ならどの値でも目標を超える。
+- never にする集合 `A ⊆ A'` で `T(A) ≤ T(A')`。
+
+生成器は、作業前の確かめが試していないネットワーク、回線、接続を足しました (`partOf` を持つサブネット、`estimate` と `maxRepair` を持つネットワーク、1 から 3 本の道を持つ接続を、サービス、ロール、コンポーネントが `requires` する)。生成器が場合を取りこぼすとテストが失敗するように、主な数 (接続がサービスに届くモデル、切り方が起きた場合、データを失ったロール、met、unmet、waiting の数など) が 0 でないことを確かめます。
