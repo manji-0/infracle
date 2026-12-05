@@ -156,7 +156,7 @@ pub enum Gate {
 | 段 | 内容 | 依存 | 触るファイル |
 |---|---|---|---|
 | F0 | 出力の基準を固める | なし | `scripts/snap.sh` (新規) |
-| FB | RTO の経路の説明が止まらない不具合を直す | なし | `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/tests/` |
+| FB | RTO の経路の説明が止まらない不具合を直す (済) | なし | `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/tests/` |
 | FD | 主要な機能の意味論の文書 | なし | `docs/formal.md` (新規) |
 | F1 | 最小集合の列挙を 1 つにする | F0 | `crates/infracle-core/src/minimal.rs` (新規), `analysis.rs`, `compromise.rs`, `lib.rs` |
 | F2 | 最小集合の列挙と閉包の単調性の証明 | F1 | `proofs/lean/Infracle/Minimal.lean` (新規), `Reach.lean` (新規), `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/` |
@@ -198,13 +198,13 @@ F0、FD、FB は最初に、並行して進めます。FO は FD で見つかっ
 
 ### FB RTO の経路の説明が止まらない不具合を直す
 
-- [ ] 依存: なし
-- [ ] ファイル: `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/tests/`
-- [ ] 不具合: 部品が守るロールへ、バックアップの hard な依存がたどり着き、そのロールのメンバーの時間が同じになると、`Solver::path` (recovery.rs:371) が S → R0 → C2 → B0 → R0 → … を回り続け、メモリーを使い切る。時間そのもの (`solve` の答え) は正しい。`verify` の `meetsRto` が答えを返さない。再現するモデルは[前提の確かめ](#前提の確かめ)にある
-- [ ] 変更: 先に再現テストを書いて落ちることを確かめ、そのあと、経路をたどるときに同じ時間の候補が自分の祖先を通らないようにする。直し方は原因を読んでから決める
-- [ ] 見える結果: 再現モデルの `verify` が答えを返す
-- [ ] 検証 (単体): 再現テストが直す前に落ち、直したあとに通る。RTO の照合テストと試作との照合が通る
-- [ ] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する (既存のサンプルはこの形を持たない)
+- [x] 依存: なし
+- [x] ファイル: `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/tests/`
+- [x] 不具合: 部品が守るロールへ、バックアップの hard な依存がたどり着き、そのロールのメンバーの時間が同じになると、`Solver::path` (recovery.rs:371) が S → R0 → C2 → B0 → R0 → … を回り続け、メモリーを使い切る。時間そのもの (`solve` の答え) は正しい。`verify` の `meetsRto` が答えを返さない。再現するモデルは[前提の確かめ](#前提の確かめ)にある
+- [x] 変更: 原因は、`solve` が復元の下で「復元を待つメンバーは戻らない」とした文脈を、経路をたどるときに失っていたこと。経路も同じ文脈でたどるようにした。あわせて、k-of-n のロールで同じ時刻に戻るメンバーは連鎖の短いほうを選ぶ (ノードの入力とフェイルオーバーと同じ規則)。説明は `repair of C4 via R0` になる
+- [x] 見える結果: 再現モデルの `verify` が答えを返す
+- [x] 検証 (単体): 再現テストが直す前に落ち、直したあとに通る。RTO の照合テストと試作との照合が通る
+- [x] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する (既存のサンプルはこの形を持たない)
 
 ### F1 最小集合の列挙を 1 つにする
 
