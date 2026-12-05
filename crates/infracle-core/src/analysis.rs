@@ -267,6 +267,12 @@ pub struct BlastRow {
 }
 
 type CutSets = Vec<Vec<Basic>>;
+/// The probability an event is up, `None` when it has no figure.
+type Prob<'a> = &'a dyn Fn(Basic) -> Option<Ratio>;
+/// (role, event, switchover, frequency): see `Analysis::failover_rows`.
+type FailoverRow = (RoleId, Basic, Ratio, Option<Ratio>);
+/// (role, event, frequency * switchover).
+type FailoverCost = (RoleId, Basic, Option<Ratio>);
 
 /// The figures a command reads, which decide what [`Analysis::perfect_sla`] warns about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -444,13 +450,6 @@ impl<'m> Analysis<'m> {
         }
     }
 
-    fn rate(&self, b: Basic) -> Option<Ratio> {
-        self.model
-            .basic_figures(b)
-            .mtbf_hours
-            .map(|h| Ratio::one() / h)
-    }
-
     fn sorted_by_name(&self, circuit: &Circuit, events: &[EventId]) -> Vec<Basic> {
         let mut out: Vec<Basic> = events.iter().map(|&e| circuit.event_node(e)).collect();
         out.sort_by(|a, b| self.model.basic_name(*a).cmp(self.model.basic_name(*b)));
@@ -482,13 +481,13 @@ impl<'m> Analysis<'m> {
         Ok(bdd.probability(root, &p))
     }
 
-    /// First-order RTO cost. For each failover role the service reaches, every event that
-    /// stops the primary but not the service costs `rate * switchover`. Events that stop the service
-    /// are already counted by the exact availability. Overlapping failures are ignored.
+    /// The switchover downtime: for each failover role the service reaches, how often a failure
+    /// stops the primary and leaves the service up, times the role's `switchover`. Failures that
+    /// stop the service are the exact availability's. A failure during a switchover is ignored.
     fn failover_term(&self, s: ServiceId) -> Result<Ratio, NotDecided> {
         let mut total = Ratio::zero();
         let mut missing = Vec::new();
-        for (role, b, cost) in self.failover_costs(s) {
+        for (role, b, cost) in self.failover_costs(s, &|b| self.p_up(b))? {
             match cost {
                 Some(cost) => total += cost,
                 None => missing.push((role, b)),
@@ -501,45 +500,74 @@ impl<'m> Analysis<'m> {
         }
     }
 
-    /// The terms of the failover sum, one per (role, event): `rate * switchover`, or `None` when the
-    /// event has no `mtbf`.
-    fn failover_costs(&self, s: ServiceId) -> Vec<(RoleId, Basic, Option<Ratio>)> {
-        self.failover_rows(s)
+    /// The terms of the failover sum, one per (role, event): `frequency * switchover`, or `None`
+    /// when the event has no `mtbf`.
+    fn failover_costs(&self, s: ServiceId, p: Prob) -> Result<Vec<FailoverCost>, NotDecided> {
+        Ok(self
+            .failover_rows(s, p)?
             .into_iter()
-            .map(|(role, b, switchover, rate)| (role, b, rate.map(|rate| rate * switchover)))
-            .collect()
+            .map(|(role, b, switchover, f)| (role, b, f.map(|f| f * switchover)))
+            .collect())
     }
 
-    /// The failover sum before it multiplies: per (role, event), the role's `switchover` and the
-    /// event's failure rate, `None` when it has no `mtbf`.
-    fn failover_rows(&self, s: ServiceId) -> Vec<(RoleId, Basic, Ratio, Option<Ratio>)> {
+    /// The switchovers of the service before they cost: per (role, event), the role's
+    /// `switchover` and how often the event's failure stops the primary and leaves the service
+    /// up, `None` when the event has no `mtbf`. An event is listed when some state of the
+    /// others has such a step. The frequency is the rate of those steps of the state chain,
+    /// `w_e * (P[prim(e up) ∧ svc(e down)] - P[prim(e down) ∧ svc(e down)])` with
+    /// `w_e = p_e / mtbf_e`, the others up with probability `p`; monotonicity makes the
+    /// difference the probability that `e` alone flips the primary while the service stays up.
+    fn failover_rows(&self, s: ServiceId, p: Prob) -> Result<Vec<FailoverRow>, NotDecided> {
         let c = &self.hard;
         let root = c.root(Node::Service(s));
-        let mut costs = Vec::new();
-        for g in c.reach(root) {
-            let Gate::Failover {
-                role,
-                members,
-                primary,
-                ..
-            } = c.gate(g)
-            else {
-                continue;
-            };
-            let Some(switchover) = self.model.role(*role).switchover_hours.clone() else {
-                continue;
-            };
-            let prim = members[*primary];
-            let events = c.support(prim);
-            for b in self.sorted_by_name(c, &events) {
+        let roles: Vec<(RoleId, GateId, Ratio)> = c
+            .reach(root)
+            .into_iter()
+            .filter_map(|g| match c.gate(g) {
+                Gate::Failover {
+                    role,
+                    members,
+                    primary,
+                    ..
+                } => (self.model.role(*role).switchover_hours.clone())
+                    .map(|switchover| (*role, members[*primary], switchover)),
+                _ => None,
+            })
+            .collect();
+        if roles.is_empty() {
+            return Ok(Vec::new());
+        }
+        let support = c.support(root);
+        let missing: Vec<EventId> = support
+            .iter()
+            .copied()
+            .filter(|&e| p(c.event_node(e)).is_none())
+            .collect();
+        if !missing.is_empty() {
+            return Err(NotDecided::NoFigure(self.sorted_by_name(c, &missing)));
+        }
+        let p = |e: EventId| p(c.event_node(e)).expect("figures were checked above");
+        let (mut bdd, svc) = self.function(c, Node::Service(s))?;
+        let mut rows = Vec::new();
+        for (role, gate, switchover) in roles {
+            let prim = bdd.from_gate(c, gate)?;
+            for b in self.sorted_by_name(c, &c.support(gate)) {
                 let e = c.event_of(b).expect("support events exist");
-                let down = |x: EventId| x == e;
-                if !c.eval(prim, &down, None) && c.eval(root, &down, None) {
-                    costs.push((*role, b, switchover.clone(), self.rate(b)));
+                let svc_down = bdd.restrict(svc, e, false)?;
+                let prim_up = bdd.restrict(prim, e, true)?;
+                let prim_down = bdd.restrict(prim, e, false)?;
+                let before = bdd.and(prim_up, svc_down)?;
+                let after = bdd.and(prim_down, svc_down)?;
+                if before == after {
+                    continue;
                 }
+                let flips = bdd.probability(before, &p) - bdd.probability(after, &p);
+                let frequency =
+                    (self.model.basic_figures(b).mtbf_hours).map(|mtbf| p(e) / mtbf * flips);
+                rows.push((role, b, switchover.clone(), frequency));
             }
         }
-        costs
+        Ok(rows)
     }
 
     pub fn avail(&self, s: ServiceId) -> AvailReport {
@@ -600,8 +628,8 @@ impl<'m> Analysis<'m> {
     }
 
     /// How often the service stops and for how long, docs/outage.md. The structure part is
-    /// `sum I(e) * w_e` with `w_e = 1 / (mtbf + mttr)`; the switchover part counts the failover
-    /// rows of `failover_term` once each.
+    /// `sum I(e) * w_e` with `w_e = 1 / (mtbf + mttr)`; the switchover part is the frequency of
+    /// the failover rows with the same probabilities.
     fn outage_figures(&self, s: ServiceId) -> Result<OutageFigures, NotDecided> {
         if self.basis == Basis::Sla {
             return Err(NotDecided::NoRatesUnderSla);
@@ -631,10 +659,10 @@ impl<'m> Analysis<'m> {
             structure += importance / (up + down);
         }
         let (mut switchover, mut switchover_term) = (Ratio::zero(), Ratio::zero());
-        for (_, _, hours, rate) in self.failover_rows(s) {
-            let rate = rate.expect("every support event has an mtbf");
-            switchover_term += &rate * hours;
-            switchover += rate;
+        for (_, _, hours, frequency) in self.failover_rows(s, &|b| self.p_rate(b))? {
+            let frequency = frequency.expect("every support event has an mtbf");
+            switchover_term += &frequency * hours;
+            switchover += frequency;
         }
         Ok(OutageFigures {
             availability: bdd.probability(root, &p),
@@ -752,7 +780,8 @@ impl<'m> Analysis<'m> {
                 .expect("figures were checked above")
         };
         let mut costs: BTreeMap<Basic, Result<Ratio, Vec<(RoleId, Basic)>>> = BTreeMap::new();
-        for (role, b, cost) in self.failover_costs(s) {
+        let failover = self.failover_costs(s, &|b| self.p_up(b));
+        for &(role, b, ref cost) in failover.iter().flatten() {
             let entry = costs.entry(b).or_insert_with(|| Ok(Ratio::zero()));
             match (entry, cost) {
                 (Ok(total), Some(cost)) => *total += cost,
@@ -782,7 +811,10 @@ impl<'m> Analysis<'m> {
                 down,
             };
             let switchover_share = match costs.remove(&b) {
-                None => Ok(Ratio::zero()),
+                None => failover
+                    .as_ref()
+                    .map(|_| Ratio::zero())
+                    .map_err(Clone::clone),
                 Some(Ok(total)) => Ok(total),
                 Some(Err(missing)) => Err(NotDecided::FailoverRateMissing(missing)),
             };

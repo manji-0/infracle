@@ -114,7 +114,7 @@ service Checkout "注文確定"
 
 - `basic events` は、サービスが構造として依存する基本事象の数と、名前順の一覧です。
 - `availability (exact)` は、ROBDD で求めた厳密な稼働率です。百分率を小数点以下 5 桁で示します。丸めは有理数のまま行います。
-- `switchover term` は、`mode: "failover"` のロールごとに、プライマリだけを止めてサービスは止めない基本事象の故障率に `switchover` を掛けた和です。一次近似で、故障の重なりを無視します。
+- `switchover term` は、`mode: "failover"` のロールごとに、切り替えの頻度に `switchover` を掛けた和です。切り替えは、事象 1 つの故障でプライマリが止まり、サービスは止まらない遷移です。式は [formal.md](./formal.md#稼働率と-slo-の判定) にあります。切り替えの最中の故障を無視する一次近似です。
 - `avail. with switchover` は、`1 - ((1 - 稼働率) + フェイルオーバー項)` です。
 - `full (soft deps up)` は、soft 依存まで稼働する確率です。縮退していない確率にあたります。
 - `slo` 行は、不稼働率 `(1 - 稼働率) + フェイルオーバー項` を `1 - slo` と有理数で比べた判定です。想定停止時間とエラーバジェットを、期間に対する分で示します。`slo` を持たないサービスにこの行はありません。
@@ -128,7 +128,7 @@ service Checkout "注文確定"
 ```text
   slo 99.9% / 30d: met  (expected downtime 26.7 min, budget 43.2 min)
   avail. (mtbf/mttr):      99.95761%
-  outages:                 12.21 per year, mean 18.7 min  (structure 6.83/y x 32.6 min; switchover 5.38/y x 1.0 min)
+  outages:                 12.19 per year, mean 18.7 min  (structure 6.83/y x 32.6 min; switchover 5.37/y x 1.0 min)
   outage objective 15/y:   met
 ```
 
@@ -390,7 +390,7 @@ blast radius (one basic event down at a time):
 - 重要度の表は、サービスの台の基本事象ごとに 1 行です。`I(e)` の降順、同値は名前順に並べます。
 - `I(e)` は Birnbaum 重要度 `A(e が稼働) - A(e が故障)` です。事象を他の事象と同じ BDD 上で稼働か故障に固定して、有理数のまま求めます。`A = A(e が故障) + p_e × I(e)` が成り立ちます。
 - `gain` は、その事象が壊れなくなったときの稼働率の増分 `A(e が稼働) - A` です。`I(e) × (1 - p_e)` に等しくなります。
-- `switchover share` は、`switchover term` のうち、その事象が起こす分です。プライマリを止めてサービスは止めない事象の `故障率 × switchover` を、ロールをまたいで足します。全事象の和が `switchover term` です。`I(e)` には含めません。フェイルオーバーのプライマリは、スタンバイが代わるので `I(e)` が小さく、`switchover share` が大きくなります。
+- `switchover share` は、`switchover term` のうち、その事象が起こす分です。その事象の故障がプライマリを止めてサービスは止めない遷移の頻度に `switchover` を掛け、ロールをまたいで足します。全事象の和が `switchover term` です。`I(e)` には含めません。フェイルオーバーのプライマリは、スタンバイが代わるので `I(e)` が小さく、`switchover share` が大きくなります。
 - 百分率は小数点以下 5 桁で、有理数のまま丸めます。
 - 影響範囲の表は、事象の名前順に 1 事象 1 行です。その事象だけが壊れたとき、止まるサービス (`down`) と縮退するサービス (`degraded`) を名前順に出します。どちらもなければ `-` です。止まるのも縮退するのもないサービスは、どちらにも出ません。事象だけを故障させるシナリオに対する `survives` と同じ判定です。
 - 事象は、すべての障害ドメイン、コンポーネント、回線と、数値を持つネットワークです。`--basis sla` では、`sla` を持つロールも加わります。表のサービスの列は、サービスだけです。接続は並びません。

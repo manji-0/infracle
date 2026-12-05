@@ -23,7 +23,7 @@ fn the_sample_shows_both_verdicts_and_the_breakdown() {
     assert_eq!(run.code, 1, "{}", run.stdout);
     assert_eq!(
         line(&run.stdout, "Checkout", "outages:"),
-        "12.21 per year, mean 18.7 min  (structure 6.83/y x 32.6 min; switchover 5.38/y x 1.0 min)"
+        "12.19 per year, mean 18.7 min  (structure 6.83/y x 32.6 min; switchover 5.37/y x 1.0 min)"
     );
     assert_eq!(
         line(&run.stdout, "Checkout", "avail. (mtbf/mttr):"),

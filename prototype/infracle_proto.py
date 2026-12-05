@@ -383,15 +383,22 @@ class Model:
             out |= self.roles_in(m, seen)
         return out
 
-    # first-order failover term: each event that downs the primary but not the role costs switchover
-    def failover_costs(self, svc):
-        """(role, event, rate * switchover or None when the event has no mtbf) per term, plus the
-        roles that lack a primary."""
-        rows, no_primary = self.failover_rows(svc)
-        return [(r, b, None if lam is None else lam * sw) for r, b, sw, lam in rows], no_primary
+    # the failover term: the switchovers that leave the service up, each costing switchover
+    def failover_costs(self, svc, ps=None):
+        """(role, event, frequency * switchover or None when the event has no mtbf) per term,
+        plus the roles that lack a primary."""
+        rows, no_primary = self.failover_rows(svc, ps)
+        return [(r, b, None if f is None else f * sw) for r, b, sw, f in rows], no_primary
 
-    def failover_rows(self, svc):
-        """(role, event, switchover, rate or None when the event has no mtbf) per term."""
+    def failover_rows(self, svc, ps=None):
+        """(role, event, switchover, frequency or None when the event has no mtbf) per term.
+
+        The frequency counts state transitions by enumerating every state x of the service's
+        events: when `event` is up in x, the primary is up in x, and failing `event` stops the
+        primary but not the service, the step adds P(x) * (1 / mtbf). `ps` gives P (default
+        p_up). A row is kept when some state has such a step, whatever its probability."""
+        sup = sorted(self.support(svc))
+        ps = {b: self.p_up(b) for b in sup} if ps is None else ps
         costs, no_primary = [], []
         for r in sorted(self.roles_in(svc)):
             v = self.d[r]
@@ -403,8 +410,22 @@ class Model:
                 continue
             switchover = hours(v["switchover"])
             for b in sorted(self.support(prim)):
-                if not self.up(prim, {b}) and self.up(svc, {b}):
-                    costs.append((r, b, switchover, self.rate(b)))
+                steps = Fraction(0)
+                possible = False
+                for bits in itertools.product((True, False), repeat=len(sup)):
+                    failed = {x for x, ok in zip(sup, bits) if not ok}
+                    if b in failed or not self.up(prim, failed):
+                        continue
+                    if self.up(prim, failed | {b}) or not self.up(svc, failed | {b}):
+                        continue
+                    possible = True
+                    pr = Fraction(1)
+                    for x, ok in zip(sup, bits):
+                        pr *= ps[x] if ok else 1 - ps[x]
+                    steps += pr
+                if possible:
+                    lam = self.rate(b)
+                    costs.append((r, b, switchover, None if lam is None else steps * lam))
         return costs, no_primary
 
     def failover_term(self, svc):
@@ -514,9 +535,9 @@ def outage_lines(m, s, v, a):
                 pr *= ps[b] if ok else 1 - ps[b]
             rates_a += pr
     structure = transition_frequency(m, s, ps)
-    rows, _ = m.failover_rows(s)
-    switchover = sum((lam for _, _, _, lam in rows), Fraction(0))
-    term = sum((lam * sw for _, _, sw, lam in rows), Fraction(0))
+    rows, _ = m.failover_rows(s, ps)
+    switchover = sum((f for _, _, _, f in rows), Fraction(0))
+    term = sum((f * sw for _, _, sw, f in rows), Fraction(0))
     structure_down = 1 - rates_a
     total = structure + switchover
 

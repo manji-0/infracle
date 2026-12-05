@@ -1,8 +1,8 @@
-//! Outage frequency and mean duration (docs/outage.md): the BDD formula against a brute
+//! Outage frequency and mean duration (docs/outage.md): the BDD formulas against a brute
 //! force over every state, the identity `frequency * mean = unavailability`, and the number
 //! of the design's prototype.
 
-use infracle_core::circuit::{Circuit, SoftMode};
+use infracle_core::circuit::{Circuit, Gate, SoftMode};
 use infracle_core::ids::{EventId, ServiceId};
 use infracle_core::model::Node;
 use infracle_core::num::{fixed, percent, Ratio};
@@ -169,12 +169,40 @@ fn hours(model: &infracle_core::Model, c: &Circuit, e: EventId) -> (Ratio, Ratio
     (f.mtbf_hours.unwrap(), f.mttr_hours.unwrap())
 }
 
-/// Over every state `x` of the service's events with the service up in `x`: `P(x)` times the
-/// sum of `1 / mtbf` over the up events whose failure stops it. Returns that frequency and
-/// the availability `sum P(x)`.
-fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> (Ratio, Ratio) {
+/// Frequencies of the steps of the state chain, each step one up event failing at
+/// `1 / mtbf`, summed over every state `x` of the service's events with the service up in
+/// `x`, weighted by `P(x)`.
+struct Steps {
+    /// Steps that stop the service.
+    stops: Ratio,
+    /// Steps that stop the primary of a failover role and leave the service up, once per role.
+    switchovers: Ratio,
+    /// The same steps, each costing its role's `switchover`.
+    switchover_down: Ratio,
+    /// `sum P(x)`.
+    availability: Ratio,
+}
+
+fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps {
     let root = c.root(Node::Service(s));
     let events = c.support(root);
+    let primaries: Vec<_> = c
+        .reach(root)
+        .into_iter()
+        .filter_map(|g| match c.gate(g) {
+            Gate::Failover {
+                role,
+                members,
+                primary,
+                ..
+            } => model
+                .role(*role)
+                .switchover_hours
+                .clone()
+                .map(|hours| (members[*primary], hours)),
+            _ => None,
+        })
+        .collect();
     let p: Vec<Ratio> = events
         .iter()
         .map(|&e| {
@@ -182,7 +210,12 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> (Rati
             &up / (&up + down)
         })
         .collect();
-    let (mut frequency, mut availability) = (Ratio::zero(), Ratio::zero());
+    let mut steps = Steps {
+        stops: Ratio::zero(),
+        switchovers: Ratio::zero(),
+        switchover_down: Ratio::zero(),
+        availability: Ratio::zero(),
+    };
     for mask in 0u32..1 << events.len() {
         let events = &events;
         let down_in = |mask: u32| {
@@ -197,25 +230,37 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> (Rati
             continue;
         }
         let mut prob = Ratio::one();
-        let mut rate = Ratio::zero();
+        for (i, q) in p.iter().enumerate() {
+            prob *= if mask >> i & 1 == 1 {
+                Ratio::one() - q
+            } else {
+                q.clone()
+            };
+        }
         for (i, &e) in events.iter().enumerate() {
             if mask >> i & 1 == 1 {
-                prob *= Ratio::one() - &p[i];
-            } else {
-                prob *= &p[i];
-                if !c.eval(root, &down_in(mask | 1 << i), None) {
-                    rate += Ratio::one() / hours(model, c, e).0;
+                continue;
+            }
+            let step = &prob / hours(model, c, e).0;
+            let after = mask | 1 << i;
+            if !c.eval(root, &down_in(after), None) {
+                steps.stops += step;
+                continue;
+            }
+            for (prim, hours) in &primaries {
+                if c.eval(*prim, &down_in(mask), None) && !c.eval(*prim, &down_in(after), None) {
+                    steps.switchovers += &step;
+                    steps.switchover_down += &step * hours;
                 }
             }
         }
-        frequency += &prob * rate;
-        availability += prob;
+        steps.availability += prob;
     }
-    (frequency, availability)
+    steps
 }
 
 #[test]
-fn the_structure_frequency_is_the_transition_frequency_on_random_models() {
+fn the_outage_frequencies_are_the_transition_frequencies_on_random_models() {
     let (mut stopping, mut with_switchover) = (0, 0);
     for seed in 0..300u64 {
         let text = random_model(seed);
@@ -230,16 +275,23 @@ fn the_structure_frequency_is_the_transition_frequency_on_random_models() {
             .figures
             .unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
         let c = Circuit::build(&checked, Basis::Estimate, SoftMode::HardOnly);
-        let (frequency, availability) = brute_force(&model, &c, s);
+        let steps = brute_force(&model, &c, s);
 
-        assert_eq!(figures.structure, frequency, "seed {seed}\n{text}");
-        assert_eq!(figures.availability, availability, "seed {seed}\n{text}");
+        assert_eq!(figures.structure, steps.stops, "seed {seed}\n{text}");
+        assert_eq!(
+            figures.availability, steps.availability,
+            "seed {seed}\n{text}"
+        );
+        assert_eq!(figures.switchover, steps.switchovers, "seed {seed}\n{text}");
+        let down = &steps.switchover_down;
+        assert_eq!(&figures.switchover_term, down, "seed {seed}\n{text}");
+        // no event carries an estimate, so avail's term uses the same probabilities
         let term = report.failover_term.clone().unwrap();
-        assert_eq!(figures.switchover_term, term, "seed {seed}");
+        assert_eq!(&term, down, "seed {seed}\n{text}");
 
         // frequency * mean duration = unavailability, from the independent figures
-        let total = &frequency + &figures.switchover;
-        let down = (Ratio::one() - &availability) + &term;
+        let total = &steps.stops + &steps.switchovers;
+        let down = (Ratio::one() - &steps.availability) + down;
         match figures.mean() {
             Some(mean) => {
                 assert_eq!(&total * mean, down, "seed {seed}\n{text}");
@@ -254,6 +306,63 @@ fn the_structure_frequency_is_the_transition_frequency_on_random_models() {
         with_switchover > 40,
         "{with_switchover} models have failover"
     );
+}
+
+const FAILOVER: &str = "const Reg: Region = { label: \"r\", mtbf: 1000000h, mttr: 1h }\n\
+    const Z: Zone = { label: \"z\", in: Reg, mtbf: 1000000h, mttr: 1h }\n\
+    const P: Component = { label: \"p\", type: \"vm\", mtbf: 100h, mttr: 100h, in: Z, fulfils: [primary(Db)] }\n\
+    const S: Component = { label: \"s\", type: \"vm\", mtbf: 100h, mttr: 100h, in: Z, fulfils: [Db] }\n\
+    const Db: Role = { label: \"db\", needs: 1, mode: \"failover\", switchover: 1m }\n\
+    const Svc: Service = { label: \"svc\", requires: [Db] }\n";
+
+#[test]
+fn a_switchover_is_a_primary_failure_while_the_standby_is_up() {
+    // P fails 43.8 times a year and S is up half the time: 21.9 switchovers. When S is down,
+    // P failing stops the service, which the structure part counts.
+    let (model, diags) = load(vec![("m.infra".into(), FAILOVER.into())]);
+    let checked = Checked::new(&model, diags).unwrap();
+    let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
+    let report = a.avail(ServiceId(0));
+    let f = report.outages.figures.unwrap();
+    assert_eq!(fixed(&OutageFigures::per_year(&f.switchover), 2), "21.90");
+    let minute = Ratio::new(1.into(), 60.into());
+    assert_eq!(report.failover_term.unwrap(), &f.switchover * minute);
+}
+
+#[test]
+fn avail_weighs_switchovers_with_the_basis_and_outages_with_the_rates() {
+    // S carries `estimate: 90`: avail's term sees S up 90% of the time, so 1/200 * 0.9 per
+    // hour times one minute; the outage figures keep mtbf / (mtbf + mttr) = 0.5.
+    let text = FAILOVER.replace(
+        "type: \"vm\", mtbf: 100h, mttr: 100h, in: Z, fulfils: [Db]",
+        "type: \"vm\", estimate: 90, mtbf: 100h, mttr: 100h, in: Z, fulfils: [Db]",
+    );
+    let (model, diags) = load(vec![("m.infra".into(), text)]);
+    let checked = Checked::new(&model, diags).unwrap();
+    let report = Analysis::new(&checked, Basis::Estimate, Bounds::default()).avail(ServiceId(0));
+    let term = report.failover_term.unwrap();
+    // Reg and Z are up with probability 10^6 / (10^6 + 1) each
+    let zones = Ratio::new(1_000_000.into(), 1_000_001.into());
+    let want = Ratio::new(9.into(), 2000.into()) * &zones * &zones / Ratio::from_integer(60.into());
+    assert_eq!(term, want);
+    let f = report.outages.figures.unwrap();
+    assert_eq!(fixed(&OutageFigures::per_year(&f.switchover), 2), "21.90");
+}
+
+#[test]
+fn a_primary_that_stops_on_two_failures_switches_over_too() {
+    // P needs one of A and B: neither stops it alone, yet A failing while B is down (or the
+    // other way round) stops P while S takes over.
+    let text = "const Z: Zone = { label: \"z\", mtbf: 1000000h, mttr: 1h }\n\
+        const A: Component = { label: \"a\", type: \"vm\", mtbf: 100h, mttr: 100h, in: Z, fulfils: [X] }\n\
+        const B: Component = { label: \"b\", type: \"vm\", mtbf: 100h, mttr: 100h, in: Z, fulfils: [X] }\n\
+        const X: Role = { label: \"x\", needs: 1 }\n\
+        const P: Component = { label: \"p\", type: \"vm\", mtbf: 8760h, mttr: 1h, in: Z, requires: [X], fulfils: [primary(Db)] }\n\
+        const S: Component = { label: \"s\", type: \"vm\", mtbf: 8760h, mttr: 1h, in: Z, fulfils: [Db] }\n\
+        const Db: Role = { label: \"db\", needs: 1, mode: \"failover\", switchover: 1m }\n\
+        const Svc: Service = { label: \"svc\", requires: [Db] }\n";
+    let f = outages_of(text, Basis::Estimate).figures.unwrap();
+    assert_eq!(fixed(&OutageFigures::per_year(&f.switchover), 2), "44.54");
 }
 
 /// The design's prototype: checkout-fixed with `mtbf: 4000h, mttr: 30m` on the parts that
@@ -300,7 +409,7 @@ fn the_prototype_number_of_the_design_is_reproduced() {
     assert_eq!(fixed(&mean_minutes, 1), "32.6");
     assert_eq!(percent(&f.availability), "99.95761%");
     // and the part the switchover adds: Az1 and Db1 stop the primary Db1
-    assert_eq!(fixed(&OutageFigures::per_year(&f.switchover), 2), "5.38");
+    assert_eq!(fixed(&OutageFigures::per_year(&f.switchover), 2), "5.37");
 }
 
 fn outages_of(text: &str, basis: Basis) -> infracle_core::OutageReport {

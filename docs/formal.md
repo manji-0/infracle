@@ -61,14 +61,14 @@
 - ゲートの型: `circuit.rs:35` `Gate`
 - 評価: `circuit.rs:111` `Circuit::eval`、`circuit.rs:121` `eval_in`。`Failover` の静的な読みは `circuit.rs:121` `eval_in` の中で、k はゲートの `k` を使う
 - 作り方: `circuit.rs:291` `Builder::up`。soft の扱いは `circuit.rs:275` `deps`、畳み方は `circuit.rs:197` `covered_by_contract` と `circuit.rs:287` `collapsed`
-- BDD への変換: `bdd.rs:146` `Bdd::from_gate`。`Failover` を `bdd.rs:151` `build` の中で `AtLeast` と同じく `k` 個以上として作る
+- BDD への変換: `bdd.rs:171` `Bdd::from_gate`。`Failover` を `bdd.rs:176` `build` の中で `AtLeast` と同じく `k` 個以上として作る
 
 **確かめと未証明のこと。**
 
 - 証明済み: Lean の `Circuit.sf_mono` (構造関数の単調性) と `Circuit.stops_upward_closed` (止める集合の上方閉包)。どちらも Lean の `Circuit` についての定理で、`Failover` ゲートを持ちません。
 - Rust の `Circuit` と Lean の `Circuit` が同じ意味であることは、証明していません。ゲートの対応は [README](../proofs/lean/README.md#設計のノードとゲートの対応) の文章だけです。F3 で `Failover` に k を持たせ、ゲートごとに対応させる計画です。
 - モデルから回路を作る変換 (名前解決、`--basis sla` の畳み方) は、定義も証明もしていません。
-- BDD と回路の一致は、`analysis.rs:1063` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
+- BDD と回路の一致は、`analysis.rs:1095` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
 
 ## 稼働率と SLO の判定
 
@@ -91,12 +91,18 @@ A(S) = Σ_{F ⊆ E} [up(S, F)] × Π_{e ∈ F} (1 - p_e) × Π_{e ∉ F} p_e
 フェイルオーバー項 `U_sw` は次の和です。
 
 ```text
-U_sw(S) = Σ_{r ∈ R(S)} Σ_{e ∈ D(r)} (1 / mtbf_e) × switchover_r
+U_sw(S)   = Σ_{r ∈ R(S)} f_r(S) × switchover_r
+f_r(S)    = Σ_{e ∈ D(r)} w_e × Pr_F[ up(P_r, F) ∧ ¬up(P_r, F ∪ {e}) ∧ up(S, F ∪ {e}) ]
+w_e       = p_e / mtbf_e
 ```
 
-- `R(S)` は、`S` の hard の回路が通る `Failover` ゲートのロールです。
-- `D(r)` は、プライマリの台の事象 `e` のうち、`{e}` だけの故障でプライマリが止まり、`S` は止まらないものです。
+- `R(S)` は、`S` の hard の回路が通る `Failover` ゲートのロールです。`switchover` を持たないロールは数えません。
+- `P_r` はロール `r` のプライマリです。`Pr_F` は、`e` 以外の事象の故障集合 `F` についての確率で、各事象は `p` で稼働します。
+- `f_r(S)` は切り替えの頻度です。各事象を、稼働から故障へ `1 / mtbf`、故障から稼働へ `1 / mttr` で移る 2 状態の連鎖とみなします。`f_r(S)` は、事象 1 つの故障でプライマリが稼働から停止へ移り、`S` は稼働したままの遷移の頻度です。`w_e` は `e` が稼働している確率と故障率の積で、`e` が壊れる頻度です。
+- `D(r)` は、プライマリの台の事象のうち、確率の中の条件を満たす `F` があるものです。`{e}` だけでプライマリを止める事象のほかに、ほかの事象の故障と組んで止める事象も入ります。
 - `D(r)` の事象に `mtbf` がなければ、項は `not decided` (`FailoverRateMissing`) です。部分和は使いません。
+- `R(S)` が空でなく、`S` の台に `p` が未定の事象があれば、項は稼働率と同じ `not decided` (`NoFigure`) です。
+- `p` は稼働率と同じ基底の値です。`--basis estimate` で `estimate` を持つ事象は、`w_e = estimate / mtbf` です。`estimate` を持たなければ `w_e = 1 / (mtbf + mttr)` で、[停止の頻度](#停止の頻度)の `w_e` と同じです。
 
 SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - slo` と比べます。
 
@@ -111,19 +117,29 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 - BDD が回路と同じ関数を表す。
 - 基本事象が独立である。
 
-独立性はモデルの仮定です。障害ドメインを基本事象にすることで、仮定を現実に近づけます。フェイルオーバー項は 1 次の近似です。故障の重なりを無視し、`{e}` 単独でプライマリを止める事象だけを数えます。真の切り替えの停止時間の上限でも下限でもありません。
+独立性はモデルの仮定です。障害ドメインを基本事象にすることで、仮定を現実に近づけます。
+
+フェイルオーバー項の頻度 `f_r(S)` は、`p = q` (`q_e = mtbf_e / (mtbf_e + mttr_e)`) のとき、同じ仮定の下で上の連鎖の遷移の頻度に等しい値です。連鎖の定常分布は事象ごとの `q` の積なので、状態 `x` から `e` が壊れる遷移の頻度は `P(x) × (1 / mtbf_e)` です。`e` の状態について和をとると、`e` が稼働している確率 `q_e` が `w_e` に入ります。`estimate` を持つ事象では、稼働している確率を `estimate` に置き換えた値です。BDD では次のように求めます。
+
+- サービスとプライマリを 1 つの BDD に作り、`e` を固定した関数を `Bdd::restrict` で作ります。
+- 確率は `Pr[P_r(e 稼働) ∧ S(e 故障)] - Pr[P_r(e 故障) ∧ S(e 故障)]` です。構造関数が単調なので、`P_r(e 故障)` なら `P_r(e 稼働)` です。差は、`e` だけがプライマリを止めて `S` が稼働したままの確率です。
+- 2 つの関数が BDD として同じなら、その事象は `D(r)` に入りません。BDD は既約なので、同じ関数は同じ節点になります。
+
+`U_sw` は、切り替えの回数に `switchover` を掛けた 1 次の近似です。切り替えの最中に起きる故障と、切り替えが重なることを無視します。1 つの遷移が 2 つのロールのプライマリを止めれば、2 回数えます。切り替えの遷移ではサービスが稼働したままなので、`1 - A(S)` が数える停止とは重なりません。
 
 **実装。**
 
-- 確率: `analysis.rs:436` `p_up`、`analysis.rs:467` `exact`、`bdd.rs:198` `Bdd::probability`
-- フェイルオーバー項: `analysis.rs:488` `failover_term`、`analysis.rs:515` `failover_rows` (単独の事象の判定は `analysis.rs:515` `failover_rows` の中、回路の評価で行う)
-- 判定: `analysis.rs:545` `avail` (比較は `analysis.rs:545` `avail` の中 から)
+- 確率: `analysis.rs:442` `p_up`、`analysis.rs:466` `exact`、`bdd.rs:223` `Bdd::probability`
+- フェイルオーバー項: `analysis.rs:487` `failover_term`、`analysis.rs:520` `failover_rows`、`bdd.rs:132` `restrict`
+- 判定: `analysis.rs:573` `avail` (比較もこの中)
 
 **確かめと未証明のこと。**
 
 - 稼働率の値は、`prototype/infracle_proto.py` が全状態の列挙で独立に求め、`crates/infracle-cli/tests/oracle.rs` が `verify` の出力と照合します。対象はサンプルです。
 - BDD の作り方と確率の計算の正しさは、証明していません。BDD と回路の一致は 1 つのサンプルだけで確かめています ([構造関数](#構造関数))。
-- フェイルオーバー項が近似としてどれだけ正確かは、確かめていません。
+- 切り替えの頻度は、`crates/infracle-core/tests/outage.rs` の `the_outage_frequencies_are_the_transition_frequencies_on_random_models` が、300 個のランダムなモデルで、全状態の遷移の数え上げに有理数として一致することを確かめます。このテストのモデルは `estimate` を持たないので、`p = q` の場合だけです。`estimate` を持つ場合は、同じファイルの `avail_weighs_switchovers_with_the_basis_and_outages_with_the_rates` が 1 つのモデルで、`avail` の項が `estimate` を使い、停止の頻度は使わないことを確かめます。
+- `prototype/outage_proto.py` が、閉じた式と遷移の数え上げの一致を 300 個のランダムなモデルで確かめ、連鎖の時間を進めるシミュレーションとも照らします。シミュレーションは、積の形の定常分布を仮定しない独立な確かめです。
+- `U_sw` が 1 次の近似としてどれだけ正確か (切り替えの最中の故障を無視してよいか) は、確かめていません。
 
 ## カットセットと tolerates
 
@@ -147,9 +163,9 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 列挙: `analysis.rs:669` `cut_sets`。`stops` は `analysis.rs:669` `cut_sets` の中で BDD を評価する
-- `cuts`: `analysis.rs:695` `Analysis::cuts`
-- `tolerates`: `analysis.rs:879` `assertion` の中 (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:879` `assertion` の中
+- 列挙: `analysis.rs:697` `cut_sets`。`stops` は `analysis.rs:697` `cut_sets` の中で BDD を評価する
+- `cuts`: `analysis.rs:723` `Analysis::cuts`
+- `tolerates`: `analysis.rs:911` `assertion` の中 (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:911` `assertion` の中
 - 列挙の本体は `minimal.rs:9` `minimal_sets` で、侵害耐性の最小集合と共通です。
 
 **確かめと未証明のこと。**
@@ -158,7 +174,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 - 証明済み: `Minimal.mem_minimalSets`。`minimal_sets` と同じ形の Lean の手順は、大きさ `k` 以下の最小集合をちょうど返す。`stops` が単調であることは仮定しない。`Minimal.exists_small_iff` は、大きさ `n` 以下の集合が結果にないことと、大きさ `n` 以下で `stops` を満たす集合がないことの同値で、`tolerates` の met の根拠になる。`Minimal.pred_iff_covered` は、`stops` が上に閉じていれば、結果が止める集合の全体を表すことを示す ([Lean の README](../proofs/lean/README.md#最小集合の列挙))。
 - Rust との橋: Rust の `minimal_sets` は Lean の手順と同じ形で、`minimal.rs` のテストが、上に閉じた述語と任意の述語の両方で、総当たりの仕様と照らす。候補を名前の順に並べることと、事象への添字の対応は、証明していない。
 - 時相の検査との照合: すべてのフェイルオーバーロールが稼働中のどのメンバーにも昇格できるモデルで、`recovers(S).over("L").faults(n)` と `tolerates(S, n).over("L")` が同じ判定になることを、`crates/infracle-core/tests/cross_check.rs` の `recovery_without_repair_is_tolerance_on_random_models` が 400 個のランダムなモデルで確かめます。
-- `--basis sla` で、注入する事象が契約に畳まれていれば `not decided` (`VacuousUnderSla`) です (`analysis.rs:879` `assertion` の中)。
+- `--basis sla` で、注入する事象が契約に畳まれていれば `not decided` (`VacuousUnderSla`) です (`analysis.rs:911` `assertion` の中)。
 
 ## 縮退のレベル
 
@@ -179,8 +195,8 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- レベル: `analysis.rs:715` `level_failing`
-- `survives`: `analysis.rs:879` `assertion` の中 (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
+- レベル: `analysis.rs:743` `level_failing`
+- `survives`: `analysis.rs:911` `assertion` の中 (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
 
 **確かめと未証明のこと。**
 
@@ -203,12 +219,12 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 重要度: `analysis.rs:732` `importance`
-- 影響範囲: `analysis.rs:852` `blast_radius`。行の範囲は `analysis.rs:826` `failure_events`
+- 重要度: `analysis.rs:760` `importance`
+- 影響範囲: `analysis.rs:884` `blast_radius`。行の範囲は `analysis.rs:858` `failure_events`
 
 **確かめと未証明のこと。**
 
-- `analysis.rs:1142` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1187` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
+- `analysis.rs:1174` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1219` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
 - 重要度は `prototype/infracle_proto.py` の列挙と、影響範囲は `survives` の総当たりと照合します (`crates/infracle-cli/tests/impact.rs`)。
 - 証明はありません。
 
@@ -222,22 +238,24 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 | 量 | 式 |
 |---|---|
 | 構造による停止の頻度 (時間あたり) | `F = Σ_e I_q(e) × w_e`、`w_e = 1 / (mtbf_e + mttr_e)` |
-| 切り替えによる停止の頻度 | `F_sw = Σ_{r} Σ_{e ∈ D(r)} 1 / mtbf_e` |
-| 切り替えの不稼働率 | `U_sw` (稼働率の節と同じ値) |
+| 切り替えによる停止の頻度 | `F_sw = Σ_r f_r(S)`、`p = q` で求める |
+| 切り替えの不稼働率 | `U_sw^q = Σ_r f_r(S) × switchover_r`、`p = q` で求める |
 | 年あたりの停止回数 | `(F + F_sw) × 8760` |
-| 平均の停止時間 | `((1 - A_q) + U_sw) / (F + F_sw)` |
+| 平均の停止時間 | `((1 - A_q) + U_sw^q) / (F + F_sw)` |
 
-`w_e = q_e × (1 / mtbf_e)` です。事象は稼働しているときにしか壊れないからです。`maxOutages` の判定は、年あたりの回数 `≤ maxOutages` なら met です。台に `mtbf` か `mttr` のない事象があれば `not decided` (`RateMissing`)、`--basis sla` では `not decided` (`NoRatesUnderSla`) です。
+`f_r(S)` は[稼働率と SLO の判定](#稼働率と-slo-の判定)の切り替えの頻度です。`w_e = q_e × (1 / mtbf_e)` です。事象は稼働しているときにしか壊れないからです。2 つの項は同じ連鎖の、重ならない遷移を数えます。`F` は `S` が稼働から停止へ移る遷移、`F_sw` は `S` が稼働したままプライマリが止まる遷移です。どちらも事象 1 つの故障による遷移なので、足すと、停止と切り替えの合計の頻度です。
 
-**手順と頼る性質。** 事象ごとに BDD を 2 回評価して `I_q(e)` を求め、`w_e` を掛けて足します。`F` が、全状態の上の「サービスが稼働していて、`e` が壊れると止まる遷移」の頻度に等しいのは、事象が独立で、構造関数が単調なときです。`F_sw` と `U_sw` は 1 次の近似で、この等式の外です。
+`U_sw^q` は、事象が `estimate` を持たなければ `avail` の `U_sw` と同じ値です。`estimate` を持てば、`A_q` が `avail` の `A` と違うのと同じく、違う値になります。`maxOutages` の判定は、年あたりの回数 `≤ maxOutages` なら met です。台に `mtbf` か `mttr` のない事象があれば `not decided` (`RateMissing`)、`--basis sla` では `not decided` (`NoRatesUnderSla`) です。
 
-**実装。** `analysis.rs:605` `outage_figures`、`analysis.rs:647` `outages`。確率は `analysis.rs:594` `p_rate`。
+**手順と頼る性質。** 事象ごとに BDD を 2 回評価して `I_q(e)` を求め、`w_e` を掛けて足します。`F` が、全状態の上の「サービスが稼働していて、`e` が壊れると止まる遷移」の頻度に等しいのは、事象が独立で、構造関数が単調なときです。`F_sw` も同じ条件で、「サービスが稼働していて、`e` が壊れるとプライマリが止まり、サービスは止まらない遷移」の頻度に等しくなります。手順は稼働率の節に書きました。`U_sw^q` だけが、切り替えの長さについての 1 次の近似です。
+
+**実装。** `analysis.rs:633` `outage_figures`、`analysis.rs:675` `outages`。確率は `analysis.rs:622` `p_rate`。切り替えの項は `failover_rows` を `p_rate` で呼びます。
 
 **確かめと未証明のこと。**
 
-- `crates/infracle-core/tests/outage.rs` の `the_structure_frequency_is_the_transition_frequency_on_random_models` が、300 個のランダムなモデルで、`F` が総当たりの遷移頻度に有理数として一致することを確かめます。切り替えの行は、この照合の外です。
+- `crates/infracle-core/tests/outage.rs` の `the_outage_frequencies_are_the_transition_frequencies_on_random_models` が、300 個のランダムなモデルで、`F`、`F_sw`、`U_sw^q` が総当たりの遷移頻度に有理数として一致することを確かめます。
+- 同じファイルの 2 つのテストが、[食い違い](#食い違い)の 1 番目の例 (年 21.90 回) と、2 つの故障の組でプライマリが止まる例 (年 44.54 回。FO の前は 1.00 回) を固定します。
 - 平均の停止時間は「不稼働率 ÷ 頻度」として定義しているので、頻度と平均の積が不稼働率に一致するのは定義からです。独立した確かめにはなりません。
-- `F_sw` は、構造の項と違う頻度の定義を使います。[食い違い](#食い違い)の 1 番目です。
 
 ## 時相性質
 
@@ -383,7 +401,7 @@ meetsRpo(Svc, LosePAndS): met  (loss 0s: Db waits for the repair of its only cop
 - 表: `loss.rs:195` `role_rule`、損失は `loss.rs:243` `Rule::loss`
 - サービスの損失: `loss.rs:266` `service_loss`、たどる範囲は `loss.rs:90` `reachable_roles`
 - 失われたデータ: `loss.rs:74` `destroyed_components`、データを持つメンバーは `loss.rs:123` `data_members`
-- 判定: `analysis.rs:879` `assertion` の中 (`Assertion::MeetsRpo` の腕)
+- 判定: `analysis.rs:911` `assertion` の中 (`Assertion::MeetsRpo` の腕)
 
 **確かめと未証明のこと。**
 
@@ -534,12 +552,13 @@ up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
 
 この文書を書くときに、実装と設計の文書を照らして見つけた食い違いです。文書は実装に合わせていません。
 
-1. **停止の頻度の 2 つの項が、違う頻度の定義を使う。** [outage.md](./outage.md#構造による停止) は「事象は稼働しているときにしか壊れないので、`1 / mtbf` ではない」として、構造の項に `w_e = 1 / (mtbf + mttr)` を使います。切り替えの項 `F_sw` は `1 / mtbf` を使います (`analysis.rs:447` `rate`、`analysis.rs:605` `outage_figures` の中)。これは [metrics.md](./metrics.md#p8-で解釈した点) の書くとおりなので、実装と文書の食い違いではなく、定義の中の食い違いです。次のモデルで確かめました (`fcfc5a3` の `infracle avail`)。プライマリ `P` とスタンバイ `S` は、どちらも `mtbf: 100h, mttr: 100h` です。
+1. **停止の頻度の 2 つの項が、違う頻度の定義を使っていた (FO で直しました)。** FO で、切り替えを連鎖の遷移の頻度として定め直しました ([稼働率と SLO の判定](#稼働率と-slo-の判定))。下の例のモデルは、年 21.90 回になります。以下は直す前の記録です。[outage.md](./outage.md#構造による停止) は「事象は稼働しているときにしか壊れないので、`1 / mtbf` ではない」として、構造の項に `w_e = 1 / (mtbf + mttr)` を使います。切り替えの項 `F_sw` は `1 / mtbf` を使っていました (`fcfc5a3` の analysis.rs 446 行の `rate` と 632 行)。これは当時の [metrics.md](./metrics.md#p8-で解釈した点) の書くとおりなので、実装と文書の食い違いではなく、定義の中の食い違いです。次のモデルで確かめました (`fcfc5a3` の `infracle avail`)。プライマリ `P` とスタンバイ `S` は、どちらも `mtbf: 100h, mttr: 100h` です。
    - 出力は `switchover 87.60/y` です。`P` は 200 時間に 1 回しか壊れられないので、年に 43.8 回が上限です。
    - 「`S` が稼働していて `P` が壊れる」遷移の頻度は `q_P × q_S / mtbf_P = 0.25 / 100` で、年 21.9 回です。
    - `P` が `S` の故障中に壊れる遷移は、構造の項にも数えられるので、二重に数えています。
-   - この例では回数を多く出すので `maxOutages` の判定は厳しい側にずれます。ただし `F_sw` は単独の事象でプライマリを止めるものだけを数えます。事象の組でプライマリが止まる切り替えは数えません。そのため、上限とも下限とも言えません。少なく出るモデルは作って確かめていません。同じ `1 / mtbf` を使う `U_sw` (SLO の判定) にも同じことが言えます。
-2. **`meetsRto` が答えを返さないモデルがある (FB、既知)。** [roadmap](./roadmap.md#前提の確かめ) のモデルで、`fcfc5a3` の debug ビルドの `infracle verify` は 5 秒で終わりませんでした。`T` の値でなく、`recovery.rs:378` `Solver::path` の説明の経路が止まりません。
+   - この例では回数を多く出すので `maxOutages` の判定は厳しい側にずれます。ただし `F_sw` は単独の事象でプライマリを止めるものだけを数えます。事象の組でプライマリが止まる切り替えは数えません。そのため、上限とも下限とも言えません。同じ `1 / mtbf` を使う `U_sw` (SLO の判定) にも同じことが言えます。
+   - FO の試作 (`prototype/outage_proto.py`) で、少なく出るモデルを作りました。プライマリが 1-of-2 のロールに依存するモデルで、FO の前は年 1.00 回、遷移の頻度は年 44.54 回、シミュレーションは年 44.70 回です。
+2. **`meetsRto` が答えを返さないモデルがあった (FB で直しました)。** 経路の説明を、`solve` と同じ文脈でたどるようにしました。以下は直す前の記録です。 [roadmap](./roadmap.md#前提の確かめ) のモデルで、`fcfc5a3` の debug ビルドの `infracle verify` は 5 秒で終わりませんでした。`T` の値でなく、`Solver::path` の説明の経路が止まりませんでした。
 3. **`survives` と `meetsRto` が、`replication: "none"` のプライマリを `destroys` したときに食い違う (既知)。** `survives` はスタンバイを止めませんが、`meetsRto` はスタンバイにも復元を待たせます。[metrics.md](./metrics.md#p11-で解釈した点) に書いてあります。
 4. **`meetsRpo` と `meetsRto` が違うバックアップを選ぶことがある (既知)。** 損失は `backupInterval` が最小のものを、復旧は戻すのが最も早いものを選びます。両方を同時に達成できるとは限りません。[corruption.md](./corruption.md#復旧時刻の計算) に書いてあります。
 5. **(F2 で解決) 最小カットセットの列挙が上方閉包に頼る、という書き方は強すぎる。** F2 で、列挙が単調性なしに最小の集合を返すことを証明し、README を直した。元の指摘: [Lean の README](../proofs/lean/README.md#最小カットセット列挙への使い方) は、列挙が `stops_upward_closed` に頼ると書きます。大きさの順の列挙で、見つけた集合を含む組を飛ばしても、最小の集合をちょうど返すことは単調性なしに成り立ちます。単調性が要るのは、最小カットセットの一覧が止める集合の全体を表す、という読み方のほうです ([カットセットと tolerates](#カットセットと-tolerates))。

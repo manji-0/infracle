@@ -128,6 +128,31 @@ impl Bdd {
         Ok(r)
     }
 
+    /// The function with event `e` fixed up (`up`) or down.
+    pub fn restrict(&mut self, root: Ref, e: EventId, up: bool) -> Built {
+        let mut memo = HashMap::new();
+        self.restrict_in(root, e.0, up, &mut memo)
+    }
+
+    fn restrict_in(&mut self, r: Ref, var: u32, up: bool, memo: &mut HashMap<Ref, Ref>) -> Built {
+        let n = self.node(r);
+        // Variables grow from the root down, and a terminal's var is u32::MAX.
+        if n.var > var {
+            return Ok(r);
+        }
+        if n.var == var {
+            return Ok(if up { n.hi } else { n.lo });
+        }
+        if let Some(&out) = memo.get(&r) {
+            return Ok(out);
+        }
+        let lo = self.restrict_in(n.lo, var, up, memo)?;
+        let hi = self.restrict_in(n.hi, var, up, memo)?;
+        let out = self.mk(n.var, lo, hi)?;
+        memo.insert(r, out);
+        Ok(out)
+    }
+
     /// At least `k` of `members` are true. Members share events, so this is built from
     /// BDD operations, never from member probabilities.
     pub fn at_least(&mut self, k: usize, members: &[Ref]) -> Built {
@@ -261,6 +286,19 @@ mod tests {
         let f = b.and(x, y).unwrap();
         assert!(b.eval(f, &|_| true));
         assert!(!b.eval(f, &|e| e.0 != 1));
+    }
+
+    #[test]
+    fn restrict_fixes_one_variable() {
+        let mut b = Bdd::new(1000);
+        let vs: Vec<Ref> = (0..3).map(|i| var(&mut b, i)).collect();
+        // two of three with the middle one fixed: up leaves either of the others, down both
+        let f = b.at_least(2, &vs).unwrap();
+        let either = b.or(vs[0], vs[2]).unwrap();
+        let both = b.and(vs[0], vs[2]).unwrap();
+        assert_eq!(b.restrict(f, EventId(1), true), Ok(either));
+        assert_eq!(b.restrict(f, EventId(1), false), Ok(both));
+        assert_eq!(b.restrict(vs[0], EventId(2), false), Ok(vs[0]));
     }
 
     #[test]
