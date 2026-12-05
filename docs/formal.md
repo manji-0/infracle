@@ -1,0 +1,541 @@
+# infracle の主要な機能の意味論
+
+<!-- derived-from ./roadmap.md#fd-主要な機能の意味論の文書 -->
+<!-- constrained-by ../proofs/lean/README.md -->
+
+この文書は、infracle の各コマンドとアサーションの判定が、モデルの上で何を意味するかを数式で定めます。機能ごとに次の 4 項目を書きます。
+
+- **定義。** モデルの上の数式による意味です。
+- **手順と頼る性質。** 実装の計算の手順と、その手順が正しいために要る性質です。
+- **実装。** `file:line` と関数名です。行番号は `fcfc5a3` のものです。リファクタ (F1、F3、F5) で行は動くので、関数名で探してください。
+- **確かめと未証明のこと。** 独立した確かめ (試作との照合、性質テスト、Lean の定理) と、まだ証明していないことです。
+
+「証明済み」と書くのは、`proofs/lean` の定理があるものだけです。ランダムなモデルのテストは「確かめた」と書きます。テストは反例がないことを示すだけで、証明ではありません。パスは、断りがなければ `crates/infracle-core/src/` からの相対パスです。
+
+## 記法
+
+<!-- derived-from ./design.md#意味論の核-基本事象と構造関数 -->
+
+- `E` は基本事象の有限集合です。ドメイン、コンポーネント、ネットワーク (自身の数値を持つもの)、回線が 1 つずつ基本事象になります。`--basis sla` では `sla` を持つロールも基本事象です。
+- `F ⊆ E` は故障集合です。`F` の事象が故障し、ほかは稼働しています。
+- `up(n, F)` は、故障集合 `F` の下でノード `n` が稼働するかを返す真偽です。これが構造関数です。
+- `p_e` は事象 `e` が稼働している確率です。事象は互いに独立とします。
+- 時間は有理数の時間 (hours) です。`Never` は、どの時刻よりも大きい値です。
+
+## 構造関数
+
+<!-- derived-from ./design.md#意味論の核-基本事象と構造関数 -->
+<!-- derived-from ./design.md#slaslo見積もりの区別 -->
+<!-- derived-from ../proofs/lean/README.md#構造関数 -->
+
+**定義。** モデルを、基本事象を葉に持つゲートの有向非巡回グラフ (`Circuit`) に変え、`up(n, F)` をゲートの評価で定めます。ゲートは 4 種類です。
+
+| ゲート | 真になる条件 |
+|---|---|
+| `Event(e)` | `e ∉ F` |
+| `And(gs)` | `gs` のすべてが真。`gs` が空なら真 |
+| `AtLeast { k, of }` | `of` のうち `k` 個以上が真 |
+| `Failover { role, members, primary }` | 静的な読みでは、`members` のうち `needs(role)` 個以上が真 |
+
+ノードは次のゲートになります。
+
+- ドメインは、自身の `Event` と、`in` の親ドメインの `And` です。
+- コンポーネントは、自身の `Event`、`in` のドメイン、`requires` の先の `And` です。
+- ロールは、メンバーの `AtLeast { k: needs }` か `Failover` と、`requires` の先の `And` です。`mode: "failover"` のロールが `Failover` です。
+- サービスは、`requires` の先の `And` です。
+- ネットワーク、回線、接続 (`Flow`) は[ネットワークの経路と到達](#ネットワークの経路と到達)に書きます。
+
+回路は、基底と soft の扱いの組ごとに 1 つ作ります。
+
+- `SoftMode::HardOnly` は soft の `requires` を読みません。`SoftMode::SoftAsHard` は soft も hard と同じに読みます。
+- `Basis::Sla` では、`sla` を持つコンポーネント、ロール、ネットワーク、回線を畳みます。コンポーネントは自身の `Event` と `requires` だけになり、配置のドメインを外します。ロールはメンバーの代わりに 1 つの `Event` (ロールの事象) になります。`requires` の先は外しません。
+- 同じ形のゲートは 1 つにまとめます。共有された依存は 1 つのゲートを指すので、2 回数えません。
+
+`Failover` の静的な読みは `AtLeast { k: needs }` と同じです。`FailoverNeedsOne` の検査があるので、`needs` は常に 1 です。k はゲートでなく、回路の別の表 `needs[role]` から引きます。時相の検査だけが、この読みを状態で置き換えます ([時相性質](#時相性質))。
+
+**手順と頼る性質。** `Circuit::eval` は、ゲートをメモ付きで再帰的に評価します。どのゲートも入力について単調なので、構造関数は `F` について単調です。`F ⊆ G` で `up(n, G)` なら `up(n, F)` です。単調性は、カットセット、`tolerates`、RTO の挟み込み、重要度が 0 以上であることの前提です。
+
+**実装。**
+
+- ゲートの型: `circuit.rs:35` `Gate`
+- 評価: `circuit.rs:114` `Circuit::eval`、`circuit.rs:124` `eval_in`。`Failover` の静的な読みは `circuit.rs:143` で、k は `circuit.rs:61` の `needs` から引く
+- 作り方: `circuit.rs:292` `Builder::up`。soft の扱いは `circuit.rs:276` `deps`、畳み方は `circuit.rs:198` `covered_by_contract` と `circuit.rs:288` `collapsed`
+- BDD への変換: `bdd.rs:146` `Bdd::from_gate`。`Failover` を `bdd.rs:166` で同じく `needs` 個以上として作る
+
+**確かめと未証明のこと。**
+
+- 証明済み: Lean の `Circuit.sf_mono` (構造関数の単調性) と `Circuit.stops_upward_closed` (止める集合の上方閉包)。どちらも Lean の `Circuit` についての定理で、`Failover` ゲートを持ちません。
+- Rust の `Circuit` と Lean の `Circuit` が同じ意味であることは、証明していません。ゲートの対応は [README](../proofs/lean/README.md#設計のノードとゲートの対応) の文章だけです。F3 で `Failover` に k を持たせ、ゲートごとに対応させる計画です。
+- モデルから回路を作る変換 (名前解決、`--basis sla` の畳み方) は、定義も証明もしていません。
+- BDD と回路の一致は、`analysis.rs:1083` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
+
+## 稼働率と SLO の判定
+
+<!-- derived-from ./design.md#avail-想定稼働率と-slo-判定 -->
+<!-- derived-from ./outage.md#確率の基底 -->
+
+**定義。** サービス `S` の稼働率は次の値です。
+
+```text
+A(S) = Σ_{F ⊆ E} [up(S, F)] × Π_{e ∈ F} (1 - p_e) × Π_{e ∉ F} p_e
+```
+
+`p_e` は基底で決まります。
+
+- `--basis estimate`: `estimate`。なければ `mtbf / (mtbf + mttr)`。どちらもなければ未定です。
+- `--basis sla`: `sla`。なければ未定です。
+
+サービスの台 (回路が依存する基本事象) に未定の事象があれば、稼働率は `not decided` (`NoFigure`) です。1.0 とはみなしません。`full` の行は、同じ式を `SoftAsHard` の回路で求めた値で、縮退していない確率です。
+
+フェイルオーバー項 `U_sw` は次の和です。
+
+```text
+U_sw(S) = Σ_{r ∈ R(S)} Σ_{e ∈ D(r)} (1 / mtbf_e) × switchover_r
+```
+
+- `R(S)` は、`S` の hard の回路が通る `Failover` ゲートのロールです。
+- `D(r)` は、プライマリの台の事象 `e` のうち、`{e}` だけの故障でプライマリが止まり、`S` は止まらないものです。
+- `D(r)` の事象に `mtbf` がなければ、項は `not decided` (`FailoverRateMissing`) です。部分和は使いません。
+
+SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - slo` と比べます。
+
+| 条件 | 判定 |
+|---|---|
+| `A` か `U_sw` が `not decided` | `not decided` |
+| `U ≤ 1 - slo` | met |
+| それ以外 | unmet (`ExceedsBudget`) |
+
+**手順と頼る性質。** hard の回路を BDD に変え、BDD の各節点で `p × P(hi) + (1 - p) × P(lo)` を有理数で計算します。この計算が `A(S)` に等しいのは、次の 2 つが成り立つときです。
+
+- BDD が回路と同じ関数を表す。
+- 基本事象が独立である。
+
+独立性はモデルの仮定です。障害ドメインを基本事象にすることで、仮定を現実に近づけます。フェイルオーバー項は 1 次の近似です。故障の重なりを無視し、`{e}` 単独でプライマリを止める事象だけを数えます。真の切り替えの停止時間の上限でも下限でもありません。
+
+**実装。**
+
+- 確率: `analysis.rs:435` `p_up`、`analysis.rs:466` `exact`、`bdd.rs:199` `Bdd::probability`
+- フェイルオーバー項: `analysis.rs:487` `failover_term`、`analysis.rs:514` `failover_rows` (単独の事象の判定は `analysis.rs:535`、回路の評価で行う)
+- 判定: `analysis.rs:543` `avail` (比較は `analysis.rs:560` から)
+
+**確かめと未証明のこと。**
+
+- 稼働率の値は、`prototype/infracle_proto.py` が全状態の列挙で独立に求め、`crates/infracle-cli/tests/oracle.rs` が `verify` の出力と照合します。対象はサンプルです。
+- BDD の作り方と確率の計算の正しさは、証明していません。BDD と回路の一致は 1 つのサンプルだけで確かめています ([構造関数](#構造関数))。
+- フェイルオーバー項が近似としてどれだけ正確かは、確かめていません。
+
+## カットセットと tolerates
+
+<!-- derived-from ./design.md#cuts-最小カットセット -->
+<!-- derived-from ./design.md#survives-と-tolerates -->
+<!-- derived-from ../proofs/lean/README.md#最小カットセット列挙への使い方 -->
+
+**定義。** 候補の事象の集合を `C` とします。`cuts` では `C` はサービスの台です。`tolerates(S, n).over("L")` では、台のうち `level` が `L` のドメインだけです。述語を `stops(X) = ¬up(S, X)` とし、hard の回路で評価します。
+
+- 最小カットセットは、`stops(X)` を満たし、どの真部分集合も `stops` を満たさない `X ⊆ C` です。
+- `cuts` は、大きさ `--max-cut` (既定 3) 以下の最小カットセットを、大きさの順、同じ大きさでは名前の順に出します。
+- `tolerates(S, n)` は、大きさ `n` 以下の最小カットセットがないときに met です。unmet の反例は、列挙で最初に見つかったもの (最小の大きさで名前の順の先頭) です。
+
+`|X| ≤ n` で `stops(X)` を満たす `X` があれば、その部分集合に最小カットセットがあり、大きさは `n` 以下です。そのため、`tolerates` の met は「`C` から `n` 個以下を選んで故障させても、サービスは止まらない」と同じです。
+
+**手順と頼る性質。** 大きさ 0 から順に、`C` の組み合わせを名前の順にすべて試します。すでに見つけた集合を含む組は飛ばします。`stops(∅)` が真なら、空集合だけを返します。
+
+- 飛ばす組は、見つけた集合を真に含むので、定義により最小ではありません。この手順が最小の集合をちょうど返すことは、`stops` が単調でなくても成り立ちます。大きさの順に調べるので、組の真部分集合はすべて先に調べてあるからです。
+- 上方閉包 (`stops_upward_closed`) が要るのは、結果の読み方のほうです。単調なら、止める故障集合の全体は、最小カットセットの上位集合の全体と一致します。`cuts` の一覧は、この意味で止め方の完全な記述です。
+- 組み合わせの数は `C(|C|, k)` で増えます。`--max-cut` が上限です。BDD が上限の節点数を超えると `not decided` (`BddCapExceeded`) です。
+
+**実装。**
+
+- 列挙: `analysis.rs:667` `cut_sets`。`stops` は `analysis.rs:681` で BDD を評価する
+- `cuts`: `analysis.rs:715` `Analysis::cuts`
+- `tolerates`: `analysis.rs:932` (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:935`
+- 同じ形の列挙が `compromise.rs:213` `minimal_sets` にもあります。F1 で 1 つにする計画です。
+
+**確かめと未証明のこと。**
+
+- 証明済み: `Circuit.stops_upward_closed`。
+- 列挙の完全性 (大きさ `k` 以下の最小集合をちょうど返すこと) は、証明していません。F2 で証明する計画です。
+- 時相の検査との照合: すべてのフェイルオーバーロールが稼働中のどのメンバーにも昇格できるモデルで、`recovers(S).over("L").faults(n)` と `tolerates(S, n).over("L")` が同じ判定になることを、`crates/infracle-core/tests/cross_check.rs` の `recovery_without_repair_is_tolerance_on_random_models` が 400 個のランダムなモデルで確かめます。
+- `--basis sla` で、注入する事象が契約に畳まれていれば `not decided` (`VacuousUnderSla`) です (`analysis.rs:942`)。
+
+## 縮退のレベル
+
+<!-- derived-from ./degraded.md#いま縮退をどう出しているか -->
+<!-- derived-from ../proofs/lean/README.md#レベル -->
+
+**定義。** `survives(S, Sc)` のレベルは、2 つの回路の評価の組で決まります。`F` はシナリオで止まる事象です。`fails` と、`corrupts` するロールのすべてのメンバーです。
+
+| 条件 | レベル |
+|---|---|
+| `HardOnly` の回路で `up(S, F)` が偽 | `down` |
+| `HardOnly` で真、`SoftAsHard` で偽 | `degraded` |
+| 両方で真 | `up` |
+
+`survives` は、`down` のときだけ unmet (`ScenarioDown`) です。`degraded` は met です。
+
+**手順と頼る性質。** 2 回の回路の評価だけです。Lean の `level` は 3 値のレベルをゲートごとに伝える定義です。2 つの読み方は、容量の余裕 (`degradedBelow`) がない回路で一致します (`Circuit.level_eq_ite`、`Circuit.sf_full_eq_sf_softHard`)。Rust には `degradedBelow` がないので、どの回路も余裕を持ちません。
+
+**実装。**
+
+- レベル: `analysis.rs:735` `level_failing`
+- `survives`: `analysis.rs:901` (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
+
+**確かめと未証明のこと。**
+
+- 証明済み (Lean の定義について): `Circuit.level_mono`、`Circuit.degraded_le_level_iff`、`Circuit.level_eq_up_iff`、`Circuit.level_eq_up_iff_softHard`、`Circuit.level_eq_ite`。
+- Rust の 2 回の評価と Lean の `level` が一致することは、上のゲートの対応が文章であるのと同じ理由で、証明していません。
+- 容量の縮退 (P4、`degradedBelow`) は実装していません。`crates/` に `degradedBelow` はありません。Lean の `Failover` のレベルも未定義です。
+
+## 影響範囲と重要度
+
+<!-- derived-from ./metrics.md#p7-影響範囲と重要度 -->
+
+**定義。**
+
+- Birnbaum 重要度は `I(e) = A(S | p_e = 1) - A(S | p_e = 0)` です。hard の回路で求めます。
+- 利得は `A(S | p_e = 1) - A(S)` で、`I(e) × (1 - p_e)` に等しい値です。
+- `switchover share` は、`U_sw` の和のうち事象 `e` の行です。
+- 影響範囲 (blast radius) は、各基本事象 `e` について、`{e}` だけを故障させたときの各サービスのレベルです。`survives` を 1 事象のシナリオで評価するのと同じです。行は、すべてのドメイン、コンポーネント、回線、数値を持つネットワークで、`--basis sla` では `sla` を持つロールも加えます。
+
+**手順と頼る性質。** 同じ BDD で、`e` の確率だけを 1 と 0 に置き換えて 2 回計算します。`A = A(e が故障) + p_e × I(e)` は、BDD の計算の形から有理数として正確に成り立ちます。構造関数が単調なので `I(e) ≥ 0` です。
+
+**実装。**
+
+- 重要度: `analysis.rs:752` `importance`
+- 影響範囲: `analysis.rs:872` `blast_radius`。行の範囲は `analysis.rs:846` `failure_events`
+
+**確かめと未証明のこと。**
+
+- `analysis.rs:1162` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1207` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
+- 重要度は `prototype/infracle_proto.py` の列挙と、影響範囲は `survives` の総当たりと照合します (`crates/infracle-cli/tests/impact.rs`)。
+- 証明はありません。
+
+## 停止の頻度
+
+<!-- derived-from ./outage.md#計算 -->
+<!-- derived-from ./metrics.md#p8-で解釈した点 -->
+
+**定義。** この検査の確率は、基底によらず `q_e = mtbf_e / (mtbf_e + mttr_e)` です。`estimate` は使いません。`A_q` を `q` で求めた稼働率、`I_q(e)` を `q` で求めた Birnbaum 重要度とします。
+
+| 量 | 式 |
+|---|---|
+| 構造による停止の頻度 (時間あたり) | `F = Σ_e I_q(e) × w_e`、`w_e = 1 / (mtbf_e + mttr_e)` |
+| 切り替えによる停止の頻度 | `F_sw = Σ_{r} Σ_{e ∈ D(r)} 1 / mtbf_e` |
+| 切り替えの不稼働率 | `U_sw` (稼働率の節と同じ値) |
+| 年あたりの停止回数 | `(F + F_sw) × 8760` |
+| 平均の停止時間 | `((1 - A_q) + U_sw) / (F + F_sw)` |
+
+`w_e = q_e × (1 / mtbf_e)` です。事象は稼働しているときにしか壊れないからです。`maxOutages` の判定は、年あたりの回数 `≤ maxOutages` なら met です。台に `mtbf` か `mttr` のない事象があれば `not decided` (`RateMissing`)、`--basis sla` では `not decided` (`NoRatesUnderSla`) です。
+
+**手順と頼る性質。** 事象ごとに BDD を 2 回評価して `I_q(e)` を求め、`w_e` を掛けて足します。`F` が、全状態の上の「サービスが稼働していて、`e` が壊れると止まる遷移」の頻度に等しいのは、事象が独立で、構造関数が単調なときです。`F_sw` と `U_sw` は 1 次の近似で、この等式の外です。
+
+**実装。** `analysis.rs:603` `outage_figures`、`analysis.rs:645` `outages`。確率は `analysis.rs:592` `p_rate`。
+
+**確かめと未証明のこと。**
+
+- `crates/infracle-core/tests/outage.rs` の `the_structure_frequency_is_the_transition_frequency_on_random_models` が、300 個のランダムなモデルで、`F` が総当たりの遷移頻度に有理数として一致することを確かめます。切り替えの行は、この照合の外です。
+- 平均の停止時間は「不稼働率 ÷ 頻度」として定義しているので、頻度と平均の積が不稼働率に一致するのは定義からです。独立した確かめにはなりません。
+- `F_sw` は、構造の項と違う頻度の定義を使います。[食い違い](#食い違い)の 1 番目です。
+
+## 時相性質
+
+<!-- derived-from ./temporal.md#遷移系 -->
+<!-- derived-from ./temporal.md#探索 -->
+
+**定義。** 性質ごとに遷移系 `M = (状態, 初期状態, 動作)` を作ります。
+
+- 状態は、故障中の事象 `down`、使った故障の数 `used`、フェイルオーバーロールごとの現用系、`serving` か `switching`、`believes` です。事象には、フェイルオーバーロールのメンバーごとの分断事象 `Isolate:m` を加えます。
+- 動作は `Fail(e)`、`Repair(e)`、`Detect(r)`、`Resume(r)`、`Promote(r, m)`、`StepDown(r, m)` です。`Fail` は `used < F` のときだけ有効で、`F` は `.faults(n)` か `--faults` (既定 1) です。`Fail` と `Repair` だけが弱公平でない動作です。
+- 稼働は、`estimate` 基底の `HardOnly` の回路で評価します。`Failover` ゲートだけを状態で読みます。ロールが `serving` で、現用系のメンバーが稼働していれば真です。
+
+判定は次のとおりです。`Reach(M)` は初期状態から到達できる状態の集合です。
+
+| 形 | met の意味 |
+|---|---|
+| `singleActive(R)` | すべての `s ∈ Reach(M)` で、`believes` のうち稼働しているメンバーが 1 つ以下 |
+| `always(expr)` | すべての `s ∈ Reach(M)` で `expr` が真 |
+| `recovers(N)` | 弱公平なすべての振る舞いで `□(¬up(N) → ◇up(N))`。つまり `down(N) ⇝ up(N)` |
+
+`Repair` は弱公平でないので、`recovers` は「修理を待たずに戻るか」を問います。
+
+**手順と頼る性質。** 初期状態から幅優先で到達グラフを作ります。自分に戻る動作は足踏みとして捨てます。
+
+- 安全性は、条件を破る状態を探します。反例は幅優先の親をたどった最短の経路です。
+- 活性は、ゴールが偽の状態 `N` の部分グラフで公平な終端を探します。弱公平な動作が 1 つも有効でない状態か、強連結成分で、成分内で有効になる弱公平な動作のどれもが成分内の辺で起きるか、成分内のどこかで無効になるものです。`N` の中で公平な終端へたどれる状態があれば、反例です。
+- 状態数が `--state-cap` (既定 1,000,000) に達したら探索を打ち切ります。打ち切ったグラフでは、すべての動作を記録した状態だけを終端と成分に数えます。反例があれば unmet、なければ `not decided` です。打ち切ったグラフで met は出ません。
+- 反例は、出力の前に動作を再生して確かめます。確かめられなければ、判定でなくツールの不具合として出します。
+
+この手順の正しさは、有限の遷移系での弱公平な leads-to の標準の判定に頼ります。
+
+**実装。**
+
+- 探索: `temporal/machine.rs:63` `explore`、足踏みの除去は `temporal/machine.rs:36` `steps`
+- 判定: `temporal/mod.rs:89` `Temporal::verify`、`temporal/mod.rs:119` `safety`、`temporal/mod.rs:146` `liveness`
+- 公平な終端: `temporal/live.rs:41` `find_lasso`
+- 遷移系: `temporal/system.rs:366` `moves`、公平性は `temporal/system.rs:218` `is_fair`、ロールの稼働は `temporal/system.rs:296` `role_up`
+
+**確かめと未証明のこと。**
+
+- `crates/infracle-cli/tests/oracle.rs` が、`samples/failover/` の 6 つを故障予算 1 と 2 で、判定、状態数、最短の経路について `prototype/temporal_proto.py` と照合します。
+- 400 個のランダムなモデルで、`recovers` と `tolerates` の判定の一致を確かめます ([カットセットと tolerates](#カットセットと-tolerates))。
+- 実モデルの到達グラフには閉路がありません。公平な成分の手順は、合成した系のテストでだけ動いています。
+- 活性の判定の正しさは、証明していません。
+
+## RTO
+
+<!-- derived-from ./rto.md#復旧時刻の計算 -->
+<!-- derived-from ./rto.md#判定 -->
+
+**定義。** シナリオの事象が時刻 0 に同時に壊れ、事象 `b` が時刻 `ρ(b)` に戻るとします。故障していない事象は `ρ(b) = 0` です。各ノードの戻る時刻 `T` を次の表で定めます。構造は `estimate` 基底で、soft 依存は数えません。
+
+| ノード | `T` |
+|---|---|
+| ドメイン | `max(ρ(自身), T(親))` |
+| コンポーネント | `max(ρ(自身), T(in のドメイン), T(hard の requires), R(データを失ったロール))` |
+| ロール (k-of-n) | `max(メンバーの T の k 番目に小さい値, T(hard の requires))`。メンバーが k に足りなければ `Never` |
+| ロール (failover) | `max(min(T(primary), min_{standby}(T(standby) + switchover)), T(hard の requires))` |
+| サービス | `max(T(hard の requires))`。依存がなければ 0 |
+| ネットワーク、回線 | 自身 (あれば)、`in` のドメイン、`partOf` の親の最大 |
+| 接続 | 道ごとに要素の最大、道のうち最小 |
+
+`R(r)` はロール `r` の復元の時刻です。`r` が `replication` を持ち、データを持つすべてのメンバーが失われたか、`r` が破損したときだけ数えます。
+
+```text
+R(r) = min_{B ∈ usable(r)} (T(B) + maxRestore(B))
+```
+
+使えるバックアップがなければ `Never` です。復元が自分自身を待つ (計算中に同じ `R(r)` に戻る) ときも `Never` です。
+
+判定は、上限のない入力 (`maxRepair` のない故障事象と、`maxRestore` のない使えるバックアップ) を 2 通りに置いて挟みます。
+
+- `T_bound`: 上限のない入力をすべて `Never` にしたサービスの `T`。
+- `T_free`: 上限のない入力をすべて 0 にしたサービスの `T`。
+
+| 条件 | 判定 |
+|---|---|
+| `T_bound ≤ rto` | met |
+| `T_free > rto` | unmet (`RecoversLate`) |
+| それ以外 | `not decided` (`RepairUnbounded`) |
+
+**手順と頼る性質。** `Solver::solve` が、ノードごとにメモをとって表を再帰的に評価します。復元が自分を待つ切断に頼った結果は、メモに残しません。判定が正しいのは、`T` がすべての `ρ(b)` と `maxRestore(B)` について単調なときです。単調なら、上限のない入力のどの値でも `T_free ≤ T ≤ T_bound` です。表の各行は `max`、`min`、k 番目の値、定数の加算だけでできているので、単調です。ただし「自分を待つ復元は `Never`」という切り方が単調性を壊さないことは、自明ではありません。
+
+`RepairUnbounded` が名前を出す事象は、上限のない入力が 12 個以下なら、ほかの入力の戻る側と戻らない側の分け方を全通り試し、その事象だけで判定が変わるものです。13 個以上なら、すべてを出します。
+
+**実装。**
+
+- 表: `recovery.rs:188` `Solver::solve`。フェイルオーバーは `recovery.rs:350` `failover`、復元は `recovery.rs:278` `restoration`、接続は `recovery.rs:315` `flow`
+- 判定: `recovery.rs:495` `judge` (挟み込みは `recovery.rs:531`)。上限は `recovery.rs:442` `PIVOT_LIMIT`
+- 説明の経路: `recovery.rs:371` `Solver::path`
+
+**確かめと未証明のこと。**
+
+- `crates/infracle-core/tests/cross_check.rs` の `recovery_times_match_a_time_stepped_simulation_on_random_models` が、300 個のランダムなモデルで、`T_bound` と `T_free` を、時刻を進めて状態を直接評価する模擬と比べます。`prototype/rto_proto.py` がサンプルで同じ照合をします (`crates/infracle-cli/tests/oracle.rs`)。
+- 単調性と挟み込みは、計画の前の 1 回限りの確かめで、ランダムな 400 モデルと手書きの 3 モデルについて反例がありませんでした ([roadmap の前提の確かめ](./roadmap.md#前提の確かめ))。常設のテストではありません。この確かめも、上の模擬も、ネットワーク、回線、接続を含むモデルを生成しません。
+- 単調性と判定の正しさは、証明していません。F4 で、`solve` の表を写した Lean の定義の上で証明する計画です。
+- `Solver::path` が答えを返さないモデルがあります (FB)。`T` の値は正しく、出力の説明が止まりません。
+
+## RPO
+
+<!-- derived-from ./rpo.md#損失の計算 -->
+<!-- derived-from ./rpo.md#判定 -->
+
+**定義。** サービスの損失は、サービスが hard 依存でたどれる、`replication` を持つロールの損失の最大です。たどる範囲は、サービスの `requires`、ロールの `requires`、ロールのメンバーの `requires` です。ロール `r` の損失は、次の表の最初に当たる行で決まります。破損したロールは、この表より先に[破損と保持期間](#破損と保持期間)の規則で決まります。
+
+| 行 | 条件 | 損失 |
+|---|---|---|
+| `PrimaryUp` | プライマリが時刻 0 に止まっていない | 0 |
+| `Promote` | プライマリ以外に、データを失っていないデータを持つメンバーがある | `sync` なら 0、`async` なら `maxLag` |
+| `WaitForPrimary` | プライマリのデータが失われていない | 0 |
+| `Restore` | 失われていないバックアップがある | その `backupInterval` の最小 |
+| `Lost` | それ以外 | 上限なし |
+
+- データを持つメンバーは、`replication: "none"` ではプライマリだけ、それ以外ではすべてのメンバーです。
+- 止まっているかは、`fails` の事象を `Never` にした RTO の表で、プライマリの `T` が 0 でないことです。
+- 失われたデータは、`destroys` が名指ししたコンポーネントと、名指ししたドメインに `in` をたどって置かれたコンポーネントのデータです。
+
+| 条件 | 判定 |
+|---|---|
+| `replication` を持つロールにたどれない | `not decided` (`NoDataRole`) |
+| 損失 `≤ rpo` | met |
+| それ以外 | unmet (`DataLost`) |
+
+**手順と頼る性質。** 表を 1 回引くだけです。損失は宣言された上限だけから決まるので、`NoDataRole` のほかに `not decided` はありません。
+
+損失は `destroys` について単調ではありません。`async` のロールで、スタンバイのデータを失うと昇格がなくなり、プライマリの修理を待つので、損失が下がります。次のモデルで確かめました (`fcfc5a3` の `infracle verify`)。
+
+```text
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 1m, replication: "async", maxLag: 5m }
+const LoseP: Scenario = { label: "a", fails: [P] }
+const LosePAndS: Scenario = { label: "b", fails: [P], destroys: [S] }
+```
+
+```text
+meetsRpo(Svc, LoseP): unmet  (loss 5m: Db fails over to S, replication async, maxLag 5m; objective 60s)
+meetsRpo(Svc, LosePAndS): met  (loss 0s: Db waits for the repair of its only copy; objective 60s)
+```
+
+この振る舞いは [rpo.md](./rpo.md#損失の計算) の表のとおりで、不具合ではありません。サービスは長く止まる代わりに、書き込みを失いません。そのため、「`destroys` を増やしても met のまま」という読み方はできません。
+
+**実装。**
+
+- 表: `loss.rs:195` `role_rule`、損失は `loss.rs:243` `Rule::loss`
+- サービスの損失: `loss.rs:266` `service_loss`、たどる範囲は `loss.rs:90` `reachable_roles`
+- 失われたデータ: `loss.rs:74` `destroyed_components`、データを持つメンバーは `loss.rs:123` `data_members`
+- 判定: `analysis.rs:1028` (`Assertion::MeetsRpo` の腕)
+
+**確かめと未証明のこと。**
+
+- `crates/infracle-core/tests/rpo.rs` の `destroying_more_never_lowers_the_loss_unless_a_standby_is_not_promoted` が、300 個のランダムなモデルで、上の例外のほかに損失が下がらないことを確かめます。`a_sync_role_never_loses_more_than_the_same_role_with_any_lag` が、同期が非同期より多く失わないことを確かめます。
+- [rpo.md](./rpo.md#例で確かめる値) の 6 行を、`samples/rpo/` と `crates/infracle-cli/tests/rpo.rs` が再現します。
+- 証明はありません。単調性の証明は、成り立たないので計画にありません。
+
+## 破損と保持期間
+
+<!-- derived-from ./corruption.md#使えるバックアップ -->
+<!-- derived-from ./corruption.md#損失の計算 -->
+
+**定義。** 時刻 0 は破損に気づいた時刻です。ロール `r` を破損させるシナリオの `maxDetection` を `d` とします。`r` のバックアップ `B` が使えるのは、次の両方が成り立つときです。
+
+1. `B` のデータが、同じシナリオの `destroys` で失われていない。
+2. `retention(B) ≥ backupInterval(B) + d`。
+
+破損したロールの損失は、使えるバックアップの `backupInterval(B) + d` の最小です。使えるものがなければ上限なしです。スタンバイと複製の方式は数えません。RTO では、破損したロールのすべてのメンバーが `R(r)` を待ちます。`survives` では、破損したロールのすべてのメンバーが時刻 0 に止まります。
+
+**手順と頼る性質。** 条件 2 は次の論法に頼ります。破損が時刻 `c` に起きると、`c` より前の最新のバックアップの年齢は、時刻 `c + d` に `backupInterval + d` 以下です。保持期間がそれ以上なら、そのバックアップは残っています。損失と RTO は、同じ関数で使えるバックアップを決めます。
+
+**実装。**
+
+- 使えるバックアップ: `loss.rs:150` `usable_backups`、損失の選び方は `loss.rs:175` `newest_backup`
+- 損失: `loss.rs:203` (`role_rule` の先頭)
+- RTO: `recovery.rs:165` (`Solver::new` の `lost`) と `recovery.rs:278` `restoration`
+
+**確かめと未証明のこと。**
+
+- `crates/infracle-core/tests/corruption.rs` が、ランダムなモデルで、保持期間を延ばしても損失が増えず復旧が遅れないこと、`maxDetection` を延ばしても損失が減らないこと、破損したロールの損失と復旧が `replication` によらないことを確かめます。
+- `prototype/rto_proto.py` が、使えるバックアップを破損の時刻と取った時刻の列挙で求め、Rust の値と照合します。
+- 証明はありません。
+
+## ネットワークの経路と到達
+
+<!-- derived-from ./network.md#経路の選び方 -->
+<!-- derived-from ./network.md#経路が稼働する条件 -->
+
+**定義。** ネットワーク `at` から宛先 `dest` への経路の選び方 `choose(at, dest)` は、最長一致です。
+
+- `at = dest` なら届いています (`Deliver`)。
+- 候補は、`at` と `dest` が共有する最も深い祖先 `P` のローカル経路と、`at` の `routes` のうちキーが `dest` か `dest` の祖先であるものです。`default` の深さは 0 です。
+- 候補のうち、キーが `partOf` の木で最も深いものを選びます。候補がなければ届きません。
+
+接続 `from → to` の道は、始点のネットワークから `choose` をたどり、同じネットワークを 2 度通らない道 (単純道) のすべてです。コンポーネントのホップは、来たネットワーク以外のすべての `attaches` へ進みます。回線のホップは、反対の端へ進みます。
+
+接続のゲートは次の形です。
+
+```text
+up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
+```
+
+`elements(π)` は、道が通るネットワーク、ローカル経路の祖先 `P`、ホップのコンポーネントと回線です。端点のコンポーネント自身は含めません。ネットワークのゲートは、自身の事象 (あれば)、`in` のドメイン、`partOf` の親の `And` です。回線のゲートは、自身の事象と `in` のドメインの `And` です。
+
+**手順と頼る性質。** 道の探索は、名前解決の最後に 1 回だけ行い、モデルに保存します。回路、RTO、`paths` はその道だけを読みます。
+
+- 探索の前に、各ネットワークから宛先へ `choose` のグラフで届くかを逆向きに求め、届かないネットワークには入りません (`aim`)。
+- 道が 1024 本を超えるか、探索が `2^20` 手を超えると `PathLimit` エラーです。道がなければ `Unreachable` エラーです。
+- 道を OR で束ねるので、道が共有するゾーンや回線は 1 つの事象として 1 回だけ数えます。接続の稼働率は BDD で正確に求めます。
+
+**実装。**
+
+- 経路の選び方: `network.rs:55` `choose`、ホップの先は `network.rs:86` `next_networks`
+- 道の探索: `network.rs:128` `find_paths`、`network.rs:185` `Walker::aim`、`network.rs:257` `Walker::walk`
+- 上限と診断: `network.rs:316` `finish`。上限は `network.rs:13` `PATH_LIMIT` と `network.rs:18` `WALK_LIMIT`
+- ゲート: `circuit.rs:348` (ネットワーク)、`circuit.rs:361` (回線)、`circuit.rs:369` (接続)
+- 到達だけを求める関数: `network.rs:155` `reaching` (侵害耐性が使う)
+
+**確かめと未証明のこと。**
+
+- `crates/infracle-cli/tests/network.rs` が、[network.md](./network.md#例で確かめる値) の表の値と、試作との一致を確かめます (`the_one_location_model_matches_the_prototype`、`the_two_location_model_matches_the_prototype`)。
+- 探索がすべての単純道を返すことは、証明していません。ランダムなモデルとの照合もありません。
+
+## 侵害耐性の最小集合
+
+<!-- derived-from ./compromise.md#接続できる条件 -->
+<!-- derived-from ./compromise.md#計算 -->
+<!-- derived-from ./compromise.md#s2a-で解釈した点 -->
+
+**定義。** 故障は考えません。すべての要素が稼働しています。攻撃者の足場 (position) は 3 種類です。
+
+| 足場 | 発信者 | 接続を試せる部品 |
+|---|---|---|
+| `Origin(n)` | 起点のネットワーク `n` | すべての部品 |
+| `Owned(c)` | 乗っ取った部品 `c` | すべての部品 |
+| `Relay(c, K)` | 中継 `c`。`K` は持ってきた発信元の集合 | `c` の `forwardsTo` のロールのメンバー |
+
+足場 `p` から部品 `x` に接続できるのは、次の両方が成り立つときです。
+
+- 経路: 発信者のネットワークのどれかから、`x` の `attaches` のどれかへ、経路の規則で届く。
+- ファイアウォール: `x` に `guardedBy` がないか、そのどれかが発信者を許す。中継が `passthrough` なら、中継自身は発信元として見えません。どの足場でも、`K` のどれかを許せば通します。
+
+接続できた部品 `x` について、次の足場に進めます。
+
+- `x` が中継なら `Relay(x, K')` へ進みます。`x` が `keepsSource` か `passthrough` なら `K' = K ∪ {発信者}`、そうでなければ `K' = ∅` です。
+- `x` が乗っ取れるなら `Owned(x)` へ進みます。
+
+乗っ取ってよい部品の集合を `A` とします。`closure(A)` は、`Origin(起点)` から、`Owned(c)` には `c ∈ A` のときだけ進んでたどれる足場の全体です。`hit(A)` は、`closure(A)` のどれかの足場から標的 (ロールならメンバーのどれか) に接続できることです。最小侵害集合は、`hit(A)` を満たし、どの真部分集合も満たさない `A` です。
+
+`resistsCompromise(T, n)` の判定は次のとおりです。
+
+| 条件 | 判定 |
+|---|---|
+| 標的 (ロールならすべてのメンバー) が `attaches` を持たない | `not decided` (`the target attaches to no network`) |
+| 起点から経路でどの部品にも届かない (ファイアウォールは見ない) | `not decided` (`the origin reaches no component`) |
+| 大きさ `n` 以下の最小侵害集合がない | met |
+| それ以外 | unmet |
+
+調べる大きさの上限は `max(--max-set, n)` です。`--max-set` の既定は 3 です。上限が `n` 以上なので、met は「どの `n` 個以下の部品を乗っ取っても、標的に接続できない」と同じです。
+
+**手順と頼る性質。**
+
+1. 候補を、`closure(乗っ取れるすべて)` に現れる `Owned(c)` の `c` に絞り、名前の順に並べます。
+2. 大きさ 0 から上限まで、候補の組み合わせを順に試します。見つけた集合を含む組は飛ばします。組ごとに `closure` を作り、`hit` を調べます。
+
+この手順は 2 つの性質に頼ります。
+
+- 閉包の単調性: `A ⊆ B` なら `closure(A) ⊆ closure(B)`。次の足場の計算は `A` を読まず、`A` は `Owned` に進むかだけを決めるので、コードの形から成り立ちます。`hit` も単調になります。
+- 絞り込みで集合を失わないこと: 最小侵害集合 `A` が、`closure(乗っ取れるすべて)` に現れない `c` を含むとします。単調性から `closure(A) ⊆ closure(すべて)` なので、`Owned(c)` は `closure(A)` に現れません。`c` を除いても閉包は変わらず、`A` は最小ではありません。
+
+列挙が最小の集合をちょうど返すことは、[カットセットと tolerates](#カットセットと-tolerates) と同じ論法です。
+
+**実装。**
+
+- 判定: `compromise.rs:101` `Attack::report`。上限は `compromise.rs:104`、met の条件は `compromise.rs:134`
+- 列挙: `compromise.rs:213` `minimal_sets` (絞り込みは `compromise.rs:222`)、`compromise.rs:260` `subsets`
+- 閉包: `compromise.rs:293` `closure`、`compromise.rs:341` `moves`、`compromise.rs:371` `hits`
+- 接続: `compromise.rs:397` `can_connect`、`compromise.rs:387` `own` (`passthrough`)、`compromise.rs:433` `admits`
+
+**確かめと未証明のこと。**
+
+- `crates/infracle-cli/tests/compromise.rs` が、サンプルと変種の判定と集合を、`prototype/compromise_proto.py` の 2 つの方法 (集合の数え上げと、足場のグラフの単純道) の答えと照合します。
+- 閉包の単調性と絞り込みは、計画の前の 1 回限りの確かめで、ランダムな 1,200 モデルについて反例がありませんでした。2 台以上の最小集合は 41 件しか出ていません ([roadmap の前提の確かめ](./roadmap.md#前提の確かめ))。常設のテストではありません。
+- 列挙の完全性、閉包の単調性、絞り込みの正しさは、証明していません。F2 で証明する計画です。
+
+## 食い違いの検査 (drift)
+
+<!-- derived-from ./cli-reference.md#drift -->
+
+`infracle drift` は判定を出しません。`terraform` の項目を持つ宣言を state のリソースと照らし、項目ごとに `DriftMissing`、`DriftMismatch`、`DriftKind`、`DriftUnmodeled` を出します。数値は読みません。意味は「宣言が書いた関係 (`in`、`partOf`、`attaches`、`between`、state が示す経路、`resistsCompromise` があればファイアウォールと転送先) が、state から作った宣言と一致する」ことです。実装は `terraform/drift.rs:923` `drift` で、確かめはサンプルの state との照合テスト (`crates/infracle-cli/tests/terraform*.rs`) だけです。証明はありません。
+
+## 食い違い
+
+<!-- derived-from #停止の頻度 -->
+<!-- derived-from #rto -->
+
+この文書を書くときに、実装と設計の文書を照らして見つけた食い違いです。文書は実装に合わせていません。
+
+1. **停止の頻度の 2 つの項が、違う頻度の定義を使う。** [outage.md](./outage.md#構造による停止) は「事象は稼働しているときにしか壊れないので、`1 / mtbf` ではない」として、構造の項に `w_e = 1 / (mtbf + mttr)` を使います。切り替えの項 `F_sw` は `1 / mtbf` を使います (`analysis.rs:446` `rate`、`analysis.rs:632`)。これは [metrics.md](./metrics.md#p8-で解釈した点) の書くとおりなので、実装と文書の食い違いではなく、定義の中の食い違いです。次のモデルで確かめました (`fcfc5a3` の `infracle avail`)。プライマリ `P` とスタンバイ `S` は、どちらも `mtbf: 100h, mttr: 100h` です。
+   - 出力は `switchover 87.60/y` です。`P` は 200 時間に 1 回しか壊れられないので、年に 43.8 回が上限です。
+   - 「`S` が稼働していて `P` が壊れる」遷移の頻度は `q_P × q_S / mtbf_P = 0.25 / 100` で、年 21.9 回です。
+   - `P` が `S` の故障中に壊れる遷移は、構造の項にも数えられるので、二重に数えています。
+   - この例では回数を多く出すので `maxOutages` の判定は厳しい側にずれます。ただし `F_sw` は単独の事象でプライマリを止めるものだけを数えるので、事象の組でプライマリが止まるモデルでは少なく出ます。上限とも下限とも言えません。同じ `1 / mtbf` を使う `U_sw` (SLO の判定) にも同じことが言えます。
+2. **`meetsRto` が答えを返さないモデルがある (FB、既知)。** [roadmap](./roadmap.md#前提の確かめ) のモデルで、`fcfc5a3` の debug ビルドの `infracle verify` は 5 秒で終わりませんでした。`T` の値でなく、`recovery.rs:371` `Solver::path` の説明の経路が止まりません。
+3. **`survives` と `meetsRto` が、`replication: "none"` のプライマリを `destroys` したときに食い違う (既知)。** `survives` はスタンバイを止めませんが、`meetsRto` はスタンバイにも復元を待たせます。[metrics.md](./metrics.md#p11-で解釈した点) に書いてあります。
+4. **`meetsRpo` と `meetsRto` が違うバックアップを選ぶことがある (既知)。** 損失は `backupInterval` が最小のものを、復旧は戻すのが最も早いものを選びます。両方を同時に達成できるとは限りません。[corruption.md](./corruption.md#復旧時刻の計算) に書いてあります。
+5. **最小カットセットの列挙が上方閉包に頼る、という書き方は強すぎる。** [Lean の README](../proofs/lean/README.md#最小カットセット列挙への使い方) は、列挙が `stops_upward_closed` に頼ると書きます。大きさの順の列挙で、見つけた集合を含む組を飛ばしても、最小の集合をちょうど返すことは単調性なしに成り立ちます。単調性が要るのは、最小カットセットの一覧が止める集合の全体を表す、という読み方のほうです ([カットセットと tolerates](#カットセットと-tolerates))。
