@@ -142,6 +142,8 @@ pub struct FieldSpec {
     pub shape: Shape,
     /// Only an `interface` may set it: a declaration takes it from its type.
     pub interface_only: bool,
+    /// Every declaration of the root must give it, unless its type has a default for it.
+    pub required: bool,
 }
 
 const fn field(name: &'static str, shape: Shape) -> FieldSpec {
@@ -149,6 +151,15 @@ const fn field(name: &'static str, shape: Shape) -> FieldSpec {
         name,
         shape,
         interface_only: false,
+        required: false,
+    }
+}
+
+/// A field every declaration of the root must give (`MissingField` otherwise).
+const fn needed(name: &'static str, shape: Shape) -> FieldSpec {
+    FieldSpec {
+        required: true,
+        ..field(name, shape)
     }
 }
 
@@ -161,12 +172,13 @@ const fn relation(
 }
 
 const DOMAIN: &[FieldSpec] = &[
-    field("label", Shape::Text),
+    needed("label", Shape::Text),
     field("description", Shape::Text),
     FieldSpec {
         name: "level",
         shape: Shape::Text,
         interface_only: true,
+        required: false,
     },
     field("estimate", Shape::Percent),
     field("mtbf", Shape::Duration),
@@ -176,7 +188,7 @@ const DOMAIN: &[FieldSpec] = &[
 ];
 
 const COMPONENT: &[FieldSpec] = &[
-    field("label", Shape::Text),
+    needed("label", Shape::Text),
     field("description", Shape::Text),
     field("type", Shape::Text),
     field("scope", Shape::Words(&["global", "external"])),
@@ -206,7 +218,7 @@ const COMPONENT: &[FieldSpec] = &[
 ];
 
 const ROLE: &[FieldSpec] = &[
-    field("label", Shape::Text),
+    needed("label", Shape::Text),
     field("description", Shape::Text),
     field("sla", Shape::Percent),
     field("needs", Shape::Number),
@@ -221,7 +233,7 @@ const ROLE: &[FieldSpec] = &[
 ];
 
 const SERVICE: &[FieldSpec] = &[
-    field("label", Shape::Text),
+    needed("label", Shape::Text),
     field("description", Shape::Text),
     field("slo", Shape::Percent),
     field("window", Shape::Duration),
@@ -232,7 +244,7 @@ const SERVICE: &[FieldSpec] = &[
 ];
 
 const SCENARIO: &[FieldSpec] = &[
-    field("label", Shape::Text),
+    needed("label", Shape::Text),
     field("description", Shape::Text),
     field("maxDetection", Shape::Duration),
     relation(
@@ -248,10 +260,10 @@ const SCENARIO: &[FieldSpec] = &[
     relation("corrupts", &[Root::Role], None),
 ];
 
-const PROPERTY: &[FieldSpec] = &[field("label", Shape::Text), field("holds", Shape::Form)];
+const PROPERTY: &[FieldSpec] = &[needed("label", Shape::Text), needed("holds", Shape::Form)];
 
 const NETWORK: &[FieldSpec] = &[
-    field("label", Shape::Text),
+    needed("label", Shape::Text),
     field("description", Shape::Text),
     field("sla", Shape::Percent),
     field("estimate", Shape::Percent),
@@ -266,7 +278,7 @@ const NETWORK: &[FieldSpec] = &[
 ];
 
 const LINK: &[FieldSpec] = &[
-    field("label", Shape::Text),
+    needed("label", Shape::Text),
     field("description", Shape::Text),
     field("type", Shape::Text),
     field("sla", Shape::Percent),
@@ -275,19 +287,28 @@ const LINK: &[FieldSpec] = &[
     field("mttr", Shape::Duration),
     field("maxRepair", Shape::Duration),
     relation("in", &[Root::Domain], None),
-    relation("between", &[Root::Network], None),
+    FieldSpec {
+        required: true,
+        ..relation("between", &[Root::Network], None)
+    },
     field("terraform", Shape::Text),
 ];
 
 const FLOW: &[FieldSpec] = &[
-    field("label", Shape::Text),
+    needed("label", Shape::Text),
     field("description", Shape::Text),
-    relation("from", &[Root::Component, Root::Network], None),
-    relation("to", &[Root::Component, Root::Network], None),
+    FieldSpec {
+        required: true,
+        ..relation("from", &[Root::Component, Root::Network], None)
+    },
+    FieldSpec {
+        required: true,
+        ..relation("to", &[Root::Component, Root::Network], None)
+    },
 ];
 
 const FIREWALL: &[FieldSpec] = &[
-    field("label", Shape::Text),
+    needed("label", Shape::Text),
     field("description", Shape::Text),
     relation(
         "allows",

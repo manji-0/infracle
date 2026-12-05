@@ -18,6 +18,24 @@ pub enum Node {
     Firewall(FirewallId),
 }
 
+impl Node {
+    /// The built-in kind a declaration of this node is of.
+    pub fn root(self) -> crate::types::Root {
+        use crate::types::Root;
+        match self {
+            Node::Domain(_) => Root::Domain,
+            Node::Component(_) => Root::Component,
+            Node::Role(_) => Root::Role,
+            Node::Service(_) => Root::Service,
+            Node::Scenario(_) => Root::Scenario,
+            Node::Network(_) => Root::Network,
+            Node::Link(_) => Root::Link,
+            Node::Flow(_) => Root::Flow,
+            Node::Firewall(_) => Root::Firewall,
+        }
+    }
+}
+
 /// What a `requires` names: a role, or a flow (docs/network.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
@@ -596,6 +614,18 @@ pub struct Model {
 impl Model {
     pub fn lookup(&self, name: &str) -> Option<Node> {
         self.names.get(name).copied()
+    }
+
+    /// Every declared name with its kind, in name order. A `Property` makes no node, so it is
+    /// not among them.
+    pub fn declarations(&self) -> Vec<(&str, crate::types::Root)> {
+        let mut all: Vec<_> = self
+            .names
+            .iter()
+            .map(|(name, node)| (name.as_str(), node.root()))
+            .collect();
+        all.sort_by_key(|(name, _)| *name);
+        all
     }
 
     pub fn domain(&self, id: DomainId) -> &Domain {

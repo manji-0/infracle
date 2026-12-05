@@ -125,11 +125,12 @@ impl Resolver {
         if let Node::Component(id) = subject {
             self.check_channel(id, c);
         }
-        let required: &[&str] = match subject {
-            Node::Link(_) => &["between"],
-            Node::Flow(_) => &["from", "to"],
-            _ => &[],
-        };
+        let required = entry
+            .root
+            .fields()
+            .iter()
+            .filter(|f| f.required && f.shape.is_relation())
+            .map(|f| f.name);
         for name in required {
             if !seen.contains(name) {
                 self.network_broken = true;
