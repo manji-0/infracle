@@ -51,3 +51,8 @@ survives(Api, LoseApps): unmet  [down]
 survives(Orders, LoseStandby): met  [degraded]
 survives(Orders, LoseAz1): met  [degraded]
 survives(Orders, LoseAz2): met  [degraded]
+survives(Api, LoseAz2).fullyUp(): unmet  [degraded]
+survives(Api, LoseStandby).fullyUp(): met  [up]
+tolerates(Api, 0).fullyUp(): met
+tolerates(Api, 1).fullyUp(): unmet  counterexample {Az1}
+tolerates(Api, 1).over(zone).fullyUp(): unmet  counterexample {Az1}

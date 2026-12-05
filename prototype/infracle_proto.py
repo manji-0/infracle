@@ -483,17 +483,20 @@ class Model:
                     by.setdefault(e, set()).add(n)
         return {e: sorted(ns) for e, ns in by.items()}
 
-    def min_cuts(self, n, max_size, over=None):
-        sup = sorted(self.support(n))
+    def min_cuts(self, n, max_size, over=None, with_soft=False):
+        """Minimal failure sets of at most `max_size` events after which `n` is not up in the
+        reading (the full one when `with_soft`). The empty set counts: a node that is not up
+        with nothing failed has it as its only minimal set."""
+        sup = sorted(self.support(n, with_soft))
         if over:
             sup = [b for b in sup if self.d[b].get("level") == over]
         cuts = []
-        for size in range(1, max_size + 1):
+        for size in range(0, max_size + 1):
             for combo in itertools.combinations(sup, size):
                 s = set(combo)
                 if any(c <= s for c in cuts):
                     continue
-                if not self.up(n, s):
+                if not self.up(n, s, with_soft):
                     cuts.append(s)
         return cuts
 
@@ -693,12 +696,16 @@ def main():
             ok = m.up(svc, failed)
             full = m.up(svc, failed, with_soft=True)
             state = "up" if full else ("degraded" if ok else "down")
-            print(f"survives({svc}, {sc}): {'met' if ok else 'unmet'}  [{state}]")
+            fully = "fullyUp" in ch
+            tag = ".fullyUp()" if fully else ""
+            met = full if fully else ok
+            print(f"survives({svc}, {sc}){tag}: {'met' if met else 'unmet'}  [{state}]")
         else:
             svc, n = a[0], int(a[1])
             over = ch.get("over", [None])[0]
-            cuts = [c for c in m.min_cuts(svc, n, over) if len(c) <= n]
-            tag = f".over({over})" if over else ""
+            fully = "fullyUp" in ch
+            cuts = [c for c in m.min_cuts(svc, n, over, fully) if len(c) <= n]
+            tag = (f".over({over})" if over else "") + (".fullyUp()" if fully else "")
             if cuts:
                 print(f"tolerates({svc}, {n}){tag}: unmet  counterexample {{{', '.join(sorted(cuts[0]))}}}")
             else:

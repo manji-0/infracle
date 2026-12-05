@@ -90,11 +90,12 @@ pub enum Gate {
 - [x] 設計: [degraded.md](./degraded.md)
 - [x] 変更: P2 で証明した 3 値レベルを `Circuit` の評価に入れる。`survives` の degraded 判定を、soft 依存の 2 回評価からレベル評価に置き換える
 - [x] 検証: P2 の性質 3 と 4 を、ランダムな回路に対するプロパティテストで Rust 側でも確かめる (`circuit.rs`)。`Circuit::level` と構造関数を、Lean の評価器の答え (`proofs/lean/oracle/level.json`) とすべてのゲートで照らす (`circuit/level_oracle.rs`)
-- [x] 判定への影響: `up` を求める表明はないので、met と unmet は入れ替わらない。変わるのは `survives` のレベル、`avail` の `fully up` の確率、`impact` の影響範囲の `degraded` の列 ([degraded.md](./degraded.md#rust-の変更))
+- [x] 判定への影響: `.fullyUp()` のない検査は、met と unmet が入れ替わらない。変わるのは `survives` のレベル、`avail` の `fully up` の確率、`impact` の影響範囲の `degraded` の列 ([degraded.md](./degraded.md#rust-の変更))
 - [x] 段 A (Rust): 回路を基底ごとに 1 つにし、`SoftMode` を `Mode` (`Core`、`Full`) の読み分けに置き換える。`Circuit::level` を足し、`survives` が使う。出力は基準と 1 バイトも変わらない
 - [x] 段 L (Lean、A と並行): `Gate.failover` に `spare` を足し、静的な読みが `atLeast k spare` であることを示す。`Circuit.level` を呼ぶ照合用の実行ファイルと、照合ファイル `proofs/lean/oracle/level.json`
 - [x] 段 B (A の後): `avail` の `full (soft deps up)` を `fully up` に改める。出力の差はその行だけ
 - [x] 段 C (A と L の後): `degradedBelow`、`DegradedBelowUnderNeeds`、`DegradedBelowUnreachable`、`--basis sla` で読まれない句の警告 (`DegradedBelowUnderSla`)。Rust の `level` を照合ファイルと照らすテスト。既存の出力は変わらず、新しいサンプルが増える
+- [x] 段 D (C の後): `survives` と `tolerates` のチェーンメソッド `.fullyUp()`。レベルが `up` であることを求め、`tolerates` は `Mode::Full` の最小カットセットを数える。`--basis sla` で畳まれた `degradedBelow` を読むときは `not decided`。プロトタイプにも実装し、`degraded.infra` で照合する
 
 ## P5 図と LSP
 
@@ -308,8 +309,6 @@ meetsRto(S, Corrupt)
 ## 後続の課題
 
 P1 と P3 の実装で見つかった課題です。段階を割り当てるまでここに置きます。
-
-- `up` を求める表明がないので、`degradedBelow` は表示を変えるだけで、検査を止められない。
 
 - `import` が解決するのは組み込みモジュール (`aws`、`gcp`) だけで、利用者のファイルは読めない。ディレクトリを読み込むと、同じ id を宣言する複数のファイル (`samples/checkout/`、`samples/failover/`) が `DuplicateDeclaration` になる。モジュール単位の名前空間と、利用者モジュールの `import` を入れる。
 - `bounds:` 行が、コマンドが実際に使う上限だけを示していない。

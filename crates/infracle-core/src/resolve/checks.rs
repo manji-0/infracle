@@ -7,6 +7,9 @@ use infracle_syntax::{Arg, Call, Predicate, Span};
 /// The network the attacker of a `resistsCompromise` without `.from` starts on.
 const INTERNET: &str = "Internet";
 
+/// The chain method of `survives` and `tolerates` that asks for the level `up`.
+const FULLY_UP: &str = "fullyUp";
+
 /// The forms of a property.
 const FORMS: [&str; 3] = ["singleActive", "always", "recovers"];
 
@@ -23,8 +26,9 @@ impl Resolver {
             return;
         }
         let (arity, methods): (usize, &[(&str, usize)]) = match name {
-            "survives" | "meetsRto" | "meetsRpo" => (2, &[]),
-            "tolerates" => (2, &[("over", 1)]),
+            "meetsRto" | "meetsRpo" => (2, &[]),
+            "survives" => (2, &[(FULLY_UP, 0)]),
+            "tolerates" => (2, &[("over", 1), (FULLY_UP, 0)]),
             "resistsCompromise" => (2, &[("from", 1)]),
             _ if FORMS.contains(&name) => {
                 self.err(
@@ -62,6 +66,15 @@ impl Resolver {
                 }
             }
         }
+        let fully_up = match name {
+            "survives" | "tolerates" => {
+                let Some(fully_up) = self.fully_up(p) else {
+                    return;
+                };
+                fully_up
+            }
+            _ => false,
+        };
         match name {
             "meetsRpo" => {
                 if let (Some(Node::Service(service)), Some(Node::Scenario(scenario))) = (
@@ -118,6 +131,7 @@ impl Resolver {
                     self.model.assertions.push(Assertion::Survives {
                         subject,
                         scenario,
+                        fully_up,
                         span: p.span,
                     });
                 }
@@ -154,10 +168,29 @@ impl Resolver {
                         subject,
                         n,
                         over: over.map(|(level, _)| level),
+                        fully_up,
                         span: p.span,
                     });
                 }
             }
+        }
+    }
+
+    /// Whether the check carries `.fullyUp()`; `None` when it is given twice, as `.from` may
+    /// not be.
+    fn fully_up(&mut self, p: &Predicate) -> Option<bool> {
+        let mut given = p.chain.iter().filter(|c| c.name.name == FULLY_UP);
+        let first = given.next().is_some();
+        match given.next() {
+            Some(second) => {
+                self.err(
+                    Code::InvalidClause,
+                    second.name.span,
+                    "`.fullyUp` is given twice",
+                );
+                None
+            }
+            None => Some(first),
         }
     }
 

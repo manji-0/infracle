@@ -48,6 +48,10 @@ pub enum NotDecided {
     /// Under `--basis sla`, a failure event the assertion injects has no effect on the
     /// service because a contract folded it away, so a `met` would say nothing.
     VacuousUnderSla(Vec<Absorbed>),
+    /// Under `--basis sla`, a `.fullyUp()` check reads a role that a contract folded into one
+    /// event though it writes a `degradedBelow` over its `needs`. The folded role cannot lose
+    /// members, so a `met` would miss the failures that cost the service its spare.
+    DegradedBelowUnderSla(Vec<RoleId>),
     /// A `meetsRpo` service that reaches no role with `replication`: no data was checked, so
     /// a loss of 0 would be a vacuous `met`.
     NoDataRole,
@@ -80,6 +84,8 @@ pub enum Counterexample {
     CutSet(Vec<Basic>),
     /// The scenario leaves the service down.
     ScenarioDown,
+    /// The scenario leaves the service `degraded`, and the check asked for `up`.
+    NotFullyUp,
     /// The service is back, but after the objective.
     RecoversLate,
     /// The expected downtime exceeds the error budget.
@@ -413,18 +419,17 @@ impl<'m> Analysis<'m> {
             .collect()
     }
 
-    /// `DegradedBelowUnderSla` for every role that writes a `degradedBelow` over its `needs` and
-    /// that a contract folds into one event, when a service reads it, one per role in name
-    /// order. A level read of the service never sees the role lose its spare members. Empty
-    /// under `--basis estimate`.
-    pub fn degraded_below_under_sla(&self) -> Vec<Diagnostic> {
+    /// The roles that a `Mode::Full` read of `nodes` reaches, that write a `degradedBelow` over
+    /// their `needs`, and that a contract folds into one event, by name. A folded role never
+    /// loses members, so no level read of the nodes sees it lose its spare. Empty under
+    /// `--basis estimate`.
+    fn folded_spare_roles(&self, nodes: impl Iterator<Item = Node>) -> Vec<RoleId> {
         if self.basis != Basis::Sla {
             return Vec::new();
         }
         let (model, c) = (self.model, &self.circuit);
-        let read: BTreeSet<Basic> = model
-            .service_ids()
-            .flat_map(|s| c.support(c.root(Node::Service(s)), Mode::Full))
+        let read: BTreeSet<Basic> = nodes
+            .flat_map(|n| c.support(c.root(n), Mode::Full))
             .map(|e| c.event_node(e))
             .collect();
         let mut folded: Vec<(&str, RoleId)> = model
@@ -438,19 +443,37 @@ impl<'m> Analysis<'m> {
             .map(|r| (model.role(r).name.as_str(), r))
             .collect();
         folded.sort();
-        folded
+        folded.into_iter().map(|(_, r)| r).collect()
+    }
+
+    /// `DegradedBelowUnderSla` for every role that writes a `degradedBelow` over its `needs` and
+    /// that a contract folds into one event, when a service reads it, one per role in name
+    /// order. A level read of the service never sees the role lose its spare members. Empty
+    /// under `--basis estimate`.
+    pub fn degraded_below_under_sla(&self) -> Vec<Diagnostic> {
+        let model = self.model;
+        self.folded_spare_roles(model.service_ids().map(Node::Service))
             .into_iter()
-            .map(|(name, r)| {
-                let clause = model.role(r).degraded_below.expect("filtered above");
+            .map(|r| {
+                let role = model.role(r);
+                let clause = role.degraded_below.expect("filtered above");
                 Diagnostic::new(
                     Code::DegradedBelowUnderSla,
                     clause.span,
                     format!(
-                        "role `{name}` has `degradedBelow` but its `sla` covers its members under --basis sla; no level read sees it lose them; use --basis estimate to count them"
+                        "role `{}` has `degradedBelow` but its `sla` covers its members under --basis sla; no level read sees it lose them; use --basis estimate to count them",
+                        role.name
                     ),
                 )
             })
             .collect()
+    }
+
+    /// `NotDecided` when a `.fullyUp()` check of `node` reads a role its contract folded away
+    /// although the role writes a `degradedBelow`.
+    fn spare_unseen(&self, node: Node) -> Option<NotDecided> {
+        let roles = self.folded_spare_roles(std::iter::once(node));
+        (!roles.is_empty()).then_some(NotDecided::DegradedBelowUnderSla(roles))
     }
 
     /// `NotDecided` when an event the assertion injects (`injects`) is absorbed.
@@ -724,17 +747,19 @@ impl<'m> Analysis<'m> {
         OutageReport { figures, objective }
     }
 
-    /// Minimal sets of events whose failure stops the service, by increasing size up to
-    /// `max_size`, each in name order. `only` limits the candidate events.
+    /// Minimal sets of events whose failure makes `mode` read the node false, by increasing
+    /// size up to `max_size`, each in name order. `Core` is the sets that stop the service,
+    /// `Full` the sets that stop it or leave it degraded. `only` limits the candidate events.
     fn cut_sets(
         &self,
         node: Node,
+        mode: Mode,
         max_size: usize,
         only: &dyn Fn(Basic) -> bool,
     ) -> Result<CutSets, NotDecided> {
-        let (bdd, root) = self.function(node, Mode::Core)?;
+        let (bdd, root) = self.function(node, mode)?;
         let c = &self.circuit;
-        let events = c.support(c.root(node), Mode::Core);
+        let events = c.support(c.root(node), mode);
         let names = self.sorted_by_name(c, &events);
         let candidates: Vec<(Basic, EventId)> = names
             .into_iter()
@@ -754,7 +779,7 @@ impl<'m> Analysis<'m> {
 
     /// Minimal cut sets up to `bounds.max_cut`. A set of size 1 is a single point of failure.
     pub fn cuts(&self, s: ServiceId) -> Result<CutSets, NotDecided> {
-        self.cut_sets(Node::Service(s), self.bounds.max_cut, &|_| true)
+        self.cut_sets(Node::Service(s), Mode::Core, self.bounds.max_cut, &|_| true)
     }
 
     /// The availability of a flow, end to end: up when some path is. Read from the same hard
@@ -770,7 +795,7 @@ impl<'m> Analysis<'m> {
 
     /// Minimal cut sets of a flow up to `bounds.max_cut`.
     pub fn flow_cuts(&self, f: FlowId) -> Result<CutSets, NotDecided> {
-        self.cut_sets(Node::Flow(f), self.bounds.max_cut, &|_| true)
+        self.cut_sets(Node::Flow(f), Mode::Core, self.bounds.max_cut, &|_| true)
     }
 
     fn level_failing(&self, node: Node, fails: &[Basic]) -> Level {
@@ -936,12 +961,20 @@ impl<'m> Analysis<'m> {
     pub fn assertion(&self, index: usize) -> AssertionReport {
         match &self.model.assertions[index] {
             Assertion::Survives {
-                subject, scenario, ..
+                subject,
+                scenario,
+                fully_up,
+                ..
             } => {
                 let stopped = stopped_events(self.model, self.model.scenario(*scenario));
-                if let Some(reason) =
-                    self.vacuous(subject.node(), Mode::Full, &|b| stopped.contains(&b))
-                {
+                let hidden = self
+                    .vacuous(subject.node(), Mode::Full, &|b| stopped.contains(&b))
+                    .or_else(|| {
+                        fully_up
+                            .then(|| self.spare_unseen(subject.node()))
+                            .flatten()
+                    });
+                if let Some(reason) = hidden {
                     return AssertionReport {
                         assertion: index,
                         verdict: Verdict::NotDecided { reason },
@@ -951,12 +984,14 @@ impl<'m> Analysis<'m> {
                     };
                 }
                 let level = self.level_failing(subject.node(), &stopped);
-                let verdict = if level == Level::Down {
-                    Verdict::Unmet {
+                let verdict = match level {
+                    Level::Down => Verdict::Unmet {
                         counterexample: Counterexample::ScenarioDown,
-                    }
-                } else {
-                    Verdict::Met
+                    },
+                    Level::Degraded if *fully_up => Verdict::Unmet {
+                        counterexample: Counterexample::NotFullyUp,
+                    },
+                    Level::Degraded | Level::Up => Verdict::Met,
                 };
                 AssertionReport {
                     assertion: index,
@@ -967,8 +1002,13 @@ impl<'m> Analysis<'m> {
                 }
             }
             Assertion::Tolerates {
-                subject, n, over, ..
+                subject,
+                n,
+                over,
+                fully_up,
+                ..
             } => {
+                let mode = if *fully_up { Mode::Full } else { Mode::Core };
                 let in_level = |b: Basic| match (over, b) {
                     (None, _) => true,
                     (Some(level), Basic::Domain(d)) => {
@@ -976,7 +1016,12 @@ impl<'m> Analysis<'m> {
                     }
                     _ => false,
                 };
-                if let Some(reason) = self.vacuous(subject.node(), Mode::Core, &in_level) {
+                let hidden = self.vacuous(subject.node(), mode, &in_level).or_else(|| {
+                    fully_up
+                        .then(|| self.spare_unseen(subject.node()))
+                        .flatten()
+                });
+                if let Some(reason) = hidden {
                     return AssertionReport {
                         assertion: index,
                         verdict: Verdict::NotDecided { reason },
@@ -985,7 +1030,7 @@ impl<'m> Analysis<'m> {
                         loss: None,
                     };
                 }
-                let verdict = match self.cut_sets(subject.node(), *n as usize, &in_level) {
+                let verdict = match self.cut_sets(subject.node(), mode, *n as usize, &in_level) {
                     Ok(cuts) => match cuts.into_iter().next() {
                         None => Verdict::Met,
                         Some(cut) => Verdict::Unmet {
