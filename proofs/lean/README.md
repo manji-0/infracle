@@ -69,14 +69,14 @@ lake env lean CheckAxioms.lean      # 主定理ごとに #print axioms を出す
   - `event e` は、基本事象 `e` が故障していないことを表します。
   - `and deps` は、`deps` の依存がすべて稼働していることを表します。soft の辺は縮退だけを起こします。
   - `atLeast k spare members` は、`needs k` と `degraded_below m` を持つロールです。`m = k + spare` です。`members` のうち `k` 個以上が稼働していれば役割を果たし、`m` 個以上が稼働していれば縮退しません。
-  - `failover k members primary` は、Rust の `Gate::Failover` に当たります。静的な読み (構造関数とレベル) は `atLeast k 0 members` と同じです (`Gate.failover_static`)。`primary` は静的な読みに効きません。
+  - `failover k spare members primary` は、Rust の `Gate::Failover` に当たります。`atLeast` と同じく `needs k` と `degraded_below m` (`m = k + spare`) を持ちます。静的な読み (構造関数とレベル) は `atLeast k spare members` と同じです (`Gate.failover_static`)。`primary` は静的な読みに効きません。スタンバイを失った `spare = 1` のロールは `degraded` です (`Examples.lean`)。
 - `Circuit E n` は、`empty` から `push` でゲートを 1 つずつ足して作る、`n` 個のゲートの回路です。
 
 `n` 番目に足すゲートが参照できるのは、手前の `n` 個だけです (`Fin n`)。したがって閉路は書けません。1 つのゲートを複数の親が参照できるので、共有された依存を 2 回数える誤りは起きません。
 
 `Circuit.eval` は、ゲートを手前から順に評価します。ゲートの読み方 `step` を引数に取ります。構造関数とレベルは、同じ `eval` に別の `step` を渡した結果です。
 
-`Circuit.All P c` は、回路 `c` のすべてのゲートが性質 `P` を満たすことです。`Gate.NoSpare` は、ゲートが容量の余裕を持たないこと (`atLeast` なら `spare = 0`) です。`Circuit.NoSpare c` は、`c` のすべてのゲートが `Gate.NoSpare` であること、つまり `degraded_below` を使わない回路です。
+`Circuit.All P c` は、回路 `c` のすべてのゲートが性質 `P` を満たすことです。`Gate.NoSpare` は、ゲートが容量の余裕を持たないこと (`atLeast` と `failover` なら `spare = 0`) です。`Circuit.NoSpare c` は、`c` のすべてのゲートが `Gate.NoSpare` であること、つまり `degraded_below` を使わない回路です。
 
 `atLeast` の `spare` を `k` との差で持つのは、`k ≤ m` を型で保証するためです。`m < k` の回路は書けません。DSL の `degraded_below m` は `spare = m - k` に当たります。
 
@@ -158,7 +158,7 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 | `Circuit.sf_full_le_sf_core` | `Mode.full` が真なら `Mode.core` も真である |
 | `Circuit.sf_full_eq_sf_softHard` | 容量の余裕がない回路では、`Mode.full` と `Mode.softHard` の構造関数は等しい |
 | `Gate.atLeast_level_ge_iff` | `spare = 0` の `atLeast k` のレベルは、`ℓ` 以上であることと、`ℓ` 以上のメンバーが `k` 個以上あることが同値である (`ℓ` が `down` でないとき) |
-| `Gate.failover_static` | `failover k members primary` の構造関数 (どの `Mode` でも) とレベルは、`atLeast k 0 members` のものと等しい。性質 1 から 4 は、`failover` を含む回路にそのまま成り立つ |
+| `Gate.failover_static` | `failover k spare members primary` の構造関数 (どの `Mode` でも) とレベルは、`atLeast k spare members` のものと等しい。性質 1 から 4 は、`failover` を含む回路にそのまま成り立つ |
 | `Circuit.eval_rel` | 2 つの評価が、ゲートごとに関係を保つなら、回路全体でも関係を保つ。性質 1、3、4 は、この帰納法を 1 回使い、ゲートごとの補題を示すだけで済む |
 
 性質 2 は、性質 1、3、4 から導きます。レベルは「`degraded` 以上か」と「`up` か」の 2 つの事実で決まり、どちらも故障集合について単調だからです。
@@ -266,7 +266,7 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 
 - **Rust の実装がこの Lean の定義と一致すること。** この証明は、ここで定義した回路と評価について成り立ちます。`infracle-core` の `Circuit` が同じ意味を持つことは、P4 のプロパティテストで確かめます。
 - **モデルから回路を作る変換。** 名前解決、`--basis sla` での崩し方、`Failover` ゲートの読み替えは定義していません。上のノードとゲートの対応表は文章です。
-- **`Failover` ゲートの時相の読み。** 静的な読みは `failover` ゲートとして定義し、`atLeast k 0` と同じであることを `Gate.failover_static` で証明しました。時相の検査が `Failover` を状態 (切り替え、フェンシング) として読む部分は扱いません。
+- **`Failover` ゲートの時相の読み。** 静的な読みは `failover` ゲートとして定義し、`atLeast k spare` と同じであることを `Gate.failover_static` で証明しました。時相の検査が `Failover` を状態 (切り替え、フェンシング) として読む部分は扱いません。
 - **確率と BDD。** 稼働率の計算、BDD への変換の正しさは扱いません。構造関数が単調であることだけを示します。
 - **`degraded` の意味づけが設計に合っているか。** 証明するのは、レベルの定義が 2 つの構造関数と整合することです。soft の先が `degraded` のとき依存元も `degraded` にする、`up` に `m` 個を求める、といった選択が運用で正しいかは、この証明の外です。
 - **`needs` がメンバー数を超える回路。** `atLeast 3 0 [a, b]` は常に `down` で、定理はこの回路にも成り立ちます。`RoleUnderfilled` のような静的検査は Rust の仕事です。同じく、`m` がメンバー数を超えるロールは `up` になれません。
