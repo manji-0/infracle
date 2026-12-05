@@ -225,4 +225,37 @@ mod tests {
             ["net", "db"]
         );
     }
+
+    #[test]
+    fn an_attribute_is_set_when_python_would_read_it_as_true() {
+        // gfw_import.py reads `disabled`, `deny`, `allow` and the route actions by their truth.
+        let attrs = Attrs::new([
+            ("text".to_string(), Attr::Text("x".into())),
+            ("empty_text".to_string(), Attr::Text(String::new())),
+            ("on".to_string(), Attr::Flag(true)),
+            ("off".to_string(), Attr::Flag(false)),
+            ("one".to_string(), Attr::Int(1)),
+            ("zero".to_string(), Attr::Int(0)),
+            ("list".to_string(), Attr::List(vec![Attr::Flag(false)])),
+            ("empty_list".to_string(), Attr::List(Vec::new())),
+            (
+                "block".to_string(),
+                Attr::Block(Attrs::new([("k".to_string(), Attr::Int(0))])),
+            ),
+            ("empty_block".to_string(), Attr::Block(Attrs::default())),
+        ]);
+        for set in ["text", "on", "one", "list", "block"] {
+            assert!(attrs.is_set(set), "{set}");
+        }
+        for unset in [
+            "empty_text",
+            "off",
+            "zero",
+            "empty_list",
+            "empty_block",
+            "absent",
+        ] {
+            assert!(!attrs.is_set(unset), "{unset}");
+        }
+    }
 }

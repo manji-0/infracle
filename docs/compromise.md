@@ -554,7 +554,7 @@ S2a と同じく、決めていない点は届くと数える側で読みまし�
 
 - `samples/terraform-gcp-secure/` は `generated.infra` (`gsecure.expected.infra` と同じ) と、[gsecure.intent.infra](../prototype/terraform/gsecure.intent.infra) の前に `// expect:` の行を足した `intent.infra` です。
 - edge の生成のテストは、T3 の試作の出力 (`edge.expected.infra`) と照らしていました。S2b の生成は `forwardsTo` とメモを足すので、`gfw_import.py` でその出力から作った oracle と照らすように変えました。`edge.expected.infra` は変えていません。
-- fixture が通らない場合 (state にないネットワーク、規則のないネットワーク、ファイアウォールポリシー、ターゲットプールとターゲットインスタンス、TCP と SSL のプロキシ、state にない参照、ルートアクション、LB のない範囲、プロキシ専用サブネットより広い CIDR、`network_ip` に等しい `/32`、サブネットに含まれる CIDR、読めない CIDR、テンプレートに当たる発信元と対象、2 つのネットワークのインスタンス、`::/0` など 30 の書き換え) は、`gfw_import.py` が S2b の前の生成の出力に足す行と照らします。
+- fixture が通らない場合 (state にないネットワーク、規則のないネットワーク、ファイアウォールポリシー、ターゲットプールとターゲットインスタンス、TCP と SSL のプロキシ、state にない参照、ルートアクション、LB のない範囲、プロキシ専用サブネットより広い CIDR、`network_ip` に等しい `/32`、サブネットに含まれる CIDR、読めない CIDR、テンプレートに当たる発信元と対象、2 つのネットワークのインスタンス、`::/0`、URL マップのルートアクションとルートの規則、同じ名前の 2 つのバックエンドサービス、ロードバランサーのスキームとリージョンなど 46 の書き換え) は、`gfw_import.py` が S2b の前の生成の出力に足す行と照らします。
 
 ## 範囲に入れないもの
 

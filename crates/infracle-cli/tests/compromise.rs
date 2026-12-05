@@ -1495,3 +1495,25 @@ const App: Component = {{ label: "app", type: "vm", in: Site, attaches: [Priv], 
         2
     );
 }
+
+#[test]
+fn the_untyped_warning_behind_a_passthrough_relay_reads_the_sources_it_carries() {
+    // `Untyped` is for a component the attacker can connect to. Behind a passthrough relay, a
+    // firewall that allows the relay admits no one; behind any other relay it admits the relay.
+    let untyped = |relay: &str| {
+        let (_dir, path) = with_net(&format!(
+            r#"const R: Role = {{ label: "r", needs: 1 }}
+const Lb: Component = {{ label: "lb", type: "lb", in: Site, attaches: [Pub, Isle], forwardsTo: [R]{relay} }}
+const AppFw: Firewall = {{ label: "app", allows: [Lb] }}
+const App: Component = {{ label: "app", in: Site, attaches: [Isle], guardedBy: [AppFw], fulfils: [R] }}
+resistsCompromise(App, 2)
+"#
+        ));
+        let run = compromise(&path);
+        assert!(!run.stdout.contains("error["), "{}", run.stdout);
+        run.stdout.contains("warning[Untyped]: `App`")
+    };
+    assert!(untyped(""));
+    assert!(untyped(", keepsSource: true"));
+    assert!(!untyped(", passthrough: true"));
+}

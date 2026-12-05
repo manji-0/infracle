@@ -870,6 +870,91 @@ fn apply(name: &str, s: &mut Value) {
             "source_ranges",
             json!(["198.51.100.0/24"]),
         ),
+        "default route action on the map" => set(
+            s,
+            url_map,
+            "default_route_action",
+            json!([{"weighted_backend_services": []}]),
+        ),
+        "default route action on a path matcher" => {
+            values(s, url_map)["path_matcher"][0]["default_route_action"] = json!([{"x": 1}]);
+        }
+        "route rules only" => {
+            let matcher = &mut values(s, url_map)["path_matcher"][0];
+            matcher["path_rule"] = json!([]);
+            matcher["route_rules"] = json!([{
+                "priority": 1, "service": format!("{URL}global/backendServices/reports"), "route_action": [],
+            }]);
+        }
+        "two backend services named app" => add_resource(
+            s,
+            "google_compute_region_backend_service",
+            "app2",
+            json!({
+                "name": "app", "region": "asia-northeast1", "backend": [],
+                "id": "projects/shop-synthetic/regions/asia-northeast1/backendServices/app",
+                "self_link": format!("{URL}regions/asia-northeast1/backendServices/app"),
+            }),
+        ),
+        "a reference by a name two have" => {
+            apply("two backend services named app", s);
+            set(s, url_map, "default_service", json!("app"));
+        }
+        "global rule internal managed" => set(
+            s,
+            GLOBAL_RULE,
+            "load_balancing_scheme",
+            json!("INTERNAL_MANAGED"),
+        ),
+        "regional rule external managed" => set(
+            s,
+            ADMIN_RULE,
+            "load_balancing_scheme",
+            json!("EXTERNAL_MANAGED"),
+        ),
+        "admin in another region" => set(s, ADMIN_RULE, "region", json!("us-central1")),
+        "proxy-only subnet on ops" => set(
+            s,
+            "google_compute_subnetwork.proxy",
+            "network",
+            json!(format!("{URL}global/networks/ops")),
+        ),
+        "global rule with no scheme" => set(s, GLOBAL_RULE, "load_balancing_scheme", Value::Null),
+        "global rule with a region" => set(s, GLOBAL_RULE, "region", json!("asia-northeast1")),
+        "source tag of a template on another network" => add_rule(
+            s,
+            "ops_from_batch",
+            "ops",
+            json!({"source_tags": ["batch"], "target_tags": ["metrics"]}),
+        ),
+        "template target on another network" => add_rule(
+            s,
+            "ops_to_batch",
+            "ops",
+            json!({"source_ranges": ["10.9.0.0/16"], "target_tags": ["batch"]}),
+        ),
+        "cidr wider than proxy-only, nothing else" => set(
+            s,
+            &rule("allow_proxy_only"),
+            "source_ranges",
+            json!(["10.0.32.0/22"]),
+        ),
+        "a rule late in the state sorts first" => add_rule(
+            s,
+            "aaa_late",
+            "shop",
+            json!({"source_ranges": ["192.0.2.0/24"], "target_tags": ["app"]}),
+        ),
+        "two nics on one denied network" => {
+            values(s, "google_compute_instance.metrics")["network_interface"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "network": format!("{URL}global/networks/ops"),
+                    "subnetwork": format!("{URL}regions/asia-northeast1/subnetworks/ops"),
+                    "network_ip": "10.1.0.9", "access_config": [], "alias_ip_range": [],
+                }));
+        }
         other => panic!("no edit {other}"),
     }
 }
@@ -898,11 +983,27 @@ fn every_edit_gives_the_lines_the_prototype_gives() {
 fn every_edit_round_trips_through_drift() {
     // The state's own import, with the sample's intent and checks, has no drift from the state:
     // the generator and `drift` read the security the same way.
+    // Two edits make a model `check` refuses, for what T3 writes: a role with no member, and
+    // an instance attached twice to one subnetwork.
+    const T3_ERRORS: [&str; 3] = [
+        "two backend services named app",
+        "a reference by a name two have",
+        "two nics on one denied network",
+    ];
     for (name, _, _) in CASES {
         let mut state = gsecure_state();
         apply(name, &mut state);
         let (_dir, path) = model_with(&import_of(&state), true);
         let run = drift_with(&path, &state);
+        if T3_ERRORS.contains(name) {
+            assert_eq!(run.code, 1, "{name}\n{}", run.stdout);
+            assert!(
+                findings(&run).iter().all(|f| !f.contains("[Drift")),
+                "{name}\n{}",
+                run.stdout
+            );
+            continue;
+        }
         assert_eq!(run.code, 0, "{name}\n{}", run.stdout);
         assert!(findings(&run).is_empty(), "{name}\n{}", run.stdout);
         assert!(run.stdout.ends_with("\nok\n"), "{name}\n{}", run.stdout);
@@ -1125,5 +1226,94 @@ const CASES: &[Case] = &[
         "const FirewallAllowBatch: Firewall = { label: \"google_compute_firewall.allow_batch\", allows: [SubnetworkApp], terraform: \"google_compute_firewall.allow_batch\" }",
     ], &[
         "const FirewallAllowBatch: Firewall = { label: \"google_compute_firewall.allow_batch\", allows: [External198_51_100_0_24], terraform: \"google_compute_firewall.allow_batch\" }",
+    ]),
+    ("default route action on the map", &[
+    ], &[
+        "// note: google_compute_url_map.app: a route action's weighted backend services are not read",
+    ]),
+    ("default route action on a path matcher", &[
+    ], &[
+        "// note: google_compute_url_map.app: a route action's weighted backend services are not read",
+    ]),
+    ("route rules only", &[
+    ], &[
+    ]),
+    ("two backend services named app", &[
+    ], &[
+        "const RegionBackendServiceApp2: Role = { label: \"google_compute_region_backend_service.app2\", needs: 1, terraform: \"google_compute_region_backend_service.app2\" }",
+    ]),
+    ("a reference by a name two have", &[
+    ], &[
+        "const RegionBackendServiceApp2: Role = { label: \"google_compute_region_backend_service.app2\", needs: 1, terraform: \"google_compute_region_backend_service.app2\" }",
+        "// note: google_compute_url_map.app: default_service app is not in the state",
+        "// note: google_compute_global_forwarding_rule.app: backend service app is not in the state",
+    ]),
+    ("global rule internal managed", &[
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const FirewallAllowGfe: Firewall = { label: \"google_compute_firewall.allow_gfe\", allows: [GlobalForwardingRuleApp], terraform: \"google_compute_firewall.allow_gfe\" }",
+    ], &[
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const FirewallAllowGfe: Firewall = { label: \"google_compute_firewall.allow_gfe\", terraform: \"google_compute_firewall.allow_gfe\" }",
+        "// note: google_compute_global_forwarding_rule.app: an internal forwarding rule that names no subnetwork",
+        "// note: google_compute_firewall.allow_gfe: 130.211.0.0/22 is a range of Google's front ends and health checks, and no global external load balancer is in the state; nothing is allowed, and a load balancer outside the state is not seen",
+        "// note: google_compute_firewall.allow_gfe: 35.191.0.0/16 is a range of Google's front ends and health checks, and no global external load balancer is in the state; nothing is allowed, and a load balancer outside the state is not seen",
+    ]),
+    ("regional rule external managed", &[
+        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], terraform: \"google_compute_forwarding_rule.admin\" }",
+    ], &[
+        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: AsiaNortheast1, attaches: [Internet, SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], terraform: \"google_compute_forwarding_rule.admin\" }",
+    ]),
+    ("admin in another region", &[
+        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], terraform: \"google_compute_forwarding_rule.admin\" }",
+        "const FirewallAllowProxyOnly: Firewall = { label: \"google_compute_firewall.allow_proxy_only\", allows: [ForwardingRuleAdmin], terraform: \"google_compute_firewall.allow_proxy_only\" }",
+    ], &[
+        "const UsCentral1: Region = { label: \"us-central1\" }",
+        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: UsCentral1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], terraform: \"google_compute_forwarding_rule.admin\" }",
+        "const FirewallAllowProxyOnly: Firewall = { label: \"google_compute_firewall.allow_proxy_only\", terraform: \"google_compute_firewall.allow_proxy_only\" }",
+        "// note: google_compute_firewall.allow_proxy_only: 10.0.32.0/23 reaches the proxy-only subnet google_compute_subnetwork.proxy, and no load balancer of the state uses it; nothing is allowed for it",
+    ]),
+    ("proxy-only subnet on ops", &[
+        "const SubnetworkProxy: Subnetwork = { label: \"google_compute_subnetwork.proxy\", in: AsiaNortheast1, partOf: NetworkShop, terraform: \"google_compute_subnetwork.proxy\" }",
+        "const FirewallAllowProxyOnly: Firewall = { label: \"google_compute_firewall.allow_proxy_only\", allows: [ForwardingRuleAdmin], terraform: \"google_compute_firewall.allow_proxy_only\" }",
+    ], &[
+        "const SubnetworkProxy: Subnetwork = { label: \"google_compute_subnetwork.proxy\", in: AsiaNortheast1, partOf: NetworkOps, terraform: \"google_compute_subnetwork.proxy\" }",
+        "const FirewallAllowProxyOnly: Firewall = { label: \"google_compute_firewall.allow_proxy_only\", terraform: \"google_compute_firewall.allow_proxy_only\" }",
+        "// note: google_compute_firewall.allow_proxy_only: 10.0.32.0/23 reaches the proxy-only subnet google_compute_subnetwork.proxy, and no load balancer of the state uses it; nothing is allowed for it",
+    ]),
+    ("global rule with no scheme", &[
+    ], &[
+    ]),
+    ("global rule with a region", &[
+    ], &[
+    ]),
+    ("source tag of a template on another network", &[
+        "const InstanceMetrics: GceInstance = { label: \"google_compute_instance.metrics\", in: AsiaNortheast1B, attaches: [SubnetworkOps, Internet], guardedBy: [NetworkOpsImpliedDeny], terraform: \"google_compute_instance.metrics\" }",
+        "const NetworkOpsImpliedDeny: Firewall = { label: \"google_compute_network.ops (implied deny)\" }",
+        "// note: google_compute_network.ops: no rule of the state admits google_compute_instance.metrics, which is counted as refusing every connection; a rule made outside the state is not seen",
+    ], &[
+        "const InstanceMetrics: GceInstance = { label: \"google_compute_instance.metrics\", in: AsiaNortheast1B, attaches: [SubnetworkOps, Internet], guardedBy: [FirewallOpsFromBatch], terraform: \"google_compute_instance.metrics\" }",
+        "const FirewallOpsFromBatch: Firewall = { label: \"google_compute_firewall.ops_from_batch\", terraform: \"google_compute_firewall.ops_from_batch\" }",
+    ]),
+    ("template target on another network", &[
+    ], &[
+        "const FirewallOpsToBatch: Firewall = { label: \"google_compute_firewall.ops_to_batch\", allows: [External10_9_0_0_16], terraform: \"google_compute_firewall.ops_to_batch\" }",
+        "const External10_9_0_0_16: Component = { label: \"10.9.0.0/16\", type: \"external\", scope: \"external\", attaches: [Internet], compromisable: true }",
+    ]),
+    ("cidr wider than proxy-only, nothing else", &[
+    ], &[
+    ]),
+    ("a rule late in the state sorts first", &[
+        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
+        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+    ], &[
+        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAaaLate, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
+        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAaaLate, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+        "const FirewallAaaLate: Firewall = { label: \"google_compute_firewall.aaa_late\", allows: [External192_0_2_0_24], terraform: \"google_compute_firewall.aaa_late\" }",
+        "const External192_0_2_0_24: Component = { label: \"192.0.2.0/24\", type: \"external\", scope: \"external\", attaches: [Internet], compromisable: true }",
+    ]),
+    ("two nics on one denied network", &[
+        "const InstanceMetrics: GceInstance = { label: \"google_compute_instance.metrics\", in: AsiaNortheast1B, attaches: [SubnetworkOps, Internet], guardedBy: [NetworkOpsImpliedDeny], terraform: \"google_compute_instance.metrics\" }",
+    ], &[
+        "const InstanceMetrics: GceInstance = { label: \"google_compute_instance.metrics\", in: AsiaNortheast1B, attaches: [SubnetworkOps, SubnetworkOps, Internet], guardedBy: [NetworkOpsImpliedDeny], terraform: \"google_compute_instance.metrics\" }",
     ]),
 ];
