@@ -184,6 +184,31 @@ theorem pred_node_of_not_mem {e : Nat} {lo hi : Tree} {S : List Nat} (h : e ∉ 
   rw [this]
   rfl
 
+theorem eval_node_of_false {e : Nat} {lo hi : Tree} {F : Nat → Bool} (h : F e = false) :
+    (node e lo hi).eval F = lo.eval F := by
+  simp only [eval, h]
+  rfl
+
+/-- On a read-once node, the up branch of a monotone tree is monotone: it is the tree with `e`
+held up. -/
+theorem monotone_lo {e : Nat} {lo hi : Tree} (hm : (node e lo hi).Monotone)
+    (he : e ∉ lo.events) : lo.Monotone := by
+  intro F G hFG hF
+  have off : ∀ H : Nat → Bool, lo.eval (fun x => decide (x ≠ e) && H x) = lo.eval H :=
+    fun H => eval_congr fun x hx => by
+      have : x ≠ e := fun h => he (h ▸ hx)
+      show (decide (x ≠ e) && H x) = H x
+      rw [decide_eq_true this, Bool.true_and]
+  have atE : ∀ H : Nat → Bool, (decide (e ≠ e) && H e) = false := fun H => by
+    rw [decide_eq_false (fun h : e ≠ e => h rfl), Bool.false_and]
+  have hsub : ∀ x, (decide (x ≠ e) && F x) = true → (decide (x ≠ e) && G x) = true :=
+    fun x hx => by
+      rw [Bool.and_eq_true] at hx ⊢
+      exact ⟨hx.1, hFG x hx.2⟩
+  have := hm _ _ hsub (by rw [eval_node_of_false (atE F), off]; exact hF)
+  rw [eval_node_of_false (atE G), off] at this
+  exact this
+
 end Tree
 
 open Tree
@@ -435,6 +460,18 @@ theorem pred_iff_covered {n k : Nat} {t : Tree} (ho : t.Ordered) (hb : t.Bounded
   rw [Minimal.pred_iff_covered (upClosed_of_monotone hm) hT hk]
   exact ⟨fun ⟨f, hf, h⟩ => ⟨f, (mem_minsol_iff_mem_minimalSets ho hb).2 hf, h⟩,
     fun ⟨f, hf, h⟩ => ⟨f, (mem_minsol_iff_mem_minimalSets ho hb).1 hf, h⟩⟩
+
+/-- On a monotone tree, "`s` contains a set of the result" is "the tree holds on `s`". Applied to
+the up branch (`Tree.monotone_lo`), the recursion may test `lo` on `s` in place of `covered`. -/
+theorem covered_minsol_iff {n k : Nat} {t : Tree} (ho : t.Ordered) (hb : t.Bounded n)
+    (hm : t.Monotone) {s : List Nat} (hs : s <+ List.range n) (hk : s.length ≤ k) :
+    covered (minsol t k) s = true ↔ t.pred s = true := by
+  rw [pred_iff_covered ho hb hm hs hk, covered_iff]
+  constructor
+  · intro ⟨f, hf, hfs⟩
+    exact ⟨f, hf, sublist_of_subset_range ((mem_minsol ho hb).1 hf).1.1 hs hfs⟩
+  · intro ⟨f, hf, hfs⟩
+    exact ⟨f, hf, hfs.subset⟩
 
 /-! ## Examples -/
 

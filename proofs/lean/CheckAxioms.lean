@@ -67,3 +67,5 @@ elab "#check_axioms " ids:ident* : command => do
 #check_axioms Infracle.CutTree.mem_minsol_iff_of_represents
 #check_axioms Infracle.CutTree.exists_small_iff
 #check_axioms Infracle.CutTree.pred_iff_covered
+#check_axioms Infracle.CutTree.Tree.monotone_lo
+#check_axioms Infracle.CutTree.covered_minsol_iff

@@ -45,3 +45,5 @@
 'Infracle.CutTree.mem_minsol_iff_of_represents' depends on axioms: [propext, Quot.sound]
 'Infracle.CutTree.exists_small_iff' depends on axioms: [propext, Quot.sound]
 'Infracle.CutTree.pred_iff_covered' depends on axioms: [propext, Quot.sound]
+'Infracle.CutTree.Tree.monotone_lo' depends on axioms: [propext]
+'Infracle.CutTree.covered_minsol_iff' depends on axioms: [propext, Quot.sound]

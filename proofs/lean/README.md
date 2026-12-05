@@ -265,6 +265,8 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 | `CutTree.mem_minsol_iff_of_represents` | 木が添字の集合の上で `pred` と一致すれば、`S ∈ minsol t k ↔ S ∈ minimalSets n k pred` |
 | `CutTree.exists_small_iff` | `m ≤ k` のとき、答えに大きさ `m` 以下の集合があることと、木を真にする大きさ `m` 以下の添字の集合があることは同値である。`tolerates` の判定の根拠 |
 | `CutTree.pred_iff_covered` | 木が単調なら (`Tree.Monotone`)、大きさ k 以下の添字の集合で木が真であることと、答えのどれかを含むことは同値である |
+| `CutTree.covered_minsol_iff` | 木が単調なら、大きさ k 以下の添字の集合 `s` について、`covered (minsol t k) s` と `t.pred s` は同値である |
+| `CutTree.Tree.monotone_lo` | 単調な木の節 `node e lo hi` で `lo` が `e` を調べなければ、`lo` も単調である |
 
 一致は集合としての一致です。並び順と重複がないことは証明していません。順は Rust が取り出したあとに並べ直します。
 
@@ -275,7 +277,7 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 単調性が要るのは次の 2 か所です。
 
 - 答えが関数そのものを表すこと (`pred_iff_covered`)。F2 の `Minimal.pred_iff_covered` と同じです。木「事象 0 が稼働していれば真」の答えは `[[]]` ですが、0 を故障させた木は偽です (`CutTree.lean` の `decide` の例)。
-- `covered` の判定を「`lo` が `s` で偽」という評価に置き換える場合。単調なら 2 つは一致します (`pred_iff_covered` を `lo` に使う)。単調でなければ一致しません。`node 0 (x1 ∧ ¬x2) (x1 ∧ x2)` で、評価で判定すると極小でない `{0, 1, 2}` が答えに入ります。
+- `covered` の判定を「`lo` が `s` で偽」という評価に置き換える場合。単調なら 2 つは一致します。`Tree.monotone_lo` で `lo` が単調になり、`covered_minsol_iff` を `lo` に使います。単調でなければ一致しません。`node 0 (x1 ∧ ¬x2) (x1 ∧ x2)` で、評価で判定すると極小でない `{0, 1, 2}` が答えに入ります。
 
 読み 1 回は要ります。事象 0 を 1 つの道で 2 回調べる、常に偽の木 `node 0 false (node 0 true false)` で、再帰は `[[0]]` を返します (`decide` の例)。
 
