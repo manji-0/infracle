@@ -224,7 +224,9 @@ impl<'a> Solver<'a> {
                         .iter()
                         .map(|&c| self.input(Node::Component(c)))
                         .collect();
-                    members.sort_by(|a, b| a.0.cmp(&b.0));
+                    // Of members up at the same time the shorter path wins, as in `largest` and
+                    // `failover`, then the first.
+                    members.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
                     members.into_iter().nth(role.needs as usize - 1).unwrap_or((
                         Time::Never,
                         Cause::Nothing,

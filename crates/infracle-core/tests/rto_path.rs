@@ -48,9 +48,9 @@ fn a_restore_that_waits_on_a_member_of_its_role_explains_its_time() {
             panic!("not met: {verdict:?}");
         };
         let steps: Vec<Node> = recovery.path.steps.iter().map(|s| s.node).collect();
-        // C2 waits for the restore of R3 from B0. B0 waits for R0, which cannot count on C2
-        // while C2 waits for that restore, so it waits for C4.
-        let expected = ["S", "R0", "C2", "B0", "R0", "C4"].map(node).to_vec();
+        // C2 and C4 are both back at 1h. C2's time comes through the restore of R3 from B0,
+        // a longer chain, so the tie goes to C4.
+        let expected = ["S", "R0", "C4"].map(node).to_vec();
         tx.send((
             recovery.time == Time::At(ratio(1, 1)),
             steps == expected,

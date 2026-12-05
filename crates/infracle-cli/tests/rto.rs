@@ -348,6 +348,6 @@ meetsRto(S, Corrupt)
     let out = String::from_utf8(child.wait_with_output().expect("output").stdout).unwrap();
     assert_eq!(
         rto_line(&out, "S, Corrupt"),
-        "met  (recovers at 60m by repair of C4 via R0 -> C2 (restore 0s) -> B0 -> R0; objective 2h)"
+        "met  (recovers at 60m by repair of C4 via R0; objective 2h)"
     );
 }
