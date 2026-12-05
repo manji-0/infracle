@@ -21,6 +21,10 @@
 7. 侵害の閉包は、乗っ取ってよい部品の集合について単調です。
 8. 候補を「すべてを乗っ取ってよいときの閉包に現れる部品」に絞っても、極小の集合を失わず、判定も変わりません。
 
+[ロードマップ P13](../../docs/roadmap.md#p13-最小カットセットを-bdd-から取り出す) の段 L2 で、次の 1 点を加えました。
+
+9. 決定木 (共有のない BDD) から最小集合を取り出す再帰 (`minsol`) は、大きさ k 以下の極小の集合をちょうど返します。6 の手順と同じ集合です。止める関数が単調であることは要りません。
+
 Mathlib は使いません。Lean 4 の標準ライブラリだけで書いています。
 
 ## ビルドと検査
@@ -50,6 +54,7 @@ lake exe level-oracle < cases.json  # 回路のレベルを Lean の定義で評
 | [`Infracle/Degraded.lean`](./Infracle/Degraded.lean) | レベルの評価、性質 2 から 5 |
 | [`Infracle/Examples.lean`](./Infracle/Examples.lean) | 小さな回路の判定を `decide` で確かめる例 |
 | [`Infracle/Minimal.lean`](./Infracle/Minimal.lean) | 最小集合の列挙の手順と、性質 6 |
+| [`Infracle/CutTree.lean`](./Infracle/CutTree.lean) | 決定木から最小集合を取り出す再帰と、性質 9 |
 | [`Infracle/Reach.lean`](./Infracle/Reach.lean) | 頂点を絞った到達、侵害の閉包、性質 7 と 8 |
 | [`CheckAxioms.lean`](./CheckAxioms.lean) | 主定理の公理の検査 |
 | [`LevelOracle.lean`](./LevelOracle.lean) | 実行ファイル `level-oracle`。JSON の回路に `Circuit.level` と `Circuit.sf` を適用する |
@@ -234,6 +239,54 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 
 照合もあります。`minimal.rs` のテストは、Rust の結果を総当たりの仕様と比べます。総当たりは「`pred` を満たし、`pred` を満たす真部分集合がない、大きさ k 以下の集合を、大きさと辞書順に並べたもの」で、`IsMinimal` と同じ定義です。ランダムな上に閉じた述語に加え、定理が上方閉包を仮定しないので、ランダムな任意の述語でも比べます。`k` は `n` を超える値まで動かします。
 
+## 決定木からの取り出し
+
+<!-- constrained-by ../../docs/roadmap.md#p13-最小カットセットを-bdd-から取り出す -->
+<!-- derived-from #最小集合の列挙 -->
+
+[`Infracle/CutTree.lean`](./Infracle/CutTree.lean) は、BDD から最小集合を取り出す再帰 (Rauzy の最小解の再帰) を決定木の上で定義し、その答えが [最小集合の列挙](#最小集合の列挙) の仕様とちょうど一致することを証明します。
+
+### 表し方
+
+- **決定木** `Tree` は、葉 (`leaf true` か `leaf false`) か、節 `node e lo hi` です。節は事象 `e` を調べ、`e` が稼働していれば `lo` へ、故障していれば `hi` へ進みます。節の共有がない BDD です。
+- `Tree.eval t F` は、故障の割り当て `F` の下での値です。`Tree.pred t S` は、`S` の事象を故障させたときの値で、`minimalSets` に渡す述語と同じ形です。
+- **読み 1 回** (`Tree.Ordered`) は、どの道でも同じ事象を 2 回調べないことです。調べる順は道ごとに違ってかまいません。`Tree.Bounded n t` は、調べる事象がすべて `n` 未満の添字であることです。
+- **再帰** `minsol t k` は次のとおりです。
+  - 葉 `true` は `[[]]`、葉 `false` は `[]` です。
+  - 上限 `0` の節は、何も故障させずに木が真なら `[[]]`、そうでなければ `[]` です。
+  - 上限 `k + 1` の節 `node e lo hi` は、`lo` の答え `A = minsol lo (k + 1)` に、`hi` の答え `minsol hi k` のうち `A` のどれも含まない集合へ `e` を足したものを続けます。含むかどうかは F2 と同じ `covered` で判定します。`e` は増加列の位置に挿入します (`ins`)。
+
+### 定理
+
+| Lean の名前 | 主張 |
+|---|---|
+| `CutTree.mem_minsol` | 読み 1 回で、事象が `n` 未満の木について、`S ∈ minsol t k ↔ IsMinimal n t.pred S ∧ S.length ≤ k`。木の関数に仮定を置かない |
+| `CutTree.mem_minsol_iff_mem_minimalSets` | 同じ木について、`S ∈ minsol t k ↔ S ∈ minimalSets n k t.pred`。再帰と F2 の手順は同じ集合を返す |
+| `CutTree.mem_minsol_iff_of_represents` | 木が添字の集合の上で `pred` と一致すれば、`S ∈ minsol t k ↔ S ∈ minimalSets n k pred` |
+| `CutTree.exists_small_iff` | `m ≤ k` のとき、答えに大きさ `m` 以下の集合があることと、木を真にする大きさ `m` 以下の添字の集合があることは同値である。`tolerates` の判定の根拠 |
+| `CutTree.pred_iff_covered` | 木が単調なら (`Tree.Monotone`)、大きさ k 以下の添字の集合で木が真であることと、答えのどれかを含むことは同値である |
+
+一致は集合としての一致です。並び順と重複がないことは証明していません。順は Rust が取り出したあとに並べ直します。
+
+### 単調性と読み 1 回
+
+段 L2 の計画は単調性を仮定するものでしたが、`mem_minsol` は単調性を使いません。`e` を含む答えの真部分集合は、`e` を含めば `hi` の極小性で、含まなければ `covered` の判定で除かれます。`hi` の集合は大きさ `k` 以下なので、その部分集合を止める `lo` の極小の集合は `A` に入っているからです。
+
+単調性が要るのは次の 2 か所です。
+
+- 答えが関数そのものを表すこと (`pred_iff_covered`)。F2 の `Minimal.pred_iff_covered` と同じです。木「事象 0 が稼働していれば真」の答えは `[[]]` ですが、0 を故障させた木は偽です (`CutTree.lean` の `decide` の例)。
+- `covered` の判定を「`lo` が `s` で偽」という評価に置き換える場合。単調なら 2 つは一致します (`pred_iff_covered` を `lo` に使う)。単調でなければ一致しません。`node 0 (x1 ∧ ¬x2) (x1 ∧ x2)` で、評価で判定すると極小でない `{0, 1, 2}` が答えに入ります。
+
+読み 1 回は要ります。事象 0 を 1 つの道で 2 回調べる、常に偽の木 `node 0 false (node 0 true false)` で、再帰は `[[0]]` を返します (`decide` の例)。
+
+### Rust との橋
+
+次のことは証明の外にあり、Rust の側で確かめます。
+
+- 節の共有と、(節、残りの大きさ) によるメモ。共有した節の答えは、共有をほどいた決定木の同じ部分木の答えと同じはずですが、証明していません。
+- Rust の BDD が、回路の止める関数 (`Circuit.Stops`) を表すこと。`mem_minsol_iff_of_represents` の仮定に当たります。
+- BDD の変数と、事象の添字の対応。
+
 ## 侵害の閉包
 
 <!-- constrained-by ../../docs/compromise.md#計算 -->
@@ -307,6 +360,7 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 - **深さ優先の探索と不動点が同じ集合を返すこと。** 文章での議論です。[侵害の閉包](#侵害の閉包)を参照してください。
 - **添字と部品の対応。** Rust は候補の部品を名前の順に並べ、添字の集合を部品の集合に写し、結果を名前の順に並べ直します。この並べ替えは定義していません。`breaksIdx_upClosed` は、添字の上の述語が上に閉じていることだけを示します。
 - **カットセットの述語。** `analysis.rs` の `cut_sets` が `minimal_sets` に渡す述語 (候補の事象が故障すればサービスが止まる) が上に閉じていることは、回路の上では `stops_upward_closed` です。Rust の候補の列から回路の故障集合への写像は定義していません。
+- **BDD の共有とメモ。** `minsol` は共有のない決定木の上の再帰です。節の共有、(節、残りの大きさ) によるメモ、Rust の BDD が回路の止める関数を表すことは、[決定木からの取り出し](#決定木からの取り出し)の「Rust との橋」に挙げたとおり、証明の外です。
 - **信頼の基盤。** Lean のカーネルと、標準の公理 `propext` と `Quot.sound` です。
 
 ## RTO の単調性と判定の正しさ (F4)

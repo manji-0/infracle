@@ -175,6 +175,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 - 証明済み: `Circuit.stops_upward_closed`。
 - 証明済み: `Minimal.mem_minimalSets`。`minimal_sets` と同じ形の Lean の手順は、大きさ `k` 以下の最小集合をちょうど返す。`stops` が単調であることは仮定しない。`Minimal.exists_small_iff` は、大きさ `n` 以下の集合が結果にないことと、大きさ `n` 以下で `stops` を満たす集合がないことの同値で、`tolerates` の met の根拠になる。`Minimal.pred_iff_covered` は、`stops` が上に閉じていれば、結果が止める集合の全体を表すことを示す ([Lean の README](../proofs/lean/README.md#最小集合の列挙))。
+- 証明済み: `CutTree.mem_minsol`。決定木 (共有のない BDD) から取り出す再帰 `minsol` は、どの道でも同じ事象を 2 回調べない木について、大きさ `k` 以下の最小集合をちょうど返す。仕様は `Minimal.IsMinimal` で、`minimal_sets` と同じ集合になる (`CutTree.mem_minsol_iff_mem_minimalSets`)。`stops` が単調であることは仮定しない。`CutTree.exists_small_iff` が `tolerates` の met の根拠を、単調なときの `CutTree.pred_iff_covered` が結果の読み方を、それぞれ再帰の答えに移す。節の共有、(節、残りの大きさ) のメモ、BDD が `stops` を表すこと、変数と事象の対応は証明していない ([Lean の README](../proofs/lean/README.md#決定木からの取り出し))。
 - Rust との橋: Rust の `minimal_sets` は Lean の手順と同じ形で、`minimal.rs` のテストが、上に閉じた述語と任意の述語の両方で、総当たりの仕様と照らす。候補を名前の順に並べることと、事象への添字の対応は、証明していない。
 - 時相の検査との照合: すべてのフェイルオーバーロールが稼働中のどのメンバーにも昇格できるモデルで、`recovers(S).over("L").faults(n)` と `tolerates(S, n).over("L")` が同じ判定になることを、`crates/infracle-core/tests/cross_check.rs` の `recovery_without_repair_is_tolerance_on_random_models` が 400 個のランダムなモデルで確かめます。
 - `.fullyUp()` の判定は、`prototype/infracle_proto.py` の別の実装 (`Mode::Full` に当たる `with_soft` の読みの最小カットセットの総当たり) と、`samples/degraded/degraded.infra` で行ごとに照合します (`crates/infracle-cli/tests/oracle.rs`)。プロトタイプは `--basis sla` を照合に使いません。
