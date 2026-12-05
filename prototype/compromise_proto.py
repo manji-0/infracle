@@ -164,12 +164,42 @@ KEEPS = set()
 PASSTHROUGH = set()
 
 
+# Channels (S3): a queue or topic. Who may put a message in it is a permission (`senders`), not a
+# connection: routes and firewalls are not read. A message put in it is delivered to the members
+# of `deliversTo`, who fetch it themselves. name: (senders, deliversTo); senders is a list of
+# components and roles, or ALL (`sendersAll: true`, or `senders` not written).
+CHANNELS = {}
+ALL = "ALL"
+
+
 def unpack(p):
-    """A position: an origin network, a component taken over, or ("relay", c, kept) where kept
-    is the set of sources a source-keeping relay carries."""
-    if isinstance(p, tuple):
+    """A position: an origin network, a component taken over, ("relay", c, kept) where kept
+    is the set of sources a source-keeping relay carries, or ("channel", c): the attacker can put
+    a message in channel c."""
+    if isinstance(p, tuple) and p[0] == "relay":
         return p[1], True, p[2]
+    if isinstance(p, tuple):
+        return p, False, frozenset()
     return p, False, frozenset()
+
+
+def is_channel_pos(name):
+    return isinstance(name, tuple) and name[0] == "channel"
+
+
+def may_send(name, chan):
+    """An origin network or a component taken over may put a message in `chan` when the channel
+    lets everyone send, or names it, or names a role it is a member of. A relay never sends."""
+    senders = CHANNELS[chan][0]
+    if senders == ALL:
+        return True
+    if name in NETWORKS:
+        return False
+    return name in senders or any(r in ROLES and name in ROLES[r] for r in senders)
+
+
+def delivered(chan):
+    return [m for r in CHANNELS[chan][1] for m in ROLES[r]]
 
 
 def relay(c):
@@ -195,8 +225,22 @@ def edges(pos, relayed=False, kept=frozenset()):
     connects, in the relay's name, to the members of what the relay forwards to only; a member
     that is itself a relay is passed through in turn (Cloudflare -> load balancer -> app)."""
     out = []
+    if is_channel_pos(pos):
+        # A message in the channel reaches every consumer, whatever its routes and firewalls:
+        # the consumer fetches it. A consumer that runs code can be taken over with it; a
+        # consumer that is a channel carries the message on.
+        for m in delivered(pos[1]):
+            if m in CHANNELS:
+                out.append((("channel", m), False))
+            elif compromisable(m):
+                out.append((m, True))
+        return out
+    if not relayed:
+        out += [(("channel", c), False) for c in CHANNELS if c != pos and may_send(pos, c)]
     targets = forwards(pos) if relayed else COMPONENTS
     for c in targets:
+        if c in CHANNELS:
+            continue
         if c == pos or not can_connect(pos, c, kept, relayed):
             continue
         if relay(c):
@@ -227,13 +271,18 @@ def closure(origin, allowed):
     return positions
 
 
+def hit_from(p, target):
+    """The attacker at `p` reaches `target`: connects to a member, or, from a channel, has the
+    member delivered a message or is in the member (a channel target is reached by sending)."""
+    name, via, kept = unpack(p)
+    if is_channel_pos(name):
+        return any(m == name[1] or m in delivered(name[1]) for m in members(target))
+    pool = forwards(name) if via else [c for c in COMPONENTS if c not in CHANNELS]
+    return any(m in pool and can_connect(name, m, kept, via) for m in members(target))
+
+
 def hits(target, positions):
-    for p in positions:
-        name, via, kept = unpack(p)
-        pool = forwards(name) if via else [c for c in COMPONENTS]
-        if any(m in pool and can_connect(name, m, kept, via) for m in members(target)):
-            return True
-    return False
+    return any(hit_from(p, target) for p in positions)
 
 
 def by_subsets(target, origin):
@@ -255,8 +304,7 @@ def by_paths(target, origin):
 
     def walk(pos, comp, seen):
         name, via, kept = unpack(pos)
-        pool = forwards(name) if via else list(COMPONENTS)
-        if any(m in pool and can_connect(name, m, kept, via) for m in members(target)):
+        if hit_from(pos, target):
             cands.add(tuple(sorted(comp)))
         for nxt, is_comp in edges(name, via, kept):
             if nxt in seen:
@@ -387,6 +435,69 @@ def variants():
     for c in ("Partner", "Nlb", "Batch"):
         del COMPONENTS[c]
     del ROLES["BatchRole"], FIREWALLS["BatchSg"]
+
+    # S3: a queue between the app and two workers. The workers accept no connection at all; the
+    # app may send to the queue (its IAM role allows it), and the workers fetch from it. Taking
+    # over one app instance is enough to reach a worker.
+    COMPONENTS["W1"] = (["PrivateA"], ["WorkerSg"], None, "vm")
+    COMPONENTS["W2"] = (["PrivateC"], ["WorkerSg"], None, "vm")
+    FIREWALLS["WorkerSg"] = (False, [])
+    ROLES["Workers"] = ["W1", "W2"]
+    COMPONENTS["Queue"] = ([], None, None, "queue")
+    ROLES["Jobs"] = ["Queue"]
+    CHANNELS["Queue"] = (["AppRole"], ["Workers"])
+    expect = {
+        ("channel", "Workers"): "{AppA}, {AppC}",
+        ("channel", "Queue"): "{AppA}, {AppC}",
+    }
+    for (label, target), want in expect.items():
+        got = both(target, "Internet")
+        print(f"variant {label}: {target} from Internet: {got}")
+        assert got == want, got
+    # Senders named one by one, not as a role: only AppA's IAM role may send.
+    CHANNELS["Queue"] = (["AppA"], ["Workers"])
+    got = both("Workers", "Internet")
+    print(f"variant channel, one sender: Workers from Internet: {got}")
+    assert got == "{AppA}", got
+    # Anyone may send (a queue policy with Principal "*", or no senders written): the Internet
+    # reaches the workers without taking anything over.
+    CHANNELS["Queue"] = (ALL, ["Workers"])
+    got = both("Workers", "Internet")
+    print(f"variant channel, anyone sends: Workers from Internet: {got}")
+    assert got == "{}", got
+    # Nobody may send: the workers are out of reach.
+    CHANNELS["Queue"] = ([], ["Workers"])
+    got = both("Workers", "Internet")
+    print(f"variant channel, no sender: Workers from Internet: {got}")
+    assert got == "none", got
+    # A relay never sends: naming the load balancer gives the attacker nothing.
+    CHANNELS["Queue"] = (["Alb"], ["Workers"])
+    got = both("Workers", "Internet")
+    print(f"variant channel, only the relay may send: Workers from Internet: {got}")
+    assert got == "none", got
+    # A topic in front of the queue: the app publishes to the topic, the topic delivers to the
+    # queue, and the queue to the workers. Nobody may send to the queue directly.
+    COMPONENTS["Topic"] = ([], None, None, "topic")
+    CHANNELS["Topic"] = (["AppRole"], ["Jobs"])
+    CHANNELS["Queue"] = ([], ["Workers"])
+    got = both("Workers", "Internet")
+    print(f"variant channel chain: Workers from Internet: {got}")
+    assert got == "{AppA}, {AppC}", got
+    # A worker taken over sends on: workers may send to a results queue read by the reporting
+    # host, and the reporting host is otherwise unreachable from the app.
+    COMPONENTS["Results"] = ([], None, None, "queue")
+    ROLES["Reporting"] = ["Audit2"]
+    COMPONENTS["Audit2"] = (["PrivateC"], ["WorkerSg"], None, "vm")
+    CHANNELS["Results"] = (["Workers"], ["Reporting"])
+    got = both("Audit2", "Internet")
+    print(f"variant channel, two hops: Audit2 from Internet: {got}")
+    assert got == "{AppA, W1}, {AppA, W2}, {AppC, W1}, {AppC, W2}", got
+    for c in ("W1", "W2", "Queue", "Topic", "Results", "Audit2"):
+        del COMPONENTS[c]
+    for r in ("Workers", "Jobs", "Reporting"):
+        del ROLES[r]
+    del FIREWALLS["WorkerSg"]
+    CHANNELS.clear()
 
 
 # ---- a second model, not from the doc: python3 prototype/compromise_proto.py office --------------

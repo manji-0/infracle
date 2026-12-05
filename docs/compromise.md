@@ -446,13 +446,79 @@ resistsCompromise(SqlDatabaseInstanceCache, 0) from Internet: unmet  sets: {}
 - `samples/terraform-gcp/generated.infra` と `samples/terraform-edge/generated.infra`: 作り直し、同じ内容になること。2 つのサンプルのほかの出力 (`check`、`avail`、`cuts`、`impact`、`verify`、`paths`、`diagram`) と `drift.gcp.out`、`drift.edge.out` は 1 バイトも変えません。ファイアウォールはどの出力にも現れず、`drift` は `resistsCompromise` のないモデルではセキュリティを比べないからです。
 - ほかの出力は 1 バイトも変えません。
 
+## S3: メッセージを通る道
+
+<!-- constrained-by #接続できる条件 -->
+<!-- constrained-by #部品の役割 -->
+
+### S3 の問い
+
+API サーバーがキューにジョブを入れ、worker がそれを取り出して処理する構成では、攻撃者は API を乗っ取れば、悪意のあるメッセージで worker を乗っ取れます。worker が受信の規則を何も持たなくても届きます。S2 までの検査は接続だけを読むので、この道が見えません。S3 は、キューやトピックのような**チャネル**を通る道を加えます。
+
+### S3 の言語への追加
+
+| 追加 | 付く先 | 値 | 意味 |
+|---|---|---|---|
+| 項目 `deliversTo` | `Component` | `Role` の並び | この部品はチャネルで、入ったメッセージをロールのメンバーに配る |
+| 項目 `senders` | `Component` (チャネル) | `Component`、`Role` の並び | メッセージを入れてよい部品。ロールなら、そのメンバー |
+| 項目 `sendersAll` | `Component` (チャネル) | 真偽 | 真なら、誰でもメッセージを入れられる。キューのポリシーが `Principal "*"` を許す場合 |
+
+```text
+const Jobs: Component = { label: "ジョブのキュー", type: "queue", senders: [ApiRole], deliversTo: [Workers] }
+```
+
+### チャネルの規則
+
+**チャネルに入れられるかどうかは、権限だけで決めます。** 経路とファイアウォールは読みません。送る側はクラウドの API に認証情報で送り、受け手は自分で取りに行く (または、クラウドのサービスが受け手に押す) からです。
+
+- **送れる者:** `sendersAll` が真なら、攻撃者の起点と、乗っ取った部品のすべて。そうでなければ、乗っ取った部品のうち、`senders` に名があるか、`senders` のロールのメンバーであるもの。攻撃者は、起点からは認証情報を持たないので、`sendersAll` のときだけ送れます。
+- **中継は送りません。** ロードバランサーなどの中継は要求を運ぶだけで、チャネルの認証情報を持たないからです。中継が乗っ取れる部品なら、乗っ取ったあとは乗っ取った部品として送れます。
+- **配られる者:** チャネルに入れられると、`deliversTo` のメンバーのすべてにメッセージが届きます。受け手の経路とファイアウォールは読みません。受け手が乗っ取れる部品なら、1 回の侵害で乗っ取れます。受け手がまたチャネルなら、メッセージはそこから先にも配られます (トピック → キュー → worker)。それ以外の受け手は、標的にだけなります。
+- **標的としてのチャネル:** `resistsCompromise(Jobs, n)` は、攻撃者が n 個以下の乗っ取りでキューにメッセージを入れられないことを確かめます。
+- **書いていない権限:** `senders` も `sendersAll` もないチャネルは、誰でも入れられるとみなし、警告 `UnrestrictedChannel` を出します。`guardedBy` のない部品と同じく、分からない制限を数えない規則です。
+- **単調さ:** 部品を余分に乗っ取っても、送れる者は減りません。足場の閉包は、乗っ取ってよい部品の集合について単調のままです。最小侵害集合を大きさの順に数える計算 ([計算](#計算)) は、この性質に頼ります。
+
+### S3 の診断
+
+| 診断 | 重さ | 条件 |
+|---|---|---|
+| `UnrestrictedChannel` | 警告 | `deliversTo` を持ち、`senders` も `sendersAll` もない部品。誰でも入れられるとみなしたことを知らせる |
+| `WrongKind` | エラー | `deliversTo` にロールでないもの、`senders` に部品とロールのどちらでもないもの |
+| `InvalidClause` | エラー | `senders` と `sendersAll: true` を両方書いた。`deliversTo` のない部品に `senders` か `sendersAll` を書いた。チャネルが `forwardsTo` か `guardedBy` も持つ (チャネルへは接続ではなく権限で入るので、ファイアウォールは読まれない) |
+
+### S3 の例
+
+[試作](../prototype/compromise_proto.py) の変形で確かめた値です。サンプルの `shop` に、受信を何も許さない worker 2 台 (`W1`、`W2`、ロール `Workers`) と、キュー `Queue` を足します。
+
+| 変形 | 標的 | 最小侵害集合 |
+|---|---|---|
+| `senders: [AppRole]`、`deliversTo: [Workers]` | `Workers` | `{AppA}`、`{AppC}` |
+| 同じ | `Queue` | `{AppA}`、`{AppC}` |
+| `senders: [AppA]` | `Workers` | `{AppA}` |
+| `sendersAll: true` | `Workers` | `{}` |
+| `senders: []` | `Workers` | なし |
+| `senders: [Alb]` (中継だけ) | `Workers` | なし |
+| トピック (`senders: [AppRole]`) → キュー (`senders: []`) → `Workers` | `Workers` | `{AppA}`、`{AppC}` |
+| さらに `Workers` が結果のキューに送り、それを読む `Audit2` | `Audit2` | `{AppA, W1}`、`{AppA, W2}`、`{AppC, W1}`、`{AppC, W2}` |
+
+試作は、集合を数え上げる方法と単純道を数え上げる方法の 2 つで同じ答えを出します。既存の照合出力 (`compromise.txt`、`compromise-office.txt`) は変わりません。
+
+### S3 の段階
+
+1. **S3a:** 言語への追加、計算、診断。手で書いたモデルで動かします。
+2. **S3b:** AWS の生成。SQS のキュー、SNS のトピックとそのサブスクリプション、Lambda のイベントソースマッピングを `deliversTo` に、IAM のポリシーで `sqs:SendMessage` と `sns:Publish` を許されたロールの部品を `senders` に、`Principal "*"` のキューのポリシーを `sendersAll` に写します。ポリシーの対象がワイルドカードなどで決めきれないときは、送れる側に倒し、メモを残します。設計は S3a のあとに、本物の `terraform plan` で書きます。
+3. **S3c:** GCP の生成。Pub/Sub のトピックとサブスクリプション、`roles/pubsub.publisher` の付与。
+
+S3 が読む権限は、チャネルにメッセージを入れる権限だけです。ほかの認証情報と権限 (IAM のロールで DB やストレージに入ること) は、これまでどおり[後の段](#段階)で扱います。
+
 ## 段階
 
 1. **S1 (実装済み):** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。テストは `crates/infracle-cli/tests/compromise.rs` で、サンプルと 4 つの変形と、試作の `office` モデル (`python3 prototype/compromise_proto.py office`) を、試作の出力 (`crates/infracle-cli/tests/oracle/compromise*.txt`) と照らします。
 2. **S2a (実装済み):** AWS の生成と食い違いの検査 ([S2a: AWS からの生成](#s2a-aws-からの生成))。`keepsSource`、起点から何にも届かないときの `not decided`、`allows` に名指しされた部品の `OrphanComponent` の除外。サンプルは `samples/terraform-secure/` です。S1 への追加のテストは `crates/infracle-cli/tests/compromise.rs` で、試作の `keepsSource` の 4 つの変形を試作の出力と照らします。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_secure.rs` で、`secure.expected.infra` との一致、例の 3 つの判定、発信元の規則と `guardedBy` とリスナーの場合ごとの state の書き換え、食い違いの表の行ごとの診断を確かめます。
 3. **S2b (実装済み):** GCP の生成と食い違いの検査 ([S2b: GCP からの生成](#s2b-gcp-からの生成))。言語に `passthrough` を足します。試作の oracle (`crates/infracle-cli/tests/oracle/compromise.txt`) には、試作の変形の 3 行 (`variant NLB keepsSource, batch allows the NLB's subnet` と `variant passthrough` の 2 つ) が加わります。サンプルは `samples/terraform-gcp-secure/` です。`passthrough` のテストは `crates/infracle-cli/tests/compromise.rs` で、3 つの変形を試作の出力と照らし、中継が自分では発信元にならないこと (`Internet` からも、横からも) と連鎖を確かめます。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_gsecure.rs` で、`gsecure.expected.infra` との一致、例の 5 つの判定、fixture が通らない場合ごとの state の書き換え (行は `gfw_import.py` の出力から取った)、食い違いの表の行ごとの診断、AWS と GCP を合わせた state を確かめます。gshop と edge の生成は、`scripts/gen-oracle.sh` が `gfw_import.py` で作る oracle (`crates/infracle-cli/tests/oracle/terraform/gshop.gfw_import.txt`、`edge.gfw_import.txt`) と照らします。
 4. **S2c:** Cloudflare。ゾーンからオリジンへの中継、プロキシしないレコードとロードバランサーでオリジンが直接見えること、Cloudflare の IP の範囲を許すオリジンの規則。
-5. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
+5. **S3:** メッセージを通る道 ([S3: メッセージを通る道](#s3-メッセージを通る道))。キューとトピックを、権限で入り、受け手に配る中継として加えます。
+6. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、チャネル以外の認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
 
 ### S1 で解釈した点
 
