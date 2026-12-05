@@ -11,7 +11,7 @@ mod selfcheck;
 mod system;
 
 use crate::check::Checked;
-use crate::circuit::{Basis, Circuit, SoftMode};
+use crate::circuit::{Basis, Circuit};
 use crate::model::{Form, Model};
 use machine::{explore, Graph, Machine};
 use system::System;
@@ -76,13 +76,13 @@ pub struct Temporal<'m> {
 }
 
 impl<'m> Temporal<'m> {
-    /// Properties read the structure over the estimate basis with hard dependencies only,
-    /// whatever basis the numeric checks use: a `sla` contract folds a role into one event
+    /// Properties read the structure over the estimate basis in `Mode::Core`, hard
+    /// dependencies only, whatever basis the numeric checks use: a `sla` contract folds a role into one event
     /// and takes its failover away.
     pub fn new(checked: &Checked<'m>) -> Self {
         Temporal {
             model: checked.model,
-            circuit: Circuit::build(checked, Basis::Estimate, SoftMode::HardOnly),
+            circuit: Circuit::build(checked, Basis::Estimate),
         }
     }
 

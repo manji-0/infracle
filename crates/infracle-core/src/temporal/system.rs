@@ -2,7 +2,7 @@
 //! every `mode failover` role, over the same [`Circuit`] the static checks read.
 
 use super::machine::{Machine, Move};
-use crate::circuit::Circuit;
+use crate::circuit::{Circuit, Mode};
 use crate::ids::*;
 use crate::model::{Cond, Model, Node, Over};
 use std::cell::RefCell;
@@ -104,8 +104,7 @@ pub struct System<'a> {
 }
 
 impl<'a> System<'a> {
-    /// `circuit` must be built over the estimate basis with hard dependencies only, from a
-    /// checked model: every failover role then has its [`crate::circuit::Gate::Failover`].
+    /// `circuit` must be built over the estimate basis, from a checked model: every failover role then has its [`crate::circuit::Gate::Failover`].
     pub fn new(
         model: &'a Model,
         circuit: &'a Circuit,
@@ -289,7 +288,7 @@ impl<'s, 'a> View<'s, 'a> {
     fn eval(&self, gate: GateId) -> bool {
         let down = |e: EventId| self.state.down.get(self.sys.slot_of[e.index()]);
         let role = |r: RoleId| self.sys.role_slot[r.index()].map(|slot| self.role_up(slot));
-        self.sys.circuit.eval(gate, &down, Some(&role))
+        self.sys.circuit.eval(gate, Mode::Core, &down, Some(&role))
     }
 
     /// A failover role serves when it is not switching and its active member is up.

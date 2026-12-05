@@ -2,7 +2,7 @@
 //! force over every state, the identity `frequency * mean = unavailability`, and the number
 //! of the design's prototype.
 
-use infracle_core::circuit::{Circuit, Gate, SoftMode};
+use infracle_core::circuit::{Circuit, Gate, Mode};
 use infracle_core::ids::{EventId, ServiceId};
 use infracle_core::model::Node;
 use infracle_core::num::{fixed, percent, Ratio};
@@ -185,9 +185,9 @@ struct Steps {
 
 fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps {
     let root = c.root(Node::Service(s));
-    let events = c.support(root);
+    let events = c.support(root, Mode::Core);
     let primaries: Vec<_> = c
-        .reach(root)
+        .reach(root, Mode::Core)
         .into_iter()
         .filter_map(|g| match c.gate(g) {
             Gate::Failover {
@@ -226,7 +226,7 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
                     .is_some_and(|i| mask >> i & 1 == 1)
             }
         };
-        if !c.eval(root, &down_in(mask), None) {
+        if !c.eval(root, Mode::Core, &down_in(mask), None) {
             continue;
         }
         let mut prob = Ratio::one();
@@ -243,12 +243,14 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
             }
             let step = &prob / hours(model, c, e).0;
             let after = mask | 1 << i;
-            if !c.eval(root, &down_in(after), None) {
+            if !c.eval(root, Mode::Core, &down_in(after), None) {
                 steps.stops += step;
                 continue;
             }
             for (prim, hours) in &primaries {
-                if c.eval(*prim, &down_in(mask), None) && !c.eval(*prim, &down_in(after), None) {
+                if c.eval(*prim, Mode::Core, &down_in(mask), None)
+                    && !c.eval(*prim, Mode::Core, &down_in(after), None)
+                {
                     steps.switchovers += &step;
                     steps.switchover_down += &step * hours;
                 }
@@ -274,7 +276,7 @@ fn the_outage_frequencies_are_the_transition_frequencies_on_random_models() {
             .outages
             .figures
             .unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
-        let c = Circuit::build(&checked, Basis::Estimate, SoftMode::HardOnly);
+        let c = Circuit::build(&checked, Basis::Estimate);
         let steps = brute_force(&model, &c, s);
 
         assert_eq!(figures.structure, steps.stops, "seed {seed}\n{text}");

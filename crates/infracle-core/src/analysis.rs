@@ -4,7 +4,8 @@
 
 use crate::bdd::{Bdd, CapExceeded, Ref};
 use crate::check::Checked;
-use crate::circuit::{covered_by_contract, Basis, Circuit, Gate, SoftMode};
+pub use crate::circuit::Level;
+use crate::circuit::{covered_by_contract, Basis, Circuit, Gate, Mode};
 use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::{service_loss, stopped_events, Loss, ServiceLoss};
@@ -94,13 +95,6 @@ pub enum Verdict {
     Met,
     Unmet { counterexample: Counterexample },
     NotDecided { reason: NotDecided },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Level {
-    Down,
-    Degraded,
-    Up,
 }
 
 #[derive(Debug)]
@@ -288,11 +282,10 @@ pub struct Analysis<'m> {
     pub model: &'m Model,
     pub basis: Basis,
     pub bounds: Bounds,
-    hard: Circuit,
-    full: Circuit,
-    /// Under `--basis sla`, the same two circuits on the estimate basis, to see what the
-    /// contracts fold away.
-    uncollapsed: Option<(Circuit, Circuit)>,
+    circuit: Circuit,
+    /// Under `--basis sla`, the same circuit on the estimate basis, to see what the contracts
+    /// fold away.
+    uncollapsed: Option<Circuit>,
 }
 
 impl<'m> Analysis<'m> {
@@ -301,32 +294,23 @@ impl<'m> Analysis<'m> {
             model: checked.model,
             basis,
             bounds,
-            hard: Circuit::build(checked, basis, SoftMode::HardOnly),
-            full: Circuit::build(checked, basis, SoftMode::SoftAsHard),
-            uncollapsed: (basis == Basis::Sla).then(|| {
-                (
-                    Circuit::build(checked, Basis::Estimate, SoftMode::HardOnly),
-                    Circuit::build(checked, Basis::Estimate, SoftMode::SoftAsHard),
-                )
-            }),
+            circuit: Circuit::build(checked, basis),
+            uncollapsed: (basis == Basis::Sla).then(|| Circuit::build(checked, Basis::Estimate)),
         }
     }
 
     /// Every event that a collapsed node in the service's circuit covers, with the nodes that
     /// cover it. An event the circuit still holds through another path counts too: the
     /// contract hides its effect on the covered node, so the circuit under-reports it.
-    /// Empty under `--basis estimate`. `soft` picks the circuit pair: cut sets read the hard
-    /// one, the `survives` level reads both.
-    fn absorbed(&self, node: Node, soft: SoftMode) -> Vec<Absorbed> {
-        let Some((est_hard, est_full)) = &self.uncollapsed else {
+    /// Empty under `--basis estimate`. `mode` picks the reading: cut sets read `Core`, the
+    /// `survives` level reads `Full`.
+    fn absorbed(&self, node: Node, mode: Mode) -> Vec<Absorbed> {
+        let Some(est) = &self.uncollapsed else {
             return Vec::new();
         };
-        let (sla, est) = match soft {
-            SoftMode::HardOnly => (&self.hard, est_hard),
-            SoftMode::SoftAsHard => (&self.full, est_full),
-        };
+        let sla = &self.circuit;
         let reached: BTreeSet<Basic> = sla
-            .support(sla.root(node))
+            .support(sla.root(node), mode)
             .into_iter()
             .map(|e| sla.event_node(e))
             .collect();
@@ -359,7 +343,7 @@ impl<'m> Analysis<'m> {
                 continue;
             }
             for inner in covered {
-                for e in est.support(est.root(inner)) {
+                for e in est.support(est.root(inner), mode) {
                     by_event.entry(est.event_node(e)).or_default().insert(own);
                 }
             }
@@ -389,20 +373,25 @@ impl<'m> Analysis<'m> {
             return Vec::new();
         }
         let model = self.model;
-        let mut roots: Vec<(&Circuit, Node)> = Vec::new();
+        let mut roots: Vec<(Node, Mode)> = Vec::new();
         for s in model.service_ids() {
-            roots.push((&self.hard, Node::Service(s)));
+            roots.push((Node::Service(s), Mode::Core));
             if reads == Reads::Availability {
-                roots.push((&self.full, Node::Service(s)));
+                roots.push((Node::Service(s), Mode::Full));
             }
         }
         if reads == Reads::Availability {
-            roots.extend(model.flow_ids().map(|f| (&self.hard, Node::Flow(f))));
-            roots.extend(model.link_ids().map(|l| (&self.hard, Node::Link(l))));
+            roots.extend(model.flow_ids().map(|f| (Node::Flow(f), Mode::Core)));
+            roots.extend(model.link_ids().map(|l| (Node::Link(l), Mode::Core)));
         }
+        let c = &self.circuit;
         let mut events: BTreeSet<Basic> = BTreeSet::new();
-        for (c, node) in roots {
-            events.extend(c.support(c.root(node)).into_iter().map(|e| c.event_node(e)));
+        for (node, mode) in roots {
+            events.extend(
+                c.support(c.root(node), mode)
+                    .into_iter()
+                    .map(|e| c.event_node(e)),
+            );
         }
         let mut perfect: Vec<Basic> = events
             .into_iter()
@@ -428,11 +417,11 @@ impl<'m> Analysis<'m> {
     fn vacuous(
         &self,
         node: Node,
-        soft: SoftMode,
+        mode: Mode,
         injects: &dyn Fn(Basic) -> bool,
     ) -> Option<NotDecided> {
         let hits: Vec<Absorbed> = self
-            .absorbed(node, soft)
+            .absorbed(node, mode)
             .into_iter()
             .filter(|a| injects(a.event))
             .collect();
@@ -456,15 +445,17 @@ impl<'m> Analysis<'m> {
         out
     }
 
-    /// The function of `node` (a service, or a flow or link), as a BDD of `circuit`.
-    fn function(&self, circuit: &Circuit, node: Node) -> Result<(Bdd, Ref), CapExceeded> {
-        let mut bdd = Bdd::new(self.bounds.bdd_nodes);
-        let root = bdd.from_gate(circuit, circuit.root(node))?;
+    /// The function of `node` (a service, or a flow or link) in `mode`, as a BDD.
+    fn function(&self, node: Node, mode: Mode) -> Result<(Bdd, Ref), CapExceeded> {
+        let circuit = &self.circuit;
+        let mut bdd = Bdd::for_circuit(self.bounds.bdd_nodes, circuit, mode);
+        let root = bdd.from_gate(circuit, mode, circuit.root(node))?;
         Ok((bdd, root))
     }
 
-    fn exact(&self, circuit: &Circuit, node: Node) -> Result<Ratio, NotDecided> {
-        let support = circuit.support(circuit.root(node));
+    fn exact(&self, node: Node, mode: Mode) -> Result<Ratio, NotDecided> {
+        let circuit = &self.circuit;
+        let support = circuit.support(circuit.root(node), mode);
         let missing: Vec<EventId> = support
             .iter()
             .copied()
@@ -473,7 +464,7 @@ impl<'m> Analysis<'m> {
         if !missing.is_empty() {
             return Err(NotDecided::NoFigure(self.sorted_by_name(circuit, &missing)));
         }
-        let (bdd, root) = self.function(circuit, node)?;
+        let (bdd, root) = self.function(node, mode)?;
         let p = |e: EventId| {
             self.p_up(circuit.event_node(e))
                 .expect("figures were checked above")
@@ -518,10 +509,10 @@ impl<'m> Analysis<'m> {
     /// `w_e = p_e / mtbf_e`, the others up with probability `p`; monotonicity makes the
     /// difference the probability that `e` alone flips the primary while the service stays up.
     fn failover_rows(&self, s: ServiceId, p: Prob) -> Result<Vec<FailoverRow>, NotDecided> {
-        let c = &self.hard;
+        let c = &self.circuit;
         let root = c.root(Node::Service(s));
         let roles: Vec<(RoleId, GateId, Ratio)> = c
-            .reach(root)
+            .reach(root, Mode::Core)
             .into_iter()
             .filter_map(|g| match c.gate(g) {
                 Gate::Failover {
@@ -537,7 +528,7 @@ impl<'m> Analysis<'m> {
         if roles.is_empty() {
             return Ok(Vec::new());
         }
-        let support = c.support(root);
+        let support = c.support(root, Mode::Core);
         let missing: Vec<EventId> = support
             .iter()
             .copied()
@@ -547,11 +538,11 @@ impl<'m> Analysis<'m> {
             return Err(NotDecided::NoFigure(self.sorted_by_name(c, &missing)));
         }
         let p = |e: EventId| p(c.event_node(e)).expect("figures were checked above");
-        let (mut bdd, svc) = self.function(c, Node::Service(s))?;
+        let (mut bdd, svc) = self.function(Node::Service(s), Mode::Core)?;
         let mut rows = Vec::new();
         for (role, gate, switchover) in roles {
-            let prim = bdd.from_gate(c, gate)?;
-            for b in self.sorted_by_name(c, &c.support(gate)) {
+            let prim = bdd.from_gate(c, Mode::Core, gate)?;
+            for b in self.sorted_by_name(c, &c.support(gate, Mode::Core)) {
                 let e = c.event_of(b).expect("support events exist");
                 let svc_down = bdd.restrict(svc, e, false)?;
                 let prim_up = bdd.restrict(prim, e, true)?;
@@ -572,9 +563,9 @@ impl<'m> Analysis<'m> {
 
     pub fn avail(&self, s: ServiceId) -> AvailReport {
         let svc = self.model.service(s);
-        let availability = self.exact(&self.hard, Node::Service(s));
+        let availability = self.exact(Node::Service(s), Mode::Core);
         let failover_term = self.failover_term(s);
-        let full = self.exact(&self.full, Node::Service(s));
+        let full = self.exact(Node::Service(s), Mode::Full);
         let slo = svc.slo.clone().map(|target| {
             let window_hours = svc
                 .window_hours
@@ -606,10 +597,11 @@ impl<'m> Analysis<'m> {
                 verdict,
             }
         });
-        let events = self.hard.support(self.hard.root(Node::Service(s)));
+        let c = &self.circuit;
+        let events = c.support(c.root(Node::Service(s)), Mode::Core);
         let outages = self.outages(s);
         AvailReport {
-            support: self.sorted_by_name(&self.hard, &events),
+            support: self.sorted_by_name(c, &events),
             availability,
             failover_term,
             full,
@@ -634,8 +626,8 @@ impl<'m> Analysis<'m> {
         if self.basis == Basis::Sla {
             return Err(NotDecided::NoRatesUnderSla);
         }
-        let c = &self.hard;
-        let support = c.support(c.root(Node::Service(s)));
+        let c = &self.circuit;
+        let support = c.support(c.root(Node::Service(s)), Mode::Core);
         let missing: Vec<EventId> = support
             .iter()
             .copied()
@@ -644,7 +636,7 @@ impl<'m> Analysis<'m> {
         if !missing.is_empty() {
             return Err(NotDecided::RateMissing(self.sorted_by_name(c, &missing)));
         }
-        let (bdd, root) = self.function(c, Node::Service(s))?;
+        let (bdd, root) = self.function(Node::Service(s), Mode::Core)?;
         let p = |e: EventId| {
             self.p_rate(c.event_node(e))
                 .expect("figures were checked above")
@@ -700,13 +692,14 @@ impl<'m> Analysis<'m> {
         max_size: usize,
         only: &dyn Fn(Basic) -> bool,
     ) -> Result<CutSets, NotDecided> {
-        let (bdd, root) = self.function(&self.hard, node)?;
-        let events = self.hard.support(self.hard.root(node));
-        let names = self.sorted_by_name(&self.hard, &events);
+        let (bdd, root) = self.function(node, Mode::Core)?;
+        let c = &self.circuit;
+        let events = c.support(c.root(node), Mode::Core);
+        let names = self.sorted_by_name(c, &events);
         let candidates: Vec<(Basic, EventId)> = names
             .into_iter()
             .filter(|&b| only(b))
-            .map(|b| (b, self.hard.event_of(b).expect("support events exist")))
+            .map(|b| (b, c.event_of(b).expect("support events exist")))
             .collect();
         let stops = |set: &[usize]| {
             let down = |e: EventId| set.iter().any(|&i| candidates[i].1 == e);
@@ -727,12 +720,12 @@ impl<'m> Analysis<'m> {
     /// The availability of a flow, end to end: up when some path is. Read from the same hard
     /// circuit as the services, so a zone or a circuit that two paths share is counted once.
     pub fn flow_avail(&self, f: FlowId) -> Result<Ratio, NotDecided> {
-        self.exact(&self.hard, Node::Flow(f))
+        self.exact(Node::Flow(f), Mode::Core)
     }
 
     /// The availability of a link alone: its own event and the domains it is in.
     pub fn link_avail(&self, l: LinkId) -> Result<Ratio, NotDecided> {
-        self.exact(&self.hard, Node::Link(l))
+        self.exact(Node::Link(l), Mode::Core)
     }
 
     /// Minimal cut sets of a flow up to `bounds.max_cut`.
@@ -741,32 +734,24 @@ impl<'m> Analysis<'m> {
     }
 
     fn level_failing(&self, node: Node, fails: &[Basic]) -> Level {
-        let up = |c: &Circuit| {
-            let down = |e: EventId| fails.contains(&c.event_node(e));
-            c.eval(c.root(node), &down, None)
-        };
-        if !up(&self.hard) {
-            Level::Down
-        } else if !up(&self.full) {
-            Level::Degraded
-        } else {
-            Level::Up
-        }
+        let c = &self.circuit;
+        let down = |e: EventId| fails.contains(&c.event_node(e));
+        c.level(c.root(node), &down)
     }
 
     /// Birnbaum importance of every basic event in the service's support, from the BDD of the
     /// hard circuit. `I(e) = A(e up) - A(e down)`; both are the same BDD with `p_e` set to 1
     /// or 0, so `A = A(e down) + p_e * I(e)` holds exactly.
     pub fn importance(&self, s: ServiceId) -> ImportanceReport {
-        let c = &self.hard;
-        let availability = self.exact(c, Node::Service(s));
+        let c = &self.circuit;
+        let availability = self.exact(Node::Service(s), Mode::Core);
         let Ok(a) = &availability else {
             return ImportanceReport {
                 availability,
                 rows: Vec::new(),
             };
         };
-        let (bdd, root) = match self.function(c, Node::Service(s)) {
+        let (bdd, root) = match self.function(Node::Service(s), Mode::Core) {
             Ok(built) => built,
             Err(over) => {
                 return ImportanceReport {
@@ -792,10 +777,10 @@ impl<'m> Analysis<'m> {
                 (Err(_), Some(_)) => {}
             }
         }
-        let absorbed = self.absorbed(Node::Service(s), SoftMode::HardOnly);
+        let absorbed = self.absorbed(Node::Service(s), Mode::Core);
         let mut rows: Vec<ImportanceRow> = Vec::new();
         let mut seen: BTreeSet<Basic> = BTreeSet::new();
-        for e in c.support(c.root(Node::Service(s))) {
+        for e in c.support(c.root(Node::Service(s)), Mode::Core) {
             let b = c.event_node(e);
             if absorbed.iter().any(|h| h.event == b) {
                 continue;
@@ -885,7 +870,7 @@ impl<'m> Analysis<'m> {
         let absorbed: Vec<(ServiceId, Vec<Absorbed>)> = self
             .model
             .service_ids()
-            .map(|s| (s, self.absorbed(Node::Service(s), SoftMode::SoftAsHard)))
+            .map(|s| (s, self.absorbed(Node::Service(s), Mode::Full)))
             .collect();
         let rows = self
             .failure_events()
@@ -914,9 +899,9 @@ impl<'m> Analysis<'m> {
                 subject, scenario, ..
             } => {
                 let stopped = stopped_events(self.model, self.model.scenario(*scenario));
-                if let Some(reason) = self.vacuous(subject.node(), SoftMode::SoftAsHard, &|b| {
-                    stopped.contains(&b)
-                }) {
+                if let Some(reason) =
+                    self.vacuous(subject.node(), Mode::Full, &|b| stopped.contains(&b))
+                {
                     return AssertionReport {
                         assertion: index,
                         verdict: Verdict::NotDecided { reason },
@@ -951,7 +936,7 @@ impl<'m> Analysis<'m> {
                     }
                     _ => false,
                 };
-                if let Some(reason) = self.vacuous(subject.node(), SoftMode::HardOnly, &in_level) {
+                if let Some(reason) = self.vacuous(subject.node(), Mode::Core, &in_level) {
                     return AssertionReport {
                         assertion: index,
                         verdict: Verdict::NotDecided { reason },
@@ -1099,9 +1084,9 @@ mod tests {
             let checked = Checked::new(&model, Vec::new()).unwrap();
             let a = Analysis::new(&checked, basis, Bounds::default());
             let s = ServiceId(0);
-            let (bdd, root) = a.function(&a.hard, Node::Service(s)).unwrap();
-            let gate = a.hard.root(Node::Service(s));
-            let events = a.hard.support(gate);
+            let (bdd, root) = a.function(Node::Service(s), Mode::Core).unwrap();
+            let gate = a.circuit.root(Node::Service(s));
+            let events = a.circuit.support(gate, Mode::Core);
             for mask in 0u32..1 << events.len() {
                 let down = |e: EventId| {
                     events
@@ -1111,7 +1096,7 @@ mod tests {
                 };
                 assert_eq!(
                     bdd.eval(root, &|e| !down(e)),
-                    a.hard.eval(gate, &down, None),
+                    a.circuit.eval(gate, Mode::Core, &down, None),
                     "{basis:?} mask {mask:b}"
                 );
             }
@@ -1244,7 +1229,7 @@ mod tests {
         let model = model_of(text);
         let checked = Checked::new(&model, Vec::new()).unwrap();
         let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
-        let c = &a.hard;
+        let c = &a.circuit;
         let root = c.root(Node::Service(ServiceId(0)));
         let database = RoleId(
             model
@@ -1254,9 +1239,10 @@ mod tests {
                 .unwrap() as u32,
         );
         let none_down = |_: EventId| false;
-        assert!(c.eval(root, &none_down, None));
+        assert!(c.eval(root, Mode::Core, &none_down, None));
         assert!(!c.eval(
             root,
+            Mode::Core,
             &none_down,
             Some(&|r| (r == database).then_some(false))
         ));
