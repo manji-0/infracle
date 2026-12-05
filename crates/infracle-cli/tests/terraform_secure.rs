@@ -619,6 +619,48 @@ fn a_rule_that_is_no_cidr_allows_every_source_with_a_note() {
     );
 }
 
+/// The import of a probe group whose inline rule has the sources `sources` (IPv6 ones go in
+/// `ipv6_cidr_blocks`); its drift is none.
+fn probe_import(sources: &[&str]) -> String {
+    let (v6, v4): (Vec<&str>, Vec<&str>) = sources.iter().partition(|c| c.contains(':'));
+    let state = probe_state(vec![ingress(&v4, &v6, &[], false, &[])], vec![]);
+    round_trip(&state);
+    import_of(&state)
+}
+
+#[test]
+fn a_bare_address_is_one_host_like_its_host_length() {
+    // docs/compromise.md, S2a: `198.51.100.7` is `198.51.100.7/32`, `2001:db8::1` is `/128`.
+    for (bare, sized, name) in [
+        ("198.51.100.7", "198.51.100.7/32", "External198_51_100_7_32"),
+        ("2001:db8::1", "2001:db8::1/128", "External2001_db8__1_128"),
+    ] {
+        let out = probe_import(&[bare]);
+        assert_eq!(out, probe_import(&[sized]), "{bare}");
+        assert_eq!(out, probe_import(&[bare, sized]), "{bare}: one external");
+        assert_eq!(
+            probe_of(&out),
+            (probe_line(&format!("allows: [{name}], ")), vec![])
+        );
+        assert_eq!(
+            decl_line(&out, name),
+            format!(
+                r#"const {name}: Component = {{ label: "{sized}", type: "external", scope: "external", attaches: [Internet], compromisable: true }}"#
+            )
+        );
+    }
+}
+
+#[test]
+fn a_value_that_is_neither_a_cidr_nor_an_address_allows_every_source() {
+    let (line, notes) = probe_inline(ingress(&["10.0.0.0.1"], &[], &[], false, &[]));
+    assert_eq!(line, probe_line("allowsAll: true, "));
+    assert_eq!(
+        notes,
+        ["// note: aws_security_group.probe: 10.0.0.0.1 is not a CIDR block; it is counted as allowing every source"]
+    );
+}
+
 #[test]
 fn allows_is_by_name_and_allows_all_takes_its_place() {
     // The database group lists its sources by name, though the state has them in another order.

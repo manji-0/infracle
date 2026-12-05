@@ -9,7 +9,7 @@ use super::skeleton::{Field, Identity, Target, Ty};
 use super::state::{Address, Attrs, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// The three forms of an ingress rule, by resource type.
 pub(super) const RULE_TYPES: [&str; 2] = [
@@ -125,6 +125,7 @@ fn aws(p: &mut Pass<'_>, externals: &mut BTreeSet<String>) -> Vec<String> {
         let mut allows: Vec<Identity> = Vec::new();
         for rule in rules_of(g, p) {
             for cidr in &rule.cidrs {
+                let cidr = &single_host(cidr);
                 match networks.sources(cidr, &g.address, &mut notes) {
                     Sources::All => allows_all = true,
                     Sources::These(found) => allows.extend(found),
@@ -554,6 +555,18 @@ impl Networks {
     }
 }
 
+/// `source` with the length of one host when it is a bare address (`10.0.16.2` is
+/// `10.0.16.2/32`, `2001:db8::1` is `2001:db8::1/128`); anything else as it is. The rest of the
+/// generator then sees what the same block written with its length would give, the name of the
+/// external source included.
+pub(super) fn single_host(source: &str) -> String {
+    match source.parse::<IpAddr>() {
+        Ok(IpAddr::V4(_)) => format!("{source}/32"),
+        Ok(IpAddr::V6(_)) => format!("{source}/128"),
+        Err(_) => source.to_string(),
+    }
+}
+
 /// The block of a CIDR of a rule of `owner`, or `None` when it allows every source:
 /// `0.0.0.0/0`, `::/0`, and, with a note, a value that is no CIDR block.
 pub(super) fn whole(cidr: &str, owner: &Address, notes: &mut Vec<String>) -> Option<Block> {
@@ -586,6 +599,11 @@ mod tests {
         assert_eq!(b("2001:db8::1/32").to_string(), "2001:db8::/32");
         assert!(b("10.0.0.10/32").is_host() && b("::1/128").is_host());
         assert_eq!(b("0.0.0.0/0").len, 0);
+        assert_eq!(single_host("10.0.16.2"), "10.0.16.2/32");
+        assert_eq!(single_host("2001:db8::1"), "2001:db8::1/128");
+        for same in ["10.0.16.2/32", "10.0.0.0/8", "x", "10.0.0.0/33", ""] {
+            assert_eq!(single_host(same), same);
+        }
         for bad in ["10.0.0.0", "10.0.0.0/33", "x/8", "::/129"] {
             assert_eq!(Block::parse(bad), None, "{bad}");
         }
