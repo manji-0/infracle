@@ -103,7 +103,7 @@ service Checkout "注文確定"
   availability (exact):    99.88363%
   switchover term:         0.00083%
   avail. with switchover:  99.88280%
-  full (soft deps up):     99.78375%
+  fully up:                99.78375%
   slo 99.9% / 30d: unmet  (expected downtime 50.6 min, budget 43.2 min)
   outages:                 not decided (RateMissing: Dns, Lb, NatA, PayGw)
   minimal cut sets (size <= 3): 10
@@ -116,7 +116,7 @@ service Checkout "注文確定"
 - `availability (exact)` は、ROBDD で求めた厳密な稼働率です。百分率を小数点以下 5 桁で示します。丸めは有理数のまま行います。
 - `switchover term` は、`mode: "failover"` のロールごとに、切り替えの頻度に `switchover` を掛けた和です。切り替えは、事象 1 つの故障でプライマリが止まり、サービスは止まらない遷移です。式は [formal.md](./formal.md#稼働率と-slo-の判定) にあります。切り替えの最中の故障を無視する一次近似です。
 - `avail. with switchover` は、`1 - ((1 - 稼働率) + フェイルオーバー項)` です。
-- `full (soft deps up)` は、soft 依存まで稼働する確率です。縮退していない確率にあたります。
+- `fully up` は、どの部分も縮退していない確率です。soft 依存まで稼働し、`degradedBelow` を持つロールが余裕の台数まで稼働している状態です。サービスのレベルが `up` である確率と同じです。
 - `slo` 行は、不稼働率 `(1 - 稼働率) + フェイルオーバー項` を `1 - slo` と有理数で比べた判定です。想定停止時間とエラーバジェットを、期間に対する分で示します。`slo` を持たないサービスにこの行はありません。
 - `avail. (mtbf/mttr)` は、停止の頻度と矛盾しない稼働率です。各事象の `mtbf / (mtbf + mttr)` から求め、`estimate` を使いません。`availability (exact)` と違うときだけ出ます。
 - `outages` は、年あたりの停止回数 `F + F_sw`、1 回あたりの平均の長さ、内訳です。`structure` は構造による停止 `F = Σ I(e) × w_e` と、その 1 回あたりの平均 `(1 - A) / F` です。`switchover` は切り替えによる停止 `F_sw` と、その平均 `U_sw / F_sw` です。1 年は 8760 時間です。平均の長さは分で、小数点以下 1 桁です。回数は小数点以下 2 桁です。停止の回数が 0 の部分は、平均を出しません。サービスの台に `mtbf` と `mttr` のどちらかを持たない事象があれば `not decided (RateMissing: A, B)`、`--basis sla` なら `not decided (NoRatesUnderSla)` です。

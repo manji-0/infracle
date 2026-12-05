@@ -4,7 +4,7 @@ service Checkout "注文確定"
   availability (exact):    99.93911%
   switchover term:         0.00102%
   avail. with switchover:  99.93809%
-  full (soft deps up):     99.79370%
+  fully up:                99.79370%
   slo 99.9% / 30d: met  (expected downtime 26.7 min, budget 43.2 min)
   avail. (mtbf/mttr):      99.95761%
   outages:                 12.19 per year, mean 18.7 min  (structure 6.83/y x 32.6 min; switchover 5.37/y x 1.0 min)
@@ -45,7 +45,7 @@ service Storefront "店頭"
   availability (exact):    99.98943%
   switchover term:         0.00000%
   avail. with switchover:  99.98943%
-  full (soft deps up):     99.98943%
+  fully up:                99.98943%
   avail. (mtbf/mttr):      99.97044%
   outages:                 4.58 per year, mean 33.9 min  (structure 4.58/y x 33.9 min; switchover 0.00/y)
   outage objective 2/y:    unmet

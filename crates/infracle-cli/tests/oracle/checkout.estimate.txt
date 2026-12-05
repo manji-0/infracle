@@ -4,7 +4,7 @@ service Checkout "注文確定"
   availability (exact):    99.88363%
   switchover term:         0.00083%
   avail. with switchover:  99.88280%
-  full (soft deps up):     99.78375%
+  fully up:                99.78375%
   slo 99.9% / 30d: unmet  (expected downtime 50.6 min, budget 43.2 min)
   outages:                 not decided (RateMissing: Dns, Lb, NatA, PayGw)
   minimal cut sets (size <= 3): 10

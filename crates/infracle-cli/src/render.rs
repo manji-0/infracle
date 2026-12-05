@@ -354,7 +354,7 @@ fn avail_section(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut
             "avail. with switchover:",
             figure(model, &with_switchover, pct),
         ),
-        ("full (soft deps up):", figure(model, &r.full, pct)),
+        ("fully up:", figure(model, &r.full, pct)),
     ];
     for (label, value) in lines {
         writeln!(out, "  {label:<24} {value}").unwrap();

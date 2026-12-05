@@ -644,7 +644,7 @@ def main():
         print(f"  naive edge product:      {fmt_pct(m.naive(s))}")
         print(f"  switchover term:         {float(fo) * 100:.5f}%" + (f"  (not decided: {fo_missing})" if fo_missing else ""))
         print(f"  avail. with switchover:  {fmt_pct(1 - u)}")
-        print(f"  full (soft deps up):     {fmt_pct(full)}")
+        print(f"  fully up:                {fmt_pct(full)}")
         if "slo" in v:
             budget = 1 - pct(v["slo"])
             win_min = hours(v.get("window", "30d")) * 60

@@ -93,7 +93,7 @@ pub enum Gate {
 - [x] 判定への影響: `up` を求める表明はないので、met と unmet は入れ替わらない。変わるのは `survives` のレベルと `avail` の `fully up` の確率 ([degraded.md](./degraded.md#rust-の変更))
 - [x] 段 A (Rust): 回路を基底ごとに 1 つにし、`SoftMode` を `Mode` (`Core`、`Full`) の読み分けに置き換える。`Circuit::level` を足し、`survives` が使う。出力は基準と 1 バイトも変わらない
 - [x] 段 L (Lean、A と並行): `Gate.failover` に `spare` を足し、静的な読みが `atLeast k spare` であることを示す。`Circuit.level` を呼ぶ照合用の実行ファイルと、照合ファイル `proofs/lean/oracle/level.json`
-- [ ] 段 B (A の後): `avail` の `full (soft deps up)` を `fully up` に改める。出力の差はその行だけ
+- [x] 段 B (A の後): `avail` の `full (soft deps up)` を `fully up` に改める。出力の差はその行だけ
 - [ ] 段 C (A と L の後): `degradedBelow`、`DegradedBelowUnderNeeds`、`DegradedBelowUnreachable`、`--basis sla` で読まれない句の警告。Rust の `level` を照合ファイルと照らすテスト。既存の出力は変わらず、新しいサンプルが増える
 
 ## P5 図と LSP
