@@ -8,13 +8,18 @@ out=crates/infracle-cli/tests/oracle
 # checkout-outage is the sample whose events all carry rates.
 # The .sla.txt files stay the prototype's own output. The prototype lacks the VacuousUnderSla
 # rule, so crates/infracle-cli/tests/oracle.rs rewrites the lines where infracle differs.
-for f in samples/checkout/checkout samples/checkout/checkout-fixed samples/checkout/checkout-outage samples/shared-zone/shared-zone; do
+for f in samples/checkout/checkout samples/checkout/checkout-fixed samples/checkout/checkout-outage samples/shared-zone/shared-zone \
+         samples/degraded/degraded; do
   for basis in estimate sla; do
     # shared-zone has no sla figures, so the prototype stops early where infracle prints a
     # not-decided section; tests/controls.rs covers that case.
     [ "$f" = samples/shared-zone/shared-zone ] && [ "$basis" = sla ] && continue
     # checkout-outage differs from checkout-fixed only by rates, and checkout-fixed covers sla.
     [ "$f" = samples/checkout/checkout-outage ] && [ "$basis" = sla ] && continue
+    # degraded's roles are folded by their sla under --basis sla, which infracle reports with a
+    # DegradedBelowUnderSla warning and not-decided verdicts the prototype does not print;
+    # tests/degraded.rs covers that case.
+    [ "$f" = samples/degraded/degraded ] && [ "$basis" = sla ] && continue
     name=$(basename "$f").$basis
     python3 -I prototype/infracle_proto.py "$f.infra" --basis "$basis" \
       | grep -v -e '^bounds:' -e 'naive edge product' > "$out/$name.txt"

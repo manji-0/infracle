@@ -110,6 +110,7 @@ fn verify_matches_the_prototype_line_for_line() {
         ("checkout/checkout-fixed", "sla"),
         ("checkout/checkout-outage", "estimate"),
         ("shared-zone/shared-zone", "estimate"),
+        ("degraded/degraded", "estimate"),
     ];
     for (file, basis) in cases {
         let name = file.rsplit('/').next().unwrap();
