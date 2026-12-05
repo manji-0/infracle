@@ -1,6 +1,6 @@
 //! The placement diagram: fault domains as nested subgraphs, and what is placed in them.
 
-use crate::{declared, Arrow, Diagram, Edge, Group, Item, Node, Shape, Spofs, View};
+use crate::{Arrow, Diagram, Edge, Group, Item, Node, Shape, Spofs, View};
 use infracle_core::ids::*;
 use infracle_core::model::{Dep, Target};
 use infracle_core::Model;
@@ -151,7 +151,7 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
         let leaf = node(&f.name, vec![f.label.clone()], Shape::Asymmetric);
         put(&f.name, f.span, Entry::Leaf(leaf), &[], &mut dotted);
     }
-    placed.sort_by_key(|p| declared(p.span));
+    placed.sort_by_key(|p| model.declared_at(p.span));
 
     fn items_in(model: &Model, placed: &[Placed], home: Option<DomainId>) -> Vec<Item> {
         placed
@@ -215,7 +215,7 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
             .iter()
             .map(|s| (s.span, s.name.as_str(), s.requires.as_slice())),
     );
-    dependents.sort_by_key(|(span, ..)| declared(*span));
+    dependents.sort_by_key(|(span, ..)| model.declared_at(*span));
     for (_, name, deps) in dependents {
         dep_edges(model, name, deps, &mut edges);
     }

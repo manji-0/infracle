@@ -1,0 +1,22 @@
+// expect: slo Checkout unmet; tolerates(Checkout, 1).over("zone") unmet; survives(Checkout, LoseAz1) unmet; survives(Checkout, LoseCache) met; property CheckoutSelfHeals unmet; property NoSplitBrain met
+// The sla, mtbf, mttr and estimate figures are illustrative, not quoted from any vendor.
+module shop.failover_checkout
+extends "../checkout/checkout.infra"
+
+override const App1: Component = { label: "app (1a)", type: "vm", sla: 99.5, mtbf: 720h, mttr: 45m, in: Az1,
+  fulfils: AppTier }
+override const App2: Component = { label: "app (1c)", type: "vm", sla: 99.5, mtbf: 720h, mttr: 45m, in: Az2,
+  fulfils: AppTier }
+override const Database: Role = { label: "注文 DB", needs: 1, mode: "failover", switchover: 60s, sla: 99.95,
+  fencing: true }
+override const Checkout: Service = { label: "注文確定", slo: 99.9, window: 30d,
+  requires: [Resolve, Ingress, AppTier, Database, Payment] }
+const CheckoutSelfHeals: Property = { label: "one zone failure recovers by failover alone",
+  holds: recovers(Checkout).over("zone").faults(1) }
+const NoSplitBrain: Property = { label: "the order DB never has two writers",
+  holds: singleActive(Database) }
+
+delete LoseApps
+delete meetsRto(Checkout, LoseAz1)
+delete meetsRto(Checkout, LoseApps)
+delete meetsRto(Checkout, LoseCache)

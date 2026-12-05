@@ -1,0 +1,13 @@
+// expect: property NoSplitBrainOnPartition met; property NoSplitBrainOnCrash met
+// Fencing revokes the old primary even when the monitor only lost sight of it.
+module demo.failover_partition
+extends "../failover/failover.infra"
+
+override const Database: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, fencing: true }
+const NoSplitBrainOnPartition: Property = { label: "a partition alone never gives two writers",
+  holds: singleActive(Database).over("partition") }
+const NoSplitBrainOnCrash: Property = { label: "a zone failure never gives two writers",
+  holds: singleActive(Database).over("zone") }
+
+delete NoSplitBrain
+delete DbSelfHeals

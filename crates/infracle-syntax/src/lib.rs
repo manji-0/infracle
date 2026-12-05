@@ -9,8 +9,8 @@ mod parser;
 mod span;
 
 pub use ast::{
-    Arg, Call, Const, Expr, ExprKind, Field, File, Ident, Import, Interface, Item, Kind,
-    ModuleDecl, Predicate, TypeExpr, Value, ValueKind,
+    Arg, Call, Const, Delete, DeleteTarget, Expr, ExprKind, Extends, Field, File, Ident, Import,
+    Interface, Item, Kind, ModuleDecl, Predicate, TypeExpr, Value, ValueKind,
 };
 pub use lexer::{escape, lex, Tok, Token};
 pub use parser::{parse, ParseError, OLD_DECLARATION_WORDS};

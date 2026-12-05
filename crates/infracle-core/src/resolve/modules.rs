@@ -45,7 +45,7 @@ pub fn normalize(path: &str) -> String {
 }
 
 /// The path `relative` names, from the directory of the file at `from`.
-fn join(from: &str, relative: &str) -> String {
+pub(super) fn join(from: &str, relative: &str) -> String {
     match from.rsplit_once('/') {
         Some((dir, _)) => normalize(&format!("{dir}/{relative}")),
         None => normalize(relative),
@@ -135,7 +135,7 @@ impl Resolver {
         Ok(())
     }
 
-    fn parse(&mut self, path: &str, text: String) -> syntax::File {
+    pub(super) fn parse(&mut self, path: &str, text: String) -> syntax::File {
         let id = self.model.sources.add(path.to_string(), text);
         let (file, errors) = syntax::parse(id, self.model.sources.text(id));
         self.diags.extend(errors.into_iter().map(syntax_error));
@@ -200,6 +200,7 @@ impl Resolver {
                 Item::Interface(i) => self.err(Code::UnknownKind, i.id.span, only),
                 Item::Const(c) => self.err(Code::UnknownKind, c.id.span, only),
                 Item::Predicate(p) => self.err(Code::UnknownKind, p.span, only),
+                Item::Delete(x) => self.err(Code::UnknownKind, x.span, only),
             }
         }
         for (import, target) in file.imports.iter().zip(targets) {
@@ -303,6 +304,12 @@ impl Resolver {
             return;
         }
         self.first_decl.insert(name.clone(), c.id.span);
+        let place = self.model.declaration_order.len() as u32;
+        self.model.declaration_order.insert(c.id.span, place);
+        if let Some(&base) = self.override_bases.get(&c.id.span) {
+            // First, so that the name at the cursor leads to the declaration it replaces.
+            self.refer(c.id.span, RefTarget::Decl(base));
+        }
         self.refer(c.id.span, RefTarget::Decl(c.id.span));
         consts.push(c);
     }

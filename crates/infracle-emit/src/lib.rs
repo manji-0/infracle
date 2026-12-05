@@ -12,7 +12,6 @@ mod spof;
 pub use spof::Spofs;
 
 use infracle_core::{Checked, NotDecided};
-use infracle_syntax::Span;
 
 /// Which diagram to draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,11 +110,6 @@ pub fn diagram(checked: &Checked, view: View) -> Result<String, NotDecided> {
         View::Network => network::build(checked.model, spofs),
     };
     Ok(mermaid::render(&diagram))
-}
-
-/// The order a declaration is written in: file by file, then by position.
-fn declared(span: Span) -> (u32, u32) {
-    (span.file.0, span.start)
 }
 
 #[cfg(test)]

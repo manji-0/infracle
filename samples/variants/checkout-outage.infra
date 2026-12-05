@@ -1,0 +1,34 @@
+// expect: slo Checkout met; outages Checkout met; outages Storefront unmet; tolerates(Checkout, 1).over("zone") met; survives(Checkout, LoseAz1) met; survives(Checkout, LoseCache) met; meetsRto(Checkout, LoseAz1) met; meetsRto(Checkout, LoseCache) met
+// The sla, mtbf, mttr, maxRepair and estimate figures are illustrative, not quoted from any vendor.
+// The estimate-only parts also carry an illustrative mtbf and mttr, so the outage frequency can be
+// computed (docs/outage.md). The 4000h and 30m are the figures of that document's prototype.
+// maxRepair is on the app VMs only: the operator controls their repair, not a cloud zone's.
+module shop.checkout_outage
+extends "../checkout/checkout.infra"
+
+override const Dns: Component = { label: "Route 53", type: "dns", scope: "global", sla: 100,
+  estimate: 99.999, mtbf: 4000h, mttr: 30m, fulfils: Resolve }
+override const Lb: Component = { label: "ALB", type: "lb", sla: 99.99, estimate: 99.995, mtbf: 4000h,
+  mttr: 30m, in: Tokyo, fulfils: Ingress }
+override const App1: Component = { label: "app (1a)", type: "vm", sla: 99.5, mtbf: 720h, mttr: 45m,
+  maxRepair: 2h, in: Az1, fulfils: AppTier, requires: [EgressA] }
+override const App2: Component = { label: "app (1c)", type: "vm", sla: 99.5, mtbf: 720h, mttr: 45m,
+  maxRepair: 2h, in: Az2, fulfils: AppTier, requires: [EgressB] }
+override const NatA: Component = { label: "NAT gateway (1a)", type: "nat", sla: 99.99, estimate: 99.99,
+  mtbf: 4000h, mttr: 30m, in: Az1, fulfils: EgressA }
+override const Cache: Component = { label: "ElastiCache (1a)", type: "cache", sla: 99.9, estimate: 99.9,
+  mtbf: 4000h, mttr: 30m, in: Az1, fulfils: Session }
+override const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+  sla: 99.95, estimate: 99.95, mtbf: 4000h, mttr: 30m, fulfils: Payment }
+override const AppTier: Role = { label: "注文 API", needs: 1, requires: [Database, soft(Session)] }
+override const Checkout: Service = { label: "注文確定", slo: 99.9, window: 30d, rto: 15m, maxOutages: 15,
+  requires: [Resolve, Ingress, AppTier, Database, Payment] }
+const NatB: Component = { label: "NAT gateway (1c)", type: "nat", sla: 99.99, estimate: 99.99,
+  mtbf: 4000h, mttr: 30m, in: Az2, fulfils: EgressB }
+const EgressA: Role = { label: "外向き通信 (1a)", needs: 1 }
+const EgressB: Role = { label: "外向き通信 (1c)", needs: 1 }
+const Storefront: Service = { label: "店頭", maxOutages: 2, requires: [Resolve, Ingress] }
+
+delete Egress
+delete LoseApps
+delete meetsRto(Checkout, LoseApps)

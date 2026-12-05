@@ -1,7 +1,7 @@
 //! The network diagram: networks as nested subgraphs, what is attached to them, and the links,
 //! routes and flows between them.
 
-use crate::{declared, Arrow, Diagram, Edge, Group, Item, Node, Shape, Spofs, View};
+use crate::{Arrow, Diagram, Edge, Group, Item, Node, Shape, Spofs, View};
 use infracle_core::ids::*;
 use infracle_core::model::{Endpoint, Hop, RouteKey};
 use infracle_core::Model;
@@ -106,7 +106,7 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
             entry: Entry::Component(id),
         });
     }
-    placed.sort_by_key(|p| declared(p.span));
+    placed.sort_by_key(|p| model.declared_at(p.span));
 
     for l in &model.links {
         let Some((a, b)) = l.between else { continue };

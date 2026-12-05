@@ -253,7 +253,7 @@ pub fn symbols(ws: &Workspace, path: &str) -> Option<Vec<DocumentSymbol>> {
                     c.span,
                     c.id.span,
                 )),
-                Item::Predicate(_) => None,
+                Item::Predicate(_) | Item::Delete(_) => None,
             })
             .collect(),
     )

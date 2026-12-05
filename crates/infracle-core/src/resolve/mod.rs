@@ -73,7 +73,7 @@ pub fn load_reading(
             let _ = r.import_library(&modules::normalize(path), modules, read);
         }
     }
-    let files: Vec<_> = members;
+    let files = r.assemble(members, read);
     let mut targets = Vec::new();
     for (path, file) in &files {
         for import in &file.imports {
@@ -86,7 +86,7 @@ pub fn load_reading(
             match item {
                 Item::Interface(i) => r.declare_interface(i, None),
                 Item::Const(c) => r.declare_const(c, &mut consts),
-                Item::Predicate(_) => {}
+                Item::Predicate(_) | Item::Delete(_) => {}
             }
         }
     }
@@ -102,6 +102,7 @@ pub fn load_reading(
     }
     r.check_unused_interfaces();
     for c in &consts {
+        r.context = format!("`{}`", c.id.name);
         r.relations(c);
     }
     r.check_keeps_source();
@@ -109,12 +110,19 @@ pub fn load_reading(
     for (_, file) in &files {
         for item in &file.items {
             match item {
-                Item::Predicate(p) => r.predicate(p),
-                Item::Const(c) if r.properties.contains(&c.id.span) => r.property(c),
+                Item::Predicate(p) => {
+                    r.context = format!("check `{}`", p.call.name.name);
+                    r.predicate(p);
+                }
+                Item::Const(c) if r.properties.contains(&c.id.span) => {
+                    r.context = format!("`{}`", c.id.name);
+                    r.property(c);
+                }
                 _ => {}
             }
         }
     }
+    r.report_deleted();
     r.model.registry = r.registry;
     let mut seen = HashSet::new();
     r.model.refs.retain(|x| seen.insert((x.at, x.to.clone())));
@@ -160,6 +168,12 @@ struct Resolver {
     /// The components that write `keepsSource` or `passthrough`, with the field and the span of
     /// its name: they apply to a relay only, which is known once the relations are read.
     keeps_source: Vec<(ComponentId, &'static str, Span)>,
+    /// The names the variant being read deleted.
+    deleted: Vec<variants::Deleted>,
+    /// The name of each `override const`, and the name of the base declaration it replaces.
+    override_bases: HashMap<Span, Span>,
+    /// What the references being resolved are written by, for `DeletedInUse`.
+    context: String,
 }
 
 #[derive(Clone)]
@@ -278,6 +292,9 @@ impl Resolver {
             network_broken: false,
             terraform_seen: HashMap::new(),
             keeps_source: Vec::new(),
+            deleted: Vec::new(),
+            override_bases: HashMap::new(),
+            context: String::new(),
         }
     }
 }
@@ -294,3 +311,4 @@ mod routing;
 #[cfg(test)]
 mod tests;
 mod types;
+mod variants;

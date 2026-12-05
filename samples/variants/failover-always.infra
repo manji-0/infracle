@@ -1,0 +1,19 @@
+// expect: property OneZoneStands met; property NeverBothDbsDown met; property OrdersNeverStops unmet; property StandbyCoversDb met; property DbOrZoneUp unmet
+// `always` asks for a condition in every reachable state, not only after failover settles.
+module demo.failover_always
+extends "../failover/failover.infra"
+
+override const Database: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, fencing: true }
+const OneZoneStands: Property = { label: "one failure never takes both zones",
+  holds: always(up(Az1) or up(Az2)) }
+const NeverBothDbsDown: Property = { label: "one failure never stops both database members",
+  holds: always(not (down(Db1) and down(Db2))) }
+const OrdersNeverStops: Property = { label: "orders stay up through any one failure, with no time to fail over",
+  holds: always(up(Orders)) }
+const StandbyCoversDb: Property = { label: "after one zone failure the database or its standby is up",
+  holds: always(up(Database) or up(Db2)).over("zone") }
+const DbOrZoneUp: Property = { label: "a zone failure takes the database down while the zone is down",
+  holds: always(up(Database) or up(Az1)).over("zone").faults(1) }
+
+delete NoSplitBrain
+delete DbSelfHeals

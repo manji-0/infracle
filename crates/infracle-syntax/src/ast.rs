@@ -115,6 +115,8 @@ pub struct Interface {
 /// `const Id: Type = { name: value, ... }`
 #[derive(Clone, Debug)]
 pub struct Const {
+    /// Written `override const`: it replaces a declaration of the model this file extends.
+    pub overrides: bool,
     pub id: Ident,
     pub ty: Ident,
     pub fields: Vec<(Ident, Value)>,
@@ -170,11 +172,38 @@ pub struct Predicate {
     pub span: Span,
 }
 
+/// What a `delete` removes from the model a file extends.
+#[derive(Clone, Debug)]
+pub enum DeleteTarget {
+    /// `delete Egress`: a declaration, by name.
+    Name(Ident),
+    /// `delete meetsRto(Checkout, LoseApps)`: every check call that reads the same.
+    Check(Predicate),
+}
+
+/// `delete Name` or `delete check(...)`
+#[derive(Clone, Debug)]
+pub struct Delete {
+    pub target: DeleteTarget,
+    pub span: Span,
+}
+
+impl Delete {
+    /// The span the diagnostics about the clause point at: the name or the call.
+    pub fn target_span(&self) -> Span {
+        match &self.target {
+            DeleteTarget::Name(id) => id.span,
+            DeleteTarget::Check(p) => p.span,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Item {
     Interface(Interface),
     Const(Const),
     Predicate(Predicate),
+    Delete(Delete),
 }
 
 #[derive(Clone, Debug)]
@@ -192,10 +221,19 @@ pub struct Import {
     pub span: Span,
 }
 
+/// `extends "./base.infra"`: this file is a variant of the model at the path.
+#[derive(Clone, Debug)]
+pub struct Extends {
+    pub path: String,
+    /// The span of the quoted path.
+    pub span: Span,
+}
+
 #[derive(Clone, Debug)]
 pub struct File {
     pub id: FileId,
     pub module: Option<ModuleDecl>,
     pub imports: Vec<Import>,
+    pub extends: Option<Extends>,
     pub items: Vec<Item>,
 }

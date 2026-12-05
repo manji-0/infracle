@@ -24,6 +24,11 @@ pub enum Code {
     WrongKind,
     BadArity,
     DuplicateDeclaration,
+    /// `override` or `delete` names something the base model does not declare, or a file with
+    /// no `extends` writes one.
+    NotInBase,
+    /// A name `delete` removed is still used by a declaration or a check that stayed.
+    DeletedInUse,
     /// A name is also the name of a built-in type or of an imported one.
     NameOverlap,
     /// A value does not meet a constraint of its type, or an interface loosens its parent's.

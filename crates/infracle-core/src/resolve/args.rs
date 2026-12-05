@@ -39,6 +39,9 @@ impl Resolver {
             return None;
         }
         let Some(node) = self.model.lookup(&id.name) else {
+            if self.use_of_deleted(&id.name, id.span) {
+                return None;
+            }
             self.err(
                 Code::UnknownReference,
                 id.span,

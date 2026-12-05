@@ -5,8 +5,20 @@ mod common;
 use common::*;
 use std::collections::{BTreeMap, HashMap};
 
+/// The samples that are a whole model in one text. A variant (`extends`) is read from a text
+/// that names its base by a path, which a copy in a fixture does not keep; it has the same
+/// output as its twin, which the variant tests check.
 fn all_samples() -> Vec<std::path::PathBuf> {
     sample_models()
+        .into_iter()
+        .filter(|p| {
+            !p.is_file()
+                || !std::fs::read_to_string(p)
+                    .unwrap()
+                    .lines()
+                    .any(|l| l.starts_with("extends "))
+        })
+        .collect()
 }
 
 /// `type -> parent` for the built-in domain types, the presets and the interfaces of `text`.

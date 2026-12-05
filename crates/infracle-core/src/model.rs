@@ -612,9 +612,23 @@ pub struct Model {
     /// The key in [`Model::registry`] of each declaration's type, by the declaration's name. A
     /// `Property` is here too.
     pub types: HashMap<String, String>,
+    /// The files a variant reached through `extends`, as opposed to the ones it was given.
+    pub base_files: Vec<infracle_syntax::FileId>,
+    /// The place of each declaration, by its span, in the order the model reads them: the base's
+    /// first, a replaced declaration where it was, a variant's own after.
+    pub(crate) declaration_order: HashMap<infracle_syntax::Span, u32>,
 }
 
 impl Model {
+    /// A sort key that puts declarations in the order the model reads them. A variant's
+    /// replaced declaration is in another file than its place, so the span alone does not say.
+    pub fn declared_at(&self, span: infracle_syntax::Span) -> (u32, u32) {
+        match self.declaration_order.get(&span) {
+            Some(&n) => (0, n),
+            None => (1 + span.file.0, span.start),
+        }
+    }
+
     pub fn lookup(&self, name: &str) -> Option<Node> {
         self.names.get(name).copied()
     }

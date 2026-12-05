@@ -74,6 +74,7 @@ pub fn parse(file: FileId, text: &str) -> (File, Vec<ParseError>) {
         id: file,
         module: None,
         imports: Vec::new(),
+        extends: None,
         items: Vec::new(),
     };
     while p.pos < p.tokens.len() {
@@ -147,6 +148,10 @@ impl Parser {
         let next = self.tokens.get(at + 1).map(|t| &t.tok);
         STATEMENT_WORDS.contains(&word.as_str())
             || matches!(next, Some(Tok::LParen))
+            // `override`, `delete` and `extends` are words only where a statement begins, so a
+            // field of any of those names (`delete: true`) is not one.
+            || (matches!(word.as_str(), "override" | "delete") && matches!(next, Some(Tok::Ident(_))))
+            || (word == "extends" && matches!(next, Some(Tok::Str(_))))
             || (OLD_DECLARATION_WORDS.contains(&word.as_str())
                 && matches!(next, Some(Tok::Ident(_))))
     }
@@ -214,6 +219,12 @@ impl Parser {
         let word = word.clone();
         match (word.as_str(), self.peek(1)) {
             ("module", Some(Tok::Ident(_))) => {
+                if let Some(extends) = &out.extends {
+                    return self.err_here(format!(
+                        "`module` goes before `extends \"{}\"`: `extends` follows `module` and `import`",
+                        extends.path
+                    ));
+                }
                 let kw = self.bump();
                 let (path, span) = self.dotted("a module path")?;
                 if out.module.is_some() {
@@ -223,6 +234,59 @@ impl Parser {
                     path,
                     span: kw.span.to(span),
                 });
+            }
+            ("import", Some(Tok::LBrace)) if out.extends.is_some() => {
+                return self.err_here(
+                    "`import` goes before `extends`: `extends` follows `module` and `import`",
+                );
+            }
+            ("extends", Some(Tok::Str(_))) => {
+                let kw = self.bump();
+                let t = self.bump();
+                let Tok::Str(path) = t.tok else {
+                    unreachable!()
+                };
+                if out.extends.is_some() {
+                    return Err(ParseError::new(kw.span, "a file extends one model"));
+                }
+                if !out.items.is_empty() {
+                    return Err(ParseError::new(
+                        kw.span,
+                        "`extends` goes before the first declaration, after `module` and `import`",
+                    ));
+                }
+                out.extends = Some(Extends { path, span: t.span });
+            }
+            ("extends", next) if next != Some(&Tok::LParen) => {
+                return self.err_here(
+                    "`extends` names the model this file varies; write `extends \"./base.infra\"`",
+                );
+            }
+            ("override", Some(Tok::Ident(w))) if w == "const" => {
+                let kw = self.bump();
+                let mut item = self.constant()?;
+                item.overrides = true;
+                item.span = kw.span.to(item.span);
+                out.items.push(Item::Const(item));
+            }
+            ("override", Some(Tok::Ident(_))) => {
+                return self.err_here("`override` is followed by a declaration; write `override const Name: Type = { ... }`");
+            }
+            ("delete", Some(Tok::Ident(_))) => {
+                let kw = self.bump();
+                let target = if self.peek(1) == Some(&Tok::LParen) {
+                    DeleteTarget::Check(self.predicate()?)
+                } else {
+                    DeleteTarget::Name(self.ident("a name")?)
+                };
+                let end = match &target {
+                    DeleteTarget::Name(id) => id.span,
+                    DeleteTarget::Check(p) => p.span,
+                };
+                out.items.push(Item::Delete(Delete {
+                    target,
+                    span: kw.span.to(end),
+                }));
             }
             ("import", Some(Tok::LBrace)) => {
                 let import = self.import()?;
@@ -436,6 +500,7 @@ impl Parser {
         self.expect(&Tok::Eq, "`=`")?;
         let (fields, close) = self.body("declaration")?;
         Ok(Const {
+            overrides: false,
             span: kw.span.to(close),
             id,
             ty,

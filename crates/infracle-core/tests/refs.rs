@@ -135,6 +135,13 @@ fn reference_positions(file: &infracle_syntax::File) -> Vec<(Span, String)> {
                     c.args.iter().for_each(|a| ids.arg(a));
                 }
             }
+            // The name after `delete` stands for the base's declaration. The call after one is
+            // only matched by its text, and refers to nothing.
+            Item::Delete(d) => {
+                if let infracle_syntax::DeleteTarget::Name(id) = &d.target {
+                    ids.0.push((id.span, id.name.clone()));
+                }
+            }
         }
     }
     ids.0
@@ -146,6 +153,11 @@ fn every_identifier_in_a_reference_position_has_a_ref_or_a_diagnostic() {
     for files in sample_models() {
         let (model, diags) = load(&files);
         for (id, path) in model.sources.files() {
+            // A base file holds declarations a variant replaced, which have no references.
+            // The base is checked as a model of its own.
+            if model.base_files.contains(&id) {
+                continue;
+            }
             let (file, _) = infracle_syntax::parse(id, model.sources.text(id));
             for (span, name) in reference_positions(&file) {
                 let has_ref = model.refs.iter().any(|r| r.at == span);

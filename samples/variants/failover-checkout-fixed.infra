@@ -1,0 +1,18 @@
+// expect: slo Checkout met; tolerates(Checkout, 1).over("zone") met; survives(Checkout, LoseAz1) met; survives(Checkout, LoseCache) met; property CheckoutSelfHeals met; property NoSplitBrain met
+// The sla, mtbf, mttr and estimate figures are illustrative, not quoted from any vendor.
+module shop.failover_checkout_fixed
+extends "./failover-checkout.infra"
+
+override const App1: Component = { label: "app (1a)", type: "vm", sla: 99.5, mtbf: 720h, mttr: 45m, in: Az1,
+  fulfils: AppTier, requires: [EgressA] }
+override const App2: Component = { label: "app (1c)", type: "vm", sla: 99.5, mtbf: 720h, mttr: 45m, in: Az2,
+  fulfils: AppTier, requires: [EgressB] }
+override const NatA: Component = { label: "NAT gateway (1a)", type: "nat", sla: 99.99, estimate: 99.99,
+  in: Az1, fulfils: EgressA }
+override const AppTier: Role = { label: "注文 API", needs: 1, requires: [Database, soft(Session)] }
+const NatB: Component = { label: "NAT gateway (1c)", type: "nat", sla: 99.99, estimate: 99.99,
+  in: Az2, fulfils: EgressB }
+const EgressA: Role = { label: "外向き通信 (1a)", needs: 1 }
+const EgressB: Role = { label: "外向き通信 (1c)", needs: 1 }
+
+delete Egress
