@@ -647,6 +647,37 @@ mod tests {
         (circuit, n_events)
     }
 
+    /// Support is the events a mode reads, sorted by event id whatever order the gates list them in.
+    #[test]
+    fn support_is_per_mode_in_event_id_order() {
+        let ev = |i| GateId(i);
+        let gates = vec![
+            Gate::Event(EventId(0)),
+            Gate::Event(EventId(1)),
+            Gate::Event(EventId(2)),
+            Gate::AtLeast {
+                k: 1,
+                spare: 0,
+                of: vec![ev(2), ev(0)],
+            },
+            Gate::And(vec![
+                Edge {
+                    gate: ev(1),
+                    soft: true,
+                },
+                Edge {
+                    gate: ev(3),
+                    soft: false,
+                },
+            ]),
+        ];
+        let c = Circuit::from_gates(gates, 3);
+        let ids = |v: Vec<EventId>| v.into_iter().map(|e| e.0).collect::<Vec<_>>();
+        assert_eq!(ids(c.support(ev(3), Mode::Full)), [0, 2]);
+        assert_eq!(ids(c.support(ev(4), Mode::Core)), [0, 2]);
+        assert_eq!(ids(c.support(ev(4), Mode::Full)), [0, 1, 2]);
+    }
+
     const SEEDS: u64 = 400;
 
     /// Lean `degraded_le_level_iff` and `level_eq_up_iff`, on every gate under every failure set.
