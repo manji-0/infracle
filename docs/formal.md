@@ -59,10 +59,10 @@
 
 **実装。**
 
-- ゲートの型: `circuit.rs:84` `Gate`
-- 評価: `circuit.rs:262` `Circuit::eval`、`circuit.rs:273` `eval_in`。`Failover` の静的な読みは `circuit.rs:273` `eval_in` の中で、k はゲートの `k` を使う
-- 作り方: `circuit.rs:575` `Builder::up`。soft の扱いは `circuit.rs:559` `deps`、畳み方は `circuit.rs:418` `covered_by_contract` と `circuit.rs:571` `collapsed`
-- BDD への変換: `bdd.rs:188` `Bdd::from_gate`。`Failover` を `bdd.rs:193` `build` の中で `AtLeast` と同じく `k` 個以上として作る
+- ゲートの型: `circuit.rs:80` `Gate`
+- 評価: `circuit.rs:182` `Circuit::eval`、`circuit.rs:193` `eval_in`。`Failover` の静的な読みは `circuit.rs:193` `eval_in` の中で、k はゲートの `k` を使う
+- 作り方: `circuit.rs:446` `Builder::up`。soft の扱いは `circuit.rs:430` `deps`、畳み方は `circuit.rs:337` `covered_by_contract` と `circuit.rs:442` `collapsed`
+- BDD への変換: `bdd.rs:173` `Bdd::from_gate`。`Failover` を `bdd.rs:178` `build` の中で `AtLeast` と同じく `k` 個以上として作る
 
 **確かめと未証明のこと。**
 
@@ -130,8 +130,8 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 確率: `analysis.rs:471` `p_up`、`analysis.rs:496` `exact`、`bdd.rs:256` `Bdd::probability`
-- フェイルオーバー項: `analysis.rs:518` `failover_term`、`analysis.rs:551` `failover_rows`、`bdd.rs:148` `restrict`
+- 確率: `analysis.rs:471` `p_up`、`analysis.rs:496` `exact`、`bdd.rs:237` `Bdd::probability`
+- フェイルオーバー項: `analysis.rs:518` `failover_term`、`analysis.rs:551` `failover_rows`、`bdd.rs:133` `restrict`
 - 判定: `analysis.rs:604` `avail` (比較もこの中)
 
 **確かめと未証明のこと。**
@@ -202,7 +202,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- レベル: `analysis.rs:776` `level_failing`、ゲートごとの評価は `circuit.rs:315` `Circuit::level`
+- レベル: `analysis.rs:776` `level_failing`、ゲートごとの評価は `circuit.rs:234` `Circuit::level`
 - `survives`: `analysis.rs:936` `assertion` の中 (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
 
 **確かめと未証明のこと。**
@@ -479,7 +479,7 @@ up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
 - 経路の選び方: `network.rs:55` `choose`、ホップの先は `network.rs:86` `next_networks`
 - 道の探索: `network.rs:128` `find_paths`、`network.rs:185` `Walker::aim`、`network.rs:257` `Walker::walk`
 - 上限と診断: `network.rs:316` `finish`。上限は `network.rs:13` `PATH_LIMIT` と `network.rs:18` `WALK_LIMIT`
-- ゲート: `circuit.rs:575` `up` の中 (ネットワーク)、`circuit.rs:575` `up` の中 (回線)、`circuit.rs:575` `up` の中 (接続)
+- ゲート: `circuit.rs:446` `up` の中 (ネットワーク)、`circuit.rs:446` `up` の中 (回線)、`circuit.rs:446` `up` の中 (接続)
 - 到達だけを求める関数: `network.rs:155` `reaching` (侵害耐性が使う)
 
 **確かめと未証明のこと。**
