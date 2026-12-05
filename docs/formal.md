@@ -62,14 +62,14 @@
 - ゲートの型: `circuit.rs:80` `Gate`
 - 評価: `circuit.rs:182` `Circuit::eval`、`circuit.rs:193` `eval_in`。`Failover` の静的な読みは `circuit.rs:193` `eval_in` の中で、k はゲートの `k` を使う
 - 作り方: `circuit.rs:446` `Builder::up`。soft の扱いは `circuit.rs:430` `deps`、畳み方は `circuit.rs:337` `covered_by_contract` と `circuit.rs:442` `collapsed`
-- BDD への変換: `bdd.rs:173` `Bdd::from_gate`。`Failover` を `bdd.rs:178` `build` の中で `AtLeast` と同じく `k` 個以上として作る
+- BDD への変換: `bdd.rs:174` `Bdd::from_gate`。`Failover` を `bdd.rs:179` `build` の中で `AtLeast` と同じく `k` 個以上として作る
 
 **確かめと未証明のこと。**
 
 - 証明済み: Lean の `Circuit.sf_mono` (構造関数の単調性) と `Circuit.stops_upward_closed` (止める集合の上方閉包)。どちらも Lean の `Circuit` についての定理です。F3 で Lean の `Circuit` に `Failover` ゲートを足し、静的に読むと `atLeast k 0` と同じであること (`Gate.failover_static`) を示しました。両方の定理は `Failover` を含む回路で成り立ちます。
 - Rust の `Circuit` と Lean の `Circuit` が同じ意味であることは、証明していません。ゲートの対応は [README](../proofs/lean/README.md#設計のノードとゲートの対応) の文章だけです。F3 で `Failover` が k を持つようになり、Rust と Lean のゲートは 1 対 1 に並びます。
 - モデルから回路を作る変換 (名前解決、`--basis sla` の畳み方) は、定義も証明もしていません。
-- BDD と回路の一致は、`analysis.rs:1165` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
+- BDD と回路の一致は、`analysis.rs:1162` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
 
 ## 稼働率と SLO の判定
 
@@ -130,9 +130,9 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 確率: `analysis.rs:494` `p_up`、`analysis.rs:519` `exact`、`bdd.rs:237` `Bdd::probability`
-- フェイルオーバー項: `analysis.rs:541` `failover_term`、`analysis.rs:574` `failover_rows`、`bdd.rs:133` `restrict`
-- 判定: `analysis.rs:627` `avail` (比較もこの中)
+- 確率: `analysis.rs:493` `p_up`、`analysis.rs:518` `exact`、`bdd.rs:316` `Bdd::probability`
+- フェイルオーバー項: `analysis.rs:540` `failover_term`、`analysis.rs:573` `failover_rows`、`bdd.rs:134` `restrict`
+- 判定: `analysis.rs:626` `avail` (比較もこの中)
 
 **確かめと未証明のこと。**
 
@@ -152,34 +152,43 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 - 最小カットセットは、`stops(X)` を満たし、どの真部分集合も `stops` を満たさない `X ⊆ C` です。
 - `cuts` は、大きさ `--max-cut` (既定 3) 以下の最小カットセットを、大きさの順、同じ大きさでは名前の順に出します。
-- `tolerates(S, n)` は、大きさ `n` 以下の最小カットセットがないときに met です。unmet の反例は、列挙で最初に見つかったもの (最小の大きさで名前の順の先頭) です。
+- `tolerates(S, n)` は、大きさ `n` 以下の最小カットセットがないときに met です。unmet の反例は、`cuts` と同じ順に並べた最小カットセットの先頭 (最小の大きさで名前の順の先頭) です。
 - `tolerates(S, n).fullyUp()` は、`stops_full` を満たす大きさ `n` 以下の最小カットセットがないときに met です。反例の出し方は同じです。`stops_full` も単調です。Lean の `level_eq_up_iff` により、`stops_full(X)` は、`X` を故障させたときの `survives` のレベルが `up` でないことと同じです。そのため、`tolerates(S, n).fullyUp()` の met は「`n` 個以下を故障させても、サービスは `up` のままである」と同じです。
 
 `|X| ≤ n` で `stops(X)` を満たす `X` があれば、その部分集合に最小カットセットがあり、大きさは `n` 以下です。そのため、`tolerates` の met は「`C` から `n` 個以下を選んで故障させても、サービスは止まらない」と同じです。
 
-**手順と頼る性質。** 大きさ 0 から順に、`C` の組み合わせを名前の順にすべて試します。すでに見つけた集合を含む組は飛ばします。`stops(∅)` が真なら、空集合だけを返します。
+**手順と頼る性質。** 組み合わせは試しません。サービスの構造関数の BDD を根からたどり、最小カットセットを取り出します。BDD の変数は、事象が稼働しているときに真です。ノード `v` の事象を `e`、`e` が稼働する枝を `hi`、故障する枝を `lo` とします。大きさ `b` 以下の最小カットセットの族 `M(v, b)` を、次の再帰で求めます。
 
-- 飛ばす組は、見つけた集合を真に含むので、定義により最小ではありません。この手順が最小の集合をちょうど返すことは、`stops` が単調でなくても成り立ちます。大きさの順に調べるので、組の真部分集合はすべて先に調べてあるからです。
-- 上方閉包 (`stops_upward_closed`) が要るのは、結果の読み方のほうです。単調なら、止める故障集合の全体は、最小カットセットの上位集合の全体と一致します。`cuts` の一覧は、この意味で止め方の完全な記述です。
-- 調べる組の数は、大きさ `k` について `|C|` 個から `k` 個を選ぶ組み合わせの数です。`--max-cut` が上限です。BDD が上限の節点数を超えると `not decided` (`BddCapExceeded`) です。
+- `M(偽, b) = {∅}`、`M(真, b) = {}` です。`stops(∅)` が真なら、空集合だけが返ります。
+- `e` が候補 `C` にないか `b = 0` なら、`M(v, b) = M(hi, b)` です。候補にない事象は、稼働したままとします。
+- それ以外では、`M(v, b) = M(hi, b) ∪ { {e} ∪ X : X ∈ M(lo, b - 1)、かつ M(hi, b) のどの集合も X に含まれない }` です。
+
+`e` を含まないカットセットは、`hi` の枝だけで決まります。`e` を含むものは、`lo` の枝のカットセットに `e` を足したものです。`{e} ∪ X` の真部分集合のうち `e` を含まないものは `X` の部分集合です。そのため、`hi` の族のどの集合も `X` に含まれなければ、`{e} ∪ X` は最小です。大きさの上限 `b` は `lo` へ下りるたびに 1 減るので、どの族も上限を超える集合を持ちません。族は (ノード、残りの大きさ) の組でメモします。取り出したあとで、各集合を名前の順に、族を大きさの順、同じ大きさでは名前の順に並べます。この順は、以前の組み合わせの列挙 (`minimal_sets`) の順と同じです。
+
+- 頼る性質は、止める関数が単調であること (`stops_upward_closed`) です。BDD の言葉では、すべてのノードで `lo ⇒ hi` です。事象を 1 つ多く故障させても、止まったサービスが稼働に戻ることはありません。再帰の各段は、`hi` の族の集合が `X` に含まれるかを族そのもので調べ、`hi` の枝の評価では代えません。そのため、取り出しが最小の集合をちょうど返すことには単調性は要りません。単調性は、結果を止め方の完全な記述として読むために要ります。
+- 単調なら、止める故障集合の全体は、最小カットセットの上位集合の全体と一致します。`cuts` の一覧は、この意味で止め方の完全な記述です。
+- 手間は、BDD のノードの数と族の大きさで決まり、`|C|` 個から `k` 個を選ぶ組み合わせの数にはよりません。`X` に含まれる集合が族にあるかは、`X` の部分集合の数が族の大きさ以下なら部分集合をハッシュで引き、そうでなければ族をなめて調べます。族の大きさに上限は設けません。BDD が上限の節点数を超えると `not decided` (`BddCapExceeded`) です。
 
 **実装。**
 
-- 列挙: `analysis.rs:753` `cut_sets`。`stops` は `analysis.rs:753` `cut_sets` の中で BDD を評価する
-- `cuts`: `analysis.rs:781` `Analysis::cuts`
-- `tolerates`: `analysis.rs:961` `assertion` の中 (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:961` `assertion` の中
+- 取り出し: `bdd.rs:245` `minimal_false_sets`。再帰は `bdd.rs:256` `false_sets`、含む集合の判定は `bdd.rs:350` `has_subset_in`
+- 名前の順への対応と並べ替え: `analysis.rs:752` `cut_sets`
+- `cuts`: `analysis.rs:778` `Analysis::cuts`
+- `tolerates`: `analysis.rs:958` `assertion` の中 (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:958` `assertion` の中
 - `.fullyUp()` の `tolerates`: 同じ腕が `cut_sets` に `Mode::Full` を渡します。レベルが `up` であることは、`Circuit.level_eq_up_iff` のとおり `Mode::Full` の構造関数と同じなので、別の手順は要りません
-- 列挙の本体は `minimal.rs:9` `minimal_sets` で、侵害耐性の最小集合と共通です。
+- 侵害耐性の最小集合は、組み合わせを列挙する `minimal.rs:10` `minimal_sets` のままです。カットセットでは、`minimal_sets` はテストの照合の相手です。
 
 **確かめと未証明のこと。**
 
 - 証明済み: `Circuit.stops_upward_closed`。
-- 証明済み: `Minimal.mem_minimalSets`。`minimal_sets` と同じ形の Lean の手順は、大きさ `k` 以下の最小集合をちょうど返す。`stops` が単調であることは仮定しない。`Minimal.exists_small_iff` は、大きさ `n` 以下の集合が結果にないことと、大きさ `n` 以下で `stops` を満たす集合がないことの同値で、`tolerates` の met の根拠になる。`Minimal.pred_iff_covered` は、`stops` が上に閉じていれば、結果が止める集合の全体を表すことを示す ([Lean の README](../proofs/lean/README.md#最小集合の列挙))。
+- 証明済み: `Minimal.mem_minimalSets`。`minimal_sets` と同じ形の Lean の手順は、大きさ `k` 以下の最小集合をちょうど返す。`stops` が単調であることは仮定しない。`Minimal.exists_small_iff` は、大きさ `n` 以下の集合が結果にないことと、大きさ `n` 以下で `stops` を満たす集合がないことの同値で、`tolerates` の met の根拠になる。`Minimal.pred_iff_covered` は、`stops` が上に閉じていれば、結果が止める集合の全体を表すことを示す ([Lean の README](../proofs/lean/README.md#最小集合の列挙))。カットセットは今は BDD から取り出すので、これらの定理は照合の相手 `minimal_sets` についてのものです。
 - 証明済み: `CutTree.mem_minsol`。決定木 (共有のない BDD) から取り出す再帰 `minsol` は、どの道でも同じ事象を 2 回調べない木について、大きさ `k` 以下の最小集合をちょうど返す。仕様は `Minimal.IsMinimal` で、`minimal_sets` と同じ集合になる (`CutTree.mem_minsol_iff_mem_minimalSets`)。`stops` が単調であることは仮定しない。`CutTree.exists_small_iff` が `tolerates` の met の根拠を、単調なときの `CutTree.pred_iff_covered` が結果の読み方を、それぞれ再帰の答えに移す。節の共有、(節、残りの大きさ) のメモ、BDD が `stops` を表すこと、変数と事象の対応は証明していない ([Lean の README](../proofs/lean/README.md#決定木からの取り出し))。
-- Rust との橋: Rust の `minimal_sets` は Lean の手順と同じ形で、`minimal.rs` のテストが、上に閉じた述語と任意の述語の両方で、総当たりの仕様と照らす。候補を名前の順に並べることと、事象への添字の対応は、証明していない。
+- Rust との照合: `bdd.rs` の `false_sets_are_the_minimal_sets_of_the_circuit` が、400 個のランダムな回路 (フェイルオーバー、`spare`、soft の辺) のすべてのゲートで、両方の読み方、ランダムな候補とその順、`k` は 0 から事象の数 + 2 まで、取り出しの結果と `minimal_sets` の結果を比べます。`minimal_sets` の述語は BDD ではなく `Circuit::eval` です。含む集合の判定を外すと、このテストは失敗します。
+- 単調性の橋: `bdd.rs` の `every_node_of_a_random_circuit_is_monotone` (ランダムな回路のすべてのゲート、両方の読み方) と、`analysis.rs` の `every_bdd_node_of_every_sample_is_monotone` (すべてのサンプルのサービスとフロー、`Core` と `Full`、両方の基底) が、根から届くすべてのノードで `lo ∧ hi = lo` を確かめます。これが、Rust の BDD と Lean の `stops_upward_closed` をつなぐ橋です。
+- 作業前のバイナリとの差分: `scripts/sweep-cutsets.py` が、ランダムなモデルとすべてのサンプルで、両方の基底の `cuts --max-cut 1` から `5` と `verify` の出力と終了コードを比べます。ランダムなモデルは `degradedBelow`、soft の依存、契約、`tolerates` の `.over(...)` と `.fullyUp()` を含みます。候補の名前の順と事象の番号の対応は、証明していません。
 - 時相の検査との照合: すべてのフェイルオーバーロールが稼働中のどのメンバーにも昇格できるモデルで、`recovers(S).over("L").faults(n)` と `tolerates(S, n).over("L")` が同じ判定になることを、`crates/infracle-core/tests/cross_check.rs` の `recovery_without_repair_is_tolerance_on_random_models` が 400 個のランダムなモデルで確かめます。
 - `.fullyUp()` の判定は、`prototype/infracle_proto.py` の別の実装 (`Mode::Full` に当たる `with_soft` の読みの最小カットセットの総当たり) と、`samples/degraded/degraded.infra` で行ごとに照合します (`crates/infracle-cli/tests/oracle.rs`)。プロトタイプは `--basis sla` を照合に使いません。
-- `--basis sla` で、注入する事象が契約に畳まれていれば `not decided` (`VacuousUnderSla`) です (`analysis.rs:961` `assertion` の中)。
+- `--basis sla` で、注入する事象が契約に畳まれていれば `not decided` (`VacuousUnderSla`) です (`analysis.rs:958` `assertion` の中)。
 
 ## 縮退のレベル
 
@@ -206,8 +215,8 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- レベル: `analysis.rs:801` `level_failing`、ゲートごとの評価は `circuit.rs:234` `Circuit::level`
-- `survives`: `analysis.rs:961` `assertion` の中 (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
+- レベル: `analysis.rs:798` `level_failing`、ゲートごとの評価は `circuit.rs:234` `Circuit::level`
+- `survives`: `analysis.rs:958` `assertion` の中 (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
 
 **確かめと未証明のこと。**
 
@@ -231,12 +240,12 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 重要度: `analysis.rs:810` `importance`
-- 影響範囲: `analysis.rs:934` `blast_radius`。行の範囲は `analysis.rs:908` `failure_events`
+- 重要度: `analysis.rs:807` `importance`
+- 影響範囲: `analysis.rs:931` `blast_radius`。行の範囲は `analysis.rs:905` `failure_events`
 
 **確かめと未証明のこと。**
 
-- `analysis.rs:1246` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1291` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
+- `analysis.rs:1243` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1318` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
 - 重要度は `prototype/infracle_proto.py` の列挙と、影響範囲は `survives` の総当たりと照合します (`crates/infracle-cli/tests/impact.rs`)。
 - 証明はありません。
 
@@ -261,7 +270,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **手順と頼る性質。** 事象ごとに BDD を 2 回評価して `I_q(e)` を求め、`w_e` を掛けて足します。`F` が、全状態の上の「サービスが稼働していて、`e` が壊れると止まる遷移」の頻度に等しいのは、事象が独立で、構造関数が単調なときです。`F_sw` も同じ条件で、「サービスが稼働していて、`e` が壊れるとプライマリが止まり、サービスは止まらない遷移」の頻度に等しくなります。手順は稼働率の節に書きました。`U_sw^q` だけが、切り替えの長さについての 1 次の近似です。
 
-**実装。** `analysis.rs:688` `outage_figures`、`analysis.rs:730` `outages`。確率は `analysis.rs:677` `p_rate`。切り替えの項は `failover_rows` を `p_rate` で呼びます。
+**実装。** `analysis.rs:687` `outage_figures`、`analysis.rs:729` `outages`。確率は `analysis.rs:676` `p_rate`。切り替えの項は `failover_rows` を `p_rate` で呼びます。
 
 **確かめと未証明のこと。**
 
@@ -417,7 +426,7 @@ meetsRpo(Svc, LosePAndS): met  (loss 0s: Db waits for the repair of its only cop
 - 表: `loss.rs:195` `role_rule`、損失は `loss.rs:243` `Rule::loss`
 - サービスの損失: `loss.rs:266` `service_loss`、たどる範囲は `loss.rs:90` `reachable_roles`
 - 失われたデータ: `loss.rs:74` `destroyed_components`、データを持つメンバーは `loss.rs:123` `data_members`
-- 判定: `analysis.rs:961` `assertion` の中 (`Assertion::MeetsRpo` の腕)
+- 判定: `analysis.rs:958` `assertion` の中 (`Assertion::MeetsRpo` の腕)
 
 **確かめと未証明のこと。**
 
@@ -550,7 +559,7 @@ up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
 **実装。**
 
 - 判定: `compromise.rs:116` `Attack::report`。上限は `compromise.rs:116` `report` の中、met の条件は `compromise.rs:116` `report` の中
-- 列挙: `compromise.rs:295` `minimal_sets` (候補の絞り込み) が、共通の `minimal.rs:9` `minimal_sets` を呼ぶ
+- 列挙: `compromise.rs:295` `minimal_sets` (候補の絞り込み) が、`minimal.rs:10` `minimal_sets` を呼ぶ
 - 閉包: `compromise.rs:336` `closure`、`compromise.rs:387` `moves`、`compromise.rs:435` `hits`
 - 接続: `compromise.rs:472` `can_connect`、`compromise.rs:462` `own` (`passthrough`)、`compromise.rs:508` `admits`
 

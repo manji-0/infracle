@@ -9,12 +9,11 @@ use crate::circuit::{covered_by_contract, Basis, Circuit, Gate, Mode};
 use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::{service_loss, stopped_events, Loss, ServiceLoss};
-use crate::minimal::minimal_sets;
 use crate::model::{Assertion, Model, Node};
 use crate::num::Ratio;
 use crate::recovery::{judge, Judgement, Recovery};
 use num_traits::{One, Zero};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The limits that make a check finish. Hitting one gives `NotDecided`, never a verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -761,19 +760,17 @@ impl<'m> Analysis<'m> {
         let c = &self.circuit;
         let events = c.support(c.root(node), mode);
         let names = self.sorted_by_name(c, &events);
-        let candidates: Vec<(Basic, EventId)> = names
-            .into_iter()
-            .filter(|&b| only(b))
-            .map(|b| (b, c.event_of(b).expect("support events exist")))
+        let candidates: Vec<Basic> = names.into_iter().filter(|&b| only(b)).collect();
+        let position: HashMap<EventId, usize> = candidates
+            .iter()
+            .enumerate()
+            .map(|(i, &b)| (c.event_of(b).expect("support events exist"), i))
             .collect();
-        let stops = |set: &[usize]| {
-            let down = |e: EventId| set.iter().any(|&i| candidates[i].1 == e);
-            !bdd.eval(root, &|e| !down(e))
-        };
-        let cuts = minimal_sets(candidates.len(), max_size, stops);
+        let mut cuts = bdd.minimal_false_sets(root, max_size, &|e| position.get(&e).copied());
+        cuts.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
         Ok(cuts
             .into_iter()
-            .map(|c| c.into_iter().map(|i| candidates[i].0).collect())
+            .map(|c| c.into_iter().map(|i| candidates[i]).collect())
             .collect())
     }
 
@@ -1285,6 +1282,36 @@ mod tests {
             }
         }
         assert!(events > 100, "{events} events were checked");
+    }
+
+    /// The precondition of the cut set extraction (Lean `stops_upward_closed`): in every
+    /// sample, on both bases, the BDD of every service and flow in both modes has no node whose
+    /// `lo` (its event down) is true where its `hi` (the event up) is false. Failing one more
+    /// event never brings a stopped service or flow up.
+    #[test]
+    fn every_bdd_node_of_every_sample_is_monotone() {
+        let (mut functions, mut flows) = (0, 0);
+        for (name, model) in sample_models() {
+            for basis in [Basis::Estimate, Basis::Sla] {
+                let checked = Checked::new(&model, Vec::new()).unwrap();
+                let a = Analysis::new(&checked, basis, Bounds::default());
+                let services = model.service_ids().map(Node::Service);
+                for node in services.chain(model.flow_ids().map(Node::Flow)) {
+                    for mode in [Mode::Core, Mode::Full] {
+                        let (mut bdd, root) = a.function(node, mode).unwrap();
+                        let bad = bdd.non_monotone_nodes(root);
+                        assert!(
+                            bad.is_empty(),
+                            "{name} {basis:?} {node:?} {mode:?}: {bad:?}"
+                        );
+                        functions += 1;
+                        flows += usize::from(matches!(node, Node::Flow(_)));
+                    }
+                }
+            }
+        }
+        assert!(functions > 100, "{functions} functions were checked");
+        assert!(flows > 10, "{flows} flow functions were checked");
     }
 
     #[test]
