@@ -27,6 +27,7 @@
 | P9 | RTO の検査 | P1 | `crates/`, `samples/`, `prototype/rto_proto.py`, `docs/rto.md` |
 | P10 | RPO の検査 | P9 | `crates/`, `samples/`, `docs/rpo.md` |
 | P11 | 論理的な破損と保持期間 | P10 | `crates/`, `samples/rpo/`, `prototype/rto_proto.py`, `docs/corruption.md` |
+| F | 形式化、リファクタ、証明。詳細は [F の節](#f-形式化リファクタ証明) | P2, P9 | `crates/infracle-core/`, `proofs/lean/`, `docs/formal.md`, `scripts/snap.sh` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -134,6 +135,154 @@ pub enum Gate {
 - [x] 検証: 全サンプルの `check`、`avail`、`cuts`、`impact`、`verify` の出力と終了コードが、両方の基底で一致する (`scripts/check-ts-equivalence.sh`)。照合用の出力は、プロトタイプを直したあとで作り直しても変わらない。変換は `scripts/migrate-ts.py`
 - [x] 2 段目: 組み込みのプリセットに制約 (`type`、`in: Zone`、`in: Region`、`mode: "failover"`) を足す。どのサンプルも反しない。一覧は [presets.md](./presets.md#プリセットが持つ制約)
 
+## F 形式化、リファクタ、証明
+
+<!-- derived-from ./design.md#意味論の核-基本事象と構造関数 -->
+<!-- constrained-by ../proofs/lean/README.md -->
+
+主要な機能の意味を数式で定め、検査が「問題なし (`met`)」と答える根拠を Lean 4 で証明する段階です。リファクタは、Rust の計算の核を Lean の定義と同じ形にするために行います。どのリファクタも出力を 1 バイトも変えません。
+
+### 方針
+
+- 価値の順に証明する。その性質が崩れたときに誤った `met` が出るものを先にする。
+- Lean の定理が保証するのは Lean の定義についてだけである。各段で、Rust との橋を次のどちらかで書く。
+  - 形が同じ: Rust の手順が Lean の定義とゲートごと、手順ごとに対応している。
+  - 照合: ランダムなモデルで、Rust の答えを Lean の定義と同じ仕様 (総当たりなど) と照らすテストがある。
+- リファクタの段は、作業前に取った出力の基準と `/usr/bin/cmp` で比べる。表示が当てにならない `diff` の結果は根拠にしない。
+- Lean のツールチェーンは PATH にない。`~/.elan/toolchains/leanprover--lean4---v4.36.0/bin` を PATH の先頭に置いて `lake build` を実行する。
+
+### 段階と依存
+
+| 段 | 内容 | 依存 | 触るファイル |
+|---|---|---|---|
+| F0 | 出力の基準を固める | なし | `scripts/snap.sh` (新規) |
+| FB | RTO の経路の説明が止まらない不具合を直す | なし | `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/tests/` |
+| FD | 主要な機能の意味論の文書 | なし | `docs/formal.md` (新規) |
+| F1 | 最小集合の列挙を 1 つにする | F0 | `crates/infracle-core/src/minimal.rs` (新規), `analysis.rs`, `compromise.rs`, `lib.rs` |
+| F2 | 最小集合の列挙と閉包の単調性の証明 | F1 | `proofs/lean/Infracle/Minimal.lean` (新規), `Reach.lean` (新規), `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/` |
+| F3 | `Failover` の k をゲートに持たせる | F0 | `crates/infracle-core/src/circuit.rs`, `bdd.rs`, `temporal/`, `proofs/lean/Infracle/Circuit.lean` |
+| F4 | RTO の単調性と判定の正しさの証明 | F0, FB | `proofs/lean/Infracle/Recovery.lean` (新規), `crates/infracle-core/tests/` |
+| F5 | `resolve.rs` をパスごとのファイルに分ける | F0 | `crates/infracle-core/src/resolve.rs` → `resolve/` |
+
+F0、FD、FB は最初に、並行して進めます。F4 は FB を待ちます。F1、F3、F4、F5 は F0 の上に積み、互いに独立です。ただし F1 と F3 はどちらも `analysis.rs` の近くを触るので、F1 を先にマージします。F2 は F1 のマージを待ちます。FD は、F2 と F4 がマージされるたびに「証明」の欄を更新します。
+
+この段階に入れないもの:
+
+- **RTO を回路の上の評価に移すこと (B1)。** これは振る舞いを保つリファクタではなく作り直しです。回路は基底と soft の扱いごとに作られ、同じゲートをまとめ、SLA のノードを 1 つの事象に畳みます。RTO の計算には、復元、経路の min-max、原因の説明もあります。試作で確かめてから判断します。F4 は、Rust の `solve` の表をそのまま写した Lean の定義の上で証明するので、B1 を待ちません。
+- **縮退の Rust 実装 (P4)。** 機能の追加なので、必要になった時点で別に決めます。
+- **時相性質の liveness の証明。** 実モデルの遷移系に閉路がないことを、文書でしか確かめていません。確かめてから扱います。
+- **RPO の単調性。** RPO は `destroys` について単調ではありません。待機系を壊すと昇格がなくなり、損失が減ることがあるからです。FD で定義を書くだけにします。
+- **停止の頻度の計算の不一致。** 切り替えの行は λ = 1/mtbf を使い、構造の項は p·λ を使っています。不具合の疑いがあるので、[後続の課題](#後続の課題)に入れて別に確かめます。
+
+### F0 出力の基準を固める
+
+- [ ] 依存: なし
+- [ ] ファイル: `scripts/snap.sh`
+- [ ] 変更: これまで作業の外に置いていた基準取りのスクリプトを、リポジトリに入れる。`compromise` コマンドの出力も対象に加える (いまは `verify` を通してしか取っていない)
+- [ ] 見える結果: `scripts/snap.sh OUT` が、全サンプル、全コマンド、両方の基底、import と drift の出力と終了コードを `OUT` に書く
+- [ ] 検証: 同じ commit で 2 回取った基準が `cmp` で一致する。`lake build` が通る
+
+### FD 主要な機能の意味論の文書
+
+- [ ] 依存: なし
+- [ ] ファイル: `docs/formal.md`
+- [ ] 変更: 構造関数、稼働率、カットセットと `tolerates`、縮退のレベル、`impact`、停止の頻度、時相性質、RTO、RPO、破損と保持期間、ネットワークの経路、侵害耐性の最小集合について、それぞれを次の 4 項目で書く
+  - モデルの上の数式による定義
+  - 計算の手順と、その正しさが頼る性質
+  - 実装の場所 (`file:line`)
+  - 独立した確かめ (試作、照合、性質テスト、Lean の定理) と、まだ証明していないこと
+- [ ] 見える結果: 機能ごとに、何を証明済みで何が未証明かを 1 か所で読める
+- [ ] 検証: 各定義を実装と照らす。食い違いを見つけたら、文書を合わせず、不具合として[後続の課題](#後続の課題)に入れる。dagayn で依存の宣言とリンクが解決する
+
+### FB RTO の経路の説明が止まらない不具合を直す
+
+- [ ] 依存: なし
+- [ ] ファイル: `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/tests/`
+- [ ] 不具合: 部品が守るロールへ、バックアップの hard な依存がたどり着き、そのロールのメンバーの時間が同じになると、`Solver::path` (recovery.rs:371) が S → R0 → C2 → B0 → R0 → … を回り続け、メモリーを使い切る。時間そのもの (`solve` の答え) は正しい。`verify` の `meetsRto` が答えを返さない。再現するモデルは[前提の確かめ](#前提の確かめ)にある
+- [ ] 変更: 先に再現テストを書いて落ちることを確かめ、そのあと、経路をたどるときに同じ時間の候補が自分の祖先を通らないようにする。直し方は原因を読んでから決める
+- [ ] 見える結果: 再現モデルの `verify` が答えを返す
+- [ ] 検証 (単体): 再現テストが直す前に落ち、直したあとに通る。RTO の照合テストと試作との照合が通る
+- [ ] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する (既存のサンプルはこの形を持たない)
+
+### F1 最小集合の列挙を 1 つにする
+
+- [ ] 依存: F0
+- [ ] ファイル: `crates/infracle-core/src/minimal.rs`, `analysis.rs`, `compromise.rs`, `lib.rs`
+- [ ] 変更: `cut_sets` (analysis.rs) と `minimal_sets` (compromise.rs) が別々に持つ、大きさの順に数え、見つけた集合の上位集合を飛ばす手順を、`minimal_sets(candidates, k, pred)` の 1 つにする。順序を保つ。候補は名前の順、集合は大きさの順に並べ、空集合が条件を満たすときはそれだけを返す
+- [ ] 見える結果: 同じ手順のコードが 1 か所になる
+- [ ] 検証 (単体): `cargo test --workspace`、clippy、fmt
+- [ ] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する
+- [ ] 検証 (性能): 尺度は `cuts` と `compromise` の実行時間。測る対象は、候補のいちばん多いサンプルで、各 20 回の中央値。先に trunk で測る。trunk より 20% 以上遅くなれば失敗とする
+
+### F2 最小集合の列挙と閉包の単調性の証明
+
+- [ ] 依存: F1
+- [ ] ファイル: `proofs/lean/Infracle/Minimal.lean`, `proofs/lean/Infracle/Reach.lean`, `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/`
+- [ ] 変更: 次の 3 つを証明する
+  1. 有限の候補の列 C と、上に閉じた述語 P について、F1 と同じ手順は、大きさ k 以下の P を満たす極小の集合をちょうど返す。系: 大きさ n 以下の集合が結果にないことは、大きさ n 以下で P を満たす集合がないことと同値である。これが `tolerates` と `resistsCompromise` の `met` の根拠になる
+  2. 頂点を絞った到達は、許す頂点の集合について単調である。侵害の閉包は、乗っ取りを許す部品の集合について単調である。中継 (`keepsSource`、`passthrough`) を含める
+  3. 2 から、候補を「すべてを許したときの閉包に現れる部品」に絞っても、極小の集合を失わない
+- [ ] 橋: Rust の `minimal_sets` は Lean の手順と同じ形にする。加えて、ランダムな上に閉じた述語で、Rust の結果を総当たりと照らす性質テストを入れる
+- [ ] 検証: `lake build` の終了コード 0。`sorry` と `axiom` の宣言がない。新しい定理を `CheckAxioms.lean` と `axioms.txt` に足す。性質テストが通る。Mathlib は使わない
+- [ ] 前提の確かめ: 閉包の単調性と、候補の絞り込みで集合を失わないことを、作業前にランダムなモデルで確かめる (下の[前提の確かめ](#前提の確かめ))
+
+### F3 `Failover` の k をゲートに持たせる
+
+- [ ] 依存: F0 (F1 のあとにマージ)
+- [ ] ファイル: `crates/infracle-core/src/circuit.rs`, `bdd.rs`, `temporal/`, `proofs/lean/Infracle/Circuit.lean`
+- [ ] 変更: いまの `Gate::Failover` は、静的な読みの k を別の表 `needs[role]` から引く。k をゲートに持たせ、静的な回路では `AtLeast` と同じに読む。ロールの id は、`RoleOverride` と時相の探索器のために残す。Lean の `Gate` も同じ形にし、静的な読みが `atLeast k 0` であることを定理にする
+- [ ] 見える結果: 静的な回路が、Lean の `Circuit` とゲートごとに対応する
+- [ ] 検証 (単体): `cargo test --workspace`、`lake build`
+- [ ] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する
+
+### F4 RTO の単調性と判定の正しさの証明
+
+- [ ] 依存: F0, FB
+- [ ] ファイル: `proofs/lean/Infracle/Recovery.lean`, `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/`
+- [ ] 変更: `recovery.rs` の `solve` の表 ([rto.md](./rto.md) の表と同じ) を Lean の時間の評価として定義し、次を証明する
+  1. 時間は、各事象の修理時間と各部品の復元時間について単調である。「自分を待つ復元は到達しない (Never)」という切り方を含める
+  2. `judge` の判定は正しい。上限のない入力を Never にした評価が目標以下なら、どの値でも目標以下である (met)。0 にした評価が目標を超えるなら、どの値でも超える (unmet)
+- [ ] 橋: Rust の `solve` と Lean の定義は、表の行ごとに対応させる。加えて、作業前の確かめで書いた単調性のテストを、ランダムなモデルの常設のテストにする。作業前の確かめで試していないネットワーク、リンク、フローを生成器に足す
+- [ ] 検証: `lake build` の終了コード 0。`sorry` がない。`CheckAxioms` と `axioms.txt` に足す。常設のテストが通る
+- [ ] 前提の確かめ: 単調性を、作業前にランダムなモデルで確かめる (下の[前提の確かめ](#前提の確かめ))
+
+### F5 `resolve.rs` をパスごとのファイルに分ける
+
+- [ ] 依存: F0
+- [ ] ファイル: `crates/infracle-core/src/resolve.rs` → `crates/infracle-core/src/resolve/`
+- [ ] 変更: 2,899 行を 7 つのパス (モジュール、型、宣言、項目の読み取り、関係、検査、性質) に分けて 1 ファイルずつにする。経路の計算 (`finish_networks`) は、解決のあとの独立したパスにする。関数の中身は変えない
+- [ ] 見える結果: 1 ファイルが 1 つのパスだけを持つ
+- [ ] 検証 (単体): `cargo test --workspace`、clippy、fmt
+- [ ] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する。診断の行と列も一致する
+
+### 前提の確かめ
+
+計画を書く前に、推測にとどまっていた前提を実物で確かめました。
+
+| 前提 | 確かめ方 | 結果 |
+|---|---|---|
+| `lake build` が手元で通る | main (`3c7ef21`) でビルドする | 通る。`sorry` なし。ツールチェーンは PATH にない |
+| 最小集合を数える手順が 2 か所にある | `analysis.rs` の `cut_sets` と `compromise.rs` の `minimal_sets` を読む | ある |
+| `Failover` の静的な k が別の表から来る | `circuit.rs` の `Gate` と `eval` を読む | 来る (`needs[role]`) |
+| RTO が入力について単調である | ランダムな 400 モデルと、復元が循環する手書きの 3 モデルで、各入力を上げて比べる (872,463 回)。`judge` の挟み込みも 73,600 標本で確かめる | 成り立つ。反例 0。ただし、ネットワーク、リンク、フローを含むモデルは試していない |
+| 侵害の閉包が許す部品について単調である | ランダムな 1,200 モデル (中継、`keepsSource`、`passthrough`、中継の連鎖を含む) で、包含する組を 72,000 組と 1 部品の追加を 168,675 回試す。最小集合を総当たりと 2,408 回照らす | 成り立つ。反例 0。ただし、2 台以上の最小集合は 41 件しか出ていない |
+
+RTO の確かめの途中で、答えを返さない不具合が見つかりました (FB)。次のモデルの `verify` は、main (`3c7ef21`) で 10 秒たっても終わりません。`B0` の `requires: [R0]` を外すと、すぐに `met` を返します。
+
+```text
+const Reg: Region = { label: "r" }
+const Z: Zone = { label: "z", in: Reg }
+const C2: Component = { label: "c", type: "vm", maxRepair: 20s, in: Z, fulfils: [R0, R3] }
+const C3: Component = { label: "c", type: "vm", in: Z, fulfils: [primary(R3)] }
+const C4: Component = { label: "c", type: "vm", maxRepair: 1h, in: Z, fulfils: [R0] }
+const B0: Component = { label: "b", type: "s3", maxRestore: 0s, backupInterval: 3h, retention: 7h, requires: [R0], in: Z, backsUp: R3 }
+const R0: Role = { label: "r", needs: 1 }
+const R3: Role = { label: "r", needs: 1, mode: "failover", switchover: 1m, replication: "none" }
+const S: Service = { label: "s", requires: [R0], rto: 2h }
+const Corrupt: Scenario = { label: "c", maxDetection: 0s, corrupts: [R3], fails: [C2, C4] }
+meetsRto(S, Corrupt)
+```
+
 ## 後続の課題
 
 P1 と P3 の実装で見つかった課題です。段階を割り当てるまでここに置きます。
@@ -142,4 +291,5 @@ P1 と P3 の実装で見つかった課題です。段階を割り当てるま�
 - `bounds:` 行が、コマンドが実際に使う上限だけを示していない。
 - 最小カットセットを組み合わせの列挙で求めているので、`C(n, k)` で遅くなる。BDD から直接取り出す。
 - P4 で、`Gate::Failover` のレベルを定義する。P2 の証明は `Failover` を扱っていない。
+- 停止の頻度で、切り替えの行は λ = 1/mtbf を使い、構造の項は p·λ を使っている。1 次の近似として食い違っている可能性がある。確かめて、不具合なら直す (F の段の外)。
 - P3 の遷移系の到達可能グラフには閉路がなく、反例のループは常に空になる。公平な成分と自己検査のループの検査は、合成した系でだけ動く。再修理や再故障のように閉路を作る動作を足すときは、実モデルで確かめる。
