@@ -294,6 +294,13 @@ impl Resolver {
                     forwards_to: Vec::new(),
                     keeps_source: self.flag(c, "keepsSource") == Some(true),
                     passthrough: self.flag(c, "passthrough") == Some(true),
+                    delivers_to: Vec::new(),
+                    // `sendersAll: false` alone is written: nobody sends.
+                    senders: match self.flag(c, "sendersAll") {
+                        Some(true) => Senders::All,
+                        Some(false) => Senders::Named(Vec::new()),
+                        None => Senders::Unwritten,
+                    },
                     compromisable,
                     untyped,
                 };

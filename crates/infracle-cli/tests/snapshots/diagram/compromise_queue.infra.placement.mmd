@@ -1,0 +1,36 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph Tokyo["Tokyo<br/>東京"]
+    subgraph Az1["Az1<br/>1a"]
+      PublicA{{"PublicA<br/>public (1a)"}}
+      PrivateA{{"PrivateA<br/>private (1a)"}}
+      ApiA["ApiA<br/>API (1a)"]
+      W1["W1<br/>worker (1a)"]
+      DbA["DbA<br/>DB (1a)"]
+    end
+    subgraph Az2["Az2<br/>1c"]
+      PublicC{{"PublicC<br/>public (1c)"}}
+      PrivateC{{"PrivateC<br/>private (1c)"}}
+      ApiC["ApiC<br/>API (1c)"]
+      W2["W2<br/>worker (1c)"]
+      DbC["DbC<br/>DB (1c)"]
+    end
+    Vpc{{"Vpc<br/>shop VPC"}}
+    Igw["Igw<br/>internet gateway"]
+    Alb["Alb<br/>ALB"]
+    Queue["Queue<br/>ジョブのキュー"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  ApiRole(["ApiRole<br/>api<br/>1 of 2"])
+  Workers(["Workers<br/>worker<br/>1 of 2"])
+  Jobs(["Jobs<br/>ジョブのキュー<br/>1 of 1"])
+  Orders(["Orders<br/>注文 DB<br/>1 of 2"])
+  ApiA --> ApiRole
+  ApiC --> ApiRole
+  W1 --> Workers
+  W2 --> Workers
+  Queue --> Jobs
+  DbA --> Orders
+  DbC --> Orders
+  classDef spof stroke:#c00,stroke-width:3px

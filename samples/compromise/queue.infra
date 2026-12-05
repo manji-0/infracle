@@ -1,0 +1,41 @@
+// expect: resistsCompromise(Workers, 1) from Internet unmet; resistsCompromise(Jobs, 1) from Internet unmet; resistsCompromise(Orders, 1) from Internet met; resistsCompromise(Orders, 2) from Internet unmet
+// The queue of docs/compromise.md, S3 の例: an ALB in front of two API servers, a queue the API
+// servers may send to, and two workers that accept no connection at all. The workers write the
+// order database, and nothing else may. Taking over one API server is enough to reach a worker
+// through the queue; reaching the database takes a worker as well.
+
+const Tokyo: Region = { label: "東京" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+const Az2: Zone = { label: "1c", in: Tokyo }
+
+const Internet: Network = { label: "インターネット", routes: { PublicA: Igw, PublicC: Igw } }
+const Vpc: Network = { label: "shop VPC", in: Tokyo }
+const PublicA: Network = { label: "public (1a)", in: Az1, partOf: Vpc, routes: { default: Igw } }
+const PublicC: Network = { label: "public (1c)", in: Az2, partOf: Vpc, routes: { default: Igw } }
+const PrivateA: Network = { label: "private (1a)", in: Az1, partOf: Vpc }
+const PrivateC: Network = { label: "private (1c)", in: Az2, partOf: Vpc }
+const Igw: Component = { label: "internet gateway", type: "igw", in: Tokyo, attaches: [Vpc, Internet] }
+
+const AlbSg: Firewall = { label: "alb", allowsAll: true }
+const ApiSg: Firewall = { label: "api", allows: [AlbSg] }
+const WorkerSg: Firewall = { label: "worker (受信なし)", allows: [] }
+const DbSg: Firewall = { label: "db (worker だけ)", allows: [WorkerSg] }
+
+const ApiRole: Role = { label: "api", needs: 1 }
+const Workers: Role = { label: "worker", needs: 1 }
+const Jobs: Role = { label: "ジョブのキュー", needs: 1 }
+const Orders: Role = { label: "注文 DB", needs: 1 }
+
+const Alb: Component = { label: "ALB", type: "lb", in: Tokyo, attaches: [PublicA, PublicC], guardedBy: [AlbSg], forwardsTo: [ApiRole] }
+const ApiA: Component = { label: "API (1a)", type: "vm", in: Az1, attaches: [PrivateA], guardedBy: [ApiSg], fulfils: [ApiRole] }
+const ApiC: Component = { label: "API (1c)", type: "vm", in: Az2, attaches: [PrivateC], guardedBy: [ApiSg], fulfils: [ApiRole] }
+const Queue: Component = { label: "ジョブのキュー", type: "queue", in: Tokyo, fulfils: [Jobs], senders: [ApiRole], deliversTo: [Workers] }
+const W1: Component = { label: "worker (1a)", type: "vm", in: Az1, attaches: [PrivateA], guardedBy: [WorkerSg], fulfils: [Workers] }
+const W2: Component = { label: "worker (1c)", type: "vm", in: Az2, attaches: [PrivateC], guardedBy: [WorkerSg], fulfils: [Workers] }
+const DbA: Component = { label: "DB (1a)", type: "rdbms", in: Az1, attaches: [PrivateA], guardedBy: [DbSg], fulfils: [Orders] }
+const DbC: Component = { label: "DB (1c)", type: "rdbms", in: Az2, attaches: [PrivateC], guardedBy: [DbSg], fulfils: [Orders] }
+
+resistsCompromise(Workers, 1)
+resistsCompromise(Jobs, 1)
+resistsCompromise(Orders, 1)
+resistsCompromise(Orders, 2)

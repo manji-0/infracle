@@ -4,7 +4,7 @@ use crate::circuit::{Basis, Circuit, SoftMode};
 use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::stopped_events;
-use crate::model::{Asset, Endpoint, Hop, Model, Node, Replication, Role, Source};
+use crate::model::{Asset, Endpoint, Hop, Model, Node, Replication, Role, Sender, Senders, Source};
 use std::collections::HashSet;
 
 /// A model that passed every check an analysis relies on. Warnings may remain.
@@ -126,6 +126,27 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                 .filter(|(_, c)| !c.guarded_by.is_empty() || !c.forwards_to.is_empty())
                 .map(|(i, _)| ComponentId(i as u32)),
         )
+        // A channel, and a component a channel names as a sender (docs/compromise.md, S3).
+        .chain(
+            model
+                .components
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.delivers_to.is_empty())
+                .map(|(i, _)| ComponentId(i as u32)),
+        )
+        .chain(model.components.iter().flat_map(|c| {
+            match &c.senders {
+                Senders::Named(list) => list
+                    .iter()
+                    .filter_map(|s| match s {
+                        Sender::Component(x) => Some(*x),
+                        Sender::Role(_) => None,
+                    })
+                    .collect(),
+                Senders::Unwritten | Senders::All => Vec::new(),
+            }
+        }))
         .chain(model.compromise.iter().filter_map(|c| match c.target {
             Asset::Component(c) => Some(c),
             Asset::Role(_) => None,

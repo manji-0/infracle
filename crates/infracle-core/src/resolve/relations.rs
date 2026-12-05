@@ -39,6 +39,54 @@ impl Resolver {
         }
     }
 
+    /// The clauses of a channel go together (docs/compromise.md, S3): `senders` and `sendersAll`
+    /// need `deliversTo`, `sendersAll: true` leaves nothing for `senders` to say, and a channel
+    /// is entered by permission, so a firewall or a relay on it would never be read. Read once
+    /// the declaration's own relations are.
+    fn check_channel(&mut self, id: ComponentId, c: &Const) {
+        let span_of = |name: &str| {
+            c.fields
+                .iter()
+                .find(|(f, _)| f.name == name)
+                .map(|(f, _)| f.span)
+        };
+        let comp = self.model.component(id);
+        let name = comp.name.clone();
+        let is_channel = span_of("deliversTo").is_some();
+        let mut found: Vec<(Span, String)> = Vec::new();
+        for field in ["senders", "sendersAll"] {
+            if let (Some(span), false) = (span_of(field), is_channel) {
+                found.push((
+                    span,
+                    format!("component `{name}` has `{field}` and no `deliversTo`; only a channel has senders"),
+                ));
+            }
+        }
+        if let (true, Some(span)) = (
+            is_channel && comp.senders == Senders::All,
+            span_of("senders"),
+        ) {
+            found.push((
+                span,
+                format!("component `{name}` has `senders` and `sendersAll: true`; everyone may send, so `senders` says nothing"),
+            ));
+        }
+        for (field, written) in [
+            ("forwardsTo", !comp.forwards_to.is_empty()),
+            ("guardedBy", !comp.guarded_by.is_empty()),
+        ] {
+            if let (true, true, Some(span)) = (is_channel, written, span_of(field)) {
+                found.push((
+                    span,
+                    format!("component `{name}` has `deliversTo` and `{field}`; a channel is entered by permission, not by connection, so `{field}` is never read"),
+                ));
+            }
+        }
+        for (span, message) in found {
+            self.err(Code::InvalidClause, span, message);
+        }
+    }
+
     /// Reads the relation fields of one declaration into the model, in the order they are
     /// written. Only the declaration that owns its name does, and declarations go in the order
     /// of the files, so a role's members are in the order of the components that name it.
@@ -73,6 +121,9 @@ impl Resolver {
             let items = self.items(id, value, word);
             let constraint = entry.constraint(&id.name).cloned();
             self.relation(subject, id, &items, to, constraint.as_ref(), &entry.name);
+        }
+        if let Node::Component(id) = subject {
+            self.check_channel(id, c);
         }
         let required: &[&str] = match subject {
             Node::Link(_) => &["between"],
@@ -408,6 +459,30 @@ impl Resolver {
                     if let Node::Role(r) = target {
                         self.model.components[c.index()].forwards_to.push(r);
                     }
+                }
+            }
+            (Node::Component(c), "deliversTo") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Role(r) = target {
+                        self.model.components[c.index()].delivers_to.push(r);
+                    }
+                }
+            }
+            (Node::Component(c), "senders") => {
+                let named: Vec<Sender> = self
+                    .targets(field, items, kinds, constraint, owner)
+                    .into_iter()
+                    .filter_map(|(target, _)| match target {
+                        Node::Component(x) => Some(Sender::Component(x)),
+                        Node::Role(r) => Some(Sender::Role(r)),
+                        _ => None,
+                    })
+                    .collect();
+                match &mut self.model.components[c.index()].senders {
+                    Senders::Named(list) => list.extend(named),
+                    senders @ Senders::Unwritten => *senders = Senders::Named(named),
+                    // `sendersAll: true` already says everyone; the pair is an `InvalidClause`.
+                    Senders::All => {}
                 }
             }
             (Node::Firewall(f), "allows") => {

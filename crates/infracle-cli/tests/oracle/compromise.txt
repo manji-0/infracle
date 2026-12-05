@@ -16,3 +16,11 @@ variant NLB keepsSource, batch allows the NLB: Batch from Internet: {}
 variant NLB keepsSource, batch allows the NLB's subnet: Batch from Internet: {}
 variant passthrough, batch allows the balancer's subnet: Batch from Internet: none
 variant passthrough, batch allows the partner: Batch from Internet: {Partner}
+variant channel: Workers from Internet: {AppA}, {AppC}
+variant channel: Queue from Internet: {AppA}, {AppC}
+variant channel, one sender: Workers from Internet: {AppA}
+variant channel, anyone sends: Workers from Internet: {}
+variant channel, no sender: Workers from Internet: none
+variant channel, only the relay may send: Workers from Internet: none
+variant channel chain: Workers from Internet: {AppA}, {AppC}
+variant channel, two hops: Audit2 from Internet: {AppA, W1}, {AppA, W2}, {AppC, W1}, {AppC, W2}
