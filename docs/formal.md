@@ -59,16 +59,16 @@
 **実装。**
 
 - ゲートの型: `circuit.rs:35` `Gate`
-- 評価: `circuit.rs:114` `Circuit::eval`、`circuit.rs:124` `eval_in`。`Failover` の静的な読みは `circuit.rs:143` で、k は `circuit.rs:61` の `needs` から引く
+- 評価: `circuit.rs:114` `Circuit::eval`、`circuit.rs:124` `eval_in`。`Failover` の静的な読みは `circuit.rs:124` `eval_in` の中で、k は `circuit.rs:54` `Circuit` の欄 `needs` から引く
 - 作り方: `circuit.rs:292` `Builder::up`。soft の扱いは `circuit.rs:276` `deps`、畳み方は `circuit.rs:198` `covered_by_contract` と `circuit.rs:288` `collapsed`
-- BDD への変換: `bdd.rs:146` `Bdd::from_gate`。`Failover` を `bdd.rs:166` で同じく `needs` 個以上として作る
+- BDD への変換: `bdd.rs:146` `Bdd::from_gate`。`Failover` を `bdd.rs:151` `build` の中で同じく `needs` 個以上として作る
 
 **確かめと未証明のこと。**
 
 - 証明済み: Lean の `Circuit.sf_mono` (構造関数の単調性) と `Circuit.stops_upward_closed` (止める集合の上方閉包)。どちらも Lean の `Circuit` についての定理で、`Failover` ゲートを持ちません。
 - Rust の `Circuit` と Lean の `Circuit` が同じ意味であることは、証明していません。ゲートの対応は [README](../proofs/lean/README.md#設計のノードとゲートの対応) の文章だけです。F3 で `Failover` に k を持たせ、ゲートごとに対応させる計画です。
 - モデルから回路を作る変換 (名前解決、`--basis sla` の畳み方) は、定義も証明もしていません。
-- BDD と回路の一致は、`analysis.rs:1083` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
+- BDD と回路の一致は、`analysis.rs:1062` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
 
 ## 稼働率と SLO の判定
 
@@ -115,9 +115,9 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 確率: `analysis.rs:435` `p_up`、`analysis.rs:466` `exact`、`bdd.rs:199` `Bdd::probability`
-- フェイルオーバー項: `analysis.rs:487` `failover_term`、`analysis.rs:514` `failover_rows` (単独の事象の判定は `analysis.rs:535`、回路の評価で行う)
-- 判定: `analysis.rs:543` `avail` (比較は `analysis.rs:560` から)
+- 確率: `analysis.rs:436` `p_up`、`analysis.rs:467` `exact`、`bdd.rs:199` `Bdd::probability`
+- フェイルオーバー項: `analysis.rs:488` `failover_term`、`analysis.rs:515` `failover_rows` (単独の事象の判定は `analysis.rs:515` `failover_rows` の中、回路の評価で行う)
+- 判定: `analysis.rs:544` `avail` (比較は `analysis.rs:544` `avail` の中 から)
 
 **確かめと未証明のこと。**
 
@@ -147,17 +147,18 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 列挙: `analysis.rs:667` `cut_sets`。`stops` は `analysis.rs:681` で BDD を評価する
-- `cuts`: `analysis.rs:715` `Analysis::cuts`
-- `tolerates`: `analysis.rs:932` (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:935`
-- 同じ形の列挙が `compromise.rs:213` `minimal_sets` にもあります。F1 で 1 つにする計画です。
+- 列挙: `analysis.rs:668` `cut_sets`。`stops` は `analysis.rs:668` `cut_sets` の中で BDD を評価する
+- `cuts`: `analysis.rs:694` `Analysis::cuts`
+- `tolerates`: `analysis.rs:878` `assertion` の中 (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:878` `assertion` の中
+- 列挙の本体は `minimal.rs:9` `minimal_sets` で、侵害耐性の最小集合と共通です。
 
 **確かめと未証明のこと。**
 
 - 証明済み: `Circuit.stops_upward_closed`。
-- 列挙の完全性 (大きさ `k` 以下の最小集合をちょうど返すこと) は、証明していません。F2 で証明する計画です。
+- 証明済み: `Minimal.mem_minimalSets`。`minimal_sets` と同じ形の Lean の手順は、大きさ `k` 以下の最小集合をちょうど返す。`stops` が単調であることは仮定しない。`Minimal.exists_small_iff` は、大きさ `n` 以下の集合が結果にないことと、大きさ `n` 以下で `stops` を満たす集合がないことの同値で、`tolerates` の met の根拠になる。`Minimal.pred_iff_covered` は、`stops` が上に閉じていれば、結果が止める集合の全体を表すことを示す ([Lean の README](../proofs/lean/README.md#最小集合の列挙))。
+- Rust との橋: Rust の `minimal_sets` は Lean の手順と同じ形で、`minimal.rs` のテストが、上に閉じた述語と任意の述語の両方で、総当たりの仕様と照らす。候補を名前の順に並べることと、事象への添字の対応は、証明していない。
 - 時相の検査との照合: すべてのフェイルオーバーロールが稼働中のどのメンバーにも昇格できるモデルで、`recovers(S).over("L").faults(n)` と `tolerates(S, n).over("L")` が同じ判定になることを、`crates/infracle-core/tests/cross_check.rs` の `recovery_without_repair_is_tolerance_on_random_models` が 400 個のランダムなモデルで確かめます。
-- `--basis sla` で、注入する事象が契約に畳まれていれば `not decided` (`VacuousUnderSla`) です (`analysis.rs:942`)。
+- `--basis sla` で、注入する事象が契約に畳まれていれば `not decided` (`VacuousUnderSla`) です (`analysis.rs:878` `assertion` の中)。
 
 ## 縮退のレベル
 
@@ -178,8 +179,8 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- レベル: `analysis.rs:735` `level_failing`
-- `survives`: `analysis.rs:901` (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
+- レベル: `analysis.rs:714` `level_failing`
+- `survives`: `analysis.rs:878` `assertion` の中 (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
 
 **確かめと未証明のこと。**
 
@@ -202,12 +203,12 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 重要度: `analysis.rs:752` `importance`
-- 影響範囲: `analysis.rs:872` `blast_radius`。行の範囲は `analysis.rs:846` `failure_events`
+- 重要度: `analysis.rs:731` `importance`
+- 影響範囲: `analysis.rs:851` `blast_radius`。行の範囲は `analysis.rs:825` `failure_events`
 
 **確かめと未証明のこと。**
 
-- `analysis.rs:1162` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1207` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
+- `analysis.rs:1141` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1186` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
 - 重要度は `prototype/infracle_proto.py` の列挙と、影響範囲は `survives` の総当たりと照合します (`crates/infracle-cli/tests/impact.rs`)。
 - 証明はありません。
 
@@ -230,7 +231,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **手順と頼る性質。** 事象ごとに BDD を 2 回評価して `I_q(e)` を求め、`w_e` を掛けて足します。`F` が、全状態の上の「サービスが稼働していて、`e` が壊れると止まる遷移」の頻度に等しいのは、事象が独立で、構造関数が単調なときです。`F_sw` と `U_sw` は 1 次の近似で、この等式の外です。
 
-**実装。** `analysis.rs:603` `outage_figures`、`analysis.rs:645` `outages`。確率は `analysis.rs:592` `p_rate`。
+**実装。** `analysis.rs:604` `outage_figures`、`analysis.rs:646` `outages`。確率は `analysis.rs:593` `p_rate`。
 
 **確かめと未証明のこと。**
 
@@ -324,9 +325,9 @@ R(r) = min_{B ∈ usable(r)} (T(B) + maxRestore(B))
 
 **実装。**
 
-- 表: `recovery.rs:188` `Solver::solve`。フェイルオーバーは `recovery.rs:350` `failover`、復元は `recovery.rs:278` `restoration`、接続は `recovery.rs:315` `flow`
-- 判定: `recovery.rs:495` `judge` (挟み込みは `recovery.rs:531`)。上限は `recovery.rs:442` `PIVOT_LIMIT`
-- 説明の経路: `recovery.rs:371` `Solver::path`
+- 表: `recovery.rs:188` `Solver::solve`。フェイルオーバーは `recovery.rs:352` `failover`、復元は `recovery.rs:280` `restoration`、接続は `recovery.rs:317` `flow`
+- 判定: `recovery.rs:503` `judge` (挟み込みは `recovery.rs:503` `judge` の中)。上限は `recovery.rs:450` `PIVOT_LIMIT`
+- 説明の経路: `recovery.rs:378` `Solver::path`
 
 **確かめと未証明のこと。**
 
@@ -382,7 +383,7 @@ meetsRpo(Svc, LosePAndS): met  (loss 0s: Db waits for the repair of its only cop
 - 表: `loss.rs:195` `role_rule`、損失は `loss.rs:243` `Rule::loss`
 - サービスの損失: `loss.rs:266` `service_loss`、たどる範囲は `loss.rs:90` `reachable_roles`
 - 失われたデータ: `loss.rs:74` `destroyed_components`、データを持つメンバーは `loss.rs:123` `data_members`
-- 判定: `analysis.rs:1028` (`Assertion::MeetsRpo` の腕)
+- 判定: `analysis.rs:878` `assertion` の中 (`Assertion::MeetsRpo` の腕)
 
 **確かめと未証明のこと。**
 
@@ -407,8 +408,8 @@ meetsRpo(Svc, LosePAndS): met  (loss 0s: Db waits for the repair of its only cop
 **実装。**
 
 - 使えるバックアップ: `loss.rs:150` `usable_backups`、損失の選び方は `loss.rs:175` `newest_backup`
-- 損失: `loss.rs:203` (`role_rule` の先頭)
-- RTO: `recovery.rs:165` (`Solver::new` の `lost`) と `recovery.rs:278` `restoration`
+- 損失: `loss.rs:195` `role_rule` の中 (`role_rule` の先頭)
+- RTO: `recovery.rs:160` `new` の中 (`Solver::new` の `lost`) と `recovery.rs:280` `restoration`
 
 **確かめと未証明のこと。**
 
@@ -448,7 +449,7 @@ up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
 - 経路の選び方: `network.rs:55` `choose`、ホップの先は `network.rs:86` `next_networks`
 - 道の探索: `network.rs:128` `find_paths`、`network.rs:185` `Walker::aim`、`network.rs:257` `Walker::walk`
 - 上限と診断: `network.rs:316` `finish`。上限は `network.rs:13` `PATH_LIMIT` と `network.rs:18` `WALK_LIMIT`
-- ゲート: `circuit.rs:348` (ネットワーク)、`circuit.rs:361` (回線)、`circuit.rs:369` (接続)
+- ゲート: `circuit.rs:292` `up` の中 (ネットワーク)、`circuit.rs:292` `up` の中 (回線)、`circuit.rs:292` `up` の中 (接続)
 - 到達だけを求める関数: `network.rs:155` `reaching` (侵害耐性が使う)
 
 **確かめと未証明のこと。**
@@ -469,6 +470,7 @@ up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
 | `Origin(n)` | 起点のネットワーク `n` | すべての部品 |
 | `Owned(c)` | 乗っ取った部品 `c` | すべての部品 |
 | `Relay(c, K)` | 中継 `c`。`K` は持ってきた発信元の集合 | `c` の `forwardsTo` のロールのメンバー |
+| `Channel(c)` | (S3) チャネル `c` にメッセージを入れられる | 接続はしない。`c` の `deliversTo` のメンバーに配る |
 
 足場 `p` から部品 `x` に接続できるのは、次の両方が成り立つときです。
 
@@ -507,16 +509,17 @@ up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
 
 **実装。**
 
-- 判定: `compromise.rs:101` `Attack::report`。上限は `compromise.rs:104`、met の条件は `compromise.rs:134`
-- 列挙: `compromise.rs:213` `minimal_sets` (絞り込みは `compromise.rs:222`)、`compromise.rs:260` `subsets`
-- 閉包: `compromise.rs:293` `closure`、`compromise.rs:341` `moves`、`compromise.rs:371` `hits`
-- 接続: `compromise.rs:397` `can_connect`、`compromise.rs:387` `own` (`passthrough`)、`compromise.rs:433` `admits`
+- 判定: `compromise.rs:116` `Attack::report`。上限は `compromise.rs:116` `report` の中、met の条件は `compromise.rs:116` `report` の中
+- 列挙: `compromise.rs:295` `minimal_sets` (候補の絞り込み) が、共通の `minimal.rs:9` `minimal_sets` を呼ぶ
+- 閉包: `compromise.rs:336` `closure`、`compromise.rs:387` `moves`、`compromise.rs:435` `hits`
+- 接続: `compromise.rs:472` `can_connect`、`compromise.rs:462` `own` (`passthrough`)、`compromise.rs:508` `admits`
 
 **確かめと未証明のこと。**
 
 - `crates/infracle-cli/tests/compromise.rs` が、サンプルと変種の判定と集合を、`prototype/compromise_proto.py` の 2 つの方法 (集合の数え上げと、足場のグラフの単純道) の答えと照合します。
-- 閉包の単調性と絞り込みは、計画の前の 1 回限りの確かめで、ランダムな 1,200 モデルについて反例がありませんでした。2 台以上の最小集合は 41 件しか出ていません ([roadmap の前提の確かめ](./roadmap.md#前提の確かめ))。常設のテストではありません。
-- 列挙の完全性、閉包の単調性、絞り込みの正しさは、証明していません。F2 で証明する計画です。
+- 証明済み ([Lean の README](../proofs/lean/README.md#侵害の閉包)): 足場の閉包は乗っ取ってよい部品について単調である (`Game.reach_mono`、`Game.breaks_mono`)。最小侵害集合の部品は、すべてを許したときの閉包に現れる (`Game.minimal_owned_in_closure_all`)。絞り込んだ候補でも、届く集合はすべて候補の中の届く集合を含む (`Game.breaks_restrict`)。`minimal_sets` に渡す述語は上に閉じている (`Game.breaksIdx_upClosed`)。列挙は[カットセットと tolerates](#カットセットと-tolerates) と同じ定理で正しい。
+- Lean の `Game` は、次の足場の計算を引数として抽象化し、`allowed` を読むのは `Owned` に入るときだけとしている。Rust の `compromise.rs:336` `closure` がその形であることは、コードを読んで確かめた (証明ではない)。経路、ファイアウォール、中継、チャネル (S3) の中身は、この抽象の中にある。
+- 照合: `compromise.rs` のテストが、チャネルを含むモデルで、許す部品の集合のすべての組について閉包の単調性を確かめる。計画の前の 1 回限りの確かめでは、ランダムな 1,200 モデルで反例がなかった。
 
 ## 食い違いの検査 (drift)
 
@@ -531,12 +534,12 @@ up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
 
 この文書を書くときに、実装と設計の文書を照らして見つけた食い違いです。文書は実装に合わせていません。
 
-1. **停止の頻度の 2 つの項が、違う頻度の定義を使う。** [outage.md](./outage.md#構造による停止) は「事象は稼働しているときにしか壊れないので、`1 / mtbf` ではない」として、構造の項に `w_e = 1 / (mtbf + mttr)` を使います。切り替えの項 `F_sw` は `1 / mtbf` を使います (`analysis.rs:446` `rate`、`analysis.rs:632`)。これは [metrics.md](./metrics.md#p8-で解釈した点) の書くとおりなので、実装と文書の食い違いではなく、定義の中の食い違いです。次のモデルで確かめました (`fcfc5a3` の `infracle avail`)。プライマリ `P` とスタンバイ `S` は、どちらも `mtbf: 100h, mttr: 100h` です。
+1. **停止の頻度の 2 つの項が、違う頻度の定義を使う。** [outage.md](./outage.md#構造による停止) は「事象は稼働しているときにしか壊れないので、`1 / mtbf` ではない」として、構造の項に `w_e = 1 / (mtbf + mttr)` を使います。切り替えの項 `F_sw` は `1 / mtbf` を使います (`analysis.rs:447` `rate`、`analysis.rs:604` `outage_figures` の中)。これは [metrics.md](./metrics.md#p8-で解釈した点) の書くとおりなので、実装と文書の食い違いではなく、定義の中の食い違いです。次のモデルで確かめました (`fcfc5a3` の `infracle avail`)。プライマリ `P` とスタンバイ `S` は、どちらも `mtbf: 100h, mttr: 100h` です。
    - 出力は `switchover 87.60/y` です。`P` は 200 時間に 1 回しか壊れられないので、年に 43.8 回が上限です。
    - 「`S` が稼働していて `P` が壊れる」遷移の頻度は `q_P × q_S / mtbf_P = 0.25 / 100` で、年 21.9 回です。
    - `P` が `S` の故障中に壊れる遷移は、構造の項にも数えられるので、二重に数えています。
    - この例では回数を多く出すので `maxOutages` の判定は厳しい側にずれます。ただし `F_sw` は単独の事象でプライマリを止めるものだけを数えます。事象の組でプライマリが止まる切り替えは数えません。そのため、上限とも下限とも言えません。少なく出るモデルは作って確かめていません。同じ `1 / mtbf` を使う `U_sw` (SLO の判定) にも同じことが言えます。
-2. **`meetsRto` が答えを返さないモデルがある (FB、既知)。** [roadmap](./roadmap.md#前提の確かめ) のモデルで、`fcfc5a3` の debug ビルドの `infracle verify` は 5 秒で終わりませんでした。`T` の値でなく、`recovery.rs:371` `Solver::path` の説明の経路が止まりません。
+2. **`meetsRto` が答えを返さないモデルがある (FB、既知)。** [roadmap](./roadmap.md#前提の確かめ) のモデルで、`fcfc5a3` の debug ビルドの `infracle verify` は 5 秒で終わりませんでした。`T` の値でなく、`recovery.rs:378` `Solver::path` の説明の経路が止まりません。
 3. **`survives` と `meetsRto` が、`replication: "none"` のプライマリを `destroys` したときに食い違う (既知)。** `survives` はスタンバイを止めませんが、`meetsRto` はスタンバイにも復元を待たせます。[metrics.md](./metrics.md#p11-で解釈した点) に書いてあります。
 4. **`meetsRpo` と `meetsRto` が違うバックアップを選ぶことがある (既知)。** 損失は `backupInterval` が最小のものを、復旧は戻すのが最も早いものを選びます。両方を同時に達成できるとは限りません。[corruption.md](./corruption.md#復旧時刻の計算) に書いてあります。
-5. **最小カットセットの列挙が上方閉包に頼る、という書き方は強すぎる。** [Lean の README](../proofs/lean/README.md#最小カットセット列挙への使い方) は、列挙が `stops_upward_closed` に頼ると書きます。大きさの順の列挙で、見つけた集合を含む組を飛ばしても、最小の集合をちょうど返すことは単調性なしに成り立ちます。単調性が要るのは、最小カットセットの一覧が止める集合の全体を表す、という読み方のほうです ([カットセットと tolerates](#カットセットと-tolerates))。
+5. **(F2 で解決) 最小カットセットの列挙が上方閉包に頼る、という書き方は強すぎる。** F2 で、列挙が単調性なしに最小の集合を返すことを証明し、README を直した。元の指摘: [Lean の README](../proofs/lean/README.md#最小カットセット列挙への使い方) は、列挙が `stops_upward_closed` に頼ると書きます。大きさの順の列挙で、見つけた集合を含む組を飛ばしても、最小の集合をちょうど返すことは単調性なしに成り立ちます。単調性が要るのは、最小カットセットの一覧が止める集合の全体を表す、という読み方のほうです ([カットセットと tolerates](#カットセットと-tolerates))。

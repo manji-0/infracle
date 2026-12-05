@@ -149,6 +149,7 @@ pub enum Gate {
   - 形が同じ: Rust の手順が Lean の定義とゲートごと、手順ごとに対応している。
   - 照合: ランダムなモデルで、Rust の答えを Lean の定義と同じ仕様 (総当たりなど) と照らすテストがある。
 - リファクタの段は、作業前に取った出力の基準と `/usr/bin/cmp` で比べる。表示が当てにならない `diff` の結果は根拠にしない。
+- `docs/formal.md` の `file:line` `名前` の参照は、マージの前に `scripts/doc-refs.py docs/formal.md` で確かめる。ずれた参照は `--fix` で名前から行を引き直す。
 - Lean のツールチェーンは PATH にない。`~/.elan/toolchains/leanprover--lean4---v4.36.0/bin` を PATH の先頭に置いて `lake build` を実行する。
 
 ### 段階と依存
@@ -218,15 +219,16 @@ F0、FD、FB は最初に、並行して進めます。FO は FD で見つかっ
 
 ### F2 最小集合の列挙と閉包の単調性の証明
 
-- [ ] 依存: F1
-- [ ] ファイル: `proofs/lean/Infracle/Minimal.lean`, `proofs/lean/Infracle/Reach.lean`, `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/`
-- [ ] 変更: 次の 3 つを証明する
+- [x] 依存: F1
+- [x] ファイル: `proofs/lean/Infracle/Minimal.lean`, `proofs/lean/Infracle/Reach.lean`, `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/`
+- [x] 変更: 次の 3 つを証明する
   1. 有限の候補の列 C と、上に閉じた述語 P について、F1 と同じ手順は、大きさ k 以下の P を満たす極小の集合をちょうど返す。系: 大きさ n 以下の集合が結果にないことは、大きさ n 以下で P を満たす集合がないことと同値である。これが `tolerates` と `resistsCompromise` の `met` の根拠になる
   2. 頂点を絞った到達は、許す頂点の集合について単調である。侵害の閉包は、乗っ取りを許す部品の集合について単調である。中継 (`keepsSource`、`passthrough`) を含める
   3. 2 から、候補を「すべてを許したときの閉包に現れる部品」に絞っても、極小の集合を失わない
-- [ ] 橋: Rust の `minimal_sets` は Lean の手順と同じ形にする。加えて、ランダムな上に閉じた述語で、Rust の結果を総当たりと照らす性質テストを入れる
-- [ ] 検証: `lake build` の終了コード 0。`sorry` と `axiom` の宣言がない。新しい定理を `CheckAxioms.lean` と `axioms.txt` に足す。性質テストが通る。Mathlib は使わない
-- [ ] 前提の確かめ: 閉包の単調性と、候補の絞り込みで集合を失わないことを、作業前にランダムなモデルで確かめる (下の[前提の確かめ](#前提の確かめ))
+- [x] 橋: Rust の `minimal_sets` は Lean の手順と同じ形にする。加えて、ランダムな上に閉じた述語で、Rust の結果を総当たりと照らす性質テストを入れる
+- [x] 検証: `lake build` の終了コード 0。`sorry` と `axiom` の宣言がない。新しい定理を `CheckAxioms.lean` と `axioms.txt` に足す。性質テストが通る。Mathlib は使わない
+- [x] 前提の確かめ: 閉包の単調性と、候補の絞り込みで集合を失わないことを、作業前にランダムなモデルで確かめる (下の[前提の確かめ](#前提の確かめ))
+- [x] 結果: `Minimal.lean` と `Reach.lean` (約 790 行)。主定理は `mem_minimalSets`、`exists_small_iff`、`pred_iff_covered`、`Game.reach_mono`、`Game.minimal_owned_in_closure_all`、`Game.breaks_restrict`。列挙の正しさは述語の単調性を仮定せずに成り立つ。公理は `propext` と `Quot.sound` だけ。Rust の閉包が `allowed` を `Owned` に入るときだけ読むことは、コードを読んで確かめた
 
 ### F3 `Failover` の k をゲートに持たせる
 
