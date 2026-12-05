@@ -492,3 +492,79 @@ fn a_directory_below_a_model_with_its_own_marker_is_another_model() {
         );
     }
 }
+
+#[test]
+fn definition_from_a_variant_reaches_the_declarations_of_its_base() {
+    let (mut server, _) = Client::start(&[]);
+    let variant = repo().join("samples/variants/checkout-fixed.infra");
+    let base = repo().join("samples/checkout/checkout.infra");
+    let text = fs::read_to_string(&variant).unwrap();
+    let base_text = fs::read_to_string(&base).unwrap();
+    server.open(&variant, &text);
+    let published = server.settle();
+    assert!(
+        published[&uri(&variant)].iter().all(|d| d["severity"] != 1),
+        "the variant resolves with its base: {:?}",
+        published[&uri(&variant)]
+    );
+    assert!(
+        published.get(&uri(&base)).is_none_or(|d| d.is_empty()),
+        "what is wrong in the base is not shown in the base's buffer by a variant"
+    );
+    let reaches = |server: &mut Client, from: usize, needle: &str, decl: &str| {
+        let (line, col) = position_of(&text, needle, from, "utf-16");
+        let location = server.at("textDocument/definition", &variant, line, col);
+        assert_eq!(location["uri"], uri(&base), "{needle}");
+        let (decl_line, decl_col) = position_of(&base_text, decl, 0, "utf-16");
+        assert_eq!(location["range"]["start"]["line"], decl_line, "{needle}");
+        assert_eq!(
+            location["range"]["start"]["character"], decl_col,
+            "{needle}"
+        );
+    };
+    // The name in `override const App1`.
+    reaches(
+        &mut server,
+        text.find("override const App1").unwrap(),
+        "App1",
+        "App1:",
+    );
+    // The name in `delete Egress`.
+    reaches(
+        &mut server,
+        text.find("delete Egress").unwrap(),
+        "Egress",
+        "Egress: Role",
+    );
+    // A plain use: `Database` in the replaced `AppTier`.
+    reaches(
+        &mut server,
+        text.find("override const AppTier").unwrap(),
+        "Database",
+        "Database: Role",
+    );
+    // A name in a check the variant deletes.
+    reaches(
+        &mut server,
+        text.find("delete meetsRto").unwrap(),
+        "LoseApps",
+        "LoseApps:",
+    );
+}
+
+#[test]
+fn opening_the_base_resolves_it_alone() {
+    let (mut server, _) = Client::start(&[]);
+    let base = repo().join("samples/checkout/checkout.infra");
+    let base_text = fs::read_to_string(&base).unwrap();
+    server.open(&base, &base_text);
+    server.settle();
+    let (line, col) = position_of(
+        &base_text,
+        "Egress",
+        base_text.find("NatA").unwrap(),
+        "utf-16",
+    );
+    let location = server.at("textDocument/definition", &base, line, col);
+    assert_eq!(location["uri"], uri(&base));
+}

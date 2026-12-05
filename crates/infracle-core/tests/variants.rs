@@ -1,0 +1,461 @@
+//! Variants (docs/variants.md): `extends`, `override const` and `delete`. The files a test has
+//! are a table, which the core reads through the function `load_reading` is given.
+
+use infracle_core::presets::Module;
+use infracle_core::{load_reading, Code, Diagnostic, Model};
+
+const FX: Module = Module {
+    name: "fx",
+    source: "module fx\nexport interface Vm extends Component {\n  label = \"vm\"\n  type = \"vm\"\n  sla = 99\n}\n",
+};
+
+/// A model with two roles, two components, a service, a scenario and a check.
+const BASE: &str = r#"module base.m
+const Z: Zone = { label: "z" }
+const R: Role = { label: "r", needs: 1 }
+const Q: Role = { label: "q", needs: 1 }
+const C1: Component = { label: "c1", type: "vm", in: Z, fulfils: R }
+const C2: Component = { label: "c2", type: "vm", in: Z, fulfils: Q, requires: [R] }
+const S: Service = { label: "s", requires: [R, Q] }
+const Lose: Scenario = { label: "lose", fails: [Z] }
+survives(S, Lose)
+"#;
+
+const VARIANT_PATH: &str = "m/v.infra";
+const BASE_PATH: &str = "m/base.infra";
+
+/// The model of `members` (path, text), with the files of `files` readable by path.
+fn load(members: &[(&str, &str)], files: &[(&str, &str)]) -> (Model, Vec<Diagnostic>) {
+    let read = |path: &str| {
+        files
+            .iter()
+            .find(|(p, _)| *p == path)
+            .map(|(_, t)| t.to_string())
+    };
+    let sources = members
+        .iter()
+        .map(|(p, t)| (p.to_string(), t.to_string()))
+        .collect();
+    load_reading(sources, &[FX], &read)
+}
+
+/// A variant at `m/v.infra` of `BASE` at `m/base.infra`.
+fn variant(text: &str) -> (Model, Vec<Diagnostic>) {
+    load(
+        &[(VARIANT_PATH, &format!("extends \"./base.infra\"\n{text}"))],
+        &[(BASE_PATH, BASE)],
+    )
+}
+
+/// `Code path:line:col`, as `infracle check` places each diagnostic.
+fn places(model: &Model, diags: &[Diagnostic]) -> Vec<String> {
+    diags
+        .iter()
+        .map(|d| {
+            let at = model.sources.location(d.span);
+            format!("{} {}:{}:{}", d.code, at.path, at.line, at.col)
+        })
+        .collect()
+}
+
+fn codes(diags: &[Diagnostic]) -> Vec<Code> {
+    diags.iter().map(|d| d.code).collect()
+}
+
+fn names(model: &Model) -> Vec<&str> {
+    model.components.iter().map(|c| c.name.as_str()).collect()
+}
+
+#[test]
+fn the_base_alone_has_no_diagnostic() {
+    let (_, diags) = load(&[(BASE_PATH, BASE)], &[]);
+    assert!(diags.is_empty(), "{diags:?}");
+}
+
+#[test]
+fn an_empty_variant_is_its_base() {
+    let (model, diags) = variant("");
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(names(&model), ["C1", "C2"]);
+    assert_eq!(model.assertions.len(), 1);
+}
+
+#[test]
+fn override_replaces_in_place_and_an_addition_goes_last() {
+    let (model, diags) = variant(
+        "const C3: Component = { label: \"c3\", type: \"vm\", in: Z, fulfils: R }\n\
+         override const C1: Component = { label: \"new c1\", type: \"vm\", in: Z, fulfils: Q }\n",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(names(&model), ["C1", "C2", "C3"]);
+    let c1 = model.components.iter().find(|c| c.name == "C1").unwrap();
+    assert_eq!(c1.label, "new c1", "the body is the new one whole");
+    assert_eq!(
+        model.sources.path(c1.span.file),
+        VARIANT_PATH,
+        "an item keeps the file it was written in"
+    );
+}
+
+#[test]
+fn override_may_change_the_type() {
+    let (model, diags) = variant(
+        "override const C1: Role = { label: \"c1 is a role now\", needs: 1 }\n\
+         override const C2: Component = { label: \"c2\", type: \"vm\", in: Z, fulfils: Q }\n",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(names(&model), ["C2"]);
+    assert_eq!(model.roles.len(), 3);
+}
+
+#[test]
+fn delete_removes_a_declaration_and_the_ones_that_stay_are_in_base_order() {
+    let (model, diags) = variant(
+        "delete C2\ndelete Lose\ndelete survives(S, Lose)\n\
+         override const S: Service = { label: \"s\", requires: [R] }\n",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(names(&model), ["C1"]);
+    assert!(model.assertions.is_empty());
+    assert!(model.lookup("Lose").is_none());
+}
+
+#[test]
+fn an_override_that_is_not_in_the_base_is_not_in_base() {
+    let (model, diags) = variant("override const Nope: Role = { label: \"n\", needs: 1 }\n");
+    assert_eq!(places(&model, &diags), ["NotInBase m/v.infra:2:16"]);
+}
+
+#[test]
+fn a_delete_that_is_not_in_the_base_is_not_in_base() {
+    let (model, diags) = variant("delete Nope\ndelete survives(S, Nope)\n");
+    assert_eq!(
+        places(&model, &diags),
+        ["NotInBase m/v.infra:2:8", "NotInBase m/v.infra:3:8"]
+    );
+}
+
+#[test]
+fn only_a_const_can_be_overridden_or_deleted() {
+    let base = "interface Big extends Component { type = \"vm\" }\n";
+    let read = [(BASE_PATH, &format!("{base}{BASE}")[..])];
+    let (model, diags) = load(
+        &[(VARIANT_PATH, "extends \"./base.infra\"\ndelete Big\n")],
+        &read,
+    );
+    assert!(codes(&diags).contains(&Code::NotInBase), "{diags:?}");
+    let found = diags.iter().find(|d| d.code == Code::NotInBase).unwrap();
+    assert!(found.message.contains("interface"), "{diags:?}");
+    assert_eq!(model.sources.location(found.span).line, 2);
+}
+
+#[test]
+fn override_and_delete_without_extends_are_not_in_base() {
+    let (model, diags) = load(
+        &[(
+            VARIANT_PATH,
+            "const Z: Zone = { label: \"z\" }\n\
+             override const Z: Zone = { label: \"y\" }\n\
+             delete Z\ndelete survives(S, Lose)\n",
+        )],
+        &[],
+    );
+    let found = places(&model, &diags);
+    assert_eq!(
+        found.iter().filter(|p| p.starts_with("NotInBase")).count(),
+        3,
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_repeated_override_or_delete_is_an_invalid_clause_at_the_second() {
+    let (model, diags) = variant(
+        "override const C1: Component = { label: \"a\", type: \"vm\", in: Z, fulfils: R }\n\
+         override const C1: Component = { label: \"b\", type: \"vm\", in: Z, fulfils: R }\n\
+         delete C2\ndelete C2\n\
+         override const Q: Role = { label: \"q2\", needs: 1 }\ndelete Q\n\
+         delete survives(S, Lose)\ndelete survives(S,   Lose)\n",
+    );
+    assert_eq!(
+        places(&model, &diags),
+        [
+            "InvalidClause m/v.infra:3:16",
+            "InvalidClause m/v.infra:5:8",
+            "InvalidClause m/v.infra:7:8",
+            "InvalidClause m/v.infra:9:8",
+        ]
+    );
+    let c1 = model.components.iter().find(|c| c.name == "C1").unwrap();
+    assert_eq!(c1.label, "a", "the first clause stands");
+}
+
+#[test]
+fn a_const_with_a_base_name_wants_override() {
+    let (model, diags) =
+        variant("const C1: Component = { label: \"a\", type: \"vm\", in: Z, fulfils: R }\n");
+    assert_eq!(
+        places(&model, &diags),
+        ["DuplicateDeclaration m/v.infra:2:7"]
+    );
+    assert!(diags[0].message.contains("override const C1"), "{diags:?}");
+    let c1 = model.components.iter().find(|c| c.name == "C1").unwrap();
+    assert_eq!(c1.label, "c1", "the base's stands");
+}
+
+#[test]
+fn a_const_after_delete_of_its_name_wants_override_too() {
+    let (model, diags) = variant(
+        "delete C1\nconst C1: Component = { label: \"a\", type: \"vm\", in: Z, fulfils: R }\n",
+    );
+    assert_eq!(
+        places(&model, &diags),
+        ["DuplicateDeclaration m/v.infra:3:7"]
+    );
+    assert!(diags[0].message.contains("override const C1"), "{diags:?}");
+    assert!(names(&model) == ["C2"], "{:?}", names(&model));
+}
+
+#[test]
+fn a_deleted_name_that_is_still_used_is_one_diagnostic_listing_every_referrer() {
+    // `R` is used by `C1`, by `C2` and by `S` (declarations), and by a check of the variant.
+    let (model, diags) = variant(
+        "delete R\n\
+         const Lose2: Scenario = { label: \"l2\", fails: [R] }\n\
+         survives(S, Lose2)\n",
+    );
+    let in_use: Vec<_> = diags
+        .iter()
+        .filter(|d| d.code == Code::DeletedInUse)
+        .collect();
+    assert_eq!(in_use.len(), 1, "one per deleted name: {diags:?}");
+    let at = model.sources.location(in_use[0].span);
+    assert_eq!((at.path.as_str(), at.line, at.col), (VARIANT_PATH, 2, 8));
+    let message = &in_use[0].message;
+    // The base places, with the name of what refers.
+    for referrer in [
+        "m/base.infra:5:",
+        "(`C1`)",
+        "m/base.infra:6:",
+        "(`C2`)",
+        "(`S`)",
+        "m/v.infra:3:",
+        "(`Lose2`)",
+    ] {
+        assert!(message.contains(referrer), "{referrer} in {message}");
+    }
+    assert!(
+        !diags.iter().any(|d| d.code == Code::UnknownReference),
+        "the use of a deleted name is not an unknown reference: {diags:?}"
+    );
+}
+
+#[test]
+fn a_check_that_names_a_deleted_name_is_a_referrer() {
+    let (model, diags) = variant("delete Lose\n");
+    assert_eq!(codes(&diags), [Code::DeletedInUse], "{diags:?}");
+    assert!(
+        diags[0].message.contains("check `survives`"),
+        "{}",
+        diags[0].message
+    );
+    assert_eq!(places(&model, &diags), ["DeletedInUse m/v.infra:2:8"]);
+}
+
+#[test]
+fn deleting_the_users_with_the_name_is_clean() {
+    let (_, diags) = variant("delete Lose\ndelete survives(S, Lose)\n");
+    assert!(diags.is_empty(), "{diags:?}");
+}
+
+#[test]
+fn a_check_is_matched_by_tokens_not_by_spaces_or_comments_and_every_copy_goes() {
+    let base = "module b\nconst Z: Zone = { label: \"z\" }\n\
+         const R: Role = { label: \"r\", needs: 1 }\n\
+         const C: Component = { label: \"c\", type: \"vm\", in: Z, fulfils: R }\n\
+         const S: Service = { label: \"s\", requires: [R] }\n\
+         const L: Scenario = { label: \"l\", fails: [Z] }\n\
+         survives(S, L)\n\
+         survives( S,  // the scenario\n   L )\n\
+         tolerates(S, 1).over(\"zone\")\n\
+         tolerates(S, 1)\n";
+    let run = |text: &str| {
+        let read = [(BASE_PATH, base)];
+        load(
+            &[(VARIANT_PATH, &format!("extends \"./base.infra\"\n{text}"))],
+            &read,
+        )
+    };
+    let (model, diags) = run("");
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(model.assertions.len(), 4, "the base has four checks");
+    // Written differently from both copies: no space, a trailing comment.
+    let (model, diags) = run("delete survives(S,L) // either\n");
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(
+        model.assertions.len(),
+        2,
+        "both copies of `survives(S, L)` are gone, the other two stay"
+    );
+    // A different call is another check.
+    let (_, diags) = run("delete tolerates(S, 1).over(\"region\")\n");
+    assert_eq!(codes(&diags), [Code::NotInBase], "{diags:?}");
+}
+
+#[test]
+fn a_variant_check_that_equals_a_base_check_is_an_addition_not_a_match() {
+    let (model, diags) = variant("survives(S, Lose)\n");
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(model.assertions.len(), 2);
+}
+
+#[test]
+fn a_missing_base_is_unknown_module_at_the_string() {
+    let (model, diags) = load(
+        &[(VARIANT_PATH, "extends \"./gone.infra\"\n")],
+        &[(BASE_PATH, BASE)],
+    );
+    assert_eq!(places(&model, &diags), ["UnknownModule m/v.infra:1:9"]);
+    assert!(diags[0].message.contains("cannot read"), "{diags:?}");
+}
+
+#[test]
+fn an_absolute_or_bare_base_is_unknown_module() {
+    for path in ["/etc/base.infra", "base.infra", "aws"] {
+        let (model, diags) = load(
+            &[(VARIANT_PATH, &format!("extends \"{path}\"\n"))],
+            &[(BASE_PATH, BASE)],
+        );
+        assert_eq!(
+            places(&model, &diags),
+            ["UnknownModule m/v.infra:1:9"],
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_library_is_not_a_base() {
+    let (model, diags) = load(
+        &[(VARIANT_PATH, "extends \"./lib.infra\"\n")],
+        &[(
+            "m/lib.infra",
+            "export interface A extends Component { type = \"vm\" }\n",
+        )],
+    );
+    assert_eq!(places(&model, &diags), ["UnknownModule m/v.infra:1:9"]);
+    assert!(diags[0].message.contains("library"), "{diags:?}");
+}
+
+#[test]
+fn a_cycle_of_extends_is_import_cycle_at_the_string_that_closes_it() {
+    let (model, diags) = load(
+        &[(VARIANT_PATH, "extends \"./b.infra\"\n")],
+        &[
+            ("m/b.infra", "extends \"./c.infra\"\n"),
+            ("m/c.infra", "extends \"./b.infra\"\n"),
+        ],
+    );
+    assert_eq!(places(&model, &diags), ["ImportCycle m/c.infra:1:9"]);
+    let (model, diags) = load(
+        &[(VARIANT_PATH, "extends \"./v.infra\"\n")],
+        &[("m/v.infra", "extends \"./v.infra\"\n")],
+    );
+    assert_eq!(places(&model, &diags), ["ImportCycle m/v.infra:1:9"]);
+}
+
+#[test]
+fn a_member_of_a_model_of_several_files_cannot_extend() {
+    let (model, diags) = load(
+        &[
+            ("d/a.infra", "extends \"./base.infra\"\n"),
+            ("d/b.infra", "const Z: Zone = { label: \"z\" }\n"),
+        ],
+        &[("d/base.infra", BASE)],
+    );
+    assert_eq!(places(&model, &diags), ["InvalidClause d/a.infra:1:9"]);
+}
+
+#[test]
+fn a_chain_applies_each_level_to_the_one_below() {
+    let mid = "extends \"./base.infra\"\n\
+               delete C2\n\
+               override const C1: Component = { label: \"mid c1\", type: \"vm\", in: Z, fulfils: R }\n\
+               const C3: Component = { label: \"c3\", type: \"vm\", in: Z, fulfils: Q }\n\
+               delete survives(S, Lose)\n";
+    let top = "extends \"./mid.infra\"\n\
+               override const C3: Component = { label: \"top c3\", type: \"vm\", in: Z, fulfils: Q }\n\
+               const C4: Component = { label: \"c4\", type: \"vm\", in: Z, fulfils: R }\n";
+    let files = [(BASE_PATH, BASE), ("m/mid.infra", mid)];
+    let (model, diags) = load(&[(VARIANT_PATH, top)], &files);
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(names(&model), ["C1", "C3", "C4"]);
+    let label = |n: &str| {
+        model
+            .components
+            .iter()
+            .find(|c| c.name == n)
+            .unwrap()
+            .label
+            .clone()
+    };
+    assert_eq!(
+        (label("C1").as_str(), label("C3").as_str()),
+        ("mid c1", "top c3")
+    );
+    assert!(
+        model.assertions.is_empty(),
+        "the base check went at the middle"
+    );
+    // A name the middle deleted is not in the base of the top.
+    let top = "extends \"./mid.infra\"\ndelete C2\n";
+    let (model, diags) = load(&[(VARIANT_PATH, top)], &files);
+    assert_eq!(places(&model, &diags), ["NotInBase m/v.infra:2:8"]);
+    // A check of the lowest file can be deleted from the top.
+    let mid_keeps = "extends \"./base.infra\"\n";
+    let top = "extends \"./mid.infra\"\ndelete survives(S, Lose)\n";
+    let (model, diags) = load(
+        &[(VARIANT_PATH, top)],
+        &[(BASE_PATH, BASE), ("m/mid.infra", mid_keeps)],
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    assert!(model.assertions.is_empty());
+}
+
+#[test]
+fn a_base_with_its_own_module_interface_and_import_comes_along() {
+    let base = "module base.m\nimport { Vm } from \"fx\"\n\
+         interface Big extends Vm {\n  sla = 99.9\n}\n\
+         const Z: Zone = { label: \"z\" }\n\
+         const R: Role = { label: \"r\", needs: 1 }\n\
+         const C: Big = { label: \"c\", in: Z, fulfils: R }\n";
+    // The variant has another `module`, and names the base's `Vm` and `Big` without importing.
+    let variant = "module other.v\nextends \"./base.infra\"\n\
+         const D: Big = { label: \"d\", in: Z, fulfils: R }\n\
+         const E: Vm = { label: \"e\", in: Z, fulfils: R }\n";
+    let (model, diags) = load(&[(VARIANT_PATH, variant)], &[(BASE_PATH, base)]);
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(names(&model), ["C", "D", "E"]);
+}
+
+#[test]
+fn the_variants_own_import_works_beside_the_base() {
+    let variant = "import { Vm } from \"fx\"\nextends \"./base.infra\"\n\
+         const D: Vm = { label: \"d\", in: Z, fulfils: R }\n";
+    let (_, diags) = load(&[(VARIANT_PATH, variant)], &[(BASE_PATH, BASE)]);
+    assert!(diags.is_empty(), "{diags:?}");
+}
+
+#[test]
+fn a_base_file_is_read_once_with_its_own_parse_errors_reported_in_it() {
+    let (model, diags) = load(
+        &[(VARIANT_PATH, "extends \"./base.infra\"\n")],
+        &[(BASE_PATH, "const A: = oops\n")],
+    );
+    let found = places(&model, &diags);
+    assert!(
+        found.iter().all(|p| p.contains("m/base.infra")),
+        "{found:?}"
+    );
+    assert!(!found.is_empty());
+}

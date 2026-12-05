@@ -12,7 +12,7 @@ use crate::model::{Model, RefTarget};
 use infracle_syntax::{
     self as syntax, Arg, Const, Delete, DeleteTarget, Extends, FileId, Item, Span, Tok,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// A name `delete` removed, and the places that still use it.
 pub(super) struct Deleted {
@@ -65,6 +65,8 @@ struct Touched {
     deleted: HashSet<String>,
     /// The checks `delete` removed, as tokens.
     checks: Vec<Vec<Tok>>,
+    /// The name of each declaration the base had before this file's clauses.
+    originals: HashMap<String, Span>,
 }
 
 impl Resolver {
@@ -193,7 +195,17 @@ impl Resolver {
                 _ => None,
             })
             .collect();
-        let mut touched = Touched::default();
+        let mut touched = Touched {
+            originals: base
+                .iter()
+                .flat_map(|(_, f)| &f.items)
+                .filter_map(|item| match item {
+                    Item::Const(c) => Some((c.id.name.clone(), c.id.span)),
+                    _ => None,
+                })
+                .collect(),
+            ..Touched::default()
+        };
         let mut own = Vec::new();
         for item in std::mem::take(&mut file.items) {
             match item {
@@ -303,7 +315,7 @@ impl Resolver {
                     .chain(p.chain.iter().flat_map(|c| &c.args))
                 {
                     if let Arg::Ident(id) = arg {
-                        if let Some((_, _, decl)) = find_const(base, &id.name) {
+                        if let Some(&decl) = touched.originals.get(&id.name) {
                             self.refer(id.span, RefTarget::Decl(decl));
                         }
                     }

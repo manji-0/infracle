@@ -15,7 +15,7 @@
 - 時間は `45m` のように、数値の直後に単位 (`s`、`m`、`h`、`d`) を空白なしで続けた 1 語です。引用符は付けません。
 - 真偽は `true` と `false` です。
 
-`module a.b` はファイルにつき 1 つまで書けます。`import { A, B } from "aws"` は組み込みモジュールの型を、`import { A } from "./lib/x.infra"` は利用者のライブラリの型を取り込みます。[`import`](#import-と組み込みモジュール) に書きます。複数ファイルのモデルは、ディレクトリを渡して読み込みます。ディレクトリ内の `.infra` ファイルのうち、`export interface` を持たないものは、パスの順に 1 つのモデルへ結合されます。別ファイルの `const` を参照するには、同じディレクトリに置きます。`export interface` を持つファイルは[ライブラリ](#ライブラリ)で、モデルのメンバーにならず、`import` されたときにだけ読まれます。
+1 つのファイルは、別のモデルの変種にもできます ([`extends`](#extendsoverridedelete))。`module a.b` はファイルにつき 1 つまで書けます。`import { A, B } from "aws"` は組み込みモジュールの型を、`import { A } from "./lib/x.infra"` は利用者のライブラリの型を取り込みます。[`import`](#import-と組み込みモジュール) に書きます。複数ファイルのモデルは、ディレクトリを渡して読み込みます。ディレクトリ内の `.infra` ファイルのうち、`export interface` を持たないものは、パスの順に 1 つのモデルへ結合されます。別ファイルの `const` を参照するには、同じディレクトリに置きます。`export interface` を持つファイルは[ライブラリ](#ライブラリ)で、モデルのメンバーにならず、`import` されたときにだけ読まれます。
 
 ## 型と宣言
 
@@ -183,6 +183,40 @@ const Db1: Rdbms = { label: "DB (1a)", mtbf: 2000h, in: Az1 }
 - 型の同一性は、ライブラリの正規化したパスと名前の組です。同じライブラリを 2 つの経路で `import` しても 1 回だけ読み、同じ型になります。違うライブラリ (または組み込みモジュール) の同じ名前を 1 つのモデルに取り込むと `NameOverlap` です。
 - `import` がたどる先が自分に戻ると `ImportCycle` で、位置は閉路を閉じた `import` の文字列です。ファイルがない、読めない、ライブラリでない、のどれも `UnknownModule` で、メッセージで理由を分けます。
 - `import` の効く範囲は、組み込みモジュールと同じくモデル全体です。ライブラリそのものを渡すと、そのライブラリを解決して診断を出します。メンバーがないので、分析するものはサービスのないモデルと同じです。
+
+### `extends`、`override`、`delete`
+
+<!-- derived-from ./variants.md#書き方 -->
+<!-- constrained-by ./variants.md#誤り -->
+
+`extends "./base.infra"` は、このファイルを、そのパスのモデルの変種にします。もとのモデルの宣言と検査をすべて受け継ぎ、変種に書いた `override` と `delete` を当て、変種の `const` と検査を足した全体を 1 つのモデルとして解決します。設計は [variants.md](./variants.md) にあります。
+
+```text
+module shop.checkout_fixed
+extends "../checkout/checkout.infra"
+
+override const NatA: Component = { label: "NAT gateway (1a)", type: "nat", in: Az1, fulfils: EgressA }
+const EgressA: Role = { label: "外向き通信 (1a)", needs: 1 }
+
+delete Egress
+delete meetsRto(Checkout, LoseApps)
+```
+
+- `extends` は 1 つのファイルに 1 つで、`module` と `import` のあと、最初の宣言より前に書きます。2 つ書いたり、宣言のあとに書いたりすると構文の誤り (`Syntax`) です。パスの規則は利用者モジュールの `import` と同じで、`./` か `../` で始まり、`.infra` まで書きます。もとがさらに `extends` を持てば、連鎖をたどります。
+- `override const X: T = { ... }` は、もとのモデルの宣言 `X` を置き換えます。項目は混ぜず、書いた本体が新しい本体のすべてです。型 `T` はもとと違ってもかまいません。置き換えた宣言は、もとの位置に残ります。
+- `delete X` は、もとのモデルの宣言 `X` (`Property` を含む `const`) を取り除きます。`delete <検査>` は、もとのモデルの検査の呼び出しを、空白とコメントを除いた字句の一致で取り除き、同じ検査が 2 つ以上あればすべて取り除きます。
+- そのほかの `const` と検査は、もとのモデルのあとに足されます。もとのモデルの `module`、`import`、`interface` も受け継ぎます。
+- `override` と `delete` は、文の先頭でだけ予約語です。項目名は `delete` でもかまいません。
+- 変種もとのモデルも、ファイル 1 つのモデルです。`MODEL` のあるディレクトリのメンバーが `extends` を書くと `InvalidClause` です。
+
+| 誤り | 診断 | 位置 |
+|---|---|---|
+| `override` か `delete` の名前、`delete` の検査が、もとのモデルにない。`extends` のないファイルに `override` か `delete` がある。`interface` の名前を指す | `NotInBase` | `override` か `delete` の対象 |
+| 同じ名前や同じ検査に、`override` か `delete` を 2 回書いた | `InvalidClause` | 2 回目 |
+| `override` を付けずに、もとのモデルと同じ名前を宣言した (`delete X` のあとの `const X` を含む) | `DuplicateDeclaration` | 変種の名前 |
+| 取り除いた名前を、残った宣言か検査がまだ参照している | `DeletedInUse` (参照している側の場所と名前をすべて挙げる) | `delete` の名前 |
+| もとのファイルがない、読めない、ライブラリである | `UnknownModule` | `extends` の文字列 |
+| `extends` をたどると自分に戻る | `ImportCycle` | 閉路を閉じた `extends` の文字列 |
 
 ## 関係の項目
 
@@ -453,12 +487,14 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `OldForm` | エラー | 古い形。古い宣言の語 (`domain`、`component`、`role`、`service`、`scenario`、`profile`、`property`) で始まる行、`import aws`、`from` 項目、古い検査名 (`meets_rto` など)、snake_case の項目名 (`max_repair` など)、引用符のない階層名 `.over(zone)`。メッセージが新しい形を示す。1 つの誤りに 1 つだけ出す |
 | `UnknownKind` | エラー | 組み込みモジュールに `module` と `export interface` 以外の項目がある |
 | `UnknownClause` | エラー | 型に許されない項目 |
-| `InvalidClause` | エラー | 経路表のキーが、そのネットワーク自身かその祖先 (ローカル経路は上書きできない)、`between` の名前が 2 つでない、同じ名前が `between` の並びか経路表に 2 回ある、経路表の形が誤り、`partOf` に 2 つ以上、`default` という名前のネットワーク、同じ `terraform` のアドレスを 2 つ目の宣言に書いた、項目の値が型に合わない、`asOf` が日付でない、既定値と制約の両方を持つ項目、関係の項目の既定値、宣言に書いた `level`、`export` を組み込みモジュールの外で使った `interface`、項目が重複している、`mode: "failover"` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meetsRto`、`rpo` のないサービスへの `meetsRpo`、`mode: "failover"` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication: "async"` でないロールの `maxLag`、`replication` のないロールへの `backsUp` または `corrupts`、`corrupts` のないシナリオの `maxDetection`、関係の項目の並びの中の重複、引用符で囲んだ時間、引用符のない語の文字列、`allowsAll: true` と `allows` の両方を書いたファイアウォール、経路のホップになった `forwardsTo` を持つ部品 (位置はそのホップ)、`.from` を 2 回書いた `resistsCompromise`、`forwardsTo` のない部品の `keepsSource` か `passthrough`、`keepsSource: true` と `passthrough: true` の両方を書いた部品 |
+| `InvalidClause` | エラー | 経路表のキーが、そのネットワーク自身かその祖先 (ローカル経路は上書きできない)、`between` の名前が 2 つでない、同じ名前が `between` の並びか経路表に 2 回ある、経路表の形が誤り、`partOf` に 2 つ以上、`default` という名前のネットワーク、同じ `terraform` のアドレスを 2 つ目の宣言に書いた、項目の値が型に合わない、`asOf` が日付でない、既定値と制約の両方を持つ項目、関係の項目の既定値、宣言に書いた `level`、`export` を組み込みモジュールの外で使った `interface`、`override` か `delete` の重複、`MODEL` のあるディレクトリのメンバーの `extends`、項目が重複している、`mode: "failover"` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meetsRto`、`rpo` のないサービスへの `meetsRpo`、`mode: "failover"` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication: "async"` でないロールの `maxLag`、`replication` のないロールへの `backsUp` または `corrupts`、`corrupts` のないシナリオの `maxDetection`、関係の項目の並びの中の重複、引用符で囲んだ時間、引用符のない語の文字列、`allowsAll: true` と `allows` の両方を書いたファイアウォール、経路のホップになった `forwardsTo` を持つ部品 (位置はそのホップ)、`.from` を 2 回書いた `resistsCompromise`、`forwardsTo` のない部品の `keepsSource` か `passthrough`、`keepsSource: true` と `passthrough: true` の両方を書いた部品 |
 | `UnknownPredicate` | エラー | 検査または性質の形の名前がない。項目になった関係の述語 (`within`、`placed`、`fulfils` など) を含む。メッセージが使える名前を示す |
 | `UnknownMethod` | エラー | 検査にないチェーンメソッド |
 | `UnknownReference` | エラー | 宣言のない名前 (関係の項目の並びの名前を含む)、型の名前がない型注釈と `extends`、その階層を持つドメインがない `.over("level")`、モジュールにない `import` の名前 |
-| `UnknownModule` | エラー | `import` が組み込みモジュールにない名前を指す、またはライブラリのパスが絶対パス、読めない、ライブラリでない。位置はモジュールの文字列 |
-| `ImportCycle` | エラー | ライブラリの `import` が、たどると自分に戻る。位置は閉路を閉じた `import` の文字列 |
+| `UnknownModule` | エラー | `import` が組み込みモジュールにない名前を指す、またはライブラリのパスが絶対パス、読めない、ライブラリでない。位置はモジュールの文字列。`extends` のもとのファイルがない、読めない、ライブラリである、パスでないときも出し、位置は `extends` の文字列 |
+| `ImportCycle` | エラー | ライブラリの `import` が、たどると自分に戻る。位置は閉路を閉じた `import` の文字列。`extends` がたどると自分に戻るときも出し、位置は閉路を閉じた `extends` の文字列 |
+| `NotInBase` | エラー | `override` か `delete` が、もとのモデルにない名前か検査を指す。`extends` のないファイルの `override` か `delete`。位置は `override` か `delete` の対象 |
+| `DeletedInUse` | エラー | `delete` で取り除いた名前を、残った宣言か検査がまだ参照している。参照している側の場所と名前をすべて挙げる。位置は `delete` の名前。名前ごとに 1 つ |
 | `NameOverlap` | エラー | 宣言や `interface` の名前が組み込みの型の名前と同じ、`import` した名前が別の型、宣言、別の `import` と重なる |
 | `ConstraintViolation` | エラー | 宣言の値が `interface` の制約に反する、`interface` の既定値が制約に反する、子の `interface` が親の制約を緩める。型から受け継いだ値の誤りは、型の注釈の位置に出る |
 | `TypeMismatch` | エラー | 関係の項目の参照先の型が、制約 (`in: Zone` など) の型でも、それを extends した型でもない |
@@ -467,7 +503,7 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `WrongKind` | エラー | 引数、または関係の項目の並びの名前が指すノードの種類が合わない。経路表のキーがネットワークでない、ホップがコンポーネントでも回線でもない、`guardedBy` にファイアウォールでないもの、`forwardsTo` にロールでないもの、`allows` にファイアウォール、部品、ネットワークのどれでもないもの、`deliversTo` にロールでないもの、`senders` に部品でもロールでもないもの、`resistsCompromise` の `n` が整数でない、を含む |
 | `NoAttackerOrigin` | エラー | `.from` を省いた `resistsCompromise` があり、`Internet` という名前のネットワークがない。位置はその検査 |
 | `BadArity` | エラー | 引数の数が合わない |
-| `DuplicateDeclaration` | エラー | 同じ名前を 2 度宣言した。`interface` と `const` の名前の重なりと、ファイルをまたぐ場合も含む |
+| `DuplicateDeclaration` | エラー | 同じ名前を 2 度宣言した。`interface` と `const` の名前の重なりと、ファイルをまたぐ場合も含む。`override` を付けずにもとのモデルの名前を宣言した場合は、メッセージが `override const` と書くよう案内する |
 | `RequiresCycle` | エラー | `requires`、メンバー、`in` をたどる依存の閉路。`A -> B -> A` と経路を出す |
 | `WithinCycle` | エラー | ドメインの `in` だけの閉路 |
 | `Unreachable` | エラー | 接続に道が 1 本もない。メッセージは、経路が尽きたネットワークと宛先を、名前順に挙げる |

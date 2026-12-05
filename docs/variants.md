@@ -155,3 +155,30 @@ checkout-fixed.infra:14:8: error[DeletedInUse]: `Egress` is deleted, but checkou
 - ディレクトリのモデルを、変種やもとのモデルにすること。
 
 この 3 つは、あとで覆せる既定の選択です。
+
+## 実装の状態
+
+段 B1 は実装済みです。B2 (言語サーバーの `extends` への診断と、名前の変更が変種まで届くこと) はまだです。
+
+- 構文は `File.extends` (`Extends`: パスと文字列の位置)、`Const.overrides`、`Item::Delete` (`DeleteTarget::Name` か `DeleteTarget::Check`) です。`override const` の `Const.span` は `override` から始まります。`override`、`delete`、`extends` が文の先頭の語になるのは、`override` と `delete` の次が名前、`extends` の次が文字列のときだけです。項目名の `delete: true` は今までどおり読めます。`extends` は `module` と `import` のあと、最初の宣言より前に書き、`extends` のあとの `module` と `import` も構文の誤りです。
+- 組み立ては `resolve/variants.rs` です。`load_reading` が、ライブラリを分けたあとのメンバーに `assemble` を当てます。もとのファイルは、ライブラリと同じ読み手 (`Reader`) で読み、同じ規則で正規化したパスの `FileId` で `SourceMap` に入ります。項目は元のファイルの `FileId` と位置を持ったままです。もとのファイルは `Model.base_files` に残ります。
+- 解決する側は、組み立ての結果を、ファイルの並び (もと、変種) として読みます。`const` の宣言の順は `Model.declaration_order` に記録し、図の並べ替え (`placement`、`network`) は、ファイルの番号と位置ではなく `Model::declared_at` を使います。差し替えた宣言が、もとの位置に並ぶためです。
+- 参照する名前は、`args.rs` の `node` 1 か所で引くので、取り除いた名前はそこで `UnknownReference` の代わりに、参照の位置と、参照する側 (宣言の名前か、検査の名前) を集めます。最後に名前ごとに 1 つの `DeletedInUse` を出します。参照する側が複数あれば、位置の順にすべて挙げます。
+- `Ref` は、`delete X` の `X` と `override const X` の `X` が、もとの宣言の名前を指す形で記録します。`delete` する検査の引数の名前も、もとの宣言を指します。`override const X` の名前には、もとの宣言を指す `Ref` を、宣言自身の `Ref` より先に置きます。定義へ移動は、先の `Ref` を取ります。
+- 言語サーバーは、`extends` を持つファイルを 1 つのファイルのモデルとして今のまま解決し、読み手が開いているバッファ、なければディスクを返します。変種のモデルが読んだもとのファイルの位置の診断は、B1 ではどこにも出しません。もとのファイルのバッファには、もとのモデルを開いたときの診断だけが出ます。
+
+### 設計で補った点
+
+この文書に書いていなかったことを、次のように決めました。どれも、あとで覆せる既定の選択です。
+
+- `MODEL` のあるディレクトリのメンバーかどうかは、読み込む側のファイルの数で決めます。モデルのメンバーが 2 つ以上あるとき、`extends` は `InvalidClause` です。`MODEL` のあるディレクトリに `.infra` が 1 つしかないときは、ファイル 1 つのモデルと区別できず、変種として読みます。
+- `extends` の先が `./` か `../` で始まらない文字列 (`"aws"` や `"base.infra"`) は、絶対パスと同じく `UnknownModule` です。
+- もとのファイルが読めない、ライブラリである、閉路になるなど、もとが作れないときは、その変種の `override const` を普通の `const` として読み、`delete` を捨てます。誤りは `extends` の 1 つだけで、`NotInBase` は続けて出しません。
+- `override` が `NotInBase` のときも、その `const` は残します。そうしないと、その名前を使う宣言が続けて `UnknownReference` になります。
+- `override` か `delete` を同じ名前に 2 回書くと、2 回目を捨てます。`override` のあとの `delete` も、`delete` のあとの `override` も 2 回目です。
+- 名前が `interface` のものを `override` か `delete` すると、`NotInBase` で、メッセージが「`interface` は対象にならない」と言います。
+- `const X` が `DuplicateDeclaration` のとき、その `const` は捨てます。もとの `X` が残ります (`delete X` のあとなら、`X` はなくなります)。
+- `delete X` のあとの `const X` の規則は、同じファイルの中だけです。連鎖の途中のファイルが取り除いた名前は、上のファイルから見ればもとのモデルにない名前で、`const X` で宣言できます。
+- `DeletedInUse` の参照する側は、宣言なら `` `NatA` ``、検査なら ``check `meetsRto` `` と書きます。場所は、`path:line:col` です。
+- `delete <検査>` は、もとのモデルの連鎖のすべてのファイルの検査を探します。同じ変種が足した検査は、取り除く対象に入りません。
+

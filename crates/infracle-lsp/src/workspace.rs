@@ -211,6 +211,12 @@ impl Workspace {
                 if self.homes.get(path).is_some_and(|home| home != scope) {
                     continue;
                 }
+                // A variant's model reads its base as a source. What is wrong there is not
+                // shown in the base's own buffer: the base is its own model (docs/variants.md,
+                // stage B2 puts it on the `extends` line).
+                if resolved.model.base_files.contains(&id) {
+                    continue;
+                }
                 files
                     .entry(path.to_string())
                     .or_insert_with(|| lsp_diagnostics(resolved, id, self.encoding));
