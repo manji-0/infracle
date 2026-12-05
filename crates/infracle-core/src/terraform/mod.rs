@@ -10,6 +10,7 @@ mod build;
 mod cloudflare;
 mod drift;
 mod gcp;
+mod gcp_security;
 mod hybrid;
 mod registry;
 mod render;

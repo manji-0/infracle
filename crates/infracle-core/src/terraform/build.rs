@@ -69,8 +69,9 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
             }
         }
     }
-    // The security groups and what they guard, once everything they name is declared.
-    security::aws(&mut pass);
+    // The security groups and firewall rules and what they guard, once everything they name is
+    // declared.
+    security::run(&mut pass);
     Ok(pass.finish(state))
 }
 
@@ -178,12 +179,13 @@ pub struct Pass<'a> {
     proxies: BTreeSet<Address>,
     /// The origins of Cloudflare roles that are no resource of the state, declared last.
     pub(super) origins: Origins,
-    /// The firewalls and the external sources of S2a, declared after the origins.
+    /// The firewalls, the implied denies and the external sources of S2a and S2b, declared
+    /// after the origins.
     security: Vec<Decl>,
-    /// The notes of S2a, written after every other.
+    /// The notes of S2a and S2b, written after every other.
     security_notes: Vec<String>,
-    /// The declarations whose `guardedBy` `drift` compares, and the load balancers whose
-    /// `forwardsTo` and `keepsSource` it compares.
+    /// The declarations whose `guardedBy` `drift` compares, and the load balancers and
+    /// forwarding rules whose `forwardsTo`, `keepsSource` and `passthrough` it compares.
     guarded: BTreeSet<Address>,
     relays: BTreeSet<Address>,
 }
@@ -272,7 +274,8 @@ impl<'a> Pass<'a> {
         self.guarded.insert(r.address.clone());
     }
 
-    /// Records that `drift` compares the `forwardsTo` and `keepsSource` of the load balancer `r`.
+    /// Records that `drift` compares the `forwardsTo`, `keepsSource` and `passthrough` of the load
+    /// balancer `r`.
     pub(super) fn compare_relay(&mut self, r: &Resource) {
         self.relays.insert(r.address.clone());
     }
@@ -290,28 +293,30 @@ impl<'a> Pass<'a> {
         });
     }
 
-    /// Declares a component no resource backs after every other declaration: an external
-    /// source.
+    /// Declares what no resource backs after every other declaration: an external source, an
+    /// implied deny. Returns the name of the declaration.
     pub(super) fn declare_security_identity(
         &mut self,
         identity: Identity,
         base: String,
+        ty: Ty,
         label: String,
         fields: Vec<Field>,
-    ) {
+    ) -> DeclName {
         let name = self.names.claim(base);
         self.security.push(Decl {
-            name,
-            ty: Ty::Component,
+            name: name.clone(),
+            ty,
             label,
             identity,
             fields,
         });
+        name
     }
 
-    /// The notes of S2a, which follow every other note.
+    /// The notes of the security (S2a, then S2b), which follow every other note.
     pub(super) fn security_notes(&mut self, notes: Vec<String>) {
-        self.security_notes = notes;
+        self.security_notes.extend(notes);
     }
 
     /// Writes what the generator left out of the file, and why.

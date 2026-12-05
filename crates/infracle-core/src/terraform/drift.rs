@@ -15,6 +15,7 @@
 
 use super::build::{build, BuildError};
 use super::cloudflare::normal;
+use super::gcp_security::implied_deny_label;
 use super::skeleton::{Decl, Identity, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty};
 use super::state::{Address, State};
 use crate::diag::Code;
@@ -22,6 +23,9 @@ use crate::ids::{ComponentId, FirewallId, LinkId, NetworkId, RoleId};
 use crate::model::{Hop, Model, RouteKey as ModelRouteKey, Source, Target as Required};
 use infracle_syntax::Span;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The resource type of a Google Cloud VPC firewall rule.
+const GCP_FIREWALL: &str = "google_compute_firewall";
 
 /// One difference between a model and a state. `span` is the declaration of the model, or
 /// none for a resource the model does not declare.
@@ -86,9 +90,9 @@ struct View {
     /// For a role: the firewalls of the `guardedBy` of the members no resource backs. `None`
     /// when not compared.
     member_guarded: Option<BTreeSet<String>>,
-    /// For a load balancer: the roles of `forwardsTo` by key, and `keepsSource`. `None` when not
-    /// compared.
-    relay: Option<(BTreeSet<String>, bool)>,
+    /// For a load balancer: the roles of `forwardsTo` by key, `keepsSource` and `passthrough`.
+    /// `None` when not compared.
+    relay: Option<(BTreeSet<String>, bool, bool)>,
 }
 
 impl View {
@@ -125,7 +129,7 @@ impl View {
         {
             keep(keys);
         }
-        if let Some((roles, _)) = &mut self.relay {
+        if let Some((roles, _, _)) = &mut self.relay {
             keep(roles);
         }
         self.routes.retain(|key, _| match key {
@@ -323,8 +327,8 @@ impl View {
                 }
             }
         }
-        if let Some((roles, keeps)) = &state.relay {
-            let (found, found_keeps) = self.relay.clone().unwrap_or_default();
+        if let Some((roles, keeps, passthrough)) = &state.relay {
+            let (found, found_keeps, found_passthrough) = self.relay.clone().unwrap_or_default();
             if &found != roles {
                 out.push(format!(
                     "forwardsTo: model {}, state {}",
@@ -334,6 +338,11 @@ impl View {
             }
             if found_keeps != *keeps {
                 out.push(format!("keepsSource: model {found_keeps}, state {keeps}"));
+            }
+            if found_passthrough != *passthrough {
+                out.push(format!(
+                    "passthrough: model {found_passthrough}, state {passthrough}"
+                ));
             }
         }
         out
@@ -361,6 +370,9 @@ fn identity_key(identity: &Identity) -> String {
         Identity::Member { role, primary } => {
             format!("{role} ({})", if *primary { "primary" } else { "standby" })
         }
+        // The label the generator gives it: a model compares a firewall with no address by its
+        // label.
+        Identity::ImpliedDeny(network) => implied_deny_label(network),
         other => format!("{other:?}"),
     }
 }
@@ -506,15 +518,18 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
     let address_keys = |addresses: Vec<&Address>| -> BTreeSet<String> {
         addresses.into_iter().map(|a| a.to_string()).collect()
     };
+    let identity_keys = |identities: Vec<&Identity>| -> BTreeSet<String> {
+        identities.into_iter().map(identity_key).collect()
+    };
     let guarded_resource = decl.address().filter(|a| skeleton.guarded.contains(*a));
     let (guarded, member_guarded) = match (guarded_resource, decl.ty.kind()) {
-        (Some(_), Kind::Component) => (Some(address_keys(decl.guarded_by())), None),
+        (Some(_), Kind::Component) => (Some(identity_keys(decl.guarded_by())), None),
         (Some(role), Kind::Role) => (
             None,
             Some(
                 skeleton
                     .parts_of(role)
-                    .flat_map(|d| address_keys(d.guarded_by()))
+                    .flat_map(|d| identity_keys(d.guarded_by()))
                     .collect(),
             ),
         ),
@@ -524,8 +539,8 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         .address()
         .filter(|a| skeleton.relays.contains(*a))
         .map(|_| {
-            let (roles, keeps) = decl.relay();
-            (address_keys(roles), keeps)
+            let (roles, keeps, passthrough) = decl.relay();
+            (address_keys(roles), keeps, passthrough)
         });
     let allows = (decl.ty == Ty::Firewall).then(|| {
         let (all, sources) = decl.allows();
@@ -724,6 +739,7 @@ impl ModelView<'_> {
             relay: Some((
                 c.forwards_to.iter().map(|r| self.role_key(*r)).collect(),
                 c.keeps_source,
+                c.passthrough,
             )),
             ..View::default()
         }
@@ -917,6 +933,22 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         .map(|t| t.address.clone())
         .collect();
 
+    // The firewalls of a model that checks the security whose rule the state has but makes no
+    // `Firewall` of: disabled, a deny rule, or an egress rule (docs/compromise.md, S2b). Each is
+    // a `DriftKind`, and, as a firewall the state does not have, no reference to it is compared.
+    let no_firewall: BTreeSet<Address> = tracked
+        .iter()
+        .filter(|t| security && t.kind == Kind::Firewall && !missing.contains(&t.address))
+        .filter(|t| {
+            state
+                .get(&t.address)
+                .is_some_and(|r| r.tf_type == GCP_FIREWALL)
+                && skeleton.decl(&t.address).is_none()
+        })
+        .map(|t| t.address.clone())
+        .collect();
+    let apart: BTreeSet<Address> = &missing | &no_firewall;
+
     let written: BTreeSet<&Address> = tracked.iter().map(|t| &t.address).collect();
     // The resources of a declaring type that no declaration writes. The model cannot name
     // them, so a reference to one from a resource that is written is not a difference.
@@ -951,6 +983,18 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         // compare it with. A DNS record and a load balancer are the exceptions: the role of one
         // the state makes none for says traffic goes through Cloudflare when it no longer does.
         let Some(decl) = skeleton.decl(&t.address).filter(compared) else {
+            if no_firewall.contains(&t.address) {
+                findings.push(Finding {
+                    code: Code::DriftKind,
+                    span: Some(t.span),
+                    message: format!(
+                        "`{}` is a firewall, but the state's {at} makes none: a rule is a \
+                         firewall when it is an enabled ingress rule that allows",
+                        t.name
+                    ),
+                });
+                continue;
+            }
             let why = match state.get(&t.address).map(|r| r.tf_type.as_str()) {
                 Some("cloudflare_dns_record") => Some(
                     "a record is a role when Cloudflare proxies it (type A, AAAA or CNAME), it \
@@ -995,7 +1039,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         if !security {
             expected = expected.without_security();
         }
-        let differences = t.view.clone().without(&missing).differences(&expected);
+        let differences = t.view.clone().without(&apart).differences(&expected);
         if !differences.is_empty() {
             findings.push(Finding {
                 code: Code::DriftMismatch,

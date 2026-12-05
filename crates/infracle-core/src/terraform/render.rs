@@ -178,7 +178,7 @@ fn field(field: &Field, names: &Names) -> Option<String> {
             "guardedBy: [{}]",
             groups
                 .iter()
-                .map(|g| names.resource(g))
+                .map(|g| names.of_identity(g.clone()))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -191,6 +191,7 @@ fn field(field: &Field, names: &Names) -> Option<String> {
                 .join(", ")
         ),
         Field::KeepsSource => "keepsSource: true".to_string(),
+        Field::Passthrough => "passthrough: true".to_string(),
         Field::AllowsAll => "allowsAll: true".to_string(),
         // By name, each once: the state does not keep the order of a group's rules.
         Field::Allows(sources) => {

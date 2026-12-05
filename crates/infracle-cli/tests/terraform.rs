@@ -1477,7 +1477,10 @@ fn gshop_state() -> Value {
 #[test]
 fn import_of_the_gcp_state_makes_the_declarations_the_prototype_makes() {
     // Three notes: the tagged route, the typical switchover, the managed group's instances.
-    assert_matches_prototype(gshop_state_path(), "gshop.gcp_import.txt", 19, 3, &[]);
+    // Then S2b's additions (docs/compromise.md, S2b, 既存の出力), which the S2b prototype adds to
+    // the T3 prototype's output: the two forwarding rules' `forwardsTo`, and a note for each
+    // instance, whose network has no firewall rule in the state.
+    assert_matches_prototype(gshop_state_path(), "gshop.gfw_import.txt", 19, 6, &[]);
 }
 
 /// Regenerate it with
@@ -1514,7 +1517,8 @@ fn the_gcp_declarations_are_typed_with_the_gcp_presets_and_the_global_ones_sit_n
     assert_eq!(
         decl_line(&out, "GlobalForwardingRuleApp"),
         "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", \
-         scope: \"global\", attaches: [Internet, SubnetworkApp], terraform: \"google_compute_global_forwarding_rule.app\" }"
+         scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp], \
+         terraform: \"google_compute_global_forwarding_rule.app\" }"
     );
     // A zone's region is its name without the last `-<letter>`; the instances have no region.
     assert_eq!(

@@ -141,6 +141,20 @@ impl Attrs {
         self.0.is_empty()
     }
 
+    /// Whether the attribute is set to something: a non-empty text, list or object, `true`, or
+    /// a number other than zero. The provider writes an unset list as `null` or as `[]`, and an
+    /// unset flag as `null` or `false`; both read as not set.
+    pub fn is_set(&self, name: &str) -> bool {
+        match self.0.get(name) {
+            None => false,
+            Some(Attr::Text(t)) => !t.is_empty(),
+            Some(Attr::Flag(b)) => *b,
+            Some(Attr::Int(n)) => *n != 0,
+            Some(Attr::List(items)) => !items.is_empty(),
+            Some(Attr::Block(b)) => !b.is_empty(),
+        }
+    }
+
     /// The nested blocks of a list-of-blocks attribute, such as a route table's `route`.
     pub fn blocks(&self, name: &str) -> Vec<&Attrs> {
         match self.0.get(name) {

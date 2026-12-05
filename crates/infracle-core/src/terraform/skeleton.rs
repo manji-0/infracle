@@ -392,13 +392,16 @@ pub enum Field {
     /// The members of a Cloudflare role. Not written (each member writes its `fulfils`);
     /// `drift` compares them, with `needs`.
     Origins(Vec<Origin>),
-    /// The security groups that guard a component, by address, in the order of their ids
-    /// (docs/compromise.md, S2a).
-    GuardedBy(Vec<Address>),
+    /// The firewalls that guard a component: the security groups in the order of their ids
+    /// (docs/compromise.md, S2a), the firewall rules of Google Cloud by name, or the implied
+    /// deny of its networks (S2b).
+    GuardedBy(Vec<Identity>),
     /// The target groups a load balancer forwards to, as roles, in the order found.
     ForwardsTo(Vec<Address>),
     /// `keepsSource: true`: a Network Load Balancer that keeps the client's address.
     KeepsSource,
+    /// `passthrough: true`: a GCP passthrough Network Load Balancer (docs/compromise.md, S2b).
+    Passthrough,
     /// `allowsAll: true`: a group that allows every source.
     AllowsAll,
     /// The sources a group allows. Written by name, each once.
@@ -431,6 +434,10 @@ pub enum Identity {
     /// A source outside the model that a security group allows, by the CIDR the rule writes
     /// (docs/compromise.md, S2a).
     External(String),
+    /// The firewall that refuses every connection to the instances of the network `network`
+    /// that no rule of the state admits: the implied deny of a VPC network (docs/compromise.md,
+    /// S2b).
+    ImpliedDeny(Address),
     /// The primary or the standby of the role `role`, as a source a security group allows: the
     /// declaration whose identity is [`Identity::Part`].
     Member {
@@ -538,7 +545,7 @@ impl Decl {
     }
 
     /// The security groups that guard it, when it writes `guardedBy`.
-    pub fn guarded_by(&self) -> Vec<&Address> {
+    pub fn guarded_by(&self) -> Vec<&Identity> {
         self.fields
             .iter()
             .filter_map(|f| match f {
@@ -549,8 +556,9 @@ impl Decl {
             .collect()
     }
 
-    /// The roles a load balancer forwards to, and whether it keeps the source.
-    pub fn relay(&self) -> (Vec<&Address>, bool) {
+    /// The roles a load balancer forwards to, whether it keeps the source, and whether it passes
+    /// it through.
+    pub fn relay(&self) -> (Vec<&Address>, bool, bool) {
         let roles = self
             .fields
             .iter()
@@ -560,7 +568,11 @@ impl Decl {
             })
             .flatten()
             .collect();
-        (roles, self.fields.contains(&Field::KeepsSource))
+        (
+            roles,
+            self.fields.contains(&Field::KeepsSource),
+            self.fields.contains(&Field::Passthrough),
+        )
     }
 
     /// For a firewall: whether it allows every source, and the sources it allows.
@@ -613,7 +625,8 @@ pub struct Skeleton {
     /// The resources whose `guardedBy` `drift` compares: the instances, the load balancers and
     /// the databases (the parts of a Multi-AZ one, at its role).
     pub guarded: BTreeSet<Address>,
-    /// The load balancers, whose `forwardsTo` and `keepsSource` `drift` compares.
+    /// The load balancers and forwarding rules, whose `forwardsTo`, `keepsSource` and
+    /// `passthrough` `drift` compares.
     pub relays: BTreeSet<Address>,
 }
 
