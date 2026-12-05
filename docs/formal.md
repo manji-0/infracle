@@ -337,6 +337,8 @@ R(r) = min_{B ∈ usable(r)} (T(B) + maxRestore(B))
 | `T_free > rto` | unmet (`RecoversLate`) |
 | それ以外 | `not decided` (`RepairUnbounded`) |
 
+上限のある事象は、どちらの評価でも `maxRepair` ちょうどで戻るとします。met は「上限のある事象がそれより早く戻っても、上限のない入力がどの値でも、目標までに戻る」ことを保証します。unmet は「上限のある事象が上限いっぱいかかると、上限のない入力がすべて 0 でも目標を超える」ことで、目標を保証できないという意味です。上限のある事象が早く戻れば間に合うこともあるので、「必ず超える」という意味ではありません。
+
 **手順と頼る性質。** `Solver::solve` が、ノードごとにメモをとって表を再帰的に評価します。復元が自分を待つ切断に頼った結果は、メモに残しません。判定が正しいのは、`T` がすべての `ρ(b)` と `maxRestore(B)` について単調なときです。単調なら、上限のない入力のどの値でも `T_free ≤ T ≤ T_bound` です。表の各行は `max`、`min`、k 番目の値、定数の加算だけでできているので、単調です。ただし「自分を待つ復元は `Never`」という切り方が単調性を壊さないことは、自明ではありません。
 
 `RepairUnbounded` が名前を出す事象は、上限のない入力が 12 個以下なら、ほかの入力の戻る側と戻らない側の分け方を全通り試し、その事象だけで判定が変わるものです。13 個以上なら、すべてを出します。
@@ -350,9 +352,11 @@ R(r) = min_{B ∈ usable(r)} (T(B) + maxRestore(B))
 **確かめと未証明のこと。**
 
 - `crates/infracle-core/tests/cross_check.rs` の `recovery_times_match_a_time_stepped_simulation_on_random_models` が、300 個のランダムなモデルで、`T_bound` と `T_free` を、時刻を進めて状態を直接評価する模擬と比べます。`prototype/rto_proto.py` がサンプルで同じ照合をします (`crates/infracle-cli/tests/oracle.rs`)。
-- 単調性と挟み込みは、計画の前の 1 回限りの確かめで、ランダムな 400 モデルと手書きの 3 モデルについて反例がありませんでした ([roadmap の前提の確かめ](./roadmap.md#前提の確かめ))。常設のテストではありません。この確かめも、上の模擬も、ネットワーク、回線、接続を含むモデルを生成しません。
-- 単調性と判定の正しさは、証明していません。F4 で、`solve` の表を写した Lean の定義の上で証明する計画です。
-- `Solver::path` が答えを返さないモデルがあります (FB)。`T` の値は正しく、出力の説明が止まりません。
+- 証明済み ([Lean の README](../proofs/lean/README.md)、`Infracle/Recovery.lean`): `solve` の表を写した時間の評価は、修理と復元のすべての入力について単調である (`Model.time_mono`)。自分を待つ復元を `Never` にする切り方を含む (`Model.solve_mono`。切るかどうかは評価中のロールの集合だけで決まり、時刻によらない)。`judge` の 3 つの判定は正しい (`Model.sandwich`、`judge_met_sound`、`judge_unmet_sound`、`judge_waiting_undecided`)。`RepairUnbounded` の事象の選び方が頼る単調性 (`Model.late_mono`)。フェイルオーバーのない部分では、`T(i) ≤ t` が「時刻 `t` に修理の済んだ事象だけで `i` が稼働する」ことと同値である (`Net.time_le_iff_up`)。
+- Lean の時刻は自然数と `Never` です。1 つのモデルの入力は有限個の有理数なので、共通の分母を掛けても順序と加算は保たれ、表の各行 (`max`、`min`、k 番目、加算) と可換です。
+- 証明していないこと: Rust のメモ (`memo`、`restored`) が、メモのない Lean の定義と同じ値を返すこと (文章で論じた)。`lost` と使えるバックアップの計算 (Lean では入力として与える)。k 番目を並べ替えで選ぶことと Lean の `kth` が等しいこと。`Cause` と説明の経路。フェイルオーバーを含むロールと構造関数のつながり。
+- 照合: `recovery.rs` のテスト `recovery_is_monotone_and_judge_is_sound` が、手書きの 3 モデルと 150 個のランダムなモデル (ネットワーク、サブネット、回線、接続を含む) で、入力を 1 つずつ上げても `T` が下がらないこと、挟み込みと判定、`Never` にする集合についての単調性を確かめます。
+- 説明の経路が止まらない不具合は FB で直しました。
 
 ## RPO
 

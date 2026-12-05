@@ -242,14 +242,15 @@ F0、FD、FB は最初に、並行して進めます。FO は FD で見つかっ
 
 ### F4 RTO の単調性と判定の正しさの証明
 
-- [ ] 依存: F0, FB
-- [ ] ファイル: `proofs/lean/Infracle/Recovery.lean`, `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/`
-- [ ] 変更: `recovery.rs` の `solve` の表 ([rto.md](./rto.md) の表と同じ) を Lean の時間の評価として定義し、次を証明する
+- [x] 依存: F0, FB
+- [x] ファイル: `proofs/lean/Infracle/Recovery.lean`, `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/`
+- [x] 変更: `recovery.rs` の `solve` の表 ([rto.md](./rto.md) の表と同じ) を Lean の時間の評価として定義し、次を証明する
   1. 時間は、各事象の修理時間と各部品の復元時間について単調である。「自分を待つ復元は到達しない (Never)」という切り方を含める
   2. `judge` の判定は正しい。上限のない入力を Never にした評価が目標以下なら、どの値でも目標以下である (met)。0 にした評価が目標を超えるなら、どの値でも超える (unmet)
-- [ ] 橋: Rust の `solve` と Lean の定義は、表の行ごとに対応させる。加えて、作業前の確かめで書いた単調性のテストを、ランダムなモデルの常設のテストにする。作業前の確かめで試していないネットワーク、リンク、フローを生成器に足す
-- [ ] 検証: `lake build` の終了コード 0。`sorry` がない。`CheckAxioms` と `axioms.txt` に足す。常設のテストが通る
-- [ ] 前提の確かめ: 単調性を、作業前にランダムなモデルで確かめる (下の[前提の確かめ](#前提の確かめ))
+- [x] 橋: Rust の `solve` と Lean の定義は、表の行ごとに対応させる。加えて、作業前の確かめで書いた単調性のテストを、ランダムなモデルの常設のテストにする。作業前の確かめで試していないネットワーク、リンク、フローを生成器に足す
+- [x] 検証: `lake build` の終了コード 0。`sorry` がない。`CheckAxioms` と `axioms.txt` に足す。常設のテストが通る
+- [x] 前提の確かめ: 単調性を、作業前にランダムなモデルで確かめる (下の[前提の確かめ](#前提の確かめ))
+- [x] 結果: `Infracle/Recovery.lean`。主定理は `Model.time_mono`、`Model.solve_mono`、`Model.sandwich`、`judge_met_sound`、`judge_unmet_sound`、`judge_waiting_undecided`、`Model.late_mono`、`Net.time_le_iff_up`。公理は `propext` と `Quot.sound` だけ。常設のテストは 210 モデル (うち 120 が接続を含む) で反例なし。`needs: 0` は検査が `InvalidClause` で弾くことを確かめた
 
 ### FO 停止の頻度で、切り替えの回数を正しく数える
 
