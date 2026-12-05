@@ -20,6 +20,21 @@ from fractions import Fraction
 TYPES = {"Domain": "domain", "Region": "domain", "Zone": "domain", "Component": "component",
          "Role": "role", "Service": "service", "Scenario": "scenario", "Property": "property"}
 LEVELS = {"Region": "region", "Zone": "zone"}
+# The fields each type may carry, under the prototype's inner names. A field outside the list
+# stops the prototype: it read nothing of it, and an oracle built on a silent skip would check
+# less than it appears to. A field here that no code of the prototype reads is carried on
+# purpose (`type`, `scope`, `rpo`, `max_lag`, `max_detection`: the Rust side judges them).
+FIELDS = {
+    "Region": {"label", "mtbf", "mttr", "estimate"},
+    "Zone": {"label", "mtbf", "mttr", "estimate", "in"},
+    "Component": {"label", "type", "scope", "sla", "estimate", "mtbf", "mttr", "max_repair", "in",
+                  "fulfils", "requires", "backup_interval", "retention", "max_restore", "backs_up"},
+    "Role": {"label", "needs", "degradedBelow", "requires", "mode", "switchover", "sla", "fencing",
+             "replication", "max_lag"},
+    "Service": {"label", "slo", "window", "rto", "rpo", "max_outages", "requires"},
+    "Scenario": {"label", "fails", "destroys", "corrupts", "max_detection"},
+    "Property": {"label", "holds"},
+}
 # The names the prototype keeps inside: the fields and checks of the earlier notation. Its
 # output is the oracle the CLI tests read, so it prints them the way it always has.
 INNER = {"maxRepair": "max_repair", "backupInterval": "backup_interval", "maxRestore": "max_restore",
@@ -97,7 +112,10 @@ def constant(t, i):
         if t[i] == ",":
             i += 1
             continue
-        name, i = INNER.get(t[i], t[i]), i + 2
+        written = t[i]
+        name, i = INNER.get(written, written), i + 2
+        if name not in FIELDS[ty]:
+            raise SystemExit(f"const {ident}: the prototype does not read the field `{written}` of a {ty}")
         v, i = value(t, i)
         if name == "holds":
             _, form_name, args, chain = v
