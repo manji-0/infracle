@@ -162,9 +162,8 @@ impl Bdd {
                 }
                 acc
             }
-            Gate::AtLeast { k, of } => self.build_at_least(c, *k as usize, of, memo)?,
-            Gate::Failover { role, members, .. } => {
-                self.build_at_least(c, c.needs(*role) as usize, members, memo)?
+            Gate::AtLeast { k, of: members } | Gate::Failover { k, members, .. } => {
+                self.build_at_least(c, *k as usize, members, memo)?
             }
         };
         memo.insert(g, r);

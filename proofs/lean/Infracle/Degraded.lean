@@ -50,6 +50,16 @@ def level {E : Type} {n : Nat} (F : E → Bool) (ρ : Fin n → Level) : Gate E 
     if k + spare ≤ count ρ .up members then .up
     else if k ≤ count ρ .degraded members then .degraded
     else .down
+  | .failover k members _ =>
+    if k ≤ count ρ .up members then .up
+    else if k ≤ count ρ .degraded members then .degraded
+    else .down
+
+/-- A failover gate reads as `atLeast k 0` in the level function. -/
+theorem level_failover {E : Type} {n : Nat} (F : E → Bool) (ρ : Fin n → Level) (k : Nat)
+    (members : List (Fin n)) (primary : Nat) :
+    level F ρ (.failover k members primary : Gate E n) = level F ρ (.atLeast k 0 members) := by
+  simp [level]
 
 /-- Without a capacity margin, `atLeast k` is the `k`-th best level among its members: it is at
 least `ℓ` exactly when at least `k` members are at least `ℓ`, for `ℓ` above `down`. -/
@@ -74,6 +84,42 @@ theorem atLeast_level_ge_iff {E : Type} {n : Nat} (F : E → Bool) (ρ : Fin n �
     · next h1 =>
       split <;> exact ⟨fun h => absurd h (by decide), fun h => absurd h h1⟩
 
+/-- The `atLeast` case of property 3. -/
+theorem degraded_le_level_iff_atLeast {E : Type} {n : Nat} (F : E → Bool)
+    (ρ : Fin n → Level) (σ : Fin n → Bool) (h : ∀ j, Level.degraded ≤ ρ j ↔ σ j = true)
+    (k spare : Nat) (members : List (Fin n)) :
+    Level.degraded ≤ (Gate.atLeast k spare members : Gate E n).level F ρ ↔
+      (Gate.atLeast k spare members : Gate E n).sf Mode.core F σ = true := by
+  have hcount : count ρ .degraded members = members.countP σ :=
+    List.countP_congr fun j _ => by simpa using h j
+  have hmono := count_up_le_count_degraded ρ members
+  simp only [level, sf, Mode.core, Mode.need, Bool.false_eq_true, ↓reduceIte,
+    decide_eq_true_eq, ← hcount]
+  split
+  · next h1 =>
+    exact ⟨fun _ => Nat.le_trans (Nat.le_trans (Nat.le_add_right k spare) h1) hmono,
+      fun _ => by decide⟩
+  · next h1 =>
+    split
+    · next h2 => exact ⟨fun _ => h2, fun _ => by decide⟩
+    · next h2 => exact ⟨fun h => absurd h (by decide), fun h => absurd h h2⟩
+
+/-- The `atLeast` case of property 4. -/
+theorem level_eq_up_iff_atLeast {E : Type} {n : Nat} (F : E → Bool)
+    (ρ : Fin n → Level) (σ : Fin n → Bool) (h : ∀ j, ρ j = Level.up ↔ σ j = true)
+    (k spare : Nat) (members : List (Fin n)) :
+    (Gate.atLeast k spare members : Gate E n).level F ρ = Level.up ↔
+      (Gate.atLeast k spare members : Gate E n).sf Mode.full F σ = true := by
+  have hcount : count ρ .up members = members.countP σ :=
+    List.countP_congr fun j _ => by simpa [Level.eq_up_iff] using h j
+  simp only [level, sf, Mode.full, Mode.need, ↓reduceIte, decide_eq_true_eq, ← hcount]
+  split
+  · next h1 => exact ⟨fun _ => h1, fun _ => rfl⟩
+  · next h1 =>
+    split
+    · next h2 => exact ⟨fun h => absurd h (by decide), fun h => absurd h h1⟩
+    · next h2 => exact ⟨fun h => absurd h (by decide), fun h => absurd h h1⟩
+
 /-- Property 3 at one gate: at least `degraded` exactly when the core function holds. -/
 theorem degraded_le_level_iff {E : Type} {n : Nat} (F : E → Bool)
     (ρ : Fin n → Level) (σ : Fin n → Bool) (h : ∀ j, Level.degraded ≤ ρ j ↔ σ j = true)
@@ -87,20 +133,10 @@ theorem degraded_le_level_iff {E : Type} {n : Nat} (F : E → Bool)
     cases hs : d.soft
     · simp [Dep.level, hs, h]
     · simp [Dep.level, hs, Level.degraded_le_softened]
-  | atLeast k spare members =>
-    have hcount : count ρ .degraded members = members.countP σ :=
-      List.countP_congr fun j _ => by simpa using h j
-    have hmono := count_up_le_count_degraded ρ members
-    simp only [level, sf, Mode.core, Mode.need, Bool.false_eq_true, ↓reduceIte,
-      decide_eq_true_eq, ← hcount]
-    split
-    · next h1 =>
-      exact ⟨fun _ => Nat.le_trans (Nat.le_trans (Nat.le_add_right k spare) h1) hmono,
-        fun _ => by decide⟩
-    · next h1 =>
-      split
-      · next h2 => exact ⟨fun _ => h2, fun _ => by decide⟩
-      · next h2 => exact ⟨fun h => absurd h (by decide), fun h => absurd h h2⟩
+  | atLeast k spare members => exact degraded_le_level_iff_atLeast F ρ σ h k spare members
+  | failover k members p =>
+    rw [level_failover, sf_failover]
+    exact degraded_le_level_iff_atLeast F ρ σ h k 0 members
 
 /-- Property 4 at one gate: exactly `up` when the full function holds. -/
 theorem level_eq_up_iff {E : Type} {n : Nat} (F : E → Bool)
@@ -115,16 +151,24 @@ theorem level_eq_up_iff {E : Type} {n : Nat} (F : E → Bool)
     cases hs : d.soft
     · simp [Dep.level, hs, ← Level.eq_up_iff, h]
     · simp [Dep.level, hs, ← Level.eq_up_iff, Level.softened_eq_up_iff, h]
-  | atLeast k spare members =>
-    have hcount : count ρ .up members = members.countP σ :=
-      List.countP_congr fun j _ => by simpa [Level.eq_up_iff] using h j
-    simp only [level, sf, Mode.full, Mode.need, ↓reduceIte, decide_eq_true_eq, ← hcount]
-    split
-    · next h1 => exact ⟨fun _ => h1, fun _ => rfl⟩
-    · next h1 =>
-      split
-      · next h2 => exact ⟨fun h => absurd h (by decide), fun h => absurd h h1⟩
-      · next h2 => exact ⟨fun h => absurd h (by decide), fun h => absurd h h1⟩
+  | atLeast k spare members => exact level_eq_up_iff_atLeast F ρ σ h k spare members
+  | failover k members p =>
+    rw [level_failover, sf_failover]
+    exact level_eq_up_iff_atLeast F ρ σ h k 0 members
+
+/-- **F3.** Statically a failover gate is `atLeast k 0` over its members: the structure function
+(in every mode) and the level agree, whatever the primary. This is why the Rust `Circuit` keeps
+`k` in the gate and no longer in a side table by role. -/
+theorem failover_static {E : Type} {n : Nat} (F : E → Bool) (k : Nat) (members : List (Fin n))
+    (primary : Nat) :
+    (∀ (md : Mode) (σ : Fin n → Bool),
+      (Gate.failover k members primary : Gate E n).sf md F σ =
+        (Gate.atLeast k 0 members : Gate E n).sf md F σ) ∧
+    (∀ ρ : Fin n → Level,
+      (Gate.failover k members primary : Gate E n).level F ρ =
+        (Gate.atLeast k 0 members : Gate E n).level F ρ) :=
+  ⟨fun md σ => sf_failover md F σ k members primary,
+   fun ρ => level_failover F ρ k members primary⟩
 
 end Gate
 
@@ -205,7 +249,8 @@ theorem sf_full_eq_sf_softHard {E : Type} {n : Nat} (F : E → Bool) (c : Circui
       | atLeast k spare members =>
         have : spare = 0 := hg
         subst this
-        simp [Gate.sf, Mode.need, Mode.full, Mode.softHard])
+        simp [Gate.sf, Mode.need, Mode.full, Mode.softHard]
+      | failover k members p => rfl)
     c hc
 
 /-- **Property 4, without capacity** (the statement before `degraded_below` is added): on a

@@ -521,6 +521,7 @@ impl<'m> Analysis<'m> {
                 role,
                 members,
                 primary,
+                ..
             } = c.gate(g)
             else {
                 continue;
