@@ -368,7 +368,12 @@ impl<'a> Solver<'a> {
     }
 
     /// Follows the causes from `start` down to the node that set its time.
-    fn path(&mut self, start: Node) -> Path {
+    ///
+    /// `solve` worked out the backup below a restore with the restoring role active, so a
+    /// member waiting on that restore counted as never back. The walk asks again in the same
+    /// context; outside it, a tie could pick that member and lead back to the restore. It
+    /// consumes the solver, whose `active` it leaves changed.
+    fn path(mut self, start: Node) -> Path {
         let mut steps = Vec::new();
         let mut n = start;
         loop {
@@ -421,6 +426,7 @@ impl<'a> Solver<'a> {
                     n = next;
                 }
                 Cause::Restore { role, backup } => {
+                    self.active.push(role);
                     let next = Node::Component(backup);
                     if self.solve(next).0.is_zero() {
                         steps.push(step);
