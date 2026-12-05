@@ -62,3 +62,8 @@ elab "#check_axioms " ids:ident* : command => do
 #check_axioms Infracle.Recovery.Model.late_mono
 #check_axioms Infracle.Recovery.kth_le_fin_iff
 #check_axioms Infracle.Recovery.Net.time_le_iff_up
+#check_axioms Infracle.CutTree.mem_minsol
+#check_axioms Infracle.CutTree.mem_minsol_iff_mem_minimalSets
+#check_axioms Infracle.CutTree.mem_minsol_iff_of_represents
+#check_axioms Infracle.CutTree.exists_small_iff
+#check_axioms Infracle.CutTree.pred_iff_covered

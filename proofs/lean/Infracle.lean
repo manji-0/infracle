@@ -6,3 +6,4 @@ import Infracle.Examples
 import Infracle.Minimal
 import Infracle.Reach
 import Infracle.Recovery
+import Infracle.CutTree
