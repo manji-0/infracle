@@ -658,3 +658,169 @@ impl Builder<'_> {
         gate
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// splitmix64: a seeded stream, so a failing circuit replays from its seed.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn between(&mut self, lo: usize, hi: usize) -> usize {
+            lo + (self.next() % (hi - lo + 1) as u64) as usize
+        }
+
+        /// Between `lo` and `hi` distinct values from `0..bound`, in a drawn order.
+        fn distinct(&mut self, lo: usize, hi: usize, bound: usize) -> Vec<usize> {
+            let n = self.between(lo, hi);
+            let mut pool: Vec<usize> = (0..bound).collect();
+            let mut out = Vec::new();
+            for _ in 0..n {
+                out.push(pool.remove(self.between(0, pool.len() - 1)));
+            }
+            out
+        }
+    }
+
+    /// A random circuit built gate by gate, never through a model: events first, then gates
+    /// over earlier ones. `AtLeast` takes `spare` 0 and above, `Failover` is `spare` 0 as in Lean.
+    fn random_circuit(seed: u64) -> (Circuit, usize) {
+        let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x5eed);
+        let n_events = rng.between(2, 5);
+        let mut gates: Vec<Gate> = (0..n_events as u32)
+            .map(|e| Gate::Event(EventId(e)))
+            .collect();
+        for _ in 0..rng.between(3, 8) {
+            let below = gates.len();
+            let gate = match rng.between(0, 3) {
+                0 => {
+                    let mut edges: Vec<Edge> = rng
+                        .distinct(1, below.min(3), below)
+                        .into_iter()
+                        .map(|g| Edge {
+                            gate: GateId(g as u32),
+                            soft: rng.between(0, 2) == 0,
+                        })
+                        .collect();
+                    edges.sort_by_key(|e| e.gate);
+                    Gate::And(edges)
+                }
+                1 | 2 => {
+                    let of: Vec<GateId> = rng
+                        .distinct(1, below.min(4), below)
+                        .into_iter()
+                        .map(|g| GateId(g as u32))
+                        .collect();
+                    Gate::AtLeast {
+                        k: rng.between(0, of.len()) as u32,
+                        spare: rng.between(0, 2) as u32,
+                        of,
+                    }
+                }
+                _ => {
+                    let members: Vec<GateId> = rng
+                        .distinct(2, below.min(4), below)
+                        .into_iter()
+                        .map(|g| GateId(g as u32))
+                        .collect();
+                    Gate::Failover {
+                        role: RoleId(0),
+                        k: rng.between(1, members.len()) as u32,
+                        spare: 0,
+                        members,
+                        primary: 0,
+                    }
+                }
+            };
+            gates.push(gate);
+        }
+        let events: Vec<Basic> = (0..n_events as u32)
+            .map(|i| Basic::Domain(DomainId(i)))
+            .collect();
+        let order: Vec<EventId> = (0..n_events as u32).map(EventId).collect();
+        let circuit = Circuit {
+            basis: Basis::Estimate,
+            core_rank: (0..gates.len() as u32).collect(),
+            gates,
+            event_ids: events
+                .iter()
+                .enumerate()
+                .map(|(i, &b)| (b, EventId(i as u32)))
+                .collect(),
+            events,
+            roots: HashMap::new(),
+            event_rank: [
+                (0..n_events as u32).collect(),
+                (0..n_events as u32).collect(),
+            ],
+            event_order: [order.clone(), order],
+        };
+        (circuit, n_events)
+    }
+
+    const SEEDS: u64 = 400;
+
+    /// Lean `degraded_le_level_iff` and `level_eq_up_iff`, on every gate under every failure set.
+    #[test]
+    fn level_is_the_core_function_and_the_full_function() {
+        let (mut degraded, mut up, mut down) = (0, 0, 0);
+        for seed in 0..SEEDS {
+            let (c, n_events) = random_circuit(seed);
+            for mask in 0u32..1 << n_events {
+                let failed = |e: EventId| mask >> e.0 & 1 == 1;
+                for g in (0..c.gates.len() as u32).map(GateId) {
+                    let level = c.level(g, &failed);
+                    let ctx = format!("seed {seed} gate {g:?} mask {mask:b}");
+                    assert_eq!(
+                        level >= Level::Degraded,
+                        c.eval(g, Mode::Core, &failed, None),
+                        "{ctx}"
+                    );
+                    assert_eq!(
+                        level == Level::Up,
+                        c.eval(g, Mode::Full, &failed, None),
+                        "{ctx}"
+                    );
+                    match level {
+                        Level::Down => down += 1,
+                        Level::Degraded => degraded += 1,
+                        Level::Up => up += 1,
+                    }
+                }
+            }
+        }
+        assert!(
+            down > 1000 && degraded > 1000 && up > 1000,
+            "every level is drawn: down {down} degraded {degraded} up {up}"
+        );
+    }
+
+    /// Lean `level_mono`: one more failed event never raises a gate's level.
+    #[test]
+    fn a_failure_never_raises_the_level() {
+        for seed in 0..SEEDS {
+            let (c, n_events) = random_circuit(seed);
+            for mask in 0u32..1 << n_events {
+                for extra in 0..n_events {
+                    let (before, after) = (mask, mask | 1 << extra);
+                    for g in (0..c.gates.len() as u32).map(GateId) {
+                        let at = |m: u32| c.level(g, &|e: EventId| m >> e.0 & 1 == 1);
+                        assert!(
+                            at(after) <= at(before),
+                            "seed {seed} gate {g:?} {before:b} -> {after:b}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
