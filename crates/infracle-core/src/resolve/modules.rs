@@ -172,11 +172,19 @@ impl Resolver {
     /// visible inside it alone.
     fn load_unit(&mut self, key: &str, file: syntax::File, modules: &[Module], read: Reader) {
         let library = self.libraries.contains_key(key);
-        let only = if library {
-            "a library holds only `module`, `import` and `export interface`"
-        } else {
-            "a built-in module holds only `module` and `export interface`"
+        let exported = file.items.iter().find_map(|item| match item {
+            Item::Interface(i) if i.exported => Some(i.id.name.as_str()),
+            _ => None,
+        });
+        let only = match (library, exported) {
+            (true, Some(name)) => format!(
+                "this file is a library because it has `export interface {name}`; \
+                 a library holds only `module`, `import` and `export interface`"
+            ),
+            (true, None) => "a library holds only `module`, `import` and `export interface`".into(),
+            (false, _) => "a built-in module holds only `module` and `export interface`".into(),
         };
+        let only = only.as_str();
         let mut targets = Vec::new();
         for import in &file.imports {
             if library {

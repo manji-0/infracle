@@ -271,3 +271,15 @@ fn a_library_given_alone_is_resolved_with_what_it_imports() {
     assert_eq!(out, ["UnknownReference a.infra:1:14"]);
     assert_eq!(model.service_ids().count(), 0);
 }
+
+#[test]
+fn the_unknown_kind_in_a_library_names_the_export_that_made_it_one() {
+    let text = "export interface Vm extends Component {\n  sla = 99.9\n}\nconst Z: Zone = { label: \"z\" }\n";
+    let (_, diags) = infracle_core::load(vec![("m.infra".into(), text.into())]);
+    assert_eq!(diags.len(), 1);
+    assert!(
+        diags[0].message.contains("`export interface Vm`"),
+        "{}",
+        diags[0].message
+    );
+}
