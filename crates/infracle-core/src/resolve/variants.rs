@@ -257,12 +257,23 @@ impl Resolver {
         match find_const(base, &name) {
             Some((f, i, base_name)) => {
                 self.override_bases.insert(c.id.span, base_name);
+                self.note_replaced(base_name);
                 base[f].1.items[i] = Item::Const(c);
             }
             None => {
                 self.not_in_base(base, &name, c.id.span);
                 own.push(Item::Const(c));
             }
+        }
+    }
+
+    /// A declaration of a base that an earlier file's `override` had put there is no longer
+    /// declared once this file replaces or deletes it, so nothing else would say which
+    /// declaration it replaced. Records that: the chain of `override`s leads back to the first
+    /// declaration of the name, from whichever link a rename starts.
+    fn note_replaced(&mut self, replaced: Span) {
+        if let Some(&earlier) = self.override_bases.get(&replaced) {
+            self.refer(replaced, RefTarget::Decl(earlier));
         }
     }
 
@@ -298,6 +309,7 @@ impl Resolver {
                 };
                 base[f].1.items.remove(i);
                 self.refer(id.span, RefTarget::Decl(base_name));
+                self.note_replaced(base_name);
                 touched.deleted.insert(id.name.clone());
                 self.deleted.push(Deleted {
                     name: id.name,
@@ -317,6 +329,7 @@ impl Resolver {
                     if let Arg::Ident(id) = arg {
                         if let Some(&decl) = touched.originals.get(&id.name) {
                             self.refer(id.span, RefTarget::Decl(decl));
+                            self.note_replaced(decl);
                         }
                     }
                 }

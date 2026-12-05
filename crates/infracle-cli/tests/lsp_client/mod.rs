@@ -224,3 +224,58 @@ pub fn position_of(text: &str, needle: &str, from: usize, encoding: &str) -> (us
     };
     (line, character)
 }
+
+/// The text after the edits of a `WorkspaceEdit` for one file, with positions in UTF-16.
+pub fn apply(text: &str, edits: &[Value]) -> String {
+    let offset = |position: &Value| {
+        let line = position["line"].as_u64().unwrap() as usize;
+        let units = position["character"].as_u64().unwrap() as usize;
+        let mut start = 0;
+        for _ in 0..line {
+            start += text[start..].find('\n').unwrap() + 1;
+        }
+        let mut seen = 0;
+        for (i, c) in text[start..].char_indices() {
+            if seen >= units {
+                return start + i;
+            }
+            seen += c.len_utf16();
+        }
+        text.len()
+    };
+    let mut spans: Vec<_> = edits
+        .iter()
+        .map(|e| {
+            (
+                offset(&e["range"]["start"]),
+                offset(&e["range"]["end"]),
+                e["newText"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    spans.sort();
+    let mut out = text.to_string();
+    for (start, end, new) in spans.into_iter().rev() {
+        out.replace_range(start..end, &new);
+    }
+    out
+}
+
+pub fn rename(
+    server: &mut Client,
+    path: &Path,
+    line: usize,
+    character: usize,
+    name: &str,
+) -> Value {
+    server.request_raw(
+        "textDocument/rename",
+        json!({ "textDocument": { "uri": uri(path) },
+                "position": { "line": line, "character": character },
+                "newName": name }),
+    )
+}
+
+pub fn position(text: &str, needle: &str) -> (usize, usize) {
+    position_of(text, needle, 0, "utf-16")
+}

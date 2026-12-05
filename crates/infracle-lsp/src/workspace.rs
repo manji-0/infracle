@@ -177,6 +177,20 @@ impl Workspace {
         scopes
     }
 
+    /// The scopes of the workspace's variants: a file with an `extends` line, that is a model of
+    /// its own. Opened or not. Open ones are read from their buffer.
+    pub fn variant_scopes(&self) -> BTreeSet<Scope> {
+        self.workspace_scopes()
+            .into_iter()
+            .filter(|scope| match scope {
+                Scope::File(path) => self.read(path, &Overlay::new()).is_some_and(|text| {
+                    infracle_syntax::parse(FileId(0), &text).0.extends.is_some()
+                }),
+                Scope::Dir(_) => false,
+            })
+            .collect()
+    }
+
     /// Resolves every model that has an open document again, and returns the diagnostics to send:
     /// every open file, every file of those models that has one, and an empty list for each
     /// file that had diagnostics and has none now.
@@ -202,7 +216,9 @@ impl Workspace {
         let open: BTreeSet<_> = self.resolved.keys().cloned().collect();
         self.good.retain(|scope, _| open.contains(scope));
         let mut files: BTreeMap<String, Vec<lsp_types::Diagnostic>> = BTreeMap::new();
+        let mut alone: BTreeMap<Scope, Arc<Resolved>> = BTreeMap::new();
         for (scope, resolved) in &self.resolved {
+            let forwarded = self.forwarded(scope, resolved, &mut alone);
             for (id, path) in resolved.model.sources.files() {
                 if is_module_path(path) {
                     continue;
@@ -211,15 +227,19 @@ impl Workspace {
                 if self.homes.get(path).is_some_and(|home| home != scope) {
                     continue;
                 }
-                // A variant's model reads its base as a source. What is wrong there is not
-                // shown in the base's own buffer: the base is its own model (docs/variants.md,
-                // stage B2 puts it on the `extends` line).
+                // A variant's model reads its base as a source. What is wrong there is shown on
+                // the variant's `extends` line, never in the base's own buffer: the base is
+                // its own model, which reports the file.
                 if resolved.model.base_files.contains(&id) {
                     continue;
                 }
+                let mine: &[Forwarded] = match scope {
+                    Scope::File(file) if file == path => &forwarded,
+                    _ => &[],
+                };
                 files
                     .entry(path.to_string())
-                    .or_insert_with(|| lsp_diagnostics(resolved, id, self.encoding));
+                    .or_insert_with(|| lsp_diagnostics(resolved, id, self.encoding, mine));
             }
         }
         let mut out = Vec::new();
@@ -239,6 +259,62 @@ impl Workspace {
             }
         }
         self.published = now;
+        out
+    }
+
+    /// What a variant's model reports in the files of its base that the base's own model does
+    /// not: the changes the variant's clauses cause (docs/variants.md). Each is shown on the
+    /// variant's `extends` string. Empty for a model with no base.
+    fn forwarded(
+        &self,
+        scope: &Scope,
+        resolved: &Resolved,
+        alone: &mut BTreeMap<Scope, Arc<Resolved>>,
+    ) -> Vec<Forwarded> {
+        let (Scope::File(path), model) = (scope, &resolved.model) else {
+            return Vec::new();
+        };
+        let Some(file) = model.sources.file_id(path) else {
+            return Vec::new();
+        };
+        let Some(extends) = infracle_syntax::parse(file, model.sources.text(file))
+            .0
+            .extends
+        else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for &base in &model.base_files {
+            let base_path = model.sources.path(base);
+            let own_scope = scope_of(base_path, model.sources.text(base));
+            let own = match self.resolved.get(&own_scope) {
+                Some(open) => Arc::clone(open),
+                None => Arc::clone(
+                    alone
+                        .entry(own_scope.clone())
+                        .or_insert_with(|| Arc::new(self.resolve(&own_scope, &Overlay::new()))),
+                ),
+            };
+            let own_file = own.model.sources.file_id(base_path);
+            let known: BTreeSet<_> = own
+                .diagnostics
+                .iter()
+                .filter(|d| Some(d.span.file) == own_file)
+                .map(|d| (d.code.to_string(), d.span.start, d.span.end, &d.message))
+                .collect();
+            for d in resolved.diagnostics.iter().filter(|d| d.span.file == base) {
+                let key = (d.code.to_string(), d.span.start, d.span.end, &d.message);
+                if known.contains(&key) {
+                    continue;
+                }
+                out.push(Forwarded {
+                    at: extends.span,
+                    severity: d.severity(),
+                    code: key.0,
+                    message: format!("in {}: {}", model.sources.location(d.span), d.message),
+                });
+            }
+        }
         out
     }
 
@@ -297,6 +373,14 @@ pub fn scope_of(path: &str, text: &str) -> Scope {
     }
 }
 
+/// A diagnostic of a base file, shown on the `extends` string of the variant that reads it.
+struct Forwarded {
+    at: infracle_syntax::Span,
+    severity: Severity,
+    code: String,
+    message: String,
+}
+
 fn publish(path: &str, diagnostics: Vec<lsp_types::Diagnostic>) -> PublishDiagnosticsParams {
     PublishDiagnosticsParams {
         uri: Uri::from_str(&path_to_uri(path)).expect("a file URI parses"),
@@ -305,31 +389,38 @@ fn publish(path: &str, diagnostics: Vec<lsp_types::Diagnostic>) -> PublishDiagno
     }
 }
 
-/// The diagnostics located in one file of a resolved model, errors first and then in source
-/// order, as `infracle check` prints them.
+/// The diagnostics located in one file of a resolved model, with the ones forwarded to it,
+/// errors first and then in source order, as `infracle check` prints them.
 fn lsp_diagnostics(
     resolved: &Resolved,
     file: FileId,
     encoding: Encoding,
+    forwarded: &[Forwarded],
 ) -> Vec<lsp_types::Diagnostic> {
     let text = resolved.model.sources.text(file);
     let index = LineIndex::new(text, encoding);
-    let mut mine: Vec<&Diagnostic> = resolved
+    let mut all: Vec<_> = resolved
         .diagnostics
         .iter()
         .filter(|d| d.span.file == file)
+        .map(|d| (d.severity(), d.span, d.code.to_string(), d.message.as_str()))
+        .chain(
+            forwarded
+                .iter()
+                .map(|f| (f.severity, f.at, f.code.clone(), f.message.as_str())),
+        )
         .collect();
-    mine.sort_by_key(|d| (d.severity() != Severity::Error, d.span.start));
-    mine.into_iter()
-        .map(|d| lsp_types::Diagnostic {
-            range: index.range(d.span.start as usize, d.span.end as usize),
-            severity: Some(match d.severity() {
+    all.sort_by_key(|(severity, span, ..)| (*severity != Severity::Error, span.start));
+    all.into_iter()
+        .map(|(severity, span, code, message)| lsp_types::Diagnostic {
+            range: index.range(span.start as usize, span.end as usize),
+            severity: Some(match severity {
                 Severity::Error => DiagnosticSeverity::ERROR,
                 Severity::Warning => DiagnosticSeverity::WARNING,
             }),
-            code: Some(NumberOrString::String(d.code.to_string())),
+            code: Some(NumberOrString::String(code)),
             source: Some("infracle".into()),
-            message: d.message.clone(),
+            message: message.to_string(),
             ..Default::default()
         })
         .collect()

@@ -150,5 +150,97 @@ local uri = location and (location.uri or (location[1] and location[1].uri))
 check(uri ~= nil and uri:find("samples/library/lib/web.infra", 1, true) ~= nil,
   "definition of `WebVm` is in samples/library/lib/web.infra (" .. tostring(uri) .. ")")
 
+-- 3. model variants: definition from `override const` into the base, a base diagnostic shown
+-- on the `extends` string, and a rename from the base that reaches a variant that is open and
+-- one that is not.
+-- The folder as the real path: a symlinked temporary directory would give the workspace
+-- folder and the buffers two spellings of one path.
+local vdir = vim.fn.tempname()
+vim.fn.mkdir(vdir, "p")
+vdir = vim.uv.fs_realpath(vdir)
+vim.fn.writefile({
+  "module t.base",
+  'const Az1: Zone = { label: "az1" }',
+  'const Az2: Zone = { label: "az2" }',
+  'const Tier: Role = { label: "tier", needs: 1 }',
+  'const Backup: Role = { label: "backup", needs: 1 }',
+  'const App1: Component = { label: "a1", type: "vm", sla: 99.5, in: Az1, fulfils: Tier }',
+  'const App2: Component = { label: "a2", type: "vm", sla: 99.5, in: Az2, fulfils: Backup }',
+}, vdir .. "/base.infra")
+vim.fn.writefile({
+  "module t.open",
+  'extends "./base.infra"',
+  'override const App1: Component = { label: "a1b", type: "vm", sla: 99.9, in: Az1, fulfils: Tier }',
+  "delete Backup",
+}, vdir .. "/open.infra")
+vim.fn.writefile({
+  "module t.closed",
+  'extends "./base.infra"',
+  'override const Backup: Role = { label: "backup", needs: 2 }',
+}, vdir .. "/closed.infra")
+local vbuf, vclient = attach(vdir .. "/open.infra", vdir)
+vim.wait(10000, function()
+  for _, d in ipairs(vim.diagnostic.get(vbuf)) do
+    if d.code == "OrphanComponent" then
+      return true
+    end
+  end
+  return false
+end)
+local forwarded
+for _, d in ipairs(vim.diagnostic.get(vbuf)) do
+  if d.code == "OrphanComponent" then
+    forwarded = d
+  end
+end
+check(
+  forwarded ~= nil
+    and forwarded.lnum == 1
+    and forwarded.severity == vim.diagnostic.severity.WARN
+    and forwarded.message:find("^in .*base.infra:7:7: component `App2` fulfils no role") ~= nil,
+  "the base's new warning is shown on the variant's `extends` string"
+)
+local def = vim.lsp.buf_request_sync(vbuf, "textDocument/definition", {
+  textDocument = { uri = vim.uri_from_bufnr(vbuf) },
+  position = { line = 2, character = 15 },
+}, 10000)
+local loc = def and def[vclient.id] and def[vclient.id].result
+local duri = loc and (loc.uri or (loc[1] and loc[1].uri))
+local drange = loc and (loc.range or (loc[1] and loc[1].range))
+check(
+  duri ~= nil and duri:find("/base.infra", 1, true) ~= nil and drange ~= nil and drange.start.line == 5,
+  "definition of `override const App1` is the declaration in the base"
+)
+local bbuf = attach(vdir .. "/base.infra", vdir)
+vim.wait(10000, function()
+  return vim.lsp.buf_is_attached(bbuf, vclient.id)
+end)
+vim.wait(300)
+local from_base = rename_request(bbuf, vclient, "textDocument/rename", 4, 8, "Spare")
+local changes = from_base and from_base.result and from_base.result.changes or {}
+local function changed(name)
+  for target, _ in pairs(changes) do
+    if target:find("/" .. name, 1, true) then
+      return true
+    end
+  end
+  return false
+end
+check(
+  from_base ~= nil
+    and from_base.err == nil
+    and changed("base.infra")
+    and changed("open.infra")
+    and changed("closed.infra"),
+  "rename of `Backup` from the base reaches the open variant and the one that is not open"
+)
+local from_delete = rename_request(vbuf, vclient, "textDocument/rename", 3, 8, "Spare")
+check(
+  from_delete ~= nil and from_base ~= nil and vim.deep_equal(from_delete.result, from_base.result),
+  "rename from `delete Backup` is the same edit"
+)
+
+if failed then
+  vim.cmd("cquit 1")
+end
 vim.cmd("qa!")
-os.exit(failed and 1 or 0)

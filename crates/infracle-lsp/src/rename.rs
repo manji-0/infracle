@@ -2,15 +2,18 @@
 //!
 //! A name of the model is used inside the model's scope. The name of a library's interface is
 //! also written by every model that imports it, opened or not, so for those the search reads
-//! every model under the workspace folders.
+//! every model under the workspace folders. A name declared in a file that a variant extends is
+//! also written by the variants (`override const`, `delete`, plain uses), opened or not, so
+//! for those the search reads the variants under the workspace folders as well.
 
 use crate::features::ref_at;
 use crate::paths::path_to_uri;
 use crate::position::LineIndex;
-use crate::workspace::{Overlay, Scope, Workspace};
+use crate::workspace::{scope_of, Overlay, Scope, Workspace};
 use infracle_core::model::{Model, RefTarget};
 use infracle_core::presets::is_module_path;
 use infracle_core::resolve::is_library;
+use infracle_syntax::Span;
 use infracle_syntax::{lex, FileId, Tok};
 use lsp_types::{Position, Range, TextEdit, Uri, WorkspaceEdit};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -29,11 +32,49 @@ pub enum Identity {
     Builtin(String),
 }
 
-pub fn identity(model: &Model, to: &RefTarget) -> Identity {
-    let decl = |span: infracle_syntax::Span| Identity::Decl {
-        path: model.sources.path(span.file).to_string(),
-        start: span.start,
-        end: span.end,
+/// Where each declaration that replaces another leads: a variant's `override const X` names the
+/// declaration of `X` it replaces, one step down a chain of `override`s. The model records
+/// that as a reference from the name of the replacing declaration.
+pub struct Lineage(HashMap<Span, Span>);
+
+impl Lineage {
+    pub fn new(model: &Model) -> Self {
+        Lineage(
+            model
+                .refs
+                .iter()
+                .filter_map(|r| match r.to {
+                    RefTarget::Decl(to) if to != r.at => Some((r.at, to)),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    /// The first declaration of the name: the one no `override` replaces.
+    fn root(&self, mut span: Span) -> Span {
+        // A chain has one link per file that extends another, so it ends; the bound is only
+        // there so that a malformed table cannot loop.
+        for _ in 0..self.0.len() {
+            match self.0.get(&span) {
+                Some(&next) => span = next,
+                None => break,
+            }
+        }
+        span
+    }
+}
+
+/// What a reference stands for. The declarations a variant replaces stand for the declaration
+/// they replace, so a name is the same name in the base's model and in every variant's.
+pub fn identity(model: &Model, lineage: &Lineage, to: &RefTarget) -> Identity {
+    let decl = |span: Span| {
+        let span = lineage.root(span);
+        Identity::Decl {
+            path: model.sources.path(span.file).to_string(),
+            start: span.start,
+            end: span.end,
+        }
     };
     match to {
         RefTarget::Decl(span) => decl(*span),
@@ -89,7 +130,7 @@ pub struct Found {
 pub fn find(ws: &Workspace, path: &str, at: Position) -> Option<Found> {
     let (home, r) = ref_at(ws, path, at)?;
     let model = &home.model;
-    let identity = self::identity(model, &r.to);
+    let identity = self::identity(model, &Lineage::new(model), &r.to);
     let name_range = |model: &Model, span: infracle_syntax::Span| {
         let index = LineIndex::new(model.sources.text(span.file), ws.encoding());
         index.range(span.start as usize, span.end as usize)
@@ -97,23 +138,25 @@ pub fn find(ws: &Workspace, path: &str, at: Position) -> Option<Found> {
     let name = model.sources.text(r.at.file)[r.at.start as usize..r.at.end as usize].to_string();
     let at_range = name_range(model, r.at);
     let home_scope = ws.scope_of_open(path)?.clone();
-    // Only a library's name is written by models this one does not read.
-    let library_name = match &identity {
-        Identity::Decl { path, .. } if !is_module_path(path) => {
+    // Models this one does not read write a name too: every model that imports a library's
+    // name, and every variant of the file that declares a name.
+    let mut scopes = vec![home_scope.clone()];
+    let mut more = BTreeSet::new();
+    if let Identity::Decl { path, .. } = &identity {
+        if !is_module_path(path) {
             let file = model.sources.file_id(path)?;
             let (parsed, _) = infracle_syntax::parse(file, model.sources.text(file));
-            is_library(&parsed)
+            if is_library(&parsed) {
+                more = ws.workspace_scopes();
+            } else {
+                more = ws.variant_scopes();
+                // The model of the declaring file, which a variant's model reads as a base and
+                // so does not hold the whole of: a member of a directory has its siblings.
+                more.insert(scope_of(path, model.sources.text(file)));
+            }
         }
-        _ => false,
-    };
-    let mut scopes = vec![home_scope.clone()];
-    if library_name {
-        scopes.extend(
-            ws.workspace_scopes()
-                .into_iter()
-                .filter(|s| *s != home_scope),
-        );
     }
+    scopes.extend(more.into_iter().filter(|s| *s != home_scope));
     let mut sites = BTreeSet::new();
     let mut holding = Vec::new();
     for scope in scopes {
@@ -125,12 +168,14 @@ pub fn find(ws: &Workspace, path: &str, at: Position) -> Option<Found> {
             &fresh
         };
         let model = &resolved.model;
-        let before = sites.len();
+        let mut matched = false;
+        let lineage = Lineage::new(model);
         for x in &model.refs {
             let file_path = model.sources.path(x.at.file);
-            if is_module_path(file_path) || self::identity(model, &x.to) != identity {
+            if is_module_path(file_path) || self::identity(model, &lineage, &x.to) != identity {
                 continue;
             }
+            matched = true;
             let range = name_range(model, x.at);
             sites.insert(Site {
                 path: file_path.to_string(),
@@ -144,7 +189,7 @@ pub fn find(ws: &Workspace, path: &str, at: Position) -> Option<Found> {
                 ),
             });
         }
-        if sites.len() > before || scope == home_scope {
+        if matched || scope == home_scope {
             holding.push(scope);
         }
     }
@@ -184,7 +229,7 @@ pub fn prepare(
     };
     let model = &home.model;
     let name = &model.sources.text(r.at.file)[r.at.start as usize..r.at.end as usize];
-    match identity(model, &r.to) {
+    match identity(model, &Lineage::new(model), &r.to) {
         Identity::Builtin(_) => Err(format!("`{name}` is a built-in kind and cannot be renamed")),
         Identity::Decl { path, .. } if is_module_path(&path) => Err(format!(
             "`{name}` belongs to a built-in module and cannot be renamed"

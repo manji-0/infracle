@@ -461,55 +461,6 @@ fn a_client_that_cannot_register_watchers_is_not_asked_to() {
 
 // ---- rename --------------------------------------------------------------------------------
 
-/// The text after the edits of a `WorkspaceEdit` for one file, with positions in UTF-16.
-fn apply(text: &str, edits: &[Value]) -> String {
-    let offset = |position: &Value| {
-        let line = position["line"].as_u64().unwrap() as usize;
-        let units = position["character"].as_u64().unwrap() as usize;
-        let mut start = 0;
-        for _ in 0..line {
-            start += text[start..].find('\n').unwrap() + 1;
-        }
-        let mut seen = 0;
-        for (i, c) in text[start..].char_indices() {
-            if seen >= units {
-                return start + i;
-            }
-            seen += c.len_utf16();
-        }
-        text.len()
-    };
-    let mut spans: Vec<_> = edits
-        .iter()
-        .map(|e| {
-            (
-                offset(&e["range"]["start"]),
-                offset(&e["range"]["end"]),
-                e["newText"].as_str().unwrap().to_string(),
-            )
-        })
-        .collect();
-    spans.sort();
-    let mut out = text.to_string();
-    for (start, end, new) in spans.into_iter().rev() {
-        out.replace_range(start..end, &new);
-    }
-    out
-}
-
-fn rename(server: &mut Client, path: &Path, line: usize, character: usize, name: &str) -> Value {
-    server.request_raw(
-        "textDocument/rename",
-        json!({ "textDocument": { "uri": uri(path) },
-                "position": { "line": line, "character": character },
-                "newName": name }),
-    )
-}
-
-fn position(text: &str, needle: &str) -> (usize, usize) {
-    position_of(text, needle, 0, "utf-16")
-}
-
 #[test]
 fn a_name_of_the_model_is_renamed_at_its_declaration_and_every_use() {
     let (mut server, _tmp, path) = open_model();
