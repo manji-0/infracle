@@ -40,8 +40,11 @@ pub enum Gate {
         k: u32,
         of: Vec<GateId>,
     },
+    /// Statically `AtLeast { k, of: members }`; `role` and `primary` matter only to a
+    /// [`RoleOverride`] and to failover timing.
     Failover {
         role: RoleId,
+        k: u32,
         members: Vec<GateId>,
         primary: usize,
     },
@@ -58,7 +61,6 @@ pub struct Circuit {
     events: Vec<Basic>,
     event_ids: HashMap<Basic, EventId>,
     roots: HashMap<Node, GateId>,
-    needs: Vec<u32>,
 }
 
 impl Circuit {
@@ -79,7 +81,6 @@ impl Circuit {
                 events: Vec::new(),
                 event_ids: HashMap::new(),
                 roots: HashMap::new(),
-                needs: model.roles.iter().map(|r| r.needs).collect(),
             },
             dedupe: HashMap::new(),
         };
@@ -87,10 +88,6 @@ impl Circuit {
             b.up(n);
         }
         b.circuit
-    }
-
-    pub fn needs(&self, role: RoleId) -> u32 {
-        self.needs[role.index()]
     }
 
     pub fn gate(&self, id: GateId) -> &Gate {
@@ -140,9 +137,11 @@ impl Circuit {
             Gate::Event(e) => !down(*e),
             Gate::And(of) => count(of, memo) == of.len(),
             Gate::AtLeast { k, of } => count(of, memo) >= *k as usize,
-            Gate::Failover { role, members, .. } => match ov.and_then(|f| f(*role)) {
+            Gate::Failover {
+                role, k, members, ..
+            } => match ov.and_then(|f| f(*role)) {
                 Some(up) => up,
-                None => count(members, memo) >= self.needs[role.index()] as usize,
+                None => count(members, memo) >= *k as usize,
             },
         };
         memo[id.index()] = Some(v);
@@ -324,6 +323,7 @@ impl Builder<'_> {
                     let gate = match role.primaries.first() {
                         Some(p) if role.failover => Gate::Failover {
                             role: r,
+                            k: role.needs,
                             primary: role
                                 .members
                                 .iter()
