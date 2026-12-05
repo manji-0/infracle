@@ -7,7 +7,8 @@ use crate::circuit::{Circuit, Gate, Mode};
 use crate::ids::{EventId, GateId};
 use crate::num::Ratio;
 use num_traits::{One, Zero};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Ref(u32);
@@ -233,6 +234,84 @@ impl Bdd {
         r == TRUE
     }
 
+    /// The sets of at most `max_size` candidates whose failure makes the function false, none
+    /// with such a proper subset, in no particular order. A set lists candidate positions in
+    /// increasing order. `position` gives an event's position among the candidates; an event
+    /// with none is held up.
+    ///
+    /// The sets without a node's event are those of its `hi` branch. A set with it is the
+    /// event added to a set of the `lo` branch, kept when no set of the `hi` branch is a subset
+    /// of it. The size bound is spent going down `lo`, so no family holds a set over it.
+    pub fn minimal_false_sets(
+        &self,
+        root: Ref,
+        max_size: usize,
+        position: &dyn Fn(EventId) -> Option<usize>,
+    ) -> Vec<Vec<usize>> {
+        let mut memo = HashMap::new();
+        let family = self.false_sets(root, max_size, position, &mut memo);
+        Rc::unwrap_or_clone(family)
+    }
+
+    fn false_sets(
+        &self,
+        r: Ref,
+        budget: usize,
+        position: &dyn Fn(EventId) -> Option<usize>,
+        memo: &mut HashMap<(Ref, usize), Rc<Family>>,
+    ) -> Rc<Family> {
+        if r == TRUE {
+            return Rc::new(Vec::new());
+        }
+        if r == FALSE {
+            return Rc::new(vec![Vec::new()]);
+        }
+        if let Some(family) = memo.get(&(r, budget)) {
+            return Rc::clone(family);
+        }
+        let n = self.node(r);
+        let up = self.false_sets(n.hi, budget, position, memo);
+        let family = match position(EventId(n.var)) {
+            Some(at) if budget > 0 => {
+                let down = self.false_sets(n.lo, budget - 1, position, memo);
+                let mut family = (*up).clone();
+                let index: HashSet<&[usize]> = up.iter().map(Vec::as_slice).collect();
+                for set in down.iter() {
+                    if !has_subset_in(set, &up, &index) {
+                        let mut with = set.clone();
+                        let i = with.partition_point(|&x| x < at);
+                        with.insert(i, at);
+                        family.push(with);
+                    }
+                }
+                Rc::new(family)
+            }
+            _ => up,
+        };
+        memo.insert((r, budget), Rc::clone(&family));
+        family
+    }
+
+    /// The nodes reachable from `root` whose `lo` branch (its event down) is true somewhere
+    /// its `hi` branch (the event up) is false: where failing the event would bring the
+    /// function up. A function built from a circuit has none. Canonical nodes make
+    /// `lo ∧ hi = lo` the test of `lo ⇒ hi`.
+    #[cfg(test)]
+    pub(crate) fn non_monotone_nodes(&mut self, root: Ref) -> Vec<Ref> {
+        let (mut stack, mut seen, mut bad) = (vec![root], HashSet::new(), Vec::new());
+        while let Some(r) = stack.pop() {
+            if r == TRUE || r == FALSE || !seen.insert(r) {
+                continue;
+            }
+            let n = self.node(r);
+            if self.and(n.lo, n.hi).expect("within the cap") != n.lo {
+                bad.push(r);
+            }
+            stack.extend([n.lo, n.hi]);
+        }
+        bad
+    }
+
     /// Probability that the function is true, given each event's probability of being up.
     pub fn probability(&self, root: Ref, p_up: &dyn Fn(EventId) -> Ratio) -> Ratio {
         let mut memo: HashMap<Ref, Ratio> = HashMap::new();
@@ -263,9 +342,41 @@ impl Bdd {
     }
 }
 
+/// Sets of candidate positions, each in increasing order.
+type Family = Vec<Vec<usize>>;
+
+/// Whether some set of `family` (hashed in `index`) is a subset of `set`. Probes the subsets
+/// of `set` when there are fewer of them than sets in the family, and scans the family otherwise.
+fn has_subset_in(set: &[usize], family: &Family, index: &HashSet<&[usize]>) -> bool {
+    if family.is_empty() {
+        return false;
+    }
+    if set.len() < usize::BITS as usize && 1usize << set.len() <= family.len() {
+        let mut sub = Vec::with_capacity(set.len());
+        return (0usize..1 << set.len()).any(|mask| {
+            sub.clear();
+            sub.extend(
+                (0..set.len())
+                    .filter(|&i| mask >> i & 1 == 1)
+                    .map(|i| set[i]),
+            );
+            index.contains(sub.as_slice())
+        });
+    }
+    family.iter().any(|f| is_subset(f, set))
+}
+
+/// Whether `small` is a subset of `big`, both in increasing order.
+fn is_subset(small: &[usize], big: &[usize]) -> bool {
+    let mut rest = big.iter();
+    small.iter().all(|x| rest.any(|y| y == x))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::circuit::random::{gate_ids, random_circuit, Rng};
+    use crate::minimal::minimal_sets;
     use crate::num::ratio;
 
     fn var(b: &mut Bdd, i: u32) -> Ref {
@@ -320,5 +431,78 @@ mod tests {
         let mut b = Bdd::new(4);
         let vs: Vec<Ref> = (0..2).map(|i| var(&mut b, i)).collect();
         assert_eq!(b.and(vs[0], vs[1]), Err(CapExceeded { cap: 4 }));
+    }
+
+    /// The candidates of a random circuit: a random subset of its events in a random order, as
+    /// the names put them in an order other than the event numbering.
+    fn random_candidates(rng: &mut Rng, n_events: usize) -> Vec<EventId> {
+        let mut candidates: Vec<EventId> = (0..n_events as u32).map(EventId).collect();
+        candidates.retain(|_| rng.between(0, 3) != 0);
+        for i in (1..candidates.len()).rev() {
+            candidates.swap(i, rng.between(0, i));
+        }
+        candidates
+    }
+
+    /// `minimal_false_sets` against `minimal_sets` over the circuit's own `eval`, on every gate
+    /// of random circuits (failover, `spare`, soft edges), in both modes, with random
+    /// candidates and every bound from 0 to two past the number of events.
+    #[test]
+    fn false_sets_are_the_minimal_sets_of_the_circuit() {
+        let mut checked = 0;
+        for seed in 0..400 {
+            let (c, n_events) = random_circuit(seed);
+            let mut rng = Rng(seed);
+            for g in gate_ids(&c) {
+                for mode in [Mode::Core, Mode::Full] {
+                    let mut b = Bdd::new(100_000);
+                    let root = b.from_gate(&c, mode, g).unwrap();
+                    let candidates = random_candidates(&mut rng, n_events);
+                    let position = |e: EventId| candidates.iter().position(|&x| x == e);
+                    for k in 0..=n_events + 2 {
+                        let stops = |set: &[usize]| {
+                            !c.eval(g, mode, &|e| set.iter().any(|&i| candidates[i] == e), None)
+                        };
+                        let want = minimal_sets(candidates.len(), k, stops);
+                        let mut got = b.minimal_false_sets(root, k, &position);
+                        got.sort_by(|x, y| x.len().cmp(&y.len()).then_with(|| x.cmp(y)));
+                        let ctx = format!("seed {seed} gate {g:?} {mode:?} k {k} {candidates:?}");
+                        assert_eq!(got, want, "{ctx}");
+                        checked += usize::from(want.iter().any(|s| s.len() > 1));
+                    }
+                }
+            }
+        }
+        assert!(
+            checked > 1000,
+            "{checked} cases had a cut set of two or more"
+        );
+    }
+
+    /// The precondition of the extraction (Lean `stops_upward_closed`): on every gate of
+    /// random circuits, in both modes, no node's `lo` is true where its `hi` is false, so
+    /// failing one more event never brings a stopped gate up.
+    #[test]
+    fn every_node_of_a_random_circuit_is_monotone() {
+        for seed in 0..400 {
+            let (c, _) = random_circuit(seed);
+            for g in gate_ids(&c) {
+                for mode in [Mode::Core, Mode::Full] {
+                    let mut b = Bdd::new(100_000);
+                    let root = b.from_gate(&c, mode, g).unwrap();
+                    let bad = b.non_monotone_nodes(root);
+                    assert!(bad.is_empty(), "seed {seed} gate {g:?} {mode:?}: {bad:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_function_that_rises_when_an_event_fails_is_caught() {
+        let mut b = Bdd::new(1000);
+        let x = var(&mut b, 0);
+        let not_x = b.mk(0, TRUE, FALSE).unwrap();
+        assert_eq!(b.non_monotone_nodes(not_x), vec![not_x]);
+        assert!(b.non_monotone_nodes(x).is_empty());
     }
 }
