@@ -329,6 +329,26 @@ fn a_switchover_is_a_primary_failure_while_the_standby_is_up() {
 }
 
 #[test]
+fn avail_weighs_switchovers_with_the_basis_and_outages_with_the_rates() {
+    // S carries `estimate: 90`: avail's term sees S up 90% of the time, so 1/200 * 0.9 per
+    // hour times one minute; the outage figures keep mtbf / (mtbf + mttr) = 0.5.
+    let text = FAILOVER.replace(
+        "type: \"vm\", mtbf: 100h, mttr: 100h, in: Z, fulfils: [Db]",
+        "type: \"vm\", estimate: 90, mtbf: 100h, mttr: 100h, in: Z, fulfils: [Db]",
+    );
+    let (model, diags) = load(vec![("m.infra".into(), text)]);
+    let checked = Checked::new(&model, diags).unwrap();
+    let report = Analysis::new(&checked, Basis::Estimate, Bounds::default()).avail(ServiceId(0));
+    let term = report.failover_term.unwrap();
+    // Reg and Z are up with probability 10^6 / (10^6 + 1) each
+    let zones = Ratio::new(1_000_000.into(), 1_000_001.into());
+    let want = Ratio::new(9.into(), 2000.into()) * &zones * &zones / Ratio::from_integer(60.into());
+    assert_eq!(term, want);
+    let f = report.outages.figures.unwrap();
+    assert_eq!(fixed(&OutageFigures::per_year(&f.switchover), 2), "21.90");
+}
+
+#[test]
 fn a_primary_that_stops_on_two_failures_switches_over_too() {
     // P needs one of A and B: neither stops it alone, yet A failing while B is down (or the
     // other way round) stops P while S takes over.

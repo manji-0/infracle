@@ -137,7 +137,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 - 稼働率の値は、`prototype/infracle_proto.py` が全状態の列挙で独立に求め、`crates/infracle-cli/tests/oracle.rs` が `verify` の出力と照合します。対象はサンプルです。
 - BDD の作り方と確率の計算の正しさは、証明していません。BDD と回路の一致は 1 つのサンプルだけで確かめています ([構造関数](#構造関数))。
-- 切り替えの頻度は、`crates/infracle-core/tests/outage.rs` の `the_outage_frequencies_are_the_transition_frequencies_on_random_models` が、300 個のランダムなモデルで、全状態の遷移の数え上げに有理数として一致することを確かめます。このテストのモデルは `estimate` を持たないので、`p = q` の場合だけです。
+- 切り替えの頻度は、`crates/infracle-core/tests/outage.rs` の `the_outage_frequencies_are_the_transition_frequencies_on_random_models` が、300 個のランダムなモデルで、全状態の遷移の数え上げに有理数として一致することを確かめます。このテストのモデルは `estimate` を持たないので、`p = q` の場合だけです。`estimate` を持つ場合は、同じファイルの `avail_weighs_switchovers_with_the_basis_and_outages_with_the_rates` が 1 つのモデルで、`avail` の項が `estimate` を使い、停止の頻度は使わないことを確かめます。
 - `prototype/outage_proto.py` が、閉じた式と遷移の数え上げの一致を 300 個のランダムなモデルで確かめ、連鎖の時間を進めるシミュレーションとも照らします。シミュレーションは、積の形の定常分布を仮定しない独立な確かめです。
 - `U_sw` が 1 次の近似としてどれだけ正確か (切り替えの最中の故障を無視してよいか) は、確かめていません。
 
