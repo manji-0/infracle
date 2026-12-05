@@ -1,0 +1,447 @@
+use super::{field_names, old_name, Fields, Resolver, OLD_FIELDS, PARTITION};
+use crate::diag::Code;
+use crate::ids::*;
+use crate::model::*;
+use crate::types::{describe, has_kind, satisfies, show, Root, TypeEntry, BUILTIN_SPAN};
+use infracle_syntax::{Const, Ident, Span, TypeExpr, ValueKind};
+use std::collections::{HashMap, HashSet};
+
+/// The `type`s of the components that run code, which an attacker can take over by default
+/// (docs/compromise.md, 部品の役割).
+const COMPUTE_TYPES: [&str; 3] = ["vm", "container", "function"];
+
+impl Resolver {
+    /// The defaults of a type, and the literals its constraints fix, as a declaration's base.
+    pub(super) fn lay_type_values(&self, entry: &TypeEntry, fields: &mut Fields) {
+        for d in &entry.defaults {
+            fields.put(
+                &d.name,
+                d.name_span,
+                d.value.clone(),
+                Some(d.origin.clone()),
+            );
+        }
+        for c in &entry.constraints {
+            if let TypeExpr::Literal(v) = &c.ty {
+                fields.put(&c.name, c.name_span, v.clone(), Some(c.origin.clone()));
+            }
+        }
+    }
+
+    /// The fields of a declaration: its type's defaults and literals, with the written fields
+    /// over them. Checks each written field against the type's field table and constraints.
+    fn effective(&mut self, c: &Const, entry: &TypeEntry) -> Fields {
+        let root = entry.root;
+        let mut fields = Fields::default();
+        self.lay_type_values(entry, &mut fields);
+        let mut seen = HashSet::new();
+        // Fields whose written value broke a constraint: one error, and the field is not
+        // missing, nor is the value read again by the checks of the kind.
+        let mut rejected = HashSet::new();
+        for (id, value) in &c.fields {
+            let name = id.name.as_str();
+            if name == "from" && root.field("from").is_none() {
+                self.err(
+                    Code::OldForm,
+                    id.span,
+                    "a type is written as the annotation, as in `const A: Type = { ... }`",
+                );
+                continue;
+            }
+            if let Some(new) = old_name(&OLD_FIELDS, name) {
+                self.err(
+                    Code::OldForm,
+                    id.span,
+                    format!("`{name}` is now written `{new}`"),
+                );
+                continue;
+            }
+            let Some(spec) = root.field(name) else {
+                self.err(
+                    Code::UnknownClause,
+                    id.span,
+                    format!(
+                        "field `{name}` is not valid on `{}`; expected one of {}",
+                        entry.name,
+                        field_names(root)
+                    ),
+                );
+                continue;
+            };
+            if !seen.insert(name) {
+                self.err(
+                    Code::InvalidClause,
+                    id.span,
+                    format!("field `{name}` is given twice"),
+                );
+                continue;
+            }
+            if spec.interface_only {
+                self.err(
+                    Code::InvalidClause,
+                    id.span,
+                    format!("`{name}` comes from the type; declare it as `Zone`, `Region` or a type that extends Domain"),
+                );
+                continue;
+            }
+            if spec.shape.is_read_with_relations() {
+                continue;
+            }
+            if let Some(k) = entry.constraint(name) {
+                let broken = match &k.ty {
+                    TypeExpr::Kind(kind, _) => (!has_kind(value, *kind)).then(|| {
+                        format!(
+                            "`{name}` must be a {}, found `{}`",
+                            kind.word(),
+                            show(value)
+                        )
+                    }),
+                    ty => (!satisfies(ty, value)).then(|| {
+                        format!(
+                            "`{name}` must be {} (required by `{}`), found `{}`",
+                            describe(ty),
+                            self.registry.types[&k.origin].name,
+                            show(value)
+                        )
+                    }),
+                };
+                if let Some(message) = broken {
+                    self.err(Code::ConstraintViolation, value.span, message);
+                    rejected.insert(name);
+                    continue;
+                }
+            }
+            fields.put(name, id.span, value.clone(), None);
+        }
+        for k in &entry.constraints {
+            if let TypeExpr::Kind(kind, _) = &k.ty {
+                if fields.get(&k.name).is_none() && !rejected.contains(k.name.as_str()) {
+                    self.err(
+                        Code::MissingField,
+                        c.id.span,
+                        format!(
+                            "`{}` needs `{}`, a {} (required by `{}`)",
+                            c.id.name,
+                            k.name,
+                            kind.word(),
+                            self.registry.types[&k.origin].name
+                        ),
+                    );
+                }
+            }
+        }
+        fields
+    }
+
+    /// Builds the node of a declaration whose type is known, or says why it cannot.
+    pub(super) fn build_const(&mut self, c: &Const) {
+        let name = c.id.name.clone();
+        let Some(key) = self.registry.key(&c.ty.name).map(String::from) else {
+            if !self.failed_imports.contains(&c.ty.name) {
+                self.err(
+                    Code::UnknownReference,
+                    c.ty.span,
+                    format!("no type is named `{}`", c.ty.name),
+                );
+            }
+            self.poisoned.insert(name);
+            return;
+        };
+        let entry = self.registry.types[&key].clone();
+        if !entry.usable {
+            self.poisoned.insert(name);
+            return;
+        }
+        self.use_type(&key);
+        let before = self.diags.len();
+        let fields = self.effective(c, &entry);
+        let label = match fields.get("label").map(|s| &s.value.kind) {
+            Some(ValueKind::Str(s)) => s.clone(),
+            Some(_) => {
+                let at = fields.get("label").unwrap().value.span;
+                self.err(Code::InvalidClause, at, "`label` takes a quoted string");
+                name.clone()
+            }
+            None => {
+                self.err(
+                    Code::MissingField,
+                    c.id.span,
+                    format!("`{name}` needs a `label`"),
+                );
+                name.clone()
+            }
+        };
+        self.node_types.insert(name.clone(), key.clone());
+        if entry.root == Root::Property {
+            self.properties.insert(c.id.span);
+            self.relocate(before, &fields, &c.ty);
+            return;
+        }
+        let node = self.build(entry.root, &name, label, c.id.span, &fields);
+        self.record_types(node, &key);
+        self.relocate(before, &fields, &c.ty);
+        self.model.names.insert(name, node);
+    }
+
+    /// The type of a declaration and the types it extends, for the `terraform` address it
+    /// writes: `drift` asks whether a type is among them.
+    fn record_types(&mut self, node: Node, key: &str) {
+        let mut names = Vec::new();
+        let mut at = Some(key);
+        while let Some(k) = at {
+            let Some(entry) = self.registry.types.get(k) else {
+                break;
+            };
+            names.push(entry.name.clone());
+            at = entry.parent.as_deref();
+        }
+        let slot = match node {
+            Node::Network(n) => &mut self.model.networks[n.index()].terraform,
+            Node::Link(l) => &mut self.model.links[l.index()].terraform,
+            Node::Component(c) => &mut self.model.components[c.index()].terraform,
+            Node::Role(r) => &mut self.model.roles[r.index()].terraform,
+            Node::Firewall(f) => &mut self.model.firewalls[f.index()].terraform,
+            _ => return,
+        };
+        if let Some(t) = slot {
+            t.types = names;
+        }
+    }
+
+    /// An error in a value the type supplied is shown at the annotation that brought it in.
+    fn relocate(&mut self, before: usize, fields: &Fields, ty: &Ident) {
+        let from: HashMap<Span, String> = fields
+            .map
+            .values()
+            .filter_map(|s| s.origin.clone().map(|o| (s, o)))
+            .flat_map(|(s, o)| [(s.name_span, o.clone()), (s.value.span, o)])
+            .filter(|(span, _)| *span != BUILTIN_SPAN)
+            .collect();
+        for diag in &mut self.diags[before..] {
+            if let Some(origin) = from.get(&diag.span) {
+                let origin = &self.registry.types[origin].name;
+                diag.span = ty.span;
+                diag.message
+                    .push_str(&format!(" (inherited from `{origin}`)"));
+            }
+        }
+    }
+
+    /// Reads a declaration's fields into the model.
+    pub(super) fn build(
+        &mut self,
+        root: Root,
+        name: &str,
+        label: String,
+        span: Span,
+        c: &Fields,
+    ) -> Node {
+        let name = name.to_string();
+        match root {
+            Root::Domain => {
+                let level = self.word(c, "level", None);
+                if let (Some(l), Some(slot)) = (&level, c.get("level")) {
+                    if l == PARTITION {
+                        self.err(
+                            Code::InvalidClause,
+                            slot.value.span,
+                            "`partition` is reserved for network partitions in `.over(\"partition\")`",
+                        );
+                    }
+                }
+                let domain = Domain {
+                    name: name.clone(),
+                    label,
+                    span,
+                    level,
+                    figures: self.figures(c, false),
+                    parents: Vec::new(),
+                };
+                self.model.domains.push(domain);
+                Node::Domain(DomainId(self.model.domains.len() as u32 - 1))
+            }
+            Root::Component => {
+                let scope = self
+                    .word(c, "scope", Some(&["global", "external"]))
+                    .map(|s| {
+                        if s == "global" {
+                            Scope::Global
+                        } else {
+                            Scope::External
+                        }
+                    });
+                let ty = self.word(c, "type", None);
+                let written = self.flag(c, "compromisable");
+                let untyped = ty.is_none() && written.is_none();
+                let compromisable = written
+                    .unwrap_or_else(|| ty.as_deref().is_some_and(|t| COMPUTE_TYPES.contains(&t)));
+                let component = Component {
+                    name: name.clone(),
+                    label,
+                    span,
+                    ty,
+                    scope,
+                    figures: self.figures(c, true),
+                    placed: Vec::new(),
+                    requires: Vec::new(),
+                    attaches: Vec::new(),
+                    backup_interval_hours: self.hours(c, "backupInterval", false),
+                    max_restore_hours: self.hours(c, "maxRestore", false),
+                    retention_hours: self.hours(c, "retention", false),
+                    address: self.word(c, "address", None),
+                    terraform: self.terraform(c, &name),
+                    guarded_by: Vec::new(),
+                    forwards_to: Vec::new(),
+                    keeps_source: self.flag(c, "keepsSource") == Some(true),
+                    passthrough: self.flag(c, "passthrough") == Some(true),
+                    compromisable,
+                    untyped,
+                };
+                self.model.components.push(component);
+                let id = ComponentId(self.model.components.len() as u32 - 1);
+                for field in ["keepsSource", "passthrough"] {
+                    if let Some(slot) = c.get(field) {
+                        self.keeps_source.push((id, field, slot.name_span));
+                    }
+                }
+                Node::Component(id)
+            }
+            Root::Role => {
+                let needs = self.needs(c);
+                let failover = self.word(c, "mode", Some(&["failover"])).is_some();
+                let fencing = self.flag(c, "fencing");
+                if let (Some(_), Some(slot)) = (fencing, c.get("fencing")) {
+                    if !failover {
+                        self.err(
+                            Code::InvalidClause,
+                            slot.name_span,
+                            "`fencing` applies to a role with mode \"failover\"",
+                        );
+                    }
+                }
+                let replication = self.replication(c);
+                if let Some(slot) = c.get("maxLag") {
+                    let applies = match &replication {
+                        Some(r) => matches!(r.mode, Replication::Async { .. }),
+                        // An async role with a bad `maxLag` already has its error.
+                        None => c.get("replication").is_some(),
+                    };
+                    if !applies {
+                        self.err(
+                            Code::InvalidClause,
+                            slot.name_span,
+                            "`maxLag` applies to a role with `replication: \"async\"`",
+                        );
+                    }
+                }
+                let role = Role {
+                    name: name.clone(),
+                    label,
+                    span,
+                    needs,
+                    failover,
+                    switchover_hours: self.hours(c, "switchover", false),
+                    sla: self.percent(c, "sla"),
+                    fencing: fencing == Some(true),
+                    members: Vec::new(),
+                    primaries: Vec::new(),
+                    requires: Vec::new(),
+                    replication,
+                    backups: Vec::new(),
+                    terraform: self.terraform(c, &name),
+                };
+                self.model.roles.push(role);
+                Node::Role(RoleId(self.model.roles.len() as u32 - 1))
+            }
+            Root::Service => {
+                let service = Service {
+                    name: name.clone(),
+                    label,
+                    span,
+                    slo: self.percent(c, "slo"),
+                    window_hours: self.hours(c, "window", true),
+                    rto_hours: self.hours(c, "rto", false),
+                    rpo_hours: self.hours(c, "rpo", false),
+                    max_outages: self.positive(c, "maxOutages"),
+                    requires: Vec::new(),
+                };
+                self.model.services.push(service);
+                Node::Service(ServiceId(self.model.services.len() as u32 - 1))
+            }
+            Root::Scenario => {
+                let scenario = Scenario {
+                    name: name.clone(),
+                    label,
+                    span,
+                    fails: Vec::new(),
+                    destroys: Vec::new(),
+                    corrupts: Vec::new(),
+                    max_detection: self.hours(c, "maxDetection", false),
+                };
+                self.model.scenarios.push(scenario);
+                Node::Scenario(ScenarioId(self.model.scenarios.len() as u32 - 1))
+            }
+            Root::Network => {
+                if name == "default" {
+                    self.err(
+                        Code::InvalidClause,
+                        span,
+                        "`default` is the route key for every destination; a network cannot be named so",
+                    );
+                }
+                let network = Network {
+                    name: name.clone(),
+                    label,
+                    span,
+                    figures: self.figures(c, true),
+                    placed: Vec::new(),
+                    part_of: None,
+                    routes: Vec::new(),
+                    cidr: self.word(c, "cidr", None),
+                    terraform: self.terraform(c, &name),
+                };
+                self.model.networks.push(network);
+                Node::Network(NetworkId(self.model.networks.len() as u32 - 1))
+            }
+            Root::Link => {
+                let link = Link {
+                    name: name.clone(),
+                    label,
+                    span,
+                    ty: self.word(c, "type", None),
+                    figures: self.figures(c, true),
+                    placed: Vec::new(),
+                    between: None,
+                    terraform: self.terraform(c, &name),
+                };
+                self.model.links.push(link);
+                Node::Link(LinkId(self.model.links.len() as u32 - 1))
+            }
+            Root::Flow => {
+                let flow = Flow {
+                    name: name.clone(),
+                    label,
+                    span,
+                    from: None,
+                    to: None,
+                    paths: Vec::new(),
+                };
+                self.model.flows.push(flow);
+                Node::Flow(FlowId(self.model.flows.len() as u32 - 1))
+            }
+            Root::Firewall => {
+                let firewall = Firewall {
+                    name: name.clone(),
+                    label,
+                    span,
+                    allows_all: self.flag(c, "allowsAll") == Some(true),
+                    allows: Vec::new(),
+                    terraform: self.terraform(c, &name),
+                };
+                self.model.firewalls.push(firewall);
+                Node::Firewall(FirewallId(self.model.firewalls.len() as u32 - 1))
+            }
+            Root::Property => unreachable!("a property is not a node"),
+        }
+    }
+}
