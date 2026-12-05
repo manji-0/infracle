@@ -1,0 +1,53 @@
+
+service Api "api"
+  basic events:            4: Az1, Az2, Vm1, Vm2
+  availability (exact):    99.99978%
+  switchover term:         0.00000%
+  avail. with switchover:  99.99978%
+  fully up:                99.70092%
+  slo 99.5% / 30d: met  (expected downtime 0.1 min, budget 216.0 min)
+  outages:                 0.04 per year, mean 29.9 min  (structure 0.04/y x 29.9 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 4
+    {Az1, Az2}
+    {Az1, Vm2}
+    {Az2, Vm1}
+    {Vm1, Vm2}
+  importance (Birnbaum), by I(e) descending:
+    Vm1  I(e)   0.14958%  gain   0.00016%  switchover share   0.00000%
+    Vm2  I(e)   0.14958%  gain   0.00016%  switchover share   0.00000%
+    Az1  I(e)   0.14950%  gain   0.00007%  switchover share   0.00000%
+    Az2  I(e)   0.14950%  gain   0.00007%  switchover share   0.00000%
+
+service Orders "orders"
+  basic events:            4: Az1, Az2, Db1, Db2
+  availability (exact):    99.99991%
+  switchover term:         0.00102%
+  avail. with switchover:  99.99889%
+  fully up:                99.80890%
+  slo 99.5% / 30d: met  (expected downtime 0.5 min, budget 216.0 min)
+  outages:                 5.38 per year, mean 1.1 min  (structure 0.01/y x 46.7 min; switchover 5.37/y x 1.0 min)
+  minimal cut sets (size <= 3): 4
+    {Az1, Az2}
+    {Az1, Db2}
+    {Az2, Db1}
+    {Db1, Db2}
+  importance (Birnbaum), by I(e) descending:
+    Db1  I(e)   0.09555%  gain   0.00005%  switchover share   0.00083%
+    Db2  I(e)   0.09555%  gain   0.00005%  switchover share   0.00000%
+    Az1  I(e)   0.09555%  gain   0.00004%  switchover share   0.00019%
+    Az2  I(e)   0.09555%  gain   0.00004%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Az1: down -; degraded Api, Orders
+  Az2: down -; degraded Api, Orders
+  Db1: down -; degraded Orders
+  Db2: down -; degraded Orders
+  Vm1: down -; degraded Api
+  Vm2: down -; degraded Api
+
+survives(Api, LoseAz2): met  [degraded]
+survives(Api, LoseStandby): met  [up]
+survives(Api, LoseApps): unmet  [down]
+survives(Orders, LoseStandby): met  [degraded]
+survives(Orders, LoseAz1): met  [degraded]
+survives(Orders, LoseAz2): met  [degraded]

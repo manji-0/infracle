@@ -20,6 +20,21 @@ from fractions import Fraction
 TYPES = {"Domain": "domain", "Region": "domain", "Zone": "domain", "Component": "component",
          "Role": "role", "Service": "service", "Scenario": "scenario", "Property": "property"}
 LEVELS = {"Region": "region", "Zone": "zone"}
+# The fields each type may carry, under the prototype's inner names. A field outside the list
+# stops the prototype: it read nothing of it, and an oracle built on a silent skip would check
+# less than it appears to. A field here that no code of the prototype reads is carried on
+# purpose (`type`, `scope`, `rpo`, `max_lag`, `max_detection`: the Rust side judges them).
+FIELDS = {
+    "Region": {"label", "mtbf", "mttr", "estimate"},
+    "Zone": {"label", "mtbf", "mttr", "estimate", "in"},
+    "Component": {"label", "type", "scope", "sla", "estimate", "mtbf", "mttr", "max_repair", "in",
+                  "fulfils", "requires", "backup_interval", "retention", "max_restore", "backs_up"},
+    "Role": {"label", "needs", "degradedBelow", "requires", "mode", "switchover", "sla", "fencing",
+             "replication", "max_lag"},
+    "Service": {"label", "slo", "window", "rto", "rpo", "max_outages", "requires"},
+    "Scenario": {"label", "fails", "destroys", "corrupts", "max_detection"},
+    "Property": {"label", "holds"},
+}
 # The names the prototype keeps inside: the fields and checks of the earlier notation. Its
 # output is the oracle the CLI tests read, so it prints them the way it always has.
 INNER = {"maxRepair": "max_repair", "backupInterval": "backup_interval", "maxRestore": "max_restore",
@@ -97,7 +112,10 @@ def constant(t, i):
         if t[i] == ",":
             i += 1
             continue
-        name, i = INNER.get(t[i], t[i]), i + 2
+        written = t[i]
+        name, i = INNER.get(written, written), i + 2
+        if name not in FIELDS[ty]:
+            raise SystemExit(f"const {ident}: the prototype does not read the field `{written}` of a {ty}")
         v, i = value(t, i)
         if name == "holds":
             _, form_name, args, chain = v
@@ -226,6 +244,13 @@ class Model:
                       if v["kind"] in ("domain", "component") or self.collapsed(k)]
         self.check_acyclic()
 
+    def need(self, n, with_soft):
+        """The members a role needs to be up in a reading. The core reading wants `needs`; the
+        full reading wants `degradedBelow` (default `needs`): fewer members is degraded."""
+        v = self.d[n]
+        k = int(v.get("needs", 1))
+        return int(v.get("degradedBelow", k)) if with_soft else k
+
     # under --basis sla a node that carries an sla is one basic event: the contract covers
     # its members and its placement, not what it requires
     def collapsed(self, n):
@@ -241,6 +266,8 @@ class Model:
                 out.append(f"warning OrphanComponent: {n}")
             if k == "role" and int(v.get("needs", 1)) > len(self.members.get(n, [])):
                 out.append(f"error RoleUnderfilled: {n}")
+            if k == "role" and int(v.get("degradedBelow", v.get("needs", 1))) < int(v.get("needs", 1)):
+                out.append(f"error DegradedBelowUnderNeeds: {n}")
             if k == "role" and v.get("mode") == "failover" and n not in self.primary:
                 out.append(f"error PrimaryMissing: {n}")
         return out
@@ -284,7 +311,7 @@ class Model:
                  and all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft)))
         elif k == "role":
             live = sum(self.up(c, failed, with_soft, memo) for c in self.members.get(n, []))
-            r = live >= int(v.get("needs", 1)) and all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft))
+            r = live >= self.need(n, with_soft) and all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft))
         elif k == "service":
             r = all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft))
         else:
