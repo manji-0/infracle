@@ -33,15 +33,18 @@ fn valid_date(text: &str) -> bool {
 
 impl Resolver {
     /// The key of the type `name` stands for in an interface of `module`: its own module's
-    /// types first, then the names every file sees.
+    /// interfaces and imports first, then the built-in types. A model's names are not visible
+    /// there.
     fn find_type(&self, module: Option<&str>, name: &str) -> Option<String> {
-        if let Some(m) = module {
-            let key = format!("{m}.{name}");
-            if self.registry.types.contains_key(&key) {
-                return Some(key);
-            }
-        }
-        self.registry.scope.get(name).cloned()
+        let Some(m) = module else {
+            return self.registry.scope.get(name).cloned();
+        };
+        let own = self.module_scopes.get(m).and_then(|s| s.get(name));
+        let builtin = || {
+            let key = self.registry.scope.get(name)?;
+            self.registry.types[key].decl.is_none().then_some(key)
+        };
+        own.or_else(builtin).cloned()
     }
 
     /// Links every interface to its parent, finds the cycles, then merges each one's defaults

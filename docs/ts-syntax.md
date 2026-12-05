@@ -197,6 +197,7 @@ const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1
 ### import
 
 - `import { Ec2Instance, RdsMultiAz } from "aws"` で、組み込みモジュールの型を名前で取り込みます。`aws.X` の形はなくなります。
+- `from "./lib/x.infra"` のように `./` か `../` で始まる文字列は、利用者のライブラリ (`export interface` を持つファイル) を指します。設計は [import.md](./import.md) にあります。
 - 取り込んだ名前が別の宣言や型と重なると、エラーです。
 - `module` 宣言は今のまま残します。
 
@@ -235,7 +236,7 @@ const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1
 - **`TypeMismatch` でも関係は残します。** 参照先の型が違う名前も、ノードとしてはそこに置かれたままにします。そうしないと、置かれなくなった部品に `UnplacedComponent` が続けて出て、1 つの誤りが 2 つの診断になるからです。
 - **取り込めなかった `import` の名前は、`import` の位置で 1 回だけ報告します。** その名前を型に使う宣言には、続けて診断を出しません。`UnknownModule` の位置は、モジュールの文字列です。
 - **`extends` を省いた `interface` は `Syntax` です。** `interface X extends Component { ... }` の書き方をメッセージで示します。
-- **`export` は組み込みモジュールの `interface` にだけ付けられます。** モデルのファイルに書くと `InvalidClause` です。組み込みモジュールに `export interface` 以外の項目があると `UnknownKind` です。
+- **`export` は組み込みモジュールとライブラリの `interface` に付けます。** `export interface` を持つファイルはライブラリで、モデルのメンバーになりません ([import.md](./import.md))。組み込みモジュールに `export interface` 以外の項目があると `UnknownKind` です。ライブラリには `module`、`import`、`export interface` 以外の項目も書けません。
 - **`label` は必須です。** 書かないと `MissingField` です。`Property` は `holds` も必須です。`interface` の `label = "..."` は注記で、宣言には受け継がれません。
 - **仕様の例の誤りを直しました。** `interface` の例の `mode: "failover" | "quorum"` は、`Component` にない項目でした。和の制約の例を `scope: "global" | "external"` に改めました。
 - **既定値の誤りも制約と同じ扱いです。** 既定値が自分の型の制約に反する、または子の型の既定値や制約が親の制約に反すると、`ConstraintViolation` です。子の制約が親の制約を満たす範囲に狭まるときは、書けます。

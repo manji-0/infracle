@@ -1,0 +1,12 @@
+// The data tier profiles, on the built-in aws module.
+module shop.lib.data
+import { RdsMultiAz, ElastiCacheSingleAz } from "aws"
+
+export interface OrderDb extends RdsMultiAz {
+  label = "注文 DB"
+  needs = 1
+  switchover = 60s
+}
+export interface SessionStore extends ElastiCacheSingleAz {
+  label = "セッションキャッシュ"
+}

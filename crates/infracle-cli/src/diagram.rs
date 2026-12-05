@@ -16,7 +16,7 @@ pub fn run(path: &Path, view: View) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let (model, diags) = infracle_core::load(sources);
+    let (model, diags) = load::model(sources);
     let checked = match Checked::new(&model, diags) {
         Ok(checked) => checked,
         Err(diags) => {

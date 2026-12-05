@@ -204,7 +204,7 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let (model, diags) = infracle_core::load(sources);
+    let (model, diags) = load::model(sources);
     let mut out = String::new();
     // `verify` lists the compromise sets up to the default size, `compromise` up to its flag.
     let compromise_bound = match mode {

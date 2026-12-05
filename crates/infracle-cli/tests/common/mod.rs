@@ -99,11 +99,60 @@ pub fn model_files(model: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// The text of a model: its files one after the other, which loads as the same model.
+/// Every `.infra` file under a directory, in path order.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else if path.extension().is_some_and(|x| x == "infra") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}
+
+/// A library holds an `export interface`; a member of a model never does.
+fn is_library(text: &str) -> bool {
+    text.lines().any(|l| l.starts_with("export interface "))
+}
+
+/// The text of a model: its files one after the other, which loads as the same model. The
+/// libraries it imports (the files with an `export interface`, at any depth) are written into
+/// it: `module` and the `export` words go, and so do the path `import`s of the members, which
+/// are written on one line.
 pub fn model_text(model: &Path) -> String {
-    model_files(model)
+    let files = if model.is_dir() {
+        files_under(model)
+    } else {
+        vec![model.to_path_buf()]
+    };
+    let texts: Vec<String> = files
         .iter()
         .map(|f| std::fs::read_to_string(f).unwrap())
+        .collect();
+    let (libraries, members): (Vec<_>, Vec<_>) = texts.iter().partition(|t| is_library(t));
+    let path_import =
+        |l: &str| l.starts_with("import ") && (l.contains("from \"./") || l.contains("from \"../"));
+    let library = |text: &String| {
+        text.lines()
+            .filter(|l| !l.starts_with("module ") && !path_import(l))
+            .map(|l| l.strip_prefix("export ").unwrap_or(l))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let member = |text: &String| {
+        text.lines()
+            .filter(|l| !path_import(l))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    libraries
+        .into_iter()
+        .map(library)
+        .chain(members.into_iter().map(member))
         .collect::<Vec<_>>()
         .join("\n")
 }

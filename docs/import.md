@@ -74,4 +74,11 @@ const App1: AppVm = { label: "app (1a)", in: Az1, fulfils: AppTier }
 
 ## 実装の状態
 
-未着手です。
+実装済みです (P12)。
+
+- `resolve::load_reading(sources, modules, read)` が入口です。`load` と `load_with` は読み手が何も読まない呼び出しです。CLI は `load.rs` の `model` でファイルシステムの読み手を渡し、`analysis.rs` のテストの読み込みも同じ入口を通します。
+- 組み込みモジュールとライブラリは、`resolve/modules.rs` の 1 つの処理 (`load_unit`) で読みます。違うのは本文の出どころ (埋め込みの文字列か、渡されたファイルか読み手か) と、ライブラリだけが `import` を持てることです。
+- ライブラリの型のキーは `<正規化したパス>#<名前>`、組み込みの型のキーは `<モジュール>.<名前>` です。ライブラリの型はメッセージに名前だけで出ます。ライブラリの中の名前の解決は、そのライブラリの `import` と組み込みの型だけを見ます。モデルの名前は見えません。
+- 渡されたファイルの中にあるライブラリは、読み手を呼ばずにその本文を使います。メンバーがない (ライブラリしか渡されていない) ときは、すべてのライブラリを解決します。
+- 分類は中身だけで決まるので、モデルのファイルに `export interface` を書くと、そのファイルはライブラリになります。以前の `InvalidClause` (`export` は組み込みモジュール用) は出ません。
+- 検証: `crates/infracle-core/tests/library.rs` (誤りの例と菱形)、`crates/infracle-cli/tests/library.rs` (等価性とライブラリを直接渡したとき)、`samples/library/`。

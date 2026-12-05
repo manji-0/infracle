@@ -1,0 +1,11 @@
+// Profiles built on another library's: the model that imports WebVm and ApiVm reaches
+// app.infra through both, and loads it once.
+module shop.lib.web
+import { AppVm } from "./app.infra"
+
+export interface WebVm extends AppVm {
+  label = "web server"
+}
+export interface ApiVm extends AppVm {
+  label = "api server"
+}

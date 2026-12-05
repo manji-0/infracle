@@ -19,6 +19,8 @@ pub enum Code {
     UnknownMethod,
     UnknownReference,
     UnknownModule,
+    /// A library imports itself, directly or through other libraries.
+    ImportCycle,
     WrongKind,
     BadArity,
     DuplicateDeclaration,

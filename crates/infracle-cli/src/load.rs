@@ -1,3 +1,5 @@
+use infracle_core::presets::MODULES;
+use infracle_core::{Diagnostic, Model};
 use std::fs;
 use std::path::Path;
 use walkdir::WalkDir;
@@ -29,4 +31,10 @@ pub fn read(path: &Path) -> Result<Vec<(String, String)>, String> {
             Ok((p.display().to_string(), text))
         })
         .collect()
+}
+
+/// Resolves the files `read` returned into one model. A library a file imports that is not
+/// among them is read from the file system.
+pub fn model(sources: Vec<(String, String)>) -> (Model, Vec<Diagnostic>) {
+    infracle_core::load_reading(sources, MODULES, &|path| fs::read_to_string(path).ok())
 }

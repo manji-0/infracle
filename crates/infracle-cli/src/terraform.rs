@@ -46,7 +46,7 @@ pub fn drift(model_path: &Path, state_path: &Path) -> ExitCode {
         Ok(s) => s,
         Err(e) => return fail(e),
     };
-    let (model, diags) = infracle_core::load(sources);
+    let (model, diags) = load::model(sources);
     let mut out = render::drift_bounds_line();
     let checked = match Checked::new(&model, diags) {
         Ok(checked) => checked,
