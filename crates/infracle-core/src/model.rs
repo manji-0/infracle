@@ -123,6 +123,10 @@ pub struct Component {
     /// it admits the relay or whoever reached the relay. A Network Load Balancer that preserves
     /// the client's IP.
     pub keeps_source: bool,
+    /// A passthrough relay (`passthrough`, docs/compromise.md, S2b): it carries the sources as
+    /// `keepsSource` does, and a firewall behind it admits only those, never the relay itself. A
+    /// GCP passthrough Network Load Balancer.
+    pub passthrough: bool,
     /// An attacker who connects to it can take it over (docs/compromise.md, 部品の役割): it
     /// runs code (`type` "vm", "container" or "function"), unless `compromisable` says otherwise.
     pub compromisable: bool,

@@ -157,11 +157,12 @@ impl<'m> Attack<'m> {
         for origin in origins {
             for p in self.closure(origin, &all) {
                 let (actor, pool, kept) = self.pool(&p);
+                let own = self.own(&p);
                 for x in pool {
                     let comp = model.component(x);
                     if Actor::Component(x) == actor
                         || !(comp.untyped || comp.guarded_by.is_empty() && comp.compromisable)
-                        || !self.can_connect(actor, kept, x)
+                        || !self.can_connect(actor, own, kept, x)
                     {
                         continue;
                     }
@@ -340,16 +341,17 @@ impl<'m> Attack<'m> {
     fn moves(&mut self, p: &Position) -> Vec<Position> {
         let model = self.model;
         let (actor, pool, kept) = self.pool(p);
+        let own = self.own(p);
         let mut out = Vec::new();
         for x in pool {
-            if Actor::Component(x) == actor || !self.can_connect(actor, kept, x) {
+            if Actor::Component(x) == actor || !self.can_connect(actor, own, kept, x) {
                 continue;
             }
             let comp = model.component(x);
             if !comp.forwards_to.is_empty() {
-                // A relay that keeps the source carries whoever connected to it, and what that
-                // one carried; any other relay carries nothing.
-                let carried = if comp.keeps_source {
+                // A relay that keeps the source, or passes it through, carries whoever connected
+                // to it, and what that one carried; any other relay carries nothing.
+                let carried = if comp.keeps_source || comp.passthrough {
                     let mut carried = kept.clone();
                     carried.insert(actor);
                     carried
@@ -373,16 +375,28 @@ impl<'m> Attack<'m> {
             Asset::Role(r) => model.role(r).members.clone(),
         };
         let (actor, pool, kept) = self.pool(p);
+        let own = self.own(p);
         members
             .into_iter()
-            .any(|m| pool.contains(&m) && self.can_connect(actor, kept, m))
+            .any(|m| pool.contains(&m) && self.can_connect(actor, own, kept, m))
     }
 
-    /// The routes carry `actor`'s packets to `x`, and `x`'s firewalls admit `actor` or one of the
-    /// sources `kept` that a relay `actor` kept (docs/compromise.md, S2a, `keepsSource`).
-    fn can_connect(&mut self, actor: Actor, kept: &Kept, x: ComponentId) -> bool {
+    /// Whether a firewall sees the actor of `p` as the source of what it sends: always, but for
+    /// a passthrough relay, which never puts its own address on a packet (docs/compromise.md,
+    /// S2b, `passthrough`).
+    fn own(&self, p: &Position) -> bool {
+        match p {
+            Position::Relay(c, _) => !self.model.component(*c).passthrough,
+            Position::Origin(_) | Position::Owned(_) => true,
+        }
+    }
+
+    /// The routes carry `actor`'s packets to `x`, and `x`'s firewalls admit `actor` (when `own`,
+    /// it is the source firewalls see) or one of the sources `kept` that a relay `actor` kept
+    /// (docs/compromise.md, S2a, `keepsSource`; S2b, `passthrough`).
+    fn can_connect(&mut self, actor: Actor, own: bool, kept: &Kept, x: ComponentId) -> bool {
         self.routes_carry(actor, x)
-            && (self.admitted(x, actor) || kept.iter().any(|&k| self.admitted(x, k)))
+            && (own && self.admitted(x, actor) || kept.iter().any(|&k| self.admitted(x, k)))
     }
 
     fn admitted(&mut self, x: ComponentId, actor: Actor) -> bool {

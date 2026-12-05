@@ -3,7 +3,9 @@
 //! the `check` block of the doc, every diagnostic of the table "診断", the empty set, the exit
 //! codes, `--max-set`, and each way a firewall admits a source. S2a's additions to S1:
 //! `keepsSource` (the prototype's four variants, and chains of relays), the `not decided` of an
-//! origin that reaches nothing, and no `OrphanComponent` for a source a firewall names.
+//! origin that reaches nothing, and no `OrphanComponent` for a source a firewall names. S2b's
+//! `passthrough`: the prototype's three variants, a relay that is never a source itself, chains,
+//! and its `InvalidClause`.
 
 mod common;
 use common::*;
@@ -1327,5 +1329,169 @@ resistsCompromise(Db, 1)
     assert_eq!(
         orphans("Internet"),
         ["warning[OrphanComponent]: component `Partner` fulfils no role"]
+    );
+}
+
+// ---- S2b: passthrough -----------------------------------------------------------------------
+
+#[test]
+fn the_three_passthrough_variants_of_the_prototype() {
+    for (relay, allows, line) in [
+        (
+            ", keepsSource: true",
+            "PublicA",
+            "variant NLB keepsSource, batch allows the NLB's subnet: Batch from Internet: ",
+        ),
+        (
+            ", passthrough: true",
+            "PublicA",
+            "variant passthrough, batch allows the balancer's subnet: Batch from Internet: ",
+        ),
+        (
+            ", passthrough: true",
+            "Partner",
+            "variant passthrough, batch allows the partner: Batch from Internet: ",
+        ),
+    ] {
+        let (_dir, path) = fixture(&nlb_variant(relay, allows));
+        let run = compromise(&path);
+        let got = verdict_of(&run.stdout, "resistsCompromise(Batch, 1).from(Internet)");
+        assert_eq!(sets_of(&got), variant(line), "{line}\n{}", run.stdout);
+    }
+}
+
+/// The sets of `App` behind the relay `Lb`, which alone reaches `App`'s network, by the relay's
+/// clauses and what `App`'s firewall allows. `Jump`, open to all, is on the relay's network.
+fn behind(relay: &str, allows: &str) -> String {
+    let (_dir, path) = with_net(&format!(
+        r#"const R: Role = {{ label: "r", needs: 1 }}
+const Lb: Component = {{ label: "lb", type: "lb", in: Site, attaches: [Pub, Isle], forwardsTo: [R]{relay} }}
+const JumpFw: Firewall = {{ label: "jump", allowsAll: true }}
+const Jump: Component = {{ label: "jump", type: "vm", in: Site, attaches: [Pub], guardedBy: [JumpFw] }}
+const AppFw: Firewall = {{ label: "app", allows: [{allows}] }}
+const App: Component = {{ label: "app", type: "vm", in: Site, attaches: [Isle], guardedBy: [AppFw], fulfils: [R] }}
+resistsCompromise(App, 2)
+"#
+    ));
+    let run = compromise(&path);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+    sets_of(&verdict_of(&run.stdout, "resistsCompromise(App, 2)")).to_string()
+}
+
+#[test]
+fn a_passthrough_relay_is_never_a_source_itself() {
+    // From the Internet: a firewall that allows the relay admits it when the relay is a source
+    // itself (with or without keepsSource), never when it passes the source through.
+    assert_eq!(behind("", "Lb"), "{}");
+    assert_eq!(behind(", keepsSource: true", "Lb"), "{}");
+    assert_eq!(behind(", passthrough: true", "Lb"), "none");
+    // Nor laterally: the jump host, taken over, sends through the relay, and a firewall that
+    // allows the relay and the network it shares with the target still refuses...
+    assert_eq!(behind(", passthrough: true", "Lb, Isle"), "none");
+    // ... while one that allows the jump host, its firewall or its network admits it.
+    assert_eq!(behind(", passthrough: true", "Jump"), "{Jump}");
+    assert_eq!(behind(", passthrough: true", "JumpFw"), "{Jump}");
+    assert_eq!(behind(", passthrough: true", "Lb, Pub"), "{Jump}");
+    // `passthrough: false` is no passthrough.
+    assert_eq!(behind(", passthrough: false", "Lb"), "{}");
+    assert_eq!(
+        behind(", passthrough: false, keepsSource: true", "Lb"),
+        "{}"
+    );
+}
+
+/// The sets of `Batch` behind `Partner` -> `Front` -> `Back`, with each relay's clauses written
+/// out. The back admits the front only.
+fn chain_of(front: &str, back: &str, allows: &str) -> String {
+    let (_dir, path) = with_net(&format!(
+        r#"const Partner: Component = {{ label: "partner", type: "external", scope: "external", attaches: [Internet], compromisable: true }}
+const FrontRole: Role = {{ label: "front", needs: 1 }}
+const BackRole: Role = {{ label: "back", needs: 1 }}
+const Front: Component = {{ label: "front", type: "lb", in: Site, attaches: [Pub], forwardsTo: [FrontRole]{front} }}
+const BackSg: Firewall = {{ label: "back", allows: [Front] }}
+const Back: Component = {{ label: "back", type: "lb", in: Site, attaches: [Pub], guardedBy: [BackSg], forwardsTo: [BackRole], fulfils: [FrontRole]{back} }}
+const BatchSg: Firewall = {{ label: "batch", allows: [{allows}] }}
+const Batch: Component = {{ label: "batch", type: "vm", in: Site, attaches: [Priv], guardedBy: [BatchSg], fulfils: [BackRole] }}
+resistsCompromise(Batch, 1)
+"#
+    ));
+    let run = compromise(&path);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+    sets_of(&verdict_of(&run.stdout, "resistsCompromise(Batch, 1)")).to_string()
+}
+
+#[test]
+fn a_chain_through_a_passthrough_relay_carries_the_sources_as_keeps_source_does() {
+    const PASS: &str = ", passthrough: true";
+    const KEEP: &str = ", keepsSource: true";
+    // The back admits the front only, and a passthrough front is never seen.
+    assert_eq!(chain_of(PASS, KEEP, "Partner"), "none");
+    assert_eq!(chain_of(PASS, PASS, "Partner"), "none");
+    assert_eq!(chain_of(PASS, "", "Back"), "none");
+    // Behind a passthrough back, batch sees what the back carried (the front, and what the front
+    // kept), never the back: the chaining of keepsSource (docs/compromise.md, S2b).
+    assert_eq!(chain_of(KEEP, PASS, "Front"), "{}");
+    assert_eq!(chain_of(KEEP, PASS, "Partner"), "{Partner}");
+    assert_eq!(chain_of(KEEP, PASS, "Back"), "none");
+    assert_eq!(chain_of("", PASS, "Front"), "{}");
+    assert_eq!(chain_of("", PASS, "Partner"), "none");
+}
+
+#[test]
+fn passthrough_on_a_component_with_no_forwards_to_or_with_keeps_source_is_invalid_clause() {
+    let errors = |extra: &str| -> Vec<String> {
+        let (_dir, path) = with_net(&format!("{extra}\nresistsCompromise(Box, 1)\n"));
+        let run = infracle(&["check", &path]);
+        diagnostics(&run.stdout)
+            .into_iter()
+            .filter(|d| d.starts_with("error["))
+            .collect()
+    };
+    const NO_RELAY: &str = "error[InvalidClause]: component `Box` has `passthrough` and no `forwardsTo`; only a relay keeps the source of what it passes on";
+    for value in ["true", "false"] {
+        assert_eq!(
+            errors(&format!(
+                r#"const Box: Component = {{ label: "box", type: "vm", in: Site, attaches: [Pub], passthrough: {value} }}"#
+            )),
+            [NO_RELAY]
+        );
+    }
+    assert_eq!(
+        errors(
+            r#"const Box: Component = { label: "box", type: "lb", in: Site, attaches: [Pub], forwardsTo: [], passthrough: true }"#
+        ),
+        [NO_RELAY]
+    );
+    let relay = |clauses: &str| {
+        format!(
+            r#"const R: Role = {{ label: "r", needs: 1 }}
+const Box: Component = {{ label: "box", type: "lb", in: Site, attaches: [Pub], forwardsTo: [R]{clauses} }}
+const App: Component = {{ label: "app", type: "vm", in: Site, attaches: [Priv], fulfils: [R] }}"#
+        )
+    };
+    for clauses in [
+        ", keepsSource: true, passthrough: true",
+        ", passthrough: true, keepsSource: true",
+    ] {
+        assert_eq!(
+            errors(&relay(clauses)),
+            ["error[InvalidClause]: component `Box` has both `keepsSource: true` and `passthrough: true`; a passthrough relay is never a source itself"],
+            "{clauses}"
+        );
+    }
+    for clauses in [
+        ", passthrough: true",
+        ", keepsSource: false, passthrough: true",
+        ", keepsSource: true, passthrough: false",
+    ] {
+        assert!(errors(&relay(clauses)).is_empty(), "{clauses}");
+    }
+    // Both on a component that relays nothing: one error for each.
+    assert_eq!(
+        errors(
+            r#"const Box: Component = { label: "box", type: "vm", in: Site, attaches: [Pub], keepsSource: true, passthrough: true }"#
+        )
+        .len(),
+        2
     );
 }
