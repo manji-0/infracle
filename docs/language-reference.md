@@ -30,7 +30,7 @@
 | `Domain` | 障害ドメイン。基本事象になる。階層を持たない | `label`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in` |
 | `Region`、`Zone` | `Domain` を extends した組み込みの型。階層を `"region"`、`"zone"` に固定する | `Domain` と同じ |
 | `Component` | 配置されるインフラ要素。基本事象になる | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `keepsSource`, `passthrough`, `deliversTo`, `senders`, `sendersAll`, `compromisable`, `address`, `terraform` |
-| `Role` | コンポーネント群が果たす役割 | `label`, `needs`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires`, `terraform` |
+| `Role` | コンポーネント群が果たす役割 | `label`, `needs`, `degradedBelow`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires`, `terraform` |
 | `Service` | 利用者に見える機能 | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `description`, `requires` |
 | `Scenario` | 名前付きの障害集合 | `label`, `maxDetection`, `description`, `fails`, `destroys`, `corrupts` |
 | `Property` | 性質。ノードではない | `label`, `holds` |
@@ -59,6 +59,7 @@
 | `mttr` | 時間 | 平均復旧時間。0 以上。稼働率の計算に使う | なし |
 | `maxRepair` | 時間 | 故障してから稼働に戻るまでの時間の上限。0 以上。`meetsRto` だけが読む。自分で修理を約束できない事象 (クラウドのゾーン、マネージドサービス) には書かない | なし |
 | `needs` | 1 以上の整数 | 稼働に必要なメンバー数。`mode: "failover"` のロールでは 1 でなければならない | 1 |
+| `degradedBelow` | 1 以上の整数 | 稼働しているメンバーがこの台数未満なら、`needs` を満たしていてもロールを `degraded` とする。`mode: "failover"` のロールにも書ける。`needs` 以上でなければならず (`DegradedBelowUnderNeeds`)、メンバー数を超えるとロールは決して `up` にならない (`DegradedBelowUnreachable`)。判定は変わらず、`survives` のレベルと `avail` の `fully up` が変わる。計算は [degraded.md](./degraded.md#言語への追加)。`--basis sla` で `sla` を持つロールは 1 つの事象に畳まれるので読まれない (`DegradedBelowUnderSla`) | `needs` |
 | `mode` | `"failover"` | ロールの冗長方式。`failover` のとき `primary` を付けたメンバーと `switchover` が要る | なし |
 | `switchover` | 時間 | プライマリの停止を検知してからスタンバイが書き込みを受けるまでの時間の上限。プライマリの故障ごとに起きる停止の長さとして `avail` のフェイルオーバー項が使い、`meetsRto` の復旧時刻も使う | なし |
 | `fencing` | `true` または `false` | 昇格のとき、分断で見えない古いプライマリも確実に止められるか。`mode: "failover"` のロールにだけ書ける。`true` と書いてよいのは、止める指示が分断された同じネットワークを通らない場合だけ | `false` |
@@ -306,7 +307,7 @@ resistsCompromise(Orders, 1).from(CorpLan)
 
 コンポーネントとロールの `requires` が接続を含むときも、hard 依存の接続がすべて稼働していることが要ります。接続の稼働は回路のゲートで、道ごとの稼働率を掛け合わせず、同じ基本事象を共有する道を 1 度だけ数えます。計算は [network.md](./network.md#経路が稼働する条件) です。
 
-`sla` 基底では、`sla` を持つコンポーネント、ネットワーク、回線とロールが 1 つの基本事象になります。コンポーネント、ネットワーク、回線は `in` の配置が、ロールはメンバーが構造関数から外れます。ネットワークの `partOf` の親は外れません。`requires` の先は外れません。契約の下限を独立に組み合わせた値なので、契約をまたぐゾーンの共有は見えません。
+`sla` 基底では、`sla` を持つコンポーネント、ネットワーク、回線とロールが 1 つの基本事象になります。コンポーネント、ネットワーク、回線は `in` の配置が、ロールはメンバーが構造関数から外れます。ネットワークの `partOf` の親は外れません。`requires` の先は外れません。契約の下限を独立に組み合わせた値なので、契約をまたぐゾーンの共有は見えません。畳まれたロールのメンバーは回路にないので、そのロールの `degradedBelow` は読まれません (`DegradedBelowUnderSla`)。
 
 `sla` 基底で、アサーションが故障させる事象がこの畳み込みで隠れているときの判定は、`not decided` で、理由は `VacuousUnderSla` です。隠れた事象とは、サービスの回路にある `sla` ノードが覆う配置先のドメインと、覆うロールのメンバー (とそのメンバーの `requires` 先) です。事象が別の経路で回路に残っていても、契約が覆うノードへの影響は見えないので、隠れたものとして数えます。
 
@@ -323,9 +324,11 @@ resistsCompromise(Orders, 1).from(CorpLan)
 
 | 結果 | 条件 | アサーション |
 |---|---|---|
-| `up` | soft 依存も hard とみなした構造関数が真 | met |
-| `degraded` | hard 依存だけの構造関数が真で、`up` ではない | met |
-| `down` | hard 依存だけの構造関数が偽 | unmet |
+| `up` | soft 依存も hard とみなし、各ロールに `degradedBelow` の台数を求める構造関数が真 | met |
+| `degraded` | hard 依存だけで各ロールに `needs` の台数を求める構造関数が真で、`up` ではない。soft 依存が止まっているか、`degradedBelow` のロールの稼働するメンバーが `degradedBelow` 台未満 | met |
+| `down` | hard 依存だけで `needs` の台数を求める構造関数が偽 | unmet |
+
+`degradedBelow` のないモデルでは、`up` と `degraded` の差は soft 依存だけです。`degradedBelow` を書いても met と unmet は入れ替わりません。`up` を求めるアサーションはないからです。
 
 シナリオに `corrupts` があると、破損したロールのすべてのメンバーは、気づいた時刻 0 に止まったものとして、`fails` の事象に加えて判定します。`replication: "none"` のスタンバイも止まります。代わりに出せるデータを持たないからです。`meetsRto` も、すべてのメンバーを復元まで待たせるので、2 つの検査は食い違いません。破損は気づくまで動いているように見えますが、気づいて書き込みを止めたあとは、そのメンバーを使えないからです。詳細は [corruption.md](./corruption.md#他の検査が読むもの) です。
 
@@ -447,9 +450,12 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `BackupIntervalMissing` | エラー | `backsUp` の項目を持つコンポーネントに `backupInterval` がない。項目ごとに 1 回 |
 | `DetectionMissing` | エラー | `corrupts` の項目を持つのに `maxDetection` がないシナリオ |
 | `RetentionMissing` | エラー | `corrupts` されるロールを `backsUp` するのに `retention` がないコンポーネント。コンポーネントごとに 1 つ出す |
+| `DegradedBelowUnderNeeds` | エラー | `degradedBelow` が `needs` を下回るロール。位置は `degradedBelow` の名前 |
 | `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
 | `OrphanComponent` | 警告 | どのロールにも属さず、`backsUp` もせず、経路のホップにも接続の端点にもならず、`guardedBy`、`forwardsTo`、`deliversTo` のどれも持たず、`resistsCompromise` の標的でも、ファイアウォールの `allows` やチャネルの `senders` に名指しされたものでもないコンポーネント |
 | `UnusedBackupClause` | 警告 | `backupInterval`、`maxRestore`、`retention` のどれかを持つのに、どのロールも `backsUp` しないコンポーネント。どの検査もその項目を読まない |
+| `DegradedBelowUnreachable` | 警告 | `degradedBelow` がメンバー数を超えるロール。そのロールは決して `up` にならない。位置は `degradedBelow` の名前 |
+| `DegradedBelowUnderSla` | 警告 | `avail`、`impact`、`verify` を `--basis sla` で実行したとき、`sla` を持つロールが `needs` を超える `degradedBelow` を持ち、サービスの回路がそのロールを読む。契約がメンバーを覆うので、レベルの読みは余裕を失ったことを見ない。ロールごとに 1 つ、名前順。`check`、`cuts`、`--basis estimate` では出さない。`UnusedBackupClause` と同じく、書いた項目をどの検査も読まないことを知らせる |
 | `VacuousScenario` | 警告 | どのサービスにも接続にも当たる基本事象を持たないシナリオ。数値を持たないネットワークを `fails` か `destroys` に書いたときは、そのネットワークの名前の位置にも出す |
 | `UnusedInterface` | 警告 | どの宣言の型でもなく、どの `interface` の親でもない `interface` |
 | `Unguarded` | 警告 | 乗っ取れる部品で `guardedBy` のないものに、どれかの `resistsCompromise` の起点から、何でも乗っ取ってよいときに攻撃者が接続できる。部品ごとに 1 つ。`check`、`compromise`、`verify` だけが出す。[compromise.md](./compromise.md#診断) |

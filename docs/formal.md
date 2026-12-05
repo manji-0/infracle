@@ -60,8 +60,8 @@
 **実装。**
 
 - ゲートの型: `circuit.rs:84` `Gate`
-- 評価: `circuit.rs:234` `Circuit::eval`、`circuit.rs:245` `eval_in`。`Failover` の静的な読みは `circuit.rs:245` `eval_in` の中で、k はゲートの `k` を使う
-- 作り方: `circuit.rs:547` `Builder::up`。soft の扱いは `circuit.rs:531` `deps`、畳み方は `circuit.rs:390` `covered_by_contract` と `circuit.rs:543` `collapsed`
+- 評価: `circuit.rs:262` `Circuit::eval`、`circuit.rs:273` `eval_in`。`Failover` の静的な読みは `circuit.rs:273` `eval_in` の中で、k はゲートの `k` を使う
+- 作り方: `circuit.rs:575` `Builder::up`。soft の扱いは `circuit.rs:559` `deps`、畳み方は `circuit.rs:418` `covered_by_contract` と `circuit.rs:571` `collapsed`
 - BDD への変換: `bdd.rs:188` `Bdd::from_gate`。`Failover` を `bdd.rs:193` `build` の中で `AtLeast` と同じく `k` 個以上として作る
 
 **確かめと未証明のこと。**
@@ -69,7 +69,7 @@
 - 証明済み: Lean の `Circuit.sf_mono` (構造関数の単調性) と `Circuit.stops_upward_closed` (止める集合の上方閉包)。どちらも Lean の `Circuit` についての定理です。F3 で Lean の `Circuit` に `Failover` ゲートを足し、静的に読むと `atLeast k 0` と同じであること (`Gate.failover_static`) を示しました。両方の定理は `Failover` を含む回路で成り立ちます。
 - Rust の `Circuit` と Lean の `Circuit` が同じ意味であることは、証明していません。ゲートの対応は [README](../proofs/lean/README.md#設計のノードとゲートの対応) の文章だけです。F3 で `Failover` が k を持つようになり、Rust と Lean のゲートは 1 対 1 に並びます。
 - モデルから回路を作る変換 (名前解決、`--basis sla` の畳み方) は、定義も証明もしていません。
-- BDD と回路の一致は、`analysis.rs:1080` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
+- BDD と回路の一致は、`analysis.rs:1120` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
 
 ## 稼働率と SLO の判定
 
@@ -130,9 +130,9 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 確率: `analysis.rs:431` `p_up`、`analysis.rs:456` `exact`、`bdd.rs:256` `Bdd::probability`
-- フェイルオーバー項: `analysis.rs:478` `failover_term`、`analysis.rs:511` `failover_rows`、`bdd.rs:148` `restrict`
-- 判定: `analysis.rs:564` `avail` (比較もこの中)
+- 確率: `analysis.rs:471` `p_up`、`analysis.rs:496` `exact`、`bdd.rs:256` `Bdd::probability`
+- フェイルオーバー項: `analysis.rs:518` `failover_term`、`analysis.rs:551` `failover_rows`、`bdd.rs:148` `restrict`
+- 判定: `analysis.rs:604` `avail` (比較もこの中)
 
 **確かめと未証明のこと。**
 
@@ -164,9 +164,9 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 列挙: `analysis.rs:689` `cut_sets`。`stops` は `analysis.rs:689` `cut_sets` の中で BDD を評価する
-- `cuts`: `analysis.rs:716` `Analysis::cuts`
-- `tolerates`: `analysis.rs:896` `assertion` の中 (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:896` `assertion` の中
+- 列挙: `analysis.rs:729` `cut_sets`。`stops` は `analysis.rs:729` `cut_sets` の中で BDD を評価する
+- `cuts`: `analysis.rs:756` `Analysis::cuts`
+- `tolerates`: `analysis.rs:936` `assertion` の中 (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:936` `assertion` の中
 - 列挙の本体は `minimal.rs:9` `minimal_sets` で、侵害耐性の最小集合と共通です。
 
 **確かめと未証明のこと。**
@@ -175,7 +175,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 - 証明済み: `Minimal.mem_minimalSets`。`minimal_sets` と同じ形の Lean の手順は、大きさ `k` 以下の最小集合をちょうど返す。`stops` が単調であることは仮定しない。`Minimal.exists_small_iff` は、大きさ `n` 以下の集合が結果にないことと、大きさ `n` 以下で `stops` を満たす集合がないことの同値で、`tolerates` の met の根拠になる。`Minimal.pred_iff_covered` は、`stops` が上に閉じていれば、結果が止める集合の全体を表すことを示す ([Lean の README](../proofs/lean/README.md#最小集合の列挙))。
 - Rust との橋: Rust の `minimal_sets` は Lean の手順と同じ形で、`minimal.rs` のテストが、上に閉じた述語と任意の述語の両方で、総当たりの仕様と照らす。候補を名前の順に並べることと、事象への添字の対応は、証明していない。
 - 時相の検査との照合: すべてのフェイルオーバーロールが稼働中のどのメンバーにも昇格できるモデルで、`recovers(S).over("L").faults(n)` と `tolerates(S, n).over("L")` が同じ判定になることを、`crates/infracle-core/tests/cross_check.rs` の `recovery_without_repair_is_tolerance_on_random_models` が 400 個のランダムなモデルで確かめます。
-- `--basis sla` で、注入する事象が契約に畳まれていれば `not decided` (`VacuousUnderSla`) です (`analysis.rs:896` `assertion` の中)。
+- `--basis sla` で、注入する事象が契約に畳まれていれば `not decided` (`VacuousUnderSla`) です (`analysis.rs:936` `assertion` の中)。
 
 ## 縮退のレベル
 
@@ -202,14 +202,15 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- レベル: `analysis.rs:736` `level_failing`、ゲートごとの評価は `circuit.rs:287` `Circuit::level`
-- `survives`: `analysis.rs:896` `assertion` の中 (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
+- レベル: `analysis.rs:776` `level_failing`、ゲートごとの評価は `circuit.rs:315` `Circuit::level`
+- `survives`: `analysis.rs:936` `assertion` の中 (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
 
 **確かめと未証明のこと。**
 
 - 証明済み (Lean の定義について): `Circuit.level_mono`、`Circuit.degraded_le_level_iff`、`Circuit.level_eq_up_iff`、`Circuit.level_eq_up_iff_softHard`、`Circuit.level_eq_ite`。
-- Rust の `Circuit::level` と Lean の `Circuit.level` が一致することは、上のゲートの対応が文章であるのと同じ理由で、証明していません。ゲートごとに同じ式で写しています。`circuit.rs` のテストが、ランダムな 400 個の回路 (soft の辺、`spare` が 0 と正の `AtLeast`、`Failover`) のすべてのゲートと故障集合で、`level >= degraded` と `Mode::Core` の構造関数、`level == up` と `Mode::Full` の構造関数の同値、故障を足してもレベルが上がらないことを確かめます。
-- 容量の縮退 (P4、`degradedBelow`) は実装していません。`crates/` に `degradedBelow` はありません。Lean の `failover k spare members primary` のレベルは、静的に読むと `atLeast k spare members` と同じで、容量の余裕 `spare` を持ちます (`Gate.failover_static`)。スタンバイを失った `spare = 1` のロールは `degraded` です。
+- Rust の `Circuit::level` と Lean の `Circuit.level` が一致することは、上のゲートの対応が文章であるのと同じ理由で、証明していません。ゲートごとに同じ式で写し、Lean の評価器の答えと照らします。`proofs/lean/oracle/level.json` は、シード固定の乱数の回路 300 個に、Lean の実行ファイル `level-oracle` が `Circuit.level` と `Circuit.sf` (`Mode.core`、`Mode.full`) を適用した答えを持ちます。`circuit/level_oracle.rs` のテストが、各回路をテスト専用の `Circuit::from_gates` で Rust の `Circuit` にして、すべてのゲートの `Circuit::level`、`eval(Mode::Core)`、`eval(Mode::Full)` を Lean の答えと照らします。`spare` が正の `atLeast` と `failover`、soft の辺、根のレベルの `up`、`degraded`、`down` が 20 以上あることも確かめるので、空のファイルや古いファイルは通りません。`spare` を無視する書き換えは、このテストで落ちることを確かめました。
+- 定理の写し: `circuit.rs` のテストが、ランダムな 400 個の回路 (soft の辺、`spare` が 0 と正の `AtLeast`、`Failover`) のすべてのゲートと故障集合で、`level >= degraded` と `Mode::Core` の構造関数、`level == up` と `Mode::Full` の構造関数の同値、故障を足してもレベルが上がらないことを確かめます。
+- 容量の縮退 (P4、`degradedBelow`) は実装しました。ロールの `degradedBelow: m` は、回路を作るときに `AtLeast` と `Failover` の `spare = m - needs` になります (`circuit.rs` の `Builder::up`)。項目がなければ `spare = 0` です。`m < needs` は `DegradedBelowUnderNeeds`、`m` がメンバー数を超えれば `DegradedBelowUnreachable`、`--basis sla` で `sla` が畳んだロールは `DegradedBelowUnderSla` です。スタンバイを失った `spare = 1` のフェイルオーバーロールは `degraded` で、`samples/degraded/degraded.infra` と `crates/infracle-cli/tests/degraded.rs` が確かめます。
 
 ## 影響範囲と重要度
 
@@ -226,12 +227,12 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 重要度: `analysis.rs:745` `importance`
-- 影響範囲: `analysis.rs:869` `blast_radius`。行の範囲は `analysis.rs:843` `failure_events`
+- 重要度: `analysis.rs:785` `importance`
+- 影響範囲: `analysis.rs:909` `blast_radius`。行の範囲は `analysis.rs:883` `failure_events`
 
 **確かめと未証明のこと。**
 
-- `analysis.rs:1159` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1204` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
+- `analysis.rs:1199` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1244` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
 - 重要度は `prototype/infracle_proto.py` の列挙と、影響範囲は `survives` の総当たりと照合します (`crates/infracle-cli/tests/impact.rs`)。
 - 証明はありません。
 
@@ -256,7 +257,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **手順と頼る性質。** 事象ごとに BDD を 2 回評価して `I_q(e)` を求め、`w_e` を掛けて足します。`F` が、全状態の上の「サービスが稼働していて、`e` が壊れると止まる遷移」の頻度に等しいのは、事象が独立で、構造関数が単調なときです。`F_sw` も同じ条件で、「サービスが稼働していて、`e` が壊れるとプライマリが止まり、サービスは止まらない遷移」の頻度に等しくなります。手順は稼働率の節に書きました。`U_sw^q` だけが、切り替えの長さについての 1 次の近似です。
 
-**実装。** `analysis.rs:625` `outage_figures`、`analysis.rs:667` `outages`。確率は `analysis.rs:614` `p_rate`。切り替えの項は `failover_rows` を `p_rate` で呼びます。
+**実装。** `analysis.rs:665` `outage_figures`、`analysis.rs:707` `outages`。確率は `analysis.rs:654` `p_rate`。切り替えの項は `failover_rows` を `p_rate` で呼びます。
 
 **確かめと未証明のこと。**
 
@@ -412,7 +413,7 @@ meetsRpo(Svc, LosePAndS): met  (loss 0s: Db waits for the repair of its only cop
 - 表: `loss.rs:195` `role_rule`、損失は `loss.rs:243` `Rule::loss`
 - サービスの損失: `loss.rs:266` `service_loss`、たどる範囲は `loss.rs:90` `reachable_roles`
 - 失われたデータ: `loss.rs:74` `destroyed_components`、データを持つメンバーは `loss.rs:123` `data_members`
-- 判定: `analysis.rs:896` `assertion` の中 (`Assertion::MeetsRpo` の腕)
+- 判定: `analysis.rs:936` `assertion` の中 (`Assertion::MeetsRpo` の腕)
 
 **確かめと未証明のこと。**
 
@@ -478,7 +479,7 @@ up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
 - 経路の選び方: `network.rs:55` `choose`、ホップの先は `network.rs:86` `next_networks`
 - 道の探索: `network.rs:128` `find_paths`、`network.rs:185` `Walker::aim`、`network.rs:257` `Walker::walk`
 - 上限と診断: `network.rs:316` `finish`。上限は `network.rs:13` `PATH_LIMIT` と `network.rs:18` `WALK_LIMIT`
-- ゲート: `circuit.rs:547` `up` の中 (ネットワーク)、`circuit.rs:547` `up` の中 (回線)、`circuit.rs:547` `up` の中 (接続)
+- ゲート: `circuit.rs:575` `up` の中 (ネットワーク)、`circuit.rs:575` `up` の中 (回線)、`circuit.rs:575` `up` の中 (接続)
 - 到達だけを求める関数: `network.rs:155` `reaching` (侵害耐性が使う)
 
 **確かめと未証明のこと。**

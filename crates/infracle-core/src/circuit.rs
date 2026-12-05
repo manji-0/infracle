@@ -194,6 +194,34 @@ impl Circuit {
         circuit
     }
 
+    /// A circuit of `gates` over the events `0..n_events`, each its own `Domain` event, which
+    /// the first `n_events` gates must be and no root names. The tests build circuits gate by
+    /// gate, never through a model.
+    #[cfg(test)]
+    pub(crate) fn from_gates(gates: Vec<Gate>, n_events: usize) -> Circuit {
+        let events: Vec<Basic> = (0..n_events as u32)
+            .map(|i| Basic::Domain(DomainId(i)))
+            .collect();
+        let order: Vec<EventId> = (0..n_events as u32).map(EventId).collect();
+        Circuit {
+            basis: Basis::Estimate,
+            core_rank: (0..gates.len() as u32).collect(),
+            gates,
+            event_ids: events
+                .iter()
+                .enumerate()
+                .map(|(i, &b)| (b, EventId(i as u32)))
+                .collect(),
+            events,
+            roots: HashMap::new(),
+            event_rank: [
+                order.iter().map(|e| e.0).collect(),
+                order.iter().map(|e| e.0).collect(),
+            ],
+            event_order: [order.clone(), order],
+        }
+    }
+
     pub fn gate(&self, id: GateId) -> &Gate {
         &self.gates[id.index()]
     }
@@ -580,6 +608,10 @@ impl Builder<'_> {
                         .iter()
                         .map(|&c| self.up(Node::Component(c)))
                         .collect();
+                    // `check` leaves no role with `degradedBelow` under its `needs`.
+                    let spare = role
+                        .degraded_below
+                        .map_or(0, |d| d.members.saturating_sub(role.needs));
                     let gate = match role.primaries.first() {
                         Some(p) if role.failover => {
                             let primary = role
@@ -591,7 +623,7 @@ impl Builder<'_> {
                                 |members| Gate::Failover {
                                     role: r,
                                     k: role.needs,
-                                    spare: 0,
+                                    spare,
                                     members,
                                     primary,
                                 },
@@ -601,7 +633,7 @@ impl Builder<'_> {
                         _ => self.members(
                             |of| Gate::AtLeast {
                                 k: role.needs,
-                                spare: 0,
+                                spare,
                                 of,
                             },
                             members,
@@ -658,6 +690,9 @@ impl Builder<'_> {
         gate
     }
 }
+
+#[cfg(test)]
+mod level_oracle;
 
 #[cfg(test)]
 mod tests {
@@ -743,27 +778,7 @@ mod tests {
             };
             gates.push(gate);
         }
-        let events: Vec<Basic> = (0..n_events as u32)
-            .map(|i| Basic::Domain(DomainId(i)))
-            .collect();
-        let order: Vec<EventId> = (0..n_events as u32).map(EventId).collect();
-        let circuit = Circuit {
-            basis: Basis::Estimate,
-            core_rank: (0..gates.len() as u32).collect(),
-            gates,
-            event_ids: events
-                .iter()
-                .enumerate()
-                .map(|(i, &b)| (b, EventId(i as u32)))
-                .collect(),
-            events,
-            roots: HashMap::new(),
-            event_rank: [
-                (0..n_events as u32).collect(),
-                (0..n_events as u32).collect(),
-            ],
-            event_order: [order.clone(), order],
-        };
+        let circuit = Circuit::from_gates(gates, n_events);
         (circuit, n_events)
     }
 

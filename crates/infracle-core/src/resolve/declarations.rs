@@ -346,6 +346,7 @@ impl Resolver {
                     label,
                     span,
                     needs,
+                    degraded_below: self.degraded_below(c),
                     failover,
                     switchover_hours: self.hours(c, "switchover", false),
                     sla: self.percent(c, "sla"),

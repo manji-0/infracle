@@ -101,23 +101,34 @@ impl Resolver {
     }
 
     pub(super) fn needs(&mut self, c: &Fields) -> u32 {
-        let Some(slot) = c.get("needs") else {
-            return 1;
-        };
+        self.whole(c, "needs").unwrap_or(1)
+    }
+
+    pub(super) fn degraded_below(&mut self, c: &Fields) -> Option<DegradedBelow> {
+        let members = self.whole(c, "degradedBelow")?;
+        Some(DegradedBelow {
+            members,
+            span: c.get("degradedBelow")?.name_span,
+        })
+    }
+
+    /// A whole number of at least 1, such as `needs` and `degradedBelow` take.
+    fn whole(&mut self, c: &Fields, name: &str) -> Option<u32> {
+        let slot = c.get(name)?;
         let n = match &slot.value.kind {
             ValueKind::Num(text) if !text.contains('.') => {
                 text.parse::<u32>().ok().filter(|&n| n >= 1)
             }
             _ => None,
         };
-        n.unwrap_or_else(|| {
+        if n.is_none() {
             self.err(
                 Code::InvalidClause,
                 slot.value.span,
-                "`needs` takes a whole number of at least 1",
+                format!("`{name}` takes a whole number of at least 1"),
             );
-            1
-        })
+        }
+        n
     }
 
     /// A string field, optionally one of a fixed set.

@@ -40,15 +40,15 @@ P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 �
 ```rust
 pub enum Gate {
 	Event(EventId),                          // 基本事象が稼働している
-	And(Vec<GateId>),
-	AtLeast { k: u32, of: Vec<GateId> },     // k-of-n
-	Failover { role: RoleId, members: Vec<GateId>, primary: usize },
+	And(Vec<Edge>),                          // Edge は GateId と soft かどうか
+	AtLeast { k: u32, spare: u32, of: Vec<GateId> },   // k-of-n。spare は degradedBelow - needs
+	Failover { role: RoleId, k: u32, spare: u32, members: Vec<GateId>, primary: usize },
 }
 ```
 
-- 静的な検査 (稼働率、カットセット、`survives`、`tolerates`) は、`Failover` を `AtLeast { k: needs }` として読みます。
+- 静的な検査 (稼働率、カットセット、`survives`、`tolerates`) は、`Failover` を `AtLeast { k: needs, spare }` として読みます。
 - P3 の探索器は、`Failover` をロールの状態 (現用系、切替中か) から読みます。こうすると、静的な検査と時相の検査が同じ回路を共有します。
-- `Circuit` は基底 (`estimate` または `sla`) と soft 依存の扱い (hard のみ、または soft も hard とみなす) の組ごとに 1 つ作ります。
+- `Circuit` は基底 (`estimate` または `sla`) ごとに 1 つ作ります。soft 依存の扱いは、評価のときに `Mode` (`Core` または `Full`) で選びます。
 
 数値は有理数で厳密に扱います。百分率の文字列は有理数に直接変換し、浮動小数点を経由しません。
 
@@ -86,15 +86,15 @@ pub enum Gate {
 
 ## P4 縮退の Rust 実装
 
-- [ ] 依存: P1 と P2 のマージ
-- [ ] 設計: [degraded.md](./degraded.md)
-- [ ] 変更: P2 で証明した 3 値レベルを `Circuit` の評価に入れる。`survives` の degraded 判定を、soft 依存の 2 回評価からレベル評価に置き換える
-- [ ] 検証: P2 の性質 3 と 4 を、ランダムなモデルに対するプロパティテストで Rust 側でも確かめる
+- [x] 依存: P1 と P2 のマージ
+- [x] 設計: [degraded.md](./degraded.md)
+- [x] 変更: P2 で証明した 3 値レベルを `Circuit` の評価に入れる。`survives` の degraded 判定を、soft 依存の 2 回評価からレベル評価に置き換える
+- [x] 検証: P2 の性質 3 と 4 を、ランダムな回路に対するプロパティテストで Rust 側でも確かめる (`circuit.rs`)。`Circuit::level` と構造関数を、Lean の評価器の答え (`proofs/lean/oracle/level.json`) とすべてのゲートで照らす (`circuit/level_oracle.rs`)
 - [x] 判定への影響: `up` を求める表明はないので、met と unmet は入れ替わらない。変わるのは `survives` のレベルと `avail` の `fully up` の確率 ([degraded.md](./degraded.md#rust-の変更))
 - [x] 段 A (Rust): 回路を基底ごとに 1 つにし、`SoftMode` を `Mode` (`Core`、`Full`) の読み分けに置き換える。`Circuit::level` を足し、`survives` が使う。出力は基準と 1 バイトも変わらない
 - [x] 段 L (Lean、A と並行): `Gate.failover` に `spare` を足し、静的な読みが `atLeast k spare` であることを示す。`Circuit.level` を呼ぶ照合用の実行ファイルと、照合ファイル `proofs/lean/oracle/level.json`
 - [x] 段 B (A の後): `avail` の `full (soft deps up)` を `fully up` に改める。出力の差はその行だけ
-- [ ] 段 C (A と L の後): `degradedBelow`、`DegradedBelowUnderNeeds`、`DegradedBelowUnreachable`、`--basis sla` で読まれない句の警告。Rust の `level` を照合ファイルと照らすテスト。既存の出力は変わらず、新しいサンプルが増える
+- [x] 段 C (A と L の後): `degradedBelow`、`DegradedBelowUnderNeeds`、`DegradedBelowUnreachable`、`--basis sla` で読まれない句の警告 (`DegradedBelowUnderSla`)。Rust の `level` を照合ファイルと照らすテスト。既存の出力は変わらず、新しいサンプルが増える
 
 ## P5 図と LSP
 
@@ -176,7 +176,6 @@ F0、FD、FB は最初に、並行して進めます。FO は FD で見つかっ
 この段階に入れないもの:
 
 - **RTO を回路の上の評価に移すこと (B1)。** これは振る舞いを保つリファクタではなく作り直しです。回路は基底と soft の扱いごとに作られ、同じゲートをまとめ、SLA のノードを 1 つの事象に畳みます。RTO の計算には、復元、経路の min-max、原因の説明もあります。試作で確かめてから判断します。F4 は、Rust の `solve` の表をそのまま写した Lean の定義の上で証明するので、B1 を待ちません。
-- **縮退の Rust 実装 (P4)。** 機能の追加なので、必要になった時点で別に決めます。
 - **時相性質の liveness の証明。** 実モデルの遷移系に閉路がないことを、文書でしか確かめていません。確かめてから扱います。
 - **RPO の単調性。** RPO は `destroys` について単調ではありません。待機系を壊すと昇格がなくなり、損失が減ることがあるからです。FD で定義を書くだけにします。
 - **停止の頻度の計算の不一致。** FD で再現したので、FO の段で直します。
@@ -313,5 +312,4 @@ P1 と P3 の実装で見つかった課題です。段階を割り当てるま�
 - `import` が解決するのは組み込みモジュール (`aws`、`gcp`) だけで、利用者のファイルは読めない。ディレクトリを読み込むと、同じ id を宣言する複数のファイル (`samples/checkout/`、`samples/failover/`) が `DuplicateDeclaration` になる。モジュール単位の名前空間と、利用者モジュールの `import` を入れる。
 - `bounds:` 行が、コマンドが実際に使う上限だけを示していない。
 - 最小カットセットを組み合わせの列挙で求めているので、`C(n, k)` で遅くなる。BDD から直接取り出す。
-- P4 で、`Gate::Failover` のレベルを縮退つきで定義する。静的な読み (`atLeast k 0` と同じ) は F3 の `Gate.failover_static` で証明した。容量の余裕 (`degradedBelow`) と組み合わせたときの読みは、まだ定めていない。
 - P3 の遷移系の到達可能グラフには閉路がなく、反例のループは常に空になる。公平な成分と自己検査のループの検査は、合成した系でだけ動く。再修理や再故障のように閉路を作る動作を足すときは、実モデルで確かめる。

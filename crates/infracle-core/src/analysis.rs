@@ -413,6 +413,46 @@ impl<'m> Analysis<'m> {
             .collect()
     }
 
+    /// `DegradedBelowUnderSla` for every role that writes a `degradedBelow` over its `needs` and
+    /// that a contract folds into one event, when a service reads it, one per role in name
+    /// order. A level read of the service never sees the role lose its spare members. Empty
+    /// under `--basis estimate`.
+    pub fn degraded_below_under_sla(&self) -> Vec<Diagnostic> {
+        if self.basis != Basis::Sla {
+            return Vec::new();
+        }
+        let (model, c) = (self.model, &self.circuit);
+        let read: BTreeSet<Basic> = model
+            .service_ids()
+            .flat_map(|s| c.support(c.root(Node::Service(s)), Mode::Full))
+            .map(|e| c.event_node(e))
+            .collect();
+        let mut folded: Vec<(&str, RoleId)> = model
+            .role_ids()
+            .filter(|&r| {
+                let role = model.role(r);
+                role.degraded_below.is_some_and(|d| d.members > role.needs)
+                    && covered_by_contract(model, Node::Role(r)).is_some()
+                    && read.contains(&Basic::Role(r))
+            })
+            .map(|r| (model.role(r).name.as_str(), r))
+            .collect();
+        folded.sort();
+        folded
+            .into_iter()
+            .map(|(name, r)| {
+                let clause = model.role(r).degraded_below.expect("filtered above");
+                Diagnostic::new(
+                    Code::DegradedBelowUnderSla,
+                    clause.span,
+                    format!(
+                        "role `{name}` has `degradedBelow` but its `sla` covers its members under --basis sla; no level read sees it lose them; use --basis estimate to count them"
+                    ),
+                )
+            })
+            .collect()
+    }
+
     /// `NotDecided` when an event the assertion injects (`injects`) is absorbed.
     fn vacuous(
         &self,

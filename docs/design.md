@@ -161,7 +161,7 @@ tolerates(Checkout, 1).over("zone")
 
 ### survives と tolerates
 
-`survives(S, Sc)` はシナリオの基本事象を故障させ、S が稼働するかを判定します。結果は `up`、`degraded` (hard 依存は稼働し、soft 依存が止まる)、`down` のどれかです。`down` なら unmet です。
+`survives(S, Sc)` はシナリオの基本事象を故障させ、S が稼働するかを判定します。結果は `up`、`degraded` (hard 依存は稼働し、soft 依存が止まるか、`degradedBelow` のロールが余裕を失っている)、`down` のどれかです。`down` なら unmet です。
 
 `tolerates(S, n)` は、大きさ n 以下のカットセットがないときに met です。unmet のときは最小のカットセットを反例として、その基本事象の宣言位置とともに出します。
 

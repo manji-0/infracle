@@ -259,6 +259,7 @@ fn main() -> ExitCode {
                 };
                 if let Some(reads) = reads {
                     warnings.extend(analysis.perfect_sla(reads));
+                    warnings.extend(analysis.degraded_below_under_sla());
                 }
                 warnings.extend(unguarded);
                 out.push_str(&render::diagnostics(&model, &warnings));
