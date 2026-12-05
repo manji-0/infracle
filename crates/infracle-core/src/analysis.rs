@@ -1290,7 +1290,7 @@ mod tests {
     /// event never brings a stopped service or flow up.
     #[test]
     fn every_bdd_node_of_every_sample_is_monotone() {
-        let mut functions = 0;
+        let (mut functions, mut flows) = (0, 0);
         for (name, model) in sample_models() {
             for basis in [Basis::Estimate, Basis::Sla] {
                 let checked = Checked::new(&model, Vec::new()).unwrap();
@@ -1305,11 +1305,13 @@ mod tests {
                             "{name} {basis:?} {node:?} {mode:?}: {bad:?}"
                         );
                         functions += 1;
+                        flows += usize::from(matches!(node, Node::Flow(_)));
                     }
                 }
             }
         }
         assert!(functions > 100, "{functions} functions were checked");
+        assert!(flows > 10, "{flows} flow functions were checked");
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! The one procedure that lists minimal sets: used for cut sets and compromise sets.
+//! The procedure that lists minimal sets by trying combinations: used for compromise sets, and
+//! as the oracle the cut set extraction (`Bdd::minimal_false_sets`) is tested against.
 
 /// The minimal sets of candidate indices `0..n_candidates` of at most `max_size` members for
 /// which `pred` holds, by increasing size, and within a size in lexicographic index order.

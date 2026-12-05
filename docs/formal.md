@@ -176,7 +176,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 - `cuts`: `analysis.rs:778` `Analysis::cuts`
 - `tolerates`: `analysis.rs:958` `assertion` の中 (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:958` `assertion` の中
 - `.fullyUp()` の `tolerates`: 同じ腕が `cut_sets` に `Mode::Full` を渡します。レベルが `up` であることは、`Circuit.level_eq_up_iff` のとおり `Mode::Full` の構造関数と同じなので、別の手順は要りません
-- 侵害耐性の最小集合は、組み合わせを列挙する `minimal.rs:9` `minimal_sets` のままです。カットセットでは、`minimal_sets` はテストの照合の相手です。
+- 侵害耐性の最小集合は、組み合わせを列挙する `minimal.rs:10` `minimal_sets` のままです。カットセットでは、`minimal_sets` はテストの照合の相手です。
 
 **確かめと未証明のこと。**
 
@@ -245,7 +245,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **確かめと未証明のこと。**
 
-- `analysis.rs:1243` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1316` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
+- `analysis.rs:1243` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1318` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
 - 重要度は `prototype/infracle_proto.py` の列挙と、影響範囲は `survives` の総当たりと照合します (`crates/infracle-cli/tests/impact.rs`)。
 - 証明はありません。
 
@@ -559,7 +559,7 @@ up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
 **実装。**
 
 - 判定: `compromise.rs:116` `Attack::report`。上限は `compromise.rs:116` `report` の中、met の条件は `compromise.rs:116` `report` の中
-- 列挙: `compromise.rs:295` `minimal_sets` (候補の絞り込み) が、`minimal.rs:9` `minimal_sets` を呼ぶ
+- 列挙: `compromise.rs:295` `minimal_sets` (候補の絞り込み) が、`minimal.rs:10` `minimal_sets` を呼ぶ
 - 閉包: `compromise.rs:336` `closure`、`compromise.rs:387` `moves`、`compromise.rs:435` `hits`
 - 接続: `compromise.rs:472` `can_connect`、`compromise.rs:462` `own` (`passthrough`)、`compromise.rs:508` `admits`
 
