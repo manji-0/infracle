@@ -76,6 +76,9 @@ pub enum Code {
     /// A component with no `type` and no `compromisable`, which the attacker of some
     /// `resistsCompromise` can connect to: it was counted as not compromisable (docs/compromise.md).
     Untyped,
+    /// A channel (`deliversTo`) with neither `senders` nor `sendersAll`: anyone is counted as able
+    /// to put a message in it (docs/compromise.md, S3).
+    UnrestrictedChannel,
     /// A `resistsCompromise` without `.from`, and no network is named `Internet`.
     NoAttackerOrigin,
 }
@@ -91,7 +94,8 @@ impl Code {
             | Code::PerfectSla
             | Code::DriftUnmodeled
             | Code::Unguarded
-            | Code::Untyped => Severity::Warning,
+            | Code::Untyped
+            | Code::UnrestrictedChannel => Severity::Warning,
             _ => Severity::Error,
         }
     }

@@ -518,7 +518,7 @@ S3 が読む権限は、チャネルにメッセージを入れる権限だけ�
 2. **S2a (実装済み):** AWS の生成と食い違いの検査 ([S2a: AWS からの生成](#s2a-aws-からの生成))。`keepsSource`、起点から何にも届かないときの `not decided`、`allows` に名指しされた部品の `OrphanComponent` の除外。サンプルは `samples/terraform-secure/` です。S1 への追加のテストは `crates/infracle-cli/tests/compromise.rs` で、試作の `keepsSource` の 4 つの変形を試作の出力と照らします。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_secure.rs` で、`secure.expected.infra` との一致、例の 3 つの判定、発信元の規則と `guardedBy` とリスナーの場合ごとの state の書き換え、食い違いの表の行ごとの診断を確かめます。
 3. **S2b (実装済み):** GCP の生成と食い違いの検査 ([S2b: GCP からの生成](#s2b-gcp-からの生成))。言語に `passthrough` を足します。試作の oracle (`crates/infracle-cli/tests/oracle/compromise.txt`) には、試作の変形の 3 行 (`variant NLB keepsSource, batch allows the NLB's subnet` と `variant passthrough` の 2 つ) が加わります。サンプルは `samples/terraform-gcp-secure/` です。`passthrough` のテストは `crates/infracle-cli/tests/compromise.rs` で、3 つの変形を試作の出力と照らし、中継が自分では発信元にならないこと (`Internet` からも、横からも) と連鎖を確かめます。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_gsecure.rs` で、`gsecure.expected.infra` との一致、例の 5 つの判定、fixture が通らない場合ごとの state の書き換え (行は `gfw_import.py` の出力から取った)、食い違いの表の行ごとの診断、AWS と GCP を合わせた state を確かめます。gshop と edge の生成は、`scripts/gen-oracle.sh` が `gfw_import.py` で作る oracle (`crates/infracle-cli/tests/oracle/terraform/gshop.gfw_import.txt`、`edge.gfw_import.txt`) と照らします。
 4. **S2c:** Cloudflare。ゾーンからオリジンへの中継、プロキシしないレコードとロードバランサーでオリジンが直接見えること、Cloudflare の IP の範囲を許すオリジンの規則。
-5. **S3:** メッセージを通る道 ([S3: メッセージを通る道](#s3-メッセージを通る道))。キューとトピックを、権限で入り、受け手に配る中継として加えます。
+5. **S3:** メッセージを通る道 ([S3: メッセージを通る道](#s3-メッセージを通る道))。キューとトピックを、権限で入り、受け手に配る中継として加えます。S3a は実装済みです ([S3a で解釈した点](#s3a-で解釈した点))。テストは `crates/infracle-cli/tests/channels.rs` で、試作の S3 の 8 つの変形を試作の出力 (`crates/infracle-cli/tests/oracle/compromise.txt` に 8 行が加わります) と照らし、チャネルを標的にする場合、中継が送らないこと、各診断を確かめます。閉包の単調さは `crates/infracle-core/src/compromise.rs` の単体テストが確かめます。サンプルは `samples/compromise/queue.infra` です。S3b、S3c は未実装です。
 6. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、チャネル以外の認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
 
 ### S1 で解釈した点
@@ -632,3 +632,21 @@ S2a と同じく、決めていない点は届くと数える側で読みまし�
 - GCP の拒否の規則と優先度 (S2b は許可の規則だけで決める)、ネットワークと階層型のファイアウォールポリシー (階層型は組織とフォルダに付き、プロジェクトの state に現れない)。
 - Identity-Aware Proxy の TCP 転送を通る道。IAP はインターネットの利用者を、経路のない内部の VM に中継します。中継先は IAM で決まり、S1 は認証情報と権限を読まないので、この道は見えません。
 - Cloud SQL の承認済みネットワークと Auth Proxy、URL マップのルートアクションの重み付きバックエンドサービス、ターゲットプール。
+
+### S3a で解釈した点
+
+<!-- constrained-by #s3-の言語への追加 -->
+<!-- constrained-by #チャネルの規則 -->
+<!-- constrained-by #s3-の診断 -->
+
+S1 と同じく、決めていない点は届くと数える側で読みました。出力の形は変えていません。チャネルのないモデルの出力は 1 バイトも変わりません (884 個の出力で確かめました)。
+
+- **チャネルであること:** `deliversTo` のメンバーが 1 つでもある部品がチャネルです。`deliversTo: []` は、チャネルとして働かない点では書かないのと同じです (`guardedBy: []` と同じ)。ただし書いてあるので、`senders` と `sendersAll` の `InvalidClause` (`deliversTo` がない) は出しません。
+- **`sendersAll: false` だけ:** 書いたものとして読み、誰も入れられないチャネルです。`UnrestrictedChannel` は出しません。`senders: []` と同じです。`senders` と `sendersAll: false` を両方書けば、`senders` だけが効きます。
+- **`UnrestrictedChannel` の出し方:** `resistsCompromise` のないモデルでも、`check`、`compromise`、`verify` に出します。`Unguarded` と違い、攻撃者の起点に頼らない書き漏れだからです。`avail`、`cuts`、`impact`、`paths`、`diagram` には出しません。診断の位置は部品の宣言で、出す順は `Unguarded`、`Untyped` のあとです。
+- **`Unguarded` と `Untyped` の走査:** 試作の `main()` の走査は、チャネルのないモデルでしか動かず、チャネルの扱いを決めていません。次のとおりにしました。チャネルは接続の標的にならないので、`Unguarded` にも `Untyped` にもなりません。足場にもなりません (「チャネルへ入れた」位置から接続はしません)。メッセージで配られた受け手は、接続されたのではないので、`Unguarded` にも `Untyped` にもなりません。ただし、乗っ取った受け手は足場になるので、そこから接続できる `guardedBy` のない部品は、ほかの足場と同じく警告します。この走査は、何でも乗っ取ってよいときの閉包を使うので、チャネルを通って乗っ取れる部品も足場に数えます。
+- **標的がチャネルのとき:** チャネルは `attaches` を持たなくてよいので、`the target attaches to no network` にしません。ロールの標的なら、メンバーにチャネルが 1 つでもあれば同じです。
+- **`the origin reaches no component`:** 起点から経路でどの部品にも届かなくても、どれかのチャネルに起点から入れられる (`sendersAll: true`、または `senders` も `sendersAll` も書かない) ときは、この理由で `not decided` にしません。メッセージが届く道があるからです。
+- **チャネルが自分自身に送る:** 乗っ取ったチャネル (`compromisable: true`) は自分には送りません (試作と同じ)。
+- **経路のホップのチャネル:** 妨げません。チャネルが `attaches` を持ち経路のホップになっても、接続の標的にならないだけです。
+- **`OrphanComponent`:** `deliversTo` を持つ部品と、`senders` に名指しされた部品は、ロールのメンバーでなくても `OrphanComponent` になりません。ファイアウォールの `allows` に名指しされた部品と同じ扱いです。

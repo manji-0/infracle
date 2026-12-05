@@ -6,6 +6,11 @@
 //! tables carry packets from a network of the position to one of the component's, and one of
 //! the component's firewalls admits the position. Every element is up. Routes come from
 //! [`crate::network::reaching`]; nothing here reads a route table.
+//!
+//! A channel (a queue or a topic, `deliversTo`, docs/compromise.md S3) is entered by permission,
+//! not by connection: the attacker puts a message in it from the origin or from a component it
+//! took over when the channel's senders allow, whatever the routes and firewalls say, and the
+//! message is delivered to the members of the roles the channel delivers to.
 
 use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
@@ -39,6 +44,9 @@ enum Position {
     /// A relay the attacker sends requests through: it connects only to the members of the
     /// roles it forwards to, and a firewall there admits it or one of the sources it kept.
     Relay(ComponentId, Kept),
+    /// A channel the attacker can put a message in. It delivers to its consumers: a consumer
+    /// that is a channel carries the message on, one that runs code can be taken over.
+    Channel(ComponentId),
 }
 
 /// The minimal compromise sets of one `resistsCompromise`.
@@ -79,6 +87,8 @@ pub struct Attack<'m> {
     reach: HashMap<NetworkId, HashSet<NetworkId>>,
     routes: HashMap<(Actor, ComponentId), bool>,
     admits: HashMap<(Actor, ComponentId), bool>,
+    /// The components that deliver (`deliversTo`): never the target of a connection.
+    channels: Vec<ComponentId>,
 }
 
 impl<'m> Attack<'m> {
@@ -88,6 +98,10 @@ impl<'m> Attack<'m> {
             reach: HashMap::new(),
             routes: HashMap::new(),
             admits: HashMap::new(),
+            channels: (0..model.components.len() as u32)
+                .map(ComponentId)
+                .filter(|&c| !model.component(c).delivers_to.is_empty())
+                .collect(),
         }
     }
 
@@ -108,9 +122,10 @@ impl<'m> Attack<'m> {
             Asset::Component(c) => vec![c],
             Asset::Role(r) => model.role(r).members.clone(),
         };
+        // A channel attaches to no network and is reached by sending, not by routes.
         if members
             .iter()
-            .all(|&m| model.component(m).attaches.is_empty())
+            .all(|&m| model.component(m).attaches.is_empty() && !self.is_channel(m))
         {
             return CompromiseReport {
                 check,
@@ -120,9 +135,12 @@ impl<'m> Attack<'m> {
             };
         }
         let everyone = 0..model.components.len() as u32;
-        if !everyone
-            .map(ComponentId)
-            .any(|x| self.routes_carry(Actor::Network(origin), x))
+        // The routes carry the attacker nowhere, and no channel lets it send.
+        let sends = self.channels.iter().any(|&c| self.may_send(c, None));
+        if !sends
+            && !everyone
+                .map(ComponentId)
+                .any(|x| self.routes_carry(Actor::Network(origin), x))
         {
             return CompromiseReport {
                 check,
@@ -145,11 +163,16 @@ impl<'m> Attack<'m> {
         }
     }
 
-    /// The `Unguarded` and `Untyped` warnings, for the components the attacker of some check can
+    /// The warnings of `check`, `compromise` and `verify` that need the attacker: `Unguarded` and
+    /// `Untyped`, for the components the attacker of some check can
     /// connect to, allowed to take over anything: `Unguarded` for a compromisable one with no
-    /// firewall, `Untyped` for one with no `type` and no `compromisable`. One per component and
-    /// code, in declaration order, `Unguarded` first.
-    pub fn unguarded(&mut self) -> Vec<Diagnostic> {
+    /// firewall, `Untyped` for one with no `type` and no `compromisable`; then
+    /// `UnrestrictedChannel` for each channel with no `senders` and no `sendersAll`. One per
+    /// component and code, in declaration order, in that order of codes. A channel is never
+    /// connected to, so it is neither `Unguarded` nor `Untyped`; what a channel delivers to is
+    /// reached by a message, not a connection, so it is neither unless a taken-over component
+    /// connects to it.
+    pub fn warnings(&mut self) -> Vec<Diagnostic> {
         let model = self.model;
         let origins: BTreeSet<NetworkId> = model.compromise.iter().map(|c| c.origin).collect();
         let all: HashSet<ComponentId> = self.compromisable().collect();
@@ -157,6 +180,9 @@ impl<'m> Attack<'m> {
         let mut untyped: BTreeSet<ComponentId> = BTreeSet::new();
         for origin in origins {
             for p in self.closure(origin, &all) {
+                if matches!(p, Position::Channel(_)) {
+                    continue;
+                }
                 let (actor, pool, kept) = self.pool(&p);
                 let own = self.own(&p);
                 for x in pool {
@@ -200,6 +226,61 @@ impl<'m> Attack<'m> {
                     ),
                 )
             }))
+            .chain(self.channels.iter().filter_map(|&x| {
+                let comp = model.component(x);
+                (comp.senders == Senders::Unwritten).then(|| {
+                    Diagnostic::new(
+                        Code::UnrestrictedChannel,
+                        comp.span,
+                        format!(
+                            "`{}` has `deliversTo` and neither `senders` nor `sendersAll`: anyone \
+                             is counted as able to put a message in it",
+                            comp.name
+                        ),
+                    )
+                })
+            }))
+            .collect()
+    }
+
+    fn is_channel(&self, c: ComponentId) -> bool {
+        self.channels.contains(&c)
+    }
+
+    /// The attacker may put a message in channel `ch`, from the origin (`None`) or from a
+    /// component it took over: the channel lets everyone send, or names the component or a
+    /// role it is a member of. A relay never sends.
+    fn may_send(&self, ch: ComponentId, owned: Option<ComponentId>) -> bool {
+        match &self.model.component(ch).senders {
+            Senders::All | Senders::Unwritten => true,
+            Senders::Named(list) => owned.is_some_and(|x| {
+                list.iter().any(|s| match *s {
+                    Sender::Component(c) => c == x,
+                    Sender::Role(r) => self.model.role(r).members.contains(&x),
+                })
+            }),
+        }
+    }
+
+    /// Where a message in channel `ch` goes: the members of the roles it delivers to. A member
+    /// that is a channel carries it on, one that can be taken over is entered at the cost of
+    /// taking it over, any other is only reached.
+    fn deliveries(&self, ch: ComponentId) -> Vec<Position> {
+        let model = self.model;
+        model
+            .component(ch)
+            .delivers_to
+            .iter()
+            .flat_map(|&r| model.role(r).members.iter().copied())
+            .filter_map(|m| {
+                if self.is_channel(m) {
+                    Some(Position::Channel(m))
+                } else if model.component(m).compromisable {
+                    Some(Position::Owned(m))
+                } else {
+                    None
+                }
+            })
             .collect()
     }
 
@@ -280,6 +361,7 @@ impl<'m> Attack<'m> {
         let everyone = || {
             (0..model.components.len() as u32)
                 .map(ComponentId)
+                .filter(|&c| !self.is_channel(c))
                 .collect()
         };
         match p {
@@ -292,9 +374,11 @@ impl<'m> Attack<'m> {
                     .forwards_to
                     .iter()
                     .flat_map(|&r| model.role(r).members.iter().copied())
+                    .filter(|&m| !self.is_channel(m))
                     .collect(),
                 kept,
             ),
+            Position::Channel(_) => unreachable!("a channel connects to nothing"),
         }
     }
 
@@ -302,9 +386,27 @@ impl<'m> Attack<'m> {
     /// into a compromisable component it connects to, at the cost of taking it over.
     fn moves(&mut self, p: &Position) -> Vec<Position> {
         let model = self.model;
+        if let Position::Channel(ch) = p {
+            return self.deliveries(*ch);
+        }
         let (actor, pool, kept) = self.pool(p);
         let own = self.own(p);
-        let mut out = Vec::new();
+        // From the origin or a component taken over, a message goes into a channel it may send
+        // to. A relay never sends.
+        let sender = match p {
+            Position::Origin(_) => Some(None),
+            Position::Owned(c) => Some(Some(*c)),
+            Position::Relay(..) | Position::Channel(_) => None,
+        };
+        let mut out: Vec<Position> = match sender {
+            Some(from) => self
+                .channels
+                .iter()
+                .filter(|&&ch| Some(ch) != from && self.may_send(ch, from))
+                .map(|&ch| Position::Channel(ch))
+                .collect(),
+            None => Vec::new(),
+        };
         for x in pool {
             if Actor::Component(x) == actor || !self.can_connect(actor, own, kept, x) {
                 continue;
@@ -336,6 +438,17 @@ impl<'m> Attack<'m> {
             Asset::Component(c) => vec![c],
             Asset::Role(r) => model.role(r).members.clone(),
         };
+        // From a channel, a member that is the channel or is delivered to by it is reached.
+        if let Position::Channel(ch) = p {
+            return members.iter().any(|&m| {
+                m == *ch
+                    || model
+                        .component(*ch)
+                        .delivers_to
+                        .iter()
+                        .any(|&r| model.role(r).members.contains(&m))
+            });
+        }
         let (actor, pool, kept) = self.pool(p);
         let own = self.own(p);
         members
@@ -349,7 +462,7 @@ impl<'m> Attack<'m> {
     fn own(&self, p: &Position) -> bool {
         match p {
             Position::Relay(c, _) => !self.model.component(*c).passthrough,
-            Position::Origin(_) | Position::Owned(_) => true,
+            Position::Origin(_) | Position::Owned(_) | Position::Channel(_) => true,
         }
     }
 
@@ -415,5 +528,67 @@ impl<'m> Attack<'m> {
                     (_, Actor::Network(_)) => false,
                 })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The closure never shrinks when more components may be taken over (docs/compromise.md,
+    /// S3, 単調さ): on a model with a topic, a queue, a channel the workers write and one
+    /// anyone may write, for every pair of sets of compromisable components where one holds
+    /// the other.
+    #[test]
+    fn the_closure_is_monotone_in_the_components_that_may_be_taken_over() {
+        let extra = r#"
+const Topic: Component = { label: "topic", type: "topic", in: Tokyo, senders: [ApiRole], deliversTo: [Jobs] }
+const Reporting: Role = { label: "reporting", needs: 1 }
+const Audit: Component = { label: "audit", type: "vm", in: Az2, attaches: [PrivateC], guardedBy: [WorkerSg], fulfils: [Reporting] }
+const Results: Component = { label: "results", type: "queue", in: Tokyo, senders: [Workers], deliversTo: [Reporting] }
+const Open: Component = { label: "open", type: "queue", in: Tokyo, deliversTo: [Reporting] }
+"#;
+        let text = format!(
+            "{}{extra}",
+            include_str!("../../../samples/compromise/queue.infra")
+        )
+        .replace(
+            "senders: [ApiRole], deliversTo: [Workers]",
+            "senders: [], deliversTo: [Workers]",
+        );
+        let (model, diags) = crate::load(vec![("m.infra".into(), text)]);
+        assert!(
+            diags
+                .iter()
+                .all(|d| d.severity() == crate::Severity::Warning),
+            "{diags:?}"
+        );
+        let origin = model.compromise[0].origin;
+        let mut attack = Attack::new(&model);
+        let comps: Vec<ComponentId> = attack.compromisable().collect();
+        assert!(comps.len() >= 5 && comps.len() <= 8, "{}", comps.len());
+        let closures: Vec<HashSet<Position>> = (0..1u32 << comps.len())
+            .map(|mask| {
+                let allowed = comps
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| mask >> i & 1 == 1)
+                    .map(|(_, &c)| c)
+                    .collect();
+                attack.closure(origin, &allowed).into_iter().collect()
+            })
+            .collect();
+        for a in 0..closures.len() {
+            for b in 0..closures.len() {
+                if a & b == a {
+                    assert!(closures[a].is_subset(&closures[b]), "{a:b} within {b:b}");
+                }
+            }
+        }
+        // The model does something: a channel is entered, and taking more over reaches more.
+        assert!(closures
+            .iter()
+            .any(|c| c.iter().any(|p| matches!(p, Position::Channel(_)))));
+        assert!(closures.iter().any(|c| c.len() > closures[0].len()));
     }
 }

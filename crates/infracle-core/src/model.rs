@@ -127,12 +127,38 @@ pub struct Component {
     /// `keepsSource` does, and a firewall behind it admits only those, never the relay itself. A
     /// GCP passthrough Network Load Balancer.
     pub passthrough: bool,
+    /// The roles whose members a message put in it is delivered to (`deliversTo`,
+    /// docs/compromise.md, S3). A component with any is a channel: a queue or a topic.
+    pub delivers_to: Vec<RoleId>,
+    /// Who may put a message in it, when it is a channel (`senders`, `sendersAll`).
+    pub senders: Senders,
     /// An attacker who connects to it can take it over (docs/compromise.md, 部品の役割): it
     /// runs code (`type` "vm", "container" or "function"), unless `compromisable` says otherwise.
     pub compromisable: bool,
     /// It has no `type` and writes no `compromisable`, so it is not compromisable by default
     /// only: the `Untyped` warning names it when the attacker can connect to it.
     pub untyped: bool,
+}
+
+/// Who `senders` names: a component, or the members of a role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sender {
+    Component(ComponentId),
+    Role(RoleId),
+}
+
+/// Who may put a message in a channel (docs/compromise.md, S3).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum Senders {
+    /// Neither `senders` nor `sendersAll` is written. Counted as everyone, and a channel is
+    /// warned about it (`UnrestrictedChannel`).
+    #[default]
+    Unwritten,
+    /// `sendersAll: true`: everyone, the attacker on its network included.
+    All,
+    /// `senders`: the components and the members of the roles, and no attacker on a network.
+    /// Empty for `senders: []`, or `sendersAll: false` alone: nobody.
+    Named(Vec<Sender>),
 }
 
 /// What a firewall's `allows` names: a source it admits.

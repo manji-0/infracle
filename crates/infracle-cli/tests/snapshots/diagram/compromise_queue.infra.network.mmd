@@ -1,0 +1,31 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+  end
+  subgraph Vpc["Vpc<br/>shop VPC"]
+    subgraph PublicA["PublicA<br/>public (1a)"]
+    end
+    subgraph PublicC["PublicC<br/>public (1c)"]
+    end
+    subgraph PrivateA["PrivateA<br/>private (1a)"]
+      ApiA["ApiA<br/>API (1a)"]
+      W1["W1<br/>worker (1a)"]
+      DbA["DbA<br/>DB (1a)"]
+    end
+    subgraph PrivateC["PrivateC<br/>private (1c)"]
+      ApiC["ApiC<br/>API (1c)"]
+      W2["W2<br/>worker (1c)"]
+      DbC["DbC<br/>DB (1c)"]
+    end
+    Alb["Alb<br/>ALB"]
+  end
+  Igw["Igw<br/>internet gateway"]
+  Igw --- Vpc
+  Igw --- Internet
+  Alb --- PublicA
+  Alb --- PublicC
+  Internet -.->|"PublicA, PublicC"| Igw
+  PublicA -.->|default| Igw
+  PublicC -.->|default| Igw
+  classDef spof stroke:#c00,stroke-width:3px

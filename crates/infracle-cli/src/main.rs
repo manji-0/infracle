@@ -227,9 +227,9 @@ fn main() -> ExitCode {
         }
         Ok(checked) => {
             let mut attack = infracle_core::compromise::Attack::new(&model);
-            // `Unguarded` is a warning of the commands that read the compromise checks.
+            // `Unguarded`, `Untyped` and `UnrestrictedChannel` are warnings of the commands that read the compromise checks.
             let unguarded = match mode {
-                Mode::Check | Mode::Compromise | Mode::Verify => attack.unguarded(),
+                Mode::Check | Mode::Compromise | Mode::Verify => attack.warnings(),
                 _ => Vec::new(),
             };
             if mode == Mode::Check {
