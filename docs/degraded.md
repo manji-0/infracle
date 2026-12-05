@@ -63,7 +63,15 @@ tolerates(Api, 1).over("zone").fullyUp()
 
 - `survives(S, Sc).fullyUp()` は、シナリオの下で `S` のレベルが `up` なら met、`degraded` か `down` なら unmet です。出すレベルは `.fullyUp()` のない `survives` と同じです。
 - `tolerates(S, n).fullyUp()` は、`n` 個以下のどの事象の故障でも `S` のレベルが `up` なら met です。Lean の `level_eq_up_iff` により、レベルが `up` であることは `Mode::Full` の構造関数が真であることと同じです。そこで、`Mode::Full` で読んだ回路の最小カットセットのうち大きさ `n` 以下のものを数えます。unmet のときは、`.fullyUp()` のない `tolerates` と同じ形で、そのカットセットを出します。
-- `Mode::Full` は soft の辺も読みます。soft 依存が止まってもサービスは `degraded` なので、`.fullyUp()` の判定では soft 依存の故障も数えます。
+- `Mode::Full` は soft の辺も読みます。soft 依存が止まってもサービスは `degraded` なので、`.fullyUp()` の判定では soft 依存の故障も数えます。つまり `.fullyUp()` が求めるのは、冗長が残っていることと、soft 依存がすべて動いていることの両方です。たとえば `samples/checkout/checkout-fixed.infra` では、セッションキャッシュが soft 依存で Az1 にしかないため、アプリ層の冗長が残っていても次のようになります。
+
+  ```text
+  survives(Checkout, LoseCache): met  [degraded]
+  survives(Checkout, LoseCache).fullyUp(): unmet  [degraded]
+  tolerates(Checkout, 1).fullyUp(): unmet  counterexample {Az1}
+  ```
+
+  冗長だけを見る書き方は設けません。表示するレベルと `.fullyUp()` の判定を 1 つの定義 (レベルが `up`) に揃えるためです。`.fullyUp()` の意味だけを冗長に変えると、表示が `[degraded]` なのに met という、逆を指す出力になります。
 - `.over("level")` と組み合わせられます。順番は問いません。2 回書くと `InvalidClause` です。ほかの検査に付けると、いまのチェーンメソッドと同じく `UnknownMethod` です。
 - `--basis sla` で、`Mode::Full` の読みが、`sla` に畳まれて `degradedBelow` を読めないロールを通るときは、`not decided` (`DegradedBelowUnderSla`) です。黙って `up` と答えると、余裕を失う故障を見落とすからです。`sla` に畳まれた事象についての既存の `VacuousUnderSla` の規則も、`Mode::Full` の読みでそのまま使います。
 
