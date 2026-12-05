@@ -504,14 +504,20 @@ up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
 - `x` が中継なら `Relay(x, K')` へ進みます。`x` が `keepsSource` か `passthrough` なら `K' = K ∪ {発信者}`、そうでなければ `K' = ∅` です。
 - `x` が乗っ取れるなら `Owned(x)` へ進みます。
 
+チャネル (S3、`deliversTo` を持つ部品) には、接続ではなく権限で入ります。経路とファイアウォールは読みません。
+
+- 送れる足場: `sendersAll: true` か、`senders` も `sendersAll` も書いていない (`UnrestrictedChannel`) なら、`Origin(n)` と `Owned(x)` のすべて。`senders` を書けば、`Owned(x)` のうち `x` が `senders` に名指しされているか、`senders` のロールのメンバーであるもの。`Relay` と `Channel` は送りません。実装は `compromise.rs:253` `may_send`。
+- `Channel(c)` からは、`c` の `deliversTo` のロールのメンバー `m` ごとに、`m` がチャネルなら `Channel(m)` へ、乗っ取れるなら `Owned(m)` へ進みます。それ以外の `m` には届くだけです。
+- 標的に届くのは、どれかの足場から標的 (ロールならメンバーのどれか) に接続できるか、`Channel(c)` があって標的が `c` 自身か `c` の配る先のときです。
+
 乗っ取ってよい部品の集合を `A` とします。`closure(A)` は、`Origin(起点)` から、`Owned(c)` には `c ∈ A` のときだけ進んでたどれる足場の全体です。`hit(A)` は、`closure(A)` のどれかの足場から標的 (ロールならメンバーのどれか) に接続できることです。最小侵害集合は、`hit(A)` を満たし、どの真部分集合も満たさない `A` です。
 
 `resistsCompromise(T, n)` の判定は次のとおりです。
 
 | 条件 | 判定 |
 |---|---|
-| 標的 (ロールならすべてのメンバー) が `attaches` を持たない | `not decided` (`the target attaches to no network`) |
-| 起点から経路でどの部品にも届かない (ファイアウォールは見ない) | `not decided` (`the origin reaches no component`) |
+| 標的 (ロールならすべてのメンバー) が `attaches` を持たず、どれもチャネルでない | `not decided` (`the target attaches to no network`) |
+| 起点から経路でどの部品にも届かず (ファイアウォールは見ない)、起点が送れるチャネルもない | `not decided` (`the origin reaches no component`) |
 | 大きさ `n` 以下の最小侵害集合がない | met |
 | それ以外 | unmet |
 

@@ -359,7 +359,7 @@ GCP の VPC ファイアウォールは、AWS のセキュリティグループ�
 
 **Cloud SQL:** `google_sql_database_instance` には `guardedBy` を書きません。プライベート IP は Google 側のネットワークにピアリングでつながり ([Learn about using private IP](https://docs.cloud.google.com/sql/docs/postgres/private-ip))、利用者の VPC の規則がその受信を決めるかを、この段は確かめていません。公開 IP の承認済みネットワーク (`authorized_networks`) も読みません。分からないものは届く側に倒すので、経路が届く者は誰でも接続できると読みます。
 
-**並び:** `guardedBy` は名前の順です。`forwardsTo` は見つけた順 (URL マップでは上の表の順) で、同じロールは 1 つにします。`guardedBy`、`forwardsTo`、`passthrough` は `fulfils` と `terraform` の前に書きます。`Firewall` は state の順、暗黙の拒否は state のネットワークの順、外部の発信元は CIDR の文字列の順に、最後の宣言の後に並べます。S2b の `// note:` は、既存の `// note:` の後、`// not modeled:` の前に、転送ルール (state の順)、規則 (state の順)、インスタンス (state の順)、テンプレートに当たる規則 (規則の state の順) の順で並べ、同じ文は 1 つにします。`google_compute_firewall` は、どの規則も `// not modeled:` から消えます (許可は `Firewall` に、拒否と無効はメモに、外向きは `bounds:` 行の「外向きの規則は読まない」に当たる)。
+**並び:** `guardedBy` は名前の順です。暗黙の拒否だけのインスタンスでは、ネットワークインターフェースの順です。`forwardsTo` は見つけた順 (URL マップでは上の表の順) で、同じロールは 1 つにします。`guardedBy`、`forwardsTo`、`passthrough` は `fulfils` と `terraform` の前に書きます。`Firewall` は state の順、暗黙の拒否は state のネットワークの順、外部の発信元は CIDR の文字列の順に、最後の宣言の後に並べます。S2b の `// note:` は、既存の `// note:` の後、`// not modeled:` の前に、転送ルール (state の順)、規則 (state の順)、インスタンス (state の順)、テンプレートに当たる規則 (規則の state の順) の順で並べ、同じ文は 1 つにします。`google_compute_firewall` は、どの規則も `// not modeled:` から消えます (許可は `Firewall` に、拒否と無効はメモに、外向きは `bounds:` 行の「外向きの規則は読まない」に当たる)。
 
 **メモの文:** [gfw_import.py](../prototype/terraform/gfw_import.py) の文のとおりです。
 
