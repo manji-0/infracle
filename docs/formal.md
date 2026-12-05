@@ -69,7 +69,7 @@
 - 証明済み: Lean の `Circuit.sf_mono` (構造関数の単調性) と `Circuit.stops_upward_closed` (止める集合の上方閉包)。どちらも Lean の `Circuit` についての定理です。F3 で Lean の `Circuit` に `Failover` ゲートを足し、静的に読むと `atLeast k 0` と同じであること (`Gate.failover_static`) を示しました。両方の定理は `Failover` を含む回路で成り立ちます。
 - Rust の `Circuit` と Lean の `Circuit` が同じ意味であることは、証明していません。ゲートの対応は [README](../proofs/lean/README.md#設計のノードとゲートの対応) の文章だけです。F3 で `Failover` が k を持つようになり、Rust と Lean のゲートは 1 対 1 に並びます。
 - モデルから回路を作る変換 (名前解決、`--basis sla` の畳み方) は、定義も証明もしていません。
-- BDD と回路の一致は、`analysis.rs:1120` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
+- BDD と回路の一致は、`analysis.rs:1165` `the_bdd_agrees_with_the_circuit_on_every_failure_set` が、1 つのサンプル (`checkout-fixed.infra`) のすべての故障集合で、両方の基底について確かめます。ほかのモデルでは確かめていません。
 
 ## 稼働率と SLO の判定
 
@@ -130,9 +130,9 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 確率: `analysis.rs:471` `p_up`、`analysis.rs:496` `exact`、`bdd.rs:237` `Bdd::probability`
-- フェイルオーバー項: `analysis.rs:518` `failover_term`、`analysis.rs:551` `failover_rows`、`bdd.rs:133` `restrict`
-- 判定: `analysis.rs:604` `avail` (比較もこの中)
+- 確率: `analysis.rs:494` `p_up`、`analysis.rs:519` `exact`、`bdd.rs:237` `Bdd::probability`
+- フェイルオーバー項: `analysis.rs:541` `failover_term`、`analysis.rs:574` `failover_rows`、`bdd.rs:133` `restrict`
+- 判定: `analysis.rs:627` `avail` (比較もこの中)
 
 **確かめと未証明のこと。**
 
@@ -148,11 +148,12 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 <!-- derived-from ./design.md#survives-と-tolerates -->
 <!-- derived-from ../proofs/lean/README.md#最小カットセット列挙への使い方 -->
 
-**定義。** 候補の事象の集合を `C` とします。`cuts` では `C` はサービスの台です。`tolerates(S, n).over("L")` では、台のうち `level` が `L` のドメインだけです。述語を `stops(X) = ¬up(S, X)` とし、hard の回路で評価します。
+**定義。** 候補の事象の集合を `C` とします。`cuts` では `C` はサービスの台です。`tolerates(S, n).over("L")` では、台のうち `level` が `L` のドメインだけです。述語を `stops(X) = ¬up(S, X)` とし、hard の回路 (`Mode::Core`) で評価します。`tolerates(S, n).fullyUp()` だけは、述語を `stops_full(X) = ¬up_full(S, X)` とし、`Mode::Full` の回路で評価します。`Mode::Full` は soft の辺を読み、`degradedBelow` のロールに `k + spare` 台を求めます。候補 `C` は、その回路の台です。
 
 - 最小カットセットは、`stops(X)` を満たし、どの真部分集合も `stops` を満たさない `X ⊆ C` です。
 - `cuts` は、大きさ `--max-cut` (既定 3) 以下の最小カットセットを、大きさの順、同じ大きさでは名前の順に出します。
 - `tolerates(S, n)` は、大きさ `n` 以下の最小カットセットがないときに met です。unmet の反例は、列挙で最初に見つかったもの (最小の大きさで名前の順の先頭) です。
+- `tolerates(S, n).fullyUp()` は、`stops_full` を満たす大きさ `n` 以下の最小カットセットがないときに met です。反例の出し方は同じです。`stops_full` も単調です。Lean の `level_eq_up_iff` により、`stops_full(X)` は、`X` を故障させたときの `survives` のレベルが `up` でないことと同じです。そのため、`tolerates(S, n).fullyUp()` の met は「`n` 個以下を故障させても、サービスは `up` のままである」と同じです。
 
 `|X| ≤ n` で `stops(X)` を満たす `X` があれば、その部分集合に最小カットセットがあり、大きさは `n` 以下です。そのため、`tolerates` の met は「`C` から `n` 個以下を選んで故障させても、サービスは止まらない」と同じです。
 
@@ -164,9 +165,10 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 列挙: `analysis.rs:729` `cut_sets`。`stops` は `analysis.rs:729` `cut_sets` の中で BDD を評価する
-- `cuts`: `analysis.rs:756` `Analysis::cuts`
-- `tolerates`: `analysis.rs:936` `assertion` の中 (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:936` `assertion` の中
+- 列挙: `analysis.rs:753` `cut_sets`。`stops` は `analysis.rs:753` `cut_sets` の中で BDD を評価する
+- `cuts`: `analysis.rs:781` `Analysis::cuts`
+- `tolerates`: `analysis.rs:961` `assertion` の中 (`Assertion::Tolerates` の腕)。候補の絞り込みは `analysis.rs:961` `assertion` の中
+- `.fullyUp()` の `tolerates`: 同じ腕が `cut_sets` に `Mode::Full` を渡します。レベルが `up` であることは、`Circuit.level_eq_up_iff` のとおり `Mode::Full` の構造関数と同じなので、別の手順は要りません
 - 列挙の本体は `minimal.rs:9` `minimal_sets` で、侵害耐性の最小集合と共通です。
 
 **確かめと未証明のこと。**
@@ -175,7 +177,8 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 - 証明済み: `Minimal.mem_minimalSets`。`minimal_sets` と同じ形の Lean の手順は、大きさ `k` 以下の最小集合をちょうど返す。`stops` が単調であることは仮定しない。`Minimal.exists_small_iff` は、大きさ `n` 以下の集合が結果にないことと、大きさ `n` 以下で `stops` を満たす集合がないことの同値で、`tolerates` の met の根拠になる。`Minimal.pred_iff_covered` は、`stops` が上に閉じていれば、結果が止める集合の全体を表すことを示す ([Lean の README](../proofs/lean/README.md#最小集合の列挙))。
 - Rust との橋: Rust の `minimal_sets` は Lean の手順と同じ形で、`minimal.rs` のテストが、上に閉じた述語と任意の述語の両方で、総当たりの仕様と照らす。候補を名前の順に並べることと、事象への添字の対応は、証明していない。
 - 時相の検査との照合: すべてのフェイルオーバーロールが稼働中のどのメンバーにも昇格できるモデルで、`recovers(S).over("L").faults(n)` と `tolerates(S, n).over("L")` が同じ判定になることを、`crates/infracle-core/tests/cross_check.rs` の `recovery_without_repair_is_tolerance_on_random_models` が 400 個のランダムなモデルで確かめます。
-- `--basis sla` で、注入する事象が契約に畳まれていれば `not decided` (`VacuousUnderSla`) です (`analysis.rs:936` `assertion` の中)。
+- `.fullyUp()` の判定は、`prototype/infracle_proto.py` の別の実装 (`Mode::Full` に当たる `with_soft` の読みの最小カットセットの総当たり) と、`samples/degraded/degraded.infra` で行ごとに照合します (`crates/infracle-cli/tests/oracle.rs`)。プロトタイプは `--basis sla` を照合に使いません。
+- `--basis sla` で、注入する事象が契約に畳まれていれば `not decided` (`VacuousUnderSla`) です (`analysis.rs:961` `assertion` の中)。
 
 ## 縮退のレベル
 
@@ -196,14 +199,14 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 | `degraded` | `Mode::Core` で真、`Mode::Full` で偽 |
 | `up` | `Mode::Full` で真 |
 
-`survives` は、`down` のときだけ unmet (`ScenarioDown`) です。`degraded` は met です。
+`survives` は、`down` のときだけ unmet (`ScenarioDown`) です。`degraded` は met です。`.fullyUp()` を付けた `survives` は、`up` でないときに unmet で、`degraded` の反例は `NotFullyUp` です。`--basis sla` で、検査が `Mode::Full` で読む回路に、`sla` で畳まれ `degradedBelow` が `needs` を超えるロールがあるときは `not decided` (`DegradedBelowUnderSla`) です。畳まれた事象は、メンバーを失う余裕を持たないからです。`.fullyUp()` の検査でも、注入する事象が畳まれていれば `VacuousUnderSla` が先に出ます。
 
 **手順と頼る性質。** `Circuit::level` の 1 回の評価です。`RoleOverride` は受け取りません。時相の探索器がレベルを読まないことを、型で守ります。上の表は Lean の定理 `Circuit.degraded_le_level_iff` (`level >= degraded` と `Mode.core` の構造関数) と `Circuit.level_eq_up_iff` (`level == up` と `Mode.full` の構造関数) です。`spare` が 0 でも正でも成り立ちます。
 
 **実装。**
 
-- レベル: `analysis.rs:776` `level_failing`、ゲートごとの評価は `circuit.rs:234` `Circuit::level`
-- `survives`: `analysis.rs:936` `assertion` の中 (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
+- レベル: `analysis.rs:801` `level_failing`、ゲートごとの評価は `circuit.rs:234` `Circuit::level`
+- `survives`: `analysis.rs:961` `assertion` の中 (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
 
 **確かめと未証明のこと。**
 
@@ -227,12 +230,12 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- 重要度: `analysis.rs:785` `importance`
-- 影響範囲: `analysis.rs:909` `blast_radius`。行の範囲は `analysis.rs:883` `failure_events`
+- 重要度: `analysis.rs:810` `importance`
+- 影響範囲: `analysis.rs:934` `blast_radius`。行の範囲は `analysis.rs:908` `failure_events`
 
 **確かめと未証明のこと。**
 
-- `analysis.rs:1199` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1244` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
+- `analysis.rs:1244` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` が、全サンプルの全事象で恒等式を確かめます。`analysis.rs:1289` `the_switchover_shares_add_up_to_the_failover_term` が、行の和が `U_sw` に一致することを確かめます。
 - 重要度は `prototype/infracle_proto.py` の列挙と、影響範囲は `survives` の総当たりと照合します (`crates/infracle-cli/tests/impact.rs`)。
 - 証明はありません。
 
@@ -257,7 +260,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **手順と頼る性質。** 事象ごとに BDD を 2 回評価して `I_q(e)` を求め、`w_e` を掛けて足します。`F` が、全状態の上の「サービスが稼働していて、`e` が壊れると止まる遷移」の頻度に等しいのは、事象が独立で、構造関数が単調なときです。`F_sw` も同じ条件で、「サービスが稼働していて、`e` が壊れるとプライマリが止まり、サービスは止まらない遷移」の頻度に等しくなります。手順は稼働率の節に書きました。`U_sw^q` だけが、切り替えの長さについての 1 次の近似です。
 
-**実装。** `analysis.rs:665` `outage_figures`、`analysis.rs:707` `outages`。確率は `analysis.rs:654` `p_rate`。切り替えの項は `failover_rows` を `p_rate` で呼びます。
+**実装。** `analysis.rs:688` `outage_figures`、`analysis.rs:730` `outages`。確率は `analysis.rs:677` `p_rate`。切り替えの項は `failover_rows` を `p_rate` で呼びます。
 
 **確かめと未証明のこと。**
 
@@ -413,7 +416,7 @@ meetsRpo(Svc, LosePAndS): met  (loss 0s: Db waits for the repair of its only cop
 - 表: `loss.rs:195` `role_rule`、損失は `loss.rs:243` `Rule::loss`
 - サービスの損失: `loss.rs:266` `service_loss`、たどる範囲は `loss.rs:90` `reachable_roles`
 - 失われたデータ: `loss.rs:74` `destroyed_components`、データを持つメンバーは `loss.rs:123` `data_members`
-- 判定: `analysis.rs:936` `assertion` の中 (`Assertion::MeetsRpo` の腕)
+- 判定: `analysis.rs:961` `assertion` の中 (`Assertion::MeetsRpo` の腕)
 
 **確かめと未証明のこと。**
 

@@ -39,13 +39,13 @@ const AppTier: Role = { label: "注文 API", needs: 1, degradedBelow: 2 }
 
 - 回路は基底ごとに 1 つだけです。Lean の `Circuit` と同じく、`And` の辺は soft かどうかを持ち、`AtLeast` と `Failover` は `spare` を持ちます。かつての「hard だけの回路」と「soft を hard とみなす回路」の 2 本と `SoftMode` は、段 A でなくなりました。
 - 読み方は評価のときに選びます。構造関数と BDD は Lean の `Mode` (`Core`、`Full`) を引数に取ります。`Core` は soft の辺を読まず、`AtLeast` に `k` 台を求めます。`Full` は soft の辺も読み、`k + spare` 台を求めます。`Mode.softHard` は Rust には要りません。
-- カットセット、`absorbed`、`vacuous`、BDD の変数は、`Mode::Core` で届く事象だけを見ます。soft の辺だけで届く事象を数えると、`bounds:` の行や `not decided` の境目が変わるからです。`degradedBelow` はこの読みを動かしません。
+- カットセット、`absorbed`、`vacuous`、BDD の変数は、`Mode::Core` で届く事象だけを見ます。soft の辺だけで届く事象を数えると、`bounds:` の行や `not decided` の境目が変わるからです。`degradedBelow` はこの読みを動かしません。例外は `.fullyUp()` の検査で、その検査のカットセット、`absorbed`、`vacuous`、BDD の変数は `Mode::Full` で読みます。`cut_sets` は読み方を引数に取り、`cuts`、`flowCuts`、`.fullyUp()` のない `tolerates` は `Mode::Core` を渡します。
 - `Circuit::level(root, down)` は、Lean の `Circuit.level` を、ゲートごとに同じ式で写します。`RoleOverride` は受け取りません。時相の探索器がレベルを読まないことを、型で守ります。
 - `survives` は `level` を直接出します。`avail` の `fully up` は、`Mode::Full` の回路の確率です。Lean の `level_eq_up_iff` により、これはレベルが `up` である確率です。
 - SLO 判定は `Mode::Core` の読み方のままです。縮退はサービスが動いている状態なので、SLO の停止には数えません。
 - `--basis sla` で `sla` を持つロールは 1 つの事象に畳まれるので、`degradedBelow` を読めません。黙って `up` と答えず、`DegradedBelowUnderSla` の警告を出します。どの検査も読まない項目を知らせる点で `UnusedBackupClause` と同じ種類なので、警告です。`UnusedBackupClause` は基底に依らないので `check` が出します。この警告は基底に依るので、`PerfectSla` と同じく、レベルを読む `avail`、`impact`、`verify` が `--basis sla` のときに出します。サービスの回路が畳まれたロールを読まなければ出しません。`degradedBelow` が `needs` と等しいロールも、失う余裕がないので出しません。
 
-**判定は変わりません。** `degraded` は `survives` で met です。`up` を求める表明はないので、`degradedBelow` を書いても met と unmet は 1 つも入れ替わりません。変わるのは次の 3 つです。`survives` が出すレベル、`avail` の `fully up` の確率、`impact` の影響範囲の表の `degraded` の列です。影響範囲の表は、事象 1 つだけを故障させた `survives` と同じ判定なので、余裕を失わせる事象の行に、そのサービスが `degraded` として現れます。冗長を失ったことを判定で止めたい場合は、`up` を求める表明を別に足す必要があります。それはこの段の範囲外です。
+**判定は変わりません。** `degraded` は `survives` で met です。`.fullyUp()` のない検査は、`degradedBelow` を書いても met と unmet が 1 つも入れ替わりません。変わるのは次の 3 つです。`survives` が出すレベル、`avail` の `fully up` の確率、`impact` の影響範囲の表の `degraded` の列です。影響範囲の表は、事象 1 つだけを故障させた `survives` と同じ判定なので、余裕を失わせる事象の行に、そのサービスが `degraded` として現れます。冗長を失ったことを判定で止めたい場合は、次の節の `.fullyUp()` を足します。
 
 時相の探索器 (P3) は、レベルを読みません。フェイルオーバーの状態遷移とレベルを組み合わせるには、Lean の定義に `Failover` の状態を足す必要があるからです。
 
@@ -80,6 +80,8 @@ Rust の実装が Lean の定義と一致することは、Lean の証明の外�
 
 ## 実装の状態
 
-P4 は実装しました。operator の方針は「必要に応じて実装する」で、`degradedBelow` が要るのは、冗長を失った状態を停止とは別に検出したいときです。checkout のサンプルでは、1a 全断で `survives` が `degraded` を返しますが、これは soft 依存のキャッシュによるものです。アプリ層の冗長が 1 台に減ったことは、`degradedBelow` を書かなければ出力に現れません。`degradedBelow` を書いたロールは、ゾーンの全断が冗長を奪ったことを `survives` のレベルに出します。
+P4 と `.fullyUp()` は実装しました。operator の方針は「必要に応じて実装する」で、`degradedBelow` が要るのは、冗長を失った状態を停止とは別に検出したいときです。checkout のサンプルでは、1a 全断で `survives` が `degraded` を返しますが、これは soft 依存のキャッシュによるものです。アプリ層の冗長が 1 台に減ったことは、`degradedBelow` を書かなければ出力に現れません。`degradedBelow` を書いたロールは、ゾーンの全断が冗長を奪ったことを `survives` のレベルに出します。
 
 既存のサンプルは `degradedBelow` を書いていないので、出力は 1 バイトも変わりません。新しいサンプルは `samples/degraded/degraded.infra` です。段 C で足しました。
+
+`.fullyUp()` は段 D で足しました。`survives` と `tolerates` のチェーンメソッドで、`Mode::Full` の回路の最小カットセットを `tolerates` が数えます。`.fullyUp()` を付けた検査が `--basis sla` で畳まれた `degradedBelow` を読むときは `not decided` (`DegradedBelowUnderSla`) です。`degraded.infra` に `.fullyUp()` の検査を足し、プロトタイプ `prototype/infracle_proto.py` にも独立に実装して、照合ファイル `crates/infracle-cli/tests/oracle/degraded.estimate.txt` が確かめます。ふるまいの検査は `crates/infracle-cli/tests/fully_up.rs` です。何も故障しなくても `up` にならないモデルでは、空のカットセットが `tolerates(S, 0).fullyUp()` の反例です。この場合は設計の文面が決めていなかったので、`minimal_sets` が大きさ 0 から調べる既存の定義に従いました。`.fullyUp()` のない検査では、空のカットセットは起きません。

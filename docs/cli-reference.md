@@ -155,8 +155,8 @@ tolerates(Checkout, 1).over("zone"): unmet  counterexample {Az1}
   Az1 declared at samples/checkout/checkout.infra:8:8
 ```
 
-- `survives` は判定の後に `[up]`、`[degraded]`、`[down]` を付けます。unmet のときは、アサーションの位置を `asserted at` で示します。`corrupts` のロールのデータを持つメンバーは、時刻 0 に止まったものとして判定します。
-- `tolerates` が unmet のときは、最小のカットセットを反例に出し、その基本事象の宣言位置を 1 つずつ示します。
+- `survives` は判定の後に `[up]`、`[degraded]`、`[down]` を付けます。`.fullyUp()` を付けた検査は、`survives(Api, LoseAz2).fullyUp(): unmet  [degraded]` のように、見出しに `.fullyUp()` を書きます。レベルが `up` でなければ unmet です。unmet のときは、アサーションの位置を `asserted at` で示します。`corrupts` のロールのデータを持つメンバーは、時刻 0 に止まったものとして判定します。
+- `tolerates` が unmet のときは、最小のカットセットを反例に出し、その基本事象の宣言位置を 1 つずつ示します。`.fullyUp()` を付けた `tolerates` は、`.over(...)` の後ろに `.fullyUp()` を書き、`degraded` にする故障のカットセットも数えます。空のカットセットは `counterexample {}` で、宣言位置の行はありません。
 - `meetsRto` は、判定の後に括弧で、サービスが戻る時刻と、それを決めたノードの連鎖と、目標を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meetsRto`](#meetsrto) を見る。
 - `meetsRpo` は、判定の後に括弧で、失うデータの時間幅と、それを決めたロールと理由を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meetsRpo`](#meetsrpo) を見る。
 

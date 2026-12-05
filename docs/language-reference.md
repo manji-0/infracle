@@ -285,9 +285,10 @@ resistsCompromise(Orders, 1).from(CorpLan)
 | メソッド | 付く検査 | 意味 |
 |---|---|---|
 | `.over("level")` | `tolerates` | `level` を持つドメインの故障だけを数える |
+| `.fullyUp()` | `survives`、`tolerates` | 稼働するだけでなく、レベルが `up` であることを求める。引数はない。2 回書くと `InvalidClause`。[`up` を求める検査](#up-を求める検査)を見る |
 | `.from(N)` | `resistsCompromise` | 攻撃者がいるネットワーク。省くと `Internet` という名前のネットワーク。それがなければ `NoAttackerOrigin`。2 回書くと `InvalidClause` |
 
-検査にないメソッドは `UnknownMethod` です。`.over("level")` の `level` は文字列で、その階層を持つドメインがなければ `UnknownReference` です。引用符のない語は `InvalidClause` です。
+検査にないメソッドは `UnknownMethod` で、`.fullyUp()` を `meetsRto`、`meetsRpo`、`resistsCompromise` に付けた場合も同じです。`.fullyUp(x)` のように引数を渡すと `BadArity` です。`.over("level")` の `level` は文字列で、その階層を持つドメインがなければ `UnknownReference` です。引用符のない語は `InvalidClause` です。
 
 ## 稼働の条件
 
@@ -307,7 +308,7 @@ resistsCompromise(Orders, 1).from(CorpLan)
 
 コンポーネントとロールの `requires` が接続を含むときも、hard 依存の接続がすべて稼働していることが要ります。接続の稼働は回路のゲートで、道ごとの稼働率を掛け合わせず、同じ基本事象を共有する道を 1 度だけ数えます。計算は [network.md](./network.md#経路が稼働する条件) です。
 
-`sla` 基底では、`sla` を持つコンポーネント、ネットワーク、回線とロールが 1 つの基本事象になります。コンポーネント、ネットワーク、回線は `in` の配置が、ロールはメンバーが構造関数から外れます。ネットワークの `partOf` の親は外れません。`requires` の先は外れません。契約の下限を独立に組み合わせた値なので、契約をまたぐゾーンの共有は見えません。畳まれたロールのメンバーは回路にないので、そのロールの `degradedBelow` は読まれません (`DegradedBelowUnderSla`)。
+`sla` 基底では、`sla` を持つコンポーネント、ネットワーク、回線とロールが 1 つの基本事象になります。コンポーネント、ネットワーク、回線は `in` の配置が、ロールはメンバーが構造関数から外れます。ネットワークの `partOf` の親は外れません。`requires` の先は外れません。契約の下限を独立に組み合わせた値なので、契約をまたぐゾーンの共有は見えません。畳まれたロールのメンバーは回路にないので、そのロールの `degradedBelow` は読まれません (`DegradedBelowUnderSla`)。`.fullyUp()` の検査がそのロールを読むときは、`not decided` です。
 
 `sla` 基底で、アサーションが故障させる事象がこの畳み込みで隠れているときの判定は、`not decided` で、理由は `VacuousUnderSla` です。隠れた事象とは、サービスの回路にある `sla` ノードが覆う配置先のドメインと、覆うロールのメンバー (とそのメンバーの `requires` 先) です。事象が別の経路で回路に残っていても、契約が覆うノードへの影響は見えないので、隠れたものとして数えます。
 
@@ -315,6 +316,7 @@ resistsCompromise(Orders, 1).from(CorpLan)
 - `tolerates(S, n).over("level")` は、`level` を持つドメインに隠れたものが 1 つでもあるときに当たります。
 - `.over` のない `tolerates(S, n)` は、隠れた事象が 1 つでもあれば当たります。
 - どちらの基底でもサービスの台に入らない事象は、隠れたことになりません。その事象を故障させるシナリオは `VacuousScenario` の対象です。
+- `.fullyUp()` のある検査は、soft の辺も読む `Mode::Full` の回路で隠れた事象を数えます。soft の辺だけでたどれるノードが覆う事象も、隠れたものです。`.fullyUp()` のない `tolerates` が決まっていても、同じ検査に `.fullyUp()` を付けると `not decided` になることがあります。
 - 隠れた事象があるとき、残った回路が `unmet` を示す場合も `not decided` です。
 - `estimate` 基底と性質の検査では起きません。
 
@@ -328,11 +330,28 @@ resistsCompromise(Orders, 1).from(CorpLan)
 | `degraded` | hard 依存だけで各ロールに `needs` の台数を求める構造関数が真で、`up` ではない。soft 依存が止まっているか、`degradedBelow` のロールの稼働するメンバーが `degradedBelow` 台未満 | met |
 | `down` | hard 依存だけで `needs` の台数を求める構造関数が偽 | unmet |
 
-`degradedBelow` のないモデルでは、`up` と `degraded` の差は soft 依存だけです。`degradedBelow` を書いても met と unmet は入れ替わりません。`up` を求めるアサーションはないからです。
+`degradedBelow` のないモデルでは、`up` と `degraded` の差は soft 依存だけです。`degradedBelow` を書いても、`.fullyUp()` のない検査の met と unmet は入れ替わりません。`up` を求めるときは、次の節の `.fullyUp()` を付けます。
 
 シナリオに `corrupts` があると、破損したロールのすべてのメンバーは、気づいた時刻 0 に止まったものとして、`fails` の事象に加えて判定します。`replication: "none"` のスタンバイも止まります。代わりに出せるデータを持たないからです。`meetsRto` も、すべてのメンバーを復元まで待たせるので、2 つの検査は食い違いません。破損は気づくまで動いているように見えますが、気づいて書き込みを止めたあとは、そのメンバーを使えないからです。詳細は [corruption.md](./corruption.md#他の検査が読むもの) です。
 
 `tolerates(S, n)` は、大きさ n 以下の最小カットセットがないときに met です。`.over("level")` を付けると、`level` を持つドメインだけを故障させ、他の基本事象は稼働したままにします。n は `--max-cut` と無関係に、n まで探索します。
+
+### `up` を求める検査
+
+<!-- derived-from ./degraded.md#up-を求める表明 -->
+
+`survives` と `tolerates` は、サービスが稼働していれば met で、`degraded` でも met です。冗長を失ったことを検査で止めるには、チェーンメソッド `.fullyUp()` を付けます。
+
+```text
+survives(Api, LoseAz2).fullyUp()
+tolerates(Api, 1).fullyUp()
+tolerates(Api, 1).over("zone").fullyUp()
+```
+
+- `survives(S, Sc).fullyUp()` は、レベルが `up` のときだけ met です。`degraded` と `down` は unmet で、判定の後ろに `[degraded]` か `[down]` を付けます。
+- `tolerates(S, n).fullyUp()` は、大きさ n 以下の最小カットセットが、`Mode::Full` の読み方でないときに met です。`Mode::Full` は soft 依存も読み、`degradedBelow` のロールにその台数を求めます。soft 依存の故障も、ロールが余裕を失う故障も、カットセットを作ります。unmet のときは、`.fullyUp()` のない `tolerates` と同じ形で、最小のカットセットを出します。何も故障させなくても `up` にならないモデル (`degradedBelow` がメンバー数を超えるロール) では、空のカットセット `{}` が反例です。
+- `.over("level")` と組み合わせられ、順番は問いません。出力は `.over(...)`、`.fullyUp()` の順に書きます。
+- `--basis sla` で、検査が読む回路に、`sla` に畳まれて `degradedBelow` を読めないロールがあるときは、`not decided` で、理由は `DegradedBelowUnderSla: Database folded by its sla` の形です。そのロールの `degradedBelow` が `needs` と等しければ、失う余裕がないので当たりません。隠れた事象があるときは、理由は `VacuousUnderSla` が先に出ます。
 
 ## 復旧時間
 
@@ -475,4 +494,4 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 // expect: slo Checkout met; outages Checkout met; tolerates(Checkout, 1).over("zone") met; survives(Checkout, LoseAz1) met
 ```
 
-項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`outages <Service>` (`maxOutages` の判定)、`survives(S, Sc)`、`tolerates(S, n)` (`.over("level")` 付きも可)、`meetsRto(S, Sc)`、`meetsRpo(S, Sc)`、`resistsCompromise(T, n) from N` (`N` は起点のネットワークで、`.from` を省いた検査では `Internet`)、`property <Id>` のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。
+項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`outages <Service>` (`maxOutages` の判定)、`survives(S, Sc)`、`tolerates(S, n)` (`.over("level")` と `.fullyUp()` 付きも可)、`meetsRto(S, Sc)`、`meetsRpo(S, Sc)`、`resistsCompromise(T, n) from N` (`N` は起点のネットワークで、`.from` を省いた検査では `Internet`)、`property <Id>` のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。
