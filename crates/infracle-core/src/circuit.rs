@@ -194,6 +194,34 @@ impl Circuit {
         circuit
     }
 
+    /// A circuit of `gates` over the events `0..n_events`, each its own `Domain` event, which
+    /// the first `n_events` gates must be and no root names. The tests build circuits gate by
+    /// gate, never through a model.
+    #[cfg(test)]
+    pub(crate) fn from_gates(gates: Vec<Gate>, n_events: usize) -> Circuit {
+        let events: Vec<Basic> = (0..n_events as u32)
+            .map(|i| Basic::Domain(DomainId(i)))
+            .collect();
+        let order: Vec<EventId> = (0..n_events as u32).map(EventId).collect();
+        Circuit {
+            basis: Basis::Estimate,
+            core_rank: (0..gates.len() as u32).collect(),
+            gates,
+            event_ids: events
+                .iter()
+                .enumerate()
+                .map(|(i, &b)| (b, EventId(i as u32)))
+                .collect(),
+            events,
+            roots: HashMap::new(),
+            event_rank: [
+                order.iter().map(|e| e.0).collect(),
+                order.iter().map(|e| e.0).collect(),
+            ],
+            event_order: [order.clone(), order],
+        }
+    }
+
     pub fn gate(&self, id: GateId) -> &Gate {
         &self.gates[id.index()]
     }
@@ -664,6 +692,9 @@ impl Builder<'_> {
 }
 
 #[cfg(test)]
+mod level_oracle;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -747,27 +778,7 @@ mod tests {
             };
             gates.push(gate);
         }
-        let events: Vec<Basic> = (0..n_events as u32)
-            .map(|i| Basic::Domain(DomainId(i)))
-            .collect();
-        let order: Vec<EventId> = (0..n_events as u32).map(EventId).collect();
-        let circuit = Circuit {
-            basis: Basis::Estimate,
-            core_rank: (0..gates.len() as u32).collect(),
-            gates,
-            event_ids: events
-                .iter()
-                .enumerate()
-                .map(|(i, &b)| (b, EventId(i as u32)))
-                .collect(),
-            events,
-            roots: HashMap::new(),
-            event_rank: [
-                (0..n_events as u32).collect(),
-                (0..n_events as u32).collect(),
-            ],
-            event_order: [order.clone(), order],
-        };
+        let circuit = Circuit::from_gates(gates, n_events);
         (circuit, n_events)
     }
 

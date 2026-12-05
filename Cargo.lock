@@ -171,6 +171,7 @@ dependencies = [
  "num-integer",
  "num-rational",
  "num-traits",
+ "serde_json",
 ]
 
 [[package]]
