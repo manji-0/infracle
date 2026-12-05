@@ -83,7 +83,7 @@ bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; ba
 
 `check`、`compromise`、`verify` は、`resistsCompromise` を持つモデルで `Unguarded` と `Untyped` の警告を出します ([compromise.md](./compromise.md#診断))。チャネル (`deliversTo` を持つ部品) に `senders` も `sendersAll` もないモデルでは、`resistsCompromise` がなくても `UnrestrictedChannel` の警告を出します ([compromise.md](./compromise.md#s3-の診断))。ほかのコマンドは出しません。
 
-`bounds:` 行の次に診断が出ます。エラーを先に、ソース順に並べます。形は `path:line:col: severity[Code]: message` です。エラーがあると、そこで終わります。`check` は、エラーがなければ最後に `ok` を出します。`avail`、`impact`、`verify` を `--basis sla` で実行すると、`sla` が 100 の事象に `PerfectSla` の警告が加わり、ほかの警告と同じ並びに入ります ([cloudflare.md](./cloudflare.md#100-の-sla-の警告))。警告は終了コードを変えません。
+`bounds:` 行の次に診断が出ます。エラーを先に、ソース順に並べます。形は `path:line:col: severity[Code]: message` です。エラーがあると、そこで終わります。`check` は、エラーがなければ最後に `ok` を出します。`avail`、`impact`、`verify` を `--basis sla` で実行すると、`sla` が 100 の事象に `PerfectSla` の警告が加わり、ほかの警告と同じ並びに入ります ([cloudflare.md](./cloudflare.md#100-の-sla-の警告))。同じ 3 つのコマンドは、`sla` を持つロールが `degradedBelow` を書いていて、契約がそれを読めなくするときに `DegradedBelowUnderSla` も出します ([degraded.md](./degraded.md#rust-の変更))。警告は終了コードを変えません。
 
 破損の項目 (`corrupts`、`maxDetection`、`retention`) の診断は、次の形です。コードの条件は [language-reference.md](./language-reference.md#診断) にあります。
 
@@ -93,6 +93,14 @@ m.infra:4:11: error[RetentionMissing]: component `Snap` backs up role `Db`, whic
 m.infra:14:10: error[InvalidClause]: scenario `Idle` has `maxDetection` but corrupts no role; no check reads it
 m.infra:20:1: error[InvalidClause]: `corrupts` needs role `Cache` to have a `replication` clause
 m.infra:9:11: warning[UnusedBackupClause]: component `Spare` has `retention` but backs up no role; no check reads it
+```
+
+`degradedBelow` の診断は、次の形です。`DegradedBelowUnderSla` は `--basis sla` の `avail`、`impact`、`verify` だけが出し、位置は `degradedBelow` の名前です。
+
+```text
+m.infra:20:54: error[DegradedBelowUnderNeeds]: role `AppTier` has degradedBelow 1 under its needs 2; a role that serves is not degraded
+m.infra:20:54: warning[DegradedBelowUnreachable]: role `AppTier` has degradedBelow 3 but 2 member(s); it is never up
+samples/degraded/degraded.infra:21:49: warning[DegradedBelowUnderSla]: role `Database` has `degradedBelow` but its `sla` covers its members under --basis sla; no level read sees it lose them; write `estimate` to count them
 ```
 
 診断の後に、サービスごとの節が続きます。
