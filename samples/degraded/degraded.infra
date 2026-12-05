@@ -1,0 +1,37 @@
+// expect: survives(Api, LoseAz2) met; survives(Api, LoseStandby) met; survives(Api, LoseApps) unmet; survives(Orders, LoseStandby) met; survives(Orders, LoseAz1) met; survives(Orders, LoseAz2) met
+// Spare members that do not change the verdict. The app tier needs 1 of 2 VMs, and the database
+// is a primary and a standby, but each role says it has lost its redundancy at 1 member left:
+// `degradedBelow: 2`. `survives` then answers degraded, not up, while the verdict stays met;
+// `avail` counts only the case where both members are up as `fully up`.
+module demo.degraded
+
+const Az1: Zone = { label: "zone a", mtbf: 8760h, mttr: 4h }
+const Az2: Zone = { label: "zone c", mtbf: 8760h, mttr: 4h }
+
+const Vm1: Component = { label: "app vm (a)", type: "vm", sla: 99.5, mtbf: 720h, mttr: 45m, in: Az1,
+  fulfils: AppTier }
+const Vm2: Component = { label: "app vm (c)", type: "vm", sla: 99.5, mtbf: 720h, mttr: 45m, in: Az2,
+  fulfils: AppTier }
+const Db1: Component = { label: "db primary", type: "rdbms", sla: 99.9, mtbf: 2000h, mttr: 1h, in: Az1,
+  fulfils: primary(Database) }
+const Db2: Component = { label: "db standby", type: "rdbms", sla: 99.9, mtbf: 2000h, mttr: 1h, in: Az2,
+  fulfils: Database }
+
+const AppTier: Role = { label: "app tier", needs: 1, degradedBelow: 2 }
+const Database: Role = { label: "db", needs: 1, degradedBelow: 2, mode: "failover", switchover: 60s,
+  sla: 99.95 }
+
+const Api: Service = { label: "api", slo: 99.5, window: 30d, requires: [AppTier] }
+const Orders: Service = { label: "orders", slo: 99.5, window: 30d, requires: [Database] }
+
+const LoseAz1: Scenario = { label: "zone a down", fails: [Az1] }
+const LoseAz2: Scenario = { label: "zone c down", fails: [Az2] }
+const LoseApps: Scenario = { label: "both app vms down", fails: [Vm1, Vm2] }
+const LoseStandby: Scenario = { label: "db standby down", fails: [Db2] }
+
+survives(Api, LoseAz2)
+survives(Api, LoseStandby)
+survives(Api, LoseApps)
+survives(Orders, LoseStandby)
+survives(Orders, LoseAz1)
+survives(Orders, LoseAz2)

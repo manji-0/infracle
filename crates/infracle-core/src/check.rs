@@ -45,6 +45,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                 ),
             ));
         }
+        out.extend(degraded_below(role));
         out.extend(replication(role));
         if role.failover {
             if role.primaries.is_empty() {
@@ -284,6 +285,35 @@ fn corruption(model: &Model) -> Vec<Diagnostic> {
 
 /// `replication` copies between members, so it needs a failover role or a single member, and
 /// a single member has nothing to copy to.
+/// `degradedBelow` is a count of members: under `needs` the role would be degraded while it
+/// still serves, and over the member count it could never be `up`.
+fn degraded_below(role: &Role) -> Option<Diagnostic> {
+    let clause = role.degraded_below?;
+    if clause.members < role.needs {
+        Some(Diagnostic::new(
+            Code::DegradedBelowUnderNeeds,
+            clause.span,
+            format!(
+                "role `{}` has degradedBelow {} under its needs {}; a role that serves is not degraded",
+                role.name, clause.members, role.needs
+            ),
+        ))
+    } else if (clause.members as usize) > role.members.len() {
+        Some(Diagnostic::new(
+            Code::DegradedBelowUnreachable,
+            clause.span,
+            format!(
+                "role `{}` has degradedBelow {} but {} member(s); it is never up",
+                role.name,
+                clause.members,
+                role.members.len()
+            ),
+        ))
+    } else {
+        None
+    }
+}
+
 fn replication(role: &Role) -> Option<Diagnostic> {
     let clause = role.replication.as_ref()?;
     let single = role.members.len() == 1;

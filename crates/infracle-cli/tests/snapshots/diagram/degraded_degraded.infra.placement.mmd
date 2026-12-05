@@ -1,0 +1,22 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph Az1["Az1<br/>zone a"]
+    Vm1["Vm1<br/>app vm (a)"]
+    Db1["Db1<br/>db primary"]
+  end
+  subgraph Az2["Az2<br/>zone c"]
+    Vm2["Vm2<br/>app vm (c)"]
+    Db2["Db2<br/>db standby"]
+  end
+  AppTier(["AppTier<br/>app tier<br/>1 of 2"])
+  Database(["Database<br/>db<br/>failover, 1 of 2"])
+  Api[["Api<br/>api"]]
+  Orders[["Orders<br/>orders"]]
+  Vm1 --> AppTier
+  Vm2 --> AppTier
+  Db1 -->|primary| Database
+  Db2 --> Database
+  Api --> AppTier
+  Orders --> Database
+  classDef spof stroke:#c00,stroke-width:3px

@@ -221,12 +221,21 @@ pub struct ReplicationClause {
     pub span: Span,
 }
 
+/// A `degradedBelow` clause (docs/degraded.md): the role is `degraded`, not `up`, when fewer
+/// than `members` of its members are up.
+#[derive(Clone, Copy, Debug)]
+pub struct DegradedBelow {
+    pub members: u32,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug)]
 pub struct Role {
     pub name: String,
     pub label: String,
     pub span: Span,
     pub needs: u32,
+    pub degraded_below: Option<DegradedBelow>,
     pub failover: bool,
     pub switchover_hours: Option<Ratio>,
     pub sla: Option<Ratio>,
@@ -590,6 +599,10 @@ impl Model {
 
     pub fn service_ids(&self) -> impl Iterator<Item = ServiceId> {
         (0..self.services.len() as u32).map(ServiceId)
+    }
+
+    pub fn role_ids(&self) -> impl Iterator<Item = RoleId> {
+        (0..self.roles.len() as u32).map(RoleId)
     }
 
     pub fn flow_ids(&self) -> impl Iterator<Item = FlowId> {

@@ -43,9 +43,17 @@ pub enum Code {
     DetectionMissing,
     RetentionMissing,
     FailoverNeedsOne,
+    /// A role's `degradedBelow` is under its `needs`.
+    DegradedBelowUnderNeeds,
     UnplacedComponent,
     OrphanComponent,
     UnusedBackupClause,
+    /// A role's `degradedBelow` is over its member count: it is never `up`.
+    DegradedBelowUnreachable,
+    /// Under `--basis sla`, a role with an `sla` is one basic event, so a command that reads the
+    /// level of a service that requires it cannot read its `degradedBelow`. Added by the
+    /// commands that read levels, not by `check`.
+    DegradedBelowUnderSla,
     VacuousScenario,
     UnusedInterface,
     /// Under `--basis sla`, an event a checked target depends on has `sla` 100, so it never
@@ -89,6 +97,8 @@ impl Code {
             Code::UnplacedComponent
             | Code::OrphanComponent
             | Code::UnusedBackupClause
+            | Code::DegradedBelowUnreachable
+            | Code::DegradedBelowUnderSla
             | Code::VacuousScenario
             | Code::UnusedInterface
             | Code::PerfectSla

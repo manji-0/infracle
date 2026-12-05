@@ -580,6 +580,10 @@ impl Builder<'_> {
                         .iter()
                         .map(|&c| self.up(Node::Component(c)))
                         .collect();
+                    // `check` leaves no role with `degradedBelow` under its `needs`.
+                    let spare = role
+                        .degraded_below
+                        .map_or(0, |d| d.members.saturating_sub(role.needs));
                     let gate = match role.primaries.first() {
                         Some(p) if role.failover => {
                             let primary = role
@@ -591,7 +595,7 @@ impl Builder<'_> {
                                 |members| Gate::Failover {
                                     role: r,
                                     k: role.needs,
-                                    spare: 0,
+                                    spare,
                                     members,
                                     primary,
                                 },
@@ -601,7 +605,7 @@ impl Builder<'_> {
                         _ => self.members(
                             |of| Gate::AtLeast {
                                 k: role.needs,
-                                spare: 0,
+                                spare,
                                 of,
                             },
                             members,
