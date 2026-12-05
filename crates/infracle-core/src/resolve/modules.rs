@@ -1,6 +1,7 @@
 use super::{is_library, syntax_error, Pending, Reader, Resolver};
 use crate::diag::Code;
 use crate::presets::{self, Module};
+use crate::model::RefTarget;
 use crate::types::{Root, TypeEntry};
 use infracle_syntax::{self as syntax, Const, Ident, Interface, Item};
 
@@ -245,6 +246,13 @@ impl Resolver {
             return;
         }
         self.first_decl.insert(key.clone(), i.id.span);
+        self.refer(
+            i.id.span,
+            RefTarget::Type {
+                key: key.clone(),
+                span: Some(i.id.span),
+            },
+        );
         // A library's types are named as written; a built-in module's as `module.Name`.
         let display = if library { name.clone() } else { key.clone() };
         // A placeholder: its root and parent are filled in by `resolve_types`.
@@ -295,6 +303,7 @@ impl Resolver {
             return;
         }
         self.first_decl.insert(name.clone(), c.id.span);
+        self.refer(c.id.span, RefTarget::Decl(c.id.span));
         consts.push(c);
     }
 
@@ -323,6 +332,7 @@ impl Resolver {
                 );
                 continue;
             }
+            self.refer_type(id, &key);
             let existing = match module {
                 Some(m) => self.module_scopes.get(m).and_then(|s| s.get(&id.name)),
                 None => self.registry.scope.get(&id.name),

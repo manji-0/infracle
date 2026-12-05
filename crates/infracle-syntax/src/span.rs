@@ -67,6 +67,26 @@ impl SourceMap {
         self.files.iter().any(|f| f.path == path)
     }
 
+    /// The file added under exactly this path.
+    pub fn file_id(&self, path: &str) -> Option<FileId> {
+        self.files
+            .iter()
+            .position(|f| f.path == path)
+            .map(|i| FileId(i as u32))
+    }
+
+    pub fn path(&self, file: FileId) -> &str {
+        &self.files[file.0 as usize].path
+    }
+
+    /// Every file, in the order it was added.
+    pub fn files(&self) -> impl Iterator<Item = (FileId, &str)> {
+        self.files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (FileId(i as u32), f.path.as_str()))
+    }
+
     pub fn location(&self, span: Span) -> Location {
         let file = &self.files[span.file.0 as usize];
         let start = span.start as usize;

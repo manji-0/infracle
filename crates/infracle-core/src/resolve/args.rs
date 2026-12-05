@@ -2,9 +2,16 @@ use super::Resolver;
 use crate::diag::Code;
 use crate::model::*;
 use crate::types::Root;
-use infracle_syntax::{Arg, Call};
+use infracle_syntax::{Arg, Call, Ident};
 
 impl Resolver {
+    /// Records that `id` names the declaration `first_decl` holds for it, if there is one.
+    fn refer_decl(&mut self, id: &Ident) {
+        if let Some(&decl) = self.first_decl.get(&id.name) {
+            self.refer(id.span, RefTarget::Decl(decl));
+        }
+    }
+
     pub(super) fn arity(&mut self, call: &Call, want: usize) -> bool {
         let ok = call.args.len() == want;
         if !ok {
@@ -28,6 +35,7 @@ impl Resolver {
             return None;
         };
         if self.poisoned.contains(&id.name) {
+            self.refer_decl(id);
             return None;
         }
         let Some(node) = self.model.lookup(&id.name) else {
@@ -49,6 +57,7 @@ impl Resolver {
             Node::Flow(_) => Root::Flow,
             Node::Firewall(_) => Root::Firewall,
         };
+        self.refer_decl(id);
         if roots.contains(&root) {
             Some(node)
         } else {

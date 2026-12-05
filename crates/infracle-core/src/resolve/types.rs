@@ -4,7 +4,7 @@ use crate::model::*;
 use crate::types::{
     describe, has_kind, implies, satisfies, show, Constraint, FieldDefault, Root, Shape, NOTES,
 };
-use infracle_syntax::{Field, TypeExpr, Value, ValueKind};
+use infracle_syntax::{Field, Ident, TypeExpr, Value, ValueKind};
 use std::collections::{HashMap, HashSet};
 
 /// Whether `text` is a calendar date written `YYYY-MM-DD`.
@@ -35,23 +35,30 @@ impl Resolver {
     /// The key of the type `name` stands for in an interface of `module`: its own module's
     /// interfaces and imports first, then the built-in types. A model's names are not visible
     /// there.
-    fn find_type(&self, module: Option<&str>, name: &str) -> Option<String> {
-        let Some(m) = module else {
-            return self.registry.scope.get(name).cloned();
+    fn find_type(&mut self, module: Option<&str>, id: &Ident) -> Option<String> {
+        let name = &id.name;
+        let found = match module {
+            None => self.registry.scope.get(name).cloned(),
+            Some(m) => {
+                let own = self.module_scopes.get(m).and_then(|s| s.get(name));
+                let builtin = || {
+                    let key = self.registry.scope.get(name)?;
+                    self.registry.types[key].decl.is_none().then_some(key)
+                };
+                own.or_else(builtin).cloned()
+            }
         };
-        let own = self.module_scopes.get(m).and_then(|s| s.get(name));
-        let builtin = || {
-            let key = self.registry.scope.get(name)?;
-            self.registry.types[key].decl.is_none().then_some(key)
-        };
-        own.or_else(builtin).cloned()
+        if let Some(key) = &found {
+            self.refer_type(id, key);
+        }
+        found
     }
 
     /// Links every interface to its parent, finds the cycles, then merges each one's defaults
     /// and constraints over its parent's, checking them as it goes.
     pub(super) fn resolve_types(&mut self) {
         for p in self.pending.clone() {
-            match self.find_type(p.module.as_deref(), &p.decl.extends.name) {
+            match self.find_type(p.module.as_deref(), &p.decl.extends) {
                 Some(parent) => {
                     self.registry.types.get_mut(&p.key).unwrap().parent = Some(parent);
                 }
@@ -344,7 +351,7 @@ impl Resolver {
     ) -> Option<Option<String>> {
         match (shape, ty) {
             (Shape::Relation { to, .. }, TypeExpr::Named(id)) => {
-                let Some(key) = self.find_type(module, &id.name) else {
+                let Some(key) = self.find_type(module, id) else {
                     self.err(
                         Code::UnknownReference,
                         id.span,

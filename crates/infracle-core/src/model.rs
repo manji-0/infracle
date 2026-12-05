@@ -550,9 +550,33 @@ pub struct Property {
     pub over: Option<Over>,
 }
 
+/// What a name refers to.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum RefTarget {
+    /// A `const` declaration: the span of its name.
+    Decl(Span),
+    /// An `interface`, by its key in [`Model::registry`]. `span` is the span of its name; it is
+    /// `None` for a built-in type, which has no text.
+    Type { key: String, span: Option<Span> },
+}
+
+/// A name written in a reference position (or a declaration's own name) and what it stands for.
+/// Only names that resolved are here; the others are diagnostics.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Ref {
+    pub at: Span,
+    pub to: RefTarget,
+}
+
 #[derive(Default)]
 pub struct Model {
     pub sources: SourceMap,
+    /// Every name that resolved, in the order the resolver met them, and every declaration's own
+    /// name (which stands for itself).
+    pub refs: Vec<Ref>,
+    /// The types, as the resolver left them: the defaults and constraints of each interface
+    /// with its parents' merged in.
+    pub registry: crate::types::Registry,
     pub domains: Vec<Domain>,
     pub components: Vec<Component>,
     pub roles: Vec<Role>,

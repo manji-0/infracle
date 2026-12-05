@@ -115,12 +115,15 @@ pub fn load_reading(
             }
         }
     }
+    r.model.registry = r.registry;
+    let mut seen = HashSet::new();
+    r.model.refs.retain(|x| seen.insert((x.at, x.to.clone())));
     (r.model, r.diags)
 }
 
 /// A file with an `export interface` is a library, whatever imports it. It holds no member of
 /// a model.
-fn is_library(file: &syntax::File) -> bool {
+pub fn is_library(file: &syntax::File) -> bool {
     file.items
         .iter()
         .any(|item| matches!(item, Item::Interface(i) if i.exported))
@@ -240,6 +243,23 @@ fn field_names(root: Root) -> String {
 impl Resolver {
     fn err(&mut self, code: Code, span: Span, message: impl Into<String>) {
         self.diags.push(Diagnostic::new(code, span, message));
+    }
+
+    /// Records that the name written at `at` stands for `to`.
+    pub(super) fn refer(&mut self, at: Span, to: RefTarget) {
+        self.model.refs.push(Ref { at, to });
+    }
+
+    /// Records that the type name `id` stands for the type `key`.
+    pub(super) fn refer_type(&mut self, id: &syntax::Ident, key: &str) {
+        let span = self.registry.types.get(key).and_then(|t| t.decl);
+        self.refer(
+            id.span,
+            RefTarget::Type {
+                key: key.to_string(),
+                span,
+            },
+        );
     }
 
     fn new(model: Model) -> Self {

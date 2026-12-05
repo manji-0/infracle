@@ -147,6 +147,7 @@ impl Resolver {
             self.poisoned.insert(name);
             return;
         };
+        self.refer_type(&c.ty, &key);
         let entry = self.registry.types[&key].clone();
         if !entry.usable {
             self.poisoned.insert(name);
