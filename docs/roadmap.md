@@ -232,12 +232,13 @@ F0、FD、FB は最初に、並行して進めます。FO は FD で見つかっ
 
 ### F3 `Failover` の k をゲートに持たせる
 
-- [ ] 依存: F0 (F1 のあとにマージ)
-- [ ] ファイル: `crates/infracle-core/src/circuit.rs`, `bdd.rs`, `temporal/`, `proofs/lean/Infracle/Circuit.lean`
-- [ ] 変更: いまの `Gate::Failover` は、静的な読みの k を別の表 `needs[role]` から引く。k をゲートに持たせ、静的な回路では `AtLeast` と同じに読む。ロールの id は、`RoleOverride` と時相の探索器のために残す。Lean の `Gate` も同じ形にし、静的な読みが `atLeast k 0` であることを定理にする
-- [ ] 見える結果: 静的な回路が、Lean の `Circuit` とゲートごとに対応する
-- [ ] 検証 (単体): `cargo test --workspace`、`lake build`
-- [ ] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する
+- [x] 依存: F0 (F1 のあとにマージ)
+- [x] ファイル: `crates/infracle-core/src/circuit.rs`, `bdd.rs`, `temporal/`, `proofs/lean/Infracle/Circuit.lean`
+- [x] 変更: いまの `Gate::Failover` は、静的な読みの k を別の表 `needs[role]` から引く。k をゲートに持たせ、静的な回路では `AtLeast` と同じに読む。ロールの id は、`RoleOverride` と時相の探索器のために残す。Lean の `Gate` も同じ形にし、静的な読みが `atLeast k 0` であることを定理にする
+- [x] 見える結果: 静的な回路が、Lean の `Circuit` とゲートごとに対応する
+- [x] 検証 (単体): `cargo test --workspace`、`lake build`
+- [x] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する
+- [x] 結果: `Gate::Failover { role, k, members, primary }`。`Circuit.needs` を消し、BDD は `AtLeast` と同じ腕で読む。Lean の `Gate.failover_static` が、静的な構造関数とレベルが `atLeast k 0` と同じであることを示す (公理は `propext` だけ)。出力の 910 ファイルは基準と一致
 
 ### F4 RTO の単調性と判定の正しさの証明
 
