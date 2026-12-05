@@ -488,7 +488,7 @@ impl<'m> Analysis<'m> {
     /// The function of `node` (a service, or a flow or link) in `mode`, as a BDD.
     fn function(&self, node: Node, mode: Mode) -> Result<(Bdd, Ref), CapExceeded> {
         let circuit = &self.circuit;
-        let mut bdd = Bdd::for_circuit(self.bounds.bdd_nodes, circuit, mode);
+        let mut bdd = Bdd::new(self.bounds.bdd_nodes);
         let root = bdd.from_gate(circuit, mode, circuit.root(node))?;
         Ok((bdd, root))
     }
