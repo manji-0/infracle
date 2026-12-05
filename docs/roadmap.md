@@ -206,13 +206,13 @@ F0、FD、FB は最初に、並行して進めます。F4 は FB を待ちます
 
 ### F1 最小集合の列挙を 1 つにする
 
-- [ ] 依存: F0
-- [ ] ファイル: `crates/infracle-core/src/minimal.rs`, `analysis.rs`, `compromise.rs`, `lib.rs`
-- [ ] 変更: `cut_sets` (analysis.rs) と `minimal_sets` (compromise.rs) が別々に持つ、大きさの順に数え、見つけた集合の上位集合を飛ばす手順を、`minimal_sets(candidates, k, pred)` の 1 つにする。順序を保つ。候補は名前の順、集合は大きさの順に並べ、空集合が条件を満たすときはそれだけを返す
-- [ ] 見える結果: 同じ手順のコードが 1 か所になる
-- [ ] 検証 (単体): `cargo test --workspace`、clippy、fmt
-- [ ] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する
-- [ ] 検証 (性能): 尺度は `cuts` と `compromise` の実行時間。測る対象は、候補のいちばん多いサンプルで、各 20 回の中央値。先に trunk で測る。trunk より 20% 以上遅くなれば失敗とする
+- [x] 依存: F0
+- [x] ファイル: `crates/infracle-core/src/minimal.rs`, `analysis.rs`, `compromise.rs`, `lib.rs`
+- [x] 変更: `cut_sets` (analysis.rs) と `minimal_sets` (compromise.rs) が別々に持つ、大きさの順に数え、見つけた集合の上位集合を飛ばす手順を、`minimal_sets(candidates, k, pred)` の 1 つにする。順序を保つ。候補は名前の順、集合は大きさの順に並べ、空集合が条件を満たすときはそれだけを返す
+- [x] 見える結果: 同じ手順のコードが 1 か所になる
+- [x] 検証 (単体): `cargo test --workspace`、clippy、fmt
+- [x] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する
+- [x] 検証 (性能): 尺度は `cuts` と `compromise` の実行時間。測る対象は、候補のいちばん多いサンプルで、各 20 回の中央値。先に trunk で測る。trunk より 20% 以上遅くなれば失敗とする。結果: `cuts` 3.06 ms → 3.03 ms、`compromise` 2.82 ms → 2.85 ms (中央値)。起動とモデルの読み込みが大半で、列挙の差は測れない大きさのサンプルしかない
 
 ### F2 最小集合の列挙と閉包の単調性の証明
 
