@@ -49,6 +49,24 @@ const AppTier: Role = { label: "注文 API", needs: 1, degradedBelow: 2 }
 
 時相の探索器 (P3) は、レベルを読みません。フェイルオーバーの状態遷移とレベルを組み合わせるには、Lean の定義に `Failover` の状態を足す必要があるからです。
 
+## `up` を求める表明
+
+<!-- constrained-by #rust-の変更 -->
+
+`degradedBelow` だけでは判定は変わりません。冗長を失ったことを検査で止めるために、チェーンメソッド `.fullyUp()` を `survives` と `tolerates` に加えます。名前は `avail` の `fully up` の行と揃えます。
+
+```text
+survives(Api, LoseAz2).fullyUp()
+tolerates(Api, 1).fullyUp()
+tolerates(Api, 1).over("zone").fullyUp()
+```
+
+- `survives(S, Sc).fullyUp()` は、シナリオの下で `S` のレベルが `up` なら met、`degraded` か `down` なら unmet です。出すレベルは `.fullyUp()` のない `survives` と同じです。
+- `tolerates(S, n).fullyUp()` は、`n` 個以下のどの事象の故障でも `S` のレベルが `up` なら met です。Lean の `level_eq_up_iff` により、レベルが `up` であることは `Mode::Full` の構造関数が真であることと同じです。そこで、`Mode::Full` で読んだ回路の最小カットセットのうち大きさ `n` 以下のものを数えます。unmet のときは、`.fullyUp()` のない `tolerates` と同じ形で、そのカットセットを出します。
+- `Mode::Full` は soft の辺も読みます。soft 依存が止まってもサービスは `degraded` なので、`.fullyUp()` の判定では soft 依存の故障も数えます。
+- `.over("level")` と組み合わせられます。順番は問いません。2 回書くと `InvalidClause` です。ほかの検査に付けると、いまのチェーンメソッドと同じく `UnknownMethod` です。
+- `--basis sla` で、`Mode::Full` の読みが、`sla` に畳まれて `degradedBelow` を読めないロールを通るときは、`not decided` (`DegradedBelowUnderSla`) です。黙って `up` と答えると、余裕を失う故障を見落とすからです。`sla` に畳まれた事象についての既存の `VacuousUnderSla` の規則も、`Mode::Full` の読みでそのまま使います。
+
 ## 一致の確かめ方
 
 <!-- constrained-by #rust-の変更 -->
