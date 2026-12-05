@@ -724,17 +724,19 @@ impl<'m> Analysis<'m> {
         OutageReport { figures, objective }
     }
 
-    /// Minimal sets of events whose failure stops the service, by increasing size up to
-    /// `max_size`, each in name order. `only` limits the candidate events.
+    /// Minimal sets of events whose failure makes `mode` read the node false, by increasing
+    /// size up to `max_size`, each in name order. `Core` is the sets that stop the service,
+    /// `Full` the sets that stop it or leave it degraded. `only` limits the candidate events.
     fn cut_sets(
         &self,
         node: Node,
+        mode: Mode,
         max_size: usize,
         only: &dyn Fn(Basic) -> bool,
     ) -> Result<CutSets, NotDecided> {
-        let (bdd, root) = self.function(node, Mode::Core)?;
+        let (bdd, root) = self.function(node, mode)?;
         let c = &self.circuit;
-        let events = c.support(c.root(node), Mode::Core);
+        let events = c.support(c.root(node), mode);
         let names = self.sorted_by_name(c, &events);
         let candidates: Vec<(Basic, EventId)> = names
             .into_iter()
@@ -754,7 +756,7 @@ impl<'m> Analysis<'m> {
 
     /// Minimal cut sets up to `bounds.max_cut`. A set of size 1 is a single point of failure.
     pub fn cuts(&self, s: ServiceId) -> Result<CutSets, NotDecided> {
-        self.cut_sets(Node::Service(s), self.bounds.max_cut, &|_| true)
+        self.cut_sets(Node::Service(s), Mode::Core, self.bounds.max_cut, &|_| true)
     }
 
     /// The availability of a flow, end to end: up when some path is. Read from the same hard
@@ -770,7 +772,7 @@ impl<'m> Analysis<'m> {
 
     /// Minimal cut sets of a flow up to `bounds.max_cut`.
     pub fn flow_cuts(&self, f: FlowId) -> Result<CutSets, NotDecided> {
-        self.cut_sets(Node::Flow(f), self.bounds.max_cut, &|_| true)
+        self.cut_sets(Node::Flow(f), Mode::Core, self.bounds.max_cut, &|_| true)
     }
 
     fn level_failing(&self, node: Node, fails: &[Basic]) -> Level {
@@ -985,15 +987,16 @@ impl<'m> Analysis<'m> {
                         loss: None,
                     };
                 }
-                let verdict = match self.cut_sets(subject.node(), *n as usize, &in_level) {
-                    Ok(cuts) => match cuts.into_iter().next() {
-                        None => Verdict::Met,
-                        Some(cut) => Verdict::Unmet {
-                            counterexample: Counterexample::CutSet(cut),
+                let verdict =
+                    match self.cut_sets(subject.node(), Mode::Core, *n as usize, &in_level) {
+                        Ok(cuts) => match cuts.into_iter().next() {
+                            None => Verdict::Met,
+                            Some(cut) => Verdict::Unmet {
+                                counterexample: Counterexample::CutSet(cut),
+                            },
                         },
-                    },
-                    Err(reason) => Verdict::NotDecided { reason },
-                };
+                        Err(reason) => Verdict::NotDecided { reason },
+                    };
                 AssertionReport {
                     assertion: index,
                     verdict,
