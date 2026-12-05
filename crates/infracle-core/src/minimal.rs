@@ -76,9 +76,28 @@ mod tests {
                     .map(|_| (rng.next() as u32) & ((1 << n) - 1))
                     .collect();
                 let pred = |m: u32| generators.iter().any(|&g| g & !m == 0);
-                for k in 0..=n {
+                for k in 0..=n + 2 {
                     let got = minimal_sets(n, k, |s| pred(mask(s)));
                     assert_eq!(got, brute(n, k, &pred), "n={n} k={k} gens={generators:?}");
+                }
+            }
+        }
+    }
+
+    /// The Lean theorem `Minimal.mem_minimalSets` needs no upward closure: the result is the
+    /// sets that satisfy `pred` with no satisfying proper subset, for any `pred`.
+    #[test]
+    fn matches_brute_force_on_arbitrary_predicates() {
+        let mut rng = Lcg(11);
+        for n in 0..=6usize {
+            for _ in 0..40 {
+                let table: Vec<bool> = (0..1u32 << n)
+                    .map(|_| rng.next().is_multiple_of(4))
+                    .collect();
+                let pred = |m: u32| table[m as usize];
+                for k in 0..=n + 1 {
+                    let got = minimal_sets(n, k, |s| pred(mask(s)));
+                    assert_eq!(got, brute(n, k, &pred), "n={n} k={k} table={table:?}");
                 }
             }
         }
