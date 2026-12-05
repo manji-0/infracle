@@ -902,14 +902,22 @@ fn firewalls_and_externals_come_after_every_declaration_and_every_note_of_cloudf
         .rfind(|l| l.starts_with("const "))
         .unwrap();
     assert!(out.find(last_edge).unwrap() < out.find("const SecurityGroupAlb").unwrap());
-    // The note of S2a comes after Cloudflare's, which come after the others.
+    // The note of S2a comes after Cloudflare's, which come after the others, and before the
+    // three of S2b, one for each Google Cloud instance (docs/compromise.md, S2b, 並び).
     let all = notes(&out);
+    let edge_notes = notes(&edge_only);
+    let s2b = &edge_notes[edge_notes.len() - 3..];
     assert!(
-        all.last().unwrap().contains("aws_instance.metrics"),
+        s2b.iter()
+            .all(|n| n.contains("no firewall rule of the state is on google_compute_network.shop")),
+        "{edge_notes:#?}"
+    );
+    assert_eq!(&all[all.len() - 3..], s2b);
+    assert!(
+        all[all.len() - 4].contains("aws_instance.metrics"),
         "{all:#?}"
     );
-    let edge_last = notes(&edge_only).last().unwrap().to_string();
-    assert_eq!(all[all.len() - 2], edge_last);
+    assert_eq!(all[all.len() - 5], edge_notes[edge_notes.len() - 4]);
 }
 
 // ---- drift: the table of 食い違いの検査 ----------------------------------------------------------

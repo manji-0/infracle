@@ -141,6 +141,20 @@ impl Attrs {
         self.0.is_empty()
     }
 
+    /// Whether the attribute is set to something: a non-empty text, list or object, `true`, or
+    /// a number other than zero. The provider writes an unset list as `null` or as `[]`, and an
+    /// unset flag as `null` or `false`; both read as not set.
+    pub fn is_set(&self, name: &str) -> bool {
+        match self.0.get(name) {
+            None => false,
+            Some(Attr::Text(t)) => !t.is_empty(),
+            Some(Attr::Flag(b)) => *b,
+            Some(Attr::Int(n)) => *n != 0,
+            Some(Attr::List(items)) => !items.is_empty(),
+            Some(Attr::Block(b)) => !b.is_empty(),
+        }
+    }
+
     /// The nested blocks of a list-of-blocks attribute, such as a route table's `route`.
     pub fn blocks(&self, name: &str) -> Vec<&Attrs> {
         match self.0.get(name) {
@@ -210,5 +224,38 @@ mod tests {
             names("module.net[\"a.b\"].module.db[0].aws_db_instance.x[\"k\"]"),
             ["net", "db"]
         );
+    }
+
+    #[test]
+    fn an_attribute_is_set_when_python_would_read_it_as_true() {
+        // gfw_import.py reads `disabled`, `deny`, `allow` and the route actions by their truth.
+        let attrs = Attrs::new([
+            ("text".to_string(), Attr::Text("x".into())),
+            ("empty_text".to_string(), Attr::Text(String::new())),
+            ("on".to_string(), Attr::Flag(true)),
+            ("off".to_string(), Attr::Flag(false)),
+            ("one".to_string(), Attr::Int(1)),
+            ("zero".to_string(), Attr::Int(0)),
+            ("list".to_string(), Attr::List(vec![Attr::Flag(false)])),
+            ("empty_list".to_string(), Attr::List(Vec::new())),
+            (
+                "block".to_string(),
+                Attr::Block(Attrs::new([("k".to_string(), Attr::Int(0))])),
+            ),
+            ("empty_block".to_string(), Attr::Block(Attrs::default())),
+        ]);
+        for set in ["text", "on", "one", "list", "block"] {
+            assert!(attrs.is_set(set), "{set}");
+        }
+        for unset in [
+            "empty_text",
+            "off",
+            "zero",
+            "empty_list",
+            "empty_block",
+            "absent",
+        ] {
+            assert!(!attrs.is_set(unset), "{unset}");
+        }
     }
 }

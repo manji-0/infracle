@@ -1,0 +1,28 @@
+import { CloudLoadBalancing, CloudNat, CloudSqlEnterpriseHa, GceInstance, Subnetwork, VpcNetwork } from "gcp"
+
+const AsiaNortheast1: Region = { label: "asia-northeast1" }
+const AsiaNortheast1A: Zone = { label: "asia-northeast1-a", in: AsiaNortheast1 }
+const AsiaNortheast1B: Zone = { label: "asia-northeast1-b", in: AsiaNortheast1 }
+const Internet: Network = { label: "インターネット" }
+const NetworkShop: VpcNetwork = { label: "google_compute_network.shop", terraform: "google_compute_network.shop" }
+const SubnetworkApp: Subnetwork = { label: "google_compute_subnetwork.app", in: AsiaNortheast1, partOf: NetworkShop, routes: { default: RouterNatNat }, terraform: "google_compute_subnetwork.app" }
+const SubnetworkWeb: Subnetwork = { label: "google_compute_subnetwork.web", in: AsiaNortheast1, partOf: NetworkShop, terraform: "google_compute_subnetwork.web" }
+const RouterNatNat: CloudNat = { label: "google_compute_router_nat.nat", in: AsiaNortheast1, attaches: [NetworkShop, Internet], terraform: "google_compute_router_nat.nat" }
+const BackendServiceApp: Role = { label: "google_compute_backend_service.app", needs: 1, terraform: "google_compute_backend_service.app" }
+const RegionBackendServiceBatch: Role = { label: "google_compute_region_backend_service.batch", needs: 1, terraform: "google_compute_region_backend_service.batch" }
+const InstanceAppA: GceInstance = { label: "google_compute_instance.app[\"a\"]", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], terraform: "google_compute_instance.app[\"a\"]" }
+const InstanceAppB: GceInstance = { label: "google_compute_instance.app[\"b\"]", in: AsiaNortheast1B, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], terraform: "google_compute_instance.app[\"b\"]" }
+const InstanceBastion: GceInstance = { label: "google_compute_instance.bastion", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], terraform: "google_compute_instance.bastion" }
+const GlobalForwardingRuleApp: CloudLoadBalancing = { label: "google_compute_global_forwarding_rule.app", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp], terraform: "google_compute_global_forwarding_rule.app" }
+const ForwardingRuleBatch: CloudLoadBalancing = { label: "google_compute_forwarding_rule.batch", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceBatch], passthrough: true, terraform: "google_compute_forwarding_rule.batch" }
+const SqlDatabaseInstanceCache: Component = { label: "google_sql_database_instance.cache", type: "rdbms", in: AsiaNortheast1B, attaches: [Internet], terraform: "google_sql_database_instance.cache" }
+const SqlDatabaseInstanceOrders: CloudSqlEnterpriseHa = { label: "google_sql_database_instance.orders", needs: 1, switchover: 60s, replication: "sync", terraform: "google_sql_database_instance.orders" }
+const SqlDatabaseInstanceOrdersPrimary: Component = { label: "google_sql_database_instance.orders (primary)", type: "rdbms", in: AsiaNortheast1A, attaches: [NetworkShop], fulfils: [primary(SqlDatabaseInstanceOrders)] }
+const SqlDatabaseInstanceOrdersStandby: Component = { label: "google_sql_database_instance.orders (standby)", type: "rdbms", in: AsiaNortheast1B, attaches: [NetworkShop], fulfils: [SqlDatabaseInstanceOrders] }
+
+// note: google_compute_route.proxy: route 0.0.0.0/0 applies only to instances tagged proxy; not modeled
+// note: google_sql_database_instance.orders: switchover 60s is Google's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
+// note: google_compute_region_backend_service.batch: the instances of google_compute_region_instance_group_manager.batch are not in the state; the role has no member
+// note: google_compute_instance.app["a"]: no firewall rule of the state is on google_compute_network.shop, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
+// note: google_compute_instance.app["b"]: no firewall rule of the state is on google_compute_network.shop, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
+// note: google_compute_instance.bastion: no firewall rule of the state is on google_compute_network.shop, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect

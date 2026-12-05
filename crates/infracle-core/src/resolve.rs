@@ -117,9 +117,9 @@ struct Resolver {
     network_broken: bool,
     /// The declaration that wrote each `terraform` address first.
     terraform_seen: HashMap<String, String>,
-    /// The components that write `keepsSource`, with the field's name: it applies to a relay
-    /// only, which is known once the relations are read.
-    keeps_source: Vec<(ComponentId, Span)>,
+    /// The components that write `keepsSource` or `passthrough`, with the field and the span of
+    /// its name: they apply to a relay only, which is known once the relations are read.
+    keeps_source: Vec<(ComponentId, &'static str, Span)>,
 }
 
 #[derive(Clone)]
@@ -876,14 +876,22 @@ impl Resolver {
 
     /// A model's interface that nothing builds on is warned about, and its values are checked
     /// here, since no declaration will.
-    /// `keepsSource` on a component with no `forwardsTo` (docs/compromise.md, S2a): it says what
-    /// a relay passes on, and the component relays nothing.
+    /// `keepsSource` or `passthrough` on a component with no `forwardsTo` (docs/compromise.md,
+    /// S2a, S2b): it says what a relay passes on, and the component relays nothing. And
+    /// `passthrough: true` with `keepsSource: true`: the relay either is a source itself or is
+    /// not.
     fn check_keeps_source(&mut self) {
-        for (c, span) in std::mem::take(&mut self.keeps_source) {
+        for (c, field, span) in std::mem::take(&mut self.keeps_source) {
             let comp = self.model.component(c);
             if comp.forwards_to.is_empty() {
                 let message = format!(
-                    "component `{}` has `keepsSource` and no `forwardsTo`; only a relay keeps the source of what it passes on",
+                    "component `{}` has `{field}` and no `forwardsTo`; only a relay keeps the source of what it passes on",
+                    comp.name
+                );
+                self.err(Code::InvalidClause, span, message);
+            } else if field == "passthrough" && comp.passthrough && comp.keeps_source {
+                let message = format!(
+                    "component `{}` has both `keepsSource: true` and `passthrough: true`; a passthrough relay is never a source itself",
                     comp.name
                 );
                 self.err(Code::InvalidClause, span, message);
@@ -1209,13 +1217,16 @@ impl Resolver {
                     guarded_by: Vec::new(),
                     forwards_to: Vec::new(),
                     keeps_source: self.flag(c, "keepsSource") == Some(true),
+                    passthrough: self.flag(c, "passthrough") == Some(true),
                     compromisable,
                     untyped,
                 };
                 self.model.components.push(component);
                 let id = ComponentId(self.model.components.len() as u32 - 1);
-                if let Some(slot) = c.get("keepsSource") {
-                    self.keeps_source.push((id, slot.name_span));
+                for field in ["keepsSource", "passthrough"] {
+                    if let Some(slot) = c.get(field) {
+                        self.keeps_source.push((id, field, slot.name_span));
+                    }
                 }
                 Node::Component(id)
             }

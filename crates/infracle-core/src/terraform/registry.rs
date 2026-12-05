@@ -143,6 +143,9 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("google_compute_url_map"),
     folded("google_compute_region_url_map"),
     declares("google_sql_database_instance", gcp::sql_instance),
+    // A firewall rule that allows is a `Firewall`; one that denies, is disabled or is for egress
+    // is a note or nothing. They are read after every mapping (security.rs).
+    folded("google_compute_firewall"),
     // The peering to the service producer's VPC, which the state does not have: a Cloud SQL
     // instance attaches to the network itself.
     ignored("google_service_networking_connection"),

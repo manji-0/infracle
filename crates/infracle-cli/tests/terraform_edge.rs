@@ -135,7 +135,8 @@ fn edge_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, Strin
 // ---- the example of docs/cloudflare.md ----------------------------------------------------------
 
 /// The generated half of `samples/terraform-edge/` is what `import` writes, and so is the
-/// expected output of the design. Regenerate it with
+/// expected output of the design with S2b's additions (docs/compromise.md, S2b, 既存の出力),
+/// which the S2b prototype writes (`scripts/gen-oracle.sh`). Regenerate it with
 /// `infracle import terraform prototype/terraform/edge.tfstate.json > samples/terraform-edge/generated.infra`.
 #[test]
 fn import_of_the_edge_state_is_the_expected_file_and_the_generated_half_of_the_sample() {
@@ -147,7 +148,7 @@ fn import_of_the_edge_state_is_the_expected_file_and_the_generated_half_of_the_s
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        read(repo_root().join("prototype/terraform/edge.expected.infra"))
+        read(repo_root().join("crates/infracle-cli/tests/oracle/terraform/edge.gfw_import.txt"))
     );
     assert_eq!(
         run.stdout,

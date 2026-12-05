@@ -196,6 +196,7 @@ const COMPONENT: &[FieldSpec] = &[
     relation("guardedBy", &[Root::Firewall], None),
     relation("forwardsTo", &[Root::Role], None),
     field("keepsSource", Shape::Flag),
+    field("passthrough", Shape::Flag),
     field("compromisable", Shape::Flag),
     field("address", Shape::Text),
     field("terraform", Shape::Text),

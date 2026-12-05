@@ -13,3 +13,6 @@ variant NLB without keepsSource: Batch from Internet: none
 variant NLB with keepsSource: Batch from Internet: {Partner}
 variant NLB keepsSource, batch allows nothing: Batch from Internet: none
 variant NLB keepsSource, batch allows the NLB: Batch from Internet: {}
+variant NLB keepsSource, batch allows the NLB's subnet: Batch from Internet: {}
+variant passthrough, batch allows the balancer's subnet: Batch from Internet: none
+variant passthrough, batch allows the partner: Batch from Internet: {Partner}

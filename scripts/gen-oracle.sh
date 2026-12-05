@@ -81,6 +81,14 @@ python3 -B prototype/terraform/tf_import.py prototype/terraform/hybrid.tfstate.j
 # types, but no `scope` (docs/terraform.md has it), which the comparison leaves out.
 python3 -I -B prototype/terraform/gcp_import.py prototype/terraform/gshop.tfstate.json \
   > "$out/terraform/gshop.gcp_import.txt"
+# The S2b prototype (docs/compromise.md, S2b) adds the firewalls, guardedBy, forwardsTo and their
+# notes to the output of a generator: for gshop, to the T3 prototype's; for edge, to the expected
+# output of the Cloudflare design (prototype/terraform/edge.expected.infra), which `import` wrote
+# before S2b.
+python3 -I -B prototype/terraform/gfw_import.py prototype/terraform/gshop.tfstate.json \
+  "$out/terraform/gshop.gcp_import.txt" > "$out/terraform/gshop.gfw_import.txt"
+python3 -I -B prototype/terraform/gfw_import.py prototype/terraform/edge.tfstate.json \
+  prototype/terraform/edge.expected.infra > "$out/terraform/edge.gfw_import.txt"
 
 # The compromise oracle (docs/compromise.md): the minimal compromise sets of the shop sample and
 # of its variants (the four of S2a's keepsSource among them), then of the prototype's own office model, each found by enumerating the
