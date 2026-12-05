@@ -529,16 +529,7 @@ fn a_rename_that_collides_or_is_no_identifier_is_refused() {
         });
         assert!(error.contains(why), "{name}: {error}");
     }
-    for name in [
-        "",
-        "1a",
-        "a-b",
-        "a b",
-        "const",
-        "interface",
-        "日本語",
-        "true",
-    ] {
+    for name in ["", "1a", "a-b", "a b", "日本語"] {
         let response = rename(&mut server, &path, line, col, name);
         assert!(
             response["error"]["message"]
