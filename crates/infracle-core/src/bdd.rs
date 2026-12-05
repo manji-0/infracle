@@ -1,7 +1,7 @@
 //! A small reduced ordered BDD over basic events. A variable is true when its event is up,
 //! so every function built from a circuit is monotone increasing. The node count is capped:
-//! a build that would pass the cap fails, and the caller reports `NotDecided`. The variable
-//! order is the event order of the [`Mode`] the circuit is read in.
+//! a build that would pass the cap fails, and the caller reports `NotDecided`. A variable is
+//! its event's id, so the variable order is the circuit's event numbering.
 
 use crate::circuit::{Circuit, Gate, Mode};
 use crate::ids::{EventId, GateId};
@@ -30,9 +30,6 @@ struct Node {
 pub struct Bdd {
     nodes: Vec<Node>,
     unique: HashMap<(u32, Ref, Ref), Ref>,
-    /// The variable of each event, and the event of each variable.
-    rank: Vec<u32>,
-    order: Vec<EventId>,
     and_cache: HashMap<(Ref, Ref), Ref>,
     or_cache: HashMap<(Ref, Ref), Ref>,
     cap: usize,
@@ -41,12 +38,7 @@ pub struct Bdd {
 type Built = Result<Ref, CapExceeded>;
 
 impl Bdd {
-    /// A BDD whose variable `i` is the event `order[i]`.
-    pub fn new(cap: usize, order: &[EventId]) -> Self {
-        let mut rank = vec![u32::MAX; order.iter().map(|e| e.index() + 1).max().unwrap_or(0)];
-        for (at, e) in order.iter().enumerate() {
-            rank[e.index()] = at as u32;
-        }
+    pub fn new(cap: usize) -> Self {
         let terminal = Node {
             var: u32::MAX,
             lo: FALSE,
@@ -55,17 +47,10 @@ impl Bdd {
         Bdd {
             nodes: vec![terminal, terminal],
             unique: HashMap::new(),
-            rank,
-            order: order.to_vec(),
             and_cache: HashMap::new(),
             or_cache: HashMap::new(),
             cap,
         }
-    }
-
-    /// A BDD over the events of `circuit`, in the order of `mode`.
-    pub fn for_circuit(cap: usize, circuit: &Circuit, mode: Mode) -> Self {
-        Bdd::new(cap, circuit.event_order(mode))
     }
 
     fn node(&self, r: Ref) -> Node {
@@ -89,7 +74,7 @@ impl Bdd {
     }
 
     pub fn var(&mut self, e: EventId) -> Built {
-        self.mk(self.rank[e.index()], FALSE, TRUE)
+        self.mk(e.0, FALSE, TRUE)
     }
 
     pub fn and(&mut self, a: Ref, b: Ref) -> Built {
@@ -147,7 +132,7 @@ impl Bdd {
     /// The function with event `e` fixed up (`up`) or down.
     pub fn restrict(&mut self, root: Ref, e: EventId, up: bool) -> Built {
         let mut memo = HashMap::new();
-        self.restrict_in(root, self.rank[e.index()], up, &mut memo)
+        self.restrict_in(root, e.0, up, &mut memo)
     }
 
     fn restrict_in(&mut self, r: Ref, var: u32, up: bool, memo: &mut HashMap<Ref, Ref>) -> Built {
@@ -243,11 +228,7 @@ impl Bdd {
         let mut r = root;
         while r != TRUE && r != FALSE {
             let n = self.node(r);
-            r = if up(self.order[n.var as usize]) {
-                n.hi
-            } else {
-                n.lo
-            };
+            r = if up(EventId(n.var)) { n.hi } else { n.lo };
         }
         r == TRUE
     }
@@ -274,7 +255,7 @@ impl Bdd {
             return p.clone();
         }
         let n = self.node(r);
-        let p = p_up(self.order[n.var as usize]);
+        let p = p_up(EventId(n.var));
         let q =
             &p * self.prob(n.hi, p_up, memo) + (Ratio::one() - &p) * self.prob(n.lo, p_up, memo);
         memo.insert(r, q.clone());
@@ -287,17 +268,13 @@ mod tests {
     use super::*;
     use crate::num::ratio;
 
-    fn ids(n: u32) -> Vec<EventId> {
-        (0..n).map(EventId).collect()
-    }
-
     fn var(b: &mut Bdd, i: u32) -> Ref {
         b.var(EventId(i)).unwrap()
     }
 
     #[test]
     fn two_of_three_probability_is_exact() {
-        let mut b = Bdd::new(1000, &ids(3));
+        let mut b = Bdd::new(1000);
         let vs: Vec<Ref> = (0..3).map(|i| var(&mut b, i)).collect();
         let f = b.at_least(2, &vs).unwrap();
         let half = ratio(1, 2);
@@ -309,7 +286,7 @@ mod tests {
 
     #[test]
     fn shared_variable_is_counted_once() {
-        let mut b = Bdd::new(1000, &ids(3));
+        let mut b = Bdd::new(1000);
         let (x, y) = (var(&mut b, 0), var(&mut b, 1));
         let both = b.and(x, y).unwrap();
         let either = b.or(x, both).unwrap();
@@ -318,7 +295,7 @@ mod tests {
 
     #[test]
     fn eval_follows_the_assignment() {
-        let mut b = Bdd::new(1000, &ids(3));
+        let mut b = Bdd::new(1000);
         let (x, y) = (var(&mut b, 0), var(&mut b, 1));
         let f = b.and(x, y).unwrap();
         assert!(b.eval(f, &|_| true));
@@ -327,7 +304,7 @@ mod tests {
 
     #[test]
     fn restrict_fixes_one_variable() {
-        let mut b = Bdd::new(1000, &ids(3));
+        let mut b = Bdd::new(1000);
         let vs: Vec<Ref> = (0..3).map(|i| var(&mut b, i)).collect();
         // two of three with the middle one fixed: up leaves either of the others, down both
         let f = b.at_least(2, &vs).unwrap();
@@ -340,7 +317,7 @@ mod tests {
 
     #[test]
     fn a_tiny_cap_fails_the_build() {
-        let mut b = Bdd::new(4, &ids(2));
+        let mut b = Bdd::new(4);
         let vs: Vec<Ref> = (0..2).map(|i| var(&mut b, i)).collect();
         assert_eq!(b.and(vs[0], vs[1]), Err(CapExceeded { cap: 4 }));
     }

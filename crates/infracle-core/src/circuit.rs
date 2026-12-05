@@ -35,10 +35,6 @@ pub enum Mode {
 }
 
 impl Mode {
-    fn index(self) -> usize {
-        self as usize
-    }
-
     pub fn reads(self, edge: &Edge) -> bool {
         self == Mode::Full || !edge.soft
     }
@@ -110,13 +106,6 @@ pub struct Circuit {
     events: Vec<Basic>,
     event_ids: HashMap<Basic, EventId>,
     roots: HashMap<Node, GateId>,
-    /// Per mode, the events in the order a circuit built for that mode alone numbers them.
-    /// A BDD takes this as its variable order.
-    event_order: [Vec<EventId>; 2],
-    event_rank: [Vec<u32>; 2],
-    /// Per gate, its place among the gates a circuit for [`Mode::Core`] alone creates: the
-    /// order that circuit reads an `And` in. `u32::MAX` for a gate it does not hold.
-    core_rank: Vec<u32>,
 }
 
 impl Circuit {
@@ -124,74 +113,26 @@ impl Circuit {
         Circuit::build_unchecked(checked.model, basis)
     }
 
-    /// The model must have no dependency cycle and every failover role one primary.
+    /// The model must have no dependency cycle and every failover role one primary. Events
+    /// and gates are numbered once, in the order the build first reaches them; every
+    /// [`Mode`] reads the same circuit.
     pub(crate) fn build_unchecked(model: &Model, basis: Basis) -> Circuit {
         let mut b = Builder {
             model,
             basis,
-            soft: false,
-            core: Arena::default(),
-            full: Arena::default(),
+            arena: Arena::default(),
             roots: HashMap::new(),
-            core_of: HashMap::new(),
         };
-        // First the circuit that reads no soft edge: it fixes the order of the events and the
-        // gates the Core reading keeps. Then the whole one, whose Core projection it finds
-        // again gate by gate.
         for n in model.nodes() {
             b.up(n);
         }
-        b.soft = true;
-        b.full = Arena::default();
-        b.roots.clear();
-        b.core_of.clear();
-        let core_len = b.core.gates.len();
-        for n in model.nodes() {
-            b.up(n);
-        }
-        debug_assert_eq!(
-            core_len,
-            b.core.gates.len(),
-            "the Core reading is built once"
-        );
-        let Builder {
-            core,
-            full,
-            roots,
-            core_of,
-            ..
-        } = b;
-        let mut core_rank = vec![u32::MAX; full.gates.len()];
-        for (full, core) in core_of {
-            core_rank[full.index()] = core.0;
-        }
-        let mut circuit = Circuit {
+        Circuit {
             basis,
-            gates: full.gates,
-            event_order: [Vec::new(), Vec::new()],
-            event_rank: [Vec::new(), Vec::new()],
-            events: full.events,
-            event_ids: full.event_ids,
-            roots: roots.into_iter().map(|(n, p)| (n, p.full)).collect(),
-            core_rank,
-        };
-        let by_core: Vec<EventId> = {
-            let mut v: Vec<EventId> = (0..circuit.events.len() as u32).map(EventId).collect();
-            v.sort_by_key(|e| core.event_ids[&circuit.events[e.index()]]);
-            v
-        };
-        circuit.event_order = [
-            by_core,
-            (0..circuit.events.len() as u32).map(EventId).collect(),
-        ];
-        circuit.event_rank = circuit.event_order.clone().map(|order| {
-            let mut rank = vec![0; order.len()];
-            for (at, e) in order.iter().enumerate() {
-                rank[e.index()] = at as u32;
-            }
-            rank
-        });
-        circuit
+            gates: b.arena.gates,
+            events: b.arena.events,
+            event_ids: b.arena.event_ids,
+            roots: b.roots,
+        }
     }
 
     /// A circuit of `gates` over the events `0..n_events`, each its own `Domain` event, which
@@ -202,10 +143,8 @@ impl Circuit {
         let events: Vec<Basic> = (0..n_events as u32)
             .map(|i| Basic::Domain(DomainId(i)))
             .collect();
-        let order: Vec<EventId> = (0..n_events as u32).map(EventId).collect();
         Circuit {
             basis: Basis::Estimate,
-            core_rank: (0..gates.len() as u32).collect(),
             gates,
             event_ids: events
                 .iter()
@@ -214,11 +153,6 @@ impl Circuit {
                 .collect(),
             events,
             roots: HashMap::new(),
-            event_rank: [
-                order.iter().map(|e| e.0).collect(),
-                order.iter().map(|e| e.0).collect(),
-            ],
-            event_order: [order.clone(), order],
         }
     }
 
@@ -238,23 +172,9 @@ impl Circuit {
         self.event_ids.get(&b).copied()
     }
 
-    /// Every event, in the order a circuit built for `mode` alone would number them.
-    pub fn event_order(&self, mode: Mode) -> &[EventId] {
-        &self.event_order[mode.index()]
-    }
-
-    /// The gates an `And` reads in `mode`, in the order a circuit built for `mode` alone sorts
-    /// them.
-    pub fn read(&self, edges: &[Edge], mode: Mode) -> Vec<GateId> {
-        let mut read: Vec<GateId> = edges
-            .iter()
-            .filter(|e| mode.reads(e))
-            .map(|e| e.gate)
-            .collect();
-        if mode == Mode::Core {
-            read.sort_by_key(|g| self.core_rank[g.index()]);
-        }
-        read
+    /// The gates an `And` reads in `mode`, in gate order.
+    pub fn read<'a>(&self, edges: &'a [Edge], mode: Mode) -> impl Iterator<Item = GateId> + 'a {
+        edges.iter().filter(move |e| mode.reads(e)).map(|e| e.gate)
     }
 
     /// Whether the gate is up when `down` events are down, reading the circuit in `mode`.
@@ -288,10 +208,9 @@ impl Circuit {
         };
         let v = match &self.gates[id.index()] {
             Gate::Event(e) => !down(*e),
-            Gate::And(edges) => edges
-                .iter()
-                .filter(|e| mode.reads(e))
-                .all(|e| self.eval_in(e.gate, mode, down, ov, memo)),
+            Gate::And(edges) => self
+                .read(edges, mode)
+                .all(|g| self.eval_in(g, mode, down, ov, memo)),
             Gate::AtLeast { k, spare, of } => count(of, memo) >= mode.need(*k, *spare),
             Gate::Failover {
                 role,
@@ -397,7 +316,7 @@ impl Circuit {
         order.push(id);
     }
 
-    /// The basic events the gate structurally depends on in `mode`, in that mode's event order.
+    /// The basic events the gate structurally depends on in `mode`, in event id order.
     pub fn support(&self, root: GateId, mode: Mode) -> Vec<EventId> {
         let mut events: Vec<EventId> = self
             .reach(root, mode)
@@ -407,7 +326,7 @@ impl Circuit {
                 _ => None,
             })
             .collect();
-        events.sort_by_key(|e| self.event_rank[mode.index()][e.index()]);
+        events.sort();
         events
     }
 }
@@ -481,6 +400,10 @@ impl Arena {
         self.intern(Gate::Event(id))
     }
 
+    fn all(&mut self, of: Vec<GateId>) -> GateId {
+        self.and(of.into_iter().map(Edge::hard).collect())
+    }
+
     fn and(&mut self, mut of: Vec<Edge>) -> GateId {
         // Hard sorts before soft, so a target both ways keeps its hard edge.
         of.sort_by_key(|e| (e.gate, e.soft));
@@ -496,74 +419,22 @@ impl Arena {
     }
 }
 
-/// A gate of the whole circuit and the gate of the Core-only circuit it reads as.
-#[derive(Clone, Copy)]
-struct Pair {
-    full: GateId,
-    core: GateId,
-}
-
 struct Builder<'m> {
     model: &'m Model,
     basis: Basis,
-    /// Whether a soft `requires` is built. In the first pass it is not, and `full` is `core`.
-    soft: bool,
-    core: Arena,
-    full: Arena,
-    roots: HashMap<Node, Pair>,
-    core_of: HashMap<GateId, GateId>,
+    arena: Arena,
+    roots: HashMap<Node, GateId>,
 }
 
 impl Builder<'_> {
-    fn pair(&mut self, full: GateId, core: GateId) -> Pair {
-        self.core_of.insert(full, core);
-        Pair { full, core }
-    }
-
-    fn event(&mut self, b: Basic) -> Pair {
-        let (full, core) = (self.full.event(b), self.core.event(b));
-        self.pair(full, core)
-    }
-
-    fn and(&mut self, of: Vec<(Pair, bool)>) -> Pair {
-        let core = (of.iter().filter(|(_, soft)| !soft))
-            .map(|(p, _)| Edge::hard(p.core))
-            .collect();
-        let full = of
+    fn deps(&mut self, requires: &[Dep]) -> Vec<Edge> {
+        requires
             .iter()
-            .map(|(p, soft)| Edge {
-                gate: p.full,
-                soft: *soft,
+            .map(|d| Edge {
+                gate: self.up(d.target.node()),
+                soft: d.soft,
             })
-            .collect();
-        let (full, core) = (self.full.and(full), self.core.and(core));
-        self.pair(full, core)
-    }
-
-    fn all(&mut self, of: Vec<Pair>) -> Pair {
-        self.and(of.into_iter().map(|p| (p, false)).collect())
-    }
-
-    fn any(&mut self, of: Vec<Pair>) -> Pair {
-        let full = self.full.any(of.iter().map(|p| p.full).collect());
-        let core = self.core.any(of.iter().map(|p| p.core).collect());
-        self.pair(full, core)
-    }
-
-    fn members(&mut self, gate: impl Fn(Vec<GateId>) -> Gate, of: Vec<Pair>) -> Pair {
-        let full = self.full.intern(gate(of.iter().map(|p| p.full).collect()));
-        let core = self.core.intern(gate(of.iter().map(|p| p.core).collect()));
-        self.pair(full, core)
-    }
-
-    fn deps(&mut self, requires: &[Dep]) -> Vec<(Pair, bool)> {
-        let mut edges = Vec::new();
-        for d in requires {
-            if !d.soft || self.soft {
-                edges.push((self.up(d.target.node()), d.soft));
-            }
-        }
-        edges
+            .collect()
     }
 
     /// Under `--basis sla` a component or role with an `sla` is one basic event: the contract
@@ -572,7 +443,7 @@ impl Builder<'_> {
         self.basis == Basis::Sla && covered_by_contract(self.model, n).is_some()
     }
 
-    fn up(&mut self, n: Node) -> Pair {
+    fn up(&mut self, n: Node) -> GateId {
         if let Some(&g) = self.roots.get(&n) {
             return g;
         }
@@ -581,29 +452,29 @@ impl Builder<'_> {
         let gate = match n {
             Node::Domain(d) => {
                 let dom = model.domain(d);
-                let mut of = vec![self.event(Basic::Domain(d))];
+                let mut of = vec![self.arena.event(Basic::Domain(d))];
                 of.extend(dom.parents.iter().map(|&p| self.up(Node::Domain(p))));
-                self.all(of)
+                self.arena.all(of)
             }
             Node::Component(c) => {
                 let comp = model.component(c);
-                let mut of = vec![(self.event(Basic::Component(c)), false)];
+                let mut of = vec![Edge::hard(self.arena.event(Basic::Component(c)))];
                 if !collapsed {
                     of.extend(
                         comp.placed
                             .iter()
-                            .map(|&d| (self.up(Node::Domain(d)), false)),
+                            .map(|&d| Edge::hard(self.up(Node::Domain(d)))),
                     );
                 }
                 of.extend(self.deps(&comp.requires));
-                self.and(of)
+                self.arena.and(of)
             }
             Node::Role(r) => {
                 let role = model.role(r);
                 let mut of = if collapsed {
-                    vec![(self.event(Basic::Role(r)), false)]
+                    vec![Edge::hard(self.arena.event(Basic::Role(r)))]
                 } else {
-                    let members: Vec<Pair> = role
+                    let members: Vec<GateId> = role
                         .members
                         .iter()
                         .map(|&c| self.up(Node::Component(c)))
@@ -619,69 +490,63 @@ impl Builder<'_> {
                                 .iter()
                                 .position(|m| m == p)
                                 .expect("a primary is a member");
-                            self.members(
-                                |members| Gate::Failover {
-                                    role: r,
-                                    k: role.needs,
-                                    spare,
-                                    members,
-                                    primary,
-                                },
-                                members,
-                            )
-                        }
-                        _ => self.members(
-                            |of| Gate::AtLeast {
+                            self.arena.intern(Gate::Failover {
+                                role: r,
                                 k: role.needs,
                                 spare,
-                                of,
-                            },
-                            members,
-                        ),
+                                members,
+                                primary,
+                            })
+                        }
+                        _ => self.arena.intern(Gate::AtLeast {
+                            k: role.needs,
+                            spare,
+                            of: members,
+                        }),
                     };
-                    vec![(gate, false)]
+                    vec![Edge::hard(gate)]
                 };
                 of.extend(self.deps(&role.requires));
-                self.and(of)
+                self.arena.and(of)
             }
             Node::Service(s) => {
                 let of = self.deps(&model.service(s).requires);
-                self.and(of)
+                self.arena.and(of)
             }
             Node::Network(n) => {
                 let net = model.network(n);
                 let mut of = Vec::new();
                 if net.has_event() {
-                    of.push(self.event(Basic::Network(n)));
+                    of.push(self.arena.event(Basic::Network(n)));
                 }
                 if !collapsed {
                     of.extend(net.placed.iter().map(|&d| self.up(Node::Domain(d))));
                 }
                 // A contract covers the network's placement but not the network it is part of.
                 of.extend(net.part_of.map(|p| self.up(Node::Network(p))));
-                self.all(of)
+                self.arena.all(of)
             }
             Node::Link(l) => {
                 let link = model.link(l);
-                let mut of = vec![self.event(Basic::Link(l))];
+                let mut of = vec![self.arena.event(Basic::Link(l))];
                 if !collapsed {
                     of.extend(link.placed.iter().map(|&d| self.up(Node::Domain(d))));
                 }
-                self.all(of)
+                self.arena.all(of)
             }
             Node::Flow(f) => {
                 // Up when some path is up. Paths share networks, hops and domains, so the
                 // paths are gates over the same events, never probabilities to multiply.
-                let paths: Vec<Pair> = model
+                let paths: Vec<GateId> = model
                     .flow(f)
                     .paths
                     .iter()
                     .map(|path| {
                         let of = path.elements().map(|e| self.up(e)).collect();
-                        self.all(of)
+                        self.arena.all(of)
                     })
                     .collect();
-                self.any(paths)
+                self.arena.any(paths)
             }
             Node::Scenario(_) => unreachable!("scenarios have no gate"),
             Node::Firewall(_) => unreachable!("firewalls have no gate"),
