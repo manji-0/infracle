@@ -48,7 +48,7 @@ const AppTier: Role = { label: "注文 API", needs: 1, degradedBelow: 2 }
 
 Rust の実装が Lean の定義と一致することは、Lean の証明の外にあります。次の 2 つで確かめます。
 
-1. **Lean の評価器との照合。** `proofs/lean` に実行ファイル `level-oracle` を加えます。回路と故障集合を JSON で受け取り、各ゲートの `Circuit.level` を出します。Rust のテストは、シードを固定した乱数で小さな回路を数百個作り、`Circuit::level` の結果をこの実行ファイルの出力と照合します。Lean の `Circuit.eval` は共有ゲートを再評価するので、回路は 20 ゲート程度に抑えます。
+1. **Lean の評価器との照合。** `proofs/lean` に実行ファイル `level-oracle` があります。回路と故障集合を JSON で受け取り、各ゲートの `Circuit.level` と、`Mode.core` と `Mode.full` の `Circuit.sf` を出します。スクリプト `proofs/lean/scripts/gen-level-oracle` が、シードを固定した乱数で小さな回路を 300 個作り、この実行ファイルの答えと合わせて `proofs/lean/oracle/level.json` に書きます。Rust のテストはこのファイルを読み、`Circuit::level` と構造関数の結果を照合します。形は [Lean の README](../proofs/lean/README.md#rust-との照合) にあります。Lean の `Circuit.eval` は共有ゲートを再評価するので、回路は 20 ゲートに抑えます。
 2. **定理の写し。** 同じ乱数の回路で、`level >= degraded` と `Mode.core` の構造関数、`level == up` と `Mode.full` の構造関数の同値を確かめます。故障集合を 1 つ増やしてレベルが上がらないこと (単調性) も確かめます。
 
 1 は定義の一致を、2 は Rust の 2 つの評価経路 (構造関数と BDD、レベル) の整合を確かめます。どちらかが落ちたら、Rust を直します。Lean の定義を変えるのは、意味論そのものを変えると決めたときだけです。

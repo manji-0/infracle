@@ -31,9 +31,10 @@ Lean のツールチェーンは [`lean-toolchain`](./lean-toolchain) が固定�
 cd proofs/lean
 lake build                          # 定理、例、公理の検査をまとめてビルドする
 lake env lean CheckAxioms.lean      # 主定理ごとに #print axioms を出す
+lake exe level-oracle < cases.json  # 回路のレベルを Lean の定義で評価する (下の「Rust との照合」)
 ```
 
-`lake build` は `Infracle` (定義、定理、例) と `CheckAxioms` をビルドします。どちらかが失敗すると終了コードは 0 になりません。
+`lake build` は `Infracle` (定義、定理、例)、`CheckAxioms`、`level-oracle` をビルドします。どちらかが失敗すると終了コードは 0 になりません。
 
 [`CheckAxioms.lean`](./CheckAxioms.lean) は主定理ごとに `#check_axioms` を呼びます。このコマンドは、定理が Lean の標準の 3 公理 (`propext`、`Classical.choice`、`Quot.sound`) の外に依存すると、ビルドを失敗させます。そのうえで `#print axioms` を実行します。出力は [`axioms.txt`](./axioms.txt) に記録してあります。主定理が使う公理は `propext` と `Quot.sound` だけで、`Classical.choice` は使いません。
 
@@ -51,6 +52,35 @@ lake env lean CheckAxioms.lean      # 主定理ごとに #print axioms を出す
 | [`Infracle/Minimal.lean`](./Infracle/Minimal.lean) | 最小集合の列挙の手順と、性質 6 |
 | [`Infracle/Reach.lean`](./Infracle/Reach.lean) | 頂点を絞った到達、侵害の閉包、性質 7 と 8 |
 | [`CheckAxioms.lean`](./CheckAxioms.lean) | 主定理の公理の検査 |
+| [`LevelOracle.lean`](./LevelOracle.lean) | 実行ファイル `level-oracle`。JSON の回路に `Circuit.level` と `Circuit.sf` を適用する |
+| [`scripts/gen-level-oracle`](./scripts/gen-level-oracle) | 乱数の回路を作り、`level-oracle` の答えと合わせて `oracle/level.json` に書く |
+| [`oracle/level.json`](./oracle/level.json) | Rust のテストが読む、回路と Lean の答え |
+
+## Rust との照合
+
+<!-- constrained-by ../../docs/degraded.md#一致の確かめ方 -->
+
+`level-oracle` は、Lean の定義そのものを実行します。`Circuit.level` と `Circuit.sf` を呼び、定義の写しは持ちません。標準入力から JSON の配列を読みます。要素は 1 つの事例で、`gates` (回路、手前から順) と `failed` (故障した基本事象の名前の配列) を持ちます。ほかの項目は無視します。
+
+```text
+{"gates": [{"kind": "event", "event": "a"},
+           {"kind": "and", "deps": [{"target": 0, "soft": false}]},
+           {"kind": "atLeast", "k": 1, "spare": 0, "members": [0]},
+           {"kind": "failover", "k": 1, "spare": 1, "members": [0, 1], "primary": 0}],
+ "failed": ["a"]}
+```
+
+出力は、入力と同じ順の配列です。要素は `{"levels": ["down" | "degraded" | "up", ...], "sf_core": [bool, ...], "sf_full": [bool, ...]}` で、ゲート 1 つにつき 1 つの値を持ちます。`sf_core` と `sf_full` は `Circuit.sf Mode.core` と `Mode.full` です。
+
+ゲート `j` は、`j` より前のゲートだけを参照できます。後ろのゲート、自分自身、負の数や整数でない値を参照すると、黙って直さずに標準エラー出力へ理由を書き、終了コード 1 で終わります。
+
+`scripts/gen-level-oracle` は、シード固定の乱数で事例を 300 個作ります (ゲートは 5 から 20 個)。`level-oracle` に通して、入力と答えを [`oracle/level.json`](./oracle/level.json) に書きます。`atLeast` と `failover` の `spare > 0`、soft の辺、根のレベルの `up`、`degraded`、`down` が、それぞれ 20 事例以上に現れなければ、スクリプトは失敗します。`--check` は、コミット済みのファイルが最新かを確かめます。
+
+```text
+LAKE=/path/to/lake python3 -I proofs/lean/scripts/gen-level-oracle
+```
+
+`oracle/level.json` の形は、`{"schema": "infracle-level-oracle/1", "seed": 整数, "cases": [事例...]}` です。事例は上の入力の項目に、出力の 3 つの配列を足したものです。根は最後のゲートです。
 
 ## 定義
 
@@ -251,20 +281,21 @@ hard 依存か `needs` が満たされなければ `down` です。soft の欠�
 
 ## 例
 
-[`Infracle/Examples.lean`](./Infracle/Examples.lean) は、基本事象 5 つ、ゲート 16 個の回路を作り、サービスのレベルを `decide +kernel` で確かめます。定理が見逃す誤り (比較の向きの取り違え、しきい値の 1 のずれ) を捕まえるためです。確かめる内容は次のとおりです。
+[`Infracle/Examples.lean`](./Infracle/Examples.lean) は、基本事象 5 つ、ゲート 18 個の回路を作り、サービスのレベルを `decide +kernel` で確かめます。定理が見逃す誤り (比較の向きの取り違え、しきい値の 1 のずれ) を捕まえるためです。確かめる内容は次のとおりです。
 
 - 何も故障していなければ `up`。
 - 2 台の VM のうち 1 台が故障しても `up`。両方が故障すれば `down`。
 - soft のキャッシュだけが故障すれば `degraded`。プロトタイプの `survives(Checkout, LoseCache)` と同じです。キャッシュと VM 2 台が故障すれば `down` で、soft の欠けは hard の欠けを隠しません。
 - 2 台の VM が同じゾーンに置かれているとき、ゾーンの故障で両方が止まり `down` です。ゾーンに置かれていない 3 台目の VM があれば `up` です。
 - `degraded_below 2` のロールは、VM が 1 台欠けると `degraded` です。
+- `degraded_below 2` を付けたフェイルオーバーロール (`failover 1 1`) は、スタンバイを失うと `degraded`、2 台とも失うと `down` です。同じメンバーの `atLeast 1 1` と、どの故障集合でもレベルと構造関数が等しいことも確かめます。
 - soft 依存を失ったメンバーは `needs` に数えますが、`up` のメンバーには数えません。
 
 間違った期待値を書くと、ビルドが失敗することを確かめてあります。
 
 ## 証明が扱わないこと
 
-- **Rust の実装がこの Lean の定義と一致すること。** この証明は、ここで定義した回路と評価について成り立ちます。`infracle-core` の `Circuit` が同じ意味を持つことは、P4 のプロパティテストで確かめます。
+- **Rust の実装がこの Lean の定義と一致すること。** この証明は、ここで定義した回路と評価について成り立ちます。`infracle-core` の `Circuit` が同じ意味を持つことは、`level-oracle` の答え ([Rust との照合](#rust-との照合)) を使った P4 のテストで確かめます。
 - **モデルから回路を作る変換。** 名前解決、`--basis sla` での崩し方、`Failover` ゲートの読み替えは定義していません。上のノードとゲートの対応表は文章です。
 - **`Failover` ゲートの時相の読み。** 静的な読みは `failover` ゲートとして定義し、`atLeast k spare` と同じであることを `Gate.failover_static` で証明しました。時相の検査が `Failover` を状態 (切り替え、フェンシング) として読む部分は扱いません。
 - **確率と BDD。** 稼働率の計算、BDD への変換の正しさは扱いません。構造関数が単調であることだけを示します。
