@@ -287,11 +287,159 @@ resistsCompromise(InstanceBatch, 1) from Internet: unmet  sets: {External198_51_
 
 **既存の出力:** `import.shop.out` に `// note: aws_lb_listener.http: a forward action names no target group the state has` の 1 行が加わります (shop の fixture のリスナーは、ターゲットグループを持たない)。ほかの出力は 1 バイトも変えません。
 
+## S2b: GCP からの生成
+
+<!-- constrained-by #s2a-aws-からの生成 -->
+<!-- constrained-by ./terraform.md#t3-の対応表 -->
+
+`infracle import terraform` は、GCP の VPC ファイアウォール規則と、転送ルールからバックエンドサービスへの転送先を、この文書の言語で書きます。言語には何も足しません。S2a の `Firewall`、`guardedBy`、`forwardsTo`、`keepsSource` で書けます。`infracle drift` は、S2a と同じく `resistsCompromise` を持つモデルについてだけ比べます。
+
+### GCP の規則の読み方
+
+GCP の VPC ファイアウォールは、AWS のセキュリティグループと形が違います。provider の属性の説明と Google の文書から、次のとおり読みます。
+
+- **規則はネットワークに付きます。** 対象はネットワークタグかサービスアカウントで選び、対象を書かない規則はネットワークのすべてのインスタンスに当たります (`target_tags` の説明: "If no targetTags are specified, the firewall rule applies to all instances on the specified network")。
+- **どの許可にも当たらない受信は拒まれます。** VPC には受信を拒む暗黙の規則があります ([VPC firewall rules](https://docs.cloud.google.com/firewall/docs/firewalls))。S1 は `guardedBy` のない部品を誰からでも接続できると読むので、当たる規則のないインスタンスには、何も許さない `Firewall` を書きます。
+- **発信元は和です。** `source_ranges` と `source_tags` (または `source_service_accounts`) は、どれかに当たれば許します (`source_ranges` の説明: "The connection does not need to match both properties for the firewall to apply")。
+- **拒否と優先度は読みません。** 同じ優先度では拒否が許可に勝ちます (`priority` の説明: "DENY rules take precedence over ALLOW rules having equal priority")。この段は許可の規則だけで決め、拒否の規則にはメモを残します。届く側に倒す読みです。
+- **無効の規則は効きません。** (`disabled` の説明: "the firewall rule is not enforced and the network behaves as if it did not exist")。読まないのが正確です。
+
+### S2b の生成
+
+| state | 生成 |
+|---|---|
+| `google_compute_firewall` (`direction` が `INGRESS`、`allow` がある、`disabled` が偽) | `Firewall`。名前は `Firewall` に resource 名 (T1 の名前の規則)。`label` と `terraform` はアドレス。発信元は下の規則で `allows` か `allowsAll` に書く |
+| 同 (`deny` がある、または `disabled` が真) | 書かず、`// note:` を残す |
+| 同 (`direction` が `EGRESS`) | 書かない。メモも残さない。S1 は外向きの規則を読まない |
+| `google_compute_instance` | `guardedBy` に、ネットワークインターフェースのネットワークに付く `Firewall` のうち対象が当たるものを、名前の順に。対象は、`target_tags` があればタグのどれかを持つこと、`target_service_accounts` があれば `service_account[].email` がどれかに等しいこと、どちらもなければすべて |
+| 当たる規則のないインスタンス | `guardedBy` に、ネットワークごとの暗黙の拒否 `<ネットワークの宣言の名前>ImpliedDeny`。宣言は `const NetworkShopImpliedDeny: Firewall = { label: "google_compute_network.shop (implied deny)" }` の形で、`allows` も `terraform` も書かない。使うネットワークごとに 1 つ |
+| 転送ルール (`google_compute_global_forwarding_rule`、`google_compute_forwarding_rule`) の `target` が HTTP(S) プロキシ (`google_compute_target_http_proxy`、`google_compute_target_https_proxy`、`google_compute_region_target_http_proxy`、`google_compute_region_target_https_proxy`) | `forwardsTo` に、プロキシの URL マップ (`google_compute_url_map`、`google_compute_region_url_map`) の `default_service`、`path_matcher[].default_service`、`path_matcher[].path_rule[].service`、`path_matcher[].route_rules[].service` のバックエンドサービスのロール |
+| `target` が TCP か SSL のプロキシ (`google_compute_target_tcp_proxy`、`google_compute_target_ssl_proxy`、`google_compute_region_target_tcp_proxy`) | `forwardsTo` に、プロキシの `backend_service` のロール |
+| `backend_service` を持つ転送ルール (パススルーのロードバランサー) | `forwardsTo` にそのロールと、`keepsSource: true`。パススルーの LB は発信元のアドレスを変えない |
+
+**転送先が分からない場合:** 次のときは `// note:` を残します。メモのない転送ルールで、攻撃の道を黙って落とさないためです。
+
+- `target` がターゲットプール (`targetPools`) かターゲットインスタンス (`targetInstances`)。この段は読みません。
+- `target`、URL マップ、バックエンドサービスが state にない。
+- URL マップにルートアクション (`default_route_action`、`route_action`) がある。重み付きのバックエンドサービスは読みません。
+
+バックエンドのインスタンスが state にない (マネージドインスタンスグループ) なら、T3 のメモのとおりメンバーのないロールになり、`RoleUnderfilled` で止まります。インスタンスは intent に手で書きます ([S2b の例](#s2b-の例))。
+
+**発信元の規則:** `source_ranges` の CIDR は、上から順に照らし、最初に当たったもので決めます。
+
+1. `0.0.0.0/0` と `::/0` は `allowsAll: true`。CIDR として読めない値も `allowsAll` とし、`// note:` を残します (S2a と同じ)。
+2. Google のフロントエンドとヘルスチェックの範囲 (`130.211.0.0/22`、`35.191.0.0/16`) に含まれる CIDR は、グローバルの外部ロードバランサー (`google_compute_global_forwarding_rule` で、`load_balancing_scheme` が `EXTERNAL` か `EXTERNAL_MANAGED`、`target` がプロキシ) をすべて許します。グローバル外部 Application Load Balancer のバックエンドへの接続はこの範囲から来ます ([External Application Load Balancer overview](https://docs.cloud.google.com/load-balancing/docs/https))。該当する LB がなければ何も許さず、`// note:` を残します。この範囲は Google のもので、攻撃者の足場にはならないからです。ほかの利用者の LB がインターネット NEG から外部 IP に送る接続は、別の範囲 (`34.96.0.0/20`、`34.127.192.0/18`) から来ます ([Internet network endpoint groups overview](https://docs.cloud.google.com/load-balancing/docs/negs/internet-neg-concepts))。
+3. Identity-Aware Proxy の TCP 転送の範囲 (`35.235.240.0/20`) に含まれる CIDR は、何も許さず `// note:` を残します。IAP を通る道は、この段では見えません ([範囲に入れないもの](#範囲に入れないもの))。
+4. プロキシ専用サブネット (`purpose` が `REGIONAL_MANAGED_PROXY`、`GLOBAL_MANAGED_PROXY`、`INTERNAL_HTTPS_LOAD_BALANCER` のサブネットワーク) と重なる CIDR は、そのサブネットを使うロードバランサーを許します。使う LB は、同じネットワークの転送ルールで、`load_balancing_scheme` が `INTERNAL_MANAGED` か `EXTERNAL_MANAGED`、`target` がプロキシのものです。`GLOBAL_MANAGED_PROXY` ならグローバルの転送ルール、ほかは同じリージョンの転送ルールです。使う LB がなければ `// note:` を残します。CIDR がプロキシ専用サブネットに含まれるならここで決まり、より広ければ 5 も照らして和を取ります。
+5. 残りは S2a の CIDR の規則 1〜4 です。照らすネットワークは、プロキシ専用でないサブネットワークの `ip_cidr_range` と、`cidr` を書いたネットワークです。`/32` (または `/128`) はインスタンスの `network_interface[].network_ip` と照らします。どれにも当たらなければ、外部の発信元 `External<CIDR>` を作ります。
+
+タグとサービスアカウントの発信元は、次のとおりです。
+
+- `source_tags`: 規則と同じネットワークのインスタンスで、タグのどれかを持つもの。
+- `source_service_accounts`: 規則と同じネットワークのインスタンスで、`service_account[].email` がどれかに等しいもの。
+- インスタンステンプレート (`google_compute_instance_template`、`google_compute_region_instance_template`) がそのタグかサービスアカウントを持てば、`// note:` を残します。テンプレートのインスタンスは state にないので許せません。
+
+**`guardedBy` を書かない場合:** S2a と同じく、当たる規則が分からないインスタンスには `guardedBy` を書かず (誰からでも接続できる)、`// note:` を残します。
+
+- ネットワークインターフェースのネットワークが state にない (`default` ネットワーク、共有 VPC のホストプロジェクトのネットワーク)。
+- ネットワークにファイアウォールポリシーが付く (`google_compute_network_firewall_policy_association` か `google_compute_region_network_firewall_policy_association` の `attachment_target`)。この段はポリシーの規則を読まないので、それが許す接続が分かりません。
+
+**テンプレートに当たる規則:** 対象 (`target_tags` か `target_service_accounts`) がインスタンステンプレートに当たる規則には、`// note:` を残します。テンプレートのインスタンスは state になく、手で書くときに `guardedBy` に入れる規則を、このメモで知らせます。
+
+**Cloud SQL:** `google_sql_database_instance` には `guardedBy` を書きません。プライベート IP は Google 側のネットワークにピアリングでつながり ([Learn about using private IP](https://docs.cloud.google.com/sql/docs/postgres/private-ip))、利用者の VPC の規則がその受信を決めるかを、この段は確かめていません。公開 IP の承認済みネットワーク (`authorized_networks`) も読みません。分からないものは届く側に倒すので、経路が届く者は誰でも接続できると読みます。
+
+**並び:** `guardedBy` は名前の順です。`forwardsTo` は見つけた順 (URL マップでは上の表の順) で、同じロールは 1 つにします。`guardedBy`、`forwardsTo`、`keepsSource` は `fulfils` と `terraform` の前に書きます。`Firewall` は state の順、暗黙の拒否は state のネットワークの順、外部の発信元は CIDR の文字列の順に、最後の宣言の後に並べます。S2b の `// note:` は、既存の `// note:` の後、`// not modeled:` の前に、転送ルール (state の順)、規則 (state の順)、インスタンス (state の順)、テンプレートに当たる規則 (規則の state の順) の順で並べ、同じ文は 1 つにします。`google_compute_firewall` は、どの規則も `// not modeled:` から消えます (許可は `Firewall` に、拒否と無効はメモに、外向きは `bounds:` 行の「外向きの規則は読まない」に当たる)。
+
+**メモの文:** [gfw_import.py](../prototype/terraform/gfw_import.py) の文のとおりです。
+
+### S2b の食い違いの検査
+
+<!-- constrained-by #食い違いの検査 -->
+
+S2a と同じく、モデルが `resistsCompromise` を 1 つでも持つときだけ比べます。
+
+- `terraform` を持つ `Firewall`: `allowsAll` と、`allows` の集合。要素の比べ方は S2a のとおりです (`terraform` を持つ宣言はアドレス、外部の発信元は `label`)。
+- `google_compute_instance` の部品の `guardedBy`。暗黙の拒否は `label` で比べます。モデルが書き、state では `Firewall` にならない (ない、無効、拒否、外向き) ファイアウォールは、比べる前に除きます。
+- 転送ルールの `forwardsTo` と `keepsSource`。
+- state の規則でモデルの `Firewall` が `Firewall` にならないもの (無効、拒否、外向き) は `DriftKind` です。Cloudflare の無効のロードバランサーと同じく、黙って通しません。
+- state にあり、どの宣言も書かない、有効な受信の許可の規則は `DriftUnmodeled` です。
+
+[gsecure.tfstate.json](../prototype/terraform/gsecure.tfstate.json) と、下の例のモデルで確かめる表です。
+
+| state の書き換え | 診断 |
+|---|---|
+| `allow_ssh` の `source_ranges` を `["192.0.2.0/24"]` にする | `DriftMismatch` 1 つ (`FirewallAllowSsh` の `allowsAll`) |
+| `allow_reports_from_app` の `source_service_accounts` を reports のサービスアカウントにする | `DriftMismatch` 1 つ (`FirewallAllowReportsFromApp` の `allows`) |
+| `bastion` の `tags` に `"app"` を足す | `DriftMismatch` 1 つ (`InstanceBastion` の `guardedBy`) |
+| `allow_ssh` の `disabled` を真にする | `DriftKind` 1 つ (`FirewallAllowSsh`)。`InstanceBastion` の `guardedBy` は、比べる前に `FirewallAllowSsh` を除くので一致する |
+| `google_compute_firewall.allow_partner` を消す | `DriftMissing` 1 つ |
+| URL マップ `app` の `host_rule` と `path_matcher` を消す | `DriftMismatch` 1 つ (`GlobalForwardingRuleApp` の `forwardsTo`) |
+| 転送ルール `batch` の `backend_service` を `admin` のバックエンドサービスにする | `DriftMismatch` 1 つ (`ForwardingRuleBatch` の `forwardsTo`) |
+| ネットワーク `ops` に、対象のない許可の規則を足す | `DriftUnmodeled` 1 つと、`DriftMismatch` 1 つ (`InstanceMetrics` の `guardedBy`、モデルは暗黙の拒否) |
+| ネットワーク `shop` にファイアウォールポリシーを付ける | `DriftMismatch` 4 つ (`InstanceAppA`、`InstanceAppB`、`InstanceBastion`、`InstanceReports` の `guardedBy`、state はなし) |
+| 対象のタグが `"nothing"` の許可の規則を足す | `DriftUnmodeled` 1 つ |
+| モデルから `resistsCompromise` を除き、上のどれかをする | 消したリソースの `DriftMissing` のほかは診断なし |
+
+### S2b の例
+
+<!-- constrained-by #s2b-の生成 -->
+
+[gsecure.tf](../prototype/terraform/gsecure.tf) は、gshop.tf にファイアウォール規則、タグ、サービスアカウント、プロキシ専用サブネット、リージョンの内部 Application Load Balancer、URL マップのパスマッチャー、2 つのインスタンス (reports と、別のネットワーク `ops` の metrics) を足した構成です。provider 7.46.2 で認証なしに取った本物の `plan` を、[make_gsecure_state.py](../prototype/terraform/make_gsecure_state.py) が apply と refresh の後の state ([gsecure.tfstate.json](../prototype/terraform/gsecure.tfstate.json)) にします。[gfw_import.py](../prototype/terraform/gfw_import.py) は、今の生成の出力にこの節の規則を足す試作で、期待する出力の全体は [gsecure.expected.infra](../prototype/terraform/gsecure.expected.infra) です。セキュリティの部分は次のとおりです。
+
+```ts
+const InstanceAppA: GceInstance = { label: "google_compute_instance.app[\"a\"]", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: "google_compute_instance.app[\"a\"]" }
+const InstanceBastion: GceInstance = { label: "google_compute_instance.bastion", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], guardedBy: [FirewallAllowFromBastion, FirewallAllowSsh], terraform: "google_compute_instance.bastion" }
+const InstanceMetrics: GceInstance = { label: "google_compute_instance.metrics", in: AsiaNortheast1B, attaches: [SubnetworkOps, Internet], guardedBy: [NetworkOpsImpliedDeny], terraform: "google_compute_instance.metrics" }
+const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], terraform: "google_compute_instance.reports" }
+const GlobalForwardingRuleApp: CloudLoadBalancing = { label: "google_compute_global_forwarding_rule.app", scope: "global", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], terraform: "google_compute_global_forwarding_rule.app" }
+const ForwardingRuleAdmin: CloudLoadBalancing = { label: "google_compute_forwarding_rule.admin", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], terraform: "google_compute_forwarding_rule.admin" }
+const ForwardingRuleBatch: CloudLoadBalancing = { label: "google_compute_forwarding_rule.batch", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceBatch], keepsSource: true, terraform: "google_compute_forwarding_rule.batch" }
+const FirewallAllowBatch: Firewall = { label: "google_compute_firewall.allow_batch", allows: [SubnetworkApp], terraform: "google_compute_firewall.allow_batch" }
+const FirewallAllowFromBastion: Firewall = { label: "google_compute_firewall.allow_from_bastion", allows: [InstanceBastion], terraform: "google_compute_firewall.allow_from_bastion" }
+const FirewallAllowGfe: Firewall = { label: "google_compute_firewall.allow_gfe", allows: [GlobalForwardingRuleApp], terraform: "google_compute_firewall.allow_gfe" }
+const FirewallAllowIap: Firewall = { label: "google_compute_firewall.allow_iap", terraform: "google_compute_firewall.allow_iap" }
+const FirewallAllowPartner: Firewall = { label: "google_compute_firewall.allow_partner", allows: [External198_51_100_0_24], terraform: "google_compute_firewall.allow_partner" }
+const FirewallAllowProxyOnly: Firewall = { label: "google_compute_firewall.allow_proxy_only", allows: [ForwardingRuleAdmin], terraform: "google_compute_firewall.allow_proxy_only" }
+const FirewallAllowReportsFromApp: Firewall = { label: "google_compute_firewall.allow_reports_from_app", allows: [InstanceAppA, InstanceAppB], terraform: "google_compute_firewall.allow_reports_from_app" }
+const FirewallAllowSsh: Firewall = { label: "google_compute_firewall.allow_ssh", allowsAll: true, terraform: "google_compute_firewall.allow_ssh" }
+const NetworkOpsImpliedDeny: Firewall = { label: "google_compute_network.ops (implied deny)" }
+const External198_51_100_0_24: Component = { label: "198.51.100.0/24", type: "external", scope: "external", attaches: [Internet], compromisable: true }
+// note: google_compute_firewall.allow_iap: 35.235.240.0/20 is the range of Identity-Aware Proxy TCP forwarding; the path through IAP is not modeled and nothing is allowed
+// note: google_compute_firewall.allow_metrics: the rule is disabled and not enforced; it is not read
+// note: google_compute_firewall.deny_blocklist: a deny rule is not read; every allow rule is counted as if no deny rule took precedence
+// note: google_compute_firewall.allow_batch: it applies to the instances of google_compute_instance_template.batch, which are not in the state
+```
+
+(`InstanceAppB` は `InstanceAppA` と同じ形です。)
+
+[gsecure.intent.infra](../prototype/terraform/gsecure.intent.infra) は、マネージドグループのインスタンス `BatchA` を手で書き、`allow_batch` のメモに従って `guardedBy: [FirewallAllowBatch]` を付けます。5 つの検査の答えは次のとおりです。この節の規則で試作が書いたモデルを、S2a の実装に通して求めました。
+
+```text
+resistsCompromise(SqlDatabaseInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}
+resistsCompromise(InstanceReports, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}
+resistsCompromise(BatchA, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}
+resistsCompromise(InstanceMetrics, 0) from Internet: met  sets: (none)
+resistsCompromise(SqlDatabaseInstanceCache, 0) from Internet: unmet  sets: {}
+```
+
+- **注文 DB には、1 台で届きます。** 踏み台は `allow_ssh` で全開で、外部 IP を持ちます。app はグローバル LB を通って届き (`allow_gfe` が LB を許す)、乗っ取れます。Cloud SQL には `guardedBy` がないので、ネットワークの中のどちらからも接続できます。
+- **reports には、グローバル LB からは届きません。** URL マップは `/reports/*` を reports のバックエンドサービスに送りますが、`allow_gfe` の対象はタグ `app` だけです。取引先の範囲 (`allow_partner`) からは、reports が外部 IP を持たないので経路がありません。
+- **`BatchA` の `{InstanceBastion}` は、届く側に倒した結果です。** 踏み台は内部 LB `batch` に接続でき、LB は `keepsSource` を持ちます。S2a の規則は中継自身か元の発信元のどちらかを許せば通し、`allow_batch` は LB が付く app のサブネットを許します。パススルーの LB は自分のアドレスを発信元にしないので、実際の batch には踏み台のアドレス (10.0.16.2) が見え、`allow_batch` はこれを許しません。
+- **metrics には、何も乗っ取らずには届きません。** 対象の規則 `allow_metrics` は無効で、ネットワーク `ops` にはほかの規則がないので、暗黙の拒否だけが守ります。
+- **公開 IP の Cloud SQL (`cache`) には、何も乗っ取らずに届きます (`{}`)。** `guardedBy` を書かないからです。承認済みネットワークと Cloud SQL Auth Proxy の認証は、この段では読みません。
+- 警告は `External198_51_100_0_24` の `Unguarded` だけです。
+
+**既存の出力:** GCP のリソースを持つ gshop と edge の生成に、`guardedBy`、`forwardsTo`、`keepsSource`、暗黙の拒否が加わります。gshop にはファイアウォール規則がないので、どのインスタンスも暗黙の拒否で守られます (実際にも、規則のない VPC のインスタンスには誰も接続できません)。
+
+- `import.gshop.out` と `import.edge.out`: 試作 (`gfw_import.py`) の出力と 1 バイトも違わないこと。
+- `samples/terraform-gcp/generated.infra` と `samples/terraform-edge/generated.infra`: 作り直し、同じ内容になること。2 つのサンプルのほかの出力 (`check`、`avail`、`cuts`、`impact`、`verify`、`paths`、`diagram`) と `drift.gcp.out`、`drift.edge.out` は 1 バイトも変えません。ファイアウォールはどの出力にも現れず、`drift` は `resistsCompromise` のないモデルではセキュリティを比べないからです。
+- ほかの出力は 1 バイトも変えません。
+
 ## 段階
 
 1. **S1 (実装済み):** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。テストは `crates/infracle-cli/tests/compromise.rs` で、サンプルと 4 つの変形と、試作の `office` モデル (`python3 prototype/compromise_proto.py office`) を、試作の出力 (`crates/infracle-cli/tests/oracle/compromise*.txt`) と照らします。
 2. **S2a (実装済み):** AWS の生成と食い違いの検査 ([S2a: AWS からの生成](#s2a-aws-からの生成))。`keepsSource`、起点から何にも届かないときの `not decided`、`allows` に名指しされた部品の `OrphanComponent` の除外。サンプルは `samples/terraform-secure/` です。S1 への追加のテストは `crates/infracle-cli/tests/compromise.rs` で、試作の `keepsSource` の 4 つの変形を試作の出力と照らします。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_secure.rs` で、`secure.expected.infra` との一致、例の 3 つの判定、発信元の規則と `guardedBy` とリスナーの場合ごとの state の書き換え、食い違いの表の行ごとの診断を確かめます。
-3. **S2b:** GCP。`google_compute_firewall` (タグとサービスアカウントで対象と発信元を決める)、暗黙の拒否、Google のプロキシの範囲、バックエンドサービスの `forwardsTo`。拒否の規則と優先度は、許す側に倒して読みます。
+3. **S2b:** GCP の生成と食い違いの検査 ([S2b: GCP からの生成](#s2b-gcp-からの生成))。言語は変えません。
 4. **S2c:** Cloudflare。ゾーンからオリジンへの中継、プロキシしないレコードとロードバランサーでオリジンが直接見えること、Cloudflare の IP の範囲を許すオリジンの規則。
 5. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
 
@@ -364,3 +512,6 @@ S1 と同じく、決めていない点は届くと数える側で読みまし�
 - 脆弱性があるかどうか。接続できる部品は、乗っ取れるとみなします。
 - 侵害の確率や攻撃にかかる時間。
 - 侵害のあとの可用性 (乗っ取った部品を止める攻撃)。故障のシナリオで書けます。
+- GCP の拒否の規則と優先度 (S2b は許可の規則だけで決める)、ネットワークと階層型のファイアウォールポリシー (階層型は組織とフォルダに付き、プロジェクトの state に現れない)。
+- Identity-Aware Proxy の TCP 転送を通る道。IAP はインターネットの利用者を、経路のない内部の VM に中継します。中継先は IAM で決まり、S1 は認証情報と権限を読まないので、この道は見えません。
+- Cloud SQL の承認済みネットワークと Auth Proxy、URL マップのルートアクションの重み付きバックエンドサービス、ターゲットプール。
