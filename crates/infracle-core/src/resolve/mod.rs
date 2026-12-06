@@ -31,17 +31,50 @@ fn syntax_error(e: syntax::ParseError) -> Diagnostic {
     Diagnostic::new(code, e.span, e.message)
 }
 
-/// What a caller gives `load` to read the library a path `import` names that is not among its
-/// sources: the normalized path, and the text if there is a file.
-pub type Reader<'a> = &'a dyn Fn(&str) -> Option<String>;
+/// What a caller gives `load` to read the library a path `import` or the base an `extends`
+/// names that is not among its sources.
+pub trait Files {
+    /// The text of the file at a normalized path, if there is one.
+    fn read(&self, path: &str) -> Option<String>;
+
+    /// The file a path names, the same for every path of one file: on a disk, the path with
+    /// every symbolic link followed. Two paths of one file are one module and one base, and a
+    /// chain of imports or bases that comes back to a file through a link is a cycle. By default
+    /// the path itself.
+    fn real(&self, path: &str) -> String {
+        path.to_string()
+    }
+}
+
+impl<F: Fn(&str) -> Option<String>> Files for F {
+    fn read(&self, path: &str) -> Option<String> {
+        self(path)
+    }
+}
+
+/// The files of a disk: text read with `std::fs`, and links followed for [`Files::real`].
+pub struct Disk;
+
+impl Files for Disk {
+    fn read(&self, path: &str) -> Option<String> {
+        std::fs::read_to_string(path).ok()
+    }
+
+    fn real(&self, path: &str) -> String {
+        std::fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.display().to_string())
+    }
+}
+
+pub type Reader<'a> = &'a dyn Files;
 
 /// [`load`] with the built-in modules `import` may name given by the caller.
 pub fn load_with(sources: Vec<(String, String)>, modules: &[Module]) -> (Model, Vec<Diagnostic>) {
-    load_reading(sources, modules, &|_| None)
+    load_reading(sources, modules, &|_: &str| None)
 }
 
-/// [`load_with`] where a path `import` of a file that is not among `sources` reads it with
-/// `read`. The core does no I/O: the command passes the file system, a test a table.
+/// [`load_with`] where a path `import` or an `extends` of a file that is not among `sources`
+/// reads it with `read`. Resolving does no I/O of its own: the command passes [`Disk`], a test a
+/// table.
 pub fn load_reading(
     sources: Vec<(String, String)>,
     modules: &[Module],
@@ -61,16 +94,19 @@ pub fn load_reading(
     let (libraries, members): (Vec<_>, Vec<_>) =
         files.into_iter().partition(|(_, file)| is_library(file));
     for (path, file) in &libraries {
-        r.given.insert(modules::normalize(path), file.clone());
+        let key = r.spelling(&modules::normalize(path), read);
+        r.given.insert(key, file.clone());
     }
     for (path, _) in &members {
-        r.libraries.insert(modules::normalize(path), Library::Plain);
+        let key = r.spelling(&modules::normalize(path), read);
+        r.libraries.insert(key, Library::Plain);
     }
     // Every file is a library or a member. Libraries load when something imports them, or, in
     // a set of files that has no member, to be checked on their own.
     if members.is_empty() {
         for (path, _) in &libraries {
-            let _ = r.import_library(&modules::normalize(path), modules, read);
+            let key = r.spelling(&modules::normalize(path), read);
+            let _ = r.import_library(&key, modules, read);
         }
     }
     let files = r.assemble(members, read);
@@ -150,6 +186,9 @@ struct Resolver {
     libraries: HashMap<String, Library>,
     /// The library files among the sources, by normalized path.
     given: HashMap<String, syntax::File>,
+    /// The path the model uses for each file it reads, by [`Files::real`]: the first path the
+    /// file was reached by.
+    spellings: HashMap<String, String>,
     /// The names each module's own interfaces and imports stand for, inside that module.
     module_scopes: HashMap<String, HashMap<String, String>>,
     /// The keys of the types a declaration or another interface builds on.
@@ -274,6 +313,15 @@ impl Resolver {
         );
     }
 
+    /// The path the model uses for the file at `path`: the first path that reached the same
+    /// file. Another path through a symbolic link names the same module or base.
+    fn spelling(&mut self, path: &str, files: Reader) -> String {
+        self.spellings
+            .entry(files.real(path))
+            .or_insert_with(|| path.to_string())
+            .clone()
+    }
+
     fn new(model: Model) -> Self {
         Resolver {
             model,
@@ -284,6 +332,7 @@ impl Resolver {
             imported: HashSet::new(),
             libraries: HashMap::new(),
             given: HashMap::new(),
+            spellings: HashMap::new(),
             module_scopes: HashMap::new(),
             used: HashSet::new(),
             poisoned: HashSet::new(),

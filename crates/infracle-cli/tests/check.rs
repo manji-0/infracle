@@ -228,3 +228,40 @@ fn a_usage_error_exits_1_not_2() {
     assert_eq!(infracle(&["verify"]).code, 1);
     assert_eq!(infracle(&["--help"]).code, 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_model_directory_follows_symbolic_links_and_stops_at_a_loop() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let (model, shared) = (tmp.path().join("m"), tmp.path().join("shared"));
+    std::fs::create_dir_all(&model).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(model.join("MODEL"), "").unwrap();
+    std::fs::write(
+        model.join("a.infra"),
+        "const S: Service = { label: \"s\", slo: 90, window: 30d, requires: [R] }\n",
+    )
+    .unwrap();
+    // The other half of the model lives outside it, reached through a link to a directory.
+    std::fs::write(
+        shared.join("b.infra"),
+        "const C: Component = { label: \"c\", type: \"vm\", scope: \"global\", estimate: 99, fulfils: R }\nconst R: Role = { label: \"r\", needs: 1 }\n",
+    )
+    .unwrap();
+    symlink(&shared, model.join("shared")).unwrap();
+    // A link to a file already read through the other link, and a link back up to the model.
+    symlink(shared.join("b.infra"), model.join("again.infra")).unwrap();
+    symlink(&model, shared.join("back")).unwrap();
+    symlink("..", model.join("up")).unwrap();
+    let run = infracle(&["avail", &model.display().to_string()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("availability (exact):    99.00000%"),
+        "{}",
+        run.stdout
+    );
+    let run = infracle(&["check", &model.display().to_string()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+}

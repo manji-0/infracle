@@ -21,8 +21,9 @@ pub(super) enum Library {
     Loaded,
 }
 
-/// A path with `.` and `..` folded away by the text alone: no symbolic link is followed and
-/// nothing is read, so the result does not depend on the machine.
+/// A path with `.` and `..` folded away by the text alone: `..` after a symbolic link leaves the
+/// link, not its target, and nothing is read, so the path the output shows does not depend on
+/// the machine. Which file a path is, links followed, is [`super::Files::real`].
 pub fn normalize(path: &str) -> String {
     let rooted = path.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();
@@ -84,7 +85,7 @@ impl Resolver {
         if !(name.starts_with("./") || name.starts_with("../")) {
             return self.load_module(import, modules);
         }
-        let path = join(from, name);
+        let path = self.spelling(&join(from, name), read);
         let (code, message) = match self.import_library(&path, modules, read) {
             Ok(()) => return Some(path),
             Err(Library::Missing) => (Code::UnknownModule, format!("cannot read `{path}`")),
@@ -117,7 +118,7 @@ impl Resolver {
         let file = match self.given.remove(path) {
             Some(file) => file,
             None => {
-                let Some(text) = read(path) else {
+                let Some(text) = read.read(path) else {
                     self.libraries.insert(path.to_string(), Library::Missing);
                     return Err(Library::Missing);
                 };
@@ -163,7 +164,7 @@ impl Resolver {
                 &presets::module_path(module.name),
                 module.source.to_string(),
             );
-            self.load_unit(module.name, file, modules, &|_| None);
+            self.load_unit(module.name, file, modules, &|_: &str| None);
         }
         Some(module.name.to_string())
     }

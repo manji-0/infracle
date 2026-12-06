@@ -79,6 +79,11 @@ impl SourceMap {
         &self.files[file.0 as usize].path
     }
 
+    /// Names a file by another path of the same file.
+    pub fn set_path(&mut self, file: FileId, path: String) {
+        self.files[file.0 as usize].path = path;
+    }
+
     /// Every file, in the order it was added.
     pub fn files(&self) -> impl Iterator<Item = (FileId, &str)> {
         self.files

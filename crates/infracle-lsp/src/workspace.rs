@@ -8,7 +8,7 @@ use crate::position::{Encoding, LineIndex};
 use infracle_core::diag::Severity;
 use infracle_core::presets::{is_module_path, MODULES};
 use infracle_core::resolve::{is_library, normalize_path};
-use infracle_core::{check::diagnose, load_reading, Code, Diagnostic, Model};
+use infracle_core::{check::diagnose, load_reading, Code, Diagnostic, Files, Model};
 use infracle_syntax::FileId;
 use lsp_types::{DiagnosticSeverity, NumberOrString, PublishDiagnosticsParams, Uri};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -23,9 +23,12 @@ pub const MODEL_MARKER: &str = "MODEL";
 
 /// The `.infra` files on disk of the model a `MODEL` directory holds, in path order: every one
 /// under it, except under a directory below it that holds a `MODEL` of its own, which is
-/// another model. `infracle check <dir>` reads these.
+/// another model. `infracle check <dir>` reads these. Symbolic links are followed; a link back
+/// to a directory the walk is inside is not, and a file reached by two paths is read once,
+/// by the first in path order.
 pub fn model_files(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut files: Vec<_> = WalkDir::new(dir)
+        .follow_links(true)
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || !e.path().join(MODEL_MARKER).is_file())
         .filter_map(Result::ok)
@@ -33,6 +36,8 @@ pub fn model_files(dir: &Path) -> Vec<std::path::PathBuf> {
         .map(|e| e.into_path())
         .collect();
     files.sort();
+    let mut seen = BTreeSet::new();
+    files.retain(|f| seen.insert(fs::canonicalize(f).unwrap_or_else(|_| f.clone())));
     files
 }
 
@@ -157,18 +162,21 @@ impl Workspace {
     pub fn workspace_scopes(&self) -> BTreeSet<Scope> {
         let mut scopes: BTreeSet<Scope> = self.homes.values().cloned().collect();
         for folder in &self.folders {
-            let walk = WalkDir::new(folder).into_iter().filter_entry(|e| {
-                let name = e.file_name().to_string_lossy();
-                e.depth() == 0
-                    || !(name.starts_with('.') || name == "target" || name == "node_modules")
-            });
+            let walk = WalkDir::new(folder)
+                .follow_links(true)
+                .into_iter()
+                .filter_entry(|e| {
+                    let name = e.file_name().to_string_lossy();
+                    e.depth() == 0
+                        || !(name.starts_with('.') || name == "target" || name == "node_modules")
+                });
             for entry in walk.filter_map(Result::ok) {
                 if !entry.file_type().is_file()
                     || entry.path().extension().is_none_or(|x| x != "infra")
                 {
                     continue;
                 }
-                let path = normalize_path(&entry.path().display().to_string());
+                let path = self.spelling(&normalize_path(&entry.path().display().to_string()));
                 if let Some(text) = self.read(&path, &Overlay::new()) {
                     scopes.insert(scope_of(&path, &text));
                 }
@@ -328,19 +336,56 @@ impl Workspace {
             .into_iter()
             .filter_map(|p| Some((p.clone(), self.read(&p, overlay)?)))
             .collect();
-        let read = |path: &str| self.read(path, overlay);
-        let (model, diags) = load_reading(sources, MODULES, &read);
+        let (mut model, diags) = load_reading(sources, MODULES, &Reading { ws: self, overlay });
+        // The model names a file by the first path that reached it, which may be another path
+        // of a file this server knows by its own spelling.
+        let paths: Vec<_> = model
+            .sources
+            .files()
+            .filter(|(_, path)| !is_module_path(path))
+            .map(|(id, path)| (id, self.spelling(path)))
+            .collect();
+        for (id, path) in paths {
+            model.sources.set_path(id, path);
+        }
         let diagnostics = diagnose(&model, diags);
         Resolved { model, diagnostics }
     }
 
     /// The overlay if it has the file, else the open buffer, else the file.
     pub fn read(&self, path: &str, overlay: &Overlay) -> Option<String> {
+        let key = self.spelling(path);
         overlay
-            .get(path)
-            .or_else(|| self.docs.get(path))
+            .get(&key)
+            .or_else(|| self.docs.get(&key))
             .cloned()
             .or_else(|| fs::read_to_string(path).ok())
+    }
+
+    /// The one path this server uses for the file at `path`, whatever symbolic links the path
+    /// goes through: the path of the open document of the file, else the path under the
+    /// workspace folder that holds the file, else the path with every link followed. A path with
+    /// no file is itself.
+    pub fn spelling(&self, path: &str) -> String {
+        if self.docs.contains_key(path) {
+            return path.to_string();
+        }
+        let Ok(real) = fs::canonicalize(path) else {
+            return path.to_string();
+        };
+        let same = |other: &str| fs::canonicalize(other).is_ok_and(|r| r == real);
+        if let Some(open) = self.docs.keys().find(|doc| same(doc)) {
+            return open.clone();
+        }
+        for folder in &self.folders {
+            let Ok(root) = fs::canonicalize(folder) else {
+                continue;
+            };
+            if let Ok(rest) = real.strip_prefix(&root) {
+                return normalize_path(&Path::new(folder).join(rest).display().to_string());
+            }
+        }
+        real.display().to_string()
     }
 
     /// Every `.infra` file under `dir` on disk or open, in path order, as `infracle check`
@@ -348,7 +393,7 @@ impl Workspace {
     fn dir_files(&self, dir: &str) -> Vec<String> {
         let mut files: BTreeSet<String> = model_files(Path::new(dir))
             .iter()
-            .map(|p| normalize_path(&p.display().to_string()))
+            .map(|p| self.spelling(&normalize_path(&p.display().to_string())))
             .collect();
         files.extend(
             self.docs
@@ -357,6 +402,23 @@ impl Workspace {
                 .cloned(),
         );
         files.into_iter().collect()
+    }
+}
+
+/// The files a resolution reads: the overlay and the buffers over the disk, and the disk's
+/// links followed to tell which paths are one file.
+struct Reading<'a> {
+    ws: &'a Workspace,
+    overlay: &'a Overlay,
+}
+
+impl Files for Reading<'_> {
+    fn read(&self, path: &str) -> Option<String> {
+        self.ws.read(path, self.overlay)
+    }
+
+    fn real(&self, path: &str) -> String {
+        infracle_core::Disk.real(path)
     }
 }
 

@@ -684,3 +684,42 @@ fn names(text: &str) -> Vec<(usize, usize, String, bool)> {
     }
     out
 }
+
+#[cfg(unix)]
+#[test]
+fn a_base_opened_through_a_symbolic_link_is_one_file_with_the_one_its_variants_extend() {
+    let tree = rename_tree();
+    let links = tempfile::tempdir().unwrap();
+    let alias = links.path().join("alias");
+    std::os::unix::fs::symlink(&tree.dir, &alias).unwrap();
+    // The folder is the real directory; the base is opened through the link. The variants on
+    // disk extend `./base.infra` from the real directory: another path of the open file.
+    let (mut server, _) = Client::start_with(&[], &[&tree.dir], false);
+    let base = alias.join("base.infra");
+    // Unsaved: a line above every name, so that edits made from the disk would be misplaced.
+    let edited = format!("// unsaved\n{BASE}");
+    server.open(&base, &edited);
+    let published = server.settle();
+    assert!(
+        !published.contains_key(&uri(&tree.path("base.infra"))),
+        "nothing goes to the base by its other path: {published:?}"
+    );
+    let (line, col) = position(&edited, "Backup:");
+    let renamed = rename(&mut server, &base, line, col, "Spare");
+    assert!(renamed.get("error").is_none(), "{renamed}");
+    let changes = renamed["result"]["changes"].as_object().unwrap();
+    assert_eq!(
+        changes.keys().cloned().collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            uri(&base),
+            uri(&tree.path("replacing.infra")),
+            uri(&tree.path("deleting.infra")),
+        ]),
+        "the variants are found, and the base is edited once, by the path it was opened by"
+    );
+    // The edits are made against the buffer, not the file on disk.
+    assert_eq!(
+        apply(&edited, changes[&uri(&base)].as_array().unwrap()),
+        edited.replace("Backup", "Spare")
+    );
+}

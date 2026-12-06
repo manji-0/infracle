@@ -55,7 +55,7 @@ fn load(files: &[PathBuf]) -> (Model, Vec<Diagnostic>) {
         .iter()
         .map(|p| (p.display().to_string(), fs::read_to_string(p).unwrap()))
         .collect();
-    load_reading(sources, MODULES, &|p| fs::read_to_string(p).ok())
+    load_reading(sources, MODULES, &infracle_core::Disk)
 }
 
 #[derive(Default)]

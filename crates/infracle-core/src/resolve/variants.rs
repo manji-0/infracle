@@ -85,7 +85,7 @@ impl Resolver {
                 out.push((path, without_deletes(file)));
                 continue;
             }
-            let mut stack = vec![normalize(&path)];
+            let mut stack = vec![self.spelling(&normalize(&path), read)];
             out.extend(self.apply(path, file, &mut stack, read));
         }
         out
@@ -151,7 +151,7 @@ impl Resolver {
             );
             return None;
         }
-        let path = join(from, name);
+        let path = self.spelling(&join(from, name), read);
         if stack.contains(&path) {
             self.err(
                 Code::ImportCycle,
@@ -160,7 +160,7 @@ impl Resolver {
             );
             return None;
         }
-        let Some(text) = read(&path) else {
+        let Some(text) = read.read(&path) else {
             self.err(
                 Code::UnknownModule,
                 ext.span,

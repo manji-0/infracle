@@ -37,5 +37,5 @@ pub fn read(path: &Path) -> Result<Vec<(String, String)>, String> {
 /// Resolves the files `read` returned into one model. A library a file imports that is not
 /// among them is read from the file system.
 pub fn model(sources: Vec<(String, String)>) -> (Model, Vec<Diagnostic>) {
-    infracle_core::load_reading(sources, MODULES, &|path| fs::read_to_string(path).ok())
+    infracle_core::load_reading(sources, MODULES, &infracle_core::Disk)
 }
