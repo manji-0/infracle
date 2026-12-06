@@ -209,6 +209,25 @@ fn field(field: &Field, names: &Names) -> Option<String> {
             list.dedup();
             format!("allows: [{}]", list.join(", "))
         }
+        // By name, each once, as `allows` is.
+        Field::Senders(senders) => {
+            let mut list: Vec<&str> = senders
+                .iter()
+                .map(|s| names.of_identity(s.clone()))
+                .collect();
+            list.sort_unstable();
+            list.dedup();
+            format!("senders: [{}]", list.join(", "))
+        }
+        Field::SendersAll => "sendersAll: true".to_string(),
+        Field::DeliversTo(roles) => format!(
+            "deliversTo: [{}]",
+            roles
+                .iter()
+                .map(|r| names.of_identity(r.clone()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         Field::Compromisable(b) => format!("compromisable: {b}"),
         Field::Members(_) | Field::Origins(_) => return None,
     };

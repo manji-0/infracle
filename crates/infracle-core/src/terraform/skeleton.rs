@@ -20,6 +20,7 @@ pub enum Preset {
     DirectConnect,
     TransitGateway,
     TransitGatewayMultiAz,
+    Lambda,
     VpcNetwork,
     Subnetwork,
     CloudNat,
@@ -38,7 +39,7 @@ pub enum Preset {
 pub const MODULES: [&str; 3] = ["aws", "gcp", "cloudflare"];
 
 impl Preset {
-    pub const ALL: [Preset; 23] = [
+    pub const ALL: [Preset; 24] = [
         Preset::Vpc,
         Preset::Subnet,
         Preset::InternetGateway,
@@ -50,6 +51,7 @@ impl Preset {
         Preset::DirectConnect,
         Preset::TransitGateway,
         Preset::TransitGatewayMultiAz,
+        Preset::Lambda,
         Preset::VpcNetwork,
         Preset::Subnetwork,
         Preset::CloudNat,
@@ -82,6 +84,7 @@ impl Preset {
             Preset::DirectConnect => "DirectConnect",
             Preset::TransitGateway => "TransitGateway",
             Preset::TransitGatewayMultiAz => "TransitGatewayMultiAz",
+            Preset::Lambda => "Lambda",
             Preset::VpcNetwork => "VpcNetwork",
             Preset::Subnetwork => "Subnetwork",
             Preset::CloudNat => "CloudNat",
@@ -110,7 +113,8 @@ impl Preset {
             | Preset::SiteToSiteVpn
             | Preset::DirectConnect
             | Preset::TransitGateway
-            | Preset::TransitGatewayMultiAz => "aws",
+            | Preset::TransitGatewayMultiAz
+            | Preset::Lambda => "aws",
             Preset::VpcNetwork
             | Preset::Subnetwork
             | Preset::CloudNat
@@ -164,6 +168,7 @@ impl Preset {
             | Preset::RdsSingleAz
             | Preset::TransitGateway
             | Preset::TransitGatewayMultiAz
+            | Preset::Lambda
             | Preset::CloudNat
             | Preset::GceInstance
             | Preset::GceMemoryOptimizedInstance
@@ -406,6 +411,13 @@ pub enum Field {
     AllowsAll,
     /// The sources a group allows. Written by name, each once.
     Allows(Vec<Identity>),
+    /// The components and accounts that may put a message in a channel (docs/compromise.md,
+    /// S3b). Written by name, each once.
+    Senders(Vec<Identity>),
+    /// `sendersAll: true`: anyone may put a message in the channel.
+    SendersAll,
+    /// The readers role of a channel: the members it delivers to.
+    DeliversTo(Vec<Identity>),
     Compromisable(bool),
 }
 
@@ -444,6 +456,12 @@ pub enum Identity {
         role: Address,
         primary: bool,
     },
+    /// The role of the readers of the queue or topic of this address: the functions, queues and
+    /// topics its mappings and subscriptions deliver to (docs/compromise.md, S3b).
+    Readers(Address),
+    /// An AWS account other than the one the channels are in, by its id: the external component
+    /// that stands for whoever may act for it.
+    Account(String),
 }
 
 /// A declaration the generator writes. `label` is the text of the `label` field.
@@ -589,6 +607,31 @@ impl Decl {
         (self.fields.contains(&Field::AllowsAll), sources)
     }
 
+    /// For a channel: whether anyone may send, the senders, and the roles it delivers to. `None`
+    /// for a declaration that delivers to nothing.
+    pub fn channel(&self) -> Option<(bool, Vec<&Identity>, Vec<&Identity>)> {
+        let flat = |pick: fn(&Field) -> Option<&Vec<Identity>>| -> Vec<&Identity> {
+            self.fields.iter().filter_map(pick).flatten().collect()
+        };
+        let delivers = self
+            .fields
+            .iter()
+            .any(|f| matches!(f, Field::DeliversTo(_)));
+        delivers.then(|| {
+            (
+                self.fields.contains(&Field::SendersAll),
+                flat(|f| match f {
+                    Field::Senders(s) => Some(s),
+                    _ => None,
+                }),
+                flat(|f| match f {
+                    Field::DeliversTo(r) => Some(r),
+                    _ => None,
+                }),
+            )
+        })
+    }
+
     pub fn fulfils(&self) -> Vec<&Fulfil> {
         self.fields
             .iter()
@@ -645,6 +688,16 @@ impl Skeleton {
                     .iter()
                     .any(|f| f.role == Identity::Resource(role.clone()))
         })
+    }
+
+    /// The resources whose declarations fulfil the role `role`, which no resource backs: the
+    /// readers of a queue or a topic.
+    pub fn fulfilling(&self, role: &Identity) -> Vec<&Address> {
+        self.decls
+            .iter()
+            .filter(|d| d.fulfils().iter().any(|f| &f.role == role))
+            .filter_map(|d| d.address())
+            .collect()
     }
 
     /// The presets the declarations use, for the `import` line.

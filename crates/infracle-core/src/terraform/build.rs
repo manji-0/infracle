@@ -2,6 +2,7 @@
 //! something runs over the resources of its type, and the pass collects what they declare.
 //! `import` and `drift` both call [`build`], so they read the state by the same rules.
 
+use super::channels;
 use super::cloudflare::Origins;
 use super::gcp::Gcp;
 use super::hybrid::Hybrid;
@@ -24,6 +25,8 @@ pub enum BuildError {
     },
     /// A Google Cloud zone whose name does not end in `-<letter>`, so its region is not known.
     ZoneName { address: Address, zone: String },
+    /// A queue, topic or function whose ARN does not name its region and account.
+    Arn { address: Address, arn: String },
 }
 
 impl fmt::Display for BuildError {
@@ -35,6 +38,10 @@ impl fmt::Display for BuildError {
             BuildError::ZoneName { address, zone } => write!(
                 f,
                 "{address}: the zone `{zone}` does not end in `-<letter>`, so its region is not known"
+            ),
+            BuildError::Arn { address, arn } => write!(
+                f,
+                "{address}: the ARN `{arn}` does not name a region and an account"
             ),
         }
     }
@@ -72,6 +79,9 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
     // The security groups and firewall rules and what they guard, once everything they name is
     // declared.
     security::run(&mut pass);
+    // The queues, topics and functions, and who may send to them (S3b), once the instances and
+    // the groups they name are declared.
+    channels::run(&mut pass)?;
     Ok(pass.finish(state))
 }
 
@@ -114,6 +124,11 @@ impl<'a> Ids<'a> {
     /// The resources of a type, in the order of the state.
     pub fn of_type(&self, tf_type: &str) -> &[&'a Resource] {
         self.by_type.get(tf_type).map_or(&[], Vec::as_slice)
+    }
+
+    /// Where the resource `address` is in the state, if it is.
+    pub(super) fn position(&self, address: &str) -> Option<usize> {
+        self.all.iter().position(|r| r.address.as_str() == address)
     }
 
     /// The resources of any of the types, in the order of the state.
@@ -184,6 +199,10 @@ pub struct Pass<'a> {
     security: Vec<Decl>,
     /// The notes of S2a and S2b, written after every other.
     security_notes: Vec<String>,
+    /// The queues, topics, functions and accounts of S3b, declared after the security.
+    channels: Vec<Decl>,
+    /// The notes of S3b, written after those of the security.
+    channel_notes: Vec<String>,
     /// The declarations whose `guardedBy` `drift` compares, and the load balancers and
     /// forwarding rules whose `forwardsTo`, `keepsSource` and `passthrough` it compares.
     guarded: BTreeSet<Address>,
@@ -220,6 +239,8 @@ impl<'a> Pass<'a> {
             origins: Origins::default(),
             security: Vec::new(),
             security_notes: Vec::new(),
+            channels: Vec::new(),
+            channel_notes: Vec::new(),
             guarded: BTreeSet::new(),
             relays: BTreeSet::new(),
         }
@@ -312,6 +333,52 @@ impl<'a> Pass<'a> {
             fields,
         });
         name
+    }
+
+    /// Declares what the resource `r` writes after the security: a queue, a topic or a function.
+    pub(super) fn declare_channel(&mut self, r: &Resource, ty: Ty, fields: Vec<Field>) -> DeclName {
+        let name = self.names.claim(base_name(r));
+        self.named.insert(r.address.clone(), name.clone());
+        self.channels.push(Decl {
+            name: name.clone(),
+            ty,
+            label: r.address.to_string(),
+            identity: Identity::Resource(r.address.clone()),
+            fields,
+        });
+        name
+    }
+
+    /// Declares what no resource backs after the security: the readers of a channel, another
+    /// account. Returns the name of the declaration.
+    pub(super) fn declare_channel_identity(
+        &mut self,
+        identity: Identity,
+        base: String,
+        ty: Ty,
+        label: String,
+        fields: Vec<Field>,
+    ) -> DeclName {
+        let name = self.names.claim(base);
+        self.channels.push(Decl {
+            name: name.clone(),
+            ty,
+            label,
+            identity,
+            fields,
+        });
+        name
+    }
+
+    /// The notes of S3b, which follow those of the security.
+    pub(super) fn channel_notes(&mut self, notes: Vec<String>) {
+        self.channel_notes.extend(notes);
+    }
+
+    /// The region `name`, as a resource's ARN names it.
+    pub(super) fn region_named(&mut self, name: &str) -> Place {
+        self.regions.insert(name.to_string());
+        Place::Region(name.to_string())
     }
 
     /// The notes of the security (S2a, then S2b), which follow every other note.
@@ -590,6 +657,7 @@ impl<'a> Pass<'a> {
         }
         // Then the firewalls and the external sources.
         self.decls.append(&mut self.security);
+        self.decls.append(&mut self.channels);
         let mut head = Vec::new();
         for region in &self.regions {
             head.push(Decl {
@@ -670,6 +738,7 @@ impl<'a> Pass<'a> {
                     .collect::<String>()
             })
             .chain(self.security_notes)
+            .chain(self.channel_notes)
             .collect();
         Skeleton {
             decls: head,

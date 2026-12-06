@@ -1,0 +1,52 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+    External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
+    Account444455556666["Account444455556666<br/>arn:aws:iam::444455556666:root"]
+  end
+  subgraph VpcShop["VpcShop<br/>aws_vpc.shop"]
+    subgraph SubnetPrivateA["SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"]
+      InstanceAppA["InstanceAppA<br/>aws_instance.app[#quot;a#quot;]"]
+      InstanceMetrics["InstanceMetrics<br/>aws_instance.metrics"]
+      DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)"]
+    end
+    subgraph SubnetPrivateC["SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"]
+      InstanceAppC["InstanceAppC<br/>aws_instance.app[#quot;c#quot;]"]
+      InstanceBatch["InstanceBatch<br/>aws_instance.batch"]
+      InstanceReports["InstanceReports<br/>aws_instance.reports"]
+      DbInstanceOrdersStandby["DbInstanceOrdersStandby<br/>aws_db_instance.orders (standby)"]
+    end
+    subgraph SubnetPublicA["SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"]
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+      InstanceBastion["InstanceBastion<br/>aws_instance.bastion"]
+    end
+    subgraph SubnetPublicC["SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"]
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+    end
+    LbAlb["LbAlb<br/>aws_lb.alb"]
+    LbNlb["LbNlb<br/>aws_lb.nlb"]
+    LambdaFunctionWorker["LambdaFunctionWorker<br/>aws_lambda_function.worker"]
+  end
+  subgraph VpnGatewayVgw["VpnGatewayVgw<br/>aws_vpn_gateway.vgw"]
+    subgraph Cidr192_168_0_0_16["Cidr192_168_0_0_16<br/>192.168.0.0/16"]
+    end
+    subgraph CustomerGatewayOnprem["CustomerGatewayOnprem<br/>aws_customer_gateway.onprem"]
+    end
+  end
+  InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+  InternetGatewayIgw --- VpcShop
+  InternetGatewayIgw --- Internet
+  LbAlb --- SubnetPublicA
+  LbAlb --- SubnetPublicC
+  LbNlb --- SubnetPublicA
+  LbNlb --- SubnetPublicC
+  LambdaFunctionWorker --- SubnetPrivateA
+  LambdaFunctionWorker --- SubnetPrivateC
+  VpcShop <-->|"VpnConnectionOnprem (ApNortheast1)"| CustomerGatewayOnprem
+  Internet -.->|"SubnetPublicA, SubnetPublicC"| InternetGatewayIgw
+  SubnetPrivateA -.->|default| NatGatewayNatA
+  SubnetPrivateC -.->|default| NatGatewayNatC
+  SubnetPublicA -.->|default| InternetGatewayIgw
+  SubnetPublicC -.->|default| InternetGatewayIgw
+  classDef spof stroke:#c00,stroke-width:3px

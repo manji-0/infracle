@@ -178,8 +178,11 @@ pub enum Gate {
 [compromise.md](./compromise.md#s3-メッセージを通る道) の S3b (AWS の SQS、SNS、IAM のポリシー) と S3c (GCP の Pub/Sub と `roles/pubsub.publisher`) です。
 
 - [x] 依存: S3a のマージ
-- [ ] 準備: 本物の `terraform plan` と state を fixture として集める (S3b の方針)
-- [ ] 設計、変更、検証: S3b、S3c の順
+- [x] 準備 (S3b): fixture `prototype/terraform/qsecure.tf` (本物の `plan`、`make_qsecure_state.py` で `secure` の state とつなぐ)、試作 `q_import.py`、期待する出力 `qsecure.expected.infra` と `qsecure.intent.infra`
+- [x] 設計 (S3b): [compromise.md](./compromise.md#s3b-aws-からの生成)。言語への追加はない。IAM のポリシーとリソースのポリシーから `senders` と `sendersAll` を読み、AWS 管理ポリシーは 5 つの中身を表に持つ。`"*"` にサービスに限る条件が付くものは送れる者に数えない (推論)。別のアカウントは外部の部品。S3a に 1 つ足す (チャネルの受け手は網に付かなくても判定する)。例の 10 の判定を、S3b、S3a のまま、表なし、条件を読まない、受信の権限も受け手と読む、の 5 つで比べた。食い違いの表は実装で確かめる
+- [x] 変更 (S3b): S3a への追加、生成と食い違いの検査、サンプル `samples/terraform-queue-secure/`
+- [x] 検証 (S3b): 作業前の出力が変わらない。期待するファイルとの一致、例の判定、食い違いの表の全行のテスト (`crates/infracle-cli/tests/terraform_qsecure.rs`)
+- [ ] 準備、設計、変更、検証 (S3c)
 
 ## P17 既存のサンプルをネットワークの層で書き換える
 

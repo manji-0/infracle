@@ -10,17 +10,21 @@
 //!
 //! A model with a `resistsCompromise` is compared on its security too (docs/compromise.md, S2a,
 //! 食い違いの検査): the firewalls, `guardedBy`, and a load balancer's `forwardsTo` and
-//! `keepsSource`. Any other model is compared as before S2a: a firewall's address is checked to
-//! be in the state, and nothing else of it.
+//! `keepsSource`; and, for a queue or a topic, who may send and who reads it (docs/compromise.md,
+//! S3b). Any other model is compared as before S2a: a firewall's address is checked to be in the
+//! state, and nothing else of it.
 
 use super::build::{build, BuildError};
+use super::channels::account_label;
 use super::cloudflare::normal;
 use super::gcp_security::implied_deny_label;
 use super::skeleton::{Decl, Identity, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty};
 use super::state::{Address, State};
 use crate::diag::Code;
 use crate::ids::{ComponentId, FirewallId, LinkId, NetworkId, RoleId};
-use crate::model::{Hop, Model, RouteKey as ModelRouteKey, Source, Target as Required};
+use crate::model::{
+    Hop, Model, RouteKey as ModelRouteKey, Sender, Senders, Source, Target as Required,
+};
 use infracle_syntax::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -93,6 +97,18 @@ struct View {
     /// For a load balancer: the roles of `forwardsTo` by key, `keepsSource` and `passthrough`.
     /// `None` when not compared.
     relay: Option<(BTreeSet<String>, bool, bool)>,
+    /// For a queue or a topic: who may send and who reads it. `None` when not compared.
+    channel: Option<ChannelView>,
+}
+
+/// Who may put a message in a channel and who reads it, by [key](identity_key): a component by
+/// its address, an account by its label.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ChannelView {
+    send_all: bool,
+    senders: BTreeSet<String>,
+    /// The members of the roles it delivers to, by address.
+    delivers: BTreeSet<String>,
 }
 
 impl View {
@@ -131,6 +147,10 @@ impl View {
         }
         if let Some((roles, _, _)) = &mut self.relay {
             keep(roles);
+        }
+        if let Some(channel) = &mut self.channel {
+            keep(&mut channel.senders);
+            keep(&mut channel.delivers);
         }
         self.routes.retain(|key, _| match key {
             RouteKey::Network(a) => !apart.contains(a),
@@ -327,6 +347,28 @@ impl View {
                 }
             }
         }
+        if let Some(expected) = &state.channel {
+            let found = self.channel.clone().unwrap_or_default();
+            if found.send_all != expected.send_all {
+                out.push(format!(
+                    "sendersAll: model {}, state {}",
+                    found.send_all, expected.send_all
+                ));
+            } else if !expected.send_all && found.senders != expected.senders {
+                out.push(format!(
+                    "senders: model {}, state {}",
+                    list(&found.senders),
+                    list(&expected.senders)
+                ));
+            }
+            if found.delivers != expected.delivers {
+                out.push(format!(
+                    "deliversTo: model {}, state {}",
+                    list(&found.delivers),
+                    list(&expected.delivers)
+                ));
+            }
+        }
         if let Some((roles, keeps, passthrough)) = &state.relay {
             let (found, found_keeps, found_passthrough) = self.relay.clone().unwrap_or_default();
             if &found != roles {
@@ -355,6 +397,7 @@ impl View {
             guarded: None,
             member_guarded: None,
             relay: None,
+            channel: None,
             ..self
         }
     }
@@ -378,6 +421,7 @@ fn identity_key(identity: &Identity) -> String {
         // label.
         Identity::ImpliedDeny(network) => implied_deny_label(network),
         Identity::Internet => INTERNET_KEY.to_string(),
+        Identity::Account(id) => account_label(id),
         other => format!("{other:?}"),
     }
 }
@@ -547,12 +591,24 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             let (roles, keeps, passthrough) = decl.relay();
             (address_keys(roles), keeps, passthrough)
         });
+    let channel = decl
+        .channel()
+        .map(|(send_all, senders, roles)| ChannelView {
+            send_all,
+            senders: senders.into_iter().map(identity_key).collect(),
+            delivers: roles
+                .into_iter()
+                .flat_map(|role| skeleton.fulfilling(role))
+                .map(|a| a.to_string())
+                .collect(),
+        });
     let allows = (decl.ty == Ty::Firewall).then(|| {
         let (all, sources) = decl.allows();
         (all, sources.into_iter().map(identity_key).collect())
     });
     View {
         allows,
+        channel,
         guarded,
         member_guarded,
         relay,
@@ -734,9 +790,39 @@ impl ModelView<'_> {
         }
     }
 
+    /// Who may send to the component and who it delivers to. A channel that writes neither
+    /// `senders` nor `sendersAll` is read as one anyone may send to.
+    fn channel(&self, id: ComponentId) -> ChannelView {
+        let c = self.model.component(id);
+        let senders = match &c.senders {
+            Senders::Named(named) => named
+                .iter()
+                .flat_map(|s| match *s {
+                    Sender::Component(c) => vec![c],
+                    Sender::Role(r) => self.model.role(r).members.clone(),
+                })
+                .map(|c| self.component_key(c))
+                .collect(),
+            Senders::All | Senders::Unwritten => BTreeSet::new(),
+        };
+        let delivers = c
+            .delivers_to
+            .iter()
+            .flat_map(|r| self.model.role(*r).members.iter())
+            .filter_map(|m| self.address_of_component(*m))
+            .map(|a| a.to_string())
+            .collect();
+        ChannelView {
+            send_all: matches!(c.senders, Senders::All | Senders::Unwritten),
+            senders,
+            delivers,
+        }
+    }
+
     fn component(&self, id: ComponentId) -> View {
         let c = self.model.component(id);
         View {
+            channel: Some(self.channel(id)),
             places: self.places(&c.placed, false),
             attaches: c
                 .attaches

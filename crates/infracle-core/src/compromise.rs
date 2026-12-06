@@ -122,11 +122,19 @@ impl<'m> Attack<'m> {
             Asset::Component(c) => vec![c],
             Asset::Role(r) => model.role(r).members.clone(),
         };
-        // A channel attaches to no network and is reached by sending, not by routes.
-        if members
-            .iter()
-            .all(|&m| model.component(m).attaches.is_empty() && !self.is_channel(m))
-        {
+        // A channel attaches to no network and is reached by sending, not by routes; so is a
+        // member of a role some channel delivers to (docs/compromise.md, S3a への追加).
+        if members.iter().all(|&m| {
+            model.component(m).attaches.is_empty()
+                && !self.is_channel(m)
+                && !self.channels.iter().any(|&ch| {
+                    model
+                        .component(ch)
+                        .delivers_to
+                        .iter()
+                        .any(|&r| model.role(r).members.contains(&m))
+                })
+        }) {
             return CompromiseReport {
                 check,
                 limit,
@@ -590,5 +598,35 @@ const Open: Component = { label: "open", type: "queue", in: Tokyo, deliversTo: [
             .iter()
             .any(|c| c.iter().any(|p| matches!(p, Position::Channel(_)))));
         assert!(closures.iter().any(|c| c.len() > closures[0].len()));
+    }
+
+    /// A function outside every network is decided when a channel delivers to it
+    /// (docs/compromise.md, S3a への追加): the message reaches it though no route does.
+    #[test]
+    fn a_member_of_a_role_a_channel_delivers_to_is_decided_without_a_network() {
+        let verdict = |function_fulfils: &str| {
+            let text = format!(
+                r#"
+const Internet: Network = {{ label: "internet" }}
+const Readers: Role = {{ label: "readers", needs: 1 }}
+const Others: Role = {{ label: "others", needs: 1 }}
+const Api: Component = {{ label: "api", type: "vm", attaches: [Internet] }}
+const Queue: Component = {{ label: "queue", type: "queue", senders: [Api], deliversTo: [Readers] }}
+const Reader: Component = {{ label: "reader", type: "function", fulfils: [Readers] }}
+const Function: Component = {{ label: "function", type: "function", fulfils: [{function_fulfils}] }}
+resistsCompromise(Function, 1)
+"#
+            );
+            let (model, diags) = crate::load(vec![("m.infra".into(), text)]);
+            assert!(
+                diags
+                    .iter()
+                    .all(|d| d.severity() == crate::Severity::Warning),
+                "{diags:?}"
+            );
+            Attack::new(&model).report(0, 3).verdict
+        };
+        assert_eq!(verdict("Readers"), CompromiseVerdict::Unmet);
+        assert_eq!(verdict("Others"), CompromiseVerdict::NotDecided(NO_NETWORK));
     }
 }

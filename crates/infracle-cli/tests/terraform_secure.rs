@@ -902,14 +902,15 @@ fn the_security_types_leave_not_modeled_and_the_notes_come_after_the_others() {
     assert!(!out.contains("// not modeled: aws_vpc_security_group_ingress_rule"));
     // The notes of S2a follow every other, and precede `// not modeled:`.
     let mut state = secure_state();
-    add_resource(&mut state, "aws_sqs_queue", "q", json!({"id": "q"}));
+    // A type with no mapping (S3b reads `aws_sqs_queue`, so it is no longer one).
+    add_resource(&mut state, "aws_lambda_permission", "q", json!({"id": "q"}));
     let out = import_of(&state);
     let comments: Vec<&str> = out.lines().filter(|l| l.starts_with("//")).collect();
     assert_eq!(
         &comments[comments.len() - 2..],
         [
             "// note: aws_instance.metrics: security group sg-default-shop is no security group of the state, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect",
-            "// not modeled: aws_sqs_queue.q (aws_sqs_queue)",
+            "// not modeled: aws_lambda_permission.q (aws_lambda_permission)",
         ]
     );
 }

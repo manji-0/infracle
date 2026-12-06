@@ -630,10 +630,188 @@ const Jobs: Component = { label: "ジョブのキュー", type: "queue", senders
 ### S3 の段階
 
 1. **S3a:** 言語への追加、計算、診断。手で書いたモデルで動かします。
-2. **S3b:** AWS の生成。SQS のキュー、SNS のトピックとそのサブスクリプション、Lambda のイベントソースマッピングを `deliversTo` に、IAM のポリシーで `sqs:SendMessage` と `sns:Publish` を許されたロールの部品を `senders` に、`Principal "*"` のキューのポリシーを `sendersAll` に写します。ポリシーの対象がワイルドカードなどで決めきれないときは、送れる側に倒し、メモを残します。設計は S3a のあとに、本物の `terraform plan` で書きます。
+2. **S3b:** AWS の生成。SQS のキュー、SNS のトピックとそのサブスクリプション、Lambda のイベントソースマッピングを `deliversTo` に、IAM のポリシーで `sqs:SendMessage` と `sns:Publish` を許されたロールの部品を `senders` に、`Principal "*"` のキューのポリシーを `sendersAll` に写します。ポリシーの対象がワイルドカードなどで決めきれないときは、送れる側に倒し、メモを残します。設計は [S3b: AWS からの生成](#s3b-aws-からの生成) です。
 3. **S3c:** GCP の生成。Pub/Sub のトピックとサブスクリプション、`roles/pubsub.publisher` の付与。
 
 S3 が読む権限は、チャネルにメッセージを入れる権限だけです。ほかの認証情報と権限 (IAM のロールで DB やストレージに入ること) は、これまでどおり[後の段](#段階)で扱います。
+
+## S3b: AWS からの生成
+
+<!-- constrained-by #s3-メッセージを通る道 -->
+<!-- constrained-by #s2a-aws-からの生成 -->
+
+`infracle import terraform` は、SQS のキュー、SNS のトピック、Lambda の関数と、送ってよい部品を決める IAM のポリシーを、S3 の言語で書きます。言語には何も足しません。S3a の計算には 1 つ足します ([S3a への追加](#s3a-への追加))。`infracle drift` は、S2a と同じく `resistsCompromise` を持つモデルについてだけ比べます。
+
+生成の規則は、試作 [q_import.py](../prototype/terraform/q_import.py) と、本物の `plan` から作った state で確かめました ([S3b の例](#s3b-の例))。生成と食い違いの検査は [terraform_qsecure.rs](../crates/infracle-cli/tests/terraform_qsecure.rs) が確かめます。
+
+### AWS の権限の読み方
+
+<!-- constrained-by #チャネルの規則 -->
+
+S3 の規則どおり、チャネルに入れられるかは権限だけで決めます。部品が送れるのは、次の 2 つのどちらかを満たし、拒否されていないときです。同じアカウントの中では、アイデンティティのポリシーとリソースのポリシーのどちらか一方の許可で足ります。
+
+- **部品が引き受けるロールのポリシーが許す。** インスタンスはインスタンスプロファイルのロール、Lambda の関数は `role` のロールを引き受けます。ロールのポリシーは、インラインのもの (`aws_iam_role_policy` と、refresh がロールに書く `inline_policy`) と、付けたもの (`aws_iam_role_policy_attachment` と `managed_policy_arns`) の和です。refresh がロールに書く値を前提にしないため、両方を読みます。
+- **チャネルのリソースのポリシーが、その部品のロールを名指しで許す。** キューのポリシーは `aws_sqs_queue_policy` とキュー自身の `policy`、トピックのポリシーは `aws_sns_topic_policy` とトピック自身の `policy` の和です。
+
+送る操作は、キューが `sqs:SendMessage`、トピックが `sns:Publish` です。文の照合は次のとおりです。
+
+- `Action` と `NotAction` は大文字と小文字を区別せず、`*` と `?` を当てます (`sqs:Send*`、トピックの既定のポリシーの `SNS:Publish`)。`Resource` と `NotResource` は区別して当てます (ARN の前方一致 `arn:aws:sqs:...:result*`)。
+- 同じ部品について、ロールのポリシーに当たる `Deny` が 1 つでもあれば送れません。リソースのポリシーの `Deny` は読みません (届く側に倒す)。
+- **条件 (`Condition`) は読みません。** アイデンティティのポリシーの条件付きの `Allow` は、許すと読みます。条件付きの `Deny` は、拒否しないと読みます。どちらも `// note:` を残します。届く側に倒す規則です。
+
+**中身の分からない管理ポリシー:** AWS 管理ポリシーの中身は state にありません。中身の分からないポリシーを「すべての送信を許す」と読むと、Lambda にほぼ必ず付く `AWSLambdaSQSQueueExecutionRole` のために、どの関数もすべてのチャネルの送り手になります ([S3b の例](#s3b-の例) の「管理ポリシーの表なし」)。そこで、よく使う 5 つの管理ポリシーは、送信に関わる文をコードの表に持ちます。表は [AWS Managed Policy Reference](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/) の各ページを 2026-12-06 に読んで作りました。
+
+| 管理ポリシー | 送信に関わる文 |
+|---|---|
+| `AWSLambdaSQSQueueExecutionRole` (v1) | なし (受信、削除、属性の取得、ログ) |
+| `AWSLambdaBasicExecutionRole` (v1) | なし (ログ) |
+| `AWSLambdaVPCAccessExecutionRole` (v3) | なし (ログ、ネットワークインターフェース) |
+| `AmazonSQSFullAccess` (v1) | `sqs:*` を `*` に許す |
+| `AmazonSNSFullAccess` (v2) | `sns:*` を `*` に許す |
+
+表にない管理ポリシーは、すべての送信を許すと読み、`// note:` を残します。顧客管理のポリシー (`aws_iam_policy`) は state の中身を読みます。
+
+**リソースのポリシーのプリンシパル:**
+
+| プリンシパル | 読み |
+|---|---|
+| `"*"` か `{"AWS": "*"}`、条件なし | `sendersAll: true` |
+| `"*"`、条件のキーがすべて `aws:SourceArn`、`aws:SourceAccount`、`aws:SourceOrgID`、`aws:SourceOrgPaths`、`aws:SourceOwner` のどれか | 何も足さない。サービスがリソースの代わりに送る場合に限る条件で、その道はサブスクリプションとして読む (推論) |
+| `"*"`、ほかの条件 | `sendersAll: true`。`// note:` を残す (条件を読まない) |
+| 同じアカウントのロールの ARN | そのロールを引き受ける部品を `senders` に足す |
+| 同じアカウントの root | 何も足さない (アイデンティティのポリシーに任せる) |
+| 別のアカウント (root かその中の ARN) | アカウントごとに外部の部品 `Account<ID>` を作り、`senders` に足す。`// note:` を残す |
+| サービス (`Service`) | 何も足さない (サブスクリプションとして読む) |
+
+「サービスに限る条件」の読みは推論です。[confused deputy の文書](https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html) は、これらのキーを、サービスのプリンシパルがリソースの代わりに操作するときに絞る条件として挙げています。`aws:SourceOwner` は SNS の古いキーです ([SNS の文書](https://docs.aws.amazon.com/sns/latest/dg/sns-access-policy-use-cases.html))。トピックの既定のポリシー ([AWS CLI の `get-topic-attributes` の例](https://docs.aws.amazon.com/cli/latest/reference/sns/get-topic-attributes.html) の形) は `{"AWS": "*"}` に `AWS:SourceOwner` の条件を付けたものなので、この規則がなければ、すべてのトピックが `sendersAll` になります ([S3b の例](#s3b-の例) の「`"*"` の条件を読まない」)。
+
+**別のアカウントを外部の部品にする理由:** 別のアカウントの誰かが送れることは、S2a の外部の発信元 (`External<CIDR>`) と同じく、攻撃者が乗っ取れる外の部品として数えます。`sendersAll` と読むと「誰でも送れる」になり、取引先のアカウントを 1 つ乗っ取る必要を数えません。ただし、`sendersAll` と読むチャネルでは、別のアカウントの部品は作りません。誰でも送れるので、乗っ取る部品を足しても答えは変わらないからです (S2c の `allowsAll` のグループが Cloudflare の範囲から外部の発信元を作らないのと同じです)。
+
+**受け手:** キューの受け手は、Lambda のイベントソースマッピングの関数です。トピックの受け手は、サブスクリプションのうち、プロトコルが `sqs` と `lambda` で、先が state のキューか関数のものです。ほかのサブスクリプション (`https`、`email` など) は state の外に配るので、`// note:` だけを残します。
+
+**限界:**
+
+- キューをポーリングで読む部品 (インスタンス、コンテナ) は、state から見えません。IAM の `sqs:ReceiveMessage` を受け手と読むと、`AWSLambdaSQSQueueExecutionRole` が `*` に受信を許すので、その関数がすべてのキューの受け手になります ([S3b の例](#s3b-の例) の「受信の権限も受け手と読む」)。そう読まず、受け手のないキューには `// note:` を残します。手で書く側は、受け手をモデルに足せます。
+- 受け手のないキュー (`deliversTo: []`) は、S3a の規則でチャネルではないので、標的にすると `not decided (the target attaches to no network)` です。受け手のない空のロールを書けば判定できますが、ロールの `needs` は 1 以上なので `RoleUnderfilled` になります。
+- 権限の境界 (permissions boundary)、SCP、セッションポリシー、`sts:AssumeRole` の連鎖、KMS の鍵のポリシーは読みません。どれも送れる者を減らす側か、別の段の認証情報の話です。
+- どの部品も引き受けないロールが送れるときは、`// note:` だけを残します (CI など、state の外の誰かが引き受ける)。
+- サービスが送る道は、SNS のサブスクリプションだけを読みます。S3 のイベント通知、EventBridge の規則、Lambda の非同期呼び出しの送り先 (destination)、キューのデッドレターキュー (redrive) は読みません。届かない側の限界です。`aws:SourceArn` の条件付きの `"*"` は、指すリソースが state にあってもなくても、送れる者に数えません。そのリソースから送る道は、この限界に入ります。
+- 無効なイベントソースマッピング (`enabled` が偽) は、受け手に数えず、`// note:` を残します。C2 が無効なロードバランサーをロールにしないのと同じです。
+
+### S3b の生成
+
+| state | 生成 |
+|---|---|
+| `aws_sqs_queue`、`aws_sns_topic` | `Component`。`type` は `"queue"` と `"topic"`、`in` は ARN のリージョン。`senders` (名前の順) か `sendersAll: true`、`deliversTo`、トピックの受け手なら `fulfils`、`terraform` の順に書く |
+| 受け手のあるチャネル | 受け手のロール `<チャネルの名前>Readers` (`label` は `"<アドレス> (readers)"`、`needs: 1`、`terraform` なし)。C2 のゾーンの `Edge` と同じ形。チャネルの `deliversTo` はこのロール 1 つ、受け手は `fulfils` で入る |
+| 受け手のないキュー | `deliversTo: []` と `// note:` |
+| `aws_lambda_function` | 組み込みの `Lambda`。`in` は ARN のリージョン。`vpc_config` があれば、`attaches` にそのサブネット (並びのまま)、`guardedBy` にそのグループ (名前の順) |
+| 別のアカウント | `const Account<ID>: Component = { label: "arn:aws:iam::<ID>:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }`。S2a の外部の発信元と同じ形 |
+| `aws_iam_*`、`aws_sqs_queue_policy`、`aws_sns_topic_policy`、`aws_sns_topic_subscription`、`aws_lambda_event_source_mapping` | 宣言にはせず、上の読みに使う。`// not modeled:` から外す |
+
+**ほかに何もない state:** キュー、トピック、関数、IAM だけの state でも書けるよう、S3b は次を書きます。
+
+- チャネルと関数の ARN のリージョンを、ほかのリージョンと同じく宣言します (`const ApNortheast1: Region = { label: "ap-northeast-1" }`)。
+- 別のアカウントの部品があれば、`Internet` を宣言します (S2c の規則と同じ。インターネットに付く部品がなくても書く)。
+- 関数があれば、`aws` の import に `Lambda` を足します。import の行がなければ、`import { Lambda } from "aws"` を書きます。
+- `vpc_config` のサブネットが state にないときは、`attaches` から除き、既存の参照の `// note:` (`vpc_config.subnet_ids <ID> is not in the state`) を残します。グループが 1 つでも state にないときは、S2a と同じく `guardedBy` を書かず、S2a の文の `// note:` を残します。
+
+**並び:** チャネル (state の順)、受け手のロール (チャネルの順)、関数 (state の順)、別のアカウント (ID の順) を、ほかの宣言のあとに書きます。S3b の `// note:` は、ほかの `// note:` のあと、`// not modeled:` の前に、名指すリソースの state の順に並べ、別のアカウントのメモを最後にします。
+
+**メモの文:** [q_import.py](../prototype/terraform/q_import.py) の文のとおりです。
+
+### S3a への追加
+
+<!-- constrained-by #s3a-で解釈した点 -->
+
+S3a は、標的のメンバーがどれも網に付かず (`attaches` が空)、チャネルでもないとき、`not decided (the target attaches to no network)` にします。S3b では、VPC の外の Lambda がこれに当たります。網に付かず、メッセージでだけ届く部品です。
+
+そこで、標的のメンバーが**どれかのチャネルの `deliversTo` のロールのメンバー**であるときも、この理由で `not decided` にしません。配られた受け手は乗っ取れるので、判定できます。試作の `compromise_proto.py` はこの `not decided` を持たない (Rust の解釈) ので、試作の変更はありません。
+
+一時的に当てて確かめました。`scripts/snap.sh` の既存の 1228 個の出力は 1 バイトも変わらず、全テストが通ります。変わるのは、[S3b の例](#s3b-の例) の網に付かない 5 つの関数の判定だけです。
+
+### S3b の食い違いの検査
+
+<!-- constrained-by #食い違いの検査 -->
+
+S2a と同じく、モデルが `resistsCompromise` を 1 つでも持つときだけ比べます。
+
+- チャネルの `senders` と `sendersAll`。部品は `terraform` のアドレス、別のアカウントは `label` で比べます。
+- チャネルの `deliversTo` は、受け手のロールのメンバーのアドレスの集合で比べます。受け手のロール自身と、メンバーの `fulfils` は別に比べません。1 つの書き換えに診断を 1 つにするためです。
+- 関数の `attaches` と `guardedBy` は、インスタンスと同じく既存の比べ方で比べます。
+- state にない部品 (それ自身が `DriftMissing`) は、`senders` と受け手から除いて比べます (S2c と同じ)。
+
+[qsecure.tfstate.json](../prototype/terraform/qsecure.tfstate.json) と、[S3b の例](#s3b-の例) のモデルで確かめる表です。
+
+| state の書き換え | 診断 |
+|---|---|
+| `aws_iam_role_policy.app_send` を消し、ロールの `inline_policy` からも消す | `DriftMismatch` 1 つ (`SqsQueueJobs` の `senders`) |
+| `aws_instance.app["a"]` の `iam_instance_profile` を空にする | `DriftMismatch` 1 つ (`SqsQueueJobs` の `senders`) |
+| `aws_sqs_queue_policy.open` を消し、キューの `policy` を空にする | `DriftMismatch` 1 つ (`SqsQueueOpen` の `sendersAll`) |
+| `aws_lambda_event_source_mapping.worker_jobs` を消す | `DriftMismatch` 1 つ (`SqsQueueJobs` の `deliversTo`) |
+| トピック `orders` からキュー `jobs` へのサブスクリプションを足す | `DriftMismatch` 1 つ (`SnsTopicOrders` の `deliversTo`) |
+| `aws_lambda_function.worker` を消す | `DriftMissing` 1 つ。`jobs` の受け手と `results` の `senders` は、それを除いて比べる |
+| モデルから `resistsCompromise` を除き、上のどれかをする | 消したリソースの `DriftMissing` のほかは診断なし |
+
+この表の診断の数は、実装で確かめました。テストは `crates/infracle-cli/tests/terraform_qsecure.rs` の `every_row_of_the_drift_table_gives_one_finding` と `without_resists_compromise_only_a_removed_resource_is_found` です。
+
+### S3b の例
+
+[qsecure.tf](../prototype/terraform/qsecure.tf) は、[secure.tf](../prototype/terraform/secure.tf) の横に、キュー 6 つ、トピック 1 つ、関数 6 つと IAM を足した構成です。provider (aws 6.75.0) で認証なしに取った本物の `plan` を、[make_qsecure_state.py](../prototype/terraform/make_qsecure_state.py) が apply と refresh の後の state ([qsecure.tfstate.json](../prototype/terraform/qsecure.tfstate.json)) にし、`secure` の state とつなぎます。新しいリソースの ARN は、ポリシーの `Resource` と照らせるよう本物の形 (アカウント `111122223333`) です。`secure` の state は、app、batch、reports の 3 つのインスタンスにインスタンスプロファイルを付けることだけを変えました。ネットワークは変わりません。
+
+- **ALB → app → `jobs` → `worker`:** app のロールが `jobs` に送れ、VPC の中の `worker` が読みます。`worker` は `sqs:Send*` で `result*` に送れます。
+- **パートナー → batch → `orders` → `audit`、`notifier`、https:** batch のロールは顧客管理のポリシーで `orders` に発行できます。`audit` のポリシーは `"*"` に `aws:SourceArn` の条件を付けたもの、`notifier` は VPC の外の関数で `results` に送れます。
+- **reports:** `sqs:*` を `*` に許し、`jobs` への送信だけを `Deny` します。
+- **`open`:** 条件のない `{"AWS": "*"}`。読み手は `intake`。
+- **`partner_in`:** 別のアカウント `444455556666` の root が送れます。読み手は `partner_sync`。
+- **`orphan`:** ポリシーも受け手もありません。
+- **`reporter`:** 表にない管理ポリシー (`CloudWatchLambdaInsightsExecutionRolePolicy`) を付けています。
+- **`ci`:** どの部品も引き受けないロールで、`AmazonSQSFullAccess` と `orders` への発行を持ちます。
+
+期待する出力は [qsecure.expected.infra](../prototype/terraform/qsecure.expected.infra) です。生成する部分は次のとおりです (一部)。
+
+```text
+const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }
+const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }
+const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], terraform: "aws_sqs_queue.jobs" }
+const SqsQueueOpen: Component = { label: "aws_sqs_queue.open", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueOpenReaders], terraform: "aws_sqs_queue.open" }
+const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], terraform: "aws_sqs_queue.partner_in" }
+const SqsQueueJobsReaders: Role = { label: "aws_sqs_queue.jobs (readers)", needs: 1 }
+const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], terraform: "aws_lambda_function.worker" }
+const LambdaFunctionNotifier: Lambda = { label: "aws_lambda_function.notifier", in: ApNortheast1, fulfils: [SnsTopicOrdersReaders], terraform: "aws_lambda_function.notifier" }
+const Account444455556666: Component = { label: "arn:aws:iam::444455556666:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }
+```
+
+[qsecure.intent.infra](../prototype/terraform/qsecure.intent.infra) は、`secure` の 3 つの検査と、関数とキューへの 7 つの検査を持ちます。期待する出力を、[S3a への追加](#s3a-への追加) を一時的に当てた `infracle compromise` (`1fabc35`) に通した答えです。比べるために、次の 4 つも通しました。
+
+- S3a のままの `compromise` (追加を当てない)
+- 管理ポリシーの表を持たず、AWS 管理ポリシーをすべて「すべての送信を許す」と読んだもの
+- `"*"` の条件を読まず、どれも `sendersAll` と読んだもの
+- IAM の `sqs:ReceiveMessage` を持つ部品も受け手と読んだもの
+
+集合は大きさ 2 以下のものを書き、残りは数だけ書きます。`App` は `InstanceAppA` か `InstanceAppC` のどちらか、`Partner` は `External198_51_100_0_24`、ほかは宣言の名前の `Instance` と `LambdaFunction` を除いたものです。最後の列は、表の `AWSLambdaSQSQueueExecutionRole` に受信の文を足し、受け手になるインスタンスの行にも `fulfils` を書いて取りました。S3b の列の多くの集合に `Reporter` が入るのは、`reporter` に表にない管理ポリシーを付けたため (すべての送信を許すと読む) です。
+
+| 検査 | S3b | S3a のまま | 管理ポリシーの表なし | `"*"` の条件を読まない | 受信の権限も受け手と読む |
+|---|---|---|---|---|---|
+| `DbInstanceOrders, 1` | unmet {App} | 同じ | 同じ | 同じ | unmet {App}、{Reports} |
+| `DbInstanceOrders, 1` `.from(Cidr192_168_0_0_16)` | met | 同じ | 同じ | 同じ | unmet {Reports}、{App, Worker} |
+| `InstanceBatch, 1` | unmet {Partner} | 同じ | 同じ | 同じ | 同じ |
+| `LambdaFunctionWorker, 1` | unmet {App} | 同じ | 同じ | unmet {App} と {Notifier, Reporter} | unmet {} |
+| `LambdaFunctionReporter, 1` | met {App, Reports}、{App, Worker} ほか大きさ 3 が 2 つ | not decided | S3b と同じ | unmet {Notifier} | unmet {} |
+| `LambdaFunctionAuditor, 1` | met {Partner, Batch}、{App, Reports} ほか 2 つ | not decided | met、大きさ 2 に {App, Worker} が加わる | unmet {} | unmet {Reports}、{Reporter}、{Partner, Batch} |
+| `LambdaFunctionNotifier, 1` | met {Partner, Batch} ほか大きさ 3 が 4 つ | not decided | met、{App, Worker} が加わる | unmet {} | unmet {Reporter}、{Partner, Batch} |
+| `LambdaFunctionIntake, 0` | unmet {} | not decided | unmet {} | unmet {} | unmet {} |
+| `LambdaFunctionPartnerSync, 0` | met {Account444455556666} ほか 5 つ | not decided | met、{App, Worker} が加わる | met、{Notifier, Reporter} が加わる | met {Account444455556666}、{Reports}、{Reporter} |
+| `SqsQueueOrphan, 1` | not decided | not decided | not decided | not decided | unmet {Reports}、{Reporter} |
+
+- **API を 1 台乗っ取れば、worker の関数に届きます。** worker は受信の規則を何も持ちませんが、`jobs` から配られます。S2a までの生成は関数もキューも書かない (`// not modeled:`) ので、この道は見えませんでした。
+- **誰でも入れられる `open` の読み手には、何も乗っ取らずに届きます** (`{}`)。オンプレミスからの検査が `met` になるのも、このキューのためです。S2a のサンプルでは、起点からどの部品にも接続できないので `not decided (the origin reaches no component)` でした。S3a の規則では、起点から入れられるチャネルがあれば判定します。
+- **別のアカウントの 1 つを乗っ取れば、`partner_sync` に届きます** ({Account444455556666})。
+- **網に付かない関数を足場にする道も数えます。** パートナーと batch を乗っ取ると、トピックから `notifier` に配られ、`notifier` を乗っ取れば `results` に送れて `reporter` に届きます ({Partner, Batch, Notifier})。[S3a への追加](#s3a-への追加) がなければ、網に付かない 5 つの関数は判定されません。
+- **表のない読みと条件を読まない読みは、答えを広げすぎます。** 表がなければ、`worker` の実行ロールの管理ポリシーのために、`worker` がすべてのチャネルに送れることになります。条件を読まなければ、トピックの既定のポリシーと `audit` のポリシーが `sendersAll` になり、`notifier` と `auditor` に何も乗っ取らずに届くと答えます。受信の権限を受け手と読めば、実行ロールの管理ポリシーのために `worker` と `reporter` がすべてのキューの受け手になり、誰でも入れられる `open` から `{}` で届くと答えます。`sqs:*` を持つ `reports` も受け手になり、注文 DB に `reports` 1 台で届くと答えます。どれも、state の実際の構成にない道です。
+- 警告は、`InstanceMetrics` の `OrphanComponent` と `Unguarded`、`External198_51_100_0_24` と `Account444455556666` の `Unguarded` です。
+
+**既存の出力:** 既存の state にはキュー、トピック、Lambda、IAM のリソースが 1 つもないので、生成の出力は変わりません。S3a への追加も、既存の出力を変えません ([S3a への追加](#s3a-への追加))。
 
 ## 段階
 
@@ -641,7 +819,7 @@ S3 が読む権限は、チャネルにメッセージを入れる権限だけ�
 2. **S2a (実装済み):** AWS の生成と食い違いの検査 ([S2a: AWS からの生成](#s2a-aws-からの生成))。`keepsSource`、起点から何にも届かないときの `not decided`、`allows` に名指しされた部品の `OrphanComponent` の除外。サンプルは `samples/terraform-secure/` です。S1 への追加のテストは `crates/infracle-cli/tests/compromise.rs` で、試作の `keepsSource` の 4 つの変形を試作の出力と照らします。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_secure.rs` で、`secure.expected.infra` との一致、例の 3 つの判定、発信元の規則と `guardedBy` とリスナーの場合ごとの state の書き換え、食い違いの表の行ごとの診断を確かめます。
 3. **S2b (実装済み):** GCP の生成と食い違いの検査 ([S2b: GCP からの生成](#s2b-gcp-からの生成))。言語に `passthrough` を足します。試作の oracle (`crates/infracle-cli/tests/oracle/compromise.txt`) には、試作の変形の 3 行 (`variant NLB keepsSource, batch allows the NLB's subnet` と `variant passthrough` の 2 つ) が加わります。サンプルは `samples/terraform-gcp-secure/` です。`passthrough` のテストは `crates/infracle-cli/tests/compromise.rs` で、3 つの変形を試作の出力と照らし、中継が自分では発信元にならないこと (`Internet` からも、横からも) と連鎖を確かめます。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_gsecure.rs` で、`gsecure.expected.infra` との一致、例の 5 つの判定、fixture が通らない場合ごとの state の書き換え (行は `gfw_import.py` の出力から取った)、食い違いの表の行ごとの診断、AWS と GCP を合わせた state を確かめます。gshop と edge の生成は、`scripts/gen-oracle.sh` が `gfw_import.py` で作る oracle (`crates/infracle-cli/tests/oracle/terraform/gshop.gfw_import.txt`、`edge.gfw_import.txt`) と照らします。
 4. **S2c (実装済み):** Cloudflare の生成と食い違いの検査 ([S2c: Cloudflare からの生成](#s2c-cloudflare-からの生成))。ゾーンからオリジンへの中継、プロキシしないロードバランサー、Cloudflare の IP の範囲を許すオリジンの規則。言語への追加はありません。サンプルは `samples/terraform-cloudflare-secure/` です。テストは `crates/infracle-cli/tests/terraform_cfsecure.rs` で、`cfsecure.expected.infra` との一致、例の 5 つの判定、ゾーンの中継と範囲の読みの場合ごとの state の書き換え (ほかにインターネットに付く部品がない state を含む)、食い違いの表の行ごとの診断を確かめます。
-5. **S3:** メッセージを通る道 ([S3: メッセージを通る道](#s3-メッセージを通る道))。キューとトピックを、権限で入り、受け手に配る中継として加えます。S3a は実装済みです ([S3a で解釈した点](#s3a-で解釈した点))。テストは `crates/infracle-cli/tests/channels.rs` で、試作の S3 の 8 つの変形を試作の出力 (`crates/infracle-cli/tests/oracle/compromise.txt` に 8 行が加わります) と照らし、チャネルを標的にする場合、中継が送らないこと、各診断を確かめます。閉包の単調さは `crates/infracle-core/src/compromise.rs` の単体テストが確かめます。サンプルは `samples/compromise/queue.infra` です。S3b、S3c は未実装です。
+5. **S3:** メッセージを通る道 ([S3: メッセージを通る道](#s3-メッセージを通る道))。キューとトピックを、権限で入り、受け手に配る中継として加えます。S3a は実装済みです ([S3a で解釈した点](#s3a-で解釈した点))。テストは `crates/infracle-cli/tests/channels.rs` で、試作の S3 の 8 つの変形を試作の出力 (`crates/infracle-cli/tests/oracle/compromise.txt` に 8 行が加わります) と照らし、チャネルを標的にする場合、中継が送らないこと、各診断を確かめます。閉包の単調さは `crates/infracle-core/src/compromise.rs` の単体テストが確かめます。サンプルは `samples/compromise/queue.infra` です。S3b は実装済みです ([S3b: AWS からの生成](#s3b-aws-からの生成)、[S3b で解釈した点](#s3b-で解釈した点))。サンプルは `samples/terraform-queue-secure/` で、テストは `crates/infracle-cli/tests/terraform_qsecure.rs` です。`qsecure.expected.infra` と `qalone.expected.infra` との一致、例の 10 の判定、IAM の読み方の場合ごとの state の書き換え (行は `q_import.py` の出力から取った)、食い違いの表の行ごとの診断を確かめます。S3c は未実装です。
 6. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、チャネル以外の認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
 
 ### S1 で解釈した点
@@ -774,3 +952,24 @@ S1 と同じく、決めていない点は届くと数える側で読みまし�
 - **チャネルが自分自身に送る:** 乗っ取ったチャネル (`compromisable: true`) は自分には送りません (試作と同じ)。
 - **経路のホップのチャネル:** 妨げません。チャネルが `attaches` を持ち経路のホップになっても、接続の標的にならないだけです。
 - **`OrphanComponent`:** `deliversTo` を持つ部品と、`senders` に名指しされた部品は、ロールのメンバーでなくても `OrphanComponent` になりません。ファイアウォールの `allows` に名指しされた部品と同じ扱いです。
+- **配られる受け手が網に付かないとき:** どれかのチャネルの `deliversTo` のロールのメンバーである部品も、標的にして `the target attaches to no network` にしません ([S3a への追加](#s3a-への追加))。チャネルでもなく、そのメンバーでもなく、網に付かない部品は、これまでどおり `not decided` です。
+
+### S3b で解釈した点
+
+<!-- constrained-by #s3b-の生成 -->
+<!-- constrained-by #s3b-の食い違いの検査 -->
+<!-- constrained-by #aws-の権限の読み方 -->
+
+S1 と同じく、決めていない点は届く側で読みました。生成の文と並びは、[q_import.py](../prototype/terraform/q_import.py) に合わせました。試作と違う点は、そう書きます。
+
+- **JSON でないポリシー:** 試作は止まります。この実装は、文がないものとして読み、`// note: <where>: the policy is not JSON; it is not read` を残します。`<where>` は、インラインのポリシーなら `<ロールのアドレス> (<名前>)`、顧客管理のポリシーとリソースのポリシーなら、そのリソースのアドレスです。
+- **state にないロール:** 試作は止まります。この実装は、インスタンスプロファイルの `role` が state にないロールなら、そのインスタンスをロールを引き受ける部品に数えません。関数の `role` が state にないロールを指すときも同じです。
+- **引き受ける部品の数え方:** プロファイルは名前で、ロールは `name` で引きます。同じ名前が 2 つあれば state の後のものです。
+- **`Condition`:** 空の `Condition` (`{}`) も、条件ありと読みます。キーは小文字にし、`// note:` には名前の順に書きます。
+- **ワイルドカード:** `*` と `?` だけです (`[` は文字のまま)。IAM に文字クラスはありません。試作は Python の `fnmatch` で、`[seq]` を文字クラスと読みます。ARN と動作の名前に `[` はないので、`[` を含むパターンのほかは同じです。
+- **ARN が決まらないとき:** キュー、トピック、関数に `arn` がなければ ``<アドレス>: the state has no `arn` ``、リージョンかアカウントを持たなければ ``<アドレス>: the ARN `<ARN>` does not name a region and an account`` で、`import` と `drift` は止まります。
+- **関数の `guardedBy` の比べ方:** インスタンスと同じく、`vpc_config` を持たない関数も、グループのない部品として比べます。
+- **`sendersAll` のチャネルが名を挙げる別のアカウント:** 部品を作らず、`// note:` も残しません ([AWS の権限の読み方](#aws-の権限の読み方) の「別のアカウントを外部の部品にする理由」)。設計の表はこの場合を決めていなかったので、S2c の `allowsAll` と Cloudflare の範囲の規則に合わせました。試作も同じに直しました。
+- **`senders` を書かないチャネル:** 食い違いの検査は、誰でも入れられるもの (`sendersAll: true`) と読みます。S3 の規則と同じです。
+- **`senders` のロール:** 食い違いの検査は、ロールのメンバーを部品として比べます。
+- **診断の数:** 1 つの宣言に 1 つです。`senders` と `deliversTo` が両方違えば、1 つの診断に `; ` でつなぎます。`sendersAll` が違うときは、`senders` を比べません (`allowsAll` と `allows` と同じ)。

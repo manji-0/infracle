@@ -1,0 +1,13 @@
+// expect: resistsCompromise(DbInstanceOrders, 1) from Internet unmet; resistsCompromise(DbInstanceOrders, 1) from Cidr192_168_0_0_16 met; resistsCompromise(InstanceBatch, 1) from Internet unmet; resistsCompromise(LambdaFunctionWorker, 1) from Internet unmet; resistsCompromise(LambdaFunctionReporter, 1) from Internet met; resistsCompromise(LambdaFunctionAuditor, 1) from Internet met; resistsCompromise(LambdaFunctionNotifier, 1) from Internet met; resistsCompromise(LambdaFunctionIntake, 0) from Internet unmet; resistsCompromise(LambdaFunctionPartnerSync, 0) from Internet met; resistsCompromise(SqsQueueOrphan, 1) from Internet notdecided
+// The hand-written part of the model of qsecure.tfstate.json (docs/compromise.md, S3b の例):
+// infracle import terraform prototype/terraform/qsecure.tfstate.json writes the rest.
+resistsCompromise(DbInstanceOrders, 1)
+resistsCompromise(DbInstanceOrders, 1).from(Cidr192_168_0_0_16)
+resistsCompromise(InstanceBatch, 1)
+resistsCompromise(LambdaFunctionWorker, 1)
+resistsCompromise(LambdaFunctionReporter, 1)
+resistsCompromise(LambdaFunctionAuditor, 1)
+resistsCompromise(LambdaFunctionNotifier, 1)
+resistsCompromise(LambdaFunctionIntake, 0)
+resistsCompromise(LambdaFunctionPartnerSync, 0)
+resistsCompromise(SqsQueueOrphan, 1)

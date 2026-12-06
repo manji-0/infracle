@@ -165,6 +165,22 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     ignored("cloudflare_load_balancer_monitor"),
     declares("cloudflare_dns_record", cloudflare::dns_record),
     declares("cloudflare_r2_bucket", cloudflare::r2_bucket),
+    // ---- queues, topics and functions (docs/compromise.md, S3b) ----
+    // A channel, a function and what reads them are written together, once every mapping has
+    // declared what it declares (channels.rs); the IAM resources and the policies are read for
+    // who may send. `aws_lambda_permission` is not read: it stays not modeled.
+    folded("aws_sqs_queue"),
+    folded("aws_sqs_queue_policy"),
+    folded("aws_sns_topic"),
+    folded("aws_sns_topic_policy"),
+    folded("aws_sns_topic_subscription"),
+    folded("aws_lambda_function"),
+    folded("aws_lambda_event_source_mapping"),
+    folded("aws_iam_role"),
+    folded("aws_iam_role_policy"),
+    folded("aws_iam_role_policy_attachment"),
+    folded("aws_iam_policy"),
+    folded("aws_iam_instance_profile"),
 ];
 
 pub(super) fn mapping_of(tf_type: &str) -> Option<&'static Mapping> {

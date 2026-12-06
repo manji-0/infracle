@@ -7,11 +7,13 @@
 //! what a state says.
 
 mod build;
+mod channels;
 mod cloudflare;
 mod drift;
 mod gcp;
 mod gcp_security;
 mod hybrid;
+mod iam;
 mod registry;
 mod render;
 mod security;
