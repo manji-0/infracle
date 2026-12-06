@@ -31,6 +31,10 @@
 | P12 | 利用者モジュールの `import` (ライブラリの `export interface`) | P6 | `crates/infracle-core/src/resolve/`, `crates/infracle-cli/`, `samples/library/`, `docs/import.md` |
 | P13 | 最小カットセットを BDD から取り出す | P4, F2 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-core/src/bdd.rs`, `proofs/lean/`, `docs/formal.md` |
 | P14 | モデルの境界と変種の共有 | P5, P12 | `crates/infracle-cli/src/load.rs`, `crates/infracle-lsp/src/workspace.rs`, `docs/cli-reference.md` |
+| P15 | 侵害耐性の Cloudflare からの生成 (S2c) | S2b, C2 | `crates/infracle-core/src/terraform/`, `docs/compromise.md`, `docs/cloudflare.md`, `samples/` |
+| P16 | キューとトピックの生成 (S3b は AWS、S3c は GCP) | S3a, S2a, S2b | `crates/infracle-core/src/terraform/`, `docs/compromise.md`, `samples/` |
+| P17 | 既存のサンプルをネットワークの層で書き換える (N3) | N1 | `samples/network/`, `docs/network.md` |
+| P18 | 言語サーバーから分析を呼ぶ | P5 | `crates/infracle-lsp/`, `docs/lsp.md` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -102,7 +106,7 @@ pub enum Gate {
 
 ## P5 図と LSP
 
-- [ ] 依存: P1 のマージ
+- [x] 依存: P1 のマージ
 - [x] 設計 (構成図): [diagram.md](./diagram.md)
 - [x] 設計 (言語サーバー): [lsp.md](./lsp.md)。実装は [P12](#p12-利用者モジュールの-import) の後 (済み)
 - [x] 変更 (構成図): `infracle diagram`。`crates/infracle-emit/`
@@ -153,6 +157,45 @@ pub enum Gate {
 - [x] 段 A: CLI も `MODEL` のあるディレクトリだけを 1 つのモデルとして読む。`MODEL` のないディレクトリは、案内を出して読まない。モデルのディレクトリの下の、自分の `MODEL` を持つディレクトリは別のモデルとし、CLI と言語サーバーが同じ関数 (`model_files`) でファイルを集める ([cli-reference.md](./cli-reference.md#model))。検証: 出力 1040 ファイルが変わらない (`MODEL` のないディレクトリを渡す実行がない)。`MODEL` のない `samples/checkout` と、入れ子の `MODEL` の CLI と言語サーバーのテスト
 - [x] 段 B1: 変種どうしの共有。設計は [variants.md](./variants.md)。もとのモデルを `extends "./x.infra"` で丸ごと受け継ぎ、`override const` で宣言を差し替え、`delete` で宣言と検査を取り除く。取り除いた名前がまだ参照されていれば `DeletedInUse` とし、黙って落とさない。言語サーバーは変種ともとのファイルを 1 つのモデルとして解決し、定義へ移動がもとの宣言に届く。検証: 出力 1040 ファイルが変わらない。`samples/variants/` の 6 つの変種が、手で写した今の変種と、パス、行と列を除いて同じ出力になる (足した宣言が後ろに並ぶ `diagram --view placement` の 3 つだけは、同じ行の並びが違う)。誤りの表の全行のテスト
 - [x] 段 B2: 言語サーバーの、もとのファイルの位置の診断を変種の `extends` の文字列に出すことと、もとのファイルでの名前の変更が、`override` と `delete` に書いた変種まで届くこと。検証: 出力 1196 ファイルが変わらない。`crates/infracle-cli/tests/lsp_variants.rs` の 10 個のテスト (`extends` への診断と、もとのバッファを編集したときの再送、もとの宣言と `override const` と `delete` のどこからでも同じ名前の変更、検査の引数、変種での衝突の拒否、参照の一覧、変種とそのもとの全名前の往復 83 個)。Neovim の確認スクリプトに変種の 5 項目
+
+## P15 侵害耐性の Cloudflare からの生成
+
+<!-- constrained-by ./compromise.md#段階 -->
+<!-- constrained-by ./cloudflare.md#c2-terraform-からの生成 -->
+
+[compromise.md](./compromise.md#段階) の S2c です。S2a (AWS) と S2b (GCP) と同じく、`infracle import terraform` が Cloudflare のリソースから侵害の道を書き、`infracle drift` がそれを比べます。
+
+- [x] 依存: S2b と C2 のマージ
+- [x] 設計: [compromise.md](./compromise.md#s2c-cloudflare-からの生成)。言語への追加はない。ゾーンは `forwardsTo` でプロキシするロードバランサーとレコードのロールに中継する。Cloudflare の IP の範囲はすべての利用者が使うので、その範囲を許す規則は `Internet` を許すと読む (推論。手で書いたモデルで、自分のゾーンだけを許す読みとの違いを確かめた)
+- [x] 準備: fixture `prototype/terraform/cfsecure.tf` (本物の `plan`、`make_cfsecure_state.py` で `gsecure` の state とつなぐ)、試作 `cf_import.py`、期待する出力 `cfsecure.expected.infra` と `cfsecure.intent.infra`。例の 5 つの判定を、S2c の読み、`forwardsTo` のない S2c、自分のゾーンだけの読み、S2c より前の生成で比べた。ゾーンの中継が効くのは `.from(SubnetworkApp)` の検査。既存の state で試作が変えるのは edge の 1 行だけ。食い違いの表は実装で確かめる
+- [x] 変更: 生成と食い違いの検査、サンプル `samples/terraform-cloudflare-secure/`
+- [x] 検証: `scripts/snap.sh` で作業前と比べ、変わったのは `import.edge.out` の 1 行だけ。`terraform_cfsecure.rs` が期待するファイルとの一致、例の判定、食い違いの表の全行を確かめる
+
+## P16 キューとトピックの生成
+
+<!-- constrained-by ./compromise.md#s3-メッセージを通る道 -->
+
+[compromise.md](./compromise.md#s3-メッセージを通る道) の S3b (AWS の SQS、SNS、IAM のポリシー) と S3c (GCP の Pub/Sub と `roles/pubsub.publisher`) です。
+
+- [x] 依存: S3a のマージ
+- [ ] 準備: 本物の `terraform plan` と state を fixture として集める (S3b の方針)
+- [ ] 設計、変更、検証: S3b、S3c の順
+
+## P17 既存のサンプルをネットワークの層で書き換える
+
+<!-- constrained-by ./network.md#段階 -->
+
+[network.md](./network.md#段階) の N3 です。
+
+- [ ] 変更: `samples/metrics/shop.infra` の `EgressA` と `EgressB` を、経路表と接続で書いた版を足す。古い書き方は残す
+
+## P18 言語サーバーから分析を呼ぶ
+
+<!-- constrained-by ./lsp.md -->
+
+[lsp.md](./lsp.md) が「次の段で決める」とした、`verify` や `avail` の結果を言語サーバーから見せる形です。BDD の計算は重いので、打鍵ごとには走らせません。
+
+- [ ] 設計: コマンドで呼ぶか、保存のたびに走らせるか、上限と取り消し
 
 ## P6 プロファイルと組み込みプリセット
 

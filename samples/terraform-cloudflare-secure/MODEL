@@ -1,0 +1,1 @@
+The .infra files of this directory are one model: generated.infra is what `infracle import terraform prototype/terraform/cfsecure.tfstate.json` writes, and intent.infra is the hand-written rest. Tools that read every sample load the directory, not each file.

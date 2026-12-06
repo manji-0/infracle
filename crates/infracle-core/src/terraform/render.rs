@@ -82,6 +82,12 @@ impl Names {
     }
 
     fn of_identity(&self, identity: Identity) -> &str {
+        // The Internet, as a source a firewall allows (docs/compromise.md, S2c).
+        if identity == Identity::Internet {
+            if let Some(name) = &self.internet {
+                return name;
+            }
+        }
         self.by_identity
             .get(&identity)
             .unwrap_or_else(|| panic!("{identity:?} is referenced but not declared"))

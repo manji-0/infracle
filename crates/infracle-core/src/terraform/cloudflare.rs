@@ -441,3 +441,52 @@ fn origin(p: &mut Pass<'_>, owner: &Resource, address: &str, role: &Identity) ->
     });
     Origin::External(host)
 }
+
+/// The zones' `forwardsTo` (docs/compromise.md, S2c の生成): each zone forwards to the roles of
+/// its proxied load balancers, then of its records, each in the order of the state. A role C2
+/// did not make (a disabled load balancer, a record that is not proxied, a host name another
+/// one took) is not forwarded to. Returns the notes, which follow those of S2b.
+pub(super) fn relays(p: &mut Pass<'_>) -> Vec<String> {
+    let ids = p.ids;
+    let mut notes = Vec::new();
+    let mut forwards: Vec<(&Resource, Vec<super::state::Address>)> =
+        ids.of_type(ZONE).iter().map(|z| (*z, Vec::new())).collect();
+    for kind in [LOAD_BALANCER, RECORD] {
+        for r in ids.of_type(kind) {
+            if p.index_of(&r.address).is_none() {
+                continue;
+            }
+            let zone = r
+                .attrs
+                .text("zone_id")
+                .and_then(|id| forwards.iter().position(|(z, _)| z.id() == Some(id)));
+            let Some(zone) = zone else {
+                notes.push(format!(
+                    "{}: its zone is not in the state, so nothing forwards to it through \
+                     Cloudflare; the path through Cloudflare is not modeled",
+                    r.address
+                ));
+                continue;
+            };
+            if kind == LOAD_BALANCER && r.attrs.flag("proxied") != Some(true) {
+                notes.push(format!(
+                    "{}: the load balancer is not proxied; clients connect to its origins \
+                     directly, not through {}",
+                    r.address, forwards[zone].0.address
+                ));
+                continue;
+            }
+            forwards[zone].1.push(r.address.clone());
+        }
+    }
+    for (zone, roles) in forwards {
+        p.compare_relay(zone);
+        if roles.is_empty() {
+            continue;
+        }
+        if let Some(i) = p.index_of(&zone.address) {
+            p.add_fields(i, vec![Field::ForwardsTo(roles)]);
+        }
+    }
+    notes
+}

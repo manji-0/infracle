@@ -193,7 +193,7 @@ ok
 <!-- constrained-by #言語への追加 -->
 <!-- constrained-by ./terraform.md#対応表-t1aws -->
 
-`infracle import terraform` は、AWS のセキュリティグループとロードバランサーの転送先を、この文書の言語で書きます。`infracle drift` は、`resistsCompromise` を持つモデルについてだけ、それを比べます。GCP (S2b) と Cloudflare (S2c) は後の段です。
+`infracle import terraform` は、AWS のセキュリティグループとロードバランサーの転送先を、この文書の言語で書きます。`infracle drift` は、`resistsCompromise` を持つモデルについてだけ、それを比べます。GCP は [S2b](#s2b-gcp-からの生成)、Cloudflare は [S2c](#s2c-cloudflare-からの生成) です。
 
 ### 言語と S1 への追加
 
@@ -447,6 +447,129 @@ resistsCompromise(SqlDatabaseInstanceCache, 0) from Internet: unmet  sets: {}
 - `samples/terraform-gcp/generated.infra` と `samples/terraform-edge/generated.infra`: 作り直し、同じ内容になること。2 つのサンプルのほかの出力 (`check`、`avail`、`cuts`、`impact`、`verify`、`paths`、`diagram`) と `drift.gcp.out`、`drift.edge.out` は 1 バイトも変えません。ファイアウォールはどの出力にも現れず、`drift` は `resistsCompromise` のないモデルではセキュリティを比べないからです。
 - ほかの出力は 1 バイトも変えません。
 
+## S2c: Cloudflare からの生成
+
+<!-- constrained-by #s2a-aws-からの生成 -->
+<!-- constrained-by #s2b-gcp-からの生成 -->
+<!-- constrained-by ./cloudflare.md#c2-terraform-からの生成 -->
+
+`infracle import terraform` は、Cloudflare のゾーンからオリジンへの中継と、Cloudflare の IP の範囲を許すオリジンの規則を、この文書の言語で書きます。言語には何も足しません。S1 の `forwardsTo` と、S2a、S2b の発信元の規則で書けます。`infracle drift` は、S2a と同じく `resistsCompromise` を持つモデルについてだけ比べます。
+
+生成の規則は、試作 [cf_import.py](../prototype/terraform/cf_import.py) と、本物の `plan` から作った state で確かめました ([S2c の例](#s2c-の例))。生成と食い違いの検査は、`crates/infracle-cli/tests/terraform_cfsecure.rs` が確かめます ([段階](#段階))。
+
+### Cloudflare の読み方
+
+Cloudflare の文書 (2026-12-06 に取得) から、次のとおり読みます。
+
+- **プロキシした要求は、Cloudflare のアドレスから届きます。** オリジンは "will stop receiving traffic from individual visitor IP addresses and instead receive traffic from Cloudflare IP addresses" ([Cloudflare IP addresses](https://developers.cloudflare.com/fundamentals/concepts/cloudflare-ip-addresses/))。オリジンのファイアウォールに見える発信元はゾーンです。そこで、ゾーンは `keepsSource` も `passthrough` も持たない、ふつうの中継にします。
+- **Cloudflare の IP の範囲は、すべての利用者が使います。** 範囲は "shared by all proxied hostnames" です (同じページ)。Business と Enterprise は、ほかの利用者と分け合うアドレスを減らせるだけです ("reduce the number of Cloudflare IPs that their domain shares with other Cloudflare customer domains")。
+- **Cloudflare の証明書による Authenticated Origin Pulls も、利用者を区別しません。** グローバルの設定は "only guarantees that a request is coming from the Cloudflare network" で、利用者の証明書を使うゾーン単位とホスト名単位の設定だけが "exclusive to your account" です ([Authenticated Origin Pulls](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/))。
+
+最後の 2 つから、次のように推論します。文書がこのとおりに書いているわけではありません。**Cloudflare の範囲だけを許すオリジンにも、攻撃者は何も乗っ取らずに届きます。** 攻撃者は自分のゾーンを作り、そのレコードを標的のアドレスに向ければ、Cloudflare の範囲から要求を送れるからです。この文書の「分からないものは届く側に倒す」に従い、Cloudflare の範囲は `Internet` を許すと読みます。範囲を許すことに意味がないとは言いません。経路の分からない攻撃者を減らし、Cloudflare の WAF を通させます。ただし、この検査は WAF を読みません ([範囲に入れないもの](#範囲に入れないもの))。
+
+`Internet` を許す読みには、届く側に倒しきれない所が残ります。`.from` でインターネット以外を起点にした攻撃者と、外向きの通信ができる内部の部品を乗っ取った攻撃者も、Cloudflare を通じて送れます。自分のゾーンの背後にある部品には、この攻撃者もゾーンを通って届くと数えます。ゾーンは `Internet` に付き、起点から経路で届けば中継するからです。数えないのは、自分のゾーンの背後にない部品に、ほかの利用者のゾーンを通って届く道です ([S2c の例](#s2c-の例) の `.from(SubnetworkApp)` の 2 行)。`allowsAll` と読めば数えられますが、インターネットから経路のない内部の部品まで、誰からでも接続できることになり、Cloudflare の範囲とは関係のない道を足してしまいます。
+
+### S2c の生成
+
+| state | 生成 |
+|---|---|
+| `cloudflare_zone` | ゾーンのコンポーネントの `forwardsTo` に、そのゾーンのロードバランサーとプロキシするレコードのロール (C2 が作るもの) を、ロードバランサー、レコードの順、それぞれ state の順に足す |
+| `cloudflare_load_balancer` (`proxied` が真) | 上のとおり、ゾーンの `forwardsTo` に入る |
+| `cloudflare_load_balancer` (`proxied` が真でない) | ゾーンの `forwardsTo` に入れない。ロールは C2 のまま作る (DNS の答えはゾーンに頼る)。`// note:` を残す (利用者はオリジンに直接接続する) |
+| `cloudflare_dns_record` (プロキシしない) | 何も足さない。オリジンに直接接続できるかは、オリジンの `attaches` とファイアウォールで決まる |
+| ロードバランサーかレコードのゾーンが state にない | 中継するゾーンの宣言がないので、`forwardsTo` を書かず、`// note:` を残す (Cloudflare を通る道は見えない)。C2 の参照の `// note:` とは別の文にする |
+
+ゾーンのコンポーネントは `type: "cdn"` (組み込みの `BusinessProxy` と `EnterpriseProxy` も同じ) なので乗っ取りません。`guardedBy` も書きません。誰でもゾーンに要求を送れるからです。
+
+**発信元の規則:** S2a の CIDR の規則 (AWS) と、S2b の `source_ranges` の規則 (GCP) の、`0.0.0.0/0` と `::/0` の次 (S2b では規則 1 の次) に、次の規則を足します。
+
+- Cloudflare の IP の範囲に含まれる CIDR は、`allows` に `Internet` を足し、`// note:` を残します。外部の発信元は作りません。同じ `Firewall` がほかの CIDR で `allowsAll` になるときは、`allowsAll` のままで、`Internet` もメモも足しません。範囲より広い CIDR は、`Internet` を足したうえで、残りの規則も照らして和を取ります (S2b のプロキシ専用サブネットと同じ)。
+- この規則で `Internet` を許すときは、生成が `Internet` のネットワークを書きます。S2c より前の生成は、インターネットに付く部品があるときだけ `Internet` を書きました (`build.rs` の `internet`)。S2c は、その条件にこの規則を加えます。
+- 範囲は、[IPv4 の一覧](https://www.cloudflare.com/ips-v4) と [IPv6 の一覧](https://www.cloudflare.com/ips-v6) を 2026-12-06 に取得した次の 22 個です。範囲はめったに変わりませんが、変わったときは、この表とコードの表を同じ commit で直します。
+
+```text
+173.245.48.0/20  103.21.244.0/22  103.22.200.0/22  103.31.4.0/22  141.101.64.0/18
+108.162.192.0/18  190.93.240.0/20  188.114.96.0/20  197.234.240.0/22  198.41.128.0/17
+162.158.0.0/15  104.16.0.0/13  104.24.0.0/14  172.64.0.0/13  131.0.72.0/22
+2400:cb00::/32  2606:4700::/32  2803:f800::/32  2405:b500::/32  2405:8100::/32
+2a06:98c0::/29  2c0f:f248::/32
+```
+
+この規則がなければ、範囲ごとに外部の発信元 `External<CIDR>` (乗っ取れる取引先のサーバー) ができ、「Cloudflare の範囲の 1 台を乗っ取れば届く」と答えてしまいます。
+
+**並び:** `forwardsTo` は `fulfils` と `terraform` の前に書きます (S2a と同じ)。`allows` は名前の順なので、`Internet` は外部の発信元の後ろに並びます。どの規則も参照しなくなった外部の発信元は書きません。範囲より広い CIDR の外部の発信元は残ります。S2c の `// note:` は、ほかの `// note:` のあと、`// not modeled:` の前に、ロードバランサーとレコード (state の順)、規則 (`Firewall` の state の順) の順で並べ、同じ文は 1 つにします。規則のメモは、範囲に含まれる CIDR をまとめて 1 つ、範囲より広い CIDR は 1 つずつです。AWS のグループでは、refresh の後の `ingress` と別のリソースの規則に同じ CIDR が 2 度現れますが、メモには 1 度だけ書きます。
+
+**メモの文:** [cf_import.py](../prototype/terraform/cf_import.py) の文のとおりです。
+
+### S2c の食い違いの検査
+
+<!-- constrained-by #食い違いの検査 -->
+
+S2a と同じく、モデルが `resistsCompromise` を 1 つでも持つときだけ比べます。
+
+- ゾーンの `forwardsTo`。ロールは `terraform` のアドレスで比べます。state にないゾーンの宣言 (それ自身が `DriftMissing`) は比べません。
+- ゾーンの `forwardsTo` は、state がもうロールを作らないもの (プロキシをやめたレコード、無効にしたロードバランサー。どちらも C2 の `DriftKind`) を、比べる前に除きます。S2b の `guardedBy` と同じく、1 つの書き換えに診断を 1 つにするためです。
+- `allows` の要素の `Internet` は、state の側では生成の `Internet` (`Identity::Internet`)、モデルの側では名前が `Internet` で `terraform` のないネットワーク (`drift` が攻撃者の起点として探すもの) で比べます。今の `network_key` は `terraform` も `cidr` もないネットワークを `label` で比べるので、そのままでは一致しません。実装でこの対応を足します。
+
+[cfsecure.tfstate.json](../prototype/terraform/cfsecure.tfstate.json) と、[S2c の例](#s2c-の例) のモデルで確かめる表です。
+
+| state の書き換え | 診断 |
+|---|---|
+| `cloudflare_load_balancer.status` の `proxied` を真にする | `DriftMismatch` 1 つ (`CfZoneShop` の `forwardsTo`) |
+| `cloudflare_load_balancer.www` の `proxied` を偽にする | `DriftMismatch` 1 つ (`CfZoneShop` の `forwardsTo`) |
+| `cloudflare_dns_record.cms` の `proxied` を偽にする | C2 の `DriftKind` 1 つ。`CfZoneShop` の `forwardsTo` は、そのロールを除いて比べるので一致する |
+| `cloudflare_load_balancer.www` の `enabled` を偽にする | C2 の `DriftKind` 1 つ。`forwardsTo` は同じく一致する |
+| `google_compute_firewall.allow_cloudflare` の `source_ranges` を `["198.51.100.0/24"]` にする | `DriftMismatch` 1 つ (`FirewallAllowCloudflare` の `allows`) |
+| `aws_security_group.cf_only` の `ingress` に `0.0.0.0/0` を足す | `DriftMismatch` 1 つ (`SecurityGroupCfOnly` の `allowsAll`) |
+| `aws_vpc_security_group_ingress_rule.cf_wide` を消し、グループの `ingress` からも消す (refresh の後) | `DriftMismatch` 1 つ (`SecurityGroupCfOnly` の `allows`、`External104_16_0_0_12` がなくなる) |
+| `cloudflare_zone.shop` を消す (ロードバランサーとレコードは `zone_id` を持ったまま) | `DriftMissing` 1 つ。`forwardsTo` は比べない |
+| モデルから `resistsCompromise` を除き、上のどれかをする | C2 の診断と、消したリソースの `DriftMissing` のほかは診断なし |
+
+この表の診断の数は設計です。実装の段で、書き換えごとにテストで確かめます。
+
+### S2c の例
+
+<!-- constrained-by #s2c-の生成 -->
+
+[cfsecure.tf](../prototype/terraform/cfsecure.tf) は、[gsecure.tf](../prototype/terraform/gsecure.tf) の GCP の構成の前に Cloudflare を置き、小さな AWS の構成を足します。
+
+- **AWS の CMS サーバー (`aws_instance.cms`):** 公開アドレスを持ち、グループ `cf_only` は Cloudflare の 2 つの IPv4 の範囲と 1 つの IPv6 の範囲だけを許します。別の規則 `cf_wide` は `104.16.0.0/12` を許します。Cloudflare の `104.16.0.0/13` と `104.24.0.0/14` を含み、さらに広い CIDR です。
+- **GCP のポータル (`google_compute_instance.portal`):** `gsecure` のネットワーク `shop` にあり、外部アドレスを持ちます。規則 `allow_cloudflare` は Cloudflare の 2 つの範囲だけを許します。Cloudflare のどのレコードもポータルを指しません。
+- **Cloudflare:** プロキシするロードバランサー `www` (オリジンは GCP のグローバル LB)、プロキシしないロードバランサー `status` とプロキシするレコード `cms` (どちらもオリジンは CMS サーバー)、プロキシしない MX レコード `mail` です。
+
+provider (aws 6.75.0、google 7.46.2、cloudflare 5.30.0) で認証なしに取った本物の `plan` を、[make_cfsecure_state.py](../prototype/terraform/make_cfsecure_state.py) が `gsecure.tfstate.json` とつないで、apply と refresh の後の state ([cfsecure.tfstate.json](../prototype/terraform/cfsecure.tfstate.json)) にします。期待する出力の全体は [cfsecure.expected.infra](../prototype/terraform/cfsecure.expected.infra) で、今の生成の出力に試作を通したものです。変わるのは次の部分です。
+
+```ts
+const CfZoneShop: BusinessProxy = { label: "cloudflare_zone.shop", scope: "global", attaches: [Internet], forwardsTo: [CfLoadBalancerWww, CfDnsRecordCms], fulfils: [CfZoneShopEdge], terraform: "cloudflare_zone.shop" }
+const SecurityGroupCfOnly: Firewall = { label: "aws_security_group.cf_only", allows: [External104_16_0_0_12, Internet], terraform: "aws_security_group.cf_only" }
+const FirewallAllowCloudflare: Firewall = { label: "google_compute_firewall.allow_cloudflare", allows: [Internet], terraform: "google_compute_firewall.allow_cloudflare" }
+const External104_16_0_0_12: Component = { label: "104.16.0.0/12", type: "external", scope: "external", attaches: [Internet], compromisable: true }
+// note: cloudflare_load_balancer.status: the load balancer is not proxied; clients connect to its origins directly, not through cloudflare_zone.shop
+// note: aws_security_group.cf_only: 103.21.244.0/22, 173.245.48.0/20, 2606:4700::/32 are within the IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet
+// note: aws_security_group.cf_only: 104.16.0.0/12 holds IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet as well as what it holds besides
+// note: google_compute_firewall.allow_cloudflare: 162.158.0.0/15, 172.64.0.0/13 are within the IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet
+```
+
+S2c より前の生成は、5 つの範囲をそれぞれ外部の発信元 (`External173_245_48_0_20` など) にします。S2c はそれを書かず、`Internet` を許します。
+
+[cfsecure.intent.infra](../prototype/terraform/cfsecure.intent.infra) は、`gsecure.intent.infra` と同じ `BatchA` を手で書き、5 つの検査を持ちます。期待する出力を `b75ced8` の `infracle compromise` に通した答えです。比べるために、ゾーンの `forwardsTo` を消したもの、2 つの規則の `Internet` を `CfZoneShop` に替えた読み (自分のゾーンだけが送れる)、S2c より前の生成の出力も通しました。
+
+| 検査 | S2c | S2c から `forwardsTo` を消す | 自分のゾーンだけ | S2c より前の生成 |
+|---|---|---|---|---|
+| `resistsCompromise(SqlDatabaseInstanceOrders, 1)` | unmet {InstanceAppA}, {InstanceAppB}, {InstanceBastion}, {InstancePortal} | 左と同じ | unmet {InstanceAppA}, {InstanceAppB}, {InstanceBastion} | unmet 左の 3 つと、{External162_158_0_0_15, InstancePortal}, {External172_64_0_0_13, InstancePortal} |
+| `resistsCompromise(InstanceCms, 0)` | unmet {} | unmet {} | unmet {} | met (最小集合は 4 つの `External`) |
+| `resistsCompromise(InstancePortal, 0)` | unmet {} | unmet {} | met | met |
+| `resistsCompromise(InstanceCms, 0).from(SubnetworkApp)` | unmet {} | met | unmet {} | met |
+| `resistsCompromise(InstancePortal, 0).from(SubnetworkApp)` | met | met | met | met |
+
+- **CMS には、何も乗っ取らずに届きます。** ゾーンはプロキシするレコード `cms` に中継し、グループは Cloudflare の範囲を許すからです。S2c より前の生成は、範囲を乗っ取れる外部の発信元と読み、「外部の 1 台を乗っ取らないと届かない」(`met`) と答えます。これが S2c の直す誤りです。プロキシしない `status` はゾーンの `forwardsTo` に入りませんが、答えは変わりません。
+- **ポータルにも、何も乗っ取らずに届きます。** Cloudflare のどのレコードもポータルを指しませんが、ほかの利用者のゾーンから Cloudflare の範囲で送れるからです。自分のゾーンだけと読むと `met` で、踏み台を乗っ取れば届く ({InstanceBastion}) だけです。
+- **内部の攻撃者には、ゾーンの中継が効きます。** app のサブネットにいる攻撃者は、インターネットに出てゾーンに要求を送れ、ゾーンが CMS に中継します (`{}`)。`forwardsTo` がなければ、この道は見えず `met` です。一方、ポータルには、ほかの利用者のゾーンを通る道を数えないので `met` です ([Cloudflare の読み方](#cloudflare-の読み方) の限界)。
+- **注文 DB には、ポータルからも 1 台で届きます。** ポータルは `shop` のネットワークにあり、Cloud SQL には `guardedBy` がありません。
+- 警告は、`External104_16_0_0_12` と `External198_51_100_0_24` の `Unguarded` と、`SqlDatabaseInstanceCache` の `OrphanComponent` です。
+
+**既存の出力:** 試作を、S2c より前の生成の出力と、`shop`、`secure`、`gshop`、`gsecure`、`hybrid`、`edge` の state に通しました。変わるのは edge だけで、`CfZoneShop` に `forwardsTo: [CfLoadBalancerWww, CfDnsRecordApi]` が加わります。`samples/terraform-edge/generated.infra` にこの行を手で足し、`check`、`avail`、`cuts`、`impact`、`verify` を両方の基底で、`paths` と `diagram` (3 つの見え方) を走らせると、出力も終了コードも足す前と同じでした (`b75ced8`)。ゾーンが自分のエッジを `fulfils` し、そのエッジを `requires` するロールへ中継しても、診断は出ません。実装のあと `scripts/snap.sh` で `b75ced8` と全出力を比べると、変わったのは `import.edge.out` のこの 1 行だけで、`drift.edge.out` も edge のサンプルの出力も同じでした。edge の生成のテストは、`scripts/gen-oracle.sh` が `cf_import.py` で作る oracle (`crates/infracle-cli/tests/oracle/terraform/edge.cf_import.txt`) と照らします。
+
 ## S3: メッセージを通る道
 
 <!-- constrained-by #接続できる条件 -->
@@ -517,7 +640,7 @@ S3 が読む権限は、チャネルにメッセージを入れる権限だけ�
 1. **S1 (実装済み):** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。テストは `crates/infracle-cli/tests/compromise.rs` で、サンプルと 4 つの変形と、試作の `office` モデル (`python3 prototype/compromise_proto.py office`) を、試作の出力 (`crates/infracle-cli/tests/oracle/compromise*.txt`) と照らします。
 2. **S2a (実装済み):** AWS の生成と食い違いの検査 ([S2a: AWS からの生成](#s2a-aws-からの生成))。`keepsSource`、起点から何にも届かないときの `not decided`、`allows` に名指しされた部品の `OrphanComponent` の除外。サンプルは `samples/terraform-secure/` です。S1 への追加のテストは `crates/infracle-cli/tests/compromise.rs` で、試作の `keepsSource` の 4 つの変形を試作の出力と照らします。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_secure.rs` で、`secure.expected.infra` との一致、例の 3 つの判定、発信元の規則と `guardedBy` とリスナーの場合ごとの state の書き換え、食い違いの表の行ごとの診断を確かめます。
 3. **S2b (実装済み):** GCP の生成と食い違いの検査 ([S2b: GCP からの生成](#s2b-gcp-からの生成))。言語に `passthrough` を足します。試作の oracle (`crates/infracle-cli/tests/oracle/compromise.txt`) には、試作の変形の 3 行 (`variant NLB keepsSource, batch allows the NLB's subnet` と `variant passthrough` の 2 つ) が加わります。サンプルは `samples/terraform-gcp-secure/` です。`passthrough` のテストは `crates/infracle-cli/tests/compromise.rs` で、3 つの変形を試作の出力と照らし、中継が自分では発信元にならないこと (`Internet` からも、横からも) と連鎖を確かめます。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_gsecure.rs` で、`gsecure.expected.infra` との一致、例の 5 つの判定、fixture が通らない場合ごとの state の書き換え (行は `gfw_import.py` の出力から取った)、食い違いの表の行ごとの診断、AWS と GCP を合わせた state を確かめます。gshop と edge の生成は、`scripts/gen-oracle.sh` が `gfw_import.py` で作る oracle (`crates/infracle-cli/tests/oracle/terraform/gshop.gfw_import.txt`、`edge.gfw_import.txt`) と照らします。
-4. **S2c:** Cloudflare。ゾーンからオリジンへの中継、プロキシしないレコードとロードバランサーでオリジンが直接見えること、Cloudflare の IP の範囲を許すオリジンの規則。
+4. **S2c (実装済み):** Cloudflare の生成と食い違いの検査 ([S2c: Cloudflare からの生成](#s2c-cloudflare-からの生成))。ゾーンからオリジンへの中継、プロキシしないロードバランサー、Cloudflare の IP の範囲を許すオリジンの規則。言語への追加はありません。サンプルは `samples/terraform-cloudflare-secure/` です。テストは `crates/infracle-cli/tests/terraform_cfsecure.rs` で、`cfsecure.expected.infra` との一致、例の 5 つの判定、ゾーンの中継と範囲の読みの場合ごとの state の書き換え (ほかにインターネットに付く部品がない state を含む)、食い違いの表の行ごとの診断を確かめます。
 5. **S3:** メッセージを通る道 ([S3: メッセージを通る道](#s3-メッセージを通る道))。キューとトピックを、権限で入り、受け手に配る中継として加えます。S3a は実装済みです ([S3a で解釈した点](#s3a-で解釈した点))。テストは `crates/infracle-cli/tests/channels.rs` で、試作の S3 の 8 つの変形を試作の出力 (`crates/infracle-cli/tests/oracle/compromise.txt` に 8 行が加わります) と照らし、チャネルを標的にする場合、中継が送らないこと、各診断を確かめます。閉包の単調さは `crates/infracle-core/src/compromise.rs` の単体テストが確かめます。サンプルは `samples/compromise/queue.infra` です。S3b、S3c は未実装です。
 6. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、チャネル以外の認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
 
@@ -632,6 +755,7 @@ S2a と同じく、決めていない点は届くと数える側で読みまし�
 - GCP の拒否の規則と優先度 (S2b は許可の規則だけで決める)、ネットワークと階層型のファイアウォールポリシー (階層型は組織とフォルダに付き、プロジェクトの state に現れない)。
 - Identity-Aware Proxy の TCP 転送を通る道。IAP はインターネットの利用者を、経路のない内部の VM に中継します。中継先は IAM で決まり、S1 は認証情報と権限を読まないので、この道は見えません。
 - Cloud SQL の承認済みネットワークと Auth Proxy、URL マップのルートアクションの重み付きバックエンドサービス、ターゲットプール。
+- Cloudflare の WAF、レート制限、Access、Authenticated Origin Pulls (S2c)。どれも、オリジンが証明書を確かめるか、要求の中身で決まり、state から読めません。Cloudflare Tunnel も読みません ([cloudflare.md](./cloudflare.md#範囲に入れないもの))。
 
 ### S3a で解釈した点
 

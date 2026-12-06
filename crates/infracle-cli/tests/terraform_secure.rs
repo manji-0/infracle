@@ -523,7 +523,9 @@ fn a_cidr_that_holds_networks_allows_the_widest_of_them() {
         ("10.0.11.7/24", "SubnetPrivateC"),
         // The network T2 wrote a `cidr` for.
         ("192.168.0.0/16", "Cidr192_168_0_0_16"),
-        ("192.0.0.0/2", "Cidr192_168_0_0_16"),
+        // Wider than it, and holding no range of Cloudflare (192.0.0.0/2 holds 197.234.240.0/22,
+        // so S2c adds Internet to it).
+        ("192.160.0.0/11", "Cidr192_168_0_0_16"),
     ] {
         let (line, notes) = probe_inline(ingress(&[cidr], &[], &[], false, &[]));
         assert_eq!(line, probe_line(&format!("allows: [{allows}], ")), "{cidr}");

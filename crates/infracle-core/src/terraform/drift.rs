@@ -360,6 +360,10 @@ impl View {
     }
 }
 
+/// The key of the Internet as a source of `allows`: the generated network has no address, and
+/// the model's is the network named `Internet` with no `terraform` (docs/compromise.md, S2c).
+const INTERNET_KEY: &str = "Internet";
+
 /// How a reference of a firewall, `guardedBy` or `forwardsTo` is compared: the address of a
 /// declaration of a resource, the CIDR of a destination network or of an external source, and
 /// the label the generator gives a part of a role.
@@ -373,6 +377,7 @@ fn identity_key(identity: &Identity) -> String {
         // The label the generator gives it: a model compares a firewall with no address by its
         // label.
         Identity::ImpliedDeny(network) => implied_deny_label(network),
+        Identity::Internet => INTERNET_KEY.to_string(),
         other => format!("{other:?}"),
     }
 }
@@ -609,6 +614,10 @@ impl ModelView<'_> {
     }
 
     fn network_key(&self, id: NetworkId) -> String {
+        // The generated `Internet`, as a source a firewall allows (docs/compromise.md, S2c).
+        if self.internet == Some(id) {
+            return INTERNET_KEY.to_string();
+        }
         let n = self.model.network(id);
         match (&n.terraform, &n.cidr) {
             (Some(t), _) => t.address.clone(),
@@ -947,7 +956,23 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         })
         .map(|t| t.address.clone())
         .collect();
-    let apart: BTreeSet<Address> = &missing | &no_firewall;
+    // The Cloudflare roles of the model whose record or load balancer the state has but makes no
+    // role of (C2's `DriftKind`). A zone's `forwardsTo` is compared without them, so that one
+    // change of the state gives one finding (docs/compromise.md, S2c の食い違いの検査).
+    let no_role: BTreeSet<Address> = tracked
+        .iter()
+        .filter(|t| t.kind == Kind::Role && !missing.contains(&t.address))
+        .filter(|t| {
+            state.get(&t.address).is_some_and(|r| {
+                matches!(
+                    r.tf_type.as_str(),
+                    "cloudflare_dns_record" | "cloudflare_load_balancer"
+                )
+            }) && skeleton.decl(&t.address).is_none()
+        })
+        .map(|t| t.address.clone())
+        .collect();
+    let apart: BTreeSet<Address> = &(&missing | &no_firewall) | &no_role;
 
     let written: BTreeSet<&Address> = tracked.iter().map(|t| &t.address).collect();
     // The resources of a declaring type that no declaration writes. The model cannot name

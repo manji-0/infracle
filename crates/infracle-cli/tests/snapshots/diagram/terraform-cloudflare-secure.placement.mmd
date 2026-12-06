@@ -1,0 +1,65 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      SubnetCms{{"SubnetCms<br/>aws_subnet.cms"}}
+      InstanceCms["InstanceCms<br/>aws_instance.cms"]
+    end
+    VpcCms{{"VpcCms<br/>aws_vpc.cms"}}
+    InternetGatewayCms["InternetGatewayCms<br/>aws_internet_gateway.cms"]
+  end
+  subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1"]
+    subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
+      InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]"]
+      InstanceBastion["InstanceBastion<br/>google_compute_instance.bastion"]
+      InstanceReports["InstanceReports<br/>google_compute_instance.reports"]
+      InstancePortal["InstancePortal<br/>google_compute_instance.portal"]
+      SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)"]
+      BatchA["BatchA<br/>batch (マネージドグループのインスタンス)"]
+    end
+    subgraph AsiaNortheast1B["AsiaNortheast1B<br/>asia-northeast1-b"]
+      InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]"]
+      InstanceMetrics["InstanceMetrics<br/>google_compute_instance.metrics"]
+      SqlDatabaseInstanceCache["SqlDatabaseInstanceCache<br/>google_sql_database_instance.cache"]
+      SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)"]
+    end
+    SubnetworkApp{{"SubnetworkApp<br/>google_compute_subnetwork.app"}}
+    SubnetworkOps{{"SubnetworkOps<br/>google_compute_subnetwork.ops"}}
+    SubnetworkProxy{{"SubnetworkProxy<br/>google_compute_subnetwork.proxy"}}
+    SubnetworkWeb{{"SubnetworkWeb<br/>google_compute_subnetwork.web"}}
+    RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+    ForwardingRuleAdmin["ForwardingRuleAdmin<br/>google_compute_forwarding_rule.admin"]
+    ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  NetworkOps{{"NetworkOps<br/>google_compute_network.ops"}}
+  NetworkShop{{"NetworkShop<br/>google_compute_network.shop"}}
+  BackendServiceApp(["BackendServiceApp<br/>google_compute_backend_service.app<br/>1 of 2"])
+  BackendServiceReports(["BackendServiceReports<br/>google_compute_backend_service.reports<br/>1 of 1"])
+  RegionBackendServiceAdmin(["RegionBackendServiceAdmin<br/>google_compute_region_backend_service.admin<br/>1 of 1"])
+  RegionBackendServiceBatch(["RegionBackendServiceBatch<br/>google_compute_region_backend_service.batch<br/>1 of 1"])
+  GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
+  SqlDatabaseInstanceOrders(["SqlDatabaseInstanceOrders<br/>google_sql_database_instance.orders<br/>failover, 1 of 2"])
+  CfZoneShop["CfZoneShop<br/>cloudflare_zone.shop"]
+  CfZoneShopEdge(["CfZoneShopEdge<br/>cloudflare_zone.shop (edge)<br/>1 of 1"])
+  CfLoadBalancerStatus(["CfLoadBalancerStatus<br/>cloudflare_load_balancer.status<br/>1 of 1"])
+  CfLoadBalancerWww(["CfLoadBalancerWww<br/>cloudflare_load_balancer.www<br/>1 of 1"])
+  CfDnsRecordCms(["CfDnsRecordCms<br/>cloudflare_dns_record.cms<br/>1 of 1"])
+  External104_16_0_0_12["External104_16_0_0_12<br/>104.16.0.0/12"]
+  External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
+  InstanceAppA --> BackendServiceApp
+  InstanceAppB --> BackendServiceApp
+  InstanceReports --> BackendServiceReports
+  InstanceReports --> RegionBackendServiceAdmin
+  BatchA --> RegionBackendServiceBatch
+  SqlDatabaseInstanceOrdersPrimary -->|primary| SqlDatabaseInstanceOrders
+  SqlDatabaseInstanceOrdersStandby --> SqlDatabaseInstanceOrders
+  CfZoneShop --> CfZoneShopEdge
+  InstanceCms --> CfLoadBalancerStatus
+  GlobalForwardingRuleApp --> CfLoadBalancerWww
+  InstanceCms --> CfDnsRecordCms
+  CfLoadBalancerStatus --> CfZoneShopEdge
+  CfLoadBalancerWww --> CfZoneShopEdge
+  CfDnsRecordCms --> CfZoneShopEdge
+  classDef spof stroke:#c00,stroke-width:3px

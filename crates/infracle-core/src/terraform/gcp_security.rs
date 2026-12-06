@@ -10,7 +10,7 @@
 //! name is the last segment of the reference.
 
 use super::build::{Ids, Pass};
-use super::security::{single_host, whole, Block, Networks, Sources};
+use super::security::{single_host, whole, Block, Cloudflare, Networks, Range, Sources};
 use super::skeleton::{Field, Identity, Ty};
 use super::state::{Address, Attrs, Resource};
 use std::collections::BTreeSet;
@@ -283,7 +283,11 @@ fn services_of_url_map<'a>(map: &'a Resource, notes: &mut Vec<String>) -> Vec<Op
 /// Declares the firewalls and the implied denies of the state and writes `guardedBy`,
 /// `forwardsTo` and `passthrough`. Adds the CIDRs of the external sources to `externals`, and
 /// returns the notes, in the order of docs/compromise.md (S2b, 並び).
-pub(super) fn gcp(p: &mut Pass<'_>, externals: &mut BTreeSet<String>) -> Vec<String> {
+pub(super) fn gcp(
+    p: &mut Pass<'_>,
+    externals: &mut BTreeSet<String>,
+    shared: &mut Vec<String>,
+) -> Vec<String> {
     let ids = p.ids;
     let mut notes: Vec<String> = Vec::new();
     let policy_on: BTreeSet<&Address> = ids
@@ -447,9 +451,18 @@ pub(super) fn gcp(p: &mut Pass<'_>, externals: &mut BTreeSet<String>) -> Vec<Str
         let network = network_of(ids, a.text("network"));
         let mut allows_all = false;
         let mut allows: Vec<Identity> = Vec::new();
+        let mut cloudflare = Cloudflare::default();
         for cidr in a.texts("source_ranges") {
             let cidr = single_host(cidr);
             let cidr = cidr.as_str();
+            match cloudflare.read(cidr) {
+                Some(Range::Within) => {
+                    allows.push(Identity::Internet);
+                    continue;
+                }
+                Some(Range::Wider) => allows.push(Identity::Internet),
+                None => {}
+            }
             match sources.of(cidr, &r.address, &mut notes) {
                 Sources::All => allows_all = true,
                 Sources::These(found) => allows.extend(found),
@@ -492,6 +505,9 @@ pub(super) fn gcp(p: &mut Pass<'_>, externals: &mut BTreeSet<String>) -> Vec<Str
                     ));
                 }
             }
+        }
+        if !allows_all {
+            cloudflare.notes(&r.address, shared);
         }
         let fields = if allows_all {
             vec![Field::AllowsAll]

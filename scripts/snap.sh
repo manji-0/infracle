@@ -47,5 +47,6 @@ run drift.gcp drift samples/terraform-gcp prototype/terraform/gshop.tfstate.json
 run drift.edge drift samples/terraform-edge prototype/terraform/edge.tfstate.json
 run drift.secure drift samples/terraform-secure prototype/terraform/secure.tfstate.json
 run drift.gsecure drift samples/terraform-gcp-secure prototype/terraform/gsecure.tfstate.json
+run drift.cfsecure drift samples/terraform-cloudflare-secure prototype/terraform/cfsecure.tfstate.json
 
 ls "$out" | wc -l

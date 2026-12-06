@@ -21,14 +21,17 @@ pub(super) const RULE_TYPES: [&str; 2] = [
 /// and the firewalls, the implied denies, the external sources and the notes, which go last. The
 /// firewalls are AWS's groups, then Google Cloud's rules, each in the order of the state; the
 /// external sources, one per CIDR as written, are shared; the notes of S2a come before those of
-/// S2b.
+/// S2b, and those of S2c (the zones, then the rules that allow Cloudflare's ranges) after.
 pub(super) fn run(p: &mut Pass<'_>) {
     let mut externals: BTreeSet<String> = BTreeSet::new();
-    let mut notes = aws(p, &mut externals);
-    notes.extend(super::gcp_security::gcp(p, &mut externals));
-    if !externals.is_empty() {
+    let mut shared: Vec<String> = Vec::new();
+    let mut notes = aws(p, &mut externals, &mut shared);
+    notes.extend(super::gcp_security::gcp(p, &mut externals, &mut shared));
+    notes.extend(super::cloudflare::relays(p));
+    if !externals.is_empty() || !shared.is_empty() {
         p.use_internet();
     }
+    notes.extend(shared);
     for cidr in externals {
         let base = format!(
             "External{}",
@@ -56,9 +59,13 @@ pub(super) fn run(p: &mut Pass<'_>) {
 }
 
 /// The security groups of AWS (S2a): declares their firewalls and writes `guardedBy`,
-/// `forwardsTo` and `keepsSource`. Adds the CIDRs of the external sources to `externals`, and
-/// returns the notes.
-fn aws(p: &mut Pass<'_>, externals: &mut BTreeSet<String>) -> Vec<String> {
+/// `forwardsTo` and `keepsSource`. Adds the CIDRs of the external sources to `externals` and the
+/// notes of Cloudflare's ranges to `shared`, and returns the other notes.
+fn aws(
+    p: &mut Pass<'_>,
+    externals: &mut BTreeSet<String>,
+    shared: &mut Vec<String>,
+) -> Vec<String> {
     let ids = p.ids;
     let groups: Vec<&Resource> = ids.of_type("aws_security_group").to_vec();
     let by_id: HashMap<&str, &Resource> =
@@ -123,9 +130,18 @@ fn aws(p: &mut Pass<'_>, externals: &mut BTreeSet<String>) -> Vec<String> {
     for g in &groups {
         let mut allows_all = false;
         let mut allows: Vec<Identity> = Vec::new();
+        let mut cloudflare = Cloudflare::default();
         for rule in rules_of(g, p) {
             for cidr in &rule.cidrs {
                 let cidr = &single_host(cidr);
+                match cloudflare.read(cidr) {
+                    Some(Range::Within) => {
+                        allows.push(Identity::Internet);
+                        continue;
+                    }
+                    Some(Range::Wider) => allows.push(Identity::Internet),
+                    None => {}
+                }
                 match networks.sources(cidr, &g.address, &mut notes) {
                     Sources::All => allows_all = true,
                     Sources::These(found) => allows.extend(found),
@@ -160,6 +176,9 @@ fn aws(p: &mut Pass<'_>, externals: &mut BTreeSet<String>) -> Vec<String> {
                     rule.prefix_lists.join(", ")
                 ));
             }
+        }
+        if !allows_all {
+            cloudflare.notes(&g.address, shared);
         }
         let fields = if allows_all {
             vec![Field::AllowsAll]
@@ -355,6 +374,93 @@ fn rules_of(g: &Resource, p: &Pass<'_>) -> Vec<Rule> {
         }
     }
     out
+}
+
+/// Cloudflare's IP ranges (docs/compromise.md, S2c の生成), from
+/// <https://www.cloudflare.com/ips-v4> and <https://www.cloudflare.com/ips-v6>, read 2026-12-06.
+/// The document lists the same 22; change both in one commit.
+const CLOUDFLARE: [&str; 22] = [
+    "173.245.48.0/20",
+    "103.21.244.0/22",
+    "103.22.200.0/22",
+    "103.31.4.0/22",
+    "141.101.64.0/18",
+    "108.162.192.0/18",
+    "190.93.240.0/20",
+    "188.114.96.0/20",
+    "197.234.240.0/22",
+    "198.41.128.0/17",
+    "162.158.0.0/15",
+    "104.16.0.0/13",
+    "104.24.0.0/14",
+    "172.64.0.0/13",
+    "131.0.72.0/22",
+    "2400:cb00::/32",
+    "2606:4700::/32",
+    "2803:f800::/32",
+    "2405:b500::/32",
+    "2405:8100::/32",
+    "2a06:98c0::/29",
+    "2c0f:f248::/32",
+];
+
+/// How a source CIDR stands to Cloudflare's ranges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Range {
+    /// Inside one: it allows `Internet`, and no other rule reads it.
+    Within,
+    /// Holds one and more: it allows `Internet` as well as what the other rules give.
+    Wider,
+}
+
+/// The CIDRs of one firewall that are or hold ranges of Cloudflare, for its notes. Every
+/// Cloudflare customer sends from these ranges, so a rule that allows them allows anyone on the
+/// Internet (docs/compromise.md, Cloudflare の読み方).
+#[derive(Default)]
+pub(super) struct Cloudflare {
+    within: BTreeSet<String>,
+    wider: BTreeSet<String>,
+}
+
+impl Cloudflare {
+    /// How `cidr` (with a length; see [`single_host`]) stands to Cloudflare's ranges, kept for
+    /// the notes. `0.0.0.0/0` and `::/0` allow every source before this rule and are `None`, as
+    /// is a value that is no CIDR block.
+    pub(super) fn read(&mut self, cidr: &str) -> Option<Range> {
+        let net = Block::parse(cidr).filter(|n| n.len != 0)?;
+        let ranges = || CLOUDFLARE.iter().filter_map(|c| Block::parse(c));
+        let range = if ranges().any(|c| net.within(c)) {
+            Range::Within
+        } else if ranges().any(|c| c.within(net)) {
+            Range::Wider
+        } else {
+            return None;
+        };
+        match range {
+            Range::Within => self.within.insert(cidr.to_string()),
+            Range::Wider => self.wider.insert(cidr.to_string()),
+        };
+        Some(range)
+    }
+
+    /// The notes of the firewall `owner`, when it does not allow every source anyway: one for
+    /// the CIDRs inside Cloudflare's ranges, one for each that holds them.
+    pub(super) fn notes(self, owner: &Address, out: &mut Vec<String>) {
+        if !self.within.is_empty() {
+            let verb = if self.within.len() == 1 { "is" } else { "are" };
+            out.push(format!(
+                "{owner}: {} {verb} within the IP ranges of Cloudflare, which every Cloudflare \
+                 customer shares; read as allowing Internet",
+                self.within.into_iter().collect::<Vec<_>>().join(", ")
+            ));
+        }
+        for cidr in self.wider {
+            out.push(format!(
+                "{owner}: {cidr} holds IP ranges of Cloudflare, which every Cloudflare customer \
+                 shares; read as allowing Internet as well as what it holds besides"
+            ));
+        }
+    }
 }
 
 /// What a CIDR of a rule allows.

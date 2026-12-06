@@ -1,0 +1,56 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+    SqlDatabaseInstanceCache["SqlDatabaseInstanceCache<br/>google_sql_database_instance.cache"]
+    CfZoneShop["CfZoneShop<br/>cloudflare_zone.shop"]
+    External104_16_0_0_12["External104_16_0_0_12<br/>104.16.0.0/12"]
+    External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
+  end
+  subgraph VpcCms["VpcCms<br/>aws_vpc.cms"]
+    subgraph SubnetCms["SubnetCms<br/>aws_subnet.cms"]
+      InstanceCms["InstanceCms<br/>aws_instance.cms"]
+    end
+  end
+  InternetGatewayCms["InternetGatewayCms<br/>aws_internet_gateway.cms"]
+  subgraph NetworkOps["NetworkOps<br/>google_compute_network.ops"]
+    subgraph SubnetworkOps["SubnetworkOps<br/>google_compute_subnetwork.ops"]
+    end
+  end
+  subgraph NetworkShop["NetworkShop<br/>google_compute_network.shop"]
+    subgraph SubnetworkApp["SubnetworkApp<br/>google_compute_subnetwork.app"]
+      InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]"]
+      InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]"]
+      InstanceReports["InstanceReports<br/>google_compute_instance.reports"]
+      ForwardingRuleAdmin["ForwardingRuleAdmin<br/>google_compute_forwarding_rule.admin"]
+      ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch"]
+      BatchA["BatchA<br/>batch (マネージドグループのインスタンス)"]
+    end
+    subgraph SubnetworkProxy["SubnetworkProxy<br/>google_compute_subnetwork.proxy"]
+    end
+    subgraph SubnetworkWeb["SubnetworkWeb<br/>google_compute_subnetwork.web"]
+    end
+    SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)"]
+    SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)"]
+  end
+  RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+  InstanceBastion["InstanceBastion<br/>google_compute_instance.bastion"]
+  InstanceMetrics["InstanceMetrics<br/>google_compute_instance.metrics"]
+  InstancePortal["InstancePortal<br/>google_compute_instance.portal"]
+  GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
+  InternetGatewayCms --- VpcCms
+  InternetGatewayCms --- Internet
+  RouterNatNat --- NetworkShop
+  RouterNatNat --- Internet
+  InstanceBastion --- SubnetworkWeb
+  InstanceBastion --- Internet
+  InstanceMetrics --- SubnetworkOps
+  InstanceMetrics --- Internet
+  InstancePortal --- SubnetworkWeb
+  InstancePortal --- Internet
+  GlobalForwardingRuleApp --- Internet
+  GlobalForwardingRuleApp --- SubnetworkApp
+  Internet -.->|SubnetCms| InternetGatewayCms
+  SubnetCms -.->|default| InternetGatewayCms
+  SubnetworkApp -.->|default| RouterNatNat
+  classDef spof stroke:#c00,stroke-width:3px

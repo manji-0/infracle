@@ -149,7 +149,7 @@ T1 と同じく、`terraform` を持つ宣言を比べます。
 - **ロールの `requires`:** 生成したエッジのロールが含まれることだけを比べます。利用者が足した `requires` は比べません。
 - 外部のオリジンのコンポーネントとエッジのロールは `terraform` を持たず、それ自身は比べません。
 - **プロキシをやめたレコードと、無効にしたロードバランサーは `DriftKind` です。** T2 は、モデルが `terraform` に書いたリソースを state が宣言として作らなくなっても、診断を出さないと決めました ([T2 の食い違いの検査](./terraform.md#t2-の食い違いの検査))。プロキシをやめたレコードや無効にしたロードバランサーでその規則のままだと、モデルは Cloudflare を通って届くと言い続け、`drift` は黙ります。`cloudflare_dns_record` と `cloudflare_load_balancer` に限って、ロールを書いたリソースが state でロールを作らないものなら `DriftKind` を出します。ほかの型の規則は変えません。
-- **ロードバランサーの `proxied` は読みません。** プロキシしないロードバランサーも、Cloudflare の DNS が答えを返すので、ゾーンに頼ることは変わりません。生成も `drift` も、`proxied` が偽のロードバランサーをプロキシするものと同じに扱います。オリジンが利用者から直接見えるかどうかは、侵害耐性の S2 で扱います。
+- **ロードバランサーの `proxied` は読みません。** プロキシしないロードバランサーも、Cloudflare の DNS が答えを返すので、ゾーンに頼ることは変わりません。生成も `drift` も、`proxied` が偽のロードバランサーをプロキシするものと同じに扱います。オリジンが利用者から直接見えるかどうかは、侵害耐性の S2c で扱います。S2c は `proxied` を読み、プロキシしないロードバランサーをゾーンの `forwardsTo` に入れません ([compromise.md](./compromise.md#s2c-の生成))。
 
 ### C2 の例
 
@@ -160,7 +160,7 @@ T1 と同じく、`terraform` を持つ宣言を比べます。
 ```ts
 import { BusinessProxy } from "cloudflare"
 
-const CfZoneShop: BusinessProxy = { label: "cloudflare_zone.shop", scope: "global", attaches: [Internet], fulfils: [CfZoneShopEdge], terraform: "cloudflare_zone.shop" }
+const CfZoneShop: BusinessProxy = { label: "cloudflare_zone.shop", scope: "global", attaches: [Internet], forwardsTo: [CfLoadBalancerWww, CfDnsRecordApi], fulfils: [CfZoneShopEdge], terraform: "cloudflare_zone.shop" }
 const CfZoneShopEdge: Role = { label: "cloudflare_zone.shop (edge)", needs: 1 }
 const CfLoadBalancerWww: Role = { label: "cloudflare_load_balancer.www", needs: 1, requires: [CfZoneShopEdge], terraform: "cloudflare_load_balancer.www" }
 const CfDnsRecordApi: Role = { label: "cloudflare_dns_record.api", needs: 1, requires: [CfZoneShopEdge], terraform: "cloudflare_dns_record.api" }
@@ -170,6 +170,7 @@ const CfOriginShopAlb123ApNortheast1ElbAmazonawsCom: Component = { label: "shop-
 // not modeled: cloudflare_dns_record.mail (cloudflare_dns_record)
 ```
 
+- `CfZoneShop` の `forwardsTo` は、侵害耐性の S2c が足します ([compromise.md](./compromise.md#s2c-の生成))。可用性の検査は読みません。
 - `www` は 2 つのプールを使い、どちらも監視があり `minimum_origins` が 1 なので、メンバーは 2 つのオリジンの和集合です。プール `aws` の無効なオリジン `203.0.113.99` は、メンバーになりません。
 - 手で書いた `intent.infra` ([edge.intent.infra](../prototype/terraform/edge.intent.infra)) で、サービス `Www` は `CfLoadBalancerWww`、`Api` は `CfDnsRecordApi` を `requires` します。今のコードで確かめた最小カットセットは次のとおりです。オリジンを 2 つのクラウドに分けても、Cloudflare のゾーンは単一障害点として残ります。
 
@@ -261,3 +262,4 @@ drift は、state を次のように書き換えて確かめます。
 
 1. **C1 (実装済み):** 組み込みモジュール `cloudflare` と、警告 `PerfectSla`。
 2. **C2 (実装済み):** Terraform からの生成、項目 `address`、食い違いの検査。[C2 で解釈した点](#c2-で解釈した点) を見る。
+3. **侵害耐性 (S2c、実装済み):** ゾーンからオリジンへの中継と、Cloudflare の IP の範囲を許すオリジンの規則。設計は [compromise.md](./compromise.md#s2c-cloudflare-からの生成)。

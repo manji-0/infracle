@@ -1,0 +1,14 @@
+// The hand-written part of the model of cfsecure.tfstate.json (docs/compromise.md, S2c の例):
+// infracle import terraform prototype/terraform/cfsecure.tfstate.json writes the rest.
+//
+// BatchA is the instance of gsecure.intent.infra: the managed group behind the internal load
+// balancer is not in the state.
+const BatchA: Component = { label: "batch (マネージドグループのインスタンス)", type: "vm",
+  in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch],
+  fulfils: [RegionBackendServiceBatch] }
+
+resistsCompromise(SqlDatabaseInstanceOrders, 1)
+resistsCompromise(InstanceCms, 0)
+resistsCompromise(InstancePortal, 0)
+resistsCompromise(InstanceCms, 0).from(SubnetworkApp)
+resistsCompromise(InstancePortal, 0).from(SubnetworkApp)

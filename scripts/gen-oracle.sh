@@ -94,6 +94,10 @@ python3 -I -B prototype/terraform/gfw_import.py prototype/terraform/gshop.tfstat
   "$out/terraform/gshop.gcp_import.txt" > "$out/terraform/gshop.gfw_import.txt"
 python3 -I -B prototype/terraform/gfw_import.py prototype/terraform/edge.tfstate.json \
   prototype/terraform/edge.expected.infra > "$out/terraform/edge.gfw_import.txt"
+# The S2c prototype (docs/compromise.md, S2c) adds the zones' forwardsTo, the rules that allow
+# Cloudflare's ranges and their notes, here to the S2b prototype's output for edge.
+python3 -I -B prototype/terraform/cf_import.py prototype/terraform/edge.tfstate.json \
+  "$out/terraform/edge.gfw_import.txt" > "$out/terraform/edge.cf_import.txt"
 
 # The compromise oracle (docs/compromise.md): the minimal compromise sets of the shop sample and
 # of its variants (the four of S2a's keepsSource among them), then of the prototype's own office model, each found by enumerating the
