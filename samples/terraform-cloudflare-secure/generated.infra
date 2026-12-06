@@ -68,6 +68,4 @@ const External198_51_100_0_24: Component = { label: "198.51.100.0/24", type: "ex
 // note: aws_security_group.cf_only: 103.21.244.0/22, 173.245.48.0/20, 2606:4700::/32 are within the IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet
 // note: aws_security_group.cf_only: 104.16.0.0/12 holds IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet as well as what it holds besides
 // note: google_compute_firewall.allow_cloudflare: 162.158.0.0/15, 172.64.0.0/13 are within the IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet
-// not modeled: google_service_account.app (google_service_account)
-// not modeled: google_service_account.reports (google_service_account)
 // not modeled: cloudflare_dns_record.mail (cloudflare_dns_record)

@@ -30,6 +30,8 @@ pub enum Preset {
     CloudLoadBalancingStandardTier,
     CloudSqlEnterpriseHa,
     CloudSqlEnterprisePlusHa,
+    CloudRun,
+    CloudFunctions,
     BusinessProxy,
     EnterpriseProxy,
     R2,
@@ -39,7 +41,7 @@ pub enum Preset {
 pub const MODULES: [&str; 3] = ["aws", "gcp", "cloudflare"];
 
 impl Preset {
-    pub const ALL: [Preset; 24] = [
+    pub const ALL: [Preset; 26] = [
         Preset::Vpc,
         Preset::Subnet,
         Preset::InternetGateway,
@@ -61,6 +63,8 @@ impl Preset {
         Preset::CloudLoadBalancingStandardTier,
         Preset::CloudSqlEnterpriseHa,
         Preset::CloudSqlEnterprisePlusHa,
+        Preset::CloudRun,
+        Preset::CloudFunctions,
         Preset::BusinessProxy,
         Preset::EnterpriseProxy,
         Preset::R2,
@@ -94,6 +98,8 @@ impl Preset {
             Preset::CloudLoadBalancingStandardTier => "CloudLoadBalancingStandardTier",
             Preset::CloudSqlEnterpriseHa => "CloudSqlEnterpriseHa",
             Preset::CloudSqlEnterprisePlusHa => "CloudSqlEnterprisePlusHa",
+            Preset::CloudRun => "CloudRun",
+            Preset::CloudFunctions => "CloudFunctions",
             Preset::BusinessProxy => "BusinessProxy",
             Preset::EnterpriseProxy => "EnterpriseProxy",
             Preset::R2 => "R2",
@@ -123,7 +129,9 @@ impl Preset {
             | Preset::CloudLoadBalancing
             | Preset::CloudLoadBalancingStandardTier
             | Preset::CloudSqlEnterpriseHa
-            | Preset::CloudSqlEnterprisePlusHa => "gcp",
+            | Preset::CloudSqlEnterprisePlusHa
+            | Preset::CloudRun
+            | Preset::CloudFunctions => "gcp",
             Preset::BusinessProxy | Preset::EnterpriseProxy | Preset::R2 => "cloudflare",
         }
     }
@@ -174,6 +182,8 @@ impl Preset {
             | Preset::GceMemoryOptimizedInstance
             | Preset::CloudLoadBalancing
             | Preset::CloudLoadBalancingStandardTier
+            | Preset::CloudRun
+            | Preset::CloudFunctions
             | Preset::BusinessProxy
             | Preset::EnterpriseProxy
             | Preset::R2 => Kind::Component,
@@ -457,11 +467,16 @@ pub enum Identity {
         primary: bool,
     },
     /// The role of the readers of the queue or topic of this address: the functions, queues and
-    /// topics its mappings and subscriptions deliver to (docs/compromise.md, S3b).
+    /// topics its mappings and subscriptions deliver to (docs/compromise.md, S3b); for a Pub/Sub
+    /// topic, the services, functions, instances and topics its subscriptions deliver to (S3c).
     Readers(Address),
     /// An AWS account other than the one the channels are in, by its id: the external component
     /// that stands for whoever may act for it.
     Account(String),
+    /// A principal of Google Cloud outside the state that may publish to a topic, by the `member`
+    /// of its grant (`user:ops@example.com`): the external component an attacker may take over
+    /// (docs/compromise.md, S3c).
+    Principal(String),
 }
 
 /// A declaration the generator writes. `label` is the text of the `label` field.

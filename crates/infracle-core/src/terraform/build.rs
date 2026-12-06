@@ -6,6 +6,7 @@ use super::channels;
 use super::cloudflare::Origins;
 use super::gcp::Gcp;
 use super::hybrid::Hybrid;
+use super::pubsub;
 use super::registry::{self, Disposition};
 use super::security;
 use super::skeleton::{
@@ -82,6 +83,9 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
     // The queues, topics and functions, and who may send to them (S3b), once the instances and
     // the groups they name are declared.
     channels::run(&mut pass)?;
+    // The topics, services and functions of Google Cloud, and who may publish (S3c), after
+    // S3b: their declarations and notes follow its.
+    pubsub::run(&mut pass)?;
     Ok(pass.finish(state))
 }
 
@@ -124,6 +128,11 @@ impl<'a> Ids<'a> {
     /// The resources of a type, in the order of the state.
     pub fn of_type(&self, tf_type: &str) -> &[&'a Resource] {
         self.by_type.get(tf_type).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every resource of the state, in its order.
+    pub(super) fn resources(&self) -> &'a [Resource] {
+        self.all
     }
 
     /// Where the resource `address` is in the state, if it is.
@@ -199,9 +208,10 @@ pub struct Pass<'a> {
     security: Vec<Decl>,
     /// The notes of S2a and S2b, written after every other.
     security_notes: Vec<String>,
-    /// The queues, topics, functions and accounts of S3b, declared after the security.
+    /// The queues, topics, functions and accounts of S3b, then the topics, services, functions
+    /// and principals of S3c, declared after the security.
     channels: Vec<Decl>,
-    /// The notes of S3b, written after those of the security.
+    /// The notes of S3b, then those of S3c, written after those of the security.
     channel_notes: Vec<String>,
     /// The declarations whose `guardedBy` `drift` compares, and the load balancers and
     /// forwarding rules whose `forwardsTo`, `keepsSource` and `passthrough` it compares.
@@ -360,17 +370,31 @@ impl<'a> Pass<'a> {
         fields: Vec<Field>,
     ) -> DeclName {
         let name = self.names.claim(base);
+        self.declare_channel_named(identity, name.clone(), ty, label, fields);
+        name
+    }
+
+    /// Declares what no resource backs after the security, under a name already
+    /// [claimed](Self::claim): the external parts of S3c take their names in one order and are
+    /// declared in another.
+    pub(super) fn declare_channel_named(
+        &mut self,
+        identity: Identity,
+        name: DeclName,
+        ty: Ty,
+        label: String,
+        fields: Vec<Field>,
+    ) {
         self.channels.push(Decl {
-            name: name.clone(),
+            name,
             ty,
             label,
             identity,
             fields,
         });
-        name
     }
 
-    /// The notes of S3b, which follow those of the security.
+    /// The notes of S3b and S3c, which follow those of the security.
     pub(super) fn channel_notes(&mut self, notes: Vec<String>) {
         self.channel_notes.extend(notes);
     }

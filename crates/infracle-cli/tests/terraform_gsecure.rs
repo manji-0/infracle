@@ -567,8 +567,12 @@ fn the_notes_come_in_the_order_of_the_document() {
         ],
         "{out}"
     );
+    // The notes come before what is not modeled, when anything is: S3c reads the service
+    // accounts, which were the state's only resources not modeled.
     let last_note = out.rfind("// note:").unwrap();
-    assert!(last_note < out.find("// not modeled:").unwrap());
+    assert!(out
+        .find("// not modeled:")
+        .is_none_or(|first| last_note < first));
 }
 
 #[test]

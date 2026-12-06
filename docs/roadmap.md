@@ -175,14 +175,17 @@ pub enum Gate {
 
 <!-- constrained-by ./compromise.md#s3-メッセージを通る道 -->
 
-[compromise.md](./compromise.md#s3-メッセージを通る道) の S3b (AWS の SQS、SNS、IAM のポリシー) と S3c (GCP の Pub/Sub と `roles/pubsub.publisher`) です。
+[compromise.md](./compromise.md#s3-メッセージを通る道) の S3b (AWS の SQS、SNS、IAM のポリシー) と S3c (GCP の Pub/Sub、Cloud Run と関数、IAM の付与) です。
 
 - [x] 依存: S3a のマージ
 - [x] 準備 (S3b): fixture `prototype/terraform/qsecure.tf` (本物の `plan`、`make_qsecure_state.py` で `secure` の state とつなぐ)、試作 `q_import.py`、期待する出力 `qsecure.expected.infra` と `qsecure.intent.infra`
 - [x] 設計 (S3b): [compromise.md](./compromise.md#s3b-aws-からの生成)。言語への追加はない。IAM のポリシーとリソースのポリシーから `senders` と `sendersAll` を読み、AWS 管理ポリシーは 5 つの中身を表に持つ。`"*"` にサービスに限る条件が付くものは送れる者に数えない (推論)。別のアカウントは外部の部品。S3a に 1 つ足す (チャネルの受け手は網に付かなくても判定する)。例の 10 の判定を、S3b、S3a のまま、表なし、条件を読まない、受信の権限も受け手と読む、の 5 つで比べた。食い違いの表は実装で確かめる
 - [x] 変更 (S3b): S3a への追加、生成と食い違いの検査、サンプル `samples/terraform-queue-secure/`
 - [x] 検証 (S3b): 作業前の出力が変わらない。期待するファイルとの一致、例の判定、食い違いの表の全行のテスト (`crates/infracle-cli/tests/terraform_qsecure.rs`)
-- [ ] 準備、設計、変更、検証 (S3c)
+- [x] 準備 (S3c): fixture `prototype/terraform/pgsecure.tf` (本物の `plan`、`make_pgsecure_state.py` で `gsecure` の state とつなぐ)、試作 `pg_import.py`、期待する出力 `pgsecure.expected.infra` と `pgsecure.intent.infra`
+- [x] 設計 (S3c): [compromise.md](./compromise.md#s3c-gcp-からの生成)。言語への追加はない。発行と受信を含むロールは Google の一覧を表に持ち、表にない事前定義のロールは発行しない。pull の受け手はサブスクリプション自身への付与で読む。サブスクリプションはトピックに畳む。別のプロジェクトのサービスアカウントと人は外部の部品。例の 11 の判定を、S3c と選ばなかった 5 つの読みで比べた
+- [x] 変更 (S3c): 生成と食い違いの検査、サンプル `samples/terraform-pubsub-secure/`
+- [x] 検証 (S3c): 作業前の出力は `gsecure` と `cfsecure` の 2 行のほか変わらない。期待するファイルとの一致、例の判定、食い違いの表の全行のテスト (`crates/infracle-cli/tests/terraform_pgsecure.rs`)
 
 ## P17 既存のサンプルをネットワークの層で書き換える
 

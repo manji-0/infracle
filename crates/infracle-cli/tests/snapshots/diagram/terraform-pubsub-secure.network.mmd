@@ -1,0 +1,43 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+    SqlDatabaseInstanceCache["SqlDatabaseInstanceCache<br/>google_sql_database_instance.cache"]
+    External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
+    PrincipalOpsExample["PrincipalOpsExample<br/>user:ops@example.com"]
+    PrincipalSyncPartnerProject["PrincipalSyncPartnerProject<br/>serviceAccount:sync@partner-project.iam.gserviceaccount.com"]
+  end
+  subgraph NetworkOps["NetworkOps<br/>google_compute_network.ops"]
+    subgraph SubnetworkOps["SubnetworkOps<br/>google_compute_subnetwork.ops"]
+    end
+  end
+  subgraph NetworkShop["NetworkShop<br/>google_compute_network.shop"]
+    subgraph SubnetworkApp["SubnetworkApp<br/>google_compute_subnetwork.app"]
+      InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]"]
+      InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]"]
+      InstanceReports["InstanceReports<br/>google_compute_instance.reports"]
+      ForwardingRuleAdmin["ForwardingRuleAdmin<br/>google_compute_forwarding_rule.admin"]
+      ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch"]
+      BatchA["BatchA<br/>batch (マネージドグループのインスタンス)"]
+    end
+    subgraph SubnetworkProxy["SubnetworkProxy<br/>google_compute_subnetwork.proxy"]
+    end
+    subgraph SubnetworkWeb["SubnetworkWeb<br/>google_compute_subnetwork.web"]
+    end
+    SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)"]
+    SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)"]
+  end
+  RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+  InstanceBastion["InstanceBastion<br/>google_compute_instance.bastion"]
+  InstanceMetrics["InstanceMetrics<br/>google_compute_instance.metrics"]
+  GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
+  RouterNatNat --- NetworkShop
+  RouterNatNat --- Internet
+  InstanceBastion --- SubnetworkWeb
+  InstanceBastion --- Internet
+  InstanceMetrics --- SubnetworkOps
+  InstanceMetrics --- Internet
+  GlobalForwardingRuleApp --- Internet
+  GlobalForwardingRuleApp --- SubnetworkApp
+  SubnetworkApp -.->|default| RouterNatNat
+  classDef spof stroke:#c00,stroke-width:3px

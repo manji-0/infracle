@@ -181,6 +181,23 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_iam_role_policy_attachment"),
     folded("aws_iam_policy"),
     folded("aws_iam_instance_profile"),
+    // ---- Pub/Sub, Cloud Run and functions (docs/compromise.md, S3c) ----
+    // A topic, a service, a function and what reads them are written together after S3b
+    // (pubsub.rs); a subscription is folded into its topic, and the grants, the custom roles and
+    // the service accounts are read for who may publish and who pulls.
+    folded("google_pubsub_topic"),
+    folded("google_pubsub_subscription"),
+    folded("google_pubsub_topic_iam_member"),
+    folded("google_pubsub_topic_iam_binding"),
+    folded("google_pubsub_topic_iam_policy"),
+    folded("google_pubsub_subscription_iam_member"),
+    folded("google_pubsub_subscription_iam_binding"),
+    folded("google_project_iam_member"),
+    folded("google_project_iam_binding"),
+    folded("google_project_iam_custom_role"),
+    folded("google_service_account"),
+    folded("google_cloud_run_v2_service"),
+    folded("google_cloudfunctions2_function"),
 ];
 
 pub(super) fn mapping_of(tf_type: &str) -> Option<&'static Mapping> {

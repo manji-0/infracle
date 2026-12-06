@@ -422,6 +422,8 @@ fn identity_key(identity: &Identity) -> String {
         Identity::ImpliedDeny(network) => implied_deny_label(network),
         Identity::Internet => INTERNET_KEY.to_string(),
         Identity::Account(id) => account_label(id),
+        // The label the generator gives it: the `member` of the grant.
+        Identity::Principal(member) => member.clone(),
         other => format!("{other:?}"),
     }
 }

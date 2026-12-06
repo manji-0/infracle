@@ -631,7 +631,7 @@ const Jobs: Component = { label: "ジョブのキュー", type: "queue", senders
 
 1. **S3a:** 言語への追加、計算、診断。手で書いたモデルで動かします。
 2. **S3b:** AWS の生成。SQS のキュー、SNS のトピックとそのサブスクリプション、Lambda のイベントソースマッピングを `deliversTo` に、IAM のポリシーで `sqs:SendMessage` と `sns:Publish` を許されたロールの部品を `senders` に、`Principal "*"` のキューのポリシーを `sendersAll` に写します。ポリシーの対象がワイルドカードなどで決めきれないときは、送れる側に倒し、メモを残します。設計は [S3b: AWS からの生成](#s3b-aws-からの生成) です。
-3. **S3c:** GCP の生成。Pub/Sub のトピックとサブスクリプション、`roles/pubsub.publisher` の付与。
+3. **S3c:** GCP の生成。Pub/Sub のトピックとサブスクリプション、Cloud Run のサービスと関数、発行と受信を含むロールの付与。設計は [S3c: GCP からの生成](#s3c-gcp-からの生成) です。
 
 S3 が読む権限は、チャネルにメッセージを入れる権限だけです。ほかの認証情報と権限 (IAM のロールで DB やストレージに入ること) は、これまでどおり[後の段](#段階)で扱います。
 
@@ -813,13 +813,172 @@ const Account444455556666: Component = { label: "arn:aws:iam::444455556666:root"
 
 **既存の出力:** 既存の state にはキュー、トピック、Lambda、IAM のリソースが 1 つもないので、生成の出力は変わりません。S3a への追加も、既存の出力を変えません ([S3a への追加](#s3a-への追加))。
 
+## S3c: GCP からの生成
+
+<!-- constrained-by #s3-メッセージを通る道 -->
+<!-- constrained-by #s3b-aws-からの生成 -->
+<!-- constrained-by #s2b-gcp-からの生成 -->
+
+`infracle import terraform` は、Pub/Sub のトピック、Cloud Run のサービス、Cloud Run functions (`google_cloudfunctions2_function`) と、発行してよい部品を決める IAM の付与を、S3 の言語で書きます。言語にも、S3a の計算にも、何も足しません。網に付かないサービスと関数は、S3b で足した [S3a への追加](#s3a-への追加) で判定されます。`infracle drift` は、S2a と同じく `resistsCompromise` を持つモデルについてだけ比べます。
+
+生成の規則は、試作 [pg_import.py](../prototype/terraform/pg_import.py) と、本物の `plan` から作った state で確かめました ([S3c の例](#s3c-の例))。食い違いの検査は、実装の段で確かめます ([P16](./roadmap.md#p16-キューとトピックの生成))。
+
+### GCP の権限の読み方
+
+<!-- constrained-by #チャネルの規則 -->
+
+S3 の規則どおり、チャネルに入れられるかは権限だけで決めます。部品が発行できるのは、その部品が動くサービスアカウントが、発行を含むロールを、トピックかそのプロジェクトで持つときです。
+
+- **部品が動くサービスアカウント:** インスタンスは `service_account` の `email`、Cloud Run のサービスは `template.service_account`、関数は `service_config.service_account_email` です。サービスアカウントを指定しないサービスは、Compute Engine の既定のサービスアカウントで動きます (「If you don't specify a service account when the Cloud Run resource is created, Cloud Run uses this service account」、[Cloud Run の文書](https://docs.cloud.google.com/run/docs/securing/service-identity)、2026-12-07 に読んだ)。refresh はその値を state に書くので、生成は state の値を読みます。
+- **付与:** トピックの `google_pubsub_topic_iam_member`、`google_pubsub_topic_iam_binding`、`google_pubsub_topic_iam_policy` (`policy_data` の JSON の `bindings`) と、プロジェクトの `google_project_iam_member`、`google_project_iam_binding` の和です。プロジェクトの付与は、そのプロジェクトのトピックだけに効きます。トピックとサブスクリプションは、短い名前 (`orders`) と完全な名前 (`projects/<P>/topics/orders`) のどちらで書かれても同じものと読みます。短い名前のプロジェクトは、その名前を書いたリソースの `project` です。
+- **フォルダと組織の付与、IAM の拒否ポリシーは読みません。** state にないのが普通だからです。拒否ポリシーを読まないのは、届く側に倒す規則です。
+- **条件 (`condition`) は読みません。** 条件付きの付与は、付与したものと読み、`// note:` を残します。S3b と同じです。
+
+**発行を含むロール:** Pub/Sub のロールのページ ([IAM roles and permissions: Pub/Sub](https://docs.cloud.google.com/iam/docs/roles-permissions/pubsub)、2026-12-07 に読んだ) は、パーミッションごとに、それを含む事前定義のロールを挙げます。生成は、`pubsub.topics.publish` と `pubsub.subscriptions.consume` の行をコードの表に持ちます。
+
+| パーミッション | ロール (サービスエージェントのロールを除く) |
+|---|---|
+| `pubsub.topics.publish` | `roles/admin`、`roles/owner`、`roles/writer`、`roles/editor`、`roles/cloudbuild.builds.builder`、`roles/firebaserules.system`、`roles/pubsub.admin`、`roles/pubsub.editor`、`roles/pubsub.publisher`、`roles/composer.worker`、`roles/iam.dataScientist`、`roles/iam.devOps`、`roles/run.sourceDeveloper`、`roles/storagetransfer.transferAgent` |
+| `pubsub.subscriptions.consume` | `roles/admin`、`roles/owner`、`roles/writer`、`roles/editor`、`roles/pubsub.admin`、`roles/pubsub.editor`、`roles/pubsub.subscriber`、`roles/composer.worker`、`roles/iam.dataScientist`、`roles/iam.devOps`、`roles/run.sourceDeveloper`、`roles/storagetransfer.transferAgent` |
+
+- ページの行は、ほかにサービスエージェントのロールを、発行で 36、受信で 16 挙げます。名前が `serviceAgent` か `ServiceAgent` で終わるロールは、どちらも持つと読みます。届く側に倒す規則です。
+- 表にない事前定義のロール (`roles/...`) は、発行も受信もしないと読みます。S3b の「中身の分からない管理ポリシーはすべてを許す」とは逆です。Google は、パーミッションを含むロールの一覧を公開するので、表を完全にできるからです。表にないロールを「発行できる」と読むと、ログやメトリクスを書くだけのロールのために、[S3c の例](#s3c-の例) の送り手が 9 から 25 に増えます。
+- カスタムロール (`google_project_iam_custom_role`) は、state の `permissions` を読みます。state にないカスタムロール (`projects/<P>/roles/...` と `organizations/<O>/roles/...`) は、中身が分からないので、発行も受信もできると読み、`// note:` を残します。
+
+**付与の主体 (`member`):**
+
+| 主体 | 読み |
+|---|---|
+| `allUsers`、`allAuthenticatedUsers` | `sendersAll: true` |
+| `serviceAccount:<email>` で、state のどれかの部品がそれで動く | その部品のすべてが送り手 |
+| `serviceAccount:` で、Google が管理するもの (`@gcp-sa-<サービス>.iam.gserviceaccount.com` のすべて。サービスエージェント `service-<番号>@` とログのシンクの書き込み用 `p<番号>-<番号>@` を含む。ほかに `@cloudservices.gserviceaccount.com` と `@system.gserviceaccount.com`) | 送り手に数えない。プラットフォーム自身で、dead letter のような配送は受け手の側で読む |
+| `serviceAccount:` で、state のプロジェクトのもの (`@<P>.iam.gserviceaccount.com` で、`<P>` が state のどれかのリソースの `project`。既定の `<番号>-compute@developer.gserviceaccount.com` も、state がプロジェクトの番号を持たないので、こちらに入れる) で、どの部品もそれで動かない | 送り手に数えず、`// note:` を残す (CI など、state の外の誰かが使う)。S3b の「どの部品も引き受けないロール」と同じ |
+| `serviceAccount:` で、別のプロジェクトのもの | 攻撃者が乗っ取れる外部の部品 `Principal<名前>`。S3b の別のアカウントと同じ |
+| `user:`、`group:`、`domain:` | 同じく外部の部品 `Principal<名前>`。人のアカウントも乗っ取れる |
+| ほか (`principal://`、`projectOwner:` など) | 読まず、`// note:` を残す |
+
+外部の主体は `member` の文字列ごとに 1 つです。名前は、`@` の前と、`@` の後の最初のラベルを、それぞれ語の頭を大文字にしてつなげたものです (`user:ops@example.com` は `PrincipalOpsExample`)。`user:ops@example.com` と `group:ops@example.com` のように名前が重なるときは、`member` の順に、2 つ目から `2`、`3` を付けます。`sendersAll` のトピックだけが挙げる主体は、部品を作りません (S3b の別のアカウントと同じ)。
+
+### GCP の受け手
+
+<!-- constrained-by #チャネルの規則 -->
+
+トピックの受け手は、そのサブスクリプションが配る先と、トピックを名指すイベントトリガーの関数です。
+
+- **push のサブスクリプション:** `push_config.push_endpoint` が、Cloud Run のサービスの `uri` か `urls`、または関数の `url` か `service_config.uri` と同じか、その下のパスなら、そのサービスか関数が受け手です。state のどれでもなければ、`// note:` だけを残します。
+- **pull のサブスクリプション:** そのサブスクリプション自身への付与で、受信を含むロール (上の表) を持つサービスアカウントで動く部品が受け手です。GCP には、AWS のイベントソースマッピングに当たる「誰が取りに行くか」のリソースがないので、サブスクリプションごとの付与をその代わりに読みます。プロジェクトの付与は読みません。プロジェクトの受信の権限を持つ部品が、すべての pull のサブスクリプションの受け手になり、state の実際の構成にない道を答えるからです ([S3c の例](#s3c-の例) の「プロジェクトの受信の権限も読む」)。受け手のない pull のサブスクリプションは、`// note:` を残します。
+- **BigQuery と Cloud Storage へのサブスクリプション:** state の外に配るので、`// note:` だけを残します。
+- **dead letter:** `dead_letter_policy.dead_letter_topic` のトピックも、元のトピックの受け手です。配れなかったメッセージを Pub/Sub がそこへ送るので、攻撃者はわざと配れないメッセージで、dead letter のトピックの受け手に届けられます。
+- **イベントトリガー:** `event_trigger.pubsub_topic` がトピックを名指す関数は、そのトピックの受け手です。トリガーが作るサブスクリプションは state にありません。
+
+**サブスクリプションはトピックに畳みます。** サブスクリプションには誰も直接発行できないので、トピックとサブスクリプションの 2 段を書いても、判定は変わりません。2 段にすると、受け手のない pull のサブスクリプションもチャネルとして数えられ、受け手のないトピックが判定される (実際の道を表さない `met`) からです。トピックの `deliversTo` は、すべてのサブスクリプションの受け手を 1 つのロールに集めたものです。
+
+**受け手のないトピック:** `deliversTo: []` と `// note:` を書きます。S3b の受け手のないキューと同じく、標的にすると `not decided` です。
+
+**Cloud Run のサービスと関数は、網に付きません。** 要求は Google のフロントエンドを通って届き、VPC のアドレスでは受けません。`vpc_access` と `direct_vpc_network_interface` は外向きの通信のためなので、`attaches` に書きません。`ingress` が `INGRESS_TRAFFIC_ALL` (関数は `ingress_settings` が `ALLOW_ALL`) のときは、インターネットから呼べることを `// note:` に残します。その道 (呼び出しの IAM、`roles/run.invoker`) は S3c では読みません。
+
+### S3c の生成
+
+| state | 生成 |
+|---|---|
+| `google_pubsub_topic` | `Component`。`type: "topic"`、`scope: "global"` (トピックはリージョンを持たない)。`senders` (名前の順) か `sendersAll: true`、`deliversTo`、dead letter の受け手なら `fulfils`、`terraform` の順に書く |
+| 受け手のあるトピック | 受け手のロール `<トピックの名前>Readers` (`label` は `"<アドレス> (readers)"`、`needs: 1`)。S3b と同じ形 |
+| `google_cloud_run_v2_service` | 組み込みの `CloudRun`。`in` は `location` のリージョン、受け手なら `fulfils` |
+| `google_cloudfunctions2_function` | 組み込みの `CloudFunctions`。同じ |
+| 受け手のインスタンス | 既存の宣言の `fulfils` の後に、受け手のロールを足す |
+| 別のプロジェクトのサービスアカウント、人 | `const Principal<名前>: Component = { label: "<member>", type: "external", scope: "external", attaches: [Internet], compromisable: true }` |
+| `google_pubsub_subscription`、`google_pubsub_*_iam_*`、`google_project_iam_*`、`google_service_account` | 宣言にはせず、上の読みに使う。`// not modeled:` から外す |
+
+**並び:** トピック (state の順)、受け手のロール (トピックの順)、Cloud Run のサービスと関数 (state の順)、外部の主体 (名前の順) を、ほかの宣言のあとに書きます。`// note:` は、ほかの `// note:` のあと、`// not modeled:` の前に、名指すリソースの state の順に並べ、外部の主体のメモを最後にします。`gcp` の import に `CloudRun` と `CloudFunctions` を足し、`location` のリージョンがなければ宣言します。外部の主体があれば `Internet` を宣言します (S3b と同じ)。
+
+**メモの文:** [pg_import.py](../prototype/terraform/pg_import.py) の文のとおりです。
+
+### S3c の食い違いの検査
+
+<!-- constrained-by #s3b-の食い違いの検査 -->
+
+S3b と同じ比べ方です。トピックの `senders`、`sendersAll`、`deliversTo` (受け手のアドレスの集合) を比べ、外部の主体は `label` で比べます。Cloud Run のサービスと関数は、既存の比べ方 (`in`) で比べます。
+
+[pgsecure.tfstate.json](../prototype/terraform/pgsecure.tfstate.json) と、[S3c の例](#s3c-の例) のモデルで確かめる表です。この表の診断の数は、実装で確かめました。テストは `crates/infracle-cli/tests/terraform_pgsecure.rs` の `every_row_of_the_drift_table_gives_one_finding` と `without_resists_compromise_only_a_removed_resource_is_found` です。
+
+| state の書き換え | 診断 |
+|---|---|
+| `google_pubsub_topic_iam_member.orders_app` を消す | `DriftMismatch` 1 つ (`PubsubTopicOrders` の `senders`) |
+| `google_cloud_run_v2_service.worker` の `template.service_account` を `shop-pusher` にする | `DriftMismatch` 1 つ (`PubsubTopicResults` の `senders`) |
+| `google_pubsub_topic_iam_member.open_all` を消す | `DriftMismatch` 1 つ (`PubsubTopicOpen` の `sendersAll`) |
+| `google_pubsub_subscription.jobs_worker` を消す | `DriftMismatch` 1 つ (`PubsubTopicJobs` の `deliversTo`) |
+| `google_pubsub_subscription_iam_member.results_reports` を消す | `DriftMismatch` 1 つ (`PubsubTopicResults` の `deliversTo`) |
+| `google_cloudfunctions2_function.notifier` の `event_trigger` を空にする | `DriftMismatch` 1 つ (`PubsubTopicOrders` の `deliversTo`) |
+| `google_cloud_run_v2_service.worker` を消す | `DriftMissing` 1 つ。`jobs` の受け手と `results` の `senders` は、それを除いて比べる |
+| モデルから `resistsCompromise` を除き、上のどれかをする | 消したリソースの `DriftMissing` のほかは診断なし |
+
+### S3c の例
+
+[pgsecure.tf](../prototype/terraform/pgsecure.tf) は、[gsecure.tf](../prototype/terraform/gsecure.tf) の上に、トピック 8 つ、サブスクリプション 6 つ、Cloud Run のサービス 2 つ、関数 2 つと IAM の付与を足した構成です。provider (google 7.46.2) でダミーのトークンで取った本物の `plan` を、[make_pgsecure_state.py](../prototype/terraform/make_pgsecure_state.py) が apply と refresh の後の state ([pgsecure.tfstate.json](../prototype/terraform/pgsecure.tfstate.json)) にし、`gsecure` の state とつなぎます。`gsecure` の state は変えていません。app の 2 台は `shop-app`、reports は `shop-reports` のサービスアカウントで動きます。
+
+- **app → `jobs` → `worker` → `results` → reports:** app のアカウントは `jobs` に発行できます。push のサブスクリプションが Cloud Run の `worker` を呼び、`worker` は `roles/pubsub.editor` で `results` に発行できます。`results` の pull のサブスクリプションには、`shop-reports` への `roles/pubsub.subscriber` の付与があります。`jobs` の配れないメッセージは `jobs-dead` に行きます。
+- **`jobs` の付与には、人 (`user:ops@example.com`) も入っています。**
+- **app → `orders` → `notifier`:** `notifier` はイベントトリガーで `orders` を読む関数です。`orders` には BigQuery へのサブスクリプションもあります。
+- **`open`:** `allUsers` が発行できます。push で、サービスアカウントを指定しない Cloud Run の `intake` を呼びます。
+- **`partner-in`:** 別のプロジェクトのサービスアカウントが発行できます。サービスアカウントを指定しない関数 `partner-sync` がトリガーで読みます。
+- **`audit`:** `notifier` がカスタムロール (`pubsub.topics.publish` を含む) で、reports が条件付きの付与で発行できます。pull のサブスクリプションは、誰にも受信を付与していません。
+- **プロジェクトの付与:** `worker` に `roles/pubsub.subscriber`、`roles/logging.logWriter`、app に `roles/monitoring.metricWriter`、どの部品も使わない `shop-ci` に `roles/editor`。
+- **`orphan`:** 付与もサブスクリプションもありません。
+- **ログのシンク:** `audit` には、Google が管理する書き込み用のアカウントへの付与もあります。送り手に数えません。
+
+期待する出力は [pgsecure.expected.infra](../prototype/terraform/pgsecure.expected.infra) です。ほかに、`gsecure` のリソースを除いた Pub/Sub だけの state ([palone.expected.infra](../prototype/terraform/palone.expected.infra)、リージョン、`Internet`、`gcp` の import を S3c が書く) と、`qsecure` の state につないだ state ([pgq.expected.infra](../prototype/terraform/pgq.expected.infra)、S3b のメモのあとに S3c のメモ) の答えも、試作で取りました。生成する部分は次のとおりです (一部)。
+
+```text
+const InstanceReports: GceInstance = { label: "google_compute_instance.reports", ..., fulfils: [BackendServiceReports, RegionBackendServiceAdmin, PubsubTopicResultsReaders], terraform: "google_compute_instance.reports" }
+const PubsubTopicJobs: Component = { label: "google_pubsub_topic.jobs", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB, PrincipalOpsExample], deliversTo: [PubsubTopicJobsReaders], terraform: "google_pubsub_topic.jobs" }
+const PubsubTopicJobsDead: Component = { label: "google_pubsub_topic.jobs_dead", type: "topic", scope: "global", senders: [], deliversTo: [], fulfils: [PubsubTopicJobsReaders], terraform: "google_pubsub_topic.jobs_dead" }
+const PubsubTopicOpen: Component = { label: "google_pubsub_topic.open", type: "topic", scope: "global", sendersAll: true, deliversTo: [PubsubTopicOpenReaders], terraform: "google_pubsub_topic.open" }
+const PubsubTopicResults: Component = { label: "google_pubsub_topic.results", type: "topic", scope: "global", senders: [CloudRunV2ServiceWorker], deliversTo: [PubsubTopicResultsReaders], terraform: "google_pubsub_topic.results" }
+const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, fulfils: [PubsubTopicJobsReaders], terraform: "google_cloud_run_v2_service.worker" }
+const Cloudfunctions2FunctionNotifier: CloudFunctions = { label: "google_cloudfunctions2_function.notifier", in: AsiaNortheast1, fulfils: [PubsubTopicOrdersReaders], terraform: "google_cloudfunctions2_function.notifier" }
+const PrincipalOpsExample: Component = { label: "user:ops@example.com", type: "external", scope: "external", attaches: [Internet], compromisable: true }
+```
+
+[pgsecure.intent.infra](../prototype/terraform/pgsecure.intent.infra) は、`gsecure` の 5 つの検査 (`BatchA` を含む) と、サービス、関数、トピックへの 6 つの検査を持ちます。期待する出力を `infracle compromise` (`9530ebf`) に通した答えと、選ばなかった読みの答えを比べます。
+
+- pull のサブスクリプションの受け手を読まない
+- プロジェクトの受信の権限も、pull の受け手と読む
+- 表にない事前定義のロールも、発行できると読む
+- サブスクリプションを、トピックと受け手の間のチャネル (`senders: []`) として書く
+- 人の主体を、外部の部品にせず `// note:` だけにする
+
+`App` は `InstanceAppA` か `InstanceAppB` のどちらか、`Worker` は `CloudRunV2ServiceWorker`、`Ops` は `PrincipalOpsExample`、`Partner` は `PrincipalSyncPartnerProject`、`Notifier` は `Cloudfunctions2FunctionNotifier`、ほかは宣言の名前の `Instance` を除いたものです。「同じ」は S3c の列と同じ答えです。
+
+| 検査 | S3c | pull を読まない | プロジェクトの受信も読む | 表にないロールも発行 | サブスクリプションをチャネルに | 人は note だけ |
+|---|---|---|---|---|---|---|
+| `SqlDatabaseInstanceOrders, 1` | unmet {App}、{Bastion}、{Worker, Reports, Ops} | unmet {App}、{Bastion} | 同じ | 同じ | 同じ | unmet {App}、{Bastion} |
+| `InstanceReports, 1` | unmet {App}、{Bastion}、{Worker, Ops} | unmet {App}、{Bastion} | 同じ | 同じ | 同じ | unmet {App}、{Bastion} |
+| `BatchA, 1` | unmet {App}、{Bastion, Reports}、{Worker, Reports, Ops} | unmet {App}、{Bastion, Reports} | 同じ | 同じ | 同じ | unmet {App}、{Bastion, Reports} |
+| `InstanceMetrics, 0` | met | 同じ | 同じ | 同じ | 同じ | 同じ |
+| `SqlDatabaseInstanceCache, 0` | unmet {} | 同じ | 同じ | 同じ | 同じ | 同じ |
+| `CloudRunV2ServiceWorker, 1` | unmet {App}、{Ops} | 同じ | unmet {App}、{Ops}、{Bastion, Reports} | 同じ | 同じ | unmet {App} |
+| `CloudRunV2ServiceIntake, 0` | unmet {} | 同じ | 同じ | 同じ | 同じ | 同じ |
+| `Cloudfunctions2FunctionNotifier, 1` | unmet {App} | 同じ | 同じ | unmet {App}、{Worker, Ops} | 同じ | 同じ |
+| `Cloudfunctions2FunctionPartnerSync, 0` | met {Partner} | 同じ | 同じ | met {App}、{Partner}、{Worker, Ops} | 同じ | 同じ |
+| `PubsubTopicAudit, 1` | not decided | 同じ | met {Notifier, App}、{App, Reports}、{Bastion, Reports}、{Worker, Reports, Ops} | 同じ | 左の列と同じ met | 同じ |
+| `PubsubTopicJobsDead, 1` | unmet {App}、{Ops} | 同じ | 同じ | 同じ | 同じ | unmet {App} |
+
+- **ops の人のアカウントを乗っ取れば、worker に届きます** ({Ops})。`jobs` の付与に人が入っているためです。worker を足場に `results` に発行でき、reports に届きます ({Worker, Ops})。S2b までの生成は、Pub/Sub も Cloud Run も書かない (`// not modeled:`) ので、どちらの道も見えませんでした。
+- **dead letter のトピックにも、`jobs` に発行できれば届きます。** `jobs-dead` に発行を許された主体はサービスエージェントだけですが、配れないメッセージは Pub/Sub が転送します。
+- **誰でも発行できる `open` の読み手には、何も乗っ取らずに届きます** (`{}`)。
+- **別のプロジェクトのアカウントを 1 つ乗っ取れば、`partner-sync` に届きます** ({Partner})。
+- **選ばなかった読みは、答えを広げすぎるか、道を落とします。** プロジェクトの受信の権限を読めば、`worker` が `audit` と `jobs-dead` の pull のサブスクリプションの受け手にもなります。表にないロールも発行できると読めば、`worker` のログを書くロールのために、`worker` がすべてのトピックに発行できると答えます。サブスクリプションをチャネルにすれば、受け手のない `audit` が中継として判定されます。pull の受け手を読まないか、人を `// note:` だけにすれば、ops の人から worker と reports に届く道が消えます。
+- 警告は、`External198_51_100_0_24`、`PrincipalOpsExample`、`PrincipalSyncPartnerProject` の `Unguarded` と、`PubsubTopicOrphan` の `OrphanComponent` です。
+
+**既存の出力:** 試作を、今の生成の出力と、すべての既存の state (`shop`、`secure`、`gshop`、`gsecure`、`hybrid`、`edge`、`cfsecure`、`qsecure`) に通しました。変わるのは `gsecure` と `cfsecure` だけで、`google_service_account.app` と `google_service_account.reports` の `// not modeled:` の 2 行が消えます。S3c はサービスアカウントを付与の主体として読むからです。
+
 ## 段階
 
 1. **S1 (実装済み):** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。テストは `crates/infracle-cli/tests/compromise.rs` で、サンプルと 4 つの変形と、試作の `office` モデル (`python3 prototype/compromise_proto.py office`) を、試作の出力 (`crates/infracle-cli/tests/oracle/compromise*.txt`) と照らします。
 2. **S2a (実装済み):** AWS の生成と食い違いの検査 ([S2a: AWS からの生成](#s2a-aws-からの生成))。`keepsSource`、起点から何にも届かないときの `not decided`、`allows` に名指しされた部品の `OrphanComponent` の除外。サンプルは `samples/terraform-secure/` です。S1 への追加のテストは `crates/infracle-cli/tests/compromise.rs` で、試作の `keepsSource` の 4 つの変形を試作の出力と照らします。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_secure.rs` で、`secure.expected.infra` との一致、例の 3 つの判定、発信元の規則と `guardedBy` とリスナーの場合ごとの state の書き換え、食い違いの表の行ごとの診断を確かめます。
 3. **S2b (実装済み):** GCP の生成と食い違いの検査 ([S2b: GCP からの生成](#s2b-gcp-からの生成))。言語に `passthrough` を足します。試作の oracle (`crates/infracle-cli/tests/oracle/compromise.txt`) には、試作の変形の 3 行 (`variant NLB keepsSource, batch allows the NLB's subnet` と `variant passthrough` の 2 つ) が加わります。サンプルは `samples/terraform-gcp-secure/` です。`passthrough` のテストは `crates/infracle-cli/tests/compromise.rs` で、3 つの変形を試作の出力と照らし、中継が自分では発信元にならないこと (`Internet` からも、横からも) と連鎖を確かめます。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_gsecure.rs` で、`gsecure.expected.infra` との一致、例の 5 つの判定、fixture が通らない場合ごとの state の書き換え (行は `gfw_import.py` の出力から取った)、食い違いの表の行ごとの診断、AWS と GCP を合わせた state を確かめます。gshop と edge の生成は、`scripts/gen-oracle.sh` が `gfw_import.py` で作る oracle (`crates/infracle-cli/tests/oracle/terraform/gshop.gfw_import.txt`、`edge.gfw_import.txt`) と照らします。
 4. **S2c (実装済み):** Cloudflare の生成と食い違いの検査 ([S2c: Cloudflare からの生成](#s2c-cloudflare-からの生成))。ゾーンからオリジンへの中継、プロキシしないロードバランサー、Cloudflare の IP の範囲を許すオリジンの規則。言語への追加はありません。サンプルは `samples/terraform-cloudflare-secure/` です。テストは `crates/infracle-cli/tests/terraform_cfsecure.rs` で、`cfsecure.expected.infra` との一致、例の 5 つの判定、ゾーンの中継と範囲の読みの場合ごとの state の書き換え (ほかにインターネットに付く部品がない state を含む)、食い違いの表の行ごとの診断を確かめます。
-5. **S3:** メッセージを通る道 ([S3: メッセージを通る道](#s3-メッセージを通る道))。キューとトピックを、権限で入り、受け手に配る中継として加えます。S3a は実装済みです ([S3a で解釈した点](#s3a-で解釈した点))。テストは `crates/infracle-cli/tests/channels.rs` で、試作の S3 の 8 つの変形を試作の出力 (`crates/infracle-cli/tests/oracle/compromise.txt` に 8 行が加わります) と照らし、チャネルを標的にする場合、中継が送らないこと、各診断を確かめます。閉包の単調さは `crates/infracle-core/src/compromise.rs` の単体テストが確かめます。サンプルは `samples/compromise/queue.infra` です。S3b は実装済みです ([S3b: AWS からの生成](#s3b-aws-からの生成)、[S3b で解釈した点](#s3b-で解釈した点))。サンプルは `samples/terraform-queue-secure/` で、テストは `crates/infracle-cli/tests/terraform_qsecure.rs` です。`qsecure.expected.infra` と `qalone.expected.infra` との一致、例の 10 の判定、IAM の読み方の場合ごとの state の書き換え (行は `q_import.py` の出力から取った)、食い違いの表の行ごとの診断を確かめます。S3c は未実装です。
+5. **S3:** メッセージを通る道 ([S3: メッセージを通る道](#s3-メッセージを通る道))。キューとトピックを、権限で入り、受け手に配る中継として加えます。S3a は実装済みです ([S3a で解釈した点](#s3a-で解釈した点))。テストは `crates/infracle-cli/tests/channels.rs` で、試作の S3 の 8 つの変形を試作の出力 (`crates/infracle-cli/tests/oracle/compromise.txt` に 8 行が加わります) と照らし、チャネルを標的にする場合、中継が送らないこと、各診断を確かめます。閉包の単調さは `crates/infracle-core/src/compromise.rs` の単体テストが確かめます。サンプルは `samples/compromise/queue.infra` です。S3b は実装済みです ([S3b: AWS からの生成](#s3b-aws-からの生成)、[S3b で解釈した点](#s3b-で解釈した点))。サンプルは `samples/terraform-queue-secure/` で、テストは `crates/infracle-cli/tests/terraform_qsecure.rs` です。`qsecure.expected.infra` と `qalone.expected.infra` との一致、例の 10 の判定、IAM の読み方の場合ごとの state の書き換え (行は `q_import.py` の出力から取った)、食い違いの表の行ごとの診断を確かめます。S3c も実装済みです ([S3c: GCP からの生成](#s3c-gcp-からの生成)、[S3c で解釈した点](#s3c-で解釈した点))。サンプルは `samples/terraform-pubsub-secure/` で、テストは `crates/infracle-cli/tests/terraform_pgsecure.rs` です。`pgsecure.expected.infra`、`palone.expected.infra`、`pgq.expected.infra` (S3b の state とつないだもの) との一致、例の 11 の判定、権限とサブスクリプションの読み方の場合ごとの state の書き換え (行は `pg_import.py` の出力から取った)、食い違いの表の行ごとの診断を確かめます。
 6. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、チャネル以外の認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
 
 ### S1 で解釈した点
@@ -973,3 +1132,18 @@ S1 と同じく、決めていない点は届く側で読みました。生成�
 - **`senders` を書かないチャネル:** 食い違いの検査は、誰でも入れられるもの (`sendersAll: true`) と読みます。S3 の規則と同じです。
 - **`senders` のロール:** 食い違いの検査は、ロールのメンバーを部品として比べます。
 - **診断の数:** 1 つの宣言に 1 つです。`senders` と `deliversTo` が両方違えば、1 つの診断に `; ` でつなぎます。`sendersAll` が違うときは、`senders` を比べません (`allowsAll` と `allows` と同じ)。
+
+### S3c で解釈した点
+
+<!-- constrained-by #s3c-の生成 -->
+<!-- constrained-by #s3c-の食い違いの検査 -->
+<!-- constrained-by #gcp-の権限の読み方 -->
+
+S3b と同じく、決めていない点は届く側で読みました。生成の文と並びは、[pg_import.py](../prototype/terraform/pg_import.py) に合わせました。試作と違う点は、そう書きます。
+
+- **サービスと関数の並び:** Cloud Run のサービスをすべて書いてから、関数を書きます。試作と同じです。
+- **サービスエージェントのロール:** 名前が大文字小文字を問わず `serviceagent` で終わるロールを、発行も受信もできると読みます。[GCP の権限の読み方](#gcp-の権限の読み方) の「`serviceAgent` か `ServiceAgent`」より広く、届く側に倒れます。試作も同じです。
+- **止まる場合:** `name` のないトピック、`location` のないサービスと関数は、`import` を止めます。試作も止まります。
+- **`topic` のない付与とサブスクリプション:** 付与は `// note:` を残さずに読み飛ばします。サブスクリプションは `// note: <アドレス>: the topic  is not in the state` を残します。試作はどちらでも止まります。provider のスキーマでは `topic` は必須なので、本物の state には現れません。
+- **条件の `title` が null:** `// note:` には空として書きます (`the condition  is not read`)。試作は `None` と書きます。
+- **子モジュール:** 子モジュールのリソースも読みます。試作はルートのモジュールだけを読みます。

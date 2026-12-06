@@ -47,5 +47,3 @@ const External198_51_100_0_24: Component = { label: "198.51.100.0/24", type: "ex
 // note: google_compute_firewall.deny_blocklist: a deny rule is not read; every allow rule is counted as if no deny rule took precedence
 // note: google_compute_network.ops: no rule of the state admits google_compute_instance.metrics, which is counted as refusing every connection; a rule made outside the state is not seen
 // note: google_compute_firewall.allow_batch: it applies to the instances of google_compute_instance_template.batch, which are not in the state
-// not modeled: google_service_account.app (google_service_account)
-// not modeled: google_service_account.reports (google_service_account)

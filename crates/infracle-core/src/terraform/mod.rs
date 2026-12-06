@@ -14,6 +14,8 @@ mod gcp;
 mod gcp_security;
 mod hybrid;
 mod iam;
+mod messaging;
+mod pubsub;
 mod registry;
 mod render;
 mod security;

@@ -6,6 +6,7 @@
 
 use super::build::{require, BuildError, Ids, Pass};
 use super::iam::{self, Effect, Principal, Statement, SOURCE_KEYS};
+use super::messaging::{self, Notes, Senders};
 use super::skeleton::{Field, Fulfil, Identity, Preset, Target, Ty};
 use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -54,12 +55,9 @@ struct Channel<'a> {
     arn: &'a str,
     /// The region its ARN names.
     region: &'a str,
-    /// The components that take a role that may send.
-    senders: BTreeSet<&'a Address>,
-    /// The other accounts a resource policy lets send, by id.
-    accounts: BTreeSet<String>,
-    /// Anyone may send.
-    send_all: bool,
+    /// The components that take a role that may send, the other accounts a resource policy
+    /// lets send, and whether anyone may.
+    senders: Senders<'a>,
     /// The functions, queues and topics it delivers to, in the order found.
     readers: Vec<&'a Address>,
 }
@@ -69,28 +67,6 @@ struct Channel<'a> {
 enum Node<'a> {
     Channel(usize),
     Function(&'a Resource),
-}
-
-/// The notes of S3b, each with the resource it names: they are written in the order of the state
-/// by that resource, and the ones that name none last.
-#[derive(Default)]
-struct Notes(Vec<(String, String)>);
-
-impl Notes {
-    /// `owner: rest`, once.
-    fn add(&mut self, owner: impl std::fmt::Display, rest: impl std::fmt::Display) {
-        let (owner, text) = (owner.to_string(), format!("{owner}: {rest}"));
-        if !self.0.iter().any(|(_, t)| *t == text) {
-            self.0.push((owner, text));
-        }
-    }
-
-    fn sorted(mut self, ids: &Ids<'_>) -> Vec<String> {
-        // A stable sort: notes that name the same resource stay in the order they were found.
-        self.0
-            .sort_by_cached_key(|(owner, _)| ids.position(owner).unwrap_or(usize::MAX));
-        self.0.into_iter().map(|(_, text)| text).collect()
-    }
 }
 
 /// The policies of the roles of a state.
@@ -270,7 +246,11 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     find_readers(ids, &mut channels, functions, &mut notes);
     find_senders(ids, &mut channels, &takers, &mut iam, &mut notes);
     note_untaken_roles(&channels, &takers, &mut iam, &mut notes);
-    let fulfils = fulfils_of(&channels);
+    let fulfils = messaging::readers_fulfils(
+        channels
+            .iter()
+            .map(|c| (&c.resource.address, &c.readers[..])),
+    );
     declare_channels(p, &channels, &fulfils);
     declare_functions(p, functions, &fulfils, &mut notes)?;
     declare_accounts(p, &channels, &mut notes);
@@ -289,9 +269,7 @@ fn channels_of<'a>(ids: &'a Ids<'a>) -> Result<Vec<Channel<'a>>, BuildError> {
             kind,
             arn: r.arn().expect("arn_parts found it"),
             region,
-            senders: BTreeSet::new(),
-            accounts: BTreeSet::new(),
-            send_all: false,
+            senders: Senders::default(),
             readers: Vec::new(),
         });
     }
@@ -417,18 +395,13 @@ fn find_senders<'a>(
         let (action, arn) = (c.kind.send(), c.arn);
         for (role, parts) in takers {
             if iam.may_send(role, action, arn, notes) {
-                c.senders.extend(parts);
+                c.senders.parts.extend(parts);
             }
         }
         for st in resource_policy(c, &policy_resources, notes) {
             if st.effect == Effect::Allow && st.applies(action, arn) {
                 read_grant(c, &st, &own, takers, iam, notes);
             }
-        }
-        // `sendersAll` already lets anyone send; another account adds no part (as S2c's
-        // `allowsAll` adds no external source for a range of Cloudflare).
-        if c.send_all {
-            c.accounts.clear();
         }
         if c.kind == Kind::Queue && c.readers.is_empty() {
             notes.add(
@@ -491,11 +464,13 @@ fn read_grant<'a>(
             if own.contains(account) {
                 for (role, parts) in takers {
                     if iam.roles[role].arn() == Some(principal) {
-                        c.senders.extend(parts);
+                        c.senders.parts.extend(parts);
                     }
                 }
             } else {
-                c.accounts.insert(account.to_string());
+                c.senders
+                    .outside
+                    .insert(Identity::Account(account.to_string()));
             }
             continue;
         }
@@ -503,9 +478,9 @@ fn read_grant<'a>(
         // the grant to the subscriptions.
         let keys: Vec<&str> = st.condition.iter().flatten().map(String::as_str).collect();
         if keys.is_empty() {
-            c.send_all = true;
+            c.senders.all = true;
         } else if keys.iter().any(|k| !SOURCE_KEYS.contains(k)) {
-            c.send_all = true;
+            c.senders.all = true;
             notes.add(
                 &c.resource.address,
                 format!(
@@ -548,20 +523,6 @@ fn note_untaken_roles<'a>(
     }
 }
 
-/// The readers roles each function, queue and topic fulfils.
-fn fulfils_of<'a>(channels: &[Channel<'a>]) -> HashMap<&'a Address, Vec<Fulfil>> {
-    let mut fulfils: HashMap<&'a Address, Vec<Fulfil>> = HashMap::new();
-    for c in channels {
-        for reader in &c.readers {
-            fulfils.entry(reader).or_default().push(Fulfil {
-                role: Identity::Readers(c.resource.address.clone()),
-                primary: false,
-            });
-        }
-    }
-    fulfils
-}
-
 /// The channels, then the role of the readers of each channel that has some.
 fn declare_channels(
     p: &mut Pass<'_>,
@@ -571,20 +532,12 @@ fn declare_channels(
     let mut named = Vec::new();
     for c in channels {
         let region = p.region_named(c.region);
-        let mut fields = vec![Field::Type(c.kind.word()), Field::In(vec![region])];
-        if c.send_all {
-            fields.push(Field::SendersAll);
-        } else {
-            let components = c.senders.iter().map(|a| Identity::Resource((*a).clone()));
-            let accounts = c.accounts.iter().map(|a| Identity::Account(a.clone()));
-            fields.push(Field::Senders(components.chain(accounts).collect()));
-        }
-        let role = Identity::Readers(c.resource.address.clone());
-        fields.push(Field::DeliversTo(if c.readers.is_empty() {
-            Vec::new()
-        } else {
-            vec![role]
-        }));
+        let mut fields = vec![
+            Field::Type(c.kind.word()),
+            Field::In(vec![region]),
+            c.senders.field(),
+            messaging::delivers_to(&c.resource.address, &c.readers),
+        ];
         if let Some(roles) = fulfils.get(&c.resource.address) {
             fields.push(Field::Fulfils(roles.clone()));
         }
@@ -592,13 +545,7 @@ fn declare_channels(
     }
     for (c, name) in channels.iter().zip(&named) {
         if !c.readers.is_empty() {
-            p.declare_channel_identity(
-                Identity::Readers(c.resource.address.clone()),
-                format!("{}Readers", name.as_str()),
-                Ty::Role,
-                format!("{} (readers)", c.resource.address),
-                vec![Field::Needs(1)],
-            );
+            messaging::declare_readers(p, &c.resource.address, name);
         }
     }
 }
@@ -678,29 +625,22 @@ fn declare_functions<'a>(
 /// The other accounts the channels let send: an external component each, on the Internet, that an
 /// attacker may take over.
 fn declare_accounts(p: &mut Pass<'_>, channels: &[Channel<'_>], notes: &mut Notes) {
-    let accounts: BTreeSet<&String> = channels.iter().flat_map(|c| &c.accounts).collect();
-    for id in &accounts {
+    let accounts: BTreeSet<&Identity> = channels.iter().flat_map(|c| c.senders.outside()).collect();
+    for account in accounts {
+        let Identity::Account(id) = account else {
+            unreachable!("the senders outside an AWS state are accounts")
+        };
         let name = format!(
             "Account{}",
             id.chars()
                 .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
                 .collect::<String>()
         );
-        p.declare_channel_identity(
-            Identity::Account((*id).clone()),
-            name,
-            Ty::Component,
-            account_label(id),
-            vec![
-                Field::Type("external"),
-                Field::Scope("external"),
-                Field::Attaches(vec![Target::Internet]),
-                Field::Compromisable(true),
-            ],
-        );
+        let name = p.claim(name);
+        messaging::declare_external(p, account.clone(), name, account_label(id));
         let mut reached: Vec<&str> = channels
             .iter()
-            .filter(|c| c.accounts.contains(*id))
+            .filter(|c| c.senders.outside().any(|a| a == account))
             .map(|c| c.resource.address.as_str())
             .collect();
         reached.sort_unstable();
@@ -711,8 +651,5 @@ fn declare_accounts(p: &mut Pass<'_>, channels: &[Channel<'_>], notes: &mut Note
                 reached.join(", ")
             ),
         );
-    }
-    if !accounts.is_empty() {
-        p.use_internet();
     }
 }
