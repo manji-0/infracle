@@ -1,0 +1,27 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: Cdn (Site), Dns (Site)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph Az1a["Az1a<br/>ap-northeast-1a"]
+    end
+    SiteBucket["SiteBucket<br/>S3 example-jp-site"]
+  end
+  subgraph UsEast1["UsEast1<br/>us-east-1"]
+    Cert["Cert<br/>ACM certificate (us-east-1)"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  Cdn["Cdn<br/>CloudFront"]
+  Dns["Dns<br/>Route 53 example.jp"]
+  Resolve(["Resolve<br/>名前解決<br/>1 of 1"])
+  Edge(["Edge<br/>配信<br/>1 of 1"])
+  Origin(["Origin<br/>オリジン<br/>1 of 1"])
+  Site[["Site<br/>www.example.jp"]]
+  UserIn>"UserIn<br/>利用者 → CloudFront"]
+  Dns --> Resolve
+  Cdn --> Edge
+  SiteBucket --> Origin
+  Edge -.->|soft| Origin
+  Site --> Resolve
+  Site --> Edge
+  classDef spof stroke:#c00,stroke-width:3px
+  class Cdn,Dns spof

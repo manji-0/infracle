@@ -1,0 +1,54 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: ApNortheast1 (Orders), Ecr (Orders), InternetGatewayIgw (Orders), LbApp (Orders)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      SubnetPrivateA{{"SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"}}
+      SubnetPublicA{{"SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"}}
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+      TaskA["TaskA<br/>orders task (1a)"]
+      OrdersDbWriter["OrdersDbWriter<br/>aurora writer (1a)"]
+      CacheA["CacheA<br/>redis node (1a)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      SubnetPrivateC{{"SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"}}
+      SubnetPublicC{{"SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"}}
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+      TaskC["TaskC<br/>orders task (1c)"]
+      OrdersDbReader["OrdersDbReader<br/>aurora reader (1c)"]
+      CacheC["CacheC<br/>redis node (1c)"]
+    end
+    VpcMain{{"VpcMain<br/>aws_vpc.main"}}
+    InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+    LbApp["LbApp<br/>ALB"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  LbTargetGroupApp(["LbTargetGroupApp<br/>aws_lb_target_group.app<br/>1 of 2"])
+  Ingress(["Ingress<br/>ALB (ingress)<br/>1 of 1"])
+  OrdersDb(["OrdersDb<br/>aurora orders-db<br/>failover, 1 of 2"])
+  Cache(["Cache<br/>redis orders-cache<br/>failover, 1 of 2"])
+  Ecr["Ecr<br/>ECR / external API"]
+  Registry(["Registry<br/>ECR / external API<br/>1 of 1"])
+  UserIn>"UserIn<br/>user -#gt; ALB"]
+  EgressA>"EgressA<br/>task (1a) -#gt; internet"]
+  EgressC>"EgressC<br/>task (1c) -#gt; internet"]
+  Orders[["Orders<br/>orders"]]
+  TaskA --> LbTargetGroupApp
+  TaskC --> LbTargetGroupApp
+  LbApp --> Ingress
+  OrdersDbWriter -->|primary| OrdersDb
+  OrdersDbReader --> OrdersDb
+  CacheA -->|primary| Cache
+  CacheC --> Cache
+  Ecr --> Registry
+  Ingress --> LbTargetGroupApp
+  TaskA --> EgressA
+  TaskC --> EgressC
+  Orders --> UserIn
+  Orders --> Ingress
+  Orders --> OrdersDb
+  Orders --> Cache
+  Orders --> Registry
+  classDef spof stroke:#c00,stroke-width:3px
+  class InternetGatewayIgw,LbApp,Ecr spof
+  style ApNortheast1 stroke:#c00,stroke-width:3px

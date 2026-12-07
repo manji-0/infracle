@@ -1,0 +1,8 @@
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/intent.infra:16:7: error[Unreachable]: flow `App1AOut` has no path: routing runs out at SubnetSpokeApp1A on the way to Internet
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/intent.infra:17:7: error[Unreachable]: flow `App1COut` has no path: routing runs out at SubnetSpokeApp1C on the way to Internet
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/intent.infra:18:7: error[Unreachable]: flow `App2AOut` has no path: routing runs out at SubnetSpokeApp2A on the way to Internet
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/intent.infra:21:7: error[Unreachable]: flow `App1ToApp2` has no path: routing runs out at SubnetSpokeApp1A on the way to SubnetSpokeApp2C
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/intent.infra:24:7: error[Unreachable]: flow `App1ToErp` has no path: routing runs out at SubnetSpokeApp1C on the way to OnPremLan
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/intent.infra:26:7: warning[VacuousScenario]: scenario `LoseAz1a` fails nothing any service depends on
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/intent.infra:27:7: warning[VacuousScenario]: scenario `LoseNatA` fails nothing any service depends on
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/generated.infra:22:7: warning[OrphanComponent]: component `Ec2TransitGatewayHub` fulfils no role

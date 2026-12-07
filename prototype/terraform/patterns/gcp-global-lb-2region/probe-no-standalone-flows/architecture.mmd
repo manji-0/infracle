@@ -1,0 +1,42 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: AsiaNortheast1 (DbTokyoA, DbTokyoB, Shop), GlobalForwardingRuleWeb (Shop)
+  %% single points of failure of required flows only: AsiaNortheast2 (DbOsakaA, DbOsakaB)
+  subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1<br/>SPOF"]
+    subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
+      SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)"]
+      WebTokyoA["WebTokyoA<br/>web-tokyo (a)"]
+    end
+    subgraph AsiaNortheast1B["AsiaNortheast1B<br/>asia-northeast1-b"]
+      SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)"]
+      WebTokyoB["WebTokyoB<br/>web-tokyo (b)"]
+    end
+    RouterNatNatTokyo["RouterNatNatTokyo<br/>google_compute_router_nat.nat[#quot;tokyo#quot;]"]
+  end
+  subgraph AsiaNortheast2["AsiaNortheast2<br/>asia-northeast2"]
+    RouterNatNatOsaka["RouterNatNatOsaka<br/>google_compute_router_nat.nat[#quot;osaka#quot;]"]
+    subgraph AsiaNortheast2A["AsiaNortheast2A<br/>asia-northeast2-a"]
+      WebOsakaA["WebOsakaA<br/>web-osaka (a)"]
+    end
+    subgraph AsiaNortheast2B["AsiaNortheast2B<br/>asia-northeast2-b"]
+      WebOsakaB["WebOsakaB<br/>web-osaka (b)"]
+    end
+  end
+  GlobalForwardingRuleWeb["GlobalForwardingRuleWeb<br/>google_compute_global_forwarding_rule.web<br/>SPOF"]
+  Shop[["Shop<br/>shop"]]
+  GlobalForwardingRuleWeb --> WebTokyoA
+  GlobalForwardingRuleWeb --> WebTokyoB
+  GlobalForwardingRuleWeb --> WebOsakaA
+  GlobalForwardingRuleWeb --> WebOsakaB
+  WebTokyoA --> SqlDatabaseInstanceOrdersPrimary
+  WebTokyoB --> SqlDatabaseInstanceOrdersPrimary
+  WebOsakaA --> SqlDatabaseInstanceOrdersPrimary
+  WebOsakaB --> SqlDatabaseInstanceOrdersPrimary
+  Shop --> GlobalForwardingRuleWeb
+  SqlDatabaseInstanceOrdersPrimary -.->|replica| SqlDatabaseInstanceOrdersStandby
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Shop service
+  class GlobalForwardingRuleWeb spof
+  style AsiaNortheast1 stroke:#d1242f,stroke-width:3px

@@ -1,0 +1,64 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: ApNortheast1 (Shop), LbIngress (Shop), NetworkInternetGatewayThis (Shop)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      NetworkSubnetPrivateA{{"NetworkSubnetPrivateA<br/>module.network.aws_subnet.private[#quot;a#quot;]"}}
+      NetworkSubnetPublicA{{"NetworkSubnetPublicA<br/>module.network.aws_subnet.public[#quot;a#quot;]"}}
+      NetworkNatGatewayThisA["NetworkNatGatewayThisA<br/>module.network.aws_nat_gateway.this[#quot;a#quot;]"]
+      SystemA["SystemA<br/>system nodes (1a)"]
+      AppA["AppA<br/>app nodes (1a)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      NetworkSubnetPrivateC{{"NetworkSubnetPrivateC<br/>module.network.aws_subnet.private[#quot;c#quot;]"}}
+      NetworkSubnetPublicC{{"NetworkSubnetPublicC<br/>module.network.aws_subnet.public[#quot;c#quot;]"}}
+      NetworkNatGatewayThisC["NetworkNatGatewayThisC<br/>module.network.aws_nat_gateway.this[#quot;c#quot;]"]
+      SystemC["SystemC<br/>system nodes (1c)"]
+      AppC["AppC<br/>app nodes (1c)"]
+    end
+    subgraph ApNortheast1d["ApNortheast1d<br/>ap-northeast-1d"]
+      NetworkSubnetPrivateD{{"NetworkSubnetPrivateD<br/>module.network.aws_subnet.private[#quot;d#quot;]"}}
+      NetworkSubnetPublicD{{"NetworkSubnetPublicD<br/>module.network.aws_subnet.public[#quot;d#quot;]"}}
+      NetworkNatGatewayThisD["NetworkNatGatewayThisD<br/>module.network.aws_nat_gateway.this[#quot;d#quot;]"]
+      SystemD["SystemD<br/>system nodes (1d)"]
+      AppD["AppD<br/>app nodes (1d)"]
+    end
+    NetworkVpcThis{{"NetworkVpcThis<br/>module.network.aws_vpc.this"}}
+    NetworkInternetGatewayThis["NetworkInternetGatewayThis<br/>module.network.aws_internet_gateway.this"]
+    LbIngress["LbIngress<br/>NLB (ingress)"]
+    ControlPlane["ControlPlane<br/>EKS control plane (shop)"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  LbTargetGroupIngress(["LbTargetGroupIngress<br/>aws_lb_target_group.ingress<br/>1 of 3"])
+  Api(["Api<br/>Kubernetes API<br/>1 of 1"])
+  SystemNodes(["SystemNodes<br/>system node group (CoreDNS, LB controller)<br/>1 of 3"])
+  Ingress(["Ingress<br/>ingress<br/>1 of 1"])
+  Payments["Payments<br/>payments API"]
+  UserIn>"UserIn<br/>users → NLB"]
+  EgressA>"EgressA<br/>app (1a) → payments"]
+  EgressC>"EgressC<br/>app (1c) → payments"]
+  EgressD>"EgressD<br/>app (1d) → payments"]
+  Shop[["Shop<br/>shop"]]
+  AppA --> LbTargetGroupIngress
+  AppC --> LbTargetGroupIngress
+  AppD --> LbTargetGroupIngress
+  ControlPlane --> Api
+  SystemA --> SystemNodes
+  SystemC --> SystemNodes
+  SystemD --> SystemNodes
+  LbIngress --> Ingress
+  SystemA -.->|soft| Api
+  SystemC -.->|soft| Api
+  SystemD -.->|soft| Api
+  AppA --> SystemNodes
+  AppA --> EgressA
+  AppC --> SystemNodes
+  AppC --> EgressC
+  AppD --> SystemNodes
+  AppD --> EgressD
+  Ingress --> LbTargetGroupIngress
+  Shop --> UserIn
+  Shop --> Ingress
+  classDef spof stroke:#c00,stroke-width:3px
+  class NetworkInternetGatewayThis,LbIngress spof
+  style ApNortheast1 stroke:#c00,stroke-width:3px

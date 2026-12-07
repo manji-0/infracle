@@ -1,0 +1,36 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: ApNortheast1 (Checkout, PayA, PayC, UserIn), ApNortheast1a (Checkout, PayA, PayC), InternetGatewayIgw (Checkout, PayA, PayC, UserIn), LbApp (Checkout), NatGatewayNat (Checkout, PayA, PayC), PayGw (Checkout)
+  %% single points of failure of required flows only: ApNortheast1c (PayC)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1<br/>SPOF"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a<br/>SPOF"]
+      NatGatewayNat["NatGatewayNat<br/>aws_nat_gateway.nat<br/>SPOF"]
+      InstanceAppA["InstanceAppA<br/>app (1a)"]
+      DbInstanceMainPrimary["DbInstanceMainPrimary<br/>aws_db_instance.main (primary)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      InstanceAppC["InstanceAppC<br/>app (1c)"]
+      DbInstanceMainStandby["DbInstanceMainStandby<br/>aws_db_instance.main (standby)"]
+    end
+    InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw<br/>SPOF"]
+    LbApp["LbApp<br/>ALB<br/>SPOF"]
+  end
+  PayGw["PayGw<br/>payment API<br/>SPOF"]
+  Checkout[["Checkout<br/>checkout"]]
+  InstanceAppA --> NatGatewayNat
+  NatGatewayNat --> InternetGatewayIgw
+  InternetGatewayIgw --> PayGw
+  InstanceAppC --> NatGatewayNat
+  LbApp --> InstanceAppA
+  LbApp --> InstanceAppC
+  InternetGatewayIgw --> LbApp
+  Checkout --> LbApp
+  Checkout --> DbInstanceMainPrimary
+  DbInstanceMainPrimary -.->|replica| DbInstanceMainStandby
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Checkout service
+  class InternetGatewayIgw,NatGatewayNat,LbApp,PayGw spof
+  style ApNortheast1 stroke:#d1242f,stroke-width:3px
+  style ApNortheast1a stroke:#d1242f,stroke-width:3px

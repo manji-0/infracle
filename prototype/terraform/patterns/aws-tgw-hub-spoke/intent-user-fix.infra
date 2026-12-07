@@ -1,0 +1,35 @@
+import { SiteToSiteVpn } from "aws"
+extends "./intent.infra"
+
+// What a user must hand-write so the hub-and-spoke routes exist: the importer wrote none.
+// Spoke subnets: default -> TGW. Egress public subnets: spoke VPCs -> TGW.
+
+override const SubnetEgressPublicA: Subnet = { label: "aws_subnet.egress_public[\"a\"]", in: ApNortheast1a, partOf: VpcEgress, routes: { default: InternetGatewayEgress, VpcSpokeApp1: Ec2TransitGatewayHub, VpcSpokeApp2: Ec2TransitGatewayHub }, terraform: "aws_subnet.egress_public[\"a\"]" }
+override const SubnetEgressPublicC: Subnet = { label: "aws_subnet.egress_public[\"c\"]", in: ApNortheast1c, partOf: VpcEgress, routes: { default: InternetGatewayEgress, VpcSpokeApp1: Ec2TransitGatewayHub, VpcSpokeApp2: Ec2TransitGatewayHub }, terraform: "aws_subnet.egress_public[\"c\"]" }
+override const SubnetSpokeApp1A: Subnet = { label: "aws_subnet.spoke[\"app1-a\"]", in: ApNortheast1a, partOf: VpcSpokeApp1, routes: { default: Ec2TransitGatewayHub, OnPremLan: Ec2TransitGatewayHub }, terraform: "aws_subnet.spoke[\"app1-a\"]" }
+override const SubnetSpokeApp1C: Subnet = { label: "aws_subnet.spoke[\"app1-c\"]", in: ApNortheast1c, partOf: VpcSpokeApp1, routes: { default: Ec2TransitGatewayHub, OnPremLan: Ec2TransitGatewayHub }, terraform: "aws_subnet.spoke[\"app1-c\"]" }
+override const SubnetSpokeApp2A: Subnet = { label: "aws_subnet.spoke[\"app2-a\"]", in: ApNortheast1a, partOf: VpcSpokeApp2, routes: { default: Ec2TransitGatewayHub, OnPremLan: Ec2TransitGatewayHub }, terraform: "aws_subnet.spoke[\"app2-a\"]" }
+override const SubnetSpokeApp2C: Subnet = { label: "aws_subnet.spoke[\"app2-c\"]", in: ApNortheast1c, partOf: VpcSpokeApp2, routes: { default: Ec2TransitGatewayHub, OnPremLan: Ec2TransitGatewayHub }, terraform: "aws_subnet.spoke[\"app2-c\"]" }
+
+
+// A service over both spokes: each app instance needs its own egress flow.
+const App2COut: Flow = { label: "app2 (1c) → SaaS", from: InstanceAppApp2C, to: SaaS }
+const App1Tier: Role = { label: "app1", needs: 1 }
+const App2Tier: Role = { label: "app2", needs: 1 }
+const Platform: Service = { label: "platform", requires: [App1Tier, App2Tier] }
+override const InstanceAppApp1A: Ec2Instance = { label: "aws_instance.app[\"app1-a\"]", in: ApNortheast1a, attaches: [SubnetSpokeApp1A], fulfils: [App1Tier], requires: [App1AOut], terraform: "aws_instance.app[\"app1-a\"]" }
+override const InstanceAppApp1C: Ec2Instance = { label: "aws_instance.app[\"app1-c\"]", in: ApNortheast1c, attaches: [SubnetSpokeApp1C], fulfils: [App1Tier], requires: [App1COut], terraform: "aws_instance.app[\"app1-c\"]" }
+override const InstanceAppApp2A: Ec2Instance = { label: "aws_instance.app[\"app2-a\"]", in: ApNortheast1a, attaches: [SubnetSpokeApp2A], fulfils: [App2Tier], requires: [App2AOut], terraform: "aws_instance.app[\"app2-a\"]" }
+override const InstanceAppApp2C: Ec2Instance = { label: "aws_instance.app[\"app2-c\"]", in: ApNortheast1c, attaches: [SubnetSpokeApp2C], fulfils: [App2Tier], requires: [App2COut], terraform: "aws_instance.app[\"app2-c\"]" }
+
+// The VPN on the TGW, by hand: the TGW attaches a hand-written network that stands for its
+// VPN attachment, and the VPN link runs from there to on-premises.
+const TgwVpnSide: Network = { label: "TGW VPN attachment", routes: { OnPremLan: VpnOnprem } }
+const VpnOnprem: SiteToSiteVpn = { label: "aws_vpn_connection.onprem (by hand)", in: ApNortheast1,
+  between: [TgwVpnSide, OnPremLan] }
+override const Ec2TransitGatewayHub: TransitGatewayMultiAz = { label: "aws_ec2_transit_gateway.hub", in: ApNortheast1, attaches: [TgwVpnSide, SubnetEgressTgwC, SubnetEgressTgwA, SubnetSpokeApp1C, SubnetSpokeApp1A, SubnetSpokeApp2A, SubnetSpokeApp2C], terraform: "aws_ec2_transit_gateway.hub" }
+
+survives(Platform, LoseAz1a)
+survives(Platform, LoseNatA)
+tolerates(Platform, 1).over("zone")
+delete tolerates(App1COut, 1).over("zone")

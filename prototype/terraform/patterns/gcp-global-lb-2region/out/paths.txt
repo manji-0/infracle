@@ -1,0 +1,16 @@
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+UserIn  user → global LB
+  Internet
+DbTokyoA  web-tokyo (a) → orders
+  SubnetworkWebTokyo -> local(NetworkShop) -> NetworkShop
+DbTokyoB  web-tokyo (b) → orders
+  SubnetworkWebTokyo -> local(NetworkShop) -> NetworkShop
+DbOsakaA  web-osaka (a) → orders
+  SubnetworkWebOsaka -> local(NetworkShop) -> NetworkShop
+DbOsakaB  web-osaka (b) → orders
+  SubnetworkWebOsaka -> local(NetworkShop) -> NetworkShop
+PayTokyoA  web-tokyo (a) → payment API
+  SubnetworkWebTokyo -> RouterNatNatTokyo -> Internet
+PayOsakaA  web-osaka (a) → payment API
+  SubnetworkWebOsaka -> RouterNatNatOsaka -> Internet

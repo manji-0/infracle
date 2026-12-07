@@ -1,0 +1,43 @@
+extends "./generated.infra"
+
+// The hand-written half. The state's serverless NEG and Memorystore instance are not modeled by
+// the import, so the Cloud Run backend membership and the Redis pair are written here.
+
+// Cloud Run: the NEG makes it the backend service's member. Direct VPC egress (ALL_TRAFFIC)
+// puts its outbound traffic on subnet run-egress, so it attaches there for egress.
+override const CloudRunV2ServiceApi: CloudRun = { label: "google_cloud_run_v2_service.api",
+  in: AsiaNortheast1, attaches: [SubnetworkRun], fulfils: [BackendServiceApi],
+  requires: [SqlDatabaseInstanceMain, Cache, ToSql, ToRedis], terraform: "google_cloud_run_v2_service.api" }
+
+// The load balancer sends to the backend service; the import does not write that dependency.
+override const GlobalForwardingRuleApi: CloudLoadBalancing = { label: "google_compute_global_forwarding_rule.api",
+  scope: "global", attaches: [Internet], forwardsTo: [BackendServiceApi], fulfils: [Frontend],
+  requires: [BackendServiceApi], terraform: "google_compute_global_forwarding_rule.api" }
+const Frontend: Role = { label: "global HTTPS LB", needs: 1 }
+
+// Memorystore for Redis, STANDARD_HA: primary in a, replica in c, asynchronous replication.
+const Cache: Role = { label: "google_redis_instance.cache", needs: 1, mode: "failover",
+  switchover: 30s, replication: "async", maxLag: 1s }
+const CachePrimary: Component = { label: "redis cache (primary)", type: "cache", in: AsiaNortheast1A,
+  attaches: [NetworkApp], fulfils: [primary(Cache)] }
+const CacheReplica: Component = { label: "redis cache (replica)", type: "cache", in: AsiaNortheast1C,
+  attaches: [NetworkApp], fulfils: [Cache] }
+
+const PartnerApi: Component = { label: "partner API", type: "external", scope: "external", attaches: [Internet] }
+
+const UserIn: Flow = { label: "user → global LB", from: Internet, to: GlobalForwardingRuleApi }
+const ToSql: Flow = { label: "api → Cloud SQL", from: CloudRunV2ServiceApi, to: SqlDatabaseInstanceMainPrimary }
+const ToRedis: Flow = { label: "api → Redis", from: CloudRunV2ServiceApi, to: CachePrimary }
+const ToPartner: Flow = { label: "api → partner API", from: CloudRunV2ServiceApi, to: PartnerApi }
+
+const Api: Service = { label: "api", slo: 99.9, requires: [UserIn, Frontend] }
+
+const LoseZoneA: Scenario = { label: "lose asia-northeast1-a", fails: [AsiaNortheast1A] }
+const LoseRegion: Scenario = { label: "lose asia-northeast1", fails: [AsiaNortheast1] }
+const LoseNat: Scenario = { label: "lose Cloud NAT", fails: [RouterNatNat] }
+
+survives(Api, LoseZoneA)
+survives(Api, LoseRegion)
+tolerates(Api, 1).over("zone")
+survives(ToPartner, LoseZoneA)
+survives(ToPartner, LoseNat)

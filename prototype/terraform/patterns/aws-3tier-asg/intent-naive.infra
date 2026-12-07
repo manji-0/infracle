@@ -1,0 +1,28 @@
+extends "./generated.infra"
+// First, naive version: standalone per-zone flows, no ingress role. Kept as evidence; see findings.md.
+
+// The ASG's instances are not in the state. Stand-ins for its two zones, as a user would add them.
+const AppA: Component = { label: "app (asg, 1a)", type: "compute", in: ApNortheast1a,
+  attaches: [SubnetPrivateA], fulfils: [LbTargetGroupApp] }
+const AppC: Component = { label: "app (asg, 1c)", type: "compute", in: ApNortheast1c,
+  attaches: [SubnetPrivateC], fulfils: [LbTargetGroupApp] }
+
+const PayGw: Component = { label: "payment API", type: "external", scope: "external",
+  attaches: [Internet] }
+
+const UserIn: Flow = { label: "user -> ALB", from: Internet, to: LbApp }
+const AppDbA: Flow = { label: "app (1a) -> db", from: AppA, to: DbInstanceMainStandby }
+const PayA: Flow = { label: "app (1a) -> payment", from: AppA, to: PayGw }
+const PayC: Flow = { label: "app (1c) -> payment", from: AppC, to: PayGw }
+
+const Checkout: Service = { label: "checkout", requires: [UserIn, LbTargetGroupApp, DbInstanceMain] }
+
+const LoseA: Scenario = { label: "lose 1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "lose 1c", fails: [ApNortheast1c] }
+
+survives(Checkout, LoseA)
+survives(Checkout, LoseC)
+tolerates(Checkout, 1).over("zone")
+survives(UserIn, LoseA)
+survives(PayC, LoseA)
+survives(PayA, LoseC)

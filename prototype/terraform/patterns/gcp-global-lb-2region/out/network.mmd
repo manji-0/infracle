@@ -1,0 +1,36 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: AsiaNortheast1 (DbTokyoA, DbTokyoB, PayTokyoA), AsiaNortheast2 (DbOsakaA, DbOsakaB, PayOsakaA), RouterNatNatOsaka (PayOsakaA), RouterNatNatTokyo (PayTokyoA)
+  subgraph Internet["Internet<br/>インターネット"]
+    GlobalForwardingRuleWeb["GlobalForwardingRuleWeb<br/>google_compute_global_forwarding_rule.web"]
+    PayApi["PayApi<br/>payment API"]
+  end
+  subgraph NetworkShop["NetworkShop<br/>google_compute_network.shop"]
+    subgraph SubnetworkWebOsaka["SubnetworkWebOsaka<br/>google_compute_subnetwork.web[#quot;osaka#quot;]"]
+      WebOsakaA["WebOsakaA<br/>web-osaka (a)"]
+      WebOsakaB["WebOsakaB<br/>web-osaka (b)"]
+    end
+    subgraph SubnetworkWebTokyo["SubnetworkWebTokyo<br/>google_compute_subnetwork.web[#quot;tokyo#quot;]"]
+      WebTokyoA["WebTokyoA<br/>web-tokyo (a)"]
+      WebTokyoB["WebTokyoB<br/>web-tokyo (b)"]
+    end
+    SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)"]
+    SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)"]
+  end
+  RouterNatNatOsaka["RouterNatNatOsaka<br/>google_compute_router_nat.nat[#quot;osaka#quot;]"]
+  RouterNatNatTokyo["RouterNatNatTokyo<br/>google_compute_router_nat.nat[#quot;tokyo#quot;]"]
+  RouterNatNatOsaka --- NetworkShop
+  RouterNatNatOsaka --- Internet
+  RouterNatNatTokyo --- NetworkShop
+  RouterNatNatTokyo --- Internet
+  SubnetworkWebOsaka -.->|default| RouterNatNatOsaka
+  SubnetworkWebTokyo -.->|default| RouterNatNatTokyo
+  Internet ==>|UserIn| GlobalForwardingRuleWeb
+  WebTokyoA ==>|DbTokyoA| SqlDatabaseInstanceOrdersPrimary
+  WebTokyoB ==>|DbTokyoB| SqlDatabaseInstanceOrdersPrimary
+  WebOsakaA ==>|DbOsakaA| SqlDatabaseInstanceOrdersPrimary
+  WebOsakaB ==>|DbOsakaB| SqlDatabaseInstanceOrdersPrimary
+  WebTokyoA ==>|PayTokyoA| PayApi
+  WebOsakaA ==>|PayOsakaA| PayApi
+  classDef spof stroke:#c00,stroke-width:3px
+  class RouterNatNatOsaka,RouterNatNatTokyo spof

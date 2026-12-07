@@ -1,0 +1,31 @@
+extends "./generated.infra"
+// First, naive version: standalone per-zone flows, no ingress role. Kept as evidence; see findings.md.
+
+const PayGw: Component = { label: "payment API", type: "external", scope: "external",
+  attaches: [Internet] }
+
+const UserIn: Flow = { label: "user -> ALB", from: Internet, to: LbApp }
+const PayA: Flow = { label: "app (1a) -> payment", from: InstanceAppA, to: PayGw }
+const PayC: Flow = { label: "app (1c) -> payment", from: InstanceAppC, to: PayGw }
+
+// Each app instance serves checkout only if it can reach the payment API.
+// A flow cannot fulfil a role, so the instance itself requires its flow.
+override const InstanceAppA: Ec2Instance = { label: "app (1a)", in: ApNortheast1a,
+  attaches: [SubnetPrivateA], guardedBy: [SecurityGroupApp], fulfils: [LbTargetGroupApp],
+  requires: [PayA], terraform: "aws_instance.app[\"a\"]" }
+override const InstanceAppC: Ec2Instance = { label: "app (1c)", in: ApNortheast1c,
+  attaches: [SubnetPrivateC], guardedBy: [SecurityGroupApp], fulfils: [LbTargetGroupApp],
+  requires: [PayC], terraform: "aws_instance.app[\"c\"]" }
+
+const Checkout: Service = { label: "checkout", requires: [UserIn, LbTargetGroupApp, DbInstanceMain] }
+
+const LoseA: Scenario = { label: "lose 1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "lose 1c", fails: [ApNortheast1c] }
+
+// An architect expects these two to be unmet: the only NAT is in 1a.
+survives(Checkout, LoseA)
+tolerates(Checkout, 1).over("zone")
+survives(PayC, LoseA)
+// And these to be met.
+survives(Checkout, LoseC)
+survives(UserIn, LoseA)

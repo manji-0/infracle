@@ -1,0 +1,21 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: none
+  %% single points of failure of required flows only: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      NatGatewayEgressA["NatGatewayEgressA<br/>aws_nat_gateway.egress[#quot;a#quot;]"]
+      InstanceAppApp1A["InstanceAppApp1A<br/>aws_instance.app[#quot;app1-a#quot;]"]
+      InstanceAppApp2A["InstanceAppApp2A<br/>aws_instance.app[#quot;app2-a#quot;]"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      NatGatewayEgressC["NatGatewayEgressC<br/>aws_nat_gateway.egress[#quot;c#quot;]"]
+      InstanceAppApp1C["InstanceAppApp1C<br/>aws_instance.app[#quot;app1-c#quot;]"]
+      InstanceAppApp2C["InstanceAppApp2C<br/>aws_instance.app[#quot;app2-c#quot;]"]
+    end
+    InternetGatewayEgress["InternetGatewayEgress<br/>aws_internet_gateway.egress"]
+    Ec2TransitGatewayHub["Ec2TransitGatewayHub<br/>aws_ec2_transit_gateway.hub"]
+  end
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000

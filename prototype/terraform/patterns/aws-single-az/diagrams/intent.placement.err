@@ -1,0 +1,2 @@
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-single-az/intent.infra:26:7: warning[VacuousScenario]: scenario `LoseAz1c` fails nothing any service depends on
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-single-az/intent.infra:27:7: warning[VacuousScenario]: scenario `LoseBastion` fails nothing any service depends on

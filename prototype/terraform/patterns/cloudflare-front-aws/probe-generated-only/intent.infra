@@ -1,0 +1,8 @@
+extends "../generated.infra"
+// No override: the services sit on the generated Cloudflare roles alone.
+const Www: Service = { label: "www.shop.example", slo: 99.95, requires: [CfLoadBalancerWww] }
+const Admin: Service = { label: "admin.shop.example", slo: 99.5, requires: [CfDnsRecordAdmin] }
+const KillTokyoTargets: Scenario = { label: "both Tokyo EC2 down", fails: [TokyoInstanceAppA, TokyoInstanceAppC] }
+const LoseTokyoIgw: Scenario = { label: "Tokyo IGW down", fails: [TokyoInternetGatewayThis] }
+survives(Admin, KillTokyoTargets)
+survives(Admin, LoseTokyoIgw)

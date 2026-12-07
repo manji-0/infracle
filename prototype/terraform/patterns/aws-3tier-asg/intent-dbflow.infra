@@ -1,0 +1,44 @@
+import { ElbMultiAz } from "aws"
+extends "./generated.infra"
+// Probe: intent.infra plus app -> db flows that each app requires.
+
+// Written the way samples/metrics/shop-routed.infra models a 3-tier app: roles that require
+// each other in request order (Ingress -> app -> database, payment), apps that require their egress.
+
+// The ALB is in generated.infra, but nothing depends on it. Put it in an ingress role.
+override const LbApp: Component = { label: "ALB", type: "lb", in: ApNortheast1,
+  attaches: [SubnetPublicA, SubnetPublicC], guardedBy: [SecurityGroupAlb],
+  forwardsTo: [LbTargetGroupApp], fulfils: [Ingress], terraform: "aws_lb.app" }
+const Ingress: ElbMultiAz = { label: "ALB (ingress)", needs: 1, requires: [LbTargetGroupApp] }
+
+// The ASG's instances are not in the state. Stand-ins for its two zones.
+const AppA: Component = { label: "app (asg, 1a)", type: "compute", in: ApNortheast1a,
+  attaches: [SubnetPrivateA], guardedBy: [SecurityGroupApp], fulfils: [LbTargetGroupApp],
+  requires: [PayA, AppDbA] }
+const AppC: Component = { label: "app (asg, 1c)", type: "compute", in: ApNortheast1c,
+  attaches: [SubnetPrivateC], guardedBy: [SecurityGroupApp], fulfils: [LbTargetGroupApp],
+  requires: [PayC, AppDbC] }
+
+const PayGw: Component = { label: "payment API", type: "external", scope: "external",
+  attaches: [Internet], fulfils: [Payment] }
+const Payment: Role = { label: "payment", needs: 1 }
+
+const UserIn: Flow = { label: "user -> ALB", from: Internet, to: LbApp }
+const PayA: Flow = { label: "app (1a) -> payment", from: AppA, to: PayGw }
+const PayC: Flow = { label: "app (1c) -> payment", from: AppC, to: PayGw }
+// app -> database: a flow cannot end at a role, so it names the primary member.
+const AppDbA: Flow = { label: "app (1a) -> db primary", from: AppA, to: DbInstanceMainPrimary }
+const AppDbC: Flow = { label: "app (1c) -> db primary", from: AppC, to: DbInstanceMainPrimary }
+
+const Checkout: Service = { label: "checkout",
+  requires: [UserIn, Ingress, DbInstanceMain, Payment] }
+
+const LoseA: Scenario = { label: "lose 1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "lose 1c", fails: [ApNortheast1c] }
+
+survives(Checkout, LoseA)
+survives(Checkout, LoseC)
+tolerates(Checkout, 1).over("zone")
+survives(UserIn, LoseA)
+survives(PayC, LoseA)
+survives(PayA, LoseC)

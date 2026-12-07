@@ -1,0 +1,51 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: ApNortheast1 (EgressA, EgressC, EgressD, Shop, UserIn), LbIngress (Shop), NetworkInternetGatewayThis (EgressA, EgressC, EgressD, Shop, UserIn)
+  %% single points of failure of required flows only: ApNortheast1a (EgressA), ApNortheast1c (EgressC), ApNortheast1d (EgressD), NetworkNatGatewayThisA (EgressA), NetworkNatGatewayThisC (EgressC), NetworkNatGatewayThisD (EgressD)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1<br/>SPOF"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      NetworkNatGatewayThisA["NetworkNatGatewayThisA<br/>module.network.aws_nat_gateway.this[#quot;a#quot;]<br/>SPOF of EgressA"]
+      SystemA["SystemA<br/>system nodes (1a)"]
+      AppA["AppA<br/>app nodes (1a)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      NetworkNatGatewayThisC["NetworkNatGatewayThisC<br/>module.network.aws_nat_gateway.this[#quot;c#quot;]<br/>SPOF of EgressC"]
+      SystemC["SystemC<br/>system nodes (1c)"]
+      AppC["AppC<br/>app nodes (1c)"]
+    end
+    subgraph ApNortheast1d["ApNortheast1d<br/>ap-northeast-1d"]
+      NetworkNatGatewayThisD["NetworkNatGatewayThisD<br/>module.network.aws_nat_gateway.this[#quot;d#quot;]<br/>SPOF of EgressD"]
+      SystemD["SystemD<br/>system nodes (1d)"]
+      AppD["AppD<br/>app nodes (1d)"]
+    end
+    NetworkInternetGatewayThis["NetworkInternetGatewayThis<br/>module.network.aws_internet_gateway.this<br/>SPOF"]
+    LbIngress["LbIngress<br/>NLB (ingress)<br/>SPOF"]
+    ControlPlane["ControlPlane<br/>EKS control plane (shop)"]
+  end
+  Payments["Payments<br/>payments API"]
+  Shop[["Shop<br/>shop"]]
+  SystemA -.->|soft| ControlPlane
+  SystemC -.->|soft| ControlPlane
+  SystemD -.->|soft| ControlPlane
+  AppA --> NetworkNatGatewayThisA
+  NetworkNatGatewayThisA --> NetworkInternetGatewayThis
+  NetworkInternetGatewayThis --> Payments
+  AppC --> NetworkNatGatewayThisC
+  NetworkNatGatewayThisC --> NetworkInternetGatewayThis
+  AppD --> SystemA
+  AppD --> SystemC
+  AppD --> SystemD
+  AppD --> NetworkNatGatewayThisD
+  NetworkNatGatewayThisD --> NetworkInternetGatewayThis
+  LbIngress --> AppA
+  LbIngress --> AppC
+  LbIngress --> AppD
+  NetworkInternetGatewayThis --> LbIngress
+  Shop --> LbIngress
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Shop service
+  class NetworkInternetGatewayThis,LbIngress spof
+  class NetworkNatGatewayThisA,NetworkNatGatewayThisC,NetworkNatGatewayThisD flowspof
+  style ApNortheast1 stroke:#d1242f,stroke-width:3px

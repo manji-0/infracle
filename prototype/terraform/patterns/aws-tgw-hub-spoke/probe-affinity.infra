@@ -1,0 +1,4 @@
+extends "./intent-user-fix.infra"
+// probe: does infracle think app1 (1a) egress survives losing NAT 1a? A real TGW sends
+// 1a traffic to the egress attachment in 1a, whose route table names only NAT 1a.
+survives(App1AOut, LoseNatA)

@@ -1,0 +1,65 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Api "api"
+  basic events:            9: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1C, CachePrimary, CacheReplica, CloudRunV2ServiceApi, GlobalForwardingRuleApi, SqlDatabaseInstanceMainPrimary, SqlDatabaseInstanceMainStandby
+  availability (exact):    not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1C, CachePrimary, CacheReplica, CloudRunV2ServiceApi, GlobalForwardingRuleApi, SqlDatabaseInstanceMainPrimary, SqlDatabaseInstanceMainStandby)
+  switchover term:         not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1C, CachePrimary, CacheReplica, CloudRunV2ServiceApi, GlobalForwardingRuleApi, SqlDatabaseInstanceMainPrimary, SqlDatabaseInstanceMainStandby)
+  avail. with switchover:  not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1C, CachePrimary, CacheReplica, CloudRunV2ServiceApi, GlobalForwardingRuleApi, SqlDatabaseInstanceMainPrimary, SqlDatabaseInstanceMainStandby)
+  fully up:                not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1C, CachePrimary, CacheReplica, CloudRunV2ServiceApi, GlobalForwardingRuleApi, SqlDatabaseInstanceMainPrimary, SqlDatabaseInstanceMainStandby)
+  slo 99.9% / 30d: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1C, CachePrimary, CacheReplica, CloudRunV2ServiceApi, GlobalForwardingRuleApi, SqlDatabaseInstanceMainPrimary, SqlDatabaseInstanceMainStandby)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1C, CachePrimary, CacheReplica, CloudRunV2ServiceApi, GlobalForwardingRuleApi, SqlDatabaseInstanceMainPrimary, SqlDatabaseInstanceMainStandby)
+  minimal cut sets (size <= 3): 10
+    {AsiaNortheast1}
+    {CloudRunV2ServiceApi}
+    {GlobalForwardingRuleApi}
+    {AsiaNortheast1A, AsiaNortheast1C}
+    {AsiaNortheast1A, CacheReplica}
+    {AsiaNortheast1A, SqlDatabaseInstanceMainStandby}
+    {AsiaNortheast1C, CachePrimary}
+    {AsiaNortheast1C, SqlDatabaseInstanceMainPrimary}
+    {CachePrimary, CacheReplica}
+    {SqlDatabaseInstanceMainPrimary, SqlDatabaseInstanceMainStandby}
+  importance: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1C, CachePrimary, CacheReplica, CloudRunV2ServiceApi, GlobalForwardingRuleApi, SqlDatabaseInstanceMainPrimary, SqlDatabaseInstanceMainStandby)
+
+flows
+  UserIn     user → global LB   100.00000%
+  ToSql      api → Cloud SQL    not decided (no figure for AsiaNortheast1)
+  ToRedis    api → Redis        not decided (no figure for AsiaNortheast1)
+  ToPartner  api → partner API  not decided (no figure for AsiaNortheast1, RouterNatNat)
+
+flow UserIn "user → global LB"
+  minimal cut sets (size <= 3): 0
+
+flow ToSql "api → Cloud SQL"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast1}
+
+flow ToRedis "api → Redis"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast1}
+
+flow ToPartner "api → partner API"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNat}
+
+blast radius (one basic event down at a time):
+  AsiaNortheast1: down Api; degraded -
+  AsiaNortheast1A: down -; degraded -
+  AsiaNortheast1C: down -; degraded -
+  CachePrimary: down -; degraded -
+  CacheReplica: down -; degraded -
+  CloudRunV2ServiceApi: down Api; degraded -
+  GlobalForwardingRuleApi: down Api; degraded -
+  PartnerApi: down -; degraded -
+  RouterNatNat: down -; degraded -
+  SqlDatabaseInstanceMainPrimary: down -; degraded -
+  SqlDatabaseInstanceMainStandby: down -; degraded -
+
+survives(Api, LoseZoneA): met  [up]
+survives(Api, LoseRegion): unmet  [down]
+  asserted at intent.infra:40:1
+tolerates(Api, 1).over("zone"): met
+survives(ToPartner, LoseZoneA): met  [up]
+survives(ToPartner, LoseNat): unmet  [down]
+  asserted at intent.infra:43:1

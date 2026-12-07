@@ -1,0 +1,2477 @@
+{
+ "format_version": "1.0",
+ "terraform_version": "1.17.0",
+ "values": {
+  "root_module": {
+   "resources": [
+    {
+     "address": "cloudflare_dns_record.admin",
+     "mode": "managed",
+     "type": "cloudflare_dns_record",
+     "name": "admin",
+     "provider_name": "registry.terraform.io/cloudflare/cloudflare",
+     "schema_version": 500,
+     "values": {
+      "comment": null,
+      "comment_modified_on": null,
+      "content": "4h9rnv5h",
+      "created_on": null,
+      "data": null,
+      "id": "a16oi3d1",
+      "include_shadow_metadata": false,
+      "meta": null,
+      "modified_on": null,
+      "name": "admin.shop.example",
+      "priority": null,
+      "private_routing": null,
+      "proxiable": false,
+      "proxied": true,
+      "settings": {
+       "flatten_cname": false,
+       "ipv4_only": false,
+       "ipv6_only": false
+      },
+      "tags": [],
+      "tags_modified_on": null,
+      "ttl": 1,
+      "type": "CNAME",
+      "zone_id": "00fhb5kg"
+     },
+     "sensitive_values": {
+      "settings": {},
+      "tags": []
+     },
+     "depends_on": [
+      "cloudflare_zone.shop",
+      "module.tokyo.aws_lb.this",
+      "module.tokyo.aws_security_group.alb",
+      "module.tokyo.aws_subnet.public",
+      "module.tokyo.aws_vpc.this"
+     ]
+    },
+    {
+     "address": "cloudflare_dns_record.apex",
+     "mode": "managed",
+     "type": "cloudflare_dns_record",
+     "name": "apex",
+     "provider_name": "registry.terraform.io/cloudflare/cloudflare",
+     "schema_version": 500,
+     "values": {
+      "comment": null,
+      "comment_modified_on": null,
+      "content": "www.shop.example",
+      "created_on": null,
+      "data": null,
+      "id": "dorer5n4",
+      "include_shadow_metadata": false,
+      "meta": null,
+      "modified_on": null,
+      "name": "shop.example",
+      "priority": null,
+      "private_routing": null,
+      "proxiable": false,
+      "proxied": true,
+      "settings": {
+       "flatten_cname": false,
+       "ipv4_only": false,
+       "ipv6_only": false
+      },
+      "tags": [],
+      "tags_modified_on": null,
+      "ttl": 1,
+      "type": "CNAME",
+      "zone_id": "00fhb5kg"
+     },
+     "sensitive_values": {
+      "settings": {},
+      "tags": []
+     },
+     "depends_on": [
+      "cloudflare_zone.shop"
+     ]
+    },
+    {
+     "address": "cloudflare_dns_record.mx",
+     "mode": "managed",
+     "type": "cloudflare_dns_record",
+     "name": "mx",
+     "provider_name": "registry.terraform.io/cloudflare/cloudflare",
+     "schema_version": 500,
+     "values": {
+      "comment": null,
+      "comment_modified_on": null,
+      "content": "mail.provider.example",
+      "created_on": null,
+      "data": null,
+      "id": "38pjllo0",
+      "include_shadow_metadata": false,
+      "meta": null,
+      "modified_on": null,
+      "name": "shop.example",
+      "priority": 10,
+      "private_routing": null,
+      "proxiable": false,
+      "proxied": false,
+      "settings": {
+       "flatten_cname": false,
+       "ipv4_only": false,
+       "ipv6_only": false
+      },
+      "tags": [],
+      "tags_modified_on": null,
+      "ttl": 3600,
+      "type": "MX",
+      "zone_id": "00fhb5kg"
+     },
+     "sensitive_values": {
+      "settings": {},
+      "tags": []
+     },
+     "depends_on": [
+      "cloudflare_zone.shop"
+     ]
+    },
+    {
+     "address": "cloudflare_load_balancer.www",
+     "mode": "managed",
+     "type": "cloudflare_load_balancer",
+     "name": "www",
+     "provider_name": "registry.terraform.io/cloudflare/cloudflare",
+     "schema_version": 500,
+     "values": {
+      "adaptive_routing": {
+       "failover_across_pools": false
+      },
+      "country_pools": {},
+      "created_on": null,
+      "default_pools": [
+       "pn50dkll",
+       "58guggg1"
+      ],
+      "description": null,
+      "enabled": true,
+      "fallback_pool": "58guggg1",
+      "id": "x25jomat",
+      "location_strategy": {
+       "mode": null,
+       "prefer_ecs": null
+      },
+      "modified_on": null,
+      "name": "www.shop.example",
+      "networks": [],
+      "pool_sets": [],
+      "pop_pools": {},
+      "proxied": true,
+      "random_steering": {
+       "default_weight": 0,
+       "pool_weights": {}
+      },
+      "region_pools": {},
+      "rules": [],
+      "session_affinity": null,
+      "session_affinity_attributes": {
+       "drain_duration": 0,
+       "headers": [],
+       "require_all_headers": false,
+       "samesite": null,
+       "secure": null,
+       "zero_downtime_failover": null
+      },
+      "session_affinity_ttl": 0,
+      "steering_policy": "off",
+      "ttl": 0,
+      "zone_id": "00fhb5kg",
+      "zone_name": null
+     },
+     "sensitive_values": {
+      "adaptive_routing": {},
+      "country_pools": {},
+      "default_pools": [
+       false,
+       false
+      ],
+      "location_strategy": {},
+      "networks": [],
+      "pool_sets": [],
+      "pop_pools": {},
+      "random_steering": {
+       "pool_weights": {}
+      },
+      "region_pools": {},
+      "rules": [],
+      "session_affinity_attributes": {
+       "headers": []
+      }
+     },
+     "depends_on": [
+      "cloudflare_load_balancer_monitor.https",
+      "cloudflare_load_balancer_pool.web",
+      "cloudflare_zone.shop",
+      "module.osaka.aws_lb.this",
+      "module.osaka.aws_security_group.alb",
+      "module.osaka.aws_subnet.public",
+      "module.osaka.aws_vpc.this",
+      "module.tokyo.aws_lb.this",
+      "module.tokyo.aws_security_group.alb",
+      "module.tokyo.aws_subnet.public",
+      "module.tokyo.aws_vpc.this"
+     ]
+    },
+    {
+     "address": "cloudflare_load_balancer_monitor.https",
+     "mode": "managed",
+     "type": "cloudflare_load_balancer_monitor",
+     "name": "https",
+     "provider_name": "registry.terraform.io/cloudflare/cloudflare",
+     "schema_version": 500,
+     "values": {
+      "account_id": "0123456789abcdef0123456789abcdef",
+      "allow_insecure": false,
+      "consecutive_down": null,
+      "consecutive_up": null,
+      "created_on": null,
+      "description": null,
+      "expected_body": null,
+      "expected_codes": "200",
+      "follow_redirects": false,
+      "header": null,
+      "id": "bei76j6d",
+      "interval": 0,
+      "method": null,
+      "modified_on": null,
+      "path": "/healthz",
+      "port": null,
+      "probe_zone": null,
+      "retries": 0,
+      "timeout": 0,
+      "type": "https"
+     },
+     "sensitive_values": {}
+    },
+    {
+     "address": "cloudflare_load_balancer_pool.web[\"osaka\"]",
+     "mode": "managed",
+     "type": "cloudflare_load_balancer_pool",
+     "name": "web",
+     "index": "osaka",
+     "provider_name": "registry.terraform.io/cloudflare/cloudflare",
+     "schema_version": 500,
+     "values": {
+      "account_id": "0123456789abcdef0123456789abcdef",
+      "check_regions": null,
+      "created_on": null,
+      "description": null,
+      "disabled_at": null,
+      "enabled": true,
+      "health_sources": null,
+      "id": "58guggg1",
+      "latitude": null,
+      "load_shedding": {
+       "default_percent": 0,
+       "default_policy": null,
+       "session_percent": 0,
+       "session_policy": null
+      },
+      "longitude": null,
+      "minimum_origins": 1,
+      "modified_on": null,
+      "monitor": "bei76j6d",
+      "monitor_group": null,
+      "name": "web-osaka",
+      "networks": [],
+      "notification_email": null,
+      "notification_filter": {
+       "origin": {
+        "disable": false,
+        "healthy": false
+       },
+       "pool": {
+        "disable": false,
+        "healthy": false
+       }
+      },
+      "origin_steering": {
+       "policy": null
+      },
+      "origins": [
+       {
+        "address": "03lnw3zc",
+        "disabled_at": null,
+        "enabled": true,
+        "flatten_cname": false,
+        "header": {
+         "host": [
+          "www.shop.example"
+         ]
+        },
+        "name": "alb-osaka",
+        "port": 0,
+        "virtual_network_id": null,
+        "weight": 1
+       }
+      ]
+     },
+     "sensitive_values": {
+      "load_shedding": {},
+      "networks": [],
+      "notification_filter": {
+       "origin": {},
+       "pool": {}
+      },
+      "origin_steering": {},
+      "origins": [
+       {
+        "header": {
+         "host": [
+          false
+         ]
+        }
+       }
+      ]
+     },
+     "depends_on": [
+      "cloudflare_load_balancer_monitor.https",
+      "module.osaka.aws_lb.this",
+      "module.osaka.aws_security_group.alb",
+      "module.osaka.aws_subnet.public",
+      "module.osaka.aws_vpc.this",
+      "module.tokyo.aws_lb.this",
+      "module.tokyo.aws_security_group.alb",
+      "module.tokyo.aws_subnet.public",
+      "module.tokyo.aws_vpc.this"
+     ]
+    },
+    {
+     "address": "cloudflare_load_balancer_pool.web[\"tokyo\"]",
+     "mode": "managed",
+     "type": "cloudflare_load_balancer_pool",
+     "name": "web",
+     "index": "tokyo",
+     "provider_name": "registry.terraform.io/cloudflare/cloudflare",
+     "schema_version": 500,
+     "values": {
+      "account_id": "0123456789abcdef0123456789abcdef",
+      "check_regions": null,
+      "created_on": null,
+      "description": null,
+      "disabled_at": null,
+      "enabled": true,
+      "health_sources": null,
+      "id": "pn50dkll",
+      "latitude": null,
+      "load_shedding": {
+       "default_percent": 0,
+       "default_policy": null,
+       "session_percent": 0,
+       "session_policy": null
+      },
+      "longitude": null,
+      "minimum_origins": 1,
+      "modified_on": null,
+      "monitor": "bei76j6d",
+      "monitor_group": null,
+      "name": "web-tokyo",
+      "networks": [],
+      "notification_email": null,
+      "notification_filter": {
+       "origin": {
+        "disable": false,
+        "healthy": false
+       },
+       "pool": {
+        "disable": false,
+        "healthy": false
+       }
+      },
+      "origin_steering": {
+       "policy": null
+      },
+      "origins": [
+       {
+        "address": "4h9rnv5h",
+        "disabled_at": null,
+        "enabled": true,
+        "flatten_cname": false,
+        "header": {
+         "host": [
+          "www.shop.example"
+         ]
+        },
+        "name": "alb-tokyo",
+        "port": 0,
+        "virtual_network_id": null,
+        "weight": 1
+       }
+      ]
+     },
+     "sensitive_values": {
+      "load_shedding": {},
+      "networks": [],
+      "notification_filter": {
+       "origin": {},
+       "pool": {}
+      },
+      "origin_steering": {},
+      "origins": [
+       {
+        "header": {
+         "host": [
+          false
+         ]
+        }
+       }
+      ]
+     },
+     "depends_on": [
+      "cloudflare_load_balancer_monitor.https",
+      "module.osaka.aws_lb.this",
+      "module.osaka.aws_security_group.alb",
+      "module.osaka.aws_subnet.public",
+      "module.osaka.aws_vpc.this",
+      "module.tokyo.aws_lb.this",
+      "module.tokyo.aws_security_group.alb",
+      "module.tokyo.aws_subnet.public",
+      "module.tokyo.aws_vpc.this"
+     ]
+    },
+    {
+     "address": "cloudflare_zone.shop",
+     "mode": "managed",
+     "type": "cloudflare_zone",
+     "name": "shop",
+     "provider_name": "registry.terraform.io/cloudflare/cloudflare",
+     "schema_version": 500,
+     "values": {
+      "account": {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      "activated_on": null,
+      "cname_suffix": null,
+      "created_on": null,
+      "development_mode": 0,
+      "id": "00fhb5kg",
+      "meta": {
+       "cdn_only": false,
+       "custom_certificate_quota": 0,
+       "dns_only": false,
+       "foundation_dns": false,
+       "page_rule_quota": 0,
+       "phishing_detected": false,
+       "step": 0
+      },
+      "modified_on": null,
+      "name": "shop.example",
+      "name_servers": [],
+      "original_dnshost": null,
+      "original_name_servers": [],
+      "original_registrar": null,
+      "owner": {
+       "id": null,
+       "name": null,
+       "type": null
+      },
+      "paused": false,
+      "permissions": [],
+      "plan": {
+       "can_subscribe": false,
+       "currency": null,
+       "externally_managed": false,
+       "frequency": null,
+       "id": null,
+       "is_subscribed": false,
+       "legacy_discount": false,
+       "legacy_id": null,
+       "name": null,
+       "price": 0
+      },
+      "status": null,
+      "tenant": {
+       "id": null,
+       "name": null
+      },
+      "tenant_unit": {
+       "id": null
+      },
+      "type": null,
+      "vanity_name_servers": [],
+      "verification_key": null
+     },
+     "sensitive_values": {
+      "account": {},
+      "meta": {},
+      "name_servers": [],
+      "original_name_servers": [],
+      "owner": {},
+      "permissions": [],
+      "plan": {},
+      "tenant": {},
+      "tenant_unit": {},
+      "vanity_name_servers": []
+     }
+    }
+   ],
+   "child_modules": [
+    {
+     "resources": [
+      {
+       "address": "module.osaka.aws_instance.app[\"a\"]",
+       "mode": "managed",
+       "type": "aws_instance",
+       "name": "app",
+       "index": "a",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 2,
+       "values": {
+        "ami": "ami-0fedcba9876543210",
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:instance/module-osaka-aws-instance-app--a",
+        "associate_public_ip_address": false,
+        "availability_zone": "ap-northeast-3a",
+        "capacity_reservation_specification": [],
+        "cpu_options": [],
+        "credit_specification": [],
+        "disable_api_stop": false,
+        "disable_api_termination": false,
+        "ebs_block_device": [],
+        "ebs_optimized": false,
+        "enable_primary_ipv6": false,
+        "enclave_options": [],
+        "ephemeral_block_device": [],
+        "force_destroy": null,
+        "get_password_data": null,
+        "hibernation": null,
+        "host_id": null,
+        "host_resource_group_arn": null,
+        "iam_instance_profile": null,
+        "id": "gea1vleb",
+        "instance_initiated_shutdown_behavior": null,
+        "instance_lifecycle": null,
+        "instance_market_options": [],
+        "instance_state": null,
+        "instance_type": "t3.small",
+        "ipv6_address_count": 0,
+        "ipv6_addresses": [],
+        "key_name": null,
+        "launch_template": [],
+        "maintenance_options": [],
+        "metadata_options": [],
+        "monitoring": false,
+        "network_interface": [],
+        "outpost_arn": null,
+        "password_data": null,
+        "placement_group": null,
+        "placement_group_id": null,
+        "placement_partition_number": 0,
+        "primary_network_interface": [],
+        "primary_network_interface_id": null,
+        "private_dns": null,
+        "private_dns_name_options": [],
+        "private_ip": null,
+        "public_dns": null,
+        "public_ip": null,
+        "region": "ap-northeast-3",
+        "root_block_device": [],
+        "secondary_network_interface": [],
+        "secondary_private_ips": [],
+        "security_groups": [],
+        "source_dest_check": null,
+        "spot_instance_request_id": null,
+        "subnet_id": "0i89vtxx",
+        "tags": {
+         "Name": "shop-osaka-app-a"
+        },
+        "tags_all": {},
+        "tenancy": null,
+        "timeouts": null,
+        "user_data": null,
+        "user_data_base64": null,
+        "user_data_replace_on_change": null,
+        "volume_tags": null,
+        "vpc_security_group_ids": [
+         "70yybotm"
+        ]
+       },
+       "sensitive_values": {
+        "capacity_reservation_specification": [],
+        "cpu_options": [],
+        "credit_specification": [],
+        "ebs_block_device": [],
+        "enclave_options": [],
+        "ephemeral_block_device": [],
+        "instance_market_options": [],
+        "ipv6_addresses": [],
+        "launch_template": [],
+        "maintenance_options": [],
+        "metadata_options": [],
+        "network_interface": [],
+        "primary_network_interface": [],
+        "private_dns_name_options": [],
+        "root_block_device": [],
+        "secondary_network_interface": [],
+        "secondary_private_ips": [],
+        "security_groups": [],
+        "tags": {},
+        "tags_all": {},
+        "vpc_security_group_ids": [
+         false
+        ]
+       },
+       "depends_on": [
+        "module.osaka.aws_security_group.alb",
+        "module.osaka.aws_security_group.app",
+        "module.osaka.aws_subnet.private",
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_instance.app[\"b\"]",
+       "mode": "managed",
+       "type": "aws_instance",
+       "name": "app",
+       "index": "b",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 2,
+       "values": {
+        "ami": "ami-0fedcba9876543210",
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:instance/module-osaka-aws-instance-app--b",
+        "associate_public_ip_address": false,
+        "availability_zone": "ap-northeast-3b",
+        "capacity_reservation_specification": [],
+        "cpu_options": [],
+        "credit_specification": [],
+        "disable_api_stop": false,
+        "disable_api_termination": false,
+        "ebs_block_device": [],
+        "ebs_optimized": false,
+        "enable_primary_ipv6": false,
+        "enclave_options": [],
+        "ephemeral_block_device": [],
+        "force_destroy": null,
+        "get_password_data": null,
+        "hibernation": null,
+        "host_id": null,
+        "host_resource_group_arn": null,
+        "iam_instance_profile": null,
+        "id": "ehods0we",
+        "instance_initiated_shutdown_behavior": null,
+        "instance_lifecycle": null,
+        "instance_market_options": [],
+        "instance_state": null,
+        "instance_type": "t3.small",
+        "ipv6_address_count": 0,
+        "ipv6_addresses": [],
+        "key_name": null,
+        "launch_template": [],
+        "maintenance_options": [],
+        "metadata_options": [],
+        "monitoring": false,
+        "network_interface": [],
+        "outpost_arn": null,
+        "password_data": null,
+        "placement_group": null,
+        "placement_group_id": null,
+        "placement_partition_number": 0,
+        "primary_network_interface": [],
+        "primary_network_interface_id": null,
+        "private_dns": null,
+        "private_dns_name_options": [],
+        "private_ip": null,
+        "public_dns": null,
+        "public_ip": null,
+        "region": "ap-northeast-3",
+        "root_block_device": [],
+        "secondary_network_interface": [],
+        "secondary_private_ips": [],
+        "security_groups": [],
+        "source_dest_check": null,
+        "spot_instance_request_id": null,
+        "subnet_id": "faqit0ms",
+        "tags": {
+         "Name": "shop-osaka-app-b"
+        },
+        "tags_all": {},
+        "tenancy": null,
+        "timeouts": null,
+        "user_data": null,
+        "user_data_base64": null,
+        "user_data_replace_on_change": null,
+        "volume_tags": null,
+        "vpc_security_group_ids": [
+         "70yybotm"
+        ]
+       },
+       "sensitive_values": {
+        "capacity_reservation_specification": [],
+        "cpu_options": [],
+        "credit_specification": [],
+        "ebs_block_device": [],
+        "enclave_options": [],
+        "ephemeral_block_device": [],
+        "instance_market_options": [],
+        "ipv6_addresses": [],
+        "launch_template": [],
+        "maintenance_options": [],
+        "metadata_options": [],
+        "network_interface": [],
+        "primary_network_interface": [],
+        "private_dns_name_options": [],
+        "root_block_device": [],
+        "secondary_network_interface": [],
+        "secondary_private_ips": [],
+        "security_groups": [],
+        "tags": {},
+        "tags_all": {},
+        "vpc_security_group_ids": [
+         false
+        ]
+       },
+       "depends_on": [
+        "module.osaka.aws_security_group.alb",
+        "module.osaka.aws_security_group.app",
+        "module.osaka.aws_subnet.private",
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_internet_gateway.this",
+       "mode": "managed",
+       "type": "aws_internet_gateway",
+       "name": "this",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:internet_gateway/module-osaka-aws-internet-gateway-this",
+        "id": "2f7a3pdz",
+        "owner_id": null,
+        "region": "ap-northeast-3",
+        "tags": null,
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "uaql7b3z"
+       },
+       "sensitive_values": {
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_lb.this",
+       "mode": "managed",
+       "type": "aws_lb",
+       "name": "this",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "access_logs": [],
+        "arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb/module-osaka-aws-lb-this",
+        "arn_suffix": null,
+        "client_keep_alive": null,
+        "connection_logs": [],
+        "customer_owned_ipv4_pool": null,
+        "desync_mitigation_mode": null,
+        "dns_name": "03lnw3zc",
+        "dns_record_client_routing_policy": null,
+        "drop_invalid_header_fields": null,
+        "enable_cross_zone_load_balancing": null,
+        "enable_deletion_protection": null,
+        "enable_http2": null,
+        "enable_prefix_for_ipv6_source_nat": null,
+        "enable_tls_version_and_cipher_suite_headers": null,
+        "enable_waf_fail_open": null,
+        "enable_xff_client_port": null,
+        "enable_zonal_shift": null,
+        "enforce_security_group_inbound_rules_on_private_link_traffic": null,
+        "health_check_logs": [],
+        "id": "xfvwkyst",
+        "idle_timeout": null,
+        "internal": false,
+        "ip_address_type": null,
+        "ipam_pools": [],
+        "load_balancer_type": "application",
+        "minimum_load_balancer_capacity": [],
+        "name": "shop-osaka-alb",
+        "name_prefix": null,
+        "preserve_host_header": null,
+        "region": "ap-northeast-3",
+        "secondary_ips_auto_assigned_per_subnet": 0,
+        "security_groups": [
+         "ju0wb2bb"
+        ],
+        "subnet_mapping": [],
+        "subnets": [
+         "17039t5j",
+         "poo5jl1l"
+        ],
+        "tags": null,
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": null,
+        "xff_header_processing_mode": null,
+        "zone_id": null
+       },
+       "sensitive_values": {
+        "access_logs": [],
+        "connection_logs": [],
+        "health_check_logs": [],
+        "ipam_pools": [],
+        "minimum_load_balancer_capacity": [],
+        "security_groups": [
+         false
+        ],
+        "subnet_mapping": [],
+        "subnets": [
+         false,
+         false
+        ],
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.osaka.aws_security_group.alb",
+        "module.osaka.aws_subnet.public",
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_lb_listener.https",
+       "mode": "managed",
+       "type": "aws_lb_listener",
+       "name": "https",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "alpn_policy": null,
+        "arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb_listener/module-osaka-aws-lb-listener-https",
+        "certificate_arn": "arn:aws:acm:ap-northeast-3:111111111111:certificate/00000000-0000-0000-0000-000000000000",
+        "default_action": [
+         {
+          "authenticate_cognito": [],
+          "authenticate_oidc": [],
+          "fixed_response": [],
+          "forward": [],
+          "jwt_validation": [],
+          "order": 0,
+          "redirect": [],
+          "target_group_arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb_target_group/module-osaka-aws-lb-target-group-app",
+          "type": "forward"
+         }
+        ],
+        "id": "w62pgeaw",
+        "load_balancer_arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb/module-osaka-aws-lb-this",
+        "mutual_authentication": [],
+        "port": 443,
+        "protocol": "HTTPS",
+        "region": "ap-northeast-3",
+        "routing_http_request_x_amzn_mtls_clientcert_header_name": null,
+        "routing_http_request_x_amzn_mtls_clientcert_issuer_header_name": null,
+        "routing_http_request_x_amzn_mtls_clientcert_leaf_header_name": null,
+        "routing_http_request_x_amzn_mtls_clientcert_serial_number_header_name": null,
+        "routing_http_request_x_amzn_mtls_clientcert_subject_header_name": null,
+        "routing_http_request_x_amzn_mtls_clientcert_validity_header_name": null,
+        "routing_http_request_x_amzn_tls_cipher_suite_header_name": null,
+        "routing_http_request_x_amzn_tls_version_header_name": null,
+        "routing_http_response_access_control_allow_credentials_header_value": null,
+        "routing_http_response_access_control_allow_headers_header_value": null,
+        "routing_http_response_access_control_allow_methods_header_value": null,
+        "routing_http_response_access_control_allow_origin_header_value": null,
+        "routing_http_response_access_control_expose_headers_header_value": null,
+        "routing_http_response_access_control_max_age_header_value": null,
+        "routing_http_response_content_security_policy_header_value": null,
+        "routing_http_response_server_enabled": false,
+        "routing_http_response_strict_transport_security_header_value": null,
+        "routing_http_response_x_content_type_options_header_value": null,
+        "routing_http_response_x_frame_options_header_value": null,
+        "ssl_policy": null,
+        "tags": null,
+        "tags_all": {},
+        "tcp_idle_timeout_seconds": 0,
+        "timeouts": null
+       },
+       "sensitive_values": {
+        "default_action": [
+         {
+          "authenticate_cognito": [],
+          "authenticate_oidc": [],
+          "fixed_response": [],
+          "forward": [],
+          "jwt_validation": [],
+          "redirect": []
+         }
+        ],
+        "mutual_authentication": [],
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.osaka.aws_lb.this",
+        "module.osaka.aws_lb_target_group.app",
+        "module.osaka.aws_security_group.alb",
+        "module.osaka.aws_subnet.public",
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_lb_target_group.app",
+       "mode": "managed",
+       "type": "aws_lb_target_group",
+       "name": "app",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb_target_group/module-osaka-aws-lb-target-group-app",
+        "arn_suffix": null,
+        "connection_termination": false,
+        "deregistration_delay": null,
+        "health_check": [
+         {
+          "enabled": null,
+          "healthy_threshold": null,
+          "interval": null,
+          "matcher": null,
+          "path": "/healthz",
+          "port": null,
+          "protocol": null,
+          "timeout": 0,
+          "unhealthy_threshold": null
+         }
+        ],
+        "id": "necv6r33",
+        "ip_address_type": null,
+        "lambda_multi_value_headers_enabled": null,
+        "load_balancer_arns": [],
+        "load_balancing_algorithm_type": null,
+        "load_balancing_anomaly_mitigation": null,
+        "load_balancing_cross_zone_enabled": null,
+        "name": "shop-osaka-app",
+        "name_prefix": null,
+        "port": 8080,
+        "preserve_client_ip": null,
+        "protocol": "HTTP",
+        "protocol_version": null,
+        "proxy_protocol_v2": null,
+        "region": "ap-northeast-3",
+        "slow_start": null,
+        "stickiness": [],
+        "tags": null,
+        "tags_all": {},
+        "target_control_port": null,
+        "target_failover": [],
+        "target_group_health": [],
+        "target_health_state": [],
+        "target_type": null,
+        "vpc_id": "uaql7b3z"
+       },
+       "sensitive_values": {
+        "health_check": [
+         {}
+        ],
+        "load_balancer_arns": [],
+        "stickiness": [],
+        "tags_all": {},
+        "target_failover": [],
+        "target_group_health": [],
+        "target_health_state": []
+       },
+       "depends_on": [
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_lb_target_group_attachment.app[\"a\"]",
+       "mode": "managed",
+       "type": "aws_lb_target_group_attachment",
+       "name": "app",
+       "index": "a",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "availability_zone": null,
+        "id": "q670awbi",
+        "port": 8080,
+        "quic_server_id": null,
+        "region": "ap-northeast-3",
+        "target_group_arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb_target_group/module-osaka-aws-lb-target-group-app",
+        "target_id": "gea1vleb"
+       },
+       "sensitive_values": {},
+       "depends_on": [
+        "module.osaka.aws_instance.app",
+        "module.osaka.aws_lb_target_group.app",
+        "module.osaka.aws_security_group.alb",
+        "module.osaka.aws_security_group.app",
+        "module.osaka.aws_subnet.private",
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_lb_target_group_attachment.app[\"b\"]",
+       "mode": "managed",
+       "type": "aws_lb_target_group_attachment",
+       "name": "app",
+       "index": "b",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "availability_zone": null,
+        "id": "hv4h9epe",
+        "port": 8080,
+        "quic_server_id": null,
+        "region": "ap-northeast-3",
+        "target_group_arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb_target_group/module-osaka-aws-lb-target-group-app",
+        "target_id": "ehods0we"
+       },
+       "sensitive_values": {},
+       "depends_on": [
+        "module.osaka.aws_instance.app",
+        "module.osaka.aws_lb_target_group.app",
+        "module.osaka.aws_security_group.alb",
+        "module.osaka.aws_security_group.app",
+        "module.osaka.aws_subnet.private",
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_route_table.public",
+       "mode": "managed",
+       "type": "aws_route_table",
+       "name": "public",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:route_table/module-osaka-aws-route-table-public",
+        "id": "42lsu68g",
+        "owner_id": null,
+        "propagating_vgws": [],
+        "region": "ap-northeast-3",
+        "route": [
+         {
+          "carrier_gateway_id": null,
+          "cidr_block": "0.0.0.0/0",
+          "core_network_arn": null,
+          "destination_prefix_list_id": null,
+          "egress_only_gateway_id": null,
+          "gateway_id": "2f7a3pdz",
+          "ipv6_cidr_block": null,
+          "local_gateway_id": null,
+          "nat_gateway_id": null,
+          "network_interface_id": null,
+          "odb_network_arn": null,
+          "transit_gateway_id": null,
+          "vpc_endpoint_id": null,
+          "vpc_peering_connection_id": null
+         }
+        ],
+        "tags": null,
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "uaql7b3z"
+       },
+       "sensitive_values": {
+        "propagating_vgws": [],
+        "route": [
+         {}
+        ],
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.osaka.aws_internet_gateway.this",
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_route_table_association.public[\"a\"]",
+       "mode": "managed",
+       "type": "aws_route_table_association",
+       "name": "public",
+       "index": "a",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "gateway_id": null,
+        "id": "6ulp6gj2",
+        "region": "ap-northeast-3",
+        "route_table_id": "42lsu68g",
+        "subnet_id": "poo5jl1l",
+        "timeouts": null
+       },
+       "sensitive_values": {},
+       "depends_on": [
+        "module.osaka.aws_internet_gateway.this",
+        "module.osaka.aws_route_table.public",
+        "module.osaka.aws_subnet.public",
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_route_table_association.public[\"b\"]",
+       "mode": "managed",
+       "type": "aws_route_table_association",
+       "name": "public",
+       "index": "b",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "gateway_id": null,
+        "id": "fyg4mor3",
+        "region": "ap-northeast-3",
+        "route_table_id": "42lsu68g",
+        "subnet_id": "17039t5j",
+        "timeouts": null
+       },
+       "sensitive_values": {},
+       "depends_on": [
+        "module.osaka.aws_internet_gateway.this",
+        "module.osaka.aws_route_table.public",
+        "module.osaka.aws_subnet.public",
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_security_group.alb",
+       "mode": "managed",
+       "type": "aws_security_group",
+       "name": "alb",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:security_group/module-osaka-aws-security-group-alb",
+        "description": null,
+        "egress": [
+         {
+          "cidr_blocks": [
+           "0.0.0.0/0"
+          ],
+          "description": null,
+          "from_port": 0,
+          "ipv6_cidr_blocks": null,
+          "prefix_list_ids": null,
+          "protocol": "-1",
+          "security_groups": null,
+          "self": null,
+          "to_port": 0
+         }
+        ],
+        "id": "ju0wb2bb",
+        "ingress": [
+         {
+          "cidr_blocks": [
+           "0.0.0.0/0"
+          ],
+          "description": null,
+          "from_port": 443,
+          "ipv6_cidr_blocks": null,
+          "prefix_list_ids": null,
+          "protocol": "tcp",
+          "security_groups": null,
+          "self": null,
+          "to_port": 443
+         }
+        ],
+        "name": "shop-osaka-alb",
+        "name_prefix": null,
+        "owner_id": null,
+        "region": "ap-northeast-3",
+        "revoke_rules_on_delete": null,
+        "tags": null,
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "uaql7b3z"
+       },
+       "sensitive_values": {
+        "egress": [
+         {
+          "cidr_blocks": [
+           false
+          ]
+         }
+        ],
+        "ingress": [
+         {
+          "cidr_blocks": [
+           false
+          ]
+         }
+        ],
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_security_group.app",
+       "mode": "managed",
+       "type": "aws_security_group",
+       "name": "app",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:security_group/module-osaka-aws-security-group-app",
+        "description": null,
+        "egress": [],
+        "id": "70yybotm",
+        "ingress": [
+         {
+          "cidr_blocks": null,
+          "description": null,
+          "from_port": 8080,
+          "ipv6_cidr_blocks": null,
+          "prefix_list_ids": null,
+          "protocol": "tcp",
+          "security_groups": [
+           "ju0wb2bb"
+          ],
+          "self": null,
+          "to_port": 8080
+         }
+        ],
+        "name": "shop-osaka-app",
+        "name_prefix": null,
+        "owner_id": null,
+        "region": "ap-northeast-3",
+        "revoke_rules_on_delete": null,
+        "tags": null,
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "uaql7b3z"
+       },
+       "sensitive_values": {
+        "egress": [],
+        "ingress": [
+         {
+          "security_groups": [
+           false
+          ]
+         }
+        ],
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.osaka.aws_security_group.alb",
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_subnet.private[\"a\"]",
+       "mode": "managed",
+       "type": "aws_subnet",
+       "name": "private",
+       "index": "a",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:subnet/module-osaka-aws-subnet-private--a",
+        "assign_ipv6_address_on_creation": null,
+        "availability_zone": "ap-northeast-3a",
+        "availability_zone_id": null,
+        "cidr_block": "10.2.10.0/24",
+        "customer_owned_ipv4_pool": null,
+        "enable_dns64": null,
+        "enable_lni_at_device_index": null,
+        "enable_resource_name_dns_a_record_on_launch": null,
+        "enable_resource_name_dns_aaaa_record_on_launch": null,
+        "id": "0i89vtxx",
+        "ipv4_ipam_pool_id": null,
+        "ipv4_netmask_length": null,
+        "ipv6_cidr_block": null,
+        "ipv6_cidr_block_association_id": null,
+        "ipv6_ipam_pool_id": null,
+        "ipv6_native": null,
+        "ipv6_netmask_length": null,
+        "map_customer_owned_ip_on_launch": null,
+        "map_public_ip_on_launch": null,
+        "network_firewall_connectivity_type": null,
+        "outpost_arn": null,
+        "owner_id": null,
+        "private_dns_hostname_type_on_launch": null,
+        "region": "ap-northeast-3",
+        "tags": {
+         "Name": "shop-osaka-private-a"
+        },
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "uaql7b3z"
+       },
+       "sensitive_values": {
+        "tags": {},
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_subnet.private[\"b\"]",
+       "mode": "managed",
+       "type": "aws_subnet",
+       "name": "private",
+       "index": "b",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:subnet/module-osaka-aws-subnet-private--b",
+        "assign_ipv6_address_on_creation": null,
+        "availability_zone": "ap-northeast-3b",
+        "availability_zone_id": null,
+        "cidr_block": "10.2.11.0/24",
+        "customer_owned_ipv4_pool": null,
+        "enable_dns64": null,
+        "enable_lni_at_device_index": null,
+        "enable_resource_name_dns_a_record_on_launch": null,
+        "enable_resource_name_dns_aaaa_record_on_launch": null,
+        "id": "faqit0ms",
+        "ipv4_ipam_pool_id": null,
+        "ipv4_netmask_length": null,
+        "ipv6_cidr_block": null,
+        "ipv6_cidr_block_association_id": null,
+        "ipv6_ipam_pool_id": null,
+        "ipv6_native": null,
+        "ipv6_netmask_length": null,
+        "map_customer_owned_ip_on_launch": null,
+        "map_public_ip_on_launch": null,
+        "network_firewall_connectivity_type": null,
+        "outpost_arn": null,
+        "owner_id": null,
+        "private_dns_hostname_type_on_launch": null,
+        "region": "ap-northeast-3",
+        "tags": {
+         "Name": "shop-osaka-private-b"
+        },
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "uaql7b3z"
+       },
+       "sensitive_values": {
+        "tags": {},
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_subnet.public[\"a\"]",
+       "mode": "managed",
+       "type": "aws_subnet",
+       "name": "public",
+       "index": "a",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:subnet/module-osaka-aws-subnet-public--a",
+        "assign_ipv6_address_on_creation": null,
+        "availability_zone": "ap-northeast-3a",
+        "availability_zone_id": null,
+        "cidr_block": "10.2.0.0/24",
+        "customer_owned_ipv4_pool": null,
+        "enable_dns64": null,
+        "enable_lni_at_device_index": null,
+        "enable_resource_name_dns_a_record_on_launch": null,
+        "enable_resource_name_dns_aaaa_record_on_launch": null,
+        "id": "poo5jl1l",
+        "ipv4_ipam_pool_id": null,
+        "ipv4_netmask_length": null,
+        "ipv6_cidr_block": null,
+        "ipv6_cidr_block_association_id": null,
+        "ipv6_ipam_pool_id": null,
+        "ipv6_native": null,
+        "ipv6_netmask_length": null,
+        "map_customer_owned_ip_on_launch": null,
+        "map_public_ip_on_launch": true,
+        "network_firewall_connectivity_type": null,
+        "outpost_arn": null,
+        "owner_id": null,
+        "private_dns_hostname_type_on_launch": null,
+        "region": "ap-northeast-3",
+        "tags": {
+         "Name": "shop-osaka-public-a"
+        },
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "uaql7b3z"
+       },
+       "sensitive_values": {
+        "tags": {},
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_subnet.public[\"b\"]",
+       "mode": "managed",
+       "type": "aws_subnet",
+       "name": "public",
+       "index": "b",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:subnet/module-osaka-aws-subnet-public--b",
+        "assign_ipv6_address_on_creation": null,
+        "availability_zone": "ap-northeast-3b",
+        "availability_zone_id": null,
+        "cidr_block": "10.2.1.0/24",
+        "customer_owned_ipv4_pool": null,
+        "enable_dns64": null,
+        "enable_lni_at_device_index": null,
+        "enable_resource_name_dns_a_record_on_launch": null,
+        "enable_resource_name_dns_aaaa_record_on_launch": null,
+        "id": "17039t5j",
+        "ipv4_ipam_pool_id": null,
+        "ipv4_netmask_length": null,
+        "ipv6_cidr_block": null,
+        "ipv6_cidr_block_association_id": null,
+        "ipv6_ipam_pool_id": null,
+        "ipv6_native": null,
+        "ipv6_netmask_length": null,
+        "map_customer_owned_ip_on_launch": null,
+        "map_public_ip_on_launch": true,
+        "network_firewall_connectivity_type": null,
+        "outpost_arn": null,
+        "owner_id": null,
+        "private_dns_hostname_type_on_launch": null,
+        "region": "ap-northeast-3",
+        "tags": {
+         "Name": "shop-osaka-public-b"
+        },
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "uaql7b3z"
+       },
+       "sensitive_values": {
+        "tags": {},
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.osaka.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.osaka.aws_vpc.this",
+       "mode": "managed",
+       "type": "aws_vpc",
+       "name": "this",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:vpc/module-osaka-aws-vpc-this",
+        "assign_generated_ipv6_cidr_block": null,
+        "cidr_block": "10.2.0.0/16",
+        "default_network_acl_id": null,
+        "default_route_table_id": null,
+        "default_security_group_id": null,
+        "dhcp_options_id": null,
+        "enable_dns_hostnames": true,
+        "enable_dns_support": null,
+        "enable_network_address_usage_metrics": false,
+        "id": "uaql7b3z",
+        "instance_tenancy": null,
+        "ipv4_ipam_pool_id": null,
+        "ipv4_netmask_length": null,
+        "ipv6_association_id": null,
+        "ipv6_cidr_block": null,
+        "ipv6_cidr_block_network_border_group": null,
+        "ipv6_ipam_pool_id": null,
+        "ipv6_netmask_length": null,
+        "main_route_table_id": null,
+        "network_firewall_association": [],
+        "owner_id": null,
+        "region": "ap-northeast-3",
+        "tags": {
+         "Name": "shop-osaka"
+        },
+        "tags_all": {}
+       },
+       "sensitive_values": {
+        "network_firewall_association": [],
+        "tags": {},
+        "tags_all": {}
+       }
+      }
+     ],
+     "address": "module.osaka"
+    },
+    {
+     "resources": [
+      {
+       "address": "module.tokyo.aws_instance.app[\"a\"]",
+       "mode": "managed",
+       "type": "aws_instance",
+       "name": "app",
+       "index": "a",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 2,
+       "values": {
+        "ami": "ami-0123456789abcdef0",
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:instance/module-tokyo-aws-instance-app--a",
+        "associate_public_ip_address": false,
+        "availability_zone": "ap-northeast-1a",
+        "capacity_reservation_specification": [],
+        "cpu_options": [],
+        "credit_specification": [],
+        "disable_api_stop": false,
+        "disable_api_termination": false,
+        "ebs_block_device": [],
+        "ebs_optimized": false,
+        "enable_primary_ipv6": false,
+        "enclave_options": [],
+        "ephemeral_block_device": [],
+        "force_destroy": null,
+        "get_password_data": null,
+        "hibernation": null,
+        "host_id": null,
+        "host_resource_group_arn": null,
+        "iam_instance_profile": null,
+        "id": "ek5kngus",
+        "instance_initiated_shutdown_behavior": null,
+        "instance_lifecycle": null,
+        "instance_market_options": [],
+        "instance_state": null,
+        "instance_type": "t3.small",
+        "ipv6_address_count": 0,
+        "ipv6_addresses": [],
+        "key_name": null,
+        "launch_template": [],
+        "maintenance_options": [],
+        "metadata_options": [],
+        "monitoring": false,
+        "network_interface": [],
+        "outpost_arn": null,
+        "password_data": null,
+        "placement_group": null,
+        "placement_group_id": null,
+        "placement_partition_number": 0,
+        "primary_network_interface": [],
+        "primary_network_interface_id": null,
+        "private_dns": null,
+        "private_dns_name_options": [],
+        "private_ip": null,
+        "public_dns": null,
+        "public_ip": null,
+        "region": "ap-northeast-1",
+        "root_block_device": [],
+        "secondary_network_interface": [],
+        "secondary_private_ips": [],
+        "security_groups": [],
+        "source_dest_check": null,
+        "spot_instance_request_id": null,
+        "subnet_id": "5qv9rjuv",
+        "tags": {
+         "Name": "shop-tokyo-app-a"
+        },
+        "tags_all": {},
+        "tenancy": null,
+        "timeouts": null,
+        "user_data": null,
+        "user_data_base64": null,
+        "user_data_replace_on_change": null,
+        "volume_tags": null,
+        "vpc_security_group_ids": [
+         "965mh4h3"
+        ]
+       },
+       "sensitive_values": {
+        "capacity_reservation_specification": [],
+        "cpu_options": [],
+        "credit_specification": [],
+        "ebs_block_device": [],
+        "enclave_options": [],
+        "ephemeral_block_device": [],
+        "instance_market_options": [],
+        "ipv6_addresses": [],
+        "launch_template": [],
+        "maintenance_options": [],
+        "metadata_options": [],
+        "network_interface": [],
+        "primary_network_interface": [],
+        "private_dns_name_options": [],
+        "root_block_device": [],
+        "secondary_network_interface": [],
+        "secondary_private_ips": [],
+        "security_groups": [],
+        "tags": {},
+        "tags_all": {},
+        "vpc_security_group_ids": [
+         false
+        ]
+       },
+       "depends_on": [
+        "module.tokyo.aws_security_group.alb",
+        "module.tokyo.aws_security_group.app",
+        "module.tokyo.aws_subnet.private",
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_instance.app[\"c\"]",
+       "mode": "managed",
+       "type": "aws_instance",
+       "name": "app",
+       "index": "c",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 2,
+       "values": {
+        "ami": "ami-0123456789abcdef0",
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:instance/module-tokyo-aws-instance-app--c",
+        "associate_public_ip_address": false,
+        "availability_zone": "ap-northeast-1c",
+        "capacity_reservation_specification": [],
+        "cpu_options": [],
+        "credit_specification": [],
+        "disable_api_stop": false,
+        "disable_api_termination": false,
+        "ebs_block_device": [],
+        "ebs_optimized": false,
+        "enable_primary_ipv6": false,
+        "enclave_options": [],
+        "ephemeral_block_device": [],
+        "force_destroy": null,
+        "get_password_data": null,
+        "hibernation": null,
+        "host_id": null,
+        "host_resource_group_arn": null,
+        "iam_instance_profile": null,
+        "id": "nu9t19uw",
+        "instance_initiated_shutdown_behavior": null,
+        "instance_lifecycle": null,
+        "instance_market_options": [],
+        "instance_state": null,
+        "instance_type": "t3.small",
+        "ipv6_address_count": 0,
+        "ipv6_addresses": [],
+        "key_name": null,
+        "launch_template": [],
+        "maintenance_options": [],
+        "metadata_options": [],
+        "monitoring": false,
+        "network_interface": [],
+        "outpost_arn": null,
+        "password_data": null,
+        "placement_group": null,
+        "placement_group_id": null,
+        "placement_partition_number": 0,
+        "primary_network_interface": [],
+        "primary_network_interface_id": null,
+        "private_dns": null,
+        "private_dns_name_options": [],
+        "private_ip": null,
+        "public_dns": null,
+        "public_ip": null,
+        "region": "ap-northeast-1",
+        "root_block_device": [],
+        "secondary_network_interface": [],
+        "secondary_private_ips": [],
+        "security_groups": [],
+        "source_dest_check": null,
+        "spot_instance_request_id": null,
+        "subnet_id": "oqz04ck7",
+        "tags": {
+         "Name": "shop-tokyo-app-c"
+        },
+        "tags_all": {},
+        "tenancy": null,
+        "timeouts": null,
+        "user_data": null,
+        "user_data_base64": null,
+        "user_data_replace_on_change": null,
+        "volume_tags": null,
+        "vpc_security_group_ids": [
+         "965mh4h3"
+        ]
+       },
+       "sensitive_values": {
+        "capacity_reservation_specification": [],
+        "cpu_options": [],
+        "credit_specification": [],
+        "ebs_block_device": [],
+        "enclave_options": [],
+        "ephemeral_block_device": [],
+        "instance_market_options": [],
+        "ipv6_addresses": [],
+        "launch_template": [],
+        "maintenance_options": [],
+        "metadata_options": [],
+        "network_interface": [],
+        "primary_network_interface": [],
+        "private_dns_name_options": [],
+        "root_block_device": [],
+        "secondary_network_interface": [],
+        "secondary_private_ips": [],
+        "security_groups": [],
+        "tags": {},
+        "tags_all": {},
+        "vpc_security_group_ids": [
+         false
+        ]
+       },
+       "depends_on": [
+        "module.tokyo.aws_security_group.alb",
+        "module.tokyo.aws_security_group.app",
+        "module.tokyo.aws_subnet.private",
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_internet_gateway.this",
+       "mode": "managed",
+       "type": "aws_internet_gateway",
+       "name": "this",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:internet_gateway/module-tokyo-aws-internet-gateway-this",
+        "id": "bda0mskp",
+        "owner_id": null,
+        "region": "ap-northeast-1",
+        "tags": null,
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "nyr57zyq"
+       },
+       "sensitive_values": {
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_lb.this",
+       "mode": "managed",
+       "type": "aws_lb",
+       "name": "this",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "access_logs": [],
+        "arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb/module-tokyo-aws-lb-this",
+        "arn_suffix": null,
+        "client_keep_alive": null,
+        "connection_logs": [],
+        "customer_owned_ipv4_pool": null,
+        "desync_mitigation_mode": null,
+        "dns_name": "4h9rnv5h",
+        "dns_record_client_routing_policy": null,
+        "drop_invalid_header_fields": null,
+        "enable_cross_zone_load_balancing": null,
+        "enable_deletion_protection": null,
+        "enable_http2": null,
+        "enable_prefix_for_ipv6_source_nat": null,
+        "enable_tls_version_and_cipher_suite_headers": null,
+        "enable_waf_fail_open": null,
+        "enable_xff_client_port": null,
+        "enable_zonal_shift": null,
+        "enforce_security_group_inbound_rules_on_private_link_traffic": null,
+        "health_check_logs": [],
+        "id": "tk8rbx9z",
+        "idle_timeout": null,
+        "internal": false,
+        "ip_address_type": null,
+        "ipam_pools": [],
+        "load_balancer_type": "application",
+        "minimum_load_balancer_capacity": [],
+        "name": "shop-tokyo-alb",
+        "name_prefix": null,
+        "preserve_host_header": null,
+        "region": "ap-northeast-1",
+        "secondary_ips_auto_assigned_per_subnet": 0,
+        "security_groups": [
+         "bqn3woft"
+        ],
+        "subnet_mapping": [],
+        "subnets": [
+         "rv84kthd",
+         "vgxlt2wj"
+        ],
+        "tags": null,
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": null,
+        "xff_header_processing_mode": null,
+        "zone_id": null
+       },
+       "sensitive_values": {
+        "access_logs": [],
+        "connection_logs": [],
+        "health_check_logs": [],
+        "ipam_pools": [],
+        "minimum_load_balancer_capacity": [],
+        "security_groups": [
+         false
+        ],
+        "subnet_mapping": [],
+        "subnets": [
+         false,
+         false
+        ],
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.tokyo.aws_security_group.alb",
+        "module.tokyo.aws_subnet.public",
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_lb_listener.https",
+       "mode": "managed",
+       "type": "aws_lb_listener",
+       "name": "https",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "alpn_policy": null,
+        "arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb_listener/module-tokyo-aws-lb-listener-https",
+        "certificate_arn": "arn:aws:acm:ap-northeast-1:111111111111:certificate/00000000-0000-0000-0000-000000000000",
+        "default_action": [
+         {
+          "authenticate_cognito": [],
+          "authenticate_oidc": [],
+          "fixed_response": [],
+          "forward": [],
+          "jwt_validation": [],
+          "order": 0,
+          "redirect": [],
+          "target_group_arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb_target_group/module-tokyo-aws-lb-target-group-app",
+          "type": "forward"
+         }
+        ],
+        "id": "s2raefne",
+        "load_balancer_arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb/module-tokyo-aws-lb-this",
+        "mutual_authentication": [],
+        "port": 443,
+        "protocol": "HTTPS",
+        "region": "ap-northeast-1",
+        "routing_http_request_x_amzn_mtls_clientcert_header_name": null,
+        "routing_http_request_x_amzn_mtls_clientcert_issuer_header_name": null,
+        "routing_http_request_x_amzn_mtls_clientcert_leaf_header_name": null,
+        "routing_http_request_x_amzn_mtls_clientcert_serial_number_header_name": null,
+        "routing_http_request_x_amzn_mtls_clientcert_subject_header_name": null,
+        "routing_http_request_x_amzn_mtls_clientcert_validity_header_name": null,
+        "routing_http_request_x_amzn_tls_cipher_suite_header_name": null,
+        "routing_http_request_x_amzn_tls_version_header_name": null,
+        "routing_http_response_access_control_allow_credentials_header_value": null,
+        "routing_http_response_access_control_allow_headers_header_value": null,
+        "routing_http_response_access_control_allow_methods_header_value": null,
+        "routing_http_response_access_control_allow_origin_header_value": null,
+        "routing_http_response_access_control_expose_headers_header_value": null,
+        "routing_http_response_access_control_max_age_header_value": null,
+        "routing_http_response_content_security_policy_header_value": null,
+        "routing_http_response_server_enabled": false,
+        "routing_http_response_strict_transport_security_header_value": null,
+        "routing_http_response_x_content_type_options_header_value": null,
+        "routing_http_response_x_frame_options_header_value": null,
+        "ssl_policy": null,
+        "tags": null,
+        "tags_all": {},
+        "tcp_idle_timeout_seconds": 0,
+        "timeouts": null
+       },
+       "sensitive_values": {
+        "default_action": [
+         {
+          "authenticate_cognito": [],
+          "authenticate_oidc": [],
+          "fixed_response": [],
+          "forward": [],
+          "jwt_validation": [],
+          "redirect": []
+         }
+        ],
+        "mutual_authentication": [],
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.tokyo.aws_lb.this",
+        "module.tokyo.aws_lb_target_group.app",
+        "module.tokyo.aws_security_group.alb",
+        "module.tokyo.aws_subnet.public",
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_lb_target_group.app",
+       "mode": "managed",
+       "type": "aws_lb_target_group",
+       "name": "app",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb_target_group/module-tokyo-aws-lb-target-group-app",
+        "arn_suffix": null,
+        "connection_termination": false,
+        "deregistration_delay": null,
+        "health_check": [
+         {
+          "enabled": null,
+          "healthy_threshold": null,
+          "interval": null,
+          "matcher": null,
+          "path": "/healthz",
+          "port": null,
+          "protocol": null,
+          "timeout": 0,
+          "unhealthy_threshold": null
+         }
+        ],
+        "id": "22kww1qh",
+        "ip_address_type": null,
+        "lambda_multi_value_headers_enabled": null,
+        "load_balancer_arns": [],
+        "load_balancing_algorithm_type": null,
+        "load_balancing_anomaly_mitigation": null,
+        "load_balancing_cross_zone_enabled": null,
+        "name": "shop-tokyo-app",
+        "name_prefix": null,
+        "port": 8080,
+        "preserve_client_ip": null,
+        "protocol": "HTTP",
+        "protocol_version": null,
+        "proxy_protocol_v2": null,
+        "region": "ap-northeast-1",
+        "slow_start": null,
+        "stickiness": [],
+        "tags": null,
+        "tags_all": {},
+        "target_control_port": null,
+        "target_failover": [],
+        "target_group_health": [],
+        "target_health_state": [],
+        "target_type": null,
+        "vpc_id": "nyr57zyq"
+       },
+       "sensitive_values": {
+        "health_check": [
+         {}
+        ],
+        "load_balancer_arns": [],
+        "stickiness": [],
+        "tags_all": {},
+        "target_failover": [],
+        "target_group_health": [],
+        "target_health_state": []
+       },
+       "depends_on": [
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_lb_target_group_attachment.app[\"a\"]",
+       "mode": "managed",
+       "type": "aws_lb_target_group_attachment",
+       "name": "app",
+       "index": "a",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "availability_zone": null,
+        "id": "x4c70v07",
+        "port": 8080,
+        "quic_server_id": null,
+        "region": "ap-northeast-1",
+        "target_group_arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb_target_group/module-tokyo-aws-lb-target-group-app",
+        "target_id": "ek5kngus"
+       },
+       "sensitive_values": {},
+       "depends_on": [
+        "module.tokyo.aws_instance.app",
+        "module.tokyo.aws_lb_target_group.app",
+        "module.tokyo.aws_security_group.alb",
+        "module.tokyo.aws_security_group.app",
+        "module.tokyo.aws_subnet.private",
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_lb_target_group_attachment.app[\"c\"]",
+       "mode": "managed",
+       "type": "aws_lb_target_group_attachment",
+       "name": "app",
+       "index": "c",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "availability_zone": null,
+        "id": "a5evi099",
+        "port": 8080,
+        "quic_server_id": null,
+        "region": "ap-northeast-1",
+        "target_group_arn": "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:lb_target_group/module-tokyo-aws-lb-target-group-app",
+        "target_id": "nu9t19uw"
+       },
+       "sensitive_values": {},
+       "depends_on": [
+        "module.tokyo.aws_instance.app",
+        "module.tokyo.aws_lb_target_group.app",
+        "module.tokyo.aws_security_group.alb",
+        "module.tokyo.aws_security_group.app",
+        "module.tokyo.aws_subnet.private",
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_route_table.public",
+       "mode": "managed",
+       "type": "aws_route_table",
+       "name": "public",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:route_table/module-tokyo-aws-route-table-public",
+        "id": "2dq04beh",
+        "owner_id": null,
+        "propagating_vgws": [],
+        "region": "ap-northeast-1",
+        "route": [
+         {
+          "carrier_gateway_id": null,
+          "cidr_block": "0.0.0.0/0",
+          "core_network_arn": null,
+          "destination_prefix_list_id": null,
+          "egress_only_gateway_id": null,
+          "gateway_id": "bda0mskp",
+          "ipv6_cidr_block": null,
+          "local_gateway_id": null,
+          "nat_gateway_id": null,
+          "network_interface_id": null,
+          "odb_network_arn": null,
+          "transit_gateway_id": null,
+          "vpc_endpoint_id": null,
+          "vpc_peering_connection_id": null
+         }
+        ],
+        "tags": null,
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "nyr57zyq"
+       },
+       "sensitive_values": {
+        "propagating_vgws": [],
+        "route": [
+         {}
+        ],
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.tokyo.aws_internet_gateway.this",
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_route_table_association.public[\"a\"]",
+       "mode": "managed",
+       "type": "aws_route_table_association",
+       "name": "public",
+       "index": "a",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "gateway_id": null,
+        "id": "xoftoea6",
+        "region": "ap-northeast-1",
+        "route_table_id": "2dq04beh",
+        "subnet_id": "rv84kthd",
+        "timeouts": null
+       },
+       "sensitive_values": {},
+       "depends_on": [
+        "module.tokyo.aws_internet_gateway.this",
+        "module.tokyo.aws_route_table.public",
+        "module.tokyo.aws_subnet.public",
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_route_table_association.public[\"c\"]",
+       "mode": "managed",
+       "type": "aws_route_table_association",
+       "name": "public",
+       "index": "c",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 0,
+       "values": {
+        "gateway_id": null,
+        "id": "i6evnw5a",
+        "region": "ap-northeast-1",
+        "route_table_id": "2dq04beh",
+        "subnet_id": "vgxlt2wj",
+        "timeouts": null
+       },
+       "sensitive_values": {},
+       "depends_on": [
+        "module.tokyo.aws_internet_gateway.this",
+        "module.tokyo.aws_route_table.public",
+        "module.tokyo.aws_subnet.public",
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_security_group.alb",
+       "mode": "managed",
+       "type": "aws_security_group",
+       "name": "alb",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:security_group/module-tokyo-aws-security-group-alb",
+        "description": null,
+        "egress": [
+         {
+          "cidr_blocks": [
+           "0.0.0.0/0"
+          ],
+          "description": null,
+          "from_port": 0,
+          "ipv6_cidr_blocks": null,
+          "prefix_list_ids": null,
+          "protocol": "-1",
+          "security_groups": null,
+          "self": null,
+          "to_port": 0
+         }
+        ],
+        "id": "bqn3woft",
+        "ingress": [
+         {
+          "cidr_blocks": [
+           "0.0.0.0/0"
+          ],
+          "description": null,
+          "from_port": 443,
+          "ipv6_cidr_blocks": null,
+          "prefix_list_ids": null,
+          "protocol": "tcp",
+          "security_groups": null,
+          "self": null,
+          "to_port": 443
+         }
+        ],
+        "name": "shop-tokyo-alb",
+        "name_prefix": null,
+        "owner_id": null,
+        "region": "ap-northeast-1",
+        "revoke_rules_on_delete": null,
+        "tags": null,
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "nyr57zyq"
+       },
+       "sensitive_values": {
+        "egress": [
+         {
+          "cidr_blocks": [
+           false
+          ]
+         }
+        ],
+        "ingress": [
+         {
+          "cidr_blocks": [
+           false
+          ]
+         }
+        ],
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_security_group.app",
+       "mode": "managed",
+       "type": "aws_security_group",
+       "name": "app",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:security_group/module-tokyo-aws-security-group-app",
+        "description": null,
+        "egress": [],
+        "id": "965mh4h3",
+        "ingress": [
+         {
+          "cidr_blocks": null,
+          "description": null,
+          "from_port": 8080,
+          "ipv6_cidr_blocks": null,
+          "prefix_list_ids": null,
+          "protocol": "tcp",
+          "security_groups": [
+           "bqn3woft"
+          ],
+          "self": null,
+          "to_port": 8080
+         }
+        ],
+        "name": "shop-tokyo-app",
+        "name_prefix": null,
+        "owner_id": null,
+        "region": "ap-northeast-1",
+        "revoke_rules_on_delete": null,
+        "tags": null,
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "nyr57zyq"
+       },
+       "sensitive_values": {
+        "egress": [],
+        "ingress": [
+         {
+          "security_groups": [
+           false
+          ]
+         }
+        ],
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.tokyo.aws_security_group.alb",
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_subnet.private[\"a\"]",
+       "mode": "managed",
+       "type": "aws_subnet",
+       "name": "private",
+       "index": "a",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:subnet/module-tokyo-aws-subnet-private--a",
+        "assign_ipv6_address_on_creation": null,
+        "availability_zone": "ap-northeast-1a",
+        "availability_zone_id": null,
+        "cidr_block": "10.1.10.0/24",
+        "customer_owned_ipv4_pool": null,
+        "enable_dns64": null,
+        "enable_lni_at_device_index": null,
+        "enable_resource_name_dns_a_record_on_launch": null,
+        "enable_resource_name_dns_aaaa_record_on_launch": null,
+        "id": "5qv9rjuv",
+        "ipv4_ipam_pool_id": null,
+        "ipv4_netmask_length": null,
+        "ipv6_cidr_block": null,
+        "ipv6_cidr_block_association_id": null,
+        "ipv6_ipam_pool_id": null,
+        "ipv6_native": null,
+        "ipv6_netmask_length": null,
+        "map_customer_owned_ip_on_launch": null,
+        "map_public_ip_on_launch": null,
+        "network_firewall_connectivity_type": null,
+        "outpost_arn": null,
+        "owner_id": null,
+        "private_dns_hostname_type_on_launch": null,
+        "region": "ap-northeast-1",
+        "tags": {
+         "Name": "shop-tokyo-private-a"
+        },
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "nyr57zyq"
+       },
+       "sensitive_values": {
+        "tags": {},
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_subnet.private[\"c\"]",
+       "mode": "managed",
+       "type": "aws_subnet",
+       "name": "private",
+       "index": "c",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:subnet/module-tokyo-aws-subnet-private--c",
+        "assign_ipv6_address_on_creation": null,
+        "availability_zone": "ap-northeast-1c",
+        "availability_zone_id": null,
+        "cidr_block": "10.1.11.0/24",
+        "customer_owned_ipv4_pool": null,
+        "enable_dns64": null,
+        "enable_lni_at_device_index": null,
+        "enable_resource_name_dns_a_record_on_launch": null,
+        "enable_resource_name_dns_aaaa_record_on_launch": null,
+        "id": "oqz04ck7",
+        "ipv4_ipam_pool_id": null,
+        "ipv4_netmask_length": null,
+        "ipv6_cidr_block": null,
+        "ipv6_cidr_block_association_id": null,
+        "ipv6_ipam_pool_id": null,
+        "ipv6_native": null,
+        "ipv6_netmask_length": null,
+        "map_customer_owned_ip_on_launch": null,
+        "map_public_ip_on_launch": null,
+        "network_firewall_connectivity_type": null,
+        "outpost_arn": null,
+        "owner_id": null,
+        "private_dns_hostname_type_on_launch": null,
+        "region": "ap-northeast-1",
+        "tags": {
+         "Name": "shop-tokyo-private-c"
+        },
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "nyr57zyq"
+       },
+       "sensitive_values": {
+        "tags": {},
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_subnet.public[\"a\"]",
+       "mode": "managed",
+       "type": "aws_subnet",
+       "name": "public",
+       "index": "a",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:subnet/module-tokyo-aws-subnet-public--a",
+        "assign_ipv6_address_on_creation": null,
+        "availability_zone": "ap-northeast-1a",
+        "availability_zone_id": null,
+        "cidr_block": "10.1.0.0/24",
+        "customer_owned_ipv4_pool": null,
+        "enable_dns64": null,
+        "enable_lni_at_device_index": null,
+        "enable_resource_name_dns_a_record_on_launch": null,
+        "enable_resource_name_dns_aaaa_record_on_launch": null,
+        "id": "rv84kthd",
+        "ipv4_ipam_pool_id": null,
+        "ipv4_netmask_length": null,
+        "ipv6_cidr_block": null,
+        "ipv6_cidr_block_association_id": null,
+        "ipv6_ipam_pool_id": null,
+        "ipv6_native": null,
+        "ipv6_netmask_length": null,
+        "map_customer_owned_ip_on_launch": null,
+        "map_public_ip_on_launch": true,
+        "network_firewall_connectivity_type": null,
+        "outpost_arn": null,
+        "owner_id": null,
+        "private_dns_hostname_type_on_launch": null,
+        "region": "ap-northeast-1",
+        "tags": {
+         "Name": "shop-tokyo-public-a"
+        },
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "nyr57zyq"
+       },
+       "sensitive_values": {
+        "tags": {},
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_subnet.public[\"c\"]",
+       "mode": "managed",
+       "type": "aws_subnet",
+       "name": "public",
+       "index": "c",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:subnet/module-tokyo-aws-subnet-public--c",
+        "assign_ipv6_address_on_creation": null,
+        "availability_zone": "ap-northeast-1c",
+        "availability_zone_id": null,
+        "cidr_block": "10.1.1.0/24",
+        "customer_owned_ipv4_pool": null,
+        "enable_dns64": null,
+        "enable_lni_at_device_index": null,
+        "enable_resource_name_dns_a_record_on_launch": null,
+        "enable_resource_name_dns_aaaa_record_on_launch": null,
+        "id": "vgxlt2wj",
+        "ipv4_ipam_pool_id": null,
+        "ipv4_netmask_length": null,
+        "ipv6_cidr_block": null,
+        "ipv6_cidr_block_association_id": null,
+        "ipv6_ipam_pool_id": null,
+        "ipv6_native": null,
+        "ipv6_netmask_length": null,
+        "map_customer_owned_ip_on_launch": null,
+        "map_public_ip_on_launch": true,
+        "network_firewall_connectivity_type": null,
+        "outpost_arn": null,
+        "owner_id": null,
+        "private_dns_hostname_type_on_launch": null,
+        "region": "ap-northeast-1",
+        "tags": {
+         "Name": "shop-tokyo-public-c"
+        },
+        "tags_all": {},
+        "timeouts": null,
+        "vpc_id": "nyr57zyq"
+       },
+       "sensitive_values": {
+        "tags": {},
+        "tags_all": {}
+       },
+       "depends_on": [
+        "module.tokyo.aws_vpc.this"
+       ]
+      },
+      {
+       "address": "module.tokyo.aws_vpc.this",
+       "mode": "managed",
+       "type": "aws_vpc",
+       "name": "this",
+       "provider_name": "registry.terraform.io/hashicorp/aws",
+       "schema_version": 1,
+       "values": {
+        "arn": "arn:aws:ec2:ap-northeast-1:111111111111:vpc/module-tokyo-aws-vpc-this",
+        "assign_generated_ipv6_cidr_block": null,
+        "cidr_block": "10.1.0.0/16",
+        "default_network_acl_id": null,
+        "default_route_table_id": null,
+        "default_security_group_id": null,
+        "dhcp_options_id": null,
+        "enable_dns_hostnames": true,
+        "enable_dns_support": null,
+        "enable_network_address_usage_metrics": false,
+        "id": "nyr57zyq",
+        "instance_tenancy": null,
+        "ipv4_ipam_pool_id": null,
+        "ipv4_netmask_length": null,
+        "ipv6_association_id": null,
+        "ipv6_cidr_block": null,
+        "ipv6_cidr_block_network_border_group": null,
+        "ipv6_ipam_pool_id": null,
+        "ipv6_netmask_length": null,
+        "main_route_table_id": null,
+        "network_firewall_association": [],
+        "owner_id": null,
+        "region": "ap-northeast-1",
+        "tags": {
+         "Name": "shop-tokyo"
+        },
+        "tags_all": {}
+       },
+       "sensitive_values": {
+        "network_firewall_association": [],
+        "tags": {},
+        "tags_all": {}
+       }
+      }
+     ],
+     "address": "module.tokyo"
+    }
+   ]
+  }
+ }
+}

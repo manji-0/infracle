@@ -1,0 +1,5 @@
+extends "../generated.infra"
+// Generated Cloud Run as is: no attaches, no backend membership.
+const PartnerApi: Component = { label: "partner API", type: "external", scope: "external", attaches: [Internet] }
+const ToPartner: Flow = { label: "api → partner API", from: CloudRunV2ServiceApi, to: PartnerApi }
+const ToSql: Flow = { label: "api → Cloud SQL", from: CloudRunV2ServiceApi, to: SqlDatabaseInstanceMainPrimary }

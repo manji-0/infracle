@@ -1,0 +1,30 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Api "api"
+  minimal cut sets (size <= 3): 10
+    {AsiaNortheast1}
+    {CloudRunV2ServiceApi}
+    {GlobalForwardingRuleApi}
+    {AsiaNortheast1A, AsiaNortheast1C}
+    {AsiaNortheast1A, CacheReplica}
+    {AsiaNortheast1A, SqlDatabaseInstanceMainStandby}
+    {AsiaNortheast1C, CachePrimary}
+    {AsiaNortheast1C, SqlDatabaseInstanceMainPrimary}
+    {CachePrimary, CacheReplica}
+    {SqlDatabaseInstanceMainPrimary, SqlDatabaseInstanceMainStandby}
+
+flow UserIn "user → global LB"
+  minimal cut sets (size <= 3): 0
+
+flow ToSql "api → Cloud SQL"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast1}
+
+flow ToRedis "api → Redis"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast1}
+
+flow ToPartner "api → partner API"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNat}

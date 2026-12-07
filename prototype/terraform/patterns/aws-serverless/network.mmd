@@ -1,0 +1,8 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+    HttpApi["HttpApi<br/>API Gateway HTTP API"]
+  end
+  Internet ==>|UserIn| HttpApi
+  classDef spof stroke:#c00,stroke-width:3px

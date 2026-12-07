@@ -1,0 +1,14 @@
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+TokyoAlbToApp  tokyo ALB → app (1a)
+  TokyoSubnetPublicA -> local(TokyoVpcThis) -> TokyoSubnetPrivateA
+  TokyoSubnetPublicC -> local(TokyoVpcThis) -> TokyoSubnetPrivateA
+OsakaAlbToApp  osaka ALB → app (3a)
+  OsakaSubnetPublicB -> local(OsakaVpcThis) -> OsakaSubnetPrivateA
+  OsakaSubnetPublicA -> local(OsakaVpcThis) -> OsakaSubnetPrivateA
+CfToTokyoAlb  Cloudflare → tokyo ALB
+  Internet -> TokyoInternetGatewayThis -> TokyoVpcThis -> local(TokyoVpcThis) -> TokyoSubnetPublicA
+  Internet -> TokyoInternetGatewayThis -> TokyoVpcThis -> local(TokyoVpcThis) -> TokyoSubnetPublicC
+CfToOsakaAlb  Cloudflare → osaka ALB
+  Internet -> OsakaInternetGatewayThis -> OsakaVpcThis -> local(OsakaVpcThis) -> OsakaSubnetPublicB
+  Internet -> OsakaInternetGatewayThis -> OsakaVpcThis -> local(OsakaVpcThis) -> OsakaSubnetPublicA

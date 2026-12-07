@@ -1,0 +1,10 @@
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+UserIn  user → global LB
+  Internet
+ToSql  api → Cloud SQL
+  SubnetworkRun -> local(NetworkApp) -> NetworkApp
+ToRedis  api → Redis
+  SubnetworkRun -> local(NetworkApp) -> NetworkApp
+ToPartner  api → partner API
+  SubnetworkRun -> RouterNatNat -> Internet

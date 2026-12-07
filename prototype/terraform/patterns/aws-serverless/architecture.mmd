@@ -1,0 +1,31 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: ApNortheast1 (PlaceOrder, ProcessOrder), HttpApi (PlaceOrder), LambdaFunctionFnApi (PlaceOrder), LambdaFunctionFnWorker (ProcessOrder), OrdersTable (PlaceOrder, ProcessOrder), SnsTopicOrderEvents (PlaceOrder), SqsQueueOrders (PlaceOrder, ProcessOrder)
+  %% single points of failure of required flows only: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1<br/>SPOF"]
+    SnsTopicOrderEvents["SnsTopicOrderEvents<br/>SNS order-events<br/>SPOF"]
+    SqsQueueDlq["SqsQueueDlq<br/>aws_sqs_queue.dlq"]
+    SqsQueueOrders["SqsQueueOrders<br/>SQS orders<br/>SPOF"]
+    LambdaFunctionFnApi["LambdaFunctionFnApi<br/>Lambda api<br/>SPOF"]
+    LambdaFunctionFnWorker["LambdaFunctionFnWorker<br/>Lambda worker<br/>SPOF"]
+    HttpApi["HttpApi<br/>API Gateway HTTP API<br/>SPOF"]
+    OrdersTable["OrdersTable<br/>DynamoDB orders<br/>SPOF"]
+    subgraph Az1a["Az1a<br/>ap-northeast-1a"]
+    end
+  end
+  PlaceOrder[["PlaceOrder<br/>注文受付"]]
+  ProcessOrder[["ProcessOrder<br/>注文処理 (非同期)"]]
+  HttpApi --> LambdaFunctionFnApi
+  LambdaFunctionFnApi --> OrdersTable
+  LambdaFunctionFnApi --> SqsQueueOrders
+  LambdaFunctionFnApi --> SnsTopicOrderEvents
+  LambdaFunctionFnWorker --> OrdersTable
+  PlaceOrder --> HttpApi
+  ProcessOrder --> SqsQueueOrders
+  ProcessOrder --> LambdaFunctionFnWorker
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class PlaceOrder,ProcessOrder service
+  class SnsTopicOrderEvents,SqsQueueOrders,LambdaFunctionFnApi,LambdaFunctionFnWorker,HttpApi,OrdersTable spof
+  style ApNortheast1 stroke:#d1242f,stroke-width:3px

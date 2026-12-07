@@ -1,0 +1,3 @@
+bounds: static checks only; no numeric bound applies
+probe-generated-cloudrun/intent.infra:4:7: error[NotAttached]: component `CloudRunV2ServiceApi` is on no network: it has no `attaches`, so no route reaches or leaves it
+generated.infra:11:7: error[RoleUnderfilled]: role `BackendServiceApi` needs 1 but has 0 member(s)

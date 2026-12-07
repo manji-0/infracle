@@ -1,0 +1,42 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: ApNortheast1 (EgressA, EgressC, Orders, UserIn), Ecr (Orders), InternetGatewayIgw (EgressA, EgressC, Orders, UserIn), LbApp (Orders)
+  %% single points of failure of required flows only: ApNortheast1a (EgressA), ApNortheast1c (EgressC), NatGatewayNatA (EgressA), NatGatewayNatC (EgressC)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1<br/>SPOF"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]<br/>SPOF of EgressA"]
+      TaskA["TaskA<br/>orders task (1a)"]
+      OrdersDbWriter["OrdersDbWriter<br/>aurora writer (1a)"]
+      CacheA["CacheA<br/>redis node (1a)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]<br/>SPOF of EgressC"]
+      TaskC["TaskC<br/>orders task (1c)"]
+      OrdersDbReader["OrdersDbReader<br/>aurora reader (1c)"]
+      CacheC["CacheC<br/>redis node (1c)"]
+    end
+    InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw<br/>SPOF"]
+    LbApp["LbApp<br/>ALB<br/>SPOF"]
+  end
+  Ecr["Ecr<br/>ECR / external API<br/>SPOF"]
+  Orders[["Orders<br/>orders"]]
+  LbApp --> TaskA
+  LbApp --> TaskC
+  TaskA --> NatGatewayNatA
+  NatGatewayNatA --> InternetGatewayIgw
+  InternetGatewayIgw --> Ecr
+  TaskC --> NatGatewayNatC
+  NatGatewayNatC --> InternetGatewayIgw
+  InternetGatewayIgw --> LbApp
+  Orders --> LbApp
+  Orders --> OrdersDbWriter
+  Orders --> CacheA
+  OrdersDbWriter -.->|replica| OrdersDbReader
+  CacheA -.->|replica| CacheC
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Orders service
+  class InternetGatewayIgw,LbApp,Ecr spof
+  class NatGatewayNatA,NatGatewayNatC flowspof
+  style ApNortheast1 stroke:#d1242f,stroke-width:3px

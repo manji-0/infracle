@@ -1,0 +1,56 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+gcp-cloudrun-sql/probe-lb-no-requires/intent.infra:35:7: warning[VacuousScenario]: scenario `LoseZoneA` fails nothing any service depends on
+
+service Api "api"
+  basic events:            1: GlobalForwardingRuleApi
+  availability (exact):    not decided (no figure for GlobalForwardingRuleApi)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for GlobalForwardingRuleApi)
+  fully up:                not decided (no figure for GlobalForwardingRuleApi)
+  slo 99.9% / 30d: not decided (no figure for GlobalForwardingRuleApi)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: GlobalForwardingRuleApi)
+  minimal cut sets (size <= 3): 1
+    {GlobalForwardingRuleApi}
+  importance: not decided (no figure for GlobalForwardingRuleApi)
+
+flows
+  UserIn     user → global LB   100.00000%
+  ToSql      api → Cloud SQL    not decided (no figure for AsiaNortheast1)
+  ToRedis    api → Redis        not decided (no figure for AsiaNortheast1)
+  ToPartner  api → partner API  not decided (no figure for AsiaNortheast1, RouterNatNat)
+
+flow UserIn "user → global LB"
+  minimal cut sets (size <= 3): 0
+
+flow ToSql "api → Cloud SQL"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast1}
+
+flow ToRedis "api → Redis"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast1}
+
+flow ToPartner "api → partner API"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNat}
+
+blast radius (one basic event down at a time):
+  AsiaNortheast1: down -; degraded -
+  AsiaNortheast1A: down -; degraded -
+  AsiaNortheast1C: down -; degraded -
+  CachePrimary: down -; degraded -
+  CacheReplica: down -; degraded -
+  CloudRunV2ServiceApi: down -; degraded -
+  GlobalForwardingRuleApi: down Api; degraded -
+  PartnerApi: down -; degraded -
+  RouterNatNat: down -; degraded -
+  SqlDatabaseInstanceMainPrimary: down -; degraded -
+  SqlDatabaseInstanceMainStandby: down -; degraded -
+
+survives(Api, LoseZoneA): met  [up]
+survives(Api, LoseRegion): met  [up]
+tolerates(Api, 1).over("zone"): met
+survives(ToPartner, LoseZoneA): met  [up]
+survives(ToPartner, LoseNat): unmet  [down]
+  asserted at gcp-cloudrun-sql/probe-lb-no-requires/intent.infra:43:1

@@ -1,0 +1,56 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: ApNortheast1 (Platform), Ec2TransitGatewayHub (Platform), InternetGatewayEgress (Platform)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      SubnetEgressPublicA{{"SubnetEgressPublicA<br/>aws_subnet.egress_public[#quot;a#quot;]"}}
+      SubnetEgressTgwA{{"SubnetEgressTgwA<br/>aws_subnet.egress_tgw[#quot;a#quot;]"}}
+      SubnetSpokeApp1A{{"SubnetSpokeApp1A<br/>aws_subnet.spoke[#quot;app1-a#quot;]"}}
+      SubnetSpokeApp2A{{"SubnetSpokeApp2A<br/>aws_subnet.spoke[#quot;app2-a#quot;]"}}
+      NatGatewayEgressA["NatGatewayEgressA<br/>aws_nat_gateway.egress[#quot;a#quot;]"]
+      InstanceAppApp1A["InstanceAppApp1A<br/>aws_instance.app[#quot;app1-a#quot;]"]
+      InstanceAppApp2A["InstanceAppApp2A<br/>aws_instance.app[#quot;app2-a#quot;]"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      SubnetEgressPublicC{{"SubnetEgressPublicC<br/>aws_subnet.egress_public[#quot;c#quot;]"}}
+      SubnetEgressTgwC{{"SubnetEgressTgwC<br/>aws_subnet.egress_tgw[#quot;c#quot;]"}}
+      SubnetSpokeApp1C{{"SubnetSpokeApp1C<br/>aws_subnet.spoke[#quot;app1-c#quot;]"}}
+      SubnetSpokeApp2C{{"SubnetSpokeApp2C<br/>aws_subnet.spoke[#quot;app2-c#quot;]"}}
+      NatGatewayEgressC["NatGatewayEgressC<br/>aws_nat_gateway.egress[#quot;c#quot;]"]
+      InstanceAppApp1C["InstanceAppApp1C<br/>aws_instance.app[#quot;app1-c#quot;]"]
+      InstanceAppApp2C["InstanceAppApp2C<br/>aws_instance.app[#quot;app2-c#quot;]"]
+    end
+    VpcEgress{{"VpcEgress<br/>aws_vpc.egress"}}
+    VpcSpokeApp1{{"VpcSpokeApp1<br/>aws_vpc.spoke[#quot;app1#quot;]"}}
+    VpcSpokeApp2{{"VpcSpokeApp2<br/>aws_vpc.spoke[#quot;app2#quot;]"}}
+    InternetGatewayEgress["InternetGatewayEgress<br/>aws_internet_gateway.egress"]
+    Ec2TransitGatewayHub["Ec2TransitGatewayHub<br/>aws_ec2_transit_gateway.hub"]
+    VpnOnprem[/"VpnOnprem<br/>aws_vpn_connection.onprem (by hand)"/]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  SaaS["SaaS<br/>SaaS API"]
+  OnPremLan{{"OnPremLan<br/>on-premises 192.168.0.0/16"}}
+  Erp["Erp<br/>ERP (on-premises)"]
+  App1AOut>"App1AOut<br/>app1 (1a) → SaaS"]
+  App1COut>"App1COut<br/>app1 (1c) → SaaS"]
+  App2AOut>"App2AOut<br/>app2 (1a) → SaaS"]
+  App1ToApp2>"App1ToApp2<br/>app1 (1a) → app2 (1c)"]
+  App1ToErp>"App1ToErp<br/>app1 (1c) → ERP"]
+  App2COut>"App2COut<br/>app2 (1c) → SaaS"]
+  App1Tier(["App1Tier<br/>app1<br/>1 of 2"])
+  App2Tier(["App2Tier<br/>app2<br/>1 of 2"])
+  Platform[["Platform<br/>platform"]]
+  TgwVpnSide{{"TgwVpnSide<br/>TGW VPN attachment"}}
+  InstanceAppApp1A --> App1Tier
+  InstanceAppApp1C --> App1Tier
+  InstanceAppApp2A --> App2Tier
+  InstanceAppApp2C --> App2Tier
+  InstanceAppApp1A --> App1AOut
+  InstanceAppApp1C --> App1COut
+  InstanceAppApp2A --> App2AOut
+  InstanceAppApp2C --> App2COut
+  Platform --> App1Tier
+  Platform --> App2Tier
+  classDef spof stroke:#c00,stroke-width:3px
+  class InternetGatewayEgress,Ec2TransitGatewayHub spof
+  style ApNortheast1 stroke:#c00,stroke-width:3px

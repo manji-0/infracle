@@ -1,0 +1,49 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+  end
+  subgraph VpcEgress["VpcEgress<br/>aws_vpc.egress"]
+    subgraph SubnetEgressPublicA["SubnetEgressPublicA<br/>aws_subnet.egress_public[#quot;a#quot;]"]
+      NatGatewayEgressA["NatGatewayEgressA<br/>aws_nat_gateway.egress[#quot;a#quot;]"]
+    end
+    subgraph SubnetEgressPublicC["SubnetEgressPublicC<br/>aws_subnet.egress_public[#quot;c#quot;]"]
+      NatGatewayEgressC["NatGatewayEgressC<br/>aws_nat_gateway.egress[#quot;c#quot;]"]
+    end
+    subgraph SubnetEgressTgwA["SubnetEgressTgwA<br/>aws_subnet.egress_tgw[#quot;a#quot;]"]
+    end
+    subgraph SubnetEgressTgwC["SubnetEgressTgwC<br/>aws_subnet.egress_tgw[#quot;c#quot;]"]
+    end
+  end
+  subgraph VpcSpokeApp1["VpcSpokeApp1<br/>aws_vpc.spoke[#quot;app1#quot;]"]
+    subgraph SubnetSpokeApp1A["SubnetSpokeApp1A<br/>aws_subnet.spoke[#quot;app1-a#quot;]"]
+      InstanceAppApp1A["InstanceAppApp1A<br/>aws_instance.app[#quot;app1-a#quot;]"]
+    end
+    subgraph SubnetSpokeApp1C["SubnetSpokeApp1C<br/>aws_subnet.spoke[#quot;app1-c#quot;]"]
+      InstanceAppApp1C["InstanceAppApp1C<br/>aws_instance.app[#quot;app1-c#quot;]"]
+    end
+  end
+  subgraph VpcSpokeApp2["VpcSpokeApp2<br/>aws_vpc.spoke[#quot;app2#quot;]"]
+    subgraph SubnetSpokeApp2A["SubnetSpokeApp2A<br/>aws_subnet.spoke[#quot;app2-a#quot;]"]
+      InstanceAppApp2A["InstanceAppApp2A<br/>aws_instance.app[#quot;app2-a#quot;]"]
+    end
+    subgraph SubnetSpokeApp2C["SubnetSpokeApp2C<br/>aws_subnet.spoke[#quot;app2-c#quot;]"]
+      InstanceAppApp2C["InstanceAppApp2C<br/>aws_instance.app[#quot;app2-c#quot;]"]
+    end
+  end
+  InternetGatewayEgress["InternetGatewayEgress<br/>aws_internet_gateway.egress"]
+  Ec2TransitGatewayHub["Ec2TransitGatewayHub<br/>aws_ec2_transit_gateway.hub"]
+  InternetGatewayEgress --- VpcEgress
+  InternetGatewayEgress --- Internet
+  Ec2TransitGatewayHub --- SubnetEgressTgwC
+  Ec2TransitGatewayHub --- SubnetEgressTgwA
+  Ec2TransitGatewayHub --- SubnetSpokeApp1C
+  Ec2TransitGatewayHub --- SubnetSpokeApp1A
+  Ec2TransitGatewayHub --- SubnetSpokeApp2A
+  Ec2TransitGatewayHub --- SubnetSpokeApp2C
+  Internet -.->|"SubnetEgressPublicA, SubnetEgressPublicC"| InternetGatewayEgress
+  SubnetEgressPublicA -.->|default| InternetGatewayEgress
+  SubnetEgressPublicC -.->|default| InternetGatewayEgress
+  SubnetEgressTgwA -.->|default| NatGatewayEgressA
+  SubnetEgressTgwC -.->|default| NatGatewayEgressC
+  classDef spof stroke:#c00,stroke-width:3px

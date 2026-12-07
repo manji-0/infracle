@@ -1,0 +1,86 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Shop "shop"
+  basic events:            13: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, AsiaNortheast2, AsiaNortheast2A, AsiaNortheast2B, GlobalForwardingRuleWeb, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby, WebOsakaA, WebOsakaB, WebTokyoA, WebTokyoB
+  availability (exact):    not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, AsiaNortheast2, AsiaNortheast2A, AsiaNortheast2B, GlobalForwardingRuleWeb, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby, WebOsakaA, WebOsakaB, WebTokyoA, WebTokyoB)
+  switchover term:         not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, AsiaNortheast2, AsiaNortheast2A, AsiaNortheast2B, GlobalForwardingRuleWeb, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby, WebOsakaA, WebOsakaB, WebTokyoA, WebTokyoB)
+  avail. with switchover:  not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, AsiaNortheast2, AsiaNortheast2A, AsiaNortheast2B, GlobalForwardingRuleWeb, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby, WebOsakaA, WebOsakaB, WebTokyoA, WebTokyoB)
+  fully up:                not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, AsiaNortheast2, AsiaNortheast2A, AsiaNortheast2B, GlobalForwardingRuleWeb, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby, WebOsakaA, WebOsakaB, WebTokyoA, WebTokyoB)
+  slo 99.95% / 30d: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, AsiaNortheast2, AsiaNortheast2A, AsiaNortheast2B, GlobalForwardingRuleWeb, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby, WebOsakaA, WebOsakaB, WebTokyoA, WebTokyoB)  (budget 21.6 min)
+  outages:                 not decided (RateMissing: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, AsiaNortheast2, AsiaNortheast2A, AsiaNortheast2B, GlobalForwardingRuleWeb, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby, WebOsakaA, WebOsakaB, WebTokyoA, WebTokyoB)
+  minimal cut sets (size <= 3): 9
+    {AsiaNortheast1}
+    {GlobalForwardingRuleWeb}
+    {AsiaNortheast1A, AsiaNortheast1B}
+    {AsiaNortheast1A, SqlDatabaseInstanceOrdersStandby}
+    {AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary}
+    {SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby}
+    {AsiaNortheast1A, AsiaNortheast2, WebTokyoB}
+    {AsiaNortheast1B, AsiaNortheast2, WebTokyoA}
+    {AsiaNortheast2, WebTokyoA, WebTokyoB}
+  importance: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, AsiaNortheast2, AsiaNortheast2A, AsiaNortheast2B, GlobalForwardingRuleWeb, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby, WebOsakaA, WebOsakaB, WebTokyoA, WebTokyoB)
+
+flows
+  UserIn     user → global LB             100.00000%
+  DbTokyoA   web-tokyo (a) → orders       not decided (no figure for AsiaNortheast1)
+  DbTokyoB   web-tokyo (b) → orders       not decided (no figure for AsiaNortheast1)
+  DbOsakaA   web-osaka (a) → orders       not decided (no figure for AsiaNortheast2)
+  DbOsakaB   web-osaka (b) → orders       not decided (no figure for AsiaNortheast2)
+  PayTokyoA  web-tokyo (a) → payment API  not decided (no figure for AsiaNortheast1, RouterNatNatTokyo)
+  PayOsakaA  web-osaka (a) → payment API  not decided (no figure for AsiaNortheast2, RouterNatNatOsaka)
+
+flow UserIn "user → global LB"
+  minimal cut sets (size <= 3): 0
+
+flow DbTokyoA "web-tokyo (a) → orders"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast1}
+
+flow DbTokyoB "web-tokyo (b) → orders"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast1}
+
+flow DbOsakaA "web-osaka (a) → orders"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast2}
+
+flow DbOsakaB "web-osaka (b) → orders"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast2}
+
+flow PayTokyoA "web-tokyo (a) → payment API"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNatTokyo}
+
+flow PayOsakaA "web-osaka (a) → payment API"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast2}
+    {RouterNatNatOsaka}
+
+blast radius (one basic event down at a time):
+  AsiaNortheast1: down Shop; degraded -
+  AsiaNortheast1A: down -; degraded -
+  AsiaNortheast1B: down -; degraded -
+  AsiaNortheast2: down -; degraded -
+  AsiaNortheast2A: down -; degraded -
+  AsiaNortheast2B: down -; degraded -
+  GlobalForwardingRuleWeb: down Shop; degraded -
+  PayApi: down -; degraded -
+  RouterNatNatOsaka: down -; degraded -
+  RouterNatNatTokyo: down -; degraded -
+  SqlDatabaseInstanceOrdersPrimary: down -; degraded -
+  SqlDatabaseInstanceOrdersStandby: down -; degraded -
+  WebOsakaA: down -; degraded -
+  WebOsakaB: down -; degraded -
+  WebTokyoA: down -; degraded -
+  WebTokyoB: down -; degraded -
+
+survives(Shop, LoseZone1A): met  [up]
+survives(Shop, LoseOsaka): met  [up]
+survives(Shop, LoseTokyo): unmet  [down]
+  asserted at intent.infra:43:1
+tolerates(Shop, 1).over("zone"): met
+survives(PayOsakaA, LoseNatOsaka): unmet  [down]
+  asserted at intent.infra:45:1
+survives(PayTokyoA, LoseNatOsaka): met  [up]

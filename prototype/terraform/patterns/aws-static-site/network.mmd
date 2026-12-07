@@ -1,0 +1,8 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+    Cdn["Cdn<br/>CloudFront"]
+  end
+  Internet ==>|UserIn| Cdn
+  classDef spof stroke:#c00,stroke-width:3px

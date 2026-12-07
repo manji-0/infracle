@@ -1,0 +1,81 @@
+import { Route53HostedZone } from "aws"
+extends "./generated.infra"
+
+// ---- what the state does not map: Route 53 (zone, failover records, health checks) ----------
+const Dns: Route53HostedZone = { label: "Route 53 example.jp", scope: "global",
+  fulfils: [Resolve], terraform: "aws_route53_zone.main" }
+const Resolve: Role = { label: "名前解決", needs: 1 }
+
+// The failover record pair: PRIMARY Tokyo ALB, SECONDARY Osaka ALB. The switchover bound is the
+// health check (3 x 30 s) plus the record TTL (60 s).
+const Web: Role = { label: "app.example.jp (DNS failover)", needs: 1, mode: "failover",
+  switchover: 150s }
+
+// The cross-region read replica: the generated RdsSingleAz fulfils no role and says nothing of
+// its source. A user puts it in a role so that the Osaka app can depend on it.
+const OsakaDb: Role = { label: "Osaka read replica", needs: 1 }
+override const DbInstanceReplica: RdsSingleAz = { label: "aws_db_instance.replica", in: ApNortheast3a,
+  attaches: [OsakaSubnetPrivateA], guardedBy: [OsakaSecurityGroupDb], fulfils: [OsakaDb],
+  terraform: "aws_db_instance.replica" }
+
+// ---- generated declarations, restated with the dependencies the state does not hold --------
+override const TokyoLbThis: Component = { label: "ALB Tokyo", type: "lb", in: ApNortheast1,
+  attaches: [TokyoSubnetPublicA, TokyoSubnetPublicC], guardedBy: [TokyoSecurityGroupAlb],
+  forwardsTo: [TokyoLbTargetGroupApp], fulfils: [primary(Web)], requires: [TokyoLbTargetGroupApp],
+  terraform: "module.tokyo.aws_lb.this" }
+override const OsakaLbThis: Component = { label: "ALB Osaka", type: "lb", in: ApNortheast3,
+  attaches: [OsakaSubnetPublicA, OsakaSubnetPublicB], guardedBy: [OsakaSecurityGroupAlb],
+  forwardsTo: [OsakaLbTargetGroupApp], fulfils: [Web], requires: [OsakaLbTargetGroupApp],
+  terraform: "module.osaka.aws_lb.this" }
+
+override const TokyoInstanceAppA: Ec2Instance = { label: "app Tokyo 1a", in: ApNortheast1a,
+  attaches: [TokyoSubnetPrivateA], guardedBy: [TokyoSecurityGroupApp],
+  fulfils: [TokyoLbTargetGroupApp], requires: [DbInstancePrimary, PayTokyoA],
+  terraform: "module.tokyo.aws_instance.app[\"a\"]" }
+override const TokyoInstanceAppC: Ec2Instance = { label: "app Tokyo 1c", in: ApNortheast1c,
+  attaches: [TokyoSubnetPrivateC], guardedBy: [TokyoSecurityGroupApp],
+  fulfils: [TokyoLbTargetGroupApp], requires: [DbInstancePrimary, PayTokyoC],
+  terraform: "module.tokyo.aws_instance.app[\"c\"]" }
+override const OsakaInstanceAppA: Ec2Instance = { label: "app Osaka 3a", in: ApNortheast3a,
+  attaches: [OsakaSubnetPrivateA], guardedBy: [OsakaSecurityGroupApp],
+  fulfils: [OsakaLbTargetGroupApp], requires: [OsakaDb],
+  terraform: "module.osaka.aws_instance.app[\"a\"]" }
+override const OsakaInstanceAppB: Ec2Instance = { label: "app Osaka 3b", in: ApNortheast3b,
+  attaches: [OsakaSubnetPrivateB], guardedBy: [OsakaSecurityGroupApp],
+  fulfils: [OsakaLbTargetGroupApp], requires: [OsakaDb],
+  terraform: "module.osaka.aws_instance.app[\"b\"]" }
+
+// ---- outside the state ----------------------------------------------------------------------
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+  attaches: [Internet] }
+
+const UserTokyo: Flow = { label: "利用者 → ALB Tokyo", from: Internet, to: TokyoLbThis }
+const UserOsaka: Flow = { label: "利用者 → ALB Osaka", from: Internet, to: OsakaLbThis }
+const PayTokyoA: Flow = { label: "app Tokyo 1a → 決済", from: TokyoInstanceAppA, to: PayGw }
+const PayTokyoC: Flow = { label: "app Tokyo 1c → 決済", from: TokyoInstanceAppC, to: PayGw }
+const ToDbStandby: Flow = { label: "app Tokyo 1a → DB standby (1c)", from: TokyoInstanceAppA,
+  to: DbInstancePrimaryStandby }
+
+// Reads survive a region loss through the DNS failover. Writes need the Tokyo primary: the
+// replica is read-only until an operator promotes it.
+const Browse: Service = { label: "閲覧", slo: 99.95, window: 30d, rto: 15m,
+  requires: [Resolve, Web] }
+const Order: Service = { label: "注文 (書き込み)", slo: 99.9, window: 30d, rto: 15m, rpo: 5m,
+  requires: [Resolve, Web, DbInstancePrimary] }
+
+const LoseAz1a: Scenario = { label: "1a 全断", fails: [ApNortheast1a] }
+const LoseTokyo: Scenario = { label: "東京リージョン全断", fails: [ApNortheast1] }
+const LoseOsaka: Scenario = { label: "大阪リージョン全断", fails: [ApNortheast3] }
+
+survives(Browse, LoseAz1a)
+survives(Order, LoseAz1a)
+survives(Browse, LoseTokyo)
+survives(Order, LoseTokyo)
+survives(Browse, LoseOsaka)
+survives(Order, LoseOsaka)
+tolerates(Browse, 1)
+tolerates(Order, 1).over("zone")
+survives(PayTokyoA, LoseAz1a)
+survives(PayTokyoC, LoseAz1a)
+meetsRto(Browse, LoseTokyo)
+meetsRpo(Order, LoseTokyo)

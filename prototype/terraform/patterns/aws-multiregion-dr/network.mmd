@@ -1,0 +1,66 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: ApNortheast1 (PayTokyoA, PayTokyoC, ToDbStandby, UserTokyo), ApNortheast1a (PayTokyoA, ToDbStandby), ApNortheast1c (PayTokyoC, ToDbStandby), ApNortheast3 (UserOsaka), OsakaInternetGatewayThis (UserOsaka), TokyoInternetGatewayThis (PayTokyoA, PayTokyoC, UserTokyo), TokyoNatGatewayThisA (PayTokyoA), TokyoNatGatewayThisC (PayTokyoC)
+  subgraph Internet["Internet<br/>インターネット"]
+    PayGw["PayGw<br/>payment gateway"]
+  end
+  subgraph OsakaVpcThis["OsakaVpcThis<br/>module.osaka.aws_vpc.this"]
+    subgraph OsakaSubnetPrivateA["OsakaSubnetPrivateA<br/>module.osaka.aws_subnet.private[#quot;a#quot;]"]
+      OsakaInstanceAppA["OsakaInstanceAppA<br/>app Osaka 3a"]
+      DbInstanceReplica["DbInstanceReplica<br/>aws_db_instance.replica"]
+    end
+    subgraph OsakaSubnetPrivateB["OsakaSubnetPrivateB<br/>module.osaka.aws_subnet.private[#quot;b#quot;]"]
+      OsakaInstanceAppB["OsakaInstanceAppB<br/>app Osaka 3b"]
+    end
+    subgraph OsakaSubnetPublicA["OsakaSubnetPublicA<br/>module.osaka.aws_subnet.public[#quot;a#quot;]"]
+      OsakaNatGatewayThisA["OsakaNatGatewayThisA<br/>module.osaka.aws_nat_gateway.this[#quot;a#quot;]"]
+    end
+    subgraph OsakaSubnetPublicB["OsakaSubnetPublicB<br/>module.osaka.aws_subnet.public[#quot;b#quot;]"]
+      OsakaNatGatewayThisB["OsakaNatGatewayThisB<br/>module.osaka.aws_nat_gateway.this[#quot;b#quot;]"]
+    end
+    OsakaLbThis["OsakaLbThis<br/>ALB Osaka"]
+  end
+  subgraph TokyoVpcThis["TokyoVpcThis<br/>module.tokyo.aws_vpc.this"]
+    subgraph TokyoSubnetPrivateA["TokyoSubnetPrivateA<br/>module.tokyo.aws_subnet.private[#quot;a#quot;]"]
+      TokyoInstanceAppA["TokyoInstanceAppA<br/>app Tokyo 1a"]
+      DbInstancePrimaryPrimary["DbInstancePrimaryPrimary<br/>aws_db_instance.primary (primary)"]
+    end
+    subgraph TokyoSubnetPrivateC["TokyoSubnetPrivateC<br/>module.tokyo.aws_subnet.private[#quot;c#quot;]"]
+      TokyoInstanceAppC["TokyoInstanceAppC<br/>app Tokyo 1c"]
+      DbInstancePrimaryStandby["DbInstancePrimaryStandby<br/>aws_db_instance.primary (standby)"]
+    end
+    subgraph TokyoSubnetPublicA["TokyoSubnetPublicA<br/>module.tokyo.aws_subnet.public[#quot;a#quot;]"]
+      TokyoNatGatewayThisA["TokyoNatGatewayThisA<br/>module.tokyo.aws_nat_gateway.this[#quot;a#quot;]"]
+    end
+    subgraph TokyoSubnetPublicC["TokyoSubnetPublicC<br/>module.tokyo.aws_subnet.public[#quot;c#quot;]"]
+      TokyoNatGatewayThisC["TokyoNatGatewayThisC<br/>module.tokyo.aws_nat_gateway.this[#quot;c#quot;]"]
+    end
+    TokyoLbThis["TokyoLbThis<br/>ALB Tokyo"]
+  end
+  OsakaInternetGatewayThis["OsakaInternetGatewayThis<br/>module.osaka.aws_internet_gateway.this"]
+  TokyoInternetGatewayThis["TokyoInternetGatewayThis<br/>module.tokyo.aws_internet_gateway.this"]
+  OsakaInternetGatewayThis --- OsakaVpcThis
+  OsakaInternetGatewayThis --- Internet
+  TokyoInternetGatewayThis --- TokyoVpcThis
+  TokyoInternetGatewayThis --- Internet
+  OsakaLbThis --- OsakaSubnetPublicA
+  OsakaLbThis --- OsakaSubnetPublicB
+  TokyoLbThis --- TokyoSubnetPublicA
+  TokyoLbThis --- TokyoSubnetPublicC
+  Internet -.->|"OsakaSubnetPublicA, OsakaSubnetPublicB"| OsakaInternetGatewayThis
+  Internet -.->|"TokyoSubnetPublicA, TokyoSubnetPublicC"| TokyoInternetGatewayThis
+  OsakaSubnetPrivateA -.->|default| OsakaNatGatewayThisA
+  OsakaSubnetPrivateB -.->|default| OsakaNatGatewayThisB
+  OsakaSubnetPublicA -.->|default| OsakaInternetGatewayThis
+  OsakaSubnetPublicB -.->|default| OsakaInternetGatewayThis
+  TokyoSubnetPrivateA -.->|default| TokyoNatGatewayThisA
+  TokyoSubnetPrivateC -.->|default| TokyoNatGatewayThisC
+  TokyoSubnetPublicA -.->|default| TokyoInternetGatewayThis
+  TokyoSubnetPublicC -.->|default| TokyoInternetGatewayThis
+  Internet ==>|UserTokyo| TokyoLbThis
+  Internet ==>|UserOsaka| OsakaLbThis
+  TokyoInstanceAppA ==>|PayTokyoA| PayGw
+  TokyoInstanceAppC ==>|PayTokyoC| PayGw
+  TokyoInstanceAppA ==>|ToDbStandby| DbInstancePrimaryStandby
+  classDef spof stroke:#c00,stroke-width:3px
+  class OsakaInternetGatewayThis,TokyoInternetGatewayThis,TokyoNatGatewayThisA,TokyoNatGatewayThisC spof

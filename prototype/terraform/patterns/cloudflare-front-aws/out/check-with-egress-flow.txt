@@ -1,0 +1,2 @@
+bounds: static checks only; no numeric bound applies
+intent.infra:19:7: error[Unreachable]: flow `TokyoAppEgress` has no path: routing runs out at TokyoSubnetPrivateA on the way to Internet

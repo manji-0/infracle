@@ -1,0 +1,54 @@
+extends "./generated.infra"
+
+// Hand-written half for the EKS state. The importer wrote no EKS cluster and no node group
+// ("// not modeled"), so the user writes them. The state gives each node group only
+// subnet_ids across 1a, 1c, 1d; splitting a group into one member per zone is the user's
+// reading of an Auto Scaling group that spreads over its subnets.
+
+const ControlPlane: Component = { label: "EKS control plane (shop)", type: "k8s-control-plane",
+  in: ApNortheast1, attaches: [NetworkSubnetPrivateA, NetworkSubnetPrivateC, NetworkSubnetPrivateD],
+  fulfils: [Api] }
+const Api: Role = { label: "Kubernetes API", needs: 1 }
+
+const SystemA: Component = { label: "system nodes (1a)", type: "vm", in: ApNortheast1a,
+  attaches: [NetworkSubnetPrivateA], fulfils: [SystemNodes], requires: [soft(Api)] }
+const SystemC: Component = { label: "system nodes (1c)", type: "vm", in: ApNortheast1c,
+  attaches: [NetworkSubnetPrivateC], fulfils: [SystemNodes], requires: [soft(Api)] }
+const SystemD: Component = { label: "system nodes (1d)", type: "vm", in: ApNortheast1d,
+  attaches: [NetworkSubnetPrivateD], fulfils: [SystemNodes], requires: [soft(Api)] }
+const SystemNodes: Role = { label: "system node group (CoreDNS, LB controller)", needs: 1 }
+
+const AppA: Component = { label: "app nodes (1a)", type: "vm", in: ApNortheast1a,
+  attaches: [NetworkSubnetPrivateA], fulfils: [LbTargetGroupIngress],
+  requires: [SystemNodes, EgressA] }
+const AppC: Component = { label: "app nodes (1c)", type: "vm", in: ApNortheast1c,
+  attaches: [NetworkSubnetPrivateC], fulfils: [LbTargetGroupIngress],
+  requires: [SystemNodes, EgressC] }
+const AppD: Component = { label: "app nodes (1d)", type: "vm", in: ApNortheast1d,
+  attaches: [NetworkSubnetPrivateD], fulfils: [LbTargetGroupIngress],
+  requires: [SystemNodes, EgressD] }
+
+// the NLB itself has to be in a role the service needs: override to add fulfils
+override const LbIngress: Component = { label: "NLB (ingress)", type: "lb", in: ApNortheast1,
+  attaches: [NetworkSubnetPublicC, NetworkSubnetPublicD, NetworkSubnetPublicA],
+  forwardsTo: [LbTargetGroupIngress], keepsSource: true, fulfils: [Ingress],
+  terraform: "aws_lb.ingress" }
+const Ingress: Role = { label: "ingress", needs: 1, requires: [LbTargetGroupIngress] }
+
+const Payments: Component = { label: "payments API", type: "external", scope: "external",
+  attaches: [Internet] }
+const UserIn: Flow = { label: "users → NLB", from: Internet, to: LbIngress }
+const EgressA: Flow = { label: "app (1a) → payments", from: AppA, to: Payments }
+const EgressC: Flow = { label: "app (1c) → payments", from: AppC, to: Payments }
+const EgressD: Flow = { label: "app (1d) → payments", from: AppD, to: Payments }
+
+const Shop: Service = { label: "shop", requires: [UserIn, Ingress] }
+
+const LoseAz1a: Scenario = { label: "lose 1a", fails: [ApNortheast1a] }
+const LoseNatA: Scenario = { label: "lose NAT 1a", fails: [NetworkNatGatewayThisA] }
+const LoseControlPlane: Scenario = { label: "lose EKS control plane", fails: [ControlPlane] }
+
+survives(Shop, LoseAz1a)
+survives(Shop, LoseNatA)
+survives(Shop, LoseControlPlane)
+tolerates(Shop, 1).over("zone")

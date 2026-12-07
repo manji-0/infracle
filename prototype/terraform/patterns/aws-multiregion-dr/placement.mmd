@@ -1,0 +1,82 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: ApNortheast1 (Order), Dns (Browse, Order)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      TokyoSubnetPrivateA{{"TokyoSubnetPrivateA<br/>module.tokyo.aws_subnet.private[#quot;a#quot;]"}}
+      TokyoSubnetPublicA{{"TokyoSubnetPublicA<br/>module.tokyo.aws_subnet.public[#quot;a#quot;]"}}
+      TokyoNatGatewayThisA["TokyoNatGatewayThisA<br/>module.tokyo.aws_nat_gateway.this[#quot;a#quot;]"]
+      TokyoInstanceAppA["TokyoInstanceAppA<br/>app Tokyo 1a"]
+      DbInstancePrimaryPrimary["DbInstancePrimaryPrimary<br/>aws_db_instance.primary (primary)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      TokyoSubnetPrivateC{{"TokyoSubnetPrivateC<br/>module.tokyo.aws_subnet.private[#quot;c#quot;]"}}
+      TokyoSubnetPublicC{{"TokyoSubnetPublicC<br/>module.tokyo.aws_subnet.public[#quot;c#quot;]"}}
+      TokyoNatGatewayThisC["TokyoNatGatewayThisC<br/>module.tokyo.aws_nat_gateway.this[#quot;c#quot;]"]
+      TokyoInstanceAppC["TokyoInstanceAppC<br/>app Tokyo 1c"]
+      DbInstancePrimaryStandby["DbInstancePrimaryStandby<br/>aws_db_instance.primary (standby)"]
+    end
+    TokyoVpcThis{{"TokyoVpcThis<br/>module.tokyo.aws_vpc.this"}}
+    TokyoInternetGatewayThis["TokyoInternetGatewayThis<br/>module.tokyo.aws_internet_gateway.this"]
+    TokyoLbThis["TokyoLbThis<br/>ALB Tokyo"]
+  end
+  subgraph ApNortheast3["ApNortheast3<br/>ap-northeast-3"]
+    subgraph ApNortheast3a["ApNortheast3a<br/>ap-northeast-3a"]
+      OsakaSubnetPrivateA{{"OsakaSubnetPrivateA<br/>module.osaka.aws_subnet.private[#quot;a#quot;]"}}
+      OsakaSubnetPublicA{{"OsakaSubnetPublicA<br/>module.osaka.aws_subnet.public[#quot;a#quot;]"}}
+      OsakaNatGatewayThisA["OsakaNatGatewayThisA<br/>module.osaka.aws_nat_gateway.this[#quot;a#quot;]"]
+      OsakaInstanceAppA["OsakaInstanceAppA<br/>app Osaka 3a"]
+      DbInstanceReplica["DbInstanceReplica<br/>aws_db_instance.replica"]
+    end
+    subgraph ApNortheast3b["ApNortheast3b<br/>ap-northeast-3b"]
+      OsakaSubnetPrivateB{{"OsakaSubnetPrivateB<br/>module.osaka.aws_subnet.private[#quot;b#quot;]"}}
+      OsakaSubnetPublicB{{"OsakaSubnetPublicB<br/>module.osaka.aws_subnet.public[#quot;b#quot;]"}}
+      OsakaNatGatewayThisB["OsakaNatGatewayThisB<br/>module.osaka.aws_nat_gateway.this[#quot;b#quot;]"]
+      OsakaInstanceAppB["OsakaInstanceAppB<br/>app Osaka 3b"]
+    end
+    OsakaVpcThis{{"OsakaVpcThis<br/>module.osaka.aws_vpc.this"}}
+    OsakaInternetGatewayThis["OsakaInternetGatewayThis<br/>module.osaka.aws_internet_gateway.this"]
+    OsakaLbThis["OsakaLbThis<br/>ALB Osaka"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  OsakaLbTargetGroupApp(["OsakaLbTargetGroupApp<br/>module.osaka.aws_lb_target_group.app<br/>1 of 2"])
+  TokyoLbTargetGroupApp(["TokyoLbTargetGroupApp<br/>module.tokyo.aws_lb_target_group.app<br/>1 of 2"])
+  DbInstancePrimary(["DbInstancePrimary<br/>aws_db_instance.primary<br/>failover, 1 of 2"])
+  Dns["Dns<br/>Route 53 example.jp"]
+  Resolve(["Resolve<br/>名前解決<br/>1 of 1"])
+  Web(["Web<br/>app.example.jp (DNS failover)<br/>failover, 1 of 2"])
+  OsakaDb(["OsakaDb<br/>Osaka read replica<br/>1 of 1"])
+  PayGw["PayGw<br/>payment gateway"]
+  UserTokyo>"UserTokyo<br/>利用者 → ALB Tokyo"]
+  UserOsaka>"UserOsaka<br/>利用者 → ALB Osaka"]
+  PayTokyoA>"PayTokyoA<br/>app Tokyo 1a → 決済"]
+  PayTokyoC>"PayTokyoC<br/>app Tokyo 1c → 決済"]
+  ToDbStandby>"ToDbStandby<br/>app Tokyo 1a → DB standby (1c)"]
+  Browse[["Browse<br/>閲覧"]]
+  Order[["Order<br/>注文 (書き込み)"]]
+  OsakaInstanceAppA --> OsakaLbTargetGroupApp
+  OsakaInstanceAppB --> OsakaLbTargetGroupApp
+  TokyoInstanceAppA --> TokyoLbTargetGroupApp
+  TokyoInstanceAppC --> TokyoLbTargetGroupApp
+  DbInstancePrimaryPrimary -->|primary| DbInstancePrimary
+  DbInstancePrimaryStandby --> DbInstancePrimary
+  Dns --> Resolve
+  OsakaLbThis --> Web
+  TokyoLbThis -->|primary| Web
+  DbInstanceReplica --> OsakaDb
+  OsakaInstanceAppA --> OsakaDb
+  OsakaInstanceAppB --> OsakaDb
+  TokyoInstanceAppA --> DbInstancePrimary
+  TokyoInstanceAppA --> PayTokyoA
+  TokyoInstanceAppC --> DbInstancePrimary
+  TokyoInstanceAppC --> PayTokyoC
+  OsakaLbThis --> OsakaLbTargetGroupApp
+  TokyoLbThis --> TokyoLbTargetGroupApp
+  Browse --> Resolve
+  Browse --> Web
+  Order --> Resolve
+  Order --> Web
+  Order --> DbInstancePrimary
+  classDef spof stroke:#c00,stroke-width:3px
+  class Dns spof
+  style ApNortheast1 stroke:#c00,stroke-width:3px

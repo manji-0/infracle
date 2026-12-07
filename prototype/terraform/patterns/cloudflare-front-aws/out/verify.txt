@@ -1,0 +1,133 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Www "www.shop.example"
+  basic events:            15: ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast3, ApNortheast3a, ApNortheast3b, CfZoneShop, OsakaInstanceAppA, OsakaInstanceAppB, OsakaInternetGatewayThis, OsakaLbThis, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast3, ApNortheast3a, ApNortheast3b, CfZoneShop, OsakaInstanceAppA, OsakaInstanceAppB, OsakaInternetGatewayThis, OsakaLbThis, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast3, ApNortheast3a, ApNortheast3b, CfZoneShop, OsakaInstanceAppA, OsakaInstanceAppB, OsakaInternetGatewayThis, OsakaLbThis, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast3, ApNortheast3a, ApNortheast3b, CfZoneShop, OsakaInstanceAppA, OsakaInstanceAppB, OsakaInternetGatewayThis, OsakaLbThis, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)
+  slo 99.95% / 30d: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast3, ApNortheast3a, ApNortheast3b, CfZoneShop, OsakaInstanceAppA, OsakaInstanceAppB, OsakaInternetGatewayThis, OsakaLbThis, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)  (budget 21.6 min)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast3, ApNortheast3a, ApNortheast3b, CfZoneShop, OsakaInstanceAppA, OsakaInstanceAppB, OsakaInternetGatewayThis, OsakaLbThis, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)
+  minimal cut sets (size <= 3): 34
+    {CfZoneShop}
+    {ApNortheast1, ApNortheast3}
+    {ApNortheast1, OsakaInternetGatewayThis}
+    {ApNortheast1, OsakaLbThis}
+    {ApNortheast3, TokyoInternetGatewayThis}
+    {ApNortheast3, TokyoLbThis}
+    {OsakaInternetGatewayThis, TokyoInternetGatewayThis}
+    {OsakaInternetGatewayThis, TokyoLbThis}
+    {OsakaLbThis, TokyoInternetGatewayThis}
+    {OsakaLbThis, TokyoLbThis}
+    {ApNortheast1, ApNortheast3a, ApNortheast3b}
+    {ApNortheast1, ApNortheast3a, OsakaInstanceAppB}
+    {ApNortheast1, ApNortheast3b, OsakaInstanceAppA}
+    {ApNortheast1, OsakaInstanceAppA, OsakaInstanceAppB}
+    {ApNortheast1a, ApNortheast1c, ApNortheast3}
+    {ApNortheast1a, ApNortheast1c, OsakaInternetGatewayThis}
+    {ApNortheast1a, ApNortheast1c, OsakaLbThis}
+    {ApNortheast1a, ApNortheast3, TokyoInstanceAppC}
+    {ApNortheast1a, OsakaInternetGatewayThis, TokyoInstanceAppC}
+    {ApNortheast1a, OsakaLbThis, TokyoInstanceAppC}
+    {ApNortheast1c, ApNortheast3, TokyoInstanceAppA}
+    {ApNortheast1c, OsakaInternetGatewayThis, TokyoInstanceAppA}
+    {ApNortheast1c, OsakaLbThis, TokyoInstanceAppA}
+    {ApNortheast3, TokyoInstanceAppA, TokyoInstanceAppC}
+    {ApNortheast3a, ApNortheast3b, TokyoInternetGatewayThis}
+    {ApNortheast3a, ApNortheast3b, TokyoLbThis}
+    {ApNortheast3a, OsakaInstanceAppB, TokyoInternetGatewayThis}
+    {ApNortheast3a, OsakaInstanceAppB, TokyoLbThis}
+    {ApNortheast3b, OsakaInstanceAppA, TokyoInternetGatewayThis}
+    {ApNortheast3b, OsakaInstanceAppA, TokyoLbThis}
+    {OsakaInstanceAppA, OsakaInstanceAppB, TokyoInternetGatewayThis}
+    {OsakaInstanceAppA, OsakaInstanceAppB, TokyoLbThis}
+    {OsakaInternetGatewayThis, TokyoInstanceAppA, TokyoInstanceAppC}
+    {OsakaLbThis, TokyoInstanceAppA, TokyoInstanceAppC}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast3, ApNortheast3a, ApNortheast3b, CfZoneShop, OsakaInstanceAppA, OsakaInstanceAppB, OsakaInternetGatewayThis, OsakaLbThis, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)
+
+service Admin "admin.shop.example"
+  basic events:            8: ApNortheast1, ApNortheast1a, ApNortheast1c, CfZoneShop, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, CfZoneShop, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, CfZoneShop, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, CfZoneShop, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)
+  slo 99.5% / 30d: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, CfZoneShop, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)  (budget 216.0 min)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, CfZoneShop, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)
+  minimal cut sets (size <= 3): 8
+    {ApNortheast1}
+    {CfZoneShop}
+    {TokyoInternetGatewayThis}
+    {TokyoLbThis}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, TokyoInstanceAppC}
+    {ApNortheast1c, TokyoInstanceAppA}
+    {TokyoInstanceAppA, TokyoInstanceAppC}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, CfZoneShop, TokyoInstanceAppA, TokyoInstanceAppC, TokyoInternetGatewayThis, TokyoLbThis)
+
+service Apex "shop.example"
+  basic events:            2: CfOriginWwwShopExample, CfZoneShop
+  availability (exact):    not decided (no figure for CfOriginWwwShopExample, CfZoneShop)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for CfOriginWwwShopExample, CfZoneShop)
+  fully up:                not decided (no figure for CfOriginWwwShopExample, CfZoneShop)
+  slo 99.95% / 30d: not decided (no figure for CfOriginWwwShopExample, CfZoneShop)  (budget 21.6 min)
+  outages:                 not decided (RateMissing: CfOriginWwwShopExample, CfZoneShop)
+  minimal cut sets (size <= 3): 2
+    {CfOriginWwwShopExample}
+    {CfZoneShop}
+  importance: not decided (no figure for CfOriginWwwShopExample, CfZoneShop)
+
+flows
+  TokyoAlbToApp  tokyo ALB → app (1a)    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c)
+  OsakaAlbToApp  osaka ALB → app (3a)    not decided (no figure for ApNortheast3, ApNortheast3a, ApNortheast3b)
+  CfToTokyoAlb   Cloudflare → tokyo ALB  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, TokyoInternetGatewayThis)
+  CfToOsakaAlb   Cloudflare → osaka ALB  not decided (no figure for ApNortheast3, ApNortheast3a, ApNortheast3b, OsakaInternetGatewayThis)
+
+flow TokyoAlbToApp "tokyo ALB → app (1a)"
+  minimal cut sets (size <= 3): 2
+    {ApNortheast1}
+    {ApNortheast1a}
+
+flow OsakaAlbToApp "osaka ALB → app (3a)"
+  minimal cut sets (size <= 3): 2
+    {ApNortheast3}
+    {ApNortheast3a}
+
+flow CfToTokyoAlb "Cloudflare → tokyo ALB"
+  minimal cut sets (size <= 3): 3
+    {ApNortheast1}
+    {TokyoInternetGatewayThis}
+    {ApNortheast1a, ApNortheast1c}
+
+flow CfToOsakaAlb "Cloudflare → osaka ALB"
+  minimal cut sets (size <= 3): 3
+    {ApNortheast3}
+    {OsakaInternetGatewayThis}
+    {ApNortheast3a, ApNortheast3b}
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Admin; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down -; degraded -
+  ApNortheast3: down -; degraded -
+  ApNortheast3a: down -; degraded -
+  ApNortheast3b: down -; degraded -
+  CfOriginWwwShopExample: down Apex; degraded -
+  CfZoneShop: down Admin, Apex, Www; degraded -
+  OsakaInstanceAppA: down -; degraded -
+  OsakaInstanceAppB: down -; degraded -
+  OsakaInternetGatewayThis: down -; degraded -
+  OsakaLbThis: down -; degraded -
+  TokyoInstanceAppA: down -; degraded -
+  TokyoInstanceAppC: down -; degraded -
+  TokyoInternetGatewayThis: down Admin; degraded -
+  TokyoLbThis: down Admin; degraded -
+
+survives(Www, LoseAz1a): met  [up]
+survives(Www, LoseTokyo): met  [up]
+survives(Www, LoseOsaka): met  [up]
+survives(Admin, LoseAz1a): met  [up]
+survives(Admin, LoseTokyo): unmet  [down]
+  asserted at intent.infra:37:1
+survives(Apex, LoseTokyo): met  [up]
+tolerates(Www, 1).over("region"): met

@@ -1,0 +1,28 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: ApNortheast1 (AdminIn, AdminToDb, UserIn, WebToDb), ApNortheast1a (AdminIn, AdminToDb, UserIn, WebToDb), InternetGatewayMain (AdminIn, UserIn)
+  subgraph Internet["Internet<br/>インターネット"]
+    External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
+  end
+  subgraph VpcMain["VpcMain<br/>aws_vpc.main"]
+    subgraph SubnetPrivate["SubnetPrivate<br/>aws_subnet.private"]
+      DbInstanceMain["DbInstanceMain<br/>postgres (1a)"]
+    end
+    subgraph SubnetPrivateSpare["SubnetPrivateSpare<br/>aws_subnet.private_spare"]
+    end
+    subgraph SubnetPublic["SubnetPublic<br/>aws_subnet.public"]
+      InstanceBastion["InstanceBastion<br/>aws_instance.bastion"]
+      InstanceWeb["InstanceWeb<br/>web"]
+    end
+  end
+  InternetGatewayMain["InternetGatewayMain<br/>aws_internet_gateway.main"]
+  InternetGatewayMain --- VpcMain
+  InternetGatewayMain --- Internet
+  Internet -.->|SubnetPublic| InternetGatewayMain
+  SubnetPublic -.->|default| InternetGatewayMain
+  Internet ==>|UserIn| InstanceWeb
+  InstanceWeb ==>|WebToDb| DbInstanceMain
+  External198_51_100_0_24 ==>|AdminIn| InstanceBastion
+  InstanceBastion ==>|AdminToDb| DbInstanceMain
+  classDef spof stroke:#c00,stroke-width:3px
+  class InternetGatewayMain spof

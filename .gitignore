@@ -3,3 +3,8 @@ target/
 .dagayn/
 .claude/settings.local.json
 __pycache__/
+
+# terraform init and the test file mockstate.py writes, per pattern
+prototype/terraform/patterns/*/.terraform/
+prototype/terraform/patterns/*/.terraform.lock.hcl
+prototype/terraform/patterns/*/.mocktest/

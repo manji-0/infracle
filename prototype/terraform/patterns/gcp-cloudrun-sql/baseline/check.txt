@@ -1,0 +1,3 @@
+bounds: static checks only; no numeric bound applies
+gcp-cloudrun-sql/generated.infra:11:7: error[RoleUnderfilled]: role `BackendServiceApi` needs 1 but has 0 member(s)
+gcp-cloudrun-sql/generated.infra:16:7: warning[OrphanComponent]: component `CloudRunV2ServiceApi` fulfils no role

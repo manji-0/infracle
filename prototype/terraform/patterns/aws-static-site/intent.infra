@@ -1,0 +1,43 @@
+import { S3Standard, CloudFront, Route53HostedZone } from "aws"
+extends "./generated.infra"
+
+// generated.infra holds no declaration: every resource of this state is "not modeled".
+// Everything below is written by hand, with the Terraform address where there is one.
+
+const ApNortheast1: Region = { label: "ap-northeast-1" }
+const Az1a: Zone = { label: "ap-northeast-1a", in: ApNortheast1 }
+const UsEast1: Region = { label: "us-east-1" }
+
+const Internet: Network = { label: "インターネット" }
+
+const SiteBucket: S3Standard = { label: "S3 example-jp-site", in: ApNortheast1,
+  fulfils: [Origin], terraform: "aws_s3_bucket.site" }
+const Cdn: CloudFront = { label: "CloudFront", scope: "global", attaches: [Internet],
+  fulfils: [Edge], terraform: "aws_cloudfront_distribution.site" }
+const Dns: Route53HostedZone = { label: "Route 53 example.jp", scope: "global",
+  fulfils: [Resolve], terraform: "aws_route53_zone.site" }
+// The certificate lives in us-east-1. CloudFront copies it to the edges; requests do not use
+// us-east-1. It is declared so that the region shows, and nothing requires it.
+const Cert: Component = { label: "ACM certificate (us-east-1)", type: "certificate",
+  in: UsEast1, terraform: "aws_acm_certificate.site" }
+
+const Resolve: Role = { label: "名前解決", needs: 1 }
+// A cache hit is served without the origin: the edge degrades, it does not stop.
+const Edge: Role = { label: "配信", needs: 1, requires: [soft(Origin)] }
+const Origin: Role = { label: "オリジン", needs: 1 }
+
+const Site: Service = { label: "www.example.jp", slo: 99.9, window: 30d,
+  requires: [Resolve, Edge] }
+
+const UserIn: Flow = { label: "利用者 → CloudFront", from: Internet, to: Cdn }
+
+const LoseAz1a: Scenario = { label: "1a 全断", fails: [Az1a] }
+const LoseTokyo: Scenario = { label: "東京リージョン全断", fails: [ApNortheast1] }
+const LoseUsEast1: Scenario = { label: "us-east-1 全断", fails: [UsEast1] }
+
+survives(Site, LoseAz1a)
+survives(Site, LoseTokyo)
+survives(Site, LoseTokyo).fullyUp()
+survives(Site, LoseUsEast1)
+tolerates(Site, 1)
+survives(UserIn, LoseTokyo)

@@ -1,0 +1,39 @@
+extends "./generated.infra"
+
+// The hand-written half. Each ALB sends to its target group; the import does not write that
+// dependency, nor that Cloudflare reaches the ALB through the internet gateway, so the two ALBs
+// are restated with `requires`.
+override const TokyoLbThis: Component = { label: "module.tokyo.aws_lb.this", type: "lb", in: ApNortheast1,
+  attaches: [TokyoSubnetPublicA, TokyoSubnetPublicC], guardedBy: [TokyoSecurityGroupAlb],
+  forwardsTo: [TokyoLbTargetGroupApp], fulfils: [CfLoadBalancerWww, CfDnsRecordAdmin],
+  requires: [TokyoLbTargetGroupApp, CfToTokyoAlb], terraform: "module.tokyo.aws_lb.this" }
+override const OsakaLbThis: Component = { label: "module.osaka.aws_lb.this", type: "lb", in: ApNortheast3,
+  attaches: [OsakaSubnetPublicB, OsakaSubnetPublicA], guardedBy: [OsakaSecurityGroupAlb],
+  forwardsTo: [OsakaLbTargetGroupApp], fulfils: [CfLoadBalancerWww],
+  requires: [OsakaLbTargetGroupApp, CfToOsakaAlb], terraform: "module.osaka.aws_lb.this" }
+
+// const PayApi: Component = { label: "payment API", type: "external", scope: "external", attaches: [Internet] }
+
+const TokyoAlbToApp: Flow = { label: "tokyo ALB → app (1a)", from: TokyoLbThis, to: TokyoInstanceAppA }
+const OsakaAlbToApp: Flow = { label: "osaka ALB → app (3a)", from: OsakaLbThis, to: OsakaInstanceAppA }
+// Cloudflare reaches each ALB over the Internet, through that VPC's internet gateway.
+const CfToTokyoAlb: Flow = { label: "Cloudflare → tokyo ALB", from: Internet, to: TokyoLbThis }
+const CfToOsakaAlb: Flow = { label: "Cloudflare → osaka ALB", from: Internet, to: OsakaLbThis }
+// No NAT in the private subnets: check reports Unreachable (out/check-with-egress-flow.txt).
+// const TokyoAppEgress: Flow = { label: "app (1a) → payment API", from: TokyoInstanceAppA, to: PayApi }
+
+const Www: Service = { label: "www.shop.example", slo: 99.95, requires: [CfLoadBalancerWww] }
+const Admin: Service = { label: "admin.shop.example", slo: 99.5, requires: [CfDnsRecordAdmin] }
+const Apex: Service = { label: "shop.example", slo: 99.95, requires: [CfDnsRecordApex] }
+
+const LoseAz1a: Scenario = { label: "lose ap-northeast-1a", fails: [ApNortheast1a] }
+const LoseTokyo: Scenario = { label: "lose ap-northeast-1", fails: [ApNortheast1] }
+const LoseOsaka: Scenario = { label: "lose ap-northeast-3", fails: [ApNortheast3] }
+
+survives(Www, LoseAz1a)
+survives(Www, LoseTokyo)
+survives(Www, LoseOsaka)
+survives(Admin, LoseAz1a)
+survives(Admin, LoseTokyo)
+survives(Apex, LoseTokyo)
+tolerates(Www, 1).over("region")

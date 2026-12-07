@@ -1,0 +1,46 @@
+import { AuroraMultiAz, EcsTask, ElastiCacheMultiAz } from "aws"
+extends "./generated.infra"
+// First, naive version: standalone per-zone flows, no ingress role. Kept as evidence; see findings.md.
+
+// Nothing below is in generated.infra: ECS, Aurora and ElastiCache are `// not modeled`.
+// A user rebuilds the stateful tier and the app tier by hand from the .tf.
+
+// ECS service, desired 2, spread over both private subnets.
+const TaskA: EcsTask = { label: "orders task (1a)", in: ApNortheast1a, attaches: [SubnetPrivateA],
+  guardedBy: [SecurityGroupTask], fulfils: [LbTargetGroupApp] }
+const TaskC: EcsTask = { label: "orders task (1c)", in: ApNortheast1c, attaches: [SubnetPrivateC],
+  guardedBy: [SecurityGroupTask], fulfils: [LbTargetGroupApp] }
+
+// Aurora PostgreSQL: writer 1a, reader 1c (promotion tier 1).
+const OrdersDb: AuroraMultiAz = { label: "aurora orders-db", needs: 1, switchover: 30s,
+  replication: "sync" }
+const OrdersDbWriter: Component = { label: "aurora writer (1a)", type: "rdbms", in: ApNortheast1a,
+  attaches: [SubnetPrivateA], guardedBy: [SecurityGroupDb], fulfils: [primary(OrdersDb)] }
+const OrdersDbReader: Component = { label: "aurora reader (1c)", type: "rdbms", in: ApNortheast1c,
+  attaches: [SubnetPrivateC], guardedBy: [SecurityGroupDb], fulfils: [OrdersDb] }
+
+// ElastiCache Redis: 2 nodes, automatic failover, Multi-AZ.
+const Cache: ElastiCacheMultiAz = { label: "redis orders-cache", needs: 1, mode: "failover",
+  switchover: 60s, replication: "async", maxLag: 1s }
+const CacheA: Component = { label: "redis node (1a)", type: "cache", in: ApNortheast1a,
+  attaches: [SubnetPrivateA], guardedBy: [SecurityGroupCache], fulfils: [primary(Cache)] }
+const CacheC: Component = { label: "redis node (1c)", type: "cache", in: ApNortheast1c,
+  attaches: [SubnetPrivateC], guardedBy: [SecurityGroupCache], fulfils: [Cache] }
+
+const Ecr: Component = { label: "ECR / external API", type: "external", scope: "external",
+  attaches: [Internet] }
+
+const UserIn: Flow = { label: "user -> ALB", from: Internet, to: LbApp }
+const EgressA: Flow = { label: "task (1a) -> internet", from: TaskA, to: Ecr }
+const EgressC: Flow = { label: "task (1c) -> internet", from: TaskC, to: Ecr }
+
+const Orders: Service = { label: "orders", requires: [UserIn, LbTargetGroupApp, OrdersDb, Cache] }
+
+const LoseA: Scenario = { label: "lose 1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "lose 1c", fails: [ApNortheast1c] }
+
+survives(Orders, LoseA)
+survives(Orders, LoseC)
+tolerates(Orders, 1).over("zone")
+survives(EgressC, LoseA)
+survives(EgressA, LoseC)

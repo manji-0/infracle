@@ -1,0 +1,34 @@
+import { Ec2Instance, RdsSingleAz } from "aws"
+extends "./generated.infra"
+
+// Hand-written half for the single-AZ two-tier app. The user puts the web server and the
+// database into roles a service needs, adds the users and the office as endpoints, and asks
+// what a zone loss does.
+
+override const InstanceWeb: Ec2Instance = { label: "web", in: ApNortheast1a,
+  attaches: [SubnetPublic], guardedBy: [SecurityGroupWeb], fulfils: [WebTier],
+  requires: [WebToDb], terraform: "aws_instance.web" }
+override const DbInstanceMain: RdsSingleAz = { label: "postgres (1a)", in: ApNortheast1a,
+  attaches: [SubnetPrivate], guardedBy: [SecurityGroupDb], fulfils: [DbTier],
+  terraform: "aws_db_instance.main" }
+
+const WebTier: Role = { label: "web", needs: 1 }
+const DbTier: Role = { label: "database", needs: 1 }
+
+const UserIn: Flow = { label: "users → web", from: Internet, to: InstanceWeb }
+const WebToDb: Flow = { label: "web → postgres", from: InstanceWeb, to: DbInstanceMain }
+const AdminIn: Flow = { label: "office → bastion", from: External198_51_100_0_24, to: InstanceBastion }
+const AdminToDb: Flow = { label: "bastion → postgres", from: InstanceBastion, to: DbInstanceMain }
+
+const Shop: Service = { label: "small app", requires: [UserIn, WebTier, DbTier] }
+
+const LoseAz1a: Scenario = { label: "lose 1a", fails: [ApNortheast1a] }
+const LoseAz1c: Scenario = { label: "lose 1c", fails: [ApNortheast1c] }
+const LoseBastion: Scenario = { label: "lose bastion", fails: [InstanceBastion] }
+
+survives(Shop, LoseAz1a)
+survives(Shop, LoseAz1c)
+survives(Shop, LoseBastion)
+tolerates(Shop, 1)
+resistsCompromise(DbInstanceMain, 0)
+resistsCompromise(DbInstanceMain, 1)

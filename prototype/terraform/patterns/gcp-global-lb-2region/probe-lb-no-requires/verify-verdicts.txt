@@ -1,0 +1,6 @@
+survives(Shop, LoseZone1A): met  [up]
+survives(Shop, LoseOsaka): met  [up]
+survives(Shop, LoseTokyo): met  [up]
+tolerates(Shop, 1).over("zone"): met
+survives(PayOsakaA, LoseNatOsaka): unmet  [down]
+survives(PayTokyoA, LoseNatOsaka): met  [up]

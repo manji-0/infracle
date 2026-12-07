@@ -1,0 +1,45 @@
+import { ApiGateway, DynamoDb, Sqs, Sns } from "aws"
+extends "./generated.infra"
+
+// What the state does not map: the HTTP API and the table (both "not modeled" in generated.infra).
+const Internet: Network = { label: "インターネット" }
+const HttpApi: ApiGateway = { label: "API Gateway HTTP API", in: ApNortheast1,
+  attaches: [Internet], fulfils: [Entry], requires: [ApiFn] }
+const OrdersTable: DynamoDb = { label: "DynamoDB orders", in: ApNortheast1, fulfils: [Store] }
+
+// Roles a user writes so that dependencies can be stated (requires takes roles and flows).
+const Entry: Role = { label: "HTTP 入口", needs: 1 }
+const ApiFn: Role = { label: "api 関数", needs: 1, requires: [Store, Queue, Topic] }
+const Store: Role = { label: "注文テーブル", needs: 1 }
+const Queue: Role = { label: "注文キュー", needs: 1 }
+const Topic: Role = { label: "注文イベント", needs: 1 }
+const Worker: Role = { label: "worker 関数", needs: 1, requires: [Store] }
+
+// Generated declarations, restated with the roles they fill and a human label.
+override const LambdaFunctionFnApi: Lambda = { label: "Lambda api", in: ApNortheast1,
+  fulfils: [ApiFn], terraform: "aws_lambda_function.fn[\"api\"]" }
+override const LambdaFunctionFnWorker: Lambda = { label: "Lambda worker", in: ApNortheast1,
+  fulfils: [SqsQueueOrdersReaders, Worker], terraform: "aws_lambda_function.fn[\"worker\"]" }
+// The generated queue and topic are plain Components with no figure; a user switches them to
+// the Sqs and Sns presets to get the SLA.
+override const SqsQueueOrders: Sqs = { label: "SQS orders", in: ApNortheast1,
+  senders: [LambdaFunctionFnApi], deliversTo: [SqsQueueOrdersReaders],
+  fulfils: [SnsTopicOrderEventsReaders, Queue], terraform: "aws_sqs_queue.orders" }
+override const SnsTopicOrderEvents: Sns = { label: "SNS order-events", in: ApNortheast1,
+  senders: [LambdaFunctionFnApi], deliversTo: [SnsTopicOrderEventsReaders],
+  fulfils: [Topic], terraform: "aws_sns_topic.order_events" }
+
+const PlaceOrder: Service = { label: "注文受付", slo: 99.9, window: 30d, requires: [Entry] }
+const ProcessOrder: Service = { label: "注文処理 (非同期)", requires: [Queue, Worker] }
+
+const UserIn: Flow = { label: "利用者 → API", from: Internet, to: HttpApi }
+
+const Az1a: Zone = { label: "ap-northeast-1a", in: ApNortheast1 }
+const LoseAz1a: Scenario = { label: "1a 全断", fails: [Az1a] }
+const LoseTokyo: Scenario = { label: "東京リージョン全断", fails: [ApNortheast1] }
+
+survives(PlaceOrder, LoseAz1a)
+survives(ProcessOrder, LoseAz1a)
+survives(PlaceOrder, LoseTokyo)
+tolerates(PlaceOrder, 1)
+survives(UserIn, LoseAz1a)

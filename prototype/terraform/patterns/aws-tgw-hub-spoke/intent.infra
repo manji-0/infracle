@@ -1,0 +1,33 @@
+extends "./generated.infra"
+
+// Hand-written half for the hub-and-spoke state. Endpoints outside the state:
+// a SaaS API on the internet and the on-premises ERP behind the TGW VPN.
+
+const SaaS: Component = { label: "SaaS API", type: "external", scope: "external",
+  attaches: [Internet] }
+
+// On-premises: the state's customer gateway and VPN were not written (VPN on a TGW),
+// so the user declares the on-premises network as an external endpoint by hand.
+const OnPremLan: Network = { label: "on-premises 192.168.0.0/16" }
+const Erp: Component = { label: "ERP (on-premises)", type: "external", scope: "external",
+  attaches: [OnPremLan] }
+
+// egress: each app instance to the internet (spoke -> TGW -> egress VPC NAT -> IGW)
+const App1AOut: Flow = { label: "app1 (1a) → SaaS", from: InstanceAppApp1A, to: SaaS }
+const App1COut: Flow = { label: "app1 (1c) → SaaS", from: InstanceAppApp1C, to: SaaS }
+const App2AOut: Flow = { label: "app2 (1a) → SaaS", from: InstanceAppApp2A, to: SaaS }
+
+// east-west: spoke to spoke through the TGW
+const App1ToApp2: Flow = { label: "app1 (1a) → app2 (1c)", from: InstanceAppApp1A, to: InstanceAppApp2C }
+
+// hybrid: spoke to on-premises through the TGW VPN
+const App1ToErp: Flow = { label: "app1 (1c) → ERP", from: InstanceAppApp1C, to: Erp }
+
+const LoseAz1a: Scenario = { label: "lose 1a", fails: [ApNortheast1a] }
+const LoseNatA: Scenario = { label: "lose NAT 1a", fails: [NatGatewayEgressA] }
+
+survives(App1COut, LoseAz1a)
+survives(App1COut, LoseNatA)
+survives(App1ToApp2, LoseNatA)
+survives(App1ToErp, LoseAz1a)
+tolerates(App1COut, 1).over("zone")

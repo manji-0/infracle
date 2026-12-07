@@ -1,0 +1,4 @@
+bounds: static checks only; no numeric bound applies
+gcp-global-lb-2region/probe-lb-no-requires/intent.infra:36:7: warning[VacuousScenario]: scenario `LoseZone1A` fails nothing any service depends on
+
+ok

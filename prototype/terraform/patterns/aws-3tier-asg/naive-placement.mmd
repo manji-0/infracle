@@ -1,0 +1,41 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: ApNortheast1 (Checkout), InternetGatewayIgw (Checkout)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      SubnetPrivateA{{"SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"}}
+      SubnetPublicA{{"SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"}}
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+      DbInstanceMainPrimary["DbInstanceMainPrimary<br/>aws_db_instance.main (primary)"]
+      AppA["AppA<br/>app (asg, 1a)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      SubnetPrivateC{{"SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"}}
+      SubnetPublicC{{"SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"}}
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+      DbInstanceMainStandby["DbInstanceMainStandby<br/>aws_db_instance.main (standby)"]
+      AppC["AppC<br/>app (asg, 1c)"]
+    end
+    VpcMain{{"VpcMain<br/>aws_vpc.main"}}
+    InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+    LbApp["LbApp<br/>aws_lb.app"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  LbTargetGroupApp(["LbTargetGroupApp<br/>aws_lb_target_group.app<br/>1 of 2"])
+  DbInstanceMain(["DbInstanceMain<br/>aws_db_instance.main<br/>failover, 1 of 2"])
+  PayGw["PayGw<br/>payment API"]
+  UserIn>"UserIn<br/>user -#gt; ALB"]
+  AppDbA>"AppDbA<br/>app (1a) -#gt; db"]
+  PayA>"PayA<br/>app (1a) -#gt; payment"]
+  PayC>"PayC<br/>app (1c) -#gt; payment"]
+  Checkout[["Checkout<br/>checkout"]]
+  AppA --> LbTargetGroupApp
+  AppC --> LbTargetGroupApp
+  DbInstanceMainPrimary -->|primary| DbInstanceMain
+  DbInstanceMainStandby --> DbInstanceMain
+  Checkout --> UserIn
+  Checkout --> LbTargetGroupApp
+  Checkout --> DbInstanceMain
+  classDef spof stroke:#c00,stroke-width:3px
+  class InternetGatewayIgw spof
+  style ApNortheast1 stroke:#c00,stroke-width:3px

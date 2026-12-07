@@ -1,0 +1,40 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: ApNortheast1 (EgressA, EgressC, UserIn), ApNortheast1a (EgressA), ApNortheast1c (EgressC), InternetGatewayIgw (EgressA, EgressC, UserIn), NatGatewayNatA (EgressA), NatGatewayNatC (EgressC)
+  subgraph Internet["Internet<br/>インターネット"]
+    Ecr["Ecr<br/>ECR / external API"]
+  end
+  subgraph VpcMain["VpcMain<br/>aws_vpc.main"]
+    subgraph SubnetPrivateA["SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"]
+      TaskA["TaskA<br/>orders task (1a)"]
+      OrdersDbWriter["OrdersDbWriter<br/>aurora writer (1a)"]
+      CacheA["CacheA<br/>redis node (1a)"]
+    end
+    subgraph SubnetPrivateC["SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"]
+      TaskC["TaskC<br/>orders task (1c)"]
+      OrdersDbReader["OrdersDbReader<br/>aurora reader (1c)"]
+      CacheC["CacheC<br/>redis node (1c)"]
+    end
+    subgraph SubnetPublicA["SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"]
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+    end
+    subgraph SubnetPublicC["SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"]
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+    end
+    LbApp["LbApp<br/>ALB"]
+  end
+  InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+  InternetGatewayIgw --- VpcMain
+  InternetGatewayIgw --- Internet
+  LbApp --- SubnetPublicA
+  LbApp --- SubnetPublicC
+  Internet -.->|"SubnetPublicA, SubnetPublicC"| InternetGatewayIgw
+  SubnetPrivateA -.->|default| NatGatewayNatA
+  SubnetPrivateC -.->|default| NatGatewayNatC
+  SubnetPublicA -.->|default| InternetGatewayIgw
+  SubnetPublicC -.->|default| InternetGatewayIgw
+  Internet ==>|UserIn| LbApp
+  TaskA ==>|EgressA| Ecr
+  TaskC ==>|EgressC| Ecr
+  classDef spof stroke:#c00,stroke-width:3px
+  class InternetGatewayIgw,NatGatewayNatA,NatGatewayNatC spof

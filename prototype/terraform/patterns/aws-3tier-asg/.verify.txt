@@ -1,0 +1,73 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Checkout "checkout"
+  basic events:            12: ApNortheast1, ApNortheast1a, ApNortheast1c, AppA, AppC, DbInstanceMainPrimary, DbInstanceMainStandby, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, PayGw
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, AppA, AppC, DbInstanceMainPrimary, DbInstanceMainStandby, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, PayGw)
+  switchover term:         not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, AppA, AppC, DbInstanceMainPrimary, DbInstanceMainStandby, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, PayGw)
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, AppA, AppC, DbInstanceMainPrimary, DbInstanceMainStandby, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, PayGw)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, AppA, AppC, DbInstanceMainPrimary, DbInstanceMainStandby, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, PayGw)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, AppA, AppC, DbInstanceMainPrimary, DbInstanceMainStandby, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, PayGw)
+  minimal cut sets (size <= 3): 16
+    {ApNortheast1}
+    {InternetGatewayIgw}
+    {LbApp}
+    {PayGw}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, AppC}
+    {ApNortheast1a, DbInstanceMainStandby}
+    {ApNortheast1a, NatGatewayNatC}
+    {ApNortheast1c, AppA}
+    {ApNortheast1c, DbInstanceMainPrimary}
+    {ApNortheast1c, NatGatewayNatA}
+    {AppA, AppC}
+    {AppA, NatGatewayNatC}
+    {AppC, NatGatewayNatA}
+    {DbInstanceMainPrimary, DbInstanceMainStandby}
+    {NatGatewayNatA, NatGatewayNatC}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, AppA, AppC, DbInstanceMainPrimary, DbInstanceMainStandby, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, PayGw)
+
+flows
+  UserIn  user -> ALB          not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, InternetGatewayIgw)
+  PayA    app (1a) -> payment  not decided (no figure for ApNortheast1, ApNortheast1a, InternetGatewayIgw, NatGatewayNatA)
+  PayC    app (1c) -> payment  not decided (no figure for ApNortheast1, ApNortheast1c, InternetGatewayIgw, NatGatewayNatC)
+
+flow UserIn "user -> ALB"
+  minimal cut sets (size <= 3): 3
+    {ApNortheast1}
+    {InternetGatewayIgw}
+    {ApNortheast1a, ApNortheast1c}
+
+flow PayA "app (1a) -> payment"
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1a}
+    {InternetGatewayIgw}
+    {NatGatewayNatA}
+
+flow PayC "app (1c) -> payment"
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1c}
+    {InternetGatewayIgw}
+    {NatGatewayNatC}
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Checkout; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down -; degraded -
+  AppA: down -; degraded -
+  AppC: down -; degraded -
+  DbInstanceMainPrimary: down -; degraded -
+  DbInstanceMainStandby: down -; degraded -
+  InternetGatewayIgw: down Checkout; degraded -
+  LbApp: down Checkout; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  PayGw: down Checkout; degraded -
+
+survives(Checkout, LoseA): met  [up]
+survives(Checkout, LoseC): met  [up]
+tolerates(Checkout, 1).over("zone"): met
+survives(UserIn, LoseA): met  [up]
+survives(PayC, LoseA): met  [up]
+survives(PayA, LoseC): met  [up]

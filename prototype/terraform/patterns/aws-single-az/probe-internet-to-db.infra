@@ -1,0 +1,3 @@
+extends "./intent.infra"
+// probe: the internet must not reach the database by routing (E13). Expect Unreachable.
+const NetToDb: Flow = { label: "internet → postgres", from: Internet, to: DbInstanceMain }

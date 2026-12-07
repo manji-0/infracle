@@ -1,0 +1,979 @@
+{
+ "format_version": "1.0",
+ "terraform_version": "1.17.0",
+ "values": {
+  "root_module": {
+   "resources": [
+    {
+     "address": "aws_apigatewayv2_api.http",
+     "mode": "managed",
+     "type": "aws_apigatewayv2_api",
+     "name": "http",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "api_endpoint": null,
+      "api_key_selection_expression": null,
+      "arn": "arn:aws:apigateway:ap-northeast-1:111111111111:apigatewayv2_api/aws-apigatewayv2-api-http",
+      "body": null,
+      "cors_configuration": [],
+      "credentials_arn": null,
+      "description": null,
+      "disable_execute_api_endpoint": null,
+      "execution_arn": null,
+      "fail_on_warnings": null,
+      "id": "pfvgsbfz",
+      "ip_address_type": null,
+      "name": "orders",
+      "protocol_type": "HTTP",
+      "region": "ap-northeast-1",
+      "route_key": null,
+      "route_selection_expression": null,
+      "tags": null,
+      "tags_all": {},
+      "target": null,
+      "version": null
+     },
+     "sensitive_values": {
+      "cors_configuration": [],
+      "tags_all": {}
+     }
+    },
+    {
+     "address": "aws_apigatewayv2_integration.api",
+     "mode": "managed",
+     "type": "aws_apigatewayv2_integration",
+     "name": "api",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "api_id": "pfvgsbfz",
+      "connection_id": null,
+      "connection_type": null,
+      "content_handling_strategy": null,
+      "credentials_arn": null,
+      "description": null,
+      "id": "0830a9zo",
+      "integration_method": null,
+      "integration_response_selection_expression": null,
+      "integration_subtype": null,
+      "integration_type": "AWS_PROXY",
+      "integration_uri": "mdf3v9m4",
+      "passthrough_behavior": null,
+      "payload_format_version": "2.0",
+      "region": "ap-northeast-1",
+      "request_parameters": null,
+      "request_templates": null,
+      "response_parameters": [],
+      "template_selection_expression": null,
+      "timeout_milliseconds": 0,
+      "tls_config": []
+     },
+     "sensitive_values": {
+      "response_parameters": [],
+      "tls_config": []
+     },
+     "depends_on": [
+      "aws_apigatewayv2_api.http",
+      "aws_cloudwatch_log_group.fn",
+      "aws_dynamodb_table.orders",
+      "aws_iam_role.fn",
+      "aws_lambda_function.fn",
+      "aws_sns_topic.order_events",
+      "aws_sqs_queue.dlq",
+      "aws_sqs_queue.orders"
+     ]
+    },
+    {
+     "address": "aws_apigatewayv2_route.orders[\"GET /orders/{id}\"]",
+     "mode": "managed",
+     "type": "aws_apigatewayv2_route",
+     "name": "orders",
+     "index": "GET /orders/{id}",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "api_id": "pfvgsbfz",
+      "api_key_required": null,
+      "authorization_scopes": null,
+      "authorization_type": null,
+      "authorizer_id": null,
+      "id": "b63sphma",
+      "model_selection_expression": null,
+      "operation_name": null,
+      "region": "ap-northeast-1",
+      "request_models": null,
+      "request_parameter": [],
+      "route_key": "GET /orders/{id}",
+      "route_response_selection_expression": null,
+      "target": "integrations/0830a9zo"
+     },
+     "sensitive_values": {
+      "request_parameter": []
+     },
+     "depends_on": [
+      "aws_apigatewayv2_api.http",
+      "aws_apigatewayv2_integration.api",
+      "aws_cloudwatch_log_group.fn",
+      "aws_dynamodb_table.orders",
+      "aws_iam_role.fn",
+      "aws_lambda_function.fn",
+      "aws_sns_topic.order_events",
+      "aws_sqs_queue.dlq",
+      "aws_sqs_queue.orders"
+     ]
+    },
+    {
+     "address": "aws_apigatewayv2_route.orders[\"POST /orders\"]",
+     "mode": "managed",
+     "type": "aws_apigatewayv2_route",
+     "name": "orders",
+     "index": "POST /orders",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "api_id": "pfvgsbfz",
+      "api_key_required": null,
+      "authorization_scopes": null,
+      "authorization_type": null,
+      "authorizer_id": null,
+      "id": "jyrdeqt1",
+      "model_selection_expression": null,
+      "operation_name": null,
+      "region": "ap-northeast-1",
+      "request_models": null,
+      "request_parameter": [],
+      "route_key": "POST /orders",
+      "route_response_selection_expression": null,
+      "target": "integrations/0830a9zo"
+     },
+     "sensitive_values": {
+      "request_parameter": []
+     },
+     "depends_on": [
+      "aws_apigatewayv2_api.http",
+      "aws_apigatewayv2_integration.api",
+      "aws_cloudwatch_log_group.fn",
+      "aws_dynamodb_table.orders",
+      "aws_iam_role.fn",
+      "aws_lambda_function.fn",
+      "aws_sns_topic.order_events",
+      "aws_sqs_queue.dlq",
+      "aws_sqs_queue.orders"
+     ]
+    },
+    {
+     "address": "aws_apigatewayv2_stage.default",
+     "mode": "managed",
+     "type": "aws_apigatewayv2_stage",
+     "name": "default",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "access_log_settings": [],
+      "api_id": "pfvgsbfz",
+      "arn": "arn:aws:apigateway:ap-northeast-1:111111111111:apigatewayv2_stage/aws-apigatewayv2-stage-default",
+      "auto_deploy": true,
+      "client_certificate_id": null,
+      "default_route_settings": [],
+      "deployment_id": null,
+      "description": null,
+      "execution_arn": null,
+      "id": "4pb2ubhq",
+      "invoke_url": null,
+      "name": "$default",
+      "region": "ap-northeast-1",
+      "route_settings": [],
+      "stage_variables": null,
+      "tags": null,
+      "tags_all": {}
+     },
+     "sensitive_values": {
+      "access_log_settings": [],
+      "default_route_settings": [],
+      "route_settings": [],
+      "tags_all": {}
+     },
+     "depends_on": [
+      "aws_apigatewayv2_api.http"
+     ]
+    },
+    {
+     "address": "aws_cloudwatch_log_group.fn[\"api\"]",
+     "mode": "managed",
+     "type": "aws_cloudwatch_log_group",
+     "name": "fn",
+     "index": "api",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "arn": "arn:aws:cloudwatch:ap-northeast-1:111111111111:cloudwatch_log_group/aws-cloudwatch-log-group-fn--api",
+      "deletion_protection_enabled": false,
+      "id": "uc3uocrg",
+      "kms_key_id": null,
+      "log_group_class": null,
+      "name": "/aws/lambda/orders-api",
+      "name_prefix": null,
+      "region": "ap-northeast-1",
+      "retention_in_days": 14,
+      "skip_destroy": null,
+      "tags": null,
+      "tags_all": {}
+     },
+     "sensitive_values": {
+      "tags_all": {}
+     }
+    },
+    {
+     "address": "aws_cloudwatch_log_group.fn[\"worker\"]",
+     "mode": "managed",
+     "type": "aws_cloudwatch_log_group",
+     "name": "fn",
+     "index": "worker",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "arn": "arn:aws:cloudwatch:ap-northeast-1:111111111111:cloudwatch_log_group/aws-cloudwatch-log-group-fn--worker",
+      "deletion_protection_enabled": false,
+      "id": "skbej35w",
+      "kms_key_id": null,
+      "log_group_class": null,
+      "name": "/aws/lambda/orders-worker",
+      "name_prefix": null,
+      "region": "ap-northeast-1",
+      "retention_in_days": 14,
+      "skip_destroy": null,
+      "tags": null,
+      "tags_all": {}
+     },
+     "sensitive_values": {
+      "tags_all": {}
+     }
+    },
+    {
+     "address": "aws_dynamodb_table.orders",
+     "mode": "managed",
+     "type": "aws_dynamodb_table",
+     "name": "orders",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 1,
+     "values": {
+      "arn": "arn:aws:dynamodb:ap-northeast-1:111111111111:dynamodb_table/aws-dynamodb-table-orders",
+      "attribute": [
+       {
+        "name": "order_id",
+        "type": "S"
+       }
+      ],
+      "billing_mode": "PAY_PER_REQUEST",
+      "deletion_protection_enabled": null,
+      "global_secondary_index": [],
+      "global_table_witness": [],
+      "hash_key": "order_id",
+      "id": "hjuwdjpw",
+      "import_table": [],
+      "local_secondary_index": [],
+      "name": "orders",
+      "on_demand_throughput": [],
+      "point_in_time_recovery": [
+       {
+        "enabled": true,
+        "recovery_period_in_days": 0
+       }
+      ],
+      "range_key": null,
+      "read_capacity": 0,
+      "region": "ap-northeast-1",
+      "replica": [],
+      "restore_backup_arn": null,
+      "restore_date_time": null,
+      "restore_source_name": null,
+      "restore_source_table_arn": null,
+      "restore_to_latest_time": null,
+      "server_side_encryption": [],
+      "stream_arn": null,
+      "stream_enabled": null,
+      "stream_label": null,
+      "stream_view_type": null,
+      "table_class": null,
+      "tags": null,
+      "tags_all": {},
+      "timeouts": null,
+      "ttl": [],
+      "warm_throughput": [],
+      "write_capacity": 0
+     },
+     "sensitive_values": {
+      "attribute": [
+       {}
+      ],
+      "global_secondary_index": [],
+      "global_table_witness": [],
+      "import_table": [],
+      "local_secondary_index": [],
+      "on_demand_throughput": [],
+      "point_in_time_recovery": [
+       {}
+      ],
+      "replica": [],
+      "server_side_encryption": [],
+      "tags_all": {},
+      "ttl": [],
+      "warm_throughput": []
+     }
+    },
+    {
+     "address": "aws_iam_role.fn[\"api\"]",
+     "mode": "managed",
+     "type": "aws_iam_role",
+     "name": "fn",
+     "index": "api",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "arn": "arn:aws:iam::111111111111:iam_role/aws-iam-role-fn--api",
+      "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+      "create_date": null,
+      "description": null,
+      "force_detach_policies": null,
+      "id": "onsw4f0o",
+      "inline_policy": [],
+      "managed_policy_arns": [],
+      "max_session_duration": null,
+      "name": "orders-api",
+      "name_prefix": null,
+      "path": null,
+      "permissions_boundary": null,
+      "tags": null,
+      "tags_all": {},
+      "unique_id": null
+     },
+     "sensitive_values": {
+      "inline_policy": [],
+      "managed_policy_arns": [],
+      "tags_all": {}
+     }
+    },
+    {
+     "address": "aws_iam_role.fn[\"worker\"]",
+     "mode": "managed",
+     "type": "aws_iam_role",
+     "name": "fn",
+     "index": "worker",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "arn": "arn:aws:iam::111111111111:iam_role/aws-iam-role-fn--worker",
+      "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+      "create_date": null,
+      "description": null,
+      "force_detach_policies": null,
+      "id": "8ftfbt5w",
+      "inline_policy": [],
+      "managed_policy_arns": [],
+      "max_session_duration": null,
+      "name": "orders-worker",
+      "name_prefix": null,
+      "path": null,
+      "permissions_boundary": null,
+      "tags": null,
+      "tags_all": {},
+      "unique_id": null
+     },
+     "sensitive_values": {
+      "inline_policy": [],
+      "managed_policy_arns": [],
+      "tags_all": {}
+     }
+    },
+    {
+     "address": "aws_iam_role_policy.api",
+     "mode": "managed",
+     "type": "aws_iam_role_policy",
+     "name": "api",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "id": "7axvbka8",
+      "name": "api",
+      "name_prefix": null,
+      "policy": "{\"Statement\":[{\"Action\":[\"dynamodb:PutItem\",\"dynamodb:GetItem\",\"dynamodb:Query\"],\"Effect\":\"Allow\",\"Resource\":\"arn:aws:dynamodb:ap-northeast-1:111111111111:dynamodb_table/aws-dynamodb-table-orders\"},{\"Action\":\"sqs:SendMessage\",\"Effect\":\"Allow\",\"Resource\":\"arn:aws:sqs:ap-northeast-1:111111111111:aws-sqs-queue-orders\"},{\"Action\":\"sns:Publish\",\"Effect\":\"Allow\",\"Resource\":\"arn:aws:sns:ap-northeast-1:111111111111:aws-sns-topic-order-events\"}],\"Version\":\"2012-10-17\"}",
+      "role": "onsw4f0o"
+     },
+     "sensitive_values": {},
+     "depends_on": [
+      "aws_dynamodb_table.orders",
+      "aws_iam_role.fn",
+      "aws_sns_topic.order_events",
+      "aws_sqs_queue.dlq",
+      "aws_sqs_queue.orders"
+     ]
+    },
+    {
+     "address": "aws_iam_role_policy.worker",
+     "mode": "managed",
+     "type": "aws_iam_role_policy",
+     "name": "worker",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "id": "bdcqto1v",
+      "name": "worker",
+      "name_prefix": null,
+      "policy": "{\"Statement\":[{\"Action\":[\"dynamodb:UpdateItem\",\"dynamodb:GetItem\"],\"Effect\":\"Allow\",\"Resource\":\"arn:aws:dynamodb:ap-northeast-1:111111111111:dynamodb_table/aws-dynamodb-table-orders\"}],\"Version\":\"2012-10-17\"}",
+      "role": "8ftfbt5w"
+     },
+     "sensitive_values": {},
+     "depends_on": [
+      "aws_dynamodb_table.orders",
+      "aws_iam_role.fn"
+     ]
+    },
+    {
+     "address": "aws_iam_role_policy_attachment.basic[\"api\"]",
+     "mode": "managed",
+     "type": "aws_iam_role_policy_attachment",
+     "name": "basic",
+     "index": "api",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "id": "7heu5wz9",
+      "policy_arn": "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+      "role": "orders-api"
+     },
+     "sensitive_values": {},
+     "depends_on": [
+      "aws_iam_role.fn"
+     ]
+    },
+    {
+     "address": "aws_iam_role_policy_attachment.basic[\"worker\"]",
+     "mode": "managed",
+     "type": "aws_iam_role_policy_attachment",
+     "name": "basic",
+     "index": "worker",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "id": "nvmk31a9",
+      "policy_arn": "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+      "role": "orders-worker"
+     },
+     "sensitive_values": {},
+     "depends_on": [
+      "aws_iam_role.fn"
+     ]
+    },
+    {
+     "address": "aws_iam_role_policy_attachment.worker_sqs",
+     "mode": "managed",
+     "type": "aws_iam_role_policy_attachment",
+     "name": "worker_sqs",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "id": "bbrjb4za",
+      "policy_arn": "arn:aws:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole",
+      "role": "orders-worker"
+     },
+     "sensitive_values": {},
+     "depends_on": [
+      "aws_iam_role.fn"
+     ]
+    },
+    {
+     "address": "aws_lambda_event_source_mapping.worker",
+     "mode": "managed",
+     "type": "aws_lambda_event_source_mapping",
+     "name": "worker",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "amazon_managed_kafka_event_source_config": [],
+      "arn": "arn:aws:lambda:ap-northeast-1:111111111111:lambda_event_source_mapping/aws-lambda-event-source-mapping-worker",
+      "batch_size": 10,
+      "bisect_batch_on_function_error": null,
+      "destination_config": [],
+      "document_db_event_source_config": [],
+      "enabled": null,
+      "event_source_arn": "arn:aws:sqs:ap-northeast-1:111111111111:aws-sqs-queue-orders",
+      "filter_criteria": [],
+      "function_arn": null,
+      "function_name": "arn:aws:lambda:ap-northeast-1:111111111111:lambda_function/aws-lambda-function-fn--worker",
+      "function_response_types": null,
+      "id": "yuv4tpd5",
+      "kms_key_arn": null,
+      "last_modified": null,
+      "last_processing_result": null,
+      "maximum_batching_window_in_seconds": null,
+      "maximum_record_age_in_seconds": 0,
+      "maximum_retry_attempts": 0,
+      "metrics_config": [],
+      "parallelization_factor": 0,
+      "provisioned_poller_config": [],
+      "queues": null,
+      "region": "ap-northeast-1",
+      "scaling_config": [],
+      "self_managed_event_source": [],
+      "self_managed_kafka_event_source_config": [],
+      "source_access_configuration": [],
+      "starting_position": null,
+      "starting_position_timestamp": null,
+      "state": null,
+      "state_transition_reason": null,
+      "tags": null,
+      "tags_all": {},
+      "timeouts": null,
+      "topics": null,
+      "tumbling_window_in_seconds": null,
+      "use_resource_timeout_for_propagation": null,
+      "uuid": null
+     },
+     "sensitive_values": {
+      "amazon_managed_kafka_event_source_config": [],
+      "destination_config": [],
+      "document_db_event_source_config": [],
+      "filter_criteria": [],
+      "metrics_config": [],
+      "provisioned_poller_config": [],
+      "scaling_config": [],
+      "self_managed_event_source": [],
+      "self_managed_kafka_event_source_config": [],
+      "source_access_configuration": [],
+      "tags_all": {}
+     },
+     "depends_on": [
+      "aws_cloudwatch_log_group.fn",
+      "aws_dynamodb_table.orders",
+      "aws_iam_role.fn",
+      "aws_lambda_function.fn",
+      "aws_sns_topic.order_events",
+      "aws_sqs_queue.dlq",
+      "aws_sqs_queue.orders"
+     ]
+    },
+    {
+     "address": "aws_lambda_function.fn[\"api\"]",
+     "mode": "managed",
+     "type": "aws_lambda_function",
+     "name": "fn",
+     "index": "api",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "accelerator_config": [],
+      "architectures": [],
+      "arn": "arn:aws:lambda:ap-northeast-1:111111111111:lambda_function/aws-lambda-function-fn--api",
+      "capacity_provider_config": [],
+      "code_sha256": null,
+      "code_signing_config_arn": null,
+      "dead_letter_config": [],
+      "description": null,
+      "durable_config": [],
+      "environment": [
+       {
+        "variables": {
+         "QUEUE_URL": "a7zqsfck",
+         "TABLE_NAME": "orders",
+         "TOPIC_ARN": "arn:aws:sns:ap-northeast-1:111111111111:aws-sns-topic-order-events"
+        }
+       }
+      ],
+      "ephemeral_storage": [],
+      "file_system_config": [],
+      "filename": "./build/api.zip",
+      "function_name": "orders-api",
+      "handler": "api.handler",
+      "id": "8kdb9byu",
+      "image_config": [],
+      "image_uri": null,
+      "invoke_arn": "mdf3v9m4",
+      "kms_key_arn": null,
+      "last_modified": null,
+      "layers": null,
+      "logging_config": [],
+      "memory_size": null,
+      "package_type": null,
+      "publish": null,
+      "publish_to": null,
+      "qualified_arn": null,
+      "qualified_invoke_arn": null,
+      "region": "ap-northeast-1",
+      "replace_security_groups_on_destroy": null,
+      "replacement_security_group_ids": null,
+      "reserved_concurrent_executions": null,
+      "response_streaming_invoke_arn": null,
+      "role": "arn:aws:iam::111111111111:iam_role/aws-iam-role-fn--api",
+      "runtime": "nodejs22.x",
+      "s3_bucket": null,
+      "s3_key": null,
+      "s3_object_version": null,
+      "signing_job_arn": null,
+      "signing_profile_version_arn": null,
+      "skip_destroy": null,
+      "snap_start": [],
+      "source_code_hash": null,
+      "source_code_size": 0,
+      "source_kms_key_arn": null,
+      "tags": null,
+      "tags_all": {},
+      "tenancy_config": [],
+      "timeout": 10,
+      "timeouts": null,
+      "tracing_config": [],
+      "use_resource_timeout_for_propagation": null,
+      "version": null,
+      "vpc_config": []
+     },
+     "sensitive_values": {
+      "accelerator_config": [],
+      "architectures": [],
+      "capacity_provider_config": [],
+      "dead_letter_config": [],
+      "durable_config": [],
+      "environment": [
+       {
+        "variables": {}
+       }
+      ],
+      "ephemeral_storage": [],
+      "file_system_config": [],
+      "image_config": [],
+      "logging_config": [],
+      "snap_start": [],
+      "tags_all": {},
+      "tenancy_config": [],
+      "tracing_config": [],
+      "vpc_config": []
+     },
+     "depends_on": [
+      "aws_cloudwatch_log_group.fn",
+      "aws_dynamodb_table.orders",
+      "aws_iam_role.fn",
+      "aws_sns_topic.order_events",
+      "aws_sqs_queue.dlq",
+      "aws_sqs_queue.orders"
+     ]
+    },
+    {
+     "address": "aws_lambda_function.fn[\"worker\"]",
+     "mode": "managed",
+     "type": "aws_lambda_function",
+     "name": "fn",
+     "index": "worker",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "accelerator_config": [],
+      "architectures": [],
+      "arn": "arn:aws:lambda:ap-northeast-1:111111111111:lambda_function/aws-lambda-function-fn--worker",
+      "capacity_provider_config": [],
+      "code_sha256": null,
+      "code_signing_config_arn": null,
+      "dead_letter_config": [],
+      "description": null,
+      "durable_config": [],
+      "environment": [
+       {
+        "variables": {
+         "QUEUE_URL": "a7zqsfck",
+         "TABLE_NAME": "orders",
+         "TOPIC_ARN": "arn:aws:sns:ap-northeast-1:111111111111:aws-sns-topic-order-events"
+        }
+       }
+      ],
+      "ephemeral_storage": [],
+      "file_system_config": [],
+      "filename": "./build/worker.zip",
+      "function_name": "orders-worker",
+      "handler": "worker.handler",
+      "id": "s0dbzohs",
+      "image_config": [],
+      "image_uri": null,
+      "invoke_arn": null,
+      "kms_key_arn": null,
+      "last_modified": null,
+      "layers": null,
+      "logging_config": [],
+      "memory_size": null,
+      "package_type": null,
+      "publish": null,
+      "publish_to": null,
+      "qualified_arn": null,
+      "qualified_invoke_arn": null,
+      "region": "ap-northeast-1",
+      "replace_security_groups_on_destroy": null,
+      "replacement_security_group_ids": null,
+      "reserved_concurrent_executions": null,
+      "response_streaming_invoke_arn": null,
+      "role": "arn:aws:iam::111111111111:iam_role/aws-iam-role-fn--worker",
+      "runtime": "nodejs22.x",
+      "s3_bucket": null,
+      "s3_key": null,
+      "s3_object_version": null,
+      "signing_job_arn": null,
+      "signing_profile_version_arn": null,
+      "skip_destroy": null,
+      "snap_start": [],
+      "source_code_hash": null,
+      "source_code_size": 0,
+      "source_kms_key_arn": null,
+      "tags": null,
+      "tags_all": {},
+      "tenancy_config": [],
+      "timeout": 60,
+      "timeouts": null,
+      "tracing_config": [],
+      "use_resource_timeout_for_propagation": null,
+      "version": null,
+      "vpc_config": []
+     },
+     "sensitive_values": {
+      "accelerator_config": [],
+      "architectures": [],
+      "capacity_provider_config": [],
+      "dead_letter_config": [],
+      "durable_config": [],
+      "environment": [
+       {
+        "variables": {}
+       }
+      ],
+      "ephemeral_storage": [],
+      "file_system_config": [],
+      "image_config": [],
+      "logging_config": [],
+      "snap_start": [],
+      "tags_all": {},
+      "tenancy_config": [],
+      "tracing_config": [],
+      "vpc_config": []
+     },
+     "depends_on": [
+      "aws_cloudwatch_log_group.fn",
+      "aws_dynamodb_table.orders",
+      "aws_iam_role.fn",
+      "aws_sns_topic.order_events",
+      "aws_sqs_queue.dlq",
+      "aws_sqs_queue.orders"
+     ]
+    },
+    {
+     "address": "aws_lambda_permission.apigw",
+     "mode": "managed",
+     "type": "aws_lambda_permission",
+     "name": "apigw",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "action": "lambda:InvokeFunction",
+      "event_source_token": null,
+      "function_name": "orders-api",
+      "function_url_auth_type": null,
+      "id": "044lmifw",
+      "invoked_via_function_url": null,
+      "principal": "apigateway.amazonaws.com",
+      "principal_org_id": null,
+      "qualifier": null,
+      "region": "ap-northeast-1",
+      "source_account": null,
+      "source_arn": null,
+      "statement_id": "AllowAPIGateway",
+      "statement_id_prefix": null,
+      "timeouts": null
+     },
+     "sensitive_values": {},
+     "depends_on": [
+      "aws_cloudwatch_log_group.fn",
+      "aws_dynamodb_table.orders",
+      "aws_iam_role.fn",
+      "aws_lambda_function.fn",
+      "aws_sns_topic.order_events",
+      "aws_sqs_queue.dlq",
+      "aws_sqs_queue.orders"
+     ]
+    },
+    {
+     "address": "aws_sns_topic.order_events",
+     "mode": "managed",
+     "type": "aws_sns_topic",
+     "name": "order_events",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "application_failure_feedback_role_arn": null,
+      "application_success_feedback_role_arn": null,
+      "application_success_feedback_sample_rate": null,
+      "archive_policy": null,
+      "arn": "arn:aws:sns:ap-northeast-1:111111111111:aws-sns-topic-order-events",
+      "beginning_archive_time": null,
+      "content_based_deduplication": null,
+      "delivery_policy": null,
+      "display_name": null,
+      "fifo_throughput_scope": null,
+      "fifo_topic": null,
+      "firehose_failure_feedback_role_arn": null,
+      "firehose_success_feedback_role_arn": null,
+      "firehose_success_feedback_sample_rate": null,
+      "http_failure_feedback_role_arn": null,
+      "http_success_feedback_role_arn": null,
+      "http_success_feedback_sample_rate": null,
+      "id": "amke3tif",
+      "kms_master_key_id": null,
+      "lambda_failure_feedback_role_arn": null,
+      "lambda_success_feedback_role_arn": null,
+      "lambda_success_feedback_sample_rate": null,
+      "maximum_message_size": 0,
+      "name": "orders-events",
+      "name_prefix": null,
+      "owner": null,
+      "policy": null,
+      "region": "ap-northeast-1",
+      "signature_version": 0,
+      "sqs_failure_feedback_role_arn": null,
+      "sqs_success_feedback_role_arn": null,
+      "sqs_success_feedback_sample_rate": null,
+      "tags": null,
+      "tags_all": {},
+      "tracing_config": null
+     },
+     "sensitive_values": {
+      "tags_all": {}
+     }
+    },
+    {
+     "address": "aws_sns_topic_subscription.to_queue",
+     "mode": "managed",
+     "type": "aws_sns_topic_subscription",
+     "name": "to_queue",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "arn": "arn:aws:sns:ap-northeast-1:111111111111:aws-sns-topic-subscription-to-queue",
+      "confirmation_timeout_in_minutes": null,
+      "confirmation_was_authenticated": false,
+      "delivery_policy": null,
+      "endpoint": "arn:aws:sqs:ap-northeast-1:111111111111:aws-sqs-queue-orders",
+      "endpoint_auto_confirms": null,
+      "filter_policy": null,
+      "filter_policy_scope": null,
+      "id": "lpg7wurh",
+      "owner_id": null,
+      "pending_confirmation": false,
+      "protocol": "sqs",
+      "raw_message_delivery": true,
+      "redrive_policy": null,
+      "region": "ap-northeast-1",
+      "replay_policy": null,
+      "subscription_role_arn": null,
+      "topic_arn": "arn:aws:sns:ap-northeast-1:111111111111:aws-sns-topic-order-events"
+     },
+     "sensitive_values": {},
+     "depends_on": [
+      "aws_sns_topic.order_events",
+      "aws_sqs_queue.dlq",
+      "aws_sqs_queue.orders"
+     ]
+    },
+    {
+     "address": "aws_sqs_queue.dlq",
+     "mode": "managed",
+     "type": "aws_sqs_queue",
+     "name": "dlq",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "arn": "arn:aws:sqs:ap-northeast-1:111111111111:aws-sqs-queue-dlq",
+      "content_based_deduplication": null,
+      "deduplication_scope": null,
+      "delay_seconds": null,
+      "fifo_queue": null,
+      "fifo_throughput_limit": null,
+      "id": "no8zxq68",
+      "kms_data_key_reuse_period_seconds": 0,
+      "kms_master_key_id": null,
+      "max_message_size": null,
+      "message_retention_seconds": null,
+      "name": "orders-dlq",
+      "name_prefix": null,
+      "policy": null,
+      "receive_wait_time_seconds": null,
+      "redrive_allow_policy": null,
+      "redrive_policy": null,
+      "region": "ap-northeast-1",
+      "sqs_managed_sse_enabled": false,
+      "tags": null,
+      "tags_all": {},
+      "timeouts": null,
+      "url": null,
+      "visibility_timeout_seconds": null
+     },
+     "sensitive_values": {
+      "tags_all": {}
+     }
+    },
+    {
+     "address": "aws_sqs_queue.orders",
+     "mode": "managed",
+     "type": "aws_sqs_queue",
+     "name": "orders",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "arn": "arn:aws:sqs:ap-northeast-1:111111111111:aws-sqs-queue-orders",
+      "content_based_deduplication": null,
+      "deduplication_scope": null,
+      "delay_seconds": null,
+      "fifo_queue": null,
+      "fifo_throughput_limit": null,
+      "id": "a7zqsfck",
+      "kms_data_key_reuse_period_seconds": 0,
+      "kms_master_key_id": null,
+      "max_message_size": null,
+      "message_retention_seconds": null,
+      "name": "orders",
+      "name_prefix": null,
+      "policy": null,
+      "receive_wait_time_seconds": null,
+      "redrive_allow_policy": null,
+      "redrive_policy": "{\"deadLetterTargetArn\":\"arn:aws:sqs:ap-northeast-1:111111111111:aws-sqs-queue-dlq\",\"maxReceiveCount\":5}",
+      "region": "ap-northeast-1",
+      "sqs_managed_sse_enabled": false,
+      "tags": null,
+      "tags_all": {},
+      "timeouts": null,
+      "url": null,
+      "visibility_timeout_seconds": 360
+     },
+     "sensitive_values": {
+      "tags_all": {}
+     },
+     "depends_on": [
+      "aws_sqs_queue.dlq"
+     ]
+    },
+    {
+     "address": "aws_sqs_queue_policy.orders",
+     "mode": "managed",
+     "type": "aws_sqs_queue_policy",
+     "name": "orders",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 1,
+     "values": {
+      "id": "o9vrq91r",
+      "policy": "{\"Statement\":[{\"Action\":\"sqs:SendMessage\",\"Condition\":{\"ArnEquals\":{\"aws:SourceArn\":\"arn:aws:sns:ap-northeast-1:111111111111:aws-sns-topic-order-events\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"sns.amazonaws.com\"},\"Resource\":\"arn:aws:sqs:ap-northeast-1:111111111111:aws-sqs-queue-orders\",\"Sid\":\"AllowTopic\"}],\"Version\":\"2012-10-17\"}",
+      "queue_url": "a7zqsfck",
+      "region": "ap-northeast-1"
+     },
+     "sensitive_values": {},
+     "depends_on": [
+      "aws_sns_topic.order_events",
+      "aws_sqs_queue.dlq",
+      "aws_sqs_queue.orders"
+     ]
+    }
+   ]
+  }
+ }
+}

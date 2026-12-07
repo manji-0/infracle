@@ -1,0 +1,14 @@
+probe-generated-only/intent.infra:5:7: warning[VacuousScenario]: scenario `KillTokyoTargets` fails nothing any service depends on
+probe-generated-only/intent.infra:6:7: warning[VacuousScenario]: scenario `LoseTokyoIgw` fails nothing any service depends on
+service Www "www.shop.example"
+    {CfZoneShop}
+    {ApNortheast1, ApNortheast3}
+    {ApNortheast1, OsakaLbThis}
+    {ApNortheast3, TokyoLbThis}
+    {OsakaLbThis, TokyoLbThis}
+service Admin "admin.shop.example"
+    {ApNortheast1}
+    {CfZoneShop}
+    {TokyoLbThis}
+survives(Admin, KillTokyoTargets): met  [up]
+survives(Admin, LoseTokyoIgw): met  [up]

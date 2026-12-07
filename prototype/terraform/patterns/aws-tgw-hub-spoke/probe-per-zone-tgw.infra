@@ -1,0 +1,16 @@
+import { SiteToSiteVpn } from "aws"
+extends "./intent-user-fix.infra"
+// probe: can a user express TGW AZ affinity? One hop per zone, each attaching only that
+// zone's subnets, both inside a hand-written domain that stands for the TGW.
+const TgwDomain: Domain = { label: "TGW (shared fate)", in: ApNortheast1 }
+const TgwA: Component = { label: "TGW, 1a ENIs", type: "router", in: [TgwDomain, ApNortheast1a],
+  attaches: [SubnetEgressTgwA, SubnetSpokeApp1A, SubnetSpokeApp2A, TgwVpnSide] }
+const TgwC: Component = { label: "TGW, 1c ENIs", type: "router", in: [TgwDomain, ApNortheast1c],
+  attaches: [SubnetEgressTgwC, SubnetSpokeApp1C, SubnetSpokeApp2C, TgwVpnSide] }
+override const SubnetSpokeApp1A: Subnet = { label: "app1-a", in: ApNortheast1a, partOf: VpcSpokeApp1, routes: { default: TgwA, OnPremLan: TgwA }, terraform: "aws_subnet.spoke[\"app1-a\"]" }
+override const SubnetSpokeApp1C: Subnet = { label: "app1-c", in: ApNortheast1c, partOf: VpcSpokeApp1, routes: { default: TgwC, OnPremLan: TgwC }, terraform: "aws_subnet.spoke[\"app1-c\"]" }
+override const SubnetSpokeApp2A: Subnet = { label: "app2-a", in: ApNortheast1a, partOf: VpcSpokeApp2, routes: { default: TgwA, OnPremLan: TgwA }, terraform: "aws_subnet.spoke[\"app2-a\"]" }
+override const SubnetSpokeApp2C: Subnet = { label: "app2-c", in: ApNortheast1c, partOf: VpcSpokeApp2, routes: { default: TgwC, OnPremLan: TgwC }, terraform: "aws_subnet.spoke[\"app2-c\"]" }
+override const SubnetEgressPublicA: Subnet = { label: "egress-public-a", in: ApNortheast1a, partOf: VpcEgress, routes: { default: InternetGatewayEgress, VpcSpokeApp1: TgwA, VpcSpokeApp2: TgwA }, terraform: "aws_subnet.egress_public[\"a\"]" }
+override const SubnetEgressPublicC: Subnet = { label: "egress-public-c", in: ApNortheast1c, partOf: VpcEgress, routes: { default: InternetGatewayEgress, VpcSpokeApp1: TgwC, VpcSpokeApp2: TgwC }, terraform: "aws_subnet.egress_public[\"c\"]" }
+survives(App1AOut, LoseNatA)

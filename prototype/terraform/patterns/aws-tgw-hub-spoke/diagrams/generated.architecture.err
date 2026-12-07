@@ -1,0 +1,5 @@
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/generated.infra:22:7: warning[OrphanComponent]: component `Ec2TransitGatewayHub` fulfils no role
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/generated.infra:23:7: warning[OrphanComponent]: component `InstanceAppApp1A` fulfils no role
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/generated.infra:24:7: warning[OrphanComponent]: component `InstanceAppApp1C` fulfils no role
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/generated.infra:25:7: warning[OrphanComponent]: component `InstanceAppApp2A` fulfils no role
+/Users/manji0/src/infracle/prototype/terraform/patterns/aws-tgw-hub-spoke/generated.infra:26:7: warning[OrphanComponent]: component `InstanceAppApp2C` fulfils no role

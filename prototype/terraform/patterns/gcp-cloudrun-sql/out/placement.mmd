@@ -1,0 +1,45 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: AsiaNortheast1 (Api), CloudRunV2ServiceApi (Api), GlobalForwardingRuleApi (Api)
+  subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1"]
+    subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
+      SqlDatabaseInstanceMainPrimary["SqlDatabaseInstanceMainPrimary<br/>google_sql_database_instance.main (primary)"]
+      CachePrimary["CachePrimary<br/>redis cache (primary)"]
+    end
+    subgraph AsiaNortheast1C["AsiaNortheast1C<br/>asia-northeast1-c"]
+      SqlDatabaseInstanceMainStandby["SqlDatabaseInstanceMainStandby<br/>google_sql_database_instance.main (standby)"]
+      CacheReplica["CacheReplica<br/>redis cache (replica)"]
+    end
+    SubnetworkRun{{"SubnetworkRun<br/>google_compute_subnetwork.run"}}
+    RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+    CloudRunV2ServiceApi["CloudRunV2ServiceApi<br/>google_cloud_run_v2_service.api"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  NetworkApp{{"NetworkApp<br/>google_compute_network.app"}}
+  BackendServiceApi(["BackendServiceApi<br/>google_compute_backend_service.api<br/>1 of 1"])
+  GlobalForwardingRuleApi["GlobalForwardingRuleApi<br/>google_compute_global_forwarding_rule.api"]
+  SqlDatabaseInstanceMain(["SqlDatabaseInstanceMain<br/>google_sql_database_instance.main<br/>failover, 1 of 2"])
+  Frontend(["Frontend<br/>global HTTPS LB<br/>1 of 1"])
+  Cache(["Cache<br/>google_redis_instance.cache<br/>failover, 1 of 2"])
+  PartnerApi["PartnerApi<br/>partner API"]
+  UserIn>"UserIn<br/>user → global LB"]
+  ToSql>"ToSql<br/>api → Cloud SQL"]
+  ToRedis>"ToRedis<br/>api → Redis"]
+  ToPartner>"ToPartner<br/>api → partner API"]
+  Api[["Api<br/>api"]]
+  CloudRunV2ServiceApi --> BackendServiceApi
+  SqlDatabaseInstanceMainPrimary -->|primary| SqlDatabaseInstanceMain
+  SqlDatabaseInstanceMainStandby --> SqlDatabaseInstanceMain
+  GlobalForwardingRuleApi --> Frontend
+  CachePrimary -->|primary| Cache
+  CacheReplica --> Cache
+  GlobalForwardingRuleApi --> BackendServiceApi
+  CloudRunV2ServiceApi --> SqlDatabaseInstanceMain
+  CloudRunV2ServiceApi --> Cache
+  CloudRunV2ServiceApi --> ToSql
+  CloudRunV2ServiceApi --> ToRedis
+  Api --> UserIn
+  Api --> Frontend
+  classDef spof stroke:#c00,stroke-width:3px
+  class GlobalForwardingRuleApi,CloudRunV2ServiceApi spof
+  style AsiaNortheast1 stroke:#c00,stroke-width:3px

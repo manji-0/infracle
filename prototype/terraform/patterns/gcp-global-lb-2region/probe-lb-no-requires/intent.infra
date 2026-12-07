@@ -1,0 +1,46 @@
+import { GceInstance } from "gcp"
+extends "../generated.infra"
+
+// The hand-written half. The state holds no VM of the two regional MIGs, so they are written
+// here, one per zone of each MIG's distribution_policy_zones (target_size 2).
+const AsiaNortheast2A: Zone = { label: "asia-northeast2-a", in: AsiaNortheast2 }
+const AsiaNortheast2B: Zone = { label: "asia-northeast2-b", in: AsiaNortheast2 }
+
+const WebTokyoA: GceInstance = { label: "web-tokyo (a)", in: AsiaNortheast1A,
+  attaches: [SubnetworkWebTokyo], fulfils: [BackendServiceWeb], requires: [SqlDatabaseInstanceOrders, DbTokyoA] }
+const WebTokyoB: GceInstance = { label: "web-tokyo (b)", in: AsiaNortheast1B,
+  attaches: [SubnetworkWebTokyo], fulfils: [BackendServiceWeb], requires: [SqlDatabaseInstanceOrders, DbTokyoB] }
+const WebOsakaA: GceInstance = { label: "web-osaka (a)", in: AsiaNortheast2A,
+  attaches: [SubnetworkWebOsaka], fulfils: [BackendServiceWeb], requires: [SqlDatabaseInstanceOrders, DbOsakaA] }
+const WebOsakaB: GceInstance = { label: "web-osaka (b)", in: AsiaNortheast2B,
+  attaches: [SubnetworkWebOsaka], fulfils: [BackendServiceWeb], requires: [SqlDatabaseInstanceOrders, DbOsakaB] }
+
+// The load balancer sends to the backend service; the import does not write that dependency.
+override const GlobalForwardingRuleWeb: CloudLoadBalancing = { label: "google_compute_global_forwarding_rule.web",
+  scope: "global", attaches: [Internet], forwardsTo: [BackendServiceWeb], fulfils: [Frontend],
+  terraform: "google_compute_global_forwarding_rule.web" }
+const Frontend: Role = { label: "global HTTPS LB", needs: 1 }
+
+const PayApi: Component = { label: "payment API", type: "external", scope: "external", attaches: [Internet] }
+
+const UserIn: Flow = { label: "user → global LB", from: Internet, to: GlobalForwardingRuleWeb }
+const DbTokyoA: Flow = { label: "web-tokyo (a) → orders", from: WebTokyoA, to: SqlDatabaseInstanceOrdersPrimary }
+const DbTokyoB: Flow = { label: "web-tokyo (b) → orders", from: WebTokyoB, to: SqlDatabaseInstanceOrdersPrimary }
+const DbOsakaA: Flow = { label: "web-osaka (a) → orders", from: WebOsakaA, to: SqlDatabaseInstanceOrdersPrimary }
+const DbOsakaB: Flow = { label: "web-osaka (b) → orders", from: WebOsakaB, to: SqlDatabaseInstanceOrdersPrimary }
+const PayTokyoA: Flow = { label: "web-tokyo (a) → payment API", from: WebTokyoA, to: PayApi }
+const PayOsakaA: Flow = { label: "web-osaka (a) → payment API", from: WebOsakaA, to: PayApi }
+
+const Shop: Service = { label: "shop", slo: 99.95, requires: [UserIn, Frontend] }
+
+const LoseZone1A: Scenario = { label: "lose asia-northeast1-a", fails: [AsiaNortheast1A] }
+const LoseTokyo: Scenario = { label: "lose asia-northeast1", fails: [AsiaNortheast1] }
+const LoseOsaka: Scenario = { label: "lose asia-northeast2", fails: [AsiaNortheast2] }
+const LoseNatOsaka: Scenario = { label: "lose nat-osaka", fails: [RouterNatNatOsaka] }
+
+survives(Shop, LoseZone1A)
+survives(Shop, LoseOsaka)
+survives(Shop, LoseTokyo)
+tolerates(Shop, 1).over("zone")
+survives(PayOsakaA, LoseNatOsaka)
+survives(PayTokyoA, LoseNatOsaka)

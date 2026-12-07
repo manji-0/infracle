@@ -1,0 +1,2 @@
+bounds: static checks only; no numeric bound applies
+gcp-global-lb-2region/generated.infra:14:7: error[RoleUnderfilled]: role `BackendServiceWeb` needs 1 but has 0 member(s)

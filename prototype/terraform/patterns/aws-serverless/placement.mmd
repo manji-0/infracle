@@ -1,0 +1,45 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: ApNortheast1 (PlaceOrder, ProcessOrder), HttpApi (PlaceOrder), LambdaFunctionFnApi (PlaceOrder), LambdaFunctionFnWorker (ProcessOrder), OrdersTable (PlaceOrder, ProcessOrder), SnsTopicOrderEvents (PlaceOrder), SqsQueueOrders (PlaceOrder, ProcessOrder)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    SnsTopicOrderEvents["SnsTopicOrderEvents<br/>SNS order-events"]
+    SqsQueueDlq["SqsQueueDlq<br/>aws_sqs_queue.dlq"]
+    SqsQueueOrders["SqsQueueOrders<br/>SQS orders"]
+    LambdaFunctionFnApi["LambdaFunctionFnApi<br/>Lambda api"]
+    LambdaFunctionFnWorker["LambdaFunctionFnWorker<br/>Lambda worker"]
+    HttpApi["HttpApi<br/>API Gateway HTTP API"]
+    OrdersTable["OrdersTable<br/>DynamoDB orders"]
+    subgraph Az1a["Az1a<br/>ap-northeast-1a"]
+    end
+  end
+  SnsTopicOrderEventsReaders(["SnsTopicOrderEventsReaders<br/>aws_sns_topic.order_events (readers)<br/>1 of 1"])
+  SqsQueueOrdersReaders(["SqsQueueOrdersReaders<br/>aws_sqs_queue.orders (readers)<br/>1 of 1"])
+  Internet{{"Internet<br/>インターネット"}}
+  Entry(["Entry<br/>HTTP 入口<br/>1 of 1"])
+  ApiFn(["ApiFn<br/>api 関数<br/>1 of 1"])
+  Store(["Store<br/>注文テーブル<br/>1 of 1"])
+  Queue(["Queue<br/>注文キュー<br/>1 of 1"])
+  Topic(["Topic<br/>注文イベント<br/>1 of 1"])
+  Worker(["Worker<br/>worker 関数<br/>1 of 1"])
+  PlaceOrder[["PlaceOrder<br/>注文受付"]]
+  ProcessOrder[["ProcessOrder<br/>注文処理 (非同期)"]]
+  UserIn>"UserIn<br/>利用者 → API"]
+  SqsQueueOrders --> SnsTopicOrderEventsReaders
+  LambdaFunctionFnWorker --> SqsQueueOrdersReaders
+  HttpApi --> Entry
+  LambdaFunctionFnApi --> ApiFn
+  OrdersTable --> Store
+  SqsQueueOrders --> Queue
+  SnsTopicOrderEvents --> Topic
+  LambdaFunctionFnWorker --> Worker
+  HttpApi --> ApiFn
+  ApiFn --> Store
+  ApiFn --> Queue
+  ApiFn --> Topic
+  Worker --> Store
+  PlaceOrder --> Entry
+  ProcessOrder --> Queue
+  ProcessOrder --> Worker
+  classDef spof stroke:#c00,stroke-width:3px
+  class SnsTopicOrderEvents,SqsQueueOrders,LambdaFunctionFnApi,LambdaFunctionFnWorker,HttpApi,OrdersTable spof
+  style ApNortheast1 stroke:#c00,stroke-width:3px

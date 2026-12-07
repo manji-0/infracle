@@ -1,0 +1,67 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Browse "browse"
+  basic events:            9: ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceMainPrimary, DbInstanceMainStandby, InstanceAppA, InstanceAppC, InternetGatewayIgw, LbApp
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceMainPrimary, DbInstanceMainStandby, InstanceAppA, InstanceAppC, InternetGatewayIgw, LbApp)
+  switchover term:         not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceMainPrimary, DbInstanceMainStandby, InstanceAppA, InstanceAppC, InternetGatewayIgw, LbApp)
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceMainPrimary, DbInstanceMainStandby, InstanceAppA, InstanceAppC, InternetGatewayIgw, LbApp)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceMainPrimary, DbInstanceMainStandby, InstanceAppA, InstanceAppC, InternetGatewayIgw, LbApp)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceMainPrimary, DbInstanceMainStandby, InstanceAppA, InstanceAppC, InternetGatewayIgw, LbApp)
+  minimal cut sets (size <= 3): 10
+    {ApNortheast1}
+    {InternetGatewayIgw}
+    {LbApp}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, DbInstanceMainStandby}
+    {ApNortheast1a, InstanceAppC}
+    {ApNortheast1c, DbInstanceMainPrimary}
+    {ApNortheast1c, InstanceAppA}
+    {DbInstanceMainPrimary, DbInstanceMainStandby}
+    {InstanceAppA, InstanceAppC}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceMainPrimary, DbInstanceMainStandby, InstanceAppA, InstanceAppC, InternetGatewayIgw, LbApp)
+
+flows
+  UserIn  user -> ALB          not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, InternetGatewayIgw)
+  PayA    app (1a) -> payment  not decided (no figure for ApNortheast1, ApNortheast1a, InternetGatewayIgw, NatGatewayNat)
+  PayC    app (1c) -> payment  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, InternetGatewayIgw, NatGatewayNat)
+
+flow UserIn "user -> ALB"
+  minimal cut sets (size <= 3): 3
+    {ApNortheast1}
+    {InternetGatewayIgw}
+    {ApNortheast1a, ApNortheast1c}
+
+flow PayA "app (1a) -> payment"
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1a}
+    {InternetGatewayIgw}
+    {NatGatewayNat}
+
+flow PayC "app (1c) -> payment"
+  minimal cut sets (size <= 3): 5
+    {ApNortheast1}
+    {ApNortheast1a}
+    {ApNortheast1c}
+    {InternetGatewayIgw}
+    {NatGatewayNat}
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Browse; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down -; degraded -
+  DbInstanceMainPrimary: down -; degraded -
+  DbInstanceMainStandby: down -; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppC: down -; degraded -
+  InternetGatewayIgw: down Browse; degraded -
+  LbApp: down Browse; degraded -
+  NatGatewayNat: down -; degraded -
+  PayGw: down -; degraded -
+
+survives(Browse, LoseA): met  [up]
+tolerates(Browse, 1).over("zone"): met
+survives(PayC, LoseA): unmet  [down]
+  asserted at prototype/terraform/patterns/aws-single-nat/intent-inbound.infra:30:1
+survives(Browse, LoseC): met  [up]
+survives(UserIn, LoseA): met  [up]

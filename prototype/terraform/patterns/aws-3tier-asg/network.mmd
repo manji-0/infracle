@@ -1,0 +1,38 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: ApNortheast1 (PayA, PayC, UserIn), ApNortheast1a (PayA), ApNortheast1c (PayC), InternetGatewayIgw (PayA, PayC, UserIn), NatGatewayNatA (PayA), NatGatewayNatC (PayC)
+  subgraph Internet["Internet<br/>インターネット"]
+    PayGw["PayGw<br/>payment API"]
+  end
+  subgraph VpcMain["VpcMain<br/>aws_vpc.main"]
+    subgraph SubnetPrivateA["SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"]
+      DbInstanceMainPrimary["DbInstanceMainPrimary<br/>aws_db_instance.main (primary)"]
+      AppA["AppA<br/>app (asg, 1a)"]
+    end
+    subgraph SubnetPrivateC["SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"]
+      DbInstanceMainStandby["DbInstanceMainStandby<br/>aws_db_instance.main (standby)"]
+      AppC["AppC<br/>app (asg, 1c)"]
+    end
+    subgraph SubnetPublicA["SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"]
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+    end
+    subgraph SubnetPublicC["SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"]
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+    end
+    LbApp["LbApp<br/>ALB"]
+  end
+  InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+  InternetGatewayIgw --- VpcMain
+  InternetGatewayIgw --- Internet
+  LbApp --- SubnetPublicA
+  LbApp --- SubnetPublicC
+  Internet -.->|"SubnetPublicA, SubnetPublicC"| InternetGatewayIgw
+  SubnetPrivateA -.->|default| NatGatewayNatA
+  SubnetPrivateC -.->|default| NatGatewayNatC
+  SubnetPublicA -.->|default| InternetGatewayIgw
+  SubnetPublicC -.->|default| InternetGatewayIgw
+  Internet ==>|UserIn| LbApp
+  AppA ==>|PayA| PayGw
+  AppC ==>|PayC| PayGw
+  classDef spof stroke:#c00,stroke-width:3px
+  class InternetGatewayIgw,NatGatewayNatA,NatGatewayNatC spof

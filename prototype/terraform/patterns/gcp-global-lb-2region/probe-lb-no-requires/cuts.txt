@@ -1,0 +1,4 @@
+service Shop "shop"
+  minimal cut sets (size <= 3): 1
+    {GlobalForwardingRuleWeb}
+

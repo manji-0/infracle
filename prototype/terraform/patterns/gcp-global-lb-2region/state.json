@@ -1,0 +1,1486 @@
+{
+ "format_version": "1.0",
+ "terraform_version": "1.17.0",
+ "values": {
+  "root_module": {
+   "resources": [
+    {
+     "address": "google_compute_backend_service.web",
+     "mode": "managed",
+     "type": "google_compute_backend_service",
+     "name": "web",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 1,
+     "values": {
+      "affinity_cookie_ttl_sec": null,
+      "backend": [
+       {
+        "balancing_mode": "UTILIZATION",
+        "capacity_scaler": 1,
+        "custom_metrics": [],
+        "description": null,
+        "group": "ioantd7g",
+        "max_connections": 0,
+        "max_connections_per_endpoint": 0,
+        "max_connections_per_instance": 0,
+        "max_rate": 0,
+        "max_rate_per_endpoint": 0,
+        "max_rate_per_instance": 0,
+        "max_utilization": 0,
+        "preference": null
+       },
+       {
+        "balancing_mode": "UTILIZATION",
+        "capacity_scaler": 1,
+        "custom_metrics": [],
+        "description": null,
+        "group": "k5wglztw",
+        "max_connections": 0,
+        "max_connections_per_endpoint": 0,
+        "max_connections_per_instance": 0,
+        "max_rate": 0,
+        "max_rate_per_endpoint": 0,
+        "max_rate_per_instance": 0,
+        "max_utilization": 0,
+        "preference": null
+       }
+      ],
+      "cdn_policy": [],
+      "circuit_breakers": [],
+      "compression_mode": null,
+      "connection_draining_timeout_sec": null,
+      "consistent_hash": [],
+      "creation_timestamp": null,
+      "custom_metrics": [],
+      "custom_request_headers": null,
+      "custom_response_headers": null,
+      "deletion_policy": null,
+      "description": null,
+      "edge_security_policy": null,
+      "enable_cdn": null,
+      "external_managed_migration_state": null,
+      "external_managed_migration_testing_percentage": null,
+      "fingerprint": null,
+      "generated_id": 0,
+      "health_checks": [
+       "projects/patterns-synthetic/global/healthChecks/web"
+      ],
+      "iap": [],
+      "id": "projects/patterns-synthetic/global/backendServices/web",
+      "ip_address_selection_policy": null,
+      "load_balancing_scheme": "EXTERNAL_MANAGED",
+      "locality_lb_policies": [],
+      "locality_lb_policy": null,
+      "log_config": [],
+      "max_stream_duration": [],
+      "name": "web",
+      "outlier_detection": [],
+      "params": [],
+      "port_name": "http",
+      "project": "patterns-synthetic",
+      "protocol": "HTTP",
+      "security_policy": null,
+      "security_settings": [],
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/global/backendServices/web",
+      "service_lb_policy": null,
+      "session_affinity": null,
+      "strong_session_affinity_cookie": [],
+      "timeout_sec": 0,
+      "timeouts": null,
+      "tls_settings": []
+     },
+     "sensitive_values": {
+      "backend": [
+       {
+        "custom_metrics": []
+       },
+       {
+        "custom_metrics": []
+       }
+      ],
+      "cdn_policy": [],
+      "circuit_breakers": [],
+      "consistent_hash": [],
+      "custom_metrics": [],
+      "health_checks": [
+       false
+      ],
+      "iap": [],
+      "locality_lb_policies": [],
+      "log_config": [],
+      "max_stream_duration": [],
+      "outlier_detection": [],
+      "params": [],
+      "security_settings": [],
+      "strong_session_affinity_cookie": [],
+      "tls_settings": []
+     },
+     "depends_on": [
+      "google_compute_health_check.web",
+      "google_compute_network.shop",
+      "google_compute_region_instance_group_manager.web",
+      "google_compute_region_instance_template.web",
+      "google_compute_subnetwork.web"
+     ]
+    },
+    {
+     "address": "google_compute_firewall.allow_lb",
+     "mode": "managed",
+     "type": "google_compute_firewall",
+     "name": "allow_lb",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 1,
+     "values": {
+      "allow": [
+       {
+        "ports": [
+         "8080"
+        ],
+        "protocol": "tcp"
+       }
+      ],
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "deny": [],
+      "description": null,
+      "destination_ranges": [],
+      "direction": null,
+      "disabled": null,
+      "enable_logging": false,
+      "id": "projects/patterns-synthetic/global/firewalls/allow-lb-and-health-checks",
+      "log_config": [],
+      "name": "allow-lb-and-health-checks",
+      "network": "projects/patterns-synthetic/global/networks/shop",
+      "params": [],
+      "priority": null,
+      "project": "patterns-synthetic",
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/global/firewalls/allow-lb-and-health-checks",
+      "source_ranges": [
+       "130.211.0.0/22",
+       "35.191.0.0/16"
+      ],
+      "source_service_accounts": null,
+      "source_tags": null,
+      "target_service_accounts": null,
+      "target_tags": [
+       "web"
+      ],
+      "timeouts": null
+     },
+     "sensitive_values": {
+      "allow": [
+       {
+        "ports": [
+         false
+        ]
+       }
+      ],
+      "deny": [],
+      "destination_ranges": [],
+      "log_config": [],
+      "params": [],
+      "source_ranges": [
+       false,
+       false
+      ],
+      "target_tags": [
+       false
+      ]
+     },
+     "depends_on": [
+      "google_compute_network.shop"
+     ]
+    },
+    {
+     "address": "google_compute_global_address.sql",
+     "mode": "managed",
+     "type": "google_compute_global_address",
+     "name": "sql",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "address": null,
+      "address_type": "INTERNAL",
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "effective_labels": {},
+      "id": "projects/patterns-synthetic/global/addresses/sql-range",
+      "ip_version": null,
+      "label_fingerprint": null,
+      "labels": null,
+      "name": "sql-range",
+      "network": "projects/patterns-synthetic/global/networks/shop",
+      "prefix_length": 16,
+      "project": "patterns-synthetic",
+      "purpose": "VPC_PEERING",
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/global/addresses/sql-range",
+      "terraform_labels": {},
+      "timeouts": null
+     },
+     "sensitive_values": {
+      "effective_labels": {},
+      "terraform_labels": {}
+     },
+     "depends_on": [
+      "google_compute_network.shop"
+     ]
+    },
+    {
+     "address": "google_compute_global_address.web",
+     "mode": "managed",
+     "type": "google_compute_global_address",
+     "name": "web",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "address": null,
+      "address_type": null,
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "effective_labels": {},
+      "id": "projects/patterns-synthetic/global/addresses/web",
+      "ip_version": null,
+      "label_fingerprint": null,
+      "labels": null,
+      "name": "web",
+      "network": null,
+      "prefix_length": 0,
+      "project": "patterns-synthetic",
+      "purpose": null,
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/global/addresses/web",
+      "terraform_labels": {},
+      "timeouts": null
+     },
+     "sensitive_values": {
+      "effective_labels": {},
+      "terraform_labels": {}
+     }
+    },
+    {
+     "address": "google_compute_global_forwarding_rule.web",
+     "mode": "managed",
+     "type": "google_compute_global_forwarding_rule",
+     "name": "web",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "base_forwarding_rule": null,
+      "deletion_policy": null,
+      "description": null,
+      "effective_labels": {},
+      "external_managed_backend_bucket_migration_state": null,
+      "external_managed_backend_bucket_migration_testing_percentage": null,
+      "forwarding_rule_id": 0,
+      "id": "projects/patterns-synthetic/global/forwardingRules/web-https",
+      "ip_address": "projects/patterns-synthetic/global/addresses/web",
+      "ip_protocol": null,
+      "ip_version": null,
+      "label_fingerprint": null,
+      "labels": null,
+      "load_balancing_scheme": "EXTERNAL_MANAGED",
+      "metadata_filters": [],
+      "name": "web-https",
+      "network": null,
+      "network_tier": null,
+      "no_automate_dns_zone": null,
+      "port_range": "443",
+      "project": "patterns-synthetic",
+      "psc_connection_id": null,
+      "psc_connection_status": null,
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/global/forwardingRules/web-https",
+      "service_directory_registrations": [],
+      "source_ip_ranges": null,
+      "subnetwork": null,
+      "target": "projects/patterns-synthetic/global/targetHttpsProxies/web",
+      "terraform_labels": {},
+      "timeouts": null
+     },
+     "sensitive_values": {
+      "effective_labels": {},
+      "metadata_filters": [],
+      "service_directory_registrations": [],
+      "terraform_labels": {}
+     },
+     "depends_on": [
+      "google_compute_backend_service.web",
+      "google_compute_global_address.web",
+      "google_compute_health_check.web",
+      "google_compute_managed_ssl_certificate.web",
+      "google_compute_network.shop",
+      "google_compute_region_instance_group_manager.web",
+      "google_compute_region_instance_template.web",
+      "google_compute_subnetwork.web",
+      "google_compute_target_https_proxy.web",
+      "google_compute_url_map.web"
+     ]
+    },
+    {
+     "address": "google_compute_health_check.web",
+     "mode": "managed",
+     "type": "google_compute_health_check",
+     "name": "web",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "check_interval_sec": null,
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "grpc_health_check": [],
+      "grpc_tls_health_check": [],
+      "healthy_threshold": null,
+      "http2_health_check": [],
+      "http_health_check": [
+       {
+        "host": null,
+        "port": 8080,
+        "port_name": null,
+        "port_specification": null,
+        "proxy_header": null,
+        "request_path": "/healthz",
+        "response": null
+       }
+      ],
+      "https_health_check": [],
+      "id": "projects/patterns-synthetic/global/healthChecks/web",
+      "log_config": [],
+      "name": "web",
+      "project": "patterns-synthetic",
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/global/healthChecks/web",
+      "source_regions": null,
+      "ssl_health_check": [],
+      "tcp_health_check": [],
+      "timeout_sec": null,
+      "timeouts": null,
+      "type": null,
+      "unhealthy_threshold": null
+     },
+     "sensitive_values": {
+      "grpc_health_check": [],
+      "grpc_tls_health_check": [],
+      "http2_health_check": [],
+      "http_health_check": [
+       {}
+      ],
+      "https_health_check": [],
+      "log_config": [],
+      "ssl_health_check": [],
+      "tcp_health_check": []
+     }
+    },
+    {
+     "address": "google_compute_managed_ssl_certificate.web",
+     "mode": "managed",
+     "type": "google_compute_managed_ssl_certificate",
+     "name": "web",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "certificate_id": 0,
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "expire_time": null,
+      "id": "projects/patterns-synthetic/global/sslCertificates/web",
+      "managed": [
+       {
+        "domains": [
+         "shop.example.com"
+        ]
+       }
+      ],
+      "name": "web",
+      "project": "patterns-synthetic",
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/global/sslCertificates/web",
+      "subject_alternative_names": [],
+      "timeouts": null,
+      "type": null
+     },
+     "sensitive_values": {
+      "managed": [
+       {
+        "domains": [
+         false
+        ]
+       }
+      ],
+      "subject_alternative_names": []
+     }
+    },
+    {
+     "address": "google_compute_network.shop",
+     "mode": "managed",
+     "type": "google_compute_network",
+     "name": "shop",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "auto_create_subnetworks": false,
+      "bgp_always_compare_med": false,
+      "bgp_best_path_selection_mode": null,
+      "bgp_inter_region_cost": null,
+      "delete_bgp_always_compare_med": null,
+      "delete_default_routes_on_create": null,
+      "deletion_policy": null,
+      "description": null,
+      "enable_ula_internal_ipv6": null,
+      "gateway_ipv4": null,
+      "id": "projects/patterns-synthetic/global/networks/shop",
+      "internal_ipv6_range": null,
+      "mtu": 0,
+      "name": "shop",
+      "network_firewall_policy_enforcement_order": null,
+      "network_id": null,
+      "network_profile": null,
+      "numeric_id": null,
+      "params": [],
+      "project": "patterns-synthetic",
+      "routing_mode": null,
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/global/networks/shop",
+      "timeouts": null
+     },
+     "sensitive_values": {
+      "params": []
+     }
+    },
+    {
+     "address": "google_compute_region_instance_group_manager.web[\"osaka\"]",
+     "mode": "managed",
+     "type": "google_compute_region_instance_group_manager",
+     "name": "web",
+     "index": "osaka",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "all_instances_config": [],
+      "auto_healing_policies": [
+       {
+        "health_check": "projects/patterns-synthetic/global/healthChecks/web",
+        "initial_delay_sec": 120
+       }
+      ],
+      "base_instance_name": "web-osaka",
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "distribution_policy_target_shape": null,
+      "distribution_policy_zones": [
+       "asia-northeast2-a",
+       "asia-northeast2-b"
+      ],
+      "fingerprint": null,
+      "id": "projects/patterns-synthetic/regions/asia-northeast2/instanceGroupManagers/web-osaka",
+      "instance_flexibility_policy": [],
+      "instance_group": "k5wglztw",
+      "instance_group_manager_id": 0,
+      "instance_lifecycle_policy": [],
+      "list_managed_instances_results": null,
+      "name": "web-osaka",
+      "named_port": [
+       {
+        "name": "http",
+        "port": 8080
+       }
+      ],
+      "project": "patterns-synthetic",
+      "region": "asia-northeast2",
+      "resource_policies": [],
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/regions/asia-northeast2/instanceGroupManagers/web-osaka",
+      "standby_policy": [],
+      "stateful_disk": [],
+      "stateful_external_ip": [],
+      "stateful_internal_ip": [],
+      "status": [],
+      "target_pools": null,
+      "target_size": 2,
+      "target_size_policy": [],
+      "target_stopped_size": 0,
+      "target_suspended_size": 0,
+      "timeouts": null,
+      "update_policy": [],
+      "version": [
+       {
+        "instance_template": "projects/patterns-synthetic/regions/asia-northeast2/instanceTemplates/google-compute-region-instance-template-web--osaka",
+        "name": null,
+        "target_size": []
+       }
+      ],
+      "wait_for_instances": null,
+      "wait_for_instances_status": null
+     },
+     "sensitive_values": {
+      "all_instances_config": [],
+      "auto_healing_policies": [
+       {}
+      ],
+      "distribution_policy_zones": [
+       false,
+       false
+      ],
+      "instance_flexibility_policy": [],
+      "instance_lifecycle_policy": [],
+      "named_port": [
+       {}
+      ],
+      "resource_policies": [],
+      "standby_policy": [],
+      "stateful_disk": [],
+      "stateful_external_ip": [],
+      "stateful_internal_ip": [],
+      "status": [],
+      "target_size_policy": [],
+      "update_policy": [],
+      "version": [
+       {
+        "target_size": []
+       }
+      ]
+     },
+     "depends_on": [
+      "google_compute_health_check.web",
+      "google_compute_network.shop",
+      "google_compute_region_instance_template.web",
+      "google_compute_subnetwork.web"
+     ]
+    },
+    {
+     "address": "google_compute_region_instance_group_manager.web[\"tokyo\"]",
+     "mode": "managed",
+     "type": "google_compute_region_instance_group_manager",
+     "name": "web",
+     "index": "tokyo",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "all_instances_config": [],
+      "auto_healing_policies": [
+       {
+        "health_check": "projects/patterns-synthetic/global/healthChecks/web",
+        "initial_delay_sec": 120
+       }
+      ],
+      "base_instance_name": "web-tokyo",
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "distribution_policy_target_shape": null,
+      "distribution_policy_zones": [
+       "asia-northeast1-a",
+       "asia-northeast1-b"
+      ],
+      "fingerprint": null,
+      "id": "projects/patterns-synthetic/regions/asia-northeast1/instanceGroupManagers/web-tokyo",
+      "instance_flexibility_policy": [],
+      "instance_group": "ioantd7g",
+      "instance_group_manager_id": 0,
+      "instance_lifecycle_policy": [],
+      "list_managed_instances_results": null,
+      "name": "web-tokyo",
+      "named_port": [
+       {
+        "name": "http",
+        "port": 8080
+       }
+      ],
+      "project": "patterns-synthetic",
+      "region": "asia-northeast1",
+      "resource_policies": [],
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/regions/asia-northeast1/instanceGroupManagers/web-tokyo",
+      "standby_policy": [],
+      "stateful_disk": [],
+      "stateful_external_ip": [],
+      "stateful_internal_ip": [],
+      "status": [],
+      "target_pools": null,
+      "target_size": 2,
+      "target_size_policy": [],
+      "target_stopped_size": 0,
+      "target_suspended_size": 0,
+      "timeouts": null,
+      "update_policy": [],
+      "version": [
+       {
+        "instance_template": "projects/patterns-synthetic/regions/asia-northeast1/instanceTemplates/google-compute-region-instance-template-web--tokyo",
+        "name": null,
+        "target_size": []
+       }
+      ],
+      "wait_for_instances": null,
+      "wait_for_instances_status": null
+     },
+     "sensitive_values": {
+      "all_instances_config": [],
+      "auto_healing_policies": [
+       {}
+      ],
+      "distribution_policy_zones": [
+       false,
+       false
+      ],
+      "instance_flexibility_policy": [],
+      "instance_lifecycle_policy": [],
+      "named_port": [
+       {}
+      ],
+      "resource_policies": [],
+      "standby_policy": [],
+      "stateful_disk": [],
+      "stateful_external_ip": [],
+      "stateful_internal_ip": [],
+      "status": [],
+      "target_size_policy": [],
+      "update_policy": [],
+      "version": [
+       {
+        "target_size": []
+       }
+      ]
+     },
+     "depends_on": [
+      "google_compute_health_check.web",
+      "google_compute_network.shop",
+      "google_compute_region_instance_template.web",
+      "google_compute_subnetwork.web"
+     ]
+    },
+    {
+     "address": "google_compute_region_instance_template.web[\"osaka\"]",
+     "mode": "managed",
+     "type": "google_compute_region_instance_template",
+     "name": "web",
+     "index": "osaka",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 1,
+     "values": {
+      "advanced_machine_features": [],
+      "can_ip_forward": null,
+      "confidential_instance_config": [],
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "disk": [
+       {
+        "architecture": null,
+        "auto_delete": null,
+        "boot": false,
+        "device_name": null,
+        "disk_encryption_key": [],
+        "disk_name": null,
+        "disk_size_gb": 0,
+        "disk_type": null,
+        "guest_os_features": null,
+        "interface": null,
+        "labels": null,
+        "mode": null,
+        "provisioned_iops": 0,
+        "provisioned_throughput": 0,
+        "resource_manager_tags": null,
+        "resource_policies": null,
+        "source": null,
+        "source_image": "debian-cloud/debian-12",
+        "source_image_encryption_key": [],
+        "source_snapshot": null,
+        "source_snapshot_encryption_key": [],
+        "storage_pool": null,
+        "type": null
+       }
+      ],
+      "effective_labels": {},
+      "guest_accelerator": [],
+      "id": "projects/patterns-synthetic/regions/asia-northeast2/instanceTemplates/google-compute-region-instance-template-web--osaka",
+      "instance_description": null,
+      "key_revocation_action_type": null,
+      "labels": null,
+      "machine_type": "e2-standard-2",
+      "metadata": null,
+      "metadata_fingerprint": null,
+      "metadata_startup_script": null,
+      "min_cpu_platform": null,
+      "name": null,
+      "name_prefix": "web-osaka-",
+      "network_interface": [
+       {
+        "access_config": [],
+        "alias_ip_range": [],
+        "igmp_query": null,
+        "internal_ipv6_prefix_length": 0,
+        "ipv6_access_config": [],
+        "ipv6_access_type": null,
+        "ipv6_address": null,
+        "name": null,
+        "network": "projects/patterns-synthetic/global/networks/shop",
+        "network_attachment": null,
+        "network_ip": null,
+        "nic_type": null,
+        "parent_nic_name": null,
+        "queue_count": null,
+        "stack_type": null,
+        "subnetwork": "projects/patterns-synthetic/regions/asia-northeast2/subnetworks/web-osaka",
+        "subnetwork_project": null,
+        "vlan": null
+       }
+      ],
+      "network_performance_config": [],
+      "numeric_id": null,
+      "project": "patterns-synthetic",
+      "region": "asia-northeast2",
+      "reservation_affinity": [],
+      "resource_manager_tags": null,
+      "resource_policies": null,
+      "scheduling": [],
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/regions/asia-northeast2/instanceTemplates/google-compute-region-instance-template-web--osaka",
+      "service_account": [],
+      "shielded_instance_config": [],
+      "tags": [
+       "web"
+      ],
+      "tags_fingerprint": null,
+      "terraform_labels": {},
+      "timeouts": null,
+      "workload_identity_config": []
+     },
+     "sensitive_values": {
+      "advanced_machine_features": [],
+      "confidential_instance_config": [],
+      "disk": [
+       {
+        "disk_encryption_key": [],
+        "source_image_encryption_key": [],
+        "source_snapshot_encryption_key": []
+       }
+      ],
+      "effective_labels": {},
+      "guest_accelerator": [],
+      "network_interface": [
+       {
+        "access_config": [],
+        "alias_ip_range": [],
+        "ipv6_access_config": []
+       }
+      ],
+      "network_performance_config": [],
+      "reservation_affinity": [],
+      "scheduling": [],
+      "service_account": [],
+      "shielded_instance_config": [],
+      "tags": [
+       false
+      ],
+      "terraform_labels": {},
+      "workload_identity_config": []
+     },
+     "depends_on": [
+      "google_compute_network.shop",
+      "google_compute_subnetwork.web"
+     ]
+    },
+    {
+     "address": "google_compute_region_instance_template.web[\"tokyo\"]",
+     "mode": "managed",
+     "type": "google_compute_region_instance_template",
+     "name": "web",
+     "index": "tokyo",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 1,
+     "values": {
+      "advanced_machine_features": [],
+      "can_ip_forward": null,
+      "confidential_instance_config": [],
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "disk": [
+       {
+        "architecture": null,
+        "auto_delete": null,
+        "boot": false,
+        "device_name": null,
+        "disk_encryption_key": [],
+        "disk_name": null,
+        "disk_size_gb": 0,
+        "disk_type": null,
+        "guest_os_features": null,
+        "interface": null,
+        "labels": null,
+        "mode": null,
+        "provisioned_iops": 0,
+        "provisioned_throughput": 0,
+        "resource_manager_tags": null,
+        "resource_policies": null,
+        "source": null,
+        "source_image": "debian-cloud/debian-12",
+        "source_image_encryption_key": [],
+        "source_snapshot": null,
+        "source_snapshot_encryption_key": [],
+        "storage_pool": null,
+        "type": null
+       }
+      ],
+      "effective_labels": {},
+      "guest_accelerator": [],
+      "id": "projects/patterns-synthetic/regions/asia-northeast1/instanceTemplates/google-compute-region-instance-template-web--tokyo",
+      "instance_description": null,
+      "key_revocation_action_type": null,
+      "labels": null,
+      "machine_type": "e2-standard-2",
+      "metadata": null,
+      "metadata_fingerprint": null,
+      "metadata_startup_script": null,
+      "min_cpu_platform": null,
+      "name": null,
+      "name_prefix": "web-tokyo-",
+      "network_interface": [
+       {
+        "access_config": [],
+        "alias_ip_range": [],
+        "igmp_query": null,
+        "internal_ipv6_prefix_length": 0,
+        "ipv6_access_config": [],
+        "ipv6_access_type": null,
+        "ipv6_address": null,
+        "name": null,
+        "network": "projects/patterns-synthetic/global/networks/shop",
+        "network_attachment": null,
+        "network_ip": null,
+        "nic_type": null,
+        "parent_nic_name": null,
+        "queue_count": null,
+        "stack_type": null,
+        "subnetwork": "projects/patterns-synthetic/regions/asia-northeast1/subnetworks/web-tokyo",
+        "subnetwork_project": null,
+        "vlan": null
+       }
+      ],
+      "network_performance_config": [],
+      "numeric_id": null,
+      "project": "patterns-synthetic",
+      "region": "asia-northeast1",
+      "reservation_affinity": [],
+      "resource_manager_tags": null,
+      "resource_policies": null,
+      "scheduling": [],
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/regions/asia-northeast1/instanceTemplates/google-compute-region-instance-template-web--tokyo",
+      "service_account": [],
+      "shielded_instance_config": [],
+      "tags": [
+       "web"
+      ],
+      "tags_fingerprint": null,
+      "terraform_labels": {},
+      "timeouts": null,
+      "workload_identity_config": []
+     },
+     "sensitive_values": {
+      "advanced_machine_features": [],
+      "confidential_instance_config": [],
+      "disk": [
+       {
+        "disk_encryption_key": [],
+        "source_image_encryption_key": [],
+        "source_snapshot_encryption_key": []
+       }
+      ],
+      "effective_labels": {},
+      "guest_accelerator": [],
+      "network_interface": [
+       {
+        "access_config": [],
+        "alias_ip_range": [],
+        "ipv6_access_config": []
+       }
+      ],
+      "network_performance_config": [],
+      "reservation_affinity": [],
+      "scheduling": [],
+      "service_account": [],
+      "shielded_instance_config": [],
+      "tags": [
+       false
+      ],
+      "terraform_labels": {},
+      "workload_identity_config": []
+     },
+     "depends_on": [
+      "google_compute_network.shop",
+      "google_compute_subnetwork.web"
+     ]
+    },
+    {
+     "address": "google_compute_router.nat[\"osaka\"]",
+     "mode": "managed",
+     "type": "google_compute_router",
+     "name": "nat",
+     "index": "osaka",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "bgp": [],
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "encrypted_interconnect_router": null,
+      "id": "projects/patterns-synthetic/regions/asia-northeast2/routers/nat-osaka",
+      "md5_authentication_keys": [],
+      "name": "nat-osaka",
+      "ncc_gateway": null,
+      "network": "projects/patterns-synthetic/global/networks/shop",
+      "params": [],
+      "project": "patterns-synthetic",
+      "region": "asia-northeast2",
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/regions/asia-northeast2/routers/nat-osaka",
+      "timeouts": null
+     },
+     "sensitive_values": {
+      "bgp": [],
+      "md5_authentication_keys": [],
+      "params": []
+     },
+     "depends_on": [
+      "google_compute_network.shop"
+     ]
+    },
+    {
+     "address": "google_compute_router.nat[\"tokyo\"]",
+     "mode": "managed",
+     "type": "google_compute_router",
+     "name": "nat",
+     "index": "tokyo",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "bgp": [],
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "encrypted_interconnect_router": null,
+      "id": "projects/patterns-synthetic/regions/asia-northeast1/routers/nat-tokyo",
+      "md5_authentication_keys": [],
+      "name": "nat-tokyo",
+      "ncc_gateway": null,
+      "network": "projects/patterns-synthetic/global/networks/shop",
+      "params": [],
+      "project": "patterns-synthetic",
+      "region": "asia-northeast1",
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/regions/asia-northeast1/routers/nat-tokyo",
+      "timeouts": null
+     },
+     "sensitive_values": {
+      "bgp": [],
+      "md5_authentication_keys": [],
+      "params": []
+     },
+     "depends_on": [
+      "google_compute_network.shop"
+     ]
+    },
+    {
+     "address": "google_compute_router_nat.nat[\"osaka\"]",
+     "mode": "managed",
+     "type": "google_compute_router_nat",
+     "name": "nat",
+     "index": "osaka",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "auto_network_tier": null,
+      "deletion_policy": null,
+      "drain_nat_ips": [],
+      "enable_dynamic_port_allocation": false,
+      "enable_endpoint_independent_mapping": false,
+      "endpoint_types": [],
+      "icmp_idle_timeout_sec": null,
+      "id": "enqcmqob",
+      "initial_nat_ips": null,
+      "log_config": [],
+      "max_ports_per_vm": null,
+      "min_ports_per_vm": 0,
+      "name": "nat-osaka",
+      "nat64_subnetwork": [],
+      "nat_ip_allocate_option": "AUTO_ONLY",
+      "nat_ips": [],
+      "project": "patterns-synthetic",
+      "region": "asia-northeast2",
+      "router": "nat-osaka",
+      "rules": [],
+      "source_subnetwork_ip_ranges_to_nat": "ALL_SUBNETWORKS_ALL_IP_RANGES",
+      "source_subnetwork_ip_ranges_to_nat64": null,
+      "subnetwork": [],
+      "tcp_established_idle_timeout_sec": null,
+      "tcp_time_wait_timeout_sec": null,
+      "tcp_transitory_idle_timeout_sec": null,
+      "timeouts": null,
+      "type": null,
+      "udp_idle_timeout_sec": null
+     },
+     "sensitive_values": {
+      "drain_nat_ips": [],
+      "endpoint_types": [],
+      "log_config": [],
+      "nat64_subnetwork": [],
+      "nat_ips": [],
+      "rules": [],
+      "subnetwork": []
+     },
+     "depends_on": [
+      "google_compute_network.shop",
+      "google_compute_router.nat"
+     ]
+    },
+    {
+     "address": "google_compute_router_nat.nat[\"tokyo\"]",
+     "mode": "managed",
+     "type": "google_compute_router_nat",
+     "name": "nat",
+     "index": "tokyo",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "auto_network_tier": null,
+      "deletion_policy": null,
+      "drain_nat_ips": [],
+      "enable_dynamic_port_allocation": false,
+      "enable_endpoint_independent_mapping": false,
+      "endpoint_types": [],
+      "icmp_idle_timeout_sec": null,
+      "id": "q3yz600o",
+      "initial_nat_ips": null,
+      "log_config": [],
+      "max_ports_per_vm": null,
+      "min_ports_per_vm": 0,
+      "name": "nat-tokyo",
+      "nat64_subnetwork": [],
+      "nat_ip_allocate_option": "AUTO_ONLY",
+      "nat_ips": [],
+      "project": "patterns-synthetic",
+      "region": "asia-northeast1",
+      "router": "nat-tokyo",
+      "rules": [],
+      "source_subnetwork_ip_ranges_to_nat": "ALL_SUBNETWORKS_ALL_IP_RANGES",
+      "source_subnetwork_ip_ranges_to_nat64": null,
+      "subnetwork": [],
+      "tcp_established_idle_timeout_sec": null,
+      "tcp_time_wait_timeout_sec": null,
+      "tcp_transitory_idle_timeout_sec": null,
+      "timeouts": null,
+      "type": null,
+      "udp_idle_timeout_sec": null
+     },
+     "sensitive_values": {
+      "drain_nat_ips": [],
+      "endpoint_types": [],
+      "log_config": [],
+      "nat64_subnetwork": [],
+      "nat_ips": [],
+      "rules": [],
+      "subnetwork": []
+     },
+     "depends_on": [
+      "google_compute_network.shop",
+      "google_compute_router.nat"
+     ]
+    },
+    {
+     "address": "google_compute_subnetwork.web[\"osaka\"]",
+     "mode": "managed",
+     "type": "google_compute_subnetwork",
+     "name": "web",
+     "index": "osaka",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "allow_subnet_cidr_routes_overlap": false,
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "external_ipv6_prefix": null,
+      "fingerprint": null,
+      "gateway_address": null,
+      "id": "projects/patterns-synthetic/regions/asia-northeast2/subnetworks/web-osaka",
+      "internal_ipv6_prefix": null,
+      "ip_cidr_range": "10.20.0.0/20",
+      "ip_collection": null,
+      "ipv6_access_type": null,
+      "ipv6_cidr_range": null,
+      "ipv6_gce_endpoint": null,
+      "log_config": [],
+      "name": "web-osaka",
+      "network": "projects/patterns-synthetic/global/networks/shop",
+      "params": [],
+      "private_ip_google_access": true,
+      "private_ipv6_google_access": null,
+      "project": "patterns-synthetic",
+      "purpose": null,
+      "region": "asia-northeast2",
+      "reserved_internal_range": null,
+      "resolve_subnet_mask": null,
+      "role": null,
+      "secondary_ip_range": [],
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/regions/asia-northeast2/subnetworks/web-osaka",
+      "send_secondary_ip_range_if_empty": null,
+      "stack_type": null,
+      "state": null,
+      "subnetwork_id": 0,
+      "timeouts": null
+     },
+     "sensitive_values": {
+      "log_config": [],
+      "params": [],
+      "secondary_ip_range": []
+     },
+     "depends_on": [
+      "google_compute_network.shop"
+     ]
+    },
+    {
+     "address": "google_compute_subnetwork.web[\"tokyo\"]",
+     "mode": "managed",
+     "type": "google_compute_subnetwork",
+     "name": "web",
+     "index": "tokyo",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "allow_subnet_cidr_routes_overlap": false,
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "external_ipv6_prefix": null,
+      "fingerprint": null,
+      "gateway_address": null,
+      "id": "projects/patterns-synthetic/regions/asia-northeast1/subnetworks/web-tokyo",
+      "internal_ipv6_prefix": null,
+      "ip_cidr_range": "10.10.0.0/20",
+      "ip_collection": null,
+      "ipv6_access_type": null,
+      "ipv6_cidr_range": null,
+      "ipv6_gce_endpoint": null,
+      "log_config": [],
+      "name": "web-tokyo",
+      "network": "projects/patterns-synthetic/global/networks/shop",
+      "params": [],
+      "private_ip_google_access": true,
+      "private_ipv6_google_access": null,
+      "project": "patterns-synthetic",
+      "purpose": null,
+      "region": "asia-northeast1",
+      "reserved_internal_range": null,
+      "resolve_subnet_mask": null,
+      "role": null,
+      "secondary_ip_range": [],
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/regions/asia-northeast1/subnetworks/web-tokyo",
+      "send_secondary_ip_range_if_empty": null,
+      "stack_type": null,
+      "state": null,
+      "subnetwork_id": 0,
+      "timeouts": null
+     },
+     "sensitive_values": {
+      "log_config": [],
+      "params": [],
+      "secondary_ip_range": []
+     },
+     "depends_on": [
+      "google_compute_network.shop"
+     ]
+    },
+    {
+     "address": "google_compute_target_https_proxy.web",
+     "mode": "managed",
+     "type": "google_compute_target_https_proxy",
+     "name": "web",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "certificate_manager_certificates": null,
+      "certificate_map": null,
+      "creation_timestamp": null,
+      "deletion_policy": null,
+      "description": null,
+      "fingerprint": null,
+      "http_keep_alive_timeout_sec": null,
+      "id": "projects/patterns-synthetic/global/targetHttpsProxies/web",
+      "name": "web",
+      "project": "patterns-synthetic",
+      "proxy_bind": false,
+      "proxy_id": 0,
+      "quic_override": null,
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/global/targetHttpsProxies/web",
+      "server_tls_policy": null,
+      "ssl_certificates": [
+       "projects/patterns-synthetic/global/sslCertificates/web"
+      ],
+      "ssl_policy": null,
+      "timeouts": null,
+      "tls_early_data": null,
+      "url_map": "projects/patterns-synthetic/global/urlMaps/web"
+     },
+     "sensitive_values": {
+      "ssl_certificates": [
+       false
+      ]
+     },
+     "depends_on": [
+      "google_compute_backend_service.web",
+      "google_compute_health_check.web",
+      "google_compute_managed_ssl_certificate.web",
+      "google_compute_network.shop",
+      "google_compute_region_instance_group_manager.web",
+      "google_compute_region_instance_template.web",
+      "google_compute_subnetwork.web",
+      "google_compute_url_map.web"
+     ]
+    },
+    {
+     "address": "google_compute_url_map.web",
+     "mode": "managed",
+     "type": "google_compute_url_map",
+     "name": "web",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "creation_timestamp": null,
+      "default_custom_error_response_policy": [],
+      "default_route_action": [],
+      "default_service": "projects/patterns-synthetic/global/backendServices/web",
+      "default_url_redirect": [],
+      "deletion_policy": null,
+      "description": null,
+      "fingerprint": null,
+      "header_action": [],
+      "host_rule": [],
+      "id": "projects/patterns-synthetic/global/urlMaps/web",
+      "map_id": 0,
+      "name": "web",
+      "path_matcher": [],
+      "project": "patterns-synthetic",
+      "self_link": "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/global/urlMaps/web",
+      "test": [],
+      "timeouts": null
+     },
+     "sensitive_values": {
+      "default_custom_error_response_policy": [],
+      "default_route_action": [],
+      "default_url_redirect": [],
+      "header_action": [],
+      "host_rule": [],
+      "path_matcher": [],
+      "test": []
+     },
+     "depends_on": [
+      "google_compute_backend_service.web",
+      "google_compute_health_check.web",
+      "google_compute_network.shop",
+      "google_compute_region_instance_group_manager.web",
+      "google_compute_region_instance_template.web",
+      "google_compute_subnetwork.web"
+     ]
+    },
+    {
+     "address": "google_service_networking_connection.sql",
+     "mode": "managed",
+     "type": "google_service_networking_connection",
+     "name": "sql",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "deletion_policy": null,
+      "id": "ifoy2sck",
+      "network": "projects/patterns-synthetic/global/networks/shop",
+      "peering": null,
+      "reserved_peering_ranges": [
+       "sql-range"
+      ],
+      "service": "servicenetworking.googleapis.com",
+      "timeouts": null,
+      "update_on_creation_fail": null
+     },
+     "sensitive_values": {
+      "reserved_peering_ranges": [
+       false
+      ]
+     },
+     "depends_on": [
+      "google_compute_global_address.sql",
+      "google_compute_network.shop"
+     ]
+    },
+    {
+     "address": "google_sql_database_instance.orders",
+     "mode": "managed",
+     "type": "google_sql_database_instance",
+     "name": "orders",
+     "provider_name": "registry.terraform.io/hashicorp/google",
+     "schema_version": 0,
+     "values": {
+      "available_maintenance_versions": [],
+      "backupdr_backup": null,
+      "clone": [],
+      "connection_name": null,
+      "database_version": "POSTGRES_16",
+      "deletion_policy": null,
+      "deletion_protection": null,
+      "dns_name": null,
+      "dns_names": [],
+      "encryption_key_name": null,
+      "enforce_new_sql_network_architecture": false,
+      "final_backup_description": null,
+      "first_ip_address": null,
+      "id": "orders",
+      "include_replicas_for_major_version_upgrade": null,
+      "instance_type": null,
+      "ip_address": [],
+      "maintenance_version": null,
+      "master_instance_name": null,
+      "name": "orders",
+      "node_count": 0,
+      "point_in_time_restore_context": [],
+      "private_ip_address": null,
+      "project": "patterns-synthetic",
+      "psc_service_attachment_link": null,
+      "public_ip_address": null,
+      "region": "asia-northeast1",
+      "replica_configuration": [],
+      "replica_names": [],
+      "replication_cluster": [],
+      "restore_backup_context": [],
+      "root_password": null,
+      "root_password_wo": null,
+      "root_password_wo_version": null,
+      "self_link": "https://sqladmin.googleapis.com/sql/v1beta4/projects/patterns-synthetic/instances/orders",
+      "server_ca_cert": [],
+      "service_account_email_address": null,
+      "settings": [
+       {
+        "activation_policy": null,
+        "active_directory_config": [],
+        "advanced_machine_features": [],
+        "auto_upgrade_enabled": null,
+        "availability_type": "REGIONAL",
+        "backup_configuration": [
+         {
+          "backup_retention_settings": [],
+          "backup_tier": null,
+          "binary_log_enabled": null,
+          "enabled": true,
+          "location": null,
+          "point_in_time_recovery_enabled": true,
+          "start_time": null,
+          "transaction_log_retention_days": 0
+         }
+        ],
+        "collation": null,
+        "connection_pool_config": [],
+        "connector_enforcement": null,
+        "data_api_access": null,
+        "data_cache_config": [],
+        "data_disk_provisioned_iops": 0,
+        "data_disk_provisioned_throughput": 0,
+        "database_flags": [],
+        "deletion_protection_enabled": null,
+        "deny_maintenance_period": [],
+        "disk_autoresize": null,
+        "disk_autoresize_limit": null,
+        "disk_size": 0,
+        "disk_type": null,
+        "edition": "ENTERPRISE",
+        "effective_availability_type": null,
+        "enable_dataplex_integration": null,
+        "enable_google_ml_integration": null,
+        "entraid_config": [],
+        "final_backup_config": [],
+        "insights_config": [],
+        "ip_configuration": [
+         {
+          "allocated_ip_range": null,
+          "authorized_networks": [],
+          "custom_subject_alternative_names": null,
+          "enable_private_path_for_google_cloud_services": null,
+          "ipv4_enabled": false,
+          "private_network": "projects/patterns-synthetic/global/networks/shop",
+          "psc_config": [],
+          "server_ca_mode": null,
+          "server_ca_pool": null,
+          "server_certificate_rotation_mode": null,
+          "ssl_mode": null
+         }
+        ],
+        "location_preference": [
+         {
+          "follow_gae_application": null,
+          "secondary_zone": "asia-northeast1-b",
+          "zone": "asia-northeast1-a"
+         }
+        ],
+        "maintenance_window": [],
+        "password_validation_policy": [],
+        "pricing_plan": null,
+        "read_pool_auto_scale_config": [],
+        "replication_lag_max_seconds": 0,
+        "retain_backups_on_delete": null,
+        "sql_server_audit_config": [],
+        "tier": "db-custom-2-7680",
+        "time_zone": null,
+        "user_labels": {},
+        "version": 0
+       }
+      ],
+      "switch_transaction_logs_to_cloud_storage_enabled": null,
+      "timeouts": null
+     },
+     "sensitive_values": {
+      "available_maintenance_versions": [],
+      "clone": [],
+      "dns_names": [],
+      "ip_address": [],
+      "point_in_time_restore_context": [],
+      "replica_configuration": [],
+      "replica_names": [],
+      "replication_cluster": [],
+      "restore_backup_context": [],
+      "root_password": true,
+      "server_ca_cert": true,
+      "settings": [
+       {
+        "active_directory_config": [],
+        "advanced_machine_features": [],
+        "backup_configuration": [
+         {
+          "backup_retention_settings": []
+         }
+        ],
+        "connection_pool_config": [],
+        "data_cache_config": [],
+        "database_flags": [],
+        "deny_maintenance_period": [],
+        "entraid_config": [],
+        "final_backup_config": [],
+        "insights_config": [],
+        "ip_configuration": [
+         {
+          "authorized_networks": [],
+          "psc_config": []
+         }
+        ],
+        "location_preference": [
+         {}
+        ],
+        "maintenance_window": [],
+        "password_validation_policy": [],
+        "read_pool_auto_scale_config": [],
+        "sql_server_audit_config": [],
+        "user_labels": {}
+       }
+      ]
+     },
+     "depends_on": [
+      "google_compute_global_address.sql",
+      "google_compute_network.shop",
+      "google_service_networking_connection.sql"
+     ]
+    }
+   ]
+  }
+ }
+}

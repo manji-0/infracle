@@ -1,0 +1,30 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      SubnetEgressPublicA{{"SubnetEgressPublicA<br/>aws_subnet.egress_public[#quot;a#quot;]"}}
+      SubnetEgressTgwA{{"SubnetEgressTgwA<br/>aws_subnet.egress_tgw[#quot;a#quot;]"}}
+      SubnetSpokeApp1A{{"SubnetSpokeApp1A<br/>aws_subnet.spoke[#quot;app1-a#quot;]"}}
+      SubnetSpokeApp2A{{"SubnetSpokeApp2A<br/>aws_subnet.spoke[#quot;app2-a#quot;]"}}
+      NatGatewayEgressA["NatGatewayEgressA<br/>aws_nat_gateway.egress[#quot;a#quot;]"]
+      InstanceAppApp1A["InstanceAppApp1A<br/>aws_instance.app[#quot;app1-a#quot;]"]
+      InstanceAppApp2A["InstanceAppApp2A<br/>aws_instance.app[#quot;app2-a#quot;]"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      SubnetEgressPublicC{{"SubnetEgressPublicC<br/>aws_subnet.egress_public[#quot;c#quot;]"}}
+      SubnetEgressTgwC{{"SubnetEgressTgwC<br/>aws_subnet.egress_tgw[#quot;c#quot;]"}}
+      SubnetSpokeApp1C{{"SubnetSpokeApp1C<br/>aws_subnet.spoke[#quot;app1-c#quot;]"}}
+      SubnetSpokeApp2C{{"SubnetSpokeApp2C<br/>aws_subnet.spoke[#quot;app2-c#quot;]"}}
+      NatGatewayEgressC["NatGatewayEgressC<br/>aws_nat_gateway.egress[#quot;c#quot;]"]
+      InstanceAppApp1C["InstanceAppApp1C<br/>aws_instance.app[#quot;app1-c#quot;]"]
+      InstanceAppApp2C["InstanceAppApp2C<br/>aws_instance.app[#quot;app2-c#quot;]"]
+    end
+    VpcEgress{{"VpcEgress<br/>aws_vpc.egress"}}
+    VpcSpokeApp1{{"VpcSpokeApp1<br/>aws_vpc.spoke[#quot;app1#quot;]"}}
+    VpcSpokeApp2{{"VpcSpokeApp2<br/>aws_vpc.spoke[#quot;app2#quot;]"}}
+    InternetGatewayEgress["InternetGatewayEgress<br/>aws_internet_gateway.egress"]
+    Ec2TransitGatewayHub["Ec2TransitGatewayHub<br/>aws_ec2_transit_gateway.hub"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  classDef spof stroke:#c00,stroke-width:3px

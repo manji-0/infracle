@@ -1,0 +1,42 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Shop "shop"
+  minimal cut sets (size <= 3): 9
+    {AsiaNortheast1}
+    {GlobalForwardingRuleWeb}
+    {AsiaNortheast1A, AsiaNortheast1B}
+    {AsiaNortheast1A, SqlDatabaseInstanceOrdersStandby}
+    {AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary}
+    {SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby}
+    {AsiaNortheast1A, AsiaNortheast2, WebTokyoB}
+    {AsiaNortheast1B, AsiaNortheast2, WebTokyoA}
+    {AsiaNortheast2, WebTokyoA, WebTokyoB}
+
+flow UserIn "user → global LB"
+  minimal cut sets (size <= 3): 0
+
+flow DbTokyoA "web-tokyo (a) → orders"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast1}
+
+flow DbTokyoB "web-tokyo (b) → orders"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast1}
+
+flow DbOsakaA "web-osaka (a) → orders"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast2}
+
+flow DbOsakaB "web-osaka (b) → orders"
+  minimal cut sets (size <= 3): 1
+    {AsiaNortheast2}
+
+flow PayTokyoA "web-tokyo (a) → payment API"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNatTokyo}
+
+flow PayOsakaA "web-osaka (a) → payment API"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast2}
+    {RouterNatNatOsaka}

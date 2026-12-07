@@ -1,0 +1,66 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: ApNortheast1 (Order, PayTokyoA, PayTokyoC, ToDbStandby, UserTokyo), ApNortheast1a (PayTokyoA, ToDbStandby), ApNortheast1c (PayTokyoC, ToDbStandby), ApNortheast3 (UserOsaka), Dns (Browse, Order), OsakaInternetGatewayThis (UserOsaka), TokyoInternetGatewayThis (PayTokyoA, PayTokyoC, UserTokyo)
+  %% single points of failure of required flows only: TokyoNatGatewayThisA (PayTokyoA), TokyoNatGatewayThisC (PayTokyoC)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1<br/>SPOF"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a<br/>SPOF"]
+      TokyoNatGatewayThisA["TokyoNatGatewayThisA<br/>module.tokyo.aws_nat_gateway.this[#quot;a#quot;]<br/>SPOF of PayTokyoA"]
+      TokyoInstanceAppA["TokyoInstanceAppA<br/>app Tokyo 1a"]
+      DbInstancePrimaryPrimary["DbInstancePrimaryPrimary<br/>aws_db_instance.primary (primary)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c<br/>SPOF"]
+      TokyoNatGatewayThisC["TokyoNatGatewayThisC<br/>module.tokyo.aws_nat_gateway.this[#quot;c#quot;]<br/>SPOF of PayTokyoC"]
+      TokyoInstanceAppC["TokyoInstanceAppC<br/>app Tokyo 1c"]
+      DbInstancePrimaryStandby["DbInstancePrimaryStandby<br/>aws_db_instance.primary (standby)"]
+    end
+    TokyoInternetGatewayThis["TokyoInternetGatewayThis<br/>module.tokyo.aws_internet_gateway.this<br/>SPOF"]
+    TokyoLbThis["TokyoLbThis<br/>ALB Tokyo"]
+  end
+  subgraph ApNortheast3["ApNortheast3<br/>ap-northeast-3<br/>SPOF"]
+    subgraph ApNortheast3a["ApNortheast3a<br/>ap-northeast-3a"]
+      OsakaNatGatewayThisA["OsakaNatGatewayThisA<br/>module.osaka.aws_nat_gateway.this[#quot;a#quot;]"]
+      OsakaInstanceAppA["OsakaInstanceAppA<br/>app Osaka 3a"]
+      DbInstanceReplica["DbInstanceReplica<br/>aws_db_instance.replica"]
+    end
+    subgraph ApNortheast3b["ApNortheast3b<br/>ap-northeast-3b"]
+      OsakaNatGatewayThisB["OsakaNatGatewayThisB<br/>module.osaka.aws_nat_gateway.this[#quot;b#quot;]"]
+      OsakaInstanceAppB["OsakaInstanceAppB<br/>app Osaka 3b"]
+    end
+    OsakaInternetGatewayThis["OsakaInternetGatewayThis<br/>module.osaka.aws_internet_gateway.this<br/>SPOF"]
+    OsakaLbThis["OsakaLbThis<br/>ALB Osaka"]
+  end
+  Dns["Dns<br/>Route 53 example.jp<br/>SPOF"]
+  PayGw["PayGw<br/>payment gateway"]
+  Browse[["Browse<br/>閲覧"]]
+  Order[["Order<br/>注文 (書き込み)"]]
+  OsakaInstanceAppA --> DbInstanceReplica
+  OsakaInstanceAppB --> DbInstanceReplica
+  TokyoInstanceAppA --> TokyoNatGatewayThisA
+  TokyoNatGatewayThisA --> TokyoInternetGatewayThis
+  TokyoInternetGatewayThis --> PayGw
+  TokyoInstanceAppC --> DbInstancePrimaryPrimary
+  TokyoInstanceAppC --> TokyoNatGatewayThisC
+  TokyoNatGatewayThisC --> TokyoInternetGatewayThis
+  OsakaLbThis --> OsakaInstanceAppA
+  OsakaLbThis --> OsakaInstanceAppB
+  TokyoLbThis --> TokyoInstanceAppA
+  TokyoLbThis --> TokyoInstanceAppC
+  Browse --> Dns
+  Browse --> TokyoLbThis
+  Order --> Dns
+  Order --> TokyoLbThis
+  TokyoInternetGatewayThis --> TokyoLbThis
+  OsakaInternetGatewayThis --> OsakaLbThis
+  TokyoInstanceAppA --> DbInstancePrimaryStandby
+  DbInstancePrimaryPrimary -.->|replica| DbInstancePrimaryStandby
+  TokyoLbThis -.->|replica| OsakaLbThis
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Browse,Order service
+  class OsakaInternetGatewayThis,TokyoInternetGatewayThis,Dns spof
+  class TokyoNatGatewayThisA,TokyoNatGatewayThisC flowspof
+  style ApNortheast1 stroke:#d1242f,stroke-width:3px
+  style ApNortheast3 stroke:#d1242f,stroke-width:3px
+  style ApNortheast1a stroke:#d1242f,stroke-width:3px
+  style ApNortheast1c stroke:#d1242f,stroke-width:3px

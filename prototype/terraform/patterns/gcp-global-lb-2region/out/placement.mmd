@@ -1,0 +1,61 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: AsiaNortheast1 (Shop), GlobalForwardingRuleWeb (Shop)
+  subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1"]
+    subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
+      SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)"]
+      WebTokyoA["WebTokyoA<br/>web-tokyo (a)"]
+    end
+    subgraph AsiaNortheast1B["AsiaNortheast1B<br/>asia-northeast1-b"]
+      SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)"]
+      WebTokyoB["WebTokyoB<br/>web-tokyo (b)"]
+    end
+    SubnetworkWebTokyo{{"SubnetworkWebTokyo<br/>google_compute_subnetwork.web[#quot;tokyo#quot;]"}}
+    RouterNatNatTokyo["RouterNatNatTokyo<br/>google_compute_router_nat.nat[#quot;tokyo#quot;]"]
+  end
+  subgraph AsiaNortheast2["AsiaNortheast2<br/>asia-northeast2"]
+    SubnetworkWebOsaka{{"SubnetworkWebOsaka<br/>google_compute_subnetwork.web[#quot;osaka#quot;]"}}
+    RouterNatNatOsaka["RouterNatNatOsaka<br/>google_compute_router_nat.nat[#quot;osaka#quot;]"]
+    subgraph AsiaNortheast2A["AsiaNortheast2A<br/>asia-northeast2-a"]
+      WebOsakaA["WebOsakaA<br/>web-osaka (a)"]
+    end
+    subgraph AsiaNortheast2B["AsiaNortheast2B<br/>asia-northeast2-b"]
+      WebOsakaB["WebOsakaB<br/>web-osaka (b)"]
+    end
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  NetworkShop{{"NetworkShop<br/>google_compute_network.shop"}}
+  BackendServiceWeb(["BackendServiceWeb<br/>google_compute_backend_service.web<br/>1 of 4"])
+  GlobalForwardingRuleWeb["GlobalForwardingRuleWeb<br/>google_compute_global_forwarding_rule.web"]
+  SqlDatabaseInstanceOrders(["SqlDatabaseInstanceOrders<br/>google_sql_database_instance.orders<br/>failover, 1 of 2"])
+  Frontend(["Frontend<br/>global HTTPS LB<br/>1 of 1"])
+  PayApi["PayApi<br/>payment API"]
+  UserIn>"UserIn<br/>user → global LB"]
+  DbTokyoA>"DbTokyoA<br/>web-tokyo (a) → orders"]
+  DbTokyoB>"DbTokyoB<br/>web-tokyo (b) → orders"]
+  DbOsakaA>"DbOsakaA<br/>web-osaka (a) → orders"]
+  DbOsakaB>"DbOsakaB<br/>web-osaka (b) → orders"]
+  PayTokyoA>"PayTokyoA<br/>web-tokyo (a) → payment API"]
+  PayOsakaA>"PayOsakaA<br/>web-osaka (a) → payment API"]
+  Shop[["Shop<br/>shop"]]
+  WebTokyoA --> BackendServiceWeb
+  WebTokyoB --> BackendServiceWeb
+  WebOsakaA --> BackendServiceWeb
+  WebOsakaB --> BackendServiceWeb
+  SqlDatabaseInstanceOrdersPrimary -->|primary| SqlDatabaseInstanceOrders
+  SqlDatabaseInstanceOrdersStandby --> SqlDatabaseInstanceOrders
+  GlobalForwardingRuleWeb --> Frontend
+  GlobalForwardingRuleWeb --> BackendServiceWeb
+  WebTokyoA --> SqlDatabaseInstanceOrders
+  WebTokyoA --> DbTokyoA
+  WebTokyoB --> SqlDatabaseInstanceOrders
+  WebTokyoB --> DbTokyoB
+  WebOsakaA --> SqlDatabaseInstanceOrders
+  WebOsakaA --> DbOsakaA
+  WebOsakaB --> SqlDatabaseInstanceOrders
+  WebOsakaB --> DbOsakaB
+  Shop --> UserIn
+  Shop --> Frontend
+  classDef spof stroke:#c00,stroke-width:3px
+  class GlobalForwardingRuleWeb spof
+  style AsiaNortheast1 stroke:#c00,stroke-width:3px

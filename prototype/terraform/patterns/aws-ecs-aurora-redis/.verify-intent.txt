@@ -1,0 +1,77 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Orders "orders"
+  basic events:            14: ApNortheast1, ApNortheast1a, ApNortheast1c, CacheA, CacheC, Ecr, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, OrdersDbReader, OrdersDbWriter, TaskA, TaskC
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, CacheA, CacheC, Ecr, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, OrdersDbReader, OrdersDbWriter, TaskA, TaskC)
+  switchover term:         not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, CacheA, CacheC, Ecr, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, OrdersDbReader, OrdersDbWriter, TaskA, TaskC)
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, CacheA, CacheC, Ecr, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, OrdersDbReader, OrdersDbWriter, TaskA, TaskC)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, CacheA, CacheC, Ecr, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, OrdersDbReader, OrdersDbWriter, TaskA, TaskC)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, CacheA, CacheC, Ecr, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, OrdersDbReader, OrdersDbWriter, TaskA, TaskC)
+  minimal cut sets (size <= 3): 19
+    {ApNortheast1}
+    {Ecr}
+    {InternetGatewayIgw}
+    {LbApp}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, CacheC}
+    {ApNortheast1a, NatGatewayNatC}
+    {ApNortheast1a, OrdersDbReader}
+    {ApNortheast1a, TaskC}
+    {ApNortheast1c, CacheA}
+    {ApNortheast1c, NatGatewayNatA}
+    {ApNortheast1c, OrdersDbWriter}
+    {ApNortheast1c, TaskA}
+    {CacheA, CacheC}
+    {NatGatewayNatA, NatGatewayNatC}
+    {NatGatewayNatA, TaskC}
+    {NatGatewayNatC, TaskA}
+    {OrdersDbReader, OrdersDbWriter}
+    {TaskA, TaskC}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, CacheA, CacheC, Ecr, InternetGatewayIgw, LbApp, NatGatewayNatA, NatGatewayNatC, OrdersDbReader, OrdersDbWriter, TaskA, TaskC)
+
+flows
+  UserIn   user -> ALB            not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, InternetGatewayIgw)
+  EgressA  task (1a) -> internet  not decided (no figure for ApNortheast1, ApNortheast1a, InternetGatewayIgw, NatGatewayNatA)
+  EgressC  task (1c) -> internet  not decided (no figure for ApNortheast1, ApNortheast1c, InternetGatewayIgw, NatGatewayNatC)
+
+flow UserIn "user -> ALB"
+  minimal cut sets (size <= 3): 3
+    {ApNortheast1}
+    {InternetGatewayIgw}
+    {ApNortheast1a, ApNortheast1c}
+
+flow EgressA "task (1a) -> internet"
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1a}
+    {InternetGatewayIgw}
+    {NatGatewayNatA}
+
+flow EgressC "task (1c) -> internet"
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1c}
+    {InternetGatewayIgw}
+    {NatGatewayNatC}
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Orders; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down -; degraded -
+  CacheA: down -; degraded -
+  CacheC: down -; degraded -
+  Ecr: down Orders; degraded -
+  InternetGatewayIgw: down Orders; degraded -
+  LbApp: down Orders; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  OrdersDbReader: down -; degraded -
+  OrdersDbWriter: down -; degraded -
+  TaskA: down -; degraded -
+  TaskC: down -; degraded -
+
+survives(Orders, LoseA): met  [up]
+survives(Orders, LoseC): met  [up]
+tolerates(Orders, 1).over("zone"): met
+survives(EgressC, LoseA): met  [up]
+survives(EgressA, LoseC): met  [up]

@@ -1,0 +1,26 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: AsiaNortheast1 (ToPartner, ToRedis, ToSql), RouterNatNat (ToPartner)
+  subgraph Internet["Internet<br/>インターネット"]
+    GlobalForwardingRuleApi["GlobalForwardingRuleApi<br/>google_compute_global_forwarding_rule.api"]
+    PartnerApi["PartnerApi<br/>partner API"]
+  end
+  subgraph NetworkApp["NetworkApp<br/>google_compute_network.app"]
+    subgraph SubnetworkRun["SubnetworkRun<br/>google_compute_subnetwork.run"]
+      CloudRunV2ServiceApi["CloudRunV2ServiceApi<br/>google_cloud_run_v2_service.api"]
+    end
+    SqlDatabaseInstanceMainPrimary["SqlDatabaseInstanceMainPrimary<br/>google_sql_database_instance.main (primary)"]
+    SqlDatabaseInstanceMainStandby["SqlDatabaseInstanceMainStandby<br/>google_sql_database_instance.main (standby)"]
+    CachePrimary["CachePrimary<br/>redis cache (primary)"]
+    CacheReplica["CacheReplica<br/>redis cache (replica)"]
+  end
+  RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+  RouterNatNat --- NetworkApp
+  RouterNatNat --- Internet
+  SubnetworkRun -.->|default| RouterNatNat
+  Internet ==>|UserIn| GlobalForwardingRuleApi
+  CloudRunV2ServiceApi ==>|ToSql| SqlDatabaseInstanceMainPrimary
+  CloudRunV2ServiceApi ==>|ToRedis| CachePrimary
+  CloudRunV2ServiceApi ==>|ToPartner| PartnerApi
+  classDef spof stroke:#c00,stroke-width:3px
+  class RouterNatNat spof

@@ -1,0 +1,841 @@
+{
+ "format_version": "1.0",
+ "terraform_version": "1.17.0",
+ "values": {
+  "root_module": {
+   "resources": [
+    {
+     "address": "aws_acm_certificate.site",
+     "mode": "managed",
+     "type": "aws_acm_certificate",
+     "name": "site",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "arn": "arn:aws:acm:us-east-1:111111111111:certificate/site",
+      "certificate_authority_arn": null,
+      "certificate_body": null,
+      "certificate_chain": null,
+      "domain_name": "example.jp",
+      "domain_validation_options": [
+       {
+        "domain_name": "example.jp",
+        "resource_record_name": "_v.example.jp.",
+        "resource_record_type": "CNAME",
+        "resource_record_value": "_v.acm-validations.aws."
+       },
+       {
+        "domain_name": "www.example.jp",
+        "resource_record_name": "_v.www.example.jp.",
+        "resource_record_type": "CNAME",
+        "resource_record_value": "_v.acm-validations.aws."
+       }
+      ],
+      "early_renewal_duration": null,
+      "id": "arn:aws:acm:us-east-1:111111111111:certificate/site",
+      "key_algorithm": null,
+      "not_after": null,
+      "not_before": null,
+      "options": [],
+      "pending_renewal": false,
+      "private_key": null,
+      "private_key_wo": null,
+      "private_key_wo_version": null,
+      "region": "us-east-1",
+      "renewal_eligibility": null,
+      "renewal_summary": [],
+      "status": null,
+      "subject_alternative_names": [
+       "www.example.jp"
+      ],
+      "tags": null,
+      "tags_all": {},
+      "type": null,
+      "validation_emails": [],
+      "validation_method": "DNS",
+      "validation_option": []
+     },
+     "sensitive_values": {
+      "domain_validation_options": [
+       {},
+       {}
+      ],
+      "options": [],
+      "private_key": true,
+      "renewal_summary": [],
+      "subject_alternative_names": [
+       false
+      ],
+      "tags_all": {},
+      "validation_emails": [],
+      "validation_option": []
+     }
+    },
+    {
+     "address": "aws_acm_certificate_validation.site",
+     "mode": "managed",
+     "type": "aws_acm_certificate_validation",
+     "name": "site",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "certificate_arn": "arn:aws:acm:us-east-1:111111111111:certificate/site",
+      "id": "validation",
+      "region": "us-east-1",
+      "timeouts": null,
+      "validation_record_fqdns": [
+       "a79ubjsh",
+       "hwt3se7b"
+      ]
+     },
+     "sensitive_values": {
+      "validation_record_fqdns": [
+       false,
+       false
+      ]
+     },
+     "depends_on": [
+      "aws_acm_certificate.site",
+      "aws_route53_record.validation",
+      "aws_route53_zone.site"
+     ]
+    },
+    {
+     "address": "aws_cloudfront_distribution.site",
+     "mode": "managed",
+     "type": "aws_cloudfront_distribution",
+     "name": "site",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 1,
+     "values": {
+      "aliases": [
+       "example.jp",
+       "www.example.jp"
+      ],
+      "anycast_ip_list_id": null,
+      "arn": "arn:aws:cloudfront::111111111111:cloudfront_distribution/aws-cloudfront-distribution-site",
+      "cache_tag_config": [],
+      "caller_reference": null,
+      "comment": null,
+      "connection_function_association": [],
+      "continuous_deployment_policy_id": null,
+      "custom_error_response": [],
+      "default_cache_behavior": [
+       {
+        "allowed_methods": [
+         "GET",
+         "HEAD"
+        ],
+        "cache_policy_id": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+        "cached_methods": [
+         "GET",
+         "HEAD"
+        ],
+        "compress": true,
+        "default_ttl": 0,
+        "field_level_encryption_id": null,
+        "forwarded_values": [],
+        "function_association": [],
+        "grpc_config": [],
+        "lambda_function_association": [],
+        "max_ttl": 0,
+        "min_ttl": null,
+        "origin_request_policy_id": null,
+        "realtime_log_config_arn": null,
+        "response_headers_policy_id": null,
+        "smooth_streaming": null,
+        "target_origin_id": "s3-site",
+        "trusted_key_groups": [],
+        "trusted_signers": [],
+        "viewer_protocol_policy": "redirect-to-https"
+       }
+      ],
+      "default_root_object": "index.html",
+      "domain_name": "ut05gdeh",
+      "enabled": true,
+      "etag": null,
+      "hosted_zone_id": "0zkijoi2",
+      "http_version": null,
+      "id": "7m4s10d0",
+      "in_progress_validation_batches": 0,
+      "is_ipv6_enabled": true,
+      "last_modified_time": null,
+      "logging_config": [],
+      "logging_v1_enabled": false,
+      "ordered_cache_behavior": [],
+      "origin": [
+       {
+        "connection_attempts": null,
+        "connection_timeout": null,
+        "custom_header": [],
+        "custom_origin_config": [],
+        "domain_name": "hl7niwyw",
+        "origin_access_control_id": "4dwpn7nh",
+        "origin_id": "s3-site",
+        "origin_path": null,
+        "origin_shield": [],
+        "response_completion_timeout": 0,
+        "s3_origin_config": [],
+        "vpc_origin_config": []
+       }
+      ],
+      "origin_group": [],
+      "price_class": "PriceClass_200",
+      "restrictions": [
+       {
+        "geo_restriction": [
+         {
+          "locations": [],
+          "restriction_type": "none"
+         }
+        ]
+       }
+      ],
+      "retain_on_delete": null,
+      "staging": null,
+      "status": null,
+      "tags": null,
+      "tags_all": {},
+      "trusted_key_groups": [],
+      "trusted_signers": [],
+      "viewer_certificate": [
+       {
+        "acm_certificate_arn": "arn:aws:acm:us-east-1:111111111111:certificate/site",
+        "cloudfront_default_certificate": null,
+        "iam_certificate_id": null,
+        "minimum_protocol_version": "TLSv1.2_2021",
+        "ssl_support_method": "sni-only"
+       }
+      ],
+      "viewer_mtls_config": [],
+      "wait_for_deployment": null,
+      "web_acl_id": null
+     },
+     "sensitive_values": {
+      "aliases": [
+       false,
+       false
+      ],
+      "cache_tag_config": [],
+      "connection_function_association": [],
+      "custom_error_response": [],
+      "default_cache_behavior": [
+       {
+        "allowed_methods": [
+         false,
+         false
+        ],
+        "cached_methods": [
+         false,
+         false
+        ],
+        "forwarded_values": [],
+        "function_association": [],
+        "grpc_config": [],
+        "lambda_function_association": [],
+        "trusted_key_groups": [],
+        "trusted_signers": []
+       }
+      ],
+      "logging_config": [],
+      "ordered_cache_behavior": [],
+      "origin": [
+       {
+        "custom_header": [],
+        "custom_origin_config": [],
+        "origin_shield": [],
+        "s3_origin_config": [],
+        "vpc_origin_config": []
+       }
+      ],
+      "origin_group": [],
+      "restrictions": [
+       {
+        "geo_restriction": [
+         {
+          "locations": []
+         }
+        ]
+       }
+      ],
+      "tags_all": {},
+      "trusted_key_groups": [],
+      "trusted_signers": [],
+      "viewer_certificate": [
+       {}
+      ],
+      "viewer_mtls_config": []
+     },
+     "depends_on": [
+      "aws_acm_certificate.site",
+      "aws_acm_certificate_validation.site",
+      "aws_cloudfront_origin_access_control.site",
+      "aws_route53_record.validation",
+      "aws_route53_zone.site",
+      "aws_s3_bucket.site"
+     ]
+    },
+    {
+     "address": "aws_cloudfront_origin_access_control.site",
+     "mode": "managed",
+     "type": "aws_cloudfront_origin_access_control",
+     "name": "site",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "arn": "arn:aws:cloudfront::111111111111:cloudfront_origin_access_control/aws-cloudfront-origin-access-control-site",
+      "description": null,
+      "etag": null,
+      "id": "4dwpn7nh",
+      "name": "example-jp-site",
+      "origin_access_control_origin_type": "s3",
+      "signing_behavior": "always",
+      "signing_protocol": "sigv4"
+     },
+     "sensitive_values": {}
+    },
+    {
+     "address": "aws_route53_record.alias[\"example.jp A\"]",
+     "mode": "managed",
+     "type": "aws_route53_record",
+     "name": "alias",
+     "index": "example.jp A",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 2,
+     "values": {
+      "alias": [
+       {
+        "evaluate_target_health": false,
+        "name": "ut05gdeh",
+        "zone_id": "0zkijoi2"
+       }
+      ],
+      "allow_overwrite": false,
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "fqdn": null,
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "health_check_id": null,
+      "id": "8q5vllej",
+      "latency_routing_policy": [],
+      "multivalue_answer_routing_policy": null,
+      "name": "example.jp",
+      "records": null,
+      "set_identifier": null,
+      "timeouts": null,
+      "ttl": null,
+      "type": "A",
+      "weighted_routing_policy": [],
+      "zone_id": "il396jod"
+     },
+     "sensitive_values": {
+      "alias": [
+       {}
+      ],
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "latency_routing_policy": [],
+      "weighted_routing_policy": []
+     },
+     "depends_on": [
+      "aws_acm_certificate.site",
+      "aws_acm_certificate_validation.site",
+      "aws_cloudfront_distribution.site",
+      "aws_cloudfront_origin_access_control.site",
+      "aws_route53_record.validation",
+      "aws_route53_zone.site",
+      "aws_s3_bucket.site"
+     ]
+    },
+    {
+     "address": "aws_route53_record.alias[\"example.jp AAAA\"]",
+     "mode": "managed",
+     "type": "aws_route53_record",
+     "name": "alias",
+     "index": "example.jp AAAA",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 2,
+     "values": {
+      "alias": [
+       {
+        "evaluate_target_health": false,
+        "name": "ut05gdeh",
+        "zone_id": "0zkijoi2"
+       }
+      ],
+      "allow_overwrite": false,
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "fqdn": null,
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "health_check_id": null,
+      "id": "ma612g4j",
+      "latency_routing_policy": [],
+      "multivalue_answer_routing_policy": null,
+      "name": "example.jp",
+      "records": null,
+      "set_identifier": null,
+      "timeouts": null,
+      "ttl": null,
+      "type": "AAAA",
+      "weighted_routing_policy": [],
+      "zone_id": "il396jod"
+     },
+     "sensitive_values": {
+      "alias": [
+       {}
+      ],
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "latency_routing_policy": [],
+      "weighted_routing_policy": []
+     },
+     "depends_on": [
+      "aws_acm_certificate.site",
+      "aws_acm_certificate_validation.site",
+      "aws_cloudfront_distribution.site",
+      "aws_cloudfront_origin_access_control.site",
+      "aws_route53_record.validation",
+      "aws_route53_zone.site",
+      "aws_s3_bucket.site"
+     ]
+    },
+    {
+     "address": "aws_route53_record.alias[\"www.example.jp A\"]",
+     "mode": "managed",
+     "type": "aws_route53_record",
+     "name": "alias",
+     "index": "www.example.jp A",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 2,
+     "values": {
+      "alias": [
+       {
+        "evaluate_target_health": false,
+        "name": "ut05gdeh",
+        "zone_id": "0zkijoi2"
+       }
+      ],
+      "allow_overwrite": false,
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "fqdn": null,
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "health_check_id": null,
+      "id": "dns6gggy",
+      "latency_routing_policy": [],
+      "multivalue_answer_routing_policy": null,
+      "name": "www.example.jp",
+      "records": null,
+      "set_identifier": null,
+      "timeouts": null,
+      "ttl": null,
+      "type": "A",
+      "weighted_routing_policy": [],
+      "zone_id": "il396jod"
+     },
+     "sensitive_values": {
+      "alias": [
+       {}
+      ],
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "latency_routing_policy": [],
+      "weighted_routing_policy": []
+     },
+     "depends_on": [
+      "aws_acm_certificate.site",
+      "aws_acm_certificate_validation.site",
+      "aws_cloudfront_distribution.site",
+      "aws_cloudfront_origin_access_control.site",
+      "aws_route53_record.validation",
+      "aws_route53_zone.site",
+      "aws_s3_bucket.site"
+     ]
+    },
+    {
+     "address": "aws_route53_record.alias[\"www.example.jp AAAA\"]",
+     "mode": "managed",
+     "type": "aws_route53_record",
+     "name": "alias",
+     "index": "www.example.jp AAAA",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 2,
+     "values": {
+      "alias": [
+       {
+        "evaluate_target_health": false,
+        "name": "ut05gdeh",
+        "zone_id": "0zkijoi2"
+       }
+      ],
+      "allow_overwrite": false,
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "fqdn": null,
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "health_check_id": null,
+      "id": "bz67d3k1",
+      "latency_routing_policy": [],
+      "multivalue_answer_routing_policy": null,
+      "name": "www.example.jp",
+      "records": null,
+      "set_identifier": null,
+      "timeouts": null,
+      "ttl": null,
+      "type": "AAAA",
+      "weighted_routing_policy": [],
+      "zone_id": "il396jod"
+     },
+     "sensitive_values": {
+      "alias": [
+       {}
+      ],
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "latency_routing_policy": [],
+      "weighted_routing_policy": []
+     },
+     "depends_on": [
+      "aws_acm_certificate.site",
+      "aws_acm_certificate_validation.site",
+      "aws_cloudfront_distribution.site",
+      "aws_cloudfront_origin_access_control.site",
+      "aws_route53_record.validation",
+      "aws_route53_zone.site",
+      "aws_s3_bucket.site"
+     ]
+    },
+    {
+     "address": "aws_route53_record.validation[\"example.jp\"]",
+     "mode": "managed",
+     "type": "aws_route53_record",
+     "name": "validation",
+     "index": "example.jp",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 2,
+     "values": {
+      "alias": [],
+      "allow_overwrite": true,
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "fqdn": "hwt3se7b",
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "health_check_id": null,
+      "id": "tb8mz5ex",
+      "latency_routing_policy": [],
+      "multivalue_answer_routing_policy": null,
+      "name": "_v.example.jp.",
+      "records": [
+       "_v.acm-validations.aws."
+      ],
+      "set_identifier": null,
+      "timeouts": null,
+      "ttl": 300,
+      "type": "CNAME",
+      "weighted_routing_policy": [],
+      "zone_id": "il396jod"
+     },
+     "sensitive_values": {
+      "alias": [],
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "latency_routing_policy": [],
+      "records": [
+       false
+      ],
+      "weighted_routing_policy": []
+     },
+     "depends_on": [
+      "aws_acm_certificate.site",
+      "aws_route53_zone.site"
+     ]
+    },
+    {
+     "address": "aws_route53_record.validation[\"www.example.jp\"]",
+     "mode": "managed",
+     "type": "aws_route53_record",
+     "name": "validation",
+     "index": "www.example.jp",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 2,
+     "values": {
+      "alias": [],
+      "allow_overwrite": true,
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "fqdn": "a79ubjsh",
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "health_check_id": null,
+      "id": "wu5xk6q7",
+      "latency_routing_policy": [],
+      "multivalue_answer_routing_policy": null,
+      "name": "_v.www.example.jp.",
+      "records": [
+       "_v.acm-validations.aws."
+      ],
+      "set_identifier": null,
+      "timeouts": null,
+      "ttl": 300,
+      "type": "CNAME",
+      "weighted_routing_policy": [],
+      "zone_id": "il396jod"
+     },
+     "sensitive_values": {
+      "alias": [],
+      "cidr_routing_policy": [],
+      "failover_routing_policy": [],
+      "geolocation_routing_policy": [],
+      "geoproximity_routing_policy": [],
+      "latency_routing_policy": [],
+      "records": [
+       false
+      ],
+      "weighted_routing_policy": []
+     },
+     "depends_on": [
+      "aws_acm_certificate.site",
+      "aws_route53_zone.site"
+     ]
+    },
+    {
+     "address": "aws_route53_zone.site",
+     "mode": "managed",
+     "type": "aws_route53_zone",
+     "name": "site",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "arn": "arn:aws:route53::111111111111:route53_zone/aws-route53-zone-site",
+      "comment": null,
+      "delegation_set_id": null,
+      "enable_accelerated_recovery": false,
+      "force_destroy": null,
+      "id": "b2v7cbm4",
+      "name": "example.jp",
+      "name_servers": [],
+      "primary_name_server": null,
+      "tags": null,
+      "tags_all": {},
+      "timeouts": null,
+      "vpc": [],
+      "zone_id": "il396jod"
+     },
+     "sensitive_values": {
+      "name_servers": [],
+      "tags_all": {},
+      "vpc": []
+     }
+    },
+    {
+     "address": "aws_s3_bucket.site",
+     "mode": "managed",
+     "type": "aws_s3_bucket",
+     "name": "site",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "acceleration_status": null,
+      "acl": null,
+      "arn": "arn:aws:s3:::aws-s3-bucket-site",
+      "bucket": "example-jp-site",
+      "bucket_domain_name": null,
+      "bucket_namespace": null,
+      "bucket_prefix": null,
+      "bucket_region": null,
+      "bucket_regional_domain_name": "hl7niwyw",
+      "cors_rule": [],
+      "force_destroy": null,
+      "grant": [],
+      "hosted_zone_id": null,
+      "id": "uqzgal3l",
+      "lifecycle_rule": [],
+      "logging": [],
+      "object_lock_configuration": [],
+      "object_lock_enabled": false,
+      "policy": null,
+      "region": "ap-northeast-1",
+      "replication_configuration": [],
+      "request_payer": null,
+      "server_side_encryption_configuration": [],
+      "tags": null,
+      "tags_all": {},
+      "timeouts": null,
+      "versioning": [],
+      "website": [],
+      "website_domain": null,
+      "website_endpoint": null
+     },
+     "sensitive_values": {
+      "cors_rule": [],
+      "grant": [],
+      "lifecycle_rule": [],
+      "logging": [],
+      "object_lock_configuration": [],
+      "replication_configuration": [],
+      "server_side_encryption_configuration": [],
+      "tags_all": {},
+      "versioning": [],
+      "website": []
+     }
+    },
+    {
+     "address": "aws_s3_bucket_ownership_controls.site",
+     "mode": "managed",
+     "type": "aws_s3_bucket_ownership_controls",
+     "name": "site",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "bucket": "uqzgal3l",
+      "id": "6cd66rnj",
+      "region": "ap-northeast-1",
+      "rule": [
+       {
+        "object_ownership": "BucketOwnerEnforced"
+       }
+      ]
+     },
+     "sensitive_values": {
+      "rule": [
+       {}
+      ]
+     },
+     "depends_on": [
+      "aws_s3_bucket.site"
+     ]
+    },
+    {
+     "address": "aws_s3_bucket_policy.site",
+     "mode": "managed",
+     "type": "aws_s3_bucket_policy",
+     "name": "site",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "bucket": "uqzgal3l",
+      "id": "n18v0iwm",
+      "policy": "{\"Statement\":[{\"Action\":\"s3:GetObject\",\"Condition\":{\"StringEquals\":{\"AWS:SourceArn\":\"arn:aws:cloudfront::111111111111:cloudfront_distribution/aws-cloudfront-distribution-site\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"cloudfront.amazonaws.com\"},\"Resource\":\"arn:aws:s3:::aws-s3-bucket-site/*\",\"Sid\":\"AllowCloudFront\"}],\"Version\":\"2012-10-17\"}",
+      "region": "ap-northeast-1"
+     },
+     "sensitive_values": {},
+     "depends_on": [
+      "aws_acm_certificate.site",
+      "aws_acm_certificate_validation.site",
+      "aws_cloudfront_distribution.site",
+      "aws_cloudfront_origin_access_control.site",
+      "aws_route53_record.validation",
+      "aws_route53_zone.site",
+      "aws_s3_bucket.site"
+     ]
+    },
+    {
+     "address": "aws_s3_bucket_public_access_block.site",
+     "mode": "managed",
+     "type": "aws_s3_bucket_public_access_block",
+     "name": "site",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "block_public_acls": true,
+      "block_public_policy": true,
+      "bucket": "uqzgal3l",
+      "id": "vflkyln4",
+      "ignore_public_acls": true,
+      "region": "ap-northeast-1",
+      "restrict_public_buckets": true,
+      "skip_destroy": null
+     },
+     "sensitive_values": {},
+     "depends_on": [
+      "aws_s3_bucket.site"
+     ]
+    },
+    {
+     "address": "aws_s3_bucket_server_side_encryption_configuration.site",
+     "mode": "managed",
+     "type": "aws_s3_bucket_server_side_encryption_configuration",
+     "name": "site",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "bucket": "uqzgal3l",
+      "expected_bucket_owner": null,
+      "id": "8w88jbhy",
+      "region": "ap-northeast-1",
+      "rule": [
+       {
+        "apply_server_side_encryption_by_default": [
+         {
+          "kms_master_key_id": null,
+          "sse_algorithm": "AES256"
+         }
+        ],
+        "blocked_encryption_types": [],
+        "bucket_key_enabled": false
+       }
+      ]
+     },
+     "sensitive_values": {
+      "rule": [
+       {
+        "apply_server_side_encryption_by_default": [
+         {}
+        ],
+        "blocked_encryption_types": []
+       }
+      ]
+     },
+     "depends_on": [
+      "aws_s3_bucket.site"
+     ]
+    },
+    {
+     "address": "aws_s3_bucket_versioning.site",
+     "mode": "managed",
+     "type": "aws_s3_bucket_versioning",
+     "name": "site",
+     "provider_name": "registry.terraform.io/hashicorp/aws",
+     "schema_version": 0,
+     "values": {
+      "bucket": "uqzgal3l",
+      "expected_bucket_owner": null,
+      "id": "vshn4ijx",
+      "mfa": null,
+      "region": "ap-northeast-1",
+      "versioning_configuration": [
+       {
+        "mfa_delete": null,
+        "status": "Enabled"
+       }
+      ]
+     },
+     "sensitive_values": {
+      "versioning_configuration": [
+       {}
+      ]
+     },
+     "depends_on": [
+      "aws_s3_bucket.site"
+     ]
+    }
+   ]
+  }
+ }
+}

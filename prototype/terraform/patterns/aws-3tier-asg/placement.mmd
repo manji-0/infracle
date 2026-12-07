@@ -1,0 +1,48 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: ApNortheast1 (Checkout), InternetGatewayIgw (Checkout), LbApp (Checkout), PayGw (Checkout)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      SubnetPrivateA{{"SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"}}
+      SubnetPublicA{{"SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"}}
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+      DbInstanceMainPrimary["DbInstanceMainPrimary<br/>aws_db_instance.main (primary)"]
+      AppA["AppA<br/>app (asg, 1a)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      SubnetPrivateC{{"SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"}}
+      SubnetPublicC{{"SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"}}
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+      DbInstanceMainStandby["DbInstanceMainStandby<br/>aws_db_instance.main (standby)"]
+      AppC["AppC<br/>app (asg, 1c)"]
+    end
+    VpcMain{{"VpcMain<br/>aws_vpc.main"}}
+    InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+    LbApp["LbApp<br/>ALB"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  LbTargetGroupApp(["LbTargetGroupApp<br/>aws_lb_target_group.app<br/>1 of 2"])
+  DbInstanceMain(["DbInstanceMain<br/>aws_db_instance.main<br/>failover, 1 of 2"])
+  Ingress(["Ingress<br/>ALB (ingress)<br/>1 of 1"])
+  PayGw["PayGw<br/>payment API"]
+  Payment(["Payment<br/>payment<br/>1 of 1"])
+  UserIn>"UserIn<br/>user -#gt; ALB"]
+  PayA>"PayA<br/>app (1a) -#gt; payment"]
+  PayC>"PayC<br/>app (1c) -#gt; payment"]
+  Checkout[["Checkout<br/>checkout"]]
+  AppA --> LbTargetGroupApp
+  AppC --> LbTargetGroupApp
+  DbInstanceMainPrimary -->|primary| DbInstanceMain
+  DbInstanceMainStandby --> DbInstanceMain
+  LbApp --> Ingress
+  PayGw --> Payment
+  Ingress --> LbTargetGroupApp
+  AppA --> PayA
+  AppC --> PayC
+  Checkout --> UserIn
+  Checkout --> Ingress
+  Checkout --> DbInstanceMain
+  Checkout --> Payment
+  classDef spof stroke:#c00,stroke-width:3px
+  class InternetGatewayIgw,LbApp,PayGw spof
+  style ApNortheast1 stroke:#c00,stroke-width:3px

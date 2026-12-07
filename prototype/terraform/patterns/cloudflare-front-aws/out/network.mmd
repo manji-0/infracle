@@ -1,0 +1,55 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: ApNortheast1 (CfToTokyoAlb, TokyoAlbToApp), ApNortheast1a (TokyoAlbToApp), ApNortheast3 (CfToOsakaAlb, OsakaAlbToApp), ApNortheast3a (OsakaAlbToApp), OsakaInternetGatewayThis (CfToOsakaAlb), TokyoInternetGatewayThis (CfToTokyoAlb)
+  subgraph Internet["Internet<br/>インターネット"]
+    CfZoneShop["CfZoneShop<br/>cloudflare_zone.shop"]
+    CfOriginWwwShopExample["CfOriginWwwShopExample<br/>www.shop.example"]
+  end
+  subgraph OsakaVpcThis["OsakaVpcThis<br/>module.osaka.aws_vpc.this"]
+    subgraph OsakaSubnetPrivateA["OsakaSubnetPrivateA<br/>module.osaka.aws_subnet.private[#quot;a#quot;]"]
+      OsakaInstanceAppA["OsakaInstanceAppA<br/>module.osaka.aws_instance.app[#quot;a#quot;]"]
+    end
+    subgraph OsakaSubnetPrivateB["OsakaSubnetPrivateB<br/>module.osaka.aws_subnet.private[#quot;b#quot;]"]
+      OsakaInstanceAppB["OsakaInstanceAppB<br/>module.osaka.aws_instance.app[#quot;b#quot;]"]
+    end
+    subgraph OsakaSubnetPublicA["OsakaSubnetPublicA<br/>module.osaka.aws_subnet.public[#quot;a#quot;]"]
+    end
+    subgraph OsakaSubnetPublicB["OsakaSubnetPublicB<br/>module.osaka.aws_subnet.public[#quot;b#quot;]"]
+    end
+    OsakaLbThis["OsakaLbThis<br/>module.osaka.aws_lb.this"]
+  end
+  subgraph TokyoVpcThis["TokyoVpcThis<br/>module.tokyo.aws_vpc.this"]
+    subgraph TokyoSubnetPrivateA["TokyoSubnetPrivateA<br/>module.tokyo.aws_subnet.private[#quot;a#quot;]"]
+      TokyoInstanceAppA["TokyoInstanceAppA<br/>module.tokyo.aws_instance.app[#quot;a#quot;]"]
+    end
+    subgraph TokyoSubnetPrivateC["TokyoSubnetPrivateC<br/>module.tokyo.aws_subnet.private[#quot;c#quot;]"]
+      TokyoInstanceAppC["TokyoInstanceAppC<br/>module.tokyo.aws_instance.app[#quot;c#quot;]"]
+    end
+    subgraph TokyoSubnetPublicA["TokyoSubnetPublicA<br/>module.tokyo.aws_subnet.public[#quot;a#quot;]"]
+    end
+    subgraph TokyoSubnetPublicC["TokyoSubnetPublicC<br/>module.tokyo.aws_subnet.public[#quot;c#quot;]"]
+    end
+    TokyoLbThis["TokyoLbThis<br/>module.tokyo.aws_lb.this"]
+  end
+  OsakaInternetGatewayThis["OsakaInternetGatewayThis<br/>module.osaka.aws_internet_gateway.this"]
+  TokyoInternetGatewayThis["TokyoInternetGatewayThis<br/>module.tokyo.aws_internet_gateway.this"]
+  OsakaInternetGatewayThis --- OsakaVpcThis
+  OsakaInternetGatewayThis --- Internet
+  TokyoInternetGatewayThis --- TokyoVpcThis
+  TokyoInternetGatewayThis --- Internet
+  OsakaLbThis --- OsakaSubnetPublicB
+  OsakaLbThis --- OsakaSubnetPublicA
+  TokyoLbThis --- TokyoSubnetPublicA
+  TokyoLbThis --- TokyoSubnetPublicC
+  Internet -.->|"OsakaSubnetPublicA, OsakaSubnetPublicB"| OsakaInternetGatewayThis
+  Internet -.->|"TokyoSubnetPublicA, TokyoSubnetPublicC"| TokyoInternetGatewayThis
+  OsakaSubnetPublicA -.->|default| OsakaInternetGatewayThis
+  OsakaSubnetPublicB -.->|default| OsakaInternetGatewayThis
+  TokyoSubnetPublicA -.->|default| TokyoInternetGatewayThis
+  TokyoSubnetPublicC -.->|default| TokyoInternetGatewayThis
+  TokyoLbThis ==>|TokyoAlbToApp| TokyoInstanceAppA
+  OsakaLbThis ==>|OsakaAlbToApp| OsakaInstanceAppA
+  Internet ==>|CfToTokyoAlb| TokyoLbThis
+  Internet ==>|CfToOsakaAlb| OsakaLbThis
+  classDef spof stroke:#c00,stroke-width:3px
+  class OsakaInternetGatewayThis,TokyoInternetGatewayThis spof

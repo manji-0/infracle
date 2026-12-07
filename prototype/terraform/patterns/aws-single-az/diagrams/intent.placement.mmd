@@ -1,0 +1,36 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: ApNortheast1 (Shop), ApNortheast1a (Shop), DbInstanceMain (Shop), InstanceWeb (Shop), InternetGatewayMain (Shop)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      SubnetPrivate{{"SubnetPrivate<br/>aws_subnet.private"}}
+      SubnetPublic{{"SubnetPublic<br/>aws_subnet.public"}}
+      InstanceBastion["InstanceBastion<br/>aws_instance.bastion"]
+      InstanceWeb["InstanceWeb<br/>web"]
+      DbInstanceMain["DbInstanceMain<br/>postgres (1a)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      SubnetPrivateSpare{{"SubnetPrivateSpare<br/>aws_subnet.private_spare"}}
+    end
+    VpcMain{{"VpcMain<br/>aws_vpc.main"}}
+    InternetGatewayMain["InternetGatewayMain<br/>aws_internet_gateway.main"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
+  WebTier(["WebTier<br/>web<br/>1 of 1"])
+  DbTier(["DbTier<br/>database<br/>1 of 1"])
+  UserIn>"UserIn<br/>users → web"]
+  WebToDb>"WebToDb<br/>web → postgres"]
+  AdminIn>"AdminIn<br/>office → bastion"]
+  AdminToDb>"AdminToDb<br/>bastion → postgres"]
+  Shop[["Shop<br/>small app"]]
+  InstanceWeb --> WebTier
+  DbInstanceMain --> DbTier
+  InstanceWeb --> WebToDb
+  Shop --> UserIn
+  Shop --> WebTier
+  Shop --> DbTier
+  classDef spof stroke:#c00,stroke-width:3px
+  class InternetGatewayMain,InstanceWeb,DbInstanceMain spof
+  style ApNortheast1 stroke:#c00,stroke-width:3px
+  style ApNortheast1a stroke:#c00,stroke-width:3px

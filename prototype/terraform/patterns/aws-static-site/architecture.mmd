@@ -1,0 +1,23 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: Cdn (Site), Dns (Site)
+  %% single points of failure of required flows only: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph Az1a["Az1a<br/>ap-northeast-1a"]
+    end
+    SiteBucket["SiteBucket<br/>S3 example-jp-site"]
+  end
+  subgraph UsEast1["UsEast1<br/>us-east-1"]
+    Cert["Cert<br/>ACM certificate (us-east-1)"]
+  end
+  Cdn["Cdn<br/>CloudFront<br/>SPOF"]
+  Dns["Dns<br/>Route 53 example.jp<br/>SPOF"]
+  Site[["Site<br/>www.example.jp"]]
+  Cdn -.->|soft| SiteBucket
+  Site --> Dns
+  Site --> Cdn
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Site service
+  class Cdn,Dns spof
