@@ -1,0 +1,33 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: Az1 (PayA), Az2 (PayB), Igw (PayA, PayB), Internet (PayA, PayB), NatA (PayA), NatB (PayB), Tokyo (PayA, PayB)
+  subgraph Internet["Internet<br/>インターネット"]
+    PayGw["PayGw<br/>payment gateway"]
+  end
+  subgraph ShopVpc["ShopVpc<br/>shop VPC"]
+    subgraph PublicA["PublicA<br/>public (1a)"]
+      NatA["NatA<br/>NAT gateway (1a)"]
+    end
+    subgraph PublicB["PublicB<br/>public (1c)"]
+      NatB["NatB<br/>NAT gateway (1c)"]
+    end
+    subgraph PrivateA["PrivateA<br/>private (1a)"]
+      App1["App1<br/>app (1a)"]
+    end
+    subgraph PrivateB["PrivateB<br/>private (1c)"]
+      App2["App2<br/>app (1c)"]
+    end
+  end
+  Igw["Igw<br/>internet gateway"]
+  Igw --- ShopVpc
+  Igw --- Internet
+  Internet -.->|"PublicA, PublicB"| Igw
+  PublicA -.->|default| Igw
+  PublicB -.->|default| Igw
+  PrivateA -.->|default| NatA
+  PrivateB -.->|default| NatB
+  App1 ==>|PayA| PayGw
+  App2 ==>|PayB| PayGw
+  classDef spof stroke:#c00,stroke-width:3px
+  class NatA,NatB,Igw spof
+  style Internet stroke:#c00,stroke-width:3px

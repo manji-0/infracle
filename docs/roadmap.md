@@ -193,7 +193,8 @@ pub enum Gate {
 
 [network.md](./network.md#段階) の N3 です。
 
-- [ ] 変更: `samples/metrics/shop.infra` の `EgressA` と `EgressB` を、経路表と接続で書いた版を足す。古い書き方は残す
+- [x] 変更: `samples/metrics/shop.infra` の `EgressA` と `EgressB` を、経路表と接続で書いた版を足す。古い書き方は残す (`samples/metrics/shop-routed.infra`)
+- [x] 検証: 10 の判定が `shop.infra` と同じ。道、最小カットセット、稼働率の有理数の等式のテスト (`crates/infracle-cli/tests/network.rs`)。既存の出力が変わらない
 
 ## P18 言語サーバーから分析を呼ぶ
 

@@ -1254,3 +1254,79 @@ fn network_link_and_flow_are_names_of_built_in_types() {
         assert_eq!(error_codes(&text), [Code::NameOverlap], "{name}");
     }
 }
+
+// ---- N3: shop.infra's egress written as route tables and flows --------------------------------
+
+const ROLES: &str = "metrics/shop.infra";
+const ROUTED: &str = "metrics/shop-routed.infra";
+
+fn read_sample(name: &str) -> String {
+    std::fs::read_to_string(sample(name)).unwrap()
+}
+
+/// The minimal cut sets of the service `Checkout`, each as `A, B` in name order.
+fn checkout_cut_sets(text: &str) -> Vec<String> {
+    with_analysis(text, Basis::Estimate, |m, a| {
+        let s = m
+            .service_ids()
+            .find(|&s| m.service(s).name == "Checkout")
+            .unwrap();
+        let mut sets: Vec<String> = a
+            .cuts(s)
+            .expect("decided cut sets")
+            .into_iter()
+            .map(|set| {
+                set.iter()
+                    .map(|&b| m.basic_name(b))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .collect();
+        sets.sort();
+        sets
+    })
+}
+
+/// The availability of `Checkout`, and the one with soft dependencies counted as hard.
+fn checkout_availability(text: &str) -> (Ratio, Ratio) {
+    with_analysis(text, Basis::Estimate, |m, a| {
+        let s = m
+            .service_ids()
+            .find(|&s| m.service(s).name == "Checkout")
+            .unwrap();
+        let report = a.avail(s);
+        (report.availability.unwrap(), report.full.unwrap())
+    })
+}
+
+#[test]
+fn the_route_tables_send_each_server_through_the_nat_gateway_of_its_zone() {
+    let text = read_sample(ROUTED);
+    assert_eq!(
+        path_lines(&text, "PayA"),
+        ["PrivateA -> NatA -> PublicA -> Igw -> Internet"]
+    );
+    assert_eq!(
+        path_lines(&text, "PayB"),
+        ["PrivateB -> NatB -> PublicB -> Igw -> Internet"]
+    );
+}
+
+#[test]
+fn the_routed_shop_has_the_cut_sets_of_the_roles_and_the_two_new_events_alone() {
+    let mut want = checkout_cut_sets(&read_sample(ROLES));
+    want.extend(["Igw".to_string(), "Internet".to_string()]);
+    want.sort();
+    assert_eq!(checkout_cut_sets(&read_sample(ROUTED)), want);
+}
+
+#[test]
+fn the_routed_shop_is_as_available_as_the_roles_times_the_two_new_events() {
+    // Igw (87600h, 1h) and Internet (8760h, 1h) depend on nothing but Tokyo, which the service
+    // already requires, so each multiplies the availability by its own.
+    let new_events = rational("87600/87601") * rational("8760/8761");
+    let (roles, roles_full) = checkout_availability(&read_sample(ROLES));
+    let (routed, routed_full) = checkout_availability(&read_sample(ROUTED));
+    assert_eq!(routed, roles * new_events.clone());
+    assert_eq!(routed_full, roles_full * new_events);
+}

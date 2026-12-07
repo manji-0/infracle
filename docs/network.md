@@ -212,7 +212,7 @@ LedgerA  app (1a) → 台帳 (社内)
 
 1. **N1 言語と回路。** 3 つの型、`attaches`、`requires` の接続、`survives` と `tolerates` の接続、経路の選び方、診断、`avail`、`cuts`、`paths`、`meetsRto`、`sla` 基底、時相探索器。上の表の値を、テストとサンプルで再現します。ネットワークを書かない既存のサンプルの出力は、`check`、`avail`、`cuts`、`impact`、`verify` の両基底で、作業前の出力と 1 バイトも違わないことを確かめます。
 2. **N2 組み込みの型。** `aws` と `gcp` に、Transit Gateway、Direct Connect、Site-to-Site VPN、Cloud Interconnect、Cloud VPN などの回線とネットワークの型を、SLA の根拠付きで加えます。[presets.md](./presets.md) の方針に従います。実装済みです。入れた型、入れなかった冗長構成の SLA、決めることは [presets.md](./presets.md#ネットワークのプリセット) にあります。Cloud Interconnect は、1 本には SLA がなく、SLA は構成全体に付くので、型にしていません。
-3. **N3 既存のサンプルの書き換え。** `shop.infra` の `EgressA` と `EgressB` を、経路表と接続に書き換えた版を足します。古い書き方も、引き続き書けます。
+3. **N3 既存のサンプルの書き換え。** `shop.infra` の `EgressA` と `EgressB` を、経路表と接続に書き換えた版を足します。古い書き方も、引き続き書けます。実装済みです。新しい版は `samples/metrics/shop-routed.infra` で、`shop.infra` は 1 文字も変えていません。サーバーはゾーンのプライベートサブネットに付き、既定の経路はそのゾーンの NAT ゲートウェイに向きます。サーバーは、決済事業者への接続 `PayA` と `PayB` を `requires` します。`paths` は `PayA` に `PrivateA -> NatA -> PublicA -> Igw -> Internet` の 1 本だけを出し、ロールが書いていた「ゾーンごとの出口」が経路表から出てきます。ロールの版が書いていなかったインターネットゲートウェイ `Igw` とインターネット `Internet` が基本事象に加わり、どちらも単独のカットセットになります。10 の判定は `shop.infra` と同じです。テストは `crates/infracle-cli/tests/network.rs` で、`paths` の道に加えて、次の 2 つを確かめます。最小カットセットは、`shop.infra` のものに `{Igw}` と `{Internet}` を足した集合と等しくなります。稼働率は、`shop.infra` の値に 2 つの事象の稼働率を掛けた値と、有理数で等しくなります。入口 (ロードバランサー) は書き換えていません。
 
 ### N1 で解釈した点
 
