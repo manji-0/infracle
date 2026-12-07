@@ -1,21 +1,33 @@
-//! Text output of every command. The layout is the contract documented in
+//! Text output of every command of the CLI, which the language server reuses for its verdicts. The layout is the contract documented in
 //! `docs/cli-reference.md`; `crates/infracle-cli/tests` reads it back.
 
-use crate::Mode;
-use infracle_core::compromise::{CompromiseReport, CompromiseVerdict};
-use infracle_core::ids::{Basic, FlowId, ServiceId};
-use infracle_core::loss::{data_members, Loss, Rule};
-use infracle_core::model::{Assertion, Asset, Form, Hop, Property, Replication, Step};
-use infracle_core::num::{duration, exact, fixed, percent, Ratio};
-use infracle_core::recovery::{End, Time};
-use infracle_core::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
-use infracle_core::{
+use crate::compromise::{Attack, CompromiseReport, CompromiseVerdict};
+use crate::ids::{Basic, FlowId, ServiceId};
+use crate::loss::{data_members, Loss, Rule};
+use crate::model::{Assertion, Asset, Form, Hop, Property, Replication, Step};
+use crate::num::{duration, exact, fixed, percent, Ratio};
+use crate::recovery::{End, Time};
+use crate::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
+use crate::{
     Analysis, AssertionReport, AvailReport, Basis, BlastRadius, Bounds, Counterexample, Diagnostic,
-    ImportanceReport, Level, LossReport, Model, NotDecided, OutageFigures, Precision,
-    RecoveryReport, Severity, SloReport, Verdict,
+    ImportanceReport, Level, LossReport, Model, NotDecided, ObjectiveReport, OutageFigures,
+    Precision, RecoveryReport, Severity, SloReport, Verdict,
 };
+use infracle_syntax::Span;
 use num_traits::{One, Zero};
 use std::fmt::Write;
+
+/// The command whose output is rendered.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Check,
+    Avail,
+    Cuts,
+    Impact,
+    Verify,
+    Paths,
+    Compromise,
+}
 
 pub fn bounds_line(
     mode: Mode,
@@ -36,7 +48,7 @@ pub fn bounds_line(
     if mode == Mode::Paths {
         return format!(
             "bounds: simple paths from the route tables, at most {} per flow; no figure is read\n",
-            infracle_core::network::PATH_LIMIT
+            crate::network::PATH_LIMIT
         );
     }
     let properties = if mode == Mode::Verify && has_properties {
@@ -103,6 +115,104 @@ impl Outcome {
     }
 }
 
+/// How a check of `verify` came out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Judged {
+    Met,
+    Unmet,
+    NotDecided,
+}
+
+impl Judged {
+    fn of(v: &Verdict) -> Self {
+        match v {
+            Verdict::Met => Judged::Met,
+            Verdict::Unmet { .. } => Judged::Unmet,
+            Verdict::NotDecided { .. } => Judged::NotDecided,
+        }
+    }
+}
+
+/// One verdict of `verify`, at the place that asks for it: the service for its `slo` and
+/// outage objective, the statement for a check or a property. `text` is what `verify` prints
+/// for it, without the indent of its first line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finding {
+    pub span: Span,
+    pub judged: Judged,
+    pub text: String,
+}
+
+/// Every verdict `verify` prints, in its order, with nothing else: no figure, no cut set, no
+/// importance. The language server shows these (docs/lsp.md, 3 段目).
+pub fn verdicts(
+    a: &Analysis,
+    temporal: &Temporal,
+    config: Config,
+    attack: &mut Attack,
+    max_set: usize,
+) -> Vec<Finding> {
+    let model = a.model;
+    let mut found = Vec::new();
+    let mut push = |span: Span, judged: Judged, text: String| {
+        found.push(Finding {
+            span,
+            judged,
+            text: text.trim_start().trim_end().to_string(),
+        });
+    };
+    for s in model.service_ids() {
+        let svc = model.service(s);
+        if svc.slo.is_none() && svc.max_outages.is_none() {
+            continue;
+        }
+        let r = a.avail(s);
+        if let Some(slo) = &r.slo {
+            let mut text = String::new();
+            slo_line(model, slo, &mut Outcome::default(), &mut text);
+            push(svc.span, Judged::of(&slo.verdict), text);
+        }
+        if let Some(objective) = &r.outages.objective {
+            let mut text = String::new();
+            objective_line(model, objective, &mut text);
+            push(svc.span, Judged::of(&objective.verdict), text);
+        }
+    }
+    for i in 0..model.assertions.len() {
+        let report = a.assertion(i);
+        let mut text = String::new();
+        assertion_lines(model, &report, &mut text);
+        push(
+            model.assertions[i].span(),
+            Judged::of(&report.verdict),
+            text,
+        );
+    }
+    for i in 0..model.properties.len() {
+        let report = temporal.verify(i, config);
+        let judged = match report.verdict {
+            PropertyVerdict::Met => Judged::Met,
+            PropertyVerdict::NotDecided { .. } | PropertyVerdict::Stopped => Judged::NotDecided,
+            PropertyVerdict::Unmet(_) | PropertyVerdict::ToolBug(_) => Judged::Unmet,
+        };
+        let mut text = String::new();
+        property_lines(model, &report, &mut text);
+        push(model.properties[i].span, judged, text);
+    }
+    for i in 0..model.compromise.len() {
+        let report = attack.report(i, max_set);
+        let judged = match report.verdict {
+            CompromiseVerdict::Met => Judged::Met,
+            CompromiseVerdict::Unmet => Judged::Unmet,
+            CompromiseVerdict::NotDecided(_) => Judged::NotDecided,
+        };
+        let mut text = String::new();
+        compromise(model, &[report], false, &mut text);
+        push(model.compromise[i].span, judged, text);
+    }
+    found
+}
+
 /// Renders the analysis and returns the exit code.
 pub fn analysis(
     a: &Analysis,
@@ -147,7 +257,9 @@ pub fn analysis(
             let report = temporal.verify(i, config);
             match report.verdict {
                 PropertyVerdict::Met => {}
-                PropertyVerdict::NotDecided { .. } => outcome.undecided = true,
+                PropertyVerdict::NotDecided { .. } | PropertyVerdict::Stopped => {
+                    outcome.undecided = true
+                }
                 PropertyVerdict::Unmet(_) | PropertyVerdict::ToolBug(_) => outcome.unmet = true,
             }
             property_lines(a.model, &report, out);
@@ -183,6 +295,7 @@ pub fn reason(model: &Model, r: &NotDecided) -> String {
         NotDecided::NoRatesUnderSla => "NoRatesUnderSla".to_string(),
         NotDecided::BddCapExceeded { cap } => format!("BDD node cap {cap} exceeded"),
         NotDecided::NoDataRole => "NoDataRole".to_string(),
+        NotDecided::Stopped => "Stopped: given up at the deadline or on a cancel".to_string(),
         NotDecided::RepairUnbounded { events, mean } => {
             let mean = mean.as_ref().map_or(String::new(), |m| {
                 format!("; mean recovery {} from mttr", duration(m))
@@ -441,12 +554,18 @@ fn outage_lines(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut 
     }
     if let Some(objective) = &o.objective {
         outcome.verdict(&objective.verdict);
-        line(
-            out,
-            &format!("outage objective {}/y:", exact(&objective.max_per_year)),
-            verdict_word(model, &objective.verdict),
-        );
+        objective_line(model, objective, out);
     }
+}
+
+fn objective_line(model: &Model, objective: &ObjectiveReport, out: &mut String) {
+    let label = format!("outage objective {}/y:", exact(&objective.max_per_year));
+    writeln!(
+        out,
+        "  {label:<24} {}",
+        verdict_word(model, &objective.verdict)
+    )
+    .unwrap();
 }
 
 fn window_text(hours: &Ratio) -> String {
@@ -859,6 +978,9 @@ fn property_lines(model: &Model, r: &PropertyReport, out: &mut String) {
         PropertyVerdict::NotDecided { state_cap } => {
             format!("not decided (state cap {state_cap} reached)")
         }
+        PropertyVerdict::Stopped => {
+            "not decided (Stopped: given up at the deadline or on a cancel)".to_string()
+        }
         PropertyVerdict::ToolBug(_) => "tool bug".to_string(),
     };
     writeln!(out, "property {}: {word}  [{} states]", p.name, r.states).unwrap();
@@ -901,7 +1023,7 @@ fn property_lines(model: &Model, r: &PropertyReport, out: &mut String) {
             )
             .unwrap();
         }
-        PropertyVerdict::Met | PropertyVerdict::NotDecided { .. } => {}
+        PropertyVerdict::Met | PropertyVerdict::NotDecided { .. } | PropertyVerdict::Stopped => {}
     }
 }
 
@@ -913,7 +1035,7 @@ fn numbered(steps: &[String], first: usize, out: &mut String) {
 
 /// One line per built-in interface: name, `extends`, label, defaults and constraints, `source`,
 /// `asOf`.
-pub fn presets(presets: &[infracle_core::presets::Preset]) -> String {
+pub fn presets(presets: &[crate::presets::Preset]) -> String {
     let mut out = String::new();
     for p in presets {
         write!(out, "{}  extends {}", p.name, p.extends).unwrap();

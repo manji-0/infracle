@@ -1,5 +1,6 @@
 -- Connects a real client (Neovim) to `infracle lsp` and checks that diagnostics, go to
--- definition, completion and rename come back (docs/lsp.md, 確かめ方).
+-- definition, completion, rename and the verdicts of `infracle.verify` come back (docs/lsp.md,
+-- 確かめ方).
 --
 -- usage, from the repository root after `cargo build --release`:
 --   nvim --headless -u NONE -l scripts/nvim-lsp-check.lua
@@ -239,6 +240,45 @@ check(
   from_delete ~= nil and from_base ~= nil and vim.deep_equal(from_delete.result, from_base.result),
   "rename from `delete Backup` is the same edit"
 )
+
+-- 4. `infracle.verify`: an unmet verdict on the line that asks for it, gone after an edit.
+local cdir = vim.fn.tempname()
+vim.fn.mkdir(cdir, "p")
+vim.fn.writefile(vim.fn.readfile(root .. "/samples/checkout/checkout.infra"), cdir .. "/checkout.infra")
+local cbuf, cclient = attach(cdir .. "/checkout.infra", cdir)
+local function verdicts(b)
+  local out = {}
+  for _, d in ipairs(vim.diagnostic.get(b)) do
+    if d.source == "infracle verify" then
+      table.insert(out, d)
+    end
+  end
+  return out
+end
+local ran = vim.lsp.buf_request_sync(cbuf, "workspace/executeCommand", {
+  command = "infracle.verify",
+  arguments = { vim.uri_from_bufnr(cbuf) },
+}, 30000)
+local counts = ran and ran[cclient.id] and ran[cclient.id].result
+check(counts ~= nil and counts.unmet == 4 and counts.met == 2 and counts.notDecided == 1, "infracle.verify answers the counts of the verdicts")
+vim.wait(10000, function()
+  return #verdicts(cbuf) > 0
+end)
+local slo
+for _, d in ipairs(verdicts(cbuf)) do
+  if d.message:find("^slo ") then
+    slo = d
+  end
+end
+check(
+  slo ~= nil and slo.lnum == 40 and slo.severity == vim.diagnostic.severity.WARN and slo.message:find(": unmet") ~= nil,
+  "the unmet slo is a warning on the line of `const Checkout: Service`"
+)
+vim.api.nvim_buf_set_lines(cbuf, -1, -1, false, { "// edited" })
+vim.wait(10000, function()
+  return #verdicts(cbuf) == 0
+end)
+check(#verdicts(cbuf) == 0, "an edit takes the verdicts away")
 
 if failed then
   vim.cmd("cquit 1")

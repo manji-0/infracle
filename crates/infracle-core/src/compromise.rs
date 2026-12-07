@@ -17,6 +17,7 @@ use crate::ids::*;
 use crate::minimal::minimal_sets;
 use crate::model::*;
 use crate::network::{ancestors_or_self, reaching};
+use crate::stop::Stop;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The largest minimal compromise set listed when nothing asks for another.
@@ -79,6 +80,8 @@ pub const NO_NETWORK: &str = "the target attaches to no network";
 /// Why a check whose origin reaches nothing is not decided (docs/compromise.md, S2a): the routes
 /// carry the attacker to no component, firewalls aside.
 pub const NO_REACH: &str = "the origin reaches no component";
+/// Why a check given up (`Stop`) is not decided.
+pub const STOPPED: &str = "Stopped: given up at the deadline or on a cancel";
 
 /// The connections of one model, worked out once and kept.
 pub struct Attack<'m> {
@@ -89,6 +92,7 @@ pub struct Attack<'m> {
     admits: HashMap<(Actor, ComponentId), bool>,
     /// The components that deliver (`deliversTo`): never the target of a connection.
     channels: Vec<ComponentId>,
+    stop: Stop,
 }
 
 impl<'m> Attack<'m> {
@@ -102,7 +106,14 @@ impl<'m> Attack<'m> {
                 .map(ComponentId)
                 .filter(|&c| !model.component(c).delivers_to.is_empty())
                 .collect(),
+            stop: Stop::never(),
         }
+    }
+
+    /// The same attacker, giving up a check when `stop` says so before it starts.
+    pub fn stopping(mut self, stop: Stop) -> Self {
+        self.stop = stop;
+        self
     }
 
     /// Every check's report, in the order of `model.compromise`.
@@ -117,6 +128,14 @@ impl<'m> Attack<'m> {
         let c = &self.model.compromise[check];
         let (target, origin, n) = (c.target, c.origin, c.n as usize);
         let limit = max_set.max(n);
+        if self.stop.check().is_err() {
+            return CompromiseReport {
+                check,
+                limit,
+                sets: Vec::new(),
+                verdict: CompromiseVerdict::NotDecided(STOPPED),
+            };
+        }
         let model = self.model;
         let members: Vec<ComponentId> = match target {
             Asset::Component(c) => vec![c],

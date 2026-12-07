@@ -217,6 +217,7 @@ dependencies = [
 name = "infracle-lsp"
 version = "0.1.0"
 dependencies = [
+ "crossbeam-channel",
  "infracle-core",
  "infracle-syntax",
  "lsp-server",

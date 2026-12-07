@@ -527,6 +527,18 @@ pub enum Assertion {
     },
 }
 
+impl Assertion {
+    /// The statement as written.
+    pub fn span(&self) -> Span {
+        match self {
+            Assertion::Survives { span, .. }
+            | Assertion::Tolerates { span, .. }
+            | Assertion::MeetsRto { span, .. }
+            | Assertion::MeetsRpo { span, .. } => *span,
+        }
+    }
+}
+
 /// A condition over node states, the argument of `always`.
 #[derive(Clone, Debug)]
 pub enum Cond {

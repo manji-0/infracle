@@ -1,10 +1,10 @@
 mod diagram;
 mod load;
-mod render;
 mod terraform;
 mod tfstate;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use infracle_core::render::{self, Mode};
 use infracle_core::temporal::{Config, Temporal};
 use infracle_core::{Analysis, Basis, Bounds, Checked, Reads};
 use std::path::PathBuf;
@@ -119,17 +119,6 @@ enum ViewArg {
 enum BasisArg {
     Estimate,
     Sla,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Mode {
-    Check,
-    Avail,
-    Cuts,
-    Impact,
-    Verify,
-    Paths,
-    Compromise,
 }
 
 /// The `Run` of a command that takes no figure flags: the defaults.

@@ -12,6 +12,7 @@ use crate::loss::{service_loss, stopped_events, Loss, ServiceLoss};
 use crate::model::{Assertion, Model, Node};
 use crate::num::Ratio;
 use crate::recovery::{judge, Judgement, Recovery};
+use crate::stop::{Stop, Stopped};
 use num_traits::{One, Zero};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -61,6 +62,9 @@ pub enum NotDecided {
         /// The recovery time from `mttr`, when every event it needs has one.
         mean: Option<Ratio>,
     },
+    /// The calculation was given up: the language server's deadline passed, or its result was
+    /// no longer wanted. The CLI never stops.
+    Stopped,
 }
 
 /// A basic event that a contract (`sla`) on other nodes hides from the service's circuit.
@@ -69,6 +73,12 @@ pub struct Absorbed {
     pub event: Basic,
     /// The collapsed nodes that cover the event, in name order.
     pub by: Vec<Basic>,
+}
+
+impl From<Stopped> for NotDecided {
+    fn from(_: Stopped) -> Self {
+        NotDecided::Stopped
+    }
 }
 
 impl From<CapExceeded> for NotDecided {
@@ -291,6 +301,7 @@ pub struct Analysis<'m> {
     /// Under `--basis sla`, the same circuit on the estimate basis, to see what the contracts
     /// fold away.
     uncollapsed: Option<Circuit>,
+    stop: Stop,
 }
 
 impl<'m> Analysis<'m> {
@@ -301,7 +312,15 @@ impl<'m> Analysis<'m> {
             bounds,
             circuit: Circuit::build(checked, basis),
             uncollapsed: (basis == Basis::Sla).then(|| Circuit::build(checked, Basis::Estimate)),
+            stop: Stop::never(),
         }
+    }
+
+    /// The same analysis, giving up a check when `stop` says so: the check is then
+    /// `NotDecided::Stopped`.
+    pub fn stopping(mut self, stop: Stop) -> Self {
+        self.stop = stop;
+        self
     }
 
     /// Every event that a collapsed node in the service's circuit covers, with the nodes that
@@ -508,7 +527,8 @@ impl<'m> Analysis<'m> {
     }
 
     /// The function of `node` (a service, or a flow or link) in `mode`, as a BDD.
-    fn function(&self, node: Node, mode: Mode) -> Result<(Bdd, Ref), CapExceeded> {
+    fn function(&self, node: Node, mode: Mode) -> Result<(Bdd, Ref), NotDecided> {
+        self.stop.check()?;
         let circuit = &self.circuit;
         let mut bdd = Bdd::new(self.bounds.bdd_nodes);
         let root = bdd.from_gate(circuit, mode, circuit.root(node))?;
@@ -605,6 +625,7 @@ impl<'m> Analysis<'m> {
         for (role, gate, switchover) in roles {
             let prim = bdd.from_gate(c, Mode::Core, gate)?;
             for b in self.sorted_by_name(c, &c.support(gate, Mode::Core)) {
+                self.stop.check()?;
                 let e = c.event_of(b).expect("support events exist");
                 let svc_down = bdd.restrict(svc, e, false)?;
                 let prim_up = bdd.restrict(prim, e, true)?;
@@ -705,6 +726,7 @@ impl<'m> Analysis<'m> {
         };
         let mut structure = Ratio::zero();
         for &e in &support {
+            self.stop.check()?;
             let fixed =
                 |v: Ratio| bdd.probability(root, &|x| if x == e { v.clone() } else { p(x) });
             let importance = fixed(Ratio::one()) - fixed(Ratio::zero());
@@ -815,9 +837,9 @@ impl<'m> Analysis<'m> {
         };
         let (bdd, root) = match self.function(Node::Service(s), Mode::Core) {
             Ok(built) => built,
-            Err(over) => {
+            Err(why) => {
                 return ImportanceReport {
-                    availability: Err(over.into()),
+                    availability: Err(why),
                     rows: Vec::new(),
                 }
             }

@@ -31,6 +31,20 @@ impl Client {
     /// [`Client::start`] with workspace folders, and with the client able to register file
     /// watchers or not.
     pub fn start_with(encodings: &[&str], folders: &[&Path], watch: bool) -> (Client, String) {
+        Client::launch(encodings, folders, watch, Value::Null)
+    }
+
+    /// [`Client::start`] with `initializationOptions`.
+    pub fn start_with_options(options: Value) -> Client {
+        Client::launch(&[], &[], false, options).0
+    }
+
+    fn launch(
+        encodings: &[&str],
+        folders: &[&Path],
+        watch: bool,
+        options: Value,
+    ) -> (Client, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_infracle"))
             .arg("lsp")
             .stdin(Stdio::piped())
@@ -82,7 +96,8 @@ impl Client {
             "initialize",
             json!({ "processId": null, "rootUri": null,
                     "workspaceFolders": if folders.is_empty() { Value::Null } else { json!(folders) },
-                    "capabilities": { "general": general, "workspace": workspace } }),
+                    "capabilities": { "general": general, "workspace": workspace },
+                    "initializationOptions": options }),
         );
         let chosen = init["capabilities"]["positionEncoding"]
             .as_str()
@@ -116,9 +131,27 @@ impl Client {
     }
 
     pub fn request_raw(&mut self, method: &str, params: Value) -> Value {
+        let id = self.send_request(method, params);
+        self.response(id)
+    }
+
+    /// Sends a request without waiting for its answer; [`Client::response`] waits.
+    pub fn send_request(&mut self, method: &str, params: Value) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        id
+    }
+
+    /// The response to request `id`, keeping what arrives before it.
+    pub fn response(&mut self, id: u64) -> Value {
+        if let Some(i) = self
+            .queued
+            .iter()
+            .position(|m| m.get("id") == Some(&json!(id)) && m.get("method").is_none())
+        {
+            return self.queued.remove(i).unwrap();
+        }
         loop {
             let message = self.next_message();
             if message.get("id") == Some(&json!(id)) {

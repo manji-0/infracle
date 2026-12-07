@@ -13,6 +13,7 @@ mod system;
 use crate::check::Checked;
 use crate::circuit::{Basis, Circuit};
 use crate::model::{Form, Model};
+use crate::stop::Stop;
 use machine::{explore, Graph, Machine};
 use system::System;
 
@@ -57,6 +58,8 @@ pub enum PropertyVerdict {
     NotDecided {
         state_cap: usize,
     },
+    /// The search was given up (`Stop`) without finding a counterexample.
+    Stopped,
     /// A counterexample failed its self-check. The search is wrong, not the model.
     ToolBug(String),
 }
@@ -73,6 +76,7 @@ pub struct PropertyReport {
 pub struct Temporal<'m> {
     model: &'m Model,
     circuit: Circuit,
+    stop: Stop,
 }
 
 impl<'m> Temporal<'m> {
@@ -83,7 +87,14 @@ impl<'m> Temporal<'m> {
         Temporal {
             model: checked.model,
             circuit: Circuit::build(checked, Basis::Estimate),
+            stop: Stop::never(),
         }
+    }
+
+    /// The same checker, giving up a search when `stop` says so.
+    pub fn stopping(mut self, stop: Stop) -> Self {
+        self.stop = stop;
+        self
     }
 
     pub fn verify(&self, index: usize, config: Config) -> PropertyReport {
@@ -94,7 +105,7 @@ impl<'m> Temporal<'m> {
             prop.faults.unwrap_or(config.faults),
             prop.over.as_ref(),
         );
-        let graph = explore(&sys, config.state_cap);
+        let graph = explore(&sys, config.state_cap, &self.stop);
         let verdict = match &prop.form {
             Form::SingleActive(role) => {
                 safety(&sys, &graph, config, |s| sys.live_believers(s, *role) > 1)
@@ -123,7 +134,9 @@ fn safety(
     bad: impl Fn(&<System as Machine>::State) -> bool,
 ) -> PropertyVerdict {
     let Some(at) = graph.first_violation(&bad) else {
-        return if graph.capped {
+        return if graph.stopped {
+            PropertyVerdict::Stopped
+        } else if graph.capped {
             PropertyVerdict::NotDecided {
                 state_cap: config.state_cap,
             }
@@ -150,7 +163,9 @@ fn liveness(
     goal: impl Fn(&<System as Machine>::State) -> bool,
 ) -> PropertyVerdict {
     let Some(lasso) = live::find_lasso(graph, &goal) else {
-        return if graph.capped {
+        return if graph.stopped {
+            PropertyVerdict::Stopped
+        } else if graph.capped {
             PropertyVerdict::NotDecided {
                 state_cap: config.state_cap,
             }
@@ -402,7 +417,7 @@ const Orders: Service = {{ label: "orders", requires: [Database] }}
             panic!()
         };
         let goal = |s: &system::State| sys.is_up(s, node);
-        let graph = explore(&sys, 100);
+        let graph = explore(&sys, 100, &Stop::never());
         let mut found = live::find_lasso(&graph, &goal).unwrap();
         assert_eq!(selfcheck::check_lasso(&sys, &found, &goal), Ok(()));
         found.bridge.clear();

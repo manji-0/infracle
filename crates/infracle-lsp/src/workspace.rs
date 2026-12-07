@@ -5,8 +5,10 @@
 
 use crate::paths::path_to_uri;
 use crate::position::{Encoding, LineIndex};
+use crate::verify::Verdicts;
 use infracle_core::diag::Severity;
 use infracle_core::presets::{is_module_path, MODULES};
+use infracle_core::render::Judged;
 use infracle_core::resolve::{is_library, normalize_path};
 use infracle_core::{check::diagnose, load_reading, Code, Diagnostic, Files, Model};
 use infracle_syntax::FileId;
@@ -101,6 +103,8 @@ pub struct Workspace {
     folders: Vec<String>,
     /// Files the last publication gave a non-empty list.
     published: BTreeSet<String>,
+    /// The last `infracle.verify` of each scope, while its text is the scope's text.
+    verdicts: BTreeMap<Scope, Verdicts>,
 }
 
 impl Workspace {
@@ -113,6 +117,7 @@ impl Workspace {
             good: BTreeMap::new(),
             folders: Vec::new(),
             published: BTreeSet::new(),
+            verdicts: BTreeMap::new(),
         }
     }
 
@@ -144,6 +149,24 @@ impl Workspace {
     /// The scope an open document belongs to.
     pub fn scope_of_open(&self, path: &str) -> Option<&Scope> {
         self.homes.get(path)
+    }
+
+    /// The scope of an open document and its latest resolution.
+    pub fn resolution_of(&self, path: &str) -> Option<(Scope, Arc<Resolved>)> {
+        let scope = self.homes.get(path)?;
+        Some((scope.clone(), Arc::clone(self.resolved.get(scope)?)))
+    }
+
+    /// Whether `read` is what the scope reads now: same files, same text.
+    pub fn is_current(&self, scope: &Scope, read: &Resolved) -> bool {
+        self.resolved
+            .get(scope)
+            .is_some_and(|now| same_text(now, read))
+    }
+
+    /// Keeps the verdicts of a run until the scope's text changes. Send `refresh` to show them.
+    pub fn set_verdicts(&mut self, scope: Scope, verdicts: Verdicts) {
+        self.verdicts.insert(scope, verdicts);
     }
 
     /// The last resolution of an open document's model in which every file parsed, or the
@@ -223,6 +246,12 @@ impl Workspace {
         }
         let open: BTreeSet<_> = self.resolved.keys().cloned().collect();
         self.good.retain(|scope, _| open.contains(scope));
+        let resolved = &self.resolved;
+        self.verdicts.retain(|scope, v| {
+            resolved
+                .get(scope)
+                .is_some_and(|now| same_text(now, &v.read))
+        });
         let mut files: BTreeMap<String, Vec<lsp_types::Diagnostic>> = BTreeMap::new();
         let mut alone: BTreeMap<Scope, Arc<Resolved>> = BTreeMap::new();
         for (scope, resolved) in &self.resolved {
@@ -248,6 +277,15 @@ impl Workspace {
                 files
                     .entry(path.to_string())
                     .or_insert_with(|| lsp_diagnostics(resolved, id, self.encoding, mine));
+            }
+        }
+        for (scope, v) in &self.verdicts {
+            for (path, diagnostic) in verdict_diagnostics(scope, v, self.encoding) {
+                // As for the diagnostics: an open file shows its own scope's verdicts only.
+                if self.homes.get(&path).is_some_and(|home| home != scope) {
+                    continue;
+                }
+                files.entry(path).or_default().push(diagnostic);
             }
         }
         let mut out = Vec::new();
@@ -433,6 +471,86 @@ pub fn scope_of(path: &str, text: &str) -> Scope {
         Some(dir) => Scope::Dir(dir.display().to_string()),
         None => Scope::File(path.to_string()),
     }
+}
+
+/// Whether two resolutions read the same files with the same text.
+fn same_text(a: &Resolved, b: &Resolved) -> bool {
+    let files = |r: &Resolved| -> Vec<(String, String)> {
+        r.model
+            .sources
+            .files()
+            .map(|(id, path)| (path.to_string(), r.model.sources.text(id).to_string()))
+            .collect()
+    };
+    files(a) == files(b)
+}
+
+/// The verdicts of a run as diagnostics, by file: an unmet one a warning, one not decided
+/// information, a met one nothing; and the warnings about the basis that `verify` adds. What is
+/// in the base of a variant is shown on the variant's `extends` string, as the variant's
+/// diagnostics there are.
+fn verdict_diagnostics(
+    scope: &Scope,
+    v: &Verdicts,
+    encoding: Encoding,
+) -> Vec<(String, lsp_types::Diagnostic)> {
+    let model = &v.read.model;
+    let extends = match scope {
+        Scope::File(path) => model.sources.file_id(path).and_then(|file| {
+            infracle_syntax::parse(file, model.sources.text(file))
+                .0
+                .extends
+                .map(|e| (path.clone(), e.span))
+        }),
+        Scope::Dir(_) => None,
+    };
+    let warnings = v.warnings.iter().map(|w| {
+        (
+            w.span,
+            DiagnosticSeverity::WARNING,
+            Some(w.code.to_string()),
+            w.message.as_str(),
+        )
+    });
+    let verdicts = v.findings.iter().filter_map(|f| {
+        let severity = match f.judged {
+            Judged::Met => return None,
+            Judged::Unmet => DiagnosticSeverity::WARNING,
+            Judged::NotDecided => DiagnosticSeverity::INFORMATION,
+        };
+        Some((f.span, severity, None, f.text.as_str()))
+    });
+    let mut out = Vec::new();
+    for (at, severity, code, text) in warnings.chain(verdicts) {
+        let (path, span, message) = match &extends {
+            Some((variant, on)) if model.base_files.contains(&at.file) => (
+                variant.clone(),
+                *on,
+                format!("in {}: {text}", model.sources.location(at)),
+            ),
+            _ => (
+                model.sources.path(at.file).to_string(),
+                at,
+                text.to_string(),
+            ),
+        };
+        if is_module_path(&path) {
+            continue;
+        }
+        let index = LineIndex::new(model.sources.text(span.file), encoding);
+        out.push((
+            path,
+            lsp_types::Diagnostic {
+                range: index.range(span.start as usize, span.end as usize),
+                severity: Some(severity),
+                code: code.map(NumberOrString::String),
+                source: Some("infracle verify".into()),
+                message,
+                ..Default::default()
+            },
+        ));
+    }
+    out
 }
 
 /// A diagnostic of a base file, shown on the `extends` string of the variant that reads it.

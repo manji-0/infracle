@@ -340,7 +340,9 @@ mod tests {
     use super::*;
 
     fn lasso(m: &Toy, cap: usize, goal: u8) -> Option<Lasso<&'static str>> {
-        find_lasso(&explore(m, cap), &|&s| s == goal)
+        find_lasso(&explore(m, cap, &crate::stop::Stop::never()), &|&s| {
+            s == goal
+        })
     }
 
     /// 0 -a-> 1, a fair loop 1 -b-> 2 -c-> 1, and an unfair way out to the goal 3.

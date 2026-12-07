@@ -4,6 +4,7 @@
 //! counterexamples and their self-check all work on any [`Machine`], which is also what lets
 //! them be tested on systems with cycles.
 
+use crate::stop::Stop;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::Rc;
@@ -56,11 +57,13 @@ pub struct Graph<M: Machine> {
     complete: usize,
     /// The state cap stopped the search, so unreached states may exist.
     pub capped: bool,
+    /// The search was given up (`Stop`), so unreached states may exist.
+    pub stopped: bool,
 }
 
 /// Explores breadth first until no new state appears, or until a new state would be number
-/// `cap + 1`.
-pub fn explore<M: Machine>(m: &M, cap: usize) -> Graph<M> {
+/// `cap + 1`, or until `stop` says to give up.
+pub fn explore<M: Machine>(m: &M, cap: usize, stop: &Stop) -> Graph<M> {
     let init = Rc::new(m.initial());
     let mut index: HashMap<Rc<M::State>, u32> = HashMap::new();
     index.insert(init.clone(), 0);
@@ -70,8 +73,13 @@ pub fn explore<M: Machine>(m: &M, cap: usize) -> Graph<M> {
         edges: Vec::new(),
         complete: 0,
         capped: false,
+        stopped: false,
     };
     while g.complete < g.states.len() {
+        if stop.check().is_err() {
+            g.stopped = true;
+            break;
+        }
         let from = g.complete as u32;
         let state = g.states[g.complete].clone();
         let mut out = Vec::new();
@@ -192,7 +200,7 @@ mod tests {
 
     #[test]
     fn exploration_finds_every_state_and_the_shortest_path() {
-        let g = explore(&CHAIN, 100);
+        let g = explore(&CHAIN, 100, &Stop::never());
         assert_eq!((g.len(), g.capped), (3, false));
         assert_eq!(g.path_to(2), ["c"]);
         assert_eq!(g.first_violation(|&s| s >= 1), Some(1));
@@ -200,15 +208,15 @@ mod tests {
 
     #[test]
     fn a_move_back_to_the_same_state_is_not_a_step() {
-        let g = explore(&CHAIN, 100);
+        let g = explore(&CHAIN, 100, &Stop::never());
         assert!(g.edges(2).is_empty());
     }
 
     #[test]
     fn the_cap_allows_exactly_that_many_states() {
-        let g = explore(&CHAIN, 3);
+        let g = explore(&CHAIN, 3, &Stop::never());
         assert_eq!((g.len(), g.capped), (3, false));
-        let g = explore(&CHAIN, 2);
+        let g = explore(&CHAIN, 2, &Stop::never());
         assert_eq!((g.len(), g.capped), (2, true));
         assert!(!g.is_complete(0), "state 0 lost the edge to state 2");
         assert_eq!(g.edges(0).len(), 1);

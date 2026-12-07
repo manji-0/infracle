@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn the_lasso_the_search_finds_passes_its_own_check() {
-        let found = find_lasso(&explore(&WITNESS, 99), &goal).unwrap();
+        let found = find_lasso(&explore(&WITNESS, 99, &crate::stop::Stop::never()), &goal).unwrap();
         assert_eq!(check_lasso(&WITNESS, &found, &goal), Ok(()));
     }
 

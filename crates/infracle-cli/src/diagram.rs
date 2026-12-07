@@ -1,6 +1,7 @@
 //! `infracle diagram` (docs/diagram.md).
 
-use crate::{load, render};
+use crate::load;
+use infracle_core::render;
 use infracle_core::Checked;
 use infracle_emit::View;
 use std::path::Path;

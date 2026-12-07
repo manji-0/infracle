@@ -1,6 +1,7 @@
 //! `infracle import terraform` and `infracle drift` (docs/terraform.md).
 
-use crate::{load, render, tfstate};
+use crate::{load, tfstate};
+use infracle_core::render;
 use infracle_core::terraform::{self, State};
 use infracle_core::{Checked, Diagnostic, Severity};
 use std::fs;
