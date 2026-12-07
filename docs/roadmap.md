@@ -36,6 +36,7 @@
 | P17 | 既存のサンプルをネットワークの層で書き換える (N3) | N1 | `samples/network/`, `docs/network.md` |
 | P18 | 言語サーバーから分析を呼ぶ | P5 | `crates/infracle-lsp/`, `docs/lsp.md` |
 | P19 | アーキテクチャの図 | P5, N3 | `crates/infracle-emit/`, `crates/infracle-cli/tests/`, `docs/diagram.md`, `samples/metrics/shop-routed.infra` |
+| P20 | Terraform と付き合う流れ (生成し直しても手の変更が残る置き方、CI での検査) | T1, B1 | `crates/infracle-cli/src/terraform.rs`, `docs/terraform-flow.md`, `samples/terraform-flow/` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -214,6 +215,17 @@ pub enum Gate {
 
 - [x] 設計: [diagram.md のアーキテクチャの図](./diagram.md#アーキテクチャの図)
 - [x] 実装: `infracle diagram --view architecture`
+
+## P20 Terraform と付き合う流れ
+
+<!-- constrained-by ./terraform-flow.md -->
+
+生成は 1 度きりで、そのあとは `drift` の診断を読んで生成したファイルを手で直す、という手順を改めます。手の変更を、`generated.infra` の変種の `intent.infra` に置き、`generated.infra` は構成が変わるたびに丸ごと書き直します。
+
+- [x] 準備: 試作で、生成し直したときに手の変更がどうなるかを確かめた。`override` したリソースが変われば `drift` が、消えれば `check` が、どちらも `intent.infra` の位置で出す。新しい構文は要らない
+- [x] 設計: [terraform-flow.md](./terraform-flow.md)
+- [x] 変更: `import terraform` の `-` (標準入力)、`-o`、`--check`。`drift` の `-`。サンプル `samples/terraform-flow/`
+- [x] 検証: `crates/infracle-cli/tests/terraform_flow.rs` が、設計の「生成し直しで起きること」の 5 行とコマンドの契約を確かめる。`-o` を使わない `import` と、`drift` の出力は変わらない
 
 ## P6 プロファイルと組み込みプリセット
 

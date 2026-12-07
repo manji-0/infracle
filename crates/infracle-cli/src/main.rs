@@ -64,7 +64,7 @@ enum Command {
     Drift {
         /// A `.infra` file, or a directory whose `.infra` files form one model.
         model: PathBuf,
-        /// The JSON `terraform show -json` writes for a state.
+        /// The JSON `terraform show -json` writes for a state; `-` reads standard input.
         state: PathBuf,
     },
     /// Run the language server on the standard input and output.
@@ -82,8 +82,15 @@ enum ImportFrom {
     /// placement, networks, routes and redundancy. No figure, service or flow: those are not in
     /// a state.
     Terraform {
-        /// The JSON `terraform show -json` writes for a state.
+        /// The JSON `terraform show -json` writes for a state; `-` reads standard input.
         state: PathBuf,
+        /// Write the model to this file instead of standard output, and only if it was
+        /// generated whole. A file there must be one this command wrote.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Write nothing; exit 1 when the model differs from the file of `--output`.
+        #[arg(long, requires = "output")]
+        check: bool,
     },
 }
 
@@ -150,8 +157,20 @@ fn main() -> ExitCode {
         Command::Presets { module } => return presets(module.as_deref()),
         Command::Lsp => return lsp(),
         Command::Import {
-            from: ImportFrom::Terraform { state },
-        } => return terraform::import(&state),
+            from:
+                ImportFrom::Terraform {
+                    state,
+                    output,
+                    check,
+                },
+        } => {
+            let to = match (output, check) {
+                (None, _) => terraform::To::Stdout,
+                (Some(file), false) => terraform::To::File(file),
+                (Some(file), true) => terraform::To::Check(file),
+            };
+            return terraform::import(&state, to);
+        }
         Command::Drift { model, state } => return terraform::drift(&model, &state),
         Command::Diagram { model, view } => {
             return diagram::run(

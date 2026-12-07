@@ -33,17 +33,16 @@ state では、すべての参照が ID の値で入っています。ID で結�
 
 | コマンド | 入力 | 出力 |
 |---|---|---|
-| `infracle import terraform STATE_JSON` | `terraform show -json` の出力 | 生成した `.infra` を標準出力へ |
+| `infracle import terraform STATE_JSON [-o FILE [--check]]` | `terraform show -json` の出力。`-` なら標準入力 | 生成した `.infra` を標準出力か `FILE` へ。`--check` は `FILE` と比べるだけ |
 | `infracle drift MODEL STATE_JSON` | モデルのファイルかディレクトリと、state の JSON | 食い違いの診断。なければ終了コード 0、あれば 1 |
 
-使い方は次の流れです。
+使い方の流れ、モデルを置く形、CI での検査は [terraform-flow.md](./terraform-flow.md) が定めます。要点は次のとおりです。
 
-1. `terraform show -json > state.json` で state を書き出します。
-2. `infracle import terraform state.json > model/generated.infra` で骨組みを生成します。
-3. 同じディレクトリに手で別のファイルを書きます。数値 (`mtbf`、`estimate` など)、サービス、接続、シナリオ、検査を書きます。生成したファイルも、自由に直して構いません。
-4. 構成を変えるたびに `infracle drift model state.json` を実行します。食い違いがあれば、モデルを直します。
+1. `terraform show -json | infracle import terraform - -o model/generated.infra` で生成します。
+2. 手で書くものは、`extends "./generated.infra"` で始まる `model/intent.infra` に書きます。数値 (`mtbf`、`estimate` など)、サービス、接続、シナリオ、検査です。生成した宣言を変えるときは、`override` と `delete` で書きます。`generated.infra` は直しません。
+3. 構成を変えるたびに、1 のコマンドで `generated.infra` を書き直します。手の変更は `intent.infra` にあるので残ります。`infracle drift model/intent.infra` が、`intent.infra` の `override` が state と合わないところを出します。
 
-生成は 1 度きりの骨組みです。再生成で手の変更を上書きしないよう、生成し直すのではなく、食い違いの検査で追従させます。
+この形を決める前は、生成は 1 度きりの骨組みで、そのあとは `drift` の診断を読んで、生成したファイルを手で直していました。手の変更を別のファイルに置けば、生成し直しても失わないので、この手順を改めました ([terraform-flow.md](./terraform-flow.md#問い))。
 
 ## 言語への追加
 
@@ -185,7 +184,7 @@ ToDbA  app (1a) → DB standby
 
 **生成**
 
-- 対応表の「`Network`」「`Component`」は、上の表の組み込みの型で書きます。`label` は、アドレスをそのまま (エスケープして) 書きます。人が読む名前に直して構いません。`drift` は `label` を読みません。
+- 対応表の「`Network`」「`Component`」は、上の表の組み込みの型で書きます。`label` は、アドレスをそのまま (エスケープして) 書きます。人が読む名前にするときは、`intent.infra` の `override` で書きます ([terraform-flow.md](./terraform-flow.md#置き方))。`drift` は `label` を読みません。
 - `RdsMultiAz` には、型が検査に要る `switchover: 120s` と `replication: "sync"` を書きます。state にない値で、AWS が文書にしているフェイルオーバーの 60 から 120 秒と、同期の複製に合わせました。120 秒は典型の値で、上限ではありません。`meetsRto` はこれを上限として読むので、生成は `// note:` で、信頼できる上限に書き換えるよう促します。「数値を作らない」の対象の `mtbf`、`mttr`、`estimate`、`sla` とは別で、`drift` は読みません。
 - Multi-AZ の RDS のスタンバイのゾーンは、サブネットグループのゾーンのうち、プライマリでないものがちょうど 1 つのときだけ書きます。0 個でも 2 個以上でも、スタンバイの `in` は書かず `// note:` に残します。メンバーの名前は、ロールの名前に `Primary` と `Standby` を付けたものです。
 - 経路は、経路表の `route` ブロックと、別のリソースの `aws_route` の両方から読みます。ターゲットは `gateway_id`、`nat_gateway_id`、`transit_gateway_id`、`vpc_peering_connection_id`、`network_interface_id` を見て、インターネットゲートウェイと NAT ゲートウェイだけを写します。ほかのターゲットは `// note:` に「not modeled yet」と残します。宛先が `0.0.0.0/0` でないもの (IPv6 の `::/0` を含む) と、2 つ目の `0.0.0.0/0` も `// note:` に残します。
@@ -674,4 +673,4 @@ Cloudflare のリソース (`cloudflare_*`) の生成と食い違いの検査は
 - HCL の読み込みと式の評価。Terraform 自身が評価した state を読みます。
 - Auto Scaling グループのインスタンス、ECS のタスクなど、state にない実行時の実体。
 - セキュリティグループ、ネットワーク ACL ([network.md](./network.md#範囲に入れないもの) と同じ)。
-- 生成し直したときの、手の変更とのマージ。`drift` で追従させます。
+- 生成し直したときの、手の変更との行単位のマージ。手の変更は `intent.infra` に置き、`generated.infra` は丸ごと書き直します ([terraform-flow.md](./terraform-flow.md#置き方))。

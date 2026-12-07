@@ -85,6 +85,7 @@ target/release/infracle --help
 | [degraded.md](./docs/degraded.md)、[metrics.md](./docs/metrics.md) | 縮退、影響範囲と重要度、停止の頻度と長さ |
 | [rto.md](./docs/rto.md)、[rpo.md](./docs/rpo.md)、[corruption.md](./docs/corruption.md) | RTO、RPO、論理的な破損 |
 | [network.md](./docs/network.md)、[compromise.md](./docs/compromise.md) | ネットワークの層と侵害耐性 |
+| [terraform-flow.md](./docs/terraform-flow.md) | Terraform の構成にモデルを追従させる手順と CI での検査 |
 | [terraform.md](./docs/terraform.md)、[cloudflare.md](./docs/cloudflare.md) | Terraform からの生成と食い違いの検査 |
 | [presets.md](./docs/presets.md)、[import.md](./docs/import.md)、[variants.md](./docs/variants.md) | 組み込みモジュール、利用者のモジュール、変種 |
 | [formal.md](./docs/formal.md) | Lean 4 による証明と、実装との対応 |

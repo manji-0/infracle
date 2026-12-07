@@ -1,0 +1,24 @@
+// expect: tolerates(PayA, 1) unmet; survives(PayA, LoseAz1) unmet; survives(UserIn, LoseAz1) met
+extends "./generated.infra"
+
+// The hand-written half of a model that follows a Terraform state, laid out as
+// docs/terraform-flow.md describes: generated.infra is what
+// `infracle import terraform prototype/terraform/shop.tfstate.json -o samples/terraform-flow/generated.infra`
+// writes, and is written again whenever the state changes. Every hand edit lives here.
+
+// A figure the state does not hold, on a generated declaration: the override restates the body.
+override const InstanceAppA: Ec2Instance = { label: "app (1a)", in: ApNortheast1a,
+  attaches: [SubnetPrivateA], fulfils: [LbTargetGroupApp], estimate: 99.9,
+  terraform: "aws_instance.app[\"a\"]" }
+
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+  attaches: [Internet] }
+
+const UserIn: Flow = { label: "利用者 → ALB", from: Internet, to: LbAlb }
+const PayA: Flow = { label: "app (1a) → 決済", from: InstanceAppA, to: PayGw }
+
+const LoseAz1: Scenario = { label: "1a 全断", fails: [ApNortheast1a] }
+
+tolerates(PayA, 1)
+survives(PayA, LoseAz1)
+survives(UserIn, LoseAz1)

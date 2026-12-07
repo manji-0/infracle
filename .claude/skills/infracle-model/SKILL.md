@@ -150,15 +150,18 @@ infracle verify --basis sla model.infra
 ## Terraform の state から始める
 
 ```sh
-terraform show -json > state.json
-infracle import terraform state.json > generated.infra
+mkdir -p model
+terraform show -json | infracle import terraform - -o model/generated.infra
 ```
 
-- 生成されるのは骨組みです。state には数値、サービス、接続、シナリオがないので、それらは手で `intent.infra` に書きます。`generated.infra` と `intent.infra` を同じディレクトリに置き、`MODEL` ファイルを足して、ディレクトリを渡します。手本は `samples/terraform/` です。
-- `generated.infra` は直接編集しません。state が変わったら作り直せるよう、手で書く分は `intent.infra` に分けます。
+- 生成されるのは骨組みです。state には数値、サービス、接続、シナリオがないので、それらは手で `model/intent.infra` に書きます。1 行目は `extends "./generated.infra"` です。`MODEL` ファイルは置かず、コマンドには `model/intent.infra` を渡します。手本は `samples/terraform-flow/`、流れの全体は `docs/terraform-flow.md` です。
+- `generated.infra` は直接編集しません。生成した宣言に数値を足すなど、変えるときは `intent.infra` に `override const X: T = { ... }` で本体を丸ごと書き直します。生成した宣言の `delete X` は使いません。取り除いたリソースを `drift` が `DriftUnmodeled` として出し続け、CI が落ちるからです。
+- state が変わったら、同じコマンドで `generated.infra` を書き直します。手の変更は `intent.infra` にあるので残ります。そのあと `infracle check model/intent.infra` と `infracle drift model/intent.infra -` (state は標準入力) を実行します。`override` が古くなれば、`drift` が `intent.infra` の位置で出します。
+- state はディスクに書かず、標準入力で渡します。秘密を含むからです。
+- `-o` は、生成が成功したときだけ書きます。`> generated.infra` で受けると、失敗したときにファイルが空になるので使いません。
+- CI での検査は、`import terraform <state> -o model/generated.infra --check` (生成し直すと変わるなら 1)、`drift`、`verify` の 3 つです。
 - 末尾の `// note:` と `// not modeled:` の行は、写さなかったものです。利用者に伝えます。
 - 対応するリソースは `docs/terraform.md` (AWS、GCP) と `docs/cloudflare.md` にあります。
-- 手で書いたモデルの宣言に `terraform: "aws_subnet.private[\"a\"]"` のようにアドレスを書くと、`infracle drift model/ state.json` が、モデルと state の食い違いを出します。
 
 ## そのほかのコマンド
 

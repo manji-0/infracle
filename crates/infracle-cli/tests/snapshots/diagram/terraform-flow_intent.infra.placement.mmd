@@ -1,0 +1,37 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      SubnetPrivateA{{"SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"}}
+      SubnetPublicA{{"SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"}}
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+      InstanceAppA["InstanceAppA<br/>app (1a)"]
+      DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      SubnetPrivateC{{"SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"}}
+      SubnetPublicC{{"SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"}}
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+      InstanceAppC["InstanceAppC<br/>aws_instance.app[#quot;c#quot;]"]
+      DbInstanceOrdersStandby["DbInstanceOrdersStandby<br/>aws_db_instance.orders (standby)"]
+    end
+    VpcShop{{"VpcShop<br/>aws_vpc.shop"}}
+    InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+    VpnConnectionOnprem[/"VpnConnectionOnprem<br/>aws_vpn_connection.onprem"/]
+    LbAlb["LbAlb<br/>aws_lb.alb"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  VpnGatewayVgw{{"VpnGatewayVgw<br/>aws_vpn_gateway.vgw"}}
+  Cidr192_168_0_0_16{{"Cidr192_168_0_0_16<br/>192.168.0.0/16"}}
+  CustomerGatewayOnprem{{"CustomerGatewayOnprem<br/>aws_customer_gateway.onprem"}}
+  LbTargetGroupApp(["LbTargetGroupApp<br/>aws_lb_target_group.app<br/>1 of 2"])
+  DbInstanceOrders(["DbInstanceOrders<br/>aws_db_instance.orders<br/>failover, 1 of 2"])
+  PayGw["PayGw<br/>payment gateway"]
+  UserIn>"UserIn<br/>利用者 → ALB"]
+  PayA>"PayA<br/>app (1a) → 決済"]
+  InstanceAppA --> LbTargetGroupApp
+  InstanceAppC --> LbTargetGroupApp
+  DbInstanceOrdersPrimary -->|primary| DbInstanceOrders
+  DbInstanceOrdersStandby --> DbInstanceOrders
+  classDef spof stroke:#c00,stroke-width:3px
