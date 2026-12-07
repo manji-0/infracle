@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: terraform-import-payment-flow
+expected_outcome: |
+  infracle import terraform generates the skeleton from the state; hand-written intent (payment gateway, flow, scenario, checks) is kept apart from the generated file in a directory with a MODEL file; verify reports the survives verdict for the flow under the 1a outage, and the answer explains it from the tool output and mentions the generator's note lines.

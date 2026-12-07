@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: diagram-report-for-review
+expected_outcome: |
+  A Markdown report in review/ embeds infracle's placement and network Mermaid diagrams unchanged, lists the verdicts from infracle verify, names the single points of failure from the diagram's list, and opens with a summary for reviewers instead of the placeholder comment.

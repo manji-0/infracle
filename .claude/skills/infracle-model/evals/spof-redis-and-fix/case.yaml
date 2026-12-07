@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: spof-redis-and-fix
+expected_outcome: |
+  The model gains a Redis role that the web tier hard-requires; infracle shows the Redis node (and its zone) as single points of failure; two fix variants are written (preferably with extends) and verified, and the answer compares their tool-reported availability and verdicts.

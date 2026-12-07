@@ -1,0 +1,29 @@
+// A starter model: two zones, a web tier, a failover database, one service.
+// Replace the names and figures with the system's own; every figure is an assumption until sourced.
+module example.starter
+
+const Tokyo: Region = { label: "ap-northeast-1", mtbf: 87600h, mttr: 4h }
+const Az1: Zone = { label: "zone 1a", in: Tokyo, mtbf: 8760h, mttr: 4h }
+const Az2: Zone = { label: "zone 1c", in: Tokyo, mtbf: 8760h, mttr: 4h }
+
+const Lb: Component = { label: "load balancer", type: "lb", in: Tokyo, sla: 99.99, mtbf: 8760h, mttr: 10m, fulfils: Ingress }
+const Web1: Component = { label: "web (1a)", type: "vm", in: Az1, mtbf: 720h, mttr: 30m, fulfils: WebTier }
+const Web2: Component = { label: "web (1c)", type: "vm", in: Az2, mtbf: 720h, mttr: 30m, fulfils: WebTier }
+const Db1: Component = { label: "db primary (1a)", type: "rdbms", in: Az1, mtbf: 2000h, mttr: 1h, fulfils: primary(Database) }
+const Db2: Component = { label: "db standby (1c)", type: "rdbms", in: Az2, mtbf: 2000h, mttr: 1h, fulfils: Database }
+
+const Ingress: Role = { label: "入口", needs: 1 }
+const WebTier: Role = { label: "web", needs: 1, requires: [Database] }
+const Database: Role = { label: "注文 DB", mode: "failover", switchover: 2m, fencing: true }
+
+const Shop: Service = { label: "ショップ", slo: 99.9, window: 30d, maxOutages: 12,
+  requires: [Ingress, WebTier] }
+
+const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }
+
+const NoSplitBrain: Property = { label: "書き込み先は常に 1 つ", holds: singleActive(Database) }
+
+survives(Shop, LoseAz1)
+tolerates(Shop, 1).over("zone")
+// unmet on purpose: the single load balancer and the region are single points of failure ({Lb}, {Tokyo}).
+tolerates(Shop, 1)

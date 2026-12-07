@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: slo-for-alb-ec2-rds
+expected_outcome: |
+  A model of the described system is written, passes infracle check, and infracle verify gives the SLO verdict for 99.95% over 30d; the answer quotes the tool's availability and verdict and states which inputs were assumed.
