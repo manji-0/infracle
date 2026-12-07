@@ -106,7 +106,7 @@ const SubnetPrivateA: Network = { label: "private (1a)", in: ApNortheast1a, part
 - **関連付けのないサブネット:** VPC のメインの経路表は、Terraform が管理しなければ state にありません。そのサブネットには `routes` を書かず、`// note:` に残します。
 - **スタンバイのゾーン:** state には、Multi-AZ の RDS のスタンバイのゾーンがありません。サブネットグループのゾーンが 2 つなら、プライマリでない方をスタンバイのゾーンにします。3 つ以上なら、スタンバイの `in` を書かず、`// note:` に残します。
 - **RDS のメンバーの `attaches`:** 自分のゾーンのサブネットだけにします。両方のサブネットにつなぐと、スタンバイへの接続が始点のサブネットの中で完結し、ゾーン 1c の故障が見えなくなります。試作で実際にこの誤りが出たので、規則にしました。
-- **ターゲットグループ:** ロードバランサーが振り分けるインスタンスの集まりを、ロールにします。Auto Scaling が作るインスタンスは state にないので、そのグループのメンバーは空になり、`EmptyRole` の診断で気づけます。
+- **ターゲットグループ:** ロードバランサーが振り分けるインスタンスの集まりを、ロールにします。Auto Scaling が作るインスタンスは state にないので、そのグループのメンバーは空になり、`RoleUnderfilled` の診断で気づけます。
 - **`Internet`:** インターネットゲートウェイがあれば、ネットワーク `Internet` を 1 つ作ります。数値は書きません。数値のないネットワークは、自分だけでは止まらないものとして数えます ([network.md](./network.md#言語への追加))。インターネットの稼働率を数えたければ、`estimate` を書き足します。
 - **数値を作らない:** `mtbf`、`mttr`、`estimate`、`sla` は生成しません。`sla` は、組み込みの型を使えば型から入ります。
 - **名前:** アドレスから作ります。`aws_subnet.private["a"]` は `SubnetPrivateA` です。モジュールの名前は前に付けます。重なれば、末尾に番号を付けます。
@@ -658,13 +658,44 @@ T1 と T2 の生成と `drift` は、AWS だけを前提にした所がありま
 - 接続の `label` は、「T3 の例」の表の 1 列目と同じにしました。テストは表を読み、`label` で接続を引いて、道と最小カットセットを比べます。
 - 試作の出力との比較は、T2 と同じ項目で行い、`scope` を除きます。`// note:` は、順も含めて試作と同じです。`scripts/gen-oracle.sh` は `gcp_import.py` を `-I` で動かします。同じディレクトリから何も読まないためです。
 
+## 入口と転送先
+
+<!-- constrained-by ./compromise.md#s2a-aws-からの生成 -->
+<!-- constrained-by ./compromise.md#s2b-gcp-からの生成 -->
+<!-- constrained-by ./terraform-flow.md#置き方 -->
+
+**問題:** S2a と S2b で、ロードバランサーは転送先のロールを `forwardsTo` に持ちます。`forwardsTo` は侵害の道だけに使う項目で、可用性の計算は読みません。このため、生成したロードバランサーは、転送先が全部止まっても止まりません。12 の構成で試したところ ([patterns/README.md](../prototype/terraform/patterns/README.md))、ロードバランサーを使う構成のすべてで、手で `requires` を書かないと判定が実際より強く出ました。たとえば `gcp-global-lb-2region` では、データベースのある東京リージョンを失っても `survives(Shop, LoseTokyo)` が `met` になります。手で書いた構成は、どれも同じ形で直していました。ロードバランサーを `override` して `requires` に転送先を足し、サービスが依存するためのロールを 1 つ足して、それを `fulfils` に書く形です。
+
+**規則:** `forwardsTo` を持つロードバランサー (`aws_lb`、`google_compute_forwarding_rule`、`google_compute_global_forwarding_rule`。モジュールの中のものも含む) の宣言に、次の 2 つを足します。
+
+| 足すもの | 書き方 |
+|---|---|
+| 転送先への依存 | `requires` に、`forwardsTo` と同じロールを同じ順で書く。項目は `forwardsTo`、`keepsSource`、`passthrough` の後、`fulfils` の前 |
+| 入口のロール | 宣言のすぐ後の行に `const <名前>Entry: Role = { label: "<アドレス> (entry)", needs: 1 }`。ロードバランサーの `fulfils` の末尾にこのロールを足す。`fulfils` がなければ、`terraform` の前に `fulfils: [<名前>Entry]` を書く。名前が重なれば、ほかの宣言と同じく末尾に番号を付ける |
+
+サービスは、入口のロールに依存します。
+
+```ts
+// intent.infra
+const Shop: Service = { label: "shop", slo: 99.95, requires: [UserIn, GlobalForwardingRuleWebEntry] }
+```
+
+- **転送先が複数:** URL マップやリスナーの規則で、ホストやパスごとに転送先を分けるロードバランサーです。どの要求がどの転送先に行くかは、サービスの側の事情で、state からは分かりません。生成器はすべての転送先を `requires` に書きます。判定は弱い側に倒れ、実際より強くは出ません。その旨の `// note: <アドレス>: ...` を、ほかのすべての `// note:` の後、`// not modeled:` の前に書きます。一部の転送先だけに依存させたいときは、`intent.infra` で `override` します。
+- **入口のロールを作る理由:** サービスの `requires` は、ロールと接続だけを受けます。ロードバランサーは部品なので、サービスが直接は依存できません。入口のロールがないと、手で書く側は、依存するためだけにロードバランサーを `override` することになります。`override` は宣言を丸ごと書き直すので、生成し直すたびに、写した値の変化を手で追うことになります。
+- **依存を部品に置く理由:** ロールに `requires` を置く形 (`<名前>Entry: Role = { needs: 1, requires: [...] }`) も考えました。こちらは採りません。ロードバランサーを `override` して `fulfils: [primary(Web)]` のような手書きのロールに入れたとき、そのロールは転送先に依存しなくなるためです (`aws-multiregion-dr` がこの形です)。部品に置けば、部品がどのロールを果たしても、転送先への依存が付いて回ります。
+- **Cloudflare のゾーン:** 対象にしません。ゾーンの `forwardsTo` は、DNS の記録とロードバランサーのロールです。それらのロールは、すでにゾーンの入口のロールに `requires` を持ちます ([cloudflare.md](./cloudflare.md#c2-terraform-からの生成))。Cloudflare の後ろの AWS や GCP のロードバランサーは、この規則で転送先に依存します。Cloudflare のロールの依存は、その部品を通して付きます。
+- **`override` との関係:** ロードバランサーを `override` するなら、生成した `requires` と `fulfils: [<名前>Entry]` も書き写します。書き写さないと、入口のロールのメンバーがなくなり、`check` が `RoleUnderfilled` で止まります。黙って判定が強く出るより、止まる方を選びました。
+- **`drift`:** 変わりません。`requires` と `fulfils` は、[食い違いの検査](#食い違いの検査)で比べない項目です。入口のロールは `terraform` を持たないので、比べる宣言になりません。
+- **残る限界:** サービスが接続 (`UserIn: Flow = { from: Internet, to: <ロードバランサー> }`) だけに依存し、入口のロールに依存しないと、判定は今も強く出ます。接続の可用性は、経路の上の部品が止まるかどうかだけを見て、その部品の `requires` を見ないためです。この意味は言語の全体に関わるので、この段では変えません。
+
 ## 段階
 
 1. **T1 (実装済み):** 上の対応表、`import terraform`、`drift`、`terraform` の項目、文字列のエスケープ。
 2. **T2 ハイブリッド接続と VPC 間 (実装済み):** [上の節](#t2-ハイブリッド接続と-vpc-間)。VPN ゲートウェイ、Site-to-Site VPN、Direct Connect、VPC ピアリング、Transit Gateway と、宛先の CIDR をネットワークに対応させる規則、項目 `cidr`。Transit Gateway で終わる VPN と専用線、Transit Gateway の独自の経路表は、T2 の後に回します。
 3. **T3 GCP (実装済み):** [上の節](#t3-gcp)。VPC ネットワーク、サブネット、Cloud NAT、インスタンス、バックエンドサービス、ロードバランサー、Cloud SQL。
-4. **T3b GCP のハイブリッド接続:** HA VPN、Classic VPN、Cloud Interconnect、VPC ネットワークピアリング、Cloud Router の BGP。
-5. **T4 `plan` の読み込み:** 式を評価せずに参照を確定できる場合 (添字のない参照、`count.index` と `each.key` だけの添字) に限って、適用前の構成も読みます。確定できない参照はエラーにします。
+4. **入口と転送先 (P21、実装済み):** [上の節](#入口と転送先)。ロードバランサーと転送ルールの `requires` と入口のロール。T1 から T3 のどれにも重ねて当たります。
+5. **T3b GCP のハイブリッド接続:** HA VPN、Classic VPN、Cloud Interconnect、VPC ネットワークピアリング、Cloud Router の BGP。
+6. **T4 `plan` の読み込み:** 式を評価せずに参照を確定できる場合 (添字のない参照、`count.index` と `each.key` だけの添字) に限って、適用前の構成も読みます。確定できない参照はエラーにします。
 
 Cloudflare のリソース (`cloudflare_*`) の生成と食い違いの検査は、[cloudflare.md](./cloudflare.md#c2-terraform-からの生成) が定めます (C2、実装済み)。生成するファイルの `import` の行は、`aws`、`gcp`、`cloudflare` の順です。
 

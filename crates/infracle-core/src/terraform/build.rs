@@ -86,6 +86,9 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
     // The topics, services and functions of Google Cloud, and who may publish (S3c), after
     // S3b: their declarations and notes follow its.
     pubsub::run(&mut pass)?;
+    // The entry of each load balancer and its dependency on what it forwards to, once every
+    // `forwardsTo` and `fulfils` is written; its notes follow every other.
+    pass.entries();
     Ok(pass.finish(state))
 }
 
@@ -95,6 +98,13 @@ pub struct Ids<'a> {
     by_id: HashMap<&'a str, &'a Resource>,
     by_type: HashMap<&'a str, Vec<&'a Resource>>,
 }
+
+/// The resources whose declarations get an entry when they forward somewhere.
+const ENTRY_TYPES: [&str; 3] = [
+    "aws_lb",
+    "google_compute_forwarding_rule",
+    "google_compute_global_forwarding_rule",
+];
 
 /// The front of a Google Cloud reference that is a URL: `https://www.googleapis.com/compute/v1/`.
 const COMPUTE_URL: &str = "https://www.googleapis.com/compute/";
@@ -213,6 +223,8 @@ pub struct Pass<'a> {
     channels: Vec<Decl>,
     /// The notes of S3b, then those of S3c, written after those of the security.
     channel_notes: Vec<String>,
+    /// The notes of the entries of the load balancers, written after every other.
+    entry_notes: Vec<String>,
     /// The declarations whose `guardedBy` `drift` compares, and the load balancers and
     /// forwarding rules whose `forwardsTo`, `keepsSource` and `passthrough` it compares.
     guarded: BTreeSet<Address>,
@@ -251,6 +263,7 @@ impl<'a> Pass<'a> {
             security_notes: Vec::new(),
             channels: Vec::new(),
             channel_notes: Vec::new(),
+            entry_notes: Vec::new(),
             guarded: BTreeSet::new(),
             relays: BTreeSet::new(),
         }
@@ -617,6 +630,81 @@ impl<'a> Pass<'a> {
         name
     }
 
+    /// Gives each load balancer and forwarding rule that forwards somewhere `requires` on the
+    /// roles it forwards to, and a role of its own, its entry, declared on the line after it
+    /// (docs/terraform.md, 入口と転送先). A Cloudflare zone is not one: the roles it forwards to
+    /// already require its edge.
+    fn entries(&mut self) {
+        let relays: BTreeSet<&Address> = self
+            .ids
+            .of_types(&ENTRY_TYPES)
+            .into_iter()
+            .map(|r| &r.address)
+            .collect();
+        let decls = std::mem::take(&mut self.decls);
+        for mut decl in decls {
+            let address = match &decl.identity {
+                Identity::Resource(a) if relays.contains(a) => a.clone(),
+                _ => {
+                    self.decls.push(decl);
+                    continue;
+                }
+            };
+            let Some(roles) = decl.fields.iter().find_map(|f| match f {
+                Field::ForwardsTo(roles) if !roles.is_empty() => Some(roles.clone()),
+                _ => None,
+            }) else {
+                self.decls.push(decl);
+                continue;
+            };
+            // After the fields of the relay (docs/compromise.md, S2a, 並び).
+            let at = 1 + decl
+                .fields
+                .iter()
+                .rposition(|f| {
+                    matches!(
+                        f,
+                        Field::ForwardsTo(_) | Field::KeepsSource | Field::Passthrough
+                    )
+                })
+                .expect("the relay has forwardsTo");
+            let requires = roles.iter().cloned().map(Identity::Resource).collect();
+            decl.fields.insert(at, Field::Requires(requires));
+            let entry = Fulfil {
+                role: Identity::Entry(address.clone()),
+                primary: false,
+            };
+            match decl.fields.iter_mut().find_map(|f| match f {
+                Field::Fulfils(roles) => Some(roles),
+                _ => None,
+            }) {
+                Some(fulfils) => fulfils.push(entry),
+                None => decl.fields.push(Field::Fulfils(vec![entry])),
+            }
+            if roles.len() > 1 {
+                let listed: Vec<&str> = roles
+                    .iter()
+                    .map(|r| self.named.get(r).map_or(r.as_str(), |n| n.as_str()))
+                    .collect();
+                self.entry_notes.push(format!(
+                    "{address}: it forwards to {}, and which of them a request needs is not in \
+                     the state; it requires all of them, so override it to require only those a \
+                     service needs",
+                    listed.join(", ")
+                ));
+            }
+            let name = self.names.claim(format!("{}Entry", decl.name.as_str()));
+            self.decls.push(decl);
+            self.decls.push(Decl {
+                name,
+                ty: Ty::Role,
+                label: format!("{address} (entry)"),
+                identity: Identity::Entry(address),
+                fields: vec![Field::Needs(1)],
+            });
+        }
+    }
+
     /// Claims a name for a declaration that is made later.
     pub(super) fn claim(&mut self, base: String) -> DeclName {
         self.names.claim(base)
@@ -763,6 +851,7 @@ impl<'a> Pass<'a> {
             })
             .chain(self.security_notes)
             .chain(self.channel_notes)
+            .chain(self.entry_notes)
             .collect();
         Skeleton {
             decls: head,

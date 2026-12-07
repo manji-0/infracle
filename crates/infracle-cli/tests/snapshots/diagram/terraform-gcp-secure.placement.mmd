@@ -31,6 +31,9 @@ flowchart TB
   RegionBackendServiceAdmin(["RegionBackendServiceAdmin<br/>google_compute_region_backend_service.admin<br/>1 of 1"])
   RegionBackendServiceBatch(["RegionBackendServiceBatch<br/>google_compute_region_backend_service.batch<br/>1 of 1"])
   GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
+  GlobalForwardingRuleAppEntry(["GlobalForwardingRuleAppEntry<br/>google_compute_global_forwarding_rule.app (entry)<br/>1 of 1"])
+  ForwardingRuleAdminEntry(["ForwardingRuleAdminEntry<br/>google_compute_forwarding_rule.admin (entry)<br/>1 of 1"])
+  ForwardingRuleBatchEntry(["ForwardingRuleBatchEntry<br/>google_compute_forwarding_rule.batch (entry)<br/>1 of 1"])
   SqlDatabaseInstanceOrders(["SqlDatabaseInstanceOrders<br/>google_sql_database_instance.orders<br/>failover, 1 of 2"])
   External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
   InstanceAppA --> BackendServiceApp
@@ -38,6 +41,13 @@ flowchart TB
   InstanceReports --> BackendServiceReports
   InstanceReports --> RegionBackendServiceAdmin
   BatchA --> RegionBackendServiceBatch
+  GlobalForwardingRuleApp --> GlobalForwardingRuleAppEntry
+  ForwardingRuleAdmin --> ForwardingRuleAdminEntry
+  ForwardingRuleBatch --> ForwardingRuleBatchEntry
   SqlDatabaseInstanceOrdersPrimary -->|primary| SqlDatabaseInstanceOrders
   SqlDatabaseInstanceOrdersStandby --> SqlDatabaseInstanceOrders
+  GlobalForwardingRuleApp --> BackendServiceApp
+  GlobalForwardingRuleApp --> BackendServiceReports
+  ForwardingRuleAdmin --> RegionBackendServiceAdmin
+  ForwardingRuleBatch --> RegionBackendServiceBatch
   classDef spof stroke:#c00,stroke-width:3px

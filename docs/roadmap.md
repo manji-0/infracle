@@ -37,6 +37,7 @@
 | P18 | 言語サーバーから分析を呼ぶ | P5 | `crates/infracle-lsp/`, `docs/lsp.md` |
 | P19 | アーキテクチャの図 | P5, N3 | `crates/infracle-emit/`, `crates/infracle-cli/tests/`, `docs/diagram.md`, `samples/metrics/shop-routed.infra` |
 | P20 | Terraform と付き合う流れ (生成し直しても手の変更が残る置き方、CI での検査) | T1, B1 | `crates/infracle-cli/src/terraform.rs`, `docs/terraform-flow.md`, `samples/terraform-flow/` |
+| P21 | ロードバランサーの入口と転送先への依存 | S2a, S2b, P20 | `crates/infracle-core/src/terraform/`, `docs/terraform.md`, `samples/terraform*/` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -226,6 +227,18 @@ pub enum Gate {
 - [x] 設計: [terraform-flow.md](./terraform-flow.md)
 - [x] 変更: `import terraform` の `-` (標準入力)、`-o`、`--check`。`drift` の `-`。サンプル `samples/terraform-flow/`
 - [x] 検証: `crates/infracle-cli/tests/terraform_flow.rs` が、設計の「生成し直しで起きること」の 5 行とコマンドの契約を確かめる。`-o` を使わない `import` と、`drift` の出力は変わらない
+
+## P21 ロードバランサーの入口と転送先
+
+<!-- constrained-by ./terraform.md#入口と転送先 -->
+
+生成したロードバランサーは、転送先のロールを `forwardsTo` に持つだけで、転送先に依存しませんでした。このため、ロードバランサーを使う構成では、手で `requires` を書かないと判定が実際より強く出ました。12 の構成の実験 ([patterns/README.md](../prototype/terraform/patterns/README.md)) で見つかったずれのうち、最も多くの構成に当たるものです。
+
+- [x] 準備: 試作 `prototype/terraform/entry_import.py` を生成したファイルに当て、手で書いた依存と同じ判定になることを `gcp-global-lb-2region` と `gcp-cloudrun-sql` で確かめた。全サンプルで `check` の診断は変わらない
+- [x] 設計: [terraform.md の入口と転送先](./terraform.md#入口と転送先)
+- [x] 変更: 生成器が `requires` と入口のロールと `// note:` を書く。サンプルの生成したファイル、試作の期待値 (`prototype/terraform/*.expected.infra`)、`compromise.md` と `cloudflare.md` の例を書き直した
+- [x] 検証: 試作と生成器の出力が、10 のサンプルと 12 の構成でバイト単位で同じ。`scripts/gen-oracle.sh` が試作の連鎖の最後に `entry_import.py` を当て、テストがその出力と比べる。`terraform.rs` の 2 つのテストが、入口に依存するサービスが転送先を失えば止まること (`requires` を外すと落ちる) と、入口の名前の衝突を確かめる
+- [ ] 残り: サービスが接続だけに依存すると、判定は今も強く出る ([入口と転送先](./terraform.md#入口と転送先)の「残る限界」)
 
 ## P6 プロファイルと組み込みプリセット
 

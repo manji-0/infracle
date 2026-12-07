@@ -56,7 +56,7 @@
 
 | ずれ | 構成 | 再現 |
 |---|---|---|
-| ロードバランサーが転送先のロールに依存しない。手で `requires` を書かないと、バックエンドを失っても入口は生きる | `gcp-global-lb-2region`、`gcp-cloudrun-sql`、`cloudflare-front-aws`、ALB と NLB のすべて | `gcp-global-lb-2region/probe-lb-no-requires/`: `survives(Shop, LoseTokyo): met`。`requires` を書くと `unmet` |
+| **P21 で直した。** ロードバランサーが転送先のロールに依存しない。手で `requires` を書かないと、バックエンドを失っても入口は生きる。今の生成器は `requires` と入口のロール `<名前>Entry` を書く ([terraform.md の入口と転送先](../../../docs/terraform.md#入口と転送先))。この表の各構成の `generated.infra` と `intent.infra` は、直す前の出力のまま残す | `gcp-global-lb-2region`、`gcp-cloudrun-sql`、`cloudflare-front-aws`、ALB と NLB のすべて | `gcp-global-lb-2region/probe-lb-no-requires/`: `survives(Shop, LoseTokyo): met`。`requires` を書くと `unmet` |
 | Transit Gateway をゾーンの区別のない 1 つの部品にするので、ゾーンにとどまる経路が別のゾーンの NAT を通る | `aws-tgw-hub-spoke` | `probe-affinity.infra`: `survives(App1AOut, LoseNatA): met`。ゾーンごとに分けた `probe-per-zone-tgw.infra` では `unmet`。AWS の振る舞いは文書から読んだもので、測っていない |
 | Cloudflare のルートドメインの CNAME が自分のゾーンのロードバランサーを指すと、架空の外部オリジンを作る | `cloudflare-front-aws` | ルートドメインは、AWS の 2 リージョンを両方失っても生きる |
 | 写らないリソースへの依存が、判定から黙って消える。`drift` も気づかない | `aws-ecs-aurora-redis`、`gcp-cloudrun-sql` ほか | Aurora のリーダーを state から消しても、`drift` は `ok` で終了コード 0 |

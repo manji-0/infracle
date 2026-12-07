@@ -1481,8 +1481,10 @@ fn import_of_the_gcp_state_makes_the_declarations_the_prototype_makes() {
     // Three notes: the tagged route, the typical switchover, the managed group's instances.
     // Then S2b's additions (docs/compromise.md, S2b, 既存の出力), which the S2b prototype adds to
     // the T3 prototype's output: the two forwarding rules' `forwardsTo`, and a note for each
-    // instance, whose network has no firewall rule in the state.
-    assert_matches_prototype(gshop_state_path(), "gshop.gfw_import.txt", 19, 6, &[]);
+    // instance, whose network has no firewall rule in the state. Then P21's (docs/terraform.md,
+    // 入口と転送先), which its prototype adds to that: each forwarding rule's `requires` and its
+    // entry, a role of its own.
+    assert_matches_prototype(gshop_state_path(), "gshop.entry_import.txt", 21, 6, &[]);
 }
 
 /// Regenerate it with
@@ -1520,6 +1522,7 @@ fn the_gcp_declarations_are_typed_with_the_gcp_presets_and_the_global_ones_sit_n
         decl_line(&out, "GlobalForwardingRuleApp"),
         "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", \
          scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp], \
+         requires: [BackendServiceApp], fulfils: [GlobalForwardingRuleAppEntry], \
          terraform: \"google_compute_global_forwarding_rule.app\" }"
     );
     // A zone's region is its name without the last `-<letter>`; the instances have no region.
@@ -2269,5 +2272,80 @@ fn a_cloud_sql_instance_given_a_public_ip_is_a_mismatch_of_its_members() {
     assert!(
         line.contains("member attaches:") && line.contains("Internet"),
         "{line}"
+    );
+}
+
+// ---- the entry of a load balancer (docs/terraform.md, 入口と転送先) ----------------------------
+
+/// A service that requires the entry of a generated load balancer stops when everything the
+/// balancer forwards to stops, with no hand edit of the balancer: before P21, the balancer did not
+/// depend on its backend, and losing both instances left the service up.
+#[test]
+fn a_service_on_the_entry_of_a_generated_load_balancer_needs_what_it_forwards_to() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("generated.infra"),
+        import_of(&gshop_state()),
+    )
+    .unwrap();
+    let intent = dir.path().join("intent.infra");
+    std::fs::write(
+        &intent,
+        "extends \"./generated.infra\"\n\
+         \n\
+         // The managed group's instance the state does not hold (samples/terraform-gcp).\n\
+         const BatchA: Component = { label: \"batch\", type: \"vm\", in: AsiaNortheast1A,\n\
+         \x20 attaches: [SubnetworkApp], fulfils: [RegionBackendServiceBatch] }\n\
+         const App: Service = { label: \"app\", requires: [GlobalForwardingRuleAppEntry] }\n\
+         const LoseOne: Scenario = { label: \"lose app a\", fails: [InstanceAppA] }\n\
+         const LoseBoth: Scenario = { label: \"lose app a and b\", fails: [InstanceAppA, InstanceAppB] }\n\
+         \n\
+         survives(App, LoseOne)\n\
+         survives(App, LoseBoth)\n",
+    )
+    .unwrap();
+    let run = infracle(&["verify", &intent.display().to_string()]);
+    assert!(
+        run.stdout.contains("survives(App, LoseOne): met"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains("survives(App, LoseBoth): unmet"),
+        "{}",
+        run.stdout
+    );
+}
+
+/// The entry takes its name after every declaration of the state has taken its own: a forwarding
+/// rule whose own name is `<rule>Entry` keeps it, and the entry gets a number.
+#[test]
+fn an_entry_takes_a_name_no_declaration_of_the_state_has() {
+    let mut state = gshop_state();
+    let resources = state["values"]["root_module"]["resources"]
+        .as_array_mut()
+        .unwrap();
+    let mut twin = resources
+        .iter()
+        .find(|r| r["address"] == "google_compute_global_forwarding_rule.app")
+        .unwrap()
+        .clone();
+    twin["address"] = json!("google_compute_global_forwarding_rule.app_entry");
+    twin["name"] = json!("app_entry");
+    resources.push(twin);
+    let out = import_of(&state);
+    assert!(
+        decl_line(&out, "GlobalForwardingRuleAppEntry")
+            .contains("terraform: \"google_compute_global_forwarding_rule.app_entry\""),
+        "{out}"
+    );
+    assert!(
+        decl_line(&out, "GlobalForwardingRuleApp")
+            .contains("fulfils: [GlobalForwardingRuleAppEntry2]"),
+        "{out}"
+    );
+    assert_eq!(
+        decl_line(&out, "GlobalForwardingRuleAppEntry2"),
+        "const GlobalForwardingRuleAppEntry2: Role = { label: \"google_compute_global_forwarding_rule.app (entry)\", needs: 1 }"
     );
 }

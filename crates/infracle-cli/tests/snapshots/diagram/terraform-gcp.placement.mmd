@@ -23,6 +23,8 @@ flowchart TB
   BackendServiceApp(["BackendServiceApp<br/>google_compute_backend_service.app<br/>1 of 2"])
   RegionBackendServiceBatch(["RegionBackendServiceBatch<br/>google_compute_region_backend_service.batch<br/>1 of 1"])
   GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
+  GlobalForwardingRuleAppEntry(["GlobalForwardingRuleAppEntry<br/>google_compute_global_forwarding_rule.app (entry)<br/>1 of 1"])
+  ForwardingRuleBatchEntry(["ForwardingRuleBatchEntry<br/>google_compute_forwarding_rule.batch (entry)<br/>1 of 1"])
   SqlDatabaseInstanceOrders(["SqlDatabaseInstanceOrders<br/>google_sql_database_instance.orders<br/>failover, 1 of 2"])
   PayGw["PayGw<br/>payment gateway"]
   PayA>"PayA<br/>app (a、外部 IP なし) → 決済"]
@@ -35,6 +37,10 @@ flowchart TB
   InstanceAppA --> BackendServiceApp
   InstanceAppB --> BackendServiceApp
   BatchA --> RegionBackendServiceBatch
+  GlobalForwardingRuleApp --> GlobalForwardingRuleAppEntry
+  ForwardingRuleBatch --> ForwardingRuleBatchEntry
   SqlDatabaseInstanceOrdersPrimary -->|primary| SqlDatabaseInstanceOrders
   SqlDatabaseInstanceOrdersStandby --> SqlDatabaseInstanceOrders
+  GlobalForwardingRuleApp --> BackendServiceApp
+  ForwardingRuleBatch --> RegionBackendServiceBatch
   classDef spof stroke:#c00,stroke-width:3px

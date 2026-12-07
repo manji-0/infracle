@@ -36,6 +36,11 @@ flowchart LR
   PubsubTopicResults["PubsubTopicResults<br/>google_pubsub_topic.results"]
   PrincipalOpsExample["PrincipalOpsExample<br/>user:ops@example.com"]
   PrincipalSyncPartnerProject["PrincipalSyncPartnerProject<br/>serviceAccount:sync@partner-project.iam.gserviceaccount.com"]
+  GlobalForwardingRuleApp --> InstanceAppA
+  GlobalForwardingRuleApp --> InstanceAppB
+  GlobalForwardingRuleApp --> InstanceReports
+  ForwardingRuleAdmin --> InstanceReports
+  ForwardingRuleBatch --> BatchA
   SqlDatabaseInstanceOrdersPrimary -.->|replica| SqlDatabaseInstanceOrdersStandby
   classDef service fill:#1f2328,stroke:#1f2328,color:#fff
   classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000

@@ -1,6 +1,6 @@
 flowchart LR
   %% infracle diagram --view architecture
-  %% single points of failure: AsiaNortheast1 (LbToApp, PayA, ToDbStandby, ToInternalLb, ToPublicSql), CfZoneShop (Api, Www), GlobalForwardingRuleApp (Api), RouterNatNat (PayA, ToPublicSql)
+  %% single points of failure: AsiaNortheast1 (Api, LbToApp, PayA, ToDbStandby, ToInternalLb, ToPublicSql), CfZoneShop (Api, Www), GlobalForwardingRuleApp (Api), RouterNatNat (PayA, ToPublicSql)
   %% single points of failure of required flows only: none
   subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1<br/>SPOF"]
     subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
@@ -23,6 +23,9 @@ flowchart LR
   PayGw["PayGw<br/>payment gateway"]
   Www[["Www<br/>www"]]
   Api[["Api<br/>api"]]
+  GlobalForwardingRuleApp --> InstanceAppA
+  GlobalForwardingRuleApp --> InstanceAppB
+  ForwardingRuleBatch --> BatchA
   GlobalForwardingRuleApp --> CfZoneShop
   CfOriginShopAlb123ApNortheast1ElbAmazonawsCom --> CfZoneShop
   Www --> GlobalForwardingRuleApp
@@ -31,7 +34,6 @@ flowchart LR
   InstanceAppA --> RouterNatNat
   RouterNatNat --> PayGw
   InstanceBastion --> PayGw
-  GlobalForwardingRuleApp --> InstanceAppA
   InstanceAppA --> SqlDatabaseInstanceOrdersStandby
   RouterNatNat --> SqlDatabaseInstanceCache
   InstanceAppA --> ForwardingRuleBatch

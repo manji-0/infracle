@@ -32,11 +32,17 @@ flowchart TB
   CustomerGatewayOnprem{{"CustomerGatewayOnprem<br/>aws_customer_gateway.onprem"}}
   LbTargetGroupApp(["LbTargetGroupApp<br/>aws_lb_target_group.app<br/>1 of 2"])
   LbTargetGroupBatch(["LbTargetGroupBatch<br/>aws_lb_target_group.batch<br/>1 of 1"])
+  LbAlbEntry(["LbAlbEntry<br/>aws_lb.alb (entry)<br/>1 of 1"])
+  LbNlbEntry(["LbNlbEntry<br/>aws_lb.nlb (entry)<br/>1 of 1"])
   DbInstanceOrders(["DbInstanceOrders<br/>aws_db_instance.orders<br/>failover, 1 of 2"])
   External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
   InstanceAppA --> LbTargetGroupApp
   InstanceAppC --> LbTargetGroupApp
   InstanceBatch --> LbTargetGroupBatch
+  LbAlb --> LbAlbEntry
+  LbNlb --> LbNlbEntry
   DbInstanceOrdersPrimary -->|primary| DbInstanceOrders
   DbInstanceOrdersStandby --> DbInstanceOrders
+  LbAlb --> LbTargetGroupApp
+  LbNlb --> LbTargetGroupBatch
   classDef spof stroke:#c00,stroke-width:3px

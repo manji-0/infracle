@@ -27,6 +27,7 @@ Terraform 連携は、state を読んで宣言を写す生成器と、写した�
 | S2a、S2b、S2c | 侵害の道: ファイアウォールと転送先 (AWS、GCP、Cloudflare) | [compromise.md の S2a](./compromise.md#s2a-aws-からの生成)、[S2b](./compromise.md#s2b-gcp-からの生成)、[S2c](./compromise.md#s2c-cloudflare-からの生成) | 実装済み |
 | S3b、S3c | 侵害の道: キューとトピック (AWS、GCP) | [compromise.md の S3b](./compromise.md#s3b-aws-からの生成)、[S3c](./compromise.md#s3c-gcp-からの生成) | 実装済み |
 | 流れ | モデルの置き方、生成し直し、CI | この文書 | 実装済み (P20) |
+| 入口 | ロードバランサーの入口のロールと、転送先への依存 | [terraform.md の入口と転送先](./terraform.md#入口と転送先) | 実装済み (P21) |
 | T3b | GCP のハイブリッド接続 | [terraform.md の段階](./terraform.md#段階) | 未着手 |
 | T4 | 適用前の構成 (`plan`) | [terraform.md の段階](./terraform.md#段階) | 未着手 |
 

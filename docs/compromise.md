@@ -258,12 +258,15 @@ ok
 ### S2a の例
 
 <!-- constrained-by #s2a-aws-からの生成 -->
+<!-- constrained-by ./terraform.md#入口と転送先 -->
 
 [secure.tf](../prototype/terraform/secure.tf) は、shop.tf から Direct Connect を除き、3 つの形のセキュリティグループ、踏み台、レポート、メトリクス (グループを書かないので VPC の既定のグループ)、グループのない NLB の背後の batch を足した構成です。provider 6.x で認証なしに取った本物の `plan` を、[make_secure_state.py](../prototype/terraform/make_secure_state.py) が apply と refresh の後の state ([secure.tfstate.json](../prototype/terraform/secure.tfstate.json)) にします。[sg_import.py](../prototype/terraform/sg_import.py) は、今の生成の出力にこの節の規則を足す試作で、期待する出力の全体は [secure.expected.infra](../prototype/terraform/secure.expected.infra) です。セキュリティの部分は次のとおりです。
 
 ```ts
-const LbAlb: Component = { label: "aws_lb.alb", type: "lb", in: ApNortheast1, attaches: [SubnetPublicA, SubnetPublicC], guardedBy: [SecurityGroupAlb], forwardsTo: [LbTargetGroupApp], terraform: "aws_lb.alb" }
-const LbNlb: Component = { label: "aws_lb.nlb", type: "lb", in: ApNortheast1, attaches: [SubnetPublicA, SubnetPublicC], forwardsTo: [LbTargetGroupBatch], keepsSource: true, terraform: "aws_lb.nlb" }
+const LbAlb: Component = { label: "aws_lb.alb", type: "lb", in: ApNortheast1, attaches: [SubnetPublicA, SubnetPublicC], guardedBy: [SecurityGroupAlb], forwardsTo: [LbTargetGroupApp], requires: [LbTargetGroupApp], fulfils: [LbAlbEntry], terraform: "aws_lb.alb" }
+const LbAlbEntry: Role = { label: "aws_lb.alb (entry)", needs: 1 }
+const LbNlb: Component = { label: "aws_lb.nlb", type: "lb", in: ApNortheast1, attaches: [SubnetPublicA, SubnetPublicC], forwardsTo: [LbTargetGroupBatch], keepsSource: true, requires: [LbTargetGroupBatch], fulfils: [LbNlbEntry], terraform: "aws_lb.nlb" }
+const LbNlbEntry: Role = { label: "aws_lb.nlb (entry)", needs: 1 }
 const SecurityGroupAlb: Firewall = { label: "aws_security_group.alb", allowsAll: true, terraform: "aws_security_group.alb" }
 const SecurityGroupApp: Firewall = { label: "aws_security_group.app", allows: [SecurityGroupAlb, SecurityGroupApp], terraform: "aws_security_group.app" }
 const SecurityGroupBastion: Firewall = { label: "aws_security_group.bastion", allows: [Cidr192_168_0_0_16], terraform: "aws_security_group.bastion" }
@@ -273,6 +276,8 @@ const SecurityGroupReports: Firewall = { label: "aws_security_group.reports", al
 const External198_51_100_0_24: Component = { label: "198.51.100.0/24", type: "external", scope: "external", attaches: [Internet], compromisable: true }
 // note: aws_instance.metrics: security group sg-default-shop is no security group of the state, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
 ```
+
+ロードバランサーの `requires` と入口のロール (`LbAlbEntry`、`LbNlbEntry`) は、侵害の道ではなく可用性のために P21 が足します ([terraform.md の入口と転送先](./terraform.md#入口と転送先))。
 
 [secure.intent.infra](../prototype/terraform/secure.intent.infra) の 3 つの検査の答えです。`keepsSource` を除いたモデルを S1 の実装に通した答え (下の 1 行目と、batch が `met` になること) と、試作の `keepsSource` の変形 (取引先 → NLB → batch) から求めました。
 
@@ -394,6 +399,7 @@ S2a と同じく、モデルが `resistsCompromise` を 1 つでも持つとき�
 ### S2b の例
 
 <!-- constrained-by #s2b-の生成 -->
+<!-- constrained-by ./terraform.md#入口と転送先 -->
 
 [gsecure.tf](../prototype/terraform/gsecure.tf) は、gshop.tf にファイアウォール規則、タグ、サービスアカウント、プロキシ専用サブネット、リージョンの内部 Application Load Balancer、URL マップのパスマッチャー、2 つのインスタンス (reports と、別のネットワーク `ops` の metrics) を足した構成です。provider 7.46.2 で認証なしに取った本物の `plan` を、[make_gsecure_state.py](../prototype/terraform/make_gsecure_state.py) が apply と refresh の後の state ([gsecure.tfstate.json](../prototype/terraform/gsecure.tfstate.json)) にします。[gfw_import.py](../prototype/terraform/gfw_import.py) は、今の生成の出力にこの節の規則を足す試作で、期待する出力の全体は [gsecure.expected.infra](../prototype/terraform/gsecure.expected.infra) です。セキュリティの部分は次のとおりです。
 
@@ -402,9 +408,12 @@ const InstanceAppA: GceInstance = { label: "google_compute_instance.app[\"a\"]",
 const InstanceBastion: GceInstance = { label: "google_compute_instance.bastion", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], guardedBy: [FirewallAllowFromBastion, FirewallAllowSsh], terraform: "google_compute_instance.bastion" }
 const InstanceMetrics: GceInstance = { label: "google_compute_instance.metrics", in: AsiaNortheast1B, attaches: [SubnetworkOps, Internet], guardedBy: [NetworkOpsImpliedDeny], terraform: "google_compute_instance.metrics" }
 const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], terraform: "google_compute_instance.reports" }
-const GlobalForwardingRuleApp: CloudLoadBalancing = { label: "google_compute_global_forwarding_rule.app", scope: "global", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], terraform: "google_compute_global_forwarding_rule.app" }
-const ForwardingRuleAdmin: CloudLoadBalancing = { label: "google_compute_forwarding_rule.admin", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], terraform: "google_compute_forwarding_rule.admin" }
-const ForwardingRuleBatch: CloudLoadBalancing = { label: "google_compute_forwarding_rule.batch", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceBatch], passthrough: true, terraform: "google_compute_forwarding_rule.batch" }
+const GlobalForwardingRuleApp: CloudLoadBalancing = { label: "google_compute_global_forwarding_rule.app", scope: "global", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], terraform: "google_compute_global_forwarding_rule.app" }
+const GlobalForwardingRuleAppEntry: Role = { label: "google_compute_global_forwarding_rule.app (entry)", needs: 1 }
+const ForwardingRuleAdmin: CloudLoadBalancing = { label: "google_compute_forwarding_rule.admin", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], requires: [RegionBackendServiceAdmin], fulfils: [ForwardingRuleAdminEntry], terraform: "google_compute_forwarding_rule.admin" }
+const ForwardingRuleAdminEntry: Role = { label: "google_compute_forwarding_rule.admin (entry)", needs: 1 }
+const ForwardingRuleBatch: CloudLoadBalancing = { label: "google_compute_forwarding_rule.batch", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceBatch], passthrough: true, requires: [RegionBackendServiceBatch], fulfils: [ForwardingRuleBatchEntry], terraform: "google_compute_forwarding_rule.batch" }
+const ForwardingRuleBatchEntry: Role = { label: "google_compute_forwarding_rule.batch (entry)", needs: 1 }
 const FirewallAllowBatch: Firewall = { label: "google_compute_firewall.allow_batch", allows: [SubnetworkApp], terraform: "google_compute_firewall.allow_batch" }
 const FirewallAllowFromBastion: Firewall = { label: "google_compute_firewall.allow_from_bastion", allows: [InstanceBastion], terraform: "google_compute_firewall.allow_from_bastion" }
 const FirewallAllowGfe: Firewall = { label: "google_compute_firewall.allow_gfe", allows: [GlobalForwardingRuleApp], terraform: "google_compute_firewall.allow_gfe" }
@@ -420,9 +429,10 @@ const External198_51_100_0_24: Component = { label: "198.51.100.0/24", type: "ex
 // note: google_compute_firewall.deny_blocklist: a deny rule is not read; every allow rule is counted as if no deny rule took precedence
 // note: google_compute_network.ops: no rule of the state admits google_compute_instance.metrics, which is counted as refusing every connection; a rule made outside the state is not seen
 // note: google_compute_firewall.allow_batch: it applies to the instances of google_compute_instance_template.batch, which are not in the state
+// note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs
 ```
 
-(`InstanceAppB` は `InstanceAppA` と同じ形です。)
+(`InstanceAppB` は `InstanceAppA` と同じ形です。転送ルールの `requires` と入口のロール (`...Entry`)、最後の `// note:` は、侵害の道ではなく可用性のために P21 が足します ([terraform.md の入口と転送先](./terraform.md#入口と転送先))。)
 
 [gsecure.intent.infra](../prototype/terraform/gsecure.intent.infra) は、マネージドグループのインスタンス `BatchA` を手で書き、`allow_batch` のメモに従って `guardedBy: [FirewallAllowBatch]` を付けます。5 つの検査の答えは次のとおりです。この節の規則で試作が書いたモデルを、S2a の実装に通して求めました。`passthrough` は S2a の実装にないので、内部 LB `batch` の `forwardsTo` を外して通しました。この例では LB とバックエンドが同じサブネットにあり、LB を通る接続は、元の発信元から直接つなぐ接続と発信元も経路も同じなので、答えは変わりません。
 

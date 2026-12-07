@@ -393,11 +393,17 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
     assert!(!out.contains("// not modeled:"), "{out}");
     assert!(!out.contains("data.google_iam_policy"), "{out}");
-    // The notes of S3c follow those of S2b, the ones for the principals last.
+    // The notes of S3c follow those of S2b, the ones for the principals last; then the one of
+    // the entry of the load balancer that forwards to two backend services (docs/terraform.md,
+    // 入口と転送先), after every other.
     let notes: Vec<&str> = out.lines().filter(|l| l.starts_with("// note:")).collect();
     let at = |text: &str| notes.iter().position(|n| n.contains(text)).unwrap();
     assert!(at("google_compute_firewall.allow_batch") < at("google_cloud_run_v2_service.intake"));
-    assert_eq!(at("PrincipalSyncPartnerProject"), notes.len() - 1);
+    assert_eq!(at("PrincipalSyncPartnerProject"), notes.len() - 2);
+    assert_eq!(
+        at("google_compute_global_forwarding_rule.app: it forwards to"),
+        notes.len() - 1
+    );
 }
 
 #[test]

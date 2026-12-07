@@ -19,10 +19,12 @@ flowchart LR
   end
   GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
   PayGw["PayGw<br/>payment gateway"]
+  GlobalForwardingRuleApp --> InstanceAppA
+  GlobalForwardingRuleApp --> InstanceAppB
+  ForwardingRuleBatch --> BatchA
   InstanceAppA --> RouterNatNat
   RouterNatNat --> PayGw
   InstanceBastion --> PayGw
-  GlobalForwardingRuleApp --> InstanceAppA
   InstanceAppA --> SqlDatabaseInstanceOrdersStandby
   RouterNatNat --> SqlDatabaseInstanceCache
   InstanceAppA --> ForwardingRuleBatch

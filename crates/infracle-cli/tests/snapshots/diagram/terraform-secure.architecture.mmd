@@ -23,6 +23,9 @@ flowchart LR
     LbNlb["LbNlb<br/>aws_lb.nlb"]
   end
   External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
+  LbAlb --> InstanceAppA
+  LbAlb --> InstanceAppC
+  LbNlb --> InstanceBatch
   DbInstanceOrdersPrimary -.->|replica| DbInstanceOrdersStandby
   classDef service fill:#1f2328,stroke:#1f2328,color:#fff
   classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000

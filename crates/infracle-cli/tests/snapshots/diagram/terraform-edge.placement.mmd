@@ -1,6 +1,6 @@
 flowchart TB
   %% infracle diagram --view placement
-  %% single points of failure: CfZoneShop (Api, Www), GlobalForwardingRuleApp (Api)
+  %% single points of failure: AsiaNortheast1 (Api), CfZoneShop (Api, Www), GlobalForwardingRuleApp (Api)
   subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1"]
     subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
       InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]"]
@@ -23,6 +23,8 @@ flowchart TB
   BackendServiceApp(["BackendServiceApp<br/>google_compute_backend_service.app<br/>1 of 2"])
   RegionBackendServiceBatch(["RegionBackendServiceBatch<br/>google_compute_region_backend_service.batch<br/>1 of 1"])
   GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
+  GlobalForwardingRuleAppEntry(["GlobalForwardingRuleAppEntry<br/>google_compute_global_forwarding_rule.app (entry)<br/>1 of 1"])
+  ForwardingRuleBatchEntry(["ForwardingRuleBatchEntry<br/>google_compute_forwarding_rule.batch (entry)<br/>1 of 1"])
   SqlDatabaseInstanceOrders(["SqlDatabaseInstanceOrders<br/>google_sql_database_instance.orders<br/>failover, 1 of 2"])
   CfZoneShop["CfZoneShop<br/>cloudflare_zone.shop"]
   CfZoneShopEdge(["CfZoneShopEdge<br/>cloudflare_zone.shop (edge)<br/>1 of 1"])
@@ -42,15 +44,20 @@ flowchart TB
   InstanceAppA --> BackendServiceApp
   InstanceAppB --> BackendServiceApp
   BatchA --> RegionBackendServiceBatch
+  GlobalForwardingRuleApp --> GlobalForwardingRuleAppEntry
+  ForwardingRuleBatch --> ForwardingRuleBatchEntry
   SqlDatabaseInstanceOrdersPrimary -->|primary| SqlDatabaseInstanceOrders
   SqlDatabaseInstanceOrdersStandby --> SqlDatabaseInstanceOrders
   CfZoneShop --> CfZoneShopEdge
   GlobalForwardingRuleApp --> CfLoadBalancerWww
   CfOriginShopAlb123ApNortheast1ElbAmazonawsCom --> CfLoadBalancerWww
   GlobalForwardingRuleApp --> CfDnsRecordApi
+  GlobalForwardingRuleApp --> BackendServiceApp
+  ForwardingRuleBatch --> RegionBackendServiceBatch
   CfLoadBalancerWww --> CfZoneShopEdge
   CfDnsRecordApi --> CfZoneShopEdge
   Www --> CfLoadBalancerWww
   Api --> CfDnsRecordApi
   classDef spof stroke:#c00,stroke-width:3px
   class GlobalForwardingRuleApp,CfZoneShop spof
+  style AsiaNortheast1 stroke:#c00,stroke-width:3px

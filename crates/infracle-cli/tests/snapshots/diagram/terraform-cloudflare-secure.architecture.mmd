@@ -31,6 +31,11 @@ flowchart LR
   CfZoneShop["CfZoneShop<br/>cloudflare_zone.shop"]
   External104_16_0_0_12["External104_16_0_0_12<br/>104.16.0.0/12"]
   External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
+  GlobalForwardingRuleApp --> InstanceAppA
+  GlobalForwardingRuleApp --> InstanceAppB
+  GlobalForwardingRuleApp --> InstanceReports
+  ForwardingRuleAdmin --> InstanceReports
+  ForwardingRuleBatch --> BatchA
   InstanceCms --> CfZoneShop
   GlobalForwardingRuleApp --> CfZoneShop
   SqlDatabaseInstanceOrdersPrimary -.->|replica| SqlDatabaseInstanceOrdersStandby

@@ -153,6 +153,8 @@ T1 と同じく、`terraform` を持つ宣言を比べます。
 
 ### C2 の例
 
+<!-- constrained-by ./terraform.md#入口と転送先 -->
+
 [edge.tf](../prototype/terraform/edge.tf) は、[gshop.tf](../prototype/terraform/gshop.tf) の GCP の構成の前に Cloudflare を置きます。[make_edge_state.py](../prototype/terraform/make_edge_state.py) が、両方を 1 つの state ([edge.tfstate.json](../prototype/terraform/edge.tfstate.json)) にします。
 
 生成は、GCP の宣言 ([samples/terraform-gcp/generated.infra](../samples/terraform-gcp/generated.infra) と同じ) の `GlobalForwardingRuleApp` に `fulfils: [CfLoadBalancerWww, CfDnsRecordApi]` を加え、`import` の行と宣言を足します。期待する出力の全体は [edge.expected.infra](../prototype/terraform/edge.expected.infra) です。Cloudflare の部分は次のとおりです。
@@ -176,8 +178,10 @@ const CfOriginShopAlb123ApNortheast1ElbAmazonawsCom: Component = { label: "shop-
 
 | サービス | 最小カットセット |
 |---|---|
-| `Www` | {CfZoneShop}、{CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, GlobalForwardingRuleApp} |
-| `Api` | {CfZoneShop}、{GlobalForwardingRuleApp} |
+| `Www` | {CfZoneShop}、{AsiaNortheast1, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom}、{CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, GlobalForwardingRuleApp}、{AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom}、{AsiaNortheast1A, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppB}、{AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppA}、{CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppA, InstanceAppB} |
+| `Api` | {AsiaNortheast1}、{CfZoneShop}、{GlobalForwardingRuleApp}、{AsiaNortheast1A, AsiaNortheast1B}、{AsiaNortheast1A, InstanceAppB}、{AsiaNortheast1B, InstanceAppA}、{InstanceAppA, InstanceAppB} |
+
+GCP の転送ルール `GlobalForwardingRuleApp` は、P21 から転送先のバックエンドサービスに依存します ([terraform.md の入口と転送先](./terraform.md#入口と転送先))。このため、2 つのインスタンス `InstanceAppA` と `InstanceAppB` を両方失う組 (ゾーン、リージョン、インスタンスの組み合わせ) も、GCP 側のオリジンを止めます。それまでは、転送ルールだけが GCP 側の単一障害点に見えていました。
 
 drift は、state を次のように書き換えて確かめます。
 

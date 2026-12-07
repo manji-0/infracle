@@ -136,8 +136,8 @@ fn edge_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, Strin
 // ---- the example of docs/cloudflare.md ----------------------------------------------------------
 
 /// The generated half of `samples/terraform-edge/` is what `import` writes, and so is the
-/// expected output of the design with S2b's and S2c's additions (docs/compromise.md, S2b and S2c,
-/// 既存の出力), which the S2b and S2c prototypes write (`scripts/gen-oracle.sh`). Regenerate it with
+/// expected output of the design with S2b's, S2c's and P21's additions (docs/compromise.md, S2b
+/// and S2c, 既存の出力; docs/terraform.md, 入口と転送先), which the S2b, S2c and P21 prototypes write (`scripts/gen-oracle.sh`). Regenerate it with
 /// `infracle import terraform prototype/terraform/edge.tfstate.json > samples/terraform-edge/generated.infra`.
 #[test]
 fn import_of_the_edge_state_is_the_expected_file_and_the_generated_half_of_the_sample() {
@@ -149,7 +149,7 @@ fn import_of_the_edge_state_is_the_expected_file_and_the_generated_half_of_the_s
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        read(repo_root().join("crates/infracle-cli/tests/oracle/terraform/edge.cf_import.txt"))
+        read(repo_root().join("crates/infracle-cli/tests/oracle/terraform/edge.entry_import.txt"))
     );
     assert_eq!(
         run.stdout,
@@ -234,7 +234,7 @@ fn the_cut_sets_of_www_and_api_are_the_ones_the_document_lists() {
     assert_eq!(run.code, 0, "{}", run.stdout);
     for service in ["Www", "Api"] {
         let doc = doc_cut_sets(service);
-        assert_eq!(doc.len(), 2, "{doc:?}");
+        assert_eq!(doc.len(), 7, "{doc:?}");
         assert_eq!(cut_sets(&run.stdout, service), doc, "{service}");
     }
 }

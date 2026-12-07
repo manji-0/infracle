@@ -40,6 +40,9 @@ flowchart TB
   RegionBackendServiceAdmin(["RegionBackendServiceAdmin<br/>google_compute_region_backend_service.admin<br/>1 of 1"])
   RegionBackendServiceBatch(["RegionBackendServiceBatch<br/>google_compute_region_backend_service.batch<br/>1 of 1"])
   GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
+  GlobalForwardingRuleAppEntry(["GlobalForwardingRuleAppEntry<br/>google_compute_global_forwarding_rule.app (entry)<br/>1 of 1"])
+  ForwardingRuleAdminEntry(["ForwardingRuleAdminEntry<br/>google_compute_forwarding_rule.admin (entry)<br/>1 of 1"])
+  ForwardingRuleBatchEntry(["ForwardingRuleBatchEntry<br/>google_compute_forwarding_rule.batch (entry)<br/>1 of 1"])
   SqlDatabaseInstanceOrders(["SqlDatabaseInstanceOrders<br/>google_sql_database_instance.orders<br/>failover, 1 of 2"])
   CfZoneShop["CfZoneShop<br/>cloudflare_zone.shop"]
   CfZoneShopEdge(["CfZoneShopEdge<br/>cloudflare_zone.shop (edge)<br/>1 of 1"])
@@ -53,12 +56,19 @@ flowchart TB
   InstanceReports --> BackendServiceReports
   InstanceReports --> RegionBackendServiceAdmin
   BatchA --> RegionBackendServiceBatch
+  GlobalForwardingRuleApp --> GlobalForwardingRuleAppEntry
+  ForwardingRuleAdmin --> ForwardingRuleAdminEntry
+  ForwardingRuleBatch --> ForwardingRuleBatchEntry
   SqlDatabaseInstanceOrdersPrimary -->|primary| SqlDatabaseInstanceOrders
   SqlDatabaseInstanceOrdersStandby --> SqlDatabaseInstanceOrders
   CfZoneShop --> CfZoneShopEdge
   InstanceCms --> CfLoadBalancerStatus
   GlobalForwardingRuleApp --> CfLoadBalancerWww
   InstanceCms --> CfDnsRecordCms
+  GlobalForwardingRuleApp --> BackendServiceApp
+  GlobalForwardingRuleApp --> BackendServiceReports
+  ForwardingRuleAdmin --> RegionBackendServiceAdmin
+  ForwardingRuleBatch --> RegionBackendServiceBatch
   CfLoadBalancerStatus --> CfZoneShopEdge
   CfLoadBalancerWww --> CfZoneShopEdge
   CfDnsRecordCms --> CfZoneShopEdge

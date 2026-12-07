@@ -98,6 +98,13 @@ python3 -I -B prototype/terraform/gfw_import.py prototype/terraform/edge.tfstate
 # Cloudflare's ranges and their notes, here to the S2b prototype's output for edge.
 python3 -I -B prototype/terraform/cf_import.py prototype/terraform/edge.tfstate.json \
   "$out/terraform/edge.gfw_import.txt" > "$out/terraform/edge.cf_import.txt"
+# The P21 prototype (docs/terraform.md, 入口と転送先) adds the entry of each load balancer and its
+# dependency on what it forwards to, here to the S2b prototype's output for gshop and the S2c
+# prototype's for edge.
+python3 -I -B prototype/terraform/entry_import.py "$out/terraform/gshop.gfw_import.txt" \
+  > "$out/terraform/gshop.entry_import.txt"
+python3 -I -B prototype/terraform/entry_import.py "$out/terraform/edge.cf_import.txt" \
+  > "$out/terraform/edge.entry_import.txt"
 
 # The compromise oracle (docs/compromise.md): the minimal compromise sets of the shop sample and
 # of its variants (the four of S2a's keepsSource among them), then of the prototype's own office model, each found by enumerating the
