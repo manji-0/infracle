@@ -17,7 +17,7 @@ infracle impact <path> [--basis estimate|sla] [--bdd-nodes N]
 infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N] [--faults N] [--state-cap N]
 infracle paths  <path>
 infracle compromise <path> [--max-set N]
-infracle diagram <path> [--view placement|network]
+infracle diagram <path> [--view placement|network|architecture]
 infracle presets [<module>]
 infracle import terraform <state.json>
 infracle drift  <path> <state.json>
@@ -316,9 +316,9 @@ resistsCompromise(Audit, 3) from Internet: met
 
 <!-- constrained-by ./diagram.md -->
 
-`infracle diagram [--view placement|network] <path>` は、モデルの Mermaid の `flowchart` を標準出力へ書き、単一障害点に赤い太線を付けます。図の作り方と規則は [diagram.md](./diagram.md) にあります。
+`infracle diagram [--view placement|network|architecture] <path>` は、モデルの Mermaid の `flowchart` を標準出力へ書き、単一障害点に印を付けます。図の作り方と規則は [diagram.md](./diagram.md) にあります。
 
-- `--view` は `placement` (既定) と `network` です。`--basis` とそのほかの計算のフラグは受け付けません。単一障害点は構造だけで決まるからです。
+- `--view` は `placement` (既定)、`network`、`architecture` です。`architecture` は、レビューや資料に使う構成図です。リクエストの通り道の順に部品を結び、単一障害点を 2 つの強さで描き分けます ([アーキテクチャの図](./diagram.md#アーキテクチャの図))。`--basis` とそのほかの計算のフラグは受け付けません。単一障害点は構造だけで決まるからです。
 - 標準出力は図だけで、先頭の `bounds:` 行も、Markdown の囲みもありません。診断は標準エラー出力へ出します。
 - モデルにエラーがあれば、`check` と同じ診断を出し、図は出さずに終了コード 1 です。警告だけなら、警告を出したうえで図を出し、終了コード 0 です。
 - 単一障害点の計算が BDD の節点数の上限を超えたときは、理由を出し、図は出さずに終了コード 2 です。

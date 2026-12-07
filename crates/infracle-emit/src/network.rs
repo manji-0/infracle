@@ -217,5 +217,8 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
         edges,
         marked_nodes,
         marked_groups,
+        weak: None,
+        weak_nodes: Vec::new(),
+        service_nodes: Vec::new(),
     }
 }

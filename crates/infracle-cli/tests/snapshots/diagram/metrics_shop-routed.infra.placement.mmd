@@ -43,12 +43,11 @@ flowchart TB
   PayGw --> Payment
   App1 --> PayA
   App2 --> PayB
+  Ingress --> AppTier
   AppTier --> Database
+  AppTier --> Payment
   Checkout --> Resolve
   Checkout --> Ingress
-  Checkout --> AppTier
-  Checkout --> Database
-  Checkout --> Payment
   classDef spof stroke:#c00,stroke-width:3px
   class Internet,Dns,Lb,Igw,PayGw spof
   style Tokyo stroke:#c00,stroke-width:3px

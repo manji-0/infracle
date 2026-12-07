@@ -1,0 +1,39 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: Az1 (Checkout), Dns (Checkout), Lb (Checkout), NatA (Checkout), PayGw (Checkout), Tokyo (Checkout)
+  %% single points of failure of required flows only: none
+  subgraph Tokyo["Tokyo<br/>ap-northeast-1<br/>SPOF"]
+    subgraph Az1["Az1<br/>ap-northeast-1a<br/>SPOF"]
+      App1["App1<br/>app (1a)"]
+      NatA["NatA<br/>NAT gateway (1a)<br/>SPOF"]
+      Db1["Db1<br/>RDS primary (1a)"]
+      Cache["Cache<br/>ElastiCache (1a)"]
+    end
+    subgraph Az2["Az2<br/>ap-northeast-1c"]
+      App2["App2<br/>app (1c)"]
+      Db2["Db2<br/>RDS standby (1c)"]
+    end
+    Lb["Lb<br/>ALB<br/>SPOF"]
+  end
+  Dns["Dns<br/>Route 53<br/>SPOF"]
+  PayGw["PayGw<br/>payment gateway<br/>SPOF"]
+  Checkout[["Checkout<br/>注文確定"]]
+  App1 --> Db1
+  App2 --> Db1
+  App1 --> NatA
+  App2 --> NatA
+  App1 -.->|soft| Cache
+  App2 -.->|soft| Cache
+  Checkout --> Dns
+  Checkout --> Lb
+  Checkout --> App1
+  Checkout --> App2
+  Checkout --> PayGw
+  Db1 -.->|replica| Db2
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Checkout service
+  class Dns,Lb,NatA,PayGw spof
+  style Tokyo stroke:#d1242f,stroke-width:3px
+  style Az1 stroke:#d1242f,stroke-width:3px

@@ -4,12 +4,13 @@
 //! a [`Diagram`], a small typed tree of nodes, groups and edges. `mermaid::render` writes that
 //! tree as text. The ID and escaping rules live in `mermaid` alone.
 
+mod architecture;
 mod mermaid;
 mod network;
 mod placement;
 mod spof;
 
-pub use spof::Spofs;
+pub use spof::{Cut, Spofs};
 
 use infracle_core::{Checked, NotDecided};
 
@@ -18,6 +19,7 @@ use infracle_core::{Checked, NotDecided};
 pub enum View {
     Placement,
     Network,
+    Architecture,
 }
 
 impl View {
@@ -25,6 +27,7 @@ impl View {
         match self {
             View::Placement => "placement",
             View::Network => "network",
+            View::Architecture => "architecture",
         }
     }
 }
@@ -62,7 +65,7 @@ pub enum Item {
     Group(Group),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Arrow {
     /// `-->`
     Arrow,
@@ -100,14 +103,24 @@ pub struct Diagram {
     pub marked_nodes: Vec<String>,
     /// Groups drawn in red, in declaration order.
     pub marked_groups: Vec<String>,
+    /// The architecture view's events that stop only flows something requires, listed on the
+    /// second comment line; `None` in the other views, which have no such line.
+    pub weak: Option<Spofs>,
+    /// Nodes drawn in orange and dashed, in declaration order: the nodes of `weak`.
+    pub weak_nodes: Vec<String>,
+    /// Services, drawn dark.
+    pub service_nodes: Vec<String>,
 }
 
 /// The diagram of a checked model as Mermaid text.
 pub fn diagram(checked: &Checked, view: View) -> Result<String, NotDecided> {
-    let spofs = Spofs::of(checked, view)?;
     let diagram = match view {
-        View::Placement => placement::build(checked.model, spofs),
-        View::Network => network::build(checked.model, spofs),
+        View::Placement => placement::build(checked.model, Spofs::of(checked, Cut::Services)?),
+        View::Network => network::build(checked.model, Spofs::of(checked, Cut::Flows)?),
+        View::Architecture => {
+            let (strong, weak) = Spofs::split(checked)?;
+            architecture::build(checked.model, strong, weak)
+        }
     };
     Ok(mermaid::render(&diagram))
 }

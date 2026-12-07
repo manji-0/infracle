@@ -58,7 +58,117 @@ fn home(model: &Model, placed: &[DomainId]) -> (Option<DomainId>, Vec<DomainId>)
     }
 }
 
-fn node(name: &str, details: Vec<String>, shape: Shape) -> Node {
+fn dotted(from: &str, to: &str) -> Edge {
+    Edge {
+        from: from.to_string(),
+        to: to.to_string(),
+        arrow: Arrow::DottedLine,
+        label: None,
+        spof: false,
+    }
+}
+
+/// The fault domains as nested subgraphs, with the nodes put in them. A domain with a second
+/// parent, and a node in two domains neither of which holds the other, is drawn in the first
+/// and joined to the others by a dotted line.
+pub(crate) struct Tree<'m> {
+    model: &'m Model,
+    placed: Vec<Placed>,
+    dotted: Vec<Edge>,
+}
+
+/// A finished [`Tree`]: the top-level items, the dotted lines, and every node and domain
+/// name in declaration order.
+pub(crate) struct Laid {
+    pub items: Vec<Item>,
+    pub dotted: Vec<Edge>,
+    pub nodes: Vec<String>,
+    pub groups: Vec<String>,
+}
+
+impl<'m> Tree<'m> {
+    /// Every domain of the model, in its first parent.
+    pub fn new(model: &'m Model) -> Self {
+        let mut tree = Tree {
+            model,
+            placed: Vec::new(),
+            dotted: Vec::new(),
+        };
+        for (i, d) in model.domains.iter().enumerate() {
+            let (parent, others) = match d.parents.split_first() {
+                Some((p, rest)) => (Some(*p), rest),
+                None => (None, &[][..]),
+            };
+            for o in others {
+                tree.dotted.push(dotted(&d.name, &model.domain(*o).name));
+            }
+            tree.placed.push(Placed {
+                home: parent,
+                span: d.span,
+                entry: Entry::Domain(DomainId(i as u32)),
+            });
+        }
+        tree
+    }
+
+    /// `node`, declared at `span`, in the innermost of the domains `at`; at the top with none.
+    pub fn put(&mut self, node: Node, span: Span, at: &[DomainId]) {
+        let (home, others) = home(self.model, at);
+        for o in others {
+            self.dotted
+                .push(dotted(&node.name, &self.model.domain(o).name));
+        }
+        self.placed.push(Placed {
+            home,
+            span,
+            entry: Entry::Leaf(node),
+        });
+    }
+
+    /// The items in declaration order; `details` gives the lines under a domain's name.
+    pub fn finish(mut self, details: impl Fn(&str, &str) -> Vec<String>) -> Laid {
+        let model = self.model;
+        self.placed.sort_by_key(|p| model.declared_at(p.span));
+        fn items_in(
+            model: &Model,
+            placed: &[Placed],
+            home: Option<DomainId>,
+            details: &dyn Fn(&str, &str) -> Vec<String>,
+        ) -> Vec<Item> {
+            placed
+                .iter()
+                .filter(|p| p.home == home)
+                .map(|p| match &p.entry {
+                    Entry::Leaf(n) => Item::Node(n.clone()),
+                    Entry::Domain(d) => {
+                        let domain = model.domain(*d);
+                        Item::Group(Group {
+                            name: domain.name.clone(),
+                            details: details(&domain.name, &domain.label),
+                            items: items_in(model, placed, Some(*d), details),
+                        })
+                    }
+                })
+                .collect()
+        }
+        let mut nodes = Vec::new();
+        let mut groups = Vec::new();
+        for p in &self.placed {
+            match &p.entry {
+                Entry::Leaf(n) => nodes.push(n.name.clone()),
+                Entry::Domain(d) => groups.push(model.domain(*d).name.clone()),
+            }
+        }
+        Laid {
+            items: items_in(model, &self.placed, None, &details),
+            dotted: self.dotted,
+            nodes,
+            groups,
+        }
+    }
+}
+
+pub(crate) fn node(name: &str, details: Vec<String>, shape: Shape) -> Node {
     Node {
         name: name.to_string(),
         details,
@@ -87,103 +197,46 @@ fn dep_edges(model: &Model, from: &str, deps: &[Dep], out: &mut Vec<Edge>) {
 }
 
 pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
-    let mut placed: Vec<Placed> = Vec::new();
-    let mut dotted: Vec<Edge> = Vec::new();
-    for (i, d) in model.domains.iter().enumerate() {
-        let id = DomainId(i as u32);
-        let (parent, others) = match d.parents.split_first() {
-            Some((p, rest)) => (Some(*p), rest),
-            None => (None, &[][..]),
-        };
-        for o in others {
-            dotted.push(Edge {
-                from: d.name.clone(),
-                to: model.domain(*o).name.clone(),
-                arrow: Arrow::DottedLine,
-                label: None,
-                spof: false,
-            });
-        }
-        placed.push(Placed {
-            home: parent,
-            span: d.span,
-            entry: Entry::Domain(id),
-        });
-    }
-    let mut put =
-        |name: &str, span: Span, entry: Entry, at: &[DomainId], dotted: &mut Vec<Edge>| {
-            let (home, others) = home(model, at);
-            for o in others {
-                dotted.push(Edge {
-                    from: name.to_string(),
-                    to: model.domain(o).name.clone(),
-                    arrow: Arrow::DottedLine,
-                    label: None,
-                    spof: false,
-                });
-            }
-            placed.push(Placed { home, span, entry });
-        };
-
+    let mut tree = Tree::new(model);
     for c in &model.components {
         let n = node(&c.name, vec![c.label.clone()], Shape::Rect);
-        put(&c.name, c.span, Entry::Leaf(n), &c.placed, &mut dotted);
+        tree.put(n, c.span, &c.placed);
     }
     for n in &model.networks {
         let leaf = node(&n.name, vec![n.label.clone()], Shape::Hexagon);
-        put(&n.name, n.span, Entry::Leaf(leaf), &n.placed, &mut dotted);
+        tree.put(leaf, n.span, &n.placed);
     }
     for l in &model.links {
         let leaf = node(&l.name, vec![l.label.clone()], Shape::Parallelogram);
-        put(&l.name, l.span, Entry::Leaf(leaf), &l.placed, &mut dotted);
+        tree.put(leaf, l.span, &l.placed);
     }
     for r in &model.roles {
         let mode = if r.failover { "failover, " } else { "" };
         let third = format!("{mode}{} of {}", r.needs, r.members.len());
         let leaf = node(&r.name, vec![r.label.clone(), third], Shape::Stadium);
-        put(&r.name, r.span, Entry::Leaf(leaf), &[], &mut dotted);
+        tree.put(leaf, r.span, &[]);
     }
     for s in &model.services {
         let leaf = node(&s.name, vec![s.label.clone()], Shape::Subroutine);
-        put(&s.name, s.span, Entry::Leaf(leaf), &[], &mut dotted);
+        tree.put(leaf, s.span, &[]);
     }
     for f in &model.flows {
         let leaf = node(&f.name, vec![f.label.clone()], Shape::Asymmetric);
-        put(&f.name, f.span, Entry::Leaf(leaf), &[], &mut dotted);
+        tree.put(leaf, f.span, &[]);
     }
-    placed.sort_by_key(|p| model.declared_at(p.span));
+    let laid = tree.finish(|_, label| vec![label.to_string()]);
+    let marked_nodes = laid
+        .nodes
+        .into_iter()
+        .filter(|n| spofs.contains(n))
+        .collect();
+    let marked_groups = laid
+        .groups
+        .into_iter()
+        .filter(|g| spofs.contains(g))
+        .collect();
 
-    fn items_in(model: &Model, placed: &[Placed], home: Option<DomainId>) -> Vec<Item> {
-        placed
-            .iter()
-            .filter(|p| p.home == home)
-            .map(|p| match &p.entry {
-                Entry::Leaf(n) => Item::Node(n.clone()),
-                Entry::Domain(d) => {
-                    let domain = model.domain(*d);
-                    Item::Group(Group {
-                        name: domain.name.clone(),
-                        details: vec![domain.label.clone()],
-                        items: items_in(model, placed, Some(*d)),
-                    })
-                }
-            })
-            .collect()
-    }
-
-    let mut marked_nodes = Vec::new();
-    let mut marked_groups = Vec::new();
-    for p in &placed {
-        match &p.entry {
-            Entry::Leaf(n) if spofs.contains(&n.name) => marked_nodes.push(n.name.clone()),
-            Entry::Domain(d) if spofs.contains(&model.domain(*d).name) => {
-                marked_groups.push(model.domain(*d).name.clone())
-            }
-            _ => {}
-        }
-    }
-
-    let mut edges = dotted;
+    let mut edges = laid.dotted;
     for r in &model.roles {
         for &m in &r.members {
             edges.push(Edge {
@@ -222,10 +275,13 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
 
     Diagram {
         view: View::Placement,
-        items: items_in(model, &placed, None),
+        items: laid.items,
         spofs,
         edges,
         marked_nodes,
         marked_groups,
+        weak: None,
+        weak_nodes: Vec::new(),
+        service_nodes: Vec::new(),
     }
 }

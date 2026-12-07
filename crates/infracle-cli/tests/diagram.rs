@@ -6,7 +6,7 @@ use common::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const VIEWS: [&str; 2] = ["placement", "network"];
+const VIEWS: [&str; 3] = ["placement", "network", "architecture"];
 
 fn diagram(view: &str, model: &str) -> Run {
     infracle(&["diagram", "--view", view, model])
@@ -45,6 +45,14 @@ fn the_placement_example_of_the_doc_is_the_output() {
     assert_eq!(&run.stdout, example);
     let explicit = diagram("placement", &sample("failover/failover.infra"));
     assert_eq!(explicit.stdout, run.stdout, "placement is the default view");
+}
+
+#[test]
+fn the_architecture_example_of_the_doc_is_the_output() {
+    let example = &doc_examples()[2];
+    let run = diagram("architecture", &sample("metrics/shop-routed.infra"));
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(&run.stdout, example);
 }
 
 #[test]
@@ -186,6 +194,109 @@ fn the_single_points_of_failure_are_the_size_one_cut_sets_of_cuts() {
         listed > 10,
         "only {listed} single points of failure in the samples"
     );
+}
+
+/// The `Event (stops, ...)` list after `prefix` in `diagram`, as event to what it stops.
+fn listed_after(diagram: &str, prefix: &str) -> BTreeMap<String, Vec<String>> {
+    let list = diagram
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix(prefix))
+        .unwrap_or_else(|| panic!("no {prefix:?} line in\n{diagram}"));
+    let mut out = BTreeMap::new();
+    if list == "none" {
+        return out;
+    }
+    for entry in list.split("), ") {
+        let entry = entry.trim_end_matches(')');
+        let (event, stops) = entry.split_once(" (").unwrap();
+        out.insert(
+            event.to_string(),
+            stops.split(", ").map(String::from).collect(),
+        );
+    }
+    out
+}
+
+const STRONG: &str = "%% single points of failure: ";
+const WEAK: &str = "%% single points of failure of required flows only: ";
+
+#[test]
+fn the_architecture_splits_the_size_one_cut_sets_of_services_and_flows() {
+    let mut weak_seen = 0;
+    for model in sample_models() {
+        let path = model.display().to_string();
+        let services = size_one_cuts(&path, "service");
+        let flows = size_one_cuts(&path, "flow");
+        let mut want = services.clone();
+        for (event, stops) in &flows {
+            let all = want.entry(event.clone()).or_default();
+            all.extend(stops.iter().cloned());
+            all.sort();
+        }
+        let run = diagram("architecture", &path);
+        let strong = listed_after(&run.stdout, STRONG);
+        let weak = listed_after(&run.stdout, WEAK);
+        let mut got = strong.clone();
+        for (event, stops) in &weak {
+            assert!(
+                got.insert(event.clone(), stops.clone()).is_none(),
+                "{path}: {event} is in both lists"
+            );
+        }
+        assert_eq!(got, want, "{path}: the two lists together are the cut sets");
+        for (event, stops) in &weak {
+            assert!(
+                !services.contains_key(event),
+                "{path}: {event} stops a service"
+            );
+            assert_eq!(&flows[event], stops, "{path}: {event} stops flows only");
+        }
+        // what stops a service is marked as in the placement view
+        for event in services.keys() {
+            assert!(strong.contains_key(event), "{path}: {event}");
+        }
+        weak_seen += weak.len();
+    }
+    assert!(
+        weak_seen > 0,
+        "no sample has a weak single point of failure"
+    );
+}
+
+/// The line that draws `name`: its node or its subgraph.
+fn drawing_of<'a>(diagram: &'a str, name: &str) -> Option<&'a str> {
+    let quoted = format!("\"{name}<br/>");
+    diagram.lines().map(str::trim_start).find(|l| {
+        let l = l.strip_prefix("subgraph ").unwrap_or(l);
+        l.strip_prefix(name).is_some_and(|rest| {
+            rest.trim_start_matches(['[', '(', '{', '>', '/'])
+                .starts_with(&quoted)
+        })
+    })
+}
+
+#[test]
+fn every_single_point_of_failure_is_drawn_with_its_mark() {
+    for model in sample_models() {
+        let path = model.display().to_string();
+        let run = diagram("architecture", &path);
+        for (event, _) in listed_after(&run.stdout, STRONG) {
+            let line = drawing_of(&run.stdout, &event)
+                .unwrap_or_else(|| panic!("{path}: {event} is not drawn\n{}", run.stdout));
+            assert!(line.contains("<br/>SPOF\""), "{path}: {line}");
+        }
+        for (event, stops) in listed_after(&run.stdout, WEAK) {
+            let line = drawing_of(&run.stdout, &event)
+                .unwrap_or_else(|| panic!("{path}: {event} is not drawn\n{}", run.stdout));
+            if line.starts_with("subgraph ") {
+                // a domain says it already by what it holds
+                assert!(!line.contains("SPOF"), "{path}: {line}");
+            } else {
+                let mark = format!("<br/>SPOF of {}\"", stops.join(", "));
+                assert!(line.contains(&mark), "{path}: {line}");
+            }
+        }
+    }
 }
 
 const ERRORS: &str = r#"const D: Zone = { label: "d", estimate: 99 }

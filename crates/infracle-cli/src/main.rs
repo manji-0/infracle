@@ -111,8 +111,12 @@ struct Run {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum ViewArg {
+    /// Fault domains, what is placed in them, roles and services.
     Placement,
+    /// Networks, what attaches to them, links, routes and flows.
     Network,
+    /// The parts that can fail, joined in the order a request goes, for a review.
+    Architecture,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -155,6 +159,7 @@ fn main() -> ExitCode {
                 match view {
                     ViewArg::Placement => infracle_emit::View::Placement,
                     ViewArg::Network => infracle_emit::View::Network,
+                    ViewArg::Architecture => infracle_emit::View::Architecture,
                 },
             )
         }

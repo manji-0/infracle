@@ -66,7 +66,7 @@ target/release/infracle --help
 | `paths` | 経路表をたどった各フローの経路 |
 | `verify` | 稼働率、カットセット、すべてのアサーションと性質 |
 | `compromise` | 最小の侵害集合と、各 `resistsCompromise` の判定 |
-| `diagram` | Mermaid の図。単一障害点に印を付ける |
+| `diagram` | Mermaid の図。`--view architecture` は、リクエストの通り道の順に描くレビュー用の構成図。単一障害点に印を付ける |
 | `import terraform` | Terraform の state からモデルの骨組みを書く (AWS、GCP、Cloudflare) |
 | `drift` | `terraform` のアドレスを持つ宣言と state の食い違い |
 | `lsp` | 言語サーバー |

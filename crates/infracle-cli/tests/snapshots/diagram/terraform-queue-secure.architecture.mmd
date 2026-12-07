@@ -1,0 +1,43 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: none
+  %% single points of failure of required flows only: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+      InstanceAppA["InstanceAppA<br/>aws_instance.app[#quot;a#quot;]"]
+      InstanceBastion["InstanceBastion<br/>aws_instance.bastion"]
+      InstanceMetrics["InstanceMetrics<br/>aws_instance.metrics"]
+      DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+      InstanceAppC["InstanceAppC<br/>aws_instance.app[#quot;c#quot;]"]
+      InstanceBatch["InstanceBatch<br/>aws_instance.batch"]
+      InstanceReports["InstanceReports<br/>aws_instance.reports"]
+      DbInstanceOrdersStandby["DbInstanceOrdersStandby<br/>aws_db_instance.orders (standby)"]
+    end
+    InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+    VpnConnectionOnprem[/"VpnConnectionOnprem<br/>aws_vpn_connection.onprem"/]
+    LbAlb["LbAlb<br/>aws_lb.alb"]
+    LbNlb["LbNlb<br/>aws_lb.nlb"]
+    SnsTopicOrders["SnsTopicOrders<br/>aws_sns_topic.orders"]
+    SqsQueueAudit["SqsQueueAudit<br/>aws_sqs_queue.audit"]
+    SqsQueueJobs["SqsQueueJobs<br/>aws_sqs_queue.jobs"]
+    SqsQueueOpen["SqsQueueOpen<br/>aws_sqs_queue.open"]
+    SqsQueueOrphan["SqsQueueOrphan<br/>aws_sqs_queue.orphan"]
+    SqsQueuePartnerIn["SqsQueuePartnerIn<br/>aws_sqs_queue.partner_in"]
+    SqsQueueResults["SqsQueueResults<br/>aws_sqs_queue.results"]
+    LambdaFunctionAuditor["LambdaFunctionAuditor<br/>aws_lambda_function.auditor"]
+    LambdaFunctionIntake["LambdaFunctionIntake<br/>aws_lambda_function.intake"]
+    LambdaFunctionNotifier["LambdaFunctionNotifier<br/>aws_lambda_function.notifier"]
+    LambdaFunctionPartnerSync["LambdaFunctionPartnerSync<br/>aws_lambda_function.partner_sync"]
+    LambdaFunctionReporter["LambdaFunctionReporter<br/>aws_lambda_function.reporter"]
+    LambdaFunctionWorker["LambdaFunctionWorker<br/>aws_lambda_function.worker"]
+  end
+  External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
+  Account444455556666["Account444455556666<br/>arn:aws:iam::444455556666:root"]
+  DbInstanceOrdersPrimary -.->|replica| DbInstanceOrdersStandby
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000

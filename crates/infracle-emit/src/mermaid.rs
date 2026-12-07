@@ -1,10 +1,20 @@
 //! A [`Diagram`] as Mermaid text. The rules for IDs, escapes and arrows are here and nowhere
 //! else.
 
-use crate::{Arrow, Diagram, Edge, Item, Node, Shape, View};
+use crate::{Arrow, Diagram, Edge, Item, Node, Shape, Spofs, View};
 use std::fmt::Write;
 
 const SPOF_STYLE: &str = "stroke:#c00,stroke-width:3px";
+
+/// The architecture view's styles (docs/diagram.md, "アーキテクチャの図"). It fills what it marks
+/// and dashes the weaker mark, so the two read apart without colour. `color:#000` keeps the text
+/// legible on the pale fills under a dark theme. Mermaid splits a `classDef` at commas, so the
+/// dash pattern is written with a space.
+const ARCH_SPOF: &str = "fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000";
+const ARCH_WEAK: &str =
+    "fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000";
+const ARCH_SERVICE: &str = "fill:#1f2328,stroke:#1f2328,color:#fff";
+const ARCH_GROUP_SPOF: &str = "stroke:#d1242f,stroke-width:3px";
 
 /// Words Mermaid reads as syntax, not as an ID, compared without regard to case.
 const RESERVED: [&str; 10] = [
@@ -122,28 +132,57 @@ fn ids(names: &[String]) -> String {
     names.iter().map(|n| id(n)).collect::<Vec<_>>().join(",")
 }
 
+/// `Event (what it stops), ...`, or `none`.
+fn listed(spofs: &Spofs) -> String {
+    let all: Vec<String> = spofs
+        .iter()
+        .map(|(event, stops)| format!("{event} ({})", stops.collect::<Vec<_>>().join(", ")))
+        .collect();
+    if all.is_empty() {
+        "none".to_string()
+    } else {
+        all.join(", ")
+    }
+}
+
 pub(crate) fn render(d: &Diagram) -> String {
     let mut out = String::new();
     let direction = match d.view {
         View::Placement => "TB",
-        View::Network => "LR",
+        View::Network | View::Architecture => "LR",
     };
     writeln!(out, "flowchart {direction}").unwrap();
     writeln!(out, "  %% infracle diagram --view {}", d.view.name()).unwrap();
-    let spofs: Vec<String> = d
-        .spofs
-        .iter()
-        .map(|(event, stops)| format!("{event} ({})", stops.collect::<Vec<_>>().join(", ")))
-        .collect();
-    let spofs = if spofs.is_empty() {
-        "none".to_string()
-    } else {
-        spofs.join(", ")
-    };
-    writeln!(out, "  %% single points of failure: {spofs}").unwrap();
+    writeln!(out, "  %% single points of failure: {}", listed(&d.spofs)).unwrap();
+    if let Some(weak) = &d.weak {
+        writeln!(
+            out,
+            "  %% single points of failure of required flows only: {}",
+            listed(weak)
+        )
+        .unwrap();
+    }
     write_items(&d.items, 1, &mut out);
     for e in &d.edges {
         writeln!(out, "  {}", edge_text(e)).unwrap();
+    }
+    if d.view == View::Architecture {
+        writeln!(out, "  classDef service {ARCH_SERVICE}").unwrap();
+        writeln!(out, "  classDef spof {ARCH_SPOF}").unwrap();
+        writeln!(out, "  classDef flowspof {ARCH_WEAK}").unwrap();
+        for (names, class) in [
+            (&d.service_nodes, "service"),
+            (&d.marked_nodes, "spof"),
+            (&d.weak_nodes, "flowspof"),
+        ] {
+            if !names.is_empty() {
+                writeln!(out, "  class {} {class}", ids(names)).unwrap();
+            }
+        }
+        for g in &d.marked_groups {
+            writeln!(out, "  style {} {ARCH_GROUP_SPOF}", id(g)).unwrap();
+        }
+        return out;
     }
     writeln!(out, "  classDef spof {SPOF_STYLE}").unwrap();
     if !d.marked_nodes.is_empty() {
@@ -168,7 +207,7 @@ pub(crate) fn render(d: &Diagram) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Group, Spofs};
+    use crate::Group;
 
     fn node(name: &str, details: &[&str], shape: Shape) -> Node {
         Node {
@@ -196,6 +235,9 @@ mod tests {
             edges,
             marked_nodes: Vec::new(),
             marked_groups: Vec::new(),
+            weak: None,
+            weak_nodes: Vec::new(),
+            service_nodes: Vec::new(),
         }
     }
 

@@ -1,0 +1,50 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: ApNortheast1 (App2ToLedger, DataToApp, SharedToApp, ToBranch, ToData, ToLedger, ToPartner, ToShared), ApNortheast1a (App2ToLedger, DataToApp, SharedToApp, ToBranch, ToData, ToLedger, ToPartner, ToShared), Ec2TransitGatewayHub (SharedToApp, ToShared), VpcPeeringConnectionData (DataToApp, ToData), VpcPeeringConnectionPartner (ToPartner), VpnConnectionApp2 (App2ToLedger), VpnConnectionOsaka (ToBranch)
+  %% single points of failure of required flows only: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1<br/>SPOF"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a<br/>SPOF"]
+      InstanceApp["InstanceApp<br/>aws_instance.app"]
+      DataHost["DataHost<br/>data"]
+      SharedHost["SharedHost<br/>shared"]
+      App2Host["App2Host<br/>app2"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+    end
+    VpnConnectionApp2[/"VpnConnectionApp2<br/>aws_vpn_connection.app2<br/>SPOF"/]
+    VpnConnectionBackup[/"VpnConnectionBackup<br/>aws_vpn_connection.backup"/]
+    VpnConnectionOsaka[/"VpnConnectionOsaka<br/>aws_vpn_connection.osaka<br/>SPOF"/]
+    VpnConnectionTokyo[/"VpnConnectionTokyo<br/>aws_vpn_connection.tokyo"/]
+    VpcPeeringConnectionData[/"VpcPeeringConnectionData<br/>aws_vpc_peering_connection.data<br/>SPOF"/]
+    VpcPeeringConnectionPartner[/"VpcPeeringConnectionPartner<br/>aws_vpc_peering_connection.partner<br/>SPOF"/]
+    Ec2TransitGatewayHub["Ec2TransitGatewayHub<br/>aws_ec2_transit_gateway.hub<br/>SPOF"]
+  end
+  subgraph DxLocationEqTY2["DxLocationEqTY2<br/>EqTY2"]
+    DxConnectionTy2[/"DxConnectionTy2<br/>aws_dx_connection.ty2"/]
+  end
+  Ledger["Ledger<br/>台帳 (社内)"]
+  Branch["Branch<br/>支店 (172.16.0.0/12)"]
+  Partner["Partner<br/>取引先の VPC"]
+  InstanceApp --> VpnConnectionOsaka
+  VpnConnectionOsaka --> Ledger
+  InstanceApp --> VpnConnectionTokyo
+  VpnConnectionTokyo --> Ledger
+  VpnConnectionOsaka --> Branch
+  InstanceApp --> VpcPeeringConnectionData
+  VpcPeeringConnectionData --> DataHost
+  InstanceApp --> VpcPeeringConnectionPartner
+  VpcPeeringConnectionPartner --> Partner
+  InstanceApp --> Ec2TransitGatewayHub
+  Ec2TransitGatewayHub --> SharedHost
+  SharedHost --> Ec2TransitGatewayHub
+  Ec2TransitGatewayHub --> InstanceApp
+  DataHost --> VpcPeeringConnectionData
+  VpcPeeringConnectionData --> InstanceApp
+  App2Host --> VpnConnectionApp2
+  VpnConnectionApp2 --> Ledger
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class VpnConnectionApp2,VpnConnectionOsaka,VpcPeeringConnectionData,VpcPeeringConnectionPartner,Ec2TransitGatewayHub spof
+  style ApNortheast1 stroke:#d1242f,stroke-width:3px
+  style ApNortheast1a stroke:#d1242f,stroke-width:3px

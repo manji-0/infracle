@@ -9,6 +9,10 @@
 // each is a single point of failure ({Igw}, {Internet}). Every other figure is shop.infra's, and
 // so are the ten verdicts. The ingress is not rewritten: the load balancer is no flow's end.
 // The figures of Igw and Internet are illustrative, not quoted from any vendor.
+// The roles require each other in the order a request goes, Ingress -> AppTier -> Database and
+// Payment, where shop.infra lists all five under Checkout. Hard dependencies are all needed, so
+// the figures and verdicts are the same; only the paths meetsRto explains with grow, and
+// `diagram --view architecture` draws the load balancer in front of the servers.
 // Under `--basis sla` the verdicts are shop.infra's too. The availability lacks more figures:
 // Igw and Internet have no sla, and the subnets have none either, so Az1 and Az2 stay in the
 // structure through them; in shop.infra every element placed in a zone absorbed it.
@@ -61,15 +65,15 @@ const PayB: Flow = { label: "app (1c) → 決済", from: App2, to: PayGw }
 
 // ---- roles ------------------------------------------------------------------------------
 const Resolve: Role = { label: "名前解決", needs: 1 }
-const Ingress: ElbMultiAz = { label: "L7 負荷分散", needs: 1 }
-const AppTier: Role = { label: "注文 API", needs: 1, requires: [Database] }
+const Ingress: ElbMultiAz = { label: "L7 負荷分散", needs: 1, requires: [AppTier] }
+const AppTier: Role = { label: "注文 API", needs: 1, requires: [Database, Payment] }
 const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", switchover: 60s,
   fencing: true, replication: "sync" }
 const Payment: Role = { label: "決済", needs: 1 }
 
 // ---- service and its objectives -----------------------------------------------------------
 const Checkout: Service = { label: "注文確定", slo: 99.9, window: 30d, maxOutages: 20, rto: 15m,
-  rpo: 5m, requires: [Resolve, Ingress, AppTier, Database, Payment] }
+  rpo: 5m, requires: [Resolve, Ingress] }
 
 // ---- scenarios and assertions -------------------------------------------------------------
 const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }

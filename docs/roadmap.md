@@ -35,6 +35,7 @@
 | P16 | キューとトピックの生成 (S3b は AWS、S3c は GCP) | S3a, S2a, S2b | `crates/infracle-core/src/terraform/`, `docs/compromise.md`, `samples/` |
 | P17 | 既存のサンプルをネットワークの層で書き換える (N3) | N1 | `samples/network/`, `docs/network.md` |
 | P18 | 言語サーバーから分析を呼ぶ | P5 | `crates/infracle-lsp/`, `docs/lsp.md` |
+| P19 | アーキテクチャの図 | P5, N3 | `crates/infracle-emit/`, `crates/infracle-cli/tests/`, `docs/diagram.md`, `samples/metrics/shop-routed.infra` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -204,6 +205,15 @@ pub enum Gate {
 
 - [x] 設計: [lsp.md の 3 段目](./lsp.md#3-段目-分析の結果) (コマンドで呼ぶ、判定を診断で見せる、締め切りと取り消し)
 - [x] 実装: [lsp.md の 3 段目の実装](./lsp.md#3-段目の実装)
+
+## P19 アーキテクチャの図
+
+<!-- constrained-by ./diagram.md#アーキテクチャの図 -->
+
+配置の図とネットワークの図は、宣言をそのまま描く確かめ用の図です。レビューや資料に使える構成図として、リクエストの通り道の順に部品を結び、単一障害点を置いた場所に書く図を足します。`samples/metrics/shop-routed.infra` の依存も、通り道の順に書き直します。
+
+- [x] 設計: [diagram.md のアーキテクチャの図](./diagram.md#アーキテクチャの図)
+- [x] 実装: `infracle diagram --view architecture`
 
 ## P6 プロファイルと組み込みプリセット
 

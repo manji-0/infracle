@@ -1,0 +1,22 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: none
+  %% single points of failure of required flows only: none
+  subgraph Tokyo["Tokyo<br/>東京"]
+    subgraph Az1["Az1<br/>1a"]
+      ApiA["ApiA<br/>API (1a)"]
+      W1["W1<br/>worker (1a)"]
+      DbA["DbA<br/>DB (1a)"]
+    end
+    subgraph Az2["Az2<br/>1c"]
+      ApiC["ApiC<br/>API (1c)"]
+      W2["W2<br/>worker (1c)"]
+      DbC["DbC<br/>DB (1c)"]
+    end
+    Igw["Igw<br/>internet gateway"]
+    Alb["Alb<br/>ALB"]
+    Queue["Queue<br/>ジョブのキュー"]
+  end
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000

@@ -19,6 +19,7 @@
 | `infracle diagram MODEL` | 配置の図 (`--view placement` と同じ) |
 | `infracle diagram --view placement MODEL` | 障害ドメインと、そこに置いたもの、ロール、サービス |
 | `infracle diagram --view network MODEL` | ネットワーク、付いているもの、回線、経路、接続 |
+| `infracle diagram --view architecture MODEL` | 障害ドメインと、そこに置いた止まりうるもの。リクエストの通り道の順に結び、単一障害点を置いた場所に書く |
 
 - 出力は Mermaid の `flowchart` で、標準出力へ書きます。Markdown のコードブロックの囲みは付けません。
 - モデルにエラーがあれば、`check` と同じ診断を標準エラーへ出し、図を出さずに終了コード 1 です。警告だけなら、図を出して終了コード 0 です。
@@ -145,9 +146,120 @@ flowchart LR
 - `Lb` は `PublicA` と `PublicB` に付くので、共通の祖先 `Vpc` の中に描き、2 本の `---` を引きます。`Igw` は `Vpc` と `Internet` に付き、共通の祖先がないので、どの `subgraph` にも入れません。
 - `PrivateA` の経路 `OnPrem: [Dx1, Dx2]` は描きません。2 本の回線の辺が描かれていて、ラベルの `(TY2)` で同じロケーションにあることが見えます。
 
+## アーキテクチャの図
+
+<!-- constrained-by #単一障害点 -->
+
+レビューや資料に使う構成図です。配置の図とネットワークの図は、宣言をそのまま描く確かめ用の図です。ロールの箱や数値のないサブネットまで並ぶので、リクエストがどこを通り、どこで止まるかは読み取りにくくなります。アーキテクチャの図は、AWS や Google Cloud の構成図の慣習に合わせて、次の形にします。
+
+- 左から右へ、リクエストの通り道の順に並べます (`flowchart LR`)。
+- 障害ドメインを箱にし、その中に止まりうるものを置きます。
+- 単一障害点は、置かれた場所で、塗りと文字で示します。図の端の一覧まで目を動かさなくても分かるようにするためです。
+
+### 描くもの
+
+- **ドメイン:** 配置の図と同じ入れ子の `subgraph` です。親が複数あるときの点線も同じです。
+- **止まりうるもの:** コンポーネント、回線、数値を持つネットワークを、配置の図と同じ規則でドメインの中に置きます。形も配置の図と同じです。
+- **サービス:** どの `subgraph` にも入れません。濃い色で塗ります。
+- **描かないもの:** ロールと接続は、箱を描かずに線へ畳みます (次の節)。数値のないネットワークも描きません。自分だけでは止まらず、置かれたドメインと一緒に止まるだけで、そのドメインは描かれているからです。
+
+### 線
+
+線はすべて、依存する側から依存される側へ向けます。リクエストの向きと同じです。
+
+| 関係 | 線 |
+|---|---|
+| ロール `R` への `requires` (hard) | 依存する側 `-->` `R` のメンバー。フェイルオーバーのロールなら、プライマリだけへ引きます |
+| ロール `R` への `requires` (soft) | 同じ相手へ `-.->|soft|` |
+| 接続 `F` への `requires` | 依存する側 `-->` `F` の経路をたどる線 (下の説明) |
+| フェイルオーバーのロール | プライマリ `-.->|replica|` ほかのメンバー |
+| `backsUp` | ロールの線の相手 (プライマリかメンバー) `-.->|backup|` バックアップを置くコンポーネント |
+| 何からも `requires` されない接続 | 経路をたどる線 |
+
+- **ロールが依存する側のとき:** 線は、ロールのすべてのメンバーから引きます。スタンバイも、昇格すれば同じものに依存するからです。
+- **接続の経路をたどる線:** `paths` の経路ごとに、始点、通るものを順に結び、終点までつなぎます。通るものは、ホップ (コンポーネントか回線) と、数値を持つネットワークです。端点のネットワークに数値がなければ、その端は描きません。依存する側が接続の始点そのものなら、始点からつなぎます。経路が複数あれば、同じ線は 1 本にまとめます。
+- **何からも `requires` されない接続:** 接続そのものが、モデルで守りたいものです。`samples/terraform` のように、サービスがなく接続だけのモデルがこれに当たります。経路をたどる線を、依存する側なしで描きます。
+- **重ねて引かない:** 同じ 2 つを結ぶ、同じ種類と同じラベルの線は 1 本にします。
+- **ほかの道で届く実線は省きます:** 実線 `-->` のうち、ほかの実線をたどっても同じ相手に届くものを、宣言の順に 1 本ずつ外します。外すたびに、残りで届くかを確かめ直します。そのため、どこからどこへ届くかは変わりません。たとえば、サービスが LB とその先のサーバーの両方に依存していても、サービスから LB への線だけが残ります。点線は外しません。
+
+### 単一障害点の 2 つの強さ
+
+単一障害点を、止めるものによって 2 つに分けます。どちらも、配置の図とネットワークの図の単一障害点を合わせたものから分けます。
+
+- **強い単一障害点:** サービスを止める事象と、どのサービスも依存しない接続を止める事象です。サービスが接続に依存するとは、サービスから `requires` とロールのメンバーをたどって、その接続に届くことです。赤く塗って太線で囲み、ノードの最後の行に `SPOF` と書きます。ドメインは `subgraph` を赤い太線で囲み、名前の下に `SPOF` と書きます。
+- **弱い単一障害点:** サービスが依存する接続だけを止め、どのサービスも止めない事象です。その接続に依存するサービスが止まらないので、冗長な経路の片側にあり、ほかの経路がサービスを支えています。ゾーンごとに 1 つある NAT ゲートウェイがこれに当たります。橙に塗って破線で囲み、`SPOF of PayA` のように止める接続の名前を書きます。サービスのないモデルで部品だけが接続に依存しても、この説明は成り立たないので、強い単一障害点にします。ドメインには印を付けません。ドメインが接続を止めるのは、その接続の端点か通るものを中に持つからで、中に描いたものが示しています。
+- **色だけに頼りません:** 弱いほうは破線にし、文字でも区別します。白黒の印刷や色覚の違いでも、2 つが分かるようにするためです。
+- **コメント:** 1 行目は、ほかの図と同じ `%% single points of failure: ` で、強い単一障害点を並べます。2 行目は `%% single points of failure of required flows only: ` で、弱い単一障害点を並べます。`required flows` は、サービスが依存する接続のことです。どちらも、事象ごとに、止めるサービスと接続を名前順に括弧で添えます。なければ `none` です。
+
+| 対象 | 書き方 |
+|---|---|
+| サービス | `classDef service fill:#1f2328,stroke:#1f2328,color:#fff` |
+| 強いノード | `classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000` |
+| 弱いノード | `classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000` |
+| 強いドメイン | `style X stroke:#d1242f,stroke-width:3px` |
+
+`color:#000` は、暗い配色の表示でも、薄い塗りの上の文字を読めるようにするためです。Mermaid の `classDef` は `,` で項目を区切るので、破線の値は `6 4` と空白で書きます。
+
+### 例 (アーキテクチャの図)
+
+`samples/metrics/shop-routed.infra` の出力です。
+
+```text
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: Dns (Checkout), Igw (Checkout, PayA, PayB), Internet (Checkout, PayA, PayB), Lb (Checkout), PayGw (Checkout), Tokyo (Checkout, PayA, PayB)
+  %% single points of failure of required flows only: Az1 (PayA), Az2 (PayB), NatA (PayA), NatB (PayB)
+  subgraph Tokyo["Tokyo<br/>ap-northeast-1<br/>SPOF"]
+    subgraph Az1["Az1<br/>ap-northeast-1a"]
+      App1["App1<br/>app (1a)"]
+      NatA["NatA<br/>NAT gateway (1a)<br/>SPOF of PayA"]
+      Db1["Db1<br/>RDS primary (1a)"]
+    end
+    subgraph Az2["Az2<br/>ap-northeast-1c"]
+      App2["App2<br/>app (1c)"]
+      NatB["NatB<br/>NAT gateway (1c)<br/>SPOF of PayB"]
+      Db2["Db2<br/>RDS standby (1c)"]
+    end
+    Lb["Lb<br/>ALB<br/>SPOF"]
+    Igw["Igw<br/>internet gateway<br/>SPOF"]
+  end
+  subgraph Osaka["Osaka<br/>ap-northeast-3"]
+    Snap["Snap<br/>スナップショット (大阪)"]
+  end
+  Internet{{"Internet<br/>インターネット<br/>SPOF"}}
+  Dns["Dns<br/>Route 53<br/>SPOF"]
+  PayGw["PayGw<br/>payment gateway<br/>SPOF"]
+  Checkout[["Checkout<br/>注文確定"]]
+  App1 --> NatA
+  NatA --> Igw
+  Igw --> Internet
+  Internet --> PayGw
+  App2 --> NatB
+  NatB --> Igw
+  Lb --> App1
+  Lb --> App2
+  App1 --> Db1
+  App2 --> Db1
+  Checkout --> Dns
+  Checkout --> Lb
+  Db1 -.->|replica| Db2
+  Db1 -.->|backup| Snap
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Checkout service
+  class Internet,Dns,Lb,Igw,PayGw spof
+  class NatA,NatB flowspof
+  style Tokyo stroke:#d1242f,stroke-width:3px
+```
+
+- `Checkout` から `Lb`、`Lb` から 2 台の app、app から DB のプライマリ `Db1` へと、リクエストの順につながります。
+- `AppTier` は `Payment` に依存しますが、app から `PayGw` への直接の線もありません。app が依存する接続 `PayA` の経路 (`NatA`、`Igw`、`Internet`) を通って届くからです。
+- `NatA` と `NatB` は弱い単一障害点です。`Az1` と `Az2` も 2 行目に載りますが、印は付きません。
+
 ## 単一障害点
 
-どちらの図も、単一障害点を赤い太線で示し、先頭のコメントに一覧を書きます。
+配置の図とネットワークの図は、単一障害点を赤い太線で示し、先頭のコメントに一覧を書きます。アーキテクチャの図の示し方は、[単一障害点の 2 つの強さ](#単一障害点の-2-つの強さ) にあります。
 
 - **定義:** 配置の図ではサービスの、ネットワークの図では接続の、大きさ 1 の最小カットセットに入る基本事象です。`cuts` と同じ計算で、大きさの上限を 1 にしたものです。カットセットは構造関数だけから決まり、数値を読みません。
 - **コメント:** `%% single points of failure: ` のあとに、事象の名前を名前順に並べ、それぞれに、その事象で止まるサービスか接続の名前を、名前順に括弧で添えます。なければ `none` です。図に描かない事象 (ネットワークの図のドメインなど) も、コメントには載せます。
@@ -156,9 +268,9 @@ flowchart LR
 
 ## 検査
 
-- **スナップショット:** `samples/` のすべてのモデルについて、2 つの図の出力をファイルに固定し、テストで比べます。変えるときは、出力ファイルを更新するコミットで差分を見ます。
+- **スナップショット:** `samples/` のすべてのモデルについて、3 つの図の出力をファイルに固定し、テストで比べます。変えるときは、出力ファイルを更新するコミットで差分を見ます。
 - **描画:** スナップショットが Mermaid で描画できることは、テストに含めません。描画にはブラウザか Node の Mermaid が要り、この開発環境では使えないためです。代わりに、ID、ラベルのエスケープ、矢印の書き方を上の規則に固定し、規則ごとにテストします。描画の確認は、Mermaid を表示できる環境 (GitHub の Markdown など) で人が行います。
-- **単一障害点:** 一覧が `cuts --max-cut 1` の大きさ 1 のカットセットと一致することを、全サンプルで確かめるテストを持ちます。
+- **単一障害点:** 一覧が `cuts --max-cut 1` の大きさ 1 のカットセットと一致することを、全サンプルで確かめるテストを持ちます。アーキテクチャの図では、2 行の一覧を合わせたものがサービスと接続のカットセットに一致すること、事象がどちらか 1 行にだけ載ること、弱い事象がサービスを止めないことを確かめます。また、一覧の事象がすべて描かれ、決まった文字 (`SPOF` か `SPOF of ...`) を持つことを確かめます。
 
 ## 実装で解釈した点
 
@@ -200,7 +312,7 @@ flowchart LR
 
 ## 範囲に入れないもの
 
-- 図の配置の調整 (向き、間隔、色の選択)。Mermaid に任せます。
+- 図の配置の調整 (ノードの位置、間隔)。Mermaid に任せます。
 - シナリオの適用 (`--scenario` で、止まるものを塗る)。必要になれば、単一障害点の強調と同じ仕組みで足せます。
 - 言語サーバー。P5 の残りとして、別に設計します。
 - SVG や PNG の出力。Mermaid を描画する道具に任せます。

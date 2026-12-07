@@ -1,0 +1,17 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: none
+  %% single points of failure of required flows only: none
+  subgraph Az1["Az1<br/>zone a"]
+    Db1["Db1<br/>db primary"]
+  end
+  subgraph Az2["Az2<br/>zone c"]
+    Db2["Db2<br/>db standby"]
+  end
+  Orders[["Orders<br/>orders"]]
+  Orders --> Db1
+  Db1 -.->|replica| Db2
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Orders service
