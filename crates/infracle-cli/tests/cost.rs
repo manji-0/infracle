@@ -1,0 +1,449 @@
+//! `infracle cost` prices the parts and the expected downtime (docs/cost.md).
+
+mod common;
+use common::*;
+
+/// The text after `label` on the line of `out` that starts with it, squeezed to single spaces.
+fn line(out: &str, label: &str) -> String {
+    let rest = out
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix(label))
+        .unwrap_or_else(|| panic!("no `{label}` line in:\n{out}"));
+    rest.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+const ONE_VM: &str = r#"
+const Vm: Component = { label: "vm", estimate: 99.9, monthlyCost: 100, in: Az1, fulfils: App }
+const Az1: Zone = { label: "a", estimate: 100 }
+const App: Role = { label: "app", needs: 1 }
+const Svc: Service = { label: "svc", slo: 99, requires: [App], downtimeCost: 1000 }
+"#;
+
+const TWO_VMS: &str = r#"
+const V1: Component = { label: "vm 1", estimate: 99.9, monthlyCost: 100, in: Az1, fulfils: App }
+const V2: Component = { label: "vm 2", estimate: 99.9, monthlyCost: 100, in: Az2, fulfils: App }
+const Az1: Zone = { label: "a", estimate: 99.9 }
+const Az2: Zone = { label: "b", estimate: 99.9 }
+const App: Role = { label: "app", needs: 1 }
+const Svc: Service = { label: "svc", slo: 99, requires: [App], downtimeCost: 1000 }
+"#;
+
+fn cost_of(text: &str) -> Run {
+    let (_dir, path) = fixture(text);
+    infracle(&["cost", &path])
+}
+
+#[test]
+fn one_vm_costs_its_price_and_its_downtime() {
+    let run = cost_of(ONE_VM);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(line(&run.stdout, "infrastructure:"), "100.00 per month");
+    assert_eq!(
+        line(&run.stdout, "downtime Svc:"),
+        "730.00 per month (unavailability 0.10000%, 1000.00 per hour)"
+    );
+    assert_eq!(line(&run.stdout, "total:"), "830.00 per month");
+}
+
+#[test]
+fn the_bounds_line_comes_first_and_names_the_month() {
+    let run = cost_of(ONE_VM);
+    assert_eq!(
+        run.stdout.lines().next().unwrap(),
+        "bounds: exact availability by ROBDD (node cap 500000); basis estimate; failover term first order; a month is 730 h"
+    );
+}
+
+#[test]
+fn two_vms_in_two_zones_cost_little_downtime() {
+    let run = cost_of(TWO_VMS);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(line(&run.stdout, "infrastructure:"), "200.00 per month");
+    assert!(
+        line(&run.stdout, "downtime Svc:").starts_with("2.92 per month"),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(line(&run.stdout, "total:"), "202.92 per month");
+}
+
+#[test]
+fn parts_are_listed_by_price_then_name() {
+    let text = ONE_VM.edit(
+        "const App:",
+        "const B: Component = { label: \"b\", monthlyCost: 100, scope: \"global\" }\n\
+         const A: Component = { label: \"a\", monthlyCost: 100, scope: \"global\" }\n\
+         const C: Component = { label: \"c\", monthlyCost: 250.5, scope: \"global\" }\n\
+         const App:",
+    );
+    let run = cost_of(&text);
+    let parts: Vec<&str> = run
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("    "))
+        .map(|l| l.split_whitespace().next().unwrap())
+        .collect();
+    assert_eq!(parts, ["C", "A", "B", "Vm"], "{}", run.stdout);
+    assert_eq!(line(&run.stdout, "infrastructure:"), "550.50 per month");
+}
+
+#[test]
+fn a_part_without_a_price_is_not_read_as_free() {
+    let run = cost_of(&ONE_VM.edit(
+        "const App:",
+        "const Free: Component = { label: \"x\", scope: \"global\" }\n\
+         const Also: Component = { label: \"y\", scope: \"global\" }\nconst App:",
+    ));
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert_eq!(
+        line(&run.stdout, "infrastructure:"),
+        "not decided (CostMissing: Free, Also)"
+    );
+    // the downtime does not depend on a price of a part
+    assert!(line(&run.stdout, "downtime Svc:").starts_with("730.00 per month"));
+    assert_eq!(
+        line(&run.stdout, "total:"),
+        "not decided (CostMissing: Free, Also)"
+    );
+}
+
+#[test]
+fn a_link_without_a_price_is_named_too() {
+    let text = ONE_VM.to_string()
+        + r#"
+const N1: Network = { label: "n1" }
+const N2: Network = { label: "n2" }
+const L: Link = { label: "l", between: [N1, N2] }
+"#;
+    let run = cost_of(&text);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert_eq!(
+        line(&run.stdout, "infrastructure:"),
+        "not decided (CostMissing: L)"
+    );
+}
+
+#[test]
+fn a_network_is_priced_only_when_it_has_a_price() {
+    let base = ONE_VM.to_string() + "const N: Network = { label: \"n\" }\n";
+    let free = cost_of(&base);
+    assert_eq!(free.code, 0, "{}", free.stdout);
+    assert_eq!(line(&free.stdout, "infrastructure:"), "100.00 per month");
+    assert!(!free.stdout.contains("    N "), "{}", free.stdout);
+    let priced = cost_of(&base.edit("label: \"n\"", "label: \"n\", monthlyCost: 45"));
+    assert_eq!(priced.code, 0, "{}", priced.stdout);
+    assert_eq!(line(&priced.stdout, "infrastructure:"), "145.00 per month");
+    assert!(
+        line(&priced.stdout, "N").starts_with("45.00"),
+        "{}",
+        priced.stdout
+    );
+}
+
+#[test]
+fn a_service_without_downtime_cost_is_named() {
+    let run = cost_of(&ONE_VM.edit(", downtimeCost: 1000", ""));
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert_eq!(
+        line(&run.stdout, "downtime Svc:"),
+        "not decided (CostMissing: Svc)"
+    );
+    assert_eq!(line(&run.stdout, "infrastructure:"), "100.00 per month");
+    assert_eq!(
+        line(&run.stdout, "total:"),
+        "not decided (CostMissing: Svc)"
+    );
+}
+
+#[test]
+fn the_total_names_the_parts_first_and_then_the_services() {
+    let text = ONE_VM
+        .edit(", monthlyCost: 100", "")
+        .edit(", downtimeCost: 1000", "");
+    let run = cost_of(&text);
+    assert_eq!(
+        line(&run.stdout, "total:"),
+        "not decided (CostMissing: Vm, Svc)"
+    );
+}
+
+#[test]
+fn a_service_with_no_figure_has_the_reason_of_avail() {
+    // no `estimate` on the VM or the zone
+    let text = ONE_VM
+        .edit("estimate: 99.9, ", "")
+        .edit(", estimate: 100", "");
+    let run = cost_of(&text);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    let (_dir, path) = fixture(&text);
+    let avail = infracle(&["avail", &path]);
+    let reason = line(&avail.stdout, "availability (exact):");
+    assert!(reason.starts_with("not decided ("), "{reason}");
+    assert_eq!(line(&run.stdout, "downtime Svc:"), reason);
+    assert_eq!(line(&run.stdout, "infrastructure:"), "100.00 per month");
+    assert_eq!(line(&run.stdout, "total:"), reason);
+}
+
+#[test]
+fn a_model_with_no_prices_at_all_is_not_decided() {
+    let text = ONE_VM
+        .edit(", monthlyCost: 100", "")
+        .edit(", downtimeCost: 1000", "");
+    let run = cost_of(&text);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(!run.stdout.contains("0.00"), "{}", run.stdout);
+    assert_eq!(
+        line(&run.stdout, "infrastructure:"),
+        "not decided (CostMissing: Vm)"
+    );
+}
+
+#[test]
+fn a_price_of_zero_is_a_price() {
+    let run = cost_of(&ONE_VM.edit("monthlyCost: 100", "monthlyCost: 0"));
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(line(&run.stdout, "infrastructure:"), "0.00 per month");
+    assert_eq!(line(&run.stdout, "total:"), "730.00 per month");
+}
+
+#[test]
+fn an_interface_default_prices_every_declaration_of_the_type() {
+    let text = r#"
+interface AppVm extends Component {
+  monthlyCost = 120
+  estimate = 99.9
+}
+const V1: AppVm = { label: "vm 1", in: Az1, fulfils: App }
+const V2: AppVm = { label: "vm 2", in: Az2, fulfils: App, monthlyCost: 80.5 }
+const Az1: Zone = { label: "a", estimate: 100 }
+const Az2: Zone = { label: "b", estimate: 100 }
+const App: Role = { label: "app", needs: 1 }
+const Svc: Service = { label: "svc", slo: 99, requires: [App], downtimeCost: 0.5 }
+"#;
+    let run = cost_of(text);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(line(&run.stdout, "infrastructure:"), "200.50 per month");
+    assert!(
+        line(&run.stdout, "V1").starts_with("120.00"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        line(&run.stdout, "V2").starts_with("80.50"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn a_price_that_is_not_a_number_of_0_or_more_is_an_error() {
+    // The lexer has no negative literal, so `-5` stops at `Syntax`, before the resolver.
+    for (bad, code) in [
+        ("-5", "Syntax"),
+        ("\"free\"", "InvalidClause"),
+        ("1h", "InvalidClause"),
+        ("true", "InvalidClause"),
+    ] {
+        let run = cost_of(&ONE_VM.edit("monthlyCost: 100", &format!("monthlyCost: {bad}")));
+        assert_eq!(run.code, 1, "{bad}: {}", run.stdout);
+        assert!(
+            run.stdout.contains(&format!("error[{code}]")),
+            "{bad}: {}",
+            run.stdout
+        );
+        assert!(
+            !run.stdout.contains("infrastructure:"),
+            "{bad}: {}",
+            run.stdout
+        );
+    }
+    let run = cost_of(&ONE_VM.edit("downtimeCost: 1000", "downtimeCost: \"x\""));
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(
+        run.stdout.contains("error[InvalidClause]"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn other_commands_ignore_prices() {
+    let (_dir, path) = fixture(ONE_VM);
+    let (_dir2, bare) = fixture(
+        &ONE_VM
+            .edit(", monthlyCost: 100", "")
+            .edit(", downtimeCost: 1000", ""),
+    );
+    let strip = |s: String, p: &str| s.replace(p, "");
+    assert_eq!(
+        strip(infracle(&["avail", &path]).stdout, &path),
+        strip(infracle(&["avail", &bare]).stdout, &bare)
+    );
+}
+
+#[test]
+fn the_compare_table_has_a_row_per_path_in_order() {
+    let (_d1, one) = fixture(ONE_VM);
+    let (_d2, two) = fixture(TWO_VMS);
+    let run = infracle(&["cost", &one, &two]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let table: Vec<Vec<&str>> = run
+        .stdout
+        .lines()
+        .skip_while(|l| !l.starts_with("compare"))
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert_eq!(table.len(), 3, "{}", run.stdout);
+    assert_eq!(table[0], ["compare", "infrastructure", "downtime", "total"]);
+    assert_eq!(table[1], [one.as_str(), "100.00", "730.00", "830.00"]);
+    assert_eq!(table[2][0], two);
+    assert_eq!(table[2][1], "200.00");
+    assert_eq!(table[2][3], "202.92");
+    // each model has its own section, in the order given
+    let at = |p: &str| run.stdout.find(&format!("model {p}\n")).unwrap();
+    assert!(at(&one) < at(&two));
+}
+
+#[test]
+fn one_path_has_no_compare_table() {
+    assert!(!cost_of(ONE_VM).stdout.contains("compare"));
+}
+
+#[test]
+fn an_undecided_figure_shows_in_the_table_and_the_exit_code_is_2() {
+    let (_d1, one) = fixture(ONE_VM);
+    let (_d2, unpriced) = fixture(&ONE_VM.edit(", downtimeCost: 1000", ""));
+    let run = infracle(&["cost", &one, &unpriced]);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    let last: Vec<&str> = run
+        .stdout
+        .lines()
+        .last()
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    assert_eq!(
+        last,
+        [
+            unpriced.as_str(),
+            "100.00",
+            "not",
+            "decided",
+            "not",
+            "decided"
+        ]
+    );
+}
+
+#[test]
+fn a_model_with_an_error_reads_error_and_the_exit_code_is_1() {
+    let (_d1, one) = fixture(ONE_VM);
+    let (_d2, bad) = fixture(&ONE_VM.edit("monthlyCost: 100", "monthlyCost: \"x\""));
+    let (_d3, unpriced) = fixture(&ONE_VM.edit(", downtimeCost: 1000", ""));
+    let run = infracle(&["cost", &one, &bad, &unpriced]);
+    // an error wins over a figure that is not decided
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let rows: Vec<&str> = run.stdout.lines().rev().take(3).collect();
+    assert!(rows[1].starts_with(&bad) && rows[1].matches("error").count() == 3);
+    assert!(rows[2].starts_with(&one) && rows[2].ends_with("830.00"));
+    assert!(run.stdout.contains(&format!("model {bad}\n")));
+    assert!(run.stdout.contains("error[InvalidClause]"));
+    assert_eq!(infracle(&["cost", &one, &one]).code, 0);
+}
+
+#[test]
+fn a_missing_file_is_an_error_row() {
+    let (_d1, one) = fixture(ONE_VM);
+    let run = infracle(&["cost", &one, "no/such/model.infra"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(run.stdout.contains("cannot read"), "{}", run.stdout);
+}
+
+#[test]
+fn the_sla_basis_prices_the_contract_floor() {
+    // the contract says 99.5; the estimate says 99.9
+    let text = ONE_VM.edit("estimate: 99.9,", "sla: 99.5, estimate: 99.9,");
+    let (_dir, path) = fixture(&text);
+    let estimate = infracle(&["cost", &path]);
+    let sla = infracle(&["cost", &path, "--basis", "sla"]);
+    assert_eq!(sla.code, 0, "{}", sla.stdout);
+    assert!(sla.stdout.lines().next().unwrap().contains("basis sla"));
+    assert_eq!(line(&estimate.stdout, "total:"), "830.00 per month");
+    // 0.005 * 730 * 1000
+    assert_eq!(
+        line(&sla.stdout, "downtime Svc:"),
+        "3650.00 per month (unavailability 0.50000%, 1000.00 per hour)"
+    );
+    assert_eq!(line(&sla.stdout, "total:"), "3750.00 per month");
+}
+
+#[test]
+fn the_bdd_cap_makes_the_downtime_not_decided() {
+    let (_dir, path) = fixture(TWO_VMS);
+    let run = infracle(&["cost", &path, "--bdd-nodes", "1"]);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(
+        line(&run.stdout, "downtime Svc:").starts_with("not decided (BDD node cap 1 exceeded"),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(line(&run.stdout, "infrastructure:"), "200.00 per month");
+}
+
+#[test]
+fn a_path_is_required() {
+    let run = infracle(&["cost"]);
+    assert_eq!(run.code, 1);
+}
+
+const SHOPS: [&str; 2] = [
+    "samples/cost/shop.infra",
+    "samples/cost/shop-single-az.infra",
+];
+
+fn shops() -> Run {
+    infracle(&["cost", SHOPS[0], SHOPS[1]])
+}
+
+/// Set `INFRACLE_UPDATE_SNAPSHOTS=1` to rewrite the snapshot, then read the diff.
+#[test]
+fn the_two_shops_match_their_snapshot() {
+    let run = shops();
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let file = repo_root().join("crates/infracle-cli/tests/snapshots/cost/shops.txt");
+    if std::env::var_os("INFRACLE_UPDATE_SNAPSHOTS").is_some() {
+        std::fs::write(&file, &run.stdout).unwrap();
+    }
+    assert_eq!(run.stdout, std::fs::read_to_string(&file).unwrap());
+}
+
+#[test]
+fn the_output_example_of_the_doc_is_the_real_output() {
+    let doc = std::fs::read_to_string(repo_root().join("docs/cost.md")).unwrap();
+    assert!(
+        doc.contains(&format!("```text\n{}```", shops().stdout)),
+        "docs/cost.md does not show the output of `infracle cost {} {}`",
+        SHOPS[0],
+        SHOPS[1]
+    );
+}
+
+#[test]
+fn fewer_parts_cost_less_each_month_and_lose_more_to_downtime() {
+    let run = shops();
+    let row = |path: &str| -> Vec<f64> {
+        let l = run
+            .stdout
+            .lines()
+            .rev()
+            .find(|l| l.starts_with(path))
+            .unwrap();
+        l.split_whitespace()
+            .skip(1)
+            .map(|x| x.parse().unwrap())
+            .collect()
+    };
+    let (two, one) = (row(SHOPS[0]), row(SHOPS[1]));
+    assert!(one[0] < two[0], "infrastructure");
+    assert!(one[1] > two[1], "downtime");
+}

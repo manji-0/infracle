@@ -46,6 +46,7 @@ The full set of types, fields and relations is in `docs/language-reference.md`. 
 |---|---|
 | Does it meet the SLO? | Write `slo` (and `window`) on the service. No check call is needed |
 | How many times a year does it stop? | `maxOutages` on the service |
+| Does the second zone pay for itself? | `monthlyCost` on the parts, `downtimeCost` on the services, and `infracle cost A.infra B.infra` (`docs/cost.md`) |
 | Does it work in this scenario? | `Scenario` and `survives(Service, Scenario)` |
 | Does it tolerate any n failures? | `tolerates(Service, n)`. To count only zones, `.over("zone")` |
 | Does it work without degrading? | Add `.fullyUp()` |

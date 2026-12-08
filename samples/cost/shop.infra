@@ -1,0 +1,63 @@
+// expect: slo Checkout met; outages Checkout met; outages Storefront unmet; tolerates(Checkout, 1).over("zone") met; survives(Checkout, LoseAz1) met; survives(Checkout, LoseCache) met; meetsRto(Checkout, LoseAz1) met; meetsRto(Checkout, LoseCache) met
+// The sla, mtbf, mttr, maxRepair and estimate figures are illustrative, not quoted from any vendor.
+// So are monthlyCost (per month) and downtimeCost (per hour down): one currency, no real price list.
+// The model is samples/checkout/checkout-outage.infra with prices. `infracle cost` adds the
+// price of every part to the expected cost of downtime (docs/cost.md); shop-single-az.infra is
+// the variant to compare it with.
+module shop.cost
+
+// ---- fault domains: one basic failure event each --------------------------------------
+const Tokyo: Region = { label: "ap-northeast-1", mtbf: 43800h, mttr: 2h }
+const Az1: Zone = { label: "ap-northeast-1a", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const Az2: Zone = { label: "ap-northeast-1c", mtbf: 8760h, mttr: 4h, in: Tokyo }
+
+// ---- components: what is deployed, where, how often it fails and what it costs --------
+const Dns: Component = { label: "Route 53", type: "dns", scope: "global", sla: 100,
+  estimate: 99.999, mtbf: 4000h, mttr: 30m, fulfils: Resolve, monthlyCost: 50 }
+const Lb: Component = { label: "ALB", type: "lb", sla: 99.99, estimate: 99.995, mtbf: 4000h,
+  mttr: 30m, in: Tokyo, fulfils: Ingress, monthlyCost: 25 }
+const App1: Component = { label: "app (1a)", type: "vm", sla: 99.5, mtbf: 720h, mttr: 45m,
+  maxRepair: 2h, in: Az1, fulfils: AppTier, requires: [EgressA], monthlyCost: 140 }
+const App2: Component = { label: "app (1c)", type: "vm", sla: 99.5, mtbf: 720h, mttr: 45m,
+  maxRepair: 2h, in: Az2, fulfils: AppTier, requires: [EgressB], monthlyCost: 140 }
+const NatA: Component = { label: "NAT gateway (1a)", type: "nat", sla: 99.99, estimate: 99.99,
+  mtbf: 4000h, mttr: 30m, in: Az1, fulfils: EgressA, monthlyCost: 45 }
+const NatB: Component = { label: "NAT gateway (1c)", type: "nat", sla: 99.99, estimate: 99.99,
+  mtbf: 4000h, mttr: 30m, in: Az2, fulfils: EgressB, monthlyCost: 45 }
+const Db1: Component = { label: "RDS primary (1a)", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az1,
+  fulfils: primary(Database), monthlyCost: 400 }
+const Db2: Component = { label: "RDS standby (1c)", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az2,
+  fulfils: Database, monthlyCost: 400 }
+const Cache: Component = { label: "ElastiCache (1a)", type: "cache", sla: 99.9, estimate: 99.9,
+  mtbf: 4000h, mttr: 30m, in: Az1, fulfils: Session, monthlyCost: 120 }
+// The gateway bills per transaction, not per month, so it carries no monthly price here.
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+  sla: 99.95, estimate: 99.95, mtbf: 4000h, mttr: 30m, fulfils: Payment, monthlyCost: 0 }
+
+// ---- roles: what a group of components does, and how many must be up ------------------
+const Resolve: Role = { label: "name resolution", needs: 1 }
+const Ingress: Role = { label: "L7 load balancing", needs: 1 }
+const AppTier: Role = { label: "order API", needs: 1, requires: [Database, soft(Session)] }
+const EgressA: Role = { label: "outbound traffic (1a)", needs: 1 }
+const EgressB: Role = { label: "outbound traffic (1c)", needs: 1 }
+const Database: Role = { label: "order DB", needs: 1, mode: "failover", switchover: 60s, sla: 99.95 }
+const Session: Role = { label: "session cache", needs: 1 }
+const Payment: Role = { label: "payment", needs: 1 }
+
+// ---- services: what users see, the objective, and what an hour down costs --------------
+const Checkout: Service = { label: "checkout", slo: 99.9, window: 30d, rto: 15m, maxOutages: 15,
+  requires: [Resolve, Ingress, AppTier, Database, Payment], downtimeCost: 2000 }
+
+const Storefront: Service = { label: "storefront", maxOutages: 2, requires: [Resolve, Ingress],
+  downtimeCost: 300 }
+
+// ---- failure scenarios and resilience assertions ---------------------------------------
+const LoseAz1: Scenario = { label: "1a down", fails: [Az1] }
+
+const LoseCache: Scenario = { label: "cache lost", fails: [Cache] }
+
+survives(Checkout, LoseAz1)
+survives(Checkout, LoseCache)
+meetsRto(Checkout, LoseAz1)
+meetsRto(Checkout, LoseCache)
+tolerates(Checkout, 1).over("zone")

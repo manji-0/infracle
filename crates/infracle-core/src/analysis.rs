@@ -1498,4 +1498,29 @@ mod tests {
             Some(&|r| (r == database).then_some(false))
         ));
     }
+
+    #[test]
+    fn downtime_cost_is_the_unavailability_of_the_slo_line_over_a_month() {
+        let model = model_of(include_str!("../../../samples/cost/shop.infra"));
+        let checked = Checked::new(&model, Vec::new()).unwrap();
+        for basis in [Basis::Estimate, Basis::Sla] {
+            let a = Analysis::new(&checked, basis, Bounds::default());
+            let report = a.cost();
+            let mut sum = Ratio::zero();
+            for (s, downtime) in &report.services {
+                let avail = a.avail(*s);
+                let u = (Ratio::one() - avail.availability.unwrap()) + avail.failover_term.unwrap();
+                if let Some(slo) = avail.slo {
+                    assert_eq!(slo.unavailability, Some(u.clone()));
+                }
+                let d = downtime.as_ref().expect("priced and decided");
+                assert_eq!(d.unavailability, u);
+                let per_hour = model.service(*s).downtime_cost.clone().unwrap();
+                assert_eq!(d.per_month, &u * Ratio::from_integer(730.into()) * per_hour);
+                sum += &d.per_month;
+            }
+            let infra = report.infrastructure.clone().unwrap();
+            assert_eq!(report.total.unwrap(), infra + sum);
+        }
+    }
 }

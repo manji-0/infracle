@@ -16,7 +16,7 @@ A design review needs numbers or verdicts for these questions. The goal is to an
 - Can data corrupted by a bad write be restored from a backup? (logical corruption and retention)
 - Where does a change help most? (importance)
 
-The list covers only reliability metrics that follow from combinations of failures. Performance, scalability, and cost from the non-functional requirements list are out of scope. [Metrics out of scope](#metrics-out-of-scope) gives the reasons.
+The list covers only reliability metrics that follow from combinations of failures. Performance and scalability from the non-functional requirements list are out of scope. Cost is a sum over the answers above, not a new reliability metric, and `infracle cost` computes it ([cost.md](./cost.md)). [Metrics out of scope](#metrics-out-of-scope) gives the reasons.
 
 ## Metrics and status
 
@@ -34,13 +34,14 @@ The list covers only reliability metrics that follow from combinations of failur
 | RTO | How long until a given failure is recovered? | `meetsRto(S, Sc)` computes the recovery time from `maxRepair`, `maxRestore`, and `switchover`, and compares it with the `rto` of `Service` | done (P9) |
 | RPO | How much time's worth of data does a given failure lose? | `meetsRpo(S, Sc)` computes the loss from `replication`, `maxLag`, `backupInterval`, and the `destroys` clause, and compares it with the `rpo` of `Service` | done (P10) |
 | Logical corruption and retention | Can data corrupted by a bad write be restored? How much is lost and how long does recovery take? | The `corrupts`, `maxDetection`, and `retention` clauses let only backups that survive until detection count; `meetsRpo` and `meetsRto` compute the loss and the recovery time | done (P11) |
+| Cost | What does a design cost per month, parts and downtime together? | `cost` adds `monthlyCost` of the parts to the expected downtime times `downtimeCost`, and compares models | done (P26) |
 
 ## Metrics out of scope
 
 These metrics are not quantities that follow from combinations of failures, so the language does not handle them.
 
 - **Latency and throughput.** They need a load and queue model. The failure structure function does not determine them.
-- **Cost.** It is a sum of per-part values, but it has no property to check. If needed, it becomes one more output column.
+- **Cost as a reliability metric.** Cost has no property to check, so it has no verdict. It is a sum of per-part prices and of expected downtime, and `infracle cost` prints it as figures with no verdict ([cost.md](./cost.md)).
 - **Cascading failures, planned outages, and correlated failures outside the domains.** These stay out of scope, as in "Out of scope" in [design.md](./design.md#out-of-scope).
 
 ## Plan by stage

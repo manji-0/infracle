@@ -1,0 +1,22 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: App1 (Checkout), Az1 (Checkout), Db1 (Checkout), Dns (Checkout, Storefront), Lb (Checkout, Storefront), NatA (Checkout), PayGw (Checkout), Tokyo (Checkout, Storefront)
+  subgraph Tokyo["Tokyo<br/>ap-northeast-1"]
+    subgraph Az1["Az1<br/>ap-northeast-1a"]
+      App1["App1<br/>app (1a)<br/>fulfils AppTier"]
+      NatA["NatA<br/>NAT gateway (1a)<br/>fulfils EgressA"]
+      Db1["Db1<br/>RDS primary (1a)<br/>fulfils Database (primary)"]
+      Cache["Cache<br/>ElastiCache (1a)<br/>fulfils Session"]
+    end
+    Lb["Lb<br/>ALB<br/>fulfils Ingress"]
+  end
+  Dns["Dns<br/>Route 53<br/>fulfils Resolve"]
+  PayGw["PayGw<br/>payment gateway<br/>fulfils Payment"]
+  App1 ~~~ NatA
+  NatA ~~~ Db1
+  Db1 ~~~ Cache
+  Dns ~~~ PayGw
+  classDef spof stroke:#c00,stroke-width:3px
+  class Dns,Lb,App1,NatA,Db1,PayGw spof
+  style Tokyo stroke:#c00,stroke-width:3px
+  style Az1 stroke:#c00,stroke-width:3px

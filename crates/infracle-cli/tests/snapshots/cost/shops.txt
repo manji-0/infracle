@@ -1,0 +1,34 @@
+bounds: exact availability by ROBDD (node cap 500000); basis estimate; failover term first order; a month is 730 h
+
+model samples/cost/shop.infra
+  infrastructure:      1365.00 per month
+    Db1                 400.00
+    Db2                 400.00
+    App1                140.00
+    App2                140.00
+    Cache               120.00
+    Dns                  50.00
+    NatA                 45.00
+    NatB                 45.00
+    Lb                   25.00
+    PayGw                 0.00
+  downtime Checkout:    903.83 per month  (unavailability 0.06191%, 2000.00 per hour)
+  downtime Storefront:   23.14 per month  (unavailability 0.01057%, 300.00 per hour)
+  total:               2291.97 per month
+
+model samples/cost/shop-single-az.infra
+  infrastructure:       780.00 per month
+    Db1                 400.00
+    App1                140.00
+    Cache               120.00
+    Dns                  50.00
+    NatA                 45.00
+    Lb                   25.00
+    PayGw                 0.00
+  downtime Checkout:   3941.50 per month  (unavailability 0.26997%, 2000.00 per hour)
+  downtime Storefront:   23.14 per month  (unavailability 0.01057%, 300.00 per hour)
+  total:               4744.64 per month
+
+compare                            infrastructure  downtime    total
+samples/cost/shop.infra                   1365.00    926.97  2291.97
+samples/cost/shop-single-az.infra          780.00   3964.64  4744.64

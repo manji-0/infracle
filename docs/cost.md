@@ -18,7 +18,7 @@ Redundancy costs money every month and saves money only when something fails. A 
 | `downtimeCost` | `Service` | number, 0 or more | What one hour of the service being down costs |
 
 - Both are plain numbers. A model uses one currency, and `cost` never converts. Compare only models priced in the same currency.
-- Decimals are allowed (`0.5`). A negative number or a value that is not a number is `InvalidClause`.
+- Decimals are allowed (`0.5`). A string, a duration, or a boolean is `InvalidClause`. A negative number is a lexical error, `Syntax`, as for `maxOutages` ([metrics.md](./metrics.md)).
 - A user `interface` can set a default, such as `monthlyCost = 120` on `interface AppVm extends Component`. Every declaration of that type then gets the price unless it writes its own. The built-in presets carry no prices, because a price depends on size, region, and contract.
 - No other command reads these fields.
 
@@ -71,20 +71,37 @@ Each `<path>` is a model, as for the other commands: a file or a `MODEL` directo
 bounds: exact availability by ROBDD (node cap 500000); basis estimate; failover term first order; a month is 730 h
 
 model samples/cost/shop.infra
-  infrastructure:          1610.00 per month
-    Db1                     400.00
-    Db2                     400.00
-    ...
-  downtime Checkout:         14.62 per month  (unavailability 0.00100%, 2000.00 per hour)
-  downtime Storefront:     not decided (CostMissing: Storefront)
-  total:                   not decided (CostMissing: Storefront)
+  infrastructure:      1365.00 per month
+    Db1                 400.00
+    Db2                 400.00
+    App1                140.00
+    App2                140.00
+    Cache               120.00
+    Dns                  50.00
+    NatA                 45.00
+    NatB                 45.00
+    Lb                   25.00
+    PayGw                 0.00
+  downtime Checkout:    903.83 per month  (unavailability 0.06191%, 2000.00 per hour)
+  downtime Storefront:   23.14 per month  (unavailability 0.01057%, 300.00 per hour)
+  total:               2291.97 per month
 
 model samples/cost/shop-single-az.infra
-  ...
+  infrastructure:       780.00 per month
+    Db1                 400.00
+    App1                140.00
+    Cache               120.00
+    Dns                  50.00
+    NatA                 45.00
+    Lb                   25.00
+    PayGw                 0.00
+  downtime Checkout:   3941.50 per month  (unavailability 0.26997%, 2000.00 per hour)
+  downtime Storefront:   23.14 per month  (unavailability 0.01057%, 300.00 per hour)
+  total:               4744.64 per month
 
-compare                      infrastructure    downtime       total
-samples/cost/shop.infra             1610.00      not decided   not decided
-samples/cost/shop-single-az.infra    905.00       1180.24       2085.24
+compare                            infrastructure  downtime    total
+samples/cost/shop.infra                   1365.00    926.97  2291.97
+samples/cost/shop-single-az.infra          780.00   3964.64  4744.64
 ```
 
 - The first line is the `bounds:` line, printed once.

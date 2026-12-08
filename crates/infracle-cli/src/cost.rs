@@ -4,7 +4,7 @@
 use crate::{load, BasisArg};
 use infracle_core::render::{self, CostSummary, Mode};
 use infracle_core::{Analysis, Basis, Bounds, Checked, Reads};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 pub fn run(paths: &[PathBuf], basis: BasisArg, bdd_nodes: usize) -> ExitCode {
@@ -48,7 +48,7 @@ pub fn run(paths: &[PathBuf], basis: BasisArg, bdd_nodes: usize) -> ExitCode {
 }
 
 /// The figures of one model, or `None` when it cannot be read or has an error.
-fn model(path: &PathBuf, basis: Basis, bounds: Bounds, out: &mut String) -> Option<CostSummary> {
+fn model(path: &Path, basis: Basis, bounds: Bounds, out: &mut String) -> Option<CostSummary> {
     let sources = match load::read(path) {
         Ok(s) => s,
         Err(e) => {

@@ -29,13 +29,13 @@ Types are distinguished by name (nominal typing). Types with the same shape but 
 |---|---|---|
 | `Domain` | A fault domain. Becomes a basic event. Has no level | `label`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in` |
 | `Region`, `Zone` | Built-in types that extend `Domain`. They fix the level to `"region"` and `"zone"` | Same as `Domain` |
-| `Component` | A placed infrastructure element. Becomes a basic event | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `keepsSource`, `passthrough`, `deliversTo`, `senders`, `sendersAll`, `compromisable`, `address`, `terraform` |
+| `Component` | A placed infrastructure element. Becomes a basic event | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `monthlyCost`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `keepsSource`, `passthrough`, `deliversTo`, `senders`, `sendersAll`, `compromisable`, `address`, `terraform` |
 | `Role` | A role that a group of components fulfills | `label`, `needs`, `degradedBelow`, `replicas`, `spreadOver`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires`, `terraform` |
-| `Service` | A function visible to users | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `description`, `requires` |
+| `Service` | A function visible to users | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `downtimeCost`, `description`, `requires` |
 | `Scenario` | A named set of failures | `label`, `maxDetection`, `description`, `fails`, `destroys`, `corrupts` |
 | `Property` | A property. Not a node | `label`, `holds` |
-| `Network` | A segment where packets travel by a routing table (a VPC, a subnet, the internet, an on-premises LAN). Becomes a basic event only when it has one of `sla`, `estimate`, `mtbf`, `mttr` | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `partOf`, `routes`, `cidr`, `terraform` |
-| `Link` | A link joining two networks (a leased line, a VPN, peering). Becomes a basic event | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between`, `terraform` |
+| `Network` | A segment where packets travel by a routing table (a VPC, a subnet, the internet, an on-premises LAN). Becomes a basic event only when it has one of `sla`, `estimate`, `mtbf`, `mttr` | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `monthlyCost`, `description`, `in`, `partOf`, `routes`, `cidr`, `terraform` |
+| `Link` | A link joining two networks (a leased line, a VPN, peering). Becomes a basic event | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `monthlyCost`, `description`, `in`, `between`, `terraform` |
 | `Flow` | A flow from endpoint to endpoint (a pipe). Not a basic event. Becomes a gate in the circuit | `label`, `description`, `from`, `to` |
 | `Firewall` | Rules that accept flows to a part. Not a basic event, and not in the structure function. See [compromise resistance](#compromise-resistance) | `label`, `description`, `allows`, `allowsAll`, `terraform` |
 
@@ -76,6 +76,8 @@ Write a property as `const <Id>: Property`; see [Properties](#properties). A pro
 | `rto` | duration | Recovery time target. 0 or more. `meetsRto` compares against it | none |
 | `rpo` | duration | Data loss target. 0 or more. `meetsRpo` compares against it | none |
 | `maxOutages` | number | Upper bound on outages per year. Greater than 0. Decimals allowed (`0.5`). `avail` and `verify` compare it with the outage count `F + F_sw`. The computation is in [outage.md](./outage.md) | none |
+| `monthlyCost` | amount | `Component`, `Link`, `Network` only. What the part costs per month. 0 or more. Only `infracle cost` reads it. A missing price is never read as 0 ([cost.md](./cost.md#missing-figures)) | none |
+| `downtimeCost` | amount | `Service` only. What one hour of the service being down costs. 0 or more. Only `infracle cost` reads it ([cost.md](./cost.md)) | none |
 | `description` | string | Description. No check reads it | none |
 | `holds` | property form | `Property` only. Write one property form. Required. See [Properties](#properties) | none |
 | `routes` | routing table | `Network` only. The form `{ destination: hop, ... }`. See [Networks and flows](#networks-and-flows) | none |
@@ -93,6 +95,7 @@ Value types:
 
 - A percentage is a number such as `99.95`, from 0 to 100. A percentage string converts directly to a rational number without passing through floating point.
 - A duration is a number followed directly by a unit, such as `45m`. Units are `s` (seconds), `m` (minutes), `h` (hours), and `d` (days). Decimals such as `1.5h` are allowed. Durations take no quotes. A quoted duration is `InvalidClause`, like any value of the wrong type.
+- An amount is a number of 0 or more, such as `120` or `0.5`. It carries no unit: a model uses one currency. A negative number is a lexical error, `Syntax`, and a string or a duration is `InvalidClause`.
 - A string is enclosed in quotes, such as `"vm"`. Write the values of `type`, `scope`, `mode`, and `replication` as strings, not words. An unquoted word is `InvalidClause`.
 - A boolean is `true` or `false`. `fencing`, `compromisable`, `keepsSource`, `passthrough`, `sendersAll`, and `allowsAll` read it.
 - A routing table is a list of fields and values of the form `{ destination: hop, ... }`. Only `routes` reads it. Keys are names. Values are a name or a list of names of the form `[A, B]`. In any other field it is `InvalidClause`.

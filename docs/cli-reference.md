@@ -18,6 +18,7 @@ infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N] [--f
 infracle paths  <path>
 infracle compromise <path> [--max-set N]
 infracle diagram <path> [--view placement|network|architecture]
+infracle cost <path>... [--basis estimate|sla] [--bdd-nodes N]
 infracle presets [<module>]
 infracle import terraform <state.json> [-o <file> [--check]]
 infracle drift  <path> <state.json>
@@ -36,6 +37,7 @@ infracle lsp
 | `paths` | One line per path for each flow. It reads no numbers, so it does not depend on the basis. See [paths](#paths) |
 | `compromise` | The minimal compromise sets and verdict of each `resistsCompromise` check. It reads no numbers. See [compromise](#compromise) |
 | `diagram` | The model's Mermaid diagram on standard output, with single points of failure marked. See [diagram](#diagram) |
+| `cost` | Per model: the monthly price of the parts, the expected monthly cost of downtime of each service, and the total. With two or more paths, a table that compares the models. See [cost](#cost) |
 | `presets` | The list of built-in module `interface`s. See [presets](#presets) |
 | `import terraform` | A `.infra` generated from a Terraform state, on standard output or in the `-o` file. See [import terraform](#import-terraform) |
 | `drift` | The differences between the model and a Terraform state. See [drift](#drift) |
@@ -414,6 +416,10 @@ With `--basis sla`, an event covered by an `sla` node in the service's circuit i
 ```
 
 A service whose availability is `not decided` prints the single line `  importance: not decided (reason)` in place of the table. The reason is the same as for availability. Only the `switchover share` of an event without `mtbf` becomes `not decided (FailoverRateMissing: ...)` within that line. If there is a `not decided`, the exit code is 2.
+
+## cost
+
+`infracle cost <path>...` adds the monthly price of the parts (`monthlyCost`) to the expected cost of downtime (`downtimeCost` per hour times the unavailability of each service over a 730-hour month), for each model and side by side. It takes only `--basis` and `--bdd-nodes`. A price or a figure that is missing is `not decided` with the names, never 0. The exit code is 1 if any model has an error, else 2 if any figure is `not decided`, else 0. There is no verdict. The computation, the missing figures, and the output are in [cost.md](./cost.md).
 
 ## presets
 

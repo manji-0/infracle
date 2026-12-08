@@ -146,7 +146,7 @@ fn prune(items: Vec<Item>, keep: &dyn Fn(&str) -> bool) -> Vec<Item> {
             Item::Node(n) => Some(Item::Node(n)),
             Item::Group(g) => {
                 let items = prune(g.items, keep);
-                (!items.is_empty() || keep(&g.name)).then(|| Item::Group(Group { items, ..g }))
+                (!items.is_empty() || keep(&g.name)).then_some(Item::Group(Group { items, ..g }))
             }
         })
         .collect()

@@ -42,6 +42,7 @@ On 2026-12-03 the operator decided the following.
 | P23 | Data loss in replica rings (`replicas` and `replication: "sync"`) | P10, P22 | `crates/infracle-core/src/loss.rs`, `crates/infracle-core/src/recovery.rs`, `docs/replicas.md`, `docs/rpo.md`, `samples/replicas/` |
 | P24 | Dependencies that take effect after a delay (`soft(X, 1h)`) | P4, P9 | `crates/infracle-core/src/circuit.rs`, `crates/infracle-core/src/recovery.rs`, `crates/infracle-syntax/`, `docs/delayed.md`, `docs/language-reference.md`, `samples/delayed/` |
 | P25 | One question per view (fold roles in the architecture view, drop dependency lines from the placement view) | P19, P22 | `crates/infracle-emit/`, `crates/infracle-cli/tests/diagram.rs`, `docs/diagram.md` |
+| P26 | Cost of a design: monthly price of the parts plus expected downtime cost (`infracle cost`) | P1, P8, P24 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-cli/src/cost.rs`, `docs/cost.md`, `samples/cost/` |
 
 P1 and P2 are independent and proceed in parallel. P3 and P4 build on P1.
 
@@ -291,6 +292,17 @@ In the Loki and Cortex experiment, the architecture view had 120 to 265 lines an
 - [x] Change: the architecture view folds a role that has 2 or more members and is not a failover into one node, and places it in the members' common domain. A domain that became empty is not drawn unless it is a strong SPOF. The SPOFs of folded members are written on the node. The placement view does not draw role, service, flow, or dependency lines, adds a `fulfils` row to each component, and stacks them 6 at a time vertically with `~~~`
 - [x] Verification: unit tests (folding, not folding failover, a common domain, an empty domain, the strong and weak marks of folded members, the `fulfils` row, stacking 6 at a time). Each of 8 mutations makes a test fail. On all samples, the SPOFs in the list are drawn and carry a mark (a folded member is a row of the node). I rendered the Cortex and Loki diagrams and checked them An independent review reproduced six problems; five are fixed and pinned by tests (a role sharing a member with another role, including a failover role, is no longer folded; an emptied domain stays when it is a listed single point of failure or a drawn part is also placed in it, and an empty weak one carries its mark; a folded node names strong and weak members; a node whose members share two innermost domains is dotted to the second), each fix checked by a mutation
 - [ ] Remaining: the lines of a folded role are the union of the dependencies that any member has, and which member depends on which (such as a NAT per zone) is not drawn. A node that folds a logical component placed nowhere falls outside the region. A line from a service to an external sender (`Ingest --> Prometheus` in Cortex). The order of zones is left to Mermaid. Because a folded node's lines are that union, dropping a solid line that another path reaches can hide a service's direct dependency on a role behind another role (independent review, case 6); what reaches what is unchanged. A failover role that requires a flow starting at its primary draws a line from the standby too (older than P25)
+
+## P26 Cost
+
+<!-- constrained-by ./cost.md -->
+
+`avail` says how much downtime a design has, but not whether removing it pays. A second zone doubles the app servers and removes most of the downtime, and the answer depends on what an hour of downtime costs.
+
+- [x] Design: [cost.md](./cost.md)
+- [x] Change: `monthlyCost` on `Component`, `Link`, and `Network`, `downtimeCost` on `Service` (`Shape::Amount`). `Analysis::cost` returns a `CostReport`. The unavailability is the `(1 - availability) + failover term` of the `slo` line, from one helper (`unavailability` in `analysis.rs`). `infracle cost <path>... [--basis] [--bdd-nodes]` prints each model and a compare table. The sample `samples/cost/`
+- [x] Verification: `crates/infracle-cli/tests/cost.rs` checks the two hand-computed cases of the design, every row of the missing-figures table, the compare table, the exit codes, and `--basis sla`. The output example in `docs/cost.md` is checked against the real output. An exact-rational test in `analysis.rs` checks `downtime = U x 730 x downtimeCost` against `avail`. Dropping the failover term, reading a missing price as 0, and a 720-hour month each make a test fail
+- [ ] Remaining: no cost per incident, no cost of lost data, and usage is not modeled ([limits in cost.md](./cost.md#limits)). A price of a generated component needs an `override` in `intent.infra`
 
 ## P6 Profiles and built-in presets
 

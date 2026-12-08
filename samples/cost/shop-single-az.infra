@@ -1,0 +1,17 @@
+// expect: slo Checkout unmet; outages Checkout unmet; outages Storefront unmet; survives(Checkout, LoseAz1) unmet; survives(Checkout, LoseCache) met; meetsRto(Checkout, LoseCache) met
+// The sla, mtbf, mttr, maxRepair and estimate figures are illustrative, not quoted from any vendor.
+// So are monthlyCost (per month) and downtimeCost (per hour down): one currency, no real price list.
+// The shop of shop.infra in one zone: no second app server, NAT gateway or database standby.
+// It costs less per month and loses more to downtime; `infracle cost` puts the two in one number.
+module shop.cost_single_az
+extends "./shop.infra"
+
+override const Database: Role = { label: "order DB", needs: 1 }
+
+delete App2
+delete NatB
+delete Db2
+delete EgressB
+delete Az2
+delete meetsRto(Checkout, LoseAz1)
+delete tolerates(Checkout, 1).over("zone")

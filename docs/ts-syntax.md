@@ -139,13 +139,13 @@ export interface RdsMultiAz extends Role {
 |---|---|---|
 | `Domain` | `domain` | `label`, `description`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `in` |
 | `Region`, `Zone` | `domain ... level region`, `level zone` | Same as `Domain`. Built in as `interface Zone extends Domain { level: "zone" }` |
-| `Component` | `component` | `label`, `description`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `in`, `fulfils`, `requires`, `backsUp`, `attaches` |
+| `Component` | `component` | `label`, `description`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `monthlyCost`, `in`, `fulfils`, `requires`, `backsUp`, `attaches` |
 | `Role` | `role` | `label`, `description`, `sla`, `needs`, `mode`, `switchover`, `fencing`, `replication`, `maxLag`, `requires` |
-| `Service` | `service` | `label`, `description`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `requires` |
+| `Service` | `service` | `label`, `description`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `downtimeCost`, `requires` |
 | `Scenario` | `scenario` | `label`, `description`, `maxDetection`, `fails`, `destroys`, `corrupts` |
 | `Property` | `property` | `label`, `holds` |
-| `Network` | none (network addition) | `label`, `description`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `in`, `partOf`, `routes` |
-| `Link` | none (network addition) | `label`, `description`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `in`, `between` |
+| `Network` | none (network addition) | `label`, `description`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `monthlyCost`, `in`, `partOf`, `routes` |
+| `Link` | none (network addition) | `label`, `description`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `monthlyCost`, `in`, `between` |
 | `Flow` | none (network addition) | `label`, `description`, `from`, `to` |
 
 - The type alone decides the domain hierarchy. A declaration cannot write `level`. For a level other than `zone` and `region`, create a type, as in `interface Rack extends Domain { level: "rack" }`. A domain declared as `Domain` has no level.
