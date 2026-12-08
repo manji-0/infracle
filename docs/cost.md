@@ -2,7 +2,7 @@
 
 <!-- constrained-by ./outage.md#total -->
 <!-- constrained-by ./variants.md#semantics -->
-<!-- derived-from ./metrics.md#metrics-out-of-scope -->
+<!-- derived-from ./metrics.md#metrics-and-status -->
 
 This document defines `infracle cost`. It adds the monthly price of the parts to the expected monthly cost of downtime, and compares the totals of several models.
 
@@ -115,7 +115,7 @@ samples/cost/shop-single-az.infra          780.00   3964.64  4744.64
 - **No cost per incident.** Some outages cost a fixed amount each time (a support call, a refund). The outage count from [outage.md](./outage.md) could carry one, but it needs `mtbf` and `mttr` on every event, which most models lack.
 - **No cost of lost data.** `meetsRpo` computes the loss of a scenario, but scenarios have no frequency, so there is no expected loss per month.
 - **Usage is not modeled.** Transfer, requests, and storage that grow with traffic are written as the expected monthly figure on the part that bills them.
-- **Generated models.** `override` replaces a whole declaration ([variants.md](./variants.md#syntax)), so pricing a component from `generated.infra` means copying its declaration into `intent.infra`. Pricing by type through an `interface` default avoids this only when the generator already uses that type.
+- **Generated models.** `override` replaces a whole declaration ([variants.md](./variants.md#syntax)), so pricing a component from `generated.infra` means copying its declaration into `intent.infra`. Pricing by type through an `interface` default avoids this only when the generator already uses that type. One billed resource can become two components, such as the primary and standby of a Multi-AZ `aws_db_instance`. Put the whole price on one and `monthlyCost: 0` on the other.
 
 ## Verification
 

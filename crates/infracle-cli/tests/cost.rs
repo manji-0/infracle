@@ -447,3 +447,48 @@ fn fewer_parts_cost_less_each_month_and_lose_more_to_downtime() {
     assert!(one[0] < two[0], "infrastructure");
     assert!(one[1] > two[1], "downtime");
 }
+
+#[test]
+fn a_failover_term_without_rates_is_not_read_as_no_switchover() {
+    let run = cost_of(
+        r#"
+const Az1: Zone = { label: "a", estimate: 99.9 }
+const Az2: Zone = { label: "b", estimate: 99.9 }
+const P: Component = { label: "p", estimate: 99.9, in: Az1, fulfils: primary(Db), monthlyCost: 10 }
+const Q: Component = { label: "q", estimate: 99.9, in: Az2, fulfils: Db, monthlyCost: 10 }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s }
+const S: Service = { label: "s", requires: [Db], downtimeCost: 100 }
+"#,
+    );
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(
+        line(&run.stdout, "downtime S:").starts_with("not decided (FailoverRateMissing:"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        line(&run.stdout, "total:").starts_with("not decided (FailoverRateMissing:"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn the_compare_columns_round_exact_sums_not_rounded_rows() {
+    // Each service loses 0.001 x 730 x 0.0055 = 0.004015 a month: 0.00 alone, 0.01 together.
+    let (_d1, cents) = fixture(
+        r#"
+const A: Component = { label: "a", estimate: 99.9, scope: "global", fulfils: R, monthlyCost: 0.004 }
+const B: Component = { label: "b", estimate: 99.9, scope: "global", fulfils: R2, monthlyCost: 0.004 }
+const R: Role = { label: "r", needs: 1 }
+const R2: Role = { label: "r2", needs: 1 }
+const S1: Service = { label: "s1", requires: [R], downtimeCost: 0.0055 }
+const S2: Service = { label: "s2", requires: [R2], downtimeCost: 0.0055 }
+"#,
+    );
+    let (_d2, other) = fixture(ONE_VM);
+    let run = infracle(&["cost", &cents, &other]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let compare = run.stdout.split("compare").nth(1).expect("a compare table");
+    assert_eq!(line(compare, &cents), "0.01 0.01 0.02", "{}", run.stdout);
+}

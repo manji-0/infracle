@@ -41,7 +41,6 @@ The list covers only reliability metrics that follow from combinations of failur
 These metrics are not quantities that follow from combinations of failures, so the language does not handle them.
 
 - **Latency and throughput.** They need a load and queue model. The failure structure function does not determine them.
-- **Cost as a reliability metric.** Cost has no property to check, so it has no verdict. It is a sum of per-part prices and of expected downtime, and `infracle cost` prints it as figures with no verdict ([cost.md](./cost.md)).
 - **Cascading failures, planned outages, and correlated failures outside the domains.** These stay out of scope, as in "Out of scope" in [design.md](./design.md#out-of-scope).
 
 ## Plan by stage

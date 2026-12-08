@@ -83,7 +83,10 @@ The exit code is 0 if everything is met, 1 if anything is unmet or an error occu
 | [cli-reference.md](./docs/cli-reference.md) | CLI reference |
 | [temporal.md](./docs/temporal.md) | Temporal properties and the native explorer |
 | [degraded.md](./docs/degraded.md), [metrics.md](./docs/metrics.md) | Degraded operation, blast radius and importance, outage frequency and length |
+| [outage.md](./docs/outage.md) | Outage frequency and length |
 | [rto.md](./docs/rto.md), [rpo.md](./docs/rpo.md), [corruption.md](./docs/corruption.md) | RTO, RPO, logical corruption |
+| [replicas.md](./docs/replicas.md), [delayed.md](./docs/delayed.md) | Replica rings, dependencies that stop the dependant only after a grace |
+| [cost.md](./docs/cost.md) | Monthly price of the parts plus expected downtime cost, compared across variants |
 | [network.md](./docs/network.md), [compromise.md](./docs/compromise.md) | Network layers and resistance to compromise |
 | [terraform-flow.md](./docs/terraform-flow.md) | How to keep the model in step with the Terraform configuration, and the CI check |
 | [terraform.md](./docs/terraform.md), [cloudflare.md](./docs/cloudflare.md) | Generation from Terraform and the drift check |
