@@ -1,0 +1,203 @@
+import { GcsStandardRegional } from "gcp"
+extends "./generated.infra"
+
+// Cortex 1.x, blocks storage, on a regional GKE cluster in asia-northeast1.
+// Hand-written layer: zones, pods, rings, caches, buckets, flows, services, scenarios, checks.
+// Behaviour and its sources: expected.md. Figures (pods, zones, region, GCS, LB, NAT) are assumptions, not from expected.md:
+// pods are rescheduled in minutes, zones and the region fail rarely.
+
+// ---- figures on generated parts (override copies the generated body) ----
+override const AsiaNortheast1: Region = { label: "asia-northeast1", mtbf: 87600h, mttr: 6h }
+override const RouterNatNat: CloudNat = { label: "google_compute_router_nat.nat", in: AsiaNortheast1,
+  attaches: [NetworkCortex, Internet], estimate: 99.99, terraform: "google_compute_router_nat.nat" }
+override const ForwardingRuleRemoteWrite: CloudLoadBalancing = { label: "google_compute_forwarding_rule.remote_write",
+  in: AsiaNortheast1, attaches: [Internet], forwardsTo: [RegionBackendServiceDistributor],
+  requires: [RegionBackendServiceDistributor], fulfils: [ForwardingRuleRemoteWriteEntry], estimate: 99.99,
+  terraform: "google_compute_forwarding_rule.remote_write" }
+
+// ---- zones (no zonal resource in the state, so the generator wrote none) ----
+const ZoneA: Zone = { label: "asia-northeast1-a", in: AsiaNortheast1, mtbf: 8760h, mttr: 2h }
+const ZoneB: Zone = { label: "asia-northeast1-b", in: AsiaNortheast1, mtbf: 8760h, mttr: 2h }
+const ZoneC: Zone = { label: "asia-northeast1-c", in: AsiaNortheast1, mtbf: 8760h, mttr: 2h }
+
+interface Pod extends Component {
+  type = "container"
+  mtbf = 720h
+  mttr = 5m
+}
+
+// One per zone: "every replica in this zone is served". Invented to express
+// "at most floor(RF/2) zones with failing instances" (expected.md Z2).
+interface ZoneShard extends Component {
+  type = "logical"
+  scope = "global"
+  estimate = 100
+}
+
+// ---- external ends ----
+const Prometheus: Component = { label: "Prometheus (remote write senders)", type: "external", scope: "external", attaches: [Internet] }
+const PagerDuty: Component = { label: "PagerDuty", type: "external", scope: "external", attaches: [Internet] }
+const RemoteWriteIn: Flow = { label: "Prometheus → remote-write LB", from: Prometheus, to: ForwardingRuleRemoteWrite }
+
+// ---- object storage ----
+const GcsBlocks: GcsStandardRegional = { label: "GCS cortex-blocks (regional)", in: AsiaNortheast1, estimate: 99.9,
+  terraform: "google_storage_bucket.blocks", fulfils: [BlocksStore] }
+const GcsRules: GcsStandardRegional = { label: "GCS cortex-rules (regional)", in: AsiaNortheast1, estimate: 99.9,
+  terraform: "google_storage_bucket.rules", fulfils: [RulesStore] }
+const BlocksStore: Role = { label: "blocks bucket", needs: 1 }
+const RulesStore: Role = { label: "rules and alertmanager config bucket", needs: 1 }
+
+// ---- Consul (ring KV): raft, 3 servers, quorum 2 ----
+const ConsulQuorum: Role = { label: "Consul ring KV (2 of 3)", needs: 2, degradedBelow: 3 }
+const ConsulA: Pod = { label: "consul-a", in: ZoneA, fulfils: [ConsulQuorum] }
+const ConsulB: Pod = { label: "consul-b", in: ZoneB, fulfils: [ConsulQuorum] }
+const ConsulC: Pod = { label: "consul-c", in: ZoneC, fulfils: [ConsulQuorum] }
+
+// ---- memcached: one cluster per cache type, one pod per zone ----
+const IndexCache: Role = { label: "index cache (memcached)", needs: 1, degradedBelow: 3 }
+const ChunksCache: Role = { label: "chunks cache (memcached)", needs: 1, degradedBelow: 3 }
+const MetadataCache: Role = { label: "metadata cache (memcached)", needs: 1, degradedBelow: 3 }
+const ResultsCache: Role = { label: "results cache (memcached)", needs: 1, degradedBelow: 3 }
+const McIndexA: Pod = { label: "memcached-index-a", in: ZoneA, fulfils: [IndexCache] }
+const McIndexB: Pod = { label: "memcached-index-b", in: ZoneB, fulfils: [IndexCache] }
+const McIndexC: Pod = { label: "memcached-index-c", in: ZoneC, fulfils: [IndexCache] }
+const McChunksA: Pod = { label: "memcached-chunks-a", in: ZoneA, fulfils: [ChunksCache] }
+const McChunksB: Pod = { label: "memcached-chunks-b", in: ZoneB, fulfils: [ChunksCache] }
+const McChunksC: Pod = { label: "memcached-chunks-c", in: ZoneC, fulfils: [ChunksCache] }
+const McMetaA: Pod = { label: "memcached-metadata-a", in: ZoneA, fulfils: [MetadataCache] }
+const McMetaB: Pod = { label: "memcached-metadata-b", in: ZoneB, fulfils: [MetadataCache] }
+const McMetaC: Pod = { label: "memcached-metadata-c", in: ZoneC, fulfils: [MetadataCache] }
+const McResultsA: Pod = { label: "memcached-results-a", in: ZoneA, fulfils: [ResultsCache] }
+const McResultsB: Pod = { label: "memcached-results-b", in: ZoneB, fulfils: [ResultsCache] }
+const McResultsC: Pod = { label: "memcached-results-c", in: ZoneC, fulfils: [ResultsCache] }
+
+// ---- ingesters: RF3, zone-aware, one StatefulSet per zone ----
+const IngQuorum: Role = { label: "ingester ring (2 of 3 zones intact)", needs: 2, degradedBelow: 3 }
+const IngSetA: Role = { label: "ingesters zone a (both)", needs: 2 }
+const IngSetB: Role = { label: "ingesters zone b (both)", needs: 2 }
+const IngSetC: Role = { label: "ingesters zone c (both)", needs: 2 }
+const IngZoneA: ZoneShard = { label: "ingester replica in zone a", fulfils: [IngQuorum], requires: [IngSetA] }
+const IngZoneB: ZoneShard = { label: "ingester replica in zone b", fulfils: [IngQuorum], requires: [IngSetB] }
+const IngZoneC: ZoneShard = { label: "ingester replica in zone c", fulfils: [IngQuorum], requires: [IngSetC] }
+const IngA0: Pod = { label: "ingester-a-0", in: ZoneA, fulfils: [IngSetA] }
+const IngA1: Pod = { label: "ingester-a-1", in: ZoneA, fulfils: [IngSetA] }
+const IngB0: Pod = { label: "ingester-b-0", in: ZoneB, fulfils: [IngSetB] }
+const IngB1: Pod = { label: "ingester-b-1", in: ZoneB, fulfils: [IngSetB] }
+const IngC0: Pod = { label: "ingester-c-0", in: ZoneC, fulfils: [IngSetC] }
+const IngC1: Pod = { label: "ingester-c-1", in: ZoneC, fulfils: [IngSetC] }
+
+// ---- distributors: behind the LB's backend service (NEG members are not in the state) ----
+const DistA: Pod = { label: "distributor-a", in: ZoneA, fulfils: [RegionBackendServiceDistributor], requires: [IngQuorum, ConsulQuorum] }
+const DistB: Pod = { label: "distributor-b", in: ZoneB, fulfils: [RegionBackendServiceDistributor], requires: [IngQuorum, ConsulQuorum] }
+const DistC: Pod = { label: "distributor-c", in: ZoneC, fulfils: [RegionBackendServiceDistributor], requires: [IngQuorum, ConsulQuorum] }
+
+// ---- store-gateways: RF3, zone-aware; a block needs one live replica ----
+const SgReplicas: Role = { label: "store-gateway ring (1 of 3 zones intact)", needs: 1, degradedBelow: 3 }
+const SgSetA: Role = { label: "store-gateways zone a (both)", needs: 2 }
+const SgSetB: Role = { label: "store-gateways zone b (both)", needs: 2 }
+const SgSetC: Role = { label: "store-gateways zone c (both)", needs: 2 }
+const SgZoneA: ZoneShard = { label: "store-gateway replica in zone a", fulfils: [SgReplicas], requires: [SgSetA] }
+const SgZoneB: ZoneShard = { label: "store-gateway replica in zone b", fulfils: [SgReplicas], requires: [SgSetB] }
+const SgZoneC: ZoneShard = { label: "store-gateway replica in zone c", fulfils: [SgReplicas], requires: [SgSetC] }
+const SgA0: Pod = { label: "store-gateway-a-0", in: ZoneA, fulfils: [SgSetA], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+const SgA1: Pod = { label: "store-gateway-a-1", in: ZoneA, fulfils: [SgSetA], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+const SgB0: Pod = { label: "store-gateway-b-0", in: ZoneB, fulfils: [SgSetB], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+const SgB1: Pod = { label: "store-gateway-b-1", in: ZoneB, fulfils: [SgSetB], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+const SgC0: Pod = { label: "store-gateway-c-0", in: ZoneC, fulfils: [SgSetC], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+const SgC1: Pod = { label: "store-gateway-c-1", in: ZoneC, fulfils: [SgSetC], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+
+// ---- compactor: singleton; keeps the bucket index fresh. Queries fail only once the index is
+// older than max_stale_period (1h). No way to say "after 1h", so soft: its loss shows as degraded.
+const Compaction: Role = { label: "compactor (bucket index)", needs: 1 }
+const Compactor: Pod = { label: "compactor", in: ZoneA, fulfils: [Compaction], requires: [BlocksStore] }
+
+// ---- read path: queriers and query-frontends ----
+const Queriers: Role = { label: "queriers", needs: 1, degradedBelow: 6 }
+const QuerierA0: Pod = { label: "querier-a-0", in: ZoneA, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction)] }
+const QuerierA1: Pod = { label: "querier-a-1", in: ZoneA, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction)] }
+const QuerierB0: Pod = { label: "querier-b-0", in: ZoneB, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction)] }
+const QuerierB1: Pod = { label: "querier-b-1", in: ZoneB, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction)] }
+const QuerierC0: Pod = { label: "querier-c-0", in: ZoneC, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction)] }
+const QuerierC1: Pod = { label: "querier-c-1", in: ZoneC, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction)] }
+const Frontends: Role = { label: "query-frontends", needs: 1, degradedBelow: 2 }
+const FrontendA: Pod = { label: "query-frontend-a", in: ZoneA, fulfils: [Frontends], requires: [Queriers, soft(ResultsCache)] }
+const FrontendB: Pod = { label: "query-frontend-b", in: ZoneB, fulfils: [Frontends], requires: [Queriers, soft(ResultsCache)] }
+
+// ---- alerting: rulers evaluate in-process (rules < 12h read only ingesters), alertmanagers RF3 ----
+const AmQuorum: Role = { label: "alertmanagers (quorum 2 of 3)", needs: 2, degradedBelow: 3 }
+const NotifyA: Flow = { label: "alertmanager-a → PagerDuty", from: AmA, to: PagerDuty }
+const NotifyB: Flow = { label: "alertmanager-b → PagerDuty", from: AmB, to: PagerDuty }
+const NotifyC: Flow = { label: "alertmanager-c → PagerDuty", from: AmC, to: PagerDuty }
+const AmA: Pod = { label: "alertmanager-a", in: ZoneA, attaches: [SubnetworkNodes], fulfils: [AmQuorum], requires: [NotifyA, ConsulQuorum, soft(RulesStore)] }
+const AmB: Pod = { label: "alertmanager-b", in: ZoneB, attaches: [SubnetworkNodes], fulfils: [AmQuorum], requires: [NotifyB, ConsulQuorum, soft(RulesStore)] }
+const AmC: Pod = { label: "alertmanager-c", in: ZoneC, attaches: [SubnetworkNodes], fulfils: [AmQuorum], requires: [NotifyC, ConsulQuorum, soft(RulesStore)] }
+const Rulers: Role = { label: "rulers", needs: 1, degradedBelow: 2 }
+const RulerA: Pod = { label: "ruler-a", in: ZoneA, fulfils: [Rulers], requires: [IngQuorum, ConsulQuorum, AmQuorum, soft(RulesStore)] }
+const RulerB: Pod = { label: "ruler-b", in: ZoneB, fulfils: [Rulers], requires: [IngQuorum, ConsulQuorum, AmQuorum, soft(RulesStore)] }
+
+// ---- services ----
+const Ingest: Service = { label: "Ingest (remote write)", slo: 99.9, rpo: 0s,
+  requires: [RemoteWriteIn, ForwardingRuleRemoteWriteEntry] }
+const Query: Service = { label: "Query (PromQL, recent and old)", slo: 99.9, requires: [Frontends] }
+const Alerting: Service = { label: "Alerting (rules and notifications)", slo: 99.9, requires: [Rulers] }
+
+// ---- scenarios (numbers match expected.md) ----
+const S1LoseZoneA: Scenario = { label: "1 lose zone a", fails: [ZoneA] }
+const S2LoseIngA0B0: Scenario = { label: "2 lose ingester-a-0 and ingester-b-0", fails: [IngA0, IngB0] }
+const S3LoseIngA0A1: Scenario = { label: "3 lose ingester-a-0 and ingester-a-1", fails: [IngA0, IngA1] }
+const S4LoseMemcached: Scenario = { label: "4 lose all memcached", fails: [McIndexA, McIndexB, McIndexC,
+  McChunksA, McChunksB, McChunksC, McMetaA, McMetaB, McMetaC, McResultsA, McResultsB, McResultsC] }
+const S5LoseGcsBlocks: Scenario = { label: "5 lose GCS cortex-blocks", fails: [GcsBlocks] }
+const S6LoseConsul: Scenario = { label: "6 lose Consul", fails: [ConsulA, ConsulB, ConsulC] }
+const S7LoseCompactor: Scenario = { label: "7 lose the compactor", fails: [Compactor] }
+const S8LoseRegion: Scenario = { label: "8 lose the region", fails: [AsiaNortheast1] }
+const S9LoseSgOnePerZone: Scenario = { label: "9 lose one store-gateway per zone", fails: [SgA0, SgB0, SgC0] }
+const S10LoseSgA0B0: Scenario = { label: "10 lose store-gateway-a-0 and -b-0", fails: [SgA0, SgB0] }
+const S11LoseTwoAm: Scenario = { label: "11 lose 2 alertmanagers", fails: [AmA, AmB] }
+const S12LoseRulers: Scenario = { label: "12 lose both rulers", fails: [RulerA, RulerB] }
+const S13LoseLb: Scenario = { label: "13 lose the LB forwarding rule", fails: [ForwardingRuleRemoteWrite] }
+const S14LoseQuerierFrontend: Scenario = { label: "14 lose querier-a-0 and query-frontend-a", fails: [QuerierA0, FrontendA] }
+
+survives(Ingest, S1LoseZoneA)
+survives(Query, S1LoseZoneA)
+survives(Alerting, S1LoseZoneA)
+survives(Ingest, S2LoseIngA0B0)
+survives(Query, S2LoseIngA0B0)
+survives(Alerting, S2LoseIngA0B0)
+survives(Ingest, S3LoseIngA0A1)
+survives(Query, S3LoseIngA0A1)
+survives(Alerting, S3LoseIngA0A1)
+survives(Ingest, S4LoseMemcached)
+survives(Query, S4LoseMemcached)
+survives(Alerting, S4LoseMemcached)
+survives(Ingest, S5LoseGcsBlocks)
+survives(Query, S5LoseGcsBlocks)
+survives(Alerting, S5LoseGcsBlocks)
+survives(Ingest, S6LoseConsul)
+survives(Query, S6LoseConsul)
+survives(Alerting, S6LoseConsul)
+survives(Ingest, S7LoseCompactor)
+survives(Query, S7LoseCompactor)
+survives(Alerting, S7LoseCompactor)
+survives(Ingest, S8LoseRegion)
+survives(Query, S8LoseRegion)
+survives(Alerting, S8LoseRegion)
+survives(Query, S9LoseSgOnePerZone)
+survives(Query, S10LoseSgA0B0)
+survives(Alerting, S11LoseTwoAm)
+survives(Alerting, S12LoseRulers)
+survives(Ingest, S13LoseLb)
+survives(Query, S13LoseLb)
+survives(Query, S14LoseQuerierFrontend)
+survives(Ingest, S4LoseMemcached).fullyUp()
+survives(Query, S4LoseMemcached).fullyUp()
+
+tolerates(Ingest, 1).over("zone")
+tolerates(Query, 1).over("zone")
+tolerates(Alerting, 1).over("zone")
+tolerates(Ingest, 2).over("zone")
+tolerates(Query, 2).over("zone")
+tolerates(Alerting, 2).over("zone")
+tolerates(Ingest, 1)
+tolerates(Query, 1)
+tolerates(Alerting, 1)

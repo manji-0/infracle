@@ -1,0 +1,182 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: Alertmanager (Rules), ApNortheast1 (Housekeeping, Ingest, Query, Rules, ToAmC, ToAmD, UserIn), ApNortheast1a (Housekeeping), Bucket (Housekeeping, Ingest, Query, Rules), CompA (Housekeeping), LbGateway (Ingest, Query), NetworkInternetGatewayThis (Ingest, Query, Rules, ToAmC, ToAmD, UserIn)
+  %% single points of failure of required flows only: ApNortheast1c (ToAmC), ApNortheast1d (ToAmD), NetworkNatGatewayThisC (ToAmC), NetworkNatGatewayThisD (ToAmD)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1<br/>SPOF"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a<br/>SPOF"]
+      NetworkNatGatewayThisA["NetworkNatGatewayThisA<br/>module.network.aws_nat_gateway.this[#quot;a#quot;]"]
+      GwA["GwA<br/>gateway (1a)"]
+      DistA["DistA<br/>distributor (1a)"]
+      IngA1["IngA1<br/>ingester-zone-a-0"]
+      IngA2["IngA2<br/>ingester-zone-a-1"]
+      McChunksA["McChunksA<br/>memcached chunks (1a)"]
+      McResultsA["McResultsA<br/>memcached results (1a)"]
+      QfA["QfA<br/>query-frontend (1a)"]
+      QA1["QA1<br/>querier (1a) #1"]
+      QA2["QA2<br/>querier (1a) #2"]
+      IgA["IgA<br/>index-gateway (1a)"]
+      CompA["CompA<br/>compactor (1a, singleton)<br/>SPOF"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      NetworkNatGatewayThisC["NetworkNatGatewayThisC<br/>module.network.aws_nat_gateway.this[#quot;c#quot;]<br/>SPOF of ToAmC"]
+      GwC["GwC<br/>gateway (1c)"]
+      DistC["DistC<br/>distributor (1c)"]
+      IngC1["IngC1<br/>ingester-zone-c-0"]
+      IngC2["IngC2<br/>ingester-zone-c-1"]
+      McChunksC["McChunksC<br/>memcached chunks (1c)"]
+      McResultsC["McResultsC<br/>memcached results (1c)"]
+      McIndexC["McIndexC<br/>memcached index (1c)"]
+      QfC["QfC<br/>query-frontend (1c)"]
+      QsC["QsC<br/>query-scheduler (1c)"]
+      QC1["QC1<br/>querier (1c) #1"]
+      QC2["QC2<br/>querier (1c) #2"]
+      RulerC["RulerC<br/>ruler (1c)"]
+    end
+    subgraph ApNortheast1d["ApNortheast1d<br/>ap-northeast-1d"]
+      NetworkNatGatewayThisD["NetworkNatGatewayThisD<br/>module.network.aws_nat_gateway.this[#quot;d#quot;]<br/>SPOF of ToAmD"]
+      DistD["DistD<br/>distributor (1d)"]
+      IngD1["IngD1<br/>ingester-zone-d-0"]
+      IngD2["IngD2<br/>ingester-zone-d-1"]
+      McChunksD["McChunksD<br/>memcached chunks (1d)"]
+      McIndexD["McIndexD<br/>memcached index (1d)"]
+      QsD["QsD<br/>query-scheduler (1d)"]
+      QD1["QD1<br/>querier (1d) #1"]
+      QD2["QD2<br/>querier (1d) #2"]
+      IgD["IgD<br/>index-gateway (1d)"]
+      RulerD["RulerD<br/>ruler (1d)"]
+    end
+    NetworkInternetGatewayThis["NetworkInternetGatewayThis<br/>module.network.aws_internet_gateway.this<br/>SPOF"]
+    LbGateway["LbGateway<br/>aws_lb.gateway<br/>SPOF"]
+    Bucket["Bucket<br/>S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)<br/>SPOF"]
+  end
+  ReplicaA["ReplicaA<br/>stream replica in zone a"]
+  ReplicaC["ReplicaC<br/>stream replica in zone c"]
+  ReplicaD["ReplicaD<br/>stream replica in zone d"]
+  Alertmanager["Alertmanager<br/>Alertmanager (external)<br/>SPOF"]
+  Ingest[["Ingest<br/>Ingest (push)"]]
+  Query[["Query<br/>Query (LogQL range, recent and old)"]]
+  Rules[["Rules<br/>Rules (alert evaluation and delivery)"]]
+  Housekeeping[["Housekeeping<br/>Housekeeping (compaction, retention)"]]
+  LbGateway --> GwA
+  LbGateway --> GwC
+  GwA --> DistA
+  GwA --> DistC
+  GwA --> DistD
+  GwA --> QfA
+  GwA --> QfC
+  GwC --> DistA
+  GwC --> DistC
+  GwC --> DistD
+  GwC --> QfA
+  GwC --> QfC
+  DistA --> ReplicaA
+  DistA --> ReplicaC
+  DistA --> ReplicaD
+  DistC --> ReplicaA
+  DistC --> ReplicaC
+  DistC --> ReplicaD
+  DistD --> ReplicaA
+  DistD --> ReplicaC
+  DistD --> ReplicaD
+  ReplicaA --> IngA1
+  ReplicaA --> IngA2
+  ReplicaC --> IngC1
+  ReplicaC --> IngC2
+  ReplicaD --> IngD1
+  ReplicaD --> IngD2
+  QfA --> QsC
+  QfA --> QsD
+  QfC --> QsC
+  QfC --> QsD
+  QfA -.->|soft| McResultsA
+  QfA -.->|soft| McResultsC
+  QfC -.->|soft| McResultsA
+  QfC -.->|soft| McResultsC
+  QsC --> QA1
+  QsC --> QA2
+  QsC --> QC1
+  QsC --> QC2
+  QsC --> QD1
+  QsC --> QD2
+  QsD --> QA1
+  QsD --> QA2
+  QsD --> QC1
+  QsD --> QC2
+  QsD --> QD1
+  QsD --> QD2
+  QA1 --> ReplicaA
+  QA1 --> ReplicaC
+  QA1 --> ReplicaD
+  QA2 --> ReplicaA
+  QA2 --> ReplicaC
+  QA2 --> ReplicaD
+  QC1 --> ReplicaA
+  QC1 --> ReplicaC
+  QC1 --> ReplicaD
+  QC2 --> ReplicaA
+  QC2 --> ReplicaC
+  QC2 --> ReplicaD
+  QD1 --> ReplicaA
+  QD1 --> ReplicaC
+  QD1 --> ReplicaD
+  QD2 --> ReplicaA
+  QD2 --> ReplicaC
+  QD2 --> ReplicaD
+  QA1 --> IgA
+  QA1 --> IgD
+  QA2 --> IgA
+  QA2 --> IgD
+  QC1 --> IgA
+  QC1 --> IgD
+  QC2 --> IgA
+  QC2 --> IgD
+  QD1 --> IgA
+  QD1 --> IgD
+  QD2 --> IgA
+  QD2 --> IgD
+  QA1 -.->|soft| McChunksA
+  QA1 -.->|soft| McChunksC
+  QA1 -.->|soft| McChunksD
+  QA2 -.->|soft| McChunksA
+  QA2 -.->|soft| McChunksC
+  QA2 -.->|soft| McChunksD
+  QC1 -.->|soft| McChunksA
+  QC1 -.->|soft| McChunksC
+  QC1 -.->|soft| McChunksD
+  QC2 -.->|soft| McChunksA
+  QC2 -.->|soft| McChunksC
+  QC2 -.->|soft| McChunksD
+  QD1 -.->|soft| McChunksA
+  QD1 -.->|soft| McChunksC
+  QD1 -.->|soft| McChunksD
+  QD2 -.->|soft| McChunksA
+  QD2 -.->|soft| McChunksC
+  QD2 -.->|soft| McChunksD
+  IgA --> Bucket
+  IgD --> Bucket
+  RulerC --> NetworkNatGatewayThisC
+  NetworkNatGatewayThisC --> NetworkInternetGatewayThis
+  NetworkInternetGatewayThis --> Alertmanager
+  RulerD --> NetworkNatGatewayThisD
+  NetworkNatGatewayThisD --> NetworkInternetGatewayThis
+  RulerC -.->|soft| McChunksA
+  RulerC -.->|soft| McChunksC
+  RulerC -.->|soft| McChunksD
+  RulerD -.->|soft| McChunksA
+  RulerD -.->|soft| McChunksC
+  RulerD -.->|soft| McChunksD
+  CompA --> Bucket
+  Ingest --> NetworkInternetGatewayThis
+  NetworkInternetGatewayThis --> LbGateway
+  Query --> NetworkInternetGatewayThis
+  Rules --> RulerC
+  Rules --> RulerD
+  Housekeeping --> CompA
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Ingest,Query,Rules,Housekeeping service
+  class NetworkInternetGatewayThis,LbGateway,Bucket,Alertmanager,CompA spof
+  class NetworkNatGatewayThisC,NetworkNatGatewayThisD flowspof
+  style ApNortheast1 stroke:#d1242f,stroke-width:3px
+  style ApNortheast1a stroke:#d1242f,stroke-width:3px

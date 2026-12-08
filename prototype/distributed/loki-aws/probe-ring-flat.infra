@@ -1,0 +1,17 @@
+extends "./intent.infra"
+
+// Probe: the obvious single-role ring. One role over the 6 ingester pods, needs 2 (the write
+// quorum). No per-zone roles, no logical replicas.
+delete ReplicaA
+delete ReplicaC
+delete ReplicaD
+delete IngZoneA
+delete IngZoneC
+delete IngZoneD
+override const IngA1: Pod = { label: "ingester-zone-a-0", in: ApNortheast1a, fulfils: [Ring] }
+override const IngA2: Pod = { label: "ingester-zone-a-1", in: ApNortheast1a, fulfils: [Ring] }
+override const IngC1: Pod = { label: "ingester-zone-c-0", in: ApNortheast1c, fulfils: [Ring] }
+override const IngC2: Pod = { label: "ingester-zone-c-1", in: ApNortheast1c, fulfils: [Ring] }
+override const IngD1: Pod = { label: "ingester-zone-d-0", in: ApNortheast1d, fulfils: [Ring] }
+override const IngD2: Pod = { label: "ingester-zone-d-1", in: ApNortheast1d, fulfils: [Ring] }
+override const Ring: Role = { label: "ingester ring (6 pods, quorum 2)", needs: 2 }

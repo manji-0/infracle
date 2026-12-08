@@ -1,0 +1,23 @@
+extends "./intent.infra"
+
+// Probe (2b): the closest legal shape. A failover role over the three per-zone replicas (each
+// placed in its zone so `destroys` reaches it), replication sync, GCS holding the flushed blocks as
+// a "backup" every 2h30m (2h block range + up to 30 min upload, production tips).
+const IngData: Role = { label: "ingested samples (per-zone replicas)", needs: 1, mode: "failover", switchover: 0s, replication: "sync" }
+const IngDataA: Component = { label: "samples in zone a (WAL + head on PDs)", type: "logical", estimate: 100, in: ZoneA, fulfils: [primary(IngData)], requires: [IngSetA] }
+const IngDataB: Component = { label: "samples in zone b (WAL + head on PDs)", type: "logical", estimate: 100, in: ZoneB, fulfils: [IngData], requires: [IngSetB] }
+const IngDataC: Component = { label: "samples in zone c (WAL + head on PDs)", type: "logical", estimate: 100, in: ZoneC, fulfils: [IngData], requires: [IngSetC] }
+const BlocksAsBackup: Component = { label: "flushed blocks in GCS", type: "logical", estimate: 100, in: AsiaNortheast1, backupInterval: 150m, backsUp: [IngData] }
+override const Ingest: Service = { label: "Ingest (remote write)", slo: 99.9, rpo: 0s,
+  requires: [RemoteWriteIn, ForwardingRuleRemoteWriteEntry, IngData] }
+
+const FailIngA0B0: Scenario = { label: "fail ingester-a-0, -b-0 (PDs kept)", fails: [IngA0, IngB0] }
+const DestroyZoneA: Scenario = { label: "destroy zone a (PDs lost)", destroys: [ZoneA] }
+const DestroyZoneAB: Scenario = { label: "destroy zones a and b", destroys: [ZoneA, ZoneB] }
+const DestroyIngA0B0C0: Scenario = { label: "destroy one ingester PD per zone", destroys: [IngA0, IngB0, IngC0] }
+const DestroyRegion: Scenario = { label: "destroy the region", destroys: [AsiaNortheast1] }
+meetsRpo(Ingest, FailIngA0B0)
+meetsRpo(Ingest, DestroyZoneA)
+meetsRpo(Ingest, DestroyZoneAB)
+meetsRpo(Ingest, DestroyIngA0B0C0)
+meetsRpo(Ingest, DestroyRegion)

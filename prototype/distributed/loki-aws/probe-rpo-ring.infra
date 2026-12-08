@@ -1,0 +1,11 @@
+extends "./intent.infra"
+
+// Probe (a): put the data on the quorum ring itself.
+override const Ring: Role = { label: "ingester ring (RF 3, quorum 2 of 3 zones)", needs: 2,
+  degradedBelow: 3, replication: "sync" }
+override const Ingest: Service = { label: "Ingest (push)", slo: 99.9, rpo: 0s,
+  requires: [UserIn, LbGatewayEntry, Distributors] }
+const DestroyA: Scenario = { label: "destroy zone 1a (pods and PVs)", destroys: [ApNortheast1a] }
+const DestroyAC: Scenario = { label: "destroy zones 1a and 1c", destroys: [ApNortheast1a, ApNortheast1c] }
+meetsRpo(Ingest, DestroyA)
+meetsRpo(Ingest, DestroyAC)

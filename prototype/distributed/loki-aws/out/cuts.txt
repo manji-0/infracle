@@ -1,0 +1,222 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Ingest "Ingest (push)"
+  minimal cut sets (size <= 3): 58
+    {ApNortheast1}
+    {LbGateway}
+    {NetworkInternetGatewayThis}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, ApNortheast1d}
+    {ApNortheast1a, GwC}
+    {ApNortheast1a, IngC1}
+    {ApNortheast1a, IngC2}
+    {ApNortheast1a, IngD1}
+    {ApNortheast1a, IngD2}
+    {ApNortheast1a, ReplicaC}
+    {ApNortheast1a, ReplicaD}
+    {ApNortheast1c, ApNortheast1d}
+    {ApNortheast1c, GwA}
+    {ApNortheast1c, IngA1}
+    {ApNortheast1c, IngA2}
+    {ApNortheast1c, IngD1}
+    {ApNortheast1c, IngD2}
+    {ApNortheast1c, ReplicaA}
+    {ApNortheast1c, ReplicaD}
+    {ApNortheast1d, IngA1}
+    {ApNortheast1d, IngA2}
+    {ApNortheast1d, IngC1}
+    {ApNortheast1d, IngC2}
+    {ApNortheast1d, ReplicaA}
+    {ApNortheast1d, ReplicaC}
+    {GwA, GwC}
+    {IngA1, IngC1}
+    {IngA1, IngC2}
+    {IngA1, IngD1}
+    {IngA1, IngD2}
+    {IngA1, ReplicaC}
+    {IngA1, ReplicaD}
+    {IngA2, IngC1}
+    {IngA2, IngC2}
+    {IngA2, IngD1}
+    {IngA2, IngD2}
+    {IngA2, ReplicaC}
+    {IngA2, ReplicaD}
+    {IngC1, IngD1}
+    {IngC1, IngD2}
+    {IngC1, ReplicaA}
+    {IngC1, ReplicaD}
+    {IngC2, IngD1}
+    {IngC2, IngD2}
+    {IngC2, ReplicaA}
+    {IngC2, ReplicaD}
+    {IngD1, ReplicaA}
+    {IngD1, ReplicaC}
+    {IngD2, ReplicaA}
+    {IngD2, ReplicaC}
+    {ReplicaA, ReplicaC}
+    {ReplicaA, ReplicaD}
+    {ReplicaC, ReplicaD}
+    {ApNortheast1a, DistC, DistD}
+    {ApNortheast1c, DistA, DistD}
+    {ApNortheast1d, DistA, DistC}
+    {DistA, DistC, DistD}
+
+service Query "Query (LogQL range, recent and old)"
+  minimal cut sets (size <= 3): 64
+    {ApNortheast1}
+    {Bucket}
+    {LbGateway}
+    {NetworkInternetGatewayThis}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, ApNortheast1d}
+    {ApNortheast1a, GwC}
+    {ApNortheast1a, IgD}
+    {ApNortheast1a, IngC1}
+    {ApNortheast1a, IngC2}
+    {ApNortheast1a, IngD1}
+    {ApNortheast1a, IngD2}
+    {ApNortheast1a, QfC}
+    {ApNortheast1a, ReplicaC}
+    {ApNortheast1a, ReplicaD}
+    {ApNortheast1c, ApNortheast1d}
+    {ApNortheast1c, GwA}
+    {ApNortheast1c, IngA1}
+    {ApNortheast1c, IngA2}
+    {ApNortheast1c, IngD1}
+    {ApNortheast1c, IngD2}
+    {ApNortheast1c, QfA}
+    {ApNortheast1c, QsD}
+    {ApNortheast1c, ReplicaA}
+    {ApNortheast1c, ReplicaD}
+    {ApNortheast1d, IgA}
+    {ApNortheast1d, IngA1}
+    {ApNortheast1d, IngA2}
+    {ApNortheast1d, IngC1}
+    {ApNortheast1d, IngC2}
+    {ApNortheast1d, QsC}
+    {ApNortheast1d, ReplicaA}
+    {ApNortheast1d, ReplicaC}
+    {GwA, GwC}
+    {IgA, IgD}
+    {IngA1, IngC1}
+    {IngA1, IngC2}
+    {IngA1, IngD1}
+    {IngA1, IngD2}
+    {IngA1, ReplicaC}
+    {IngA1, ReplicaD}
+    {IngA2, IngC1}
+    {IngA2, IngC2}
+    {IngA2, IngD1}
+    {IngA2, IngD2}
+    {IngA2, ReplicaC}
+    {IngA2, ReplicaD}
+    {IngC1, IngD1}
+    {IngC1, IngD2}
+    {IngC1, ReplicaA}
+    {IngC1, ReplicaD}
+    {IngC2, IngD1}
+    {IngC2, IngD2}
+    {IngC2, ReplicaA}
+    {IngC2, ReplicaD}
+    {IngD1, ReplicaA}
+    {IngD1, ReplicaC}
+    {IngD2, ReplicaA}
+    {IngD2, ReplicaC}
+    {QfA, QfC}
+    {QsC, QsD}
+    {ReplicaA, ReplicaC}
+    {ReplicaA, ReplicaD}
+    {ReplicaC, ReplicaD}
+
+service Rules "Rules (alert evaluation and delivery)"
+  minimal cut sets (size <= 3): 63
+    {Alertmanager}
+    {ApNortheast1}
+    {Bucket}
+    {NetworkInternetGatewayThis}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, ApNortheast1d}
+    {ApNortheast1a, IgD}
+    {ApNortheast1a, IngC1}
+    {ApNortheast1a, IngC2}
+    {ApNortheast1a, IngD1}
+    {ApNortheast1a, IngD2}
+    {ApNortheast1a, ReplicaC}
+    {ApNortheast1a, ReplicaD}
+    {ApNortheast1c, ApNortheast1d}
+    {ApNortheast1c, IngA1}
+    {ApNortheast1c, IngA2}
+    {ApNortheast1c, IngD1}
+    {ApNortheast1c, IngD2}
+    {ApNortheast1c, NetworkNatGatewayThisD}
+    {ApNortheast1c, ReplicaA}
+    {ApNortheast1c, ReplicaD}
+    {ApNortheast1c, RulerD}
+    {ApNortheast1d, IgA}
+    {ApNortheast1d, IngA1}
+    {ApNortheast1d, IngA2}
+    {ApNortheast1d, IngC1}
+    {ApNortheast1d, IngC2}
+    {ApNortheast1d, NetworkNatGatewayThisC}
+    {ApNortheast1d, ReplicaA}
+    {ApNortheast1d, ReplicaC}
+    {ApNortheast1d, RulerC}
+    {IgA, IgD}
+    {IngA1, IngC1}
+    {IngA1, IngC2}
+    {IngA1, IngD1}
+    {IngA1, IngD2}
+    {IngA1, ReplicaC}
+    {IngA1, ReplicaD}
+    {IngA2, IngC1}
+    {IngA2, IngC2}
+    {IngA2, IngD1}
+    {IngA2, IngD2}
+    {IngA2, ReplicaC}
+    {IngA2, ReplicaD}
+    {IngC1, IngD1}
+    {IngC1, IngD2}
+    {IngC1, ReplicaA}
+    {IngC1, ReplicaD}
+    {IngC2, IngD1}
+    {IngC2, IngD2}
+    {IngC2, ReplicaA}
+    {IngC2, ReplicaD}
+    {IngD1, ReplicaA}
+    {IngD1, ReplicaC}
+    {IngD2, ReplicaA}
+    {IngD2, ReplicaC}
+    {NetworkNatGatewayThisC, NetworkNatGatewayThisD}
+    {NetworkNatGatewayThisC, RulerD}
+    {NetworkNatGatewayThisD, RulerC}
+    {ReplicaA, ReplicaC}
+    {ReplicaA, ReplicaD}
+    {ReplicaC, ReplicaD}
+    {RulerC, RulerD}
+
+service Housekeeping "Housekeeping (compaction, retention)"
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1a}
+    {Bucket}
+    {CompA}
+
+flow ToAmC "ruler (1c) -> Alertmanager"
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1c}
+    {NetworkInternetGatewayThis}
+    {NetworkNatGatewayThisC}
+
+flow ToAmD "ruler (1d) -> Alertmanager"
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1d}
+    {NetworkInternetGatewayThis}
+    {NetworkNatGatewayThisD}
+
+flow UserIn "log clients -> ALB"
+  minimal cut sets (size <= 3): 3
+    {ApNortheast1}
+    {NetworkInternetGatewayThis}
+    {ApNortheast1a, ApNortheast1c, ApNortheast1d}

@@ -1,0 +1,159 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: Alertmanager (Rules), ApNortheast1 (Housekeeping, Ingest, Query, Rules), ApNortheast1a (Housekeeping), Bucket (Housekeeping, Query, Rules), CompA (Housekeeping), LbGateway (Ingest, Query), NetworkInternetGatewayThis (Ingest, Query, Rules)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      NetworkSubnetPrivateA{{"NetworkSubnetPrivateA<br/>module.network.aws_subnet.private[#quot;a#quot;]"}}
+      NetworkSubnetPublicA{{"NetworkSubnetPublicA<br/>module.network.aws_subnet.public[#quot;a#quot;]"}}
+      NetworkNatGatewayThisA["NetworkNatGatewayThisA<br/>module.network.aws_nat_gateway.this[#quot;a#quot;]"]
+      GwA["GwA<br/>gateway (1a)"]
+      DistA["DistA<br/>distributor (1a)"]
+      IngA1["IngA1<br/>ingester-zone-a-0"]
+      IngA2["IngA2<br/>ingester-zone-a-1"]
+      McChunksA["McChunksA<br/>memcached chunks (1a)"]
+      McResultsA["McResultsA<br/>memcached results (1a)"]
+      QfA["QfA<br/>query-frontend (1a)"]
+      QA1["QA1<br/>querier (1a) #1"]
+      QA2["QA2<br/>querier (1a) #2"]
+      IgA["IgA<br/>index-gateway (1a)"]
+      CompA["CompA<br/>compactor (1a, singleton)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      NetworkSubnetPrivateC{{"NetworkSubnetPrivateC<br/>module.network.aws_subnet.private[#quot;c#quot;]"}}
+      NetworkSubnetPublicC{{"NetworkSubnetPublicC<br/>module.network.aws_subnet.public[#quot;c#quot;]"}}
+      NetworkNatGatewayThisC["NetworkNatGatewayThisC<br/>module.network.aws_nat_gateway.this[#quot;c#quot;]"]
+      GwC["GwC<br/>gateway (1c)"]
+      DistC["DistC<br/>distributor (1c)"]
+      IngC1["IngC1<br/>ingester-zone-c-0"]
+      IngC2["IngC2<br/>ingester-zone-c-1"]
+      McChunksC["McChunksC<br/>memcached chunks (1c)"]
+      McResultsC["McResultsC<br/>memcached results (1c)"]
+      McIndexC["McIndexC<br/>memcached index (1c)"]
+      QfC["QfC<br/>query-frontend (1c)"]
+      QsC["QsC<br/>query-scheduler (1c)"]
+      QC1["QC1<br/>querier (1c) #1"]
+      QC2["QC2<br/>querier (1c) #2"]
+      RulerC["RulerC<br/>ruler (1c)"]
+    end
+    subgraph ApNortheast1d["ApNortheast1d<br/>ap-northeast-1d"]
+      NetworkSubnetPrivateD{{"NetworkSubnetPrivateD<br/>module.network.aws_subnet.private[#quot;d#quot;]"}}
+      NetworkSubnetPublicD{{"NetworkSubnetPublicD<br/>module.network.aws_subnet.public[#quot;d#quot;]"}}
+      NetworkNatGatewayThisD["NetworkNatGatewayThisD<br/>module.network.aws_nat_gateway.this[#quot;d#quot;]"]
+      DistD["DistD<br/>distributor (1d)"]
+      IngD1["IngD1<br/>ingester-zone-d-0"]
+      IngD2["IngD2<br/>ingester-zone-d-1"]
+      McChunksD["McChunksD<br/>memcached chunks (1d)"]
+      McIndexD["McIndexD<br/>memcached index (1d)"]
+      QsD["QsD<br/>query-scheduler (1d)"]
+      QD1["QD1<br/>querier (1d) #1"]
+      QD2["QD2<br/>querier (1d) #2"]
+      IgD["IgD<br/>index-gateway (1d)"]
+      RulerD["RulerD<br/>ruler (1d)"]
+    end
+    NetworkVpcThis{{"NetworkVpcThis<br/>module.network.aws_vpc.this"}}
+    NetworkInternetGatewayThis["NetworkInternetGatewayThis<br/>module.network.aws_internet_gateway.this"]
+    LbGateway["LbGateway<br/>aws_lb.gateway"]
+    Bucket["Bucket<br/>S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  LbTargetGroupGateway(["LbTargetGroupGateway<br/>aws_lb_target_group.gateway<br/>1 of 2"])
+  LbGatewayEntry(["LbGatewayEntry<br/>aws_lb.gateway (entry)<br/>1 of 1"])
+  Distributors(["Distributors<br/>distributors<br/>1 of 3"])
+  IngZoneA(["IngZoneA<br/>ingesters zone a (StatefulSet)<br/>2 of 2"])
+  IngZoneC(["IngZoneC<br/>ingesters zone c (StatefulSet)<br/>2 of 2"])
+  IngZoneD(["IngZoneD<br/>ingesters zone d (StatefulSet)<br/>2 of 2"])
+  ReplicaA["ReplicaA<br/>stream replica in zone a"]
+  ReplicaC["ReplicaC<br/>stream replica in zone c"]
+  ReplicaD["ReplicaD<br/>stream replica in zone d"]
+  Ring(["Ring<br/>ingester ring (RF 3, quorum 2 of 3 zones)<br/>2 of 3"])
+  Store(["Store<br/>object store<br/>1 of 1"])
+  ChunksCache(["ChunksCache<br/>chunks cache<br/>1 of 3"])
+  ResultsCache(["ResultsCache<br/>results cache<br/>1 of 2"])
+  IndexCache(["IndexCache<br/>index cache (unused with TSDB)<br/>1 of 2"])
+  Frontend(["Frontend<br/>query-frontend<br/>1 of 2"])
+  Scheduler(["Scheduler<br/>query-scheduler<br/>1 of 2"])
+  Queriers(["Queriers<br/>queriers<br/>1 of 6"])
+  IndexGw(["IndexGw<br/>index-gateway (ring mode)<br/>1 of 2"])
+  Rulers(["Rulers<br/>rulers (ring-sharded)<br/>1 of 2"])
+  Alertmanager["Alertmanager<br/>Alertmanager (external)"]
+  AlertDelivery(["AlertDelivery<br/>Alertmanager<br/>1 of 1"])
+  ToAmC>"ToAmC<br/>ruler (1c) -#gt; Alertmanager"]
+  ToAmD>"ToAmD<br/>ruler (1d) -#gt; Alertmanager"]
+  Compaction(["Compaction<br/>compaction and retention<br/>1 of 1"])
+  UserIn>"UserIn<br/>log clients -#gt; ALB"]
+  Ingest[["Ingest<br/>Ingest (push)"]]
+  Query[["Query<br/>Query (LogQL range, recent and old)"]]
+  Rules[["Rules<br/>Rules (alert evaluation and delivery)"]]
+  Housekeeping[["Housekeeping<br/>Housekeeping (compaction, retention)"]]
+  GwA --> LbTargetGroupGateway
+  GwC --> LbTargetGroupGateway
+  LbGateway --> LbGatewayEntry
+  DistA --> Distributors
+  DistC --> Distributors
+  DistD --> Distributors
+  IngA1 --> IngZoneA
+  IngA2 --> IngZoneA
+  IngC1 --> IngZoneC
+  IngC2 --> IngZoneC
+  IngD1 --> IngZoneD
+  IngD2 --> IngZoneD
+  ReplicaA --> Ring
+  ReplicaC --> Ring
+  ReplicaD --> Ring
+  Bucket --> Store
+  McChunksA --> ChunksCache
+  McChunksC --> ChunksCache
+  McChunksD --> ChunksCache
+  McResultsA --> ResultsCache
+  McResultsC --> ResultsCache
+  McIndexC --> IndexCache
+  McIndexD --> IndexCache
+  QfA --> Frontend
+  QfC --> Frontend
+  QsC --> Scheduler
+  QsD --> Scheduler
+  QA1 --> Queriers
+  QA2 --> Queriers
+  QC1 --> Queriers
+  QC2 --> Queriers
+  QD1 --> Queriers
+  QD2 --> Queriers
+  IgA --> IndexGw
+  IgD --> IndexGw
+  RulerC --> Rulers
+  RulerD --> Rulers
+  Alertmanager --> AlertDelivery
+  CompA --> Compaction
+  LbGateway --> LbTargetGroupGateway
+  Distributors --> Ring
+  ReplicaA --> IngZoneA
+  ReplicaC --> IngZoneC
+  ReplicaD --> IngZoneD
+  Frontend --> Scheduler
+  Frontend -.->|soft| ResultsCache
+  Scheduler --> Queriers
+  Queriers --> Ring
+  Queriers --> IndexGw
+  Queriers --> Store
+  Queriers -.->|soft| ChunksCache
+  IndexGw --> Store
+  RulerC --> ToAmC
+  RulerD --> ToAmD
+  Rulers --> Ring
+  Rulers --> IndexGw
+  Rulers --> Store
+  Rulers -.->|soft| ChunksCache
+  Compaction --> Store
+  Ingest --> UserIn
+  Ingest --> LbGatewayEntry
+  Ingest --> Distributors
+  Query --> UserIn
+  Query --> LbGatewayEntry
+  Query --> Frontend
+  Rules --> Rulers
+  Rules --> AlertDelivery
+  Housekeeping --> Compaction
+  classDef spof stroke:#c00,stroke-width:3px
+  class NetworkInternetGatewayThis,LbGateway,Bucket,Alertmanager,CompA spof
+  style ApNortheast1 stroke:#c00,stroke-width:3px
+  style ApNortheast1a stroke:#c00,stroke-width:3px

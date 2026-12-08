@@ -1,0 +1,9 @@
+extends "./intent.infra"
+
+// Probe (5): ingesters upload blocks to GCS; uploads are retried, so a soft dependency.
+override const IngA0: Pod = { label: "ingester-a-0", in: ZoneA, fulfils: [IngSetA], requires: [soft(BlocksStore)] }
+override const IngA1: Pod = { label: "ingester-a-1", in: ZoneA, fulfils: [IngSetA], requires: [soft(BlocksStore)] }
+override const IngB0: Pod = { label: "ingester-b-0", in: ZoneB, fulfils: [IngSetB], requires: [soft(BlocksStore)] }
+override const IngB1: Pod = { label: "ingester-b-1", in: ZoneB, fulfils: [IngSetB], requires: [soft(BlocksStore)] }
+override const IngC0: Pod = { label: "ingester-c-0", in: ZoneC, fulfils: [IngSetC], requires: [soft(BlocksStore)] }
+override const IngC1: Pod = { label: "ingester-c-1", in: ZoneC, fulfils: [IngSetC], requires: [soft(BlocksStore)] }

@@ -1,0 +1,10 @@
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+RemoteWriteIn  Prometheus → remote-write LB
+  Internet
+NotifyA  alertmanager-a → PagerDuty
+  SubnetworkNodes -> RouterNatNat -> Internet
+NotifyB  alertmanager-b → PagerDuty
+  SubnetworkNodes -> RouterNatNat -> Internet
+NotifyC  alertmanager-c → PagerDuty
+  SubnetworkNodes -> RouterNatNat -> Internet

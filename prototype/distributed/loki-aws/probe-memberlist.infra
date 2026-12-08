@@ -1,0 +1,11 @@
+extends "./intent.infra"
+
+// Probe: memberlist as a thing. It is gossip inside every ring member, so the only way to write
+// "the KV store" is a role over the members themselves. Losing it = losing all members.
+const Gossip: Role = { label: "memberlist (gossip among ring members)", needs: 1 }
+override const Distributors: Role = { label: "distributors", needs: 1, requires: [Ring, Gossip] }
+override const DistA: Pod = { label: "distributor (1a)", in: ApNortheast1a, fulfils: [Distributors, Gossip] }
+override const DistC: Pod = { label: "distributor (1c)", in: ApNortheast1c, fulfils: [Distributors, Gossip] }
+override const DistD: Pod = { label: "distributor (1d)", in: ApNortheast1d, fulfils: [Distributors, Gossip] }
+const LoseGossip: Scenario = { label: "lose memberlist", fails: [DistA, DistC, DistD] }
+survives(Ingest, LoseGossip)

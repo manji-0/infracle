@@ -1,0 +1,10 @@
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+ToAmC  ruler (1c) -> Alertmanager
+  NetworkSubnetPrivateC -> NetworkNatGatewayThisC -> NetworkSubnetPublicC -> NetworkInternetGatewayThis -> Internet
+ToAmD  ruler (1d) -> Alertmanager
+  NetworkSubnetPrivateD -> NetworkNatGatewayThisD -> NetworkSubnetPublicD -> NetworkInternetGatewayThis -> Internet
+UserIn  log clients -> ALB
+  Internet -> NetworkInternetGatewayThis -> NetworkVpcThis -> local(NetworkVpcThis) -> NetworkSubnetPublicA
+  Internet -> NetworkInternetGatewayThis -> NetworkVpcThis -> local(NetworkVpcThis) -> NetworkSubnetPublicD
+  Internet -> NetworkInternetGatewayThis -> NetworkVpcThis -> local(NetworkVpcThis) -> NetworkSubnetPublicC

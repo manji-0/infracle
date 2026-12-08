@@ -1,0 +1,2 @@
+bounds: static checks only; no numeric bound applies
+probe-rpo-ring.infra:5:21: error[InvalidClause]: role `Ring`: `replication` applies to a role with mode failover or a single member

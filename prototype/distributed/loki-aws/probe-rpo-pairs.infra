@@ -1,0 +1,29 @@
+extends "./intent.infra"
+
+// Probe (d): one failover role per replica pair, required hard (all three pairs keep a member iff at most
+// one zone is down, the same condition as the ring). A quorum write is on 2 of 3 zones, so it
+// survives while the pair holding it keeps a member. Each pair is sync; S3 stands in as the flush "backup".
+override const ReplicaA: Component = { label: "stream replica in zone a", type: "logical",
+  in: ApNortheast1a, estimate: 100, fulfils: [Ring, primary(PairAC), primary(PairAD)], requires: [IngZoneA] }
+override const ReplicaC: Component = { label: "stream replica in zone c", type: "logical",
+  in: ApNortheast1c, estimate: 100, fulfils: [Ring, PairAC, primary(PairCD)], requires: [IngZoneC] }
+override const ReplicaD: Component = { label: "stream replica in zone d", type: "logical",
+  in: ApNortheast1d, estimate: 100, fulfils: [Ring, PairAD, PairCD], requires: [IngZoneD] }
+const PairAC: Role = { label: "replicas a+c", needs: 1, mode: "failover", switchover: 0s, replication: "sync" }
+const PairAD: Role = { label: "replicas a+d", needs: 1, mode: "failover", switchover: 0s, replication: "sync" }
+const PairCD: Role = { label: "replicas c+d", needs: 1, mode: "failover", switchover: 0s, replication: "sync" }
+override const Bucket: S3Standard = { label: "S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)",
+  in: ApNortheast1, estimate: 99.99, fulfils: [Store], backupInterval: 2h, backsUp: [PairAC, PairAD, PairCD] }
+override const Distributors: Role = { label: "distributors", needs: 1, requires: [Ring] }
+override const Ingest: Service = { label: "Ingest (push)", slo: 99.9, rpo: 0s,
+  requires: [UserIn, LbGatewayEntry, Distributors, PairAC, PairAD, PairCD] }
+const DestroyA: Scenario = { label: "destroy zone 1a (pods and PVs)", destroys: [ApNortheast1a] }
+const DestroyAC: Scenario = { label: "destroy zones 1a and 1c", destroys: [ApNortheast1a, ApNortheast1c] }
+const DestroyCD: Scenario = { label: "destroy zones 1c and 1d", destroys: [ApNortheast1c, ApNortheast1d] }
+const DestroyPvA1C1: Scenario = { label: "destroy PVs of ingester a-0 and c-0", destroys: [IngA1, IngC1] }
+const DestroyRegion: Scenario = { label: "destroy region", destroys: [ApNortheast1] }
+meetsRpo(Ingest, DestroyA)
+meetsRpo(Ingest, DestroyAC)
+meetsRpo(Ingest, DestroyCD)
+meetsRpo(Ingest, DestroyPvA1C1)
+meetsRpo(Ingest, DestroyRegion)

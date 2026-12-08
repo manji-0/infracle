@@ -1,0 +1,50 @@
+# 分散した観測基盤の実験 (Loki、Cortex)
+
+<!-- derived-from ./loki-aws/findings.md -->
+<!-- derived-from ./cortex-gcp/findings.md -->
+
+キャッシュの層と分散ストレージの層を持つ構成を infracle でモデルにし、判定と図がどこまで正しいかを確かめた実験です。infracle は直していません。2026-12-08、P21 (5d97e21) の実行ファイルで行いました。
+
+| 構成 | ディレクトリ | 基盤 |
+|---|---|---|
+| Grafana Loki 3.x (マイクロサービス、TSDB、S3) | [loki-aws](./loki-aws/) | EKS、ap-northeast-1、3 ゾーン |
+| Cortex 1.x (ブロックストレージ、GCS) | [cortex-gcp](./cortex-gcp/) | GKE、asia-northeast1、3 ゾーン |
+
+どちらも、期待 (`expected.md`) を公式文書の引用とともに検査の前に書き、手で書いたモデル (`intent.infra`) と、書き方を変えた `probe-*.infra` を比べました。Terraform の生成器は EKS、GKE、S3、GCS、memcached を写さないので、生成されるのはネットワークとロードバランサーだけです。ポッドは手で書きました。
+
+## 約束
+
+- 一部のストリームや系列が書けない (読めない) なら、そのサービスは止まったと数える。
+- ポッドはゾーンに置いた `Component`。ゾーンを意識する StatefulSet はゾーンごとに 1 つ。
+- 書き込み、読み出し、アラートを別のサービスにする。
+
+## 横断した結果
+
+両方の構成で、同じずれが同じ形で出ました。実際より強い判定を先に並べます。
+
+| ずれ | 判定の向き | Loki | Cortex |
+|---|---|---|---|
+| **複製のリング (複製数 3、クォーラム 2、ゾーンを意識) を、素直に 1 つのロールで書くと、別のゾーンの 2 台を失っても `met`。** 警告も出ない。正しく書くには、ゾーンごとのロールと、ゾーンの複製を表す論理の部品が要る | 楽観的 | 1 | O1 (store-gateway も同じ) |
+| **書き出し前のデータの RPO を書けない。** `replication` は k-of-n のロールに書けない ([rpo.md](../../docs/rpo.md))。回避の書き方は、ポッドのディスクの喪失で `met (loss 0s)` になる (論理の部品に `destroys` が届かない) か、逆に悲観的になる | 楽観的 / 悲観的 | 2 | O2 |
+| **時間をおいて効く依存を書けない。** compactor、オブジェクトストレージが止まったときの書き込み。`soft` ではいつまでも `degraded`、hard では数分の再起動も停止に数える | 楽観的 / 悲観的 | 3 | O3 |
+| **アーキテクチャの図が読めない。** ロールをメンバーどうしの線に展開するので、線が 120 本 (Loki)、226 本 (Cortex)。`needs` (N のうち M) は描かれない。論理の部品がリージョンの外に描かれる | 図 | 5 | O4 |
+| 1 つのプロキシがパスで振り分ける (nginx の gateway) と、`requires` が 1 つの並びなので、悲観的になるか図が切れる | 悲観的 | 4 | なし |
+| 再スケジュールされるポッドの置き場所 (「生きているゾーンのどれか」) を書けない | 悲観的 | なし | 7c |
+| 1 つの基底で、ベンダーの SLA と見積もりを混ぜられない | 判定なし | 5c | なし |
+
+正しく出たもの:
+
+- 1 つのゾーン、リージョン、2 つのゾーンを失う判定。キャッシュを `soft` と `degradedBelow` で書いた縮退。Consul のクォーラム (2 of 3)。
+- オブジェクトストレージは、カットセットにも図にも単一障害点として出ます。
+- P21 の入口のロールは、Cortex の GCP ロードバランサーで生成され、サービスが依存できました。
+
+## 確かめたこと
+
+主な指摘は、メインのセッションで再現しました。
+
+- `loki-aws/probe-ring-flat.infra`: `survives(Ingest, LoseIngA1C1): met [up]`
+- `loki-aws/probe-rpo-pairs.infra`: `meetsRpo(Ingest, DestroyPvA1C1): met (loss 0s ...)`
+- `cortex-gcp/probe-flat-ring.infra`: `survives(Ingest, S2LoseIngA0B0): met [degraded]`、`survives(Query, S9LoseSgOnePerZone): met [degraded]`
+- `cortex-gcp/probe-rpo-failover.infra`: `meetsRpo(Ingest, DestroyZoneAB): met (loss 0s ...)`
+
+2 つの作業とも `findings.md` を書くことを実行環境に止められたので、報告された全文をメインのセッションが書き写しました。

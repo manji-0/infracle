@@ -1,0 +1,261 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: AsiaNortheast1 (Alerting, Ingest, Query), ForwardingRuleRemoteWrite (Ingest), GcsBlocks (Query), RouterNatNat (Alerting)
+  subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1"]
+    SubnetworkNodes{{"SubnetworkNodes<br/>google_compute_subnetwork.nodes"}}
+    SubnetworkProxy{{"SubnetworkProxy<br/>google_compute_subnetwork.proxy"}}
+    RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+    ForwardingRuleRemoteWrite["ForwardingRuleRemoteWrite<br/>google_compute_forwarding_rule.remote_write"]
+    subgraph ZoneA["ZoneA<br/>asia-northeast1-a"]
+      ConsulA["ConsulA<br/>consul-a"]
+      McIndexA["McIndexA<br/>memcached-index-a"]
+      McChunksA["McChunksA<br/>memcached-chunks-a"]
+      McMetaA["McMetaA<br/>memcached-metadata-a"]
+      McResultsA["McResultsA<br/>memcached-results-a"]
+      IngA0["IngA0<br/>ingester-a-0"]
+      IngA1["IngA1<br/>ingester-a-1"]
+      DistA["DistA<br/>distributor-a"]
+      SgA0["SgA0<br/>store-gateway-a-0"]
+      SgA1["SgA1<br/>store-gateway-a-1"]
+      Compactor["Compactor<br/>compactor"]
+      QuerierA0["QuerierA0<br/>querier-a-0"]
+      QuerierA1["QuerierA1<br/>querier-a-1"]
+      FrontendA["FrontendA<br/>query-frontend-a"]
+      AmA["AmA<br/>alertmanager-a"]
+      RulerA["RulerA<br/>ruler-a"]
+    end
+    subgraph ZoneB["ZoneB<br/>asia-northeast1-b"]
+      ConsulB["ConsulB<br/>consul-b"]
+      McIndexB["McIndexB<br/>memcached-index-b"]
+      McChunksB["McChunksB<br/>memcached-chunks-b"]
+      McMetaB["McMetaB<br/>memcached-metadata-b"]
+      McResultsB["McResultsB<br/>memcached-results-b"]
+      IngB0["IngB0<br/>ingester-b-0"]
+      IngB1["IngB1<br/>ingester-b-1"]
+      DistB["DistB<br/>distributor-b"]
+      SgB0["SgB0<br/>store-gateway-b-0"]
+      SgB1["SgB1<br/>store-gateway-b-1"]
+      QuerierB0["QuerierB0<br/>querier-b-0"]
+      QuerierB1["QuerierB1<br/>querier-b-1"]
+      FrontendB["FrontendB<br/>query-frontend-b"]
+      AmB["AmB<br/>alertmanager-b"]
+      RulerB["RulerB<br/>ruler-b"]
+    end
+    subgraph ZoneC["ZoneC<br/>asia-northeast1-c"]
+      ConsulC["ConsulC<br/>consul-c"]
+      McIndexC["McIndexC<br/>memcached-index-c"]
+      McChunksC["McChunksC<br/>memcached-chunks-c"]
+      McMetaC["McMetaC<br/>memcached-metadata-c"]
+      McResultsC["McResultsC<br/>memcached-results-c"]
+      IngC0["IngC0<br/>ingester-c-0"]
+      IngC1["IngC1<br/>ingester-c-1"]
+      DistC["DistC<br/>distributor-c"]
+      SgC0["SgC0<br/>store-gateway-c-0"]
+      SgC1["SgC1<br/>store-gateway-c-1"]
+      QuerierC0["QuerierC0<br/>querier-c-0"]
+      QuerierC1["QuerierC1<br/>querier-c-1"]
+      AmC["AmC<br/>alertmanager-c"]
+    end
+    GcsBlocks["GcsBlocks<br/>GCS cortex-blocks (regional)"]
+    GcsRules["GcsRules<br/>GCS cortex-rules (regional)"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  NetworkCortex{{"NetworkCortex<br/>google_compute_network.cortex"}}
+  RegionBackendServiceDistributor(["RegionBackendServiceDistributor<br/>google_compute_region_backend_service.distributor<br/>1 of 3"])
+  ForwardingRuleRemoteWriteEntry(["ForwardingRuleRemoteWriteEntry<br/>google_compute_forwarding_rule.remote_write (entry)<br/>1 of 1"])
+  Prometheus["Prometheus<br/>Prometheus (remote write senders)"]
+  PagerDuty["PagerDuty<br/>PagerDuty"]
+  RemoteWriteIn>"RemoteWriteIn<br/>Prometheus → remote-write LB"]
+  BlocksStore(["BlocksStore<br/>blocks bucket<br/>1 of 1"])
+  RulesStore(["RulesStore<br/>rules and alertmanager config bucket<br/>1 of 1"])
+  ConsulQuorum(["ConsulQuorum<br/>Consul ring KV (2 of 3)<br/>2 of 3"])
+  IndexCache(["IndexCache<br/>index cache (memcached)<br/>1 of 3"])
+  ChunksCache(["ChunksCache<br/>chunks cache (memcached)<br/>1 of 3"])
+  MetadataCache(["MetadataCache<br/>metadata cache (memcached)<br/>1 of 3"])
+  ResultsCache(["ResultsCache<br/>results cache (memcached)<br/>1 of 3"])
+  IngQuorum(["IngQuorum<br/>ingester ring (2 of 3 zones intact)<br/>2 of 3"])
+  IngSetA(["IngSetA<br/>ingesters zone a (both)<br/>2 of 2"])
+  IngSetB(["IngSetB<br/>ingesters zone b (both)<br/>2 of 2"])
+  IngSetC(["IngSetC<br/>ingesters zone c (both)<br/>2 of 2"])
+  IngZoneA["IngZoneA<br/>ingester replica in zone a"]
+  IngZoneB["IngZoneB<br/>ingester replica in zone b"]
+  IngZoneC["IngZoneC<br/>ingester replica in zone c"]
+  SgReplicas(["SgReplicas<br/>store-gateway ring (1 of 3 zones intact)<br/>1 of 3"])
+  SgSetA(["SgSetA<br/>store-gateways zone a (both)<br/>2 of 2"])
+  SgSetB(["SgSetB<br/>store-gateways zone b (both)<br/>2 of 2"])
+  SgSetC(["SgSetC<br/>store-gateways zone c (both)<br/>2 of 2"])
+  SgZoneA["SgZoneA<br/>store-gateway replica in zone a"]
+  SgZoneB["SgZoneB<br/>store-gateway replica in zone b"]
+  SgZoneC["SgZoneC<br/>store-gateway replica in zone c"]
+  Compaction(["Compaction<br/>compactor (bucket index)<br/>1 of 1"])
+  Queriers(["Queriers<br/>queriers<br/>1 of 6"])
+  Frontends(["Frontends<br/>query-frontends<br/>1 of 2"])
+  AmQuorum(["AmQuorum<br/>alertmanagers (quorum 2 of 3)<br/>2 of 3"])
+  NotifyA>"NotifyA<br/>alertmanager-a → PagerDuty"]
+  NotifyB>"NotifyB<br/>alertmanager-b → PagerDuty"]
+  NotifyC>"NotifyC<br/>alertmanager-c → PagerDuty"]
+  Rulers(["Rulers<br/>rulers<br/>1 of 2"])
+  Ingest[["Ingest<br/>Ingest (remote write)"]]
+  Query[["Query<br/>Query (PromQL, recent and old)"]]
+  Alerting[["Alerting<br/>Alerting (rules and notifications)"]]
+  DistA --> RegionBackendServiceDistributor
+  DistB --> RegionBackendServiceDistributor
+  DistC --> RegionBackendServiceDistributor
+  ForwardingRuleRemoteWrite --> ForwardingRuleRemoteWriteEntry
+  GcsBlocks --> BlocksStore
+  GcsRules --> RulesStore
+  ConsulA --> ConsulQuorum
+  ConsulB --> ConsulQuorum
+  ConsulC --> ConsulQuorum
+  McIndexA --> IndexCache
+  McIndexB --> IndexCache
+  McIndexC --> IndexCache
+  McChunksA --> ChunksCache
+  McChunksB --> ChunksCache
+  McChunksC --> ChunksCache
+  McMetaA --> MetadataCache
+  McMetaB --> MetadataCache
+  McMetaC --> MetadataCache
+  McResultsA --> ResultsCache
+  McResultsB --> ResultsCache
+  McResultsC --> ResultsCache
+  IngZoneA --> IngQuorum
+  IngZoneB --> IngQuorum
+  IngZoneC --> IngQuorum
+  IngA0 --> IngSetA
+  IngA1 --> IngSetA
+  IngB0 --> IngSetB
+  IngB1 --> IngSetB
+  IngC0 --> IngSetC
+  IngC1 --> IngSetC
+  SgZoneA --> SgReplicas
+  SgZoneB --> SgReplicas
+  SgZoneC --> SgReplicas
+  SgA0 --> SgSetA
+  SgA1 --> SgSetA
+  SgB0 --> SgSetB
+  SgB1 --> SgSetB
+  SgC0 --> SgSetC
+  SgC1 --> SgSetC
+  Compactor --> Compaction
+  QuerierA0 --> Queriers
+  QuerierA1 --> Queriers
+  QuerierB0 --> Queriers
+  QuerierB1 --> Queriers
+  QuerierC0 --> Queriers
+  QuerierC1 --> Queriers
+  FrontendA --> Frontends
+  FrontendB --> Frontends
+  AmA --> AmQuorum
+  AmB --> AmQuorum
+  AmC --> AmQuorum
+  RulerA --> Rulers
+  RulerB --> Rulers
+  ForwardingRuleRemoteWrite --> RegionBackendServiceDistributor
+  IngZoneA --> IngSetA
+  IngZoneB --> IngSetB
+  IngZoneC --> IngSetC
+  DistA --> IngQuorum
+  DistA --> ConsulQuorum
+  DistB --> IngQuorum
+  DistB --> ConsulQuorum
+  DistC --> IngQuorum
+  DistC --> ConsulQuorum
+  SgZoneA --> SgSetA
+  SgZoneB --> SgSetB
+  SgZoneC --> SgSetC
+  SgA0 --> BlocksStore
+  SgA0 --> ConsulQuorum
+  SgA0 -.->|soft| IndexCache
+  SgA0 -.->|soft| ChunksCache
+  SgA0 -.->|soft| MetadataCache
+  SgA1 --> BlocksStore
+  SgA1 --> ConsulQuorum
+  SgA1 -.->|soft| IndexCache
+  SgA1 -.->|soft| ChunksCache
+  SgA1 -.->|soft| MetadataCache
+  SgB0 --> BlocksStore
+  SgB0 --> ConsulQuorum
+  SgB0 -.->|soft| IndexCache
+  SgB0 -.->|soft| ChunksCache
+  SgB0 -.->|soft| MetadataCache
+  SgB1 --> BlocksStore
+  SgB1 --> ConsulQuorum
+  SgB1 -.->|soft| IndexCache
+  SgB1 -.->|soft| ChunksCache
+  SgB1 -.->|soft| MetadataCache
+  SgC0 --> BlocksStore
+  SgC0 --> ConsulQuorum
+  SgC0 -.->|soft| IndexCache
+  SgC0 -.->|soft| ChunksCache
+  SgC0 -.->|soft| MetadataCache
+  SgC1 --> BlocksStore
+  SgC1 --> ConsulQuorum
+  SgC1 -.->|soft| IndexCache
+  SgC1 -.->|soft| ChunksCache
+  SgC1 -.->|soft| MetadataCache
+  Compactor --> BlocksStore
+  QuerierA0 --> IngQuorum
+  QuerierA0 --> SgReplicas
+  QuerierA0 --> ConsulQuorum
+  QuerierA0 --> BlocksStore
+  QuerierA0 -.->|soft| MetadataCache
+  QuerierA0 -.->|soft| Compaction
+  QuerierA1 --> IngQuorum
+  QuerierA1 --> SgReplicas
+  QuerierA1 --> ConsulQuorum
+  QuerierA1 --> BlocksStore
+  QuerierA1 -.->|soft| MetadataCache
+  QuerierA1 -.->|soft| Compaction
+  QuerierB0 --> IngQuorum
+  QuerierB0 --> SgReplicas
+  QuerierB0 --> ConsulQuorum
+  QuerierB0 --> BlocksStore
+  QuerierB0 -.->|soft| MetadataCache
+  QuerierB0 -.->|soft| Compaction
+  QuerierB1 --> IngQuorum
+  QuerierB1 --> SgReplicas
+  QuerierB1 --> ConsulQuorum
+  QuerierB1 --> BlocksStore
+  QuerierB1 -.->|soft| MetadataCache
+  QuerierB1 -.->|soft| Compaction
+  QuerierC0 --> IngQuorum
+  QuerierC0 --> SgReplicas
+  QuerierC0 --> ConsulQuorum
+  QuerierC0 --> BlocksStore
+  QuerierC0 -.->|soft| MetadataCache
+  QuerierC0 -.->|soft| Compaction
+  QuerierC1 --> IngQuorum
+  QuerierC1 --> SgReplicas
+  QuerierC1 --> ConsulQuorum
+  QuerierC1 --> BlocksStore
+  QuerierC1 -.->|soft| MetadataCache
+  QuerierC1 -.->|soft| Compaction
+  FrontendA --> Queriers
+  FrontendA -.->|soft| ResultsCache
+  FrontendB --> Queriers
+  FrontendB -.->|soft| ResultsCache
+  AmA --> NotifyA
+  AmA --> ConsulQuorum
+  AmA -.->|soft| RulesStore
+  AmB --> NotifyB
+  AmB --> ConsulQuorum
+  AmB -.->|soft| RulesStore
+  AmC --> NotifyC
+  AmC --> ConsulQuorum
+  AmC -.->|soft| RulesStore
+  RulerA --> IngQuorum
+  RulerA --> ConsulQuorum
+  RulerA --> AmQuorum
+  RulerA -.->|soft| RulesStore
+  RulerB --> IngQuorum
+  RulerB --> ConsulQuorum
+  RulerB --> AmQuorum
+  RulerB -.->|soft| RulesStore
+  Ingest --> RemoteWriteIn
+  Ingest --> ForwardingRuleRemoteWriteEntry
+  Query --> Frontends
+  Alerting --> Rulers
+  classDef spof stroke:#c00,stroke-width:3px
+  class RouterNatNat,ForwardingRuleRemoteWrite,GcsBlocks spof
+  style AsiaNortheast1 stroke:#c00,stroke-width:3px

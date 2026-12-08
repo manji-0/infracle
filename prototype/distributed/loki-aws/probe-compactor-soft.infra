@@ -1,0 +1,6 @@
+extends "./intent.infra"
+
+// Probe: the compactor as a soft dependency of the index gateways (compaction "makes index
+// lookups more efficient"), instead of a separate Housekeeping service.
+override const IndexGw: Role = { label: "index-gateway (ring mode)", needs: 1,
+  requires: [Store, soft(Compaction)] }

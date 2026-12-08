@@ -1,0 +1,25 @@
+extends "./intent.infra"
+
+// Probe (2d): the other legal shape. One single-member data role per ingester, replication "none",
+// GCS as the backup of each (2h block range + up to 30 min upload). Ingest requires all six.
+const DataA0: Role = { label: "samples on ingester-a-0", needs: 1, replication: "none" }
+override const IngA0: Pod = { label: "ingester-a-0", in: ZoneA, fulfils: [IngSetA, DataA0] }
+const DataA1: Role = { label: "samples on ingester-a-1", needs: 1, replication: "none" }
+override const IngA1: Pod = { label: "ingester-a-1", in: ZoneA, fulfils: [IngSetA, DataA1] }
+const DataB0: Role = { label: "samples on ingester-b-0", needs: 1, replication: "none" }
+override const IngB0: Pod = { label: "ingester-b-0", in: ZoneB, fulfils: [IngSetB, DataB0] }
+const DataB1: Role = { label: "samples on ingester-b-1", needs: 1, replication: "none" }
+override const IngB1: Pod = { label: "ingester-b-1", in: ZoneB, fulfils: [IngSetB, DataB1] }
+const DataC0: Role = { label: "samples on ingester-c-0", needs: 1, replication: "none" }
+override const IngC0: Pod = { label: "ingester-c-0", in: ZoneC, fulfils: [IngSetC, DataC0] }
+const DataC1: Role = { label: "samples on ingester-c-1", needs: 1, replication: "none" }
+override const IngC1: Pod = { label: "ingester-c-1", in: ZoneC, fulfils: [IngSetC, DataC1] }
+const BlocksAsBackup: Component = { label: "flushed blocks in GCS", type: "logical", estimate: 100, in: AsiaNortheast1,
+  backupInterval: 150m, backsUp: [DataA0, DataA1, DataB0, DataB1, DataC0, DataC1] }
+override const Ingest: Service = { label: "Ingest (remote write)", slo: 99.9, rpo: 0s,
+  requires: [RemoteWriteIn, ForwardingRuleRemoteWriteEntry, DataA0, DataA1, DataB0, DataB1, DataC0, DataC1] }
+const DestroyIngA0: Scenario = { label: "destroy ingester-a-0's PD", destroys: [IngA0] }
+const FailIngA0: Scenario = { label: "fail ingester-a-0 (PD kept)", fails: [IngA0] }
+meetsRpo(Ingest, DestroyIngA0)
+meetsRpo(Ingest, FailIngA0)
+survives(Ingest, FailIngA0)

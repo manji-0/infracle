@@ -1,0 +1,336 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: AsiaNortheast1 (Alerting, Ingest, NotifyA, NotifyB, NotifyC, Query), ForwardingRuleRemoteWrite (Ingest), GcsBlocks (Query), RouterNatNat (Alerting, NotifyA, NotifyB, NotifyC)
+  %% single points of failure of required flows only: none
+  subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1<br/>SPOF"]
+    RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat<br/>SPOF"]
+    ForwardingRuleRemoteWrite["ForwardingRuleRemoteWrite<br/>google_compute_forwarding_rule.remote_write<br/>SPOF"]
+    subgraph ZoneA["ZoneA<br/>asia-northeast1-a"]
+      ConsulA["ConsulA<br/>consul-a"]
+      McIndexA["McIndexA<br/>memcached-index-a"]
+      McChunksA["McChunksA<br/>memcached-chunks-a"]
+      McMetaA["McMetaA<br/>memcached-metadata-a"]
+      McResultsA["McResultsA<br/>memcached-results-a"]
+      IngA0["IngA0<br/>ingester-a-0"]
+      IngA1["IngA1<br/>ingester-a-1"]
+      DistA["DistA<br/>distributor-a"]
+      SgA0["SgA0<br/>store-gateway-a-0"]
+      SgA1["SgA1<br/>store-gateway-a-1"]
+      Compactor["Compactor<br/>compactor"]
+      QuerierA0["QuerierA0<br/>querier-a-0"]
+      QuerierA1["QuerierA1<br/>querier-a-1"]
+      FrontendA["FrontendA<br/>query-frontend-a"]
+      AmA["AmA<br/>alertmanager-a"]
+      RulerA["RulerA<br/>ruler-a"]
+    end
+    subgraph ZoneB["ZoneB<br/>asia-northeast1-b"]
+      ConsulB["ConsulB<br/>consul-b"]
+      McIndexB["McIndexB<br/>memcached-index-b"]
+      McChunksB["McChunksB<br/>memcached-chunks-b"]
+      McMetaB["McMetaB<br/>memcached-metadata-b"]
+      McResultsB["McResultsB<br/>memcached-results-b"]
+      IngB0["IngB0<br/>ingester-b-0"]
+      IngB1["IngB1<br/>ingester-b-1"]
+      DistB["DistB<br/>distributor-b"]
+      SgB0["SgB0<br/>store-gateway-b-0"]
+      SgB1["SgB1<br/>store-gateway-b-1"]
+      QuerierB0["QuerierB0<br/>querier-b-0"]
+      QuerierB1["QuerierB1<br/>querier-b-1"]
+      FrontendB["FrontendB<br/>query-frontend-b"]
+      AmB["AmB<br/>alertmanager-b"]
+      RulerB["RulerB<br/>ruler-b"]
+    end
+    subgraph ZoneC["ZoneC<br/>asia-northeast1-c"]
+      ConsulC["ConsulC<br/>consul-c"]
+      McIndexC["McIndexC<br/>memcached-index-c"]
+      McChunksC["McChunksC<br/>memcached-chunks-c"]
+      McMetaC["McMetaC<br/>memcached-metadata-c"]
+      McResultsC["McResultsC<br/>memcached-results-c"]
+      IngC0["IngC0<br/>ingester-c-0"]
+      IngC1["IngC1<br/>ingester-c-1"]
+      DistC["DistC<br/>distributor-c"]
+      SgC0["SgC0<br/>store-gateway-c-0"]
+      SgC1["SgC1<br/>store-gateway-c-1"]
+      QuerierC0["QuerierC0<br/>querier-c-0"]
+      QuerierC1["QuerierC1<br/>querier-c-1"]
+      AmC["AmC<br/>alertmanager-c"]
+    end
+    GcsBlocks["GcsBlocks<br/>GCS cortex-blocks (regional)<br/>SPOF"]
+    GcsRules["GcsRules<br/>GCS cortex-rules (regional)"]
+  end
+  Prometheus["Prometheus<br/>Prometheus (remote write senders)"]
+  PagerDuty["PagerDuty<br/>PagerDuty"]
+  Ingest[["Ingest<br/>Ingest (remote write)"]]
+  Query[["Query<br/>Query (PromQL, recent and old)"]]
+  Alerting[["Alerting<br/>Alerting (rules and notifications)"]]
+  ForwardingRuleRemoteWrite --> DistA
+  ForwardingRuleRemoteWrite --> DistB
+  ForwardingRuleRemoteWrite --> DistC
+  DistA --> IngA0
+  DistA --> IngA1
+  DistA --> IngB0
+  DistA --> IngB1
+  DistA --> IngC0
+  DistA --> IngC1
+  DistA --> ConsulA
+  DistA --> ConsulB
+  DistA --> ConsulC
+  DistB --> IngA0
+  DistB --> IngA1
+  DistB --> IngB0
+  DistB --> IngB1
+  DistB --> IngC0
+  DistB --> IngC1
+  DistB --> ConsulA
+  DistB --> ConsulB
+  DistB --> ConsulC
+  DistC --> IngA0
+  DistC --> IngA1
+  DistC --> IngB0
+  DistC --> IngB1
+  DistC --> IngC0
+  DistC --> IngC1
+  DistC --> ConsulA
+  DistC --> ConsulB
+  DistC --> ConsulC
+  SgA0 --> GcsBlocks
+  SgA0 --> ConsulA
+  SgA0 --> ConsulB
+  SgA0 --> ConsulC
+  SgA0 -.->|soft| McIndexA
+  SgA0 -.->|soft| McIndexB
+  SgA0 -.->|soft| McIndexC
+  SgA0 -.->|soft| McChunksA
+  SgA0 -.->|soft| McChunksB
+  SgA0 -.->|soft| McChunksC
+  SgA0 -.->|soft| McMetaA
+  SgA0 -.->|soft| McMetaB
+  SgA0 -.->|soft| McMetaC
+  SgA1 --> GcsBlocks
+  SgA1 --> ConsulA
+  SgA1 --> ConsulB
+  SgA1 --> ConsulC
+  SgA1 -.->|soft| McIndexA
+  SgA1 -.->|soft| McIndexB
+  SgA1 -.->|soft| McIndexC
+  SgA1 -.->|soft| McChunksA
+  SgA1 -.->|soft| McChunksB
+  SgA1 -.->|soft| McChunksC
+  SgA1 -.->|soft| McMetaA
+  SgA1 -.->|soft| McMetaB
+  SgA1 -.->|soft| McMetaC
+  SgB0 --> GcsBlocks
+  SgB0 --> ConsulA
+  SgB0 --> ConsulB
+  SgB0 --> ConsulC
+  SgB0 -.->|soft| McIndexA
+  SgB0 -.->|soft| McIndexB
+  SgB0 -.->|soft| McIndexC
+  SgB0 -.->|soft| McChunksA
+  SgB0 -.->|soft| McChunksB
+  SgB0 -.->|soft| McChunksC
+  SgB0 -.->|soft| McMetaA
+  SgB0 -.->|soft| McMetaB
+  SgB0 -.->|soft| McMetaC
+  SgB1 --> GcsBlocks
+  SgB1 --> ConsulA
+  SgB1 --> ConsulB
+  SgB1 --> ConsulC
+  SgB1 -.->|soft| McIndexA
+  SgB1 -.->|soft| McIndexB
+  SgB1 -.->|soft| McIndexC
+  SgB1 -.->|soft| McChunksA
+  SgB1 -.->|soft| McChunksB
+  SgB1 -.->|soft| McChunksC
+  SgB1 -.->|soft| McMetaA
+  SgB1 -.->|soft| McMetaB
+  SgB1 -.->|soft| McMetaC
+  SgC0 --> GcsBlocks
+  SgC0 --> ConsulA
+  SgC0 --> ConsulB
+  SgC0 --> ConsulC
+  SgC0 -.->|soft| McIndexA
+  SgC0 -.->|soft| McIndexB
+  SgC0 -.->|soft| McIndexC
+  SgC0 -.->|soft| McChunksA
+  SgC0 -.->|soft| McChunksB
+  SgC0 -.->|soft| McChunksC
+  SgC0 -.->|soft| McMetaA
+  SgC0 -.->|soft| McMetaB
+  SgC0 -.->|soft| McMetaC
+  SgC1 --> GcsBlocks
+  SgC1 --> ConsulA
+  SgC1 --> ConsulB
+  SgC1 --> ConsulC
+  SgC1 -.->|soft| McIndexA
+  SgC1 -.->|soft| McIndexB
+  SgC1 -.->|soft| McIndexC
+  SgC1 -.->|soft| McChunksA
+  SgC1 -.->|soft| McChunksB
+  SgC1 -.->|soft| McChunksC
+  SgC1 -.->|soft| McMetaA
+  SgC1 -.->|soft| McMetaB
+  SgC1 -.->|soft| McMetaC
+  Compactor --> GcsBlocks
+  QuerierA0 --> IngA0
+  QuerierA0 --> IngA1
+  QuerierA0 --> IngB0
+  QuerierA0 --> IngB1
+  QuerierA0 --> IngC0
+  QuerierA0 --> IngC1
+  QuerierA0 --> SgA0
+  QuerierA0 --> SgA1
+  QuerierA0 --> SgB0
+  QuerierA0 --> SgB1
+  QuerierA0 --> SgC0
+  QuerierA0 --> SgC1
+  QuerierA0 -.->|soft| McMetaA
+  QuerierA0 -.->|soft| McMetaB
+  QuerierA0 -.->|soft| McMetaC
+  QuerierA0 -.->|soft| Compactor
+  QuerierA1 --> IngA0
+  QuerierA1 --> IngA1
+  QuerierA1 --> IngB0
+  QuerierA1 --> IngB1
+  QuerierA1 --> IngC0
+  QuerierA1 --> IngC1
+  QuerierA1 --> SgA0
+  QuerierA1 --> SgA1
+  QuerierA1 --> SgB0
+  QuerierA1 --> SgB1
+  QuerierA1 --> SgC0
+  QuerierA1 --> SgC1
+  QuerierA1 -.->|soft| McMetaA
+  QuerierA1 -.->|soft| McMetaB
+  QuerierA1 -.->|soft| McMetaC
+  QuerierA1 -.->|soft| Compactor
+  QuerierB0 --> IngA0
+  QuerierB0 --> IngA1
+  QuerierB0 --> IngB0
+  QuerierB0 --> IngB1
+  QuerierB0 --> IngC0
+  QuerierB0 --> IngC1
+  QuerierB0 --> SgA0
+  QuerierB0 --> SgA1
+  QuerierB0 --> SgB0
+  QuerierB0 --> SgB1
+  QuerierB0 --> SgC0
+  QuerierB0 --> SgC1
+  QuerierB0 -.->|soft| McMetaA
+  QuerierB0 -.->|soft| McMetaB
+  QuerierB0 -.->|soft| McMetaC
+  QuerierB0 -.->|soft| Compactor
+  QuerierB1 --> IngA0
+  QuerierB1 --> IngA1
+  QuerierB1 --> IngB0
+  QuerierB1 --> IngB1
+  QuerierB1 --> IngC0
+  QuerierB1 --> IngC1
+  QuerierB1 --> SgA0
+  QuerierB1 --> SgA1
+  QuerierB1 --> SgB0
+  QuerierB1 --> SgB1
+  QuerierB1 --> SgC0
+  QuerierB1 --> SgC1
+  QuerierB1 -.->|soft| McMetaA
+  QuerierB1 -.->|soft| McMetaB
+  QuerierB1 -.->|soft| McMetaC
+  QuerierB1 -.->|soft| Compactor
+  QuerierC0 --> IngA0
+  QuerierC0 --> IngA1
+  QuerierC0 --> IngB0
+  QuerierC0 --> IngB1
+  QuerierC0 --> IngC0
+  QuerierC0 --> IngC1
+  QuerierC0 --> SgA0
+  QuerierC0 --> SgA1
+  QuerierC0 --> SgB0
+  QuerierC0 --> SgB1
+  QuerierC0 --> SgC0
+  QuerierC0 --> SgC1
+  QuerierC0 -.->|soft| McMetaA
+  QuerierC0 -.->|soft| McMetaB
+  QuerierC0 -.->|soft| McMetaC
+  QuerierC0 -.->|soft| Compactor
+  QuerierC1 --> IngA0
+  QuerierC1 --> IngA1
+  QuerierC1 --> IngB0
+  QuerierC1 --> IngB1
+  QuerierC1 --> IngC0
+  QuerierC1 --> IngC1
+  QuerierC1 --> SgA0
+  QuerierC1 --> SgA1
+  QuerierC1 --> SgB0
+  QuerierC1 --> SgB1
+  QuerierC1 --> SgC0
+  QuerierC1 --> SgC1
+  QuerierC1 -.->|soft| McMetaA
+  QuerierC1 -.->|soft| McMetaB
+  QuerierC1 -.->|soft| McMetaC
+  QuerierC1 -.->|soft| Compactor
+  FrontendA --> QuerierA0
+  FrontendA --> QuerierA1
+  FrontendA --> QuerierB0
+  FrontendA --> QuerierB1
+  FrontendA --> QuerierC0
+  FrontendA --> QuerierC1
+  FrontendA -.->|soft| McResultsA
+  FrontendA -.->|soft| McResultsB
+  FrontendA -.->|soft| McResultsC
+  FrontendB --> QuerierA0
+  FrontendB --> QuerierA1
+  FrontendB --> QuerierB0
+  FrontendB --> QuerierB1
+  FrontendB --> QuerierC0
+  FrontendB --> QuerierC1
+  FrontendB -.->|soft| McResultsA
+  FrontendB -.->|soft| McResultsB
+  FrontendB -.->|soft| McResultsC
+  AmA --> RouterNatNat
+  RouterNatNat --> PagerDuty
+  AmA --> ConsulA
+  AmA --> ConsulB
+  AmA --> ConsulC
+  AmA -.->|soft| GcsRules
+  AmB --> RouterNatNat
+  AmB --> ConsulA
+  AmB --> ConsulB
+  AmB --> ConsulC
+  AmB -.->|soft| GcsRules
+  AmC --> RouterNatNat
+  AmC --> ConsulA
+  AmC --> ConsulB
+  AmC --> ConsulC
+  AmC -.->|soft| GcsRules
+  RulerA --> IngA0
+  RulerA --> IngA1
+  RulerA --> IngB0
+  RulerA --> IngB1
+  RulerA --> IngC0
+  RulerA --> IngC1
+  RulerA --> AmA
+  RulerA --> AmB
+  RulerA --> AmC
+  RulerA -.->|soft| GcsRules
+  RulerB --> IngA0
+  RulerB --> IngA1
+  RulerB --> IngB0
+  RulerB --> IngB1
+  RulerB --> IngC0
+  RulerB --> IngC1
+  RulerB --> AmA
+  RulerB --> AmB
+  RulerB --> AmC
+  RulerB -.->|soft| GcsRules
+  Ingest --> Prometheus
+  Prometheus --> ForwardingRuleRemoteWrite
+  Query --> FrontendA
+  Query --> FrontendB
+  Alerting --> RulerA
+  Alerting --> RulerB
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Ingest,Query,Alerting service
+  class RouterNatNat,ForwardingRuleRemoteWrite,GcsBlocks spof
+  style AsiaNortheast1 stroke:#d1242f,stroke-width:3px

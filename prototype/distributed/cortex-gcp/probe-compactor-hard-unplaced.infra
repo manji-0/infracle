@@ -1,0 +1,4 @@
+extends "./probe-compactor-hard.infra"
+
+// Probe (4b): hard, and not tied to a zone (a Deployment is rescheduled into another zone).
+override const Compactor: Pod = { label: "compactor (any zone)", scope: "global", fulfils: [Compaction], requires: [BlocksStore] }

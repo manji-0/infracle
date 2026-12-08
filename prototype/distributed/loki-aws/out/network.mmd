@@ -1,0 +1,44 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: ApNortheast1 (ToAmC, ToAmD, UserIn), ApNortheast1c (ToAmC), ApNortheast1d (ToAmD), NetworkInternetGatewayThis (ToAmC, ToAmD, UserIn), NetworkNatGatewayThisC (ToAmC), NetworkNatGatewayThisD (ToAmD)
+  subgraph Internet["Internet<br/>インターネット"]
+    Alertmanager["Alertmanager<br/>Alertmanager (external)"]
+  end
+  subgraph NetworkVpcThis["NetworkVpcThis<br/>module.network.aws_vpc.this"]
+    subgraph NetworkSubnetPrivateA["NetworkSubnetPrivateA<br/>module.network.aws_subnet.private[#quot;a#quot;]"]
+    end
+    subgraph NetworkSubnetPrivateC["NetworkSubnetPrivateC<br/>module.network.aws_subnet.private[#quot;c#quot;]"]
+      RulerC["RulerC<br/>ruler (1c)"]
+    end
+    subgraph NetworkSubnetPrivateD["NetworkSubnetPrivateD<br/>module.network.aws_subnet.private[#quot;d#quot;]"]
+      RulerD["RulerD<br/>ruler (1d)"]
+    end
+    subgraph NetworkSubnetPublicA["NetworkSubnetPublicA<br/>module.network.aws_subnet.public[#quot;a#quot;]"]
+      NetworkNatGatewayThisA["NetworkNatGatewayThisA<br/>module.network.aws_nat_gateway.this[#quot;a#quot;]"]
+    end
+    subgraph NetworkSubnetPublicC["NetworkSubnetPublicC<br/>module.network.aws_subnet.public[#quot;c#quot;]"]
+      NetworkNatGatewayThisC["NetworkNatGatewayThisC<br/>module.network.aws_nat_gateway.this[#quot;c#quot;]"]
+    end
+    subgraph NetworkSubnetPublicD["NetworkSubnetPublicD<br/>module.network.aws_subnet.public[#quot;d#quot;]"]
+      NetworkNatGatewayThisD["NetworkNatGatewayThisD<br/>module.network.aws_nat_gateway.this[#quot;d#quot;]"]
+    end
+    LbGateway["LbGateway<br/>aws_lb.gateway"]
+  end
+  NetworkInternetGatewayThis["NetworkInternetGatewayThis<br/>module.network.aws_internet_gateway.this"]
+  NetworkInternetGatewayThis --- NetworkVpcThis
+  NetworkInternetGatewayThis --- Internet
+  LbGateway --- NetworkSubnetPublicA
+  LbGateway --- NetworkSubnetPublicD
+  LbGateway --- NetworkSubnetPublicC
+  Internet -.->|"NetworkSubnetPublicA, NetworkSubnetPublicC, NetworkSubnetPublicD"| NetworkInternetGatewayThis
+  NetworkSubnetPrivateA -.->|default| NetworkNatGatewayThisA
+  NetworkSubnetPrivateC -.->|default| NetworkNatGatewayThisC
+  NetworkSubnetPrivateD -.->|default| NetworkNatGatewayThisD
+  NetworkSubnetPublicA -.->|default| NetworkInternetGatewayThis
+  NetworkSubnetPublicC -.->|default| NetworkInternetGatewayThis
+  NetworkSubnetPublicD -.->|default| NetworkInternetGatewayThis
+  RulerC ==>|ToAmC| Alertmanager
+  RulerD ==>|ToAmD| Alertmanager
+  Internet ==>|UserIn| LbGateway
+  classDef spof stroke:#c00,stroke-width:3px
+  class NetworkInternetGatewayThis,NetworkNatGatewayThisC,NetworkNatGatewayThisD spof

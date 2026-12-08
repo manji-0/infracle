@@ -1,0 +1,18 @@
+extends "./intent.infra"
+
+// Probe: the ring KV store as Consul (3 server pods, raft quorum 2) instead of memberlist.
+// Every ring user reads the ring from it (assumption, expected.md).
+const ConsulA: Pod = { label: "consul (1a)", in: ApNortheast1a, fulfils: [Kv] }
+const ConsulC: Pod = { label: "consul (1c)", in: ApNortheast1c, fulfils: [Kv] }
+const ConsulD: Pod = { label: "consul (1d)", in: ApNortheast1d, fulfils: [Kv] }
+const Kv: Role = { label: "ring KV store (Consul)", needs: 2 }
+override const Distributors: Role = { label: "distributors", needs: 1, requires: [Ring, Kv] }
+override const Queriers: Role = { label: "queriers", needs: 1,
+  requires: [Ring, IndexGw, Store, soft(ChunksCache), Kv] }
+override const Rulers: Role = { label: "rulers (ring-sharded)", needs: 1,
+  requires: [Ring, IndexGw, Store, soft(ChunksCache), Kv] }
+override const Compaction: Role = { label: "compaction and retention", needs: 1, requires: [Store, Kv] }
+const LoseKv: Scenario = { label: "lose the KV store", fails: [ConsulA, ConsulC, ConsulD] }
+survives(Ingest, LoseKv)
+survives(Query, LoseKv)
+survives(Rules, LoseKv)

@@ -1,0 +1,2 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+probe-rpo-quorum.infra:5:110: error[InvalidClause]: role `IngQuorum`: `replication` applies to a role with mode failover or a single member

@@ -1,0 +1,441 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Ingest "Ingest (push)"
+  basic events:            20: ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, DistA, DistC, DistD, GwA, GwC, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, LbGateway, NetworkInternetGatewayThis, ReplicaA, ReplicaC, ReplicaD
+  availability (exact):    99.96794%
+  switchover term:         not decided (FailoverRateMissing: PairAC: ApNortheast1a has no mtbf; PairAC: IngA1 has no mtbf; PairAC: IngA2 has no mtbf; PairAC: ReplicaA has no mtbf; PairAD: ApNortheast1a has no mtbf; PairAD: IngA1 has no mtbf; PairAD: IngA2 has no mtbf; PairAD: ReplicaA has no mtbf; PairCD: ApNortheast1c has no mtbf; PairCD: IngC1 has no mtbf; PairCD: IngC2 has no mtbf; PairCD: ReplicaC has no mtbf)
+  avail. with switchover:  not decided (FailoverRateMissing: PairAC: ApNortheast1a has no mtbf; PairAC: IngA1 has no mtbf; PairAC: IngA2 has no mtbf; PairAC: ReplicaA has no mtbf; PairAD: ApNortheast1a has no mtbf; PairAD: IngA1 has no mtbf; PairAD: IngA2 has no mtbf; PairAD: ReplicaA has no mtbf; PairCD: ApNortheast1c has no mtbf; PairCD: IngC1 has no mtbf; PairCD: IngC2 has no mtbf; PairCD: ReplicaC has no mtbf)
+  fully up:                99.22260%
+  slo 99.9% / 30d: not decided (FailoverRateMissing: PairAC: ApNortheast1a has no mtbf; PairAC: IngA1 has no mtbf; PairAC: IngA2 has no mtbf; PairAC: ReplicaA has no mtbf; PairAD: ApNortheast1a has no mtbf; PairAD: IngA1 has no mtbf; PairAD: IngA2 has no mtbf; PairAD: ReplicaA has no mtbf; PairCD: ApNortheast1c has no mtbf; PairCD: IngC1 has no mtbf; PairCD: IngC2 has no mtbf; PairCD: ReplicaC has no mtbf)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, DistA, DistC, DistD, GwA, GwC, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, LbGateway, NetworkInternetGatewayThis, ReplicaA, ReplicaC, ReplicaD)
+  minimal cut sets (size <= 3): 58
+    {ApNortheast1}
+    {LbGateway}
+    {NetworkInternetGatewayThis}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, ApNortheast1d}
+    {ApNortheast1a, GwC}
+    {ApNortheast1a, IngC1}
+    {ApNortheast1a, IngC2}
+    {ApNortheast1a, IngD1}
+    {ApNortheast1a, IngD2}
+    {ApNortheast1a, ReplicaC}
+    {ApNortheast1a, ReplicaD}
+    {ApNortheast1c, ApNortheast1d}
+    {ApNortheast1c, GwA}
+    {ApNortheast1c, IngA1}
+    {ApNortheast1c, IngA2}
+    {ApNortheast1c, IngD1}
+    {ApNortheast1c, IngD2}
+    {ApNortheast1c, ReplicaA}
+    {ApNortheast1c, ReplicaD}
+    {ApNortheast1d, IngA1}
+    {ApNortheast1d, IngA2}
+    {ApNortheast1d, IngC1}
+    {ApNortheast1d, IngC2}
+    {ApNortheast1d, ReplicaA}
+    {ApNortheast1d, ReplicaC}
+    {GwA, GwC}
+    {IngA1, IngC1}
+    {IngA1, IngC2}
+    {IngA1, IngD1}
+    {IngA1, IngD2}
+    {IngA1, ReplicaC}
+    {IngA1, ReplicaD}
+    {IngA2, IngC1}
+    {IngA2, IngC2}
+    {IngA2, IngD1}
+    {IngA2, IngD2}
+    {IngA2, ReplicaC}
+    {IngA2, ReplicaD}
+    {IngC1, IngD1}
+    {IngC1, IngD2}
+    {IngC1, ReplicaA}
+    {IngC1, ReplicaD}
+    {IngC2, IngD1}
+    {IngC2, IngD2}
+    {IngC2, ReplicaA}
+    {IngC2, ReplicaD}
+    {IngD1, ReplicaA}
+    {IngD1, ReplicaC}
+    {IngD2, ReplicaA}
+    {IngD2, ReplicaC}
+    {ReplicaA, ReplicaC}
+    {ReplicaA, ReplicaD}
+    {ReplicaC, ReplicaD}
+    {ApNortheast1a, DistC, DistD}
+    {ApNortheast1c, DistA, DistD}
+    {ApNortheast1d, DistA, DistC}
+    {DistA, DistC, DistD}
+  importance (Birnbaum), by I(e) descending:
+    ApNortheast1                I(e)  99.97793%  gain   0.01000%  switchover share   0.00000%
+    LbGateway                   I(e)  99.97793%  gain   0.01000%  switchover share   0.00000%
+    NetworkInternetGatewayThis  I(e)  99.97793%  gain   0.01000%  switchover share   0.00000%
+    ApNortheast1a               I(e)   0.59663%  gain   0.00030%  switchover share not decided (FailoverRateMissing: PairAC: ApNortheast1a has no mtbf; PairAD: ApNortheast1a has no mtbf)
+    ApNortheast1c               I(e)   0.59663%  gain   0.00030%  switchover share not decided (FailoverRateMissing: PairCD: ApNortheast1c has no mtbf)
+    IngA1                       I(e)   0.49741%  gain   0.00050%  switchover share not decided (FailoverRateMissing: PairAC: IngA1 has no mtbf; PairAD: IngA1 has no mtbf)
+    IngA2                       I(e)   0.49741%  gain   0.00050%  switchover share not decided (FailoverRateMissing: PairAC: IngA2 has no mtbf; PairAD: IngA2 has no mtbf)
+    IngC1                       I(e)   0.49741%  gain   0.00050%  switchover share not decided (FailoverRateMissing: PairCD: IngC1 has no mtbf)
+    IngC2                       I(e)   0.49741%  gain   0.00050%  switchover share not decided (FailoverRateMissing: PairCD: IngC2 has no mtbf)
+    IngD1                       I(e)   0.49736%  gain   0.00050%  switchover share   0.00000%
+    IngD2                       I(e)   0.49736%  gain   0.00050%  switchover share   0.00000%
+    ApNortheast1d               I(e)   0.49721%  gain   0.00025%  switchover share   0.00000%
+    ReplicaA                    I(e)   0.49691%  gain   0.00000%  switchover share not decided (FailoverRateMissing: PairAC: ReplicaA has no mtbf; PairAD: ReplicaA has no mtbf)
+    ReplicaC                    I(e)   0.49691%  gain   0.00000%  switchover share not decided (FailoverRateMissing: PairCD: ReplicaC has no mtbf)
+    ReplicaD                    I(e)   0.49686%  gain   0.00000%  switchover share   0.00000%
+    GwA                         I(e)   0.14960%  gain   0.00015%  switchover share   0.00000%
+    GwC                         I(e)   0.14960%  gain   0.00015%  switchover share   0.00000%
+    DistA                       I(e)   0.00020%  gain   0.00000%  switchover share   0.00000%
+    DistC                       I(e)   0.00020%  gain   0.00000%  switchover share   0.00000%
+    DistD                       I(e)   0.00020%  gain   0.00000%  switchover share   0.00000%
+
+service Query "Query (LogQL range, recent and old)"
+  basic events:            30: ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, Bucket, GwA, GwC, IgA, IgD, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, LbGateway, NetworkInternetGatewayThis, QA1, QA2, QC1, QC2, QD1, QD2, QfA, QfC, QsC, QsD, ReplicaA, ReplicaC, ReplicaD
+  availability (exact):    99.95734%
+  switchover term:         0.00000%
+  avail. with switchover:  99.95734%
+  fully up:                98.71731%
+  slo 99.9% / 30d: met  (expected downtime 18.4 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, Bucket, GwA, GwC, IgA, IgD, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, LbGateway, NetworkInternetGatewayThis, QA1, QA2, QC1, QC2, QD1, QD2, QfA, QfC, QsC, QsD, ReplicaA, ReplicaC, ReplicaD)
+  minimal cut sets (size <= 3): 64
+    {ApNortheast1}
+    {Bucket}
+    {LbGateway}
+    {NetworkInternetGatewayThis}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, ApNortheast1d}
+    {ApNortheast1a, GwC}
+    {ApNortheast1a, IgD}
+    {ApNortheast1a, IngC1}
+    {ApNortheast1a, IngC2}
+    {ApNortheast1a, IngD1}
+    {ApNortheast1a, IngD2}
+    {ApNortheast1a, QfC}
+    {ApNortheast1a, ReplicaC}
+    {ApNortheast1a, ReplicaD}
+    {ApNortheast1c, ApNortheast1d}
+    {ApNortheast1c, GwA}
+    {ApNortheast1c, IngA1}
+    {ApNortheast1c, IngA2}
+    {ApNortheast1c, IngD1}
+    {ApNortheast1c, IngD2}
+    {ApNortheast1c, QfA}
+    {ApNortheast1c, QsD}
+    {ApNortheast1c, ReplicaA}
+    {ApNortheast1c, ReplicaD}
+    {ApNortheast1d, IgA}
+    {ApNortheast1d, IngA1}
+    {ApNortheast1d, IngA2}
+    {ApNortheast1d, IngC1}
+    {ApNortheast1d, IngC2}
+    {ApNortheast1d, QsC}
+    {ApNortheast1d, ReplicaA}
+    {ApNortheast1d, ReplicaC}
+    {GwA, GwC}
+    {IgA, IgD}
+    {IngA1, IngC1}
+    {IngA1, IngC2}
+    {IngA1, IngD1}
+    {IngA1, IngD2}
+    {IngA1, ReplicaC}
+    {IngA1, ReplicaD}
+    {IngA2, IngC1}
+    {IngA2, IngC2}
+    {IngA2, IngD1}
+    {IngA2, IngD2}
+    {IngA2, ReplicaC}
+    {IngA2, ReplicaD}
+    {IngC1, IngD1}
+    {IngC1, IngD2}
+    {IngC1, ReplicaA}
+    {IngC1, ReplicaD}
+    {IngC2, IngD1}
+    {IngC2, IngD2}
+    {IngC2, ReplicaA}
+    {IngC2, ReplicaD}
+    {IngD1, ReplicaA}
+    {IngD1, ReplicaC}
+    {IngD2, ReplicaA}
+    {IngD2, ReplicaC}
+    {QfA, QfC}
+    {QsC, QsD}
+    {ReplicaA, ReplicaC}
+    {ReplicaA, ReplicaD}
+    {ReplicaC, ReplicaD}
+  importance (Birnbaum), by I(e) descending:
+    ApNortheast1                I(e)  99.96734%  gain   0.01000%  switchover share   0.00000%
+    Bucket                      I(e)  99.96734%  gain   0.01000%  switchover share   0.00000%
+    LbGateway                   I(e)  99.96734%  gain   0.01000%  switchover share   0.00000%
+    NetworkInternetGatewayThis  I(e)  99.96734%  gain   0.01000%  switchover share   0.00000%
+    ApNortheast1a               I(e)   0.79469%  gain   0.00040%  switchover share   0.00000%
+    ApNortheast1c               I(e)   0.79469%  gain   0.00040%  switchover share   0.00000%
+    ApNortheast1d               I(e)   0.69548%  gain   0.00035%  switchover share   0.00000%
+    IngA1                       I(e)   0.49716%  gain   0.00050%  switchover share   0.00000%
+    IngA2                       I(e)   0.49716%  gain   0.00050%  switchover share   0.00000%
+    IngC1                       I(e)   0.49716%  gain   0.00050%  switchover share   0.00000%
+    IngC2                       I(e)   0.49716%  gain   0.00050%  switchover share   0.00000%
+    IngD1                       I(e)   0.49711%  gain   0.00050%  switchover share   0.00000%
+    IngD2                       I(e)   0.49711%  gain   0.00050%  switchover share   0.00000%
+    ReplicaA                    I(e)   0.49666%  gain   0.00000%  switchover share   0.00000%
+    ReplicaC                    I(e)   0.49666%  gain   0.00000%  switchover share   0.00000%
+    ReplicaD                    I(e)   0.49661%  gain   0.00000%  switchover share   0.00000%
+    IgA                         I(e)   0.14954%  gain   0.00015%  switchover share   0.00000%
+    QsC                         I(e)   0.14954%  gain   0.00015%  switchover share   0.00000%
+    GwA                         I(e)   0.14949%  gain   0.00015%  switchover share   0.00000%
+    GwC                         I(e)   0.14949%  gain   0.00015%  switchover share   0.00000%
+    QfA                         I(e)   0.14949%  gain   0.00015%  switchover share   0.00000%
+    QfC                         I(e)   0.14949%  gain   0.00015%  switchover share   0.00000%
+    IgD                         I(e)   0.14949%  gain   0.00015%  switchover share   0.00000%
+    QsD                         I(e)   0.14949%  gain   0.00015%  switchover share   0.00000%
+    QA1                         I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+    QA2                         I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+    QC1                         I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+    QC2                         I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+    QD1                         I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+    QD2                         I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+
+service Rules "Rules (alert evaluation and delivery)"
+  basic events:            22: Alertmanager, ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, Bucket, IgA, IgD, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, NetworkInternetGatewayThis, NetworkNatGatewayThisC, NetworkNatGatewayThisD, ReplicaA, ReplicaC, ReplicaD, RulerC, RulerD
+  availability (exact):    99.86759%
+  switchover term:         0.00000%
+  avail. with switchover:  99.86759%
+  fully up:                98.82608%
+  slo 99.9% / 30d: unmet  (expected downtime 57.2 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: Alertmanager, ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, Bucket, IgA, IgD, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, NetworkInternetGatewayThis, NetworkNatGatewayThisC, NetworkNatGatewayThisD, ReplicaA, ReplicaC, ReplicaD, RulerC, RulerD)
+  minimal cut sets (size <= 3): 63
+    {Alertmanager}
+    {ApNortheast1}
+    {Bucket}
+    {NetworkInternetGatewayThis}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, ApNortheast1d}
+    {ApNortheast1a, IgD}
+    {ApNortheast1a, IngC1}
+    {ApNortheast1a, IngC2}
+    {ApNortheast1a, IngD1}
+    {ApNortheast1a, IngD2}
+    {ApNortheast1a, ReplicaC}
+    {ApNortheast1a, ReplicaD}
+    {ApNortheast1c, ApNortheast1d}
+    {ApNortheast1c, IngA1}
+    {ApNortheast1c, IngA2}
+    {ApNortheast1c, IngD1}
+    {ApNortheast1c, IngD2}
+    {ApNortheast1c, NetworkNatGatewayThisD}
+    {ApNortheast1c, ReplicaA}
+    {ApNortheast1c, ReplicaD}
+    {ApNortheast1c, RulerD}
+    {ApNortheast1d, IgA}
+    {ApNortheast1d, IngA1}
+    {ApNortheast1d, IngA2}
+    {ApNortheast1d, IngC1}
+    {ApNortheast1d, IngC2}
+    {ApNortheast1d, NetworkNatGatewayThisC}
+    {ApNortheast1d, ReplicaA}
+    {ApNortheast1d, ReplicaC}
+    {ApNortheast1d, RulerC}
+    {IgA, IgD}
+    {IngA1, IngC1}
+    {IngA1, IngC2}
+    {IngA1, IngD1}
+    {IngA1, IngD2}
+    {IngA1, ReplicaC}
+    {IngA1, ReplicaD}
+    {IngA2, IngC1}
+    {IngA2, IngC2}
+    {IngA2, IngD1}
+    {IngA2, IngD2}
+    {IngA2, ReplicaC}
+    {IngA2, ReplicaD}
+    {IngC1, IngD1}
+    {IngC1, IngD2}
+    {IngC1, ReplicaA}
+    {IngC1, ReplicaD}
+    {IngC2, IngD1}
+    {IngC2, IngD2}
+    {IngC2, ReplicaA}
+    {IngC2, ReplicaD}
+    {IngD1, ReplicaA}
+    {IngD1, ReplicaC}
+    {IngD2, ReplicaA}
+    {IngD2, ReplicaC}
+    {NetworkNatGatewayThisC, NetworkNatGatewayThisD}
+    {NetworkNatGatewayThisC, RulerD}
+    {NetworkNatGatewayThisD, RulerC}
+    {ReplicaA, ReplicaC}
+    {ReplicaA, ReplicaD}
+    {ReplicaC, ReplicaD}
+    {RulerC, RulerD}
+  importance (Birnbaum), by I(e) descending:
+    Alertmanager                I(e)  99.96756%  gain   0.09997%  switchover share   0.00000%
+    ApNortheast1                I(e)  99.87758%  gain   0.00999%  switchover share   0.00000%
+    Bucket                      I(e)  99.87758%  gain   0.00999%  switchover share   0.00000%
+    NetworkInternetGatewayThis  I(e)  99.87758%  gain   0.00999%  switchover share   0.00000%
+    ApNortheast1d               I(e)   0.74449%  gain   0.00037%  switchover share   0.00000%
+    ApNortheast1c               I(e)   0.64532%  gain   0.00032%  switchover share   0.00000%
+    ApNortheast1a               I(e)   0.59578%  gain   0.00030%  switchover share   0.00000%
+    IngD1                       I(e)   0.49683%  gain   0.00050%  switchover share   0.00000%
+    IngD2                       I(e)   0.49683%  gain   0.00050%  switchover share   0.00000%
+    IngC1                       I(e)   0.49678%  gain   0.00050%  switchover share   0.00000%
+    IngC2                       I(e)   0.49678%  gain   0.00050%  switchover share   0.00000%
+    IngA1                       I(e)   0.49676%  gain   0.00050%  switchover share   0.00000%
+    IngA2                       I(e)   0.49676%  gain   0.00050%  switchover share   0.00000%
+    ReplicaD                    I(e)   0.49634%  gain   0.00000%  switchover share   0.00000%
+    ReplicaC                    I(e)   0.49629%  gain   0.00000%  switchover share   0.00000%
+    ReplicaA                    I(e)   0.49626%  gain   0.00000%  switchover share   0.00000%
+    RulerD                      I(e)   0.19919%  gain   0.00020%  switchover share   0.00000%
+    RulerC                      I(e)   0.19914%  gain   0.00020%  switchover share   0.00000%
+    NetworkNatGatewayThisD      I(e)   0.19909%  gain   0.00010%  switchover share   0.00000%
+    NetworkNatGatewayThisC      I(e)   0.19904%  gain   0.00010%  switchover share   0.00000%
+    IgD                         I(e)   0.14945%  gain   0.00015%  switchover share   0.00000%
+    IgA                         I(e)   0.14938%  gain   0.00015%  switchover share   0.00000%
+
+service Housekeeping "Housekeeping (compaction, retention)"
+  basic events:            4: ApNortheast1, ApNortheast1a, Bucket, CompA
+  availability (exact):    99.83008%
+  switchover term:         0.00000%
+  avail. with switchover:  99.83008%
+  fully up:                99.83008%
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, Bucket, CompA)
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1a}
+    {Bucket}
+    {CompA}
+  importance (Birnbaum), by I(e) descending:
+    CompA          I(e)  99.93001%  gain   0.09993%  switchover share   0.00000%
+    ApNortheast1a  I(e)  99.88002%  gain   0.04994%  switchover share   0.00000%
+    ApNortheast1   I(e)  99.84006%  gain   0.00998%  switchover share   0.00000%
+    Bucket         I(e)  99.84006%  gain   0.00998%  switchover share   0.00000%
+
+flows
+  ToAmC   ruler (1c) -> Alertmanager  99.88005%
+  ToAmD   ruler (1d) -> Alertmanager  99.88005%
+  UserIn  log clients -> ALB          99.98000%
+
+flow ToAmC "ruler (1c) -> Alertmanager"
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1c}
+    {NetworkInternetGatewayThis}
+    {NetworkNatGatewayThisC}
+
+flow ToAmD "ruler (1d) -> Alertmanager"
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1d}
+    {NetworkInternetGatewayThis}
+    {NetworkNatGatewayThisD}
+
+flow UserIn "log clients -> ALB"
+  minimal cut sets (size <= 3): 3
+    {ApNortheast1}
+    {NetworkInternetGatewayThis}
+    {ApNortheast1a, ApNortheast1c, ApNortheast1d}
+
+blast radius (one basic event down at a time):
+  Alertmanager: down Rules; degraded -
+  ApNortheast1: down Housekeeping, Ingest, Query, Rules; degraded -
+  ApNortheast1a: down Housekeeping; degraded Ingest, Query, Rules
+  ApNortheast1c: down -; degraded Ingest, Query, Rules
+  ApNortheast1d: down -; degraded Ingest, Query, Rules
+  Bucket: down Housekeeping, Query, Rules; degraded -
+  CompA: down Housekeeping; degraded -
+  DistA: down -; degraded -
+  DistC: down -; degraded -
+  DistD: down -; degraded -
+  GwA: down -; degraded -
+  GwC: down -; degraded -
+  IgA: down -; degraded -
+  IgD: down -; degraded -
+  IngA1: down -; degraded Ingest, Query, Rules
+  IngA2: down -; degraded Ingest, Query, Rules
+  IngC1: down -; degraded Ingest, Query, Rules
+  IngC2: down -; degraded Ingest, Query, Rules
+  IngD1: down -; degraded Ingest, Query, Rules
+  IngD2: down -; degraded Ingest, Query, Rules
+  LbGateway: down Ingest, Query; degraded -
+  McChunksA: down -; degraded Query, Rules
+  McChunksC: down -; degraded Query, Rules
+  McChunksD: down -; degraded Query, Rules
+  McIndexC: down -; degraded -
+  McIndexD: down -; degraded -
+  McResultsA: down -; degraded Query
+  McResultsC: down -; degraded Query
+  NetworkInternetGatewayThis: down Ingest, Query, Rules; degraded -
+  NetworkNatGatewayThisA: down -; degraded -
+  NetworkNatGatewayThisC: down -; degraded -
+  NetworkNatGatewayThisD: down -; degraded -
+  QA1: down -; degraded -
+  QA2: down -; degraded -
+  QC1: down -; degraded -
+  QC2: down -; degraded -
+  QD1: down -; degraded -
+  QD2: down -; degraded -
+  QfA: down -; degraded -
+  QfC: down -; degraded -
+  QsC: down -; degraded -
+  QsD: down -; degraded -
+  ReplicaA: down -; degraded Ingest, Query, Rules
+  ReplicaC: down -; degraded Ingest, Query, Rules
+  ReplicaD: down -; degraded Ingest, Query, Rules
+  RulerC: down -; degraded -
+  RulerD: down -; degraded -
+
+survives(Ingest, LoseZoneA): met  [degraded]
+survives(Query, LoseZoneA): met  [degraded]
+survives(Rules, LoseZoneA): met  [degraded]
+survives(Ingest, LoseIngA1C1): unmet  [down]
+  asserted at intent.infra:161:1
+survives(Query, LoseIngA1C1): unmet  [down]
+  asserted at intent.infra:162:1
+survives(Rules, LoseIngA1C1): unmet  [down]
+  asserted at intent.infra:163:1
+survives(Ingest, LoseIngA1A2): met  [degraded]
+survives(Query, LoseIngA1A2): met  [degraded]
+survives(Rules, LoseIngA1A2): met  [degraded]
+survives(Ingest, LoseMemcached): met  [up]
+survives(Query, LoseMemcached): met  [degraded]
+survives(Rules, LoseMemcached): met  [degraded]
+survives(Query, LoseMemcached).fullyUp(): unmet  [degraded]
+  asserted at intent.infra:170:1
+survives(Ingest, LoseS3): met  [up]
+survives(Query, LoseS3): unmet  [down]
+  asserted at intent.infra:172:1
+survives(Rules, LoseS3): unmet  [down]
+  asserted at intent.infra:173:1
+survives(Ingest, LoseCompactor): met  [up]
+survives(Query, LoseCompactor): met  [up]
+survives(Rules, LoseCompactor): met  [up]
+survives(Housekeeping, LoseCompactor): unmet  [down]
+  asserted at intent.infra:177:1
+survives(Ingest, LoseRegion): unmet  [down]
+  asserted at intent.infra:178:1
+survives(Query, LoseIndexGws): unmet  [down]
+  asserted at intent.infra:179:1
+survives(Rules, LoseIndexGws): unmet  [down]
+  asserted at intent.infra:180:1
+survives(Rules, LoseAlertmanager): unmet  [down]
+  asserted at intent.infra:181:1
+survives(Ingest, LoseZonesAC): unmet  [down]
+  asserted at intent.infra:182:1
+survives(Rules, LoseRulerC): met  [up]
+survives(Query, LoseSchedulers): unmet  [down]
+  asserted at intent.infra:184:1
+survives(Rules, LoseSchedulers): met  [up]
+survives(Ingest, LoseDistributors): unmet  [down]
+  asserted at intent.infra:186:1
+survives(Query, LoseDistributors): met  [up]
+tolerates(Ingest, 1).over("zone"): met
+tolerates(Query, 1).over("zone"): met
+tolerates(Rules, 1).over("zone"): met
+tolerates(Ingest, 2): unmet  counterexample {ApNortheast1}
+  ApNortheast1 declared at intent.infra:9:16
+meetsRpo(Ingest, DestroyA): met  (loss 0s: PairAC fails over to ReplicaC, replication sync; objective 0s)
+meetsRpo(Ingest, DestroyAC): unmet  (loss 2h: PairAC restores from Bucket, backupInterval 2h; objective 0s)
+  asserted at probe-rpo-pairs.infra:26:1
+meetsRpo(Ingest, DestroyCD): unmet  (loss 2h: PairCD restores from Bucket, backupInterval 2h; objective 0s)
+  asserted at probe-rpo-pairs.infra:27:1
+meetsRpo(Ingest, DestroyPvA1C1): met  (loss 0s: PairAC fails over to ReplicaC, replication sync; objective 0s)
+meetsRpo(Ingest, DestroyRegion): unmet  (loss unbounded: PairAC lost ReplicaA, ReplicaC and its backups Bucket)
+  asserted at probe-rpo-pairs.infra:29:1

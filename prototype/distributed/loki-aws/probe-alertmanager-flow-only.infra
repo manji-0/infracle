@@ -1,0 +1,9 @@
+extends "./intent.infra"
+
+// Probe: the first version of intent.infra. Rules reached Alertmanager only through the flows
+// ToAmC/ToAmD; a flow does not include its endpoint component.
+override const Alertmanager: Component = { label: "Alertmanager (external)", type: "external",
+  scope: "external", estimate: 99.9, attaches: [Internet] }
+delete AlertDelivery
+override const Rules: Service = { label: "Rules (alert evaluation and delivery)", slo: 99.9,
+  requires: [Rulers] }

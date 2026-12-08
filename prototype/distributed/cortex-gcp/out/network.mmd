@@ -1,0 +1,28 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: AsiaNortheast1 (NotifyA, NotifyB, NotifyC), RouterNatNat (NotifyA, NotifyB, NotifyC)
+  subgraph Internet["Internet<br/>インターネット"]
+    ForwardingRuleRemoteWrite["ForwardingRuleRemoteWrite<br/>google_compute_forwarding_rule.remote_write"]
+    Prometheus["Prometheus<br/>Prometheus (remote write senders)"]
+    PagerDuty["PagerDuty<br/>PagerDuty"]
+  end
+  subgraph NetworkCortex["NetworkCortex<br/>google_compute_network.cortex"]
+    subgraph SubnetworkNodes["SubnetworkNodes<br/>google_compute_subnetwork.nodes"]
+      AmA["AmA<br/>alertmanager-a"]
+      AmB["AmB<br/>alertmanager-b"]
+      AmC["AmC<br/>alertmanager-c"]
+    end
+    subgraph SubnetworkProxy["SubnetworkProxy<br/>google_compute_subnetwork.proxy"]
+    end
+  end
+  RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+  RouterNatNat --- NetworkCortex
+  RouterNatNat --- Internet
+  SubnetworkNodes -.->|default| RouterNatNat
+  SubnetworkProxy -.->|default| RouterNatNat
+  Prometheus ==>|RemoteWriteIn| ForwardingRuleRemoteWrite
+  AmA ==>|NotifyA| PagerDuty
+  AmB ==>|NotifyB| PagerDuty
+  AmC ==>|NotifyC| PagerDuty
+  classDef spof stroke:#c00,stroke-width:3px
+  class RouterNatNat spof

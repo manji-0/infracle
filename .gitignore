@@ -8,3 +8,6 @@ __pycache__/
 prototype/terraform/patterns/*/.terraform/
 prototype/terraform/patterns/*/.terraform.lock.hcl
 prototype/terraform/patterns/*/.mocktest/
+prototype/distributed/*/.terraform/
+prototype/distributed/*/.terraform.lock.hcl
+prototype/distributed/*/.mocktest/

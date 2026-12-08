@@ -1,0 +1,26 @@
+extends "./intent.infra"
+
+// Probe (b): the only roles that may carry `replication` are failover or single-member roles.
+// Keep the quorum ring for availability, and add a separate failover "data" role over the three
+// per-zone replicas, placed in their zones so `destroys` of a zone reaches them.
+override const ReplicaA: Component = { label: "stream replica in zone a", type: "logical",
+  in: ApNortheast1a, estimate: 100, fulfils: [Ring, primary(Unflushed)], requires: [IngZoneA] }
+override const ReplicaC: Component = { label: "stream replica in zone c", type: "logical",
+  in: ApNortheast1c, estimate: 100, fulfils: [Ring, Unflushed], requires: [IngZoneC] }
+override const ReplicaD: Component = { label: "stream replica in zone d", type: "logical",
+  in: ApNortheast1d, estimate: 100, fulfils: [Ring, Unflushed], requires: [IngZoneD] }
+const Unflushed: Role = { label: "unflushed chunks (WAL + memory)", needs: 1, mode: "failover",
+  switchover: 0s, replication: "sync" }
+override const Distributors: Role = { label: "distributors", needs: 1, requires: [Ring, Unflushed] }
+override const Ingest: Service = { label: "Ingest (push)", slo: 99.9, rpo: 0s,
+  requires: [UserIn, LbGatewayEntry, Distributors] }
+const DestroyA: Scenario = { label: "destroy zone 1a (pods and PVs)", destroys: [ApNortheast1a] }
+const DestroyAC: Scenario = { label: "destroy zones 1a and 1c", destroys: [ApNortheast1a, ApNortheast1c] }
+const DestroyCD: Scenario = { label: "destroy zones 1c and 1d", destroys: [ApNortheast1c, ApNortheast1d] }
+const DestroyPvA1C1: Scenario = { label: "destroy PVs of ingester a-0 and c-0", destroys: [IngA1, IngC1] }
+const DestroyRegion: Scenario = { label: "destroy region", destroys: [ApNortheast1] }
+meetsRpo(Ingest, DestroyA)
+meetsRpo(Ingest, DestroyAC)
+meetsRpo(Ingest, DestroyCD)
+meetsRpo(Ingest, DestroyPvA1C1)
+meetsRpo(Ingest, DestroyRegion)

@@ -1,0 +1,4 @@
+extends "./probe-ring-flat.infra"
+
+// Probe: the same single role, needs 5 (so that any two failures break it).
+override const Ring: Role = { label: "ingester ring (6 pods, needs 5)", needs: 5 }

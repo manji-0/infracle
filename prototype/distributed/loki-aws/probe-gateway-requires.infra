@@ -1,0 +1,11 @@
+extends "./intent.infra"
+
+// Probe: the gateway written as a careful user would draw it: the gateway forwards to the
+// distributors and to the query-frontend, and the services require only the ALB entry.
+override const GwA: Pod = { label: "gateway (1a)", in: ApNortheast1a, fulfils: [LbTargetGroupGateway],
+  requires: [Distributors, Frontend] }
+override const GwC: Pod = { label: "gateway (1c)", in: ApNortheast1c, fulfils: [LbTargetGroupGateway],
+  requires: [Distributors, Frontend] }
+override const Ingest: Service = { label: "Ingest (push)", slo: 99.9, requires: [UserIn, LbGatewayEntry] }
+override const Query: Service = { label: "Query (LogQL range, recent and old)", slo: 99.9,
+  requires: [UserIn, LbGatewayEntry] }

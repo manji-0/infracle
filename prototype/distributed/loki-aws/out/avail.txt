@@ -1,0 +1,41 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Ingest "Ingest (push)"
+  basic events:            20: ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, DistA, DistC, DistD, GwA, GwC, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, LbGateway, NetworkInternetGatewayThis, ReplicaA, ReplicaC, ReplicaD
+  availability (exact):    99.96794%
+  switchover term:         0.00000%
+  avail. with switchover:  99.96794%
+  fully up:                99.22260%
+  slo 99.9% / 30d: met  (expected downtime 13.9 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, DistA, DistC, DistD, GwA, GwC, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, LbGateway, NetworkInternetGatewayThis, ReplicaA, ReplicaC, ReplicaD)
+
+service Query "Query (LogQL range, recent and old)"
+  basic events:            30: ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, Bucket, GwA, GwC, IgA, IgD, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, LbGateway, NetworkInternetGatewayThis, QA1, QA2, QC1, QC2, QD1, QD2, QfA, QfC, QsC, QsD, ReplicaA, ReplicaC, ReplicaD
+  availability (exact):    99.95734%
+  switchover term:         0.00000%
+  avail. with switchover:  99.95734%
+  fully up:                98.71731%
+  slo 99.9% / 30d: met  (expected downtime 18.4 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, Bucket, GwA, GwC, IgA, IgD, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, LbGateway, NetworkInternetGatewayThis, QA1, QA2, QC1, QC2, QD1, QD2, QfA, QfC, QsC, QsD, ReplicaA, ReplicaC, ReplicaD)
+
+service Rules "Rules (alert evaluation and delivery)"
+  basic events:            22: Alertmanager, ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, Bucket, IgA, IgD, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, NetworkInternetGatewayThis, NetworkNatGatewayThisC, NetworkNatGatewayThisD, ReplicaA, ReplicaC, ReplicaD, RulerC, RulerD
+  availability (exact):    99.86759%
+  switchover term:         0.00000%
+  avail. with switchover:  99.86759%
+  fully up:                98.82608%
+  slo 99.9% / 30d: unmet  (expected downtime 57.2 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: Alertmanager, ApNortheast1, ApNortheast1a, ApNortheast1c, ApNortheast1d, Bucket, IgA, IgD, IngA1, IngA2, IngC1, IngC2, IngD1, IngD2, NetworkInternetGatewayThis, NetworkNatGatewayThisC, NetworkNatGatewayThisD, ReplicaA, ReplicaC, ReplicaD, RulerC, RulerD)
+
+service Housekeeping "Housekeeping (compaction, retention)"
+  basic events:            4: ApNortheast1, ApNortheast1a, Bucket, CompA
+  availability (exact):    99.83008%
+  switchover term:         0.00000%
+  avail. with switchover:  99.83008%
+  fully up:                99.83008%
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, Bucket, CompA)
+
+flows
+  ToAmC   ruler (1c) -> Alertmanager  99.88005%
+  ToAmD   ruler (1d) -> Alertmanager  99.88005%
+  UserIn  log clients -> ALB          99.98000%

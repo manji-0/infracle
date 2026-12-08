@@ -1,0 +1,34 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Ingest "Ingest (remote write)"
+  basic events:            20: AsiaNortheast1, ConsulA, ConsulB, ConsulC, DistA, DistB, DistC, ForwardingRuleRemoteWrite, IngA0, IngA1, IngB0, IngB1, IngC0, IngC1, IngZoneA, IngZoneB, IngZoneC, ZoneA, ZoneB, ZoneC
+  availability (exact):    99.98307%
+  switchover term:         0.00000%
+  avail. with switchover:  99.98307%
+  fully up:                99.81068%
+  slo 99.9% / 30d: met  (expected downtime 7.3 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: ForwardingRuleRemoteWrite, IngZoneA, IngZoneB, IngZoneC)
+
+service Query "Query (PromQL, recent and old)"
+  basic events:            34: AsiaNortheast1, ConsulA, ConsulB, ConsulC, FrontendA, FrontendB, GcsBlocks, IngA0, IngA1, IngB0, IngB1, IngC0, IngC1, IngZoneA, IngZoneB, IngZoneC, QuerierA0, QuerierA1, QuerierB0, QuerierB1, QuerierC0, QuerierC1, SgA0, SgA1, SgB0, SgB1, SgC0, SgC1, SgZoneA, SgZoneB, SgZoneC, ZoneA, ZoneB, ZoneC
+  availability (exact):    99.89307%
+  switchover term:         0.00000%
+  avail. with switchover:  99.89307%
+  fully up:                99.40972%
+  slo 99.9% / 30d: unmet  (expected downtime 46.2 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: GcsBlocks, IngZoneA, IngZoneB, IngZoneC, SgZoneA, SgZoneB, SgZoneC)
+
+service Alerting "Alerting (rules and notifications)"
+  basic events:            22: AmA, AmB, AmC, AsiaNortheast1, ConsulA, ConsulB, ConsulC, IngA0, IngA1, IngB0, IngB1, IngC0, IngC1, IngZoneA, IngZoneB, IngZoneC, RouterNatNat, RulerA, RulerB, ZoneA, ZoneB, ZoneC
+  availability (exact):    99.98304%
+  switchover term:         0.00000%
+  avail. with switchover:  99.98304%
+  fully up:                99.65319%
+  slo 99.9% / 30d: met  (expected downtime 7.3 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: IngZoneA, IngZoneB, IngZoneC, RouterNatNat)
+
+flows
+  RemoteWriteIn  Prometheus → remote-write LB  100.00000%
+  NotifyA        alertmanager-a → PagerDuty    99.98315%
+  NotifyB        alertmanager-b → PagerDuty    99.98315%
+  NotifyC        alertmanager-c → PagerDuty    99.98315%

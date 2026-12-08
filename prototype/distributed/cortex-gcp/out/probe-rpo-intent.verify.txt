@@ -1,0 +1,514 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Ingest "Ingest (remote write)"
+  basic events:            20: AsiaNortheast1, ConsulA, ConsulB, ConsulC, DistA, DistB, DistC, ForwardingRuleRemoteWrite, IngA0, IngA1, IngB0, IngB1, IngC0, IngC1, IngZoneA, IngZoneB, IngZoneC, ZoneA, ZoneB, ZoneC
+  availability (exact):    99.98307%
+  switchover term:         0.00000%
+  avail. with switchover:  99.98307%
+  fully up:                99.81068%
+  slo 99.9% / 30d: met  (expected downtime 7.3 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: ForwardingRuleRemoteWrite, IngZoneA, IngZoneB, IngZoneC)
+  minimal cut sets (size <= 3): 63
+    {AsiaNortheast1}
+    {ForwardingRuleRemoteWrite}
+    {ConsulA, ConsulB}
+    {ConsulA, ConsulC}
+    {ConsulA, ZoneB}
+    {ConsulA, ZoneC}
+    {ConsulB, ConsulC}
+    {ConsulB, ZoneA}
+    {ConsulB, ZoneC}
+    {ConsulC, ZoneA}
+    {ConsulC, ZoneB}
+    {IngA0, IngB0}
+    {IngA0, IngB1}
+    {IngA0, IngC0}
+    {IngA0, IngC1}
+    {IngA0, IngZoneB}
+    {IngA0, IngZoneC}
+    {IngA0, ZoneB}
+    {IngA0, ZoneC}
+    {IngA1, IngB0}
+    {IngA1, IngB1}
+    {IngA1, IngC0}
+    {IngA1, IngC1}
+    {IngA1, IngZoneB}
+    {IngA1, IngZoneC}
+    {IngA1, ZoneB}
+    {IngA1, ZoneC}
+    {IngB0, IngC0}
+    {IngB0, IngC1}
+    {IngB0, IngZoneA}
+    {IngB0, IngZoneC}
+    {IngB0, ZoneA}
+    {IngB0, ZoneC}
+    {IngB1, IngC0}
+    {IngB1, IngC1}
+    {IngB1, IngZoneA}
+    {IngB1, IngZoneC}
+    {IngB1, ZoneA}
+    {IngB1, ZoneC}
+    {IngC0, IngZoneA}
+    {IngC0, IngZoneB}
+    {IngC0, ZoneA}
+    {IngC0, ZoneB}
+    {IngC1, IngZoneA}
+    {IngC1, IngZoneB}
+    {IngC1, ZoneA}
+    {IngC1, ZoneB}
+    {IngZoneA, IngZoneB}
+    {IngZoneA, IngZoneC}
+    {IngZoneA, ZoneB}
+    {IngZoneA, ZoneC}
+    {IngZoneB, IngZoneC}
+    {IngZoneB, ZoneA}
+    {IngZoneB, ZoneC}
+    {IngZoneC, ZoneA}
+    {IngZoneC, ZoneB}
+    {ZoneA, ZoneB}
+    {ZoneA, ZoneC}
+    {ZoneB, ZoneC}
+    {DistA, DistB, DistC}
+    {DistA, DistB, ZoneC}
+    {DistA, DistC, ZoneB}
+    {DistB, DistC, ZoneA}
+  importance (Birnbaum), by I(e) descending:
+    ForwardingRuleRemoteWrite  I(e)  99.99307%  gain   0.01000%  switchover share   0.00000%
+    AsiaNortheast1             I(e)  99.98992%  gain   0.00685%  switchover share   0.00000%
+    ZoneA                      I(e)   0.11496%  gain   0.00003%  switchover share   0.00000%
+    ZoneB                      I(e)   0.11496%  gain   0.00003%  switchover share   0.00000%
+    ZoneC                      I(e)   0.11496%  gain   0.00003%  switchover share   0.00000%
+    IngA0                      I(e)   0.09183%  gain   0.00001%  switchover share   0.00000%
+    IngA1                      I(e)   0.09183%  gain   0.00001%  switchover share   0.00000%
+    IngB0                      I(e)   0.09183%  gain   0.00001%  switchover share   0.00000%
+    IngB1                      I(e)   0.09183%  gain   0.00001%  switchover share   0.00000%
+    IngC0                      I(e)   0.09183%  gain   0.00001%  switchover share   0.00000%
+    IngC1                      I(e)   0.09183%  gain   0.00001%  switchover share   0.00000%
+    IngZoneA                   I(e)   0.09182%  gain   0.00000%  switchover share   0.00000%
+    IngZoneB                   I(e)   0.09182%  gain   0.00000%  switchover share   0.00000%
+    IngZoneC                   I(e)   0.09182%  gain   0.00000%  switchover share   0.00000%
+    ConsulA                    I(e)   0.06872%  gain   0.00001%  switchover share   0.00000%
+    ConsulB                    I(e)   0.06872%  gain   0.00001%  switchover share   0.00000%
+    ConsulC                    I(e)   0.06872%  gain   0.00001%  switchover share   0.00000%
+    DistA                      I(e)   0.00001%  gain   0.00000%  switchover share   0.00000%
+    DistB                      I(e)   0.00001%  gain   0.00000%  switchover share   0.00000%
+    DistC                      I(e)   0.00001%  gain   0.00000%  switchover share   0.00000%
+
+service Query "Query (PromQL, recent and old)"
+  basic events:            34: AsiaNortheast1, ConsulA, ConsulB, ConsulC, FrontendA, FrontendB, GcsBlocks, IngA0, IngA1, IngB0, IngB1, IngC0, IngC1, IngZoneA, IngZoneB, IngZoneC, QuerierA0, QuerierA1, QuerierB0, QuerierB1, QuerierC0, QuerierC1, SgA0, SgA1, SgB0, SgB1, SgC0, SgC1, SgZoneA, SgZoneB, SgZoneC, ZoneA, ZoneB, ZoneC
+  availability (exact):    99.89307%
+  switchover term:         0.00000%
+  avail. with switchover:  99.89307%
+  fully up:                99.40972%
+  slo 99.9% / 30d: unmet  (expected downtime 46.2 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: GcsBlocks, IngZoneA, IngZoneB, IngZoneC, SgZoneA, SgZoneB, SgZoneC)
+  minimal cut sets (size <= 3): 116
+    {AsiaNortheast1}
+    {GcsBlocks}
+    {ConsulA, ConsulB}
+    {ConsulA, ConsulC}
+    {ConsulA, ZoneB}
+    {ConsulA, ZoneC}
+    {ConsulB, ConsulC}
+    {ConsulB, ZoneA}
+    {ConsulB, ZoneC}
+    {ConsulC, ZoneA}
+    {ConsulC, ZoneB}
+    {FrontendA, FrontendB}
+    {FrontendA, ZoneB}
+    {FrontendB, ZoneA}
+    {IngA0, IngB0}
+    {IngA0, IngB1}
+    {IngA0, IngC0}
+    {IngA0, IngC1}
+    {IngA0, IngZoneB}
+    {IngA0, IngZoneC}
+    {IngA0, ZoneB}
+    {IngA0, ZoneC}
+    {IngA1, IngB0}
+    {IngA1, IngB1}
+    {IngA1, IngC0}
+    {IngA1, IngC1}
+    {IngA1, IngZoneB}
+    {IngA1, IngZoneC}
+    {IngA1, ZoneB}
+    {IngA1, ZoneC}
+    {IngB0, IngC0}
+    {IngB0, IngC1}
+    {IngB0, IngZoneA}
+    {IngB0, IngZoneC}
+    {IngB0, ZoneA}
+    {IngB0, ZoneC}
+    {IngB1, IngC0}
+    {IngB1, IngC1}
+    {IngB1, IngZoneA}
+    {IngB1, IngZoneC}
+    {IngB1, ZoneA}
+    {IngB1, ZoneC}
+    {IngC0, IngZoneA}
+    {IngC0, IngZoneB}
+    {IngC0, ZoneA}
+    {IngC0, ZoneB}
+    {IngC1, IngZoneA}
+    {IngC1, IngZoneB}
+    {IngC1, ZoneA}
+    {IngC1, ZoneB}
+    {IngZoneA, IngZoneB}
+    {IngZoneA, IngZoneC}
+    {IngZoneA, ZoneB}
+    {IngZoneA, ZoneC}
+    {IngZoneB, IngZoneC}
+    {IngZoneB, ZoneA}
+    {IngZoneB, ZoneC}
+    {IngZoneC, ZoneA}
+    {IngZoneC, ZoneB}
+    {ZoneA, ZoneB}
+    {ZoneA, ZoneC}
+    {ZoneB, ZoneC}
+    {SgA0, SgB0, SgC0}
+    {SgA0, SgB0, SgC1}
+    {SgA0, SgB0, SgZoneC}
+    {SgA0, SgB0, ZoneC}
+    {SgA0, SgB1, SgC0}
+    {SgA0, SgB1, SgC1}
+    {SgA0, SgB1, SgZoneC}
+    {SgA0, SgB1, ZoneC}
+    {SgA0, SgC0, SgZoneB}
+    {SgA0, SgC0, ZoneB}
+    {SgA0, SgC1, SgZoneB}
+    {SgA0, SgC1, ZoneB}
+    {SgA0, SgZoneB, SgZoneC}
+    {SgA0, SgZoneB, ZoneC}
+    {SgA0, SgZoneC, ZoneB}
+    {SgA1, SgB0, SgC0}
+    {SgA1, SgB0, SgC1}
+    {SgA1, SgB0, SgZoneC}
+    {SgA1, SgB0, ZoneC}
+    {SgA1, SgB1, SgC0}
+    {SgA1, SgB1, SgC1}
+    {SgA1, SgB1, SgZoneC}
+    {SgA1, SgB1, ZoneC}
+    {SgA1, SgC0, SgZoneB}
+    {SgA1, SgC0, ZoneB}
+    {SgA1, SgC1, SgZoneB}
+    {SgA1, SgC1, ZoneB}
+    {SgA1, SgZoneB, SgZoneC}
+    {SgA1, SgZoneB, ZoneC}
+    {SgA1, SgZoneC, ZoneB}
+    {SgB0, SgC0, SgZoneA}
+    {SgB0, SgC0, ZoneA}
+    {SgB0, SgC1, SgZoneA}
+    {SgB0, SgC1, ZoneA}
+    {SgB0, SgZoneA, SgZoneC}
+    {SgB0, SgZoneA, ZoneC}
+    {SgB0, SgZoneC, ZoneA}
+    {SgB1, SgC0, SgZoneA}
+    {SgB1, SgC0, ZoneA}
+    {SgB1, SgC1, SgZoneA}
+    {SgB1, SgC1, ZoneA}
+    {SgB1, SgZoneA, SgZoneC}
+    {SgB1, SgZoneA, ZoneC}
+    {SgB1, SgZoneC, ZoneA}
+    {SgC0, SgZoneA, SgZoneB}
+    {SgC0, SgZoneA, ZoneB}
+    {SgC0, SgZoneB, ZoneA}
+    {SgC1, SgZoneA, SgZoneB}
+    {SgC1, SgZoneA, ZoneB}
+    {SgC1, SgZoneB, ZoneA}
+    {SgZoneA, SgZoneB, SgZoneC}
+    {SgZoneA, SgZoneB, ZoneC}
+    {SgZoneA, SgZoneC, ZoneB}
+    {SgZoneB, SgZoneC, ZoneA}
+  importance (Birnbaum), by I(e) descending:
+    GcsBlocks       I(e)  99.99306%  gain   0.09999%  switchover share   0.00000%
+    AsiaNortheast1  I(e)  99.89991%  gain   0.00684%  switchover share   0.00000%
+    ZoneA           I(e)   0.12640%  gain   0.00003%  switchover share   0.00000%
+    ZoneB           I(e)   0.12640%  gain   0.00003%  switchover share   0.00000%
+    ZoneC           I(e)   0.11485%  gain   0.00003%  switchover share   0.00000%
+    IngA0           I(e)   0.09174%  gain   0.00001%  switchover share   0.00000%
+    IngA1           I(e)   0.09174%  gain   0.00001%  switchover share   0.00000%
+    IngB0           I(e)   0.09174%  gain   0.00001%  switchover share   0.00000%
+    IngB1           I(e)   0.09174%  gain   0.00001%  switchover share   0.00000%
+    IngC0           I(e)   0.09174%  gain   0.00001%  switchover share   0.00000%
+    IngC1           I(e)   0.09174%  gain   0.00001%  switchover share   0.00000%
+    IngZoneA        I(e)   0.09173%  gain   0.00000%  switchover share   0.00000%
+    IngZoneB        I(e)   0.09173%  gain   0.00000%  switchover share   0.00000%
+    IngZoneC        I(e)   0.09173%  gain   0.00000%  switchover share   0.00000%
+    ConsulA         I(e)   0.06866%  gain   0.00001%  switchover share   0.00000%
+    ConsulB         I(e)   0.06866%  gain   0.00001%  switchover share   0.00000%
+    ConsulC         I(e)   0.06865%  gain   0.00001%  switchover share   0.00000%
+    FrontendA       I(e)   0.03433%  gain   0.00000%  switchover share   0.00000%
+    FrontendB       I(e)   0.03433%  gain   0.00000%  switchover share   0.00000%
+    SgA0            I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    SgA1            I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    SgB0            I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    SgB1            I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    SgC0            I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    SgC1            I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    SgZoneA         I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    SgZoneB         I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    SgZoneC         I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    QuerierA0       I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+    QuerierA1       I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+    QuerierB0       I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+    QuerierB1       I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+    QuerierC0       I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+    QuerierC1       I(e)   0.00000%  gain   0.00000%  switchover share   0.00000%
+
+service Alerting "Alerting (rules and notifications)"
+  basic events:            22: AmA, AmB, AmC, AsiaNortheast1, ConsulA, ConsulB, ConsulC, IngA0, IngA1, IngB0, IngB1, IngC0, IngC1, IngZoneA, IngZoneB, IngZoneC, RouterNatNat, RulerA, RulerB, ZoneA, ZoneB, ZoneC
+  availability (exact):    99.98304%
+  switchover term:         0.00000%
+  avail. with switchover:  99.98304%
+  fully up:                99.65319%
+  slo 99.9% / 30d: met  (expected downtime 7.3 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: IngZoneA, IngZoneB, IngZoneC, RouterNatNat)
+  minimal cut sets (size <= 3): 71
+    {AsiaNortheast1}
+    {RouterNatNat}
+    {AmA, AmB}
+    {AmA, AmC}
+    {AmA, ZoneB}
+    {AmA, ZoneC}
+    {AmB, AmC}
+    {AmB, ZoneA}
+    {AmB, ZoneC}
+    {AmC, ZoneA}
+    {AmC, ZoneB}
+    {ConsulA, ConsulB}
+    {ConsulA, ConsulC}
+    {ConsulA, ZoneB}
+    {ConsulA, ZoneC}
+    {ConsulB, ConsulC}
+    {ConsulB, ZoneA}
+    {ConsulB, ZoneC}
+    {ConsulC, ZoneA}
+    {ConsulC, ZoneB}
+    {IngA0, IngB0}
+    {IngA0, IngB1}
+    {IngA0, IngC0}
+    {IngA0, IngC1}
+    {IngA0, IngZoneB}
+    {IngA0, IngZoneC}
+    {IngA0, ZoneB}
+    {IngA0, ZoneC}
+    {IngA1, IngB0}
+    {IngA1, IngB1}
+    {IngA1, IngC0}
+    {IngA1, IngC1}
+    {IngA1, IngZoneB}
+    {IngA1, IngZoneC}
+    {IngA1, ZoneB}
+    {IngA1, ZoneC}
+    {IngB0, IngC0}
+    {IngB0, IngC1}
+    {IngB0, IngZoneA}
+    {IngB0, IngZoneC}
+    {IngB0, ZoneA}
+    {IngB0, ZoneC}
+    {IngB1, IngC0}
+    {IngB1, IngC1}
+    {IngB1, IngZoneA}
+    {IngB1, IngZoneC}
+    {IngB1, ZoneA}
+    {IngB1, ZoneC}
+    {IngC0, IngZoneA}
+    {IngC0, IngZoneB}
+    {IngC0, ZoneA}
+    {IngC0, ZoneB}
+    {IngC1, IngZoneA}
+    {IngC1, IngZoneB}
+    {IngC1, ZoneA}
+    {IngC1, ZoneB}
+    {IngZoneA, IngZoneB}
+    {IngZoneA, IngZoneC}
+    {IngZoneA, ZoneB}
+    {IngZoneA, ZoneC}
+    {IngZoneB, IngZoneC}
+    {IngZoneB, ZoneA}
+    {IngZoneB, ZoneC}
+    {IngZoneC, ZoneA}
+    {IngZoneC, ZoneB}
+    {RulerA, RulerB}
+    {RulerA, ZoneB}
+    {RulerB, ZoneA}
+    {ZoneA, ZoneB}
+    {ZoneA, ZoneC}
+    {ZoneB, ZoneC}
+  importance (Birnbaum), by I(e) descending:
+    RouterNatNat    I(e)  99.99304%  gain   0.01000%  switchover share   0.00000%
+    AsiaNortheast1  I(e)  99.98989%  gain   0.00685%  switchover share   0.00000%
+    ZoneA           I(e)   0.14960%  gain   0.00003%  switchover share   0.00000%
+    ZoneB           I(e)   0.14960%  gain   0.00003%  switchover share   0.00000%
+    ZoneC           I(e)   0.13805%  gain   0.00003%  switchover share   0.00000%
+    IngA0           I(e)   0.09182%  gain   0.00001%  switchover share   0.00000%
+    IngA1           I(e)   0.09182%  gain   0.00001%  switchover share   0.00000%
+    IngB0           I(e)   0.09182%  gain   0.00001%  switchover share   0.00000%
+    IngB1           I(e)   0.09182%  gain   0.00001%  switchover share   0.00000%
+    IngC0           I(e)   0.09181%  gain   0.00001%  switchover share   0.00000%
+    IngC1           I(e)   0.09181%  gain   0.00001%  switchover share   0.00000%
+    IngZoneA        I(e)   0.09181%  gain   0.00000%  switchover share   0.00000%
+    IngZoneB        I(e)   0.09181%  gain   0.00000%  switchover share   0.00000%
+    IngZoneC        I(e)   0.09180%  gain   0.00000%  switchover share   0.00000%
+    AmA             I(e)   0.06871%  gain   0.00001%  switchover share   0.00000%
+    AmB             I(e)   0.06871%  gain   0.00001%  switchover share   0.00000%
+    ConsulA         I(e)   0.06871%  gain   0.00001%  switchover share   0.00000%
+    ConsulB         I(e)   0.06871%  gain   0.00001%  switchover share   0.00000%
+    AmC             I(e)   0.06870%  gain   0.00001%  switchover share   0.00000%
+    ConsulC         I(e)   0.06870%  gain   0.00001%  switchover share   0.00000%
+    RulerA          I(e)   0.03436%  gain   0.00000%  switchover share   0.00000%
+    RulerB          I(e)   0.03436%  gain   0.00000%  switchover share   0.00000%
+
+flows
+  RemoteWriteIn  Prometheus → remote-write LB  100.00000%
+  NotifyA        alertmanager-a → PagerDuty    99.98315%
+  NotifyB        alertmanager-b → PagerDuty    99.98315%
+  NotifyC        alertmanager-c → PagerDuty    99.98315%
+
+flow RemoteWriteIn "Prometheus → remote-write LB"
+  minimal cut sets (size <= 3): 0
+
+flow NotifyA "alertmanager-a → PagerDuty"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNat}
+
+flow NotifyB "alertmanager-b → PagerDuty"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNat}
+
+flow NotifyC "alertmanager-c → PagerDuty"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNat}
+
+blast radius (one basic event down at a time):
+  AmA: down -; degraded Alerting
+  AmB: down -; degraded Alerting
+  AmC: down -; degraded Alerting
+  AsiaNortheast1: down Alerting, Ingest, Query; degraded -
+  Compactor: down -; degraded Query
+  ConsulA: down -; degraded Alerting, Ingest, Query
+  ConsulB: down -; degraded Alerting, Ingest, Query
+  ConsulC: down -; degraded Alerting, Ingest, Query
+  DistA: down -; degraded -
+  DistB: down -; degraded -
+  DistC: down -; degraded -
+  ForwardingRuleRemoteWrite: down Ingest; degraded -
+  FrontendA: down -; degraded Query
+  FrontendB: down -; degraded Query
+  GcsBlocks: down Query; degraded -
+  GcsRules: down -; degraded Alerting
+  IngA0: down -; degraded Alerting, Ingest, Query
+  IngA1: down -; degraded Alerting, Ingest, Query
+  IngB0: down -; degraded Alerting, Ingest, Query
+  IngB1: down -; degraded Alerting, Ingest, Query
+  IngC0: down -; degraded Alerting, Ingest, Query
+  IngC1: down -; degraded Alerting, Ingest, Query
+  IngZoneA: down -; degraded Alerting, Ingest, Query
+  IngZoneB: down -; degraded Alerting, Ingest, Query
+  IngZoneC: down -; degraded Alerting, Ingest, Query
+  McChunksA: down -; degraded Query
+  McChunksB: down -; degraded Query
+  McChunksC: down -; degraded Query
+  McIndexA: down -; degraded Query
+  McIndexB: down -; degraded Query
+  McIndexC: down -; degraded Query
+  McMetaA: down -; degraded Query
+  McMetaB: down -; degraded Query
+  McMetaC: down -; degraded Query
+  McResultsA: down -; degraded Query
+  McResultsB: down -; degraded Query
+  McResultsC: down -; degraded Query
+  PagerDuty: down -; degraded -
+  Prometheus: down -; degraded -
+  QuerierA0: down -; degraded Query
+  QuerierA1: down -; degraded Query
+  QuerierB0: down -; degraded Query
+  QuerierB1: down -; degraded Query
+  QuerierC0: down -; degraded Query
+  QuerierC1: down -; degraded Query
+  RouterNatNat: down Alerting; degraded -
+  RulerA: down -; degraded Alerting
+  RulerB: down -; degraded Alerting
+  SgA0: down -; degraded Query
+  SgA1: down -; degraded Query
+  SgB0: down -; degraded Query
+  SgB1: down -; degraded Query
+  SgC0: down -; degraded Query
+  SgC1: down -; degraded Query
+  SgZoneA: down -; degraded Query
+  SgZoneB: down -; degraded Query
+  SgZoneC: down -; degraded Query
+  ZoneA: down -; degraded Alerting, Ingest, Query
+  ZoneB: down -; degraded Alerting, Ingest, Query
+  ZoneC: down -; degraded Alerting, Ingest, Query
+
+survives(Ingest, S1LoseZoneA): met  [degraded]
+survives(Query, S1LoseZoneA): met  [degraded]
+survives(Alerting, S1LoseZoneA): met  [degraded]
+survives(Ingest, S2LoseIngA0B0): unmet  [down]
+  asserted at intent.infra:164:1
+survives(Query, S2LoseIngA0B0): unmet  [down]
+  asserted at intent.infra:165:1
+survives(Alerting, S2LoseIngA0B0): unmet  [down]
+  asserted at intent.infra:166:1
+survives(Ingest, S3LoseIngA0A1): met  [degraded]
+survives(Query, S3LoseIngA0A1): met  [degraded]
+survives(Alerting, S3LoseIngA0A1): met  [degraded]
+survives(Ingest, S4LoseMemcached): met  [up]
+survives(Query, S4LoseMemcached): met  [degraded]
+survives(Alerting, S4LoseMemcached): met  [up]
+survives(Ingest, S5LoseGcsBlocks): met  [up]
+survives(Query, S5LoseGcsBlocks): unmet  [down]
+  asserted at intent.infra:174:1
+survives(Alerting, S5LoseGcsBlocks): met  [up]
+survives(Ingest, S6LoseConsul): unmet  [down]
+  asserted at intent.infra:176:1
+survives(Query, S6LoseConsul): unmet  [down]
+  asserted at intent.infra:177:1
+survives(Alerting, S6LoseConsul): unmet  [down]
+  asserted at intent.infra:178:1
+survives(Ingest, S7LoseCompactor): met  [up]
+survives(Query, S7LoseCompactor): met  [degraded]
+survives(Alerting, S7LoseCompactor): met  [up]
+survives(Ingest, S8LoseRegion): unmet  [down]
+  asserted at intent.infra:182:1
+survives(Query, S8LoseRegion): unmet  [down]
+  asserted at intent.infra:183:1
+survives(Alerting, S8LoseRegion): unmet  [down]
+  asserted at intent.infra:184:1
+survives(Query, S9LoseSgOnePerZone): unmet  [down]
+  asserted at intent.infra:185:1
+survives(Query, S10LoseSgA0B0): met  [degraded]
+survives(Alerting, S11LoseTwoAm): unmet  [down]
+  asserted at intent.infra:187:1
+survives(Alerting, S12LoseRulers): unmet  [down]
+  asserted at intent.infra:188:1
+survives(Ingest, S13LoseLb): unmet  [down]
+  asserted at intent.infra:189:1
+survives(Query, S13LoseLb): met  [up]
+survives(Query, S14LoseQuerierFrontend): met  [degraded]
+survives(Ingest, S4LoseMemcached).fullyUp(): met  [up]
+survives(Query, S4LoseMemcached).fullyUp(): unmet  [degraded]
+  asserted at intent.infra:193:1
+tolerates(Ingest, 1).over("zone"): met
+tolerates(Query, 1).over("zone"): met
+tolerates(Alerting, 1).over("zone"): met
+tolerates(Ingest, 2).over("zone"): unmet  counterexample {ZoneA, ZoneB}
+  ZoneA declared at intent.infra:19:7
+  ZoneB declared at intent.infra:20:7
+tolerates(Query, 2).over("zone"): unmet  counterexample {ZoneA, ZoneB}
+  ZoneA declared at intent.infra:19:7
+  ZoneB declared at intent.infra:20:7
+tolerates(Alerting, 2).over("zone"): unmet  counterexample {ZoneA, ZoneB}
+  ZoneA declared at intent.infra:19:7
+  ZoneB declared at intent.infra:20:7
+tolerates(Ingest, 1): unmet  counterexample {AsiaNortheast1}
+  AsiaNortheast1 declared at intent.infra:10:16
+tolerates(Query, 1): unmet  counterexample {AsiaNortheast1}
+  AsiaNortheast1 declared at intent.infra:10:16
+tolerates(Alerting, 1): unmet  counterexample {AsiaNortheast1}
+  AsiaNortheast1 declared at intent.infra:10:16
+meetsRpo(Ingest, DestroyZoneAB): not decided (NoDataRole)

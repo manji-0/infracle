@@ -1,0 +1,7 @@
+extends "./intent.infra"
+
+// Probe (2a): say "the ingester ring holds data, replicated by a write quorum".
+// `replication` is allowed only on failover or single-member roles.
+override const IngQuorum: Role = { label: "ingester ring (2 of 3 zones intact)", needs: 2, degradedBelow: 3, replication: "sync" }
+const DestroyZoneA: Scenario = { label: "destroy zone a (PDs lost)", destroys: [ZoneA] }
+meetsRpo(Ingest, DestroyZoneA)

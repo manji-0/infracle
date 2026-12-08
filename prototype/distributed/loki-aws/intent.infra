@@ -1,0 +1,191 @@
+import { S3Standard } from "aws"
+extends "./generated.infra"
+
+// Grafana Loki 3.x, microservices mode, on the EKS cluster of main.tf. The importer wrote the
+// network, the ALB and its entry role; everything below is hand-written. Figures are
+// illustrative (expected.md). Behaviour claims and their doc quotes are in expected.md.
+
+// ---------------------------------------------------------------- figures on generated domains
+override const ApNortheast1: Region = { label: "ap-northeast-1", estimate: 99.99 }
+override const ApNortheast1a: Zone = { label: "ap-northeast-1a", in: ApNortheast1, estimate: 99.95 }
+override const ApNortheast1c: Zone = { label: "ap-northeast-1c", in: ApNortheast1, estimate: 99.95 }
+override const ApNortheast1d: Zone = { label: "ap-northeast-1d", in: ApNortheast1, estimate: 99.95 }
+
+// Figures for generated parts the services cross (override copies the generated body).
+override const LbGateway: Component = { label: "aws_lb.gateway", type: "lb", in: ApNortheast1,
+  estimate: 99.99, attaches: [NetworkSubnetPublicA, NetworkSubnetPublicD, NetworkSubnetPublicC],
+  guardedBy: [SecurityGroupAlb], forwardsTo: [LbTargetGroupGateway], requires: [LbTargetGroupGateway],
+  fulfils: [LbGatewayEntry], terraform: "aws_lb.gateway" }
+override const NetworkInternetGatewayThis: InternetGateway = { label: "module.network.aws_internet_gateway.this",
+  in: ApNortheast1, estimate: 99.99, attaches: [NetworkVpcThis, Internet],
+  terraform: "module.network.aws_internet_gateway.this" }
+override const NetworkNatGatewayThisC: NatGateway = { label: "module.network.aws_nat_gateway.this[\"c\"]",
+  in: ApNortheast1c, estimate: 99.95, attaches: [NetworkSubnetPublicC],
+  terraform: "module.network.aws_nat_gateway.this[\"c\"]" }
+override const NetworkNatGatewayThisD: NatGateway = { label: "module.network.aws_nat_gateway.this[\"d\"]",
+  in: ApNortheast1d, estimate: 99.95, attaches: [NetworkSubnetPublicD],
+  terraform: "module.network.aws_nat_gateway.this[\"d\"]" }
+
+interface Pod extends Component {
+  type = "container"
+  estimate = 99.9
+}
+
+// ---------------------------------------------------------------- ingress: ALB -> nginx gateway
+// The gateway routes /push to distributors and /query to the query-frontend. A component has
+// one `requires` list for all requests, so the gateway pods require nothing and each service
+// requires its own next hop directly.
+const GwA: Pod = { label: "gateway (1a)", in: ApNortheast1a, fulfils: [LbTargetGroupGateway] }
+const GwC: Pod = { label: "gateway (1c)", in: ApNortheast1c, fulfils: [LbTargetGroupGateway] }
+
+// ---------------------------------------------------------------- write path
+const DistA: Pod = { label: "distributor (1a)", in: ApNortheast1a, fulfils: [Distributors] }
+const DistC: Pod = { label: "distributor (1c)", in: ApNortheast1c, fulfils: [Distributors] }
+const DistD: Pod = { label: "distributor (1d)", in: ApNortheast1d, fulfils: [Distributors] }
+const Distributors: Role = { label: "distributors", needs: 1, requires: [Ring] }
+
+// Ingester ring: replication factor 3, zone-aware, quorum 2. One StatefulSet per zone. A stream
+// has one replica per zone, so a zone counts only while both its ingesters are up (partial =
+// down), and the ring needs 2 of the 3 zones. The per-zone replica is a logical component.
+const IngA1: Pod = { label: "ingester-zone-a-0", in: ApNortheast1a, fulfils: [IngZoneA] }
+const IngA2: Pod = { label: "ingester-zone-a-1", in: ApNortheast1a, fulfils: [IngZoneA] }
+const IngC1: Pod = { label: "ingester-zone-c-0", in: ApNortheast1c, fulfils: [IngZoneC] }
+const IngC2: Pod = { label: "ingester-zone-c-1", in: ApNortheast1c, fulfils: [IngZoneC] }
+const IngD1: Pod = { label: "ingester-zone-d-0", in: ApNortheast1d, fulfils: [IngZoneD] }
+const IngD2: Pod = { label: "ingester-zone-d-1", in: ApNortheast1d, fulfils: [IngZoneD] }
+const IngZoneA: Role = { label: "ingesters zone a (StatefulSet)", needs: 2 }
+const IngZoneC: Role = { label: "ingesters zone c (StatefulSet)", needs: 2 }
+const IngZoneD: Role = { label: "ingesters zone d (StatefulSet)", needs: 2 }
+const ReplicaA: Component = { label: "stream replica in zone a", type: "logical", scope: "global",
+  estimate: 100, fulfils: [Ring], requires: [IngZoneA] }
+const ReplicaC: Component = { label: "stream replica in zone c", type: "logical", scope: "global",
+  estimate: 100, fulfils: [Ring], requires: [IngZoneC] }
+const ReplicaD: Component = { label: "stream replica in zone d", type: "logical", scope: "global",
+  estimate: 100, fulfils: [Ring], requires: [IngZoneD] }
+// degradedBelow 3: a lost zone leaves no spare, which should show as degraded.
+const Ring: Role = { label: "ingester ring (RF 3, quorum 2 of 3 zones)", needs: 2, degradedBelow: 3 }
+
+// ---------------------------------------------------------------- storage
+const Bucket: S3Standard = { label: "S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)",
+  in: ApNortheast1, estimate: 99.99, fulfils: [Store] }
+const Store: Role = { label: "object store", needs: 1 }
+
+// ---------------------------------------------------------------- caches (memcached pods)
+// Clients hash keys over the cache pods: one pod down is a miss on its share of keys.
+const McChunksA: Pod = { label: "memcached chunks (1a)", in: ApNortheast1a, fulfils: [ChunksCache] }
+const McChunksC: Pod = { label: "memcached chunks (1c)", in: ApNortheast1c, fulfils: [ChunksCache] }
+const McChunksD: Pod = { label: "memcached chunks (1d)", in: ApNortheast1d, fulfils: [ChunksCache] }
+const ChunksCache: Role = { label: "chunks cache", needs: 1, degradedBelow: 3 }
+const McResultsA: Pod = { label: "memcached results (1a)", in: ApNortheast1a, fulfils: [ResultsCache] }
+const McResultsC: Pod = { label: "memcached results (1c)", in: ApNortheast1c, fulfils: [ResultsCache] }
+const ResultsCache: Role = { label: "results cache", needs: 1, degradedBelow: 2 }
+// Pinned in the design, but TSDB does not use an index cache: nothing requires it.
+const McIndexC: Pod = { label: "memcached index (1c)", in: ApNortheast1c, fulfils: [IndexCache] }
+const McIndexD: Pod = { label: "memcached index (1d)", in: ApNortheast1d, fulfils: [IndexCache] }
+const IndexCache: Role = { label: "index cache (unused with TSDB)", needs: 1 }
+
+// ---------------------------------------------------------------- read path
+const QfA: Pod = { label: "query-frontend (1a)", in: ApNortheast1a, fulfils: [Frontend] }
+const QfC: Pod = { label: "query-frontend (1c)", in: ApNortheast1c, fulfils: [Frontend] }
+const Frontend: Role = { label: "query-frontend", needs: 1, requires: [Scheduler, soft(ResultsCache)] }
+const QsC: Pod = { label: "query-scheduler (1c)", in: ApNortheast1c, fulfils: [Scheduler] }
+const QsD: Pod = { label: "query-scheduler (1d)", in: ApNortheast1d, fulfils: [Scheduler] }
+const Scheduler: Role = { label: "query-scheduler", needs: 1, requires: [Queriers] }
+const QA1: Pod = { label: "querier (1a) #1", in: ApNortheast1a, fulfils: [Queriers] }
+const QA2: Pod = { label: "querier (1a) #2", in: ApNortheast1a, fulfils: [Queriers] }
+const QC1: Pod = { label: "querier (1c) #1", in: ApNortheast1c, fulfils: [Queriers] }
+const QC2: Pod = { label: "querier (1c) #2", in: ApNortheast1c, fulfils: [Queriers] }
+const QD1: Pod = { label: "querier (1d) #1", in: ApNortheast1d, fulfils: [Queriers] }
+const QD2: Pod = { label: "querier (1d) #2", in: ApNortheast1d, fulfils: [Queriers] }
+// Recent data from the ingesters (read quorum: assumption, same 2-of-3-zones as writes), chunk
+// refs from the index gateways, chunks from S3 through the chunks cache.
+const Queriers: Role = { label: "queriers", needs: 1,
+  requires: [Ring, IndexGw, Store, soft(ChunksCache)] }
+const IgA: Pod = { label: "index-gateway (1a)", in: ApNortheast1a, fulfils: [IndexGw] }
+const IgD: Pod = { label: "index-gateway (1d)", in: ApNortheast1d, fulfils: [IndexGw] }
+const IndexGw: Role = { label: "index-gateway (ring mode)", needs: 1, requires: [Store] }
+
+// ---------------------------------------------------------------- rules
+const RulerC: Pod = { label: "ruler (1c)", in: ApNortheast1c, attaches: [NetworkSubnetPrivateC],
+  fulfils: [Rulers], requires: [ToAmC] }
+const RulerD: Pod = { label: "ruler (1d)", in: ApNortheast1d, attaches: [NetworkSubnetPrivateD],
+  fulfils: [Rulers], requires: [ToAmD] }
+// Each ruler is its own querier: ingesters, index gateways, S3.
+const Rulers: Role = { label: "rulers (ring-sharded)", needs: 1,
+  requires: [Ring, IndexGw, Store, soft(ChunksCache)] }
+const Alertmanager: Component = { label: "Alertmanager (external)", type: "external",
+  scope: "external", estimate: 99.9, attaches: [Internet], fulfils: [AlertDelivery] }
+// A flow does not include its endpoints (language-reference: endpoint components are not part
+// of the flow). Without this role, losing Alertmanager is a VacuousScenario and Rules stays up.
+const AlertDelivery: Role = { label: "Alertmanager", needs: 1 }
+const ToAmC: Flow = { label: "ruler (1c) -> Alertmanager", from: RulerC, to: Alertmanager }
+const ToAmD: Flow = { label: "ruler (1d) -> Alertmanager", from: RulerD, to: Alertmanager }
+
+// ---------------------------------------------------------------- compactor (singleton)
+const CompA: Pod = { label: "compactor (1a, singleton)", in: ApNortheast1a, fulfils: [Compaction] }
+const Compaction: Role = { label: "compaction and retention", needs: 1, requires: [Store] }
+
+// ---------------------------------------------------------------- services
+const UserIn: Flow = { label: "log clients -> ALB", from: Internet, to: LbGateway }
+const Ingest: Service = { label: "Ingest (push)", slo: 99.9,
+  requires: [UserIn, LbGatewayEntry, Distributors] }
+const Query: Service = { label: "Query (LogQL range, recent and old)", slo: 99.9,
+  requires: [UserIn, LbGatewayEntry, Frontend] }
+const Rules: Service = { label: "Rules (alert evaluation and delivery)", slo: 99.9,
+  requires: [Rulers, AlertDelivery] }
+// Not a request path: retention and index compaction. Kept apart so a compactor loss shows
+// here and not on the three request services.
+const Housekeeping: Service = { label: "Housekeeping (compaction, retention)",
+  requires: [Compaction] }
+
+// ---------------------------------------------------------------- scenarios
+const LoseZoneA: Scenario = { label: "lose zone 1a", fails: [ApNortheast1a] }
+const LoseIngA1C1: Scenario = { label: "lose ingesters a-0 and c-0 (different zones)", fails: [IngA1, IngC1] }
+const LoseIngA1A2: Scenario = { label: "lose ingesters a-0 and a-1 (same zone)", fails: [IngA1, IngA2] }
+const LoseMemcached: Scenario = { label: "lose all memcached",
+  fails: [McChunksA, McChunksC, McChunksD, McResultsA, McResultsC, McIndexC, McIndexD] }
+const LoseS3: Scenario = { label: "lose S3 (regional)", fails: [Bucket] }
+const LoseCompactor: Scenario = { label: "lose the compactor", fails: [CompA] }
+const LoseRegion: Scenario = { label: "lose ap-northeast-1", fails: [ApNortheast1] }
+const LoseIndexGws: Scenario = { label: "lose both index gateways", fails: [IgA, IgD] }
+const LoseAlertmanager: Scenario = { label: "lose Alertmanager", fails: [Alertmanager] }
+const LoseZonesAC: Scenario = { label: "lose zones 1a and 1c", fails: [ApNortheast1a, ApNortheast1c] }
+const LoseRulerC: Scenario = { label: "lose ruler (1c)", fails: [RulerC] }
+const LoseSchedulers: Scenario = { label: "lose both query-schedulers", fails: [QsC, QsD] }
+const LoseDistributors: Scenario = { label: "lose all distributors", fails: [DistA, DistC, DistD] }
+// (no "lose the KV store": memberlist has no component of its own; see probe-consul.infra)
+
+survives(Ingest, LoseZoneA)
+survives(Query, LoseZoneA)
+survives(Rules, LoseZoneA)
+survives(Ingest, LoseIngA1C1)
+survives(Query, LoseIngA1C1)
+survives(Rules, LoseIngA1C1)
+survives(Ingest, LoseIngA1A2)
+survives(Query, LoseIngA1A2)
+survives(Rules, LoseIngA1A2)
+survives(Ingest, LoseMemcached)
+survives(Query, LoseMemcached)
+survives(Rules, LoseMemcached)
+survives(Query, LoseMemcached).fullyUp()
+survives(Ingest, LoseS3)
+survives(Query, LoseS3)
+survives(Rules, LoseS3)
+survives(Ingest, LoseCompactor)
+survives(Query, LoseCompactor)
+survives(Rules, LoseCompactor)
+survives(Housekeeping, LoseCompactor)
+survives(Ingest, LoseRegion)
+survives(Query, LoseIndexGws)
+survives(Rules, LoseIndexGws)
+survives(Rules, LoseAlertmanager)
+survives(Ingest, LoseZonesAC)
+survives(Rules, LoseRulerC)
+survives(Query, LoseSchedulers)
+survives(Rules, LoseSchedulers)
+survives(Ingest, LoseDistributors)
+survives(Query, LoseDistributors)
+tolerates(Ingest, 1).over("zone")
+tolerates(Query, 1).over("zone")
+tolerates(Rules, 1).over("zone")
+tolerates(Ingest, 2)

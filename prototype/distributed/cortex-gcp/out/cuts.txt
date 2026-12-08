@@ -1,0 +1,278 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Ingest "Ingest (remote write)"
+  minimal cut sets (size <= 3): 63
+    {AsiaNortheast1}
+    {ForwardingRuleRemoteWrite}
+    {ConsulA, ConsulB}
+    {ConsulA, ConsulC}
+    {ConsulA, ZoneB}
+    {ConsulA, ZoneC}
+    {ConsulB, ConsulC}
+    {ConsulB, ZoneA}
+    {ConsulB, ZoneC}
+    {ConsulC, ZoneA}
+    {ConsulC, ZoneB}
+    {IngA0, IngB0}
+    {IngA0, IngB1}
+    {IngA0, IngC0}
+    {IngA0, IngC1}
+    {IngA0, IngZoneB}
+    {IngA0, IngZoneC}
+    {IngA0, ZoneB}
+    {IngA0, ZoneC}
+    {IngA1, IngB0}
+    {IngA1, IngB1}
+    {IngA1, IngC0}
+    {IngA1, IngC1}
+    {IngA1, IngZoneB}
+    {IngA1, IngZoneC}
+    {IngA1, ZoneB}
+    {IngA1, ZoneC}
+    {IngB0, IngC0}
+    {IngB0, IngC1}
+    {IngB0, IngZoneA}
+    {IngB0, IngZoneC}
+    {IngB0, ZoneA}
+    {IngB0, ZoneC}
+    {IngB1, IngC0}
+    {IngB1, IngC1}
+    {IngB1, IngZoneA}
+    {IngB1, IngZoneC}
+    {IngB1, ZoneA}
+    {IngB1, ZoneC}
+    {IngC0, IngZoneA}
+    {IngC0, IngZoneB}
+    {IngC0, ZoneA}
+    {IngC0, ZoneB}
+    {IngC1, IngZoneA}
+    {IngC1, IngZoneB}
+    {IngC1, ZoneA}
+    {IngC1, ZoneB}
+    {IngZoneA, IngZoneB}
+    {IngZoneA, IngZoneC}
+    {IngZoneA, ZoneB}
+    {IngZoneA, ZoneC}
+    {IngZoneB, IngZoneC}
+    {IngZoneB, ZoneA}
+    {IngZoneB, ZoneC}
+    {IngZoneC, ZoneA}
+    {IngZoneC, ZoneB}
+    {ZoneA, ZoneB}
+    {ZoneA, ZoneC}
+    {ZoneB, ZoneC}
+    {DistA, DistB, DistC}
+    {DistA, DistB, ZoneC}
+    {DistA, DistC, ZoneB}
+    {DistB, DistC, ZoneA}
+
+service Query "Query (PromQL, recent and old)"
+  minimal cut sets (size <= 3): 116
+    {AsiaNortheast1}
+    {GcsBlocks}
+    {ConsulA, ConsulB}
+    {ConsulA, ConsulC}
+    {ConsulA, ZoneB}
+    {ConsulA, ZoneC}
+    {ConsulB, ConsulC}
+    {ConsulB, ZoneA}
+    {ConsulB, ZoneC}
+    {ConsulC, ZoneA}
+    {ConsulC, ZoneB}
+    {FrontendA, FrontendB}
+    {FrontendA, ZoneB}
+    {FrontendB, ZoneA}
+    {IngA0, IngB0}
+    {IngA0, IngB1}
+    {IngA0, IngC0}
+    {IngA0, IngC1}
+    {IngA0, IngZoneB}
+    {IngA0, IngZoneC}
+    {IngA0, ZoneB}
+    {IngA0, ZoneC}
+    {IngA1, IngB0}
+    {IngA1, IngB1}
+    {IngA1, IngC0}
+    {IngA1, IngC1}
+    {IngA1, IngZoneB}
+    {IngA1, IngZoneC}
+    {IngA1, ZoneB}
+    {IngA1, ZoneC}
+    {IngB0, IngC0}
+    {IngB0, IngC1}
+    {IngB0, IngZoneA}
+    {IngB0, IngZoneC}
+    {IngB0, ZoneA}
+    {IngB0, ZoneC}
+    {IngB1, IngC0}
+    {IngB1, IngC1}
+    {IngB1, IngZoneA}
+    {IngB1, IngZoneC}
+    {IngB1, ZoneA}
+    {IngB1, ZoneC}
+    {IngC0, IngZoneA}
+    {IngC0, IngZoneB}
+    {IngC0, ZoneA}
+    {IngC0, ZoneB}
+    {IngC1, IngZoneA}
+    {IngC1, IngZoneB}
+    {IngC1, ZoneA}
+    {IngC1, ZoneB}
+    {IngZoneA, IngZoneB}
+    {IngZoneA, IngZoneC}
+    {IngZoneA, ZoneB}
+    {IngZoneA, ZoneC}
+    {IngZoneB, IngZoneC}
+    {IngZoneB, ZoneA}
+    {IngZoneB, ZoneC}
+    {IngZoneC, ZoneA}
+    {IngZoneC, ZoneB}
+    {ZoneA, ZoneB}
+    {ZoneA, ZoneC}
+    {ZoneB, ZoneC}
+    {SgA0, SgB0, SgC0}
+    {SgA0, SgB0, SgC1}
+    {SgA0, SgB0, SgZoneC}
+    {SgA0, SgB0, ZoneC}
+    {SgA0, SgB1, SgC0}
+    {SgA0, SgB1, SgC1}
+    {SgA0, SgB1, SgZoneC}
+    {SgA0, SgB1, ZoneC}
+    {SgA0, SgC0, SgZoneB}
+    {SgA0, SgC0, ZoneB}
+    {SgA0, SgC1, SgZoneB}
+    {SgA0, SgC1, ZoneB}
+    {SgA0, SgZoneB, SgZoneC}
+    {SgA0, SgZoneB, ZoneC}
+    {SgA0, SgZoneC, ZoneB}
+    {SgA1, SgB0, SgC0}
+    {SgA1, SgB0, SgC1}
+    {SgA1, SgB0, SgZoneC}
+    {SgA1, SgB0, ZoneC}
+    {SgA1, SgB1, SgC0}
+    {SgA1, SgB1, SgC1}
+    {SgA1, SgB1, SgZoneC}
+    {SgA1, SgB1, ZoneC}
+    {SgA1, SgC0, SgZoneB}
+    {SgA1, SgC0, ZoneB}
+    {SgA1, SgC1, SgZoneB}
+    {SgA1, SgC1, ZoneB}
+    {SgA1, SgZoneB, SgZoneC}
+    {SgA1, SgZoneB, ZoneC}
+    {SgA1, SgZoneC, ZoneB}
+    {SgB0, SgC0, SgZoneA}
+    {SgB0, SgC0, ZoneA}
+    {SgB0, SgC1, SgZoneA}
+    {SgB0, SgC1, ZoneA}
+    {SgB0, SgZoneA, SgZoneC}
+    {SgB0, SgZoneA, ZoneC}
+    {SgB0, SgZoneC, ZoneA}
+    {SgB1, SgC0, SgZoneA}
+    {SgB1, SgC0, ZoneA}
+    {SgB1, SgC1, SgZoneA}
+    {SgB1, SgC1, ZoneA}
+    {SgB1, SgZoneA, SgZoneC}
+    {SgB1, SgZoneA, ZoneC}
+    {SgB1, SgZoneC, ZoneA}
+    {SgC0, SgZoneA, SgZoneB}
+    {SgC0, SgZoneA, ZoneB}
+    {SgC0, SgZoneB, ZoneA}
+    {SgC1, SgZoneA, SgZoneB}
+    {SgC1, SgZoneA, ZoneB}
+    {SgC1, SgZoneB, ZoneA}
+    {SgZoneA, SgZoneB, SgZoneC}
+    {SgZoneA, SgZoneB, ZoneC}
+    {SgZoneA, SgZoneC, ZoneB}
+    {SgZoneB, SgZoneC, ZoneA}
+
+service Alerting "Alerting (rules and notifications)"
+  minimal cut sets (size <= 3): 71
+    {AsiaNortheast1}
+    {RouterNatNat}
+    {AmA, AmB}
+    {AmA, AmC}
+    {AmA, ZoneB}
+    {AmA, ZoneC}
+    {AmB, AmC}
+    {AmB, ZoneA}
+    {AmB, ZoneC}
+    {AmC, ZoneA}
+    {AmC, ZoneB}
+    {ConsulA, ConsulB}
+    {ConsulA, ConsulC}
+    {ConsulA, ZoneB}
+    {ConsulA, ZoneC}
+    {ConsulB, ConsulC}
+    {ConsulB, ZoneA}
+    {ConsulB, ZoneC}
+    {ConsulC, ZoneA}
+    {ConsulC, ZoneB}
+    {IngA0, IngB0}
+    {IngA0, IngB1}
+    {IngA0, IngC0}
+    {IngA0, IngC1}
+    {IngA0, IngZoneB}
+    {IngA0, IngZoneC}
+    {IngA0, ZoneB}
+    {IngA0, ZoneC}
+    {IngA1, IngB0}
+    {IngA1, IngB1}
+    {IngA1, IngC0}
+    {IngA1, IngC1}
+    {IngA1, IngZoneB}
+    {IngA1, IngZoneC}
+    {IngA1, ZoneB}
+    {IngA1, ZoneC}
+    {IngB0, IngC0}
+    {IngB0, IngC1}
+    {IngB0, IngZoneA}
+    {IngB0, IngZoneC}
+    {IngB0, ZoneA}
+    {IngB0, ZoneC}
+    {IngB1, IngC0}
+    {IngB1, IngC1}
+    {IngB1, IngZoneA}
+    {IngB1, IngZoneC}
+    {IngB1, ZoneA}
+    {IngB1, ZoneC}
+    {IngC0, IngZoneA}
+    {IngC0, IngZoneB}
+    {IngC0, ZoneA}
+    {IngC0, ZoneB}
+    {IngC1, IngZoneA}
+    {IngC1, IngZoneB}
+    {IngC1, ZoneA}
+    {IngC1, ZoneB}
+    {IngZoneA, IngZoneB}
+    {IngZoneA, IngZoneC}
+    {IngZoneA, ZoneB}
+    {IngZoneA, ZoneC}
+    {IngZoneB, IngZoneC}
+    {IngZoneB, ZoneA}
+    {IngZoneB, ZoneC}
+    {IngZoneC, ZoneA}
+    {IngZoneC, ZoneB}
+    {RulerA, RulerB}
+    {RulerA, ZoneB}
+    {RulerB, ZoneA}
+    {ZoneA, ZoneB}
+    {ZoneA, ZoneC}
+    {ZoneB, ZoneC}
+
+flow RemoteWriteIn "Prometheus → remote-write LB"
+  minimal cut sets (size <= 3): 0
+
+flow NotifyA "alertmanager-a → PagerDuty"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNat}
+
+flow NotifyB "alertmanager-b → PagerDuty"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNat}
+
+flow NotifyC "alertmanager-c → PagerDuty"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNat}

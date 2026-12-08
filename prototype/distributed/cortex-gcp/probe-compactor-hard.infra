@@ -1,0 +1,9 @@
+extends "./intent.infra"
+
+// Probe (4): the compactor as a hard dependency of the queriers (no delay), in zone a.
+override const QuerierA0: Pod = { label: "querier-a-0", in: ZoneA, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), Compaction] }
+override const QuerierA1: Pod = { label: "querier-a-1", in: ZoneA, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), Compaction] }
+override const QuerierB0: Pod = { label: "querier-b-0", in: ZoneB, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), Compaction] }
+override const QuerierB1: Pod = { label: "querier-b-1", in: ZoneB, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), Compaction] }
+override const QuerierC0: Pod = { label: "querier-c-0", in: ZoneC, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), Compaction] }
+override const QuerierC1: Pod = { label: "querier-c-1", in: ZoneC, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), Compaction] }

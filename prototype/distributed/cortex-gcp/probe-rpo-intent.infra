@@ -1,0 +1,5 @@
+extends "./intent.infra"
+
+// Probe (2c): meetsRpo on the model as written (no role carries `replication`).
+const DestroyZoneAB: Scenario = { label: "destroy zones a and b", destroys: [ZoneA, ZoneB] }
+meetsRpo(Ingest, DestroyZoneAB)

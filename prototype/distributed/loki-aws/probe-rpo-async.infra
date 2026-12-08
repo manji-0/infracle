@@ -1,0 +1,5 @@
+extends "./probe-rpo-failover.infra"
+
+// Probe (c): same, but async with the flush window as the lag bound.
+override const Unflushed: Role = { label: "unflushed chunks (WAL + memory)", needs: 1, mode: "failover",
+  switchover: 0s, replication: "async", maxLag: 2h }
