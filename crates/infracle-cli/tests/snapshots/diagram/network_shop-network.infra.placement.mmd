@@ -26,14 +26,18 @@ flowchart TB
   OnPrem{{"OnPrem<br/>社内 LAN"}}
   PayGw["PayGw<br/>payment gateway"]
   Ledger["Ledger<br/>台帳 (社内)"]
-  UserIn>"UserIn<br/>利用者 → ALB"]
-  PayA>"PayA<br/>app (1a) → 決済"]
-  PayB>"PayB<br/>app (1c) → 決済"]
-  LedgerA>"LedgerA<br/>app (1a) → 台帳 (社内)"]
-  Shop[["Shop<br/>shop"]]
-  Shop --> UserIn
-  Shop --> PayA
-  Shop --> LedgerA
+  PublicA ~~~ PrivateA
+  PrivateA ~~~ NatA
+  NatA ~~~ App1
+  PublicB ~~~ PrivateB
+  PrivateB ~~~ NatB
+  NatB ~~~ App2
+  Vpc ~~~ Igw
+  Igw ~~~ Lb
+  Dx1 ~~~ Dx2
+  Internet ~~~ OnPrem
+  OnPrem ~~~ PayGw
+  PayGw ~~~ Ledger
   classDef spof stroke:#c00,stroke-width:3px
   class Internet,Igw,NatA spof
   style Tokyo stroke:#c00,stroke-width:3px

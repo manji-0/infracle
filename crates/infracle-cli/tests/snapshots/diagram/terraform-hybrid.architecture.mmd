@@ -9,8 +9,6 @@ flowchart LR
       SharedHost["SharedHost<br/>shared"]
       App2Host["App2Host<br/>app2"]
     end
-    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
-    end
     VpnConnectionApp2[/"VpnConnectionApp2<br/>aws_vpn_connection.app2<br/>SPOF"/]
     VpnConnectionBackup[/"VpnConnectionBackup<br/>aws_vpn_connection.backup"/]
     VpnConnectionOsaka[/"VpnConnectionOsaka<br/>aws_vpn_connection.osaka<br/>SPOF"/]

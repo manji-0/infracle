@@ -68,7 +68,7 @@ fn the_network_example_of_the_doc_is_in_the_output_in_order() {
             run.stdout
         );
     }
-    // the doc leaves out these edges ("経路と接続の辺の一部を省いています")
+    // the doc leaves out these edges ("some path and flow edges are omitted")
     let extra: Vec<&str> = run
         .stdout
         .lines()
@@ -281,16 +281,41 @@ fn every_single_point_of_failure_is_drawn_with_its_mark() {
         let path = model.display().to_string();
         let run = diagram("architecture", &path);
         for (event, _) in listed_after(&run.stdout, STRONG) {
-            let line = drawing_of(&run.stdout, &event)
-                .unwrap_or_else(|| panic!("{path}: {event} is not drawn\n{}", run.stdout));
-            assert!(line.contains("<br/>SPOF\""), "{path}: {line}");
+            if let Some(line) = drawing_of(&run.stdout, &event) {
+                assert!(line.contains("<br/>SPOF\""), "{path}: {line}");
+                continue;
+            }
+            // a member folded into its role is named on the role's node
+            let named = |l: &str| {
+                l.split("<br/>SPOF: ").nth(1).is_some_and(|rest| {
+                    let list = rest.split(['<', '"']).next().unwrap_or("");
+                    list.split(", ").any(|m| m == event)
+                })
+            };
+            assert!(
+                run.stdout.lines().any(named),
+                "{path}: {event} is not drawn\n{}",
+                run.stdout
+            );
         }
         for (event, stops) in listed_after(&run.stdout, WEAK) {
-            let line = drawing_of(&run.stdout, &event)
-                .unwrap_or_else(|| panic!("{path}: {event} is not drawn\n{}", run.stdout));
+            let Some(line) = drawing_of(&run.stdout, &event) else {
+                let mark = format!("<br/>SPOF of {}: {event}", stops.join(", "));
+                assert!(
+                    run.stdout.contains(&mark),
+                    "{path}: {event} is not drawn\n{}",
+                    run.stdout
+                );
+                continue;
+            };
             if line.starts_with("subgraph ") {
-                // a domain says it already by what it holds
-                assert!(!line.contains("SPOF"), "{path}: {line}");
+                // a domain says it by what it holds; one that holds nothing says it itself
+                let lines: Vec<&str> = run.stdout.lines().map(str::trim).collect();
+                let at = lines.iter().position(|l| *l == line).unwrap();
+                let empty = lines.get(at + 1) == Some(&"end");
+                let mark = format!("<br/>SPOF of {}\"", stops.join(", "));
+                assert_eq!(line.contains(&mark), empty, "{path}: {line}");
+                assert!(empty || !line.contains("SPOF"), "{path}: {line}");
             } else {
                 let mark = format!("<br/>SPOF of {}\"", stops.join(", "));
                 assert!(line.contains(&mark), "{path}: {line}");

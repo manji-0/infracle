@@ -3,76 +3,71 @@ flowchart TB
   %% single points of failure: none
   subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1"]
     subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
-      InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]"]
+      InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]<br/>fulfils BackendServiceApp"]
       InstanceBastion["InstanceBastion<br/>google_compute_instance.bastion"]
-      InstanceReports["InstanceReports<br/>google_compute_instance.reports"]
-      SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)"]
-      BatchA["BatchA<br/>batch (マネージドグループのインスタンス)"]
+      InstanceReports["InstanceReports<br/>google_compute_instance.reports<br/>fulfils BackendServiceReports, RegionBackendServiceAdmin, PubsubTopicResultsReaders"]
+      SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)<br/>fulfils SqlDatabaseInstanceOrders (primary)"]
+      BatchA["BatchA<br/>batch (マネージドグループのインスタンス)<br/>fulfils RegionBackendServiceBatch"]
     end
     subgraph AsiaNortheast1B["AsiaNortheast1B<br/>asia-northeast1-b"]
-      InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]"]
+      InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]<br/>fulfils BackendServiceApp"]
       InstanceMetrics["InstanceMetrics<br/>google_compute_instance.metrics"]
       SqlDatabaseInstanceCache["SqlDatabaseInstanceCache<br/>google_sql_database_instance.cache"]
-      SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)"]
+      SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)<br/>fulfils SqlDatabaseInstanceOrders"]
     end
     SubnetworkApp{{"SubnetworkApp<br/>google_compute_subnetwork.app"}}
     SubnetworkOps{{"SubnetworkOps<br/>google_compute_subnetwork.ops"}}
     SubnetworkProxy{{"SubnetworkProxy<br/>google_compute_subnetwork.proxy"}}
     SubnetworkWeb{{"SubnetworkWeb<br/>google_compute_subnetwork.web"}}
     RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
-    ForwardingRuleAdmin["ForwardingRuleAdmin<br/>google_compute_forwarding_rule.admin"]
-    ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch"]
-    CloudRunV2ServiceIntake["CloudRunV2ServiceIntake<br/>google_cloud_run_v2_service.intake"]
-    CloudRunV2ServiceWorker["CloudRunV2ServiceWorker<br/>google_cloud_run_v2_service.worker"]
-    Cloudfunctions2FunctionNotifier["Cloudfunctions2FunctionNotifier<br/>google_cloudfunctions2_function.notifier"]
-    Cloudfunctions2FunctionPartnerSync["Cloudfunctions2FunctionPartnerSync<br/>google_cloudfunctions2_function.partner_sync"]
+    ForwardingRuleAdmin["ForwardingRuleAdmin<br/>google_compute_forwarding_rule.admin<br/>fulfils ForwardingRuleAdminEntry"]
+    ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch<br/>fulfils ForwardingRuleBatchEntry"]
+    CloudRunV2ServiceIntake["CloudRunV2ServiceIntake<br/>google_cloud_run_v2_service.intake<br/>fulfils PubsubTopicOpenReaders"]
+    CloudRunV2ServiceWorker["CloudRunV2ServiceWorker<br/>google_cloud_run_v2_service.worker<br/>fulfils PubsubTopicJobsReaders"]
+    Cloudfunctions2FunctionNotifier["Cloudfunctions2FunctionNotifier<br/>google_cloudfunctions2_function.notifier<br/>fulfils PubsubTopicOrdersReaders"]
+    Cloudfunctions2FunctionPartnerSync["Cloudfunctions2FunctionPartnerSync<br/>google_cloudfunctions2_function.partner_sync<br/>fulfils PubsubTopicPartnerInReaders"]
   end
   Internet{{"Internet<br/>インターネット"}}
   NetworkOps{{"NetworkOps<br/>google_compute_network.ops"}}
   NetworkShop{{"NetworkShop<br/>google_compute_network.shop"}}
-  BackendServiceApp(["BackendServiceApp<br/>google_compute_backend_service.app<br/>1 of 2"])
-  BackendServiceReports(["BackendServiceReports<br/>google_compute_backend_service.reports<br/>1 of 1"])
-  RegionBackendServiceAdmin(["RegionBackendServiceAdmin<br/>google_compute_region_backend_service.admin<br/>1 of 1"])
-  RegionBackendServiceBatch(["RegionBackendServiceBatch<br/>google_compute_region_backend_service.batch<br/>1 of 1"])
-  GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
-  GlobalForwardingRuleAppEntry(["GlobalForwardingRuleAppEntry<br/>google_compute_global_forwarding_rule.app (entry)<br/>1 of 1"])
-  ForwardingRuleAdminEntry(["ForwardingRuleAdminEntry<br/>google_compute_forwarding_rule.admin (entry)<br/>1 of 1"])
-  ForwardingRuleBatchEntry(["ForwardingRuleBatchEntry<br/>google_compute_forwarding_rule.batch (entry)<br/>1 of 1"])
-  SqlDatabaseInstanceOrders(["SqlDatabaseInstanceOrders<br/>google_sql_database_instance.orders<br/>failover, 1 of 2"])
+  GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app<br/>fulfils GlobalForwardingRuleAppEntry"]
   External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
   PubsubTopicAudit["PubsubTopicAudit<br/>google_pubsub_topic.audit"]
   PubsubTopicJobs["PubsubTopicJobs<br/>google_pubsub_topic.jobs"]
-  PubsubTopicJobsDead["PubsubTopicJobsDead<br/>google_pubsub_topic.jobs_dead"]
+  PubsubTopicJobsDead["PubsubTopicJobsDead<br/>google_pubsub_topic.jobs_dead<br/>fulfils PubsubTopicJobsReaders"]
   PubsubTopicOpen["PubsubTopicOpen<br/>google_pubsub_topic.open"]
   PubsubTopicOrders["PubsubTopicOrders<br/>google_pubsub_topic.orders"]
   PubsubTopicOrphan["PubsubTopicOrphan<br/>google_pubsub_topic.orphan"]
   PubsubTopicPartnerIn["PubsubTopicPartnerIn<br/>google_pubsub_topic.partner_in"]
   PubsubTopicResults["PubsubTopicResults<br/>google_pubsub_topic.results"]
-  PubsubTopicJobsReaders(["PubsubTopicJobsReaders<br/>google_pubsub_topic.jobs (readers)<br/>1 of 2"])
-  PubsubTopicOpenReaders(["PubsubTopicOpenReaders<br/>google_pubsub_topic.open (readers)<br/>1 of 1"])
-  PubsubTopicOrdersReaders(["PubsubTopicOrdersReaders<br/>google_pubsub_topic.orders (readers)<br/>1 of 1"])
-  PubsubTopicPartnerInReaders(["PubsubTopicPartnerInReaders<br/>google_pubsub_topic.partner_in (readers)<br/>1 of 1"])
-  PubsubTopicResultsReaders(["PubsubTopicResultsReaders<br/>google_pubsub_topic.results (readers)<br/>1 of 1"])
   PrincipalOpsExample["PrincipalOpsExample<br/>user:ops@example.com"]
   PrincipalSyncPartnerProject["PrincipalSyncPartnerProject<br/>serviceAccount:sync@partner-project.iam.gserviceaccount.com"]
-  InstanceAppA --> BackendServiceApp
-  InstanceAppB --> BackendServiceApp
-  InstanceReports --> BackendServiceReports
-  InstanceReports --> RegionBackendServiceAdmin
-  BatchA --> RegionBackendServiceBatch
-  GlobalForwardingRuleApp --> GlobalForwardingRuleAppEntry
-  ForwardingRuleAdmin --> ForwardingRuleAdminEntry
-  ForwardingRuleBatch --> ForwardingRuleBatchEntry
-  SqlDatabaseInstanceOrdersPrimary -->|primary| SqlDatabaseInstanceOrders
-  SqlDatabaseInstanceOrdersStandby --> SqlDatabaseInstanceOrders
-  PubsubTopicJobsDead --> PubsubTopicJobsReaders
-  CloudRunV2ServiceWorker --> PubsubTopicJobsReaders
-  CloudRunV2ServiceIntake --> PubsubTopicOpenReaders
-  Cloudfunctions2FunctionNotifier --> PubsubTopicOrdersReaders
-  Cloudfunctions2FunctionPartnerSync --> PubsubTopicPartnerInReaders
-  InstanceReports --> PubsubTopicResultsReaders
-  GlobalForwardingRuleApp --> BackendServiceApp
-  GlobalForwardingRuleApp --> BackendServiceReports
-  ForwardingRuleAdmin --> RegionBackendServiceAdmin
-  ForwardingRuleBatch --> RegionBackendServiceBatch
+  InstanceAppA ~~~ InstanceBastion
+  InstanceBastion ~~~ InstanceReports
+  InstanceReports ~~~ SqlDatabaseInstanceOrdersPrimary
+  SqlDatabaseInstanceOrdersPrimary ~~~ BatchA
+  InstanceAppB ~~~ InstanceMetrics
+  InstanceMetrics ~~~ SqlDatabaseInstanceCache
+  SqlDatabaseInstanceCache ~~~ SqlDatabaseInstanceOrdersStandby
+  SubnetworkApp ~~~ SubnetworkOps
+  SubnetworkOps ~~~ SubnetworkProxy
+  SubnetworkProxy ~~~ SubnetworkWeb
+  SubnetworkWeb ~~~ RouterNatNat
+  RouterNatNat ~~~ ForwardingRuleAdmin
+  ForwardingRuleBatch ~~~ CloudRunV2ServiceIntake
+  CloudRunV2ServiceIntake ~~~ CloudRunV2ServiceWorker
+  CloudRunV2ServiceWorker ~~~ Cloudfunctions2FunctionNotifier
+  Cloudfunctions2FunctionNotifier ~~~ Cloudfunctions2FunctionPartnerSync
+  Internet ~~~ NetworkOps
+  NetworkOps ~~~ NetworkShop
+  NetworkShop ~~~ GlobalForwardingRuleApp
+  GlobalForwardingRuleApp ~~~ External198_51_100_0_24
+  External198_51_100_0_24 ~~~ PubsubTopicAudit
+  PubsubTopicJobs ~~~ PubsubTopicJobsDead
+  PubsubTopicJobsDead ~~~ PubsubTopicOpen
+  PubsubTopicOpen ~~~ PubsubTopicOrders
+  PubsubTopicOrders ~~~ PubsubTopicOrphan
+  PubsubTopicOrphan ~~~ PubsubTopicPartnerIn
+  PubsubTopicResults ~~~ PrincipalOpsExample
+  PrincipalOpsExample ~~~ PrincipalSyncPartnerProject
   classDef spof stroke:#c00,stroke-width:3px

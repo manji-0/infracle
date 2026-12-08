@@ -99,6 +99,7 @@ fn edge_text(e: &Edge) -> String {
         Arrow::DottedLine => "-.-",
         Arrow::Both => "<-->",
         Arrow::Thick => "==>",
+        Arrow::Invisible => "~~~",
     };
     let label = e
         .label

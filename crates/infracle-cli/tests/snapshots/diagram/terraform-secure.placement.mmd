@@ -6,43 +6,47 @@ flowchart TB
       SubnetPrivateA{{"SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"}}
       SubnetPublicA{{"SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"}}
       NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
-      InstanceAppA["InstanceAppA<br/>aws_instance.app[#quot;a#quot;]"]
+      InstanceAppA["InstanceAppA<br/>aws_instance.app[#quot;a#quot;]<br/>fulfils LbTargetGroupApp"]
       InstanceBastion["InstanceBastion<br/>aws_instance.bastion"]
       InstanceMetrics["InstanceMetrics<br/>aws_instance.metrics"]
-      DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)"]
+      DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)<br/>fulfils DbInstanceOrders (primary)"]
     end
     subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
       SubnetPrivateC{{"SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"}}
       SubnetPublicC{{"SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"}}
       NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
-      InstanceAppC["InstanceAppC<br/>aws_instance.app[#quot;c#quot;]"]
-      InstanceBatch["InstanceBatch<br/>aws_instance.batch"]
+      InstanceAppC["InstanceAppC<br/>aws_instance.app[#quot;c#quot;]<br/>fulfils LbTargetGroupApp"]
+      InstanceBatch["InstanceBatch<br/>aws_instance.batch<br/>fulfils LbTargetGroupBatch"]
       InstanceReports["InstanceReports<br/>aws_instance.reports"]
-      DbInstanceOrdersStandby["DbInstanceOrdersStandby<br/>aws_db_instance.orders (standby)"]
+      DbInstanceOrdersStandby["DbInstanceOrdersStandby<br/>aws_db_instance.orders (standby)<br/>fulfils DbInstanceOrders"]
     end
     VpcShop{{"VpcShop<br/>aws_vpc.shop"}}
     InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
     VpnConnectionOnprem[/"VpnConnectionOnprem<br/>aws_vpn_connection.onprem"/]
-    LbAlb["LbAlb<br/>aws_lb.alb"]
-    LbNlb["LbNlb<br/>aws_lb.nlb"]
+    LbAlb["LbAlb<br/>aws_lb.alb<br/>fulfils LbAlbEntry"]
+    LbNlb["LbNlb<br/>aws_lb.nlb<br/>fulfils LbNlbEntry"]
   end
   Internet{{"Internet<br/>インターネット"}}
   VpnGatewayVgw{{"VpnGatewayVgw<br/>aws_vpn_gateway.vgw"}}
   Cidr192_168_0_0_16{{"Cidr192_168_0_0_16<br/>192.168.0.0/16"}}
   CustomerGatewayOnprem{{"CustomerGatewayOnprem<br/>aws_customer_gateway.onprem"}}
-  LbTargetGroupApp(["LbTargetGroupApp<br/>aws_lb_target_group.app<br/>1 of 2"])
-  LbTargetGroupBatch(["LbTargetGroupBatch<br/>aws_lb_target_group.batch<br/>1 of 1"])
-  LbAlbEntry(["LbAlbEntry<br/>aws_lb.alb (entry)<br/>1 of 1"])
-  LbNlbEntry(["LbNlbEntry<br/>aws_lb.nlb (entry)<br/>1 of 1"])
-  DbInstanceOrders(["DbInstanceOrders<br/>aws_db_instance.orders<br/>failover, 1 of 2"])
   External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
-  InstanceAppA --> LbTargetGroupApp
-  InstanceAppC --> LbTargetGroupApp
-  InstanceBatch --> LbTargetGroupBatch
-  LbAlb --> LbAlbEntry
-  LbNlb --> LbNlbEntry
-  DbInstanceOrdersPrimary -->|primary| DbInstanceOrders
-  DbInstanceOrdersStandby --> DbInstanceOrders
-  LbAlb --> LbTargetGroupApp
-  LbNlb --> LbTargetGroupBatch
+  SubnetPrivateA ~~~ SubnetPublicA
+  SubnetPublicA ~~~ NatGatewayNatA
+  NatGatewayNatA ~~~ InstanceAppA
+  InstanceAppA ~~~ InstanceBastion
+  InstanceBastion ~~~ InstanceMetrics
+  SubnetPrivateC ~~~ SubnetPublicC
+  SubnetPublicC ~~~ NatGatewayNatC
+  NatGatewayNatC ~~~ InstanceAppC
+  InstanceAppC ~~~ InstanceBatch
+  InstanceBatch ~~~ InstanceReports
+  VpcShop ~~~ InternetGatewayIgw
+  InternetGatewayIgw ~~~ VpnConnectionOnprem
+  VpnConnectionOnprem ~~~ LbAlb
+  LbAlb ~~~ LbNlb
+  Internet ~~~ VpnGatewayVgw
+  VpnGatewayVgw ~~~ Cidr192_168_0_0_16
+  Cidr192_168_0_0_16 ~~~ CustomerGatewayOnprem
+  CustomerGatewayOnprem ~~~ External198_51_100_0_24
   classDef spof stroke:#c00,stroke-width:3px

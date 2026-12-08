@@ -2,7 +2,7 @@
 
 use crate::{Arrow, Diagram, Edge, Group, Item, Node, Shape, Spofs, View};
 use infracle_core::ids::*;
-use infracle_core::model::{Dep, Target};
+use infracle_core::model::Role;
 use infracle_core::Model;
 use infracle_syntax::Span;
 use std::collections::HashSet;
@@ -20,7 +20,7 @@ struct Placed {
 }
 
 /// Every domain `d` is in, through any chain of `in`.
-fn ancestors(model: &Model, d: DomainId) -> HashSet<DomainId> {
+pub(crate) fn ancestors(model: &Model, d: DomainId) -> HashSet<DomainId> {
     let mut seen = HashSet::new();
     let mut todo = model.domain(d).parents.clone();
     while let Some(p) = todo.pop() {
@@ -176,28 +176,65 @@ pub(crate) fn node(name: &str, details: Vec<String>, shape: Shape) -> Node {
     }
 }
 
-fn dep_edges(model: &Model, from: &str, deps: &[Dep], out: &mut Vec<Edge>) {
-    for dep in deps {
-        let to = match dep.target {
-            Target::Role(r) => &model.role(r).name,
-            Target::Flow(f) => &model.flow(f).name,
-        };
-        let (arrow, label) = crate::dep_arrow(dep);
+/// How many in one column when [`stack`] piles up what one `subgraph` holds.
+const COLUMN: usize = 6;
+
+/// Joins what each `subgraph` holds directly, and what is in none, by `~~~` in columns of
+/// [`COLUMN`]: with no lines, Mermaid would lay them out in one row.
+fn stack(items: &[Item], out: &mut Vec<Edge>) {
+    let mut column: Vec<&str> = Vec::new();
+    for item in items {
+        match item {
+            Item::Node(n) => column.push(&n.name),
+            Item::Group(g) => stack(&g.items, out),
+        }
+    }
+    for pair in column.chunks(COLUMN).flat_map(|c| c.windows(2)) {
         out.push(Edge {
-            from: from.to_string(),
-            to: to.clone(),
-            arrow,
-            label,
+            from: pair[0].to_string(),
+            to: pair[1].to_string(),
+            arrow: Arrow::Invisible,
+            label: None,
             spof: false,
         });
     }
 }
 
+/// The last line of a component: the roles it fulfils, `fulfils Database (primary), Cache`.
+fn fulfils_line(model: &Model, c: ComponentId) -> Option<String> {
+    let roles: Vec<String> = model
+        .roles
+        .iter()
+        .filter(|r| r.members.contains(&c))
+        .map(|r| {
+            if r.primaries.contains(&c) {
+                format!("{} (primary)", r.name)
+            } else {
+                r.name.clone()
+            }
+        })
+        .collect();
+    (!roles.is_empty()).then(|| format!("fulfils {}", roles.join(", ")))
+}
+
+/// How many of a role's members it needs: `2 of 3`, `2 of 3 replicas, one per zone`. Only a
+/// role that is not failover is drawn as a node.
+pub(crate) fn role_line(r: &Role) -> String {
+    match &r.replicas {
+        None => format!("{} of {}", r.needs, r.members.len()),
+        Some(rep) => match &rep.spread {
+            None => format!("{} of {} replicas", r.needs, rep.count),
+            Some(level) => format!("{} of {} replicas, one per {level}", r.needs, rep.count),
+        },
+    }
+}
+
 pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
     let mut tree = Tree::new(model);
-    for c in &model.components {
-        let n = node(&c.name, vec![c.label.clone()], Shape::Rect);
-        tree.put(n, c.span, &c.placed);
+    for (i, c) in model.components.iter().enumerate() {
+        let mut lines = vec![c.label.clone()];
+        lines.extend(fulfils_line(model, ComponentId(i as u32)));
+        tree.put(node(&c.name, lines, Shape::Rect), c.span, &c.placed);
     }
     for n in &model.networks {
         let leaf = node(&n.name, vec![n.label.clone()], Shape::Hexagon);
@@ -206,26 +243,6 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
     for l in &model.links {
         let leaf = node(&l.name, vec![l.label.clone()], Shape::Parallelogram);
         tree.put(leaf, l.span, &l.placed);
-    }
-    for r in &model.roles {
-        let mode = if r.failover { "failover, " } else { "" };
-        let third = match &r.replicas {
-            None => format!("{mode}{} of {}", r.needs, r.members.len()),
-            Some(rep) => match &rep.spread {
-                None => format!("{} of {} replicas", r.needs, rep.count),
-                Some(level) => format!("{} of {} replicas, one per {level}", r.needs, rep.count),
-            },
-        };
-        let leaf = node(&r.name, vec![r.label.clone(), third], Shape::Stadium);
-        tree.put(leaf, r.span, &[]);
-    }
-    for s in &model.services {
-        let leaf = node(&s.name, vec![s.label.clone()], Shape::Subroutine);
-        tree.put(leaf, s.span, &[]);
-    }
-    for f in &model.flows {
-        let leaf = node(&f.name, vec![f.label.clone()], Shape::Asymmetric);
-        tree.put(leaf, f.span, &[]);
     }
     let laid = tree.finish(|_, label| vec![label.to_string()]);
     let marked_nodes = laid
@@ -240,41 +257,7 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
         .collect();
 
     let mut edges = laid.dotted;
-    for r in &model.roles {
-        for &m in &r.members {
-            edges.push(Edge {
-                from: model.component(m).name.clone(),
-                to: r.name.clone(),
-                arrow: Arrow::Arrow,
-                label: r.primaries.contains(&m).then(|| "primary".to_string()),
-                spof: false,
-            });
-        }
-    }
-    // dependents in declaration order: components, roles and services, as written
-    let mut dependents: Vec<(Span, &str, &[Dep])> = Vec::new();
-    dependents.extend(
-        model
-            .components
-            .iter()
-            .map(|c| (c.span, c.name.as_str(), c.requires.as_slice())),
-    );
-    dependents.extend(
-        model
-            .roles
-            .iter()
-            .map(|r| (r.span, r.name.as_str(), r.requires.as_slice())),
-    );
-    dependents.extend(
-        model
-            .services
-            .iter()
-            .map(|s| (s.span, s.name.as_str(), s.requires.as_slice())),
-    );
-    dependents.sort_by_key(|(span, ..)| model.declared_at(*span));
-    for (_, name, deps) in dependents {
-        dep_edges(model, name, deps, &mut edges);
-    }
+    stack(&laid.items, &mut edges);
 
     Diagram {
         view: View::Placement,

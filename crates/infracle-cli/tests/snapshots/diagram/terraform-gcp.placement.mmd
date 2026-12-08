@@ -3,44 +3,34 @@ flowchart TB
   %% single points of failure: none
   subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1"]
     subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
-      InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]"]
+      InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]<br/>fulfils BackendServiceApp"]
       InstanceBastion["InstanceBastion<br/>google_compute_instance.bastion"]
-      SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)"]
-      BatchA["BatchA<br/>batch (マネージドグループのインスタンス)"]
+      SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)<br/>fulfils SqlDatabaseInstanceOrders (primary)"]
+      BatchA["BatchA<br/>batch (マネージドグループのインスタンス)<br/>fulfils RegionBackendServiceBatch"]
     end
     subgraph AsiaNortheast1B["AsiaNortheast1B<br/>asia-northeast1-b"]
-      InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]"]
+      InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]<br/>fulfils BackendServiceApp"]
       SqlDatabaseInstanceCache["SqlDatabaseInstanceCache<br/>google_sql_database_instance.cache"]
-      SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)"]
+      SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)<br/>fulfils SqlDatabaseInstanceOrders"]
     end
     SubnetworkApp{{"SubnetworkApp<br/>google_compute_subnetwork.app"}}
     SubnetworkWeb{{"SubnetworkWeb<br/>google_compute_subnetwork.web"}}
     RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
-    ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch"]
+    ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch<br/>fulfils ForwardingRuleBatchEntry"]
   end
   Internet{{"Internet<br/>インターネット"}}
   NetworkShop{{"NetworkShop<br/>google_compute_network.shop"}}
-  BackendServiceApp(["BackendServiceApp<br/>google_compute_backend_service.app<br/>1 of 2"])
-  RegionBackendServiceBatch(["RegionBackendServiceBatch<br/>google_compute_region_backend_service.batch<br/>1 of 1"])
-  GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
-  GlobalForwardingRuleAppEntry(["GlobalForwardingRuleAppEntry<br/>google_compute_global_forwarding_rule.app (entry)<br/>1 of 1"])
-  ForwardingRuleBatchEntry(["ForwardingRuleBatchEntry<br/>google_compute_forwarding_rule.batch (entry)<br/>1 of 1"])
-  SqlDatabaseInstanceOrders(["SqlDatabaseInstanceOrders<br/>google_sql_database_instance.orders<br/>failover, 1 of 2"])
+  GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app<br/>fulfils GlobalForwardingRuleAppEntry"]
   PayGw["PayGw<br/>payment gateway"]
-  PayA>"PayA<br/>app (a、外部 IP なし) → 決済"]
-  PayBastion>"PayBastion<br/>bastion (外部 IP あり) → 決済"]
-  UserIn>"UserIn<br/>利用者 → グローバル LB"]
-  LbToApp>"LbToApp<br/>グローバル LB → app (a)"]
-  ToDbStandby>"ToDbStandby<br/>app (a) → DB スタンバイ"]
-  ToPublicSql>"ToPublicSql<br/>app (a) → 公開 IP の Cloud SQL"]
-  ToInternalLb>"ToInternalLb<br/>app (a) → 内部 LB"]
-  InstanceAppA --> BackendServiceApp
-  InstanceAppB --> BackendServiceApp
-  BatchA --> RegionBackendServiceBatch
-  GlobalForwardingRuleApp --> GlobalForwardingRuleAppEntry
-  ForwardingRuleBatch --> ForwardingRuleBatchEntry
-  SqlDatabaseInstanceOrdersPrimary -->|primary| SqlDatabaseInstanceOrders
-  SqlDatabaseInstanceOrdersStandby --> SqlDatabaseInstanceOrders
-  GlobalForwardingRuleApp --> BackendServiceApp
-  ForwardingRuleBatch --> RegionBackendServiceBatch
+  InstanceAppA ~~~ InstanceBastion
+  InstanceBastion ~~~ SqlDatabaseInstanceOrdersPrimary
+  SqlDatabaseInstanceOrdersPrimary ~~~ BatchA
+  InstanceAppB ~~~ SqlDatabaseInstanceCache
+  SqlDatabaseInstanceCache ~~~ SqlDatabaseInstanceOrdersStandby
+  SubnetworkApp ~~~ SubnetworkWeb
+  SubnetworkWeb ~~~ RouterNatNat
+  RouterNatNat ~~~ ForwardingRuleBatch
+  Internet ~~~ NetworkShop
+  NetworkShop ~~~ GlobalForwardingRuleApp
+  GlobalForwardingRuleApp ~~~ PayGw
   classDef spof stroke:#c00,stroke-width:3px

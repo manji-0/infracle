@@ -46,6 +46,8 @@
 
 - **時間をおいて効く依存 (P24、[delayed.md](../../docs/delayed.md)):** `requires` に `soft(X, 1h)` を書けるようになりました。`X` が止まると縮退し、`maxRepair` から見て 1h より長く止まると止まります。`cortex-gcp/probe-delay*.infra` は `expected.md` の D1〜D9 を、`loki-aws/probe-delay*.infra` は L1〜L4 を再現しました。compactor (`maxRepair: 10m`) は Query を縮退させるだけで、カットセットに入らず、Query の想定停止は soft のときと同じ 46.2 分です。`maxRepair` のない GCS と S3 への猶予は、hard と同じ判定と稼働率になります。短い停止を問うときは、`maxRepair` を上書きした変種 (`probe-delay-gcs30m.infra`、`probe-delay-s3-30m.infra`) で問います。compactor は `scope: "global"` に置きました。ゾーンに置くと、ゾーンの喪失が長い停止に数えられます (行 7c のずれ)。 Cortex の `survives(Alerting, S5LoseGcsBlocks)` は、intent の `met [up]` から `unmet [down]` に変わりました。ingester のポッドに付けた猶予は、書き込みだけでなく ruler が読む側も止めるからです。1 つの部品に `requires` の並びが 1 つしかないずれ (Loki の 4) と同じ形です。
 
+- **アーキテクチャの図 (P25、[diagram.md](../../docs/diagram.md#問い)):** 図ごとに答える問いを分けました。アーキテクチャの図は、フェイルオーバーでないロールを `2 of 3 replicas, one per zone` と書いた 1 つの節点に畳み、メンバーを描きません。線は Loki で 120 本から 28 本 (`probe-ring-replicas.infra` では 147 本から 25 本)、Cortex で 226 本から 42 本 (同じく 265 本から 26 本) になりました。メンバーだけが置かれていたゾーンの箱は描きません。配置の図は依存の線とロールの節点を描かず、部品の箱に `fulfils IngQuorum` と書き、ゾーンの中を 6 つずつ縦に積みます。Cortex の配置の図の線は 146 本から 0 本 (積むための描かれない線を除く) になりました。`intent.infra` の 3 段の形では、論理の部品 (`IngZoneA` など) がどこにも置かれていないので、それを畳んだ節点 `IngQuorum` は今もリージョンの外に描かれます。`replicas` で書けば、論理の部品はありません。`Ingest --> Prometheus` の線と、ゾーン b が真ん中に来る並びは、直していません。
+
 ## 確かめたこと
 
 主な指摘は、メインのセッションで再現しました。

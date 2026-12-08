@@ -5,49 +5,39 @@ flowchart TB
     subgraph Az1["Az1<br/>ap-northeast-1a"]
       PublicA{{"PublicA<br/>public (1a)"}}
       PrivateA{{"PrivateA<br/>private (1a)"}}
-      App1["App1<br/>app (1a)"]
+      App1["App1<br/>app (1a)<br/>fulfils AppTier"]
       NatA["NatA<br/>NAT gateway (1a)"]
-      Db1["Db1<br/>RDS primary (1a)"]
+      Db1["Db1<br/>RDS primary (1a)<br/>fulfils Database (primary)"]
     end
     subgraph Az2["Az2<br/>ap-northeast-1c"]
       PublicB{{"PublicB<br/>public (1c)"}}
       PrivateB{{"PrivateB<br/>private (1c)"}}
-      App2["App2<br/>app (1c)"]
+      App2["App2<br/>app (1c)<br/>fulfils AppTier"]
       NatB["NatB<br/>NAT gateway (1c)"]
-      Db2["Db2<br/>RDS standby (1c)"]
+      Db2["Db2<br/>RDS standby (1c)<br/>fulfils Database"]
     end
     ShopVpc{{"ShopVpc<br/>shop VPC"}}
-    Lb["Lb<br/>ALB"]
+    Lb["Lb<br/>ALB<br/>fulfils Ingress"]
     Igw["Igw<br/>internet gateway"]
   end
   subgraph Osaka["Osaka<br/>ap-northeast-3"]
     Snap["Snap<br/>スナップショット (大阪)"]
   end
   Internet{{"Internet<br/>インターネット"}}
-  Dns["Dns<br/>Route 53"]
-  PayGw["PayGw<br/>payment gateway"]
-  PayA>"PayA<br/>app (1a) → 決済"]
-  PayB>"PayB<br/>app (1c) → 決済"]
-  Resolve(["Resolve<br/>名前解決<br/>1 of 1"])
-  Ingress(["Ingress<br/>L7 負荷分散<br/>1 of 1"])
-  AppTier(["AppTier<br/>注文 API<br/>1 of 2"])
-  Database(["Database<br/>注文 DB<br/>failover, 1 of 2"])
-  Payment(["Payment<br/>決済<br/>1 of 1"])
-  Checkout[["Checkout<br/>注文確定"]]
-  Dns --> Resolve
-  Lb --> Ingress
-  App1 --> AppTier
-  App2 --> AppTier
-  Db1 -->|primary| Database
-  Db2 --> Database
-  PayGw --> Payment
-  App1 --> PayA
-  App2 --> PayB
-  Ingress --> AppTier
-  AppTier --> Database
-  AppTier --> Payment
-  Checkout --> Resolve
-  Checkout --> Ingress
+  Dns["Dns<br/>Route 53<br/>fulfils Resolve"]
+  PayGw["PayGw<br/>payment gateway<br/>fulfils Payment"]
+  PublicA ~~~ PrivateA
+  PrivateA ~~~ App1
+  App1 ~~~ NatA
+  NatA ~~~ Db1
+  PublicB ~~~ PrivateB
+  PrivateB ~~~ App2
+  App2 ~~~ NatB
+  NatB ~~~ Db2
+  ShopVpc ~~~ Lb
+  Lb ~~~ Igw
+  Internet ~~~ Dns
+  Dns ~~~ PayGw
   classDef spof stroke:#c00,stroke-width:3px
   class Internet,Dns,Lb,Igw,PayGw spof
   style Tokyo stroke:#c00,stroke-width:3px

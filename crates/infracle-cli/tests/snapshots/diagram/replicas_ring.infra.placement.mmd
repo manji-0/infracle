@@ -3,40 +3,31 @@ flowchart TB
   %% single points of failure: Region1 (Ingest, Query), ZoneA (Query), ZoneB (Query)
   subgraph Region1["Region1<br/>region"]
     subgraph ZoneA["ZoneA<br/>zone a"]
-      IngA1["IngA1<br/>ingester a-0"]
-      IngA2["IngA2<br/>ingester a-1"]
-      Node1["Node1<br/>node 1"]
-      Node4["Node4<br/>node 4"]
+      IngA1["IngA1<br/>ingester a-0<br/>fulfils Ingesters"]
+      IngA2["IngA2<br/>ingester a-1<br/>fulfils Ingesters"]
+      Node1["Node1<br/>node 1<br/>fulfils Nodes"]
+      Node4["Node4<br/>node 4<br/>fulfils Nodes"]
     end
     subgraph ZoneB["ZoneB<br/>zone b"]
-      IngB1["IngB1<br/>ingester b-0"]
-      IngB2["IngB2<br/>ingester b-1"]
-      Node2["Node2<br/>node 2"]
-      Node5["Node5<br/>node 5"]
+      IngB1["IngB1<br/>ingester b-0<br/>fulfils Ingesters"]
+      IngB2["IngB2<br/>ingester b-1<br/>fulfils Ingesters"]
+      Node2["Node2<br/>node 2<br/>fulfils Nodes"]
+      Node5["Node5<br/>node 5<br/>fulfils Nodes"]
     end
     subgraph ZoneC["ZoneC<br/>zone c"]
-      IngC1["IngC1<br/>ingester c-0"]
-      IngC2["IngC2<br/>ingester c-1"]
-      Node3["Node3<br/>node 3"]
+      IngC1["IngC1<br/>ingester c-0<br/>fulfils Ingesters"]
+      IngC2["IngC2<br/>ingester c-1<br/>fulfils Ingesters"]
+      Node3["Node3<br/>node 3<br/>fulfils Nodes"]
     end
   end
-  Ingesters(["Ingesters<br/>ingester ring<br/>2 of 3 replicas, one per zone"])
-  Nodes(["Nodes<br/>row store<br/>2 of 3 replicas"])
-  Ingest[["Ingest<br/>ingest"]]
-  Query[["Query<br/>query"]]
-  IngA1 --> Ingesters
-  IngA2 --> Ingesters
-  IngB1 --> Ingesters
-  IngB2 --> Ingesters
-  IngC1 --> Ingesters
-  IngC2 --> Ingesters
-  Node1 --> Nodes
-  Node2 --> Nodes
-  Node3 --> Nodes
-  Node4 --> Nodes
-  Node5 --> Nodes
-  Ingest --> Ingesters
-  Query --> Nodes
+  IngA1 ~~~ IngA2
+  IngA2 ~~~ Node1
+  Node1 ~~~ Node4
+  IngB1 ~~~ IngB2
+  IngB2 ~~~ Node2
+  Node2 ~~~ Node5
+  IngC1 ~~~ IngC2
+  IngC2 ~~~ Node3
   classDef spof stroke:#c00,stroke-width:3px
   style Region1 stroke:#c00,stroke-width:3px
   style ZoneA stroke:#c00,stroke-width:3px

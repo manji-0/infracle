@@ -6,70 +6,73 @@ flowchart TB
       SubnetPrivateA{{"SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"}}
       SubnetPublicA{{"SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"}}
       NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
-      InstanceAppA["InstanceAppA<br/>aws_instance.app[#quot;a#quot;]"]
+      InstanceAppA["InstanceAppA<br/>aws_instance.app[#quot;a#quot;]<br/>fulfils LbTargetGroupApp"]
       InstanceBastion["InstanceBastion<br/>aws_instance.bastion"]
       InstanceMetrics["InstanceMetrics<br/>aws_instance.metrics"]
-      DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)"]
+      DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)<br/>fulfils DbInstanceOrders (primary)"]
     end
     subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
       SubnetPrivateC{{"SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"}}
       SubnetPublicC{{"SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"}}
       NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
-      InstanceAppC["InstanceAppC<br/>aws_instance.app[#quot;c#quot;]"]
-      InstanceBatch["InstanceBatch<br/>aws_instance.batch"]
+      InstanceAppC["InstanceAppC<br/>aws_instance.app[#quot;c#quot;]<br/>fulfils LbTargetGroupApp"]
+      InstanceBatch["InstanceBatch<br/>aws_instance.batch<br/>fulfils LbTargetGroupBatch"]
       InstanceReports["InstanceReports<br/>aws_instance.reports"]
-      DbInstanceOrdersStandby["DbInstanceOrdersStandby<br/>aws_db_instance.orders (standby)"]
+      DbInstanceOrdersStandby["DbInstanceOrdersStandby<br/>aws_db_instance.orders (standby)<br/>fulfils DbInstanceOrders"]
     end
     VpcShop{{"VpcShop<br/>aws_vpc.shop"}}
     InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
     VpnConnectionOnprem[/"VpnConnectionOnprem<br/>aws_vpn_connection.onprem"/]
-    LbAlb["LbAlb<br/>aws_lb.alb"]
-    LbNlb["LbNlb<br/>aws_lb.nlb"]
+    LbAlb["LbAlb<br/>aws_lb.alb<br/>fulfils LbAlbEntry"]
+    LbNlb["LbNlb<br/>aws_lb.nlb<br/>fulfils LbNlbEntry"]
     SnsTopicOrders["SnsTopicOrders<br/>aws_sns_topic.orders"]
-    SqsQueueAudit["SqsQueueAudit<br/>aws_sqs_queue.audit"]
+    SqsQueueAudit["SqsQueueAudit<br/>aws_sqs_queue.audit<br/>fulfils SnsTopicOrdersReaders"]
     SqsQueueJobs["SqsQueueJobs<br/>aws_sqs_queue.jobs"]
     SqsQueueOpen["SqsQueueOpen<br/>aws_sqs_queue.open"]
     SqsQueueOrphan["SqsQueueOrphan<br/>aws_sqs_queue.orphan"]
     SqsQueuePartnerIn["SqsQueuePartnerIn<br/>aws_sqs_queue.partner_in"]
     SqsQueueResults["SqsQueueResults<br/>aws_sqs_queue.results"]
-    LambdaFunctionAuditor["LambdaFunctionAuditor<br/>aws_lambda_function.auditor"]
-    LambdaFunctionIntake["LambdaFunctionIntake<br/>aws_lambda_function.intake"]
-    LambdaFunctionNotifier["LambdaFunctionNotifier<br/>aws_lambda_function.notifier"]
-    LambdaFunctionPartnerSync["LambdaFunctionPartnerSync<br/>aws_lambda_function.partner_sync"]
-    LambdaFunctionReporter["LambdaFunctionReporter<br/>aws_lambda_function.reporter"]
-    LambdaFunctionWorker["LambdaFunctionWorker<br/>aws_lambda_function.worker"]
+    LambdaFunctionAuditor["LambdaFunctionAuditor<br/>aws_lambda_function.auditor<br/>fulfils SqsQueueAuditReaders"]
+    LambdaFunctionIntake["LambdaFunctionIntake<br/>aws_lambda_function.intake<br/>fulfils SqsQueueOpenReaders"]
+    LambdaFunctionNotifier["LambdaFunctionNotifier<br/>aws_lambda_function.notifier<br/>fulfils SnsTopicOrdersReaders"]
+    LambdaFunctionPartnerSync["LambdaFunctionPartnerSync<br/>aws_lambda_function.partner_sync<br/>fulfils SqsQueuePartnerInReaders"]
+    LambdaFunctionReporter["LambdaFunctionReporter<br/>aws_lambda_function.reporter<br/>fulfils SqsQueueResultsReaders"]
+    LambdaFunctionWorker["LambdaFunctionWorker<br/>aws_lambda_function.worker<br/>fulfils SqsQueueJobsReaders"]
   end
   Internet{{"Internet<br/>インターネット"}}
   VpnGatewayVgw{{"VpnGatewayVgw<br/>aws_vpn_gateway.vgw"}}
   Cidr192_168_0_0_16{{"Cidr192_168_0_0_16<br/>192.168.0.0/16"}}
   CustomerGatewayOnprem{{"CustomerGatewayOnprem<br/>aws_customer_gateway.onprem"}}
-  LbTargetGroupApp(["LbTargetGroupApp<br/>aws_lb_target_group.app<br/>1 of 2"])
-  LbTargetGroupBatch(["LbTargetGroupBatch<br/>aws_lb_target_group.batch<br/>1 of 1"])
-  LbAlbEntry(["LbAlbEntry<br/>aws_lb.alb (entry)<br/>1 of 1"])
-  LbNlbEntry(["LbNlbEntry<br/>aws_lb.nlb (entry)<br/>1 of 1"])
-  DbInstanceOrders(["DbInstanceOrders<br/>aws_db_instance.orders<br/>failover, 1 of 2"])
   External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
-  SnsTopicOrdersReaders(["SnsTopicOrdersReaders<br/>aws_sns_topic.orders (readers)<br/>1 of 2"])
-  SqsQueueAuditReaders(["SqsQueueAuditReaders<br/>aws_sqs_queue.audit (readers)<br/>1 of 1"])
-  SqsQueueJobsReaders(["SqsQueueJobsReaders<br/>aws_sqs_queue.jobs (readers)<br/>1 of 1"])
-  SqsQueueOpenReaders(["SqsQueueOpenReaders<br/>aws_sqs_queue.open (readers)<br/>1 of 1"])
-  SqsQueuePartnerInReaders(["SqsQueuePartnerInReaders<br/>aws_sqs_queue.partner_in (readers)<br/>1 of 1"])
-  SqsQueueResultsReaders(["SqsQueueResultsReaders<br/>aws_sqs_queue.results (readers)<br/>1 of 1"])
   Account444455556666["Account444455556666<br/>arn:aws:iam::444455556666:root"]
-  InstanceAppA --> LbTargetGroupApp
-  InstanceAppC --> LbTargetGroupApp
-  InstanceBatch --> LbTargetGroupBatch
-  LbAlb --> LbAlbEntry
-  LbNlb --> LbNlbEntry
-  DbInstanceOrdersPrimary -->|primary| DbInstanceOrders
-  DbInstanceOrdersStandby --> DbInstanceOrders
-  SqsQueueAudit --> SnsTopicOrdersReaders
-  LambdaFunctionNotifier --> SnsTopicOrdersReaders
-  LambdaFunctionAuditor --> SqsQueueAuditReaders
-  LambdaFunctionWorker --> SqsQueueJobsReaders
-  LambdaFunctionIntake --> SqsQueueOpenReaders
-  LambdaFunctionPartnerSync --> SqsQueuePartnerInReaders
-  LambdaFunctionReporter --> SqsQueueResultsReaders
-  LbAlb --> LbTargetGroupApp
-  LbNlb --> LbTargetGroupBatch
+  SubnetPrivateA ~~~ SubnetPublicA
+  SubnetPublicA ~~~ NatGatewayNatA
+  NatGatewayNatA ~~~ InstanceAppA
+  InstanceAppA ~~~ InstanceBastion
+  InstanceBastion ~~~ InstanceMetrics
+  SubnetPrivateC ~~~ SubnetPublicC
+  SubnetPublicC ~~~ NatGatewayNatC
+  NatGatewayNatC ~~~ InstanceAppC
+  InstanceAppC ~~~ InstanceBatch
+  InstanceBatch ~~~ InstanceReports
+  VpcShop ~~~ InternetGatewayIgw
+  InternetGatewayIgw ~~~ VpnConnectionOnprem
+  VpnConnectionOnprem ~~~ LbAlb
+  LbAlb ~~~ LbNlb
+  LbNlb ~~~ SnsTopicOrders
+  SqsQueueAudit ~~~ SqsQueueJobs
+  SqsQueueJobs ~~~ SqsQueueOpen
+  SqsQueueOpen ~~~ SqsQueueOrphan
+  SqsQueueOrphan ~~~ SqsQueuePartnerIn
+  SqsQueuePartnerIn ~~~ SqsQueueResults
+  LambdaFunctionAuditor ~~~ LambdaFunctionIntake
+  LambdaFunctionIntake ~~~ LambdaFunctionNotifier
+  LambdaFunctionNotifier ~~~ LambdaFunctionPartnerSync
+  LambdaFunctionPartnerSync ~~~ LambdaFunctionReporter
+  LambdaFunctionReporter ~~~ LambdaFunctionWorker
+  Internet ~~~ VpnGatewayVgw
+  VpnGatewayVgw ~~~ Cidr192_168_0_0_16
+  Cidr192_168_0_0_16 ~~~ CustomerGatewayOnprem
+  CustomerGatewayOnprem ~~~ External198_51_100_0_24
+  External198_51_100_0_24 ~~~ Account444455556666
   classDef spof stroke:#c00,stroke-width:3px

@@ -4,42 +4,24 @@ flowchart LR
   %% single points of failure of required flows only: none
   subgraph Region1["Region1<br/>region<br/>SPOF"]
     subgraph ZoneA["ZoneA<br/>zone a<br/>SPOF"]
-      IngA1["IngA1<br/>ingester a-0"]
-      IngA2["IngA2<br/>ingester a-1"]
-      Node1["Node1<br/>node 1"]
-      Node4["Node4<br/>node 4"]
+      IngZoneA(["IngZoneA<br/>ingesters zone a<br/>2 of 2"])
     end
     subgraph ZoneB["ZoneB<br/>zone b<br/>SPOF"]
-      IngB1["IngB1<br/>ingester b-0"]
-      IngB2["IngB2<br/>ingester b-1"]
-      Node2["Node2<br/>node 2"]
-      Node5["Node5<br/>node 5"]
+      IngZoneB(["IngZoneB<br/>ingesters zone b<br/>2 of 2"])
     end
     subgraph ZoneC["ZoneC<br/>zone c"]
-      IngC1["IngC1<br/>ingester c-0"]
-      IngC2["IngC2<br/>ingester c-1"]
-      Node3["Node3<br/>node 3"]
+      IngZoneC(["IngZoneC<br/>ingesters zone c<br/>2 of 2"])
     end
+    Nodes(["Nodes<br/>row store<br/>4 of 5"])
   end
+  Ingesters(["Ingesters<br/>ingester ring<br/>2 of 3"])
   Ingest[["Ingest<br/>ingest"]]
   Query[["Query<br/>query"]]
-  CopyA["CopyA<br/>copy in zone a"]
-  CopyB["CopyB<br/>copy in zone b"]
-  CopyC["CopyC<br/>copy in zone c"]
-  Ingest --> CopyA
-  Ingest --> CopyB
-  Ingest --> CopyC
-  Query --> Node1
-  Query --> Node2
-  Query --> Node3
-  Query --> Node4
-  Query --> Node5
-  CopyA --> IngA1
-  CopyA --> IngA2
-  CopyB --> IngB1
-  CopyB --> IngB2
-  CopyC --> IngC1
-  CopyC --> IngC2
+  Ingest --> Ingesters
+  Query --> Nodes
+  Ingesters --> IngZoneA
+  Ingesters --> IngZoneB
+  Ingesters --> IngZoneC
   classDef service fill:#1f2328,stroke:#1f2328,color:#fff
   classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
   classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000

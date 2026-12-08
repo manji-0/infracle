@@ -4,23 +4,21 @@ flowchart LR
   %% single points of failure of required flows only: none
   subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1"]
     subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
-      InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]"]
       InstanceBastion["InstanceBastion<br/>google_compute_instance.bastion"]
       InstanceReports["InstanceReports<br/>google_compute_instance.reports"]
       SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)"]
       BatchA["BatchA<br/>batch (マネージドグループのインスタンス)"]
     end
     subgraph AsiaNortheast1B["AsiaNortheast1B<br/>asia-northeast1-b"]
-      InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]"]
       InstanceMetrics["InstanceMetrics<br/>google_compute_instance.metrics"]
       SqlDatabaseInstanceCache["SqlDatabaseInstanceCache<br/>google_sql_database_instance.cache"]
       SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)"]
     end
     RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+    BackendServiceApp(["BackendServiceApp<br/>google_compute_backend_service.app<br/>1 of 2"])
     ForwardingRuleAdmin["ForwardingRuleAdmin<br/>google_compute_forwarding_rule.admin"]
     ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch"]
     CloudRunV2ServiceIntake["CloudRunV2ServiceIntake<br/>google_cloud_run_v2_service.intake"]
-    CloudRunV2ServiceWorker["CloudRunV2ServiceWorker<br/>google_cloud_run_v2_service.worker"]
     Cloudfunctions2FunctionNotifier["Cloudfunctions2FunctionNotifier<br/>google_cloudfunctions2_function.notifier"]
     Cloudfunctions2FunctionPartnerSync["Cloudfunctions2FunctionPartnerSync<br/>google_cloudfunctions2_function.partner_sync"]
   end
@@ -28,16 +26,15 @@ flowchart LR
   External198_51_100_0_24["External198_51_100_0_24<br/>198.51.100.0/24"]
   PubsubTopicAudit["PubsubTopicAudit<br/>google_pubsub_topic.audit"]
   PubsubTopicJobs["PubsubTopicJobs<br/>google_pubsub_topic.jobs"]
-  PubsubTopicJobsDead["PubsubTopicJobsDead<br/>google_pubsub_topic.jobs_dead"]
   PubsubTopicOpen["PubsubTopicOpen<br/>google_pubsub_topic.open"]
   PubsubTopicOrders["PubsubTopicOrders<br/>google_pubsub_topic.orders"]
   PubsubTopicOrphan["PubsubTopicOrphan<br/>google_pubsub_topic.orphan"]
   PubsubTopicPartnerIn["PubsubTopicPartnerIn<br/>google_pubsub_topic.partner_in"]
   PubsubTopicResults["PubsubTopicResults<br/>google_pubsub_topic.results"]
+  PubsubTopicJobsReaders(["PubsubTopicJobsReaders<br/>google_pubsub_topic.jobs (readers)<br/>1 of 2"])
   PrincipalOpsExample["PrincipalOpsExample<br/>user:ops@example.com"]
   PrincipalSyncPartnerProject["PrincipalSyncPartnerProject<br/>serviceAccount:sync@partner-project.iam.gserviceaccount.com"]
-  GlobalForwardingRuleApp --> InstanceAppA
-  GlobalForwardingRuleApp --> InstanceAppB
+  GlobalForwardingRuleApp --> BackendServiceApp
   GlobalForwardingRuleApp --> InstanceReports
   ForwardingRuleAdmin --> InstanceReports
   ForwardingRuleBatch --> BatchA

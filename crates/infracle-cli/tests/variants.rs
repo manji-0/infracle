@@ -66,14 +66,17 @@ fn run(args: &[&str], path: &str) -> (i32, String, String) {
     (r.code, without_places(&r.stdout), without_places(&r.stderr))
 }
 
+/// The lines of `text` in order, without the `~~~` that only stack what a placement draws:
+/// they join neighbours in drawing order, so another order joins other pairs.
 fn sorted(text: &str) -> Vec<&str> {
-    let mut lines: Vec<_> = text.lines().collect();
+    let mut lines: Vec<_> = text.lines().filter(|l| !l.contains(" ~~~ ")).collect();
     lines.sort();
     lines
 }
 
 /// The placement diagram lists a declaration the variant adds after the base's, where the copy
-/// wrote it beside its kin: the same lines in another order. Every other output is identical.
+/// wrote it beside its kin: the same lines in another order, stacked in other columns. Every
+/// other output is identical.
 const ORDER_ONLY: [(&str, &str); 3] = [
     ("checkout-fixed", "diagram --view placement"),
     ("checkout-outage", "diagram --view placement"),

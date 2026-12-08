@@ -3,37 +3,18 @@ flowchart TB
   %% single points of failure: Bucket (Query), Region1 (Ingest, Query)
   subgraph Region1["Region1<br/>region"]
     subgraph ZoneA["ZoneA<br/>zone a"]
-      QuerierA["QuerierA<br/>querier a"]
-      IngesterA["IngesterA<br/>ingester a"]
+      QuerierA["QuerierA<br/>querier a<br/>fulfils Queriers"]
+      IngesterA["IngesterA<br/>ingester a<br/>fulfils Ingesters"]
     end
     subgraph ZoneB["ZoneB<br/>zone b"]
-      QuerierB["QuerierB<br/>querier b"]
-      IngesterB["IngesterB<br/>ingester b"]
+      QuerierB["QuerierB<br/>querier b<br/>fulfils Queriers"]
+      IngesterB["IngesterB<br/>ingester b<br/>fulfils Ingesters"]
     end
-    Bucket["Bucket<br/>bucket"]
+    Bucket["Bucket<br/>bucket<br/>fulfils Store"]
   end
-  Queriers(["Queriers<br/>queriers<br/>1 of 2"])
-  Compactor["Compactor<br/>compactor"]
-  Compaction(["Compaction<br/>compactor<br/>1 of 1"])
-  Ingesters(["Ingesters<br/>ingesters<br/>1 of 2"])
-  Store(["Store<br/>object store<br/>1 of 1"])
-  Query[["Query<br/>Query"]]
-  Ingest[["Ingest<br/>Ingest"]]
-  QuerierA --> Queriers
-  QuerierB --> Queriers
-  Compactor --> Compaction
-  IngesterA --> Ingesters
-  IngesterB --> Ingesters
-  Bucket --> Store
-  QuerierA --> Store
-  QuerierA -.->|"soft 60m"| Compaction
-  QuerierB --> Store
-  QuerierB -.->|"soft 60m"| Compaction
-  Compactor --> Store
-  IngesterA -.->|"soft 2h"| Store
-  IngesterB -.->|"soft 2h"| Store
-  Query --> Queriers
-  Ingest --> Ingesters
+  Compactor["Compactor<br/>compactor<br/>fulfils Compaction"]
+  QuerierA ~~~ IngesterA
+  QuerierB ~~~ IngesterB
   classDef spof stroke:#c00,stroke-width:3px
   class Bucket spof
   style Region1 stroke:#c00,stroke-width:3px

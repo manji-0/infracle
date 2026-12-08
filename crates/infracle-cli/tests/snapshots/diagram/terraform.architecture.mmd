@@ -5,24 +5,23 @@ flowchart LR
   subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1<br/>SPOF"]
     subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a<br/>SPOF"]
       NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]<br/>SPOF"]
-      InstanceAppA["InstanceAppA<br/>aws_instance.app[#quot;a#quot;]"]
       DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)"]
     end
     subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c<br/>SPOF"]
       NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
-      InstanceAppC["InstanceAppC<br/>aws_instance.app[#quot;c#quot;]"]
       DbInstanceOrdersStandby["DbInstanceOrdersStandby<br/>aws_db_instance.orders (standby)"]
     end
     InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw<br/>SPOF"]
     VpnConnectionOnprem[/"VpnConnectionOnprem<br/>aws_vpn_connection.onprem"/]
+    LbTargetGroupApp(["LbTargetGroupApp<br/>aws_lb_target_group.app<br/>1 of 2"])
     LbAlb["LbAlb<br/>aws_lb.alb"]
   end
   PayGw["PayGw<br/>payment gateway"]
   InternetGatewayIgw --> LbAlb
-  InstanceAppA --> NatGatewayNatA
+  LbTargetGroupApp --> NatGatewayNatA
   NatGatewayNatA --> InternetGatewayIgw
   InternetGatewayIgw --> PayGw
-  InstanceAppA --> DbInstanceOrdersStandby
+  LbTargetGroupApp --> DbInstanceOrdersStandby
   DbInstanceOrdersPrimary -.->|replica| DbInstanceOrdersStandby
   classDef service fill:#1f2328,stroke:#1f2328,color:#fff
   classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000

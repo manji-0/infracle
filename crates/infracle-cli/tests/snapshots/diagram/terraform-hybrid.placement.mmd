@@ -39,12 +39,26 @@ flowchart TB
   Ledger["Ledger<br/>台帳 (社内)"]
   Branch["Branch<br/>支店 (172.16.0.0/12)"]
   Partner["Partner<br/>取引先の VPC"]
-  ToLedger>"ToLedger<br/>app → 台帳"]
-  ToBranch>"ToBranch<br/>app → 支店 (172.16.0.0/12)"]
-  ToData>"ToData<br/>app → data (ピアリング)"]
-  ToPartner>"ToPartner<br/>app → 取引先 (ピアリング)"]
-  ToShared>"ToShared<br/>app → shared (Transit Gateway)"]
-  SharedToApp>"SharedToApp<br/>shared → app (Transit Gateway)"]
-  DataToApp>"DataToApp<br/>data → app (ピアリング)"]
-  App2ToLedger>"App2ToLedger<br/>app2 → 台帳"]
+  SubnetApp2 ~~~ SubnetAppA
+  SubnetAppA ~~~ SubnetData
+  SubnetData ~~~ SubnetShared
+  SubnetShared ~~~ InstanceApp
+  InstanceApp ~~~ DataHost
+  SharedHost ~~~ App2Host
+  VpcApp ~~~ VpcApp2
+  VpcApp2 ~~~ VpcData
+  VpcData ~~~ VpcShared
+  VpcShared ~~~ VpnConnectionApp2
+  VpnConnectionApp2 ~~~ VpnConnectionBackup
+  VpnConnectionOsaka ~~~ VpnConnectionTokyo
+  VpnConnectionTokyo ~~~ VpcPeeringConnectionData
+  VpcPeeringConnectionData ~~~ VpcPeeringConnectionPartner
+  VpcPeeringConnectionPartner ~~~ Ec2TransitGatewayHub
+  VpnGatewayVgw ~~~ Cidr192_168_0_0_16
+  Cidr192_168_0_0_16 ~~~ Cidr172_16_0_0_12
+  Cidr172_16_0_0_12 ~~~ CustomerGatewayOsaka
+  CustomerGatewayOsaka ~~~ CustomerGatewayTokyo
+  CustomerGatewayTokyo ~~~ PeerVpcVpc0partner
+  Ledger ~~~ Branch
+  Branch ~~~ Partner
   classDef spof stroke:#c00,stroke-width:3px

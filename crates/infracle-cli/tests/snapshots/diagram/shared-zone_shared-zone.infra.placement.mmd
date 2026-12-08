@@ -2,13 +2,9 @@ flowchart TB
   %% infracle diagram --view placement
   %% single points of failure: Az1 (Api)
   subgraph Az1["Az1<br/>zone a"]
-    Vm1["Vm1<br/>vm 1"]
-    Vm2["Vm2<br/>vm 2"]
+    Vm1["Vm1<br/>vm 1<br/>fulfils Web"]
+    Vm2["Vm2<br/>vm 2<br/>fulfils Web"]
   end
-  Web(["Web<br/>web<br/>1 of 2"])
-  Api[["Api<br/>API"]]
-  Vm1 --> Web
-  Vm2 --> Web
-  Api --> Web
+  Vm1 ~~~ Vm2
   classDef spof stroke:#c00,stroke-width:3px
   style Az1 stroke:#c00,stroke-width:3px

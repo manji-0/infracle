@@ -93,6 +93,8 @@ pub enum Arrow {
     Both,
     /// `==>`
     Thick,
+    /// `~~~`: not drawn, only lays out (docs/diagram.md#配置の図)
+    Invisible,
 }
 
 /// An edge between two declared names, each a node or a group.
@@ -158,13 +160,15 @@ mod tests {
         text.lines().skip(3).collect()
     }
 
-    const A: &str = r#"const Svc: Service = { label: "s", requires: [Rl] }
+    const A: &str = r#"const Ext: Component = { label: "e", type: "api", scope: "external", estimate: 99 }
 const Z2: Zone = { label: "z2", estimate: 99 }
 const M2: Component = { label: "m2", type: "vm", estimate: 99, in: Z2, fulfils: Rl }
 "#;
     const B: &str = r#"const Z1: Zone = { label: "z1", estimate: 99 }
 const M1: Component = { label: "m1", type: "vm", estimate: 99, in: Z1, fulfils: Rl }
+const Late: Component = { label: "l", type: "api", scope: "external", estimate: 99 }
 const Rl: Role = { label: "r", needs: 1 }
+const Svc: Service = { label: "s", requires: [Rl] }
 "#;
 
     #[test]
@@ -172,14 +176,60 @@ const Rl: Role = { label: "r", needs: 1 }
         let text = build(&[("a.infra", A), ("b.infra", B)], View::Placement);
         let lines = body(&text);
         let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).unwrap();
-        assert!(at("Svc[[") < at("subgraph Z2"), "{text}");
+        assert!(at("Ext[") < at("subgraph Z2"), "{text}");
         assert!(at("subgraph Z2") < at("subgraph Z1"), "{text}");
-        assert!(at("subgraph Z1") < at("Rl(["), "{text}");
+        assert!(at("subgraph Z1") < at("Late["), "{text}");
         // the other order of the files gives the other order of the drawing
         let text = build(&[("b.infra", B), ("a.infra", A)], View::Placement);
         let lines = body(&text);
         let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).unwrap();
-        assert!(at("subgraph Z1") < at("Svc[["), "{text}");
+        assert!(at("subgraph Z1") < at("Ext["), "{text}");
+    }
+
+    #[test]
+    fn the_placement_names_the_roles_a_part_fulfils_and_draws_no_role_service_or_dependency() {
+        let model = r#"const Z1: Zone = { label: "z1", estimate: 99 }
+const D1: Component = { label: "d1", type: "rdbms", estimate: 99, in: Z1, fulfils: [primary(Db), Other] }
+const D2: Component = { label: "d2", type: "rdbms", estimate: 99, in: Z1, fulfils: Db }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s }
+const Other: Role = { label: "o", needs: 1, requires: [Db] }
+const Svc: Service = { label: "s", requires: [Other] }
+"#;
+        let text = build(&[("m.infra", model)], View::Placement);
+        assert!(
+            text.contains("D1[\"D1<br/>d1<br/>fulfils Db (primary), Other\"]"),
+            "{text}"
+        );
+        assert!(text.contains("D2[\"D2<br/>d2<br/>fulfils Db\"]"), "{text}");
+        for absent in ["Db([", "Other([", "Svc[[", "-->"] {
+            assert!(!text.contains(absent), "{absent} in\n{text}");
+        }
+    }
+
+    #[test]
+    fn the_placement_stacks_what_one_subgraph_holds_in_columns_of_six() {
+        let parts: String = (1..=8)
+            .map(|i| format!("const P{i}: Component = {{ label: \"p{i}\", type: \"vm\", estimate: 99, in: Z }}\n"))
+            .collect();
+        let model = format!("const Z: Zone = {{ label: \"z\", estimate: 99 }}\n{parts}");
+        let text = build(&[("m.infra", &model)], View::Placement);
+        let links: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.contains("~~~"))
+            .collect();
+        assert_eq!(
+            links,
+            [
+                "P1 ~~~ P2",
+                "P2 ~~~ P3",
+                "P3 ~~~ P4",
+                "P4 ~~~ P5",
+                "P5 ~~~ P6",
+                "P7 ~~~ P8"
+            ],
+            "{text}"
+        );
     }
 
     #[test]

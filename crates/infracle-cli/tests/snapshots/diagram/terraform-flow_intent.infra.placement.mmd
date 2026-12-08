@@ -6,15 +6,15 @@ flowchart TB
       SubnetPrivateA{{"SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"}}
       SubnetPublicA{{"SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"}}
       NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
-      InstanceAppA["InstanceAppA<br/>app (1a)"]
-      DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)"]
+      InstanceAppA["InstanceAppA<br/>app (1a)<br/>fulfils LbTargetGroupApp"]
+      DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)<br/>fulfils DbInstanceOrders (primary)"]
     end
     subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
       SubnetPrivateC{{"SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"}}
       SubnetPublicC{{"SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"}}
       NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
-      InstanceAppC["InstanceAppC<br/>aws_instance.app[#quot;c#quot;]"]
-      DbInstanceOrdersStandby["DbInstanceOrdersStandby<br/>aws_db_instance.orders (standby)"]
+      InstanceAppC["InstanceAppC<br/>aws_instance.app[#quot;c#quot;]<br/>fulfils LbTargetGroupApp"]
+      DbInstanceOrdersStandby["DbInstanceOrdersStandby<br/>aws_db_instance.orders (standby)<br/>fulfils DbInstanceOrders"]
     end
     VpcShop{{"VpcShop<br/>aws_vpc.shop"}}
     InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
@@ -25,13 +25,20 @@ flowchart TB
   VpnGatewayVgw{{"VpnGatewayVgw<br/>aws_vpn_gateway.vgw"}}
   Cidr192_168_0_0_16{{"Cidr192_168_0_0_16<br/>192.168.0.0/16"}}
   CustomerGatewayOnprem{{"CustomerGatewayOnprem<br/>aws_customer_gateway.onprem"}}
-  LbTargetGroupApp(["LbTargetGroupApp<br/>aws_lb_target_group.app<br/>1 of 2"])
-  DbInstanceOrders(["DbInstanceOrders<br/>aws_db_instance.orders<br/>failover, 1 of 2"])
   PayGw["PayGw<br/>payment gateway"]
-  UserIn>"UserIn<br/>利用者 → ALB"]
-  PayA>"PayA<br/>app (1a) → 決済"]
-  InstanceAppA --> LbTargetGroupApp
-  InstanceAppC --> LbTargetGroupApp
-  DbInstanceOrdersPrimary -->|primary| DbInstanceOrders
-  DbInstanceOrdersStandby --> DbInstanceOrders
+  SubnetPrivateA ~~~ SubnetPublicA
+  SubnetPublicA ~~~ NatGatewayNatA
+  NatGatewayNatA ~~~ InstanceAppA
+  InstanceAppA ~~~ DbInstanceOrdersPrimary
+  SubnetPrivateC ~~~ SubnetPublicC
+  SubnetPublicC ~~~ NatGatewayNatC
+  NatGatewayNatC ~~~ InstanceAppC
+  InstanceAppC ~~~ DbInstanceOrdersStandby
+  VpcShop ~~~ InternetGatewayIgw
+  InternetGatewayIgw ~~~ VpnConnectionOnprem
+  VpnConnectionOnprem ~~~ LbAlb
+  Internet ~~~ VpnGatewayVgw
+  VpnGatewayVgw ~~~ Cidr192_168_0_0_16
+  Cidr192_168_0_0_16 ~~~ CustomerGatewayOnprem
+  CustomerGatewayOnprem ~~~ PayGw
   classDef spof stroke:#c00,stroke-width:3px

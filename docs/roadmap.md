@@ -41,6 +41,7 @@
 | P22 | 複製のリング (`replicas`、`spreadOver`) | P4, F3 | `crates/infracle-core/`, `crates/infracle-emit/`, `docs/replicas.md`, `docs/language-reference.md`, `samples/replicas/` |
 | P23 | 複製のリングのデータ損失 (`replicas` と `replication: "sync"`) | P10, P22 | `crates/infracle-core/src/loss.rs`, `crates/infracle-core/src/recovery.rs`, `docs/replicas.md`, `docs/rpo.md`, `samples/replicas/` |
 | P24 | 時間をおいて効く依存 (`soft(X, 1h)`) | P4, P9 | `crates/infracle-core/src/circuit.rs`, `crates/infracle-core/src/recovery.rs`, `crates/infracle-syntax/`, `docs/delayed.md`, `docs/language-reference.md`, `samples/delayed/` |
+| P25 | 図ごとに答える問いを分ける (アーキテクチャの図でロールを畳む、配置の図から依存の線を外す) | P19, P22 | `crates/infracle-emit/`, `crates/infracle-cli/tests/diagram.rs`, `docs/diagram.md` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -278,6 +279,18 @@ Loki と Cortex の実験で、compactor やオブジェクトストレージへ
 - [x] 変更: `requires` の `soft(X, g)`。`Dep` の `Hold` (hard、soft、猶予つき soft)。回路は `X` への soft の辺と `X@g` への hard の辺を作り、`X@g` は `maxRepair` が `g` 以下の事象を稼働とみなした写し (`circuit.rs` の `Builder::at`)。新しいゲートはない。`meetsRto` は `T(X) > g` のときだけ `T(X)` を数える。図は `soft 1h` の点線。サンプル `samples/delayed/`
 - [x] 検証: `prototype/distributed/*/probe-delay*.infra` が Cortex の 9 行と Loki の 4 行を再現した (Query の想定停止 46.2 分は soft の値と同じ、GCS への猶予は hard と同じ値)。`cross_check.rs` の時間刻みの模擬が、回路の `down` と「どこかの時刻で止まる」の一致 (12000 件)、復旧時間の一致を確かめる。`crates/infracle-cli/tests/delayed.rs` が、フェイルオーバー (切り替えが猶予の中なら項が 0、hard と両方なら 1 回)、`--basis sla` (畳んだ事象は猶予で隠れない)、`meetsRpo` を確かめる。時相の照合 (`recovers` と `tolerates`) のモデルにも猶予を入れた。猶予を hard と読む変異、境界を `<` にする変異、入れ子の猶予の時刻を外す変異、復旧時間で猶予を hard と読む変異と境界の変異で、それぞれ落ちる
 - [ ] 残り: 停止の長さをシナリオごとに書けない (変種で `maxRepair` を上書きする)。猶予以下の故障の重なりは数えない (楽観的な一次近似)。猶予は故障の時刻 0 から数えるので、入れ子の猶予は悲観的。上限を超える故障は全体を数える (停止 1 回につき最大 `g` 多い)。再スケジュールされるポッドの置き場所 (7c) は書けない
+
+## P25 図ごとに答える問い
+
+<!-- constrained-by ./diagram.md#問い -->
+
+Loki と Cortex の実験で、アーキテクチャの図は線が 120 本から 265 本になり、読めませんでした。ロールを、依存する部品のメンバーごとに、依存されるロールのメンバーごとへの線に展開していたためです。「3 つのうち 2 つ」も描かれていませんでした。1 つの図が、リクエストの流れと、個々の部品の置き場所の両方に答えようとしていたのが原因です。
+
+- [x] 試作: ロールを節点にしてメンバーを残す形 (Cortex のリングで 265 本が 71 本、まだ読めない) と、メンバーを畳む形 (26 本) を比べた。小さなサンプルでは、フェイルオーバーのロールを畳むとプライマリのゾーンが消えた
+- [x] 設計: [diagram.md の問い](./diagram.md#問い)。アーキテクチャの図はリクエストの流れ、単一障害点、冗長の形に答える。配置の図は何がどこにあるかに答える
+- [x] 変更: アーキテクチャの図は、メンバーが 2 つ以上でフェイルオーバーでないロールを節点に畳み、メンバーの共通のドメインに置く。空になったドメインは、強い単一障害点でなければ描かない。畳んだメンバーの単一障害点は節点に書く。配置の図はロール、サービス、接続、依存の線を描かず、部品に `fulfils` の行を足し、`~~~` で 6 つずつ縦に積む
+- [x] 検証: 単体テスト (畳む、フェイルオーバーは畳まない、共通のドメイン、空のドメイン、畳んだメンバーの強い印と弱い印、`fulfils` の行、6 つずつ積む)。8 つの変異でそれぞれ落ちる。全サンプルで、一覧の単一障害点が描かれ印を持つ (畳んだメンバーは節点の行)。Cortex と Loki の図を描画して確かめた
+- [ ] 残り: 畳んだロールの線は、メンバーのどれかが持つ依存を合わせたもので、どのメンバーがどれに依存するか (ゾーンごとの NAT など) は描かない。どこにも置かない論理の部品を畳んだ節点は、リージョンの外に出る。サービスから外部の送り手への線 (Cortex の `Ingest --> Prometheus`)。ゾーンの並び順は Mermaid 任せ
 
 ## P6 プロファイルと組み込みプリセット
 

@@ -5,32 +5,32 @@ flowchart TB
     subgraph Az1["Az1<br/>1a"]
       PublicA{{"PublicA<br/>public (1a)"}}
       PrivateA{{"PrivateA<br/>private (1a)"}}
-      ApiA["ApiA<br/>API (1a)"]
-      W1["W1<br/>worker (1a)"]
-      DbA["DbA<br/>DB (1a)"]
+      ApiA["ApiA<br/>API (1a)<br/>fulfils ApiRole"]
+      W1["W1<br/>worker (1a)<br/>fulfils Workers"]
+      DbA["DbA<br/>DB (1a)<br/>fulfils Orders"]
     end
     subgraph Az2["Az2<br/>1c"]
       PublicC{{"PublicC<br/>public (1c)"}}
       PrivateC{{"PrivateC<br/>private (1c)"}}
-      ApiC["ApiC<br/>API (1c)"]
-      W2["W2<br/>worker (1c)"]
-      DbC["DbC<br/>DB (1c)"]
+      ApiC["ApiC<br/>API (1c)<br/>fulfils ApiRole"]
+      W2["W2<br/>worker (1c)<br/>fulfils Workers"]
+      DbC["DbC<br/>DB (1c)<br/>fulfils Orders"]
     end
     Vpc{{"Vpc<br/>shop VPC"}}
     Igw["Igw<br/>internet gateway"]
     Alb["Alb<br/>ALB"]
-    Queue["Queue<br/>ジョブのキュー"]
+    Queue["Queue<br/>ジョブのキュー<br/>fulfils Jobs"]
   end
   Internet{{"Internet<br/>インターネット"}}
-  ApiRole(["ApiRole<br/>api<br/>1 of 2"])
-  Workers(["Workers<br/>worker<br/>1 of 2"])
-  Jobs(["Jobs<br/>ジョブのキュー<br/>1 of 1"])
-  Orders(["Orders<br/>注文 DB<br/>1 of 2"])
-  ApiA --> ApiRole
-  ApiC --> ApiRole
-  W1 --> Workers
-  W2 --> Workers
-  Queue --> Jobs
-  DbA --> Orders
-  DbC --> Orders
+  PublicA ~~~ PrivateA
+  PrivateA ~~~ ApiA
+  ApiA ~~~ W1
+  W1 ~~~ DbA
+  PublicC ~~~ PrivateC
+  PrivateC ~~~ ApiC
+  ApiC ~~~ W2
+  W2 ~~~ DbC
+  Vpc ~~~ Igw
+  Igw ~~~ Alb
+  Alb ~~~ Queue
   classDef spof stroke:#c00,stroke-width:3px

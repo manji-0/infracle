@@ -182,11 +182,11 @@ fn spread_over_needs_replicas_and_a_ring_takes_no_failover_and_only_sync_replica
 }
 
 #[test]
-fn the_placement_view_says_how_many_copies_a_ring_needs() {
+fn the_architecture_view_says_how_many_copies_a_ring_needs() {
     let out = infracle(&[
         "diagram",
         "--view",
-        "placement",
+        "architecture",
         &sample("replicas/ring.infra"),
     ])
     .stdout;
