@@ -1,0 +1,108 @@
+# Cost (P26)
+
+<!-- constrained-by ./outage.md#total -->
+<!-- constrained-by ./variants.md#semantics -->
+<!-- derived-from ./metrics.md#metrics-out-of-scope -->
+
+This document defines `infracle cost`. It adds the monthly price of the parts to the expected monthly cost of downtime, and compares the totals of several models.
+
+## The question
+
+Redundancy costs money every month and saves money only when something fails. A second zone doubles the app servers but removes most of the downtime. Whether that pays depends on what an hour of downtime costs the business. `avail` tells you how much downtime each design has, but not whether removing it is worth its price. `cost` puts both in one unit and compares variants side by side.
+
+## Language additions
+
+| Field | On | Value | Meaning |
+|---|---|---|---|
+| `monthlyCost` | `Component`, `Link`, `Network` | number, 0 or more | What the part costs per month |
+| `downtimeCost` | `Service` | number, 0 or more | What one hour of the service being down costs |
+
+- Both are plain numbers. A model uses one currency, and `cost` never converts. Compare only models priced in the same currency.
+- Decimals are allowed (`0.5`). A negative number or a value that is not a number is `InvalidClause`.
+- A user `interface` can set a default, such as `monthlyCost = 120` on `interface AppVm extends Component`. Every declaration of that type then gets the price unless it writes its own. The built-in presets carry no prices, because a price depends on size, region, and contract.
+- No other command reads these fields.
+
+```text
+const App1: Component = { label: "app (1a)", type: "vm", estimate: 99.5, in: Az1,
+  fulfils: AppTier, monthlyCost: 140 }
+const Checkout: Service = { label: "checkout", slo: 99.9, requires: [AppTier],
+  downtimeCost: 2000 }
+```
+
+## Computation
+
+A month is 730 hours, one twelfth of the 8760-hour year in [outage.md](./outage.md#total).
+
+| Quantity | Formula |
+|---|---|
+| Infrastructure | `Σ monthlyCost` over every `Component`, `Link`, and priced `Network` in the model |
+| Downtime of service `S` | `U(S) × 730 × downtimeCost(S)` |
+| Total | Infrastructure `+ Σ_S` downtime of `S` |
+
+- `U(S)` is the unavailability on the `slo` line of `avail`: `(1 - availability) + failover term`, on the chosen `--basis`. A service without `slo` uses the same value.
+- A part shared by two services counts once, because infrastructure is summed over the model, not per service.
+- A role with `replicas` does not add members. Its members are declared components, and each is priced once.
+- Every value is an exact rational. The output rounds it to 2 decimal places.
+
+Under `--basis estimate`, the downtime figure is an expected cost. Under `--basis sla`, it is the cost if every part runs exactly at its contract floor. It is not an expectation, and it can be far above the expected cost.
+
+## Missing figures
+
+A missing price is never read as 0. Write `monthlyCost: 0` for a part that costs nothing.
+
+| Missing | Result |
+|---|---|
+| `monthlyCost` on a `Component` or `Link` | Infrastructure is `not decided (CostMissing: A, B)`, with the parts named |
+| `monthlyCost` on a `Network` | Nothing. A network without a price is not counted. Most providers do not bill a VPC or a subnet. A billed gateway is written as a component |
+| `downtimeCost` on a `Service` | That service's downtime is `not decided (CostMissing: S)` |
+| Availability or the failover term of `S` | That service's downtime is `not decided` with the same reason as `avail` |
+
+The total is `not decided` when infrastructure or any service's downtime is. Its reason lists every missing name in the model, parts first and then services.
+
+## Output
+
+```text
+infracle cost <path>... [--basis estimate|sla] [--bdd-nodes N]
+```
+
+Each `<path>` is a model, as for the other commands: a file or a `MODEL` directory. Variants written with `extends` ([variants.md](./variants.md)) are the usual input.
+
+```text
+bounds: exact availability by ROBDD (node cap 500000); basis estimate; failover term first order; a month is 730 h
+
+model samples/cost/shop.infra
+  infrastructure:          1610.00 per month
+    Db1                     400.00
+    Db2                     400.00
+    ...
+  downtime Checkout:         14.62 per month  (unavailability 0.00100%, 2000.00 per hour)
+  downtime Storefront:     not decided (CostMissing: Storefront)
+  total:                   not decided (CostMissing: Storefront)
+
+model samples/cost/shop-single-az.infra
+  ...
+
+compare                      infrastructure    downtime       total
+samples/cost/shop.infra             1610.00      not decided   not decided
+samples/cost/shop-single-az.infra    905.00       1180.24       2085.24
+```
+
+- The first line is the `bounds:` line, printed once.
+- Each model starts with `model <path>`, with the path as given. Its diagnostics follow, in the same form as `check`. A model with an error prints its diagnostics and nothing else, and its row in `compare` reads `error`.
+- The parts are listed by price, highest first, then by name. Networks without a price are left out.
+- The `compare` table appears only with two or more paths. Its rows follow the order of the paths.
+- Exit code: 1 if any model has an error, else 2 if any figure is `not decided`, else 0. `cost` has no verdict.
+
+## Limits
+
+- **No cost per incident.** Some outages cost a fixed amount each time (a support call, a refund). The outage count from [outage.md](./outage.md) could carry one, but it needs `mtbf` and `mttr` on every event, which most models lack.
+- **No cost of lost data.** `meetsRpo` computes the loss of a scenario, but scenarios have no frequency, so there is no expected loss per month.
+- **Usage is not modeled.** Transfer, requests, and storage that grow with traffic are written as the expected monthly figure on the part that bills them.
+- **Generated models.** `override` replaces a whole declaration ([variants.md](./variants.md#syntax)), so pricing a component from `generated.infra` means copying its declaration into `intent.infra`. Pricing by type through an `interface` default avoids this only when the generator already uses that type.
+
+## Verification
+
+- Hand-computed values. One VM with `estimate: 99.9`, `monthlyCost: 100`, and a service with `downtimeCost: 1000` gives downtime `0.001 × 730 × 1000 = 730.00` and a total of `830.00`. Two such VMs in two zones whose `estimate` is 99.9, with `needs: 1`, give `U = (1 - 0.999²)² = 0.000003996001`, downtime `2.92`, and a total of `202.92`.
+- The downtime uses the same `U` as the `slo` line. A test reads both from one model and checks `downtime = U × 730 × downtimeCost` as rationals.
+- Each missing-figure row of the table above has a test, including a model with no prices at all.
+- `samples/cost/` holds a two-zone shop and a single-zone variant. The single-zone variant costs less per month and loses more to downtime.
