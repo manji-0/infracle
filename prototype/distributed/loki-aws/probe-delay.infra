@@ -1,0 +1,10 @@
+extends "./intent.infra"
+
+// P24 probe: ingesters depend on the object store as soft for 2h (assumption: unflushed chunks
+// in memory and the WAL for about max_chunk_age). Expectations: expected.md L1-L4.
+override const IngA1: Pod = { label: "ingester-zone-a-0", in: ApNortheast1a, fulfils: [IngZoneA], requires: [soft(Store, 2h)] }
+override const IngA2: Pod = { label: "ingester-zone-a-1", in: ApNortheast1a, fulfils: [IngZoneA], requires: [soft(Store, 2h)] }
+override const IngC1: Pod = { label: "ingester-zone-c-0", in: ApNortheast1c, fulfils: [IngZoneC], requires: [soft(Store, 2h)] }
+override const IngC2: Pod = { label: "ingester-zone-c-1", in: ApNortheast1c, fulfils: [IngZoneC], requires: [soft(Store, 2h)] }
+override const IngD1: Pod = { label: "ingester-zone-d-0", in: ApNortheast1d, fulfils: [IngZoneD], requires: [soft(Store, 2h)] }
+override const IngD2: Pod = { label: "ingester-zone-d-1", in: ApNortheast1d, fulfils: [IngZoneD], requires: [soft(Store, 2h)] }

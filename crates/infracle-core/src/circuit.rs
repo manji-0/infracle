@@ -6,7 +6,8 @@
 
 use crate::check::Checked;
 use crate::ids::*;
-use crate::model::{Dep, Model, Node};
+use crate::model::{Dep, Hold, Model, Node};
+use crate::num::Ratio;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -122,6 +123,7 @@ impl Circuit {
             basis,
             arena: Arena::default(),
             roots: HashMap::new(),
+            later: HashMap::new(),
         };
         for n in model.nodes() {
             b.up(n);
@@ -424,17 +426,73 @@ struct Builder<'m> {
     basis: Basis,
     arena: Arena,
     roots: HashMap<Node, GateId>,
+    /// `X@t` for `t > 0`: the node with every event whose `maxRepair` is at most `t` hours
+    /// counted as up (docs/delayed.md).
+    later: HashMap<(Node, Ratio), GateId>,
 }
 
+/// When a node is read: at time 0, or `t` hours after every event failed.
+type At<'a> = Option<&'a Ratio>;
+
 impl Builder<'_> {
-    fn deps(&mut self, requires: &[Dep]) -> Vec<Edge> {
-        requires
-            .iter()
-            .map(|d| Edge {
-                gate: self.up(d.target.node()),
-                soft: d.soft,
-            })
-            .collect()
+    /// `soft(X, g)` is a soft edge to `X` and a hard edge to `X@g`; inside `X@t` a grace
+    /// reads `max(t, g)`.
+    fn deps(&mut self, requires: &[Dep], at: At) -> Vec<Edge> {
+        let mut out = Vec::new();
+        for d in requires {
+            let target = d.target.node();
+            let now = self.at(target, at);
+            match &d.hold {
+                Hold::Hard => out.push(Edge::hard(now)),
+                Hold::Soft => out.push(Edge {
+                    gate: now,
+                    soft: true,
+                }),
+                Hold::SoftFor(grace) => {
+                    let later = match at {
+                        Some(t) if t > grace => t,
+                        _ => grace,
+                    };
+                    let later = self.at(target, Some(later));
+                    out.push(Edge {
+                        gate: now,
+                        soft: true,
+                    });
+                    out.push(Edge::hard(later));
+                }
+            }
+        }
+        out
+    }
+
+    /// The event's gate, or a gate that is always up when the event is back by `at`. An event
+    /// a contract folds under `--basis sla` stands for its placement too, which its own
+    /// `maxRepair` does not bound: it is never back.
+    fn event(&mut self, b: Basic, at: At) -> GateId {
+        let folded = match b {
+            Basic::Component(c) => self.collapsed(Node::Component(c)),
+            Basic::Network(n) => self.collapsed(Node::Network(n)),
+            Basic::Link(l) => self.collapsed(Node::Link(l)),
+            Basic::Role(_) => true,
+            Basic::Domain(_) => false,
+        };
+        let back = |t: &Ratio| {
+            !folded
+                && self
+                    .model
+                    .basic_figures(b)
+                    .max_repair_hours
+                    .is_some_and(|r| &r <= t)
+        };
+        if at.is_some_and(back) {
+            self.arena.all(Vec::new())
+        } else {
+            self.arena.event(b)
+        }
+    }
+
+    fn up(&mut self, n: Node) -> GateId {
+        self.at(n, None)
     }
 
     /// Under `--basis sla` a component or role with an `sla` is one basic event: the contract
@@ -443,8 +501,12 @@ impl Builder<'_> {
         self.basis == Basis::Sla && covered_by_contract(self.model, n).is_some()
     }
 
-    fn up(&mut self, n: Node) -> GateId {
-        if let Some(&g) = self.roots.get(&n) {
+    fn at(&mut self, n: Node, at: At) -> GateId {
+        let memo = match at {
+            None => self.roots.get(&n),
+            Some(t) => self.later.get(&(n, t.clone())),
+        };
+        if let Some(&g) = memo {
             return g;
         }
         let model = self.model;
@@ -452,27 +514,27 @@ impl Builder<'_> {
         let gate = match n {
             Node::Domain(d) => {
                 let dom = model.domain(d);
-                let mut of = vec![self.arena.event(Basic::Domain(d))];
-                of.extend(dom.parents.iter().map(|&p| self.up(Node::Domain(p))));
+                let mut of = vec![self.event(Basic::Domain(d), at)];
+                of.extend(dom.parents.iter().map(|&p| self.at(Node::Domain(p), at)));
                 self.arena.all(of)
             }
             Node::Component(c) => {
                 let comp = model.component(c);
-                let mut of = vec![Edge::hard(self.arena.event(Basic::Component(c)))];
+                let mut of = vec![Edge::hard(self.event(Basic::Component(c), at))];
                 if !collapsed {
                     of.extend(
                         comp.placed
                             .iter()
-                            .map(|&d| Edge::hard(self.up(Node::Domain(d)))),
+                            .map(|&d| Edge::hard(self.at(Node::Domain(d), at))),
                     );
                 }
-                of.extend(self.deps(&comp.requires));
+                of.extend(self.deps(&comp.requires, at));
                 self.arena.and(of)
             }
             Node::Role(r) => {
                 let role = model.role(r);
                 let mut of = if collapsed {
-                    vec![Edge::hard(self.arena.event(Basic::Role(r)))]
+                    vec![Edge::hard(self.event(Basic::Role(r), at))]
                 } else {
                     // `check` leaves a failover role one member per unit and `k` its `needs`.
                     let quorum = model.quorum(r);
@@ -480,8 +542,10 @@ impl Builder<'_> {
                         .units
                         .iter()
                         .map(|unit| {
-                            let of: Vec<GateId> =
-                                unit.iter().map(|&c| self.up(Node::Component(c))).collect();
+                            let of: Vec<GateId> = unit
+                                .iter()
+                                .map(|&c| self.at(Node::Component(c), at))
+                                .collect();
                             match unit[..] {
                                 [_] => of[0],
                                 _ => self.arena.all(of),
@@ -492,8 +556,12 @@ impl Builder<'_> {
                     let spare = role
                         .degraded_below
                         .map_or(0, |d| d.members.saturating_sub(role.needs));
+                    // Read at `t`, a switchover no longer than `t` is over: only the count of
+                    // members is left (docs/delayed.md).
+                    let switched = at
+                        .is_some_and(|t| role.switchover_hours.as_ref().is_some_and(|sw| sw <= t));
                     let gate = match role.primaries.first() {
-                        Some(p) if role.failover => {
+                        Some(p) if role.failover && !switched => {
                             let primary = role
                                 .members
                                 .iter()
@@ -515,31 +583,31 @@ impl Builder<'_> {
                     };
                     vec![Edge::hard(gate)]
                 };
-                of.extend(self.deps(&role.requires));
+                of.extend(self.deps(&role.requires, at));
                 self.arena.and(of)
             }
             Node::Service(s) => {
-                let of = self.deps(&model.service(s).requires);
+                let of = self.deps(&model.service(s).requires, at);
                 self.arena.and(of)
             }
             Node::Network(n) => {
                 let net = model.network(n);
                 let mut of = Vec::new();
                 if net.has_event() {
-                    of.push(self.arena.event(Basic::Network(n)));
+                    of.push(self.event(Basic::Network(n), at));
                 }
                 if !collapsed {
-                    of.extend(net.placed.iter().map(|&d| self.up(Node::Domain(d))));
+                    of.extend(net.placed.iter().map(|&d| self.at(Node::Domain(d), at)));
                 }
                 // A contract covers the network's placement but not the network it is part of.
-                of.extend(net.part_of.map(|p| self.up(Node::Network(p))));
+                of.extend(net.part_of.map(|p| self.at(Node::Network(p), at)));
                 self.arena.all(of)
             }
             Node::Link(l) => {
                 let link = model.link(l);
-                let mut of = vec![self.arena.event(Basic::Link(l))];
+                let mut of = vec![self.event(Basic::Link(l), at)];
                 if !collapsed {
-                    of.extend(link.placed.iter().map(|&d| self.up(Node::Domain(d))));
+                    of.extend(link.placed.iter().map(|&d| self.at(Node::Domain(d), at)));
                 }
                 self.arena.all(of)
             }
@@ -551,7 +619,7 @@ impl Builder<'_> {
                     .paths
                     .iter()
                     .map(|path| {
-                        let of = path.elements().map(|e| self.up(e)).collect();
+                        let of = path.elements().map(|e| self.at(e, at)).collect();
                         self.arena.all(of)
                     })
                     .collect();
@@ -560,7 +628,10 @@ impl Builder<'_> {
             Node::Scenario(_) => unreachable!("scenarios have no gate"),
             Node::Firewall(_) => unreachable!("firewalls have no gate"),
         };
-        self.roots.insert(n, gate);
+        match at {
+            None => self.roots.insert(n, gate),
+            Some(t) => self.later.insert((n, t.clone()), gate),
+        };
         gate
     }
 }

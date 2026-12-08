@@ -372,7 +372,7 @@ P13 より前は、最小カットセットを大きさの昇順の総当たり 
 <!-- derived-from ../../docs/rto.md#判定 -->
 <!-- derived-from ../../docs/roadmap.md#f4-rto-の単調性と判定の正しさの証明 -->
 
-[`Infracle/Recovery.lean`](./Infracle/Recovery.lean) は、`crates/infracle-core/src/recovery.rs` の `Solver::solve` が計算する復旧時刻 `T` を、表の行ごとに写した定義です。ほかのファイルに依存しません。名前は `Infracle.Recovery.` を省いて書きます。
+[`Infracle/Recovery.lean`](./Infracle/Recovery.lean) は、`crates/infracle-core/src/recovery.rs` の `Solver::solve` が計算する復旧時刻 `T` を、表の行ごとに写した定義です。猶予のある依存 `soft(X, g)` の行 (P24、[delayed.md](../../docs/delayed.md)) は写していません。ほかのファイルに依存しません。名前は `Infracle.Recovery.` を省いて書きます。
 
 ### 定義と Rust の対応
 

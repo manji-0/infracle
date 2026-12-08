@@ -182,15 +182,12 @@ fn dep_edges(model: &Model, from: &str, deps: &[Dep], out: &mut Vec<Edge>) {
             Target::Role(r) => &model.role(r).name,
             Target::Flow(f) => &model.flow(f).name,
         };
+        let (arrow, label) = crate::dep_arrow(dep);
         out.push(Edge {
             from: from.to_string(),
             to: to.clone(),
-            arrow: if dep.soft {
-                Arrow::DottedArrow
-            } else {
-                Arrow::Arrow
-            },
-            label: dep.soft.then(|| "soft".to_string()),
+            arrow,
+            label,
             spof: false,
         });
     }

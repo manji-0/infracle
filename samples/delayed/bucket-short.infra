@@ -1,0 +1,7 @@
+// expect: survives(Ingest, LoseBucket) met; meetsRto(Ingest, LoseBucket) met
+// compactor.infra, asking about bucket outages that end within 30m: shorter than the ingesters'
+// 2h buffer, so Ingest only degrades (docs/delayed.md).
+module demo.delayed_short
+extends "./compactor.infra"
+
+override const Bucket: Component = { label: "bucket", type: "s3", in: Region1, mtbf: 4380h, mttr: 20m, maxRepair: 30m, fulfils: Store }

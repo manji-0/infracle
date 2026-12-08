@@ -593,7 +593,7 @@ impl<'m> Analysis<'m> {
     fn failover_rows(&self, s: ServiceId, p: Prob) -> Result<Vec<FailoverRow>, NotDecided> {
         let c = &self.circuit;
         let root = c.root(Node::Service(s));
-        let roles: Vec<(RoleId, GateId, Ratio)> = c
+        let found: Vec<(RoleId, GateId, Ratio)> = c
             .reach(root, Mode::Core)
             .into_iter()
             .filter_map(|g| match c.gate(g) {
@@ -607,6 +607,17 @@ impl<'m> Analysis<'m> {
                 _ => None,
             })
             .collect();
+        // A role reached also through a grace has a second gate, a copy with fewer events
+        // (docs/delayed.md). Its switchovers are one set: keep the gate with the most events.
+        let events = |g: GateId| c.support(g, Mode::Core).len();
+        let mut roles: Vec<(RoleId, GateId, Ratio)> = Vec::new();
+        for (role, gate, switchover) in found {
+            match roles.iter_mut().find(|(r, _, _)| *r == role) {
+                Some(kept) if events(gate) > events(kept.1) => kept.1 = gate,
+                Some(_) => {}
+                None => roles.push((role, gate, switchover)),
+            }
+        }
         if roles.is_empty() {
             return Ok(Vec::new());
         }

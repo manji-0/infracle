@@ -1,0 +1,35 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: Bucket (Query), Region1 (Ingest, Query)
+  %% single points of failure of required flows only: none
+  subgraph Region1["Region1<br/>region<br/>SPOF"]
+    subgraph ZoneA["ZoneA<br/>zone a"]
+      QuerierA["QuerierA<br/>querier a"]
+      IngesterA["IngesterA<br/>ingester a"]
+    end
+    subgraph ZoneB["ZoneB<br/>zone b"]
+      QuerierB["QuerierB<br/>querier b"]
+      IngesterB["IngesterB<br/>ingester b"]
+    end
+    Bucket["Bucket<br/>bucket<br/>SPOF"]
+  end
+  Compactor["Compactor<br/>compactor"]
+  Query[["Query<br/>Query"]]
+  Ingest[["Ingest<br/>Ingest"]]
+  QuerierA --> Bucket
+  QuerierA -.->|"soft 60m"| Compactor
+  QuerierB --> Bucket
+  QuerierB -.->|"soft 60m"| Compactor
+  Compactor --> Bucket
+  IngesterA -.->|"soft 2h"| Bucket
+  IngesterB -.->|"soft 2h"| Bucket
+  Query --> QuerierA
+  Query --> QuerierB
+  Ingest --> IngesterA
+  Ingest --> IngesterB
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Query,Ingest service
+  class Bucket spof
+  style Region1 stroke:#d1242f,stroke-width:3px

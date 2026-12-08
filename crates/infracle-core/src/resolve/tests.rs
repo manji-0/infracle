@@ -193,11 +193,16 @@ const Gone: Scenario = { label: "g", fails: [Az1], destroys: [Far, Db1] }
     assert_eq!(model.role(db).primaries, [ComponentId(0)]);
     assert_eq!(model.role(data).backups, [nas]);
     let dep = &model.component(far).requires[0];
-    assert!(dep.soft && dep.target == Target::Role(net));
+    assert!(dep.soft() && dep.target == Target::Role(net));
     let Node::Role(needy) = id("Needy") else {
         panic!()
     };
-    let softs: Vec<_> = model.role(needy).requires.iter().map(|d| d.soft).collect();
+    let softs: Vec<_> = model
+        .role(needy)
+        .requires
+        .iter()
+        .map(|d| d.soft())
+        .collect();
     assert_eq!(softs, [false, true]);
     let Node::Scenario(gone) = id("Gone") else {
         panic!()

@@ -1,0 +1,51 @@
+// expect: survives(Query, LoseCompactor) met; survives(Query, LoseCompactor).fullyUp() unmet; survives(Ingest, LoseBucket) unmet; survives(Query, LoseZoneA) met; tolerates(Query, 1).over("zone") met; meetsRto(Query, LoseCompactor) met; meetsRto(Ingest, LoseBucket) notdecided
+// Dependencies that hurt only after a while (docs/delayed.md). The figures are illustrative.
+//
+// - The queriers read an index the compactor keeps fresh. Queries fail once the index is more than
+//   1h old: `soft(Compaction, 1h)`. The compactor pod is back within 10m (`maxRepair`), so losing it
+//   degrades Query and never stops it. It is no single point of failure.
+// - The ingesters buffer pushes on disk while the bucket is down, for about 2h:
+//   `soft(Store, 2h)`. The bucket is a managed service with no repair bound, so losing it counts
+//   as an outage longer than 2h, and Ingest goes down. bucket-short.infra asks about a 30m outage.
+module demo.delayed
+
+const Region1: Region = { label: "region", mtbf: 87600h, mttr: 4h }
+const ZoneA: Zone = { label: "zone a", mtbf: 8760h, mttr: 2h, in: Region1 }
+const ZoneB: Zone = { label: "zone b", mtbf: 8760h, mttr: 2h, in: Region1 }
+
+interface Pod extends Component {
+  type = "container"
+  mtbf = 720h
+  mttr = 5m
+  maxRepair = 10m
+}
+
+const QuerierA: Pod = { label: "querier a", in: ZoneA, fulfils: Queriers, requires: [Store, soft(Compaction, 1h)] }
+const QuerierB: Pod = { label: "querier b", in: ZoneB, fulfils: Queriers, requires: [Store, soft(Compaction, 1h)] }
+const Queriers: Role = { label: "queriers", needs: 1 }
+
+// A singleton that is rescheduled to any live zone: placed in no zone.
+const Compactor: Pod = { label: "compactor", scope: "global", fulfils: Compaction, requires: Store }
+const Compaction: Role = { label: "compactor", needs: 1 }
+
+const IngesterA: Pod = { label: "ingester a", in: ZoneA, fulfils: Ingesters, requires: soft(Store, 2h) }
+const IngesterB: Pod = { label: "ingester b", in: ZoneB, fulfils: Ingesters, requires: soft(Store, 2h) }
+const Ingesters: Role = { label: "ingesters", needs: 1 }
+
+const Bucket: Component = { label: "bucket", type: "s3", in: Region1, mtbf: 4380h, mttr: 20m, fulfils: Store }
+const Store: Role = { label: "object store", needs: 1 }
+
+const Query: Service = { label: "Query", slo: 99.9, rto: 30m, requires: Queriers }
+const Ingest: Service = { label: "Ingest", slo: 99.9, rto: 30m, requires: Ingesters }
+
+const LoseCompactor: Scenario = { label: "lose the compactor", fails: Compactor }
+const LoseBucket: Scenario = { label: "lose the bucket", fails: Bucket }
+const LoseZoneA: Scenario = { label: "lose zone a", fails: ZoneA }
+
+survives(Query, LoseCompactor)
+survives(Query, LoseCompactor).fullyUp()
+survives(Ingest, LoseBucket)
+survives(Query, LoseZoneA)
+tolerates(Query, 1).over("zone")
+meetsRto(Query, LoseCompactor)
+meetsRto(Ingest, LoseBucket)

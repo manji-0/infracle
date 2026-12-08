@@ -63,7 +63,7 @@ rdra-ish と同じく、ノードの型はそれを読む出力があるとき�
 | `mtbf`, `mttr` | `Domain`, `Component` | 平均故障間隔と平均復旧時間。`estimate` がなければ `mtbf / (mtbf + mttr)` を稼働確率にする。フェイルオーバー項は、稼働中の故障率 `1 / mtbf` から切り替えの頻度を求める |
 | `needs` | `Role` | 稼働に必要なメンバー数 k |
 | `mode`, `switchover` | `Role` | `mode: "failover"` のとき、プライマリの故障ごとに `switchover` の停止が起きる |
-| `maxRepair` | `Domain`, `Component` | 故障してから稼働に戻るまでの時間の上限。`mttr` とは別で、`meetsRto` だけが読む |
+| `maxRepair` | `Domain`, `Component` | 故障してから稼働に戻るまでの時間の上限。`mttr` とは別で、`meetsRto` と猶予のある依存 ([delayed.md](./delayed.md)) が読む |
 | `slo`, `window` | `Service` | 目標稼働率と計測期間 |
 | `rto` | `Service` | 復旧時間の目標。`meetsRto` が比べる |
 
@@ -75,7 +75,7 @@ rdra-ish と同じく、ノードの型はそれを読む出力があるとき�
 |---|---|---|
 | `in` | `Domain`、`Component` | 並びのドメインに含まれる、または置かれる。複数書くと、すべてが稼働していることが要る |
 | `fulfils` | `Component` | 並びのロールのメンバー。名前を `primary(...)` で包むと、フェイルオーバーの現用系を示す |
-| `requires` | `Component`、`Role`、`Service` | 並びのロールが稼働しないと稼働しない。名前を `soft(...)` で包むと、縮退だけを起こす依存 |
+| `requires` | `Component`、`Role`、`Service` | 並びのロールが稼働しないと稼働しない。名前を `soft(...)` で包むと、縮退だけを起こす依存。`soft(X, 1h)` は 1h より長く止まると止める依存 ([delayed.md](./delayed.md)) |
 | `fails` | `Scenario` | 並びの基本事象がシナリオで故障する |
 
 アサーションは検査の形で書きます。

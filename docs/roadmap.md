@@ -40,6 +40,7 @@
 | P21 | ロードバランサーの入口と転送先への依存 | S2a, S2b, P20 | `crates/infracle-core/src/terraform/`, `docs/terraform.md`, `samples/terraform*/` |
 | P22 | 複製のリング (`replicas`、`spreadOver`) | P4, F3 | `crates/infracle-core/`, `crates/infracle-emit/`, `docs/replicas.md`, `docs/language-reference.md`, `samples/replicas/` |
 | P23 | 複製のリングのデータ損失 (`replicas` と `replication: "sync"`) | P10, P22 | `crates/infracle-core/src/loss.rs`, `crates/infracle-core/src/recovery.rs`, `docs/replicas.md`, `docs/rpo.md`, `samples/replicas/` |
+| P24 | 時間をおいて効く依存 (`soft(X, 1h)`) | P4, P9 | `crates/infracle-core/src/circuit.rs`, `crates/infracle-core/src/recovery.rs`, `crates/infracle-syntax/`, `docs/delayed.md`, `docs/language-reference.md`, `samples/delayed/` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -265,6 +266,18 @@ Loki と Cortex の実験で、書き出し前のデータの損失は書けま�
 - [x] 変更: `replicas` のロールに `replication: "sync"` を許す。`loss.rs` の `role_rule` に、データを失った単位を数える 2 つの行 (`QuorumKept`、`QuorumLost`)。データを失ったリングは復元を待たない (`recovery.rs` の `lost`)。サンプル `samples/replicas/ring-rpo.infra`
 - [x] 検証: `prototype/distributed/*/probe-rpo-replicas.infra` が `expected.md` の 8 行と、Loki で足した 2 つ (別ゾーンの 2 台のディスク、同じゾーンの 2 台) を再現した。`rpo.rs` が乱数のリングの損失を、複製の置き方と確認の組の数え上げと照らし、壊すものを増やしても損失が下がらないことを確かめる。`cross_check.rs` の模擬は、データを持つリングが復元を待たないことを独立に数える。`needs` を `replicas` に置き換える変異と、リングに復元を待たせる変異で、それぞれ落ちる
 - [ ] 残り: 書き込みの確認がクォーラムより少ない構成は、`needs` の書き方しだいで損失が小さく出る。バックアップを失っても、リングの損失は 0 (書き出し済みのデータはバックアップのロールとして書く)
+
+## P24 時間をおいて効く依存
+
+<!-- constrained-by ./delayed.md -->
+
+Loki と Cortex の実験で、compactor やオブジェクトストレージへの書き出しのように、止まってしばらくしてから効く依存は書けませんでした。`soft` ではいつまでも `degraded` で、hard では数分の再起動も停止に数えました。
+
+- [x] 準備: 実験の `expected.md` に、検査の前に期待を書いてある (Cortex D1〜D9、Loki L1〜L4)。これを照合の相手にする
+- [x] 設計: [delayed.md](./delayed.md)
+- [x] 変更: `requires` の `soft(X, g)`。`Dep` の `Hold` (hard、soft、猶予つき soft)。回路は `X` への soft の辺と `X@g` への hard の辺を作り、`X@g` は `maxRepair` が `g` 以下の事象を稼働とみなした写し (`circuit.rs` の `Builder::at`)。新しいゲートはない。`meetsRto` は `T(X) > g` のときだけ `T(X)` を数える。図は `soft 1h` の点線。サンプル `samples/delayed/`
+- [x] 検証: `prototype/distributed/*/probe-delay*.infra` が Cortex の 9 行と Loki の 4 行を再現した (Query の想定停止 46.2 分は soft の値と同じ、GCS への猶予は hard と同じ値)。`cross_check.rs` の時間刻みの模擬が、回路の `down` と「どこかの時刻で止まる」の一致 (12000 件)、復旧時間の一致を確かめる。`crates/infracle-cli/tests/delayed.rs` が、フェイルオーバー (切り替えが猶予の中なら項が 0、hard と両方なら 1 回)、`--basis sla` (畳んだ事象は猶予で隠れない)、`meetsRpo` を確かめる。時相の照合 (`recovers` と `tolerates`) のモデルにも猶予を入れた。猶予を hard と読む変異、境界を `<` にする変異、入れ子の猶予の時刻を外す変異、復旧時間で猶予を hard と読む変異と境界の変異で、それぞれ落ちる
+- [ ] 残り: 停止の長さをシナリオごとに書けない (変種で `maxRepair` を上書きする)。猶予以下の故障の重なりは数えない (楽観的な一次近似)。猶予は故障の時刻 0 から数えるので、入れ子の猶予は悲観的。上限を超える故障は全体を数える (停止 1 回につき最大 `g` 多い)。再スケジュールされるポッドの置き場所 (7c) は書けない
 
 ## P6 プロファイルと組み込みプリセット
 

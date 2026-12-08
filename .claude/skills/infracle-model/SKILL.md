@@ -36,6 +36,7 @@ infracle は、システムの構成を `.infra` のモデルに書き、可用�
 - 関係は主語の項目に書きます (`fulfils: primary(Database)`、`requires: [Database, soft(Cache)]`)。
 - 名前の前方参照はできます。
 - 複製のリングは `replicas` で書きます。「複製 3 つのうち 2 つに書ければよい」は `replicas: 3, needs: 2` で、ゾーンごとに 1 つずつ置くなら `spreadOver: "zone"` を足します。`replicas` なしの `needs: 2` は「メンバーのうち 2 台」なので、別々のゾーンの 2 台を失っても稼働と出ます。警告は出ません (`docs/replicas.md`)。書き出し前のデータの損失を見るなら `replication: "sync"` を足し、書き出し先 (S3 など) に `backsUp` と `backupInterval` (書き出しの間隔) を書きます。
+- 止まってしばらくしてから効く依存は `soft(X, 1h)` で書きます (compactor のインデックスの鮮度、ディスクが埋まるまでのオブジェクトストレージへの書き出し)。`X` が止まると縮退、1h より長く止まると停止です。止まった長さは事象の `maxRepair` で決まり、`maxRepair` のない事象 (ゾーン、マネージドサービス) は長い停止に数えます。`soft(X)` で書くとずっと縮退のまま、hard で書くと数分の再起動も停止に数えます (`docs/delayed.md`)。
 
 型、項目、関係の全体は `docs/language-reference.md` にあります。書いていて迷ったら、その節を読みます。AWS、GCP、Cloudflare の既定値の型は `infracle presets` で見られます。
 

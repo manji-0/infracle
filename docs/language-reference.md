@@ -57,7 +57,7 @@
 | `estimate` | 百分率 | 稼働確率の見積もり。`--basis estimate` の入力 | なし |
 | `mtbf` | 時間 | 平均故障間隔。0 より大きい | なし |
 | `mttr` | 時間 | 平均復旧時間。0 以上。稼働率の計算に使う | なし |
-| `maxRepair` | 時間 | 故障してから稼働に戻るまでの時間の上限。0 以上。`meetsRto` だけが読む。自分で修理を約束できない事象 (クラウドのゾーン、マネージドサービス) には書かない | なし |
+| `maxRepair` | 時間 | 故障してから稼働に戻るまでの時間の上限。0 以上。`meetsRto` と、猶予のある依存 `soft(X, g)` が読む ([delayed.md](./delayed.md))。自分で修理を約束できない事象 (クラウドのゾーン、マネージドサービス) には書かない | なし |
 | `needs` | 1 以上の整数 | 稼働に必要なメンバー数。`mode: "failover"` のロールでは 1 でなければならない。`replicas` のあるロールでは、1 つのデータの複製のうち稼働に必要な数 | 1 |
 | `degradedBelow` | 1 以上の整数 | 稼働しているメンバーがこの台数未満なら、`needs` を満たしていてもロールを `degraded` とする。`mode: "failover"` のロールにも書ける。`replicas` のあるロールでは、どのデータもこの数の複製が稼働していなければ `degraded`。`needs` 以上でなければならず (`DegradedBelowUnderNeeds`)、メンバー数 (`replicas` のあるロールでは `replicas`) を超えるとロールは決して `up` にならない (`DegradedBelowUnreachable`)。判定は変わらず、`survives` のレベルと `avail` の `fully up` が変わる。計算は [degraded.md](./degraded.md#言語への追加)。`--basis sla` で `sla` を持つロールは 1 つの事象に畳まれるので読まれない (`DegradedBelowUnderSla`) | `needs` |
 | `replicas` | 1 以上の整数 | ロールの 1 つのデータ (ストリーム、系列、行) を、この数のメンバーに複製する。書くと `needs` と `degradedBelow` は複製の数を数える。`replicas` を超える `needs` と、複製を置く単位が `replicas` に満たないロールは `RoleUnderfilled`。`mode: "failover"` とは書けない (`InvalidClause`)。`replication` は `"sync"` だけ書ける。稼働の条件は [replicas.md](./replicas.md#稼働の条件)、データの損失は [replicas.md](./replicas.md#データの損失) | なし |
@@ -230,7 +230,7 @@ delete meetsRto(Checkout, LoseApps)
 | `in` | `Domain` (`Region`、`Zone` を含む) | ドメインの並び | 並びのドメインに含まれる。複数書くと、すべてが稼働していることが要る |
 | `in` | `Component` | ドメインの並び | コンポーネントはドメインに置かれる。複数書くと、すべてが稼働していることが要る |
 | `fulfils` | `Component` | ロールの並び。名前を `primary(...)` で包める | コンポーネントはロールのメンバー |
-| `requires` | `Component`、`Role`、`Service` | ロールか接続の並び。名前を `soft(...)` で包める | 主語は並びのロールと接続が稼働しないと稼働しない。接続も `soft(...)` で包める |
+| `requires` | `Component`、`Role`、`Service` | ロールか接続の並び。名前を `soft(...)` で包める。`soft(X, 1h)` のように猶予を付けられる | 主語は並びのロールと接続が稼働しないと稼働しない。接続も `soft(...)` で包める |
 | `in` | `Network`、`Link` | ドメインの並び | 置かれたドメイン。`Component` の `in` と同じ |
 | `partOf` | `Network` | ネットワーク 1 つ | 親のネットワーク。親が止まると止まる。親を共有するネットワークどうしは、ローカル経路で届く。循環すると `PartOfCycle` |
 | `attaches` | `Component` | ネットワークの並び | コンポーネントがそのネットワークで送り、受ける。接続の端点と、経路のホップになるコンポーネントに要る |
@@ -254,7 +254,8 @@ const Checkout: Service = { label: "注文確定", requires: [Resolve, Ingress, 
 const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }
 ```
 
-- 名前は関数の形の語で包めます。`fulfils: primary(Database)` はそのコンポーネントを `Database` の現用系にし、`requires: [Database, soft(Session)]` は依存が止まっても主語が止まらず縮退するようにします。包める語は、`fulfils` では `primary`、`requires` では `soft` だけです。ほかの語は `InvalidClause` です。`requires` は、ロールのほかに接続 (`Flow`) も書けます。`soft(...)` で包んでもかまいません。
+- 名前は関数の形の語で包めます。`fulfils: primary(Database)` はそのコンポーネントを `Database` の現用系にし、`requires: [Database, soft(Session)]` は依存が止まっても主語が止まらず縮退するようにします。包める語は、`fulfils` では `primary`、`requires` では `soft` だけです。ほかの語は `InvalidClause` です。
+- `soft(X, 1h)` は、`X` が止まると主語を縮退させ、`X` が 1h より長く止まったままなら主語を止めます。止まった長さは各事象の `maxRepair` で決め、`maxRepair` のない事象は戻らないとみなします。猶予は 0 より大きい時間 1 つで、ほかの形と、`primary` に付けた猶予は `InvalidClause` です。意味と検査ごとの読み方は [delayed.md](./delayed.md) です。`requires` は、ロールのほかに接続 (`Flow`) も書けます。`soft(...)` で包んでもかまいません。
 - 並び `[A, B]` を書けるのは関係の項目だけです。値の項目に並びを書くと `InvalidClause` です。関係の項目に文字列や数値を書いても `InvalidClause` です。
 - 同じ項目を 2 回書くと `InvalidClause` です。並びにまとめます。同じ並びに同じ名前を 2 回書くと、2 つ目の名前の位置で `InvalidClause` です。項目と項目のあいだの `,` を忘れると `Syntax` です。
 - 並びの名前は、ほかの宣言と同じく、前方参照も別ファイルへの参照もできます。名前がなければ `UnknownReference`、ノードの種類が違えば `WrongKind` で、どちらも並びのその名前の位置で報告します。型の名前を指定する制約 (`in: Zone`) があるときは、参照先の型が合わなければ `TypeMismatch` で、これも並びのその名前の位置で報告します。
@@ -424,7 +425,7 @@ tolerates(Api, 1).over("zone").fullyUp()
 | `link` | 自身、`in` のドメインのうち最大 |
 | `flow` | 道ごとの `T` のうち最小。道の `T` は、道の要素 (通るネットワーク、ローカル経路の共通の祖先、ホップ) の `T` の最大 |
 
-- soft 依存は数えません。縮退して動いていれば、戻ったとみなします。
+- soft 依存は数えません。縮退して動いていれば、戻ったとみなします。猶予のある依存 `soft(X, g)` は、`T(X) > g` のときだけ `T(X)` を数えます ([delayed.md](./delayed.md#検査))。
 - `replication` を持つロールのデータを持つメンバーがすべて `destroys` で失われると、そのロールのメンバーの `T` は、`max(T, 復元の時刻)` になります。復元の時刻は、失われていないバックアップ `B` の `T(B) + maxRestore(B)` のうち最小で、バックアップがなければ戻りません。データが残るメンバーが 1 つでもあれば、変わりません。詳細は [rto.md](./rto.md#データを失ったあとの復旧) です。
 - シナリオが `corrupts` するロールのメンバーの `T` も、`max(T, 復元の時刻)` になります。データが残るメンバーがあっても同じです。破損は複製を通ってすべてのメンバーに伝わるからです。復元の時刻の最小を取るバックアップは、使えるものだけです。使えるとは、`destroys` で失われておらず、`retention >= backupInterval + maxDetection` を満たすことです。時刻 0 は破損に気づいた時刻なので、気づくまでの時間は復旧時間に入りません。使えるバックアップがなければ戻りません。詳細は [corruption.md](./corruption.md#復旧時刻の計算) です。
 - 構造は `estimate` 基底のものを読みます。`--basis` に関係せず、`VacuousUnderSla` も起きません。

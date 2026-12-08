@@ -1,0 +1,17 @@
+extends "./intent.infra"
+// P24 probe: the compactor dependency as soft for 1h (max_stale_period, C3/C4), the ingesters'
+// GCS dependency as soft for 4h (assumption: disks hold about 4h). Expectations: expected.md D1-D9.
+override const Compactor: Pod = { label: "compactor (any zone)", scope: "global", maxRepair: 10m, fulfils: [Compaction], requires: [BlocksStore] }
+override const QuerierA0: Pod = { label: "querier-a-0", in: ZoneA, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction, 1h)] }
+override const QuerierA1: Pod = { label: "querier-a-1", in: ZoneA, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction, 1h)] }
+override const QuerierB0: Pod = { label: "querier-b-0", in: ZoneB, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction, 1h)] }
+override const QuerierB1: Pod = { label: "querier-b-1", in: ZoneB, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction, 1h)] }
+override const QuerierC0: Pod = { label: "querier-c-0", in: ZoneC, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction, 1h)] }
+override const QuerierC1: Pod = { label: "querier-c-1", in: ZoneC, fulfils: [Queriers], requires: [IngQuorum, SgReplicas, ConsulQuorum, BlocksStore, soft(MetadataCache), soft(Compaction, 1h)] }
+override const IngA0: Pod = { label: "ingester-a-0", in: ZoneA, fulfils: [IngSetA], requires: [soft(BlocksStore, 4h)] }
+override const IngA1: Pod = { label: "ingester-a-1", in: ZoneA, fulfils: [IngSetA], requires: [soft(BlocksStore, 4h)] }
+override const IngB0: Pod = { label: "ingester-b-0", in: ZoneB, fulfils: [IngSetB], requires: [soft(BlocksStore, 4h)] }
+override const IngB1: Pod = { label: "ingester-b-1", in: ZoneB, fulfils: [IngSetB], requires: [soft(BlocksStore, 4h)] }
+override const IngC0: Pod = { label: "ingester-c-0", in: ZoneC, fulfils: [IngSetC], requires: [soft(BlocksStore, 4h)] }
+override const IngC1: Pod = { label: "ingester-c-1", in: ZoneC, fulfils: [IngSetC], requires: [soft(BlocksStore, 4h)] }
+

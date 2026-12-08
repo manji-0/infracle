@@ -1,0 +1,5 @@
+extends "./probe-delay.infra"
+
+// D4: GCS with a 30m repair bound, shorter than the ingesters' 4h grace.
+override const GcsBlocks: GcsStandardRegional = { label: "GCS cortex-blocks (regional)", in: AsiaNortheast1, estimate: 99.9, maxRepair: 30m,
+  terraform: "google_storage_bucket.blocks", fulfils: [BlocksStore] }

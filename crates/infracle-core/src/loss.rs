@@ -115,7 +115,7 @@ fn reachable_roles(model: &Model, service: ServiceId) -> BTreeSet<RoleId> {
 
 fn hard(deps: &[crate::model::Dep]) -> Vec<RoleId> {
     deps.iter()
-        .filter(|d| !d.soft)
+        .filter(|d| !d.soft())
         .filter_map(|d| d.target.role())
         .collect()
 }

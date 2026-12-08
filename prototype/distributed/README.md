@@ -44,6 +44,8 @@
 
 - **書き出し前のデータの損失 (P23、[replicas.md のデータの損失](../../docs/replicas.md#データの損失)):** `replicas` のロールに `replication: "sync"` を書けるようになりました。`loki-aws/probe-rpo-replicas.infra` (6 つ) と `cortex-gcp/probe-rpo-replicas.infra` (4 つ) の損失は、`expected.md` のデータ損失の表の 8 行と同じです。Loki で足した 2 つも期待どおりで、別ゾーンの 2 台のディスクの喪失は書き出しの間隔 (2h)、同じゾーンの 2 台は 0 と出ます。
 
+- **時間をおいて効く依存 (P24、[delayed.md](../../docs/delayed.md)):** `requires` に `soft(X, 1h)` を書けるようになりました。`X` が止まると縮退し、`maxRepair` から見て 1h より長く止まると止まります。`cortex-gcp/probe-delay*.infra` は `expected.md` の D1〜D9 を、`loki-aws/probe-delay*.infra` は L1〜L4 を再現しました。compactor (`maxRepair: 10m`) は Query を縮退させるだけで、カットセットに入らず、Query の想定停止は soft のときと同じ 46.2 分です。`maxRepair` のない GCS と S3 への猶予は、hard と同じ判定と稼働率になります。短い停止を問うときは、`maxRepair` を上書きした変種 (`probe-delay-gcs30m.infra`、`probe-delay-s3-30m.infra`) で問います。compactor は `scope: "global"` に置きました。ゾーンに置くと、ゾーンの喪失が長い停止に数えられます (行 7c のずれ)。 Cortex の `survives(Alerting, S5LoseGcsBlocks)` は、intent の `met [up]` から `unmet [down]` に変わりました。ingester のポッドに付けた猶予は、書き込みだけでなく ruler が読む側も止めるからです。1 つの部品に `requires` の並びが 1 つしかないずれ (Loki の 4) と同じ形です。
+
 ## 確かめたこと
 
 主な指摘は、メインのセッションで再現しました。

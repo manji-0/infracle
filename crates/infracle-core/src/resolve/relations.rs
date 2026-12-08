@@ -2,14 +2,18 @@ use super::Resolver;
 use crate::diag::Code;
 use crate::ids::*;
 use crate::model::*;
+use crate::num::{parse_hours, Ratio};
 use crate::types::{Constraint, Root, Shape};
 use infracle_syntax::{Arg, Const, Ident, Span, Value, ValueKind};
+use num_traits::Zero;
 use std::collections::HashSet;
 
 /// One name in a relation field, with the word that wraps it (`primary(Db)`, `soft(Net)`).
 struct RelItem {
     name: Ident,
     word: Option<Ident>,
+    /// The grace of `soft(X, 1h)`, in hours (docs/delayed.md).
+    grace: Option<Ratio>,
     span: Span,
 }
 
@@ -254,20 +258,38 @@ impl Resolver {
                         span: v.span,
                     },
                     word: None,
+                    grace: None,
                     span: v.span,
                 }),
                 ValueKind::Call(p)
                     if p.chain.is_empty()
-                        && p.call.args.len() == 1
-                        && matches!(p.call.args[0], Arg::Ident(_))
+                        && matches!(p.call.args.first(), Some(Arg::Ident(_)))
                         && Some(p.call.name.name.as_str()) == word =>
                 {
-                    let Arg::Ident(target) = &p.call.args[0] else {
+                    let Some(Arg::Ident(target)) = p.call.args.first() else {
                         unreachable!()
                     };
+                    let grace = match &p.call.args[1..] {
+                        [] => None,
+                        [Arg::Dur { text, .. }] if word == Some("soft") => {
+                            parse_hours(text).filter(|h| !h.is_zero())
+                        }
+                        _ => None,
+                    };
+                    if p.call.args.len() > 1 && grace.is_none() {
+                        let w = &p.call.name.name;
+                        let message = if w == "soft" {
+                            format!("`{w}` takes a name and at most one duration greater than 0, as in `{w}(Name, 1h)`")
+                        } else {
+                            format!("`{w}` takes one name, as in `{w}(Name)`")
+                        };
+                        self.err(Code::InvalidClause, v.span, message);
+                        continue;
+                    }
                     out.push(RelItem {
                         name: target.clone(),
                         word: Some(p.call.name.clone()),
+                        grace,
                         span: v.span,
                     });
                 }
@@ -374,9 +396,14 @@ impl Resolver {
                         Node::Flow(f) => Target::Flow(f),
                         _ => continue,
                     };
+                    let hold = match (&item.word, &item.grace) {
+                        (None, _) => Hold::Hard,
+                        (Some(_), None) => Hold::Soft,
+                        (Some(_), Some(g)) => Hold::SoftFor(g.clone()),
+                    };
                     let dep = Dep {
                         target,
-                        soft: item.word.is_some(),
+                        hold,
                         span: item.span,
                     };
                     match subject {

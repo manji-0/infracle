@@ -48,7 +48,7 @@
 
 回路は、基底ごとに 1 つ作ります。読み方は評価のときに `Mode` で選びます (Lean の `Mode.core` と `Mode.full`)。
 
-- `And` の辺は soft かどうかを持ちます。`AtLeast` と `Failover` は余裕の台数 `spare` を持ちます。`spare` は、ロールの `degradedBelow: m` から `m - needs` として決まり、項目がなければ 0 です。同じ目標への辺が hard と soft の両方にあれば、hard の 1 本にまとめます。
+- `And` の辺は soft かどうかを持ちます。猶予のある依存 `soft(X, g)` は、`X` への soft の辺と、`X@g` への hard の辺の 2 本です。`X@g` は、`maxRepair` が `g` 以下の事象のゲートを、常に稼働する空の `And` に置き換えた `X` の写しで、その中の猶予は `max(t, g)` で読みます ([delayed.md](./delayed.md#稼働の条件))。新しいゲートはありません。`AtLeast` と `Failover` は余裕の台数 `spare` を持ちます。`spare` は、ロールの `degradedBelow: m` から `m - needs` として決まり、項目がなければ 0 です。同じ目標への辺が hard と soft の両方にあれば、hard の 1 本にまとめます。
 - `Mode::Core` は soft の辺を読まず、`AtLeast` に `k` 台を求めます。`Mode::Full` は soft の辺も hard と同じに読み、`k + spare` 台を求めます。
 - `Basis::Sla` では、`sla` を持つコンポーネント、ロール、ネットワーク、回線を畳みます。コンポーネントは自身の `Event` と `requires` だけになり、配置のドメインを外します。ロールはメンバーの代わりに 1 つの `Event` (ロールの事象) になります。`requires` の先は外しません。
 - 同じ形のゲートは 1 つにまとめます。共有された依存は 1 つのゲートを指すので、2 回数えません。
@@ -59,9 +59,9 @@
 
 **実装。**
 
-- ゲートの型: `circuit.rs:80` `Gate`
-- 評価: `circuit.rs:182` `Circuit::eval`、`circuit.rs:193` `eval_in`。`Failover` の静的な読みは `circuit.rs:193` `eval_in` の中で、k はゲートの `k` を使う
-- 作り方: `circuit.rs:446` `Builder::up`。soft の扱いは `circuit.rs:430` `deps`、畳み方は `circuit.rs:337` `covered_by_contract` と `circuit.rs:442` `collapsed`
+- ゲートの型: `circuit.rs:81` `Gate`
+- 評価: `circuit.rs:184` `Circuit::eval`、`circuit.rs:195` `eval_in`。`Failover` の静的な読みは `circuit.rs:195` `eval_in` の中で、k はゲートの `k` を使う
+- 作り方: `circuit.rs:493` `Builder::at`。soft と猶予の扱いは `circuit.rs:440` `deps`、畳み方は `circuit.rs:339` `covered_by_contract` と `circuit.rs:489` `collapsed`
 - BDD への変換: `bdd.rs:174` `Bdd::from_gate`。`Failover` を `bdd.rs:179` `build` の中で `AtLeast` と同じく `k` 個以上として作る
 
 **確かめと未証明のこと。**
@@ -215,7 +215,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 
 **実装。**
 
-- レベル: `analysis.rs:798` `level_failing`、ゲートごとの評価は `circuit.rs:234` `Circuit::level`
+- レベル: `analysis.rs:798` `level_failing`、ゲートごとの評価は `circuit.rs:236` `Circuit::level`
 - `survives`: `analysis.rs:958` `assertion` の中 (`Assertion::Survives` の腕)。止まる事象は `loss.rs:134` `stopped_events`
 
 **確かめと未証明のこと。**
@@ -338,6 +338,8 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 | サービス | `max(T(hard の requires))`。依存がなければ 0 |
 | ネットワーク、回線 | 自身 (あれば)、`in` のドメイン、`partOf` の親の最大 |
 | 接続 | 道ごとに要素の最大、道のうち最小 |
+
+猶予のある依存 `soft(X, g)` は、`T(X) > g` なら `T(X)`、そうでなければ 0 として、hard の requires に入ります ([delayed.md](./delayed.md#検査))。この写像は `T(X)` について単調なので、`Model.time_mono` の論法は変わりません。ただし `Recovery.lean` はこの行を写していません。猶予のある依存を持つノードは、時刻 0 に動いていて猶予のあとに止まることがあるので、`T` は最初に戻る時刻ではなく、最後に止まっている時刻のあとです。
 
 `R(r)` はロール `r` の復元の時刻です。`r` が `replication` を持ち、データを持つすべてのメンバーが失われたか、`r` が破損したときだけ数えます。
 
@@ -492,7 +494,7 @@ up(flow, F) = ∨_{道 π} ∧_{x ∈ elements(π)} up(x, F)
 - 経路の選び方: `network.rs:55` `choose`、ホップの先は `network.rs:86` `next_networks`
 - 道の探索: `network.rs:128` `find_paths`、`network.rs:185` `Walker::aim`、`network.rs:257` `Walker::walk`
 - 上限と診断: `network.rs:316` `finish`。上限は `network.rs:13` `PATH_LIMIT` と `network.rs:18` `WALK_LIMIT`
-- ゲート: `circuit.rs:446` `up` の中 (ネットワーク)、`circuit.rs:446` `up` の中 (回線)、`circuit.rs:446` `up` の中 (接続)
+- ゲート: `circuit.rs:493` `at` の中 (ネットワーク)、`circuit.rs:493` `at` の中 (回線)、`circuit.rs:493` `at` の中 (接続)
 - 到達だけを求める関数: `network.rs:155` `reaching` (侵害耐性が使う)
 
 **確かめと未証明のこと。**

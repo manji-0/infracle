@@ -10,7 +10,7 @@
 
 use crate::ids::*;
 use crate::loss::{data_members, destroyed_components, usable_backups};
-use crate::model::{Corruption, Dep, Model, Node};
+use crate::model::{Corruption, Dep, Hold, Model, Node};
 use crate::num::Ratio;
 use num_traits::Zero;
 use std::collections::{HashMap, HashSet};
@@ -350,10 +350,20 @@ impl<'a> Solver<'a> {
         (time, Cause::Input(n), below + 1)
     }
 
-    /// The hard dependencies as candidates. A soft dependency never delays recovery.
+    /// The hard dependencies as candidates. A soft dependency never delays recovery; one with
+    /// a grace does when its target stays down past the grace (docs/delayed.md).
     fn hard(&mut self, deps: &[Dep], out: &mut Vec<Entry>) {
-        for d in deps.iter().filter(|d| !d.soft) {
-            out.push(self.input(d.target.node()));
+        for d in deps {
+            match &d.hold {
+                Hold::Hard => out.push(self.input(d.target.node())),
+                Hold::Soft => {}
+                Hold::SoftFor(grace) => {
+                    let entry = self.input(d.target.node());
+                    if entry.0 > Time::At(grace.clone()) {
+                        out.push(entry);
+                    }
+                }
+            }
         }
     }
 

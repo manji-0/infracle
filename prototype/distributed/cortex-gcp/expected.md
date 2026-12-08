@@ -166,3 +166,24 @@ URLs: architecture <https://cortexmetrics.io/docs/architecture/>; zone-aware
 - **A1** (config reference): "The replication factor to use when sharding the alertmanager." `[replication_factor: <int> | default = 3]`; "True to enable zone-awareness and replicate alerts across different availability zones."
 - **A2** (architecture): "The Alertmanager persists information about silences and active alerts to its disk. If all of the alertmanager nodes failed simultaneously there would be a loss of data."
 - **A3** (proposal, Status: Accepted, not a behaviour doc): "The AM distributor uses the ring to write alerts to a quorum of AM managers" and the requirement "A single Cortex Alertmanager replica crashing or exiting abruptly should not cause externally-visible downtime or failure to deliver notifications."
+
+## Delayed dependency expectations (P24)
+
+Written before infracle could express a delay. The probe `probe-delay.infra` writes the queriers'
+compactor dependency as soft for 1h (C3, C4: `max_stale_period` 1h) and the ingesters' GCS
+dependency as soft for 4h (**assumption**: disks hold about 4h of blocks before ingest stops).
+The compactor is unplaced (`scope: "global"`), because a rescheduled pod can land in any live
+zone (row 7c), and has `maxRepair: 10m` (**assumption**: a rescheduled pod is back within 10m;
+mttr stays 5m). GCS has no `maxRepair`: the operator cannot bound a managed service's repair.
+
+| # | Check | Expected | Why |
+|---|---|---|---|
+| D1 | `survives(Query, S7LoseCompactor)` | met [degraded] | the pod is back within 10m, before the 1h index age limit |
+| D2 | the same, compactor without `maxRepair` (`probe-delay-norepair.infra`) | unmet [down] | an outage of unknown length counts as one that outlasts 1h |
+| D3 | `survives(Ingest, S5LoseGcsBlocks)` | unmet [down] | row 5 steady state: down once the disks fill; GCS has no repair bound |
+| D4 | the same, GCS with `maxRepair: 30m` (`probe-delay-gcs30m.infra`) | met [degraded] | row 5 at t=0: uploads retried, disks absorb 30m |
+| D5 | `survives(Query, S1LoseZoneA)` | met [degraded] | row 1 |
+| D6 | `tolerates(Query, 1).over("zone")` | met | the compactor no longer sits in a zone, and its own failure is short |
+| D7 | `cuts(Query)` | the compactor is not a cut set of size 1 | its outages end before the 1h limit |
+| D8 | expected downtime of Query | 46.2 min, the value with the compactor soft | no compactor outage reaches Query through the 1h edge; the region already stops Query |
+| D9 | expected downtime of Ingest | the same as with GCS a hard dependency of the ingesters | GCS outages have no bound, so each counts whole (an upper bound: up to 4h of each counts too much) |

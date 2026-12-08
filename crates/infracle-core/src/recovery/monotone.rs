@@ -850,7 +850,7 @@ fn flow_reaches_service(model: &Model) -> bool {
             Node::Role(r) => &model.role(r).requires,
             _ => &[],
         };
-        for d in deps.iter().filter(|d| !d.soft) {
+        for d in deps.iter().filter(|d| !d.soft()) {
             if d.target.node() == Node::Flow(f) {
                 return true;
             }

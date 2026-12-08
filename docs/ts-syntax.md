@@ -179,7 +179,7 @@ const App1: Ec2Instance = { label: "app (1a)", mtbf: 720h, in: Az1, fulfils: App
 - 型注釈は必須です。値は、型の既定値と制約のリテラルの上に、宣言の値を重ねたものです。宣言の値が勝つのは今と同じです。
 - 項目は `,` で区切ります。末尾の `,` は書けます。改行は意味を持ちません。
 - 値は、文字列 `"..."`、数、時間 `720h`、`true` と `false`、名前、並び `[A, B]` です。`routes` だけは、オブジェクトリテラル `{ 宛先: ホップ, ... }` も取ります。キーは名前か `default` で、値は名前か名前の並びです。入れ子にはできず、ほかの項目に書くと `InvalidClause` です。今の `on`/`off` は `true`/`false` に、`level`、`scope`、`type`、`mode`、`replication` の語は文字列になります。
-- 関係の項目 (`in`、`fulfils`、`requires`、`backsUp`、`attaches`、`partOf`、`between`、`from`、`to`、`fails`、`destroys`、`corrupts`) は、名前 1 つか並びをとります。今の `primary` と `soft` は、`fulfils: primary(Database)`、`requires: [Database, soft(Session)]` と書きます。
+- 関係の項目 (`in`、`fulfils`、`requires`、`backsUp`、`attaches`、`partOf`、`between`、`from`、`to`、`fails`、`destroys`、`corrupts`) は、名前 1 つか並びをとります。今の `primary` と `soft` は、`fulfils: primary(Database)`、`requires: [Database, soft(Session)]` と書きます。猶予のある依存は `soft(Compaction, 1h)` です ([delayed.md](./delayed.md))。
 - 名前は宣言の順序に関係なく参照できます。ロールのメンバーの順序は、今と同じくコンポーネントの宣言の順序です。
 
 ### 検査と性質

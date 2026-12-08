@@ -6,14 +6,15 @@
 //! says. The two share a `Circuit` but no search code: one enumerates cut sets over a BDD,
 //! the other explores failure, failover and stopping.
 
+use infracle_core::circuit::{Circuit, Level};
 use infracle_core::ids::{Basic, ComponentId, DomainId, RoleId, ScenarioId, ServiceId};
 use infracle_core::loss::destroyed_components;
-use infracle_core::model::{Dep, Model, Node, Replication};
+use infracle_core::model::{Dep, Hold, Model, Node, Replication};
 use infracle_core::num::Ratio;
 use infracle_core::recovery::{recover, End, Recovery, Restore, Time};
 use infracle_core::temporal::{Config, PropertyVerdict, Temporal};
 use infracle_core::{load, Analysis, Basis, Bounds, Checked, Verdict};
-use num_traits::{ToPrimitive, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 
 /// splitmix64: a seeded stream, so a failing model replays from its index.
 struct Rng(u64);
@@ -47,22 +48,27 @@ struct RoleDraw {
     requires: Option<Need>,
 }
 
-/// A dependency on a lower role, as `requires: [R<role>]` with `soft(...)` when it is.
+/// A dependency on a lower role, as `requires: [R<role>]` with `soft(...)` when it is, and
+/// `soft(R<role>, <grace>)` when it has a grace.
 #[derive(Clone, Copy)]
 struct Need {
     role: usize,
     soft: bool,
+    grace: Option<&'static str>,
 }
 
 impl Need {
     fn text(self) -> String {
-        if self.soft {
-            format!("soft(R{})", self.role)
-        } else {
-            format!("R{}", self.role)
+        match (self.soft, self.grace) {
+            (true, Some(g)) => format!("soft(R{}, {g})", self.role),
+            (true, None) => format!("soft(R{})", self.role),
+            _ => format!("R{}", self.role),
         }
     }
 }
+
+/// Graces for `soft(R, g)`: some equal to a repair time, to try the boundary.
+const GRACES: [&str; 4] = ["1m", "13m", "1h", "2h"];
 
 /// The `fulfils` and `requires` fields of component `c`, each led by a comma: the roles that
 /// list it as a member (in role order, the primary of a failover role marked) and the role it
@@ -99,6 +105,9 @@ fn component_clauses(c: usize, roles: &[RoleDraw], requires: Option<Need>) -> St
 /// fulfils and the domains it is in.
 fn random_model(seed: u64) -> String {
     let mut rng = Rng(seed);
+    // Graces on some dependencies, from a stream of their own: every failure here lasts, so a
+    // grace reads like hard except where it outlasts a switchover (docs/delayed.md).
+    let mut delay = Rng(seed.wrapping_mul(0x9FB2_1C65_1E98_DF25) ^ 0x7A3B_9C1D);
     let zones = rng.between(2, 4);
     let comps = rng.between(4, 8);
     let nroles = rng.between(2, 4);
@@ -141,9 +150,15 @@ fn random_model(seed: u64) -> String {
         for &c in &members {
             lowest[c] = lowest[c].min(r);
         }
-        let requires = (r > 0 && rng.chance(25)).then(|| Need {
-            role: rng.between(0, r - 1),
-            soft: false,
+        let requires = (r > 0 && rng.chance(25)).then(|| {
+            let grace = delay
+                .chance(30)
+                .then(|| GRACES[delay.between(0, GRACES.len() - 1)]);
+            Need {
+                role: rng.between(0, r - 1),
+                soft: grace.is_some(),
+                grace,
+            }
         });
         roles.push(RoleDraw {
             fencing,
@@ -160,6 +175,8 @@ fn random_model(seed: u64) -> String {
                 Need {
                     role: rng.between(0, low - 1),
                     soft,
+                    grace: (soft && delay.chance(75))
+                        .then(|| GRACES[delay.between(0, GRACES.len() - 1)]),
                 }
             })
         })
@@ -219,7 +236,7 @@ fn random_model(seed: u64) -> String {
 
 #[test]
 fn recovery_without_repair_is_tolerance_on_random_models() {
-    let (mut met, mut unmet, mut failover_paths) = (0, 0, 0);
+    let (mut met, mut unmet, mut failover_paths, mut graced) = (0, 0, 0, 0);
     for seed in 0..400u64 {
         let text = random_model(seed);
         let (model, diags) = load(vec![("m.infra".into(), text.clone())]);
@@ -256,7 +273,9 @@ fn recovery_without_repair_is_tolerance_on_random_models() {
         if model.roles.iter().any(|r| r.failover) {
             failover_paths += 1;
         }
+        graced += usize::from(GRACES.iter().any(|g| text.contains(&format!(", {g})"))));
     }
+    assert!(graced >= 50, "graces in {graced} models");
     assert!(met >= 150 && unmet >= 150, "met {met}, unmet {unmet}");
     assert!(
         failover_paths >= 250,
@@ -341,6 +360,13 @@ fn random_timed_model(seed: u64) -> String {
     let mut data = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x1357_9BDF);
     let mut corr = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) ^ 0x2468_ACE0);
     let mut ring = Rng(seed.wrapping_mul(0xA076_1D64_78BD_642F) ^ 0x0F1E_2D3C);
+    // Most soft dependencies get a grace, from a stream of their own.
+    let mut delay = Rng(seed.wrapping_mul(0xE703_7ED1_A0B4_28DB) ^ 0x3C2D_1E0F);
+    let mut grace = move || {
+        delay
+            .chance(75)
+            .then(|| GRACES[delay.between(0, GRACES.len() - 1)])
+    };
     let mut replicated: Vec<usize> = Vec::new();
     let repair = |rng: &mut Rng, percent: u64| {
         if rng.chance(percent) {
@@ -411,6 +437,7 @@ fn random_timed_model(seed: u64) -> String {
             Need {
                 role: rng.between(0, r - 1),
                 soft,
+                grace: if soft { grace() } else { None },
             }
         });
         roles.push(RoleDraw {
@@ -428,6 +455,7 @@ fn random_timed_model(seed: u64) -> String {
                 Need {
                     role: rng.between(0, low - 1),
                     soft,
+                    grace: if soft { grace() } else { None },
                 }
             })
         })
@@ -466,11 +494,14 @@ fn random_timed_model(seed: u64) -> String {
     for r in 0..nroles {
         if r == 0 || rng.chance(50) {
             let soft = r > 0 && rng.chance(20);
-            served.push(if soft {
-                format!("soft(R{r})")
-            } else {
-                format!("R{r}")
-            });
+            served.push(
+                Need {
+                    role: r,
+                    soft,
+                    grace: if soft { grace() } else { None },
+                }
+                .text(),
+            );
         }
     }
 
@@ -593,6 +624,15 @@ struct Simulation<'a> {
     /// The roles whose data is corrupted, and the longest time to notice it in seconds.
     corrupts: &'a [RoleId],
     detection: i64,
+    /// How `soft(X, g)` is read: as written, or as if it were `soft(X)` or `X`.
+    graces: Graces,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Graces {
+    Written,
+    Soft,
+    Hard,
 }
 
 impl Simulation<'_> {
@@ -663,10 +703,14 @@ impl Simulation<'_> {
         })
     }
 
+    /// A dependency with a grace `g` stops its dependant at `t` when its target is down at
+    /// `t` and `t > g`: every failure is at 0 (docs/delayed.md).
     fn hard_up(&self, deps: &[Dep], t: &Ratio) -> bool {
-        deps.iter()
-            .filter(|d| !d.soft)
-            .all(|d| self.up(d.target.node(), t))
+        deps.iter().all(|d| match (&d.hold, self.graces) {
+            (Hold::Soft, _) | (Hold::SoftFor(_), Graces::Soft) => true,
+            (Hold::Hard, _) | (Hold::SoftFor(_), Graces::Hard) => self.up(d.target.node(), t),
+            (Hold::SoftFor(g), Graces::Written) => t <= g || self.up(d.target.node(), t),
+        })
     }
 
     fn up(&self, n: Node, t: &Ratio) -> bool {
@@ -750,12 +794,23 @@ impl Simulation<'_> {
         }
     }
 
-    /// The times the state can change at: 0, a finite repair, or a repair plus the
-    /// switchovers of any set of failover roles and the restores of any set of backups. The state is constant between them, so the
-    /// first of them at which the service is up is the first time it is up. `None` when it
-    /// never is. Panics if the service goes down again after being up.
-    fn first_up(&self, s: ServiceId) -> Option<Ratio> {
+    /// The times the state can change at, sorted: 0, a grace, a finite repair, or a repair
+    /// plus the switchovers of any set of failover roles and the restores of any set of
+    /// backups. The state is constant strictly between two of them.
+    fn times(&self) -> Vec<Ratio> {
         let mut base = vec![Ratio::zero()];
+        for dep in self
+            .model
+            .components
+            .iter()
+            .flat_map(|c| &c.requires)
+            .chain(self.model.roles.iter().flat_map(|r| &r.requires))
+            .chain(self.model.services.iter().flat_map(|s| &s.requires))
+        {
+            if let Hold::SoftFor(g) = &dep.hold {
+                base.push(g.clone());
+            }
+        }
         base.extend(self.failed.iter().filter_map(|&b| (self.repair)(b)));
         let mut switchovers: Vec<Ratio> = self
             .model
@@ -777,17 +832,108 @@ impl Simulation<'_> {
         }
         times.sort();
         times.dedup();
-        let mut first: Option<Ratio> = None;
-        for t in times {
-            let up = self.up(Node::Service(s), &t);
-            match (&first, up) {
-                (None, true) => first = Some(t),
-                (Some(_), false) => panic!("the service goes down again at {t}h"),
-                _ => {}
-            }
-        }
-        first
+        times
     }
+
+    /// The first of [`Self::times`] from which the service is up at every time and between
+    /// every two; `None` when it is down after the last. A grace can take a service that was
+    /// up at 0 down, so it need not stay up from the first time it is up.
+    fn back(&self, s: ServiceId) -> Option<Ratio> {
+        let times = self.times();
+        let last = times.last().expect("0 is a time").clone();
+        if !self.up(Node::Service(s), &(&last + Ratio::one())) {
+            return None;
+        }
+        let mut back = last.clone();
+        for (i, t) in times.iter().enumerate().rev() {
+            let between = times
+                .get(i + 1)
+                .map(|next| (t + next) / Ratio::from_integer(2.into()));
+            if !between.is_none_or(|m| self.up(Node::Service(s), &m)) {
+                break;
+            }
+            if !self.up(Node::Service(s), t) {
+                break;
+            }
+            back = t.clone();
+        }
+        Some(back)
+    }
+
+    /// Whether the service is down at some time: at one of [`Self::times`], between two of
+    /// them, or after the last.
+    fn ever_down(&self, s: ServiceId) -> bool {
+        let times = self.times();
+        let after = times.last().expect("0 is a time") + Ratio::one();
+        let between = times
+            .windows(2)
+            .map(|w| (&w[0] + &w[1]) / Ratio::from_integer(2.into()));
+        times
+            .iter()
+            .cloned()
+            .chain(between)
+            .chain([after])
+            .any(|t| !self.up(Node::Service(s), &t))
+    }
+}
+
+/// `survives`, the cut sets and the figures read one circuit, where `soft(X, g)` is a hard edge
+/// to `X` with every event back by `g` counted up (docs/delayed.md). Every failure is at 0 and
+/// lasts its `maxRepair`, so the service is `Down` in the circuit exactly when the simulation
+/// has it down at some time. Switchovers are 0 and nothing is destroyed: the circuit reads
+/// neither, by design.
+#[test]
+fn the_circuit_stops_a_service_exactly_when_the_simulation_ever_does() {
+    let (mut checked_cases, mut waits, mut spares) = (0, 0, 0);
+    for seed in 0..300u64 {
+        let mut text = random_timed_model(seed);
+        for sw in SWITCHOVERS {
+            text = text.replace(&format!("switchover: {sw}"), "switchover: 0s");
+        }
+        let (model, diags) = load(vec![("m.infra".into(), text.clone())]);
+        let checked = Checked::new(&model, diags)
+            .unwrap_or_else(|d| panic!("seed {seed} does not check: {d:?}\n{text}"));
+        let circuit = Circuit::build(&checked, Basis::Estimate);
+        let s = ServiceId(0);
+        let root = circuit.root(Node::Service(s));
+        let events: Vec<Basic> = (0..model.domains.len() as u32)
+            .map(|i| Basic::Domain(DomainId(i)))
+            .chain((0..model.components.len() as u32).map(|i| Basic::Component(ComponentId(i))))
+            .collect();
+        let bounded = |b: Basic| model.basic_figures(b).max_repair_hours;
+        let mut rng = Rng(seed ^ 0x0BAD_CAFE);
+        for _ in 0..40 {
+            let failed: Vec<Basic> = (0..rng.between(0, 4))
+                .map(|_| events[rng.between(0, events.len() - 1)])
+                .collect();
+            let simulate = |graces| {
+                Simulation {
+                    model: &model,
+                    failed: &failed,
+                    destroys: &[],
+                    repair: &bounded,
+                    restore: &|_| None,
+                    corrupts: &[],
+                    detection: 0,
+                    graces,
+                }
+                .ever_down(s)
+            };
+            let down =
+                circuit.level(root, &|e| failed.contains(&circuit.event_node(e))) == Level::Down;
+            assert_eq!(
+                down,
+                simulate(Graces::Written),
+                "seed {seed}, failed {failed:?}\n{text}"
+            );
+            checked_cases += 1;
+            waits += usize::from(down != simulate(Graces::Soft));
+            spares += usize::from(down != simulate(Graces::Hard));
+        }
+    }
+    assert_eq!(checked_cases, 12000);
+    assert!(waits >= 30, "a grace that ran out {waits}");
+    assert!(spares >= 30, "a grace that spared the service {spares}");
 }
 
 #[test]
@@ -851,8 +997,28 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
                     restore: &restoring,
                     corrupts,
                     detection,
+                    graces: Graces::Written,
+                };
+                let simulated = simulated.back(s);
+                let read_as = |graces| {
+                    Simulation {
+                        model: &model,
+                        failed: &failed,
+                        destroys: &destroys,
+                        repair: &|b| bounded(b).or_else(|| (!never).then(Ratio::zero)),
+                        restore: &restoring,
+                        corrupts,
+                        detection,
+                        graces,
+                    }
+                    .back(s)
+                };
+                if simulated != read_as(Graces::Soft) {
+                    seen.grace_waits += 1;
                 }
-                .first_up(s);
+                if simulated != read_as(Graces::Hard) {
+                    seen.grace_spares += 1;
+                }
                 let stand_in = |c: ComponentId| restoring(c).map_or(Time::Never, Time::At);
                 let repair = |b: Basic| {
                     if !failed.contains(&b) {
@@ -896,6 +1062,12 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
             }
         }
     }
+    assert!(seen.grace_waits >= 50, "grace waits {}", seen.grace_waits);
+    assert!(
+        seen.grace_spares >= 50,
+        "grace spares {}",
+        seen.grace_spares
+    );
     assert!(seen.never >= 100, "never {}", seen.never);
     assert!(seen.zero >= 200, "zero {}", seen.zero);
     assert!(
@@ -994,6 +1166,10 @@ struct Coverage {
     usable: usize,
     kept_too_short: usize,
     exactly_enough: usize,
+    /// Cases where reading the graces as written changed the time against reading each
+    /// `soft(X, g)` as `soft(X)`, and against reading it as `X`.
+    grace_waits: usize,
+    grace_spares: usize,
 }
 
 impl Coverage {

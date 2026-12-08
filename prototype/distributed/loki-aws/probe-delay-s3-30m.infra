@@ -1,0 +1,5 @@
+extends "./probe-delay.infra"
+
+// L2: the bucket with a 30m repair bound, shorter than the 2h grace.
+override const Bucket: S3Standard = { label: "S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)",
+  in: ApNortheast1, estimate: 99.99, maxRepair: 30m, fulfils: [Store] }

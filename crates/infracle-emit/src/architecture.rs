@@ -107,11 +107,8 @@ fn arrow(from: &str, to: &str, arrow: Arrow, label: Option<&str>) -> Edge {
 
 /// The edges of one dependency of each of `from`.
 fn dep_edges(model: &Model, from: &[String], dep: &Dep, out: &mut Vec<Edge>) {
-    let (kind, label) = if dep.soft {
-        (Arrow::DottedArrow, Some("soft"))
-    } else {
-        (Arrow::Arrow, None)
-    };
+    let (kind, label) = crate::dep_arrow(dep);
+    let label = label.as_deref();
     for f in from {
         match dep.target {
             Target::Role(r) => {

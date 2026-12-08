@@ -142,8 +142,19 @@ pub enum ExprKind {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Arg {
     Ident(Ident),
-    Num { text: String, span: Span },
-    Str { text: String, span: Span },
+    Num {
+        text: String,
+        span: Span,
+    },
+    /// A duration, `1h`, as the lexer reads it: the number with its unit.
+    Dur {
+        text: String,
+        span: Span,
+    },
+    Str {
+        text: String,
+        span: Span,
+    },
     Expr(Expr),
 }
 
@@ -151,7 +162,7 @@ impl Arg {
     pub fn span(&self) -> Span {
         match self {
             Arg::Ident(i) => i.span,
-            Arg::Num { span, .. } | Arg::Str { span, .. } => *span,
+            Arg::Num { span, .. } | Arg::Dur { span, .. } | Arg::Str { span, .. } => *span,
             Arg::Expr(e) => e.span,
         }
     }

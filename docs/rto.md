@@ -61,7 +61,7 @@ meetsRto(Checkout, LoseAz1)
 | `Service` | hard 依存のロールの `T` のうち最大 |
 
 - スタンバイは、自身が稼働に戻ってから `switchover` の後に書き込みを受けます。
-- 復旧時刻はサービスの `T` です。soft 依存は数えません。縮退して動いていれば、戻ったとみなします。
+- 復旧時刻はサービスの `T` です。soft 依存は数えません。縮退して動いていれば、戻ったとみなします。猶予のある依存 `soft(X, g)` は、`T(X) > g` のときだけ `T(X)` を数えます ([delayed.md](./delayed.md#検査))。
 - 構造は、性質の検査と同じく `estimate` 基底のものを読みます。`--basis` に関係しません。
 
 ### データを失ったあとの復旧
@@ -96,6 +96,8 @@ meetsRto(Checkout, LoseAz1)
 |---|---|---|
 | `samples/checkout/checkout-fixed.infra` (全事象に `mttr` を補ったもの) | 93 | すべて一致し、すべて単調 |
 | `samples/checkout/checkout.infra` (同上) | 80 | すべて一致し、すべて単調 |
+
+猶予のある依存 `soft(X, g)` ([delayed.md](./delayed.md)) は、この前提の例外です。主語は時刻 0 に縮退して動き、`X` が `g` より長く止まると止まり、`X` が戻ると戻ります。`T` は、最後に止まっている時刻のあとの時刻です。`cross_check.rs` の模擬は、状態が変わりうる時刻とその中間のすべてで評価し、最後に止まっている区間の終わりを `T` と比べます。
 
 `LoseAz1` の復旧時刻は、checkout-fixed で 60 秒 (Database の切り替え)、checkout で 4 時間 (Az1 の修理を待つ) でした。
 

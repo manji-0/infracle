@@ -61,11 +61,30 @@ impl Target {
     }
 }
 
+/// How a dependency's outage reaches the node that requires it (docs/delayed.md).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// Down while the target is down.
+    Hard,
+    /// Degraded while the target is down, never down for it: `soft(X)`.
+    Soft,
+    /// Degraded while the target is down, and down once it has been down longer than this
+    /// many hours: `soft(X, 1h)`.
+    SoftFor(Ratio),
+}
+
 #[derive(Clone, Debug)]
 pub struct Dep {
     pub target: Target,
-    pub soft: bool,
+    pub hold: Hold,
     pub span: Span,
+}
+
+impl Dep {
+    /// Whether the dependency can never stop its dependant: `soft(X)` with no grace.
+    pub fn soft(&self) -> bool {
+        self.hold == Hold::Soft
+    }
 }
 
 /// The Terraform resource a declaration writes (`terraform`, docs/terraform.md), by the address

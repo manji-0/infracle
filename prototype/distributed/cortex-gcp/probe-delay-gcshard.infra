@@ -1,0 +1,9 @@
+extends "./probe-delay.infra"
+
+// D9 reference: the ingesters' GCS dependency hard.
+override const IngA0: Pod = { label: "ingester-a-0", in: ZoneA, fulfils: [IngSetA], requires: [BlocksStore] }
+override const IngA1: Pod = { label: "ingester-a-1", in: ZoneA, fulfils: [IngSetA], requires: [BlocksStore] }
+override const IngB0: Pod = { label: "ingester-b-0", in: ZoneB, fulfils: [IngSetB], requires: [BlocksStore] }
+override const IngB1: Pod = { label: "ingester-b-1", in: ZoneB, fulfils: [IngSetB], requires: [BlocksStore] }
+override const IngC0: Pod = { label: "ingester-c-0", in: ZoneC, fulfils: [IngSetC], requires: [BlocksStore] }
+override const IngC1: Pod = { label: "ingester-c-1", in: ZoneC, fulfils: [IngSetC], requires: [BlocksStore] }

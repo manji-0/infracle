@@ -643,6 +643,13 @@ impl Parser {
                         };
                         Arg::Num { text, span: t.span }
                     }
+                    Some(Tok::Dur(_)) => {
+                        let t = self.bump();
+                        let Tok::Dur(text) = t.tok else {
+                            unreachable!()
+                        };
+                        Arg::Dur { text, span: t.span }
+                    }
                     Some(Tok::Str(_)) => {
                         let t = self.bump();
                         let Tok::Str(text) = t.tok else {

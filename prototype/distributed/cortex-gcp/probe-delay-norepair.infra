@@ -1,0 +1,4 @@
+extends "./probe-delay.infra"
+
+// D2: the compactor with no repair bound.
+override const Compactor: Pod = { label: "compactor (any zone)", scope: "global", fulfils: [Compaction], requires: [BlocksStore] }

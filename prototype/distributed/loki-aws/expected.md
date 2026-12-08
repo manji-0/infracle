@@ -245,3 +245,18 @@ Data loss (`rpo: 0s` on Ingest):
 - Not single points: any one zone, any one pod, the compactor, any cache pod.
 - `tolerates(_, 1).over("zone")`: met for all three services.
 - `tolerates(Ingest, 2)` over pods: unmet (two ingesters in different zones).
+
+## Delayed dependency expectations (P24)
+
+Written before infracle could express a delay. The probe `probe-delay.infra` makes the
+ingesters depend on the object store as soft for 2h (**assumption**: ingesters hold unflushed
+chunks in memory and the WAL for about 2h, `max_chunk_age`, before pushes fail). The bucket has
+no `maxRepair` (a managed service). The compactor stays off the request paths (section
+Compactor): it is not a delayed dependency of any service.
+
+| # | Check | Expected | Why |
+|---|---|---|---|
+| L1 | `survives(Ingest, LoseS3)` | unmet [down] | an S3 outage of unknown length outlasts 2h |
+| L2 | the same, bucket with `maxRepair: 30m` (`probe-delay-s3-30m.infra`) | met [degraded] | row 5: up for a short outage, degraded while flushes fail |
+| L3 | `survives(Ingest, LoseZoneA)` | met [degraded] | unchanged from row 1 |
+| L4 | `survives(Ingest, LoseCompactor)`, `survives(Query, LoseCompactor)` | met [up] | row 7 |

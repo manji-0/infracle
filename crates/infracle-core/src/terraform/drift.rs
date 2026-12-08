@@ -889,7 +889,7 @@ impl ModelView<'_> {
         let edges = role
             .requires
             .iter()
-            .filter(|d| !d.soft)
+            .filter(|d| !d.soft())
             .filter_map(|d| match d.target {
                 Required::Role(r) => Some(r),
                 Required::Flow(_) => None,
