@@ -1,164 +1,164 @@
-# RTO の検査 (P9)
+# RTO check (P9)
 
 <!-- derived-from ./metrics.md#p9-rto -->
-<!-- constrained-by ./design.md#意味論の核-基本事象と構造関数 -->
+<!-- constrained-by ./design.md#core-semantics-basic-events-and-the-structure-function -->
 
-この文書は、指定した障害からサービスが戻るまでの時間を計算し、目標の RTO と比べる検査を定めます。
+This document sets the check that computes the time until a service recovers from a given failure and compares it with a target RTO.
 
-## 問い
+## Question
 
-「`LoseAz1` が起きたとき、`Checkout` は 15 分以内に戻るか」に答えます。戻り方は 2 つあります。
+The check answers "when `LoseAz1` happens, does `Checkout` recover within 15 minutes?" There are two ways to recover.
 
-- フェイルオーバーで戻る。時間は切り替えの時間で決まります。
-- 修理で戻る。時間は修理の時間で決まります。
+- By failover. The time is set by the switchover time.
+- By repair. The time is set by the repair time.
 
-どちらでも、判定が保証として読めるように、上限として宣言された時間だけで met を出します。
+Either way, a met verdict comes only from times declared as upper bounds, so the verdict can be read as a guarantee.
 
-## 言語への追加
+## Additions to the language
 
-### 名前の整理: ロールの `rto` を `switchover` にする
+### Renaming: the role's `rto` becomes `switchover`
 
-RTO は業界ではサービスに課す目標を指します。いまロールが持つ `rto` は、切り替えにかかる時間という入力です。入力と目標を同じ名前にしないため、ロールの項目を `switchover` に改めます。`sla` (入力) と `slo` (目標) を分けたのと同じ理由です。
+In the industry, RTO is a target placed on a service. The `rto` that a role has today is an input: the time a switchover takes. To keep input and target from sharing a name, the role clause is renamed `switchover`. The reason is the same as for splitting `sla` (input) from `slo` (target).
 
-- `switchover` は、プライマリの停止を検知してからスタンバイが書き込みを受けるまでの時間の上限です。
-- `avail` のフェイルオーバー項も `switchover` を読みます。上限を 1 回の停止時間として使うので、稼働率は低めに出ます。安全側の誤差です。
-- 診断 `RtoMissing` は `SwitchoverMissing` になります。
-- 古い名前を残す移行期間は設けません。言語はまだ公開していないので、サンプル、テスト、文書をまとめて直します。
+- `switchover` is the upper bound on the time from detecting the primary's stop to the standby accepting writes.
+- The failover term of `avail` also reads `switchover`. It uses the bound as the length of one outage, so availability comes out low. The error is on the safe side.
+- The diagnostic `RtoMissing` becomes `SwitchoverMissing`.
+- There is no migration period that keeps the old name. The language is not public yet, so samples, tests, and documents are fixed together.
 
-### 新しい項目
+### New clauses
 
-| 項目 | 付く型 | 値 | 意味 |
+| Clause | Applies to | Value | Meaning |
 |---|---|---|---|
-| `rto` | `Service` | 時間 | 復旧時間の目標 |
-| `maxRepair` | `Domain`、`Component` | 時間 | 故障してから稼働に戻るまでの時間の上限 |
-| `maxRestore` | `Component` | 時間 | バックアップとして使うコンポーネントから、ロールのデータを戻す時間の上限 |
+| `rto` | `Service` | duration | The recovery time target |
+| `maxRepair` | `Domain`, `Component` | duration | Upper bound on the time from failure until it is up again |
+| `maxRestore` | `Component` | duration | Upper bound on the time for a component used as a backup to restore a role's data |
 
-`maxRepair` は `mttr` と別の項目です。`mttr` は平均で、稼働率の計算に使います。`maxRepair` は上限で、RTO の判定に使います。平均を上限の代わりにはしません。クラウドのゾーンやマネージドサービスの障害のように、自分で修理時間を約束できない事象には `maxRepair` を書かないでください。
+`maxRepair` is separate from `mttr`. `mttr` is a mean, used in availability computation. `maxRepair` is an upper bound, used in the RTO verdict. A mean never stands in for an upper bound. Do not write `maxRepair` for an event whose repair time you cannot promise yourself, such as the failure of a cloud zone or a managed service.
 
-`maxRestore` は、`backsUp` の項目を持つコンポーネントに書きます。バックアップが稼働している状態から、データを戻し終えるまでの時間の上限です。`maxRepair` と同じく、約束できる時間だけを書きます。
+Write `maxRestore` on a component that has a `backsUp` clause. It is the upper bound on the time from the backup being up until the data is restored. As with `maxRepair`, write only times you can promise.
 
-### 新しいアサーション
+### New assertion
 
 ```text
 const Checkout: Service = { label: "注文確定", slo: 99.9, rto: 15m }
 meetsRto(Checkout, LoseAz1)
 ```
 
-`meetsRto(Service, Scenario)` は、シナリオの事象が時刻 0 に同時に壊れたあと、サービスが `rto` 以内に戻ることを主張します。サービスに `rto` がなければ `InvalidClause` です。
+`meetsRto(Service, Scenario)` asserts that the service recovers within `rto` after the scenario's events all fail at time 0. If the service has no `rto`, it is `InvalidClause`.
 
-## 復旧時刻の計算
+## Computing the recovery time
 
-<!-- constrained-by ./language-reference.md#稼働の条件 -->
+<!-- constrained-by ./language-reference.md#up-conditions -->
 
-各ノードについて、稼働に戻る最も早い時刻 `T` を、依存をたどって求めます。故障していない事象の `T` は 0、故障した事象の `T` は `maxRepair` です。
+For each node, the earliest time `T` at which it is up again is found by following dependencies. The `T` of an event that is not failed is 0. The `T` of a failed event is `maxRepair`.
 
-| ノード | `T` |
+| Node | `T` |
 |---|---|
-| `Domain` | 自身、`in` の親のうち最大 |
-| `Component` | 自身、`in` のドメイン、hard 依存のロールのうち最大 |
-| `Role` (k-of-n) | メンバーの `T` の k 番目に小さい値と、hard 依存のロールの `T` のうち最大。`replicas` のロールは単位 ([replicas.md](./replicas.md#稼働の条件)) の `T` (単位のメンバーの `T` の最大) の k 番目で、k は単位の数から `replicas - needs` を引いた数 |
-| `Role` (`mode: "failover"`) | `min(T(primary), min(T(standby) + switchover))` と、hard 依存のロールの `T` のうち最大 |
-| `Service` | hard 依存のロールの `T` のうち最大 |
+| `Domain` | The maximum of itself and its `in` parents |
+| `Component` | The maximum of itself, its `in` domains, and its hard-dependency roles |
+| `Role` (k-of-n) | The maximum of the k-th smallest member `T` and the `T` of the hard-dependency roles. For a `replicas` role, it is the k-th smallest unit `T` ([replicas.md](./replicas.md#up-condition)), where a unit's `T` is the maximum of its members' `T`, and k is the number of units minus `replicas - needs` |
+| `Role` (`mode: "failover"`) | The maximum of `min(T(primary), min(T(standby) + switchover))` and the `T` of the hard-dependency roles |
+| `Service` | The maximum of the `T` of the hard-dependency roles |
 
-- スタンバイは、自身が稼働に戻ってから `switchover` の後に書き込みを受けます。
-- 復旧時刻はサービスの `T` です。soft 依存は数えません。縮退して動いていれば、戻ったとみなします。猶予のある依存 `soft(X, g)` は、`T(X) > g` のときだけ `T(X)` を数えます ([delayed.md](./delayed.md#検査))。
-- 構造は、性質の検査と同じく `estimate` 基底のものを読みます。`--basis` に関係しません。
+- A standby accepts writes `switchover` after it is itself up.
+- The recovery time is the `T` of the service. Soft dependencies do not count. A service running degraded counts as recovered. A dependency with a grace, `soft(X, g)`, counts `T(X)` only when `T(X) > g` ([delayed.md](./delayed.md#checks)).
+- The structure is read on the `estimate` basis, as in the property checks. It does not depend on `--basis`.
 
-### データを失ったあとの復旧
+### Recovery after data is lost
 
-<!-- constrained-by ./rpo.md#止まることと失われること -->
+<!-- constrained-by ./rpo.md#stopping-versus-losing -->
 
-`destroys` でデータが失われると、修理だけではロールは戻りません。修理されたメンバーには、データがないからです。`replication` を持つロールについて、次の順に決めます。ロール `R` のデータを持つメンバーは、[rpo.md](./rpo.md#損失の計算) と同じです。`replication: "none"` ではプライマリだけ、それ以外ではすべてのメンバーです。
+When `destroys` loses data, repair alone does not bring the role back, because the repaired member has no data. For a role with `replication`, decide in the order below. The members of role `R` that hold data are the same as in [rpo.md](./rpo.md#computing-the-loss): with `replication: "none"`, only the primary; otherwise, all members.
 
-| 条件 | メンバーの `T` |
+| Condition | Member `T` |
 |---|---|
-| データを持つメンバーに、失われていないものがある | 上の表のとおり。失われたメンバーは、データについては無関係 |
-| すべてのデータを持つメンバーが失われた | 上の表の `T` と、`R` の復元の時刻のうち大きい方。`R` のすべてのメンバーに同じ時刻がかかる |
+| Some data-holding member was not lost | As in the table above. Lost members are irrelevant for data |
+| Every data-holding member was lost | The larger of the `T` in the table above and the restore time of `R`. The same time applies to every member of `R` |
 
-- データが残るメンバーがあるなら、サービスは止まらずに済みます。昇格できるか、その修理を待てるからです。失われたメンバーに複製を作り直す時間は、サービスの復旧に数えません。
-- `replicas` のロール (リング) は、データを失っても復元を待ちません。メンバーの `T` は上の表のとおりです。書き出し済みのデータはバックアップの場所から読まれ、リングは失った書き込みなしで動くからです ([replicas.md](./replicas.md#データの損失))。破損したリングは、ほかのロールと同じく待ちます。
-- `R` の復元の時刻は、失われていない `backsUp` のコンポーネント `B` ごとに `T(B) + maxRestore(B)` を求め、最小のものです。`B` が稼働してからでないと戻せないので、足します。
-- 失われていないバックアップがなければ、復元の時刻は戻らない (`never`) です。
-- バックアップに `maxRestore` がなければ、その復元は上限のない事象です。次の[判定](#判定)で、`maxRepair` のない事象と同じに数え、`T_bound` では戻らない、`T_free` では時刻 0 とします。
-- `B` が `R` の復元を待つ依存 (`B` が `R` に hard 依存するなど) があると、復元は自分を待ちます。この場合は戻らない (`never`) とみなします。
-- 出力の連鎖も、この扱いのまま復元の先をたどります。`B` から先では、`R` の復元を待つメンバーを戻らないとみなした `T` を使います。そのため、同じロールが連鎖に 2 度現れることがあります。たとえば、`R` のメンバー `M` が別のロール `Q` のメンバーでもあり、`B` が `Q` に hard 依存すると、連鎖は `Q -> M -> B -> Q` となります。2 度目の `Q` は、復元を待つ `M` を数えない `Q` です。
-- 同じ時刻に戻る候補が複数あれば、連鎖の短いほうを選び、それも同じなら先に書いたほうを選びます。k-of-n のロールのメンバー、ノードの入力、フェイルオーバーの待機系のどれでも同じ規則です。上の例でも、`Q` の別のメンバーが `M` と同じ時刻に戻るなら、連鎖は `Q -> (そのメンバー)` で終わります。
-- コンポーネントが、データを失った複数のロールのメンバーなら、それらの復元の時刻のうち最大を使います。
-- シナリオが `corrupts` するロールは、すべてのデータを持つメンバーが失われたロールと同じに扱います。使うバックアップは、[corruption.md](./corruption.md#使えるバックアップ) の規則で使えるものに限ります。
+- If some member keeps its data, the service need not stop. It can promote that member or wait for its repair. The time to rebuild a replica on a lost member does not count toward service recovery.
+- A `replicas` role (ring) does not wait for a restore even after losing data. A member's `T` is as in the table above, because flushed data is read from the backup location and the ring runs with no lost writes ([replicas.md](./replicas.md#data-loss)). A corrupted ring waits, like any other role.
+- The restore time of `R` is the minimum over the `backsUp` components `B` that were not lost of `T(B) + maxRestore(B)`. It adds the two because the restore can start only after `B` is up.
+- With no backup that was not lost, the restore time is never (`never`).
+- A backup without `maxRestore` makes its restore an event without a bound. In the [verdict](#verdict) below, it counts like an event without `maxRepair`: `T_bound` treats it as never recovering, and `T_free` treats it as time 0.
+- If a dependency makes `B` wait for the restore of `R` (for example, `B` hard-depends on `R`), the restore waits for itself. This case is treated as never (`never`).
+- The chain in the output follows the restore in the same way. From `B` onward, it uses the `T` that treats the members waiting on the restore of `R` as never recovering. So the same role can appear twice in a chain. For example, a member `M` of `R` is also a member of another role `Q`, and `B` hard-depends on `Q`. The chain is then `Q -> M -> B -> Q`. The second `Q` is the `Q` that does not count `M`, which is waiting for the restore.
+- If several candidates recover at the same time, the one with the shorter chain is chosen, and on a tie the one written first. The rule is the same for members of a k-of-n role, node inputs, and failover standbys. In the example above, if another member of `Q` recovers at the same time as `M`, the chain ends at `Q -> (that member)`.
+- A component that is a member of several roles that lost data uses the largest of their restore times.
+- A role that the scenario `corrupts` is treated like a role whose data-holding members were all lost. The backups used are limited to those usable under the rule in [corruption.md](./corruption.md#usable-backups).
 
-### 時刻についての単調性
+### Monotonicity in time
 
-この式は、各ノードが一度稼働に戻ったら再び止まらないことを前提にしています。修理済みの事象は増える一方で、切り替えも取り消されないので、成り立つはずです。Lean の証明は `Failover` を扱っていないので、総当たりの試作で確かめました。
+The formula assumes that once a node is up again, it does not stop again. Repaired events only accumulate and switchovers are never undone, so this should hold. The Lean proofs do not cover `Failover`, so it was checked with a brute-force prototype.
 
-`prototype/rto_proto.py` は、上の式と、時刻を 1 秒ずつ進めて各時刻の状態を直接評価する模擬を比べます。模擬では、フェイルオーバーのロールは「時刻 `t` にプライマリが稼働しているか、時刻 `t - switchover` にスタンバイが稼働している」ときに稼働します。サンプルの全事象について、1 個と 2 個の故障の組と各シナリオで比べました。
+`prototype/rto_proto.py` compares the formula above with a simulation that advances time one second at a time and evaluates the state directly at each time. In the simulation, a failover role is up when "the primary is up at time `t`, or a standby was up at time `t - switchover`". The comparison covered every single and pair of failures of all events in the samples, and each scenario.
 
-| モデル | 比べた組 | 結果 |
+| Model | Pairs compared | Result |
 |---|---|---|
-| `samples/checkout/checkout-fixed.infra` (全事象に `mttr` を補ったもの) | 93 | すべて一致し、すべて単調 |
-| `samples/checkout/checkout.infra` (同上) | 80 | すべて一致し、すべて単調 |
+| `samples/checkout/checkout-fixed.infra` (with `mttr` filled in for all events) | 93 | all match, all monotone |
+| `samples/checkout/checkout.infra` (same) | 80 | all match, all monotone |
 
-猶予のある依存 `soft(X, g)` ([delayed.md](./delayed.md)) は、この前提の例外です。主語は時刻 0 に縮退して動き、`X` が `g` より長く止まると止まり、`X` が戻ると戻ります。`T` は、最後に止まっている時刻のあとの時刻です。`cross_check.rs` の模擬は、状態が変わりうる時刻とその中間のすべてで評価し、最後に止まっている区間の終わりを `T` と比べます。
+A dependency with a grace, `soft(X, g)` ([delayed.md](./delayed.md)), is an exception to this assumption. The dependent runs degraded at time 0, stops if `X` is down for longer than `g`, and comes back when `X` is back. `T` is the time after the last time it is down. The simulation in `cross_check.rs` evaluates at every time where the state can change and every time between them, and compares the end of the last down interval with `T`.
 
-`LoseAz1` の復旧時刻は、checkout-fixed で 60 秒 (Database の切り替え)、checkout で 4 時間 (Az1 の修理を待つ) でした。
+The recovery time of `LoseAz1` was 60 seconds in checkout-fixed (Database switchover) and 4 hours in checkout (waiting for the Az1 repair).
 
-この表の確認は、`mttr` を修理時間にした最初の試作の結果です。実装後の試作は `maxRepair` を修理時間とし、`T_bound` と `T_free` の両方を模擬と比べます。結果は[実装の結果](#実装の結果)に書きます。
+This table comes from the first prototype, which used `mttr` as the repair time. The prototype after implementation uses `maxRepair` as the repair time and compares both `T_bound` and `T_free` with the simulation. The results are in [Implementation results](#implementation-results).
 
-## 判定
+## Verdict
 
-上限のない事象があっても、判定できる場合があります。復旧時刻は修理時間について単調なので、次の 2 つを計算します。
+Even with events that have no bound, a verdict is sometimes possible. The recovery time is monotone in repair time, so two values are computed.
 
-- `T_bound`: `maxRepair` のない事象は戻らないとみなした復旧時刻
-- `T_free`: `maxRepair` のない事象は時刻 0 に戻るとみなした復旧時刻
+- `T_bound`: the recovery time when events without `maxRepair` are treated as never recovering
+- `T_free`: the recovery time when events without `maxRepair` are treated as recovering at time 0
 
-| 条件 | 判定 |
+| Condition | Verdict |
 |---|---|
-| `T_bound <= rto` | met。上限のない事象の修理を待たずに戻る |
-| `T_free > rto` | unmet。上限のある事象が上限いっぱいかかると、上限のない事象がすぐ直っても間に合わない。目標を保証できないという意味で、上限のある事象が早く直れば間に合うこともある |
-| それ以外 | `not decided`。理由は `RepairUnbounded` で、修理を待つ事象を名前で示す |
+| `T_bound <= rto` | met. It recovers without waiting for the repair of unbounded events |
+| `T_free > rto` | unmet. If bounded events take their full bound, the target is missed even when unbounded events are fixed at once. This means the target cannot be guaranteed. If bounded events are fixed sooner, it might still be met |
+| otherwise | `not decided`. The reason is `RepairUnbounded`, which names the events to wait for |
 
-`maxRestore` のないバックアップは、上限のない事象として同じ表に入ります。`RepairUnbounded` は、そのバックアップのコンポーネント名を、故障事象と並べて名前順に出します。故障事象とバックアップが同じコンポーネントのときは、1 つの事象として、修理と復元の両方が上限のないものとみなします。
+A backup without `maxRestore` enters the same table as an unbounded event. `RepairUnbounded` lists the backup's component name in name order, alongside the failed events. If the failed event and the backup are the same component, it counts as one event, and both repair and restore are taken as unbounded.
 
-`switchover` のないフェイルオーバーロールは、すでに `SwitchoverMissing` エラーなので、ここでは起きません。
+A failover role without `switchover` is already a `SwitchoverMissing` error, so it does not occur here.
 
-復元で戻る場合の出力は、`by restore of ロール from バックアップ` です。
+When recovery is by restore, the output is `by restore of ロール from バックアップ`.
 
 ```text
 meetsRto(Checkout, LoseDbs): met  (recovers at 10m by restore of Database from Snap via Database; objective 15m)
 meetsRto(Checkout, LoseDbs): not decided (RepairUnbounded: Snap)
 ```
 
-出力は次の形です。
+The output takes this form.
 
 ```text
 meetsRto(Checkout, LoseAz1): met  (recovers at 60s by switchover of Database; objective 15m)
 meetsRto(Checkout, LoseNat): not decided (RepairUnbounded: NatA; mean recovery 30m from mttr)
 ```
 
-- met と unmet では、復旧時刻を決めたノードの連鎖を 1 行で示します。
-- `not decided` では、参考として `mttr` から求めた平均の復旧時刻を添えます。判定には使いません。`mttr` もなければ添えません。
+- For met and unmet, one line shows the chain of nodes that set the recovery time.
+- For `not decided`, the mean recovery time computed from `mttr` is attached as a reference. It is not used in the verdict. If there is no `mttr`, it is not attached.
 
-## 検証
+## Checking
 
-- `prototype/rto_proto.py` の総当たりを、Rust の実装の照合に使います。サンプルと、ランダムなモデルの両方で比べます。
-- 名前の整理の前後で、`avail`、`cuts`、`verify` の数値がサンプルで変わらないことを確かめます。
-- 判定の 3 つの場合 (met、unmet、`not decided`) を、それぞれ 1 つ以上のサンプルで示します。
-- 復元の規則は、`prototype/rto_proto.py` と `crates/infracle-core/tests/cross_check.rs` の模擬が、それぞれ別に書いた式で確かめます。模擬は、メンバーが時刻 `t` に稼働するのを、「失われていないバックアップが `t - maxRestore` に稼働していた」ときとします。ランダムなモデルは、複製を持つロール、バックアップ、失われたデータを含みます。`samples/rpo/checkout-restore.infra` が、met、unmet、データが残るメンバーのある場合を示します。
+- The brute force in `prototype/rto_proto.py` is used to check the Rust implementation. It compares on both the samples and random models.
+- Before and after the renaming, the numbers of `avail`, `cuts`, and `verify` on the samples are checked to be unchanged.
+- Each of the three verdict cases (met, unmet, `not decided`) is shown by at least one sample.
+- The restore rule is checked by the simulations in `prototype/rto_proto.py` and `crates/infracle-core/tests/cross_check.rs`, each using separately written formulas. The simulation treats a member as up at time `t` when "a backup that was not lost was up at `t - maxRestore`". Random models include roles with replication, backups, and lost data. `samples/rpo/checkout-restore.infra` shows the met case, the unmet case, and the case with members that keep data.
 
-## 実装の結果
+## Implementation results
 
-<!-- derived-from #検証 -->
+<!-- derived-from #checking -->
 
-名前の整理は、数値、判定、状態数、反例を変えませんでした。`scripts/gen-oracle.sh` で作り直した `avail` と `verify` の照合ファイルは、見出しの 3 つの名前 (`switchover term`、`avail. with switchover`、`switchover share`) を戻すと、変更前と同じです。
+The renaming did not change numbers, verdicts, state counts, or counterexamples. The comparison files for `avail` and `verify`, regenerated with `scripts/gen-oracle.sh`, are the same as before the change once the three heading names (`switchover term`, `avail. with switchover`, `switchover share`) are put back.
 
-試作 `prototype/rto_proto.py` は、時刻を 1 秒ずつ進める代わりに、状態が変わりうる時刻 (`maxRepair` と、切り替えの任意の和) だけを順に見ます。閉形式を呼ばないので、模擬は独立のままです。
+The prototype `prototype/rto_proto.py` does not advance time one second at a time. It visits only the times at which the state can change (`maxRepair` and any sum of switchovers). It does not call the closed form, so the simulation stays independent.
 
-| モデル | 比べた組 | 結果 |
+| Model | Pairs compared | Result |
 |---|---|---|
-| `samples/checkout/checkout.infra` | 81 | すべて一致し、すべて単調 |
-| `samples/checkout/checkout-fixed.infra` | 93 | すべて一致し、すべて単調 |
+| `samples/checkout/checkout.infra` | 81 | all match, all monotone |
+| `samples/checkout/checkout-fixed.infra` | 93 | all match, all monotone |
 
-組は、1 個と 2 個の故障と各シナリオで、`T_bound` と `T_free` の両方を数えています。Rust の実装は、同じ値を `crates/infracle-cli/tests/oracle.rs` で、ランダムなモデルを `crates/infracle-core/tests/cross_check.rs` で比べています。
+The pairs are single and double failures and each scenario, and both `T_bound` and `T_free` are counted. The Rust implementation is compared on the same values in `crates/infracle-cli/tests/oracle.rs`, and on random models in `crates/infracle-core/tests/cross_check.rs`.
 
-この文書の出力例と実装は、1 点だけ違います。
+The output example in this document differs from the implementation in one point.
 
-- 出力例の `recovers at 60s` は、実装では `recovers within 60s` です。checkout-fixed の `LoseAz1` では、`Az1` に `maxRepair` がなく、`T_bound` の 60 秒は最悪の側の値だからです。正確な時刻は `Az1` がすぐ戻れば 0 秒まで早まります。`maxRepair` のない事象が結果に効かないときだけ `recovers at` と書きます。
+- The `recovers at 60s` in the output example is `recovers within 60s` in the implementation. In `LoseAz1` of checkout-fixed, `Az1` has no `maxRepair`, so the 60 seconds of `T_bound` is the worst-side value. The exact time drops to 0 seconds if `Az1` recovers at once. The output writes `recovers at` only when events without `maxRepair` do not affect the result.

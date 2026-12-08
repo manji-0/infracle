@@ -1,18 +1,18 @@
-# 利用者モジュールの import
+# User module import
 
-<!-- constrained-by ./presets.md#import-と組み込みモジュール -->
+<!-- constrained-by ./presets.md#import-and-built-in-modules -->
 <!-- constrained-by ./ts-syntax.md#import -->
 
-この文書は、利用者が書いたファイルの `interface` を、別のファイルから `import` で読む仕組みを定めます。今の `import` は組み込みモジュール (`aws`、`gcp`、`cloudflare`) しか読めません。利用者の `interface` を複数のモデルで使い回すには、同じ定義を各モデルに写すしかありません。
+This document defines how a file can read the `interface` declarations of another user-written file with `import`. Today `import` reads only built-in modules (`aws`, `gcp`, `cloudflare`). To reuse a user `interface` in several models, you must copy the same definition into each model.
 
-## 範囲
+## Scope
 
-- 読めるのは `export interface` だけです。`const` (コンポーネントやロール) を別のファイルから読む仕組みは、この段に入れません。`samples/checkout/` などをディレクトリとして読むと `DuplicateDeclaration` になる問題は、変種のモデルを 1 つのモデルと読んでいたことが原因で、[P14](./roadmap.md#p14-モデルの境界と変種の共有) の段 A で直しました。変種どうしの共有は P14 の段 B です。
-- `import` の効く範囲は、今と同じくモデル全体です。モデルのどれか 1 つのファイルが `import` すれば、モデルのすべてのファイルがその名前を参照できます。ファイルごとに分けると既存のモデルの答えが変わり得るので、別の課題にします。
+- Only `export interface` can be read. Reading a `const` (a component or role) from another file is not part of this stage. Reading `samples/checkout/` and similar directories gave `DuplicateDeclaration`, because the variant models were read as one model. That is fixed in stage A of [P14](./roadmap.md#p14-model-boundaries-and-sharing-between-variants). Sharing between variants is stage B of P14.
+- `import` keeps its current reach: the whole model. If any one file of the model imports a name, every file of the model can refer to it. Scoping per file would change the answers of existing models, so it is a separate issue.
 
-この 2 つは、あとで覆せる既定の選択です。
+Both are defaults that can be reversed later.
 
-## 書き方
+## Syntax
 
 ```text
 // lib/app.infra
@@ -31,57 +31,57 @@ import { AppVm } from "./lib/app.infra"
 const App1: AppVm = { label: "app (1a)", in: Az1, fulfils: AppTier }
 ```
 
-- `from` の文字列が `./` か `../` で始まると、利用者のファイルを指します。パスは `import` を書いたファイルのあるディレクトリからの相対パスで、拡張子 `.infra` まで書きます。それ以外の文字列は、今までどおり組み込みモジュールの名前です。
-- 絶対パス (`/` で始まる文字列) は書けません (`UnknownModule`)。
-- パスは文字列のまま結合して `.` と `..` を畳みます。シンボリックリンクの後ろの `..` は、リンクの指す先ではなく、リンクを置いたディレクトリへ戻ります (シェルの `cd` と同じです)。診断に出すパスも、利用者が渡したパスから同じ規則で作ります。こうすると、出力が実行する機械によって変わりません。
-- ファイルを読むときは、シンボリックリンクをたどります。どのファイルかは、リンクをすべてたどった実際のパスで決めます。
-  - リンクを通った別のパスで同じファイルに着いたら、同じライブラリです。読むのは 1 回で、モデルは最初に着いたパスでそのファイルを呼びます。
-  - `import` と `extends` がリンクを通って同じファイルに戻れば、循環です (`ImportCycle`)。リンクの輪をたどり続けることはありません。
+- A `from` string that starts with `./` or `../` names a user file. The path is relative to the directory of the file that writes the `import`, and includes the `.infra` extension. Any other string is a built-in module name, as before.
+- An absolute path (a string starting with `/`) is not allowed (`UnknownModule`).
+- Paths are joined as strings, and `.` and `..` are folded. A `..` after a symlink goes back to the directory that holds the link, not to the link target (same as shell `cd`). The path shown in a diagnostic is built from the path the user passed, by the same rule. So the output does not depend on the machine that runs it.
+- Reading a file follows symlinks. The real path, with all links followed, decides which file it is.
+  - If another path through a link reaches the same file, it is the same library. The file is read once, and the model names it by the path that reached it first.
+  - If `import` and `extends` lead back to the same file through a link, it is a cycle (`ImportCycle`). The reader does not keep following a loop of links.
 
-## ライブラリとモデルのメンバー
+## Libraries and model members
 
-`export interface` を 1 つでも持つファイルを**ライブラリ**と呼びます。ライブラリかどうかは、ファイルの中身だけで決まります。どこから `import` されているかには依りません。`import` の行を消しただけでモデルのメンバーが変わることはありません。言語サーバーも、開いた 1 つのファイルだけでライブラリかどうかを決められます。
+A file with at least one `export interface` is a **library**. The file's content alone decides this, not where it is imported from. Deleting an `import` line never changes the model's members. The language server can also decide from the one open file whether it is a library.
 
-- ライブラリが持てるのは、`module`、`import`、`export interface` だけです。`const`、`export` のない `interface`、検査の呼び出しは `UnknownKind` です。組み込みモジュールと同じ規則で、組み込みモジュールが `import` を持てないことだけが違います。
-- ディレクトリを渡すと、その下の `.infra` ファイルのうち、ライブラリでないものがモデルのメンバーです。ライブラリはメンバーにならず、`import` されたときにだけ読みます。読み込み (`load.rs`) が下のディレクトリまでたどるので、`lib/` をモデルのディレクトリの下に置けます。
-- `import` されないライブラリは、構文の誤りだけを報告します。
-- `export` のないファイル (今の `types.infra` の書き方。[presets.md](./presets.md#import-と組み込みモジュール)) は、今までどおりメンバーで、`import` なしで参照できます。このファイルを `import` すると `UnknownModule` (ライブラリでない) です。
+- A library can hold only `module`, `import`, and `export interface`. A `const`, an `interface` without `export`, or a check call is `UnknownKind`. This is the same rule as for built-in modules, except that built-in modules cannot hold `import`.
+- When you pass a directory, the `.infra` files below it that are not libraries are the model's members. Libraries are not members. They are read only when imported. The loader (`load.rs`) walks down into subdirectories, so `lib/` can sit under the model directory.
+- A library that nobody imports gets only syntax-error reports.
+- A file without `export` (the current `types.infra` style; see [presets.md](./presets.md#import-and-built-in-modules)) stays a member and can be referenced without `import`. Importing such a file gives `UnknownModule` (not a library).
 
-## ライブラリの名前
+## Library names
 
-- `import { A } from "./x.infra"` で取り込めるのは、`x.infra` が `export interface` で宣言した名前だけです。ない名前は `UnknownReference` です。組み込みモジュールと同じです。
-- ライブラリの中の `import` は、そのライブラリの中だけで効きます。ライブラリが `aws` から取り込んだ `Ec2Instance` を、`extends` や項目の型に使えます。取り込む側のモデルにはこの名前は入りません (再エクスポートはしません)。
-- 型の同一性は、ライブラリの正規化したパスと名前の組です。同じライブラリを 2 つの経路で `import` しても、1 回だけ読み、同じ型になります。モデルの 2 つのファイルが同じライブラリから同じ名前を `import` しても、`NameOverlap` にはなりません。
-- 違うライブラリ (または組み込みモジュール) の同じ名前を 1 つのモデルに取り込むと `NameOverlap` です。別名の構文は足しません ([presets.md](./presets.md) の T3 の決定と同じ)。
-- `import` がたどる先が自分に戻ると `ImportCycle` (エラー) です。位置は、閉路を閉じた `import` の文字列です。
-- ファイルがない、読めない、ライブラリでない、のどれも `UnknownModule` で、位置はモジュールの文字列です。メッセージで理由を分けます。
+- `import { A } from "./x.infra"` takes only names that `x.infra` declares with `export interface`. A missing name is `UnknownReference`, as for built-in modules.
+- An `import` inside a library works only inside that library. A library can use an `Ec2Instance` it imported from `aws` in `extends` and in field types. The name does not enter the importing model (no re-export).
+- A type's identity is the pair of the library's normalized path and the name. Importing the same library by two paths reads it once and gives the same type. Two files of a model importing the same name from the same library do not cause `NameOverlap`.
+- Importing the same name from different libraries (or a built-in module) into one model is `NameOverlap`. No alias syntax is added (same as the T3 decision in [presets.md](./presets.md)).
+- An `import` whose chain leads back to itself is `ImportCycle` (error). The position is the `import` string that closes the cycle.
+- A missing file, an unreadable file, and a file that is not a library are all `UnknownModule`, at the module string. The message tells the reasons apart.
 
-## ライブラリを直接渡したとき
+## Passing a library directly
 
-コマンドにライブラリのファイルを渡すと、そのライブラリを解決し、診断を出します。`import` の先も読みます。メンバーがないので、分析するものは、サービスのないモデルと同じです。言語サーバーがライブラリを開いたときも、同じ解決を使います。
+When you pass a library file to a command, it resolves that library and prints diagnostics. It also reads what the library imports. A library has no members, so the analysis sees the same thing as a model with no services. The language server uses the same resolution when it opens a library.
 
-## 実装の形
+## Implementation shape
 
-- `resolve::load` は純粋なままにし、パスから本文を返す読み手を引数で受けます。CLI はファイルシステムを、テストは表を、言語サーバーは開いているバッファを渡します。
-- ライブラリかどうかの分類は、構文解析のあとに core で行います。ディレクトリの読み込み (`crates/infracle-cli/src/load.rs`) は今までどおり全ファイルを渡すだけです。
-- ディレクトリを読む別の箇所 (`analysis.rs` のテストの読み込み、`crates/infracle-cli/tests/common/mod.rs`) も同じ入口を通します。通さないと、ライブラリをメンバーとして結合してしまいます。
-- 組み込みモジュールの読み込み (`resolve/modules.rs`) とライブラリの読み込みは、本文の出どころが違うだけの 1 つの処理にします。
+- `resolve::load` stays pure. It takes a reader that returns the body for a path. The CLI passes the file system, tests pass a table, and the language server passes the open buffers.
+- The library check runs in core, after parsing. The directory loader (`crates/infracle-cli/src/load.rs`) still just passes all files.
+- Other places that read a directory (the test loader in `analysis.rs`, `crates/infracle-cli/tests/common/mod.rs`) go through the same entry point. If they did not, they would join libraries as members.
+- Loading a built-in module (`resolve/modules.rs`) and loading a library are one routine. They differ only in where the body comes from.
 
-## 確かめ方
+## How to check
 
-- **既存の出力:** 作業前の出力 936 ファイル (`scripts/snap.sh`) が 1 バイトも変わりません。新しいサンプルの分だけファイルが増えます。
-- **等価性:** ライブラリから `import` したモデルと、同じ `interface` をモデルに直接書いたモデルとで、`check`、`avail`、`cuts`、`impact`、`verify` の出力が、パスと行と列を除いて一致します。P6 の展開の等価性と同じ形です。
-- **誤りの例:** ないファイル、絶対パス、ライブラリでないファイル、`export` されていない名前、閉路、違うライブラリの同じ名前、ライブラリの中の `const`。どれも決まった診断を出し、異常終了しません。同じライブラリを 2 つの経路で取り込むと、診断が出ないことも確かめます。
-- **試作:** 試作 (`prototype/infracle_proto.py`) は `interface` を持つモデルを読みません。そのため新しいサンプルは試作との数値の照合に入れず、等価性のテストで確かめます。
-- **サンプル:** `samples/library/` を 1 つのモデルのディレクトリ (`MODEL` を置く) にし、`lib/` の下にライブラリを置きます。
+- **Existing output:** the 936 output files recorded before the work (`scripts/snap.sh`) do not change by one byte. Files grow only by the new samples.
+- **Equivalence:** a model that imports from a library and a model that writes the same `interface` directly give the same output for `check`, `avail`, `cuts`, `impact`, and `verify`, except for paths, lines, and columns. This is the same shape as the P6 expansion equivalence.
+- **Error examples:** a missing file, an absolute path, a file that is not a library, a name that is not exported, a cycle, the same name from different libraries, and a `const` inside a library. Each gives its defined diagnostic and does not crash. Importing the same library by two paths gives no diagnostic, and this is checked too.
+- **Prototype:** the prototype (`prototype/infracle_proto.py`) does not read models with `interface`. So the new samples stay out of the numeric comparison with the prototype, and the equivalence test covers them.
+- **Sample:** `samples/library/` is one model directory (holds `MODEL`), with the library under `lib/`.
 
-## 実装の状態
+## Implementation status
 
-実装済みです (P12)。
+Implemented (P12).
 
-- `resolve::load_reading(sources, modules, read)` が入口です。`load` と `load_with` は読み手が何も読まない呼び出しです。CLI は `load.rs` の `model` でファイルシステムの読み手を渡し、`analysis.rs` のテストの読み込みも同じ入口を通します。
-- 組み込みモジュールとライブラリは、`resolve/modules.rs` の 1 つの処理 (`load_unit`) で読みます。違うのは本文の出どころ (埋め込みの文字列か、渡されたファイルか読み手か) と、ライブラリだけが `import` を持てることです。
-- ライブラリの型のキーは `<正規化したパス>#<名前>`、組み込みの型のキーは `<モジュール>.<名前>` です。ライブラリの型はメッセージに名前だけで出ます。ライブラリの中の名前の解決は、そのライブラリの `import` と組み込みの型だけを見ます。モデルの名前は見えません。
-- 渡されたファイルの中にあるライブラリは、読み手を呼ばずにその本文を使います。メンバーがない (ライブラリしか渡されていない) ときは、すべてのライブラリを解決します。
-- 分類は中身だけで決まるので、モデルのファイルに `export interface` を書くと、そのファイルはライブラリになります。以前の `InvalidClause` (`export` は組み込みモジュール用) は出ません。
-- 検証: `crates/infracle-core/tests/library.rs` (誤りの例と菱形)、`crates/infracle-cli/tests/library.rs` (等価性とライブラリを直接渡したとき)、`samples/library/`。
+- `resolve::load_reading(sources, modules, read)` is the entry point. `load` and `load_with` are calls with a reader that reads nothing. The CLI passes the file-system reader in `model` of `load.rs`, and the test loader in `analysis.rs` goes through the same entry point.
+- Built-in modules and libraries load in one routine in `resolve/modules.rs` (`load_unit`). They differ in where the body comes from (an embedded string, or a passed file or the reader), and only libraries can hold `import`.
+- A library type's key is `<normalized path>#<name>`. A built-in type's key is `<module>.<name>`. Messages show a library type by name only. Name resolution inside a library sees only that library's `import` and the built-in types. It cannot see model names.
+- A library that is among the passed files uses that body without calling the reader. When there are no members (only libraries were passed), all libraries are resolved.
+- Classification depends on content only, so writing `export interface` in a model file turns that file into a library. The earlier `InvalidClause` (`export` is for built-in modules) no longer appears.
+- Tests: `crates/infracle-core/tests/library.rs` (error examples and the diamond), `crates/infracle-cli/tests/library.rs` (equivalence and passing a library directly), `samples/library/`.

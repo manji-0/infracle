@@ -16,7 +16,7 @@ const RECORD: &str = "cloudflare_dns_record";
 const PROXIED_TYPES: [&str; 3] = ["A", "AAAA", "CNAME"];
 
 /// The resources an origin's address may name, and the attributes that hold their addresses
-/// (docs/cloudflare.md, オリジンの解決).
+/// (docs/cloudflare.md, Origin resolution).
 const ORIGIN_TYPES: [&str; 6] = [
     "aws_lb",
     "aws_instance",
@@ -148,7 +148,7 @@ fn minimum(pool: &Resource) -> u32 {
 }
 
 /// A load balancer is the role of the origins of the pools it uses (docs/cloudflare.md,
-/// ロードバランサーのメンバー).
+/// Load balancer members).
 pub(super) fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     if r.attrs.flag("enabled") == Some(false) {
         p.note(format!(
@@ -271,7 +271,7 @@ fn named(r: &Resource, zone: Option<&str>, host: &str) -> bool {
 }
 
 /// The proxied records of one host name are one role, written by the first of them in the
-/// state (docs/cloudflare.md, プロキシするレコード). A host name a load balancer has is the
+/// state (docs/cloudflare.md, Proxied records). A host name a load balancer has is the
 /// load balancer's.
 pub(super) fn dns_record(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     if !proxies(r) {
@@ -442,7 +442,7 @@ fn origin(p: &mut Pass<'_>, owner: &Resource, address: &str, role: &Identity) ->
     Origin::External(host)
 }
 
-/// The zones' `forwardsTo` (docs/compromise.md, S2c の生成): each zone forwards to the roles of
+/// The zones' `forwardsTo` (docs/compromise.md, S2c generation): each zone forwards to the roles of
 /// its proxied load balancers, then of its records, each in the order of the state. A role C2
 /// did not make (a disabled load balancer, a record that is not proxied, a host name another
 /// one took) is not forwarded to. Returns the notes, which follow those of S2b.

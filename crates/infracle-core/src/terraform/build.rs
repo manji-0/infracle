@@ -301,7 +301,7 @@ impl<'a> Pass<'a> {
     }
 
     /// Adds `fields` to the declaration at `i`, before its `fulfils` (docs/compromise.md, S2a,
-    /// 並び).
+    /// Order).
     pub(super) fn add_fields(&mut self, i: usize, fields: Vec<Field>) {
         let decl = &mut self.decls[i];
         let at = decl
@@ -632,7 +632,7 @@ impl<'a> Pass<'a> {
 
     /// Gives each load balancer and forwarding rule that forwards somewhere `requires` on the
     /// roles it forwards to, and a role of its own, its entry, declared on the line after it
-    /// (docs/terraform.md, 入口と転送先). A Cloudflare zone is not one: the roles it forwards to
+    /// (docs/terraform.md, Entry and forwarding targets). A Cloudflare zone is not one: the roles it forwards to
     /// already require its edge.
     fn entries(&mut self) {
         let relays: BTreeSet<&Address> = self
@@ -657,7 +657,7 @@ impl<'a> Pass<'a> {
                 self.decls.push(decl);
                 continue;
             };
-            // After the fields of the relay (docs/compromise.md, S2a, 並び).
+            // After the fields of the relay (docs/compromise.md, S2a, Order).
             let at = 1 + decl
                 .fields
                 .iter()

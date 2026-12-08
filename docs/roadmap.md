@@ -1,482 +1,482 @@
-# infracle 実装計画
+# infracle implementation plan
 
 <!-- derived-from ./design.md -->
 
-この計画は、[design.md](./design.md) の設計を Rust のツールとして段階的に実装する順序を定めます。各段階は、検証できる 1 つの変更です。段階を終えるたびに、その段階が書いた文書と、この計画のチェックボックスを更新します。
+This plan sets the order in which the design in [design.md](./design.md) is implemented as a Rust tool, in stages. Each stage is one change that can be verified. When a stage ends, update the document it wrote and the checkboxes in this plan.
 
-## 決まったこと
+## Decisions made
 
-2026-12-03 に operator が次を決めました。
+On 2026-12-03 the operator decided the following.
 
-- 時相性質の検証を含めます。rdra-ish と同じく、TLC に頼らないネイティブの探索器を実装します。設計は [temporal.md](./temporal.md) にあります。
-- 縮退の意味論は、Lean 4 で安全性を証明してから Rust に実装します。実装するかどうかは段階ごとに判断します。
-- 実装は文書を書きながら段階的に進めます。
+- Verification of temporal properties is included. As in rdra-ish, implement a native explorer that does not rely on TLC. The design is in [temporal.md](./temporal.md).
+- Prove the safety of the degraded semantics in Lean 4 before implementing it in Rust. Decide stage by stage whether to implement it.
+- Proceed in stages, writing the documents as the work goes.
 
-## 段階と依存
+## Stages and dependencies
 
-| 段階 | 内容 | 依存 | 触るファイル |
+| Stage | Contents | Depends on | Files touched |
 |---|---|---|---|
-| P1 | 構文、静的検査、構造関数、稼働率、カットセット、アサーション、CLI | なし | `Cargo.toml`, `crates/`, `scripts/gen-oracle.sh`, `docs/language-reference.md`, `docs/cli-reference.md` |
-| P2 | Lean 4 による構造関数と縮退の意味論の証明 | なし | `proofs/lean/` |
-| P3 | 時相性質のネイティブ探索器 | P1 | `crates/infracle-core/src/temporal/`, `crates/infracle-cli/`, `docs/temporal.md`, `samples/` |
-| P4 | 縮退の Rust 実装 | P1, P2 | `crates/infracle-core/`, `docs/language-reference.md` |
-| P5 | 図、LSP | P1 | `crates/infracle-emit/`, `crates/infracle-lsp/` |
-| P6 | プロファイルと組み込みプリセット (`profile`、`from`、`import aws`) | P1 | `crates/infracle-syntax/`, `crates/infracle-core/src/resolve.rs`, `crates/infracle-cli/`, `presets/`, `docs/presets.md` |
-| P7 | 影響範囲と重要度 (`impact`) | P1 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-cli/`, `docs/metrics.md` |
-| P8 | 停止の頻度と長さ | P7 | `crates/infracle-core/`, `docs/metrics.md` |
-| P9 | RTO の検査 | P1 | `crates/`, `samples/`, `prototype/rto_proto.py`, `docs/rto.md` |
-| P10 | RPO の検査 | P9 | `crates/`, `samples/`, `docs/rpo.md` |
-| P11 | 論理的な破損と保持期間 | P10 | `crates/`, `samples/rpo/`, `prototype/rto_proto.py`, `docs/corruption.md` |
-| F | 形式化、リファクタ、証明。詳細は [F の節](#f-形式化リファクタ証明) | P2, P9 | `crates/infracle-core/`, `proofs/lean/`, `docs/formal.md`, `scripts/snap.sh` |
-| P12 | 利用者モジュールの `import` (ライブラリの `export interface`) | P6 | `crates/infracle-core/src/resolve/`, `crates/infracle-cli/`, `samples/library/`, `docs/import.md` |
-| P13 | 最小カットセットを BDD から取り出す | P4, F2 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-core/src/bdd.rs`, `proofs/lean/`, `docs/formal.md` |
-| P14 | モデルの境界と変種の共有 | P5, P12 | `crates/infracle-cli/src/load.rs`, `crates/infracle-lsp/src/workspace.rs`, `docs/cli-reference.md` |
-| P15 | 侵害耐性の Cloudflare からの生成 (S2c) | S2b, C2 | `crates/infracle-core/src/terraform/`, `docs/compromise.md`, `docs/cloudflare.md`, `samples/` |
-| P16 | キューとトピックの生成 (S3b は AWS、S3c は GCP) | S3a, S2a, S2b | `crates/infracle-core/src/terraform/`, `docs/compromise.md`, `samples/` |
-| P17 | 既存のサンプルをネットワークの層で書き換える (N3) | N1 | `samples/network/`, `docs/network.md` |
-| P18 | 言語サーバーから分析を呼ぶ | P5 | `crates/infracle-lsp/`, `docs/lsp.md` |
-| P19 | アーキテクチャの図 | P5, N3 | `crates/infracle-emit/`, `crates/infracle-cli/tests/`, `docs/diagram.md`, `samples/metrics/shop-routed.infra` |
-| P20 | Terraform と付き合う流れ (生成し直しても手の変更が残る置き方、CI での検査) | T1, B1 | `crates/infracle-cli/src/terraform.rs`, `docs/terraform-flow.md`, `samples/terraform-flow/` |
-| P21 | ロードバランサーの入口と転送先への依存 | S2a, S2b, P20 | `crates/infracle-core/src/terraform/`, `docs/terraform.md`, `samples/terraform*/` |
-| P22 | 複製のリング (`replicas`、`spreadOver`) | P4, F3 | `crates/infracle-core/`, `crates/infracle-emit/`, `docs/replicas.md`, `docs/language-reference.md`, `samples/replicas/` |
-| P23 | 複製のリングのデータ損失 (`replicas` と `replication: "sync"`) | P10, P22 | `crates/infracle-core/src/loss.rs`, `crates/infracle-core/src/recovery.rs`, `docs/replicas.md`, `docs/rpo.md`, `samples/replicas/` |
-| P24 | 時間をおいて効く依存 (`soft(X, 1h)`) | P4, P9 | `crates/infracle-core/src/circuit.rs`, `crates/infracle-core/src/recovery.rs`, `crates/infracle-syntax/`, `docs/delayed.md`, `docs/language-reference.md`, `samples/delayed/` |
-| P25 | 図ごとに答える問いを分ける (アーキテクチャの図でロールを畳む、配置の図から依存の線を外す) | P19, P22 | `crates/infracle-emit/`, `crates/infracle-cli/tests/diagram.rs`, `docs/diagram.md` |
+| P1 | Syntax, static checks, structure function, availability, cut sets, assertions, CLI | None | `Cargo.toml`, `crates/`, `scripts/gen-oracle.sh`, `docs/language-reference.md`, `docs/cli-reference.md` |
+| P2 | Lean 4 proofs of the structure function and the degraded semantics | None | `proofs/lean/` |
+| P3 | Native explorer for temporal properties | P1 | `crates/infracle-core/src/temporal/`, `crates/infracle-cli/`, `docs/temporal.md`, `samples/` |
+| P4 | Degraded semantics in Rust | P1, P2 | `crates/infracle-core/`, `docs/language-reference.md` |
+| P5 | Diagram, LSP | P1 | `crates/infracle-emit/`, `crates/infracle-lsp/` |
+| P6 | Profiles and built-in presets (`profile`, `from`, `import aws`) | P1 | `crates/infracle-syntax/`, `crates/infracle-core/src/resolve.rs`, `crates/infracle-cli/`, `presets/`, `docs/presets.md` |
+| P7 | Blast radius and importance (`impact`) | P1 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-cli/`, `docs/metrics.md` |
+| P8 | Outage frequency and length | P7 | `crates/infracle-core/`, `docs/metrics.md` |
+| P9 | RTO check | P1 | `crates/`, `samples/`, `prototype/rto_proto.py`, `docs/rto.md` |
+| P10 | RPO check | P9 | `crates/`, `samples/`, `docs/rpo.md` |
+| P11 | Logical corruption and retention | P10 | `crates/`, `samples/rpo/`, `prototype/rto_proto.py`, `docs/corruption.md` |
+| F | Formalization, refactoring, proofs. Details in [the F section](#f-formalization-refactoring-proofs) | P2, P9 | `crates/infracle-core/`, `proofs/lean/`, `docs/formal.md`, `scripts/snap.sh` |
+| P12 | `import` of user modules (`export interface` in a library) | P6 | `crates/infracle-core/src/resolve/`, `crates/infracle-cli/`, `samples/library/`, `docs/import.md` |
+| P13 | Extract minimal cut sets from the BDD | P4, F2 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-core/src/bdd.rs`, `proofs/lean/`, `docs/formal.md` |
+| P14 | Model boundaries and sharing between variants | P5, P12 | `crates/infracle-cli/src/load.rs`, `crates/infracle-lsp/src/workspace.rs`, `docs/cli-reference.md` |
+| P15 | Generate resistance to compromise from Cloudflare (S2c) | S2b, C2 | `crates/infracle-core/src/terraform/`, `docs/compromise.md`, `docs/cloudflare.md`, `samples/` |
+| P16 | Generate queues and topics (S3b for AWS, S3c for GCP) | S3a, S2a, S2b | `crates/infracle-core/src/terraform/`, `docs/compromise.md`, `samples/` |
+| P17 | Rewrite existing samples with network layers (N3) | N1 | `samples/network/`, `docs/network.md` |
+| P18 | Call analysis from the language server | P5 | `crates/infracle-lsp/`, `docs/lsp.md` |
+| P19 | Architecture view | P5, N3 | `crates/infracle-emit/`, `crates/infracle-cli/tests/`, `docs/diagram.md`, `samples/metrics/shop-routed.infra` |
+| P20 | A workflow for living with Terraform (a layout where manual changes survive regeneration, and a CI check) | T1, B1 | `crates/infracle-cli/src/terraform.rs`, `docs/terraform-flow.md`, `samples/terraform-flow/` |
+| P21 | Load balancer entry and dependency on its targets | S2a, S2b, P20 | `crates/infracle-core/src/terraform/`, `docs/terraform.md`, `samples/terraform*/` |
+| P22 | Replica rings (`replicas`, `spreadOver`) | P4, F3 | `crates/infracle-core/`, `crates/infracle-emit/`, `docs/replicas.md`, `docs/language-reference.md`, `samples/replicas/` |
+| P23 | Data loss in replica rings (`replicas` and `replication: "sync"`) | P10, P22 | `crates/infracle-core/src/loss.rs`, `crates/infracle-core/src/recovery.rs`, `docs/replicas.md`, `docs/rpo.md`, `samples/replicas/` |
+| P24 | Dependencies that take effect after a delay (`soft(X, 1h)`) | P4, P9 | `crates/infracle-core/src/circuit.rs`, `crates/infracle-core/src/recovery.rs`, `crates/infracle-syntax/`, `docs/delayed.md`, `docs/language-reference.md`, `samples/delayed/` |
+| P25 | One question per view (fold roles in the architecture view, drop dependency lines from the placement view) | P19, P22 | `crates/infracle-emit/`, `crates/infracle-cli/tests/diagram.rs`, `docs/diagram.md` |
 
-P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
+P1 and P2 are independent and proceed in parallel. P3 and P4 build on P1.
 
-## 共通の形
+## Common shape
 
-<!-- constrained-by ./design.md#意味論の核-基本事象と構造関数 -->
+<!-- constrained-by ./design.md#core-semantics-basic-events-and-the-structure-function -->
 
-すべての検査は 1 つの `Circuit` を読みます。`Circuit` は、モデルから作るゲートの有向非巡回グラフです。
+Every check reads one `Circuit`. A `Circuit` is a directed acyclic graph of gates built from the model.
 
 ```rust
 pub enum Gate {
-	Event(EventId),                          // 基本事象が稼働している
-	And(Vec<Edge>),                          // Edge は GateId と soft かどうか
-	AtLeast { k: u32, spare: u32, of: Vec<GateId> },   // k-of-n。spare は degradedBelow - needs
+	Event(EventId),                          // the basic event is up
+	And(Vec<Edge>),                          // an Edge is a GateId and whether it is soft
+	AtLeast { k: u32, spare: u32, of: Vec<GateId> },   // k-of-n; spare is degradedBelow - needs
 	Failover { role: RoleId, k: u32, spare: u32, members: Vec<GateId>, primary: usize },
 }
 ```
 
-- 静的な検査 (稼働率、カットセット、`survives`、`tolerates`) は、`Failover` を `AtLeast { k: needs, spare }` として読みます。
-- P3 の探索器は、`Failover` をロールの状態 (現用系、切替中か) から読みます。こうすると、静的な検査と時相の検査が同じ回路を共有します。
-- `Circuit` は基底 (`estimate` または `sla`) ごとに 1 つ作ります。soft 依存の扱いは、評価のときに `Mode` (`Core` または `Full`) で選びます。
+- Static checks (availability, cut sets, `survives`, `tolerates`) read `Failover` as `AtLeast { k: needs, spare }`.
+- The P3 explorer reads `Failover` from the role's state (which member is active, and whether a switchover is in progress). This way the static checks and the temporal checks share one circuit.
+- One `Circuit` is built per basis (`estimate` or `sla`). How soft dependencies are treated is chosen at evaluation time by `Mode` (`Core` or `Full`).
 
-数値は有理数で厳密に扱います。百分率の文字列は有理数に直接変換し、浮動小数点を経由しません。
+Numbers are exact rationals. A percentage string converts directly to a rational and never goes through floating point.
 
-## P1 構文と静的検査
+## P1 Syntax and static checks
 
-- [x] 依存: なし
-- [x] ファイル: `Cargo.toml`, `crates/infracle-syntax/`, `crates/infracle-core/`, `crates/infracle-cli/`, `crates/infracle-cli/tests/`, `scripts/gen-oracle.sh`, `docs/language-reference.md`, `docs/cli-reference.md`
-- [x] 変更: `.infra` を読み、`check`、`avail`、`cuts`、`verify` を実行する CLI `infracle`
-- [x] 見える結果: `infracle verify samples/checkout/checkout.infra` が、プロトタイプと同じ数値と判定を出す
-- [x] 検証: 全サンプルの `// expect` 行と CLI の判定を照合する統合テスト。プロトタイプの出力との数値照合。数値の欠け、`mtbf` の欠け、`requires` の閉路の 3 つの制御
+- [x] Depends on: none
+- [x] Files: `Cargo.toml`, `crates/infracle-syntax/`, `crates/infracle-core/`, `crates/infracle-cli/`, `crates/infracle-cli/tests/`, `scripts/gen-oracle.sh`, `docs/language-reference.md`, `docs/cli-reference.md`
+- [x] Change: the CLI `infracle`, which reads `.infra` and runs `check`, `avail`, `cuts`, and `verify`
+- [x] Visible result: `infracle verify samples/checkout/checkout.infra` prints the same figures and verdicts as the prototype
+- [x] Verification: an integration test that compares the `// expect` lines of all samples with the CLI verdicts. A figure comparison with the prototype's output. Three controls: a missing figure, a missing `mtbf`, and a cycle in `requires`
 
-## P2 Lean 4 による証明
+## P2 Proofs in Lean 4
 
-- [x] 依存: なし
-- [x] ファイル: `proofs/lean/`
-- [x] 変更: 構造関数と 3 値の縮退レベルを Lean 4 で定義し、性質を証明する
-- [x] 見える結果: `lake build` が `sorry` なしで通る
-- [x] 検証: `lake build` の終了コード 0。`grep -r sorry proofs/lean` が空。証明した定理の一覧を `proofs/lean/README.md` に書く
+- [x] Depends on: none
+- [x] Files: `proofs/lean/`
+- [x] Change: define the structure function and the three-valued degraded level in Lean 4 and prove their properties
+- [x] Visible result: `lake build` passes with no `sorry`
+- [x] Verification: `lake build` exits 0. `grep -r sorry proofs/lean` is empty. List the proven theorems in `proofs/lean/README.md`
 
-証明する性質は次のとおりです。
+The properties to prove:
 
-1. 構造関数は故障集合について単調である。故障を増やしても、停止したノードは稼働に戻らない。最小カットセットを大きさの昇順に列挙する手順は、この性質に依存する。
-2. 3 値レベル (down < degraded < up) は故障集合について単調である。
-3. レベルが degraded 以上であることは、hard 依存だけの構造関数が真であることと同値である。
-4. レベルが up であることは、soft 依存も hard とみなした構造関数が真であることと同値である。
-5. 容量の縮退 (`needs k`、`degradedBelow: m`。メンバーが m 台未満なら degraded) を加えても、性質 2 から 4 が成り立つ。
+1. The structure function is monotone in the set of failures. Adding failures never brings a stopped node back up. The procedure that lists minimal cut sets in ascending size depends on this property.
+2. The three-valued level (down < degraded < up) is monotone in the set of failures.
+3. A level of degraded or better is equivalent to the structure function over hard dependencies alone being true.
+4. A level of up is equivalent to the structure function, with soft dependencies treated as hard, being true.
+5. Adding capacity degradation (`needs k`, `degradedBelow: m`: degraded when fewer than m members are up) keeps properties 2 to 4.
 
-## P3 時相性質のネイティブ探索器
+## P3 Native explorer for temporal properties
 
-- [x] 依存: P1 のマージ
-- [x] ファイル: `crates/infracle-syntax/`, `crates/infracle-core/src/temporal/`, `crates/infracle-core/tests/`, `crates/infracle-cli/`, `scripts/gen-oracle.sh`, `docs/temporal.md`, `docs/language-reference.md`, `docs/cli-reference.md`, `samples/failover/`
-- [x] 変更: [temporal.md](./temporal.md) の遷移系、性質、探索アルゴリズム
-- [x] 見える結果: `infracle verify samples/failover/failover.infra` が、フェンシングなしの構成でスプリットブレインの反例を出し、`infracle verify samples/failover/failover-fenced.infra` が、フェンシングありの構成で met を出す。ディレクトリ全体は読めない。同じ ID を宣言するファイルが `DuplicateDeclaration` になるので、1 ファイルずつ検査する
-- [x] 検証: 反例の自己検査 (再生と公平性の検査)。プロトタイプの判定、状態数、最短の経路との照合。静的な `tolerates` との照合。状態数の上限が `not decided` になる制御
+- [x] Depends on: the P1 merge
+- [x] Files: `crates/infracle-syntax/`, `crates/infracle-core/src/temporal/`, `crates/infracle-core/tests/`, `crates/infracle-cli/`, `scripts/gen-oracle.sh`, `docs/temporal.md`, `docs/language-reference.md`, `docs/cli-reference.md`, `samples/failover/`
+- [x] Change: the transition system, properties, and search algorithm of [temporal.md](./temporal.md)
+- [x] Visible result: `infracle verify samples/failover/failover.infra` shows a split-brain counterexample for the configuration without fencing, and `infracle verify samples/failover/failover-fenced.infra` shows met for the configuration with fencing. It cannot read a whole directory. Files that declare the same ID give `DuplicateDeclaration`, so check one file at a time
+- [x] Verification: self-check of counterexamples (replay and fairness check). Comparison with the prototype's verdicts, state counts, and shortest paths. Comparison with the static `tolerates`. A control where the state-count limit gives `not decided`
 
-## P4 縮退の Rust 実装
+## P4 Degraded semantics in Rust
 
-- [x] 依存: P1 と P2 のマージ
-- [x] 設計: [degraded.md](./degraded.md)
-- [x] 変更: P2 で証明した 3 値レベルを `Circuit` の評価に入れる。`survives` の degraded 判定を、soft 依存の 2 回評価からレベル評価に置き換える
-- [x] 検証: P2 の性質 3 と 4 を、ランダムな回路に対するプロパティテストで Rust 側でも確かめる (`circuit.rs`)。`Circuit::level` と構造関数を、Lean の評価器の答え (`proofs/lean/oracle/level.json`) とすべてのゲートで照らす (`circuit/level_oracle.rs`)
-- [x] 判定への影響: `.fullyUp()` のない検査は、met と unmet が入れ替わらない。変わるのは `survives` のレベル、`avail` の `fully up` の確率、`impact` の影響範囲の `degraded` の列 ([degraded.md](./degraded.md#rust-の変更))
-- [x] 段 A (Rust): 回路を基底ごとに 1 つにし、`SoftMode` を `Mode` (`Core`、`Full`) の読み分けに置き換える。`Circuit::level` を足し、`survives` が使う。出力は基準と 1 バイトも変わらない
-- [x] 段 L (Lean、A と並行): `Gate.failover` に `spare` を足し、静的な読みが `atLeast k spare` であることを示す。`Circuit.level` を呼ぶ照合用の実行ファイルと、照合ファイル `proofs/lean/oracle/level.json`
-- [x] 段 B (A の後): `avail` の `full (soft deps up)` を `fully up` に改める。出力の差はその行だけ
-- [x] 段 C (A と L の後): `degradedBelow`、`DegradedBelowUnderNeeds`、`DegradedBelowUnreachable`、`--basis sla` で読まれない句の警告 (`DegradedBelowUnderSla`)。Rust の `level` を照合ファイルと照らすテスト。既存の出力は変わらず、新しいサンプルが増える
-- [x] 段 D (C の後): `survives` と `tolerates` のチェーンメソッド `.fullyUp()`。レベルが `up` であることを求め、`tolerates` は `Mode::Full` の最小カットセットを数える。`--basis sla` で畳まれた `degradedBelow` を読むときは `not decided`。プロトタイプにも実装し、`degraded.infra` で照合する
+- [x] Depends on: the P1 and P2 merges
+- [x] Design: [degraded.md](./degraded.md)
+- [x] Change: put the three-valued level proven in P2 into `Circuit` evaluation. Replace the degraded verdict of `survives`, which evaluated soft dependencies twice, with level evaluation
+- [x] Verification: confirm properties 3 and 4 of P2 on the Rust side with property tests on random circuits (`circuit.rs`). Compare `Circuit::level` and the structure function at every gate with the answers of the Lean evaluator (`proofs/lean/oracle/level.json`) (`circuit/level_oracle.rs`)
+- [x] Effect on verdicts: a check without `.fullyUp()` does not swap met and unmet. What changes is the level in `survives`, the `fully up` probability in `avail`, and the `degraded` column of the blast radius in `impact` ([degraded.md](./degraded.md#rust-changes))
+- [x] Stage A (Rust): build one circuit per basis, and replace `SoftMode` with a choice of reading, `Mode` (`Core`, `Full`). Add `Circuit::level`, which `survives` uses. Output does not change by one byte from the baseline
+- [x] Stage L (Lean, parallel to A): add `spare` to `Gate.failover` and show that the static reading is `atLeast k spare`. A checker executable that calls `Circuit.level`, and the checking file `proofs/lean/oracle/level.json`
+- [x] Stage B (after A): change `full (soft deps up)` in `avail` to `fully up`. That line is the only output difference
+- [x] Stage C (after A and L): `degradedBelow`, `DegradedBelowUnderNeeds`, `DegradedBelowUnreachable`, and a warning for clauses that `--basis sla` does not read (`DegradedBelowUnderSla`). A test that compares Rust `level` with the checking file. Existing output does not change, and new samples are added
+- [x] Stage D (after C): the chained method `.fullyUp()` on `survives` and `tolerates`. It requires the level to be `up`, and `tolerates` counts the minimal cut sets of `Mode::Full`. When a `degradedBelow` folded by `--basis sla` is read, the result is `not decided`. It is also implemented in the prototype and checked against `degraded.infra`
 
-## P5 図と LSP
+## P5 Diagram and LSP
 
-- [x] 依存: P1 のマージ
-- [x] 設計 (構成図): [diagram.md](./diagram.md)
-- [x] 設計 (言語サーバー): [lsp.md](./lsp.md)。実装は [P12](#p12-利用者モジュールの-import) の後 (済み)
-- [x] 変更 (構成図): `infracle diagram`。`crates/infracle-emit/`
-- [x] 変更 (言語サーバー): `infracle lsp`、`crates/infracle-lsp/`。`Model.refs`、`check::diagnose`
-- [x] 検証 (構成図): 図のスナップショットテスト
-- [x] 変更 (言語サーバー 2 段目): 補完、名前の変更、ディスク上の変更の通知。設計は [lsp.md](./lsp.md#2-段目-補完名前の変更ディスクの変更)
-- [x] 検証 (言語サーバー): 全サンプルで診断が `check` と一致、JSON-RPC の統合テスト、Neovim (`scripts/nvim-lsp-check.lua`)
+- [x] Depends on: the P1 merge
+- [x] Design (diagram): [diagram.md](./diagram.md)
+- [x] Design (language server): [lsp.md](./lsp.md). Implementation comes after [P12](#p12-import-of-user-modules) (done)
+- [x] Change (diagram): `infracle diagram`. `crates/infracle-emit/`
+- [x] Change (language server): `infracle lsp`, `crates/infracle-lsp/`. `Model.refs`, `check::diagnose`
+- [x] Verification (diagram): snapshot tests of diagrams
+- [x] Change (language server, stage 2): completion, rename, and notification of changes on disk. The design is in [lsp.md](./lsp.md#stage-2-completion-rename-and-disk-changes)
+- [x] Verification (language server): diagnostics match `check` on all samples, a JSON-RPC integration test, and Neovim (`scripts/nvim-lsp-check.lua`)
 
-## P12 利用者モジュールの import
+## P12 `import` of user modules
 
 <!-- derived-from ./import.md -->
 
-- [x] 依存: P6 のマージ
-- [x] 設計: [import.md](./import.md)
-- [x] 変更: `from "./x.infra"` で利用者のライブラリ (`export interface` を持つファイル) を読む。ライブラリはディレクトリのモデルのメンバーにならない。`ImportCycle`。`resolve::load` は読み手を引数で受ける
-- [x] 検証: 既存の出力 936 ファイルが変わらない。`import` したモデルと直接書いたモデルの出力が一致する。誤りの例がそれぞれ決まった診断を出す
+- [x] Depends on: the P6 merge
+- [x] Design: [import.md](./import.md)
+- [x] Change: `from "./x.infra"` reads a user library (a file with `export interface`). A library does not become a member of a directory model. `ImportCycle`. `resolve::load` takes a reader as an argument
+- [x] Verification: the 936 existing output files do not change. The output of an `import`ed model matches that of a directly written model. Each error example gives its fixed diagnostic
 
-## P13 最小カットセットを BDD から取り出す
+## P13 Extract minimal cut sets from the BDD
 
 <!-- constrained-by ./formal.md -->
 
-最小カットセットを、候補の組み合わせの総当たり (`minimal.rs` の `minimal_sets`) ではなく、BDD の再帰で取り出します。総当たりは `C(n, k)` 回 BDD を評価するので、事象が多いと遅くなります。
+Extract minimal cut sets by recursion on the BDD, not by brute force over candidate combinations (`minimal_sets` in `minimal.rs`). Brute force evaluates the BDD `C(n, k)` times, so it is slow with many events.
 
-| 形 | k=3 前 | k=3 後 | k=4 前 | k=4 後 |
+| Shape | k=3 before | k=3 after | k=4 before | k=4 after |
 |---|---|---|---|---|
-| 30 ロール × 4 台、3 ゾーン (事象 123) | 0.20 秒 | 0.00 秒 | 6.60 秒 | 0.00 秒 |
-| 40 ロール × 4 台、3 ゾーン (事象 163) | 0.53 秒 | 0.00 秒 | 25.26 秒 | 0.00 秒 |
-| 1 ロール 40 台、`needs: 37` (カットセット 91,391) | 0.00 秒 | 0.00 秒 | 4.67 秒 | 0.05 秒 |
+| 30 roles x 4 members, 3 zones (123 events) | 0.20 s | 0.00 s | 6.60 s | 0.00 s |
+| 40 roles x 4 members, 3 zones (163 events) | 0.53 s | 0.00 s | 25.26 s | 0.00 s |
+| 1 role with 40 members, `needs: 37` (91,391 cut sets) | 0.00 s | 0.00 s | 4.67 s | 0.05 s |
 
-測り方: `da2c932` 以降の main の release ビルドで `infracle cuts --max-cut k`、`/usr/bin/time -p` の real。モデルの生成器は `scripts/bench/cutsets_tiers.py` (`30 4` と `40 4`) と `scripts/bench/cutsets_wide.py` (`40`)。「後」は段 R のあとで、作業前のバイナリと交互に 3 回ずつ測った値です。作業前のバイナリは、同じ回で 0.15〜0.16 秒、4.92〜5.36 秒、0.47〜0.52 秒、21.03〜21.93 秒、0.00 秒、4.55〜4.63 秒でした。出力はどれも一致します。
+How it was measured: `infracle cuts --max-cut k` on the release build of main from `da2c932` onward, real time from `/usr/bin/time -p`. The model generators are `scripts/bench/cutsets_tiers.py` (`30 4` and `40 4`) and `scripts/bench/cutsets_wide.py` (`40`). "After" is after stage R, measured three times each, alternating with the pre-change binary. In the same rounds, the pre-change binary took 0.15 to 0.16 s, 4.92 to 5.36 s, 0.47 to 0.52 s, 21.03 to 21.93 s, 0.00 s, and 4.55 to 4.63 s. The outputs all match.
 
-作業前の 163 事象、k=4 の実行では、時間の約 8 割が、見つけた集合を含む組を探す走査 (`covered`) でした。計装して測ると、走査が 19.6 秒、BDD の評価が 5.5 秒 (評価 28,368,807 回、飛ばした組 695,561) です。
+In the pre-change run with 163 events and k=4, about 80% of the time went to the scan that looks for a combination containing an already found set (`covered`). Instrumented measurement gave 19.6 s for the scan and 5.5 s for BDD evaluation (28,368,807 evaluations, 695,561 skipped combinations).
 
-サンプルは、全 39 モデルの `cuts`、`cuts --max-cut 5`、`verify` を両方の基底で (234 通り)、作業前と交互に 15 回ずつ走らせ、最小値で比べました。合計は 714.6 ミリ秒と 716.6 ミリ秒で、10% かつ 1 ミリ秒を超えて遅くなったものはありません。差がいちばん大きい `samples/failover/failover-checkout.infra` の `verify` (0.38 ミリ秒) は、60 回ずつ 3 度測り直すと、差は ±0.07 ミリ秒の揺れでした。
+For the samples, I ran `cuts`, `cuts --max-cut 5`, and `verify` on all 39 models under both bases (234 runs), 15 times each, alternating with the pre-change binary, and compared the minimums. The totals were 714.6 ms and 716.6 ms, and nothing got slower by more than 10% and 1 ms. The largest difference, `verify` on `samples/failover/failover-checkout.infra` (0.38 ms), was measured again three times at 60 runs each, and the difference was a fluctuation of +/-0.07 ms.
 
-- [x] 依存: P4 と F2 のマージ
-- [x] 段 R (Rust): `analysis.rs` の `cut_sets` だけを、BDD の再帰に置き換える。大きさの上限は再帰の中で使い、メモは (ノード、残りの大きさ) で引く。上限のない集合族は作らない。`only` に入らない事象は、今と同じく常に稼働とする。出力の順は、大きさ、次に名前の順で、取り出したあとに並べる。`tolerates` の反例は、その最初の集合。`not decided` になる道は増やさない。侵害集合 (`compromise.rs`) は `minimal_sets` のまま
-- [x] 段 R の前提の確かめ: 取り出した答えが止める集合の全体を表すことは、止める関数が単調であることに頼る (Lean の `stops_upward_closed`、`CutTree.pred_iff_covered`)。取り出しの正しさそのものは単調性に頼らない (段 L2)。Rust の BDD がこれを満たすことを、テストで確かめる。サービスとフロー、`Core` と `Full`、両方の基底で、BDD のすべてのノードについて low ⇒ high
-- [x] 段 L2 (Lean、R と並行): 決定木 (共有のない BDD) の上の再帰を定義し、単調性を仮定して、大きさ `k` 以下の答えが F2 の仕様 (`Minimal` の最小集合) とちょうど一致することを示す。メモと共有は Rust の側の橋として残す。結果: `CutTree.mem_minsol`。一致に単調性は要らず、要るのは読み 1 回 (道ごとに同じ事象を 2 回調べない) だけだった。単調性は、答えが関数を表すこと (`CutTree.pred_iff_covered`) と、含むかの判定を `low` の評価に置き換えることに要る ([Lean の README](../proofs/lean/README.md#決定木からの取り出し))
-- [x] 検証: 作業前の出力 1040 ファイルが 1 バイトも変わらない。ランダムな回路 (フェイルオーバー、`spare`、soft の辺、両方の読み方、ランダムな `only`、k は 0 から n+2) で、新しい取り出しと `minimal_sets` が一致する。作業前のバイナリとの差分スイープ (`--max-cut` は 5 まで、`tolerates`、`.fullyUp()`、`.over()` を含むモデル) で差が 0。上の表の 3 つの形と、どのサンプルも遅くならない。結果: 1040 ファイルが `cmp` で一致。`bdd.rs` の `false_sets_are_the_minimal_sets_of_the_circuit` が一致し、包含の判定を外すと失敗する。`scripts/sweep-cutsets.py` (ランダムなモデル 1,000 個とサンプル) の 12,468 回で差は 0、包含の判定を外したビルドでは 1,068 回中 483 回が食い違う
+- [x] Depends on: the P4 and F2 merges
+- [x] Stage R (Rust): replace only `cut_sets` in `analysis.rs` with BDD recursion. The size limit is used inside the recursion, and the memo is keyed by (node, remaining size). It builds no set family without a limit. Events not in `only` are always up, as now. Output order is by size, then by name, sorted after extraction. The counterexample of `tolerates` is the first set. It adds no new way to reach `not decided`. Compromise sets (`compromise.rs`) stay on `minimal_sets`
+- [x] Check of the premise of stage R: that the extracted answer represents the whole family of stopping sets depends on the stopping function being monotone (Lean `stops_upward_closed`, `CutTree.pred_iff_covered`). The correctness of the extraction itself does not depend on monotonicity (stage L2). Test that the Rust BDD satisfies it: for every BDD node, low implies high, for services and flows, `Core` and `Full`, and both bases
+- [x] Stage L2 (Lean, parallel to R): define the recursion over a decision tree (a BDD with no sharing), assume monotonicity, and show that the answers of size `k` or less match the F2 specification (the minimal sets of `Minimal`) exactly. Memoization and sharing remain a bridge on the Rust side. Result: `CutTree.mem_minsol`. The match did not need monotonicity. It needed only that each path reads an event once (never checks the same event twice). Monotonicity is needed for the answer to represent the function (`CutTree.pred_iff_covered`) and for replacing the containment test with an evaluation of `low` ([Lean README](../proofs/lean/README.md#extraction-from-a-decision-tree))
+- [x] Verification: the 1040 pre-change output files do not change by one byte. On random circuits (failover, `spare`, soft edges, both readings, random `only`, k from 0 to n+2), the new extraction and `minimal_sets` match. A differential sweep against the pre-change binary (`--max-cut` up to 5, models that include `tolerates`, `.fullyUp()`, and `.over()`) shows 0 differences. The three shapes in the table above are measured, and no sample gets slower. Result: 1040 files match under `cmp`. `false_sets_are_the_minimal_sets_of_the_circuit` in `bdd.rs` matches, and fails if the containment test is removed. `scripts/sweep-cutsets.py` (1,000 random models and the samples) ran 12,468 times with 0 differences, and a build without the containment test disagreed in 483 of 1,068 runs
 
-## P14 モデルの境界と変種の共有
+## P14 Model boundaries and sharing between variants
 
-<!-- constrained-by ./lsp.md#モデルの範囲 -->
+<!-- constrained-by ./lsp.md#model-scope -->
 
-`samples/checkout/` と `samples/failover/` のファイルは、1 つのモデルを分けたものではなく、同じ設計の変種 (元、修正版、停止版など) です。`module` の名前も、期待する答えの行も別々です。ディレクトリとして渡すと `DuplicateDeclaration` で止まっていたのは、CLI が `MODEL` のないディレクトリも 1 つのモデルとして読み、言語サーバーと規則が違ったためです。`const` を取り込めないことは原因ではありません。
+The files in `samples/checkout/` and `samples/failover/` are not pieces of one model. They are variants of the same design (original, fixed version, outage version, and so on). `module` names and expected answer lines differ. Passing a directory used to stop with `DuplicateDeclaration` because the CLI read a directory without `MODEL` as one model too, and its rules differed from the language server's. Being unable to import a `const` was not the cause.
 
-- [x] 段 A: CLI も `MODEL` のあるディレクトリだけを 1 つのモデルとして読む。`MODEL` のないディレクトリは、案内を出して読まない。モデルのディレクトリの下の、自分の `MODEL` を持つディレクトリは別のモデルとし、CLI と言語サーバーが同じ関数 (`model_files`) でファイルを集める ([cli-reference.md](./cli-reference.md#model))。検証: 出力 1040 ファイルが変わらない (`MODEL` のないディレクトリを渡す実行がない)。`MODEL` のない `samples/checkout` と、入れ子の `MODEL` の CLI と言語サーバーのテスト
-- [x] 段 B1: 変種どうしの共有。設計は [variants.md](./variants.md)。もとのモデルを `extends "./x.infra"` で丸ごと受け継ぎ、`override const` で宣言を差し替え、`delete` で宣言と検査を取り除く。取り除いた名前がまだ参照されていれば `DeletedInUse` とし、黙って落とさない。言語サーバーは変種ともとのファイルを 1 つのモデルとして解決し、定義へ移動がもとの宣言に届く。検証: 出力 1040 ファイルが変わらない。`samples/variants/` の 6 つの変種が、手で写した今の変種と、パス、行と列を除いて同じ出力になる (足した宣言が後ろに並ぶ `diagram --view placement` の 3 つだけは、同じ行の並びが違う)。誤りの表の全行のテスト
-- [x] 段 B2: 言語サーバーの、もとのファイルの位置の診断を変種の `extends` の文字列に出すことと、もとのファイルでの名前の変更が、`override` と `delete` に書いた変種まで届くこと。検証: 出力 1196 ファイルが変わらない。`crates/infracle-cli/tests/lsp_variants.rs` の 10 個のテスト (`extends` への診断と、もとのバッファを編集したときの再送、もとの宣言と `override const` と `delete` のどこからでも同じ名前の変更、検査の引数、変種での衝突の拒否、参照の一覧、変種とそのもとの全名前の往復 83 個)。Neovim の確認スクリプトに変種の 5 項目
+- [x] Stage A: the CLI also reads a directory as one model only when it has `MODEL`. A directory without `MODEL` gets guidance and is not read. A directory with its own `MODEL` below a model directory is a separate model, and the CLI and the language server collect files with the same function (`model_files`) ([cli-reference.md](./cli-reference.md#model)). Verification: the 1040 output files do not change (no run passes a directory without `MODEL`). CLI and language server tests for `samples/checkout` without `MODEL` and for nested `MODEL`
+- [x] Stage B1: sharing between variants. The design is in [variants.md](./variants.md). `extends "./x.infra"` inherits the whole base model, `override const` replaces a declaration, and `delete` removes declarations and checks. If a removed name is still referenced, it is `DeletedInUse`, not dropped silently. The language server resolves the variant and the base file as one model, and go to definition reaches the base declaration. Verification: the 1040 output files do not change. The 6 variants in `samples/variants/` give the same output as today's hand-copied variants, apart from paths, lines, and columns (only the 3 `diagram --view placement` outputs differ in the order of identical lines, because added declarations come last). A test for every row of the error table
+- [x] Stage B2: in the language server, diagnostics at base-file positions shown on the variant's `extends` string, and rename in the base file reaching variants that write the name in `override` and `delete`. Verification: the 1196 output files do not change. 10 tests in `crates/infracle-cli/tests/lsp_variants.rs` (diagnostics on `extends` and resending when the base buffer is edited; renaming from any of the base declaration, `override const`, and `delete`; check arguments; rejecting a conflict in a variant; the reference list; and a round trip of all 83 names of a variant and its base). 5 variant items in the Neovim check script
 
-## P15 侵害耐性の Cloudflare からの生成
+## P15 Generate resistance to compromise from Cloudflare
 
-<!-- constrained-by ./compromise.md#段階 -->
-<!-- constrained-by ./cloudflare.md#c2-terraform-からの生成 -->
+<!-- constrained-by ./compromise.md#stages -->
+<!-- constrained-by ./cloudflare.md#c2-generation-from-terraform -->
 
-[compromise.md](./compromise.md#段階) の S2c です。S2a (AWS) と S2b (GCP) と同じく、`infracle import terraform` が Cloudflare のリソースから侵害の道を書き、`infracle drift` がそれを比べます。
+This is S2c of [compromise.md](./compromise.md#stages). As with S2a (AWS) and S2b (GCP), `infracle import terraform` writes compromise paths from Cloudflare resources, and `infracle drift` compares them.
 
-- [x] 依存: S2b と C2 のマージ
-- [x] 設計: [compromise.md](./compromise.md#s2c-cloudflare-からの生成)。言語への追加はない。ゾーンは `forwardsTo` でプロキシするロードバランサーとレコードのロールに中継する。Cloudflare の IP の範囲はすべての利用者が使うので、その範囲を許す規則は `Internet` を許すと読む (推論。手で書いたモデルで、自分のゾーンだけを許す読みとの違いを確かめた)
-- [x] 準備: fixture `prototype/terraform/cfsecure.tf` (本物の `plan`、`make_cfsecure_state.py` で `gsecure` の state とつなぐ)、試作 `cf_import.py`、期待する出力 `cfsecure.expected.infra` と `cfsecure.intent.infra`。例の 5 つの判定を、S2c の読み、`forwardsTo` のない S2c、自分のゾーンだけの読み、S2c より前の生成で比べた。ゾーンの中継が効くのは `.from(SubnetworkApp)` の検査。既存の state で試作が変えるのは edge の 1 行だけ。食い違いの表は実装で確かめる
-- [x] 変更: 生成と食い違いの検査、サンプル `samples/terraform-cloudflare-secure/`
-- [x] 検証: `scripts/snap.sh` で作業前と比べ、変わったのは `import.edge.out` の 1 行だけ。`terraform_cfsecure.rs` が期待するファイルとの一致、例の判定、食い違いの表の全行を確かめる
+- [x] Depends on: the S2b and C2 merges
+- [x] Design: [compromise.md](./compromise.md#s2c-generation-from-cloudflare). No language addition. A zone relays through `forwardsTo` to the load balancer and the record roles it proxies. The Cloudflare IP ranges are used by all customers, so a rule that allows those ranges is read as allowing `Internet` (an inference; I checked on a hand-written model how it differs from a reading that allows only the own zone)
+- [x] Preparation: the fixture `prototype/terraform/cfsecure.tf` (a real `plan`, joined with the `gsecure` state by `make_cfsecure_state.py`), the prototype `cf_import.py`, and the expected outputs `cfsecure.expected.infra` and `cfsecure.intent.infra`. I compared the 5 verdicts of the example across the S2c reading, S2c without `forwardsTo`, the own-zone-only reading, and generation before S2c. The zone relay shows up in the `.from(SubnetworkApp)` check. On the existing state, the prototype changes only one edge line. The drift table is checked at implementation
+- [x] Change: generation and the drift check, and the sample `samples/terraform-cloudflare-secure/`
+- [x] Verification: compare with the pre-change run using `scripts/snap.sh`, and only one line of `import.edge.out` changed. `terraform_cfsecure.rs` checks the match with the expected files, the verdicts of the example, and every row of the drift table
 
-## P16 キューとトピックの生成
+## P16 Generate queues and topics
 
-<!-- constrained-by ./compromise.md#s3-メッセージを通る道 -->
+<!-- constrained-by ./compromise.md#s3-paths-through-messages -->
 
-[compromise.md](./compromise.md#s3-メッセージを通る道) の S3b (AWS の SQS、SNS、IAM のポリシー) と S3c (GCP の Pub/Sub、Cloud Run と関数、IAM の付与) です。
+This is S3b (AWS SQS, SNS, and IAM policies) and S3c (GCP Pub/Sub, Cloud Run and functions, and IAM grants) of [compromise.md](./compromise.md#s3-paths-through-messages).
 
-- [x] 依存: S3a のマージ
-- [x] 準備 (S3b): fixture `prototype/terraform/qsecure.tf` (本物の `plan`、`make_qsecure_state.py` で `secure` の state とつなぐ)、試作 `q_import.py`、期待する出力 `qsecure.expected.infra` と `qsecure.intent.infra`
-- [x] 設計 (S3b): [compromise.md](./compromise.md#s3b-aws-からの生成)。言語への追加はない。IAM のポリシーとリソースのポリシーから `senders` と `sendersAll` を読み、AWS 管理ポリシーは 5 つの中身を表に持つ。`"*"` にサービスに限る条件が付くものは送れる者に数えない (推論)。別のアカウントは外部の部品。S3a に 1 つ足す (チャネルの受け手は網に付かなくても判定する)。例の 10 の判定を、S3b、S3a のまま、表なし、条件を読まない、受信の権限も受け手と読む、の 5 つで比べた。食い違いの表は実装で確かめる
-- [x] 変更 (S3b): S3a への追加、生成と食い違いの検査、サンプル `samples/terraform-queue-secure/`
-- [x] 検証 (S3b): 作業前の出力が変わらない。期待するファイルとの一致、例の判定、食い違いの表の全行のテスト (`crates/infracle-cli/tests/terraform_qsecure.rs`)
-- [x] 準備 (S3c): fixture `prototype/terraform/pgsecure.tf` (本物の `plan`、`make_pgsecure_state.py` で `gsecure` の state とつなぐ)、試作 `pg_import.py`、期待する出力 `pgsecure.expected.infra` と `pgsecure.intent.infra`
-- [x] 設計 (S3c): [compromise.md](./compromise.md#s3c-gcp-からの生成)。言語への追加はない。発行と受信を含むロールは Google の一覧を表に持ち、表にない事前定義のロールは発行しない。pull の受け手はサブスクリプション自身への付与で読む。サブスクリプションはトピックに畳む。別のプロジェクトのサービスアカウントと人は外部の部品。例の 11 の判定を、S3c と選ばなかった 5 つの読みで比べた
-- [x] 変更 (S3c): 生成と食い違いの検査、サンプル `samples/terraform-pubsub-secure/`
-- [x] 検証 (S3c): 作業前の出力は `gsecure` と `cfsecure` の 2 行のほか変わらない。期待するファイルとの一致、例の判定、食い違いの表の全行のテスト (`crates/infracle-cli/tests/terraform_pgsecure.rs`)
+- [x] Depends on: the S3a merge
+- [x] Preparation (S3b): the fixture `prototype/terraform/qsecure.tf` (a real `plan`, joined with the `secure` state by `make_qsecure_state.py`), the prototype `q_import.py`, and the expected outputs `qsecure.expected.infra` and `qsecure.intent.infra`
+- [x] Design (S3b): [compromise.md](./compromise.md#s3b-generation-from-aws). No language addition. It reads `senders` and `sendersAll` from IAM policies and resource policies, and holds the contents of 5 AWS managed policies in a table. A `"*"` with a condition limited to a service does not count as a sender (an inference). Another account is an external component. One addition to S3a (a channel's receivers are judged even when they are not attached to a network). I compared the 10 verdicts of the example across 5 readings: S3b, S3a unchanged, no table, ignoring conditions, and reading receive permission as a receiver too. The drift table is checked at implementation
+- [x] Change (S3b): the addition to S3a, generation and the drift check, and the sample `samples/terraform-queue-secure/`
+- [x] Verification (S3b): pre-change output does not change. Tests for the match with the expected files, the verdicts of the example, and every row of the drift table (`crates/infracle-cli/tests/terraform_qsecure.rs`)
+- [x] Preparation (S3c): the fixture `prototype/terraform/pgsecure.tf` (a real `plan`, joined with the `gsecure` state by `make_pgsecure_state.py`), the prototype `pg_import.py`, and the expected outputs `pgsecure.expected.infra` and `pgsecure.intent.infra`
+- [x] Design (S3c): [compromise.md](./compromise.md#s3c-generation-from-gcp). No language addition. A role that includes publishing and receiving has Google's list in a table, and a predefined role not in the table does not publish. A pull receiver is read from a grant on the subscription itself. A subscription folds into its topic. A service account or a person from another project is an external component. I compared the 11 verdicts of the example across S3c and 5 readings I did not choose
+- [x] Change (S3c): generation and the drift check, and the sample `samples/terraform-pubsub-secure/`
+- [x] Verification (S3c): pre-change output does not change except 2 lines, for `gsecure` and `cfsecure`. Tests for the match with the expected files, the verdicts of the example, and every row of the drift table (`crates/infracle-cli/tests/terraform_pgsecure.rs`)
 
-## P17 既存のサンプルをネットワークの層で書き換える
+## P17 Rewrite existing samples with network layers
 
-<!-- constrained-by ./network.md#段階 -->
+<!-- constrained-by ./network.md#stages -->
 
-[network.md](./network.md#段階) の N3 です。
+This is N3 of [network.md](./network.md#stages).
 
-- [x] 変更: `samples/metrics/shop.infra` の `EgressA` と `EgressB` を、経路表と接続で書いた版を足す。古い書き方は残す (`samples/metrics/shop-routed.infra`)
-- [x] 検証: 10 の判定が `shop.infra` と同じ。道、最小カットセット、稼働率の有理数の等式のテスト (`crates/infracle-cli/tests/network.rs`)。既存の出力が変わらない
+- [x] Change: add a version of `EgressA` and `EgressB` in `samples/metrics/shop.infra` written with routing tables and flows. Keep the old way of writing (`samples/metrics/shop-routed.infra`)
+- [x] Verification: the 10 verdicts match `shop.infra`. Tests of paths, minimal cut sets, and exact rational equality of availability (`crates/infracle-cli/tests/network.rs`). Existing output does not change
 
-## P18 言語サーバーから分析を呼ぶ
+## P18 Call analysis from the language server
 
 <!-- constrained-by ./lsp.md -->
 
-[lsp.md](./lsp.md) が「次の段で決める」とした、`verify` や `avail` の結果を言語サーバーから見せる形です。BDD の計算は重いので、打鍵ごとには走らせません。
+This is the form that [lsp.md](./lsp.md) said it would decide in a later stage: showing the results of `verify` and `avail` from the language server. BDD computation is heavy, so it does not run on every keystroke.
 
-- [x] 設計: [lsp.md の 3 段目](./lsp.md#3-段目-分析の結果) (コマンドで呼ぶ、判定を診断で見せる、締め切りと取り消し)
-- [x] 実装: [lsp.md の 3 段目の実装](./lsp.md#3-段目の実装)
+- [x] Design: [stage 3 of lsp.md](./lsp.md#stage-3-analysis-results) (invoke by command, show verdicts as diagnostics, deadline and cancellation)
+- [x] Implementation: [implementation of stage 3 in lsp.md](./lsp.md#stage-3-implementation)
 
-## P19 アーキテクチャの図
+## P19 Architecture view
 
-<!-- constrained-by ./diagram.md#アーキテクチャの図 -->
+<!-- constrained-by ./diagram.md#architecture-view -->
 
-配置の図とネットワークの図は、宣言をそのまま描く確かめ用の図です。レビューや資料に使える構成図として、リクエストの通り道の順に部品を結び、単一障害点を置いた場所に書く図を足します。`samples/metrics/shop-routed.infra` の依存も、通り道の順に書き直します。
+The placement view and the network view are diagrams for checking, and they draw declarations as they are. Add a diagram usable for review and documents: it connects components in the order of the request path and writes each SPOF where it sits. The dependencies in `samples/metrics/shop-routed.infra` are also rewritten in path order.
 
-- [x] 設計: [diagram.md のアーキテクチャの図](./diagram.md#アーキテクチャの図)
-- [x] 実装: `infracle diagram --view architecture`
+- [x] Design: [the architecture view in diagram.md](./diagram.md#architecture-view)
+- [x] Implementation: `infracle diagram --view architecture`
 
-## P20 Terraform と付き合う流れ
+## P20 A workflow for living with Terraform
 
 <!-- constrained-by ./terraform-flow.md -->
 
-生成は 1 度きりで、そのあとは `drift` の診断を読んで生成したファイルを手で直す、という手順を改めます。手の変更を、`generated.infra` の変種の `intent.infra` に置き、`generated.infra` は構成が変わるたびに丸ごと書き直します。
+This replaces the procedure of generating once and then reading `drift` diagnostics to fix the generated file by hand. Manual changes go in `intent.infra`, a variant of `generated.infra`, and `generated.infra` is rewritten whole whenever the configuration changes.
 
-- [x] 準備: 試作で、生成し直したときに手の変更がどうなるかを確かめた。`override` したリソースが変われば `drift` が、消えれば `check` が、どちらも `intent.infra` の位置で出す。新しい構文は要らない
-- [x] 設計: [terraform-flow.md](./terraform-flow.md)
-- [x] 変更: `import terraform` の `-` (標準入力)、`-o`、`--check`。`drift` の `-`。サンプル `samples/terraform-flow/`
-- [x] 検証: `crates/infracle-cli/tests/terraform_flow.rs` が、設計の「生成し直しで起きること」の 5 行とコマンドの契約を確かめる。`-o` を使わない `import` と、`drift` の出力は変わらない
+- [x] Preparation: I checked in a prototype what happens to manual changes on regeneration. If an `override`n resource changes, `drift` reports it, and if it disappears, `check` reports it, both at positions in `intent.infra`. No new syntax is needed
+- [x] Design: [terraform-flow.md](./terraform-flow.md)
+- [x] Change: `-` (standard input), `-o`, and `--check` for `import terraform`. `-` for `drift`. The sample `samples/terraform-flow/`
+- [x] Verification: `crates/infracle-cli/tests/terraform_flow.rs` checks the 5 rows of "what happens on regeneration" in the design and the command contract. The output of `import` without `-o` and of `drift` does not change
 
-## P21 ロードバランサーの入口と転送先
+## P21 Load balancer entry and targets
 
-<!-- constrained-by ./terraform.md#入口と転送先 -->
+<!-- constrained-by ./terraform.md#entry-and-forwarding-targets -->
 
-生成したロードバランサーは、転送先のロールを `forwardsTo` に持つだけで、転送先に依存しませんでした。このため、ロードバランサーを使う構成では、手で `requires` を書かないと判定が実際より強く出ました。12 の構成の実験 ([patterns/README.md](../prototype/terraform/patterns/README.md)) で見つかったずれのうち、最も多くの構成に当たるものです。
+A generated load balancer only had its target roles in `forwardsTo` and did not depend on them. So in a configuration with a load balancer, verdicts came out stronger than reality unless you wrote `requires` by hand. Of the gaps found in the 12-configuration experiment ([patterns/README.md](../prototype/terraform/patterns/README.md)), this one hits the most configurations.
 
-- [x] 準備: 試作 `prototype/terraform/entry_import.py` を生成したファイルに当て、手で書いた依存と同じ判定になることを `gcp-global-lb-2region` と `gcp-cloudrun-sql` で確かめた。全サンプルで `check` の診断は変わらない
-- [x] 設計: [terraform.md の入口と転送先](./terraform.md#入口と転送先)
-- [x] 変更: 生成器が `requires` と入口のロールと `// note:` を書く。サンプルの生成したファイル、試作の期待値 (`prototype/terraform/*.expected.infra`)、`compromise.md` と `cloudflare.md` の例を書き直した
-- [x] 検証: 試作と生成器の出力が、10 のサンプルと 12 の構成でバイト単位で同じ。`scripts/gen-oracle.sh` が試作の連鎖の最後に `entry_import.py` を当て、テストがその出力と比べる。`terraform.rs` の 2 つのテストが、入口に依存するサービスが転送先を失えば止まること (`requires` を外すと落ちる) と、入口の名前の衝突を確かめる
-- [ ] 残り: サービスが接続だけに依存すると、判定は今も強く出る ([入口と転送先](./terraform.md#入口と転送先)の「残る限界」)
+- [x] Preparation: I applied the prototype `prototype/terraform/entry_import.py` to the generated files and confirmed that the verdicts match the hand-written dependencies in `gcp-global-lb-2region` and `gcp-cloudrun-sql`. The `check` diagnostics do not change on any sample
+- [x] Design: [entry and targets in terraform.md](./terraform.md#entry-and-forwarding-targets)
+- [x] Change: the generator writes `requires`, the entry role, and `// note:`. I rewrote the generated files of the samples, the prototype's expected values (`prototype/terraform/*.expected.infra`), and the examples in `compromise.md` and `cloudflare.md`
+- [x] Verification: the output of the prototype and the generator is byte-identical on 10 samples and 12 configurations. `scripts/gen-oracle.sh` applies `entry_import.py` at the end of the prototype chain, and the test compares against that output. Two tests in `terraform.rs` check that a service depending on the entry stops when it loses its targets (they fail if `requires` is removed) and check entry name collisions
+- [ ] Remaining: if a service depends only on a flow, the verdict is still too strong (the "remaining limit" in [entry and targets](./terraform.md#entry-and-forwarding-targets))
 
-## P22 複製のリング
+## P22 Replica rings
 
 <!-- constrained-by ./replicas.md -->
 
-Loki と Cortex の実験 ([prototype/distributed/README.md](../prototype/distributed/README.md)) で、複製数 3、クォーラム 2 のリングを素直に 1 つのロールで書くと、別のゾーンの 2 台を失っても `met` と出ました。正しく書くには、実在しない論理の部品とゾーンごとのロールが要りました。
+In the Loki and Cortex experiment ([prototype/distributed/README.md](../prototype/distributed/README.md)), writing a ring with 3 replicas and quorum 2 plainly as one role gave `met` even after losing 2 members in different zones. Writing it correctly needed a logical component that does not exist and a role per zone.
 
-- [x] 準備: 手で書いた 3 段の形 (ゾーンのロール、論理の部品、リング) が、Loki 14、Cortex 30 の期待どおりの判定を出すことを実験で確かめた。この形を照合の相手にする
-- [x] 設計: [replicas.md](./replicas.md)
-- [x] 変更: ロールの項目 `replicas` と `spreadOver`。`Model::quorum` が単位と k を返し、回路 (`circuit.rs`)、復旧時間 (`recovery.rs`)、検査 (`check.rs`)、配置の図の文が読む。新しいゲートはない。サンプル `samples/replicas/`
-- [x] 検証: 実験の 2 つのモデルを新しい書き方に直し (`probe-ring-replicas.infra`)、手で書いた形と判定、カットセット、稼働率が同じになった。`crates/infracle-cli/tests/replicas.rs` が、サンプルの 2 つの書き方の一致と、拒む 7 つの形を確かめる。`cross_check.rs` の時間刻みの模擬は、止まった単位を独立に数えて復旧時間と照らす。k の式を `needs` に戻す変異と、単位の復旧を最初のメンバーにする変異で、どちらのテストも落ちる
-- [ ] 残り: 素直な `needs: 2` は今も警告なしに強い判定を出す。アーキテクチャの図で「R のうち Q」を描くことは入れていない。リングのデータ損失は P23
+- [x] Preparation: I confirmed in an experiment that the hand-written three-layer shape (zone roles, a logical component, a ring) gives the expected verdicts for Loki 14 and Cortex 30. This shape is the reference for comparison
+- [x] Design: [replicas.md](./replicas.md)
+- [x] Change: the role fields `replicas` and `spreadOver`. `Model::quorum` returns the unit and k, and the circuit (`circuit.rs`), recovery time (`recovery.rs`), checks (`check.rs`), and the sentences of the placement view read it. There is no new gate. The sample `samples/replicas/`
+- [x] Verification: I rewrote the two models of the experiment in the new syntax (`probe-ring-replicas.infra`), and the verdicts, cut sets, and availability match the hand-written shape. `crates/infracle-cli/tests/replicas.rs` checks that the two ways of writing the sample match and that 7 shapes are rejected. The time-step simulation in `cross_check.rs` counts stopped units independently and compares them with recovery time. Both tests fail under two mutations: putting the k formula back to `needs`, and making unit recovery the first member
+- [ ] Remaining: a plain `needs: 2` still gives a strong verdict with no warning. Drawing "Q of R" in the architecture view is not included. Ring data loss is P23
 
-## P23 複製のリングのデータ損失
+## P23 Data loss in replica rings
 
-<!-- constrained-by ./replicas.md#データの損失 -->
+<!-- constrained-by ./replicas.md#data-loss -->
 
-Loki と Cortex の実験で、書き出し前のデータの損失は書けませんでした。回避の書き方は、別ゾーンの 2 台のディスクを失っても損失 0 と出すか、悲観的に出すかのどちらかでした。
+In the Loki and Cortex experiment, loss of data before a flush could not be written. The workarounds either reported loss 0 even after losing the disks of 2 members in different zones, or reported pessimistically.
 
-- [x] 準備: 実験の `expected.md` に、検査の前にデータ損失の期待を書いてある (Loki 4 行、Cortex 4 行)。これを照合の相手にする
-- [x] 設計: [replicas.md のデータの損失](./replicas.md#データの損失)。[rpo.md](./rpo.md) の「k-of-n は入れない」を書き換えた
-- [x] 変更: `replicas` のロールに `replication: "sync"` を許す。`loss.rs` の `role_rule` に、データを失った単位を数える 2 つの行 (`QuorumKept`、`QuorumLost`)。データを失ったリングは復元を待たない (`recovery.rs` の `lost`)。サンプル `samples/replicas/ring-rpo.infra`
-- [x] 検証: `prototype/distributed/*/probe-rpo-replicas.infra` が `expected.md` の 8 行と、Loki で足した 2 つ (別ゾーンの 2 台のディスク、同じゾーンの 2 台) を再現した。`rpo.rs` が乱数のリングの損失を、複製の置き方と確認の組の数え上げと照らし、壊すものを増やしても損失が下がらないことを確かめる。`cross_check.rs` の模擬は、データを持つリングが復元を待たないことを独立に数える。`needs` を `replicas` に置き換える変異と、リングに復元を待たせる変異で、それぞれ落ちる
-- [ ] 残り: 書き込みの確認がクォーラムより少ない構成は、`needs` の書き方しだいで損失が小さく出る。バックアップを失っても、リングの損失は 0 (書き出し済みのデータはバックアップのロールとして書く)
+- [x] Preparation: `expected.md` of the experiment holds the expected data loss, written before the check (4 rows for Loki, 4 for Cortex). This is the reference for comparison
+- [x] Design: [data loss in replicas.md](./replicas.md#data-loss). I rewrote "k-of-n is not included" in [rpo.md](./rpo.md)
+- [x] Change: allow `replication: "sync"` on a `replicas` role. `role_rule` in `loss.rs` gets 2 rows that count units that lost data (`QuorumKept`, `QuorumLost`). A ring that lost data does not wait for a restore (`lost` in `recovery.rs`). The sample `samples/replicas/ring-rpo.infra`
+- [x] Verification: `prototype/distributed/*/probe-rpo-replicas.infra` reproduced the 8 rows of `expected.md` and 2 added for Loki (disks of 2 members in different zones, and 2 members in the same zone). `rpo.rs` compares the loss of random rings with an enumeration of replica placements and acknowledgement sets, and checks that adding more broken items never lowers the loss. The simulation in `cross_check.rs` independently counts that a ring holding data does not wait for a restore. Replacing `needs` with `replicas`, and making a ring wait for a restore, each make a test fail
+- [ ] Remaining: for a setup where fewer writers acknowledge than the quorum, the loss can come out small depending on how `needs` is written. Even if a backup is lost, the ring's loss is 0 (write flushed data as the backup role)
 
-## P24 時間をおいて効く依存
+## P24 Dependencies that take effect after a delay
 
 <!-- constrained-by ./delayed.md -->
 
-Loki と Cortex の実験で、compactor やオブジェクトストレージへの書き出しのように、止まってしばらくしてから効く依存は書けませんでした。`soft` ではいつまでも `degraded` で、hard では数分の再起動も停止に数えました。
+In the Loki and Cortex experiment, a dependency that takes effect some time after a stop, such as a compactor or a flush to object storage, could not be written. With `soft` it stayed `degraded` forever, and with hard a restart of a few minutes counted as an outage.
 
-- [x] 準備: 実験の `expected.md` に、検査の前に期待を書いてある (Cortex D1〜D9、Loki L1〜L4)。これを照合の相手にする
-- [x] 設計: [delayed.md](./delayed.md)
-- [x] 変更: `requires` の `soft(X, g)`。`Dep` の `Hold` (hard、soft、猶予つき soft)。回路は `X` への soft の辺と `X@g` への hard の辺を作り、`X@g` は `maxRepair` が `g` 以下の事象を稼働とみなした写し (`circuit.rs` の `Builder::at`)。新しいゲートはない。`meetsRto` は `T(X) > g` のときだけ `T(X)` を数える。図は `soft 1h` の点線。サンプル `samples/delayed/`
-- [x] 検証: `prototype/distributed/*/probe-delay*.infra` が Cortex の 9 行と Loki の 4 行を再現した (Query の想定停止 46.2 分は soft の値と同じ、GCS への猶予は hard と同じ値)。`cross_check.rs` の時間刻みの模擬が、回路の `down` と「どこかの時刻で止まる」の一致 (12000 件)、復旧時間の一致を確かめる。`crates/infracle-cli/tests/delayed.rs` が、フェイルオーバー (切り替えが猶予の中なら項が 0、hard と両方なら 1 回)、`--basis sla` (畳んだ事象は猶予で隠れない)、`meetsRpo` を確かめる。時相の照合 (`recovers` と `tolerates`) のモデルにも猶予を入れた。猶予を hard と読む変異、境界を `<` にする変異、入れ子の猶予の時刻を外す変異、復旧時間で猶予を hard と読む変異と境界の変異で、それぞれ落ちる
-- [ ] 残り: 停止の長さをシナリオごとに書けない (変種で `maxRepair` を上書きする)。猶予以下の故障の重なりは数えない (楽観的な一次近似)。猶予は故障の時刻 0 から数えるので、入れ子の猶予は悲観的。上限を超える故障は全体を数える (停止 1 回につき最大 `g` 多い)。再スケジュールされるポッドの置き場所 (7c) は書けない
+- [x] Preparation: `expected.md` of the experiment holds the expectations, written before the check (Cortex D1 to D9, Loki L1 to L4). This is the reference for comparison
+- [x] Design: [delayed.md](./delayed.md)
+- [x] Change: `soft(X, g)` in `requires`. `Hold` in `Dep` (hard, soft, soft with a grace). The circuit makes a soft edge to `X` and a hard edge to `X@g`, where `X@g` is a copy that treats events whose `maxRepair` is `g` or less as up (`Builder::at` in `circuit.rs`). There is no new gate. `meetsRto` counts `T(X)` only when `T(X) > g`. The diagram shows a dotted line `soft 1h`. The sample `samples/delayed/`
+- [x] Verification: `prototype/distributed/*/probe-delay*.infra` reproduced Cortex's 9 rows and Loki's 4 rows (Query's expected downtime of 46.2 min equals the soft value, and the grace on GCS gives the same value as hard). The time-step simulation in `cross_check.rs` checks that the circuit's `down` matches "stopped at some time" (12000 cases) and that recovery time matches. `crates/infracle-cli/tests/delayed.rs` checks failover (the term is 0 if the switchover is inside the grace, and 1 if both hard and soft apply), `--basis sla` (a folded event is not hidden by the grace), and `meetsRpo`. I also put the grace into the models of the temporal checks (`recovers` and `tolerates`). Each of these mutations makes a test fail: reading the grace as hard, making the boundary `<`, dropping the time of a nested grace, and, in recovery time, reading the grace as hard and changing the boundary
+- [ ] Remaining: the length of an outage cannot be written per scenario (override `maxRepair` in a variant). Overlap of failures at or below the grace is not counted (an optimistic first-order approximation). The grace counts from time 0 of the failure, so a nested grace is pessimistic. A failure beyond the limit counts in full (up to `g` extra per outage). The placement of a rescheduled pod (7c) cannot be written
 
-## P25 図ごとに答える問い
+## P25 One question per view
 
-<!-- constrained-by ./diagram.md#問い -->
+<!-- constrained-by ./diagram.md#questions -->
 
-Loki と Cortex の実験で、アーキテクチャの図は線が 120 本から 265 本になり、読めませんでした。ロールを、依存する部品のメンバーごとに、依存されるロールのメンバーごとへの線に展開していたためです。「3 つのうち 2 つ」も描かれていませんでした。1 つの図が、リクエストの流れと、個々の部品の置き場所の両方に答えようとしていたのが原因です。
+In the Loki and Cortex experiment, the architecture view had 120 to 265 lines and was unreadable. It expanded a role into lines from each member of the depending component to each member of the depended-on role. It also did not draw "2 of 3". The cause was that one view tried to answer both the request flow and where each component sits.
 
-- [x] 試作: ロールを節点にしてメンバーを残す形 (Cortex のリングで 265 本が 71 本、まだ読めない) と、メンバーを畳む形 (26 本) を比べた。小さなサンプルでは、フェイルオーバーのロールを畳むとプライマリのゾーンが消えた
-- [x] 設計: [diagram.md の問い](./diagram.md#問い)。アーキテクチャの図はリクエストの流れ、単一障害点、冗長の形に答える。配置の図は何がどこにあるかに答える
-- [x] 変更: アーキテクチャの図は、メンバーが 2 つ以上でフェイルオーバーでないロールを節点に畳み、メンバーの共通のドメインに置く。空になったドメインは、強い単一障害点でなければ描かない。畳んだメンバーの単一障害点は節点に書く。配置の図はロール、サービス、接続、依存の線を描かず、部品に `fulfils` の行を足し、`~~~` で 6 つずつ縦に積む
-- [x] 検証: 単体テスト (畳む、フェイルオーバーは畳まない、共通のドメイン、空のドメイン、畳んだメンバーの強い印と弱い印、`fulfils` の行、6 つずつ積む)。8 つの変異でそれぞれ落ちる。全サンプルで、一覧の単一障害点が描かれ印を持つ (畳んだメンバーは節点の行)。Cortex と Loki の図を描画して確かめた
-- [ ] 残り: 畳んだロールの線は、メンバーのどれかが持つ依存を合わせたもので、どのメンバーがどれに依存するか (ゾーンごとの NAT など) は描かない。どこにも置かない論理の部品を畳んだ節点は、リージョンの外に出る。サービスから外部の送り手への線 (Cortex の `Ingest --> Prometheus`)。ゾーンの並び順は Mermaid 任せ
+- [x] Prototype: I compared a shape with the role as a node that keeps its members (the Cortex ring went from 265 lines to 71, still unreadable) and a shape that folds the members (26 lines). On a small sample, folding a failover role made the primary's zone disappear
+- [x] Design: [questions in diagram.md](./diagram.md#questions). The architecture view answers the request flow, SPOFs, and the shape of redundancy. The placement view answers what is where
+- [x] Change: the architecture view folds a role that has 2 or more members and is not a failover into one node, and places it in the members' common domain. A domain that became empty is not drawn unless it is a strong SPOF. The SPOFs of folded members are written on the node. The placement view does not draw role, service, flow, or dependency lines, adds a `fulfils` row to each component, and stacks them 6 at a time vertically with `~~~`
+- [x] Verification: unit tests (folding, not folding failover, a common domain, an empty domain, the strong and weak marks of folded members, the `fulfils` row, stacking 6 at a time). Each of 8 mutations makes a test fail. On all samples, the SPOFs in the list are drawn and carry a mark (a folded member is a row of the node). I rendered the Cortex and Loki diagrams and checked them An independent review reproduced six problems; five are fixed and pinned by tests (a role sharing a member with another role, including a failover role, is no longer folded; an emptied domain stays when it is a listed single point of failure or a drawn part is also placed in it, and an empty weak one carries its mark; a folded node names strong and weak members; a node whose members share two innermost domains is dotted to the second), each fix checked by a mutation
+- [ ] Remaining: the lines of a folded role are the union of the dependencies that any member has, and which member depends on which (such as a NAT per zone) is not drawn. A node that folds a logical component placed nowhere falls outside the region. A line from a service to an external sender (`Ingest --> Prometheus` in Cortex). The order of zones is left to Mermaid. Because a folded node's lines are that union, dropping a solid line that another path reaches can hide a service's direct dependency on a role behind another role (independent review, case 6); what reaches what is unchanged. A failover role that requires a flow starting at its primary draws a line from the standby too (older than P25)
 
-## P6 プロファイルと組み込みプリセット
+## P6 Profiles and built-in presets
 
 <!-- derived-from ./presets.md -->
 
-- [x] 依存: P1 のマージ
-- [x] 変更: `profile` 宣言、`from` 項目、組み込みモジュール `aws` と `gcp` の `import`、`infracle presets`。設計は [presets.md](./presets.md)
-- [x] 検証: 展開の等価性、既存の照合出力が不変、全プリセットが診断なしで読めて出典と確認日を持つ
+- [x] Depends on: the P1 merge
+- [x] Change: the `profile` declaration, the `from` field, `import` of the built-in modules `aws` and `gcp`, and `infracle presets`. The design is in [presets.md](./presets.md)
+- [x] Verification: expansion equivalence, unchanged reference output, and every preset reads without diagnostics and has a source and a confirmation date
 
-## P7〜P10 主要指標
+## P7 to P10 Key metrics
 
 <!-- derived-from ./metrics.md -->
 
-設計レビューの主要指標を検証できるようにする段階です。範囲と方針は [metrics.md](./metrics.md) にあります。P7、P9、P10、P8、P11 の順に進めます。
+These stages make the key design-review metrics verifiable. The scope and approach are in [metrics.md](./metrics.md). They proceed in the order P7, P9, P10, P8, P11.
 
-- [x] P7 影響範囲と重要度
-- [x] P9 RTO。設計は [rto.md](./rto.md)
-- [x] P10 RPO。設計は [rpo.md](./rpo.md)
-- [x] P8 停止の頻度と長さ。設計は [outage.md](./outage.md)
-- [x] P11 論理的な破損と保持期間。設計は [corruption.md](./corruption.md)
+- [x] P7 Blast radius and importance
+- [x] P9 RTO. The design is in [rto.md](./rto.md)
+- [x] P10 RPO. The design is in [rpo.md](./rpo.md)
+- [x] P8 Outage frequency and length. The design is in [outage.md](./outage.md)
+- [x] P11 Logical corruption and retention. The design is in [corruption.md](./corruption.md)
 
-## 文法の整理
+## Grammar cleanup
 
 <!-- derived-from ./grammar.md -->
 
-- [x] 変更: 関係を述語から宣言の項目 (`in`、`fulfils`、`requires`、`backsUp`、`fails`、`destroys`) に移し、時間を引用符なしで書く。設計は [grammar.md](./grammar.md)
-- [x] 検証: 全サンプルの `check`、`avail`、`cuts`、`impact`、`verify` の出力が、変換の前後で行と列の番号を除いて一致する。照合用の出力は作り直しても変わらない。変換は `scripts/migrate-grammar.py`
+- [x] Change: move relations from predicates to declaration fields (`in`, `fulfils`, `requires`, `backsUp`, `fails`, `destroys`), and write durations without quotes. The design is in [grammar.md](./grammar.md)
+- [x] Verification: the output of `check`, `avail`, `cuts`, `impact`, and `verify` on all samples matches before and after the conversion, apart from line and column numbers. The reference output does not change when regenerated. The conversion is `scripts/migrate-grammar.py`
 
-## TypeScript 寄せの記法
+## TypeScript-like syntax
 
 <!-- derived-from ./ts-syntax.md -->
 
-- [x] 1 段目: 記法を `interface` と `const` に変え、プロファイルの値をすべて既定値にする。公称型、`extends`、制約 (リテラル、和、型の名前、必須)、新しい診断、古い形への診断。設計は [ts-syntax.md](./ts-syntax.md)
-- [x] 検証: 全サンプルの `check`、`avail`、`cuts`、`impact`、`verify` の出力と終了コードが、両方の基底で一致する (`scripts/check-ts-equivalence.sh`)。照合用の出力は、プロトタイプを直したあとで作り直しても変わらない。変換は `scripts/migrate-ts.py`
-- [x] 2 段目: 組み込みのプリセットに制約 (`type`、`in: Zone`、`in: Region`、`mode: "failover"`) を足す。どのサンプルも反しない。一覧は [presets.md](./presets.md#プリセットが持つ制約)
+- [x] Stage 1: change the syntax to `interface` and `const`, and make every profile value a default. Nominal types, `extends`, constraints (literals, unions, type names, required), new diagnostics, and diagnostics for the old form. The design is in [ts-syntax.md](./ts-syntax.md)
+- [x] Verification: the output and exit codes of `check`, `avail`, `cuts`, `impact`, and `verify` on all samples match under both bases (`scripts/check-ts-equivalence.sh`). The reference output does not change when regenerated after fixing the prototype. The conversion is `scripts/migrate-ts.py`
+- [x] Stage 2: add constraints (`type`, `in: Zone`, `in: Region`, `mode: "failover"`) to the built-in presets. No sample violates them. The list is in [presets.md](./presets.md#constraints-in-presets)
 
-## F 形式化、リファクタ、証明
+## F Formalization, refactoring, proofs
 
-<!-- derived-from ./design.md#意味論の核-基本事象と構造関数 -->
+<!-- derived-from ./design.md#core-semantics-basic-events-and-the-structure-function -->
 <!-- constrained-by ../proofs/lean/README.md -->
 
-主要な機能の意味を数式で定め、検査が「問題なし (`met`)」と答える根拠を Lean 4 で証明する段階です。リファクタは、Rust の計算の核を Lean の定義と同じ形にするために行います。どのリファクタも出力を 1 バイトも変えません。
+This stage defines the meaning of the key features mathematically and proves in Lean 4 the grounds on which a check answers "no problem" (`met`). The refactoring makes the Rust computation core the same shape as the Lean definitions. No refactoring changes output by even one byte.
 
-### 方針
+### Approach
 
-- 価値の順に証明する。その性質が崩れたときに誤った `met` が出るものを先にする。
-- Lean の定理が保証するのは Lean の定義についてだけである。各段で、Rust との橋を次のどちらかで書く。
-  - 形が同じ: Rust の手順が Lean の定義とゲートごと、手順ごとに対応している。
-  - 照合: ランダムなモデルで、Rust の答えを Lean の定義と同じ仕様 (総当たりなど) と照らすテストがある。
-- リファクタの段は、作業前に取った出力の基準と `/usr/bin/cmp` で比べる。表示が当てにならない `diff` の結果は根拠にしない。
-- `docs/formal.md` の `file:line` `名前` の参照は、マージの前に `scripts/doc-refs.py docs/formal.md` で確かめる。ずれた参照は `--fix` で名前から行を引き直す。
-- Lean のツールチェーンは PATH にない。`~/.elan/toolchains/leanprover--lean4---v4.36.0/bin` を PATH の先頭に置いて `lake build` を実行する。
+- Prove in order of value. Do first the ones where a wrong `met` appears if the property breaks.
+- A Lean theorem guarantees only the Lean definitions. At each stage, write the bridge to Rust in one of these ways.
+  - Same shape: the Rust procedure corresponds to the Lean definition gate by gate and step by step.
+  - Cross-check: a test compares Rust's answer on random models with a specification written in the same terms as the Lean definition (such as brute force).
+- A refactoring stage compares with the output baseline taken before the work, using `/usr/bin/cmp`. Do not rely on `diff` results, whose display is unreliable.
+- Before merging, check the `file:line` `name` references in `docs/formal.md` with `scripts/doc-refs.py docs/formal.md`. For references that drifted, `--fix` looks the line up again by name.
+- The Lean toolchain is not on PATH. Put `~/.elan/toolchains/leanprover--lean4---v4.36.0/bin` at the front of PATH and run `lake build`.
 
-### 段階と依存
+### Stages and dependencies
 
-| 段 | 内容 | 依存 | 触るファイル |
+| Stage | Contents | Depends on | Files touched |
 |---|---|---|---|
-| F0 | 出力の基準を固める | なし | `scripts/snap.sh` (新規) |
-| FB | RTO の経路の説明が止まらない不具合を直す (済) | なし | `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/tests/` |
-| FD | 主要な機能の意味論の文書 | なし | `docs/formal.md` (新規) |
-| F1 | 最小集合の列挙を 1 つにする | F0 | `crates/infracle-core/src/minimal.rs` (新規), `analysis.rs`, `compromise.rs`, `lib.rs` |
-| F2 | 最小集合の列挙と閉包の単調性の証明 | F1 | `proofs/lean/Infracle/Minimal.lean` (新規), `Reach.lean` (新規), `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/` |
-| F3 | `Failover` の k をゲートに持たせる | F0 | `crates/infracle-core/src/circuit.rs`, `bdd.rs`, `temporal/`, `proofs/lean/Infracle/Circuit.lean` |
-| F4 | RTO の単調性と判定の正しさの証明 | F0, FB | `proofs/lean/Infracle/Recovery.lean` (新規), `crates/infracle-core/tests/` |
-| FO | 停止の頻度で、切り替えの回数を正しく数える | FD | `crates/infracle-core/src/analysis.rs`, `docs/outage.md`, `docs/metrics.md`, `prototype/` |
-| F5 | `resolve.rs` をパスごとのファイルに分ける | F0 | `crates/infracle-core/src/resolve.rs` → `resolve/` |
+| F0 | Fix the output baseline | None | `scripts/snap.sh` (new) |
+| FB | Fix the bug where the RTO path explanation does not stop (done) | None | `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/tests/` |
+| FD | A document of the semantics of the key features | None | `docs/formal.md` (new) |
+| F1 | One enumeration of minimal sets | F0 | `crates/infracle-core/src/minimal.rs` (new), `analysis.rs`, `compromise.rs`, `lib.rs` |
+| F2 | Proofs of the minimal-set enumeration and of closure monotonicity | F1 | `proofs/lean/Infracle/Minimal.lean` (new), `Reach.lean` (new), `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/` |
+| F3 | Give the gate for `Failover` its k | F0 | `crates/infracle-core/src/circuit.rs`, `bdd.rs`, `temporal/`, `proofs/lean/Infracle/Circuit.lean` |
+| F4 | Proofs of RTO monotonicity and of verdict correctness | F0, FB | `proofs/lean/Infracle/Recovery.lean` (new), `crates/infracle-core/tests/` |
+| FO | Count switchovers correctly in outage frequency | FD | `crates/infracle-core/src/analysis.rs`, `docs/outage.md`, `docs/metrics.md`, `prototype/` |
+| F5 | Split `resolve.rs` into one file per pass | F0 | `crates/infracle-core/src/resolve.rs` → `resolve/` |
 
-F0、FD、FB は最初に、並行して進めます。FO は FD で見つかった不具合を直す段で、FD のあとに進めます。F4 は FB を待ちます。F1、F3、F4、F5 は F0 の上に積み、互いに独立です。ただし F1 と F3 はどちらも `analysis.rs` の近くを触るので、F1 を先にマージします。F2 は F1 のマージを待ちます。FD は、F2 と F4 がマージされるたびに「証明」の欄を更新します。
+F0, FD, and FB go first, in parallel. FO fixes the bug found in FD and follows FD. F4 waits for FB. F1, F3, F4, and F5 build on F0 and are independent of each other. F1 and F3 both touch the area around `analysis.rs`, so merge F1 first. F2 waits for the F1 merge. FD updates its "proof" column each time F2 and F4 merge.
 
-この段階に入れないもの:
+What this stage leaves out:
 
-- **RTO を回路の上の評価に移すこと (B1)。** これは振る舞いを保つリファクタではなく作り直しです。回路は基底と soft の扱いごとに作られ、同じゲートをまとめ、SLA のノードを 1 つの事象に畳みます。RTO の計算には、復元、経路の min-max、原因の説明もあります。試作で確かめてから判断します。F4 は、Rust の `solve` の表をそのまま写した Lean の定義の上で証明するので、B1 を待ちません。
-- **時相性質の liveness の証明。** 実モデルの遷移系に閉路がないことを、文書でしか確かめていません。確かめてから扱います。
-- **RPO の単調性。** RPO は `destroys` について単調ではありません。待機系を壊すと昇格がなくなり、損失が減ることがあるからです。FD で定義を書くだけにします。
-- **停止の頻度の計算の不一致。** FD で再現したので、FO の段で直します。
+- **Moving RTO to evaluation over the circuit (B1).** This is a rebuild, not a behavior-preserving refactoring. A circuit is built per basis and per treatment of soft dependencies, merges identical gates, and folds an SLA node into one event. The RTO computation also has restore, the min-max over paths, and the explanation of causes. Decide after confirming in a prototype. F4 proves over a Lean definition that copies the `solve` table of Rust as it is, so it does not wait for B1.
+- **A proof of liveness for temporal properties.** That the transition system of a real model has no cycle has been checked only in a document. Handle it after checking.
+- **Monotonicity of RPO.** RPO is not monotone in `destroys`. Breaking a standby removes promotion, and the loss can decrease. FD only writes the definition.
+- **The mismatch in the outage-frequency computation.** FD reproduced it, so the FO stage fixes it.
 
-### F0 出力の基準を固める
+### F0 Fix the output baseline
 
-- [x] 依存: なし
-- [x] ファイル: `scripts/snap.sh`
-- [x] 変更: これまで作業の外に置いていた基準取りのスクリプトを、リポジトリに入れる。`compromise` コマンドの出力も対象に加える (いまは `verify` を通してしか取っていない)
-- [x] 見える結果: `scripts/snap.sh OUT` が、全サンプル、全コマンド、両方の基底、import と drift の出力と終了コードを `OUT` に書く
-- [x] 検証: 同じ commit で 2 回取った基準が `cmp` で一致する。`lake build` が通る (884 ファイル、`3c7ef21` の次の commit で確かめた)
+- [x] Depends on: none
+- [x] Files: `scripts/snap.sh`
+- [x] Change: put into the repository the baseline-taking script that used to live outside the work. Add the output of the `compromise` command as a target (it is taken only through `verify` now)
+- [x] Visible result: `scripts/snap.sh OUT` writes the outputs and exit codes of all samples, all commands, both bases, import, and drift to `OUT`
+- [x] Verification: two baselines taken at the same commit match under `cmp`. `lake build` passes (884 files, checked at the commit after `3c7ef21`)
 
-### FD 主要な機能の意味論の文書
+### FD A document of the semantics of the key features
 
-- [x] 依存: なし
-- [x] ファイル: `docs/formal.md`
-- [x] 変更: 構造関数、稼働率、カットセットと `tolerates`、縮退のレベル、`impact`、停止の頻度、時相性質、RTO、RPO、破損と保持期間、ネットワークの経路、侵害耐性の最小集合について、それぞれを次の 4 項目で書く
-  - モデルの上の数式による定義
-  - 計算の手順と、その正しさが頼る性質
-  - 実装の場所 (`file:line`)
-  - 独立した確かめ (試作、照合、性質テスト、Lean の定理) と、まだ証明していないこと
-- [x] 見える結果: 機能ごとに、何を証明済みで何が未証明かを 1 か所で読める
-- [x] 検証: 各定義を実装と照らす。食い違いを見つけたら、文書を合わせず、不具合として[後続の課題](#後続の課題)に入れる。dagayn で依存の宣言とリンクが解決する
-- [x] 結果: 食い違いは 6 件 ([formal.md の食い違い](./formal.md#食い違い))。新しい不具合は停止の頻度の数え方の 1 件で、FO で直す。依存の宣言とリンクの 52 件が解決する。`file:line` は `fcfc5a3` のもので、F1 の後の `compromise.rs` の列挙の箇所は古い。F2 のマージのときに直す
+- [x] Depends on: none
+- [x] Files: `docs/formal.md`
+- [x] Change: for the structure function, availability, cut sets and `tolerates`, the degraded level, `impact`, outage frequency, temporal properties, RTO, RPO, corruption and retention, network paths, and the minimal sets of resistance to compromise, write each in these 4 items
+  - A mathematical definition over the model
+  - The computation procedure and the properties its correctness depends on
+  - The implementation location (`file:line`)
+  - Independent checks (prototype, cross-check, property tests, Lean theorems) and what is not yet proven
+- [x] Visible result: for each feature, you can read in one place what is proven and what is not
+- [x] Verification: compare each definition with the implementation. If a mismatch appears, do not bend the document to fit. Put it in [later issues](#later-issues) as a bug. The dependency declarations and links resolve in dagayn
+- [x] Result: 6 mismatches ([mismatches in formal.md](./formal.md#discrepancies)). The one new bug is in how outage frequency is counted, and FO fixes it. The 52 dependency declarations and links resolve. The `file:line` values are from `fcfc5a3`, and the enumeration spots in `compromise.rs` after F1 are stale. Fix them when F2 merges
 
-### FB RTO の経路の説明が止まらない不具合を直す
+### FB Fix the bug where the RTO path explanation does not stop
 
-- [x] 依存: なし
-- [x] ファイル: `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/tests/`
-- [x] 不具合: 部品が守るロールへ、バックアップの hard な依存がたどり着き、そのロールのメンバーの時間が同じになると、`Solver::path` (recovery.rs:371) が S → R0 → C2 → B0 → R0 → … を回り続け、メモリーを使い切る。時間そのもの (`solve` の答え) は正しい。`verify` の `meetsRto` が答えを返さない。再現するモデルは[前提の確かめ](#前提の確かめ)にある
-- [x] 変更: 原因は、`solve` が復元の下で「復元を待つメンバーは戻らない」とした文脈を、経路をたどるときに失っていたこと。経路も同じ文脈でたどるようにした。あわせて、k-of-n のロールで同じ時刻に戻るメンバーは連鎖の短いほうを選ぶ (ノードの入力とフェイルオーバーと同じ規則)。説明は `repair of C4 via R0` になる
-- [x] 見える結果: 再現モデルの `verify` が答えを返す
-- [x] 検証 (単体): 再現テストが直す前に落ち、直したあとに通る。RTO の照合テストと試作との照合が通る
-- [x] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する (既存のサンプルはこの形を持たない)
+- [x] Depends on: none
+- [x] Files: `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/tests/`
+- [x] Bug: when a backup's hard dependency reaches the role the component protects, and the times of that role's members are the same, `Solver::path` (recovery.rs:371) keeps looping S → R0 → C2 → B0 → R0 → ... and exhausts memory. The time itself (the answer of `solve`) is correct. `meetsRto` in `verify` never returns. The model that reproduces it is in [check of the premise](#check-of-the-premise)
+- [x] Change: the cause was that `solve` lost, while tracing the path, the context under restore that "a member waiting for restore does not come back". The path is now traced in the same context. Also, among members of a k-of-n role that come back at the same time, the one with the shorter chain is chosen (the same rule as node input and failover). The explanation becomes `repair of C4 via R0`
+- [x] Visible result: `verify` on the reproducing model returns an answer
+- [x] Verification (unit): the reproducing test fails before the fix and passes after. The RTO cross-check tests and the comparison with the prototype pass
+- [x] Verification (real): all files match the F0 baseline under `cmp` (no existing sample has this shape)
 
-### F1 最小集合の列挙を 1 つにする
+### F1 One enumeration of minimal sets
 
-- [x] 依存: F0
-- [x] ファイル: `crates/infracle-core/src/minimal.rs`, `analysis.rs`, `compromise.rs`, `lib.rs`
-- [x] 変更: `cut_sets` (analysis.rs) と `minimal_sets` (compromise.rs) が別々に持つ、大きさの順に数え、見つけた集合の上位集合を飛ばす手順を、`minimal_sets(candidates, k, pred)` の 1 つにする。順序を保つ。候補は名前の順、集合は大きさの順に並べ、空集合が条件を満たすときはそれだけを返す
-- [x] 見える結果: 同じ手順のコードが 1 か所になる
-- [x] 検証 (単体): `cargo test --workspace`、clippy、fmt
-- [x] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する
-- [x] 検証 (性能): 尺度は `cuts` と `compromise` の実行時間。測る対象は、候補のいちばん多いサンプルで、各 20 回の中央値。先に trunk で測る。trunk より 20% 以上遅くなれば失敗とする。結果: `cuts` 3.06 ms → 3.03 ms、`compromise` 2.82 ms → 2.85 ms (中央値)。起動とモデルの読み込みが大半で、列挙の差は測れない大きさのサンプルしかない
+- [x] Depends on: F0
+- [x] Files: `crates/infracle-core/src/minimal.rs`, `analysis.rs`, `compromise.rs`, `lib.rs`
+- [x] Change: `cut_sets` (analysis.rs) and `minimal_sets` (compromise.rs) each hold a procedure that counts by size and skips supersets of found sets. Make it one, `minimal_sets(candidates, k, pred)`. Keep the order: candidates in name order, sets in size order, and when the empty set satisfies the condition, return only that
+- [x] Visible result: the code for the same procedure is in one place
+- [x] Verification (unit): `cargo test --workspace`, clippy, fmt
+- [x] Verification (real): all files match the F0 baseline under `cmp`
+- [x] Verification (performance): the measure is the run time of `cuts` and `compromise`. Measure the sample with the most candidates, with the median of 20 runs each. Measure on trunk first. A run more than 20% slower than trunk fails. Result: `cuts` 3.06 ms → 3.03 ms, `compromise` 2.82 ms → 2.85 ms (medians). Startup and model loading dominate, and the samples are too small to measure a difference in enumeration
 
-### F2 最小集合の列挙と閉包の単調性の証明
+### F2 Proofs of the minimal-set enumeration and of closure monotonicity
 
-- [x] 依存: F1
-- [x] ファイル: `proofs/lean/Infracle/Minimal.lean`, `proofs/lean/Infracle/Reach.lean`, `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/`
-- [x] 変更: 次の 3 つを証明する
-  1. 有限の候補の列 C と、上に閉じた述語 P について、F1 と同じ手順は、大きさ k 以下の P を満たす極小の集合をちょうど返す。系: 大きさ n 以下の集合が結果にないことは、大きさ n 以下で P を満たす集合がないことと同値である。これが `tolerates` と `resistsCompromise` の `met` の根拠になる
-  2. 頂点を絞った到達は、許す頂点の集合について単調である。侵害の閉包は、乗っ取りを許す部品の集合について単調である。中継 (`keepsSource`、`passthrough`) を含める
-  3. 2 から、候補を「すべてを許したときの閉包に現れる部品」に絞っても、極小の集合を失わない
-- [x] 橋: Rust の `minimal_sets` は Lean の手順と同じ形にする。加えて、ランダムな上に閉じた述語で、Rust の結果を総当たりと照らす性質テストを入れる
-- [x] 検証: `lake build` の終了コード 0。`sorry` と `axiom` の宣言がない。新しい定理を `CheckAxioms.lean` と `axioms.txt` に足す。性質テストが通る。Mathlib は使わない
-- [x] 前提の確かめ: 閉包の単調性と、候補の絞り込みで集合を失わないことを、作業前にランダムなモデルで確かめる (下の[前提の確かめ](#前提の確かめ))
-- [x] 結果: `Minimal.lean` と `Reach.lean` (約 790 行)。主定理は `mem_minimalSets`、`exists_small_iff`、`pred_iff_covered`、`Game.reach_mono`、`Game.minimal_owned_in_closure_all`、`Game.breaks_restrict`。列挙の正しさは述語の単調性を仮定せずに成り立つ。公理は `propext` と `Quot.sound` だけ。Rust の閉包が `allowed` を `Owned` に入るときだけ読むことは、コードを読んで確かめた
+- [x] Depends on: F1
+- [x] Files: `proofs/lean/Infracle/Minimal.lean`, `proofs/lean/Infracle/Reach.lean`, `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/`
+- [x] Change: prove these 3 things
+  1. For a finite sequence of candidates C and an upward-closed predicate P, the same procedure as F1 returns exactly the minimal sets of size k or less that satisfy P. Corollary: that no set of size n or less is in the result is equivalent to there being no set of size n or less that satisfies P. This is the ground for `met` in `tolerates` and `resistsCompromise`
+  2. Reachability restricted to some vertices is monotone in the set of allowed vertices. The compromise closure is monotone in the set of components allowed to be taken over. This includes relays (`keepsSource`, `passthrough`)
+  3. From 2, narrowing the candidates to "the components that appear in the closure when everything is allowed" loses no minimal set
+- [x] Bridge: make Rust `minimal_sets` the same shape as the Lean procedure. Also add a property test that compares Rust's result with brute force on random upward-closed predicates
+- [x] Verification: `lake build` exits 0. There is no `sorry` or `axiom` declaration. Add the new theorems to `CheckAxioms.lean` and `axioms.txt`. The property test passes. Mathlib is not used
+- [x] Check of the premise: before the work, check closure monotonicity and that narrowing the candidates loses no set, on random models (the [check of the premise](#check-of-the-premise) below)
+- [x] Result: `Minimal.lean` and `Reach.lean` (about 790 lines). The main theorems are `mem_minimalSets`, `exists_small_iff`, `pred_iff_covered`, `Game.reach_mono`, `Game.minimal_owned_in_closure_all`, and `Game.breaks_restrict`. The correctness of the enumeration holds without assuming monotonicity of the predicate. The only axioms are `propext` and `Quot.sound`. I confirmed by reading the code that the Rust closure reads `allowed` only when it enters `Owned`
 
-### F3 `Failover` の k をゲートに持たせる
+### F3 Give the gate for `Failover` its k
 
-- [x] 依存: F0 (F1 のあとにマージ)
-- [x] ファイル: `crates/infracle-core/src/circuit.rs`, `bdd.rs`, `temporal/`, `proofs/lean/Infracle/Circuit.lean`
-- [x] 変更: いまの `Gate::Failover` は、静的な読みの k を別の表 `needs[role]` から引く。k をゲートに持たせ、静的な回路では `AtLeast` と同じに読む。ロールの id は、`RoleOverride` と時相の探索器のために残す。Lean の `Gate` も同じ形にし、静的な読みが `atLeast k 0` であることを定理にする
-- [x] 見える結果: 静的な回路が、Lean の `Circuit` とゲートごとに対応する
-- [x] 検証 (単体): `cargo test --workspace`、`lake build`
-- [x] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する
-- [x] 結果: `Gate::Failover { role, k, members, primary }`。`Circuit.needs` を消し、BDD は `AtLeast` と同じ腕で読む。Lean の `Gate.failover_static` が、静的な構造関数とレベルが `atLeast k 0` と同じであることを示す (公理は `propext` だけ)。出力の 910 ファイルは基準と一致
+- [x] Depends on: F0 (merge after F1)
+- [x] Files: `crates/infracle-core/src/circuit.rs`, `bdd.rs`, `temporal/`, `proofs/lean/Infracle/Circuit.lean`
+- [x] Change: today's `Gate::Failover` looks up the k of the static reading in a separate table, `needs[role]`. Give the gate its k, and read it as the same as `AtLeast` in a static circuit. Keep the role id for `RoleOverride` and the temporal explorer. Make the Lean `Gate` the same shape, and make it a theorem that the static reading is `atLeast k 0`
+- [x] Visible result: the static circuit corresponds to the Lean `Circuit` gate by gate
+- [x] Verification (unit): `cargo test --workspace`, `lake build`
+- [x] Verification (real): all files match the F0 baseline under `cmp`
+- [x] Result: `Gate::Failover { role, k, members, primary }`. Remove `Circuit.needs`, and the BDD reads it in the same arm as `AtLeast`. Lean's `Gate.failover_static` shows that the static structure function and level equal those of `atLeast k 0` (the only axiom is `propext`). The 910 output files match the baseline
 
-### F4 RTO の単調性と判定の正しさの証明
+### F4 Proofs of RTO monotonicity and of verdict correctness
 
-- [x] 依存: F0, FB
-- [x] ファイル: `proofs/lean/Infracle/Recovery.lean`, `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/`
-- [x] 変更: `recovery.rs` の `solve` の表 ([rto.md](./rto.md) の表と同じ) を Lean の時間の評価として定義し、次を証明する
-  1. 時間は、各事象の修理時間と各部品の復元時間について単調である。「自分を待つ復元は到達しない (Never)」という切り方を含める
-  2. `judge` の判定は正しい。上限のない入力を Never にした評価が目標以下なら、どの値でも目標以下である (met)。0 にした評価が目標を超えるなら、どの値でも超える (unmet)
-- [x] 橋: Rust の `solve` と Lean の定義は、表の行ごとに対応させる。加えて、作業前の確かめで書いた単調性のテストを、ランダムなモデルの常設のテストにする。作業前の確かめで試していないネットワーク、リンク、フローを生成器に足す
-- [x] 検証: `lake build` の終了コード 0。`sorry` がない。`CheckAxioms` と `axioms.txt` に足す。常設のテストが通る
-- [x] 前提の確かめ: 単調性を、作業前にランダムなモデルで確かめる (下の[前提の確かめ](#前提の確かめ))
-- [x] 結果: `Infracle/Recovery.lean`。主定理は `Model.time_mono`、`Model.solve_mono`、`Model.sandwich`、`judge_met_sound`、`judge_unmet_sound`、`judge_waiting_undecided`、`Model.late_mono`、`Net.time_le_iff_up`。公理は `propext` と `Quot.sound` だけ。常設のテストは 210 モデル (うち 120 が接続を含む) で反例なし。`needs: 0` は検査が `InvalidClause` で弾くことを確かめた
+- [x] Depends on: F0, FB
+- [x] Files: `proofs/lean/Infracle/Recovery.lean`, `CheckAxioms.lean`, `axioms.txt`, `README.md`, `crates/infracle-core/tests/`
+- [x] Change: define the `solve` table of `recovery.rs` (the same as the table in [rto.md](./rto.md)) as a Lean time evaluation, and prove these
+  1. Time is monotone in each event's repair time and each component's restore time. This includes the cut that "a restore waiting for itself is never reached (Never)"
+  2. The verdict of `judge` is correct. If the evaluation that sets unbounded inputs to Never is at or below the target, every value is at or below the target (met). If the evaluation that sets them to 0 exceeds the target, every value exceeds it (unmet)
+- [x] Bridge: match the rows of the table between Rust `solve` and the Lean definition. Also turn the monotonicity test written in the pre-work check into a standing test on random models. Add to the generator the networks, links, and flows that the pre-work check did not try
+- [x] Verification: `lake build` exits 0. There is no `sorry`. Add to `CheckAxioms` and `axioms.txt`. The standing test passes
+- [x] Check of the premise: check monotonicity on random models before the work (the [check of the premise](#check-of-the-premise) below)
+- [x] Result: `Infracle/Recovery.lean`. The main theorems are `Model.time_mono`, `Model.solve_mono`, `Model.sandwich`, `judge_met_sound`, `judge_unmet_sound`, `judge_waiting_undecided`, `Model.late_mono`, and `Net.time_le_iff_up`. The only axioms are `propext` and `Quot.sound`. The standing test has no counterexample over 210 models (120 of them include flows). I confirmed that the check rejects `needs: 0` with `InvalidClause`
 
-### FO 停止の頻度で、切り替えの回数を正しく数える
+### FO Count switchovers correctly in outage frequency
 
-<!-- derived-from ./formal.md#食い違い -->
+<!-- derived-from ./formal.md#discrepancies -->
 
-- [x] 依存: FD
-- [x] ファイル: `crates/infracle-core/src/analysis.rs`, `docs/outage.md`, `docs/metrics.md`, `prototype/`
-- [x] 不具合: 切り替えの項は、事象の頻度を `1 / mtbf` で数える (`fcfc5a3` の analysis.rs 446 行の `rate`)。構造の項は、事象は稼働しているときにしか壊れないとして `1 / (mtbf + mttr)` を使う。プライマリ `P` とスタンバイ `S` がどちらも `mtbf: 100h, mttr: 100h` のモデルで、`avail` は `switchover 87.60/y` を出す。`P` は年に 43.8 回しか壊れられない。`S` の故障中に `P` が壊れる遷移は構造の項にも入るので、二重に数えている。SLO の判定の切り替えの項 (`U_sw`) も同じ数え方をする。`fcfc5a3` 以降の main で再現した
-- [x] 変更: 切り替えの回数を「サービスが動いていて、1 つの事象の故障でプライマリが止まり、サービスは止まらない遷移の頻度」と定め、構造の項と同じ遷移の頻度の考え方で数える。直し方は試作で、時間を刻むシミュレーションと照らして決める
-- [x] 見える結果: 例のモデルの切り替えの回数が年 21.9 回になる
-- [x] 検証: 時間を刻むシミュレーション (または遷移の数え上げ) とランダムなモデルで照らす。基準との比較で、変わるのは切り替えを持つモデルの `avail`、`verify`、`impact` の切り替えの行と、それに頼る判定だけであることを確かめ、変わったファイルを一覧にする
-- [x] 結果: 切り替えの回数は `f_r = Σ_e w_e · Pr[プライマリが e で止まり、サービスは止まらない]` (`w_e = p_e / mtbf_e`)。例のモデルは年 87.60 回から 21.90 回になった。試作は全状態の遷移の数え上げと 300 モデルで有理数として一致し、シミュレーションとも合う。事象の組でプライマリが止まる切り替えも数えるようになった (1-of-2 に依存するモデルで、年 1.00 回から 44.54 回)。出力は 24 ファイル (切り替えを持つ 7 サンプルの `outages:` の行と、`--basis sla` の切り替えの項が `not decided` になる行) が変わり、判定と終了コードは変わらない。残る近似: 冗長なゲートの先のフェイルオーバーロールでは、サービスに効かない切り替えも数える。`U_sw` を多めに見積もる側の近似
+- [x] Depends on: FD
+- [x] Files: `crates/infracle-core/src/analysis.rs`, `docs/outage.md`, `docs/metrics.md`, `prototype/`
+- [x] Bug: the switchover term counts the frequency of an event as `1 / mtbf` (`rate` at line 446 of analysis.rs at `fcfc5a3`). The structure term uses `1 / (mtbf + mttr)`, on the grounds that an event can fail only while it is up. In a model where primary `P` and standby `S` both have `mtbf: 100h, mttr: 100h`, `avail` prints `switchover 87.60/y`. `P` can fail only 43.8 times a year. The transition where `P` fails while `S` is down is also in the structure term, so it is counted twice. The switchover term of the SLO verdict (`U_sw`) counts the same way. Reproduced on main from `fcfc5a3` onward
+- [x] Change: define the switchover count as "the frequency of transitions where the service is running, one event's failure stops the primary, and the service does not stop", and count it with the same transition-frequency idea as the structure term. The prototype decides the fix, by comparing with a time-step simulation
+- [x] Visible result: the example model's switchover count becomes 21.9 per year
+- [x] Verification: compare with a time-step simulation (or an enumeration of transitions) and with random models. In the comparison with the baseline, confirm that only the switchover rows of `avail`, `verify`, and `impact` for models that have switchovers, and the verdicts that depend on them, change, and list the changed files
+- [x] Result: the switchover count is `f_r = Σ_e w_e · Pr[the primary stops at e and the service does not stop]` (`w_e = p_e / mtbf_e`). The example model went from 87.60 per year to 21.90. The prototype matches an enumeration of transitions over all states and 300 models as rationals, and also agrees with simulation. It now also counts switchovers where the primary stops through a set of events (in a model that depends on a 1-of-2, from 1.00 per year to 44.54). 24 output files changed (the `outages:` lines of the 7 samples that have switchovers, and the lines where the switchover term under `--basis sla` becomes `not decided`), and the verdicts and exit codes did not change. A remaining approximation: for a failover role behind a redundant gate, it also counts switchovers that do not affect the service. This approximation overestimates `U_sw`
 
-### F5 `resolve.rs` をパスごとのファイルに分ける
+### F5 Split `resolve.rs` into one file per pass
 
-- [x] 依存: F0
-- [x] ファイル: `crates/infracle-core/src/resolve.rs` → `crates/infracle-core/src/resolve/`
-- [x] 変更: 2,899 行を 7 つのパス (モジュール、型、宣言、項目の読み取り、関係、検査、性質) に分けて 1 ファイルずつにする。経路の計算 (`finish_networks`) は、解決のあとの独立したパスにする。関数の中身は変えない
-- [x] 見える結果: 1 ファイルが 1 つのパスだけを持つ。いちばん大きいのは `relations.rs` の 543 行。経路の計算は `routing.rs` に移したが、診断の順を変えないため呼ぶ位置は変えていない。`relations.rs` は経路の項目の読み取りも持つので、次に分けられる
-- [x] 検証 (単体): `cargo test --workspace`、clippy、fmt
-- [x] 検証 (実物): F0 の基準と、全ファイルが `cmp` で一致する。診断の行と列も一致する
+- [x] Depends on: F0
+- [x] Files: `crates/infracle-core/src/resolve.rs` → `crates/infracle-core/src/resolve/`
+- [x] Change: split the 2,899 lines into one file per pass, 7 passes (module, type, declaration, field reading, relation, check, property). Make the path computation (`finish_networks`) an independent pass after resolution. Do not change function bodies
+- [x] Visible result: one file holds only one pass. The largest is `relations.rs` at 543 lines. I moved the path computation to `routing.rs`, but did not change where it is called, so the diagnostic order stays. `relations.rs` also reads path fields, so it can be split next
+- [x] Verification (unit): `cargo test --workspace`, clippy, fmt
+- [x] Verification (real): all files match the F0 baseline under `cmp`. Diagnostic lines and columns also match
 
-### 前提の確かめ
+### Check of the premise
 
-計画を書く前に、推測にとどまっていた前提を実物で確かめました。
+Before writing the plan, I checked on the real thing the premises that had stayed guesses.
 
-| 前提 | 確かめ方 | 結果 |
+| Premise | How it was checked | Result |
 |---|---|---|
-| `lake build` が手元で通る | main (`3c7ef21`) でビルドする | 通る。`sorry` なし。ツールチェーンは PATH にない |
-| 最小集合を数える手順が 2 か所にある | `analysis.rs` の `cut_sets` と `compromise.rs` の `minimal_sets` を読む | ある |
-| `Failover` の静的な k が別の表から来る | `circuit.rs` の `Gate` と `eval` を読む | 来る (`needs[role]`) |
-| RTO が入力について単調である | ランダムな 400 モデルと、復元が循環する手書きの 3 モデルで、各入力を上げて比べる (872,463 回)。`judge` の挟み込みも 73,600 標本で確かめる | 成り立つ。反例 0。ただし、ネットワーク、リンク、フローを含むモデルは試していない |
-| 侵害の閉包が許す部品について単調である | ランダムな 1,200 モデル (中継、`keepsSource`、`passthrough`、中継の連鎖を含む) で、包含する組を 72,000 組と 1 部品の追加を 168,675 回試す。最小集合を総当たりと 2,408 回照らす | 成り立つ。反例 0。ただし、2 台以上の最小集合は 41 件しか出ていない |
+| `lake build` passes locally | Build main (`3c7ef21`) | It passes. No `sorry`. The toolchain is not on PATH |
+| The procedure that counts minimal sets is in two places | Read `cut_sets` in `analysis.rs` and `minimal_sets` in `compromise.rs` | It is |
+| The static k of `Failover` comes from a separate table | Read `Gate` and `eval` in `circuit.rs` | It does (`needs[role]`) |
+| RTO is monotone in its inputs | On 400 random models and 3 hand-written models with circular restore, raise each input and compare (872,463 times). Also check the `judge` sandwich on 73,600 samples | It holds. 0 counterexamples. Models with networks, links, and flows were not tried |
+| The compromise closure is monotone in the allowed components | On 1,200 random models (including relays, `keepsSource`, `passthrough`, and chains of relays), try 72,000 containing pairs and 168,675 single-component additions. Compare minimal sets with brute force 2,408 times | It holds. 0 counterexamples. Only 41 minimal sets of 2 or more members appeared |
 
-RTO の確かめの途中で、答えを返さない不具合が見つかりました (FB)。次のモデルの `verify` は、main (`3c7ef21`) で 10 秒たっても終わりません。`B0` の `requires: [R0]` を外すと、すぐに `met` を返します。
+During the RTO check, I found a bug where no answer is returned (FB). `verify` on the next model does not finish after 10 seconds on main (`3c7ef21`). If you remove `requires: [R0]` from `B0`, it returns `met` at once.
 
 ```text
 const Reg: Region = { label: "r" }
@@ -492,9 +492,9 @@ const Corrupt: Scenario = { label: "c", maxDetection: 0s, corrupts: [R3], fails:
 meetsRto(S, Corrupt)
 ```
 
-## 後続の課題
+## Later issues
 
-P1 と P3 の実装で見つかった課題です。段階を割り当てるまでここに置きます。
+Issues found in the P1 and P3 implementations. They stay here until a stage is assigned.
 
-- `bounds:` 行が、コマンドが実際に使う上限だけを示していない。
-- P3 の遷移系の到達可能グラフには閉路がなく、反例のループは常に空になる。公平な成分と自己検査のループの検査は、合成した系でだけ動く。再修理や再故障のように閉路を作る動作を足すときは、実モデルで確かめる。
+- The `bounds:` line does not show only the limits the command actually uses.
+- The reachable graph of the P3 transition system has no cycle, so the loop in a counterexample is always empty. The fair component and the check of the self-check loop work only on synthetic systems. When you add an action that makes a cycle, such as repair again or fail again, check it on real models.

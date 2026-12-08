@@ -1,7 +1,7 @@
 //! `Circuit::level` and `Circuit::eval` against the answers of the Lean definitions. The file
 //! `proofs/lean/oracle/level.json` holds circuits with the levels and the core and full
 //! structure functions that `Circuit.level` and `Circuit.sf` of `proofs/lean` give for them
-//! (proofs/lean/README.md, "Rust との照合").
+//! (proofs/lean/README.md, "Cross-checking with Rust").
 
 use super::*;
 use serde_json::Value;

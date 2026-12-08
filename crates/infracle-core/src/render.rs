@@ -144,7 +144,7 @@ pub struct Finding {
 }
 
 /// Every verdict `verify` prints, in its order, with nothing else: no figure, no cut set, no
-/// importance. The language server shows these (docs/lsp.md, 3 段目).
+/// importance. The language server shows these (docs/lsp.md, stage 3).
 pub fn verdicts(
     a: &Analysis,
     temporal: &Temporal,

@@ -13,13 +13,13 @@ Headline: the import keeps only the network and the ALB. ECS, Aurora and ElastiC
 | E9-E12 | redundancy | with hand-written members: cuts `{TaskA,TaskC}`, `{Reader,Writer}`, `{CacheA,CacheC}`, `{NatA,NatC}` | ok |
 | E13 | no zone SPOF | size-1 cuts `{ApNortheast1} {Ecr} {InternetGatewayIgw} {LbApp}` | ok |
 | E14-E17 | paths, zone loss | `survives(Orders, LoseA/LoseC): met`; `tolerates(Orders,1).over("zone"): met` | ok |
-| drift | model tracks the state | `drift` ok; deleting `aws_rds_cluster_instance.main["reader"]` from the state still ok, exit 0; `terraform: "aws_rds_cluster.main"` on a hand-written role is accepted silently | gap: import (drift is blind off the mapping table) |
+| drift | model tracks the state | `drift` ok; deleting `aws_rds_cluster_instance.main["reader"]` from the state still gives ok, exit 0; `terraform: "aws_rds_cluster.main"` on a hand-written role is accepted silently | gap: import (drift is blind off the mapping table) |
 | E18-E20 | diagrams | Orders -> LbApp -> tasks, -> writer and cache primary, replica edges, NATs orange | ok |
 
 Gaps ranked:
 1. The data and app tiers are absent from the import, and `drift` stays green when they change.
-2. ECS, Aurora, ElastiCache presets exist but the import never uses them.
+2. ECS, Aurora and ElastiCache presets exist, but the import never uses them.
 3. ALB and app -> DB problems as in aws-3tier-asg.
-4. `import` must come before `extends` (`error[Syntax]`); terraform-flow.md's example does not show an `import` line.
+4. `import` must come before `extends` (`error[Syntax]`). The example in terraform-flow.md does not show an `import` line.
 
 Numbers assumed: `switchover: 30s` (Aurora), `switchover: 60s` and `maxLag: 1s` (Redis).

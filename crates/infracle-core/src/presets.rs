@@ -109,7 +109,7 @@ mod tests {
     }
 
     /// A model may import from every built-in module at once, with no alias syntax: so no two
-    /// modules export a type of one name (docs/terraform.md, 型の名前の衝突).
+    /// modules export a type of one name (docs/terraform.md, Type name clash).
     #[test]
     fn no_two_built_in_modules_export_a_type_of_one_name() {
         for (i, a) in MODULES.iter().enumerate() {

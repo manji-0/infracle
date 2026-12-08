@@ -1,60 +1,60 @@
-# 分散した観測基盤の実験 (Loki、Cortex)
+# Distributed observability experiments (Loki, Cortex)
 
 <!-- derived-from ./loki-aws/findings.md -->
 <!-- derived-from ./cortex-gcp/findings.md -->
 
-キャッシュの層と分散ストレージの層を持つ構成を infracle でモデルにし、判定と図がどこまで正しいかを確かめた実験です。infracle は直していません。2026-12-08、P21 (5d97e21) の実行ファイルで行いました。
+These experiments model setups with a cache tier and a distributed storage tier in infracle. They check how far the verdicts and diagrams can be trusted. infracle was not fixed during the experiments. They ran on the P21 (5d97e21) binary on 2026-12-08.
 
-| 構成 | ディレクトリ | 基盤 |
+| Setup | Directory | Platform |
 |---|---|---|
-| Grafana Loki 3.x (マイクロサービス、TSDB、S3) | [loki-aws](./loki-aws/) | EKS、ap-northeast-1、3 ゾーン |
-| Cortex 1.x (ブロックストレージ、GCS) | [cortex-gcp](./cortex-gcp/) | GKE、asia-northeast1、3 ゾーン |
+| Grafana Loki 3.x (microservices, TSDB, S3) | [loki-aws](./loki-aws/) | EKS, ap-northeast-1, 3 zones |
+| Cortex 1.x (block storage, GCS) | [cortex-gcp](./cortex-gcp/) | GKE, asia-northeast1, 3 zones |
 
-どちらも、期待 (`expected.md`) を公式文書の引用とともに検査の前に書き、手で書いたモデル (`intent.infra`) と、書き方を変えた `probe-*.infra` を比べました。Terraform の生成器は EKS、GKE、S3、GCS、memcached を写さないので、生成されるのはネットワークとロードバランサーだけです。ポッドは手で書きました。
+For both, I wrote the expectations (`expected.md`) with quotes from the official docs before running any check. I then compared the hand-written model (`intent.infra`) with `probe-*.infra` files written in other ways. The Terraform generator does not map EKS, GKE, S3, GCS, or memcached, so it generates only the network and load balancers. I wrote the pods by hand.
 
-## 約束
+## Conventions
 
-- 一部のストリームや系列が書けない (読めない) なら、そのサービスは止まったと数える。
-- ポッドはゾーンに置いた `Component`。ゾーンを意識する StatefulSet はゾーンごとに 1 つ。
-- 書き込み、読み出し、アラートを別のサービスにする。
+- If some streams or series cannot be written (or read), the service counts as down.
+- A pod is a `Component` placed in a zone. A zone-aware StatefulSet gets one per zone.
+- Write, read, and alerting are separate services.
 
-## 横断した結果
+## Cross-cutting results
 
-両方の構成で、同じずれが同じ形で出ました。実際より強い判定を先に並べます。
+Both setups showed the same gaps in the same shape. Gaps that give a stronger verdict than reality come first.
 
-| ずれ | 判定の向き | Loki | Cortex |
+| Gap | Direction of the verdict | Loki | Cortex |
 |---|---|---|---|
-| **複製のリング (複製数 3、クォーラム 2、ゾーンを意識) を、素直に 1 つのロールで書くと、別のゾーンの 2 台を失っても `met`。** 警告も出ない。正しく書くには、ゾーンごとのロールと、ゾーンの複製を表す論理の部品が要る | 楽観的 | 1 | O1 (store-gateway も同じ) |
-| **書き出し前のデータの RPO を書けない。** `replication` は k-of-n のロールに書けない ([rpo.md](../../docs/rpo.md))。回避の書き方は、ポッドのディスクの喪失で `met (loss 0s)` になる (論理の部品に `destroys` が届かない) か、逆に悲観的になる | 楽観的 / 悲観的 | 2 | O2 |
-| **時間をおいて効く依存を書けない。** compactor、オブジェクトストレージが止まったときの書き込み。`soft` ではいつまでも `degraded`、hard では数分の再起動も停止に数える | 楽観的 / 悲観的 | 3 | O3 |
-| **アーキテクチャの図が読めない。** ロールをメンバーどうしの線に展開するので、線が 120 本 (Loki)、226 本 (Cortex)。`needs` (N のうち M) は描かれない。論理の部品がリージョンの外に描かれる | 図 | 5 | O4 |
-| 1 つのプロキシがパスで振り分ける (nginx の gateway) と、`requires` が 1 つの並びなので、悲観的になるか図が切れる | 悲観的 | 4 | なし |
-| 再スケジュールされるポッドの置き場所 (「生きているゾーンのどれか」) を書けない | 悲観的 | なし | 7c |
-| 1 つの基底で、ベンダーの SLA と見積もりを混ぜられない | 判定なし | 5c | なし |
+| **A replication ring (replication factor 3, quorum 2, zone-aware) written naively as one role gives `met` after losing two nodes in different zones.** No warning appears. Writing it correctly takes one role per zone plus logical components that stand for the zone replicas | optimistic | 1 | O1 (same for store-gateway) |
+| **RPO for data before flush cannot be written.** `replication` cannot go on a k-of-n role ([rpo.md](../../docs/rpo.md)). The workaround gives `met (loss 0s)` when a pod disk is lost (`destroys` does not reach the logical components), or is pessimistic instead | optimistic / pessimistic | 2 | O2 |
+| **A dependency that takes effect after a delay cannot be written.** Examples: the compactor, and writes when object storage is down. With `soft`, the service stays `degraded` forever. With hard, a restart of a few minutes counts as an outage | optimistic / pessimistic | 3 | O3 |
+| **The architecture view is unreadable.** It expands a role into lines between its members, giving 120 lines (Loki) and 226 lines (Cortex). `needs` (M of N) is not drawn. Logical components are drawn outside the region | diagram | 5 | O4 |
+| One proxy that routes by path (the nginx gateway) makes `requires` a single sequence, so the verdict turns pessimistic or the diagram breaks | pessimistic | 4 | none |
+| The placement of a rescheduled pod ("any live zone") cannot be written | pessimistic | none | 7c |
+| One base cannot mix a vendor SLA with an estimate | not decided | 5c | none |
 
-正しく出たもの:
+What came out right:
 
-- 1 つのゾーン、リージョン、2 つのゾーンを失う判定。キャッシュを `soft` と `degradedBelow` で書いた縮退。Consul のクォーラム (2 of 3)。
-- オブジェクトストレージは、カットセットにも図にも単一障害点として出ます。
-- P21 の入口のロールは、Cortex の GCP ロードバランサーで生成され、サービスが依存できました。
+- Verdicts for losing one zone, a region, or two zones. Degraded states written with `soft` and `degradedBelow` for caches. The Consul quorum (2 of 3).
+- Object storage appears as a single point of failure in both the cut sets and the diagram.
+- The P21 entry role was generated for the Cortex GCP load balancer, and services could depend on it.
 
-## 直したもの
+## Fixed
 
-- **複製のリング (P22、[replicas.md](../../docs/replicas.md)):** ロールの項目 `replicas` と `spreadOver` で、「複製数 3、クォーラム 2、ゾーンを意識」を 1 つのロールで書けるようになりました。`loki-aws/probe-ring-replicas.infra` と `cortex-gcp/probe-ring-replicas.infra` は、手で書いた 3 段の形 (`intent.infra`) を書き直したものです。論理の部品が入る行を除いて、判定、カットセット、稼働率が `intent.infra` と同じになりました。比べ方は [same_ring.py](./same_ring.py) の冒頭にあります。Cortex では、使われなくなった `ZoneShard` の警告 1 行も除きます。素直な `needs: 2` の書き方は、今も警告なしに強い判定を出します。
+- **Replication ring (P22, [replicas.md](../../docs/replicas.md)):** the role fields `replicas` and `spreadOver` now express "replication factor 3, quorum 2, zone-aware" in one role. `loki-aws/probe-ring-replicas.infra` and `cortex-gcp/probe-ring-replicas.infra` rewrite the hand-written 3-stage form (`intent.infra`). Apart from the rows where logical components appear, verdicts, cut sets, and availability match `intent.infra`. The comparison method is at the top of [same_ring.py](./same_ring.py). For Cortex, also exclude one warning line about the now-unused `ZoneShard`. The naive `needs: 2` form still gives a strong verdict without a warning.
 
-- **書き出し前のデータの損失 (P23、[replicas.md のデータの損失](../../docs/replicas.md#データの損失)):** `replicas` のロールに `replication: "sync"` を書けるようになりました。`loki-aws/probe-rpo-replicas.infra` (6 つ) と `cortex-gcp/probe-rpo-replicas.infra` (4 つ) の損失は、`expected.md` のデータ損失の表の 8 行と同じです。Loki で足した 2 つも期待どおりで、別ゾーンの 2 台のディスクの喪失は書き出しの間隔 (2h)、同じゾーンの 2 台は 0 と出ます。
+- **Data loss before flush (P23, [data loss in replicas.md](../../docs/replicas.md#data-loss)):** a `replicas` role can now take `replication: "sync"`. The losses in `loki-aws/probe-rpo-replicas.infra` (6 cases) and `cortex-gcp/probe-rpo-replicas.infra` (4 cases) match the 8 rows of the data-loss table in `expected.md`. The 2 cases added for Loki also match expectations: losing the disks of 2 nodes in different zones gives the flush interval (2h), and 2 nodes in the same zone give 0.
 
-- **時間をおいて効く依存 (P24、[delayed.md](../../docs/delayed.md)):** `requires` に `soft(X, 1h)` を書けるようになりました。`X` が止まると縮退し、`maxRepair` から見て 1h より長く止まると止まります。`cortex-gcp/probe-delay*.infra` は `expected.md` の D1〜D9 を、`loki-aws/probe-delay*.infra` は L1〜L4 を再現しました。compactor (`maxRepair: 10m`) は Query を縮退させるだけで、カットセットに入らず、Query の想定停止は soft のときと同じ 46.2 分です。`maxRepair` のない GCS と S3 への猶予は、hard と同じ判定と稼働率になります。短い停止を問うときは、`maxRepair` を上書きした変種 (`probe-delay-gcs30m.infra`、`probe-delay-s3-30m.infra`) で問います。compactor は `scope: "global"` に置きました。ゾーンに置くと、ゾーンの喪失が長い停止に数えられます (行 7c のずれ)。 Cortex の `survives(Alerting, S5LoseGcsBlocks)` は、intent の `met [up]` から `unmet [down]` に変わりました。ingester のポッドに付けた猶予は、書き込みだけでなく ruler が読む側も止めるからです。1 つの部品に `requires` の並びが 1 つしかないずれ (Loki の 4) と同じ形です。
+- **Delayed dependency (P24, [delayed.md](../../docs/delayed.md)):** `requires` can now take `soft(X, 1h)`. When `X` goes down, the service is degraded. When it stays down longer than 1h, counted from `maxRepair`, the service goes down. `cortex-gcp/probe-delay*.infra` reproduced D1 to D9 in `expected.md`, and `loki-aws/probe-delay*.infra` reproduced L1 to L4. The compactor (`maxRepair: 10m`) only degrades Query. It is not in the cut set, and the expected downtime of Query is 46.2 minutes, the same as with `soft`. The grace on GCS and S3, which have no `maxRepair`, gives the same verdict and availability as hard. To ask about a short outage, use the variants that override `maxRepair` (`probe-delay-gcs30m.infra`, `probe-delay-s3-30m.infra`). I placed the compactor with `scope: "global"`. Placed in a zone, a zone loss counts as a long outage (the gap in row 7c). In Cortex, `survives(Alerting, S5LoseGcsBlocks)` changed from `met [up]` in the intent to `unmet [down]`. The grace on the ingester pod stops the read side that the ruler uses, not just writes. This has the same shape as the gap where one component has only one `requires` sequence (Loki gap 4).
 
-- **アーキテクチャの図 (P25、[diagram.md](../../docs/diagram.md#問い)):** 図ごとに答える問いを分けました。アーキテクチャの図は、フェイルオーバーでないロールを `2 of 3 replicas, one per zone` と書いた 1 つの節点に畳み、メンバーを描きません。線は Loki で 120 本から 28 本 (`probe-ring-replicas.infra` では 147 本から 25 本)、Cortex で 226 本から 42 本 (同じく 265 本から 26 本) になりました。メンバーだけが置かれていたゾーンの箱は描きません。配置の図は依存の線とロールの節点を描かず、部品の箱に `fulfils IngQuorum` と書き、ゾーンの中を 6 つずつ縦に積みます。Cortex の配置の図の線は 146 本から 0 本 (積むための描かれない線を除く) になりました。`intent.infra` の 3 段の形では、論理の部品 (`IngZoneA` など) がどこにも置かれていないので、それを畳んだ節点 `IngQuorum` は今もリージョンの外に描かれます。`replicas` で書けば、論理の部品はありません。`Ingest --> Prometheus` の線と、ゾーン b が真ん中に来る並びは、直していません。
+- **Architecture view (P25, [diagram.md](../../docs/diagram.md#questions)):** each view now answers one question. The architecture view folds a role that is not a failover into one node labeled `2 of 3 replicas, one per zone` and does not draw the members. Lines drop from 120 to 28 for Loki (from 147 to 25 for `probe-ring-replicas.infra`) and from 226 to 42 for Cortex (from 265 to 26 for the same file). Zone boxes that held only members are not drawn. The placement view draws no dependency lines or role nodes. It writes `fulfils IngQuorum` in the component box and stacks each zone's contents in groups of 6. Cortex placement-view lines dropped from 146 to 0 (not counting the undrawn lines used for stacking). In the 3-stage form of `intent.infra`, the logical components (such as `IngZoneA`) are placed nowhere, so the node that folds them, `IngQuorum`, is still drawn outside the region. Written with `replicas`, there are no logical components. I did not fix the `Ingest --> Prometheus` line or the layout that puts zone b in the middle.
 
-## 確かめたこと
+## Verified
 
-主な指摘は、メインのセッションで再現しました。
+I reproduced the main findings in the main session.
 
 - `loki-aws/probe-ring-flat.infra`: `survives(Ingest, LoseIngA1C1): met [up]`
 - `loki-aws/probe-rpo-pairs.infra`: `meetsRpo(Ingest, DestroyPvA1C1): met (loss 0s ...)`
-- `cortex-gcp/probe-flat-ring.infra`: `survives(Ingest, S2LoseIngA0B0): met [degraded]`、`survives(Query, S9LoseSgOnePerZone): met [degraded]`
+- `cortex-gcp/probe-flat-ring.infra`: `survives(Ingest, S2LoseIngA0B0): met [degraded]`, `survives(Query, S9LoseSgOnePerZone): met [degraded]`
 - `cortex-gcp/probe-rpo-failover.infra`: `meetsRpo(Ingest, DestroyZoneAB): met (loss 0s ...)`
 
-2 つの作業とも `findings.md` を書くことを実行環境に止められたので、報告された全文をメインのセッションが書き写しました。
+The runtime blocked both workers from writing `findings.md`, so the main session copied the reported full text.

@@ -1,96 +1,96 @@
-# infracle 設計: インフラ構成の稼働率と障害耐性を検査する DSL
+# infracle design: a DSL that checks availability and fault tolerance of infrastructure
 
-infracle は、インフラ構成を型付きのノードとして書き、サービスの想定稼働率、障害シナリオ、障害耐性を検査する DSL とツールです。書き方と検証の姿勢は [rdra-ish](../../rdra-ish-dsl/README.md) に倣います。この文書は v1 の設計を定めます。[プロトタイプ](../prototype/infracle_proto.py)は使い捨てで、この文書の数値を再現するためだけにあります。
+infracle is a DSL and toolchain. You write infrastructure as typed nodes, and it checks expected service availability, failure scenarios, and fault tolerance. Its syntax and its stance on verification follow [rdra-ish](../../rdra-ish-dsl/README.md). This document defines the v1 design. The [prototype](../prototype/infracle_proto.py) is disposable and exists only to reproduce the figures here.
 
-## 目的と範囲
+## Purpose and scope
 
-infracle が答える問いは次の 4 つです。
+infracle answers four questions:
 
-1. サービスの想定稼働率はいくつか。SLO を満たすか。
-2. どの障害の組み合わせでサービスが止まるか。単一障害点はどれか。
-3. 名前を付けた障害シナリオ (1 ゾーン全断など) でサービスは動き続けるか。縮退するか。
-4. 任意の n 個の障害に耐えるか。
+1. What is the expected availability of the service? Does it meet the SLO?
+2. Which failure combinations stop the service? Which are single points of failure (SPOFs)?
+3. Does the service keep running under a named failure scenario (such as a full outage of one zone)? Does it run degraded?
+4. Does it tolerate any n failures?
 
-この文書は障害の組み合わせを静的に扱う検査を定めます。フェイルオーバーの順序やスプリットブレインのような時間の性質は、[temporal.md](./temporal.md) が定めます。容量の縮退は [degraded.md](./degraded.md) が定めます。どれにも含めないものは[範囲外](#範囲外)にあります。
+This document defines the checks that treat failure combinations statically. [temporal.md](./temporal.md) defines timing properties such as failover order and split-brain. [degraded.md](./degraded.md) defines capacity degradation. Everything else is under [out of scope](#out-of-scope).
 
-## 意味論の核: 基本事象と構造関数
+## Core semantics: basic events and the structure function
 
-すべての検査は 1 つの意味論を読みます。
+Every check reads one semantics.
 
-- **基本事象** は独立に故障する単位です。コンポーネントの内在故障と、障害ドメイン (リージョン、ゾーン、プロバイダ、ラックなど) の故障が、それぞれ 1 つの基本事象です。
-- **構造関数** は、故障した基本事象の集合を受け取り、各ノードが稼働しているかを返す単調なブール関数です。
+- A **basic event** is a unit that fails independently. A component's own failure and the failure of a fault domain (region, zone, provider, rack, and so on) are each one basic event.
+- The **structure function** is a monotone Boolean function. It takes a set of failed basic events and returns whether each node is up.
 
-ノードごとの稼働条件は次のとおりです。
+A node is up under these conditions:
 
-| ノード | 稼働する条件 |
+| Node | Up when |
 |---|---|
-| `domain` | 自身が故障しておらず、`in` で挙げた親ドメインがすべて稼働している |
-| `component` | 自身が故障しておらず、`in` で挙げたドメインがすべて稼働し、`requires` するロールがすべて稼働している |
-| `role` | `fulfils` で自分を挙げたコンポーネントのうち `needs` 個以上が稼働し、`requires` するロールがすべて稼働している。データを複製するリングは [replicas.md](./replicas.md) の数え方による |
-| `service` | `requires` するロールがすべて稼働している |
+| `domain` | It has not failed, and every parent domain listed in `in` is up |
+| `component` | It has not failed, every domain listed in `in` is up, and every role it `requires` is up |
+| `role` | At least `needs` of the components that list it in `fulfils` are up, and every role it `requires` is up. A ring that replicates data is counted as in [replicas.md](./replicas.md) |
+| `service` | Every role it `requires` is up |
 
-想定稼働率は、基本事象の稼働確率から構造関数が真になる確率を厳密に計算した値です。辺に沿って稼働率を掛け合わせる計算は採りません。共有された依存を 2 回数え、同じゾーンの冗長を独立とみなすからです。[shared-zone](../samples/shared-zone/shared-zone.infra) では、同じゾーンの VM 2 台について、掛け算が 99.99978% を出して SLO 99.99% を満たすと判定します。厳密な値は 99.94990% で、SLO を満たしません (プロトタイプで計測)。
+Expected availability is the probability that the structure function is true, computed exactly from the up-probabilities of the basic events. The design does not multiply availability along edges. That product counts a shared dependency twice and treats redundancy within one zone as independent. For two VMs in the same zone in [shared-zone](../samples/shared-zone/shared-zone.infra), the product gives 99.99978% and judges that the SLO of 99.99% is met. The exact value is 99.94990%, which does not meet the SLO (measured with the prototype).
 
-障害ドメインを基本事象にする理由は、独立性の仮定を正しくするためです。ゾーン障害を基本事象として持たないモデルでは、同じゾーンの 2 台の故障が独立とみなされ、数値が意味を失います。
+Fault domains are basic events so that the independence assumption holds. A model with no zone-failure event treats the failures of two VMs in one zone as independent, and the figures lose their meaning.
 
-## 言語
+## Language
 
-宣言の形は TypeScript に寄せた `const <Id>: <Type> = { <field>: <value>, ... }` です。型は名前で区別します (公称型)。設計の理由は [ts-syntax.md](./ts-syntax.md) にあります。以前の `<kind> <Id> "Label" [clause value]...` の形は [grammar.md](./grammar.md) に経緯として残っています。関係は、宣言の項目 (`in`、`fulfils`、`requires` など) で書きます。アサーションは検査 `name(A, B)` とチェーンメソッド `.name(...)` で書きます。性質は `const <Id>: Property` の `holds` に書きます。`module` は rdra-ish の規則に従います。`import` は `import { A, B } from "aws"` の形です。
+Declarations take the TypeScript-like form `const <Id>: <Type> = { <field>: <value>, ... }`. Types are told apart by name (nominal types). The reasons for the design are in [ts-syntax.md](./ts-syntax.md). The earlier `<kind> <Id> "Label" [clause value]...` form remains in [grammar.md](./grammar.md) as history. You write relations as declaration fields (`in`, `fulfils`, `requires`, and so on). You write assertions as checks `name(A, B)` and chained methods `.name(...)`. You write properties in `holds` of `const <Id>: Property`. `module` follows the rdra-ish rules. `import` has the form `import { A, B } from "aws"`.
 
-rdra-ish と同じく、ノードの型はそれを読む出力があるときだけ言語に入れます。v1 のノードの根の型は次の 5 つです。ほかに、ノードではない `Property` があります。
+As in rdra-ish, a node type enters the language only when some output reads it. The root node types in v1 are these five. There is also `Property`, which is not a node.
 
-| 型 | 何か | 読む出力 |
+| Type | What it is | Read by |
 |---|---|---|
-| `Domain` | 障害ドメイン。階層 (`Region`、`Zone` など) は、型が決める | 構造関数、`tolerates(...).over("level")`、図 |
-| `Component` | 配置されるインフラ要素。`type` (lb, vm, rdbms など) を持つ | 構造関数、カットセット、図 |
-| `Role` | コンポーネント群が果たす役割。`needs` で k-of-n の冗長を表す | 構造関数、フェイルオーバー項、図 |
-| `Service` | 利用者に見える機能。`slo` と `window` を持つ | SLO 判定、全アサーション |
-| `Scenario` | 名前付きの障害集合 | `survives` |
+| `Domain` | Fault domain. The hierarchy (`Region`, `Zone`, and so on) is set by the type | Structure function, `tolerates(...).over("level")`, diagram |
+| `Component` | Placed infrastructure element. Has a `type` (lb, vm, rdbms, and so on) | Structure function, cut sets, diagram |
+| `Role` | The role a group of components fills. `needs` expresses k-of-n redundancy | Structure function, failover term, diagram |
+| `Service` | Function visible to users. Has `slo` and `window` | SLO verdict, all assertions |
+| `Scenario` | Named set of failures | `survives` |
 
-設計レビューの主要な指標のうち、どれをこの言語で検証できるかは [metrics.md](./metrics.md) にまとめています。ノードではない宣言として `interface` があります。項目の値に型として名前を付け、`const` の型注釈で複数のノードから参照します。AWS と GCP の SLA は、組み込みモジュールの `interface` として同梱しています。[presets.md](./presets.md) に定めます。
+[metrics.md](./metrics.md) lists which design-review metrics this language can verify. `interface` is a declaration that is not a node. It names a type for field values, and several nodes refer to it through the type annotation of `const`. The AWS and GCP SLAs ship as `interface` declarations in the built-in modules, defined in [presets.md](./presets.md).
 
-役割をノードにしたのは、冗長の判定をロールに置くためです。「注文 DB」というロールは、プライマリとスタンバイのどちらか 1 台が動けば果たせます。この判定を `needs: 1` として書き、検査器が読みます。
+Roles are nodes so that the redundancy verdict sits on the role. The role "order DB" is filled when either the primary or the standby is up. You write that verdict as `needs: 1`, and the checker reads it.
 
-### 項目
+### Fields
 
-| 項目 | 付く型 | 意味 |
+| Field | Applies to | Meaning |
 |---|---|---|
-| `level` | `Domain` | ドメインの階層名。型が決める。`tolerates(...).over("level")` が読む |
-| `type` | `Component` | 種別。図と一覧が読み、計算は読まない |
-| `scope` | `Component` | `"global"` または `"external"`。ドメインに置かないことが意図どおりであると示し、`UnplacedComponent` を抑える |
-| `sla` | `Component`, `Role` | ベンダーが契約で約束する稼働率 (%)。契約が覆う単位に付ける |
-| `estimate` | `Domain`, `Component` | 計算に使う稼働確率の見積もり (%) |
-| `mtbf`, `mttr` | `Domain`, `Component` | 平均故障間隔と平均復旧時間。`estimate` がなければ `mtbf / (mtbf + mttr)` を稼働確率にする。フェイルオーバー項は、稼働中の故障率 `1 / mtbf` から切り替えの頻度を求める |
-| `needs` | `Role` | 稼働に必要なメンバー数 k |
-| `mode`, `switchover` | `Role` | `mode: "failover"` のとき、プライマリの故障ごとに `switchover` の停止が起きる |
-| `maxRepair` | `Domain`, `Component` | 故障してから稼働に戻るまでの時間の上限。`mttr` とは別で、`meetsRto` と猶予のある依存 ([delayed.md](./delayed.md)) が読む |
-| `slo`, `window` | `Service` | 目標稼働率と計測期間 |
-| `rto` | `Service` | 復旧時間の目標。`meetsRto` が比べる |
+| `level` | `Domain` | Name of the domain's hierarchy level. Set by the type. `tolerates(...).over("level")` reads it |
+| `type` | `Component` | Kind. Diagrams and lists read it. Computation does not |
+| `scope` | `Component` | `"global"` or `"external"`. Shows that leaving the component out of every domain is intended, and suppresses `UnplacedComponent` |
+| `sla` | `Component`, `Role` | Availability (%) the vendor promises by contract. Attach it to the unit the contract covers |
+| `estimate` | `Domain`, `Component` | Estimated up-probability (%) used in computation |
+| `mtbf`, `mttr` | `Domain`, `Component` | Mean time between failures and mean time to repair. Without `estimate`, the up-probability is `mtbf / (mtbf + mttr)`. The failover term derives the switchover frequency from the failure rate while up, `1 / mtbf` |
+| `needs` | `Role` | Number k of members needed to be up |
+| `mode`, `switchover` | `Role` | With `mode: "failover"`, each failure of the primary causes an outage of `switchover` |
+| `maxRepair` | `Domain`, `Component` | Upper bound on the time from failure to being up again. Separate from `mttr`. `meetsRto` and dependencies with a grace ([delayed.md](./delayed.md)) read it |
+| `slo`, `window` | `Service` | Target availability and measurement period |
+| `rto` | `Service` | Recovery time objective. `meetsRto` compares against it |
 
-### 関係の項目と検査
+### Relation fields and checks
 
-関係は、主語になる宣言の項目で書きます。値は名前 1 つか、`[A, B]` の形の名前の並びです。
+You write a relation as a field of the declaration that is its subject. The value is one name or a list of names such as `[A, B]`.
 
-| 項目 | 付く型 | 意味 |
+| Field | Applies to | Meaning |
 |---|---|---|
-| `in` | `Domain`、`Component` | 並びのドメインに含まれる、または置かれる。複数書くと、すべてが稼働していることが要る |
-| `fulfils` | `Component` | 並びのロールのメンバー。名前を `primary(...)` で包むと、フェイルオーバーの現用系を示す |
-| `requires` | `Component`、`Role`、`Service` | 並びのロールが稼働しないと稼働しない。名前を `soft(...)` で包むと、縮退だけを起こす依存。`soft(X, 1h)` は 1h より長く止まると止める依存 ([delayed.md](./delayed.md)) |
-| `fails` | `Scenario` | 並びの基本事象がシナリオで故障する |
+| `in` | `Domain`, `Component` | Contained in, or placed in, the listed domains. If you list several, all must be up |
+| `fulfils` | `Component` | Member of the listed roles. Wrapping a name in `primary(...)` marks the active side of a failover |
+| `requires` | `Component`, `Role`, `Service` | Not up unless the listed roles are up. Wrapping a name in `soft(...)` makes a dependency that causes only degraded operation. `soft(X, 1h)` is a dependency that stops the dependant if X is down longer than 1h ([delayed.md](./delayed.md)) |
+| `fails` | `Scenario` | The listed basic events fail in the scenario |
 
-アサーションは検査の形で書きます。
+You write assertions in the form of checks.
 
-| 検査 | シグネチャ | 意味 |
+| Check | Signature | Meaning |
 |---|---|---|
-| `survives` | `(Service, Scenario)` | シナリオの下でサービスが稼働する、というアサーション |
-| `tolerates` | `(Service, n)` | 任意の n 個以下の基本事象の故障でサービスが稼働する、というアサーション。`.over("level")` でその level のドメインに数え上げを絞る |
-| `meetsRto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に壊れたあと、サービスが `rto` 以内に戻る、というアサーション |
+| `survives` | `(Service, Scenario)` | Assertion that the service is up under the scenario |
+| `tolerates` | `(Service, n)` | Assertion that the service is up under any failure of n or fewer basic events. `.over("level")` limits the count to domains of that level |
+| `meetsRto` | `(Service, Scenario)` | Assertion that, after the scenario's events break at time 0, the service is back within `rto` |
 
-`requires` をコンポーネントに付けると、ゾーンに閉じた依存を書けます。[checkout-fixed](../samples/checkout/checkout-fixed.infra) では、`App1` は 1a の NAT だけを、`App2` は 1c の NAT だけを使います。ロールに付けると、メンバー全員に共通の依存になります。
+When `requires` is on a component, you can write a dependency confined to a zone. In [checkout-fixed](../samples/checkout/checkout-fixed.infra), `App1` uses only the NAT in 1a, and `App2` uses only the NAT in 1c. When `requires` is on a role, the dependency is common to every member.
 
-### 例
+### Example
 
-[checkout](../samples/checkout/checkout.infra) の抜粋です。
+An excerpt of [checkout](../samples/checkout/checkout.infra).
 
 ```text
 const Az1: Zone = { label: "ap-northeast-1a", mtbf: 8760h, mttr: 4h, in: Tokyo }
@@ -110,138 +110,138 @@ survives(Checkout, LoseAz1)
 tolerates(Checkout, 1).over("zone")
 ```
 
-## SLA、SLO、見積もりの区別
+## SLA, SLO, and estimates
 
-<!-- constrained-by #意味論の核-基本事象と構造関数 -->
+<!-- constrained-by #core-semantics-basic-events-and-the-structure-function -->
 
-3 つの数値は別物で、混ぜると判定が意味を失います。
+The three figures are different things. If you mix them, the verdict loses its meaning.
 
-- `sla` はベンダーの契約上の下限です。返金の条件であり、実際の稼働確率ではありません。
-- `slo` はサービスに課す目標です。`service` だけが持ちます。
-- `estimate` と `mtbf`/`mttr` は計算の入力です。
+- `sla` is the vendor's contractual lower bound. It is a condition for refunds, not the real up-probability.
+- `slo` is the target you set for a service. Only `service` has it.
+- `estimate` and `mtbf`/`mttr` are inputs to the computation.
 
-`sla` は契約が覆う単位に付けます。RDS Multi-AZ の SLA はプライマリとスタンバイの組を覆うので、`Db1` と `Db2` ではなくロール `Database` に付けます。各メンバーに付けると、同じゾーン障害を 2 回数えます。
+Attach `sla` to the unit the contract covers. The RDS Multi-AZ SLA covers the primary and standby together, so it goes on the role `Database`, not on `Db1` and `Db2`. Attached to each member, it counts the same zone failure twice.
 
-計算の基底は `--basis` で選びます。
+You choose the computation basis with `--basis`.
 
-- `--basis estimate` (既定) は `estimate` と `mtbf`/`mttr` を使います。
-- `--basis sla` は契約だけを根拠にします。`sla` を持つコンポーネントとロールは、それぞれ 1 つの基本事象になります。その配置とメンバーは契約に含まれるとみなし、構造関数から外します。`requires` の先は外しません。契約の下限を独立に組み合わせた値なので、契約をまたぐゾーンの共有は見えません。 同じ理由で、畳まれた事象を故障させる `survives` と、畳まれたドメインを故障させる `tolerates(...)` は、この基底では `not decided` (`VacuousUnderSla`) です。畳まれた事象とは、サービスの回路にある `sla` ノードが覆う配置先のドメインとメンバーです。事象が別の経路で回路に残っていても、契約が覆うノードへの影響は見えないので、畳まれたものとして数えます。警告にしないのは、`met` と読まれる出力が残ると、検査していない構成を検査済みと誤解させるからです。
+- `--basis estimate` (default) uses `estimate` and `mtbf`/`mttr`.
+- `--basis sla` rests on contracts alone. Each component and role that has `sla` becomes one basic event. Its placement and members count as covered by the contract, so they leave the structure function. The targets of `requires` do not leave. The result combines contractual lower bounds independently, so it cannot see a zone shared across contracts. For the same reason, under this basis a `survives` that fails a folded event and a `tolerates(...)` that fails a folded domain are `not decided` (`VacuousUnderSla`). Folded events are the placement domains and members that an `sla` node in the service's circuit covers. If an event stays in the circuit by another path, its effect on the node the contract covers is still invisible, so it counts as folded. These are not warnings because an output that reads as `met` would leave readers believing an unchecked configuration was checked.
 
-結果には使った基底を必ず書きます。基底に必要な数値がない基本事象がサービスの台にあれば、そのサービスの稼働率は `not decided` です。1.0 とみなすことはしません。
+The result always states the basis used. If a basic event in a service's support lacks a figure the basis needs, the availability of that service is `not decided`. It is never treated as 1.0.
 
-## 検査
+## Checks
 
-<!-- constrained-by #意味論の核-基本事象と構造関数 -->
+<!-- constrained-by #core-semantics-basic-events-and-the-structure-function -->
 
-### check: 静的検査
+### check: static checks
 
-モデルを読み込み、次をエラーまたは警告にします。
+It loads the model and reports the following as errors or warnings.
 
-- `RequiresCycle` (エラー): `requires` の閉路。構造関数が定まりません。
-- `RoleUnderfilled` (エラー): `needs` がメンバー数を超えるロール。
-- `PrimaryMissing` (エラー): `mode: "failover"` なのに `primary` を付けたメンバーがないロール。
-- `UnplacedComponent` (警告): どのドメインにも置かれず、`scope` も持たないコンポーネント。障害ドメインの共有を見落とします。
-- `OrphanComponent` (警告): どのロールにも属さないコンポーネント。どの出力も読みません。
-- `VacuousScenario` (警告): サービスの台に 1 つも当たらないシナリオ。
+- `RequiresCycle` (error): a cycle in `requires`. The structure function is undefined.
+- `RoleUnderfilled` (error): a role whose `needs` exceeds its member count.
+- `PrimaryMissing` (error): a role with `mode: "failover"` that has no member marked `primary`.
+- `UnplacedComponent` (warning): a component that is in no domain and has no `scope`. It hides shared fault domains.
+- `OrphanComponent` (warning): a component that belongs to no role. No output reads it.
+- `VacuousScenario` (warning): a scenario that hits nothing in any service's support.
 
-### avail: 想定稼働率と SLO 判定
+### avail: expected availability and SLO verdict
 
-サービスごとに次を出します。
+For each service it reports:
 
-- 構造関数の台にある基本事象の数。
-- 厳密な稼働率。
-- フェイルオーバー項。`mode: "failover"` のロールごとに、事象 1 つの故障でプライマリが止まり、サービスは止まらない遷移の頻度を求めます。その頻度に `switchover` を掛け、和を不稼働率に加えます。サービスを止める遷移の停止は厳密な稼働率がすでに数えているので、加えません。この項は一次近似で、切り替えの最中の故障を無視します。結果にもそう書きます。式は [formal.md](./formal.md#稼働率と-slo-の判定) にあります。
-- 集めた事象に `mtbf` がない場合は、SLO 判定を `not decided` にして `FailoverRateMissing` を出します。部分和で判定することはしません。
-- soft 依存まで稼働する確率 (縮退していない確率)。
-- SLO 判定。不稼働率 `(1 - 稼働率) + フェイルオーバー項` を `1 - slo` と比べます。比較は浮動小数点でなく有理数で行います。期間中の想定停止時間と、エラーバジェットを分で示します。
+- The number of basic events in the support of the structure function.
+- The exact availability.
+- The failover term. For each role with `mode: "failover"`, it finds the frequency of transitions in which one event's failure stops the primary but not the service. It multiplies that frequency by `switchover` and adds the sum to the unavailability. It does not add the outage of transitions that stop the service, because the exact availability already counts them. This term is a first-order approximation and ignores failures during a switchover. The result says so. The formula is in [formal.md](./formal.md#availability-and-slo-verdict).
+- If any collected event lacks `mtbf`, the SLO verdict is `not decided` and `FailoverRateMissing` is reported. It does not decide from a partial sum.
+- The probability that the service is up including soft dependencies (the probability of not being degraded).
+- The SLO verdict. It compares the unavailability `(1 - availability) + failover term` with `1 - slo`. The comparison uses rationals, not floating point. It shows the expected downtime over the period and the error budget in minutes.
 
-### cuts: 最小カットセット
+### cuts: minimal cut sets
 
-サービスを止める基本事象の最小集合を、大きさの昇順に `--max-cut` (既定 3) まで列挙します。大きさ 1 のカットセットが単一障害点です。
+It lists the minimal sets of basic events that stop the service, in ascending size, up to `--max-cut` (default 3). A cut set of size 1 is a SPOF.
 
-### survives と tolerates
+### survives and tolerates
 
-`survives(S, Sc)` はシナリオの基本事象を故障させ、S が稼働するかを判定します。結果は `up`、`degraded` (hard 依存は稼働し、soft 依存が止まるか、`degradedBelow` のロールが余裕を失っている)、`down` のどれかです。`down` なら unmet です。`.fullyUp()` を付けると、`up` でなければ unmet です。
+`survives(S, Sc)` fails the scenario's basic events and decides whether S is up. The result is `up`, `degraded` (hard dependencies are up, and either a soft dependency is down or a role with `degradedBelow` has lost its margin), or `down`. If `down`, the assertion is unmet. With `.fullyUp()`, anything other than `up` is unmet.
 
-`tolerates(S, n)` は、大きさ n 以下のカットセットがないときに met です。unmet のときは最小のカットセットを反例として、その基本事象の宣言位置とともに出します。`.fullyUp()` を付けると、`degraded` にする故障 (soft 依存、`degradedBelow` の余裕) も数えます。
+`tolerates(S, n)` is met when no cut set of size n or smaller exists. When unmet, it reports the smallest cut set as the counterexample, with the declaration positions of its basic events. With `.fullyUp()`, it also counts failures that make the service `degraded` (a soft dependency, the margin of `degradedBelow`).
 
 ### meetsRto
 
-`meetsRto(S, Sc)` は、シナリオの事象が時刻 0 に同時に壊れてから、サービスが戻るまでの時間を、各事象の `maxRepair` とフェイルオーバーの `switchover` から求め、`rto` と比べます。`maxRepair` のない事象は `not decided` の理由になりえます。計算と判定は [rto.md](./rto.md) が決め、構造は `estimate` 基底のものを読みます。
+`meetsRto(S, Sc)` finds the time from when the scenario's events break together at time 0 until the service is back. It uses each event's `maxRepair` and the failover `switchover`, and compares the result with `rto`. An event without `maxRepair` can cause `not decided`. [rto.md](./rto.md) defines the computation and the verdict. The structure it reads is the one for the `estimate` basis.
 
-## 出力の約束
+## Output guarantees
 
-rdra-ish の[検証の姿勢](../../rdra-ish-dsl/docs/vision.md#verification-is-bounded-fails-closed-and-points-at-the-model)をそのまま引き継ぎます。
+It inherits the [stance on verification](../../rdra-ish-dsl/docs/vision.md#verification-is-bounded-fails-closed-and-points-at-the-model) of rdra-ish unchanged.
 
-- 結果の先頭に `bounds:` 行を出します。計算法、カットセットの上限、基底、BDD の節点上限です。
-- 上限に達した計算は `not decided` を返します。数値のない入力も `not decided` です。どちらも成功とはみなしません。
-- アサーションはそれぞれ名前付きの判定になり、反例はソースの位置を指します。
-- サンプルは先頭の `// expect` 行に期待する判定を書き、CI がそれと照合します。
+- A `bounds:` line opens the result. It gives the computation method, the cut-set limit, the basis, and the BDD node limit.
+- A computation that hits a limit returns `not decided`. An input with no figure is also `not decided`. Neither counts as success.
+- Each assertion becomes a named verdict. Counterexamples point at source positions.
+- A sample states its expected verdicts on the leading `// expect` lines, and CI compares against them.
 
-## 実装構成
+## Implementation layout
 
-<!-- constrained-by #検査 -->
+<!-- constrained-by #checks -->
 
-Rust のワークスペースで、rdra-ish と同じ分け方にします。
+It is a Rust workspace, split the same way as rdra-ish.
 
-| crate | 役割 |
+| Crate | Role |
 |---|---|
-| `infracle-syntax` | 字句解析、構文解析、AST、フォーマッタ |
-| `infracle-core` | 名前解決、静的検査、構造関数の構築、BDD、確率計算、カットセット |
-| `infracle-emit` | Mermaid の構成図、Markdown と CSV の表 |
-| `infracle-cli` | `check`, `avail`, `cuts`, `verify` (全アサーション)、`diagram` |
+| `infracle-syntax` | Lexer, parser, AST, formatter |
+| `infracle-core` | Name resolution, static checks, structure-function construction, BDD, probability computation, cut sets |
+| `infracle-emit` | Mermaid diagrams, Markdown and CSV tables |
+| `infracle-cli` | `check`, `avail`, `cuts`, `verify` (all assertions), `diagram` |
 
-rdra-ish の crate はそのまま使えません。`rdra-ish-syntax` の字句解析器は kind を固定のトークンとして持つからです (`crates/rdra-ish-syntax/src/token.rs` の `Token`)。借りるのは構文の形、診断の書式、`module`/`import` の解決規則です。
+The rdra-ish crates cannot be reused as they are. The lexer in `rdra-ish-syntax` holds kinds as fixed tokens (`Token` in `crates/rdra-ish-syntax/src/token.rs`). infracle borrows the shape of the syntax, the format of diagnostics, and the resolution rules for `module`/`import`.
 
-厳密計算は構造関数を BDD に変換して行います。BDD の上で稼働確率は節点数に比例する時間で求まり、最小カットセットも BDD から取り出せます。プロトタイプは台の全割り当てを列挙しますが、これは 12 事象の例を確かめるためだけのものです。
+The exact computation converts the structure function to a BDD. On a BDD, the up-probability takes time proportional to the node count, and the minimal cut sets can also be read off the BDD. The prototype enumerates every assignment over the support. That is only to check the 12-event example.
 
-## 範囲外
+## Out of scope
 
-<!-- constrained-by #意味論の核-基本事象と構造関数 -->
+<!-- constrained-by #core-semantics-basic-events-and-the-structure-function -->
 
-- **時間の長さ。** 検知の遅れや RTO は、[temporal.md](./temporal.md) の遷移系では順序としてしか現れません。停止時間の長さは、この文書のフェイルオーバー項だけが扱います。復旧時間を目標と比べる検査は、実装済みです。[rto.md](./rto.md) の `meetsRto` が扱います。
-- **クォーラムと連鎖障害。** 過半数で動くロールの失い方や、負荷の移動による連鎖障害は、静的な検査にも遷移系にもまだありません。
-- **負荷に依存する `needs`。** ピーク時だけ 2 台必要、という条件は書けません。
-- **ドメイン以外の相関故障。** 同じ AMI の不具合や、同じ設定変更による同時故障は、共通の `domain` を宣言して表すしかありません。
-- **計画停止。** メンテナンス窓は計算に入りません。
+- **Duration.** In the transition system of [temporal.md](./temporal.md), detection delay and RTO appear only as ordering. Only the failover term in this document handles outage length. A check that compares recovery time with a target is implemented: `meetsRto` in [rto.md](./rto.md) handles it.
+- **Quorum and cascading failure.** Neither the static checks nor the transition system yet cover how a majority-based role fails, or cascading failure from load shifting.
+- **Load-dependent `needs`.** You cannot write a condition such as "two instances needed only at peak".
+- **Correlated failures other than domains.** A bug in the same AMI, or a simultaneous failure from the same configuration change, can only be expressed by declaring a shared `domain`.
+- **Planned downtime.** Maintenance windows do not enter the computation.
 
-## プロトタイプで確かめたこと
+## What the prototype confirmed
 
-<!-- derived-from #意味論の核-基本事象と構造関数 -->
-<!-- derived-from #検査 -->
+<!-- derived-from #core-semantics-basic-events-and-the-structure-function -->
+<!-- derived-from #checks -->
 
-`python3 -I prototype/infracle_proto.py <file> [--basis sla]` で再現できます。サンプルの `sla`、`mtbf`、`mttr`、`estimate` は説明用の値で、ベンダーの公表値ではありません。
+Reproduce with `python3 -I prototype/infracle_proto.py <file> [--basis sla]`. The `sla`, `mtbf`, `mttr`, and `estimate` values in the samples are for illustration, not vendor-published figures.
 
-| サンプル | 基底 | 厳密な稼働率 | 辺の掛け算 | switchover 込み | SLO 判定 (想定停止 / バジェット、30 日) |
+| Sample | Basis | Exact availability | Edge product | With switchover | SLO verdict (expected downtime / budget, 30 days) |
 |---|---|---|---|---|---|
-| checkout | estimate | 99.88363% | 99.87884% | 99.88280% | 99.9% unmet (50.6 分 / 43.2 分) |
-| checkout-fixed | estimate | 99.93911% | 99.93878% | 99.93809% | 99.9% met (26.7 分 / 43.2 分) |
-| checkout | sla | 99.87755% | 99.82761% | 99.87755% | 99.9% unmet (52.9 分 / 43.2 分) |
-| checkout-fixed | sla | 99.88744% | 99.83749% | 99.88744% | 99.9% unmet (48.6 分 / 43.2 分) |
-| shared-zone | estimate | 99.94990% | 99.99978% | 99.94990% | 99.99% unmet (21.6 分 / 4.3 分) |
+| checkout | estimate | 99.88363% | 99.87884% | 99.88280% | 99.9% unmet (50.6 min / 43.2 min) |
+| checkout-fixed | estimate | 99.93911% | 99.93878% | 99.93809% | 99.9% met (26.7 min / 43.2 min) |
+| checkout | sla | 99.87755% | 99.82761% | 99.87755% | 99.9% unmet (52.9 min / 43.2 min) |
+| checkout-fixed | sla | 99.88744% | 99.83749% | 99.88744% | 99.9% unmet (48.6 min / 43.2 min) |
+| shared-zone | estimate | 99.94990% | 99.99978% | 99.94990% | 99.99% unmet (21.6 min / 4.3 min) |
 
-アサーションの判定は次のとおりです (基底 estimate)。
+Assertion verdicts (basis estimate):
 
-| サンプル | アサーション | 判定 |
+| Sample | Assertion | Verdict |
 |---|---|---|
-| checkout | `tolerates(Checkout, 1).over("zone")` | unmet。反例は `{Az1}` |
-| checkout | `survives(Checkout, LoseAz1)` | unmet。down |
-| checkout | `survives(Checkout, LoseCache)` | met。degraded |
+| checkout | `tolerates(Checkout, 1).over("zone")` | unmet. Counterexample `{Az1}` |
+| checkout | `survives(Checkout, LoseAz1)` | unmet. down |
+| checkout | `survives(Checkout, LoseCache)` | met. degraded |
 | checkout-fixed | `tolerates(Checkout, 1).over("zone")` | met |
-| checkout | `meetsRto(Checkout, LoseAz1)` | not decided。`RepairUnbounded: Az1`、平均は 4h |
-| checkout | `meetsRto(Checkout, LoseApps)` | unmet。2h、App1 の修理が決める |
-| checkout | `meetsRto(Checkout, LoseCache)` | met。0s |
-| checkout-fixed | `survives(Checkout, LoseAz1)` | met。degraded |
-| checkout-fixed | `meetsRto(Checkout, LoseAz1)` | met。60s 以内、Database の切り替えが決める |
-| checkout-fixed | `meetsRto(Checkout, LoseCache)` | met。0s |
-| shared-zone | `tolerates(Api, 1)` | unmet。反例は `{Az1}` |
+| checkout | `meetsRto(Checkout, LoseAz1)` | not decided. `RepairUnbounded: Az1`, mean 4h |
+| checkout | `meetsRto(Checkout, LoseApps)` | unmet. 2h, set by the repair of App1 |
+| checkout | `meetsRto(Checkout, LoseCache)` | met. 0s |
+| checkout-fixed | `survives(Checkout, LoseAz1)` | met. degraded |
+| checkout-fixed | `meetsRto(Checkout, LoseAz1)` | met. Within 60s, set by the Database switchover |
+| checkout-fixed | `meetsRto(Checkout, LoseCache)` | met. 0s |
+| shared-zone | `tolerates(Api, 1)` | unmet. Counterexample `{Az1}` |
 
-checkout の単一障害点は `Az1`、`NatA`、`Dns`、`Lb`、`PayGw`、`Tokyo` です。`Az1` と `NatA` は、NAT が 1a にしかないことから来ます。checkout-fixed は 1c に NAT を足し、各アプリを同じゾーンの NAT に依存させて、この 2 つを消しました。残る 4 つは、単一コンポーネントとして書いたマネージドサービスとリージョンです。
+The SPOFs of checkout are `Az1`, `NatA`, `Dns`, `Lb`, `PayGw`, and `Tokyo`. `Az1` and `NatA` come from the NAT existing only in 1a. checkout-fixed adds a NAT in 1c and makes each app depend on the NAT in its own zone, which removes these two. The remaining four are managed services and the region, written as single components.
 
-checkout-fixed は見積もりでは SLO を満たし、契約だけでは満たしません。契約の下限で SLO を約束するなら、構成をもう一段冗長にする必要があります。2 つの基底を分けた理由はこの差を見せることです。
+checkout-fixed meets the SLO on estimates and does not meet it on contracts alone. To promise the SLO on contractual lower bounds, the configuration needs one more level of redundancy. The two bases are separate to show this difference.
 
-制御として次の 3 つを確かめました。
+Three controls were checked:
 
-1. `PayGw` の `estimate` を消すと、稼働率は `not decided (no figure for PayGw)` になります。
-2. プライマリ `Db1` の `mtbf` と `mttr` を消して `estimate` を与えると、稼働率は出て、SLO 判定は `not decided (FailoverRateMissing)` になります。`estimate` も消すと、先に `not decided (no figure for Db1)` になります。
-3. `requires` の閉路は `RequiresCycle: A -> B -> A` を出し、終了コード 1 で止まります。
+1. Removing `estimate` from `PayGw` makes the availability `not decided (no figure for PayGw)`.
+2. Removing `mtbf` and `mttr` from the primary `Db1` and giving it `estimate` yields an availability, and the SLO verdict becomes `not decided (FailoverRateMissing)`. Removing `estimate` too gives `not decided (no figure for Db1)` first.
+3. A cycle in `requires` reports `RequiresCycle: A -> B -> A` and stops with exit code 1.

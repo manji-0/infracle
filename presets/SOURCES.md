@@ -1,19 +1,19 @@
 # Sources of the built-in presets
 
-Fetched 2026-12-03 with `curl` from the vendor SLA pages listed below. Every quote in the table was checked by `tool/build.py` to be a verbatim substring of the fetched page text (tags stripped, whitespace collapsed), and every `sla` value was checked to appear as `<value>%` inside its quote. The raw pages and the checking script were kept outside the repository; rerun the fetch to re-check.
+Fetched 2026-12-03 with `curl` from the vendor SLA pages listed below. `tool/build.py` checked that every quote in the table is a verbatim substring of the fetched page text (tags stripped, whitespace collapsed), and that every `sla` value appears as `<value>%` inside its quote. The raw pages and the script were kept outside the repository. Rerun the fetch to re-check.
 
-The 11 network presets (stage N2, docs/network.md) were fetched on 2026-12-04 and are checked by `scripts/check-network-preset-sources.py`. It fetches the pages itself, checks every quote the same way, checks that every `sla` value appears in its quote, and compares what `presets/aws.infra` and `presets/gcp.infra` say (`sla`, `type`, `in`, `partOf`, `source`, `asOf`) with the table below, so a preset that states a value the table does not, or a table row the file does not state, fails it. It also checks the page words quoted in sections 2 and 3.
+The 11 network presets (stage N2, docs/network.md) were fetched on 2026-12-04 and are checked by `scripts/check-network-preset-sources.py`. The script fetches the pages itself and checks every quote the same way. It checks that every `sla` value appears in its quote. It compares what `presets/aws.infra` and `presets/gcp.infra` state (`sla`, `type`, `in`, `partOf`, `source`, `asOf`) with the table below, so it fails on a preset value the table lacks and on a table row the file lacks. It also checks the page words quoted in sections 2 and 3.
 
-The 3 Cloudflare presets (stage C1, docs/cloudflare.md) were read on 2026-12-04. Their quotes are copied from docs/cloudflare.md, which recorded them from the pages on that date; no script checks them, and they were not re-fetched for this table.
+The 3 Cloudflare presets (stage C1, docs/cloudflare.md) were read on 2026-12-04. Their quotes are copied from docs/cloudflare.md, which recorded them from the pages on that date. No script checks them, and they were not re-fetched for this table.
 
-Counts: 36 AWS + 37 GCP + 3 Cloudflare = 76 profiles (48 component, 20 role, 4 link, 4 network). Stage 2 gave 62 (29 AWS + 33 GCP; 42 component, 20 role); stage N2 added 7 AWS and 4 GCP: 3 component, 4 link and 4 network; stage C1 added 3 Cloudflare components.
+Counts: 36 AWS + 37 GCP + 3 Cloudflare = 76 profiles (48 component, 20 role, 4 link, 4 network). Stage 2 gave 62 (29 AWS + 33 GCP; 42 component, 20 role). Stage N2 added 7 AWS and 4 GCP (3 component, 4 link, 4 network). Stage C1 added 3 Cloudflare components.
 
 Conventions:
 
 - GCP values come from the "Cloud Regions (excluding Stockholm)" table. Compute Engine and Load Balancing values are Premium Tier unless the label says Standard Tier.
-- Where the page states the commitment only as a credit table ("as shown in the table below"), the quote is the commitment sentence plus the first credit row. The committed value is the upper bound of that row ("Less than X%" ⇒ commitment X%). This applies to ELB, Route 53, RDS, Aurora, ElastiCache, S3, ECS/Fargate.
-- `of link` for a connection between two networks (`extends Link`): the one VPN connection, gateway or dedicated connection that the page names as the unit it measures. `of network` for a VPC or subnet (`extends Network`); these carry no `sla` because the vendor publishes none (section 3). A gateway that is a hop between networks is `of component`.
-- `of role` when the page makes the commitment conditional on the customer's deployment spanning zones or regions (Multi-AZ, multiple zones, HA, regional cluster, multi-region). `of component` for one resource, including regional fully managed services whose page measures "per region" or "per project" without a zone condition.
+- Where the page states the commitment only as a credit table ("as shown in the table below"), the quote is the commitment sentence plus the first credit row. The committed value is the upper bound of that row ("Less than X%" ⇒ commitment X%). This applies to ELB, Route 53, RDS, Aurora, ElastiCache, S3 and ECS/Fargate.
+- `of link` for a connection between two networks (`extends Link`): the one VPN connection, gateway or dedicated connection the page names as its measured unit. `of network` for a VPC or subnet (`extends Network`); these carry no `sla` because the vendor publishes none (section 3). A gateway that is a hop between networks is `of component`.
+- `of role` when the page makes the commitment conditional on the customer's deployment spanning zones or regions (Multi-AZ, multiple zones, HA, regional cluster, multi-region). `of component` for one resource, including regional fully managed services whose page measures "per region" or "per project" with no zone condition.
 
 ## 1. Table
 
@@ -162,7 +162,7 @@ Stage N2 (2026-12-04), not shipped, each with the page words that show why:
 
 ## 4. Constraints
 
-Added 2026-12-04 (docs/presets.md#プリセットが持つ制約). A constraint rests either on words of the quote or unit in section 1, or on what the product is by definition. Every component preset also fixes its `type`.
+Added 2026-12-04 (docs/presets.md#constraints-in-presets). A constraint rests either on words of the quote or unit in section 1, or on what the product is by definition. Every component preset also fixes its `type`.
 
 | Constraint | Presets | Basis |
 |---|---|---|

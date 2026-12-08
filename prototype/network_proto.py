@@ -1,6 +1,6 @@
 """Prototype of the network layer of docs/network.md.
 
-It checks the rules of docs/network.md#経路の選び方 on a small model in two independent ways:
+It checks the rules of docs/network.md#how-routes-are-chosen on a small model in two independent ways:
 
 1. `paths` enumerates the simple paths of a flow by the routing rules, turns each path into the
    set of basic events it needs, and the flow is up when every event of some path is up.
@@ -26,7 +26,7 @@ def mtbf(mtbf_h, mttr_h):
     return F(mtbf_h) / (F(mtbf_h) + F(mttr_h))
 
 
-# ---- the model (docs/network.md#例) ---------------------------------------------------------
+# ---- the model (docs/network.md#example) ---------------------------------------------------------
 EVENTS = {
     "Tokyo": mtbf(43800, 2),
     "Az1": mtbf(8760, 4),
@@ -92,7 +92,7 @@ FLOWS = {
     "LedgerA": ("App1", "Ledger"),
     "LedgerB": ("App2", "Ledger"),
     # The Internet routes only to the public subnets, so a private subnet is not reachable from
-    # it even though the VPC's local route joins the subnets (docs/network.md#例).
+    # it even though the VPC's local route joins the subnets (docs/network.md#example).
     "UserToApp1": ("Internet", "App1"),
 }
 
@@ -157,7 +157,7 @@ def endpoint_networks(e):
     return COMPONENTS[e]["attaches"]
 
 
-# ---- route selection (docs/network.md#経路の選び方) ------------------------------------------
+# ---- route selection (docs/network.md#how-routes-are-chosen) ------------------------------------------
 def choose(n, dest_net):
     """The entry the rules pick at network n for destination network dest_net.
 

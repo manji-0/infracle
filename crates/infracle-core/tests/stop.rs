@@ -1,4 +1,4 @@
-//! A raised `Stop` gives every check `not decided` and nothing else (docs/lsp.md, 3 段目):
+//! A raised `Stop` gives every check `not decided` and nothing else (docs/lsp.md, stage 3):
 //! the availability, a property's search and a compromise check, each reached by its own
 //! `stopping`.
 

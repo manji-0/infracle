@@ -1,22 +1,22 @@
-# Terraform からの生成と食い違いの検査
+# Generating from Terraform and checking drift
 
-<!-- constrained-by ./network.md#経路の選び方 -->
-<!-- constrained-by ./language-reference.md#型と宣言 -->
+<!-- constrained-by ./network.md#how-routes-are-chosen -->
+<!-- constrained-by ./language-reference.md#types-and-declarations -->
 
-この文書は、Terraform の state から infracle のモデルを生成するコマンドと、モデルと state の食い違いを検査するコマンドを定めます。
+This document defines the command that generates an infracle model from a Terraform state, and the command that checks the model against the state for drift.
 
-## 問い
+## Questions
 
-- 実際に作った構成から、配置、ネットワーク、経路、冗長構成を、手で写さずにモデルにできるか。
-- 手で書き足したモデルが、そのあと変わった実際の構成と食い違っていないか。
+- Can the placement, network, paths, and redundancy of a real deployment become a model without copying them by hand?
+- Does a hand-written model still match the real deployment after the deployment changes?
 
-検査が正しくても、検査するモデルが実際の構成と違えば、結果は安心材料になりません。生成で書く手間を減らし、食い違いの検査でモデルを実際の構成に縛ります。
+A correct check gives no assurance if the model it checks differs from the real deployment. Generation cuts the writing effort. The drift check ties the model to the real deployment.
 
-## 入力は state にする
+## The input is the state
 
-入力は、`terraform show -json` が state について出す JSON です。`plan` の JSON は 1 段目では読みません。
+The input is the JSON that `terraform show -json` prints for the state. Stage 1 does not read the JSON of a `plan`.
 
-`plan` では、参照先の ID がすべて「適用後に決まる」値です。結び付きは、設定の式の `references` からしか分かりません。ところが `for_each` の添字が落ちます。[試作の構成](../prototype/terraform/shop.tf) で確かめた例を挙げます。
+In a `plan`, every referenced ID is an "after apply" value. Links can be found only from the `references` of configuration expressions. But the `for_each` index is lost. Here is an example checked on the [prototype configuration](../prototype/terraform/shop.tf).
 
 ```hcl
 resource "aws_nat_gateway" "nat" {
@@ -25,117 +25,117 @@ resource "aws_nat_gateway" "nat" {
 }
 ```
 
-この式の `references` は `["aws_subnet.public", "each.key"]` です。`nat["a"]` が `public["a"]` に置かれることは、式を評価しないと分かりません。「同じ添字どうしを結ぶ」という推測は、`local` の対応表やモジュールを経由すると外れます。推測で作った配置は、ゾーンの共有を誤って示すので、使いません。
+The `references` of this expression are `["aws_subnet.public", "each.key"]`. You cannot tell that `nat["a"]` sits in `public["a"]` without evaluating the expression. The guess "join the same indexes" breaks when a `local` lookup table or a module is involved. A placement built on a guess shows zone sharing wrongly, so it is not used.
 
-state では、すべての参照が ID の値で入っています。ID で結べば、推測は要りません。設計の段階のモデルは、これまでどおり手で書きます。適用したあとに、生成と食い違いの検査で実際の構成と照らします。
+In a state, every reference holds an ID value. Joining by ID needs no guess. You still write the design-stage model by hand, as before. After you apply, generation and the drift check compare it with the real deployment.
 
-## コマンド
+## Commands
 
-| コマンド | 入力 | 出力 |
+| Command | Input | Output |
 |---|---|---|
-| `infracle import terraform STATE_JSON [-o FILE [--check]]` | `terraform show -json` の出力。`-` なら標準入力 | 生成した `.infra` を標準出力か `FILE` へ。`--check` は `FILE` と比べるだけ |
-| `infracle drift MODEL STATE_JSON` | モデルのファイルかディレクトリと、state の JSON | 食い違いの診断。なければ終了コード 0、あれば 1 |
+| `infracle import terraform STATE_JSON [-o FILE [--check]]` | The output of `terraform show -json`. `-` reads standard input | The generated `.infra` to standard output or to `FILE`. `--check` only compares with `FILE` |
+| `infracle drift MODEL STATE_JSON` | A model file or directory, and the state JSON | Drift diagnostics. Exit code 0 if none, 1 if any |
 
-使い方の流れ、モデルを置く形、CI での検査は [terraform-flow.md](./terraform-flow.md) が定めます。要点は次のとおりです。
+[terraform-flow.md](./terraform-flow.md) defines the workflow, the layout of the model, and the CI check. In short:
 
-1. `terraform show -json | infracle import terraform - -o model/generated.infra` で生成します。
-2. 手で書くものは、`extends "./generated.infra"` で始まる `model/intent.infra` に書きます。数値 (`mtbf`、`estimate` など)、サービス、接続、シナリオ、検査です。生成した宣言を変えるときは、`override` と `delete` で書きます。`generated.infra` は直しません。
-3. 構成を変えるたびに、1 のコマンドで `generated.infra` を書き直します。手の変更は `intent.infra` にあるので残ります。`infracle drift model/intent.infra` が、`intent.infra` の `override` が state と合わないところを出します。
+1. Generate with `terraform show -json | infracle import terraform - -o model/generated.infra`.
+2. Write the hand-written parts in `model/intent.infra`, which starts with `extends "./generated.infra"`. These are numbers (`mtbf`, `estimate`, and so on), services, flows, scenarios, and checks. To change a generated declaration, use `override` and `delete`. Do not edit `generated.infra`.
+3. After every change of the deployment, rewrite `generated.infra` with the command in step 1. Your hand edits stay, because they live in `intent.infra`. `infracle drift model/intent.infra` reports where an `override` in `intent.infra` no longer matches the state.
 
-この形を決める前は、生成は 1 度きりの骨組みで、そのあとは `drift` の診断を読んで、生成したファイルを手で直していました。手の変更を別のファイルに置けば、生成し直しても失わないので、この手順を改めました ([terraform-flow.md](./terraform-flow.md#問い))。
+Before this layout was decided, generation was a one-time skeleton. After that you read the `drift` diagnostics and edited the generated file by hand. Hand edits in a separate file survive regeneration, so the procedure changed ([terraform-flow.md](./terraform-flow.md#the-question)).
 
-## 言語への追加
+## Language additions
 
-| 追加 | 付く型 | 値 | 意味 |
+| Addition | Types it applies to | Value | Meaning |
 |---|---|---|---|
-| 項目 `terraform` | `Network`、`Link`、`Component`、`Role` | 文字列 | この宣言が写す Terraform のリソースのアドレス。`drift` だけが読む |
-| 文字列のエスケープ `\"` と `\\` | | | アドレス `aws_subnet.private["a"]` をそのまま書くため |
+| Field `terraform` | `Network`, `Link`, `Component`, `Role` | String | The address of the Terraform resource this declaration models. Only `drift` reads it |
+| String escapes `\"` and `\\` | | | To write the address `aws_subnet.private["a"]` as is |
 
 ```ts
 const SubnetPrivateA: Network = { label: "private (1a)", in: ApNortheast1a, partOf: VpcShop,
   routes: { default: NatGatewayNatA }, terraform: "aws_subnet.private[\"a\"]" }
 ```
 
-- 同じアドレスを 2 つの宣言に書くとエラー `InvalidClause` です。ただし、Multi-AZ の RDS のメンバーのように、1 つのリソースを複数の宣言に分けて写すものは、ロールにだけアドレスを書きます。
-- `terraform` のない宣言は、手で書いたものとして `drift` が読みません。
+- Writing the same address in two declarations is the error `InvalidClause`. But when one resource is split over several declarations, such as the members of a Multi-AZ RDS, write the address only on the role.
+- A declaration without `terraform` counts as hand-written, and `drift` does not read it.
 
-## 対応表 (T1、AWS)
+## Mapping table (T1, AWS)
 
-<!-- constrained-by ./network.md#言語への追加 -->
+<!-- constrained-by ./network.md#additions-to-the-language -->
 
-| Terraform のリソース | 生成する宣言 | 読む属性 |
+| Terraform resource | Generated declaration | Attributes read |
 |---|---|---|
-| (リソースの `region`) | `Region` | `region` |
-| (サブネットとインスタンスの `availability_zone`) | `Zone`、`in` は `Region` | `availability_zone` |
-| `aws_vpc` | `Network`、`in` はリージョン | `region` |
-| `aws_subnet` | `Network`、`in` はゾーン、`partOf` は VPC、`routes` は関連付けた経路表 | `availability_zone`、`vpc_id` |
-| `aws_route_table`、`aws_route`、`aws_route_table_association` | サブネットの `routes` に畳み込む | `route`、`destination_cidr_block`、各ターゲットの ID |
-| `aws_internet_gateway` | `Component`、`in` はリージョン、`attaches` は VPC と `Internet` | `vpc_id` |
-| (インターネットゲートウェイへの経路を持つサブネット) | `Internet` の `routes` に、そのサブネットをキーとして加える | |
-| `aws_nat_gateway` | `Component`、`in` は置いたサブネットのゾーン、`attaches` はそのサブネット | `subnet_id` |
-| `aws_eip`、`aws_lb_listener` | 何も作らない。NAT のアドレスとリスナーは、単独では故障しない。リスナー (と `aws_lb_listener_rule`) の `forward` の動作は、S2a でロードバランサーの `forwardsTo` になる ([compromise.md](./compromise.md#生成)) | `default_action`、`action` |
-| `aws_instance` | `Component`、`in` はゾーン、`attaches` はサブネット。S2a で `guardedBy` | `availability_zone`、`subnet_id`、`vpc_security_group_ids` |
-| `aws_lb` | `Component`、`in` はリージョン、`attaches` はサブネット。S2a で `guardedBy`、`forwardsTo`、`keepsSource` | `subnets`、`security_groups`、`load_balancer_type` |
-| `aws_security_group`、`aws_security_group_rule`、`aws_vpc_security_group_ingress_rule` | S2a: `Firewall` と、その `allows` か `allowsAll`。規則の CIDR が何にも当たらなければ、外部の発信元のコンポーネント ([compromise.md](./compromise.md#生成)) | `ingress`、`security_group_id`、`cidr_blocks` など |
-| `aws_lb_target_group` と `aws_lb_target_group_attachment` | ロール (`needs: 1`)。対象のインスタンスが `fulfils` する | `target_group_arn`、`target_id` |
-| `aws_db_instance` (`multi_az = false`) | `Component`、`in` はゾーン、`attaches` はそのゾーンのサブネット。S2a で `guardedBy` | `availability_zone`、`db_subnet_group_name`、`vpc_security_group_ids` |
-| `aws_db_instance` (`multi_az = true`) | フェイルオーバーのロールと、プライマリとスタンバイの 2 つのメンバー。S2a で、メンバーに `guardedBy` | 同上 |
-| `aws_db_subnet_group` | RDS の `attaches` に畳み込む | `subnet_ids` |
+| (the `region` of a resource) | `Region` | `region` |
+| (the `availability_zone` of subnets and instances) | `Zone`, with `in` the `Region` | `availability_zone` |
+| `aws_vpc` | `Network`, with `in` the region | `region` |
+| `aws_subnet` | `Network`, with `in` the zone, `partOf` the VPC, and `routes` the associated route table | `availability_zone`, `vpc_id` |
+| `aws_route_table`, `aws_route`, `aws_route_table_association` | Folded into the subnet's `routes` | `route`, `destination_cidr_block`, the ID of each target |
+| `aws_internet_gateway` | `Component`, with `in` the region and `attaches` the VPC and `Internet` | `vpc_id` |
+| (a subnet that has a path to the internet gateway) | Added to the `routes` of `Internet`, keyed by that subnet | |
+| `aws_nat_gateway` | `Component`, with `in` the zone of the subnet it sits in and `attaches` that subnet | `subnet_id` |
+| `aws_eip`, `aws_lb_listener` | Creates nothing. A NAT address and a listener do not fail alone. In S2a, the `forward` action of a listener (and of `aws_lb_listener_rule`) becomes the `forwardsTo` of the load balancer ([compromise.md](./compromise.md#generation)) | `default_action`, `action` |
+| `aws_instance` | `Component`, with `in` the zone and `attaches` the subnet. `guardedBy` in S2a | `availability_zone`, `subnet_id`, `vpc_security_group_ids` |
+| `aws_lb` | `Component`, with `in` the region and `attaches` the subnets. `guardedBy`, `forwardsTo`, and `keepsSource` in S2a | `subnets`, `security_groups`, `load_balancer_type` |
+| `aws_security_group`, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | S2a: `Firewall` and its `allows` or `allowsAll`. If the CIDR of a rule matches nothing, an external source component ([compromise.md](./compromise.md#generation)) | `ingress`, `security_group_id`, `cidr_blocks`, and others |
+| `aws_lb_target_group` and `aws_lb_target_group_attachment` | A role (`needs: 1`). The target instances `fulfils` it | `target_group_arn`, `target_id` |
+| `aws_db_instance` (`multi_az = false`) | `Component`, with `in` the zone and `attaches` the subnet of that zone. `guardedBy` in S2a | `availability_zone`, `db_subnet_group_name`, `vpc_security_group_ids` |
+| `aws_db_instance` (`multi_az = true`) | A failover role and two members, primary and standby. In S2a, `guardedBy` on the members | Same |
+| `aws_db_subnet_group` | Folded into the `attaches` of the RDS | `subnet_ids` |
 
-型は、[N2](./network.md#段階) の `aws` モジュールの組み込みの型があればそれを使います。
+The generator uses the built-in types of the `aws` module from [N2](./network.md#stages) when one exists.
 
-| Terraform のリソース | 書く型 |
+| Terraform resource | Type written |
 |---|---|
 | `aws_vpc` | `Vpc` |
 | `aws_subnet` | `Subnet` |
 | `aws_internet_gateway` | `InternetGateway` |
 | `aws_nat_gateway` | `NatGateway` |
 | `aws_instance` | `Ec2Instance` |
-| `aws_db_instance` (`multi_az` が真) | `RdsMultiAz` (メンバーは `Component` と `type: "rdbms"`) |
-| `aws_db_instance` (`multi_az` が偽か未設定) | `RdsSingleAz` |
-| `aws_lb` | `Component` と `type: "lb"`。`ElbSingleAz` は 1 つのゾーンに置く型で、ロードバランサーはリージョンに置くため使わない |
-| `aws_lb_target_group` | `Role` (`needs: 1`)。`ElbMultiAz` はロードバランサー全体のロールで、ターゲットグループとは別のもの |
+| `aws_db_instance` (`multi_az` true) | `RdsMultiAz` (the members are `Component` with `type: "rdbms"`) |
+| `aws_db_instance` (`multi_az` false or unset) | `RdsSingleAz` |
+| `aws_lb` | `Component` with `type: "lb"`. `ElbSingleAz` is a type placed in one zone, and a load balancer sits in a region, so it is not used |
+| `aws_lb_target_group` | `Role` (`needs: 1`). `ElbMultiAz` is the role of the whole load balancer, separate from the target group |
 | `aws_security_group` | `Firewall` (S2a) |
-| リージョン、ゾーン、`Internet` | `Region`、`Zone`、`Network` |
+| Region, zone, `Internet` | `Region`, `Zone`, `Network` |
 
-組み込みの型は、`type` や `mode` を型から入れるので、生成する宣言はそれを書きません。型を使う宣言だけを、先頭の `import { ... } from "aws"` に並べます。
+A built-in type supplies `type` and `mode`, so the generated declaration does not write them. Only declarations that use a type are listed in the leading `import { ... } from "aws"`.
 
-### 決めた点
+### Decisions
 
-- **経路のキー:** 1 段目で写すのは、宛先 `0.0.0.0/0` の経路 (キー `default`) と、ターゲットがインターネットゲートウェイか NAT ゲートウェイのものだけです。ほかの経路は写さず、`// note:` に残します。ほかの宛先の CIDR とネットワークの対応は、ハイブリッド接続と一緒に T2 で決めます。VPC 内のローカル経路は、`partOf` が表します。
-- **関連付けのないサブネット:** VPC のメインの経路表は、Terraform が管理しなければ state にありません。そのサブネットには `routes` を書かず、`// note:` に残します。
-- **スタンバイのゾーン:** state には、Multi-AZ の RDS のスタンバイのゾーンがありません。サブネットグループのゾーンが 2 つなら、プライマリでない方をスタンバイのゾーンにします。3 つ以上なら、スタンバイの `in` を書かず、`// note:` に残します。
-- **RDS のメンバーの `attaches`:** 自分のゾーンのサブネットだけにします。両方のサブネットにつなぐと、スタンバイへの接続が始点のサブネットの中で完結し、ゾーン 1c の故障が見えなくなります。試作で実際にこの誤りが出たので、規則にしました。
-- **ターゲットグループ:** ロードバランサーが振り分けるインスタンスの集まりを、ロールにします。Auto Scaling が作るインスタンスは state にないので、そのグループのメンバーは空になり、`RoleUnderfilled` の診断で気づけます。
-- **`Internet`:** インターネットゲートウェイがあれば、ネットワーク `Internet` を 1 つ作ります。数値は書きません。数値のないネットワークは、自分だけでは止まらないものとして数えます ([network.md](./network.md#言語への追加))。インターネットの稼働率を数えたければ、`estimate` を書き足します。
-- **数値を作らない:** `mtbf`、`mttr`、`estimate`、`sla` は生成しません。`sla` は、組み込みの型を使えば型から入ります。
-- **名前:** アドレスから作ります。`aws_subnet.private["a"]` は `SubnetPrivateA` です。モジュールの名前は前に付けます。重なれば、末尾に番号を付けます。
-- **写さないリソース:** 対応表にない管理対象のリソースは、末尾に `// not modeled: <アドレス> (<型>)` として並べます。データソースは並べません。
+- **Route keys:** Stage 1 models only routes with destination `0.0.0.0/0` (key `default`) whose target is an internet gateway or a NAT gateway. Other routes are not modeled and are left in a `// note:`. T2 decides the mapping between other destination CIDRs and networks, together with hybrid connections. The local route inside a VPC is expressed by `partOf`.
+- **Subnets with no association:** The main route table of a VPC is not in the state unless Terraform manages it. Such a subnet gets no `routes`, and a `// note:` records it.
+- **Standby zone:** The state has no zone for the standby of a Multi-AZ RDS. If the subnet group has two zones, the zone that is not the primary's is the standby zone. If it has three or more, the generator does not write the standby's `in` and leaves a `// note:`.
+- **`attaches` of RDS members:** Only the subnet in the member's own zone. If a member attached to both subnets, the flow to the standby would stay inside the source subnet, and a failure of zone 1c would become invisible. This mistake occurred in the prototype, so it became a rule.
+- **Target group:** The set of instances a load balancer spreads over becomes a role. Instances that Auto Scaling creates are not in the state, so the group's members are empty. The `RoleUnderfilled` diagnostic points this out.
+- **`Internet`:** If an internet gateway exists, the generator makes one network `Internet`. It writes no numbers. A network without numbers counts as not failing by itself ([network.md](./network.md#additions-to-the-language)). To count the availability of the internet, add an `estimate`.
+- **No invented numbers:** `mtbf`, `mttr`, `estimate`, and `sla` are not generated. `sla` comes from the type when you use a built-in type.
+- **Names:** Built from the address. `aws_subnet.private["a"]` becomes `SubnetPrivateA`. The module name goes first. On a clash, a number is appended.
+- **Resources not modeled:** Managed resources that are not in the mapping table are listed at the end as `// not modeled: <address> (<type>)`. Data sources are not listed.
 
-## 食い違いの検査
+## Drift check
 
-`drift` は、`terraform` を持つ宣言ごとに、生成の規則が state から作る値と、モデルの値を比べます。比べるのは、生成の規則が作る項目だけです。
+For each declaration that has `terraform`, `drift` compares the model's values with the values the generation rules would build from the state. It compares only the fields the generation rules produce.
 
-| 診断 | 重さ | 条件 |
+| Diagnostic | Severity | Condition |
 |---|---|---|
-| `DriftMissing` | エラー | `terraform` のアドレスのリソースが state にない |
-| `DriftMismatch` | エラー | 比べる項目の値が違う。メッセージは、項目、モデルの値、state の値 |
-| `DriftKind` | エラー | 宣言の型が、そのリソースから作る型と合わない。例は、Multi-AZ を外した RDS を `RdsMultiAz` のロールで書いている場合 |
-| `DriftUnmodeled` | 警告 | 対応表にあるリソースが state にあるのに、どの宣言の `terraform` にもない |
+| `DriftMissing` | error | The resource at the `terraform` address is not in the state |
+| `DriftMismatch` | error | A compared field has a different value. The message gives the field, the model value, and the state value |
+| `DriftKind` | error | The declaration's type does not match the type built from the resource. For example, an RDS without Multi-AZ is written as an `RdsMultiAz` role |
+| `DriftUnmodeled` | warning | A resource in the mapping table is in the state, but no declaration's `terraform` names it |
 
-- 参照は、名前ではなくアドレスで比べます。`attaches: [SubnetPrivateA]` は、`SubnetPrivateA` の `terraform` のアドレスに置き換えて比べます。宣言の名前を変えても、食い違いになりません。
-- 比べる項目は、`in`、`partOf`、`attaches`、`routes`、ロールのメンバーのゾーンの集合と `attaches` の和集合、型 (Multi-AZ かどうか) です。メンバーの `attaches` は、T3 のマージのあとに足しました。それまでは、RDS のサブネットグループをパブリックサブネットに替えても、Cloud SQL のプライベート接続を外しても、`drift` は食い違いなしと言いました。プライマリとスタンバイが `terraform` を持たず、比べる宣言がなかったためです。
-- `routes` は、写した経路 (キー `default` とその宛先) だけを比べます。手で足したキー (`OnPrem` など) は比べません。
-- 手で足した項目 (数値、`requires`、`fulfils` の手書きのロールなど) は比べません。
-- `drift` は検査と同じくモデル全体を読み込み、モデルにエラーがあれば先にそれを出して止まります。
+- References compare by address, not by name. `attaches: [SubnetPrivateA]` is replaced by the `terraform` address of `SubnetPrivateA` before the comparison. Renaming a declaration causes no drift.
+- The compared fields are `in`, `partOf`, `attaches`, `routes`, the set of zones of a role's members, the union of their `attaches`, and the type (whether it is Multi-AZ). The members' `attaches` were added after the T3 merge. Before that, `drift` reported no drift even if you swapped the RDS subnet group for a public subnet or removed the Cloud SQL private connection. The primary and the standby carry no `terraform`, so there was no declaration to compare.
+- `routes` compares only the modeled routes (key `default` and its destination). Keys you added by hand (such as `OnPrem`) are not compared.
+- Fields you added by hand (numbers, `requires`, hand-written roles with `fulfils`, and so on) are not compared.
+- Like `check`, `drift` loads the whole model. If the model has an error, it prints that first and stops.
 
-## 例で確かめる値
+## Values checked by example
 
-<!-- constrained-by #対応表-t1aws -->
+<!-- constrained-by #mapping-table-t1-aws -->
 
-[試作](../prototype/terraform/tf_import.py) は、[shop.tf](../prototype/terraform/shop.tf) の state から生成します。state は、AWS のアカウントを使わずに作りました。`terraform plan -refresh=false` の本物の出力に、[make_state.py](../prototype/terraform/make_state.py) が ID と参照を埋めたものです。
+The [prototype](../prototype/terraform/tf_import.py) generates from the state of [shop.tf](../prototype/terraform/shop.tf). The state was built without an AWS account. It is the real output of `terraform plan -refresh=false`, with IDs and references filled in by [make_state.py](../prototype/terraform/make_state.py).
 
-生成したモデルに、手で書いた接続を足すと、`check` はエラーも警告もなく通りました。`paths` は次のとおりです。
+When hand-written flows were added to the generated model, `check` passed with no errors or warnings. `paths` gives the following.
 
 ```text
 UserIn  利用者 → ALB
@@ -147,197 +147,196 @@ ToDbA  app (1a) → DB standby
   SubnetPrivateA -> local(VpcShop) -> SubnetPrivateC
 ```
 
-- `PayA` の最小カットセットは {ApNortheast1}、{ApNortheast1a}、{InternetGatewayIgw}、{NatGatewayNatA} です。手で書いた `shop-network.infra` の `PayA` と同じ形です。
-- インターネットから `InstanceAppA` への接続は `Unreachable` です。`Internet` の経路表のキーは、インターネットゲートウェイへの経路を持つパブリックサブネットだけだからです。
-- T1 の生成では、VPN ゲートウェイへの経路 `192.168.0.0/16` は写さずに `// note:` に残り、`aws_vpn_connection`、`aws_vpn_gateway`、`aws_customer_gateway`、`aws_dx_connection` は `// not modeled:` に並びました。T2 では、これらを写します ([T1 への波及](#t1-への波及))。上の `paths` は、VPN を通る接続を足していないので変わりません。
+- The minimal cut sets of `PayA` are {ApNortheast1}, {ApNortheast1a}, {InternetGatewayIgw}, and {NatGatewayNatA}. This has the same shape as `PayA` in the hand-written `shop-network.infra`.
+- The flow from the internet to `InstanceAppA` is `Unreachable`. The only keys in the route table of `Internet` are public subnets that have a path to the internet gateway.
+- T1 generation did not model the route `192.168.0.0/16` to the VPN gateway. It stayed in a `// note:`, and `aws_vpn_connection`, `aws_vpn_gateway`, `aws_customer_gateway`, and `aws_dx_connection` were listed under `// not modeled:`. T2 models them ([Effect on T1](#effect-on-t1)). The `paths` above do not change, because no flow through the VPN was added.
 
-実装は、この生成結果 (宣言の集合と note の並び) と `paths` の出力を再現するテストを持ちます。`drift` は、state を次のように書き換えて、それぞれちょうど 1 つの診断が出ることを確かめます。
+The implementation has a test that reproduces this generated output (the set of declarations and the notes) and the `paths` output. For `drift`, it rewrites the state as follows and checks that each rewrite gives exactly one diagnostic.
 
-| state の書き換え | 診断 |
+| State rewrite | Diagnostic |
 |---|---|
-| `aws_nat_gateway.nat["a"]` を消す | `DriftMissing` |
-| `aws_route.private_default["a"]` のターゲットを `nat["c"]` にする | `DriftMismatch` (`routes`) |
-| `aws_instance.app["a"]` のサブネットを `private["c"]` にし、ゾーンを 1c にする | `DriftMismatch` (`in` と `attaches`) |
-| `aws_db_instance.orders` の `multi_az` を `false` にする | `DriftKind` |
-| `aws_instance` を 1 つ足す | `DriftUnmodeled` |
+| Delete `aws_nat_gateway.nat["a"]` | `DriftMissing` |
+| Change the target of `aws_route.private_default["a"]` to `nat["c"]` | `DriftMismatch` (`routes`) |
+| Move the subnet of `aws_instance.app["a"]` to `private["c"]` and its zone to 1c | `DriftMismatch` (`in` and `attaches`) |
+| Set `multi_az` of `aws_db_instance.orders` to `false` | `DriftKind` |
+| Add one `aws_instance` | `DriftUnmodeled` |
 
-インスタンスのサブネットとゾーンを変えると、項目は 2 つ違います。診断は、宣言ごとに 1 つにまとめ、違う項目を並べます。
+Changing an instance's subnet and zone makes two fields differ. The diagnostic is merged per declaration and lists the differing fields.
 
-## T1 で解釈した点
+## Interpretations in T1
 
-<!-- constrained-by #対応表-t1aws -->
-<!-- constrained-by #食い違いの検査 -->
+<!-- constrained-by #mapping-table-t1-aws -->
+<!-- constrained-by #drift-check -->
 
-この文書が定めていなかったり、試作と食い違ったりした点を、T1 の実装で次のように読みました。迷ったところは、保守的な読みにしました。
+This document left some points open, or the prototype differed on them. The T1 implementation reads them as below. Where in doubt, it takes the conservative reading.
 
-**入力**
+**Input**
 
-- `terraform show -json` の出力は、`format_version` を持つ JSON のオブジェクトとして読みます。`planned_values` か `resource_changes` があれば、`plan` の JSON とみなし、理由を出して終了コード 1 にします。`values` がなければ、リソースのない state です。
-- 読むのは管理対象のリソース (`mode` が `managed`) だけです。`child_modules` は再帰して読みます。`index` は文字列でも整数でも受け取ります。
-- 値は文字列、真偽値、その並び、入れ子のブロックだけを読みます。数値と `null` の属性は、ないものとして読みます。写す属性に数値はありません。
-- `region` は、リソースの `region` 属性だけから読み、ARN などからは補いません。`region` や `availability_zone` のような、規則に要る属性のないリソースは、アドレスと属性名を挙げてエラーにします (終了コード 1、標準出力は空)。`region` を持たない provider の state は、このエラーになります。
+- The output of `terraform show -json` is read as a JSON object with `format_version`. If `planned_values` or `resource_changes` is present, it counts as a `plan` JSON. The reader prints the reason and exits with code 1. If `values` is absent, the state has no resources.
+- Only managed resources (`mode` is `managed`) are read. `child_modules` are read recursively. `index` accepts a string or an integer.
+- Only strings, booleans, lists of them, and nested blocks are read. Numeric and `null` attributes are read as absent. No attribute that is modeled is numeric.
+- `region` is read only from the `region` attribute of the resource, and is not filled in from an ARN or the like. A resource that lacks an attribute the rules need, such as `region` or `availability_zone`, is an error that names the address and the attribute (exit code 1, empty standard output). The state of a provider without `region` gives this error.
 
-**言語**
+**Language**
 
-- 文字列のエスケープは、`\"` と `\\` だけです。ほかのバックスラッシュは、これまでどおり文字のままです。既存の文字列の意味を変えないためです。
-- 同じアドレスの 2 つ目の宣言に `InvalidClause` を出し、その宣言は `terraform` を持たないものとして扱います。診断の位置は、2 つ目の値です。
+- The only string escapes are `\"` and `\\`. Other backslashes stay literal characters, as before. This keeps the meaning of existing strings.
+- The second declaration with the same address gets `InvalidClause`, and that declaration is treated as having no `terraform`. The diagnostic position is the second value.
 
-**生成**
+**Generation**
 
-- 対応表の「`Network`」「`Component`」は、上の表の組み込みの型で書きます。`label` は、アドレスをそのまま (エスケープして) 書きます。人が読む名前にするときは、`intent.infra` の `override` で書きます ([terraform-flow.md](./terraform-flow.md#置き方))。`drift` は `label` を読みません。
-- `RdsMultiAz` には、型が検査に要る `switchover: 120s` と `replication: "sync"` を書きます。state にない値で、AWS が文書にしているフェイルオーバーの 60 から 120 秒と、同期の複製に合わせました。120 秒は典型の値で、上限ではありません。`meetsRto` はこれを上限として読むので、生成は `// note:` で、信頼できる上限に書き換えるよう促します。「数値を作らない」の対象の `mtbf`、`mttr`、`estimate`、`sla` とは別で、`drift` は読みません。
-- Multi-AZ の RDS のスタンバイのゾーンは、サブネットグループのゾーンのうち、プライマリでないものがちょうど 1 つのときだけ書きます。0 個でも 2 個以上でも、スタンバイの `in` は書かず `// note:` に残します。メンバーの名前は、ロールの名前に `Primary` と `Standby` を付けたものです。
-- 経路は、経路表の `route` ブロックと、別のリソースの `aws_route` の両方から読みます。ターゲットは `gateway_id`、`nat_gateway_id`、`transit_gateway_id`、`vpc_peering_connection_id`、`network_interface_id` を見て、インターネットゲートウェイと NAT ゲートウェイだけを写します。ほかのターゲットは `// note:` に「not modeled yet」と残します。宛先が `0.0.0.0/0` でないもの (IPv6 の `::/0` を含む) と、2 つ目の `0.0.0.0/0` も `// note:` に残します。
-- 経路表が state にないときは `// note:` に残します (別のリソースの `aws_route` があれば、それは読みます)。経路のターゲットが state にないときは、`// note:` に残して、その経路は写しません。state に参照先がないからといって、エラーにはしません。
-- `aws_eip`、`aws_lb_listener` と、畳み込む型 (経路表、経路、関連付け、ターゲットグループのアタッチメント、サブネットグループ) は、対応表が「何も作らない」か「畳み込む」としているので、`// not modeled:` に並べません。`// not modeled:` は、対応表に型のないリソースだけで、state の順です。
-- 宣言の順は、リージョン、ゾーン、`Internet`、そして対応表の型の順 (VPC、サブネット、インターネットゲートウェイ、NAT ゲートウェイ、ターゲットグループ、インスタンス、ロードバランサー、データベース) で、同じ型の中では state の順です。
-- 名前は、モジュールの名前、型 (`aws_` を除く)、リソースの名前、添字の順に、英数字以外で区切った語をキャメルケースで並べます。組み込みの型の名前とプリセットの名前は、使い切ったものとして扱い、重なれば番号 (2 から) を付けます。識別子の先頭にできない名前には `_` を前に付けます。英数字以外の文字 (日本語など) は区切りとして落ち、語が残らなければ名前に入りません。
+- The "`Network`" and "`Component`" of the mapping table are written with the built-in types in the table above. `label` is the address as is (escaped). To use a human-readable name, write it with an `override` in `intent.infra` ([terraform-flow.md](./terraform-flow.md#layout)). `drift` does not read `label`.
+- `RdsMultiAz` gets `switchover: 120s` and `replication: "sync"`, which the type needs for checks. These values are not in the state. They match the 60 to 120 seconds AWS documents for failover, and synchronous replication. 120 seconds is a typical value, not an upper bound. `meetsRto` reads it as an upper bound, so generation adds a `// note:` that asks you to replace it with a trusted upper bound. It is separate from `mtbf`, `mttr`, `estimate`, and `sla`, which the "no invented numbers" rule covers, and `drift` does not read it.
+- The standby zone of a Multi-AZ RDS is written only when exactly one zone of the subnet group is not the primary's. With 0 or 2 or more such zones, the standby's `in` is not written and a `// note:` remains. A member's name is the role's name plus `Primary` or `Standby`.
+- Routes are read from both the `route` blocks of a route table and the `aws_route` of separate resources. The target is read from `gateway_id`, `nat_gateway_id`, `transit_gateway_id`, `vpc_peering_connection_id`, and `network_interface_id`, and only internet gateways and NAT gateways are modeled. Other targets stay in a `// note:` as "not modeled yet". Routes whose destination is not `0.0.0.0/0` (including the IPv6 `::/0`) and a second `0.0.0.0/0` also stay in a `// note:`.
+- If the route table is not in the state, it stays in a `// note:` (an `aws_route` resource for it is still read). If a route's target is not in the state, it stays in a `// note:` and the route is not modeled. A missing referent in the state is not an error.
+- `aws_eip`, `aws_lb_listener`, and the folded types (route table, route, association, target group attachment, subnet group) are not listed under `// not modeled:`, because the mapping table says "creates nothing" or "folded". `// not modeled:` lists only resources whose type is not in the mapping table, in state order.
+- The declaration order is region, zone, `Internet`, then the types of the mapping table in this order: VPC, subnet, internet gateway, NAT gateway, target group, instance, load balancer, database. Within one type, state order applies.
+- A name is built from the module name, the type (without `aws_`), the resource name, and the index, in that order. Words split at non-alphanumeric characters are joined in camel case. Built-in type names and preset names count as taken, and a clash gets a number (from 2). A name that cannot start an identifier gets a leading `_`. Non-alphanumeric characters (such as Japanese) drop out as separators. If no word is left, the part is left out of the name.
 
-**食い違いの検査**
+**Drift check**
 
-- ゾーンとリージョンにはアドレスがないので、ラベルで同じものとみなします。`Zone` の `label` が AWS のゾーン名 (`ap-northeast-1a`) と同じなら、そのゾーンです。生成したファイルはそう書きます。`label` を変えた手書きのゾーンは、`in` の食い違いとして出ます。`in` は、リージョンとゾーンの宣言だけを比べ、ラックなど、ほかの階層の宣言は手で足したものとして読みません。
-- 比べる値は集合です。`attaches` や `in` の順と重なりは、食い違いにしません。
-- アドレスを持たない宣言への参照 (`Internet` や、手で書いたネットワークなど) は、比べません。アドレスで置き換えられないからです。state の側も、対応表の型のうち、どの宣言の `terraform` にも書かれていないリソースへの参照は比べません。そのリソースは `DriftUnmodeled` が 1 つで言い表すので、参照した側 (その NAT ゲートウェイやロードバランサー) に食い違いを重ねないためです。
-- モデルが state にないアドレスを参照しているとき、その参照は比べません。リソースがないことは、その宣言の `DriftMissing` が 1 つで言い表しているので、参照した側に食い違いを重ねません。例の `nat["a"]` を消す書き換えが 1 つの診断になるのは、このためです。
-- `DriftKind` の「型」は、宣言が写すものの種類 (ネットワーク、回線、コンポーネント、ロール) です。型の名前ではありません。ただし T2 の Transit Gateway は、`TransitGatewayMultiAz` を継ぐかどうかも見ます ([T2 で解釈した点](#t2-で解釈した点))。`Ec2Instance` を `Component` に書き換えても、型を継ぐ別の型を使っても、食い違いにはしません。`DriftKind` が出た宣言は、項目を比べません。
-- ロールのメンバーのゾーンは、state がメンバーを持つロール (Multi-AZ の RDS) についてだけ比べます。モデルのメンバーのうち `terraform` を持たないものだけを数えます。`terraform` を持つメンバー (ターゲットグループのインスタンス) は、自分の宣言で比べます。`fulfils` は比べません。
-- `DriftUnmodeled` は、宣言を作る型のリソースだけが対象です。畳み込む型や、何も作らない型 (`aws_route_table`、`aws_eip` など) は、モデルに宣言がなくて当然だからです。このリソースには、モデルの中の位置がないので、診断の位置は state のファイルです。
-- 終了コードは、診断が `DriftUnmodeled` の警告だけでも 1 です。「食い違いがあれば 1」と読み、警告かどうかでは分けません。`check` の警告は、終了コードに数えません。
-- `drift` の出力は、`bounds:` の行、`check` の診断、食い違いの診断の順です。食い違いがなければ、空行と `ok` で終わります。
+- Zones and regions have no address, so they match by label. A `Zone` whose `label` equals the AWS zone name (`ap-northeast-1a`) is that zone. The generated file writes it so. A hand-written zone with a changed `label` appears as a drift of `in`. `in` compares only region and zone declarations. Declarations of other levels, such as racks, count as hand-written and are not read.
+- The compared values are sets. The order and duplicates of `attaches` and `in` are not drift.
+- A reference to a declaration with no address (`Internet`, a hand-written network, and so on) is not compared, because it cannot be replaced by an address. On the state side too, a reference to a resource whose type is in the mapping table but that no declaration's `terraform` names is not compared. `DriftUnmodeled` reports that resource once, so the check does not stack drift on the referring side (that NAT gateway or load balancer).
+- When the model refers to an address that is not in the state, the check does not compare that reference. The `DriftMissing` of that declaration reports the missing resource once, so the check does not stack drift on the referring side. This is why the rewrite that deletes `nat["a"]` in the example gives one diagnostic.
+- The "type" of `DriftKind` is the kind of thing the declaration models (network, link, component, role), not the type name. The one exception is the T2 Transit Gateway, where the check also looks at whether it extends `TransitGatewayMultiAz` ([Interpretations in T2](#interpretations-in-t2)). Rewriting `Ec2Instance` as `Component`, or using another type that extends it, is not drift. A declaration with `DriftKind` has its fields left uncompared.
+- The zones of a role's members are compared only for roles whose members the state holds (a Multi-AZ RDS). Only members of the model without `terraform` are counted. A member with `terraform` (an instance of a target group) is compared in its own declaration. `fulfils` is not compared.
+- `DriftUnmodeled` covers only resources of types that create a declaration. Folded types and types that create nothing (`aws_route_table`, `aws_eip`, and so on) are expected to have no declaration in the model. These resources have no place in the model, so the diagnostic position is the state file.
+- The exit code is 1 even if the only diagnostics are `DriftUnmodeled` warnings. It reads "1 if there is any drift" and does not depend on whether the diagnostic is a warning. Warnings of `check` do not count toward the exit code.
+- The output of `drift` is the `bounds:` line, the diagnostics of `check`, and the drift diagnostics, in this order. With no drift, it ends with a blank line and `ok`.
 
-**サンプルとテスト**
+**Samples and tests**
 
-- [samples/terraform](../samples/terraform/) は、生成したファイル (`generated.infra`) と手で書いたファイル (`intent.infra`) の 2 つで 1 つのモデルです。2 つを 1 ファイルずつ読むと、`intent.infra` は宣言のない参照でエラーになります。ディレクトリに `MODEL` というファイルを置くと、CLI とサンプルを走査するテストは、その `.infra` をまとめて 1 つのモデルとして読みます。
-- 試作の出力との比較は、型の名前、`label`、`terraform` を除いた宣言の集合で行います。試作は根の型を書き、アドレスを `label` に使い、`terraform` を書かないためです。比べるのは、種類、`type`、`in`、`partOf`、`attaches`、`routes`、`fulfils`、`needs`、`switchover`、`replication` と、`// note:`、`// not modeled:` の行です。
+- [samples/terraform](../samples/terraform/) is one model made of two files, a generated file (`generated.infra`) and a hand-written file (`intent.infra`). Reading them one file at a time, `intent.infra` fails with an undeclared reference. When a directory holds a file named `MODEL`, the CLI and the sample-scanning test read its `.infra` files together as one model.
+- The comparison with the prototype output uses the set of declarations without type names, `label`, and `terraform`. The prototype writes root types, uses the address as `label`, and does not write `terraform`. The compared parts are the kind, `type`, `in`, `partOf`, `attaches`, `routes`, `fulfils`, `needs`, `switchover`, `replication`, and the `// note:` and `// not modeled:` lines.
 
-## T2 ハイブリッド接続と VPC 間
+## T2 hybrid connections and VPC-to-VPC
 
-<!-- constrained-by #対応表-t1aws -->
-<!-- constrained-by ./network.md#経路の選び方 -->
+<!-- constrained-by #mapping-table-t1-aws -->
+<!-- constrained-by ./network.md#how-routes-are-chosen -->
 
-T2 は、VPN、Direct Connect、VPC ピアリング、Transit Gateway を生成の対象に加えます。判定の基準は T1 と同じで、**state の ID で証明できる回線と経路のホップだけを書きます。** 証明できないものは書かずに `// note:` に残します。
+T2 adds VPN, Direct Connect, VPC peering, and Transit Gateway to what generation covers. The criterion is the same as in T1: **write only the links and path hops that a state ID can prove.** What cannot be proven stays out and goes into a `// note:`.
 
-回線を「たぶん使える」として経路のホップに並べると、存在しない冗長性を主張することになり、最小カットセットから回線が消えます。RDS の `switchover: 120s` を上限として読ませたのと同じ種類の誤りなので、避けます。
+Listing a link as a path hop because it "can probably be used" would claim redundancy that does not exist, and the link would vanish from the minimal cut sets. This is the same kind of mistake as having `switchover: 120s` of RDS read as an upper bound, so it is avoided.
 
-### 対応表
+### Mapping table
 
-| Terraform のリソース | 生成する宣言 | 読む属性 |
+| Terraform resource | Generated declaration | Attributes read |
 |---|---|---|
-| `aws_vpn_gateway` (VPN ゲートウェイ) | `Network`。「ゲートウェイの向こう側」を表す。`in` は書かない。カスタマーゲートウェイを共有するゲートウェイの組に 1 つ ([回線の遠端](#回線の遠端)) | `vpc_id`、または `aws_vpn_gateway_attachment` |
-| `aws_customer_gateway` | `Network`、`partOf` は向こう側のネットワーク | VPN 接続の `customer_gateway_id` |
-| `aws_vpn_connection` (`vpn_gateway_id` あり) | `SiteToSiteVpn`、`in` はリージョン、`between` は VPC とカスタマーゲートウェイ | `vpn_gateway_id`、`customer_gateway_id`、`static_routes_only`、`routes` |
-| `aws_vpn_connection_route` | 接続の静的経路に畳み込む | `destination_cidr_block` |
-| `aws_dx_connection` | `DirectConnect`、`in` はロケーションのドメイン、`between` は VPC と向こう側のネットワーク | `location`、VIF の `connection_id` |
-| `aws_dx_private_virtual_interface`、`aws_dx_gateway`、`aws_dx_gateway_association` | 専用線から VPN ゲートウェイまでの結び付きに畳み込む | `connection_id`、`vpn_gateway_id`、`dx_gateway_id`、`associated_gateway_id` |
-| (専用線の `location`) | `Domain`、`label` はロケーションの名前 | `location` |
-| (VPN ゲートウェイへの経路の宛先 CIDR) | `Network`、`partOf` は向こう側のネットワーク、`cidr` はその CIDR | `destination_cidr_block` |
-| `aws_vpc_peering_connection` | `Link`、`type: "peering"`、`in` は要求側のリージョン、`between` は 2 つの VPC | `vpc_id`、`peer_vpc_id` |
-| (state にない相手の VPC) | `Network`、`label` は相手の VPC の ID | `peer_vpc_id` |
-| `aws_vpc_peering_connection_accepter` | 何も作らない。ピアリングの宣言が表す | |
-| `aws_ec2_transit_gateway` | `TransitGatewayMultiAz` か `TransitGateway`、`in` はリージョン、`attaches` はアタッチメントのサブネット | `default_route_table_association`、`default_route_table_propagation` |
-| `aws_ec2_transit_gateway_vpc_attachment` | Transit Gateway の `attaches` に畳み込む | `subnet_ids`、`vpc_id`、既定の経路表の 2 つの属性 |
-| `aws_vpn_gateway_route_propagation`、経路表の `propagating_vgws` | 何も作らない。`// note:` に残す | |
+| `aws_vpn_gateway` (VPN gateway) | `Network`, standing for "the far side of the gateway". `in` is not written. One per group of gateways that share a customer gateway ([Link far end](#link-far-end)) | `vpc_id`, or `aws_vpn_gateway_attachment` |
+| `aws_customer_gateway` | `Network`, `partOf` the far-side network | `customer_gateway_id` of the VPN connection |
+| `aws_vpn_connection` (with `vpn_gateway_id`) | `SiteToSiteVpn`, `in` the region, `between` the VPC and the customer gateway | `vpn_gateway_id`, `customer_gateway_id`, `static_routes_only`, `routes` |
+| `aws_vpn_connection_route` | Folded into the static routes of the connection | `destination_cidr_block` |
+| `aws_dx_connection` | `DirectConnect`, `in` the location's domain, `between` the VPC and the far-side network | `location`, `connection_id` of the VIF |
+| `aws_dx_private_virtual_interface`, `aws_dx_gateway`, `aws_dx_gateway_association` | Folded into the chain from the dedicated line to the VPN gateway | `connection_id`, `vpn_gateway_id`, `dx_gateway_id`, `associated_gateway_id` |
+| (the `location` of a dedicated line) | `Domain`, with `label` the location name | `location` |
+| (the destination CIDR of a route to a VPN gateway) | `Network`, `partOf` the far-side network, with `cidr` that CIDR | `destination_cidr_block` |
+| `aws_vpc_peering_connection` | `Link`, `type: "peering"`, `in` the requester's region, `between` the two VPCs | `vpc_id`, `peer_vpc_id` |
+| (a peer VPC not in the state) | `Network`, with `label` the ID of the peer VPC | `peer_vpc_id` |
+| `aws_vpc_peering_connection_accepter` | Creates nothing. The peering declaration covers it | |
+| `aws_ec2_transit_gateway` | `TransitGatewayMultiAz` or `TransitGateway`, `in` the region, `attaches` the subnets of the attachments | `default_route_table_association`, `default_route_table_propagation` |
+| `aws_ec2_transit_gateway_vpc_attachment` | Folded into the `attaches` of the Transit Gateway | `subnet_ids`, `vpc_id`, and the two attributes for the default route table |
+| `aws_vpn_gateway_route_propagation`, `propagating_vgws` of a route table | Creates nothing. Left in a `// note:` | |
 
-### 言語への追加
+### Language additions
 
-| 追加 | 付く型 | 値 | 意味 |
+| Addition | Types it applies to | Value | Meaning |
 |---|---|---|---|
-| 項目 `cidr` | `Network` | 文字列 | このネットワークが表す宛先の CIDR。`drift` だけが読む。アドレスのない宛先のネットワークを、経路のキーとして state と照らすため |
+| Field `cidr` | `Network` | String | The destination CIDR this network stands for. Only `drift` reads it. It matches a destination network that has no address against the state, as a route key |
 
-ゾーンを `label` で照らす T1 の方法は、CIDR には使いません。CIDR のネットワークは、利用者が `label` を「社内 LAN」のように書き換えたくなるものだからです。
+The T1 method of matching zones by `label` is not used for CIDRs. Users will want to rewrite the `label` of a CIDR network to something like "office LAN".
 
-### 回線の遠端
+### Link far end
 
-VPN の遠端は、カスタマーゲートウェイのネットワークです。宛先 CIDR のネットワークとカスタマーゲートウェイのネットワークは、どちらも「向こう側」のネットワークを `partOf` にします。VPN で遠端に着いたあと、共通の祖先 (向こう側のネットワーク) を通るローカル経路で宛先に届きます。
+The far end of a VPN is the customer gateway's network. The destination CIDR network and the customer gateway network both have the far-side network as `partOf`. After the VPN reaches the far end, a local route through the common ancestor (the far-side network) reaches the destination.
 
-**向こう側のネットワークは、カスタマーゲートウェイを共有する VPN ゲートウェイの組に 1 つです。** VPC ごとに VPN ゲートウェイがあり、どれも同じカスタマーゲートウェイにつなぐ構成はよくあります。カスタマーゲートウェイは 1 台の機器なので、その向こうにあるものは、それを使うどのゲートウェイからも向こうにあります。これは state の ID で証明できます。組は、ゲートウェイを頂点、共有するカスタマーゲートウェイを辺とした連結成分です。組のネットワークは、state で最初に出るゲートウェイの名前とアドレスで書きます。ほかのゲートウェイには宣言を作らず、`// note:` に残します。カスタマーゲートウェイを共有しないゲートウェイは、別の組です。同じ拠点かもしれませんが、state からは分からないので、別の向こう側として書きます。
+**There is one far-side network per group of VPN gateways that share a customer gateway.** It is common to have one VPN gateway per VPC, all connected to the same customer gateway. A customer gateway is one device, so whatever sits behind it is on the far side of every gateway that uses it. A state ID can prove this. A group is a connected component, with gateways as vertices and shared customer gateways as edges. The group's network is written with the name and address of the gateway that comes first in the state. The other gateways get no declaration and stay in a `// note:`. A gateway that shares no customer gateway is a separate group. It may be the same site, but the state cannot show that, so it is written as a separate far side.
 
 ```text
 SubnetAppA -> VpnConnectionTokyo -> CustomerGatewayTokyo -> local(VpnGatewayVgw) -> Cidr192_168_0_0_16
 ```
 
-- **同じカスタマーゲートウェイは、同じ遠端です。** state が証明できるのはここまでです。別のカスタマーゲートウェイの 2 本を同じ拠点とはみなしません。
-- **カスタマーゲートウェイには数値を書きません。** 社内のルーターなので、数値は利用者が知っています。`mtbf` などを書き足すと基本事象になり、同じカスタマーゲートウェイに着く 2 本の VPN の共有の故障点として、カットセットに現れます (試作で `{CustomerGatewayTokyo, VpnConnectionOsaka}` を確かめました)。
-- **向こう側のネットワークにも数値を書きません。** これは VPN ゲートウェイ自身ではなく、ゲートウェイの向こうにある社内のネットワーク全体です。AWS の VPN の SLA は、VPN ゲートウェイを含む接続を測るので、VPN ゲートウェイ自身の故障は回線の数値に含めて数えます。同じゲートウェイを使う VPN と専用線が、ゲートウェイの故障を共有することは表しません。
-- **専用線の遠端は、VPN ゲートウェイのネットワークそのものです。** 専用線の向こうのルーターは state にありません。専用線の `in` はロケーションのドメインなので、同じロケーションの 2 本は `{DxLocationEqTY2}` を共有します ([N1 の {TY2}](./network.md#例で確かめる値) と同じ)。
+- **The same customer gateway is the same far end.** The state can prove only this much. Two connections through different customer gateways are not assumed to reach the same site.
+- **Customer gateways get no numbers.** It is an on-premises router, and the user knows the numbers. If you add `mtbf` and the like, it becomes a basic event and appears in the cut sets as a shared failure point of two VPNs that reach the same customer gateway (checked in the prototype as `{CustomerGatewayTokyo, VpnConnectionOsaka}`).
+- **Far-side networks get no numbers either.** The network is not the VPN gateway itself but the whole on-premises network behind the gateway. The AWS VPN SLA measures a connection that includes the VPN gateway, so a failure of the VPN gateway itself is counted inside the link's numbers. The model does not express that a VPN and a dedicated line that use the same gateway share its failure.
+- **The far end of a dedicated line is the VPN gateway's network itself.** The router behind a dedicated line is not in the state. The `in` of a dedicated line is the location's domain, so two lines at the same location share `{DxLocationEqTY2}` (same as [{TY2} in N1](./network.md#values-for-checking-against-the-example)).
 
-### 経路の規則
+### Route rules
 
-VPN ゲートウェイ、ピアリング、Transit Gateway をターゲットにする経路を、次の規則でキーとホップにします。
+Routes whose target is a VPN gateway, a peering, or a Transit Gateway become keys and hops by these rules.
 
-**宛先のネットワーク (キー)**
+**Destination network (key)**
 
-キーは、ターゲットが届けられる側のネットワークの中からだけ選びます。無関係な VPC の CIDR に一致しても、その VPC はキーにしません。
+The key is chosen only from the networks on the side the target can deliver to. A VPC that is unrelated is not a key, even if its CIDR matches.
 
-| ターゲット | キー |
+| Target | Key |
 |---|---|
-| VPN ゲートウェイ | 宛先 CIDR のネットワーク。向こう側のネットワークと CIDR の組に 1 つ作る。名前は `Cidr192_168_0_0_16` の形で、重なれば末尾に番号 (2 から) を付ける。ホップが 1 本も証明できない経路でも作る。BGP の回線を、利用者がそのキーに足せるようにするため |
-| ピアリング (相手の VPC が state にある) | 相手の VPC とそのサブネットのうち、`cidr_block` が宛先とちょうど等しいもの。ちょうど 1 つでなければ、`// note:` に残して写さない。VPC の一部だけを指す宛先も、写さない |
-| ピアリング (相手の VPC が state にない) | 相手の VPC のネットワーク。ピアリングは相手の VPC の中にしか届けないので、どの宛先も相手の VPC にある |
-| Transit Gateway | 同じ Transit Gateway に付いた、ほかの VPC とそのサブネットのうち、`cidr_block` が宛先とちょうど等しいもの。ちょうど 1 つでなければ、`// note:` に残して写さない |
+| VPN gateway | The destination CIDR network. One is made per pair of far-side network and CIDR. The name has the form `Cidr192_168_0_0_16`, and a clash gets a number (from 2). It is made even for a route with no provable hop, so the user can add a BGP link to that key |
+| Peering (peer VPC is in the state) | The peer VPC or one of its subnets whose `cidr_block` equals the destination exactly. If there is not exactly one, the route stays in a `// note:` and is not modeled. A destination that points at only part of a VPC is not modeled either |
+| Peering (peer VPC is not in the state) | The network of the peer VPC. Peering delivers only inside the peer VPC, so any destination is in the peer VPC |
+| Transit Gateway | Among the other VPCs and subnets attached to the same Transit Gateway, the one whose `cidr_block` equals the destination exactly. If there is not exactly one, the route stays in a `// note:` and is not modeled |
+**When the same key appears twice:** If a peering whose peer VPC is not in the state has two destinations, both become the key of the peer VPC. If the hops are the same, they merge into one. If the hops differ, the generator cannot decide which is right, so it models neither and leaves a `// note:`.
 
-**同じキーが 2 回出たとき:** 相手の VPC が state にないピアリングに 2 つの宛先があると、どちらも相手の VPC のキーになります。ホップが同じなら 1 つにまとめます。ホップが違えば、どちらが正しいか決められないので、どちらも写さずに `// note:` に残します。
+**Hops**
 
-**ホップ**
-
-| ターゲット | ホップ | 証明 |
+| Target | Hop | Proof |
 |---|---|---|
-| VPN ゲートウェイ | 静的経路にその CIDR をちょうど持つ VPN 接続のすべて | `routes` |
-| VPN ゲートウェイ (静的経路で決まらない) | そのゲートウェイの接続が、BGP の 1 本だけなら、その 1 本 | ほかに出口がない。広告していることは仮定なので、`// note:` に書く |
-| ピアリング | そのピアリング | ID |
-| Transit Gateway | Transit Gateway。ただし下の条件をすべて満たすときだけ | 既定の経路表 |
+| VPN gateway | All VPN connections whose static routes contain exactly that CIDR | `routes` |
+| VPN gateway (not settled by static routes) | If the gateway's connections are one BGP connection only, that one | No other exit exists. Advertising is an assumption, so a `// note:` says so |
+| Peering | That peering | ID |
+| Transit Gateway | The Transit Gateway, only when all the conditions below hold | Default route table |
 
-- **BGP の接続は、経路のホップに書きません** (上の 1 本だけの場合を除きます)。どの宛先を広告しているかは state にないからです。回線の宣言は書くので、利用者が経路表に足せます。`// note:` でそう促します。
-- **伝播した経路は写しません。** `propagating_vgws` や `aws_vpn_gateway_route_propagation` の経路は、宛先が state にありません。サブネットごとに `// note:` に残します。
-- **Transit Gateway の条件:** (1) Transit Gateway の既定の関連付けと伝播が `enable`。(2) どのアタッチメントも、既定の経路表への関連付けと伝播が `true`。値がないものは、証明できないものとして扱います。(3) state に Transit Gateway の経路表、経路、関連付け、伝播のリソースがない。このとき既定の経路表は、すべてのアタッチメントを互いに届かせます。どれかが欠ければ、どのアタッチメントからどこへ届くかが証明できないので、経路を写さずに `// note:` に残します。
-- **Transit Gateway の始点のゾーン:** サブネットのゾーンに、同じ VPC のアタッチメントのサブネットがなければ、そのサブネットから Transit Gateway には届きません。経路を写さずに `// note:` に残します。
+- **A BGP connection is not written as a path hop** (except the single-connection case above), because the state does not say which destinations it advertises. The link declaration is still written, so the user can add it to a route table. A `// note:` prompts for this.
+- **Propagated routes are not modeled.** The destinations of routes from `propagating_vgws` or `aws_vpn_gateway_route_propagation` are not in the state. A `// note:` remains for each subnet.
+- **Transit Gateway conditions:** (1) The default association and propagation of the Transit Gateway are `enable`. (2) Every attachment has association and propagation to the default route table set to `true`. A missing value counts as unproven. (3) The state has no Transit Gateway route table, route, association, or propagation resource. Then the default route table makes all attachments reach each other. If any condition fails, the state cannot prove which attachment reaches where, so the route is not modeled and a `// note:` remains.
+- **Source zone of a Transit Gateway:** If no subnet of an attachment in the same VPC is in the subnet's zone, the Transit Gateway is unreachable from that subnet. The route is not modeled and a `// note:` remains.
 
-### 型の選び方
+### Choosing the type
 
-- **Transit Gateway:** どの VPC のアタッチメントも 2 つ以上のゾーンにサブネットを持てば `TransitGatewayMultiAz` (SLA 99.99%)、そうでなければ `TransitGateway` (99.9%) です。
-- **ピアリング:** 組み込みの型がないので `Link` と `type: "peering"` です。AWS はピアリングに SLA を出していません。`Link` は数値の有無によらず基本事象なので、ピアリングを通る接続は、利用者が `estimate` などを書くまで、どちらの basis でも `not decided` です。これは意図どおりで、根拠のない数値を作らないためです。
-- **冗長構成の SLA:** Direct Connect を 2 本以上使う構成の SLA (99.9% や 99.99%) を表す構文は加えません。生成は専用線ごとに `DirectConnect` (1 本の SLA の 95%) を書き、冗長性はカットセットと厳密な計算が構造から求めます。契約上の値を構成全体に当てると、2 本が同じロケーションにあるときの共有の故障を隠すからです。
+- **Transit Gateway:** `TransitGatewayMultiAz` (SLA 99.99%) if every VPC attachment has subnets in two or more zones. Otherwise `TransitGateway` (99.9%).
+- **Peering:** There is no built-in type, so it is `Link` with `type: "peering"`. AWS publishes no SLA for peering. A `Link` is a basic event whether or not it has numbers. So a flow through a peering is `not decided` on both bases until the user writes an `estimate` or the like. This is intended, so that no unfounded number is invented.
+- **SLA of redundant setups:** No syntax is added for the SLA (99.9% or 99.99%) of a setup that uses two or more Direct Connect lines. Generation writes one `DirectConnect` per line (95% of the SLA of a single line), and the cut sets and the exact calculation derive the redundancy from the structure. Applying a contractual number to the whole setup would hide the shared failure of two lines at the same location.
 
-### 写さないもの
+### What is not modeled
 
-次のものは宣言を作らず、`// note:` に残します。`drift` の `DriftUnmodeled` の対象にもしません。
+These create no declaration and stay in a `// note:`. `DriftUnmodeled` of `drift` does not cover them either.
 
-- Transit Gateway で終わる VPN 接続 (`transit_gateway_id`) と、transit VIF。回線の近端がネットワークにならないためです。
-- VIF が VPN ゲートウェイに届かない専用線。VIF が 2 つ以上のゲートウェイに届く専用線。
-- VPC に付いていない VPN ゲートウェイの VPN 接続。
-- 接続のない VPN ゲートウェイ。
-- カスタマーゲートウェイを共有する組の、2 つ目以降の VPN ゲートウェイ。組の向こう側のネットワークが表します。
+- A VPN connection that ends at a Transit Gateway (`transit_gateway_id`), and a transit VIF. The near end of the link would not be a network.
+- A dedicated line whose VIF does not reach a VPN gateway. A dedicated line whose VIF reaches two or more gateways.
+- A VPN connection of a VPN gateway that is not attached to a VPC.
+- A VPN gateway with no connection.
+- The second and later VPN gateways of a group that shares a customer gateway. The group's far-side network stands for them.
 
-### T2 の食い違いの検査
+### Drift check in T2
 
-T1 の規則に、次を加えます。
+This adds the following to the T1 rules.
 
-| 宣言 | 比べる項目 |
+| Declaration | Compared fields |
 |---|---|
-| 向こう側のネットワーク | あるかないかだけ。組の最初のゲートウェイのアドレスで照らす |
-| カスタマーゲートウェイのネットワーク | `partOf` |
-| 宛先 CIDR のネットワーク | `cidr` と `partOf` の組で、state の経路の宛先と照らす。同じ CIDR が 2 つの向こう側にあるとき、`cidr` だけでは決まらないため |
-| VPN、専用線、ピアリングの回線 | `in`、`between` |
-| Transit Gateway | `in`、`attaches`、型が `TransitGatewayMultiAz` を継ぐかどうか |
+| Far-side network | Only whether it exists. It is matched by the address of the group's first gateway |
+| Customer gateway network | `partOf` |
+| Destination CIDR network | The pair `cidr` and `partOf`, matched against the destination of a state route. `cidr` alone does not decide it when the same CIDR is on two far sides |
+| VPN, dedicated line, and peering links | `in`, `between` |
+| Transit Gateway | `in`, `attaches`, and whether the type extends `TransitGatewayMultiAz` |
 
-- **比べる経路のキー:** state にあるキーと、モデルにあるキーの両方です。キーは、アドレスか、`cidr` と `partOf` の組で照らします。証明できるホップが 0 本になったキーも比べます。モデルにしかないキーは、state のホップが 0 本のキーとして比べます。state から経路が消えたのに、食い違いなしと言わないためです。
-  - アドレスを持たないホップ (手で書いた回線など) は、比べる値に入りません。そのため、`OnPrem: [Dx1, Dx2]` のような手書きのホップだけのキーは、これまでどおり食い違いになりません。
-  - **伝播の例外:** 経路表が VPN ゲートウェイから伝播を受けるとき、そのゲートウェイの向こう側にある宛先のキーには、そのゲートウェイの接続を足しても食い違いになりません。伝播した経路の宛先は state にないので、利用者が手で書くものだからです。ほかの回線を足せば食い違いです。
-- **経路のホップ:** 生成の規則が証明するホップは、モデルにすべてなければなりません。モデルは、同じ VPN ゲートウェイの BGP の接続と専用線を足しても構いません。生成の note が足すよう促したものだからです。それ以外の回線を足すと `DriftMismatch` です。
-- **ロケーションのドメイン:** ゾーンと同じく `label` で照らします。
-- **アドレスのないネットワーク** (state にない相手の VPC) への参照は、T1 と同じく比べません。
-- `DriftUnmodeled` は、生成が宣言を作るリソースだけが対象です。「写さないもの」に挙げたリソースは対象にしません。
+- **Route keys compared:** Both the keys in the state and the keys in the model. A key matches by address, or by the pair `cidr` and `partOf`. A key whose provable hops dropped to 0 is also compared. A key only the model has is compared as a key with 0 state hops. This way a route that vanished from the state is not reported as no drift.
+  - A hop with no address (a hand-written link, for example) is not among the compared values. So a key with only hand-written hops, such as `OnPrem: [Dx1, Dx2]`, is still not drift, as before.
+  - **Propagation exception:** When a route table receives propagation from a VPN gateway, adding that gateway's connections to a destination key on the far side of the gateway is not drift. The destinations of propagated routes are not in the state, so the user writes them by hand. Adding other links is drift.
+- **Route hops:** The model must contain every hop the generation rules prove. The model may add BGP connections and dedicated lines of the same VPN gateway, because the generated note prompts for them. Adding any other link is `DriftMismatch`.
+- **Location domain:** Matched by `label`, like zones.
+- **A reference to a network with no address** (a peer VPC not in the state) is not compared, as in T1.
+- `DriftUnmodeled` covers only resources for which generation creates a declaration. The resources listed under "What is not modeled" are excluded.
 
-### T2 の例
+### T2 example
 
-<!-- constrained-by #経路の規則 -->
+<!-- constrained-by #route-rules -->
 
-[hybrid.tf](../prototype/terraform/hybrid.tf) は、次の構成です。
+[hybrid.tf](../prototype/terraform/hybrid.tf) has this setup.
 
-- VPN ゲートウェイ `vgw` に、静的経路の VPN 2 本 (東京、大阪)、BGP の VPN 1 本、専用線 1 本。
-- 2 つ目の VPC と VPN ゲートウェイ `vgw2`。VPN は東京と同じカスタマーゲートウェイにつなぐ。
-- ピアリング 2 つ。相手の VPC が state にあるもの (`data`) と、ないもの (`partner`、宛先 2 つ)。`data` の VPC の一部だけを指す経路 `10.1.5.0/24`。
-- Transit Gateway 1 つ。state は [make_hybrid_state.py](../prototype/terraform/make_hybrid_state.py) が、本物の `plan` の設定の式の `references` から参照を埋めて作りました。[試作](../prototype/terraform/hybrid.py) の生成に、端点と接続を手で足すと、`check` はエラーなく通り、`paths` と `cuts` は次のとおりです。
+- A VPN gateway `vgw` with two static-route VPNs (Tokyo, Osaka), one BGP VPN, and one dedicated line.
+- A second VPC and a VPN gateway `vgw2`. Its VPN connects to the same customer gateway as Tokyo.
+- Two peerings. One has a peer VPC in the state (`data`), and one does not (`partner`, two destinations). A route `10.1.5.0/24` points at only part of the `data` VPC.
+- One Transit Gateway. [make_hybrid_state.py](../prototype/terraform/make_hybrid_state.py) built the state, filling in references from the `references` of the expressions in a real `plan`. I added endpoints and flows by hand to the generation of the [prototype](../prototype/terraform/hybrid.py). `check` passed with no errors, and `paths` and `cuts` give the following.
 
 ```text
 ToLedger  app → 台帳                     {ApNortheast1} {ApNortheast1a} {VpnConnectionOsaka, VpnConnectionTokyo}
@@ -351,357 +350,355 @@ ToShared  app → shared (Transit Gateway) {ApNortheast1} {ApNortheast1a} {Ec2Tr
   SubnetAppA -> Ec2TransitGatewayHub -> SubnetAppC -> Ec2TransitGatewayHub -> SubnetShared
 ```
 
-- `172.16.0.0/12` を静的経路に持つのは大阪の 1 本だけなので、`ToBranch` のホップは 1 本で、単独でカットセットになります。BGP の `backup` と専用線 `ty2` はどの経路のホップにもならず、回線の宣言と `// note:` だけが出ます。
-- `ToShared` の 2 本目の道は、Transit Gateway をもう一度通ります。コンポーネントは道の中で重複してよいからです。この道は 1 本目の事象をすべて含むので、稼働率とカットセットを変えません。
-- Transit Gateway の型は `TransitGateway` です。shared の VPC のアタッチメントが 1 つのゾーンだけだからです。
-- `vgw2` は東京のカスタマーゲートウェイを `vgw` と共有するので、宣言を作らず、向こう側は `VpnGatewayVgw` です。2 つ目の VPC からの接続は `SubnetApp2 -> VpnConnectionApp2 -> CustomerGatewayTokyo -> local(VpnGatewayVgw) -> Cidr192_168_0_0_16` で、宛先は `app` からの接続と同じ `Cidr192_168_0_0_16` です。
-- `partner` の 2 つの宛先は、どちらもホップが `VpcPeeringConnectionPartner` なので、キー `PeerVpcVpc0partner` 1 つにまとまります。`10.1.5.0/24` は写さず、`// note:` に残ります。
-- Transit Gateway の否定側を、state を書き換えて確かめました。アタッチメントの伝播を `false` にする、関連付けの属性を消す、Transit Gateway の経路表のリソースを足す、のどれでも、Transit Gateway をホップにする経路はなくなり、`// note:` が 1 つ出ます。
-- [samples/terraform-hybrid](../samples/terraform-hybrid/) は、このほかに、取引先への `ToPartner`、`shared` から `app` への `SharedToApp`、`data` から `app` への `DataToApp`、2 つ目の VPC の `app2` から台帳への `App2ToLedger` を持ちます。
-- `// note:` には、Transit Gateway で終わる VPN `tgw`、VIF のない専用線 `os1`、BGP の `backup` と `ty2`、VPN ゲートウェイから伝播する `app["c"]` の経路表が並びます。
+- Only the Osaka connection holds `172.16.0.0/12` in its static routes, so `ToBranch` has one hop, and it is a cut set by itself. The BGP `backup` and the dedicated line `ty2` are the hop of no route. Only their link declarations and a `// note:` appear.
+- The second path of `ToShared` passes through the Transit Gateway again. A component may repeat within a path. This path contains all the events of the first path, so it changes neither the availability nor the cut sets.
+- The Transit Gateway type is `TransitGateway`, because the attachment of the shared VPC is in one zone only.
+- `vgw2` shares Tokyo's customer gateway with `vgw`, so it gets no declaration, and the far side is `VpnGatewayVgw`. The flow from the second VPC is `SubnetApp2 -> VpnConnectionApp2 -> CustomerGatewayTokyo -> local(VpnGatewayVgw) -> Cidr192_168_0_0_16`. The destination is the same `Cidr192_168_0_0_16` as the flow from `app`.
+- Both destinations of `partner` have the hop `VpcPeeringConnectionPartner`, so they merge into the one key `PeerVpcVpc0partner`. `10.1.5.0/24` is not modeled and stays in a `// note:`.
+- I checked the negative side of the Transit Gateway by rewriting the state. Setting the attachment's propagation to `false`, deleting the association attribute, or adding a Transit Gateway route table resource each removes every route that has the Transit Gateway as a hop, and one `// note:` appears.
+- [samples/terraform-hybrid](../samples/terraform-hybrid/) also has `ToPartner` to the partner, `SharedToApp` from `shared` to `app`, `DataToApp` from `data` to `app`, and `App2ToLedger` from `app2` of the second VPC to the ledger.
+- The `// note:` lines list the VPN `tgw` that ends at a Transit Gateway, the dedicated line `os1` with no VIF, the BGP `backup` and `ty2`, and the route table of `app["c"]`, which receives propagation from the VPN gateway.
 
-実装は、この生成結果と `paths`、`cuts` を再現するテストを持ちます。`drift` は、hybrid の state を次のように書き換えて、ちょうど次の診断が出ることを確かめます。
+The implementation has a test that reproduces this generated output, `paths`, and `cuts`. For `drift`, it rewrites the hybrid state as follows and checks that exactly these diagnostics appear.
 
-| state の書き換え | 診断 |
+| State rewrite | Diagnostic |
 |---|---|
-| `aws_vpn_connection.osaka` の静的経路から `172.16.0.0/12` を消す | `DriftMismatch` (`routes`) が `SubnetAppA` と `SubnetAppC` に 1 つずつ。`Cidr172_16_0_0_12` を運ぶ接続が証明できなくなり、モデルに残る `VpnConnectionOsaka` は静的経路の接続なので、足してよいホップでもない |
-| `aws_dx_connection.ty2` の `location` を `EqOS1` にする | `DriftMismatch` (`in`) が 1 つ |
-| `aws_ec2_transit_gateway_vpc_attachment.app` の `subnet_ids` から `app["c"]` を外す | `DriftMismatch` が 2 つ。Transit Gateway の `attaches` と、`SubnetAppC` の `routes` (ゾーン 1c にアタッチメントがなくなり、`VpcShared` へ届かない) |
-| `aws_vpn_connection.backup` を消す | `DriftMissing` が 1 つ |
+| Delete `172.16.0.0/12` from the static routes of `aws_vpn_connection.osaka` | One `DriftMismatch` (`routes`) each on `SubnetAppA` and `SubnetAppC`. A connection that carries `Cidr172_16_0_0_12` can no longer be proven, and the `VpnConnectionOsaka` that remains in the model is a static-route connection, so it is not a hop that may be added either |
+| Set the `location` of `aws_dx_connection.ty2` to `EqOS1` | One `DriftMismatch` (`in`) |
+| Remove `app["c"]` from `subnet_ids` of `aws_ec2_transit_gateway_vpc_attachment.app` | Two `DriftMismatch`: the `attaches` of the Transit Gateway, and the `routes` of `SubnetAppC` (zone 1c has no attachment, so `VpcShared` is unreachable) |
+| Delete `aws_vpn_connection.backup` | One `DriftMissing` |
 
-モデルの `app["a"]` の経路の `Cidr192_168_0_0_16` に `VpnConnectionBackup` を足しても、食い違いになりません。`VpcPeeringConnectionData` を足すと `DriftMismatch` です。
+Adding `VpnConnectionBackup` to `Cidr192_168_0_0_16` of the route of `app["a"]` in the model is not drift. Adding `VpcPeeringConnectionData` is `DriftMismatch`.
 
-### T1 への波及
+### Effect on T1
 
-- [shop.tf](../prototype/terraform/shop.tf) の state の生成結果が変わります。VPN ゲートウェイの接続が BGP の 1 本だけなので、`192.168.0.0/16` の経路が `VpnConnectionOnprem` をホップに写り、VPN ゲートウェイ、カスタマーゲートウェイ、宛先 CIDR のネットワークと VPN の回線が加わります。VIF のない専用線 `ty2` は `// note:` に移ります。`samples/terraform` と、生成結果を固定するテストは、意図して更新します。
-- T1 の生成結果で書いたモデルに `drift` をかけると、VPN 類が `DriftUnmodeled` になり、終了コード 1 になります。生成し直すか、宣言を足してください。
-- それ以外のモデルの出力は、1 バイトも変えません。
+- The generated output for the state of [shop.tf](../prototype/terraform/shop.tf) changes. The VPN gateway has only one BGP connection, so the `192.168.0.0/16` route is modeled with `VpnConnectionOnprem` as the hop. The VPN gateway, the customer gateway, the destination CIDR network, and the VPN link are added. The dedicated line `ty2` with no VIF moves to a `// note:`. `samples/terraform` and the test that pins the generated output are updated on purpose.
+- Running `drift` on a model written from T1 output makes the VPN resources `DriftUnmodeled` and gives exit code 1. Regenerate, or add declarations.
+- The output of every other model does not change by one byte.
 
-### T2 で解釈した点
+### Interpretations in T2
 
-<!-- constrained-by #t2-ハイブリッド接続と-vpc-間 -->
-<!-- constrained-by #t1-で解釈した点 -->
+<!-- constrained-by #t2-hybrid-connections-and-vpc-to-vpc -->
+<!-- constrained-by #interpretations-in-t1 -->
 
-この文書が定めていなかったり、試作と食い違ったりした点を、T2 の実装で次のように読みました。迷ったところは、証明できるホップが少ない読みにしました。T1 の解釈は、ここに書かない限り、そのままです。上の「T2 の食い違いの検査」の表の 4 つの書き換えと、手で足す 2 つの例は、実装で動かして、診断の数も書いたとおりになりました。
+This document left some points open, or the prototype differed on them. The T2 implementation reads them as below. Where in doubt, it takes the reading with fewer provable hops. The T1 interpretations stay as they are unless written here. The four rewrites in the "Drift check in T2" table above, and two hand-added examples, were run in the implementation, and the number of diagnostics matched what is written.
 
-**生成の入力**
+**Generation input**
 
-- 静的経路は、VPN 接続の属性 `routes` だけから読みます。`static_routes_only` が真でない接続と、その属性のない接続は、BGP として扱います。`aws_vpn_connection_route` は、表のとおり畳み込みますが、読みません。接続の `routes` に載らない `aws_vpn_connection_route` は、何も証明しないからです。接続の `routes` から経路を消すと、接続はその宛先を運ぶと証明できなくなります。
-- VPN ゲートウェイが付く VPC は、`vpc_id` と `aws_vpn_gateway_attachment` の `vpc_id` の和で決めます。ちょうど 1 つで、state に `aws_vpc` があるときだけ、付いているとします。2 つ以上や、state にない VPC は、付いていないものとして扱います。
-- VPC に付いていない VPN ゲートウェイ自身は、`// not modeled:` ではなく `// note:` に残します。表にある型のリソースだからです。その VPN 接続の note は、表のとおりです。
-- カスタマーゲートウェイが state にない VPN 接続は、遠端が決まらないので、写さずに `// note:` に残します。どの VPN 接続の遠端にもならないカスタマーゲートウェイも、宣言を作らず、`// note:` に残します (試作は `// not modeled:` に並べます)。
-- 「そのゲートウェイの接続が BGP の 1 本だけ」の規則は、BGP の VPN 接続だけを数えます。専用線が 1 本だけのゲートウェイは、ホップを写しません。試作は専用線も BGP として数えますが、この文書は「BGP の接続」と「専用線」を別のものとして書いています。「1 本だけ」の数え方は、VPN と専用線を合わせたゲートウェイの接続の数です。
-- ゲートウェイへの経路のうち、サブネットの VPC に付いていないゲートウェイへのものは、写さずに `// note:` に残します。
-- 宛先が IPv4 の CIDR でない経路 (IPv6、プレフィックスリスト) は、ゲートウェイ、ピアリング、Transit Gateway のどれがターゲットでも、写さずに `// note:` に残します。
-- ピアリングは、要求側が state に `aws_vpc` で、`peer_vpc_id` がある場合だけ写します。相手が state にない、または VPC でない ID は、「state にない相手の VPC」として書きます。
-- Direct Connect は、VIF が届く VPN ゲートウェイのうち、VPC に付いているものだけを数えます。
-- Transit Gateway のアタッチメントに `vpc_id` がない、またはサブネットが state にない場合、そのサブネットは `attaches` に入りません。型の判定は、state にあるサブネットのゾーンだけで行います。
+- Static routes are read only from the `routes` attribute of the VPN connection. A connection whose `static_routes_only` is not true, or that lacks the attribute, is treated as BGP. `aws_vpn_connection_route` is folded as the table says, but it is not read, because one that is not in the connection's `routes` proves nothing. If you remove a route from the connection's `routes`, the connection can no longer be proven to carry that destination.
+- The VPC a VPN gateway is attached to is decided by the union of `vpc_id` and the `vpc_id` of `aws_vpn_gateway_attachment`. It counts as attached only when there is exactly one, and the state has that `aws_vpc`. Two or more, or a VPC not in the state, count as not attached.
+- A VPN gateway not attached to a VPC stays in a `// note:`, not under `// not modeled:`, because its type is in the table. The note for its VPN connections is as the table says.
+- A VPN connection whose customer gateway is not in the state has no known far end, so it is not modeled and a `// note:` remains. A customer gateway that is the far end of no VPN connection also creates no declaration and stays in a `// note:` (the prototype lists it under `// not modeled:`).
+- The rule "the gateway's connections are one BGP connection only" counts only BGP VPN connections. A gateway with only one dedicated line gets no hop. The prototype counts a dedicated line as BGP too, but this document writes "BGP connection" and "dedicated line" as different things. The "only one" count is the number of connections of the gateway, VPN and dedicated line together.
+- A route to a gateway that is not attached to the subnet's VPC is not modeled and stays in a `// note:`.
+- A route whose destination is not an IPv4 CIDR (IPv6, prefix list) is not modeled and stays in a `// note:`, whether the target is a gateway, a peering, or a Transit Gateway.
+- A peering is modeled only when the requester is an `aws_vpc` in the state and `peer_vpc_id` is set. A peer that is not in the state, or an ID that is not a VPC, is written as "a peer VPC not in the state".
+- Direct Connect counts only the VPN gateways its VIF reaches that are attached to a VPC.
+- If an attachment of a Transit Gateway has no `vpc_id`, or its subnet is not in the state, that subnet does not enter `attaches`. The type is decided only from the zones of the subnets in the state.
 
-**生成の出力**
+**Generation output**
 
-- 経路は、キーを先に決めてから、ホップを証明します。キーが決まり、ホップが 1 本も証明できない経路 (証明できない Transit Gateway、アタッチメントのないゾーン、静的経路にない宛先) は、ホップのない項目として持ちます。ファイルには書かず、`drift` は比べます。
-- 証明できない Transit Gateway と、アタッチメントのないゾーンの `// note:` は、サブネットごとです。Transit Gateway 自身の `// note:` は、1 つです。
-- `// note:` の順は、試作と同じです。接続、専用線、ゲートウェイ、BGP、ピアリング、Transit Gateway の順で、そのあとにサブネットごとの順です。名前を含む 2 つの `// note:` は、全部の宣言を書いたあとで名前を入れます。
-- 宣言の順は、リージョン、ゾーン、ロケーション、`Internet`、そして対応表の型の順です。対応表の型の順は、VPC、サブネット、VPN ゲートウェイ (向こう側のネットワークと宛先の CIDR)、カスタマーゲートウェイ、インターネットゲートウェイ、NAT ゲートウェイ、VPN 接続、専用線、ピアリング (相手の VPC を先に)、Transit Gateway、ターゲットグループ、インスタンス、ロードバランサー、データベースです。同じ型の中は state の順です。試作の順とは違い、試作との比較は宣言の名前で行います。
-- 宛先の CIDR のネットワークは、`label` が CIDR で、`partOf` と `cidr` を持ちます。`terraform` は書きません。
+- For routes, the key is decided first, then the hops are proven. A route whose key is decided but whose hops cannot be proven at all (an unprovable Transit Gateway, a zone with no attachment, a destination not in the static routes) is kept as an entry with no hops. It is not written to the file, and `drift` compares it.
+- The `// note:` for an unprovable Transit Gateway and for a zone with no attachment is per subnet. The `// note:` of the Transit Gateway itself is one.
+- The order of `// note:` lines is the same as the prototype: connections, dedicated lines, gateways, BGP, peerings, Transit Gateways, then per subnet. Two `// note:` lines that contain names get the names after all declarations are written.
+- The declaration order is region, zone, location, `Internet`, then the types of the mapping table in this order: VPC, subnet, VPN gateway (far-side network and destination CIDR), customer gateway, internet gateway, NAT gateway, VPN connection, dedicated line, peering (peer VPC first), Transit Gateway, target group, instance, load balancer, database. Within one type, state order applies. This differs from the prototype's order, so the comparison with the prototype uses declaration names.
+- A destination CIDR network has the CIDR as `label` and has `partOf` and `cidr`. It does not write `terraform`.
 
-**食い違いの検査**
+**Drift check**
 
-- ホップの規則は、証明したホップがすべてモデルにあり、モデルのほかのホップは、生成が足してよいとするものだけです。足してよいのは、同じ VPN ゲートウェイの BGP の接続と専用線です。キー `default` は、足してよいものがなく、T1 と同じです。
-- 比べる経路のキーは、state のキー、`default`、モデルのキーです。実装の当初は、モデルにしかないキーを比べず、state から VPN ゲートウェイ、ピアリング、Transit Gateway への経路を消しても食い違いなしと言いました。マージのあとの確認で見つけて直し、3 通りの経路を消すテストと、伝播の例外のテストを足しました。
-- `terraform` を持たない宛先のネットワークの宣言は、それだけでは比べません。アドレスがないからです。経路のキーとして `cidr` と `partOf` が合うときだけ、state の宛先と結び付きます。
-- Direct Connect の `in` は、ロケーションの `Domain` (`level` のないドメイン) のラベルで比べます。ほかの種類の宣言の `in` は、これまでどおり、リージョンとゾーンだけです。
-- Transit Gateway が `TransitGatewayMultiAz` を継ぐかどうかの食い違いは、`DriftKind` です。表は診断を決めていません。種類 (コンポーネント) は合っていて、型の選び方が違うので、`DriftKind` としました。モデルは、宣言の型が継ぐ型の名前を持つので、別の型が `TransitGatewayMultiAz` を継いでも、同じとみなします。
-- `DriftUnmodeled` は、生成が宣言を作ったリソースだけが対象です。T1 では「宣言を作る型のリソース」と同じでした。T2 では、同じ型でも宣言を作らないリソース (Transit Gateway で終わる VPN、VIF のない専用線、2 つ目以降の VPN ゲートウェイ) があるので、型ではなく、生成した宣言で決めます。
-- モデルが `terraform` に書いたリソースを、state が宣言として作らなくなったとき (VPN ゲートウェイが、向こう側のネットワークの代表でなくなったなど) は、診断を出しません。T1 の、対応表にない型のリソースと同じ読みです。
-- 経路の食い違いのメッセージは、キーごとに `キー: ホップ` を並べます。ホップがなければ `none` です。宛先の CIDR のキーは `CIDR behind アドレス` と書きます。
+- The hop rule: the model has every proven hop, and the model's other hops are only ones generation allows to be added. Allowed additions are the BGP connections and dedicated lines of the same VPN gateway. The key `default` has nothing allowed to add, as in T1.
+- The route keys compared are the state's keys, `default`, and the model's keys. At first the implementation did not compare keys only the model had, and said no drift even when the routes from the state to a VPN gateway, a peering, or a Transit Gateway were deleted. I found this in a check after the merge and fixed it, and added tests that delete three kinds of routes, and a test for the propagation exception.
+- A destination network declaration without `terraform` is not compared by itself, because it has no address. It joins a state destination only when `cidr` and `partOf` match as a route key.
+- The `in` of Direct Connect is compared by the label of the location `Domain` (a domain without `level`). The `in` of other kinds of declaration is still only region and zone.
+- A drift in whether a Transit Gateway extends `TransitGatewayMultiAz` is `DriftKind`. The table did not decide the diagnostic. The kind (component) is right but the choice of type differs, so I used `DriftKind`. The model holds the names of the types a declaration's type extends, so another type that extends `TransitGatewayMultiAz` counts as the same.
+- `DriftUnmodeled` covers only resources for which generation created a declaration. In T1 this was the same as "resources of types that create a declaration". In T2, some resources of the same type create no declaration (a VPN that ends at a Transit Gateway, a dedicated line with no VIF, the second and later VPN gateways), so it is decided by the generated declaration, not by type.
+- When a resource that the model names in `terraform` is no longer made into a declaration by the state (for example a VPN gateway that stops being the representative of a far-side network), no diagnostic is given. This is the same reading as for a resource whose type is not in the mapping table in T1.
+- The message for a route drift lists `key: hops` for each key. With no hops it is `none`. The key of a destination CIDR is written `CIDR behind address`.
 
-**サンプルとテスト**
+**Samples and tests**
 
-- [samples/terraform-hybrid](../samples/terraform-hybrid/) は、生成したファイルと、端点、接続、シナリオ、検査を書いた `intent.infra` の 2 つで 1 つのモデルです。社内、支店、取引先の端点は `scope: "external"` の外部のコンポーネントで、ゾーンは持ちません。VPC の中の 3 つの端点は、サブネットのゾーンに置きます。`UnplacedComponent` の警告は出ません。
-- `paths` の出力は、フローごとに長い道を先に出すので、「T2 の例」の道の並びとは違うものがあります (`ToShared`)。テストは、道を並べ替えてから比べます。「T2 の例」の表は、道を書かないフロー (`ToBranch`) を持つので、そのフローの道は比べません。
-- 試作の出力との比較は、T1 と同じ項目に `between` を加え、`cidr` を除きます。`// note:` は、順も含めて、試作と同じです。`scripts/gen-oracle.sh` は、`tf_import.py` が `hybrid.py` を同じディレクトリから読むので、`-I` を付けずに動かします。
+- [samples/terraform-hybrid](../samples/terraform-hybrid/) is one model made of the generated file and an `intent.infra` that holds endpoints, flows, scenarios, and checks. The endpoints for the office, the branch, and the partner are external components with `scope: "external"`, and have no zone. The three endpoints inside the VPC sit in the zones of the subnets. No `UnplacedComponent` warning appears.
+- The `paths` output lists the longer paths of each flow first, so some orders differ from the path order in the "T2 example" (`ToShared`). The test sorts the paths before comparing. The table in the "T2 example" has a flow that lists no paths (`ToBranch`), so the paths of that flow are not compared.
+- The comparison with the prototype output uses the same fields as T1, plus `between`, and without `cidr`. The `// note:` lines are the same as the prototype, order included. `scripts/gen-oracle.sh` runs without `-I`, because `tf_import.py` reads `hybrid.py` from the same directory.
 
 ## T3 GCP
 
-<!-- constrained-by #対応表-t1aws -->
-<!-- constrained-by ./network.md#経路の選び方 -->
+<!-- constrained-by #mapping-table-t1-aws -->
+<!-- constrained-by ./network.md#how-routes-are-chosen -->
+T3 adds Google Cloud resources (`google_*`) to what generation covers. The scope is the same as T1: networks, subnets, NAT, instances, load balancers, and databases. The criterion is also the same as T1 and T2: **write only what a state ID can prove.**
 
-T3 は、Google Cloud のリソース (`google_*`) を生成の対象に加えます。範囲は T1 と同じで、ネットワーク、サブネット、NAT、インスタンス、ロードバランサー、データベースです。判定の基準も T1、T2 と同じで、**state の ID で証明できるものだけを書きます。**
+GCP networking differs from AWS in three ways. Most T3 rules come from these differences.
 
-GCP のネットワークは、次の 3 点で AWS と違います。T3 の規則の大半は、この違いから来ます。
+- **A VPC network is global.** It is placed in no region or zone. A subnet is placed in a region, not in a zone.
+- **Routes belong to the VPC network.** There is no route table per subnet. GCP creates the default route to the internet automatically, so it does not appear in the state as a resource. There is no internet gateway resource either.
+- **The exit to the outside is decided per instance.** An instance with an external IP (`access_config`) exits directly. An instance without one goes through the Cloud NAT that serves its subnet.
 
-- **VPC ネットワークはグローバルです。** リージョンにもゾーンにも置かれません。サブネットはリージョンに置かれ、ゾーンには置かれません。
-- **経路は VPC ネットワークに付きます。** サブネットごとの経路表はありません。インターネットへの既定の経路は GCP が自動で作るので、state にリソースとして現れません。インターネットゲートウェイのリソースもありません。
-- **外への出口はインスタンスごとに決まります。** 外部 IP (`access_config`) のあるインスタンスは直接出ます。外部 IP のないインスタンスは、サブネットを受け持つ Cloud NAT を通ります。
+### T3 mapping table
 
-### T3 の対応表
-
-| Terraform のリソース | 生成する宣言 | 読む属性 |
+| Terraform resource | Generated declaration | Attributes read |
 |---|---|---|
-| (リソースの `region`) | `Region` | `region` |
-| (インスタンスと Cloud SQL のゾーン) | `Zone`、`in` はゾーン名から末尾の `-<文字>` を除いたリージョン | `zone`、`location_preference` |
-| `google_compute_network` | `VpcNetwork`。`in` は書かない | `delete_default_routes_on_create` |
-| `google_compute_subnetwork` | `Subnetwork`、`in` はリージョン、`partOf` はネットワーク、`routes` は [T3 の経路の規則](#t3-の経路の規則) | `region`、`network` |
-| `google_compute_route` | サブネットの `routes` に畳み込む | `network`、`dest_range`、`priority`、`tags`、`next_hop_gateway` |
-| `google_compute_router_nat` | `CloudNat`、`in` はルーターのリージョン、`attaches` はルーターのネットワークと `Internet` | `router`、`region`、`source_subnetwork_ip_ranges_to_nat`、`subnetwork` |
-| `google_compute_router` | NAT に畳み込む | `network`、`region` |
-| `google_compute_instance` | `GceInstance` か `GceMemoryOptimizedInstance`、`in` はゾーン、`attaches` はネットワークインターフェースのサブネット (外部 IP があれば `Internet` も)、`fulfils` はバックエンドサービス。S2b で `guardedBy` ([compromise.md](./compromise.md#s2b-の生成)) | `zone`、`machine_type`、`network_interface`、`tags`、`service_account` |
-| `google_compute_backend_service`、`google_compute_region_backend_service` | ロール (`needs: 1`)。非マネージドのインスタンスグループのインスタンスが `fulfils` する | `backend[].group` |
-| `google_compute_instance_group` | バックエンドサービスのメンバーに畳み込む | `instances` |
-| `google_compute_instance_group_manager`、`google_compute_region_instance_group_manager` | 何も作らない。インスタンスが state にないので、ロールのメンバーは空。`// note:` に残す | `instance_group` |
-| `google_compute_global_forwarding_rule` | `CloudLoadBalancing`、`scope: "global"`、`attaches` は下の規則。S2b で `forwardsTo` | `load_balancing_scheme`、`target` |
-| `google_compute_forwarding_rule` | `CloudLoadBalancing` か `CloudLoadBalancingStandardTier`、`in` はリージョン、`attaches` は下の規則。S2b で `forwardsTo`、`backend_service` を持つ (パススルーの) ものは `passthrough: true` も | `load_balancing_scheme`、`network_tier`、`subnetwork`、`target`、`backend_service`、`network`、`region` |
-| `google_compute_target_http_proxy`、`google_compute_target_https_proxy` とリージョンの同種、`google_compute_url_map`、`google_compute_region_url_map` | 転送ルールからバックエンドサービスまでの結び付きに畳み込む。S2b の `forwardsTo` は `path_matcher[].route_rules[].service` も読む | `url_map`、`default_service`、`path_matcher` |
-| `google_compute_firewall` | S2b: 有効な受信の許可の規則は `Firewall` と、その `allows` か `allowsAll`。拒否と無効の規則は `// note:`、外向きの規則は何も作らない ([compromise.md](./compromise.md#s2b-の生成)) | `network`、`direction`、`disabled`、`allow`、`deny`、`source_ranges`、`source_tags`、`source_service_accounts`、`target_tags`、`target_service_accounts` |
-| `google_sql_database_instance` (可用性が `REGIONAL`) | フェイルオーバーのロールと、プライマリとスタンバイの 2 つのメンバー | `settings[0]` の `effective_availability_type`、`edition`、`location_preference`、`ip_configuration` |
-| `google_sql_database_instance` (可用性が `ZONAL`) | `Component`、`type: "rdbms"`、`in` はゾーン | 同上 |
-| `google_compute_instance_template`、`google_compute_region_instance_template`、`google_service_networking_connection` | 何も作らない。インスタンスやロールの結び付きを決めない。S2b で、テンプレートのタグとサービスアカウントに当たる規則は `// note:` に残す | `tags`、`service_account` |
-| `google_compute_health_check`、`google_compute_region_health_check`、`google_compute_global_address`、`google_compute_address` | 何も作らない。単独では故障しない | |
+| (the `region` of a resource) | `Region` | `region` |
+| (the zone of instances and Cloud SQL) | `Zone`, with `in` the region, which is the zone name minus its trailing `-<letter>` | `zone`, `location_preference` |
+| `google_compute_network` | `VpcNetwork`. `in` is not written | `delete_default_routes_on_create` |
+| `google_compute_subnetwork` | `Subnetwork`, with `in` the region, `partOf` the network, and `routes` per [T3 route rules](#t3-route-rules) | `region`, `network` |
+| `google_compute_route` | Folded into the subnet's `routes` | `network`, `dest_range`, `priority`, `tags`, `next_hop_gateway` |
+| `google_compute_router_nat` | `CloudNat`, with `in` the router's region and `attaches` the router's network and `Internet` | `router`, `region`, `source_subnetwork_ip_ranges_to_nat`, `subnetwork` |
+| `google_compute_router` | Folded into the NAT | `network`, `region` |
+| `google_compute_instance` | `GceInstance` or `GceMemoryOptimizedInstance`, with `in` the zone, `attaches` the subnet of the network interface (and `Internet` if there is an external IP), and `fulfils` the backend service. `guardedBy` in S2b ([compromise.md](./compromise.md#s2b-generation)) | `zone`, `machine_type`, `network_interface`, `tags`, `service_account` |
+| `google_compute_backend_service`, `google_compute_region_backend_service` | A role (`needs: 1`). The instances of an unmanaged instance group `fulfils` it | `backend[].group` |
+| `google_compute_instance_group` | Folded into the members of the backend service | `instances` |
+| `google_compute_instance_group_manager`, `google_compute_region_instance_group_manager` | Creates nothing. The instances are not in the state, so the role's members are empty. Left in a `// note:` | `instance_group` |
+| `google_compute_global_forwarding_rule` | `CloudLoadBalancing`, `scope: "global"`, with `attaches` per the rule below. `forwardsTo` in S2b | `load_balancing_scheme`, `target` |
+| `google_compute_forwarding_rule` | `CloudLoadBalancing` or `CloudLoadBalancingStandardTier`, with `in` the region and `attaches` per the rule below. In S2b, `forwardsTo`, and also `passthrough: true` for one that has a `backend_service` (pass-through) | `load_balancing_scheme`, `network_tier`, `subnetwork`, `target`, `backend_service`, `network`, `region` |
+| `google_compute_target_http_proxy`, `google_compute_target_https_proxy` and the regional equivalents, `google_compute_url_map`, `google_compute_region_url_map` | Folded into the chain from the forwarding rule to the backend service. The S2b `forwardsTo` also reads `path_matcher[].route_rules[].service` | `url_map`, `default_service`, `path_matcher` |
+| `google_compute_firewall` | S2b: an enabled ingress allow rule becomes a `Firewall` and its `allows` or `allowsAll`. Deny and disabled rules go to a `// note:`, and egress rules create nothing ([compromise.md](./compromise.md#s2b-generation)) | `network`, `direction`, `disabled`, `allow`, `deny`, `source_ranges`, `source_tags`, `source_service_accounts`, `target_tags`, `target_service_accounts` |
+| `google_sql_database_instance` (availability `REGIONAL`) | A failover role and two members, primary and standby | `effective_availability_type`, `edition`, `location_preference`, `ip_configuration` of `settings[0]` |
+| `google_sql_database_instance` (availability `ZONAL`) | `Component`, `type: "rdbms"`, `in` the zone | Same |
+| `google_compute_instance_template`, `google_compute_region_instance_template`, `google_service_networking_connection` | Creates nothing. Does not decide any link of instances or roles. In S2b, a rule that matches the tags and service account of a template stays in a `// note:` | `tags`, `service_account` |
+| `google_compute_health_check`, `google_compute_region_health_check`, `google_compute_global_address`, `google_compute_address` | Creates nothing. Does not fail alone | |
 
-**ロードバランサーの `attaches`:** 外部の転送ルール (`load_balancing_scheme` が `EXTERNAL` か `EXTERNAL_MANAGED`) は `Internet` に付けます。内部の転送ルールは、自分の `subnetwork` に付けます。どちらも、背後のバックエンドサービスのインスタンスのサブネットにも付けます。背後のバックエンドサービスは、`backend_service` か、`target` のプロキシから URL マップの `default_service`、`path_matcher[].default_service`、`path_rule[].service` をたどって決めます。T1 と同じく、ロードバランサーはバックエンドのロールを `requires` しません。
+**`attaches` of a load balancer:** An external forwarding rule (`load_balancing_scheme` is `EXTERNAL` or `EXTERNAL_MANAGED`) attaches to `Internet`. An internal forwarding rule attaches to its own `subnetwork`. Both also attach to the subnets of the instances of the backend service behind them. The backend service behind is found from `backend_service`, or from the proxy in `target` through the URL map's `default_service`, `path_matcher[].default_service`, and `path_rule[].service`. As in T1, the load balancer does not `requires` the backend role.
 
-**Cloud SQL の `attaches`:** `private_network` のネットワークに付けます。`ipv4_enabled` が真なら `Internet` にも付けます。プライベート接続の実体はサービスプロデューサーの VPC とのピアリングですが、state はその VPC を持たないので、利用者のネットワークに直接付けます。メンバーはゾーンに置くので、ゾーンの故障はメンバーの `in` が表します。
+**`attaches` of Cloud SQL:** It attaches to the network in `private_network`. If `ipv4_enabled` is true, it also attaches to `Internet`. The private connection is really a peering with the service producer's VPC, but the state does not hold that VPC, so Cloud SQL attaches directly to the user's network. The members sit in zones, so the member's `in` expresses a zone failure.
 
-**Cloud SQL の HA のメンバー:** プライマリは `location_preference.zone`、スタンバイは `location_preference.secondary_zone` に置きます。値がなければ、そのメンバーの `in` を書かず、`// note:` に残します。今の provider (7.x) には、実際のゾーンを持つ計算される属性がないためです。ロールには `switchover: 60s` と `replication: "sync"` を書きます。どちらも Google の文書が根拠です ([High availability](https://docs.cloud.google.com/sql/docs/postgres/high-availability))。
+**HA members of Cloud SQL:** The primary sits in `location_preference.zone` and the standby in `location_preference.secondary_zone`. If a value is missing, that member's `in` is not written and a `// note:` remains, because the current provider (7.x) has no computed attribute that holds the actual zone. The role gets `switchover: 60s` and `replication: "sync"`. Both rest on Google's documentation ([High availability](https://docs.cloud.google.com/sql/docs/postgres/high-availability)).
 
-- 複製: "Through synchronous replication to each zone's persistent disk, all writes made to the primary instance are replicated to disks in both zones before a transaction is reported as committed."
-- 切り替え: "When a failover occurs, you can expect the instance to be unavailable for about sixty seconds. This duration might differ based on your Cloud SQL environment." これは目安で、上限ではありません。RDS の `120s` と同じく、`// note:` で置き換えを求めます。
+- Replication: "Through synchronous replication to each zone's persistent disk, all writes made to the primary instance are replicated to disks in both zones before a transaction is reported as committed."
+- Failover: "When a failover occurs, you can expect the instance to be unavailable for about sixty seconds. This duration might differ based on your Cloud SQL environment." This is a guide, not an upper bound. As with `120s` for RDS, a `// note:` asks you to replace it.
 
-### T3 の型の選び方
+### T3 type choice
 
-| 条件 | 書く型 |
+| Condition | Type written |
 |---|---|
-| `machine_type` が `m1-`、`m2-`、`m3-`、`m4-`、`x4-` で始まる (メモリ最適化のマシンファミリー) | `GceMemoryOptimizedInstance` |
-| それ以外のインスタンス | `GceInstance` |
-| グローバルの転送ルール | `CloudLoadBalancing` (グローバルの転送ルールは Premium Tier だけ) |
-| リージョンの転送ルールで `network_tier` が `STANDARD` | `CloudLoadBalancingStandardTier` |
-| リージョンの転送ルールで、それ以外 | `CloudLoadBalancing` |
-| Cloud SQL の HA で `edition` が `ENTERPRISE_PLUS` | `CloudSqlEnterprisePlusHa`。型が `mode` を決めないので、`mode: "failover"` を書く |
-| Cloud SQL の HA で、それ以外 | `CloudSqlEnterpriseHa` |
-| Cloud SQL の `ZONAL` | `Component`。Cloud SQL の SLA は単一ゾーンのインスタンスを対象から外すので、型はない ([SOURCES.md](../presets/SOURCES.md)) |
-| バックエンドサービス | `Role` (`needs: 1`)。`GceMultiZone` は SLA の主張で、構成の条件を確かめないので使わない。T1 のターゲットグループと同じ |
-| `google_compute_firewall` (有効な受信の許可) | `Firewall` (S2b)。当たる規則のないインスタンスには、ネットワークの暗黙の拒否の `Firewall` (`terraform` なし) |
+| `machine_type` starts with `m1-`, `m2-`, `m3-`, `m4-`, or `x4-` (memory-optimized machine families) | `GceMemoryOptimizedInstance` |
+| Any other instance | `GceInstance` |
+| Global forwarding rule | `CloudLoadBalancing` (a global forwarding rule is Premium Tier only) |
+| Regional forwarding rule with `network_tier` `STANDARD` | `CloudLoadBalancingStandardTier` |
+| Any other regional forwarding rule | `CloudLoadBalancing` |
+| Cloud SQL HA with `edition` `ENTERPRISE_PLUS` | `CloudSqlEnterprisePlusHa`. The type does not decide `mode`, so `mode: "failover"` is written |
+| Any other Cloud SQL HA | `CloudSqlEnterpriseHa` |
+| Cloud SQL `ZONAL` | `Component`. The Cloud SQL SLA excludes single-zone instances, so there is no type ([SOURCES.md](../presets/SOURCES.md)) |
+| Backend service | `Role` (`needs: 1`). `GceMultiZone` is an SLA claim and does not check the configuration's conditions, so it is not used. Same as the T1 target group |
+| `google_compute_firewall` (enabled ingress allow) | `Firewall` (S2b). An instance that no rule matches gets the network's implicit-deny `Firewall` (no `terraform`) |
 
-可用性は `effective_availability_type` を読み、なければ `availability_type` を読みます。前者は、API が返す実際の値です。
+Availability is read from `effective_availability_type`, or from `availability_type` if that is absent. The former is the actual value that the API returns.
 
-### 型の名前の衝突
+### Type name clash
 
-組み込みの型 `aws.Subnet` と `gcp.Subnet` は同じ名前で、1 つのモデルで両方は `import` できませんでした ([presets.md](./presets.md))。T3 では、`gcp.Subnet` を **`gcp.Subnetwork`** に改めます。GCP の API と Terraform のリソースの名前 (`google_compute_subnetwork`) に合わせた名前です。
+The built-in types `aws.Subnet` and `gcp.Subnet` had the same name, so one model could not `import` both ([presets.md](./presets.md)). T3 renames `gcp.Subnet` to **`gcp.Subnetwork`**. This matches the GCP API and the Terraform resource name (`google_compute_subnetwork`).
 
-- **組み込みモジュールどうしで、型の名前は重ならない。** これをテストで確かめます。新しい型を足して重なれば、テストが落ちます。
-- **`import` の別名は足しません。** 名前が重ならなければ、AWS と GCP の両方を持つ state から生成したファイルも、手で書いた AWS のモデルと同じディレクトリに置けます。
-- 生成するファイルは、使うモジュールごとに `import` を 1 行ずつ書きます。`aws` が先です。
+- **No two built-in modules share a type name.** A test checks this. If you add a new type that clashes, the test fails.
+- **No `import` alias is added.** Because names do not clash, a file generated from a state that holds both AWS and GCP can sit in the same directory as a hand-written AWS model.
+- The generated file writes one `import` line per module used, with `aws` first.
 
-### T3 の経路の規則
+### T3 route rules
 
-<!-- constrained-by ./network.md#経路の選び方 -->
+<!-- constrained-by ./network.md#how-routes-are-chosen -->
 
-**インターネットへの既定の経路。** VPC ネットワークごとに、タグのない `0.0.0.0/0` の経路の候補を集めます。
+**Default route to the internet.** For each VPC network, the generator collects the candidate `0.0.0.0/0` routes that have no tags.
 
-- **システムの既定の経路:** `delete_default_routes_on_create` が偽なら、GCP がネットワークを作るときに既定のインターネットゲートウェイへの経路 (優先度 1000) を作ります。state にはありませんが、この属性が根拠です。
-- **`google_compute_route`:** そのネットワークの、`dest_range` が `0.0.0.0/0` で、`tags` が空の経路です。
+- **System default route:** If `delete_default_routes_on_create` is false, GCP creates a route (priority 1000) to the default internet gateway when it creates the network. It is not in the state, but this attribute is the evidence.
+- **`google_compute_route`:** A route of that network whose `dest_range` is `0.0.0.0/0` and whose `tags` are empty.
 
-優先度の値が最も小さい候補が、すべて既定のインターネットゲートウェイ (`next_hop_gateway` が `default-internet-gateway` で終わる) に向かうときだけ、ネットワークは「インターネットへの既定の経路を持つ」とします。ほかの次ホップ (インスタンス、内部 LB、IP、VPN トンネル) が混じれば、既定の経路を持たないとして、`// note:` に残します。T3 はそれらの次ホップを写さないので、インターネットに出られるとは言いません。
+The network counts as "having a default route to the internet" only when every candidate with the lowest priority value goes to the default internet gateway (`next_hop_gateway` ends with `default-internet-gateway`). If another next hop (an instance, an internal LB, an IP, a VPN tunnel) is mixed in, the network counts as having no default route, and a `// note:` remains. T3 does not model those next hops, so it does not claim the internet is reachable.
 
-**サブネットの `routes`。** ネットワークがインターネットへの既定の経路を持ち、サブネットを受け持つ Cloud NAT があれば、`default` にその NAT を書きます。それ以外の場合、`routes` は書きません。Cloud NAT が受け持つサブネットは、次で決めます。
+**`routes` of a subnet.** If the network has a default route to the internet and a Cloud NAT serves the subnet, `default` names that NAT. Otherwise `routes` is not written. The subnets a Cloud NAT serves are decided as follows.
 
-- NAT のルーターと同じネットワークの、同じリージョンのサブネットです。
-- `source_subnetwork_ip_ranges_to_nat` が `ALL_SUBNETWORKS_ALL_IP_RANGES` か `ALL_SUBNETWORKS_ALL_PRIMARY_IP_RANGES` なら、そのすべてのサブネットです。
-- `LIST_OF_SUBNETWORKS` なら、`subnetwork[]` に挙がり、`source_ip_ranges_to_nat` が `ALL_IP_RANGES` か `PRIMARY_IP_RANGE` を含むサブネットです。セカンダリの範囲だけなら、`// note:` に残します。
+- Subnets of the same region and the same network as the NAT's router.
+- If `source_subnetwork_ip_ranges_to_nat` is `ALL_SUBNETWORKS_ALL_IP_RANGES` or `ALL_SUBNETWORKS_ALL_PRIMARY_IP_RANGES`, all of those subnets.
+- If it is `LIST_OF_SUBNETWORKS`, the subnets listed in `subnetwork[]` whose `source_ip_ranges_to_nat` contains `ALL_IP_RANGES` or `PRIMARY_IP_RANGE`. If only secondary ranges are listed, a `// note:` remains.
 
-NAT がサブネットを受け持つのに、ネットワークがインターネットへの既定の経路を持たなければ、`// note:` に残します。
+If a NAT serves a subnet but the network has no default route to the internet, a `// note:` remains.
 
-**外部 IP のあるインスタンス。** インスタンスの `attaches` に `Internet` を加えます。そのインスタンスの外向きの通信は、NAT を通りません。サブネットの `routes` は外部 IP のないインスタンスのためのもので、外部 IP のあるインスタンスは自分の `attaches` から直接 `Internet` に出ます。インターフェースのネットワークがインターネットへの既定の経路を持たなければ、`Internet` に付けず、`// note:` に残します。
+**Instances with an external IP.** `Internet` is added to the instance's `attaches`. The instance's outbound traffic does not go through the NAT. The subnet's `routes` serve the instances without an external IP, and an instance with an external IP exits to `Internet` directly from its own `attaches`. If the interface's network has no default route to the internet, the instance does not attach to `Internet` and a `// note:` remains.
 
-サブネットに外部 IP のあるものとないものが混じっていても、この書き方なら区別できます。直接の道と NAT の道を、サブネットの経路の OR にはしません。OR にすると、NAT しか使えないインスタンスについて、NAT を単一障害点から外してしまいます。
+This form tells apart a subnet that mixes instances with and without an external IP. The direct path and the NAT path are not made an OR in the subnet's route. An OR would take the NAT out of the single points of failure for an instance that can use only the NAT.
 
-外部 IP のあるインスタンスから `Internet` への接続の道は、`Internet` だけで、最小カットセットは空です。リージョンやゾーンの故障は、接続ではなく、インスタンス自身の `in` が表します。接続は端点を含まないからです ([network.md](./network.md#経路が稼働する条件))。インスタンスを `requires` するサービスでは、両方が数えられます。
+The path from an instance with an external IP to `Internet` is `Internet` alone, and the minimal cut set is empty. A region or zone failure is expressed by the instance's own `in`, not by the flow, because a flow does not include its endpoints ([network.md](./network.md#when-a-path-is-up)). A service that `requires` the instance counts both.
 
-**`Internet` の `routes`。** 書きません。GCP には、インターネットからサブネットに入る経路の表がありません。インターネットから届くのは、`Internet` に付いたもの (外部 IP のあるインスタンス、外部のロードバランサー、公開 IP の Cloud SQL) だけです。
+**`routes` of `Internet`.** Not written. GCP has no table of routes from the internet into subnets. Only things attached to `Internet` (instances with an external IP, external load balancers, Cloud SQL with a public IP) are reachable from the internet.
 
-**写さない経路。** `0.0.0.0/0` 以外の宛先の経路と、タグのある経路は、`// note:` に残します。タグのある経路は、タグを持つインスタンスにだけ効くので、サブネットの経路として書けません。
+**Routes not modeled.** Routes whose destination is not `0.0.0.0/0`, and routes with tags, stay in a `// note:`. A tagged route applies only to instances that have the tag, so it cannot be written as a subnet route.
 
-### 参照の解決
+### Resolving references
 
-GCP の provider は、参照を 3 つの形で state に書きます。
+The GCP provider writes references to the state in three forms.
 
-| 形 | 例 | 使う属性の例 |
+| Form | Example | Attributes where it appears |
 |---|---|---|
-| 完全な URL | `https://www.googleapis.com/compute/v1/projects/P/global/networks/shop` | サブネットの `network`、インスタンスのサブネット、インスタンスグループの `instances`、バックエンドの `group` |
-| 相対の ID | `projects/P/global/networks/shop` | Cloud SQL の `private_network` |
-| 名前だけ | `nat-router` | NAT の `router` |
+| Full URL | `https://www.googleapis.com/compute/v1/projects/P/global/networks/shop` | `network` of a subnet, the subnet of an instance, `instances` of an instance group, `group` of a backend |
+| Relative ID | `projects/P/global/networks/shop` | `private_network` of Cloud SQL |
+| Name only | `nat-router` | `router` of a NAT |
 
-- URL は、`https://www.googleapis.com/compute/<バージョン>/` を除いた残りで比べます。リソースは、`id` と、同じように前を除いた `self_link` の両方で引けます。完全な URL と相対の ID は、同じリソースを指します。
-- NAT の `router` は名前だけなので、NAT の `project` と `region` を合わせて、`projects/<project>/regions/<region>/routers/<router>` として引きます。
-- 解決できない参照は、黙って捨てずに `// note:` に残します。黙って捨てると、`drift` が「食い違いなし」と言います。
+- URLs compare by what remains after removing `https://www.googleapis.com/compute/<version>/`. A resource can be looked up by its `id` and by its `self_link` with the same prefix removed. A full URL and a relative ID point at the same resource.
+- The `router` of a NAT is a name only, so it is looked up as `projects/<project>/regions/<region>/routers/<router>`, using the NAT's `project` and `region`.
+- A reference that cannot be resolved is not dropped silently. A `// note:` remains. If it were dropped silently, `drift` would say there is no drift.
 
-試験用の state ([make_gcp_state.py](../prototype/terraform/make_gcp_state.py)) は、3 つの形をすべて使います。provider の文書と schema が、属性ごとの形を決めていないからです。
+The test state ([make_gcp_state.py](../prototype/terraform/make_gcp_state.py)) uses all three forms, because the provider documentation and schema do not fix the form per attribute.
 
-### T3 で写さないもの
+### What T3 does not model
 
-対応表にないリソースは、T1 と同じく `// not modeled:` に並べます。T3 の後に回すものは次のとおりです。
+Resources not in the mapping table are listed under `// not modeled:`, as in T1. These are deferred past T3.
 
-- **HA VPN、Classic VPN、Cloud Interconnect、VPC ネットワークピアリング、Cloud Router の BGP。** T2 の GCP 版で、別の段 (T3b) にします。組み込みの型は `HaVpn` と `ClassicVpn` があります。
-- **リードレプリカ (`master_instance_name` のある Cloud SQL)。** `// note:` に残します。
-- **ネットワークエンドポイントグループ (NEG) のバックエンド、ターゲットプール。** バックエンドのメンバーを決められないので、`// note:` に残します。
-- **マネージドインスタンスグループのインスタンス。** state にないので、ロールのメンバーは空です。`check` は `RoleUnderfilled` のエラーで気づかせます。T1 の Auto Scaling と同じ読みです。インスタンステンプレートからサブネットは分かりますが、ロードバランサーの `attaches` には使いません。テンプレートは、インスタンスがあることを示さないからです。
-- **ファイアウォールのルール。** T3 では範囲の外でした。侵害耐性の S2b で `Firewall` と `guardedBy` に写します ([compromise.md](./compromise.md#s2b-gcp-からの生成))。ファイアウォールポリシー、ターゲットプール、TCP と SSL のプロキシのリソースは、`// not modeled:` に残ります。
+- **HA VPN, Classic VPN, Cloud Interconnect, VPC network peering, BGP of Cloud Router.** This is the GCP version of T2, and it becomes a separate stage (T3b). The built-in types `HaVpn` and `ClassicVpn` exist.
+- **Read replicas (Cloud SQL with `master_instance_name`).** A `// note:` remains.
+- **Backends of network endpoint groups (NEG), target pools.** The backend members cannot be decided, so a `// note:` remains.
+- **Instances of managed instance groups.** They are not in the state, so the role's members are empty. `check` raises the `RoleUnderfilled` error. This is the same reading as Auto Scaling in T1. The subnet is known from the instance template, but it is not used for the `attaches` of a load balancer, because a template does not show that an instance exists.
+- **Firewall rules.** They were out of scope in T3. The compromise-resistance stage S2b models them as `Firewall` and `guardedBy` ([compromise.md](./compromise.md#s2b-generation-from-gcp)). Firewall policies, target pools, and TCP and SSL proxy resources stay under `// not modeled:`.
 
-### T3 の食い違いの検査
+### Drift check in T3
 
-T1 と同じ項目を比べます。`in`、`partOf`、`attaches`、`routes`、ロールのメンバーのゾーンの集合、型です。
+It compares the same fields as T1: `in`, `partOf`, `attaches`, `routes`, the set of zones of a role's members, and the type.
 
-- **型の選び方の食い違いは `DriftKind` です。** T2 の Transit Gateway の Multi-AZ と同じ扱いを、3 つの組に広げます。インスタンス (`GceInstance`、`GceMemoryOptimizedInstance`)、ロードバランサー (`CloudLoadBalancing`、`CloudLoadBalancingStandardTier`)、Cloud SQL の HA (`CloudSqlEnterpriseHa`、`CloudSqlEnterprisePlusHa`) です。宣言の型が state の選ぶ型を継ぎ、組のほかの型を継がなければ、合っているとします。
-- **`scope`、`switchover`、`replication`、`mode` は比べません。** `scope` は型と転送ルールの種類で決まり、ほかの 3 つは利用者が書き換えてよい値です。
-- [試作](../prototype/terraform/gcp_import.py) の state を次のように書き換えて、診断を確かめます。
-
-| state の書き換え | 診断 |
+- **A drift in type choice is `DriftKind`.** The treatment of the Multi-AZ Transit Gateway in T2 extends to three pairs: instances (`GceInstance`, `GceMemoryOptimizedInstance`), load balancers (`CloudLoadBalancing`, `CloudLoadBalancingStandardTier`), and Cloud SQL HA (`CloudSqlEnterpriseHa`, `CloudSqlEnterprisePlusHa`). A declaration is right if its type extends the type the state selects and does not extend the other type of the pair.
+- **`scope`, `switchover`, `replication`, and `mode` are not compared.** `scope` is decided by the type and the kind of forwarding rule, and the other three are values the user may rewrite.
+- Rewrite the state of the [prototype](../prototype/terraform/gcp_import.py) as follows and check the diagnostics.
+| State rewrite | Diagnostic |
 |---|---|
-| `google_compute_instance.bastion` を消す | `DriftMissing` 1 つ |
-| `google_compute_instance.app["a"]` の `machine_type` を `m3-ultramem-32` にする | `DriftKind` 1 つ |
-| `google_sql_database_instance.orders` の `edition` を `ENTERPRISE_PLUS` にする | `DriftKind` 1 つ |
-| `google_sql_database_instance.orders` の可用性を `ZONAL` にする | `DriftKind` 1 つ |
-| `google_compute_forwarding_rule.batch` の `network_tier` を `STANDARD` にする | `DriftKind` 1 つ |
-| NAT の `source_subnetwork_ip_ranges_to_nat` を `ALL_SUBNETWORKS_ALL_IP_RANGES` にする | `DriftMismatch` 1 つ (`SubnetworkWeb` の `routes`) |
-| ネットワークの `delete_default_routes_on_create` を真にする | `DriftMismatch` 2 つ (`SubnetworkApp` の `routes`、`InstanceBastion` の `attaches`) |
-| タグのない `0.0.0.0/0` の経路 (次ホップは IP、優先度 500) を足す | 上と同じ 2 つ |
-| `google_compute_instance_group.app["b"]` の `instances` を空にする | `DriftMismatch` 1 つ (`BackendServiceApp` のメンバーのゾーン) |
-| `google_compute_instance` を 1 つ足す | `DriftUnmodeled` 1 つ |
+| Delete `google_compute_instance.bastion` | One `DriftMissing` |
+| Set the `machine_type` of `google_compute_instance.app["a"]` to `m3-ultramem-32` | One `DriftKind` |
+| Set the `edition` of `google_sql_database_instance.orders` to `ENTERPRISE_PLUS` | One `DriftKind` |
+| Set the availability of `google_sql_database_instance.orders` to `ZONAL` | One `DriftKind` |
+| Set the `network_tier` of `google_compute_forwarding_rule.batch` to `STANDARD` | One `DriftKind` |
+| Set the NAT's `source_subnetwork_ip_ranges_to_nat` to `ALL_SUBNETWORKS_ALL_IP_RANGES` | One `DriftMismatch` (`routes` of `SubnetworkWeb`) |
+| Set the network's `delete_default_routes_on_create` to true | Two `DriftMismatch` (`routes` of `SubnetworkApp`, `attaches` of `InstanceBastion`) |
+| Add an untagged `0.0.0.0/0` route (next hop an IP, priority 500) | The same two as above |
+| Empty the `instances` of `google_compute_instance_group.app["b"]` | One `DriftMismatch` (zones of the members of `BackendServiceApp`) |
+| Add one `google_compute_instance` | One `DriftUnmodeled` |
 
-### T3 の例
+### T3 example
 
-[試作](../prototype/terraform/gcp_import.py) は、[gshop.tf](../prototype/terraform/gshop.tf) の state から生成します。state は、T1 と同じく、GCP のプロジェクトを使わずに作りました。`terraform plan -refresh=false` (provider 7.x、ダミーのアクセストークン) の本物の出力に、[make_gcp_state.py](../prototype/terraform/make_gcp_state.py) が ID と参照を埋めたものです。
+The [prototype](../prototype/terraform/gcp_import.py) generates from the state of [gshop.tf](../prototype/terraform/gshop.tf). As in T1, the state was built without a GCP project. It is the real output of `terraform plan -refresh=false` (provider 7.x, dummy access token), with IDs and references filled in by [make_gcp_state.py](../prototype/terraform/make_gcp_state.py).
 
-生成したモデルに、手で書いた接続と、マネージドグループのメンバーを 1 つ足すと、`check` はエラーなしで通りました。`paths` と最小カットセットは次のとおりです。
+I added hand-written flows and one member of a managed group to the generated model. `check` passed with no errors. The `paths` and minimal cut sets are as follows.
 
-| 接続 | 道 | 最小カットセット |
+| Flow | Path | Minimal cut sets |
 |---|---|---|
-| app (a、外部 IP なし) → 決済 | `SubnetworkApp -> RouterNatNat -> Internet` | {AsiaNortheast1}、{RouterNatNat} |
-| bastion (外部 IP あり) → 決済 | `Internet` | なし |
-| 利用者 → グローバル LB | `Internet` | なし |
+| app (a、外部 IP なし) → 決済 | `SubnetworkApp -> RouterNatNat -> Internet` | {AsiaNortheast1}, {RouterNatNat} |
+| bastion (外部 IP あり) → 決済 | `Internet` | none |
+| 利用者 → グローバル LB | `Internet` | none |
 | グローバル LB → app (a) | `SubnetworkApp` | {AsiaNortheast1} |
 | app (a) → DB スタンバイ | `SubnetworkApp -> local(NetworkShop) -> NetworkShop` | {AsiaNortheast1} |
-| app (a) → 公開 IP の Cloud SQL | `SubnetworkApp -> RouterNatNat -> Internet` | {AsiaNortheast1}、{RouterNatNat} |
+| app (a) → 公開 IP の Cloud SQL | `SubnetworkApp -> RouterNatNat -> Internet` | {AsiaNortheast1}, {RouterNatNat} |
 | app (a) → 内部 LB | `SubnetworkApp` | {AsiaNortheast1} |
 
-- 外部 IP のない app は、Cloud NAT を単一障害点として持ちます。bastion は NAT を通りません。
-- タグ `proxy` の経路は `// note:` に残り、どの道にも現れません。
-- マネージドグループのロール `RegionBackendServiceBatch` は、手でメンバーを足すまで `RoleUnderfilled` のエラーです。
+- The app without an external IP has the Cloud NAT as a single point of failure. The bastion does not go through the NAT.
+- The route with tag `proxy` stays in a `// note:` and appears in no path.
+- The role `RegionBackendServiceBatch` of the managed group gives a `RoleUnderfilled` error until you add members by hand.
 
-### 骨組みへの波及
+### Effect on the base
 
-T1 と T2 の生成と `drift` は、AWS だけを前提にした所があります。T3 で次のように広げます。AWS の state の生成結果と `drift` の出力は、1 バイトも変えません。
+Some places in the T1 and T2 generation and `drift` assumed AWS only. T3 widens them as follows. The generated output and the `drift` output for an AWS state do not change by one byte.
 
-- **組み込みの型は、自分のモジュールを持ちます。** `import` の行は、モジュールごとに 1 行です。
-- **ゾーンのリージョン。** AWS ではリソースの `region` から取ります。GCP では、ゾーンの名前から取ります。
-- **`in` のない宣言。** VPC ネットワークとグローバルのロードバランサーは `in` を書きません。`drift` は、`in` がないことも値として比べます。
-- **参照の解決。** `id` に加えて、前を除いた `self_link` でも引きます。AWS の ID は `https://` で始まらないので、引き方は変わりません。
-- **型の組。** `DriftKind` を読む Multi-AZ の組を、2 つ以上の型の組に広げます。
+- **A built-in type has its own module.** The `import` lines are one per module.
+- **The region of a zone.** On AWS it comes from the resource's `region`. On GCP it comes from the zone name.
+- **Declarations without `in`.** A VPC network and a global load balancer write no `in`. `drift` compares the absence of `in` as a value too.
+- **Resolving references.** Lookup uses `id`, and also `self_link` with the prefix removed. AWS IDs do not start with `https://`, so their lookup does not change.
+- **Type groups.** The Multi-AZ pair that `DriftKind` reads widens to groups of two or more types.
 
-### T3 で解釈した点
+### Interpretations in T3
 
 <!-- constrained-by #t3-gcp -->
-<!-- constrained-by #t1-で解釈した点 -->
+<!-- constrained-by #interpretations-in-t1 -->
 
-この文書が定めていなかったり、試作と食い違ったりした点を、T3 の実装で次のように読みました。迷ったところは、証明できるものが少ない読みにしました。T1 と T2 の解釈は、ここに書かない限り、そのままです。「T3 の食い違いの検査」の表の 10 の書き換えは、実装で動かして、診断の数と宣言も書いたとおりになりました。「T3 の例」の表の道と最小カットセットも、サンプルで同じになりました。
+This document left some points open, or the prototype differed on them. The T3 implementation reads them as below. Where in doubt, it takes the reading that proves less. The T1 and T2 interpretations stay as they are unless written here. The 10 rewrites in the "Drift check in T3" table were run in the implementation, and the number of diagnostics and the declarations matched what is written. The paths and minimal cut sets in the "T3 example" table also matched in the sample.
 
-**入力**
+**Input**
 
-- 数値の属性のうち、整数だけを読みます。経路の `priority` に要るためです。T1 の「数値は読まない」は、整数でない数値と `null` についてだけ残ります。AWS の規則は数値を読まないので、AWS の生成結果は変わりません。
-- `priority` のない経路は、provider の既定の 1000 とします。`delete_default_routes_on_create` がない、または偽のネットワークは、システムの既定の経路を持つとします。provider の既定の値です。
-- 既定のインターネットゲートウェイは、`next_hop_gateway` が `default-internet-gateway` そのものか、`/default-internet-gateway` で終わる URL のときです。
-- ゾーンのリージョンは、名前の末尾の `-` と小文字 1 字を除いたものです。末尾がその形でないゾーンは、リージョンが決まらないので、属性のない state と同じくエラーにします (終了コード 1、標準出力は空)。
-- `machine_type` は、`/` のあとの最後の部分で判定します。provider は名前で書きますが、URL で書かれても同じ型になるようにするためです。
-- `load_balancing_scheme` のない転送ルールは、provider の既定の `EXTERNAL` とします。
-- Cloud SQL の可用性 (`effective_availability_type` と `availability_type`) がどちらもなければ、`ZONAL` と同じに扱います。冗長を主張しない側です。`ipv4_enabled` は、真のときだけ `Internet` に付けます。
-- ネットワークインターフェースに `network` がなければ、サブネットの `network` を使います。
+- Of numeric attributes, only integers are read, because the route `priority` needs them. The T1 rule "numbers are not read" remains only for non-integer numbers and `null`. The AWS rules read no numbers, so the AWS generated output does not change.
+- A route without `priority` gets the provider default, 1000. A network without `delete_default_routes_on_create`, or with it false, counts as having the system default route. This is the provider default.
+- The default internet gateway is a `next_hop_gateway` that is `default-internet-gateway` itself, or a URL that ends with `/default-internet-gateway`.
+- The region of a zone is the name minus the trailing `-` and one lowercase letter. A zone whose name does not end that way has no decidable region. It is an error, like a state with a missing attribute (exit code 1, empty standard output).
+- `machine_type` is judged by the last part after `/`. The provider writes a name, but this gives the same type even if a URL is written.
+- A forwarding rule without `load_balancing_scheme` gets the provider default, `EXTERNAL`.
+- If Cloud SQL has neither `effective_availability_type` nor `availability_type`, it is treated like `ZONAL`, the side that claims no redundancy. `ipv4_enabled` attaches to `Internet` only when true.
+- If a network interface has no `network`, the subnet's `network` is used.
 
-**参照の解決**
+**Resolving references**
 
-- `id` と `self_link` の両方を、前の `https://www.googleapis.com/compute/<バージョン>/` を除いて引きます。AWS の ID も同じ表で引きますが、前が付かないので、引き方は変わりません。同じ値を 2 つのリソースが持てば、state で先のものです。
-- 解決できない参照の `// note:` は、AWS と同じ形 (`<リソース>: <属性> <参照> is not in the state`) です。別の型のリソースを指すときは、`which is not an <型>` に、許す型を ` or ` でつないで書きます。
-- 試作は、多くの参照を、解決できなければ黙って捨てます。インスタンスのサブネット、Cloud SQL の `private_network`、NAT の `subnetwork[]`、URL マップのサービス、インスタンスグループの `instances` などです。この文書に合わせて、どれも `// note:` に残します。ネットワークが state にない経路も、`// note:` に残します (試作は読みません)。
-- 1 か所で解決した参照を、別の規則がもう一度引くとき (NAT のルーターのネットワークをサブネットの規則で引く、など) は、2 つ目の `// note:` を書きません。同じ原因の note を重ねないためです。
+- Both `id` and `self_link` are looked up with the leading `https://www.googleapis.com/compute/<version>/` removed. AWS IDs use the same table, but they have no prefix, so their lookup does not change. If two resources hold the same value, the earlier one in the state wins.
+- The `// note:` for an unresolved reference has the same form as AWS (`<resource>: <attribute> <reference> is not in the state`). When it points at a resource of another type, it says `which is not an <type>`, with the allowed types joined by ` or `.
+- The prototype silently drops many references that it cannot resolve: the subnet of an instance, `private_network` of Cloud SQL, `subnetwork[]` of a NAT, the service of a URL map, `instances` of an instance group, and others. To match this document, all of them now leave a `// note:`. A route whose network is not in the state also leaves a `// note:` (the prototype does not read it).
+- When a reference resolved in one place is looked up again by another rule (for example, looking up the NAT router's network in the subnet rule), the second lookup writes no second `// note:`. Notes with the same cause do not stack.
 
-**生成の出力**
+**Generation output**
 
-- 名前は、型から `google_compute_` を、なければ `google_` を除いて作ります。`google_compute_router_nat.nat` は `RouterNatNat`、`google_sql_database_instance.orders` は `SqlDatabaseInstanceOrders` です。試作と同じです。
-- `gcp` の組み込みの型の名前は、state に `google_` のリソースがあるときだけ、使い切ったものとして扱います。いつも扱うと、`aws_vpc.network` の宣言の名前が `VpcNetwork` から `VpcNetwork2` に変わり、AWS の生成結果が変わるためです。
-- 宣言の順は、AWS の型のあとに、VPC ネットワーク、サブネット、Cloud NAT、バックエンドサービス (グローバル、リージョンの順)、インスタンス、転送ルール (グローバル、リージョンの順)、Cloud SQL です。試作と同じ順です。
-- `// note:` の順も試作と同じです。規則の順に書き、バックエンドサービスのメンバーについての note (マネージドグループ、インスタンスグループでないバックエンド、state にないインスタンス) は、全部の note のあとです。ネットワークが state にない経路の note は、先頭です。Cloud SQL の HA では、切り替えの note がメンバーのゾーンの note より先です (RDS とは逆で、試作の順です)。
-- 項目の順は、グローバルのロードバランサーが `label`、`scope`、`attaches`、`terraform`、Cloud SQL の HA のロールが `needs`、`mode`、`switchover`、`replication` です。
-- `scope: "global"` は、この文書のとおりグローバルの転送ルールに書きます。試作は書きません。試作との比較は、`cidr` と同じく `scope` を除きます。
-- グローバルの転送ルールは、`network_tier` によらず `CloudLoadBalancing` です。試作は `STANDARD` なら `CloudLoadBalancingStandardTier` にしますが、この文書の型の表に従いました。
-- ルーターが state にない Cloud NAT も、宣言を作ります。`in` は NAT 自身の `region` (ルーターを引くのに使うリージョンと同じ)、`attaches` は `Internet` だけです。どのサブネットも受け持たず、`// note:` が理由を言います。試作は宣言を作りません。宣言がなければ、`drift` はその NAT を比べられず、`DriftUnmodeled` にもできないためです。
-- `source_subnetwork_ip_ranges_to_nat` が 3 つの値のどれでもない NAT は、どのサブネットも受け持たないとして、`// note:` に残します。
-- サブネットを名前に持たないネットワークインターフェース、`subnetwork` を持たない内部の転送ルール、バックエンドサービスもターゲットも持たない転送ルール、ネットワークが state にない外部 IP は、それぞれ `// note:` に残します。
-- 中身のない `attaches` は書きません (試作は `attaches: []` と書きます)。
-- ネットワークにインターネットへの既定の経路の候補が 1 つもない (`delete_default_routes_on_create` が真で、経路もない) ときは、ネットワーク自身には `// note:` を書きません。試作と同じです。それで経路を失うサブネットとインスタンスの note が、理由を言います。
-- マネージドインスタンスグループの `// note:` は、それを使うバックエンドサービスの note として書きます。どのバックエンドサービスにも使われないマネージドグループは、何も書きません。メンバーのないロールがないので、気づかせるものがないためです。
-- リードレプリカは、`// note:` だけで宣言を作らず、`DriftUnmodeled` の対象にもしません。T2 の「写さないもの」と同じ扱いです。
+- A name is built from the type with `google_compute_` removed, or `google_` if that is absent. `google_compute_router_nat.nat` becomes `RouterNatNat`, and `google_sql_database_instance.orders` becomes `SqlDatabaseInstanceOrders`. This matches the prototype.
+- The names of the `gcp` built-in types count as taken only when the state has a `google_` resource. If they always counted, the declaration name of `aws_vpc.network` would change from `VpcNetwork` to `VpcNetwork2`, and the AWS generated output would change.
+- The declaration order is the AWS types, then VPC network, subnet, Cloud NAT, backend service (global, then regional), instance, forwarding rule (global, then regional), Cloud SQL. This matches the prototype.
+- The order of `// note:` lines also matches the prototype. They follow the order of the rules. Notes about backend service members (a managed group, a backend that is not an instance group, an instance not in the state) come after all other notes. The note for a route whose network is not in the state comes first. For Cloud SQL HA, the failover note comes before the member zone note (the reverse of RDS, and the prototype's order).
+- Field order is `label`, `scope`, `attaches`, `terraform` for a global load balancer, and `needs`, `mode`, `switchover`, `replication` for a Cloud SQL HA role.
+- `scope: "global"` is written on a global forwarding rule, as this document says. The prototype does not write it. The comparison with the prototype leaves out `scope`, as it does `cidr`.
+- A global forwarding rule is `CloudLoadBalancing` whatever its `network_tier`. The prototype makes it `CloudLoadBalancingStandardTier` for `STANDARD`, but I followed this document's type table.
+- A Cloud NAT whose router is not in the state still creates a declaration. Its `in` is the NAT's own `region` (the same region used to look up the router), and `attaches` is `Internet` only. It serves no subnet, and a `// note:` gives the reason. The prototype creates no declaration. Without a declaration, `drift` could neither compare that NAT nor report it as `DriftUnmodeled`.
+- A NAT whose `source_subnetwork_ip_ranges_to_nat` is none of the three values serves no subnet, and a `// note:` remains.
+- A network interface that has no subnet name, an internal forwarding rule without `subnetwork`, a forwarding rule with neither a backend service nor a target, and an external IP whose network is not in the state each leave a `// note:`.
+- An empty `attaches` is not written (the prototype writes `attaches: []`).
+- If a network has no candidate default route to the internet at all (`delete_default_routes_on_create` is true and there is no route), the network itself gets no `// note:`. This matches the prototype. The notes for the subnets and instances that lose routes give the reason.
+- The `// note:` for a managed instance group is written as a note of the backend service that uses it. A managed group that no backend service uses writes nothing, because there is no role without members, so there is nothing to point out.
+- A read replica leaves only a `// note:`, creates no declaration, and is not covered by `DriftUnmodeled`. This is the same treatment as "What is not modeled" in T2.
 
-**食い違いの検査**
+**Drift check**
 
-- **`Internet` への接続:** T1 は「アドレスのない宣言への参照は比べない」として、`Internet` を比べませんでした。この表の「`InstanceBastion` の `attaches`」は、`Internet` を比べないと出ません。そこで、GCP の宣言 (Cloud NAT、インスタンス、転送ルール、Cloud SQL) に限って、`Internet` に付くかどうかを比べます。モデルの `Internet` は、`terraform` を持たない `Internet` という名前のネットワークです。生成したファイルがそう書きます。名前を変えると、GCP の宣言は `Internet` に付かないものとして比べられます。AWS の宣言は、これまでどおり比べません。メッセージは、`attaches` の並びの末尾に `Internet` を足して書きます。
-- **バックエンドサービスのメンバーのゾーン:** T1 は、アドレスのないメンバー (RDS のメンバー) のゾーンだけを比べ、`fulfils` を比べませんでした。この表の「`instance_group.app["b"]` の `instances` を空にする」は、それでは出ません。バックエンドサービスについてだけ、`terraform` を持つメンバー (インスタンス) のゾーンの集合を、state のインスタンスグループが示すインスタンスのゾーンの集合と比べます。モデルの側のゾーンは、モデルのメンバーの `in` です。`terraform` を持たないメンバー (マネージドグループに手で足したもの) は比べません。比べると、手でメンバーを足したサンプルが食い違いになるためです。state にないメンバーと、モデルが書かないインスタンスは、T1 と同じく除いて比べます。T1 のターゲットグループは、これまでどおり比べません。
-- **型の組:** 「宣言の型が state の選ぶ型を継ぎ、組のほかの型を継がなければ合っている」を文字どおり読むと、型の組のどれも継がない宣言 (根の `Component` で書いた Transit Gateway) が、state が `TransitGateway` を選ぶときに `DriftKind` になります。T2 の実装はこれを食い違いにしておらず、T1 も「`Ec2Instance` を `Component` に書き換えても食い違いにしない」としています。「AWS の `drift` の出力は 1 バイトも変えない」と合わせるため、組のどれも継がない宣言は、state が組の既定の型 (属性が何も主張しないときに選ぶ型: `TransitGateway`、`GceInstance`、`CloudLoadBalancing`、`CloudSqlEnterpriseHa`) を選ぶときだけ合っているとしました。既定でない型を state が選べば、`DriftKind` です。
-- `DriftKind` のメッセージは、組の型を、既定でない型を先にした順に見て、「継ぐのに state が選ばない」か「継がないのに state が選ぶ」最初の型を挙げます。T2 の Transit Gateway のメッセージは、この順で前と同じになります。
-- `in` は集合で比べるので、`in` のない VPC ネットワークとグローバルのロードバランサーに `in` を足すと、`in: model [...], state []` の食い違いです。
-- `bounds:` の行は変えていません。比べる項目に `Internet` とバックエンドサービスのメンバーが加わりましたが、行を変えると AWS の `drift` の出力が変わるためです。
-- 「可用性を `ZONAL` にする」書き換えは、`effective_availability_type` と `availability_type` の両方を変えます。前者を先に読むからです。
-- 「タグのない `0.0.0.0/0` の経路 (次ホップは IP、優先度 500)」は、優先度を読まなくても、システムの経路 (1000) と同じ優先度になるので同じ診断が出ます。優先度を読むことは、優先度 1500 の同じ経路を足しても食い違いにならないことで確かめます。
+- **Link to `Internet`:** T1 did not compare `Internet`, on the rule "references to declarations without an address are not compared". But "`attaches` of `InstanceBastion`" in this table does not appear unless `Internet` is compared. So, only for GCP declarations (Cloud NAT, instance, forwarding rule, Cloud SQL), the check compares whether they attach to `Internet`. The model's `Internet` is the network named `Internet` that has no `terraform`. The generated file writes it so. If you rename it, GCP declarations are compared as not attached to `Internet`. AWS declarations are still not compared. The message appends `Internet` at the end of the `attaches` list.
+- **Zones of backend service members:** T1 compared only the zones of members with no address (RDS members) and did not compare `fulfils`. The row "empty the `instances` of `instance_group.app["b"]`" would not appear that way. Only for backend services, the check compares the set of zones of members that have `terraform` (instances) with the set of zones of the instances the state's instance groups show. The model side's zones are the `in` of the model's members. Members without `terraform` (those added by hand to a managed group) are not compared, because comparing them would make the sample with hand-added members a drift. Members not in the state, and instances the model does not write, are left out of the comparison, as in T1. The T1 target group is still not compared.
+- **Type groups:** Read literally, "a declaration is right if its type extends the type the state selects and does not extend the other type of the group" makes a declaration that extends none of the group (a Transit Gateway written as the root `Component`) a `DriftKind` when the state selects `TransitGateway`. The T2 implementation does not treat this as drift, and T1 says "rewriting `Ec2Instance` as `Component` is not drift". To fit "the AWS `drift` output does not change by one byte", a declaration that extends none of the group counts as right only when the state selects the group's default type (the type chosen when the attributes claim nothing: `TransitGateway`, `GceInstance`, `CloudLoadBalancing`, `CloudSqlEnterpriseHa`). If the state selects a non-default type, it is `DriftKind`.
+- The `DriftKind` message looks through the group's types, non-default type first, and names the first type that the declaration extends but the state does not select, or that it does not extend but the state selects. For the T2 Transit Gateway, the message stays the same as before in this order.
+- `in` is compared as a set, so adding `in` to a VPC network or a global load balancer, which have none, is a drift of the form `in: model [...], state []`.
+- The `bounds:` line is unchanged. The compared fields now include `Internet` and the backend service members, but changing the line would change the AWS `drift` output.
+- The "set availability to `ZONAL`" rewrite changes both `effective_availability_type` and `availability_type`, because the former is read first.
+- The "untagged `0.0.0.0/0` route (next hop an IP, priority 500)" gives the same diagnostics even if priority were not read, because it ties with the system route (1000). Reading priority is checked another way: adding the same route with priority 1500 is not drift.
 
-**サンプルとテスト**
+**Samples and tests**
 
-- [samples/terraform-gcp](../samples/terraform-gcp/) は、生成したファイルと `intent.infra` の 2 つで 1 つのモデルです。決済の端点は `scope: "external"` の外部のコンポーネントです。マネージドグループのロールのメンバーは、ゾーン a に置き、サブネット `app` に付けた `BatchA` を手で書きました。`check` はエラーも警告もなく通ります。
-- 接続の `label` は、「T3 の例」の表の 1 列目と同じにしました。テストは表を読み、`label` で接続を引いて、道と最小カットセットを比べます。
-- 試作の出力との比較は、T2 と同じ項目で行い、`scope` を除きます。`// note:` は、順も含めて試作と同じです。`scripts/gen-oracle.sh` は `gcp_import.py` を `-I` で動かします。同じディレクトリから何も読まないためです。
+- [samples/terraform-gcp](../samples/terraform-gcp/) is one model made of the generated file and `intent.infra`. The payment endpoint is an external component with `scope: "external"`. For the role of the managed group, I wrote by hand a `BatchA` as a member, placed in zone a and attached to the subnet `app`. `check` passes with no errors or warnings.
+- The `label` of a flow matches the first column of the "T3 example" table. The test reads the table, looks up each flow by `label`, and compares the paths and minimal cut sets.
+- The comparison with the prototype output uses the same fields as T2, without `scope`. The `// note:` lines are the same as the prototype, order included. `scripts/gen-oracle.sh` runs `gcp_import.py` with `-I`, because it reads nothing from the same directory.
 
-## 入口と転送先
+## Entry and forwarding targets
 
-<!-- constrained-by ./compromise.md#s2a-aws-からの生成 -->
-<!-- constrained-by ./compromise.md#s2b-gcp-からの生成 -->
-<!-- constrained-by ./terraform-flow.md#置き方 -->
+<!-- constrained-by ./compromise.md#s2a-generation-from-aws -->
+<!-- constrained-by ./compromise.md#s2b-generation-from-gcp -->
+<!-- constrained-by ./terraform-flow.md#layout -->
 
-**問題:** S2a と S2b で、ロードバランサーは転送先のロールを `forwardsTo` に持ちます。`forwardsTo` は侵害の道だけに使う項目で、可用性の計算は読みません。このため、生成したロードバランサーは、転送先が全部止まっても止まりません。12 の構成で試したところ ([patterns/README.md](../prototype/terraform/patterns/README.md))、ロードバランサーを使う構成のすべてで、手で `requires` を書かないと判定が実際より強く出ました。たとえば `gcp-global-lb-2region` では、データベースのある東京リージョンを失っても `survives(Shop, LoseTokyo)` が `met` になります。手で書いた構成は、どれも同じ形で直していました。ロードバランサーを `override` して `requires` に転送先を足し、サービスが依存するためのロールを 1 つ足して、それを `fulfils` に書く形です。
+**Problem:** In S2a and S2b, a load balancer holds its forwarding target roles in `forwardsTo`. `forwardsTo` is used only for compromise paths, and the availability calculation does not read it. So a generated load balancer does not stop when all its targets stop. In an experiment with 12 configurations ([patterns/README.md](../prototype/terraform/patterns/README.md)), every configuration that used a load balancer gave a verdict stronger than reality unless `requires` was written by hand. For example, in `gcp-global-lb-2region`, `survives(Shop, LoseTokyo)` is `met` even when the Tokyo region, which holds the database, is lost. The hand-written configurations all fixed it the same way: `override` the load balancer, add the targets to `requires`, add one role for the service to depend on, and write that role in `fulfils`.
 
-**規則:** `forwardsTo` を持つロードバランサー (`aws_lb`、`google_compute_forwarding_rule`、`google_compute_global_forwarding_rule`。モジュールの中のものも含む) の宣言に、次の 2 つを足します。
+**Rule:** Add these two things to the declaration of every load balancer that has `forwardsTo` (`aws_lb`, `google_compute_forwarding_rule`, `google_compute_global_forwarding_rule`, including those inside modules).
 
-| 足すもの | 書き方 |
+| Addition | How it is written |
 |---|---|
-| 転送先への依存 | `requires` に、`forwardsTo` と同じロールを同じ順で書く。項目は `forwardsTo`、`keepsSource`、`passthrough` の後、`fulfils` の前 |
-| 入口のロール | 宣言のすぐ後の行に `const <名前>Entry: Role = { label: "<アドレス> (entry)", needs: 1 }`。ロードバランサーの `fulfils` の末尾にこのロールを足す。`fulfils` がなければ、`terraform` の前に `fulfils: [<名前>Entry]` を書く。名前が重なれば、ほかの宣言と同じく末尾に番号を付ける |
+| Dependency on the targets | In `requires`, write the same roles as `forwardsTo`, in the same order. The field comes after `forwardsTo`, `keepsSource`, and `passthrough`, and before `fulfils` |
+| Entry role | On the line right after the declaration: `const <name>Entry: Role = { label: "<address> (entry)", needs: 1 }`. Append this role to the load balancer's `fulfils`. If there is no `fulfils`, write `fulfils: [<name>Entry]` before `terraform`. A name clash gets a trailing number, as with other declarations |
 
-サービスは、入口のロールに依存します。
+The service depends on the entry role.
 
 ```ts
 // intent.infra
 const Shop: Service = { label: "shop", slo: 99.95, requires: [UserIn, GlobalForwardingRuleWebEntry] }
 ```
 
-- **転送先が複数:** URL マップやリスナーの規則で、ホストやパスごとに転送先を分けるロードバランサーです。どの要求がどの転送先に行くかは、サービスの側の事情で、state からは分かりません。生成器はすべての転送先を `requires` に書きます。判定は弱い側に倒れ、実際より強くは出ません。その旨の `// note: <アドレス>: ...` を、ほかのすべての `// note:` の後、`// not modeled:` の前に書きます。一部の転送先だけに依存させたいときは、`intent.infra` で `override` します。
-- **入口のロールを作る理由:** サービスの `requires` は、ロールと接続だけを受けます。ロードバランサーは部品なので、サービスが直接は依存できません。入口のロールがないと、手で書く側は、依存するためだけにロードバランサーを `override` することになります。`override` は宣言を丸ごと書き直すので、生成し直すたびに、写した値の変化を手で追うことになります。
-- **依存を部品に置く理由:** ロールに `requires` を置く形 (`<名前>Entry: Role = { needs: 1, requires: [...] }`) も考えました。こちらは採りません。ロードバランサーを `override` して `fulfils: [primary(Web)]` のような手書きのロールに入れたとき、そのロールは転送先に依存しなくなるためです (`aws-multiregion-dr` がこの形です)。部品に置けば、部品がどのロールを果たしても、転送先への依存が付いて回ります。
-- **Cloudflare のゾーン:** 対象にしません。ゾーンの `forwardsTo` は、DNS の記録とロードバランサーのロールです。それらのロールは、すでにゾーンの入口のロールに `requires` を持ちます ([cloudflare.md](./cloudflare.md#c2-terraform-からの生成))。Cloudflare の後ろの AWS や GCP のロードバランサーは、この規則で転送先に依存します。Cloudflare のロールの依存は、その部品を通して付きます。
-- **`override` との関係:** ロードバランサーを `override` するなら、生成した `requires` と `fulfils: [<名前>Entry]` も書き写します。書き写さないと、入口のロールのメンバーがなくなり、`check` が `RoleUnderfilled` で止まります。黙って判定が強く出るより、止まる方を選びました。
-- **`drift`:** 変わりません。`requires` と `fulfils` は、[食い違いの検査](#食い違いの検査)で比べない項目です。入口のロールは `terraform` を持たないので、比べる宣言になりません。
-- **残る限界:** サービスが接続 (`UserIn: Flow = { from: Internet, to: <ロードバランサー> }`) だけに依存し、入口のロールに依存しないと、判定は今も強く出ます。接続の可用性は、経路の上の部品が止まるかどうかだけを見て、その部品の `requires` を見ないためです。この意味は言語の全体に関わるので、この段では変えません。
+- **Multiple targets:** A load balancer that splits targets by host or path with URL map or listener rules. Which request goes to which target is a matter on the service's side, and the state does not show it. The generator writes all targets in `requires`. The verdict leans to the weaker side and never comes out stronger than reality. It writes a `// note: <address>: ...` for this, after all other `// note:` lines and before `// not modeled:`. To depend on only some of the targets, `override` it in `intent.infra`.
+- **Why create an entry role:** A service's `requires` accepts only roles and flows. A load balancer is a component, so a service cannot depend on it directly. Without an entry role, the hand-writing side would have to `override` the load balancer just to depend on it. `override` rewrites the whole declaration, so every regeneration would force you to track changes in the copied values by hand.
+- **Why put the dependency on the component:** I also considered putting `requires` on the role (`<name>Entry: Role = { needs: 1, requires: [...] }`). I did not take it. If you `override` the load balancer and put it in a hand-written role such as `fulfils: [primary(Web)]`, that role would no longer depend on the targets (`aws-multiregion-dr` has this shape). On the component, the dependency on the targets follows whichever role the component fulfils.
+- **Cloudflare zones:** Not covered. The `forwardsTo` of a zone holds the DNS records and the load balancer roles. Those roles already `requires` the zone's entry role ([cloudflare.md](./cloudflare.md#c2-generation-from-terraform)). AWS and GCP load balancers behind Cloudflare depend on their targets through this rule. The dependency of a Cloudflare role attaches through that component.
+- **Relation to `override`:** If you `override` a load balancer, copy the generated `requires` and `fulfils: [<name>Entry]` too. Without them, the entry role has no members, and `check` stops with `RoleUnderfilled`. I chose stopping over a verdict that silently comes out stronger.
+- **`drift`:** Unchanged. `requires` and `fulfils` are fields that the [drift check](#drift-check) does not compare. The entry role has no `terraform`, so it is not a declaration to compare.
+- **Remaining limit:** If the service depends only on a flow (`UserIn: Flow = { from: Internet, to: <load balancer> }`) and not on the entry role, the verdict still comes out stronger than reality. A flow's availability looks only at whether the components on the path stop, and does not look at their `requires`. This meaning affects the whole language, so this stage does not change it.
 
-## 段階
+## Stages
 
-1. **T1 (実装済み):** 上の対応表、`import terraform`、`drift`、`terraform` の項目、文字列のエスケープ。
-2. **T2 ハイブリッド接続と VPC 間 (実装済み):** [上の節](#t2-ハイブリッド接続と-vpc-間)。VPN ゲートウェイ、Site-to-Site VPN、Direct Connect、VPC ピアリング、Transit Gateway と、宛先の CIDR をネットワークに対応させる規則、項目 `cidr`。Transit Gateway で終わる VPN と専用線、Transit Gateway の独自の経路表は、T2 の後に回します。
-3. **T3 GCP (実装済み):** [上の節](#t3-gcp)。VPC ネットワーク、サブネット、Cloud NAT、インスタンス、バックエンドサービス、ロードバランサー、Cloud SQL。
-4. **入口と転送先 (P21、実装済み):** [上の節](#入口と転送先)。ロードバランサーと転送ルールの `requires` と入口のロール。T1 から T3 のどれにも重ねて当たります。
-5. **T3b GCP のハイブリッド接続:** HA VPN、Classic VPN、Cloud Interconnect、VPC ネットワークピアリング、Cloud Router の BGP。
-6. **T4 `plan` の読み込み:** 式を評価せずに参照を確定できる場合 (添字のない参照、`count.index` と `each.key` だけの添字) に限って、適用前の構成も読みます。確定できない参照はエラーにします。
+1. **T1 (implemented):** The mapping table above, `import terraform`, `drift`, the `terraform` field, and string escapes.
+2. **T2 hybrid connections and VPC-to-VPC (implemented):** [The section above](#t2-hybrid-connections-and-vpc-to-vpc). VPN gateway, Site-to-Site VPN, Direct Connect, VPC peering, Transit Gateway, the rule that maps a destination CIDR to a network, and the `cidr` field. A VPN that ends at a Transit Gateway, dedicated lines, and the Transit Gateway's own route tables come after T2.
+3. **T3 GCP (implemented):** [The section above](#t3-gcp). VPC network, subnet, Cloud NAT, instance, backend service, load balancer, Cloud SQL.
+4. **Entry and forwarding targets (P21, implemented):** [The section above](#entry-and-forwarding-targets). `requires` and the entry role for load balancers and forwarding rules. It applies on top of any of T1 to T3.
+5. **T3b GCP hybrid connections:** HA VPN, Classic VPN, Cloud Interconnect, VPC network peering, BGP of Cloud Router.
+6. **T4 reading a `plan`:** Also read the pre-apply configuration, but only where references can be fixed without evaluating expressions (references with no index, and indexes that are only `count.index` and `each.key`). References that cannot be fixed are errors.
 
-Cloudflare のリソース (`cloudflare_*`) の生成と食い違いの検査は、[cloudflare.md](./cloudflare.md#c2-terraform-からの生成) が定めます (C2、実装済み)。生成するファイルの `import` の行は、`aws`、`gcp`、`cloudflare` の順です。
+[cloudflare.md](./cloudflare.md#c2-generation-from-terraform) defines the generation and drift check for Cloudflare resources (`cloudflare_*`) (C2, implemented). The `import` lines of a generated file go in the order `aws`, `gcp`, `cloudflare`.
 
-## 範囲に入れないもの
+## Out of scope
 
-- HCL の読み込みと式の評価。Terraform 自身が評価した state を読みます。
-- Auto Scaling グループのインスタンス、ECS のタスクなど、state にない実行時の実体。
-- セキュリティグループ、ネットワーク ACL ([network.md](./network.md#範囲に入れないもの) と同じ)。
-- 生成し直したときの、手の変更との行単位のマージ。手の変更は `intent.infra` に置き、`generated.infra` は丸ごと書き直します ([terraform-flow.md](./terraform-flow.md#置き方))。
+- Reading HCL and evaluating expressions. The tool reads the state that Terraform evaluated itself.
+- Runtime entities that are not in the state, such as Auto Scaling group instances and ECS tasks.
+- Security groups and network ACLs (same as [network.md](./network.md#out-of-scope)).
+- A line-by-line merge with hand edits when regenerating. Put hand edits in `intent.infra` and rewrite `generated.infra` whole ([terraform-flow.md](./terraform-flow.md#layout)).

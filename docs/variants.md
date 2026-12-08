@@ -1,31 +1,31 @@
-# モデルの変種
+# Model variants
 
 <!-- constrained-by ./import.md -->
-<!-- constrained-by ./lsp.md#モデルの範囲 -->
-<!-- derived-from ./roadmap.md#p14-モデルの境界と変種の共有 -->
+<!-- constrained-by ./lsp.md#model-scope -->
+<!-- derived-from ./roadmap.md#p14-model-boundaries-and-sharing-between-variants -->
 
-この文書は、あるモデルをもとにして、宣言の差し替えと削除と追加だけを書いた別のモデル (変種) を作る仕組みを定めます。今は、変種を作るには、もとのファイルを丸ごと写して書き換えるしかありません。`samples/checkout/` と `samples/failover/` の変種は、宣言の大半がもとのファイルの写しです。
+This document defines a mechanism that builds a model (a variant) from another model by writing only replaced, deleted, and added declarations. Today the only way to make a variant is to copy the base file whole and edit it. The variants in `samples/checkout/` and `samples/failover/` are mostly copies of the base file's declarations.
 
-## 変種が要る書き換え
+## Rewrites that variants need
 
-今のサンプルの変種を、もとのモデルと宣言の単位で比べた結果です。
+This compares today's sample variants with their base models, by declaration.
 
-| 変種 | もと | 同じ | 書き換え | 削除 | 追加 |
+| Variant | Base | Same | Rewritten | Deleted | Added |
 |---|---|---|---|---|---|
-| `checkout-fixed` | `checkout` | 17 | `App1`、`App2`、`NatA`、`AppTier` | `Egress`、`LoseApps`、`meetsRto(Checkout, LoseApps)` | 3 |
-| `checkout-outage` | `checkout` | 12 | 9 個 | `checkout-fixed` と同じ | 4 |
-| `failover-checkout` | `checkout` | 18 | `App1`、`App2`、`Database`、`Checkout` | `LoseApps` と `meetsRto` 3 つ | 2 |
-| `failover-fenced` | `failover` | 7 | `Database` | なし | 0 |
-| `failover-partition` | `failover` | 5 | `Database` | 性質 2 つ | 2 |
-| `failover-always` | `failover` | 5 | `Database` | 性質 2 つ | 5 |
+| `checkout-fixed` | `checkout` | 17 | `App1`, `App2`, `NatA`, `AppTier` | `Egress`, `LoseApps`, `meetsRto(Checkout, LoseApps)` | 3 |
+| `checkout-outage` | `checkout` | 12 | 9 | Same as `checkout-fixed` | 4 |
+| `failover-checkout` | `checkout` | 18 | `App1`, `App2`, `Database`, `Checkout` | `LoseApps` and 3 `meetsRto` | 2 |
+| `failover-fenced` | `failover` | 7 | `Database` | None | 0 |
+| `failover-partition` | `failover` | 5 | `Database` | 2 properties | 2 |
+| `failover-always` | `failover` | 5 | `Database` | 2 properties | 5 |
 
-どの変種にも書き換えがあり、ほとんどに削除があります。削除するものには、名前のない表明 (`meetsRto(...)`) もあります。そのため、もとのファイルを取り込んで足すだけの仕組みでは、変種を書けません。
+Every variant has rewrites, and most have deletions. Some of the deleted items are unnamed statements (`meetsRto(...)`). A mechanism that only imports the base file and adds to it cannot write these variants.
 
-名前で一部の `const` だけを取り込む形も採りません。`fulfils` や `backsUp` は、相手のロールの中身を書き換えるからです。ロールだけを取り込むと、メンバーのない別物になります。取り込むのは、もとのモデル全体です。
+Importing only some `const` declarations by name is also rejected. `fulfils` and `backsUp` rewrite the contents of the role on the other side. Importing only the role gives a different thing, a role with no members. What you import is the whole base model.
 
-## 書き方
+## Syntax
 
-`checkout-fixed` の一部です (`App2` と `AppTier` の差し替えは省きました)。
+Part of `checkout-fixed` (the replacements of `App2` and `AppTier` are left out).
 
 ```text
 // checkout-fixed.infra
@@ -46,155 +46,155 @@ delete LoseApps
 delete meetsRto(Checkout, LoseApps)
 ```
 
-- `extends "<path>"` は、このファイルが、そのパスのモデルの変種であることを表します。1 つのファイルに 1 つだけ書けます。`module` と `import` のあと、最初の宣言より前に置きます。
-- パスの規則は、利用者モジュールの `import` と同じです ([import.md](./import.md#書き方))。`./` か `../` で始まり、`.infra` まで書きます。文字列のまま結合して `.` と `..` を畳みます。
-- `override const X: T = { ... }` は、もとのモデルの宣言 `X` を置き換えます。項目は混ぜません。書いた本体が、`X` の新しい本体のすべてです。型 `T` は、もとと違ってもかまいません。
-- `delete X` は、もとのモデルの宣言 `X` (`Property` を含む `const`) を取り除きます。
-- `delete <検査>` は、もとのモデルの検査の呼び出し (`survives(...)`、`meetsRto(...)`、`tolerates(...).over("zone")` など) を取り除きます。どの呼び出しかは、本文の一致で決めます。比べるときは、空白とコメントを除きます。もとのモデルに同じ検査が 2 つ以上あれば、すべて取り除きます。同じ検査は同じ答えを出すので、1 つだけ残す意味がないからです。
-- そのほかの `const` と検査は、もとのモデルに足されます。
+- `extends "<path>"` says this file is a variant of the model at that path. A file can have only one. Put it after `module` and `import` and before the first declaration.
+- Path rules are the same as for `import` of a user module ([import.md](./import.md#syntax)). The path starts with `./` or `../` and ends in `.infra`. It is joined as a string, and `.` and `..` are folded.
+- `override const X: T = { ... }` replaces the declaration `X` in the base model. Fields are not merged. The body you write is the whole new body of `X`. The type `T` may differ from the base.
+- `delete X` removes the declaration `X` (a `const`, including a `Property`) from the base model.
+- `delete <check>` removes a check call (such as `survives(...)`, `meetsRto(...)`, `tolerates(...).over("zone")`) from the base model. The text of the call decides which one. The comparison ignores whitespace and comments. If the base model has two or more identical checks, all are removed. Identical checks give the same answer, so keeping one has no point.
+- Every other `const` and check is added to the base model.
 
-`extends` は `interface X extends Y` と同じ語です。どちらも「もとを受け継ぎ、書いたところだけ変える」という意味です。`override` は、TypeScript でクラスのメンバーを親から置き換えるときの語です。`delete` は、TypeScript でオブジェクトの項目を取り除くときの語です。
+`extends` is the same word as in `interface X extends Y`. Both mean "inherit the base and change only what is written". `override` is the TypeScript word for replacing a class member from a parent. `delete` is the TypeScript word for removing an object field.
 
-## 意味
+## Semantics
 
-変種のモデルは、次の順で作ります。
+The variant model is built in this order:
 
-1. もとのモデルを作ります。もとがさらに `extends` を持てば、先にそれを作ります。
-2. `delete` と `override` を、もとのモデルに当てます。
-3. 変種の `const` と検査を足します。
-4. できた宣言と検査の全体を、1 つのモデルとして解決します。
+1. Build the base model. If the base itself has `extends`, build that first.
+2. Apply `delete` and `override` to the base model.
+3. Add the variant's `const` declarations and checks.
+4. Resolve the resulting set of declarations and checks as one model.
 
-並びの規則も決めておきます。出力のいくつか (検査の結果など) は、書いた順に並ぶからです。
+The ordering rules are fixed too, because some outputs (such as check results) follow the written order.
 
-- 置き換えた宣言は、もとの位置に残ります。
-- 取り除いたものは、並びから消えます。
-- 足したものは、もとのモデルのあとに、変種に書いた順で並びます。
+- A replaced declaration stays in the base position.
+- A removed item leaves the order.
+- Added items come after the base model, in the order written in the variant.
 
-もとのモデルの `module`、`import`、`interface` も、変種に受け継がれます。変種は、もとのモデルが取り込んだ型と、もとのファイルの `interface` を、名前で参照できます。変種自身の `module` と `import` も効きます。
+The base model's `module`, `import`, and `interface` also pass to the variant. The variant can refer by name to the types the base model imported and to the `interface` declarations in the base file. The variant's own `module` and `import` also take effect.
 
-## 誤り
+## Errors
 
-黙って落とすものを作りません。取り除いたものがまだ使われていれば、それは誤りです。
+Nothing is dropped silently. If something removed is still used, that is an error.
 
-| 誤り | 診断 | 位置 |
+| Error | Diagnostic | Position |
 |---|---|---|
-| `override` の名前を、もとのモデルが宣言していない | `NotInBase` | `override` の名前 |
-| `delete` の名前か検査が、もとのモデルにない | `NotInBase` | `delete` の対象 |
-| 同じ名前や同じ検査に、`override` か `delete` を 2 回書いた | `InvalidClause` | 2 回目 |
-| `override` を付けずに、もとのモデルと同じ名前を宣言した。`delete X` のあとに `const X` を書いた場合も含む | `DuplicateDeclaration`。メッセージに「`override const` と書く」と添える | 変種の名前 |
-| 取り除いた名前を、残った宣言か検査がまだ参照している | `DeletedInUse`。参照している側の名前と位置を、すべて挙げる | `delete` の名前 |
-| `extends` のないファイルに `override` か `delete` がある | `NotInBase` | `override` か `delete` |
-| もとのファイルがない、読めない、ライブラリである | `UnknownModule`。メッセージで理由を分ける | `extends` の文字列 |
-| `extends` をたどると自分に戻る | `ImportCycle` | 閉路を閉じた `extends` の文字列 |
-| `extends` を 2 つ書いた、または宣言のあとに書いた | 構文の誤り | 2 つ目、または `extends` |
+| The name in `override` is not declared in the base model | `NotInBase` | The name in `override` |
+| The name or check in `delete` is not in the base model | `NotInBase` | The target of `delete` |
+| `override` or `delete` appears twice for the same name or the same check | `InvalidClause` | The second one |
+| A name is declared that the base model already declares, without `override`. This includes writing `const X` after `delete X` | `DuplicateDeclaration`. The message adds "write `override const`" | The name in the variant |
+| A remaining declaration or check still refers to a removed name | `DeletedInUse`. Lists the name and position of every referrer | The name in `delete` |
+| A file without `extends` has `override` or `delete` | `NotInBase` | The `override` or `delete` |
+| The base file is missing, unreadable, or a library | `UnknownModule`. The message separates the reasons | The string in `extends` |
+| Following `extends` leads back to itself | `ImportCycle` | The `extends` string that closes the cycle |
+| Two `extends`, or an `extends` after a declaration | Syntax error | The second one, or the `extends` |
 
-`DeletedInUse` の例です。`checkout-fixed` で `delete Egress` と書いたのに、`NatA` の差し替えを忘れたとします。`NatA` は、もとの `checkout.infra` で `fulfils: Egress` と書いています。
+An example of `DeletedInUse`. Suppose `checkout-fixed` writes `delete Egress` but forgets to replace `NatA`. `NatA` has `fulfils: Egress` in the base `checkout.infra`.
 
-次の診断の行と列は、例として示したものです。
+The line and column in the next diagnostic are shown as an example.
 
 ```text
 checkout-fixed.infra:14:8: error[DeletedInUse]: `Egress` is deleted, but checkout.infra:21:23 (`NatA`) still refers to it; override or delete `NatA`
 ```
 
-位置を、参照している側 (もとのファイル) ではなく `delete` の行にするのは、直すのが変種のほうだからです。もう 1 つの理由は、言語サーバーで変種を開いたときに、その場で見えることです。
+The position is the `delete` line, not the referrer (in the base file), because the variant is what needs fixing. A second reason is that you see it on the spot when you open the variant in the language server.
 
-もとのファイルの宣言に付く、そのほかの診断 (たとえば、ロールを取り除いたあとの `OrphanComponent`) は、CLI ではもとのファイルの位置に出します。言語サーバーでの出し方は、[後述](#言語サーバー)のとおりです。
+Other diagnostics on declarations in the base file (for example `OrphanComponent` after a role is removed) appear at the base file's position in the CLI. How the language server shows them is described [below](#language-server).
 
-## 置ける場所
+## Where it can be used
 
-最初の段では、変種ももとのモデルも、ファイル 1 つのモデルに限ります。
+In the first stage, both the variant and the base model are limited to single-file models.
 
-- `MODEL` のあるディレクトリのメンバーが `extends` を書くと、`InvalidClause` です。
-- `extends` の先が、`MODEL` のあるディレクトリのメンバーであっても、そのファイル 1 つをもとのモデルとして読みます。
+- If a member of a directory that has `MODEL` writes `extends`, that is `InvalidClause`.
+- If the target of `extends` is a member of a directory that has `MODEL`, only that one file is read as the base model.
 
-ディレクトリのモデルを変種のもとにすることは、要る例が出てから足します。
+Using a directory model as the base of a variant will be added once an example needs it.
 
-## 言語サーバー
+## Language server
 
-- 変種を開くと、変種ともとのファイル (たどれるすべて) をソースに持つ 1 つのモデルを解決します。もとのファイルの読み手は、ライブラリと同じです。開いているバッファがあればそれを、なければディスクの中身を読みます。
-- もとのファイルを開いたときは、そのファイル 1 つのモデルです。変種は読みません。
-- **診断:** 変種のモデルの診断のうち、変種のファイルの位置にあるものは、そのまま出します。もとのファイルの位置にあるもののうち、もとのファイルを 1 つのモデルとして解決したときには出ないもの (変種の書き換えで新しく生じたもの) だけを、`extends` の文字列に `in <path>:<line>:<col>: <message>` の形で出します。もとのモデルにもともとある診断は、もとのファイルのバッファにすでに出ているので、変種では繰り返しません。もとのファイルのバッファには、変種の診断を出しません。
-- **定義へ移動:** 変種の `override const X` の `X` と `delete X` の `X` は、もとのモデルの `X` の宣言を指します。変種から、もとの宣言へ移動できます。
-- **名前の変更:** もとのファイルで宣言した名前を変えると、その名前を `override` や `delete` に書いた変種のファイル、参照している変種のファイルも書き換えます。変種は、開いていないものも含めて、ワークスペースのフォルダーの下から探します。ライブラリの名前と同じ扱いです ([lsp.md](./lsp.md#名前の変更))。
+- Opening a variant resolves one model whose sources are the variant and the base files (everything reachable). The reader for base files is the same as for libraries. It reads an open buffer if there is one, and the disk contents otherwise.
+- Opening a base file gives the one-file model of that file. It does not read variants.
+- **Diagnostics:** Of the diagnostics in the variant's model, those at positions in the variant file are shown as they are. Of those at positions in base files, only the ones that do not appear when the base file is resolved as a model by itself (new ones that the variant's rewrites caused) are shown, on the `extends` string, in the form `in <path>:<line>:<col>: <message>`. Diagnostics the base model already has appear in the base file's buffer, so the variant does not repeat them. The base file's buffer never shows the variant's diagnostics.
+- **Go to definition:** The `X` in `override const X` and the `X` in `delete X` point to the declaration of `X` in the base model. You can jump from the variant to the base declaration.
+- **Rename:** Renaming a name declared in a base file also rewrites the variant files that write that name in `override` or `delete` and the variant files that refer to it. Variants are searched under the workspace folders, including ones that are not open. This is the same as for library names ([lsp.md](./lsp.md#rename)).
 
-## 段
+## Stages
 
-- **B1:** 構文、組み立て、resolver の診断、CLI、`samples/variants/`、等価性のテスト。言語サーバーは、変種を開いたときに変種ともとのファイルを解決できるところまで (定義へ移動が、もとのファイルに届く)。
-- **B2:** 言語サーバーの、もとのファイルの位置の診断を `extends` に出すことと、名前の変更と参照の一覧が変種まで届くこと。実装済み。
+- **B1:** Syntax, assembly, resolver diagnostics, CLI, `samples/variants/`, and equivalence tests. The language server goes as far as resolving the variant and the base files when a variant is opened (go to definition reaches the base file).
+- **B2:** In the language server, diagnostics at base-file positions shown on `extends`, and rename and the reference list reaching variants. Implemented.
 
-## 実装の形
+## Implementation shape
 
-- **構文:** `File` に `extends: Option<Extends>` (パスと位置) を足します。`Item` には次の 2 つを足します。
-  - `Const` に `overrides: bool` を持たせ、`override const` を表します。
-  - `Delete` を足し、名前か検査の呼び出しを持たせます。
-  - `override` と `delete` は、文の先頭でだけ予約語として読みます。
-- **組み立て:** `resolve::load` の前に、もとのモデルの項目の列を作り、`delete` と `override` を当て、変種の項目を足します。項目は元のファイルの `FileId` と位置を持ったままにします。もとのファイルの読み込みは、ライブラリと同じ読み手 (`Reader`) を使います。
-- **`DeletedInUse`:** 取り除いた名前の集合を resolver に渡します。resolver は、その名前への `UnknownReference` を出す代わりに、参照の位置を集めます。最後に、名前ごとに 1 つの `DeletedInUse` を、`delete` の位置に出します。
-- **検査の一致:** 検査の呼び出しの本文を、字句の列 (空白とコメントを除く) で比べます。字句の列は構文解析の字句解析器から取ります。
-- **試作:** 試作 (`prototype/infracle_proto.py`) は `extends` を読みません。新しいサンプルは試作との照合に入れず、下の等価性で確かめます。
+- **Syntax:** Add `extends: Option<Extends>` (path and position) to `File`. Add these two to `Item`:
+  - `Const` gets `overrides: bool`, which stands for `override const`.
+  - Add `Delete`, which holds a name or a check call.
+  - `override` and `delete` are read as reserved words only at the start of a statement.
+- **Assembly:** Before `resolve::load`, build the list of the base model's items, apply `delete` and `override`, and add the variant's items. Items keep the `FileId` and position of their original file. Reading the base file uses the same reader (`Reader`) as libraries.
+- **`DeletedInUse`:** Pass the set of removed names to the resolver. Instead of reporting `UnknownReference` for such a name, the resolver collects the reference positions. At the end it reports one `DeletedInUse` per name, at the `delete` position.
+- **Check matching:** Compare the text of a check call as a token sequence (ignoring whitespace and comments). The token sequence comes from the parser's lexer.
+- **Prototype:** The prototype (`prototype/infracle_proto.py`) does not read `extends`. The new samples are not part of the prototype comparison. The equivalence check below covers them.
 
-## 確かめ方
+## How to check
 
-- **既存の出力:** 作業前の出力 1040 ファイル (`scripts/snap.sh`) が 1 バイトも変わりません。新しいサンプルの分だけファイルが増えます。
-- **等価性:** 新しいサンプル `samples/variants/` に、`checkout-fixed`、`checkout-outage`、`failover-checkout`、`failover-checkout-fixed`、`failover-partition`、`failover-always` を、もとのファイルを `extends` する形で書き直します。もとのファイルは今の `samples/checkout/checkout.infra` と `samples/failover/failover.infra` を `../` で指し、今のサンプルは変えません。`failover-checkout-fixed` は、`samples/variants/failover-checkout.infra` を `extends` します。これが `extends` の連鎖の実例です。各コマンドの出力を、手で写した今の変種の出力と比べます。違ってよいのは次の 2 つだけです。
-  - ファイルのパスと、行と列の番号。
-  - 書いた順に並ぶ行の順序。足した宣言が後ろに来るためです。これは、行の集まりとして比べます。
+- **Existing output:** The 1040 output files from before the work (`scripts/snap.sh`) do not change by even one byte. Files increase only by the new samples.
+- **Equivalence:** In the new `samples/variants/`, rewrite `checkout-fixed`, `checkout-outage`, `failover-checkout`, `failover-checkout-fixed`, `failover-partition`, and `failover-always` so that they `extends` the base file. The base files are today's `samples/checkout/checkout.infra` and `samples/failover/failover.infra`, pointed to with `../`. Today's samples do not change. `failover-checkout-fixed` does `extends` on `samples/variants/failover-checkout.infra`. This is a real example of an `extends` chain. Compare the output of each command with that of today's hand-copied variants. Only these two differences are allowed:
+  - File paths, and line and column numbers.
+  - The order of lines that follow the written order, because added declarations come last. Compare these as sets of lines.
 
-  設計の段階で、手で写した 7 つの変種の宣言を、組み立ての規則どおりの順 (差し替えはもとの位置、足したものは後ろ) に並べ替えて、13 通りのコマンドを走らせました。パスと行と列を除くと、出力はすべて 1 バイトも違いませんでした。並びの規則で答えが変わることは、今のサンプルにはありません。
-- **`module` の違うファイル:** もとと変種の `module` が違っても、もとのファイルのローカルな `interface` と `import` した型を、変種から使えることを確かめます。2 つのファイルの `MODEL` ディレクトリでは、今もこれが通ります (設計の段階で確かめた)。今のサンプルの `checkout.infra` は `interface` も `import` も持たないので、これは誤りの例と同じテストで確かめます。
-- **誤りの例:** 上の表のすべての行について、決まった診断を出し、異常終了しないことを確かめます。`DeletedInUse` が参照している側をすべて挙げることと、検査の一致が空白とコメントを無視することも確かめます。
-- **言語サーバー:** 変種を開いて、次のことを確かめます。
-  - もとの宣言へ移動できる。
-  - もとのファイルの位置の診断が、`extends` の文字列に出る。
-  - もとのファイルで名前を変えると、変種の `override` と `delete` も書き換わる。
+  During design, I reordered the declarations of the 7 hand-copied variants to the order the assembly rules give (replacements at the base position, additions last) and ran 13 commands. Apart from paths, lines, and columns, no output differed by even one byte. In today's samples, the ordering rules never change an answer.
+- **Files with a different `module`:** Check that even when the base and the variant have different `module` names, the variant can use the base file's local `interface` declarations and imported types. With a `MODEL` directory of two files, this already works (checked during design). Today's `checkout.infra` has no `interface` or `import`, so this is tested together with the error examples.
+- **Error examples:** For every row of the table above, check that the fixed diagnostic is reported and that the tool does not exit abnormally. Also check that `DeletedInUse` lists every referrer and that check matching ignores whitespace and comments.
+- **Language server:** Open a variant and check these:
+  - You can jump to the base declaration.
+  - Diagnostics at base-file positions appear on the `extends` string.
+  - Renaming a name in the base file also rewrites `override` and `delete` in the variant.
 
-## 決めていないこと
+## Open items
 
-- 変種が `override` で項目の一部だけを変える形 (項目を混ぜる差し替え)。今の例では、どれも本体全体を書けば足ります。
-- `interface` の差し替えと削除。今の変種に例がありません。
-- ディレクトリのモデルを、変種やもとのモデルにすること。
+- A form where `override` changes only some fields of a declaration (a replacement that merges fields). In today's examples, writing the whole body is enough in every case.
+- Replacing and deleting an `interface`. No current variant needs it.
+- Making a directory model a variant or a base model.
 
-この 3 つは、あとで覆せる既定の選択です。
+These three are default choices that can be reversed later.
 
-## 実装の状態
+## Implementation status
 
-段 B1 と B2 は実装済みです。
+Stages B1 and B2 are implemented.
 
-- 構文は `File.extends` (`Extends`: パスと文字列の位置)、`Const.overrides`、`Item::Delete` (`DeleteTarget::Name` か `DeleteTarget::Check`) です。`override const` の `Const.span` は `override` から始まります。`override`、`delete`、`extends` が文の先頭の語になるのは、`override` と `delete` の次が名前、`extends` の次が文字列のときだけです。項目名の `delete: true` は今までどおり読めます。`extends` は `module` と `import` のあと、最初の宣言より前に書き、`extends` のあとの `module` と `import` も構文の誤りです。
-- 組み立ては `resolve/variants.rs` です。`load_reading` が、ライブラリを分けたあとのメンバーに `assemble` を当てます。もとのファイルは、ライブラリと同じ読み手 (`Reader`) で読み、同じ規則で正規化したパスの `FileId` で `SourceMap` に入ります。項目は元のファイルの `FileId` と位置を持ったままです。もとのファイルは `Model.base_files` に残ります。
-- 解決する側は、組み立ての結果を、ファイルの並び (もと、変種) として読みます。`const` の宣言の順は `Model.declaration_order` に記録し、図の並べ替え (`placement`、`network`) は、ファイルの番号と位置ではなく `Model::declared_at` を使います。差し替えた宣言が、もとの位置に並ぶためです。
-- 参照する名前は、`args.rs` の `node` 1 か所で引くので、取り除いた名前はそこで `UnknownReference` の代わりに、参照の位置と、参照する側 (宣言の名前か、検査の名前) を集めます。最後に名前ごとに 1 つの `DeletedInUse` を出します。参照する側が複数あれば、位置の順にすべて挙げます。
-- `Ref` は、`delete X` の `X` と `override const X` の `X` が、もとの宣言の名前を指す形で記録します。`delete` する検査の引数の名前も、もとの宣言を指します。`override const X` の名前には、もとの宣言を指す `Ref` を、宣言自身の `Ref` より先に置きます。定義へ移動は、先の `Ref` を取ります。
-- 言語サーバーは、`extends` を持つファイルを 1 つのファイルのモデルとして今のまま解決し、読み手が開いているバッファ、なければディスクを返します。もとのファイルのバッファには、もとのモデルを開いたときの診断だけが出ます (`Model.base_files` のファイルは、変種のモデルからは送りません)。
+- The syntax is `File.extends` (`Extends`: the path and the string position), `Const.overrides`, and `Item::Delete` (`DeleteTarget::Name` or `DeleteTarget::Check`). `Const.span` of an `override const` starts at `override`. `override`, `delete`, and `extends` are statement-leading words only when a name follows `override` or `delete`, or a string follows `extends`. A field name `delete: true` still reads as before. `extends` goes after `module` and `import` and before the first declaration. A `module` or `import` after `extends` is also a syntax error.
+- Assembly is in `resolve/variants.rs`. `load_reading` applies `assemble` to the members left after separating libraries. The base file is read by the same reader (`Reader`) as libraries and enters the `SourceMap` under the `FileId` of its path, normalized by the same rules. Items keep the `FileId` and position of their original file. The base files stay in `Model.base_files`.
+- The resolver reads the assembly result as a sequence of files (base, then variant). The order of `const` declarations is recorded in `Model.declaration_order`. The diagram reordering (`placement`, `network`) uses `Model::declared_at`, not the file number and position, so a replaced declaration is ordered at the base position.
+- Referenced names are looked up in one place, `node` in `args.rs`. For a removed name, that place collects the reference position and the referrer (a declaration name or a check name) instead of reporting `UnknownReference`. At the end it reports one `DeletedInUse` per name. If there are several referrers, it lists all of them in position order.
+- `Ref` records the `X` in `delete X` and the `X` in `override const X` as pointing at the name of the base declaration. The argument names of a check being deleted also point at the base declaration. For the name in `override const X`, the `Ref` to the base declaration comes before the declaration's own `Ref`. Go to definition takes the earlier `Ref`.
+- The language server still resolves a file with `extends` as a one-file model. The reader returns the open buffer, or the disk if there is none. The base file's buffer shows only the diagnostics from opening the base model (files in `Model.base_files` are not sent from the variant's model).
 
-### 段 B2 の実装
+### Stage B2 implementation
 
-- **`extends` への診断:** `Workspace::forwarded` (`crates/infracle-lsp/src/workspace.rs`)。変種 (ファイル 1 つの範囲で、`extends` を持つもの) を解決するたびに、`base_files` の各ファイルについて、そのファイルの範囲 (`scope_of`) を単独で解決し、診断を (コード、位置、メッセージ) で突き合わせます。単独では出ない診断だけを、変種の `extends` の文字列に、同じ重さとコードで `in <path>:<line>:<col>: <message>` として足します。単独の解決は、開いているファイルなら今のバッファの解決を使い、開いていなければディスクの中身から解決します。変種を解決し直すたびに計算するので、もとのバッファの編集は、もとを開いていても閉じていても、開いている変種の診断に反映されます。解決は変更のたびに開いたモデルをすべて行うので、もとを編集すると、もとを `extends` する開いた変種 (連鎖の途中も) が再送されます。
-- **連鎖の診断:** もとのファイルが 2 つ以上ある連鎖 (`C extends B extends A`) では、ファイルごとにそのファイル単独の範囲と比べます。`B` 自身の位置の診断が `B` を単独で開いても出るなら、`C` の `extends` には出しません。
-- **参照の同一性:** `crates/infracle-lsp/src/rename.rs` の `identity` が、差し替えた宣言を、差し替えられた宣言の名前の位置で数えます。resolver が `override const X` の名前に置く `Ref` (差し替えられた宣言を指す) をたどります (`Lineage`)。`override` の連鎖 (`C` が `B` の差し替えを差し替える) では、`B` の差し替えの名前の位置にも、さらにもとを指す `Ref` を resolver が足します (`Resolver::note_replaced`)。連鎖のどの位置の名前からでも、同じ宣言を指します。B1 で `override const X` の名前から名前を変えると、変種の中の使う位置が漏れた誤りは、これで直りました。
-- **探す範囲:** 宣言がライブラリのファイルにあれば、ワークスペースのすべての範囲 (今までどおり)。それ以外のファイルにあれば、開いた範囲、そのファイルの範囲、ワークスペースのフォルダーの下の `extends` を持つすべてのファイル (`Workspace::variant_scopes`) を解決し、参照を集めます。もとのファイルが `MODEL` のあるディレクトリのメンバーでも、そのディレクトリのモデルを見ます。`extends` の連鎖がそのファイルに届かない変種は、参照を 1 つも持たず、結果に影響しません。
-- **名前の変更の検査:** 参照を持つすべての範囲で、診断の数が増えないことを確かめます。名前が見つかった範囲は、新しい位置が重複していても数えます。変種が同じ名前の `const` を宣言していれば、変種のモデルの `DuplicateDeclaration` で拒みます。
+- **Diagnostics on `extends`:** `Workspace::forwarded` (`crates/infracle-lsp/src/workspace.rs`). Each time it resolves a variant (a one-file scope that has `extends`), it resolves each file in `base_files` alone in its own scope (`scope_of`) and matches diagnostics by (code, position, message). It adds only the diagnostics that do not appear alone to the variant's `extends` string, with the same severity and code, as `in <path>:<line>:<col>: <message>`. For a file that is open, the standalone resolution uses the current buffer. For a file that is not open, it resolves from the disk contents. It is computed on every re-resolution of the variant, so an edit in the base buffer, whether the base is open or closed, shows up in the diagnostics of open variants. Every change re-resolves all open models, so editing a base resends the open variants that `extends` it (including ones in the middle of a chain).
+- **Chain diagnostics:** For a chain with two or more base files (`C extends B extends A`), each file is compared against its own standalone scope. If a diagnostic at a position in `B` also appears when `B` is opened alone, it is not shown on the `extends` of `C`.
+- **Reference identity:** `identity` in `crates/infracle-lsp/src/rename.rs` counts a replacing declaration at the name position of the declaration it replaces. It follows the `Ref` that the resolver places on the name in `override const X` (pointing at the replaced declaration) (`Lineage`). In a chain of `override` (`C` replaces `B`'s replacement), the resolver also adds a `Ref` pointing further back at the name position of `B`'s replacement (`Resolver::note_replaced`). The name at any position in the chain points at the same declaration. This fixed the B1 bug where renaming from the name in `override const X` missed the use sites inside the variant.
+- **Search scope:** If the declaration is in a library file, all scopes in the workspace (as before). If it is in another file, it resolves the open scopes, the file's own scope, and every file with `extends` under the workspace folders (`Workspace::variant_scopes`), and collects references. If the base file is a member of a directory that has `MODEL`, it looks at that directory's model. A variant whose `extends` chain does not reach the file has no references and does not affect the result.
+- **Rename check:** In every scope that has references, check that the diagnostic count does not increase. A scope where the name is found counts even if the new position is a duplicate. If a variant declares a `const` with the same name, rename is refused through `DuplicateDeclaration` in the variant's model.
 
-### 設計で補った点
+### Points filled in during design
 
-この文書に書いていなかったことを、次のように決めました。どれも、あとで覆せる既定の選択です。
+These are decisions on points this document did not cover. All are default choices that can be reversed later.
 
-- `MODEL` のあるディレクトリのメンバーかどうかは、読み込む側のファイルの数で決めます。モデルのメンバーが 2 つ以上あるとき、`extends` は `InvalidClause` です。`MODEL` のあるディレクトリに `.infra` が 1 つしかないときは、ファイル 1 つのモデルと区別できず、変種として読みます。
-- `extends` の先が `./` か `../` で始まらない文字列 (`"aws"` や `"base.infra"`) は、絶対パスと同じく `UnknownModule` です。
-- もとのファイルが読めない、ライブラリである、閉路になるなど、もとが作れないときは、その変種の `override const` を普通の `const` として読み、`delete` を捨てます。誤りは `extends` の 1 つだけで、`NotInBase` は続けて出しません。
-- `override` が `NotInBase` のときも、その `const` は残します。そうしないと、その名前を使う宣言が続けて `UnknownReference` になります。
-- `override` か `delete` を同じ名前に 2 回書くと、2 回目を捨てます。`override` のあとの `delete` も、`delete` のあとの `override` も 2 回目です。
-- 名前が `interface` のものを `override` か `delete` すると、`NotInBase` で、メッセージが「`interface` は対象にならない」と言います。
-- `const X` が `DuplicateDeclaration` のとき、その `const` は捨てます。もとの `X` が残ります (`delete X` のあとなら、`X` はなくなります)。
-- `delete X` のあとの `const X` の規則は、同じファイルの中だけです。連鎖の途中のファイルが取り除いた名前は、上のファイルから見ればもとのモデルにない名前で、`const X` で宣言できます。
-- `DeletedInUse` の参照する側は、宣言なら `` `NatA` ``、検査なら ``check `meetsRto` `` と書きます。場所は、`path:line:col` です。
-- `delete <検査>` は、もとのモデルの連鎖のすべてのファイルの検査を探します。同じ変種が足した検査は、取り除く対象に入りません。
+- Whether a file is a member of a directory that has `MODEL` is decided by the number of files on the loading side. When the model has two or more members, `extends` is `InvalidClause`. When a `MODEL` directory has only one `.infra` file, it cannot be told from a one-file model and is read as a variant.
+- An `extends` target that does not start with `./` or `../` (`"aws"` or `"base.infra"`) is `UnknownModule`, as an absolute path is.
+- When the base cannot be built (the base file is unreadable, is a library, or forms a cycle), the variant's `override const` is read as a plain `const` and `delete` is dropped. The only error is the one on `extends`, and `NotInBase` does not follow.
+- When `override` gives `NotInBase`, the `const` stays. Otherwise declarations that use the name would follow with `UnknownReference`.
+- If `override` or `delete` appears twice for the same name, the second is dropped. A `delete` after an `override` and an `override` after a `delete` both count as second.
+- Using `override` or `delete` on a name that is an `interface` gives `NotInBase`, and the message says an `interface` is not a valid target.
+- When `const X` gives `DuplicateDeclaration`, that `const` is dropped. The base `X` stays (after `delete X`, `X` is gone).
+- The rule for `const X` after `delete X` applies only within one file. A name removed by a file in the middle of a chain is, from the files above it, a name not in the base model, so `const X` can declare it.
+- The referrer in `DeletedInUse` is written as `` `NatA` `` for a declaration and ``check `meetsRto` `` for a check. The location is `path:line:col`.
+- `delete <check>` looks for the check in every file of the base model's chain. A check that the same variant added is not a target of removal.
 
-段 B2 で、この文書に書いていなかったことを、次のように決めました。どれも、あとで覆せる既定の選択です。
+These are the decisions made in stage B2 on points this document did not cover. All are default choices that can be reversed later.
 
-- `extends` の文字列に出す診断は、`extends` の連鎖のすべてのもとのファイル (途中の変種を含む) の位置のものです。出す先は、その変種自身の `extends` だけです。途中の変種の `extends` には、その変種を開いたときに、その変種の解決が出します。
-- 「もとのファイルが単独で出す診断」は、そのファイルの範囲 (`scope_of`) を単独で解決した診断です。変種ともとが `MODEL` のあるディレクトリのメンバーなら、そのディレクトリの診断です。
-- 診断の突き合わせは、コード、ファイルの中のバイト位置、メッセージが同じかどうかです。同じ診断が 2 つあれば、どちらも出ません。
-- 変種の `override const X` の名前は、定義へ移動では、すぐ下のもとの宣言を指します (連鎖の途中が差し替えていれば、その差し替え)。名前の変更と参照の一覧では、連鎖の最初の宣言と同じ名前として数えます。
-- 変種を探すのは、ワークスペースのフォルダーの下の、`extends` を持つ `.infra` ファイルです。`MODEL` のあるディレクトリのメンバーは、`extends` を持てないので探しません。シンボリックリンクはたどります。フォルダーとバッファのパスの綴りが違っても (リンクをたどる前と後)、実際のパスが同じなら同じファイルです。言語サーバーは、1 つのファイルを 1 つのパスで呼びます。開いていればバッファのパス、開いていなければワークスペースのフォルダーの下のパス、どちらでもなければリンクをすべてたどったパスです。
-- 名前の変更で、変種が同じ名前を宣言していて衝突するときの誤りは、変種のモデルで出る `DuplicateDeclaration` です。専用の文言は足しません。
+- The diagnostics shown on the `extends` string are those at positions in every base file of the `extends` chain (including variants in the middle). They go only to that variant's own `extends`. The `extends` of a variant in the middle gets its diagnostics from that variant's resolution when that variant is opened.
+- "Diagnostics the base file shows alone" are the diagnostics from resolving the file's scope (`scope_of`) alone. If the variant and the base are members of a directory that has `MODEL`, they are that directory's diagnostics.
+- Diagnostics are matched on code, byte position within the file, and message. If two identical diagnostics exist, neither is shown.
+- In go to definition, the name in a variant's `override const X` points at the base declaration directly below it (the replacement, if a file in the middle of the chain replaces it). In rename and the reference list, it counts as the same name as the first declaration in the chain.
+- Variants are searched for among the `.infra` files with `extends` under the workspace folders. Members of a directory that has `MODEL` cannot have `extends`, so they are not searched. Symbolic links are followed. If the spelling of a folder path and a buffer path differ (before and after following a link), the same real path means the same file. The language server calls one file by one path: the buffer path if it is open, the path under the workspace folder if it is not open, and otherwise the path with all links followed.
+- When a rename conflicts because a variant declares the same name, the error is `DuplicateDeclaration` from the variant's model. No dedicated wording is added.

@@ -2,19 +2,19 @@
 
 <!-- derived-from ./docs/design.md -->
 
-infracle は、インフラの構成を型付きの宣言で書き、サービスの稼働率、障害の組み合わせ、障害耐性、侵害耐性を検査する DSL とツールです。Terraform の state からモデルの骨組みを作り、モデルと state の食い違いも見つけます。
+infracle is a DSL and toolchain. You write infrastructure as typed declarations, and it checks service availability, failure combinations, fault tolerance, and resistance to compromise. It builds a model skeleton from a Terraform state and finds where the model and the state disagree.
 
-答える問いは次のとおりです。
+It answers these questions:
 
-- サービスの稼働率はいくつか。SLO を満たすか。
-- どの障害の組み合わせでサービスが止まるか。単一障害点はどれか。
-- 名前を付けた障害 (1 ゾーンの全断など) のあと、サービスは動き続けるか、縮退するか。
-- 任意の n 個の障害に耐えるか。フェイルオーバーの順序のような時間の性質を満たすか。
-- 攻撃者が標的につながるには、どの部品を乗っ取る必要があるか。
+- What is the service availability? Does it meet the SLO?
+- Which failure combinations stop the service? Which are single points of failure (SPOFs)?
+- After a named failure (such as a full outage of one zone), does the service keep running or run degraded?
+- Does it tolerate any n failures? Does it satisfy timing properties such as failover order?
+- Which components must an attacker take over to reach a target?
 
-## 例
+## Example
 
-同じゾーンに VM を 2 台置いた API です ([samples/shared-zone](./samples/shared-zone/shared-zone.infra))。
+An API with two VMs in the same zone ([samples/shared-zone](./samples/shared-zone/shared-zone.infra)).
 
 ```ts
 module demo.shared_zone
@@ -46,68 +46,68 @@ service Api "API"
     {Vm1, Vm2}
 ```
 
-辺に沿って稼働率を掛けると 99.99978% になり、SLO を満たすように見えます。2 台が同じゾーンに頼ることを数えないからです。infracle は、ゾーンと各部品の故障を独立な基本事象とし、構造関数が真になる確率を BDD で厳密に計算します。考え方は [docs/design.md](./docs/design.md) にあります。
+Multiplying availability along the edges gives 99.99978%, which seems to meet the SLO. That product ignores that both VMs depend on one zone. infracle treats the zone and each component failure as independent basic events and computes exactly, with a BDD, the probability that the structure function is true. The approach is in [docs/design.md](./docs/design.md).
 
-## 使い方
+## Usage
 
-ビルドには Rust (edition 2021) が要ります。
+Building needs Rust (edition 2021).
 
 ```sh
 cargo build --release
 target/release/infracle --help
 ```
 
-| コマンド | 内容 |
+| Command | Purpose |
 |---|---|
-| `check` | 構造の誤りと警告 |
-| `avail` | 各サービスの厳密な稼働率、フェイルオーバーの項、SLO の判定 |
-| `cuts` | 各サービスと各フローの最小カットセット |
-| `impact` | 基本事象ごとに止まるか縮退するサービスと、稼働率への重要度 |
-| `paths` | 経路表をたどった各フローの経路 |
-| `verify` | 稼働率、カットセット、すべてのアサーションと性質 |
-| `compromise` | 最小の侵害集合と、各 `resistsCompromise` の判定 |
-| `diagram` | Mermaid の図。`--view architecture` は、リクエストの通り道の順に描くレビュー用の構成図。単一障害点に印を付ける |
-| `import terraform` | Terraform の state からモデルの骨組みを書く (AWS、GCP、Cloudflare) |
-| `drift` | `terraform` のアドレスを持つ宣言と state の食い違い |
-| `lsp` | 言語サーバー |
-| `presets` | 組み込みモジュール (`aws`、`gcp`、`cloudflare`) の型の一覧 |
+| `check` | Structural errors and warnings |
+| `avail` | Exact availability of each service, the failover term, and the SLO verdict |
+| `cuts` | Minimal cut sets of each service and each flow |
+| `impact` | For each basic event, the services that stop or run degraded, and its importance to availability |
+| `paths` | The path of each flow, found by following the routing tables |
+| `verify` | Availability, cut sets, all assertions and properties |
+| `compromise` | Minimal compromise sets and the verdict of each `resistsCompromise` |
+| `diagram` | Mermaid diagram. `--view architecture` draws a review diagram in the order of the request path and marks SPOFs |
+| `import terraform` | Write a model skeleton from a Terraform state (AWS, GCP, Cloudflare) |
+| `drift` | Differences between declarations that have a `terraform` address and the state |
+| `lsp` | Language server |
+| `presets` | List of the types in the built-in modules (`aws`, `gcp`, `cloudflare`) |
 
-終了コードは、すべて met なら 0、unmet かエラーがあれば 1、not decided があり unmet がなければ 2 です。not decided を met とみなすことはありません。フラグと出力の形は [docs/cli-reference.md](./docs/cli-reference.md) にあります。
+The exit code is 0 if everything is met, 1 if anything is unmet or an error occurs, and 2 if something is not decided and nothing is unmet. A not decided result is never treated as met. Flags and output formats are in [docs/cli-reference.md](./docs/cli-reference.md).
 
-## 文書
+## Documents
 
-| 文書 | 内容 |
+| Document | Contents |
 |---|---|
-| [design.md](./docs/design.md) | 設計の核: 基本事象、構造関数、言語、検査 |
-| [language-reference.md](./docs/language-reference.md) | 言語の参照 |
-| [cli-reference.md](./docs/cli-reference.md) | CLI の参照 |
-| [temporal.md](./docs/temporal.md) | 時相性質とネイティブの探索器 |
-| [degraded.md](./docs/degraded.md)、[metrics.md](./docs/metrics.md) | 縮退、影響範囲と重要度、停止の頻度と長さ |
-| [rto.md](./docs/rto.md)、[rpo.md](./docs/rpo.md)、[corruption.md](./docs/corruption.md) | RTO、RPO、論理的な破損 |
-| [network.md](./docs/network.md)、[compromise.md](./docs/compromise.md) | ネットワークの層と侵害耐性 |
-| [terraform-flow.md](./docs/terraform-flow.md) | Terraform の構成にモデルを追従させる手順と CI での検査 |
-| [terraform.md](./docs/terraform.md)、[cloudflare.md](./docs/cloudflare.md) | Terraform からの生成と食い違いの検査 |
-| [presets.md](./docs/presets.md)、[import.md](./docs/import.md)、[variants.md](./docs/variants.md) | 組み込みモジュール、利用者のモジュール、変種 |
-| [formal.md](./docs/formal.md) | Lean 4 による証明と、実装との対応 |
-| [lsp.md](./docs/lsp.md)、[diagram.md](./docs/diagram.md) | 言語サーバーと図 |
-| [roadmap.md](./docs/roadmap.md) | 実装の段階と進み具合 |
+| [design.md](./docs/design.md) | Core design: basic events, structure function, language, checks |
+| [language-reference.md](./docs/language-reference.md) | Language reference |
+| [cli-reference.md](./docs/cli-reference.md) | CLI reference |
+| [temporal.md](./docs/temporal.md) | Temporal properties and the native explorer |
+| [degraded.md](./docs/degraded.md), [metrics.md](./docs/metrics.md) | Degraded operation, blast radius and importance, outage frequency and length |
+| [rto.md](./docs/rto.md), [rpo.md](./docs/rpo.md), [corruption.md](./docs/corruption.md) | RTO, RPO, logical corruption |
+| [network.md](./docs/network.md), [compromise.md](./docs/compromise.md) | Network layers and resistance to compromise |
+| [terraform-flow.md](./docs/terraform-flow.md) | How to keep the model in step with the Terraform configuration, and the CI check |
+| [terraform.md](./docs/terraform.md), [cloudflare.md](./docs/cloudflare.md) | Generation from Terraform and the drift check |
+| [presets.md](./docs/presets.md), [import.md](./docs/import.md), [variants.md](./docs/variants.md) | Built-in modules, user modules, variants |
+| [formal.md](./docs/formal.md) | Lean 4 proofs and how they map to the implementation |
+| [lsp.md](./docs/lsp.md), [diagram.md](./docs/diagram.md) | Language server and diagrams |
+| [roadmap.md](./docs/roadmap.md) | Implementation stages and progress |
 
-## リポジトリの構成
+## Repository layout
 
-| パス | 内容 |
+| Path | Contents |
 |---|---|
-| `crates/infracle-syntax` | 構文解析 |
-| `crates/infracle-core` | 解決、検査、稼働率、カットセット、時相、侵害耐性、Terraform |
-| `crates/infracle-emit` | 図の出力 |
-| `crates/infracle-lsp` | 言語サーバー |
-| `crates/infracle-cli` | CLI と結合テスト |
-| `presets/` | 組み込みモジュール `aws`、`gcp`、`cloudflare` と、数値の出典 |
-| `proofs/lean/` | Lean 4 の証明 |
-| `samples/` | サンプルのモデル。各ファイルの `// expect:` が期待する判定 |
-| `prototype/` | 設計の数値を再現する試作と、Terraform の fixture |
-| `scripts/` | 出力の基準 (`snap.sh`) などの補助 |
+| `crates/infracle-syntax` | Parser |
+| `crates/infracle-core` | Name resolution, checks, availability, cut sets, temporal properties, resistance to compromise, Terraform |
+| `crates/infracle-emit` | Diagram output |
+| `crates/infracle-lsp` | Language server |
+| `crates/infracle-cli` | CLI and integration tests |
+| `presets/` | Built-in modules `aws`, `gcp`, `cloudflare`, and the sources of their figures |
+| `proofs/lean/` | Lean 4 proofs |
+| `samples/` | Sample models. The `// expect:` line in each file gives the expected verdict |
+| `prototype/` | Prototype that reproduces the design figures, and Terraform fixtures |
+| `scripts/` | Helpers such as the output baseline (`snap.sh`) |
 
-## 開発
+## Development
 
 ```sh
 cargo fmt --all -- --check
@@ -115,8 +115,8 @@ cargo clippy --all-targets --workspace -- -D warnings
 cargo test --workspace
 ```
 
-`scripts/snap.sh OUT_DIR` は、リポジトリが固定するすべての CLI の出力を書き出します。変更の前後で `cmp` が全ファイル一致すれば、出力を変えていません。
+`scripts/snap.sh OUT_DIR` writes every CLI output the repository pins. If `cmp` finds all files identical before and after a change, the change did not alter any output.
 
-## ライセンス
+## License
 
-MIT (`Cargo.toml` の `license`)。
+MIT (the `license` field in `Cargo.toml`).

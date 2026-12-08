@@ -1,6 +1,6 @@
 # aws-eks: findings
 
-Headline: the child module imports cleanly (name prefixes, 3-AZ subnets, NAT-per-AZ routes). `aws_eks_cluster` and both `aws_eks_node_group` are only `// not modeled`, and the bare import fails `check` (`RoleUnderfilled` on the NLB target group), so no diagram draws.
+Headline: the child module imports cleanly (name prefixes, 3-AZ subnets, NAT-per-AZ routes). `aws_eks_cluster` and both `aws_eks_node_group` are only `// not modeled`. The bare import fails `check` (`RoleUnderfilled` on the NLB target group), so no diagram draws.
 
 | # | Expectation | infracle | Verdict |
 |---|---|---|---|
@@ -21,4 +21,4 @@ Headline: the child module imports cleanly (name prefixes, 3-AZ subnets, NAT-per
 | E18 | network | NATs red because of per-flow cuts | documented behavior that misleads |
 | E19 | architecture | NLB SPOF, NATs weak, no zone SPOF | ok |
 
-Mock notes: `aws_iam_policy_document.json` is a made-up non-JSON string under a mock; replaced by `jsonencode(...)`.
+Mock notes: under a mock, `aws_iam_policy_document.json` is a made-up non-JSON string. It was replaced by `jsonencode(...)`.

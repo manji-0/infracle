@@ -1,19 +1,19 @@
-# 型と組み込みプリセット
+# Types and built-in presets
 
-<!-- constrained-by ./design.md#slaslo見積もりの区別 -->
-<!-- constrained-by ./language-reference.md#稼働確率の決まり方 -->
+<!-- constrained-by ./design.md#sla-slo-and-estimates -->
+<!-- constrained-by ./language-reference.md#how-up-probability-is-decided -->
 
-この文書は、ノードの値の定義をまとめて型として名前を付け、複数のノードから参照する仕組みを定めます。あわせて、AWS と GCP の代表的なサービスの値をプリセットとして同梱する方針を定めます。
+This document defines types: a named bundle of node values that many nodes can reference. It also sets the policy for shipping the values of typical AWS and GCP services as presets.
 
-## 目的
+## Purpose
 
-同じ種類のサービスを使う部品は、同じ契約値を持ちます。いまは部品ごとに `sla: 99.95` を書き写すので、改定に追従するときに漏れが出ます。値の出典もモデルに残りません。
+Components of the same kind of service share the same contract values. Today each component copies `sla: 99.95` by hand, so updates get missed. The source of a value is not kept in the model either.
 
-- 値の定義を `interface` として 1 か所に書き、宣言の型注釈 `: X` で参照します。
-- ベンダーが公表する値は、組み込みモジュール `aws`、`gcp`、`cloudflare` の `interface` として同梱します。モデルは `import { RdsMultiAz } from "aws"` と書いて参照します。
-- `interface` には出典 (`source`) と確認日 (`asOf`) を書けます。組み込みの `interface` では必須です。
+- Write a value definition once as an `interface`. A declaration references it with the type annotation `: X`.
+- Values the vendor publishes ship as `interface`s in the built-in modules `aws`, `gcp` and `cloudflare`. A model references them with `import { RdsMultiAz } from "aws"`.
+- An `interface` can carry a source (`source`) and a check date (`asOf`). Both are required for built-in `interface`s.
 
-## 言語への追加
+## Language additions
 
 ### `interface`
 
@@ -29,15 +29,15 @@ interface SmallVm extends Component {
 }
 ```
 
-- 形は TypeScript の `interface X extends Y { ... }` です。規則の全体は [language-reference.md](./language-reference.md#interface) にあります。
-- `extends` は必須で、値は組み込みの型 (`Domain`、`Component`、`Role` など) か、別の `interface` です。宣言できるノードの種類は、`extends` をたどった先の根の型で決まります。
-- 書ける項目は、根の型が持つ項目に、`source` と `asOf` を足したものです。根の型にない項目は `UnknownClause` です。
-- `name = value` は既定値で、宣言で上書きできます。`name: constraint` は制約です。組み込みのプリセットが持つ制約は、[次の節](#プリセットが持つ制約) の 4 種類です。
-- `source` は文字列です。`asOf` は `"2026-12-03"` の形の日付の文字列です。どちらも検査は読みません。
-- `interface` はノードではありません。基本事象にならず、構造関数にも、`OrphanComponent` などの検査にも現れません。
-- `interface` の Id は、他の宣言と同じ名前空間にあります。
+- The form is TypeScript's `interface X extends Y { ... }`. The full rules are in [language-reference.md](./language-reference.md#interface).
+- `extends` is required. Its value is a built-in type (`Domain`, `Component`, `Role`, and so on) or another `interface`. The root type reached through `extends` decides which kind of node a declaration can be.
+- The fields allowed are those of the root type, plus `source` and `asOf`. A field the root type lacks is `UnknownClause`.
+- `name = value` is a default that a declaration can override. `name: constraint` is a constraint. Built-in presets carry the 4 kinds of constraint in [the next section](#constraints-in-presets).
+- `source` is a string. `asOf` is a date string such as `"2026-12-03"`. Neither is checked.
+- An `interface` is not a node. It is not a basic event and does not appear in structure functions or in checks such as `OrphanComponent`.
+- The Id of an `interface` lives in the same namespace as other declarations.
 
-### 型注釈
+### Type annotation
 
 ```text
 import { RdsSingleAz, RdsMultiAz } from "aws"
@@ -46,185 +46,185 @@ const Db1: RdsSingleAz = { label: "RDS (1a)", mtbf: 2000h, mttr: 1h }
 const Database: RdsMultiAz = { label: "注文 DB", needs: 1, mode: "failover", switchover: 60s }
 ```
 
-- 型注釈は `const` の必須の部分です。値は、同じモデルの `interface` の Id か、`import` した型の名前です。
-- 宣言の項目は、型の既定値に宣言自身の項目を重ねたものになります。両方にある項目は宣言の値を使います。
-- 型の根の種類が違えば、書ける項目も違います。`Role` の型を付けた宣言に `in` を書くと `UnknownClause` です。名前がなければ `UnknownReference` です。`import` していない型の名前も `UnknownReference` です。
-- 型から受け継いだ値が型に合わないなどの誤りは、型注釈の位置で報告します。
-- `interface` の継承は 1 つの親だけです。循環は `ExtendsCycle` です。
+- A type annotation is a required part of `const`. The value is the Id of an `interface` in the same model, or the name of an imported type.
+- A declaration's fields are the type's defaults overlaid with the declaration's own fields. Where both set a field, the declaration wins.
+- The root kind of the type decides which fields are allowed. Writing `in` on a declaration typed with a `Role` type is `UnknownClause`. A missing name is `UnknownReference`. So is the name of a type that was not imported.
+- Errors such as an inherited value that does not fit the type are reported at the type annotation.
+- An `interface` has one parent only. A cycle is `ExtendsCycle`.
 
-### `import` と組み込みモジュール
+### `import` and built-in modules
 
-- `import { A, B } from "<module>"` は、組み込みモジュールの型を名前で取り込みます。組み込みモジュールは `aws`、`gcp`、`cloudflare` です (`cloudflare` は [cloudflare.md](./cloudflare.md#c1-組み込みモジュール-cloudflare) で加えました)。それ以外の名前は `UnknownModule` です。
-- 組み込みモジュールは `presets/<module>.infra` に置き、バイナリに埋め込みます。診断のパスは `<builtin>/<module>.infra` です。
-- 組み込みモジュールが持てるのは `module` と `export interface` だけです。その名前は `import` した名前でだけ参照でき、`import` しない名前はモデルの名前空間に入りません。
-- `import` のないモデルは組み込みモジュールを読みません。取り込んだ名前が別の宣言や型と重なると `NameOverlap` です。
-- 利用者が書いたファイルを `import` で読む仕組みは [import.md](./import.md) にあります (P12 で入りました)。`export interface` を持つファイルはライブラリで、`import { A } from "./lib/x.infra"` で読みます。`export` のない `interface` は、ディレクトリにまとめて読み込むモデルの 1 ファイル (`types.infra` など) に置けば、今までどおり `import` なしで参照できます。
+- `import { A, B } from "<module>"` brings types of a built-in module in by name. The built-in modules are `aws`, `gcp` and `cloudflare` (`cloudflare` was added in [cloudflare.md](./cloudflare.md#c1-built-in-module-cloudflare)). Any other name is `UnknownModule`.
+- Built-in modules live in `presets/<module>.infra` and are embedded in the binary. The path in diagnostics is `<builtin>/<module>.infra`.
+- A built-in module can contain only `module` and `export interface`. Its names are reachable only through `import`. Names not imported do not enter the model's namespace.
+- A model without `import` does not read any built-in module. An imported name that collides with another declaration or type is `NameOverlap`.
+- [import.md](./import.md) describes how a model imports files the user wrote (added in P12). A file with `export interface` is a library, read with `import { A } from "./lib/x.infra"`. An `interface` without `export` can still be referenced without `import` if it sits in one file of a model loaded as a directory (such as `types.infra`).
 
-## プリセットに入れる値
+## Values in presets
 
-<!-- constrained-by ./design.md#slaslo見積もりの区別 -->
+<!-- constrained-by ./design.md#sla-slo-and-estimates -->
 
-プリセットに入れるのは、ベンダーが SLA の文書で約束している値と、`type` と、SLA が対象とする構成の形を表す制約です。
+A preset holds the values the vendor commits to in its SLA document, a `type`, and constraints that express the shape of the configuration the SLA covers.
 
-| 項目 | 入れるか | 理由 |
+| Field | In a preset? | Reason |
 |---|---|---|
-| `sla` | 入れる | SLA の文書に月間稼働率として書かれている |
-| `type` | 制約として入れる | 種別の名前で、計算は読まない。宣言で別の種別を書く取り違えを止める |
-| `source`、`asOf` | 必ず入れる | 改定に追従するための出典と確認日 |
-| `estimate`、`mtbf`、`mttr` | 入れない | ベンダーは公表していない。推測で埋めると、根拠のない数値が判定に混ざる |
-| `switchover`、`needs` | 入れない | 構成で決まる値で、契約値ではない。フェイルオーバー時間の「典型値」も保証ではない |
-| `in`、`mode`、`partOf` の制約 | 入れる | SLA が対象とする構成の形。値ではなく、使い方の誤りを止める制約として持つ (次の節) |
-| `sla` を持たない型 | `Network` と、置き場所の制約が実在する誤りを止める部品だけ | [SLA のないネットワークの型](#sla-のないネットワークの型) |
+| `sla` | Yes | The SLA document states it as a monthly availability |
+| `type` | Yes, as a constraint | A kind name that no calculation reads. It stops a declaration from writing a different kind by mistake |
+| `source`, `asOf` | Always | The source and check date, so the preset can follow revisions |
+| `estimate`, `mtbf`, `mttr` | No | Vendors do not publish them. Guessing would mix unfounded numbers into verdicts |
+| `switchover`, `needs` | No | Set by the configuration, not by the contract. A "typical" failover time is not a guarantee either |
+| Constraints on `in`, `mode`, `partOf` | Yes | The shape of the configuration the SLA covers. They are kept as constraints that stop misuse, not as values (next section) |
+| A type without `sla` | Only `Network`, and parts that stop a real placement mistake | [Network types without an SLA](#network-types-without-an-sla) |
 
-### プリセットが持つ制約
+### Constraints in presets
 
 <!-- constrained-by ./ts-syntax.md#interface -->
 
-プリセットは、SLA が約束する構成の形を制約として持ちます。宣言がこの形から外れると、計算の前にエラーになります。
+A preset carries the shape of the configuration its SLA promises as constraints. A declaration that departs from this shape is an error before any calculation.
 
-| 制約 | 付けるプリセット | 止める誤り |
+| Constraint | Presets | Mistake it stops |
 |---|---|---|
-| `type: "..."` | 部品と回線のプリセットすべて。`Network` は `type` を持たない | `Ec2Instance` に `type: "rdbms"` と書くような、種別の取り違え |
-| `in: Zone` | 1 つのゾーンで動く部品: `Ec2Instance`、`ElbSingleAz`、`RdsSingleAz`、`AuroraSingleAz`、`ElastiCacheSingleAz`、`S3ExpressOneZone`、`S3OneZoneIa`、`EcsTask`、`GceInstance`、`GceMemoryOptimizedInstance`、`GcsRapidZonal`、`GkeZonalControlPlane`、`MemorystoreClusterSingleZone`。ネットワーク: aws の `Subnet` | ゾーン単位の部品をリージョンに置き、ゾーン障害を見落とす |
-| `in: Region` | リージョン単位の部品: `DynamoDb`、`ElastiCacheServerless`、`S3Standard`、`S3StandardIa`、`Lambda`、`ApiGateway`、`Sqs`、`Sns`、`EksControlPlane`、`EksProvisionedControlPlane`、`SpannerRegional`、`GcsStandardRegional`、`GcsColdRegional`、`CloudRun`、`CloudRunGpuZonalRedundancy`、`CloudFunctions`、`FirestoreRegional`、`CloudNat`。ネットワーク: aws の `Vpc`、`InternetGateway`、`TransitGateway`、`TransitGatewayMultiAz`、`SiteToSiteVpn`、gcp の `Subnetwork`、`HaVpn`、`ClassicVpn` | リージョン単位の部品をゾーンに置き、1 ゾーンの障害で止まると誤って判定する |
-| `mode: "failover"` | 書き込み先が 1 つで、待機系へ切り替わるロール: `RdsMultiAz`、`AuroraMultiAz`、`CloudSqlEnterpriseHa` | フェイルオーバーの構成を、全員が同時に動く冗長として計算する。宣言で `mode` を省くと `"failover"` になる |
-| `partOf: <型>` | aws の `Subnet` (`Vpc`)、gcp の `Subnetwork` (`VpcNetwork`) | サブネットの親に、別の種類のネットワークを書く誤り。VPC と書いたつもりの `Network` が、名前の違いで止まる |
+| `type: "..."` | All component and link presets. `Network` has no `type` | Mixing up kinds, such as writing `type: "rdbms"` on `Ec2Instance` |
+| `in: Zone` | Components that run in one zone: `Ec2Instance`, `ElbSingleAz`, `RdsSingleAz`, `AuroraSingleAz`, `ElastiCacheSingleAz`, `S3ExpressOneZone`, `S3OneZoneIa`, `EcsTask`, `GceInstance`, `GceMemoryOptimizedInstance`, `GcsRapidZonal`, `GkeZonalControlPlane`, `MemorystoreClusterSingleZone`. Network: aws `Subnet` | Placing a zone-level component in a region and missing the zone outage |
+| `in: Region` | Components that are regional: `DynamoDb`, `ElastiCacheServerless`, `S3Standard`, `S3StandardIa`, `Lambda`, `ApiGateway`, `Sqs`, `Sns`, `EksControlPlane`, `EksProvisionedControlPlane`, `SpannerRegional`, `GcsStandardRegional`, `GcsColdRegional`, `CloudRun`, `CloudRunGpuZonalRedundancy`, `CloudFunctions`, `FirestoreRegional`, `CloudNat`. Network: aws `Vpc`, `InternetGateway`, `TransitGateway`, `TransitGatewayMultiAz`, `SiteToSiteVpn`; gcp `Subnetwork`, `HaVpn`, `ClassicVpn` | Placing a regional component in a zone and wrongly judging that one zone outage stops it |
+| `mode: "failover"` | Roles with one write target that switch to a standby: `RdsMultiAz`, `AuroraMultiAz`, `CloudSqlEnterpriseHa` | Calculating a failover configuration as redundancy where everyone runs at once. A declaration that omits `mode` gets `"failover"` |
+| `partOf: <type>` | aws `Subnet` (`Vpc`), gcp `Subnetwork` (`VpcNetwork`) | Giving a subnet a parent of another kind of network. A `Network` meant as a VPC is stopped by the name difference |
 
-次のプリセットには、置き場所の制約を付けていません。
+These presets carry no placement constraint.
 
-- グローバルな部品 (`Route53HostedZone`、`CloudDns`、`CloudFront`、`CloudLoadBalancing`、`CloudLoadBalancingStandardTier`、`PubSub`) と、複数リージョンの部品 (`GcsStandardMultiRegion`、`GcsColdMultiRegion`)。ゾーンにもリージョンにも当てはまらないため。
-- 置き場所が構成で決まる部品 (`CloudRunGpu`、`MemorystoreRedisStandard`)。前者はゾーン冗長のない GPU サービスで、後者は別ゾーンにレプリカを持つインスタンスで、どちらの型とも決めきれないため。
-- `DirectConnect` の置き場所。専用接続は Direct Connect のロケーションにあり、ロケーションはモデルが自分のドメインとして宣言するため。
-- gcp の `VpcNetwork`。グローバルだが、制約は項目が「ない」ことを求められず、`in` を禁じられないため。型だけを持ち、`Subnetwork` の `partOf` の行き先として働く。
-- `NatGateway` の置き場所。SLA の文面は「each NAT Gateway」だけで、ゾーン単位とは限らないため。
-- `CloudSqlEnterprisePlusHa` の `mode`。SLA の対象に、フェイルオーバーしない読み取りプールが含まれるため。
-- `ElastiCacheMultiAz` と `MemorystoreClusterMultiZone` の `mode`。シャードごとに主系を持つクラスター構成を含み、書き込み先が 1 つとは限らないため。
-- 複数ゾーンのロール (`Ec2MultiAz` など) の「`mode` を持たない」こと。今の制約は「値がこれと等しい」しか書けず、項目がないことを求められないため。
+- Global components (`Route53HostedZone`, `CloudDns`, `CloudFront`, `CloudLoadBalancing`, `CloudLoadBalancingStandardTier`, `PubSub`) and multi-region components (`GcsStandardMultiRegion`, `GcsColdMultiRegion`). Neither zone nor region applies.
+- Components whose placement depends on the configuration (`CloudRunGpu`, `MemorystoreRedisStandard`). The first is a GPU service without zonal redundancy and the second is an instance with a replica in another zone, so neither type can be decided.
+- The placement of `DirectConnect`. A dedicated connection sits in a Direct Connect location, and the model declares locations as its own domains.
+- gcp `VpcNetwork`. It is global, but a constraint cannot require that a field is absent, so `in` cannot be forbidden. It has a type only, and serves as the target of `Subnetwork`'s `partOf`.
+- The placement of `NatGateway`. The SLA text says only "each NAT Gateway", which need not mean one zone.
+- The `mode` of `CloudSqlEnterprisePlusHa`. The SLA also covers read pools, which do not fail over.
+- The `mode` of `ElastiCacheMultiAz` and `MemorystoreClusterMultiZone`. They include cluster configurations with a primary per shard, so there is not always one write target.
+- "Has no `mode`" for multi-zone roles (such as `Ec2MultiAz`). A constraint can only say "the value equals this". It cannot require that a field is absent.
 
-制約ごとの根拠 (SLA の文面の語か、製品の定義か) は [SOURCES.md](../presets/SOURCES.md#4-constraints) にあります。この制約を足したとき、どのサンプルも制約に反しませんでした。
+The basis of each constraint (a word of the SLA text, or the product's definition) is in [SOURCES.md](../presets/SOURCES.md#4-constraints). When these constraints were added, no sample violated them.
 
-### 値の確かめ方
+### How values are checked
 
-- 値は記憶から書きません。各サービスの SLA ページを取得し、その URL を `source` に、取得した日を `asOf` に書きます。
-- ページで値を確かめられなかったサービスは、プリセットに入れません。ただし、SLA を公表していないことをページで確かめ、制約が実在する誤りを止めるネットワークの型は、`sla` なしで入れます ([SLA のないネットワークの型](#sla-のないネットワークの型))。
-- SLA が構成や階層で変わるサービスは、構成ごとに別の `interface` にします。例: ストレージクラス、エディション、単一ゾーンと複数ゾーン。
+- Values are not written from memory. Fetch each service's SLA page. Write its URL in `source` and the fetch date in `asOf`.
+- A service whose value could not be confirmed on the page does not become a preset. The exception is a network type for which the page confirms that no SLA is published and whose constraint stops a real mistake. It is included without `sla` ([Network types without an SLA](#network-types-without-an-sla)).
+- A service whose SLA varies by configuration or tier gets a separate `interface` per configuration. Examples: storage class, edition, single zone versus multiple zones.
 
-### 適用単位と `extends`
+### Unit of application and `extends`
 
-SLA がどの単位の稼働を約束しているかで、`extends` の先を決めます。
+The unit whose uptime the SLA promises decides the `extends` target.
 
-- 1 つのリソースに対する SLA (単一インスタンス、単一 AZ のデータベースなど) は `extends Component` にします。
-- 複数ゾーンにまたがる構成全体に対する SLA (Multi-AZ のデータベース、複数ゾーンに置いたインスタンス群など) は `extends Role` にします。その構成を表すロールの `sla` に当たります。ラベルに構成を書きます。
-- ゾーンやリージョンについて公表された SLA はないので、`extends Domain` の組み込みの `interface` はありません。
-- 2 つのネットワークをつなぐ 1 つの接続、ゲートウェイ、専用接続に対する SLA は `extends Link` にします。ページが測る単位が 1 つのリソースであるものだけです。VPN トンネルや専用接続の組み合わせ全体 (冗長構成) に対する SLA は、`Link` に載せられません ([冗長構成に対する SLA](#冗長構成に対する-sla))。
-- 2 つのネットワークの間にある 1 つのゲートウェイ (Transit Gateway など) に対する SLA は、`extends Component` にします。経路表のホップになれるのは、コンポーネントと回線だけだからです。
+- An SLA for one resource (a single instance, a single-AZ database) is `extends Component`.
+- An SLA for a whole configuration across zones (a Multi-AZ database, a group of instances in multiple zones) is `extends Role`. It corresponds to the `sla` of the role that represents the configuration. The label states the configuration.
+- No SLA is published for zones or regions, so there is no built-in `interface` with `extends Domain`.
+- An SLA for one connection, gateway or dedicated connection between two networks is `extends Link`. Use it only where the page measures one resource. An SLA for a combination of VPN tunnels or dedicated connections (a redundant configuration) cannot sit on a `Link` ([SLAs for redundant configurations](#slas-for-redundant-configurations)).
+- An SLA for one gateway between two networks (such as a Transit Gateway) is `extends Component`, because only components and links can be hops of a route table.
 
-複数ゾーン構成の SLA を `Component` に付けると、`--basis sla` でその部品がゾーンの故障を吸収し、ゾーンの判定が `VacuousUnderSla` になります。`extends Role` にしておけば、型が `Role` なので、`Component` の項目の `in` や `fulfils` を書いた時点で `UnknownClause` になり、この取り違えを止められます。
+If a multi-zone SLA is put on a `Component`, then under `--basis sla` that component absorbs the zone failure and the zone's verdict becomes `VacuousUnderSla`. With `extends Role`, the type is a `Role`, so writing the `Component` fields `in` or `fulfils` is `UnknownClause` at once. That stops the mix-up.
 
-### 既定の基底での振る舞い
+### Behavior under the default basis
 
-組み込みの `interface` には `estimate` も `mtbf` もありません。その型の既定値だけを持つ部品は、既定の `--basis estimate` で確率を持たず、その部品を台に含む稼働率と SLO の判定は `not decided` になります。`sla` を見積もりの代わりに使うことはしません。数値の欠けを埋めない方針 ([language-reference.md](./language-reference.md#稼働確率の決まり方)) と同じです。
+Built-in `interface`s have no `estimate` and no `mtbf`. A component with only the type's defaults has no probability under the default `--basis estimate`. Availability and SLO verdicts whose support includes that component are `not decided`. `sla` is not used in place of an estimate. This is the same policy as not filling in missing numbers ([language-reference.md](./language-reference.md#how-up-probability-is-decided)).
 
-見積もりで計算するには、宣言で `estimate` か `mtbf` と `mttr` を書き足します。
+To calculate with estimates, add `estimate`, or `mtbf` and `mttr`, to the declaration.
 
 ```text
 const Db1: RdsSingleAz = { label: "RDS (1a)", mtbf: 2000h, mttr: 1h }
 ```
 
-`--basis sla` では、型の既定値だけで計算できます。
+Under `--basis sla`, the type's defaults alone are enough.
 
-### サンプルでの結果
+### Results on the samples
 
-`samples/presets/checkout-aws.infra` は、`samples/checkout/checkout-fixed.infra` の契約値を `aws` のプリセットに置き換えたモデルです。見積もりの値は元のまま、宣言に書いています。
+`samples/presets/checkout-aws.infra` is `samples/checkout/checkout-fixed.infra` with its contract values replaced by `aws` presets. The estimate values stay as they were, written in the declarations.
 
-| 基底 | 稼働率 | SLO 99.9% | `survives(Checkout, LoseAz1)` | `tolerates(Checkout, 1).over("zone")` |
+| Basis | Availability | SLO 99.9% | `survives(Checkout, LoseAz1)` | `tolerates(Checkout, 1).over("zone")` |
 |---|---|---|---|---|
 | `estimate` | 99.93809% | met | met | met |
 | `sla` | 99.88644% | unmet | not decided (`VacuousUnderSla`) | not decided (`VacuousUnderSla`) |
 
-`estimate` 基底の値は、元のモデルと同じです。NAT ゲートウェイの `estimate` を消すと、稼働率と SLO は `not decided (no figure for NatA, NatB)` になります。
+The `estimate` values equal those of the original model. If the `estimate` of the NAT gateways is removed, availability and the SLO become `not decided (no figure for NatA, NatB)`.
 
-`samples/network/shop-network-aws.infra` は、`samples/network/shop-network-split.infra` を `aws` のネットワークの型で書き直したモデルです。VPC は型の名前と重なるので `ShopVpc` にしました。
+`samples/network/shop-network-aws.infra` is `samples/network/shop-network-split.infra` rewritten with `aws` network types. The VPC is named `ShopVpc` because `Vpc` is a type name.
 
-| 基底 | 違い |
+| Basis | Difference |
 |---|---|
-| `estimate` | `check`、`avail`、`cuts`、`impact`、`paths` の出力が、`ShopVpc` を `Vpc` に読み替えれば 1 バイトも違いません (`check` と `paths` は `--basis` を取りません)。`verify` はソースの行番号だけが違います。判定は `slo Shop met; survives(Shop, LoseAz1) met; survives(LedgerA, LoseTY2) met; survives(LedgerA, LoseDx) unmet; tolerates(LedgerA, 1) unmet; tolerates(UserIn, 1) unmet` のままです。 |
-| `sla` | `Dx1` と `Dx2` が 95.00000%、`NatA` と `NatB` が 99.9% の figure を持ち、「figure がない」の一覧から消えます。`Dx1` と `Dx2` の `sla` は、拠点 `TY2` と `OS1` を吸収するので、最小カットセット `{Dx1, OS1}`、`{Dx2, TY2}`、`{OS1, TY2}` がなくなります。`survives(LedgerA, LoseTY2)` は met から、`tolerates(LedgerA, 1)` は unmet から、`not decided (VacuousUnderSla)` に変わります。型を付けない版は、専用線に figure がなく、拠点を吸収しません。`survives(Shop, LoseAz1)` も met から `not decided (VacuousUnderSla: Az1 absorbed by NatA)` に変わります。これは 2 段目の `aws.NatGateway` の figure (99.9) が、置かれたゾーンを吸収するためで、今回の型の効果ではありません。判定は 3 つ変わります。 |
+| `estimate` | The output of `check`, `avail`, `cuts`, `impact` and `paths` is byte-identical once `ShopVpc` is read as `Vpc` (`check` and `paths` take no `--basis`). `verify` differs only in source line numbers. The verdicts stay `slo Shop met; survives(Shop, LoseAz1) met; survives(LedgerA, LoseTY2) met; survives(LedgerA, LoseDx) unmet; tolerates(LedgerA, 1) unmet; tolerates(UserIn, 1) unmet`. |
+| `sla` | `Dx1` and `Dx2` get a figure of 95.00000% and `NatA` and `NatB` get 99.9%, so they leave the "no figure" list. The `sla` of `Dx1` and `Dx2` absorbs the sites `TY2` and `OS1`, so the minimal cut sets `{Dx1, OS1}`, `{Dx2, TY2}` and `{OS1, TY2}` disappear. `survives(LedgerA, LoseTY2)` changes from met, and `tolerates(LedgerA, 1)` from unmet, to `not decided (VacuousUnderSla)`. The untyped version has no figure on the leased lines and does not absorb the sites. `survives(Shop, LoseAz1)` also changes from met to `not decided (VacuousUnderSla: Az1 absorbed by NatA)`. The cause is the stage-2 figure (99.9) of `aws.NatGateway`, which absorbs the zone it sits in. It is not an effect of these types. Three verdicts change. |
 
-どちらのサンプルでも、サブネットを通る接続の稼働率は `--basis sla` では `not decided` のままです。サブネットは `sla` を持たず、置かれたゾーンに figure がないからです。
+In both samples, the availability of a flow through a subnet stays `not decided` under `--basis sla`. A subnet has no `sla`, and the zone it sits in has no figure.
 
-## ネットワークのプリセット
+## Network presets
 
-<!-- constrained-by ./network.md#段階 -->
+<!-- constrained-by ./network.md#stages -->
 
-段階 N2 で、`aws` と `gcp` にネットワークの型を足しました ([network.md](./network.md#段階))。値は 2026-12-04 に取得し、`scripts/check-network-preset-sources.py` が引用文と、プリセットのファイルが書いた値の一致を確かめます。
+Stage N2 added network types to `aws` and `gcp` ([network.md](./network.md#stages)). The values were fetched on 2026-12-04. `scripts/check-network-preset-sources.py` checks that the quotes match what the preset files state.
 
-| 型 | 根 | 値 | 制約 |
+| Type | Root | Value | Constraints |
 |---|---|---|---|
-| aws `Vpc` | `Network` | なし | `in: Region` |
-| aws `Subnet` | `Network` | なし | `in: Zone`、`partOf: Vpc` |
-| aws `InternetGateway` | `Component` | なし | `type: "igw"`、`in: Region` |
-| aws `TransitGateway` | `Component` | 99.9 | `type: "tgw"`、`in: Region` |
-| aws `TransitGatewayMultiAz` | `Component` | 99.99 | `type: "tgw"`、`in: Region` |
-| aws `SiteToSiteVpn` | `Link` | 99.95 | `type: "vpn"`、`in: Region` |
+| aws `Vpc` | `Network` | none | `in: Region` |
+| aws `Subnet` | `Network` | none | `in: Zone`, `partOf: Vpc` |
+| aws `InternetGateway` | `Component` | none | `type: "igw"`, `in: Region` |
+| aws `TransitGateway` | `Component` | 99.9 | `type: "tgw"`, `in: Region` |
+| aws `TransitGatewayMultiAz` | `Component` | 99.99 | `type: "tgw"`, `in: Region` |
+| aws `SiteToSiteVpn` | `Link` | 99.95 | `type: "vpn"`, `in: Region` |
 | aws `DirectConnect` | `Link` | 95.0 | `type: "directconnect"` |
-| gcp `VpcNetwork` | `Network` | なし | なし |
-| gcp `Subnetwork` | `Network` | なし | `in: Region`、`partOf: VpcNetwork` |
-| gcp `HaVpn` | `Link` | 99.99 | `type: "vpn"`、`in: Region` |
-| gcp `ClassicVpn` | `Link` | 99.9 | `type: "vpn"`、`in: Region` |
+| gcp `VpcNetwork` | `Network` | none | none |
+| gcp `Subnetwork` | `Network` | none | `in: Region`, `partOf: VpcNetwork` |
+| gcp `HaVpn` | `Link` | 99.99 | `type: "vpn"`, `in: Region` |
+| gcp `ClassicVpn` | `Link` | 99.9 | `type: "vpn"`, `in: Region` |
 
-gcp の `CloudNat` は 2 段目からあります。根拠 (引用文と URL)、入れなかったもの、判断は [SOURCES.md](../presets/SOURCES.md) の 1、2、3、4 にあります。
+gcp `CloudNat` has existed since stage 2. The basis (quotes and URLs), what was left out, and the judgments are in sections 1, 2, 3 and 4 of [SOURCES.md](../presets/SOURCES.md).
 
-### SLA のないネットワークの型
+### Network types without an SLA
 
-AWS も Google も、VPC、サブネット、インターネットゲートウェイ、VPC ネットワークの SLA を公表していません (AWS の VPC の SLA のページは NAT ゲートウェイだけを扱います)。それでも `aws.Vpc`、`aws.Subnet`、`gcp.VpcNetwork`、`gcp.Subnetwork` は入れます。理由は 2 つです。
+Neither AWS nor Google publishes an SLA for a VPC, subnet, internet gateway or VPC network. (The AWS VPC SLA page covers only the NAT gateway.) Even so, `aws.Vpc`, `aws.Subnet`, `gcp.VpcNetwork` and `gcp.Subnetwork` are included, for two reasons.
 
-- 数値を持たない `Network` は、基本事象になりません ([network.md](./network.md#言語への追加))。値を埋めずに型の名前と制約だけが残るので、「推測で埋めると根拠のない数値が判定に混ざる」という上の方針に反しません。
-- 置き場所の制約が、実在する誤りを止めます。AWS のサブネットは 1 つのゾーン、GCP のサブネットは 1 つのリージョンにあります。AWS のサブネットをリージョンに置くと、サブネットの停止がゾーンの停止にならず、ゾーン障害を見落とします。GCP のサブネットをゾーンに置くと、別ゾーンのインスタンスが使えるサブネットを、1 つのゾーンの故障で止めます。サブネットの親は、型の名前で VPC に限ります。
+- A `Network` with no number is not a basic event ([network.md](./network.md#additions-to-the-language)). Only the type's name and constraints remain, and no value is filled in. So this does not break the policy above that guessing mixes unfounded numbers into verdicts.
+- The placement constraints stop real mistakes. An AWS subnet lives in one zone and a GCP subnet in one region. If an AWS subnet were placed in a region, a subnet outage would not be a zone outage, and the zone failure would be missed. If a GCP subnet were placed in a zone, one zone's failure would stop a subnet that instances in other zones can use. The parent of a subnet is limited to a VPC by type name.
 
-この方針は、これまでの「SLA のないものは入れない」を、`Network` について改めたものです。`aws.InternetGateway` は `Component` で、同じ理由 (VPC のコンポーネントで、リージョンにある) から値なしで入れましたが、`Component` は数値がなければ `not decided` になります。その宣言が `estimate` か `mtbf` と `mttr` を足したときだけ、判定が決まります。
+This revises the earlier policy of "no SLA, no preset" for `Network`. `aws.InternetGateway` is a `Component`. It is included without a value for the same reason (a VPC component, located in a region), but a `Component` without a number is `not decided`. Verdicts are decided only when its declaration adds `estimate`, or `mtbf` and `mttr`.
 
-数値を持たない `Network` は、`--basis sla` でも自分のドメインとともに止まります。ゾーンやリージョンには `sla` を書けないので、サブネットを通る接続の稼働率は、`--basis sla` では `not decided (no figure for Az1, ...)` になります。型を付けない書き方でも同じです ([samples/network/shop-network-aws.infra](../samples/network/shop-network-aws.infra))。
+A `Network` without a number also stops together with its domain under `--basis sla`. A zone or region cannot carry an `sla`, so the availability of a flow through a subnet is `not decided (no figure for Az1, ...)` under `--basis sla`. The same holds without types ([samples/network/shop-network-aws.infra](../samples/network/shop-network-aws.infra)).
 
-### 冗長構成に対する SLA
+### SLAs for redundant configurations
 
-次の SLA は、1 つのリソースではなく、お客様が複数の回線やトンネルを並べた構成全体に対する約束です。言語には、リンクの集合に対する SLA を書く場所がありません (`Flow` に `sla` はなく、ロールのメンバーはコンポーネントです)。仕組みは作らず、型にしていません。
+The following SLAs are promises about a whole configuration in which the customer places several links or tunnels, not about one resource. The language has no place to write an SLA over a set of links (a `Flow` has no `sla`, and the members of a role are components). No mechanism is built, and these are not types.
 
-- Direct Connect の Multi-Site Redundant (99.99) と Multi-Site Non-Redundant (99.9)。2 つ以上のロケーションにまたがる接続の組 (Deployment) の稼働率で、条件にサポートの契約と構成の審査があります。
-- Cloud Interconnect の本番用 (99.99) と非重要用 (99.9)。Dedicated Interconnect の 1 本、または 1 つのエッジ可用性ドメインの中の複数本は、「No SLA」です。
-- 「HA VPN を Cloud Interconnect の上だけで使う非重要用」(99.9)。値を決めるのは、土台の Interconnect の構成です。
+- Direct Connect Multi-Site Redundant (99.99) and Multi-Site Non-Redundant (99.9). They are the availability of a set of connections (a Deployment) across two or more locations. The conditions include a support contract and a configuration review.
+- Cloud Interconnect production-level (99.99) and non-critical (99.9). One Dedicated Interconnect connection, or several in one edge availability domain, has "No SLA".
+- "HA VPN used only over Cloud Interconnect for non-critical applications" (99.9). The value is decided by the configuration of the underlying Interconnect.
 
-`aws.DirectConnect` は、ページが 1 つのリソースを測る行 (Single Connection SLA、95.0) だけを持ちます。`gcp.HaVpn` は、ページが測る 1 つの HA VPN ゲートウェイ (両方のインターフェースにトンネルがあるもの) の 99.99 を持ちます。2 本のトンネルを別の `Link` として 99.99 ずつ置くと、二重に数えます。1 つのゲートウェイは 1 つの `HaVpn` です。
+`aws.DirectConnect` carries only the row where the page measures one resource (Single Connection SLA, 95.0). `gcp.HaVpn` carries the 99.99 for one HA VPN gateway (with tunnels on both interfaces), which is what the page measures. Placing two tunnels as separate `Link`s at 99.99 each would double count. One gateway is one `HaVpn`.
 
-### ユーザーが決めること
+### Open decisions
 
-- **リンクの集合に対する SLA を書く言語の変更。** たとえば、`Link` を束ねる型 (`Role` に回線を入れる、`Flow` に `sla` を書く、`Deployment` を新しく作る) です。決まるまでは、冗長構成の値はモデルに書くか、書かないかです。Direct Connect を 2 本の `DirectConnect` (95.0 ずつ、ほかの事象と共有しない) で書くと、`--basis sla` の値は 99.75% です。ベンダーの約束 99.9 や 99.99 とは別の数で、構成の条件を満たすことも確かめません。
-- **`import` の別名 (T3 で決めました)。** `aws.Subnet` と `gcp.Subnet` が同じ名前で、1 つのモデルで両方を `import` できませんでした。別名の構文は足さず、`gcp.Subnet` を `gcp.Subnetwork` に改めます。組み込みモジュールどうしで型の名前が重ならないことは、テストで確かめます ([terraform.md](./terraform.md#型の名前の衝突))。
-- **Transit Gateway の Multi-AZ の置き方。** 99.99 は、アタッチメントを 2 つ以上の AZ に置くという、お客様の構成が条件です。ELB の Multi-AZ は条件をロールにしましたが、Transit Gateway は 1 つのリソースを測り、ホップになれないロールは使えません。そこで `Component` にしました。条件を守るかどうかは、型の名前を選ぶことが表します。
-- **Transit Gateway のアタッチメント。** [network.md](./network.md#言語への追加) は、Transit Gateway の経路表を `Network`、アタッチメントを `Link` と書きます。この書き方では、数値のないアタッチメントごとに `not decided` が出るので、プリセットはゲートウェイを 1 つのコンポーネントにして、VPC を `attaches` で付けます。アタッチメントを `Link` にする書き方も、モデルには書けます。
-- **Terraform から作る段の対応。** `google_compute_ha_vpn_gateway` と `google_compute_vpn_tunnel` を 1 つの `HaVpn` にまとめる、`aws_dx_connection` と LAG を 1 つの `DirectConnect` にする、という対応は、その段が決めます。
-- **非重要用の HA VPN。** `HaVpn` は本番用の行です。非重要用の 99.9 の構成は、宣言に `sla: 99.9` を書きます。
+- **A language change to write an SLA over a set of links.** For example, a type that bundles `Link`s (putting links in a `Role`, writing `sla` on a `Flow`, or adding a new `Deployment`). Until it is decided, a redundant configuration's value is either written in the model or left out. Writing Direct Connect as two `DirectConnect`s (95.0 each, sharing no other event) gives 99.75% under `--basis sla`. That is a different number from the vendor's promise of 99.9 or 99.99, and it does not check that the configuration's conditions hold.
+- **An `import` alias (decided in T3).** `aws.Subnet` and `gcp.Subnet` had the same name, so a model could not import both. No alias syntax is added. `gcp.Subnet` is renamed to `gcp.Subnetwork`. A test checks that type names do not overlap between built-in modules ([terraform.md](./terraform.md#type-name-clash)).
+- **How to place Transit Gateway Multi-AZ.** The 99.99 depends on the customer's configuration: attachments in two or more AZs. ELB Multi-AZ turned this condition into a role. A Transit Gateway is measured as one resource, and a role cannot be a hop. So it is a `Component`. Choosing the type's name states that the condition holds.
+- **Transit Gateway attachments.** [network.md](./network.md#additions-to-the-language) describes the Transit Gateway route table as a `Network` and attachments as `Link`s. Written that way, every attachment without a number gives `not decided`. So the preset makes the gateway one component and attaches VPCs with `attaches`. A model can still write attachments as `Link`s.
+- **The mapping stage from Terraform.** The mapping of `google_compute_ha_vpn_gateway` and `google_compute_vpn_tunnel` onto one `HaVpn`, and of `aws_dx_connection` and a LAG onto one `DirectConnect`, is for that stage to decide.
+- **HA VPN for non-critical use.** `HaVpn` is the production row. For a non-critical 99.9 configuration, write `sla: 99.9` in the declaration.
 
-## 同梱しているプリセット
+## Bundled presets
 
-`aws` に 36 件、`gcp` に 37 件、`cloudflare` に 3 件あります。`aws` と `gcp` のネットワークの型を除く値はすべて、2026-12-03 に、ネットワークの型と `cloudflare` の型は 2026-12-04 に、各社の SLA ページから取得した文面で確かめました。`cloudflare` の型は [cloudflare.md](./cloudflare.md#c1-組み込みモジュール-cloudflare) が定めます。一覧は `infracle presets` で見られます。各値の引用文と URL、入れなかったサービスとその理由は [presets/SOURCES.md](../presets/SOURCES.md) にあります。
+There are 36 in `aws`, 37 in `gcp` and 3 in `cloudflare`. All values except the `aws` and `gcp` network types were checked on 2026-12-03 against text fetched from each vendor's SLA page. The network types and the `cloudflare` types were checked on 2026-12-04. The `cloudflare` types are defined in [cloudflare.md](./cloudflare.md#c1-built-in-module-cloudflare). `infracle presets` lists them. The quote and URL for each value, and the services left out with reasons, are in [presets/SOURCES.md](../presets/SOURCES.md).
 
-- 契約がゾーンやリージョンをまたぐ配置を条件にしているものは `extends Role` です。例: EC2 のリージョン単位、ELB、RDS、Aurora、ElastiCache の Multi-AZ、Compute Engine の複数ゾーン、Cloud SQL の HA、DynamoDB のグローバルテーブル、Spanner と Firestore のマルチリージョン。
-- リージョン単位やプロジェクト単位で測り、ゾーンを条件にしないマネージドサービスは `extends Component` です。例: DynamoDB、S3、Lambda、Cloud Run、Pub/Sub、Cloud Storage、Cloud NAT。これらをゾーンのドメインに `in` で置くと、`--basis sla` でそのゾーンを吸収します。リージョンのドメインに置いてください。
-- AWS のページのいくつかは、約束を返金の表でだけ示します。「Less than X%」の最初の行の X を約束の値として読みました。
-- GCP の表は「Cloud Regions (excluding Stockholm)」の値です。ストックホルムの値や GovCloud の値は入れていません。
-- Route 53 と Cloud DNS は `sla = 100` です。Cloudflare の `BusinessProxy` と `EnterpriseProxy` も同じです。`--basis sla` では故障しない事象になります。そこで `avail`、`impact`、`verify` は `--basis sla` で、検査の対象が依存するこれらの事象ごとに `PerfectSla` の警告を出します ([cloudflare.md](./cloudflare.md#100-の-sla-の警告))。
-- ネットワークの型 (上の節) だけが、`extends Link` と `extends Network` を持ちます。
-- 入れなかったもの: SLA の対象から外されている構成 (Cloud SQL の単一ゾーン、共有コアなど)、ページに値のない構成 (Memorystore Basic Tier)、旧世代や代表的でないもの (ElastiCache の旧世代 Multi-AZ、Pub/Sub Lite など)。
+- Where the contract requires a placement across zones or regions, the preset is `extends Role`. Examples: EC2 per region, ELB, RDS, Aurora, ElastiCache Multi-AZ, Compute Engine multi-zone, Cloud SQL HA, DynamoDB global tables, Spanner and Firestore multi-region.
+- Managed services measured per region or per project with no zone condition are `extends Component`. Examples: DynamoDB, S3, Lambda, Cloud Run, Pub/Sub, Cloud Storage, Cloud NAT. If you place these in a zone domain with `in`, they absorb that zone under `--basis sla`. Place them in a region domain.
+- Some AWS pages show the commitment only in a credit table. The X in the first "Less than X%" row was read as the committed value.
+- The GCP tables are the "Cloud Regions (excluding Stockholm)" values. Stockholm and GovCloud values are not included.
+- Route 53 and Cloud DNS have `sla = 100`, and so do Cloudflare's `BusinessProxy` and `EnterpriseProxy`. Under `--basis sla` they are events that never fail. So `avail`, `impact` and `verify` warn `PerfectSla` under `--basis sla` for each such event the checked item depends on ([cloudflare.md](./cloudflare.md#warning-for-a-100-sla)).
+- Only the network types (section above) have `extends Link` and `extends Network`.
+- Left out: configurations excluded from the SLA (Cloud SQL single zone, shared core), configurations with no value on the page (Memorystore Basic Tier), and old-generation or unrepresentative ones (ElastiCache previous-generation Multi-AZ, Pub/Sub Lite, and so on).
 
 ## CLI
 
-`infracle presets [<module>]` は組み込みの `interface` を一覧します。モジュールを省くとすべてを出します。各行は `<module>.<名前>`、`extends` の先、ラベル、`name = value` の形の既定値、`source`、`asOf` です。
+`infracle presets [<module>]` lists the built-in `interface`s. Without a module it lists all of them. Each line has `<module>.<name>`, the `extends` target, the label, the defaults as `name = value`, `source` and `asOf`.
 
-## 検証
+## Verification
 
-- 展開の等価性: 型注釈を使うモデルと、同じ値を直接書いたモデルで、`check`、`avail`、`cuts`、`verify` の出力が両方の基底で一致する。
-- 既存のサンプルと照合用の出力が、バイト単位で変わらない。
-- ネットワークの型は 1 つずつ、正しい置き場所と親と `type` が 0 件、誤りがちょうど 1 件の診断になる (`crates/infracle-cli/tests/network_presets.rs`)。型のそれぞれの値は、`--basis sla` で接続の稼働率になる。
-- すべての組み込みモジュールが、診断なしで読み込める。すべての組み込みの `interface` が `source` と `asOf` を持ち、`asOf` は日付として読める。
-- 誤りの例: 未定義の型、`import` していない型の名前、未知のモジュール、モジュールにない名前の `import`、重なった名前、型にない項目、受け継いだ値の型の誤り。それぞれ 1 つの診断になる。
+- Expansion equivalence: a model that uses type annotations and a model that writes the same values directly give the same output for `check`, `avail`, `cuts` and `verify` under both bases.
+- The output of existing samples and of the files for checking does not change by a single byte.
+- For each network type, a correct placement, parent and `type` gives 0 diagnostics, and a single mistake gives exactly 1 (`crates/infracle-cli/tests/network_presets.rs`). Each type's value becomes the availability of a flow under `--basis sla`.
+- Every built-in module loads without diagnostics. Every built-in `interface` has `source` and `asOf`, and `asOf` parses as a date.
+- Example errors: an undefined type, an unimported type name, an unknown module, an `import` of a name the module lacks, an overlapping name, a field the type lacks, and a type error in an inherited value. Each gives one diagnostic.

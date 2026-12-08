@@ -1,43 +1,43 @@
-# RPO の検査 (P10)
+# RPO check (P10)
 
 <!-- derived-from ./metrics.md#p10-rpo -->
-<!-- constrained-by ./rto.md#言語への追加 -->
+<!-- constrained-by ./rto.md#additions-to-the-language -->
 
-この文書は、指定した障害でどれだけの時間分のデータを失うかを計算し、目標の RPO と比べる検査を定めます。
+This document defines a check that computes how much data, measured in time, a given failure loses, and compares it with the target RPO.
 
-## 問い
+## The question
 
-「`LoseTokyo` が起きたとき、`Checkout` が失うデータは 5 分以内か」に答えます。答えは、次の 2 つで決まります。
+It answers: "When `LoseTokyo` happens, does `Checkout` lose five minutes of data or less?" Two things decide the answer:
 
-- どの複製が次の書き込み先になるか
-- その複製が、失われた書き込み先からどれだけ遅れていたか
+- Which replica becomes the next write target.
+- How far that replica lagged behind the write target that was lost.
 
-## 止まることと失われること
+## Stopping versus losing
 
-これまでのモデルの故障は「止まる」だけでした。ゾーン障害のあとに修理されると、そのゾーンのディスクも戻ります。データを失うには、記憶そのものが壊れる事象が要ります。
+Until now, failures in the model only stop things. When a zone failure is repaired, the zone's disks come back too. Losing data needs an event that destroys the storage itself.
 
-- シナリオの `fails: [X]` は、これまでどおり `X` が止まることを表します。データは残ります。
-- 新しい項目 `destroys: [X]` は、`X` が止まり、`X` に置かれたデータが失われることを表します。`fails: [X]` も含みます。
-- `X` がドメインなら、そのドメインに (`in` をたどって) 置かれたすべてのコンポーネントのデータが失われます。
+- A scenario's `fails: [X]` still means `X` stops. The data survives.
+- The new field `destroys: [X]` means `X` stops and the data placed on `X` is lost. It includes `fails: [X]`.
+- If `X` is a domain, the data of every component placed in that domain (following `in`) is lost.
 
-## 言語への追加
+## Language additions
 
-| 追加 | 付く先 | 値 | 意味 |
+| Addition | Attaches to | Value | Meaning |
 |---|---|---|---|
-| 項目 `replication` | `Role` | `"sync"`、`"async"`、`"none"` | このロールはデータを持つ。メンバー間の複製の方式 |
-| 項目 `maxLag` | `Role` | 時間 | `async` の複製の遅れの上限 |
-| 項目 `backupInterval` | `Component` | 時間 | バックアップを取る間隔の上限 |
-| 項目 `backsUp` | `Component` | ロールの並び | コンポーネントがロールのバックアップを保存する |
-| 項目 `destroys` | `Scenario` | ドメインかコンポーネントの並び | シナリオでデータが失われる |
-| 項目 `rpo` | `Service` | 時間 | データ損失の目標 |
-| アサーション `meetsRpo(Service, Scenario)` | | | シナリオでの損失が `rpo` 以内 |
+| field `replication` | `Role` | `"sync"`, `"async"`, `"none"` | The role holds data. How members replicate to each other |
+| field `maxLag` | `Role` | duration | Upper bound on the lag of `async` replication |
+| field `backupInterval` | `Component` | duration | Upper bound on the interval between backups |
+| field `backsUp` | `Component` | list of roles | The component stores backups of the roles |
+| field `destroys` | `Scenario` | list of domains or components | The scenario loses data |
+| field `rpo` | `Service` | duration | Data loss target |
+| assertion `meetsRpo(Service, Scenario)` | | | Loss in the scenario is within `rpo` |
 
-- `replication` は、`mode: "failover"` のロールか、メンバーが 1 つのロールか、`replicas` のロールにだけ書けます。メンバーが 1 つなら `none` だけ、`replicas` のロールなら `sync` だけが書けます。クォーラムで書き込むリングの損失は [replicas.md](./replicas.md#データの損失) です。`replicas` のない k-of-n のロールには書けません。何個の複製に載るかが分からないからです。
-- `replication: "async"` なのに `maxLag` がなければエラー `MaxLagMissing` です。
-- `replication: "async"` でないロールの `maxLag` は、エラー `InvalidClause` です。`replication` のないロールも含みます。読まれない上限を、検査済みの設定に見せないためです。
-- `backsUp` のロールに `replication` がなければ、エラー `InvalidClause` です。メッセージは `` `backsUp` needs role `R` to have a `replication` field `` です。引数の型は合っているので `WrongKind` ではなく、「項目が足りない」を表す `meetsRpo` の `rpo` のない場合と同じ `InvalidClause` にしました。
-- `backsUp` のコンポーネントに `backupInterval` がなければエラー `BackupIntervalMissing` です。
-- `meetsRpo` のサービスに `rpo` がなければ `InvalidClause` です。
+- `replication` is allowed only on a role with `mode: "failover"`, a role with one member, or a `replicas` role. A one-member role allows only `none`. A `replicas` role allows only `sync`. Loss for a ring that writes by quorum is in [replicas.md](./replicas.md#data-loss). A k-of-n role without `replicas` cannot have it, because the number of replicas that hold the data is unknown.
+- `replication: "async"` without `maxLag` is the error `MaxLagMissing`.
+- `maxLag` on a role whose `replication` is not `async` is the error `InvalidClause`. This includes roles with no `replication`. The reason: an upper bound that is never read must not make a setting look checked.
+- A `backsUp` role without `replication` is the error `InvalidClause`. The message is `` `backsUp` needs role `R` to have a `replication` field ``. The argument type is correct, so it is not `WrongKind`. It uses `InvalidClause`, the same as `meetsRpo` on a service without `rpo`, because both mean "a field is missing".
+- A `backsUp` component without `backupInterval` is the error `BackupIntervalMissing`.
+- A `meetsRpo` service without `rpo` is `InvalidClause`.
 
 ```text
 const Database: Role = { label: "注文 DB", needs: 1, mode: "failover", switchover: 60s,
@@ -50,63 +50,63 @@ const Checkout: Service = { label: "注文確定", slo: 99.9, rto: 15m, rpo: 5m 
 meetsRpo(Checkout, LoseTokyo)
 ```
 
-## 損失の計算
+## Computing the loss
 
-<!-- constrained-by #止まることと失われること -->
+<!-- constrained-by #stopping-versus-losing -->
 
-サービスの損失は、サービスが hard 依存でたどれる、`replication` を持つロールの損失のうち最大です。soft 依存のロールは数えません。縮退で済むロールのデータは、サービスの約束の外とみなします。
+A service's loss is the maximum loss over the roles that have `replication` and that the service reaches through hard dependencies. Roles reached only through soft dependencies do not count. Data in a role that can run degraded is outside the service's promise.
 
-ロール `R` の損失は、シナリオの事象が時刻 0 に起きたとして、次の順に決めます。シナリオが `R` を `corrupts` するときは、この表より先に、[corruption.md](./corruption.md#損失の計算) の規則で決めます。
+The loss of role `R` is decided in the order below, assuming the scenario's events happen at time 0. If the scenario `corrupts` `R`, decide it first with the rules in [corruption.md](./corruption.md#computing-the-loss), before this table.
 
-| 条件 | 損失 |
+| Condition | Loss |
 |---|---|
-| プライマリが止まっていない | 0 |
-| プライマリが止まった。失われていないスタンバイがある | `sync` なら 0、`async` なら `maxLag` |
-| プライマリが止まった。データが残るメンバーはプライマリだけ | 0 (プライマリの修理を待つ) |
-| すべてのメンバーのデータが失われた。失われていない `backsUp` のコンポーネントがある | その `backupInterval` のうち最小 |
-| すべてのメンバーとバックアップのデータが失われた | 上限なし |
+| The primary has not stopped | 0 |
+| The primary stopped. A standby has not lost its data | 0 for `sync`, `maxLag` for `async` |
+| The primary stopped. The primary is the only member whose data remains | 0 (wait for the primary's repair) |
+| All members lost their data. A `backsUp` component has not lost its data | The smallest `backupInterval` among them |
+| All members and the backups lost their data | Unbounded |
 
-- プライマリが止まると、自動のフェイルオーバーが起きるとみなします。プライマリが `switchover` より早く戻る場合もありますが、その場合を数えないので、損失は多めに出ます。安全側の誤差です。
-- 2 行目のスタンバイは、時刻 0 に止まっていても、データが残っていれば数えます。修理のあとに昇格できるからです。
-- `none` のロールでスタンバイはありません。メンバーのデータが失われればバックアップに頼ります。
-- 損失は、宣言された上限 (`maxLag`、`backupInterval`) だけから決まります。そのため、データを持つロールがあれば `not decided` は起きません。`NoDataRole` だけが例外です。
-- バックアップから戻す時間は、損失ではなく復旧時間です。`maxRestore` として [rto.md](./rto.md#データを失ったあとの復旧) の `meetsRto` が読みます。
-- `async` のロールでスタンバイが失われると、損失は 0 に下がります。昇格先がなく、プライマリが修理を待つからです (3 行目)。書き込みは失わず、止まる時間が延びます。`sync` と `none` では、失われる事象を増やしても損失は下がりません。
+- When the primary stops, automatic failover is assumed to happen. The primary may return before `switchover`, but that case is not counted, so the loss comes out high. The error is on the safe side.
+- In row 2, a standby counts even if it stopped at time 0, as long as its data remains. It can be promoted after repair.
+- A `none` role has no standby. If the members' data is lost, it relies on backups.
+- The loss is decided only by the declared bounds (`maxLag`, `backupInterval`). So `not decided` never occurs when a role holds data. `NoDataRole` is the only exception.
+- The time to restore from a backup is recovery time, not loss. `meetsRto` in [rto.md](./rto.md#recovery-after-data-is-lost) reads it as `maxRestore`.
+- For an `async` role, losing the standby lowers the loss to 0. There is no promotion target, and the primary waits for repair (row 3). No write is lost, and the downtime gets longer. For `sync` and `none`, adding destroyed events never lowers the loss.
 
-## 判定
+## Verdict
 
-| 条件 | 判定 |
+| Condition | Verdict |
 |---|---|
-| サービスが hard 依存でたどれる、`replication` を持つロールがない | `not decided`。理由は `NoDataRole` |
-| 損失が `rpo` 以下 | met |
-| 損失が `rpo` を超える、または上限なし | unmet |
+| The service reaches no role with `replication` through hard dependencies | `not decided`. The reason is `NoDataRole` |
+| Loss is at most `rpo` | met |
+| Loss exceeds `rpo`, or is unbounded | unmet |
 
-データを持つロールがなければ、検査したデータがありません。損失 0 の met は、何も検査していないものを検査済みに見せるので出しません。`replication` を持つロールがあっても、`soft` 依存でしかたどれなければ、サービスの約束の外なので同じです。
+With no data-holding role, no data was checked. A met with loss 0 would make something unchecked look checked, so it is not reported. The same applies when a role with `replication` is reached only through `soft` dependencies, because it is outside the service's promise.
 
-出力は、損失を決めたロールと理由を 1 行で示します。
+The output shows, on one line, the role that decided the loss and the reason.
 
 ```text
 meetsRpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
 meetsRpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 and its backups Snap)
 ```
 
-## 例で確かめる値
+## Values for checking against the example
 
-上の例のモデル (checkout-fixed に `Snap` を足したもの) で、期待する値を手で求めました。実装はこの表を照合テストにします。
+I computed the expected values by hand for the model above (checkout-fixed plus `Snap`). The implementation turns this table into a matching test.
 
-| シナリオ | `Database` の状態 | 損失 | `rpo: 5m` |
+| Scenario | State of `Database` | Loss | `rpo: 5m` |
 |---|---|---|---|
-| `fails: [Az1]` | プライマリ停止、`Db2` が残る、`sync` | 0 | met |
-| 同上、`replication: "async", maxLag: 5s` | 同上 | 5 秒 | met |
-| `destroys: [Db1]` | プライマリ喪失、`Db2` が残る | 0 | met |
-| `destroys: [Az1, Az2]` | 両メンバー喪失、`Snap` (東京) が残る | 24 時間 | unmet |
-| `destroys: [Tokyo]` | 両メンバーと `Snap` を喪失 | 上限なし | unmet |
-| 同上、`Snap` を大阪のドメインに置く | 両メンバー喪失、`Snap` が残る | 24 時間 | unmet |
+| `fails: [Az1]` | Primary stopped, `Db2` remains, `sync` | 0 | met |
+| Same, with `replication: "async", maxLag: 5s` | Same | 5 seconds | met |
+| `destroys: [Db1]` | Primary lost, `Db2` remains | 0 | met |
+| `destroys: [Az1, Az2]` | Both members lost, `Snap` (Tokyo) remains | 24 hours | unmet |
+| `destroys: [Tokyo]` | Both members and `Snap` lost | Unbounded | unmet |
+| Same, with `Snap` placed in an Osaka domain | Both members lost, `Snap` remains | 24 hours | unmet |
 
-実装は `samples/rpo/` の 3 つのサンプルでこの表の 6 行を再現し、手で求めた値と一致しました。結果は [metrics.md](./metrics.md#p10-rpo) に記録します。
+The implementation reproduced the six rows of this table with the three samples in `samples/rpo/`, and they matched the hand-computed values. Results are recorded in [metrics.md](./metrics.md#p10-rpo).
 
-## 範囲に入れないもの
+## Out of scope
 
-- **耐久性の確率。** 年あたりのデータ喪失確率は、`destroys` の確率が要ります。ベンダーの耐久性の数値 (S3 の 99.999999999% など) を入れる方法は、P8 と合わせて考えます。
-- **k-of-n の複製。** `replicas` のない k-of-n のロールは、データを持てません。クォーラムで書き込むストアは `replicas` で書きます ([replicas.md](./replicas.md#データの損失))。
-- **論理的な破損。** 誤った削除や不正な書き込みは、複製にもそのまま伝わります。`corrupts` と `retention` で扱います。設計は [corruption.md](./corruption.md) です。
+- **Durability probability.** The yearly probability of data loss needs the probability of `destroys`. How to bring in vendor durability figures (such as S3's 99.999999999%) is considered together with P8.
+- **k-of-n replication.** A k-of-n role without `replicas` cannot hold data. Write a store that writes by quorum with `replicas` ([replicas.md](./replicas.md#data-loss)).
+- **Logical corruption.** A wrong delete or a bad write propagates to replicas as is. It is handled with `corrupts` and `retention`. The design is in [corruption.md](./corruption.md).

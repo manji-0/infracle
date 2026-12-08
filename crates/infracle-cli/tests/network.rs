@@ -1,5 +1,5 @@
-//! The network layer (docs/network.md): the values table of "例で確かめる値" as exact
-//! rationals, the prototype's oracle, routing, every diagnostic of the table "診断", and the
+//! The network layer (docs/network.md): the values table of "Values checked by example" as exact
+//! rationals, the prototype's oracle, routing, every diagnostic of the table "Diagnostics", and the
 //! checks that read a flow through the circuit.
 
 mod common;
@@ -116,7 +116,7 @@ fn path_lines(text: &str, flow: &str) -> Vec<String> {
         .collect()
 }
 
-// ---- the values table of docs/network.md#例で確かめる値 ----------------------------------------
+// ---- the values table of docs/network.md#values-for-checking-against-the-example ----------------------------------------
 
 struct Row {
     flow: &'static str,
@@ -393,7 +393,7 @@ fn the_two_location_model_matches_the_prototype() {
     );
 }
 
-// ---- diagnostics: one test for each row of the table "診断" ---------------------------------------
+// ---- diagnostics: one test for each row of the table "Diagnostics" ---------------------------------------
 
 /// A model with one flow, `Up`, that has one path, and no diagnostic: the client is on `SubA`,
 /// whose default route is the gateway; the gateway is on `Vpc` and `Out`; the server is on `Out`.
@@ -733,7 +733,7 @@ fn a_scenario_that_fails_only_a_network_without_a_figure_fails_nothing() {
     );
 }
 
-// ---- how a route is chosen: docs/network.md#経路の選び方 -------------------------------------------
+// ---- how a route is chosen: docs/network.md#how-routes-are-chosen -------------------------------------------
 
 /// A source network `Core` whose table has `default` and two named keys. The destinations sit
 /// at different depths of a tree: `Cloud` > `Zone1` > `Rack1`, and `Cloud` > `Zone2`.
@@ -908,7 +908,7 @@ fn a_soft_flow_degrades_the_service_that_requires_it() {
     );
 }
 
-// ---- the recovery time of a flow (docs/network.md#各検査への波及) -------------------------------------
+// ---- the recovery time of a flow (docs/network.md#effect-on-each-check) -------------------------------------
 
 /// `F` has two paths, over `L1` (4h to repair) and `L2` (2h); `Y` is part of `Hub` (6h), so
 /// both paths cross `Hub`.

@@ -1,5 +1,5 @@
 //! Completion, rename and files that change on disk, over `infracle lsp` (docs/lsp.md,
-//! "2 段目").
+//! "stage 2").
 
 mod lsp_client;
 

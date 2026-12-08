@@ -346,7 +346,7 @@ fn a_scenario_that_corrupts_a_role_no_service_depends_on_is_vacuous() {
     );
 }
 
-// ---- the table "例で確かめる値", one test per row -----------------------------------------
+// ---- the table "Values checked by example", one test per row -----------------------------------------
 
 const ROLLBACK_30H: &str =
     "unmet  (loss 30h: Database rolls back to Snap, backupInterval 24h + maxDetection 6h; objective 5m)";

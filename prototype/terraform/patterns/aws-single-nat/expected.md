@@ -5,7 +5,7 @@ Written before any infracle output was seen. Same app as aws-3tier-asg, cost-cut
 ## Components and placement
 
 - E1. Region ap-northeast-1, zones 1a and 1c.
-- E2. One VPC; public and private subnet per zone.
+- E2. One VPC; a public and a private subnet per zone.
 - E3. One regional IGW, attached to the VPC and the internet.
 - E4. Exactly one NAT gateway, in public subnet a, so in zone 1a.
 - E5. Both private subnets (1a and 1c) route 0.0.0.0/0 to that one NAT. They share one route table.
@@ -22,7 +22,7 @@ Written before any infracle output was seen. Same app as aws-3tier-asg, cost-cut
 ## Single points of failure
 
 - E12. NAT gateway a is a single point for all egress, from both zones.
-- E13. Zone 1a is a single point for egress from the app in 1c: losing 1a takes NAT a with it, so the surviving app in 1c loses its outbound path. This is the cross-zone dependency the architect wants to see.
+- E13. Zone 1a is a single point for egress from the app in 1c: losing 1a takes NAT a with it, so the surviving app in 1c loses its outbound path. The architect wants to see this cross-zone dependency.
 - E14. For the inbound request path (user -> ALB -> app -> DB) there is no zone-level SPOF.
 
 ## Request paths
@@ -33,7 +33,7 @@ Written before any infracle output was seen. Same app as aws-3tier-asg, cost-cut
 ## Zone loss
 
 - E17. Lose 1a: inbound checkout survives (app c, DB fails over to c). Egress from app c is lost. A service that needs the payment API is down.
-- E18. Lose 1c: everything survives (NAT is in 1a).
+- E18. Lose 1c: everything survives (the NAT is in 1a).
 
 ## Diagram
 

@@ -54,7 +54,7 @@ impl Spofs {
         Ok(found)
     }
 
-    /// The architecture view's two sets (docs/diagram.md, "単一障害点の 2 つの強さ"): the strong
+    /// The architecture view's two sets (docs/diagram.md, "Two strengths of single point of failure"): the strong
     /// events, which stop a service or a flow no service depends on, and the weak ones, which
     /// stop only flows some service depends on. A service that depends on a flow a weak event
     /// stops still runs, so a redundant path covers it. Each event is in one set, with

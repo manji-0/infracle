@@ -1,10 +1,10 @@
-# Loki 3.x microservices on EKS: expected behaviour
+# Loki 3.x microservices on EKS: expected behavior
 
-Written before any infracle run. Every behaviour claim has a quote from the Loki docs, or the
+Written before any infracle run. Every behavior claim has a quote from the Loki docs or the
 label **assumption**. Quotes come from the Loki 3.7 docs (the version grafana.com serves as
 `latest` on 2026-12-08). I read the doc sources of branch `release-3.7.x` at
-`https://raw.githubusercontent.com/grafana/loki/release-3.7.x/docs/sources/<page>.md`. The
-published URL of each page is given as `[C]`, `[Z]` and so on below.
+`https://raw.githubusercontent.com/grafana/loki/release-3.7.x/docs/sources/<page>.md`. Below,
+`[C]`, `[Z]` and so on stand for the published URL of each page.
 
 | Key | Published page |
 |---|---|
@@ -26,7 +26,7 @@ crash and the querier split). Where they differ, I quote 3.7 and mention `main`.
 - **Partial failure counts as down.** If some streams cannot be written, Ingest is down. If some
   queries fail (any stream, any time range), Query is down. If some rule groups cannot be
   evaluated or their alerts cannot be sent, Rules is down.
-- A pod is a `Component` (`type: "container"`) in its zone. Nodes are not modelled.
+- A pod is a `Component` (`type: "container"`) in its zone. Nodes are not modeled.
 - Figures are illustrative (pods 99.9, zones 99.95, region 99.99, S3 SLA 99.9).
 
 ## Components and placement
@@ -52,16 +52,16 @@ Region ap-northeast-1, zones 1a, 1c, 1d.
 | Alertmanager | 1 | outside (external) | external |
 | ring KV store | none | memberlist gossip inside every ring member | embedded |
 
-**Memcached as pods, not ElastiCache.** Reasons: (1) the cache pods then sit in the same failure
+**Memcached as pods, not ElastiCache.** Reasons: (1) the cache pods sit in the same fault
 domains as the components that use them, in one model; (2) the importer does not generate
 ElastiCache anyway (known gap, patterns/README.md section 2), so either choice is hand-written;
 (3) the Loki Helm chart runs the chunks and results caches as memcached StatefulSets
 (**assumption**: from memory of the chart, not fetched).
 
-**Index cache.** It is pinned in the design, but Loki does not use it with TSDB: "Index caching
+**Index cache.** The design pins it, but Loki does not use it with TSDB: "Index caching
 is not required for the TSDB index format." [K]; "Since moving to the TSDB indexes the attached
 disks/persistent volumes are utilized as cache and in-memory index lookup cache is obsolete." [K].
-So losing it has **no effect**. A model that makes it `soft` would show a false `degraded`.
+Losing it has **no effect**. A model that makes it `soft` would show a false `degraded`.
 
 ## Paths
 
@@ -74,7 +74,7 @@ So losing it has **no effect**. A model that makes it `soft` would show a false 
 - **Rules:** ruler → (ingesters + index-gateway + S3, as its own querier) → Alertmanager.
 
 The gateway routes push to distributors and queries to the query-frontend. Query must not
-depend on distributors; Ingest must not depend on the query-frontend.
+depend on distributors. Ingest must not depend on the query-frontend.
 
 ## Quorum and N-of-M
 
@@ -88,30 +88,30 @@ depend on distributors; Ingest must not depend on the query-frontend.
 - **Two ingesters down, no zones:** "two or more ingesters restarting can result in data loss
   and also impacts the system's ability to ingest logs because of an unhealthy ring status." [Z]
 - **Consequence (derived):** a stream lives on one ingester per zone. If ingesters in two
-  different zones are down, every stream that hashes onto both has only 1 of 3 replicas: no
-  quorum, writes for those streams fail. With 2 ingesters per zone that is about 1/4 of streams
-  (**assumption** on the fraction; token placement decides). Partial = down, so Ingest is down.
-  Two ingesters in the same zone leave every stream 2 of 3: Ingest is up.
+  different zones are down, every stream that hashes onto both has only 1 of 3 replicas. It has
+  no quorum, so writes for those streams fail. With 2 ingesters per zone that is about 1/4 of
+  streams (**assumption** on the fraction; token placement decides). Partial = down, so Ingest
+  is down. Two ingesters in the same zone leave every stream 2 of 3, so Ingest is up.
 - **Read quorum:** "Loki uses Dynamo-style quorum consistency on reads and writes." [C]. The docs
   do not say what a querier does when ingesters are down. **Assumption** (from the dskit ring,
   not from the Loki docs): a read of the ingesters tolerates unhealthy ingesters in one zone, not
-  in two. So the read behaves like the write: 2 of 3 zones must be whole.
+  in two. A read behaves like a write: 2 of 3 zones must be whole.
 - **Stateless roles:** distributors, gateway, query-frontend, query-scheduler, queriers,
   index-gateways: any one up is enough (needs 1). Capacity is out of scope.
 - **Ruler:** "When running multiple rulers, they use a consistent hash ring to distribute rule
   groups amongst available ruler instances." [C]; "Unlike ingesters, Rulers do not hand over
   responsibility: all rules are re-sharded randomly every time a Ruler is added to or removed
-  from the ring." [A]. So one ruler is enough once the ring drops the dead one (needs 1).
+  from the ring." [A]. One ruler is enough once the ring drops the dead one (needs 1).
 - **Index gateway:** "The queriers query the index gateway for chunk references for a given
   query so they know which chunks to fetch and query." [C]; "In `ring` mode, index gateways use
   a consistent hash ring to distribute and shard the indexes per tenant amongst available
   instances." [C]. **Assumption:** with both index gateways down, queries fail (the queriers are
-  configured to use them; there is no doc line on the fallback). Rulers use them too: "The index
+  configured to use them; no doc line covers the fallback). Rulers use them too: "The index
   gateway ring is used to determine which gateway is responsible for which tenant's indexes when
   queried by rulers or queriers." [H]
 - **Query-frontend and query-scheduler:** "The query frontend is an **optional service**" [C],
   but in this deployment clients send queries to it (through the gateway), and queriers "pull
-  subqueries from the query frontend or query scheduler (in "microservice" mode)" [C]. So both
+  subqueries from the query frontend or query scheduler (in "microservice" mode)" [C]. Both
   are on the Query path (needs 1 each).
 
 ## What queriers read where
@@ -125,7 +125,7 @@ depend on distributors; Ingest must not depend on the query-frontend.
   data. This is useful when the object store is unavailable." (default false) [CFG]
 - `main` (not yet released) says: "the portion of the range inside that window is queried from
   the ingesters' in-memory data, and the rest is queried concurrently from the backend store."
-- **Consequence:** a query over the last 3 h reads ingesters and the store; a query older than
+- **Consequence:** a query over the last 3 h reads ingesters and the store. A query older than
   3 h reads only the store (through index-gateway and chunks cache). With the default
   `query_ingester_only: false`, S3 down fails queries of every age (**assumption** for the
   recent ones; the 3.7 text says the same query also runs against the store). The ruler "acts
@@ -141,15 +141,15 @@ depend on distributors; Ingest must not depend on the query-frontend.
   configured ("Loki automatically enables the embedded cache for it" [K]), not when a configured
   memcached is down. The memcached client has `timeout` (default 100ms) and a circuit breaker
   ("Trip circuit-breaker after this number of consecutive dial failures" [CFG]). **Assumption:**
-  a cache outage turns every lookup into a miss; queries go to S3, get slower, and put more load
-  on S3; no request fails. So caches are `soft`: Query and Rules are `degraded`, Ingest is `up`.
+  a cache outage turns every lookup into a miss. Queries go to S3, get slower, and put more load
+  on S3. No request fails. Caches are `soft`: Query and Rules are `degraded`, Ingest is `up`.
 
 ## WAL, flush and data loss
 
 - "If an ingester process crashes or exits abruptly, all the data that has not yet been flushed
   could be lost. Loki is usually configured with a Write Ahead Log which can be _replayed_ on
   restart as well as with a `replication_factor` (usually 3) of each log to mitigate this
-  risk." [C] (The same 3.7 page also says "will be lost" in another section; `main` now says it
+  risk." [C] (The same 3.7 page also says "will be lost" in another section. `main` now says it
   "is recovered by replaying the WAL on restart, as long as the local disk isn't corrupted".)
 - "The WAL [...] stores it on the local file system in order to guarantee persistence of
   acknowledged data in the event of a process crash. Upon restart, Loki will "replay" all of the
@@ -177,10 +177,10 @@ depend on distributors; Ingest must not depend on the query-frontend.
 - Ring members: "distributors, ingesters, query schedulers, compactors, rulers"; optional:
   "index gateway" [H].
 - Heartbeat: `heartbeat_timeout` default `1m` ("The heartbeat timeout after which compactors are
-  considered unhealthy within the ring" [CFG], the same field exists for each ring).
+  considered unhealthy within the ring" [CFG]; each ring has the same field).
 - **Consequence:** with memberlist there is no KV component to lose. The KV store is a copy in
-  every member; it fails only with the members. "Lose the KV store" has no scenario in the main
-  model. What a loss of gossip does is not documented (**assumption**: each process keeps its
+  every member and fails only with the members. "Lose the KV store" has no scenario in the main
+  model. The docs do not say what a loss of gossip does (**assumption**: each process keeps its
   last ring view; after `heartbeat_timeout` peers look unhealthy and quorum fails). With Consul
   instead (probe), Consul is a single point of failure for every ring user (**assumption**:
   ring clients cannot read the ring without the KV store; the docs do not say).
@@ -194,19 +194,19 @@ depend on distributors; Ingest must not depend on the query-frontend.
   single index files per day and tenant. This makes index lookups more efficient." [C]
 - "If the Compactor falls behind on either schedule, it runs the corresponding operation as soon
   as possible. [...] If the Compactor restarts, it continues from where it left off." [R]
-- **Consequence:** not on any request path. Losing it does not stop Ingest, Query or Rules.
-  Effects are delayed: retention and deletes stop, index files are not merged so lookups get
-  slower over hours (**assumption** on "slower": the docs only say compaction makes lookups more
-  efficient). Expected: all three services up right after the loss; a model can at most show
-  Query `degraded`.
+- **Consequence:** it is on no request path. Losing it does not stop Ingest, Query or Rules.
+  Effects are delayed: retention and deletes stop, and index files are not merged, so lookups
+  get slower over hours (**assumption** on "slower": the docs only say compaction makes lookups
+  more efficient). Expected: all three services up right after the loss. A model can at most
+  show Query `degraded`.
 
 ## Object storage (S3, regional)
 
 - "Loki stores all data in a single object storage backend" (architecture page, 3.7).
 - One bucket, regional, S3 Standard SLA 99.9. It is a single point of failure for Query and
-  Rules (all queries also read the store, above). For Ingest it is not, on the time scale of a
-  short outage (**assumption**: ingesters keep chunks in memory and WAL and retry flushes; no doc
-  line found).
+  Rules (all queries also read the store, above). It is not one for Ingest on the time scale of
+  a short outage (**assumption**: ingesters keep chunks in memory and WAL and retry flushes; no
+  doc line found).
 
 ## Scenarios and expected verdicts
 
@@ -252,7 +252,7 @@ Written before infracle could express a delay. The probe `probe-delay.infra` mak
 ingesters depend on the object store as soft for 2h (**assumption**: ingesters hold unflushed
 chunks in memory and the WAL for about 2h, `max_chunk_age`, before pushes fail). The bucket has
 no `maxRepair` (a managed service). The compactor stays off the request paths (section
-Compactor): it is not a delayed dependency of any service.
+Compactor), so it is not a delayed dependency of any service.
 
 | # | Check | Expected | Why |
 |---|---|---|---|

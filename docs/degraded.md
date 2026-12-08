@@ -1,59 +1,59 @@
-# 縮退の実装設計
+# Degraded implementation design
 
-<!-- constrained-by ../proofs/lean/README.md#レベル -->
-<!-- constrained-by ./roadmap.md#共通の形 -->
+<!-- constrained-by ../proofs/lean/README.md#levels -->
+<!-- constrained-by ./roadmap.md#common-shape -->
 
-この文書は、ロードマップ P4 で Rust に入れる縮退の意味論を定めます。意味論は [Lean 4 の証明](../proofs/lean/README.md) が定義したものそのままです。Rust 側で新しい意味を足すことはしません。足す必要が出たら、先に Lean の定義と定理を直します。
+This document sets the degraded semantics that roadmap P4 adds to Rust. The semantics are exactly what the [Lean 4 proofs](../proofs/lean/README.md) define. The Rust side adds no new meaning. If one is needed, fix the Lean definitions and theorems first.
 
-## いま縮退をどう出しているか
+## How degraded is reported now
 
-`survives` は、回路の `Circuit::level` を 1 回評価して `up`、`degraded`、`down` を出します。かつての、hard だけの回路と soft も hard とみなす回路の 2 回の評価は、もうありません。Lean の `level_eq_ite` は、容量の余裕がないモデルで 2 回の評価がレベルと一致することを示していました。余裕を入れると 2 回の評価では `up` を判定できません。`up` には、各ロールが余裕の台数まで稼働していることが要るからです (Lean の `level_eq_up_iff`)。
+`survives` evaluates `Circuit::level` once and reports `up`, `degraded`, or `down`. The old two evaluations, one on a hard-only circuit and one that treated soft as hard, are gone. The Lean theorem `level_eq_ite` showed that, for a model with no capacity margin, the two evaluations agree with the level. With a margin, two evaluations cannot decide `up`, because `up` needs every role to be running up to its margin (Lean's `level_eq_up_iff`).
 
-容量の余裕は、ロールの項目 `degradedBelow` から来ます。ロールの `AtLeast` と `Failover` のゲートが `spare = degradedBelow - needs` を持ち、項目がなければ `spare = 0` です。レベルの定義は次の 3 点です。
+The capacity margin comes from the role clause `degradedBelow`. The `AtLeast` and `Failover` gates of a role carry `spare = degradedBelow - needs`. Without the clause, `spare = 0`. The level has three definitions.
 
-- `down` は `Mode::Core` の構造関数が偽です。
-- `degraded` は `Mode::Core` で真、`Mode::Full` で偽です。
-- `up` は `Mode::Full` の構造関数が真です。
+- `down`: the `Mode::Core` structure function is false.
+- `degraded`: true in `Mode::Core` and false in `Mode::Full`.
+- `up`: the `Mode::Full` structure function is true.
 
-`avail` の `fully up` は `Mode::Full` の回路の稼働率です。`degradedBelow` を書いたロールが余裕を失う確率も数えるので、`availability (exact)` より低くなります。`samples/degraded/degraded.infra` は、2 つのゾーンの 2 台のアプリ VM を `needs: 1, degradedBelow: 2` で束ねたロールと、`degradedBelow: 2` のフェイルオーバーロールを持ちます。ゾーンを 1 つ止めるシナリオ (`LoseAz2`) で、`survives` は `met  [degraded]` を返します。そのゾーンが生きているシナリオ (`LoseStandby` のアプリ層) では `met  [up]` です。
+`fully up` in `avail` is the availability of the `Mode::Full` circuit. It also counts the probability that a role with `degradedBelow` loses its margin, so it is lower than `availability (exact)`. `samples/degraded/degraded.infra` has a role that bundles two app VMs in two zones with `needs: 1, degradedBelow: 2`, and a failover role with `degradedBelow: 2`. In the scenario that stops one zone (`LoseAz2`), `survives` returns `met  [degraded]`. In a scenario where that zone stays alive (the app tier under `LoseStandby`), it returns `met  [up]`.
 
-## 言語への追加
+## Additions to the language
 
-<!-- constrained-by #いま縮退をどう出しているか -->
+<!-- constrained-by #how-degraded-is-reported-now -->
 
-ロールに項目 `degradedBelow: m` を加えます。稼働しているメンバーが `m` 台未満なら、ロールは `needs` を満たしていても `degraded` です。
+The role gets the clause `degradedBelow: m`. If fewer than `m` members are running, the role is `degraded` even if it satisfies `needs`.
 
 ```text
 const AppTier: Role = { label: "注文 API", needs: 1, degradedBelow: 2 }
 ```
 
-- `m` は `needs` 以上でなければなりません。違反は `DegradedBelowUnderNeeds` エラーです。Lean は `m = k + spare` と書くことで、この条件を型で保証しています。
-- `m` がメンバー数を超えるロールは、決して `up` になりません。これは `DegradedBelowUnreachable` 警告です。
-- 項目がなければ `m = needs` で、容量の縮退はありません。
+- `m` must be at least `needs`. A violation is the `DegradedBelowUnderNeeds` error. Lean guarantees this condition in the type by writing `m = k + spare`.
+- A role whose `m` exceeds its member count never becomes `up`. This is the `DegradedBelowUnreachable` warning.
+- Without the clause, `m = needs`, and there is no capacity degradation.
 
-`mode: "failover"` のロールも同じ項目を持てます。静的な検査では、`needs: k` のフェイルオーバーロールを `atLeast k (m - k)` として読みます。`Gate::Failover` は `k` と `spare` を持ち、回路を作るときに `spare = m - k` を置きます。`degradedBelow: 2` を付けたフェイルオーバーロールは、スタンバイを失うと `degraded` になります。冗長を失ったことが、停止する前に出力に現れます。
+A `mode: "failover"` role can have the same clause. In the static checks, a failover role with `needs: k` is read as `atLeast k (m - k)`. `Gate::Failover` carries `k` and `spare`, and the circuit builder sets `spare = m - k`. A failover role with `degradedBelow: 2` becomes `degraded` when it loses its standby. The loss of redundancy shows in the output before the service stops.
 
-## Rust の変更
+## Rust changes
 
-<!-- constrained-by #言語への追加 -->
+<!-- constrained-by #additions-to-the-language -->
 
-- 回路は基底ごとに 1 つだけです。Lean の `Circuit` と同じく、`And` の辺は soft かどうかを持ち、`AtLeast` と `Failover` は `spare` を持ちます。かつての「hard だけの回路」と「soft を hard とみなす回路」の 2 本と `SoftMode` は、段 A でなくなりました。
-- 読み方は評価のときに選びます。構造関数と BDD は Lean の `Mode` (`Core`、`Full`) を引数に取ります。`Core` は soft の辺を読まず、`AtLeast` に `k` 台を求めます。`Full` は soft の辺も読み、`k + spare` 台を求めます。`Mode.softHard` は Rust には要りません。
-- カットセット、`absorbed`、`vacuous`、BDD の変数は、`Mode::Core` で届く事象だけを見ます。soft の辺だけで届く事象を数えると、`bounds:` の行や `not decided` の境目が変わるからです。`degradedBelow` はこの読みを動かしません。例外は `.fullyUp()` の検査で、その検査のカットセット、`absorbed`、`vacuous`、BDD の変数は `Mode::Full` で読みます。`cut_sets` は読み方を引数に取り、`cuts`、`flowCuts`、`.fullyUp()` のない `tolerates` は `Mode::Core` を渡します。
-- `Circuit::level(root, down)` は、Lean の `Circuit.level` を、ゲートごとに同じ式で写します。`RoleOverride` は受け取りません。時相の探索器がレベルを読まないことを、型で守ります。
-- `survives` は `level` を直接出します。`avail` の `fully up` は、`Mode::Full` の回路の確率です。Lean の `level_eq_up_iff` により、これはレベルが `up` である確率です。
-- SLO 判定は `Mode::Core` の読み方のままです。縮退はサービスが動いている状態なので、SLO の停止には数えません。
-- `--basis sla` で `sla` を持つロールは 1 つの事象に畳まれるので、`degradedBelow` を読めません。黙って `up` と答えず、`DegradedBelowUnderSla` の警告を出します。どの検査も読まない項目を知らせる点で `UnusedBackupClause` と同じ種類なので、警告です。`UnusedBackupClause` は基底に依らないので `check` が出します。この警告は基底に依るので、`PerfectSla` と同じく、レベルを読む `avail`、`impact`、`verify` が `--basis sla` のときに出します。サービスの回路が畳まれたロールを読まなければ出しません。`degradedBelow` が `needs` と等しいロールも、失う余裕がないので出しません。
+- There is one circuit per basis. As in Lean's `Circuit`, an `And` edge records whether it is soft, and `AtLeast` and `Failover` carry `spare`. The old pair of a "hard-only circuit" and a "circuit that treats soft as hard", and `SoftMode`, were removed in stage A.
+- The reading is chosen at evaluation time. The structure function and the BDD take Lean's `Mode` (`Core`, `Full`) as an argument. `Core` does not read soft edges and asks `AtLeast` for `k` members. `Full` also reads soft edges and asks for `k + spare` members. `Mode.softHard` is not needed in Rust.
+- Cut sets, `absorbed`, `vacuous`, and BDD variables look only at events reachable in `Mode::Core`. Counting events reachable only through soft edges would change the `bounds:` line and the `not decided` boundary. `degradedBelow` does not move this reading. The exception is a `.fullyUp()` check: its cut sets, `absorbed`, `vacuous`, and BDD variables are read in `Mode::Full`. `cut_sets` takes the mode as an argument. `cuts`, `flowCuts`, and `tolerates` without `.fullyUp()` pass `Mode::Core`.
+- `Circuit::level(root, down)` maps Lean's `Circuit.level` with the same formula for each gate. It does not accept a `RoleOverride`. This keeps the temporal explorer from reading levels, and the type enforces it.
+- `survives` prints `level` directly. `fully up` in `avail` is the probability of the `Mode::Full` circuit. By Lean's `level_eq_up_iff`, this is the probability that the level is `up`.
+- The SLO verdict still uses the `Mode::Core` reading. Degraded means the service is running, so it does not count as an SLO outage.
+- Under `--basis sla`, a role with `sla` folds into one event, so it cannot read `degradedBelow`. The output does not silently say `up`. It emits the warning `DegradedBelowUnderSla`. It is a warning because it is the same kind as `UnusedBackupClause`: it reports a clause no check reads. `UnusedBackupClause` does not depend on the basis, so `check` emits it. This warning does depend on the basis. Like `PerfectSla`, `avail`, `impact`, and `verify`, which read levels, emit it under `--basis sla`. It is not emitted if the service's circuit does not read the folded role. It is also not emitted for a role whose `degradedBelow` equals `needs`, because it has no margin to lose.
 
-**判定は変わりません。** `degraded` は `survives` で met です。`.fullyUp()` のない検査は、`degradedBelow` を書いても met と unmet が 1 つも入れ替わりません。変わるのは次の 3 つです。`survives` が出すレベル、`avail` の `fully up` の確率、`impact` の影響範囲の表の `degraded` の列です。影響範囲の表は、事象 1 つだけを故障させた `survives` と同じ判定なので、余裕を失わせる事象の行に、そのサービスが `degraded` として現れます。冗長を失ったことを判定で止めたい場合は、次の節の `.fullyUp()` を足します。
+**Verdicts do not change.** `degraded` is met for `survives`. For checks without `.fullyUp()`, writing `degradedBelow` does not swap any met and unmet. Three things change: the level printed by `survives`, the `fully up` probability in `avail`, and the `degraded` column of the `impact` blast radius table. The blast radius table uses the same verdict as `survives` with a single event failed, so a row for an event that removes the margin shows that service as `degraded`. To stop on the loss of redundancy with a verdict, add `.fullyUp()` from the next section.
 
-時相の探索器 (P3) は、レベルを読みません。フェイルオーバーの状態遷移とレベルを組み合わせるには、Lean の定義に `Failover` の状態を足す必要があるからです。
+The temporal explorer (P3) does not read levels. Combining the failover state transitions with levels would need the `Failover` state added to the Lean definitions.
 
-## `up` を求める表明
+## Assertions that require `up`
 
-<!-- constrained-by #rust-の変更 -->
+<!-- constrained-by #rust-changes -->
 
-`degradedBelow` だけでは判定は変わりません。冗長を失ったことを検査で止めるために、チェーンメソッド `.fullyUp()` を `survives` と `tolerates` に加えます。名前は `avail` の `fully up` の行と揃えます。
+`degradedBelow` alone does not change verdicts. To make a check stop on the loss of redundancy, the chain method `.fullyUp()` is added to `survives` and `tolerates`. The name matches the `fully up` row of `avail`.
 
 ```text
 survives(Api, LoseAz2).fullyUp()
@@ -61,9 +61,9 @@ tolerates(Api, 1).fullyUp()
 tolerates(Api, 1).over("zone").fullyUp()
 ```
 
-- `survives(S, Sc).fullyUp()` は、シナリオの下で `S` のレベルが `up` なら met、`degraded` か `down` なら unmet です。出すレベルは `.fullyUp()` のない `survives` と同じです。
-- `tolerates(S, n).fullyUp()` は、`n` 個以下のどの事象の故障でも `S` のレベルが `up` なら met です。Lean の `level_eq_up_iff` により、レベルが `up` であることは `Mode::Full` の構造関数が真であることと同じです。そこで、`Mode::Full` で読んだ回路の最小カットセットのうち大きさ `n` 以下のものを数えます。unmet のときは、`.fullyUp()` のない `tolerates` と同じ形で、そのカットセットを出します。
-- `Mode::Full` は soft の辺も読みます。soft 依存が止まってもサービスは `degraded` なので、`.fullyUp()` の判定では soft 依存の故障も数えます。つまり `.fullyUp()` が求めるのは、冗長が残っていることと、soft 依存がすべて動いていることの両方です。たとえば `samples/checkout/checkout-fixed.infra` では、セッションキャッシュが soft 依存で Az1 にしかないため、アプリ層の冗長が残っていても次のようになります。
+- `survives(S, Sc).fullyUp()` is met if the level of `S` under the scenario is `up`, and unmet if it is `degraded` or `down`. The printed level is the same as for `survives` without `.fullyUp()`.
+- `tolerates(S, n).fullyUp()` is met if the level of `S` is `up` under any failure of `n` or fewer events. By Lean's `level_eq_up_iff`, the level being `up` is the same as the `Mode::Full` structure function being true. So it counts the minimal cut sets of size `n` or less of the circuit read in `Mode::Full`. When unmet, it prints those cut sets in the same form as `tolerates` without `.fullyUp()`.
+- `Mode::Full` also reads soft edges. A service is `degraded` when a soft dependency stops, so the `.fullyUp()` verdict also counts soft-dependency failures. So `.fullyUp()` requires both that redundancy remains and that every soft dependency works. For example, in `samples/checkout/checkout-fixed.infra` the session cache is a soft dependency and exists only in Az1. Even when the app tier keeps its redundancy, the results are:
 
   ```text
   survives(Checkout, LoseCache): met  [degraded]
@@ -71,25 +71,25 @@ tolerates(Api, 1).over("zone").fullyUp()
   tolerates(Checkout, 1).fullyUp(): unmet  counterexample {Az1}
   ```
 
-  冗長だけを見る書き方は設けません。表示するレベルと `.fullyUp()` の判定を 1 つの定義 (レベルが `up`) に揃えるためです。`.fullyUp()` の意味だけを冗長に変えると、表示が `[degraded]` なのに met という、逆を指す出力になります。
-- `.over("level")` と組み合わせられます。順番は問いません。2 回書くと `InvalidClause` です。ほかの検査に付けると、いまのチェーンメソッドと同じく `UnknownMethod` です。
-- `--basis sla` で、`Mode::Full` の読みが、`sla` に畳まれて `degradedBelow` を読めないロールを通るときは、`not decided` (`DegradedBelowUnderSla`) です。黙って `up` と答えると、余裕を失う故障を見落とすからです。`sla` に畳まれた事象についての既存の `VacuousUnderSla` の規則も、`Mode::Full` の読みでそのまま使います。
+  There is no form that looks at redundancy alone. The printed level and the `.fullyUp()` verdict share one definition (the level is `up`). If only the meaning of `.fullyUp()` changed to redundancy, the output would point in opposite directions: the display says `[degraded]` while the verdict is met.
+- It can be combined with `.over("level")`, in either order. Writing it twice is `InvalidClause`. Attaching it to other checks is `UnknownMethod`, as with the existing chain methods.
+- Under `--basis sla`, if the `Mode::Full` reading passes through a role that is folded into `sla` and so cannot read `degradedBelow`, the verdict is `not decided` (`DegradedBelowUnderSla`). Silently answering `up` would miss failures that remove the margin. The existing `VacuousUnderSla` rule for events folded into `sla` applies unchanged to the `Mode::Full` reading.
 
-## 一致の確かめ方
+## How agreement is checked
 
-<!-- constrained-by #rust-の変更 -->
+<!-- constrained-by #rust-changes -->
 
-Rust の実装が Lean の定義と一致することは、Lean の証明の外にあります。次の 2 つで確かめます。
+That the Rust implementation agrees with the Lean definitions lies outside the Lean proofs. Two checks cover it.
 
-1. **Lean の評価器との照合。** `proofs/lean` に実行ファイル `level-oracle` があります。回路と故障集合を JSON で受け取り、各ゲートの `Circuit.level` と、`Mode.core` と `Mode.full` の `Circuit.sf` を出します。スクリプト `proofs/lean/scripts/gen-level-oracle` が、シードを固定した乱数で小さな回路を 300 個作り、この実行ファイルの答えと合わせて `proofs/lean/oracle/level.json` に書きます。`crates/infracle-core/src/circuit/level_oracle.rs` のテストはこのファイルを読み、各事例をテスト専用の `Circuit::from_gates` で Rust の `Circuit` にして、すべてのゲートの `Circuit::level` と `eval(Mode::Core)`、`eval(Mode::Full)` を Lean の答えと照らします。ファイルが空か古いと通らないように、`spare` が正の `atLeast` と `failover`、soft の辺、根のレベルの `up`、`degraded`、`down` が、それぞれ 20 以上あることも確かめます。形は [Lean の README](../proofs/lean/README.md#rust-との照合) にあります。Lean の `Circuit.eval` は共有ゲートを再評価するので、回路は 20 ゲートに抑えます。
-2. **定理の写し。** `circuit.rs` のテストが、ランダムな回路で、`level >= degraded` と `Mode.core` の構造関数、`level == up` と `Mode.full` の構造関数の同値を確かめます。故障集合を 1 つ増やしてレベルが上がらないこと (単調性) も確かめます。
+1. **Comparison with Lean's evaluator.** `proofs/lean` has an executable `level-oracle`. It takes a circuit and a failure set as JSON, and prints the `Circuit.level` of each gate and the `Circuit.sf` for `Mode.core` and `Mode.full`. The script `proofs/lean/scripts/gen-level-oracle` makes 300 small circuits with seeded randomness, adds this executable's answers, and writes them to `proofs/lean/oracle/level.json`. The test in `crates/infracle-core/src/circuit/level_oracle.rs` reads this file. It turns each case into a Rust `Circuit` with the test-only `Circuit::from_gates`, and compares `Circuit::level`, `eval(Mode::Core)`, and `eval(Mode::Full)` at every gate with Lean's answers. So that an empty or stale file fails, it also checks that there are at least 20 each of `atLeast` and `failover` with positive `spare`, soft edges, and root levels of `up`, `degraded`, and `down`. The format is in the [Lean README](../proofs/lean/README.md#cross-checking-with-rust). Lean's `Circuit.eval` re-evaluates shared gates, so circuits are limited to 20 gates.
+2. **Copying the theorems.** Tests in `circuit.rs` check, on random circuits, that `level >= degraded` is equivalent to the `Mode.core` structure function, and that `level == up` is equivalent to the `Mode.full` structure function. They also check that adding one failure to the set never raises the level (monotonicity).
 
-1 は定義の一致を、2 は Rust の 2 つの評価経路 (構造関数と BDD、レベル) の整合を確かめます。どちらかが落ちたら、Rust を直します。Lean の定義を変えるのは、意味論そのものを変えると決めたときだけです。
+Check 1 confirms that the definitions agree. Check 2 confirms that Rust's two evaluation paths (structure function with BDD, and level) are consistent. If either fails, fix Rust. Change the Lean definitions only when you decide to change the semantics itself.
 
-## 実装の状態
+## Implementation status
 
-P4 と `.fullyUp()` は実装しました。operator の方針は「必要に応じて実装する」で、`degradedBelow` が要るのは、冗長を失った状態を停止とは別に検出したいときです。checkout のサンプルでは、1a 全断で `survives` が `degraded` を返しますが、これは soft 依存のキャッシュによるものです。アプリ層の冗長が 1 台に減ったことは、`degradedBelow` を書かなければ出力に現れません。`degradedBelow` を書いたロールは、ゾーンの全断が冗長を奪ったことを `survives` のレベルに出します。
+P4 and `.fullyUp()` are implemented. The operator's policy is "implement as needed". `degradedBelow` is needed when you want to detect a state of lost redundancy separately from an outage. In the checkout sample, a full outage of 1a makes `survives` return `degraded`, but that comes from the soft-dependency cache. The app tier dropping to one member does not show in the output unless `degradedBelow` is written. A role with `degradedBelow` shows, in the `survives` level, that a full zone outage took its redundancy.
 
-既存のサンプルは `degradedBelow` を書いていないので、出力は 1 バイトも変わりません。新しいサンプルは `samples/degraded/degraded.infra` です。段 C で足しました。
+Existing samples do not write `degradedBelow`, so their output does not change by one byte. The new sample is `samples/degraded/degraded.infra`, added in stage C.
 
-`.fullyUp()` は段 D で足しました。`survives` と `tolerates` のチェーンメソッドで、`Mode::Full` の回路の最小カットセットを `tolerates` が数えます。`.fullyUp()` を付けた検査が `--basis sla` で畳まれた `degradedBelow` を読むときは `not decided` (`DegradedBelowUnderSla`) です。`degraded.infra` に `.fullyUp()` の検査を足し、プロトタイプ `prototype/infracle_proto.py` にも独立に実装して、照合ファイル `crates/infracle-cli/tests/oracle/degraded.estimate.txt` が確かめます。ふるまいの検査は `crates/infracle-cli/tests/fully_up.rs` です。何も故障しなくても `up` にならないモデルでは、空のカットセットが `tolerates(S, 0).fullyUp()` の反例です。この場合は設計の文面が決めていなかったので、`minimal_sets` が大きさ 0 から調べる既存の定義に従いました。`.fullyUp()` のない検査では、空のカットセットは起きません。
+`.fullyUp()` was added in stage D. It is a chain method of `survives` and `tolerates`, and `tolerates` counts the minimal cut sets of the `Mode::Full` circuit. A check with `.fullyUp()` that reads a folded `degradedBelow` under `--basis sla` is `not decided` (`DegradedBelowUnderSla`). `.fullyUp()` checks were added to `degraded.infra`, and also implemented independently in the prototype `prototype/infracle_proto.py`. The comparison file `crates/infracle-cli/tests/oracle/degraded.estimate.txt` checks them. The behavior tests are in `crates/infracle-cli/tests/fully_up.rs`. In a model that never becomes `up` even when nothing fails, the empty cut set is the counterexample of `tolerates(S, 0).fullyUp()`. The design text did not decide this case, so it follows the existing definition, in which `minimal_sets` searches from size 0. Without `.fullyUp()`, the empty cut set does not occur.

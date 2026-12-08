@@ -1,113 +1,113 @@
-# 代表的な構成での実験
+# Experiments on representative configurations
 
 <!-- derived-from ../../../docs/terraform-flow.md -->
 
-代表的なインフラの構成 12 個を Terraform で書きました。それぞれについて、`infracle import terraform` がモデルに正しく写すか、`infracle diagram` が正しく描くかを確かめた記録です。各ディレクトリの中身は次のとおりです。
+I wrote 12 representative infrastructure configurations in Terraform. For each one, this records whether `infracle import terraform` maps it to the model correctly and whether `infracle diagram` draws it correctly. Each directory contains:
 
-| ファイル | 中身 |
+| File | Contents |
 |---|---|
-| `main.tf` | 構成 |
-| `expected.md` | 出力を見る前に書いた、設計者の期待 |
-| `state.json` | 下の道具で作った state |
-| `generated.infra` | 生成したモデル |
-| `intent.infra` | 手で書いた残り |
-| `findings.md` | 期待と実際の比較 |
-| 図 (`.mmd` と `.png`) | 3 つのビュー |
+| `main.tf` | The configuration |
+| `expected.md` | The designer's expectation, written before seeing the output |
+| `state.json` | The state, made with the tool below |
+| `generated.infra` | The generated model |
+| `intent.infra` | The rest, written by hand |
+| `findings.md` | Expectation compared with the actual result |
+| Diagrams (`.mmd` and `.png`) | The 3 views |
 
-## state の作り方
+## How the state is made
 
-[mockstate.py](./mockstate.py) は、クラウドのアカウントなしで `terraform show -json` の形の state を書きます。`terraform test` のモックのプロバイダーで構成を `apply` まで走らせるので、参照の値は本物の `apply` と同じ流れで決まります。
+[mockstate.py](./mockstate.py) writes a state in the shape of `terraform show -json` without a cloud account. It runs the configuration through `apply` with a mock provider from `terraform test`, so reference values resolve in the same flow as a real `apply`.
 
-`shop.tf` と `gshop.tf` で、手で作った fixture と比べました。違いは、API が既定値で埋める属性と、手の fixture が埋め忘れていたリスナーの転送先だけでした。
+I compared its output with hand-made fixtures for `shop.tf` and `gshop.tf`. The only differences were attributes the API fills with defaults and listener targets the hand-made fixture forgot to fill.
 
-実験で分かった、道具の限界は次のとおりです。どれもモックのせいで、infracle の誤りではありません。
+The experiments found these limits of the tool. All come from the mock, not from infracle.
 
-- プロバイダーの別名 (`alias`) を扱えません。`aws-static-site` と `aws-multiregion-dr` は、別名に対応した写し `mockstate_alias.py` を使いました。
-- 作り物の真偽値と数値は残ります。Cloudflare のロードバランサーが `enabled = false`、重みが 0 になりました。
-- `data "aws_iam_policy_document"` の `json` は、JSON になりません。
-- `aws_iam_role.id` がロールの名前になりません。`aws_lambda_event_source_mapping.function_arn` は null になります。`aws-serverless/fixstate.py` が埋めています。
-- 実行時に API が決める値は、構成に書く必要があります。EC2 と RDS のゾーン、GCP のインスタンスのネットワーク、Cloud SQL の公開 IP がこれに当たります。
-- 並行して走らせると、プロバイダーとのハンドシェイクがときどき失敗します。走らせ直すと通ります。
+- It does not handle provider aliases (`alias`). `aws-static-site` and `aws-multiregion-dr` used `mockstate_alias.py`, a copy that handles aliases.
+- Made-up booleans and numbers remain. The Cloudflare load balancer got `enabled = false` and a weight of 0.
+- The `json` of `data "aws_iam_policy_document"` is not valid JSON.
+- `aws_iam_role.id` is not the role's name. `aws_lambda_event_source_mapping.function_arn` is null. `aws-serverless/fixstate.py` fills them in.
+- Values the API decides at run time must be written in the configuration. These are the EC2 and RDS zones, the network of a GCP instance, and the public IP of Cloud SQL.
+- The handshake with the provider sometimes fails when runs are parallel. Running again succeeds.
 
-## 構成と結果
+## Configurations and results
 
-| 構成 | 生成の結果 | 要点 |
+| Configuration | Generated result | Key point |
 |---|---|---|
-| `aws-3tier-asg` | ネットワークは正確 | ASG が写らず、`check` が `RoleUnderfilled` で落ちる。ALB が必要とされない |
-| `aws-single-nat` | 正確 | ゾーン 1c のアプリが 1a の NAT に頼ることを、生成した経路から正しく出した |
-| `aws-ecs-aurora-redis` | ネットワークと ALB だけ | ECS、Aurora、ElastiCache が写らない。Aurora のリーダーを消しても `drift` は `ok` |
-| `aws-serverless` | Lambda、SQS、SNS は正確 | API Gateway と DynamoDB が写らない。メッセージの流れがどの図にも描かれない |
-| `aws-static-site` | 何も写らない | CloudFront、S3、Route 53 は、どれも `// not modeled` |
-| `aws-multiregion-dr` | 2 リージョンとも正確 | リージョンをまたぐレプリカが、元とのつながりのない単体の DB になる |
-| `aws-tgw-hub-spoke` | 配置は正確 | Transit Gateway の経路が写らず、すべての接続が `Unreachable`。手で直すと、ゾーンの区別が失われる |
-| `aws-eks` | 子モジュールまで正確 | EKS のクラスターとノードグループが写らない |
-| `aws-single-az` | 完全に正確 | ずれは図だけ |
-| `gcp-global-lb-2region` | 正確 | MIG のロールが空。ロードバランサーがバックエンドに依存しない |
-| `gcp-cloudrun-sql` | Cloud Run と Cloud SQL は正確 | Memorystore が写らない |
-| `cloudflare-front-aws` | モジュールをまたいでオリジンを解決 | ルートドメインの CNAME が、架空の外部オリジンになる |
+| `aws-3tier-asg` | The network is exact | The ASG is not mapped, and `check` fails with `RoleUnderfilled`. The ALB is not required |
+| `aws-single-nat` | Exact | From the generated paths, it correctly found that the app in zone 1c depends on the NAT in 1a |
+| `aws-ecs-aurora-redis` | Only the network and the ALB | ECS, Aurora, and ElastiCache are not mapped. Deleting the Aurora reader leaves `drift` at `ok` |
+| `aws-serverless` | Lambda, SQS, and SNS are exact | API Gateway and DynamoDB are not mapped. No view draws the message flow |
+| `aws-static-site` | Nothing is mapped | CloudFront, S3, and Route 53 are all `// not modeled` |
+| `aws-multiregion-dr` | Both regions are exact | The cross-region replica becomes a standalone DB with no link to its source |
+| `aws-tgw-hub-spoke` | Placement is exact | Transit Gateway routes are not mapped, and every flow is `Unreachable`. Fixing it by hand loses the zone distinction |
+| `aws-eks` | Exact down to the child modules | The EKS cluster and node groups are not mapped |
+| `aws-single-az` | Fully exact | The only differences are in the diagrams |
+| `gcp-global-lb-2region` | Exact | The MIG role is empty. The load balancer does not depend on the backend |
+| `gcp-cloudrun-sql` | Cloud Run and Cloud SQL are exact | Memorystore is not mapped |
+| `cloudflare-front-aws` | Resolves origins across modules | The root-domain CNAME becomes an invented external origin |
 
-## 見つかったずれ
+## Gaps found
 
-利用者を誤らせる度合いの順に並べます。
+Ordered by how badly they mislead a user.
 
-### 1. 楽観的な判定 (実際より強く見える)
+### 1. Optimistic verdicts (stronger than reality)
 
-利用者が気づかないまま、満たしていない検査を `met` と読む誤りです。最も重いものです。
+A check that is not satisfied reads as `met` and the user does not notice. This is the most serious kind.
 
-| ずれ | 構成 | 再現 |
+| Gap | Configuration | Reproduction |
 |---|---|---|
-| **P21 で直した。** ロードバランサーが転送先のロールに依存しない。手で `requires` を書かないと、バックエンドを失っても入口は生きる。今の生成器は `requires` と入口のロール `<名前>Entry` を書く ([terraform.md の入口と転送先](../../../docs/terraform.md#入口と転送先))。この表の各構成の `generated.infra` と `intent.infra` は、直す前の出力のまま残す | `gcp-global-lb-2region`、`gcp-cloudrun-sql`、`cloudflare-front-aws`、ALB と NLB のすべて | `gcp-global-lb-2region/probe-lb-no-requires/`: `survives(Shop, LoseTokyo): met`。`requires` を書くと `unmet` |
-| Transit Gateway をゾーンの区別のない 1 つの部品にするので、ゾーンにとどまる経路が別のゾーンの NAT を通る | `aws-tgw-hub-spoke` | `probe-affinity.infra`: `survives(App1AOut, LoseNatA): met`。ゾーンごとに分けた `probe-per-zone-tgw.infra` では `unmet`。AWS の振る舞いは文書から読んだもので、測っていない |
-| Cloudflare のルートドメインの CNAME が自分のゾーンのロードバランサーを指すと、架空の外部オリジンを作る | `cloudflare-front-aws` | ルートドメインは、AWS の 2 リージョンを両方失っても生きる |
-| 写らないリソースへの依存が、判定から黙って消える。`drift` も気づかない | `aws-ecs-aurora-redis`、`gcp-cloudrun-sql` ほか | Aurora のリーダーを state から消しても、`drift` は `ok` で終了コード 0 |
-| リージョンをまたぐ非同期のレプリカを、同期のフェイルオーバーと区別して書けない。1 つのロールにまとめると、データの損失が 0 秒になる | `aws-multiregion-dr` | `meetsRpo(Order, DestroyTokyo): met (loss 0s ... replication sync)` |
+| **Fixed in P21.** The load balancer does not depend on its target role. Without a hand-written `requires`, the entry stays up after losing the backend. The generator now writes `requires` and an entry role `<name>Entry` ([entry and target in terraform.md](../../../docs/terraform.md#entry-and-forwarding-targets)). The `generated.infra` and `intent.infra` of each configuration in this table stay as they were before the fix | `gcp-global-lb-2region`, `gcp-cloudrun-sql`, `cloudflare-front-aws`, all ALBs and NLBs | `gcp-global-lb-2region/probe-lb-no-requires/`: `survives(Shop, LoseTokyo): met`. With `requires` it is `unmet` |
+| Transit Gateway is one part with no zone distinction, so a path that should stay in its zone goes through the NAT of another zone | `aws-tgw-hub-spoke` | `probe-affinity.infra`: `survives(App1AOut, LoseNatA): met`. `probe-per-zone-tgw.infra`, split by zone, gives `unmet`. The AWS behavior is read from documentation, not measured |
+| A Cloudflare root-domain CNAME that points at the load balancer of its own zone creates an invented external origin | `cloudflare-front-aws` | The root domain stays up even after losing both AWS regions |
+| A dependency on an unmapped resource silently disappears from the verdict. `drift` does not notice either | `aws-ecs-aurora-redis`, `gcp-cloudrun-sql`, and others | Removing the Aurora reader from the state leaves `drift` at `ok` with exit code 0 |
+| A cross-region asynchronous replica cannot be written apart from a synchronous failover. Putting both in one role makes the data loss 0 seconds | `aws-multiregion-dr` | `meetsRpo(Order, DestroyTokyo): met (loss 0s ... replication sync)` |
 
-### 2. 写らないリソース
+### 2. Unmapped resources
 
-写らないことは文書に書かれており、`// not modeled` の行で分かります。ただし、対応するプリセットがあるのに使っていないものが多くあります。
+The docs say these are not mapped, and a `// not modeled` line shows it. Many have a matching preset that is not used.
 
-| リソース | プリセット |
+| Resource | Preset |
 |---|---|
 | Aurora | `AuroraMultiAz` |
 | ElastiCache | `ElastiCacheMultiAz` |
-| ECS | `EcsTask`、`EcsMultiAz` |
+| ECS | `EcsTask`, `EcsMultiAz` |
 | DynamoDB | `DynamoDb` |
 | CloudFront | `CloudFront` |
 | Route 53 | `Route53HostedZone` |
 | S3 | `S3Standard` |
 | Memorystore | `MemorystoreRedisStandard` |
-| EKS、API Gateway | なし |
+| EKS, API Gateway | None |
 
-ASG、MIG、ECS、EKS のノードグループ、サーバーレス NEG は、メンバーのないロールになります。生成しただけのモデルは `check` が `RoleUnderfilled` で落ち、図も描けません。[terraform.md](../../../docs/terraform.md#対応表-t1aws) は、この診断を `EmptyRole` と書いています。名前が実際と合いません。
+An ASG, MIG, ECS, EKS node group, or serverless NEG becomes a role with no members. A model that is only generated fails `check` with `RoleUnderfilled`, and no diagram can be drawn. [terraform.md](../../../docs/terraform.md#mapping-table-t1-aws) calls this diagnostic `EmptyRole`. The name does not match the actual one.
 
-### 3. 言語で書けないこと
+### 3. What the language cannot write
 
-- **フェイルオーバーのロールへの接続:** `Flow` の `to` にロールを書けません (`WrongKind`)。プライマリを指すと、プライマリのゾーンが偽の単一障害点になります。
-- **動いているインスタンスの外向き通信:** 「今動いているほうのインスタンスから外へ出る」ことを、ロールのメンバーに `requires` を足す `override` でしか書けません。その `requires` は、同じロールを使うすべてのサービスに及びます。
-- **ロールの入れ子:** ロールを入れ子にできないので、ゾーン内の同期のフェイルオーバーと、リージョンをまたぐ非同期の昇格を 1 つに書けません。
+- **A flow to a failover role:** `to` in a `Flow` cannot name a role (`WrongKind`). Pointing at the primary makes the primary's zone a false single point of failure.
+- **Egress from the running instance:** "go out from whichever instance is running now" can be written only as an `override` that adds `requires` to the role's members. That `requires` applies to every service that uses the same role.
+- **Nested roles:** Roles cannot nest, so a synchronous failover inside a zone and an asynchronous cross-region promotion cannot be written as one.
 
-### 4. 図
+### 4. Diagrams
 
-- **サービスが必要としない接続:** これを守る対象として描くので、ゾーンやリージョンが赤い `SPOF` になります。ゾーンを失っても生きる検査が `met` なのに、そう見えます。5 つの構成で起きました。これは [diagram.md](../../../docs/diagram.md#アーキテクチャの図) の規則どおりですが、誤解を招きます。
-- **中身のない枠:** 線のないラベルとして描かれ、隣の部品と重なります。IGW がゾーン 1c にあるように見え、バケットがゾーン 1a にあるように見えました。
-- **線の省き方:** 推移簡約が、ほかの接続の線を通って届く依存を消します。アプリ 1a から DB プライマリへの線が消えました。
-- **メッセージの流れ:** キューとトピックの `senders` と `deliversTo` を、どの図も描きません。
-- **向きと名前:** Cloudflare のゾーンがオリジンの下流に描かれます。DNS のフェイルオーバーに `replica` と付きます。
-- **配置の図:** 横に長すぎて、文字が読めません。
+- **A flow no service requires:** It is drawn as something to protect, so the zone or region turns red with `SPOF`. This looks wrong when a check that survives losing the zone is `met`. It happened in 5 configurations. It follows the rule in [diagram.md](../../../docs/diagram.md#architecture-view) but misleads.
+- **Frames with no content:** They are drawn as labels with no lines and overlap neighboring parts. The IGW looked as if it were in zone 1c, and the bucket as if it were in zone 1a.
+- **Line reduction:** Transitive reduction removes a dependency that reaches its target through the line of another flow. The line from app 1a to the DB primary disappeared.
+- **Message flow:** No view draws `senders` and `deliversTo` of queues and topics.
+- **Direction and names:** The Cloudflare zone is drawn downstream of the origins. A DNS failover gets the label `replica`.
+- **Placement view:** It is too wide and the text is unreadable.
 
-### 5. 文書
+### 5. Documentation
 
-- `EmptyRole` と `RoleUnderfilled` の食い違い (上)。
-- [terraform-flow.md](../../../docs/terraform-flow.md#置き方) の例に `import` の行がありません。`import` は `extends` より前に書く必要があり、逆にすると構文の誤りです。
-- Transit Gateway の静的な経路が 1 つでもあると、文書が約束するサブネットごとのメモが出ません。
-- S2b は、インスタンステンプレートのネットワークをサブネットワークから補いません。T3 の文書は補うと書いています。
+- The `EmptyRole` and `RoleUnderfilled` mismatch (above).
+- The example in [terraform-flow.md](../../../docs/terraform-flow.md#layout) has no `import` line. `import` must come before `extends`, and the reverse order is a syntax error.
+- With even one static Transit Gateway route, the per-subnet note the docs promise does not appear.
+- S2b does not fill in the instance template's network from the subnetwork. The T3 docs say it does.
 
-## 正しく写ったもの
+## What mapped correctly
 
-- **ネットワーク:** VPC、サブネット、経路表、ゾーンごとの NAT と NAT 1 つの構成、IGW。
-- **データベースとセキュリティ:** RDS Multi-AZ、セキュリティグループ。
-- **Terraform の書き方:** 子モジュール、プロバイダーの別名を使った 2 リージョン。
-- **Cloudflare:** モジュールをまたぐオリジンの解決。
-- **GCP:** Cloud SQL HA、Cloud Run。
-- **サーバーレス:** Lambda、SQS、SNS の送り手と受け手。
-- **1 つのゾーンだけの構成:** すべて正確に写りました。
+- **Network:** VPC, subnets, route tables, per-zone NAT and single-NAT setups, IGW.
+- **Databases and security:** RDS Multi-AZ, security groups.
+- **Terraform style:** Child modules, two regions using provider aliases.
+- **Cloudflare:** Origin resolution across modules.
+- **GCP:** Cloud SQL HA, Cloud Run.
+- **Serverless:** Lambda, SQS, and the senders and receivers of SNS.
+- **Single-zone configurations:** All mapped exactly.

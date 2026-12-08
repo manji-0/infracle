@@ -137,7 +137,7 @@ fn edge_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, Strin
 
 /// The generated half of `samples/terraform-edge/` is what `import` writes, and so is the
 /// expected output of the design with S2b's, S2c's and P21's additions (docs/compromise.md, S2b
-/// and S2c, 既存の出力; docs/terraform.md, 入口と転送先), which the S2b, S2c and P21 prototypes write (`scripts/gen-oracle.sh`). Regenerate it with
+/// and S2c, Existing output; docs/terraform.md, Entry and forwarding targets), which the S2b, S2c and P21 prototypes write (`scripts/gen-oracle.sh`). Regenerate it with
 /// `infracle import terraform prototype/terraform/edge.tfstate.json > samples/terraform-edge/generated.infra`.
 #[test]
 fn import_of_the_edge_state_is_the_expected_file_and_the_generated_half_of_the_sample() {
@@ -164,7 +164,7 @@ fn the_cloudflare_part_is_the_block_of_the_document() {
         .split("```ts\n")
         .find(|b| b.starts_with("import { BusinessProxy }"))
         .and_then(|b| b.split("```").next())
-        .expect("docs/cloudflare.md has the block of C2 の例");
+        .expect("docs/cloudflare.md has the block of the C2 example");
     let out = read(repo_root().join("samples/terraform-edge/generated.infra"));
     for line in block.lines().filter(|l| !l.is_empty()) {
         assert!(out.lines().any(|l| l == line), "{line}");
@@ -179,7 +179,7 @@ fn the_edge_sample_checks_with_no_error_and_no_warning() {
     assert!(!run.stdout.contains("error["), "{}", run.stdout);
 }
 
-/// The minimal cut sets the table of C2 の例 lists for a service, as sorted sets of names.
+/// The minimal cut sets the table of the C2 example lists for a service, as sorted sets of names.
 fn doc_cut_sets(service: &str) -> Vec<Vec<String>> {
     let doc = read(repo_root().join("docs/cloudflare.md"));
     let row = doc
@@ -188,7 +188,7 @@ fn doc_cut_sets(service: &str) -> Vec<Vec<String>> {
         .unwrap_or_else(|| panic!("docs/cloudflare.md has no cut sets of {service}"));
     let cell = row.split(" | ").nth(1).unwrap().trim_end_matches(" |");
     let mut sets: Vec<Vec<String>> = cell
-        .split('、')
+        .split("}, {")
         .map(|s| {
             let mut names: Vec<String> = s
                 .trim_matches(|c| c == '{' || c == '}')
@@ -239,7 +239,7 @@ fn the_cut_sets_of_www_and_api_are_the_ones_the_document_lists() {
     }
 }
 
-// ---- drift: the table of C2 の食い違いの検査 ---------------------------------------------------
+// ---- drift: the table of C2 drift check ---------------------------------------------------
 
 #[test]
 fn the_state_the_edge_model_was_generated_from_has_no_drift() {
@@ -482,7 +482,7 @@ fn a_record_whose_host_name_a_load_balancer_takes_is_a_kind_drift() {
 #[test]
 fn a_disabled_load_balancer_is_a_kind_drift() {
     // Like a record that is no longer proxied, a disabled load balancer makes no role, and the
-    // model's role would say traffic still reaches the origins (docs/cloudflare.md, C2 の食い違いの検査).
+    // model's role would say traffic still reaches the origins (docs/cloudflare.md, C2 drift check).
     let mut state = edge_state();
     edit_values(&mut state, "cloudflare_load_balancer.www", |v| {
         v["enabled"] = json!(false)

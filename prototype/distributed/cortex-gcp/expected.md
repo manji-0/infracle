@@ -2,14 +2,14 @@
 
 Written before any infracle run. Every behaviour claim quotes the Cortex docs
 (cortexmetrics.io/docs, same text as `docs/` in github.com/cortexproject/cortex, master,
-fetched 2026-12-08). A claim without a quote is labelled **assumption**.
+fetched 2026-12-08). A claim without a quote is labeled **assumption**.
 
 ## Conventions
 
-- **Partial failure counts as down.** If some series cannot be written (or read), that
-  service is down for that scenario.
+- **Partial failure counts as down.** If some series cannot be written or read, the service
+  is down in that scenario.
 - Pods are `Component` (`type: "container"`) in their zone. Zone-aware stateful sets run one
-  StatefulSet per zone. Stateless deployments are N-of-M roles over pods spread over zones.
+  StatefulSet per zone. Stateless deployments are N-of-M roles over pods spread across zones.
 - Levels: `up` (nothing lost), `degraded` (works, redundancy or a soft dependency lost),
   `down`.
 
@@ -31,14 +31,14 @@ fetched 2026-12-08). A claim without a quote is labelled **assumption**.
 | GCS bucket `cortex-blocks` | regional, asia-northeast1 | blocks storage |
 | GCS bucket `cortex-rules` | regional, asia-northeast1 | ruler rules and alertmanager configs. **Extends the pinned design**: the docs say to use a separate bucket (quote R2 below) |
 
-**Why one compactor.** The compactor is stateless (C1) and needed only to keep the bucket
+**Why one compactor.** The compactor is stateless (C1). It only has to keep the bucket
 index fresh within `max_stale_period` (1h by default, C4). A rescheduled pod is back in
-minutes, well within 1h. Sharding over 2 would only help if a compactor stayed down longer
+minutes, well within 1h. Sharding over 2 helps only if a compactor stays down longer
 than 1h. One compactor also tests probe (4): a singleton whose loss hurts only after a delay.
 
 **Why memcached as pods, not Memorystore.** The docs ask for a StatefulSet and a headless
 service, with servers "not behind any kind of load balancer" (K3). Pods also sit in zones, so a
-zone loss removes one shard of each cache, which is what we want to probe. Memorystore would
+zone loss removes one shard of each cache, which is the case to probe. Memorystore would
 not be generated either (known gap, patterns/README.md §2).
 
 **Bucket index.** It is enabled by default: `[enabled: <boolean> | default = true]` under
@@ -85,8 +85,8 @@ heading "Bucket index disabled (default)" is stale; the config reference wins.
 
 ## Expected verdicts
 
-Columns: Ingest | Query | Alerting. Where a time delay matters, both the value at t=0 and after
-the delay are given; the verdict to compare with infracle is the **steady state** (after).
+Columns: Ingest | Query | Alerting. Where a delay matters, the table gives the value at t=0 and after
+the delay. Compare infracle with the **steady state** (after the delay).
 
 | # | Scenario | Ingest | Query | Alerting | Quotes |
 |---|---|---|---|---|---|

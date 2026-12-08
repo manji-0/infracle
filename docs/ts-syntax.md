@@ -1,39 +1,39 @@
-# TypeScript に寄せた型付きの記法
+# Typed notation modeled on TypeScript
 
 <!-- derived-from ./grammar.md -->
-<!-- constrained-by ./network.md#言語への追加 -->
+<!-- constrained-by ./network.md#additions-to-the-language -->
 
-部品を型で書けるようにする設計です。記法は TypeScript に寄せ、型は名前で区別します (公称型)。下の例は `samples/metrics/shop.infra` を書き換えたものです。
+This design lets users write parts with types. The notation resembles TypeScript, and types are distinguished by name (nominal typing). The example below rewrites `samples/metrics/shop.infra`.
 
-## 考え方
+## Idea
 
-TypeScript の 3 つの道具を、そのまま 3 つの役目に当てます。
+Three TypeScript tools map directly onto three roles.
 
-| TypeScript | infracle での意味 | 今の記法 |
+| TypeScript | Meaning in infracle | Current notation |
 |---|---|---|
-| `interface X extends Y { ... }` | 部品の型。既定値と制約を持つ | `profile X ... of component` (既定値だけ) |
-| `const A: X = { ... }` | 宣言。型 `X` の値と制約を受け継ぐ | `component A ... from X` |
-| 関数呼び出し `f(a, b)` | 検査 | `survives(Checkout, LoseAz1)` (変わらない) |
+| `interface X extends Y { ... }` | The type of a part. Carries defaults and constraints | `profile X ... of component` (defaults only) |
+| `const A: X = { ... }` | A declaration. Inherits the values and constraints of type `X` | `component A ... from X` |
+| Function call `f(a, b)` | A check | `survives(Checkout, LoseAz1)` (unchanged) |
 
-型が持つ制約は、書いた時点で検査します。例えば次の誤りです。
+The checker enforces a type's constraints at write time. For example, it catches these mistakes:
 
-- `in: Zone` と書いた型の部品を、リージョンに置く。
-- `of role` のプリセットを部品に付ける (今の `WrongKind`)。
-- 型が必須とする節 (`mtbf` など) を書き忘れる。
+- Placing a part whose type says `in: Zone` in a region.
+- Attaching an `of role` preset to a component (today's `WrongKind`).
+- Omitting a clause the type requires (such as `mtbf`).
 
-ドメインの階層 (`level region`) も型になります。`const Az1: Zone = { ... }` と書けば、`level zone` は要りません。
+The domain hierarchy (`level region`) also becomes a type. Writing `const Az1: Zone = { ... }` removes the need for `level zone`.
 
-## 書き換えた例
+## Rewritten example
 
 ```ts
 module shop.metrics
 import { Ec2Instance, NatGateway, S3Standard, Route53HostedZone, ElbMultiAz, RdsMultiAz } from "aws"
 
-// ---- 型 ------------------------------------------------------------------------
+// ---- types --------------------------------------------------------------------
 interface Rdbms extends Component {
   type: "rdbms"
-  in: Zone                    // ゾーンにしか置けない
-  mtbf: Duration              // 必須
+  in: Zone                    // can only be placed in a zone
+  mtbf: Duration              // required
   mttr: Duration
 }
 
@@ -97,92 +97,92 @@ const CheckoutSelfHeals: Property = { label: "1 ゾーンの障害は修理な�
   holds: recovers(Checkout).over("zone").faults(1) }
 ```
 
-プリセット側は次のようになります。`type` と `in` の制約は、移行の 2 段目で足すものです。
+The preset side looks like this. The constraints on `type` and `in` are added in stage 2 of the migration.
 
 ```ts
 export interface Ec2Instance extends Component {
-  label = "EC2 単一インスタンス"   // 注記。宣言には受け継がれない
-  sla = 99.5                       // 既定値。宣言で上書きできる
-  type: "vm"                       // 制約。宣言で別の値を書くと型エラー
+  label = "EC2 単一インスタンス"   // a note; declarations do not inherit it
+  sla = 99.5                       // a default; a declaration can override it
+  type: "vm"                       // a constraint; another value in a declaration is a type error
   in: Zone
   source = "https://aws.amazon.com/compute/sla/"
   asOf = "2026-12-03"
 }
 export interface RdsMultiAz extends Role {
   sla = 99.95
-  mode: "failover"                 // フェイルオーバー以外の使い方を禁じる
+  mode: "failover"                 // forbids any use other than failover
 }
 ```
 
-## 見比べ
+## Comparison
 
-| 観点 | 今の記法 | TS 寄せ |
+| Aspect | Current notation | TS-like |
 |---|---|---|
-| 量 (shop.infra、コメントと空行を除く) | 45 行、2194 文字 | 49 行、2783 文字 (型 `Rdbms` の定義を除く)。行は約 1 割、文字は約 3 割増える。増えるのは `{ }`、`:`、`,`、引用符 |
-| 読み手 | 独自の語順を覚える必要がある | TS を知っていれば構造が読める |
-| エディタ支援 | 自前で作るしかない | 自前で作るしかない (本物の TS ではないため) |
-| 型の居場所 | `from` 節 1 つ | 注釈 `: X` で、どの宣言にも同じ位置 |
-| 検査の書き方 | 変わらない | 変わらない (もともと関数呼び出しの形) |
+| Size (shop.infra, excluding comments and blank lines) | 45 lines, 2194 characters | 49 lines, 2783 characters (excluding the `Rdbms` type definition). Lines grow about 10%, characters about 30%. The growth is `{ }`, `:`, `,`, and quotes |
+| Reader | Must learn a custom word order | Anyone who knows TS can read the structure |
+| Editor support | Must build our own | Must build our own (it is not real TS) |
+| Where the type goes | One `from` clause | The `: X` annotation, in the same position on every declaration |
+| How checks are written | Unchanged | Unchanged (already function-call form) |
 
-## 決めたこと
+## Decisions
 
-1. **本物の TypeScript にはしない。** TS の型は構造的部分型です。形が同じなら別の型とみなされず、`Zone` と `Region` は同じ項目を持つので、`in: Zone` と書いてもリージョンを渡せてしまいます。`Ec2Instance` と `RdsSingleAz` も形が同じなので取り違えを止められません。infracle が型で止めたい誤りは、まさにこの取り違えです。そのため、記法だけを TS に似せた独自言語にし、型は名前で区別します。代わりに `tsc` とエディタ補完は使えないので、エディタ支援は自前で用意します。
-2. **既定値は `x = v`、制約は `x: T` と書き分ける。** TS の読み方では `sla: 99.5` は「99.5 以外は不可」という制約です。TS のクラスの初期化子にならい、上書きできる既定値は `=` で書きます。
-3. **関係は今と同じく部品の側に書く。** `fulfils: AppTier` です。ロールの側に `members: [App1, App2]` と書くと、配置と使い方が別の場所に分かれるためです。
-4. **項目名と検査名は camelCase にする。** `maxRepair`、`backsUp`、`meetsRto`、`singleActive` です。TS の見た目に揃えます。
+1. **Do not make it real TypeScript.** TS types are structural subtypes. Types with the same shape are the same type. `Zone` and `Region` have the same fields, so a region could be passed where `in: Zone` is written. `Ec2Instance` and `RdsSingleAz` also have the same shape, so mix-ups go unchecked. These mix-ups are exactly the errors infracle wants types to stop. So infracle is its own language that only looks like TS, and types are distinguished by name. The cost is that `tsc` and editor completion do not work, so editor support must be built separately.
+2. **Write defaults as `x = v` and constraints as `x: T`.** In TS, `sla: 99.5` reads as a constraint: "nothing but 99.5". Following TS class initializers, an overridable default is written with `=`.
+3. **Write relations on the part, as today.** For example, `fulfils: AppTier`. Writing `members: [App1, App2]` on the role would split placement and use across two places.
+4. **Write field names and check names in camelCase.** Examples: `maxRepair`, `backsUp`, `meetsRto`, `singleActive`. This matches the TS look.
 
-## 規則
+## Rules
 
-### 組み込みの型
+### Built-in types
 
-| 型 | 元になる宣言 | 項目 |
+| Type | Base declaration | Fields |
 |---|---|---|
-| `Domain` | `domain` | `label`、`description`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`in` |
-| `Region`、`Zone` | `domain ... level region`、`level zone` | `Domain` と同じ。`interface Zone extends Domain { level: "zone" }` として組み込む |
-| `Component` | `component` | `label`、`description`、`type`、`scope`、`sla`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`backupInterval`、`maxRestore`、`retention`、`in`、`fulfils`、`requires`、`backsUp`、`attaches` |
-| `Role` | `role` | `label`、`description`、`sla`、`needs`、`mode`、`switchover`、`fencing`、`replication`、`maxLag`、`requires` |
-| `Service` | `service` | `label`、`description`、`slo`、`window`、`rto`、`rpo`、`maxOutages`、`requires` |
-| `Scenario` | `scenario` | `label`、`description`、`maxDetection`、`fails`、`destroys`、`corrupts` |
-| `Property` | `property` | `label`、`holds` |
-| `Network` | なし (ネットワークの追加) | `label`、`description`、`sla`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`in`、`partOf`、`routes` |
-| `Link` | なし (ネットワークの追加) | `label`、`description`、`type`、`sla`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`in`、`between` |
-| `Flow` | なし (ネットワークの追加) | `label`、`description`、`from`、`to` |
+| `Domain` | `domain` | `label`, `description`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `in` |
+| `Region`, `Zone` | `domain ... level region`, `level zone` | Same as `Domain`. Built in as `interface Zone extends Domain { level: "zone" }` |
+| `Component` | `component` | `label`, `description`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `in`, `fulfils`, `requires`, `backsUp`, `attaches` |
+| `Role` | `role` | `label`, `description`, `sla`, `needs`, `mode`, `switchover`, `fencing`, `replication`, `maxLag`, `requires` |
+| `Service` | `service` | `label`, `description`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `requires` |
+| `Scenario` | `scenario` | `label`, `description`, `maxDetection`, `fails`, `destroys`, `corrupts` |
+| `Property` | `property` | `label`, `holds` |
+| `Network` | none (network addition) | `label`, `description`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `in`, `partOf`, `routes` |
+| `Link` | none (network addition) | `label`, `description`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `in`, `between` |
+| `Flow` | none (network addition) | `label`, `description`, `from`, `to` |
 
-- ドメインの階層は型だけで決まります。`level` は宣言に書けません。`zone` と `region` 以外の階層は、`interface Rack extends Domain { level: "rack" }` のように型を作って使います。`Domain` で宣言したドメインは階層を持ちません。
-- `label` は必須です。今の宣言の `"Label"` に当たります。
+- The type alone decides the domain hierarchy. A declaration cannot write `level`. For a level other than `zone` and `region`, create a type, as in `interface Rack extends Domain { level: "rack" }`. A domain declared as `Domain` has no level.
+- `label` is required. It replaces the `"Label"` of today's declarations.
 
 ### `interface`
 
 ```ts
 interface Rdbms extends Component {
-  type: "rdbms"       // 制約: 値がこれと等しい。宣言で省くと、この値になる
-  in: Zone            // 制約: 参照先の型が Zone か、Zone を extends した型
-  scope: "global" | "external"  // 制約: どれかと等しい
-  mtbf: Duration      // 制約: 必須。型は Duration、number、string、boolean
-  sla = 99.5          // 既定値: 宣言で上書きできる
+  type: "rdbms"       // constraint: the value equals this; omitted in a declaration, it takes this value
+  in: Zone            // constraint: the target type is Zone or a type that extends Zone
+  scope: "global" | "external"  // constraint: equals one of these
+  mtbf: Duration      // constraint: required; the type is Duration, number, string, or boolean
+  sla = 99.5          // default: a declaration can override it
 }
 ```
 
-- `extends` は 1 つだけです。組み込みの型か、別の `interface` を書きます。循環はエラーです。
-- 子の型は親の既定値を上書きできます。親の制約を緩めることはできず、親の制約と矛盾する既定値や制約はエラーです。
-- 1 つの項目に既定値と制約の両方は書けません。
-- 元の型が持たない項目はエラーです (今の `UnknownClause`)。
-- 今の `profile` のラベル、`source`、`as_of` は、`interface` の注記 `label = "..."`、`source = "..."`、`asOf = "..."` になります。`infracle presets` が表示し、宣言には受け継がれません。
-- 使われない `interface` は警告します (今の未使用プロファイルの警告)。
+- `extends` takes exactly one base: a built-in type or another `interface`. A cycle is an error.
+- A child type can override a parent's defaults. It cannot loosen a parent's constraint. A default or constraint that contradicts a parent's constraint is an error.
+- One field cannot have both a default and a constraint.
+- A field the base type lacks is an error (today's `UnknownClause`).
+- Today's profile label, `source`, and `as_of` become the `interface` annotations `label = "..."`, `source = "..."`, and `asOf = "..."`. `infracle presets` prints them. Declarations do not inherit them.
+- An unused `interface` gives a warning (today's unused-profile warning).
 
-### 宣言
+### Declaration
 
 ```ts
 const App1: Ec2Instance = { label: "app (1a)", mtbf: 720h, in: Az1, fulfils: AppTier }
 ```
 
-- 型注釈は必須です。値は、型の既定値と制約のリテラルの上に、宣言の値を重ねたものです。宣言の値が勝つのは今と同じです。
-- 項目は `,` で区切ります。末尾の `,` は書けます。改行は意味を持ちません。
-- 値は、文字列 `"..."`、数、時間 `720h`、`true` と `false`、名前、並び `[A, B]` です。`routes` だけは、オブジェクトリテラル `{ 宛先: ホップ, ... }` も取ります。キーは名前か `default` で、値は名前か名前の並びです。入れ子にはできず、ほかの項目に書くと `InvalidClause` です。今の `on`/`off` は `true`/`false` に、`level`、`scope`、`type`、`mode`、`replication` の語は文字列になります。
-- 関係の項目 (`in`、`fulfils`、`requires`、`backsUp`、`attaches`、`partOf`、`between`、`from`、`to`、`fails`、`destroys`、`corrupts`) は、名前 1 つか並びをとります。今の `primary` と `soft` は、`fulfils: primary(Database)`、`requires: [Database, soft(Session)]` と書きます。猶予のある依存は `soft(Compaction, 1h)` です ([delayed.md](./delayed.md))。
-- 名前は宣言の順序に関係なく参照できます。ロールのメンバーの順序は、今と同じくコンポーネントの宣言の順序です。
+- The type annotation is required. The value is the type's defaults and literal constraints overlaid with the declaration's own values. The declaration's value wins, as today.
+- Separate fields with `,`. A trailing `,` is allowed. Newlines have no meaning.
+- A value is a string `"..."`, a number, a duration such as `720h`, `true` or `false`, a name, or a list `[A, B]`. Only `routes` also takes an object literal `{ destination: hop, ... }`. Keys are names or `default`, and values are a name or a list of names. Nesting is not allowed, and the literal in any other field is `InvalidClause`. Today's `on`/`off` become `true`/`false`. The words for `level`, `scope`, `type`, `mode`, and `replication` become strings.
+- Relation fields (`in`, `fulfils`, `requires`, `backsUp`, `attaches`, `partOf`, `between`, `from`, `to`, `fails`, `destroys`, `corrupts`) take one name or a list. Today's `primary` and `soft` are written `fulfils: primary(Database)` and `requires: [Database, soft(Session)]`. A dependency with a grace is `soft(Compaction, 1h)` ([delayed.md](./delayed.md)).
+- Names resolve regardless of declaration order. Role member order is the component declaration order, as today.
 
-### 検査と性質
+### Checks and properties
 
 ```ts
 survives(Checkout, LoseAz1)
@@ -191,70 +191,70 @@ meetsRto(Checkout, LoseAz1)
 const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1 つ", holds: singleActive(Database) }
 ```
 
-- 検査は関数呼び出しのまま、名前を camelCase にします。`.over(...)` の階層は文字列です。
-- `always(up(A) or up(B))` の式の形は変えません。
+- Checks stay function calls, with camelCase names. The level in `.over(...)` is a string.
+- The expression form `always(up(A) or up(B))` does not change.
 
 ### import
 
-- `import { Ec2Instance, RdsMultiAz } from "aws"` で、組み込みモジュールの型を名前で取り込みます。`aws.X` の形はなくなります。
-- `from "./lib/x.infra"` のように `./` か `../` で始まる文字列は、利用者のライブラリ (`export interface` を持つファイル) を指します。設計は [import.md](./import.md) にあります。
-- 取り込んだ名前が別の宣言や型と重なると、エラーです。
-- `module` 宣言は今のまま残します。
+- `import { Ec2Instance, RdsMultiAz } from "aws"` imports types from a built-in module by name. The `aws.X` form is gone.
+- A string starting with `./` or `../`, as in `from "./lib/x.infra"`, names a user library (a file with `export interface`). The design is in [import.md](./import.md).
+- An imported name that overlaps another declaration or type is an error.
+- The `module` declaration stays as it is.
 
-### 古い形への診断
+### Diagnostics for the old form
 
-言語はまだ公開していないので、古い形を残す期間は設けません。古い宣言の語 (`domain`、`component`、`role`、`service`、`scenario`、`profile`、`property`) で始まる行と、`from` 節は、新しい形を示すエラー 1 つにします。古い検査名 (`meets_rto` など) と snake_case の項目名も、新しい名前を示すエラーにします。前回の移行で足した、関係の述語と引用符付きの時間への診断は消します。
+The language is not public yet, so the old form gets no transition period. A line that starts with an old declaration word (`domain`, `component`, `role`, `service`, `scenario`, `profile`, `property`) and a `from` clause each yield one error that shows the new form. Old check names (such as `meets_rto`) and snake_case field names also yield an error that shows the new name. The diagnostics for relation predicates and quoted durations, added in the previous migration, are removed.
 
-## 移行
+## Migration
 
-- 変換はスクリプト `scripts/migrate-ts.py` で行います。対象は、サンプル、組み込みプリセット、Rust のテストに埋め込んだモデル、プロトタイプの入力、文書のコード例です。
-- 2 段で進めます。
-  1. **記法だけを変える。** 今のプロファイルの値はすべて既定値 (`=`) に移します。意味は変わらないので、出力は変換前と一致します。
-  2. **プリセットに制約を足す。** 例えば `Ec2Instance` に `in: Zone`、`RdsMultiAz` に `mode: "failover"` です。足した制約にサンプルが反しないことを確かめます。反するサンプルは、モデルの誤りか制約の誤りかを判断して、文書に残します。
-- Python のプロトタイプ (`infracle_proto.py`、`temporal_proto.py`、`rto_proto.py`) のパーサーも新しい形に直します。照合用の出力はプロトタイプから作るからです。
+- The script `scripts/migrate-ts.py` does the conversion. It covers the samples, the built-in presets, the models embedded in Rust tests, the prototype inputs, and the code examples in documents.
+- The migration runs in two stages.
+  1. **Change the notation only.** Move every current profile value to a default (`=`). The meaning does not change, so the output matches the pre-conversion output.
+  2. **Add constraints to the presets.** For example, `in: Zone` on `Ec2Instance` and `mode: "failover"` on `RdsMultiAz`. Confirm that no sample violates an added constraint. For a sample that does, decide whether the model or the constraint is wrong, and record the decision in the document.
+- Also update the parsers of the Python prototypes (`infracle_proto.py`, `temporal_proto.py`, `rto_proto.py`) to the new form, because the outputs for checking come from the prototypes.
 
-## 検証
+## Verification
 
-- 1 段目の前後で、すべてのサンプルの `check`、`avail`、`cuts`、`impact`、`verify` の出力と終了コードが、両方の基底で一致すること。違ってよいのは、行と列の番号、検査名と項目名の綴り (`meets_rto` と `meetsRto`、`.over(zone)` と `.over("zone")` など)、構文を引用する診断の文面だけです。綴りの違いは比較スクリプトの対応表で吸収し、その表を残します。
-- 照合用の出力ファイルが、プロトタイプを直したあとで作り直しても変わらないこと。
-- 新しい診断 (型の制約違反、参照先の型の違い、必須項目の欠落、元の型にない項目、`extends` の循環、名前の重なり、古い形) が、それぞれ 1 つの診断になること。
-- ランダムなモデルの生成器 (`cross_check.rs`、`outage.rs`、`rpo.rs`) を新しい形で生成するように直し、網羅の下限とテストの件数が前後で変わらないこと。
-- リポジトリ全体に古い宣言の語で始まる行が残っていないこと。残ってよいのは、古い形への診断を確かめるテストと、`docs/grammar.md` などの経緯の文書だけです。
+- Before and after stage 1, the outputs and exit codes of `check`, `avail`, `cuts`, `impact`, and `verify` match for every sample, on both bases. Only these may differ: line and column numbers, the spelling of check and field names (`meets_rto` and `meetsRto`, `.over(zone)` and `.over("zone")`, and so on), and the wording of diagnostics that quote syntax. A mapping table in the comparison script absorbs the spelling differences, and the table is kept.
+- The output files for checking do not change when regenerated after the prototype fix.
+- Each new diagnostic (constraint violation, wrong referenced type, missing required field, field not in the base type, `extends` cycle, name overlap, old form) yields exactly one diagnostic.
+- The random model generators (`cross_check.rs`, `outage.rs`, `rpo.rs`) are changed to generate the new form, and the coverage floor and test counts do not change.
+- No line starting with an old declaration word remains anywhere in the repository. Only the tests that check the old-form diagnostics and history documents such as `docs/grammar.md` may keep them.
 
-## 実装で決めたこと
+## Implementation decisions
 
-1 段目の実装で、この文書が決めていなかった点や、実装すると誤りだった点を、次のように決めました。
+Stage 1 of the implementation settled points this document left open, and corrected points that proved wrong in implementation.
 
-<!-- derived-from #規則 -->
+<!-- derived-from #rules -->
 
-### 規則の補足
+### Rule additions
 
-- **同じ名前の `interface` と `const` は `DuplicateDeclaration` です。** `NameOverlap` は、組み込みの型の名前 (`Zone`、`Component` など) と、`import` した名前が別の型、宣言、別の `import` と重なる場合に使います。名前の重なりはどちらの場合も 1 つの診断です。
-- **`interface` の本体の関係の項目は、制約だけを書けます。** `in = A` のような既定値は `InvalidClause` です。関係は宣言ごとの構成で、型の既定値にすると、使われ方が型の側に隠れるからです。
-- **型から受け継いだ値の誤りは、`const` の型注釈の位置に出します。** メッセージに `(inherited from `X`)` を付けます。宣言が書いた値の誤りは、その値の位置です。今の `from` 項目の規則と同じです。
-- **制約に反した値は、読まなかったものとして捨てます。** そのため、1 つの誤りが `ConstraintViolation` と `InvalidClause` の 2 つにならず、必須の項目を書いた値が反した場合も `MissingField` を重ねません。
-- **`TypeMismatch` でも関係は残します。** 参照先の型が違う名前も、ノードとしてはそこに置かれたままにします。そうしないと、置かれなくなった部品に `UnplacedComponent` が続けて出て、1 つの誤りが 2 つの診断になるからです。
-- **取り込めなかった `import` の名前は、`import` の位置で 1 回だけ報告します。** その名前を型に使う宣言には、続けて診断を出しません。`UnknownModule` の位置は、モジュールの文字列です。
-- **`extends` を省いた `interface` は `Syntax` です。** `interface X extends Component { ... }` の書き方をメッセージで示します。
-- **`export` は組み込みモジュールとライブラリの `interface` に付けます。** `export interface` を持つファイルはライブラリで、モデルのメンバーになりません ([import.md](./import.md))。組み込みモジュールに `export interface` 以外の項目があると `UnknownKind` です。ライブラリには `module`、`import`、`export interface` 以外の項目も書けません。
-- **`label` は必須です。** 書かないと `MissingField` です。`Property` は `holds` も必須です。`interface` の `label = "..."` は注記で、宣言には受け継がれません。
-- **仕様の例の誤りを直しました。** `interface` の例の `mode: "failover" | "quorum"` は、`Component` にない項目でした。和の制約の例を `scope: "global" | "external"` に改めました。
-- **既定値の誤りも制約と同じ扱いです。** 既定値が自分の型の制約に反する、または子の型の既定値や制約が親の制約に反すると、`ConstraintViolation` です。子の制約が親の制約を満たす範囲に狭まるときは、書けます。
-- **`level` を書けるのは `interface` だけです。** 宣言に書くと `InvalidClause` で、型の注釈で決めるよう促します。階層名 `"partition"` は、`.over("partition")` のために予約するので、`interface` の `level` に書けません。
-- **`fencing` は `true` と `false` です。** 今の `on` と `off` は `InvalidClause` です。`level`、`scope`、`type`、`mode`、`replication` の語は、引用符のない語を書くと同じく `InvalidClause` です。
+- **An `interface` and a `const` with the same name are `DuplicateDeclaration`.** `NameOverlap` applies when a name matches a built-in type name (`Zone`, `Component`, and so on), or when an `import`ed name overlaps another type, declaration, or `import`. Each name overlap is one diagnostic.
+- **A relation field in an `interface` body can hold only a constraint.** A default such as `in = A` is `InvalidClause`. Relations are the configuration of each declaration. Making one a type default would hide its use on the type side.
+- **An error in a value inherited from a type appears at the position of the `const` type annotation.** The message gets `(inherited from `X`)`. An error in a value the declaration wrote appears at that value's position. This matches the current rule for `from` fields.
+- **A value that violates a constraint is discarded as if unread.** So one error never yields both `ConstraintViolation` and `InvalidClause`, and a violating value for a required field does not add `MissingField`.
+- **A relation survives a `TypeMismatch`.** A name whose referenced type is wrong stays placed as a node. Otherwise the displaced part would get `UnplacedComponent` too, and one error would become two diagnostics.
+- **An `import` name that could not be imported is reported once, at the `import` position.** Declarations that use the name as a type get no follow-up diagnostics. The position of `UnknownModule` is the module string.
+- **An `interface` without `extends` is `Syntax`.** The message shows the form `interface X extends Component { ... }`.
+- **`export` applies to built-in modules and library `interface`s.** A file with `export interface` is a library and is not a member of the model ([import.md](./import.md)). A built-in module with any item other than `export interface` is `UnknownKind`. A library also cannot contain items other than `module`, `import`, and `export interface`.
+- **`label` is required.** Omitting it is `MissingField`. `Property` also requires `holds`. The `label = "..."` in an `interface` is an annotation and declarations do not inherit it.
+- **An error in the spec example was fixed.** The `interface` example `mode: "failover" | "quorum"` used a field `Component` does not have. The union example is now `scope: "global" | "external"`.
+- **A bad default is treated like a bad constraint.** It is `ConstraintViolation` when a default violates its own type's constraint, or when a child's default or constraint violates a parent's constraint. A child may narrow a constraint to a range that still satisfies the parent's.
+- **Only an `interface` can write `level`.** In a declaration it is `InvalidClause`, and the message tells the user to set the level through the type annotation. The level name `"partition"` is reserved for `.over("partition")`, so an `interface` cannot write it as `level`.
+- **`fencing` is `true` or `false`.** Today's `on` and `off` are `InvalidClause`. For `level`, `scope`, `type`, `mode`, and `replication`, an unquoted word is likewise `InvalidClause`.
 
-### 古い形への診断
+### Diagnostics for the old form
 
-- 古い宣言の語で始まる行は、`OldForm` の 1 つの診断にします。メッセージは `const A: Component = { label: "...", ... }` の形を示します。続く項目は読み飛ばし、続けて別の診断を出しません。
-- `import aws`、`from` 項目、古い検査名 (`meets_rto`、`meets_rpo`、`single_active`)、snake_case の項目名 (`max_repair`、`backup_interval`、`max_restore`、`max_lag`、`max_outages`、`max_detection`、`backs_up`、`as_of`)、引用符のない階層名 `.over(zone)` も、それぞれ `OldForm` の 1 つの診断で、新しい書き方を示します。
-- 前回の移行で足した診断のうち、引用符付きの時間への専用の診断は消しました。引用符付きの時間は、ほかの型に合わない値と同じ `InvalidClause` です。関係の述語 (`placed(A, D)` など) への専用の診断も消しました。`UnknownPredicate` が使える検査の名前を示します。
+- A line that starts with an old declaration word is one `OldForm` diagnostic. The message shows the form `const A: Component = { label: "...", ... }`. The parser skips the following fields and emits no further diagnostics.
+- Each of these is also one `OldForm` diagnostic that shows the new form: `import aws`, a `from` field, old check names (`meets_rto`, `meets_rpo`, `single_active`), snake_case field names (`max_repair`, `backup_interval`, `max_restore`, `max_lag`, `max_outages`, `max_detection`, `backs_up`, `as_of`), and the unquoted level name in `.over(zone)`.
+- Of the diagnostics added in the previous migration, the dedicated diagnostic for quoted durations is removed. A quoted duration is the same `InvalidClause` as any value of the wrong type. The dedicated diagnostic for relation predicates (such as `placed(A, D)`) is also removed. `UnknownPredicate` lists the available check names.
 
-### 出力と移行
+### Output and migration
 
-- **コマンドの出力の見出しは変えません。** `service Checkout "注文確定"`、`property NoSplitBrain: ...` などです。出力は読み手の言葉で、書く記法とは別だからです。検証の「違ってよいもの」を、行と列の番号、検査名と項目名の綴り (`meetsRto` など、`.over("zone")`)、構文を引用する診断の文面に限るためにも、見出しは同じでなければなりません。
-- **`infracle presets` の 1 行の形は `<module>.<Id>  extends <Type>  "<label>"  <name> = <value> か <name>: <constraint>...  source = "..."  asOf = "..."` です。** 項目は `interface` に書いた順に並びます。比較スクリプトは、前の形をこの形へ書き換え、2 段目で足した制約を新しい一覧から除いてから照合します。
-- **移行スクリプトは、組み込みの型の名前と同じ Id のプロファイルに `Profile` を足します。** 例: `profile Zone` は `interface ZoneProfile`。衝突しない場合は Id をそのまま使います。
-- **ドメインの階層は、`interface` で作ります。** `level rack` は `interface Rack extends Domain { level: "rack" }` と `const R1: Rack = { ... }` に移ります。`level zone` と `level region` は、組み込みの `Zone` と `Region` です。
-- **照合用の出力ファイルは、プロトタイプの綴りのままです。** プロトタイプは新しい記法を読み、内部では前の名前 (`max_repair`、`meets_rto`) を使って出力します。そのため、`scripts/gen-oracle.sh` で作り直しても `crates/infracle-cli/tests/oracle/` は 1 バイトも変わりません。テストは、検査名と `.over("zone")` を前の綴りへ戻して照合します。
-- **見比べの表の数値は、実測と違いました。** 実測では、`samples/metrics/shop.infra` はコメントと空行を除いて、移行前が 45 行 2365 文字 (改行を含む)、移行後が 47 行 2821 文字です。行は約 4%、文字は約 19% 増えました。型 `Rdbms` を使わないためです。表の 49 行、2783 文字は、型の定義を除いた見積もりで、規模の見当としては合っています。
-- **2 段目は済みです。** 組み込みのプリセットに制約を足しました。一覧と、付けなかったものの理由は [presets.md](./presets.md#プリセットが持つ制約) にあります。以下は 1 段目の時点の記録です: 組み込みのプリセットはすべて既定値 (`=`) のままで、制約を足していません。制約の仕組み (リテラル、和、型の名前、必須、`extends` の連鎖、新しい診断) は実装し、テスト用のモデルで確かめました (`crates/infracle-core/tests/interfaces.rs`)。
+- **Command output headings do not change.** Examples: `service Checkout "注文確定"` and `property NoSplitBrain: ...`. Output is in the reader's terms and separate from the notation users write. The headings must also stay the same so that the verification's "may differ" list stays limited to line and column numbers, the spelling of check and field names (`meetsRto` and so on, `.over("zone")`), and the wording of diagnostics that quote syntax.
+- **The one-line form of `infracle presets` is `<module>.<Id>  extends <Type>  "<label>"  <name> = <value> or <name>: <constraint>...  source = "..."  asOf = "..."`.** Fields appear in the order written in the `interface`. The comparison script rewrites the previous form into this form, and removes the constraints added in stage 2 from the new list, before comparing.
+- **The migration script appends `Profile` to a profile whose Id equals a built-in type name.** Example: `profile Zone` becomes `interface ZoneProfile`. When there is no collision, the Id is used as is.
+- **Domain levels are built with `interface`.** `level rack` becomes `interface Rack extends Domain { level: "rack" }` and `const R1: Rack = { ... }`. `level zone` and `level region` are the built-in `Zone` and `Region`.
+- **The output files for checking keep the prototype's spelling.** The prototype reads the new notation and prints with the previous names (`max_repair`, `meets_rto`) internally. So regenerating with `scripts/gen-oracle.sh` leaves `crates/infracle-cli/tests/oracle/` unchanged to the byte. The tests convert check names and `.over("zone")` back to the previous spelling before comparing.
+- **The numbers in the comparison table differed from the measurement.** Measured, excluding comments and blank lines, `samples/metrics/shop.infra` was 45 lines and 2365 characters (including newlines) before the migration, and 47 lines and 2821 characters after. Lines grew about 4% and characters about 19%, because the `Rdbms` type is not used. The table's 49 lines and 2783 characters are an estimate that excludes the type definition, and are right as a rough scale.
+- **Stage 2 is done.** Constraints were added to the built-in presets. The list, and the reasons some were not added, are in [presets.md](./presets.md#constraints-in-presets). What follows is the record at the time of stage 1: every built-in preset kept only defaults (`=`) and no constraints were added. The constraint mechanism (literals, unions, type names, required fields, `extends` chains, new diagnostics) was implemented and checked with test models (`crates/infracle-core/tests/interfaces.rs`).

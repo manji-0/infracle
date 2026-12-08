@@ -32,7 +32,7 @@ impl View {
     }
 }
 
-/// The shape of a node (docs/diagram.md, "図の作り方の共通の規則").
+/// The shape of a node (docs/diagram.md, "Shared drawing rules").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
     Rect,
@@ -93,7 +93,7 @@ pub enum Arrow {
     Both,
     /// `==>`
     Thick,
-    /// `~~~`: not drawn, only lays out (docs/diagram.md#配置の図)
+    /// `~~~`: not drawn, only lays out (docs/diagram.md#placement-view)
     Invisible,
 }
 

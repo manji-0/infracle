@@ -321,7 +321,7 @@ fn the_channels_part_is_the_block_of_the_document() {
     }
 }
 
-/// The verdicts of the S3b column of the table of S3b の例.
+/// The verdicts of the S3b column of the table of S3b example.
 const VERDICTS: [&str; 10] = [
     "resistsCompromise(DbInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppC}, {External198_51_100_0_24, InstanceBatch, InstanceReports}",
     "resistsCompromise(DbInstanceOrders, 1) from Cidr192_168_0_0_16: met  sets: (none)",
@@ -360,7 +360,7 @@ fn compromise_gives_the_verdicts_of_the_example() {
     let run = infracle(&["compromise", &sample(SAMPLE)]);
     assert_eq!(run.code, 1, "{}", run.stdout);
     assert_eq!(verdict_lines(&run.stdout), VERDICTS);
-    // The warnings of the example (docs/compromise.md, S3b の例).
+    // The warnings of the example (docs/compromise.md, S3b example).
     let warnings: Vec<&str> = run
         .stdout
         .lines()
@@ -381,7 +381,7 @@ fn compromise_gives_the_verdicts_of_the_example() {
 #[test]
 fn a_function_a_channel_delivers_to_is_decided_though_it_attaches_to_no_network() {
     // `notifier` is outside the VPC and is reached by the topic only: its check has an answer
-    // (docs/compromise.md, S3a への追加). Without the topic's delivery it has none.
+    // (docs/compromise.md, Additions to S3a). Without the topic's delivery it has none.
     let out = generated();
     assert!(!decl_line(&out, "LambdaFunctionNotifier").contains("attaches"));
     let notifier = |text: &str| {
@@ -1338,7 +1338,7 @@ const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: 
 
 type Edit = fn(&mut Value);
 
-/// The rows of S3b の食い違いの検査: the edit, and the finding's code and declaration.
+/// The rows of S3b drift check: the edit, and the finding's code and declaration.
 const ROWS: [(&str, Edit, &str, &str); 6] = [
     (
         "app_send removed",

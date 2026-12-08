@@ -1,107 +1,107 @@
-# ネットワークと接続の稼働率
+# Network and flow availability
 
-<!-- constrained-by ./language-reference.md#稼働の条件 -->
-<!-- constrained-by ./ts-syntax.md#規則 -->
-<!-- derived-from ./metrics.md#指標と現状 -->
+<!-- constrained-by ./language-reference.md#up-conditions -->
+<!-- constrained-by ./ts-syntax.md#rules -->
+<!-- derived-from ./metrics.md#metrics-and-status -->
 
-この文書は、VPC、サブネット、インターネット、専用線などのネットワーク要素を言語に加える設計を定めます。どこからどこへ通信が届くのかを経路から決め、接続ごとの稼働率を厳密に計算します。
+This document sets the design for adding network elements to the language: VPCs, subnets, the internet, and dedicated lines. It decides from paths where traffic can reach, and it computes the availability of each flow exactly.
 
-## 問い
+## Questions
 
-次の 3 つに答えます。
+The design answers three questions.
 
-- `App1` から決済事業者へ、どの経路で届くか。届く経路がない接続はどれか。
-- その接続 (土管) の稼働率はいくつか。どの事象の組が切ると止まるか。
-- 接続の停止は、サービスの稼働率、`survives`、`tolerates`、`meetsRto` にどう効くか。
+- By which path does `App1` reach the payment provider? Which flows have no path?
+- What is the availability of that flow (pipe)? Which sets of events cut it?
+- How does a flow outage affect service availability, `survives`, `tolerates`, and `meetsRto`?
 
-今のモデルでは、接続は書けません。`shop.infra` は、NAT ゲートウェイを `EgressA` というロールのメンバーにし、`App1` がそのロールを `requires` する形で、ゾーンごとの出口を表しています。この書き方では、どのサブネットからどこへ届くかを検査できず、専用線のような回線の故障も書けません。
+The current model cannot write a flow. `shop.infra` expresses per-zone egress by making a NAT gateway a member of a role called `EgressA`, and `App1` `requires` that role. This form cannot check which subnet reaches where, and it cannot express the failure of a link such as a dedicated line.
 
-## 方針
+## Policy
 
-- **経路表で到達を決める。** 単なるグラフの到達性にはしません。グラフにすると、`PrivateA` から VPC の中を通って `PublicA` に入り、インターネットゲートウェイから外へ出る経路ができてしまいます。実際には、プライベートサブネットの経路表は外向きの通信を NAT にしか送らないので、この経路はありません。NAT がゾーンごとに要るという、`shop.infra` がロールで表していた依存も消えます。経路は送り元のネットワークごと、宛先ごとに決まるので、それに合わせます。
-- **接続 (`Flow`) は回路のノードにする。** 接続の稼働は、基本事象の AND と OR で書けます。回路を読む検査 (`avail`、`cuts`、`impact`、`survives`、`tolerates`、停止回数、時相探索器) は、そのまま接続を扱えます。
-- **単調にする。** 経路の候補が複数あるとき、届く候補があれば届くとみなします (動的経路制御を仮定)。ある回線が戻ったせいで届かなくなる、ということは起きません。最小カットセットと重要度は、構造関数が単調であることを前提にしているからです。
-- **書かなければ何も変わらない。** ネットワークを書かないモデルの出力は、1 バイトも変えません。
+- **Routing tables decide reachability.** Reachability is not plain graph reachability. In a graph, a path would exist from `PrivateA` through the VPC into `PublicA` and out through the internet gateway. In reality, the private subnet's routing table sends outbound traffic only to the NAT, so that path does not exist. The dependency that `shop.infra` expressed with a role, that a NAT is needed per zone, also disappears. Routes depend on the source network and the destination, and the design follows that.
+- **A flow (`Flow`) is a circuit node.** A flow's availability is written with AND and OR of basic events. The checks that read the circuit (`avail`, `cuts`, `impact`, `survives`, `tolerates`, outage count, and the temporal explorer) handle flows as they are.
+- **Keep it monotone.** When there are several candidate routes, a flow is reachable if any candidate reaches (dynamic routing is assumed). A link coming back never makes something unreachable. Minimal cut sets and importance assume the structure function is monotone.
+- **If you write nothing, nothing changes.** A model without networks produces output that does not differ by one byte.
 
-## 言語への追加
+## Additions to the language
 
-<!-- constrained-by ./language-reference.md#関係の項目 -->
+<!-- constrained-by ./language-reference.md#relation-fields -->
 
-組み込みの型を 3 つ加えます。どれも `Domain` などと同じく根の型で、`interface` で extends できます。
+Three built-in types are added. Like `Domain`, each is a root type and can be extended with `interface`.
 
-| 型 | 何か | 基本事象 | 項目 |
+| Type | What it is | Basic event | Clauses |
 |---|---|---|---|
-| `Network` | パケットが経路表に従って運ばれる区画。VPC、サブネット、インターネット、オンプレミスの LAN、Transit Gateway の経路表 | 稼働の数値 (`sla`、`estimate`、`mtbf`、`mttr`) を 1 つでも書いたときだけ | `label`、`sla`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`description`、`in`、`partOf`、`routes` |
-| `Link` | 2 つのネットワークをつなぐ回線。専用線、VPN トンネル、ピアリング、Transit Gateway のアタッチメント | なる | `label`、`type`、`sla`、`estimate`、`mtbf`、`mttr`、`maxRepair`、`description`、`in`、`between` |
-| `Flow` | 端点から端点への接続。土管 | ならない | `label`、`description`、`from`、`to` |
+| `Network` | A segment in which packets move according to routing tables: a VPC, a subnet, the internet, an on-premises LAN, a Transit Gateway routing table | Only if at least one availability number (`sla`, `estimate`, `mtbf`, `mttr`) is written | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `partOf`, `routes` |
+| `Link` | A line that connects two networks: a dedicated line, a VPN tunnel, peering, a Transit Gateway attachment | Yes | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between` |
+| `Flow` | A connection from endpoint to endpoint. A pipe | No | `label`, `description`, `from`, `to` |
 
-`Component` に関係の項目 `attaches` を、`Component`、`Role`、`Service` の `requires` に `Flow` を加えます。
+The relation clause `attaches` is added to `Component`, and `Flow` can appear in the `requires` of `Component`, `Role`, and `Service`.
 
-| 項目 | 付く型 | 値 | 意味 |
+| Clause | Applies to | Value | Meaning |
 |---|---|---|---|
-| `in` | `Network`、`Link` | ドメインの並び | 置かれたドメイン。`Component` の `in` と同じ |
-| `partOf` | `Network` | ネットワーク 1 つ | 親のネットワーク。サブネットの親は VPC。親が止まると子も止まる。親を共有するネットワークどうしは、ローカル経路で届く |
-| `routes` | `Network` | `{ 宛先: ホップ, ... }` の形の経路表 | [経路の選び方](#経路の選び方) |
-| `between` | `Link` | ネットワークちょうど 2 つの並び | 回線の両端。向きはない |
-| `attaches` | `Component` | ネットワークの並び | コンポーネントのインターフェース。そのネットワークで送り、受ける |
-| `from`、`to` | `Flow` | コンポーネントかネットワーク 1 つ | 接続の始点と終点。始点から通信を始め、戻りの通信は同じ経路で返るとみなす |
-| `requires` | `Component`、`Role`、`Service` | ロールか接続の並び | 接続も書ける。`soft(...)` で包める |
+| `in` | `Network`, `Link` | List of domains | The domains it sits in. Same as `in` on `Component` |
+| `partOf` | `Network` | One network | The parent network. A subnet's parent is the VPC. When the parent stops, the child stops. Networks that share a parent reach each other by the local route |
+| `routes` | `Network` | Routing table of the form `{ destination: hop, ... }` | [How routes are chosen](#how-routes-are-chosen) |
+| `between` | `Link` | List of exactly two networks | The two ends of the line. It has no direction |
+| `attaches` | `Component` | List of networks | The component's interfaces. It sends and receives on those networks |
+| `from`, `to` | `Flow` | One component or network | The start and end of the flow. Traffic starts at the start, and the return traffic is assumed to take the same path |
+| `requires` | `Component`, `Role`, `Service` | List of roles or flows | Flows can also be written. `soft(...)` can wrap them |
 
-経路表は、TypeScript のオブジェクトの形で書きます。キーは宛先のネットワークの名前か `default` で、値はホップ 1 つか、ホップの並びです。ホップはコンポーネントか回線です。
+A routing table is written as a TypeScript object. A key is a destination network name or `default`. A value is one hop or a list of hops. A hop is a component or a link.
 
 ```ts
 const PrivateA: Network = { label: "private (1a)", in: Az1, partOf: Vpc,
   routes: { default: NatA, OnPrem: [Dx1, Dx2] } }
 ```
 
-`Network` の稼働の数値を省けるのは、VPC やサブネットが自分だけで止まることはなく、置かれたゾーンと親とともに止まるからです。`estimate: 100` を書かせるのは、読む人には意味のない記述です。インターネットやオンプレミスの LAN のように自分で止まるネットワークには、数値を書きます。
+A `Network` may omit availability numbers because a VPC or subnet does not stop by itself. It stops together with its zone and its parent. Requiring `estimate: 100` would tell the reader nothing. A network that does stop by itself, such as the internet or an on-premises LAN, gets numbers.
 
-`Link` と `Component` は、数値がなければ、これまでどおり確率を持たず、稼働率は `not decided` です。
+A `Link` or `Component` without numbers has no probability, as before, and its availability is `not decided`.
 
-### 検査の引数
+### Arguments to checks
 
-`survives` と `tolerates` の第 1 引数に、`Service` のほか `Flow` も書けます。「`App1` から決済への接続は `LoseAz2` に耐える」を、サービスを作らずに書けます。
+The first argument of `survives` and `tolerates` can be a `Flow` as well as a `Service`. "The flow from `App1` to the payment provider survives `LoseAz2`" can be written without creating a service.
 
 ```ts
 survives(PayA, LoseAz2)
 tolerates(LedgerA, 1)
 ```
 
-`meetsRto` と `meetsRpo` は `Service` のままです。接続には目標の `rto` も、データもないからです。
+`meetsRto` and `meetsRpo` still take only a `Service`, because a flow has no `rto` target and no data.
 
-## 経路の選び方
+## How routes are chosen
 
-<!-- constrained-by #言語への追加 -->
+<!-- constrained-by #additions-to-the-language -->
 
-接続 `from → to` の経路は、`from` のネットワークから始めて、宛先のネットワークに着くまで、ネットワークごとに経路表を引いてたどります。
+The path of a flow `from → to` starts at the `from` network. It looks up the routing table of each network in turn until it reaches the destination network.
 
-1. **始点と終点のネットワーク。** 端点がネットワークなら、それ自身です。コンポーネントなら、`attaches` のどれかです。始点と終点のネットワークの組ごとに経路を探し、どれかの組で届けば届きます。複数のゾーンにノードを持つロードバランサーは、こうして表します。
-2. **着いたか。** いまのネットワークが終点のネットワークなら、届きました。
-3. **候補を集める。** いまのネットワーク `N` と終点のネットワーク `D` について、次の候補を集めます。
-   - **ローカル経路:** `N` と `D` の両方の祖先か自身であるネットワーク (`partOf` をたどる) のうち、最も深いもの `P` があれば、候補です。`P` を通って `D` に直接届きます。同じ VPC のサブネットどうしは、こうして届きます。
-   - **明示した経路:** `N` の `routes` のキーが、`D` の祖先か自身なら候補です。キー `default` は、どの宛先にも当たります。
-4. **最も深いキーを選ぶ。** 候補のうち、キーのネットワークが `partOf` の木で最も深いものを選びます。`default` の深さは 0 です。最長一致の経路選択と同じ考えです。候補がなければ、この道では届きません。
-5. **ホップを進む。** 選んだ経路のホップごとに次のネットワークへ進みます。
-   - ホップがコンポーネントなら、その `attaches` のうち、来たネットワーク以外のすべてへ進みます。
-   - ホップが回線なら、その反対の端へ進みます。回線の端は、`N` か `N` の祖先でなければなりません。VPC に付けた専用線は、その VPC のサブネットから使えます。
-   - ローカル経路なら、`D` へ進みます。
-6. **一度通ったネットワークには戻らない。** 経路は、ネットワークを重複せずにたどる道 (単純道) です。
+1. **Start and end networks.** If an endpoint is a network, it is that network. If it is a component, it is any network in its `attaches`. The search runs for each pair of start and end networks, and the flow reaches if any pair reaches. This is how a load balancer with nodes in several zones is expressed.
+2. **Arrived?** If the current network is the end network, it has arrived.
+3. **Collect candidates.** For the current network `N` and the end network `D`, collect these candidates.
+   - **Local route:** If some network is an ancestor of (or equal to) both `N` and `D` (following `partOf`), take the deepest one, `P`. It is a candidate. The path goes through `P` and reaches `D` directly. Subnets in the same VPC reach each other this way.
+   - **Explicit route:** If a key in the `routes` of `N` is an ancestor of (or equal to) `D`, it is a candidate. The key `default` matches any destination.
+4. **Pick the deepest key.** Among candidates, pick the one whose key network is deepest in the `partOf` tree. `default` has depth 0. This is the same idea as longest-prefix-match routing. If there are no candidates, this road does not reach.
+5. **Follow the hops.** Move to the next network for each hop of the chosen route.
+   - If the hop is a component, move to all of its `attaches` except the network we came from.
+   - If the hop is a link, move to its opposite end. An end of the link must be `N` or an ancestor of `N`. A dedicated line attached to a VPC can be used from that VPC's subnets.
+   - For a local route, move to `D`.
+6. **Never return to a network already passed.** A path is a road that visits each network at most once (a simple path).
 
-ホップが複数あるとき、どれか 1 つの道で届けば届きます。これが [方針](#方針) の単調さです。等コストの分散 (ECMP) で、一部の道だけが途中で切れている場合の部分的な停止は、表しません。
+When there are several hops, the flow reaches if any one road reaches. This is the monotonicity in [Policy](#policy). Partial outages, in which equal-cost multipath (ECMP) leaves some roads cut midway, are not expressed.
 
-### 経路が稼働する条件
+### When a path is up
 
-1 つの道が稼働するのは、次のすべてが稼働するときです。
+A single road is up when all of the following are up.
 
-- 道が通るすべてのネットワーク。始点と終点のネットワークを含みます。ネットワークの稼働は、自身の基本事象 (あれば)、`in` のドメイン、`partOf` の親のすべてです。
-- ローカル経路で通った共通の祖先 `P`。
-- 道のすべてのホップ。コンポーネントのホップは、これまでのコンポーネントの稼働の条件 (自身、`in` のドメイン、hard 依存のロールと接続) です。回線は、自身と `in` のドメインです。
+- Every network the road passes through, including the start and end networks. A network is up when its own basic event (if any), its `in` domains, and its `partOf` parents are all up.
+- The common ancestor `P` used by a local route.
+- Every hop on the road. A component hop is up under the existing rule for components: itself, its `in` domains, and the roles and flows it hard-depends on. A link is up when itself and its `in` domains are up.
 
-端点のコンポーネント自身は含めません。接続は土管の稼働を表し、端点の稼働はそれぞれのノードが表します。`App1` が `requires: [PayA]` と書けば、`App1` の稼働は、自身の稼働と土管の稼働の AND になります。
+The endpoint components themselves are not included. A flow expresses the availability of the pipe, and each node expresses the availability of its endpoint. If `App1` writes `requires: [PayA]`, the availability of `App1` is its own availability AND the availability of the pipe.
 
-接続の稼働は、すべての道の OR です。道ごとの稼働率を掛け合わせると、道が同じゾーンや同じ回線を共有するときに誤ります。共有ゾーンで見つけた誤り (99.99978% と主張して正しくは 99.94990%) と同じものです。回路の AND と `AtLeast { k: 1 }` で表し、BDD で厳密に計算します。
+A flow is up when any road is up (OR over all roads). Multiplying per-road availabilities would be wrong when roads share a zone or a link. This is the same error found with shared zones (a claimed 99.99978% against a correct 99.94990%). The flow is expressed with circuit AND and `AtLeast { k: 1 }`, and the BDD computes it exactly.
 
-### 例
+### Example
 
 ```ts
 const Internet: Network = { label: "インターネット", estimate: 99.99,
@@ -117,49 +117,49 @@ const NatA: Component = { label: "NAT (1a)", type: "nat", mtbf: 4000h, mttr: 30m
 const PayA: Flow = { label: "app (1a) → 決済", from: App1, to: PayGw }
 ```
 
-- `PayA` は `PrivateA → NatA → PublicA → Igw → Internet` の 1 本だけです。`PrivateA` の宛先 `Internet` には、ローカル経路も明示した経路もなく、`default` の `NatA` が選ばれます。VPC のローカル経路で `PublicA` に入り、`Igw` から出る道はありません。ローカル経路は、宛先が同じ VPC にあるときだけの候補だからです。
-- `Internet` から `App1` への接続には道がありません。`Internet` の経路表が、パブリックサブネットだけを宛先に持つからです。プライベートサブネットにはインターネットから届かない、という実際の振る舞いと合います。
-- `Igw` は `Vpc` と `Internet` の両方に付いています。`Internet` から `PublicA` へは、`Igw` で `Vpc` に入り、ローカル経路で `PublicA` に届きます。
+- `PayA` has exactly one road: `PrivateA → NatA → PublicA → Igw → Internet`. For the destination `Internet`, `PrivateA` has no local route and no explicit route, so `default`, which is `NatA`, is chosen. No road enters `PublicA` through the VPC local route and leaves through `Igw`, because a local route is a candidate only when the destination is in the same VPC.
+- The flow from `Internet` to `App1` has no road, because the routing table of `Internet` lists only public subnets as destinations. This matches reality: the internet cannot reach a private subnet.
+- `Igw` attaches to both `Vpc` and `Internet`. From `Internet` to `PublicA`, the path enters `Vpc` at `Igw` and reaches `PublicA` by the local route.
 
-### 診断
+### Diagnostics
 
-| 診断 | 重さ | 条件 |
+| Diagnostic | Severity | Condition |
 |---|---|---|
-| `Unreachable` | エラー | 接続に道が 1 本もない。メッセージは、経路が尽きたネットワークと宛先を、名前順に挙げる |
-| `NotAttached` | エラー | 接続の端点か、ホップのコンポーネントに `attaches` がない |
-| `LinkNotAttached` | エラー | 経路のホップの回線が、いまのネットワークにもその祖先にも付いていない。位置は経路表のその名前 |
-| `InvalidClause` | エラー | 経路表のキーが、そのネットワーク自身かその祖先。ローカル経路は上書きできない。`between` の名前が 2 つでない。同じ名前が 2 回ある |
-| `PartOfCycle` | エラー | `partOf` が循環する |
-| `PathLimit` | エラー | 1 つの接続の道が 1024 本を超える。メッセージは本数の下限 |
-| `WrongKind` | エラー | `routes` のキーがネットワークでない、ホップがコンポーネントでも回線でもない、など |
+| `Unreachable` | error | A flow has no road. The message lists the networks where routing ran out and the destinations, in name order |
+| `NotAttached` | error | An endpoint of a flow, or a component used as a hop, has no `attaches` |
+| `LinkNotAttached` | error | A link used as a hop is attached neither to the current network nor to any of its ancestors. The position is that name in the routing table |
+| `InvalidClause` | error | A routing table key is the network itself or one of its ancestors (a local route cannot be overridden). `between` does not have exactly two names. The same name appears twice |
+| `PartOfCycle` | error | `partOf` forms a cycle |
+| `PathLimit` | error | One flow has more than 1024 roads. The message gives a lower bound on the count |
+| `WrongKind` | error | A `routes` key is not a network, a hop is neither a component nor a link, and so on |
 
-経路のホップに使われたコンポーネントと、接続の端点のコンポーネントは、ロールのメンバーでなくても `OrphanComponent` になりません。使われているからです。
+A component used as a route hop and a component that is a flow endpoint do not become `OrphanComponent` even if they are not role members, because they are in use.
 
-コンポーネントが接続を `requires` し、その接続のホップがそのコンポーネントを `requires` すると、これまでと同じく依存の循環のエラーです。
+If a component `requires` a flow and a hop of that flow `requires` that component, it is a dependency-cycle error, as before.
 
-## 各検査への波及
+## Effect on each check
 
-<!-- constrained-by ./rto.md#復旧時刻の計算 -->
-<!-- constrained-by ./rpo.md#損失の計算 -->
+<!-- constrained-by ./rto.md#computing-the-recovery-time -->
+<!-- constrained-by ./rpo.md#computing-the-loss -->
 
-| 検査 | 扱い |
+| Check | Treatment |
 |---|---|
-| `avail` | サービスの稼働率に、接続の停止が入る。サービスの後に、接続ごとの稼働率 (端から端) と回線ごとの稼働率 (単体) を出す |
-| `cuts` | サービスの後に、接続ごとの最小カットセットを出す |
-| `impact` | 回線とネットワークの基本事象も、重要度の表に並ぶ。回路を読むので、新しい規則は要らない |
-| `paths` (新しいコマンド) | 接続ごとに、道を 1 行ずつ出す。基底によらない |
-| `survives`、`tolerates` | 第 1 引数に接続も書ける。シナリオの `fails` と `destroys` に、ネットワークと回線も書ける |
-| 停止回数 (`maxOutages`) | 回路を読むので、回線の故障も停止の回数に入る |
-| `meetsRto` | 接続の `T` は、道ごとの `T` (道の要素の `T` の最大) のうち最小。ネットワークの `T` は、自身 (故障していれば `maxRepair`)、`in` のドメイン、親のうち最大。回線の `T` は自身と `in` のドメインのうち最大 |
-| `meetsRpo` | 変わらない。接続はデータを持たない。`NoDataRole` の判定でたどる hard 依存は、接続の中に入らない |
-| `sla` 基底 | `sla` を持つ回線とネットワークは、コンポーネントと同じく畳み込む。`in` のドメインは構造関数から外れ、`VacuousUnderSla` の隠れた事象に数える。`partOf` の親は外れない (`requires` と同じ) |
-| 時相探索器 | 回線とネットワークの基本事象も、故障と修理の対象になる。接続は回路のゲートなので、性質の評価はそのまま読む。回線の故障から分断 (`Isolate`) は導かない。分断は、これまでどおりフェイルオーバーのメンバーごとの事象のまま |
+| `avail` | Flow outages enter the service availability. After the services, it prints the availability of each flow (end to end) and of each link (alone) |
+| `cuts` | After the services, it prints the minimal cut sets of each flow |
+| `impact` | Basic events of links and networks also appear in the importance table. It reads the circuit, so no new rule is needed |
+| `paths` (new command) | Prints one line per road for each flow. It does not depend on the basis |
+| `survives`, `tolerates` | A flow can be the first argument. `fails` and `destroys` in a scenario can name networks and links |
+| Outage count (`maxOutages`) | It reads the circuit, so link failures count toward the outage count |
+| `meetsRto` | A flow's `T` is the minimum over roads of the road's `T` (the maximum of `T` over the road's elements). A network's `T` is the maximum of itself (`maxRepair` if failed), its `in` domains, and its parent. A link's `T` is the maximum of itself and its `in` domains |
+| `meetsRpo` | Unchanged. A flow holds no data. The hard dependencies followed to decide `NoDataRole` do not enter flows |
+| `sla` basis | A link or network with `sla` folds into one event, like a component. Its `in` domains leave the structure function and count as hidden events of `VacuousUnderSla`. The `partOf` parent does not leave (same as `requires`) |
+| Temporal explorer | Basic events of links and networks can also fail and be repaired. A flow is a circuit gate, so property evaluation reads it as is. A link failure does not imply a partition (`Isolate`). Partitions stay events per failover member, as before |
 
-接続の稼働を回路で 1 度だけ作り、どの検査も同じゲートを読みます。モデルを直接たどる `recovery` だけが、接続の道を自分でたどります。道の一覧は、回路を作るときに求めたものを共有します。
+A flow's availability is built into the circuit once, and every check reads the same gate. Only `recovery`, which walks the model directly, walks the flow's roads itself. It shares the list of roads found when the circuit was built.
 
-### 出力の例
+### Output example
 
-`avail` の接続と回線の部分は、次の形にします。
+The flow and link part of `avail` takes this form.
 
 ```text
 flows
@@ -170,9 +170,9 @@ links
   Dx1      専用線 1 (TY2)          99.87456%
 ```
 
-回線 `Dx1` の単体の値は、自身と拠点 `TY2` の AND で、399675/400177 です。
+The value of link `Dx1` alone is its own availability AND that of site `TY2`: 399675/400177.
 
-`paths` は、次の形にします。
+`paths` takes this form.
 
 ```text
 PayA  app (1a) → 決済
@@ -182,69 +182,69 @@ LedgerA  app (1a) → 台帳 (社内)
   PrivateA -> Dx2 -> OnPrem
 ```
 
-実装 (N1) の出力は、この形に次の 2 点を足したものです。どちらも例の値は変わりません。実際の出力は [cli-reference.md](./cli-reference.md#接続と回線) にあります。
+The output of the implementation (N1) is this form plus two points. Neither changes the example values. The actual output is in [cli-reference.md](./cli-reference.md#flows-and-links).
 
-- `paths` の先頭には、ほかのコマンドと同じ `bounds:` 行と空行が付き、接続は宣言の順に並びます。ローカル経路で届いたところは `Internet -> Igw -> Vpc -> local(Vpc) -> PublicA` のように `local(P)` と書きます。
-- `avail` の表は、`flows` と `links` を合わせた最も長い値で、名前とラベルの列を揃えます。幅は表示の幅 (漢字とかなは 2 桁) で数えるので、上の例の列は、`Dx2` の行や `PayB` の行を足しても揃ったままです。`cuts` は、サービスの節の後に `flow PayA "app (1a) → 決済"` の節を接続ごとに足します。
+- `paths` starts with the same `bounds:` line and blank line as the other commands, and flows are in declaration order. A segment reached by a local route is written `local(P)`, as in `Internet -> Igw -> Vpc -> local(Vpc) -> PublicA`.
+- The `avail` table aligns the name and label columns to the longest value across `flows` and `links` together. Width counts display width (kanji and kana take 2 columns), so the columns in the example stay aligned even when a `Dx2` row or a `PayB` row is added. After the service sections, `cuts` adds one section per flow, such as `flow PayA "app (1a) → 決済"`.
 
-## 例で確かめる値
+## Values for checking against the example
 
-[試作](../prototype/network_proto.py) は、同じ規則を独立した 2 つの方法で計算します。1 つは道を列挙して OR を取る方法、もう 1 つは事象の状態ごとに転送を模擬する方法です。2 つの稼働率は、事象のすべての状態 (2^13 通り) で有理数として一致します。
+[The prototype](../prototype/network_proto.py) computes the same rules in two independent ways. One enumerates roads and takes the OR. The other simulates forwarding for each state of the events. The two availabilities match as rational numbers in every event state (2^13 states).
 
-数値は、`Tokyo` (mtbf 43800h、mttr 2h)、`Az1` と `Az2` (8760h、4h)、専用線の拠点 `TY2` と `OS1` (17520h、6h)、`Internet` (99.99%)、`Igw` (99.999%)、`NatA` と `NatB` (4000h、30m)、`Dx1` と `Dx2` (4380h、4h) です。
+The numbers are: `Tokyo` (mtbf 43800h, mttr 2h), `Az1` and `Az2` (8760h, 4h), dedicated-line sites `TY2` and `OS1` (17520h, 6h), `Internet` (99.99%), `Igw` (99.999%), `NatA` and `NatB` (4000h, 30m), `Dx1` and `Dx2` (4380h, 4h).
 
-| 接続 | 構成 | 稼働率 (estimate 基底) | 有理数 | 最小カットセット |
+| Flow | Setup | Availability (estimate basis) | Rational | Minimal cut sets |
 |---|---|---|---|---|
-| `UserIn` (Internet → Lb) | Lb は `PublicA` と `PublicB` | 99.98441% | 597266748572787/597359854437500 | {Igw}、{Internet}、{Tokyo}、{Az1, Az2} |
-| `PayA` (App1 → PayGw) | | 99.92631% | 484401255939/484758476125 | {Az1}、{Igw}、{Internet}、{NatA}、{Tokyo} |
-| `LedgerA` (App1 → Ledger) | 専用線 2 本とも `TY2`、`PrivateA` に付く | 99.91549% | 2628523438059375/2630746577271659 | {Az1}、{TY2}、{Tokyo}、{Dx1, Dx2} |
-| `LedgerA` | `TY2` と `OS1` に分け、`Vpc` に付ける | 99.94964% | 7680540693806325000/7684410752210515939 | {Az1}、{Tokyo}、{Dx1, Dx2}、{Dx1, OS1}、{Dx2, TY2}、{OS1, TY2} |
-| `LedgerB` (App2 → Ledger) | 専用線が `PrivateA` にだけ付く | 道がない | | `Unreachable` |
-| `UserToApp1` (Internet → App1) | | 道がない | | `Unreachable` |
+| `UserIn` (Internet → Lb) | Lb is in `PublicA` and `PublicB` | 99.98441% | 597266748572787/597359854437500 | {Igw}, {Internet}, {Tokyo}, {Az1, Az2} |
+| `PayA` (App1 → PayGw) | | 99.92631% | 484401255939/484758476125 | {Az1}, {Igw}, {Internet}, {NatA}, {Tokyo} |
+| `LedgerA` (App1 → Ledger) | Both dedicated lines at `TY2`, attached to `PrivateA` | 99.91549% | 2628523438059375/2630746577271659 | {Az1}, {TY2}, {Tokyo}, {Dx1, Dx2} |
+| `LedgerA` | Split between `TY2` and `OS1`, attached to `Vpc` | 99.94964% | 7680540693806325000/7684410752210515939 | {Az1}, {Tokyo}, {Dx1, Dx2}, {Dx1, OS1}, {Dx2, TY2}, {OS1, TY2} |
+| `LedgerB` (App2 → Ledger) | Dedicated lines attached only to `PrivateA` | no road | | `Unreachable` |
+| `UserToApp1` (Internet → App1) | | no road | | `Unreachable` |
 
-- `LedgerA` の 2 本の道の稼働率を独立に組み合わせると、拠点 `TY2` と `Az1` を二重に数え、正しい値より 8.420e-04 だけ高くなります。
-- 専用線を 2 拠点に分けると、拠点 `TY2` の単独のカットセットが消え、2 つの組になります。この差を見せるのが、接続ごとの稼働率と最小カットセットの役目です。
-- `PayA` に `NatB` は入りません。`App1` の外向きの通信は、ゾーン 1a の NAT にしか行かないからです。`shop.infra` がロール `EgressA` で表していた依存が、経路表から出てきます。
+- Combining the availabilities of the two roads of `LedgerA` as independent counts site `TY2` and `Az1` twice, and gives a value 8.420e-04 higher than the correct one.
+- Splitting the dedicated lines across two sites removes the single-event cut set of site `TY2` and replaces it with pairs. Showing this difference is the job of per-flow availability and minimal cut sets.
+- `NatB` is not in `PayA`, because outbound traffic from `App1` goes only to the NAT in zone 1a. The dependency that `shop.infra` expressed with the role `EgressA` comes out of the routing table.
 
-実装は、この表の値を有理数で再現するテストを持ちます。サンプルは `samples/network/` に置き、1 行目の `// expect:` に判定を書きます。
+The implementation has tests that reproduce the values in this table as rational numbers. Samples are in `samples/network/`, with the verdict on the first line as `// expect:`.
 
-## 段階
+## Stages
 
-1. **N1 言語と回路。** 3 つの型、`attaches`、`requires` の接続、`survives` と `tolerates` の接続、経路の選び方、診断、`avail`、`cuts`、`paths`、`meetsRto`、`sla` 基底、時相探索器。上の表の値を、テストとサンプルで再現します。ネットワークを書かない既存のサンプルの出力は、`check`、`avail`、`cuts`、`impact`、`verify` の両基底で、作業前の出力と 1 バイトも違わないことを確かめます。
-2. **N2 組み込みの型。** `aws` と `gcp` に、Transit Gateway、Direct Connect、Site-to-Site VPN、Cloud Interconnect、Cloud VPN などの回線とネットワークの型を、SLA の根拠付きで加えます。[presets.md](./presets.md) の方針に従います。実装済みです。入れた型、入れなかった冗長構成の SLA、決めることは [presets.md](./presets.md#ネットワークのプリセット) にあります。Cloud Interconnect は、1 本には SLA がなく、SLA は構成全体に付くので、型にしていません。
-3. **N3 既存のサンプルの書き換え。** `shop.infra` の `EgressA` と `EgressB` を、経路表と接続に書き換えた版を足します。古い書き方も、引き続き書けます。実装済みです。新しい版は `samples/metrics/shop-routed.infra` で、`shop.infra` は 1 文字も変えていません。サーバーはゾーンのプライベートサブネットに付き、既定の経路はそのゾーンの NAT ゲートウェイに向きます。サーバーは、決済事業者への接続 `PayA` と `PayB` を `requires` します。`paths` は `PayA` に `PrivateA -> NatA -> PublicA -> Igw -> Internet` の 1 本だけを出し、ロールが書いていた「ゾーンごとの出口」が経路表から出てきます。ロールの版が書いていなかったインターネットゲートウェイ `Igw` とインターネット `Internet` が基本事象に加わり、どちらも単独のカットセットになります。10 の判定は `shop.infra` と同じです。テストは `crates/infracle-cli/tests/network.rs` で、`paths` の道に加えて、次の 2 つを確かめます。最小カットセットは、`shop.infra` のものに `{Igw}` と `{Internet}` を足した集合と等しくなります。稼働率は、`shop.infra` の値に 2 つの事象の稼働率を掛けた値と、有理数で等しくなります。入口 (ロードバランサー) は書き換えていません。のちに [P19](./roadmap.md#p19-アーキテクチャの図) で、ロールの依存をリクエストの通り道の順 (`Ingress` が `AppTier` に、`AppTier` が `Database` と `Payment` に依存する) に書き直しました。hard の依存はすべて要るので、数値と判定は変わらず、`meetsRto` の説明に出る経路だけが長くなります。
+1. **N1 Language and circuit.** The three types, `attaches`, flows in `requires`, flows in `survives` and `tolerates`, route selection, diagnostics, `avail`, `cuts`, `paths`, `meetsRto`, the `sla` basis, and the temporal explorer. Tests and samples reproduce the values in the table above. For existing samples that write no networks, the outputs of `check`, `avail`, `cuts`, `impact`, and `verify` on both bases are checked to be byte-identical to the output before the work.
+2. **N2 Built-in types.** Add link and network types to `aws` and `gcp`, such as Transit Gateway, Direct Connect, Site-to-Site VPN, Cloud Interconnect, and Cloud VPN, each with the basis of its SLA. They follow the policy in [presets.md](./presets.md). Implemented. The types included, the redundant-configuration SLAs that were not included, and the open decisions are in [presets.md](./presets.md#network-presets). Cloud Interconnect is not a type, because a single circuit has no SLA and the SLA attaches to the whole configuration.
+3. **N3 Rewrite an existing sample.** Add a version of `shop.infra` that replaces `EgressA` and `EgressB` with routing tables and flows. The old form can still be written. Implemented. The new version is `samples/metrics/shop-routed.infra`, and `shop.infra` has not changed by one character. Servers attach to the zone's private subnet, and the default route points to that zone's NAT gateway. Servers `requires` the flows `PayA` and `PayB` to the payment provider. `paths` prints a single road for `PayA`, `PrivateA -> NatA -> PublicA -> Igw -> Internet`, so the "per-zone egress" that the role used to state comes out of the routing table. The internet gateway `Igw` and the internet `Internet`, which the role version did not state, are added as basic events, and each is a single-event cut set. The 10 verdicts are the same as for `shop.infra`. The test is `crates/infracle-cli/tests/network.rs`. Besides the roads of `paths`, it checks two more things. The minimal cut sets equal those of `shop.infra` plus `{Igw}` and `{Internet}`. The availability equals the `shop.infra` value times the availabilities of the two events, as rational numbers. The entry point (load balancer) was not rewritten. Later, in [P19](./roadmap.md#p19-architecture-view), the role dependencies were rewritten in request-path order (`Ingress` depends on `AppTier`, and `AppTier` depends on `Database` and `Payment`). All hard dependencies are required, so numbers and verdicts do not change. Only the path shown in the `meetsRto` explanation gets longer.
 
-### N1 で解釈した点
+### Points interpreted in N1
 
-<!-- derived-from #経路の選び方 -->
-<!-- derived-from #診断 -->
+<!-- derived-from #how-routes-are-chosen -->
+<!-- derived-from #diagnostics -->
 
-N1 の実装で、この文書が決めていなかった点や、曖昧だった点を、次のように決めました。どれも文書と矛盾しない範囲で、保守的な側に倒しています。
+In implementing N1, these points were not decided by this document or were ambiguous. They were decided as follows. Each stays consistent with the document and leans to the conservative side.
 
-- **試作の 1 つ目のモデルは、書かれたとおりには書けない。** 試作は `PrivateB` にも `OnPrem: [Dx1, Dx2]` の経路を持たせますが、2 本の専用線は `PrivateA` にだけ付いています。この言語では、`PrivateB` の経路表のホップ `Dx1` と `Dx2` が `LinkNotAttached` で、道の探索には進みません。試作は、付いていない回線を道の行き止まりとして扱うので、`LedgerB` を「道がない」と数えます。サンプル `samples/network/shop-network.infra` は、`PrivateB` からその経路を除き、`LedgerB` を書きません。`LedgerB` が `Unreachable` になる例 (表の行) は、`PrivateB` に専用線への経路を持たせない版を、テストで確かめます。
-- **道を探す手数に上限がある。** 道が 1024 本を超えるときのほかに、道を探す手数が 2^20 を超えるときも、`PathLimit` です。経路表が枝分かれして、どこにも着かない道を数え切れないほど試すモデルのためです。宛先に着けないネットワークへは、道を探る前に入りません。
-- **名前付きのキーが当たると、`default` は候補から外れる。** 経路表は最長一致で 1 つの項目を選びます。`{ default: Gw, Out: Wan }` の `Out` 宛の通信は `Wan` だけを通り、`Gw` は道になりません。道を足したいときは、`Out: [Wan, Gw]` と書きます。
-- **端点が同じネットワークにあるときも、道は 1 本ある。** 始点と終点のネットワークが同じなら、道はそのネットワーク 1 つだけで、ホップはありません。
-- **数値のないネットワークを `fails` か `destroys` に書くと、止めずに警告する。** そのネットワークには基本事象がないので、シナリオは何も止めません。`VacuousScenario` の警告を、書いたネットワークの名前の位置に出します。止めたいなら、置かれたドメインを書きます。
-- **`routes` は宣言だけが書ける。** `interface` の既定値や制約には書けず、書くと `InvalidClause` です。関係の項目を既定値にできないのと同じ理由です。
-- **数値のない `Link` も基本事象である。** 数値がなければ、稼働率は `not decided` です。回線は故障する前提で、`Network` のように省けません。
-- **名前の解決に失敗した経路表と接続は、`Unreachable` を出さない。** 参照先のない名前、`between` の誤り、`partOf` の循環が 1 つでもあると、道を探しません。1 つの誤りが、続けて道がないという診断になるのを防ぐためです。
-- **`NotAttached` は、コンポーネントごとに 1 回、最初に使われた位置に出す。** ホップなら経路表のその名前、端点なら接続の宣言の位置です。
-- **`PartOfCycle` は、宣言の最初のネットワークから `A -> B -> A` の形で 1 回出す。** 循環は切って、ほかの検査は続けます。道は探しません。
-- **`InvalidClause` に、経路表の同じキーを 2 回、同じ経路の同じホップを 2 回書いたとき、`default` という名前のネットワーク、`partOf` に 2 つ以上のネットワークを加える。** 診断の表の「同じ名前が 2 回ある」を、これらに広げました。
-- **`.over("level")` が故障させるのは、その階層のドメインだけである。** 回線とネットワークは階層を持たないので、`tolerates(..., n).over("zone")` と性質の `.over("zone")` では、故障の対象になりません。分断の `.over("partition")` も変わりません。
-- **接続は `up`、`down`、`recovers` の引数にも書ける。** 時相探索器の条件と性質の形が読む状態の種類に、ネットワーク、回線、接続を加えました。接続は回路のゲートなので、状態から直接読みます。
-- **`impact` の影響範囲の表は、列をサービスだけにする。** 事象の行には、回線と数値を持つネットワークも並びますが、接続ごとの列は足しません。接続への影響は、`cuts` の接続ごとの節と `survives` で見ます。
-- **接続の稼働率が `not decided` のとき、終了コードは 2 である。** サービスと同じ扱いで、接続をどのサービスも使っていなくても同じです。
-- **道は、始点と終点のネットワークの組の順、経路表のホップの順に並べる。** 道の本数と集合は、順序によりません。この順に従うのは、`paths` の表示と、`meetsRto` の経路の表示で同じ時刻の道が並んだときの選び方です。
+- **The first model in the prototype cannot be written as stated.** The prototype also gives `PrivateB` the route `OnPrem: [Dx1, Dx2]`, but the two dedicated lines attach only to `PrivateA`. In this language, the hops `Dx1` and `Dx2` in the routing table of `PrivateB` are `LinkNotAttached`, and the road search does not run. The prototype treats an unattached link as a dead end, so it counts `LedgerB` as "no road". The sample `samples/network/shop-network.infra` removes that route from `PrivateB` and does not write `LedgerB`. The case where `LedgerB` is `Unreachable` (the table row) is tested with a version where `PrivateB` has no route to the dedicated lines.
+- **The road search has a step limit.** Besides more than 1024 roads, more than 2^20 search steps is also `PathLimit`. This covers models whose routing tables branch and try countless roads that reach nowhere. The search does not enter a network that cannot reach the destination.
+- **When a named key matches, `default` is not a candidate.** A routing table picks one entry by longest match. For traffic to `Out` with `{ default: Gw, Out: Wan }`, only `Wan` is on the road, and `Gw` is not. To add a road, write `Out: [Wan, Gw]`.
+- **When both endpoints are in the same network, there is one road.** If the start and end networks are the same, the road is that one network, with no hops.
+- **Writing a network without numbers in `fails` or `destroys` warns and stops nothing.** That network has no basic event, so the scenario stops nothing. The warning `VacuousScenario` points at the position of the network's name. To stop it, write the domain it sits in.
+- **`routes` can be written only in declarations.** It cannot appear in an `interface` default or constraint. Writing it there is `InvalidClause`, for the same reason relation clauses cannot be defaults.
+- **A `Link` without numbers is also a basic event.** Without numbers its availability is `not decided`. A link is assumed to fail, so it cannot be omitted as a `Network` can.
+- **A routing table or flow with an unresolved name does not produce `Unreachable`.** If there is even one name without a target, a `between` error, or a `partOf` cycle, the road search does not run. This keeps one mistake from also producing a "no road" diagnostic.
+- **`NotAttached` is reported once per component, at the first place it is used.** For a hop, that is the name in the routing table. For an endpoint, it is the position of the flow's declaration.
+- **`PartOfCycle` is reported once, from the first network in declaration order, in the form `A -> B -> A`.** The cycle is cut and the other checks continue. The road search does not run.
+- **`InvalidClause` also covers these: the same key twice in a routing table, the same hop twice in the same route, a network named `default`, and a `partOf` with two or more networks.** They extend "the same name appears twice" in the diagnostics table.
+- **`.over("level")` fails only domains of that level.** Links and networks have no level, so `tolerates(..., n).over("zone")` and the property `.over("zone")` do not fail them. The partition `.over("partition")` is also unchanged.
+- **A flow can be an argument of `up`, `down`, and `recovers`.** The kinds of state read by the temporal explorer's conditions and property forms now include networks, links, and flows. A flow is a circuit gate, so it is read directly from the state.
+- **The `impact` blast radius table has service columns only.** Rows for events also list links and networks that have numbers, but there are no per-flow columns. Use the per-flow sections of `cuts` and `survives` to see the effect on a flow.
+- **When a flow's availability is `not decided`, the exit code is 2.** This is the same as for a service, even if no service uses the flow.
+- **Roads are ordered by the pair of start and end networks, then by hop order in the routing table.** The count and set of roads do not depend on the order. The order matters for the `paths` display and for choosing among roads with the same time in the `meetsRto` path display.
 
-## 範囲に入れないもの
+## Out of scope
 
-- ポート、セキュリティグループ、ネットワーク ACL、ファイアウォールの規則。届くかどうかは経路だけで決めます。
-- CIDR とプレフィックス長。経路表のキーはネットワークの名前で、最長一致は `partOf` の木の深さで決めます。
-- 帯域、遅延、輸送量、容量。
-- 戻りの通信の非対称な経路。戻りは同じ道で返るとみなします。
-- 経路の優先度 (BGP の属性、静的経路の優先) と、ECMP の部分的な停止。届く道があれば届くとみなします。
-- DNS の解決。名前解決はこれまでどおりロール (`Resolve`) で表します。
-- 回線の故障から導く分断。時相探索器の分断は、フェイルオーバーのメンバーごとの `Isolate` のままです。
-- 端点にロールを書くこと (`to: Database`)。ロールのどのメンバーに届けばよいかは、フェイルオーバーの状態で変わり、使う側ごとにロールの状態を分けることになるからです。メンバーのコンポーネントを端点に書きます。
+- Ports, security groups, network ACLs, and firewall rules. Reachability is decided by routes alone.
+- CIDR and prefix length. Routing table keys are network names, and the longest match is decided by depth in the `partOf` tree.
+- Bandwidth, latency, throughput, and capacity.
+- Asymmetric return paths. The return is assumed to take the same road.
+- Route priority (BGP attributes, static route preference) and partial ECMP outages. A flow reaches if any road reaches.
+- DNS resolution. Name resolution is expressed with a role (`Resolve`), as before.
+- Partitions derived from link failures. The temporal explorer's partition stays the `Isolate` per failover member.
+- Writing a role as an endpoint (`to: Database`). Which member of a role to reach changes with the failover state, so the role's state would have to be split for each user. Write a member component as the endpoint.

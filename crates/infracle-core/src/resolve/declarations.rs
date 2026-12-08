@@ -7,7 +7,7 @@ use infracle_syntax::{Const, Ident, Span, TypeExpr, ValueKind};
 use std::collections::{HashMap, HashSet};
 
 /// The `type`s of the components that run code, which an attacker can take over by default
-/// (docs/compromise.md, 部品の役割).
+/// (docs/compromise.md, Component roles).
 const COMPUTE_TYPES: [&str; 3] = ["vm", "container", "function"];
 
 impl Resolver {

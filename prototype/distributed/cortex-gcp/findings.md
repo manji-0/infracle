@@ -8,7 +8,7 @@ Model: `intent.infra`, which extends `generated.infra`. Probes: `probe-*.infra`.
 
 ## Summary
 
-With one invented component per zone for each ring, infracle gets every scenario verdict right in the steady state. The natural flat model is optimistic.
+With one invented component per zone for each ring, infracle gets every steady-state scenario verdict right. The natural flat model is optimistic.
 
 Three things cannot be written:
 - data held by a quorum ring (RPO);
@@ -65,9 +65,9 @@ The figures are assumptions, not from the docs: pods mtbf 720h and mttr 5m, zone
 
 ### O1. The natural ring model is optimistic for reads and writes, with no warning
 
-A user writes one role over the pods. Losing one pod in each of two zones then reads `met`. In reality, the series on those two pods lose quorum (Q2, Z2). For store-gateways, losing one pod per zone reads `met`, but the blocks held by those three pods cannot be read (S1).
+A user writes one role over the pods. Losing one pod in each of two zones reads `met`. In reality, the series on those two pods lose quorum (Q2, Z2). For store-gateways, losing one pod per zone reads `met`, but the blocks held by those three pods cannot be read (S1).
 
-The per-zone shape that gets this right is described in no doc. design.md:203 lists quorum roles as not yet covered. The invented parts also leak into the outputs: cut set `{IngZoneA, IngZoneB}`, importance line `IngZoneA I(e) 0.09182%`, blast radius `IngZoneA: down -; degraded Alerting, Ingest, Query`, and outage counts.
+No doc describes the per-zone shape that gets this right. design.md:203 lists quorum roles as not yet covered. The invented parts also leak into the outputs: cut set `{IngZoneA, IngZoneB}`, importance line `IngZoneA I(e) 0.09182%`, blast radius `IngZoneA: down -; degraded Alerting, Ingest, Query`, and outage counts.
 
 Reproduction:
 ```

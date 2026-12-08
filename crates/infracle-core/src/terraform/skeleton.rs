@@ -478,7 +478,7 @@ pub enum Identity {
     /// (docs/compromise.md, S3c).
     Principal(String),
     /// The entry of the load balancer or forwarding rule of this address: the role it fulfils
-    /// alone, which a service requires to reach it (docs/terraform.md, 入口と転送先).
+    /// alone, which a service requires to reach it (docs/terraform.md, Entry and forwarding targets).
     Entry(Address),
 }
 

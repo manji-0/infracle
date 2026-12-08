@@ -1,163 +1,163 @@
 # Cloudflare
 
-<!-- constrained-by ./presets.md#import-と組み込みモジュール -->
+<!-- constrained-by ./presets.md#import-and-built-in-modules -->
 <!-- constrained-by ./terraform.md#t3-gcp -->
 
-この文書は、Cloudflare を infracle のモデルに入れる方法を定めます。組み込みモジュール `cloudflare` と警告 `PerfectSla` (C1)、Terraform の state からの生成と食い違いの検査 (C2) の 2 段です。
+This document defines how Cloudflare enters an infracle model. It has two stages: the built-in module `cloudflare` and the warning `PerfectSla` (C1), and generation from a Terraform state with a drift check (C2).
 
-## 問い
+## Questions
 
-- オリジンの前に置いた Cloudflare は、サービスの稼働の何に効くか。Cloudflare が止まれば、オリジンが動いていても利用者には届かない。この依存を、単一障害点として見られるか。
-- Cloudflare のロードバランサーが複数のオリジンに振り分けるとき、オリジンの冗長性はどこまで効くか。
-- `--basis sla` で、Cloudflare の契約上の 100% を、実際に止まらないことと取り違えないか。
+- What does a Cloudflare layer in front of the origin affect in service availability? If Cloudflare is down, users cannot reach the origin even when it is running. Can this dependency be seen as a single point of failure?
+- When a Cloudflare load balancer spreads traffic over several origins, how far does origin redundancy help?
+- Under `--basis sla`, is Cloudflare's contractual 100% ever mistaken for really never going down?
 
-## 方針
+## Policy
 
-- **ゾーンを 1 つのコンポーネントと、1 つのロール (エッジ) にします。** Cloudflare の SLA は、プランごとに「サービス」全体を測ります。ゾーン (ドメイン) のプランが SLA を決めるので、ゾーンを 1 つのコンポーネントにします。ロールの `requires` はロールと接続しか指せないので、ゾーンのコンポーネントが果たすロールを 1 つ作り、それを「エッジ」と呼びます。エッジのデータセンターごとの故障は、SLA もモデルも区別しません。
-- **プロキシするホスト名を 1 つのロールにします。** ロードバランサーと、プロキシする DNS レコードのホスト名は、オリジンをメンバーに持つロールです。ロールはエッジを `requires` します。オリジンがすべて動いていても、ゾーンが止まればロールは止まります。
-- **100% の SLA はそのまま読み、警告を出します。** Route 53 と Cloud DNS と同じ規則です ([presets.md](./presets.md#ユーザーが決めること))。
+- **A zone is one component and one role (the edge).** Cloudflare's SLA measures the whole "Service" per plan. The plan of the zone (domain) sets the SLA, so a zone is one component. A role's `requires` can point only at roles and flows. So we create one role that the zone component fulfils, and call it the "edge". Neither the SLA nor the model separates failures of individual edge data centers.
+- **A proxied hostname is one role.** A load balancer, and the hostname of a proxied DNS record, is a role whose members are the origins. The role `requires` the edge. If the zone is down, the role is down even when all origins are up.
+- **A 100% SLA is read as written, and a warning is issued.** The rule is the same as for Route 53 and Cloud DNS ([presets.md](./presets.md#open-decisions)).
 
-試した結果、ゾーンをコンポーネントのまま `requires` に書くと `WrongKind` (「a role or a flow」を求める) のエラーになりました。エッジのロールを挟む形で `check` が通り、カットセットは [C2 の例](#c2-の例) のとおりに出ました。
+We tried writing the zone as a component directly in `requires`. That gave the error `WrongKind` (it wants "a role or a flow"). With the edge role in between, `check` passes, and the cut sets come out as in [the C2 example](#c2-example).
 
-## C1 組み込みモジュール `cloudflare`
+## C1 Built-in module `cloudflare`
 
-<!-- constrained-by ./presets.md#プリセットが持つ制約 -->
+<!-- constrained-by ./presets.md#constraints-in-presets -->
 
-| 型 | 根 | `sla` | 制約 | 出典 |
+| Type | Root | `sla` | Constraint | Source |
 |---|---|---|---|---|
 | `BusinessProxy` | `Component` | 100 | `type: "cdn"` | https://www.cloudflare.com/business-sla/ |
 | `EnterpriseProxy` | `Component` | 100 | `type: "cdn"` | https://www.cloudflare.com/enterprise_support_sla/ |
 | `R2` | `Component` | 99.9 | `type: "object_store"` | https://www.cloudflare.com/r2-service-level-agreement/ |
 
-型の名前は、障害ドメインの `Zone` と紛れないように、ゾーンではなくプロキシと呼びます。`R2` の `type` は、`aws` と `gcp` のオブジェクトストレージと同じ語 `object_store` です。
+The types are called proxies, not zones, so they are not confused with the fault domain `Zone`. The `type` of `R2` is `object_store`, the same word as for `aws` and `gcp` object storage.
 
-引用は 2026-12-04 に取得した文面です。[presets/SOURCES.md](../presets/SOURCES.md) に同じ書式で加えます。
+The quotes are text fetched on 2026-12-04. They are added to [presets/SOURCES.md](../presets/SOURCES.md) in the same format.
 
 - Business: "1.1 100% Uptime. The Service will serve Customer Content 100% of the time without qualification."
 - Enterprise: "2.2. 100% Uptime . The Service will serve Customer Content globally 100% of the time."
-- R2: "2.1. Cloudflare will provide a Monthly Uptime Percentage of 99.9% for Customer's use of R2 (" Service Level Objective ")." ページは、請求の手続きと除外に Enterprise の SLA の条項を使うと書きます。R2 の SLA が Enterprise の契約だけに付くかは、ページから読み切れません。ラベルにそう書きます。
+- R2: "2.1. Cloudflare will provide a Monthly Uptime Percentage of 99.9% for Customer's use of R2 (" Service Level Objective ")." The page says billing procedure and exclusions use the clauses of the Enterprise SLA. The page does not make clear whether the R2 SLA comes only with an Enterprise contract. The label says so.
 
-**置き場所の制約は付けません。** どれもリージョンに置かれません。`CloudLoadBalancing` と同じく、型は `scope` を持たず、宣言に `scope: "global"` を書きます。
+**No placement constraint.** None of them sits in a region. As with `CloudLoadBalancing`, the types have no `scope`, and a declaration writes `scope: "global"`.
 
-**入れないもの:** Free と Pro のプランには SLA のページがありません。型を作らず、生成は素の `Component` を書きます。Load Balancing、Workers、Tunnel には、個別の SLA を見つけていません。ロードバランサーは、ゾーンのサービスの一部として、ゾーンの SLA で数えます。
+**Not included:** The Free and Pro plans have no SLA page. They get no type, and generation writes a plain `Component`. No separate SLA was found for Load Balancing, Workers or Tunnel. A load balancer counts under the zone's SLA, as part of the zone's service.
 
-**モジュールの順:** 組み込みモジュールは `aws`、`gcp`、`cloudflare` の順です。`infracle presets` の一覧と、生成するファイルの `import` の行は、この順です。3 つのモジュールの型の名前は重なりません (T3 のテストが確かめます)。
+**Module order:** The built-in modules are in the order `aws`, `gcp`, `cloudflare`. The `infracle presets` listing and the `import` lines of generated files follow this order. Type names do not overlap among the 3 modules (the T3 test checks this).
 
-### 100% の SLA の警告
+### Warning for a 100% SLA
 
-`--basis sla` で、稼働率を計算する事象の `sla` が 100 のとき、警告 `PerfectSla` を出します。
+Under `--basis sla`, the warning `PerfectSla` is issued when an event whose availability is calculated has `sla` 100.
 
-| 診断 | 重さ | 条件 |
+| Diagnostic | Severity | Condition |
 |---|---|---|
-| `PerfectSla` | 警告 | `--basis sla` で、検査の対象が依存する事象の `sla` が 100。事象ごとに 1 つ |
+| `PerfectSla` | warning | Under `--basis sla`, an event the checked item depends on has `sla` 100. One per event |
 
-メッセージの例です。
+Example message:
 
 ```text
 warning[PerfectSla]: `CfZoneShop` has sla 100: under --basis sla it never fails, so no availability figure counts its outages; a 100% SLA promises credits, not availability; write `estimate` to count them
 ```
 
-- 対象は、`avail`、`impact`、`verify` が `--basis sla` で読む事象です。`cuts` は数値を読まないので出しません。ゾーンは、数値によらずカットセットに現れます。
-- `--basis estimate` では出しません。`estimate` は利用者の見積もりで、100 と書いたのは利用者自身だからです。
-- **依存する事象** は、コマンドが数値を読む対象の、`--basis sla` の回路の台 (support) にある事象です。数値が `not decided` でも、台にあれば出します。
-  - `avail` は、サービスの稼働率 (hard の回路) と、soft 依存も数えた稼働率 (`full`)、接続と回線の稼働率を読みます。この 4 つの台の和です。
-  - `impact` は、重要度の表をサービスの hard の回路から読みます。その台だけです。影響範囲の表は、事象ごとの水準だけで、数値を読みません。soft 依存の先だけにある事象には、`impact` は警告を出さず、`avail` は出します。
-  - `verify` は `avail` と同じです。
-  - 契約 (`sla`) を持つロールやノードに覆われた事象は、`--basis sla` の回路から畳まれて台にありません。その事象の `sla` は読まれないので、警告を出しません。どのロールにも属さない事象も同じです。
-  - 対象は `sla` が 100 の基本事象すべてで、型が組み込みかどうかによりません。宣言に `sla: 100` と書いたコンポーネントや、`sla: 100` のロールにも出します。
-- 警告は、`check` の警告と同じ並び (エラーが先、ソース順) に入ります。終了コードは変わりません。
-- 既存の組み込みの型 `aws.Route53HostedZone` と `gcp.CloudDns` (どちらも 100) を使うモデルにも出ます。サンプルの `--basis sla` の出力に、この警告の行が加わります。**ほかの行は変わりません。** C1 で許す出力の差は、この警告の行と、`infracle presets` の一覧に加わる 3 行だけです。
+- It applies to the events that `avail`, `impact` and `verify` read under `--basis sla`. `cuts` reads no numbers, so it does not warn. A zone appears in the cut sets regardless of its number.
+- Under `--basis estimate` it is not issued. `estimate` is the user's own estimate, and the user wrote 100 themselves.
+- **A dependent event** is an event in the support of the `--basis sla` circuit for the item whose number the command reads. It is reported even when the number is `not decided`, as long as it is in the support.
+  - `avail` reads the service availability (the hard circuit), the availability that also counts soft dependencies (`full`), and the availability of flows and links. The support is the union of these 4.
+  - `impact` reads its severity table from the service's hard circuit, so only that support counts. The impact-range table has a level per event and reads no numbers. For an event that is only behind a soft dependency, `impact` does not warn and `avail` does.
+  - `verify` is the same as `avail`.
+  - An event covered by a role or node with a contract (`sla`) is folded away from the `--basis sla` circuit and is not in the support. Its `sla` is not read, so there is no warning. The same holds for an event that belongs to no role.
+  - It applies to every basic event with `sla` 100, whether or not its type is built in. A component declared with `sla: 100`, or a role with `sla: 100`, also warns.
+- The warning goes in the same order as `check` warnings (errors first, then source order). The exit code does not change.
+- It also appears for models that use the existing built-in types `aws.Route53HostedZone` and `gcp.CloudDns` (both 100). A line for this warning is added to the `--basis sla` output of the samples. **No other line changes.** The only output differences C1 allows are this warning line and the 3 lines added to the `infracle presets` listing.
 
-## C2 Terraform からの生成
+## C2 Generation from Terraform
 
-<!-- constrained-by ./terraform.md#t2-の食い違いの検査 -->
+<!-- constrained-by ./terraform.md#drift-check-in-t2 -->
 
-### C2 の対応表
+### C2 mapping table
 
-| Terraform のリソース | 生成する宣言 | 読む属性 |
+| Terraform resource | Declaration generated | Attributes read |
 |---|---|---|
-| `cloudflare_zone` | コンポーネントとエッジのロール (`needs: 1`)。コンポーネントの型は、プランが `business` なら `BusinessProxy`、`enterprise` なら `EnterpriseProxy`、それ以外は `Component` (`type: "cdn"`)。どれも `scope: "global"`、`attaches` は `Internet`、`fulfils` はエッジ | `plan.legacy_id` |
-| `cloudflare_zone_subscription` | 何も作らない。プランはゾーンの `plan` から読む | |
-| `cloudflare_load_balancer` | ロール (`needs` は[下の規則](#ロードバランサーのメンバー))、`requires` はゾーンのエッジ | `zone_id`、`name`、`enabled`、`default_pools`、`fallback_pool`、`region_pools`、`pop_pools`、`country_pools` |
-| `cloudflare_load_balancer_pool` | ロードバランサーのロールのメンバーに畳み込む | `enabled`、`minimum_origins`、`monitor`、`origins` |
-| `cloudflare_load_balancer_monitor` | 何も作らない。プールの `monitor` があるかだけを読む | |
-| `cloudflare_dns_record` (`proxied` が真、型が `A`、`AAAA`、`CNAME`) | ホスト名ごとに 1 つのロール (`needs` は[下の規則](#プロキシするレコード))、`requires` はゾーンのエッジ | `zone_id`、`name`、`type`、`content`、`proxied` |
-| `cloudflare_dns_record` (それ以外) | 何も作らない。`// not modeled:` に並べる | |
-| `cloudflare_r2_bucket` | `R2`、`scope: "global"` | |
-| (state にないオリジン) | `Component`、`type: "origin"`、`scope: "external"`、`attaches` は `Internet`、`address` はオリジンのアドレス | オリジンの `address` |
+| `cloudflare_zone` | A component and an edge role (`needs: 1`). The component's type is `BusinessProxy` if the plan is `business`, `EnterpriseProxy` if `enterprise`, otherwise `Component` (`type: "cdn"`). All have `scope: "global"`, `attaches` to `Internet`, and `fulfils` the edge | `plan.legacy_id` |
+| `cloudflare_zone_subscription` | Creates nothing. The plan is read from the zone's `plan` | |
+| `cloudflare_load_balancer` | A role (`needs` per [the rule below](#load-balancer-members)). `requires` the zone's edge | `zone_id`, `name`, `enabled`, `default_pools`, `fallback_pool`, `region_pools`, `pop_pools`, `country_pools` |
+| `cloudflare_load_balancer_pool` | Folded into the members of the load balancer's role | `enabled`, `minimum_origins`, `monitor`, `origins` |
+| `cloudflare_load_balancer_monitor` | Creates nothing. Only whether the pool's `monitor` exists is read | |
+| `cloudflare_dns_record` (`proxied` true, type `A`, `AAAA` or `CNAME`) | One role per hostname (`needs` per [the rule below](#proxied-records)). `requires` the zone's edge | `zone_id`, `name`, `type`, `content`, `proxied` |
+| `cloudflare_dns_record` (other) | Creates nothing. Listed in `// not modeled:` | |
+| `cloudflare_r2_bucket` | `R2`, `scope: "global"` | |
+| (origin not in the state) | `Component`, `type: "origin"`, `scope: "external"`, `attaches` to `Internet`, `address` is the origin's address | The origin's `address` |
 
-- **名前:** Cloudflare の宣言の名前は、アドレスの `cloudflare_` を `Cf` に替えて作ります。`cloudflare_zone.shop` は `CfZoneShop`、そのエッジは `CfZoneShopEdge` です。外部のオリジンは `CfOrigin` とアドレスから作ります。
-- **オリジンのメンバー:** オリジンが state の宣言なら、その宣言の `fulfils` にロールを加えます。オリジンの宣言は、AWS や GCP の規則がすでに作ったものです。
-- **ロールが表す範囲:** ロールのメンバーはオリジンの宣言だけです。オリジンが GCP のロードバランサーなら、その背後のインスタンスは含みません。背後への依存は、T1 と同じく利用者が書き足します。
+- **Names:** A Cloudflare declaration's name is built from the address by replacing `cloudflare_` with `Cf`. `cloudflare_zone.shop` becomes `CfZoneShop`, and its edge is `CfZoneShopEdge`. An external origin is named from `CfOrigin` and the address.
+- **Origin members:** If the origin is a declaration from the state, the role is added to that declaration's `fulfils`. The origin's declaration was already created by the AWS or GCP rules.
+- **What the role covers:** The role's members are the origin declarations only. If the origin is a GCP load balancer, the instances behind it are not included. As in T1, the user adds the dependency on what lies behind it.
 
-### 言語への追加
+### Language additions
 
-| 追加 | 付く型 | 値 | 意味 |
+| Addition | Applies to | Value | Meaning |
 |---|---|---|---|
-| 項目 `address` | `Component` | 文字列 | このコンポーネントが表すホスト名か IP アドレス。`drift` だけが読む。state にないオリジンを、`label` によらず照らすため |
+| Field `address` | `Component` | string | The hostname or IP address this component stands for. Only `drift` reads it. It matches origins that are not in the state without depending on `label` |
 
-`label` で照らさない理由は、T2 の `cidr` と同じです ([terraform.md](./terraform.md#言語への追加-1))。利用者は「AWS 側の ALB」のように `label` を書き換えたくなります。
+The reason for not matching by `label` is the same as for `cidr` in T2 ([terraform.md](./terraform.md#language-additions-1)). Users want to rewrite `label`, for example to "ALB on the AWS side".
 
-### オリジンの解決
+### Origin resolution
 
-オリジンの `address` (レコードでは `content`) を、state のリソースの次の属性と比べます。一致したリソースの宣言がメンバーです。
+The origin's `address` (`content` in a record) is compared with these attributes of state resources. The declaration of the matching resource is the member.
 
-| リソース | 属性 |
+| Resource | Attribute |
 |---|---|
 | `aws_lb` | `dns_name` |
-| `aws_instance` | `public_ip`、`public_dns` |
-| `aws_eip` | `public_ip` (関連付けた `instance` の宣言) |
-| `google_compute_global_forwarding_rule`、`google_compute_forwarding_rule` | `ip_address` |
+| `aws_instance` | `public_ip`, `public_dns` |
+| `aws_eip` | `public_ip` (the declaration of the associated `instance`) |
+| `google_compute_global_forwarding_rule`, `google_compute_forwarding_rule` | `ip_address` |
 | `google_compute_instance` | `network_interface[].access_config[].nat_ip` |
 
-- 一致がなければ、アドレスごとに 1 つの外部のコンポーネントを作り、`// note:` に残します。別の state にあるオリジンは、こうなります。
-- 2 つ以上のリソースが一致すれば、どれも選ばずに外部のコンポーネントにし、`// note:` に残します。
-- 大文字と小文字は区別しません。末尾の `.` は除いて比べます。
+- With no match, one external component is created per address and noted in `// note:`. An origin that lives in another state ends up this way.
+- If two or more resources match, none is chosen. The origin becomes an external component and is noted in `// note:`.
+- Case is ignored. A trailing `.` is removed before comparing.
 
-### ロードバランサーのメンバー
+### Load balancer members
 
-Cloudflare の文書 (2026-12-05 に取得) が根拠です。
+The basis is Cloudflare's documentation (fetched on 2026-12-05).
 
-- 振り分け: "If the active pool becomes unhealthy, traffic goes to the next pool in order." 順を使わない振り分け方 (`steering_policy`) でも、"Traffic is distributed across all remaining pools according to the traffic steering policy." どの振り分け方でも、健全なプールが 1 つあれば届きます。([Health details](https://developers.cloudflare.com/load-balancing/understand-basics/health-details/))
-- 予備のプール: "Fallback pools are important because traffic still might be coming to your load balancer even when all the pools are unreachable (disabled or unhealthy). Your load balancer needs somewhere to route this traffic, so it will send it to the fallback pool." (同じページ)
-- 監視のないプール: "When no monitor is attached to a pool, the health status is not considered during steering." (同じページ)
-- 重さ 0: "An endpoint with a weight of **0** should not receive any traffic sent to that pool (though the endpoint will still receive health monitor requests)." ([Origin-level steering](https://developers.cloudflare.com/load-balancing/understand-basics/traffic-steering/origin-level-steering/))
+- Steering: "If the active pool becomes unhealthy, traffic goes to the next pool in order." Even with a `steering_policy` that does not use order, "Traffic is distributed across all remaining pools according to the traffic steering policy." With any steering, traffic arrives if one pool is healthy. ([Health details](https://developers.cloudflare.com/load-balancing/understand-basics/health-details/))
+- Fallback pool: "Fallback pools are important because traffic still might be coming to your load balancer even when all the pools are unreachable (disabled or unhealthy). Your load balancer needs somewhere to route this traffic, so it will send it to the fallback pool." (same page)
+- Pool without a monitor: "When no monitor is attached to a pool, the health status is not considered during steering." (same page)
+- Weight 0: "An endpoint with a weight of **0** should not receive any traffic sent to that pool (though the endpoint will still receive health monitor requests)." ([Origin-level steering](https://developers.cloudflare.com/load-balancing/understand-basics/traffic-steering/origin-level-steering/))
 
-使うプールは、`default_pools` と `fallback_pool` のうち、`enabled` が偽でないものです。オリジンは、`enabled` が偽でなく、`weight` が 0 でないものです。
+The pools in use are those of `default_pools` and `fallback_pool` whose `enabled` is not false. The origins in use are those whose `enabled` is not false and whose `weight` is not 0.
 
-| 条件 | ロール |
+| Condition | Role |
 |---|---|
-| 使うプールのどれかに `monitor` がない | `default_pools` の最初のプールだけを使い、`needs` はその使うオリジンの数。健全かどうかを見ずに振り分けるので、どのオリジンが止まっても一部の要求が失敗するとみなします。`// note:` に残す |
-| 使うプールが 1 つ | `needs` はそのプールの `minimum_origins`、メンバーはそのオリジン |
-| 使うプールの `minimum_origins` がすべて 1 | `needs: 1`、メンバーは使うプールのオリジンの和集合。プールは、オリジンが 1 つでも健全なら健全なので、正確な書き方です |
-| それ以外 (2 つ以上のプールがあり、どれかの `minimum_origins` が 2 以上) | `default_pools` の最初のプールだけを使い、1 つの場合と同じく書く。「プールごとに k 個、プールの間は OR」は、ロールがコンポーネントしかメンバーに持てないので書けません。ほかのプールの冗長性を数えないので、稼働率は低めに出ます。`// note:` に残す |
+| Any pool in use has no `monitor` | Use only the first pool of `default_pools`. `needs` is the number of its origins in use. Traffic is spread without regard to health, so any origin going down is assumed to fail some requests. Noted in `// note:` |
+| One pool in use | `needs` is that pool's `minimum_origins`. The members are its origins |
+| All pools in use have `minimum_origins` 1 | `needs: 1`. The members are the union of the origins of the pools in use. A pool is healthy if one origin is healthy, so this is exact |
+| Otherwise (two or more pools, and some `minimum_origins` is 2 or more) | Use only the first pool of `default_pools` and write it as in the one-pool case. "k per pool, OR across pools" cannot be written, because a role's members can only be components. Redundancy of the other pools is not counted, so the availability comes out low. Noted in `// note:` |
 
-- ロードバランサーの `enabled` が偽なら、ロールは作らず、`// note:` に残します。文書は "disabling your load balancer prevents traffic from going to any associated endpoint or fallback pools" と書きます。
-- `region_pools`、`pop_pools`、`country_pools` は、一部の利用者だけに効くので数えません。空でなければ `// note:` に残します。
+- If the load balancer's `enabled` is false, no role is created, and a `// note:` records it. The documentation says "disabling your load balancer prevents traffic from going to any associated endpoint or fallback pools".
+- `region_pools`, `pop_pools` and `country_pools` are not counted, since they affect only some users. If any is non-empty, a `// note:` records it.
 
-### プロキシするレコード
+### Proxied records
 
-- **同じホスト名のレコードは、1 つのロールにします。** 文書は、1 つのホスト名に複数の A/AAAA レコードを置いて単純な振り分けにできると書きます ("You can have more than one A/AAAA record per hostname, which is a way some domains do simple load balancing")。健全かどうかを見て振り分けるとは書いていないので、`needs` はメンバーの数です。どれかが止まれば一部の要求が失敗するとみなします。ロールの `terraform` は、そのホスト名の最初のレコードのアドレスで、残りのレコードは `// note:` に残します。
-- **ロードバランサーと同じホスト名のレコードは、ロールを作りません。** 文書は "LB record takes precedence because it is as specific as the DNS record" と書きます ([DNS records](https://developers.cloudflare.com/load-balancing/load-balancers/dns-records/))。`// note:` に残します。ワイルドカードの優先は扱いません。
+- **Records with the same hostname become one role.** The documentation says several A/AAAA records can sit on one hostname as a simple way to spread load ("You can have more than one A/AAAA record per hostname, which is a way some domains do simple load balancing"). It does not say traffic is steered by health, so `needs` is the number of members. Any one going down is assumed to fail some requests. The role's `terraform` is the address of the first record of that hostname. The other records are noted in `// note:`.
+- **A record with the same hostname as a load balancer creates no role.** The documentation says "LB record takes precedence because it is as specific as the DNS record" ([DNS records](https://developers.cloudflare.com/load-balancing/load-balancers/dns-records/)). It is noted in `// note:`. Wildcard precedence is not handled.
 
-### C2 の食い違いの検査
+### C2 drift check
 
-T1 と同じく、`terraform` を持つ宣言を比べます。
+As in T1, declarations that have `terraform` are compared.
 
-- **ゾーン:** 型の組 (`BusinessProxy`、`EnterpriseProxy`、素の `Component`) を `DriftKind` で比べます。
-- **ロール:** `needs` と、メンバーの集合を比べます。メンバーは、state の宣言ならアドレスで、外部のコンポーネントなら `address` で比べます。
-- **ロールの `requires`:** 生成したエッジのロールが含まれることだけを比べます。利用者が足した `requires` は比べません。
-- 外部のオリジンのコンポーネントとエッジのロールは `terraform` を持たず、それ自身は比べません。
-- **プロキシをやめたレコードと、無効にしたロードバランサーは `DriftKind` です。** T2 は、モデルが `terraform` に書いたリソースを state が宣言として作らなくなっても、診断を出さないと決めました ([T2 の食い違いの検査](./terraform.md#t2-の食い違いの検査))。プロキシをやめたレコードや無効にしたロードバランサーでその規則のままだと、モデルは Cloudflare を通って届くと言い続け、`drift` は黙ります。`cloudflare_dns_record` と `cloudflare_load_balancer` に限って、ロールを書いたリソースが state でロールを作らないものなら `DriftKind` を出します。ほかの型の規則は変えません。
-- **ロードバランサーの `proxied` は読みません。** プロキシしないロードバランサーも、Cloudflare の DNS が答えを返すので、ゾーンに頼ることは変わりません。生成も `drift` も、`proxied` が偽のロードバランサーをプロキシするものと同じに扱います。オリジンが利用者から直接見えるかどうかは、侵害耐性の S2c で扱います。S2c は `proxied` を読み、プロキシしないロードバランサーをゾーンの `forwardsTo` に入れません ([compromise.md](./compromise.md#s2c-の生成))。
+- **Zone:** The type pair (`BusinessProxy`, `EnterpriseProxy`, plain `Component`) is compared as a `DriftKind`.
+- **Role:** `needs` and the set of members are compared. A member is compared by address if it is a state declaration, and by `address` if it is an external component.
+- **A role's `requires`:** Only whether it includes the generated edge role is compared. A `requires` the user added is not compared.
+- External origin components and edge roles have no `terraform` and are not compared themselves.
+- **A record that stopped being proxied, and a disabled load balancer, are `DriftKind`.** T2 decided that no diagnostic is issued when the state no longer creates a declaration for a resource the model names in `terraform` ([T2 drift check](./terraform.md#drift-check-in-t2)). If that rule held for a record that stopped being proxied or a disabled load balancer, the model would keep saying traffic arrives through Cloudflare, and `drift` would stay silent. For `cloudflare_dns_record` and `cloudflare_load_balancer` only, `DriftKind` is issued when the resource the role names no longer creates a role in the state. The rules for other types do not change.
+- **`proxied` on a load balancer is not read.** A load balancer that is not proxied still has its answers served by Cloudflare DNS, so it still depends on the zone. Generation and `drift` treat a load balancer with `proxied` false the same as a proxied one. Whether the origin is directly visible to users is handled in compromise resilience, S2c. S2c reads `proxied`, and does not put an unproxied load balancer in the zone's `forwardsTo` ([compromise.md](./compromise.md#s2c-generation)).
 
-### C2 の例
+### C2 example
 
-<!-- constrained-by ./terraform.md#入口と転送先 -->
+<!-- constrained-by ./terraform.md#entry-and-forwarding-targets -->
 
-[edge.tf](../prototype/terraform/edge.tf) は、[gshop.tf](../prototype/terraform/gshop.tf) の GCP の構成の前に Cloudflare を置きます。[make_edge_state.py](../prototype/terraform/make_edge_state.py) が、両方を 1 つの state ([edge.tfstate.json](../prototype/terraform/edge.tfstate.json)) にします。
+[edge.tf](../prototype/terraform/edge.tf) puts Cloudflare in front of the GCP configuration of [gshop.tf](../prototype/terraform/gshop.tf). [make_edge_state.py](../prototype/terraform/make_edge_state.py) turns both into one state ([edge.tfstate.json](../prototype/terraform/edge.tfstate.json)).
 
-生成は、GCP の宣言 ([samples/terraform-gcp/generated.infra](../samples/terraform-gcp/generated.infra) と同じ) の `GlobalForwardingRuleApp` に `fulfils: [CfLoadBalancerWww, CfDnsRecordApi]` を加え、`import` の行と宣言を足します。期待する出力の全体は [edge.expected.infra](../prototype/terraform/edge.expected.infra) です。Cloudflare の部分は次のとおりです。
+Generation adds `fulfils: [CfLoadBalancerWww, CfDnsRecordApi]` to `GlobalForwardingRuleApp` of the GCP declarations (the same as [samples/terraform-gcp/generated.infra](../samples/terraform-gcp/generated.infra)), and adds the `import` line and declarations. The full expected output is [edge.expected.infra](../prototype/terraform/edge.expected.infra). The Cloudflare part is:
 
 ```ts
 import { BusinessProxy } from "cloudflare"
@@ -172,98 +172,98 @@ const CfOriginShopAlb123ApNortheast1ElbAmazonawsCom: Component = { label: "shop-
 // not modeled: cloudflare_dns_record.mail (cloudflare_dns_record)
 ```
 
-- `CfZoneShop` の `forwardsTo` は、侵害耐性の S2c が足します ([compromise.md](./compromise.md#s2c-の生成))。可用性の検査は読みません。
-- `www` は 2 つのプールを使い、どちらも監視があり `minimum_origins` が 1 なので、メンバーは 2 つのオリジンの和集合です。プール `aws` の無効なオリジン `203.0.113.99` は、メンバーになりません。
-- 手で書いた `intent.infra` ([edge.intent.infra](../prototype/terraform/edge.intent.infra)) で、サービス `Www` は `CfLoadBalancerWww`、`Api` は `CfDnsRecordApi` を `requires` します。今のコードで確かめた最小カットセットは次のとおりです。オリジンを 2 つのクラウドに分けても、Cloudflare のゾーンは単一障害点として残ります。
+- The `forwardsTo` of `CfZoneShop` is added by compromise resilience S2c ([compromise.md](./compromise.md#s2c-generation)). Availability checks do not read it.
+- `www` uses 2 pools. Both have a monitor and `minimum_origins` 1, so the members are the union of the 2 origins. The disabled origin `203.0.113.99` of pool `aws` is not a member.
+- In the hand-written `intent.infra` ([edge.intent.infra](../prototype/terraform/edge.intent.infra)), service `Www` `requires` `CfLoadBalancerWww` and `Api` `requires` `CfDnsRecordApi`. The minimal cut sets checked with the current code are below. Even with origins split across 2 clouds, the Cloudflare zone remains a single point of failure.
 
-| サービス | 最小カットセット |
+| Service | Minimal cut sets |
 |---|---|
-| `Www` | {CfZoneShop}、{AsiaNortheast1, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom}、{CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, GlobalForwardingRuleApp}、{AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom}、{AsiaNortheast1A, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppB}、{AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppA}、{CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppA, InstanceAppB} |
-| `Api` | {AsiaNortheast1}、{CfZoneShop}、{GlobalForwardingRuleApp}、{AsiaNortheast1A, AsiaNortheast1B}、{AsiaNortheast1A, InstanceAppB}、{AsiaNortheast1B, InstanceAppA}、{InstanceAppA, InstanceAppB} |
+| `Www` | {CfZoneShop}, {AsiaNortheast1, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom}, {CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, GlobalForwardingRuleApp}, {AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom}, {AsiaNortheast1A, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppB}, {AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppA}, {CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppA, InstanceAppB} |
+| `Api` | {AsiaNortheast1}, {CfZoneShop}, {GlobalForwardingRuleApp}, {AsiaNortheast1A, AsiaNortheast1B}, {AsiaNortheast1A, InstanceAppB}, {AsiaNortheast1B, InstanceAppA}, {InstanceAppA, InstanceAppB} |
 
-GCP の転送ルール `GlobalForwardingRuleApp` は、P21 から転送先のバックエンドサービスに依存します ([terraform.md の入口と転送先](./terraform.md#入口と転送先))。このため、2 つのインスタンス `InstanceAppA` と `InstanceAppB` を両方失う組 (ゾーン、リージョン、インスタンスの組み合わせ) も、GCP 側のオリジンを止めます。それまでは、転送ルールだけが GCP 側の単一障害点に見えていました。
+Since P21, the GCP forwarding rule `GlobalForwardingRuleApp` depends on the backend service it forwards to ([terraform.md, entry and forward targets](./terraform.md#entry-and-forwarding-targets)). So a pair that loses both instances `InstanceAppA` and `InstanceAppB` (a combination of zones, regions and instances) also stops the GCP-side origin. Before that, only the forwarding rule looked like a single point of failure on the GCP side.
 
-drift は、state を次のように書き換えて確かめます。
+Drift is checked by rewriting the state as follows.
 
-| state の書き換え | 診断 |
+| State rewrite | Diagnostic |
 |---|---|
-| ゾーンの `plan.legacy_id` を `pro` にする | `DriftKind` 1 つ |
-| プール `gcp` の `enabled` を偽にする | `DriftMismatch` 1 つ (`CfLoadBalancerWww` のメンバー) |
-| プール `aws` のオリジン `alb` のアドレスを変える | `DriftMismatch` 1 つ (`CfLoadBalancerWww` のメンバー) |
-| プール `gcp` の `monitor` を消す | `DriftMismatch` 1 つ (`CfLoadBalancerWww` のメンバー。最初のプール `gcp` だけを使い、`needs` はそのオリジンの数 1 のまま) |
-| レコード `api` の `proxied` を偽にする | `DriftKind` 1 つ |
-| `cloudflare_load_balancer.www` を消す | `DriftMissing` 1 つ |
-| `cloudflare_load_balancer.www` の `enabled` を偽にする | `DriftKind` 1 つ |
-| 外部のオリジンの `label` を書き換える (モデル側) | 診断なし |
+| Set the zone's `plan.legacy_id` to `pro` | 1 `DriftKind` |
+| Set `enabled` of pool `gcp` to false | 1 `DriftMismatch` (members of `CfLoadBalancerWww`) |
+| Change the address of origin `alb` in pool `aws` | 1 `DriftMismatch` (members of `CfLoadBalancerWww`) |
+| Remove the `monitor` of pool `gcp` | 1 `DriftMismatch` (members of `CfLoadBalancerWww`. Only the first pool `gcp` is used, and `needs` stays 1, the number of its origins) |
+| Set `proxied` of record `api` to false | 1 `DriftKind` |
+| Delete `cloudflare_load_balancer.www` | 1 `DriftMissing` |
+| Set `enabled` of `cloudflare_load_balancer.www` to false | 1 `DriftKind` |
+| Rewrite the `label` of an external origin (model side) | No diagnostic |
 
-### C2 で解釈した点
+### Interpretations in C2
 
-<!-- constrained-by #c2-terraform-からの生成 -->
-<!-- constrained-by ./terraform.md#t3-で解釈した点 -->
+<!-- constrained-by #c2-generation-from-terraform -->
+<!-- constrained-by ./terraform.md#interpretations-in-t3 -->
 
-この文書が定めていなかった点を、C2 の実装で次のように読みました。迷ったところは、証明できるものが少ない読みにしました。T1 から T3 の解釈は、ここに書かない限り、そのままです。生成は [edge.expected.infra](../prototype/terraform/edge.expected.infra) と 1 バイトも違わず、直した所はありません。「C2 の食い違いの検査」の表の 8 つの書き換えは、実装で動かして、診断の数と宣言も書いたとおりになりました。「C2 の例」の最小カットセットも、サンプルで同じになりました。
+The C2 implementation read the points this document had left open as follows. Where in doubt, I chose the reading that proves less. The interpretations of T1 to T3 stand unless written here. The generated output is byte-identical to [edge.expected.infra](../prototype/terraform/edge.expected.infra), so nothing was corrected. The 8 rewrites in the "C2 drift check" table were run in the implementation, and the diagnostic counts and declarations were as written. The minimal cut sets in "C2 example" came out the same on the sample.
 
-**生成の出力**
+**Generated output**
 
-- 宣言の順は、AWS と Google Cloud の宣言のあとに、ゾーン (すぐ後にそのエッジ)、ロードバランサー、レコード、R2 です。同じ型の中は state の順です。state にないオリジンのコンポーネントは、ファイルの最後に、見つけた順に書きます。
-- Cloudflare の `// note:` は、AWS と Google Cloud の note のあと (後ろに回す note のさらにあと) です。期待する出力がこの順です。
-- `// not modeled:` には、対応表にない型のリソースに加えて、プロキシしない DNS レコード (`proxied` が真でないか、型が `A`、`AAAA`、`CNAME` でないもの) を、state の順に並べます。ロードバランサーに名前を譲ったレコードと、同じホスト名の 2 つ目からのレコードは、`// note:` にだけ書きます。ロールに数えているか、数えない理由があるからです。
-- `cloudflare` の組み込みの型の名前は、state に `cloudflare_` のリソースがあるときだけ、使い切ったものとして扱います。T3 の `gcp` と同じ理由です。
-- 名前は、モジュールの名前のあとに `Cf` を置き、型から `cloudflare_` を除いて作ります。エッジは、ゾーンの宣言の名前に `Edge` を付けた名前で、`label` はゾーンのアドレスに ` (edge)` を付けたものです。Multi-AZ の RDS のメンバーと同じ書き方です。
-- `plan.legacy_id` のないゾーンは、SLA を主張しない側の `Component` (`type: "cdn"`) にし、`// note:` に残します。
-- R2 のバケットは、対応表のとおり `scope: "global"` だけを書きます。
+- Declaration order: after the AWS and Google Cloud declarations come the zone (its edge right after it), load balancers, records, then R2. Within one type, state order. Components for origins not in the state go at the end of the file, in the order found.
+- Cloudflare `// note:` lines come after the AWS and Google Cloud notes (and after the notes that are moved to the back). The expected output has this order.
+- `// not modeled:` lists, in state order, resources of types missing from the mapping table, plus unproxied DNS records (`proxied` not true, or type not `A`, `AAAA` or `CNAME`). A record that gave its name to a load balancer, and a record that is the second or later with the same hostname, are written only in `// note:`. They are either counted in a role or have a reason not to be counted.
+- The built-in `cloudflare` type names count as used up only when the state has `cloudflare_` resources. The reason is the same as for `gcp` in T3.
+- Names put `Cf` after the module name and drop `cloudflare_` from the type. The edge is the zone declaration's name plus `Edge`, and its `label` is the zone address plus ` (edge)`. This is the same form as the members of Multi-AZ RDS.
+- A zone without `plan.legacy_id` becomes a `Component` (`type: "cdn"`), the side that claims no SLA, and a `// note:` records it.
+- An R2 bucket writes only `scope: "global"`, as in the mapping table.
 
-**オリジンの解決**
+**Origin resolution**
 
-- アドレスは、末尾の `.` を 1 つ除いて小文字にした形で比べます。外部のオリジンの `label` と `address` も、この形で書きます。
-- 一致は、宣言で数えます。Elastic IP は、関連付けたインスタンスの宣言です。関連付けたインスタンスの `public_ip` も同じアドレスになるので、リソースで数えると、どのインスタンスの Elastic IP も「2 つ以上が一致する」になるからです。
-- 関連付けがないか、関連付けたインスタンスが state にない Elastic IP は、宣言のない一致です。それだけが一致すれば、外部のコンポーネントにして、`// note:` に理由を書きます。ほかの一致と合わせて 2 つ以上なら、どれも選びません。
-- どれも選ばないときの `// note:` は、一致したリソースをすべて並べます。
-- 外部のコンポーネントは、アドレスごとに 1 つです。`// note:` は、そのアドレスを最初に見つけたプールかレコードについて 1 つだけ書きます。2 つ目からのロールは、`fulfils` に足すだけです。
-- 同じロールの 2 つのオリジンが同じ宣言になれば、メンバーは 1 つです。
+- Addresses are compared with one trailing `.` removed and lowercased. The `label` and `address` of an external origin are written in this form too.
+- Matches are counted by declaration. An Elastic IP is the declaration of its associated instance. The associated instance's `public_ip` is the same address, so counting by resource would make every instance's Elastic IP "match two or more".
+- An Elastic IP with no association, or whose associated instance is not in the state, is a match with no declaration. If it is the only match, it becomes an external component and a `// note:` gives the reason. If there are two or more matches together with others, none is chosen.
+- When none is chosen, the `// note:` lists all matching resources.
+- There is one external component per address. One `// note:` is written, for the first pool or record that found the address. Roles from the second on only add to `fulfils`.
+- If two origins of the same role resolve to the same declaration, there is one member.
 
-**ロードバランサー**
+**Load balancer**
 
-- 使うプールは、`default_pools` の順、そのあと `fallback_pool` です。「`default_pools` の最初のプール」は、使うプールの最初のもの、つまり無効でない最初の `default_pools` です。`default_pools` がすべて無効なら、`fallback_pool` です。
-- 監視のないプールがあるときの `needs` は、使うオリジンのうち、違う宣言になるものの数です。同じ宣言になる 2 つを 2 と数えると、メンバーが足りないロールになるからです。
-- `minimum_origins` がないか 1 より小さいプールは、provider の既定の 1 とします。
-- `weight` は、T1 の「数値は整数だけ読む」に従い、整数の 0 だけを 0 と読みます。`0.0` のような小数は読まず、0 でないとみなします。
-- 使うプールが 1 つもなければ、メンバーのないロール (`needs: 1`) を書き、`// note:` に残します。`check` の診断が気づかせます。
-- `region_pools`、`pop_pools`、`country_pools` は、空でないオブジェクトのとき、属性ごとに 1 つの `// note:` を書きます。
-- ゾーンが state にないロードバランサーとレコードは、`requires` を書かず、参照の `// note:` (T3 と同じ形) を残します。
+- The pools in use are `default_pools` in order, then `fallback_pool`. "The first pool of `default_pools`" means the first of the pools in use, that is, the first `default_pools` entry that is not disabled. If all `default_pools` are disabled, it is `fallback_pool`.
+- When a pool has no monitor, `needs` is the number of origins in use that become distinct declarations. Counting two origins that become the same declaration as 2 would give a role with too few members.
+- A pool whose `minimum_origins` is missing or below 1 is taken as the provider default of 1.
+- As in T1's "read integers only", `weight` is read as 0 only for the integer 0. A decimal such as `0.0` is not read, and is taken as non-zero.
+- If no pool is in use, a role with no members (`needs: 1`) is written and a `// note:` records it. A `check` diagnostic flags it.
+- When `region_pools`, `pop_pools` or `country_pools` is a non-empty object, one `// note:` is written per attribute.
+- A load balancer or record whose zone is not in the state gets no `requires`, and a reference `// note:` (the same form as T3) is left.
 
-**プロキシするレコード**
+**Proxied records**
 
-- 同じホスト名は、同じ `zone_id` で、`name` を比べる形にして等しいものです。相対の名前は補いません。provider は完全な名前を state に書きます。
-- ロードバランサーの優先は、ロードバランサーの `enabled` によらず、文字どおり同じホスト名のレコードにロールを作りません。無効なロードバランサーのときにレコードが使われるかは、引用した文書から読み切れませんでした。
-- `content` のないレコードは、メンバーにせず、`// note:` に残します。
+- The same hostname means the same `zone_id` and equal `name` after comparison normalization. Relative names are not completed. The provider writes the full name in the state.
+- The load balancer takes precedence regardless of the load balancer's `enabled`: no role is created for a record with literally the same hostname. Whether the record is used when the load balancer is disabled could not be read from the quoted documentation.
+- A record without `content` is not a member, and a `// note:` records it.
 
-**食い違いの検査**
+**Drift check**
 
-- **ゾーンの型:** T3 の型の組の規則を、既定が組み込みの型でない組に広げました。組は `BusinessProxy` と `EnterpriseProxy` で、既定は根の `Component` です。どちらも継がない宣言は、state のプランが型を持たない (Business でも Enterprise でもない) ときだけ合っています。メッセージの形は T3 と同じです。
-- **`needs` とメンバー:** Cloudflare のロールについてだけ比べます。T1 のターゲットグループと T3 のバックエンドサービスの `needs` は、これまでどおり比べません。
-- **メンバーの比べ方:** `terraform` を持つメンバーはそのアドレス、持たずに `address` を持つメンバーは比べる形にした `address` です。どちらも持たないメンバーは、手で足したものとして比べません。T1 と同じく、モデルが書いて state にないアドレス (それ自身が `DriftMissing`) と、state にあってどの宣言も書かないリソース (それ自身が `DriftUnmodeled`) は除いて比べます。モデルのメンバーを state にないために除いたロールでは、state が作る外部のオリジンが多いことも食い違いにしません。消えたリソースのアドレスは state から分からず、state はそのアドレスのオリジンを外部のコンポーネントにするからです。そうしないと、例の `GlobalForwardingRuleApp` を消す書き換えは、`DriftMissing` に `CfLoadBalancerWww` と `CfDnsRecordApi` の `DriftMismatch` が重なって 3 つになります。
-- **`requires`:** エッジのロールは `terraform` を持たないので、メンバーで照らします。モデルのロールが `requires` するロールのどれかに、`terraform` がそのゾーンのアドレスのメンバーがあれば、エッジを含むとします。`soft(...)` の `requires` は数えません。ゾーンが止まってもロールを止めないので、生成したエッジの意味を持たないからです。
-- **プロキシをやめたレコード:** `DriftKind` は、モデルが `Role` で書き、state にそのレコードがあり、そのレコードからロールができないときに出します。プロキシをやめたときのほか、同じホスト名の 2 つ目になったときと、ロードバランサーに名前を譲ったときも同じです。
-- **無効にしたロードバランサー:** 実装の当初は、文書の規則が `cloudflare_dns_record` だけを変えていたので、T2 のまま診断を出しませんでした。モデルが止まったロードバランサーを動いていると言い続けるので、マージの前にレコードと同じ `DriftKind` に直しました。
-- メッセージは、`needs: model 2, state 1`、`members: model [...], state [...]` (外部のオリジンは `origin` を前に付けたアドレス)、`requires: model has no edge of ...` の形です。
-- `bounds:` の行は変えていません。行を変えると、AWS と Google Cloud の `drift` の出力が変わるためです。
+- **Zone type:** The T3 type-pair rule is widened to a pair whose default is not a built-in type. The pair is `BusinessProxy` and `EnterpriseProxy`, and the default is the root `Component`. A declaration that extends neither matches only when the state's plan has no type (neither Business nor Enterprise). The message form is the same as in T3.
+- **`needs` and members:** Compared only for Cloudflare roles. The `needs` of T1 target groups and T3 backend services are still not compared.
+- **How members are compared:** A member that has `terraform` is compared by that address. A member with no `terraform` but an `address` is compared by the normalized `address`. A member with neither is treated as added by hand and not compared. As in T1, addresses the model wrote that are not in the state (themselves `DriftMissing`) and resources in the state that no declaration names (themselves `DriftUnmodeled`) are left out of the comparison. For a role where a model member was dropped because it is not in the state, the state creating more external origins is not a drift either. The state cannot tell the address of the deleted resource, and it makes an external component of the origin at that address. Without this, the rewrite that deletes `GlobalForwardingRuleApp` in the example would give 3 diagnostics: `DriftMissing` plus `DriftMismatch` for `CfLoadBalancerWww` and `CfDnsRecordApi`.
+- **`requires`:** An edge role has no `terraform`, so it is matched through members. If any role the model's role `requires` has a member whose `terraform` is that zone's address, the role is taken to include the edge. A `requires` inside `soft(...)` does not count. If the zone is down, it does not stop the role, so it has not the meaning of the generated edge.
+- **A record that stopped being proxied:** `DriftKind` is issued when the model writes a `Role`, the state has that record, and no role comes from it. This holds when the record stopped being proxied, when it became the second record of the same hostname, and when it gave its name to a load balancer.
+- **A disabled load balancer:** At first the implementation issued no diagnostic, since the document's rule changed only `cloudflare_dns_record` and T2 stayed as it was. The model would keep saying a stopped load balancer was running, so before merge I changed it to the same `DriftKind` as for records.
+- Message forms are `needs: model 2, state 1`, `members: model [...], state [...]` (an external origin's address is prefixed with `origin`) and `requires: model has no edge of ...`.
+- The `bounds:` line is unchanged. Changing it would change the `drift` output for AWS and Google Cloud.
 
-**サンプルとテスト**
+**Samples and tests**
 
-- [samples/terraform-edge](../samples/terraform-edge/) は、`generated.infra` (生成の出力、`edge.expected.infra` と同じ) と `intent.infra` の 2 つで 1 つのモデルです。`intent.infra` は [edge.intent.infra](../prototype/terraform/edge.intent.infra) で、先頭のコメントの state の名前だけを `edge.tfstate.json` に直しました。`check` はエラーも警告もなく通ります。`--basis sla` では、C1 の `PerfectSla` が `CfZoneShop` に出ます。
-- 表の 8 つの書き換えと、監視のないプール、プールが 1 つ、`minimum_origins` が 2 以上、無効なロードバランサー、`region_pools`、同じ名前のレコード、ロードバランサーとレコード、どれも選ばないオリジン、属性ごとのオリジンの解決を、テストが確かめます。
+- [samples/terraform-edge](../samples/terraform-edge/) is one model in 2 files: `generated.infra` (generation output, the same as `edge.expected.infra`) and `intent.infra`. `intent.infra` is [edge.intent.infra](../prototype/terraform/edge.intent.infra), with only the state name in the first comment changed to `edge.tfstate.json`. `check` passes with no errors or warnings. Under `--basis sla`, the C1 `PerfectSla` appears for `CfZoneShop`.
+- Tests check the 8 rewrites in the table, and also: a pool with no monitor, one pool, `minimum_origins` of 2 or more, a disabled load balancer, `region_pools`, records with the same name, a load balancer and a record, an origin where none is chosen, and origin resolution per attribute.
 
-## 範囲に入れないもの
+## Out of scope
 
-- Cloudflare Tunnel (`cloudflare_zero_trust_tunnel_cloudflared`)。`cloudflared` を動かすホストは state にありません。後の段にします。
-- Workers、Pages、Spectrum、Magic Transit。
-- エッジのデータセンター単位の故障と、地域ごとの振り分け。
-- ワイルドカードのレコードとロードバランサーの優先。
-- WAF、レート制限など、セキュリティの設定。
+- Cloudflare Tunnel (`cloudflare_zero_trust_tunnel_cloudflared`). The host that runs `cloudflared` is not in the state. Left for a later stage.
+- Workers, Pages, Spectrum, Magic Transit.
+- Failures of individual edge data centers, and steering by region.
+- Wildcard records and load balancer precedence.
+- Security settings such as WAF and rate limiting.
 
-## 段階
+## Stages
 
-1. **C1 (実装済み):** 組み込みモジュール `cloudflare` と、警告 `PerfectSla`。
-2. **C2 (実装済み):** Terraform からの生成、項目 `address`、食い違いの検査。[C2 で解釈した点](#c2-で解釈した点) を見る。
-3. **侵害耐性 (S2c、実装済み):** ゾーンからオリジンへの中継と、Cloudflare の IP の範囲を許すオリジンの規則。設計は [compromise.md](./compromise.md#s2c-cloudflare-からの生成)。
+1. **C1 (implemented):** The built-in module `cloudflare` and the warning `PerfectSla`.
+2. **C2 (implemented):** Generation from Terraform, the field `address`, and the drift check. See [Interpretations in C2](#interpretations-in-c2).
+3. **Compromise resilience (S2c, implemented):** Forwarding from the zone to the origin, and the origin rule that allows Cloudflare's IP ranges. The design is in [compromise.md](./compromise.md#s2c-generation-from-cloudflare).

@@ -1,5 +1,5 @@
-//! IAM policies as the send of a message reads them (docs/compromise.md, S3b, AWS の権限の
-//! 読み方): a statement says who may do what to which resource, and a policy is its list of
+//! IAM policies as the send of a message reads them (docs/compromise.md, S3b, Reading AWS
+//! permissions): a statement says who may do what to which resource, and a policy is its list of
 //! statements. Everything here is pure: text in, typed statements out.
 
 use serde_json::Value;

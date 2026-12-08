@@ -28,10 +28,10 @@ Written before looking at any infracle output.
 - E14 Everything is a single point: the web server, the database, zone 1a, the IGW, the region, the internet.
 - E15 Losing zone 1a takes the service down (both user → web and web → db fail).
 - E16 Losing zone 1c changes nothing (the spare subnet carries nothing).
-- E17 The bastion is not on the user request path: its loss does not stop the service.
+- E17 The bastion is not on the user request path: losing it does not stop the service.
 
 ## Diagram expectations
 
-- E18 Placement: zone 1a holds both subnets, the web server, the bastion and the DB; zone 1c holds only the spare subnet.
-- E19 Network: one VPC, public subnet with IGW route, private subnets without internet route.
-- E20 Architecture: internet → IGW → web → DB in a straight line, all marked SPOF, zone 1a marked SPOF; the bastion shown off the request path.
+- E18 Placement view: zone 1a holds both subnets, the web server, the bastion and the DB; zone 1c holds only the spare subnet.
+- E19 Network view: one VPC, a public subnet with an IGW route, private subnets without an internet route.
+- E20 Architecture view: internet → IGW → web → DB in a straight line, all marked SPOF, zone 1a marked SPOF; the bastion shown off the request path.

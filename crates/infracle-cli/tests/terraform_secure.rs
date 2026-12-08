@@ -276,7 +276,7 @@ fn the_security_part_is_the_block_of_the_document() {
     }
 }
 
-/// The three verdicts of S2a の例, in the spelling of tests/compromise.rs's oracle.
+/// The three verdicts of S2a example, in the spelling of tests/compromise.rs's oracle.
 const VERDICTS: [&str; 3] = [
     "resistsCompromise(DbInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppC}, {External198_51_100_0_24, InstanceBatch, InstanceReports}",
     "resistsCompromise(DbInstanceOrders, 1) from Cidr192_168_0_0_16: not decided (the origin reaches no component)",
@@ -949,7 +949,7 @@ fn firewalls_and_externals_come_after_every_declaration_and_every_note_of_cloudf
         .unwrap();
     assert!(out.find(last_edge).unwrap() < out.find("const SecurityGroupAlb").unwrap());
     // The note of S2a comes after Cloudflare's, which come after the others, and before the
-    // three of S2b, one for each Google Cloud instance (docs/compromise.md, S2b, 並び).
+    // three of S2b, one for each Google Cloud instance (docs/compromise.md, S2b, Order).
     let all = notes(&out);
     let edge_notes = notes(&edge_only);
     let s2b = &edge_notes[edge_notes.len() - 3..];
@@ -966,7 +966,7 @@ fn firewalls_and_externals_come_after_every_declaration_and_every_note_of_cloudf
     assert_eq!(all[all.len() - 5], edge_notes[edge_notes.len() - 4]);
 }
 
-// ---- drift: the table of 食い違いの検査 ----------------------------------------------------------
+// ---- drift: the table of Drift check ----------------------------------------------------------
 
 #[test]
 fn the_state_the_secure_model_was_generated_from_has_no_drift() {

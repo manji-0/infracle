@@ -1,4 +1,4 @@
-//! The mappings, one entry per Terraform resource type (docs/terraform.md, 対応表). The table
+//! The mappings, one entry per Terraform resource type (docs/terraform.md, Mapping table). The table
 //! is the one place that says what the generator does with a type. A type that is not in it is
 //! not modeled. Adding a type is adding an entry and its rule.
 

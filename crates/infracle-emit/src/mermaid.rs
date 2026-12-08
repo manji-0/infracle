@@ -6,7 +6,7 @@ use std::fmt::Write;
 
 const SPOF_STYLE: &str = "stroke:#c00,stroke-width:3px";
 
-/// The architecture view's styles (docs/diagram.md, "アーキテクチャの図"). It fills what it marks
+/// The architecture view's styles (docs/diagram.md, "Architecture view"). It fills what it marks
 /// and dashes the weaker mark, so the two read apart without colour. `color:#000` keeps the text
 /// legible on the pale fills under a dark theme. Mermaid splits a `classDef` at commas, so the
 /// dash pattern is written with a space.

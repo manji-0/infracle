@@ -197,7 +197,7 @@ fn the_cloudflare_part_is_the_block_of_the_document() {
     }
 }
 
-/// The verdicts of the S2c column of the table of S2c の例.
+/// The verdicts of the S2c column of the table of S2c example.
 const VERDICTS: [&str; 5] = [
     "resistsCompromise(SqlDatabaseInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}, {InstancePortal}",
     "resistsCompromise(InstanceCms, 0) from Internet: unmet  sets: {}",
@@ -500,7 +500,7 @@ fn a_firewall_that_allows_every_source_takes_no_note_and_keeps_no_cloudflare_sou
 
 type Edit = fn(&mut Value);
 
-/// The rows of S2c の食い違いの検査: the edit, and the finding's code and declaration.
+/// The rows of S2c drift check: the edit, and the finding's code and declaration.
 const ROWS: [(&str, Edit, &str, &str); 8] = [
     (
         "status proxied",

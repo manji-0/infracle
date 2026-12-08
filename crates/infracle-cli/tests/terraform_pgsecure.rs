@@ -274,7 +274,7 @@ fn the_generated_part_is_the_block_of_the_document() {
     }
 }
 
-/// The verdicts of the S3c column of the table of S3c の例.
+/// The verdicts of the S3c column of the table of S3c example.
 const VERDICTS: [&str; 11] = [
     "resistsCompromise(SqlDatabaseInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}, {CloudRunV2ServiceWorker, InstanceReports, PrincipalOpsExample}",
     "resistsCompromise(InstanceReports, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}, {CloudRunV2ServiceWorker, PrincipalOpsExample}",
@@ -314,7 +314,7 @@ fn compromise_gives_the_verdicts_of_the_example() {
     let run = infracle(&["compromise", &sample(SAMPLE)]);
     assert_eq!(run.code, 1, "{}", run.stdout);
     assert_eq!(verdict_lines(&run.stdout), VERDICTS);
-    // The warnings of the example (docs/compromise.md, S3c の例).
+    // The warnings of the example (docs/compromise.md, S3c example).
     let warnings: Vec<&str> = run
         .stdout
         .lines()
@@ -395,7 +395,7 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
     assert!(!out.contains("data.google_iam_policy"), "{out}");
     // The notes of S3c follow those of S2b, the ones for the principals last; then the one of
     // the entry of the load balancer that forwards to two backend services (docs/terraform.md,
-    // 入口と転送先), after every other.
+    // Entry and forwarding targets), after every other.
     let notes: Vec<&str> = out.lines().filter(|l| l.starts_with("// note:")).collect();
     let at = |text: &str| notes.iter().position(|n| n.contains(text)).unwrap();
     assert!(at("google_compute_firewall.allow_batch") < at("google_cloud_run_v2_service.intake"));
@@ -408,8 +408,8 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
 
 #[test]
 fn a_service_a_topic_delivers_to_is_decided_though_it_attaches_to_no_network() {
-    // `worker` is reached by the topic only: its check has an answer (docs/compromise.md, S3a
-    // への追加). Without the topic's delivery it has none.
+    // `worker` is reached by the topic only: its check has an answer (docs/compromise.md, Additions
+    // to S3a). Without the topic's delivery it has none.
     let out = generated();
     let worker = |text: &str| {
         let dir = tempfile::tempdir().unwrap();
@@ -1362,7 +1362,7 @@ fn the_rewrites_that_change_nothing_are_the_readings_the_design_chose() {
 
 type Edit = fn(&mut Value);
 
-/// The rows of S3c の食い違いの検査: the edit, and the finding's code and declaration.
+/// The rows of S3c drift check: the edit, and the finding's code and declaration.
 const ROWS: [(&str, Edit, &str, &str); 7] = [
     (
         "orders_app removed",

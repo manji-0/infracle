@@ -19,8 +19,8 @@ Headline: the network import is faithful. The ASG is not modeled, so the target 
 
 Most important gaps:
 1. The ALB can never fail unless an ingress role is hand-written.
-2. An app -> DB flow cannot target the failover role; naming the primary makes zone 1a a false SPOF.
-3. ASG membership is lost and the bare import fails `check`; the doc names the wrong diagnostic.
+2. An app -> DB flow cannot target the failover role. Naming the primary makes zone 1a a false SPOF.
+3. ASG membership is lost and the bare import fails `check`. The doc names the wrong diagnostic.
 4. Standalone per-zone flows mark every zone red `SPOF` in the architecture view.
 
-Mock notes: the launch template is referenced by `name` (with `id` the mock fails: "must begin with 'lt-'"). The RDS primary zone is written in the .tf; a real apply rejects it with `multi_az = true`.
+Mock notes: the launch template is referenced by `name` (with `id` the mock fails: "must begin with 'lt-'"). The RDS primary zone is written in the .tf. A real apply rejects it with `multi_az = true`.

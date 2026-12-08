@@ -17,7 +17,7 @@ fn verify_sample(name: &str) -> String {
     run.stdout
 }
 
-// ---- the table "例で確かめる値", one test per row ----------------------------------------
+// ---- the table "Values checked by example", one test per row ----------------------------------------
 
 #[test]
 fn row_1_a_stopped_primary_with_a_sync_standby_loses_nothing() {

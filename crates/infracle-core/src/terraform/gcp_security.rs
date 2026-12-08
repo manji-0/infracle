@@ -170,7 +170,7 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// What `cidr`, a source of the rule `rule`, allows (docs/compromise.md, S2b, 発信元の規則).
+    /// What `cidr`, a source of the rule `rule`, allows (docs/compromise.md, S2b, Source rules).
     fn of(&self, cidr: &str, rule: &Address, notes: &mut Vec<String>) -> Sources {
         let Some(net) = whole(cidr, rule, notes) else {
             return Sources::All;
@@ -247,7 +247,7 @@ impl Reader<'_> {
     }
 }
 
-/// The backend services the URL map `map` names, in the order of docs/compromise.md (S2b の生成):
+/// The backend services the URL map `map` names, in the order of docs/compromise.md (S2b generation):
 /// its default, then each path matcher's default, path rules and route rules. A route action is
 /// a note.
 fn services_of_url_map<'a>(map: &'a Resource, notes: &mut Vec<String>) -> Vec<Option<&'a str>> {
@@ -282,7 +282,7 @@ fn services_of_url_map<'a>(map: &'a Resource, notes: &mut Vec<String>) -> Vec<Op
 
 /// Declares the firewalls and the implied denies of the state and writes `guardedBy`,
 /// `forwardsTo` and `passthrough`. Adds the CIDRs of the external sources to `externals`, and
-/// returns the notes, in the order of docs/compromise.md (S2b, 並び).
+/// returns the notes, in the order of docs/compromise.md (S2b, Order).
 pub(super) fn gcp(
     p: &mut Pass<'_>,
     externals: &mut BTreeSet<String>,

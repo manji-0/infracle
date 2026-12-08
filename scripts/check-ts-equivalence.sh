@@ -18,7 +18,7 @@
 #   4. `presets` (syntax quoted as a listing): the listing line of an interface reads
 #                   `extends Component` for `of component`, `type = "vm"` for `type vm`,
 #                   `sla = 99.5` for `sla 99.5`, `source = "..."`, `asOf = "..."`.
-#   5. stage 2 (docs/presets.md#プリセットが持つ制約): the new listing's constraints are
+#   5. stage 2 (docs/presets.md#constraints-in-presets): the new listing's constraints are
 #                   undone before comparing: `type: "vm"` reads `type = "vm"`, and `in: Zone`,
 #                   `in: Region` and `mode: "failover"` are dropped.
 #

@@ -1,114 +1,114 @@
-# 停止の頻度と長さ (P8)
+# Outage frequency and length (P8)
 
-<!-- derived-from ./metrics.md#p8-停止の頻度と長さ -->
-<!-- constrained-by ./design.md#意味論の核-基本事象と構造関数 -->
+<!-- derived-from ./metrics.md#p8-outage-frequency-and-length -->
+<!-- constrained-by ./design.md#core-semantics-basic-events-and-the-structure-function -->
 
-この文書は、サービスが年に何回止まり、1 回あたり平均で何分止まるかを計算する検査を定めます。
+This document defines a check that computes how many times a year a service stops and how many minutes each outage lasts on average.
 
-## 問い
+## The question
 
-稼働率が同じ 99.95% でも、年に 1 回 4 時間止まる構成と、年に 50 回 5 分ずつ止まる構成があります。前者は 1 回の停止が SLO の月の許容時間を使い切ります。後者は利用者が頻繁に失敗を見ます。稼働率だけでは区別できないので、頻度と長さを出します。
+Two designs can have the same 99.95% availability. One stops once a year for 4 hours. The other stops 50 times a year for 5 minutes each. The first outage uses up a whole month's SLO allowance. In the second, users see failures often. Availability cannot tell them apart, so this check gives frequency and length.
 
-## 計算
+## Computation
 
-### 構造による停止
+### Outages from structure
 
-事象 `e` の故障の頻度 (単位時間あたりの回数) は `w_e = 1 / (mtbf_e + mttr_e)` です。事象は稼働しているときにしか壊れないので、`1 / mtbf` ではありません。
+The failure frequency of event `e` (count per unit time) is `w_e = 1 / (mtbf_e + mttr_e)`. An event can fail only while it is up, so it is not `1 / mtbf`.
 
-事象が独立に故障し、構造関数が単調なとき、サービスが止まる頻度は次の式で正確に求まります。
+When events fail independently and the structure function is monotone, the frequency at which the service stops is exactly:
 
 ```text
 F = Σ_e I(e) × w_e
 ```
 
-`I(e)` は P7 の Birnbaum 重要度です。`e` が壊れた瞬間にサービスが止まるのは、ほかの事象がちょうど `e` に依存する状態にあるときで、その確率が `I(e)` です。平均の停止時間は `D = (1 - A) / F` です。`A` は同じ確率で求めた稼働率です。
+`I(e)` is the P7 Birnbaum importance. The service stops the moment `e` fails exactly when the other events are in a state that depends on `e`, and `I(e)` is the probability of that. The mean outage time is `D = (1 - A) / F`. `A` is the availability computed with the same probabilities.
 
-### 切り替えによる停止
+### Outages from switchover
 
-フェイルオーバーのたびに、サービスは `switchover` の間だけ止まります。切り替えは、サービスが稼働していて、事象 1 つの故障でプライマリが止まり、サービスは止まらない遷移です。その頻度は、構造による停止と同じ遷移の数え方で、次の式で正確に求まります。
+At each failover, the service stops for `switchover`. A switchover is a transition where the service is up, one event's failure stops the primary, and the service does not stop. Its frequency is counted the same way as structural outages, and is exactly:
 
 ```text
-F_sw = Σ_r Σ_e w_e × Pr[ プライマリが e 稼働で稼働 ∧ e 故障で停止 ∧ S が e 故障で稼働 ]
+F_sw = Σ_r Σ_e w_e × Pr[ primary up with e up ∧ primary down with e down ∧ S up with e down ]
 ```
 
-`r` はサービスが通るフェイルオーバーのロール、`e` はそのプライマリの台の事象です。確率は `e` 以外の事象についてとります。`e` だけでプライマリを止める事象のほかに、ほかの事象の故障と組んで止める事象も数えます。切り替えの時間の項は `U_sw = Σ_r F_sw,r × switchover_r` です。切り替えの最中の故障を無視するので、ここだけが 1 次の近似です。
+`r` is a failover role the service goes through, and `e` is an event of that primary's machine. The probability is over events other than `e`. Besides events that stop the primary alone, events that stop it together with the failure of other events are counted. The switchover time term is `U_sw = Σ_r F_sw,r × switchover_r`. Failures during a switchover are ignored, so this is the only first-order approximation.
 
-構造による停止はサービスが止まる遷移、切り替えはサービスが止まらない遷移を数えるので、同じ遷移を 2 回数えません。1 つの遷移が 2 つのロールのプライマリを止めれば、ロールごとに数えます。
+Structural outages count transitions where the service stops, and switchovers count transitions where it does not, so no transition is counted twice. If one transition stops the primaries of two roles, it is counted per role.
 
-### 合計
+### Total
 
-| 量 | 式 |
+| Quantity | Formula |
 |---|---|
-| 停止の回数 (年あたり) | `F + F_sw` |
-| 平均の停止時間 | `((1 - A) + U_sw) / (F + F_sw)` |
-| 年あたりの停止時間 | `(1 - A) + U_sw` に 1 年を掛けたもの |
+| Outage count (per year) | `F + F_sw` |
+| Mean outage time | `((1 - A) + U_sw) / (F + F_sw)` |
+| Outage time per year | `(1 - A) + U_sw`, multiplied by one year |
 
-`U_sw` は切り替え時間の項です。ここでは `A` と同じく、各事象の稼働の確率を `mtbf / (mtbf + mttr)` として求めます。`avail` の `switchover term` は稼働率と同じ基底の確率を使うので、`estimate` を持つ事象があれば、この `U_sw` と違う値になります。
+`U_sw` is the switchover time term. Here, as for `A`, the up probability of each event is computed as `mtbf / (mtbf + mttr)`. The `switchover term` of `avail` uses probabilities on the same basis as availability, so if some event has `estimate`, it differs from this `U_sw`.
 
-## 確率の基底
+## Probability basis
 
-- 頻度は `mtbf` と `mttr` から求めます。サービスの台に、どちらかを持たない事象があれば、頻度は `not decided` (`RateMissing`) です。
-- 頻度と矛盾しないように、`A` も各事象の `mtbf / (mtbf + mttr)` から求めます。`estimate` を持つ事象でも、`estimate` は使いません。この `A` が `avail` の値と違うときは、両方を出力して、違いがあることを示します。
-- `--basis sla` には故障率がないので、頻度は出しません。出力は `not decided (NoRatesUnderSla)` です。
+- Frequency is computed from `mtbf` and `mttr`. If an event on the service's machines lacks either, the frequency is `not decided` (`RateMissing`).
+- To stay consistent with frequency, `A` is also computed from each event's `mtbf / (mtbf + mttr)`. Even for an event with `estimate`, `estimate` is not used. When this `A` differs from the value of `avail`, both are printed to show the difference.
+- `--basis sla` has no failure rate, so it gives no frequency. The output is `not decided (NoRatesUnderSla)`.
 
-## 目標
+## Target
 
-`Service` に項目 `maxOutages` (年あたりの回数、数値) を書けます。書くと、`avail` と `verify` が SLO と並べて判定します。
+A `Service` can have the field `maxOutages` (count per year, a number). With it, `avail` and `verify` give a verdict next to the SLO.
 
-| 条件 | 判定 |
+| Condition | Verdict |
 |---|---|
 | `F + F_sw <= maxOutages` | met |
 | `F + F_sw > maxOutages` | unmet |
-| 頻度が `not decided` | `not decided` |
+| Frequency is `not decided` | `not decided` |
 
-出力は次の形です。
+The output has this form.
 
 ```text
   outages:                 2.31 per year, mean 11.4 min  (structure 1.95/y x 12.9 min; switchover 0.36/y x 1 min)
   outage objective 4/y:    met
 ```
 
-## 検証
+## Verification
 
-- 総当たりの照合: プロトタイプで、すべての故障の組み合わせ `x` について、サービスが稼働していて、事象 `e` が壊れると止まる遷移の頻度を足します。
+- Brute-force check: in the prototype, for every combination `x` of failures, sum the frequency of transitions where the service is up and the failure of event `e` stops it.
 
   ```text
-  F = Σ_{x で S が稼働} P(x) × Σ_{x で e が稼働し、e が壊れると S が止まる} (1 / mtbf_e)
+  F = Σ_{x where S is up} P(x) × Σ_{e up in x whose failure stops S} (1 / mtbf_e)
   ```
 
-  これは `Σ_e I(e) × w_e` と式の形が違う、独立な計算です。サンプルで有理数として一致することを確かめます。切り替えも同じく、`x` で `e` とプライマリが稼働し、`e` が壊れるとプライマリが止まりサービスは止まらない遷移を足して、`F_sw` と照らします。
-- 頻度と平均時間の積が、不稼働率 `(1 - A) + U_sw` に一致すること。
-- `mttr` を 0 に近づけると、平均停止時間が 0 に近づき、頻度が `Σ I(e) / mtbf_e` に近づくこと。
+  This is an independent computation with a different form from `Σ_e I(e) × w_e`. The samples confirm they match as rational numbers. Switchover works the same way: sum the transitions where, in `x`, `e` and the primary are up, and the failure of `e` stops the primary but not the service, then compare with `F_sw`.
+- The product of frequency and mean time equals the unavailability `(1 - A) + U_sw`.
+- As `mttr` approaches 0, the mean outage time approaches 0 and the frequency approaches `Σ I(e) / mtbf_e`.
 
-## 試作で確かめたこと
+## What the prototype confirmed
 
-`samples/checkout/checkout-fixed.infra` の `estimate` だけを持つ部品に `mtbf: 4000h, mttr: 30m` を補ったモデルで、2 つの式を有理数で計算しました。
+I computed the two formulas as rational numbers on a model of `samples/checkout/checkout-fixed.infra` where components with only `estimate` get `mtbf: 4000h, mttr: 30m`.
 
-| 量 | 値 |
+| Quantity | Value |
 |---|---|
-| 総当たりの遷移頻度と `Σ_e I(e) × w_e` | 有理数として一致 |
-| `mtbf` と `mttr` から求めた稼働率 `A` | 99.95761% |
-| 構造による停止の回数 | 年 6.83 回 |
-| 1 回あたりの平均停止時間 | 32.6 分 |
+| Brute-force transition frequency and `Σ_e I(e) × w_e` | Match as rational numbers |
+| Availability `A` from `mtbf` and `mttr` | 99.95761% |
+| Structural outage count | 6.83 per year |
+| Mean outage time per outage | 32.6 minutes |
 
-切り替えによる停止は含めていません。この試作はスクラッチの使い捨てで、実装のときに `prototype/infracle_proto.py` へ同じ計算を足して照合に使います。
+Outages from switchover are not included. This prototype is a throwaway scratch. At implementation time, I add the same computation to `prototype/infracle_proto.py` and use it for matching.
 
-切り替えの数え方は、FO で `prototype/outage_proto.py` を試作して決めました。
+I decided how to count switchover by building `prototype/outage_proto.py` in FO.
 
-| 確かめたこと | 結果 |
+| What was checked | Result |
 |---|---|
-| 300 個のランダムなモデルで、閉じた式と遷移の数え上げ | 有理数として一致。切り替えのある 205 個すべてで、FO の前の `Σ 1 / mtbf` と違う値 |
-| プライマリとスタンバイが `mtbf: 100h, mttr: 100h` のモデル | 年 21.90 回。FO の前は 87.60 回。シミュレーションは 22.22 回 |
-| プライマリが 1-of-2 のロールに依存するモデル | 年 44.54 回。FO の前は 1.00 回。シミュレーションは 44.70 回 |
-| ランダムなモデル 3 個のシミュレーション | 13.00、12.10、84.38 回に対して 13.14、12.37、85.01 回 |
+| Closed formula against transition enumeration on 300 random models | Match as rational numbers. In all 205 models with switchover, the value differs from the pre-FO `Σ 1 / mtbf` |
+| Model where the primary and standby have `mtbf: 100h, mttr: 100h` | 21.90 per year. Pre-FO: 87.60. Simulation: 22.22 |
+| Model where the primary depends on a 1-of-2 role | 44.54 per year. Pre-FO: 1.00. Simulation: 44.70 |
+| Simulation of 3 random models | Closed formula 13.00, 12.10 and 84.38, against simulation 13.14, 12.37 and 85.01 |
 
-シミュレーションは、連鎖の時間を 200 万時間進めて遷移を数えます。積の形の定常分布を仮定しないので、閉じた式とは独立な確かめです。
+The simulation advances the chain for 2 million hours and counts transitions. It does not assume a product-form stationary distribution, so it is a check independent of the closed formula.
 
-## 実装で確かめたこと
+## What the implementation confirmed
 
-実装は `crates/infracle-core/src/analysis.rs` の `Analysis::outage_figures` です。解釈した点は [metrics.md](./metrics.md#p8-で解釈した点) にあります。
+The implementation is `Analysis::outage_figures` in `crates/infracle-core/src/analysis.rs`. Interpretation choices are in [metrics.md](./metrics.md#points-interpreted-in-p8).
 
-- 試作の数値は、テストが再現します。`checkout-fixed` の `estimate` だけの部品に `mtbf: 4000h, mttr: 30m` を補うと、構造による停止は年 6.8262 回、平均は 32.6 分、`A` は 99.95761% です。`crates/infracle-core/tests/outage.rs` です。
-- 総当たりの遷移頻度は、`prototype/infracle_proto.py` と Rust のテストの両方で、`Σ_e I(e) × w_e` に有理数として一致します。ランダムなモデル 300 個で、切り替えの頻度 `F_sw` と `U_sw` も総当たりに一致し、頻度と平均の積が `(1 - A) + U_sw` にも一致します。
-- `samples/checkout/checkout-outage.infra` は、同じ補った部品に `maxOutages` を足したサンプルです。`Checkout` は年 12.19 回 (構造 6.83、切り替え 5.37) で `maxOutages: 15` を満たし、`Storefront` は年 4.58 回で `maxOutages: 2` を超えます。FO の前は年 12.21 回 (切り替え 5.38) でした。
-- 上の出力例の `1 min` は、実装では `1.0 min` です。平均の分は小数点以下 1 桁にそろえます。
+- Tests reproduce the prototype's numbers. With `mtbf: 4000h, mttr: 30m` added to the `estimate`-only components of `checkout-fixed`, structural outages are 6.8262 per year, the mean is 32.6 minutes, and `A` is 99.95761%. The test is `crates/infracle-core/tests/outage.rs`.
+- The brute-force transition frequency matches `Σ_e I(e) × w_e` as rational numbers, in both `prototype/infracle_proto.py` and the Rust tests. On 300 random models, the switchover frequency `F_sw` and `U_sw` also match brute force, and the product of frequency and mean also matches `(1 - A) + U_sw`.
+- `samples/checkout/checkout-outage.infra` is a sample that adds `maxOutages` to the same completed components. `Checkout` has 12.19 outages per year (structure 6.83, switchover 5.37) and meets `maxOutages: 15`. `Storefront` has 4.58 per year and exceeds `maxOutages: 2`. Before FO, it was 12.21 per year (switchover 5.38).
+- The `1 min` in the output example above is `1.0 min` in the implementation. Mean minutes are given to one decimal place.

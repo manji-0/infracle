@@ -5,11 +5,11 @@ Written before any infracle output was read.
 ## System
 
 A static web site `www.example.jp` (and the apex `example.jp`). A private S3 bucket in
-ap-northeast-1 holds the files. A CloudFront distribution serves them, and reads the bucket
+ap-northeast-1 holds the files. A CloudFront distribution serves them and reads the bucket
 through an origin access control (OAC). The bucket policy allows only that distribution. A
 Route 53 public hosted zone holds alias A and AAAA records that point at the distribution. An
 ACM certificate in us-east-1 (the region CloudFront requires) is attached to the distribution.
-It is validated by DNS records in the same hosted zone. A second provider configuration with
+DNS records in the same hosted zone validate it. A second provider configuration with
 alias `us_east_1` creates the certificate.
 
 ## Components and where they sit
@@ -26,7 +26,7 @@ alias `us_east_1` creates the certificate.
 
 - E6: CloudFront serves from many edge locations. It is not N-of-M in the configuration.
 - E7: The distribution has one origin, the bucket. There is no origin group and no
-  failover origin. Cache hits still serve while the origin is down; cache misses fail.
+  failover origin. Cache hits still serve while the origin is down. Cache misses fail.
 
 ## Single points of failure
 

@@ -53,9 +53,9 @@ queue after 5 receives. Region: ap-northeast-1. No VPC.
 
 ## Messaging and compromise (S3b)
 
-- E18: Senders of queue `orders`: Lambda `api` (identity policy allows `sqs:SendMessage`)
+- E18: Senders of queue `orders`: Lambda `api` (its identity policy allows `sqs:SendMessage`)
   and the topic, through its subscription. Readers: Lambda `worker`.
-- E19: Senders of topic `order-events`: Lambda `api` (identity policy allows `sns:Publish`).
+- E19: Senders of topic `order-events`: Lambda `api` (its identity policy allows `sns:Publish`).
   Readers: the queue.
 - E20: Lambda `worker` is not a sender of anything. Its managed policy
   `AWSLambdaSQSQueueExecutionRole` grants receive, not send.

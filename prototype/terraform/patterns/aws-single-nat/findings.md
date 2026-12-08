@@ -1,6 +1,6 @@
 # aws-single-nat: findings
 
-Headline: the best result of the three. The cross-zone egress dependency comes straight from the generated routes; zone 1a and the NAT are correctly the SPOFs.
+Headline: the best result of the three. The cross-zone egress dependency comes straight from the generated routes. Zone 1a and the NAT are correctly the SPOFs.
 
 | # | expectation | produced | verdict |
 |---|---|---|---|
@@ -14,7 +14,7 @@ Headline: the best result of the three. The cross-zone egress dependency comes s
 | E13 | zone 1a is a SPOF for app 1c's egress | PayC cuts `{ApNortheast1a}`; `survives(PayC, LoseA): unmet`; paths `SubnetPrivateC -> NatGatewayNat -> SubnetPublicA -> ...` | ok |
 | E14 | inbound has no zone SPOF | intent-inbound.infra: `survives(Browse, LoseA): met` | ok |
 | E15-E16 | inbound path; egress crosses zones | LbApp -> both instances; InstanceAppC -> NatGatewayNat drawn into the 1a box | ok (after the hand-written Ingress role) |
-| E17 | lose 1a: checkout down | `survives(Checkout, LoseA): unmet`. Needed `override` of both EC2 declarations to add `requires: [PayX]`: a Flow cannot be `fulfils`, and the requirement on the instance leaks into every service using the target group | ok, with language friction |
+| E17 | lose 1a: checkout down | `survives(Checkout, LoseA): unmet`. It needed an `override` of both EC2 declarations to add `requires: [PayX]`: a Flow cannot be `fulfils`, and the requirement on the instance leaks into every service using the target group | ok, with language friction |
 | E18 | lose 1c: survives | met | ok |
 | E19 | network view | both private subnets point at the one NAT; the empty SubnetPublicC renders as a label on the VPC border | ok (minor layout defect) |
 | E20 | NAT and 1a SPOF, inbound clean | red NAT inside the red 1a box | ok |

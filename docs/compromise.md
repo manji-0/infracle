@@ -1,102 +1,102 @@
-# 侵害耐性: 重要なデータへの到達
+# Compromise resistance: reaching critical data
 
-<!-- constrained-by ./network.md#経路の選び方 -->
-<!-- constrained-by ./language-reference.md#検査 -->
+<!-- constrained-by ./network.md#how-routes-are-chosen -->
+<!-- constrained-by ./language-reference.md#checks -->
 
-この文書は、攻撃者がいくつのコンポーネントを乗っ取れば重要なデータに届くかを求める検査を定めます。これまでの検査は「止まる」ことを扱いました。この検査は「乗っ取られる」ことを扱います。
+This document defines a check that finds how many components an attacker must take over to reach critical data. Earlier checks covered what stops. This check covers what gets taken over.
 
-## 問い
+## Question
 
-「インターネットにいる攻撃者は、1 台を乗っ取るだけで注文 DB に接続できるか。できるなら、どの 1 台か」に答えます。
+It answers: "Can an attacker on the internet reach the orders DB by taking over just one machine? If so, which one?"
 
-故障の最小カットセットと同じ形で答えます。**最小侵害集合**は、攻撃者がそれをすべて乗っ取れば標的に届き、どの 1 つを除いても届かなくなるコンポーネントの集合です。大きさ 1 の最小侵害集合は、単一の侵害点です。
+It answers in the same form as the minimal cut set of failures. A **minimal compromise set** is a set of components that, if the attacker takes over all of them, reaches the target, and that stops reaching it if any one is removed. A minimal compromise set of size 1 is a single point of compromise.
 
-## 方針
+## Approach
 
-- **届くかどうかは、経路とファイアウォールの両方で決めます。** 経路は [network.md](./network.md#経路の選び方) の規則をそのまま使います。ファイアウォールは、この文書で言語に加えます。
-- **乗っ取った部品は、次の足場になります。** 足場から、経路とファイアウォールが許す部品に接続できます。接続できる部品を乗っ取ることが、1 回の侵害です。
-- **標的に接続できれば、届いたとします。** ファイアウォールが許す接続元は、正規の利用者として認証情報を持つとみなします。認証情報と権限 (IAM) は、後の段で扱います。
-- **分からないものは、届く側に倒します。** 可用性の検査では、分からない冗長性を数えませんでした。この検査では、分からない制限を数えません。ファイアウォールのない部品は、誰からでも接続できるとみなします。ポート、外向きの規則、ネットワーク ACL も読みません。どれも、実際より届きやすく見せる側の近似です。
-- **故障は考えません。** すべての部品と経路が動いている状態で、届くかどうかを調べます。
+- **Both paths and firewalls decide reachability.** Paths use the rules of [network.md](./network.md#how-routes-are-chosen) unchanged. This document adds firewalls to the language.
+- **A taken-over component becomes the next foothold.** From a foothold, the attacker can connect to any component the paths and firewalls allow. Taking over a component it can connect to counts as one compromise.
+- **Connecting to the target counts as reaching it.** A source the firewall allows is treated as a legitimate user holding credentials. Credentials and permissions (IAM) are handled in a later stage.
+- **Anything unknown resolves toward reachable.** The availability checks did not count redundancy they could not see. This check does not count restrictions it cannot see. A component with no firewall is treated as connectable from anyone. Ports, egress rules, and network ACLs are not read. All of these approximations make the target look more reachable than it is.
+- **Failures are ignored.** The check asks whether the target is reachable with every component and path up.
 
-## 言語への追加
+## Language additions
 
-| 追加 | 付く先 | 値 | 意味 |
+| Addition | Attaches to | Value | Meaning |
 |---|---|---|---|
-| 型 `Firewall` | (根の型) | | 接続を受け入れる規則。基本事象にならない。項目は `label`、`allows`、`allowsAll`、`description`、`terraform` |
-| 項目 `allows` | `Firewall` | `Firewall`、`Component`、`Network` の並び | 接続を許す発信元 |
-| 項目 `allowsAll` | `Firewall` | 真偽 | 真なら、すべての発信元を許す。`0.0.0.0/0` を許す規則 |
-| 項目 `guardedBy` | `Component` | `Firewall` の並び | この部品への接続を受け入れる規則。どれか 1 つが許せば許す |
-| 項目 `forwardsTo` | `Component` | `Role` の並び | この部品が受けた要求を、ロールのメンバーに中継する。ロードバランサーとリバースプロキシ |
-| 項目 `compromisable` | `Component` | 真偽 | 乗っ取れるかどうか。既定は `type` で決まる ([部品の役割](#部品の役割))。書けば、型の規則を上書きする |
-| 検査 `resistsCompromise` | | `(Component か Role, n)` | 攻撃者が n 個以下の部品を乗っ取っても、標的に接続できない、というアサーション |
-| チェーンメソッド `.from(N)` | `resistsCompromise` | `Network` | 攻撃者がいるネットワーク。省くと `Internet` という名前のネットワーク |
+| Type `Firewall` | (root type) | | A rule that accepts connections. Not a basic event. Fields: `label`, `allows`, `allowsAll`, `description`, `terraform` |
+| Field `allows` | `Firewall` | List of `Firewall`, `Component`, `Network` | Sources allowed to connect |
+| Field `allowsAll` | `Firewall` | Boolean | If true, allows all sources. A rule that allows `0.0.0.0/0` |
+| Field `guardedBy` | `Component` | List of `Firewall` | Rules that accept connections to this component. If any one allows, the connection is allowed |
+| Field `forwardsTo` | `Component` | List of `Role` | This component relays requests it receives to the members of the role. Load balancers and reverse proxies |
+| Field `compromisable` | `Component` | Boolean | Whether the component can be taken over. The default follows `type` ([Component roles](#component-roles)). Writing it overrides the type rule |
+| Check `resistsCompromise` | | `(Component か Role, n)` | Assertion: even if the attacker takes over n or fewer components, it cannot connect to the target |
+| Chain method `.from(N)` | `resistsCompromise` | `Network` | The network the attacker is on. If omitted, the network named `Internet` |
 
-**発信元の許し方:** ファイアウォール `F` が発信元 `P` を許すのは、次のどれかのときです。
+**When a firewall allows a source:** firewall `F` allows source `P` in any of these cases.
 
-- `F` の `allowsAll` が真。
-- `F` の `allows` に `P` 自身がある。
-- `F` の `allows` に、`P` の `guardedBy` のファイアウォールがある。AWS のセキュリティグループを発信元に書く規則と同じです。`F` 自身を書けば、`F` が守る部品どうしの接続を許します。
-- `F` の `allows` に、`P` が付くネットワーク (`P` が攻撃者の起点なら、そのネットワーク) か、その祖先がある。CIDR を発信元に書く規則と同じです。
+- `F` has `allowsAll` true.
+- `F`'s `allows` contains `P` itself.
+- `F`'s `allows` contains a firewall in `P`'s `guardedBy`. This matches an AWS security group rule that names a security group as the source. If `F` names itself, it allows connections between the components `F` guards.
+- `F`'s `allows` contains the network `P` attaches to (or, if `P` is the attacker's origin, that network), or an ancestor of it. This matches a rule that names a CIDR as the source.
 
-`allows: [Internet]` は、`Internet` というネットワークにいる発信元だけを許します。`0.0.0.0/0` は内部の発信元も含むので、`allowsAll: true` と書きます。
+`allows: [Internet]` allows only sources on the network named `Internet`. `0.0.0.0/0` also covers internal sources, so write `allowsAll: true`.
 
-**検査が読まないもの:** `allows` と `allowsAll` のないファイアウォールは、何も許しません。`guardedBy` のない部品は、誰からでも接続できます。
+**What the check does not read:** a firewall with neither `allows` nor `allowsAll` allows nothing. A component with no `guardedBy` can be connected to from anyone.
 
-### 部品の役割
+### Component roles
 
-**乗っ取れるのは、コードを動かす部品 (コンピュート) だけです。** 攻撃者は、届いた要求でコードを実行させる脆弱性 (RCE) を突いて、コンピュートを乗っ取るとみなします。部品の `type` が `"vm"`、`"container"`、`"function"` のどれかならコンピュートで、乗っ取れます。それ以外 (ロードバランサー、NAT ゲートウェイ、DB、オブジェクトストレージ、CDN など) は乗っ取らず、標的と中継にだけなります。ロードバランサーなどの境界面に接続するコンピュートは、この規則で自動的に乗っ取れる側になります。`type` のない部品は乗っ取らない側に数え、攻撃者が接続できるなら `Untyped` の警告で知らせます。型で決まらないもの (VM で動く NAT インスタンスを `type: "nat"` で書いた場合、取引先のサーバー、オンプレミスの機器) は、宣言に `compromisable: true` か `compromisable: false` を書いて決めます。
+**Only components that run code (compute) can be taken over.** The attacker is assumed to exploit a vulnerability that runs code on a request it reaches (RCE) to take over compute. A component whose `type` is `"vm"`, `"container"`, or `"function"` is compute and can be taken over. Everything else (load balancers, NAT gateways, DBs, object storage, CDNs, and so on) is never taken over. It is only a target or a relay. Compute that connects to a boundary component such as a load balancer becomes compromisable by this rule automatically. A component with no `type` counts as not compromisable. If the attacker can connect to it, an `Untyped` warning says so. For cases the type cannot decide (a NAT instance on a VM written as `type: "nat"`, a partner's server, on-premises equipment), write `compromisable: true` or `compromisable: false` in the declaration.
 
-| 部品 | 振る舞い |
+| Component | Behavior |
 |---|---|
-| `forwardsTo` がある (中継) | 接続できれば、その部品の名で、`forwardsTo` のメンバーに接続できる。乗っ取りは要らない。メンバーがまた中継なら、同じくその名で先に進む (Cloudflare → ロードバランサー → app) |
-| 乗っ取れる | 接続できれば、1 回の侵害で乗っ取れる。乗っ取ると、自分の `attaches` から次の部品に接続できる。中継でもあれば、両方の道がある |
-| 乗っ取れない | 乗っ取らない。標的にはなる |
+| Has `forwardsTo` (relay) | If the attacker can connect to it, it can connect, under that component's name, to the members of `forwardsTo`. No takeover is needed. If a member is itself a relay, the attacker continues under that member's name (Cloudflare → load balancer → app) |
+| Compromisable | If the attacker can connect to it, one compromise takes it over. Once taken over, it can connect to the next components through its own `attaches`. If it is also a relay, both routes exist |
+| Not compromisable | Never taken over. It can still be a target |
 
-- **組み込みの型:** 組み込みの型は `type` を持つので、同じ規則で決まります。コンピュートになるのは 9 つ (`aws.Ec2Instance`、`aws.EcsTask`、`aws.Lambda`、`gcp.GceInstance`、`gcp.GceMemoryOptimizedInstance`、`gcp.CloudRun`、`gcp.CloudRunGpu`、`gcp.CloudRunGpuZonalRedundancy`、`gcp.CloudFunctions`) で、どれも `type` が `"vm"`、`"container"`、`"function"` のどれかです。プリセットには何も足しません。
-- **ロールとリンクとネットワーク:** `compromisable` は `Component` の項目です。ロールのメンバーは、それぞれの `type` で決まります (RDS Multi-AZ のプライマリとスタンバイは `"rdbms"` なので乗っ取りません)。`Link` と `Network` は乗っ取りの対象にしません。接続を運ぶだけで、足場になるコードを動かさないからです。リンクの向こうの攻撃者は、`.from` でそのネットワークを起点にして書きます。
-- 中継をたどるとき、次の接続の発信元は中継の部品です。ロードバランサーの背後の部品のファイアウォールが、ロードバランサーのセキュリティグループを許していれば、攻撃者はロードバランサーを通って背後に要求を送れます。中継から接続できるのは `forwardsTo` のメンバーだけです。
+- **Built-in types:** built-in types have a `type`, so the same rule applies. Nine are compute (`aws.Ec2Instance`, `aws.EcsTask`, `aws.Lambda`, `gcp.GceInstance`, `gcp.GceMemoryOptimizedInstance`, `gcp.CloudRun`, `gcp.CloudRunGpu`, `gcp.CloudRunGpuZonalRedundancy`, `gcp.CloudFunctions`). Each has a `type` of `"vm"`, `"container"`, or `"function"`. Nothing is added to the presets.
+- **Roles, links, and networks:** `compromisable` is a field of `Component`. Role members follow their own `type` (the primary and standby of RDS Multi-AZ are `"rdbms"`, so they are not taken over). `Link` and `Network` are never taken over. They only carry connections and run no code to serve as a foothold. An attacker beyond a link is written by setting that network as the origin with `.from`.
+- When following a relay, the source of the next connection is the relay component. If the firewall of a component behind a load balancer allows the load balancer's security group, the attacker can send requests through the load balancer to what is behind it. A relay can connect only to the members of `forwardsTo`.
 
-### 接続できる条件
+### Connection conditions
 
-足場 `P` (攻撃者の起点のネットワーク、乗っ取った部品、通った中継) から部品 `X` に接続できるのは、次の両方が成り立つときです。
+A foothold `P` (the attacker's origin network, a taken-over component, or a relay passed through) can connect to component `X` when both of these hold.
 
-1. **経路:** `P` のネットワーク (起点ならそれ自身、部品なら `attaches`) のどれかから、`X` の `attaches` のどれかへ、経路の規則で届く。故障は考えないので、道が 1 本あれば届きます。
-2. **ファイアウォール:** `X` に `guardedBy` がないか、そのどれかが `P` を許す。
+1. **Path:** from one of the networks of `P` (the origin itself, or for a component its `attaches`), the path rules reach one of `X`'s `attaches`. Failures are ignored, so one path is enough.
+2. **Firewall:** `X` has no `guardedBy`, or one of them allows `P`.
 
-標的がロールなら、メンバーのどれかに接続できれば届きます。
+If the target is a role, reaching any member counts as reaching the target.
 
-## 計算
+## Computation
 
-最小侵害集合を、大きさの上限 (`--max-set`、既定 3) まで、正確に求めます。
+The check finds minimal compromise sets exactly, up to a size limit (`--max-set`, default 3).
 
-- 乗っ取れる部品の集合 `S` ごとに、`S` だけを乗っ取ってよいときに攻撃者が着ける足場の閉包を求め、標的に接続できるかを調べます。集合は大きさの小さい順に調べ、すでに見つけた集合を含むものは飛ばします。
-- `resistsCompromise(T, n)` は、大きさ n 以下の最小侵害集合がなければ `met` です。足場の閉包は、中継を何段でもたどります。大きさ 0 の集合 (空集合) は、何も乗っ取らずに起点から標的に接続できることを表します。
-- `n` が `--max-set` を超えると、`n` までを調べます。
-- **届くかどうか分からない標的:** 標的 (ロールならそのメンバーすべて) が `attaches` を持たないと、どこからも経路がなく、誰も届きません。モデルの書き漏れで安全と答えないよう、この検査は `met` にせず `not decided` とし、理由 `the target attaches to no network` を出します。終了コードは [cli-reference.md](./cli-reference.md#終了コード) の規則どおり、ほかに unmet がなければ 2 です。
-- 空集合は `{}` と書きます。空集合があれば、それだけが最小侵害集合です。ほかの集合はすべて空集合を含むからです。
-- 終了コードは [cli-reference.md](./cli-reference.md#終了コード) の規則のままです。`unmet` が 1 つでもあれば 1 です。`compromise` は `resistsCompromise` の判定だけで決め、`verify` はほかの判定と合わせて決めます。`resistsCompromise` がないモデルでは、`compromise` は判定を出さず 0 で終わります。
+- For each set `S` of compromisable components, it computes the closure of footholds the attacker can reach when allowed to take over only `S`, and checks whether the target is connectable. It examines sets in increasing size and skips any set that contains one already found.
+- `resistsCompromise(T, n)` is `met` if there is no minimal compromise set of size n or less. The foothold closure follows relays to any depth. A set of size 0 (the empty set) means the target is connectable from the origin without taking over anything.
+- If `n` exceeds `--max-set`, the check examines sets up to `n`.
+- **Targets whose reachability is unknown:** if the target (for a role, all its members) has no `attaches`, no path leads to it and no one can reach it. To avoid answering "safe" because the model omitted something, the check does not return `met`. It returns `not decided` with the reason `the target attaches to no network`. The exit code follows the rules of [cli-reference.md](./cli-reference.md#exit-codes): 2 if there is no other unmet.
+- Write the empty set as `{}`. If it exists, it is the only minimal compromise set, because every other set contains it.
+- The exit code follows [cli-reference.md](./cli-reference.md#exit-codes). It is 1 if any verdict is `unmet`. `compromise` decides only from the `resistsCompromise` verdicts. `verify` decides together with the other verdicts. For a model with no `resistsCompromise`, `compromise` prints no verdict and exits 0.
 
-[試作](../prototype/compromise_proto.py) は、同じ答えを 2 つの独立な方法で求め、一致を確かめます。集合を数え上げる方法と、足場のグラフの単純道を数え上げて、道ごとに乗っ取った部品を集める方法です。
+The [prototype](../prototype/compromise_proto.py) computes the same answer in two independent ways and checks that they agree. One enumerates sets. The other enumerates simple paths in the foothold graph and collects the components taken over along each path.
 
-## 診断
+## Diagnostics
 
-| 診断 | 重さ | 条件 |
+| Diagnostic | Severity | Condition |
 |---|---|---|
-| `Unguarded` | 警告 | 乗っ取れる部品で `guardedBy` のないものに、どれかの `resistsCompromise` の起点から、何でも乗っ取ってよいときに攻撃者が接続できる。部品ごとに 1 つ。誰からでも接続できるとみなしたことを知らせる。ほかの警告と同じく、`check`、`compromise`、`verify` に出る |
-| `Untyped` | 警告 | `type` も `compromisable` もない部品に、`Unguarded` と同じ条件で攻撃者が接続できる。部品ごとに 1 つ。型がないので乗っ取れないとみなしたことを知らせる。書き漏れで安全と言いすぎないためで、`type` か `compromisable` を書けば消える。`check`、`compromise`、`verify` に出る |
-| `NoAttackerOrigin` | エラー | `.from` を省いた `resistsCompromise` があり、`Internet` という名前のネットワークがない |
-| `WrongKind` | エラー | `guardedBy` にファイアウォールでないもの、`forwardsTo` にロールでないもの、`allows` にファイアウォール、部品、ネットワークのどれでもないもの |
-| `InvalidClause` | エラー | `allowsAll: true` と `allows` を両方書いた。`forwardsTo` を持つ部品が、経路のホップでもある |
+| `Unguarded` | Warning | A compromisable component with no `guardedBy` is connectable by the attacker from the origin of some `resistsCompromise`, when the attacker may take over anything. One per component. Tells you the check assumed anyone can connect. Like other warnings, it appears in `check`, `compromise`, and `verify` |
+| `Untyped` | Warning | A component with neither `type` nor `compromisable` is connectable by the attacker under the same condition as `Unguarded`. One per component. Tells you the check assumed it cannot be taken over because it has no type. This avoids overstating safety because of an omission. Writing `type` or `compromisable` removes it. Appears in `check`, `compromise`, and `verify` |
+| `NoAttackerOrigin` | Error | A `resistsCompromise` omits `.from` and there is no network named `Internet` |
+| `WrongKind` | Error | `guardedBy` holds a non-firewall, `forwardsTo` holds a non-role, or `allows` holds something that is not a firewall, component, or network |
+| `InvalidClause` | Error | Both `allowsAll: true` and `allows` are written. Or a component with `forwardsTo` is also a path hop |
 
-## コマンド
+## Commands
 
-| コマンド | 出力 |
+| Command | Output |
 |---|---|
-| `infracle compromise MODEL [--max-set N]` | `resistsCompromise` の検査ごとに、最小侵害集合と判定。集合は、大きさの順、同じ大きさでは名前の順。攻撃者のたどる道は S1 では出さない |
-| `infracle verify` | ほかの検査と並べて、`resistsCompromise` の判定 |
+| `infracle compromise MODEL [--max-set N]` | For each `resistsCompromise` check, the minimal compromise sets and the verdict. Sets are ordered by size, then by name within a size. S1 does not print the path the attacker takes |
+| `infracle verify` | The `resistsCompromise` verdicts, alongside the other checks |
 
-出力の例です。
+Example output:
 
 ```text
 bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
@@ -108,11 +108,11 @@ resistsCompromise(Orders, 1) from Internet: unmet
     {AppC}
 ```
 
-## 例で確かめる値
+## Values checked by example
 
-<!-- constrained-by #計算 -->
+<!-- constrained-by #computation -->
 
-サンプル `samples/compromise/shop.infra` は、次のモデルです。[試作](../prototype/compromise_proto.py) は同じモデルを Python で持ちます。
+The sample `samples/compromise/shop.infra` is this model. The [prototype](../prototype/compromise_proto.py) holds the same model in Python.
 
 ```ts
 const Tokyo: Region = { label: "東京" }
@@ -158,9 +158,9 @@ resistsCompromise(Audit, 3)
 resistsCompromise(Audit, 1).from(CorpLan)
 ```
 
-経路は、新しい構文を除いた同じモデルに接続 (`Flow`) を書き、今の `infracle paths` で確かめました。インターネットから踏み台、社内からレポート、`AppA` からメトリクスへは届き、インターネットからレポートへは `Unreachable` です。試作の経路の計算と一致します。
+For paths, I wrote flows (`Flow`) into the same model without the new syntax and checked them with the current `infracle paths`. The internet reaches the bastion, the corporate LAN reaches the reports server, and `AppA` reaches the metrics server. The internet to the reports server is `Unreachable`. This matches the prototype's path computation.
 
-試作の出力です。実装は、これと同じ集合と判定を出すことをテストで確かめます。試作は、モデルを 4 通りに変えた場合も確かめます。CDN を ALB の前に置き、ALB が CDN だけを許すと、注文 DB への集合は変わりません (中継の連鎖)。NAT を `type: "vm"` の NAT インスタンスにすると、メトリクスへの集合に {NatA} が加わります (経路のホップも、コンピュートなら乗っ取れる)。`type` を変えずに NAT に `compromisable: true` を書いても同じです。踏み台に `compromisable: false` を書くと、社内から監査ログへの集合はなくなります。
+This is the prototype's output. The implementation is tested to print the same sets and verdicts. The prototype also checks four variations of the model. Put a CDN in front of the ALB and have the ALB allow only the CDN: the sets to the orders DB do not change (relay chain). Make the NAT a NAT instance with `type: "vm"`: {NatA} joins the sets to the metrics server (a path hop can be taken over if it is compute). Writing `compromisable: true` on the NAT without changing `type` gives the same result. Writing `compromisable: false` on the bastion removes the sets from the corporate LAN to the audit log.
 
 ```text
 unguarded: Metrics
@@ -172,12 +172,12 @@ resistsCompromise(Audit, 3).from(Internet): met  sets: none
 resistsCompromise(Audit, 1).from(CorpLan): unmet  sets: {Bastion}
 ```
 
-- **注文 DB には、app を 1 台乗っ取れば届きます。** 3 層の構成では避けられません。app は正規の利用者として DB に接続するからです。この検査が見つけたいのは、それ以外の道です。
-- **社内からは、踏み台とレポートも単一の侵害点です。** レポートのファイアウォールは全開 (`allowsAll`) ですが、プライベートサブネットにあるので、インターネットからは経路がなく届きません。社内からは VPN で届きます。経路とファイアウォールの両方を見る理由です。
-- **踏み台の SSH は社内からだけなので、インターネットからは踏み台を経由できません。** 監査ログは踏み台からだけ接続を許すので、インターネットから 3 台を乗っ取っても届きません。
-- **メトリクスにはファイアウォールがありません。** app を 1 台乗っ取れば届きます。`Unguarded` の警告が出ます。
+- **The attacker reaches the orders DB by taking over one app machine.** A 3-tier design cannot avoid this, because the app connects to the DB as a legitimate user. This check aims to find the other routes.
+- **From the corporate LAN, the bastion and the reports server are also single points of compromise.** The reports firewall is fully open (`allowsAll`), but it sits in a private subnet, so no path leads to it from the internet. From the corporate LAN, the VPN reaches it. This is why the check looks at both paths and firewalls.
+- **The bastion's SSH is open only from the corporate LAN, so the internet cannot pass through the bastion.** The audit log allows connections only from the bastion, so taking over three machines from the internet does not reach it.
+- **The metrics server has no firewall.** Taking over one app machine reaches it. An `Unguarded` warning appears.
 
-**`check` での扱い:** `guardedBy` か `forwardsTo` を持つ部品と、`resistsCompromise` の標的は、ロールを果たさなくても `OrphanComponent` を出しません。セキュリティの検査に使われているからです。新しい構文を除いたサンプルを今の `check` に通すと、`Alb`、`Bastion`、`Reports`、`Metrics`、`Audit` の 5 つが `OrphanComponent` を受けます。S1 では 5 つとも上のどれかに当たるので、サンプルの `check` は次のとおりで、`OrphanComponent` は出ません。
+**Handling in `check`:** components that have `guardedBy` or `forwardsTo`, and the targets of `resistsCompromise`, get no `OrphanComponent` even if they fill no role, because the security checks use them. Run the sample without the new syntax through the current `check` and five components get `OrphanComponent`: `Alb`, `Bastion`, `Reports`, `Metrics`, and `Audit`. In S1 all five match one of the above, so the sample's `check` output is as follows, with no `OrphanComponent`.
 
 ```text
 bounds: static checks only; no numeric bound applies
@@ -186,81 +186,81 @@ samples/compromise/shop.infra:37:7: warning[Unguarded]: `Metrics` has no `guarde
 ok
 ```
 
-**既存の出力:** 型の名前 `Firewall` は組み込みの型の名前として予約されます。既存のサンプルとプリセットに `Firewall` という名前の宣言はありません。既存の出力は 1 バイトも変えません。プリセットも変えません。
+**Existing output:** the type name `Firewall` is reserved as a built-in type name. No existing sample or preset declares a name `Firewall`. Existing output does not change by even one byte. Presets do not change either.
 
-## S2a: AWS からの生成
+## S2a: generation from AWS
 
-<!-- constrained-by #言語への追加 -->
-<!-- constrained-by ./terraform.md#対応表-t1aws -->
+<!-- constrained-by #language-additions -->
+<!-- constrained-by ./terraform.md#mapping-table-t1-aws -->
 
-`infracle import terraform` は、AWS のセキュリティグループとロードバランサーの転送先を、この文書の言語で書きます。`infracle drift` は、`resistsCompromise` を持つモデルについてだけ、それを比べます。GCP は [S2b](#s2b-gcp-からの生成)、Cloudflare は [S2c](#s2c-cloudflare-からの生成) です。
+`infracle import terraform` writes AWS security groups and load balancer targets in this document's language. `infracle drift` compares them only for models that have `resistsCompromise`. GCP is [S2b](#s2b-generation-from-gcp) and Cloudflare is [S2c](#s2c-generation-from-cloudflare).
 
-### 言語と S1 への追加
+### Additions to the language and S1
 
-| 追加 | 付く先 | 値 | 意味 |
+| Addition | Attaches to | Value | Meaning |
 |---|---|---|---|
-| 項目 `keepsSource` | `Component` (`forwardsTo` を持つもの) | 真偽 | 真なら、この中継の先の部品のファイアウォールは、中継自身か、中継に接続した発信元のどちらかを許せば接続を許す。クライアントの IP を保つ Network Load Balancer。`forwardsTo` のない部品に書くと `InvalidClause` |
-| `not decided` の理由 `the origin reaches no component` | `resistsCompromise` | | ファイアウォールを無視し、何でも乗っ取ってよいとしても、起点から経路でどの部品にも届かない。T2 の生成は state が示す経路だけを書くので、社内のネットワークには戻りの経路がないことがあり、そのままでは何の知らせもなく `met` になる |
-| `OrphanComponent` を出さない部品 | | | S1 の 3 つ (`guardedBy` か `forwardsTo` を持つ、標的) に、ファイアウォールの `allows` に名指しされた部品を加える。生成した外部の発信元と、`/32` の規則で名指しした部品 |
+| Field `keepsSource` | `Component` (one with `forwardsTo`) | Boolean | If true, the firewall of a component behind this relay allows a connection if it allows either the relay itself or the source that connected to the relay. A Network Load Balancer that preserves the client IP. Writing it on a component without `forwardsTo` gives `InvalidClause` |
+| `not decided` reason `the origin reaches no component` | `resistsCompromise` | | Ignoring firewalls and allowing the attacker to take over anything, the origin reaches no component by any path. T2 generation writes only the paths the state shows, so a corporate network may have no return path. Without this reason, the check would return `met` with no notice |
+| Components that do not get `OrphanComponent` | | | The three from S1 (has `guardedBy` or `forwardsTo`, is a target), plus components named in a firewall's `allows`. Generated external sources and components named by a `/32` rule |
 
-**`keepsSource` の意味:** 中継 `R` に発信元の集合 `K` で着いたとき、`R` から `R` の `forwardsTo` のメンバー `X` への接続は、経路は `R` から調べ、ファイアウォールは `R` か `K` のどれかを許せば許します。`R` に接続したのが `P` なら、`K` は `R` が `keepsSource` を持つとき `{P}` と `P` が持ってきた集合の和で、持たないとき空です。AWS の文書は、クライアントの IP を保つとターゲットにはクライアントのアドレスが見えること ("When you disable client IP preservation, the source IP address is the private IP address of the Network Load Balancer")、また NLB のセキュリティグループをターゲットの規則に書けば、IP を保っていても通ること ("Referencing the security group associated with your Network Load Balancer in the security groups associated with your targets ensures that your targets accept traffic from your Network Load Balancer even if you enable client IP preservation") を書いています。両方を許すのは、この 2 つの文の和です。
+**Meaning of `keepsSource`:** when the attacker arrives at relay `R` with source set `K`, a connection from `R` to a member `X` of `R`'s `forwardsTo` is checked for paths from `R`. The firewall allows it if it allows either `R` or any member of `K`. If `P` connected to `R`, then `K` is `{P}` joined with the set `P` carried, when `R` has `keepsSource`, and empty otherwise. AWS documents say that with client IP preservation the target sees the client's address ("When you disable client IP preservation, the source IP address is the private IP address of the Network Load Balancer"). They also say that naming the NLB's security group in the target's rules lets traffic through even with IP preservation ("Referencing the security group associated with your Network Load Balancer in the security groups associated with your targets ensures that your targets accept traffic from your Network Load Balancer even if you enable client IP preservation"). Allowing both is the union of these two statements.
 
-### 生成
+### Generation
 
-| state | 生成 |
+| state | Generation |
 |---|---|
-| `aws_security_group` | `Firewall`。名前は `SecurityGroup` に resource 名 (T1 の名前の規則)。`label` と `terraform` はアドレス |
-| 規則 (グループの `ingress`、`aws_security_group_rule` の `type = "ingress"`、`aws_vpc_security_group_ingress_rule`) | `security_group_id` (インラインならそのグループ) の `allows` に、下の規則で発信元を足す。3 つの形は和で読み、同じ発信元は 1 つにする。refresh した state では、別のリソースの規則もグループの `ingress` に現れるので、同じ規則に 2 度会う |
-| `aws_instance.vpc_security_group_ids`、`aws_lb.security_groups`、`aws_db_instance.vpc_security_group_ids` | `guardedBy`。RDS の Multi-AZ は、ロールでなくプライマリとスタンバイの部品に書く |
-| `aws_lb_listener` と `aws_lb_listener_rule` の `forward` の動作 (`target_group_arn` と `forward.target_group`) | ロードバランサーの `forwardsTo` に、ターゲットグループのロールを足す。ほかの動作 (`redirect`、`fixed_response` など) は何も足さない |
-| `load_balancer_type = "network"` で、転送先のターゲットグループのどれかの `preserve_client_ip` が `"false"` でない | `keepsSource: true` |
+| `aws_security_group` | `Firewall`. The name is `SecurityGroup` plus the resource name (T1 naming rule). `label` and `terraform` are the address |
+| Rules (a group's `ingress`, `aws_security_group_rule` with `type = "ingress"`, `aws_vpc_security_group_ingress_rule`) | Add the source, by the rules below, to the `allows` of `security_group_id` (the group itself for inline rules). The three forms are read as a union, and a repeated source is kept once. In a refreshed state, a rule from another resource also appears in the group's `ingress`, so the same rule is seen twice |
+| `aws_instance.vpc_security_group_ids`, `aws_lb.security_groups`, `aws_db_instance.vpc_security_group_ids` | `guardedBy`. For RDS Multi-AZ, write it on the primary and standby components, not on the role |
+| The `forward` action of `aws_lb_listener` and `aws_lb_listener_rule` (`target_group_arn` and `forward.target_group`) | Add the target group's role to the load balancer's `forwardsTo`. Other actions (`redirect`, `fixed_response`, and so on) add nothing |
+| `load_balancer_type = "network"`, and any forwarded target group has `preserve_client_ip` not `"false"` | `keepsSource: true` |
 
-**発信元の規則:**
+**Source rules:**
 
-- `0.0.0.0/0` と `::/0` は `allowsAll: true`。`allowsAll` のグループは `allows` を書きません。
-- `self` はそのグループ自身。
-- グループの参照 (`security_groups`、`source_security_group_id`、`referenced_security_group_id`) は、state にあればその `Firewall`。state にないグループ (VPC の既定のグループなど) なら、そのグループを `vpc_security_group_ids` か `security_groups` に持つ部品を並べ、`// note:` を残します。
-- プレフィックスリスト (`prefix_list_ids`、`prefix_list_id`) は読めないので `allowsAll` とし、`// note:` を残します。届く側に倒す読みです。
-- `/` のない IP アドレス (`10.0.16.2`、`2001:db8::1`) は、そのホスト 1 つを指します。IPv4 は `/32`、IPv6 は `/128` を付けた CIDR と同じ読みで、外部の発信元の名前もメモも、長さを書いた場合と同じです。
-- CIDR は、モデルの CIDR を持つネットワーク (state の VPC とサブネットの `cidr_block`、T2 が `cidr` を書いたネットワーク) と照らします。
-  1. CIDR に含まれるネットワークがあれば、そのうち最も広いもの (ほかに含まれないもの) をすべて。子のネットワークは祖先を許せば許されるので、祖先だけで足ります。
-  2. なければ、`/32` (または `/128`) で、インスタンスの `private_ip` に等しければ、その部品。
-  3. なければ、CIDR を含む最も狭いネットワーク。CIDR より広く許すので `// note:` を残します。
-  4. どれにも当たらなければ、外部の発信元のコンポーネント `External<CIDR>` (`type: "external"`、`scope: "external"`、`attaches: [Internet]`、`compromisable: true`) を作り、それを許します。取引先のサーバーを乗っ取れる足場として数えます。コンピュートだけを乗っ取るという S1 の規則の、明示した例外です。ファイアウォールがないので `Unguarded` を受けます。
+- `0.0.0.0/0` and `::/0` become `allowsAll: true`. A group with `allowsAll` does not write `allows`.
+- `self` is the group itself.
+- A group reference (`security_groups`, `source_security_group_id`, `referenced_security_group_id`) becomes that `Firewall` if it is in the state. If the group is not in the state (such as a VPC default group), list the components that have that group in `vpc_security_group_ids` or `security_groups`, and leave a `// note:`.
+- A prefix list (`prefix_list_ids`, `prefix_list_id`) cannot be read, so it becomes `allowsAll` with a `// note:`. This reads toward reachable.
+- An IP address with no `/` (`10.0.16.2`, `2001:db8::1`) means that one host. It is read as a CIDR with `/32` for IPv4 or `/128` for IPv6. The name of an external source and its note are the same as when the length is written.
+- A CIDR is matched against the networks that have a CIDR in the model (the `cidr_block` of the VPCs and subnets in the state, and networks where T2 wrote `cidr`).
+  1. If any networks fall inside the CIDR, take all the widest of them (those not contained by another). A child network is allowed when its ancestor is allowed, so the ancestors are enough.
+  2. Otherwise, if it is a `/32` (or `/128`) equal to an instance's `private_ip`, take that component.
+  3. Otherwise, take the narrowest network that contains the CIDR. It allows more than the CIDR, so leave a `// note:`.
+  4. If none match, create an external source component `External<CIDR>` (`type: "external"`, `scope: "external"`, `attaches: [Internet]`, `compromisable: true`) and allow it. It counts as a foothold from taking over a partner's server. This is an explicit exception to the S1 rule that only compute is taken over. It has no firewall, so it gets `Unguarded`.
 
-**`guardedBy` を書かない場合:** 部品のグループに state にないものが 1 つでもあれば、`guardedBy` を書かず (誰からでも接続できる)、`// note:` を残します。分かるグループだけを書くと、分からないグループが許す接続を数えず、届く範囲を少なく見積もるからです。グループの属性が state にない部品 (古い fixture) も `guardedBy` を書きません。`security_groups` が空の NLB も書きません。AWS の文書は "If you don't assign a security group to your Network Load Balancer, all client traffic can reach the Network Load Balancer listeners" と書いています。
+**When `guardedBy` is not written:** if even one of a component's groups is not in the state, do not write `guardedBy` (anyone can connect) and leave a `// note:`. Writing only the known groups would miss the connections the unknown groups allow and underestimate the reachable range. A component whose group attribute is not in the state (an old fixture) also gets no `guardedBy`. Neither does an NLB with empty `security_groups`. The AWS documents say "If you don't assign a security group to your Network Load Balancer, all client traffic can reach the Network Load Balancer listeners".
 
-**ターゲットグループが分からない場合:** `forward` の動作が state にないターゲットグループを指すか、何も指さないときは、`// note:` を残します。ターゲットが state にない (Auto Scaling グループ、IP、Lambda) ターゲットグループは、T1 のとおりメンバーのないロールになり、`RoleUnderfilled` で止まります。
+**When the target group is unknown:** if a `forward` action points to a target group the state does not have, or points to none, leave a `// note:`. A target group whose targets are not in the state (Auto Scaling group, IP, Lambda) becomes a role with no members, as in T1, and stops at `RoleUnderfilled`.
 
-**並び:** `guardedBy`、`forwardsTo`、`keepsSource` は `fulfils` と `terraform` の前に書きます。`Firewall` と外部の発信元は、最後の宣言の後に、それぞれ state の順、CIDR の文字列の順で並べます。`allows` は名前の順です (state はグループの規則の順を保たない)。S2a の `// note:` は、既存の `// note:` の後、`// not modeled:` の前です。生成した 3 つのリソース型は `// not modeled:` から消えます。
+**Order:** write `guardedBy`, `forwardsTo`, and `keepsSource` before `fulfils` and `terraform`. Put `Firewall` and external sources after the last declaration, in state order and in CIDR string order respectively. `allows` is in name order (the state does not preserve the order of a group's rules). The S2a `// note:` lines go after the existing `// note:` lines and before `// not modeled:`. The three generated resource types disappear from `// not modeled:`.
 
-### 食い違いの検査
+### Drift check
 
-モデルが `resistsCompromise` を 1 つでも持つときだけ、次を比べます。持たないモデルの `drift` の出力は変わりません。セキュリティの項目は、その検査だけが読むからです。
+The check compares the following only when the model has at least one `resistsCompromise`. The `drift` output for models without one does not change, because only that check reads the security fields.
 
-- `terraform` を持つ `Firewall`: `allowsAll` と、`allows` の集合。`allows` の要素は、`terraform` を持つ宣言ならアドレス、外部の発信元なら `label` (CIDR)、`cidr` を持つネットワークならその CIDR で比べます。
-- `terraform` を持つ部品の `guardedBy` と、ロールのプライマリとスタンバイの `guardedBy` (T3 の部品の `attaches` と同じく、ロールの宣言の位置に出す)。モデルが書き、state にないファイアウォール (それ自身が `DriftMissing`) は、比べる前に除きます。
-- ロードバランサーの `forwardsTo` と `keepsSource`。
-- state にあり、どの宣言も書かないセキュリティグループは `DriftUnmodeled` です。
+- `Firewall` with `terraform`: `allowsAll` and the set of `allows`. Elements of `allows` are compared by address for a declaration with `terraform`, by `label` (the CIDR) for an external source, and by its CIDR for a network with `cidr`.
+- `guardedBy` of a component with `terraform`, and `guardedBy` of the role's primary and standby (reported at the role's declaration, like T3's `attaches` for components). Before comparing, drop firewalls the model writes but the state lacks (they are already `DriftMissing` themselves).
+- `forwardsTo` and `keepsSource` of load balancers.
+- A security group that is in the state and that no declaration writes is `DriftUnmodeled`.
 
-| state の書き換え | 診断 |
+| State change | Diagnostic |
 |---|---|
-| グループ `db` の `ingress` に `0.0.0.0/0` を足す | `DriftMismatch` 1 つ (`SecurityGroupDb` の `allowsAll`) |
-| `aws_security_group_rule.db_from_app` を消し、グループ `db` の `ingress` からも消す (refresh の後) | `DriftMismatch` 1 つ (`SecurityGroupDb` の `allows`) |
-| `aws_instance.reports` の `vpc_security_group_ids` に `bastion` のグループを足す | `DriftMismatch` 1 つ (`InstanceReports` の `guardedBy`) |
-| `aws_db_instance.orders` の `vpc_security_group_ids` を `app` のグループにする | `DriftMismatch` 1 つ (`DbInstanceOrders`、部品の `guardedBy`) |
-| リスナー `https` の転送先を `batch` のターゲットグループにする | `DriftMismatch` 1 つ (`LbAlb` の `forwardsTo`) |
-| ターゲットグループ `batch` の `preserve_client_ip` を `"false"` にする | `DriftMismatch` 1 つ (`LbNlb` の `keepsSource`) |
-| `aws_security_group.bastion` を消す (インスタンスは ID を持ったまま) | `DriftMissing` 1 つ |
-| 何も守らないグループを足す | `DriftUnmodeled` 1 つ |
-| モデルから `resistsCompromise` を除き、上のどれかをする | 消したリソースの `DriftMissing` のほかは診断なし |
+| Add `0.0.0.0/0` to `ingress` of group `db` | One `DriftMismatch` (`allowsAll` of `SecurityGroupDb`) |
+| Delete `aws_security_group_rule.db_from_app` and also remove it from `ingress` of group `db` (after refresh) | One `DriftMismatch` (`allows` of `SecurityGroupDb`) |
+| Add the `bastion` group to `vpc_security_group_ids` of `aws_instance.reports` | One `DriftMismatch` (`guardedBy` of `InstanceReports`) |
+| Set `vpc_security_group_ids` of `aws_db_instance.orders` to the `app` group | One `DriftMismatch` (`DbInstanceOrders`, the component's `guardedBy`) |
+| Make listener `https` forward to the `batch` target group | One `DriftMismatch` (`forwardsTo` of `LbAlb`) |
+| Set `preserve_client_ip` of target group `batch` to `"false"` | One `DriftMismatch` (`keepsSource` of `LbNlb`) |
+| Delete `aws_security_group.bastion` (the instance keeps the ID) | One `DriftMissing` |
+| Add a group that guards nothing | One `DriftUnmodeled` |
+| Remove `resistsCompromise` from the model and make any of the above | No diagnostic except `DriftMissing` for a deleted resource |
 
-### S2a の例
+### S2a example
 
-<!-- constrained-by #s2a-aws-からの生成 -->
-<!-- constrained-by ./terraform.md#入口と転送先 -->
+<!-- constrained-by #s2a-generation-from-aws -->
+<!-- constrained-by ./terraform.md#entry-and-forwarding-targets -->
 
-[secure.tf](../prototype/terraform/secure.tf) は、shop.tf から Direct Connect を除き、3 つの形のセキュリティグループ、踏み台、レポート、メトリクス (グループを書かないので VPC の既定のグループ)、グループのない NLB の背後の batch を足した構成です。provider 6.x で認証なしに取った本物の `plan` を、[make_secure_state.py](../prototype/terraform/make_secure_state.py) が apply と refresh の後の state ([secure.tfstate.json](../prototype/terraform/secure.tfstate.json)) にします。[sg_import.py](../prototype/terraform/sg_import.py) は、今の生成の出力にこの節の規則を足す試作で、期待する出力の全体は [secure.expected.infra](../prototype/terraform/secure.expected.infra) です。セキュリティの部分は次のとおりです。
+[secure.tf](../prototype/terraform/secure.tf) is shop.tf without Direct Connect, plus three forms of security group, a bastion, a reports server, a metrics server (it writes no group, so it gets the VPC default group), and a batch server behind an NLB with no group. [make_secure_state.py](../prototype/terraform/make_secure_state.py) turns a real unauthenticated `plan` taken with provider 6.x into the state after apply and refresh ([secure.tfstate.json](../prototype/terraform/secure.tfstate.json)). [sg_import.py](../prototype/terraform/sg_import.py) is a prototype that adds this section's rules to the current generation's output. The full expected output is [secure.expected.infra](../prototype/terraform/secure.expected.infra). The security part is:
 
 ```ts
 const LbAlb: Component = { label: "aws_lb.alb", type: "lb", in: ApNortheast1, attaches: [SubnetPublicA, SubnetPublicC], guardedBy: [SecurityGroupAlb], forwardsTo: [LbTargetGroupApp], requires: [LbTargetGroupApp], fulfils: [LbAlbEntry], terraform: "aws_lb.alb" }
@@ -277,9 +277,9 @@ const External198_51_100_0_24: Component = { label: "198.51.100.0/24", type: "ex
 // note: aws_instance.metrics: security group sg-default-shop is no security group of the state, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
 ```
 
-ロードバランサーの `requires` と入口のロール (`LbAlbEntry`、`LbNlbEntry`) は、侵害の道ではなく可用性のために P21 が足します ([terraform.md の入口と転送先](./terraform.md#入口と転送先))。
+P21 adds the load balancer's `requires` and the entry roles (`LbAlbEntry`, `LbNlbEntry`) for availability, not for compromise paths ([entry and forwarding targets in terraform.md](./terraform.md#entry-and-forwarding-targets)).
 
-[secure.intent.infra](../prototype/terraform/secure.intent.infra) の 3 つの検査の答えです。`keepsSource` を除いたモデルを S1 の実装に通した答え (下の 1 行目と、batch が `met` になること) と、試作の `keepsSource` の変形 (取引先 → NLB → batch) から求めました。
+These are the answers of the three checks in [secure.intent.infra](../prototype/terraform/secure.intent.infra). I derived them from the answer of the S1 implementation on the model without `keepsSource` (line 1 below, and batch being `met`), and from the prototype's `keepsSource` variation (partner → NLB → batch).
 
 ```text
 resistsCompromise(DbInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppC}, {External198_51_100_0_24, InstanceBatch, InstanceReports}
@@ -287,121 +287,121 @@ resistsCompromise(DbInstanceOrders, 1) from Cidr192_168_0_0_16: not decided (the
 resistsCompromise(InstanceBatch, 1) from Internet: unmet  sets: {External198_51_100_0_24}
 ```
 
-- **取引先を乗っ取れば、3 台で注文 DB に届きます。** NLB はクライアントの IP を保つので、取引先だけを許す batch のグループが、NLB を通った取引先からの接続を許します。batch は全開のレポートと同じサブネットにあり、DB はレポートのグループを許します。`keepsSource` がなければ、この道は見えません。
-- **社内からの検査は `not decided` です。** T2 の生成は、社内のネットワークから VPC への経路を書きません (state が示さない)。社内のネットワークの `routes` を手で書けば調べられます。
-- 警告は、`InstanceMetrics` (既定のグループで `guardedBy` なし) と `External198_51_100_0_24` の `Unguarded` です。`InstanceMetrics` は T1 のとおり `OrphanComponent` も受けます。
+- **Taking over the partner reaches the orders DB with three machines.** The NLB preserves the client IP, so the batch group, which allows only the partner, allows a connection from the partner through the NLB. Batch is in the same subnet as the fully open reports server, and the DB allows the reports group. Without `keepsSource`, this path would be invisible.
+- **The check from the corporate network is `not decided`.** T2 generation writes no path from the corporate network to the VPC (the state does not show one). Writing the corporate network's `routes` by hand makes it checkable.
+- The warnings are `Unguarded` for `InstanceMetrics` (default group, no `guardedBy`) and `External198_51_100_0_24`. `InstanceMetrics` also gets `OrphanComponent`, as in T1.
 
-**既存の出力:** `import.shop.out` に `// note: aws_lb_listener.http: a forward action names no target group the state has` の 1 行が加わります (shop の fixture のリスナーは、ターゲットグループを持たない)。ほかの出力は 1 バイトも変えません。
+**Existing output:** one line, `// note: aws_lb_listener.http: a forward action names no target group the state has`, is added to `import.shop.out` (the listener in the shop fixture has no target group). No other output changes by even one byte.
 
-## S2b: GCP からの生成
+## S2b: generation from GCP
 
-<!-- constrained-by #s2a-aws-からの生成 -->
-<!-- constrained-by ./terraform.md#t3-の対応表 -->
+<!-- constrained-by #s2a-generation-from-aws -->
+<!-- constrained-by ./terraform.md#t3-mapping-table -->
 
-`infracle import terraform` は、GCP の VPC ファイアウォール規則と、転送ルールからバックエンドサービスへの転送先を、この文書の言語で書きます。言語には、パススルーのロードバランサーを書く項目 `passthrough` を 1 つ足します。ほかは S2a の `Firewall`、`guardedBy`、`forwardsTo` で書けます。`infracle drift` は、S2a と同じく `resistsCompromise` を持つモデルについてだけ比べます。
+`infracle import terraform` writes GCP VPC firewall rules and the forwarding from forwarding rules to backend services in this document's language. It adds one field to the language, `passthrough`, for pass-through load balancers. The rest is written with S2a's `Firewall`, `guardedBy`, and `forwardsTo`. As in S2a, `infracle drift` compares only for models that have `resistsCompromise`.
 
-### 言語と S1 への追加 (S2b)
+### Additions to the language and S1 (S2b)
 
-| 追加 | 付く先 | 値 | 意味 |
+| Addition | Attaches to | Value | Meaning |
 |---|---|---|---|
-| 項目 `passthrough` | `Component` (`forwardsTo` を持つもの) | 真偽 | 真なら、この中継の先の部品のファイアウォールは、中継に接続した発信元のどれかを許すときだけ接続を許す。中継自身は発信元にならない。GCP のパススルーの Network Load Balancer。`forwardsTo` のない部品に書くか、`keepsSource: true` と両方書くと `InvalidClause` |
+| Field `passthrough` | `Component` (one with `forwardsTo`) | Boolean | If true, the firewall of a component behind this relay allows a connection only if it allows one of the sources that connected to the relay. The relay itself is not a source. A GCP pass-through Network Load Balancer. Writing it on a component without `forwardsTo`, or together with `keepsSource: true`, gives `InvalidClause` |
 
-**`keepsSource` との違い:** S2a の `keepsSource` は、中継自身か持ってきた発信元のどちらかを許せば通します。AWS の NLB は、セキュリティグループで NLB 自身を許す書き方があるからです。GCP のパススルーの LB は、パケットに自分のアドレスを書きません。`keepsSource` で書くと、LB が付くサブネットを許すだけの規則が、LB を通るすべての発信元を許してしまいます。外部のパススルー LB なら、インターネットから何も乗っ取らずに届く (`{}`) と答えます。`passthrough` は、発信元の集合 `K` の作り方は `keepsSource` と同じで (中継に接続した者と、それが持ってきた集合の和)、ファイアウォールは `K` だけで決めます。経路は、`keepsSource` と同じく中継から調べます。[試作](../prototype/compromise_proto.py) の変形 (`variant passthrough`) が、両方の読みの違いを確かめます。
+**Difference from `keepsSource`:** S2a's `keepsSource` lets a connection through if it allows either the relay itself or the carried source. This is because an AWS NLB can be allowed by naming it in a security group. A GCP pass-through LB does not write its own address in the packet. Written with `keepsSource`, a rule that merely allows the subnet the LB attaches to would allow every source that passes through the LB. For an external pass-through LB, the check would answer that the internet reaches the target without taking over anything (`{}`). `passthrough` builds the source set `K` the same way as `keepsSource` (the one that connected to the relay, joined with the set it carried), but the firewall decides from `K` alone. Paths are checked from the relay, as with `keepsSource`. The [prototype](../prototype/compromise_proto.py) variation (`variant passthrough`) checks the difference between the two readings.
 
-### GCP の規則の読み方
+### Reading GCP rules
 
-GCP の VPC ファイアウォールは、AWS のセキュリティグループと形が違います。provider の属性の説明と Google の文書から、次のとおり読みます。
+A GCP VPC firewall has a different shape from an AWS security group. From the provider's attribute descriptions and Google's documents, the check reads it as follows.
 
-- **規則はネットワークに付きます。** 対象はネットワークタグかサービスアカウントで選び、対象を書かない規則はネットワークのすべてのインスタンスに当たります (`target_tags` の説明: "If no targetTags are specified, the firewall rule applies to all instances on the specified network")。
-- **どの許可にも当たらない受信は拒まれます。** VPC には受信を拒む暗黙の規則があります ([VPC firewall rules](https://docs.cloud.google.com/firewall/docs/firewalls))。S1 は `guardedBy` のない部品を誰からでも接続できると読むので、当たる規則のないインスタンスには、何も許さない `Firewall` を書きます。
-- **state にない規則は見えません。** AWS のグループは refresh の後の `ingress` にすべての規則を映しますが、GCP のネットワークは自分の規則を映しません。別の state やコンソールで作った規則は見えないので、「state に規則がない」を「拒否」と読むと、黙って安全と答えるおそれがあります。そこで、state が規則を 1 つも持たないネットワークは、規則が分からないとみなします。1 つでも持つネットワークは、その state で規則を管理しているとみなし、暗黙の拒否を書きます。そのときも、state の外の規則は見えないとメモを残します。
-- **発信元は和です。** `source_ranges` と `source_tags` (または `source_service_accounts`) は、どれかに当たれば許します (`source_ranges` の説明: "The connection does not need to match both properties for the firewall to apply")。
-- **拒否と優先度は読みません。** 同じ優先度では拒否が許可に勝ちます (`priority` の説明: "DENY rules take precedence over ALLOW rules having equal priority")。この段は許可の規則だけで決め、拒否の規則にはメモを残します。届く側に倒す読みです。
-- **無効の規則は効きません。** (`disabled` の説明: "the firewall rule is not enforced and the network behaves as if it did not exist")。読まないのが正確です。
+- **Rules attach to a network.** Targets are chosen by network tag or service account. A rule with no target applies to all instances on the network (`target_tags` description: "If no targetTags are specified, the firewall rule applies to all instances on the specified network").
+- **Ingress that matches no allow is refused.** A VPC has an implied rule that denies ingress ([VPC firewall rules](https://docs.cloud.google.com/firewall/docs/firewalls)). S1 reads a component with no `guardedBy` as connectable from anyone, so for an instance that no rule matches, write a `Firewall` that allows nothing.
+- **Rules not in the state are invisible.** An AWS group reflects all its rules in `ingress` after a refresh, but a GCP network does not reflect its own rules. A rule made in another state or in the console is not seen. Reading "no rule in the state" as "deny" could silently answer safe. So a network for which the state has no rule at all is treated as having unknown rules. A network with at least one rule is treated as managed in this state, and the implied deny is written. Even then, a note says that rules outside the state are not seen.
+- **Sources are a union.** `source_ranges` and `source_tags` (or `source_service_accounts`) allow if any one matches (`source_ranges` description: "The connection does not need to match both properties for the firewall to apply").
+- **Deny and priority are not read.** At equal priority, deny wins over allow (`priority` description: "DENY rules take precedence over ALLOW rules having equal priority"). This stage decides from allow rules only and leaves a note for a deny rule. This reads toward reachable.
+- **A disabled rule has no effect.** (`disabled` description: "the firewall rule is not enforced and the network behaves as if it did not exist"). Not reading it is accurate.
 
-### S2b の生成
+### S2b generation
 
-| state | 生成 |
+| state | Generation |
 |---|---|
-| `google_compute_firewall` (`direction` が `INGRESS`、`allow` がある、`disabled` が偽) | `Firewall`。名前は `Firewall` に resource 名 (T1 の名前の規則)。`label` と `terraform` はアドレス。発信元は下の規則で `allows` か `allowsAll` に書く |
-| 同 (`deny` がある、または `disabled` が真) | 書かず、`// note:` を残す |
-| 同 (`direction` が `EGRESS`) | 書かない。メモも残さない。S1 は外向きの規則を読まない |
-| `google_compute_instance` | `guardedBy` に、ネットワークインターフェースのネットワークに付く `Firewall` のうち対象が当たるものを、名前の順に。対象は、`target_tags` があればタグのどれかを持つこと、`target_service_accounts` があれば `service_account[].email` がどれかに等しいこと、どちらもなければすべて |
-| 当たる規則のないインスタンス (ネットワークが state の規則を 1 つ以上持つ) | `guardedBy` に、ネットワークごとの暗黙の拒否 `<ネットワークの宣言の名前>ImpliedDeny`。宣言は `const NetworkShopImpliedDeny: Firewall = { label: "google_compute_network.shop (implied deny)" }` の形で、`allows` も `terraform` も書かない。使うネットワークごとに 1 つで、ネットワークごとに `// note:` を 1 つ残す (state の外の規則は見えない) |
-| 転送ルール (`google_compute_global_forwarding_rule`、`google_compute_forwarding_rule`) の `target` が HTTP(S) プロキシ (`google_compute_target_http_proxy`、`google_compute_target_https_proxy`、`google_compute_region_target_http_proxy`、`google_compute_region_target_https_proxy`) | `forwardsTo` に、プロキシの URL マップ (`google_compute_url_map`、`google_compute_region_url_map`) の `default_service`、`path_matcher[].default_service`、`path_matcher[].path_rule[].service`、`path_matcher[].route_rules[].service` のバックエンドサービスのロール |
-| `target` が TCP か SSL のプロキシ (`google_compute_target_tcp_proxy`、`google_compute_target_ssl_proxy`、`google_compute_region_target_tcp_proxy`) | `forwardsTo` に、プロキシの `backend_service` のロール |
-| `backend_service` を持つ転送ルール (パススルーのロードバランサー) | `forwardsTo` にそのロールと、`passthrough: true` |
+| `google_compute_firewall` (`direction` is `INGRESS`, has `allow`, `disabled` is false) | `Firewall`. The name is `Firewall` plus the resource name (T1 naming rule). `label` and `terraform` are the address. Sources go into `allows` or `allowsAll` by the rules below |
+| Same (has `deny`, or `disabled` is true) | Not written. Leave a `// note:` |
+| Same (`direction` is `EGRESS`) | Not written. No note. S1 does not read egress rules |
+| `google_compute_instance` | `guardedBy`: the `Firewall`s attached to the network of its network interface whose target matches, in name order. A target matches as follows. With `target_tags`, the instance has any of the tags. With `target_service_accounts`, `service_account[].email` equals any of them. With neither, all instances match |
+| An instance with no matching rule (the network has one or more rules in the state) | `guardedBy`: the per-network implied deny `<ネットワークの宣言の名前>ImpliedDeny`. The declaration has the form `const NetworkShopImpliedDeny: Firewall = { label: "google_compute_network.shop (implied deny)" }`, with no `allows` or `terraform`. One per network used, with one `// note:` per network (rules outside the state are not seen) |
+| `target` of a forwarding rule (`google_compute_global_forwarding_rule`, `google_compute_forwarding_rule`) is an HTTP(S) proxy (`google_compute_target_http_proxy`, `google_compute_target_https_proxy`, `google_compute_region_target_http_proxy`, `google_compute_region_target_https_proxy`) | `forwardsTo`: the roles of the backend services in the proxy's URL map (`google_compute_url_map`, `google_compute_region_url_map`): `default_service`, `path_matcher[].default_service`, `path_matcher[].path_rule[].service`, `path_matcher[].route_rules[].service` |
+| `target` is a TCP or SSL proxy (`google_compute_target_tcp_proxy`, `google_compute_target_ssl_proxy`, `google_compute_region_target_tcp_proxy`) | `forwardsTo`: the role of the proxy's `backend_service` |
+| A forwarding rule with `backend_service` (a pass-through load balancer) | `forwardsTo`: that role, plus `passthrough: true` |
 
-**転送先が分からない場合:** 次のときは `// note:` を残します。メモのない転送ルールで、攻撃の道を黙って落とさないためです。
+**When the forwarding target is unknown:** leave a `// note:` in these cases, so a forwarding rule never silently drops an attack path.
 
-- `target` がターゲットプール (`targetPools`) かターゲットインスタンス (`targetInstances`)。この段は読みません。
-- `target`、URL マップ、バックエンドサービスが state にない。
-- URL マップにルートアクション (`default_route_action`、`route_action`) がある。重み付きのバックエンドサービスは読みません。
+- `target` is a target pool (`targetPools`) or a target instance (`targetInstances`). This stage does not read them.
+- `target`, the URL map, or the backend service is not in the state.
+- The URL map has route actions (`default_route_action`, `route_action`). Weighted backend services are not read.
 
-バックエンドのインスタンスが state にない (マネージドインスタンスグループ) なら、T3 のメモのとおりメンバーのないロールになり、`RoleUnderfilled` で止まります。インスタンスは intent に手で書きます ([S2b の例](#s2b-の例))。
+If the backend instances are not in the state (managed instance groups), the role has no members, as in the T3 note, and stops at `RoleUnderfilled`. Write the instances by hand in the intent ([S2b example](#s2b-example)).
 
-**発信元の規則:** `source_ranges` の CIDR は、上から順に照らし、最初に当たったもので決めます。
+**Source rules:** match each CIDR in `source_ranges` in the order below, and the first match decides.
 
-1. `0.0.0.0/0` と `::/0` は `allowsAll: true`。`/` のない IP アドレスは、IPv4 なら `/32`、IPv6 なら `/128` の CIDR と同じに読みます (S2a と同じ)。CIDR としても IP アドレスとしても読めない値は `allowsAll` とし、`// note:` を残します。
-2. Google のフロントエンドとヘルスチェックの範囲 (`130.211.0.0/22`、`35.191.0.0/16`) に含まれる CIDR は、グローバルの外部ロードバランサー (`google_compute_global_forwarding_rule` で、`load_balancing_scheme` が `EXTERNAL` か `EXTERNAL_MANAGED`、`target` がプロキシ) をすべて許します。グローバル外部 Application Load Balancer のバックエンドへの接続はこの範囲から来ます ([External Application Load Balancer overview](https://docs.cloud.google.com/load-balancing/docs/https))。該当する LB がなければ何も許さず、`// note:` を残します。この範囲は Google のもので、攻撃者の足場にはならないからです。ほかの利用者の LB がインターネット NEG から外部 IP に送る接続は、別の範囲 (`34.96.0.0/20`、`34.127.192.0/18`) から来ます ([Internet network endpoint groups overview](https://docs.cloud.google.com/load-balancing/docs/negs/internet-neg-concepts))。
-3. Identity-Aware Proxy の TCP 転送の範囲 (`35.235.240.0/20`) に含まれる CIDR は、何も許さず `// note:` を残します。IAP を通る道は、この段では見えません ([範囲に入れないもの](#範囲に入れないもの))。
-4. プロキシ専用サブネット (`purpose` が `REGIONAL_MANAGED_PROXY`、`GLOBAL_MANAGED_PROXY`、`INTERNAL_HTTPS_LOAD_BALANCER` のサブネットワーク) と重なる CIDR は、そのサブネットを使うロードバランサーを許します。使う LB は、同じネットワークの転送ルールで、`load_balancing_scheme` が `INTERNAL_MANAGED` か `EXTERNAL_MANAGED`、`target` がプロキシのものです。`GLOBAL_MANAGED_PROXY` ならグローバルの転送ルール、ほかは同じリージョンの転送ルールです。使う LB がなければ `// note:` を残します。CIDR がプロキシ専用サブネットに含まれるならここで決まり、より広ければ 5 も照らして和を取ります。
-5. 残りは S2a の CIDR の規則 1〜4 です。照らすネットワークは、プロキシ専用でないサブネットワークの `ip_cidr_range` と、`cidr` を書いたネットワークです。`/32` (または `/128`) はインスタンスの `network_interface[].network_ip` と照らします。どれにも当たらなければ、外部の発信元 `External<CIDR>` を作ります。
+1. `0.0.0.0/0` and `::/0` become `allowsAll: true`. An IP address with no `/` is read as a CIDR with `/32` for IPv4 or `/128` for IPv6 (same as S2a). A value that reads as neither a CIDR nor an IP address becomes `allowsAll` with a `// note:`.
+2. A CIDR inside Google's frontend and health-check ranges (`130.211.0.0/22`, `35.191.0.0/16`) allows all global external load balancers (a `google_compute_global_forwarding_rule` whose `load_balancing_scheme` is `EXTERNAL` or `EXTERNAL_MANAGED` and whose `target` is a proxy). Connections to the backends of a global external Application Load Balancer come from this range ([External Application Load Balancer overview](https://docs.cloud.google.com/load-balancing/docs/https)). If no such LB exists, allow nothing and leave a `// note:`. This range belongs to Google and does not give the attacker a foothold. Connections that another customer's LB sends from an internet NEG to an external IP come from other ranges (`34.96.0.0/20`, `34.127.192.0/18`) ([Internet network endpoint groups overview](https://docs.cloud.google.com/load-balancing/docs/negs/internet-neg-concepts)).
+3. A CIDR inside the Identity-Aware Proxy TCP forwarding range (`35.235.240.0/20`) allows nothing and leaves a `// note:`. This stage does not see paths through IAP ([Out of scope](#out-of-scope)).
+4. A CIDR that overlaps a proxy-only subnet (a subnetwork whose `purpose` is `REGIONAL_MANAGED_PROXY`, `GLOBAL_MANAGED_PROXY`, or `INTERNAL_HTTPS_LOAD_BALANCER`) allows the load balancers that use that subnet. A LB that uses it is a forwarding rule on the same network whose `load_balancing_scheme` is `INTERNAL_MANAGED` or `EXTERNAL_MANAGED` and whose `target` is a proxy. For `GLOBAL_MANAGED_PROXY`, it is a global forwarding rule. Otherwise, it is a forwarding rule in the same region. If no LB uses it, leave a `// note:`. If the CIDR is inside the proxy-only subnet, this rule decides. If it is wider, also check rule 5 and take the union.
+5. The rest follow S2a CIDR rules 1 to 4. The networks matched are the `ip_cidr_range` of subnetworks that are not proxy-only, and networks where `cidr` is written. A `/32` (or `/128`) is matched against the instance's `network_interface[].network_ip`. If nothing matches, create an external source `External<CIDR>`.
 
-タグとサービスアカウントの発信元は、次のとおりです。
+Tag and service account sources work as follows.
 
-- `source_tags`: 規則と同じネットワークのインスタンスで、タグのどれかを持つもの。
-- `source_service_accounts`: 規則と同じネットワークのインスタンスで、`service_account[].email` がどれかに等しいもの。
-- インスタンステンプレート (`google_compute_instance_template`、`google_compute_region_instance_template`) がそのタグかサービスアカウントを持てば、`// note:` を残します。テンプレートのインスタンスは state にないので許せません。
+- `source_tags`: instances on the same network as the rule that have any of the tags.
+- `source_service_accounts`: instances on the same network as the rule whose `service_account[].email` equals any of them.
+- If an instance template (`google_compute_instance_template`, `google_compute_region_instance_template`) has that tag or service account, leave a `// note:`. The template's instances are not in the state, so they cannot be allowed.
 
-**`guardedBy` を書かない場合:** S2a と同じく、当たる規則が分からないインスタンスには `guardedBy` を書かず (誰からでも接続できる)、`// note:` を残します。
+**When `guardedBy` is not written:** as in S2a, write no `guardedBy` for an instance whose matching rules are unknown (anyone can connect), and leave a `// note:`.
 
-- ネットワークインターフェースのネットワークが state にない (`default` ネットワーク、共有 VPC のホストプロジェクトのネットワーク)。
-- ネットワークが state の規則 (`google_compute_firewall`。許可、拒否、無効、外向きのどれでも) を 1 つも持たない。
-- ネットワークにファイアウォールポリシーが付く (`google_compute_network_firewall_policy_association` か `google_compute_region_network_firewall_policy_association` の `attachment_target`)。この段はポリシーの規則を読まないので、それが許す接続が分かりません。
+- The network of the network interface is not in the state (the `default` network, or a shared VPC host project's network).
+- The network has no state rule at all (`google_compute_firewall`, whether allow, deny, disabled, or egress).
+- A firewall policy is attached to the network (the `attachment_target` of `google_compute_network_firewall_policy_association` or `google_compute_region_network_firewall_policy_association`). This stage does not read policy rules, so it cannot know what connections they allow.
 
-**テンプレートに当たる規則:** 対象 (`target_tags` か `target_service_accounts`) がインスタンステンプレートに当たる規則には、`// note:` を残します。テンプレートのインスタンスは state になく、手で書くときに `guardedBy` に入れる規則を、このメモで知らせます。
+**Rules that match a template:** leave a `// note:` for a rule whose target (`target_tags` or `target_service_accounts`) matches an instance template. The template's instances are not in the state. The note tells you which rules to put in `guardedBy` when you write them by hand.
 
-**Cloud SQL:** `google_sql_database_instance` には `guardedBy` を書きません。プライベート IP は Google 側のネットワークにピアリングでつながり ([Learn about using private IP](https://docs.cloud.google.com/sql/docs/postgres/private-ip))、利用者の VPC の規則がその受信を決めるかを、この段は確かめていません。公開 IP の承認済みネットワーク (`authorized_networks`) も読みません。分からないものは届く側に倒すので、経路が届く者は誰でも接続できると読みます。
+**Cloud SQL:** do not write `guardedBy` for `google_sql_database_instance`. A private IP connects to Google's network by peering ([Learn about using private IP](https://docs.cloud.google.com/sql/docs/postgres/private-ip)), and this stage has not confirmed whether the user's VPC rules decide that ingress. It also does not read the authorized networks (`authorized_networks`) of a public IP. Unknown things resolve toward reachable, so anyone a path reaches is read as able to connect.
 
-**並び:** `guardedBy` は名前の順です。暗黙の拒否だけのインスタンスでは、ネットワークインターフェースの順です。`forwardsTo` は見つけた順 (URL マップでは上の表の順) で、同じロールは 1 つにします。`guardedBy`、`forwardsTo`、`passthrough` は `fulfils` と `terraform` の前に書きます。`Firewall` は state の順、暗黙の拒否は state のネットワークの順、外部の発信元は CIDR の文字列の順に、最後の宣言の後に並べます。S2b の `// note:` は、既存の `// note:` の後、`// not modeled:` の前に、転送ルール (state の順)、規則 (state の順)、インスタンス (state の順)、テンプレートに当たる規則 (規則の state の順) の順で並べ、同じ文は 1 つにします。`google_compute_firewall` は、どの規則も `// not modeled:` から消えます (許可は `Firewall` に、拒否と無効はメモに、外向きは `bounds:` 行の「外向きの規則は読まない」に当たる)。
+**Order:** `guardedBy` is in name order. For an instance with only the implied deny, it is in network interface order. `forwardsTo` is in discovery order (for a URL map, the order in the table above), with a repeated role kept once. Write `guardedBy`, `forwardsTo`, and `passthrough` before `fulfils` and `terraform`. After the last declaration, put `Firewall` in state order, implied denies in the state order of networks, and external sources in CIDR string order. S2b `// note:` lines go after the existing `// note:` lines and before `// not modeled:`, ordered as: forwarding rules (state order), rules (state order), instances (state order), rules that match a template (state order of the rules). A repeated sentence is kept once. `google_compute_firewall` disappears from `// not modeled:` for every rule (an allow becomes a `Firewall`, deny and disabled become notes, and egress falls under "egress rules are not read" in the `bounds:` line).
 
-**メモの文:** [gfw_import.py](../prototype/terraform/gfw_import.py) の文のとおりです。
+**Note sentences:** they are as in [gfw_import.py](../prototype/terraform/gfw_import.py).
 
-### S2b の食い違いの検査
+### S2b drift check
 
-<!-- constrained-by #食い違いの検査 -->
+<!-- constrained-by #drift-check -->
 
-S2a と同じく、モデルが `resistsCompromise` を 1 つでも持つときだけ比べます。
+As in S2a, the check compares only when the model has at least one `resistsCompromise`.
 
-- `terraform` を持つ `Firewall`: `allowsAll` と、`allows` の集合。要素の比べ方は S2a のとおりです (`terraform` を持つ宣言はアドレス、外部の発信元は `label`)。
-- `google_compute_instance` の部品の `guardedBy`。暗黙の拒否は `label` で比べます。モデルが書き、state では `Firewall` にならない (ない、無効、拒否、外向き) ファイアウォールは、比べる前に除きます。
-- 転送ルールの `forwardsTo` と `passthrough`。
-- state の規則でモデルの `Firewall` が `Firewall` にならないもの (無効、拒否、外向き) は `DriftKind` です。Cloudflare の無効のロードバランサーと同じく、黙って通しません。
-- state にあり、どの宣言も書かない、有効な受信の許可の規則は `DriftUnmodeled` です。
+- `Firewall` with `terraform`: `allowsAll` and the set of `allows`. Elements are compared as in S2a (address for a declaration with `terraform`, `label` for an external source).
+- `guardedBy` of `google_compute_instance` components. The implied deny is compared by `label`. Before comparing, drop firewalls that the model writes but that do not become a `Firewall` in the state (missing, disabled, deny, egress).
+- `forwardsTo` and `passthrough` of forwarding rules.
+- A state rule that the model has as a `Firewall` but that no longer becomes a `Firewall` (disabled, deny, egress) is `DriftKind`. As with Cloudflare's disabled load balancer, it does not pass silently.
+- An enabled ingress allow rule that is in the state and that no declaration writes is `DriftUnmodeled`.
 
-[gsecure.tfstate.json](../prototype/terraform/gsecure.tfstate.json) と、下の例のモデルで確かめる表です。
+This table is checked with [gsecure.tfstate.json](../prototype/terraform/gsecure.tfstate.json) and the example model below.
 
-| state の書き換え | 診断 |
+| State change | Diagnostic |
 |---|---|
-| `allow_ssh` の `source_ranges` を `["192.0.2.0/24"]` にする | `DriftMismatch` 1 つ (`FirewallAllowSsh` の `allowsAll`) |
-| `allow_reports_from_app` の `source_service_accounts` を reports のサービスアカウントにする | `DriftMismatch` 1 つ (`FirewallAllowReportsFromApp` の `allows`) |
-| `bastion` の `tags` に `"app"` を足す | `DriftMismatch` 1 つ (`InstanceBastion` の `guardedBy`) |
-| `allow_ssh` の `disabled` を真にする | `DriftKind` 1 つ (`FirewallAllowSsh`)。`InstanceBastion` の `guardedBy` は、比べる前に `FirewallAllowSsh` を除くので一致する |
-| `google_compute_firewall.allow_partner` を消す | `DriftMissing` 1 つ |
-| URL マップ `app` の `host_rule` と `path_matcher` を消す | `DriftMismatch` 1 つ (`GlobalForwardingRuleApp` の `forwardsTo`) |
-| 転送ルール `batch` の `backend_service` を `admin` のバックエンドサービスにする | `DriftMismatch` 1 つ (`ForwardingRuleBatch` の `forwardsTo`) |
-| ネットワーク `ops` に、対象のない許可の規則を足す | `DriftUnmodeled` 1 つと、`DriftMismatch` 1 つ (`InstanceMetrics` の `guardedBy`、モデルは暗黙の拒否) |
-| ネットワーク `shop` にファイアウォールポリシーを付ける | `DriftMismatch` 4 つ (`InstanceAppA`、`InstanceAppB`、`InstanceBastion`、`InstanceReports` の `guardedBy`、state はなし) |
-| 対象のタグが `"nothing"` の許可の規則を足す | `DriftUnmodeled` 1 つ |
-| モデルから `resistsCompromise` を除き、上のどれかをする | 消したリソースの `DriftMissing` のほかは診断なし |
+| Set `source_ranges` of `allow_ssh` to `["192.0.2.0/24"]` | One `DriftMismatch` (`allowsAll` of `FirewallAllowSsh`) |
+| Set `source_service_accounts` of `allow_reports_from_app` to the reports service account | One `DriftMismatch` (`allows` of `FirewallAllowReportsFromApp`) |
+| Add `"app"` to `tags` of `bastion` | One `DriftMismatch` (`guardedBy` of `InstanceBastion`) |
+| Set `disabled` of `allow_ssh` to true | One `DriftKind` (`FirewallAllowSsh`). `guardedBy` of `InstanceBastion` matches, because `FirewallAllowSsh` is dropped before comparing |
+| Delete `google_compute_firewall.allow_partner` | One `DriftMissing` |
+| Delete `host_rule` and `path_matcher` of URL map `app` | One `DriftMismatch` (`forwardsTo` of `GlobalForwardingRuleApp`) |
+| Set `backend_service` of forwarding rule `batch` to the `admin` backend service | One `DriftMismatch` (`forwardsTo` of `ForwardingRuleBatch`) |
+| Add an allow rule with no target to network `ops` | One `DriftUnmodeled` and one `DriftMismatch` (`guardedBy` of `InstanceMetrics`, where the model has the implied deny) |
+| Attach a firewall policy to network `shop` | Four `DriftMismatch` (`guardedBy` of `InstanceAppA`, `InstanceAppB`, `InstanceBastion`, `InstanceReports`; the state has none) |
+| Add an allow rule whose target tag is `"nothing"` | One `DriftUnmodeled` |
+| Remove `resistsCompromise` from the model and make any of the above | No diagnostic except `DriftMissing` for a deleted resource |
 
-### S2b の例
+### S2b example
 
-<!-- constrained-by #s2b-の生成 -->
-<!-- constrained-by ./terraform.md#入口と転送先 -->
+<!-- constrained-by #s2b-generation -->
+<!-- constrained-by ./terraform.md#entry-and-forwarding-targets -->
 
-[gsecure.tf](../prototype/terraform/gsecure.tf) は、gshop.tf にファイアウォール規則、タグ、サービスアカウント、プロキシ専用サブネット、リージョンの内部 Application Load Balancer、URL マップのパスマッチャー、2 つのインスタンス (reports と、別のネットワーク `ops` の metrics) を足した構成です。provider 7.46.2 で認証なしに取った本物の `plan` を、[make_gsecure_state.py](../prototype/terraform/make_gsecure_state.py) が apply と refresh の後の state ([gsecure.tfstate.json](../prototype/terraform/gsecure.tfstate.json)) にします。[gfw_import.py](../prototype/terraform/gfw_import.py) は、今の生成の出力にこの節の規則を足す試作で、期待する出力の全体は [gsecure.expected.infra](../prototype/terraform/gsecure.expected.infra) です。セキュリティの部分は次のとおりです。
+[gsecure.tf](../prototype/terraform/gsecure.tf) is gshop.tf plus firewall rules, tags, service accounts, a proxy-only subnet, a regional internal Application Load Balancer, a URL map path matcher, and two instances (reports, and metrics on a separate network `ops`). [make_gsecure_state.py](../prototype/terraform/make_gsecure_state.py) turns a real unauthenticated `plan` taken with provider 7.46.2 into the state after apply and refresh ([gsecure.tfstate.json](../prototype/terraform/gsecure.tfstate.json)). [gfw_import.py](../prototype/terraform/gfw_import.py) is a prototype that adds this section's rules to the current generation's output. The full expected output is [gsecure.expected.infra](../prototype/terraform/gsecure.expected.infra). The security part is:
 
 ```ts
 const InstanceAppA: GceInstance = { label: "google_compute_instance.app[\"a\"]", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: "google_compute_instance.app[\"a\"]" }
@@ -432,9 +432,9 @@ const External198_51_100_0_24: Component = { label: "198.51.100.0/24", type: "ex
 // note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs
 ```
 
-(`InstanceAppB` は `InstanceAppA` と同じ形です。転送ルールの `requires` と入口のロール (`...Entry`)、最後の `// note:` は、侵害の道ではなく可用性のために P21 が足します ([terraform.md の入口と転送先](./terraform.md#入口と転送先))。)
+(`InstanceAppB` has the same shape as `InstanceAppA`. P21 adds the forwarding rules' `requires`, the entry roles (`...Entry`), and the last `// note:` for availability, not for compromise paths ([entry and forwarding targets in terraform.md](./terraform.md#entry-and-forwarding-targets)).)
 
-[gsecure.intent.infra](../prototype/terraform/gsecure.intent.infra) は、マネージドグループのインスタンス `BatchA` を手で書き、`allow_batch` のメモに従って `guardedBy: [FirewallAllowBatch]` を付けます。5 つの検査の答えは次のとおりです。この節の規則で試作が書いたモデルを、S2a の実装に通して求めました。`passthrough` は S2a の実装にないので、内部 LB `batch` の `forwardsTo` を外して通しました。この例では LB とバックエンドが同じサブネットにあり、LB を通る接続は、元の発信元から直接つなぐ接続と発信元も経路も同じなので、答えは変わりません。
+[gsecure.intent.infra](../prototype/terraform/gsecure.intent.infra) writes the managed-group instance `BatchA` by hand and gives it `guardedBy: [FirewallAllowBatch]`, following the `allow_batch` note. The answers of its five checks are below. I derived them by running the model the prototype wrote with this section's rules through the S2a implementation. The S2a implementation has no `passthrough`, so I removed `forwardsTo` from internal LB `batch` for the run. In this example the LB and the backend are on the same subnet, and a connection through the LB has the same source and path as a direct connection from the original source, so the answer does not change.
 
 ```text
 resistsCompromise(SqlDatabaseInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}
@@ -444,58 +444,58 @@ resistsCompromise(InstanceMetrics, 0) from Internet: met  sets: (none)
 resistsCompromise(SqlDatabaseInstanceCache, 0) from Internet: unmet  sets: {}
 ```
 
-- **注文 DB には、1 台で届きます。** 踏み台は `allow_ssh` で全開で、外部 IP を持ちます。app はグローバル LB を通って届き (`allow_gfe` が LB を許す)、乗っ取れます。Cloud SQL には `guardedBy` がないので、ネットワークの中のどちらからも接続できます。
-- **reports には、グローバル LB からは届きません。** URL マップは `/reports/*` を reports のバックエンドサービスに送りますが、`allow_gfe` の対象はタグ `app` だけです。取引先の範囲 (`allow_partner`) からは、reports が外部 IP を持たないので経路がありません。
-- **`BatchA` には、踏み台だけでは届きません。** `allow_batch` は app のサブネットだけを許します。踏み台は内部 LB `batch` に接続できますが、LB は `passthrough` なので、batch に見えるのは踏み台のアドレスで、許されません。`keepsSource` で書くと、LB が付く app のサブネットを許す規則が LB を通る踏み台も許し、`{InstanceBastion}` と答えてしまいます。踏み台から reports を乗っ取れば、app のサブネットから届きます。
-- **metrics には、何も乗っ取らずには届きません。** 対象の規則 `allow_metrics` は無効で、ネットワーク `ops` にはほかの規則がないので、暗黙の拒否だけが守ります。
-- **公開 IP の Cloud SQL (`cache`) には、何も乗っ取らずに届きます (`{}`)。** `guardedBy` を書かないからです。承認済みネットワークと Cloud SQL Auth Proxy の認証は、この段では読みません。
-- 警告は `External198_51_100_0_24` の `Unguarded` だけです。
+- **One machine reaches the orders DB.** The bastion is fully open through `allow_ssh` and has an external IP. The app is reached through the global LB (`allow_gfe` allows the LB) and can be taken over. Cloud SQL has no `guardedBy`, so either of them can connect from inside the network.
+- **The global LB does not reach reports.** The URL map sends `/reports/*` to the reports backend service, but `allow_gfe` targets only the tag `app`. From the partner's range (`allow_partner`), no path exists, because reports has no external IP.
+- **The bastion alone does not reach `BatchA`.** `allow_batch` allows only the app subnet. The bastion can connect to internal LB `batch`, but the LB is `passthrough`, so batch sees the bastion's address, which is not allowed. Written with `keepsSource`, a rule allowing the app subnet the LB attaches to would also allow the bastion through the LB, and the answer would be `{InstanceBastion}`. Taking over reports from the bastion reaches batch from the app subnet.
+- **Metrics is not reachable without taking something over.** The rule that targets it, `allow_metrics`, is disabled, and network `ops` has no other rules, so only the implied deny guards it.
+- **Cloud SQL with a public IP (`cache`) is reachable without taking anything over (`{}`).** This is because no `guardedBy` is written. This stage does not read authorized networks or Cloud SQL Auth Proxy authentication.
+- The only warning is `Unguarded` for `External198_51_100_0_24`.
 
-**既存の出力:** GCP のリソースを持つ gshop と edge の生成に、2 つの転送ルールの `forwardsTo` と `passthrough`、インスタンスごとのメモ 3 行が加わります。gshop にはファイアウォール規則がないので、規則が分からないとみなし、`guardedBy` を書きません。
+**Existing output:** the generation for gshop and edge, which have GCP resources, gains the `forwardsTo` and `passthrough` of two forwarding rules and three note lines per instance. gshop has no firewall rules, so its rules are treated as unknown and `guardedBy` is not written.
 
-- `import.gshop.out` と `import.edge.out`: 試作 (`gfw_import.py`) の出力と 1 バイトも違わないこと。
-- `samples/terraform-gcp/generated.infra` と `samples/terraform-edge/generated.infra`: 作り直し、同じ内容になること。2 つのサンプルのほかの出力 (`check`、`avail`、`cuts`、`impact`、`verify`、`paths`、`diagram`) と `drift.gcp.out`、`drift.edge.out` は 1 バイトも変えません。ファイアウォールはどの出力にも現れず、`drift` は `resistsCompromise` のないモデルではセキュリティを比べないからです。
-- ほかの出力は 1 バイトも変えません。
+- `import.gshop.out` and `import.edge.out`: they must not differ by even one byte from the prototype (`gfw_import.py`) output.
+- `samples/terraform-gcp/generated.infra` and `samples/terraform-edge/generated.infra`: regenerate them and the content must be the same. The other outputs of the two samples (`check`, `avail`, `cuts`, `impact`, `verify`, `paths`, `diagram`), `drift.gcp.out`, and `drift.edge.out` do not change by even one byte. Firewalls appear in no output, and `drift` does not compare security for a model without `resistsCompromise`.
+- No other output changes by even one byte.
 
-## S2c: Cloudflare からの生成
+## S2c: generation from Cloudflare
 
-<!-- constrained-by #s2a-aws-からの生成 -->
-<!-- constrained-by #s2b-gcp-からの生成 -->
-<!-- constrained-by ./cloudflare.md#c2-terraform-からの生成 -->
+<!-- constrained-by #s2a-generation-from-aws -->
+<!-- constrained-by #s2b-generation-from-gcp -->
+<!-- constrained-by ./cloudflare.md#c2-generation-from-terraform -->
 
-`infracle import terraform` は、Cloudflare のゾーンからオリジンへの中継と、Cloudflare の IP の範囲を許すオリジンの規則を、この文書の言語で書きます。言語には何も足しません。S1 の `forwardsTo` と、S2a、S2b の発信元の規則で書けます。`infracle drift` は、S2a と同じく `resistsCompromise` を持つモデルについてだけ比べます。
+`infracle import terraform` writes the relay from a Cloudflare zone to its origins, and the origin rules that allow Cloudflare's IP ranges, in this document's language. It adds nothing to the language. S1's `forwardsTo` and the source rules of S2a and S2b are enough. As in S2a, `infracle drift` compares only for models that have `resistsCompromise`.
 
-生成の規則は、試作 [cf_import.py](../prototype/terraform/cf_import.py) と、本物の `plan` から作った state で確かめました ([S2c の例](#s2c-の例))。生成と食い違いの検査は、`crates/infracle-cli/tests/terraform_cfsecure.rs` が確かめます ([段階](#段階))。
+I checked the generation rules with the prototype [cf_import.py](../prototype/terraform/cf_import.py) and with a state built from a real `plan` ([S2c example](#s2c-example)). `crates/infracle-cli/tests/terraform_cfsecure.rs` checks generation and the drift check ([Stages](#stages)).
 
-### Cloudflare の読み方
+### Reading Cloudflare
 
-Cloudflare の文書 (2026-12-06 に取得) から、次のとおり読みます。
+From the Cloudflare documents (fetched 2026-12-06), the check reads as follows.
 
-- **プロキシした要求は、Cloudflare のアドレスから届きます。** オリジンは "will stop receiving traffic from individual visitor IP addresses and instead receive traffic from Cloudflare IP addresses" ([Cloudflare IP addresses](https://developers.cloudflare.com/fundamentals/concepts/cloudflare-ip-addresses/))。オリジンのファイアウォールに見える発信元はゾーンです。そこで、ゾーンは `keepsSource` も `passthrough` も持たない、ふつうの中継にします。
-- **Cloudflare の IP の範囲は、すべての利用者が使います。** 範囲は "shared by all proxied hostnames" です (同じページ)。Business と Enterprise は、ほかの利用者と分け合うアドレスを減らせるだけです ("reduce the number of Cloudflare IPs that their domain shares with other Cloudflare customer domains")。
-- **Cloudflare の証明書による Authenticated Origin Pulls も、利用者を区別しません。** グローバルの設定は "only guarantees that a request is coming from the Cloudflare network" で、利用者の証明書を使うゾーン単位とホスト名単位の設定だけが "exclusive to your account" です ([Authenticated Origin Pulls](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/))。
+- **Proxied requests arrive from Cloudflare's addresses.** The origin "will stop receiving traffic from individual visitor IP addresses and instead receive traffic from Cloudflare IP addresses" ([Cloudflare IP addresses](https://developers.cloudflare.com/fundamentals/concepts/cloudflare-ip-addresses/)). The source the origin's firewall sees is the zone. So the zone is an ordinary relay, with neither `keepsSource` nor `passthrough`.
+- **Cloudflare's IP ranges are used by all customers.** The ranges are "shared by all proxied hostnames" (same page). Business and Enterprise can only reduce the addresses shared with other customers ("reduce the number of Cloudflare IPs that their domain shares with other Cloudflare customer domains").
+- **Authenticated Origin Pulls with Cloudflare's certificate also does not tell customers apart.** The global setting "only guarantees that a request is coming from the Cloudflare network". Only the per-zone and per-hostname settings that use the customer's own certificate are "exclusive to your account" ([Authenticated Origin Pulls](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/)).
 
-最後の 2 つから、次のように推論します。文書がこのとおりに書いているわけではありません。**Cloudflare の範囲だけを許すオリジンにも、攻撃者は何も乗っ取らずに届きます。** 攻撃者は自分のゾーンを作り、そのレコードを標的のアドレスに向ければ、Cloudflare の範囲から要求を送れるからです。この文書の「分からないものは届く側に倒す」に従い、Cloudflare の範囲は `Internet` を許すと読みます。範囲を許すことに意味がないとは言いません。経路の分からない攻撃者を減らし、Cloudflare の WAF を通させます。ただし、この検査は WAF を読みません ([範囲に入れないもの](#範囲に入れないもの))。
+The next step is my inference from the last two. The documents do not say it this way. **An attacker reaches even an origin that allows only Cloudflare's ranges, without taking anything over.** The attacker can create their own zone and point its record at the target's address, which sends requests from Cloudflare's ranges. Following this document's "anything unknown resolves toward reachable", the check reads Cloudflare's ranges as allowing `Internet`. Allowing the ranges still has value. It reduces the attackers whose path is unknown and makes traffic pass through Cloudflare's WAF. This check does not read the WAF ([Out of scope](#out-of-scope)).
 
-`Internet` を許す読みには、届く側に倒しきれない所が残ります。`.from` でインターネット以外を起点にした攻撃者と、外向きの通信ができる内部の部品を乗っ取った攻撃者も、Cloudflare を通じて送れます。自分のゾーンの背後にある部品には、この攻撃者もゾーンを通って届くと数えます。ゾーンは `Internet` に付き、起点から経路で届けば中継するからです。数えないのは、自分のゾーンの背後にない部品に、ほかの利用者のゾーンを通って届く道です ([S2c の例](#s2c-の例) の `.from(SubnetworkApp)` の 2 行)。`allowsAll` と読めば数えられますが、インターネットから経路のない内部の部品まで、誰からでも接続できることになり、Cloudflare の範囲とは関係のない道を足してしまいます。
+Reading it as allowing `Internet` still does not fully resolve toward reachable. An attacker whose origin is a network other than the internet (set with `.from`), and an attacker who took over an internal component that can send outbound traffic, can also send through Cloudflare. The check counts these attackers as reaching components behind their own zone through the zone, because the zone attaches to `Internet` and relays whatever a path from the origin reaches. It does not count paths through another customer's zone to a component that is not behind the attacker's own zone (the two `.from(SubnetworkApp)` lines in the [S2c example](#s2c-example)). Reading the ranges as `allowsAll` would count them, but it would make internal components with no path from the internet connectable from anyone, and add paths unrelated to Cloudflare's ranges.
 
-### S2c の生成
+### S2c generation
 
-| state | 生成 |
+| state | Generation |
 |---|---|
-| `cloudflare_zone` | ゾーンのコンポーネントの `forwardsTo` に、そのゾーンのロードバランサーとプロキシするレコードのロール (C2 が作るもの) を、ロードバランサー、レコードの順、それぞれ state の順に足す |
-| `cloudflare_load_balancer` (`proxied` が真) | 上のとおり、ゾーンの `forwardsTo` に入る |
-| `cloudflare_load_balancer` (`proxied` が真でない) | ゾーンの `forwardsTo` に入れない。ロールは C2 のまま作る (DNS の答えはゾーンに頼る)。`// note:` を残す (利用者はオリジンに直接接続する) |
-| `cloudflare_dns_record` (プロキシしない) | 何も足さない。オリジンに直接接続できるかは、オリジンの `attaches` とファイアウォールで決まる |
-| ロードバランサーかレコードのゾーンが state にない | 中継するゾーンの宣言がないので、`forwardsTo` を書かず、`// note:` を残す (Cloudflare を通る道は見えない)。C2 の参照の `// note:` とは別の文にする |
+| `cloudflare_zone` | Add the roles that C2 creates for the zone's load balancers and proxied records to `forwardsTo` of the zone's component. Load balancers first, then records, each in state order |
+| `cloudflare_load_balancer` (`proxied` is true) | Goes into the zone's `forwardsTo`, as above |
+| `cloudflare_load_balancer` (`proxied` is not true) | Not put into the zone's `forwardsTo`. The role is still created as in C2 (the DNS answer depends on the zone). Leave a `// note:` (clients connect to the origin directly) |
+| `cloudflare_dns_record` (not proxied) | Adds nothing. Whether the origin can be connected to directly is decided by the origin's `attaches` and firewall |
+| The zone of a load balancer or record is not in the state | There is no declaration of the relaying zone, so write no `forwardsTo` and leave a `// note:` (the path through Cloudflare is not seen). Make it a separate sentence from C2's reference `// note:` |
 
-ゾーンのコンポーネントは `type: "cdn"` (組み込みの `BusinessProxy` と `EnterpriseProxy` も同じ) なので乗っ取りません。`guardedBy` も書きません。誰でもゾーンに要求を送れるからです。
+The zone's component has `type: "cdn"` (the built-in `BusinessProxy` and `EnterpriseProxy` too), so it is not taken over. It also gets no `guardedBy`, because anyone can send requests to a zone.
 
-**発信元の規則:** S2a の CIDR の規則 (AWS) と、S2b の `source_ranges` の規則 (GCP) の、`0.0.0.0/0` と `::/0` の次 (S2b では規則 1 の次) に、次の規則を足します。
+**Source rules:** add the following rule to S2a's CIDR rules (AWS) and S2b's `source_ranges` rules (GCP), right after `0.0.0.0/0` and `::/0` (in S2b, right after rule 1).
 
-- Cloudflare の IP の範囲に含まれる CIDR は、`allows` に `Internet` を足し、`// note:` を残します。外部の発信元は作りません。同じ `Firewall` がほかの CIDR で `allowsAll` になるときは、`allowsAll` のままで、`Internet` もメモも足しません。範囲より広い CIDR は、`Internet` を足したうえで、残りの規則も照らして和を取ります (S2b のプロキシ専用サブネットと同じ)。
-- この規則で `Internet` を許すときは、生成が `Internet` のネットワークを書きます。S2c より前の生成は、インターネットに付く部品があるときだけ `Internet` を書きました (`build.rs` の `internet`)。S2c は、その条件にこの規則を加えます。
-- 範囲は、[IPv4 の一覧](https://www.cloudflare.com/ips-v4) と [IPv6 の一覧](https://www.cloudflare.com/ips-v6) を 2026-12-06 に取得した次の 22 個です。範囲はめったに変わりませんが、変わったときは、この表とコードの表を同じ commit で直します。
+- A CIDR inside Cloudflare's IP ranges adds `Internet` to `allows` and leaves a `// note:`. It creates no external source. If the same `Firewall` becomes `allowsAll` through another CIDR, it stays `allowsAll`, and neither `Internet` nor a note is added. A CIDR wider than the ranges adds `Internet`, then also checks the remaining rules and takes the union (same as the S2b proxy-only subnet).
+- When this rule allows `Internet`, generation writes the `Internet` network. Before S2c, generation wrote `Internet` only when some component attached to the internet (`internet` in `build.rs`). S2c adds this rule to that condition.
+- The ranges are these 22, from the [IPv4 list](https://www.cloudflare.com/ips-v4) and the [IPv6 list](https://www.cloudflare.com/ips-v6) fetched on 2026-12-06. The ranges rarely change. When they do, fix this table and the table in the code in the same commit.
 
 ```text
 173.245.48.0/20  103.21.244.0/22  103.22.200.0/22  103.31.4.0/22  141.101.64.0/18
@@ -505,49 +505,49 @@ Cloudflare の文書 (2026-12-06 に取得) から、次のとおり読みます
 2a06:98c0::/29  2c0f:f248::/32
 ```
 
-この規則がなければ、範囲ごとに外部の発信元 `External<CIDR>` (乗っ取れる取引先のサーバー) ができ、「Cloudflare の範囲の 1 台を乗っ取れば届く」と答えてしまいます。
+Without this rule, each range would produce an external source `External<CIDR>` (a partner server that can be taken over), and the check would answer "taking over one machine in a Cloudflare range reaches it".
 
-**並び:** `forwardsTo` は `fulfils` と `terraform` の前に書きます (S2a と同じ)。`allows` は名前の順なので、`Internet` は外部の発信元の後ろに並びます。どの規則も参照しなくなった外部の発信元は書きません。範囲より広い CIDR の外部の発信元は残ります。S2c の `// note:` は、ほかの `// note:` のあと、`// not modeled:` の前に、ロードバランサーとレコード (state の順)、規則 (`Firewall` の state の順) の順で並べ、同じ文は 1 つにします。規則のメモは、範囲に含まれる CIDR をまとめて 1 つ、範囲より広い CIDR は 1 つずつです。AWS のグループでは、refresh の後の `ingress` と別のリソースの規則に同じ CIDR が 2 度現れますが、メモには 1 度だけ書きます。
+**Order:** write `forwardsTo` before `fulfils` and `terraform` (same as S2a). `allows` is in name order, so `Internet` comes after the external sources. An external source that no rule references any more is not written. An external source for a CIDR wider than the ranges stays. S2c `// note:` lines go after the other `// note:` lines and before `// not modeled:`, ordered as: load balancers and records (state order), rules (`Firewall` state order). A repeated sentence is kept once. The rule note is one note for all CIDRs inside the ranges, and one per CIDR wider than the ranges. In an AWS group, the same CIDR appears twice after refresh (in `ingress` and in the other resource's rule), but the note is written once.
 
-**メモの文:** [cf_import.py](../prototype/terraform/cf_import.py) の文のとおりです。
+**Note sentences:** they are as in [cf_import.py](../prototype/terraform/cf_import.py).
 
-### S2c の食い違いの検査
+### S2c drift check
 
-<!-- constrained-by #食い違いの検査 -->
+<!-- constrained-by #drift-check -->
 
-S2a と同じく、モデルが `resistsCompromise` を 1 つでも持つときだけ比べます。
+As in S2a, the check compares only when the model has at least one `resistsCompromise`.
 
-- ゾーンの `forwardsTo`。ロールは `terraform` のアドレスで比べます。state にないゾーンの宣言 (それ自身が `DriftMissing`) は比べません。
-- ゾーンの `forwardsTo` は、state がもうロールを作らないもの (プロキシをやめたレコード、無効にしたロードバランサー。どちらも C2 の `DriftKind`) を、比べる前に除きます。S2b の `guardedBy` と同じく、1 つの書き換えに診断を 1 つにするためです。
-- `allows` の要素の `Internet` は、state の側では生成の `Internet` (`Identity::Internet`)、モデルの側では名前が `Internet` で `terraform` のないネットワーク (`drift` が攻撃者の起点として探すもの) で比べます。今の `network_key` は `terraform` も `cidr` もないネットワークを `label` で比べるので、そのままでは一致しません。実装でこの対応を足します。
+- `forwardsTo` of the zone. Roles are compared by `terraform` address. A zone declaration not in the state (already `DriftMissing` itself) is not compared.
+- Before comparing, drop from the zone's `forwardsTo` the roles the state no longer creates (a record that stopped proxying, a disabled load balancer; both are C2 `DriftKind`). As with S2b's `guardedBy`, this gives one diagnostic per change.
+- The `Internet` element of `allows` is compared as follows. On the state side, it is the generated `Internet` (`Identity::Internet`). On the model side, it is the network named `Internet` with no `terraform` (the one `drift` looks for as the attacker's origin). The current `network_key` compares networks that have neither `terraform` nor `cidr` by `label`, so they do not match as is. The implementation adds this mapping.
 
-[cfsecure.tfstate.json](../prototype/terraform/cfsecure.tfstate.json) と、[S2c の例](#s2c-の例) のモデルで確かめる表です。
+This table is checked with [cfsecure.tfstate.json](../prototype/terraform/cfsecure.tfstate.json) and the model of the [S2c example](#s2c-example).
 
-| state の書き換え | 診断 |
+| State change | Diagnostic |
 |---|---|
-| `cloudflare_load_balancer.status` の `proxied` を真にする | `DriftMismatch` 1 つ (`CfZoneShop` の `forwardsTo`) |
-| `cloudflare_load_balancer.www` の `proxied` を偽にする | `DriftMismatch` 1 つ (`CfZoneShop` の `forwardsTo`) |
-| `cloudflare_dns_record.cms` の `proxied` を偽にする | C2 の `DriftKind` 1 つ。`CfZoneShop` の `forwardsTo` は、そのロールを除いて比べるので一致する |
-| `cloudflare_load_balancer.www` の `enabled` を偽にする | C2 の `DriftKind` 1 つ。`forwardsTo` は同じく一致する |
-| `google_compute_firewall.allow_cloudflare` の `source_ranges` を `["198.51.100.0/24"]` にする | `DriftMismatch` 1 つ (`FirewallAllowCloudflare` の `allows`) |
-| `aws_security_group.cf_only` の `ingress` に `0.0.0.0/0` を足す | `DriftMismatch` 1 つ (`SecurityGroupCfOnly` の `allowsAll`) |
-| `aws_vpc_security_group_ingress_rule.cf_wide` を消し、グループの `ingress` からも消す (refresh の後) | `DriftMismatch` 1 つ (`SecurityGroupCfOnly` の `allows`、`External104_16_0_0_12` がなくなる) |
-| `cloudflare_zone.shop` を消す (ロードバランサーとレコードは `zone_id` を持ったまま) | `DriftMissing` 1 つ。`forwardsTo` は比べない |
-| モデルから `resistsCompromise` を除き、上のどれかをする | C2 の診断と、消したリソースの `DriftMissing` のほかは診断なし |
+| Set `proxied` of `cloudflare_load_balancer.status` to true | One `DriftMismatch` (`forwardsTo` of `CfZoneShop`) |
+| Set `proxied` of `cloudflare_load_balancer.www` to false | One `DriftMismatch` (`forwardsTo` of `CfZoneShop`) |
+| Set `proxied` of `cloudflare_dns_record.cms` to false | One C2 `DriftKind`. `forwardsTo` of `CfZoneShop` matches, because the comparison drops that role |
+| Set `enabled` of `cloudflare_load_balancer.www` to false | One C2 `DriftKind`. `forwardsTo` matches for the same reason |
+| Set `source_ranges` of `google_compute_firewall.allow_cloudflare` to `["198.51.100.0/24"]` | One `DriftMismatch` (`allows` of `FirewallAllowCloudflare`) |
+| Add `0.0.0.0/0` to `ingress` of `aws_security_group.cf_only` | One `DriftMismatch` (`allowsAll` of `SecurityGroupCfOnly`) |
+| Delete `aws_vpc_security_group_ingress_rule.cf_wide` and also remove it from the group's `ingress` (after refresh) | One `DriftMismatch` (`allows` of `SecurityGroupCfOnly`; `External104_16_0_0_12` disappears) |
+| Delete `cloudflare_zone.shop` (the load balancers and records keep `zone_id`) | One `DriftMissing`. `forwardsTo` is not compared |
+| Remove `resistsCompromise` from the model and make any of the above | No diagnostic except the C2 diagnostics and `DriftMissing` for a deleted resource |
 
-この表の診断の数は設計です。実装の段で、書き換えごとにテストで確かめます。
+The diagnostic counts in this table are the design. The implementation stage checks each change with a test.
 
-### S2c の例
+### S2c example
 
-<!-- constrained-by #s2c-の生成 -->
+<!-- constrained-by #s2c-generation -->
 
-[cfsecure.tf](../prototype/terraform/cfsecure.tf) は、[gsecure.tf](../prototype/terraform/gsecure.tf) の GCP の構成の前に Cloudflare を置き、小さな AWS の構成を足します。
+[cfsecure.tf](../prototype/terraform/cfsecure.tf) puts Cloudflare in front of the GCP setup of [gsecure.tf](../prototype/terraform/gsecure.tf) and adds a small AWS setup.
 
-- **AWS の CMS サーバー (`aws_instance.cms`):** 公開アドレスを持ち、グループ `cf_only` は Cloudflare の 2 つの IPv4 の範囲と 1 つの IPv6 の範囲だけを許します。別の規則 `cf_wide` は `104.16.0.0/12` を許します。Cloudflare の `104.16.0.0/13` と `104.24.0.0/14` を含み、さらに広い CIDR です。
-- **GCP のポータル (`google_compute_instance.portal`):** `gsecure` のネットワーク `shop` にあり、外部アドレスを持ちます。規則 `allow_cloudflare` は Cloudflare の 2 つの範囲だけを許します。Cloudflare のどのレコードもポータルを指しません。
-- **Cloudflare:** プロキシするロードバランサー `www` (オリジンは GCP のグローバル LB)、プロキシしないロードバランサー `status` とプロキシするレコード `cms` (どちらもオリジンは CMS サーバー)、プロキシしない MX レコード `mail` です。
+- **AWS CMS server (`aws_instance.cms`):** It has a public address. Group `cf_only` allows only two of Cloudflare's IPv4 ranges and one IPv6 range. A separate rule `cf_wide` allows `104.16.0.0/12`. This CIDR contains Cloudflare's `104.16.0.0/13` and `104.24.0.0/14` and is wider.
+- **GCP portal (`google_compute_instance.portal`):** It is on network `shop` of `gsecure` and has an external address. Rule `allow_cloudflare` allows only two Cloudflare ranges. No Cloudflare record points to the portal.
+- **Cloudflare:** a proxied load balancer `www` (origin is the GCP global LB), an unproxied load balancer `status` and a proxied record `cms` (the origin of both is the CMS server), and an unproxied MX record `mail`.
 
-provider (aws 6.75.0、google 7.46.2、cloudflare 5.30.0) で認証なしに取った本物の `plan` を、[make_cfsecure_state.py](../prototype/terraform/make_cfsecure_state.py) が `gsecure.tfstate.json` とつないで、apply と refresh の後の state ([cfsecure.tfstate.json](../prototype/terraform/cfsecure.tfstate.json)) にします。期待する出力の全体は [cfsecure.expected.infra](../prototype/terraform/cfsecure.expected.infra) で、今の生成の出力に試作を通したものです。変わるのは次の部分です。
+[make_cfsecure_state.py](../prototype/terraform/make_cfsecure_state.py) joins a real unauthenticated `plan` taken with the providers (aws 6.75.0, google 7.46.2, cloudflare 5.30.0) to `gsecure.tfstate.json` and makes the state after apply and refresh ([cfsecure.tfstate.json](../prototype/terraform/cfsecure.tfstate.json)). The full expected output is [cfsecure.expected.infra](../prototype/terraform/cfsecure.expected.infra), which is the current generation's output passed through the prototype. The parts that change are:
 
 ```ts
 const CfZoneShop: BusinessProxy = { label: "cloudflare_zone.shop", scope: "global", attaches: [Internet], forwardsTo: [CfLoadBalancerWww, CfDnsRecordCms], fulfils: [CfZoneShopEdge], terraform: "cloudflare_zone.shop" }
@@ -560,225 +560,225 @@ const External104_16_0_0_12: Component = { label: "104.16.0.0/12", type: "extern
 // note: google_compute_firewall.allow_cloudflare: 162.158.0.0/15, 172.64.0.0/13 are within the IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet
 ```
 
-S2c より前の生成は、5 つの範囲をそれぞれ外部の発信元 (`External173_245_48_0_20` など) にします。S2c はそれを書かず、`Internet` を許します。
+Generation before S2c makes each of the five ranges an external source (`External173_245_48_0_20` and so on). S2c does not write them and allows `Internet`.
 
-[cfsecure.intent.infra](../prototype/terraform/cfsecure.intent.infra) は、`gsecure.intent.infra` と同じ `BatchA` を手で書き、5 つの検査を持ちます。期待する出力を `b75ced8` の `infracle compromise` に通した答えです。比べるために、ゾーンの `forwardsTo` を消したもの、2 つの規則の `Internet` を `CfZoneShop` に替えた読み (自分のゾーンだけが送れる)、S2c より前の生成の出力も通しました。
+[cfsecure.intent.infra](../prototype/terraform/cfsecure.intent.infra) writes the same `BatchA` by hand as `gsecure.intent.infra` and has five checks. These are the answers from passing the expected output through the `infracle compromise` of `b75ced8`. For comparison, I also ran three other models: one with the zone's `forwardsTo` removed, one that reads the `Internet` of the two rules as `CfZoneShop` (only your own zone can send), and the output of generation before S2c.
 
-| 検査 | S2c | S2c から `forwardsTo` を消す | 自分のゾーンだけ | S2c より前の生成 |
+| Check | S2c | S2c without `forwardsTo` | Own zone only | Generation before S2c |
 |---|---|---|---|---|
-| `resistsCompromise(SqlDatabaseInstanceOrders, 1)` | unmet {InstanceAppA}, {InstanceAppB}, {InstanceBastion}, {InstancePortal} | 左と同じ | unmet {InstanceAppA}, {InstanceAppB}, {InstanceBastion} | unmet 左の 3 つと、{External162_158_0_0_15, InstancePortal}, {External172_64_0_0_13, InstancePortal} |
-| `resistsCompromise(InstanceCms, 0)` | unmet {} | unmet {} | unmet {} | met (最小集合は 4 つの `External`) |
+| `resistsCompromise(SqlDatabaseInstanceOrders, 1)` | unmet {InstanceAppA}, {InstanceAppB}, {InstanceBastion}, {InstancePortal} | Same as left | unmet {InstanceAppA}, {InstanceAppB}, {InstanceBastion} | unmet: the three at left, plus {External162_158_0_0_15, InstancePortal}, {External172_64_0_0_13, InstancePortal} |
+| `resistsCompromise(InstanceCms, 0)` | unmet {} | unmet {} | unmet {} | met (the minimal sets are four `External`) |
 | `resistsCompromise(InstancePortal, 0)` | unmet {} | unmet {} | met | met |
 | `resistsCompromise(InstanceCms, 0).from(SubnetworkApp)` | unmet {} | met | unmet {} | met |
 | `resistsCompromise(InstancePortal, 0).from(SubnetworkApp)` | met | met | met | met |
 
-- **CMS には、何も乗っ取らずに届きます。** ゾーンはプロキシするレコード `cms` に中継し、グループは Cloudflare の範囲を許すからです。S2c より前の生成は、範囲を乗っ取れる外部の発信元と読み、「外部の 1 台を乗っ取らないと届かない」(`met`) と答えます。これが S2c の直す誤りです。プロキシしない `status` はゾーンの `forwardsTo` に入りませんが、答えは変わりません。
-- **ポータルにも、何も乗っ取らずに届きます。** Cloudflare のどのレコードもポータルを指しませんが、ほかの利用者のゾーンから Cloudflare の範囲で送れるからです。自分のゾーンだけと読むと `met` で、踏み台を乗っ取れば届く ({InstanceBastion}) だけです。
-- **内部の攻撃者には、ゾーンの中継が効きます。** app のサブネットにいる攻撃者は、インターネットに出てゾーンに要求を送れ、ゾーンが CMS に中継します (`{}`)。`forwardsTo` がなければ、この道は見えず `met` です。一方、ポータルには、ほかの利用者のゾーンを通る道を数えないので `met` です ([Cloudflare の読み方](#cloudflare-の読み方) の限界)。
-- **注文 DB には、ポータルからも 1 台で届きます。** ポータルは `shop` のネットワークにあり、Cloud SQL には `guardedBy` がありません。
-- 警告は、`External104_16_0_0_12` と `External198_51_100_0_24` の `Unguarded` と、`SqlDatabaseInstanceCache` の `OrphanComponent` です。
+- **CMS is reachable without taking anything over.** The zone relays to the proxied record `cms`, and the group allows Cloudflare's ranges. Generation before S2c reads the ranges as external sources that can be taken over, and answers "it is not reached unless you take over one external machine" (`met`). This is the error S2c fixes. The unproxied `status` does not go into the zone's `forwardsTo`, but the answer does not change.
+- **The portal is also reachable without taking anything over.** No Cloudflare record points to the portal, but another customer's zone can send from Cloudflare's ranges. Reading it as own-zone-only gives `met`, and the only route is taking over the bastion ({InstanceBastion}).
+- **For an internal attacker, the zone's relay matters.** An attacker in the app subnet can go out to the internet and send requests to the zone, and the zone relays them to the CMS (`{}`). Without `forwardsTo`, this path is invisible and the result is `met`. The portal is `met`, because paths through another customer's zone are not counted (the limit in [Reading Cloudflare](#reading-cloudflare)).
+- **The orders DB is also reachable from the portal with one machine.** The portal is on network `shop`, and Cloud SQL has no `guardedBy`.
+- The warnings are `Unguarded` for `External104_16_0_0_12` and `External198_51_100_0_24`, and `OrphanComponent` for `SqlDatabaseInstanceCache`.
 
-**既存の出力:** 試作を、S2c より前の生成の出力と、`shop`、`secure`、`gshop`、`gsecure`、`hybrid`、`edge` の state に通しました。変わるのは edge だけで、`CfZoneShop` に `forwardsTo: [CfLoadBalancerWww, CfDnsRecordApi]` が加わります。`samples/terraform-edge/generated.infra` にこの行を手で足し、`check`、`avail`、`cuts`、`impact`、`verify` を両方の基底で、`paths` と `diagram` (3 つの見え方) を走らせると、出力も終了コードも足す前と同じでした (`b75ced8`)。ゾーンが自分のエッジを `fulfils` し、そのエッジを `requires` するロールへ中継しても、診断は出ません。実装のあと `scripts/snap.sh` で `b75ced8` と全出力を比べると、変わったのは `import.edge.out` のこの 1 行だけで、`drift.edge.out` も edge のサンプルの出力も同じでした。edge の生成のテストは、`scripts/gen-oracle.sh` が `cf_import.py` で作る oracle (`crates/infracle-cli/tests/oracle/terraform/edge.cf_import.txt`) と照らします。
+**Existing output:** I passed the prototype through the pre-S2c generation output and the states of `shop`, `secure`, `gshop`, `gsecure`, `hybrid`, and `edge`. Only edge changes: `CfZoneShop` gains `forwardsTo: [CfLoadBalancerWww, CfDnsRecordApi]`. I added this line by hand to `samples/terraform-edge/generated.infra` and ran `check`, `avail`, `cuts`, `impact`, and `verify` on both bases, and `paths` and `diagram` (three views). The output and exit code were the same as before the addition (`b75ced8`). The zone `fulfils` its own edge and relays to a role that `requires` that edge, and no diagnostic appears. After implementation, comparing all output with `b75ced8` using `scripts/snap.sh` showed only this one line of `import.edge.out` changed. `drift.edge.out` and the edge sample's output were the same. The test for edge generation compares against the oracle that `scripts/gen-oracle.sh` makes with `cf_import.py` (`crates/infracle-cli/tests/oracle/terraform/edge.cf_import.txt`).
 
-## S3: メッセージを通る道
+## S3: paths through messages
 
-<!-- constrained-by #接続できる条件 -->
-<!-- constrained-by #部品の役割 -->
+<!-- constrained-by #connection-conditions -->
+<!-- constrained-by #component-roles -->
 
-### S3 の問い
+### S3 question
 
-API サーバーがキューにジョブを入れ、worker がそれを取り出して処理する構成では、攻撃者は API を乗っ取れば、悪意のあるメッセージで worker を乗っ取れます。worker が受信の規則を何も持たなくても届きます。S2 までの検査は接続だけを読むので、この道が見えません。S3 は、キューやトピックのような**チャネル**を通る道を加えます。
+When an API server puts jobs on a queue and a worker takes them off and processes them, an attacker who takes over the API can take over the worker with a malicious message. This works even if the worker has no inbound rules. The checks up to S2 read only connections, so they cannot see this path. S3 adds paths through **channels**, such as queues and topics.
 
-### S3 の言語への追加
+### S3 language additions
 
-| 追加 | 付く先 | 値 | 意味 |
+| Addition | Attaches to | Value | Meaning |
 |---|---|---|---|
-| 項目 `deliversTo` | `Component` | `Role` の並び | この部品はチャネルで、入ったメッセージをロールのメンバーに配る |
-| 項目 `senders` | `Component` (チャネル) | `Component`、`Role` の並び | メッセージを入れてよい部品。ロールなら、そのメンバー |
-| 項目 `sendersAll` | `Component` (チャネル) | 真偽 | 真なら、誰でもメッセージを入れられる。キューのポリシーが `Principal "*"` を許す場合 |
+| Field `deliversTo` | `Component` | List of `Role` | This component is a channel and delivers the messages it receives to the members of the role |
+| Field `senders` | `Component` (channel) | List of `Component`, `Role` | Components allowed to put messages in. For a role, its members |
+| Field `sendersAll` | `Component` (channel) | Boolean | If true, anyone can put messages in. For when a queue policy allows `Principal "*"` |
 
 ```text
 const Jobs: Component = { label: "ジョブのキュー", type: "queue", senders: [ApiRole], deliversTo: [Workers] }
 ```
 
-### チャネルの規則
+### Channel rules
 
-**チャネルに入れられるかどうかは、権限だけで決めます。** 経路とファイアウォールは読みません。送る側はクラウドの API に認証情報で送り、受け手は自分で取りに行く (または、クラウドのサービスが受け手に押す) からです。
+**Permissions alone decide whether something can be put into a channel.** Paths and firewalls are not read. The sender sends to the cloud API with credentials, and the receiver fetches by itself (or a cloud service pushes to the receiver).
 
-- **送れる者:** `sendersAll` が真なら、攻撃者の起点と、乗っ取った部品のすべて。そうでなければ、乗っ取った部品のうち、`senders` に名があるか、`senders` のロールのメンバーであるもの。攻撃者は、起点からは認証情報を持たないので、`sendersAll` のときだけ送れます。
-- **中継は送りません。** ロードバランサーなどの中継は要求を運ぶだけで、チャネルの認証情報を持たないからです。中継が乗っ取れる部品なら、乗っ取ったあとは乗っ取った部品として送れます。
-- **配られる者:** チャネルに入れられると、`deliversTo` のメンバーのすべてにメッセージが届きます。受け手の経路とファイアウォールは読みません。受け手が乗っ取れる部品なら、1 回の侵害で乗っ取れます。受け手がまたチャネルなら、メッセージはそこから先にも配られます (トピック → キュー → worker)。それ以外の受け手は、標的にだけなります。
-- **標的としてのチャネル:** `resistsCompromise(Jobs, n)` は、攻撃者が n 個以下の乗っ取りでキューにメッセージを入れられないことを確かめます。
-- **書いていない権限:** `senders` も `sendersAll` もないチャネルは、誰でも入れられるとみなし、警告 `UnrestrictedChannel` を出します。`guardedBy` のない部品と同じく、分からない制限を数えない規則です。
-- **単調さ:** 部品を余分に乗っ取っても、送れる者は減りません。足場の閉包は、乗っ取ってよい部品の集合について単調のままです。最小侵害集合を大きさの順に数える計算 ([計算](#計算)) は、この性質に頼ります。
+- **Who can send:** if `sendersAll` is true, the attacker's origin and every taken-over component. Otherwise, the taken-over components whose name is in `senders` or that are members of a role in `senders`. From the origin, the attacker has no credentials, so it can send only with `sendersAll`.
+- **Relays do not send.** A relay such as a load balancer only carries requests and has no credentials for the channel. If a relay is a component that can be taken over, then after takeover it can send as a taken-over component.
+- **Who receives:** once a message is put into the channel, it reaches all members of `deliversTo`. The receiver's paths and firewalls are not read. If the receiver is a component that can be taken over, one compromise takes it over. If the receiver is another channel, the message is delivered onward from there too (topic → queue → worker). Any other receiver is only a target.
+- **A channel as a target:** `resistsCompromise(Jobs, n)` checks that the attacker cannot put a message into the queue with n or fewer takeovers.
+- **Permissions not written:** a channel with neither `senders` nor `sendersAll` is treated as open to anyone, and the check emits the warning `UnrestrictedChannel`. Like a component with no `guardedBy`, this follows the rule of not counting restrictions it cannot see.
+- **Monotonicity:** taking over extra components never reduces who can send. The foothold closure stays monotone in the set of components the attacker may take over. The computation that counts minimal compromise sets in size order ([Computation](#computation)) relies on this property.
 
-### S3 の診断
+### S3 diagnostics
 
-| 診断 | 重さ | 条件 |
+| Diagnostic | Severity | Condition |
 |---|---|---|
-| `UnrestrictedChannel` | 警告 | `deliversTo` を持ち、`senders` も `sendersAll` もない部品。誰でも入れられるとみなしたことを知らせる |
-| `WrongKind` | エラー | `deliversTo` にロールでないもの、`senders` に部品とロールのどちらでもないもの |
-| `InvalidClause` | エラー | `senders` と `sendersAll: true` を両方書いた。`deliversTo` のない部品に `senders` か `sendersAll` を書いた。チャネルが `forwardsTo` か `guardedBy` も持つ (チャネルへは接続ではなく権限で入るので、ファイアウォールは読まれない) |
+| `UnrestrictedChannel` | Warning | A component with `deliversTo` and with neither `senders` nor `sendersAll`. Tells you the check assumed anyone can put messages in |
+| `WrongKind` | Error | `deliversTo` holds a non-role, or `senders` holds something that is neither a component nor a role |
+| `InvalidClause` | Error | Both `senders` and `sendersAll: true` are written. `senders` or `sendersAll` is written on a component with no `deliversTo`. A channel also has `forwardsTo` or `guardedBy` (a channel is entered by permission, not by connection, so its firewall is not read) |
 
-### S3 の例
+### S3 example
 
-[試作](../prototype/compromise_proto.py) の変形で確かめた値です。サンプルの `shop` に、受信を何も許さない worker 2 台 (`W1`、`W2`、ロール `Workers`) と、キュー `Queue` を足します。
+These are the values checked with variations of the [prototype](../prototype/compromise_proto.py). Add to the sample `shop` two workers that allow no inbound traffic (`W1`, `W2`, role `Workers`) and a queue `Queue`.
 
-| 変形 | 標的 | 最小侵害集合 |
+| Variation | Target | Minimal compromise sets |
 |---|---|---|
-| `senders: [AppRole]`、`deliversTo: [Workers]` | `Workers` | `{AppA}`、`{AppC}` |
-| 同じ | `Queue` | `{AppA}`、`{AppC}` |
+| `senders: [AppRole]`, `deliversTo: [Workers]` | `Workers` | `{AppA}`, `{AppC}` |
+| Same | `Queue` | `{AppA}`, `{AppC}` |
 | `senders: [AppA]` | `Workers` | `{AppA}` |
 | `sendersAll: true` | `Workers` | `{}` |
-| `senders: []` | `Workers` | なし |
-| `senders: [Alb]` (中継だけ) | `Workers` | なし |
-| トピック (`senders: [AppRole]`) → キュー (`senders: []`) → `Workers` | `Workers` | `{AppA}`、`{AppC}` |
-| さらに `Workers` が結果のキューに送り、それを読む `Audit2` | `Audit2` | `{AppA, W1}`、`{AppA, W2}`、`{AppC, W1}`、`{AppC, W2}` |
+| `senders: []` | `Workers` | None |
+| `senders: [Alb]` (relay only) | `Workers` | None |
+| Topic (`senders: [AppRole]`) → queue (`senders: []`) → `Workers` | `Workers` | `{AppA}`, `{AppC}` |
+| Also `Workers` sends to a results queue, and `Audit2` reads it | `Audit2` | `{AppA, W1}`, `{AppA, W2}`, `{AppC, W1}`, `{AppC, W2}` |
 
-試作は、集合を数え上げる方法と単純道を数え上げる方法の 2 つで同じ答えを出します。既存の照合出力 (`compromise.txt`、`compromise-office.txt`) は変わりません。
+The prototype gives the same answer with both methods, set enumeration and simple-path enumeration. The existing comparison outputs (`compromise.txt`, `compromise-office.txt`) do not change.
 
-### S3 の段階
+### S3 stages
 
-1. **S3a:** 言語への追加、計算、診断。手で書いたモデルで動かします。
-2. **S3b:** AWS の生成。SQS のキュー、SNS のトピックとそのサブスクリプション、Lambda のイベントソースマッピングを `deliversTo` に、IAM のポリシーで `sqs:SendMessage` と `sns:Publish` を許されたロールの部品を `senders` に、`Principal "*"` のキューのポリシーを `sendersAll` に写します。ポリシーの対象がワイルドカードなどで決めきれないときは、送れる側に倒し、メモを残します。設計は [S3b: AWS からの生成](#s3b-aws-からの生成) です。
-3. **S3c:** GCP の生成。Pub/Sub のトピックとサブスクリプション、Cloud Run のサービスと関数、発行と受信を含むロールの付与。設計は [S3c: GCP からの生成](#s3c-gcp-からの生成) です。
+1. **S3a:** the language additions, computation, and diagnostics. It works on hand-written models.
+2. **S3b:** AWS generation. It maps SQS queues, SNS topics and their subscriptions, and Lambda event source mappings to `deliversTo`. It maps the components of roles that an IAM policy allows `sqs:SendMessage` and `sns:Publish` to `senders`. It maps a queue policy with `Principal "*"` to `sendersAll`. When a policy's target cannot be decided (a wildcard, for example), it resolves toward sendable and leaves a note. The design is [S3b: generation from AWS](#s3b-generation-from-aws).
+3. **S3c:** GCP generation. Pub/Sub topics and subscriptions, Cloud Run services and functions, and role grants that include publish and receive. The design is [S3c: generation from GCP](#s3c-generation-from-gcp).
 
-S3 が読む権限は、チャネルにメッセージを入れる権限だけです。ほかの認証情報と権限 (IAM のロールで DB やストレージに入ること) は、これまでどおり[後の段](#段階)で扱います。
+S3 reads only the permission to put messages into a channel. Other credentials and permissions (entering a DB or storage through an IAM role) are handled in a [later stage](#stages), as before.
 
-## S3b: AWS からの生成
+## S3b: generation from AWS
 
-<!-- constrained-by #s3-メッセージを通る道 -->
-<!-- constrained-by #s2a-aws-からの生成 -->
+<!-- constrained-by #s3-paths-through-messages -->
+<!-- constrained-by #s2a-generation-from-aws -->
 
-`infracle import terraform` は、SQS のキュー、SNS のトピック、Lambda の関数と、送ってよい部品を決める IAM のポリシーを、S3 の言語で書きます。言語には何も足しません。S3a の計算には 1 つ足します ([S3a への追加](#s3a-への追加))。`infracle drift` は、S2a と同じく `resistsCompromise` を持つモデルについてだけ比べます。
+`infracle import terraform` writes SQS queues, SNS topics, Lambda functions, and the IAM policies that decide which components may send, in the S3 language. It adds nothing to the language. It adds one thing to the S3a computation ([additions to S3a](#additions-to-s3a)). As in S2a, `infracle drift` compares only for models that have `resistsCompromise`.
 
-生成の規則は、試作 [q_import.py](../prototype/terraform/q_import.py) と、本物の `plan` から作った state で確かめました ([S3b の例](#s3b-の例))。生成と食い違いの検査は [terraform_qsecure.rs](../crates/infracle-cli/tests/terraform_qsecure.rs) が確かめます。
+I checked the generation rules with the prototype [q_import.py](../prototype/terraform/q_import.py) and with a state built from a real `plan` ([S3b example](#s3b-example)). [terraform_qsecure.rs](../crates/infracle-cli/tests/terraform_qsecure.rs) checks generation and the drift check.
 
-### AWS の権限の読み方
+### Reading AWS permissions
 
-<!-- constrained-by #チャネルの規則 -->
+<!-- constrained-by #channel-rules -->
 
-S3 の規則どおり、チャネルに入れられるかは権限だけで決めます。部品が送れるのは、次の 2 つのどちらかを満たし、拒否されていないときです。同じアカウントの中では、アイデンティティのポリシーとリソースのポリシーのどちらか一方の許可で足ります。
+As the S3 rules say, permissions alone decide whether something can be put into a channel. A component can send when it meets one of the two conditions below and is not denied. Within one account, an allow from either the identity policy or the resource policy is enough.
 
-- **部品が引き受けるロールのポリシーが許す。** インスタンスはインスタンスプロファイルのロール、Lambda の関数は `role` のロールを引き受けます。ロールのポリシーは、インラインのもの (`aws_iam_role_policy` と、refresh がロールに書く `inline_policy`) と、付けたもの (`aws_iam_role_policy_attachment` と `managed_policy_arns`) の和です。refresh がロールに書く値を前提にしないため、両方を読みます。
-- **チャネルのリソースのポリシーが、その部品のロールを名指しで許す。** キューのポリシーは `aws_sqs_queue_policy` とキュー自身の `policy`、トピックのポリシーは `aws_sns_topic_policy` とトピック自身の `policy` の和です。
+- **A policy of the role the component assumes allows it.** An instance assumes the role of its instance profile. A Lambda function assumes the role in `role`. A role's policy is the union of inline policies (`aws_iam_role_policy` and the `inline_policy` that refresh writes onto the role) and attached policies (`aws_iam_role_policy_attachment` and `managed_policy_arns`). The check reads both so it does not depend on what refresh writes onto the role.
+- **The channel's resource policy names the component's role and allows it.** A queue's policy is the union of `aws_sqs_queue_policy` and the queue's own `policy`. A topic's policy is the union of `aws_sns_topic_policy` and the topic's own `policy`.
 
-送る操作は、キューが `sqs:SendMessage`、トピックが `sns:Publish` です。文の照合は次のとおりです。
+The sending action is `sqs:SendMessage` for a queue and `sns:Publish` for a topic. Statements are matched as follows.
 
-- `Action` と `NotAction` は大文字と小文字を区別せず、`*` と `?` を当てます (`sqs:Send*`、トピックの既定のポリシーの `SNS:Publish`)。`Resource` と `NotResource` は区別して当てます (ARN の前方一致 `arn:aws:sqs:...:result*`)。
-- 同じ部品について、ロールのポリシーに当たる `Deny` が 1 つでもあれば送れません。リソースのポリシーの `Deny` は読みません (届く側に倒す)。
-- **条件 (`Condition`) は読みません。** アイデンティティのポリシーの条件付きの `Allow` は、許すと読みます。条件付きの `Deny` は、拒否しないと読みます。どちらも `// note:` を残します。届く側に倒す規則です。
+- `Action` and `NotAction` match case-insensitively, with `*` and `?` (`sqs:Send*`, `SNS:Publish` in a topic's default policy). `Resource` and `NotResource` match case-sensitively (ARN prefix match `arn:aws:sqs:...:result*`).
+- For one component, if any `Deny` in the role's policies matches, it cannot send. A `Deny` in a resource policy is not read (resolves toward reachable).
+- **Conditions (`Condition`) are not read.** A conditional `Allow` in an identity policy is read as allowing. A conditional `Deny` is read as not denying. Both leave a `// note:`. This rule resolves toward reachable.
 
-**中身の分からない管理ポリシー:** AWS 管理ポリシーの中身は state にありません。中身の分からないポリシーを「すべての送信を許す」と読むと、Lambda にほぼ必ず付く `AWSLambdaSQSQueueExecutionRole` のために、どの関数もすべてのチャネルの送り手になります ([S3b の例](#s3b-の例) の「管理ポリシーの表なし」)。そこで、よく使う 5 つの管理ポリシーは、送信に関わる文をコードの表に持ちます。表は [AWS Managed Policy Reference](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/) の各ページを 2026-12-06 に読んで作りました。
+**Managed policies with unknown contents:** the contents of AWS managed policies are not in the state. Reading an unknown policy as "allows every send" would make every function a sender to every channel, because of `AWSLambdaSQSQueueExecutionRole`, which almost every Lambda has (see "no managed-policy table" in the [S3b example](#s3b-example)). So the code holds a table of the send-related statements of the five most common managed policies. I built the table by reading each page of the [AWS Managed Policy Reference](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/) on 2026-12-06.
 
-| 管理ポリシー | 送信に関わる文 |
+| Managed policy | Send-related statements |
 |---|---|
-| `AWSLambdaSQSQueueExecutionRole` (v1) | なし (受信、削除、属性の取得、ログ) |
-| `AWSLambdaBasicExecutionRole` (v1) | なし (ログ) |
-| `AWSLambdaVPCAccessExecutionRole` (v3) | なし (ログ、ネットワークインターフェース) |
-| `AmazonSQSFullAccess` (v1) | `sqs:*` を `*` に許す |
-| `AmazonSNSFullAccess` (v2) | `sns:*` を `*` に許す |
+| `AWSLambdaSQSQueueExecutionRole` (v1) | None (receive, delete, get attributes, logs) |
+| `AWSLambdaBasicExecutionRole` (v1) | None (logs) |
+| `AWSLambdaVPCAccessExecutionRole` (v3) | None (logs, network interfaces) |
+| `AmazonSQSFullAccess` (v1) | Allows `sqs:*` on `*` |
+| `AmazonSNSFullAccess` (v2) | Allows `sns:*` on `*` |
 
-表にない管理ポリシーは、すべての送信を許すと読み、`// note:` を残します。顧客管理のポリシー (`aws_iam_policy`) は state の中身を読みます。
+A managed policy not in the table is read as allowing every send, and leaves a `// note:`. A customer managed policy (`aws_iam_policy`) is read from its contents in the state.
 
-**リソースのポリシーのプリンシパル:**
+**Principals of a resource policy:**
 
-| プリンシパル | 読み |
+| Principal | Reading |
 |---|---|
-| `"*"` か `{"AWS": "*"}`、条件なし | `sendersAll: true` |
-| `"*"`、条件のキーがすべて `aws:SourceArn`、`aws:SourceAccount`、`aws:SourceOrgID`、`aws:SourceOrgPaths`、`aws:SourceOwner` のどれか | 何も足さない。サービスがリソースの代わりに送る場合に限る条件で、その道はサブスクリプションとして読む (推論) |
-| `"*"`、ほかの条件 | `sendersAll: true`。`// note:` を残す (条件を読まない) |
-| 同じアカウントのロールの ARN | そのロールを引き受ける部品を `senders` に足す |
-| 同じアカウントの root | 何も足さない (アイデンティティのポリシーに任せる) |
-| 別のアカウント (root かその中の ARN) | アカウントごとに外部の部品 `Account<ID>` を作り、`senders` に足す。`// note:` を残す |
-| サービス (`Service`) | 何も足さない (サブスクリプションとして読む) |
+| `"*"` or `{"AWS": "*"}`, no condition | `sendersAll: true` |
+| `"*"`, and every condition key is one of `aws:SourceArn`, `aws:SourceAccount`, `aws:SourceOrgID`, `aws:SourceOrgPaths`, `aws:SourceOwner` | Adds nothing. The condition limits it to a service sending on behalf of a resource, and that path is read as a subscription (inference) |
+| `"*"`, other conditions | `sendersAll: true`. Leave a `// note:` (conditions are not read) |
+| ARN of a role in the same account | Add the components that assume that role to `senders` |
+| The root of the same account | Adds nothing (left to the identity policy) |
+| Another account (root or an ARN inside it) | Create an external component `Account<ID>` for each account and add it to `senders`. Leave a `// note:` |
+| A service (`Service`) | Adds nothing (read as a subscription) |
 
-「サービスに限る条件」の読みは推論です。[confused deputy の文書](https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html) は、これらのキーを、サービスのプリンシパルがリソースの代わりに操作するときに絞る条件として挙げています。`aws:SourceOwner` は SNS の古いキーです ([SNS の文書](https://docs.aws.amazon.com/sns/latest/dg/sns-access-policy-use-cases.html))。トピックの既定のポリシー ([AWS CLI の `get-topic-attributes` の例](https://docs.aws.amazon.com/cli/latest/reference/sns/get-topic-attributes.html) の形) は `{"AWS": "*"}` に `AWS:SourceOwner` の条件を付けたものなので、この規則がなければ、すべてのトピックが `sendersAll` になります ([S3b の例](#s3b-の例) の「`"*"` の条件を読まない」)。
+The "conditions that limit it to a service" reading is an inference. The [confused deputy document](https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html) lists these keys as conditions that narrow what a service principal does on behalf of a resource. `aws:SourceOwner` is an older SNS key ([SNS document](https://docs.aws.amazon.com/sns/latest/dg/sns-access-policy-use-cases.html)). A topic's default policy (the form in the [AWS CLI `get-topic-attributes` example](https://docs.aws.amazon.com/cli/latest/reference/sns/get-topic-attributes.html)) is `{"AWS": "*"}` with an `AWS:SourceOwner` condition. Without this rule, every topic would become `sendersAll` (see "do not read conditions on `"*"`" in the [S3b example](#s3b-example)).
 
-**別のアカウントを外部の部品にする理由:** 別のアカウントの誰かが送れることは、S2a の外部の発信元 (`External<CIDR>`) と同じく、攻撃者が乗っ取れる外の部品として数えます。`sendersAll` と読むと「誰でも送れる」になり、取引先のアカウントを 1 つ乗っ取る必要を数えません。ただし、`sendersAll` と読むチャネルでは、別のアカウントの部品は作りません。誰でも送れるので、乗っ取る部品を足しても答えは変わらないからです (S2c の `allowsAll` のグループが Cloudflare の範囲から外部の発信元を作らないのと同じです)。
+**Why another account becomes an external component:** the fact that someone in another account can send counts as an outside component the attacker can take over, like S2a's external source (`External<CIDR>`). Reading it as `sendersAll` would mean "anyone can send" and would not count the need to take over one partner account. But for a channel read as `sendersAll`, no other-account component is created. Anyone can send, so adding a component to take over does not change the answer (the same reason an `allowsAll` group in S2c creates no external source from Cloudflare's ranges).
 
-**受け手:** キューの受け手は、Lambda のイベントソースマッピングの関数です。トピックの受け手は、サブスクリプションのうち、プロトコルが `sqs` と `lambda` で、先が state のキューか関数のものです。ほかのサブスクリプション (`https`、`email` など) は state の外に配るので、`// note:` だけを残します。
+**Receivers:** the receiver of a queue is the function of a Lambda event source mapping. The receivers of a topic are the subscriptions whose protocol is `sqs` or `lambda` and whose destination is a queue or function in the state. Other subscriptions (`https`, `email`, and so on) deliver outside the state, so they leave only a `// note:`.
 
-**限界:**
+**Limits:**
 
-- キューをポーリングで読む部品 (インスタンス、コンテナ) は、state から見えません。IAM の `sqs:ReceiveMessage` を受け手と読むと、`AWSLambdaSQSQueueExecutionRole` が `*` に受信を許すので、その関数がすべてのキューの受け手になります ([S3b の例](#s3b-の例) の「受信の権限も受け手と読む」)。そう読まず、受け手のないキューには `// note:` を残します。手で書く側は、受け手をモデルに足せます。
-- 受け手のないキュー (`deliversTo: []`) は、S3a の規則でチャネルではないので、標的にすると `not decided (the target attaches to no network)` です。受け手のない空のロールを書けば判定できますが、ロールの `needs` は 1 以上なので `RoleUnderfilled` になります。
-- 権限の境界 (permissions boundary)、SCP、セッションポリシー、`sts:AssumeRole` の連鎖、KMS の鍵のポリシーは読みません。どれも送れる者を減らす側か、別の段の認証情報の話です。
-- どの部品も引き受けないロールが送れるときは、`// note:` だけを残します (CI など、state の外の誰かが引き受ける)。
-- サービスが送る道は、SNS のサブスクリプションだけを読みます。S3 のイベント通知、EventBridge の規則、Lambda の非同期呼び出しの送り先 (destination)、キューのデッドレターキュー (redrive) は読みません。届かない側の限界です。`aws:SourceArn` の条件付きの `"*"` は、指すリソースが state にあってもなくても、送れる者に数えません。そのリソースから送る道は、この限界に入ります。
-- 無効なイベントソースマッピング (`enabled` が偽) は、受け手に数えず、`// note:` を残します。C2 が無効なロードバランサーをロールにしないのと同じです。
+- Components that read a queue by polling (instances, containers) are not visible from the state. Reading IAM `sqs:ReceiveMessage` as a receiver would make that function a receiver of every queue, because `AWSLambdaSQSQueueExecutionRole` allows receive on `*` (see "also read the receive permission as a receiver" in the [S3b example](#s3b-example)). The check does not read it that way, and leaves a `// note:` for a queue with no receiver. Someone writing the model by hand can add receivers.
+- A queue with no receiver (`deliversTo: []`) is not a channel under the S3a rules, so as a target it gives `not decided (the target attaches to no network)`. Writing an empty role with no receiver makes it decidable, but a role's `needs` is at least 1, so it gives `RoleUnderfilled`.
+- Permissions boundaries, SCPs, session policies, `sts:AssumeRole` chains, and KMS key policies are not read. All of them either reduce who can send or belong to the credentials of a different stage.
+- When a role that no component assumes can send, the check leaves only a `// note:` (someone outside the state, such as CI, assumes it).
+- For paths where a service sends, only SNS subscriptions are read. S3 event notifications, EventBridge rules, Lambda asynchronous invocation destinations, and queue dead-letter queues (redrive) are not read. This is a limit on the side that under-reaches. A `"*"` with an `aws:SourceArn` condition does not count as a sender, whether or not the resource it names is in the state. Paths that send from that resource fall under this limit.
+- A disabled event source mapping (`enabled` is false) does not count as a receiver and leaves a `// note:`. This is the same as C2 not making a role from a disabled load balancer.
 
-### S3b の生成
+### S3b generation
 
-| state | 生成 |
+| state | Generation |
 |---|---|
-| `aws_sqs_queue`、`aws_sns_topic` | `Component`。`type` は `"queue"` と `"topic"`、`in` は ARN のリージョン。`senders` (名前の順) か `sendersAll: true`、`deliversTo`、トピックの受け手なら `fulfils`、`terraform` の順に書く |
-| 受け手のあるチャネル | 受け手のロール `<チャネルの名前>Readers` (`label` は `"<アドレス> (readers)"`、`needs: 1`、`terraform` なし)。C2 のゾーンの `Edge` と同じ形。チャネルの `deliversTo` はこのロール 1 つ、受け手は `fulfils` で入る |
-| 受け手のないキュー | `deliversTo: []` と `// note:` |
-| `aws_lambda_function` | 組み込みの `Lambda`。`in` は ARN のリージョン。`vpc_config` があれば、`attaches` にそのサブネット (並びのまま)、`guardedBy` にそのグループ (名前の順) |
-| 別のアカウント | `const Account<ID>: Component = { label: "arn:aws:iam::<ID>:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }`。S2a の外部の発信元と同じ形 |
-| `aws_iam_*`、`aws_sqs_queue_policy`、`aws_sns_topic_policy`、`aws_sns_topic_subscription`、`aws_lambda_event_source_mapping` | 宣言にはせず、上の読みに使う。`// not modeled:` から外す |
+| `aws_sqs_queue`, `aws_sns_topic` | `Component`. `type` is `"queue"` or `"topic"`. `in` is the region of the ARN. Write, in order, `senders` (name order) or `sendersAll: true`, `deliversTo`, `fulfils` if it is a topic's receiver, and `terraform` |
+| A channel with receivers | A receiver role `<チャネルの名前>Readers` (`label` is `"<address> (readers)"`, `needs: 1`, no `terraform`). Same shape as the zone's `Edge` in C2. The channel's `deliversTo` is this one role, and the receivers join it through `fulfils` |
+| A queue with no receiver | `deliversTo: []` and a `// note:` |
+| `aws_lambda_function` | The built-in `Lambda`. `in` is the region of the ARN. If there is a `vpc_config`, `attaches` has its subnets (in the given order) and `guardedBy` has its groups (name order) |
+| Another account | `const Account<ID>: Component = { label: "arn:aws:iam::<ID>:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }`. Same shape as S2a's external source |
+| `aws_iam_*`, `aws_sqs_queue_policy`, `aws_sns_topic_policy`, `aws_sns_topic_subscription`, `aws_lambda_event_source_mapping` | Not made into declarations. Used for the readings above. Removed from `// not modeled:` |
 
-**ほかに何もない state:** キュー、トピック、関数、IAM だけの state でも書けるよう、S3b は次を書きます。
+**A state with nothing else:** so that a state with only queues, topics, functions, and IAM can be written, S3b writes the following.
 
-- チャネルと関数の ARN のリージョンを、ほかのリージョンと同じく宣言します (`const ApNortheast1: Region = { label: "ap-northeast-1" }`)。
-- 別のアカウントの部品があれば、`Internet` を宣言します (S2c の規則と同じ。インターネットに付く部品がなくても書く)。
-- 関数があれば、`aws` の import に `Lambda` を足します。import の行がなければ、`import { Lambda } from "aws"` を書きます。
-- `vpc_config` のサブネットが state にないときは、`attaches` から除き、既存の参照の `// note:` (`vpc_config.subnet_ids <ID> is not in the state`) を残します。グループが 1 つでも state にないときは、S2a と同じく `guardedBy` を書かず、S2a の文の `// note:` を残します。
+- It declares the regions of the channel and function ARNs like any other region (`const ApNortheast1: Region = { label: "ap-northeast-1" }`).
+- If there is a component of another account, it declares `Internet` (same as the S2c rule; it is written even if no component attaches to the internet).
+- If there are functions, it adds `Lambda` to the `aws` import. If there is no import line, it writes `import { Lambda } from "aws"`.
+- When a `vpc_config` subnet is not in the state, it drops the subnet from `attaches` and leaves the existing reference `// note:` (`vpc_config.subnet_ids <ID> is not in the state`). When even one group is not in the state, as in S2a it writes no `guardedBy` and leaves the S2a sentence as a `// note:`.
 
-**並び:** チャネル (state の順)、受け手のロール (チャネルの順)、関数 (state の順)、別のアカウント (ID の順) を、ほかの宣言のあとに書きます。S3b の `// note:` は、ほかの `// note:` のあと、`// not modeled:` の前に、名指すリソースの state の順に並べ、別のアカウントのメモを最後にします。
+**Order:** after the other declarations, write channels (state order), receiver roles (channel order), functions (state order), and other accounts (ID order). S3b `// note:` lines go after the other `// note:` lines and before `// not modeled:`, in the state order of the resources they name, with notes for other accounts last.
 
-**メモの文:** [q_import.py](../prototype/terraform/q_import.py) の文のとおりです。
+**Note sentences:** they are as in [q_import.py](../prototype/terraform/q_import.py).
 
-### S3a への追加
+### Additions to S3a
 
-<!-- constrained-by #s3a-で解釈した点 -->
+<!-- constrained-by #points-interpreted-in-s3a -->
 
-S3a は、標的のメンバーがどれも網に付かず (`attaches` が空)、チャネルでもないとき、`not decided (the target attaches to no network)` にします。S3b では、VPC の外の Lambda がこれに当たります。網に付かず、メッセージでだけ届く部品です。
+S3a gives `not decided (the target attaches to no network)` when no member of the target attaches to a network (`attaches` is empty) and the target is not a channel. In S3b, a Lambda outside a VPC meets this. It attaches to no network and is reached only by messages.
 
-そこで、標的のメンバーが**どれかのチャネルの `deliversTo` のロールのメンバー**であるときも、この理由で `not decided` にしません。配られた受け手は乗っ取れるので、判定できます。試作の `compromise_proto.py` はこの `not decided` を持たない (Rust の解釈) ので、試作の変更はありません。
+So when a member of the target is **a member of a role in the `deliversTo` of some channel**, the check also does not give `not decided` for this reason. A receiver that messages are delivered to can be taken over, so the check can decide. The prototype `compromise_proto.py` has no such `not decided` (the Rust interpretation), so the prototype does not change.
 
-一時的に当てて確かめました。`scripts/snap.sh` の既存の 1228 個の出力は 1 バイトも変わらず、全テストが通ります。変わるのは、[S3b の例](#s3b-の例) の網に付かない 5 つの関数の判定だけです。
+I checked this by applying it temporarily. The existing 1228 outputs of `scripts/snap.sh` do not change by even one byte, and all tests pass. Only the verdicts of the five functions that attach to no network in the [S3b example](#s3b-example) change.
 
-### S3b の食い違いの検査
+### S3b drift check
 
-<!-- constrained-by #食い違いの検査 -->
+<!-- constrained-by #drift-check -->
 
-S2a と同じく、モデルが `resistsCompromise` を 1 つでも持つときだけ比べます。
+As in S2a, the check compares only when the model has at least one `resistsCompromise`.
 
-- チャネルの `senders` と `sendersAll`。部品は `terraform` のアドレス、別のアカウントは `label` で比べます。
-- チャネルの `deliversTo` は、受け手のロールのメンバーのアドレスの集合で比べます。受け手のロール自身と、メンバーの `fulfils` は別に比べません。1 つの書き換えに診断を 1 つにするためです。
-- 関数の `attaches` と `guardedBy` は、インスタンスと同じく既存の比べ方で比べます。
-- state にない部品 (それ自身が `DriftMissing`) は、`senders` と受け手から除いて比べます (S2c と同じ)。
+- `senders` and `sendersAll` of channels. Components are compared by `terraform` address, and other accounts by `label`.
+- `deliversTo` of a channel is compared as the set of addresses of the receiver role's members. The receiver role itself and the members' `fulfils` are not compared separately, so one change gives one diagnostic.
+- `attaches` and `guardedBy` of functions are compared with the existing comparison used for instances.
+- Components not in the state (already `DriftMissing` themselves) are dropped from `senders` and receivers before comparing (same as S2c).
 
-[qsecure.tfstate.json](../prototype/terraform/qsecure.tfstate.json) と、[S3b の例](#s3b-の例) のモデルで確かめる表です。
+This table is checked with [qsecure.tfstate.json](../prototype/terraform/qsecure.tfstate.json) and the model of the [S3b example](#s3b-example).
 
-| state の書き換え | 診断 |
+| State change | Diagnostic |
 |---|---|
-| `aws_iam_role_policy.app_send` を消し、ロールの `inline_policy` からも消す | `DriftMismatch` 1 つ (`SqsQueueJobs` の `senders`) |
-| `aws_instance.app["a"]` の `iam_instance_profile` を空にする | `DriftMismatch` 1 つ (`SqsQueueJobs` の `senders`) |
-| `aws_sqs_queue_policy.open` を消し、キューの `policy` を空にする | `DriftMismatch` 1 つ (`SqsQueueOpen` の `sendersAll`) |
-| `aws_lambda_event_source_mapping.worker_jobs` を消す | `DriftMismatch` 1 つ (`SqsQueueJobs` の `deliversTo`) |
-| トピック `orders` からキュー `jobs` へのサブスクリプションを足す | `DriftMismatch` 1 つ (`SnsTopicOrders` の `deliversTo`) |
-| `aws_lambda_function.worker` を消す | `DriftMissing` 1 つ。`jobs` の受け手と `results` の `senders` は、それを除いて比べる |
-| モデルから `resistsCompromise` を除き、上のどれかをする | 消したリソースの `DriftMissing` のほかは診断なし |
+| Delete `aws_iam_role_policy.app_send` and also remove it from the role's `inline_policy` | One `DriftMismatch` (`senders` of `SqsQueueJobs`) |
+| Empty the `iam_instance_profile` of `aws_instance.app["a"]` | One `DriftMismatch` (`senders` of `SqsQueueJobs`) |
+| Delete `aws_sqs_queue_policy.open` and empty the queue's `policy` | One `DriftMismatch` (`sendersAll` of `SqsQueueOpen`) |
+| Delete `aws_lambda_event_source_mapping.worker_jobs` | One `DriftMismatch` (`deliversTo` of `SqsQueueJobs`) |
+| Add a subscription from topic `orders` to queue `jobs` | One `DriftMismatch` (`deliversTo` of `SnsTopicOrders`) |
+| Delete `aws_lambda_function.worker` | One `DriftMissing`. The receivers of `jobs` and the `senders` of `results` are compared without it |
+| Remove `resistsCompromise` from the model and make any of the above | No diagnostic except `DriftMissing` for a deleted resource |
 
-この表の診断の数は、実装で確かめました。テストは `crates/infracle-cli/tests/terraform_qsecure.rs` の `every_row_of_the_drift_table_gives_one_finding` と `without_resists_compromise_only_a_removed_resource_is_found` です。
+The implementation checked the diagnostic counts in this table. The tests are `every_row_of_the_drift_table_gives_one_finding` and `without_resists_compromise_only_a_removed_resource_is_found` in `crates/infracle-cli/tests/terraform_qsecure.rs`.
 
-### S3b の例
+### S3b example
 
-[qsecure.tf](../prototype/terraform/qsecure.tf) は、[secure.tf](../prototype/terraform/secure.tf) の横に、キュー 6 つ、トピック 1 つ、関数 6 つと IAM を足した構成です。provider (aws 6.75.0) で認証なしに取った本物の `plan` を、[make_qsecure_state.py](../prototype/terraform/make_qsecure_state.py) が apply と refresh の後の state ([qsecure.tfstate.json](../prototype/terraform/qsecure.tfstate.json)) にし、`secure` の state とつなぎます。新しいリソースの ARN は、ポリシーの `Resource` と照らせるよう本物の形 (アカウント `111122223333`) です。`secure` の state は、app、batch、reports の 3 つのインスタンスにインスタンスプロファイルを付けることだけを変えました。ネットワークは変わりません。
+[qsecure.tf](../prototype/terraform/qsecure.tf) adds six queues, one topic, six functions, and IAM next to [secure.tf](../prototype/terraform/secure.tf). [make_qsecure_state.py](../prototype/terraform/make_qsecure_state.py) turns a real unauthenticated `plan` taken with the provider (aws 6.75.0) into the state after apply and refresh ([qsecure.tfstate.json](../prototype/terraform/qsecure.tfstate.json)) and joins it to the `secure` state. The ARNs of the new resources have the real form (account `111122223333`) so they can be matched against policy `Resource`. The only change to the `secure` state is to attach instance profiles to three instances: app, batch, and reports. The network does not change.
 
-- **ALB → app → `jobs` → `worker`:** app のロールが `jobs` に送れ、VPC の中の `worker` が読みます。`worker` は `sqs:Send*` で `result*` に送れます。
-- **パートナー → batch → `orders` → `audit`、`notifier`、https:** batch のロールは顧客管理のポリシーで `orders` に発行できます。`audit` のポリシーは `"*"` に `aws:SourceArn` の条件を付けたもの、`notifier` は VPC の外の関数で `results` に送れます。
-- **reports:** `sqs:*` を `*` に許し、`jobs` への送信だけを `Deny` します。
-- **`open`:** 条件のない `{"AWS": "*"}`。読み手は `intake`。
-- **`partner_in`:** 別のアカウント `444455556666` の root が送れます。読み手は `partner_sync`。
-- **`orphan`:** ポリシーも受け手もありません。
-- **`reporter`:** 表にない管理ポリシー (`CloudWatchLambdaInsightsExecutionRolePolicy`) を付けています。
-- **`ci`:** どの部品も引き受けないロールで、`AmazonSQSFullAccess` と `orders` への発行を持ちます。
+- **ALB → app → `jobs` → `worker`:** the app role can send to `jobs`, and `worker` inside the VPC reads it. `worker` can send to `result*` with `sqs:Send*`.
+- **Partner → batch → `orders` → `audit`, `notifier`, https:** the batch role can publish to `orders` through a customer managed policy. The `audit` policy is `"*"` with an `aws:SourceArn` condition. `notifier` is a function outside the VPC and can send to `results`.
+- **reports:** allows `sqs:*` on `*`, and has a `Deny` only on sending to `jobs`.
+- **`open`:** `{"AWS": "*"}` with no condition. The reader is `intake`.
+- **`partner_in`:** the root of another account `444455556666` can send. The reader is `partner_sync`.
+- **`orphan`:** no policy and no receiver.
+- **`reporter`:** has a managed policy not in the table (`CloudWatchLambdaInsightsExecutionRolePolicy`).
+- **`ci`:** a role that no component assumes. It has `AmazonSQSFullAccess` and publish to `orders`.
 
-期待する出力は [qsecure.expected.infra](../prototype/terraform/qsecure.expected.infra) です。生成する部分は次のとおりです (一部)。
+The expected output is [qsecure.expected.infra](../prototype/terraform/qsecure.expected.infra). The generated part is as follows (excerpt).
 
 ```text
 const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }
@@ -792,151 +792,150 @@ const LambdaFunctionNotifier: Lambda = { label: "aws_lambda_function.notifier", 
 const Account444455556666: Component = { label: "arn:aws:iam::444455556666:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }
 ```
 
-[qsecure.intent.infra](../prototype/terraform/qsecure.intent.infra) は、`secure` の 3 つの検査と、関数とキューへの 7 つの検査を持ちます。期待する出力を、[S3a への追加](#s3a-への追加) を一時的に当てた `infracle compromise` (`1fabc35`) に通した答えです。比べるために、次の 4 つも通しました。
+[qsecure.intent.infra](../prototype/terraform/qsecure.intent.infra) has the three checks from `secure` and seven checks on functions and queues. These are the answers from passing the expected output through `infracle compromise` (`1fabc35`) with the [additions to S3a](#additions-to-s3a) applied temporarily. For comparison, I also ran these four.
 
-- S3a のままの `compromise` (追加を当てない)
-- 管理ポリシーの表を持たず、AWS 管理ポリシーをすべて「すべての送信を許す」と読んだもの
-- `"*"` の条件を読まず、どれも `sendersAll` と読んだもの
-- IAM の `sqs:ReceiveMessage` を持つ部品も受け手と読んだもの
+- `compromise` at S3a as is (additions not applied)
+- A version with no managed-policy table, reading every AWS managed policy as "allows every send"
+- A version that does not read conditions on `"*"` and reads all of them as `sendersAll`
+- A version that also reads components with IAM `sqs:ReceiveMessage` as receivers
 
-集合は大きさ 2 以下のものを書き、残りは数だけ書きます。`App` は `InstanceAppA` か `InstanceAppC` のどちらか、`Partner` は `External198_51_100_0_24`、ほかは宣言の名前の `Instance` と `LambdaFunction` を除いたものです。最後の列は、表の `AWSLambdaSQSQueueExecutionRole` に受信の文を足し、受け手になるインスタンスの行にも `fulfils` を書いて取りました。S3b の列の多くの集合に `Reporter` が入るのは、`reporter` に表にない管理ポリシーを付けたため (すべての送信を許すと読む) です。
+Sets of size 2 or less are written out, and the rest are given as counts only. `App` is either `InstanceAppA` or `InstanceAppC`, `Partner` is `External198_51_100_0_24`, and the others are declaration names without `Instance` and `LambdaFunction`. The last column adds a receive statement to the table's `AWSLambdaSQSQueueExecutionRole` and also writes `fulfils` on the rows of instances that become receivers. `Reporter` is in many sets of the S3b column because `reporter` has a managed policy not in the table (read as allowing every send).
 
-| 検査 | S3b | S3a のまま | 管理ポリシーの表なし | `"*"` の条件を読まない | 受信の権限も受け手と読む |
+| Check | S3b | S3a as is | No managed-policy table | Do not read conditions on `"*"` | Also read receive permission as a receiver |
 |---|---|---|---|---|---|
-| `DbInstanceOrders, 1` | unmet {App} | 同じ | 同じ | 同じ | unmet {App}、{Reports} |
-| `DbInstanceOrders, 1` `.from(Cidr192_168_0_0_16)` | met | 同じ | 同じ | 同じ | unmet {Reports}、{App, Worker} |
-| `InstanceBatch, 1` | unmet {Partner} | 同じ | 同じ | 同じ | 同じ |
-| `LambdaFunctionWorker, 1` | unmet {App} | 同じ | 同じ | unmet {App} と {Notifier, Reporter} | unmet {} |
-| `LambdaFunctionReporter, 1` | met {App, Reports}、{App, Worker} ほか大きさ 3 が 2 つ | not decided | S3b と同じ | unmet {Notifier} | unmet {} |
-| `LambdaFunctionAuditor, 1` | met {Partner, Batch}、{App, Reports} ほか 2 つ | not decided | met、大きさ 2 に {App, Worker} が加わる | unmet {} | unmet {Reports}、{Reporter}、{Partner, Batch} |
-| `LambdaFunctionNotifier, 1` | met {Partner, Batch} ほか大きさ 3 が 4 つ | not decided | met、{App, Worker} が加わる | unmet {} | unmet {Reporter}、{Partner, Batch} |
+| `DbInstanceOrders, 1` | unmet {App} | Same | Same | Same | unmet {App}, {Reports} |
+| `DbInstanceOrders, 1` `.from(Cidr192_168_0_0_16)` | met | Same | Same | Same | unmet {Reports}, {App, Worker} |
+| `InstanceBatch, 1` | unmet {Partner} | Same | Same | Same | Same |
+| `LambdaFunctionWorker, 1` | unmet {App} | Same | Same | unmet {App} and {Notifier, Reporter} | unmet {} |
+| `LambdaFunctionReporter, 1` | met {App, Reports}, {App, Worker}, and two of size 3 | not decided | Same as S3b | unmet {Notifier} | unmet {} |
+| `LambdaFunctionAuditor, 1` | met {Partner, Batch}, {App, Reports}, and two more | not decided | met, with {App, Worker} added at size 2 | unmet {} | unmet {Reports}, {Reporter}, {Partner, Batch} |
+| `LambdaFunctionNotifier, 1` | met {Partner, Batch} and four of size 3 | not decided | met, with {App, Worker} added | unmet {} | unmet {Reporter}, {Partner, Batch} |
 | `LambdaFunctionIntake, 0` | unmet {} | not decided | unmet {} | unmet {} | unmet {} |
-| `LambdaFunctionPartnerSync, 0` | met {Account444455556666} ほか 5 つ | not decided | met、{App, Worker} が加わる | met、{Notifier, Reporter} が加わる | met {Account444455556666}、{Reports}、{Reporter} |
-| `SqsQueueOrphan, 1` | not decided | not decided | not decided | not decided | unmet {Reports}、{Reporter} |
+| `LambdaFunctionPartnerSync, 0` | met {Account444455556666} and five more | not decided | met, with {App, Worker} added | met, with {Notifier, Reporter} added | met {Account444455556666}, {Reports}, {Reporter} |
+| `SqsQueueOrphan, 1` | not decided | not decided | not decided | not decided | unmet {Reports}, {Reporter} |
 
-- **API を 1 台乗っ取れば、worker の関数に届きます。** worker は受信の規則を何も持ちませんが、`jobs` から配られます。S2a までの生成は関数もキューも書かない (`// not modeled:`) ので、この道は見えませんでした。
-- **誰でも入れられる `open` の読み手には、何も乗っ取らずに届きます** (`{}`)。オンプレミスからの検査が `met` になるのも、このキューのためです。S2a のサンプルでは、起点からどの部品にも接続できないので `not decided (the origin reaches no component)` でした。S3a の規則では、起点から入れられるチャネルがあれば判定します。
-- **別のアカウントの 1 つを乗っ取れば、`partner_sync` に届きます** ({Account444455556666})。
-- **網に付かない関数を足場にする道も数えます。** パートナーと batch を乗っ取ると、トピックから `notifier` に配られ、`notifier` を乗っ取れば `results` に送れて `reporter` に届きます ({Partner, Batch, Notifier})。[S3a への追加](#s3a-への追加) がなければ、網に付かない 5 つの関数は判定されません。
-- **表のない読みと条件を読まない読みは、答えを広げすぎます。** 表がなければ、`worker` の実行ロールの管理ポリシーのために、`worker` がすべてのチャネルに送れることになります。条件を読まなければ、トピックの既定のポリシーと `audit` のポリシーが `sendersAll` になり、`notifier` と `auditor` に何も乗っ取らずに届くと答えます。受信の権限を受け手と読めば、実行ロールの管理ポリシーのために `worker` と `reporter` がすべてのキューの受け手になり、誰でも入れられる `open` から `{}` で届くと答えます。`sqs:*` を持つ `reports` も受け手になり、注文 DB に `reports` 1 台で届くと答えます。どれも、state の実際の構成にない道です。
-- 警告は、`InstanceMetrics` の `OrphanComponent` と `Unguarded`、`External198_51_100_0_24` と `Account444455556666` の `Unguarded` です。
+- **Taking over one API machine reaches the worker function.** `worker` has no inbound rules, but `jobs` delivers to it. Generation up to S2a writes no functions or queues (`// not modeled:`), so this path was invisible.
+- **The reader of `open`, which anyone can put messages into, is reachable without taking anything over** (`{}`). The check from on-premises becomes `met` because of this queue. In the S2a sample, the origin could connect to no component, so the result was `not decided (the origin reaches no component)`. Under the S3a rules, the check decides if the origin can put into some channel.
+- **Taking over one component of another account reaches `partner_sync`** ({Account444455556666}).
+- **Paths that use a function attached to no network as a foothold are also counted.** Taking over the partner and batch delivers from the topic to `notifier`. Taking over `notifier` lets it send to `results`, which reaches `reporter` ({Partner, Batch, Notifier}). Without the [additions to S3a](#additions-to-s3a), the five functions attached to no network are not decided.
+- **The reading with no table and the reading that ignores conditions over-widen the answer.** Without the table, `worker` could send to every channel because of the managed policy on its execution role. Without reading conditions, the topic's default policy and the `audit` policy become `sendersAll`, and the check would answer that `notifier` and `auditor` are reachable without taking anything over. If receive permission counted as a receiver, `worker` and `reporter` would become receivers of every queue because of their execution role's managed policy, and the check would answer that `{}` reaches `open`, which anyone can put into. `reports`, which has `sqs:*`, would also become a receiver, and the check would answer that taking over `reports` alone reaches the orders DB. None of these paths exists in the state's real configuration.
+- The warnings are `OrphanComponent` and `Unguarded` for `InstanceMetrics`, and `Unguarded` for `External198_51_100_0_24` and `Account444455556666`.
 
-**既存の出力:** 既存の state にはキュー、トピック、Lambda、IAM のリソースが 1 つもないので、生成の出力は変わりません。S3a への追加も、既存の出力を変えません ([S3a への追加](#s3a-への追加))。
+**Existing output:** the existing states have no queue, topic, Lambda, or IAM resources, so generation output does not change. The additions to S3a do not change existing output either ([additions to S3a](#additions-to-s3a)).
 
-## S3c: GCP からの生成
+## S3c: generation from GCP
 
-<!-- constrained-by #s3-メッセージを通る道 -->
-<!-- constrained-by #s3b-aws-からの生成 -->
-<!-- constrained-by #s2b-gcp-からの生成 -->
+<!-- constrained-by #s3-paths-through-messages -->
+<!-- constrained-by #s3b-generation-from-aws -->
+<!-- constrained-by #s2b-generation-from-gcp -->
+`infracle import terraform` writes Pub/Sub topics, Cloud Run services, Cloud Run functions (`google_cloudfunctions2_function`), and the IAM grants that decide which components may publish, in the S3 language. It adds nothing to the language or to the S3a computation. Services and functions that attach to no network are decided by the [additions to S3a](#additions-to-s3a) made in S3b. As in S2a, `infracle drift` compares only for models that have `resistsCompromise`.
 
-`infracle import terraform` は、Pub/Sub のトピック、Cloud Run のサービス、Cloud Run functions (`google_cloudfunctions2_function`) と、発行してよい部品を決める IAM の付与を、S3 の言語で書きます。言語にも、S3a の計算にも、何も足しません。網に付かないサービスと関数は、S3b で足した [S3a への追加](#s3a-への追加) で判定されます。`infracle drift` は、S2a と同じく `resistsCompromise` を持つモデルについてだけ比べます。
+I checked the generation rules with the prototype [pg_import.py](../prototype/terraform/pg_import.py) and with a state built from a real `plan` ([S3c example](#s3c-example)). The drift check is verified at the implementation stage ([P16](./roadmap.md#p16-generate-queues-and-topics)).
 
-生成の規則は、試作 [pg_import.py](../prototype/terraform/pg_import.py) と、本物の `plan` から作った state で確かめました ([S3c の例](#s3c-の例))。食い違いの検査は、実装の段で確かめます ([P16](./roadmap.md#p16-キューとトピックの生成))。
+### Reading GCP permissions
 
-### GCP の権限の読み方
+<!-- constrained-by #channel-rules -->
 
-<!-- constrained-by #チャネルの規則 -->
+As the S3 rules say, permissions alone decide whether something can be put into a channel. A component can publish when the service account it runs as holds a role that includes publish, on the topic or on its project.
 
-S3 の規則どおり、チャネルに入れられるかは権限だけで決めます。部品が発行できるのは、その部品が動くサービスアカウントが、発行を含むロールを、トピックかそのプロジェクトで持つときです。
+- **The service account a component runs as:** for an instance, the `email` of `service_account`. For a Cloud Run service, `template.service_account`. For a function, `service_config.service_account_email`. A service with no service account specified runs as the Compute Engine default service account ("If you don't specify a service account when the Cloud Run resource is created, Cloud Run uses this service account", [Cloud Run document](https://docs.cloud.google.com/run/docs/securing/service-identity), read on 2026-12-07). Refresh writes that value into the state, so generation reads the state value.
+- **Grants:** the union of the topic's `google_pubsub_topic_iam_member`, `google_pubsub_topic_iam_binding`, and `google_pubsub_topic_iam_policy` (the `bindings` in the `policy_data` JSON), and the project's `google_project_iam_member` and `google_project_iam_binding`. A project grant applies only to topics of that project. A topic or subscription is the same whether written with its short name (`orders`) or its full name (`projects/<P>/topics/orders`). For a short name, the project is the `project` of the resource that wrote it.
+- **Folder and organization grants and IAM deny policies are not read.** They are normally not in the state. Not reading deny policies is a rule that resolves toward reachable.
+- **Conditions (`condition`) are not read.** A conditional grant is read as granted, and leaves a `// note:`. Same as S3b.
 
-- **部品が動くサービスアカウント:** インスタンスは `service_account` の `email`、Cloud Run のサービスは `template.service_account`、関数は `service_config.service_account_email` です。サービスアカウントを指定しないサービスは、Compute Engine の既定のサービスアカウントで動きます (「If you don't specify a service account when the Cloud Run resource is created, Cloud Run uses this service account」、[Cloud Run の文書](https://docs.cloud.google.com/run/docs/securing/service-identity)、2026-12-07 に読んだ)。refresh はその値を state に書くので、生成は state の値を読みます。
-- **付与:** トピックの `google_pubsub_topic_iam_member`、`google_pubsub_topic_iam_binding`、`google_pubsub_topic_iam_policy` (`policy_data` の JSON の `bindings`) と、プロジェクトの `google_project_iam_member`、`google_project_iam_binding` の和です。プロジェクトの付与は、そのプロジェクトのトピックだけに効きます。トピックとサブスクリプションは、短い名前 (`orders`) と完全な名前 (`projects/<P>/topics/orders`) のどちらで書かれても同じものと読みます。短い名前のプロジェクトは、その名前を書いたリソースの `project` です。
-- **フォルダと組織の付与、IAM の拒否ポリシーは読みません。** state にないのが普通だからです。拒否ポリシーを読まないのは、届く側に倒す規則です。
-- **条件 (`condition`) は読みません。** 条件付きの付与は、付与したものと読み、`// note:` を残します。S3b と同じです。
+**Roles that include publish:** the Pub/Sub roles page ([IAM roles and permissions: Pub/Sub](https://docs.cloud.google.com/iam/docs/roles-permissions/pubsub), read on 2026-12-07) lists, for each permission, the predefined roles that include it. Generation holds the rows for `pubsub.topics.publish` and `pubsub.subscriptions.consume` in a table in code.
 
-**発行を含むロール:** Pub/Sub のロールのページ ([IAM roles and permissions: Pub/Sub](https://docs.cloud.google.com/iam/docs/roles-permissions/pubsub)、2026-12-07 に読んだ) は、パーミッションごとに、それを含む事前定義のロールを挙げます。生成は、`pubsub.topics.publish` と `pubsub.subscriptions.consume` の行をコードの表に持ちます。
-
-| パーミッション | ロール (サービスエージェントのロールを除く) |
+| Permission | Roles (excluding service agent roles) |
 |---|---|
-| `pubsub.topics.publish` | `roles/admin`、`roles/owner`、`roles/writer`、`roles/editor`、`roles/cloudbuild.builds.builder`、`roles/firebaserules.system`、`roles/pubsub.admin`、`roles/pubsub.editor`、`roles/pubsub.publisher`、`roles/composer.worker`、`roles/iam.dataScientist`、`roles/iam.devOps`、`roles/run.sourceDeveloper`、`roles/storagetransfer.transferAgent` |
-| `pubsub.subscriptions.consume` | `roles/admin`、`roles/owner`、`roles/writer`、`roles/editor`、`roles/pubsub.admin`、`roles/pubsub.editor`、`roles/pubsub.subscriber`、`roles/composer.worker`、`roles/iam.dataScientist`、`roles/iam.devOps`、`roles/run.sourceDeveloper`、`roles/storagetransfer.transferAgent` |
+| `pubsub.topics.publish` | `roles/admin`, `roles/owner`, `roles/writer`, `roles/editor`, `roles/cloudbuild.builds.builder`, `roles/firebaserules.system`, `roles/pubsub.admin`, `roles/pubsub.editor`, `roles/pubsub.publisher`, `roles/composer.worker`, `roles/iam.dataScientist`, `roles/iam.devOps`, `roles/run.sourceDeveloper`, `roles/storagetransfer.transferAgent` |
+| `pubsub.subscriptions.consume` | `roles/admin`, `roles/owner`, `roles/writer`, `roles/editor`, `roles/pubsub.admin`, `roles/pubsub.editor`, `roles/pubsub.subscriber`, `roles/composer.worker`, `roles/iam.dataScientist`, `roles/iam.devOps`, `roles/run.sourceDeveloper`, `roles/storagetransfer.transferAgent` |
 
-- ページの行は、ほかにサービスエージェントのロールを、発行で 36、受信で 16 挙げます。名前が `serviceAgent` か `ServiceAgent` で終わるロールは、どちらも持つと読みます。届く側に倒す規則です。
-- 表にない事前定義のロール (`roles/...`) は、発行も受信もしないと読みます。S3b の「中身の分からない管理ポリシーはすべてを許す」とは逆です。Google は、パーミッションを含むロールの一覧を公開するので、表を完全にできるからです。表にないロールを「発行できる」と読むと、ログやメトリクスを書くだけのロールのために、[S3c の例](#s3c-の例) の送り手が 9 から 25 に増えます。
-- カスタムロール (`google_project_iam_custom_role`) は、state の `permissions` を読みます。state にないカスタムロール (`projects/<P>/roles/...` と `organizations/<O>/roles/...`) は、中身が分からないので、発行も受信もできると読み、`// note:` を残します。
+- The page also lists service agent roles: 36 for publish and 16 for receive. A role whose name ends in `serviceAgent` or `ServiceAgent` is read as having both. This rule resolves toward reachable.
+- A predefined role (`roles/...`) not in the table is read as neither publishing nor receiving. This is the opposite of S3b's "a managed policy with unknown contents allows everything". Google publishes the list of roles that include a permission, so the table can be complete. Reading a role not in the table as "can publish" would raise the senders in the [S3c example](#s3c-example) from 9 to 25, because of roles that only write logs or metrics.
+- For a custom role (`google_project_iam_custom_role`), the check reads `permissions` in the state. A custom role not in the state (`projects/<P>/roles/...` and `organizations/<O>/roles/...`) has unknown contents, so it is read as able to publish and receive, and leaves a `// note:`.
 
-**付与の主体 (`member`):**
+**Grant principals (`member`):**
 
-| 主体 | 読み |
+| Principal | Reading |
 |---|---|
-| `allUsers`、`allAuthenticatedUsers` | `sendersAll: true` |
-| `serviceAccount:<email>` で、state のどれかの部品がそれで動く | その部品のすべてが送り手 |
-| `serviceAccount:` で、Google が管理するもの (`@gcp-sa-<サービス>.iam.gserviceaccount.com` のすべて。サービスエージェント `service-<番号>@` とログのシンクの書き込み用 `p<番号>-<番号>@` を含む。ほかに `@cloudservices.gserviceaccount.com` と `@system.gserviceaccount.com`) | 送り手に数えない。プラットフォーム自身で、dead letter のような配送は受け手の側で読む |
-| `serviceAccount:` で、state のプロジェクトのもの (`@<P>.iam.gserviceaccount.com` で、`<P>` が state のどれかのリソースの `project`。既定の `<番号>-compute@developer.gserviceaccount.com` も、state がプロジェクトの番号を持たないので、こちらに入れる) で、どの部品もそれで動かない | 送り手に数えず、`// note:` を残す (CI など、state の外の誰かが使う)。S3b の「どの部品も引き受けないロール」と同じ |
-| `serviceAccount:` で、別のプロジェクトのもの | 攻撃者が乗っ取れる外部の部品 `Principal<名前>`。S3b の別のアカウントと同じ |
-| `user:`、`group:`、`domain:` | 同じく外部の部品 `Principal<名前>`。人のアカウントも乗っ取れる |
-| ほか (`principal://`、`projectOwner:` など) | 読まず、`// note:` を残す |
+| `allUsers`, `allAuthenticatedUsers` | `sendersAll: true` |
+| `serviceAccount:<email>`, and some component in the state runs as it | All those components are senders |
+| `serviceAccount:` managed by Google (everything of the form `@gcp-sa-<サービス>.iam.gserviceaccount.com`, including service agents `service-<番号>@` and the log sink writer `p<番号>-<番号>@`; also `@cloudservices.gserviceaccount.com` and `@system.gserviceaccount.com`) | Not counted as a sender. It is the platform itself, and deliveries such as dead letter are read on the receiver side |
+| `serviceAccount:` in a project in the state (`@<P>.iam.gserviceaccount.com` where `<P>` is the `project` of some resource in the state; the default `<番号>-compute@developer.gserviceaccount.com` also goes here, because the state has no project number), and no component runs as it | Not counted as a sender, and leaves a `// note:` (someone outside the state, such as CI, uses it). Same as S3b's "a role no component assumes" |
+| `serviceAccount:` in another project | An external component `Principal<名前>` that the attacker can take over. Same as S3b's other account |
+| `user:`, `group:`, `domain:` | Also an external component `Principal<名前>`. A person's account can be taken over too |
+| Others (`principal://`, `projectOwner:`, and so on) | Not read, and leaves a `// note:` |
 
-外部の主体は `member` の文字列ごとに 1 つです。名前は、`@` の前と、`@` の後の最初のラベルを、それぞれ語の頭を大文字にしてつなげたものです (`user:ops@example.com` は `PrincipalOpsExample`)。`user:ops@example.com` と `group:ops@example.com` のように名前が重なるときは、`member` の順に、2 つ目から `2`、`3` を付けます。`sendersAll` のトピックだけが挙げる主体は、部品を作りません (S3b の別のアカウントと同じ)。
+An external principal is created once per `member` string. Its name joins the part before `@` and the first label after `@`, each with the first letter of each word capitalized (`user:ops@example.com` becomes `PrincipalOpsExample`). If names collide, as with `user:ops@example.com` and `group:ops@example.com`, add `2`, `3` from the second one on, in `member` order. A principal that appears only on a `sendersAll` topic creates no component (same as S3b's other account).
 
-### GCP の受け手
+### GCP receivers
 
-<!-- constrained-by #チャネルの規則 -->
+<!-- constrained-by #channel-rules -->
 
-トピックの受け手は、そのサブスクリプションが配る先と、トピックを名指すイベントトリガーの関数です。
+The receivers of a topic are the targets its subscriptions deliver to, and the functions whose event trigger names the topic.
 
-- **push のサブスクリプション:** `push_config.push_endpoint` が、Cloud Run のサービスの `uri` か `urls`、または関数の `url` か `service_config.uri` と同じか、その下のパスなら、そのサービスか関数が受け手です。state のどれでもなければ、`// note:` だけを残します。
-- **pull のサブスクリプション:** そのサブスクリプション自身への付与で、受信を含むロール (上の表) を持つサービスアカウントで動く部品が受け手です。GCP には、AWS のイベントソースマッピングに当たる「誰が取りに行くか」のリソースがないので、サブスクリプションごとの付与をその代わりに読みます。プロジェクトの付与は読みません。プロジェクトの受信の権限を持つ部品が、すべての pull のサブスクリプションの受け手になり、state の実際の構成にない道を答えるからです ([S3c の例](#s3c-の例) の「プロジェクトの受信の権限も読む」)。受け手のない pull のサブスクリプションは、`// note:` を残します。
-- **BigQuery と Cloud Storage へのサブスクリプション:** state の外に配るので、`// note:` だけを残します。
-- **dead letter:** `dead_letter_policy.dead_letter_topic` のトピックも、元のトピックの受け手です。配れなかったメッセージを Pub/Sub がそこへ送るので、攻撃者はわざと配れないメッセージで、dead letter のトピックの受け手に届けられます。
-- **イベントトリガー:** `event_trigger.pubsub_topic` がトピックを名指す関数は、そのトピックの受け手です。トリガーが作るサブスクリプションは state にありません。
+- **Push subscriptions:** if `push_config.push_endpoint` equals the `uri` or `urls` of a Cloud Run service, or the `url` or `service_config.uri` of a function, or is a path under it, that service or function is the receiver. If it is none of those in the state, leave only a `// note:`.
+- **Pull subscriptions:** the receivers are the components that run as a service account holding a role that includes receive (the table above) in a grant on the subscription itself. GCP has no resource like AWS's event source mapping that says who fetches, so the check reads the per-subscription grant in its place. Project grants are not read. A component with project-level receive permission would become a receiver of every pull subscription, and the check would answer with paths the state's real configuration does not have (see "also read project receive permission" in the [S3c example](#s3c-example)). For a pull subscription with no receiver, leave a `// note:`.
+- **Subscriptions to BigQuery and Cloud Storage:** they deliver outside the state, so leave only a `// note:`.
+- **Dead letter:** the topic in `dead_letter_policy.dead_letter_topic` is also a receiver of the original topic. Pub/Sub forwards undeliverable messages there, so an attacker can reach the receivers of the dead letter topic with messages made to be undeliverable.
+- **Event triggers:** a function whose `event_trigger.pubsub_topic` names the topic is a receiver of that topic. The subscription the trigger creates is not in the state.
 
-**サブスクリプションはトピックに畳みます。** サブスクリプションには誰も直接発行できないので、トピックとサブスクリプションの 2 段を書いても、判定は変わりません。2 段にすると、受け手のない pull のサブスクリプションもチャネルとして数えられ、受け手のないトピックが判定される (実際の道を表さない `met`) からです。トピックの `deliversTo` は、すべてのサブスクリプションの受け手を 1 つのロールに集めたものです。
+**Subscriptions fold into the topic.** No one can publish directly to a subscription, so writing two levels, topic and subscription, does not change the verdict. With two levels, a pull subscription with no receiver would count as a channel, and a topic with no receiver would get a verdict (a `met` that does not reflect a real path). The topic's `deliversTo` collects the receivers of all subscriptions into one role.
 
-**受け手のないトピック:** `deliversTo: []` と `// note:` を書きます。S3b の受け手のないキューと同じく、標的にすると `not decided` です。
+**A topic with no receiver:** write `deliversTo: []` and a `// note:`. As with S3b's queue with no receiver, the verdict as a target is `not decided`.
 
-**Cloud Run のサービスと関数は、網に付きません。** 要求は Google のフロントエンドを通って届き、VPC のアドレスでは受けません。`vpc_access` と `direct_vpc_network_interface` は外向きの通信のためなので、`attaches` に書きません。`ingress` が `INGRESS_TRAFFIC_ALL` (関数は `ingress_settings` が `ALLOW_ALL`) のときは、インターネットから呼べることを `// note:` に残します。その道 (呼び出しの IAM、`roles/run.invoker`) は S3c では読みません。
+**Cloud Run services and functions attach to no network.** Requests arrive through Google's frontend, not at a VPC address. `vpc_access` and `direct_vpc_network_interface` are for outbound traffic, so they are not written in `attaches`. When `ingress` is `INGRESS_TRAFFIC_ALL` (for a function, `ingress_settings` is `ALLOW_ALL`), leave a `// note:` that it can be called from the internet. S3c does not read that path (invoke IAM, `roles/run.invoker`).
 
-### S3c の生成
+### S3c generation
 
-| state | 生成 |
+| state | Generation |
 |---|---|
-| `google_pubsub_topic` | `Component`。`type: "topic"`、`scope: "global"` (トピックはリージョンを持たない)。`senders` (名前の順) か `sendersAll: true`、`deliversTo`、dead letter の受け手なら `fulfils`、`terraform` の順に書く |
-| 受け手のあるトピック | 受け手のロール `<トピックの名前>Readers` (`label` は `"<アドレス> (readers)"`、`needs: 1`)。S3b と同じ形 |
-| `google_cloud_run_v2_service` | 組み込みの `CloudRun`。`in` は `location` のリージョン、受け手なら `fulfils` |
-| `google_cloudfunctions2_function` | 組み込みの `CloudFunctions`。同じ |
-| 受け手のインスタンス | 既存の宣言の `fulfils` の後に、受け手のロールを足す |
-| 別のプロジェクトのサービスアカウント、人 | `const Principal<名前>: Component = { label: "<member>", type: "external", scope: "external", attaches: [Internet], compromisable: true }` |
-| `google_pubsub_subscription`、`google_pubsub_*_iam_*`、`google_project_iam_*`、`google_service_account` | 宣言にはせず、上の読みに使う。`// not modeled:` から外す |
+| `google_pubsub_topic` | `Component`. `type: "topic"`, `scope: "global"` (a topic has no region). Write, in order, `senders` (name order) or `sendersAll: true`, `deliversTo`, `fulfils` if it is a dead letter receiver, and `terraform` |
+| A topic with receivers | A receiver role `<トピックの名前>Readers` (`label` is `"<address> (readers)"`, `needs: 1`). Same shape as S3b |
+| `google_cloud_run_v2_service` | The built-in `CloudRun`. `in` is the region of `location`. `fulfils` if it is a receiver |
+| `google_cloudfunctions2_function` | The built-in `CloudFunctions`. Same |
+| An instance that is a receiver | Add the receiver role after the `fulfils` of its existing declaration |
+| A service account of another project, a person | `const Principal<名前>: Component = { label: "<member>", type: "external", scope: "external", attaches: [Internet], compromisable: true }` |
+| `google_pubsub_subscription`, `google_pubsub_*_iam_*`, `google_project_iam_*`, `google_service_account` | Not made into declarations. Used for the readings above. Removed from `// not modeled:` |
 
-**並び:** トピック (state の順)、受け手のロール (トピックの順)、Cloud Run のサービスと関数 (state の順)、外部の主体 (名前の順) を、ほかの宣言のあとに書きます。`// note:` は、ほかの `// note:` のあと、`// not modeled:` の前に、名指すリソースの state の順に並べ、外部の主体のメモを最後にします。`gcp` の import に `CloudRun` と `CloudFunctions` を足し、`location` のリージョンがなければ宣言します。外部の主体があれば `Internet` を宣言します (S3b と同じ)。
+**Order:** after the other declarations, write topics (state order), receiver roles (topic order), Cloud Run services and functions (state order), and external principals (name order). `// note:` lines go after the other `// note:` lines and before `// not modeled:`, in the state order of the resources they name, with notes for external principals last. Add `CloudRun` and `CloudFunctions` to the `gcp` import, and declare the region of `location` if it is missing. If there is an external principal, declare `Internet` (same as S3b).
 
-**メモの文:** [pg_import.py](../prototype/terraform/pg_import.py) の文のとおりです。
+**Note sentences:** they are as in [pg_import.py](../prototype/terraform/pg_import.py).
 
-### S3c の食い違いの検査
+### S3c drift check
 
-<!-- constrained-by #s3b-の食い違いの検査 -->
+<!-- constrained-by #s3b-drift-check -->
 
-S3b と同じ比べ方です。トピックの `senders`、`sendersAll`、`deliversTo` (受け手のアドレスの集合) を比べ、外部の主体は `label` で比べます。Cloud Run のサービスと関数は、既存の比べ方 (`in`) で比べます。
+The comparison is the same as S3b. It compares a topic's `senders`, `sendersAll`, and `deliversTo` (the set of receiver addresses), and compares external principals by `label`. It compares Cloud Run services and functions with the existing comparison (`in`).
 
-[pgsecure.tfstate.json](../prototype/terraform/pgsecure.tfstate.json) と、[S3c の例](#s3c-の例) のモデルで確かめる表です。この表の診断の数は、実装で確かめました。テストは `crates/infracle-cli/tests/terraform_pgsecure.rs` の `every_row_of_the_drift_table_gives_one_finding` と `without_resists_compromise_only_a_removed_resource_is_found` です。
+This table is checked with [pgsecure.tfstate.json](../prototype/terraform/pgsecure.tfstate.json) and the model of the [S3c example](#s3c-example). The implementation checked the diagnostic counts in this table. The tests are `every_row_of_the_drift_table_gives_one_finding` and `without_resists_compromise_only_a_removed_resource_is_found` in `crates/infracle-cli/tests/terraform_pgsecure.rs`.
 
-| state の書き換え | 診断 |
+| State change | Diagnostic |
 |---|---|
-| `google_pubsub_topic_iam_member.orders_app` を消す | `DriftMismatch` 1 つ (`PubsubTopicOrders` の `senders`) |
-| `google_cloud_run_v2_service.worker` の `template.service_account` を `shop-pusher` にする | `DriftMismatch` 1 つ (`PubsubTopicResults` の `senders`) |
-| `google_pubsub_topic_iam_member.open_all` を消す | `DriftMismatch` 1 つ (`PubsubTopicOpen` の `sendersAll`) |
-| `google_pubsub_subscription.jobs_worker` を消す | `DriftMismatch` 1 つ (`PubsubTopicJobs` の `deliversTo`) |
-| `google_pubsub_subscription_iam_member.results_reports` を消す | `DriftMismatch` 1 つ (`PubsubTopicResults` の `deliversTo`) |
-| `google_cloudfunctions2_function.notifier` の `event_trigger` を空にする | `DriftMismatch` 1 つ (`PubsubTopicOrders` の `deliversTo`) |
-| `google_cloud_run_v2_service.worker` を消す | `DriftMissing` 1 つ。`jobs` の受け手と `results` の `senders` は、それを除いて比べる |
-| モデルから `resistsCompromise` を除き、上のどれかをする | 消したリソースの `DriftMissing` のほかは診断なし |
+| Delete `google_pubsub_topic_iam_member.orders_app` | One `DriftMismatch` (`senders` of `PubsubTopicOrders`) |
+| Set `template.service_account` of `google_cloud_run_v2_service.worker` to `shop-pusher` | One `DriftMismatch` (`senders` of `PubsubTopicResults`) |
+| Delete `google_pubsub_topic_iam_member.open_all` | One `DriftMismatch` (`sendersAll` of `PubsubTopicOpen`) |
+| Delete `google_pubsub_subscription.jobs_worker` | One `DriftMismatch` (`deliversTo` of `PubsubTopicJobs`) |
+| Delete `google_pubsub_subscription_iam_member.results_reports` | One `DriftMismatch` (`deliversTo` of `PubsubTopicResults`) |
+| Empty the `event_trigger` of `google_cloudfunctions2_function.notifier` | One `DriftMismatch` (`deliversTo` of `PubsubTopicOrders`) |
+| Delete `google_cloud_run_v2_service.worker` | One `DriftMissing`. The receivers of `jobs` and the `senders` of `results` are compared without it |
+| Remove `resistsCompromise` from the model and make any of the above | No diagnostic except `DriftMissing` for a deleted resource |
 
-### S3c の例
+### S3c example
 
-[pgsecure.tf](../prototype/terraform/pgsecure.tf) は、[gsecure.tf](../prototype/terraform/gsecure.tf) の上に、トピック 8 つ、サブスクリプション 6 つ、Cloud Run のサービス 2 つ、関数 2 つと IAM の付与を足した構成です。provider (google 7.46.2) でダミーのトークンで取った本物の `plan` を、[make_pgsecure_state.py](../prototype/terraform/make_pgsecure_state.py) が apply と refresh の後の state ([pgsecure.tfstate.json](../prototype/terraform/pgsecure.tfstate.json)) にし、`gsecure` の state とつなぎます。`gsecure` の state は変えていません。app の 2 台は `shop-app`、reports は `shop-reports` のサービスアカウントで動きます。
+[pgsecure.tf](../prototype/terraform/pgsecure.tf) adds eight topics, six subscriptions, two Cloud Run services, two functions, and IAM grants on top of [gsecure.tf](../prototype/terraform/gsecure.tf). [make_pgsecure_state.py](../prototype/terraform/make_pgsecure_state.py) turns a real `plan` taken with a dummy token with the provider (google 7.46.2) into the state after apply and refresh ([pgsecure.tfstate.json](../prototype/terraform/pgsecure.tfstate.json)) and joins it to the `gsecure` state. The `gsecure` state is unchanged. The two app machines run as the `shop-app` service account, and reports runs as `shop-reports`.
 
-- **app → `jobs` → `worker` → `results` → reports:** app のアカウントは `jobs` に発行できます。push のサブスクリプションが Cloud Run の `worker` を呼び、`worker` は `roles/pubsub.editor` で `results` に発行できます。`results` の pull のサブスクリプションには、`shop-reports` への `roles/pubsub.subscriber` の付与があります。`jobs` の配れないメッセージは `jobs-dead` に行きます。
-- **`jobs` の付与には、人 (`user:ops@example.com`) も入っています。**
-- **app → `orders` → `notifier`:** `notifier` はイベントトリガーで `orders` を読む関数です。`orders` には BigQuery へのサブスクリプションもあります。
-- **`open`:** `allUsers` が発行できます。push で、サービスアカウントを指定しない Cloud Run の `intake` を呼びます。
-- **`partner-in`:** 別のプロジェクトのサービスアカウントが発行できます。サービスアカウントを指定しない関数 `partner-sync` がトリガーで読みます。
-- **`audit`:** `notifier` がカスタムロール (`pubsub.topics.publish` を含む) で、reports が条件付きの付与で発行できます。pull のサブスクリプションは、誰にも受信を付与していません。
-- **プロジェクトの付与:** `worker` に `roles/pubsub.subscriber`、`roles/logging.logWriter`、app に `roles/monitoring.metricWriter`、どの部品も使わない `shop-ci` に `roles/editor`。
-- **`orphan`:** 付与もサブスクリプションもありません。
-- **ログのシンク:** `audit` には、Google が管理する書き込み用のアカウントへの付与もあります。送り手に数えません。
+- **app → `jobs` → `worker` → `results` → reports:** the app account can publish to `jobs`. A push subscription calls the Cloud Run `worker`, and `worker` can publish to `results` with `roles/pubsub.editor`. The pull subscription of `results` has a `roles/pubsub.subscriber` grant to `shop-reports`. Undeliverable messages of `jobs` go to `jobs-dead`.
+- **The grants on `jobs` also include a person (`user:ops@example.com`).**
+- **app → `orders` → `notifier`:** `notifier` is a function that reads `orders` through an event trigger. `orders` also has a subscription to BigQuery.
+- **`open`:** `allUsers` can publish. A push subscription calls the Cloud Run `intake`, which has no service account specified.
+- **`partner-in`:** a service account of another project can publish. The function `partner-sync`, which has no service account specified, reads it through a trigger.
+- **`audit`:** `notifier` can publish through a custom role (which includes `pubsub.topics.publish`), and reports through a conditional grant. The pull subscription grants receive to no one.
+- **Project grants:** `roles/pubsub.subscriber`, `roles/logging.logWriter` to `worker`; `roles/monitoring.metricWriter` to app; and `roles/editor` to `shop-ci`, which no component uses.
+- **`orphan`:** no grant and no subscription.
+- **Log sink:** `audit` also has a grant to a Google-managed writer account. It does not count as a sender.
 
-期待する出力は [pgsecure.expected.infra](../prototype/terraform/pgsecure.expected.infra) です。ほかに、`gsecure` のリソースを除いた Pub/Sub だけの state ([palone.expected.infra](../prototype/terraform/palone.expected.infra)、リージョン、`Internet`、`gcp` の import を S3c が書く) と、`qsecure` の state につないだ state ([pgq.expected.infra](../prototype/terraform/pgq.expected.infra)、S3b のメモのあとに S3c のメモ) の答えも、試作で取りました。生成する部分は次のとおりです (一部)。
+The expected output is [pgsecure.expected.infra](../prototype/terraform/pgsecure.expected.infra). I also took the answers with the prototype for two other states: a Pub/Sub-only state without the `gsecure` resources ([palone.expected.infra](../prototype/terraform/palone.expected.infra); S3c writes the region, `Internet`, and the `gcp` import), and a state joined to the `qsecure` state ([pgq.expected.infra](../prototype/terraform/pgq.expected.infra); S3c notes follow the S3b notes). The generated part is as follows (excerpt).
 
 ```text
 const InstanceReports: GceInstance = { label: "google_compute_instance.reports", ..., fulfils: [BackendServiceReports, RegionBackendServiceAdmin, PubsubTopicResultsReaders], terraform: "google_compute_instance.reports" }
@@ -949,211 +948,211 @@ const Cloudfunctions2FunctionNotifier: CloudFunctions = { label: "google_cloudfu
 const PrincipalOpsExample: Component = { label: "user:ops@example.com", type: "external", scope: "external", attaches: [Internet], compromisable: true }
 ```
 
-[pgsecure.intent.infra](../prototype/terraform/pgsecure.intent.infra) は、`gsecure` の 5 つの検査 (`BatchA` を含む) と、サービス、関数、トピックへの 6 つの検査を持ちます。期待する出力を `infracle compromise` (`9530ebf`) に通した答えと、選ばなかった読みの答えを比べます。
+[pgsecure.intent.infra](../prototype/terraform/pgsecure.intent.infra) has the five checks from `gsecure` (including `BatchA`) and six checks on services, functions, and topics. Below are the answers from passing the expected output through `infracle compromise` (`9530ebf`), compared with the answers of readings I did not choose.
 
-- pull のサブスクリプションの受け手を読まない
-- プロジェクトの受信の権限も、pull の受け手と読む
-- 表にない事前定義のロールも、発行できると読む
-- サブスクリプションを、トピックと受け手の間のチャネル (`senders: []`) として書く
-- 人の主体を、外部の部品にせず `// note:` だけにする
+- Do not read pull subscription receivers
+- Also read project receive permission as pull receivers
+- Read roles not in the table as able to publish too
+- Write subscriptions as a channel (`senders: []`) between the topic and the receivers
+- Make a person principal only a `// note:`, not an external component
 
-`App` は `InstanceAppA` か `InstanceAppB` のどちらか、`Worker` は `CloudRunV2ServiceWorker`、`Ops` は `PrincipalOpsExample`、`Partner` は `PrincipalSyncPartnerProject`、`Notifier` は `Cloudfunctions2FunctionNotifier`、ほかは宣言の名前の `Instance` を除いたものです。「同じ」は S3c の列と同じ答えです。
+`App` is either `InstanceAppA` or `InstanceAppB`, `Worker` is `CloudRunV2ServiceWorker`, `Ops` is `PrincipalOpsExample`, `Partner` is `PrincipalSyncPartnerProject`, `Notifier` is `Cloudfunctions2FunctionNotifier`, and the others are declaration names without `Instance`. "Same" means the same answer as the S3c column.
 
-| 検査 | S3c | pull を読まない | プロジェクトの受信も読む | 表にないロールも発行 | サブスクリプションをチャネルに | 人は note だけ |
+| Check | S3c | Do not read pull | Also read project receive | Roles not in table can publish | Subscriptions as a channel | Person as note only |
 |---|---|---|---|---|---|---|
-| `SqlDatabaseInstanceOrders, 1` | unmet {App}、{Bastion}、{Worker, Reports, Ops} | unmet {App}、{Bastion} | 同じ | 同じ | 同じ | unmet {App}、{Bastion} |
-| `InstanceReports, 1` | unmet {App}、{Bastion}、{Worker, Ops} | unmet {App}、{Bastion} | 同じ | 同じ | 同じ | unmet {App}、{Bastion} |
-| `BatchA, 1` | unmet {App}、{Bastion, Reports}、{Worker, Reports, Ops} | unmet {App}、{Bastion, Reports} | 同じ | 同じ | 同じ | unmet {App}、{Bastion, Reports} |
-| `InstanceMetrics, 0` | met | 同じ | 同じ | 同じ | 同じ | 同じ |
-| `SqlDatabaseInstanceCache, 0` | unmet {} | 同じ | 同じ | 同じ | 同じ | 同じ |
-| `CloudRunV2ServiceWorker, 1` | unmet {App}、{Ops} | 同じ | unmet {App}、{Ops}、{Bastion, Reports} | 同じ | 同じ | unmet {App} |
-| `CloudRunV2ServiceIntake, 0` | unmet {} | 同じ | 同じ | 同じ | 同じ | 同じ |
-| `Cloudfunctions2FunctionNotifier, 1` | unmet {App} | 同じ | 同じ | unmet {App}、{Worker, Ops} | 同じ | 同じ |
-| `Cloudfunctions2FunctionPartnerSync, 0` | met {Partner} | 同じ | 同じ | met {App}、{Partner}、{Worker, Ops} | 同じ | 同じ |
-| `PubsubTopicAudit, 1` | not decided | 同じ | met {Notifier, App}、{App, Reports}、{Bastion, Reports}、{Worker, Reports, Ops} | 同じ | 左の列と同じ met | 同じ |
-| `PubsubTopicJobsDead, 1` | unmet {App}、{Ops} | 同じ | 同じ | 同じ | 同じ | unmet {App} |
+| `SqlDatabaseInstanceOrders, 1` | unmet {App}, {Bastion}, {Worker, Reports, Ops} | unmet {App}, {Bastion} | Same | Same | Same | unmet {App}, {Bastion} |
+| `InstanceReports, 1` | unmet {App}, {Bastion}, {Worker, Ops} | unmet {App}, {Bastion} | Same | Same | Same | unmet {App}, {Bastion} |
+| `BatchA, 1` | unmet {App}, {Bastion, Reports}, {Worker, Reports, Ops} | unmet {App}, {Bastion, Reports} | Same | Same | Same | unmet {App}, {Bastion, Reports} |
+| `InstanceMetrics, 0` | met | Same | Same | Same | Same | Same |
+| `SqlDatabaseInstanceCache, 0` | unmet {} | Same | Same | Same | Same | Same |
+| `CloudRunV2ServiceWorker, 1` | unmet {App}, {Ops} | Same | unmet {App}, {Ops}, {Bastion, Reports} | Same | Same | unmet {App} |
+| `CloudRunV2ServiceIntake, 0` | unmet {} | Same | Same | Same | Same | Same |
+| `Cloudfunctions2FunctionNotifier, 1` | unmet {App} | Same | Same | unmet {App}, {Worker, Ops} | Same | Same |
+| `Cloudfunctions2FunctionPartnerSync, 0` | met {Partner} | Same | Same | met {App}, {Partner}, {Worker, Ops} | Same | Same |
+| `PubsubTopicAudit, 1` | not decided | Same | met {Notifier, App}, {App, Reports}, {Bastion, Reports}, {Worker, Reports, Ops} | Same | Same met as the column to the left | Same |
+| `PubsubTopicJobsDead, 1` | unmet {App}, {Ops} | Same | Same | Same | Same | unmet {App} |
 
-- **ops の人のアカウントを乗っ取れば、worker に届きます** ({Ops})。`jobs` の付与に人が入っているためです。worker を足場に `results` に発行でき、reports に届きます ({Worker, Ops})。S2b までの生成は、Pub/Sub も Cloud Run も書かない (`// not modeled:`) ので、どちらの道も見えませんでした。
-- **dead letter のトピックにも、`jobs` に発行できれば届きます。** `jobs-dead` に発行を許された主体はサービスエージェントだけですが、配れないメッセージは Pub/Sub が転送します。
-- **誰でも発行できる `open` の読み手には、何も乗っ取らずに届きます** (`{}`)。
-- **別のプロジェクトのアカウントを 1 つ乗っ取れば、`partner-sync` に届きます** ({Partner})。
-- **選ばなかった読みは、答えを広げすぎるか、道を落とします。** プロジェクトの受信の権限を読めば、`worker` が `audit` と `jobs-dead` の pull のサブスクリプションの受け手にもなります。表にないロールも発行できると読めば、`worker` のログを書くロールのために、`worker` がすべてのトピックに発行できると答えます。サブスクリプションをチャネルにすれば、受け手のない `audit` が中継として判定されます。pull の受け手を読まないか、人を `// note:` だけにすれば、ops の人から worker と reports に届く道が消えます。
-- 警告は、`External198_51_100_0_24`、`PrincipalOpsExample`、`PrincipalSyncPartnerProject` の `Unguarded` と、`PubsubTopicOrphan` の `OrphanComponent` です。
+- **Taking over the ops person's account reaches the worker** ({Ops}). This is because the grants on `jobs` include a person. With the worker as a foothold, the attacker can publish to `results` and reach reports ({Worker, Ops}). Generation up to S2b writes neither Pub/Sub nor Cloud Run (`// not modeled:`), so neither path was visible.
+- **The dead letter topic is reached too, if the attacker can publish to `jobs`.** The only principal allowed to publish to `jobs-dead` is a service agent, but Pub/Sub forwards undeliverable messages.
+- **The reader of `open`, which anyone can publish to, is reachable without taking anything over** (`{}`).
+- **Taking over one account of another project reaches `partner-sync`** ({Partner}).
+- **The readings I did not choose over-widen the answer or drop paths.** Reading project receive permission makes `worker` a receiver of the pull subscriptions of `audit` and `jobs-dead` too. Reading roles not in the table as able to publish makes the check answer that `worker` can publish to every topic, because of the role that lets `worker` write logs. Making subscriptions a channel gives the `audit` topic, which has no receiver, a verdict as a relay. Not reading pull receivers, or making a person only a `// note:`, removes the paths from the ops person to the worker and reports.
+- The warnings are `Unguarded` for `External198_51_100_0_24`, `PrincipalOpsExample`, and `PrincipalSyncPartnerProject`, and `OrphanComponent` for `PubsubTopicOrphan`.
 
-**既存の出力:** 試作を、今の生成の出力と、すべての既存の state (`shop`、`secure`、`gshop`、`gsecure`、`hybrid`、`edge`、`cfsecure`、`qsecure`) に通しました。変わるのは `gsecure` と `cfsecure` だけで、`google_service_account.app` と `google_service_account.reports` の `// not modeled:` の 2 行が消えます。S3c はサービスアカウントを付与の主体として読むからです。
+**Existing output:** I passed the prototype through the current generation output and all existing states (`shop`, `secure`, `gshop`, `gsecure`, `hybrid`, `edge`, `cfsecure`, `qsecure`). Only `gsecure` and `cfsecure` change: the two `// not modeled:` lines for `google_service_account.app` and `google_service_account.reports` disappear, because S3c reads service accounts as grant principals.
 
-## 段階
+## Stages
 
-1. **S1 (実装済み):** 言語への追加、計算、`infracle compromise`、`verify` の判定、サンプル。手で書いたモデルで動かします。テストは `crates/infracle-cli/tests/compromise.rs` で、サンプルと 4 つの変形と、試作の `office` モデル (`python3 prototype/compromise_proto.py office`) を、試作の出力 (`crates/infracle-cli/tests/oracle/compromise*.txt`) と照らします。
-2. **S2a (実装済み):** AWS の生成と食い違いの検査 ([S2a: AWS からの生成](#s2a-aws-からの生成))。`keepsSource`、起点から何にも届かないときの `not decided`、`allows` に名指しされた部品の `OrphanComponent` の除外。サンプルは `samples/terraform-secure/` です。S1 への追加のテストは `crates/infracle-cli/tests/compromise.rs` で、試作の `keepsSource` の 4 つの変形を試作の出力と照らします。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_secure.rs` で、`secure.expected.infra` との一致、例の 3 つの判定、発信元の規則と `guardedBy` とリスナーの場合ごとの state の書き換え、食い違いの表の行ごとの診断を確かめます。
-3. **S2b (実装済み):** GCP の生成と食い違いの検査 ([S2b: GCP からの生成](#s2b-gcp-からの生成))。言語に `passthrough` を足します。試作の oracle (`crates/infracle-cli/tests/oracle/compromise.txt`) には、試作の変形の 3 行 (`variant NLB keepsSource, batch allows the NLB's subnet` と `variant passthrough` の 2 つ) が加わります。サンプルは `samples/terraform-gcp-secure/` です。`passthrough` のテストは `crates/infracle-cli/tests/compromise.rs` で、3 つの変形を試作の出力と照らし、中継が自分では発信元にならないこと (`Internet` からも、横からも) と連鎖を確かめます。生成と食い違いのテストは `crates/infracle-cli/tests/terraform_gsecure.rs` で、`gsecure.expected.infra` との一致、例の 5 つの判定、fixture が通らない場合ごとの state の書き換え (行は `gfw_import.py` の出力から取った)、食い違いの表の行ごとの診断、AWS と GCP を合わせた state を確かめます。gshop と edge の生成は、`scripts/gen-oracle.sh` が `gfw_import.py` で作る oracle (`crates/infracle-cli/tests/oracle/terraform/gshop.gfw_import.txt`、`edge.gfw_import.txt`) と照らします。
-4. **S2c (実装済み):** Cloudflare の生成と食い違いの検査 ([S2c: Cloudflare からの生成](#s2c-cloudflare-からの生成))。ゾーンからオリジンへの中継、プロキシしないロードバランサー、Cloudflare の IP の範囲を許すオリジンの規則。言語への追加はありません。サンプルは `samples/terraform-cloudflare-secure/` です。テストは `crates/infracle-cli/tests/terraform_cfsecure.rs` で、`cfsecure.expected.infra` との一致、例の 5 つの判定、ゾーンの中継と範囲の読みの場合ごとの state の書き換え (ほかにインターネットに付く部品がない state を含む)、食い違いの表の行ごとの診断を確かめます。
-5. **S3:** メッセージを通る道 ([S3: メッセージを通る道](#s3-メッセージを通る道))。キューとトピックを、権限で入り、受け手に配る中継として加えます。S3a は実装済みです ([S3a で解釈した点](#s3a-で解釈した点))。テストは `crates/infracle-cli/tests/channels.rs` で、試作の S3 の 8 つの変形を試作の出力 (`crates/infracle-cli/tests/oracle/compromise.txt` に 8 行が加わります) と照らし、チャネルを標的にする場合、中継が送らないこと、各診断を確かめます。閉包の単調さは `crates/infracle-core/src/compromise.rs` の単体テストが確かめます。サンプルは `samples/compromise/queue.infra` です。S3b は実装済みです ([S3b: AWS からの生成](#s3b-aws-からの生成)、[S3b で解釈した点](#s3b-で解釈した点))。サンプルは `samples/terraform-queue-secure/` で、テストは `crates/infracle-cli/tests/terraform_qsecure.rs` です。`qsecure.expected.infra` と `qalone.expected.infra` との一致、例の 10 の判定、IAM の読み方の場合ごとの state の書き換え (行は `q_import.py` の出力から取った)、食い違いの表の行ごとの診断を確かめます。S3c も実装済みです ([S3c: GCP からの生成](#s3c-gcp-からの生成)、[S3c で解釈した点](#s3c-で解釈した点))。サンプルは `samples/terraform-pubsub-secure/` で、テストは `crates/infracle-cli/tests/terraform_pgsecure.rs` です。`pgsecure.expected.infra`、`palone.expected.infra`、`pgq.expected.infra` (S3b の state とつないだもの) との一致、例の 11 の判定、権限とサブスクリプションの読み方の場合ごとの state の書き換え (行は `pg_import.py` の出力から取った)、食い違いの表の行ごとの診断を確かめます。
-6. **後の段:** 集合ごとに攻撃者のたどる道を出すこと、チャネル以外の認証情報と権限 (IAM のロール、サービスアカウント、鍵)、ポート、外向きの規則、乗っ取りの難しさの重み。
+1. **S1 (implemented):** the language additions, computation, `infracle compromise`, the `verify` verdicts, and samples. It works on hand-written models. The tests are in `crates/infracle-cli/tests/compromise.rs`. They compare the sample, four variations, and the prototype's `office` model (`python3 prototype/compromise_proto.py office`) with the prototype's output (`crates/infracle-cli/tests/oracle/compromise*.txt`).
+2. **S2a (implemented):** AWS generation and the drift check ([S2a: generation from AWS](#s2a-generation-from-aws)). `keepsSource`, `not decided` when the origin reaches nothing, and the `OrphanComponent` exemption for components named in `allows`. The sample is in `samples/terraform-secure/`. The tests for the S1 additions are in `crates/infracle-cli/tests/compromise.rs`, which compare the prototype's four `keepsSource` variations with the prototype's output. The generation and drift tests are in `crates/infracle-cli/tests/terraform_secure.rs`. They check the match with `secure.expected.infra`, the three verdicts of the example, state changes for each case of source rules, `guardedBy`, and listeners, and the diagnostic for each row of the drift table.
+3. **S2b (implemented):** GCP generation and the drift check ([S2b: generation from GCP](#s2b-generation-from-gcp)). It adds `passthrough` to the language. Three lines of prototype variations (`variant NLB keepsSource, batch allows the NLB's subnet` and two `variant passthrough`) are added to the prototype's oracle (`crates/infracle-cli/tests/oracle/compromise.txt`). The sample is in `samples/terraform-gcp-secure/`. The `passthrough` tests are in `crates/infracle-cli/tests/compromise.rs`. They compare three variations with the prototype's output, and check that a relay is not itself a source (from `Internet` or from the side) and check chaining. The generation and drift tests are in `crates/infracle-cli/tests/terraform_gsecure.rs`. They check the match with `gsecure.expected.infra`, the five verdicts of the example, state changes for each case the fixture does not cover (rows taken from the output of `gfw_import.py`), the diagnostic for each row of the drift table, and a state combining AWS and GCP. The generation of gshop and edge is compared with the oracle that `scripts/gen-oracle.sh` makes with `gfw_import.py` (`crates/infracle-cli/tests/oracle/terraform/gshop.gfw_import.txt`, `edge.gfw_import.txt`).
+4. **S2c (implemented):** Cloudflare generation and the drift check ([S2c: generation from Cloudflare](#s2c-generation-from-cloudflare)). The relay from a zone to its origins, unproxied load balancers, and origin rules that allow Cloudflare's IP ranges. There are no language additions. The sample is in `samples/terraform-cloudflare-secure/`. The tests are in `crates/infracle-cli/tests/terraform_cfsecure.rs`. They check the match with `cfsecure.expected.infra`, the five verdicts of the example, state changes for each case of zone relay and range reading (including a state with no other component attached to the internet), and the diagnostic for each row of the drift table.
+5. **S3:** paths through messages ([S3: paths through messages](#s3-paths-through-messages)). Queues and topics are added as relays that are entered by permission and deliver to receivers. S3a is implemented ([points interpreted in S3a](#points-interpreted-in-s3a)). The tests are in `crates/infracle-cli/tests/channels.rs`. They compare the prototype's eight S3 variations with the prototype's output (eight lines are added to `crates/infracle-cli/tests/oracle/compromise.txt`), and check the case where a channel is the target, that relays do not send, and each diagnostic. Unit tests in `crates/infracle-core/src/compromise.rs` check that the closure is monotone. The sample is `samples/compromise/queue.infra`. S3b is implemented ([S3b: generation from AWS](#s3b-generation-from-aws), [points interpreted in S3b](#points-interpreted-in-s3b)). The sample is in `samples/terraform-queue-secure/`, and the tests are in `crates/infracle-cli/tests/terraform_qsecure.rs`. They check the match with `qsecure.expected.infra` and `qalone.expected.infra`, the ten verdicts of the example, state changes for each case of reading IAM (rows taken from the output of `q_import.py`), and the diagnostic for each row of the drift table. S3c is also implemented ([S3c: generation from GCP](#s3c-generation-from-gcp), [points interpreted in S3c](#points-interpreted-in-s3c)). The sample is in `samples/terraform-pubsub-secure/`, and the tests are in `crates/infracle-cli/tests/terraform_pgsecure.rs`. They check the match with `pgsecure.expected.infra`, `palone.expected.infra`, and `pgq.expected.infra` (joined to the S3b state), the eleven verdicts of the example, state changes for each case of reading permissions and subscriptions (rows taken from the output of `pg_import.py`), and the diagnostic for each row of the drift table.
+6. **Later stages:** printing the path the attacker takes for each set; credentials and permissions other than channels (IAM roles, service accounts, keys); ports; egress rules; weights for how hard a takeover is.
 
-### S1 で解釈した点
+### Points interpreted in S1
 
-<!-- constrained-by #言語への追加 -->
-<!-- constrained-by #計算 -->
-<!-- constrained-by #診断 -->
+<!-- constrained-by #language-additions -->
+<!-- constrained-by #computation -->
+<!-- constrained-by #diagnostics -->
 
-この文書が決めていない点は、安全を少なく言う側 (届くと数える側) で読みました。出力の形だけに関わる点は、既存の出力を変えない側で決めました。
+Where this document does not decide, I read on the side that says less about safety (the side that counts the target as reachable). Where a point concerns only the shape of the output, I decided on the side that leaves existing output unchanged.
 
-- **`type` の比べ方:** `"vm"`、`"container"`、`"function"` と文字どおり (大文字と小文字を区別して) 比べます。`type` を書かない部品は、`compromisable: true` を書かなければ乗っ取れません。
-- **`not decided` の出力:** 検査の行は `resistsCompromise(T, n) from N: not decided (the target attaches to no network)` で、ほかの `not decided` と同じく理由を括弧に入れます。調べていないので、集合の数の行と集合は出しません。`verify` でも同じ判定で、終了コードは unmet、not decided、met の順に優先します。ロールは、メンバーのどれかが `attaches` を持てば、ふつうに調べます。
-- **`guardedBy: []`:** 空の並びは `guardedBy` がないのと同じに読みます。誰からでも接続でき、`Unguarded` の対象です。何も許さないと読むと、書き損じで安全に見えるからです。
-- **`allowsAll: false`:** `allows` と並べて書いても誤りにしません。`InvalidClause` は `allowsAll: true` と `allows` の組だけです。
-- **発信元がネットワークの起点のとき:** ファイアウォールを発信元に書く規則と部品を書く規則は、起点 (ネットワーク) には当たりません。起点を許すのは `allowsAll` と、起点かその祖先のネットワークだけです。
-- **中継の連鎖:** 中継が自分自身を `forwardsTo` のメンバーに持つときは、自分への中継をたどりません (試作と同じ)。
-- **`Internet` が部品などネットワークでない宣言のとき:** `.from` を省いた検査は `NoAttackerOrigin` です。
-- **`.from` を 2 回書いたとき:** `InvalidClause` です。
-- **`forwardsTo` を持つ部品が経路のホップのとき:** `InvalidClause` は、その部品を書いた経路表のホップの位置に、ホップごとに出します。
-- **`n`:** 0 以上の整数です。`n = 0` は空集合 (何も乗っ取らずに届く) があるかを問います。
-- **`Unguarded` を出すコマンド:** 診断の表に挙げた `check`、`compromise`、`verify` だけです。`avail`、`cuts`、`impact`、`paths` と、標準エラーを診断だけに使う `diagram` には出しません。`resistsCompromise` のないモデルでは出しません (起点がないため)。
-- **`verify` の大きさの上限:** `verify` に `--max-set` はなく、既定の 3 (と、それより大きい `n`) まで調べます。`resistsCompromise` を持つモデルの `verify` だけ、`bounds:` 行の終わりに `; minimal compromise sets up to size 3, routes and firewalls only, no port, egress rule or credential is read; every element is up` が付きます。持たないモデルの出力は変わりません。
-- **出力の並び:** `compromise` は検査ごとに空行を置いて、検査の行、集合の数の行 (`minimal compromise sets (size <= L): K`、`L` は `--max-set` と `n` の大きい方)、集合を 1 行ずつ出します。判定が `met` で集合がなくても、数の行 (`0`) は出します。`verify` は、ほかの判定と性質の後に、同じ形の行を空行なしで続けます。名前の順は、名前の文字列の順 (Unicode のコードポイント順) です。
-- **出力の例の位置:** 上の出力の例は、診断の位置 (`path:line:col`) を省いていました。ほかの診断と同じく位置を出すので、例を実際の出力に合わせました。
+- **How `type` is compared:** it is compared literally with `"vm"`, `"container"`, and `"function"` (case-sensitive). A component with no `type` cannot be taken over unless it writes `compromisable: true`.
+- **Output of `not decided`:** the check line is `resistsCompromise(T, n) from N: not decided (the target attaches to no network)`, with the reason in parentheses like other `not decided` results. Nothing was examined, so it prints neither the set-count line nor sets. `verify` gives the same verdict, and the exit code has priority in the order unmet, not decided, met. A role is examined normally if any member has `attaches`.
+- **`guardedBy: []`:** an empty list is read the same as no `guardedBy`. Anyone can connect, and the component is subject to `Unguarded`. Reading it as allowing nothing would make a typo look safe.
+- **`allowsAll: false`:** writing it together with `allows` is not an error. `InvalidClause` applies only to `allowsAll: true` together with `allows`.
+- **When the source is a network origin:** the rule that writes a firewall as a source and the rule that writes a component do not match an origin (a network). What allows an origin is only `allowsAll` and the origin's network or its ancestors.
+- **Relay chains:** when a relay has itself as a member of `forwardsTo`, the check does not follow the relay to itself (same as the prototype).
+- **When `Internet` is a declaration that is not a network, such as a component:** a check that omits `.from` gives `NoAttackerOrigin`.
+- **When `.from` is written twice:** `InvalidClause`.
+- **When a component with `forwardsTo` is a path hop:** `InvalidClause` is reported once per hop, at the hop's position in the route table that names the component.
+- **`n`:** an integer of 0 or more. `n = 0` asks whether the empty set exists (reachable without taking anything over).
+- **Commands that print `Unguarded`:** only `check`, `compromise`, and `verify`, as listed in the diagnostics table. It does not print in `avail`, `cuts`, `impact`, `paths`, or `diagram` (which uses standard error only for diagnostics). It does not print for a model with no `resistsCompromise` (there is no origin).
+- **Size limit of `verify`:** `verify` has no `--max-set` and examines up to the default 3 (and a larger `n`). Only for a model that has `resistsCompromise`, `verify` appends `; minimal compromise sets up to size 3, routes and firewalls only, no port, egress rule or credential is read; every element is up` to the end of the `bounds:` line. Output for a model without it does not change.
+- **Output order:** `compromise` puts a blank line between checks and prints, for each check, the check line, the set-count line (`minimal compromise sets (size <= L): K`, where `L` is the larger of `--max-set` and `n`), and the sets one per line. If the verdict is `met` and there are no sets, it still prints the count line (`0`). `verify` follows the other verdicts and properties with lines of the same form, with no blank line. Name order is the order of the name strings (Unicode code point order).
+- **Position in the example output:** the output example above omitted the diagnostic position (`path:line:col`). Like other diagnostics, it prints the position, so I matched the example to the real output.
 
-### S2a で解釈した点
+### Points interpreted in S2a
 
-<!-- constrained-by #言語と-s1-への追加 -->
-<!-- constrained-by #生成 -->
-<!-- constrained-by #食い違いの検査 -->
+<!-- constrained-by #additions-to-the-language-and-s1 -->
+<!-- constrained-by #generation -->
+<!-- constrained-by #drift-check -->
 
-S1 と同じく、決めていない点は届くと数える側で読みました。生成の並びとメモの文は、[sg_import.py](../prototype/terraform/sg_import.py) に合わせました。
+As in S1, where this document does not decide, I read on the side that counts the target as reachable. Generation order and note sentences match [sg_import.py](../prototype/terraform/sg_import.py).
 
-**S1 への追加**
+**Additions to S1**
 
-- **`not decided` の 2 つの理由:** 標的が `attaches` を持たず、起点も何にも届かない検査は、標的の理由 (`the target attaches to no network`) を出します。S1 の出力を変えないためです。
-- **起点が届く:** 起点のネットワークから、どれかの部品の `attaches` のどれかへ経路で届けば、届くとします。ファイアウォールは見ません。起点に直接付く部品も届く部品です。
-- **`keepsSource` の連鎖:** 中継が持ってくる発信元の集合は、`keepsSource` の中継を通るたびに、接続した者 (起点のネットワーク、乗っ取った部品、前の中継) と、それが持ってきた集合を足します。`keepsSource` のない中継を通ると、空に戻ります。試作のとおりです。
-- **`keepsSource` を書いてよい部品:** `forwardsTo` が空 (`forwardsTo: []`) か、ない部品に書くと、値が `false` でも `InvalidClause` です。位置は `keepsSource` の項目の名前です。
-- **`OrphanComponent` の除外:** `allows` に部品として名指しされたものだけです。`allows` のネットワークに付く部品や、`allows` のファイアウォールが守る部品は、この理由では除きません。
+- **Two reasons for `not decided`:** a check where the target has no `attaches` and the origin reaches nothing prints the target's reason (`the target attaches to no network`). This keeps S1's output unchanged.
+- **The origin reaches:** if a path from the origin network reaches any `attaches` of any component, the origin reaches. Firewalls are not looked at. A component that attaches directly to the origin also counts as reached.
+- **Chains of `keepsSource`:** the source set a relay carries gains, at each `keepsSource` relay it passes, the one that connected (the origin network, a taken-over component, or the previous relay) and the set that one carried. Passing a relay without `keepsSource` resets it to empty. This is as in the prototype.
+- **Components where `keepsSource` may be written:** writing it on a component whose `forwardsTo` is empty (`forwardsTo: []`) or missing is `InvalidClause`, even if the value is `false`. The position is the name of the `keepsSource` field.
+- **`OrphanComponent` exemption:** only components named as components in `allows`. Components attached to a network in `allows`, and components guarded by a firewall in `allows`, are not exempted for this reason.
 
-**生成**
+**Generation**
 
-- **`guardedBy` の並び:** グループの ID の順です。`allows` は名前の順で、同じ名前は 1 つにします。`forwardsTo` は、リスナー (state の順)、リスナーの規則 (state の順) で見つけた順で、同じロールは 1 つにします。
-- **S2a のメモの並び:** `guardedBy` のメモ (インスタンス、ロードバランサー、データベースの順に、それぞれ state の順)、グループのメモ (グループの state の順に、インラインの `ingress`、`aws_security_group_rule`、`aws_vpc_security_group_ingress_rule` の順で規則ごとに、CIDR、グループの参照、プレフィックスリストの順)、リスナーとリスナーの規則のメモの順です。同じ文のメモは 1 つにします。
-- **`aws_lb_listener_rule`:** 転送先を読みますが、`// not modeled:` に残します。この文書は消える型をセキュリティグループの 3 つと書き、試作もそうするからです。リスナーの `load_balancer_arn` か、規則の `listener_arn` が state にないものは、メモなしに読みません。
-- **CIDR としても IP アドレスとしても読めない値:** `allowsAll` とし、`// note:` に `<CIDR> is not a CIDR block; it is counted as allowing every source` と残します。届く側に倒す読みです。
-- **`/` のない IP アドレス:** 1 つのホストとして読みます。IPv4 は `/32`、IPv6 は `/128` を、書かれた文字列の後ろに足して、以降は長さを書いた場合と同じに扱います。`10.0.16.2` と `10.0.16.2/32` は 1 つの外部の発信元で、名前は `External10_0_16_2_32` です。
-- **CIDR の読み方:** ホストのビットは落とします (`10.0.11.7/24` は `10.0.11.0/24`)。照らすネットワークは、VPC とサブネットの `cidr_block` (IPv4) と T2 が `cidr` を書いたネットワークで、同じ版 (IPv4 か IPv6) どうしだけを比べます。`/32` に当たるのは IPv4 の `private_ip` で、同じアドレスのインスタンスが 2 つあれば state の後のものです。
-- **外部の発信元の名前:** CIDR の文字列の英数字でない文字を 1 つずつ `_` にし、両端の `_` を除いて `External` の後に付けます (`2001:db8::/32` は `External2001_db8___32`)。規則に書かれた文字列ごとに 1 つ作るので、同じ範囲を別の書き方で書けば別の発信元です (長さのない IP アドレスと、その `/32` か `/128` は同じ書き方です)。外部の発信元を作れば、インターネットゲートウェイがなくても `Internet` を書きます。
-- **state にないグループを持つ部品:** RDS の Multi-AZ なら、そのプライマリとスタンバイを並べます。
-- **`keepsSource`:** `preserve_client_ip` が文字列の `"false"` (大文字と小文字は区別しない) か真偽の `false` のときだけ、IP を保たないと読みます。属性がなければ保ちます (AWS の既定)。転送先のロールが 1 つもない NLB は、`forwardsTo` も `keepsSource` も書きません。
-- **`Firewall` という名前:** 生成する宣言の名前に使いません (組み込みの型の名前と同じ扱い)。
+- **Order of `guardedBy`:** group ID order. `allows` is in name order, with a repeated name kept once. `forwardsTo` is in the order found: listeners (state order), then listener rules (state order), with a repeated role kept once.
+- **Order of S2a notes:** `guardedBy` notes (instances, then load balancers, then databases, each in state order), group notes (in group state order; within a group, inline `ingress`, then `aws_security_group_rule`, then `aws_vpc_security_group_ingress_rule`, rule by rule; within a rule, CIDR, group reference, prefix list), then listener and listener rule notes. A note with the same sentence is kept once.
+- **`aws_lb_listener_rule`:** it reads the forwarding target but stays in `// not modeled:`. This document says three types, the security groups, disappear, and the prototype does the same. A listener whose `load_balancer_arn`, or a rule whose `listener_arn`, is not in the state is not read, with no note.
+- **A value that reads as neither a CIDR nor an IP address:** becomes `allowsAll` with the `// note:` `<CIDR> is not a CIDR block; it is counted as allowing every source`. This reads toward reachable.
+- **An IP address with no `/`:** read as one host. For IPv4 it appends `/32`, for IPv6 `/128`, to the written string, and from then on it is treated as if the length had been written. `10.0.16.2` and `10.0.16.2/32` are one external source, named `External10_0_16_2_32`.
+- **Reading CIDRs:** host bits are dropped (`10.0.11.7/24` becomes `10.0.11.0/24`). The networks matched are the `cidr_block` (IPv4) of VPCs and subnets and networks where T2 wrote `cidr`, and only the same version (IPv4 or IPv6) is compared. A `/32` matches an IPv4 `private_ip`. If two instances have the same address, the later one in the state wins.
+- **Names of external sources:** each non-alphanumeric character of the CIDR string becomes `_`, `_` at both ends is dropped, and the result follows `External` (`2001:db8::/32` becomes `External2001_db8___32`). One is created per string written in a rule, so the same range written differently is a different source (an IP address with no length and its `/32` or `/128` count as the same writing). If an external source is created, `Internet` is written even without an internet gateway.
+- **A component with a group not in the state:** for RDS Multi-AZ, list the primary and standby.
+- **`keepsSource`:** it reads as not preserving the IP only when `preserve_client_ip` is the string `"false"` (case-insensitive) or the boolean `false`. If the attribute is missing, it preserves (the AWS default). An NLB with no target role writes neither `forwardsTo` nor `keepsSource`.
+- **The name `Firewall`:** not used for generated declaration names (treated like the names of built-in types).
 
-**食い違いの検査**
+**Drift check**
 
-- **比べる値:** `allows`、`guardedBy`、`forwardsTo` の要素は、`terraform` を持つ宣言ならアドレス、持たないネットワークなら `cidr`、それ以外 (外部の発信元、RDS のメンバー、手で書いた宣言) は `label` で比べます。生成は RDS のメンバーに `aws_db_instance.orders (primary)` の形の `label` を書くので、`allows` に書いたメンバーはこれで比べます。
-- **`allowsAll` が違うとき:** `allowsAll` の違いだけを出し、`allows` は比べません。両方が `allowsAll` なら `allows` は比べません。
-- **`guardedBy` を比べる部品:** `aws_instance`、`aws_lb`、`aws_db_instance` (Multi-AZ ならロールの位置で、メンバーの和) だけです。ほかの部品 (NAT ゲートウェイ、GCP や Cloudflare の部品) は state が何も示さないので比べません。属性のない古い fixture の部品は、空と比べます。`forwardsTo` と `keepsSource` は `aws_lb` だけを比べます。
-- **`resistsCompromise` のないモデル:** `terraform` を持つ `Firewall` は、state にあるか (`DriftMissing`) だけを見ます。`DriftKind` も出しません。
-- **メッセージ:** `allowsAll: model false, state true`、`allows: model [...], state [...]`、`guardedBy: ...`、`member guardedBy: ...` (ロールの位置)、`forwardsTo: ...`、`keepsSource: model true, state false` の形です。`bounds:` 行は変えません。
+- **Values compared:** elements of `allows`, `guardedBy`, and `forwardsTo` are compared by address for a declaration with `terraform`, by `cidr` for a network without it, and by `label` otherwise (external sources, RDS members, hand-written declarations). Generation writes a `label` of the form `aws_db_instance.orders (primary)` for RDS members, so members written in `allows` are compared by this.
+- **When `allowsAll` differs:** only the `allowsAll` difference is reported, and `allows` is not compared. If both are `allowsAll`, `allows` is not compared.
+- **Components whose `guardedBy` is compared:** only `aws_instance`, `aws_lb`, and `aws_db_instance` (for Multi-AZ, at the role's position, the union of the members). Other components (NAT gateways, GCP and Cloudflare components) are not compared, because the state shows nothing for them. A component from an old fixture with no attribute is compared with empty. `forwardsTo` and `keepsSource` are compared only for `aws_lb`.
+- **A model with no `resistsCompromise`:** a `Firewall` with `terraform` is checked only for being in the state (`DriftMissing`). It does not give `DriftKind` either.
+- **Messages:** they take the forms `allowsAll: model false, state true`, `allows: model [...], state [...]`, `guardedBy: ...`, `member guardedBy: ...` (at the role's position), `forwardsTo: ...`, and `keepsSource: model true, state false`. The `bounds:` line does not change.
 
-**サンプルとテスト**
+**Sample and tests**
 
-- `samples/terraform-secure/intent.infra` は、[secure.intent.infra](../prototype/terraform/secure.intent.infra) の前に `// expect:` の行を足したものです。サンプルを走査するテストが、その行を要るためです。
-- 図のテストは、サンプルの標準エラー出力が空であることを求めていました。この例は `InstanceMetrics` の `OrphanComponent` を出すので (上の「S2a の例」)、警告だけなら許すように変えました。
+- `samples/terraform-secure/intent.infra` is [secure.intent.infra](../prototype/terraform/secure.intent.infra) with `// expect:` lines added in front, because the test that scans the samples requires them.
+- The diagram test required the sample's standard error to be empty. This example prints `OrphanComponent` for `InstanceMetrics` (see "S2a example" above), so I changed it to allow warnings alone.
 
-### S2b で解釈した点
+### Points interpreted in S2b
 
-<!-- constrained-by #言語と-s1-への追加-s2b -->
-<!-- constrained-by #s2b-の生成 -->
-<!-- constrained-by #s2b-の食い違いの検査 -->
+<!-- constrained-by #additions-to-the-language-and-s1-s2b -->
+<!-- constrained-by #s2b-generation -->
+<!-- constrained-by #s2b-drift-check -->
 
-S2a と同じく、決めていない点は届くと数える側で読みました。生成の文と並びは、[gfw_import.py](../prototype/terraform/gfw_import.py) に合わせました。試作と違う点は、そう書きます。
+As in S2a, where this document does not decide, I read on the side that counts the target as reachable. Generation sentences and order match [gfw_import.py](../prototype/terraform/gfw_import.py). Where this differs from the prototype, I say so.
 
-**言語と S1 への追加**
+**Additions to the language and S1**
 
-- **`passthrough` を書いてよい部品:** `keepsSource` と同じく、`forwardsTo` が空か、ない部品に書くと、値が `false` でも `InvalidClause` です。位置は `passthrough` の項目の名前です。
-- **`keepsSource` との組:** 両方が `true` のときだけ `InvalidClause` で、位置は `passthrough` の項目です。片方が `false` なら誤りにしません (`allowsAll: false` と `allows` の組と同じ扱い)。
-- **連鎖:** 発信元の集合は、`keepsSource` か `passthrough` の中継を通るたびに、接続した者と、それが持ってきた集合を足します。`passthrough` の中継の先の中継から見ると、`passthrough` の中継自身も「接続した者」なので集合に入ります。この文書の `K` の定義どおりです。先のファイアウォールがその中継を許すかは、中継自身が発信元でないことと別に、その先の中継の読みで決まります。
-- **自分では発信元にならない:** `passthrough` の中継を乗っ取っても、中継の位置から直接ほかの部品に接続する手は数えません (中継に入った後の手は、持ってきた発信元だけで決まります)。`Unguarded` の検査も同じです。
+- **Components where `passthrough` may be written:** as with `keepsSource`, writing it on a component whose `forwardsTo` is empty or missing is `InvalidClause`, even if the value is `false`. The position is the name of the `passthrough` field.
+- **Together with `keepsSource`:** only when both are `true` is it `InvalidClause`, at the `passthrough` field. If one is `false`, it is not an error (same as `allowsAll: false` with `allows`).
+- **Chains:** the source set gains, at each `keepsSource` or `passthrough` relay it passes, the one that connected and the set that one carried. From a relay behind a `passthrough` relay, the `passthrough` relay itself also counts as "the one that connected", so it enters the set. This is the definition of `K` in this document. Whether the firewall behind allows that relay is decided by how the next relay is read, separately from the fact that the relay is not itself a source.
+- **Not a source itself:** taking over a `passthrough` relay does not count a move that connects directly from the relay's position to other components (moves after entering the relay are decided only by the sources it carried). The `Unguarded` check is the same.
 
-**生成**
+**Generation**
 
-- **参照の解き方:** `target`、`url_map`、`backend_service`、`network` は、指す型のどれかの `self_link` か `id` に等しいリソース、なければ末尾の名前 (`name`) が等しいただ 1 つのリソースに解きます。試作のとおりで、T3 のほかの参照の解き方とは別です。
-- **転送先が state にないメモ:** 試作は値のない参照を Python の `None` と書きますが、`(none)` と書きます (`backend service (none) is not in the state`、`URL map (none) is not in the state`)。fixture と gshop、edge では起きません。
-- **TCP と SSL のプロキシ:** `forwardsTo` は書きますが、T3 の「`target` がプロキシでない」のメモはそのまま残ります。T3 の出力を変えないためです。
-- **CIDR の読み方:** S2a のとおりです。`/` のない IP アドレス (`10.0.16.2`) は、1 つのホストとして `/32` (IPv6 は `/128`) と読みます。試作 (Python の `ip_network`) と同じ読みです。外部の発信元の名前は、書かれた文字列に長さを足したものです (`External10_0_16_2_32`)。IP アドレスでも CIDR でもない値は `allowsAll` にし、メモを残します。生成が試作と違うのは、メモの `(none)` と、メモのない state の空行だけです。
-- **照らすネットワーク:** GCP の規則は、GCP のサブネットワークと `cidr` を書いたネットワークだけに照らします。AWS のグループは、AWS の VPC とサブネットと `cidr` を書いたネットワークだけに照らします。`/32` に当たるのも、同じクラウドのインスタンスだけです。
-- **`guardedBy` の並び:** 規則は名前の順です。暗黙の拒否だけのときは、ネットワークインターフェースの順です (試作のとおり)。
-- **ネットワークインターフェースのないインスタンス:** 当たる規則も暗黙の拒否もないので、`guardedBy: []` を書きます (試作のとおり)。S1 は空の並びを `guardedBy` がないのと同じに読み、誰からでも接続できる側になります。
-- **メモのない state:** 試作は `// note:` が 1 つもない state で、`// not modeled:` の前に空行を 1 つ残します。この実装は残しません。
-- **AWS と GCP を合わせた state:** 宣言は、AWS のグループの `Firewall` (state の順)、GCP の規則の `Firewall` (state の順)、暗黙の拒否 (state のネットワークの順)、外部の発信元 (CIDR の文字列ごとに 1 つ、両方のクラウドで共有し、文字列の順) の順です。メモは、S2a のメモの後に S2b のメモです。同じ文は全体で 1 つにします。
+- **How references are resolved:** `target`, `url_map`, `backend_service`, and `network` resolve to the resource whose `self_link` or `id` equals the value in one of the referenced types. Failing that, they resolve to the single resource whose trailing `name` equals it. This follows the prototype and differs from how T3 resolves other references.
+- **Note for a forwarding target not in the state:** the prototype writes a missing reference as Python `None`, but this writes `(none)` (`backend service (none) is not in the state`, `URL map (none) is not in the state`). It does not occur in the fixture, gshop, or edge.
+- **TCP and SSL proxies:** `forwardsTo` is written, but T3's note "`target` is not a proxy" stays as is, to keep T3's output unchanged.
+- **Reading CIDRs:** as in S2a. An IP address with no `/` (`10.0.16.2`) is read as one host, `/32` (`/128` for IPv6). This is the same reading as the prototype (Python `ip_network`). The name of an external source is the written string plus the length (`External10_0_16_2_32`). A value that is neither an IP address nor a CIDR becomes `allowsAll` and leaves a note. Generation differs from the prototype only in the note's `(none)` and in the blank line for a state with no notes.
+- **Networks matched:** a GCP rule is matched only against GCP subnetworks and networks where `cidr` is written. An AWS group is matched only against AWS VPCs, subnets, and networks where `cidr` is written. A `/32` matches only instances of the same cloud.
+- **Order of `guardedBy`:** rules are in name order. For an implied deny alone, it is in network interface order (as in the prototype).
+- **An instance with no network interface:** no rule matches and there is no implied deny, so it writes `guardedBy: []` (as in the prototype). S1 reads an empty list the same as no `guardedBy`, which is the side where anyone can connect.
+- **A state with no notes:** the prototype leaves one blank line before `// not modeled:` for a state with no `// note:`. This implementation does not.
+- **A state combining AWS and GCP:** declarations are ordered as AWS group `Firewall`s (state order), GCP rule `Firewall`s (state order), implied denies (state order of networks), and external sources (one per CIDR string, shared by both clouds, in string order). Notes are the S2a notes followed by the S2b notes. A repeated sentence is kept once overall.
 
-**食い違いの検査**
+**Drift check**
 
-- **比べる値:** 暗黙の拒否は `label` (`google_compute_network.ops (implied deny)`) で比べます。`passthrough` の違いは `passthrough: model false, state true` の形です。`forwardsTo` と `passthrough` は転送ルール (`google_compute_global_forwarding_rule`、`google_compute_forwarding_rule`) を比べ、`guardedBy` は `google_compute_instance` を比べます。
-- **`Firewall` にならない規則:** `DriftKind` の文は ``` `X` is a firewall, but the state's `<address>` makes none: a rule is a firewall when it is an enabled ingress rule that allows ``` です。許可も拒否もない規則も含みます。その規則は、`guardedBy` を比べる前に両側から除きます。
+- **Values compared:** an implied deny is compared by `label` (`google_compute_network.ops (implied deny)`). A `passthrough` difference takes the form `passthrough: model false, state true`. `forwardsTo` and `passthrough` compare forwarding rules (`google_compute_global_forwarding_rule`, `google_compute_forwarding_rule`), and `guardedBy` compares `google_compute_instance`.
+- **A rule that does not become a `Firewall`:** the `DriftKind` sentence is ``` `X` is a firewall, but the state's `<address>` makes none: a rule is a firewall when it is an enabled ingress rule that allows ```. This includes rules that have neither allow nor deny. That rule is dropped from both sides before comparing `guardedBy`.
 
-**サンプルとテスト**
+**Sample and tests**
 
-- `samples/terraform-gcp-secure/` は `generated.infra` (`gsecure.expected.infra` と同じ) と、[gsecure.intent.infra](../prototype/terraform/gsecure.intent.infra) の前に `// expect:` の行を足した `intent.infra` です。
-- edge の生成のテストは、T3 の試作の出力 (`edge.expected.infra`) と照らしていました。S2b の生成は `forwardsTo` とメモを足すので、`gfw_import.py` でその出力から作った oracle と照らすように変えました。`edge.expected.infra` は変えていません。
-- fixture が通らない場合 (state にないネットワーク、規則のないネットワーク、ファイアウォールポリシー、ターゲットプールとターゲットインスタンス、TCP と SSL のプロキシ、state にない参照、ルートアクション、LB のない範囲、プロキシ専用サブネットより広い CIDR、`network_ip` に等しい `/32`、サブネットに含まれる CIDR、読めない CIDR、テンプレートに当たる発信元と対象、2 つのネットワークのインスタンス、`::/0`、URL マップのルートアクションとルートの規則、同じ名前の 2 つのバックエンドサービス、ロードバランサーのスキームとリージョン、プロキシ専用サブネットの 3 つの `purpose`、Google の範囲より広い CIDR など 52 の書き換え) は、`gfw_import.py` が S2b の前の生成の出力に足す行と照らします。
+- `samples/terraform-gcp-secure/` has `generated.infra` (the same as `gsecure.expected.infra`) and `intent.infra`, which is [gsecure.intent.infra](../prototype/terraform/gsecure.intent.infra) with `// expect:` lines added in front.
+- The test for edge generation used to compare with the T3 prototype's output (`edge.expected.infra`). S2b generation adds `forwardsTo` and notes, so I changed it to compare with an oracle that `gfw_import.py` makes from that output. `edge.expected.infra` is unchanged.
+- The cases the fixture does not cover are 52 changes: a network not in the state, a network with no rules, a firewall policy, target pools and target instances, TCP and SSL proxies, references not in the state, route actions, a range with no LB, a CIDR wider than the proxy-only subnet, a `/32` equal to `network_ip`, a CIDR inside a subnet, an unreadable CIDR, a source and target that match a template, instances on two networks, `::/0`, URL map route actions and route rules, two backend services with the same name, load balancer schemes and regions, the three `purpose` values of proxy-only subnets, a CIDR wider than Google's range, and so on. They are compared with the lines that `gfw_import.py` adds to the generation output from before S2b.
 
-## 範囲に入れないもの
+## Out of scope
 
-- 脆弱性があるかどうか。接続できる部品は、乗っ取れるとみなします。
-- 侵害の確率や攻撃にかかる時間。
-- 侵害のあとの可用性 (乗っ取った部品を止める攻撃)。故障のシナリオで書けます。
-- GCP の拒否の規則と優先度 (S2b は許可の規則だけで決める)、ネットワークと階層型のファイアウォールポリシー (階層型は組織とフォルダに付き、プロジェクトの state に現れない)。
-- Identity-Aware Proxy の TCP 転送を通る道。IAP はインターネットの利用者を、経路のない内部の VM に中継します。中継先は IAM で決まり、S1 は認証情報と権限を読まないので、この道は見えません。
-- Cloud SQL の承認済みネットワークと Auth Proxy、URL マップのルートアクションの重み付きバックエンドサービス、ターゲットプール。
-- Cloudflare の WAF、レート制限、Access、Authenticated Origin Pulls (S2c)。どれも、オリジンが証明書を確かめるか、要求の中身で決まり、state から読めません。Cloudflare Tunnel も読みません ([cloudflare.md](./cloudflare.md#範囲に入れないもの))。
+- Whether a vulnerability exists. A component that can be connected to is assumed to be takeoverable.
+- The probability of compromise or the time an attack takes.
+- Availability after a compromise (attacks that stop a component the attacker took over). Failure scenarios can express these.
+- GCP deny rules and priority (S2b decides from allow rules only), and network and hierarchical firewall policies (hierarchical ones attach to organizations and folders and do not appear in a project's state).
+- Paths through Identity-Aware Proxy TCP forwarding. IAP relays internet users to internal VMs that have no path. The relay target is decided by IAM, and S1 does not read credentials or permissions, so this path is invisible.
+- Cloud SQL authorized networks and Auth Proxy, weighted backend services in URL map route actions, and target pools.
+- Cloudflare WAF, rate limiting, Access, and Authenticated Origin Pulls (S2c). All of them depend on the origin verifying a certificate or on the content of the request, and cannot be read from the state. Cloudflare Tunnel is not read either ([cloudflare.md](./cloudflare.md#out-of-scope)).
 
-### S3a で解釈した点
+### Points interpreted in S3a
 
-<!-- constrained-by #s3-の言語への追加 -->
-<!-- constrained-by #チャネルの規則 -->
-<!-- constrained-by #s3-の診断 -->
+<!-- constrained-by #s3-language-additions -->
+<!-- constrained-by #channel-rules -->
+<!-- constrained-by #s3-diagnostics -->
 
-S1 と同じく、決めていない点は届くと数える側で読みました。出力の形は変えていません。チャネルのないモデルの出力は 1 バイトも変わりません (884 個の出力で確かめました)。
+As in S1, where this document does not decide, I read on the side that counts the target as reachable. The output shape did not change. Output for a model with no channels does not change by even one byte (checked with 884 outputs).
 
-- **チャネルであること:** `deliversTo` のメンバーが 1 つでもある部品がチャネルです。`deliversTo: []` は、チャネルとして働かない点では書かないのと同じです (`guardedBy: []` と同じ)。ただし書いてあるので、`senders` と `sendersAll` の `InvalidClause` (`deliversTo` がない) は出しません。
-- **`sendersAll: false` だけ:** 書いたものとして読み、誰も入れられないチャネルです。`UnrestrictedChannel` は出しません。`senders: []` と同じです。`senders` と `sendersAll: false` を両方書けば、`senders` だけが効きます。
-- **`UnrestrictedChannel` の出し方:** `resistsCompromise` のないモデルでも、`check`、`compromise`、`verify` に出します。`Unguarded` と違い、攻撃者の起点に頼らない書き漏れだからです。`avail`、`cuts`、`impact`、`paths`、`diagram` には出しません。診断の位置は部品の宣言で、出す順は `Unguarded`、`Untyped` のあとです。
-- **`Unguarded` と `Untyped` の走査:** 試作の `main()` の走査は、チャネルのないモデルでしか動かず、チャネルの扱いを決めていません。次のとおりにしました。チャネルは接続の標的にならないので、`Unguarded` にも `Untyped` にもなりません。足場にもなりません (「チャネルへ入れた」位置から接続はしません)。メッセージで配られた受け手は、接続されたのではないので、`Unguarded` にも `Untyped` にもなりません。ただし、乗っ取った受け手は足場になるので、そこから接続できる `guardedBy` のない部品は、ほかの足場と同じく警告します。この走査は、何でも乗っ取ってよいときの閉包を使うので、チャネルを通って乗っ取れる部品も足場に数えます。
-- **標的がチャネルのとき:** チャネルは `attaches` を持たなくてよいので、`the target attaches to no network` にしません。ロールの標的なら、メンバーにチャネルが 1 つでもあれば同じです。
-- **`the origin reaches no component`:** 起点から経路でどの部品にも届かなくても、どれかのチャネルに起点から入れられる (`sendersAll: true`、または `senders` も `sendersAll` も書かない) ときは、この理由で `not decided` にしません。メッセージが届く道があるからです。
-- **チャネルが自分自身に送る:** 乗っ取ったチャネル (`compromisable: true`) は自分には送りません (試作と同じ)。
-- **経路のホップのチャネル:** 妨げません。チャネルが `attaches` を持ち経路のホップになっても、接続の標的にならないだけです。
-- **`OrphanComponent`:** `deliversTo` を持つ部品と、`senders` に名指しされた部品は、ロールのメンバーでなくても `OrphanComponent` になりません。ファイアウォールの `allows` に名指しされた部品と同じ扱いです。
-- **配られる受け手が網に付かないとき:** どれかのチャネルの `deliversTo` のロールのメンバーである部品も、標的にして `the target attaches to no network` にしません ([S3a への追加](#s3a-への追加))。チャネルでもなく、そのメンバーでもなく、網に付かない部品は、これまでどおり `not decided` です。
+- **What is a channel:** a component with at least one member in `deliversTo`. `deliversTo: []` is the same as not writing it in that it does not act as a channel (like `guardedBy: []`). But since it is written, the `InvalidClause` for `senders` and `sendersAll` (no `deliversTo`) is not raised.
+- **`sendersAll: false` alone:** read as written, a channel nobody can put into. `UnrestrictedChannel` is not raised. This is the same as `senders: []`. If both `senders` and `sendersAll: false` are written, only `senders` has effect.
+- **When `UnrestrictedChannel` is raised:** it appears in `check`, `compromise`, and `verify`, even for a model with no `resistsCompromise`. Unlike `Unguarded`, it is an omission that does not depend on the attacker's origin. It does not appear in `avail`, `cuts`, `impact`, `paths`, or `diagram`. The diagnostic position is the component's declaration, and it comes after `Unguarded` and `Untyped`.
+- **The `Unguarded` and `Untyped` scan:** the prototype's `main()` scan works only for models with no channels and does not decide how channels are handled. I decided as follows. A channel is not a target of connections, so it is neither `Unguarded` nor `Untyped`. It is not a foothold either (no connection is made from the position "put into a channel"). A receiver that messages are delivered to was not connected to, so it is neither `Unguarded` nor `Untyped`. But a taken-over receiver is a foothold, so a component with no `guardedBy` that it can connect to gets a warning, like any other foothold. This scan uses the closure for when the attacker may take over anything, so components that can be taken over through a channel also count as footholds.
+- **When the target is a channel:** a channel need not have `attaches`, so it does not give `the target attaches to no network`. For a role target, the same holds if any member is a channel.
+- **`the origin reaches no component`:** even if the origin reaches no component by any path, if the origin can put into some channel (`sendersAll: true`, or neither `senders` nor `sendersAll` written), the check does not give `not decided` for this reason. A path by message exists.
+- **A channel sending to itself:** a taken-over channel (`compromisable: true`) does not send to itself (same as the prototype).
+- **A channel as a path hop:** it does not block. Even if a channel has `attaches` and is a path hop, it is just not a target of connections.
+- **`OrphanComponent`:** a component with `deliversTo`, and a component named in `senders`, does not get `OrphanComponent` even if it is not a role member. This is the same treatment as a component named in a firewall's `allows`.
+- **When a receiver that is delivered to attaches to no network:** a component that is a member of a role in the `deliversTo` of some channel also does not give `the target attaches to no network` when it is the target ([additions to S3a](#additions-to-s3a)). A component that is not a channel, not such a member, and attaches to no network is `not decided` as before.
 
-### S3b で解釈した点
+### Points interpreted in S3b
 
-<!-- constrained-by #s3b-の生成 -->
-<!-- constrained-by #s3b-の食い違いの検査 -->
-<!-- constrained-by #aws-の権限の読み方 -->
+<!-- constrained-by #s3b-generation -->
+<!-- constrained-by #s3b-drift-check -->
+<!-- constrained-by #reading-aws-permissions -->
 
-S1 と同じく、決めていない点は届く側で読みました。生成の文と並びは、[q_import.py](../prototype/terraform/q_import.py) に合わせました。試作と違う点は、そう書きます。
+As in S1, where this document does not decide, I read on the reachable side. Generation sentences and order match [q_import.py](../prototype/terraform/q_import.py). Where this differs from the prototype, I say so.
 
-- **JSON でないポリシー:** 試作は止まります。この実装は、文がないものとして読み、`// note: <where>: the policy is not JSON; it is not read` を残します。`<where>` は、インラインのポリシーなら `<ロールのアドレス> (<名前>)`、顧客管理のポリシーとリソースのポリシーなら、そのリソースのアドレスです。
-- **state にないロール:** 試作は止まります。この実装は、インスタンスプロファイルの `role` が state にないロールなら、そのインスタンスをロールを引き受ける部品に数えません。関数の `role` が state にないロールを指すときも同じです。
-- **引き受ける部品の数え方:** プロファイルは名前で、ロールは `name` で引きます。同じ名前が 2 つあれば state の後のものです。
-- **`Condition`:** 空の `Condition` (`{}`) も、条件ありと読みます。キーは小文字にし、`// note:` には名前の順に書きます。
-- **ワイルドカード:** `*` と `?` だけです (`[` は文字のまま)。IAM に文字クラスはありません。試作は Python の `fnmatch` で、`[seq]` を文字クラスと読みます。ARN と動作の名前に `[` はないので、`[` を含むパターンのほかは同じです。
-- **ARN が決まらないとき:** キュー、トピック、関数に `arn` がなければ ``<アドレス>: the state has no `arn` ``、リージョンかアカウントを持たなければ ``<アドレス>: the ARN `<ARN>` does not name a region and an account`` で、`import` と `drift` は止まります。
-- **関数の `guardedBy` の比べ方:** インスタンスと同じく、`vpc_config` を持たない関数も、グループのない部品として比べます。
-- **`sendersAll` のチャネルが名を挙げる別のアカウント:** 部品を作らず、`// note:` も残しません ([AWS の権限の読み方](#aws-の権限の読み方) の「別のアカウントを外部の部品にする理由」)。設計の表はこの場合を決めていなかったので、S2c の `allowsAll` と Cloudflare の範囲の規則に合わせました。試作も同じに直しました。
-- **`senders` を書かないチャネル:** 食い違いの検査は、誰でも入れられるもの (`sendersAll: true`) と読みます。S3 の規則と同じです。
-- **`senders` のロール:** 食い違いの検査は、ロールのメンバーを部品として比べます。
-- **診断の数:** 1 つの宣言に 1 つです。`senders` と `deliversTo` が両方違えば、1 つの診断に `; ` でつなぎます。`sendersAll` が違うときは、`senders` を比べません (`allowsAll` と `allows` と同じ)。
+- **A policy that is not JSON:** the prototype stops. This implementation reads it as having no statements and leaves `// note: <where>: the policy is not JSON; it is not read`. `<where>` is `<role address> (<name>)` for an inline policy, and the resource's address for a customer managed policy or a resource policy.
+- **A role not in the state:** the prototype stops. This implementation does not count an instance as a component that assumes a role when its instance profile's `role` is a role not in the state. The same holds when a function's `role` points to a role not in the state.
+- **How assuming components are counted:** profiles are looked up by name and roles by `name`. If two have the same name, the later one in the state wins.
+- **`Condition`:** an empty `Condition` (`{}`) is also read as having a condition. Keys are lowercased and written in name order in the `// note:`.
+- **Wildcards:** only `*` and `?` (`[` stays a literal character). IAM has no character classes. The prototype uses Python `fnmatch`, which reads `[seq]` as a character class. ARNs and action names have no `[`, so the two are the same except for patterns containing `[`.
+- **When the ARN is not determined:** if a queue, topic, or function has no `arn`, `import` and `drift` stop with ``<address>: the state has no `arn` ``. If the ARN has no region or account, they stop with ``<address>: the ARN `<ARN>` does not name a region and an account``.
+- **How a function's `guardedBy` is compared:** as with instances, a function with no `vpc_config` is also compared as a component with no groups.
+- **Another account named by a `sendersAll` channel:** no component is created and no `// note:` is left ([the reason another account becomes an external component](#reading-aws-permissions) in "Reading AWS permissions"). The design table did not decide this case, so I matched the S2c rule for `allowsAll` and Cloudflare's ranges. I fixed the prototype the same way.
+- **A channel with no `senders` written:** the drift check reads it as open to anyone (`sendersAll: true`). This is the same as the S3 rules.
+- **Roles in `senders`:** the drift check compares the members of the role as components.
+- **Number of diagnostics:** one per declaration. If both `senders` and `deliversTo` differ, they are joined into one diagnostic with `; `. When `sendersAll` differs, `senders` is not compared (same as `allowsAll` and `allows`).
 
-### S3c で解釈した点
+### Points interpreted in S3c
 
-<!-- constrained-by #s3c-の生成 -->
-<!-- constrained-by #s3c-の食い違いの検査 -->
-<!-- constrained-by #gcp-の権限の読み方 -->
+<!-- constrained-by #s3c-generation -->
+<!-- constrained-by #s3c-drift-check -->
+<!-- constrained-by #reading-gcp-permissions -->
 
-S3b と同じく、決めていない点は届く側で読みました。生成の文と並びは、[pg_import.py](../prototype/terraform/pg_import.py) に合わせました。試作と違う点は、そう書きます。
+As in S3b, where this document does not decide, I read on the reachable side. Generation sentences and order match [pg_import.py](../prototype/terraform/pg_import.py). Where this differs from the prototype, I say so.
 
-- **サービスと関数の並び:** Cloud Run のサービスをすべて書いてから、関数を書きます。試作と同じです。
-- **サービスエージェントのロール:** 名前が大文字小文字を問わず `serviceagent` で終わるロールを、発行も受信もできると読みます。[GCP の権限の読み方](#gcp-の権限の読み方) の「`serviceAgent` か `ServiceAgent`」より広く、届く側に倒れます。試作も同じです。
-- **止まる場合:** `name` のないトピック、`location` のないサービスと関数は、`import` を止めます。試作も止まります。
-- **`topic` のない付与とサブスクリプション:** 付与は `// note:` を残さずに読み飛ばします。サブスクリプションは `// note: <アドレス>: the topic  is not in the state` を残します。試作はどちらでも止まります。provider のスキーマでは `topic` は必須なので、本物の state には現れません。
-- **条件の `title` が null:** `// note:` には空として書きます (`the condition  is not read`)。試作は `None` と書きます。
-- **子モジュール:** 子モジュールのリソースも読みます。試作はルートのモジュールだけを読みます。
+- **Order of services and functions:** write all Cloud Run services, then the functions. Same as the prototype.
+- **Service agent roles:** a role whose name ends in `serviceagent`, case-insensitively, is read as able to publish and receive. This is wider than the "`serviceAgent` or `ServiceAgent`" in [Reading GCP permissions](#reading-gcp-permissions) and leans toward reachable. The prototype does the same.
+- **When it stops:** a topic with no `name`, and a service or function with no `location`, stop `import`. The prototype stops too.
+- **Grants and subscriptions with no `topic`:** a grant is skipped with no `// note:`. A subscription leaves `// note: <address>: the topic  is not in the state`. The prototype stops in both cases. In the provider schema `topic` is required, so this does not appear in a real state.
+- **A condition `title` of null:** the `// note:` writes it as empty (`the condition  is not read`). The prototype writes `None`.
+- **Child modules:** resources in child modules are also read. The prototype reads only the root module.

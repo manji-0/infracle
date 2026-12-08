@@ -169,7 +169,7 @@ pub struct Component {
     pub delivers_to: Vec<RoleId>,
     /// Who may put a message in it, when it is a channel (`senders`, `sendersAll`).
     pub senders: Senders,
-    /// An attacker who connects to it can take it over (docs/compromise.md, 部品の役割): it
+    /// An attacker who connects to it can take it over (docs/compromise.md, Component roles): it
     /// runs code (`type` "vm", "container" or "function"), unless `compromisable` says otherwise.
     pub compromisable: bool,
     /// It has no `type` and writes no `compromisable`, so it is not compromisable by default

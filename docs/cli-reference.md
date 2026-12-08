@@ -1,13 +1,13 @@
-# infracle CLI リファレンス
+# infracle CLI reference
 
-<!-- constrained-by ./design.md#検査 -->
-<!-- constrained-by ./design.md#出力の約束 -->
-<!-- constrained-by ./network.md#各検査への波及 -->
-<!-- constrained-by ./compromise.md#コマンド -->
+<!-- constrained-by ./design.md#checks -->
+<!-- constrained-by ./design.md#output-guarantees -->
+<!-- constrained-by ./network.md#effect-on-each-check -->
+<!-- constrained-by ./compromise.md#commands -->
 
-この文書は `infracle` コマンドのサブコマンド、フラグ、終了コード、出力の形を定めます。言語の構文は [language-reference.md](./language-reference.md) にあります。
+This document defines the `infracle` subcommands, flags, exit codes, and output format. The language syntax is in [language-reference.md](./language-reference.md).
 
-## サブコマンド
+## Subcommands
 
 ```text
 infracle check  <path>
@@ -24,70 +24,70 @@ infracle drift  <path> <state.json>
 infracle lsp
 ```
 
-`<path>` は `.infra` ファイル、または `MODEL` ファイルを置いたディレクトリです ([MODEL](#model))。ディレクトリは、その下の `.infra` ファイルをパスの順にすべて読み、1 つのモデルとして扱います。ただし `export interface` を持つファイル (ライブラリ) はメンバーにならず、`import` されたときにだけ読みます。モデルのディレクトリの外のライブラリも、`import` のパスで読めます。ライブラリのファイルを渡すと、そのライブラリを解決して診断を出し、サービスのないモデルとして扱います ([import.md](./import.md))。
+`<path>` is a `.infra` file, or a directory that holds a `MODEL` file ([MODEL](#model)). For a directory, the CLI reads every `.infra` file under it in path order and treats them as one model. A file with an `export interface` (a library) is not a member. It is read only when something `import`s it. A library outside the model directory is also readable through an `import` path. If you pass a library file, the CLI resolves the library, prints its diagnostics, and treats it as a model with no services ([import.md](./import.md)).
 
-| サブコマンド | 出すもの |
+| Subcommand | Output |
 |---|---|
-| `check` | 静的検査の診断だけ。数値は計算しない |
-| `avail` | サービスごとの基本事象、厳密な稼働率、フェイルオーバー項、switchover 込みの稼働率、soft 依存まで稼働する確率、SLO 判定、停止の回数と平均の長さ、`maxOutages` の判定。接続 (`Flow`) と回線 (`Link`) があれば、サービスの後に、接続ごとの稼働率 (端から端) と回線ごとの稼働率 (単体)。[接続と回線](#接続と回線) を見る |
-| `cuts` | サービスごとの最小カットセットと、接続ごとの最小カットセット |
-| `impact` | 基本事象ごとの影響範囲と、サービスごとの重要度。[impact](#impact) を見る |
-| `verify` | `avail`、`cuts`、`impact` の全部と、すべての `survives`、`tolerates`、`meetsRto`、`meetsRpo` の判定と、すべての `property` の判定と、すべての `resistsCompromise` の判定 |
-| `paths` | 接続ごとの道を 1 行ずつ。数値を読まないので基底によらない。[paths](#paths) を見る |
-| `compromise` | `resistsCompromise` の検査ごとの最小侵害集合と判定。数値を読まない。[compromise](#compromise) を見る |
-| `diagram` | モデルの Mermaid の構成図を標準出力へ。単一障害点に印を付ける。[diagram](#diagram) を見る |
-| `presets` | 組み込みモジュールの `interface` の一覧。[presets](#presets) を見る |
-| `import terraform` | Terraform の state から生成した `.infra` を標準出力か `-o` のファイルへ。[import terraform](#import-terraform) を見る |
-| `drift` | モデルと Terraform の state の食い違い。[drift](#drift) を見る |
-| `lsp` | 言語サーバーを標準入出力で動かす。[lsp](#lsp) を見る |
+| `check` | Static-check diagnostics only. No numbers are computed |
+| `avail` | Per service: basic events, exact availability, failover term, availability with switchover, probability of being up through the soft dependencies, SLO verdict, outage count and mean length, and the `maxOutages` verdict. If the model has flows (`Flow`) and links (`Link`), the per-service sections are followed by availability per flow (end to end) and per link (alone). See [Flows and links](#flows-and-links) |
+| `cuts` | Minimal cut sets per service and per flow |
+| `impact` | Blast radius per basic event and importance per service. See [impact](#impact) |
+| `verify` | All of `avail`, `cuts`, and `impact`, plus the verdict of every `survives`, `tolerates`, `meetsRto`, `meetsRpo`, `property`, and `resistsCompromise` |
+| `paths` | One line per path for each flow. It reads no numbers, so it does not depend on the basis. See [paths](#paths) |
+| `compromise` | The minimal compromise sets and verdict of each `resistsCompromise` check. It reads no numbers. See [compromise](#compromise) |
+| `diagram` | The model's Mermaid diagram on standard output, with single points of failure marked. See [diagram](#diagram) |
+| `presets` | The list of built-in module `interface`s. See [presets](#presets) |
+| `import terraform` | A `.infra` generated from a Terraform state, on standard output or in the `-o` file. See [import terraform](#import-terraform) |
+| `drift` | The differences between the model and a Terraform state. See [drift](#drift) |
+| `lsp` | Runs the language server on standard input and output. See [lsp](#lsp) |
 
-## フラグ
+## Flags
 
-| フラグ | 既定 | 意味 |
+| Flag | Default | Meaning |
 |---|---|---|
-| `--basis estimate` または `sla` | `estimate` | 計算の基底。`estimate` は `estimate` と `mtbf`/`mttr` を、`sla` は `sla` だけを使う |
-| `--max-cut N` | 3 | 列挙する最小カットセットの最大の大きさ。`tolerates` の探索には効かない |
-| `--bdd-nodes N` | 500000 | BDD の節点数の上限。超える計算は `not decided` になる |
-| `--faults N` | 1 | `.faults(n)` を持たない性質が起こしてよい故障の数 |
-| `--state-cap N` | 1000000 | 性質 1 つの探索が保持する状態数の上限。反例が見つからないまま超える性質は `not decided` になる |
-| `--max-set N` | 3 | `compromise` だけ。列挙する最小侵害集合の最大の大きさ。`resistsCompromise(T, n)` の `n` がこれより大きい検査は `n` まで調べる |
+| `--basis estimate` or `sla` | `estimate` | The basis of the computation. `estimate` uses `estimate` and `mtbf`/`mttr`. `sla` uses only `sla` |
+| `--max-cut N` | 3 | The largest minimal cut set to enumerate. It does not affect the `tolerates` search |
+| `--bdd-nodes N` | 500000 | The BDD node limit. A computation that exceeds it is `not decided` |
+| `--faults N` | 1 | The number of faults a property without `.faults(n)` may cause |
+| `--state-cap N` | 1000000 | The limit on the states one property search keeps. A property that exceeds it without finding a counterexample is `not decided` |
+| `--max-set N` | 3 | `compromise` only. The largest minimal compromise set to enumerate. A check whose `n` in `resistsCompromise(T, n)` is larger than this searches up to `n` |
 
-`--faults` と `--state-cap` は `verify` だけが読みます。`avail`、`cuts`、`impact` は受け取って使いません。`--max-cut` は `impact` に効きません。`--basis` は性質、`meetsRto`、`meetsRpo` に効きません。どちらも常に `estimate` 基底の構造を読みます。停止の頻度は `--basis sla` では出ません。
+Only `verify` reads `--faults` and `--state-cap`. `avail`, `cuts`, and `impact` accept them and ignore them. `--max-cut` does not affect `impact`. `--basis` does not affect properties, `meetsRto`, or `meetsRpo`. These always read the structure on the `estimate` basis. `--basis sla` prints no outage frequency.
 
 
-## 終了コード
+## Exit codes
 
-| コード | 意味 |
+| Code | Meaning |
 |---|---|
-| 0 | すべての判定が met で、数値の欠けも上限超えもない |
-| 1 | unmet の判定が 1 つ以上ある、またはエラー (診断のエラー、読み込めないファイル、フラグや引数の誤り) がある |
-| 2 | not decided が 1 つ以上あり、unmet はない |
+| 0 | Every verdict is met, and no figure is missing and no limit is exceeded |
+| 1 | At least one verdict is unmet, or there is an error (a diagnostic error, an unreadable file, or a bad flag or argument) |
+| 2 | At least one verdict is not decided, and none is unmet |
 
-`resistsCompromise` の判定も同じ規則に従います。`compromise` は `resistsCompromise` の判定だけで、`verify` はほかの判定と合わせて終了コードを決めます。`resistsCompromise` のないモデルでは、`compromise` は判定を出さず 0 で終わります。
+The `resistsCompromise` verdict follows the same rule. `compromise` decides the exit code from the `resistsCompromise` verdicts alone. `verify` combines them with the other verdicts. For a model with no `resistsCompromise`, `compromise` prints no verdict and exits 0.
 
-unmet は not decided より優先します。`not decided` を `met` とみなすことはありません。数値を出せない稼働率、フェイルオーバー項、カットセットも not decided に数えます。
+Unmet takes priority over not decided. The tool never treats `not decided` as `met`. An availability, failover term, or cut set that cannot be computed also counts as not decided.
 
-性質の反例は、出す前に自分で再生して、条件を破ることと、活性なら振る舞いの公平性を確かめます。確かめられない反例は、判定ではなく検査器の不具合です。そのとき判定語は `tool bug` になり、`a counterexample failed its self-check` と理由を出して、終了コードは 1 です。`unmet` とは区別します。
+Before it prints a counterexample to a property, the tool replays it. It checks that the counterexample breaks the condition and, for a liveness property, that the behavior is fair. A counterexample that fails this check is a bug in the checker, not a verdict. The verdict word is then `tool bug`, with the reason `a counterexample failed its self-check`, and the exit code is 1. This is distinct from `unmet`.
 
-## 出力の形
+## Output format
 
-<!-- constrained-by ./temporal.md#探索 -->
+<!-- constrained-by ./temporal.md#search -->
 
-出力は標準出力に出ます。先頭は必ず `bounds:` 行です。
+Output goes to standard output. The first line is always the `bounds:` line.
 
 ```text
 bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
 ```
 
-`check` の `bounds:` 行は `bounds: static checks only; no numeric bound applies` です。`paths` の `bounds:` 行は `bounds: simple paths from the route tables, at most 1024 per flow; no figure is read` です。
+The `bounds:` line of `check` is `bounds: static checks only; no numeric bound applies`. The `bounds:` line of `paths` is `bounds: simple paths from the route tables, at most 1024 per flow; no figure is read`.
 
-性質を持つモデルの `verify` では、`bounds:` 行の終わりに `; properties by exhaustive search (state cap N, faults F unless a property sets its own)` が付きます。`resistsCompromise` を持つモデルの `verify` では、さらに `; minimal compromise sets up to size 3, routes and firewalls only, no port, egress rule or credential is read; every element is up` が付きます。`compromise` の `bounds:` 行は [compromise](#compromise) にあります。
+For `verify` on a model with properties, the `bounds:` line ends with `; properties by exhaustive search (state cap N, faults F unless a property sets its own)`. For `verify` on a model with `resistsCompromise`, it also ends with `; minimal compromise sets up to size 3, routes and firewalls only, no port, egress rule or credential is read; every element is up`. The `bounds:` line of `compromise` is in [compromise](#compromise).
 
-`check`、`compromise`、`verify` は、`resistsCompromise` を持つモデルで `Unguarded` と `Untyped` の警告を出します ([compromise.md](./compromise.md#診断))。チャネル (`deliversTo` を持つ部品) に `senders` も `sendersAll` もないモデルでは、`resistsCompromise` がなくても `UnrestrictedChannel` の警告を出します ([compromise.md](./compromise.md#s3-の診断))。ほかのコマンドは出しません。
+`check`, `compromise`, and `verify` print the `Unguarded` and `Untyped` warnings for a model with `resistsCompromise` ([compromise.md](./compromise.md#diagnostics)). For a model with a channel (a part with `deliversTo`) that has neither `senders` nor `sendersAll`, they print the `UnrestrictedChannel` warning even without `resistsCompromise` ([compromise.md](./compromise.md#s3-diagnostics)). Other commands do not print these warnings.
 
-`bounds:` 行の次に診断が出ます。エラーを先に、ソース順に並べます。形は `path:line:col: severity[Code]: message` です。エラーがあると、そこで終わります。`check` は、エラーがなければ最後に `ok` を出します。`avail`、`impact`、`verify` を `--basis sla` で実行すると、`sla` が 100 の事象に `PerfectSla` の警告が加わり、ほかの警告と同じ並びに入ります ([cloudflare.md](./cloudflare.md#100-の-sla-の警告))。同じ 3 つのコマンドは、`sla` を持つロールが `degradedBelow` を書いていて、契約がそれを読めなくするときに `DegradedBelowUnderSla` も出します ([degraded.md](./degraded.md#rust-の変更))。警告は終了コードを変えません。
+Diagnostics follow the `bounds:` line. Errors come first, in source order. The format is `path:line:col: severity[Code]: message`. If there is an error, the output ends there. If there is no error, `check` ends with `ok`. When `avail`, `impact`, or `verify` runs with `--basis sla`, an event whose `sla` is 100 gets a `PerfectSla` warning, in the same order as the other warnings ([cloudflare.md](./cloudflare.md#warning-for-a-100-sla)). The same three commands also print `DegradedBelowUnderSla` when a role with `sla` writes `degradedBelow` and the contract makes it unreadable ([degraded.md](./degraded.md#rust-changes)). Warnings do not change the exit code.
 
-破損の項目 (`corrupts`、`maxDetection`、`retention`) の診断は、次の形です。コードの条件は [language-reference.md](./language-reference.md#診断) にあります。
+The diagnostics for the corruption items (`corrupts`, `maxDetection`, `retention`) have this form. The conditions for each code are in [language-reference.md](./language-reference.md#diagnostics).
 
 ```text
 m.infra:14:10: error[DetectionMissing]: scenario `Bad` corrupts a role but has no `maxDetection`
@@ -97,7 +97,7 @@ m.infra:20:1: error[InvalidClause]: `corrupts` needs role `Cache` to have a `rep
 m.infra:9:11: warning[UnusedBackupClause]: component `Spare` has `retention` but backs up no role; no check reads it
 ```
 
-`degradedBelow` の診断は、次の形です。`DegradedBelowUnderSla` は `--basis sla` の `avail`、`impact`、`verify` だけが出し、位置は `degradedBelow` の名前です。
+The diagnostics for `degradedBelow` have this form. Only `avail`, `impact`, and `verify` with `--basis sla` print `DegradedBelowUnderSla`. Its position is the name of `degradedBelow`.
 
 ```text
 m.infra:20:54: error[DegradedBelowUnderNeeds]: role `AppTier` has degradedBelow 1 under its needs 2; a role that serves is not degraded
@@ -105,7 +105,7 @@ m.infra:20:54: warning[DegradedBelowUnreachable]: role `AppTier` has degradedBel
 samples/degraded/degraded.infra:21:49: warning[DegradedBelowUnderSla]: role `Database` has `degradedBelow` but its `sla` covers its members under --basis sla; no level read sees it lose them; use --basis estimate to count them
 ```
 
-診断の後に、サービスごとの節が続きます。
+After the diagnostics comes one section per service.
 
 ```text
 service Checkout "注文確定"
@@ -122,18 +122,18 @@ service Checkout "注文確定"
     {App1, App2}
 ```
 
-- `basic events` は、サービスが構造として依存する基本事象の数と、名前順の一覧です。
-- `availability (exact)` は、ROBDD で求めた厳密な稼働率です。百分率を小数点以下 5 桁で示します。丸めは有理数のまま行います。
-- `switchover term` は、`mode: "failover"` のロールごとに、切り替えの頻度に `switchover` を掛けた和です。切り替えは、事象 1 つの故障でプライマリが止まり、サービスは止まらない遷移です。式は [formal.md](./formal.md#稼働率と-slo-の判定) にあります。切り替えの最中の故障を無視する一次近似です。
-- `avail. with switchover` は、`1 - ((1 - 稼働率) + フェイルオーバー項)` です。
-- `fully up` は、どの部分も縮退していない確率です。soft 依存まで稼働し、`degradedBelow` を持つロールが余裕の台数まで稼働している状態です。サービスのレベルが `up` である確率と同じです。
-- `slo` 行は、不稼働率 `(1 - 稼働率) + フェイルオーバー項` を `1 - slo` と有理数で比べた判定です。想定停止時間とエラーバジェットを、期間に対する分で示します。`slo` を持たないサービスにこの行はありません。
-- `avail. (mtbf/mttr)` は、停止の頻度と矛盾しない稼働率です。各事象の `mtbf / (mtbf + mttr)` から求め、`estimate` を使いません。`availability (exact)` と違うときだけ出ます。
-- `outages` は、年あたりの停止回数 `F + F_sw`、1 回あたりの平均の長さ、内訳です。`structure` は構造による停止 `F = Σ I(e) × w_e` と、その 1 回あたりの平均 `(1 - A) / F` です。`switchover` は切り替えによる停止 `F_sw` と、その平均 `U_sw / F_sw` です。1 年は 8760 時間です。平均の長さは分で、小数点以下 1 桁です。回数は小数点以下 2 桁です。停止の回数が 0 の部分は、平均を出しません。サービスの台に `mtbf` と `mttr` のどちらかを持たない事象があれば `not decided (RateMissing: A, B)`、`--basis sla` なら `not decided (NoRatesUnderSla)` です。
-- `outage objective N/y` は、`maxOutages` を持つサービスだけに出ます。`F + F_sw` が `N` 以下なら `met`、超えれば `unmet`、`outages` が `not decided` なら `not decided` で、理由は同じです。`outages` 行だけの `not decided` は、`maxOutages` がなければ終了コードに入れません。
-- `minimal cut sets` は、大きさの昇順、同じ大きさでは名前順に並べます。大きさ 1 のカットセットが単一障害点です。
+- `basic events` is the number of basic events the service depends on structurally, and a list of them in name order.
+- `availability (exact)` is the exact availability computed with an ROBDD. It is a percentage to 5 decimal places. Rounding is done on the exact rational.
+- `switchover term` is the sum, over each role with `mode: "failover"`, of the switchover frequency times `switchover`. A switchover is a transition where one event's fault stops the primary and the service stays up. The formula is in [formal.md](./formal.md#availability-and-slo-verdict). It is a first-order approximation that ignores faults during a switchover.
+- `avail. with switchover` is `1 - ((1 - availability) + failover term)`.
+- `fully up` is the probability that no part is degraded: every soft dependency is up, and every role with `degradedBelow` has its spare members up. It equals the probability that the service level is `up`.
+- The `slo` line is the verdict of comparing the unavailability `(1 - availability) + failover term` with `1 - slo`, as exact rationals. It shows the expected downtime and the error budget in minutes over the period. A service without `slo` has no such line.
+- `avail. (mtbf/mttr)` is an availability consistent with the outage frequency. It comes from `mtbf / (mtbf + mttr)` of each event and does not use `estimate`. It appears only when it differs from `availability (exact)`.
+- `outages` shows the outage count per year `F + F_sw`, the mean length of one outage, and a breakdown. `structure` is the structural outage `F = Σ I(e) × w_e` and its mean per outage `(1 - A) / F`. `switchover` is the switchover outage `F_sw` and its mean `U_sw / F_sw`. One year is 8760 hours. The mean length is in minutes with 1 decimal place. The count has 2 decimal places. A part with an outage count of 0 shows no mean. If an event in the service's support lacks `mtbf` or `mttr`, the line is `not decided (RateMissing: A, B)`. Under `--basis sla` it is `not decided (NoRatesUnderSla)`.
+- `outage objective N/y` appears only for a service with `maxOutages`. It is `met` if `F + F_sw` is at most `N`, `unmet` if it is greater, and `not decided` if `outages` is `not decided`, for the same reason. Without `maxOutages`, a `not decided` on the `outages` line alone does not count toward the exit code.
+- `minimal cut sets` are sorted by size ascending, then by name within a size. A cut set of size 1 is a single point of failure.
 
-`mtbf` と `mttr` がすべての事象にあるモデルでは、`outages` に数値が出ます。`samples/checkout/checkout-outage.infra` の `Checkout` です。
+In a model where every event has `mtbf` and `mttr`, `outages` shows numbers. This is `Checkout` in `samples/checkout/checkout-outage.infra`.
 
 ```text
   slo 99.9% / 30d: met  (expected downtime 26.7 min, budget 43.2 min)
@@ -142,7 +142,7 @@ service Checkout "注文確定"
   outage objective 15/y:   met
 ```
 
-`verify` は、サービスの節の末尾に重要度の表を足し、全サービスの節の後に影響範囲の表を出します。[impact](#impact) を見てください。その後に空行を置き、アサーションを宣言の順に出します。
+`verify` adds an importance table at the end of each service section, and prints the blast radius table after all the service sections. See [impact](#impact). Then it prints a blank line and the assertions in declaration order.
 
 ```text
 survives(Checkout, LoseAz1): unmet  [down]
@@ -157,16 +157,16 @@ tolerates(Checkout, 1).over("zone"): unmet  counterexample {Az1}
   Az1 declared at samples/checkout/checkout.infra:8:8
 ```
 
-- `survives` は判定の後に `[up]`、`[degraded]`、`[down]` を付けます。`.fullyUp()` を付けた検査は、`survives(Api, LoseAz2).fullyUp(): unmet  [degraded]` のように、見出しに `.fullyUp()` を書きます。レベルが `up` でなければ unmet です。unmet のときは、アサーションの位置を `asserted at` で示します。`corrupts` のロールのデータを持つメンバーは、時刻 0 に止まったものとして判定します。
-- `tolerates` が unmet のときは、最小のカットセットを反例に出し、その基本事象の宣言位置を 1 つずつ示します。`.fullyUp()` を付けた `tolerates` は、`.over(...)` の後ろに `.fullyUp()` を書き、`degraded` にする故障のカットセットも数えます。空のカットセットは `counterexample {}` で、宣言位置の行はありません。
-- `meetsRto` は、判定の後に括弧で、サービスが戻る時刻と、それを決めたノードの連鎖と、目標を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meetsRto`](#meetsrto) を見る。
-- `meetsRpo` は、判定の後に括弧で、失うデータの時間幅と、それを決めたロールと理由を示します。unmet のときは、アサーションの位置も `asserted at` で示します。[`meetsRpo`](#meetsrpo) を見る。
+- `survives` appends `[up]`, `[degraded]`, or `[down]` after the verdict. A check with `.fullyUp()` writes `.fullyUp()` in its heading, as in `survives(Api, LoseAz2).fullyUp(): unmet  [degraded]`. It is unmet unless the level is `up`. When unmet, `asserted at` shows the assertion's position. A member that holds the data of a `corrupts` role is judged as down at time 0.
+- When `tolerates` is unmet, the output shows the smallest cut set as the counterexample and the declaration position of each of its basic events. A `tolerates` with `.fullyUp()` writes `.fullyUp()` after `.over(...)`. It also counts the cut sets of faults that leave the service `degraded`. An empty cut set is `counterexample {}`, with no declaration-position line.
+- `meetsRto` shows, in parentheses after the verdict, the time the service comes back, the chain of nodes that decided it, and the objective. When unmet, `asserted at` also shows the assertion's position. See [`meetsRto`](#meetsrto).
+- `meetsRpo` shows, in parentheses after the verdict, the span of data lost, and the role and reason that decided it. When unmet, `asserted at` also shows the assertion's position. See [`meetsRpo`](#meetsrpo).
 
 ### meetsRto
 
-<!-- derived-from ./rto.md#判定 -->
+<!-- derived-from ./rto.md#verdict -->
 
-`meetsRto(S, Sc)` の行は、判定の後に括弧で、次の順に示します。
+A `meetsRto(S, Sc)` line shows the following in parentheses after the verdict.
 
 ```text
 meetsRto(Checkout, LoseAz1): met  (recovers within 60s by switchover of Database; objective 15m)
@@ -174,20 +174,20 @@ meetsRto(Checkout, LoseApps): unmet  (recovers at 2h by repair of App1 via AppTi
 meetsRto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
 ```
 
-- `recovers at T` は、`maxRepair` のない故障事象がない、または結果に効かないときの、正確な復旧時刻です。
-- met で `maxRepair` のない故障事象が早められるときは `recovers within T` です。`T` は、その事象が戻らないとした場合の時刻で、最悪の側です。
-- unmet で `maxRepair` のない故障事象が遅らせうるときは `recovers no earlier than T` です。`T` は、その事象がすぐ戻るとした場合の時刻で、最良の側です。
-- `by repair of X` は、`X` の修理が時刻を決めたことを、`by switchover of R` は、フェイルオーバーロール `R` が、すでに稼働しているスタンバイへ切り替わるまでの時間が決めたことを示します。時刻が 0 のときは、決めたものがないので `by` を付けません。
-- `via A -> B` は、サービスと `by` の対象の間にあるノードです。フェイルオーバーロールのスタンバイが修理を待ってから切り替わったときは、`R (switchover 60s)` と切り替えの時間を添えます。同じ時刻を決めた経路が複数あるときは、短い経路、それも同じなら宣言の早いものを示します。
-- `by restore of R from B` は、`destroys` の項目でロールのデータを持つメンバーがすべて失われた、または `corrupts` の項目で壊れた `R` を、使えるバックアップ `B` から戻した時刻です。破損の場合の時刻 0 は、破損に気づいた時刻で、気づくまでの時間は入りません。`B` が先に戻る必要があるときは、経路に `B` が入ります。使えるバックアップがなければ `recovers at never` です。
-- `not decided` の `RepairUnbounded` は、`maxRepair` がなく、判定が修理を待つ事象と、`maxRestore` がなく、判定が復元を待つバックアップを名前順に出します。`mean recovery` は、`mttr` を修理時間として求めた復旧時刻です。判定には使いません。必要な `mttr` がなければ出しません。
-- 時間は、1 より大きい個数になる最大の単位で示します。`60s`、`15m`、`4h`、`24h` の形です。
+- `recovers at T` is the exact recovery time. It appears when no faulted event without `maxRepair` exists, or none affects the result.
+- `recovers within T` appears when the verdict is met and a faulted event without `maxRepair` could make recovery earlier. `T` is the time if that event never came back, so it is the worst case.
+- `recovers no earlier than T` appears when the verdict is unmet and a faulted event without `maxRepair` could make recovery later. `T` is the time if that event came back at once, so it is the best case.
+- `by repair of X` means the repair of `X` decided the time. `by switchover of R` means the time that failover role `R` takes to switch to an already running standby decided it. When the time is 0, nothing decided it, so `by` is omitted.
+- `via A -> B` lists the nodes between the service and the `by` target. When a failover role's standby waited for a repair and then switched, the switchover time is added as `R (switchover 60s)`. When several paths decide the same time, the output shows the shortest, and among equals the one declared first.
+- `by restore of R from B` is the time when `R` was restored from a usable backup `B`. This applies when all members that hold `R`'s data were lost through `destroys`, or `R` was corrupted through `corrupts`. For corruption, time 0 is when the corruption is noticed. The time to notice is not included. If `B` must come back first, the path includes `B`. With no usable backup, it is `recovers at never`.
+- `RepairUnbounded` under `not decided` lists, in name order, the events without `maxRepair` whose repair the verdict waits for, and the backups without `maxRestore` whose restore the verdict waits for. `mean recovery` is the recovery time computed with `mttr` as the repair time. It is not used in the verdict. It is omitted when a needed `mttr` is missing.
+- Times use the largest unit that gives a count above 1: `60s`, `15m`, `4h`, `24h`.
 
 ### meetsRpo
 
-<!-- derived-from ./rpo.md#判定 -->
+<!-- derived-from ./rpo.md#verdict -->
 
-`meetsRpo(S, Sc)` の行は、判定の後に括弧で、損失と、損失を決めたロールと、その理由を示します。決めたロールは、サービスが hard 依存でたどれる、`replication` を持つロールのうち損失が最大のものです。同じなら宣言の早いロールです。
+A `meetsRpo(S, Sc)` line shows, in parentheses after the verdict, the loss, the role that decided it, and the reason. The deciding role is the one with the largest loss among the roles with `replication` that the service reaches through hard dependencies. On a tie, it is the role declared first.
 
 ```text
 meetsRpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
@@ -198,17 +198,17 @@ meetsRpo(Checkout, BadMigration): unmet  (loss 30h: Database rolls back to Snap,
 meetsRpo(Checkout, BadMigrationShort): unmet  (loss unbounded: Database corrupted and no backup outlives detection; objective 5m)
 ```
 
-- `R keeps its primary` は、プライマリが止まっていない行で、損失は 0 です。
-- `R fails over to X, replication sync` と `R fails over to X, replication async, maxLag T` は、失われていないスタンバイ `X` に昇格する行です。
-- `R waits for the repair of its only copy` は、データが残るメンバーがプライマリだけの行で、損失は 0 です。
-- `R restores from B, backupInterval T` は、すべてのメンバーが失われ、失われていないバックアップのうち `backupInterval` が最小の `B` から戻す行です。
-- `R lost A, B and its backups C` は、メンバーもバックアップも失われた行です。損失は `unbounded` で、上限がないので `objective` は添えません。バックアップがなければ `and has no backups` です。
-- `R rolls back to B, backupInterval T + maxDetection D` は、シナリオが `corrupts` する `R` を、使えるバックアップのうち `backupInterval` が最小の `B` へ戻す行です。損失は `T + D` です。スタンバイと複製の方式は数えません。
-- `R corrupted and no backup outlives detection` は、`R` が `corrupts` され、使えるバックアップがない行です。`destroys` で失われたバックアップしかない場合も、この形です。損失は `unbounded` ですが、破損の行は `objective` を添えます。使えるバックアップとは、`destroys` で失われておらず、`retention >= backupInterval + maxDetection` を満たすものです。
-- 到達できる `replication` 付きのロールがないサービスは、`not decided (NoDataRole)` です。検査したデータがないので、損失 0 の met とは言いません。
-- 損失は宣言された上限だけから決まるので、データを持つロールがあれば `not decided` にはなりません。
+- `R keeps its primary` is the line when the primary is not down. The loss is 0.
+- `R fails over to X, replication sync` and `R fails over to X, replication async, maxLag T` are the lines when a standby `X` that is not lost is promoted.
+- `R waits for the repair of its only copy` is the line when the primary is the only member that still holds data. The loss is 0.
+- `R restores from B, backupInterval T` is the line when all members are lost and `R` is restored from the backup `B` with the smallest `backupInterval` among the backups not lost.
+- `R lost A, B and its backups C` is the line when both the members and the backups are lost. The loss is `unbounded`. It has no upper limit, so no `objective` is added. With no backups, it is `and has no backups`.
+- `R rolls back to B, backupInterval T + maxDetection D` is the line when a scenario `corrupts` `R`, and `R` is rolled back to the usable backup `B` with the smallest `backupInterval`. The loss is `T + D`. Standbys and the replication mode are not counted.
+- `R corrupted and no backup outlives detection` is the line when `R` is `corrupts`ed and no backup is usable. The same form applies when the only backups were lost through `destroys`. The loss is `unbounded`, but a corruption line does add an `objective`. A usable backup is one that was not lost through `destroys` and satisfies `retention >= backupInterval + maxDetection`.
+- A service that reaches no role with `replication` is `not decided (NoDataRole)`. No data was checked, so the tool does not report a loss of 0 as met.
+- The loss depends only on declared limits, so a service with a data role is never `not decided`.
 
-アサーションの次に、`property` を宣言の順に出します。
+After the assertions come the `property` lines, in declaration order.
 
 ```text
 property NoSplitBrain: unmet  [17 states]
@@ -224,17 +224,17 @@ property DbSelfHeals: met  [17 states]
   recovers(Orders).faults(1)  "one failure recovers by failover alone"
 ```
 
-- 先頭の行は `property <Id>: <判定>  [<状態数> states]` です。状態数は、その性質の探索が保持した状態の数です。
-- 次の 2 行は、宣言の位置 (`Id` の位置)、書いたとおりの形とチェーン、ラベルです。判定によらず出ます。
-- 安全性の反例は、条件を破る状態への最短の経路です。動作を番号付きで示し、最後に到達した状態を `state reached` で示します。
-- 活性の反例は、弱公平な振る舞いです。番号付きの動作は、前置き、橋、ループの順に並びます。`--- down from here on` の前が前置きで、後ろがその状態から公平な終端へ向かう橋です。終端が停止なら `--- stops: no weakly fair action is enabled` で終わります。公平な成分なら `--- then repeats forever` のあとに、繰り返す動作が続きます。
-- 動作の名前は `Fail(e)`、`Repair(e)`、`Detect(Role)`、`Resume(Role)`、`Promote(Role,Member)`、`StepDown(Role,Member)` です。分断事象は `Isolate:Member` で、`Fail(Isolate:Db1)` のように書きます。
+- The first line is `property <Id>: <verdict>  [<states> states]`. The state count is the number of states the search for that property kept.
+- The next 2 lines are the declaration position (the position of `Id`), then the chain as written and the label. They appear whatever the verdict.
+- A safety counterexample is the shortest path to a state that breaks the condition. It lists the actions with numbers and shows the final state with `state reached`.
+- A liveness counterexample is a weakly fair behavior. Its numbered actions run in this order: prefix, bridge, loop. The prefix is before `--- down from here on`. After it comes the bridge, from that state to a fair end. If the end is a stop, the output ends with `--- stops: no weakly fair action is enabled`. If it is a fair component, `--- then repeats forever` is followed by the repeating actions.
+- The action names are `Fail(e)`, `Repair(e)`, `Detect(Role)`, `Resume(Role)`, `Promote(Role,Member)`, and `StepDown(Role,Member)`. A partition event is `Isolate:Member`, written as in `Fail(Isolate:Db1)`.
 
-### 接続と回線
+### Flows and links
 
-<!-- derived-from ./network.md#出力の例 -->
+<!-- derived-from ./network.md#output-example -->
 
-モデルに `Flow` か `Link` があると、`avail` と `verify` は、全サービスの節の後に、`flows` と `links` の表を出します。`flows` は接続ごとの稼働率 (端から端) で、`links` は回線ごとの稼働率 (単体) です。どちらもなければ、その表と見出しを出しません。
+If the model has a `Flow` or a `Link`, `avail` and `verify` print `flows` and `links` tables after all the service sections. `flows` shows the availability of each flow (end to end). `links` shows the availability of each link (alone). If a table has no entries, its table and heading are not printed.
 
 ```text
 flows
@@ -245,11 +245,11 @@ links
   Dx1      専用線 1 (TY2)          99.87456%
 ```
 
-- 1 行は、名前、ラベル、稼働率です。名前の列とラベルの列は、`flows` と `links` を合わせて最も長い値より 2 桁広く、稼働率の列を揃えます。幅は表示の幅で数えます。漢字とかなは 2 桁、ほかは 1 桁です。
-- 接続の稼働率は、`estimate` 基底なら `estimate` と `mtbf`/`mttr`、`sla` 基底なら `sla` から求めます。道が共有するゾーンや回線は 1 度だけ数えます。回線の稼働率は、回線自身と `in` のドメインの AND です。
-- 数値を持たない事象が台にある接続や回線は、`not decided (no figure for A, B)` です。終了コードは 2 になります。
+- One line is a name, a label, and an availability. The name column and the label column are 2 characters wider than the longest value across `flows` and `links` together. The availability column is aligned. Width is display width: kanji and kana count as 2, everything else as 1.
+- The availability of a flow comes from `estimate` and `mtbf`/`mttr` on the `estimate` basis, and from `sla` on the `sla` basis. A zone or link that several paths share is counted once. The availability of a link is the AND of the link itself and its `in` domains.
+- A flow or link with an event in its support that has no figure is `not decided (no figure for A, B)`. The exit code is 2.
 
-`cuts` と `verify` は、サービスの節の後に、接続ごとの節を宣言の順に出します。形は、サービスの最小カットセットと同じです。
+`cuts` and `verify` print one section per flow after the service sections, in declaration order. The form is the same as the service's minimal cut sets.
 
 ```text
 flow PayA "app (1a) → 決済"
@@ -261,11 +261,11 @@ flow PayA "app (1a) → 決済"
     {Tokyo}
 ```
 
-`verify` の出力の順は、サービスの節、`flows` と `links`、接続ごとのカットセット、影響範囲の表、アサーション、性質、`resistsCompromise` です。`resistsCompromise` の行の形は [compromise](#compromise) と同じで、検査のあいだに空行を置きません。`survives` と `tolerates` は、サービスのほかに接続も引数に取り、判定の形は同じです。`impact` の影響範囲の表と重要度の表には、回線と、数値を持つネットワークの基本事象も並びます。
+The `verify` output comes in this order: service sections, `flows` and `links`, per-flow cut sets, the blast radius table, assertions, properties, `resistsCompromise`. A `resistsCompromise` line has the same form as in [compromise](#compromise), with no blank line between checks. `survives` and `tolerates` take a flow as well as a service as an argument, and the verdict has the same form. The `impact` blast radius table and importance table also list links and network basic events that have figures.
 
 ## paths
 
-`infracle paths <path>` は、接続ごとの道を出します。数値を読まないので、`--basis` も、そのほかのフラグも持ちません。道は、モデルを読み込むときに経路表から求めたもので、`avail`、`cuts`、`verify` が読む回路の道と同じです。先頭の `bounds:` 行と診断は、ほかのコマンドと同じで、エラーがあるとそこで終わります。
+`infracle paths <path>` prints the paths of each flow. It reads no numbers, so it has no `--basis` or other flags. The paths come from the route tables when the model is loaded. They are the same paths as the circuit paths that `avail`, `cuts`, and `verify` read. The first `bounds:` line and the diagnostics are the same as in other commands. If there is an error, the output ends there.
 
 ```text
 bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
@@ -280,16 +280,16 @@ LedgerA  app (1a) → 台帳 (社内)
   PrivateA -> Dx2 -> OnPrem
 ```
 
-- 接続ごとに、`名前  ラベル` の行と、道が 1 行ずつ続きます。接続は宣言の順です。
-- 道の 1 行は、通るネットワークを、ホップ (コンポーネントか回線) で結んだものです。ローカル経路で届いたところは `local(P)` と書きます。`P` は、そのローカル経路が通る共通の祖先のネットワークです。
-- 道は、経路表のホップの順、始点と終点のネットワークの組の順に並びます。
-- 接続が 1 つもなければ `no flows` を出します。終了コードは 0 です。
+- Each flow gets a `name  label` line, followed by one line per path. Flows are in declaration order.
+- One path line joins the networks it passes through with hops (components or links). A hop reached by a local route is written `local(P)`. `P` is the common ancestor network that the local route passes through.
+- Paths are in route-table hop order, then by the order of the start and end network pairs.
+- If there is no flow, the output is `no flows`. The exit code is 0.
 
 ## compromise
 
-<!-- constrained-by ./compromise.md#計算 -->
+<!-- constrained-by ./compromise.md#computation -->
 
-`infracle compromise [--max-set N] <path>` は、`resistsCompromise` の検査ごとに、最小侵害集合と判定を出します。数値を読まないので、`--basis` も、そのほかの計算のフラグも持ちません。先頭の `bounds:` 行と診断は、ほかのコマンドと同じで、エラーがあるとそこで終わります。`samples/compromise/shop.infra` の出力の始まりです。
+`infracle compromise [--max-set N] <path>` prints the minimal compromise sets and the verdict for each `resistsCompromise` check. It reads no numbers, so it has no `--basis` or other computation flags. The first `bounds:` line and the diagnostics are the same as in other commands. If there is an error, the output ends there. This is the start of the output for `samples/compromise/shop.infra`.
 
 ```text
 bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
@@ -304,26 +304,26 @@ resistsCompromise(Audit, 3) from Internet: met
   minimal compromise sets (size <= 3): 0
 ```
 
-- 検査ごとに、空行、`resistsCompromise(T, n) from N: 判定` の行、集合の数の行、集合が 1 行ずつ続きます。検査は宣言の順です。`N` は起点のネットワークで、`.from` を省いた検査では `Internet` です。
-- 数の行の `size <= L` の `L` は、`--max-set` と `n` の大きい方です。判定は、大きさ `n` 以下の集合がなければ `met` です。
-- 標的 (ロールならメンバーすべて) が `attaches` を持たない検査は、`resistsCompromise(T, n) from N: not decided (the target attaches to no network)` の 1 行だけを出し、数の行と集合を出しません。ほかに unmet がなければ終了コードは 2 です。
-- 標的は `attaches` を持つが、起点から経路でどの部品にも届かない (ファイアウォールは見ない) 検査は、同じく `resistsCompromise(T, n) from N: not decided (the origin reaches no component)` の 1 行だけです。両方に当たる検査は、標的の理由を出します。
-- 集合は大きさの順、同じ大きさでは名前の順に並び、集合の中も名前の順です。空集合は `{}` と書き、あればそれだけが集合です。
-- 攻撃者のたどる道は出しません。
-- `resistsCompromise` が 1 つもなければ、`bounds:` 行と診断だけを出し、終了コードは 0 です。
+- Each check prints a blank line, a `resistsCompromise(T, n) from N: verdict` line, a line with the number of sets, and one line per set. Checks are in declaration order. `N` is the origin network. For a check that omits `.from`, it is `Internet`.
+- `L` in `size <= L` on the count line is the larger of `--max-set` and `n`. The verdict is `met` if there is no set of size `n` or smaller.
+- A check whose target (all members, for a role) has no `attaches` prints only the line `resistsCompromise(T, n) from N: not decided (the target attaches to no network)`, with no count line or sets. If no other check is unmet, the exit code is 2.
+- A check whose target has `attaches` but where no component is reachable from the origin by a route (firewalls are not considered) also prints only one line: `resistsCompromise(T, n) from N: not decided (the origin reaches no component)`. A check that matches both prints the target's reason.
+- Sets are sorted by size, then by name within a size, and each set's members are in name order. The empty set is written `{}`. If it exists, it is the only set.
+- The attacker's path is not printed.
+- If there is no `resistsCompromise`, the output is only the `bounds:` line and the diagnostics. The exit code is 0.
 
 ## diagram
 
 <!-- constrained-by ./diagram.md -->
 
-`infracle diagram [--view placement|network|architecture] <path>` は、モデルの Mermaid の `flowchart` を標準出力へ書き、単一障害点に印を付けます。図の作り方と規則は [diagram.md](./diagram.md) にあります。
+`infracle diagram [--view placement|network|architecture] <path>` writes the model's Mermaid `flowchart` to standard output, with single points of failure marked. How the diagram is built and its rules are in [diagram.md](./diagram.md).
 
-- `--view` は `placement` (既定)、`network`、`architecture` です。`architecture` は、レビューや資料に使う構成図です。リクエストの通り道の順に部品を結び、単一障害点を 2 つの強さで描き分けます ([アーキテクチャの図](./diagram.md#アーキテクチャの図))。`--basis` とそのほかの計算のフラグは受け付けません。単一障害点は構造だけで決まるからです。
-- 標準出力は図だけで、先頭の `bounds:` 行も、Markdown の囲みもありません。診断は標準エラー出力へ出します。
-- モデルにエラーがあれば、`check` と同じ診断を出し、図は出さずに終了コード 1 です。警告だけなら、警告を出したうえで図を出し、終了コード 0 です。
-- 単一障害点の計算が BDD の節点数の上限を超えたときは、理由を出し、図は出さずに終了コード 2 です。
+- `--view` is `placement` (default), `network`, or `architecture`. `architecture` is the diagram for reviews and documents. It connects parts in the order of the request's path and draws single points of failure at two strengths ([architecture view](./diagram.md#architecture-view)). It accepts neither `--basis` nor the other computation flags, because single points of failure depend on the structure alone.
+- Standard output has only the diagram. It has no `bounds:` line and no Markdown fence. Diagnostics go to standard error.
+- If the model has an error, the command prints the same diagnostics as `check`, prints no diagram, and exits 1. If there are only warnings, it prints the warnings and then the diagram, and exits 0.
+- If the single-point-of-failure computation exceeds the BDD node limit, the command prints the reason, prints no diagram, and exits 2.
 
-`samples/failover/failover.infra` の配置の図です。
+This is the placement view of `samples/failover/failover.infra`.
 
 ```text
 flowchart TB
@@ -345,23 +345,23 @@ flowchart TB
 
 ## not decided
 
-判定を決められないとき、判定語は `not decided (理由)` になります。理由は 9 つです。`impact` も同じ理由を使います。
+When the tool cannot decide a verdict, the verdict word is `not decided (reason)`. There are 9 reasons. `impact` uses the same reasons.
 
-| 理由 | 意味 |
+| Reason | Meaning |
 |---|---|
-| `no figure for A, B` | 基底が要る数値を持たない基本事象が、サービスの台にある。1.0 とみなさない |
-| `FailoverRateMissing: R: E has no mtbf` | ロール R のプライマリを止める基本事象 E が `mtbf` を持たず、故障率を出せない。部分和で判定しない |
-| `BDD node cap N exceeded` | BDD の節点数が上限を超えた |
-| `RateMissing: A, B` | 停止の頻度に、サービスの台にある基本事象 A、B の `mtbf` と `mttr` が要るが、どちらかがない。`estimate` は代わりにならない |
-| `NoRatesUnderSla` | `--basis sla` には故障率がないので、停止の頻度を出せない |
-| `VacuousUnderSla: E absorbed by A, B` | `--basis sla` で、アサーションが故障させる事象 E が、サービスの回路にある `sla` ノード A、B に覆われて隠れている。`met` と読める出力は、検査していない構成を検査済みに見せるので出さない。残った回路が `unmet` を示す場合も `not decided` になる。複数の事象は `;` で区切る |
-| `RepairUnbounded: E, F; mean recovery T from mttr` | `meetsRto` の判定が、`maxRepair` のない故障事象 E、F の修理、または `maxRestore` のないバックアップ E、F の復元に左右される。上限のない時間を待つので、met とも unmet とも言えない。`mean recovery` は `mttr` から求めた参考値で、必要な `mttr` がなければ付かない |
-| `NoDataRole` | `meetsRpo` のサービスが、hard 依存で `replication` 付きのロールに到達しない。損失を求めるデータがないので、met としない |
-| `state cap N reached` | 性質の探索が状態数の上限 N に達し、反例も見つかっていない。到達していない状態に反例があるかもしれないので、`met` とはしない。上限までに反例が見つかれば、その判定が優先する |
+| `no figure for A, B` | A basic event in the service's support lacks a figure the basis needs. It is not treated as 1.0 |
+| `FailoverRateMissing: R: E has no mtbf` | The basic event E that stops the primary of role R has no `mtbf`, so no fault rate can be computed. The verdict is not decided from a partial sum |
+| `BDD node cap N exceeded` | The BDD node count exceeded the limit |
+| `RateMissing: A, B` | The outage frequency needs `mtbf` and `mttr` of the basic events A and B in the service's support, and one of them is missing. `estimate` is no substitute |
+| `NoRatesUnderSla` | `--basis sla` has no fault rates, so the outage frequency cannot be computed |
+| `VacuousUnderSla: E absorbed by A, B` | Under `--basis sla`, the event E that an assertion faults is hidden, covered by the `sla` nodes A and B in the service's circuit. The tool does not print anything that reads as `met`, because that would make an unchecked configuration look checked. It is also `not decided` when the remaining circuit shows `unmet`. Several events are separated by `;` |
+| `RepairUnbounded: E, F; mean recovery T from mttr` | A `meetsRto` verdict depends on the repair of events E, F without `maxRepair`, or on the restore of backups E, F without `maxRestore`. It waits for an unbounded time, so it is neither met nor unmet. `mean recovery` is a reference value computed from `mttr`. It is omitted when a needed `mttr` is missing |
+| `NoDataRole` | The `meetsRpo` service reaches no role with `replication` through hard dependencies. There is no data to compute a loss from, so it is not met |
+| `state cap N reached` | The property search reached the state limit N and found no counterexample. A counterexample may lie in states it did not reach, so the verdict is not `met`. If a counterexample is found before the limit, that verdict takes priority |
 
-稼働率が `not decided` でも、構造だけで決まるカットセットとアサーションは出ます。
+Even when availability is `not decided`, the cut sets and assertions that depend on the structure alone are printed.
 
-## 例
+## Examples
 
 ```text
 $ infracle verify samples/checkout/checkout-fixed.infra
@@ -375,11 +375,11 @@ $ infracle paths samples/network/shop-network.infra
 $ infracle cuts samples/network/shop-network-split.infra
 ```
 
-2 つ目は、契約の下限だけを根拠にした稼働率です。SLO を満たさないので、終了コードは 1 です。同じ基底の `verify` では、ゾーンを故障させるアサーションが `not decided (VacuousUnderSla: ...)` になります。SLO を持たず、ほかに unmet がなければ、そのアサーションだけで終了コードは 2 です。4 つ目は、契約の下限だけを根拠にした影響範囲と重要度です。契約に覆われた事象が `not decided` なので、終了コードは 2 です。6 つ目は、`.faults(n)` を持たない性質の故障の数を 2 にします。7 つ目は、状態数の上限が 3 なので、2 つの性質がどちらも `not decided` になり、終了コードは 2 です。8 つ目は、ネットワークの例の接続ごとの道、9 つ目は、専用線を 2 拠点に分けた版の、サービスと接続ごとの最小カットセットです。
+The 2nd computes availability from the contract floors alone. It does not meet the SLO, so the exit code is 1. In `verify` on the same basis, an assertion that faults a zone becomes `not decided (VacuousUnderSla: ...)`. If the model has no SLO and nothing else is unmet, that assertion alone makes the exit code 2. The 4th computes the blast radius and importance from the contract floors alone. Events covered by a contract are `not decided`, so the exit code is 2. The 6th sets the number of faults to 2 for properties without `.faults(n)`. In the 7th, the state limit is 3, so both properties are `not decided`, and the exit code is 2. The 8th prints the paths of each flow in the network example. The 9th prints the minimal cut sets of the services and flows in the variant that splits the dedicated line across 2 sites.
 
 ## impact
 
-`infracle impact <path>` は、サービスごとの重要度の表と、モデル全体の影響範囲の表を出します。先頭の `bounds:` 行と診断は、ほかのコマンドと同じです。`verify` は同じ表を出します。重要度は各サービスの節の末尾に、影響範囲は全サービスの節の後に付きます。
+`infracle impact <path>` prints an importance table per service and a blast radius table for the whole model. The first `bounds:` line and the diagnostics are the same as in other commands. `verify` prints the same tables. The importance table goes at the end of each service section. The blast radius table goes after all the service sections.
 
 ```text
 service Checkout "注文確定"
@@ -397,15 +397,15 @@ blast radius (one basic event down at a time):
   Dns: down Checkout; degraded -
 ```
 
-- 重要度の表は、サービスの台の基本事象ごとに 1 行です。`I(e)` の降順、同値は名前順に並べます。
-- `I(e)` は Birnbaum 重要度 `A(e が稼働) - A(e が故障)` です。事象を他の事象と同じ BDD 上で稼働か故障に固定して、有理数のまま求めます。`A = A(e が故障) + p_e × I(e)` が成り立ちます。
-- `gain` は、その事象が壊れなくなったときの稼働率の増分 `A(e が稼働) - A` です。`I(e) × (1 - p_e)` に等しくなります。
-- `switchover share` は、`switchover term` のうち、その事象が起こす分です。その事象の故障がプライマリを止めてサービスは止めない遷移の頻度に `switchover` を掛け、ロールをまたいで足します。全事象の和が `switchover term` です。`I(e)` には含めません。フェイルオーバーのプライマリは、スタンバイが代わるので `I(e)` が小さく、`switchover share` が大きくなります。
-- 百分率は小数点以下 5 桁で、有理数のまま丸めます。
-- 影響範囲の表は、事象の名前順に 1 事象 1 行です。その事象だけが壊れたとき、止まるサービス (`down`) と縮退するサービス (`degraded`) を名前順に出します。どちらもなければ `-` です。止まるのも縮退するのもないサービスは、どちらにも出ません。事象だけを故障させるシナリオに対する `survives` と同じ判定です。`degradedBelow` を持つロールは、余裕の台数を割る事象の行で、それに頼るサービスを `degraded` にします。
-- 事象は、すべての障害ドメイン、コンポーネント、回線と、数値を持つネットワークです。`--basis sla` では、`sla` を持つロールも加わります。表のサービスの列は、サービスだけです。接続は並びません。
+- The importance table has one line per basic event in the service's support. It is sorted by `I(e)` descending, and by name on ties.
+- `I(e)` is the Birnbaum importance `A(e up) - A(e down)`. It fixes the event as up or down in the same BDD as the other events and computes it as an exact rational. `A = A(e down) + p_e × I(e)` holds.
+- `gain` is the availability increase if the event never failed, `A(e up) - A`. It equals `I(e) × (1 - p_e)`.
+- `switchover share` is the part of the `switchover term` that this event causes. It is the frequency of transitions where the event's fault stops the primary and the service stays up, times `switchover`, summed across roles. The sum over all events is the `switchover term`. It is not included in `I(e)`. The primary of a failover role has a small `I(e)` and a large `switchover share`, because the standby takes over.
+- Percentages have 5 decimal places and are rounded on the exact rational.
+- The blast radius table has one line per event, in name order. For each event, it lists in name order the services that go down (`down`) and the services that are degraded (`degraded`) when only that event breaks. If there are none, it shows `-`. A service that neither goes down nor degrades appears in neither column. The verdict is the same as `survives` for a scenario that faults only that event. A role with `degradedBelow` marks the services that depend on it as `degraded` in the row of an event that takes it below its spare count.
+- The events are all fault domains, components, links, and networks that have figures. With `--basis sla`, roles with `sla` are also added. The service columns of the table hold services only. Flows are not listed.
 
-`--basis sla` で、サービスの回路にある `sla` ノードに覆われた事象は、`not decided` です。重要度の表では、数値の行の後に名前順で出します。影響範囲の表では、そのサービスの行を事象の行の下に字下げして出します。
+With `--basis sla`, an event covered by an `sla` node in the service's circuit is `not decided`. In the importance table, these appear in name order after the numeric lines. In the blast radius table, the service's line appears indented under the event's line.
 
 ```text
     Az1       not decided (VacuousUnderSla: Az1 absorbed by App1, Database, NatA)
@@ -413,37 +413,37 @@ blast radius (one basic event down at a time):
     Checkout: not decided (VacuousUnderSla: Az1 absorbed by App1, Cache, Database, NatA)
 ```
 
-稼働率が `not decided` のサービスは、表の代わりに `  importance: not decided (理由)` の 1 行を出します。理由は稼働率と同じです。`mtbf` を持たない事象の `switchover share` だけが、その行の中で `not decided (FailoverRateMissing: ...)` になります。`not decided` があれば、終了コードは 2 です。
+A service whose availability is `not decided` prints the single line `  importance: not decided (reason)` in place of the table. The reason is the same as for availability. Only the `switchover share` of an event without `mtbf` becomes `not decided (FailoverRateMissing: ...)` within that line. If there is a `not decided`, the exit code is 2.
 
 ## presets
 
-`infracle presets [<module>]` は、`import` で読める組み込みの `interface` を一覧します。モジュールを省くと、すべてのモジュールを出します。モデルは読みません。`bounds:` 行も出しません。
+`infracle presets [<module>]` lists the built-in `interface`s that `import` can read. Without a module, it lists all modules. It reads no model and prints no `bounds:` line.
 
 ```text
 <module>.<Id>  extends <Type>  "<label>"  <field>...  source = "<source>"  asOf = "<date>"
 ```
 
-例:
+Example:
 
 ```text
 aws.Ec2Instance  extends Component  "EC2 単一インスタンス"  type: "vm"  sla = 99.5  in: Zone  source = "https://aws.amazon.com/compute/sla/"  asOf = "2026-12-03"
 ```
 
-- 1 つの `interface` が 1 行です。モジュールの順、ファイルの順に並びます。
-- `<field>` は既定値 `name = value` か制約 `name: constraint` で、`label`、`source`、`asOf` を除いて、書かれた順に出ます。`source` と `asOf` は最後です。ラベルは `extends` の次に出ます。
-- `interface` がなければ `no built-in interfaces` を出します。終了コードは 0 です。
-- 組み込みモジュールにない名前は、標準エラー出力に理由を出して終了コード 1 です。
+- One `interface` is one line. They are in module order, then file order.
+- `<field>` is a default `name = value` or a constraint `name: constraint`. Fields appear in the order written, except `label`, `source`, and `asOf`. `source` and `asOf` come last. The label comes right after `extends`.
+- If there is no `interface`, the output is `no built-in interfaces`. The exit code is 0.
+- A name that is not a built-in module prints the reason to standard error and exits 1.
 
 ## import terraform
 
-<!-- constrained-by ./terraform.md#対応表-t1aws -->
+<!-- constrained-by ./terraform.md#mapping-table-t1-aws -->
 <!-- constrained-by ./terraform.md#t3-gcp -->
-<!-- constrained-by ./cloudflare.md#c2-terraform-からの生成 -->
-<!-- constrained-by ./compromise.md#s2a-aws-からの生成 -->
-<!-- constrained-by ./compromise.md#s2b-gcp-からの生成 -->
-<!-- constrained-by ./terraform-flow.md#コマンドに足すもの -->
+<!-- constrained-by ./cloudflare.md#c2-generation-from-terraform -->
+<!-- constrained-by ./compromise.md#s2a-generation-from-aws -->
+<!-- constrained-by ./compromise.md#s2b-generation-from-gcp -->
+<!-- constrained-by ./terraform-flow.md#what-the-command-adds -->
 
-`infracle import terraform <state.json> [-o <file> [--check]]` は、`terraform show -json` が state について出す JSON から、骨組みのモデルを標準出力に書きます。モデルは読みません。`bounds:` 行も出しません。対応するリソース、生成する宣言、決めた点は [terraform.md](./terraform.md) と、Cloudflare は [cloudflare.md](./cloudflare.md#c2-terraform-からの生成) にあります。
+`infracle import terraform <state.json> [-o <file> [--check]]` writes a skeleton model to standard output from the JSON that `terraform show -json` prints for a state. It reads no model and prints no `bounds:` line. The supported resources, the declarations it generates, and the decisions it makes are in [terraform.md](./terraform.md), and for Cloudflare in [cloudflare.md](./cloudflare.md#c2-generation-from-terraform).
 
 ```text
 // generated by infracle import terraform from shop.tfstate.json
@@ -458,56 +458,56 @@ const SubnetPrivateA: Subnet = { label: "aws_subnet.private[\"a\"]", in: ApNorth
 // note: aws_subnet.private["a"]: route 192.168.0.0/16 -> aws_vpn_gateway.vgw: aws_vpn_connection.onprem is the gateway's only connection; that it carries the route is assumed
 ```
 
-- 1 行目は、元のファイルの名前 (ディレクトリを除く) を書いた `// generated by` の行です。次に、使う型だけの `import` の行が、モジュールごとに 1 行ずつ続きます。`aws`、`gcp`、`cloudflare` の順です。型を使わなければ、`import` の行はありません。
-- 読むリソースは、AWS (T1、T2、S2a のセキュリティグループとロードバランサーの転送先)、Google Cloud (T3、S2b のファイアウォール規則と転送ルールの転送先)、Cloudflare (C2) のものです。1 つの state にどれがあっても構いません。
-- 宣言は、リージョン、ゾーン、Direct Connect のロケーション、`Internet`、リソースの順に書きます。`label` が先頭で、`terraform` が最後です。リソースのない宣言 (宛先の CIDR のネットワーク、state にない相手の VPC、Cloud SQL の HA のメンバー) は、`terraform` を持ちません。宛先の CIDR のネットワークは `cidr` を持ちます。VPC ネットワークとグローバルのロードバランサーは `in` を持たず、グローバルのロードバランサーは `scope: "global"` を持ちます。Cloudflare の宣言は AWS と Google Cloud のあとで、ゾーンのエッジのロールと、state にないオリジンのコンポーネントは `terraform` を持ちません。state にないオリジンは `address` を持ちます。その後に、AWS のセキュリティグループの `Firewall` (state の順)、Google Cloud のファイアウォール規則の `Firewall` (state の順)、ネットワークの暗黙の拒否の `Firewall` (state のネットワークの順)、規則が許す外部の発信元のコンポーネント (CIDR の文字列の順、両方のクラウドで共有) が、ファイルの最後の宣言として続きます ([compromise.md](./compromise.md#生成)、[S2b](./compromise.md#s2b-の生成))。部品の `guardedBy`、`forwardsTo`、`keepsSource`、`passthrough` は `fulfils` の前です。
-- 末尾は、写さなかった経路などの `// note:` の行と、対応表にない管理対象のリソースと Cloudflare がプロキシしない DNS レコードの `// not modeled:` の行です。Cloudflare の `// note:` は、AWS と Google Cloud のあとです。S2a の `// note:` (セキュリティグループとリスナー) は、そのさらにあとで、S2b の `// note:` (転送ルール、ファイアウォール規則、インスタンス、テンプレートに当たる規則) が最後です。
-- 標準出力のほかに何も出しません。同じ state からは、同じバイト列を出します。
-- state でない JSON (`plan` の JSON を含む)、読めないファイル、生成の規則が要る属性のない state、末尾が `-<文字>` でない GCP のゾーンの名前は、標準エラー出力に理由を出して終了コード 1 です。標準出力には何も出しません。
-- `<state.json>` が `-` なら、標準入力から読みます。1 行目の元の名前は `standard input` です。
-- `-o <file>` は、標準出力ではなく `<file>` に書きます。生成が成功したときだけ書くので、失敗しても `<file>` は前のままです。`<file>` があって、空でなく、1 行目が `// generated by infracle import terraform` で始まらなければ、書かずに終了コード 1 です。
-- `--check` は `-o` と一緒にだけ使えます。何も書かず、生成したものが `<file>` と 2 行目から先まで同じなら終了コード 0、違うか `<file>` がなければ 1 です。使い方は [terraform-flow.md](./terraform-flow.md) にあります。
+- Line 1 is a `// generated by` line with the name of the source file (without its directory). Next come the `import` lines, one per module, for only the types used. The order is `aws`, `gcp`, `cloudflare`. If no type is used, there is no `import` line.
+- The resources it reads are those of AWS (T1, T2, and the S2a security groups and load balancer targets), Google Cloud (T3, and the S2b firewall rules and forwarding rule targets), and Cloudflare (C2). One state may contain any of them.
+- Declarations are written in this order: regions, zones, Direct Connect locations, `Internet`, resources. `label` is first and `terraform` is last. A declaration with no resource (a network for a destination CIDR, a peer VPC that is not in the state, a Cloud SQL HA member) has no `terraform`. A destination-CIDR network has `cidr`. A VPC network and a global load balancer have no `in`, and a global load balancer has `scope: "global"`. Cloudflare declarations come after AWS and Google Cloud ones. A zone edge role and an origin component that is not in the state have no `terraform`. An origin that is not in the state has `address`. After those come these declarations, which end the file: the `Firewall`s of AWS security groups (in state order), the `Firewall`s of Google Cloud firewall rules (in state order), the `Firewall`s of the networks' implied denies (in state network order), and the components of the external sources that the rules allow (in CIDR string order, shared by both clouds) ([compromise.md](./compromise.md#generation), [S2b](./compromise.md#s2b-generation)). A part's `guardedBy`, `forwardsTo`, `keepsSource`, and `passthrough` come before `fulfils`.
+- The end has `// note:` lines for things such as routes that were not copied, and `// not modeled:` lines for managed resources that are not in the mapping table and for DNS records that Cloudflare does not proxy. Cloudflare `// note:` lines come after the AWS and Google Cloud ones. The S2a `// note:` lines (security groups and listeners) come after those. The S2b `// note:` lines (forwarding rules, firewall rules, and rules that apply to instances and templates) come last.
+- It prints nothing else to standard output. The same state gives the same bytes.
+- A JSON that is not a state (including `plan` JSON), an unreadable file, a state that lacks an attribute the generation rules need, and a GCP zone name that does not end in `-<letter>` print the reason to standard error and exit 1. Nothing goes to standard output.
+- If `<state.json>` is `-`, the command reads standard input. The source name on line 1 is `standard input`.
+- `-o <file>` writes to `<file>` instead of standard output. It writes only when generation succeeds, so on failure `<file>` stays as it was. If `<file>` exists, is not empty, and its first line does not start with `// generated by infracle import terraform`, the command does not write and exits 1.
+- `--check` works only with `-o`. It writes nothing. It exits 0 if the generated output equals `<file>` from line 2 onward, and 1 if it differs or `<file>` does not exist. Usage is in [terraform-flow.md](./terraform-flow.md).
 
 ## drift
 
-<!-- constrained-by ./terraform.md#食い違いの検査 -->
-<!-- constrained-by ./terraform.md#t3-の食い違いの検査 -->
-<!-- constrained-by ./cloudflare.md#c2-の食い違いの検査 -->
-<!-- constrained-by ./compromise.md#食い違いの検査 -->
-<!-- constrained-by ./compromise.md#s2b-の食い違いの検査 -->
+<!-- constrained-by ./terraform.md#drift-check -->
+<!-- constrained-by ./terraform.md#drift-check-in-t3 -->
+<!-- constrained-by ./cloudflare.md#c2-drift-check -->
+<!-- constrained-by ./compromise.md#drift-check -->
+<!-- constrained-by ./compromise.md#s2b-drift-check -->
 
-`infracle drift <path> <state.json>` は、`terraform` の項目を持つ宣言について、モデルと state の食い違いを出します。`<path>` は `.infra` ファイル、またはディレクトリです。比べる項目と診断の意味は [terraform.md](./terraform.md#食い違いの検査) にあります。
+`infracle drift <path> <state.json>` prints the differences between the model and the state for declarations that have a `terraform` item. `<path>` is a `.infra` file or a directory. The compared items and the meaning of the diagnostics are in [terraform.md](./terraform.md#drift-check).
 
 ```text
 bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
 samples/terraform/generated.infra:14:7: error[DriftMissing]: `NatGatewayNatA` writes terraform `aws_nat_gateway.nat["a"]`, which the state does not have
 ```
 
-- `resistsCompromise` を持つモデルだけ、ファイアウォールの `allowsAll` と `allows`、部品の `guardedBy`、ロードバランサーと転送ルールの `forwardsTo`、`keepsSource`、`passthrough` も比べ、どの宣言も書かないセキュリティグループと有効な受信の許可の規則を `DriftUnmodeled` にします ([compromise.md](./compromise.md#食い違いの検査)、[S2b](./compromise.md#s2b-の食い違いの検査))。state の規則が `Firewall` にならない (無効、拒否、外向き) のに、モデルが `Firewall` に書いたものは `DriftKind` です。持たないモデルでは、`terraform` を持つファイアウォールは、state にあるかだけを比べます。`bounds:` 行はどちらも同じです。
-- 先頭は `bounds:` 行です。次に、`check` の診断 (モデルのエラーと警告) が続きます。モデルにエラーがあれば、診断を出して終了コード 1 で終わります。食い違いは比べません。
-- そのあとに、食い違いの診断が続きます。`DriftMissing`、`DriftMismatch`、`DriftKind` は、宣言の位置 (`path:line:col`) を付けたエラーで、ソース順です。宣言ごとに 1 つです。`DriftKind` は、生成が属性で選ぶ型の組 (Transit Gateway の Multi-AZ、GCP のインスタンスのマシンファミリー、ロードバランサーの Tier、Cloud SQL の HA のエディション、Cloudflare のゾーンのプラン) で、state の選ぶ型と宣言の型が合わないときにも出します。Cloudflare の DNS レコードを書いたロールについて、state のそのレコードがロールを作らなくなったとき (プロキシをやめたときなど) にも出します。
-- `DriftUnmodeled` は警告で、state のリソースに対する診断なので、位置は state のファイルです。形は `<state.json>: warning[DriftUnmodeled]: ...` で、state の順に、エラーの後に並びます。
-- 食い違いの診断が 1 つもなければ、空行と `ok` を出して終了コード 0 です。`check` の警告だけでは、終了コードは変わりません。
-- 食い違いの診断が 1 つでもあれば、警告だけでも終了コード 1 です。
-- 読めない state、`plan` の JSON、読めないモデルは、標準エラー出力に理由を出して終了コード 1 です。
-- `<state.json>` が `-` なら、標準入力から読みます。state のファイルに付ける診断は、パスの代わりに `standard input` を付けます。
+- Only for a model with `resistsCompromise`, the command also compares a firewall's `allowsAll` and `allows`, a component's `guardedBy`, a load balancer's and forwarding rule's `forwardsTo`, `keepsSource`, and `passthrough`. It reports as `DriftUnmodeled` every security group and every enabled inbound allow rule that no declaration writes ([compromise.md](./compromise.md#drift-check), [S2b](./compromise.md#s2b-drift-check)). If a rule in the state does not become a `Firewall` (disabled, deny, or egress) but the model writes it as a `Firewall`, the diagnostic is `DriftKind`. For a model without `resistsCompromise`, a firewall with `terraform` is compared only for whether it is in the state. The `bounds:` line is the same in both cases.
+- The first line is the `bounds:` line. Next come the `check` diagnostics (model errors and warnings). If the model has an error, the command prints the diagnostics and exits 1. It does not compare differences.
+- Then come the drift diagnostics. `DriftMissing`, `DriftMismatch`, and `DriftKind` are errors with the declaration position (`path:line:col`), in source order. There is one per declaration. `DriftKind` also appears when the type the state selects and the declared type do not match, for the type pairs that generation selects by attribute: Transit Gateway Multi-AZ, GCP instance machine family, load balancer Tier, Cloud SQL HA edition, and Cloudflare zone plan. It also appears for a role that writes a Cloudflare DNS record, when that record in the state no longer creates the role (for example, when proxying stopped).
+- `DriftUnmodeled` is a warning. It is a diagnostic about a state resource, so its position is the state file. The form is `<state.json>: warning[DriftUnmodeled]: ...`. It follows the errors, in state order.
+- If there is no drift diagnostic, the command prints a blank line and `ok` and exits 0. `check` warnings alone do not change the exit code.
+- If there is even one drift diagnostic, the exit code is 1, even for warnings alone.
+- An unreadable state, `plan` JSON, or an unreadable model prints the reason to standard error and exits 1.
+- If `<state.json>` is `-`, the command reads standard input. A diagnostic attached to the state file uses `standard input` in place of the path.
 
 ## lsp
 
-<!-- constrained-by ./lsp.md#範囲 -->
+<!-- constrained-by ./lsp.md#scope -->
 
-`infracle lsp` は、エディタ向けの言語サーバー (LSP) を標準入出力で動かします。引数はありません。クライアントが `shutdown` と `exit` を送るまで動き、そのまま終了コード 0 で終わります。送る診断は `check` と同じで、定義へ移動、参照の一覧、hover、アウトライン、補完、名前の変更を答え、ディスク上の `.infra` と `MODEL` の変更の通知を読みます。コマンド `infracle.verify` を呼ぶと、`verify` の判定を判定のある行に出します。ふるまいと範囲は [lsp.md](./lsp.md) にあります。
+`infracle lsp` runs the language server (LSP) for editors on standard input and output. It takes no arguments. It runs until the client sends `shutdown` and `exit`, then exits with code 0. It sends the same diagnostics as `check`. It answers go to definition, find references, hover, outline, completion, and rename, and it reads change notifications for `.infra` and `MODEL` files on disk. Calling the command `infracle.verify` shows the `verify` verdicts on the lines that have them. The behavior and scope are in [lsp.md](./lsp.md).
 
 ## MODEL
 
-<!-- constrained-by ./lsp.md#モデルの範囲 -->
+<!-- constrained-by ./lsp.md#model-scope -->
 
-`MODEL` という名前のファイルは、そのディレクトリを 1 つのモデルとする印です。CLI、言語サーバー、`scripts/snap.sh` が、同じこの印を読みます。中身は読みません。置いてあるサンプルの `MODEL` には、ディレクトリの説明を書いています。
+A file named `MODEL` marks its directory as one model. The CLI, the language server, and `scripts/snap.sh` all read this marker. They do not read its contents. The `MODEL` files in the samples hold a description of the directory.
 
-- 言語サーバーは、開いたファイルから上へたどって `MODEL` のある最初のディレクトリを探し、その下の `.infra` ファイルを 1 つのモデルとして解決します。ライブラリ (`export interface` を持つファイル) は、`MODEL` の下にあっても、先にファイル 1 つで解決します。
-- `scripts/snap.sh` は、`MODEL` のあるディレクトリを 1 つの対象として、それ以外の `.infra` ファイルを 1 つずつの対象として、サンプルを走らせます。
-- CLI は、`MODEL` のあるディレクトリだけを 1 つのモデルとして読みます。`MODEL` のないディレクトリを渡すと、読まずに `error: <dir> has no MODEL file: ...` を出し、終了コード 1 で終わります。`samples/checkout/` のように、同じ設計の変種 (それぞれが独立したモデル) を並べたディレクトリを、1 つのモデルと取り違えないためです。変種はファイルを 1 つずつ渡します。
-- モデルのディレクトリの下に、自分の `MODEL` を持つディレクトリがあれば、それは別のモデルです。外のモデルはその下のファイルを読みません。言語サーバーが、ファイルの属するモデルを最も近い `MODEL` で決めるのと同じです。両者は同じ関数 (`infracle_lsp::workspace::model_files`) でファイルを集めます。
-- ファイルを集めるときは、シンボリックリンクをたどります。モデルの外のディレクトリへのリンクも、その下のファイルをメンバーとして読みます。
-  - 今たどっているディレクトリか、その上のディレクトリを指すリンクは、たどりません。その下には今のディレクトリがあり、たどると同じディレクトリを読み続けるからです。読まなかったことは報告しません。
-  - 2 つのパスで同じファイルに着いたら、パスの順で最初のものとして 1 回だけ読みます。
+- The language server walks up from the opened file to the first directory that has a `MODEL`, and resolves the `.infra` files under it as one model. A library (a file with `export interface`) is resolved first as a single file, even if it is under a `MODEL`.
+- `scripts/snap.sh` runs the samples with each directory that has a `MODEL` as one target, and each other `.infra` file as its own target.
+- The CLI reads only a directory with a `MODEL` as one model. If you pass a directory without a `MODEL`, it does not read it. It prints `error: <dir> has no MODEL file: ...` and exits 1. This prevents mistaking a directory like `samples/checkout/`, which holds variants of one design (each an independent model), for a single model. Pass variants one file at a time.
+- A directory under a model directory that has its own `MODEL` is a separate model. The outer model does not read the files under it. This matches how the language server picks the model of a file by the nearest `MODEL`. Both collect files with the same function (`infracle_lsp::workspace::model_files`).
+- When collecting files, the tool follows symbolic links. A link to a directory outside the model is also followed, and the files under it are read as members.
+  - A link that points to the directory being walked, or to a directory above it, is not followed. The current directory lies below it, so following it would keep reading the same directory. The skipped link is not reported.
+  - If two paths reach the same file, it is read once, as the first one in path order.

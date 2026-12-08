@@ -1,59 +1,59 @@
-# 文法の整理: 関係を宣言の節にする
+# Grammar cleanup: relations become declaration clauses
 
-<!-- constrained-by ./design.md#言語 -->
-<!-- constrained-by ./language-reference.md#型と宣言 -->
+<!-- constrained-by ./design.md#language -->
+<!-- constrained-by ./language-reference.md#types-and-declarations -->
 
-この文書は、関係の書き方を述語から宣言の節へ移し、時間を引用符なしで書く変更を定めます。
+This document moves relations from predicates into declaration clauses and writes durations without quotes.
 
-## 理由
+## Reason
 
-サンプル全体の 788 行のうち 382 行 (48%) が、`placed`、`fulfils`、`requires`、`within`、`fails`、`destroys`、`corrupts`、`backs_up` の関係述語でした。ほとんどは宣言と 1 対 1 に対応しています。読む人は、1 つの部品について宣言と 2〜3 本の述語を探して合わせる必要があります。
+Of the 788 lines in all samples, 382 (48%) were relation predicates: `placed`, `fulfils`, `requires`, `within`, `fails`, `destroys`, `corrupts`, `backs_up`. Most map one to one onto a declaration. A reader must find a declaration and 2-3 predicates for each part and match them up.
 
-関係を宣言の節にすると、部品の性質と置き場所と役割が 1 か所にまとまり、行数はほぼ半分になります。
+Making relations declaration clauses puts a part's properties, placement, and role in one place. It cuts the line count roughly in half.
 
-これまでは、構文を rdra-ish と同じ形 (宣言と関係述語) にする方針でした。infracle のモデルでは関係のほとんどが宣言に従属するので、この方針から外れます。rdra-ish から引き続き借りるのは、宣言の形、診断の書式、`module` と `import` です。
+The earlier policy was to give the syntax the same shape as rdra-ish (declarations plus relation predicates). This change departs from it, because most relations in an infracle model depend on a declaration. infracle still borrows the declaration shape, the diagnostic format, `module`, and `import` from rdra-ish.
 
-## 変更
+## Change
 
-### 関係の節
+### Relation clauses
 
-| 節 | 付く kind | 値 | 置き換える述語 |
+| Clause | Applies to kind | Value | Predicate it replaces |
 |---|---|---|---|
-| `in` | `domain` | ドメインの並び | `within(D, Parent)` |
-| `in` | `component` | ドメインの並び | `placed(C, D)` |
-| `fulfils` | `component` | ロールの並び。項目に `primary` を付けられる | `fulfils(C, R)`、`fulfils(C, R).primary()` |
-| `requires` | `component`、`role`、`service` | ロールの並び。項目に `soft` を付けられる | `requires(X, R)`、`requires(X, R).soft()` |
-| `backs_up` | `component` | ロールの並び | `backs_up(C, R)` |
-| `fails` | `scenario` | ドメインかコンポーネントの並び | `fails(Sc, X)` |
-| `destroys` | `scenario` | ドメインかコンポーネントの並び | `destroys(Sc, X)` |
-| `corrupts` | `scenario` | ロールの並び | `corrupts(Sc, R)` |
+| `in` | `domain` | list of domains | `within(D, Parent)` |
+| `in` | `component` | list of domains | `placed(C, D)` |
+| `fulfils` | `component` | list of roles. An item can take `primary` | `fulfils(C, R)`, `fulfils(C, R).primary()` |
+| `requires` | `component`, `role`, `service` | list of roles. An item can take `soft` | `requires(X, R)`, `requires(X, R).soft()` |
+| `backs_up` | `component` | list of roles | `backs_up(C, R)` |
+| `fails` | `scenario` | list of domains or components | `fails(Sc, X)` |
+| `destroys` | `scenario` | list of domains or components | `destroys(Sc, X)` |
+| `corrupts` | `scenario` | list of roles | `corrupts(Sc, R)` |
 
-- 並びは `,` で区切ります。`requires Resolve, Ingress, AppTier` のように書きます。
-- 並びの項目の後ろに、元のチェーンメソッドと同じ語を付けられます。`fulfils Database primary` は `.primary()`、`requires Session soft` は `.soft()` にあたります。付けられる語は、`fulfils` では `primary`、`requires` では `soft` だけです。ほかの語は、次の節の名前として読みます。
-- `,` の並びを書けるのは関係の節だけです。値の節 (`sla 99.9, 99.5` など) に `,` を書くと `Syntax` です。
-- 同じ節を 2 回書くと、これまでどおり `InvalidClause` です。並びにまとめます。
-- 並びの名前は、ほかの宣言と同じく、前方参照も別ファイルへの参照もできます。名前がなければ `UnknownReference`、kind が違えば `WrongKind` で、どちらも並びのその名前の位置で報告します。
-- 同じ並びに同じ名前を 2 回書くと `InvalidClause` です。`primary` と `PrimaryMissing`、`PrimaryAmbiguous` の規則は、これまでと同じです。
-- 関係の節はプロファイルに書けません (`UnknownClause`)。プロファイルは値の定義で、構成ではないからです。
+- Separate list items with `,`, as in `requires Resolve, Ingress, AppTier`.
+- A list item can take the same word as the old chain method. `fulfils Database primary` replaces `.primary()`. `requires Session soft` replaces `.soft()`. The only words allowed are `primary` in `fulfils` and `soft` in `requires`. Any other word reads as the name of the next clause.
+- Only relation clauses can hold a `,` list. A `,` in a value clause (such as `sla 99.9, 99.5`) is `Syntax`.
+- Writing the same clause twice is `InvalidClause`, as before. Merge them into one list.
+- Names in a list can be forward references or references to another file, like any other declaration. A missing name is `UnknownReference`. A wrong kind is `WrongKind`. Both are reported at that name's position in the list.
+- Writing the same name twice in one list is `InvalidClause`. The rules for `primary`, `PrimaryMissing`, and `PrimaryAmbiguous` are unchanged.
+- Relation clauses cannot appear in a profile (`UnknownClause`). A profile defines values, not a configuration.
 
-### 述語として残すもの
+### What stays a predicate
 
-アサーションと性質は関係ではないので、述語の形のまま残します。
+Assertions and properties are not relations, so they keep the predicate form.
 
-- `survives(S, Sc)`、`tolerates(S, n)`、`tolerates(S, n).over(level)`、`meets_rto(S, Sc)`、`meets_rpo(S, Sc)`
-- `property` の形 (`single_active`、`always`、`recovers`) とそのチェーンメソッド
+- `survives(S, Sc)`, `tolerates(S, n)`, `tolerates(S, n).over(level)`, `meets_rto(S, Sc)`, `meets_rpo(S, Sc)`
+- The `property` forms (`single_active`, `always`, `recovers`) and their chain methods
 
-チェーンメソッド `.primary()` と `.soft()` は、並びの項目に付ける語になります。消えた述語の名前を書くと `UnknownPredicate` になり、メッセージで置き換え先の節を示します。
+The chain methods `.primary()` and `.soft()` become words on a list item. Writing a removed predicate name gives `UnknownPredicate`, and the message names the clause that replaces it.
 
-### 時間
+### Durations
 
-時間は `45m`、`1.5h`、`60s`、`30d` のように、数値の直後に単位を続けて書きます。
+Write a duration as a number followed directly by a unit: `45m`, `1.5h`, `60s`, `30d`.
 
-- 字句解析器は、数値の直後に空白なしで `s`、`m`、`h`、`d` が続き、その後に識別子の文字が続かないものを、時間の字句として読みます。
-- 引用符付きの時間 (`"45m"`) は `InvalidClause` で、引用符を外すよう促します。
-- `as_of` の日付は文字列のままです。
+- The lexer reads a duration token when a number is followed, with no space, by `s`, `m`, `h`, or `d`, and no identifier character follows that.
+- A quoted duration (`"45m"`) is `InvalidClause`. The message tells the user to remove the quotes.
+- `as_of` dates stay strings.
 
-## 例
+## Example
 
 ```text
 domain Tokyo "ap-northeast-1"   level region  mtbf 43800h mttr 2h
@@ -76,21 +76,21 @@ survives(Checkout, LoseAz1)
 meets_rto(Checkout, LoseAz1)
 ```
 
-## 移行
+## Migration
 
-言語はまだ公開していないので、古い形を残す期間は設けません。
+The language is not public yet, so the old form gets no transition period.
 
-- 変換は手作業でなく、スクリプト `scripts/migrate-grammar.py` で行います。関係述語を対応する宣言の節へ移し、時間の引用符を外します。サンプル、組み込みプリセット、Rust のテストに埋め込んだモデル、プロトタイプの入力に同じスクリプトを使います。
-- 変換は、述語の順序を宣言ごとの並びの順序として保ちます。ロールのメンバーの順序は、変換後はコンポーネントの宣言の順序になります。これが元の `fulfils` の順序と違う場合と、関係の主語の宣言が別のファイルにある場合、変換スクリプトは失敗します。順序は、時相の反例や復旧時刻の同点の選び方に影響しうるからです。
-- 2 段で進めます。先に時間の字句、次に関係です。段ごとに出力の一致を確かめてコミットします。
-- 文書のコード例と本文、診断メッセージの古い述語名も直します。
-- Python のプロトタイプ (`infracle_proto.py`、`temporal_proto.py`、`rto_proto.py`) のパーサーも新しい形に直します。照合用の出力はプロトタイプから作るからです。
+- The script `scripts/migrate-grammar.py` does the conversion, not hand edits. It moves relation predicates into the matching declaration clauses and removes quotes from durations. The same script converts the samples, the built-in presets, the models embedded in Rust tests, and the prototype inputs.
+- The conversion keeps predicate order as the list order of each declaration. After conversion, role member order is the component declaration order. The script fails in two cases: this order differs from the original `fulfils` order, and a relation's subject is declared in a different file. Order can affect the choice among temporal counterexamples and among recovery-time ties.
+- The migration runs in two stages: duration tokens first, then relations. After each stage, confirm the outputs match and commit.
+- Fix the code examples and prose in the documents, and the old predicate names in diagnostic messages.
+- Also update the parsers of the Python prototypes (`infracle_proto.py`, `temporal_proto.py`, `rto_proto.py`) to the new form, because the outputs for checking come from the prototypes.
 
-## 検証
+## Verification
 
-- 変換の前後で、すべてのサンプルの `check`、`avail`、`cuts`、`impact`、`verify` の出力が、両方の基底で一致すること。違ってよいのは、診断とアサーションに付く行と列の番号だけです。
-- 照合用の出力ファイルが、プロトタイプを直したあとで作り直しても変わらないこと。
-- 新しい診断 (並びの中の未定義の名前、kind の違い、並びの中の重複、値の節の `,`、引用符付きの時間、消えた述語の名前) が、それぞれ 1 つの診断になること。
-- ランダムなモデルの生成器 (`cross_check.rs`、`outage.rs`、`rpo.rs`) を新しい形で生成するように直し、網羅の下限とテストの件数が前後で変わらないこと。
-- リポジトリ全体に、消えた述語名に `(` が続く箇所と引用符付きの時間が残っていないこと。残ってよいのは、廃止を確かめるテストとこの文書だけです。
-- 行数の削減を、変換前後のサンプルの行数で示すこと。
+- Before and after conversion, the outputs of `check`, `avail`, `cuts`, `impact`, and `verify` match for every sample, on both bases. Only the line and column numbers on diagnostics and assertions may differ.
+- The output files for checking do not change when regenerated after the prototype fix.
+- Each new diagnostic (undefined name in a list, wrong kind, duplicate in a list, `,` in a value clause, quoted duration, removed predicate name) yields exactly one diagnostic.
+- The random model generators (`cross_check.rs`, `outage.rs`, `rpo.rs`) are changed to generate the new form, and the coverage floor and test counts do not change.
+- No removed predicate name followed by `(` and no quoted duration remains anywhere in the repository. Only the tests that check the removal and this document may keep them.
+- Show the line reduction as the sample line counts before and after conversion.

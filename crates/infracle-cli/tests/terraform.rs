@@ -214,7 +214,7 @@ fn shared(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
 /// The declarations and the comment lines that `import` writes for `state` are the ones the
 /// prototype wrote into `oracle` (`scripts/gen-oracle.sh`), and the counts say what they are.
 /// The prototypes before S2a write no note of its rules: `s2a` is the notes S2a adds after the
-/// others (docs/compromise.md, S2a, 既存の出力).
+/// others (docs/compromise.md, S2a, Existing output).
 fn assert_matches_prototype(
     state: PathBuf,
     oracle: &str,
@@ -840,7 +840,7 @@ fn the_hybrid_sample_checks_with_no_error_and_no_warning() {
     assert!(!run.stdout.contains("error["), "{}", run.stdout);
 }
 
-/// One flow of the block of `docs/terraform.md` (T2 の例): its name and label, the cut sets on
+/// One flow of the block of `docs/terraform.md` (T2 example): its name and label, the cut sets on
 /// the first line, and the paths below.
 struct DocFlow {
     name: String,
@@ -1479,10 +1479,10 @@ fn gshop_state() -> Value {
 #[test]
 fn import_of_the_gcp_state_makes_the_declarations_the_prototype_makes() {
     // Three notes: the tagged route, the typical switchover, the managed group's instances.
-    // Then S2b's additions (docs/compromise.md, S2b, 既存の出力), which the S2b prototype adds to
+    // Then S2b's additions (docs/compromise.md, S2b, Existing output), which the S2b prototype adds to
     // the T3 prototype's output: the two forwarding rules' `forwardsTo`, and a note for each
     // instance, whose network has no firewall rule in the state. Then P21's (docs/terraform.md,
-    // 入口と転送先), which its prototype adds to that: each forwarding rule's `requires` and its
+    // Entry and forwarding targets), which its prototype adds to that: each forwarding rule's `requires` and its
     // entry, a role of its own.
     assert_matches_prototype(gshop_state_path(), "gshop.entry_import.txt", 21, 6, &[]);
 }
@@ -1579,7 +1579,7 @@ fn the_managed_groups_role_is_underfilled_until_a_member_is_written_by_hand() {
     );
 }
 
-/// One row of the table of `docs/terraform.md` (T3 の例): the flow's label, its one path, and
+/// One row of the table of `docs/terraform.md` (T3 example): the flow's label, its one path, and
 /// its minimal cut sets.
 struct GcpRow {
     label: String,
@@ -1590,22 +1590,25 @@ struct GcpRow {
 fn gcp_example_rows() -> Vec<GcpRow> {
     let doc = read(repo_root().join("docs/terraform.md"));
     let section = doc
-        .split("### T3 の例")
+        .split("### T3 example")
         .nth(1)
-        .expect("docs/terraform.md has T3 の例");
+        .expect("docs/terraform.md has T3 example");
     let table = section
-        .split("| 接続 | 道 | 最小カットセット |\n|---|---|---|\n")
+        .split("| Flow | Path | Minimal cut sets |\n|---|---|---|\n")
         .nth(1)
-        .expect("the table of T3 の例");
+        .expect("the table of T3 example");
     table
         .lines()
         .take_while(|l| l.starts_with('|'))
         .map(|l| {
             let cells: Vec<&str> = l.trim_matches('|').split(" | ").map(str::trim).collect();
-            let cuts = if cells[2] == "なし" {
+            let cuts = if cells[2] == "none" {
                 Vec::new()
             } else {
-                cells[2].split('、').map(String::from).collect()
+                cells[2]
+                    .split("}, {")
+                    .map(|s| format!("{{{}}}", s.trim_matches(['{', '}'])))
+                    .collect()
             };
             GcpRow {
                 label: cells[0].to_string(),
@@ -2275,7 +2278,7 @@ fn a_cloud_sql_instance_given_a_public_ip_is_a_mismatch_of_its_members() {
     );
 }
 
-// ---- the entry of a load balancer (docs/terraform.md, 入口と転送先) ----------------------------
+// ---- the entry of a load balancer (docs/terraform.md, Entry and forwarding targets) ----------------------------
 
 /// A service that requires the entry of a generated load balancer stops when everything the
 /// balancer forwards to stops, with no hand edit of the balancer: before P21, the balancer did not

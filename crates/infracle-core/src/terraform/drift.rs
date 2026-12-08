@@ -1,4 +1,4 @@
-//! Where a model and a state disagree (docs/terraform.md, 食い違いの検査).
+//! Where a model and a state disagree (docs/terraform.md, Drift check).
 //!
 //! The state is read by [`build`], the same pass `import` uses. For each declaration of the
 //! model that writes a `terraform` address, the declaration the state generates for that
@@ -9,7 +9,7 @@
 //! Numbers, other `requires` and hand-written roles are the model's own.
 //!
 //! A model with a `resistsCompromise` is compared on its security too (docs/compromise.md, S2a,
-//! 食い違いの検査): the firewalls, `guardedBy`, and a load balancer's `forwardsTo` and
+//! Drift check): the firewalls, `guardedBy`, and a load balancer's `forwardsTo` and
 //! `keepsSource`; and, for a queue or a topic, who may send and who reads it (docs/compromise.md,
 //! S3b). Any other model is compared as before S2a: a firewall's address is checked to be in the
 //! state, and nothing else of it.
@@ -1046,7 +1046,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         .collect();
     // The Cloudflare roles of the model whose record or load balancer the state has but makes no
     // role of (C2's `DriftKind`). A zone's `forwardsTo` is compared without them, so that one
-    // change of the state gives one finding (docs/compromise.md, S2c の食い違いの検査).
+    // change of the state gives one finding (docs/compromise.md, S2c drift check).
     let no_role: BTreeSet<Address> = tracked
         .iter()
         .filter(|t| t.kind == Kind::Role && !missing.contains(&t.address))

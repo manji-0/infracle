@@ -1,6 +1,6 @@
 # aws-serverless: findings
 
-Headline: Lambda, SQS and SNS map correctly (region placement, queue senders, event-source reader, SNS -> SQS subscription) once two mock values are fixed by `fixstate.py`. API Gateway and DynamoDB are `// not modeled`, so the generated model misses 2 of PlaceOrder's 6 single points of failure. No view draws the message flow.
+Headline: Lambda, SQS and SNS map correctly (region placement, queue senders, event-source reader, SNS -> SQS subscription) once `fixstate.py` fixes two mock values. API Gateway and DynamoDB are `// not modeled`, so the generated model misses 2 of PlaceOrder's 6 single points of failure. No view draws the message flow.
 
 | # | Expectation | What infracle produced | Verdict |
 |---|---|---|---|
@@ -17,4 +17,4 @@ Headline: Lambda, SQS and SNS map correctly (region placement, queue senders, ev
 | E14 | SNS fans out to SQS | queue `fulfils: [SnsTopicOrderEventsReaders]` correct; no line in any view | gap: diagram |
 | E17 | survives one zone | met | ok |
 
-Mock notes: IAM policies use `jsonencode` (the mocked `aws_iam_policy_document.json` is not JSON); `aws_lambda_permission.source_arn` dropped (made-up `execution_arn`); `fixstate.py` sets `aws_iam_role.id` to the role name (otherwise `senders: []`) and `aws_lambda_event_source_mapping.function_arn` (otherwise no reader).
+Mock notes: IAM policies use `jsonencode` (the mocked `aws_iam_policy_document.json` is not JSON). `aws_lambda_permission.source_arn` is dropped (made-up `execution_arn`). `fixstate.py` sets `aws_iam_role.id` to the role name (otherwise `senders: []`) and `aws_lambda_event_source_mapping.function_arn` (otherwise no reader).

@@ -1,6 +1,6 @@
 //! Compromise resilience (docs/compromise.md), through the binary: the sample's sets and
 //! verdicts against the prototype's oracle, its two variants, the prototype's own office model,
-//! the `check` block of the doc, every diagnostic of the table "診断", the empty set, the exit
+//! the `check` block of the doc, every diagnostic of the table "Diagnostics", the empty set, the exit
 //! codes, `--max-set`, and each way a firewall admits a source. S2a's additions to S1:
 //! `keepsSource` (the prototype's four variants, and chains of relays), the `not decided` of an
 //! origin that reaches nothing, and no `OrphanComponent` for a source a firewall names. S2b's
@@ -494,7 +494,7 @@ resistsCompromise(Vendor, 1)
 #[test]
 fn untyped_names_the_reachable_component_with_no_type_and_no_compromisable() {
     // A component with no `type` is counted as one that cannot be taken over; the warning says
-    // so where the attacker can connect to it (docs/compromise.md, 診断).
+    // so where the attacker can connect to it (docs/compromise.md, Diagnostics).
     let (_dir, path) = with_net(
         r#"const Box: Component = { label: "box", in: Site, attaches: [Pub] }
 const Hidden: Component = { label: "hidden", in: Site, attaches: [Isle] }
@@ -934,9 +934,9 @@ fn doc_block(marker: &str) -> String {
 #[test]
 fn the_docs_check_block_and_output_example_are_the_output() {
     let run = infracle(&["check", "samples/compromise/shop.infra"]);
-    assert_eq!(run.stdout, doc_block("**`check` での扱い:**"));
+    assert_eq!(run.stdout, doc_block("**Handling in `check`:**"));
     let run = infracle(&["compromise", "samples/compromise/shop.infra"]);
-    let example = doc_block("出力の例です。");
+    let example = doc_block("Example output:");
     assert!(
         run.stdout.starts_with(&example),
         "{example}\n---\n{}",
@@ -995,7 +995,7 @@ resistsCompromise(Desk, 0).from(Isle)
     assert_eq!(unguarded(&run.stdout), "unguarded: Desk", "{}", run.stdout);
 }
 
-/// The nine Component presets that run the user's code (docs/compromise.md, 部品の役割).
+/// The nine Component presets that run the user's code (docs/compromise.md, Component roles).
 const USER_CODE: [&str; 9] = [
     "aws.Ec2Instance",
     "aws.EcsTask",

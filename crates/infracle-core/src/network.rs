@@ -1,4 +1,4 @@
-//! Routes and paths: how a flow gets from its start to its end (docs/network.md#経路の選び方).
+//! Routes and paths: how a flow gets from its start to its end (docs/network.md#how-routes-are-chosen).
 //!
 //! This is the only place that reads route tables. [`finish`] runs once, at the end of name
 //! resolution, and stores every flow's simple paths in the model; the circuit, the recovery

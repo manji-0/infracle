@@ -1,7 +1,7 @@
 //! Message channels (docs/compromise.md, S3a), through the binary: every S3 variant of the
 //! prototype on the shop sample plus two workers and a queue, against the prototype's output
 //! (`oracle/compromise.txt`); a channel as a target; a chain; a relay that sends nothing; what
-//! `Unguarded` does and does not name; and each diagnostic of the table "S3 の診断".
+//! `Unguarded` does and does not name; and each diagnostic of the table "S3 diagnostics".
 
 mod common;
 use common::*;

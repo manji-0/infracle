@@ -227,7 +227,7 @@ fn the_security_part_is_the_block_of_the_document() {
     }
 }
 
-/// The five verdicts of S2b の例, in the spelling of the document.
+/// The five verdicts of S2b example, in the spelling of the document.
 const VERDICTS: [&str; 5] = [
     "resistsCompromise(SqlDatabaseInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}",
     "resistsCompromise(InstanceReports, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}",
@@ -286,7 +286,7 @@ fn compromise_gives_the_five_verdicts_and_sets_of_the_example() {
 
 #[test]
 fn batch_a_through_the_passthrough_balancer_is_not_reached_from_the_bastion_alone() {
-    // What passthrough is for (S2b の例): written with keepsSource, the rule that allows the
+    // What passthrough is for (S2b example): written with keepsSource, the rule that allows the
     // app subnetwork would admit the bastion through the balancer.
     let keeps = generated().edit("passthrough: true", "keepsSource: true");
     let (_dir, path) = model_with(&keeps, true);
@@ -323,7 +323,7 @@ fn the_state_the_model_was_generated_from_has_no_drift() {
 
 // ---- what the fixture does not reach: each edit against the prototype ---------------------------
 
-// ---- drift: the table of S2b の食い違いの検査 ------------------------------------------------------
+// ---- drift: the table of S2b drift check ------------------------------------------------------
 
 /// A row of the table: a state edit and the findings it gives, each a code and the end of the
 /// line.
@@ -1425,7 +1425,7 @@ const PARTNER_END: &str = r#"terraform: "google_compute_firewall.allow_partner" 
 
 #[test]
 fn a_bare_ipv4_address_is_one_host_as_in_s2a() {
-    // docs/compromise.md, S2b で解釈した点: `10.0.16.2` is `10.0.16.2/32`, the bastion.
+    // docs/compromise.md, Points interpreted in S2b: `10.0.16.2` is `10.0.16.2/32`, the bastion.
     let bare = partner_with(json!(["10.0.16.2"]));
     let sized = partner_with(json!(["10.0.16.2/32"]));
     assert_eq!(bare, sized);
@@ -1484,7 +1484,7 @@ fn a_value_that_is_neither_a_cidr_nor_an_address_still_allows_every_source() {
     ));
 }
 
-/// The entry of a forwarding rule whose address has an index (docs/terraform.md, 入口と転送先):
+/// The entry of a forwarding rule whose address has an index (docs/terraform.md, Entry and forwarding targets):
 /// the label writes the address escaped, as every label does, and the note of a rule with two
 /// backend services writes it as it is, as every note does.
 #[test]

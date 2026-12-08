@@ -1,21 +1,21 @@
-# 時間をおいて効く依存
+# Dependencies that take effect after a delay
 
 <!-- derived-from ../prototype/distributed/README.md -->
-<!-- constrained-by ./degraded.md#言語への追加 -->
-<!-- constrained-by ./rto.md#復旧時刻の計算 -->
+<!-- constrained-by ./degraded.md#additions-to-the-language -->
+<!-- constrained-by ./rto.md#computing-the-recovery-time -->
 
-この文書は、依存先が止まってもしばらくは動き続け、止まったままだと一定の時間のあとに止まる依存の書き方と意味を定めます。Cortex の compactor (バケットのインデックスが 1h より古くなるとクエリが失敗する) や、オブジェクトストレージへの書き出し (ディスクが埋まるまで書き込みを受ける) がこの形です。
+This document defines how to write a dependency where the dependant keeps running for a while after the dependency stops, and stops only if the dependency stays down for a set time. The Cortex compactor (queries fail once the bucket index is older than 1h) and flushing to object storage (writes are accepted until the disk fills) have this shape.
 
-## 何が困っていたか
+## The problem
 
-Loki と Cortex の実験 ([prototype/distributed/README.md](../prototype/distributed/README.md)) では、この依存をどちらで書いても判定がずれました。
+In the Loki and Cortex experiments ([prototype/distributed/README.md](../prototype/distributed/README.md)), both ways of writing this dependency gave off verdicts.
 
-- `soft(Compaction)` と書くと、compactor がいつまで止まっても Query は `degraded` で、`met` です。1h を超える停止では楽観的です。
-- hard と書くと、5 分の再スケジュールも Query の停止に数えます。Cortex の想定停止時間は 46.2 分から 51.2 分に増え、compactor を置いたゾーン a がカットセットになりました。悲観的です。
+- With `soft(Compaction)`, Query stays `degraded` however long the compactor is down, and the verdict is `met`. This is optimistic for outages over 1h.
+- With hard, even a 5-minute reschedule counts as a Query outage. Cortex's expected downtime rose from 46.2 minutes to 51.2 minutes, and zone a, where the compactor sits, became a cut set. This is pessimistic.
 
-## 言語への追加
+## Language additions
 
-`requires` の `soft(...)` に、2 つ目の引数として猶予の時間を書けます。
+`soft(...)` in `requires` takes a grace as a second argument.
 
 ```text
 const QuerierA0: Pod = { label: "querier-a-0", in: ZoneA, fulfils: [Queriers],
@@ -24,54 +24,54 @@ const Compactor: Pod = { label: "compactor", scope: "global", maxRepair: 10m,
   fulfils: [Compaction] }
 ```
 
-`soft(X, g)` は「`X` が止まると縮退し、`g` より長く止まったままなら止まる」という意味です。猶予の間は `soft(X)` と同じで、猶予を過ぎると hard の依存と同じです。猶予は、故障が起きた時刻 0 から数えます ([稼働の条件](#稼働の条件))。
+`soft(X, g)` means "if `X` stops, the subject is degraded; if it stays down longer than `g`, the subject stops". During the grace it is the same as `soft(X)`. After the grace it is the same as a hard dependency. The grace is counted from time 0, when the failure happens ([Up condition](#up-condition)).
 
-- `g` は 0 より大きい時間です。0 や時間でない値は `InvalidClause` です。
-- ロールと接続 (`Flow`) のどちらにも書けます。`soft(X)` と同じです。
-- 止まった長さは、各事象の `maxRepair` で決めます。`maxRepair` を `meetsRto` のほかに読むのは、この依存だけです。
+- `g` is a duration greater than 0. 0 or a non-duration value is `InvalidClause`.
+- It can be written on both roles and flows (`Flow`), the same as `soft(X)`.
+- The length of an outage is decided by each event's `maxRepair`. This is the only dependency that reads `maxRepair` for anything other than `meetsRto`.
 
-## 稼働の条件
+## Up condition
 
-<!-- constrained-by #言語への追加 -->
+<!-- constrained-by #language-additions -->
 
-すべての事象が時刻 0 に壊れ、`maxRepair` の時刻に戻るとみなします。`maxRepair` のない事象は戻りません。
+All events are assumed to break at time 0 and return at their `maxRepair` time. An event without `maxRepair` never returns.
 
-時刻 `g` のノード `X@g` を、`maxRepair` が `g` 以下の事象を稼働とみなした `X` の構造関数とします。`X@g` が偽なら、`X` は時刻 `g` にまだ止まっています。`X` が時刻 0 から止まっていれば、`g` より長く止まったことになります。
+Let the node `X@g` at time `g` be the structure function of `X` where events with `maxRepair` at most `g` are treated as up. If `X@g` is false, `X` is still down at time `g`. If `X` was down from time 0, it has been down longer than `g`.
 
-`soft(X, g)` は、回路の 2 本の辺になります。
+`soft(X, g)` becomes two edges in the circuit.
 
-- `X` への soft の辺。`X` が止まると、主語は `degraded` になります。
-- `X@g` への hard の辺。`X@g` が止まると、主語は `down` になります。
+- A soft edge to `X`. If `X` stops, the subject is `degraded`.
+- A hard edge to `X@g`. If `X@g` stops, the subject is `down`.
 
-`X@g` の中の依存は、時刻を引き継ぎます。`X@g` が `soft(Y, h)` を持てば、その hard の辺は `Y@max(g, h)` に向きます。hard と soft の依存は `Y@g` に向きます。
+Dependencies inside `X@g` inherit the time. If `X@g` has `soft(Y, h)`, its hard edge goes to `Y@max(g, h)`. Hard and soft dependencies go to `Y@g`.
 
-新しいゲートはありません。`X@g` は、短い事象を定数の稼働に置き換えた `X` の写しです。そのため、回路を読む検査はすべて、この 2 本の辺をそのまま読みます。
+There is no new gate. `X@g` is a copy of `X` with short events replaced by constant up. So every check that reads the circuit reads these two edges as they are.
 
-## 検査
+## Checks
 
-| 検査 | 読み方 |
+| Check | How it reads |
 |---|---|
-| `survives` | 回路の `level` で決まる。`X` だけが止まれば `degraded`、`X@g` も止まれば `down` |
-| `.fullyUp()`、`up` の確率 | soft の辺を hard と読むので、`X` が止まれば `up` でない |
-| `tolerates`、`cuts` | hard の辺だけを読む。`maxRepair` が猶予以下の事象は、この辺を通してカットセットに入らない |
-| `avail`、`impact`、停止の頻度 | 同じ回路の厳密な稼働率と頻度 |
-| `meetsRto` | 主語の `T` に、`T(X) > g` なら `T(X)` を、そうでなければ 0 を入れる。`T_bound` と `T_free` のそれぞれで決める |
-| `meetsRpo` | hard の依存と同じに数える。猶予のあとは、依存先のデータもサービスのデータになるから |
-| 時相の検査 | hard の辺だけを読む。修理に時間はないので、短い事象はこの辺を通して効かない |
-| `--basis sla` | `sla` で畳まれたロールの事象は `maxRepair` を持たないので、猶予を過ぎる停止に数える |
-| 図 | soft と同じ点線で、`soft 60m` のように猶予を書く。時間の書き方は他の出力と同じで、1h は `60m` と出る |
+| `survives` | Decided by the circuit's `level`. If only `X` is down, `degraded`. If `X@g` is also down, `down` |
+| `.fullyUp()`, probability of `up` | A soft edge is read as hard, so if `X` is down, it is not `up` |
+| `tolerates`, `cuts` | Read only hard edges. An event with `maxRepair` at most the grace does not enter a cut set through this edge |
+| `avail`, `impact`, outage frequency | Exact availability and frequency from the same circuit |
+| `meetsRto` | Into the subject's `T`, put `T(X)` if `T(X) > g`, otherwise 0. Decided separately for `T_bound` and `T_free` |
+| `meetsRpo` | Counted the same as a hard dependency, because after the grace the dependency's data is also the service's data |
+| Temporal checks | Read only hard edges. Repair takes no time, so short events have no effect through this edge |
+| `--basis sla` | Events of roles folded by `sla` have no `maxRepair`, so they count as an outage longer than the grace |
+| Diagram | A dotted line, the same as soft, with the grace written as `soft 60m`. Durations are written as in other output, so 1h appears as `60m` |
 
-### 近似
+### Approximations
 
-`avail` と `cuts` は、時間を持たない構造関数で答えます。そのため、次の 2 つのずれがあります。
+`avail` and `cuts` answer with a structure function that has no time. So there are the following deviations.
 
-- **猶予以下の故障の重なり (楽観的)。** `X` が A と B の両方を要るとき、A が壊れて戻る直前に B が壊れると、どちらも猶予以下で戻っても、`X` は猶予より長く止まります。2 つの故障が重なる確率の項なので、フェイルオーバー項と同じく一次近似として扱います。
-- **入れ子の猶予 (悲観的)。** `X` 自身が `soft(Y, h)` を持つと、`X` は時刻 `h` から止まります。猶予を時刻 0 から数えるので、`soft(X, g)` は `X` が時刻 `max(g, h)` に止まっていれば主語を止めます。`X` が止まっていた長さが `g` 以下でも止めます。`meetsRto` と `survives` と `avail` は同じ読みなので、食い違いません。
-- **長い故障の全体 (悲観的)。** `maxRepair` が猶予を超えるか、ない事象は、停止のすべてを数えます。実際には、猶予を過ぎた分だけが主語の停止です。停止 1 回につき最大で `g` だけ多く数えます。
+- **Overlap of failures within the grace (optimistic).** When `X` needs both A and B, if B breaks just before A is repaired, `X` is down longer than the grace even though each returns within the grace. This is a term in the probability of two failures overlapping, so it is treated as a first-order approximation, like the failover term.
+- **Nested grace (pessimistic).** If `X` itself has `soft(Y, h)`, `X` stops from time `h`. The grace is counted from time 0, so `soft(X, g)` stops the subject if `X` is down at time `max(g, h)`. It stops it even if `X` was down for `g` or less. `meetsRto`, `survives` and `avail` read it the same way, so they do not disagree.
+- **Whole long failure (pessimistic).** An event whose `maxRepair` exceeds the grace, or has none, counts the entire outage. In reality only the part after the grace is the subject's outage. Each outage is overcounted by up to `g`.
 
-`X@g` の中のフェイルオーバーのロールは、`switchover` が `g` 以下なら切り替えの停止がこの辺に届かないので、メンバーの数だけで読みます。`switchover` が `g` を超えると、切り替えの停止をすべて数えます (フェイルオーバー項)。`maxRestore` は、`meetsRto` だけが猶予と比べます。`survives` と `tolerates` はこれまでどおり、フェイルオーバーのロールをメンバーの数で読み、復元の時間を読みません。
+For a failover role inside `X@g`, if `switchover` is at most `g`, the switchover outage does not reach this edge, so the role is read by member count alone. If `switchover` exceeds `g`, every switchover outage counts (the failover term). `maxRestore` is compared with the grace only by `meetsRto`. `survives` and `tolerates` still read a failover role by member count and do not read restore time.
 
-## 残る限界
+## Remaining limits
 
-- 再スケジュールされるポッドの置き場所 (「生きているゾーンのどれか」) は書けません。compactor をゾーン a に置くと、ゾーンには `maxRepair` がないので、ゾーン a の喪失は 1h より長い compactor の停止に数えられます。実験では、compactor を `scope: "global"` にして避けました。
-- 停止の長さは事象ごとに 1 つで、シナリオごとには書けません。マネージドサービスの短い停止を問うときは、`maxRepair` を上書きした変種 (`extends`) を作ります。
+- The placement of a rescheduled pod ("any live zone") cannot be written. If the compactor is placed in zone a, zones have no `maxRepair`, so losing zone a counts as a compactor outage longer than 1h. In the experiment, I avoided this by making the compactor `scope: "global"`.
+- The length of an outage is one value per event, and cannot be written per scenario. To ask about a short outage of a managed service, make a variant (`extends`) that overrides `maxRepair`.

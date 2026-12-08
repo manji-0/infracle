@@ -15,7 +15,7 @@ Written before looking at any infracle output.
 | E7 | Managed node group `system` (3..6 nodes) across the 3 private subnets | the 3 zones | an Auto Scaling group; survives one zone |
 | E8 | Managed node group `app` (3..12 nodes) across the 3 private subnets | the 3 zones | same |
 | E9 | Internet-facing NLB in the 3 public subnets, cross-zone on | region (one node per zone) | |
-| E10 | NLB target group (IP targets = pods) | role, N-of-M over the app nodes | the pods are registered by the controller, not by Terraform |
+| E10 | NLB target group (IP targets = pods) | role, N-of-M over the app nodes | the controller registers the pods, not Terraform |
 
 ## Request paths
 
@@ -31,6 +31,6 @@ Written before looking at any infracle output.
 
 ## Diagram expectations
 
-- E17 Placement: 3 zones each with public + private subnet, NAT, and a share of each node group; control plane and NLB in the region.
-- E18 Network: VPC with 6 subnets; IGW; NATs attached to public subnets; NLB attached to public subnets; node groups attached to private subnets.
-- E19 Architecture: user → NLB → app node group (3 zones) → NAT (per zone) → IGW → internet; NLB marked as a regional SPOF; NATs marked only as per-zone-flow SPOFs; no zone marked as a SPOF.
+- E17 Placement view: 3 zones, each with a public and a private subnet, a NAT and a share of each node group; control plane and NLB in the region.
+- E18 Network view: VPC with 6 subnets; IGW; NATs attached to public subnets; NLB attached to public subnets; node groups attached to private subnets.
+- E19 Architecture view: user → NLB → app node group (3 zones) → NAT (per zone) → IGW → internet; NLB marked as a regional SPOF; NATs marked only as per-zone-flow SPOFs; no zone marked as a SPOF.

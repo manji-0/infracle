@@ -1,77 +1,77 @@
-# 構成図
+# Diagram
 
-<!-- constrained-by ./language-reference.md#型と宣言 -->
-<!-- constrained-by ./network.md#経路の選び方 -->
+<!-- constrained-by ./language-reference.md#types-and-declarations -->
+<!-- constrained-by ./network.md#how-routes-are-chosen -->
 
-この文書は、モデルから Mermaid の構成図を出すコマンド `infracle diagram` を定めます。[ロードマップ](./roadmap.md#p5-図と-lsp) の P5 のうち、図の部分です。言語サーバーは扱いません。
+This document defines `infracle diagram`, the command that renders a model as a Mermaid diagram. It covers the diagram half of P5 in the [roadmap](./roadmap.md#p5-diagram-and-lsp). It does not cover the language server.
 
-## 問い
+## Questions
 
-- モデルに書いた配置、冗長構成、ネットワークの形が、意図どおりかを一目で確かめられるか。
-- 単一障害点 (大きさ 1 の最小カットセット) が、図のどこにあるかが見えるか。
+- Can you confirm at a glance that the placement, redundancy, and network shape written in the model match the intent?
+- Can you see where each single point of failure (a minimal cut set of size 1) sits in the diagram?
 
-テキストのモデルは、宣言を 1 つずつ読めば正確ですが、「ゾーン 1a に何が集まっているか」「同じロケーションに専用線が 2 本あるか」は、全体を頭の中で組み立てないと分かりません。図はそれを見せます。さらに、検査の結果 (単一障害点) を図に重ねて、どこを直せばよいかを示します。
+A text model is exact when you read it declaration by declaration. But "what is gathered in zone 1a?" and "are there two dedicated links at the same location?" need the whole model assembled in your head. The diagram shows that. It also overlays the check result (the single points of failure) to show what to fix.
 
-図は、答える問いで分けます。1 つの図ですべての問いに答えようとすると、複製のリングのように論理では 1 つで配置では散らばるものを描くときに、線がメンバーの数の掛け算で増えて読めなくなります。Loki と Cortex の実験では、アーキテクチャの図の線が 147 本と 265 本になりました ([prototype/distributed/README.md](../prototype/distributed/README.md))。
+Each diagram answers one question. One diagram for every question fails when something is one thing logically but scattered physically, such as a replica ring: the edges multiply by the member count and become unreadable. In the Loki and Cortex experiments, the architecture view reached 147 and 265 edges ([prototype/distributed/README.md](../prototype/distributed/README.md)).
 
-| 図 | 答える問い | 描くもの |
+| Diagram | Question it answers | What it draws |
 |---|---|---|
-| 配置 | 何がどの障害ドメインにあるか | ドメインと、そこに置いたもの。所属するロールは文字で書き、線は引かない |
-| ネットワーク | どのネットワークと回線を通って届くか | ネットワーク、回線、経路、接続 |
-| アーキテクチャ | リクエストが何をどの順に通るか。単一障害点はどこか。冗長の形 (3 つのうち 2 つ、ゾーンに 1 つずつ) はどうか | ロールを 1 つの節点に畳み、依存の線で結ぶ |
+| Placement | What sits in which fault domain? | Domains and what is placed in them. Roles appear as text, with no edges |
+| Network | Which networks and links does traffic cross to arrive? | Networks, links, paths, flows |
+| Architecture | What does a request pass through, in what order? Where are the single points of failure? What shape is the redundancy (2 of 3, one per zone)? | Each role folded into one node, joined by dependency edges |
 
-## コマンド
+## Commands
 
-| コマンド | 出力 |
+| Command | Output |
 |---|---|
-| `infracle diagram MODEL` | 配置の図 (`--view placement` と同じ) |
-| `infracle diagram --view placement MODEL` | 障害ドメインと、そこに置いたもの。所属するロールを文字で添える |
-| `infracle diagram --view network MODEL` | ネットワーク、付いているもの、回線、経路、接続 |
-| `infracle diagram --view architecture MODEL` | 障害ドメインと、そこに置いた止まりうるもの。リクエストの通り道の順に結び、単一障害点を置いた場所に書く |
+| `infracle diagram MODEL` | The placement view (same as `--view placement`) |
+| `infracle diagram --view placement MODEL` | Fault domains and what is placed in them, with the roles they fulfil as text |
+| `infracle diagram --view network MODEL` | Networks, what attaches to them, links, paths, flows |
+| `infracle diagram --view architecture MODEL` | Fault domains and the things in them that can stop, joined in the order a request travels. Single points of failure are marked where they sit |
 
-- 出力は Mermaid の `flowchart` で、標準出力へ書きます。Markdown のコードブロックの囲みは付けません。
-- モデルにエラーがあれば、`check` と同じ診断を標準エラーへ出し、図を出さずに終了コード 1 です。警告だけなら、図を出して終了コード 0 です。
-- `--basis` は受け付けません。図が読む単一障害点は、数値によらず構造だけで決まるからです ([単一障害点](#単一障害点))。
+- The output is a Mermaid `flowchart` on standard output. It has no Markdown code fence.
+- If the model has errors, the command writes the same diagnostics as `check` to standard error, prints no diagram, and exits with code 1. If there are only warnings, it prints the diagram and exits with code 0.
+- `--basis` is not accepted. The single points of failure the diagram reads depend on structure alone, not on numbers ([Single points of failure](#single-points-of-failure)).
 
-## 図の作り方の共通の規則
+## Shared drawing rules
 
-- **ノードの ID は宣言の名前です。** `cuts` や `paths` の出力と突き合わせられるようにします。Mermaid が ID として読めない名前 (`end`、`graph`、`subgraph`、`style`、`class`、`classDef`、`click`、`linkStyle`、`default`、`direction` と、大文字小文字だけ違うもの) には、先頭に `n_` を付けます。
-- **ノードの表示は、名前と `label` の 2 行です。** `App1["App1<br/>app (1a)"]` の形です。`label` の `"` は `#quot;` に、`<` と `>` は `#lt;` と `#gt;` に置き換えます。
-- **矢印の前後には空白を置きます。** `o` や `x` で始まる ID が、矢印の一部 (`--o`、`--x`) として読まれないようにするためです。
-- **並びは宣言の順です。** ファイルが複数あれば、ファイル名の順、その中の宣言の順です。同じモデルからは、いつも同じ文字列が出ます。スナップショットのテストは、これに頼ります。
+- **A node ID is the declaration name.** This lets you match the diagram against the output of `cuts` and `paths`. A name that Mermaid cannot read as an ID gets the prefix `n_`. These names are `end`, `graph`, `subgraph`, `style`, `class`, `classDef`, `click`, `linkStyle`, `default`, `direction`, and any that differ only in case.
+- **A node shows two lines: the name and the `label`.** For example `App1["App1<br/>app (1a)"]`. In a `label`, `"` becomes `#quot;`, and `<` and `>` become `#lt;` and `#gt;`.
+- **Put spaces around arrows.** This stops an ID that starts with `o` or `x` from being read as part of an arrow (`--o`, `--x`).
+- **Order follows declaration order.** With several files, the order is file name, then declaration order within the file. The same model always gives the same text. The snapshot tests rely on this.
 
-形は種類ごとに決めます。
+The shape depends on the kind.
 
-| 種類 | 形 | 例 |
+| Kind | Shape | Example |
 |---|---|---|
-| コンポーネント | 四角 | `Db1["Db1<br/>db primary"]` |
-| ロール (アーキテクチャの図で畳んだもの) | 角丸 (stadium) | `AppTier(["AppTier<br/>注文 API<br/>1 of 2"])` |
-| サービス | 二重線の四角 (subroutine) | `Orders[["Orders<br/>orders"]]` |
-| 接続 (配置の図) | 旗形 (asymmetric) | `PayA>"PayA<br/>app (1a) → 決済"]` |
-| ネットワーク (配置の図) | 六角形 | `PrivateA{{"PrivateA<br/>private (1a)"}}` |
-| 回線 (配置の図) | 平行四辺形 | `Dx1[/"Dx1<br/>専用線 1 (TY2)"/]` |
-| ドメイン、ネットワーク (ネットワークの図) | `subgraph` | |
+| Component | Rectangle | `Db1["Db1<br/>db primary"]` |
+| Role (folded in the architecture view) | Rounded (stadium) | `AppTier(["AppTier<br/>注文 API<br/>1 of 2"])` |
+| Service | Double-lined rectangle (subroutine) | `Orders[["Orders<br/>orders"]]` |
+| Flow (placement view) | Flag (asymmetric) | `PayA>"PayA<br/>app (1a) → 決済"]` |
+| Network (placement view) | Hexagon | `PrivateA{{"PrivateA<br/>private (1a)"}}` |
+| Link (placement view) | Parallelogram | `Dx1[/"Dx1<br/>専用線 1 (TY2)"/]` |
+| Domain, network (network view) | `subgraph` | |
 
-ロールの 3 行目は、`mode` (あれば) と `needs` とメンバーの数です。`failover, 1 of 2` は、2 つのメンバーのうち 1 つが要るフェイルオーバーです。`replicas` のロール ([replicas.md](./replicas.md)) では、`2 of 3 replicas` (複製 3 つのうち 2 つが要る) と書き、`spreadOver` があれば `, one per zone` のように階層を続けます。
+The third line of a role shows the `mode` (if any), `needs`, and the member count. `failover, 1 of 2` is a failover that needs 1 of its 2 members. A `replicas` role ([replicas.md](./replicas.md)) reads `2 of 3 replicas` (2 of 3 replicas needed). If `spreadOver` is set, the tier follows, as in `, one per zone`.
 
-## 配置の図
+## Placement view
 
-障害ドメインを入れ子の `subgraph` にし、その中に置いたものを描きます。何がどのドメインにあるかを見せる図です。依存の線は引きません。依存はアーキテクチャの図が描きます。
+Fault domains become nested `subgraph`s, and what is placed in each domain is drawn inside it. The view shows what sits in which domain. It draws no dependency edges; the architecture view draws those.
 
-- **ドメイン:** `in` の親子 (リージョンの中のゾーンなど) で入れ子にします。親がいくつもあるドメインは、最初の親の中に描き、ほかの親へは点線 `-.-` を引きます。
-- **置いたもの:** `in` を持つコンポーネント、ネットワーク、回線を、そのドメインの `subgraph` の中に描きます。`in` が 2 つ以上あれば、ほかのどれかの祖先であるものを除いた残り (最も内側のドメイン) のうち、最初のものの中に描きます。`in: [Tokyo, Az1]` は `Az1` の中に描きます。止まる範囲が最も狭いドメインを見せるためです。残りがほかにもあれば、そこへ点線 `-.-` を引きます。
-- **置かないもの:** `in` のないコンポーネント (`scope` が `external` や `global` のものを含む) は、どの `subgraph` にも入れずに描きます。
-- **描かないもの:** ロール、サービス、接続です。どれも置き場所を持ちません。
-- **数値のないネットワーク:** 描きます。それ自身は止まりませんが、置かれたドメインとともに止まるので、ゾーンに何が集まっているかの一部です。
-- **所属するロール:** コンポーネントが `fulfils` するロールの名前を、ノードの最後の行に `fulfils ` に続けて、ロールの宣言の順に `, ` で区切って書きます。プライマリなら名前のあとに ` (primary)` を付けます。`Db1["Db1<br/>db primary<br/>fulfils Database (primary)"]` の形です。
-- **線:** 複数の親を持つドメインと、2 つ以上のドメインに置いたものの点線 `-.-` だけです。
-- **縦に積む:** 同じ `subgraph` の直下に描くもの (`subgraph` は除く) を、描く順に 6 つずつ縦に積みます。上下に並ぶ 2 つを、描かれない線 `~~~` で結びます。どこにも置かないものも、同じように積みます。線のない図では、Mermaid は同じ `subgraph` の中身を横 1 列に並べます。そのため、ゾーンに 18 個の部品がある Cortex のモデルは、横に長すぎて読めませんでした。
+- **Domains:** Nest them by the `in` parent-child relation (zones inside a region, for example). A domain with several parents is drawn inside its first parent, with a dotted line `-.-` to each other parent.
+- **Placed things:** Draw a component, network, or link that has `in` inside the `subgraph` of its domain. If `in` lists two or more domains, drop any that is an ancestor of another listed domain, and draw the thing inside the first of the remaining (innermost) domains. `in: [Tokyo, Az1]` draws inside `Az1`. This shows the domain with the narrowest blast radius. Draw a dotted line `-.-` to each other remaining domain.
+- **Unplaced things:** A component without `in` (including those with `scope` of `external` or `global`) is drawn outside every `subgraph`.
+- **Not drawn:** Roles, services, and flows. None of them has a location.
+- **Networks without numbers:** Draw them. They do not fail on their own, but they fail with the domain they sit in, so they are part of what gathers in a zone.
+- **Roles fulfilled:** Write the roles a component `fulfils` on the last line of its node, as `fulfils ` followed by the role names in role declaration order, separated by `, `. A primary gets ` (primary)` after its name: `Db1["Db1<br/>db primary<br/>fulfils Database (primary)"]`.
+- **Edges:** Only the dotted lines `-.-` for domains with several parents and for things placed in two or more domains.
+- **Stack vertically:** Take the things drawn directly under the same `subgraph` (excluding `subgraph`s), in drawing order, and stack them in columns of 6. Join each vertically adjacent pair with an undrawn edge `~~~`. Unplaced things stack the same way. Without edges, Mermaid lays out the contents of one `subgraph` in a single row. A Cortex model with 18 components in one zone became too wide to read.
 
-配置の図は、`attaches`、`partOf`、`routes`、`between` を描きません。それはネットワークの図の役目です。
+The placement view does not draw `attaches`, `partOf`, `routes`, or `between`. The network view does.
 
-### 例 (配置の図)
+### Example (placement view)
 
-[samples/failover/failover.infra](../samples/failover/failover.infra) の配置の図は、次の形です。
+The placement view of [samples/failover/failover.infra](../samples/failover/failover.infra) looks like this.
 
 ```text
 flowchart TB
@@ -86,20 +86,20 @@ flowchart TB
   classDef spof stroke:#c00,stroke-width:3px
 ```
 
-## ネットワークの図
+## Network view
 
-ネットワークを `partOf` の入れ子の `subgraph` にし、その中に付いているコンポーネントを描きます。回線、経路、接続を辺で描きます。
+Networks become nested `subgraph`s by `partOf`, and the components attached to them are drawn inside. Links, paths, and flows are edges.
 
-- **ネットワーク:** `partOf` の親子で入れ子にします。ドメインは描きません。
-- **コンポーネント:** `attaches` が 1 つなら、そのネットワークの中に描きます。2 つ以上なら、それらの共通の祖先のうち最も深いネットワークの中に描き (なければどの `subgraph` にも入れない)、付いている各ネットワークへ `---` を引きます。`attaches` のないコンポーネントは、経路のホップか接続の端点に使われるときだけ描きます。
-- **回線:** 両端のネットワークを `<-->` で結び、ラベルに名前と、`in` のドメインの名前を書きます。`Dx1 (TY2)` の形です。ロケーションの共有が、ラベルで見えるようにするためです。
-- **経路:** ネットワーク `-.->` ホップのコンポーネント。ラベルはキーで、`default` か宛先のネットワークの名前です。同じネットワークから同じホップへの経路が複数あれば、1 本の辺にまとめ、キーを `, ` で並べます。ホップが回線の経路は描きません。回線の辺が、すでにそのネットワーク (かその祖先) から出ているからです。どの宛先がどの回線を通るかは、`paths` で見ます。
-- **接続:** 始点 `==>` 終点。ラベルは接続の名前です。端点がネットワークなら、その `subgraph` を端にします。
-- ロール、サービスは描きません。
+- **Networks:** Nest them by the `partOf` parent-child relation. Domains are not drawn.
+- **Components:** With one `attaches`, draw the component inside that network. With two or more, draw it inside the deepest network that is a common ancestor of them (outside every `subgraph` if there is none), and draw `---` to each attached network. A component without `attaches` is drawn only when a path hop or a flow endpoint uses it.
+- **Links:** Join the two end networks with `<-->`. The label is the link name followed by the names of its `in` domains, as in `Dx1 (TY2)`. This makes a shared location visible in the label.
+- **Paths:** Network `-.->` hop component. The label is the key: `default` or the destination network name. Several paths from the same network to the same hop merge into one edge, with the keys joined by `, `. A path whose hop is a link is not drawn, because the link's edge already leaves that network (or its ancestor). Use `paths` to see which destination goes through which link.
+- **Flows:** Source `==>` destination. The label is the flow name. If an endpoint is a network, its `subgraph` is the endpoint.
+- Roles and services are not drawn.
 
-### 例 (ネットワークの図)
+### Example (network view)
 
-[samples/network/shop-network.infra](../samples/network/shop-network.infra) のネットワークの図は、次の形です (経路と接続の辺の一部を省いています)。
+The network view of [samples/network/shop-network.infra](../samples/network/shop-network.infra) looks like this (some path and flow edges are omitted).
 
 ```text
 flowchart LR
@@ -142,74 +142,74 @@ flowchart LR
   style Internet stroke:#c00,stroke-width:3px
 ```
 
-- `Lb` は `PublicA` と `PublicB` に付くので、共通の祖先 `Vpc` の中に描き、2 本の `---` を引きます。`Igw` は `Vpc` と `Internet` に付き、共通の祖先がないので、どの `subgraph` にも入れません。
-- `PrivateA` の経路 `OnPrem: [Dx1, Dx2]` は描きません。2 本の回線の辺が描かれていて、ラベルの `(TY2)` で同じロケーションにあることが見えます。
+- `Lb` attaches to `PublicA` and `PublicB`, so it is drawn inside their common ancestor `Vpc` with two `---` edges. `Igw` attaches to `Vpc` and `Internet`, which have no common ancestor, so it is outside every `subgraph`.
+- The `PrivateA` path `OnPrem: [Dx1, Dx2]` is not drawn. The two link edges are drawn, and the `(TY2)` in their labels shows they share a location.
 
-## アーキテクチャの図
+## Architecture view
 
-<!-- constrained-by #単一障害点 -->
+<!-- constrained-by #single-points-of-failure -->
 
-レビューや資料に使う構成図です。配置の図とネットワークの図は、宣言をそのまま描く確かめ用の図です。ロールの箱や数値のないサブネットまで並ぶので、リクエストがどこを通り、どこで止まるかは読み取りにくくなります。アーキテクチャの図は、AWS や Google Cloud の構成図の慣習に合わせて、次の形にします。
+This is the diagram for reviews and documents. The placement and network views draw the declarations as written, for checking. They include role boxes and subnets without numbers, so it is hard to read where a request goes and where it stops. The architecture view follows the conventions of AWS and Google Cloud architecture diagrams:
 
-- 左から右へ、リクエストの通り道の順に並べます (`flowchart LR`)。
-- 障害ドメインを箱にし、その中に止まりうるものを置きます。
-- 単一障害点は、置かれた場所で、塗りと文字で示します。図の端の一覧まで目を動かさなくても分かるようにするためです。
+- It runs left to right in the order a request travels (`flowchart LR`).
+- Fault domains are boxes, with the things that can stop placed inside.
+- A single point of failure is marked where it sits, with fill and text. You do not need to look at a list at the edge of the diagram.
 
-### 描くもの
+### What to draw
 
-- **ドメイン:** 配置の図と同じ入れ子の `subgraph` です。親が複数あるときの点線も同じです。ただし、描くものが 1 つも入らないドメインは描きません。ロールに畳んだメンバーしか置かれていないゾーンがこれに当たります。強い単一障害点のドメインだけは、空でも描いて印を付けます。
-- **止まりうるもの:** コンポーネント、回線、数値を持つネットワークを、配置の図と同じ規則でドメインの中に置きます。形も配置の図と同じです。ロールに畳んだメンバーは描きません。
-- **ロール:** メンバーが 2 つ以上あり、フェイルオーバーでないロールは、メンバーを 1 つの角丸の節点に畳みます。
-  - 節点の行は、名前、`label`、要る数 (`2 of 3`、`2 of 3 replicas, one per zone`) です。要る数の書き方は、[共通の規則](#図の作り方の共通の規則) のロールと同じです。
-  - 節点は、すべてのメンバーが共通に入るドメインのうち、いちばん内側のものの中に置きます。ゾーンに 1 つずつ置いたリングは、リージョンの中に入ります。共通のドメインがなければ、どの `subgraph` にも入れません。
-  - フェイルオーバーのロールと、メンバーが 1 つのロールは畳みません。フェイルオーバーのロールは、プライマリがどのゾーンにあるかで、ゾーンが落ちたときに切り替えが起きるかどうかが変わるからです。
-  - 1 つのコンポーネントが畳むロールの 2 つ以上に属すときは、宣言の順で最初のロールに畳みます。ほかのロールの節点も描きます。
-- **サービス:** どの `subgraph` にも入れません。濃い色で塗ります。
-- **描かないもの:** 接続は、箱を描かずに線へ畳みます (次の節)。数値のないネットワークも描きません。自分だけでは止まらず、置かれたドメインと一緒に止まるだけで、そのドメインは描かれているからです。
+- **Domains:** The same nested `subgraph`s as the placement view, with the same dotted lines for several parents. A domain that contains nothing drawn is omitted. A zone that holds only members folded into a role is one example. An empty domain is still drawn in two cases: it appears in the single-point-of-failure list (strong or weak), or something drawn is joined to it by a dotted line `-.-` (a thing with two or more `in`). An empty domain that is a weak single point of failure has nothing drawn inside, so `SPOF of PayA` goes under its name.
+- **Things that can stop:** Components, links, and networks with numbers go inside domains by the same rules as the placement view, with the same shapes. Members folded into a role are not drawn.
+- **Roles:** A role with two or more members, that is not a failover, and none of whose members belongs to another role, folds its members into one rounded node.
+  - The node lines are the name, the `label`, and the needed count (`2 of 3`, `2 of 3 replicas, one per zone`). The count is written as for a role in the [shared drawing rules](#shared-drawing-rules).
+  - Place the node inside the innermost domain that all members share. A ring with one member per zone goes inside the region. If there are two or more innermost domains (a domain with several parents), draw inside the first and draw a dotted line `-.-` to the others, as for placed things. With no shared domain, draw outside every `subgraph`.
+  - Do not fold a failover role or a role with one member. For a failover role, whether a zone outage triggers a switch depends on the zone of the primary.
+  - Do not fold a role if a member also belongs to another role. After folding, it would be unclear which node an edge to that member should go to. The same applies to a role that has the same parts as a failover role.
+- **Services:** Outside every `subgraph`, filled dark.
+- **Not drawn:** Flows have no box and fold into edges (next section). Networks without numbers are not drawn either. They do not stop on their own, only with the domain they sit in, and that domain is drawn.
 
-### 線
+### Edges
 
-線はすべて、依存する側から依存される側へ向けます。リクエストの向きと同じです。
+All edges point from the dependent to what it depends on, the same direction as the request.
 
-| 関係 | 線 |
+| Relation | Edge |
 |---|---|
-| 畳んだロール `R` への `requires` (hard) | 依存する側 `-->` `R` の節点 |
-| 畳まないロール `R` への `requires` (hard) | 依存する側 `-->` `R` のメンバー。フェイルオーバーのロールなら、プライマリだけへ引きます |
-| ロールへの `requires` (soft) | hard と同じ相手へ `-.->|soft|`。猶予があれば `-.->|"soft 60m"|` |
-| 接続 `F` への `requires` | 依存する側 `-->` `F` の経路をたどる線 (下の説明) |
-| フェイルオーバーのロール | プライマリ `-.->|replica|` ほかのメンバー |
-| `backsUp` | ロールの線の相手 (節点、プライマリかメンバー) `-.->|backup|` バックアップを置くコンポーネント |
-| 何からも `requires` されない接続 | 経路をたどる線 |
+| `requires` (hard) on a folded role `R` | dependent `-->` node of `R` |
+| `requires` (hard) on an unfolded role `R` | dependent `-->` member of `R`. For a failover role, only to the primary |
+| `requires` (soft) on a role | `-.->|soft|` to the same target as hard. With a grace, `-.->|"soft 60m"|` |
+| `requires` on a flow `F` | dependent `-->` the edges that follow the paths of `F` (explained below) |
+| Failover role | primary `-.->|replica|` other members |
+| `backsUp` | the other end of the role's edge (node, primary, or member) `-.->|backup|` the component holding the backup |
+| A flow that nothing `requires` | the edges that follow its paths |
 
-- **畳んだメンバーが端になる線:** メンバー自身の `requires`、経路のホップ、バックアップの線は、メンバーの代わりにロールの節点を端にします。そのため、節点から出る線は、メンバーのどれかが持つ依存を合わせたものです。節点から同じ節点への線は描きません。
-- **ロールが依存する側のとき:** 畳んだロールは、節点から引きます。畳まないロールは、すべてのメンバーから引きます。スタンバイも、昇格すれば同じものに依存するからです。
-- **接続の経路をたどる線:** `paths` の経路ごとに、始点、通るものを順に結び、終点までつなぎます。通るものは、ホップ (コンポーネントか回線) と、数値を持つネットワークです。端点のネットワークに数値がなければ、その端は描きません。依存する側が接続の始点そのものなら、始点からつなぎます。経路が複数あれば、同じ線は 1 本にまとめます。
-- **何からも `requires` されない接続:** 接続そのものが、モデルで守りたいものです。`samples/terraform` のように、サービスがなく接続だけのモデルがこれに当たります。経路をたどる線を、依存する側なしで描きます。
-- **重ねて引かない:** 同じ 2 つを結ぶ、同じ種類と同じラベルの線は 1 本にします。
-- **ほかの道で届く実線は省きます:** 実線 `-->` のうち、ほかの実線をたどっても同じ相手に届くものを、宣言の順に 1 本ずつ外します。外すたびに、残りで届くかを確かめ直します。そのため、どこからどこへ届くかは変わりません。たとえば、サービスが LB とその先のサーバーの両方に依存していても、サービスから LB への線だけが残ります。点線は外しません。
+- **Edges whose end is a folded member:** A member's own `requires`, a path hop, and a backup edge use the role node as the end in place of the member. So the edges leaving a node are the union of the dependencies of its members. An edge from a node to itself is not drawn.
+- **When the role is the dependent:** A folded role draws from its node. An unfolded role draws from every member. A standby also draws, because it depends on the same things once promoted.
+- **Edges that follow a flow's paths:** For each path in `paths`, join the start and then what it passes through in order, up to the end. What it passes through is the hops (components or links) and the networks with numbers. If an endpoint network has no number, that end is not drawn. If the dependent is the flow's start itself, begin from the start. Several paths yield identical edges, which merge into one.
+- **A flow that nothing `requires`:** The flow itself is what the model wants to protect. A model with flows but no services, such as `samples/terraform`, is an example. Draw the edges that follow the paths, with no dependent.
+- **No duplicates:** Edges between the same two ends with the same kind and label become one.
+- **Drop solid edges reachable another way:** For each solid edge `-->`, in declaration order, drop it if following other solid edges still reaches the same target. After each drop, recheck reachability against the remaining edges. What reaches what does not change. For example, if a service depends on both an LB and the server behind it, only the edge from the service to the LB remains. Dotted edges are not dropped.
 
-### 単一障害点の 2 つの強さ
+### Two strengths of single point of failure
 
-単一障害点を、止めるものによって 2 つに分けます。どちらも、配置の図とネットワークの図の単一障害点を合わせたものから分けます。
+Single points of failure split in two by what they stop. Both are drawn from the union of the single points of failure of the placement and network views.
 
-- **強い単一障害点:** サービスを止める事象と、どのサービスも依存しない接続を止める事象です。サービスが接続に依存するとは、サービスから `requires` とロールのメンバーをたどって、その接続に届くことです。赤く塗って太線で囲み、ノードの最後の行に `SPOF` と書きます。ドメインは `subgraph` を赤い太線で囲み、名前の下に `SPOF` と書きます。
-- **弱い単一障害点:** サービスが依存する接続だけを止め、どのサービスも止めない事象です。その接続に依存するサービスが止まらないので、冗長な経路の片側にあり、ほかの経路がサービスを支えています。ゾーンごとに 1 つある NAT ゲートウェイがこれに当たります。橙に塗って破線で囲み、`SPOF of PayA` のように止める接続の名前を書きます。サービスのないモデルで部品だけが接続に依存しても、この説明は成り立たないので、強い単一障害点にします。ドメインには印を付けません。ドメインが接続を止めるのは、その接続の端点か通るものを中に持つからで、中に描いたものが示しています。
-- **畳んだメンバーの印:** 畳んだメンバーが強い単一障害点なら、ロールの節点を強いノードと同じに塗り、最後の行に `SPOF: IngA0, IngB0` と、そのメンバーを宣言の順に書きます。弱い単一障害点のメンバーしかなければ、弱いノードと同じに塗り、`SPOF of PayA: NatA` の行をメンバーごとに書きます。ロールそのものは事象ではないので、印は畳んだメンバーのものです。
-- **色だけに頼りません:** 弱いほうは破線にし、文字でも区別します。白黒の印刷や色覚の違いでも、2 つが分かるようにするためです。
-- **コメント:** 1 行目は、ほかの図と同じ `%% single points of failure: ` で、強い単一障害点を並べます。2 行目は `%% single points of failure of required flows only: ` で、弱い単一障害点を並べます。`required flows` は、サービスが依存する接続のことです。どちらも、事象ごとに、止めるサービスと接続を名前順に括弧で添えます。なければ `none` です。
+- **Strong single point of failure:** An event that stops a service, or stops a flow that no service depends on. A service depends on a flow if you can reach that flow from the service by following `requires` and role members. Fill it red with a thick outline, and write `SPOF` on the last line of the node. For a domain, outline the `subgraph` in thick red and write `SPOF` under its name.
+- **Weak single point of failure:** An event that stops only a flow some service depends on, and stops no service. The services that depend on that flow keep running, so the event is on one side of a redundant path, and another path keeps the service up. A NAT gateway in each zone is an example. Fill it orange with a dashed outline, and write the name of the flow it stops, as in `SPOF of PayA`. In a model with no services where only components depend on flows, this explanation does not hold, so treat it as a strong single point of failure. Domains get no mark. A domain stops a flow because it holds an endpoint or a hop of that flow, and the things drawn inside show this.
+- **Marks for folded members:** List the folded members that are strong single points of failure on one line, `SPOF: IngA0, IngB0`, in declaration order. Then add one line per weak member, such as `SPOF of PayA: NatA`. Fill the node as a strong node if any member is strong, and as a weak node if all are weak. A role is not an event, so the marks belong to the folded members.
+- **Do not rely on color alone:** The weak kind has a dashed outline and a text label. This keeps the two distinct in black-and-white print and for color-blind readers.
+- **Comments:** Line 1 is `%% single points of failure: `, as in the other views, and lists the strong ones. Line 2 is `%% single points of failure of required flows only: ` and lists the weak ones. `required flows` means the flows a service depends on. Each lists events, each followed in parentheses by the services and flows it stops, in name order. If there are none, write `none`.
 
-| 対象 | 書き方 |
+| Target | Style |
 |---|---|
-| サービス | `classDef service fill:#1f2328,stroke:#1f2328,color:#fff` |
-| 強いノード | `classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000` |
-| 弱いノード | `classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000` |
-| 強いドメイン | `style X stroke:#d1242f,stroke-width:3px` |
+| Service | `classDef service fill:#1f2328,stroke:#1f2328,color:#fff` |
+| Strong node | `classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000` |
+| Weak node | `classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000` |
+| Strong domain | `style X stroke:#d1242f,stroke-width:3px` |
 
-`color:#000` は、暗い配色の表示でも、薄い塗りの上の文字を読めるようにするためです。Mermaid の `classDef` は `,` で項目を区切るので、破線の値は `6 4` と空白で書きます。
+`color:#000` keeps text readable on a light fill in dark themes. Mermaid's `classDef` separates items with `,`, so the dash value is written `6 4` with a space.
 
-### 例 (アーキテクチャの図)
+### Example (architecture view)
 
-`samples/metrics/shop-routed.infra` の出力です。
+The output for `samples/metrics/shop-routed.infra`.
 
 ```text
 flowchart LR
@@ -257,67 +257,67 @@ flowchart LR
   style Tokyo stroke:#d1242f,stroke-width:3px
 ```
 
-- `Checkout` から `Lb`、`Lb` から `AppTier`、`AppTier` から DB のプライマリ `Db1` へと、リクエストの順につながります。`AppTier` は 2 台の app (`App1`、`App2`) を畳んだ節点で、`1 of 2` はどちらか 1 台があればよいことを示します。2 台がどのゾーンにあるかは、配置の図で見ます。
-- `Database` はフェイルオーバーのロールなので畳みません。プライマリの `Db1` と、スタンバイの `Db2` を、それぞれのゾーンに描きます。
-- `AppTier` は `Payment` に依存しますが、`AppTier` から `PayGw` への直接の線はありません。app が依存する接続 `PayA` と `PayB` の経路 (`NatA` か `NatB`、`Igw`、`Internet`) を通って届くからです。
-- `NatA` と `NatB` は弱い単一障害点です。`Az1` と `Az2` も 2 行目に載りますが、印は付きません。
+- The edges follow the request: `Checkout` to `Lb`, `Lb` to `AppTier`, `AppTier` to the database primary `Db1`. `AppTier` is the node that folds the two apps (`App1`, `App2`). `1 of 2` means one of them is enough. Use the placement view to see which zones they are in.
+- `Database` is a failover role, so it is not folded. The primary `Db1` and the standby `Db2` are each drawn in their own zone.
+- `AppTier` depends on `Payment`, but there is no direct edge from `AppTier` to `PayGw`. It reaches `PayGw` through the paths of the flows `PayA` and `PayB` that the app depends on (`NatA` or `NatB`, `Igw`, `Internet`).
+- `NatA` and `NatB` are weak single points of failure. `Az1` and `Az2` are also listed on line 2, but get no mark.
 
-## 単一障害点
+## Single points of failure
 
-配置の図とネットワークの図は、単一障害点を赤い太線で示し、先頭のコメントに一覧を書きます。アーキテクチャの図の示し方は、[単一障害点の 2 つの強さ](#単一障害点の-2-つの強さ) にあります。
+The placement and network views mark single points of failure with a thick red outline and list them in the first comment. [Two strengths of single point of failure](#two-strengths-of-single-point-of-failure) describes how the architecture view marks them.
 
-- **定義:** 配置の図ではサービスの、ネットワークの図では接続の、大きさ 1 の最小カットセットに入る基本事象です。`cuts` と同じ計算で、大きさの上限を 1 にしたものです。カットセットは構造関数だけから決まり、数値を読みません。
-- **コメント:** `%% single points of failure: ` のあとに、事象の名前を名前順に並べ、それぞれに、その事象で止まるサービスか接続の名前を、名前順に括弧で添えます。なければ `none` です。図に描かない事象 (ネットワークの図のドメインなど) も、コメントには載せます。
-- **強調:** 図に描いたものだけに付けます。ノードは `classDef spof` と `class`、`subgraph` は `style`、回線の辺は `linkStyle` で、どれも `stroke:#c00,stroke-width:3px` です。`classDef spof` の行は、単一障害点がなくても書きます。
-- フェイルオーバーの切り替え中の停止 (フェイルオーバー項) は、単一障害点に数えません。カットセットにないものだからです。
+- **Definition:** A basic event in a minimal cut set of size 1, for a service in the placement view or for a flow in the network view. It is the `cuts` computation with the size limit set to 1. Cut sets depend only on the structure function and read no numbers.
+- **Comment:** `%% single points of failure: ` is followed by event names in name order. Each name is followed in parentheses by the names of the services or flows that event stops, in name order. If there are none, write `none`. Events that the diagram does not draw (such as domains in the network view) are still listed in the comment.
+- **Highlight:** Only for things drawn in the diagram. A node uses `classDef spof` and `class`, a `subgraph` uses `style`, and a link edge uses `linkStyle`. All use `stroke:#c00,stroke-width:3px`. The `classDef spof` line is written even when there are no single points of failure.
+- An outage during a failover switch (the failover term) is not counted as a single point of failure. It is not in the cut sets.
 
-## 検査
+## Checks
 
-- **スナップショット:** `samples/` のすべてのモデルについて、3 つの図の出力をファイルに固定し、テストで比べます。変えるときは、出力ファイルを更新するコミットで差分を見ます。
-- **描画:** スナップショットが Mermaid で描画できることは、テストに含めません。描画にはブラウザか Node の Mermaid が要り、この開発環境では使えないためです。代わりに、ID、ラベルのエスケープ、矢印の書き方を上の規則に固定し、規則ごとにテストします。描画の確認は、Mermaid を表示できる環境 (GitHub の Markdown など) で人が行います。
-- **単一障害点:** 一覧が `cuts --max-cut 1` の大きさ 1 のカットセットと一致することを、全サンプルで確かめるテストを持ちます。アーキテクチャの図では、2 行の一覧を合わせたものがサービスと接続のカットセットに一致すること、事象がどちらか 1 行にだけ載ること、弱い事象がサービスを止めないことを確かめます。また、一覧の事象がすべて描かれ、決まった文字 (`SPOF` か `SPOF of ...`) を持つことを確かめます。畳んだメンバーは、ロールの節点の行に名前があることを確かめます。
+- **Snapshots:** For every model in `samples/`, the output of the three views is pinned in files and compared in tests. To change the output, review the diff in the commit that updates the files.
+- **Rendering:** Tests do not check that the snapshots render in Mermaid. Rendering needs a browser or Node Mermaid, which this development environment lacks. Instead, tests pin the IDs, label escaping, and arrow syntax to the rules above, one test per rule. A person checks rendering in an environment that displays Mermaid, such as Markdown on GitHub.
+- **Single points of failure:** A test over all samples checks that the list matches the size-1 cut sets of `cuts --max-cut 1`. For the architecture view, tests check that the two lists together match the cut sets of services and flows, that each event appears in exactly one line, and that a weak event does not stop a service. They also check that every event in a list is drawn and carries the fixed text (`SPOF` or `SPOF of ...`). For folded members, they check that the name appears on the role node's line.
 
-## 実装で解釈した点
+## Implementation choices
 
-<!-- derived-from #図の作り方の共通の規則 -->
+<!-- derived-from #shared-drawing-rules -->
 
-実装 (`crates/infracle-emit/`) が、この文書の書き方から 1 つに決めた点です。ほかの読み方もありえるものは、そう書きます。
+The implementation (`crates/infracle-emit/`) fixes one reading wherever this document's wording could be read several ways. Where another reading is possible, the text says so.
 
-**描く順と辺の順**
+**Drawing order and edge order**
 
-- 並びは、ファイル、ファイルの中の位置の順で、種類をまたぎます。ドメインの `subgraph`、置いたもの、置かないものが、宣言した順にまじります。`subgraph` の中も同じです。ネットワークの図の例で子のネットワークがコンポーネントより前に並ぶのは、ネットワークを先に宣言しているからです。
-- 辺の並びは、配置の図では、点線 `-.-`、縦に積む `~~~` (`subgraph` を閉じる順) です。ネットワークの図では、`---`、回線、経路 (ネットワークの宣言順)、接続 (宣言順) です。例の並びと合っています。
-- 強調の行は、`classDef`、`class`、`style`、`linkStyle` の順です。`class` と `style` の並びは宣言の順です。`linkStyle` の番号は、図に書いた辺の 0 から数えた位置です。
-- `n_` を付けた ID が、別の宣言の名前 (`end` と `n_end` を両方宣言した場合など) とぶつかるときの扱いは、決めていません。ぶつかったままの図を出します。
+- Order is file, then position within the file, across kinds. Domain `subgraph`s, placed things, and unplaced things mix in declaration order. The same holds inside a `subgraph`. In the network view example, child networks come before components because the networks are declared first.
+- In the placement view, the edge order is dotted `-.-`, then vertical-stack `~~~` (in the order the `subgraph`s close). In the network view it is `---`, links, paths (in network declaration order), then flows (in declaration order). This matches the example.
+- Highlight lines come in the order `classDef`, `class`, `style`, `linkStyle`. `class` and `style` follow declaration order. A `linkStyle` number is the 0-based position of the edge in the diagram.
+- When an ID with the `n_` prefix collides with another declaration's name (for example when both `end` and `n_end` are declared), the behavior is undecided. The diagram is printed with the collision.
 
-**辺のラベル**
+**Edge labels**
 
-- ラベルは、英数字と `_` だけなら、そのまま書きます (`primary`、`soft`、`default`、`PayA`)。そうでなければ、`"` で囲みます (`"Dx1 (TY2)"`、`"PublicA, PublicB"`)。例の書き方に合わせています。
-- 回線のラベルの `in` が 2 つ以上なら、ドメインの名前を `, ` で並べます (`Dx1 (TY2, Osaka)`)。`in` がなければ、名前だけです。
-- 同じホップへの経路をまとめるキーの並びは、経路を書いた順です。
+- A label made only of alphanumerics and `_` is written as is (`primary`, `soft`, `default`, `PayA`). Any other label is wrapped in `"` (`"Dx1 (TY2)"`, `"PublicA, PublicB"`). This matches the examples.
+- If a link has two or more `in` domains, the label lists the domain names joined by `, ` (`Dx1 (TY2, Osaka)`). With no `in`, the label is the name alone.
+- The keys that merge paths to the same hop appear in the order the paths were written.
 
-**置き場所**
+**Placement**
 
-- 配置の図で、`in` のないネットワークと回線は、どの `subgraph` にも入れず、ほかの「置かないもの」と同じに描きます。この文書は、置かないもののなかに挙げていませんが、描かないとも書いていません。
-- ネットワークの図で、`attaches` のないコンポーネントを、経路のホップや接続の端点に使うときは、どの `subgraph` にも入れずに描きます。
-- `attaches` が 2 つ以上のときの「共通の祖先」には、付いているネットワーク自身を含めます。`Vpc` と、その中の `PublicA` に付くコンポーネントは `Vpc` の中に描き、`Vpc` へも `PublicA` へも `---` を引きます。自分を囲む `subgraph` への辺は、Mermaid が描けないことがあるので、この形のモデルが出たら見直します。
-- 複数の親を持つドメインの点線は、子から 2 番目以降の親へ引きます。置いたものの点線は、置いたものからほかのドメインへ引きます。
-- ロールの節点の 3 行目は、`needs` とメンバーの数 (`1 of 2`) か、`replicas` があれば `2 of 3 replicas` と、`spreadOver` があれば `, one per zone` です。フェイルオーバーのロールは節点にしないので、`mode` は書きません。
+- In the placement view, a network or link without `in` is drawn outside every `subgraph`, like the other unplaced things. This document does not list them among unplaced things, but it does not say they are not drawn either.
+- In the network view, a component without `attaches` that a path hop or flow endpoint uses is drawn outside every `subgraph`.
+- The "common ancestor" for two or more `attaches` includes the attached networks themselves. A component attached to `Vpc` and to `PublicA` inside it is drawn inside `Vpc`, with `---` to both `Vpc` and `PublicA`. Mermaid may fail to draw an edge to the `subgraph` that encloses the node, so revisit this if a model of that form appears.
+- A dotted line for a domain with several parents goes from the child to the second and later parents. A dotted line for a placed thing goes from the thing to the other domains.
+- The third line of a role node is `needs` and the member count (`1 of 2`), or `2 of 3 replicas` if there is `replicas`, plus `, one per zone` if there is `spreadOver`. A failover role is never a node, so `mode` is not written.
 
-**単一障害点**
+**Single points of failure**
 
-- 基本事象には、数値のあるものも、ないものも入ります。計算は `--basis estimate` の構造です。`--basis sla` で基本事象になるロールは、入りません。
-- 常に止まるサービスや接続の空のカットセットは、単一障害点に数えません。
+- Basic events include those with numbers and those without. The computation is the structure under `--basis estimate`. A role that becomes a basic event under `--basis sla` is not included.
+- An empty cut set, for a service or flow that is always down, is not counted as a single point of failure.
 
-**出力**
+**Output**
 
-- 診断は、エラーのときも警告だけのときも標準エラー出力へ出します。標準出力は、図だけです。
-- カットセットが BDD の節点数の上限を超えたときは、図を出さず、終了コード 2 です ([CLI リファレンス](./cli-reference.md#diagram))。
-- `&` と `#` はエスケープしません。`label` に `#` と `;` を続けて書くと、Mermaid が文字コードとして読むことがあります。
+- Diagnostics go to standard error, for errors and for warnings alike. Standard output holds only the diagram.
+- If the cut sets exceed the BDD node limit, no diagram is printed and the exit code is 2 ([CLI reference](./cli-reference.md#diagram)).
+- `&` and `#` are not escaped. A `label` with `#` followed by `;` may be read by Mermaid as a character code.
 
-## 範囲に入れないもの
+## Out of scope
 
-- 図の配置の調整 (ノードの位置、間隔)。Mermaid に任せます。
-- シナリオの適用 (`--scenario` で、止まるものを塗る)。必要になれば、単一障害点の強調と同じ仕組みで足せます。
-- 言語サーバー。P5 の残りとして、別に設計します。
-- SVG や PNG の出力。Mermaid を描画する道具に任せます。
+- Layout tuning (node position, spacing). Mermaid handles it.
+- Applying a scenario (`--scenario`, coloring what stops). It could be added with the same mechanism as the single-point-of-failure highlight if needed.
+- The language server. It is designed separately, as the rest of P5.
+- SVG or PNG output. A tool that renders Mermaid handles it.

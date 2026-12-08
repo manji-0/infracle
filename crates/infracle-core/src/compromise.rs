@@ -142,7 +142,7 @@ impl<'m> Attack<'m> {
             Asset::Role(r) => model.role(r).members.clone(),
         };
         // A channel attaches to no network and is reached by sending, not by routes; so is a
-        // member of a role some channel delivers to (docs/compromise.md, S3a への追加).
+        // member of a role some channel delivers to (docs/compromise.md, Additions to S3a).
         if members.iter().all(|&m| {
             model.component(m).attaches.is_empty()
                 && !self.is_channel(m)
@@ -531,7 +531,7 @@ impl<'m> Attack<'m> {
         ok
     }
 
-    /// No firewall guards `x`, or one of them admits `actor` (docs/compromise.md, 発信元の許し方).
+    /// No firewall guards `x`, or one of them admits `actor` (docs/compromise.md, When a firewall allows a source).
     fn admits(&self, x: ComponentId, actor: Actor) -> bool {
         let model = self.model;
         let guards = &model.component(x).guarded_by;
@@ -563,7 +563,7 @@ mod tests {
     use super::*;
 
     /// The closure never shrinks when more components may be taken over (docs/compromise.md,
-    /// S3, 単調さ): on a model with a topic, a queue, a channel the workers write and one
+    /// S3, Monotonicity): on a model with a topic, a queue, a channel the workers write and one
     /// anyone may write, for every pair of sets of compromisable components where one holds
     /// the other.
     #[test]
@@ -620,7 +620,7 @@ const Open: Component = { label: "open", type: "queue", in: Tokyo, deliversTo: [
     }
 
     /// A function outside every network is decided when a channel delivers to it
-    /// (docs/compromise.md, S3a への追加): the message reaches it though no route does.
+    /// (docs/compromise.md, Additions to S3a): the message reaches it though no route does.
     #[test]
     fn a_member_of_a_role_a_channel_delivers_to_is_decided_without_a_network() {
         let verdict = |function_fulfils: &str| {

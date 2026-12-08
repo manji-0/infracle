@@ -376,7 +376,7 @@ fn rules_of(g: &Resource, p: &Pass<'_>) -> Vec<Rule> {
     out
 }
 
-/// Cloudflare's IP ranges (docs/compromise.md, S2c の生成), from
+/// Cloudflare's IP ranges (docs/compromise.md, S2c generation), from
 /// <https://www.cloudflare.com/ips-v4> and <https://www.cloudflare.com/ips-v6>, read 2026-12-06.
 /// The document lists the same 22; change both in one commit.
 const CLOUDFLARE: [&str; 22] = [
@@ -415,7 +415,7 @@ pub(super) enum Range {
 
 /// The CIDRs of one firewall that are or hold ranges of Cloudflare, for its notes. Every
 /// Cloudflare customer sends from these ranges, so a rule that allows them allows anyone on the
-/// Internet (docs/compromise.md, Cloudflare の読み方).
+/// Internet (docs/compromise.md, Reading Cloudflare).
 #[derive(Default)]
 pub(super) struct Cloudflare {
     within: BTreeSet<String>,
@@ -602,7 +602,7 @@ impl Networks {
         Networks::new(p, with, instances)
     }
 
-    /// What `cidr`, a source of a rule of `group`, allows (docs/compromise.md, S2a, 発信元の規則).
+    /// What `cidr`, a source of a rule of `group`, allows (docs/compromise.md, S2a, Source rules).
     fn sources(&self, cidr: &str, group: &Address, notes: &mut Vec<String>) -> Sources {
         match whole(cidr, group, notes) {
             Some(net) => self.ladder(net, cidr, group, Vec::new(), notes),
@@ -610,7 +610,7 @@ impl Networks {
         }
     }
 
-    /// The rules 1 to 4 of S2a's 発信元の規則 for `net`, the block of `cidr`, a source of a
+    /// The rules 1 to 4 of S2a's Source rules for `net`, the block of `cidr`, a source of a
     /// rule of `group`. `found` is what an earlier rule of Google Cloud allows for it (the load
     /// balancers of a proxy-only subnetwork it overlaps): the networks inside it are added to
     /// them, and when there are none, `found` is the answer.

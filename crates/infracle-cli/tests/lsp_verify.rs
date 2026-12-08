@@ -1,4 +1,4 @@
-//! `infracle.verify`: the verdicts of `infracle verify` as diagnostics (docs/lsp.md, 3 段目).
+//! `infracle.verify`: the verdicts of `infracle verify` as diagnostics (docs/lsp.md, stage 3).
 
 mod lsp_client;
 

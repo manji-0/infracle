@@ -1,6 +1,6 @@
 //! `infracle.verify`: the verdicts of `infracle verify` for the model of an open document, run on
 //! a thread of their own and shown as diagnostics where each verdict is asked for
-//! (docs/lsp.md, 3 段目). The server holds no rule of the analysis and no wording: both are
+//! (docs/lsp.md, stage 3). The server holds no rule of the analysis and no wording: both are
 //! `infracle_core::render::verdicts`.
 
 use crate::workspace::Resolved;

@@ -1,120 +1,120 @@
-# infracle 言語リファレンス
+# infracle language reference
 
-<!-- constrained-by ./design.md#意味論の核-基本事象と構造関数 -->
-<!-- constrained-by ./network.md#言語への追加 -->
+<!-- constrained-by ./design.md#core-semantics-basic-events-and-the-structure-function -->
+<!-- constrained-by ./network.md#additions-to-the-language -->
 
-この文書は `.infra` ファイルの構文と、検査器が各要素に与える意味を定めます。設計の理由は [design.md](./design.md) にあります。コマンドの使い方は [cli-reference.md](./cli-reference.md) にあります。
+This document defines the syntax of `.infra` files and the meaning the checker gives each element. The reasons for the design are in [design.md](./design.md). Command usage is in [cli-reference.md](./cli-reference.md).
 
-## ファイル
+## File
 
-1 つの `.infra` ファイルは、`module`、`import`、`interface`、`const` の宣言と、検査の呼び出しを並べたものです。空白と改行に意味はありません。`//` から行末まではコメントです。
+A `.infra` file is a sequence of `module`, `import`, `interface`, and `const` declarations and check calls. Whitespace and newlines have no meaning. `//` starts a comment that runs to the end of the line.
 
-- 識別子は ASCII の英数字と `_` で、英字か `_` で始まります。名前空間は 1 つで、型が違っても同じ名前は宣言できません。`interface` の名前も同じ名前空間にあります。
-- 文字列は `"` で囲みます。改行は含められません。日本語を書けます。`\"` は `"` を、`\\` は `\` を表します。ほかの `\` はそのままの文字です。`\"` は文字列を閉じないので、`\` で終わる文字列は `\\` で終えます。閉じていない文字列は `Syntax` です。
-- 数値は `99.95` のような十進数です。符号と指数は使えません。
-- 時間は `45m` のように、数値の直後に単位 (`s`、`m`、`h`、`d`) を空白なしで続けた 1 語です。引用符は付けません。
-- 真偽は `true` と `false` です。
+- An identifier is ASCII letters, digits, and `_`, and starts with a letter or `_`. There is one namespace. Two declarations cannot share a name, even with different types. `interface` names live in the same namespace.
+- A string is enclosed in `"` and cannot contain a newline. It can contain Japanese. `\"` stands for `"` and `\\` for `\`. Any other `\` is a literal character. `\"` does not close a string, so a string that ends in `\` must end with `\\`. An unclosed string is `Syntax`.
+- A number is a decimal such as `99.95`. Signs and exponents are not allowed.
+- A duration is one word: a number followed directly by a unit (`s`, `m`, `h`, `d`) with no space, such as `45m`. It takes no quotes.
+- A boolean is `true` or `false`.
 
-1 つのファイルは、別のモデルの変種にもできます ([`extends`](#extendsoverridedelete))。`module a.b` はファイルにつき 1 つまで書けます。`import { A, B } from "aws"` は組み込みモジュールの型を、`import { A } from "./lib/x.infra"` は利用者のライブラリの型を取り込みます。[`import`](#import-と組み込みモジュール) に書きます。複数ファイルのモデルは、ディレクトリを渡して読み込みます。ディレクトリ内の `.infra` ファイルのうち、`export interface` を持たないものは、パスの順に 1 つのモデルへ結合されます。別ファイルの `const` を参照するには、同じディレクトリに置きます。`export interface` を持つファイルは[ライブラリ](#ライブラリ)で、モデルのメンバーにならず、`import` されたときにだけ読まれます。
+A file can also be a variant of another model ([`extends`](#extends-override-delete)). A file can have at most one `module a.b`. `import { A, B } from "aws"` imports types from a built-in module. `import { A } from "./lib/x.infra"` imports types from a user library. See [`import`](#import-and-built-in-modules). To load a multi-file model, pass a directory. Of the `.infra` files in the directory, those without `export interface` are joined into one model in path order. To refer to a `const` in another file, put the files in the same directory. A file with `export interface` is a [library](#library). It is not a member of the model and is read only when imported.
 
-## 型と宣言
+## Types and declarations
 
-<!-- derived-from ./ts-syntax.md#規則 -->
+<!-- derived-from ./ts-syntax.md#rules -->
 
-宣言の形は `const <Id>: <Type> = { <field>: <value>, ... }` です。型注釈は必須です。項目は `,` で区切り、末尾の `,` は書けます。複数行にまたがれます。同じ項目を 2 回書くと `InvalidClause` です。関係は、主語になる宣言の[関係の項目](#関係の項目)で書きます。
+A declaration has the form `const <Id>: <Type> = { <field>: <value>, ... }`. The type annotation is required. Separate fields with `,`. A trailing `,` is allowed. A declaration can span several lines. Writing the same field twice is `InvalidClause`. Relations are written in the subject declaration's [relation fields](#relation-fields).
 
-型は名前で区別します (公称型)。形が同じでも、名前が違えば別の型です。すべての型は、組み込みの根のどれかに行き着きます。
+Types are distinguished by name (nominal typing). Types with the same shape but different names are different types. Every type ends in one of the built-in roots.
 
-| 型 | 何か | 項目 |
+| Type | What it is | Fields |
 |---|---|---|
-| `Domain` | 障害ドメイン。基本事象になる。階層を持たない | `label`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in` |
-| `Region`、`Zone` | `Domain` を extends した組み込みの型。階層を `"region"`、`"zone"` に固定する | `Domain` と同じ |
-| `Component` | 配置されるインフラ要素。基本事象になる | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `keepsSource`, `passthrough`, `deliversTo`, `senders`, `sendersAll`, `compromisable`, `address`, `terraform` |
-| `Role` | コンポーネント群が果たす役割 | `label`, `needs`, `degradedBelow`, `replicas`, `spreadOver`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires`, `terraform` |
-| `Service` | 利用者に見える機能 | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `description`, `requires` |
-| `Scenario` | 名前付きの障害集合 | `label`, `maxDetection`, `description`, `fails`, `destroys`, `corrupts` |
-| `Property` | 性質。ノードではない | `label`, `holds` |
-| `Network` | パケットが経路表に従って運ばれる区画 (VPC、サブネット、インターネット、オンプレミスの LAN)。`sla`、`estimate`、`mtbf`、`mttr` のどれかを書いたときだけ基本事象になる | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `partOf`, `routes`, `cidr`, `terraform` |
-| `Link` | 2 つのネットワークをつなぐ回線 (専用線、VPN、ピアリング)。基本事象になる | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between`, `terraform` |
-| `Flow` | 端点から端点への接続 (土管)。基本事象にならず、回路のゲートになる | `label`, `description`, `from`, `to` |
-| `Firewall` | 部品への接続を受け入れる規則。基本事象にならず、構造関数にも入らない。[侵害耐性](#侵害耐性) | `label`, `description`, `allows`, `allowsAll`, `terraform` |
+| `Domain` | A fault domain. Becomes a basic event. Has no level | `label`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in` |
+| `Region`, `Zone` | Built-in types that extend `Domain`. They fix the level to `"region"` and `"zone"` | Same as `Domain` |
+| `Component` | A placed infrastructure element. Becomes a basic event | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `keepsSource`, `passthrough`, `deliversTo`, `senders`, `sendersAll`, `compromisable`, `address`, `terraform` |
+| `Role` | A role that a group of components fulfills | `label`, `needs`, `degradedBelow`, `replicas`, `spreadOver`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires`, `terraform` |
+| `Service` | A function visible to users | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `description`, `requires` |
+| `Scenario` | A named set of failures | `label`, `maxDetection`, `description`, `fails`, `destroys`, `corrupts` |
+| `Property` | A property. Not a node | `label`, `holds` |
+| `Network` | A segment where packets travel by a routing table (a VPC, a subnet, the internet, an on-premises LAN). Becomes a basic event only when it has one of `sla`, `estimate`, `mtbf`, `mttr` | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `partOf`, `routes`, `cidr`, `terraform` |
+| `Link` | A link joining two networks (a leased line, a VPN, peering). Becomes a basic event | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between`, `terraform` |
+| `Flow` | A flow from endpoint to endpoint (a pipe). Not a basic event. Becomes a gate in the circuit | `label`, `description`, `from`, `to` |
+| `Firewall` | Rules that accept flows to a part. Not a basic event, and not in the structure function. See [compromise resistance](#compromise-resistance) | `label`, `description`, `allows`, `allowsAll`, `terraform` |
 
-`Zone` と `Region` のほかの階層は、`interface Rack extends Domain { level: "rack" }` のように型を作って使います。型の名前がなければ `UnknownReference`、型に許されない項目は `UnknownClause` です。上の 12 の名前 (`Region` と `Zone` を含む) は組み込みの型の名前なので、宣言や `interface` の名前にすると `NameOverlap` です。
+For levels other than `Zone` and `Region`, create a type, as in `interface Rack extends Domain { level: "rack" }`. A missing type name is `UnknownReference`. A field the type does not allow is `UnknownClause`. The 12 names above (including `Region` and `Zone`) are built-in type names. Using one as the name of a declaration or `interface` is `NameOverlap`.
 
-性質は `const <Id>: Property` で書き、[性質](#性質)に書きます。性質の Id も同じ名前空間にあります。
+Write a property as `const <Id>: Property`; see [Properties](#properties). A property's Id is in the same namespace.
 
-`Network`、`Link`、`Flow` は、ネットワークと接続の型です。項目の意味と経路の選び方は [ネットワークと接続](#ネットワークと接続) に書きます。これらも根の型なので、`interface` で extends できます。
+`Network`, `Link`, and `Flow` are the types for networks and flows. The meaning of their fields and how paths are chosen are in [Networks and flows](#networks-and-flows). They are also root types, so an `interface` can extend them.
 
-### 項目
+### Fields
 
-| 項目 | 値の型 | 意味 | 既定 |
+| Field | Value type | Meaning | Default |
 |---|---|---|---|
-| `label` | 文字列 | 表示名。必須。なければ `MissingField` | なし |
-| `level` | 文字列 | ドメインの階層名。宣言には書けず、型が決める。`Region` は `"region"`、`Zone` は `"zone"`。`tolerates(...).over("level")` と性質の `.over("level")` が読む。`"partition"` は分断のために予約されていて、使えない | 型による |
-| `type` | 文字列 | コンポーネントの種別。計算は読まない | なし |
-| `scope` | `"global"` または `"external"` | ドメインに置かないことが意図どおりであると示す。`UnplacedComponent` を抑える | なし |
-| `sla` | 百分率 | ベンダー契約の稼働率。`--basis sla` の入力 | なし |
-| `estimate` | 百分率 | 稼働確率の見積もり。`--basis estimate` の入力 | なし |
-| `mtbf` | 時間 | 平均故障間隔。0 より大きい | なし |
-| `mttr` | 時間 | 平均復旧時間。0 以上。稼働率の計算に使う | なし |
-| `maxRepair` | 時間 | 故障してから稼働に戻るまでの時間の上限。0 以上。`meetsRto` と、猶予のある依存 `soft(X, g)` が読む ([delayed.md](./delayed.md))。自分で修理を約束できない事象 (クラウドのゾーン、マネージドサービス) には書かない | なし |
-| `needs` | 1 以上の整数 | 稼働に必要なメンバー数。`mode: "failover"` のロールでは 1 でなければならない。`replicas` のあるロールでは、1 つのデータの複製のうち稼働に必要な数 | 1 |
-| `degradedBelow` | 1 以上の整数 | 稼働しているメンバーがこの台数未満なら、`needs` を満たしていてもロールを `degraded` とする。`mode: "failover"` のロールにも書ける。`replicas` のあるロールでは、どのデータもこの数の複製が稼働していなければ `degraded`。`needs` 以上でなければならず (`DegradedBelowUnderNeeds`)、メンバー数 (`replicas` のあるロールでは `replicas`) を超えるとロールは決して `up` にならない (`DegradedBelowUnreachable`)。判定は変わらず、`survives` のレベルと `avail` の `fully up` が変わる。計算は [degraded.md](./degraded.md#言語への追加)。`--basis sla` で `sla` を持つロールは 1 つの事象に畳まれるので読まれない (`DegradedBelowUnderSla`) | `needs` |
-| `replicas` | 1 以上の整数 | ロールの 1 つのデータ (ストリーム、系列、行) を、この数のメンバーに複製する。書くと `needs` と `degradedBelow` は複製の数を数える。`replicas` を超える `needs` と、複製を置く単位が `replicas` に満たないロールは `RoleUnderfilled`。`mode: "failover"` とは書けない (`InvalidClause`)。`replication` は `"sync"` だけ書ける。稼働の条件は [replicas.md](./replicas.md#稼働の条件)、データの損失は [replicas.md](./replicas.md#データの損失) | なし |
-| `spreadOver` | ドメインの階層名 (`"zone"`) | `replicas` の複製を、この階層の別々のドメインに置く。各メンバーは、その階層のドメインちょうど 1 つの中になければならない (`SpreadUnplaced`)。`replicas` のないロールに書くと `InvalidClause` | なし |
-| `mode` | `"failover"` | ロールの冗長方式。`failover` のとき `primary` を付けたメンバーと `switchover` が要る | なし |
-| `switchover` | 時間 | プライマリの停止を検知してからスタンバイが書き込みを受けるまでの時間の上限。プライマリの故障ごとに起きる停止の長さとして `avail` のフェイルオーバー項が使い、`meetsRto` の復旧時刻も使う | なし |
-| `fencing` | `true` または `false` | 昇格のとき、分断で見えない古いプライマリも確実に止められるか。`mode: "failover"` のロールにだけ書ける。`true` と書いてよいのは、止める指示が分断された同じネットワークを通らない場合だけ | `false` |
-| `replication` | `"sync"`、`"async"`、`"none"` | ロールがデータを持つことと、メンバー間の複製の方式。`mode: "failover"` のロールか、メンバーが 1 つのロールか、`replicas` のロールにだけ書ける。メンバーが 1 つなら `"none"` だけ、`replicas` のロールなら `"sync"` だけ。違反は `InvalidClause`。`meetsRpo` だけが読む | なし |
-| `maxLag` | 時間 | `replication: "async"` の複製の遅れの上限。0 以上。`async` に `maxLag` がなければ `MaxLagMissing`。`async` でないロール (`replication` のないロールを含む) の `maxLag` は `InvalidClause` | なし |
-| `backupInterval` | 時間 | バックアップを取る間隔の上限。0 以上。`backsUp` の項目を持つコンポーネントに要る。なければ `BackupIntervalMissing` | なし |
-| `maxRestore` | 時間 | バックアップが稼働してから、ロールのデータを戻し終えるまでの時間の上限。0 以上。`meetsRto` だけが読む。ない場合は上限のない事象として数える | なし |
-| `retention` | 時間 | バックアップを消さずに残す時間の下限。0 以上。`corrupts` されるロールの `backsUp` のコンポーネントに要る。なければ `RetentionMissing`。`meetsRpo` と `meetsRto` が、破損したロールのバックアップを使えるかの判定に読む。計算は [corruption.md](./corruption.md#使えるバックアップ) | なし |
-| `maxDetection` | 時間 | 破損が起きてから気づくまでの時間の上限。0 以上。`corrupts` を持つシナリオに要る。なければ `DetectionMissing`。`corrupts` のないシナリオに書くと `InvalidClause` | なし |
-| `slo` | 百分率 | サービスの目標稼働率 | なし |
-| `window` | 時間 | SLO の計測期間。0 より大きい | `30d` |
-| `rto` | 時間 | 復旧時間の目標。0 以上。`meetsRto` が比べる | なし |
-| `rpo` | 時間 | データ損失の目標。0 以上。`meetsRpo` が比べる | なし |
-| `maxOutages` | 数値 | 年あたりの停止回数の上限。0 より大きい。小数も書ける (`0.5`)。`avail` と `verify` が、停止の回数 `F + F_sw` と比べる。計算は [outage.md](./outage.md) | なし |
-| `description` | 文字列 | 説明。検査は読まない | なし |
-| `holds` | 性質の形 | `Property` だけ。性質の形を 1 つ書く。必須。[性質](#性質)に書く | なし |
-| `routes` | 経路表 | `Network` だけ。`{ 宛先: ホップ, ... }` の形。[ネットワークと接続](#ネットワークと接続) | なし |
-| `cidr` | 文字列 | `Network` だけ。このネットワークが表す宛先の CIDR (`"192.168.0.0/16"`)。`infracle drift` だけが読み、計算は読まない。アドレスのない宛先のネットワークを、経路のキーとして state の経路の宛先と照らすために書く。値の形は検査しない。[terraform.md](./terraform.md#言語への追加-1) | なし |
-| `address` | 文字列 | `Component` だけ。このコンポーネントが表すホスト名か IP アドレス (`"shop-alb-123.ap-northeast-1.elb.amazonaws.com"`)。`infracle drift` だけが読み、計算は読まない。state にない Cloudflare のオリジンを、`label` によらず state のオリジンのアドレスと照らすために書く。値の形は検査しない。[cloudflare.md](./cloudflare.md#言語への追加) | なし |
-| `compromisable` | `true` または `false` | `Component` だけ。侵害の検査で、接続した攻撃者が乗っ取れる部品か。書けば `type` による既定を上書きする。[侵害耐性](#侵害耐性) | `type` が `"vm"`、`"container"`、`"function"` なら `true`、それ以外 (`type` なしを含む) は `false` |
-| `keepsSource` | `true` または `false` | `forwardsTo` を持つ `Component` だけ。侵害の検査で、中継の先のファイアウォールが、中継に接続した発信元も許すか。[侵害耐性](#侵害耐性) | `false` |
-| `passthrough` | `true` または `false` | `forwardsTo` を持つ `Component` だけ。侵害の検査で、中継の先のファイアウォールが、中継に接続した発信元だけを見て、中継自身を見ないか。`keepsSource: true` と両方を `true` にすると `InvalidClause`。[侵害耐性](#侵害耐性) | `false` |
-| `sendersAll` | `true` または `false` | `deliversTo` を持つ `Component` (チャネル) だけ。`true` なら、誰でもチャネルにメッセージを入れられる。`senders` と両方を書く (`true` のとき) と `InvalidClause`。`false` だけを書くと、誰も入れられない。[侵害耐性](#侵害耐性) | `senders` も書かないと誰でも入れられるとみなし、警告 `UnrestrictedChannel` |
-| `allowsAll` | `true` または `false` | `Firewall` だけ。`true` なら、すべての発信元 (`0.0.0.0/0`) を許す。`allows` と両方を書くと `InvalidClause` | `false` |
-| `terraform` | 文字列 | `Network`、`Link`、`Component`、`Role`、`Firewall` だけ。この宣言が写す Terraform のリソースのアドレス (`aws_subnet.private["a"]`)。`infracle drift` だけが読み、計算は読まない。同じアドレスを 2 つの宣言に書くと、2 つ目が `InvalidClause`。[terraform.md](./terraform.md) | なし |
-| `in`、`fulfils`、`requires`、`backsUp`、`attaches`、`guardedBy`、`forwardsTo`、`deliversTo`、`senders`、`allows`、`partOf`、`between`、`from`、`to`、`fails`、`destroys`、`corrupts` | 名前、または名前の並び | [関係の項目](#関係の項目) | なし |
+| `label` | string | Display name. Required. Missing is `MissingField` | none |
+| `level` | string | Domain level name. A declaration cannot write it. The type decides it: `Region` is `"region"`, `Zone` is `"zone"`. Read by `tolerates(...).over("level")` and a property's `.over("level")`. `"partition"` is reserved for partitions and cannot be used | by type |
+| `type` | string | Kind of component. No computation reads it | none |
+| `scope` | `"global"` or `"external"` | Shows that not placing the component in a domain is intended. Suppresses `UnplacedComponent` | none |
+| `sla` | percentage | Vendor-contract availability. Input to `--basis sla` | none |
+| `estimate` | percentage | Estimated up probability. Input to `--basis estimate` | none |
+| `mtbf` | duration | Mean time between failures. Greater than 0 | none |
+| `mttr` | duration | Mean time to repair. 0 or more. Used to compute availability | none |
+| `maxRepair` | duration | Upper bound on the time from failure to being up again. 0 or more. Read by `meetsRto` and by a dependency with a grace, `soft(X, g)` ([delayed.md](./delayed.md)). Do not write it for an event that cannot promise its own repair (a cloud zone, a managed service) | none |
+| `needs` | integer, 1 or more | Number of members needed to be up. Must be 1 for a role with `mode: "failover"`. For a role with `replicas`, the number of copies of one datum that must be up | 1 |
+| `degradedBelow` | integer, 1 or more | If fewer members than this number are up, the role is `degraded` even if `needs` is met. Can also be written on a `mode: "failover"` role. For a role with `replicas`, the role is `degraded` unless every datum has this many copies up. It must be at least `needs` (`DegradedBelowUnderNeeds`). If it exceeds the member count (`replicas` for a role with `replicas`), the role never becomes `up` (`DegradedBelowUnreachable`). The verdict does not change. The level of `survives` and the `fully up` of `avail` change. The computation is in [degraded.md](./degraded.md#additions-to-the-language). Under `--basis sla`, a role with `sla` folds into one event, so this field is not read (`DegradedBelowUnderSla`) | `needs` |
+| `replicas` | integer, 1 or more | Replicate each datum of the role (a stream, a series, a row) to this many members. When written, `needs` and `degradedBelow` count copies. A `needs` above `replicas`, or a role with fewer placement units than `replicas`, is `RoleUnderfilled`. It cannot be combined with `mode: "failover"` (`InvalidClause`). `replication` can only be `"sync"`. The up condition is in [replicas.md](./replicas.md#up-condition). Data loss is in [replicas.md](./replicas.md#data-loss) | none |
+| `spreadOver` | domain level name (`"zone"`) | Place the copies from `replicas` in separate domains of this level. Each member must lie in exactly one domain of that level (`SpreadUnplaced`). On a role without `replicas`, it is `InvalidClause` | none |
+| `mode` | `"failover"` | Redundancy mode of the role. With `failover`, a member marked `primary` and `switchover` are required | none |
+| `switchover` | duration | Upper bound on the time from detecting a primary outage to the standby accepting writes. `avail`'s failover term uses it as the length of the outage that each primary failure causes. The recovery time of `meetsRto` also uses it | none |
+| `fencing` | `true` or `false` | Whether promotion reliably stops an old primary that a partition hides. Only on a `mode: "failover"` role. Write `true` only when the stop command does not cross the partitioned network | `false` |
+| `replication` | `"sync"`, `"async"`, `"none"` | That the role holds data, and the replication mode between members. Only on a `mode: "failover"` role, a single-member role, or a `replicas` role. A single member allows only `"none"`. A `replicas` role allows only `"sync"`. A violation is `InvalidClause`. Only `meetsRpo` reads it | none |
+| `maxLag` | duration | Upper bound on the lag of `replication: "async"` replication. 0 or more. `async` without `maxLag` is `MaxLagMissing`. `maxLag` on a role that is not `async` (including a role without `replication`) is `InvalidClause` | none |
+| `backupInterval` | duration | Upper bound on the interval between backups. 0 or more. Required on a component with a `backsUp` field. Missing is `BackupIntervalMissing` | none |
+| `maxRestore` | duration | Upper bound on the time from the backup being up until the role's data is restored. 0 or more. Only `meetsRto` reads it. When missing, it counts as an unbounded event | none |
+| `retention` | duration | Lower bound on how long backups are kept before deletion. 0 or more. Required on a `backsUp` component of a role that is `corrupts`ed. Missing is `RetentionMissing`. `meetsRpo` and `meetsRto` read it to decide whether the corrupted role's backup is usable. The computation is in [corruption.md](./corruption.md#usable-backups) | none |
+| `maxDetection` | duration | Upper bound on the time from corruption until it is noticed. 0 or more. Required on a scenario with `corrupts`. Missing is `DetectionMissing`. On a scenario without `corrupts`, it is `InvalidClause` | none |
+| `slo` | percentage | The service's target availability | none |
+| `window` | duration | SLO measurement period. Greater than 0 | `30d` |
+| `rto` | duration | Recovery time target. 0 or more. `meetsRto` compares against it | none |
+| `rpo` | duration | Data loss target. 0 or more. `meetsRpo` compares against it | none |
+| `maxOutages` | number | Upper bound on outages per year. Greater than 0. Decimals allowed (`0.5`). `avail` and `verify` compare it with the outage count `F + F_sw`. The computation is in [outage.md](./outage.md) | none |
+| `description` | string | Description. No check reads it | none |
+| `holds` | property form | `Property` only. Write one property form. Required. See [Properties](#properties) | none |
+| `routes` | routing table | `Network` only. The form `{ destination: hop, ... }`. See [Networks and flows](#networks-and-flows) | none |
+| `cidr` | string | `Network` only. The CIDR of the destination this network represents (`"192.168.0.0/16"`). Only `infracle drift` reads it, and no computation does. Write it to match a destination network that has no address against the route destinations in state, using it as the route key. The value's format is not checked. [terraform.md](./terraform.md#language-additions-1) | none |
+| `address` | string | `Component` only. The hostname or IP address the component represents (`"shop-alb-123.ap-northeast-1.elb.amazonaws.com"`). Only `infracle drift` reads it, and no computation does. Write it to match a Cloudflare origin that is not in state against the origin addresses in state, regardless of `label`. The value's format is not checked. [cloudflare.md](./cloudflare.md#language-additions) | none |
+| `compromisable` | `true` or `false` | `Component` only. Whether an attacker who connects can take the part over in a compromise check. When written, it overrides the default from `type`. [Compromise resistance](#compromise-resistance) | `true` if `type` is `"vm"`, `"container"`, or `"function"`, otherwise `false` (including no `type`) |
+| `keepsSource` | `true` or `false` | `Component` with `forwardsTo` only. In a compromise check, whether the firewall of the relay's target also admits a source that connected to the relay. [Compromise resistance](#compromise-resistance) | `false` |
+| `passthrough` | `true` or `false` | `Component` with `forwardsTo` only. In a compromise check, whether the firewall of the relay's target sees only the source that connected to the relay and not the relay itself. Setting both this and `keepsSource: true` is `InvalidClause`. [Compromise resistance](#compromise-resistance) | `false` |
+| `sendersAll` | `true` or `false` | `Component` with `deliversTo` (a channel) only. If `true`, anyone can put messages into the channel. Writing it as `true` together with `senders` is `InvalidClause`. Writing only `false` means no one can. [Compromise resistance](#compromise-resistance) | If neither is written, anyone is assumed able to, with the warning `UnrestrictedChannel` |
+| `allowsAll` | `true` or `false` | `Firewall` only. If `true`, it allows every source (`0.0.0.0/0`). Writing it together with `allows` is `InvalidClause` | `false` |
+| `terraform` | string | `Network`, `Link`, `Component`, `Role`, `Firewall` only. The address of the Terraform resource this declaration maps to (`aws_subnet.private["a"]`). Only `infracle drift` reads it, and no computation does. Writing the same address on two declarations makes the second `InvalidClause`. [terraform.md](./terraform.md) | none |
+| `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `deliversTo`, `senders`, `allows`, `partOf`, `between`, `from`, `to`, `fails`, `destroys`, `corrupts` | a name, or a list of names | [Relation fields](#relation-fields) | none |
 
-値の型は次のとおりです。
+Value types:
 
-- 百分率は `99.95` のような数値で、0 以上 100 以下です。百分率の文字列は、浮動小数点を経由せず有理数へ直接変換します。
-- 時間は `45m` のように、数値の直後に単位を続けて書きます。単位は `s` (秒)、`m` (分)、`h` (時間)、`d` (日) で、`1.5h` のような小数も書けます。引用符は付けません。引用符で囲んだ時間は、ほかの型に合わない値と同じく `InvalidClause` です。
-- 文字列は `"vm"` のように引用符で囲みます。`type`、`scope`、`mode`、`replication` の値は、語ではなく文字列で書きます。引用符のない語は `InvalidClause` です。
-- 真偽は `true` と `false` です。`fencing`、`compromisable`、`keepsSource`、`passthrough`、`sendersAll`、`allowsAll` が読みます。
-- 経路表は `{ 宛先: ホップ, ... }` の形の、項目と値の並びです。`routes` だけが読みます。キーは名前で、値は名前か、`[A, B]` の形の名前の並びです。ほかの項目に書くと `InvalidClause` です。
+- A percentage is a number such as `99.95`, from 0 to 100. A percentage string converts directly to a rational number without passing through floating point.
+- A duration is a number followed directly by a unit, such as `45m`. Units are `s` (seconds), `m` (minutes), `h` (hours), and `d` (days). Decimals such as `1.5h` are allowed. Durations take no quotes. A quoted duration is `InvalidClause`, like any value of the wrong type.
+- A string is enclosed in quotes, such as `"vm"`. Write the values of `type`, `scope`, `mode`, and `replication` as strings, not words. An unquoted word is `InvalidClause`.
+- A boolean is `true` or `false`. `fencing`, `compromisable`, `keepsSource`, `passthrough`, `sendersAll`, and `allowsAll` read it.
+- A routing table is a list of fields and values of the form `{ destination: hop, ... }`. Only `routes` reads it. Keys are names. Values are a name or a list of names of the form `[A, B]`. In any other field it is `InvalidClause`.
 
-型に合わない値は `InvalidClause` です。`interface` の制約に反する値は `ConstraintViolation` です。
+A value of the wrong type is `InvalidClause`. A value that violates an `interface` constraint is `ConstraintViolation`.
 
-### 稼働確率の決まり方
+### How up probability is decided
 
-基本事象の稼働確率は基底ごとに決まります。
+Each basic event's up probability is decided per basis.
 
-- `estimate` 基底では、`estimate` があればそれを使います。なければ `mtbf` と `mttr` が両方あるときに `mtbf / (mtbf + mttr)` を使います。どちらもなければ、確率はありません。
-- `sla` 基底では、`sla` だけを使います。`domain` は `sla` を持てないので、`sla` 基底で構造関数に残った `domain` は確率を持ちません。
+- On the `estimate` basis, use `estimate` if present. Otherwise, if both `mtbf` and `mttr` are present, use `mtbf / (mtbf + mttr)`. If neither, there is no probability.
+- On the `sla` basis, use only `sla`. A `domain` cannot have `sla`, so a `domain` left in the structure function on the `sla` basis has no probability.
 
-`Network` は、`sla`、`estimate`、`mtbf`、`mttr` のどれかがあるときだけ基本事象になります。`maxRepair` だけでは基本事象になりません。数値を 1 つも持たないネットワークは、自分だけで止まることがなく、置かれたドメインと親とともに止まります。`Link` は、数値の有無によらず基本事象で、数値がなければコンポーネントと同じく `not decided` です。
+A `Network` becomes a basic event only when it has one of `sla`, `estimate`, `mtbf`, `mttr`. `maxRepair` alone does not make it one. A network with no numbers never stops by itself. It stops together with the domains it is placed in and its parent. A `Link` is a basic event whether or not it has numbers. Without numbers it is `not decided`, like a component.
 
-確率のない基本事象が稼働率の台にあるとき、その稼働率は `not decided` です。1.0 とみなしません。
+When a basic event with no probability is in the support of an availability, that availability is `not decided`. It is not treated as 1.0.
 
 ## `interface`
 
-<!-- derived-from ./presets.md#言語への追加 -->
+<!-- derived-from ./presets.md#language-additions -->
 
-`interface` は型を作ります。型は、同じ値と制約を持つ宣言が共有する定義です。
+An `interface` creates a type. A type is a definition shared by declarations that have the same values and constraints.
 
 ```text
 interface SmallVm extends Component {
@@ -136,63 +136,63 @@ interface Rdbms extends Component {
 const Db1: Rdbms = { label: "DB (1a)", mtbf: 2000h, in: Az1 }
 ```
 
-- `extends` は 1 つだけです。組み込みの型か、別の `interface` を書きます。`extends` がなければ `Syntax`、名前がなければ `UnknownReference`、循環は `ExtendsCycle` です。
-- 項目の書き方は 2 通りです。`name = value` は既定値で、宣言で上書きできます。`name: constraint` は制約で、宣言の値が満たすべき条件です。1 つの項目に両方は書けず、書くと `InvalidClause` です。
-- 制約は 4 種類です。
+- `extends` takes exactly one base: a built-in type or another `interface`. A missing `extends` is `Syntax`. A missing name is `UnknownReference`. A cycle is `ExtendsCycle`.
+- A field is written in one of two ways. `name = value` is a default, which a declaration can override. `name: constraint` is a constraint, a condition the declaration's value must satisfy. One field cannot have both. Writing both is `InvalidClause`.
+- There are four kinds of constraint.
 
-| 制約 | 例 | 意味 |
+| Constraint | Example | Meaning |
 |---|---|---|
-| リテラル | `type: "rdbms"` | 値がこれと等しい。宣言が書かなければ、この値になる |
-| 和 | `mode: "failover" \| "quorum"` | どれかと等しい |
-| 型の名前 | `in: Zone` | 関係の項目の参照先の型が、その型か、それを extends した型 |
-| 必須 | `mtbf: Duration` | 宣言が書かなければ `MissingField`。型は `Duration`、`number`、`string`、`boolean` |
+| Literal | `type: "rdbms"` | The value equals this. If the declaration omits it, the field takes this value |
+| Union | `mode: "failover" \| "quorum"` | The value equals one of them |
+| Type name | `in: Zone` | The type of the referenced target of a relation field is that type or a type that extends it |
+| Required | `mtbf: Duration` | If the declaration omits it, `MissingField`. The type is `Duration`, `number`, `string`, or `boolean` |
 
-- 宣言の値が制約に反すると `ConstraintViolation` です。参照先の型が違うと `TypeMismatch` です。診断は値の位置で 1 つ出ます。反した値は読まれないので、続けて別の診断は出ません。
-- 子の `interface` は、親の既定値を上書きできます。制約は狭められますが、緩められません。親の制約に反する既定値や制約は `ConstraintViolation` です。既定値は、その型の制約にも従わなければなりません。
-- 宣言の値は、型の既定値と制約のリテラルの上に、宣言自身の値を重ねたものです。両方にある項目は宣言の値を使います。
-- 型から受け継いだ値の誤りは、型の注釈の位置で報告し、メッセージに `(inherited from `X`)` を付けます。
-- `label`、`source`、`asOf` は注記です。`infracle presets` が表示し、宣言には受け継がれません。`source` は文字列、`asOf` は `"2026-12-03"` の形の日付の文字列です。誤りは `InvalidClause` です。
-- 関係の項目 (`in` など) は、制約 (`in: Zone`) だけを書けます。既定値にすると `InvalidClause` です。
-- 型にない項目は `UnknownClause` です。
-- どの宣言からも使われず、どの `interface` からも extends されない `interface` は、`UnusedInterface` の警告です。
-- `interface` の Id は、他の宣言と同じ名前空間にあります。重なると `DuplicateDeclaration` です。組み込みの型や `import` した型と重なると `NameOverlap` です。
-- 型の誤りで作れなかった宣言は、ノードになりません。その名前を参照しても、続けて別の診断は出ません。
-- 型はノードではありません。基本事象にならず、構造関数にも、`OrphanComponent` などの診断にも現れません。検査の引数にもできません。
+- A declaration value that violates a constraint is `ConstraintViolation`. A wrong referenced type is `TypeMismatch`. One diagnostic appears at the value's position. A violating value is not read, so no follow-up diagnostic appears.
+- A child `interface` can override a parent's defaults. It can narrow constraints but cannot loosen them. A default or constraint that violates a parent's constraint is `ConstraintViolation`. A default must also obey its own type's constraints.
+- A declaration's value is the type's defaults and literal constraints overlaid with the declaration's own values. For a field in both, the declaration's value wins.
+- An error in a value inherited from a type is reported at the type annotation's position, and the message gets `(inherited from `X`)`.
+- `label`, `source`, and `asOf` are annotations. `infracle presets` prints them, and declarations do not inherit them. `source` is a string. `asOf` is a date string of the form `"2026-12-03"`. An error is `InvalidClause`.
+- A relation field (such as `in`) can hold only a constraint (`in: Zone`). A default is `InvalidClause`.
+- A field the type lacks is `UnknownClause`.
+- An `interface` that no declaration uses and no `interface` extends gives the warning `UnusedInterface`.
+- An `interface` Id is in the same namespace as other declarations. An overlap is `DuplicateDeclaration`. An overlap with a built-in type or an `import`ed type is `NameOverlap`.
+- A declaration that could not be created because of a type error does not become a node. References to its name produce no follow-up diagnostic.
+- A type is not a node. It is not a basic event, and does not appear in the structure function or in diagnostics such as `OrphanComponent`. It cannot be an argument to a check.
 
-### `import` と組み込みモジュール
+### `import` and built-in modules
 
-`import { Ec2Instance, RdsMultiAz } from "aws"` は、組み込みモジュール `aws` の型を、名前で取り込みます。`aws.Ec2Instance` の形はありません。
+`import { Ec2Instance, RdsMultiAz } from "aws"` imports types from the built-in module `aws` by name. The form `aws.Ec2Instance` does not exist.
 
-- 組み込みモジュールは `aws`、`gcp`、`cloudflare` です。ほかの名前は `UnknownModule` で、位置はモジュールの文字列です。
-- モジュールにない型の名前は `UnknownReference` です。取り込めなかった名前を使う宣言は、続けて診断を出しません。
-- 取り込んだ名前が、別の型や宣言、別の `import` と重なると `NameOverlap` です。
-- `import` の有無はモデル全体で数えます。ディレクトリのどれか 1 つのファイルが `import` すれば、すべてのファイルが参照できます。
-- `import` していない型の名前は `UnknownReference` です。
-- `import` のないモデルは、組み込みモジュールを読みません。
-- 組み込みモジュールが持てるのは `module` と `export interface` だけです。診断のパスは `<builtin>/<module>.infra` です。
-- 組み込みの型の一覧は [`infracle presets`](./cli-reference.md#presets) が出します。値の方針は [presets.md](./presets.md) にあります。
+- The built-in modules are `aws`, `gcp`, and `cloudflare`. Any other name is `UnknownModule`, positioned at the module string.
+- A type name the module lacks is `UnknownReference`. A declaration that uses a name that could not be imported produces no follow-up diagnostic.
+- An imported name that overlaps another type, a declaration, or another `import` is `NameOverlap`.
+- Whether an `import` exists is counted across the whole model. If any one file in the directory imports, all files can refer to it.
+- A type name that is not imported is `UnknownReference`.
+- A model with no `import` does not read built-in modules.
+- A built-in module can contain only `module` and `export interface`. The path in diagnostics is `<builtin>/<module>.infra`.
+- [`infracle presets`](./cli-reference.md#presets) lists the built-in types. The policy for values is in [presets.md](./presets.md).
 
-### ライブラリ
+### Library
 
-<!-- derived-from ./import.md#ライブラリとモデルのメンバー -->
+<!-- derived-from ./import.md#libraries-and-model-members -->
 
-`from` の文字列が `./` か `../` で始まると、利用者のファイルを指します。`import { AppVm } from "./lib/app.infra"` のように、`import` を書いたファイルのあるディレクトリからの相対パスで、拡張子 `.infra` まで書きます。それ以外の文字列は組み込みモジュールの名前です。設計は [import.md](./import.md) にあります。
+A `from` string that starts with `./` or `../` names a user file. As in `import { AppVm } from "./lib/app.infra"`, the path is relative to the directory of the file that writes the `import` and includes the `.infra` extension. Any other string is a built-in module name. The design is in [import.md](./import.md).
 
-- パスは文字列のまま結合して `.` と `..` を畳みます。シンボリックリンクの後ろの `..` は、リンクを置いたディレクトリへ戻ります。診断に出すパスも、渡したパスから同じ規則で作ります。絶対パス (`/` で始まる文字列) は `UnknownModule` です。
-- 読むときはシンボリックリンクをたどり、リンクをたどった実際のパスで同じファイルかを決めます。別のパスで同じファイルに着けば同じライブラリで、リンクを通って同じファイルに戻る `import` や `extends` は `ImportCycle` です。
-- `export interface` を 1 つでも持つファイルが**ライブラリ**です。ファイルの中身だけで決まり、`import` されているかには依りません。ライブラリが持てるのは `module`、`import`、`export interface` だけで、`const`、`export` のない `interface`、検査の呼び出しは `UnknownKind` です。
-- ディレクトリを渡すと、その下の `.infra` ファイルのうちライブラリでないものがモデルのメンバーです。ライブラリはメンバーにならず、`import` されたときにだけ読みます。`import` されないライブラリは、構文の誤りだけを報告します。`export` のないファイル (`types.infra` など) は今までどおりメンバーで、`import` なしで参照できます。このファイルを `import` すると `UnknownModule` です。
-- 取り込めるのは、ライブラリが `export interface` で宣言した名前だけです。ない名前は `UnknownReference` です。ライブラリの中の `import` はそのライブラリの中だけで効き、取り込む側には入りません (再エクスポートはしません)。
-- 型の同一性は、ライブラリの正規化したパスと名前の組です。同じライブラリを 2 つの経路で `import` しても 1 回だけ読み、同じ型になります。違うライブラリ (または組み込みモジュール) の同じ名前を 1 つのモデルに取り込むと `NameOverlap` です。
-- `import` がたどる先が自分に戻ると `ImportCycle` で、位置は閉路を閉じた `import` の文字列です。ファイルがない、読めない、ライブラリでない、のどれも `UnknownModule` で、メッセージで理由を分けます。
-- `import` の効く範囲は、組み込みモジュールと同じくモデル全体です。ライブラリそのものを渡すと、そのライブラリを解決して診断を出します。メンバーがないので、分析するものはサービスのないモデルと同じです。
+- The path is joined as a string and `.` and `..` are folded. A `..` after a symbolic link goes back to the directory that holds the link. The path shown in diagnostics is built from the given path by the same rule. An absolute path (a string starting with `/`) is `UnknownModule`.
+- Reading follows symbolic links, and whether two paths are the same file is decided by the real path after following links. Reaching the same file by a different path means the same library. An `import` or `extends` that returns to the same file through a link is `ImportCycle`.
+- A file with at least one `export interface` is a **library**. The file's content alone decides this, regardless of whether anything imports it. A library can contain only `module`, `import`, and `export interface`. A `const`, an `interface` without `export`, or a check call is `UnknownKind`.
+- When you pass a directory, the `.infra` files under it that are not libraries are the model's members. Libraries are not members. They are read only when imported. A library that nothing imports reports only syntax errors. A file without `export` (such as `types.infra`) is a member as before and can be referenced without `import`. Importing such a file is `UnknownModule`.
+- You can import only the names the library declares with `export interface`. A name that does not exist is `UnknownReference`. An `import` inside a library takes effect only inside that library and does not pass to the importer (no re-export).
+- A type's identity is the pair of the library's normalized path and the name. Importing the same library by two routes reads it once and gives the same type. Importing the same name from different libraries (or a built-in module) into one model is `NameOverlap`.
+- An `import` that leads back to itself is `ImportCycle`, positioned at the `import` string that closes the cycle. A missing file, an unreadable file, and a file that is not a library are all `UnknownModule`, and the message tells them apart.
+- An `import` takes effect across the whole model, like a built-in module. When you pass a library itself, it resolves that library and prints diagnostics. It has no members, so the analysis is the same as for a model with no service.
 
-### `extends`、`override`、`delete`
+### `extends`, `override`, `delete`
 
-<!-- derived-from ./variants.md#書き方 -->
-<!-- constrained-by ./variants.md#誤り -->
+<!-- derived-from ./variants.md#syntax -->
+<!-- constrained-by ./variants.md#errors -->
 
-`extends "./base.infra"` は、このファイルを、そのパスのモデルの変種にします。もとのモデルの宣言と検査をすべて受け継ぎ、変種に書いた `override` と `delete` を当て、変種の `const` と検査を足した全体を 1 つのモデルとして解決します。設計は [variants.md](./variants.md) にあります。
+`extends "./base.infra"` makes this file a variant of the model at that path. The variant inherits all declarations and checks of the base model, applies its own `override` and `delete`, adds its own `const`s and checks, and resolves the whole as one model. The design is in [variants.md](./variants.md).
 
 ```text
 module shop.checkout_fixed
@@ -205,46 +205,46 @@ delete Egress
 delete meetsRto(Checkout, LoseApps)
 ```
 
-- `extends` は 1 つのファイルに 1 つで、`module` と `import` のあと、最初の宣言より前に書きます。2 つ書いたり、宣言のあとに書いたりすると構文の誤り (`Syntax`) です。パスの規則は利用者モジュールの `import` と同じで、`./` か `../` で始まり、`.infra` まで書きます。もとがさらに `extends` を持てば、連鎖をたどります。
-- `override const X: T = { ... }` は、もとのモデルの宣言 `X` を置き換えます。項目は混ぜず、書いた本体が新しい本体のすべてです。型 `T` はもとと違ってもかまいません。置き換えた宣言は、もとの位置に残ります。
-- `delete X` は、もとのモデルの宣言 `X` (`Property` を含む `const`) を取り除きます。`delete <検査>` は、もとのモデルの検査の呼び出しを、空白とコメントを除いた字句の一致で取り除き、同じ検査が 2 つ以上あればすべて取り除きます。
-- そのほかの `const` と検査は、もとのモデルのあとに足されます。もとのモデルの `module`、`import`、`interface` も受け継ぎます。
-- `override` と `delete` は、文の先頭でだけ予約語です。項目名は `delete` でもかまいません。
-- 変種もとのモデルも、ファイル 1 つのモデルです。`MODEL` のあるディレクトリのメンバーが `extends` を書くと `InvalidClause` です。
+- A file can have one `extends`. Write it after `module` and `import` and before the first declaration. Two of them, or one after a declaration, is a syntax error (`Syntax`). The path rules are the same as for a user-module `import`: start with `./` or `../` and include `.infra`. If the base itself has an `extends`, the chain is followed.
+- `override const X: T = { ... }` replaces declaration `X` of the base model. Fields are not merged: the body you write is the whole new body. The type `T` may differ from the base's. The replaced declaration stays at its original position.
+- `delete X` removes declaration `X` (any `const`, including a `Property`) of the base model. `delete <check>` removes the base model's check call by token match, ignoring whitespace and comments. If two or more identical checks exist, all are removed.
+- Every other `const` and check is added after the base model. The base model's `module`, `import`, and `interface` are also inherited.
+- `override` and `delete` are reserved words only at the start of a statement. A field name may be `delete`.
+- Both the variant and its base are single-file models. A member of a directory that has a `MODEL` that writes `extends` is `InvalidClause`.
 
-| 誤り | 診断 | 位置 |
+| Error | Diagnostic | Position |
 |---|---|---|
-| `override` か `delete` の名前、`delete` の検査が、もとのモデルにない。`extends` のないファイルに `override` か `delete` がある。`interface` の名前を指す | `NotInBase` | `override` か `delete` の対象 |
-| 同じ名前や同じ検査に、`override` か `delete` を 2 回書いた | `InvalidClause` | 2 回目 |
-| `override` を付けずに、もとのモデルと同じ名前を宣言した (`delete X` のあとの `const X` を含む) | `DuplicateDeclaration` | 変種の名前 |
-| 取り除いた名前を、残った宣言か検査がまだ参照している | `DeletedInUse` (参照している側の場所と名前をすべて挙げる) | `delete` の名前 |
-| もとのファイルがない、読めない、ライブラリである | `UnknownModule` | `extends` の文字列 |
-| `extends` をたどると自分に戻る | `ImportCycle` | 閉路を閉じた `extends` の文字列 |
+| The name in `override` or `delete`, or the check in `delete`, is not in the base model. A file without `extends` has `override` or `delete`. The name refers to an `interface` | `NotInBase` | The target of `override` or `delete` |
+| `override` or `delete` written twice for the same name or check | `InvalidClause` | The second one |
+| Declared the same name as the base model without `override` (including a `const X` after `delete X`) | `DuplicateDeclaration` | The variant's name |
+| A remaining declaration or check still refers to a removed name | `DeletedInUse` (lists the place and name of every referrer) | The `delete` name |
+| The base file is missing, unreadable, or a library | `UnknownModule` | The `extends` string |
+| Following `extends` leads back to itself | `ImportCycle` | The `extends` string that closes the cycle |
 
-## 関係の項目
+## Relation fields
 
-関係は、主語になる宣言の項目で書きます。値は名前 1 つか、`[A, B]` の形の名前の並びです。
+Write relations in fields of the subject declaration. A value is one name or a list of names of the form `[A, B]`.
 
-| 項目 | 付く型 | 値 | 意味 |
+| Field | Applies to | Value | Meaning |
 |---|---|---|---|
-| `in` | `Domain` (`Region`、`Zone` を含む) | ドメインの並び | 並びのドメインに含まれる。複数書くと、すべてが稼働していることが要る |
-| `in` | `Component` | ドメインの並び | コンポーネントはドメインに置かれる。複数書くと、すべてが稼働していることが要る |
-| `fulfils` | `Component` | ロールの並び。名前を `primary(...)` で包める | コンポーネントはロールのメンバー |
-| `requires` | `Component`、`Role`、`Service` | ロールか接続の並び。名前を `soft(...)` で包める。`soft(X, 1h)` のように猶予を付けられる | 主語は並びのロールと接続が稼働しないと稼働しない。接続も `soft(...)` で包める |
-| `in` | `Network`、`Link` | ドメインの並び | 置かれたドメイン。`Component` の `in` と同じ |
-| `partOf` | `Network` | ネットワーク 1 つ | 親のネットワーク。親が止まると止まる。親を共有するネットワークどうしは、ローカル経路で届く。循環すると `PartOfCycle` |
-| `attaches` | `Component` | ネットワークの並び | コンポーネントがそのネットワークで送り、受ける。接続の端点と、経路のホップになるコンポーネントに要る |
-| `guardedBy` | `Component` | ファイアウォールの並び | この部品への接続を受け入れる規則。どれか 1 つが許せば許す。ないか空の並びなら、誰からでも接続できる。[侵害耐性](#侵害耐性) |
-| `forwardsTo` | `Component` | ロールの並び | この部品は受けた要求を、ロールのメンバーに自分の名で中継する (ロードバランサー、リバースプロキシ)。経路のホップにもなると `InvalidClause`。[侵害耐性](#侵害耐性) |
-| `deliversTo` | `Component` | ロールの並び | この部品はチャネル (キュー、トピック) で、入ったメッセージをロールのメンバーに配る。受け手の経路とファイアウォールは読まない。`senders`、`sendersAll` が付く。`forwardsTo` か `guardedBy` と両方書くと `InvalidClause`。[侵害耐性](#侵害耐性) |
-| `senders` | `Component` | コンポーネントかロールの並び | チャネルにメッセージを入れてよい部品。ロールなら、そのメンバー。`deliversTo` のない部品に書くと `InvalidClause`。`sendersAll: true` と両方書くと `InvalidClause`。[侵害耐性](#侵害耐性) |
-| `allows` | `Firewall` | ファイアウォール、コンポーネント、ネットワークの並び | 接続を許す発信元。ファイアウォールならそれが守る部品、ネットワークならそこかその子孫にいるもの。[侵害耐性](#侵害耐性) |
-| `between` | `Link` | ネットワークちょうど 2 つの並び | 回線の両端。向きはない。必須。2 つでなければ `InvalidClause`、なければ `MissingField` |
-| `from`、`to` | `Flow` | コンポーネントかネットワーク 1 つ | 接続の始点と終点。どちらも必須で、なければ `MissingField` |
-| `backsUp` | `Component` | ロールの並び | コンポーネントがロールのバックアップを保存する。コンポーネントに `backupInterval`、ロールに `replication` が要る。ロールに `replication` がなければ `InvalidClause`。ロールのメンバーではないので、`OrphanComponent` にならない |
-| `fails` | `Scenario` | ドメイン、コンポーネント、ネットワーク、回線の並び | シナリオで故障する基本事象。数値を持たないネットワークは基本事象ではないので、`VacuousScenario` の警告を出し、止めない。置かれたドメインを書く |
-| `destroys` | `Scenario` | ドメイン、コンポーネント、ネットワーク、回線の並び | シナリオでデータが失われる基本事象。止まることも含むので、`fails` と同じ事象を止める。ドメインなら、`in` をたどって置かれたすべてのコンポーネントのデータが失われる |
-| `corrupts` | `Scenario` | ロールの並び | シナリオで、ロールのデータが論理的に壊れる。バックアップからしか戻せない。ロールに `replication` が要り、なければ `InvalidClause`。シナリオに `maxDetection` が要る。計算は [corruption.md](./corruption.md) |
+| `in` | `Domain` (including `Region` and `Zone`) | list of domains | Contained in the listed domains. If several are written, all must be up |
+| `in` | `Component` | list of domains | The component is placed in the domains. If several are written, all must be up |
+| `fulfils` | `Component` | list of roles. A name can be wrapped in `primary(...)` | The component is a member of the role |
+| `requires` | `Component`, `Role`, `Service` | list of roles or flows. A name can be wrapped in `soft(...)`. A grace can be added, as in `soft(X, 1h)` | The subject is not up unless the listed roles and flows are up. A flow can also be wrapped in `soft(...)` |
+| `in` | `Network`, `Link` | list of domains | The domains it is placed in. Same as `in` on `Component` |
+| `partOf` | `Network` | one network | The parent network. If the parent stops, this stops. Networks that share a parent reach each other by local routes. A cycle is `PartOfCycle` |
+| `attaches` | `Component` | list of networks | The component sends and receives on those networks. Required for a flow endpoint and for a component that is a path hop |
+| `guardedBy` | `Component` | list of firewalls | Rules that accept flows to this part. If any one allows, it is allowed. If absent or an empty list, anyone can connect. [Compromise resistance](#compromise-resistance) |
+| `forwardsTo` | `Component` | list of roles | This part relays requests it receives to the role's members in its own name (a load balancer, a reverse proxy). Also being a path hop is `InvalidClause`. [Compromise resistance](#compromise-resistance) |
+| `deliversTo` | `Component` | list of roles | This part is a channel (a queue, a topic) and delivers messages put into it to the role's members. It does not read the receivers' paths or firewalls. `senders` and `sendersAll` attach to it. Writing it together with `forwardsTo` or `guardedBy` is `InvalidClause`. [Compromise resistance](#compromise-resistance) |
+| `senders` | `Component` | list of components or roles | Parts allowed to put messages into the channel. For a role, its members. On a part without `deliversTo`, it is `InvalidClause`. Writing it together with `sendersAll: true` is `InvalidClause`. [Compromise resistance](#compromise-resistance) |
+| `allows` | `Firewall` | list of firewalls, components, networks | Sources whose flows it allows. A firewall means the parts it guards. A network means anything in it or its descendants. [Compromise resistance](#compromise-resistance) |
+| `between` | `Link` | list of exactly two networks | The two ends of the link. No direction. Required. Not two is `InvalidClause`. Missing is `MissingField` |
+| `from`, `to` | `Flow` | one component or network | The start and end of the flow. Both required. Missing is `MissingField` |
+| `backsUp` | `Component` | list of roles | The component stores a backup of the role. The component needs `backupInterval` and the role needs `replication`. A role without `replication` is `InvalidClause`. The component is not a role member, so it is not an `OrphanComponent` |
+| `fails` | `Scenario` | list of domains, components, networks, links | Basic events that fail in the scenario. A network with no numbers is not a basic event, so it gives the warning `VacuousScenario` and stops nothing. Write the domain it is placed in |
+| `destroys` | `Scenario` | list of domains, components, networks, links | Basic events whose data is lost in the scenario. Includes stopping, so it stops the same events as `fails`. For a domain, the data of every component placed there through `in` is lost |
+| `corrupts` | `Scenario` | list of roles | In the scenario, the role's data is logically corrupted. It can be restored only from a backup. The role needs `replication`, otherwise `InvalidClause`. The scenario needs `maxDetection`. The computation is in [corruption.md](./corruption.md) |
 
 ```text
 const Db1: Component = { label: "RDS primary (1a)", type: "rdbms", in: Az1,
@@ -254,21 +254,21 @@ const Checkout: Service = { label: "注文確定", requires: [Resolve, Ingress, 
 const LoseAz1: Scenario = { label: "1a 全断", fails: [Az1] }
 ```
 
-- 名前は関数の形の語で包めます。`fulfils: primary(Database)` はそのコンポーネントを `Database` の現用系にし、`requires: [Database, soft(Session)]` は依存が止まっても主語が止まらず縮退するようにします。包める語は、`fulfils` では `primary`、`requires` では `soft` だけです。ほかの語は `InvalidClause` です。
-- `soft(X, 1h)` は、`X` が止まると主語を縮退させ、`X` が 1h より長く止まったままなら主語を止めます。止まった長さは各事象の `maxRepair` で決め、`maxRepair` のない事象は戻らないとみなします。猶予は 0 より大きい時間 1 つで、ほかの形と、`primary` に付けた猶予は `InvalidClause` です。意味と検査ごとの読み方は [delayed.md](./delayed.md) です。`requires` は、ロールのほかに接続 (`Flow`) も書けます。`soft(...)` で包んでもかまいません。
-- 並び `[A, B]` を書けるのは関係の項目だけです。値の項目に並びを書くと `InvalidClause` です。関係の項目に文字列や数値を書いても `InvalidClause` です。
-- 同じ項目を 2 回書くと `InvalidClause` です。並びにまとめます。同じ並びに同じ名前を 2 回書くと、2 つ目の名前の位置で `InvalidClause` です。項目と項目のあいだの `,` を忘れると `Syntax` です。
-- 並びの名前は、ほかの宣言と同じく、前方参照も別ファイルへの参照もできます。名前がなければ `UnknownReference`、ノードの種類が違えば `WrongKind` で、どちらも並びのその名前の位置で報告します。型の名前を指定する制約 (`in: Zone`) があるときは、参照先の型が合わなければ `TypeMismatch` で、これも並びのその名前の位置で報告します。
-- 項目がその型に許されなければ `UnknownClause` です。
-- ロールのメンバーの順序は、`fulfils` を書いたコンポーネントの宣言の順序です。`backsUp` のコンポーネントの順序も同じです。複数のファイルにまたがるときは、ファイルのパスの順、ファイル内の宣言の順です。
-- `primary` を付けたメンバーは、`mode: "failover"` のロールに 1 つ要ります。`PrimaryMissing` と `PrimaryAmbiguous` の規則は、これまでと同じです。
+- A name can be wrapped in a function-style word. `fulfils: primary(Database)` makes the component the active member of `Database`. `requires: [Database, soft(Session)]` makes the subject degrade, not stop, when the dependency stops. The only wrapper words are `primary` in `fulfils` and `soft` in `requires`. Any other word is `InvalidClause`.
+- `soft(X, 1h)` degrades the subject when `X` stops, and stops the subject if `X` stays down longer than 1h. The down time is decided by each event's `maxRepair`, and an event without `maxRepair` is assumed never to return. The grace is one duration greater than 0. Any other form, and a grace on `primary`, is `InvalidClause`. The meaning and how each check reads it are in [delayed.md](./delayed.md). `requires` can hold a flow (`Flow`) as well as roles. It can also be wrapped in `soft(...)`.
+- Only relation fields can hold a list `[A, B]`. A list in a value field is `InvalidClause`. A string or number in a relation field is also `InvalidClause`.
+- Writing the same field twice is `InvalidClause`. Merge them into one list. Writing the same name twice in one list is `InvalidClause` at the second name's position. Forgetting the `,` between fields is `Syntax`.
+- Names in a list can be forward references or references to another file, like any other declaration. A missing name is `UnknownReference`. A wrong node kind is `WrongKind`. Both are reported at that name's position in the list. When a constraint names a type (`in: Zone`), a wrong referenced type is `TypeMismatch`, also reported at that name's position.
+- A field the type does not allow is `UnknownClause`.
+- Role member order is the declaration order of the components that write `fulfils`. The order of `backsUp` components is the same. Across several files, it is file path order, then declaration order within the file.
+- A `mode: "failover"` role needs exactly one member marked `primary`. The rules for `PrimaryMissing` and `PrimaryAmbiguous` are as before.
 
-## ネットワークと接続
+## Networks and flows
 
-<!-- constrained-by ./network.md#言語への追加 -->
-<!-- constrained-by ./network.md#経路の選び方 -->
+<!-- constrained-by ./network.md#additions-to-the-language -->
+<!-- constrained-by ./network.md#how-routes-are-chosen -->
 
-`Network`、`Link`、`Flow` で、どこからどこへ通信が届くかを書きます。接続 (`Flow`) の稼働率は、経路表から求めた道ごとの稼働の OR です。設計の理由と計算は [network.md](./network.md) にあります。
+`Network`, `Link`, and `Flow` say where communication reaches. A flow's availability is the OR, over paths found from the routing tables, of each path's up condition. The reasons and computation are in [network.md](./network.md).
 
 ```text
 const Vpc: Network = { label: "shop VPC", in: Tokyo }
@@ -280,22 +280,22 @@ const PayA: Flow = { label: "app (1a) → 決済", from: App1, to: PayGw }
 const App1: Component = { label: "app (1a)", in: Az1, attaches: [PrivateA], requires: [PayA] }
 ```
 
-- 経路表 `routes` のキーは、宛先のネットワークの名前か `default` です。値は、ホップ 1 つか、`[A, B]` の形のホップの並びです。ホップはコンポーネントか回線です。どれか 1 つのホップで届けば届きます。
-- 経路の選び方は、[network.md](./network.md#経路の選び方) のとおりです。宛先のネットワークの祖先か自身をキーに持つ項目と、共通の祖先を通るローカル経路のうち、`partOf` の木で最も深いものを選びます。`default` の深さは 0 です。
-- 接続の端点がコンポーネントなら、その `attaches` のネットワークが始点と終点です。ネットワークなら、それ自身です。端点のコンポーネント自身の稼働は、接続に含めません。
-- 道は、ネットワークを重複せずにたどる単純道です。接続ごとに、モデルを読み込むときに 1 度だけ求めます。1 つの接続の道は 1024 本までです。
-- 経路のホップになったコンポーネントと、接続の端点のコンポーネントは、ロールのメンバーでなくても `OrphanComponent` になりません。
-- `infracle paths` が、接続ごとの道を出します。[`paths`](./cli-reference.md#paths) に書きます。
+- The keys of the routing table `routes` are a destination network's name or `default`. A value is one hop or a list of hops of the form `[A, B]`. A hop is a component or a link. Reaching the destination through any one hop is enough.
+- Paths are chosen as in [network.md](./network.md#how-routes-are-chosen). Among entries whose key is an ancestor of the destination network or the network itself, and local routes through a common ancestor, the one deepest in the `partOf` tree is chosen. `default` has depth 0.
+- If a flow endpoint is a component, the networks in its `attaches` are the start and end. If it is a network, the network itself is. The endpoint component's own up state is not part of the flow.
+- A path is a simple path that visits each network at most once. It is computed once per flow when the model loads. A flow can have at most 1024 paths.
+- A component that is a path hop, and a component that is a flow endpoint, are not `OrphanComponent` even if they are not role members.
+- `infracle paths` prints each flow's paths. See [`paths`](./cli-reference.md#paths).
 
-## 侵害耐性
+## Compromise resistance
 
-<!-- constrained-by ./compromise.md#言語への追加 -->
-<!-- constrained-by ./compromise.md#接続できる条件 -->
-<!-- constrained-by ./compromise.md#言語と-s1-への追加 -->
-<!-- constrained-by ./compromise.md#言語と-s1-への追加-s2b -->
-<!-- constrained-by ./compromise.md#s3-の言語への追加 -->
+<!-- constrained-by ./compromise.md#language-additions -->
+<!-- constrained-by ./compromise.md#connection-conditions -->
+<!-- constrained-by ./compromise.md#additions-to-the-language-and-s1 -->
+<!-- constrained-by ./compromise.md#additions-to-the-language-and-s1-s2b -->
+<!-- constrained-by ./compromise.md#s3-language-additions -->
 
-`Firewall`、`guardedBy`、`forwardsTo`、`keepsSource`、`passthrough`、`deliversTo`、`senders`、`sendersAll`、`compromisable` と検査 `resistsCompromise` で、攻撃者がいくつの部品を乗っ取れば標的に接続できるかを書きます。設計の理由と計算は [compromise.md](./compromise.md) にあります。
+`Firewall`, `guardedBy`, `forwardsTo`, `keepsSource`, `passthrough`, `deliversTo`, `senders`, `sendersAll`, `compromisable`, and the check `resistsCompromise` say how many parts an attacker must take over to reach a target. The reasons and computation are in [compromise.md](./compromise.md).
 
 ```text
 const AlbSg: Firewall = { label: "alb", allowsAll: true }
@@ -308,91 +308,91 @@ resistsCompromise(Orders, 1)
 resistsCompromise(Orders, 1).from(CorpLan)
 ```
 
-- 足場 (攻撃者の起点のネットワーク、乗っ取った部品、通った中継) から部品に接続できるのは、足場のネットワークから部品の `attaches` のどれかへ[経路](#ネットワークと接続)で届き、部品に `guardedBy` がないか、そのどれかが足場を許すときです。故障は考えません。
-- ファイアウォールが発信元を許すのは、`allowsAll: true` のとき、`allows` に発信元自身、発信元の `guardedBy` のファイアウォール (自分自身を書けば、自分が守る部品どうし)、発信元が付くネットワーク (起点ならそのネットワーク) かその祖先があるときです。`allows` も `allowsAll` もないファイアウォールは何も許しません。
-- 乗っ取れる部品 (コンピュート: `type` が `"vm"`、`"container"`、`"function"` のもの。`compromisable` を書けばそれに従う) は、接続できれば 1 回の侵害で乗っ取れます。ほかの部品は乗っ取らず、標的と中継にだけなります。中継 (`forwardsTo`) には、乗っ取らずに、その名で `forwardsTo` のメンバーへ要求を送れます。
-- `keepsSource: true` の中継 (クライアントの IP を保つ Network Load Balancer) の先では、ファイアウォールは中継自身か、中継に接続した発信元 (それがまた発信元を保つ中継なら、それが持ってきた発信元も) のどれかを許せば接続を許します。`forwardsTo` のない部品に `keepsSource` を書くと、値が `true` でも `false` でも `InvalidClause` です。
-- `passthrough: true` の中継 (GCP のパススルーの Network Load Balancer) は、発信元を `keepsSource` と同じく運びますが、中継自身は発信元になりません。先のファイアウォールは、中継に接続した発信元 (と、それが持ってきた発信元) のどれかを許すときだけ接続を許します。`forwardsTo` のない部品に `passthrough` を書くと、値が `true` でも `false` でも `InvalidClause` です。`keepsSource: true` と `passthrough: true` の両方を書いても `InvalidClause` です ([compromise.md](./compromise.md#言語と-s1-への追加-s2b))。
-- チャネル (`deliversTo` を持つ部品) には接続せず、権限で入ります。起点からは `sendersAll: true` (か `senders` も `sendersAll` も書かない) のときだけ、乗っ取った部品からは、それに加えて `senders` に名があるか `senders` のロールのメンバーのときに、メッセージを入れられます。中継は入れません。入ったメッセージは、`deliversTo` のメンバーのすべてに届きます。受け手が乗っ取れる部品なら 1 回の侵害で乗っ取れ、チャネルなら先にも配られ、それ以外は標的にだけなります。受け手の経路とファイアウォールは読みません。標的のチャネルは、メッセージを入れられれば届きます。チャネルは接続の標的にならず、`Unguarded` と `Untyped` の対象にもなりません。[compromise.md](./compromise.md#s3-の言語への追加)
-- `guardedBy` か `forwardsTo` を持つ部品、チャネル、`senders` に名指しされた部品、`resistsCompromise` の標的の部品、ファイアウォールの `allows` に名指しされた部品は、ロールのメンバーでなくても `OrphanComponent` になりません。
-- 標的 (ロールならメンバーすべて) が `attaches` を持たない検査は、`not decided` (`the target attaches to no network`) です。そうでなく、起点から経路でどの部品にも届かない (ファイアウォールは見ない) 検査は、`not decided` (`the origin reaches no component`) です。
-- `infracle compromise` が、検査ごとの最小侵害集合と判定を出します。[`compromise`](./cli-reference.md#compromise) に書きます。
+- From a foothold (the attacker's origin network, a taken-over part, a relay passed through), a part can be reached when the foothold's network reaches one of the part's `attaches` by a [path](#networks-and-flows), and the part has no `guardedBy` or one of its firewalls allows the foothold. Failures are not considered.
+- A firewall allows a source when `allowsAll: true`, or when `allows` contains the source itself, a firewall that guards the source (writing itself covers parts guarded by itself), or the network the source attaches to (for an origin, that network) or an ancestor of it. A firewall with neither `allows` nor `allowsAll` allows nothing.
+- A takeover-capable part (compute: `type` is `"vm"`, `"container"`, or `"function"`; if `compromisable` is written, that applies) can be taken over in one compromise once it can be reached. Other parts are not taken over. They are only targets and relays. A relay (`forwardsTo`) can send requests to the `forwardsTo` members in its own name without being taken over.
+- Behind a relay with `keepsSource: true` (a Network Load Balancer that keeps the client IP), the firewall allows a connection if it allows either the relay itself or a source that connected to the relay (and, if that source is another relay that keeps the source, the source it carried). `keepsSource` on a part without `forwardsTo` is `InvalidClause`, whether the value is `true` or `false`.
+- A relay with `passthrough: true` (a GCP pass-through Network Load Balancer) carries the source like `keepsSource`, but the relay itself does not become a source. The firewall behind it allows a connection only if it allows a source that connected to the relay (or a source that source carried). `passthrough` on a part without `forwardsTo` is `InvalidClause`, whether the value is `true` or `false`. Writing both `keepsSource: true` and `passthrough: true` is also `InvalidClause` ([compromise.md](./compromise.md#additions-to-the-language-and-s1-s2b)).
+- A channel (a part with `deliversTo`) is entered by permission, not by connecting. From the origin, a message can go in only when `sendersAll: true` (or neither `senders` nor `sendersAll` is written). From a taken-over part, in addition, when the part is named in `senders` or is a member of a role in `senders`. A relay cannot put messages in. A message that goes in reaches all members of `deliversTo`. If a receiver is a takeover-capable part, one compromise takes it over. If it is a channel, the message is delivered onward. Any other part is only a target. Receivers' paths and firewalls are not read. A target channel is reached if a message can be put in. A channel is not a target of a connection, and is not subject to `Unguarded` or `Untyped`. [compromise.md](./compromise.md#s3-language-additions)
+- A part with `guardedBy` or `forwardsTo`, a channel, a part named in `senders`, a part that is the target of `resistsCompromise`, and a part named in a firewall's `allows` are not `OrphanComponent` even if they are not role members.
+- A check whose target (every member, for a role) has no `attaches` is `not decided` (`the target attaches to no network`). Otherwise, a check whose origin reaches no part by a path (firewalls are not looked at) is `not decided` (`the origin reaches no component`).
+- `infracle compromise` prints the minimal compromise set and verdict for each check. See [`compromise`](./cli-reference.md#compromise).
 
-## 検査
+## Checks
 
-検査は `name(A, B)` の形の関数呼び出しで、チェーンメソッド `.method(...)` を後ろに付けられます。アサーションだけが検査です。引数は宣言済みの識別子です。引数の数が違うと `BadArity`、宣言のない名前は `UnknownReference`、ノードの種類の合わない名前は `WrongKind` です。
+A check is a function call of the form `name(A, B)`. A chain method `.method(...)` can follow. Only assertions are checks. Arguments are declared identifiers. A wrong argument count is `BadArity`. An undeclared name is `UnknownReference`. A name of the wrong node kind is `WrongKind`.
 
-| 検査 | シグネチャ | 意味 |
+| Check | Signature | Meaning |
 |---|---|---|
-| `survives` | `(Service か Flow, Scenario)` | シナリオの下でサービスか接続が稼働する、というアサーション |
-| `tolerates` | `(Service か Flow, n)` | 任意の n 個以下の基本事象の故障でサービスか接続が稼働する、というアサーション |
-| `meetsRto` | `(Service, Scenario)` | シナリオの事象が時刻 0 に同時に壊れたあと、サービスが `rto` 以内に戻る、というアサーション。サービスに `rto` がなければ `InvalidClause` |
-| `meetsRpo` | `(Service, Scenario)` | シナリオで失うデータの時間幅が `rpo` 以内、というアサーション。サービスに `rpo` がなければ `InvalidClause`。サービスが hard 依存でたどれる `replication` 付きのロールがなければ `not decided` (`NoDataRole`)。計算は [rpo.md](./rpo.md) |
-| `resistsCompromise` | `(Component か Role, n)` | 攻撃者が n 個以下の部品を乗っ取っても標的に接続できない、というアサーション。ロールならメンバーのどれかに接続できれば届く。`n` は 0 以上の整数。`compromise` と `verify` が判定する。計算は [compromise.md](./compromise.md#計算) |
+| `survives` | `(Service or Flow, Scenario)` | Assertion that the service or flow is up under the scenario |
+| `tolerates` | `(Service or Flow, n)` | Assertion that the service or flow is up under the failure of any n or fewer basic events |
+| `meetsRto` | `(Service, Scenario)` | Assertion that, after the scenario's events all break at time 0, the service is back within `rto`. `InvalidClause` if the service has no `rto` |
+| `meetsRpo` | `(Service, Scenario)` | Assertion that the time span of data lost in the scenario is within `rpo`. `InvalidClause` if the service has no `rpo`. If no role with `replication` is reachable through hard dependencies of the service, it is `not decided` (`NoDataRole`). The computation is in [rpo.md](./rpo.md) |
+| `resistsCompromise` | `(Component or Role, n)` | Assertion that an attacker cannot connect to the target even after taking over n or fewer parts. For a role, reaching any one member counts. `n` is an integer, 0 or more. `compromise` and `verify` decide it. The computation is in [compromise.md](./compromise.md#computation) |
 
-名前のない述語は `UnknownPredicate` で、メッセージが使える検査の名前を示します。関係の述語だった `within`、`placed`、`fulfils`、`requires`、`fails`、`destroys`、`corrupts`、`backsUp` を述語の形で書いても同じです。関係は宣言の項目に書きます。
+A name with no predicate is `UnknownPredicate`, and the message lists the available checks. Writing the old relation predicates `within`, `placed`, `fulfils`, `requires`, `fails`, `destroys`, `corrupts`, and `backsUp` in predicate form gets the same error. Write relations in declaration fields.
 
-### チェーンメソッド
+### Chain methods
 
-| メソッド | 付く検査 | 意味 |
+| Method | Applies to | Meaning |
 |---|---|---|
-| `.over("level")` | `tolerates` | `level` を持つドメインの故障だけを数える |
-| `.fullyUp()` | `survives`、`tolerates` | 稼働するだけでなく、レベルが `up` であることを求める。引数はない。2 回書くと `InvalidClause`。[`up` を求める検査](#up-を求める検査)を見る |
-| `.from(N)` | `resistsCompromise` | 攻撃者がいるネットワーク。省くと `Internet` という名前のネットワーク。それがなければ `NoAttackerOrigin`。2 回書くと `InvalidClause` |
+| `.over("level")` | `tolerates` | Count only failures of domains that have `level` |
+| `.fullyUp()` | `survives`, `tolerates` | Require the level to be `up`, not just up. Takes no argument. Writing it twice is `InvalidClause`. See [Checks that require `up`](#checks-that-require-up) |
+| `.from(N)` | `resistsCompromise` | The network the attacker is in. If omitted, the network named `Internet`. If there is none, `NoAttackerOrigin`. Writing it twice is `InvalidClause` |
 
-検査にないメソッドは `UnknownMethod` で、`.fullyUp()` を `meetsRto`、`meetsRpo`、`resistsCompromise` に付けた場合も同じです。`.fullyUp(x)` のように引数を渡すと `BadArity` です。`.over("level")` の `level` は文字列で、その階層を持つドメインがなければ `UnknownReference` です。引用符のない語は `InvalidClause` です。
+A method a check does not have is `UnknownMethod`. This includes `.fullyUp()` on `meetsRto`, `meetsRpo`, or `resistsCompromise`. Passing an argument, as in `.fullyUp(x)`, is `BadArity`. The `level` in `.over("level")` is a string. If no domain has that level, it is `UnknownReference`. An unquoted word is `InvalidClause`.
 
-## 稼働の条件
+## Up conditions
 
-<!-- constrained-by ./corruption.md#他の検査が読むもの -->
+<!-- constrained-by ./corruption.md#what-other-checks-read -->
 
-構造関数は、故障した基本事象の集合から各ノードの稼働を決めます。
+The structure function decides each node's up state from the set of failed basic events.
 
-| ノード | 稼働する条件 |
+| Node | Up when |
 |---|---|
-| `domain` | 自身が故障しておらず、`in` の親がすべて稼働している |
-| `component` | 自身が故障しておらず、`in` のドメインがすべて稼働し、`requires` する hard 依存のロールがすべて稼働している |
-| `role` | メンバーのうち `needs` 個以上が稼働し、`requires` する hard 依存のロールがすべて稼働している。`replicas: R` のロールは、止まった単位 (メンバー、`spreadOver` があればその階層のドメインごとのメンバーの組) が `R - needs` 個以下 |
-| `service` | `requires` する hard 依存のロールと接続がすべて稼働している |
-| `network` | 自身の基本事象 (あれば) が故障しておらず、`in` のドメインがすべて稼働し、`partOf` の親が稼働している |
-| `link` | 自身が故障しておらず、`in` のドメインがすべて稼働している |
-| `flow` | 道のどれかが稼働している。道は、通るすべてのネットワーク、ローカル経路で通った共通の祖先、すべてのホップが稼働していること。端点のコンポーネントは含まない |
+| `domain` | It has not failed and all `in` parents are up |
+| `component` | It has not failed, all `in` domains are up, and all hard-dependency roles it `requires` are up |
+| `role` | At least `needs` members are up and all hard-dependency roles it `requires` are up. A role with `replicas: R` is up when the number of stopped units (members, or, with `spreadOver`, the group of members in each domain of that level) is at most `R - needs` |
+| `service` | All hard-dependency roles and flows it `requires` are up |
+| `network` | Its own basic event (if any) has not failed, all `in` domains are up, and the `partOf` parent is up |
+| `link` | It has not failed and all `in` domains are up |
+| `flow` | Any one path is up. A path is up when every network it passes through, the common ancestor passed through by a local route, and every hop are up. The endpoint components are not included |
 
-コンポーネントとロールの `requires` が接続を含むときも、hard 依存の接続がすべて稼働していることが要ります。接続の稼働は回路のゲートで、道ごとの稼働率を掛け合わせず、同じ基本事象を共有する道を 1 度だけ数えます。計算は [network.md](./network.md#経路が稼働する条件) です。
+When a component's or role's `requires` includes a flow, all hard-dependency flows must be up. A flow's up state is a gate in the circuit. It does not multiply the per-path availabilities. It counts paths that share a basic event once. The computation is in [network.md](./network.md#when-a-path-is-up).
 
-`sla` 基底では、`sla` を持つコンポーネント、ネットワーク、回線とロールが 1 つの基本事象になります。コンポーネント、ネットワーク、回線は `in` の配置が、ロールはメンバーが構造関数から外れます。ネットワークの `partOf` の親は外れません。`requires` の先は外れません。契約の下限を独立に組み合わせた値なので、契約をまたぐゾーンの共有は見えません。畳まれたロールのメンバーは回路にないので、そのロールの `degradedBelow` は読まれません (`DegradedBelowUnderSla`)。`.fullyUp()` の検査がそのロールを読むときは、`not decided` です。
+On the `sla` basis, components, networks, links, and roles that have `sla` become one basic event each. For a component, network, or link, its `in` placement drops out of the structure function. For a role, its members drop out. A network's `partOf` parent does not drop out. The targets of `requires` do not drop out. The value combines contract lower bounds independently, so it cannot see a zone shared across contracts. Members of a folded role are not in the circuit, so that role's `degradedBelow` is not read (`DegradedBelowUnderSla`). When a `.fullyUp()` check reads that role, the verdict is `not decided`.
 
-`sla` 基底で、アサーションが故障させる事象がこの畳み込みで隠れているときの判定は、`not decided` で、理由は `VacuousUnderSla` です。隠れた事象とは、サービスの回路にある `sla` ノードが覆う配置先のドメインと、覆うロールのメンバー (とそのメンバーの `requires` 先) です。事象が別の経路で回路に残っていても、契約が覆うノードへの影響は見えないので、隠れたものとして数えます。
+On the `sla` basis, when this folding hides an event that an assertion fails, the verdict is `not decided`, with the reason `VacuousUnderSla`. A hidden event is a placement domain covered by an `sla` node in the service's circuit, or a member of a covered role (and the `requires` targets of that member). Even if an event stays in the circuit by another route, its effect on a node a contract covers is invisible, so it counts as hidden.
 
-- `survives(S, Sc)` は、`Sc` が故障させる事象に隠れたものが 1 つでもあるときに当たります。
-- `tolerates(S, n).over("level")` は、`level` を持つドメインに隠れたものが 1 つでもあるときに当たります。
-- `.over` のない `tolerates(S, n)` は、隠れた事象が 1 つでもあれば当たります。
-- どちらの基底でもサービスの台に入らない事象は、隠れたことになりません。その事象を故障させるシナリオは `VacuousScenario` の対象です。
-- `.fullyUp()` のある検査は、soft の辺も読む `Mode::Full` の回路で隠れた事象を数えます。soft の辺だけでたどれるノードが覆う事象も、隠れたものです。`.fullyUp()` のない `tolerates` が決まっていても、同じ検査に `.fullyUp()` を付けると `not decided` になることがあります。
-- 隠れた事象があるとき、残った回路が `unmet` を示す場合も `not decided` です。
-- `estimate` 基底と性質の検査では起きません。
+- `survives(S, Sc)` is affected when any event `Sc` fails is hidden.
+- `tolerates(S, n).over("level")` is affected when any domain that has `level` is hidden.
+- `tolerates(S, n)` without `.over` is affected when any event is hidden.
+- An event that is in the service's support on neither basis does not count as hidden. A scenario that fails such an event is subject to `VacuousScenario`.
+- A check with `.fullyUp()` counts hidden events in the `Mode::Full` circuit, which also reads soft edges. An event covered by a node reachable only through soft edges is also hidden. Even if `tolerates` without `.fullyUp()` is decided, the same check with `.fullyUp()` can become `not decided`.
+- When hidden events exist and the remaining circuit shows `unmet`, the verdict is also `not decided`.
+- This does not occur on the `estimate` basis or in property checks.
 
-メッセージは `VacuousUnderSla: Az1 absorbed by App1, NatA` の形で、隠れた事象と、それを覆うノードを名前順に並べます。
+The message has the form `VacuousUnderSla: Az1 absorbed by App1, NatA`. It lists the hidden event and the nodes that cover it, in name order.
 
-`survives` の結果は 3 値です。
+The result of `survives` has three values.
 
-| 結果 | 条件 | アサーション |
+| Result | Condition | Assertion |
 |---|---|---|
-| `up` | soft 依存も hard とみなし、各ロールに `degradedBelow` の台数を求める構造関数が真 | met |
-| `degraded` | hard 依存だけで各ロールに `needs` の台数を求める構造関数が真で、`up` ではない。soft 依存が止まっているか、`degradedBelow` のロールの稼働するメンバーが `degradedBelow` 台未満 | met |
-| `down` | hard 依存だけで `needs` の台数を求める構造関数が偽 | unmet |
+| `up` | The structure function is true when soft dependencies count as hard and each role must have `degradedBelow` members | met |
+| `degraded` | The structure function is true with hard dependencies only and each role needing `needs` members, and it is not `up`. A soft dependency is down, or a `degradedBelow` role has fewer than `degradedBelow` members up | met |
+| `down` | The structure function is false with hard dependencies only and `needs` members | unmet |
 
-`degradedBelow` のないモデルでは、`up` と `degraded` の差は soft 依存だけです。`degradedBelow` を書いても、`.fullyUp()` のない検査の met と unmet は入れ替わりません。`up` を求めるときは、次の節の `.fullyUp()` を付けます。
+In a model without `degradedBelow`, the only difference between `up` and `degraded` is soft dependencies. Writing `degradedBelow` does not flip met and unmet for a check without `.fullyUp()`. To require `up`, add `.fullyUp()`, described in the next section.
 
-シナリオに `corrupts` があると、破損したロールのすべてのメンバーは、気づいた時刻 0 に止まったものとして、`fails` の事象に加えて判定します。`replication: "none"` のスタンバイも止まります。代わりに出せるデータを持たないからです。`meetsRto` も、すべてのメンバーを復元まで待たせるので、2 つの検査は食い違いません。破損は気づくまで動いているように見えますが、気づいて書き込みを止めたあとは、そのメンバーを使えないからです。詳細は [corruption.md](./corruption.md#他の検査が読むもの) です。
+When a scenario has `corrupts`, every member of the corrupted role is judged as stopped at time 0, the moment the corruption is noticed, in addition to the `fails` events. A `replication: "none"` standby also stops, because it has no data to offer instead. `meetsRto` also makes every member wait until restore, so the two checks do not disagree. Corruption looks like normal operation until noticed, but once it is noticed and writes stop, those members cannot be used. Details are in [corruption.md](./corruption.md#what-other-checks-read).
 
-`tolerates(S, n)` は、大きさ n 以下の最小カットセットがないときに met です。`.over("level")` を付けると、`level` を持つドメインだけを故障させ、他の基本事象は稼働したままにします。n は `--max-cut` と無関係に、n まで探索します。
+`tolerates(S, n)` is met when there is no minimal cut set of size n or smaller. With `.over("level")`, only domains that have `level` fail and other basic events stay up. n is searched up to n regardless of `--max-cut`.
 
-### `up` を求める検査
+### Checks that require `up`
 
-<!-- derived-from ./degraded.md#up-を求める表明 -->
+<!-- derived-from ./degraded.md#assertions-that-require-up -->
 
-`survives` と `tolerates` は、サービスが稼働していれば met で、`degraded` でも met です。冗長を失ったことを検査で止めるには、チェーンメソッド `.fullyUp()` を付けます。
+`survives` and `tolerates` are met whenever the service is up, and `degraded` also counts as met. To make a check fail on lost redundancy, add the chain method `.fullyUp()`.
 
 ```text
 survives(Api, LoseAz2).fullyUp()
@@ -400,56 +400,56 @@ tolerates(Api, 1).fullyUp()
 tolerates(Api, 1).over("zone").fullyUp()
 ```
 
-- `survives(S, Sc).fullyUp()` は、レベルが `up` のときだけ met です。`degraded` と `down` は unmet で、判定の後ろに `[degraded]` か `[down]` を付けます。
-- `tolerates(S, n).fullyUp()` は、大きさ n 以下の最小カットセットが、`Mode::Full` の読み方でないときに met です。`Mode::Full` は soft 依存も読み、`degradedBelow` のロールにその台数を求めます。soft 依存の故障も、ロールが余裕を失う故障も、カットセットを作ります。unmet のときは、`.fullyUp()` のない `tolerates` と同じ形で、最小のカットセットを出します。何も故障させなくても `up` にならないモデル (`degradedBelow` がメンバー数を超えるロール) では、空のカットセット `{}` が反例です。
-- `.over("level")` と組み合わせられ、順番は問いません。出力は `.over(...)`、`.fullyUp()` の順に書きます。
-- `--basis sla` で、検査が読む回路に、`sla` に畳まれて `degradedBelow` を読めないロールがあるときは、`not decided` で、理由は `DegradedBelowUnderSla: Database folded by its sla` の形です。そのロールの `degradedBelow` が `needs` と等しければ、失う余裕がないので当たりません。隠れた事象があるときは、理由は `VacuousUnderSla` が先に出ます。
+- `survives(S, Sc).fullyUp()` is met only when the level is `up`. `degraded` and `down` are unmet, and the verdict is followed by `[degraded]` or `[down]`.
+- `tolerates(S, n).fullyUp()` is met when no minimal cut set of size n or smaller exists in the `Mode::Full` reading. `Mode::Full` also reads soft dependencies and requires `degradedBelow` members for roles that have it. A failure of a soft dependency, and a failure that makes a role lose its margin, both form cut sets. When unmet, it prints the minimal cut set in the same form as `tolerates` without `.fullyUp()`. For a model that is not `up` even with nothing failed (a role whose `degradedBelow` exceeds its member count), the counterexample is the empty cut set `{}`.
+- It can combine with `.over("level")` in either order. Output writes `.over(...)` first, then `.fullyUp()`.
+- With `--basis sla`, when the circuit the check reads has a role that folded into `sla` and cannot read `degradedBelow`, the verdict is `not decided`, with the reason in the form `DegradedBelowUnderSla: Database folded by its sla`. If that role's `degradedBelow` equals `needs`, it has no margin to lose, so it does not apply. When a hidden event exists, the reason `VacuousUnderSla` comes first.
 
-## 復旧時間
+## Recovery time
 
-<!-- constrained-by ./rto.md#復旧時刻の計算 -->
-<!-- constrained-by ./corruption.md#復旧時刻の計算 -->
+<!-- constrained-by ./rto.md#computing-the-recovery-time -->
+<!-- constrained-by ./corruption.md#computing-the-recovery-time -->
 
-`meetsRto(S, Sc)` は、`Sc` の事象が時刻 0 に同時に壊れてから、サービスが戻るまでの時間 `T` を `rto` と比べます。計算と判定の根拠は [rto.md](./rto.md) です。
+`meetsRto(S, Sc)` compares `rto` with the time `T` from when the scenario's events all break at time 0 until the service is back. The computation and the grounds for the verdict are in [rto.md](./rto.md).
 
-各ノードの `T` は、依存をたどって決まります。故障していない事象の `T` は 0、故障した事象の `T` は `maxRepair` です。
+Each node's `T` is decided by following its dependencies. An event that has not failed has `T` 0. A failed event has `T` equal to `maxRepair`.
 
-| ノード | `T` |
+| Node | `T` |
 |---|---|
-| `domain` | 自身、`in` の親のうち最大 |
-| `component` | 自身、`in` のドメイン、hard 依存のロールのうち最大 |
-| `role` (k-of-n) | メンバーの `T` の k 番目に小さい値と、hard 依存のロールの `T` のうち最大 |
-| `role` (`mode: "failover"`) | `min(T(primary), min(T(standby) + switchover))` と、hard 依存のロールの `T` のうち最大 |
-| `service` | hard 依存のロールと接続の `T` のうち最大 |
-| `network` | 自身 (基本事象があるとき)、`in` のドメイン、`partOf` の親のうち最大 |
-| `link` | 自身、`in` のドメインのうち最大 |
-| `flow` | 道ごとの `T` のうち最小。道の `T` は、道の要素 (通るネットワーク、ローカル経路の共通の祖先、ホップ) の `T` の最大 |
+| `domain` | The maximum of itself and its `in` parents |
+| `component` | The maximum of itself, its `in` domains, and its hard-dependency roles |
+| `role` (k-of-n) | The maximum of the k-th smallest member `T` and the `T` of its hard-dependency roles |
+| `role` (`mode: "failover"`) | The maximum of `min(T(primary), min(T(standby) + switchover))` and the `T` of its hard-dependency roles |
+| `service` | The maximum of the `T` of its hard-dependency roles and flows |
+| `network` | The maximum of itself (when it has a basic event), its `in` domains, and its `partOf` parent |
+| `link` | The maximum of itself and its `in` domains |
+| `flow` | The minimum of the per-path `T`. A path's `T` is the maximum of the `T` of its elements (networks passed, the common ancestor of a local route, hops) |
 
-- soft 依存は数えません。縮退して動いていれば、戻ったとみなします。猶予のある依存 `soft(X, g)` は、`T(X) > g` のときだけ `T(X)` を数えます ([delayed.md](./delayed.md#検査))。
-- `replication` を持つロールのデータを持つメンバーがすべて `destroys` で失われると、そのロールのメンバーの `T` は、`max(T, 復元の時刻)` になります。復元の時刻は、失われていないバックアップ `B` の `T(B) + maxRestore(B)` のうち最小で、バックアップがなければ戻りません。データが残るメンバーが 1 つでもあれば、変わりません。詳細は [rto.md](./rto.md#データを失ったあとの復旧) です。
-- シナリオが `corrupts` するロールのメンバーの `T` も、`max(T, 復元の時刻)` になります。データが残るメンバーがあっても同じです。破損は複製を通ってすべてのメンバーに伝わるからです。復元の時刻の最小を取るバックアップは、使えるものだけです。使えるとは、`destroys` で失われておらず、`retention >= backupInterval + maxDetection` を満たすことです。時刻 0 は破損に気づいた時刻なので、気づくまでの時間は復旧時間に入りません。使えるバックアップがなければ戻りません。詳細は [corruption.md](./corruption.md#復旧時刻の計算) です。
-- 構造は `estimate` 基底のものを読みます。`--basis` に関係せず、`VacuousUnderSla` も起きません。
-- 数は時間の型の有理数で、丸めません。
+- Soft dependencies are not counted. If the subject keeps running degraded, it counts as back. For a dependency with a grace, `soft(X, g)`, `T(X)` counts only when `T(X) > g` ([delayed.md](./delayed.md#checks)).
+- When `destroys` loses every data-holding member of a role with `replication`, each of that role's members has `T` equal to `max(T, restore time)`. The restore time is the smallest `T(B) + maxRestore(B)` over backups `B` that were not lost. If there is no backup, it never comes back. If any data-holding member remains, nothing changes. Details are in [rto.md](./rto.md#recovery-after-data-is-lost).
+- A member of a role the scenario `corrupts` also gets `max(T, restore time)`, even when data-holding members remain, because corruption spreads to every member through replication. The minimum of restore times takes only usable backups. A usable backup is one not lost by `destroys` that satisfies `retention >= backupInterval + maxDetection`. Time 0 is when the corruption is noticed, so the time to notice is not part of the recovery time. If there is no usable backup, it never comes back. Details are in [corruption.md](./corruption.md#computing-the-recovery-time).
+- The structure is the `estimate` basis's. It does not depend on `--basis`, and `VacuousUnderSla` does not occur.
+- Numbers are rationals of the duration type and are not rounded.
 
-`maxRepair` のない事象と、`maxRestore` のない復元元のバックアップは、2 通りに数えます。
+An event without `maxRepair` and a restore-source backup without `maxRestore` are counted two ways.
 
-- `T_bound`: 戻らないとみなす。
-- `T_free`: 時刻 0 に戻るとみなす。
+- `T_bound`: assume it never comes back.
+- `T_free`: assume it comes back at time 0.
 
-| 条件 | 判定 |
+| Condition | Verdict |
 |---|---|
 | `T_bound <= rto` | met |
 | `T_free > rto` | unmet |
-| それ以外 | `not decided`。理由は `RepairUnbounded` で、判定が修理を待つ事象を名前順に出す |
+| Otherwise | `not decided`. The reason is `RepairUnbounded`, and the verdict lists the events whose repair it is waiting on, in name order |
 
-判定が修理を待つ事象とは、ほかの `maxRepair` のない事象の戻る側と戻らない側の分け方をうまく選ぶと、その事象を戻らない側から戻る側へ動かすだけで、`T > rto` が `T <= rto` に変わる事象です。分け方を試すのは 12 個までです。それを超えるときは、`maxRepair` のない故障事象と `maxRestore` のないバックアップをすべて出します。
+An event the verdict waits on is one for which, under a good choice of how to split the other events without `maxRepair` into returning and not returning, moving just that event from the not-returning side to the returning side changes `T > rto` into `T <= rto`. At most 12 splits are tried. If there are more, it lists every failed event without `maxRepair` and every backup without `maxRestore`.
 
-## 性質
+## Properties
 
-<!-- constrained-by ./temporal.md#遷移系 -->
-<!-- constrained-by ./temporal.md#言語への追加 -->
+<!-- constrained-by ./temporal.md#transition-system -->
+<!-- constrained-by ./temporal.md#additions-to-the-language -->
 
-性質は、障害、修理、フェイルオーバーの順序に対する問いです。`const <Id>: Property = { label: "...", holds: <形> }` と書きます。`holds` は必須で、なければ `MissingField` です。形とチェーンは複数行にまたがれます。
+A property is a question about the order of failures, repairs, and failovers. Write it as `const <Id>: Property = { label: "...", holds: <form> }`. `holds` is required. Missing is `MissingField`. A form and its chain can span several lines.
 
 ```text
 const NoSplitBrain: Property = { label: "注文 DB の書き込み先は常に 1 つ", holds: singleActive(Database) }
@@ -460,94 +460,94 @@ const CheckoutSelfHeals: Property = { label: "1 ゾーンの障害は修理な�
 const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落ちない", holds: always(up(Az1) or up(Az2)) }
 ```
 
-| 形 | 引数 | 意味 | 種類 |
+| Form | Arguments | Meaning | Kind |
 |---|---|---|---|
-| `singleActive(Role)` | `mode: "failover"` のロール | どの到達可能な状態でも、自分が現用系だと信じていて、稼働中のメンバーは 1 つ以下。分断で見えないメンバーも数える | 安全性 |
-| `always(expr)` | 条件 | どの到達可能な状態でも `expr` が真 | 安全性 |
-| `recovers(Node)` | ドメイン、コンポーネント、ロール、サービス、ネットワーク、回線、接続 | `Node` が停止している状態から、修理なしで、必ず `Node` が稼働する状態に至る | 活性 |
+| `singleActive(Role)` | A `mode: "failover"` role | In every reachable state, at most one member is up and believes it is the active one. Members hidden by a partition count too | safety |
+| `always(expr)` | A condition | `expr` is true in every reachable state | safety |
+| `recovers(Node)` | A domain, component, role, service, network, link, or flow | From a state where `Node` is down, with no repair, a state where `Node` is up is always reached | liveness |
 
-`expr` は `up(Node)`、`down(Node)`、`not`、`and`、`or`、括弧で書きます。`not` が最も強く、次に `and`、最後に `or` の順に結合します。`up(Node)` と `down(Node)` の `Node` は、ドメイン、コンポーネント、ロール、サービス、ネットワーク、回線、接続のいずれかです。
+Write `expr` with `up(Node)`, `down(Node)`, `not`, `and`, `or`, and parentheses. `not` binds tightest, then `and`, then `or`. The `Node` in `up(Node)` and `down(Node)` is any of a domain, component, role, service, network, link, or flow.
 
-| チェーンメソッド | 付く形 | 意味 | 既定 |
+| Chain method | Applies to | Meaning | Default |
 |---|---|---|---|
-| `.faults(n)` | すべて | 起きる故障の数を n 以下にする | `--faults` の値 |
-| `.over("level")` | すべて | 故障を、その `level` を持つドメインに限る。`.over("partition")` は、監視系からメンバーが見えなくなる事象 `Isolate:m` だけに限る | すべての基本事象と分断事象 |
+| `.faults(n)` | all | Limit the number of failures to n or fewer | The value of `--faults` |
+| `.over("level")` | all | Limit failures to domains that have `level`. `.over("partition")` limits them to the events `Isolate:m` that hide a member from the monitor | All basic events and partition events |
 
-同じメソッドを 2 度書くと `InvalidClause` です。形にないメソッドは `UnknownMethod` です。`.without(repair)` もこれにあたります。形にない名前は `UnknownPredicate` です。
+Writing the same method twice is `InvalidClause`. A method the form lacks is `UnknownMethod`, and so is `.without(repair)`. A name that is not a form is `UnknownPredicate`.
 
-`recovers` は、フェイルオーバーだけで戻るかを問います。修理は公平とみなしません。故障の数に上限があるので、修理を公平とすると、どのノードもいずれ修理されて戻ります。そのため、ほとんどのモデルで `recovers` が成り立ち、冗長性の有無を見分けられなくなります。修理が起きない振る舞いも反例になります。`.over("level")` の `level` を宣言するドメインがなければ `UnknownReference` です。`singleActive` の引数が `mode: "failover"` でないロールなら `WrongKind` です。
+`recovers` asks whether recovery happens by failover alone. Repair is not assumed fair. The number of failures is bounded, so if repair were fair, every node would eventually be repaired and come back. Then `recovers` would hold in most models and could not tell whether redundancy exists. Behaviors where repair never happens are also counterexamples. If no domain declares the level in `.over("level")`, it is `UnknownReference`. A `singleActive` argument that is a role without `mode: "failover"` is `WrongKind`.
 
-性質の検査は、`--basis` に関係なく `estimate` 基底の構造を読み、soft 依存を数えません。`sla` 基底は契約を持つロールを 1 つの基本事象に畳むので、フェイルオーバーの状態を持てないからです。数値の欠けは性質の判定に影響しません。判定の定義は [temporal.md](./temporal.md) にあります。
+Property checks read the `estimate` basis's structure regardless of `--basis`, and do not count soft dependencies. The `sla` basis folds a role with a contract into one basic event, so it cannot hold failover state. Missing numbers do not affect a property's verdict. The definition of the verdict is in [temporal.md](./temporal.md).
 
-## 診断
+## Diagnostics
 
-<!-- constrained-by ./cloudflare.md#100-の-sla-の警告 -->
+<!-- constrained-by ./cloudflare.md#warning-for-a-100-sla -->
 
-診断は `path:line:col: severity[Code]: message` の形で出ます。エラーが 1 つでもあると、`avail`、`cuts`、`verify` は数値を計算せず、終了コード 1 で止まります。
+A diagnostic has the form `path:line:col: severity[Code]: message`. If there is even one error, `avail`, `cuts`, and `verify` compute no numbers and stop with exit code 1.
 
-| コード | 重さ | 条件 |
+| Code | Severity | Condition |
 |---|---|---|
-| `Syntax` | エラー | 字句または構文の誤り。項目と項目のあいだの `,` の欠け、`extends` のない `interface` を含む。次の宣言から読み直し、続きの誤りも報告する |
-| `OldForm` | エラー | 古い形。古い宣言の語 (`domain`、`component`、`role`、`service`、`scenario`、`profile`、`property`) で始まる行、`import aws`、`from` 項目、古い検査名 (`meets_rto` など)、snake_case の項目名 (`max_repair` など)、引用符のない階層名 `.over(zone)`。メッセージが新しい形を示す。1 つの誤りに 1 つだけ出す |
-| `UnknownKind` | エラー | 組み込みモジュールに `module` と `export interface` 以外の項目がある |
-| `UnknownClause` | エラー | 型に許されない項目 |
-| `InvalidClause` | エラー | 経路表のキーが、そのネットワーク自身かその祖先 (ローカル経路は上書きできない)、`between` の名前が 2 つでない、同じ名前が `between` の並びか経路表に 2 回ある、経路表の形が誤り、`partOf` に 2 つ以上、`default` という名前のネットワーク、同じ `terraform` のアドレスを 2 つ目の宣言に書いた、項目の値が型に合わない、`asOf` が日付でない、既定値と制約の両方を持つ項目、関係の項目の既定値、宣言に書いた `level`、`export` を組み込みモジュールの外で使った `interface`、`override` か `delete` の重複、`MODEL` のあるディレクトリのメンバーの `extends`、項目が重複している、`mode: "failover"` でないロールの `fencing`、`partition` というレベル名、`rto` のないサービスへの `meetsRto`、`rpo` のないサービスへの `meetsRpo`、`mode: "failover"` でも単一メンバーでもないロールの `replication`、単一メンバーのロールの `none` 以外の `replication`、`replication: "async"` でないロールの `maxLag`、`replication` のないロールへの `backsUp` または `corrupts`、`corrupts` のないシナリオの `maxDetection`、関係の項目の並びの中の重複、引用符で囲んだ時間、引用符のない語の文字列、`allowsAll: true` と `allows` の両方を書いたファイアウォール、経路のホップになった `forwardsTo` を持つ部品 (位置はそのホップ)、`.from` を 2 回書いた `resistsCompromise`、`forwardsTo` のない部品の `keepsSource` か `passthrough`、`keepsSource: true` と `passthrough: true` の両方を書いた部品 |
-| `UnknownPredicate` | エラー | 検査または性質の形の名前がない。項目になった関係の述語 (`within`、`placed`、`fulfils` など) を含む。メッセージが使える名前を示す |
-| `UnknownMethod` | エラー | 検査にないチェーンメソッド |
-| `UnknownReference` | エラー | 宣言のない名前 (関係の項目の並びの名前を含む)、型の名前がない型注釈と `extends`、その階層を持つドメインがない `.over("level")`、モジュールにない `import` の名前 |
-| `UnknownModule` | エラー | `import` が組み込みモジュールにない名前を指す、またはライブラリのパスが絶対パス、読めない、ライブラリでない。位置はモジュールの文字列。`extends` のもとのファイルがない、読めない、ライブラリである、パスでないときも出し、位置は `extends` の文字列 |
-| `ImportCycle` | エラー | ライブラリの `import` が、たどると自分に戻る。位置は閉路を閉じた `import` の文字列。`extends` がたどると自分に戻るときも出し、位置は閉路を閉じた `extends` の文字列 |
-| `NotInBase` | エラー | `override` か `delete` が、もとのモデルにない名前か検査を指す。`extends` のないファイルの `override` か `delete`。位置は `override` か `delete` の対象 |
-| `DeletedInUse` | エラー | `delete` で取り除いた名前を、残った宣言か検査がまだ参照している。参照している側の場所と名前をすべて挙げる。位置は `delete` の名前。名前ごとに 1 つ |
-| `NameOverlap` | エラー | 宣言や `interface` の名前が組み込みの型の名前と同じ、`import` した名前が別の型、宣言、別の `import` と重なる |
-| `ConstraintViolation` | エラー | 宣言の値が `interface` の制約に反する、`interface` の既定値が制約に反する、子の `interface` が親の制約を緩める。型から受け継いだ値の誤りは、型の注釈の位置に出る |
-| `TypeMismatch` | エラー | 関係の項目の参照先の型が、制約 (`in: Zone` など) の型でも、それを extends した型でもない |
-| `MissingField` | エラー | 型が必須とする項目 (`label`、`holds`、`mtbf: Duration`、回線の `between`、接続の `from` と `to` など) を書いていない |
-| `ExtendsCycle` | エラー | `interface` が `extends` で閉路を作る。`A -> B -> A` と経路を出す。位置は閉路の最初の `interface` |
-| `WrongKind` | エラー | 引数、または関係の項目の並びの名前が指すノードの種類が合わない。経路表のキーがネットワークでない、ホップがコンポーネントでも回線でもない、`guardedBy` にファイアウォールでないもの、`forwardsTo` にロールでないもの、`allows` にファイアウォール、部品、ネットワークのどれでもないもの、`deliversTo` にロールでないもの、`senders` に部品でもロールでもないもの、`resistsCompromise` の `n` が整数でない、を含む |
-| `NoAttackerOrigin` | エラー | `.from` を省いた `resistsCompromise` があり、`Internet` という名前のネットワークがない。位置はその検査 |
-| `BadArity` | エラー | 引数の数が合わない |
-| `DuplicateDeclaration` | エラー | 同じ名前を 2 度宣言した。`interface` と `const` の名前の重なりと、ファイルをまたぐ場合も含む。`override` を付けずにもとのモデルの名前を宣言した場合は、メッセージが `override const` と書くよう案内する |
-| `RequiresCycle` | エラー | `requires`、メンバー、`in` をたどる依存の閉路。`A -> B -> A` と経路を出す |
-| `WithinCycle` | エラー | ドメインの `in` だけの閉路 |
-| `Unreachable` | エラー | 接続に道が 1 本もない。メッセージは、経路が尽きたネットワークと宛先を、名前順に挙げる |
-| `NotAttached` | エラー | 接続の端点か、経路のホップのコンポーネントに `attaches` がない。コンポーネントごとに 1 回 |
-| `LinkNotAttached` | エラー | 経路表のホップの回線が、そのネットワークにもその祖先にも付いていない。位置は経路表のその名前 |
-| `PartOfCycle` | エラー | `partOf` が循環する。`A -> B -> A` と経路を出す。位置は宣言の最初のネットワーク |
-| `PathLimit` | エラー | 1 つの接続の道が 1024 本を超える。メッセージは本数の下限 (`at least 1025 paths`)。道を探す手数が 2^20 を超えるときも同じコードで、メッセージは手数の上限を示す |
-| `RoleUnderfilled` | エラー | `needs` がメンバー数を超えるロール。`replicas` のあるロールでは、`needs` が `replicas` を超えるか、複製を置く単位が `replicas` に満たない |
-| `SpreadUnplaced` | エラー | `spreadOver` のあるロールのメンバーが、その階層のドメインちょうど 1 つの中にない。位置はメンバーの宣言 |
-| `PrimaryMissing` | エラー | `mode: "failover"` なのに `primary` を付けたメンバーがないロール |
-| `PrimaryAmbiguous` | エラー | `primary` を付けたメンバーが 2 つ以上あるロール |
-| `SwitchoverMissing` | エラー | `mode: "failover"` なのに `switchover` がないロール |
-| `FailoverNeedsOne` | エラー | `mode: "failover"` なのに `needs` が 1 でないロール |
-| `MaxLagMissing` | エラー | `replication: "async"` なのに `maxLag` がないロール |
-| `BackupIntervalMissing` | エラー | `backsUp` の項目を持つコンポーネントに `backupInterval` がない。項目ごとに 1 回 |
-| `DetectionMissing` | エラー | `corrupts` の項目を持つのに `maxDetection` がないシナリオ |
-| `RetentionMissing` | エラー | `corrupts` されるロールを `backsUp` するのに `retention` がないコンポーネント。コンポーネントごとに 1 つ出す |
-| `DegradedBelowUnderNeeds` | エラー | `degradedBelow` が `needs` を下回るロール。位置は `degradedBelow` の名前 |
-| `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
-| `OrphanComponent` | 警告 | どのロールにも属さず、`backsUp` もせず、経路のホップにも接続の端点にもならず、`guardedBy`、`forwardsTo`、`deliversTo` のどれも持たず、`resistsCompromise` の標的でも、ファイアウォールの `allows` やチャネルの `senders` に名指しされたものでもないコンポーネント |
-| `UnusedBackupClause` | 警告 | `backupInterval`、`maxRestore`、`retention` のどれかを持つのに、どのロールも `backsUp` しないコンポーネント。どの検査もその項目を読まない |
-| `DegradedBelowUnreachable` | 警告 | `degradedBelow` がメンバー数 (`replicas` のあるロールでは `replicas`) を超えるロール。そのロールは決して `up` にならない。位置は `degradedBelow` の名前 |
-| `DegradedBelowUnderSla` | 警告 | `avail`、`impact`、`verify` を `--basis sla` で実行したとき、`sla` を持つロールが `needs` を超える `degradedBelow` を持ち、サービスの回路がそのロールを読む。契約がメンバーを覆うので、レベルの読みは余裕を失ったことを見ない。ロールごとに 1 つ、名前順。`check`、`cuts`、`--basis estimate` では出さない。`UnusedBackupClause` と同じく、書いた項目をどの検査も読まないことを知らせる |
-| `VacuousScenario` | 警告 | どのサービスにも接続にも当たる基本事象を持たないシナリオ。数値を持たないネットワークを `fails` か `destroys` に書いたときは、そのネットワークの名前の位置にも出す |
-| `UnusedInterface` | 警告 | どの宣言の型でもなく、どの `interface` の親でもない `interface` |
-| `Unguarded` | 警告 | 乗っ取れる部品で `guardedBy` のないものに、どれかの `resistsCompromise` の起点から、何でも乗っ取ってよいときに攻撃者が接続できる。部品ごとに 1 つ。`check`、`compromise`、`verify` だけが出す。[compromise.md](./compromise.md#診断) |
-| `Untyped` | 警告 | `type` も `compromisable` もない部品に、`Unguarded` と同じ条件で攻撃者が接続できる。部品ごとに 1 つ。型がないので乗っ取れないとみなしたことを知らせる。書き漏れで安全と言いすぎないためで、`type` か `compromisable` を書けば消える。`check`、`compromise`、`verify` に出る |
-| `UnrestrictedChannel` | 警告 | `deliversTo` を持ち、`senders` も `sendersAll` もない部品。誰でもメッセージを入れられるとみなしたことを知らせる。チャネルごとに 1 つ。`check`、`compromise`、`verify` に出る ([compromise.md](./compromise.md#s3-の診断)) |
-| `PerfectSla` | 警告 | `avail`、`impact`、`verify` を `--basis sla` で実行したとき、検査の対象が依存する事象の `sla` が 100。事象ごとに 1 つ。`check`、`cuts`、`--basis estimate` では出さない。依存の意味は [cloudflare.md](./cloudflare.md#100-の-sla-の警告) にある |
+| `Syntax` | error | Lexical or syntax error. Includes a missing `,` between fields and an `interface` without `extends`. Parsing resumes at the next declaration and reports later errors too |
+| `OldForm` | error | Old form. A line that starts with an old declaration word (`domain`, `component`, `role`, `service`, `scenario`, `profile`, `property`), `import aws`, a `from` field, an old check name (such as `meets_rto`), a snake_case field name (such as `max_repair`), or an unquoted level name `.over(zone)`. The message shows the new form. One per error |
+| `UnknownKind` | error | A built-in module has an item other than `module` and `export interface` |
+| `UnknownClause` | error | A field the type does not allow |
+| `InvalidClause` | error | A routing table key that is the network itself or its ancestor (local routes cannot be overridden); a `between` without exactly two names; the same name twice in a `between` list or a routing table; a malformed routing table; a `partOf` with two or more; a network named `default`; the same `terraform` address on a second declaration; a field value of the wrong type; an `asOf` that is not a date; a field with both a default and a constraint; a default on a relation field; a `level` written in a declaration; an `interface` that uses `export` outside a built-in module; a duplicate `override` or `delete`; an `extends` in a member of a directory with a `MODEL`; a duplicate field; `fencing` on a role that is not `mode: "failover"`; the level name `partition`; `meetsRto` on a service without `rto`; `meetsRpo` on a service without `rpo`; `replication` on a role that is neither `mode: "failover"` nor single-member; a `replication` other than `none` on a single-member role; `maxLag` on a role without `replication: "async"`; `backsUp` or `corrupts` on a role without `replication`; `maxDetection` on a scenario without `corrupts`; a duplicate in a relation field's list; a quoted duration; an unquoted word for a string; a firewall with both `allowsAll: true` and `allows`; a part with `forwardsTo` that is a path hop (positioned at that hop); a `resistsCompromise` with `.from` twice; `keepsSource` or `passthrough` on a part without `forwardsTo`; a part with both `keepsSource: true` and `passthrough: true` |
+| `UnknownPredicate` | error | No such check or property form. Includes relation predicates that became fields (`within`, `placed`, `fulfils`, and so on). The message lists the available names |
+| `UnknownMethod` | error | A chain method the check lacks |
+| `UnknownReference` | error | An undeclared name (including names in a relation field's list), a type annotation or `extends` with no such type name, an `.over("level")` with no domain at that level, an `import` name the module lacks |
+| `UnknownModule` | error | An `import` names a module that is not built in, or a library path is absolute, unreadable, or not a library. Positioned at the module string. Also emitted when the `extends` base file is missing, unreadable, a library, or not a path, positioned at the `extends` string |
+| `ImportCycle` | error | A library `import` leads back to itself. Positioned at the `import` string that closes the cycle. Also emitted when `extends` leads back to itself, positioned at the `extends` string that closes the cycle |
+| `NotInBase` | error | `override` or `delete` names something the base model lacks (a name or a check). An `override` or `delete` in a file without `extends`. Positioned at the target of `override` or `delete` |
+| `DeletedInUse` | error | A remaining declaration or check still refers to a name removed by `delete`. Lists the place and name of every referrer. Positioned at the `delete` name. One per name |
+| `NameOverlap` | error | A declaration or `interface` name equals a built-in type name, or an `import`ed name overlaps another type, declaration, or `import` |
+| `ConstraintViolation` | error | A declaration value violates an `interface` constraint, an `interface` default violates a constraint, or a child `interface` loosens a parent's constraint. An error in a value inherited from a type appears at the type annotation's position |
+| `TypeMismatch` | error | The type of the target of a relation field is neither the constraint's type (such as `in: Zone`) nor a type that extends it |
+| `MissingField` | error | A field the type requires is missing (`label`, `holds`, `mtbf: Duration`, a link's `between`, a flow's `from` and `to`, and so on) |
+| `ExtendsCycle` | error | `interface`s form a cycle through `extends`. Prints the path as `A -> B -> A`. Positioned at the first `interface` of the cycle |
+| `WrongKind` | error | The node kind an argument or a relation field's list name points to is wrong. Includes: a routing table key that is not a network; a hop that is neither a component nor a link; a `guardedBy` entry that is not a firewall; a `forwardsTo` entry that is not a role; an `allows` entry that is not a firewall, part, or network; a `deliversTo` entry that is not a role; a `senders` entry that is neither a part nor a role; a `resistsCompromise` `n` that is not an integer |
+| `NoAttackerOrigin` | error | A `resistsCompromise` omits `.from` and no network is named `Internet`. Positioned at the check |
+| `BadArity` | error | Wrong argument count |
+| `DuplicateDeclaration` | error | The same name declared twice. Includes an `interface` and a `const` with the same name, and across files. When a base model's name is declared without `override`, the message points to writing `override const` |
+| `RequiresCycle` | error | A dependency cycle through `requires`, members, and `in`. Prints the path as `A -> B -> A` |
+| `WithinCycle` | error | A cycle through domain `in` only |
+| `Unreachable` | error | A flow has no path. The message lists the networks where routing ran out and the destination, in name order |
+| `NotAttached` | error | A flow endpoint or a path-hop component has no `attaches`. Once per component |
+| `LinkNotAttached` | error | A link hop in a routing table is attached to neither that network nor its ancestors. Positioned at that name in the routing table |
+| `PartOfCycle` | error | `partOf` forms a cycle. Prints the path as `A -> B -> A`. Positioned at the first network of the declaration |
+| `PathLimit` | error | One flow has more than 1024 paths. The message gives a lower bound on the count (`at least 1025 paths`). The same code is also used when the path search exceeds 2^20 steps, and the message gives the step limit |
+| `RoleUnderfilled` | error | A role whose `needs` exceeds its member count. For a role with `replicas`, `needs` exceeds `replicas`, or the placement units are fewer than `replicas` |
+| `SpreadUnplaced` | error | A member of a role with `spreadOver` is not in exactly one domain of that level. Positioned at the member's declaration |
+| `PrimaryMissing` | error | A `mode: "failover"` role with no member marked `primary` |
+| `PrimaryAmbiguous` | error | A role with two or more members marked `primary` |
+| `SwitchoverMissing` | error | A `mode: "failover"` role without `switchover` |
+| `FailoverNeedsOne` | error | A `mode: "failover"` role whose `needs` is not 1 |
+| `MaxLagMissing` | error | A role with `replication: "async"` and no `maxLag` |
+| `BackupIntervalMissing` | error | A component with a `backsUp` field has no `backupInterval`. Once per field |
+| `DetectionMissing` | error | A scenario with a `corrupts` field and no `maxDetection` |
+| `RetentionMissing` | error | A component that `backsUp` a `corrupts`ed role has no `retention`. One per component |
+| `DegradedBelowUnderNeeds` | error | A role whose `degradedBelow` is below `needs`. Positioned at the `degradedBelow` name |
+| `UnplacedComponent` | warning | A component placed in no domain and with no `scope` |
+| `OrphanComponent` | warning | A component that belongs to no role, does not `backsUp`, is neither a path hop nor a flow endpoint, has none of `guardedBy`, `forwardsTo`, `deliversTo`, is not a target of `resistsCompromise`, and is not named in a firewall's `allows` or a channel's `senders` |
+| `UnusedBackupClause` | warning | A component with any of `backupInterval`, `maxRestore`, `retention` that no role `backsUp`. No check reads those fields |
+| `DegradedBelowUnreachable` | warning | A role whose `degradedBelow` exceeds the member count (`replicas` for a role with `replicas`). The role never becomes `up`. Positioned at the `degradedBelow` name |
+| `DegradedBelowUnderSla` | warning | When `avail`, `impact`, or `verify` run with `--basis sla`, a role with `sla` has a `degradedBelow` above `needs` and the service's circuit reads that role. The contract covers the members, so the level reading cannot see lost margin. One per role, in name order. Not emitted by `check`, `cuts`, or `--basis estimate`. Like `UnusedBackupClause`, it says that no check reads a field you wrote |
+| `VacuousScenario` | warning | A scenario with no basic event that affects any service or flow. When a network with no numbers is written in `fails` or `destroys`, it is also emitted at that network's name |
+| `UnusedInterface` | warning | An `interface` that is the type of no declaration and the parent of no `interface` |
+| `Unguarded` | warning | An attacker can connect to a takeover-capable part without `guardedBy`, from the origin of some `resistsCompromise`, when anything may be taken over. One per part. Emitted only by `check`, `compromise`, and `verify`. [compromise.md](./compromise.md#diagnostics) |
+| `Untyped` | warning | An attacker can connect to a part with neither `type` nor `compromisable`, under the same condition as `Unguarded`. One per part. It says the part was assumed not takeover-capable because it has no type. This avoids overclaiming safety on an omission. Writing `type` or `compromisable` removes it. Emitted by `check`, `compromise`, and `verify` |
+| `UnrestrictedChannel` | warning | A part with `deliversTo` and neither `senders` nor `sendersAll`. It says anyone is assumed able to put messages in. One per channel. Emitted by `check`, `compromise`, and `verify` ([compromise.md](./compromise.md#s3-diagnostics)) |
+| `PerfectSla` | warning | When `avail`, `impact`, or `verify` run with `--basis sla`, an event the check's target depends on has `sla` 100. One per event. Not emitted by `check`, `cuts`, or `--basis estimate`. What dependence means is in [cloudflare.md](./cloudflare.md#warning-for-a-100-sla) |
 
-`DriftMissing`、`DriftMismatch`、`DriftKind`、`DriftUnmodeled` は、`infracle drift` だけが出す診断で、`check` や `verify` は出しません。意味は [terraform.md](./terraform.md#食い違いの検査) にあります。
+`DriftMissing`, `DriftMismatch`, `DriftKind`, and `DriftUnmodeled` are emitted only by `infracle drift`, not by `check` or `verify`. Their meaning is in [terraform.md](./terraform.md#drift-check).
 
-`VacuousScenario` は基底によらず、soft 依存を含めた構造で判定します。`corrupts` のロールのすべてのメンバーは、`survives` と同じく、止まる事象として数えます。エラーがあるときは判定しません。
+`VacuousScenario` is decided on the structure that includes soft dependencies, regardless of basis. As in `survives`, every member of a `corrupts` role counts as a stopped event. It is not decided when errors exist.
 
-## `// expect` ヘッダ
+## `// expect` header
 
-サンプルは先頭行に、期待する判定を書きます。
+A sample writes its expected verdicts on its first line.
 
 ```text
 // expect: slo Checkout met; outages Checkout met; tolerates(Checkout, 1).over("zone") met; survives(Checkout, LoseAz1) met
 ```
 
-項目は `; ` で区切り、各項目は `<検査> <判定>` です。検査は `slo <Service>`、`outages <Service>` (`maxOutages` の判定)、`survives(S, Sc)`、`tolerates(S, n)` (`.over("level")` と `.fullyUp()` 付きも可)、`meetsRto(S, Sc)`、`meetsRpo(S, Sc)`、`resistsCompromise(T, n) from N` (`N` は起点のネットワークで、`.from` を省いた検査では `Internet`)、`property <Id>` のいずれかです。判定は `met`、`unmet`、`notdecided` のいずれかです。照合は既定の基底で `infracle verify` を実行して行います。`crates/infracle-cli/tests/samples.rs` が全サンプルで照合します。
+Separate entries with `; `. Each entry is `<check> <verdict>`. A check is one of: `slo <Service>`, `outages <Service>` (the verdict for `maxOutages`), `survives(S, Sc)`, `tolerates(S, n)` (with `.over("level")` and `.fullyUp()` also allowed), `meetsRto(S, Sc)`, `meetsRpo(S, Sc)`, `resistsCompromise(T, n) from N` (`N` is the origin network, and `Internet` for a check that omits `.from`), or `property <Id>`. A verdict is `met`, `unmet`, or `notdecided`. Checking runs `infracle verify` on the default basis. `crates/infracle-cli/tests/samples.rs` checks every sample.

@@ -10,8 +10,8 @@ subnets in 2 AZs, an internet gateway, one NAT gateway per AZ, an internet-facin
 instances (one per AZ) in a target group. Route 53 holds `app.example.jp` as a failover record
 pair: PRIMARY points at the Tokyo ALB, SECONDARY at the Osaka ALB. Each record has a health
 check on its ALB. RDS PostgreSQL runs in Tokyo, Multi-AZ. A cross-region read replica runs in
-Osaka (asynchronous replication). The app in Osaka reads the replica; writes need a manual
-promotion of the replica. Provider aliases `aws.primary` and `aws.standby`.
+Osaka (asynchronous replication). The app in Osaka reads the replica. Writes need a manual
+promotion of the replica. Provider aliases are `aws.primary` and `aws.standby`.
 
 ## Components and where they sit
 
@@ -29,13 +29,13 @@ promotion of the replica. Provider aliases `aws.primary` and `aws.standby`.
 
 - E8: Within each region, the target group is 1-of-2 instances across 2 zones.
 - E9: RDS in Tokyo is a failover pair (Multi-AZ), 1 of 2, synchronous, automatic.
-- E10: Across regions, the entry is a DNS failover: Route 53 sends traffic to Osaka when the
-  Tokyo health check fails. This is automatic for reads of the DNS name, after TTL and
+- E10: Across regions, the entry is a DNS failover. Route 53 sends traffic to Osaka when the
+  Tokyo health check fails. This is automatic for reads of the DNS name, after the TTL and
   health-check delay.
 - E11: The database across regions is NOT automatic. The replica is asynchronous (RPO > 0) and
-  read-only. Promotion is a manual step. Writes are down after a Tokyo region loss until an
+  read-only. Promotion is a manual step. After a Tokyo region loss, writes stay down until an
   operator promotes the replica (RTO = the operator's time).
-- E12: Each region's egress is per zone (one NAT per AZ). The loss of one zone does not stop
+- E12: Each region's egress is per zone (one NAT per AZ). Losing one zone does not stop
   egress from the other zone.
 
 ## Single points of failure
@@ -43,7 +43,7 @@ promotion of the replica. Provider aliases `aws.primary` and `aws.standby`.
 - E13: Route 53 (global) is a single point of failure for the entry.
 - E14: For writes, the Tokyo region is a single point of failure until promotion.
 - E15: The Osaka replica is a single instance in one zone. It is a single point of failure for
-  the Osaka side's database (only matters after Tokyo is lost).
+  the Osaka side's database (this matters only after Tokyo is lost).
 - E16: Each ALB is region-level. Losing one region's ALB fails over by DNS.
 
 ## Request paths

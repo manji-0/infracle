@@ -1,104 +1,104 @@
-# 複製のリング
+# Replica rings
 
 <!-- derived-from ../prototype/distributed/README.md -->
-<!-- constrained-by ./degraded.md#言語への追加 -->
+<!-- constrained-by ./degraded.md#additions-to-the-language -->
 <!-- constrained-by ./formal.md -->
 
-この文書は、データを R 個の複製に分けて持ち、Q 個に届けば読み書きできるロール (Loki と Cortex の ingester、store-gateway、Cassandra のようなリング) の書き方と意味を定めます。
+This document defines how to write a role that keeps data in R replicas and can read and write when Q of them are reachable (rings such as the Loki and Cortex ingesters, store-gateways, and Cassandra), and what it means.
 
-## 何が困っていたか
+## The problem
 
-Loki と Cortex の実験 ([prototype/distributed/README.md](../prototype/distributed/README.md)) では、複製のリングを素直に書くと、判定が実際より強く出ました。
+In the Loki and Cortex experiments ([prototype/distributed/README.md](../prototype/distributed/README.md)), writing a replica ring the plain way gave a verdict stronger than reality.
 
 ```text
-// 6 台の ingester。複製数 3、ゾーンを意識、書き込みのクォーラム 2
+// 6 ingesters, replication factor 3, zone-aware, write quorum 2
 const Ring: Role = { label: "ingesters", needs: 2 }
 ```
 
-`needs: 2` は「6 台のうち 2 台」です。実際には、1 つのストリームは 3 つのゾーンの 1 台ずつに複製を持ち、そのうち 2 台に書ければ成功です。別々のゾーンの 2 台を失うと、その 2 台に複製を持つストリームが書けません。素直な書き方は、これを `met` と出します。警告も出ません。
+`needs: 2` means "2 of the 6 machines". In reality, a stream keeps one replica on one machine in each of three zones, and a write succeeds if 2 of them accept it. If you lose two machines in different zones, streams with replicas on both of them cannot be written. The plain form reports `met` for this, with no warning.
 
-正しく出すには、ゾーンごとのロール、ゾーンの複製を表す論理の部品、それらを束ねるロールの 3 段が要りました。部品は実在せず、カットセットと図を汚します。
+To get it right, I needed three stages: a role per zone, a logical component for the zone's replica, and a role that bundles them. The components do not exist, and they clutter cut sets and diagrams.
 
-## 言語への追加
+## Language additions
 
-ロールに 2 つの項目を加えます。
+Two fields are added to a role.
 
-| 項目 | 値 | 意味 |
+| Field | Value | Meaning |
 |---|---|---|
-| `replicas` | 1 以上の整数 R | 1 つのデータ (ストリーム、系列、ブロック) を R 個のメンバーに複製する |
-| `spreadOver` | ドメインの階層名 (`"zone"`) | R 個の複製を、この階層の別々のドメインに置く (ゾーンを意識した複製) |
+| `replicas` | integer R, at least 1 | Replicate each piece of data (stream, series, block) to R members |
+| `spreadOver` | name of a domain level (`"zone"`) | Place the R replicas in different domains of this level (zone-aware replication) |
 
-`replicas` を書いたロールでは、`needs` と `degradedBelow` は、メンバーの数ではなく、1 つのデータの R 個の複製のうちの数を数えます。
+In a role with `replicas`, `needs` and `degradedBelow` count replicas among the R replicas of one piece of data, not members.
 
 ```text
 const Ring: Role = { label: "ingester ring", replicas: 3, needs: 2, spreadOver: "zone" }
 const Gateways: Role = { label: "store-gateway ring", replicas: 3, needs: 1, spreadOver: "zone" }
 ```
 
-- `needs: Q` は、どのデータも Q 個の複製が稼働していなければならないことです。
-- `degradedBelow: D` は、どのデータも D 個の複製が稼働していなければ `degraded` であることです。Q 以上 R 以下です。
+- `needs: Q` means that every piece of data must have Q replicas running.
+- `degradedBelow: D` means the role is `degraded` unless every piece of data has D replicas running. D is at least Q and at most R.
 
-## 稼働の条件
+## Up condition
 
-<!-- constrained-by #言語への追加 -->
+<!-- constrained-by #language-additions -->
 
-データは多く、メンバーのどの組み合わせにも、どれかのデータの複製が載っていると仮定します。データの数が少ない、または置き方を選べるリングでは、この仮定は判定を弱めます (悲観的になります)。
+Assume there is a lot of data, and every combination of members holds replicas of some piece of data. For a ring with little data, or one where you can choose placement, this assumption weakens the verdict (it is pessimistic).
 
-ロールが数える単位を次のように決めます。
+The unit that the role counts is defined as follows.
 
-- `spreadOver` があれば、メンバーをその階層のドメインごとにまとめたものが単位です。単位が稼働するのは、そのすべてのメンバーが稼働しているときです。ゾーンの 1 台が止まれば、そのゾーンに複製を持つデータの一部が欠けるからです。
-- `spreadOver` がなければ、メンバー 1 台が 1 単位です。
+- With `spreadOver`, a unit is the members grouped by domain at that level. A unit is up when all its members are up. If one machine in a zone stops, some data with a replica in that zone is missing.
+- Without `spreadOver`, each member is one unit.
 
-単位が `u` 個のとき、止まった単位が `R - Q` 個以下ならロールは稼働です。`R - Q + 1` 個の単位が止まると、その全部に複製を持つデータが Q 個に届きません。回路では、ロールは単位の `AtLeast { k: u - (R - Q), spare: D - Q }` です。単位は、メンバーの `And` か、メンバーそのものです。新しいゲートは要らず、Lean の定理 ([formal.md](./formal.md)) はそのまま成り立ちます。
+With `u` units, the role is up when at most `R - Q` units are down. If `R - Q + 1` units are down, data with replicas on all of them has fewer than Q replicas. In the circuit, the role is `AtLeast { k: u - (R - Q), spare: D - Q }` over the units. A unit is an `And` of members, or the member itself. No new gate is needed, and the Lean theorems ([formal.md](./formal.md)) still hold.
 
-`replicas` のないロールは、メンバー 1 台が 1 単位で、`k = needs` です。今までと同じです。
+A role without `replicas` has one member per unit and `k = needs`. This is the same as before.
 
-復旧の時刻 (`meetsRto`) も同じ単位で数えます。単位が稼働に戻る時刻はメンバーの最も遅い時刻で、ロールは k 番目に早く戻る単位の時刻に戻ります。
+The recovery time (`meetsRto`) is counted over the same units. A unit returns when its slowest member returns, and the role returns at the time of the k-th unit to return.
 
-## 検査
+## Checks
 
-| 形 | 診断 |
+| Form | Diagnostic |
 |---|---|
-| `needs` が `replicas` を超える | `RoleUnderfilled` |
-| 単位の数が `replicas` に満たない | `RoleUnderfilled` |
-| `degradedBelow` が `replicas` を超える | `DegradedBelowUnreachable` |
-| メンバーの配置から、`spreadOver` の階層のドメインを 1 つに決められない (`scope: "global"`、別々のゾーンへの配置) | `SpreadUnplaced` |
-| `spreadOver` の階層のドメインがモデルに 1 つもない (階層名の打ち間違い)。メンバーごとではなく、ロールに 1 つ | `SpreadUnplaced` |
-| `replicas` のない `spreadOver` | `InvalidClause` |
-| `mode: "failover"` と `replicas` | `InvalidClause` |
-| `replicas` と、`"sync"` でない `replication` | `InvalidClause` |
+| `needs` exceeds `replicas` | `RoleUnderfilled` |
+| The number of units is less than `replicas` | `RoleUnderfilled` |
+| `degradedBelow` exceeds `replicas` | `DegradedBelowUnreachable` |
+| Member placement does not give a single domain at the `spreadOver` level (`scope: "global"`, placement in different zones) | `SpreadUnplaced` |
+| No domain at the `spreadOver` level exists in the model (a typo in the level name). One per role, not per member | `SpreadUnplaced` |
+| `spreadOver` without `replicas` | `InvalidClause` |
+| `mode: "failover"` with `replicas` | `InvalidClause` |
+| `replicas` with a `replication` other than `"sync"` | `InvalidClause` |
 
-## データの損失
+## Data loss
 
-<!-- constrained-by #稼働の条件 -->
-<!-- constrained-by ./rpo.md#損失の計算 -->
+<!-- constrained-by #up-condition -->
+<!-- constrained-by ./rpo.md#computing-the-loss -->
 
-`replication: "sync"` を書いたリングは、データを持ちます。意味は「確認を返した書き込みは、少なくとも `needs` 個の複製に載っている」です。Loki と Cortex の書き込みは、R 個のうち Q 個に届けば成功を返すので、確認された書き込みが載っているのは Q 個だけのことがあります。フェイルオーバーのロールの `sync` (すべてのスタンバイに載る) より弱い約束です。`async` と `none` は書けません。
+A ring with `replication: "sync"` holds data. It means: "a write that was acknowledged is in at least `needs` replicas". A Loki or Cortex write succeeds when Q of the R replicas accept it, so an acknowledged write may be in only Q replicas. This is a weaker promise than `sync` on a failover role (in all standbys). `async` and `none` cannot be written.
 
 ```text
 const Ring: Role = { label: "ingester ring", replicas: 3, needs: 2, spreadOver: "zone", replication: "sync" }
 const Bucket: S3Standard = { label: "chunks", in: Tokyo, backupInterval: 2h, backsUp: Ring }
 ```
 
-シナリオの `destroys` が、単位のメンバーのデータを 1 つでも失わせたとき、その単位はデータを失ったと数えます。データは多く、どの単位の組にも、確認された複製がちょうどそこにある書き込みがあると仮定します ([稼働の条件](#稼働の条件)と同じ仮定です)。
+When a scenario's `destroys` makes any member of a unit lose data, that unit counts as having lost data. Assume there is a lot of data, and for every set of units there is an acknowledged write whose replicas are exactly there (the same assumption as in [Up condition](#up-condition)).
 
-| 条件 | 損失 |
+| Condition | Loss |
 |---|---|
-| データを失った単位が `needs` 個未満 | 0。どの書き込みにも複製が残る |
-| データを失った単位が `needs` 個以上。失われていない `backsUp` のコンポーネントがある | その `backupInterval` のうち最小 |
-| データを失った単位が `needs` 個以上。バックアップもない | 上限なし |
+| Fewer than `needs` units lost data | 0. Every write keeps a replica |
+| At least `needs` units lost data. A `backsUp` component has not lost its data | The smallest `backupInterval` among them |
+| At least `needs` units lost data. There is no backup | Unbounded |
 
-- `backsUp` は、Loki の S3 への書き出し (チャンクの書き出し、`max_chunk_age`) のような、リングの外にデータを移す仕組みに書きます。`backupInterval` は、まだ書き出していないデータの古さの上限です。
-- 破損 (`corrupts`) は、ほかのロールと同じく [corruption.md](./corruption.md#損失の計算) の規則で決めます。
+- Write `backsUp` for a mechanism that moves data out of the ring, such as Loki's flush to S3 (chunk flush, `max_chunk_age`). `backupInterval` is the upper bound on the age of data not yet flushed.
+- Corruption (`corrupts`) follows the rules in [corruption.md](./corruption.md#computing-the-loss), as for other roles.
 
-**復旧の時刻。** データを失ったリングは、バックアップからの復元を待ちません。書き出し済みのデータはバックアップの場所から読まれ、リングはメンバーが戻れば、失った書き込みなしで動きます。`meetsRto` は、メンバーの修理だけを数えます。破損したリングは、ほかのロールと同じく止まって復元を待ちます。
+**Recovery time.** A ring that lost data does not wait for restore from backup. Flushed data is read from the backup location, and the ring runs without the lost writes once its members return. `meetsRto` counts only member repair. A corrupted ring stops and waits for restore, as other roles do.
 
-**リングが数えるのは、書き出し前の書き込みだけです。** 書き出し済みのデータは、バックアップの側のデータです。バックアップを失うと、リングの損失は 0 のままで、書き出し済みのデータの損失はどこにも出ません。それを見るには、バックアップのコンポーネントにデータのロール (`needs: 1, replication: "none"`) を果たさせ、そのデータを読むサービスに `rpo` を書きます (`samples/replicas/ring-rpo.infra` の `Chunks` と `History`)。
+**The ring counts only writes before the flush.** Flushed data is the backup's data. If the backup is lost, the ring's loss stays 0, and the loss of flushed data appears nowhere. To see it, make the backup component fill a data role (`needs: 1, replication: "none"`), and write `rpo` on the service that reads that data (`Chunks` and `History` in `samples/replicas/ring-rpo.infra`).
 
-**確かめたこと。** Loki と Cortex の実験の期待を、`prototype/distributed/*/probe-rpo-replicas.infra` で再現しました。`expected.md` のデータ損失の表の 8 行 (Loki 4、Cortex 4) は、1 ゾーンの喪失が 0、2 ゾーンの喪失が書き出しの間隔、リージョンが上限なし、ディスクを残す停止が 0 です。Loki ではさらに 2 つを試しました。別ゾーンの 2 台のディスクの喪失は書き出しの間隔で、`expected.md` の引用 (「2 台は失えない」) から導いた期待です。同じゾーンの 2 台は 0 で、検査のあとに足した期待です。`samples/replicas/ring-rpo.infra` が判定を固定します。`crates/infracle-core/tests/rpo.rs` は、乱数のリングの損失を、複製の置き方と確認の組をすべて数え上げた値と照らします。
+**What was checked.** I reproduced the expectations from the Loki and Cortex experiments with `prototype/distributed/*/probe-rpo-replicas.infra`. The 8 rows of the data-loss table in `expected.md` (4 for Loki, 4 for Cortex) are: losing one zone gives 0, losing two zones gives the flush interval, losing the region gives unbounded, and a stop that leaves the disks gives 0. For Loki I tried two more cases. Losing the disks of two machines in different zones gives the flush interval, an expectation derived from a quote in `expected.md` ("you cannot lose two machines"). Two machines in the same zone give 0, an expectation I added after the check. `samples/replicas/ring-rpo.infra` fixes the verdicts. `crates/infracle-core/tests/rpo.rs` compares the loss of random rings with the value from enumerating every combination of replica placement and acknowledgment.
 
-## 残る限界
+## Remaining limits
 
-- 素直な `needs: 2` の書き方は、今も警告なしに強い判定を出します。直ったのは、正しく書ける形ができたことです。
-- バックアップを失っても、リングの損失は 0 です。書き出し済みのデータは、バックアップのロールとして別に書きます ([データの損失](#データの損失))。
-- 書き込みの確認がクォーラムより少ない複製で返る構成 (Cassandra で書き込み `ONE`、読み出し `QUORUM`) は、`needs` を読み出しのクォーラムに書くと、損失が実際より小さく出ます。データの損失を見るなら、`needs` を書き込みの確認の数にします。
+- The plain `needs: 2` form still gives a strong verdict with no warning. What is fixed is that a correct form now exists.
+- Losing the backup leaves the ring's loss at 0. Write flushed data separately as a backup role ([Data loss](#data-loss)).
+- When a write is acknowledged by fewer replicas than the quorum (Cassandra with write `ONE` and read `QUORUM`), writing `needs` as the read quorum makes the loss come out smaller than reality. To see data loss, set `needs` to the number of write acknowledgments.
