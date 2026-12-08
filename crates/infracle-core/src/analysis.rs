@@ -62,6 +62,9 @@ pub enum NotDecided {
         /// The recovery time from `mttr`, when every event it needs has one.
         mean: Option<Ratio>,
     },
+    /// A price is missing: a component or link without `monthlyCost`, or a service without
+    /// `downtimeCost`. The names are the parts first, then the services.
+    CostMissing(Vec<String>),
     /// The calculation was given up: the language server's deadline passed, or its result was
     /// no longer wanted. The CLI never stops.
     Stopped,
@@ -135,6 +138,43 @@ pub struct AvailReport {
 
 /// Hours in the year that outage frequencies are counted over (docs/outage.md).
 pub const HOURS_PER_YEAR: u32 = 8760;
+
+/// Hours in the month that `infracle cost` prices downtime over (docs/cost.md).
+pub const HOURS_PER_MONTH: u32 = HOURS_PER_YEAR / 12;
+
+/// `(1 - availability) + failover term`: the share of time the service is down, as the `slo`
+/// line and `cost` read it. Not decided for the reason of whichever figure is missing,
+/// availability first.
+pub fn unavailability(
+    availability: &Result<Ratio, NotDecided>,
+    failover_term: &Result<Ratio, NotDecided>,
+) -> Result<Ratio, NotDecided> {
+    match (availability, failover_term) {
+        (Err(reason), _) | (_, Err(reason)) => Err(reason.clone()),
+        (Ok(a), Ok(fo)) => Ok((Ratio::one() - a) + fo),
+    }
+}
+
+/// The monthly cost of downtime of one service.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Downtime {
+    pub unavailability: Ratio,
+    /// `downtimeCost`, per hour down.
+    pub per_hour: Ratio,
+    /// `unavailability * HOURS_PER_MONTH * per_hour`.
+    pub per_month: Ratio,
+}
+
+#[derive(Debug)]
+pub struct CostReport {
+    /// The sum of every price, when no component or link lacks one.
+    pub infrastructure: Result<Ratio, NotDecided>,
+    /// The priced parts, highest price first, then by name.
+    pub parts: Vec<(String, Ratio)>,
+    /// One entry per service, in model order.
+    pub services: Vec<(ServiceId, Result<Downtime, NotDecided>)>,
+    pub total: Result<Ratio, NotDecided>,
+}
 
 /// How often and how long the service stops, from the failure rates of its events. All
 /// figures are exact; frequencies are per hour.
@@ -665,15 +705,10 @@ impl<'m> Analysis<'m> {
                 .window_hours
                 .clone()
                 .unwrap_or_else(|| Ratio::from_integer(720.into()));
-            let (unavailability, verdict) = match (&availability, &failover_term) {
-                (Err(reason), _) | (_, Err(reason)) => (
-                    None,
-                    Verdict::NotDecided {
-                        reason: reason.clone(),
-                    },
-                ),
-                (Ok(a), Ok(fo)) => {
-                    let u = (Ratio::one() - a) + fo;
+            let unavailability = unavailability(&availability, &failover_term);
+            let (unavailability, verdict) = match unavailability {
+                Err(reason) => (None, Verdict::NotDecided { reason }),
+                Ok(u) => {
                     let verdict = if u <= Ratio::one() - &target {
                         Verdict::Met
                     } else {
@@ -701,6 +736,75 @@ impl<'m> Analysis<'m> {
             full,
             slo,
             outages,
+        }
+    }
+
+    /// What the parts cost per month and what downtime costs, from `monthlyCost` and
+    /// `downtimeCost` (docs/cost.md).
+    pub fn cost(&self) -> CostReport {
+        let m = self.model;
+        let mut parts = Vec::new();
+        let mut missing: Vec<String> = Vec::new();
+        let priced = m
+            .components
+            .iter()
+            .map(|c| (&c.name, &c.monthly_cost, true))
+            .chain(m.links.iter().map(|l| (&l.name, &l.monthly_cost, true)))
+            // A network without a price is not counted.
+            .chain(m.networks.iter().map(|n| (&n.name, &n.monthly_cost, false)));
+        for (name, price, required) in priced {
+            match price {
+                Some(p) => parts.push((name.clone(), p.clone())),
+                None if required => missing.push(name.clone()),
+                None => {}
+            }
+        }
+        parts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let priced_sum = parts.iter().map(|(_, p)| p).sum::<Ratio>();
+        let infrastructure = if missing.is_empty() {
+            Ok(priced_sum.clone())
+        } else {
+            Err(NotDecided::CostMissing(missing.clone()))
+        };
+        let services: Vec<_> = m
+            .service_ids()
+            .map(|s| {
+                let Some(per_hour) = m.service(s).downtime_cost.clone() else {
+                    missing.push(m.service(s).name.clone());
+                    return (
+                        s,
+                        Err(NotDecided::CostMissing(vec![m.service(s).name.clone()])),
+                    );
+                };
+                let unavailability = unavailability(
+                    &self.exact(Node::Service(s), Mode::Core),
+                    &self.failover_term(s),
+                );
+                let downtime = unavailability.map(|unavailability| Downtime {
+                    per_month: &unavailability
+                        * Ratio::from_integer(HOURS_PER_MONTH.into())
+                        * &per_hour,
+                    unavailability,
+                    per_hour,
+                });
+                (s, downtime)
+            })
+            .collect();
+        let total = if !missing.is_empty() {
+            Err(NotDecided::CostMissing(missing))
+        } else {
+            services
+                .iter()
+                .try_fold(priced_sum, |total, (_, d)| match d {
+                    Ok(d) => Ok(total + &d.per_month),
+                    Err(e) => Err(e.clone()),
+                })
+        };
+        CostReport {
+            infrastructure,
+            parts,
+            services,
+            total,
         }
     }
 

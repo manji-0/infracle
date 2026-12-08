@@ -55,6 +55,23 @@ impl Resolver {
         parsed
     }
 
+    /// A number of 0 or more, such as 120 or 0.5.
+    pub(super) fn amount(&mut self, c: &Fields, name: &str) -> Option<Ratio> {
+        let slot = c.get(name)?;
+        let parsed = match &slot.value.kind {
+            ValueKind::Num(text) => parse_decimal(text),
+            _ => None,
+        };
+        if parsed.is_none() {
+            self.err(
+                Code::InvalidClause,
+                slot.value.span,
+                format!("`{name}` takes a number of 0 or more, such as 120 or 0.5"),
+            );
+        }
+        parsed
+    }
+
     pub(super) fn hours(&mut self, c: &Fields, name: &str, nonzero: bool) -> Option<Ratio> {
         let slot = c.get(name)?;
         let parsed = match &slot.value.kind {

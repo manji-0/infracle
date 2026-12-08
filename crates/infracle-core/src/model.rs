@@ -146,6 +146,8 @@ pub struct Component {
     /// How long a backup this component stores is kept at least (`retention`,
     /// docs/corruption.md).
     pub retention_hours: Option<Ratio>,
+    /// The price per month (`monthlyCost`, docs/cost.md).
+    pub monthly_cost: Option<Ratio>,
     /// The host name or IP address the component stands for (`address`, docs/cloudflare.md):
     /// an origin outside the state. Only `drift` reads it.
     pub address: Option<String>,
@@ -320,6 +322,8 @@ pub struct Service {
     pub rpo_hours: Option<Ratio>,
     /// The most outages per year the service may have (`maxOutages`, docs/outage.md).
     pub max_outages: Option<Ratio>,
+    /// What an hour of the service being down costs (`downtimeCost`, docs/cost.md).
+    pub downtime_cost: Option<Ratio>,
     pub requires: Vec<Dep>,
 }
 
@@ -412,6 +416,8 @@ pub struct Network {
     /// The destination CIDR the network stands for (`cidr`, docs/terraform.md). Only `drift`
     /// reads it.
     pub cidr: Option<String>,
+    /// The price per month (`monthlyCost`, docs/cost.md).
+    pub monthly_cost: Option<Ratio>,
     pub terraform: Option<TerraformRef>,
 }
 
@@ -435,6 +441,8 @@ pub struct Link {
     pub placed: Vec<DomainId>,
     /// The two ends. `None` when `between` was missing or wrong, which is an error.
     pub between: Option<(NetworkId, NetworkId)>,
+    /// The price per month (`monthlyCost`, docs/cost.md).
+    pub monthly_cost: Option<Ratio>,
     pub terraform: Option<TerraformRef>,
 }
 

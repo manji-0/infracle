@@ -22,10 +22,10 @@ pub mod terraform;
 pub mod types;
 
 pub use analysis::{
-    Absorbed, Analysis, AssertionReport, AvailReport, BlastRadius, BlastRow, Bounds,
-    Counterexample, Importance, ImportanceReport, ImportanceRow, Level, LossReport, NotDecided,
-    ObjectiveReport, OutageFigures, OutageReport, Precision, Reads, RecoveryReport, SloReport,
-    Verdict, HOURS_PER_YEAR,
+    Absorbed, Analysis, AssertionReport, AvailReport, BlastRadius, BlastRow, Bounds, CostReport,
+    Counterexample, Downtime, Importance, ImportanceReport, ImportanceRow, Level, LossReport,
+    NotDecided, ObjectiveReport, OutageFigures, OutageReport, Precision, Reads, RecoveryReport,
+    SloReport, Verdict, HOURS_PER_MONTH, HOURS_PER_YEAR,
 };
 pub use check::Checked;
 pub use circuit::Basis;

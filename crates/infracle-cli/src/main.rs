@@ -1,3 +1,4 @@
+mod cost;
 mod diagram;
 mod load;
 mod terraform;
@@ -53,6 +54,19 @@ enum Command {
         /// What to draw.
         #[arg(long, value_enum, default_value_t = ViewArg::Placement)]
         view: ViewArg,
+    },
+    /// The monthly price of the parts plus the expected cost of downtime, of each model and
+    /// side by side.
+    Cost {
+        /// Models: a `.infra` file, or a directory whose `.infra` files form one model.
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Which figures feed the calculation.
+        #[arg(long, value_enum, default_value_t = BasisArg::Estimate)]
+        basis: BasisArg,
+        /// Node cap of the BDD. A calculation that needs more is not decided.
+        #[arg(long, default_value_t = Bounds::default().bdd_nodes)]
+        bdd_nodes: usize,
     },
     /// Write a skeleton model from the state of another tool.
     Import {
@@ -171,6 +185,11 @@ fn main() -> ExitCode {
             };
             return terraform::import(&state, to);
         }
+        Command::Cost {
+            paths,
+            basis,
+            bdd_nodes,
+        } => return cost::run(&paths, basis, bdd_nodes),
         Command::Drift { model, state } => return terraform::drift(&model, &state),
         Command::Diagram { model, view } => {
             return diagram::run(
@@ -199,6 +218,7 @@ fn main() -> ExitCode {
         Command::Presets { .. }
         | Command::Lsp
         | Command::Import { .. }
+        | Command::Cost { .. }
         | Command::Drift { .. }
         | Command::Diagram { .. } => unreachable!(),
     };

@@ -27,6 +27,7 @@ pub enum Mode {
     Verify,
     Paths,
     Compromise,
+    Cost,
 }
 
 pub fn bounds_line(
@@ -44,6 +45,14 @@ pub fn bounds_line(
     }
     if mode == Mode::Check {
         return "bounds: static checks only; no numeric bound applies\n".to_string();
+    }
+    if mode == Mode::Cost {
+        return format!(
+            "bounds: exact availability by ROBDD (node cap {}); basis {}; failover term first order; a month is {} h\n",
+            b.bdd_nodes,
+            basis.name(),
+            crate::HOURS_PER_MONTH
+        );
     }
     if mode == Mode::Paths {
         return format!(
@@ -294,6 +303,7 @@ pub fn reason(model: &Model, r: &NotDecided) -> String {
         NotDecided::RateMissing(events) => format!("RateMissing: {}", names(model, events)),
         NotDecided::NoRatesUnderSla => "NoRatesUnderSla".to_string(),
         NotDecided::BddCapExceeded { cap } => format!("BDD node cap {cap} exceeded"),
+        NotDecided::CostMissing(names) => format!("CostMissing: {}", names.join(", ")),
         NotDecided::NoDataRole => "NoDataRole".to_string(),
         NotDecided::Stopped => "Stopped: given up at the deadline or on a cancel".to_string(),
         NotDecided::RepairUnbounded { events, mean } => {
@@ -1073,6 +1083,150 @@ pub fn presets(presets: &[crate::presets::Preset]) -> String {
             write!(out, "  asOf = \"{as_of}\"").unwrap();
         }
         out.push('\n');
+    }
+    out
+}
+
+/// The three figures of one model in the `compare` table of `infracle cost`, as text.
+pub struct CostSummary {
+    infrastructure: String,
+    downtime: String,
+    total: String,
+    undecided: bool,
+}
+
+fn money(x: &Ratio) -> String {
+    fixed(x, 2)
+}
+
+/// The text of a cost figure that may not be decided.
+fn money_or_reason(model: &Model, r: &Result<Ratio, NotDecided>) -> String {
+    figure(model, r, money)
+}
+
+/// What `infracle cost` prints for one model: the priced parts, the downtime of each service
+/// and the total. The columns are as wide as the widest entry, and amounts line up on the right.
+pub fn cost(a: &Analysis, out: &mut String) -> CostSummary {
+    let model = a.model;
+    let r = a.cost();
+    // (indent, label, amount or reason, what follows an amount)
+    let mut rows: Vec<(usize, String, Result<String, String>, String)> = Vec::new();
+    let amount = |x: &Result<Ratio, NotDecided>| match x {
+        Ok(x) => Ok(money(x)),
+        Err(why) => Err(money_or_reason(model, &Err(why.clone()))),
+    };
+    rows.push((
+        0,
+        "infrastructure:".into(),
+        amount(&r.infrastructure),
+        " per month".into(),
+    ));
+    for (name, price) in &r.parts {
+        rows.push((2, name.clone(), Ok(money(price)), String::new()));
+    }
+    let mut downtime = Ok(Ratio::zero());
+    for (s, d) in &r.services {
+        let label = format!("downtime {}:", model.service(*s).name);
+        match d {
+            Ok(d) => {
+                let detail = format!(
+                    " per month  (unavailability {}, {} per hour)",
+                    percent(&d.unavailability),
+                    money(&d.per_hour)
+                );
+                rows.push((0, label, Ok(money(&d.per_month)), detail));
+                downtime = downtime.map(|t| t + &d.per_month);
+            }
+            Err(why) => {
+                rows.push((0, label, amount(&Err(why.clone())), String::new()));
+                downtime = Err(why.clone());
+            }
+        }
+    }
+    rows.push((0, "total:".into(), amount(&r.total), " per month".into()));
+    let label_width = rows
+        .iter()
+        .map(|(i, l, ..)| i + display_width(l))
+        .max()
+        .unwrap_or(0);
+    let value_width = rows
+        .iter()
+        .filter_map(|(_, _, v, _)| v.as_ref().ok().map(|v| v.len()))
+        .max()
+        .unwrap_or(0);
+    for (indent, label, value, tail) in rows {
+        let label = pad(&format!("{}{label}", " ".repeat(indent)), label_width);
+        match value {
+            Ok(v) => writeln!(out, "  {label} {v:>value_width$}{tail}").unwrap(),
+            Err(why) => writeln!(out, "  {label} {why}").unwrap(),
+        }
+    }
+    CostSummary {
+        undecided: r.infrastructure.is_err() || downtime.is_err() || r.total.is_err(),
+        infrastructure: money_or_reason_short(&r.infrastructure),
+        downtime: money_or_reason_short(&downtime),
+        total: money_or_reason_short(&r.total),
+    }
+}
+
+/// A figure for the `compare` table: the amount, or `not decided` without the reason.
+fn money_or_reason_short(r: &Result<Ratio, NotDecided>) -> String {
+    r.as_ref().map_or("not decided".to_string(), money)
+}
+
+impl CostSummary {
+    /// Whether a figure of the model is not decided.
+    pub fn undecided(&self) -> bool {
+        self.undecided
+    }
+}
+
+/// The `compare` table of `infracle cost`: one row per model in the order given; `None` is a
+/// model with an error.
+pub fn cost_compare(rows: &[(String, Option<CostSummary>)]) -> String {
+    let cells: Vec<[String; 3]> = rows
+        .iter()
+        .map(|(_, s)| match s {
+            Some(s) => [
+                s.infrastructure.clone(),
+                s.downtime.clone(),
+                s.total.clone(),
+            ],
+            None => ["error".into(), "error".into(), "error".into()],
+        })
+        .collect();
+    let path_width = rows
+        .iter()
+        .map(|(p, _)| display_width(p))
+        .max()
+        .unwrap_or(0)
+        .max("compare".len());
+    let heads = ["infrastructure", "downtime", "total"];
+    let widths: Vec<usize> = (0..3)
+        .map(|i| {
+            cells
+                .iter()
+                .map(|c| c[i].len())
+                .max()
+                .unwrap_or(0)
+                .max(heads[i].len())
+        })
+        .collect();
+    let line = |first: &str, c: [&str; 3]| {
+        format!(
+            "{}  {:>w0$}  {:>w1$}  {:>w2$}\n",
+            pad(first, path_width),
+            c[0],
+            c[1],
+            c[2],
+            w0 = widths[0],
+            w1 = widths[1],
+            w2 = widths[2]
+        )
+    };
+    let mut out = line("compare", heads);
+    for ((path, _), c) in rows.iter().zip(&cells) {
+        out.push_str(&line(path, [&c[0], &c[1], &c[2]]));
     }
     out
 }

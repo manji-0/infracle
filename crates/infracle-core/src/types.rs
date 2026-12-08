@@ -100,6 +100,8 @@ pub enum Shape {
     Percent,
     /// A number of at least 1, or above 0.
     Number,
+    /// A number of 0 or more, decimals allowed.
+    Amount,
     Duration,
     Flag,
     /// Names of declarations of these roots. A name may be wrapped in `word(...)`.
@@ -118,7 +120,7 @@ impl Shape {
     pub fn kind(self) -> Option<Kind> {
         match self {
             Shape::Text | Shape::Words(_) => Some(Kind::String),
-            Shape::Percent | Shape::Number => Some(Kind::Number),
+            Shape::Percent | Shape::Number | Shape::Amount => Some(Kind::Number),
             Shape::Duration => Some(Kind::Duration),
             Shape::Flag => Some(Kind::Boolean),
             Shape::Relation { .. } | Shape::Form | Shape::Routes => None,
@@ -214,6 +216,7 @@ const COMPONENT: &[FieldSpec] = &[
     field("backupInterval", Shape::Duration),
     field("maxRestore", Shape::Duration),
     field("retention", Shape::Duration),
+    field("monthlyCost", Shape::Amount),
     relation("in", &[Root::Domain], None),
     relation("fulfils", &[Root::Role], Some("primary")),
     relation("requires", &[Root::Role, Root::Flow], Some("soft")),
@@ -256,6 +259,7 @@ const SERVICE: &[FieldSpec] = &[
     field("rto", Shape::Duration),
     field("rpo", Shape::Duration),
     field("maxOutages", Shape::Number),
+    field("downtimeCost", Shape::Amount),
     relation("requires", &[Root::Role, Root::Flow], Some("soft")),
 ];
 
@@ -286,6 +290,7 @@ const NETWORK: &[FieldSpec] = &[
     field("mtbf", Shape::Duration),
     field("mttr", Shape::Duration),
     field("maxRepair", Shape::Duration),
+    field("monthlyCost", Shape::Amount),
     relation("in", &[Root::Domain], None),
     relation("partOf", &[Root::Network], None),
     field("routes", Shape::Routes),
@@ -302,6 +307,7 @@ const LINK: &[FieldSpec] = &[
     field("mtbf", Shape::Duration),
     field("mttr", Shape::Duration),
     field("maxRepair", Shape::Duration),
+    field("monthlyCost", Shape::Amount),
     relation("in", &[Root::Domain], None),
     FieldSpec {
         required: true,

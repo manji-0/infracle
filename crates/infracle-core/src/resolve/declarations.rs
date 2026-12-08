@@ -291,6 +291,7 @@ impl Resolver {
                     backup_interval_hours: self.hours(c, "backupInterval", false),
                     max_restore_hours: self.hours(c, "maxRestore", false),
                     retention_hours: self.hours(c, "retention", false),
+                    monthly_cost: self.amount(c, "monthlyCost"),
                     address: self.word(c, "address", None),
                     terraform: self.terraform(c, &name),
                     guarded_by: Vec::new(),
@@ -375,6 +376,7 @@ impl Resolver {
                     rto_hours: self.hours(c, "rto", false),
                     rpo_hours: self.hours(c, "rpo", false),
                     max_outages: self.positive(c, "maxOutages"),
+                    downtime_cost: self.amount(c, "downtimeCost"),
                     requires: Vec::new(),
                 };
                 self.model.services.push(service);
@@ -410,6 +412,7 @@ impl Resolver {
                     part_of: None,
                     routes: Vec::new(),
                     cidr: self.word(c, "cidr", None),
+                    monthly_cost: self.amount(c, "monthlyCost"),
                     terraform: self.terraform(c, &name),
                 };
                 self.model.networks.push(network);
@@ -422,6 +425,7 @@ impl Resolver {
                     span,
                     ty: self.word(c, "type", None),
                     figures: self.figures(c, true),
+                    monthly_cost: self.amount(c, "monthlyCost"),
                     placed: Vec::new(),
                     between: None,
                     terraform: self.terraform(c, &name),

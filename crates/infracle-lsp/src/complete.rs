@@ -370,6 +370,7 @@ fn shape_detail(shape: Shape) -> String {
             .join(" | "),
         Shape::Percent => "percentage, 0 to 100".into(),
         Shape::Number => "number".into(),
+        Shape::Amount => "number, 0 or more".into(),
         Shape::Duration => "Duration".into(),
         Shape::Flag => "true | false".into(),
         Shape::Relation { to, .. } => to.iter().map(|r| r.word()).collect::<Vec<_>>().join(" | "),
