@@ -42,6 +42,16 @@ pub enum Rule {
     },
     /// The role is corrupted and no backup outlives detection.
     NoUsableBackup,
+    /// A role with `replicas` lost data on `lost` units, fewer than the `needs` copies a write
+    /// is acknowledged on: every write keeps a copy (docs/replicas.md).
+    QuorumKept { lost: usize },
+    /// A role with `replicas` lost data on `lost` units, at least `needs`: some write had all its
+    /// acknowledged copies there. A backup keeps what is older than its interval; `None` when
+    /// none remains.
+    QuorumLost {
+        lost: usize,
+        backup: Option<ComponentId>,
+    },
 }
 
 /// The loss of one role, and the row that set it.
@@ -127,6 +137,16 @@ pub fn data_members(role: &Role) -> Vec<ComponentId> {
     }
 }
 
+/// How many units of role `r` (`Model::quorum`) hold a member whose data is destroyed.
+pub fn lost_units(model: &Model, r: RoleId, destroyed: &HashSet<ComponentId>) -> usize {
+    model
+        .quorum(r)
+        .units
+        .iter()
+        .filter(|unit| unit.iter().any(|c| destroyed.contains(c)))
+        .count()
+}
+
 /// The events that are stopped at time 0 in `scenario`, for the checks that read a stopped
 /// set (`survives`, `VacuousScenario`): its `fails`, and every member of each corrupted role.
 /// They stop when corruption is noticed and wait for the restore, as `meetsRto` has them do;
@@ -210,6 +230,18 @@ fn role_rule(
         };
     }
     let role = model.role(r);
+    // A ring has no primary: it loses a write when every copy acknowledged went.
+    if role.replicas.is_some() {
+        let lost = lost_units(model, r, destroyed);
+        return if lost < role.needs as usize {
+            Rule::QuorumKept { lost }
+        } else {
+            Rule::QuorumLost {
+                lost,
+                backup: newest_backup(model, r, destroyed, None).map(|(_, b)| b),
+            }
+        };
+    }
     let primary = primary_of(role);
     let stopped = recover_node(model, Node::Component(primary), &|b| {
         if fails.contains(&b) {
@@ -249,7 +281,14 @@ impl Rule {
                 .expect("a restore names a component with a backup interval")
         };
         match self {
-            Rule::PrimaryUp | Rule::WaitForPrimary => Loss::Bounded(Ratio::zero()),
+            Rule::PrimaryUp | Rule::WaitForPrimary | Rule::QuorumKept { .. } => {
+                Loss::Bounded(Ratio::zero())
+            }
+            Rule::QuorumLost {
+                backup: Some(backup),
+                ..
+            } => Loss::Bounded(interval(backup)),
+            Rule::QuorumLost { backup: None, .. } => Loss::Unbounded,
             Rule::Promote { replication, .. } => match replication {
                 Replication::Async { max_lag } => Loss::Bounded(max_lag.clone()),
                 _ => Loss::Bounded(Ratio::zero()),

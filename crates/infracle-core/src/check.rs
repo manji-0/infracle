@@ -378,8 +378,8 @@ fn replicas_fit(model: &Model, r: RoleId, replicas: &Replicas) -> Vec<Diagnostic
     out
 }
 
-/// `replication` copies between members, so it needs a failover role or a single member, and
-/// a single member has nothing to copy to.
+/// `replication` copies between members, so it needs a failover role, a role with `replicas`
+/// (docs/replicas.md), or a single member, and a single member has nothing to copy to.
 /// `degradedBelow` counts what `needs` counts, members or copies: under `needs` the role would
 /// be degraded while it still serves, and over the member or replica count it could never be
 /// `up`.
@@ -422,7 +422,12 @@ fn degraded_below(role: &Role) -> Option<Diagnostic> {
 fn replication(role: &Role) -> Option<Diagnostic> {
     let clause = role.replication.as_ref()?;
     let single = role.members.len() == 1;
-    let problem = if !role.failover && !single {
+    let problem = if role.replicas.is_some() {
+        if clause.mode == Replication::Sync {
+            return None;
+        }
+        "a role with `replicas` acknowledges a write on `needs` copies; only `replication sync` fits"
+    } else if !role.failover && !single {
         "`replication` applies to a role with mode failover or a single member"
     } else if single && clause.mode != Replication::None {
         "a role with a single member has no one to replicate to; only `replication none` fits"

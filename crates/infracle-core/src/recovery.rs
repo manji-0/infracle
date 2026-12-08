@@ -167,9 +167,13 @@ impl<'a> Solver<'a> {
                 .map(RoleId)
                 .filter(|&r| {
                     let role = model.role(r);
+                    // A ring that lost writes does not restore them: what was backed up is
+                    // read where it is, and the ring serves again once its members are back
+                    // (docs/replicas.md). A corrupted one does, as any role.
                     role.replication.is_some()
                         && (rs.corruption.is_some_and(|c| c.detection_of(r).is_some())
-                            || data_members(role).iter().all(|c| rs.destroyed.contains(c)))
+                            || (role.replicas.is_none()
+                                && data_members(role).iter().all(|c| rs.destroyed.contains(c))))
                 })
                 .collect()
         });

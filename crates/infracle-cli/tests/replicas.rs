@@ -151,7 +151,7 @@ fn a_member_outside_the_spread_level_is_refused() {
 }
 
 #[test]
-fn spread_over_needs_replicas_and_replicas_refuses_failover_and_replication() {
+fn spread_over_needs_replicas_and_a_ring_takes_no_failover_and_only_sync_replication() {
     let out = check_edited(ROW_STORE, "needs: 2, spreadOver: \"zone\" }");
     assert!(
         out.contains("error[InvalidClause]: `spreadOver` applies to a role with `replicas`"),
@@ -165,15 +165,20 @@ fn spread_over_needs_replicas_and_replicas_refuses_failover_and_replication() {
         out.contains("error[InvalidClause]: `replicas` does not go with `mode`"),
         "{out}"
     );
-    // The check every role of several members has: one error, not two.
+    // A ring holds data only as `sync`: a write is on `needs` copies when acknowledged.
+    for mode in [
+        "replication: \"async\", maxLag: 5s",
+        "replication: \"none\"",
+    ] {
+        let out = check_edited(ROW_STORE, &format!("replicas: 3, needs: 2, {mode} }}"));
+        assert_eq!(out.matches("error[").count(), 1, "{out}");
+        assert!(
+            out.contains("error[InvalidClause]: role `Nodes`: a role with `replicas` acknowledges a write on `needs` copies; only `replication sync` fits"),
+            "{out}"
+        );
+    }
     let out = check_edited(ROW_STORE, "replicas: 3, needs: 2, replication: \"sync\" }");
-    assert_eq!(out.matches("error[").count(), 1, "{out}");
-    assert!(
-        out.contains(
-            "role `Nodes`: `replication` applies to a role with mode failover or a single member"
-        ),
-        "{out}"
-    );
+    assert!(!out.contains("error["), "{out}");
 }
 
 #[test]
@@ -187,4 +192,20 @@ fn the_placement_view_says_how_many_copies_a_ring_needs() {
     .stdout;
     assert!(out.contains("2 of 3 replicas, one per zone"), "{out}");
     assert!(out.contains("2 of 3 replicas\""), "{out}");
+}
+
+#[test]
+fn a_ring_loses_the_writes_whose_acknowledged_copies_all_went() {
+    let out = infracle(&["verify", &sample("replicas/ring-rpo.infra")]).stdout;
+    for line in [
+        "meetsRpo(Ingest, DestroyIngA1A2): met  (loss 0s: Ingesters keeps a copy of every write it holds: data lost on 1 of its units, a write is on 2; objective 0s)",
+        "meetsRpo(Ingest, DestroyIngA1C1): unmet  (loss 2h: Ingesters lost data on 2 of its units, all 2 copies of some write; Bucket keeps the rest, backupInterval 2h; objective 0s)",
+        "meetsRpo(Ingest, DestroyRegion): unmet  (loss unbounded: Ingesters lost data on 3 of its units, all 2 copies of some write, and no backup remains)",
+        // Lost writes are not restored: the ring is back with its pods.
+        "meetsRto(Ingest, DestroyIngA1C1): met  (recovers at 10m by repair of IngA1 via Ingesters; objective 15m)",
+        // A corrupted ring is restored, as any data role.
+        "meetsRto(Ingest, BadWrite): unmet  (recovers at 30m by restore of Ingesters from Bucket via Ingesters; objective 15m)",
+    ] {
+        assert!(out.contains(line), "{line}\n{out}");
+    }
 }

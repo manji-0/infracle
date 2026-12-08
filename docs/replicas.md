@@ -66,12 +66,40 @@ const Gateways: Role = { label: "store-gateway ring", replicas: 3, needs: 1, spr
 | `spreadOver` の階層のドメインがモデルに 1 つもない (階層名の打ち間違い)。メンバーごとではなく、ロールに 1 つ | `SpreadUnplaced` |
 | `replicas` のない `spreadOver` | `InvalidClause` |
 | `mode: "failover"` と `replicas` | `InvalidClause` |
-| `replication` と `replicas` | `InvalidClause` (メンバーが複数のロールへの `replication` を拒む既存の検査) |
+| `replicas` と、`"sync"` でない `replication` | `InvalidClause` |
 
-`replication` を拒むのは、k-of-n の複製のデータ損失を v1 に入れない決め ([rpo.md](./rpo.md)) がそのままだからです。
+## データの損失
+
+<!-- constrained-by #稼働の条件 -->
+<!-- constrained-by ./rpo.md#損失の計算 -->
+
+`replication: "sync"` を書いたリングは、データを持ちます。意味は「確認を返した書き込みは、少なくとも `needs` 個の複製に載っている」です。Loki と Cortex の書き込みは、R 個のうち Q 個に届けば成功を返すので、確認された書き込みが載っているのは Q 個だけのことがあります。フェイルオーバーのロールの `sync` (すべてのスタンバイに載る) より弱い約束です。`async` と `none` は書けません。
+
+```text
+const Ring: Role = { label: "ingester ring", replicas: 3, needs: 2, spreadOver: "zone", replication: "sync" }
+const Bucket: S3Standard = { label: "chunks", in: Tokyo, backupInterval: 2h, backsUp: Ring }
+```
+
+シナリオの `destroys` が、単位のメンバーのデータを 1 つでも失わせたとき、その単位はデータを失ったと数えます。データは多く、どの単位の組にも、確認された複製がちょうどそこにある書き込みがあると仮定します ([稼働の条件](#稼働の条件)と同じ仮定です)。
+
+| 条件 | 損失 |
+|---|---|
+| データを失った単位が `needs` 個未満 | 0。どの書き込みにも複製が残る |
+| データを失った単位が `needs` 個以上。失われていない `backsUp` のコンポーネントがある | その `backupInterval` のうち最小 |
+| データを失った単位が `needs` 個以上。バックアップもない | 上限なし |
+
+- `backsUp` は、Loki の S3 への書き出し (チャンクの書き出し、`max_chunk_age`) のような、リングの外にデータを移す仕組みに書きます。`backupInterval` は、まだ書き出していないデータの古さの上限です。
+- 破損 (`corrupts`) は、ほかのロールと同じく [corruption.md](./corruption.md#損失の計算) の規則で決めます。
+
+**復旧の時刻。** データを失ったリングは、バックアップからの復元を待ちません。書き出し済みのデータはバックアップの場所から読まれ、リングはメンバーが戻れば、失った書き込みなしで動きます。`meetsRto` は、メンバーの修理だけを数えます。破損したリングは、ほかのロールと同じく止まって復元を待ちます。
+
+**リングが数えるのは、書き出し前の書き込みだけです。** 書き出し済みのデータは、バックアップの側のデータです。バックアップを失うと、リングの損失は 0 のままで、書き出し済みのデータの損失はどこにも出ません。それを見るには、バックアップのコンポーネントにデータのロール (`needs: 1, replication: "none"`) を果たさせ、そのデータを読むサービスに `rpo` を書きます (`samples/replicas/ring-rpo.infra` の `Chunks` と `History`)。
+
+**確かめたこと。** Loki と Cortex の実験の期待を、`prototype/distributed/*/probe-rpo-replicas.infra` で再現しました。`expected.md` のデータ損失の表の 8 行 (Loki 4、Cortex 4) は、1 ゾーンの喪失が 0、2 ゾーンの喪失が書き出しの間隔、リージョンが上限なし、ディスクを残す停止が 0 です。Loki ではさらに 2 つを試しました。別ゾーンの 2 台のディスクの喪失は書き出しの間隔で、`expected.md` の引用 (「2 台は失えない」) から導いた期待です。同じゾーンの 2 台は 0 で、検査のあとに足した期待です。`samples/replicas/ring-rpo.infra` が判定を固定します。`crates/infracle-core/tests/rpo.rs` は、乱数のリングの損失を、複製の置き方と確認の組をすべて数え上げた値と照らします。
 
 ## 残る限界
 
 - 素直な `needs: 2` の書き方は、今も警告なしに強い判定を出します。直ったのは、正しく書ける形ができたことです。
-- 書き出し前のデータの損失 (RPO) は、このロールに書けません。
+- バックアップを失っても、リングの損失は 0 です。書き出し済みのデータは、バックアップのロールとして別に書きます ([データの損失](#データの損失))。
+- 書き込みの確認がクォーラムより少ない複製で返る構成 (Cassandra で書き込み `ONE`、読み出し `QUORUM`) は、`needs` を読み出しのクォーラムに書くと、損失が実際より小さく出ます。データの損失を見るなら、`needs` を書き込みの確認の数にします。
 - 配置の図はロールに `2 of 3 replicas, one per zone` と書きます。アーキテクチャの図はロールをメンバーへの線に展開するので、「R のうち Q」を描きません。

@@ -60,12 +60,12 @@
 | `maxRepair` | 時間 | 故障してから稼働に戻るまでの時間の上限。0 以上。`meetsRto` だけが読む。自分で修理を約束できない事象 (クラウドのゾーン、マネージドサービス) には書かない | なし |
 | `needs` | 1 以上の整数 | 稼働に必要なメンバー数。`mode: "failover"` のロールでは 1 でなければならない。`replicas` のあるロールでは、1 つのデータの複製のうち稼働に必要な数 | 1 |
 | `degradedBelow` | 1 以上の整数 | 稼働しているメンバーがこの台数未満なら、`needs` を満たしていてもロールを `degraded` とする。`mode: "failover"` のロールにも書ける。`replicas` のあるロールでは、どのデータもこの数の複製が稼働していなければ `degraded`。`needs` 以上でなければならず (`DegradedBelowUnderNeeds`)、メンバー数 (`replicas` のあるロールでは `replicas`) を超えるとロールは決して `up` にならない (`DegradedBelowUnreachable`)。判定は変わらず、`survives` のレベルと `avail` の `fully up` が変わる。計算は [degraded.md](./degraded.md#言語への追加)。`--basis sla` で `sla` を持つロールは 1 つの事象に畳まれるので読まれない (`DegradedBelowUnderSla`) | `needs` |
-| `replicas` | 1 以上の整数 | ロールの 1 つのデータ (ストリーム、系列、行) を、この数のメンバーに複製する。書くと `needs` と `degradedBelow` は複製の数を数える。`replicas` を超える `needs` と、複製を置く単位が `replicas` に満たないロールは `RoleUnderfilled`。`mode: "failover"` と `replication` とは書けない (`InvalidClause`)。稼働の条件は [replicas.md](./replicas.md#稼働の条件) | なし |
+| `replicas` | 1 以上の整数 | ロールの 1 つのデータ (ストリーム、系列、行) を、この数のメンバーに複製する。書くと `needs` と `degradedBelow` は複製の数を数える。`replicas` を超える `needs` と、複製を置く単位が `replicas` に満たないロールは `RoleUnderfilled`。`mode: "failover"` とは書けない (`InvalidClause`)。`replication` は `"sync"` だけ書ける。稼働の条件は [replicas.md](./replicas.md#稼働の条件)、データの損失は [replicas.md](./replicas.md#データの損失) | なし |
 | `spreadOver` | ドメインの階層名 (`"zone"`) | `replicas` の複製を、この階層の別々のドメインに置く。各メンバーは、その階層のドメインちょうど 1 つの中になければならない (`SpreadUnplaced`)。`replicas` のないロールに書くと `InvalidClause` | なし |
 | `mode` | `"failover"` | ロールの冗長方式。`failover` のとき `primary` を付けたメンバーと `switchover` が要る | なし |
 | `switchover` | 時間 | プライマリの停止を検知してからスタンバイが書き込みを受けるまでの時間の上限。プライマリの故障ごとに起きる停止の長さとして `avail` のフェイルオーバー項が使い、`meetsRto` の復旧時刻も使う | なし |
 | `fencing` | `true` または `false` | 昇格のとき、分断で見えない古いプライマリも確実に止められるか。`mode: "failover"` のロールにだけ書ける。`true` と書いてよいのは、止める指示が分断された同じネットワークを通らない場合だけ | `false` |
-| `replication` | `"sync"`、`"async"`、`"none"` | ロールがデータを持つことと、メンバー間の複製の方式。`mode: "failover"` のロールか、メンバーが 1 つのロールにだけ書ける。メンバーが 1 つなら `"none"` だけ。違反は `InvalidClause`。`meetsRpo` だけが読む | なし |
+| `replication` | `"sync"`、`"async"`、`"none"` | ロールがデータを持つことと、メンバー間の複製の方式。`mode: "failover"` のロールか、メンバーが 1 つのロールか、`replicas` のロールにだけ書ける。メンバーが 1 つなら `"none"` だけ、`replicas` のロールなら `"sync"` だけ。違反は `InvalidClause`。`meetsRpo` だけが読む | なし |
 | `maxLag` | 時間 | `replication: "async"` の複製の遅れの上限。0 以上。`async` に `maxLag` がなければ `MaxLagMissing`。`async` でないロール (`replication` のないロールを含む) の `maxLag` は `InvalidClause` | なし |
 | `backupInterval` | 時間 | バックアップを取る間隔の上限。0 以上。`backsUp` の項目を持つコンポーネントに要る。なければ `BackupIntervalMissing` | なし |
 | `maxRestore` | 時間 | バックアップが稼働してから、ロールのデータを戻し終えるまでの時間の上限。0 以上。`meetsRto` だけが読む。ない場合は上限のない事象として数える | なし |

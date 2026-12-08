@@ -1,0 +1,18 @@
+extends "./probe-ring-replicas.infra"
+
+// Probe: data loss of the ingester ring written with `replicas` and `replication: "sync"`
+// (docs/replicas.md). A sample is acknowledged on 2 of its 3 copies; the block upload to GCS stands in
+// as the backup, at most one 2h block behind (expected.md: the bound is an assumption). Expected
+// losses: expected.md, "Data loss (RPO) expectations".
+override const IngQuorum: Role = { label: "ingester ring (RF 3, quorum 2, zone-aware)", replicas: 3, needs: 2,
+  degradedBelow: 3, spreadOver: "zone", replication: "sync" }
+override const GcsBlocks: GcsStandardRegional = { label: "GCS cortex-blocks (regional)", in: AsiaNortheast1, estimate: 99.9,
+  terraform: "google_storage_bucket.blocks", fulfils: [BlocksStore], backupInterval: 2h, backsUp: [IngQuorum] }
+const FailAB: Scenario = { label: "zones a and b down, disks kept", fails: [ZoneA, ZoneB] }
+const DestroyA: Scenario = { label: "destroy zone a (pods and PDs)", destroys: [ZoneA] }
+const DestroyAB: Scenario = { label: "destroy zones a and b", destroys: [ZoneA, ZoneB] }
+const DestroyRegion: Scenario = { label: "destroy region (GCS too)", destroys: [AsiaNortheast1] }
+meetsRpo(Ingest, FailAB)
+meetsRpo(Ingest, DestroyA)
+meetsRpo(Ingest, DestroyAB)
+meetsRpo(Ingest, DestroyRegion)

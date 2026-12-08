@@ -42,6 +42,8 @@
 
 - **複製のリング (P22、[replicas.md](../../docs/replicas.md)):** ロールの項目 `replicas` と `spreadOver` で、「複製数 3、クォーラム 2、ゾーンを意識」を 1 つのロールで書けるようになりました。`loki-aws/probe-ring-replicas.infra` と `cortex-gcp/probe-ring-replicas.infra` は、手で書いた 3 段の形 (`intent.infra`) を書き直したものです。論理の部品が入る行を除いて、判定、カットセット、稼働率が `intent.infra` と同じになりました。比べ方は [same_ring.py](./same_ring.py) の冒頭にあります。Cortex では、使われなくなった `ZoneShard` の警告 1 行も除きます。素直な `needs: 2` の書き方は、今も警告なしに強い判定を出します。
 
+- **書き出し前のデータの損失 (P23、[replicas.md のデータの損失](../../docs/replicas.md#データの損失)):** `replicas` のロールに `replication: "sync"` を書けるようになりました。`loki-aws/probe-rpo-replicas.infra` (6 つ) と `cortex-gcp/probe-rpo-replicas.infra` (4 つ) の損失は、`expected.md` のデータ損失の表の 8 行と同じです。Loki で足した 2 つも期待どおりで、別ゾーンの 2 台のディスクの喪失は書き出しの間隔 (2h)、同じゾーンの 2 台は 0 と出ます。
+
 ## 確かめたこと
 
 主な指摘は、メインのセッションで再現しました。

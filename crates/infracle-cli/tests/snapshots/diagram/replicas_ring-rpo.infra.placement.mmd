@@ -1,0 +1,49 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: Bucket (History), Region1 (History, Ingest, Query), ZoneA (Query), ZoneB (Query)
+  subgraph Region1["Region1<br/>region"]
+    subgraph ZoneA["ZoneA<br/>zone a"]
+      IngA1["IngA1<br/>ingester a-0"]
+      IngA2["IngA2<br/>ingester a-1"]
+      Node1["Node1<br/>node 1"]
+      Node4["Node4<br/>node 4"]
+    end
+    subgraph ZoneB["ZoneB<br/>zone b"]
+      IngB1["IngB1<br/>ingester b-0"]
+      IngB2["IngB2<br/>ingester b-1"]
+      Node2["Node2<br/>node 2"]
+      Node5["Node5<br/>node 5"]
+    end
+    subgraph ZoneC["ZoneC<br/>zone c"]
+      IngC1["IngC1<br/>ingester c-0"]
+      IngC2["IngC2<br/>ingester c-1"]
+      Node3["Node3<br/>node 3"]
+    end
+    Bucket["Bucket<br/>chunk bucket"]
+  end
+  Ingesters(["Ingesters<br/>ingester ring<br/>2 of 3 replicas, one per zone"])
+  Nodes(["Nodes<br/>row store<br/>2 of 3 replicas"])
+  Ingest[["Ingest<br/>ingest"]]
+  Query[["Query<br/>query"]]
+  Chunks(["Chunks<br/>flushed chunks<br/>1 of 1"])
+  History[["History<br/>history"]]
+  IngA1 --> Ingesters
+  IngA2 --> Ingesters
+  IngB1 --> Ingesters
+  IngB2 --> Ingesters
+  IngC1 --> Ingesters
+  IngC2 --> Ingesters
+  Node1 --> Nodes
+  Node2 --> Nodes
+  Node3 --> Nodes
+  Node4 --> Nodes
+  Node5 --> Nodes
+  Bucket --> Chunks
+  Ingest --> Ingesters
+  Query --> Nodes
+  History --> Chunks
+  classDef spof stroke:#c00,stroke-width:3px
+  class Bucket spof
+  style Region1 stroke:#c00,stroke-width:3px
+  style ZoneA stroke:#c00,stroke-width:3px
+  style ZoneB stroke:#c00,stroke-width:3px

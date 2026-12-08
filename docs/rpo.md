@@ -32,7 +32,7 @@
 | 項目 `rpo` | `Service` | 時間 | データ損失の目標 |
 | アサーション `meetsRpo(Service, Scenario)` | | | シナリオでの損失が `rpo` 以内 |
 
-- `replication` は、`mode: "failover"` のロールか、メンバーが 1 つのロールにだけ書けます。メンバーが 1 つなら `none` だけが書けます。k-of-n のロールの複製 (クォーラムの書き込み) は v1 に入れません。
+- `replication` は、`mode: "failover"` のロールか、メンバーが 1 つのロールか、`replicas` のロールにだけ書けます。メンバーが 1 つなら `none` だけ、`replicas` のロールなら `sync` だけが書けます。クォーラムで書き込むリングの損失は [replicas.md](./replicas.md#データの損失) です。`replicas` のない k-of-n のロールには書けません。何個の複製に載るかが分からないからです。
 - `replication: "async"` なのに `maxLag` がなければエラー `MaxLagMissing` です。
 - `replication: "async"` でないロールの `maxLag` は、エラー `InvalidClause` です。`replication` のないロールも含みます。読まれない上限を、検査済みの設定に見せないためです。
 - `backsUp` のロールに `replication` がなければ、エラー `InvalidClause` です。メッセージは `` `backsUp` needs role `R` to have a `replication` field `` です。引数の型は合っているので `WrongKind` ではなく、「項目が足りない」を表す `meetsRpo` の `rpo` のない場合と同じ `InvalidClause` にしました。
@@ -108,5 +108,5 @@ meetsRpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 an
 ## 範囲に入れないもの
 
 - **耐久性の確率。** 年あたりのデータ喪失確率は、`destroys` の確率が要ります。ベンダーの耐久性の数値 (S3 の 99.999999999% など) を入れる方法は、P8 と合わせて考えます。
-- **k-of-n の複製。** クォーラムで書き込むストアは v1 に入れません。
+- **k-of-n の複製。** `replicas` のない k-of-n のロールは、データを持てません。クォーラムで書き込むストアは `replicas` で書きます ([replicas.md](./replicas.md#データの損失))。
 - **論理的な破損。** 誤った削除や不正な書き込みは、複製にもそのまま伝わります。`corrupts` と `retention` で扱います。設計は [corruption.md](./corruption.md) です。

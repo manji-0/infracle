@@ -39,6 +39,7 @@
 | P20 | Terraform と付き合う流れ (生成し直しても手の変更が残る置き方、CI での検査) | T1, B1 | `crates/infracle-cli/src/terraform.rs`, `docs/terraform-flow.md`, `samples/terraform-flow/` |
 | P21 | ロードバランサーの入口と転送先への依存 | S2a, S2b, P20 | `crates/infracle-core/src/terraform/`, `docs/terraform.md`, `samples/terraform*/` |
 | P22 | 複製のリング (`replicas`、`spreadOver`) | P4, F3 | `crates/infracle-core/`, `crates/infracle-emit/`, `docs/replicas.md`, `docs/language-reference.md`, `samples/replicas/` |
+| P23 | 複製のリングのデータ損失 (`replicas` と `replication: "sync"`) | P10, P22 | `crates/infracle-core/src/loss.rs`, `crates/infracle-core/src/recovery.rs`, `docs/replicas.md`, `docs/rpo.md`, `samples/replicas/` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -251,7 +252,19 @@ Loki と Cortex の実験 ([prototype/distributed/README.md](../prototype/distri
 - [x] 設計: [replicas.md](./replicas.md)
 - [x] 変更: ロールの項目 `replicas` と `spreadOver`。`Model::quorum` が単位と k を返し、回路 (`circuit.rs`)、復旧時間 (`recovery.rs`)、検査 (`check.rs`)、配置の図の文が読む。新しいゲートはない。サンプル `samples/replicas/`
 - [x] 検証: 実験の 2 つのモデルを新しい書き方に直し (`probe-ring-replicas.infra`)、手で書いた形と判定、カットセット、稼働率が同じになった。`crates/infracle-cli/tests/replicas.rs` が、サンプルの 2 つの書き方の一致と、拒む 7 つの形を確かめる。`cross_check.rs` の時間刻みの模擬は、止まった単位を独立に数えて復旧時間と照らす。k の式を `needs` に戻す変異と、単位の復旧を最初のメンバーにする変異で、どちらのテストも落ちる
-- [ ] 残り: 素直な `needs: 2` は今も警告なしに強い判定を出す。リングのデータ損失 (RPO) と、アーキテクチャの図で「R のうち Q」を描くことは入れていない
+- [ ] 残り: 素直な `needs: 2` は今も警告なしに強い判定を出す。アーキテクチャの図で「R のうち Q」を描くことは入れていない。リングのデータ損失は P23
+
+## P23 複製のリングのデータ損失
+
+<!-- constrained-by ./replicas.md#データの損失 -->
+
+Loki と Cortex の実験で、書き出し前のデータの損失は書けませんでした。回避の書き方は、別ゾーンの 2 台のディスクを失っても損失 0 と出すか、悲観的に出すかのどちらかでした。
+
+- [x] 準備: 実験の `expected.md` に、検査の前にデータ損失の期待を書いてある (Loki 4 行、Cortex 4 行)。これを照合の相手にする
+- [x] 設計: [replicas.md のデータの損失](./replicas.md#データの損失)。[rpo.md](./rpo.md) の「k-of-n は入れない」を書き換えた
+- [x] 変更: `replicas` のロールに `replication: "sync"` を許す。`loss.rs` の `role_rule` に、データを失った単位を数える 2 つの行 (`QuorumKept`、`QuorumLost`)。データを失ったリングは復元を待たない (`recovery.rs` の `lost`)。サンプル `samples/replicas/ring-rpo.infra`
+- [x] 検証: `prototype/distributed/*/probe-rpo-replicas.infra` が `expected.md` の 8 行と、Loki で足した 2 つ (別ゾーンの 2 台のディスク、同じゾーンの 2 台) を再現した。`rpo.rs` が乱数のリングの損失を、複製の置き方と確認の組の数え上げと照らし、壊すものを増やしても損失が下がらないことを確かめる。`cross_check.rs` の模擬は、データを持つリングが復元を待たないことを独立に数える。`needs` を `replicas` に置き換える変異と、リングに復元を待たせる変異で、それぞれ落ちる
+- [ ] 残り: 書き込みの確認がクォーラムより少ない構成は、`needs` の書き方しだいで損失が小さく出る。バックアップを失っても、リングの損失は 0 (書き出し済みのデータはバックアップのロールとして書く)
 
 ## P6 プロファイルと組み込みプリセット
 

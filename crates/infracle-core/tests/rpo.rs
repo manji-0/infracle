@@ -212,3 +212,127 @@ fn a_sync_role_never_loses_more_than_the_same_role_with_any_lag() {
     }
     assert!(strictly_less >= 100, "strictly less {strictly_less}");
 }
+
+/// A ring `Data` (docs/replicas.md): 3 to 6 members in 4 zones over 2 regions, `replicas` R and
+/// `needs` Q drawn to fit, spread over the zones or not, `replication: "sync"`, and up to 2
+/// backups.
+fn random_ring(seed: u64) -> String {
+    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x0BAD_CAFE);
+    let members = rng.between(3, 6);
+    let zones: Vec<usize> = (0..members).map(|_| rng.between(0, 3)).collect();
+    let spread = rng.chance(60);
+    let units = if spread {
+        let mut z = zones.clone();
+        z.sort();
+        z.dedup();
+        z.len()
+    } else {
+        members
+    };
+    let count = rng.between(1, units);
+    let needs = rng.between(1, count);
+    let mut text = String::new();
+    for r in 0..2 {
+        text += &format!("const Reg{r}: Region = {{ label: \"r\" }}\n");
+    }
+    for z in 0..4 {
+        text += &format!("const Z{z}: Zone = {{ label: \"z\", in: Reg{} }}\n", z / 2);
+    }
+    for (m, z) in zones.iter().enumerate() {
+        text += &format!(
+            "const M{m}: Component = {{ label: \"m\", type: \"db\", in: Z{z}, fulfils: Data }}\n"
+        );
+    }
+    for b in 0..rng.between(0, 2) {
+        let interval = INTERVALS[rng.between(0, INTERVALS.len() - 1)];
+        let place = format!("Reg{}", rng.between(0, 1));
+        text += &format!(
+            "const B{b}: Component = {{ label: \"b\", type: \"s3\", backupInterval: {interval}, in: {place}, backsUp: Data }}\n"
+        );
+    }
+    let spread = if spread { ", spreadOver: \"zone\"" } else { "" };
+    text += &format!(
+        "const Data: Role = {{ label: \"d\", replicas: {count}, needs: {needs}{spread}, replication: \"sync\" }}\n"
+    );
+    text += "const S: Service = { label: \"s\", rpo: 5m, requires: [Data] }\n";
+    text
+}
+
+/// Every subset of `0..n` with `k` elements.
+fn subsets(n: usize, k: usize) -> Vec<Vec<usize>> {
+    (0u32..1 << n)
+        .filter(|m| m.count_ones() as usize == k)
+        .map(|m| (0..n).filter(|i| m >> i & 1 == 1).collect())
+        .collect()
+}
+
+/// The loss by brute force: a write is placed on any `replicas` members (one per zone when the
+/// ring spreads), acknowledged by any `needs` of them, and lost when every acknowledged copy is
+/// on a destroyed member. Then the newest backup left bounds the loss.
+fn ring_loss_by_enumeration(model: &Model, destroys: &[Basic]) -> Loss {
+    let r = model.role_ids().next().unwrap();
+    let role = model.role(r);
+    let replicas = role.replicas.as_ref().unwrap();
+    let destroyed = infracle_core::loss::destroyed_components(model, destroys);
+    let zone = |c: ComponentId| model.component(c).placed[0];
+    let n = role.members.len();
+    let placements = subsets(n, replicas.count as usize).into_iter().filter(|p| {
+        replicas.spread.is_none() || {
+            let mut z: Vec<DomainId> = p.iter().map(|&i| zone(role.members[i])).collect();
+            z.sort();
+            z.dedup();
+            z.len() == p.len()
+        }
+    });
+    let lost = placements.into_iter().any(|p| {
+        subsets(p.len(), role.needs as usize).iter().any(|acked| {
+            acked
+                .iter()
+                .all(|&i| destroyed.contains(&role.members[p[i]]))
+        })
+    });
+    if !lost {
+        return Loss::Bounded(num_traits::Zero::zero());
+    }
+    role.backups
+        .iter()
+        .filter(|b| !destroyed.contains(b))
+        .filter_map(|&b| model.component(b).backup_interval_hours.clone())
+        .min()
+        .map_or(Loss::Unbounded, Loss::Bounded)
+}
+
+#[test]
+fn a_ring_loses_what_every_placement_of_its_copies_says() {
+    let (mut kept, mut restored, mut unbounded) = (0, 0, 0);
+    for seed in 0..300u64 {
+        let text = random_ring(seed);
+        let model = load_model(seed, &text);
+        let all = events(&model);
+        let mut rng = Rng(seed ^ 0x5EED);
+        for _ in 0..20 {
+            let destroys = pick(&mut rng, &all, 3);
+            let more: Vec<Basic> = destroys
+                .iter()
+                .copied()
+                .chain(pick(&mut rng, &all, 2))
+                .collect();
+            let got = loss(&model, &destroys, &[]);
+            let want = ring_loss_by_enumeration(&model, &destroys);
+            assert_eq!(got.loss, want, "seed {seed}, destroys {destroys:?}\n{text}");
+            assert!(
+                loss(&model, &more, &[]).loss >= got.loss,
+                "seed {seed}: destroying {more:?} lowers the loss of {destroys:?}\n{text}"
+            );
+            match &got.loss {
+                Loss::Bounded(h) if num_traits::Zero::is_zero(h) => kept += 1,
+                Loss::Bounded(_) => restored += 1,
+                Loss::Unbounded => unbounded += 1,
+            }
+        }
+    }
+    assert!(
+        kept >= 500 && restored >= 200 && unbounded >= 200,
+        "{kept} {restored} {unbounded}"
+    );
+}

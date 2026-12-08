@@ -427,6 +427,27 @@ fn loss_text(model: &Model, r: &LossReport) -> String {
                 role.name
             );
         }
+        Rule::QuorumKept { lost } => format!(
+            "{} keeps a copy of every write it holds: data lost on {lost} of its units, a write is on {}",
+            role.name, role.needs
+        ),
+        Rule::QuorumLost { lost, backup } => {
+            let copies = format!(
+                "{} lost data on {lost} of its units, all {} copies of some write",
+                role.name, role.needs
+            );
+            match backup {
+                Some(b) => {
+                    let interval = model.component(*b).backup_interval_hours.as_ref();
+                    format!(
+                        "{copies}; {} keeps the rest, backupInterval {}",
+                        name(*b),
+                        interval.map_or(String::new(), duration)
+                    )
+                }
+                None => return format!("{loss}: {copies}, and no backup remains"),
+            }
+        }
         Rule::Lost => {
             let lost: Vec<&str> = data_members(role).into_iter().map(name).collect();
             let backups = if role.backups.is_empty() {

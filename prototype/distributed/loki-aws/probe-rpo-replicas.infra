@@ -1,0 +1,24 @@
+extends "./probe-ring-replicas.infra"
+
+// Probe: data loss of the ring written with `replicas` and `replication: "sync"` (docs/replicas.md).
+// A push is acknowledged on 2 of its 3 copies; the flush to S3 stands in as the backup, at most
+// max_chunk_age (2h) behind (expected.md: the bound is an assumption). Expected losses: expected.md,
+// "Data loss".
+override const Ring: Role = { label: "ingester ring (RF 3, quorum 2, zone-aware)", replicas: 3, needs: 2,
+  degradedBelow: 3, spreadOver: "zone", replication: "sync" }
+override const Bucket: S3Standard = { label: "S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)",
+  in: ApNortheast1, estimate: 99.99, fulfils: [Store], backupInterval: 2h, backsUp: [Ring] }
+override const Ingest: Service = { label: "Ingest (push)", slo: 99.9, rpo: 0s,
+  requires: [UserIn, LbGatewayEntry, Distributors] }
+const FailAC: Scenario = { label: "zones 1a and 1c down, disks kept", fails: [ApNortheast1a, ApNortheast1c] }
+const DestroyA: Scenario = { label: "destroy zone 1a (pods and PVs)", destroys: [ApNortheast1a] }
+const DestroyAC: Scenario = { label: "destroy zones 1a and 1c", destroys: [ApNortheast1a, ApNortheast1c] }
+const DestroyPvA1C1: Scenario = { label: "destroy PVs of ingester a-0 and c-0", destroys: [IngA1, IngC1] }
+const DestroyPvA1A2: Scenario = { label: "destroy PVs of both ingesters in zone 1a", destroys: [IngA1, IngA2] }
+const DestroyRegion: Scenario = { label: "destroy region", destroys: [ApNortheast1] }
+meetsRpo(Ingest, FailAC)
+meetsRpo(Ingest, DestroyA)
+meetsRpo(Ingest, DestroyAC)
+meetsRpo(Ingest, DestroyPvA1C1)
+meetsRpo(Ingest, DestroyPvA1A2)
+meetsRpo(Ingest, DestroyRegion)

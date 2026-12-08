@@ -332,7 +332,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 | ノード | `T` |
 |---|---|
 | ドメイン | `max(ρ(自身), T(親))` |
-| コンポーネント | `max(ρ(自身), T(in のドメイン), T(hard の requires), R(データを失ったロール))` |
+| コンポーネント | `max(ρ(自身), T(in のドメイン), T(hard の requires), R(データを失ったロール))`。`destroys` でデータを失った `replicas` のロールは、ここでいうデータを失ったロールに入らない (破損したものは入る) |
 | ロール (k-of-n) | `max(メンバーの T の k 番目に小さい値, T(hard の requires))`。メンバーが k に足りなければ `Never`。`replicas` のロールは、メンバーの代わりに単位 (単位のメンバーの `T` の最大) を並べ、k は回路と同じ `u - (R - needs)` |
 | ロール (failover) | `max(min(T(primary), min_{standby}(T(standby) + switchover)), T(hard の requires))` |
 | サービス | `max(T(hard の requires))`。依存がなければ 0 |
