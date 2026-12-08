@@ -19,7 +19,7 @@ infracle は、システムの構成を `.infra` のモデルに書き、可用�
 
 - **障害ドメイン:** リージョン、ゾーン、ラック。同じゾーンの部品は一緒に止まります。共通原因を見落とさないことが、このツールの要点です。
 - **部品 (`Component`):** VM、DB、LB、NAT など。どのドメインに置くか (`in`)、どのロールを果たすか (`fulfils`)。
-- **ロール (`Role`):** 部品の集まりが果たす役割。必要な台数 (`needs`)、フェイルオーバーか (`mode: "failover"`)。
+- **ロール (`Role`):** 部品の集まりが果たす役割。必要な台数 (`needs`)、フェイルオーバーか (`mode: "failover"`)。データを複数のメンバーに複製し、一部に届けば読み書きできるリング (Loki や Cortex の ingester、Cassandra) か。
 - **サービス (`Service`):** 利用者に見える機能。目標 (`slo`、`rto`、`rpo`、`maxOutages`) と、依存するロール (`requires`)。
 - **数値:** 部品とドメインの `mtbf` と `mttr` (推奨)、または `estimate`、ベンダー契約の `sla`。
 - **問い:** 「ゾーン 1 つが落ちても動くか」「どの 1 台が単一障害点か」などを、検査にします (下の表)。
@@ -35,6 +35,7 @@ infracle は、システムの構成を `.infra` のモデルに書き、可用�
 - `type`、`scope`、`mode`、`replication` の値は文字列 (`"vm"`、`"failover"`) です。
 - 関係は主語の項目に書きます (`fulfils: primary(Database)`、`requires: [Database, soft(Cache)]`)。
 - 名前の前方参照はできます。
+- 複製のリングは `replicas` で書きます。「複製 3 つのうち 2 つに書ければよい」は `replicas: 3, needs: 2` で、ゾーンごとに 1 つずつ置くなら `spreadOver: "zone"` を足します。`replicas` なしの `needs: 2` は「メンバーのうち 2 台」なので、別々のゾーンの 2 台を失っても稼働と出ます。警告は出ません (`docs/replicas.md`)。
 
 型、項目、関係の全体は `docs/language-reference.md` にあります。書いていて迷ったら、その節を読みます。AWS、GCP、Cloudflare の既定値の型は `infracle presets` で見られます。
 

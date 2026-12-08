@@ -1,0 +1,30 @@
+extends "./intent.infra"
+
+// Probe: the rings written with `replicas` (docs/replicas.md). Same pods, no per-zone roles, no
+// ZoneShard parts. Must give the same verdicts as intent.infra.
+delete IngZoneA
+delete IngSetA
+delete SgZoneA
+delete SgSetA
+delete IngZoneB
+delete IngSetB
+delete SgZoneB
+delete SgSetB
+delete IngZoneC
+delete IngSetC
+delete SgZoneC
+delete SgSetC
+override const IngA0: Pod = { label: "ingester-a-0", in: ZoneA, fulfils: [IngQuorum] }
+override const IngA1: Pod = { label: "ingester-a-1", in: ZoneA, fulfils: [IngQuorum] }
+override const IngB0: Pod = { label: "ingester-b-0", in: ZoneB, fulfils: [IngQuorum] }
+override const IngB1: Pod = { label: "ingester-b-1", in: ZoneB, fulfils: [IngQuorum] }
+override const IngC0: Pod = { label: "ingester-c-0", in: ZoneC, fulfils: [IngQuorum] }
+override const IngC1: Pod = { label: "ingester-c-1", in: ZoneC, fulfils: [IngQuorum] }
+override const SgA0: Pod = { label: "store-gateway-a-0", in: ZoneA, fulfils: [SgReplicas], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+override const SgA1: Pod = { label: "store-gateway-a-1", in: ZoneA, fulfils: [SgReplicas], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+override const SgB0: Pod = { label: "store-gateway-b-0", in: ZoneB, fulfils: [SgReplicas], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+override const SgB1: Pod = { label: "store-gateway-b-1", in: ZoneB, fulfils: [SgReplicas], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+override const SgC0: Pod = { label: "store-gateway-c-0", in: ZoneC, fulfils: [SgReplicas], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+override const SgC1: Pod = { label: "store-gateway-c-1", in: ZoneC, fulfils: [SgReplicas], requires: [BlocksStore, ConsulQuorum, soft(IndexCache), soft(ChunksCache), soft(MetadataCache)] }
+override const IngQuorum: Role = { label: "ingester ring (RF 3, quorum 2, zone-aware)", replicas: 3, needs: 2, degradedBelow: 3, spreadOver: "zone" }
+override const SgReplicas: Role = { label: "store-gateway ring (RF 3, 1 replica, zone-aware)", replicas: 3, needs: 1, degradedBelow: 3, spreadOver: "zone" }

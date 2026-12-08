@@ -123,7 +123,7 @@ LAKE=/path/to/lake python3 -I proofs/lean/scripts/gen-level-oracle
 |---|---|
 | `domain` | 自身の `event` ゲートと親ドメインのゲートを hard で束ねる `and` |
 | `component` | 自身の `event`、`in` で置かれたドメイン、hard の `requires` の先を束ねる `and`。`requires <Role> soft` は `soft = true` の辺にする |
-| `role` | `fulfils` 節で名前を挙げるコンポーネントを `members` にした `atLeast needs spare` と、`requires` の先を束ねる `and` |
+| `role` | `fulfils` 節で名前を挙げるコンポーネントを `members` にした `atLeast needs spare` と、`requires` の先を束ねる `and`。`replicas: R` のロール ([replicas.md](../../docs/replicas.md)) は、単位 (`spreadOver` の階層のドメインごとのメンバーの `and`、またはメンバー) を並べた `atLeast (u - (R - needs)) spare` で、新しいゲートは使わない |
 | `service` | `requires` の先を束ねる `and` |
 
 `fulfils` の項目に付けられる語は `primary` だけで、soft はありません。したがって `soft` の印は `and` の辺にだけ付けます。

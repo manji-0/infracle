@@ -30,7 +30,7 @@
 | `Domain` | 障害ドメイン。基本事象になる。階層を持たない | `label`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in` |
 | `Region`、`Zone` | `Domain` を extends した組み込みの型。階層を `"region"`、`"zone"` に固定する | `Domain` と同じ |
 | `Component` | 配置されるインフラ要素。基本事象になる | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `keepsSource`, `passthrough`, `deliversTo`, `senders`, `sendersAll`, `compromisable`, `address`, `terraform` |
-| `Role` | コンポーネント群が果たす役割 | `label`, `needs`, `degradedBelow`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires`, `terraform` |
+| `Role` | コンポーネント群が果たす役割 | `label`, `needs`, `degradedBelow`, `replicas`, `spreadOver`, `mode`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `requires`, `terraform` |
 | `Service` | 利用者に見える機能 | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `description`, `requires` |
 | `Scenario` | 名前付きの障害集合 | `label`, `maxDetection`, `description`, `fails`, `destroys`, `corrupts` |
 | `Property` | 性質。ノードではない | `label`, `holds` |
@@ -58,8 +58,10 @@
 | `mtbf` | 時間 | 平均故障間隔。0 より大きい | なし |
 | `mttr` | 時間 | 平均復旧時間。0 以上。稼働率の計算に使う | なし |
 | `maxRepair` | 時間 | 故障してから稼働に戻るまでの時間の上限。0 以上。`meetsRto` だけが読む。自分で修理を約束できない事象 (クラウドのゾーン、マネージドサービス) には書かない | なし |
-| `needs` | 1 以上の整数 | 稼働に必要なメンバー数。`mode: "failover"` のロールでは 1 でなければならない | 1 |
-| `degradedBelow` | 1 以上の整数 | 稼働しているメンバーがこの台数未満なら、`needs` を満たしていてもロールを `degraded` とする。`mode: "failover"` のロールにも書ける。`needs` 以上でなければならず (`DegradedBelowUnderNeeds`)、メンバー数を超えるとロールは決して `up` にならない (`DegradedBelowUnreachable`)。判定は変わらず、`survives` のレベルと `avail` の `fully up` が変わる。計算は [degraded.md](./degraded.md#言語への追加)。`--basis sla` で `sla` を持つロールは 1 つの事象に畳まれるので読まれない (`DegradedBelowUnderSla`) | `needs` |
+| `needs` | 1 以上の整数 | 稼働に必要なメンバー数。`mode: "failover"` のロールでは 1 でなければならない。`replicas` のあるロールでは、1 つのデータの複製のうち稼働に必要な数 | 1 |
+| `degradedBelow` | 1 以上の整数 | 稼働しているメンバーがこの台数未満なら、`needs` を満たしていてもロールを `degraded` とする。`mode: "failover"` のロールにも書ける。`replicas` のあるロールでは、どのデータもこの数の複製が稼働していなければ `degraded`。`needs` 以上でなければならず (`DegradedBelowUnderNeeds`)、メンバー数 (`replicas` のあるロールでは `replicas`) を超えるとロールは決して `up` にならない (`DegradedBelowUnreachable`)。判定は変わらず、`survives` のレベルと `avail` の `fully up` が変わる。計算は [degraded.md](./degraded.md#言語への追加)。`--basis sla` で `sla` を持つロールは 1 つの事象に畳まれるので読まれない (`DegradedBelowUnderSla`) | `needs` |
+| `replicas` | 1 以上の整数 | ロールの 1 つのデータ (ストリーム、系列、行) を、この数のメンバーに複製する。書くと `needs` と `degradedBelow` は複製の数を数える。`replicas` を超える `needs` と、複製を置く単位が `replicas` に満たないロールは `RoleUnderfilled`。`mode: "failover"` と `replication` とは書けない (`InvalidClause`)。稼働の条件は [replicas.md](./replicas.md#稼働の条件) | なし |
+| `spreadOver` | ドメインの階層名 (`"zone"`) | `replicas` の複製を、この階層の別々のドメインに置く。各メンバーは、その階層のドメインちょうど 1 つの中になければならない (`SpreadUnplaced`)。`replicas` のないロールに書くと `InvalidClause` | なし |
 | `mode` | `"failover"` | ロールの冗長方式。`failover` のとき `primary` を付けたメンバーと `switchover` が要る | なし |
 | `switchover` | 時間 | プライマリの停止を検知してからスタンバイが書き込みを受けるまでの時間の上限。プライマリの故障ごとに起きる停止の長さとして `avail` のフェイルオーバー項が使い、`meetsRto` の復旧時刻も使う | なし |
 | `fencing` | `true` または `false` | 昇格のとき、分断で見えない古いプライマリも確実に止められるか。`mode: "failover"` のロールにだけ書ける。`true` と書いてよいのは、止める指示が分断された同じネットワークを通らない場合だけ | `false` |
@@ -349,7 +351,7 @@ resistsCompromise(Orders, 1).from(CorpLan)
 |---|---|
 | `domain` | 自身が故障しておらず、`in` の親がすべて稼働している |
 | `component` | 自身が故障しておらず、`in` のドメインがすべて稼働し、`requires` する hard 依存のロールがすべて稼働している |
-| `role` | メンバーのうち `needs` 個以上が稼働し、`requires` する hard 依存のロールがすべて稼働している |
+| `role` | メンバーのうち `needs` 個以上が稼働し、`requires` する hard 依存のロールがすべて稼働している。`replicas: R` のロールは、止まった単位 (メンバー、`spreadOver` があればその階層のドメインごとのメンバーの組) が `R - needs` 個以下 |
 | `service` | `requires` する hard 依存のロールと接続がすべて稼働している |
 | `network` | 自身の基本事象 (あれば) が故障しておらず、`in` のドメインがすべて稼働し、`partOf` の親が稼働している |
 | `link` | 自身が故障しておらず、`in` のドメインがすべて稼働している |
@@ -512,7 +514,8 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `LinkNotAttached` | エラー | 経路表のホップの回線が、そのネットワークにもその祖先にも付いていない。位置は経路表のその名前 |
 | `PartOfCycle` | エラー | `partOf` が循環する。`A -> B -> A` と経路を出す。位置は宣言の最初のネットワーク |
 | `PathLimit` | エラー | 1 つの接続の道が 1024 本を超える。メッセージは本数の下限 (`at least 1025 paths`)。道を探す手数が 2^20 を超えるときも同じコードで、メッセージは手数の上限を示す |
-| `RoleUnderfilled` | エラー | `needs` がメンバー数を超えるロール |
+| `RoleUnderfilled` | エラー | `needs` がメンバー数を超えるロール。`replicas` のあるロールでは、`needs` が `replicas` を超えるか、複製を置く単位が `replicas` に満たない |
+| `SpreadUnplaced` | エラー | `spreadOver` のあるロールのメンバーが、その階層のドメインちょうど 1 つの中にない。位置はメンバーの宣言 |
 | `PrimaryMissing` | エラー | `mode: "failover"` なのに `primary` を付けたメンバーがないロール |
 | `PrimaryAmbiguous` | エラー | `primary` を付けたメンバーが 2 つ以上あるロール |
 | `SwitchoverMissing` | エラー | `mode: "failover"` なのに `switchover` がないロール |
@@ -525,7 +528,7 @@ const ZonesStand: Property = { label: "1 回の障害で両方のゾーンは落
 | `UnplacedComponent` | 警告 | どのドメインにも置かれず、`scope` も持たないコンポーネント |
 | `OrphanComponent` | 警告 | どのロールにも属さず、`backsUp` もせず、経路のホップにも接続の端点にもならず、`guardedBy`、`forwardsTo`、`deliversTo` のどれも持たず、`resistsCompromise` の標的でも、ファイアウォールの `allows` やチャネルの `senders` に名指しされたものでもないコンポーネント |
 | `UnusedBackupClause` | 警告 | `backupInterval`、`maxRestore`、`retention` のどれかを持つのに、どのロールも `backsUp` しないコンポーネント。どの検査もその項目を読まない |
-| `DegradedBelowUnreachable` | 警告 | `degradedBelow` がメンバー数を超えるロール。そのロールは決して `up` にならない。位置は `degradedBelow` の名前 |
+| `DegradedBelowUnreachable` | 警告 | `degradedBelow` がメンバー数 (`replicas` のあるロールでは `replicas`) を超えるロール。そのロールは決して `up` にならない。位置は `degradedBelow` の名前 |
 | `DegradedBelowUnderSla` | 警告 | `avail`、`impact`、`verify` を `--basis sla` で実行したとき、`sla` を持つロールが `needs` を超える `degradedBelow` を持ち、サービスの回路がそのロールを読む。契約がメンバーを覆うので、レベルの読みは余裕を失ったことを見ない。ロールごとに 1 つ、名前順。`check`、`cuts`、`--basis estimate` では出さない。`UnusedBackupClause` と同じく、書いた項目をどの検査も読まないことを知らせる |
 | `VacuousScenario` | 警告 | どのサービスにも接続にも当たる基本事象を持たないシナリオ。数値を持たないネットワークを `fails` か `destroys` に書いたときは、そのネットワークの名前の位置にも出す |
 | `UnusedInterface` | 警告 | どの宣言の型でもなく、どの `interface` の親でもない `interface` |

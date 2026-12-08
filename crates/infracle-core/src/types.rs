@@ -237,6 +237,8 @@ const ROLE: &[FieldSpec] = &[
     field("sla", Shape::Percent),
     field("needs", Shape::Number),
     field("degradedBelow", Shape::Number),
+    field("replicas", Shape::Number),
+    field("spreadOver", Shape::Text),
     field("mode", Shape::Words(&["failover"])),
     field("switchover", Shape::Duration),
     field("fencing", Shape::Flag),

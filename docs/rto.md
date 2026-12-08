@@ -56,7 +56,7 @@ meetsRto(Checkout, LoseAz1)
 |---|---|
 | `Domain` | 自身、`in` の親のうち最大 |
 | `Component` | 自身、`in` のドメイン、hard 依存のロールのうち最大 |
-| `Role` (k-of-n) | メンバーの `T` の k 番目に小さい値と、hard 依存のロールの `T` のうち最大 |
+| `Role` (k-of-n) | メンバーの `T` の k 番目に小さい値と、hard 依存のロールの `T` のうち最大。`replicas` のロールは単位 ([replicas.md](./replicas.md#稼働の条件)) の `T` (単位のメンバーの `T` の最大) の k 番目で、k は単位の数から `replicas - needs` を引いた数 |
 | `Role` (`mode: "failover"`) | `min(T(primary), min(T(standby) + switchover))` と、hard 依存のロールの `T` のうち最大 |
 | `Service` | hard 依存のロールの `T` のうち最大 |
 

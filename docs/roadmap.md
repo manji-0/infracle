@@ -38,6 +38,7 @@
 | P19 | アーキテクチャの図 | P5, N3 | `crates/infracle-emit/`, `crates/infracle-cli/tests/`, `docs/diagram.md`, `samples/metrics/shop-routed.infra` |
 | P20 | Terraform と付き合う流れ (生成し直しても手の変更が残る置き方、CI での検査) | T1, B1 | `crates/infracle-cli/src/terraform.rs`, `docs/terraform-flow.md`, `samples/terraform-flow/` |
 | P21 | ロードバランサーの入口と転送先への依存 | S2a, S2b, P20 | `crates/infracle-core/src/terraform/`, `docs/terraform.md`, `samples/terraform*/` |
+| P22 | 複製のリング (`replicas`、`spreadOver`) | P4, F3 | `crates/infracle-core/`, `crates/infracle-emit/`, `docs/replicas.md`, `docs/language-reference.md`, `samples/replicas/` |
 
 P1 と P2 は互いに独立で、並行して進めます。P3 と P4 は P1 の上に積みます。
 
@@ -239,6 +240,18 @@ pub enum Gate {
 - [x] 変更: 生成器が `requires` と入口のロールと `// note:` を書く。サンプルの生成したファイル、試作の期待値 (`prototype/terraform/*.expected.infra`)、`compromise.md` と `cloudflare.md` の例を書き直した
 - [x] 検証: 試作と生成器の出力が、10 のサンプルと 12 の構成でバイト単位で同じ。`scripts/gen-oracle.sh` が試作の連鎖の最後に `entry_import.py` を当て、テストがその出力と比べる。`terraform.rs` の 2 つのテストが、入口に依存するサービスが転送先を失えば止まること (`requires` を外すと落ちる) と、入口の名前の衝突を確かめる
 - [ ] 残り: サービスが接続だけに依存すると、判定は今も強く出る ([入口と転送先](./terraform.md#入口と転送先)の「残る限界」)
+
+## P22 複製のリング
+
+<!-- constrained-by ./replicas.md -->
+
+Loki と Cortex の実験 ([prototype/distributed/README.md](../prototype/distributed/README.md)) で、複製数 3、クォーラム 2 のリングを素直に 1 つのロールで書くと、別のゾーンの 2 台を失っても `met` と出ました。正しく書くには、実在しない論理の部品とゾーンごとのロールが要りました。
+
+- [x] 準備: 手で書いた 3 段の形 (ゾーンのロール、論理の部品、リング) が、Loki 14、Cortex 30 の期待どおりの判定を出すことを実験で確かめた。この形を照合の相手にする
+- [x] 設計: [replicas.md](./replicas.md)
+- [x] 変更: ロールの項目 `replicas` と `spreadOver`。`Model::quorum` が単位と k を返し、回路 (`circuit.rs`)、復旧時間 (`recovery.rs`)、検査 (`check.rs`)、配置の図の文が読む。新しいゲートはない。サンプル `samples/replicas/`
+- [x] 検証: 実験の 2 つのモデルを新しい書き方に直し (`probe-ring-replicas.infra`)、手で書いた形と判定、カットセット、稼働率が同じになった。`crates/infracle-cli/tests/replicas.rs` が、サンプルの 2 つの書き方の一致と、拒む 7 つの形を確かめる。`cross_check.rs` の時間刻みの模擬は、止まった単位を独立に数えて復旧時間と照らす。k の式を `needs` に戻す変異と、単位の復旧を最初のメンバーにする変異で、どちらのテストも落ちる
+- [ ] 残り: 素直な `needs: 2` は今も警告なしに強い判定を出す。リングのデータ損失 (RPO) と、アーキテクチャの図で「R のうち Q」を描くことは入れていない
 
 ## P6 プロファイルと組み込みプリセット
 

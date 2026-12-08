@@ -219,15 +219,26 @@ impl<'a> Solver<'a> {
                 candidates.push(if role.failover {
                     self.failover(r)
                 } else {
-                    let mut members: Vec<Entry> = role
-                        .members
+                    // A unit is back when its last member is (docs/replicas.md).
+                    let quorum = m.quorum(r);
+                    let mut units: Vec<Entry> = quorum
+                        .units
                         .iter()
-                        .map(|&c| self.input(Node::Component(c)))
+                        .map(|unit| {
+                            let mut of: Vec<Entry> = unit
+                                .iter()
+                                .map(|&c| self.input(Node::Component(c)))
+                                .collect();
+                            match of.len() {
+                                1 => of.remove(0),
+                                _ => largest(of),
+                            }
+                        })
                         .collect();
-                    // Of members up at the same time the shorter path wins, as in `largest` and
+                    // Of units up at the same time the shorter path wins, as in `largest` and
                     // `failover`, then the first.
-                    members.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
-                    members.into_iter().nth(role.needs as usize - 1).unwrap_or((
+                    units.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+                    units.into_iter().nth(quorum.k as usize - 1).unwrap_or((
                         Time::Never,
                         Cause::Nothing,
                         0,

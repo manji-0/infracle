@@ -474,10 +474,19 @@ impl Builder<'_> {
                 let mut of = if collapsed {
                     vec![Edge::hard(self.arena.event(Basic::Role(r)))]
                 } else {
-                    let members: Vec<GateId> = role
-                        .members
+                    // `check` leaves a failover role one member per unit and `k` its `needs`.
+                    let quorum = model.quorum(r);
+                    let members: Vec<GateId> = quorum
+                        .units
                         .iter()
-                        .map(|&c| self.up(Node::Component(c)))
+                        .map(|unit| {
+                            let of: Vec<GateId> =
+                                unit.iter().map(|&c| self.up(Node::Component(c))).collect();
+                            match unit[..] {
+                                [_] => of[0],
+                                _ => self.arena.all(of),
+                            }
+                        })
                         .collect();
                     // `check` leaves no role with `degradedBelow` under its `needs`.
                     let spare = role
@@ -492,14 +501,14 @@ impl Builder<'_> {
                                 .expect("a primary is a member");
                             self.arena.intern(Gate::Failover {
                                 role: r,
-                                k: role.needs,
+                                k: quorum.k,
                                 spare,
                                 members,
                                 primary,
                             })
                         }
                         _ => self.arena.intern(Gate::AtLeast {
-                            k: role.needs,
+                            k: quorum.k,
                             spare,
                             of: members,
                         }),

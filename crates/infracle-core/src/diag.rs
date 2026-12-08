@@ -42,6 +42,8 @@ pub enum Code {
     RequiresCycle,
     WithinCycle,
     RoleUnderfilled,
+    /// A member of a role with `spreadOver` is not in exactly one domain of that level.
+    SpreadUnplaced,
     PrimaryMissing,
     PrimaryAmbiguous,
     SwitchoverMissing,

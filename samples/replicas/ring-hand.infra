@@ -1,0 +1,32 @@
+// expect: survives(Ingest, LoseZoneA) met; survives(Ingest, LoseIngA1C1) unmet; survives(Ingest, LoseIngA1A2) met; survives(Ingest, LoseZoneA).fullyUp() unmet; survives(Query, LoseNode1) met; survives(Query, LoseNodes12) unmet; survives(Query, LoseNode1).fullyUp() unmet; tolerates(Ingest, 1).over("zone") met; tolerates(Ingest, 2).over("zone") unmet; tolerates(Query, 1).over("zone") unmet; meetsRto(Ingest, LoseIngA1C1) met; meetsRto(Query, LoseNodes12) met
+// The ingester ring of ring.infra written without `replicas`, as the Loki and Cortex experiments
+// had to (prototype/distributed/README.md): a role per zone that needs both its pods, an invented
+// part per zone that stands for that zone's copy, and a ring of those parts that needs 2 of 3.
+// The row store becomes the role it means: 4 of 5 nodes. Same verdicts, same availability; the
+// invented parts add cut sets that only repeat real ones.
+module demo.replicas_hand
+extends "./ring.infra"
+
+interface ZoneCopy extends Component {
+  type = "logical"
+  scope = "global"
+  estimate = 100
+}
+
+override const IngA1: Pod = { label: "ingester a-0", in: ZoneA, fulfils: [IngZoneA] }
+override const IngA2: Pod = { label: "ingester a-1", in: ZoneA, fulfils: [IngZoneA] }
+override const IngB1: Pod = { label: "ingester b-0", in: ZoneB, fulfils: [IngZoneB] }
+override const IngB2: Pod = { label: "ingester b-1", in: ZoneB, fulfils: [IngZoneB] }
+override const IngC1: Pod = { label: "ingester c-0", in: ZoneC, fulfils: [IngZoneC] }
+override const IngC2: Pod = { label: "ingester c-1", in: ZoneC, fulfils: [IngZoneC] }
+const IngZoneA: Role = { label: "ingesters zone a", needs: 2 }
+const IngZoneB: Role = { label: "ingesters zone b", needs: 2 }
+const IngZoneC: Role = { label: "ingesters zone c", needs: 2 }
+const CopyA: ZoneCopy = { label: "copy in zone a", fulfils: [Ingesters], requires: [IngZoneA] }
+const CopyB: ZoneCopy = { label: "copy in zone b", fulfils: [Ingesters], requires: [IngZoneB] }
+const CopyC: ZoneCopy = { label: "copy in zone c", fulfils: [Ingesters], requires: [IngZoneC] }
+override const Ingesters: Role = { label: "ingester ring", needs: 2, degradedBelow: 3 }
+
+// 3 copies, 2 needed: at most 1 of the 5 nodes may fail. With every node up, every row has all
+// 3 copies; with one down, some row has only 2.
+override const Nodes: Role = { label: "row store", needs: 4, degradedBelow: 5 }

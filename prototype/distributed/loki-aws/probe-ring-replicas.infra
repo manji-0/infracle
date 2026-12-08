@@ -1,0 +1,17 @@
+extends "./intent.infra"
+
+// Probe: the ring written with `replicas` (docs/replicas.md). Same pods, no per-zone roles, no
+// logical replicas. Must give the same verdicts as intent.infra.
+delete ReplicaA
+delete ReplicaC
+delete ReplicaD
+delete IngZoneA
+delete IngZoneC
+delete IngZoneD
+override const IngA1: Pod = { label: "ingester-zone-a-0", in: ApNortheast1a, fulfils: [Ring] }
+override const IngA2: Pod = { label: "ingester-zone-a-1", in: ApNortheast1a, fulfils: [Ring] }
+override const IngC1: Pod = { label: "ingester-zone-c-0", in: ApNortheast1c, fulfils: [Ring] }
+override const IngC2: Pod = { label: "ingester-zone-c-1", in: ApNortheast1c, fulfils: [Ring] }
+override const IngD1: Pod = { label: "ingester-zone-d-0", in: ApNortheast1d, fulfils: [Ring] }
+override const IngD2: Pod = { label: "ingester-zone-d-1", in: ApNortheast1d, fulfils: [Ring] }
+override const Ring: Role = { label: "ingester ring (RF 3, quorum 2, zone-aware)", replicas: 3, needs: 2, degradedBelow: 3, spreadOver: "zone" }

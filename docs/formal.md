@@ -42,7 +42,7 @@
 
 - ドメインは、自身の `Event` と、`in` の親ドメインの `And` です。
 - コンポーネントは、自身の `Event`、`in` のドメイン、`requires` の先の `And` です。
-- ロールは、メンバーの `AtLeast { k: needs }` か `Failover` と、`requires` の先の `And` です。`mode: "failover"` のロールが `Failover` です。
+- ロールは、メンバーの `AtLeast { k: needs }` か `Failover` と、`requires` の先の `And` です。`mode: "failover"` のロールが `Failover` です。`replicas: R` のロールは、単位の `AtLeast { k: u - (R - needs) }` です。単位は、`spreadOver` の階層のドメインごとのメンバーの `And` か、メンバーそのもので、`u` は単位の数です ([replicas.md](./replicas.md#稼働の条件))。新しいゲートはありません。
 - サービスは、`requires` の先の `And` です。
 - ネットワーク、回線、接続 (`Flow`) は[ネットワークの経路と到達](#ネットワークの経路と到達)に書きます。
 
@@ -333,7 +333,7 @@ SLO の判定は、不稼働率 `U = (1 - A(S)) + U_sw(S)` を有理数で `1 - 
 |---|---|
 | ドメイン | `max(ρ(自身), T(親))` |
 | コンポーネント | `max(ρ(自身), T(in のドメイン), T(hard の requires), R(データを失ったロール))` |
-| ロール (k-of-n) | `max(メンバーの T の k 番目に小さい値, T(hard の requires))`。メンバーが k に足りなければ `Never` |
+| ロール (k-of-n) | `max(メンバーの T の k 番目に小さい値, T(hard の requires))`。メンバーが k に足りなければ `Never`。`replicas` のロールは、メンバーの代わりに単位 (単位のメンバーの `T` の最大) を並べ、k は回路と同じ `u - (R - needs)` |
 | ロール (failover) | `max(min(T(primary), min_{standby}(T(standby) + switchover)), T(hard の requires))` |
 | サービス | `max(T(hard の requires))`。依存がなければ 0 |
 | ネットワーク、回線 | 自身 (あれば)、`in` のドメイン、`partOf` の親の最大 |

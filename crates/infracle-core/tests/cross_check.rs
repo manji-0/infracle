@@ -278,6 +278,47 @@ const INTERVALS: [&str; 3] = ["1h", "90m", "3h"];
 const RETENTIONS: [&str; 6] = ["30m", "1h", "2h", "4h", "7h", "12h"];
 const DETECTIONS: [&str; 5] = ["0s", "30m", "1h", "3h", "6h"];
 
+/// About half the k-of-n roles keep `replicas` (docs/replicas.md), drawn from their own
+/// stream so the rest of the model stays as it was: `R` from `needs` up to the units there
+/// are, spread over the data centres, over the racks when every member is in one, or not.
+/// Empty when the units cannot hold `needs` copies. `placed` holds each component's place.
+fn replicas_text(
+    ring: &mut Rng,
+    role: &RoleDraw,
+    placed: &[(String, String)],
+    dcs: usize,
+) -> String {
+    if !ring.chance(50) {
+        return String::new();
+    }
+    let place = |c: usize| placed[c].1.as_str();
+    let dc = |c: usize| match place(c).strip_prefix("Rk") {
+        Some(k) => format!("Dc{}", k.parse::<usize>().unwrap() % dcs),
+        None => place(c).to_string(),
+    };
+    let all_racked = role.members.iter().all(|&c| place(c).starts_with("Rk"));
+    let mut choices: Vec<(Option<&str>, usize)> = vec![(None, role.members.len())];
+    let distinct = |f: &dyn Fn(usize) -> String| {
+        let mut seen: Vec<String> = role.members.iter().map(|&c| f(c)).collect();
+        seen.sort();
+        seen.dedup();
+        seen.len()
+    };
+    choices.push((Some("dc"), distinct(&dc)));
+    if all_racked {
+        choices.push((Some("rack"), distinct(&|c| place(c).to_string())));
+    }
+    let (spread, units) = choices[ring.between(0, choices.len() - 1)];
+    if units < role.needs {
+        return String::new();
+    }
+    let count = ring.between(role.needs, units);
+    match spread {
+        Some(level) => format!(", replicas: {count}, spreadOver: \"{level}\""),
+        None => format!(", replicas: {count}"),
+    }
+}
+
 /// A model for recovery times: a three-deep `in` chain (region, data centre, rack),
 /// components placed in racks or data centres, roles that are failover or k-of-n up to n,
 /// `requires` edges (some soft) pointing at lower roles, and a service over one to three
@@ -293,6 +334,7 @@ fn random_timed_model(seed: u64) -> String {
     let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x5851_F42D);
     let mut data = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x1357_9BDF);
     let mut corr = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) ^ 0x2468_ACE0);
+    let mut ring = Rng(seed.wrapping_mul(0xA076_1D64_78BD_642F) ^ 0x0F1E_2D3C);
     let mut replicated: Vec<usize> = Vec::new();
     let repair = |rng: &mut Rng, percent: u64| {
         if rng.chance(percent) {
@@ -459,7 +501,10 @@ fn random_timed_model(seed: u64) -> String {
                     failover_text[r]
                 )
             }
-            None => text += &format!("const R{r}: Role = {{ label: \"r\", needs: {}", role.needs),
+            None => {
+                text += &format!("const R{r}: Role = {{ label: \"r\", needs: {}", role.needs);
+                text += &replicas_text(&mut ring, role, &placed, dcs);
+            }
         }
         if let Some(dep) = role.requires {
             text += &format!(", requires: [{}]", dep.text());
@@ -645,6 +690,23 @@ impl Simulation<'_> {
                             .iter()
                             .filter(|&&c| c != primary)
                             .any(|&c| self.up(Node::Component(c), &before))
+                } else if let Some(replicas) = &role.replicas {
+                    // Count what failed: members, or the domains of the level that hold one.
+                    let down = role
+                        .members
+                        .iter()
+                        .filter(|&&c| !self.up(Node::Component(c), t));
+                    let failed = match &replicas.spread {
+                        None => down.count(),
+                        Some(level) => {
+                            let mut at: Vec<DomainId> =
+                                down.flat_map(|&c| domains_at(m, c, level)).collect();
+                            at.sort();
+                            at.dedup();
+                            at.len()
+                        }
+                    };
+                    failed <= (replicas.count - role.needs) as usize
                 } else {
                     let live = role
                         .members
@@ -838,6 +900,9 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
         seen.through_standby
     );
     assert!(seen.kth >= 100, "k-th {}", seen.kth);
+    eprintln!("ring {} spread {}", seen.ring, seen.spread_ring);
+    assert!(seen.ring >= 100, "ring {}", seen.ring);
+    assert!(seen.spread_ring >= 50, "spread ring {}", seen.spread_ring);
     assert!(seen.within >= 100, "within {}", seen.within);
     assert!(
         seen.restore_matters >= 200,
@@ -870,6 +935,19 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
     );
 }
 
+/// The domains of `level` above component `c`, walking `in` and the domains' parents.
+fn domains_at(m: &Model, c: ComponentId, level: &str) -> Vec<DomainId> {
+    let mut out = Vec::new();
+    let mut todo: Vec<DomainId> = m.component(c).placed.clone();
+    while let Some(d) = todo.pop() {
+        if m.domain(d).level.as_deref() == Some(level) {
+            out.push(d);
+        }
+        todo.extend(m.domain(d).parents.iter().copied());
+    }
+    out
+}
+
 /// How often the recovery path used each branch of the rule.
 #[derive(Default)]
 struct Coverage {
@@ -881,6 +959,9 @@ struct Coverage {
     through_standby: usize,
     /// A path through a k-of-n role with k above 1.
     kth: usize,
+    /// A path through a role with `replicas`, and one with `spreadOver`.
+    ring: usize,
+    spread_ring: usize,
     /// A repair of a domain below another one.
     within: usize,
     /// Cases where the restore rule changed the time against a run without it.
@@ -956,6 +1037,14 @@ impl Coverage {
                 .iter()
                 .filter(|s| matches!(s.node, Node::Role(r) if model.role(r).needs > 1))
                 .count();
+            for s in &r.path.steps {
+                if let Node::Role(role) = s.node {
+                    if let Some(replicas) = &model.role(role).replicas {
+                        self.ring += 1;
+                        self.spread_ring += usize::from(replicas.spread.is_some());
+                    }
+                }
+            }
         }
     }
 }

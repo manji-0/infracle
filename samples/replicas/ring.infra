@@ -1,0 +1,65 @@
+// expect: survives(Ingest, LoseZoneA) met; survives(Ingest, LoseIngA1C1) unmet; survives(Ingest, LoseIngA1A2) met; survives(Ingest, LoseZoneA).fullyUp() unmet; survives(Query, LoseNode1) met; survives(Query, LoseNodes12) unmet; survives(Query, LoseNode1).fullyUp() unmet; tolerates(Ingest, 1).over("zone") met; tolerates(Ingest, 2).over("zone") unmet; tolerates(Query, 1).over("zone") unmet; meetsRto(Ingest, LoseIngA1C1) met; meetsRto(Query, LoseNodes12) met
+// Rings that keep each piece of data on several members (docs/replicas.md). The figures are
+// illustrative, not quoted from any vendor.
+//
+// - `Ingesters`: 2 pods in each of 3 zones. Each stream has 3 copies, one per zone, and a write
+//   needs 2 of them (Loki, Cortex). Losing one pod in each of two zones stops the streams that
+//   have copies on both, so the ring is down; two pods in one zone only cost that zone's copy.
+// - `Nodes`: 5 nodes without zones. Each row has 3 copies and a read needs 2 (Cassandra with
+//   QUORUM): any one node may fail, no two. Its copies are not spread over zones.
+//
+// ring-hand.infra writes the zone ring the long way, with a role per zone and an invented part
+// per zone, and gives the same verdicts.
+module demo.replicas
+
+const Region1: Region = { label: "region", mtbf: 87600h, mttr: 4h }
+const ZoneA: Zone = { label: "zone a", in: Region1, mtbf: 8760h, mttr: 2h }
+const ZoneB: Zone = { label: "zone b", in: Region1, mtbf: 8760h, mttr: 2h }
+const ZoneC: Zone = { label: "zone c", in: Region1, mtbf: 8760h, mttr: 2h }
+
+interface Pod extends Component {
+  type = "container"
+  mtbf = 720h
+  mttr = 5m
+  maxRepair = 10m
+}
+
+const IngA1: Pod = { label: "ingester a-0", in: ZoneA, fulfils: [Ingesters] }
+const IngA2: Pod = { label: "ingester a-1", in: ZoneA, fulfils: [Ingesters] }
+const IngB1: Pod = { label: "ingester b-0", in: ZoneB, fulfils: [Ingesters] }
+const IngB2: Pod = { label: "ingester b-1", in: ZoneB, fulfils: [Ingesters] }
+const IngC1: Pod = { label: "ingester c-0", in: ZoneC, fulfils: [Ingesters] }
+const IngC2: Pod = { label: "ingester c-1", in: ZoneC, fulfils: [Ingesters] }
+// degradedBelow 3: a stream with fewer than its 3 copies has no spare.
+const Ingesters: Role = { label: "ingester ring", replicas: 3, needs: 2, degradedBelow: 3,
+  spreadOver: "zone" }
+
+const Node1: Pod = { label: "node 1", in: ZoneA, fulfils: [Nodes] }
+const Node2: Pod = { label: "node 2", in: ZoneB, fulfils: [Nodes] }
+const Node3: Pod = { label: "node 3", in: ZoneC, fulfils: [Nodes] }
+const Node4: Pod = { label: "node 4", in: ZoneA, fulfils: [Nodes] }
+const Node5: Pod = { label: "node 5", in: ZoneB, fulfils: [Nodes] }
+const Nodes: Role = { label: "row store", replicas: 3, needs: 2, degradedBelow: 3 }
+
+const Ingest: Service = { label: "ingest", slo: 99.9, rto: 15m, requires: [Ingesters] }
+const Query: Service = { label: "query", slo: 99.9, rto: 15m, requires: [Nodes] }
+
+const LoseZoneA: Scenario = { label: "zone a down", fails: [ZoneA] }
+const LoseIngA1C1: Scenario = { label: "one ingester in zones a and c", fails: [IngA1, IngC1] }
+const LoseIngA1A2: Scenario = { label: "both ingesters in zone a", fails: [IngA1, IngA2] }
+const LoseNode1: Scenario = { label: "node 1 down", fails: [Node1] }
+const LoseNodes12: Scenario = { label: "nodes 1 and 2 down", fails: [Node1, Node2] }
+
+survives(Ingest, LoseZoneA)
+survives(Ingest, LoseIngA1C1)
+survives(Ingest, LoseIngA1A2)
+survives(Ingest, LoseZoneA).fullyUp()
+survives(Query, LoseNode1)
+survives(Query, LoseNodes12)
+survives(Query, LoseNode1).fullyUp()
+tolerates(Ingest, 1).over("zone")
+tolerates(Ingest, 2).over("zone")
+// The row store is not zone-aware: zone a holds nodes 1 and 4, and some rows have two copies there.
+tolerates(Query, 1).over("zone")
+meetsRto(Ingest, LoseIngA1C1)
+meetsRto(Query, LoseNodes12)

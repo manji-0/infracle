@@ -212,7 +212,13 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
     }
     for r in &model.roles {
         let mode = if r.failover { "failover, " } else { "" };
-        let third = format!("{mode}{} of {}", r.needs, r.members.len());
+        let third = match &r.replicas {
+            None => format!("{mode}{} of {}", r.needs, r.members.len()),
+            Some(rep) => match &rep.spread {
+                None => format!("{} of {} replicas", r.needs, rep.count),
+                Some(level) => format!("{} of {} replicas, one per {level}", r.needs, rep.count),
+            },
+        };
         let leaf = node(&r.name, vec![r.label.clone(), third], Shape::Stadium);
         tree.put(leaf, r.span, &[]);
     }

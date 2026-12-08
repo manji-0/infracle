@@ -1,0 +1,55 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: Region1 (Ingest, Query), ZoneA (Query), ZoneB (Query)
+  subgraph Region1["Region1<br/>region"]
+    subgraph ZoneA["ZoneA<br/>zone a"]
+      IngA1["IngA1<br/>ingester a-0"]
+      IngA2["IngA2<br/>ingester a-1"]
+      Node1["Node1<br/>node 1"]
+      Node4["Node4<br/>node 4"]
+    end
+    subgraph ZoneB["ZoneB<br/>zone b"]
+      IngB1["IngB1<br/>ingester b-0"]
+      IngB2["IngB2<br/>ingester b-1"]
+      Node2["Node2<br/>node 2"]
+      Node5["Node5<br/>node 5"]
+    end
+    subgraph ZoneC["ZoneC<br/>zone c"]
+      IngC1["IngC1<br/>ingester c-0"]
+      IngC2["IngC2<br/>ingester c-1"]
+      Node3["Node3<br/>node 3"]
+    end
+  end
+  Ingesters(["Ingesters<br/>ingester ring<br/>2 of 3"])
+  Nodes(["Nodes<br/>row store<br/>4 of 5"])
+  Ingest[["Ingest<br/>ingest"]]
+  Query[["Query<br/>query"]]
+  IngZoneA(["IngZoneA<br/>ingesters zone a<br/>2 of 2"])
+  IngZoneB(["IngZoneB<br/>ingesters zone b<br/>2 of 2"])
+  IngZoneC(["IngZoneC<br/>ingesters zone c<br/>2 of 2"])
+  CopyA["CopyA<br/>copy in zone a"]
+  CopyB["CopyB<br/>copy in zone b"]
+  CopyC["CopyC<br/>copy in zone c"]
+  CopyA --> Ingesters
+  CopyB --> Ingesters
+  CopyC --> Ingesters
+  Node1 --> Nodes
+  Node2 --> Nodes
+  Node3 --> Nodes
+  Node4 --> Nodes
+  Node5 --> Nodes
+  IngA1 --> IngZoneA
+  IngA2 --> IngZoneA
+  IngB1 --> IngZoneB
+  IngB2 --> IngZoneB
+  IngC1 --> IngZoneC
+  IngC2 --> IngZoneC
+  Ingest --> Ingesters
+  Query --> Nodes
+  CopyA --> IngZoneA
+  CopyB --> IngZoneB
+  CopyC --> IngZoneC
+  classDef spof stroke:#c00,stroke-width:3px
+  style Region1 stroke:#c00,stroke-width:3px
+  style ZoneA stroke:#c00,stroke-width:3px
+  style ZoneB stroke:#c00,stroke-width:3px

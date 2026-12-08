@@ -1,0 +1,190 @@
+//! Rings that keep each piece of data on several members (docs/replicas.md): `replicas` and
+//! `spreadOver` give what the long hand-written form gave, and the forms the design refuses
+//! are refused. The sample's `// expect:` header pins the verdicts (tests/samples.rs).
+
+mod common;
+use common::*;
+
+/// The parts only `ring-hand.infra` has.
+const HAND_PARTS: [&str; 6] = [
+    "CopyA", "CopyB", "CopyC", "IngZoneA", "IngZoneB", "IngZoneC",
+];
+
+/// `verify` output with what only the hand-written form can have taken out: lines that name
+/// its invented parts (cut sets, importance, blast radius), the event lists and cut set
+/// counts those parts lengthen, the outage line they leave without a rate, and the path a
+/// recovery explanation takes through them.
+fn comparable(out: &str) -> Vec<String> {
+    out.lines()
+        .filter(|l| !HAND_PARTS.iter().any(|p| l.contains(p)) || l.starts_with("meetsRto("))
+        .filter(|l| {
+            let l = l.trim_start();
+            !(l.starts_with("basic events:")
+                || l.starts_with("outages:")
+                || l.starts_with("minimal cut sets"))
+        })
+        .map(|l| match l.split_once(" via ") {
+            Some((head, tail)) if l.starts_with("meetsRto(") => {
+                format!("{head}; {}", tail.split_once("; ").unwrap().1)
+            }
+            _ => l.to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn the_replicas_form_gives_what_the_hand_written_form_gives() {
+    // Canonical paths, so the locations of ring.infra read the same when reached by `extends`.
+    let path = |name: &str| {
+        std::fs::canonicalize(sample(name))
+            .unwrap()
+            .display()
+            .to_string()
+    };
+    let short = infracle(&["verify", &path("replicas/ring.infra")]);
+    let long = infracle(&["verify", &path("replicas/ring-hand.infra")]);
+    assert_eq!(short.code, long.code);
+    let (short, long) = (comparable(&short.stdout), comparable(&long.stdout));
+    assert!(short
+        .iter()
+        .any(|l| l.contains("availability (exact):    99.99537%")));
+    assert!(short
+        .iter()
+        .any(|l| l.starts_with("survives(Ingest, LoseIngA1C1): unmet")));
+    assert_eq!(short, long);
+}
+
+#[test]
+fn without_replicas_the_same_ring_reads_two_of_six_members() {
+    // The form the experiments found optimistic: still accepted, still `met`.
+    let text = sample_text("replicas/ring.infra").edit(
+        "replicas: 3, needs: 2, degradedBelow: 3,\n  spreadOver: \"zone\"",
+        "needs: 2",
+    );
+    let (_dir, path) = fixture(&text);
+    let out = infracle(&["verify", &path]).stdout;
+    assert!(
+        out.contains("survives(Ingest, LoseIngA1C1): met  [up]"),
+        "{out}"
+    );
+}
+
+/// The diagnostics `check` prints for the sample with `from` replaced by `to`.
+fn check_edited(from: &str, to: &str) -> String {
+    let text = sample_text("replicas/ring.infra").edit(from, to);
+    let (_dir, path) = fixture(&text);
+    let run = infracle(&["check", &path]);
+    format!("{}{}", run.stdout, run.stderr)
+}
+
+const ROW_STORE: &str = "replicas: 3, needs: 2, degradedBelow: 3 }";
+
+#[test]
+fn a_ring_that_needs_more_copies_than_it_keeps_is_underfilled() {
+    let out = check_edited(ROW_STORE, "replicas: 3, needs: 4 }");
+    assert!(
+        out.contains("error[RoleUnderfilled]: role `Nodes` needs 4 of its 3 replicas"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_ring_with_fewer_units_than_copies_is_underfilled() {
+    let out = check_edited(ROW_STORE, "replicas: 3, needs: 2, spreadOver: \"region\" }");
+    assert!(
+        out.contains(
+            "error[RoleUnderfilled]: role `Nodes` keeps 3 replicas but has 1 domain(s) of level \"region\" to hold them"
+        ),
+        "{out}"
+    );
+    let out = check_edited(ROW_STORE, "replicas: 6, needs: 2 }");
+    assert!(
+        out.contains("role `Nodes` keeps 6 replicas but has 5 member(s) to hold them"),
+        "{out}"
+    );
+}
+
+#[test]
+fn degraded_below_over_the_copies_is_unreachable() {
+    let out = check_edited(ROW_STORE, "replicas: 3, needs: 2, degradedBelow: 4 }");
+    assert!(
+        out.contains(
+            "warning[DegradedBelowUnreachable]: role `Nodes` has degradedBelow 4 but 3 replicas; it is never up"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_member_outside_the_spread_level_is_refused() {
+    let out = check_edited(
+        "const Node5: Pod = { label: \"node 5\", in: ZoneB, fulfils: [Nodes] }",
+        "const Node5: Pod = { label: \"node 5\", in: Region1, fulfils: [Nodes] }",
+    );
+    // Without `spreadOver` the placement does not matter.
+    assert!(!out.contains("SpreadUnplaced"), "{out}");
+    let out = check_edited(
+        "const Ingesters: Role",
+        "const Stray: Pod = { label: \"stray\", in: [ZoneA, ZoneB], fulfils: [Ingesters] }\nconst Ingesters: Role",
+    );
+    assert!(
+        out.contains(
+            "error[SpreadUnplaced]: `Stray` is a member of role `Ingesters`, which spreads over \"zone\", but is in `ZoneA`, `ZoneB` of that level; it needs exactly one"
+        ),
+        "{out}"
+    );
+    let out = check_edited(
+        "const Ingesters: Role",
+        "const Loose: Pod = { label: \"loose\", in: Region1, fulfils: [Ingesters] }\nconst Ingesters: Role",
+    );
+    assert!(
+        out.contains("error[SpreadUnplaced]: `Loose` is a member of role `Ingesters`, which spreads over \"zone\", but is in none of that level"),
+        "{out}"
+    );
+    // A level no domain has, as a misspelt one: one error at the role, not one per member.
+    let out = check_edited(ROW_STORE, "replicas: 3, needs: 2, spreadOver: \"rack\" }");
+    assert_eq!(out.matches("error[").count(), 1, "{out}");
+    assert!(
+        out.contains("error[SpreadUnplaced]: role `Nodes` spreads over \"rack\", but no domain has that level"),
+        "{out}"
+    );
+}
+
+#[test]
+fn spread_over_needs_replicas_and_replicas_refuses_failover_and_replication() {
+    let out = check_edited(ROW_STORE, "needs: 2, spreadOver: \"zone\" }");
+    assert!(
+        out.contains("error[InvalidClause]: `spreadOver` applies to a role with `replicas`"),
+        "{out}"
+    );
+    let out = check_edited(
+        ROW_STORE,
+        "replicas: 3, needs: 1, mode: \"failover\", switchover: 1m }",
+    );
+    assert!(
+        out.contains("error[InvalidClause]: `replicas` does not go with `mode`"),
+        "{out}"
+    );
+    // The check every role of several members has: one error, not two.
+    let out = check_edited(ROW_STORE, "replicas: 3, needs: 2, replication: \"sync\" }");
+    assert_eq!(out.matches("error[").count(), 1, "{out}");
+    assert!(
+        out.contains(
+            "role `Nodes`: `replication` applies to a role with mode failover or a single member"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_placement_view_says_how_many_copies_a_ring_needs() {
+    let out = infracle(&[
+        "diagram",
+        "--view",
+        "placement",
+        &sample("replicas/ring.infra"),
+    ])
+    .stdout;
+    assert!(out.contains("2 of 3 replicas, one per zone"), "{out}");
+    assert!(out.contains("2 of 3 replicas\""), "{out}");
+}

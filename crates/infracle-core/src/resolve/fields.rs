@@ -112,6 +112,37 @@ impl Resolver {
         })
     }
 
+    /// `replicas` and `spreadOver` (docs/replicas.md). A `spreadOver` without `replicas`, and
+    /// `replicas` on a failover role, are `InvalidClause`.
+    pub(super) fn replicas(&mut self, c: &Fields) -> Option<Replicas> {
+        let spread = self.word(c, "spreadOver", None);
+        let Some(slot) = c.get("replicas") else {
+            if let Some(slot) = c.get("spreadOver") {
+                self.err(
+                    Code::InvalidClause,
+                    slot.name_span,
+                    "`spreadOver` applies to a role with `replicas`",
+                );
+            }
+            return None;
+        };
+        let span = slot.name_span;
+        // `replication` needs no check here: `check` refuses it on a role of several members.
+        if c.get("mode").is_some() {
+            self.err(
+                Code::InvalidClause,
+                span,
+                "`replicas` does not go with `mode`: a failover role has one copy active",
+            );
+        }
+        let count = self.whole(c, "replicas")?;
+        Some(Replicas {
+            count,
+            spread,
+            span,
+        })
+    }
+
     /// A whole number of at least 1, such as `needs` and `degradedBelow` take.
     fn whole(&mut self, c: &Fields, name: &str) -> Option<u32> {
         let slot = c.get(name)?;

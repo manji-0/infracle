@@ -4,7 +4,9 @@ use crate::circuit::{Basis, Circuit, Mode};
 use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::stopped_events;
-use crate::model::{Asset, Endpoint, Hop, Model, Node, Replication, Role, Sender, Senders, Source};
+use crate::model::{
+    Asset, Endpoint, Hop, Model, Node, Replicas, Replication, Role, Sender, Senders, Source,
+};
 use std::collections::HashSet;
 
 /// A model that passed every check an analysis relies on. Warnings may remain.
@@ -46,18 +48,23 @@ pub fn diagnose(model: &Model, diags: Vec<Diagnostic>) -> Vec<Diagnostic> {
 pub fn check(model: &Model) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     out.extend(cycles(model));
-    for role in &model.roles {
-        if (role.needs as usize) > role.members.len() {
-            out.push(Diagnostic::new(
-                Code::RoleUnderfilled,
-                role.span,
-                format!(
-                    "role `{}` needs {} but has {} member(s)",
-                    role.name,
-                    role.needs,
-                    role.members.len()
-                ),
-            ));
+    for (r, role) in model.role_ids().zip(&model.roles) {
+        match &role.replicas {
+            None => {
+                if (role.needs as usize) > role.members.len() {
+                    out.push(Diagnostic::new(
+                        Code::RoleUnderfilled,
+                        role.span,
+                        format!(
+                            "role `{}` needs {} but has {} member(s)",
+                            role.name,
+                            role.needs,
+                            role.members.len()
+                        ),
+                    ));
+                }
+            }
+            Some(replicas) => out.extend(replicas_fit(model, r, replicas)),
         }
         out.extend(degraded_below(role));
         out.extend(replication(role));
@@ -297,10 +304,85 @@ fn corruption(model: &Model) -> Vec<Diagnostic> {
     out
 }
 
+/// A role with `replicas` (docs/replicas.md) needs at most `replicas` copies, room for them on
+/// distinct units, and, with `spreadOver`, each member in one domain of that level.
+fn replicas_fit(model: &Model, r: RoleId, replicas: &Replicas) -> Vec<Diagnostic> {
+    let role = model.role(r);
+    let mut out = Vec::new();
+    if let Some(level) = &replicas.spread {
+        // A level no domain has is one mistake, not one per member.
+        if !model
+            .domains
+            .iter()
+            .any(|d| d.level.as_deref() == Some(level.as_str()))
+        {
+            out.push(Diagnostic::new(
+                Code::SpreadUnplaced,
+                role.span,
+                format!(
+                    "role `{}` spreads over \"{level}\", but no domain has that level",
+                    role.name
+                ),
+            ));
+            return out;
+        }
+        for &c in &role.members {
+            let at = model.domains_at(c, level);
+            if at.len() != 1 {
+                let comp = model.component(c);
+                let found = if at.is_empty() {
+                    "none".to_string()
+                } else {
+                    at.iter()
+                        .map(|&d| format!("`{}`", model.domain(d).name))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                out.push(Diagnostic::new(
+                    Code::SpreadUnplaced,
+                    comp.span,
+                    format!(
+                        "`{}` is a member of role `{}`, which spreads over \"{level}\", but is in {found} of that level; it needs exactly one",
+                        comp.name, role.name
+                    ),
+                ));
+            }
+        }
+    }
+    if role.needs > replicas.count {
+        out.push(Diagnostic::new(
+            Code::RoleUnderfilled,
+            role.span,
+            format!(
+                "role `{}` needs {} of its {} replicas",
+                role.name, role.needs, replicas.count
+            ),
+        ));
+    } else {
+        let units = model.quorum(r).units.len();
+        if units < replicas.count as usize {
+            let what = match &replicas.spread {
+                Some(level) => format!("{units} domain(s) of level \"{level}\""),
+                None => format!("{units} member(s)"),
+            };
+            out.push(Diagnostic::new(
+                Code::RoleUnderfilled,
+                role.span,
+                format!(
+                    "role `{}` keeps {} replicas but has {what} to hold them",
+                    role.name, replicas.count
+                ),
+            ));
+        }
+    }
+    out
+}
+
 /// `replication` copies between members, so it needs a failover role or a single member, and
 /// a single member has nothing to copy to.
-/// `degradedBelow` is a count of members: under `needs` the role would be degraded while it
-/// still serves, and over the member count it could never be `up`.
+/// `degradedBelow` counts what `needs` counts, members or copies: under `needs` the role would
+/// be degraded while it still serves, and over the member or replica count it could never be
+/// `up`.
 fn degraded_below(role: &Role) -> Option<Diagnostic> {
     let clause = role.degraded_below?;
     if clause.members < role.needs {
@@ -312,7 +394,16 @@ fn degraded_below(role: &Role) -> Option<Diagnostic> {
                 role.name, clause.members, role.needs
             ),
         ))
-    } else if (clause.members as usize) > role.members.len() {
+    } else if let Some(replicas) = role.replicas.as_ref().filter(|r| clause.members > r.count) {
+        Some(Diagnostic::new(
+            Code::DegradedBelowUnreachable,
+            clause.span,
+            format!(
+                "role `{}` has degradedBelow {} but {} replicas; it is never up",
+                role.name, clause.members, replicas.count
+            ),
+        ))
+    } else if role.replicas.is_none() && (clause.members as usize) > role.members.len() {
         Some(Diagnostic::new(
             Code::DegradedBelowUnreachable,
             clause.span,

@@ -1,7 +1,7 @@
 use crate::ids::*;
 use crate::num::Ratio;
 use infracle_syntax::{SourceMap, Span};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// A declared name of any kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -247,6 +247,23 @@ pub struct DegradedBelow {
     pub span: Span,
 }
 
+/// A `replicas` clause (docs/replicas.md): each piece of the role's data has `count` copies on
+/// its members, spread over distinct domains of the level `spread` when it is written.
+#[derive(Clone, Debug)]
+pub struct Replicas {
+    pub count: u32,
+    pub spread: Option<String>,
+    pub span: Span,
+}
+
+/// What a role counts, and how many of those units must be up: `k` of `units`. A unit is up
+/// when every member in it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quorum {
+    pub units: Vec<Vec<ComponentId>>,
+    pub k: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Role {
     pub name: String,
@@ -254,6 +271,8 @@ pub struct Role {
     pub span: Span,
     pub needs: u32,
     pub degraded_below: Option<DegradedBelow>,
+    /// With `replicas`, `needs` and `degradedBelow` count copies of one piece of data.
+    pub replicas: Option<Replicas>,
     pub failover: bool,
     pub switchover_hours: Option<Ratio>,
     pub sla: Option<Ratio>,
@@ -665,6 +684,55 @@ impl Model {
     }
     pub fn role(&self, id: RoleId) -> &Role {
         &self.roles[id.index()]
+    }
+
+    /// The domains of the level `level` that hold `c`: where it is placed, and their parents.
+    pub fn domains_at(&self, c: ComponentId, level: &str) -> BTreeSet<DomainId> {
+        let mut seen = BTreeSet::new();
+        let mut stack: Vec<DomainId> = self.component(c).placed.clone();
+        let mut found = BTreeSet::new();
+        while let Some(d) = stack.pop() {
+            if !seen.insert(d) {
+                continue;
+            }
+            let dom = self.domain(d);
+            if dom.level.as_deref() == Some(level) {
+                found.insert(d);
+            }
+            stack.extend(dom.parents.iter().copied());
+        }
+        found
+    }
+
+    /// The units role `r` counts and how many must be up (docs/replicas.md). Without
+    /// `replicas` each member is a unit and `k` is `needs`. With it, `k` leaves `replicas -
+    /// needs` units to fail; with `spreadOver`, a unit is the members in one domain of that
+    /// level. A member `check` refuses (`SpreadUnplaced`) is a unit of its own.
+    pub fn quorum(&self, r: RoleId) -> Quorum {
+        let role = self.role(r);
+        let Some(replicas) = &role.replicas else {
+            return Quorum {
+                units: role.members.iter().map(|&c| vec![c]).collect(),
+                k: role.needs,
+            };
+        };
+        let mut units: Vec<Vec<ComponentId>> = Vec::new();
+        let mut keys: Vec<Option<DomainId>> = Vec::new();
+        for &c in &role.members {
+            let key = replicas.spread.as_deref().and_then(|level| {
+                let at = self.domains_at(c, level);
+                (at.len() == 1).then(|| *at.first().expect("one domain"))
+            });
+            match keys.iter().position(|k| key.is_some() && *k == key) {
+                Some(i) => units[i].push(c),
+                None => {
+                    keys.push(key);
+                    units.push(vec![c]);
+                }
+            }
+        }
+        let k = (units.len() as u32).saturating_sub(replicas.count.saturating_sub(role.needs));
+        Quorum { units, k }
     }
     pub fn service(&self, id: ServiceId) -> &Service {
         &self.services[id.index()]
