@@ -25,9 +25,11 @@ const WRITTEN_OUT: &str = r#"const Az1: Zone = { label: "a", estimate: 99.95 }
 const Az2: Zone = { label: "b", estimate: 99.5 }
 const App1: Component = { label: "app 1", type: "vm", sla: 99.5, estimate: 99, mtbf: 720h,
   mttr: 45m, in: Az1, fulfils: Web }
-const App2: Component = { label: "app 2", type: "vm", sla: 99.5, estimate: 98, mtbf: 720h,
-  mttr: 45m, in: Az2, fulfils: Web }
+const App2: Component = { label: "app 2", type: "vm", sla: 99.5, estimate: 98, in: Az2,
+  fulfils: Web }
 "#;
+// App2 writes `estimate`, so it takes neither `mtbf` nor `mttr` from `Vm`: the three are one
+// group (docs/language-reference.md, `interface`).
 
 const SHAPE: &str = r#"const Web: Role = { label: "web", needs: 1 }
 const Shop: Service = { label: "shop", slo: 99.9, requires: [Web] }

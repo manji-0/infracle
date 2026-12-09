@@ -10,6 +10,10 @@ use std::collections::{HashMap, HashSet};
 /// (docs/compromise.md, Component roles).
 const COMPUTE_TYPES: [&str; 3] = ["vm", "container", "function"];
 
+/// The figures a declaration takes from its type all together or not at all
+/// (docs/language-reference.md).
+const FIGURE_GROUP: [&str; 3] = ["estimate", "mtbf", "mttr"];
+
 impl Resolver {
     /// The defaults of a type, and the literals its constraints fix, as a declaration's base.
     pub(super) fn lay_type_values(&self, entry: &TypeEntry, fields: &mut Fields) {
@@ -112,6 +116,17 @@ impl Resolver {
                 }
             }
             fields.put(name, id.span, value.clone(), None);
+        }
+        // `estimate`, `mtbf` and `mttr` are one group: a declaration that writes any of them
+        // (itself or through an `override`) takes none of the group from its type, whose
+        // figures are less specific than its own. `sla` is not in the group.
+        if FIGURE_GROUP
+            .iter()
+            .any(|f| fields.get(f).is_some_and(|s| s.origin.is_none()))
+        {
+            fields.map.retain(|name, slot| {
+                slot.origin.is_none() || !FIGURE_GROUP.contains(&name.as_str())
+            });
         }
         for k in &entry.constraints {
             if let TypeExpr::Kind(kind, _) = &k.ty {

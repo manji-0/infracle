@@ -104,7 +104,7 @@ A value of the wrong type is `InvalidClause`. A value that violates an `interfac
 
 ### How up probability is decided
 
-Each basic event's up probability is decided per basis.
+Each basic event's up probability is decided per basis. The fields read are those after the type's defaults are laid under the declaration, where `estimate`, `mtbf`, and `mttr` come from the type together or not at all ([`interface`](#interface)).
 
 - On the `estimate` basis, use `estimate` if present. Otherwise, if both `mtbf` and `mttr` are present, use `mtbf / (mtbf + mttr)`. If neither, there is no probability.
 - On the `sla` basis, use only `sla`. A `domain` cannot have `sla`, so a `domain` left in the structure function on the `sla` basis has no probability.
@@ -153,6 +153,10 @@ const Db1: Rdbms = { label: "DB (1a)", mtbf: 2000h, in: Az1 }
 - A declaration value that violates a constraint is `ConstraintViolation`. A wrong referenced type is `TypeMismatch`. One diagnostic appears at the value's position. A violating value is not read, so no follow-up diagnostic appears.
 - A child `interface` can override a parent's defaults. It can narrow constraints but cannot loosen them. A default or constraint that violates a parent's constraint is `ConstraintViolation`. A default must also obey its own type's constraints.
 - A declaration's value is the type's defaults and literal constraints overlaid with the declaration's own values. For a field in both, the declaration's value wins.
+- `estimate`, `mtbf`, and `mttr` are one group. If a declaration writes any field of the group, none of the type's values for the group apply: the declaration's own figures are more specific than its type's. The fields an `override X { ... }` writes count as written by `X`, so an override of `mtbf` and `mttr` also removes the type's `estimate`. `sla` is not in the group; it is taken from the type as any other field.
+  - A declaration that writes only `mtbf` takes neither `estimate` nor `mttr` from its type. It has the figures a declaration without a type would have, and the analyses say `not decided (no figure for X)` and `RateMissing` for it as they do for any event with `mtbf` and no `mttr`.
+  - In the other direction, a type that gives `mtbf` and `mttr` gives neither to a declaration that writes `estimate`. That declaration has no failure rate, so its outage count is `RateMissing`.
+  - A declaration that writes none of the group takes the type's whole group.
 - An error in a value inherited from a type is reported at the type annotation's position, and the message gets `(inherited from `X`)`.
 - `label`, `source`, and `asOf` are annotations. `infracle presets` prints them, and declarations do not inherit them. `source` is a string. `asOf` is a date string of the form `"2026-12-03"`. An error is `InvalidClause`.
 - A relation field (such as `in`) can hold only a constraint (`in: Zone`). A default is `InvalidClause`.

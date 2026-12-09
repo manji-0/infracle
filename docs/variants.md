@@ -119,6 +119,7 @@ override NatGatewayNatA { monthlyCost: 45 }
 - `override X { ... }`, with no `const` and no type, overrides the fields of the base declaration `X`. Every field it writes replaces the base field of the same name, or is added if the base has none. Every other base field stays.
 - A written field replaces the whole value. A list is not appended to and an object is not merged: `attaches: [A]` is the new list.
 - The type stays the base's. To change the type or drop a field, write `override const`.
+- The written fields count as the declaration's own when its type's defaults are laid under it. A field override of `mtbf` and `mttr` therefore also drops a type's `estimate`, because `estimate`, `mtbf`, and `mttr` are taken from the type together or not at all ([language-reference.md](./language-reference.md#interface)).
 - A replaced field keeps its place in the body, and an added field goes after the base fields. Diagnostics on a written field point at the variant.
 - In a chain, a field override applies to the declaration as the files before it left it (a field override after an `override const` changes the replacement).
 

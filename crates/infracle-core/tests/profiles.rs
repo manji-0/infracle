@@ -104,12 +104,14 @@ const App: Own = {{ label: "app", sla: 99.5, in: Az1, fulfils: Web }}
 const Database: Pair = {{ label: "db", fencing: true }}
 {SHAPE}"#
     );
+    // A declaration that writes any of `estimate`, `mtbf` and `mttr` takes none of the three
+    // from its type: Db1 keeps only its `mtbf`, Db2 only its `estimate`.
     let written_out = format!(
         r#"const Az1: Zone = {{ label: "a", estimate: 99.95 }}
 const Az2: Zone = {{ label: "b", estimate: 99.5 }}
-const Db1: Component = {{ label: "d1", type: "vm", sla: 99.5, estimate: 99, mtbf: 2000h, mttr: 45m,
+const Db1: Component = {{ label: "d1", type: "vm", sla: 99.5, mtbf: 2000h,
   in: Az1, fulfils: primary(Database) }}
-const Db2: Component = {{ label: "d2", type: "vm", sla: 99.5, estimate: 98, mtbf: 720h, mttr: 45m,
+const Db2: Component = {{ label: "d2", type: "vm", sla: 99.5, estimate: 98,
   in: Az2, fulfils: Database }}
 const App: Component = {{ label: "app", type: "vm", estimate: 98, sla: 99.5, in: Az1, fulfils: Web }}
 const Database: Role = {{ label: "db", needs: 1, mode: "failover", switchover: 60s, sla: 99.9,
