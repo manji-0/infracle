@@ -185,7 +185,7 @@ This document left some points open, or the prototype differed on them. The T1 i
 **Generation**
 
 - The "`Network`" and "`Component`" of the mapping table are written with the built-in types in the table above. `label` is the address as is (escaped). To use a human-readable name, write it with an `override` in `intent.infra` ([terraform-flow.md](./terraform-flow.md#layout)). `drift` does not read `label`.
-- `RdsMultiAz` gets `switchover: 120s` and `replication: "sync"`, which the type needs for checks. These values are not in the state. They match the 60 to 120 seconds AWS documents for failover, and synchronous replication. 120 seconds is a typical value, not an upper bound. `meetsRto` reads it as an upper bound, so generation adds a `// note:` that asks you to replace it with a trusted upper bound. It is separate from `mtbf`, `mttr`, `estimate`, and `sla`, which the "no invented numbers" rule covers, and `drift` does not read it.
+- `RdsMultiAz` gets `switchover: 120s` and `replication: "sync"`, which the type needs for checks. These values are not in the state. They match the 60 to 120 seconds AWS documents for failover, and synchronous replication (the quote and URL are in [SOURCES.md](../presets/SOURCES.md#5-failover-times)). 120 seconds is a typical value, not an upper bound. `meetsRto` reads it as an upper bound, so generation adds a `// note:` that asks you to replace it with a trusted upper bound. It is separate from `mtbf`, `mttr`, `estimate`, and `sla`, which the "no invented numbers" rule covers, and `drift` does not read it.
 - The standby zone of a Multi-AZ RDS is written only when exactly one zone of the subnet group is not the primary's. With 0 or 2 or more such zones, the standby's `in` is not written and a `// note:` remains. A member's name is the role's name plus `Primary` or `Standby`.
 - Routes are read from both the `route` blocks of a route table and the `aws_route` of separate resources. The target is read from `gateway_id`, `nat_gateway_id`, `transit_gateway_id`, `vpc_peering_connection_id`, and `network_interface_id`, and only internet gateways and NAT gateways are modeled. Other targets stay in a `// note:` as "not modeled yet". Routes whose destination is not `0.0.0.0/0` (including the IPv6 `::/0`) and a second `0.0.0.0/0` also stay in a `// note:`.
 - If the route table is not in the state, it stays in a `// note:` (an `aws_route` resource for it is still read). If a route's target is not in the state, it stays in a `// note:` and the route is not modeled. A missing referent in the state is not an error.
@@ -721,6 +721,39 @@ const Shop: Service = { label: "shop", slo: 99.95, requires: [UserIn, GlobalForw
 - **Not covered:** ElastiCache cluster mode (`num_node_groups` above 1) is not declared: one role with `needs: 1` would overstate a sharded group, which needs every shard. It stays a `// not modeled` line with the reason, and an `intent.infra` that names it fails to resolve. An Aurora global database or cross-region replica (`global_cluster_identifier`, `replication_source_identifier`) is declared as its regional cluster, with a `// note:` that the cross-region replica is not modeled (that needs a way to write an async replica apart from a sync failover). Memorystore read replicas beyond the first (`replica_count` above 1) leave a `// note:`, because the state does not give their zones.
 - **Declaration order:** after the databases of T1 and T3: Aurora, ElastiCache, Memorystore. Within a type, state order.
 
+### Interpretations in T5
+
+<!-- constrained-by #t5-managed-data-stores -->
+
+The table above left these points open. The implementation reads them as below.
+
+**Generation**
+
+- An Aurora cluster with no instance in the state is a plain role with no member and a `// note:`. `check` then reports `RoleUnderfilled`, as for a target group with no member.
+- An Aurora cluster with one instance writes no `switchover` and no `replication`: the table gives it `needs: 1` only. Its instance is not `primary(...)`, because the role is not a failover role.
+- The primary of an Aurora cluster is the instance with `writer: true`, else the one with the lowest `promotion_tier`. An instance without `promotion_tier` comes after every one with it. Ties go to state order. In the pattern state neither instance is the writer and the reader comes first, so the writer is the primary by its tier 0.
+- The `guardedBy` of an Aurora instance is the cluster's `vpc_security_group_ids`; that of an ElastiCache node, the group's `security_group_ids`. They are written and compared on the members, as for the parts of a Multi-AZ RDS. A role with no member gets no `guardedBy`.
+- An ElastiCache replication group without `num_cache_clusters` is an error that names the attribute, as for any attribute a rule cannot do without. A group with `num_node_groups` 2 or more gets a `// note:` with the reason and a `// not modeled:` line.
+- An ElastiCache group with replicas and no automatic failover gets a `// note:` with the number of replicas left out.
+- The `// note:` of an ElastiCache failover role names the role in the `override` it proposes: `override ElasticacheReplicationGroupMain { switchover: 30s }`. 30 seconds is an example, not a figure the generator stands behind.
+- An `async` role (ElastiCache with automatic failover, Memorystore Standard Tier) gets a `// note:` that no `maxLag` is written and that `meetsRpo` is `not decided` where a failover to a replica sets the loss.
+- A Memorystore `tier` other than `STANDARD_HA` is read as `BASIC`. `authorized_network` is resolved as a network of the state; one that is not in the state leaves a `// note:` and no `attaches`. With `replica_count` above 1, the `// note:` gives the number of replicas left out.
+- The `// note:` of the Memorystore `switchover` says the 30 seconds is an average unavailability, which is what the page states, not a typical failover time.
+
+**Drift check**
+
+- The type of an Aurora cluster, an ElastiCache group and a Memorystore instance is compared as a Cloudflare zone's is ([Interpretations in C2](./cloudflare.md#interpretations-in-c2)): it is chosen between one preset (`AuroraMultiAz`, `ElastiCacheMultiAz`, `MemorystoreRedisStandardHa`) and a root `Role`, the default. A declaration that extends the preset while the state calls for `Role`, or that does not extend it while the state calls for it, is `DriftKind`. Its other fields are then not compared, so a role whose type changed with its members gives the `DriftKind` alone.
+- The type of a member is not compared: an Aurora instance written as `Component` where the state calls for `AuroraSingleAz` is not drift, as `Ec2Instance` written as `Component` is not ([Interpretations in T1](#interpretations-in-t1)).
+- Aurora members are resources, so the role compares their zones by address, as a backend service does ([T3](#t3-gcp)), and each instance compares its own `in`, `attaches` and `guardedBy`. The union of their `attaches` is not compared at the role: each instance already compares its own. A removed reader gives `DriftMissing` on its declaration and `DriftKind` on the cluster, whose type the state now calls `Role`. A reader moved to the writer's zone gives `DriftKind` on the cluster and `DriftMismatch` on the reader's `in` and `attaches`.
+- ElastiCache and Memorystore members have no address. They are compared at the role on their zones and the union of their `attaches`, as the parts of a Multi-AZ RDS are.
+- A part is known, as a source a security group allows, by the suffix of its name (`primary`, `standby`, `node2`), as its `label` ends. Before T5 it was known by whether it was the primary, which cannot tell two replicas apart.
+
+**Samples and tests**
+
+- `samples/terraform-aurora-redis/` and `samples/terraform-memorystore/` are generated from the states of the pattern experiments `aws-ecs-aurora-redis` and `gcp-cloudrun-sql`. Their `intent.infra` names only the data store roles, so `crates/infracle-cli/tests/terraform_datastores.rs` checks it against the file each changed state generates: reader removed, instances in one zone, one cache node, automatic failover off, Multi-AZ off, a global cluster, Memorystore `BASIC` and a second replica. Shards (`num_node_groups` 2) are the exception: the role is not declared and the intent does not resolve, as the table says.
+- A generated half of a sample does not check alone, since the ElastiCache role waits for the `switchover` its intent writes. The test walkers of the language server and of the core skip a generated file outside a model directory, as `common::sample_models` already did.
+- In `samples/terraform-memorystore/`, `drift` reports the hand-written Cloud Run member of the backend service, because the serverless endpoint group is not read ([patterns/README.md](../prototype/terraform/patterns/README.md#2-unmapped-resources)). Nothing else differs.
+
 ## Stages
 
 1. **T1 (implemented):** The mapping table above, `import terraform`, `drift`, the `terraform` field, and string escapes.
@@ -728,7 +761,7 @@ const Shop: Service = { label: "shop", slo: 99.95, requires: [UserIn, GlobalForw
 3. **T3 GCP (implemented):** [The section above](#t3-gcp). VPC network, subnet, Cloud NAT, instance, backend service, load balancer, Cloud SQL.
 4. **Entry and forwarding targets (P21, implemented):** [The section above](#entry-and-forwarding-targets). `requires` and the entry role for load balancers and forwarding rules. It applies on top of any of T1 to T3.
 5. **T3b GCP hybrid connections:** HA VPN, Classic VPN, Cloud Interconnect, VPC network peering, BGP of Cloud Router.
-6. **T5 managed data stores (P28):** [The section above](#t5-managed-data-stores). Aurora, ElastiCache (cluster mode disabled) and Memorystore for Redis.
+6. **T5 managed data stores (P28, implemented):** [The section above](#t5-managed-data-stores). Aurora, ElastiCache (cluster mode disabled) and Memorystore for Redis.
 7. **T4 reading a `plan`:** Also read the pre-apply configuration, but only where references can be fixed without evaluating expressions (references with no index, and indexes that are only `count.index` and `each.key`). References that cannot be fixed are errors.
 
 [cloudflare.md](./cloudflare.md#c2-generation-from-terraform) defines the generation and drift check for Cloudflare resources (`cloudflare_*`) (C2, implemented). The `import` lines of a generated file go in the order `aws`, `gcp`, `cloudflare`.

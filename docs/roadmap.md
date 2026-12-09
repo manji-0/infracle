@@ -323,8 +323,8 @@ A generated declaration can take a figure or a price only by copying its whole b
 In the pattern experiment, a service that needs Aurora, ElastiCache or Memorystore kept `met` when the state lost a replica, because the generator did not map them and `drift` could not see them ([patterns/README.md](../prototype/terraform/patterns/README.md#gaps-found)).
 
 - [x] Design: [T5 in terraform.md](./terraform.md#t5-managed-data-stores)
-- [ ] Change: the mapping, the `MemorystoreRedisStandardHa` preset, `switchover` figures with sources, and `drift` on the new roles
-- [ ] Verification: each row of the T5 table from a state fixture; the three experiment cases (Aurora reader removed, ElastiCache one node, Memorystore `BASIC`) give `unmet` from the generated model alone; `drift` reports a changed member zone
+- [x] Change: the mapping, the `MemorystoreRedisStandardHa` preset, `switchover` figures with sources ([SOURCES.md](../presets/SOURCES.md#5-failover-times)), `drift` on the new roles, and `replication: "async"` without `maxLag` as a `not decided` `meetsRpo` ([rpo.md](./rpo.md#verdict)). What T5 left open is in [Interpretations in T5](./terraform.md#interpretations-in-t5)
+- [x] Verification: `crates/infracle-cli/tests/terraform_datastores.rs` generates each row of the T5 table from the pattern states changed by the test. One hand-written `intent.infra` per pattern resolves against every changed state. The three experiment cases give `unmet` from the generated model alone: `survives(Orders, LoseA)` with the Aurora reader removed and with one ElastiCache node, `survives(Api, LoseZoneA)` with Memorystore `BASIC`; each is `met` on the unchanged state. `drift` reports a removed reader, a moved reader, cache nodes in one zone, a moved Memorystore replica and the type in both directions. Five deliberate breaks (primary choice, member zones, the automatic-failover gate, the drift type comparison, a missing `maxLag` read as 0) each fail a test. The pinned CLI outputs of `scripts/snap.sh` are unchanged but for `infracle presets`, with the new samples and states added
 
 ## P6 Profiles and built-in presets
 

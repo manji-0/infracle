@@ -35,7 +35,7 @@ The experiments found these limits of the tool. All come from the mock, not from
 |---|---|---|
 | `aws-3tier-asg` | The network is exact | The ASG is not mapped, and `check` fails with `RoleUnderfilled`. The ALB is not required |
 | `aws-single-nat` | Exact | From the generated paths, it correctly found that the app in zone 1c depends on the NAT in 1a |
-| `aws-ecs-aurora-redis` | Only the network and the ALB | ECS, Aurora, and ElastiCache are not mapped. Deleting the Aurora reader leaves `drift` at `ok` |
+| `aws-ecs-aurora-redis` | Only the network and the ALB | ECS, Aurora, and ElastiCache are not mapped. Deleting the Aurora reader leaves `drift` at `ok`. Aurora and ElastiCache are mapped since P28 |
 | `aws-serverless` | Lambda, SQS, and SNS are exact | API Gateway and DynamoDB are not mapped. No view draws the message flow |
 | `aws-static-site` | Nothing is mapped | CloudFront, S3, and Route 53 are all `// not modeled` |
 | `aws-multiregion-dr` | Both regions are exact | The cross-region replica becomes a standalone DB with no link to its source |
@@ -43,7 +43,7 @@ The experiments found these limits of the tool. All come from the mock, not from
 | `aws-eks` | Exact down to the child modules | The EKS cluster and node groups are not mapped |
 | `aws-single-az` | Fully exact | The only differences are in the diagrams |
 | `gcp-global-lb-2region` | Exact | The MIG role is empty. The load balancer does not depend on the backend |
-| `gcp-cloudrun-sql` | Cloud Run and Cloud SQL are exact | Memorystore is not mapped |
+| `gcp-cloudrun-sql` | Cloud Run and Cloud SQL are exact | Memorystore is not mapped. It is since P28 |
 | `cloudflare-front-aws` | Resolves origins across modules | The root-domain CNAME becomes an invented external origin |
 
 ## Gaps found
@@ -59,7 +59,7 @@ A check that is not satisfied reads as `met` and the user does not notice. This 
 | **Fixed in P21.** The load balancer does not depend on its target role. Without a hand-written `requires`, the entry stays up after losing the backend. The generator now writes `requires` and an entry role `<name>Entry` ([entry and target in terraform.md](../../../docs/terraform.md#entry-and-forwarding-targets)). The `generated.infra` and `intent.infra` of each configuration in this table stay as they were before the fix | `gcp-global-lb-2region`, `gcp-cloudrun-sql`, `cloudflare-front-aws`, all ALBs and NLBs | `gcp-global-lb-2region/probe-lb-no-requires/`: `survives(Shop, LoseTokyo): met`. With `requires` it is `unmet` |
 | Transit Gateway is one part with no zone distinction, so a path that should stay in its zone goes through the NAT of another zone | `aws-tgw-hub-spoke` | `probe-affinity.infra`: `survives(App1AOut, LoseNatA): met`. `probe-per-zone-tgw.infra`, split by zone, gives `unmet`. The AWS behavior is read from documentation, not measured |
 | A Cloudflare root-domain CNAME that points at the load balancer of its own zone creates an invented external origin | `cloudflare-front-aws` | The root domain stays up even after losing both AWS regions |
-| A dependency on an unmapped resource silently disappears from the verdict. `drift` does not notice either | `aws-ecs-aurora-redis`, `gcp-cloudrun-sql`, and others | Removing the Aurora reader from the state leaves `drift` at `ok` with exit code 0 |
+| A dependency on an unmapped resource silently disappears from the verdict. `drift` does not notice either. **Fixed in P28 for Aurora, ElastiCache and Memorystore:** each is a role named from its resource, so an `intent.infra` that requires it gives `unmet` when the state loses a replica, and `drift` reports the change ([T5 in terraform.md](../../../docs/terraform.md#t5-managed-data-stores)). The other unmapped resources still have this gap. The `generated.infra` and `intent.infra` of each configuration stay as they were before the fix | `aws-ecs-aurora-redis`, `gcp-cloudrun-sql`, and others | Removing the Aurora reader from the state leaves `drift` at `ok` with exit code 0. Since P28 it gives `DriftMissing` on the reader and `DriftKind` on the cluster, and `survives(Orders, LoseA)` is `unmet` (`crates/infracle-cli/tests/terraform_datastores.rs`) |
 | A cross-region asynchronous replica cannot be written apart from a synchronous failover. Putting both in one role makes the data loss 0 seconds | `aws-multiregion-dr` | `meetsRpo(Order, DestroyTokyo): met (loss 0s ... replication sync)` |
 
 ### 2. Unmapped resources
@@ -68,15 +68,15 @@ The docs say these are not mapped, and a `// not modeled` line shows it. Many ha
 
 | Resource | Preset |
 |---|---|
-| Aurora | `AuroraMultiAz` |
-| ElastiCache | `ElastiCacheMultiAz` |
+| Aurora | `AuroraMultiAz`. **Mapped in P28** |
+| ElastiCache | `ElastiCacheMultiAz`. **Mapped in P28** (cluster mode disabled) |
 | ECS | `EcsTask`, `EcsMultiAz` |
 | DynamoDB | `DynamoDb` |
 | CloudFront | `CloudFront` |
 | Route 53 | `Route53HostedZone` |
 | S3 | `S3Standard` |
-| Memorystore | `MemorystoreRedisStandard` |
-| EKS, API Gateway | None |
+| Memorystore | `MemorystoreRedisStandardHa`. **Mapped in P28** |
+| EKS, API Gateway | `EksControlPlane`, `ApiGateway` (both exist in `aws`; the experiment said none) |
 
 An ASG, MIG, ECS, EKS node group, or serverless NEG becomes a role with no members. A model that is only generated fails `check` with `RoleUnderfilled`, and no diagram can be drawn. [terraform.md](../../../docs/terraform.md#mapping-table-t1-aws) calls this diagnostic `EmptyRole`. The name does not match the actual one.
 
@@ -105,7 +105,7 @@ An ASG, MIG, ECS, EKS node group, or serverless NEG becomes a role with no membe
 ## What mapped correctly
 
 - **Network:** VPC, subnets, route tables, per-zone NAT and single-NAT setups, IGW.
-- **Databases and security:** RDS Multi-AZ, security groups.
+- **Databases and security:** RDS Multi-AZ, security groups. Since P28 also Aurora, ElastiCache and Memorystore.
 - **Terraform style:** Child modules, two regions using provider aliases.
 - **Cloudflare:** Origin resolution across modules.
 - **GCP:** Cloud SQL HA, Cloud Run.
