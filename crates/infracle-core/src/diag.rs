@@ -106,6 +106,12 @@ pub enum Code {
     NoHardRequirement,
     /// `switchover`, or `primary(R)`, on a role without `mode: "failover"`: nothing reads it.
     NotFailover,
+    /// A firewall's `allows`, or a channel's `senders`, names only parts that never connect: not
+    /// compromisable and no `forwardsTo`. The entry admits nothing in the compromise checks.
+    NeverConnects,
+    /// A component the compromise checks connect to or through attaches no network, so nothing
+    /// reaches it.
+    Unattached,
 }
 
 impl Code {
@@ -126,7 +132,9 @@ impl Code {
             | Code::UnusedMaxLag
             | Code::MaxRepairBelowMttr
             | Code::NoHardRequirement
-            | Code::NotFailover => Severity::Warning,
+            | Code::NotFailover
+            | Code::NeverConnects
+            | Code::Unattached => Severity::Warning,
             _ => Severity::Error,
         }
     }

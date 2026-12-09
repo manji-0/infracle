@@ -56,7 +56,7 @@ fn no_hard_requirement(model: &Model) -> Vec<Diagnostic> {
 
 /// The diagnostics of `infracle check`: `diags` (what loading found), the structural checks, and,
 /// when none is an error, the warnings of the compromise checks (`Unguarded`, `Untyped`,
-/// `UnrestrictedChannel`). Every consumer of these diagnostics calls this, so they agree.
+/// `UnrestrictedChannel`, `NeverConnects`, `Unattached`). Every consumer of these diagnostics calls this, so they agree.
 pub fn diagnose(model: &Model, diags: Vec<Diagnostic>) -> Vec<Diagnostic> {
     match Checked::new(model, diags) {
         Err(diags) => diags,

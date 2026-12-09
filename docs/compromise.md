@@ -617,6 +617,8 @@ const Jobs: Component = { label: "ジョブのキュー", type: "queue", senders
 | Diagnostic | Severity | Condition |
 |---|---|---|
 | `UnrestrictedChannel` | Warning | A component with `deliversTo` and with neither `senders` nor `sendersAll`. Tells you the check assumed anyone can put messages in |
+| `NeverConnects` | Warning | Only in a model with `resistsCompromise`. A firewall's `allows` names a component that can neither be taken over nor relays (no `forwardsTo`), or a firewall whose every guarded component is such; or a channel's `senders` names a component, or a role whose every member, cannot be taken over (a relay never sends). The entry admits no attacker, so what it guards or feeds reads as out of reach. A firewall allowing itself is skipped. At the firewall or the channel, one per entry. Write `forwardsTo` on the relay, `compromisable: true`, or `sendersAll: true` when any caller's request becomes a message (P29, A6) |
+| `Unattached` | Warning | Only in a model with `resistsCompromise`. A component with `guardedBy` or `forwardsTo`, a member of a role some `forwardsTo` names, or a check's target attaches no network, so nothing connects to it or through it. A channel and a member of a role a channel delivers to are reached by a message and are skipped. At the component. Write `attaches` (P29, A6) |
 | `WrongKind` | Error | `deliversTo` holds a non-role, or `senders` holds something that is neither a component nor a role |
 | `InvalidClause` | Error | Both `senders` and `sendersAll: true` are written. `senders` or `sendersAll` is written on a component with no `deliversTo`. A channel also has `forwardsTo` or `guardedBy` (a channel is entered by permission, not by connection, so its firewall is not read) |
 

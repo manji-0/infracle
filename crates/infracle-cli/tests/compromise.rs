@@ -1517,3 +1517,79 @@ resistsCompromise(App, 2)
     assert!(untyped(", keepsSource: true"));
     assert!(!untyped(", passthrough: true"));
 }
+
+/// The audit's A6: four inputs that the compromise checks read as out of the attacker's reach
+/// without a word, each next to the control it differs from by one field. Each now gets one
+/// warning, on the line that leaves the field out; the control gets none.
+#[test]
+fn an_input_that_puts_a_part_out_of_reach_is_warned_about() {
+    macro_rules! case {
+        ($name:literal) => {
+            include_str!(concat!(
+                "../../../prototype/audit/2026-12-09/network/cases/",
+                $name,
+                ".infra"
+            ))
+        };
+    }
+    for (case, control, code, line) in [
+        (
+            case!("02-lb-without-forwardsTo"),
+            case!("02-control"),
+            "NeverConnects",
+            10,
+        ),
+        (
+            case!("03-foothold-without-attaches"),
+            case!("03-control"),
+            "Unattached",
+            14,
+        ),
+        (
+            case!("03b-relay-without-attaches"),
+            case!("03b-control"),
+            "Unattached",
+            15,
+        ),
+        (
+            case!("04-service-sender"),
+            case!("04-sendersAll"),
+            "NeverConnects",
+            19,
+        ),
+    ] {
+        let (_dir, path) = fixture(case);
+        let run = infracle(&["compromise", &path]);
+        let new: Vec<&str> = run
+            .stdout
+            .lines()
+            .filter(|l| l.contains("[NeverConnects]") || l.contains("[Unattached]"))
+            .collect();
+        assert_eq!(new.len(), 1, "{code}: {}", run.stdout);
+        assert!(
+            new[0].contains(&format!(":{line}:7: warning[{code}]")),
+            "{}",
+            new[0]
+        );
+        // Without a compromise check the model says nothing of the attacker.
+        let unchecked: String = case
+            .lines()
+            .filter(|l| !l.starts_with("resistsCompromise"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let (_dir, path) = fixture(&unchecked);
+        let run = infracle(&["check", &path]);
+        assert!(
+            !run.stdout.contains("[NeverConnects]") && !run.stdout.contains("[Unattached]"),
+            "{}",
+            run.stdout
+        );
+        let (_dir, path) = fixture(control);
+        let run = infracle(&["compromise", &path]);
+        assert!(
+            !run.stdout.contains("[NeverConnects]") && !run.stdout.contains("[Unattached]"),
+            "{}",
+            run.stdout
+        );
+    }
+}

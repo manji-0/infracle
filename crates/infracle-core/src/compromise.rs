@@ -267,6 +267,142 @@ impl<'m> Attack<'m> {
                     )
                 })
             }))
+            .chain(self.dead_entries())
+            .chain(self.unattached())
+            .collect()
+    }
+
+    /// `NeverConnects`: a firewall's `allows`, or a channel's `senders`, that names only parts
+    /// that never act in the compromise checks. A part connects when it can be taken over or
+    /// relays (`forwardsTo`); it sends only when it can be taken over, since a relay never
+    /// sends. A firewall that allows itself is left alone. Only in a model with a check.
+    fn dead_entries(&self) -> Vec<Diagnostic> {
+        let model = self.model;
+        if model.compromise.is_empty() {
+            return Vec::new();
+        }
+        let connects = |x: ComponentId| {
+            let c = model.component(x);
+            c.compromisable || !c.forwards_to.is_empty()
+        };
+        let guarded = |f: FirewallId| -> Vec<ComponentId> {
+            (0..model.components.len() as u32)
+                .map(ComponentId)
+                .filter(|&x| model.component(x).guarded_by.contains(&f))
+                .collect()
+        };
+        let mut out = Vec::new();
+        for (i, fw) in model.firewalls.iter().enumerate() {
+            let me = FirewallId(i as u32);
+            for source in &fw.allows {
+                let dead = match *source {
+                    Source::Component(x) => (!connects(x)).then(|| model.component(x).name.clone()),
+                    Source::Firewall(g) if g != me => {
+                        let parts = guarded(g);
+                        (!parts.is_empty() && !parts.iter().any(|&x| connects(x)))
+                            .then(|| model.firewall(g).name.clone())
+                    }
+                    _ => None,
+                };
+                if let Some(name) = dead {
+                    out.push(Diagnostic::new(
+                        Code::NeverConnects,
+                        fw.span,
+                        format!(
+                            "`{}` allows `{name}`, but nothing there can connect: no part can be \
+                             taken over or has `forwardsTo`, so the rule admits no attacker",
+                            fw.name
+                        ),
+                    ));
+                }
+            }
+        }
+        for &ch in &self.channels {
+            let comp = model.component(ch);
+            let Senders::Named(list) = &comp.senders else {
+                continue;
+            };
+            for sender in list {
+                let (name, parts) = match *sender {
+                    Sender::Component(x) => (model.component(x).name.clone(), vec![x]),
+                    Sender::Role(r) => {
+                        let role = model.role(r);
+                        (role.name.clone(), role.members.clone())
+                    }
+                };
+                if !parts.is_empty() && !parts.iter().any(|&x| model.component(x).compromisable) {
+                    out.push(Diagnostic::new(
+                        Code::NeverConnects,
+                        comp.span,
+                        format!(
+                            "`{}` names `{name}` in `senders`, but it cannot be taken over, so \
+                             the attacker never sends through it; if any caller's request \
+                             becomes a message, write `sendersAll: true`",
+                            comp.name
+                        ),
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// `Unattached`: a component the compromise checks connect to or through (it has
+    /// `guardedBy` or `forwardsTo`, is a member of a role some relay forwards to, or is a
+    /// target) that attaches no network. A channel (one that writes `senders` or `deliversTo`,
+    /// even empty) and a member of a role a channel delivers to are reached by a message, not
+    /// a connection, so they are left alone. Only in a model with a check.
+    fn unattached(&self) -> Vec<Diagnostic> {
+        let model = self.model;
+        if model.compromise.is_empty() {
+            return Vec::new();
+        }
+        let mut wanted: BTreeSet<ComponentId> = BTreeSet::new();
+        for (i, c) in model.components.iter().enumerate() {
+            let x = ComponentId(i as u32);
+            if !c.guarded_by.is_empty() || !c.forwards_to.is_empty() {
+                wanted.insert(x);
+            }
+            for &r in &c.forwards_to {
+                wanted.extend(model.role(r).members.iter().copied());
+            }
+        }
+        for check in &model.compromise {
+            match check.target {
+                Asset::Component(x) => {
+                    wanted.insert(x);
+                }
+                Asset::Role(r) => wanted.extend(model.role(r).members.iter().copied()),
+            }
+        }
+        let mut by_message: HashSet<ComponentId> = HashSet::new();
+        for (i, c) in model.components.iter().enumerate() {
+            if c.senders != Senders::Unwritten || !c.delivers_to.is_empty() {
+                by_message.insert(ComponentId(i as u32));
+            }
+            for &r in &c.delivers_to {
+                by_message.extend(model.role(r).members.iter().copied());
+            }
+        }
+        wanted
+            .into_iter()
+            .filter(|&x| {
+                model.component(x).attaches.is_empty()
+                    && !self.is_channel(x)
+                    && !by_message.contains(&x)
+            })
+            .map(|x| {
+                let comp = model.component(x);
+                Diagnostic::new(
+                    Code::Unattached,
+                    comp.span,
+                    format!(
+                        "`{}` attaches no network, so nothing connects to it or through it and \
+                         the compromise checks read it as out of reach; write `attaches`",
+                        comp.name
+                    ),
+                )
+            })
             .collect()
     }
 
