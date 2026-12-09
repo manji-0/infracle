@@ -1,0 +1,19 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+    GlobalForwardingRuleApi["GlobalForwardingRuleApi<br/>google_compute_global_forwarding_rule.api"]
+  end
+  subgraph NetworkApp["NetworkApp<br/>google_compute_network.app"]
+    subgraph SubnetworkRun["SubnetworkRun<br/>google_compute_subnetwork.run"]
+    end
+    SqlDatabaseInstanceMainPrimary["SqlDatabaseInstanceMainPrimary<br/>google_sql_database_instance.main (primary)"]
+    SqlDatabaseInstanceMainStandby["SqlDatabaseInstanceMainStandby<br/>google_sql_database_instance.main (standby)"]
+    RedisInstanceCachePrimary["RedisInstanceCachePrimary<br/>google_redis_instance.cache (primary)"]
+    RedisInstanceCacheReplica["RedisInstanceCacheReplica<br/>google_redis_instance.cache (replica)"]
+  end
+  RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+  RouterNatNat --- NetworkApp
+  RouterNatNat --- Internet
+  SubnetworkRun -.->|default| RouterNatNat
+  classDef spof stroke:#c00,stroke-width:3px

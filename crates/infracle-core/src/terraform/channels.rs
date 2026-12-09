@@ -570,7 +570,7 @@ fn declare_functions<'a>(
         .filter_map(|r| Some((r.id()?, &r.address)))
         .collect();
     for f in functions {
-        p.compare_guard(f);
+        p.compare_guard(&f.address);
         let region = p.region_named(arn_parts(f)?.0);
         let mut fields = vec![Field::In(vec![region])];
         let vpc = f.attrs.blocks("vpc_config").into_iter().next();

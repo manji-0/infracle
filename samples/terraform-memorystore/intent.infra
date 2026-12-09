@@ -1,0 +1,19 @@
+// expect: survives(Api, LoseZoneA) met; survives(Api, LoseZoneC) met
+extends "./generated.infra"
+
+// The hand-written half of the model whose generated half is generated.infra, which
+// `infracle import terraform prototype/terraform/patterns/gcp-cloudrun-sql/state.json` wrote
+// (docs/terraform.md, T5). The serverless endpoint group is not modeled, so Cloud Run's
+// membership of the backend service is written here, with what it needs: the Cloud SQL role and
+// the Memorystore role, which every state of them declares.
+
+override CloudRunV2ServiceApi { fulfils: [BackendServiceApi],
+  requires: [SqlDatabaseInstanceMain, RedisInstanceCache] }
+
+const Api: Service = { label: "api", requires: [GlobalForwardingRuleApiEntry] }
+
+const LoseZoneA: Scenario = { label: "lose asia-northeast1-a", fails: [AsiaNortheast1A] }
+const LoseZoneC: Scenario = { label: "lose asia-northeast1-c", fails: [AsiaNortheast1C] }
+
+survives(Api, LoseZoneA)
+survives(Api, LoseZoneC)

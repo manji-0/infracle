@@ -1,0 +1,32 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: ApNortheast1 (Orders), LbApp (Orders)
+  %% single points of failure of required flows only: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1<br/>SPOF"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+      RdsClusterInstanceMainWriter["RdsClusterInstanceMainWriter<br/>aws_rds_cluster_instance.main[#quot;writer#quot;]"]
+      ElasticacheReplicationGroupMainNode1["ElasticacheReplicationGroupMainNode1<br/>aws_elasticache_replication_group.main (node1)"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+      RdsClusterInstanceMainReader["RdsClusterInstanceMainReader<br/>aws_rds_cluster_instance.main[#quot;reader#quot;]"]
+      ElasticacheReplicationGroupMainNode2["ElasticacheReplicationGroupMainNode2<br/>aws_elasticache_replication_group.main (node2)"]
+    end
+    InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+    LbTargetGroupApp(["LbTargetGroupApp<br/>aws_lb_target_group.app<br/>1 of 2"])
+    LbApp["LbApp<br/>aws_lb.app<br/>SPOF"]
+  end
+  Orders[["Orders<br/>orders"]]
+  LbApp --> LbTargetGroupApp
+  LbTargetGroupApp --> RdsClusterInstanceMainWriter
+  LbTargetGroupApp --> ElasticacheReplicationGroupMainNode1
+  Orders --> LbApp
+  RdsClusterInstanceMainWriter -.->|replica| RdsClusterInstanceMainReader
+  ElasticacheReplicationGroupMainNode1 -.->|replica| ElasticacheReplicationGroupMainNode2
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Orders service
+  class LbApp spof
+  style ApNortheast1 stroke:#d1242f,stroke-width:3px

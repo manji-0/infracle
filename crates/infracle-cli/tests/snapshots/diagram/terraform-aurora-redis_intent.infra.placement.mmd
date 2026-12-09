@@ -1,0 +1,40 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: ApNortheast1 (Orders), LbApp (Orders)
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      SubnetPrivateA{{"SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"}}
+      SubnetPublicA{{"SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"}}
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+      RdsClusterInstanceMainWriter["RdsClusterInstanceMainWriter<br/>aws_rds_cluster_instance.main[#quot;writer#quot;]<br/>fulfils RdsClusterMain (primary)"]
+      ElasticacheReplicationGroupMainNode1["ElasticacheReplicationGroupMainNode1<br/>aws_elasticache_replication_group.main (node1)<br/>fulfils ElasticacheReplicationGroupMain (primary)"]
+      TaskA["TaskA<br/>orders task (1a)<br/>fulfils LbTargetGroupApp"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      SubnetPrivateC{{"SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"}}
+      SubnetPublicC{{"SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"}}
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+      RdsClusterInstanceMainReader["RdsClusterInstanceMainReader<br/>aws_rds_cluster_instance.main[#quot;reader#quot;]<br/>fulfils RdsClusterMain"]
+      ElasticacheReplicationGroupMainNode2["ElasticacheReplicationGroupMainNode2<br/>aws_elasticache_replication_group.main (node2)<br/>fulfils ElasticacheReplicationGroupMain"]
+      TaskC["TaskC<br/>orders task (1c)<br/>fulfils LbTargetGroupApp"]
+    end
+    VpcMain{{"VpcMain<br/>aws_vpc.main"}}
+    InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+    LbApp["LbApp<br/>aws_lb.app<br/>fulfils LbAppEntry"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  SubnetPrivateA ~~~ SubnetPublicA
+  SubnetPublicA ~~~ NatGatewayNatA
+  NatGatewayNatA ~~~ RdsClusterInstanceMainWriter
+  RdsClusterInstanceMainWriter ~~~ ElasticacheReplicationGroupMainNode1
+  ElasticacheReplicationGroupMainNode1 ~~~ TaskA
+  SubnetPrivateC ~~~ SubnetPublicC
+  SubnetPublicC ~~~ NatGatewayNatC
+  NatGatewayNatC ~~~ RdsClusterInstanceMainReader
+  RdsClusterInstanceMainReader ~~~ ElasticacheReplicationGroupMainNode2
+  ElasticacheReplicationGroupMainNode2 ~~~ TaskC
+  VpcMain ~~~ InternetGatewayIgw
+  InternetGatewayIgw ~~~ LbApp
+  classDef spof stroke:#c00,stroke-width:3px
+  class LbApp spof
+  style ApNortheast1 stroke:#c00,stroke-width:3px

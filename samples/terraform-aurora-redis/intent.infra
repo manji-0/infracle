@@ -1,0 +1,29 @@
+// expect: survives(Orders, LoseA) met; survives(Orders, LoseC) met
+import { EcsTask } from "aws"
+extends "./generated.infra"
+
+// The hand-written half of the model whose generated half is generated.infra, which
+// `infracle import terraform prototype/terraform/patterns/aws-ecs-aurora-redis/state.json` wrote
+// (docs/terraform.md, T5). ECS is not modeled, so its tasks are written here. They need only the
+// roles of the Aurora cluster and of the ElastiCache replication group, which every state of
+// them declares, so this file resolves against the generated half of any of them and the
+// verdicts follow the state.
+
+// AWS documents no failover time for ElastiCache, so the generated role has no `switchover` and
+// `check` stops until one is written. 30 seconds is this model's own bound.
+override ElasticacheReplicationGroupMain { switchover: 30s }
+
+const TaskA: EcsTask = { label: "orders task (1a)", in: ApNortheast1a, attaches: [SubnetPrivateA],
+  fulfils: [LbTargetGroupApp], requires: [RdsClusterMain, ElasticacheReplicationGroupMain] }
+const TaskC: EcsTask = { label: "orders task (1c)", in: ApNortheast1c, attaches: [SubnetPrivateC],
+  fulfils: [LbTargetGroupApp], requires: [RdsClusterMain, ElasticacheReplicationGroupMain] }
+
+const Orders: Service = { label: "orders", rpo: 5m, requires: [LbAppEntry] }
+
+const LoseA: Scenario = { label: "lose ap-northeast-1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "lose ap-northeast-1c", fails: [ApNortheast1c] }
+
+survives(Orders, LoseA)
+survives(Orders, LoseC)
+// Aurora fails over without loss; the cache's lag has no bound in the state.
+meetsRpo(Orders, LoseA)

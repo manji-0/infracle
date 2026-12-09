@@ -101,7 +101,7 @@ pub(super) fn zone(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         primary: false,
     }]));
     p.use_internet();
-    p.proxy(r);
+    p.choose_among(r, Preset::PROXIES);
     let name = p.declare(r, ty, fields);
     p.declare_identity(
         edge,

@@ -5,7 +5,7 @@
 //! instances, networks and roles, and its declarations go after every other.
 
 use super::build::Pass;
-use super::skeleton::{Field, Identity, Target, Ty};
+use super::skeleton::{Field, Identity, Kind, Target, Ty};
 use super::state::{Address, Attrs, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -75,23 +75,33 @@ fn aws(
     // ---- what the groups guard ----
     // The declarations that carry each group, by its id, whether the state has the group or not.
     let mut carriers: HashMap<&str, Vec<Identity>> = HashMap::new();
-    let guarded: [(&str, &str); 3] = [
+    let guarded: [(&str, &str); 5] = [
         ("aws_instance", "vpc_security_group_ids"),
         ("aws_lb", "security_groups"),
         ("aws_db_instance", "vpc_security_group_ids"),
+        ("aws_rds_cluster", "vpc_security_group_ids"),
+        ("aws_elasticache_replication_group", "security_group_ids"),
     ];
     for (tf_type, attr) in guarded {
         for r in ids.of_type(tf_type) {
-            p.compare_guard(r);
+            // A database or a cache is guarded on its members, not on its role. A member that is
+            // a resource of its own (an Aurora instance) has its `guardedBy` compared there.
+            let mut targets: Vec<(usize, Identity)> = p.members_of(&r.address);
+            p.compare_guard(&r.address);
+            for (_, identity) in &targets {
+                if let Identity::Resource(member) = identity {
+                    p.compare_guard(member);
+                }
+            }
             let mut gids = r.attrs.texts(attr);
             if gids.is_empty() {
                 continue;
             }
             gids.sort_unstable();
             gids.dedup();
-            // An RDS Multi-AZ is guarded on its primary and standby, not on its role.
-            let mut targets: Vec<(usize, Identity)> = p.parts_of(&r.address);
-            if targets.is_empty() {
+            // A role with no member has nothing to guard.
+            let role = matches!(p.decl_kind(&r.address), Some(Kind::Role));
+            if targets.is_empty() && !role {
                 if let Some(i) = p.index_of(&r.address) {
                     targets.push((i, Identity::Resource(r.address.clone())));
                 }

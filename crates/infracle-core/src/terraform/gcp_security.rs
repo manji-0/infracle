@@ -535,7 +535,7 @@ pub(super) fn gcp(
     let mut denied: BTreeSet<&Address> = BTreeSet::new();
     for m in &instances {
         let address = &m.resource.address;
-        p.compare_guard(m.resource);
+        p.compare_guard(&m.resource.address);
         let unwritten = "no guardedBy is written and anyone the routes carry can connect";
         if m.networks.iter().any(Option::is_none) {
             notes.push(format!(

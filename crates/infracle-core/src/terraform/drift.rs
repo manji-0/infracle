@@ -414,9 +414,8 @@ fn identity_key(identity: &Identity) -> String {
     match identity {
         Identity::Resource(a) => a.to_string(),
         Identity::Cidr { cidr, .. } | Identity::External(cidr) => cidr.clone(),
-        Identity::Member { role, primary } => {
-            format!("{role} ({})", if *primary { "primary" } else { "standby" })
-        }
+        // The label the generator gives the part.
+        Identity::Member { role, part } => format!("{role} ({part})"),
         // The label the generator gives it: a model compares a firewall with no address by its
         // label.
         Identity::ImpliedDeny(network) => implied_deny_label(network),
@@ -1036,7 +1035,7 @@ fn group_finding(t: &Tracked, skeleton: &Skeleton, decl: &Decl, at: &str) -> Opt
         _ => None,
     };
     let (group, default) = match decl.address() {
-        Some(a) if skeleton.proxies.contains(a) => (Preset::PROXIES, None),
+        Some(a) if skeleton.typed.contains_key(a) => (skeleton.typed[a], None),
         _ => {
             let group = chosen?.group()?;
             (group, Some(*group.last()?))

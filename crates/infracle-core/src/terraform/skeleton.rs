@@ -3,7 +3,7 @@
 //! it with a model ([`drift`](super::drift)). Neither knows a Terraform resource type.
 
 use super::state::Address;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The built-in types the generator uses (docs/presets.md), of the `aws`, the `gcp` and the
 /// `cloudflare` module.
@@ -16,6 +16,10 @@ pub enum Preset {
     Ec2Instance,
     RdsMultiAz,
     RdsSingleAz,
+    AuroraMultiAz,
+    AuroraSingleAz,
+    ElastiCacheMultiAz,
+    ElastiCacheSingleAz,
     SiteToSiteVpn,
     DirectConnect,
     TransitGateway,
@@ -30,6 +34,7 @@ pub enum Preset {
     CloudLoadBalancingStandardTier,
     CloudSqlEnterpriseHa,
     CloudSqlEnterprisePlusHa,
+    MemorystoreRedisStandardHa,
     CloudRun,
     CloudFunctions,
     BusinessProxy,
@@ -41,7 +46,7 @@ pub enum Preset {
 pub const MODULES: [&str; 3] = ["aws", "gcp", "cloudflare"];
 
 impl Preset {
-    pub const ALL: [Preset; 26] = [
+    pub const ALL: [Preset; 31] = [
         Preset::Vpc,
         Preset::Subnet,
         Preset::InternetGateway,
@@ -49,6 +54,10 @@ impl Preset {
         Preset::Ec2Instance,
         Preset::RdsMultiAz,
         Preset::RdsSingleAz,
+        Preset::AuroraMultiAz,
+        Preset::AuroraSingleAz,
+        Preset::ElastiCacheMultiAz,
+        Preset::ElastiCacheSingleAz,
         Preset::SiteToSiteVpn,
         Preset::DirectConnect,
         Preset::TransitGateway,
@@ -63,6 +72,7 @@ impl Preset {
         Preset::CloudLoadBalancingStandardTier,
         Preset::CloudSqlEnterpriseHa,
         Preset::CloudSqlEnterprisePlusHa,
+        Preset::MemorystoreRedisStandardHa,
         Preset::CloudRun,
         Preset::CloudFunctions,
         Preset::BusinessProxy,
@@ -75,6 +85,14 @@ impl Preset {
     /// root type as right only when the state's plan has no type.
     pub const PROXIES: &'static [Preset] = &[Preset::BusinessProxy, Preset::EnterpriseProxy];
 
+    /// The type of an Aurora cluster, an ElastiCache replication group and a Memorystore
+    /// instance by its configuration (docs/terraform.md, T5). Each is a role whatever its
+    /// configuration, typed when the configuration meets the SLA's condition and a root `Role`
+    /// otherwise, which is the default of the group.
+    pub const AURORA: &'static [Preset] = &[Preset::AuroraMultiAz];
+    pub const ELASTICACHE: &'static [Preset] = &[Preset::ElastiCacheMultiAz];
+    pub const MEMORYSTORE: &'static [Preset] = &[Preset::MemorystoreRedisStandardHa];
+
     pub const fn name(self) -> &'static str {
         match self {
             Preset::Vpc => "Vpc",
@@ -84,6 +102,10 @@ impl Preset {
             Preset::Ec2Instance => "Ec2Instance",
             Preset::RdsMultiAz => "RdsMultiAz",
             Preset::RdsSingleAz => "RdsSingleAz",
+            Preset::AuroraMultiAz => "AuroraMultiAz",
+            Preset::AuroraSingleAz => "AuroraSingleAz",
+            Preset::ElastiCacheMultiAz => "ElastiCacheMultiAz",
+            Preset::ElastiCacheSingleAz => "ElastiCacheSingleAz",
             Preset::SiteToSiteVpn => "SiteToSiteVpn",
             Preset::DirectConnect => "DirectConnect",
             Preset::TransitGateway => "TransitGateway",
@@ -98,6 +120,7 @@ impl Preset {
             Preset::CloudLoadBalancingStandardTier => "CloudLoadBalancingStandardTier",
             Preset::CloudSqlEnterpriseHa => "CloudSqlEnterpriseHa",
             Preset::CloudSqlEnterprisePlusHa => "CloudSqlEnterprisePlusHa",
+            Preset::MemorystoreRedisStandardHa => "MemorystoreRedisStandardHa",
             Preset::CloudRun => "CloudRun",
             Preset::CloudFunctions => "CloudFunctions",
             Preset::BusinessProxy => "BusinessProxy",
@@ -116,6 +139,10 @@ impl Preset {
             | Preset::Ec2Instance
             | Preset::RdsMultiAz
             | Preset::RdsSingleAz
+            | Preset::AuroraMultiAz
+            | Preset::AuroraSingleAz
+            | Preset::ElastiCacheMultiAz
+            | Preset::ElastiCacheSingleAz
             | Preset::SiteToSiteVpn
             | Preset::DirectConnect
             | Preset::TransitGateway
@@ -130,6 +157,7 @@ impl Preset {
             | Preset::CloudLoadBalancingStandardTier
             | Preset::CloudSqlEnterpriseHa
             | Preset::CloudSqlEnterprisePlusHa
+            | Preset::MemorystoreRedisStandardHa
             | Preset::CloudRun
             | Preset::CloudFunctions => "gcp",
             Preset::BusinessProxy | Preset::EnterpriseProxy | Preset::R2 => "cloudflare",
@@ -174,6 +202,8 @@ impl Preset {
             | Preset::NatGateway
             | Preset::Ec2Instance
             | Preset::RdsSingleAz
+            | Preset::AuroraSingleAz
+            | Preset::ElastiCacheSingleAz
             | Preset::TransitGateway
             | Preset::TransitGatewayMultiAz
             | Preset::Lambda
@@ -189,8 +219,11 @@ impl Preset {
             | Preset::R2 => Kind::Component,
             Preset::SiteToSiteVpn | Preset::DirectConnect => Kind::Link,
             Preset::RdsMultiAz
+            | Preset::AuroraMultiAz
+            | Preset::ElastiCacheMultiAz
             | Preset::CloudSqlEnterpriseHa
-            | Preset::CloudSqlEnterprisePlusHa => Kind::Role,
+            | Preset::CloudSqlEnterprisePlusHa
+            | Preset::MemorystoreRedisStandardHa => Kind::Role,
         }
     }
 }
@@ -446,8 +479,10 @@ pub enum Identity {
     },
     /// The VPC of a peering that the state does not have, by its id.
     Foreign(String),
-    /// One member of a Multi-AZ role, which the role's resource backs.
-    Part,
+    /// One member of a role that the role's resource backs (the primary and the standby of a
+    /// Multi-AZ database, a node of a cache), by the suffix of its name in lower case, as its
+    /// label ends.
+    Part(String),
     /// The edge of the Cloudflare zone of this address: the role its component fulfils.
     Edge(Address),
     /// An origin of a Cloudflare role that is no resource of the state, by its address as
@@ -460,11 +495,12 @@ pub enum Identity {
     /// that no rule of the state admits: the implied deny of a VPC network (docs/compromise.md,
     /// S2b).
     ImpliedDeny(Address),
-    /// The primary or the standby of the role `role`, as a source a security group allows: the
-    /// declaration whose identity is [`Identity::Part`].
+    /// A member of the role `role` that no resource of its own backs, by its part (`primary`,
+    /// `standby`, `node2`), as a source a security group allows: the declaration whose identity
+    /// is [`Identity::Part`].
     Member {
         role: Address,
-        primary: bool,
+        part: String,
     },
     /// The role of the readers of the queue or topic of this address: the functions, queues and
     /// topics its mappings and subscriptions deliver to (docs/compromise.md, S3b); for a Pub/Sub
@@ -680,9 +716,10 @@ pub struct Skeleton {
     /// The declarations whose attachment to the Internet `drift` compares: those of Google
     /// Cloud, where it is the way out of an instance and the way into a load balancer.
     pub internet_compared: BTreeSet<Address>,
-    /// The Cloudflare zones: their type is chosen among [`Preset::PROXIES`] and a root
-    /// `Component`.
-    pub proxies: BTreeSet<Address>,
+    /// The declarations whose type is chosen among a group of presets and the root type of
+    /// their kind, which is the default: a Cloudflare zone ([`Preset::PROXIES`]), an Aurora
+    /// cluster, an ElastiCache replication group and a Memorystore instance.
+    pub typed: BTreeMap<Address, &'static [Preset]>,
     /// The resources whose `guardedBy` `drift` compares: the instances, the load balancers and
     /// the databases (the parts of a Multi-AZ one, at its role).
     pub guarded: BTreeSet<Address>,
@@ -701,7 +738,7 @@ impl Skeleton {
     /// the standby of a Multi-AZ database.
     pub fn parts_of<'a>(&'a self, role: &'a Address) -> impl Iterator<Item = &'a Decl> {
         self.decls.iter().filter(move |d| {
-            d.identity == Identity::Part
+            matches!(d.identity, Identity::Part(_))
                 && d.fulfils()
                     .iter()
                     .any(|f| f.role == Identity::Resource(role.clone()))

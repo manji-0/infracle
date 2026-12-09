@@ -10,7 +10,7 @@ use super::pubsub;
 use super::registry::{self, Disposition};
 use super::security;
 use super::skeleton::{
-    Decl, DeclName, Field, Fulfil, Identity, NotModeled, Place, Preset, RouteEntry, RouteKey,
+    Decl, DeclName, Field, Fulfil, Identity, Kind, NotModeled, Place, Preset, RouteEntry, RouteKey,
     Skeleton, Ty,
 };
 use super::state::{Address, Resource, State};
@@ -209,8 +209,8 @@ pub struct Pass<'a> {
     /// The resources of a declaring type that a rule declined, listed as not modeled: a DNS
     /// record Cloudflare does not proxy.
     unmodeled: BTreeSet<Address>,
-    /// The Cloudflare zones.
-    proxies: BTreeSet<Address>,
+    /// The declarations whose type is chosen among a group of presets and a root type.
+    typed: BTreeMap<Address, &'static [Preset]>,
     /// The origins of Cloudflare roles that are no resource of the state, declared last.
     pub(super) origins: Origins,
     /// The firewalls, the implied denies and the external sources of S2a and S2b, declared
@@ -257,7 +257,7 @@ impl<'a> Pass<'a> {
             public: Vec::new(),
             internet: false,
             unmodeled: BTreeSet::new(),
-            proxies: BTreeSet::new(),
+            typed: BTreeMap::new(),
             origins: Origins::default(),
             security: Vec::new(),
             security_notes: Vec::new(),
@@ -274,28 +274,38 @@ impl<'a> Pass<'a> {
         &self.decls
     }
 
+    /// The kind of the declaration of the resource `address`, once it is declared.
+    pub(super) fn decl_kind(&self, address: &Address) -> Option<Kind> {
+        self.decls
+            .iter()
+            .find(|d| d.address() == Some(address))
+            .map(|d| d.ty.kind())
+    }
+
     /// The index of the declaration of the resource `address`.
     pub(super) fn index_of(&self, address: &Address) -> Option<usize> {
         self.decls.iter().position(|d| d.address() == Some(address))
     }
 
-    /// The members of the role `role` that no resource backs (the primary and the standby of a
-    /// Multi-AZ database), by index, each known by the role and whether it is the primary.
-    pub(super) fn parts_of(&self, role: &Address) -> Vec<(usize, Identity)> {
+    /// The members of the role `role`, by index: a part no resource backs (the primary and the
+    /// standby of a Multi-AZ database, a node of a cache) known by the role and its part, and a
+    /// resource (an Aurora instance) by its address.
+    pub(super) fn members_of(&self, role: &Address) -> Vec<(usize, Identity)> {
         let backed = Identity::Resource(role.clone());
         self.decls
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.identity == Identity::Part)
+            .filter(|(_, d)| d.fulfils().iter().any(|f| f.role == backed))
             .filter_map(|(i, d)| {
-                let f = d.fulfils().into_iter().find(|f| f.role == backed)?;
-                Some((
-                    i,
-                    Identity::Member {
+                let identity = match &d.identity {
+                    Identity::Part(part) => Identity::Member {
                         role: role.clone(),
-                        primary: f.primary,
+                        part: part.clone(),
                     },
-                ))
+                    Identity::Resource(a) => Identity::Resource(a.clone()),
+                    _ => return None,
+                };
+                Some((i, identity))
             })
             .collect()
     }
@@ -312,10 +322,10 @@ impl<'a> Pass<'a> {
         decl.fields.splice(at..at, fields);
     }
 
-    /// Records that `drift` compares the `guardedBy` of the declaration of `r` (of its parts,
-    /// for a Multi-AZ database).
-    pub(super) fn compare_guard(&mut self, r: &Resource) {
-        self.guarded.insert(r.address.clone());
+    /// Records that `drift` compares the `guardedBy` of the declaration of `address` (of its
+    /// parts, for a Multi-AZ database).
+    pub(super) fn compare_guard(&mut self, address: &Address) {
+        self.guarded.insert(address.clone());
     }
 
     /// Records that `drift` compares the `forwardsTo`, `keepsSource` and `passthrough` of the load
@@ -576,9 +586,10 @@ impl<'a> Pass<'a> {
         self.unmodeled.insert(r.address.clone());
     }
 
-    /// Records that `r` is a Cloudflare zone, whose type `drift` reads by its plan.
-    pub(super) fn proxy(&mut self, r: &Resource) {
-        self.proxies.insert(r.address.clone());
+    /// Records that the type of `r` is chosen among `group` and the root type of its kind:
+    /// `drift` reads a declaration as of the right type only by that choice.
+    pub(super) fn choose_among(&mut self, r: &Resource, group: &'static [Preset]) {
+        self.typed.insert(r.address.clone(), group);
     }
 
     /// The name of the declaration of a resource, once it is declared.
@@ -757,7 +768,7 @@ impl<'a> Pass<'a> {
             name,
             ty,
             label: format!("{} ({})", r.address, suffix.to_lowercase()),
-            identity: Identity::Part,
+            identity: Identity::Part(suffix.to_lowercase()),
             fields,
         });
     }
@@ -858,7 +869,7 @@ impl<'a> Pass<'a> {
             notes,
             not_modeled,
             internet_compared: self.internet_compared,
-            proxies: self.proxies,
+            typed: self.typed,
             guarded: self.guarded,
             relays: self.relays,
         }

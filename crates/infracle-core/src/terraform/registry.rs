@@ -4,6 +4,7 @@
 
 use super::build::{require, BuildError, Pass};
 use super::cloudflare;
+use super::datastores;
 use super::gcp;
 use super::hybrid;
 use super::skeleton::{Field, Fulfil, Identity, Place, Preset, RouteEntry, RouteKey, Target, Ty};
@@ -143,6 +144,14 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("google_compute_url_map"),
     folded("google_compute_region_url_map"),
     declares("google_sql_database_instance", gcp::sql_instance),
+    // ---- managed data stores (docs/terraform.md, T5), after the databases of T1 and T3 ----
+    // An Aurora cluster declares its instances as its members; a replication group, its nodes
+    // from its own attributes and the subnets of its subnet group.
+    declares("aws_rds_cluster", datastores::aurora),
+    folded("aws_rds_cluster_instance"),
+    declares("aws_elasticache_replication_group", datastores::elasticache),
+    folded("aws_elasticache_subnet_group"),
+    declares("google_redis_instance", datastores::memorystore),
     // A firewall rule that allows is a `Firewall`; one that denies, is disabled or is for egress
     // is a note or nothing. They are read after every mapping (security.rs).
     folded("google_compute_firewall"),

@@ -60,14 +60,13 @@ impl Names {
             let name = d.name.as_str().to_string();
             match &d.identity {
                 Identity::Internet => names.internet = Some(name),
-                // A part is named, as a source a security group allows, by its role and whether
-                // it is the primary.
-                Identity::Part => {
+                // A part is named, as a source a security group allows, by its role and its part.
+                Identity::Part(part) => {
                     for f in d.fulfils() {
                         if let Identity::Resource(role) = &f.role {
                             let member = Identity::Member {
                                 role: role.clone(),
-                                primary: f.primary,
+                                part: part.clone(),
                             };
                             names.by_identity.insert(member, name.clone());
                         }

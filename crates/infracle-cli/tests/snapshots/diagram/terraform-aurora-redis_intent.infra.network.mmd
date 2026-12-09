@@ -1,0 +1,35 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+  end
+  subgraph VpcMain["VpcMain<br/>aws_vpc.main"]
+    subgraph SubnetPrivateA["SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"]
+      RdsClusterInstanceMainWriter["RdsClusterInstanceMainWriter<br/>aws_rds_cluster_instance.main[#quot;writer#quot;]"]
+      ElasticacheReplicationGroupMainNode1["ElasticacheReplicationGroupMainNode1<br/>aws_elasticache_replication_group.main (node1)"]
+      TaskA["TaskA<br/>orders task (1a)"]
+    end
+    subgraph SubnetPrivateC["SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"]
+      RdsClusterInstanceMainReader["RdsClusterInstanceMainReader<br/>aws_rds_cluster_instance.main[#quot;reader#quot;]"]
+      ElasticacheReplicationGroupMainNode2["ElasticacheReplicationGroupMainNode2<br/>aws_elasticache_replication_group.main (node2)"]
+      TaskC["TaskC<br/>orders task (1c)"]
+    end
+    subgraph SubnetPublicA["SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"]
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+    end
+    subgraph SubnetPublicC["SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"]
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+    end
+    LbApp["LbApp<br/>aws_lb.app"]
+  end
+  InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+  InternetGatewayIgw --- VpcMain
+  InternetGatewayIgw --- Internet
+  LbApp --- SubnetPublicA
+  LbApp --- SubnetPublicC
+  Internet -.->|"SubnetPublicA, SubnetPublicC"| InternetGatewayIgw
+  SubnetPrivateA -.->|default| NatGatewayNatA
+  SubnetPrivateC -.->|default| NatGatewayNatC
+  SubnetPublicA -.->|default| InternetGatewayIgw
+  SubnetPublicC -.->|default| InternetGatewayIgw
+  classDef spof stroke:#c00,stroke-width:3px

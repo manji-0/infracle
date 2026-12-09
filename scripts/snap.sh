@@ -51,4 +51,11 @@ run drift.cfsecure drift samples/terraform-cloudflare-secure prototype/terraform
 run drift.qsecure drift samples/terraform-queue-secure prototype/terraform/qsecure.tfstate.json
 run drift.pgsecure drift samples/terraform-pubsub-secure prototype/terraform/pgsecure.tfstate.json
 
+# The managed data stores (docs/terraform.md, T5), on the states of two pattern experiments.
+for p in aws-ecs-aurora-redis gcp-cloudrun-sql; do
+  run "import.pattern.$p" import terraform "prototype/terraform/patterns/$p/state.json"
+done
+run drift.aurora-redis drift samples/terraform-aurora-redis/intent.infra prototype/terraform/patterns/aws-ecs-aurora-redis/state.json
+run drift.memorystore drift samples/terraform-memorystore/intent.infra prototype/terraform/patterns/gcp-cloudrun-sql/state.json
+
 ls "$out" | wc -l

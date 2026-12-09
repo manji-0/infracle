@@ -1,0 +1,666 @@
+//! The managed data stores of docs/terraform.md (T5): Aurora, ElastiCache with cluster mode
+//! disabled and Memorystore for Redis, on the states of two pattern experiments
+//! (`prototype/terraform/patterns/aws-ecs-aurora-redis/` and `gcp-cloudrun-sql/`), each changed
+//! as a test needs. The hand-written halves of `samples/terraform-aurora-redis/` and
+//! `samples/terraform-memorystore/` are checked against the file each changed state generates:
+//! they name only the roles, so they resolve against every one of them and the verdict follows
+//! the state.
+
+mod common;
+use common::*;
+use serde_json::{json, Value};
+use std::path::Path;
+
+const AWS: &str = "prototype/terraform/patterns/aws-ecs-aurora-redis/state.json";
+const GCP: &str = "prototype/terraform/patterns/gcp-cloudrun-sql/state.json";
+const AWS_SAMPLE: &str = "terraform-aurora-redis";
+const GCP_SAMPLE: &str = "terraform-memorystore";
+
+const CLUSTER: &str = "aws_rds_cluster.main";
+const READER: &str = "aws_rds_cluster_instance.main[\"reader\"]";
+const WRITER: &str = "aws_rds_cluster_instance.main[\"writer\"]";
+const CACHE: &str = "aws_elasticache_replication_group.main";
+const REDIS: &str = "google_redis_instance.cache";
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn state(path: &str) -> Value {
+    serde_json::from_str(&read(&repo_root().join(path))).unwrap()
+}
+
+fn resources(state: &mut Value) -> &mut Vec<Value> {
+    state["values"]["root_module"]["resources"]
+        .as_array_mut()
+        .expect("the state has root resources")
+}
+
+/// The values of the resource at `address`. A test that edits a resource the state does not
+/// have has edited nothing, so it fails here.
+fn values<'a>(state: &'a mut Value, address: &str) -> &'a mut Value {
+    &mut resources(state)
+        .iter_mut()
+        .find(|r| r["address"] == address)
+        .unwrap_or_else(|| panic!("the state has no {address}"))["values"]
+}
+
+/// Sets an attribute to a value it does not have yet.
+fn set(state: &mut Value, address: &str, attr: &str, value: Value) {
+    let values = values(state, address);
+    assert_ne!(values[attr], value, "{address}.{attr} already is {value}");
+    values[attr] = value;
+}
+
+fn remove(state: &mut Value, address: &str) {
+    let all = resources(state);
+    let before = all.len();
+    all.retain(|r| r["address"] != address);
+    assert_eq!(all.len(), before - 1, "the state has no {address}");
+}
+
+/// A state written to a file, with what `import` makes of it beside the hand-written half of
+/// `sample`, as in the sample's own directory.
+struct Generated {
+    dir: tempfile::TempDir,
+    text: String,
+}
+
+impl Generated {
+    fn new(sample: &str, state: &Value) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        std::fs::write(&path, serde_json::to_string_pretty(state).unwrap()).unwrap();
+        let run = infracle(&["import", "terraform", &path.display().to_string()]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        std::fs::write(dir.path().join("generated.infra"), &run.stdout).unwrap();
+        std::fs::write(
+            dir.path().join("intent.infra"),
+            read(
+                &repo_root()
+                    .join("samples")
+                    .join(sample)
+                    .join("intent.infra"),
+            ),
+        )
+        .unwrap();
+        Generated {
+            dir,
+            text: run.stdout,
+        }
+    }
+
+    fn intent(&self) -> String {
+        self.dir.path().join("intent.infra").display().to_string()
+    }
+
+    fn state(&self) -> String {
+        self.dir.path().join("state.json").display().to_string()
+    }
+
+    fn verify(&self) -> Run {
+        infracle(&["verify", &self.intent()])
+    }
+
+    /// The declaration line of `name`.
+    fn decl(&self, name: &str) -> &str {
+        let head = format!("const {name}: ");
+        self.text
+            .lines()
+            .find(|l| l.starts_with(&head))
+            .unwrap_or_else(|| panic!("no {name} in:\n{}", self.text))
+    }
+}
+
+/// The verdict a `verify` gives a check, the words after its `: `.
+fn verdict<'a>(run: &'a Run, check: &str) -> &'a str {
+    run.stdout
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{check}: ")))
+        .unwrap_or_else(|| panic!("no {check} in:\n{}{}", run.stdout, run.stderr))
+}
+
+/// Runs `drift` of the sample against `state`.
+fn drift(sample: &str, state: &Value) -> Run {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    std::fs::write(&path, serde_json::to_string_pretty(state).unwrap()).unwrap();
+    let model = repo_root()
+        .join("samples")
+        .join(sample)
+        .join("intent.infra")
+        .display()
+        .to_string();
+    infracle(&["drift", &model, &path.display().to_string()])
+}
+
+/// The diagnostics of a run, each from its code on: a sample's path is absolute.
+fn findings(run: &Run) -> Vec<&str> {
+    run.stdout
+        .lines()
+        .filter_map(|l| {
+            l.find(" error[")
+                .or_else(|| l.find(" warning["))
+                .map(|at| &l[at + 1..])
+        })
+        .collect()
+}
+
+// ---- the samples ------------------------------------------------------------------------------
+
+/// Regenerate them with
+/// `infracle import terraform prototype/terraform/patterns/aws-ecs-aurora-redis/state.json > samples/terraform-aurora-redis/generated.infra`
+/// and the same for `gcp-cloudrun-sql` and `samples/terraform-memorystore/`.
+#[test]
+fn import_writes_the_generated_half_of_each_sample() {
+    for (state, sample) in [(AWS, AWS_SAMPLE), (GCP, GCP_SAMPLE)] {
+        let run = infracle(&["import", "terraform", state]);
+        assert_eq!(run.code, 0);
+        let path = repo_root()
+            .join("samples")
+            .join(sample)
+            .join("generated.infra");
+        assert_eq!(run.stdout, read(&path), "{sample}");
+    }
+}
+
+#[test]
+fn each_sample_matches_the_state_it_was_generated_from() {
+    let run = drift(AWS_SAMPLE, &state(AWS));
+    assert_eq!((run.code, findings(&run)), (0, vec![]), "{}", run.stdout);
+    // The serverless endpoint group is not read, so Cloud Run, the hand-written member of the
+    // backend service, is a difference of that role (prototype/terraform/patterns/README.md).
+    // Nothing else is.
+    let run = drift(GCP_SAMPLE, &state(GCP));
+    let found = findings(&run);
+    assert!(
+        found.len() == 1 && found[0].contains("`BackendServiceApi` differs"),
+        "{}",
+        run.stdout
+    );
+}
+
+// ---- Aurora -----------------------------------------------------------------------------------
+
+#[test]
+fn an_aurora_cluster_over_two_zones_is_a_multi_az_failover_role_of_its_instances() {
+    let g = Generated::new(AWS_SAMPLE, &state(AWS));
+    assert_eq!(
+        g.decl("RdsClusterMain"),
+        "const RdsClusterMain: AuroraMultiAz = { label: \"aws_rds_cluster.main\", needs: 1, \
+         switchover: 60s, replication: \"sync\", terraform: \"aws_rds_cluster.main\" }"
+    );
+    // Neither instance is the writer in the state: the lower promotion tier is the primary,
+    // though the reader comes first.
+    let writer = g.decl("RdsClusterInstanceMainWriter");
+    assert!(
+        writer.contains("in: ApNortheast1a, attaches: [SubnetPrivateA], guardedBy: [SecurityGroupDb], fulfils: [primary(RdsClusterMain)]"),
+        "{writer}"
+    );
+    let reader = g.decl("RdsClusterInstanceMainReader");
+    assert!(
+        reader.contains("type: \"rdbms\", in: ApNortheast1c, attaches: [SubnetPrivateC], guardedBy: [SecurityGroupDb], fulfils: [RdsClusterMain]"),
+        "{reader}"
+    );
+    assert!(g.text.contains(
+        "// note: aws_rds_cluster.main: switchover 60s is AWS's typical failover time, not an upper bound"
+    ));
+    assert_eq!(verdict(&g.verify(), "survives(Orders, LoseA)"), "met  [up]");
+}
+
+#[test]
+fn the_writer_flag_chooses_the_primary_before_the_promotion_tier() {
+    let mut s = state(AWS);
+    set(&mut s, READER, "writer", json!(true));
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(g
+        .decl("RdsClusterInstanceMainReader")
+        .contains("fulfils: [primary(RdsClusterMain)]"));
+    assert!(g
+        .decl("RdsClusterInstanceMainWriter")
+        .contains("fulfils: [RdsClusterMain]"));
+}
+
+#[test]
+fn an_instance_of_a_mocked_state_joins_its_cluster_by_id_and_of_a_real_one_by_identifier() {
+    let mut s = state(AWS);
+    for i in [READER, WRITER] {
+        set(&mut s, i, "cluster_identifier", json!("orders-db"));
+    }
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(g.decl("RdsClusterMain").contains("AuroraMultiAz"));
+    assert!(g.decl("RdsClusterInstanceMainReader").contains("fulfils"));
+}
+
+#[test]
+fn an_aurora_cluster_without_its_reader_is_a_plain_role_and_loses_the_zone() {
+    let mut s = state(AWS);
+    remove(&mut s, READER);
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert_eq!(
+        g.decl("RdsClusterMain"),
+        "const RdsClusterMain: Role = { label: \"aws_rds_cluster.main\", needs: 1, terraform: \
+         \"aws_rds_cluster.main\" }"
+    );
+    assert!(g
+        .decl("RdsClusterInstanceMainWriter")
+        .starts_with("const RdsClusterInstanceMainWriter: AuroraSingleAz = { label: \"aws_rds_cluster_instance.main[\\\"writer\\\"]\", in: ApNortheast1a,"));
+    assert!(!g.text.contains("RdsClusterInstanceMainReader"));
+    let run = g.verify();
+    assert_eq!(verdict(&run, "survives(Orders, LoseA)"), "unmet  [down]");
+    assert_eq!(verdict(&run, "survives(Orders, LoseC)"), "met  [up]");
+}
+
+#[test]
+fn an_aurora_cluster_in_one_zone_is_a_failover_role_without_the_multi_az_type() {
+    let mut s = state(AWS);
+    set(
+        &mut s,
+        READER,
+        "availability_zone",
+        json!("ap-northeast-1a"),
+    );
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(g.decl("RdsClusterMain").starts_with(
+        "const RdsClusterMain: Role = { label: \"aws_rds_cluster.main\", needs: 1, mode: \"failover\", switchover: 60s, replication: \"sync\","
+    ));
+    assert!(g
+        .decl("RdsClusterInstanceMainReader")
+        .contains("in: ApNortheast1a, attaches: [SubnetPrivateA]"));
+    assert_eq!(
+        verdict(&g.verify(), "survives(Orders, LoseA)"),
+        "unmet  [down]"
+    );
+}
+
+#[test]
+fn a_global_or_cross_region_aurora_cluster_is_its_own_region_with_a_note() {
+    let mut s = state(AWS);
+    set(
+        &mut s,
+        CLUSTER,
+        "global_cluster_identifier",
+        json!("orders-global"),
+    );
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(g.decl("RdsClusterMain").contains("AuroraMultiAz"));
+    assert!(g.text.contains(
+        "// note: aws_rds_cluster.main: global_cluster_identifier orders-global: the cross-region replica is not modeled"
+    ));
+}
+
+#[test]
+fn drift_reports_a_removed_reader_on_its_member_and_the_cluster_type() {
+    let mut s = state(AWS);
+    remove(&mut s, READER);
+    let run = drift(AWS_SAMPLE, &s);
+    let found = findings(&run);
+    assert_eq!(found.len(), 2, "{}", run.stdout);
+    assert!(found[0].contains("error[DriftKind]: `RdsClusterMain` extends `AuroraMultiAz`, but the state's `aws_rds_cluster.main` is a `Role`"), "{}", run.stdout);
+    assert!(
+        found[1].contains("error[DriftMissing]: `RdsClusterInstanceMainReader` writes terraform"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn drift_reports_a_reader_moved_to_the_writers_zone() {
+    let mut s = state(AWS);
+    set(
+        &mut s,
+        READER,
+        "availability_zone",
+        json!("ap-northeast-1a"),
+    );
+    let run = drift(AWS_SAMPLE, &s);
+    let found = findings(&run);
+    assert_eq!(found.len(), 2, "{}", run.stdout);
+    assert!(found[0].contains("error[DriftKind]: `RdsClusterMain` extends `AuroraMultiAz`"));
+    assert!(found[1].contains("error[DriftMismatch]: `RdsClusterInstanceMainReader` differs from the state's `aws_rds_cluster_instance.main[\"reader\"]`: in: model [`ap-northeast-1c`], state [`ap-northeast-1a`]"), "{}", run.stdout);
+}
+
+/// The members of a cluster are resources, so the role compares their zones by address. A model
+/// that writes the cluster as a plain failover role over the same instances is right only while
+/// they share a zone.
+#[test]
+fn drift_compares_the_zones_of_the_instances_and_the_type_of_a_plain_cluster_role() {
+    let mut one_zone = state(AWS);
+    set(
+        &mut one_zone,
+        READER,
+        "availability_zone",
+        json!("ap-northeast-1a"),
+    );
+    let g = Generated::new(AWS_SAMPLE, &one_zone);
+    // The model of the one-zone state against itself, then against the state over two zones.
+    let run = infracle(&["drift", &g.intent(), &g.state()]);
+    assert_eq!(findings(&run), Vec::<&str>::new(), "{}", run.stdout);
+    let (_dir, base) = {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        std::fs::write(&path, serde_json::to_string(&state(AWS)).unwrap()).unwrap();
+        let path = path.display().to_string();
+        (dir, path)
+    };
+    let run = infracle(&["drift", &g.intent(), &base]);
+    let found = findings(&run);
+    assert!(
+        found.iter().any(|f| f.contains(
+            "error[DriftKind]: `RdsClusterMain` does not extend `AuroraMultiAz`, but the state's `aws_rds_cluster.main` is a `AuroraMultiAz`"
+        )),
+        "{}",
+        run.stdout
+    );
+    // The role's type is right, its reader is not where the state has it: the role compares the
+    // zones of its members.
+    let text = read(&g.dir.path().join("generated.infra"))
+        .edit("import { ", "import { AuroraMultiAz, ")
+        .edit(
+            "const RdsClusterMain: Role = { label: \"aws_rds_cluster.main\", needs: 1, mode: \"failover\",",
+            "const RdsClusterMain: AuroraMultiAz = { label: \"aws_rds_cluster.main\", needs: 1,",
+        );
+    std::fs::write(g.dir.path().join("generated.infra"), text).unwrap();
+    let run = infracle(&["drift", &g.intent(), &base]);
+    assert!(
+        run.stdout.contains("`RdsClusterMain` differs from the state's `aws_rds_cluster.main`: member zones: model [`ap-northeast-1a`], state [`ap-northeast-1a`, `ap-northeast-1c`]"),
+        "{}",
+        run.stdout
+    );
+}
+
+// ---- ElastiCache ------------------------------------------------------------------------------
+
+#[test]
+fn a_replication_group_with_automatic_failover_is_a_failover_role_of_its_nodes_with_no_switchover()
+{
+    let g = Generated::new(AWS_SAMPLE, &state(AWS));
+    assert_eq!(
+        g.decl("ElasticacheReplicationGroupMain"),
+        "const ElasticacheReplicationGroupMain: ElastiCacheMultiAz = { label: \
+         \"aws_elasticache_replication_group.main\", needs: 1, mode: \"failover\", replication: \
+         \"async\", terraform: \"aws_elasticache_replication_group.main\" }"
+    );
+    assert!(g.decl("ElasticacheReplicationGroupMainNode1").contains(
+        "type: \"cache\", in: ApNortheast1a, attaches: [SubnetPrivateA], guardedBy: [SecurityGroupCache], fulfils: [primary(ElasticacheReplicationGroupMain)]"
+    ));
+    assert!(g.decl("ElasticacheReplicationGroupMainNode2").contains(
+        "in: ApNortheast1c, attaches: [SubnetPrivateC], guardedBy: [SecurityGroupCache], fulfils: [ElasticacheReplicationGroupMain] }"
+    ));
+}
+
+/// The generated role writes no `switchover`, so a model that does not write one stops, and
+/// the note says how to write it.
+#[test]
+fn a_cache_failover_role_stops_check_until_the_model_writes_a_switchover() {
+    let g = Generated::new(AWS_SAMPLE, &state(AWS));
+    assert!(g.text.contains(
+        "check stops with SwitchoverMissing until intent.infra writes a bound you trust, such as `override ElasticacheReplicationGroupMain { switchover: 30s }`"
+    ));
+    let intent = read(Path::new(&g.intent())).edit(
+        "override ElasticacheReplicationGroupMain { switchover: 30s }\n",
+        "",
+    );
+    std::fs::write(g.intent(), intent).unwrap();
+    let run = infracle(&["check", &g.intent()]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stdout.contains("error[SwitchoverMissing]: role `ElasticacheReplicationGroupMain` has mode failover but no `switchover`"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn a_replication_group_of_one_node_is_a_plain_role_and_loses_the_zone() {
+    let mut s = state(AWS);
+    set(&mut s, CACHE, "num_cache_clusters", json!(1));
+    set(
+        &mut s,
+        CACHE,
+        "preferred_cache_cluster_azs",
+        json!(["ap-northeast-1a"]),
+    );
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(g.decl("ElasticacheReplicationGroupMain").starts_with(
+        "const ElasticacheReplicationGroupMain: Role = { label: \"aws_elasticache_replication_group.main\", needs: 1, terraform:"
+    ));
+    assert!(g.decl("ElasticacheReplicationGroupMainNode1").starts_with(
+        "const ElasticacheReplicationGroupMainNode1: ElastiCacheSingleAz = { label: \"aws_elasticache_replication_group.main (node1)\", in: ApNortheast1a,"
+    ));
+    assert!(!g.text.contains("ElasticacheReplicationGroupMainNode2"));
+    let run = g.verify();
+    assert_eq!(verdict(&run, "survives(Orders, LoseA)"), "unmet  [down]");
+    assert_eq!(verdict(&run, "survives(Orders, LoseC)"), "met  [up]");
+}
+
+#[test]
+fn replicas_without_automatic_failover_take_no_writes_and_are_left_in_a_note() {
+    let mut s = state(AWS);
+    set(&mut s, CACHE, "automatic_failover_enabled", json!(false));
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(g.decl("ElasticacheReplicationGroupMain").starts_with(
+        "const ElasticacheReplicationGroupMain: Role = { label: \"aws_elasticache_replication_group.main\", needs: 1, terraform:"
+    ));
+    assert!(g.decl("ElasticacheReplicationGroupMainNode1").starts_with(
+        "const ElasticacheReplicationGroupMainNode1: Component = { label: \"aws_elasticache_replication_group.main (node1)\", type: \"cache\", in: ApNortheast1a,"
+    ));
+    assert!(!g.text.contains("ElasticacheReplicationGroupMainNode2"));
+    assert!(g.text.contains(
+        "// note: aws_elasticache_replication_group.main: automatic failover is off, so its 1 replica(s) take no writes and are not members"
+    ));
+    assert_eq!(
+        verdict(&g.verify(), "survives(Orders, LoseA)"),
+        "unmet  [down]"
+    );
+}
+
+#[test]
+fn automatic_failover_without_multi_az_is_a_plain_failover_role() {
+    let mut s = state(AWS);
+    set(&mut s, CACHE, "multi_az_enabled", json!(false));
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(g.decl("ElasticacheReplicationGroupMain").starts_with(
+        "const ElasticacheReplicationGroupMain: Role = { label: \"aws_elasticache_replication_group.main\", needs: 1, mode: \"failover\", replication: \"async\","
+    ));
+    assert_eq!(verdict(&g.verify(), "survives(Orders, LoseA)"), "met  [up]");
+}
+
+#[test]
+fn cluster_mode_with_shards_is_not_modeled_and_a_model_that_names_it_does_not_resolve() {
+    let mut s = state(AWS);
+    set(&mut s, CACHE, "num_node_groups", json!(2));
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(!g.text.contains("const ElasticacheReplicationGroupMain"));
+    assert!(g.text.contains(
+        "// note: aws_elasticache_replication_group.main: cluster mode with 2 shards is not modeled"
+    ));
+    assert!(g.text.contains(
+        "// not modeled: aws_elasticache_replication_group.main (aws_elasticache_replication_group)"
+    ));
+    let run = infracle(&["check", &g.intent()]);
+    assert_eq!(run.code, 1);
+    assert!(run.stdout.contains("ElasticacheReplicationGroupMain"));
+}
+
+#[test]
+fn drift_reports_a_cache_whose_nodes_share_a_zone_on_its_member_zones() {
+    let mut s = state(AWS);
+    set(
+        &mut s,
+        CACHE,
+        "preferred_cache_cluster_azs",
+        json!(["ap-northeast-1a", "ap-northeast-1a"]),
+    );
+    let run = drift(AWS_SAMPLE, &s);
+    assert_eq!(
+        findings(&run),
+        vec!["error[DriftMismatch]: `ElasticacheReplicationGroupMain` differs from the state's `aws_elasticache_replication_group.main`: member zones: model [`ap-northeast-1a`, `ap-northeast-1c`], state [`ap-northeast-1a`]; member attaches: model [`aws_subnet.private[\"a\"]`, `aws_subnet.private[\"c\"]`], state [`aws_subnet.private[\"a\"]`]"],
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn drift_reports_the_type_of_a_cache_in_both_directions() {
+    let mut s = state(AWS);
+    set(&mut s, CACHE, "multi_az_enabled", json!(false));
+    let run = drift(AWS_SAMPLE, &s);
+    assert!(
+        findings(&run) == vec!["error[DriftKind]: `ElasticacheReplicationGroupMain` extends `ElastiCacheMultiAz`, but the state's `aws_elasticache_replication_group.main` is a `Role`"],
+        "{}",
+        run.stdout
+    );
+    // A model generated without Multi-AZ, against the state with it.
+    let g = Generated::new(AWS_SAMPLE, &s);
+    let (_dir, base) = {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        std::fs::write(&path, serde_json::to_string(&state(AWS)).unwrap()).unwrap();
+        let path = path.display().to_string();
+        (dir, path)
+    };
+    let run = infracle(&["drift", &g.intent(), &base]);
+    assert!(
+        run.stdout.contains("error[DriftKind]: `ElasticacheReplicationGroupMain` does not extend `ElastiCacheMultiAz`, but the state's `aws_elasticache_replication_group.main` is a `ElastiCacheMultiAz`"),
+        "{}",
+        run.stdout
+    );
+}
+
+// ---- every variant ----------------------------------------------------------------------------
+
+/// The changed states of the AWS pattern that still declare both roles.
+fn aws_variants() -> Vec<(&'static str, Value)> {
+    let mut out = vec![("base", state(AWS))];
+    let mut add = |name, change: &dyn Fn(&mut Value)| {
+        let mut s = state(AWS);
+        change(&mut s);
+        out.push((name, s));
+    };
+    add("reader removed", &|s| remove(s, READER));
+    add("one zone", &|s| {
+        set(s, READER, "availability_zone", json!("ap-northeast-1a"))
+    });
+    add("one cache node", &|s| {
+        set(s, CACHE, "num_cache_clusters", json!(1))
+    });
+    add("no automatic failover", &|s| {
+        set(s, CACHE, "automatic_failover_enabled", json!(false))
+    });
+    add("no multi-az", &|s| {
+        set(s, CACHE, "multi_az_enabled", json!(false))
+    });
+    add("global", &|s| {
+        set(s, CLUSTER, "global_cluster_identifier", json!("g"))
+    });
+    out
+}
+
+#[test]
+fn the_hand_written_half_resolves_against_every_state_of_the_data_stores() {
+    for (name, s) in aws_variants() {
+        let run = Generated::new(AWS_SAMPLE, &s).verify();
+        assert!(
+            !run.stdout.contains("error[") && run.stdout.contains("survives("),
+            "{name}:\n{}",
+            run.stdout
+        );
+    }
+    for (name, s) in gcp_variants() {
+        let run = Generated::new(GCP_SAMPLE, &s).verify();
+        assert!(
+            !run.stdout.contains("error[") && run.stdout.contains("survives("),
+            "{name}:\n{}",
+            run.stdout
+        );
+    }
+}
+
+// ---- Memorystore ------------------------------------------------------------------------------
+
+fn gcp_variants() -> Vec<(&'static str, Value)> {
+    let mut basic = state(GCP);
+    set(&mut basic, REDIS, "tier", json!("BASIC"));
+    let mut replicas = state(GCP);
+    set(&mut replicas, REDIS, "replica_count", json!(2));
+    vec![
+        ("base", state(GCP)),
+        ("basic", basic),
+        ("two replicas", replicas),
+    ]
+}
+
+#[test]
+fn a_standard_tier_instance_is_a_failover_role_of_its_primary_and_replica() {
+    let g = Generated::new(GCP_SAMPLE, &state(GCP));
+    assert_eq!(
+        g.decl("RedisInstanceCache"),
+        "const RedisInstanceCache: MemorystoreRedisStandardHa = { label: \
+         \"google_redis_instance.cache\", needs: 1, switchover: 30s, replication: \"async\", \
+         terraform: \"google_redis_instance.cache\" }"
+    );
+    assert_eq!(
+        g.decl("RedisInstanceCachePrimary"),
+        "const RedisInstanceCachePrimary: Component = { label: \"google_redis_instance.cache \
+         (primary)\", type: \"cache\", in: AsiaNortheast1A, attaches: [NetworkApp], fulfils: \
+         [primary(RedisInstanceCache)] }"
+    );
+    assert!(g
+        .decl("RedisInstanceCacheReplica")
+        .contains("in: AsiaNortheast1C, attaches: [NetworkApp], fulfils: [RedisInstanceCache] }"));
+    assert!(g.text.contains("// note: google_redis_instance.cache: switchover 30s is Google's average unavailability during an automated repair, not an upper bound"));
+    let run = g.verify();
+    assert_eq!(verdict(&run, "survives(Api, LoseZoneA)"), "met  [up]");
+}
+
+#[test]
+fn a_basic_tier_instance_is_a_plain_role_of_its_primary_and_loses_the_zone() {
+    let (_, basic) = gcp_variants().remove(1);
+    let g = Generated::new(GCP_SAMPLE, &basic);
+    assert_eq!(
+        g.decl("RedisInstanceCache"),
+        "const RedisInstanceCache: Role = { label: \"google_redis_instance.cache\", needs: 1, \
+         terraform: \"google_redis_instance.cache\" }"
+    );
+    assert!(g
+        .decl("RedisInstanceCachePrimary")
+        .contains("type: \"cache\", in: AsiaNortheast1A, attaches: [NetworkApp], fulfils: [RedisInstanceCache] }"));
+    assert!(!g.text.contains("RedisInstanceCacheReplica"));
+    let run = g.verify();
+    assert_eq!(verdict(&run, "survives(Api, LoseZoneA)"), "unmet  [down]");
+    assert_eq!(verdict(&run, "survives(Api, LoseZoneC)"), "met  [up]");
+}
+
+#[test]
+fn read_replicas_beyond_the_first_are_left_in_a_note() {
+    let (_, replicas) = gcp_variants().remove(2);
+    let g = Generated::new(GCP_SAMPLE, &replicas);
+    assert!(g.text.contains(
+        "// note: google_redis_instance.cache: 1 read replicas beyond the first are not modeled: the state does not give their zones"
+    ));
+}
+
+#[test]
+fn drift_reports_a_basic_tier_and_a_moved_replica() {
+    let (_, basic) = gcp_variants().remove(1);
+    let run = drift(GCP_SAMPLE, &basic);
+    assert!(
+        run.stdout.contains("error[DriftKind]: `RedisInstanceCache` extends `MemorystoreRedisStandardHa`, but the state's `google_redis_instance.cache` is a `Role`"),
+        "{}",
+        run.stdout
+    );
+    let mut moved = state(GCP);
+    set(
+        &mut moved,
+        REDIS,
+        "alternative_location_id",
+        json!("asia-northeast1-b"),
+    );
+    let run = drift(GCP_SAMPLE, &moved);
+    assert!(
+        run.stdout.contains("error[DriftMismatch]: `RedisInstanceCache` differs from the state's `google_redis_instance.cache`: member zones: model [`asia-northeast1-a`, `asia-northeast1-c`], state [`asia-northeast1-a`, `asia-northeast1-b`]"),
+        "{}",
+        run.stdout
+    );
+}
