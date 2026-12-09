@@ -119,6 +119,24 @@ fn a_named_type_constraint_takes_the_type_and_the_types_that_extend_it() {
     }
 }
 
+/// The audit's A5: `in: Zone` stopped a wrong place but not a missing one, and `scope: "global"`
+/// put the part in no zone at all, so a zone outage passed it by.
+#[test]
+fn a_named_type_constraint_also_asks_for_the_field() {
+    let head = "interface Placed extends Component { in: Zone }\n";
+    let unplaced = diagnostics(&format!(
+        "{head}const A: Placed = {{ label: \"a\", fulfils: R }}\n"
+    ));
+    assert_eq!(
+        unplaced,
+        ["ConstraintViolation@2:7", "UnplacedComponent@2:7"]
+    );
+    let global = diagnostics(&format!(
+        "{head}const A: Placed = {{ label: \"a\", fulfils: R, scope: \"global\" }}\n"
+    ));
+    assert_eq!(global, ["ConstraintViolation@2:7"]);
+}
+
 #[test]
 fn a_reference_to_another_type_is_one_diagnostic() {
     let out = diagnostics(

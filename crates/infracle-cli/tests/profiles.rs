@@ -251,9 +251,27 @@ fn every_placement_constraint_accepts_its_level_and_rejects_the_other() {
                 "{module} has no {root} that constrains `in`"
             );
         }
-        let names: Vec<&str> = constrained.iter().map(|(p, _)| p.name.as_str()).collect();
+        let mut names: Vec<String> = constrained.iter().map(|(p, _)| p.name.clone()).collect();
+        // A preset that also constrains `partOf` gets a parent: the constrained declaration
+        // `Ok<Parent>` when the parent type is in the list, else one declared here.
+        let parent_of = |p: &Listed| {
+            p.fields
+                .split("  partOf: ")
+                .nth(1)
+                .and_then(|rest| rest.split_whitespace().next())
+                .map(str::to_string)
+        };
+        let mut parents = String::new();
+        for (p, _) in &constrained {
+            if let Some(parent) = parent_of(p) {
+                if !names.contains(&parent) {
+                    parents += &format!("const Ok{parent}: {parent} = {{ label: \"p\" }}\n");
+                    names.push(parent);
+                }
+            }
+        }
         let mut text = format!(
-            "import {{ {} }} from \"{module}\"\n{ZONES}{PLACES}{NETS}",
+            "import {{ {} }} from \"{module}\"\n{ZONES}{PLACES}{NETS}{parents}",
             names.join(", ")
         );
         let mut bad_lines = Vec::new();
@@ -264,7 +282,10 @@ fn every_placement_constraint_accepts_its_level_and_rejects_the_other() {
                 ("Tokyo", "Az1")
             };
             let name = &p.name;
-            let rest = body(&p.root);
+            let rest = match parent_of(p) {
+                Some(parent) => format!("{}, partOf: Ok{parent}", body(&p.root)),
+                None => body(&p.root).to_string(),
+            };
             text += &format!("const Ok{name}: {name} = {{ label: \"ok\", in: {right}{rest} }}\n");
             text += &format!("const Bad{name}: {name} = {{ label: \"bad\", in: {wrong}{rest} }}\n");
             bad_lines.push(text.lines().count());

@@ -129,6 +129,27 @@ impl Resolver {
         if let Node::Component(id) = subject {
             self.check_channel(id, c);
         }
+        // A constraint that names a type (`in: Zone`) also asks for the field: without it the
+        // type's placement would be skipped by leaving the field out.
+        for constraint in &entry.constraints {
+            if let (Some(want), false) =
+                (&constraint.named, seen.contains(constraint.name.as_str()))
+            {
+                let want = self
+                    .registry
+                    .types
+                    .get(want)
+                    .map_or(want.as_str(), |t| &t.name);
+                self.err(
+                    Code::ConstraintViolation,
+                    c.id.span,
+                    format!(
+                        "`{}` is of type `{}`, which constrains `{}` to `{want}`, but `{}` writes no `{}`",
+                        c.id.name, entry.name, constraint.name, c.id.name, constraint.name
+                    ),
+                );
+            }
+        }
         for spec in entry.root.fields() {
             if spec.required && spec.shape.is_read_with_relations() && !seen.contains(spec.name) {
                 self.network_broken = true;

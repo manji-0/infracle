@@ -161,7 +161,16 @@ fn a_network_preset_accepts_its_place_and_rejects_the_other_level() {
     for p in presets().iter().filter(|p| p.level.is_some()) {
         let level = p.level.unwrap();
         let (right, wrong) = places(level);
-        let (text, _, bad) = model(p, &format!(", in: {right}"), &format!(", in: {wrong}"));
+        let part = if p.parent.is_some() {
+            ", partOf: Net"
+        } else {
+            ""
+        };
+        let (text, _, bad) = model(
+            p,
+            &format!(", in: {right}{part}"),
+            &format!(", in: {wrong}{part}"),
+        );
         let errors = errors_of(&text);
         assert_eq!(errors.len(), 1, "{}.{}: {errors:?}", p.module, p.name);
         let (line, message) = &errors[0];
@@ -179,18 +188,19 @@ fn a_network_preset_accepts_its_place_and_rejects_the_other_level() {
 
 #[test]
 fn a_subnet_of_aws_is_not_in_a_region_and_one_of_gcp_is_not_in_a_zone() {
-    for (module, ty, wrong, asks) in [
-        ("aws", "Subnet", "Tokyo", "Zone"),
-        ("gcp", "Subnetwork", "Az1", "Region"),
+    for (module, ty, vpc, wrong, asks) in [
+        ("aws", "Subnet", "Vpc", "Tokyo", "Zone"),
+        ("gcp", "Subnetwork", "VpcNetwork", "Az1", "Region"),
     ] {
         let (right, _) = places(asks);
         let text = format!(
-            "import {{ {ty} }} from \"{module}\"\n{ZONES}\
-const Ok: {ty} = {{ label: \"ok\", in: {right} }}\nconst Bad: {ty} = {{ label: \"bad\", in: {wrong} }}\n"
+            "import {{ {ty}, {vpc} }} from \"{module}\"\n{ZONES}\
+const Net: {vpc} = {{ label: \"net\", in: Tokyo }}\n\
+const Ok: {ty} = {{ label: \"ok\", in: {right}, partOf: Net }}\nconst Bad: {ty} = {{ label: \"bad\", in: {wrong}, partOf: Net }}\n"
         );
         let errors = errors_of(&text);
         assert_eq!(errors.len(), 1, "{module}: {errors:?}");
-        assert_eq!(errors[0].0, 5, "{module}");
+        assert_eq!(errors[0].0, 6, "{module}");
         assert!(
             errors[0]
                 .1
@@ -285,8 +295,16 @@ fn a_flow_through_a_preset_hop_is_as_available_as_its_sla() {
                 p.name
             )
         };
+        // A preset that asks for a place gets one. The places carry no figure, and under `--basis sla`
+        // the hop's `sla` covers them.
+        let hop = match p.level {
+            Some(level) => hop.replace(" }\n", &format!(", in: {} }}\n", places(level).0)),
+            None => hop,
+        };
         let text = format!(
             "import {{ {} }} from \"{}\"\n\
+const Tokyo: Region = {{ label: \"t\" }}\n\
+const Az1: Zone = {{ label: \"a\", in: Tokyo }}\n\
 const A: Network = {{ label: \"a\", sla: 100, routes: {{ B: Hop }} }}\n\
 const B: Network = {{ label: \"b\", sla: 100 }}\n{hop}\
 const F: Flow = {{ label: \"f\", from: A, to: B }}\n",

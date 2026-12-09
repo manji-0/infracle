@@ -147,7 +147,7 @@ const Db1: Rdbms = { label: "DB (1a)", mtbf: 2000h, in: Az1 }
 |---|---|---|
 | Literal | `type: "rdbms"` | The value equals this. If the declaration omits it, the field takes this value |
 | Union | `mode: "failover" \| "quorum"` | The value equals one of them |
-| Type name | `in: Zone` | The type of the referenced target of a relation field is that type or a type that extends it |
+| Type name | `in: Zone` | The type of the referenced target of a relation field is that type or a type that extends it. The field is also required: a declaration that leaves it out, whatever its `scope`, is `ConstraintViolation` at its name (P29, A5) |
 | Required | `mtbf: Duration` | If the declaration omits it, `MissingField`. The type is `Duration`, `number`, `string`, or `boolean` |
 
 - A declaration value that violates a constraint is `ConstraintViolation`. A wrong referenced type is `TypeMismatch`. One diagnostic appears at the value's position. A violating value is not read, so no follow-up diagnostic appears.
@@ -513,7 +513,7 @@ A diagnostic has the form `path:line:col: severity[Code]: message`. If there is 
 | `NotInBase` | error | `override` or `delete` names something the base model lacks (a name or a check). An `override` or `delete` in a file without `extends`. Positioned at the target of `override` or `delete` |
 | `DeletedInUse` | error | A remaining declaration or check still refers to a name removed by `delete`. Lists the place and name of every referrer. Positioned at the `delete` name. One per name |
 | `NameOverlap` | error | A declaration or `interface` name equals a built-in type name, or an `import`ed name overlaps another type, declaration, or `import` |
-| `ConstraintViolation` | error | A declaration value violates an `interface` constraint, an `interface` default violates a constraint, or a child `interface` loosens a parent's constraint. An error in a value inherited from a type appears at the type annotation's position |
+| `ConstraintViolation` | error | A declaration value violates an `interface` constraint, a declaration leaves out a relation field its type constrains to a type (`in: Zone`), an `interface` default violates a constraint, or a child `interface` loosens a parent's constraint. An error in a value inherited from a type appears at the type annotation's position |
 | `TypeMismatch` | error | The type of the target of a relation field is neither the constraint's type (such as `in: Zone`) nor a type that extends it |
 | `MissingField` | error | A field the type requires is missing (`label`, `holds`, `mtbf: Duration`, a link's `between`, a flow's `from` and `to`, and so on) |
 | `ExtendsCycle` | error | `interface`s form a cycle through `extends`. Prints the path as `A -> B -> A`. Positioned at the first `interface` of the cycle |

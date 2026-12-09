@@ -82,6 +82,8 @@ A preset holds the values the vendor commits to in its SLA document, a `type`, a
 
 A preset carries the shape of the configuration its SLA promises as constraints. A declaration that departs from this shape is an error before any calculation.
 
+A placement or parent constraint (`in:`, `partOf:`) also requires the field. A declaration of `Ec2Instance` with no `in`, or with `scope: "global"` in place of `in`, is `ConstraintViolation`. Before P29 (A5) the constraint stopped a wrong place but not a missing one, so a zone outage passed such a component by.
+
 | Constraint | Presets | Mistake it stops |
 |---|---|---|
 | `type: "..."` | All component and link presets. `Network` has no `type` | Mixing up kinds, such as writing `type: "rdbms"` on `Ec2Instance` |
