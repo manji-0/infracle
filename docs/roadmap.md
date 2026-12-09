@@ -361,8 +361,8 @@ Rules, decided after counting how many existing models (samples, presets, protot
 <!-- derived-from ./audit-2026-12.md -->
 
 - [ ] P30: audit B1, B2
-- [ ] P31: audit C1 to C10. C1 (module keys in names) first: it moves hand-written overrides to other resources
-- [ ] P32: audit D1 to D5, H1, H2, G1, G2. Fix the contradiction between the table and the prose of [rto.md](./rto.md) first
+- [ ] P31: audit C1 to C10. Confirm the expected answer of each against the vendor's documentation or a real state first (C4, C9 are unverified). C1 (module keys in names) first: it moves hand-written overrides to other resources
+- [ ] P32: audit D1 to D5, H1, H2, G1, G2. Separate errors from readings of the spec (D3) before fixing. Fix the contradiction between the table and the prose of [rto.md](./rto.md) first
 - [ ] P33: audit E1 to E3, F1 to F3. Design first
 - [ ] P34: audit P1 to P4, N4, N6, N7, X1 to X3
 
