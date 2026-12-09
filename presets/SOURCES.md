@@ -6,7 +6,7 @@ The 11 network presets (stage N2, docs/network.md) were fetched on 2026-12-04 an
 
 The 3 Cloudflare presets (stage C1, docs/cloudflare.md) were read on 2026-12-04. Their quotes are copied from docs/cloudflare.md, which recorded them from the pages on that date. No script checks them, and they were not re-fetched for this table.
 
-Counts: 36 AWS + 37 GCP + 3 Cloudflare = 76 profiles (48 component, 20 role, 4 link, 4 network). Stage 2 gave 62 (29 AWS + 33 GCP; 42 component, 20 role). Stage N2 added 7 AWS and 4 GCP (3 component, 4 link, 4 network). Stage C1 added 3 Cloudflare components.
+Counts: 36 AWS + 38 GCP + 3 Cloudflare = 77 profiles (48 component, 21 role, 4 link, 4 network). Stage 2 gave 62 (29 AWS + 33 GCP; 42 component, 20 role). Stage N2 added 7 AWS and 4 GCP (3 component, 4 link, 4 network). Stage C1 added 3 Cloudflare components. P28 added 1 GCP role, `MemorystoreRedisStandardHa`, on the row of `MemorystoreRedisStandard` (section 3).
 
 Conventions:
 
@@ -76,6 +76,7 @@ Conventions:
 | gcp.MemorystoreClusterMultiZone | role | Memorystore for Redis Cluster / Valkey HA (複数ゾーン) | 99.99 | — | https://cloud.google.com/memorystore/sla | “Multi-Zone Memorystore for Redis Cluster with High Availability (HA), or for Multi-Zone Memorystore for Valkey with High Availability (HA) >=99.99%” … “per instance per Region” | per instance per Region |
 | gcp.MemorystoreClusterSingleZone | component | Memorystore for Redis Cluster / Valkey HA (単一ゾーン) | 99.9 | cache | https://cloud.google.com/memorystore/sla | “Single-Zone Memorystore for Redis Cluster with High Availability (HA), or for Single Zone Memorystore for Valkey with High Availability (HA) >=99.9%” … “per instance per Region” | per instance per Region |
 | gcp.MemorystoreRedisStandard | component | Memorystore for Redis Standard Tier インスタンス | 99.9 | cache | https://cloud.google.com/memorystore/sla | “Memorystore for Redis Standard Tier >=99.9%” … “per instance per Region” | per instance per Region |
+| gcp.MemorystoreRedisStandardHa | role | Memorystore for Redis Standard Tier インスタンス (プライマリとレプリカ) | 99.9 | — | https://cloud.google.com/memorystore/sla | “Memorystore for Redis Standard Tier >=99.9%” … “per instance per Region” | per instance per Region |
 | gcp.MemorystoreMemcached | role | Memorystore for Memcached (2 ゾーン以上に分散) | 99.9 | — | https://cloud.google.com/memorystore/sla | “Memorystore for Memcached >=99.9%” … “per instance per Region” | per instance per Region |
 | gcp.FirestoreRegional | component | Firestore リージョン | 99.99 | nosql | https://cloud.google.com/firestore/sla | “Firestore Regional >= 99.99%” … “per Project per Region” | per Project per Region |
 | gcp.FirestoreMultiRegion | role | Firestore マルチリージョン | 99.999 | — | https://cloud.google.com/firestore/sla | “Firestore Multi-Region >= 99.999%” … “per Project per Region” | per Project per Region |
@@ -145,7 +146,7 @@ Stage N2 (2026-12-04), not shipped, each with the page words that show why:
 - **Cloud NAT** is `of component` although its Downtime is "failure of such NAT gateway in more than one Zone". The unit is one regional gateway the customer creates; AWS NAT Gateway ("each NAT Gateway", zonal) is also a component. Same caveat as the regional services above.
 - **Multi-region configurations as `of role`**: DynamoDB global tables, Spanner dual- and multi-region, Firestore multi-region. They span regions by definition, so a component profile would absorb region failures.
 - **Cloud SQL HA** editions are `of role` (HA means a standby in another zone), even though the page measures "per Instance". Same reasoning as RDS Multi-AZ.
-- **Memorystore (revised after review):** Redis Standard Tier is `of component`: the page's Downtime is "all requests to a Standard Tier instance fail", with no zone condition. Memcached is `of role`: its Downtime counts only "when nodes are distributed across two or more zones". Both follow the `of role` rule above.
+- **Memorystore (revised after review):** Redis Standard Tier is `of component`: the page's Downtime is "all requests to a Standard Tier instance fail", with no zone condition. Memcached is `of role`: its Downtime counts only "when nodes are distributed across two or more zones". Both follow the `of role` rule above. `MemorystoreRedisStandardHa` (P28) is the same row as a role: `import terraform` declares a Standard Tier instance as a failover role whose members are its primary and its replica (docs/terraform.md, T5), and a role cannot take a component type. The commitment is still per instance, so under `--basis sla` the role folds into one 99.9 event, as `MemorystoreRedisStandard` would. `MemorystoreRedisStandard` is unchanged.
 - **Compute Engine single instance** is split by machine family (memory-optimized 99.95% vs all other 99.9%), and multi-zone and load balancing are split by Network Service Tier (Premium 99.99% vs Standard 99.9%).
 - **Cloud Run GPU** has two rows (zonal redundancy 99.95%, none 99.5%); both are components, labelled by configuration.
 - **Type words**: Spanner is `rdbms`; SNS is `pubsub`; ECS/Fargate task and Cloud Run are `container`; Cloud Run functions is `function`.
@@ -196,3 +197,24 @@ Added 2026-12-04 (stage N2). The basis column says `quote` (a sentence that stat
 | `in: Region` | gcp.HaVpn, gcp.ClassicVpn | quote: “Each Cloud VPN gateway is a regional resource.” (https://cloud.google.com/network-connectivity/docs/vpn/concepts/overview) |
 
 Not constrained, with the reason: aws.NatGateway (the quote says only "each NAT Gateway"), aws.ElastiCacheMultiAz and gcp.MemorystoreClusterMultiZone (cluster configurations have a primary per shard), gcp.CloudSqlEnterprisePlusHa (its SLA also covers read pools), gcp.CloudRunGpu and gcp.MemorystoreRedisStandard (placement depends on the configuration), and the global or multi-region presets. Stage N2: aws.DirectConnect has no `in` (a location is a domain the model declares) and gcp.VpcNetwork has no constraint (global, section 2).
+
+Added 2026-12-09 (P28):
+
+| Constraint | Presets | Basis |
+|---|---|---|
+| `mode: "failover"` | gcp.MemorystoreRedisStandardHa | quote: “If the primary instance fails, then the instance fails over automatically to a replica.” (https://docs.cloud.google.com/memorystore/docs/redis/high-availability-for-memorystore-for-redis) |
+
+## 5. Failover times
+
+<!-- constrained-by ../docs/terraform.md#t5-managed-data-stores -->
+
+`infracle import terraform` writes a `switchover` that the state does not hold for some failover roles (docs/terraform.md, interpretations in T1 and T5). The figure is the vendor's typical failover time, not an upper bound, and the generated file says so in a `// note:`. These are the pages it comes from. All four were fetched on 2026-12-09, and each quote was checked as a verbatim substring of the page text (tags stripped, whitespace collapsed).
+
+| Generated role | `switchover` | source | verbatim (page text) |
+|---|---|---|---|
+| aws.RdsMultiAz (`aws_db_instance`, `multi_az`) | 120s | https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.Failover.html | “Failover times are typically 60–120 seconds.” |
+| aws.AuroraMultiAz, or a plain failover `Role` (`aws_rds_cluster`) | 60s | https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Concepts.AuroraHighAvailability.html | “However, service is typically restored in less than 60 seconds, and often less than 30 seconds.” |
+| gcp.MemorystoreRedisStandardHa (`google_redis_instance`, `STANDARD_HA`) | 30s | https://docs.cloud.google.com/memorystore/docs/redis/high-availability-for-memorystore-for-redis | “The instance is unavailable for an average of 30 seconds during automated repairs, and 15 seconds for maintenance events.” |
+| aws.ElastiCacheMultiAz, or a plain failover `Role` (`aws_elasticache_replication_group`) | none written | https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/AutoFailover.html | “Writes can resume as soon as the promotion process is complete, typically just a few seconds.” “A few seconds” is not a figure, so no `switchover` is written and `check` stops with `SwitchoverMissing` until the model writes one |
+
+The replication mode the generator writes rests on the same pages. Aurora: “When data is written to the primary DB instance, Aurora synchronously replicates the data across Availability Zones to six storage nodes associated with your cluster volume.” (so `"sync"`, although “Aurora Replicas use asynchronous replication”: a promoted replica reads the shared volume). Memorystore: “Because of the asynchronous nature of the Redis replication protocol, acknowledged writes might be lost during a failover.” (so `"async"`).

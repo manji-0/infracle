@@ -204,6 +204,13 @@ export interface MemorystoreRedisStandard extends Component {
   source = "https://cloud.google.com/memorystore/sla"
   asOf = "2026-12-03"
 }
+export interface MemorystoreRedisStandardHa extends Role {
+  label = "Memorystore for Redis Standard Tier インスタンス (プライマリとレプリカ)"
+  sla = 99.9
+  mode: "failover"
+  source = "https://cloud.google.com/memorystore/sla"
+  asOf = "2026-12-03"
+}
 export interface MemorystoreMemcached extends Role {
   label = "Memorystore for Memcached (2 ゾーン以上に分散)"
   sla = 99.9
