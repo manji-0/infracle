@@ -239,3 +239,28 @@ fn a_role_reached_hard_and_through_a_grace_switches_over_once() {
     assert_eq!(avail("soft(Db, 1h)"), hard);
     assert_eq!(avail("soft(Db)"), hard);
 }
+
+#[test]
+fn a_max_repair_below_the_mean_repair_is_a_warning() {
+    // The audit's A1: an 8h mean repair bounded by 10m makes the index vanish behind a 1h
+    // grace. The figures contradict each other, and `check` says so without failing.
+    let text = r#"const Idx: Component = { label: "index", mtbf: 100h, mttr: 8h, maxRepair: 10m, scope: "global", fulfils: Index }
+const Q1: Component = { label: "q1", mtbf: 10000h, mttr: 1h, scope: "global", fulfils: Query, requires: [soft(Index, 1h)] }
+const Index: Role = { label: "index", needs: 1 }
+const Query: Role = { label: "query", needs: 1 }
+const S: Service = { label: "s", slo: 99.9, requires: [Query] }
+"#;
+    let (_dir, path) = fixture(text);
+    let run = infracle(&["check", &path]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(
+        run.stdout.contains(&format!(
+            "{path}:1:64: warning[MaxRepairBelowMttr]: `maxRepair` 10m is below `mttr` 8h"
+        )),
+        "{}",
+        run.stdout
+    );
+    let (_dir, path) = fixture(&text.edit("maxRepair: 10m", "maxRepair: 12h"));
+    let run = infracle(&["check", &path]);
+    assert!(!run.stdout.contains("MaxRepairBelowMttr"), "{}", run.stdout);
+}

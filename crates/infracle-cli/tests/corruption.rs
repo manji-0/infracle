@@ -360,7 +360,16 @@ const NEVER: &str = "unmet  (recovers at never via Database; objective 15m)";
 fn row(file: &str, scenario: &str) -> [String; 3] {
     let run = infracle(&["verify", &sample(&format!("rpo/{file}.infra"))]);
     assert_eq!(run.code, 1, "{}", run.stdout);
-    assert!(!run.stdout.contains("warning"), "{}", run.stdout);
+    // The samples bound an RDS node's repair at 5m under a 1h mean, which is the warning
+    // `MaxRepairBelowMttr`; any other warning is a mistake in the sample.
+    assert!(
+        run.stdout
+            .lines()
+            .filter(|l| l.contains("warning["))
+            .all(|l| l.contains("warning[MaxRepairBelowMttr]")),
+        "{}",
+        run.stdout
+    );
     ["meetsRpo", "meetsRto", "survives"]
         .map(|check| verdict_line(&run.stdout, &format!("{check}(Checkout, {scenario})")))
 }

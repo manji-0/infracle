@@ -99,6 +99,9 @@ pub enum Code {
     NoAttackerOrigin,
     /// A `maxLag` on a role without `replication: "async"`: nothing reads it (docs/rpo.md).
     UnusedMaxLag,
+    /// A `maxRepair` below the `mttr` of the same event, after the type's defaults and any
+    /// `override` (docs/language-reference.md).
+    MaxRepairBelowMttr,
 }
 
 impl Code {
@@ -116,7 +119,8 @@ impl Code {
             | Code::Unguarded
             | Code::Untyped
             | Code::UnrestrictedChannel
-            | Code::UnusedMaxLag => Severity::Warning,
+            | Code::UnusedMaxLag
+            | Code::MaxRepairBelowMttr => Severity::Warning,
             _ => Severity::Error,
         }
     }

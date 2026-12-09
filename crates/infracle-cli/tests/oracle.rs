@@ -3,11 +3,11 @@
 mod common;
 use common::*;
 use infracle_core::ids::ComponentId;
-use infracle_core::load;
 use infracle_core::loss::destroyed_components;
 use infracle_core::model::Node;
 use infracle_core::num::Ratio;
 use infracle_core::recovery::{recover, Restore, Time};
+use infracle_core::{load, Code};
 
 /// The prototype's spelling of a line the CLI printed. The oracle files stay the prototype's
 /// own output, written before the notation changed, so a level is `.over(zone)` there and
@@ -362,7 +362,12 @@ fn recovery_times_match_the_prototype_simulation() {
         let path = sample(&format!("{folder}/{name}.infra"));
         let text = std::fs::read_to_string(&path).unwrap();
         let (model, diags) = load(vec![(path.clone(), text)]);
-        assert!(diags.is_empty(), "{name}: {diags:?}");
+        // The `rpo/` samples bound an RDS node's repair at 5m under a 1h mean: the warning
+        // `MaxRepairBelowMttr`, and nothing else.
+        assert!(
+            diags.iter().all(|d| d.code == Code::MaxRepairBelowMttr),
+            "{name}: {diags:?}"
+        );
         let run = infracle(&["verify", &path]);
         for line in oracle.lines().filter(|l| !l.starts_with('#')) {
             if let Some(rest) = line.strip_prefix("meets_rto(") {

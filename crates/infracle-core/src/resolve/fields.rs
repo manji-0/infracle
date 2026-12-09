@@ -1,4 +1,4 @@
-use super::{Fields, Resolver};
+use super::{Fields, Resolver, Slot};
 use crate::diag::Code;
 use crate::model::*;
 use crate::num::{parse_decimal, parse_hours, parse_percent, Ratio};
@@ -8,6 +8,13 @@ use num_traits::{Signed, Zero};
 impl Resolver {
     pub(super) fn figures(&mut self, c: &Fields, has_sla: bool) -> Figures {
         let mtbf = self.hours(c, "mtbf", true);
+        let mttr = self.hours(c, "mttr", false);
+        let max_repair = self.hours(c, "maxRepair", false);
+        if let (Some(mean), Some(bound)) = (&mttr, &max_repair) {
+            if bound < mean {
+                self.max_repair_below_mttr(c);
+            }
+        }
         Figures {
             sla: if has_sla {
                 self.percent(c, "sla")
@@ -16,9 +23,31 @@ impl Resolver {
             },
             estimate: self.percent(c, "estimate"),
             mtbf_hours: mtbf,
-            mttr_hours: self.hours(c, "mttr", false),
-            max_repair_hours: self.hours(c, "maxRepair", false),
+            mttr_hours: mttr,
+            max_repair_hours: max_repair,
         }
+    }
+
+    /// A `maxRepair` under the `mttr` of the same event: a repair that always ends by the bound
+    /// cannot take longer on average. The fields are those after the type's defaults and any
+    /// `override`, the values the checks read.
+    fn max_repair_below_mttr(&mut self, c: &Fields) {
+        let (Some(bound), Some(mean)) = (c.get("maxRepair"), c.get("mttr")) else {
+            return;
+        };
+        let text = |slot: &Slot| match &slot.value.kind {
+            ValueKind::Dur(t) => t.clone(),
+            _ => String::new(),
+        };
+        self.err(
+            Code::MaxRepairBelowMttr,
+            bound.name_span,
+            format!(
+                "`maxRepair` {} is below `mttr` {}: a repair that always ends within `maxRepair` cannot take longer on average",
+                text(bound),
+                text(mean)
+            ),
+        );
     }
 
     pub(super) fn percent(&mut self, c: &Fields, name: &str) -> Option<Ratio> {
