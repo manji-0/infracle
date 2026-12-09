@@ -409,8 +409,11 @@ impl<'m> Analysis<'m> {
             if !reached.contains(&own) {
                 continue;
             }
-            for inner in covered {
-                for e in est.support(est.root(inner), mode) {
+            for event in covered.events {
+                by_event.entry(event).or_default().insert(own);
+            }
+            for d in covered.domains {
+                for e in est.support(est.root(Node::Domain(d)), mode) {
                     by_event.entry(est.event_node(e)).or_default().insert(own);
                 }
             }

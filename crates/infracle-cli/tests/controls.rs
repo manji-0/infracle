@@ -395,3 +395,44 @@ survives(S, LoseAz3)
         run.stdout
     );
 }
+
+/// A role's contract covers its members and their placement, not what the members require
+/// (P30, audit B2).
+const CONTRACT_OVER_MEMBERS_THAT_REQUIRE: &str = r#"module t
+const Az1: Zone = { label: "a", estimate: 99.9 }
+const Az2: Zone = { label: "b", estimate: 99.9 }
+const A1: Component = { label: "a1", type: "vm", estimate: 99.9, in: Az1, fulfils: Web, requires: [Db] }
+const A2: Component = { label: "a2", type: "vm", estimate: 99.9, in: Az2, fulfils: Web, requires: [Db] }
+const Web: Role = { label: "web", needs: 1, sla: 99.99 }
+const D1: Component = { label: "d1", type: "db", sla: 99.5, estimate: 99.5, scope: "global", fulfils: Db }
+const Db: Role = { label: "db", needs: 1 }
+const S: Service = { label: "s", requires: [Web] }
+const LoseDb: Scenario = { label: "the database is gone", fails: [D1] }
+const LoseAz1: Scenario = { label: "zone a is gone", fails: [Az1] }
+survives(S, LoseDb)
+survives(S, LoseAz1)
+"#;
+
+#[test]
+fn what_the_members_of_a_folded_role_require_stays_under_sla() {
+    let (_dir, path) = fixture(CONTRACT_OVER_MEMBERS_THAT_REQUIRE);
+    let avail = infracle(&["avail", &path, "--basis", "sla"]);
+    assert_eq!(
+        line(&avail.stdout, "basic events:"),
+        "2: D1, Web",
+        "{}",
+        avail.stdout
+    );
+    // 99.99% x 99.5%
+    assert_eq!(line(&avail.stdout, "availability (exact):"), "99.49005%");
+    let verify = infracle(&["verify", &path, "--basis", "sla"]);
+    assert_eq!(
+        assertion_lines(&verify.stdout),
+        [
+            "survives(S, LoseDb): unmet  [down]",
+            "survives(S, LoseAz1): not decided (VacuousUnderSla: Az1 absorbed by Web)",
+        ],
+        "{}",
+        verify.stdout
+    );
+}

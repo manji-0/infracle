@@ -50,7 +50,7 @@ One circuit is built per basis. The reading is chosen at evaluation time by `Mod
 
 - An `And` edge records whether it is soft. A dependency with a grace, `soft(X, g)`, becomes two edges: a soft edge to `X` and a hard edge to `X@g`. `X@g` is a copy of `X` in which the gate of every event with `maxRepair` at most `g` is replaced by an empty `And`, which is always up. Graces inside it are read as `max(t, g)` ([delayed.md](./delayed.md#up-condition)). There is no new gate. `AtLeast` and `Failover` carry a spare count `spare`. `spare` is `m - needs` from the role's `degradedBelow: m`, or 0 without that field. If edges to the same target are both hard and soft, they merge into one hard edge.
 - `Mode::Core` ignores soft edges and requires `k` members from `AtLeast`. `Mode::Full` reads soft edges as hard and requires `k + spare` members.
-- With `Basis::Sla`, components, roles, networks, and links that have `sla` collapse. A component keeps only its own `Event` and `requires`, and drops its placement domains. A role becomes one `Event` (the role's event) in place of its members. Its `requires` targets stay.
+- With `Basis::Sla`, components, roles, networks, and links that have `sla` collapse. A component keeps only its own `Event` and `requires`, and drops its placement domains. A role becomes an `And` of its own `Event` and an `AtLeast { k, spare: 0 }` whose units are the `And` of the units' members' `requires` targets, in place of its members. The `AtLeast` is left out when no member requires anything. Its own `requires` targets stay.
 - Gates of the same shape merge into one. A shared dependency points to one gate, so it is not counted twice.
 
 The static reading of `Failover` is the same as `AtLeast { k: needs, spare }`. The `FailoverNeedsOne` check makes `needs` always 1. The gate holds k itself (`Failover { k, .. }`). Only `RoleOverride`, the temporal check, and the switchover computation read `role` and `primary`. In Lean, `Gate.failover_static` proves this same reading for both the structure function and the level. Only the temporal check replaces this reading with state ([temporal properties](#temporal-properties)).
@@ -61,7 +61,7 @@ The static reading of `Failover` is the same as `AtLeast { k: needs, spare }`. T
 
 - Gate type: `circuit.rs:81` `Gate`
 - Evaluation: `circuit.rs:184` `Circuit::eval`, `circuit.rs:195` `eval_in`. The static reading of `Failover` is inside `circuit.rs:195` `eval_in`, which uses the gate's `k`
-- Construction: `circuit.rs:493` `Builder::at`. Soft edges and graces: `circuit.rs:440` `deps`. Collapsing: `circuit.rs:339` `covered_by_contract` and `circuit.rs:489` `collapsed`
+- Construction: `circuit.rs:510` `Builder::at`. Soft edges and graces: `circuit.rs:446` `deps`. Collapsing: `circuit.rs:345` `covered_by_contract` and `circuit.rs:506` `collapsed`
 - BDD conversion: `bdd.rs:174` `Bdd::from_gate`. `Failover` is built inside `bdd.rs:179` `build` as "`k` or more", like `AtLeast`
 
 **Checks and what is unproven.**
@@ -69,7 +69,7 @@ The static reading of `Failover` is the same as `AtLeast { k: needs, spare }`. T
 - Proven: Lean `Circuit.sf_mono` (the structure function is monotone) and `Circuit.stops_upward_closed` (the set of stopping sets is upward closed). Both are theorems about the Lean `Circuit`. F3 added a `Failover` gate to the Lean `Circuit` and showed that its static reading equals `atLeast k 0` (`Gate.failover_static`). Both theorems hold for circuits that contain `Failover`.
 - Not proven: that the Rust `Circuit` and the Lean `Circuit` have the same meaning. The gate correspondence is only prose in the [README](../proofs/lean/README.md#correspondence-between-design-nodes-and-gates). Since F3, `Failover` carries k, so Rust and Lean gates line up one to one.
 - Not defined or proven: the translation from model to circuit (name resolution, the `--basis sla` collapse).
-- BDD and circuit agree: `analysis.rs:1162` `the_bdd_agrees_with_the_circuit_on_every_failure_set` checks every failure set of one sample (`checkout-fixed.infra`), on both bases. No other model is checked.
+- BDD and circuit agree: `analysis.rs:1310` `the_bdd_agrees_with_the_circuit_on_every_failure_set` checks every failure set of one sample (`checkout-fixed.infra`), on both bases. No other model is checked.
 
 ## Availability and SLO verdict
 
@@ -130,9 +130,9 @@ When `p = q` (`q_e = mtbf_e / (mtbf_e + mttr_e)`), the frequency `f_r(S)` equals
 
 **Implementation.**
 
-- Probability: `analysis.rs:493` `p_up`, `analysis.rs:518` `exact`, `bdd.rs:316` `Bdd::probability`
-- Failover term: `analysis.rs:540` `failover_term`, `analysis.rs:573` `failover_rows`, `bdd.rs:134` `restrict`
-- Verdict: `analysis.rs:626` `avail` (the comparison is inside it)
+- Probability: `analysis.rs:558` `p_up`, `analysis.rs:584` `exact`, `bdd.rs:316` `Bdd::probability`
+- Failover term: `analysis.rs:606` `failover_term`, `analysis.rs:639` `failover_rows`, `bdd.rs:134` `restrict`
+- Verdict: `analysis.rs:704` `avail` (the comparison is inside it)
 
 **Checks and what is unproven.**
 
@@ -172,9 +172,9 @@ A cut set without `e` depends only on the `hi` branch. A cut set with `e` is a c
 **Implementation.**
 
 - Extraction: `bdd.rs:245` `minimal_false_sets`. The recursion is `bdd.rs:256` `false_sets`. The containment test is `bdd.rs:350` `has_subset_in`
-- Mapping to name order and sorting: `analysis.rs:752` `cut_sets`
-- `cuts`: `analysis.rs:778` `Analysis::cuts`
-- `tolerates`: inside `analysis.rs:958` `assertion` (the `Assertion::Tolerates` arm). Candidate narrowing is also inside `analysis.rs:958` `assertion`
+- Mapping to name order and sorting: `analysis.rs:895` `cut_sets`
+- `cuts`: `analysis.rs:921` `Analysis::cuts`
+- `tolerates`: inside `analysis.rs:1101` `assertion` (the `Assertion::Tolerates` arm). Candidate narrowing is also inside `analysis.rs:1101` `assertion`
 - `tolerates` with `.fullyUp()`: the same arm passes `Mode::Full` to `cut_sets`. By `Circuit.level_eq_up_iff`, the level being `up` is the same as the `Mode::Full` structure function, so no separate procedure is needed
 - The minimal sets for compromise resistance still use the combination enumeration `minimal.rs:10` `minimal_sets`. For cut sets, `minimal_sets` is the reference that tests compare against.
 
@@ -188,7 +188,7 @@ A cut set without `e` depends only on the `hi` branch. A cut set with `e` is a c
 - Diff against the pre-change binary: `scripts/sweep-cutsets.py` compares the output and exit code of `cuts --max-cut 1` to `5` and `verify`, on both bases, over random models and all samples. The random models include `degradedBelow`, soft dependencies, contracts, and `.over(...)` and `.fullyUp()` in `tolerates`. Not proven: the correspondence between the name order of candidates and the event numbers.
 - Comparison with the temporal check: on models where every failover role can promote any running member, `recovery_without_repair_is_tolerance_on_random_models` in `crates/infracle-core/tests/cross_check.rs` checks on 400 random models that `recovers(S).over("L").faults(n)` and `tolerates(S, n).over("L")` give the same verdict.
 - The `.fullyUp()` verdict is compared row by row with a separate implementation in `prototype/infracle_proto.py` (brute-force minimal cut sets in the `with_soft` reading, which is `Mode::Full`) on `samples/degraded/degraded.infra` (`crates/infracle-cli/tests/oracle.rs`). The prototype does not use `--basis sla` for the comparison.
-- With `--basis sla`, if the injected event is collapsed into a contract, the verdict is `not decided` (`VacuousUnderSla`), inside `analysis.rs:958` `assertion`.
+- With `--basis sla`, if the injected event is collapsed into a contract, the verdict is `not decided` (`VacuousUnderSla`), inside `analysis.rs:1101` `assertion`.
 
 ## Degraded levels
 
@@ -215,8 +215,8 @@ The level relates to the two readings of the structure function as follows:
 
 **Implementation.**
 
-- Level: `analysis.rs:798` `level_failing`. Per-gate evaluation: `circuit.rs:236` `Circuit::level`
-- `survives`: inside `analysis.rs:958` `assertion` (the `Assertion::Survives` arm). The events a scenario stops: `loss.rs:134` `stopped_events`
+- Level: `analysis.rs:941` `level_failing`. Per-gate evaluation: `circuit.rs:236` `Circuit::level`
+- `survives`: inside `analysis.rs:1101` `assertion` (the `Assertion::Survives` arm). The events a scenario stops: `loss.rs:158` `stopped_events`
 
 **Checks and what is unproven.**
 
@@ -240,12 +240,12 @@ The level relates to the two readings of the structure function as follows:
 
 **Implementation.**
 
-- Importance: `analysis.rs:807` `importance`
-- Blast radius: `analysis.rs:931` `blast_radius`. Row scope: `analysis.rs:905` `failure_events`
+- Importance: `analysis.rs:950` `importance`
+- Blast radius: `analysis.rs:1074` `blast_radius`. Row scope: `analysis.rs:1048` `failure_events`
 
 **Checks and what is unproven.**
 
-- `analysis.rs:1243` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` checks the identity for every event of every sample. `analysis.rs:1318` `the_switchover_shares_add_up_to_the_failover_term` checks that the row sum equals `U_sw`.
+- `analysis.rs:1397` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` checks the identity for every event of every sample. `analysis.rs:1472` `the_switchover_shares_add_up_to_the_failover_term` checks that the row sum equals `U_sw`.
 - Importance is compared with the enumeration in `prototype/infracle_proto.py`, and blast radius with brute-force `survives` (`crates/infracle-cli/tests/impact.rs`).
 - There is no proof.
 
@@ -270,7 +270,7 @@ The level relates to the two readings of the structure function as follows:
 
 **Procedure and the properties it relies on.** Evaluate the BDD twice per event to get `I_q(e)`, multiply by `w_e`, and sum. `F` equals the frequency of transitions, over all states, in which the service is up and the break of `e` stops it. This holds when events are independent and the structure function is monotone. Under the same conditions, `F_sw` equals the frequency of transitions in which the service is up and the break of `e` stops the primary but not the service. The availability section gives the procedure. Only `U_sw^q` is a first-order approximation in the length of the switchover.
 
-**Implementation.** `analysis.rs:687` `outage_figures`, `analysis.rs:729` `outages`. The probability is `analysis.rs:676` `p_rate`. The switchover term calls `failover_rows` with `p_rate`.
+**Implementation.** `analysis.rs:829` `outage_figures`, `analysis.rs:872` `outages`. The probability is `analysis.rs:818` `p_rate`. The switchover term calls `failover_rows` with `p_rate`.
 
 **Checks and what is unproven.**
 
@@ -310,8 +310,8 @@ The correctness of this procedure relies on the standard decision procedure for 
 
 **Implementation.**
 
-- Exploration: `temporal/machine.rs:63` `explore`. Stutter removal: `temporal/machine.rs:36` `steps`
-- Verdicts: `temporal/mod.rs:89` `Temporal::verify`, `temporal/mod.rs:119` `safety`, `temporal/mod.rs:146` `liveness`
+- Exploration: `temporal/machine.rs:66` `explore`. Stutter removal: `temporal/machine.rs:37` `steps`
+- Verdicts: `temporal/mod.rs:100` `Temporal::verify`, `temporal/mod.rs:130` `safety`, `temporal/mod.rs:159` `liveness`
 - Fair terminals: `temporal/live.rs:41` `find_lasso`
 - Transition system: `temporal/system.rs:365` `moves`. Fairness: `temporal/system.rs:217` `is_fair`. Role up-ness: `temporal/system.rs:295` `role_up`
 
@@ -368,9 +368,9 @@ For the events named by `RepairUnbounded`: with 12 or fewer unbounded inputs, tr
 
 **Implementation.**
 
-- Table: `recovery.rs:188` `Solver::solve`. Failover: `recovery.rs:352` `failover`. Restoration: `recovery.rs:280` `restoration`. Flow: `recovery.rs:317` `flow`
-- Verdict: `recovery.rs:503` `judge` (the sandwich is inside `recovery.rs:503` `judge`). The cap is `recovery.rs:450` `PIVOT_LIMIT`
-- Explanation path: `recovery.rs:378` `Solver::path`
+- Table: `recovery.rs:192` `Solver::solve`. Failover: `recovery.rs:377` `failover`. Restoration: `recovery.rs:295` `restoration`. Flow: `recovery.rs:332` `flow`
+- Verdict: `recovery.rs:528` `judge` (the sandwich is inside `recovery.rs:528` `judge`). The cap is `recovery.rs:475` `PIVOT_LIMIT`
+- Explanation path: `recovery.rs:403` `Solver::path`
 
 **Checks and what is unproven.**
 
@@ -428,10 +428,10 @@ This behavior follows the table in [rpo.md](./rpo.md#computing-the-loss). It is 
 
 **Implementation.**
 
-- Table: `loss.rs:195` `role_rule`. Loss: `loss.rs:243` `Rule::loss`
-- Service loss: `loss.rs:266` `service_loss`. Traversal: `loss.rs:90` `reachable_roles`
-- Lost data: `loss.rs:74` `destroyed_components`. Members that hold data: `loss.rs:123` `data_members`
-- Verdict: inside `analysis.rs:958` `assertion` (the `Assertion::MeetsRpo` arm)
+- Table: `loss.rs:219` `role_rule`. Loss: `loss.rs:280` `Rule::loss`
+- Service loss: `loss.rs:310` `service_loss`. Traversal: `loss.rs:104` `reachable_roles`
+- Lost data: `loss.rs:88` `destroyed_components`. Members that hold data: `loss.rs:137` `data_members`
+- Verdict: inside `analysis.rs:1101` `assertion` (the `Assertion::MeetsRpo` arm)
 
 **Checks and what is unproven.**
 
@@ -455,9 +455,9 @@ The loss of a corrupted role is the smallest `backupInterval(B) + d` among usabl
 
 **Implementation.**
 
-- Usable backups: `loss.rs:150` `usable_backups`. Loss choice: `loss.rs:175` `newest_backup`
-- Loss: inside `loss.rs:195` `role_rule` (at its start)
-- RTO: inside `recovery.rs:160` `new` (`lost` of `Solver::new`) and `recovery.rs:280` `restoration`
+- Usable backups: `loss.rs:174` `usable_backups`. Loss choice: `loss.rs:199` `newest_backup`
+- Loss: inside `loss.rs:219` `role_rule` (at its start)
+- RTO: inside `recovery.rs:160` `new` (`lost` of `Solver::new`) and `recovery.rs:295` `restoration`
 
 **Checks and what is unproven.**
 
@@ -497,7 +497,7 @@ up(flow, F) = ∨_{path π} ∧_{x ∈ elements(π)} up(x, F)
 - Route choice: `network.rs:55` `choose`. Hop targets: `network.rs:86` `next_networks`
 - Path search: `network.rs:128` `find_paths`, `network.rs:185` `Walker::aim`, `network.rs:257` `Walker::walk`
 - Limits and diagnostics: `network.rs:316` `finish`. Limits: `network.rs:13` `PATH_LIMIT` and `network.rs:18` `WALK_LIMIT`
-- Gates: inside `circuit.rs:493` `at` (network), inside `circuit.rs:493` `at` (link), inside `circuit.rs:493` `at` (flow)
+- Gates: inside `circuit.rs:510` `at` (network), inside `circuit.rs:510` `at` (link), inside `circuit.rs:510` `at` (flow)
 - Function that computes reachability only: `network.rs:155` `reaching` (used by compromise resistance)
 
 **Checks and what is unproven.**
@@ -532,7 +532,7 @@ From a component `x` that was connected to, the attacker can advance to the next
 
 A channel (S3, a component with `deliversTo`) is entered by permission, not by connection. Paths and firewalls are not read.
 
-- Positions that can send: if `sendersAll: true`, or neither `senders` nor `sendersAll` is written (`UnrestrictedChannel`), all `Origin(n)` and `Owned(x)`. If `senders` is written, the `Owned(x)` where `x` is named in `senders` or is a member of a role in `senders`. `Relay` and `Channel` do not send. The implementation is `compromise.rs:253` `may_send`.
+- Positions that can send: if `sendersAll: true`, or neither `senders` nor `sendersAll` is written (`UnrestrictedChannel`), all `Origin(n)` and `Owned(x)`. If `senders` is written, the `Owned(x)` where `x` is named in `senders` or is a member of a role in `senders`. `Relay` and `Channel` do not send. The implementation is `compromise.rs:416` `may_send`.
 - From `Channel(c)`, for each member `m` of the roles in `c`'s `deliversTo`, advance to `Channel(m)` if `m` is a channel, and to `Owned(m)` if it can be taken over. For any other `m`, the message only arrives.
 - The target is reached if some position can connect to the target (to any member, for a role), or a `Channel(c)` exists and the target is `c` itself or a destination `c` delivers to.
 
@@ -563,23 +563,23 @@ That the enumeration returns exactly the minimal sets follows the same argument 
 
 **Implementation.**
 
-- Verdict: `compromise.rs:116` `Attack::report`. The limit is inside `compromise.rs:116` `report`, and so is the met condition
-- Enumeration: `compromise.rs:295` `minimal_sets` (candidate narrowing) calls `minimal.rs:10` `minimal_sets`
-- Closure: `compromise.rs:336` `closure`, `compromise.rs:387` `moves`, `compromise.rs:435` `hits`
-- Connection: `compromise.rs:472` `can_connect`, `compromise.rs:462` `own` (`passthrough`), `compromise.rs:508` `admits`
+- Verdict: `compromise.rs:127` `Attack::report`. The limit is inside `compromise.rs:127` `report`, and so is the met condition
+- Enumeration: `compromise.rs:458` `minimal_sets` (candidate narrowing) calls `minimal.rs:10` `minimal_sets`
+- Closure: `compromise.rs:499` `closure`, `compromise.rs:550` `moves`, `compromise.rs:598` `hits`
+- Connection: `compromise.rs:635` `can_connect`, `compromise.rs:625` `own` (`passthrough`), `compromise.rs:671` `admits`
 
 **Checks and what is unproven.**
 
 - `crates/infracle-cli/tests/compromise.rs` compares the verdicts and sets of samples and variants with the answers of two methods in `prototype/compromise_proto.py` (set enumeration, and simple paths in the position graph).
 - Proven ([Lean README](../proofs/lean/README.md#compromise-closure)): the position closure is monotone in the components that may be taken over (`Game.reach_mono`, `Game.breaks_mono`). The components of a minimal compromise set appear in the closure with everything allowed (`Game.minimal_owned_in_closure_all`). Even with narrowed candidates, every reaching set contains a reaching set inside the candidates (`Game.breaks_restrict`). The predicate passed to `minimal_sets` is upward closed (`Game.breaksIdx_upClosed`). The enumeration is correct by the same theorems as [cut sets and tolerates](#cut-sets-and-tolerates).
-- The Lean `Game` abstracts the computation of the next positions as an argument, and reads `allowed` only when entering `Owned`. That Rust `compromise.rs:336` `closure` has this shape was checked by reading the code (not a proof). The contents of paths, firewalls, relays, and channels (S3) are inside this abstraction.
+- The Lean `Game` abstracts the computation of the next positions as an argument, and reads `allowed` only when entering `Owned`. That Rust `compromise.rs:499` `closure` has this shape was checked by reading the code (not a proof). The contents of paths, firewalls, relays, and channels (S3) are inside this abstraction.
 - Comparison: a test in `compromise.rs` checks closure monotonicity on every pair of allowed sets, on models with channels. A one-time check before planning found no counterexample on 1,200 random models.
 
 ## Drift check (drift)
 
 <!-- derived-from ./cli-reference.md#drift -->
 
-`infracle drift` outputs no verdict. It compares a declaration with `terraform` entries to the resources in the state, and outputs `DriftMissing`, `DriftMismatch`, `DriftKind`, and `DriftUnmodeled` per entry. It does not read numbers. The meaning is "the relations the declaration writes (`in`, `partOf`, `attaches`, `between`, the routes the state shows, and the firewalls and forwarding targets if `resistsCompromise` is present) match the declaration built from the state". The implementation is `terraform/drift.rs:923` `drift`. The checks are CLI tests (four that start with `terraform`, such as `crates/infracle-cli/tests/terraform.rs`). There is no proof.
+`infracle drift` outputs no verdict. It compares a declaration with `terraform` entries to the resources in the state, and outputs `DriftMissing`, `DriftMismatch`, `DriftKind`, and `DriftUnmodeled` per entry. It does not read numbers. The meaning is "the relations the declaration writes (`in`, `partOf`, `attaches`, `between`, the routes the state shows, and the firewalls and forwarding targets if `resistsCompromise` is present) match the declaration built from the state". The implementation is `terraform/drift.rs:1070` `drift`. The checks are CLI tests (four that start with `terraform`, such as `crates/infracle-cli/tests/terraform.rs`). There is no proof.
 
 ## Discrepancies
 

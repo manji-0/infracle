@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """--basis sla cross-check: avail, fully up, cut sets, switchover term. Every component gets an sla
-(so its placement folds); some roles get one (members fold). Semantics from language-reference
+(so its placement folds); some roles get one (members fold, their requires stay: P30). Semantics from language-reference
 'Up conditions' + delayed.md ('folded events have no maxRepair')."""
 import itertools, os, random, re, subprocess, sys
 from fractions import Fraction as Fr
@@ -19,7 +19,12 @@ class EvS(fuzz.Ev):
         if n in s.cm:
             v = (n not in failed) and s.deps(s.cm[n]["requires"], failed, mode, t, memo)
         elif n in s.rsla:
-            v = ("@" + n not in failed) and s.deps(s.rm[n]["requires"], failed, mode, t, memo)
+            # P30: the contract covers the members, not what they require; k units must
+            # still have their members' requires up. No spare: the members are folded.
+            ro = s.rm[n]; us = s.units(ro)
+            k = len(us) - (ro["replicas"] - ro["needs"]) if ro["replicas"] else ro["needs"]
+            cnt = sum(all(s.deps(s.cm[c]["requires"], failed, mode, t, memo) for c in u) for u in us)
+            v = ("@" + n not in failed) and cnt >= k and s.deps(ro["requires"], failed, mode, t, memo)
         else:
             return super().up(n, failed, mode, t, memo)
         memo[key] = v; return v
@@ -37,7 +42,9 @@ class EvS(fuzz.Ev):
                         if mode == "full": go(tgt, t)
                         go(tgt, g[1] if t is None or g[1] > t else t)
             if n in s.cm: out.add(n); deps(s.cm[n]["requires"])
-            elif n in s.rsla: out.add("@" + n); deps(s.rm[n]["requires"])
+            elif n in s.rsla:
+                out.add("@" + n); deps(s.rm[n]["requires"])
+                for c in s.rm[n]["members"]: deps(s.cm[c]["requires"])
             elif n in s.rm:
                 for c in s.rm[n]["members"]: go(c, t)
                 deps(s.rm[n]["requires"])

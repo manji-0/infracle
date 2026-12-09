@@ -333,37 +333,43 @@ impl Circuit {
     }
 }
 
-/// The nodes a contract folds away under `--basis sla`: the placement of a component, a link
-/// or a network with an `sla`, the members of a role with one. `None` when `n` carries no
-/// contract.
-pub fn covered_by_contract(model: &Model, n: Node) -> Option<Vec<Node>> {
+/// What a contract folds away under `--basis sla`: the placement of a component, a link or a
+/// network with an `sla`; the members of a role with one and their placement, but not what
+/// the members require.
+pub struct Covered {
+    pub events: Vec<Basic>,
+    pub domains: Vec<DomainId>,
+}
+
+/// What `n`'s contract covers. `None` when `n` carries no contract.
+pub fn covered_by_contract(model: &Model, n: Node) -> Option<Covered> {
+    let placed = |domains: &[DomainId]| Covered {
+        events: Vec::new(),
+        domains: domains.to_vec(),
+    };
     match n {
         Node::Component(c) => {
             let comp = model.component(c);
-            comp.figures
-                .sla
-                .is_some()
-                .then(|| comp.placed.iter().map(|&d| Node::Domain(d)).collect())
+            comp.figures.sla.is_some().then(|| placed(&comp.placed))
         }
         Node::Role(r) => {
             let role = model.role(r);
-            role.sla
-                .is_some()
-                .then(|| role.members.iter().map(|&c| Node::Component(c)).collect())
+            role.sla.is_some().then(|| Covered {
+                events: role.members.iter().map(|&c| Basic::Component(c)).collect(),
+                domains: role
+                    .members
+                    .iter()
+                    .flat_map(|&c| model.component(c).placed.iter().copied())
+                    .collect(),
+            })
         }
         Node::Network(n) => {
             let net = model.network(n);
-            net.figures
-                .sla
-                .is_some()
-                .then(|| net.placed.iter().map(|&d| Node::Domain(d)).collect())
+            net.figures.sla.is_some().then(|| placed(&net.placed))
         }
         Node::Link(l) => {
             let link = model.link(l);
-            link.figures
-                .sla
-                .is_some()
-                .then(|| link.placed.iter().map(|&d| Node::Domain(d)).collect())
+            link.figures.sla.is_some().then(|| placed(&link.placed))
         }
         _ => None,
     }
@@ -534,7 +540,31 @@ impl Builder<'_> {
             Node::Role(r) => {
                 let role = model.role(r);
                 let mut of = if collapsed {
-                    vec![Edge::hard(self.event(Basic::Role(r), at))]
+                    // The contract covers the members and their placement, not what they
+                    // require: `k` units must still have their `requires` up.
+                    let mut of = vec![Edge::hard(self.event(Basic::Role(r), at))];
+                    let quorum = model.quorum(r);
+                    let requires = quorum
+                        .units
+                        .iter()
+                        .flatten()
+                        .any(|&c| !model.component(c).requires.is_empty());
+                    if requires {
+                        let mut units = Vec::new();
+                        for unit in &quorum.units {
+                            let mut deps = Vec::new();
+                            for &c in unit {
+                                deps.extend(self.deps(&model.component(c).requires, at));
+                            }
+                            units.push(self.arena.and(deps));
+                        }
+                        of.push(Edge::hard(self.arena.intern(Gate::AtLeast {
+                            k: quorum.k,
+                            spare: 0,
+                            of: units,
+                        })));
+                    }
+                    of
                 } else {
                     // `check` leaves a failover role one member per unit and `k` its `needs`.
                     let quorum = model.quorum(r);
