@@ -247,8 +247,9 @@ pub struct CompromiseCheck {
 pub enum Replication {
     /// A write reaches a standby before it is acknowledged.
     Sync,
-    /// A standby may lag the primary by up to `maxLag`.
-    Async { max_lag: Ratio },
+    /// A standby may lag the primary by up to `maxLag`; `None` when the role states no bound,
+    /// and a failover to it loses an amount nobody declared.
+    Async { max_lag: Option<Ratio> },
     /// The members do not copy each other.
     None,
 }

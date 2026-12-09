@@ -90,25 +90,21 @@ impl Resolver {
     }
 
     /// The `replication` field with its `maxLag`. A mode that is wrong for the role's members
-    /// is for `check`, which knows them.
+    /// is for `check`, which knows them. An `async` role with no `maxLag` is valid: the loss of
+    /// a failover to it is not decided (docs/rpo.md).
     pub(super) fn replication(&mut self, c: &Fields) -> Option<ReplicationClause> {
         let slot = c.get("replication")?;
         let word = self.word(c, "replication", Some(&["sync", "async", "none"]))?;
         let mode = match word.as_str() {
             "sync" => Replication::Sync,
             "none" => Replication::None,
-            _ => match self.hours(c, "maxLag", false) {
-                Some(max_lag) => Replication::Async { max_lag },
-                None => {
-                    if c.get("maxLag").is_none() {
-                        self.err(
-                            Code::MaxLagMissing,
-                            slot.name_span,
-                            "`replication: \"async\"` needs a `maxLag`",
-                        );
-                    }
-                    return None;
-                }
+            _ => match (c.get("maxLag"), self.hours(c, "maxLag", false)) {
+                (None, _) => Replication::Async { max_lag: None },
+                (Some(_), Some(max_lag)) => Replication::Async {
+                    max_lag: Some(max_lag),
+                },
+                // A `maxLag` that is not a duration already has its error.
+                (Some(_), None) => return None,
             },
         };
         Some(ReplicationClause {

@@ -176,10 +176,51 @@ fn a_soft_dependency_is_outside_the_promise() {
 
 // ---- the errors ---------------------------------------------------------------------------
 
+/// `async` with no `maxLag` checks: a failover to the standby loses an amount nobody declared,
+/// so that `meetsRpo` alone is not decided (docs/rpo.md).
 #[test]
-fn async_without_max_lag_is_an_error() {
-    let out = error_of(&model(r#"replication: "async""#, ""));
-    assert!(out.contains("error[MaxLagMissing]"), "{out}");
+fn async_without_max_lag_checks_and_a_failover_to_it_is_not_decided() {
+    let text = model(r#"replication: "async""#, "meetsRpo(Shop, Zone1)\n");
+    let (_dir, path) = fixture(&text);
+    assert_eq!(infracle(&["check", &path]).code, 0);
+    assert_eq!(
+        rpo_line(&verify(&text), "Shop, Zone1"),
+        "not decided (MaxLagMissing: Db fails over to Db2, replication async with no maxLag)"
+    );
+}
+
+#[test]
+fn async_without_max_lag_is_decided_where_no_failover_reads_it() {
+    // Zone 2 holds the standby: the primary stays up and nothing is lost.
+    let text = model(
+        r#"replication: "async""#,
+        "const Zone2: Scenario = { label: \"zone 2\", destroys: [Z2] }\nmeetsRpo(Shop, Zone2)\n",
+    );
+    assert_eq!(
+        rpo_line(&verify(&text), "Shop, Zone2"),
+        "met  (loss 0s: Db keeps its primary; objective 5m)"
+    );
+}
+
+#[test]
+fn a_known_loss_over_the_objective_is_unmet_whatever_the_unknown_lag() {
+    // Zone 1 loses both primaries: `Orders` fails over with no `maxLag`, `Db` with 20 minutes,
+    // and the known loss alone is over the objective.
+    let text = model(r#"replication: "async", maxLag: 20m"#, "").edit(
+        "const Shop: Service = { label: \"shop\", rpo: 5m, requires: [Db] }",
+        "const Orders: Role = { label: \"orders\", needs: 1, mode: \"failover\", switchover: 60s, \
+         replication: \"async\" }
+const Ord1: Component = { label: \"o1\", type: \"db\", in: Z1, fulfils: primary(Orders) }
+const Ord2: Component = { label: \"o2\", type: \"db\", in: Z2, fulfils: Orders }
+const Shop: Service = { label: \"shop\", rpo: 5m, requires: [Db, Orders] }",
+    );
+    assert_eq!(
+        rpo_line(
+            &verify(&format!("{text}meetsRpo(Shop, Zone1)\n")),
+            "Shop, Zone1"
+        ),
+        "unmet  (loss 20m: Db fails over to Db2, replication async, maxLag 20m; objective 5m)"
+    );
 }
 
 #[test]

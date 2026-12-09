@@ -66,7 +66,7 @@ Write a property as `const <Id>: Property`; see [Properties](#properties). A pro
 | `switchover` | duration | Upper bound on the time from detecting a primary outage to the standby accepting writes. `avail`'s failover term uses it as the length of the outage that each primary failure causes. The recovery time of `meetsRto` also uses it | none |
 | `fencing` | `true` or `false` | Whether promotion reliably stops an old primary that a partition hides. Only on a `mode: "failover"` role. Write `true` only when the stop command does not cross the partitioned network | `false` |
 | `replication` | `"sync"`, `"async"`, `"none"` | That the role holds data, and the replication mode between members. Only on a `mode: "failover"` role, a single-member role, or a `replicas` role. A single member allows only `"none"`. A `replicas` role allows only `"sync"`. A violation is `InvalidClause`. Only `meetsRpo` reads it | none |
-| `maxLag` | duration | Upper bound on the lag of `replication: "async"` replication. 0 or more. `async` without `maxLag` is `MaxLagMissing`. `maxLag` on a role that is not `async` (including a role without `replication`) is `InvalidClause` | none |
+| `maxLag` | duration | Upper bound on the lag of `replication: "async"` replication. 0 or more. `async` without `maxLag` is valid, and `meetsRpo` is `not decided` (`MaxLagMissing`) where a failover to its standby sets the loss ([rpo.md](./rpo.md#verdict)). `maxLag` on a role that is not `async` (including a role without `replication`) is `InvalidClause` | none |
 | `backupInterval` | duration | Upper bound on the interval between backups. 0 or more. Required on a component with a `backsUp` field. Missing is `BackupIntervalMissing` | none |
 | `maxRestore` | duration | Upper bound on the time from the backup being up until the role's data is restored. 0 or more. Only `meetsRto` reads it. When missing, it counts as an unbounded event | none |
 | `retention` | duration | Lower bound on how long backups are kept before deletion. 0 or more. Required on a `backsUp` component of a role that is `corrupts`ed. Missing is `RetentionMissing`. `meetsRpo` and `meetsRto` read it to decide whether the corrupted role's backup is usable. The computation is in [corruption.md](./corruption.md#usable-backups) | none |
@@ -530,7 +530,6 @@ A diagnostic has the form `path:line:col: severity[Code]: message`. If there is 
 | `PrimaryAmbiguous` | error | A role with two or more members marked `primary` |
 | `SwitchoverMissing` | error | A `mode: "failover"` role without `switchover` |
 | `FailoverNeedsOne` | error | A `mode: "failover"` role whose `needs` is not 1 |
-| `MaxLagMissing` | error | A role with `replication: "async"` and no `maxLag` |
 | `BackupIntervalMissing` | error | A component with a `backsUp` field has no `backupInterval`. Once per field |
 | `DetectionMissing` | error | A scenario with a `corrupts` field and no `maxDetection` |
 | `RetentionMissing` | error | A component that `backsUp` a `corrupts`ed role has no `retention`. One per component |

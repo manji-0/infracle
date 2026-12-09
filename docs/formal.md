@@ -391,7 +391,7 @@ For the events named by `RepairUnbounded`: with 12 or fewer unbounded inputs, tr
 | Row | Condition | Loss |
 |---|---|---|
 | `PrimaryUp` | the primary is not stopped at time 0 | 0 |
-| `Promote` | a member other than the primary holds data that is not lost | 0 if `sync`, `maxLag` if `async` |
+| `Promote` | a member other than the primary holds data that is not lost | 0 if `sync`, `maxLag` if `async`, not known if `async` without `maxLag` |
 | `WaitForPrimary` | the primary's data is not lost | 0 |
 | `Restore` | a backup that is not lost exists | the smallest `backupInterval` among them |
 | `Lost` | otherwise | unbounded |
@@ -400,13 +400,16 @@ For the events named by `RepairUnbounded`: with 12 or fewer unbounded inputs, tr
 - "Stopped" means the primary's `T` is not 0 in the RTO table with the `fails` events set to `Never`.
 - Lost data is the data of the components that `destroys` names, and of the components placed in the named domains by following `in`.
 
+The loss of the service is the maximum over the roles whose loss is known. The first matching row decides.
+
 | Condition | Verdict |
 |---|---|
+| loss `> rpo` | unmet (`DataLost`) |
+| a role's row is `Promote` to an `async` standby with no `maxLag` | `not decided` (`MaxLagMissing`) |
 | no role with `replication` is reachable | `not decided` (`NoDataRole`) |
-| loss `≤ rpo` | met |
-| otherwise | unmet (`DataLost`) |
+| otherwise | met |
 
-**Procedure and the properties it relies on.** One table lookup. Loss is decided only by declared bounds, so there is no `not decided` other than `NoDataRole`.
+**Procedure and the properties it relies on.** One table lookup. Loss is decided only by declared bounds. The two `not decided` reasons are a missing bound and a missing data role. An unknown loss is at least 0, so it cannot turn an unmet into a met, and unmet is decided first.
 
 Loss is not monotone in `destroys`. In an `async` role, losing the standby's data removes the promotion and the role waits for the primary's repair, so the loss drops. Checked with this model (`infracle verify` at `fcfc5a3`):
 

@@ -55,6 +55,9 @@ pub enum NotDecided {
     /// A `meetsRpo` service that reaches no role with `replication`: no data was checked, so
     /// a loss of 0 would be a vacuous `met`.
     NoDataRole,
+    /// A `meetsRpo` whose known loss is within the objective while a role fails over to an
+    /// `async` standby with no `maxLag`, by role and standby: that loss is not known.
+    MaxLagMissing(Vec<(RoleId, ComponentId)>),
     /// A recovery time objective that depends on the repair of events with no `maxRepair`.
     RepairUnbounded {
         /// The events waited on, by name.
@@ -1258,26 +1261,31 @@ impl<'m> Analysis<'m> {
                     &sc.destroys,
                     sc.corruption(),
                 );
-                let verdict = if loss.cause.is_none() {
-                    Verdict::NotDecided {
-                        reason: NotDecided::NoDataRole,
-                    }
-                } else if loss.loss <= Loss::Bounded(objective.clone()) {
-                    Verdict::Met
-                } else {
+                // A loss over the objective is unmet whatever the unknown lags add to it.
+                let verdict = if loss.loss > Loss::Bounded(objective.clone()) {
                     Verdict::Unmet {
                         counterexample: Counterexample::DataLost,
                     }
+                } else if !loss.lag_unknown.is_empty() {
+                    Verdict::NotDecided {
+                        reason: NotDecided::MaxLagMissing(loss.lag_unknown.clone()),
+                    }
+                } else if loss.cause.is_none() {
+                    Verdict::NotDecided {
+                        reason: NotDecided::NoDataRole,
+                    }
+                } else {
+                    Verdict::Met
                 };
+                // A loss that is not decided is not reported as one.
+                let reported =
+                    loss.cause.is_some() && !matches!(verdict, Verdict::NotDecided { .. });
                 AssertionReport {
                     assertion: index,
                     verdict,
                     level: None,
                     recovery: None,
-                    loss: loss
-                        .cause
-                        .is_some()
-                        .then_some(LossReport { loss, objective }),
+                    loss: reported.then_some(LossReport { loss, objective }),
                 }
             }
         }

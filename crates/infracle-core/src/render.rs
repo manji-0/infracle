@@ -305,6 +305,19 @@ pub fn reason(model: &Model, r: &NotDecided) -> String {
         NotDecided::BddCapExceeded { cap } => format!("BDD node cap {cap} exceeded"),
         NotDecided::CostMissing(names) => format!("CostMissing: {}", names.join(", ")),
         NotDecided::NoDataRole => "NoDataRole".to_string(),
+        NotDecided::MaxLagMissing(failovers) => {
+            let list: Vec<String> = failovers
+                .iter()
+                .map(|(role, standby)| {
+                    format!(
+                        "{} fails over to {}, replication async with no maxLag",
+                        model.role(*role).name,
+                        model.component(*standby).name
+                    )
+                })
+                .collect();
+            format!("MaxLagMissing: {}", list.join("; "))
+        }
         NotDecided::Stopped => "Stopped: given up at the deadline or on a cancel".to_string(),
         NotDecided::RepairUnbounded { events, mean } => {
             let mean = mean.as_ref().map_or(String::new(), |m| {
@@ -404,8 +417,11 @@ fn loss_text(model: &Model, r: &LossReport) -> String {
         } => {
             let how = match replication {
                 Replication::Sync => "replication sync".to_string(),
-                Replication::Async { max_lag } => {
-                    format!("replication async, maxLag {}", duration(max_lag))
+                Replication::Async {
+                    max_lag: Some(max_lag),
+                } => format!("replication async, maxLag {}", duration(max_lag)),
+                Replication::Async { max_lag: None } => {
+                    unreachable!("a failover with no maxLag has no known loss")
                 }
                 Replication::None => unreachable!("a standby needs replication"),
             };

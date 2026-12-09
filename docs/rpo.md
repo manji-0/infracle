@@ -33,7 +33,7 @@ Until now, failures in the model only stop things. When a zone failure is repair
 | assertion `meetsRpo(Service, Scenario)` | | | Loss in the scenario is within `rpo` |
 
 - `replication` is allowed only on a role with `mode: "failover"`, a role with one member, or a `replicas` role. A one-member role allows only `none`. A `replicas` role allows only `sync`. Loss for a ring that writes by quorum is in [replicas.md](./replicas.md#data-loss). A k-of-n role without `replicas` cannot have it, because the number of replicas that hold the data is unknown.
-- `replication: "async"` without `maxLag` is the error `MaxLagMissing`.
+- `replication: "async"` without `maxLag` is valid. The lag has no declared bound, so a failover to such a standby loses an unknown amount (row 2 of [computing the loss](#computing-the-loss)), and the verdict that depends on it is `not decided` ([Verdict](#verdict)). Until P28 this was the error `MaxLagMissing`. It became valid so that `import terraform` can declare an asynchronous data store without inventing a lag ([terraform.md](./terraform.md#t5-managed-data-stores)).
 - `maxLag` on a role whose `replication` is not `async` is the error `InvalidClause`. This includes roles with no `replication`. The reason: an upper bound that is never read must not make a setting look checked.
 - A `backsUp` role without `replication` is the error `InvalidClause`. The message is `` `backsUp` needs role `R` to have a `replication` field ``. The argument type is correct, so it is not `WrongKind`. It uses `InvalidClause`, the same as `meetsRpo` on a service without `rpo`, because both mean "a field is missing".
 - A `backsUp` component without `backupInterval` is the error `BackupIntervalMissing`.
@@ -61,7 +61,7 @@ The loss of role `R` is decided in the order below, assuming the scenario's even
 | Condition | Loss |
 |---|---|
 | The primary has not stopped | 0 |
-| The primary stopped. A standby has not lost its data | 0 for `sync`, `maxLag` for `async` |
+| The primary stopped. A standby has not lost its data | 0 for `sync`, `maxLag` for `async`, not known for `async` without `maxLag` |
 | The primary stopped. The primary is the only member whose data remains | 0 (wait for the primary's repair) |
 | All members lost their data. A `backsUp` component has not lost its data | The smallest `backupInterval` among them |
 | All members and the backups lost their data | Unbounded |
@@ -69,7 +69,7 @@ The loss of role `R` is decided in the order below, assuming the scenario's even
 - When the primary stops, automatic failover is assumed to happen. The primary may return before `switchover`, but that case is not counted, so the loss comes out high. The error is on the safe side.
 - In row 2, a standby counts even if it stopped at time 0, as long as its data remains. It can be promoted after repair.
 - A `none` role has no standby. If the members' data is lost, it relies on backups.
-- The loss is decided only by the declared bounds (`maxLag`, `backupInterval`). So `not decided` never occurs when a role holds data. `NoDataRole` is the only exception.
+- The loss is decided only by the declared bounds (`maxLag`, `backupInterval`). A role that holds data gives a loss unless row 2 promotes a standby of an `async` role with no `maxLag`. Only that row reads `maxLag`, so the same role gives a loss in every scenario that reaches another row.
 - The time to restore from a backup is recovery time, not loss. `meetsRto` in [rto.md](./rto.md#recovery-after-data-is-lost) reads it as `maxRestore`.
 - For an `async` role, losing the standby lowers the loss to 0. There is no promotion target, and the primary waits for repair (row 3). No write is lost, and the downtime gets longer. For `sync` and `none`, adding destroyed events never lowers the loss.
 
@@ -77,9 +77,12 @@ The loss of role `R` is decided in the order below, assuming the scenario's even
 
 | Condition | Verdict |
 |---|---|
+| The loss of a role whose loss is known exceeds `rpo`, or is unbounded | unmet |
+| A role fails over to an `async` standby with no `maxLag` | `not decided`. The reason is `MaxLagMissing`, with each such role and its standby |
 | The service reaches no role with `replication` through hard dependencies | `not decided`. The reason is `NoDataRole` |
 | Loss is at most `rpo` | met |
-| Loss exceeds `rpo`, or is unbounded | unmet |
+
+The first matching row decides. An unknown loss is 0 or more, so a known loss over `rpo` is unmet whatever it adds. A `not decided` line shows no loss.
 
 With no data-holding role, no data was checked. A met with loss 0 would make something unchecked look checked, so it is not reported. The same applies when a role with `replication` is reached only through `soft` dependencies, because it is outside the service's promise.
 
@@ -88,6 +91,7 @@ The output shows, on one line, the role that decided the loss and the reason.
 ```text
 meetsRpo(Checkout, LoseAz1): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
 meetsRpo(Checkout, LoseTokyo): unmet  (loss unbounded: Database lost Db1, Db2 and its backups Snap)
+meetsRpo(Shop, Zone1): not decided (MaxLagMissing: Db fails over to Db2, replication async with no maxLag)
 ```
 
 ## Values for checking against the example

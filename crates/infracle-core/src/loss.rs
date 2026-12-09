@@ -62,11 +62,15 @@ pub struct RoleLoss {
     pub rule: Rule,
 }
 
-/// The loss of a service: its worst role, or none when no data role is reachable.
+/// The loss of a service: its worst role whose loss is known, or none when no such role is
+/// reachable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceLoss {
     pub loss: Loss,
     pub cause: Option<RoleLoss>,
+    /// The roles that fail over to an `async` standby with no `maxLag`, each with that standby:
+    /// what they lose is not known, so the loss is at least `loss` (docs/rpo.md).
+    pub lag_unknown: Vec<(RoleId, ComponentId)>,
 }
 
 /// Whether `d` is named by the scenario or is within a domain that is.
@@ -271,8 +275,9 @@ fn role_rule(
 }
 
 impl Rule {
-    /// The loss the row gives.
-    fn loss(&self, model: &Model) -> Loss {
+    /// The loss the row gives, or `None` for a failover to an `async` standby whose role states
+    /// no `maxLag`.
+    fn loss(&self, model: &Model) -> Option<Loss> {
         let interval = |backup: &ComponentId| {
             model
                 .component(*backup)
@@ -280,7 +285,7 @@ impl Rule {
                 .clone()
                 .expect("a restore names a component with a backup interval")
         };
-        match self {
+        Some(match self {
             Rule::PrimaryUp | Rule::WaitForPrimary | Rule::QuorumKept { .. } => {
                 Loss::Bounded(Ratio::zero())
             }
@@ -290,13 +295,13 @@ impl Rule {
             } => Loss::Bounded(interval(backup)),
             Rule::QuorumLost { backup: None, .. } => Loss::Unbounded,
             Rule::Promote { replication, .. } => match replication {
-                Replication::Async { max_lag } => Loss::Bounded(max_lag.clone()),
+                Replication::Async { max_lag } => Loss::Bounded(max_lag.clone()?),
                 _ => Loss::Bounded(Ratio::zero()),
             },
             Rule::Restore { backup } => Loss::Bounded(interval(backup)),
             Rule::Rollback { backup, detection } => Loss::Bounded(interval(backup) + detection),
             Rule::Lost | Rule::NoUsableBackup => Loss::Unbounded,
-        }
+        })
     }
 }
 
@@ -311,14 +316,21 @@ pub fn service_loss(
 ) -> ServiceLoss {
     let destroyed = destroyed_components(model, destroys);
     let mut worst: Option<RoleLoss> = None;
+    let mut lag_unknown = Vec::new();
     for r in reachable_roles(model, service) {
         let Some(clause) = &model.role(r).replication else {
             continue;
         };
         let rule = role_rule(model, r, &clause.mode, fails, &destroyed, corruption);
+        let Some(loss) = rule.loss(model) else {
+            if let Rule::Promote { standby, .. } = rule {
+                lag_unknown.push((r, standby));
+            }
+            continue;
+        };
         let candidate = RoleLoss {
             role: r,
-            loss: rule.loss(model),
+            loss,
             rule,
         };
         if worst.as_ref().is_none_or(|w| candidate.loss > w.loss) {
@@ -330,5 +342,6 @@ pub fn service_loss(
             .as_ref()
             .map_or(Loss::Bounded(Ratio::zero()), |w| w.loss.clone()),
         cause: worst,
+        lag_unknown,
     }
 }

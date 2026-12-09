@@ -47,7 +47,6 @@ pub enum Code {
     PrimaryMissing,
     PrimaryAmbiguous,
     SwitchoverMissing,
-    MaxLagMissing,
     BackupIntervalMissing,
     DetectionMissing,
     RetentionMissing,
