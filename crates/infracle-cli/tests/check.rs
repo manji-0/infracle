@@ -318,3 +318,40 @@ tolerates(T, 3)
         verify.stdout
     );
 }
+
+/// The audit's A2: `switchover` and `primary(...)` on a role without `mode: "failover"` were
+/// dropped without a word. Each is now the warning `NotFailover` at the field or the name, and
+/// neither is read: the placement view does not call the member a primary.
+#[test]
+fn switchover_and_primary_without_failover_are_warnings() {
+    let text = r#"const A: Component = { label: "a", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: primary(Ra) }
+const B: Component = { label: "b", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: Ra }
+const Ra: Role = { label: "ra", needs: 1, switchover: 10m }
+const S: Service = { label: "s", slo: 99.99, requires: [Ra] }
+"#;
+    let (_dir, path) = fixture(text);
+    let run = infracle(&["check", &path]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(
+        has(&run.stdout, 1, 93, "warning", "NotFailover")
+            && has(&run.stdout, 3, 43, "warning", "NotFailover"),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(
+        run.stdout.matches("NotFailover").count(),
+        2,
+        "{}",
+        run.stdout
+    );
+    let diagram = infracle(&["diagram", "--view", "placement", &path]);
+    assert!(!diagram.stdout.contains("(primary)"), "{}", diagram.stdout);
+    // The same role with `mode: "failover"` is silent.
+    let failover = text.edit(
+        "needs: 1, switchover",
+        "needs: 1, mode: \"failover\", switchover",
+    );
+    let (_dir, path) = fixture(&failover);
+    let run = infracle(&["check", &path]);
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
+}

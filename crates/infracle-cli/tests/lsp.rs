@@ -394,12 +394,22 @@ fn server_lines(
             } else {
                 "warning"
             };
+            let code = d["code"].as_str().unwrap();
+            let message = d["message"].as_str().unwrap();
+            // A variant's diagnostic in a base file that is not open is shown at its `extends`
+            // as `in <base>:<line>:<col>: <message>` (docs/variants.md); `check` prints it at
+            // the place in the base.
+            if let Some((at, message)) = message
+                .strip_prefix("in ")
+                .and_then(|rest| rest.split_once(": "))
+            {
+                out.insert(format!("{at}: {severity}[{code}]: {message}"));
+                continue;
+            }
             out.insert(format!(
-                "{path}:{}:{}: {severity}[{}]: {}",
+                "{path}:{}:{}: {severity}[{code}]: {message}",
                 line + 1,
                 chars + 1,
-                d["code"].as_str().unwrap(),
-                d["message"].as_str().unwrap()
             ));
         }
     }

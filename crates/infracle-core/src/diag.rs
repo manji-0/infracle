@@ -104,6 +104,8 @@ pub enum Code {
     MaxRepairBelowMttr,
     /// A service whose `requires` has no entry without `soft`: it is never down.
     NoHardRequirement,
+    /// `switchover`, or `primary(R)`, on a role without `mode: "failover"`: nothing reads it.
+    NotFailover,
 }
 
 impl Code {
@@ -123,7 +125,8 @@ impl Code {
             | Code::UnrestrictedChannel
             | Code::UnusedMaxLag
             | Code::MaxRepairBelowMttr
-            | Code::NoHardRequirement => Severity::Warning,
+            | Code::NoHardRequirement
+            | Code::NotFailover => Severity::Warning,
             _ => Severity::Error,
         }
     }

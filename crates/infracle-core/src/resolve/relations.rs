@@ -384,8 +384,18 @@ impl Resolver {
                     if !role.members.contains(&c) {
                         role.members.push(c);
                     }
-                    if item.word.is_some() && !role.primaries.contains(&c) {
+                    if item.word.is_none() || role.primaries.contains(&c) {
+                        continue;
+                    }
+                    if role.failover {
                         role.primaries.push(c);
+                    } else {
+                        // Not read: only a failover role has a primary.
+                        let message = format!(
+                            "`primary` has no effect: role `{}` has no `mode: \"failover\"`",
+                            role.name
+                        );
+                        self.err(Code::NotFailover, item.name.span, message);
                     }
                 }
             }

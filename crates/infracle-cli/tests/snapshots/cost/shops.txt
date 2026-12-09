@@ -17,6 +17,7 @@ model samples/cost/shop.infra
   total:               2291.97 per month
 
 model samples/cost/shop-single-az.infra
+samples/cost/shop.infra:28:20: warning[NotFailover]: `primary` has no effect: role `Database` has no `mode: "failover"`
   infrastructure:       780.00 per month
     Db1                 400.00
     App1                140.00

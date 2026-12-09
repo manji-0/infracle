@@ -330,6 +330,22 @@ impl Resolver {
                         );
                     }
                 }
+                // A warning, not an error: a generated store role loses `mode` when its group
+                // drops to one node, and an `override` that bounds its switchover still
+                // resolves. The value is not read.
+                let switchover_hours = match c.get("switchover") {
+                    Some(slot) if !failover => {
+                        self.err(
+                            Code::NotFailover,
+                            slot.name_span,
+                            format!(
+                                "`switchover` has no effect: role `{name}` has no `mode: \"failover\"`"
+                            ),
+                        );
+                        None
+                    }
+                    _ => self.hours(c, "switchover", false),
+                };
                 let replication = self.replication(c);
                 if let Some(slot) = c.get("maxLag") {
                     let applies = match &replication {
@@ -357,7 +373,7 @@ impl Resolver {
                     degraded_below: self.degraded_below(c),
                     replicas: self.replicas(c),
                     failover,
-                    switchover_hours: self.hours(c, "switchover", false),
+                    switchover_hours,
                     sla: self.percent(c, "sla"),
                     fencing: fencing == Some(true),
                     members: Vec::new(),

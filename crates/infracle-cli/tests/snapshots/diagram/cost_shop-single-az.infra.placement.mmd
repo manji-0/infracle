@@ -5,7 +5,7 @@ flowchart TB
     subgraph Az1["Az1<br/>ap-northeast-1a"]
       App1["App1<br/>app (1a)<br/>fulfils AppTier"]
       NatA["NatA<br/>NAT gateway (1a)<br/>fulfils EgressA"]
-      Db1["Db1<br/>RDS primary (1a)<br/>fulfils Database (primary)"]
+      Db1["Db1<br/>RDS primary (1a)<br/>fulfils Database"]
       Cache["Cache<br/>ElastiCache (1a)<br/>fulfils Session"]
     end
     Lb["Lb<br/>ALB<br/>fulfils Ingress"]
