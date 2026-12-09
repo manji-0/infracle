@@ -208,7 +208,7 @@ meetsRpo(Checkout, BadMigrationShort): unmet  (loss unbounded: Database corrupte
 - `R rolls back to B, backupInterval T + maxDetection D` is the line when a scenario `corrupts` `R`, and `R` is rolled back to the usable backup `B` with the smallest `backupInterval`. The loss is `T + D`. Standbys and the replication mode are not counted.
 - `R corrupted and no backup outlives detection` is the line when `R` is `corrupts`ed and no backup is usable. The same form applies when the only backups were lost through `destroys`. The loss is `unbounded`, but a corruption line does add an `objective`. A usable backup is one that was not lost through `destroys` and satisfies `retention >= backupInterval + maxDetection`.
 - A service that reaches no role with `replication` is `not decided (NoDataRole)`. No data was checked, so the tool does not report a loss of 0 as met.
-- The loss depends only on declared limits, so a service with a data role is never `not decided`.
+- `not decided (MaxLagMissing: R fails over to S, replication async with no maxLag)` is the verdict when a failover to the standby S of an `async` role R with no `maxLag` sets the loss and no known loss is already over the `rpo`. Otherwise the loss depends only on declared limits, and a service with a data role is decided.
 
 After the assertions come the `property` lines, in declaration order.
 
@@ -358,6 +358,7 @@ When the tool cannot decide a verdict, the verdict word is `not decided (reason)
 | `NoRatesUnderSla` | `--basis sla` has no fault rates, so the outage frequency cannot be computed |
 | `VacuousUnderSla: E absorbed by A, B` | Under `--basis sla`, the event E that an assertion faults is hidden, covered by the `sla` nodes A and B in the service's circuit. The tool does not print anything that reads as `met`, because that would make an unchecked configuration look checked. It is also `not decided` when the remaining circuit shows `unmet`. Several events are separated by `;` |
 | `RepairUnbounded: E, F; mean recovery T from mttr` | A `meetsRto` verdict depends on the repair of events E, F without `maxRepair`, or on the restore of backups E, F without `maxRestore`. It waits for an unbounded time, so it is neither met nor unmet. `mean recovery` is a reference value computed from `mttr`. It is omitted when a needed `mttr` is missing |
+| `MaxLagMissing: R fails over to S, replication async with no maxLag` | A `meetsRpo` loss is a failover to the standby S of the `async` role R, which has no `maxLag`, so the loss has no bound. A known loss over `rpo` makes the verdict `unmet` instead |
 | `NoDataRole` | The `meetsRpo` service reaches no role with `replication` through hard dependencies. There is no data to compute a loss from, so it is not met |
 | `state cap N reached` | The property search reached the state limit N and found no counterexample. A counterexample may lie in states it did not reach, so the verdict is not `met`. If a counterexample is found before the limit, that verdict takes priority |
 

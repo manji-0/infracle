@@ -664,3 +664,76 @@ fn drift_reports_a_basic_tier_and_a_moved_replica() {
         run.stdout
     );
 }
+
+// ---- the paths few states take ------------------------------------------------------------
+
+#[test]
+fn an_aurora_cluster_without_instances_is_a_role_with_no_member_and_no_guard() {
+    let mut s = state(AWS);
+    remove(&mut s, READER);
+    remove(&mut s, WRITER);
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert_eq!(
+        g.decl("RdsClusterMain"),
+        "const RdsClusterMain: Role = { label: \"aws_rds_cluster.main\", needs: 1, terraform: \
+         \"aws_rds_cluster.main\" }"
+    );
+    assert!(g.text.contains(
+        "// note: aws_rds_cluster.main: the state has no instance of the cluster, so the role has no member"
+    ));
+}
+
+#[test]
+fn cache_nodes_without_a_preferred_zone_have_no_in_and_a_note() {
+    let mut s = state(AWS);
+    set(&mut s, CACHE, "preferred_cache_cluster_azs", json!([]));
+    let g = Generated::new(AWS_SAMPLE, &s);
+    for node in [
+        "ElasticacheReplicationGroupMainNode1",
+        "ElasticacheReplicationGroupMainNode2",
+    ] {
+        let decl = g.decl(node);
+        assert!(
+            !decl.contains(" in: ") && !decl.contains("attaches"),
+            "{decl}"
+        );
+    }
+    assert!(g
+        .text
+        .contains("preferred_cache_cluster_azs names no zone for node 1; it has no `in`"));
+}
+
+/// The security groups of a cluster and of a replication group are compared on their members
+/// when the model checks `resistsCompromise`.
+#[test]
+fn drift_compares_the_security_groups_of_the_members_when_the_model_checks_compromise() {
+    let g = Generated::new(AWS_SAMPLE, &state(AWS));
+    let mut intent = read(Path::new(&g.intent()));
+    intent.push_str("\nresistsCompromise(RdsClusterInstanceMainWriter, 1)\n");
+    std::fs::write(g.intent(), intent).unwrap();
+    let run = infracle(&["drift", &g.intent(), &g.state()]);
+    assert_eq!(findings(&run), Vec::<&str>::new(), "{}", run.stdout);
+
+    let mut s = state(AWS);
+    set(
+        &mut s,
+        CLUSTER,
+        "vpc_security_group_ids",
+        json!(["ihcyvlhm"]),
+    );
+    set(&mut s, CACHE, "security_group_ids", json!(["zu4zy2ra"]));
+    std::fs::write(g.state(), serde_json::to_string(&s).unwrap()).unwrap();
+    let run = infracle(&["drift", &g.intent(), &g.state()]);
+    // An Aurora instance has an address and compares its own; the nodes of a cache have none and
+    // are compared at the role, as the parts of a Multi-AZ RDS are.
+    assert_eq!(
+        findings(&run),
+        vec![
+            "error[DriftMismatch]: `RdsClusterInstanceMainReader` differs from the state's `aws_rds_cluster_instance.main[\"reader\"]`: guardedBy: model [`aws_security_group.db`], state [`aws_security_group.cache`]",
+            "error[DriftMismatch]: `RdsClusterInstanceMainWriter` differs from the state's `aws_rds_cluster_instance.main[\"writer\"]`: guardedBy: model [`aws_security_group.db`], state [`aws_security_group.cache`]",
+            "error[DriftMismatch]: `ElasticacheReplicationGroupMain` differs from the state's `aws_elasticache_replication_group.main`: member guardedBy: model [`aws_security_group.cache`], state [`aws_security_group.db`]",
+        ],
+        "{}",
+        run.stdout
+    );
+}
