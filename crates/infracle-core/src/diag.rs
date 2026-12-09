@@ -97,6 +97,8 @@ pub enum Code {
     UnrestrictedChannel,
     /// A `resistsCompromise` without `.from`, and no network is named `Internet`.
     NoAttackerOrigin,
+    /// A `maxLag` on a role without `replication: "async"`: nothing reads it (docs/rpo.md).
+    UnusedMaxLag,
 }
 
 impl Code {
@@ -113,7 +115,8 @@ impl Code {
             | Code::DriftUnmodeled
             | Code::Unguarded
             | Code::Untyped
-            | Code::UnrestrictedChannel => Severity::Warning,
+            | Code::UnrestrictedChannel
+            | Code::UnusedMaxLag => Severity::Warning,
             _ => Severity::Error,
         }
     }

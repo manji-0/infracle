@@ -337,11 +337,15 @@ impl Resolver {
                         // An async role with a bad `maxLag` already has its error.
                         None => c.get("replication").is_some(),
                     };
+                    // A warning, not an error: a generated store that lost its replicas has
+                    // no async replication, and the intent written for it still resolves.
                     if !applies {
                         self.err(
-                            Code::InvalidClause,
+                            Code::UnusedMaxLag,
                             slot.name_span,
-                            "`maxLag` applies to a role with `replication: \"async\"`",
+                            format!(
+                                "`maxLag` has no effect: role `{name}` has no `replication: \"async\"`"
+                            ),
                         );
                     }
                 }

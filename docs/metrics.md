@@ -155,7 +155,7 @@ The implementation is `crates/infracle-core/src/loss.rs`. The design is in [rpo.
 - **Primary.** For a `mode: "failover"` role, the primary is the member marked `primary`. For a role with one member, it is that member.
 - **Roles with `none`.** Only the primary holds the members' data. Standbys do not count. If the primary is lost, the role relies on backups.
 - **Choosing the role.** A service's loss is the maximum loss among the roles it can reach. On a tie, the output gives the reason of the earliest declared role.
-- **Range of `maxLag` and `backupInterval`.** Both can be 0. `maxLag` on a role that is not `async`, and `backsUp` for a role without `replication`, are `InvalidClause`. This keeps unread settings from looking checked.
+- **Range of `maxLag` and `backupInterval`.** Both can be 0. `backsUp` for a role without `replication` is `InvalidClause`. `maxLag` on a role that is not `async` is the warning `UnusedMaxLag` ([rpo.md](./rpo.md)). Either way an unread setting does not look checked.
 - **`backsUp` components.** They are not members of the role, so they are excluded from `OrphanComponent`.
 - **Exception to monotonicity for `async`.** More lost events do not always mean more loss. In an `async` role, if the standby to be promoted is lost, no promotion happens and the primary waits for repair. The loss then drops from `maxLag` to 0. This follows from rows 2 and 3 of the table in [rpo.md](./rpo.md#computing-the-loss), as the table says. The service is down longer but loses no writes. It does not occur with `sync` or `none`.
 - **`--basis`.** `meetsRpo` gives the same output under `--basis sla`.

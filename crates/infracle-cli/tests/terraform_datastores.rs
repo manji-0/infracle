@@ -239,7 +239,7 @@ fn an_aurora_cluster_without_its_reader_is_a_plain_role_and_loses_the_zone() {
     let g = Generated::new(AWS_SAMPLE, &s);
     assert_eq!(
         g.decl("RdsClusterMain"),
-        "const RdsClusterMain: Role = { label: \"aws_rds_cluster.main\", needs: 1, terraform: \
+        "const RdsClusterMain: Role = { label: \"aws_rds_cluster.main\", needs: 1, replication: \"none\", terraform: \
          \"aws_rds_cluster.main\" }"
     );
     assert!(g
@@ -423,7 +423,7 @@ fn a_replication_group_of_one_node_is_a_plain_role_and_loses_the_zone() {
     );
     let g = Generated::new(AWS_SAMPLE, &s);
     assert!(g.decl("ElasticacheReplicationGroupMain").starts_with(
-        "const ElasticacheReplicationGroupMain: Role = { label: \"aws_elasticache_replication_group.main\", needs: 1, terraform:"
+        "const ElasticacheReplicationGroupMain: Role = { label: \"aws_elasticache_replication_group.main\", needs: 1, replication: \"none\", terraform:"
     ));
     assert!(g.decl("ElasticacheReplicationGroupMainNode1").starts_with(
         "const ElasticacheReplicationGroupMainNode1: ElastiCacheSingleAz = { label: \"aws_elasticache_replication_group.main (node1)\", in: ApNortheast1a,"
@@ -440,7 +440,7 @@ fn replicas_without_automatic_failover_take_no_writes_and_are_left_in_a_note() {
     set(&mut s, CACHE, "automatic_failover_enabled", json!(false));
     let g = Generated::new(AWS_SAMPLE, &s);
     assert!(g.decl("ElasticacheReplicationGroupMain").starts_with(
-        "const ElasticacheReplicationGroupMain: Role = { label: \"aws_elasticache_replication_group.main\", needs: 1, terraform:"
+        "const ElasticacheReplicationGroupMain: Role = { label: \"aws_elasticache_replication_group.main\", needs: 1, replication: \"none\", terraform:"
     ));
     assert!(g.decl("ElasticacheReplicationGroupMainNode1").starts_with(
         "const ElasticacheReplicationGroupMainNode1: Component = { label: \"aws_elasticache_replication_group.main (node1)\", type: \"cache\", in: ApNortheast1a,"
@@ -621,7 +621,7 @@ fn a_basic_tier_instance_is_a_plain_role_of_its_primary_and_loses_the_zone() {
     assert_eq!(
         g.decl("RedisInstanceCache"),
         "const RedisInstanceCache: Role = { label: \"google_redis_instance.cache\", needs: 1, \
-         terraform: \"google_redis_instance.cache\" }"
+         replication: \"none\", terraform: \"google_redis_instance.cache\" }"
     );
     assert!(g
         .decl("RedisInstanceCachePrimary")
@@ -755,4 +755,103 @@ fn an_aurora_instance_without_its_cluster_is_listed_as_not_modeled() {
         );
     }
     assert!(!g.text.contains("RdsCluster"), "{}", g.text);
+}
+
+/// Rewrites the hand-written half beside `g` with `edit`.
+fn edit_intent(g: &Generated, edit: impl Fn(String) -> String) {
+    let path = g.dir.path().join("intent.infra");
+    std::fs::write(&path, edit(read(&path))).unwrap();
+}
+
+#[test]
+fn lag_backups_and_corruption_written_for_a_store_resolve_after_it_loses_its_replicas() {
+    // What an intent writes on a replicated store: a lag bound, backups, a corrupting scenario.
+    // A state where the store has no replica any more must still resolve: the backups and the
+    // scenario keep their meaning, and the lag bound is only unused.
+    let aws_lines = "\nconst Snap: Component = { label: \"aurora backups\", type: \"s3\", backupInterval: 24h, \
+         retention: 7d, maxRestore: 30m, in: ApNortheast1, backsUp: RdsClusterMain }\n\
+         const BadMigration: Scenario = { label: \"bad migration\", maxDetection: 1h, corrupts: [RdsClusterMain] }\n";
+    for (name, s) in aws_variants() {
+        let g = Generated::new(AWS_SAMPLE, &s);
+        edit_intent(&g, |t| {
+            t.replace(
+                "override ElasticacheReplicationGroupMain { switchover: 30s }",
+                "override ElasticacheReplicationGroupMain { switchover: 30s, maxLag: 1s }",
+            ) + aws_lines
+        });
+        let run = g.verify();
+        assert!(
+            !run.stdout.contains("error[") && run.stdout.contains("survives("),
+            "{name}:\n{}",
+            run.stdout
+        );
+    }
+    for (name, s) in gcp_variants() {
+        let g = Generated::new(GCP_SAMPLE, &s);
+        edit_intent(&g, |t| t + "\noverride RedisInstanceCache { maxLag: 1s }\n");
+        let run = g.verify();
+        assert!(
+            !run.stdout.contains("error[") && run.stdout.contains("survives("),
+            "{name}:\n{}",
+            run.stdout
+        );
+    }
+    // Where the bound has no effect, a warning says so.
+    let mut one = state(AWS);
+    set(&mut one, CACHE, "num_cache_clusters", json!(1));
+    let g = Generated::new(AWS_SAMPLE, &one);
+    edit_intent(&g, |t| {
+        t.replace("{ switchover: 30s }", "{ switchover: 30s, maxLag: 1s }")
+    });
+    let run = g.verify();
+    assert!(
+        run.stdout.contains("warning[UnusedMaxLag]"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn clusters_of_one_identifier_in_two_regions_keep_their_own_instances() {
+    // An Aurora global database: the secondary cluster in another region often reuses the
+    // identifier.
+    let mut s = state(AWS);
+    let cluster = resources(&mut s)
+        .iter()
+        .find(|r| r["address"] == "aws_rds_cluster.main")
+        .unwrap()
+        .clone();
+    let instance = resources(&mut s)
+        .iter()
+        .find(|r| r["address"] == WRITER)
+        .unwrap()
+        .clone();
+    let mut secondary = cluster.clone();
+    secondary["address"] = json!("aws_rds_cluster.secondary");
+    secondary["name"] = json!("secondary");
+    secondary["values"]["region"] = json!("us-east-1");
+    let mut far = instance.clone();
+    far["address"] = json!("aws_rds_cluster_instance.secondary");
+    far["name"] = json!("secondary");
+    far["index"] = Value::Null;
+    far["values"]["region"] = json!("us-east-1");
+    far["values"]["availability_zone"] = json!("us-east-1a");
+    resources(&mut s).extend([secondary, far]);
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(
+        g.decl("RdsClusterInstanceSecondary")
+            .contains("fulfils: [RdsClusterSecondary]"),
+        "{}",
+        g.text
+    );
+    for member in [
+        "RdsClusterInstanceMainReader",
+        "RdsClusterInstanceMainWriter",
+    ] {
+        assert!(
+            !g.decl(member).contains("RdsClusterSecondary"),
+            "{}",
+            g.decl(member)
+        );
+    }
 }

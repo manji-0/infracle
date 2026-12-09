@@ -242,14 +242,19 @@ fn backs_up_a_role_without_replication_is_an_invalid_clause() {
 }
 
 #[test]
-fn max_lag_on_a_role_whose_replication_is_not_async_is_an_invalid_clause() {
+fn max_lag_on_a_role_whose_replication_is_not_async_is_an_unused_warning() {
+    // A warning, so that an intent written for a replicated store still resolves once the
+    // generated store has lost its replicas (docs/terraform.md, T5).
     for clause in [r#"replication: "sync", "#, r#"replication: "none", "#, ""] {
         let text = model(&format!("{clause}maxLag: 5s"), "");
-        let out = error_of(&text);
+        let (_dir, path) = fixture(&text);
+        let run = infracle(&["check", &path]);
+        assert_eq!(run.code, 0, "{clause}: {}", run.stdout);
         assert!(
-            out.contains("error[InvalidClause]")
-                && out.contains("`maxLag` applies to a role with `replication: \"async\"`"),
-            "{clause}: {out}"
+            run.stdout.contains("warning[UnusedMaxLag]")
+                && run.stdout.contains("`maxLag` has no effect: role `Db`"),
+            "{clause}: {}",
+            run.stdout
         );
     }
     let ok = model(r#"replication: "async", maxLag: 5s"#, "");

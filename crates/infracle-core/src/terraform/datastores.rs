@@ -70,12 +70,19 @@ fn no_max_lag(p: &mut Pass<'_>, r: &Resource) {
 /// An Aurora cluster: a role whose members are its instances, each declared with its own
 /// address. A failover role with two or more instances, `AuroraMultiAz` when they span two or
 /// more zones; a plain role of its one instance otherwise.
-/// Whether the instance `i` is one of the cluster `cluster`.
+/// Whether the instance `i` is one of the cluster `cluster`. An identifier is unique only within
+/// a region (the clusters of a global database often share one), so where both carry a
+/// `region` it must match too.
 fn belongs(i: &Resource, cluster: &Resource) -> bool {
     let keys = [cluster.attrs.text("cluster_identifier"), cluster.id()];
-    i.attrs
-        .text("cluster_identifier")
-        .is_some_and(|c| keys.contains(&Some(c)))
+    let same_region = match (i.attrs.text("region"), cluster.attrs.text("region")) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    };
+    same_region
+        && i.attrs
+            .text("cluster_identifier")
+            .is_some_and(|c| keys.contains(&Some(c)))
 }
 
 /// An Aurora instance is declared as a member of its cluster. One whose cluster the state does
@@ -140,7 +147,11 @@ pub(super) fn aurora(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         fields.push(Field::Switchover("60s"));
         fields.push(Field::Replication("sync"));
         typical(p, r, "60s", "AWS");
-    } else if instances.is_empty() {
+    } else if instances.len() == 1 {
+        // `backsUp`, `corrupts` and a hand-written `maxLag` read `replication`; a store that
+        // lost its replicas keeps one, so the same intent resolves against it.
+        fields.push(Field::Replication("none"));
+    } else {
         p.note(format!(
             "{}: the state has no instance of the cluster, so the role has no member",
             r.address
@@ -209,7 +220,7 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
             ],
         )
     } else {
-        (Ty::Role, vec![Field::Needs(1)])
+        (Ty::Role, vec![Field::Needs(1), Field::Replication("none")])
     };
     let role = p.declare(r, ty, fields);
     if failover {
@@ -299,7 +310,11 @@ pub(super) fn memorystore(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
         }
         role
     } else {
-        p.declare(r, Ty::Role, vec![Field::Needs(1)])
+        p.declare(
+            r,
+            Ty::Role,
+            vec![Field::Needs(1), Field::Replication("none")],
+        )
     };
     let parts: &[(&str, &str, bool)] = if standard {
         &[
