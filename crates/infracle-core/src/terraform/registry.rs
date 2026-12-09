@@ -148,7 +148,7 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     // An Aurora cluster declares its instances as its members; a replication group, its nodes
     // from its own attributes and the subnets of its subnet group.
     declares("aws_rds_cluster", datastores::aurora),
-    folded("aws_rds_cluster_instance"),
+    declares("aws_rds_cluster_instance", datastores::cluster_instance),
     declares("aws_elasticache_replication_group", datastores::elasticache),
     folded("aws_elasticache_subnet_group"),
     declares("google_redis_instance", datastores::memorystore),

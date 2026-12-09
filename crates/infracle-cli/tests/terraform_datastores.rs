@@ -737,3 +737,22 @@ fn drift_compares_the_security_groups_of_the_members_when_the_model_checks_compr
         run.stdout
     );
 }
+
+#[test]
+fn an_aurora_instance_without_its_cluster_is_listed_as_not_modeled() {
+    let mut s = state(AWS);
+    remove(&mut s, "aws_rds_cluster.main");
+    let g = Generated::new(AWS_SAMPLE, &s);
+    for address in [READER, WRITER] {
+        let line = format!("// not modeled: {address} (aws_rds_cluster_instance)");
+        assert!(g.text.contains(&line), "{line}\n{}", g.text);
+        assert!(
+            g.text.contains(&format!(
+                "// note: {address}: the state holds no aws_rds_cluster it belongs to"
+            )),
+            "{}",
+            g.text
+        );
+    }
+    assert!(!g.text.contains("RdsCluster"), "{}", g.text);
+}

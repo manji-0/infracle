@@ -70,24 +70,38 @@ fn no_max_lag(p: &mut Pass<'_>, r: &Resource) {
 /// An Aurora cluster: a role whose members are its instances, each declared with its own
 /// address. A failover role with two or more instances, `AuroraMultiAz` when they span two or
 /// more zones; a plain role of its one instance otherwise.
+/// Whether the instance `i` is one of the cluster `cluster`.
+fn belongs(i: &Resource, cluster: &Resource) -> bool {
+    let keys = [cluster.attrs.text("cluster_identifier"), cluster.id()];
+    i.attrs
+        .text("cluster_identifier")
+        .is_some_and(|c| keys.contains(&Some(c)))
+}
+
+/// An Aurora instance is declared as a member of its cluster. One whose cluster the state does
+/// not hold is listed as not modeled, so it does not vanish from the output.
+pub(super) fn cluster_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let clusters = p.ids.of_type("aws_rds_cluster");
+    if !clusters.iter().any(|c| belongs(r, c)) {
+        p.note(format!(
+            "{}: the state holds no aws_rds_cluster it belongs to, so it is not modeled",
+            r.address
+        ));
+        p.not_modeled(r);
+    }
+    Ok(())
+}
+
 pub(super) fn aurora(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     p.choose_among(r, Preset::AURORA);
     // A real state names the cluster by `cluster_identifier`, which is also its id; a mocked
     // one only by its id.
-    let keys: Vec<&str> = [r.attrs.text("cluster_identifier"), r.id()]
-        .into_iter()
-        .flatten()
-        .collect();
     let instances: Vec<&Resource> = p
         .ids
         .of_type(CLUSTER_INSTANCE)
         .iter()
         .copied()
-        .filter(|i| {
-            i.attrs
-                .text("cluster_identifier")
-                .is_some_and(|c| keys.contains(&c))
-        })
+        .filter(|i| belongs(i, r))
         .collect();
     for attr in ["global_cluster_identifier", "replication_source_identifier"] {
         if let Some(other) = r.attrs.text(attr) {
