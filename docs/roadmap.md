@@ -43,6 +43,7 @@ On 2026-12-03 the operator decided the following.
 | P24 | Dependencies that take effect after a delay (`soft(X, 1h)`) | P4, P9 | `crates/infracle-core/src/circuit.rs`, `crates/infracle-core/src/recovery.rs`, `crates/infracle-syntax/`, `docs/delayed.md`, `docs/language-reference.md`, `samples/delayed/` |
 | P25 | One question per view (fold roles in the architecture view, drop dependency lines from the placement view) | P19, P22 | `crates/infracle-emit/`, `crates/infracle-cli/tests/diagram.rs`, `docs/diagram.md` |
 | P26 | Cost of a design: monthly price of the parts plus expected downtime cost (`infracle cost`) | P1, P8, P24 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-cli/src/cost.rs`, `docs/cost.md`, `samples/cost/` |
+| P27 | Field overrides: add or change fields of a base declaration without copying it (`override X { ... }`) | B2, P20, P26 | `crates/infracle-syntax/`, `crates/infracle-core/src/resolve/variants.rs`, `crates/infracle-core/src/terraform/drift.rs`, `docs/variants.md`, `samples/terraform-flow/` |
 
 P1 and P2 are independent and proceed in parallel. P3 and P4 build on P1.
 
@@ -303,6 +304,16 @@ In the Loki and Cortex experiment, the architecture view had 120 to 265 lines an
 - [x] Change: `monthlyCost` on `Component`, `Link`, and `Network`, `downtimeCost` on `Service` (`Shape::Amount`). `Analysis::cost` returns a `CostReport`. The unavailability is the `(1 - availability) + failover term` of the `slo` line, from one helper (`unavailability` in `analysis.rs`). `infracle cost <path>... [--basis] [--bdd-nodes]` prints each model and a compare table. The sample `samples/cost/`
 - [x] Verification: `crates/infracle-cli/tests/cost.rs` checks the two hand-computed cases of the design, every row of the missing-figures table, the compare table, the exit codes, and `--basis sla`. The output example in `docs/cost.md` is checked against the real output. An exact-rational test in `analysis.rs` checks `downtime = U x 730 x downtimeCost` against `avail`. Dropping the failover term, reading a missing price as 0, and a 720-hour month each make a test fail
 - [ ] Remaining: no cost per incident, no cost of lost data, and usage is not modeled ([limits in cost.md](./cost.md#limits)). A price of a generated component needs an `override` in `intent.infra`
+
+## P27 Field overrides
+
+<!-- constrained-by ./variants.md#overriding-fields-b3 -->
+
+A generated declaration can take a figure or a price only by copying its whole body into `intent.infra`, and the copy stops following the state. `cost` needs a price on every part, so a model generated from Terraform could not be priced in practice.
+
+- [x] Design: [field overrides in variants.md](./variants.md#overriding-fields-b3)
+- [ ] Change: `override X { fields }` merges fields into the base declaration; `drift` reports a field-overridden declaration at the override
+- [ ] Verification: merge rules, every error row, chains, rename and go to definition, `drift` location, and regeneration carrying a state change through a field-overridden declaration
 
 ## P6 Profiles and built-in presets
 

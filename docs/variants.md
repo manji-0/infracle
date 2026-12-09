@@ -100,6 +100,53 @@ The position is the `delete` line, not the referrer (in the base file), because 
 
 Other diagnostics on declarations in the base file (for example `OrphanComponent` after a role is removed) appear at the base file's position in the CLI. How the language server shows them is described [below](#language-server).
 
+## Overriding fields (B3)
+
+<!-- constrained-by #semantics -->
+<!-- constrained-by ./terraform-flow.md#layout -->
+
+`override const` replaces a whole declaration. That is right for a hand-written base, but wrong for a generated one. In the layout of [terraform-flow.md](./terraform-flow.md#layout), adding one figure (`estimate`, `monthlyCost`) to a generated component means copying its whole body into `intent.infra`. The copy does not follow the state: when Terraform changes the component, the copy keeps the old fields until `drift` complains. The built-in types the generator uses (`Ec2Instance`, `GceInstance`) cannot carry a user's default either, so an `interface` default does not help.
+
+A field override writes only the fields that change:
+
+```text
+extends "./generated.infra"
+
+override InstanceAppA { estimate: 99.9, monthlyCost: 140 }
+override NatGatewayNatA { monthlyCost: 45 }
+```
+
+- `override X { ... }`, with no `const` and no type, overrides the fields of the base declaration `X`. Every field it writes replaces the base field of the same name, or is added if the base has none. Every other base field stays.
+- A written field replaces the whole value. A list is not appended to and an object is not merged: `attaches: [A]` is the new list.
+- The type stays the base's. To change the type or drop a field, write `override const`.
+- A replaced field keeps its place in the body, and an added field goes after the base fields. Diagnostics on a written field point at the variant.
+- In a chain, a field override applies to the declaration as the files before it left it (a field override after an `override const` changes the replacement).
+
+The name says which form it is: `override const X: T = {` replaces, `override X {` overrides fields. Both count as the one clause a file may write for a name.
+
+Errors are those of `override const`:
+
+| Error | Diagnostic | Position |
+|---|---|---|
+| The base model declares no `X` | `NotInBase` | The name |
+| `X` is an `interface` | `NotInBase` | The name |
+| A file without `extends` has a field override | `NotInBase` | The name |
+| The file already has an `override` or `delete` for `X` | `InvalidClause` | The second one |
+| A field written twice in one field override | `InvalidClause`, as in any body | The second one |
+| `override X` followed by anything but `{` or `const` | Syntax error | After the name |
+
+When the base cannot be built, a field override is dropped: there is nothing to apply it to, and the only error is the one on `extends`. A field override in a member of a `MODEL` directory, and in a library, is reported like a `delete` there.
+
+### What a field override is
+
+The declaration keeps its identity: it is still the base declaration, at the base position. Go to definition from another declaration leads to the base. The name in `override X` refers to the base declaration, as the name in `delete X` does, so go to definition from it jumps to the base and a rename of `X` rewrites it.
+
+### Drift
+
+After `import --check` passes, a generated declaration equals the state, so any difference `drift` finds on a field-overridden declaration comes from the fields the override wrote. `drift` therefore reports a field-overridden declaration at the name in `override X`, in the variant, as it does for `override const`. When Terraform changes a field that no override writes, regenerating carries the new value through; that is the difference from `override const`.
+
+Writing a field that the generator derives from the state (`in`, `attaches`, `forwardsTo`) is allowed. It works as a pinned value: `drift` reports it as soon as the state disagrees.
+
 ## Where it can be used
 
 In the first stage, both the variant and the base model are limited to single-file models.
@@ -121,6 +168,7 @@ Using a directory model as the base of a variant will be added once an example n
 
 - **B1:** Syntax, assembly, resolver diagnostics, CLI, `samples/variants/`, and equivalence tests. The language server goes as far as resolving the variant and the base files when a variant is opened (go to definition reaches the base file).
 - **B2:** In the language server, diagnostics at base-file positions shown on `extends`, and rename and the reference list reaching variants. Implemented.
+- **B3:** Field overrides ([above](#overriding-fields-b3)). Syntax `Item::Patch` (name, fields, span), applied in assembly after `override const` rules; `Model.patched` maps a declaration's name span to the name in its last field override, and `drift` reports at that place.
 
 ## Implementation shape
 
@@ -150,11 +198,10 @@ Using a directory model as the base of a variant will be added once an example n
 
 ## Open items
 
-- A form where `override` changes only some fields of a declaration (a replacement that merges fields). In today's examples, writing the whole body is enough in every case.
 - Replacing and deleting an `interface`. No current variant needs it.
 - Making a directory model a variant or a base model.
 
-These three are default choices that can be reversed later.
+These two are default choices that can be reversed later.
 
 ## Implementation status
 
