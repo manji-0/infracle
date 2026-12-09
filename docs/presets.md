@@ -93,7 +93,7 @@ A preset carries the shape of the configuration its SLA promises as constraints.
 These presets carry no placement constraint.
 
 - Global components (`Route53HostedZone`, `CloudDns`, `CloudFront`, `CloudLoadBalancing`, `CloudLoadBalancingStandardTier`, `PubSub`) and multi-region components (`GcsStandardMultiRegion`, `GcsColdMultiRegion`). Neither zone nor region applies.
-- Components whose placement depends on the configuration (`CloudRunGpu`, `MemorystoreRedisStandard`). The first is a GPU service without zonal redundancy and the second is an instance with a replica in another zone, so neither type can be decided.
+- Components whose placement depends on the configuration (`CloudRunGpu`, `MemorystoreRedisStandard`). The first is a GPU service without zonal redundancy and the second is an instance with a replica in another zone, so neither can be decided as zonal or regional.
 - The placement of `DirectConnect`. A dedicated connection sits in a Direct Connect location, and the model declares locations as its own domains.
 - gcp `VpcNetwork`. It is global, but a constraint cannot require that a field is absent, so `in` cannot be forbidden. It has a type only, and serves as the target of `Subnetwork`'s `partOf`.
 - The placement of `NatGateway`. The SLA text says only "each NAT Gateway", which need not mean one zone.

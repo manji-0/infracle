@@ -95,7 +95,7 @@ A corrupted role is treated like a role whose data-holding members were all lost
 - The restore time is the minimum, over usable backups `B`, of `T(B) + maxRestore(B)`. With no usable backup, it never recovers.
 - A backup without `maxRestore` is an unbounded event, as in [rto.md](./rto.md#verdict).
 
-`meetsRpo` chooses the backup with the smallest `backupInterval`, and `meetsRto` chooses the backup that restores fastest. The two may choose different backups. Each verdict can be met by choosing its backup, but both cannot always be met at the same time. This mismatch already exists with `destroys`, and this stage does not fix it.
+`meetsRpo` chooses the backup with the smallest `backupInterval`, and `meetsRto` chooses the backup that restores fastest. The two may choose different backups. Each verdict is met if its own backup is chosen, but meeting both at the same time is not guaranteed. This mismatch already exists with `destroys`, and this stage does not fix it.
 
 ## What other checks read
 
@@ -177,7 +177,7 @@ The eight table rows are reproduced by six samples in `samples/rpo/`.
 
 `crates/infracle-cli/tests/corruption.rs` compares whole output lines of `meetsRpo`, `meetsRto`, and `survives` for all eight rows. `survives` is `unmet  [down]` in all eight rows. The three lines in "Verdict and output" in the design match the output except for scenario names. The `BadMigrationShort` line appears in the sample as the `BadMigration` of `checkout-corruption-short.infra`. Only the loss `6h5m` of row 5 in the table is `loss 365m` in the output, because output times use the largest unit that gives a count greater than 1.
 
-The prototype `prototype/rto_proto.py` does not decide usable backups with `retention >= backupInterval + maxDetection`. It enumerates, on a grid of the greatest common divisor of the three durations, the start time of the backups and the corruption time. It checks whether the newest backup taken before the corruption still exists at the time of noticing. A backup taken at the same time as the corruption contains it and is not counted. The grid exhausts the worst cases because only the age of the newest backup matters, and both the start time of the backups and the corruption time can be shifted by that amount.
+The prototype `prototype/rto_proto.py` does not decide usable backups with `retention >= backupInterval + maxDetection`. It enumerates, on a grid of the greatest common divisor of the three durations, the start time of the backups and the corruption time. It checks whether the newest backup taken before the corruption still exists at the time of noticing. A backup taken at the same time as the corruption contains it and is not counted. The grid exhausts the worst cases because only the age of the newest backup matters, and both the start time of the backups and the corruption time can be moved onto grid times.
 
 | Model | Pairs compared | Result |
 |---|---|---|

@@ -263,7 +263,7 @@ flow PayA "app (1a) → 決済"
     {Tokyo}
 ```
 
-The `verify` output comes in this order: service sections, `flows` and `links`, per-flow cut sets, the blast radius table, assertions, properties, `resistsCompromise`. A `resistsCompromise` line has the same form as in [compromise](#compromise), with no blank line between checks. `survives` and `tolerates` take a flow as well as a service as an argument, and the verdict has the same form. The `impact` blast radius table and importance table also list links and network basic events that have figures.
+The `verify` output comes in this order: service sections, `flows` and `links`, per-flow cut sets, the blast radius table, assertions, properties, `resistsCompromise`. A `resistsCompromise` line has the same form as in [compromise](#compromise), with no blank line between checks. `survives` and `tolerates` take a flow as well as a service as an argument, and the verdict has the same form. The `impact` blast radius table and importance table also list the basic events of links, and of networks that have figures.
 
 ## paths
 
@@ -283,8 +283,8 @@ LedgerA  app (1a) → 台帳 (社内)
 ```
 
 - Each flow gets a `name  label` line, followed by one line per path. Flows are in declaration order.
-- One path line joins the networks it passes through with hops (components or links). A hop reached by a local route is written `local(P)`. `P` is the common ancestor network that the local route passes through.
-- Paths are in route-table hop order, then by the order of the start and end network pairs.
+- One path line joins the networks it passes through with hops (components or links). A segment reached by a local route is written `local(P)`. `P` is the common ancestor network that the local route passes through.
+- Paths are ordered by the pair of start and end networks, then by the hop order of the route tables.
 - If there is no flow, the output is `no flows`. The exit code is 0.
 
 ## compromise
@@ -405,7 +405,7 @@ blast radius (one basic event down at a time):
 - `switchover share` is the part of the `switchover term` that this event causes. It is the frequency of transitions where the event's fault stops the primary and the service stays up, times `switchover`, summed across roles. The sum over all events is the `switchover term`. It is not included in `I(e)`. The primary of a failover role has a small `I(e)` and a large `switchover share`, because the standby takes over.
 - Percentages have 5 decimal places and are rounded on the exact rational.
 - The blast radius table has one line per event, in name order. For each event, it lists in name order the services that go down (`down`) and the services that are degraded (`degraded`) when only that event breaks. If there are none, it shows `-`. A service that neither goes down nor degrades appears in neither column. The verdict is the same as `survives` for a scenario that faults only that event. A role with `degradedBelow` marks the services that depend on it as `degraded` in the row of an event that takes it below its spare count.
-- The events are all fault domains, components, links, and networks that have figures. With `--basis sla`, roles with `sla` are also added. The service columns of the table hold services only. Flows are not listed.
+- The events are all fault domains, components, and links, plus the networks that have figures. With `--basis sla`, roles with `sla` are also added. The service columns of the table hold services only. Flows are not listed.
 
 With `--basis sla`, an event covered by an `sla` node in the service's circuit is `not decided`. In the importance table, these appear in name order after the numeric lines. In the blast radius table, the service's line appears indented under the event's line.
 

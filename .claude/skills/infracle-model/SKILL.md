@@ -107,7 +107,7 @@ The exit code is 0 if all are met, 1 if any is unmet or there is an error, and 2
 
 - `FailoverRateMissing`, `RateMissing`: to get frequency, domains and components need `mtbf` and `mttr`. With only `estimate`, availability is available, but outage count and the failover term are not.
 - `no figure for ...`: no number is available on that basis. `--basis sla` reads only `sla`, so components and domains without `sla` have no number.
-- When a limit (`--bdd-nodes`, `--state-cap`) is hit, raise the limit and rerun.
+- When a limit (`--bdd-nodes`, `--state-cap`) is hit, you can raise the limit and rerun.
 
 ## 5. Explain the results and fix
 
@@ -143,7 +143,7 @@ When you compared fixes, run the script on the base and on each fix, with separa
   - **Roles:** a role with two or more members is folded into one rounded node labeled with the number needed, such as `2 of 3` or `2 of 3 replicas, one per zone`. Which zone each member is in is not drawn, so look at the placement view. Only failover roles are not folded: the primary and standby are drawn in the zones where they sit. If a folded member is a single point of failure, the node says `SPOF: IngA0`.
   - **Lines:** drawn from the dependant to the dependency (to the node, for a folded role). A line to a failover role goes to the primary. A dependency on a flow becomes a line through its path (NAT, gateway, internet). A solid line that is reachable through other solid lines is omitted.
   - **Dotted lines:** dotted lines are replicas (`replica`), backups (`backup`) and soft dependencies (`soft`).
-  - **Single points of failure:** a red fill and the text `SPOF` mark something that alone stops the service (the comment on line 1 at the top). An orange dashed line and the text `SPOF of PayA` mark something that stops only the flow that depends on it (line 2). Like a per-zone NAT, other paths support the service. The red one is what to fix.
+  - **Single points of failure:** a red fill and the text `SPOF` mark something that alone stops the service (the comment on line 1 at the top). An orange dashed line and the text `SPOF of PayA` mark something that stops only a flow that something depends on (line 2). Like a per-zone NAT, other paths support the service. The red one is what to fix.
   - **Diagrams for checking:** the placement view draws only what is in which domain. A component's box says `fulfils AppTier`, the role it belongs to, and has no lines. The network view draws links, paths and flows. Use them to check that the model is as intended.
   - **Rules:** the rules for building them are in `docs/diagram.md`.
 - **When the LB and app sit side by side in the diagram:** the service depends directly on every role, as in `requires: [Ingress, AppTier, Database]`. The diagram draws declarations as written, so suggest to the user that they rewrite the model in path order (`Ingress requires: [AppTier]`, `AppTier requires: [Database]`). All hard dependencies are ANDs, so the verdicts and numbers of `verify` do not change. Only the path shown in the explanation of `meetsRto` changes. After rewriting, rerun `verify` to confirm.
@@ -158,7 +158,7 @@ mkdir -p model
 terraform show -json | infracle import terraform - -o model/generated.infra
 ```
 
-- What is generated is a skeleton. The state has no numbers, services, flows or scenarios, so write them by hand in `model/intent.infra`. Line 1 is `extends "./generated.infra"`. Do not place a `MODEL` file, and pass `model/intent.infra` to commands. The model is `samples/terraform-flow/`, and the whole flow is in `docs/terraform-flow.md`.
+- What is generated is a skeleton. The state has no numbers, services, flows or scenarios, so write them by hand in `model/intent.infra`. Line 1 is `extends "./generated.infra"`. Do not place a `MODEL` file, and pass `model/intent.infra` to commands. An example is in `samples/terraform-flow/`, and the whole flow is in `docs/terraform-flow.md`.
 - Do not edit `generated.infra` directly. To change a generated declaration, such as adding numbers, rewrite its whole body in `intent.infra` with `override const X: T = { ... }`. Do not use `delete X` on a generated declaration. `drift` keeps reporting the removed resource as `DriftUnmodeled`, and CI fails.
 - For a load balancer that has a forwarding target (`forwardsTo`) (`aws_lb`, a GCP forwarding rule), the generator writes an entry role `<name>Entry`, and the load balancer gets a `requires` on the target. For a load balancer whose target cannot be read from the state, it writes neither. Make the service depend on the entry role in addition to the flow to that load balancer (`requires: [UserIn, LbAlbEntry]`). If it depends only on the flow, the service is judged alive even when everything behind it is down. When you `override` the load balancer, copy the generated `requires` and `fulfils` too ("Entry and forwarding targets" in `docs/terraform.md`).
 - When the state changes, rewrite `generated.infra` with the same command. The hand edits are in `intent.infra`, so they remain. Then run `infracle check model/intent.infra` and `infracle drift model/intent.infra -` (state on standard input). If an `override` has gone stale, `drift` reports it at the position in `intent.infra`.

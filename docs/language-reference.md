@@ -213,7 +213,7 @@ delete meetsRto(Checkout, LoseApps)
 - `delete X` removes declaration `X` (any `const`, including a `Property`) of the base model. `delete <check>` removes the base model's check call by token match, ignoring whitespace and comments. If two or more identical checks exist, all are removed.
 - Every other `const` and check is added after the base model. The base model's `module`, `import`, and `interface` are also inherited.
 - `override` and `delete` are reserved words only at the start of a statement. A field name may be `delete`.
-- Both the variant and its base are single-file models. A member of a directory that has a `MODEL` that writes `extends` is `InvalidClause`.
+- Both the variant and its base are single-file models. If a member of a directory that has a `MODEL` writes `extends`, that is `InvalidClause`.
 
 | Error | Diagnostic | Position |
 |---|---|---|
@@ -333,7 +333,7 @@ A check is a function call of the form `name(A, B)`. A chain method `.method(...
 | `meetsRpo` | `(Service, Scenario)` | Assertion that the time span of data lost in the scenario is within `rpo`. `InvalidClause` if the service has no `rpo`. If no role with `replication` is reachable through hard dependencies of the service, it is `not decided` (`NoDataRole`). The computation is in [rpo.md](./rpo.md) |
 | `resistsCompromise` | `(Component or Role, n)` | Assertion that an attacker cannot connect to the target even after taking over n or fewer parts. For a role, reaching any one member counts. `n` is an integer, 0 or more. `compromise` and `verify` decide it. The computation is in [compromise.md](./compromise.md#computation) |
 
-A name with no predicate is `UnknownPredicate`, and the message lists the available checks. Writing the old relation predicates `within`, `placed`, `fulfils`, `requires`, `fails`, `destroys`, `corrupts`, and `backsUp` in predicate form gets the same error. Write relations in declaration fields.
+A predicate name that does not exist is `UnknownPredicate`, and the message lists the available checks. Writing the old relation predicates `within`, `placed`, `fulfils`, `requires`, `fails`, `destroys`, `corrupts`, and `backsUp` in predicate form gets the same error. Write relations in declaration fields.
 
 ### Chain methods
 
@@ -543,7 +543,7 @@ A diagnostic has the form `path:line:col: severity[Code]: message`. If there is 
 
 `DriftMissing`, `DriftMismatch`, `DriftKind`, and `DriftUnmodeled` are emitted only by `infracle drift`, not by `check` or `verify`. Their meaning is in [terraform.md](./terraform.md#drift-check).
 
-`VacuousScenario` is decided on the structure that includes soft dependencies, regardless of basis. As in `survives`, every member of a `corrupts` role counts as a stopped event. It is not decided when errors exist.
+`VacuousScenario` is decided on the structure that includes soft dependencies, regardless of basis. As in `survives`, every member of a `corrupts` role counts as a stopped event. It is not evaluated when errors exist.
 
 ## `// expect` header
 

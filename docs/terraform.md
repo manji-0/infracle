@@ -275,6 +275,7 @@ The key is chosen only from the networks on the side the target can deliver to. 
 | Peering (peer VPC is in the state) | The peer VPC or one of its subnets whose `cidr_block` equals the destination exactly. If there is not exactly one, the route stays in a `// note:` and is not modeled. A destination that points at only part of a VPC is not modeled either |
 | Peering (peer VPC is not in the state) | The network of the peer VPC. Peering delivers only inside the peer VPC, so any destination is in the peer VPC |
 | Transit Gateway | Among the other VPCs and subnets attached to the same Transit Gateway, the one whose `cidr_block` equals the destination exactly. If there is not exactly one, the route stays in a `// note:` and is not modeled |
+
 **When the same key appears twice:** If a peering whose peer VPC is not in the state has two destinations, both become the key of the peer VPC. If the hops are the same, they merge into one. If the hops differ, the generator cannot decide which is right, so it models neither and leaves a `// note:`.
 
 **Hops**
@@ -295,7 +296,7 @@ The key is chosen only from the networks on the side the target can deliver to. 
 
 - **Transit Gateway:** `TransitGatewayMultiAz` (SLA 99.99%) if every VPC attachment has subnets in two or more zones. Otherwise `TransitGateway` (99.9%).
 - **Peering:** There is no built-in type, so it is `Link` with `type: "peering"`. AWS publishes no SLA for peering. A `Link` is a basic event whether or not it has numbers. So a flow through a peering is `not decided` on both bases until the user writes an `estimate` or the like. This is intended, so that no unfounded number is invented.
-- **SLA of redundant setups:** No syntax is added for the SLA (99.9% or 99.99%) of a setup that uses two or more Direct Connect lines. Generation writes one `DirectConnect` per line (95% of the SLA of a single line), and the cut sets and the exact calculation derive the redundancy from the structure. Applying a contractual number to the whole setup would hide the shared failure of two lines at the same location.
+- **SLA of redundant setups:** No syntax is added for the SLA (99.9% or 99.99%) of a setup that uses two or more Direct Connect lines. Generation writes one `DirectConnect` per line (the single-line SLA of 95%), and the cut sets and the exact calculation derive the redundancy from the structure. Applying a contractual number to the whole setup would hide the shared failure of two lines at the same location.
 
 ### What is not modeled
 
@@ -407,7 +408,7 @@ This document left some points open, or the prototype differed on them. The T2 i
 **Drift check**
 
 - The hop rule: the model has every proven hop, and the model's other hops are only ones generation allows to be added. Allowed additions are the BGP connections and dedicated lines of the same VPN gateway. The key `default` has nothing allowed to add, as in T1.
-- The route keys compared are the state's keys, `default`, and the model's keys. At first the implementation did not compare keys only the model had, and said no drift even when the routes from the state to a VPN gateway, a peering, or a Transit Gateway were deleted. I found this in a check after the merge and fixed it, and added tests that delete three kinds of routes, and a test for the propagation exception.
+- The route keys compared are the state's keys, `default`, and the model's keys. At first the implementation did not compare keys only the model had, and said no drift even when routes to a VPN gateway, a peering, or a Transit Gateway were deleted from the state. I found this in a check after the merge and fixed it, and added tests that delete three kinds of routes, and a test for the propagation exception.
 - A destination network declaration without `terraform` is not compared by itself, because it has no address. It joins a state destination only when `cidr` and `partOf` match as a route key.
 - The `in` of Direct Connect is compared by the label of the location `Domain` (a domain without `level`). The `in` of other kinds of declaration is still only region and zone.
 - A drift in whether a Transit Gateway extends `TransitGatewayMultiAz` is `DriftKind`. The table did not decide the diagnostic. The kind (component) is right but the choice of type differs, so I used `DriftKind`. The model holds the names of the types a declaration's type extends, so another type that extends `TransitGatewayMultiAz` counts as the same.
@@ -425,6 +426,7 @@ This document left some points open, or the prototype differed on them. The T2 i
 
 <!-- constrained-by #mapping-table-t1-aws -->
 <!-- constrained-by ./network.md#how-routes-are-chosen -->
+
 T3 adds Google Cloud resources (`google_*`) to what generation covers. The scope is the same as T1: networks, subnets, NAT, instances, load balancers, and databases. The criterion is also the same as T1 and T2: **write only what a state ID can prove.**
 
 GCP networking differs from AWS in three ways. Most T3 rules come from these differences.
@@ -512,7 +514,7 @@ If a NAT serves a subnet but the network has no default route to the internet, a
 
 **Instances with an external IP.** `Internet` is added to the instance's `attaches`. The instance's outbound traffic does not go through the NAT. The subnet's `routes` serve the instances without an external IP, and an instance with an external IP exits to `Internet` directly from its own `attaches`. If the interface's network has no default route to the internet, the instance does not attach to `Internet` and a `// note:` remains.
 
-This form tells apart a subnet that mixes instances with and without an external IP. The direct path and the NAT path are not made an OR in the subnet's route. An OR would take the NAT out of the single points of failure for an instance that can use only the NAT.
+Even when a subnet mixes instances with and without an external IP, this form tells them apart. The direct path and the NAT path are not made an OR in the subnet's route. An OR would take the NAT out of the single points of failure for an instance that can use only the NAT.
 
 The path from an instance with an external IP to `Internet` is `Internet` alone, and the minimal cut set is empty. A region or zone failure is expressed by the instance's own `in`, not by the flow, because a flow does not include its endpoints ([network.md](./network.md#when-a-path-is-up)). A service that `requires` the instance counts both.
 
@@ -553,6 +555,7 @@ It compares the same fields as T1: `in`, `partOf`, `attaches`, `routes`, the set
 - **A drift in type choice is `DriftKind`.** The treatment of the Multi-AZ Transit Gateway in T2 extends to three pairs: instances (`GceInstance`, `GceMemoryOptimizedInstance`), load balancers (`CloudLoadBalancing`, `CloudLoadBalancingStandardTier`), and Cloud SQL HA (`CloudSqlEnterpriseHa`, `CloudSqlEnterprisePlusHa`). A declaration is right if its type extends the type the state selects and does not extend the other type of the pair.
 - **`scope`, `switchover`, `replication`, and `mode` are not compared.** `scope` is decided by the type and the kind of forwarding rule, and the other three are values the user may rewrite.
 - Rewrite the state of the [prototype](../prototype/terraform/gcp_import.py) as follows and check the diagnostics.
+
 | State rewrite | Diagnostic |
 |---|---|
 | Delete `google_compute_instance.bastion` | One `DriftMissing` |
@@ -688,7 +691,7 @@ const Shop: Service = { label: "shop", slo: 99.95, requires: [UserIn, GlobalForw
 ## Stages
 
 1. **T1 (implemented):** The mapping table above, `import terraform`, `drift`, the `terraform` field, and string escapes.
-2. **T2 hybrid connections and VPC-to-VPC (implemented):** [The section above](#t2-hybrid-connections-and-vpc-to-vpc). VPN gateway, Site-to-Site VPN, Direct Connect, VPC peering, Transit Gateway, the rule that maps a destination CIDR to a network, and the `cidr` field. A VPN that ends at a Transit Gateway, dedicated lines, and the Transit Gateway's own route tables come after T2.
+2. **T2 hybrid connections and VPC-to-VPC (implemented):** [The section above](#t2-hybrid-connections-and-vpc-to-vpc). VPN gateway, Site-to-Site VPN, Direct Connect, VPC peering, Transit Gateway, the rule that maps a destination CIDR to a network, and the `cidr` field. VPNs and dedicated lines that end at a Transit Gateway, and the Transit Gateway's own route tables, come after T2.
 3. **T3 GCP (implemented):** [The section above](#t3-gcp). VPC network, subnet, Cloud NAT, instance, backend service, load balancer, Cloud SQL.
 4. **Entry and forwarding targets (P21, implemented):** [The section above](#entry-and-forwarding-targets). `requires` and the entry role for load balancers and forwarding rules. It applies on top of any of T1 to T3.
 5. **T3b GCP hybrid connections:** HA VPN, Classic VPN, Cloud Interconnect, VPC network peering, BGP of Cloud Router.

@@ -88,7 +88,7 @@ An ASG, MIG, ECS, EKS node group, or serverless NEG becomes a role with no membe
 
 ### 4. Diagrams
 
-- **A flow no service requires:** It is drawn as something to protect, so the zone or region turns red with `SPOF`. This looks wrong when a check that survives losing the zone is `met`. It happened in 5 configurations. It follows the rule in [diagram.md](../../../docs/diagram.md#architecture-view) but misleads.
+- **A flow no service requires:** It is drawn as something to protect, so the zone or region turns red with `SPOF`. It looks like a single point of failure even though the check that the service survives losing the zone is `met`. It happened in 5 configurations. It follows the rule in [diagram.md](../../../docs/diagram.md#architecture-view) but misleads.
 - **Frames with no content:** They are drawn as labels with no lines and overlap neighboring parts. The IGW looked as if it were in zone 1c, and the bucket as if it were in zone 1a.
 - **Line reduction:** Transitive reduction removes a dependency that reaches its target through the line of another flow. The line from app 1a to the DB primary disappeared.
 - **Message flow:** No view draws `senders` and `deliversTo` of queues and topics.

@@ -80,26 +80,26 @@ The path of a flow `from → to` starts at the `from` network. It looks up the r
 3. **Collect candidates.** For the current network `N` and the end network `D`, collect these candidates.
    - **Local route:** If some network is an ancestor of (or equal to) both `N` and `D` (following `partOf`), take the deepest one, `P`. It is a candidate. The path goes through `P` and reaches `D` directly. Subnets in the same VPC reach each other this way.
    - **Explicit route:** If a key in the `routes` of `N` is an ancestor of (or equal to) `D`, it is a candidate. The key `default` matches any destination.
-4. **Pick the deepest key.** Among candidates, pick the one whose key network is deepest in the `partOf` tree. `default` has depth 0. This is the same idea as longest-prefix-match routing. If there are no candidates, this road does not reach.
+4. **Pick the deepest key.** Among candidates, pick the one whose key network is deepest in the `partOf` tree. `default` has depth 0. This is the same idea as longest-prefix-match routing. If there are no candidates, this path does not reach.
 5. **Follow the hops.** Move to the next network for each hop of the chosen route.
    - If the hop is a component, move to all of its `attaches` except the network we came from.
    - If the hop is a link, move to its opposite end. An end of the link must be `N` or an ancestor of `N`. A dedicated line attached to a VPC can be used from that VPC's subnets.
    - For a local route, move to `D`.
-6. **Never return to a network already passed.** A path is a road that visits each network at most once (a simple path).
+6. **Never return to a network already passed.** A path is a path that visits each network at most once (a simple path).
 
-When there are several hops, the flow reaches if any one road reaches. This is the monotonicity in [Policy](#policy). Partial outages, in which equal-cost multipath (ECMP) leaves some roads cut midway, are not expressed.
+When there are several hops, the flow reaches if any one path reaches. This is the monotonicity in [Policy](#policy). Partial outages, in which equal-cost multipath (ECMP) leaves some paths cut midway, are not expressed.
 
 ### When a path is up
 
-A single road is up when all of the following are up.
+A single path is up when all of the following are up.
 
-- Every network the road passes through, including the start and end networks. A network is up when its own basic event (if any), its `in` domains, and its `partOf` parents are all up.
+- Every network the path passes through, including the start and end networks. A network is up when its own basic event (if any), its `in` domains, and its `partOf` parents are all up.
 - The common ancestor `P` used by a local route.
-- Every hop on the road. A component hop is up under the existing rule for components: itself, its `in` domains, and the roles and flows it hard-depends on. A link is up when itself and its `in` domains are up.
+- Every hop on the path. A component hop is up under the existing rule for components: itself, its `in` domains, and the roles and flows it hard-depends on. A link is up when itself and its `in` domains are up.
 
 The endpoint components themselves are not included. A flow expresses the availability of the pipe, and each node expresses the availability of its endpoint. If `App1` writes `requires: [PayA]`, the availability of `App1` is its own availability AND the availability of the pipe.
 
-A flow is up when any road is up (OR over all roads). Multiplying per-road availabilities would be wrong when roads share a zone or a link. This is the same error found with shared zones (a claimed 99.99978% against a correct 99.94990%). The flow is expressed with circuit AND and `AtLeast { k: 1 }`, and the BDD computes it exactly.
+A flow is up when any path is up (OR over all paths). Multiplying per-path availabilities would be wrong when paths share a zone or a link. This is the same error found with shared zones (a claimed 99.99978% against a correct 99.94990%). The flow is expressed with circuit AND and `AtLeast { k: 1 }`, and the BDD computes it exactly.
 
 ### Example
 
@@ -117,20 +117,20 @@ const NatA: Component = { label: "NAT (1a)", type: "nat", mtbf: 4000h, mttr: 30m
 const PayA: Flow = { label: "app (1a) → 決済", from: App1, to: PayGw }
 ```
 
-- `PayA` has exactly one road: `PrivateA → NatA → PublicA → Igw → Internet`. For the destination `Internet`, `PrivateA` has no local route and no explicit route, so `default`, which is `NatA`, is chosen. No road enters `PublicA` through the VPC local route and leaves through `Igw`, because a local route is a candidate only when the destination is in the same VPC.
-- The flow from `Internet` to `App1` has no road, because the routing table of `Internet` lists only public subnets as destinations. This matches reality: the internet cannot reach a private subnet.
+- `PayA` has exactly one path: `PrivateA → NatA → PublicA → Igw → Internet`. For the destination `Internet`, `PrivateA` has no local route and no explicit route, so `default`, which is `NatA`, is chosen. No path enters `PublicA` through the VPC local route and leaves through `Igw`, because a local route is a candidate only when the destination is in the same VPC.
+- The flow from `Internet` to `App1` has no path, because the routing table of `Internet` lists only public subnets as destinations. This matches reality: the internet cannot reach a private subnet.
 - `Igw` attaches to both `Vpc` and `Internet`. From `Internet` to `PublicA`, the path enters `Vpc` at `Igw` and reaches `PublicA` by the local route.
 
 ### Diagnostics
 
 | Diagnostic | Severity | Condition |
 |---|---|---|
-| `Unreachable` | error | A flow has no road. The message lists the networks where routing ran out and the destinations, in name order |
+| `Unreachable` | error | A flow has no path. The message lists the networks where routing ran out and the destinations, in name order |
 | `NotAttached` | error | An endpoint of a flow, or a component used as a hop, has no `attaches` |
 | `LinkNotAttached` | error | A link used as a hop is attached neither to the current network nor to any of its ancestors. The position is that name in the routing table |
 | `InvalidClause` | error | A routing table key is the network itself or one of its ancestors (a local route cannot be overridden). `between` does not have exactly two names. The same name appears twice |
 | `PartOfCycle` | error | `partOf` forms a cycle |
-| `PathLimit` | error | One flow has more than 1024 roads. The message gives a lower bound on the count |
+| `PathLimit` | error | One flow has more than 1024 paths. The message gives a lower bound on the count |
 | `WrongKind` | error | A `routes` key is not a network, a hop is neither a component nor a link, and so on |
 
 A component used as a route hop and a component that is a flow endpoint do not become `OrphanComponent` even if they are not role members, because they are in use.
@@ -147,15 +147,15 @@ If a component `requires` a flow and a hop of that flow `requires` that componen
 | `avail` | Flow outages enter the service availability. After the services, it prints the availability of each flow (end to end) and of each link (alone) |
 | `cuts` | After the services, it prints the minimal cut sets of each flow |
 | `impact` | Basic events of links and networks also appear in the importance table. It reads the circuit, so no new rule is needed |
-| `paths` (new command) | Prints one line per road for each flow. It does not depend on the basis |
+| `paths` (new command) | Prints one line per path for each flow. It does not depend on the basis |
 | `survives`, `tolerates` | A flow can be the first argument. `fails` and `destroys` in a scenario can name networks and links |
 | Outage count (`maxOutages`) | It reads the circuit, so link failures count toward the outage count |
-| `meetsRto` | A flow's `T` is the minimum over roads of the road's `T` (the maximum of `T` over the road's elements). A network's `T` is the maximum of itself (`maxRepair` if failed), its `in` domains, and its parent. A link's `T` is the maximum of itself and its `in` domains |
+| `meetsRto` | A flow's `T` is the minimum over paths of the path's `T` (the maximum of `T` over the path's elements). A network's `T` is the maximum of itself (`maxRepair` if failed), its `in` domains, and its parent. A link's `T` is the maximum of itself and its `in` domains |
 | `meetsRpo` | Unchanged. A flow holds no data. The hard dependencies followed to decide `NoDataRole` do not enter flows |
 | `sla` basis | A link or network with `sla` folds into one event, like a component. Its `in` domains leave the structure function and count as hidden events of `VacuousUnderSla`. The `partOf` parent does not leave (same as `requires`) |
 | Temporal explorer | Basic events of links and networks can also fail and be repaired. A flow is a circuit gate, so property evaluation reads it as is. A link failure does not imply a partition (`Isolate`). Partitions stay events per failover member, as before |
 
-A flow's availability is built into the circuit once, and every check reads the same gate. Only `recovery`, which walks the model directly, walks the flow's roads itself. It shares the list of roads found when the circuit was built.
+A flow's availability is built into the circuit once, and every check reads the same gate. Only `recovery`, which walks the model directly, walks the flow's paths itself. It shares the list of paths found when the circuit was built.
 
 ### Output example
 
@@ -189,7 +189,7 @@ The output of the implementation (N1) is this form plus two points. Neither chan
 
 ## Values for checking against the example
 
-[The prototype](../prototype/network_proto.py) computes the same rules in two independent ways. One enumerates roads and takes the OR. The other simulates forwarding for each state of the events. The two availabilities match as rational numbers in every event state (2^13 states).
+[The prototype](../prototype/network_proto.py) computes the same rules in two independent ways. One enumerates paths and takes the OR. The other simulates forwarding for each state of the events. The two availabilities match as rational numbers in every event state (2^13 states).
 
 The numbers are: `Tokyo` (mtbf 43800h, mttr 2h), `Az1` and `Az2` (8760h, 4h), dedicated-line sites `TY2` and `OS1` (17520h, 6h), `Internet` (99.99%), `Igw` (99.999%), `NatA` and `NatB` (4000h, 30m), `Dx1` and `Dx2` (4380h, 4h).
 
@@ -199,10 +199,10 @@ The numbers are: `Tokyo` (mtbf 43800h, mttr 2h), `Az1` and `Az2` (8760h, 4h), de
 | `PayA` (App1 → PayGw) | | 99.92631% | 484401255939/484758476125 | {Az1}, {Igw}, {Internet}, {NatA}, {Tokyo} |
 | `LedgerA` (App1 → Ledger) | Both dedicated lines at `TY2`, attached to `PrivateA` | 99.91549% | 2628523438059375/2630746577271659 | {Az1}, {TY2}, {Tokyo}, {Dx1, Dx2} |
 | `LedgerA` | Split between `TY2` and `OS1`, attached to `Vpc` | 99.94964% | 7680540693806325000/7684410752210515939 | {Az1}, {Tokyo}, {Dx1, Dx2}, {Dx1, OS1}, {Dx2, TY2}, {OS1, TY2} |
-| `LedgerB` (App2 → Ledger) | Dedicated lines attached only to `PrivateA` | no road | | `Unreachable` |
-| `UserToApp1` (Internet → App1) | | no road | | `Unreachable` |
+| `LedgerB` (App2 → Ledger) | Dedicated lines attached only to `PrivateA` | no path | | `Unreachable` |
+| `UserToApp1` (Internet → App1) | | no path | | `Unreachable` |
 
-- Combining the availabilities of the two roads of `LedgerA` as independent counts site `TY2` and `Az1` twice, and gives a value 8.420e-04 higher than the correct one.
+- Combining the availabilities of the two paths of `LedgerA` as independent counts site `TY2` and `Az1` twice, and gives a value 8.420e-04 higher than the correct one.
 - Splitting the dedicated lines across two sites removes the single-event cut set of site `TY2` and replaces it with pairs. Showing this difference is the job of per-flow availability and minimal cut sets.
 - `NatB` is not in `PayA`, because outbound traffic from `App1` goes only to the NAT in zone 1a. The dependency that `shop.infra` expressed with the role `EgressA` comes out of the routing table.
 
@@ -212,7 +212,7 @@ The implementation has tests that reproduce the values in this table as rational
 
 1. **N1 Language and circuit.** The three types, `attaches`, flows in `requires`, flows in `survives` and `tolerates`, route selection, diagnostics, `avail`, `cuts`, `paths`, `meetsRto`, the `sla` basis, and the temporal explorer. Tests and samples reproduce the values in the table above. For existing samples that write no networks, the outputs of `check`, `avail`, `cuts`, `impact`, and `verify` on both bases are checked to be byte-identical to the output before the work.
 2. **N2 Built-in types.** Add link and network types to `aws` and `gcp`, such as Transit Gateway, Direct Connect, Site-to-Site VPN, Cloud Interconnect, and Cloud VPN, each with the basis of its SLA. They follow the policy in [presets.md](./presets.md). Implemented. The types included, the redundant-configuration SLAs that were not included, and the open decisions are in [presets.md](./presets.md#network-presets). Cloud Interconnect is not a type, because a single circuit has no SLA and the SLA attaches to the whole configuration.
-3. **N3 Rewrite an existing sample.** Add a version of `shop.infra` that replaces `EgressA` and `EgressB` with routing tables and flows. The old form can still be written. Implemented. The new version is `samples/metrics/shop-routed.infra`, and `shop.infra` has not changed by one character. Servers attach to the zone's private subnet, and the default route points to that zone's NAT gateway. Servers `requires` the flows `PayA` and `PayB` to the payment provider. `paths` prints a single road for `PayA`, `PrivateA -> NatA -> PublicA -> Igw -> Internet`, so the "per-zone egress" that the role used to state comes out of the routing table. The internet gateway `Igw` and the internet `Internet`, which the role version did not state, are added as basic events, and each is a single-event cut set. The 10 verdicts are the same as for `shop.infra`. The test is `crates/infracle-cli/tests/network.rs`. Besides the roads of `paths`, it checks two more things. The minimal cut sets equal those of `shop.infra` plus `{Igw}` and `{Internet}`. The availability equals the `shop.infra` value times the availabilities of the two events, as rational numbers. The entry point (load balancer) was not rewritten. Later, in [P19](./roadmap.md#p19-architecture-view), the role dependencies were rewritten in request-path order (`Ingress` depends on `AppTier`, and `AppTier` depends on `Database` and `Payment`). All hard dependencies are required, so numbers and verdicts do not change. Only the path shown in the `meetsRto` explanation gets longer.
+3. **N3 Rewrite an existing sample.** Add a version of `shop.infra` that replaces `EgressA` and `EgressB` with routing tables and flows. The old form can still be written. Implemented. The new version is `samples/metrics/shop-routed.infra`, and `shop.infra` has not changed by one character. Servers attach to the zone's private subnet, and the default route points to that zone's NAT gateway. Servers `requires` the flows `PayA` and `PayB` to the payment provider. `paths` prints a single path for `PayA`, `PrivateA -> NatA -> PublicA -> Igw -> Internet`, so the "per-zone egress" that the role used to state comes out of the routing table. The internet gateway `Igw` and the internet `Internet`, which the role version did not state, are added as basic events, and each is a single-event cut set. The 10 verdicts are the same as for `shop.infra`. The test is `crates/infracle-cli/tests/network.rs`. Besides the paths of `paths`, it checks two more things. The minimal cut sets equal those of `shop.infra` plus `{Igw}` and `{Internet}`. The availability equals the `shop.infra` value times the availabilities of the two events, as rational numbers. The entry point (load balancer) was not rewritten. Later, in [P19](./roadmap.md#p19-architecture-view), the role dependencies were rewritten in request-path order (`Ingress` depends on `AppTier`, and `AppTier` depends on `Database` and `Payment`). All hard dependencies are required, so numbers and verdicts do not change. Only the path shown in the `meetsRto` explanation gets longer.
 
 ### Points interpreted in N1
 
@@ -221,30 +221,30 @@ The implementation has tests that reproduce the values in this table as rational
 
 In implementing N1, these points were not decided by this document or were ambiguous. They were decided as follows. Each stays consistent with the document and leans to the conservative side.
 
-- **The first model in the prototype cannot be written as stated.** The prototype also gives `PrivateB` the route `OnPrem: [Dx1, Dx2]`, but the two dedicated lines attach only to `PrivateA`. In this language, the hops `Dx1` and `Dx2` in the routing table of `PrivateB` are `LinkNotAttached`, and the road search does not run. The prototype treats an unattached link as a dead end, so it counts `LedgerB` as "no road". The sample `samples/network/shop-network.infra` removes that route from `PrivateB` and does not write `LedgerB`. The case where `LedgerB` is `Unreachable` (the table row) is tested with a version where `PrivateB` has no route to the dedicated lines.
-- **The road search has a step limit.** Besides more than 1024 roads, more than 2^20 search steps is also `PathLimit`. This covers models whose routing tables branch and try countless roads that reach nowhere. The search does not enter a network that cannot reach the destination.
-- **When a named key matches, `default` is not a candidate.** A routing table picks one entry by longest match. For traffic to `Out` with `{ default: Gw, Out: Wan }`, only `Wan` is on the road, and `Gw` is not. To add a road, write `Out: [Wan, Gw]`.
-- **When both endpoints are in the same network, there is one road.** If the start and end networks are the same, the road is that one network, with no hops.
+- **The first model in the prototype cannot be written as stated.** The prototype also gives `PrivateB` the route `OnPrem: [Dx1, Dx2]`, but the two dedicated lines attach only to `PrivateA`. In this language, the hops `Dx1` and `Dx2` in the routing table of `PrivateB` are `LinkNotAttached`, and the path search does not run. The prototype treats an unattached link as a dead end, so it counts `LedgerB` as "no path". The sample `samples/network/shop-network.infra` removes that route from `PrivateB` and does not write `LedgerB`. The case where `LedgerB` is `Unreachable` (the table row) is tested with a version where `PrivateB` has no route to the dedicated lines.
+- **The path search has a step limit.** Besides more than 1024 paths, more than 2^20 search steps is also `PathLimit`. This covers models whose routing tables branch and try countless paths that reach nowhere. The search does not enter a network that cannot reach the destination.
+- **When a named key matches, `default` is not a candidate.** A routing table picks one entry by longest match. For traffic to `Out` with `{ default: Gw, Out: Wan }`, only `Wan` is on the path, and `Gw` is not. To add a path, write `Out: [Wan, Gw]`.
+- **When both endpoints are in the same network, there is one path.** If the start and end networks are the same, the path is that one network, with no hops.
 - **Writing a network without numbers in `fails` or `destroys` warns and stops nothing.** That network has no basic event, so the scenario stops nothing. The warning `VacuousScenario` points at the position of the network's name. To stop it, write the domain it sits in.
 - **`routes` can be written only in declarations.** It cannot appear in an `interface` default or constraint. Writing it there is `InvalidClause`, for the same reason relation clauses cannot be defaults.
 - **A `Link` without numbers is also a basic event.** Without numbers its availability is `not decided`. A link is assumed to fail, so it cannot be omitted as a `Network` can.
-- **A routing table or flow with an unresolved name does not produce `Unreachable`.** If there is even one name without a target, a `between` error, or a `partOf` cycle, the road search does not run. This keeps one mistake from also producing a "no road" diagnostic.
+- **A routing table or flow with an unresolved name does not produce `Unreachable`.** If there is even one name without a target, a `between` error, or a `partOf` cycle, the path search does not run. This keeps one mistake from also producing a "no path" diagnostic.
 - **`NotAttached` is reported once per component, at the first place it is used.** For a hop, that is the name in the routing table. For an endpoint, it is the position of the flow's declaration.
-- **`PartOfCycle` is reported once, from the first network in declaration order, in the form `A -> B -> A`.** The cycle is cut and the other checks continue. The road search does not run.
+- **`PartOfCycle` is reported once, from the first network in declaration order, in the form `A -> B -> A`.** The cycle is cut and the other checks continue. The path search does not run.
 - **`InvalidClause` also covers these: the same key twice in a routing table, the same hop twice in the same route, a network named `default`, and a `partOf` with two or more networks.** They extend "the same name appears twice" in the diagnostics table.
 - **`.over("level")` fails only domains of that level.** Links and networks have no level, so `tolerates(..., n).over("zone")` and the property `.over("zone")` do not fail them. The partition `.over("partition")` is also unchanged.
 - **A flow can be an argument of `up`, `down`, and `recovers`.** The kinds of state read by the temporal explorer's conditions and property forms now include networks, links, and flows. A flow is a circuit gate, so it is read directly from the state.
 - **The `impact` blast radius table has service columns only.** Rows for events also list links and networks that have numbers, but there are no per-flow columns. Use the per-flow sections of `cuts` and `survives` to see the effect on a flow.
 - **When a flow's availability is `not decided`, the exit code is 2.** This is the same as for a service, even if no service uses the flow.
-- **Roads are ordered by the pair of start and end networks, then by hop order in the routing table.** The count and set of roads do not depend on the order. The order matters for the `paths` display and for choosing among roads with the same time in the `meetsRto` path display.
+- **Paths are ordered by the pair of start and end networks, then by hop order in the routing table.** The count and set of paths do not depend on the order. The order matters for the `paths` display and for choosing among paths with the same time in the `meetsRto` path display.
 
 ## Out of scope
 
 - Ports, security groups, network ACLs, and firewall rules. Reachability is decided by routes alone.
 - CIDR and prefix length. Routing table keys are network names, and the longest match is decided by depth in the `partOf` tree.
 - Bandwidth, latency, throughput, and capacity.
-- Asymmetric return paths. The return is assumed to take the same road.
-- Route priority (BGP attributes, static route preference) and partial ECMP outages. A flow reaches if any road reaches.
+- Asymmetric return paths. The return is assumed to take the same path.
+- Route priority (BGP attributes, static route preference) and partial ECMP outages. A flow reaches if any path reaches.
 - DNS resolution. Name resolution is expressed with a role (`Resolve`), as before.
 - Partitions derived from link failures. The temporal explorer's partition stays the `Isolate` per failover member.
 - Writing a role as an endpoint (`to: Database`). Which member of a role to reach changes with the failover state, so the role's state would have to be split for each user. Write a member component as the endpoint.

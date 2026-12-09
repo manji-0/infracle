@@ -40,9 +40,9 @@ This document defines, with formulas, what each infracle command and assertion v
 
 Each node becomes a gate:
 
-- A domain is its own `Event` and an `And` of its `in` parent domain.
-- A component is its own `Event`, its `in` domain, and an `And` of its `requires` targets.
-- A role is an `AtLeast { k: needs }` or `Failover` of its members, and an `And` of its `requires` targets. A role with `mode: "failover"` becomes `Failover`. A role with `replicas: R` becomes an `AtLeast { k: u - (R - needs) }` of units. A unit is either the `And` of the members in one domain of the `spreadOver` level, or a member itself. `u` is the number of units ([replicas.md](./replicas.md#up-condition)). There is no new gate.
+- A domain is an `And` of its own `Event` and its `in` parent domain.
+- A component is an `And` of its own `Event`, its `in` domain, and its `requires` targets.
+- A role is an `And` of two parts: an `AtLeast { k: needs }` or `Failover` over its members, and its `requires` targets. A role with `mode: "failover"` becomes `Failover`. A role with `replicas: R` becomes an `AtLeast { k: u - (R - needs) }` of units. A unit is either the `And` of the members in one domain of the `spreadOver` level, or a member itself. `u` is the number of units ([replicas.md](./replicas.md#up-condition)). There is no new gate.
 - A service is an `And` of its `requires` targets.
 - Networks, links, and flows (`Flow`) are in [network paths and reachability](#network-paths-and-reachability).
 
@@ -185,7 +185,7 @@ A cut set without `e` depends only on the `hi` branch. A cut set with `e` is a c
 - Proven: `CutTree.mem_minsol`. The recursion `minsol` that extracts from a decision tree (a BDD without sharing) returns exactly the minimal sets of size at most `k`, for trees that never test the same event twice on any path. The specification is `Minimal.IsMinimal`, and it gives the same sets as `minimal_sets` (`CutTree.mem_minsol_iff_mem_minimalSets`). It does not assume `stops` is monotone. `CutTree.exists_small_iff` moves the basis of a met `tolerates` to the recursion's answer. For monotone trees, `CutTree.pred_iff_covered` does the same for how to read the result. Not proven: node sharing, memoization by (node, remaining size), that the BDD represents `stops`, and the mapping between variables and events ([Lean README](../proofs/lean/README.md#extraction-from-a-decision-tree)).
 - Comparison with Rust: `false_sets_are_the_minimal_sets_of_the_circuit` in `bdd.rs` compares the extraction result with the `minimal_sets` result on every gate of 400 random circuits (failover, `spare`, soft edges). It covers both readings, random candidates and their order, and `k` from 0 to the number of events plus 2. The predicate of `minimal_sets` is `Circuit::eval`, not the BDD. Removing the containment test makes this test fail.
 - Monotonicity bridge: `every_node_of_a_random_circuit_is_monotone` in `bdd.rs` (every gate of random circuits, both readings) and `every_bdd_node_of_every_sample_is_monotone` in `analysis.rs` (services and flows of every sample, `Core` and `Full`, both bases) check `lo ∧ hi = lo` on every node reachable from the root. This is the bridge between the Rust BDD and Lean `stops_upward_closed`.
-- Diff against the pre-change binary: `scripts/sweep-cutsets.py` compares the output and exit code of `cuts --max-cut 1` to `5` and `verify`, on both bases, over random models and all samples. The random models include `degradedBelow`, soft dependencies, contracts, and `.over(...)` and `.fullyUp()` in `tolerates`. Not proven: the name order of candidates and the mapping to event numbers.
+- Diff against the pre-change binary: `scripts/sweep-cutsets.py` compares the output and exit code of `cuts --max-cut 1` to `5` and `verify`, on both bases, over random models and all samples. The random models include `degradedBelow`, soft dependencies, contracts, and `.over(...)` and `.fullyUp()` in `tolerates`. Not proven: the correspondence between the name order of candidates and the event numbers.
 - Comparison with the temporal check: on models where every failover role can promote any running member, `recovery_without_repair_is_tolerance_on_random_models` in `crates/infracle-core/tests/cross_check.rs` checks on 400 random models that `recovers(S).over("L").faults(n)` and `tolerates(S, n).over("L")` give the same verdict.
 - The `.fullyUp()` verdict is compared row by row with a separate implementation in `prototype/infracle_proto.py` (brute-force minimal cut sets in the `with_soft` reading, which is `Mode::Full`) on `samples/degraded/degraded.infra` (`crates/infracle-cli/tests/oracle.rs`). The prototype does not use `--basis sla` for the comparison.
 - With `--basis sla`, if the injected event is collapsed into a contract, the verdict is `not decided` (`VacuousUnderSla`), inside `analysis.rs:958` `assertion`.
@@ -337,7 +337,7 @@ The correctness of this procedure relies on the standard decision procedure for 
 | Role (failover) | `max(min(T(primary), min_{standby}(T(standby) + switchover)), T(hard requires))` |
 | Service | `max(T(hard requires))`. 0 if there are no dependencies |
 | Network, link | the maximum of self (if any), the `in` domain, and the `partOf` parent |
-| Flow | per route, the maximum over elements; across routes, the minimum |
+| Flow | per path, the maximum over elements; across paths, the minimum |
 
 A dependency with a grace, `soft(X, g)`, enters the hard requires as `T(X)` if `T(X) > g`, otherwise 0 ([delayed.md](./delayed.md#checks)). This mapping is monotone in `T(X)`, so the argument of `Model.time_mono` is unchanged. However, `Recovery.lean` does not mirror this row. A node with a dependency with a grace may be running at time 0 and stop after the grace, so `T` is the time after the last stop, not the first time it is back up.
 
@@ -467,13 +467,13 @@ The loss of a corrupted role is the smallest `backupInterval(B) + d` among usabl
 <!-- derived-from ./network.md#how-routes-are-chosen -->
 <!-- derived-from ./network.md#when-a-path-is-up -->
 
-**Definition.** The path choice `choose(at, dest)` from network `at` to destination `dest` is longest match.
+**Definition.** The route choice `choose(at, dest)` from network `at` to destination `dest` is longest match.
 
 - If `at = dest`, it has arrived (`Deliver`).
-- The candidates are the local path of the deepest common ancestor `P` shared by `at` and `dest`, and the entries of `routes` of `at` whose key is `dest` or an ancestor of `dest`. The depth of `default` is 0.
+- The candidates are the local route of the deepest common ancestor `P` shared by `at` and `dest`, and the entries of `routes` of `at` whose key is `dest` or an ancestor of `dest`. The depth of `default` is 0.
 - Among the candidates, pick the one whose key is deepest in the `partOf` tree. With no candidate, the destination is unreachable.
 
-The routes of a flow `from → to` are all simple paths that follow `choose` from the source network and never pass through the same network twice. A component hop goes to every `attaches` except the network it came from. A link hop goes to the opposite end.
+The paths of a flow `from → to` are all the simple paths that follow `choose` from the source network and never pass through the same network twice. A component hop goes to every `attaches` except the network it came from. A link hop goes to the opposite end.
 
 The gate of a flow has this form:
 
@@ -481,18 +481,18 @@ The gate of a flow has this form:
 up(flow, F) = ∨_{path π} ∧_{x ∈ elements(π)} up(x, F)
 ```
 
-`elements(π)` are the networks the route passes through, the ancestor `P` of the local path, and the components and links of the hops. The endpoint components themselves are not included. The gate of a network is an `And` of its own event (if any), its `in` domain, and its `partOf` parent. The gate of a link is an `And` of its own event and its `in` domain.
+`elements(π)` are the networks the path passes through, the ancestor `P` of the local route, and the components and links of the hops. The endpoint components themselves are not included. The gate of a network is an `And` of its own event (if any), its `in` domain, and its `partOf` parent. The gate of a link is an `And` of its own event and its `in` domain.
 
-**Procedure and the properties it relies on.** The route search runs once at the end of name resolution and is stored in the model. The circuit, RTO, and `paths` read only those routes.
+**Procedure and the properties it relies on.** The path search runs once at the end of name resolution, and the paths are stored in the model. The circuit, RTO, and `paths` read only those paths.
 
 - Before the search, compute backward which networks can reach the destination in the `choose` graph, and do not enter networks that cannot (`aim`).
-- If routes exceed 1024 or the search exceeds `2^20` steps, the error is `PathLimit`. If there are no routes, the error is `Unreachable`.
-- Routes are joined by OR, so a zone or link shared by routes is counted once as one event. The availability of a flow is computed exactly with the BDD.
+- If paths exceed 1024 or the search exceeds `2^20` steps, the error is `PathLimit`. If there are no paths, the error is `Unreachable`.
+- Paths are joined by OR, so a zone or link shared by paths is counted once as one event. The availability of a flow is computed exactly with the BDD.
 
 **Implementation.**
 
-- Path choice: `network.rs:55` `choose`. Hop targets: `network.rs:86` `next_networks`
-- Route search: `network.rs:128` `find_paths`, `network.rs:185` `Walker::aim`, `network.rs:257` `Walker::walk`
+- Route choice: `network.rs:55` `choose`. Hop targets: `network.rs:86` `next_networks`
+- Path search: `network.rs:128` `find_paths`, `network.rs:185` `Walker::aim`, `network.rs:257` `Walker::walk`
 - Limits and diagnostics: `network.rs:316` `finish`. Limits: `network.rs:13` `PATH_LIMIT` and `network.rs:18` `WALK_LIMIT`
 - Gates: inside `circuit.rs:493` `at` (network), inside `circuit.rs:493` `at` (link), inside `circuit.rs:493` `at` (flow)
 - Function that computes reachability only: `network.rs:155` `reaching` (used by compromise resistance)
@@ -576,7 +576,7 @@ That the enumeration returns exactly the minimal sets follows the same argument 
 
 <!-- derived-from ./cli-reference.md#drift -->
 
-`infracle drift` outputs no verdict. It compares a declaration with `terraform` entries to the resources in the state, and outputs `DriftMissing`, `DriftMismatch`, `DriftKind`, and `DriftUnmodeled` per entry. It does not read numbers. The meaning is "the relations the declaration writes (`in`, `partOf`, `attaches`, `between`, the paths the state shows, and the firewalls and forwarding targets if `resistsCompromise` is present) match the declaration built from the state". The implementation is `terraform/drift.rs:923` `drift`. The checks are CLI tests (four that start with `terraform`, such as `crates/infracle-cli/tests/terraform.rs`). There is no proof.
+`infracle drift` outputs no verdict. It compares a declaration with `terraform` entries to the resources in the state, and outputs `DriftMissing`, `DriftMismatch`, `DriftKind`, and `DriftUnmodeled` per entry. It does not read numbers. The meaning is "the relations the declaration writes (`in`, `partOf`, `attaches`, `between`, the routes the state shows, and the firewalls and forwarding targets if `resistsCompromise` is present) match the declaration built from the state". The implementation is `terraform/drift.rs:923` `drift`. The checks are CLI tests (four that start with `terraform`, such as `crates/infracle-cli/tests/terraform.rs`). There is no proof.
 
 ## Discrepancies
 
@@ -591,7 +591,7 @@ These are discrepancies found while writing this document, by comparing the impl
    - A transition where `P` breaks while `S` is failed is also counted in the structural term, so it is counted twice.
    - This example reports too many outages, so the `maxOutages` verdict errs on the strict side. However, `F_sw` counts only events that stop the primary alone. It does not count switchovers where a set of events stops the primary. So it is neither an upper nor a lower bound. The same holds for `U_sw` (SLO verdict), which uses the same `1 / mtbf`.
    - With the FO prototype (`prototype/outage_proto.py`), a model that reports too few was built. The primary depends on a 1-of-2 role. Before FO it gave 1.00 per year, the transition frequency is 44.54 per year, and the simulation gives 44.70 per year.
-2. **There was a model where `meetsRto` returned no answer (fixed in FB).** The explanation path is now followed in the same context as `solve`. What follows is the record from before the fix. On the model in the [roadmap](./roadmap.md#check-of-the-premise), `infracle verify` in the debug build at `fcfc5a3` did not finish in 5 seconds. The values of `T` were fine. The explanation path in `Solver::path` did not terminate.
+2. **There was a model where `meetsRto` returned no answer (fixed in FB).** The explanation path is now followed in the same context as `solve`. What follows is the record from before the fix. On the model in the [roadmap](./roadmap.md#check-of-the-premise), `infracle verify` in the debug build at `fcfc5a3` did not finish in 5 seconds. What did not terminate was not the computation of `T` but the explanation path in `Solver::path`.
 3. **`survives` and `meetsRto` disagree when `destroys` hits a primary with `replication: "none"` (known).** `survives` does not stop the standby, but `meetsRto` makes the standby wait for restoration too. See [metrics.md](./metrics.md#points-interpreted-in-p11).
 4. **`meetsRpo` and `meetsRto` can choose different backups (known).** Loss chooses the backup with the smallest `backupInterval`, and recovery chooses the one that restores fastest. Both cannot always be met at once. See [corruption.md](./corruption.md#computing-the-recovery-time).
 5. **(Resolved in F2) Saying that the cut set enumeration relies on upward closure is too strong.** F2 proved that the enumeration returns exactly the minimal sets without monotonicity, and the README was corrected. The original finding: the [Lean README](../proofs/lean/README.md#use-in-minimal-cut-set-enumeration) said the enumeration relies on `stops_upward_closed`. In an enumeration by size, skipping combinations that contain a found set returns exactly the minimal sets without monotonicity. Monotonicity is needed for the other reading, that the list of minimal cut sets represents all stopping sets ([cut sets and tolerates](#cut-sets-and-tolerates)).

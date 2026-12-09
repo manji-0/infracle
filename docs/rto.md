@@ -76,7 +76,7 @@ When `destroys` loses data, repair alone does not bring the role back, because t
 | Every data-holding member was lost | The larger of the `T` in the table above and the restore time of `R`. The same time applies to every member of `R` |
 
 - If some member keeps its data, the service need not stop. It can promote that member or wait for its repair. The time to rebuild a replica on a lost member does not count toward service recovery.
-- A `replicas` role (ring) does not wait for a restore even after losing data. A member's `T` is as in the table above, because flushed data is read from the backup location and the ring runs with no lost writes ([replicas.md](./replicas.md#data-loss)). A corrupted ring waits, like any other role.
+- A `replicas` role (ring) does not wait for a restore even after losing data. A member's `T` is as in the table above, because flushed data is read from the backup location and the ring runs without the writes it lost ([replicas.md](./replicas.md#data-loss)). A corrupted ring waits, like any other role.
 - The restore time of `R` is the minimum over the `backsUp` components `B` that were not lost of `T(B) + maxRestore(B)`. It adds the two because the restore can start only after `B` is up.
 - With no backup that was not lost, the restore time is never (`never`).
 - A backup without `maxRestore` makes its restore an event without a bound. In the [verdict](#verdict) below, it counts like an event without `maxRepair`: `T_bound` treats it as never recovering, and `T_free` treats it as time 0.
@@ -116,11 +116,11 @@ Even with events that have no bound, a verdict is sometimes possible. The recove
 | `T_free > rto` | unmet. If bounded events take their full bound, the target is missed even when unbounded events are fixed at once. This means the target cannot be guaranteed. If bounded events are fixed sooner, it might still be met |
 | otherwise | `not decided`. The reason is `RepairUnbounded`, which names the events to wait for |
 
-A backup without `maxRestore` enters the same table as an unbounded event. `RepairUnbounded` lists the backup's component name in name order, alongside the failed events. If the failed event and the backup are the same component, it counts as one event, and both repair and restore are taken as unbounded.
+A backup without `maxRestore` enters the same table as an unbounded event. `RepairUnbounded` lists the backup's component name together with the failed events, all in name order. If the failed event and the backup are the same component, it counts as one event, and both repair and restore are taken as unbounded.
 
 A failover role without `switchover` is already a `SwitchoverMissing` error, so it does not occur here.
 
-When recovery is by restore, the output is `by restore of ロール from バックアップ`.
+When recovery is by restore, the output is `by restore of <role> from <backup>`.
 
 ```text
 meetsRto(Checkout, LoseDbs): met  (recovers at 10m by restore of Database from Snap via Database; objective 15m)

@@ -326,7 +326,7 @@ Only `enter` reads `allowed`. `moves` and `hit` do not. This shape is itself the
 | `Game.minimal_owned_in_closure_all` | Every component of a minimal compromise set (`MinimalBreak`) appears as `Owned` somewhere in the closure with everything allowed |
 | `Game.breaksIdx_upClosed` | For a candidate list `cand`, the predicate on an index set `S`, "if the components of `S` may be taken over, the target is reached", is upward closed |
 
-The proof of `minimal_owned_in_closure_all` is as follows. Suppose a component `c` of a minimal set `A` does not appear as `Owned` anywhere in the closure with everything allowed. By monotonicity, the positions reachable with `A` are also reachable with everything allowed. So the route reachable with `A` does not enter `Owned(c)`. Removing `c` from `A` reaches the same positions along the same route and reaches the target. This contradicts the minimality of `A`.
+The proof of `minimal_owned_in_closure_all` is as follows. Suppose a component `c` of a minimal set `A` does not appear as `Owned` anywhere in the closure with everything allowed. By monotonicity, the positions reachable with `A` are also reachable with everything allowed. So no path taken with `A` enters `Owned(c)`. Removing `c` from `A` reaches the same positions along the same paths and reaches the target. This contradicts the minimality of `A`.
 
 `breaksIdx_upClosed` shows that the predicate `compromise.rs` passes to `minimal_sets` is upward closed. So `Minimal.pred_iff_covered` applies as it is.
 
@@ -389,7 +389,7 @@ It was checked that writing a wrong expected value fails the build.
 | `Gate.service` | `Node::Service` (239) | The maximum of the hard `requires` |
 | `Gate.network` | `Node::Network` (243) | The maximum of itself (if it has an event), the domain, and `partOf` |
 | `Gate.link` | `Node::Link` (256) | The maximum of itself and the domain |
-| `Gate.flow` | `flow` (317) | The minimum over routes of the maximum per route |
+| `Gate.flow` | `flow` (317) | The minimum over paths of the maximum per path |
 | `Gate.zero` | `Node::Scenario`, `Node::Firewall` | 0 |
 | `Model.restoration` | `restoration` (280) | `min(T(b) + restore(b))` over usable backups. `never` if the role is under computation (`active`) |
 | `Model.solve`, `Model.time` | `Solver::solve` (188) | A recursion with the set `A` of roles under computation and the remaining number of steps (fuel) |
@@ -418,7 +418,7 @@ Monotonicity is not troubled by the cut "a restoration that waits for itself is 
 
 `Spec` expresses, per input, the ones with a bound (`some v`: `maxRepair` of a failed event, 0 for an event that has not failed, `maxRestore` of a backup) and the ones without (`none`). `Spec.Admits x` means a bounded input equals `v` and an unbounded input is arbitrary. It covers both the case where `judge` uses the same value for the repair and restoration of one backup and the case where it uses different values.
 
-The structure function `Net.up` of `Net.time_le_iff_up` is a definition inside this Lean file. It is not `Circuit.sf` of `Infracle/Structure.lean` itself. Each row can be read as a `Mode.core` gate (an `and` of inputs, an `atLeast k` for a k-of-n role, and for a flow an `or` of per-route `and`s). This reading is prose, not a theorem.
+The structure function `Net.up` of `Net.time_le_iff_up` is a definition inside this Lean file. It is not `Circuit.sf` of `Infracle/Structure.lean` itself. Each row can be read as a `Mode.core` gate (an `and` of inputs, an `atLeast k` for a k-of-n role, and for a flow an `or` of per-path `and`s). This reading is prose, not a theorem.
 
 As an example, `decide +kernel` checks a handwritten model in which a backup `requires` its own role (handwritten model 0 of the pre-work check): the cut returns `never`, and restoration comes from the other backup. It was checked that changing the expected value fails the build.
 
@@ -444,4 +444,4 @@ Rust times are rational numbers at least 0. The numbers that appear in one model
 - `free ≤ T ≤ bound` holds for random values of the unbounded inputs. The time of met equals `bound`, and the time of unmet equals `free`. If met, every value is at most the objective, and if unmet, every value exceeds the objective.
 - `T(A) ≤ T(A')` for the sets made never with `A ⊆ A'`.
 
-The generator added networks, links, and flows that the pre-work check did not try (a subnet with `partOf`, a network with `estimate` and `maxRepair`, and a flow with 1 to 3 routes that a service, role, or component `requires`). So the test fails if the generator misses cases, it checks that the main counts (models where a flow reaches a service, cases where the cut happened, roles that lost data, and the numbers of met, unmet, and waiting) are non-zero.
+The generator added networks, links, and flows that the pre-work check did not try (a subnet with `partOf`, a network with `estimate` and `maxRepair`, and a flow with 1 to 3 paths that a service, role, or component `requires`). It checks that the main counts (models where a flow reaches a service, cases where the cut happened, roles that lost data, and the numbers of met, unmet, and waiting) are non-zero, so that the test fails if the generator misses cases.

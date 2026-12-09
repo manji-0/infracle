@@ -29,7 +29,7 @@ A state is a tuple of three parts.
 
 While a partition event `Isolate:m` is failed, member `m` keeps running but the monitor cannot see it. A member is "visible" when it is up and its partition event is not failed.
 
-Node availability is evaluated with the same `Circuit` as the static checks. The basis is `estimate` and dependencies are hard only, fixed regardless of `--basis`. The `sla` basis folds a role that has a contract into one basic event and has no `Gate::Failover`. The only difference is how `Gate::Failover` is read. The static checks make it true when `needs` or more members are up. The explorer makes it true when the role is `serving`, the active member is up, and the `requires` targets are up.
+Node availability is evaluated with the same `Circuit` as the static checks. The basis is `estimate` and dependencies are hard only, fixed regardless of `--basis`, because the `sla` basis folds a role that has a contract into one basic event and has no `Gate::Failover`. The only difference is how `Gate::Failover` is read. The static checks make it true when `needs` or more members are up. The explorer makes it true when the role is `serving`, the active member is up, and the `requires` targets are up.
 
 ### Actions
 
@@ -89,7 +89,7 @@ const CheckoutSelfHeals: Property = { label: "1 ゾーンの障害は修理な�
 The explorer builds the graph of reachable states from the initial state, breadth first. It builds the graph per property, because the failure budget and `.over` change the states.
 
 - For safety, it looks for a reachable state that breaks the condition. The counterexample is the shortest path, found by following breadth-first parents.
-- Liveness is decided by the same procedure as rdra-ish. Take the subgraph `N` of states where the goal is false, and compute its strongly connected components. These are the fair terminals. One is a state in which no weakly fair action is enabled. The other is a component in which, for every weakly fair action, either an edge of that action lies inside the component or a state where that action is disabled lies inside it. If some state in `N` from which a fair terminal can be reached backward has a true trigger, that is a counterexample.
+- Liveness is decided by the same procedure as rdra-ish. Take the subgraph `N` of states where the goal is false, and compute its strongly connected components. Two kinds of fair terminal count. One is a state in which no weakly fair action is enabled. The other is a component in which, for every weakly fair action, either an edge of that action lies inside the component or a state where that action is disabled lies inside it. Search backward within `N` from the fair terminals. If a state reached this way has a true trigger, that is a counterexample.
 - A liveness counterexample path is printed as a prefix, a bridge, and a loop. Before printing, it is replayed with `moves` to check that it breaks the formula and that the loop is fair. A counterexample that fails this check is treated as a tool bug and never becomes a verdict.
 - For a graph that reaches the state limit `--state-cap`, the explorer gives a verdict if a counterexample exists, and `not decided` if not. It cuts the search when a new state would exceed the limit by one, so a graph that ends with exactly the limit's count is complete. For liveness on a cut graph, a state whose actions were not all recorded counts neither as a fair terminal nor as part of a fair component. So a counterexample that is found is genuine.
 

@@ -69,7 +69,7 @@ When you pass a library file to a command, it resolves that library and prints d
 
 ## How to check
 
-- **Existing output:** the 936 output files recorded before the work (`scripts/snap.sh`) do not change by one byte. Files grow only by the new samples.
+- **Existing output:** the 936 output files recorded before the work (`scripts/snap.sh`) do not change by one byte. The number of files grows only by the new samples.
 - **Equivalence:** a model that imports from a library and a model that writes the same `interface` directly give the same output for `check`, `avail`, `cuts`, `impact`, and `verify`, except for paths, lines, and columns. This is the same shape as the P6 expansion equivalence.
 - **Error examples:** a missing file, an absolute path, a file that is not a library, a name that is not exported, a cycle, the same name from different libraries, and a `const` inside a library. Each gives its defined diagnostic and does not crash. Importing the same library by two paths gives no diagnostic, and this is checked too.
 - **Prototype:** the prototype (`prototype/infracle_proto.py`) does not read models with `interface`. So the new samples stay out of the numeric comparison with the prototype, and the equivalence test covers them.
