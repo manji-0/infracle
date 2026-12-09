@@ -915,6 +915,56 @@ impl ModelView<'_> {
     }
 }
 
+/// Whether `drift` reads the field `field` of a declaration of `kind` to build a [`View`]: the
+/// fields [`ModelView`] reads, by the name a file writes them with, and the `terraform` address
+/// that makes a declaration one `drift` follows. An `override X { ... }` that writes one of them
+/// is where a difference with the state is reported ([`location`]).
+///
+/// Keep this in step with [`ModelView`]. Left out on purpose: `label`, `cidr` and `address`,
+/// which are read only as the key of a declaration with no `terraform`, and such a declaration
+/// is never one `drift` reports; and a component's `requires`, read only for a role's. A
+/// component's `fulfils` is here: it makes the members of a role, whose view reads them.
+pub(crate) fn compared(kind: Kind, field: &str, security: bool) -> bool {
+    let fields: &[&str] = match kind {
+        Kind::Network => &["in", "partOf", "routes"],
+        Kind::Link => &["in", "between"],
+        Kind::Component => &["in", "attaches", "fulfils"],
+        Kind::Role => &["needs", "requires"],
+        Kind::Firewall | Kind::Domain => &[],
+    };
+    // Read only for a model with a `resistsCompromise`.
+    let secured: &[&str] = match kind {
+        Kind::Component => &[
+            "guardedBy",
+            "forwardsTo",
+            "keepsSource",
+            "passthrough",
+            "senders",
+            "sendersAll",
+            "deliversTo",
+        ],
+        Kind::Firewall => &["allows", "allowsAll"],
+        _ => &[],
+    };
+    field == "terraform" || fields.contains(&field) || (security && secured.contains(&field))
+}
+
+/// Where a difference of the declaration whose name is at `span` is reported: at the last
+/// `override X { ... }` of it that writes a field `drift` compares, the variant's to fix, or else
+/// at the declaration (docs/variants.md, Drift).
+fn location(model: &Model, span: Span, kind: Kind, security: bool) -> Span {
+    model
+        .field_overrides
+        .get(&span)
+        .and_then(|overrides| {
+            overrides
+                .iter()
+                .rev()
+                .find(|o| o.fields.iter().any(|f| compared(kind, f, security)))
+        })
+        .map_or(span, |o| o.at)
+}
+
 /// One declaration of the model that writes a `terraform` address.
 struct Tracked {
     kind: Kind,
@@ -926,7 +976,7 @@ struct Tracked {
     view: View,
 }
 
-fn tracked(model: &Model) -> Vec<Tracked> {
+fn tracked(model: &Model, security: bool) -> Vec<Tracked> {
     let internet = model
         .networks
         .iter()
@@ -939,8 +989,7 @@ fn tracked(model: &Model) -> Vec<Tracked> {
             out.push(Tracked {
                 kind,
                 name: name.to_string(),
-                // A declaration some `override X { ... }` changed fields of is the variant's to fix.
-                span: model.patched.get(&span).copied().unwrap_or(span),
+                span: location(model, span, kind, security),
                 address: Address::new(&t.address),
                 types: t.types.clone(),
                 view,
@@ -1024,7 +1073,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
     let security = !model.compromise.is_empty();
     let compared = |d: &&Decl| security || d.ty != Ty::Firewall;
     let in_state: BTreeSet<&Address> = state.resources.iter().map(|r| &r.address).collect();
-    let tracked = tracked(model);
+    let tracked = tracked(model, security);
     let missing: BTreeSet<Address> = tracked
         .iter()
         .filter(|t| !in_state.contains(&t.address))
@@ -1181,4 +1230,76 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         }
     }
     Ok(findings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compared, Kind};
+    use crate::types::Root;
+
+    /// The fields of a kind that `drift` does not read.
+    fn not_compared(kind: Kind) -> &'static [&'static str] {
+        match kind {
+            Kind::Component => &[
+                "scope",
+                "backupInterval",
+                "maxRestore",
+                "retention",
+                "requires",
+                "backsUp",
+                "compromisable",
+                "address",
+            ],
+            Kind::Role => &[
+                "degradedBelow",
+                "replicas",
+                "spreadOver",
+                "mode",
+                "switchover",
+                "fencing",
+                "replication",
+                "maxLag",
+            ],
+            Kind::Network => &["cidr"],
+            _ => &[],
+        }
+    }
+
+    /// Every field of a kind `drift` follows is either in [`compared`] or named as one it does
+    /// not read, so a new field is not left out of [`compared`] unnoticed, and a misspelt name in
+    /// [`compared`] leaves its field in neither.
+    #[test]
+    fn every_field_is_known_to_be_compared_or_not() {
+        let figures = [
+            "label",
+            "description",
+            "type",
+            "sla",
+            "estimate",
+            "mtbf",
+            "mttr",
+            "maxRepair",
+            "monthlyCost",
+        ];
+        let kinds = [
+            (Root::Network, Kind::Network),
+            (Root::Link, Kind::Link),
+            (Root::Component, Kind::Component),
+            (Root::Role, Kind::Role),
+            (Root::Firewall, Kind::Firewall),
+        ];
+        for (root, kind) in kinds {
+            for spec in root.fields() {
+                let read = compared(kind, spec.name, true);
+                let unread =
+                    figures.contains(&spec.name) || not_compared(kind).contains(&spec.name);
+                assert!(
+                    read != unread,
+                    "`{}` of a {}: list it in `compared` or as a field drift does not read",
+                    spec.name,
+                    root.word()
+                );
+            }
+        }
+    }
 }

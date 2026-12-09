@@ -143,7 +143,9 @@ The declaration keeps its identity: it is still the base declaration, at the bas
 
 ### Drift
 
-After `import --check` passes, a generated declaration equals the state, so any difference `drift` finds on a field-overridden declaration comes from the fields the override wrote. `drift` therefore reports a field-overridden declaration at the name in `override X`, in the variant, as it does for `override const`. When Terraform changes a field that no override writes, regenerating carries the new value through; that is the difference from `override const`.
+`drift` reports a difference of a field-overridden declaration at the name in the last `override X` of the chain that writes a field `drift` compares (`in`, `partOf`, `attaches`, `between`, `routes`, `fulfils`, a role's `needs` and `requires`, `terraform`, and, in a model with a `resistsCompromise`, the security fields). A field override that writes only fields `drift` does not compare (`estimate`, `monthlyCost`, `label`) leaves the location where it was: the generated declaration, the name in an `override const` that replaced it, or an earlier field override that writes a compared field. So when `intent.infra` pins `in` and `priced.infra` extends it to add `monthlyCost`, a stale pin is reported in `intent.infra`. When `generated.infra` was not regenerated, the difference is reported there. The list is `compared` in `terraform/drift.rs`.
+
+When Terraform changes a field that no override writes, regenerating carries the new value through; that is the difference from `override const`.
 
 Writing a field that the generator derives from the state (`in`, `attaches`, `forwardsTo`) is allowed. It works as a pinned value: `drift` reports it as soon as the state disagrees.
 
@@ -161,14 +163,14 @@ Using a directory model as the base of a variant will be added once an example n
 - Opening a variant resolves one model whose sources are the variant and the base files (everything reachable). The reader for base files is the same as for libraries. It reads an open buffer if there is one, and the disk contents otherwise.
 - Opening a base file gives the one-file model of that file. It does not read variants.
 - **Diagnostics:** Of the diagnostics in the variant's model, those at positions in the variant file are shown as they are. Of those at positions in base files, only the ones that do not appear when the base file is resolved as a model by itself (new ones that the variant's rewrites caused) are shown, on the `extends` string, in the form `in <path>:<line>:<col>: <message>`. Diagnostics the base model already has appear in the base file's buffer, so the variant does not repeat them. The base file's buffer never shows the variant's diagnostics.
-- **Go to definition:** The `X` in `override const X` and the `X` in `delete X` point to the declaration of `X` in the base model. You can jump from the variant to the base declaration.
+- **Go to definition:** The `X` in `override const X`, the `X` in `override X {` and the `X` in `delete X` point to the declaration of `X` in the base model. You can jump from the variant to the base declaration.
 - **Rename:** Renaming a name declared in a base file also rewrites the variant files that write that name in `override` or `delete` and the variant files that refer to it. Variants are searched under the workspace folders, including ones that are not open. This is the same as for library names ([lsp.md](./lsp.md#rename)).
 
 ## Stages
 
 - **B1:** Syntax, assembly, resolver diagnostics, CLI, `samples/variants/`, and equivalence tests. The language server goes as far as resolving the variant and the base files when a variant is opened (go to definition reaches the base file).
 - **B2:** In the language server, diagnostics at base-file positions shown on `extends`, and rename and the reference list reaching variants. Implemented.
-- **B3:** Field overrides ([above](#overriding-fields-b3)). Syntax `Item::Patch` (name, fields, span), applied in assembly after `override const` rules; `Model.patched` maps a declaration's name span to the name in its last field override, and `drift` reports at that place. Implemented.
+- **B3:** Field overrides ([above](#overriding-fields-b3)). Syntax `Item::Patch` (name, fields, span), applied in assembly after `override const` rules; `Model.field_overrides` lists, for a declaration's name span, each field override's name and the fields it writes; `drift` reports at the last one that writes a field it compares. Implemented.
 
 ## Implementation shape
 
@@ -219,7 +221,7 @@ Stages B1, B2 and B3 are implemented.
 - **Syntax:** `Item::Patch(Patch)` (`id`, `fields`, `span`). The parser reads `override` followed by a name (not `const`) and `{` as a field override, with the same body reader as a declaration. `override <name>` followed by anything else is a syntax error at the token after the name, and its message names both forms.
 - **Assembly:** `Resolver::patch` in `resolve/variants.rs`, in the same loop as `override_const`, and sharing its `Touched.names`, so a name has one clause per file (`twice`). It merges into the base `Const` in place: a written field replaces the base field of the same name where the base has one and this patch has not yet replaced it; otherwise it is pushed after the base fields. A field written twice therefore reaches the resolver twice, and its existing "field is given twice" `InvalidClause` fires at the second one, in the variant. A name that is not found, or is an interface, is `NotInBase` and the patch is dropped.
 - **References:** the name after `override` gets a `Ref` to the base declaration and `note_replaced`, as the name after `delete` does. Go to definition and rename needed no other change.
-- **`Model.patched`:** maps the name span of a declaration to the name span of the last field override that changed it. `drift` (`tracked` in `terraform/drift.rs`) reports a declaration at `patched[span]` when there is one.
+- **`Model.field_overrides`:** maps the name span of a declaration to its field overrides, base first, each with the name after `override` and the names of the fields it writes. `drift` (`location` in `terraform/drift.rs`) reports a declaration at the last one that writes a field `compared` lists for its kind, and at the declaration when none does.
 - **Dropped:** with an unbuildable base, or in a member of a `MODEL` directory (`without_deletes`), a field override is dropped, so the only error is the one on `extends`. In a library it is `UnknownKind`, as `delete` is.
 
 ### Stage B2 implementation

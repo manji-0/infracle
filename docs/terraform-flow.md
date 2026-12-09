@@ -106,8 +106,8 @@ These results come from changing the state of `samples/terraform`. The tests are
 | A resource is added | None. Generated declarations increase | None. A `OrphanComponent` warning if the component belongs to no role |
 | A resource that is not `override`n changes | None. The regenerated declaration has the new value | None |
 | A field of a resource changes, and an `override X { ... }` does not write that field | None. The regenerated field has the new value, and the override's fields stay | None |
-| A field of a resource changes, and an `override X { ... }` writes that field | The override keeps the old value (it pins the field) | `DriftMismatch` from `drift`. The location is the name after `override` in `intent.infra` |
-| A resource that is replaced whole with `override const` changes | The `override const` keeps the old body | `DriftMismatch` from `drift`. The location is the `override const` in `intent.infra` |
+| A field of a resource changes, and an `override X { ... }` writes that field | The override keeps the old value (it pins the field) | `DriftMismatch` from `drift`. The location is the name after the last `override` that writes a field `drift` compares, here the pin in `intent.infra`. An override that writes only figures, such as the prices of `priced.infra`, does not move it |
+| A resource that is replaced whole with `override const` changes | The `override const` keeps the old body | `DriftMismatch` from `drift`. The location is the `override const` in `intent.infra`, or a later `override X { ... }` that writes a field `drift` compares |
 | A resource that is `override`n or `delete`d disappears | Nothing to replace | `NotInBase` from `check`. The location is in `intent.infra` |
 | (State unchanged) A generated declaration is `delete`d | No declaration maps the removed declaration's resource | `DriftUnmodeled` from `drift` (a warning, but exit code 1). Regeneration does not remove it |
 | A resource that `intent.infra` references disappears | The reference dangles | A name error from `check`. The location is in `intent.infra` |

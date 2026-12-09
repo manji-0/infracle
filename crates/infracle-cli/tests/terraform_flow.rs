@@ -58,7 +58,7 @@ struct Copy {
 impl Copy {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["generated.infra", "intent.infra"] {
+        for name in ["generated.infra", "intent.infra", "priced.infra"] {
             std::fs::copy(
                 repo_root().join("samples/terraform-flow").join(name),
                 dir.path().join(name),
@@ -74,6 +74,10 @@ impl Copy {
 
     fn intent(&self) -> String {
         s(&self.dir.path().join("intent.infra"))
+    }
+
+    fn priced(&self) -> String {
+        s(&self.dir.path().join("priced.infra"))
     }
 
     fn state(&self, state: &Value) -> String {
@@ -340,13 +344,36 @@ fn a_change_to_a_resource_nobody_overrides_is_taken_up() {
 
 const FIELD_OVERRIDE: &str = "override InstanceAppA { estimate: 99.9 }";
 
+/// The field override of `InstanceAppA` in `priced.infra`, which writes a price only.
+const PRICE_OVERRIDE: &str = "override InstanceAppA { monthlyCost: 140 }";
+
+/// The `override const` that replaces `InstanceAppA` whole, as it was before the instance moved.
+const STALE_REPLACEMENT: &str = "override const InstanceAppA: Ec2Instance = { label: \"app (1a)\", in: ApNortheast1a,\n  attaches: [SubnetPrivateA], fulfils: [LbTargetGroupApp], estimate: 99.9,\n  terraform: \"aws_instance.app[\\\"a\\\"]\" }";
+
 impl Copy {
     /// Writes `replacement` in place of the field override of `InstanceAppA` in `intent.infra`.
     fn rewrite_override(&self, replacement: &str) {
-        let path = self.dir.path().join("intent.infra");
+        self.rewrite("intent.infra", FIELD_OVERRIDE, replacement);
+    }
+
+    fn rewrite(&self, name: &str, old: &str, new: &str) {
+        let path = self.dir.path().join(name);
         let text = read(&path);
-        assert!(text.contains(FIELD_OVERRIDE));
-        std::fs::write(path, text.replace(FIELD_OVERRIDE, replacement)).unwrap();
+        assert!(text.contains(old), "{name} has no {old}");
+        std::fs::write(path, text.replace(old, new)).unwrap();
+    }
+
+    /// `path:line:column` of the first `needle` in the file `name`, the place a diagnostic at it
+    /// starts with.
+    fn place(&self, name: &str, needle: &str) -> String {
+        let path = self.dir.path().join(name);
+        let text = read(&path);
+        let at = text
+            .find(needle)
+            .unwrap_or_else(|| panic!("{name} has no {needle}"));
+        let line = text[..at].matches('\n').count() + 1;
+        let column = at - text[..at].rfind('\n').map_or(0, |i| i + 1) + 1;
+        format!("{}:{line}:{column}: ", s(&path))
     }
 }
 
@@ -405,9 +432,7 @@ fn a_field_override_that_disagrees_with_the_state_is_reported_at_its_name() {
 #[test]
 fn a_change_to_a_resource_replaced_whole_is_reported_at_the_override() {
     let copy = Copy::new();
-    copy.rewrite_override(
-        "override const InstanceAppA: Ec2Instance = { label: \"app (1a)\", in: ApNortheast1a,\n  attaches: [SubnetPrivateA], fulfils: [LbTargetGroupApp], estimate: 99.9,\n  terraform: \"aws_instance.app[\\\"a\\\"]\" }",
-    );
+    copy.rewrite_override(STALE_REPLACEMENT);
     let mut state = shop_json();
     move_app(&mut state, "a", "c");
     let state = copy.regenerate(&state);
@@ -415,6 +440,77 @@ fn a_change_to_a_resource_replaced_whole_is_reported_at_the_override() {
     assert_eq!(drift.code, 1);
     let line = mismatch(&drift);
     assert!(line.starts_with(&format!("{}:", copy.intent())), "{line}");
+}
+
+/// A field override moves where a difference is reported only if it writes a field `drift`
+/// compares. The price that `priced.infra` adds on top of the intent's pin leaves the difference
+/// with the pin.
+#[test]
+fn a_price_on_top_of_a_pin_leaves_the_difference_at_the_pin() {
+    let copy = Copy::new();
+    copy.rewrite_override("override InstanceAppA { in: ApNortheast1a, estimate: 99.9 }");
+    let mut state = shop_json();
+    move_app(&mut state, "a", "c");
+    let state = copy.regenerate(&state);
+    let drift = infracle(&["drift", &copy.priced(), &state]);
+    assert_eq!(drift.code, 1);
+    let line = mismatch(&drift);
+    let pin = copy.place("intent.infra", "InstanceAppA {");
+    assert!(line.starts_with(&pin), "{line}, expected at {pin}");
+}
+
+/// The same with an `override const` in the intent: the difference stays at its name.
+#[test]
+fn a_price_on_top_of_a_stale_replacement_leaves_the_difference_at_the_replacement() {
+    let copy = Copy::new();
+    copy.rewrite_override(STALE_REPLACEMENT);
+    let mut state = shop_json();
+    move_app(&mut state, "a", "c");
+    let state = copy.regenerate(&state);
+    let drift = infracle(&["drift", &copy.priced(), &state]);
+    assert_eq!(drift.code, 1);
+    let line = mismatch(&drift);
+    let replacement = copy.place("intent.infra", "InstanceAppA:");
+    assert!(
+        line.starts_with(&replacement),
+        "{line}, expected at {replacement}"
+    );
+}
+
+/// Overrides that write figures only take no difference over: with the generated file not yet
+/// written again, the stale declaration in it is where the difference is.
+#[test]
+fn figures_on_a_stale_generated_declaration_leave_the_difference_there() {
+    let copy = Copy::new();
+    let mut state = shop_json();
+    move_app(&mut state, "a", "c");
+    let drift = infracle(&["drift", &copy.priced(), &copy.state(&state)]);
+    assert_eq!(drift.code, 1);
+    let line = mismatch(&drift);
+    let generated = copy.place("generated.infra", "InstanceAppA:");
+    assert!(
+        line.starts_with(&generated),
+        "{line}, expected at {generated}"
+    );
+}
+
+/// A pin written in the last file of the chain is reported there.
+#[test]
+fn a_pin_in_the_last_file_is_reported_there() {
+    let copy = Copy::new();
+    copy.rewrite(
+        "priced.infra",
+        PRICE_OVERRIDE,
+        "override InstanceAppA { in: ApNortheast1a, monthlyCost: 140 }",
+    );
+    let mut state = shop_json();
+    move_app(&mut state, "a", "c");
+    let state = copy.regenerate(&state);
+    let drift = infracle(&["drift", &copy.priced(), &state]);
+    assert_eq!(drift.code, 1);
+    let line = mismatch(&drift);
+    let pin = copy.place("priced.infra", "InstanceAppA {");
+    assert!(line.starts_with(&pin), "{line}, expected at {pin}");
 }
 
 #[test]

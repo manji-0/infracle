@@ -8,7 +8,7 @@
 use super::modules::{join, normalize, Library};
 use super::{is_library, Reader, Resolver};
 use crate::diag::Code;
-use crate::model::{Model, RefTarget};
+use crate::model::{FieldOverride, Model, RefTarget};
 use infracle_syntax::{
     self as syntax, Arg, Const, Delete, DeleteTarget, Extends, FileId, Item, Patch, Span, Tok,
 };
@@ -291,7 +291,14 @@ impl Resolver {
         };
         self.refer(id.span, RefTarget::Decl(base_name));
         self.note_replaced(base_name);
-        self.model.patched.insert(base_name, id.span);
+        self.model
+            .field_overrides
+            .entry(base_name)
+            .or_default()
+            .push(FieldOverride {
+                at: id.span,
+                fields: fields.iter().map(|(k, _)| k.name.clone()).collect(),
+            });
         let Item::Const(c) = &mut base[f].1.items[i] else {
             unreachable!("find_const found a const");
         };

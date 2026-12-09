@@ -675,9 +675,19 @@ pub struct Model {
     /// The place of each declaration, by its span, in the order the model reads them: the base's
     /// first, a replaced declaration where it was, a variant's own after.
     pub(crate) declaration_order: HashMap<infracle_syntax::Span, u32>,
-    /// The name of a declaration, by its span, to the name in the last `override X { ... }` that
-    /// changed fields of it: where a difference with the state is the variant's to fix.
-    pub patched: HashMap<infracle_syntax::Span, infracle_syntax::Span>,
+    /// The `override X { ... }` clauses that changed fields of a declaration, by the span of its
+    /// name: base first, each the name after `override` and the names of the fields it writes.
+    /// `drift` reports a difference at the last one that writes a field it compares.
+    pub field_overrides: HashMap<infracle_syntax::Span, Vec<FieldOverride>>,
+}
+
+/// One `override X { ... }` of a declaration (docs/variants.md, Overriding fields).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldOverride {
+    /// The name after `override`.
+    pub at: infracle_syntax::Span,
+    /// The names of the fields it writes.
+    pub fields: Vec<String>,
 }
 
 impl Model {
