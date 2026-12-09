@@ -1,0 +1,152 @@
+$ infracle import terraform base.state.json -o old/generated.infra
+[exit 0]
+
+$ infracle import terraform mut.state.json -o new/generated.infra
+[exit 0]
+
+$ infracle verify old/intent.infra
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+old/generated.infra:17:7: warning[OrphanComponent]: component `InstanceBastion` fulfils no role
+old/generated.infra:22:7: warning[OrphanComponent]: component `SqlDatabaseInstanceCache` fulfils no role
+
+service Www "www"
+  basic events:            8: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB
+  availability (exact):    not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  fully up:                not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  slo 99.9% / 30d: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  minimal cut sets (size <= 3): 7
+    {CfZoneShop}
+    {AsiaNortheast1, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom}
+    {CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, GlobalForwardingRuleApp}
+    {AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom}
+    {AsiaNortheast1A, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppB}
+    {AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppA}
+    {CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppA, InstanceAppB}
+  importance: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+
+service Api "api"
+  basic events:            7: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB
+  availability (exact):    not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  fully up:                not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  slo 99.9% / 30d: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  minimal cut sets (size <= 3): 7
+    {AsiaNortheast1}
+    {CfZoneShop}
+    {GlobalForwardingRuleApp}
+    {AsiaNortheast1A, AsiaNortheast1B}
+    {AsiaNortheast1A, InstanceAppB}
+    {AsiaNortheast1B, InstanceAppA}
+    {InstanceAppA, InstanceAppB}
+  importance: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+
+blast radius (one basic event down at a time):
+  AsiaNortheast1: down Api; degraded -
+  AsiaNortheast1A: down -; degraded -
+  AsiaNortheast1B: down -; degraded -
+  BatchA: down -; degraded -
+  CfOriginShopAlb123ApNortheast1ElbAmazonawsCom: down -; degraded -
+  CfZoneShop: down Api, Www; degraded -
+  ForwardingRuleBatch: down -; degraded -
+  GlobalForwardingRuleApp: down Api; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppB: down -; degraded -
+  InstanceBastion: down -; degraded -
+  RouterNatNat: down -; degraded -
+  SqlDatabaseInstanceCache: down -; degraded -
+  SqlDatabaseInstanceOrdersPrimary: down -; degraded -
+  SqlDatabaseInstanceOrdersStandby: down -; degraded -
+
+survives(Www, LoseGcp): met  [up]
+survives(Www, LoseAlb): met  [up]
+survives(Api, LoseGcp): unmet  [down]
+  asserted at old/intent.infra:11:1
+
+$ infracle verify new/intent.infra
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+new/generated.infra:17:7: warning[OrphanComponent]: component `InstanceBastion` fulfils no role
+new/generated.infra:22:7: warning[OrphanComponent]: component `SqlDatabaseInstanceCache` fulfils no role
+
+service Www "www"
+  basic events:            8: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB
+  availability (exact):    not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  fully up:                not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  slo 99.9% / 30d: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  minimal cut sets (size <= 3): 7
+    {CfZoneShop}
+    {AsiaNortheast1, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom}
+    {CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, GlobalForwardingRuleApp}
+    {AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom}
+    {AsiaNortheast1A, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppB}
+    {AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppA}
+    {CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, InstanceAppA, InstanceAppB}
+  importance: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+
+service Api "api"
+  basic events:            7: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB
+  availability (exact):    not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  fully up:                not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  slo 99.9% / 30d: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  minimal cut sets (size <= 3): 7
+    {AsiaNortheast1}
+    {CfZoneShop}
+    {GlobalForwardingRuleApp}
+    {AsiaNortheast1A, AsiaNortheast1B}
+    {AsiaNortheast1A, InstanceAppB}
+    {AsiaNortheast1B, InstanceAppA}
+    {InstanceAppA, InstanceAppB}
+  importance: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, CfZoneShop, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+
+blast radius (one basic event down at a time):
+  AsiaNortheast1: down Api; degraded -
+  AsiaNortheast1A: down -; degraded -
+  AsiaNortheast1B: down -; degraded -
+  BatchA: down -; degraded -
+  CfOriginShopAlb123ApNortheast1ElbAmazonawsCom: down -; degraded -
+  CfZoneShop: down Api, Www; degraded -
+  ForwardingRuleBatch: down -; degraded -
+  GlobalForwardingRuleApp: down Api; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppB: down -; degraded -
+  InstanceBastion: down -; degraded -
+  RouterNatNat: down -; degraded -
+  SqlDatabaseInstanceCache: down -; degraded -
+  SqlDatabaseInstanceOrdersPrimary: down -; degraded -
+  SqlDatabaseInstanceOrdersStandby: down -; degraded -
+
+survives(Www, LoseGcp): met  [up]
+survives(Www, LoseAlb): met  [up]
+survives(Api, LoseGcp): unmet  [down]
+  asserted at new/intent.infra:11:1
+
+$ infracle drift old/intent.infra mut.state.json
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+old/generated.infra:17:7: warning[OrphanComponent]: component `InstanceBastion` fulfils no role
+old/generated.infra:22:7: warning[OrphanComponent]: component `SqlDatabaseInstanceCache` fulfils no role
+
+ok
+
+$ infracle drift new/intent.infra mut.state.json
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+new/generated.infra:17:7: warning[OrphanComponent]: component `InstanceBastion` fulfils no role
+new/generated.infra:22:7: warning[OrphanComponent]: component `SqlDatabaseInstanceCache` fulfils no role
+
+ok
+
+$ infracle import terraform mut.state.json -o old/generated.infra --check
+[exit 0]

@@ -1,0 +1,15 @@
+$ infracle paths 07b-hairpin-closest.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+AtoB  a -> b (must cross the firewall)
+  SpokeA -> AttA -> Tgw -> AttB -> SpokeB
+exit=0
+$ infracle cuts 07b-hairpin-closest.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+flow AtoB "a -> b (must cross the firewall)"
+  minimal cut sets (size <= 3): 3
+    {AttA}
+    {AttB}
+    {R}
+exit=0

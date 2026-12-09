@@ -1,0 +1,3 @@
+// variant: hard dependency. real: see kms_start.infra (KMS down alone -> up).
+extends "./kms_start.infra"
+override App { requires: [Secrets] }

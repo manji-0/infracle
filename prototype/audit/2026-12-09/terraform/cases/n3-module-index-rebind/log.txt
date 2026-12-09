@@ -1,0 +1,123 @@
+$ infracle import terraform base.state.json -o old/generated.infra
+[exit 0]
+
+$ infracle import terraform mut.state.json -o new/generated.infra
+[exit 0]
+
+$ infracle verify old/intent.infra
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+old/intent.infra:7:7: warning[VacuousScenario]: scenario `LoseA` fails nothing any service depends on
+old/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+service AdminSvc "admin"
+  basic events:            3: ApNortheast1, ApNortheast1c, AppInstanceWeb
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1c, AppInstanceWeb)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1c, AppInstanceWeb)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1c, AppInstanceWeb)
+  slo 99.9% / 30d: not decided (no figure for ApNortheast1, ApNortheast1c, AppInstanceWeb)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1c, AppInstanceWeb)
+  minimal cut sets (size <= 3): 3
+    {ApNortheast1}
+    {ApNortheast1c}
+    {AppInstanceWeb}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1c, AppInstanceWeb)
+
+links
+  VpnConnectionOnprem  aws_vpn_connection.onprem  not decided (no figure for ApNortheast1, VpnConnectionOnprem)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down AdminSvc; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down AdminSvc; degraded -
+  AppInstanceWeb: down AdminSvc; degraded -
+  AppInstanceWeb2: down -; degraded -
+  DbInstanceOrdersPrimary: down -; degraded -
+  DbInstanceOrdersStandby: down -; degraded -
+  External198_51_100_0_24: down -; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppC: down -; degraded -
+  InstanceBastion: down -; degraded -
+  InstanceBatch: down -; degraded -
+  InstanceMetrics: down -; degraded -
+  InstanceReports: down -; degraded -
+  InternetGatewayIgw: down -; degraded -
+  LbAlb: down -; degraded -
+  LbNlb: down -; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  VpnConnectionOnprem: down -; degraded -
+
+survives(AdminSvc, LoseA): met  [up]
+survives(AdminSvc, LoseC): unmet  [down]
+  asserted at old/intent.infra:10:1
+
+$ infracle verify new/intent.infra
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+new/intent.infra:8:7: warning[VacuousScenario]: scenario `LoseC` fails nothing any service depends on
+new/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+service AdminSvc "admin"
+  basic events:            3: ApNortheast1, ApNortheast1a, AppInstanceWeb
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, AppInstanceWeb)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, AppInstanceWeb)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, AppInstanceWeb)
+  slo 99.9% / 30d: not decided (no figure for ApNortheast1, ApNortheast1a, AppInstanceWeb)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, AppInstanceWeb)
+  minimal cut sets (size <= 3): 3
+    {ApNortheast1}
+    {ApNortheast1a}
+    {AppInstanceWeb}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, AppInstanceWeb)
+
+links
+  VpnConnectionOnprem  aws_vpn_connection.onprem  not decided (no figure for ApNortheast1, VpnConnectionOnprem)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down AdminSvc; degraded -
+  ApNortheast1a: down AdminSvc; degraded -
+  ApNortheast1c: down -; degraded -
+  AppInstanceWeb: down AdminSvc; degraded -
+  AppInstanceWeb2: down -; degraded -
+  AppInstanceWeb3: down -; degraded -
+  DbInstanceOrdersPrimary: down -; degraded -
+  DbInstanceOrdersStandby: down -; degraded -
+  External198_51_100_0_24: down -; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppC: down -; degraded -
+  InstanceBastion: down -; degraded -
+  InstanceBatch: down -; degraded -
+  InstanceMetrics: down -; degraded -
+  InstanceReports: down -; degraded -
+  InternetGatewayIgw: down -; degraded -
+  LbAlb: down -; degraded -
+  LbNlb: down -; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  VpnConnectionOnprem: down -; degraded -
+
+survives(AdminSvc, LoseA): unmet  [down]
+  asserted at new/intent.infra:9:1
+survives(AdminSvc, LoseC): met  [up]
+
+$ infracle drift old/intent.infra mut.state.json
+[exit 1]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+old/intent.infra:7:7: warning[VacuousScenario]: scenario `LoseA` fails nothing any service depends on
+old/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+mut.state.json: warning[DriftUnmodeled]: `module.app["a"].aws_instance.web` (aws_instance) is in the state, and no declaration writes it as `terraform`
+
+$ infracle drift new/intent.infra mut.state.json
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+new/intent.infra:8:7: warning[VacuousScenario]: scenario `LoseC` fails nothing any service depends on
+new/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+ok
+
+$ infracle import terraform mut.state.json -o old/generated.infra --check
+[exit 1]
+error: old/generated.infra is not what the state generates; write it again with `infracle import terraform <state> -o old/generated.infra`

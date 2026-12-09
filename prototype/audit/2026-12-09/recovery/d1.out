@@ -1,0 +1,53 @@
+$ infracle check d1.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify d1.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Svc "svc"
+  basic events:            2: Az1, Db1
+  availability (exact):    99.90441%
+  switchover term:         0.00000%
+  avail. with switchover:  99.90441%
+  fully up:                99.90441%
+  slo 99.9% / 30d: met  (expected downtime 41.3 min, budget 43.2 min)
+  outages:                 5.37 per year, mean 93.5 min  (structure 5.37/y x 93.5 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 2
+    {Az1}
+    {Db1}
+  importance (Birnbaum), by I(e) descending:
+    Db1  I(e)  99.95436%  gain   0.04995%  switchover share   0.00000%
+    Az1  I(e)  99.95002%  gain   0.04562%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Az1: down Svc; degraded -
+  Az2: down -; degraded -
+  Db1: down Svc; degraded -
+  Kms: down -; degraded -
+  SnapA: down -; degraded -
+  SnapC: down -; degraded -
+  SnapK: down -; degraded -
+
+meetsRto(Svc, DestroyA): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
+meetsRpo(Svc, DestroyA): unmet  (loss 6h: Database restores from SnapC, backupInterval 6h; objective 60m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/d1.infra:20:1
+meetsRto(Svc, DestroyDbFailC): met  (recovers at 5m by repair of Db1 via Database; objective 30m)
+meetsRpo(Svc, DestroyDbFailC): met  (loss 60m: Database restores from SnapA, backupInterval 60m; objective 60m)
+meetsRto(Svc, DestroyDbFailA): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
+meetsRpo(Svc, DestroyDbFailA): met  (loss 60m: Database restores from SnapA, backupInterval 60m; objective 60m)
+meetsRto(Svc, DestroyAC): unmet  (recovers no earlier than 45m by repair of Kms via Database -> Db1 (restore 5m) -> SnapK -> Keys; objective 30m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/d1.infra:25:1
+meetsRpo(Svc, DestroyAC): unmet  (loss 12h: Database restores from SnapK, backupInterval 12h; objective 60m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/d1.infra:26:1
+meetsRto(Svc, Bad): met  (recovers at 5m by restore of Database from SnapA via Database; objective 30m)
+meetsRpo(Svc, Bad): unmet  (loss 2h: Database rolls back to SnapA, backupInterval 60m + maxDetection 60m; objective 60m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/d1.infra:28:1
+meetsRto(Svc, BadAndA): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
+meetsRpo(Svc, BadAndA): unmet  (loss 7h: Database rolls back to SnapC, backupInterval 6h + maxDetection 60m; objective 60m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/d1.infra:30:1
+meetsRto(Svc, BadFailKms): unmet  (recovers no earlier than 45m by repair of Kms via Database -> Db1 (restore 5m) -> SnapK -> Keys; objective 30m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/d1.infra:31:1
+meetsRpo(Svc, BadFailKms): unmet  (loss 12h: Database rolls back to SnapK, backupInterval 12h + maxDetection 0s; objective 60m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/d1.infra:32:1
+exit=1

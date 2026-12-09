@@ -1,0 +1,21 @@
+module fuzz.m
+const Z0: Zone = { label: "Z0", mtbf: 8760h, mttr: 1h }
+const Z1: Zone = { label: "Z1", mtbf: 2000h, mttr: 50h }
+const C0: Component = { label: "C0", mtbf: 500h, mttr: 10h, maxRepair: 6h, in: [Z0], fulfils: [R0] }
+const C1: Component = { label: "C1", mtbf: 500h, mttr: 10h, estimate: 99.5, maxRepair: 6h, in: [Z1], fulfils: [R0] }
+const C2: Component = { label: "C2", mtbf: 100h, mttr: 50h, maxRepair: 2h, in: [Z0], fulfils: [R0] }
+const R0: Role = { label: "R0", needs: 1, degradedBelow: 2, replicas: 2, spreadOver: "zone" }
+const S0: Service = { label: "S0", requires: [soft(R0, 30s)] }
+const Sc0: Scenario = { label: "Sc0", fails: [C2, Z0, C1] }
+const Sc1: Scenario = { label: "Sc1", fails: [Z0, Z1, C1] }
+const Sc2: Scenario = { label: "Sc2", fails: [Z0, Z1] }
+survives(S0, Sc0)
+survives(S0, Sc1)
+survives(S0, Sc2)
+tolerates(S0, 0)
+tolerates(S0, 0).fullyUp()
+tolerates(S0, 1)
+tolerates(S0, 1).fullyUp()
+tolerates(S0, 2)
+tolerates(S0, 2).fullyUp()
+tolerates(S0, 2).over("zone")

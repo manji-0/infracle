@@ -1,0 +1,15 @@
+$ infracle compromise 04-sendersAll.infra
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+
+resistsCompromise(Jobs, 0) from Internet: unmet
+  minimal compromise sets (size <= 3): 1
+    {}
+
+resistsCompromise(W, 0) from Internet: unmet
+  minimal compromise sets (size <= 3): 1
+    {}
+
+resistsCompromise(Db, 1) from Internet: unmet
+  minimal compromise sets (size <= 3): 1
+    {W}
+exit=1

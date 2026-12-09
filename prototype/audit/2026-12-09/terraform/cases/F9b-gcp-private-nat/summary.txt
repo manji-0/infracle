@@ -1,0 +1,4 @@
+# F9b-gcp-private-nat
+  before change      verify exit 2: survives(PayA, LoseA): met  [up]
+  after regeneration verify exit 2: survives(PayA, LoseA): met  [up]
+  after regeneration import --check exit 0; drift exit 0: ok

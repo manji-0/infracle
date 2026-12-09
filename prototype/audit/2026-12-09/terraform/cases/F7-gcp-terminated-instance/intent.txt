@@ -1,0 +1,17 @@
+const BatchA: Component = { label: "batch", type: "vm", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [RegionBackendServiceBatch] }
+const LoseA: Scenario = { label: "a", fails: [AsiaNortheast1A] }
+const LoseR: Scenario = { label: "region", fails: [AsiaNortheast1] }
+const Spare: Role = { label: "spare", needs: 1 }
+const SpareM: Component = { label: "spare", type: "vm", scope: "external", fulfils: [Spare] }
+const Shop: Service = { label: "shop", requires: [GlobalForwardingRuleAppEntry] }
+survives(Shop, LoseA)
+
+--- truth ---
+override InstanceAppB { fulfils: [Spare] }
+const BatchA: Component = { label: "batch", type: "vm", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [RegionBackendServiceBatch] }
+const LoseA: Scenario = { label: "a", fails: [AsiaNortheast1A] }
+const LoseR: Scenario = { label: "region", fails: [AsiaNortheast1] }
+const Spare: Role = { label: "spare", needs: 1 }
+const SpareM: Component = { label: "spare", type: "vm", scope: "external", fulfils: [Spare] }
+const Shop: Service = { label: "shop", requires: [GlobalForwardingRuleAppEntry] }
+survives(Shop, LoseA)

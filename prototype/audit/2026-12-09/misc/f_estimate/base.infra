@@ -1,0 +1,4 @@
+import { AppVm } from "./lib.infra"
+const V: AppVm = { label: "measured vm", scope: "global", mtbf: 100h, mttr: 100h, fulfils: W }
+const W: Role = { label: "w" }
+const S: Service = { label: "s", slo: 99, requires: [W], downtimeCost: 1000 }

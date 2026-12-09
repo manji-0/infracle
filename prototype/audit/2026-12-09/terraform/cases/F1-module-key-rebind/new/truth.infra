@@ -1,0 +1,8 @@
+extends "./generated.infra"
+const Admin: Role = { label: "admin", needs: 1 }
+override AppInstanceWeb2 { fulfils: [Admin] }
+const AdminSvc: Service = { label: "admin", requires: [Admin] }
+const LoseA: Scenario = { label: "1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "1c", fails: [ApNortheast1c] }
+const LoseR: Scenario = { label: "region", fails: [ApNortheast1] }
+survives(AdminSvc, LoseC)

@@ -1,0 +1,6 @@
+module t.main
+import { Vm, Machine } from "./lib/vm.infra"
+const A1: Vm = { label: "a1", in: Az1, fulfils: Web }
+const A2: Machine = { label: "a2", in: Az2, fulfils: Web }
+const A3: Small = { label: "a3", in: Az2, fulfils: Web }
+const Web: Role = { label: "web", needs: 1 }

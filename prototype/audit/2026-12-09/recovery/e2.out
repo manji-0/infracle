@@ -1,0 +1,77 @@
+$ infracle check e2.infra
+bounds: static checks only; no numeric bound applies
+/private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/e2.infra:8:105: warning[UnusedMaxLag]: `maxLag` has no effect: role `Cache` has no `replication: "async"`
+
+ok
+$ infracle verify e2.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+/private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/e2.infra:8:105: warning[UnusedMaxLag]: `maxLag` has no effect: role `Cache` has no `replication: "async"`
+
+service OnlyDb "db only"
+  basic events:            2: Db1, Db2
+  availability (exact):    99.99998%
+  switchover term:         0.00083%
+  avail. with switchover:  99.99914%
+  fully up:                99.99998%
+  slo 99.9% / 30d: met  (expected downtime 0.4 min, budget 43.2 min)
+  outages:                 4.38 per year, mean 1.0 min  (structure 0.00/y x 30.0 min; switchover 4.38/y x 1.0 min)
+  minimal cut sets (size <= 3): 1
+    {Db1, Db2}
+  importance (Birnbaum), by I(e) descending:
+    Db1  I(e)   0.04998%  gain   0.00002%  switchover share   0.00083%
+    Db2  I(e)   0.04998%  gain   0.00002%  switchover share   0.00000%
+
+service DbAndLone "db and lone"
+  basic events:            3: Db1, Db2, L1
+  availability (exact):    99.95000%
+  switchover term:         0.00083%
+  avail. with switchover:  99.94917%
+  fully up:                99.95000%
+  slo 99.9% / 30d: met  (expected downtime 22.0 min, budget 43.2 min)
+  outages:                 8.76 per year, mean 30.5 min  (structure 4.38/y x 60.0 min; switchover 4.37/y x 1.0 min)
+  minimal cut sets (size <= 3): 2
+    {L1}
+    {Db1, Db2}
+  importance (Birnbaum), by I(e) descending:
+    L1   I(e)  99.99998%  gain   0.04998%  switchover share   0.00000%
+    Db1  I(e)   0.04995%  gain   0.00002%  switchover share   0.00083%
+    Db2  I(e)   0.04995%  gain   0.00002%  switchover share   0.00000%
+
+service DbAndCache "db and cache"
+  basic events:            4: C1, C2, Db1, Db2
+  availability (exact):    99.99995%
+  switchover term:         0.00167%
+  avail. with switchover:  99.99829%
+  fully up:                99.99995%
+  slo 99.9% / 30d: met  (expected downtime 0.7 min, budget 43.2 min)
+  outages:                 8.76 per year, mean 1.0 min  (structure 0.01/y x 30.0 min; switchover 8.75/y x 1.0 min)
+  minimal cut sets (size <= 3): 2
+    {C1, C2}
+    {Db1, Db2}
+  importance (Birnbaum), by I(e) descending:
+    C1   I(e)   0.04998%  gain   0.00002%  switchover share   0.00083%
+    C2   I(e)   0.04998%  gain   0.00002%  switchover share   0.00000%
+    Db1  I(e)   0.04998%  gain   0.00002%  switchover share   0.00083%
+    Db2  I(e)   0.04998%  gain   0.00002%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  C1: down -; degraded -
+  C2: down -; degraded -
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+  L1: down DbAndLone; degraded -
+  Snap: down -; degraded -
+
+meetsRpo(OnlyDb, FailP): not decided (MaxLagMissing: Database fails over to Db2, replication async with no maxLag)
+meetsRpo(OnlyDb, FailS): met  (loss 0s: Database keeps its primary; objective 5m)
+meetsRpo(OnlyDb, DestroyP): not decided (MaxLagMissing: Database fails over to Db2, replication async with no maxLag)
+meetsRpo(OnlyDb, DestroyS): met  (loss 0s: Database waits for the repair of its only copy; objective 5m)
+meetsRpo(OnlyDb, All): unmet  (loss 60m: Database restores from Snap, backupInterval 60m; objective 5m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/e2.infra:27:1
+meetsRpo(OnlyDb, Bad): unmet  (loss 60m: Database rolls back to Snap, backupInterval 60m + maxDetection 0s; objective 5m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/e2.infra:28:1
+meetsRpo(DbAndLone, PAndLone): unmet  (loss 60m: Lone restores from Snap, backupInterval 60m; objective 5m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/e2.infra:29:1
+meetsRpo(DbAndCache, CacheP): not decided (MaxLagMissing: Database fails over to Db2, replication async with no maxLag)
+meetsRpo(DbAndCache, FailS): met  (loss 0s: Database keeps its primary; objective 5m)
+exit=1

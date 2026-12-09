@@ -1,0 +1,12 @@
+module t
+import { Ec2Instance, RdsMultiAz, Lambda } from "aws"
+const R: Region = { label: "r", estimate: 99.99 }
+const Z1: Zone = { label: "z1", in: R, estimate: 99.99 }
+const Z2: Zone = { label: "z2", in: R, estimate: 99.99 }
+const Ro: Role = { label: "ro", needs: 1 }
+const S: Service = { label: "s", slo: 99, window: 30d, requires: [Ro] }
+interface Y extends Component { sla = 250
+ mtbf = 0h }
+interface Y2 extends Y { }
+const C: Y2 = { label: "c", in: Z1, fulfils: Ro }
+const C2: Y2 = { label: "c2", in: Z1, fulfils: Ro }

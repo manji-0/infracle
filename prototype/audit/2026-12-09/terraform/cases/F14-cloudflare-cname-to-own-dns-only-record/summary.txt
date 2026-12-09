@@ -1,0 +1,4 @@
+# F14-cloudflare-cname-to-own-dns-only-record
+  before change      verify exit 1: survives(Api, LoseR): unmet  [down]
+  after regeneration verify exit 2: survives(Api, LoseR): met  [up]
+  after regeneration import --check exit 0; drift exit 0: ok

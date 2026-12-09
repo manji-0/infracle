@@ -1,0 +1,3 @@
+bounds: static checks only; no numeric bound applies
+soft.infra:1:7: error[RoleUnderfilled]: role `R` needs 1 but has 0 member(s)
+soft.infra:1:51: error[Syntax]: expected `)` or `,`

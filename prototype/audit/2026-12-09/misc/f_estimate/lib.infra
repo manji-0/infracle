@@ -1,0 +1,1 @@
+export interface AppVm extends Component { type = "vm"  estimate = 99.9  monthlyCost = 100 }

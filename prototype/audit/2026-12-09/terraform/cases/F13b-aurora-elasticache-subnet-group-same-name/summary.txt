@@ -1,0 +1,4 @@
+# F13b-aurora-elasticache-subnet-group-same-name
+  before change      verify exit 1: error[UnknownReference]: `NatGatewayThisA` is not declared | error[RoleUnderfilled]: role `LbTargetGroupApp` needs 1 but has 0 member(s)
+  after regeneration verify exit 1: error[NotAttached]: component `RdsClusterInstanceMainWriter` is on no network: it has no `attaches`, so no route reaches or leaves it | error[UnknownReference]: `NatGatewayThisA` is not declared | error[RoleUnderfilled]: role `LbTargetGroupApp` needs 1 but has 0 member(s)
+  after regeneration import --check exit 0; drift exit 1: new/generated.infra:16:7: error[RoleUnderfilled]: role `LbTargetGroupApp` needs 1 but has 0 member(s)

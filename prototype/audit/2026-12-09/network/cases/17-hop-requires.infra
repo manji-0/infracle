@@ -1,0 +1,7 @@
+const Z: Zone = { label: "z", estimate: 99.9 }
+const In: Network = { label: "in", routes: { Out: Proxy } }
+const Out: Network = { label: "out" }
+const Lic: Role = { label: "licence server", needs: 1 }
+const LicSrv: Component = { label: "licence", estimate: 99, in: Z, fulfils: [Lic] }
+const Proxy: Component = { label: "proxy", estimate: 99.9, scope: "external", attaches: [In, Out], requires: [Lic] }
+const F: Flow = { label: "f", from: In, to: Out }

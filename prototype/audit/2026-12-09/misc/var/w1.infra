@@ -1,0 +1,3 @@
+extends "./b2.infra"
+delete tolerates(S, 1)
+delete survives(S, LoseZ1)

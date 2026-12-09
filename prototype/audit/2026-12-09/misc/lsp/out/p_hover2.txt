@@ -1,0 +1,79 @@
+bounds: static checks only; no numeric bound applies
+/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/hover2/a.infra:18:7: error[MissingField]: `A` needs a `label`
+/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/hover2/a.infra:19:7: error[MissingField]: `B` needs a `label`
+
+## hover `SmallVm` line 3
+```infra
+interface SmallVm extends Component
+  mtbf = 720h
+  mttr = 45m
+  sla = 99.5
+  type = "vm"
+```
+## hover `Pinned` line 12
+```infra
+interface Pinned extends SmallVm
+  mtbf = 720h  // from SmallVm
+  mttr = 45m  // from SmallVm
+  sla = 99.5  // from SmallVm
+  type = "vm"  // from SmallVm
+  in: Zone
+  mtbf: Duration
+```
+## hover `SmallVm` line 18
+```infra
+interface SmallVm extends Component
+  mtbf = 720h
+  mttr = 45m
+  sla = 99.5
+  type = "vm"
+```
+## hover `A:` line 18
+```infra
+const A: SmallVm = {
+  in: Z,
+  fulfils: Ro,
+  mtbf: 720h,  // from SmallVm
+  mttr: 45m,  // from SmallVm
+  sla: 99.5,  // from SmallVm
+  type: "vm",  // from SmallVm
+}
+```
+## hover `B:` line 19
+```infra
+const B: Pinned = {
+  in: Z,
+  fulfils: Ro,
+  mtbf: 1h,
+  mttr: 45m,  // from SmallVm
+  sla: 99.5,  // from SmallVm
+  type: "vm",  // from SmallVm
+}
+```
+## hover `Ec2Instance` line 20
+```infra
+interface aws.Ec2Instance extends Component
+  sla = 99.5
+  type = "vm"
+  in: Zone
+
+interface Ec2Instance extends Component {
+  label = "EC2 単一インスタンス"
+  type: "vm"
+  sla = 99.5
+  in: Zone
+  source = "https://aws.amazon.com/compute/sla/"
+  asOf = "2026-12-03"
+}
+```
+## hover `Zone` line 13
+```infra
+built-in type Zone: the root of every domain
+```
+## hover `Ro:` line 21
+```infra
+const Ro: Role = {
+  label: "r",
+  needs: 1,
+}
+```

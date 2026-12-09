@@ -1,0 +1,46 @@
+// expect: resistsCompromise(Orders, 1) from Internet unmet; resistsCompromise(Orders, 1) from CorpLan unmet; resistsCompromise(Metrics, 1) from Internet unmet; resistsCompromise(Reports, 1) from Internet unmet; resistsCompromise(Audit, 3) from Internet met; resistsCompromise(Audit, 1) from CorpLan unmet
+// The shop of docs/compromise.md, 例で確かめる値: an attacker on the Internet or on the office LAN,
+// the firewalls of an ALB, the app servers, a bastion and the order database.
+
+import { Ec2Instance, NatGateway, InternetGateway, RdsSingleAz } from "aws"
+const Tokyo: Region = { label: "東京" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+const Az2: Zone = { label: "1c", in: Tokyo }
+
+const Internet: Network = { label: "インターネット", routes: { PublicA: Igw, PublicC: Igw } }
+const CorpLan: Network = { label: "社内 LAN", routes: { Vpc: Vpn } }
+const Vpc: Network = { label: "shop VPC", in: Tokyo }
+const PublicA: Network = { label: "public (1a)", in: Az1, partOf: Vpc, routes: { default: Igw } }
+const PublicC: Network = { label: "public (1c)", in: Az2, partOf: Vpc, routes: { default: Igw } }
+const PrivateA: Network = { label: "private (1a)", in: Az1, partOf: Vpc, routes: { default: NatA, CorpLan: Vpn } }
+const PrivateC: Network = { label: "private (1c)", in: Az2, partOf: Vpc, routes: { default: NatC, CorpLan: Vpn } }
+const Vpn: Link = { label: "社内 VPN", type: "vpn", in: Tokyo, between: [Vpc, CorpLan] }
+const Igw: InternetGateway = { label: "internet gateway", in: Tokyo, attaches: [Vpc, Internet] }
+const NatA: NatGateway = { compromisable: true, label: "NAT (1a)", in: Az1, attaches: [PublicA] }
+const NatC: NatGateway = { label: "NAT (1c)", in: Az2, attaches: [PublicC] }
+
+const AlbSg: Firewall = { label: "alb", allowsAll: true }
+const AppSg: Firewall = { label: "app", allows: [AlbSg] }
+const BastionSg: Firewall = { label: "bastion (社内から SSH)", allows: [CorpLan] }
+const DbSg: Firewall = { label: "db", allows: [AppSg, BastionSg, ReportsSg] }
+const ReportsSg: Firewall = { label: "reports (誤って全開)", allowsAll: true }
+const AuditSg: Firewall = { label: "audit", allows: [BastionSg] }
+
+const AppRole: Role = { label: "app", needs: 1 }
+const Orders: Role = { label: "注文 DB", needs: 1 }
+const Alb: Component = { label: "ALB", type: "lb", in: Tokyo, attaches: [PublicA, PublicC], guardedBy: [AlbSg], forwardsTo: [AppRole] }
+const AppA: Ec2Instance = { label: "app (1a)", in: Az1, attaches: [PrivateA], guardedBy: [AppSg], fulfils: [AppRole] }
+const AppC: Ec2Instance = { label: "app (1c)", in: Az2, attaches: [PrivateC], guardedBy: [AppSg], fulfils: [AppRole] }
+const Bastion: Ec2Instance = { label: "踏み台", in: Az1, attaches: [PublicA], guardedBy: [BastionSg] }
+const DbA: RdsSingleAz = { label: "DB (1a)", in: Az1, attaches: [PrivateA], guardedBy: [DbSg], fulfils: [Orders] }
+const DbC: RdsSingleAz = { label: "DB (1c)", in: Az2, attaches: [PrivateC], guardedBy: [DbSg], fulfils: [Orders] }
+const Reports: Ec2Instance = { label: "社内レポート", in: Az2, attaches: [PrivateC], guardedBy: [ReportsSg] }
+const Metrics: Ec2Instance = { label: "メトリクス (FW なし)", in: Az1, attaches: [PrivateA] }
+const Audit: RdsSingleAz = { label: "監査ログ", in: Az2, attaches: [PrivateC], guardedBy: [AuditSg] }
+
+resistsCompromise(Orders, 1)
+resistsCompromise(Orders, 1).from(CorpLan)
+resistsCompromise(Metrics, 1)
+resistsCompromise(Reports, 1)
+resistsCompromise(Audit, 3)
+resistsCompromise(Audit, 1).from(CorpLan)

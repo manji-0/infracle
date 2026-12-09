@@ -1,0 +1,16 @@
+// Spoke A -> TGW -> inspection VPC (firewall appliance) -> TGW -> spoke B.
+// The real TGW picks a route table by the attachment a packet arrives on: from a spoke, all
+// goes to the inspection VPC; from the inspection VPC, each spoke goes to its own attachment.
+const R: Region = { label: "r" }
+const Tgw: Network = { label: "transit gateway", in: R, routes: { SpokeB: AttI, SpokeA: AttI } }
+const SpokeA: Network = { label: "spoke a", in: R, routes: { default: AttA } }
+const SpokeB: Network = { label: "spoke b", in: R, routes: { default: AttB } }
+const InspVpc: Network = { label: "inspection vpc", in: R, routes: { default: Fw } }
+const InspOut: Network = { label: "firewall egress subnet", in: R, partOf: InspVpc, routes: { default: AttI } }
+const AttA: Link = { label: "att a", estimate: 99.9, between: [SpokeA, Tgw] }
+const AttB: Link = { label: "att b", estimate: 99.9, between: [SpokeB, Tgw] }
+const AttI: Link = { label: "att insp", estimate: 99.9, between: [InspVpc, Tgw] }
+const Fw: Component = { label: "firewall appliance", type: "fw", estimate: 99.9, in: R, attaches: [InspVpc, InspOut] }
+const A: Component = { label: "a", type: "vm", estimate: 99.9, in: R, attaches: [SpokeA] }
+const Bb: Component = { label: "b", type: "vm", estimate: 99.9, in: R, attaches: [SpokeB] }
+resistsCompromise(Bb, 0).from(SpokeA)

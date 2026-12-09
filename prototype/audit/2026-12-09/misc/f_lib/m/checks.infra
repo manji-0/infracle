@@ -1,0 +1,4 @@
+const LoseZ: Scenario = { label: "zone outage", fails: [Z] }
+survives(S, LoseZ)
+tolerates(S, 1)
+export interface Scn extends Scenario { }

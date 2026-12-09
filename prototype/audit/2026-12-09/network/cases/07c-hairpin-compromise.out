@@ -1,0 +1,8 @@
+$ infracle compromise 07c-hairpin-compromise.infra
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+07c-hairpin-compromise.infra:14:7: warning[OrphanComponent]: component `A` fulfils no role
+07c-hairpin-compromise.infra:14:7: warning[Unguarded]: `A` has no `guardedBy`: anyone the routes carry can connect to it
+
+resistsCompromise(Bb, 0) from SpokeA: met
+  minimal compromise sets (size <= 3): 0
+exit=0

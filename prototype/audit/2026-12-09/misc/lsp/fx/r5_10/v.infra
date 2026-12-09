@@ -1,0 +1,13 @@
+module t.v
+extends "./base.infra"
+interface BigBox extends Box {
+  mttr = 3h
+}
+override const App: Box = { label: "app", type: "vm", mttr: 1h, in: R2, attaches: [Priv], guardedBy: [Fw], fulfils: Web, requires: [ToPay, ToDc] }
+override Priv { routes: { Dc1: Dx1, Ext: [Nat], default: Nat } }
+const App2: BigBox = { label: "app2", type: "vm", in: R2, attaches: [Priv], fulfils: Web }
+const ToExt: Flow = { label: "f", from: App2, to: Ext }
+delete resistsCompromise(App, 0).from(Ext)
+delete survives(Svc, Lose)
+resistsCompromise(Web, 1).from(Dc1)
+const Q: Property = { label: "q", holds: recovers(ToExt).over("zone").faults(1) }

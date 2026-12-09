@@ -1,0 +1,10 @@
+const BatchA: Component = { label: "batch", type: "vm", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [RegionBackendServiceBatch] }
+const LoseA: Scenario = { label: "a", fails: [AsiaNortheast1A] }
+const LoseR: Scenario = { label: "region", fails: [AsiaNortheast1] }
+const Spare: Role = { label: "spare", needs: 1 }
+const SpareM: Component = { label: "spare", type: "vm", scope: "external", fulfils: [Spare] }
+const Www: Service = { label: "www", requires: [CfLoadBalancerWww] }
+const LoseAlb: Scenario = { label: "aws alb", fails: [CfOriginShopAlb123ApNortheast1ElbAmazonawsCom] }
+survives(Www, LoseAlb)
+
+--- truth ---

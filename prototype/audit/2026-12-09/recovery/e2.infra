@@ -1,0 +1,31 @@
+module audit.e2
+// P28: async without maxLag; maxLag on sync
+const Db1: Component = { label: "db1", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 15m, scope: "global", fulfils: primary(Database) }
+const Db2: Component = { label: "db2", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 14m, scope: "global", fulfils: Database }
+const Database: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, replication: "async" }
+const C1: Component = { label: "c1", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 15m, scope: "global", fulfils: primary(Cache) }
+const C2: Component = { label: "c2", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 14m, scope: "global", fulfils: Cache }
+const Cache: Role = { label: "cache", needs: 1, mode: "failover", switchover: 60s, replication: "sync", maxLag: 1h }
+const L1: Component = { label: "l1", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 15m, scope: "global", fulfils: Lone }
+const Lone: Role = { label: "lone", needs: 1, replication: "none" }
+const Snap: Component = { label: "snap", type: "s3", scope: "global", estimate: 99.99, backupInterval: 1h, retention: 7d, maxRestore: 1m, backsUp: [Database, Lone] }
+const OnlyDb: Service = { label: "db only", slo: 99.9, rto: 15m, rpo: 5m, requires: [Database] }
+const DbAndLone: Service = { label: "db and lone", slo: 99.9, rto: 15m, rpo: 5m, requires: [Database, Lone] }
+const DbAndCache: Service = { label: "db and cache", slo: 99.9, rto: 15m, rpo: 5m, requires: [Database, Cache] }
+const FailP: Scenario = { label: "primary stops", fails: [Db1] }
+const FailS: Scenario = { label: "standby stops", fails: [Db2] }
+const DestroyP: Scenario = { label: "primary lost", destroys: [Db1] }
+const DestroyS: Scenario = { label: "standby lost, primary stops", destroys: [Db2], fails: [Db1] }
+const All: Scenario = { label: "all lost", destroys: [Db1, Db2] }
+const PAndLone: Scenario = { label: "primary stops and lone lost", fails: [Db1], destroys: [L1] }
+const CacheP: Scenario = { label: "cache primary lost", destroys: [C1, Db1] }
+const Bad: Scenario = { label: "corruption", corrupts: [Database], maxDetection: 0s }
+meetsRpo(OnlyDb, FailP)
+meetsRpo(OnlyDb, FailS)
+meetsRpo(OnlyDb, DestroyP)
+meetsRpo(OnlyDb, DestroyS)
+meetsRpo(OnlyDb, All)
+meetsRpo(OnlyDb, Bad)
+meetsRpo(DbAndLone, PAndLone)
+meetsRpo(DbAndCache, CacheP)
+meetsRpo(DbAndCache, FailS)

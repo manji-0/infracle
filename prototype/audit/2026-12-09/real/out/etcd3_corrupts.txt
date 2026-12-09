@@ -1,0 +1,56 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Kv "kv"
+  basic events:            6: N1, N2, N3, R, ZA, ZB
+  availability (exact):    99.94959%
+  switchover term:         0.00000%
+  avail. with switchover:  99.94959%
+  fully up:                99.94959%
+  slo 99.9% / 30d: met  (expected downtime 21.8 min, budget 43.2 min)
+  outages:                 1.16 per year, mean 227.9 min  (structure 1.16/y x 227.9 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 7
+    {R}
+    {ZA}
+    {N1, N2}
+    {N1, N3}
+    {N1, ZB}
+    {N2, N3}
+    {N2, ZB}
+  importance (Birnbaum), by I(e) descending:
+    ZA  I(e)  99.99523%  gain   0.04564%  switchover share   0.00000%
+    R   I(e)  99.95415%  gain   0.00456%  switchover share   0.00000%
+    N1  I(e)   0.18415%  gain   0.00013%  switchover share   0.00000%
+    N2  I(e)   0.18415%  gain   0.00013%  switchover share   0.00000%
+    N3  I(e)   0.13856%  gain   0.00010%  switchover share   0.00000%
+    ZB  I(e)   0.13853%  gain   0.00006%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  N1: down -; degraded -
+  N2: down -; degraded -
+  N3: down -; degraded -
+  R: down Kv; degraded -
+  Snap: down -; degraded -
+  ZA: down Kv; degraded -
+  ZB: down -; degraded -
+
+survives(Kv, LoseA): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/etcd3_2z.infra:19:1
+survives(Kv, LoseB): met  [up]
+tolerates(Kv, 1).over("zone"): unmet  counterexample {ZA}
+  ZA declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/etcd3_2z.infra:7:7
+meetsRpo(Kv, Destroy1): met  (loss 0s: Etcd keeps a copy of every write it holds: data lost on 1 of its units, a write is on 2; objective 0s)
+meetsRpo(Kv, Destroy12): unmet  (loss 60m: Etcd lost data on 2 of its units, all 2 copies of some write; Snap keeps the rest, backupInterval 60m; objective 0s)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/etcd3_2z.infra:23:1
+meetsRto(Kv, Destroy1): met  (recovers at 0s; objective 30m)
+meetsRto(Kv, Destroy12): met  (recovers at 10m by repair of N1 via Etcd; objective 30m)
+meetsRto(Kv, Destroy12AsCorrupt): unmet  (recovers at 2h by restore of Etcd from Snap via Etcd; objective 30m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/etcd3_corrupts.infra:6:1
+meetsRpo(Kv, Destroy12AsCorrupt): unmet  (loss 60m: Etcd rolls back to Snap, backupInterval 60m + maxDetection 0s; objective 0s)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/etcd3_corrupts.infra:7:1
+exit 1

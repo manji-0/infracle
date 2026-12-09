@@ -1,0 +1,62 @@
+$ infracle check i1h.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify i1h.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order; properties by exhaustive search (state cap 1000000, faults 1 unless a property sets its own)
+
+service Svc "svc"
+  basic events:            5: Az1, Az2, Ctl, Db1, Db2
+  availability (exact):    99.90436%
+  switchover term:         0.00083%
+  avail. with switchover:  99.90353%
+  fully up:                99.90436%
+  slo 99.9% / 30d: met  (expected downtime 41.7 min, budget 43.2 min)
+  outages:                 9.75 per year, mean 52.0 min  (structure 5.38/y x 93.4 min; switchover 4.37/y x 1.0 min)
+  minimal cut sets (size <= 3): 4
+    {Az1}
+    {Ctl}
+    {Az2, Db1}
+    {Db1, Db2}
+  importance (Birnbaum), by I(e) descending:
+    Ctl  I(e)  99.95431%  gain   0.04995%  switchover share   0.00000%
+    Az1  I(e)  99.94998%  gain   0.04562%  switchover share   0.00000%
+    Db1  I(e)   0.09550%  gain   0.00005%  switchover share   0.00083%
+    Db2  I(e)   0.04990%  gain   0.00002%  switchover share   0.00000%
+    Az2  I(e)   0.04990%  gain   0.00002%  switchover share   0.00000%
+
+service Ops "ops"
+  basic events:            2: Az1, Ctl
+  availability (exact):    99.90441%
+  switchover term:         0.00000%
+  avail. with switchover:  99.90441%
+  fully up:                99.90441%
+  slo 99% / 30d: met  (expected downtime 41.3 min, budget 432.0 min)
+  outages:                 5.37 per year, mean 93.5 min  (structure 5.37/y x 93.5 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 2
+    {Az1}
+    {Ctl}
+  importance (Birnbaum), by I(e) descending:
+    Ctl  I(e)  99.95436%  gain   0.04995%  switchover share   0.00000%
+    Az1  I(e)  99.95002%  gain   0.04562%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Az1: down Ops, Svc; degraded -
+  Az2: down -; degraded -
+  Ctl: down Ops, Svc; degraded -
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+
+meetsRto(Svc, LoseA): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
+survives(Svc, LoseA): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/i1h.infra:14:1
+property Heals: unmet  [8 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/i1h.infra:15:7
+  recovers(Svc).over("zone").faults(1)  "heals"
+  counterexample, a weakly fair behavior where Svc never comes back up:
+    1. Fail(Az1)
+       --- down from here on
+    2. Detect(Database)
+    3. Promote(Database,Db2)
+       --- stops: no weakly fair action is enabled
+exit=1

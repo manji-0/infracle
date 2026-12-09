@@ -1,0 +1,23 @@
+module audit.c3
+const Db1: Component = { label: "db1", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 5m, scope: "global", fulfils: Database }
+const Database: Role = { label: "db", needs: 1, replication: "none" }
+const App1: Component = { label: "app1", type: "vm", mtbf: 2000h, mttr: 1h, scope: "global", fulfils: AppTier, requires: [Database] }
+const App2: Component = { label: "app2", type: "vm", mtbf: 2000h, mttr: 1h, scope: "global", fulfils: AppTier }
+const AppTier: Role = { label: "app", needs: 1 }
+const Mid: Role = { label: "mid", needs: 1, requires: [Database] }
+const M1: Component = { label: "m1", type: "vm", mtbf: 2000h, mttr: 1h, scope: "global", fulfils: Mid }
+const Q1: Component = { label: "q1", type: "vm", mtbf: 2000h, mttr: 1h, scope: "global", fulfils: Soft, requires: [soft(Database, 1h)] }
+const Soft: Role = { label: "softy", needs: 1 }
+const ViaComp: Service = { label: "via one member's requires", slo: 99.9, rto: 15m, rpo: 5m, requires: [AppTier] }
+const ViaRole: Service = { label: "via role requires", slo: 99.9, rto: 15m, rpo: 5m, requires: [Mid] }
+const ViaGrace: Service = { label: "via grace", slo: 99.9, rto: 15m, rpo: 5m, requires: [Soft] }
+const ViaSoft: Service = { label: "via soft", slo: 99.9, rto: 15m, rpo: 5m, requires: [soft(Database)] }
+const Lose: Scenario = { label: "db lost, no backup", destroys: [Db1] }
+meetsRpo(ViaComp, Lose)
+meetsRto(ViaComp, Lose)
+meetsRpo(ViaRole, Lose)
+meetsRto(ViaRole, Lose)
+meetsRpo(ViaGrace, Lose)
+meetsRto(ViaGrace, Lose)
+meetsRpo(ViaSoft, Lose)
+meetsRto(ViaSoft, Lose)

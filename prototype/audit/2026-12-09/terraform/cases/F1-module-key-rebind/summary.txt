@@ -1,0 +1,5 @@
+# F1-module-key-rebind
+  before change      verify exit 1: survives(AdminSvc, LoseC): unmet  [down]
+  after regeneration verify exit 2: survives(AdminSvc, LoseC): met  [up]
+  after regeneration import --check exit 0; drift exit 0: ok
+  correct hand model verify exit 1: survives(AdminSvc, LoseC): unmet  [down]

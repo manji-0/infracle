@@ -1,0 +1,4 @@
+$ infracle paths 12-ha-hop-role.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+12-ha-hop-role.infra:2:66: error[WrongKind]: `FwPair` is a role, expected a component or a link
+exit=1

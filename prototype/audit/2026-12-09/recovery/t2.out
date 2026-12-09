@@ -1,0 +1,89 @@
+$ infracle check t2.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify t2.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order; properties by exhaustive search (state cap 1000000, faults 1 unless a property sets its own)
+
+service Svc "svc"
+  basic events:            4: Db1, Db2, Db3, N
+  availability (exact):    100.00000%
+  switchover term:         0.00083%
+  avail. with switchover:  99.99917%
+  fully up:                100.00000%
+  slo 99.9% / 30d: met  (expected downtime 0.4 min, budget 43.2 min)
+  outages:                 4.38 per year, mean 1.0 min  (structure 0.00/y x 20.0 min; switchover 4.38/y x 1.0 min)
+  minimal cut sets (size <= 3): 2
+    {Db1, Db2, Db3}
+    {Db1, Db3, N}
+  importance (Birnbaum), by I(e) descending:
+    Db1  I(e)   0.00005%  gain   0.00000%  switchover share   0.00083%
+    Db3  I(e)   0.00005%  gain   0.00000%  switchover share   0.00000%
+    Db2  I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    N    I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+
+service Other "other"
+  basic events:            1: N
+  availability (exact):    99.95002%
+  switchover term:         0.00000%
+  avail. with switchover:  99.95002%
+  fully up:                99.95002%
+  slo 99.9% / 30d: met  (expected downtime 21.6 min, budget 43.2 min)
+  outages:                 4.38 per year, mean 60.0 min  (structure 4.38/y x 60.0 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 1
+    {N}
+  importance (Birnbaum), by I(e) descending:
+    N  I(e) 100.00000%  gain   0.04998%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+  Db3: down -; degraded -
+  N: down Other; degraded -
+
+tolerates(Svc, 1): met
+tolerates(Svc, 2): met
+tolerates(Svc, 3): unmet  counterexample {Db1, Db2, Db3}
+  Db1 declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t2.infra:4:7
+  Db2 declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t2.infra:5:7
+  Db3 declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t2.infra:6:7
+property H1: met  [18 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t2.infra:13:7
+  recovers(Svc).faults(1)  "h1"
+property H2: met  [125 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t2.infra:14:7
+  recovers(Svc).faults(2)  "h2"
+property H3: unmet  [442 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t2.infra:15:7
+  recovers(Svc).faults(3)  "h3"
+  counterexample, a weakly fair behavior where Svc never comes back up:
+    1. Fail(Db1)
+       --- down from here on
+    2. Fail(Db2)
+    3. Fail(Db3)
+    4. Detect(Database)
+       --- stops: no weakly fair action is enabled
+property A1: unmet  [18 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t2.infra:17:7
+  always(up(Svc) or down(Db1)).faults(1)  "a1"
+  counterexample, a shortest path:
+    1. Fail(Isolate:Db1)
+    2. Detect(Database)
+  state reached: down {Isolate:Db1}; Database active Db1 (switching), believed by Db1
+property A2: unmet  [18 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t2.infra:19:7
+  always(up(Other) or down(Db1)).faults(1)  "a2"
+  counterexample, a shortest path:
+    1. Fail(N)
+  state reached: down {N}; Database active Db1 (serving), believed by Db1
+property A3: met  [442 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t2.infra:20:7
+  always(not (down(Db1) and down(Db2) and down(Db3)) or down(Svc)).faults(3)  "a3"
+property A4: unmet  [125 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t2.infra:21:7
+  always(not (down(Db1) and down(Db3)) or down(Db2)).faults(2)  "a4"
+  counterexample, a shortest path:
+    1. Fail(Db1)
+    2. Fail(Db3)
+  state reached: down {Db1, Db3}; Database active Db1 (serving), believed by Db1
+exit=1

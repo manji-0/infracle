@@ -1,0 +1,4 @@
+const A: Network = { label: "a", partOf: A }
+const B: Network = { label: "b", partOf: C }
+const C: Network = { label: "c", partOf: B }
+const F: Flow = { label: "f", from: B, to: C }

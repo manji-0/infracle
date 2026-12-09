@@ -1,0 +1,2 @@
+extends "./b2.infra"
+override const App: Component = { label: "app", scope: "global" }

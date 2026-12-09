@@ -1,0 +1,7 @@
+$ infracle compromise 05-control.infra
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+
+resistsCompromise(Db, 1) from Internet: unmet
+  minimal compromise sets (size <= 3): 1
+    {App}
+exit=1

@@ -1,0 +1,48 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Api "api"
+  basic events:            6: App1, App2, Kms, R, Z1, Z2
+  availability (exact):    99.97258%
+  switchover term:         0.00000%
+  avail. with switchover:  99.97258%
+  fully up:                99.97258%
+  slo 99.99% / 30d: unmet  (expected downtime 11.8 min, budget 4.3 min)
+  outages:                 1.11 per year, mean 129.3 min  (structure 1.11/y x 129.3 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 6
+    {Kms}
+    {R}
+    {App1, App2}
+    {App1, Z2}
+    {App2, Z1}
+    {Z1, Z2}
+  importance (Birnbaum), by I(e) descending:
+    Kms   I(e)  99.99540%  gain   0.02282%  switchover share   0.00000%
+    R     I(e)  99.97714%  gain   0.00456%  switchover share   0.00000%
+    Z1    I(e)   0.05719%  gain   0.00003%  switchover share   0.00000%
+    Z2    I(e)   0.05719%  gain   0.00003%  switchover share   0.00000%
+    App1  I(e)   0.05717%  gain   0.00001%  switchover share   0.00000%
+    App2  I(e)   0.05717%  gain   0.00001%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  App1: down -; degraded -
+  App2: down -; degraded -
+  Kms: down Api; degraded -
+  R: down Api; degraded -
+  Z1: down -; degraded -
+  Z2: down -; degraded -
+
+survives(Api, KmsDown): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/kms_start.infra:20:1
+survives(Api, KmsDown).fullyUp(): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/kms_start.infra:21:1
+survives(Api, RestartNoKms): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/kms_start.infra:22:1
+meetsRto(Api, RestartNoKms): unmet  (recovers at 4h by repair of Kms via App -> Secrets; objective 10m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/kms_start.infra:23:1
+exit 1

@@ -1,0 +1,44 @@
+$ infracle check a1.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify a1.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Svc "svc"
+  basic events:            4: Az1, Az2, Db1, Db2
+  availability (exact):    99.99991%
+  switchover term:         0.00102%
+  avail. with switchover:  99.99889%
+  fully up:                99.99991%
+  slo 99.9% / 30d: met  (expected downtime 0.5 min, budget 43.2 min)
+  outages:                 5.38 per year, mean 1.1 min  (structure 0.01/y x 46.7 min; switchover 5.37/y x 1.0 min)
+  minimal cut sets (size <= 3): 4
+    {Az1, Az2}
+    {Az1, Db2}
+    {Az2, Db1}
+    {Db1, Db2}
+  importance (Birnbaum), by I(e) descending:
+    Db1  I(e)   0.09555%  gain   0.00005%  switchover share   0.00083%
+    Db2  I(e)   0.09555%  gain   0.00005%  switchover share   0.00000%
+    Az1  I(e)   0.09555%  gain   0.00004%  switchover share   0.00019%
+    Az2  I(e)   0.09555%  gain   0.00004%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Az1: down -; degraded -
+  Az2: down -; degraded -
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+  Snap: down -; degraded -
+
+meetsRto(Svc, FailPDestroyS): met  (recovers at 6m by repair of Db2 via Database (switchover 60s); objective 15m)
+meetsRpo(Svc, FailPDestroyS): met  (loss 0s: Database waits for the repair of its only copy; objective 5m)
+survives(Svc, FailPDestroyS): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/a1.infra:15:1
+meetsRto(Svc, DestroyBoth): unmet  (recovers at 31m by restore of Database from Snap via Database (switchover 60s); objective 15m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/a1.infra:16:1
+meetsRpo(Svc, DestroyBoth): unmet  (loss 24h: Database restores from Snap, backupInterval 24h; objective 5m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/a1.infra:17:1
+meetsRto(Svc, DestroyP): met  (recovers at 60s by switchover of Database; objective 15m)
+meetsRpo(Svc, DestroyP): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
+exit=1

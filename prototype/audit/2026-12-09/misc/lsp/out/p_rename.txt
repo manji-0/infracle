@@ -1,0 +1,39 @@
+[rk_default] Ext -> default REFUSED: renaming `Ext` to `default` would add a InvalidClause diagnostic
+[rk_default2] OnPrem -> default REFUSED: renaming `OnPrem` to `default` would add a InvalidClause diagnostic
+[w0] Az1 -> or accepted (6 edits), check+verify unchanged
+[w1] Az1 -> not accepted (6 edits), check+verify unchanged
+[w2] Svc -> and accepted (4 edits), check+verify unchanged
+[w3] Svc -> up ACCEPTED (4 edits) but verify of a.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -1 +1 @@
+    -bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order; properties by exhaustive search (state cap 1000000, faults 1 unless a property sets its own)
+    +bounds: exact availability by ROBDD (node cap 500000); cut sets Svc to size 3; basis estimate; failover term first order; properties by exhaustive search (state cap 1000000, faults 1 unless a property sets its own)
+[w4] Web -> soft accepted (3 edits), check+verify unchanged
+[w5] Web -> primary accepted (3 edits), check+verify unchanged
+[w6] Az1 -> true REFUSED: renaming `Az1` to `true` would add a InvalidClause diagnostic
+[w7] Svc -> survives accepted (4 edits), check+verify unchanged
+[w8] Lose -> fails accepted (2 edits), check+verify unchanged
+[w9] Tokyo -> const accepted (3 edits), check+verify unchanged
+[w10] Tokyo -> Region REFUSED: renaming `Tokyo` to `Region` would add a NameOverlap diagnostic
+[w11] Web -> Role REFUSED: renaming `Web` to `Role` would add a NameOverlap diagnostic
+[w12] Svc -> Internet accepted (4 edits), check+verify unchanged
+[w13] Ext -> Internet accepted (4 edits), check+verify unchanged
+[w14] Tokyo -> delete accepted (3 edits), check+verify unchanged
+[w15] Tokyo -> override accepted (3 edits), check+verify unchanged
+[w16] Tokyo -> extends accepted (3 edits), check+verify unchanged
+[w17] Tokyo -> module accepted (3 edits), check+verify unchanged
+[w18] Tokyo -> import accepted (3 edits), check+verify unchanged
+[w19] Tokyo -> interface accepted (3 edits), check+verify unchanged
+[w20] Svc -> always accepted (4 edits), check+verify unchanged
+[w21] Az1 -> down accepted (6 edits), check+verify unchanged
+[w22] Tokyo -> 東京 REFUSED: `東京` is not an identifier
+[w23] Tokyo -> a-b REFUSED: `a-b` is not an identifier
+[w24] Tokyo -> 1x REFUSED: `1x` is not an identifier
+[w25] Tokyo ->  REFUSED: `` is not an identifier
+[w26] Tokyo -> A B REFUSED: `A B` is not an identifier
+[w27] Tokyo -> Az1 REFUSED: renaming `Tokyo` to `Az1` would add a DuplicateDeclaration diagnostic
+[w28] Tokyo -> x.y REFUSED: `x.y` is not an identifier
+[w29] Tokyo -> _ accepted (3 edits), check+verify unchanged
+[w30] Tokyo -> label accepted (3 edits), check+verify unchanged
+[w31] Tokyo -> export accepted (3 edits), check+verify unchanged

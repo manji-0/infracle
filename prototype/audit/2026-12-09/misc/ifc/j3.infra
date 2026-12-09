@@ -1,0 +1,7 @@
+interface A extends Role { switchover: 60s  mode: "failover" }
+interface A2 extends A { switchover: 1m }
+interface B extends Component { sla: 99.9  mtbf: 24h | 48h }
+interface B2 extends B { sla = 99.90  mtbf = 1d }
+const R: A = { label: "r", switchover: 1m }
+const C: B = { label: "c", scope: "global", fulfils: primary(R), mtbf: 1d, sla: 99.900 }
+const C2: B2 = { label: "c", scope: "global", fulfils: R }

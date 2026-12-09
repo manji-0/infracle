@@ -1,0 +1,28 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Report "report ready by 08:00"
+  basic events:            1: Z
+  availability (exact):    99.95436%
+  switchover term:         0.00000%
+  avail. with switchover:  99.95436%
+  fully up:                99.73539%
+  slo 99% / 30d: met  (expected downtime 19.7 min, budget 432.0 min)
+  outages:                 1.00 per year, mean 240.0 min  (structure 1.00/y x 240.0 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 1
+    {Z}
+  importance (Birnbaum), by I(e) descending:
+    Z  I(e) 100.00000%  gain   0.04564%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Db: down -; degraded Report
+  Runner: down -; degraded Report
+  Z: down Report; degraded -
+
+survives(Report, Db3h): met  [degraded]
+exit 0

@@ -1,0 +1,12 @@
+const 日本: Role = { label: "r" }
+const _: Role = { label: "r" }
+const __proto__: Role = { label: "r" }
+const const: Role = { label: "c" }
+const soft: Role = { label: "c", requires: [soft(soft), primary] }
+const primary: Role = { label: "c" }
+const default: Role = { label: "c" }
+const true: Role = { label: "c" }
+const override: Role = { label: "c" }
+const Duration: Role = { label: "c" }
+const number: Role = { label: "c" }
+const Internet: Role = { label: "c" }

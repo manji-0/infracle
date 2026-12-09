@@ -1,0 +1,44 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Api "api"
+  basic events:            5: App1, App2, R, Z1, Z2
+  availability (exact):    99.99540%
+  switchover term:         0.00000%
+  avail. with switchover:  99.99540%
+  fully up:                99.97258%
+  slo 99.99% / 30d: met  (expected downtime 2.0 min, budget 4.3 min)
+  outages:                 0.12 per year, mean 210.1 min  (structure 0.12/y x 210.1 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 5
+    {R}
+    {App1, App2}
+    {App1, Z2}
+    {App2, Z1}
+    {Z1, Z2}
+  importance (Birnbaum), by I(e) descending:
+    R     I(e)  99.99997%  gain   0.00457%  switchover share   0.00000%
+    Z1    I(e)   0.05720%  gain   0.00003%  switchover share   0.00000%
+    Z2    I(e)   0.05720%  gain   0.00003%  switchover share   0.00000%
+    App1  I(e)   0.05718%  gain   0.00001%  switchover share   0.00000%
+    App2  I(e)   0.05718%  gain   0.00001%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  App1: down -; degraded -
+  App2: down -; degraded -
+  Kms: down -; degraded Api
+  R: down Api; degraded -
+  Z1: down -; degraded -
+  Z2: down -; degraded -
+
+survives(Api, KmsDown): met  [degraded]
+survives(Api, KmsDown).fullyUp(): unmet  [degraded]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/kms_start.infra:21:1
+survives(Api, RestartNoKms): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/kms_start.infra:22:1
+meetsRto(Api, RestartNoKms): met  (recovers at 5m by repair of App1 via App; objective 10m)
+exit 1

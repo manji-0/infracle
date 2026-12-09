@@ -1,0 +1,11 @@
+extends "./generated.infra"
+
+const BatchA: Component = { label: "batch", type: "vm", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [RegionBackendServiceBatch] }
+const Www: Service = { label: "www", slo: 99.9, requires: [CfLoadBalancerWww] }
+const Api: Service = { label: "api", slo: 99.9, requires: [CfDnsRecordApi] }
+const LoseGcp: Scenario = { label: "gcp region", fails: [AsiaNortheast1] }
+const LoseAlb: Scenario = { label: "aws alb", fails: [CfOriginShopAlb123ApNortheast1ElbAmazonawsCom] }
+const LoseBoth: Scenario = { label: "both", fails: [AsiaNortheast1, CfOriginShopAlb123ApNortheast1ElbAmazonawsCom] }
+survives(Www, LoseGcp)
+survives(Www, LoseAlb)
+survives(Api, LoseGcp)

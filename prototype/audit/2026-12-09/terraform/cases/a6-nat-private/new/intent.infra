@@ -1,0 +1,7 @@
+extends "./generated.infra"
+
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external", attaches: [Internet] }
+const PayA: Flow = { label: "pay", from: InstanceAppA, to: PayGw }
+const Pay: Service = { label: "pay", slo: 99.9, requires: [PayA] }
+const LoseC: Scenario = { label: "1c", fails: [ApNortheast1c] }
+survives(Pay, LoseC)

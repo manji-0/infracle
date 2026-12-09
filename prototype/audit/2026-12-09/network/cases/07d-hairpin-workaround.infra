@@ -1,0 +1,19 @@
+// Workaround: one Network per TGW route table, and every attachment written twice
+// (once per route table it can hand a packet to). Each attachment is then two basic events.
+const R: Region = { label: "r", estimate: 100 }
+const RtSpoke: Network = { label: "tgw route table of the spokes", in: R, routes: { default: AttIin } }
+const RtInsp: Network = { label: "tgw route table of the inspection vpc", in: R, routes: { SpokeA: AttAout, SpokeB: AttBout } }
+const SpokeA: Network = { label: "spoke a", in: R, routes: { default: AttAin } }
+const SpokeB: Network = { label: "spoke b", in: R, routes: { default: AttBin } }
+const InspVpc: Network = { label: "inspection vpc", in: R, routes: { default: Fw } }
+const InspOut: Network = { label: "firewall egress subnet", in: R, partOf: InspVpc, routes: { default: AttIout } }
+const AttAin: Link = { label: "att a (in)", estimate: 99.9, between: [SpokeA, RtSpoke] }
+const AttAout: Link = { label: "att a (out)", estimate: 99.9, between: [SpokeA, RtInsp] }
+const AttBin: Link = { label: "att b (in)", estimate: 99.9, between: [SpokeB, RtSpoke] }
+const AttBout: Link = { label: "att b (out)", estimate: 99.9, between: [SpokeB, RtInsp] }
+const AttIin: Link = { label: "att insp (in)", estimate: 99.9, between: [InspVpc, RtSpoke] }
+const AttIout: Link = { label: "att insp (out)", estimate: 99.9, between: [InspVpc, RtInsp] }
+const Fw: Component = { label: "firewall appliance", type: "fw", estimate: 99.9, in: R, attaches: [InspVpc, InspOut] }
+const A: Component = { label: "a", type: "vm", estimate: 99.9, in: R, attaches: [SpokeA] }
+const Bb: Component = { label: "b", type: "vm", estimate: 99.9, in: R, attaches: [SpokeB] }
+const AtoB: Flow = { label: "a -> b (must cross the firewall)", from: A, to: Bb }

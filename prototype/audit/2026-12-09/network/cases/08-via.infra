@@ -1,0 +1,5 @@
+const N1: Network = { label: "n1", routes: { N2: [H1, H2] } }
+const N2: Network = { label: "n2" }
+const H1: Component = { label: "h1", estimate: 99.9, attaches: [N1, N2], scope: "external" }
+const H2: Component = { label: "h2", estimate: 99.9, attaches: [N1, N2], scope: "external" }
+const F: Flow = { label: "f", from: N1, to: N2, via: [H1] }

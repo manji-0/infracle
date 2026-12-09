@@ -1,0 +1,12 @@
+const V: Component = { label: "v", scope: "global", mtbf: 1d, mttr: 90m, fulfils: W }
+const V2: Component = { label: "v", scope: "global", mtbf: 24h, mttr: 1.5h, fulfils: W2 }
+const V3: Component = { label: "v", scope: "global", mtbf: 86400s, mttr: 5400s, fulfils: W3 }
+const V4: Component = { label: "v", scope: "global", mtbf: 1440m, mttr: 0.0625d, fulfils: W4 }
+const W: Role = { label: "w" }
+const W2: Role = { label: "w" }
+const W3: Role = { label: "w" }
+const W4: Role = { label: "w" }
+const S: Service = { label: "s", requires: [W] }
+const S2: Service = { label: "s", requires: [W2] }
+const S3: Service = { label: "s", requires: [W3] }
+const S4: Service = { label: "s", requires: [W4] }

@@ -1,0 +1,6 @@
+module t.x
+const A: Component = { label: "a", mtbf: 1h, mttr: 0s, scope: "global", fulfils: Ra }
+const B: Component = { label: "b", mtbf: 100h, mttr: 1h, scope: "global", fulfils: Ra }
+const Ra: Role = { label: "ra", needs: 1 }
+const S: Service = { label: "s", slo: 99, requires: [Ra] }
+

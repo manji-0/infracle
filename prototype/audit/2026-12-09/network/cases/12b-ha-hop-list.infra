@@ -1,0 +1,7 @@
+const R: Region = { label: "r", estimate: 99.99 }
+const In: Network = { label: "inside", in: R, routes: { default: [FwA, FwB] } }
+const Out: Network = { label: "outside", in: R }
+const FwA: Component = { label: "fw a (active)", mtbf: 1000h, mttr: 4h, in: R, attaches: [In, Out] }
+const FwB: Component = { label: "fw b (standby)", mtbf: 1000h, mttr: 4h, in: R, attaches: [In, Out] }
+const F: Flow = { label: "f", from: In, to: Out }
+const S: Service = { label: "s", slo: 99.9, window: 30d, requires: [F] }

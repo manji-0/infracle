@@ -1,0 +1,5 @@
+module x
+import { Web } from "./lib/b.infra"
+interface Vm extends Component { estimate = 50 }
+const V1: Web = { label: "v1", scope: "global", fulfils: W }
+const V2: Vm = { label: "v2", scope: "global", fulfils: W }

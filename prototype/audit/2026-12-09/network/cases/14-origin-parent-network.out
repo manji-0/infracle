@@ -1,0 +1,18 @@
+$ infracle compromise 14-origin-parent-network.infra
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+14-origin-parent-network.infra:8:7: warning[OrphanComponent]: component `Printer` fulfils no role
+
+resistsCompromise(Console, 0) from Corp: met
+  minimal compromise sets (size <= 3): 0
+
+resistsCompromise(Console, 0) from CorpAdmin: unmet
+  minimal compromise sets (size <= 3): 1
+    {}
+
+resistsCompromise(Vault, 0) from Corp: met
+  minimal compromise sets (size <= 3): 0
+
+resistsCompromise(Vault, 0) from CorpAdmin: unmet
+  minimal compromise sets (size <= 3): 1
+    {}
+exit=1

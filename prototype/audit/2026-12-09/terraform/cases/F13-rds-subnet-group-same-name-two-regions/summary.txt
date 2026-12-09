@@ -1,0 +1,4 @@
+# F13-rds-subnet-group-same-name-two-regions
+  before change      verify exit 1: survives(Db, LoseTokyo): unmet  [down]
+  after regeneration verify exit 2: warning[UnplacedComponent]: component `DbInstancePrimaryStandby` is placed in no domain and has no `scope`; shared fault domains are invisible to it | survives(Db, LoseTokyo): met  [up]
+  after regeneration import --check exit 0; drift exit 0: ok

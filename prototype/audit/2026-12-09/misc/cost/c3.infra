@@ -1,0 +1,4 @@
+const Db1: Component = { label: "d1", scope: "global", mtbf: 1000h, mttr: 1h, fulfils: primary(Db), monthlyCost: 10 }
+const Db2: Component = { label: "d2", scope: "global", mtbf: 1000h, mttr: 1h, fulfils: Db, monthlyCost: 10 }
+const Db: Role = { label: "db", mode: "failover", switchover: 36s, sla: 99.95 }
+const S: Service = { label: "s", slo: 99.9, requires: [Db], downtimeCost: 100000 }

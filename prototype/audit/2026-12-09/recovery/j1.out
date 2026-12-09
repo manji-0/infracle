@@ -1,0 +1,47 @@
+$ infracle check j1.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify j1.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Svc "svc"
+  basic events:            5: Db1, Db2, Q1, Q2, Vol
+  availability (exact):    99.94998%
+  switchover term:         0.00125%
+  avail. with switchover:  99.94873%
+  fully up:                99.94998%
+  slo 99.9% / 30d: met  (expected downtime 22.1 min, budget 43.2 min)
+  outages:                 13.13 per year, mean 20.5 min  (structure 4.39/y x 59.9 min; switchover 8.75/y x 0.8 min)
+  minimal cut sets (size <= 3): 3
+    {Vol}
+    {Db1, Db2}
+    {Q1, Q2}
+  importance (Birnbaum), by I(e) descending:
+    Vol  I(e)  99.99995%  gain   0.04997%  switchover share   0.00000%
+    Db1  I(e)   0.04995%  gain   0.00002%  switchover share   0.00083%
+    Db2  I(e)   0.04995%  gain   0.00002%  switchover share   0.00000%
+    Q1   I(e)   0.04995%  gain   0.00002%  switchover share   0.00042%
+    Q2   I(e)   0.04995%  gain   0.00002%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+  Q1: down -; degraded -
+  Q2: down -; degraded -
+  Snap: down -; degraded -
+  Vol: down Svc; degraded -
+
+meetsRpo(Svc, LoseVol): unmet  (loss 6h: Blobs restores from Snap, backupInterval 6h; objective 5m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/j1.infra:17:1
+meetsRto(Svc, LoseVol): unmet  (recovers at 21m by restore of Blobs from Snap via Queue -> Database (switchover 60s) -> Db2 -> Blobs; objective 15m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/j1.infra:18:1
+meetsRpo(Svc, LoseQ1): met  (loss 2m: Queue fails over to Q2, replication async, maxLag 2m; objective 5m)
+meetsRto(Svc, LoseQ1): met  (recovers at 30s by switchover of Queue; objective 15m)
+meetsRpo(Svc, LoseQ1Vol): unmet  (loss 6h: Blobs restores from Snap, backupInterval 6h; objective 5m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/j1.infra:21:1
+meetsRto(Svc, LoseQ1Vol): unmet  (recovers at 20m by restore of Blobs from Snap via Queue -> Database -> Db1 -> Blobs; objective 15m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/j1.infra:22:1
+meetsRpo(Svc, FailVol): met  (loss 0s: Database fails over to Db2, replication sync; objective 5m)
+meetsRto(Svc, FailVol): met  (recovers at 10m by repair of Vol via Queue -> Database -> Db1 -> Blobs; objective 15m)
+exit=1

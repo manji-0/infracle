@@ -1,0 +1,13 @@
+// PrivateLink: consumers reach only the provider's NLB targets; the provider reaches nothing back.
+const Consumer: Network = { label: "consumer vpc" }
+const Provider: Network = { label: "provider vpc" }
+const Svc: Role = { label: "service", needs: 1 }
+const Ep: Component = { label: "interface endpoint", type: "endpoint", scope: "external", attaches: [Consumer, Provider], forwardsTo: [Svc] }
+const Api: Component = { label: "provider api", type: "vm", scope: "external", attaches: [Provider], fulfils: [Svc] }
+const Other: Component = { label: "provider internal db", type: "rdbms", scope: "external", attaches: [Provider] }
+const Client: Component = { label: "consumer app", type: "vm", scope: "external", attaches: [Consumer] }
+const Secret: Component = { label: "consumer db", type: "rdbms", scope: "external", attaches: [Consumer] }
+resistsCompromise(Api, 0).from(Consumer)
+resistsCompromise(Other, 0).from(Consumer)
+resistsCompromise(Other, 1).from(Consumer)
+resistsCompromise(Secret, 3).from(Provider)

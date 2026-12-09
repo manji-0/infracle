@@ -1,0 +1,4 @@
+$ infracle paths 13a-peering-vpc-level.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+13a-peering-vpc-level.infra:12:7: error[Unreachable]: flow `AtoC` has no path: routing runs out at VpcB on the way to SubC
+exit=1

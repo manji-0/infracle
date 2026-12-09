@@ -1,0 +1,12 @@
+// PublicA has only a default route to the IGW. The VPC network carries the peering route.
+const R: Region = { label: "r" }
+const Internet: Network = { label: "internet", estimate: 99.99 }
+const Vpc: Network = { label: "vpc", in: R, routes: { Vpc2: Peer } }
+const PublicA: Network = { label: "public a", in: R, partOf: Vpc, routes: { default: Igw } }
+const PrivateA: Network = { label: "private a", in: R, partOf: Vpc, routes: { Vpc2: Peer } }
+const Vpc2: Network = { label: "vpc 2", in: R }
+const Peer: Link = { label: "peering", estimate: 99.9, between: [Vpc, Vpc2] }
+const Igw: Component = { label: "igw", type: "igw", estimate: 99.999, in: R, attaches: [Vpc, Internet] }
+const Bastion: Component = { label: "bastion", type: "vm", estimate: 99.9, in: R, attaches: [PublicA] }
+const Db: Component = { label: "db", type: "rdbms", estimate: 99.9, in: R, attaches: [Vpc2] }
+const F: Flow = { label: "bastion -> db in the peer vpc", from: Bastion, to: Db }

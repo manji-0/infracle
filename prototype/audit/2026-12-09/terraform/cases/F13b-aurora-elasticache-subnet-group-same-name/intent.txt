@@ -1,0 +1,8 @@
+override ElasticacheReplicationGroupMain { switchover: 30s }
+const S: Service = { label: "s", requires: [RdsClusterMain, ElasticacheReplicationGroupMain] }
+const ToDb: Flow = { label: "to db", from: NatGatewayThisA, to: RdsClusterInstanceMainWriter }
+const LoseA: Scenario = { label: "a", fails: [ApNortheast1a] }
+survives(S, LoseA)
+survives(ToDb, LoseA)
+
+--- truth ---

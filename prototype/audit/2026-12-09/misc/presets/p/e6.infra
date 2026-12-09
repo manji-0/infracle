@@ -1,0 +1,12 @@
+module t
+import { Ec2Instance, RdsMultiAz, Lambda } from "aws"
+const R: Region = { label: "r", estimate: 99.99 }
+const Z1: Zone = { label: "z1", in: R, estimate: 99.99 }
+const Z2: Zone = { label: "z2", in: R, estimate: 99.99 }
+const Ro: Role = { label: "ro", needs: 1 }
+const S: Service = { label: "s", slo: 99, window: 30d, requires: [Ro] }
+interface Rack extends Zone { level: "rack" }
+interface Rack2 extends Zone { }
+const Rk: Rack2 = { label: "rk", in: Z1, estimate: 99.99 }
+const C: Ec2Instance = { label: "c", in: Rk, fulfils: Ro, estimate: 99.9 }
+tolerates(S, 1).over("zone")

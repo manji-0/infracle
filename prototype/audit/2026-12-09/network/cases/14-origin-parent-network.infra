@@ -1,0 +1,14 @@
+// An attacker "somewhere on the corporate LAN". The admin segment is part of that LAN.
+const Corp: Network = { label: "corporate lan" }
+const CorpAdmin: Network = { label: "admin segment", partOf: Corp, routes: { Dc: Vpn } }
+const CorpUsers: Network = { label: "user segment", partOf: Corp }
+const Dc: Network = { label: "data centre" }
+const Vpn: Link = { label: "vpn", between: [CorpAdmin, Dc] }
+const AdminOnly: Firewall = { label: "admin segment only", allows: [CorpAdmin] }
+const Printer: Component = { label: "printer", type: "printer", scope: "external", attaches: [CorpUsers] }
+const Console: Component = { label: "management console", type: "vm", scope: "external", attaches: [CorpUsers], guardedBy: [AdminOnly] }
+const Vault: Component = { label: "vault", type: "rdbms", scope: "external", attaches: [Dc] }
+resistsCompromise(Console, 0).from(Corp)
+resistsCompromise(Console, 0).from(CorpAdmin)
+resistsCompromise(Vault, 0).from(Corp)
+resistsCompromise(Vault, 0).from(CorpAdmin)

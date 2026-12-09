@@ -1,0 +1,13 @@
+// On-prem default route points at the dedicated line; the line ends at the private subnet.
+const R: Region = { label: "r" }
+const Internet: Network = { label: "internet", estimate: 99.99 }
+const OnPrem: Network = { label: "on-prem", routes: { default: Dx } }
+const Vpc: Network = { label: "vpc", in: R }
+const PublicA: Network = { label: "public a", in: R, partOf: Vpc, routes: { default: Igw } }
+const PrivateA: Network = { label: "private a", in: R, partOf: Vpc, routes: { default: NatA, OnPrem: Dx } }
+const Dx: Link = { label: "dx", estimate: 99.9, between: [PrivateA, OnPrem] }
+const Igw: Component = { label: "igw", type: "igw", estimate: 99.999, in: R, attaches: [Vpc, Internet] }
+const NatA: Component = { label: "nat", type: "nat", estimate: 99.9, in: R, attaches: [PublicA] }
+const Pc: Component = { label: "office pc", type: "vm", estimate: 99.9, scope: "external", attaches: [OnPrem] }
+const Saas: Component = { label: "saas", type: "saas", estimate: 99.9, scope: "external", attaches: [Internet] }
+const F: Flow = { label: "office -> saas through the cloud NAT", from: Pc, to: Saas }

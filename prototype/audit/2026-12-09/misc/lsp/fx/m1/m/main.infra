@@ -1,0 +1,6 @@
+module t.main
+import { Vm, FastVm } from "./lib/vm.infra"
+const A1: Vm = { label: "a1", in: Az1, fulfils: Front }
+const A2: FastVm = { label: "a2", in: Az2, fulfils: Front }
+const A3: Small = { label: "a3", in: Az2, fulfils: Front }
+const Front: Role = { label: "web", needs: 1 }

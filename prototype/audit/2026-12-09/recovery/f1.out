@@ -1,0 +1,82 @@
+$ infracle check f1.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify f1.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Svc "svc"
+  basic events:            10: A1, A2, B1, B2, C1, C2, R1, ZA, ZB, ZC
+  availability (exact):    99.99480%
+  switchover term:         0.00000%
+  avail. with switchover:  99.99480%
+  fully up:                99.99480%
+  slo 99.9% / 30d: met  (expected downtime 2.2 min, budget 43.2 min)
+  outages:                 0.28 per year, mean 95.9 min  (structure 0.28/y x 95.9 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 28
+    {R1}
+    {A1, B1}
+    {A1, B2}
+    {A1, C1}
+    {A1, C2}
+    {A1, ZB}
+    {A1, ZC}
+    {A2, B1}
+    {A2, B2}
+    {A2, C1}
+    {A2, C2}
+    {A2, ZB}
+    {A2, ZC}
+    {B1, C1}
+    {B1, C2}
+    {B1, ZA}
+    {B1, ZC}
+    {B2, C1}
+    {B2, C2}
+    {B2, ZA}
+    {B2, ZC}
+    {C1, ZA}
+    {C1, ZB}
+    {C2, ZA}
+    {C2, ZB}
+    {ZA, ZB}
+    {ZA, ZC}
+    {ZB, ZC}
+  importance (Birnbaum), by I(e) descending:
+    R1  I(e)  99.99937%  gain   0.00457%  switchover share   0.00000%
+    A1  I(e)   0.29033%  gain   0.00015%  switchover share   0.00000%
+    A2  I(e)   0.29033%  gain   0.00015%  switchover share   0.00000%
+    B1  I(e)   0.29033%  gain   0.00015%  switchover share   0.00000%
+    B2  I(e)   0.29033%  gain   0.00015%  switchover share   0.00000%
+    C1  I(e)   0.29033%  gain   0.00015%  switchover share   0.00000%
+    C2  I(e)   0.29033%  gain   0.00015%  switchover share   0.00000%
+    ZA  I(e)   0.29031%  gain   0.00013%  switchover share   0.00000%
+    ZB  I(e)   0.29031%  gain   0.00013%  switchover share   0.00000%
+    ZC  I(e)   0.29031%  gain   0.00013%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  A1: down -; degraded -
+  A2: down -; degraded -
+  B1: down -; degraded -
+  B2: down -; degraded -
+  Bucket: down -; degraded -
+  C1: down -; degraded -
+  C2: down -; degraded -
+  R1: down Svc; degraded -
+  ZA: down -; degraded -
+  ZB: down -; degraded -
+  ZC: down -; degraded -
+
+meetsRto(Svc, S1): unmet  (recovers at 3h by repair of B1 via Ring; objective 15m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/f1.infra:20:1
+meetsRpo(Svc, S1): met  (loss 0s: Ring keeps a copy of every write it holds: data lost on 1 of its units, a write is on 2; objective 0s)
+survives(Svc, S1): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/f1.infra:22:1
+meetsRto(Svc, S2): met  (recovers at 5m by repair of A1 via Ring; objective 15m)
+meetsRpo(Svc, S2): met  (loss 0s: Ring keeps a copy of every write it holds: data lost on 1 of its units, a write is on 2; objective 0s)
+survives(Svc, S2): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/f1.infra:25:1
+meetsRto(Svc, S3): met  (recovers at 5m by repair of A1 via Ring; objective 15m)
+meetsRpo(Svc, S3): unmet  (loss 2h: Ring lost data on 2 of its units, all 2 copies of some write; Bucket keeps the rest, backupInterval 2h; objective 0s)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/f1.infra:27:1
+exit=1

@@ -1,0 +1,36 @@
+$ infracle import terraform base.state.json -o old/generated.infra
+[exit 0]
+
+$ infracle import terraform mut.state.json -o new/generated.infra
+[exit 0]
+
+$ infracle verify old/intent.infra
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+old/intent.infra:2:1: error[Syntax]: expected a declaration or a check
+old/generated.infra:16:7: error[RoleUnderfilled]: role `LbTargetGroupApp` needs 1 but has 0 member(s)
+old/generated.infra:22:7: error[SwitchoverMissing]: role `ElasticacheReplicationGroupMain` has mode failover but no `switchover`
+
+$ infracle verify new/intent.infra
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+new/intent.infra:2:1: error[Syntax]: expected a declaration or a check
+new/generated.infra:16:7: error[RoleUnderfilled]: role `LbTargetGroupApp` needs 1 but has 0 member(s)
+new/generated.infra:22:7: error[SwitchoverMissing]: role `ElasticacheReplicationGroupMain` has mode failover but no `switchover`
+
+$ infracle drift old/intent.infra mut.state.json
+[exit 1]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+old/intent.infra:2:1: error[Syntax]: expected a declaration or a check
+old/generated.infra:16:7: error[RoleUnderfilled]: role `LbTargetGroupApp` needs 1 but has 0 member(s)
+old/generated.infra:22:7: error[SwitchoverMissing]: role `ElasticacheReplicationGroupMain` has mode failover but no `switchover`
+
+$ infracle drift new/intent.infra mut.state.json
+[exit 1]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+new/intent.infra:2:1: error[Syntax]: expected a declaration or a check
+new/generated.infra:16:7: error[RoleUnderfilled]: role `LbTargetGroupApp` needs 1 but has 0 member(s)
+new/generated.infra:22:7: error[SwitchoverMissing]: role `ElasticacheReplicationGroupMain` has mode failover but no `switchover`
+
+$ infracle import terraform mut.state.json -o old/generated.infra --check
+[exit 0]

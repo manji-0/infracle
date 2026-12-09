@@ -1,0 +1,2 @@
+const W: Role = { label: "w", needs: 1 }
+const S: Service = { label: "s", slo: 99.9, requires: [W] }

@@ -1,0 +1,2 @@
+extends "./base.infra"
+override V { mtbf: 10h, mttr: 1000h }

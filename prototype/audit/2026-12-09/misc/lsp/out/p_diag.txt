@@ -1,0 +1,53 @@
+1. CLI check v.infra (1, ['/base.infra:6:65: error[UnknownReference]: `Nowhere` is not declared', '/base.infra:6:7: warning[UnplacedComponent]: component `A2` is placed in no domain and has no `scope`; shared fault domains are invisible to it'])
+ -- open v only
+    /v.infra []
+   verify: {'jsonrpc': '2.0', 'id': 3, 'error': {'code': -32803, 'message': 'the model has errors: `infracle check` lists them; fix them first'}}
+ -- then open base
+    /base.infra ['6:65-6:72 error UnknownReference `Nowhere` is not declared', '6:7-6:9 warning UnplacedComponent component `A2` is placed in no domain and has no `scope`; shared fault domains are invisible to it']
+    /v.infra []
+ -- then close base
+    /base.infra []
+    /v.infra []
+1b. CLI check v.infra (0, ['/base.infra:13:7: warning[OrphanComponent]: component `Lone` fulfils no role', 'ok'])
+ -- open v only
+    /v.infra []
+2. CLI check m (0, ['ok'])
+ -- open main
+    /m/main.infra []
+ -- unsaved: Web removed in main (svc.infra not open should get UnknownReference)
+    /m/main.infra ['3:49-3:52 error UnknownReference `Web` is not declared', '3:7-3:9 warning OrphanComponent component `A1` fulfils no role', '4:53-4:56 error UnknownReference `Web` is not declared', '4:7-4:9 warning OrphanComponent component `A2` fulfils no role', '5:52-5:55 error UnknownReference `Web` is not declared', '5:7-5:9 warning OrphanComponent component `A3` fulfils no role']
+    /m/sub/svc.infra ['2:60-2:63 error UnknownReference `Web` is not declared', '3:7-3:11 warning VacuousScenario scenario `Lose` fails nothing any service depends on']
+ -- restored
+    /m/main.infra []
+    /m/sub/svc.infra []
+ -- new unsaved member declaring Web again
+    /m/main.infra []
+    /m/new.infra ['2:7-2:10 error DuplicateDeclaration `Web` is already declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/d2/m/main.infra:6:7']
+    /m/sub/svc.infra []
+ -- closed new member (never on disk)
+    /m/main.infra []
+    /m/new.infra []
+    /m/sub/svc.infra []
+ -- error in main
+    /m/main.infra ['3:35-3:39 error UnknownReference `Nope` is not declared', '3:7-3:9 warning UnplacedComponent component `A1` is placed in no domain and has no `scope`; shared fault domains are invisible to it']
+    /m/new.infra []
+    /m/sub/svc.infra []
+ -- closed main with unsaved error
+    /m/main.infra []
+    /m/new.infra []
+    /m/sub/svc.infra []
+ -- lib open with bad field, main open
+    /m/lib/vm.infra ['8:3-8:8 error UnknownClause field `bogus` is not valid on `Component`; expected one of label, description, type, scope, sla, estimate, mtbf, mttr, maxRepair, backupInterval, maxRestore, retention, monthlyCost, in, fulfils, requires, backsUp, attaches, guardedBy, forwardsTo, keepsSource, passthrough, deliversTo, senders, sendersAll, compromisable, address, terraform']
+    /m/main.infra []
+ -- lib closed
+    /m/lib/vm.infra []
+    /m/main.infra []
+3. CLI check m (1, ['/m/lib/vm.infra:8:3: error[UnknownClause]: field `bogus` is not valid on `Component`; expected one of label, description, type, scope, sla, estimate, mtbf, mttr, maxRepair, backupInterval, maxRestore, retention, monthlyCost, in, fulfils, requires, backsUp, attaches, guardedBy, forwardsTo, keepsSource, passthrough, deliversTo, senders, sendersAll, compromisable, address, terraform'])
+   CLI check lib (1, ['/m/lib/vm.infra:8:3: error[UnknownClause]: field `bogus` is not valid on `Component`; expected one of label, description, type, scope, sla, estimate, mtbf, mttr, maxRepair, backupInterval, maxRestore, retention, monthlyCost, in, fulfils, requires, backsUp, attaches, guardedBy, forwardsTo, keepsSource, passthrough, deliversTo, senders, sendersAll, compromisable, address, terraform'])
+ -- lib broken on disk, main open
+    /m/lib/vm.infra ['8:3-8:8 error UnknownClause field `bogus` is not valid on `Component`; expected one of label, description, type, scope, sla, estimate, mtbf, mttr, maxRepair, backupInterval, maxRestore, retention, monthlyCost, in, fulfils, requires, backsUp, attaches, guardedBy, forwardsTo, keepsSource, passthrough, deliversTo, senders, sendersAll, compromisable, address, terraform']
+    /m/main.infra []
+ -- import removed (lib leaves model)
+    /m/lib/vm.infra []
+    /m/main.infra ['3:11-3:13 error UnknownReference no type is named `Vm`', '4:11-4:17 error UnknownReference no type is named `FastVm`', '6:7-6:10 error RoleUnderfilled role `Web` needs 1 but has 0 member(s)']
+    /m/types.infra ['6:25-6:27 error UnknownReference no type is named `Vm`']

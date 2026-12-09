@@ -1,0 +1,12 @@
+$ infracle avail 12c-ha-role-reference.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service S "s"
+  basic events:            3: FwA, FwB, R
+  availability (exact):    99.98841%
+  switchover term:         0.00331%
+  avail. with switchover:  99.98511%
+  fully up:                99.98841%
+  slo 99.9% / 30d: met  (expected downtime 6.4 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: R)
+exit=0

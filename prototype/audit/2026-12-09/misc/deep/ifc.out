@@ -1,0 +1,5 @@
+bounds: static checks only; no numeric bound applies
+ifc.infra:50001:7: warning[UnplacedComponent]: component `V` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+ifc.infra:50001:7: warning[OrphanComponent]: component `V` fulfils no role
+
+ok

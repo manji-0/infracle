@@ -1,0 +1,7 @@
+interface A extends Role { needs: 1 | 2   fencing: true  switchover: 60s  mode: "failover" }
+interface B extends Component { sla: 99.9 | 99.95   fulfils: A   estimate: number  compromisable: boolean }
+const R: A = { label: "r", needs: 3 }
+const R2: A = { label: "r2" }
+const R3: Role = { label: "r3" }
+const C: B = { label: "c", scope: "global", fulfils: primary(R2), sla: 99.90, estimate: 9, compromisable: true }
+const C2: B = { label: "c", scope: "global", fulfils: [R2, R3], sla: 99.950, estimate: 9, compromisable: false }

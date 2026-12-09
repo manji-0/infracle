@@ -1,0 +1,9 @@
+module t
+import { DynamoDb, S3Standard } from "aws"
+const R: Region = { label: "r", estimate: 99.99 }
+const Z1: Zone = { label: "z1", in: R, estimate: 99.99 }
+const Z2: Zone = { label: "z2", in: R, estimate: 99.99 }
+const Ro: Role = { label: "ro", needs: 1 }
+const S: Service = { label: "s", slo: 99, window: 30d, requires: [Ro] }
+const C: DynamoDb = { label: "c", scope: "global", fulfils: Ro }
+const C2: S3Standard = { label: "c2", scope: "external", fulfils: Ro }

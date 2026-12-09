@@ -1,0 +1,5 @@
+// variant: the spare node is the only member that needs the control plane (a pod lands there only by rescheduling).
+// real: see k8s.infra. After the first reschedule the "spare" is whichever node came back, so this is state-dependent.
+extends "./k8s.infra"
+override PodSlots { requires: [] }
+override N4 { requires: [ControlPlane] }

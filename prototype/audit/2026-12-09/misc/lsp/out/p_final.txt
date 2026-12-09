@@ -1,0 +1,101 @@
+1. server->client requests after one `initialized`: []
+   after a second `initialized`: ['client/registerCapability']
+[capture3] Db -> Cache ACCEPTED (3 edits) but check of a.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=0
+    @@ -2 +2,2 @@
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture3/a.infra:10: error[UnknownReference]: `Cache` is not declared
+    +
+    +ok
+[capture3] Db -> Cache ACCEPTED (3 edits) but verify of a.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -2 +2,33 @@
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture3/a.infra:10: error[UnknownReference]: `Cache` is not declared
+    +
+    +service Svc "svc"
+    +  basic events:            6: A1, A2, Az1, Az2, D1, Tokyo
+    +  availability (exact):    99.84980%
+    +  switchover term:         0.00000%
+    +  avail. with switchover:  99.84980%
+    +  fully up:                99.84980%
+    +  slo 99.9% / 30d: unmet  (expected downtime 64.9 min, budget 43.2 min)
+    +  outages:                 9.97 per year, mean 79.2 min  (structure 9.97/y x 79.2 min; switchover 0.00/y)
+    +  minimal cut sets (size <= 3): 5
+    +    {Az1}
+    +    {D1}
+    +    {Tokyo}
+    +    {A1, A2}
+    +    {A1, Az2}
+    +  importance (Birnbaum), by I(e) descending:
+    +    D1     I(e)  99.94965%  gain   0.09985%  switchover share   0.00000%
+    +    Az1    I(e)  99.89539%  gain   0.04559%  switchover share   0.00000%
+    +    Tokyo  I(e)  99.85436%  gain   0.00456%  switchover share   0.00000%
+    +    A1     I(e)   0.14528%  gain   0.00015%  switchover share   0.00000%
+    +    A2     I(e)   0.09970%  gain   0.00010%  switchover share   0.00000%
+    +    Az2    I(e)   0.09965%  gain   0.00005%  switchover share   0.00000%
+    +
+    +blast radius (one basic event down at a time):
+    +  A1: down -; degraded -
+    +  A2: down -; degraded -
+    +  Az1: down Svc; degraded -
+    +  Az2: down -; degraded -
+    +  D1: down Svc; degraded -
+    +  Tokyo: down Svc; degraded -
+    +
+    +survives(Svc, LoseAz1): unmet  [down]
+    +  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture3/a.infra:12:1
+[capture4] Az1 -> Az3 ACCEPTED (4 edits) but check of a.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=0
+    @@ -2,2 +2,2 @@
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture4/a.infra:6: error[UnknownReference]: `Az3` is not declared
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture4/a.infra:6: warning[UnplacedComponent]: component `A2` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+    +
+    +ok
+[capture4] Az1 -> Az3 ACCEPTED (4 edits) but verify of a.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -2,2 +2,31 @@
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture4/a.infra:6: error[UnknownReference]: `Az3` is not declared
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture4/a.infra:6: warning[UnplacedComponent]: component `A2` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+    +
+    +service Svc "svc"
+    +  basic events:            5: A1, A2, Az1, D1, Tokyo
+    +  availability (exact):    99.84985%
+    +  switchover term:         0.00000%
+    +  avail. with switchover:  99.84985%
+    +  fully up:                99.84985%
+    +  slo 99.9% / 30d: unmet  (expected downtime 64.9 min, budget 43.2 min)
+    +  outages:                 9.96 per year, mean 79.2 min  (structure 9.96/y x 79.2 min; switchover 0.00/y)
+    +  minimal cut sets (size <= 3): 4
+    +    {Az1}
+    +    {D1}
+    +    {Tokyo}
+    +    {A1, A2}
+    +  importance (Birnbaum), by I(e) descending:
+    +    D1     I(e)  99.94970%  gain   0.09985%  switchover share   0.00000%
+    +    Az1    I(e)  99.89544%  gain   0.04559%  switchover share   0.00000%
+    +    Tokyo  I(e)  99.85440%  gain   0.00456%  switchover share   0.00000%
+    +    A1     I(e)   0.09975%  gain   0.00010%  switchover share   0.00000%
+    +    A2     I(e)   0.09975%  gain   0.00010%  switchover share   0.00000%
+    +
+    +blast radius (one basic event down at a time):
+    +  A1: down -; degraded -
+    +  A2: down -; degraded -
+    +  Az2: down -; degraded -
+    +  Az1: down Svc; degraded -
+    +  D1: down Svc; degraded -
+    +  Tokyo: down Svc; degraded -
+    +
+    +survives(Svc, LoseAz1): unmet  [down]
+    +  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture4/a.infra:12:1
+[syntax] Web -> Front accepted (3 edits), check+verify unchanged
+3. original with the brace closed : ['', 'ok']
+   renamed copy with the brace closed: ['pad/audit/misc/lsp/fx/syntax/a.infra:10:60: error[UnknownReference]: `Web` is not declared', 'ra:11:7: warning[VacuousScenario]: scenario `LoseAz1` fails nothing any service depends on']
+4. utf8=False use of Ro after emoji at (4, 95): hover range (4, 95, 97) (expect start (4, 95)) def (3, 6) (expect (3, 6))
+   rename R (use after 2 emoji): edits [(1, 6, 7), (2, 59, 60)] expected [(1, 6, 7), (2, 59, 60)]
+   applied: ok | line 3: h, mttr: 1h, in: Reg, description: "😀" }
+4. utf8=True use of Ro after emoji at (4, 105): hover range (4, 105, 107) (expect start (4, 105)) def (3, 6) (expect (3, 6))
+   rename R (use after 2 emoji): edits [(1, 6, 7), (2, 67, 68)] expected [(1, 6, 7), (2, 67, 68)]
+   applied: ok | line 3: h, mttr: 1h, in: Reg, description: "😀" }

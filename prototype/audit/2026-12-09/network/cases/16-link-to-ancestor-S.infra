@@ -1,0 +1,6 @@
+const Vpc: Network = { label: "vpc", routes: { Far: X } }
+const Sub: Network = { label: "sub", partOf: Vpc, routes: { Far: L } }
+const Far: Network = { label: "far" }
+const L: Link = { label: "l", estimate: 99.9, between: [Sub, Vpc] }
+const X: Link = { label: "x", estimate: 99.9, between: [Vpc, Far] }
+const F: Flow = { label: "f", from: Sub, to: Far }

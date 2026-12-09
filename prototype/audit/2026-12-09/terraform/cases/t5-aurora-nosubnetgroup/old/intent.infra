@@ -1,0 +1,12 @@
+import { EcsTask } from "aws"
+extends "./generated.infra"
+override ElasticacheReplicationGroupMain { switchover: 30s }
+const TaskA: EcsTask = { label: "orders task (1a)", in: ApNortheast1a, attaches: [SubnetPrivateA], fulfils: [LbTargetGroupApp], requires: [RdsClusterMain, ElasticacheReplicationGroupMain] }
+const TaskC: EcsTask = { label: "orders task (1c)", in: ApNortheast1c, attaches: [SubnetPrivateC], fulfils: [LbTargetGroupApp], requires: [RdsClusterMain, ElasticacheReplicationGroupMain] }
+const Orders: Service = { label: "orders", rpo: 5m, requires: [LbAppEntry] }
+const LoseA: Scenario = { label: "lose a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "lose c", fails: [ApNortheast1c] }
+const LoseR: Scenario = { label: "lose region", fails: [ApNortheast1] }
+survives(Orders, LoseA)
+survives(Orders, LoseC)
+survives(Orders, LoseR)

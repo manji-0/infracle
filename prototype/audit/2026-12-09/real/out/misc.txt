@@ -1,0 +1,63 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Write "write"
+  basic events:            5: Db1, Db2, R, Z1, Z2
+  availability (exact):    99.99538%
+  switchover term:         0.00061%
+  avail. with switchover:  99.99478%
+  fully up:                99.99538%
+  slo 99.9% / 30d: met  (expected downtime 2.3 min, budget 43.2 min)
+  outages:                 3.29 per year, mean 8.3 min  (structure 0.10/y x 232.2 min; switchover 3.19/y x 1.0 min)
+  minimal cut sets (size <= 3): 5
+    {R}
+    {Db1, Db2}
+    {Db1, Z2}
+    {Db2, Z1}
+    {Z1, Z2}
+  importance (Birnbaum), by I(e) descending:
+    R    I(e)  99.99995%  gain   0.00457%  switchover share   0.00000%
+    Z1   I(e)   0.07060%  gain   0.00003%  switchover share   0.00019%
+    Z2   I(e)   0.07060%  gain   0.00003%  switchover share   0.00000%
+    Db1  I(e)   0.07059%  gain   0.00002%  switchover share   0.00042%
+    Db2  I(e)   0.07059%  gain   0.00002%  switchover share   0.00000%
+
+service Read "read"
+  basic events:            6: Db1, Db2, R, Rr, Z1, Z2
+  availability (exact):    99.99540%
+  switchover term:         0.00000%
+  avail. with switchover:  99.99540%
+  fully up:                99.99540%
+  slo 99.9% / 30d: met  (expected downtime 2.0 min, budget 43.2 min)
+  outages:                 0.10 per year, mean 236.6 min  (structure 0.10/y x 236.6 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 5
+    {R}
+    {Db1, Z2}
+    {Z1, Z2}
+    {Db1, Db2, Rr}
+    {Db2, Rr, Z1}
+  importance (Birnbaum), by I(e) descending:
+    R    I(e)  99.99997%  gain   0.00457%  switchover share   0.00000%
+    Z2   I(e)   0.07062%  gain   0.00003%  switchover share   0.00000%
+    Z1   I(e)   0.04563%  gain   0.00002%  switchover share   0.00000%
+    Db1  I(e)   0.04562%  gain   0.00001%  switchover share   0.00000%
+    Db2  I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    Rr   I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+  R: down Read, Write; degraded -
+  Rr: down -; degraded -
+  Z1: down -; degraded -
+  Z2: down -; degraded -
+
+survives(Write, S): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/misc.infra:17:1
+survives(Read, S): met  [up]
+exit 1

@@ -1,0 +1,34 @@
+$ infracle check g1b.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify g1b.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Svc "svc"
+  basic events:            1: App
+  availability (exact):    99.95002%
+  switchover term:         0.00000%
+  avail. with switchover:  99.95002%
+  fully up:                99.90007%
+  slo 99.9% / 30d: met  (expected downtime 21.6 min, budget 43.2 min)
+  outages:                 4.38 per year, mean 60.0 min  (structure 4.38/y x 60.0 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 1
+    {App}
+  importance (Birnbaum), by I(e) descending:
+    App  I(e) 100.00000%  gain   0.04998%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  App: down Svc; degraded -
+  Db1: down -; degraded Svc
+  Snap: down -; degraded -
+
+meetsRto(Svc, FailDb): met  (recovers at 0s; objective 15m)
+survives(Svc, FailDb): met  [degraded]
+meetsRto(Svc, DestroyDb): met  (recovers at 0s; objective 15m)
+survives(Svc, DestroyDb): met  [degraded]
+meetsRpo(Svc, DestroyDb): unmet  (loss 60m: Database restores from Snap, backupInterval 60m; objective 5m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/g1b.infra:15:1
+meetsRto(Svc, Bad): met  (recovers at 0s; objective 15m)
+survives(Svc, Bad): met  [degraded]
+exit=1

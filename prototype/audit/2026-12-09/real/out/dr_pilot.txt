@@ -1,0 +1,64 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order; properties by exhaustive search (state cap 1000000, faults 1 unless a property sets its own)
+
+service Shop "shop"
+  basic events:            8: A, AppA, AppB, B, DbA, DbB, DnsCp, Ec2B
+  availability (exact):    99.99975%
+  switchover term:         0.09310%
+  avail. with switchover:  99.90666%
+  fully up:                99.99975%
+  slo 99.9% / 30d: met  (expected downtime 40.3 min, budget 43.2 min)
+  outages:                 16.36 per year, mean 30.0 min  (structure 0.05/y x 27.5 min; switchover 16.31/y x 30.0 min)
+  minimal cut sets (size <= 3): 12
+    {A, AppB}
+    {A, B}
+    {A, DbB}
+    {A, DnsCp}
+    {A, Ec2B}
+    {AppA, AppB}
+    {AppA, B}
+    {AppA, DnsCp}
+    {AppA, Ec2B}
+    {B, DbA}
+    {DbA, DbB}
+    {DbA, DnsCp}
+  importance (Birnbaum), by I(e) descending:
+    A      I(e)   0.20818%  gain   0.00010%  switchover share   0.01138%
+    AppA   I(e)   0.18328%  gain   0.00013%  switchover share   0.06924%
+    B      I(e)   0.13979%  gain   0.00006%  switchover share   0.00000%
+    DnsCp  I(e)   0.13976%  gain   0.00003%  switchover share   0.00000%
+    AppB   I(e)   0.11486%  gain   0.00008%  switchover share   0.00000%
+    Ec2B   I(e)   0.11484%  gain   0.00005%  switchover share   0.00000%
+    DbA    I(e)   0.09334%  gain   0.00002%  switchover share   0.01248%
+    DbB    I(e)   0.07052%  gain   0.00002%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  A: down -; degraded -
+  AppA: down -; degraded -
+  AppB: down -; degraded -
+  B: down -; degraded -
+  DbA: down -; degraded -
+  DbB: down -; degraded -
+  DnsCp: down -; degraded -
+  Ec2B: down -; degraded -
+
+survives(Shop, LoseA): met  [up]
+meetsRto(Shop, LoseA): met  (recovers within 30m by switchover of App; objective 30m)
+survives(Shop, LoseAandDns): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/dr_pilot.infra:29:1
+survives(Shop, DnsOnly): met  [up]
+survives(Shop, DnsOnly).fullyUp(): met  [up]
+meetsRto(Shop, AppOnly): met  (recovers at 30m by switchover of App; objective 30m)
+meetsRpo(Shop, DestroyA): met  (loss 5m: Db fails over to DbB, replication async, maxLag 5m; objective 5m)
+property NoSplit: met  [41 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/dr_pilot.infra:34:7
+  singleActive(Db)  "one writer"
+property Heals: met  [23 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/dr_pilot.infra:35:7
+  recovers(Shop).over("region").faults(1)  "region loss heals without repair"
+exit 1

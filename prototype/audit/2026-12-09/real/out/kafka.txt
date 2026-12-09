@@ -1,0 +1,135 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Produce "produce acks=all"
+  basic events:            10: B1, B2, B3, B4, B5, B6, R, ZA, ZB, ZC
+  availability (exact):    99.99442%
+  switchover term:         0.00000%
+  avail. with switchover:  99.99442%
+  fully up:                99.99408%
+  slo 99.95% / 30d: met  (expected downtime 2.4 min, budget 21.6 min)
+  outages:                 0.38 per year, mean 77.4 min  (structure 0.38/y x 77.4 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 28
+    {R}
+    {B1, B3}
+    {B1, B4}
+    {B1, B5}
+    {B1, B6}
+    {B1, ZB}
+    {B1, ZC}
+    {B2, B3}
+    {B2, B4}
+    {B2, B5}
+    {B2, B6}
+    {B2, ZB}
+    {B2, ZC}
+    {B3, B5}
+    {B3, B6}
+    {B3, ZA}
+    {B3, ZC}
+    {B4, B5}
+    {B4, B6}
+    {B4, ZA}
+    {B4, ZC}
+    {B5, ZA}
+    {B5, ZB}
+    {B6, ZA}
+    {B6, ZB}
+    {ZA, ZB}
+    {ZA, ZC}
+    {ZB, ZC}
+  importance (Birnbaum), by I(e) descending:
+    R   I(e)  99.99898%  gain   0.00457%  switchover share   0.00000%
+    B1  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    B2  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    B3  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    B4  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    B5  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    B6  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    ZA  I(e)   0.36744%  gain   0.00017%  switchover share   0.00000%
+    ZB  I(e)   0.36744%  gain   0.00017%  switchover share   0.00000%
+    ZC  I(e)   0.36744%  gain   0.00017%  switchover share   0.00000%
+
+service Consume "consume"
+  basic events:            10: B1, B2, B3, B4, B5, B6, R, ZA, ZB, ZC
+  availability (exact):    99.99543%
+  switchover term:         0.00000%
+  avail. with switchover:  99.99543%
+  fully up:                99.99504%
+  slo 99.95% / 30d: met  (expected downtime 2.0 min, budget 21.6 min)
+  outages:                 0.10 per year, mean 239.4 min  (structure 0.10/y x 239.4 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 28
+    {R}
+    {B1, B3, B5}
+    {B1, B3, B6}
+    {B1, B3, ZC}
+    {B1, B4, B5}
+    {B1, B4, B6}
+    {B1, B4, ZC}
+    {B1, B5, ZB}
+    {B1, B6, ZB}
+    {B1, ZB, ZC}
+    {B2, B3, B5}
+    {B2, B3, B6}
+    {B2, B3, ZC}
+    {B2, B4, B5}
+    {B2, B4, B6}
+    {B2, B4, ZC}
+    {B2, B5, ZB}
+    {B2, B6, ZB}
+    {B2, ZB, ZC}
+    {B3, B5, ZA}
+    {B3, B6, ZA}
+    {B3, ZA, ZC}
+    {B4, B5, ZA}
+    {B4, B6, ZA}
+    {B4, ZA, ZC}
+    {B5, ZA, ZB}
+    {B6, ZA, ZB}
+    {ZA, ZB, ZC}
+  importance (Birnbaum), by I(e) descending:
+    R   I(e) 100.00000%  gain   0.00457%  switchover share   0.00000%
+    B1  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    B2  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    B3  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    B4  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    B5  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    B6  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    ZA  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    ZB  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    ZC  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  B1: down -; degraded -
+  B2: down -; degraded -
+  B3: down -; degraded -
+  B4: down -; degraded -
+  B5: down -; degraded -
+  B6: down -; degraded -
+  C1: down -; degraded -
+  C2: down -; degraded -
+  C3: down -; degraded -
+  R: down Consume, Produce; degraded -
+  ZA: down -; degraded -
+  ZB: down -; degraded -
+  ZC: down -; degraded -
+
+survives(Produce, LoseA): met  [up]
+survives(Consume, LoseA): met  [up]
+survives(Produce, LoseAB): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/kafka.infra:36:1
+survives(Consume, LoseAB): met  [degraded]
+survives(Produce, TwoBrokers): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/kafka.infra:38:1
+survives(Consume, TwoBrokers): met  [up]
+survives(Produce, NoCtl): met  [degraded]
+survives(Produce, NoCtlAndBroker): met  [degraded]
+survives(Consume, NoCtlAndBroker): met  [degraded]
+meetsRpo(Produce, DestroyAB): unmet  (loss unbounded: Isr lost data on 2 of its units, all 2 copies of some write, and no backup remains)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/kafka.infra:43:1
+exit 1

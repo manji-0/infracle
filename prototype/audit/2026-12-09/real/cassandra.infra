@@ -1,0 +1,28 @@
+// Cassandra: 6 nodes, 2 racks(zones) x3... here 3 zones x2 nodes, RF 3 NetworkTopologyStrategy.
+// writes at QUORUM (2 of 3), reads at ONE (1 of 3) on the same ring.
+// real: 2 nodes in different zones down -> writes down for some tokens, reads up.
+// real: lose 2 zones -> writes down, reads up. lose 3 -> both down.
+module real.cassandra
+const R: Region = { label: "region", mtbf: 87600h, mttr: 4h }
+const ZA: Zone = { label: "zone a", in: R, mtbf: 8760h, mttr: 4h }
+const ZB: Zone = { label: "zone b", in: R, mtbf: 8760h, mttr: 4h }
+const ZC: Zone = { label: "zone c", in: R, mtbf: 8760h, mttr: 4h }
+const A1: Component = { label: "a1", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, fulfils: [WriteQ, ReadOne] }
+const A2: Component = { label: "a2", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, fulfils: [WriteQ, ReadOne] }
+const B1: Component = { label: "b1", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, fulfils: [WriteQ, ReadOne] }
+const B2: Component = { label: "b2", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, fulfils: [WriteQ, ReadOne] }
+const C1: Component = { label: "c1", type: "vm", in: ZC, mtbf: 720h, mttr: 30m, fulfils: [WriteQ, ReadOne] }
+const C2: Component = { label: "c2", type: "vm", in: ZC, mtbf: 720h, mttr: 30m, fulfils: [WriteQ, ReadOne] }
+const WriteQ: Role = { label: "write QUORUM", replicas: 3, needs: 2, spreadOver: "zone" }
+const ReadOne: Role = { label: "read ONE", replicas: 3, needs: 1, spreadOver: "zone" }
+const Write: Service = { label: "write", slo: 99.95, requires: [WriteQ] }
+const Read: Service = { label: "read", slo: 99.95, requires: [ReadOne] }
+const Both: Service = { label: "read+write", slo: 99.95, requires: [WriteQ, ReadOne] }
+const TwoNodes: Scenario = { label: "a1+b1", fails: [A1, B1] }
+const LoseAB: Scenario = { label: "lose a+b", fails: [ZA, ZB] }
+survives(Write, TwoNodes)
+survives(Read, TwoNodes)
+survives(Write, LoseAB)
+survives(Read, LoseAB)
+tolerates(Read, 2).over("zone")
+tolerates(Write, 1).over("zone")

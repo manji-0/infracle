@@ -1,0 +1,3 @@
+extends "./generated.infra"
+
+const LoseA: Scenario = { label: "1a", fails: [ApNortheast1a] }

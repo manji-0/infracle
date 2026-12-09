@@ -1,0 +1,17 @@
+const Tokyo: Region = { label: "tokyo" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+const Internet: Network = { label: "internet", routes: { PublicA: Igw } }
+const Vpc: Network = { label: "vpc", in: Tokyo }
+const PublicA: Network = { label: "public a", in: Az1, partOf: Vpc, routes: { default: Igw } }
+const PrivateA: Network = { label: "private a", in: Az1, partOf: Vpc, routes: { default: NatA } }
+const Igw: Component = { label: "igw", type: "igw", in: Tokyo, attaches: [Vpc, Internet] }
+const NatA: Component = { label: "nat", type: "nat", in: Az1, attaches: [PublicA] }
+const AlbSg: Firewall = { label: "alb", allowsAll: true }
+const AppSg: Firewall = { label: "app", allows: [AlbSg] }
+const DbSg: Firewall = { label: "db", allows: [AppSg] }
+const AppRole: Role = { label: "app", needs: 1 }
+const P: Component = { label: "pass-through lb on a vm", type: "lb", compromisable: true, in: Tokyo, attaches: [PublicA], forwardsTo: [AppRole], passthrough: true }
+const App: Component = { label: "app", type: "rdbms", in: Az1, attaches: [PrivateA], guardedBy: [AppSg], fulfils: [AppRole] }
+const TFw: Firewall = { label: "t", allows: [P] }
+const T: Component = { label: "t", type: "rdbms", in: Az1, attaches: [PrivateA], guardedBy: [TFw] }
+resistsCompromise(T, 1)

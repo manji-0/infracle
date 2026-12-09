@@ -1,0 +1,7 @@
+const R: Region = { label: "r" }
+const In: Network = { label: "inside", in: R, routes: { default: FwPair } }
+const Out: Network = { label: "outside", in: R }
+const FwPair: Role = { label: "active/standby firewall pair", needs: 1, mode: "failover", switchover: 2m }
+const FwA: Component = { label: "fw a", estimate: 99.9, in: R, attaches: [In, Out], fulfils: primary(FwPair) }
+const FwB: Component = { label: "fw b", estimate: 99.9, in: R, attaches: [In, Out], fulfils: [FwPair] }
+const F: Flow = { label: "f", from: In, to: Out }

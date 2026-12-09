@@ -1,0 +1,31 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Report "report ready by 08:00"
+  basic events:            2: Db, Z
+  availability (exact):    99.70510%
+  switchover term:         0.00000%
+  avail. with switchover:  99.70510%
+  fully up:                99.63590%
+  slo 99% / 30d: met  (expected downtime 127.4 min, budget 432.0 min)
+  outages:                 5.36 per year, mean 289.0 min  (structure 5.36/y x 289.0 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 2
+    {Db}
+    {Z}
+  importance (Birnbaum), by I(e) descending:
+    Db  I(e)  99.95436%  gain   0.24926%  switchover share   0.00000%
+    Z   I(e)  99.75062%  gain   0.04553%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Db: down Report; degraded -
+  Runner: down -; degraded Report
+  Z: down Report; degraded -
+
+survives(Report, Db3h): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/batch.infra:13:1
+exit 1

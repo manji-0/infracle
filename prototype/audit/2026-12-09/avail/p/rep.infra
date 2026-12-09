@@ -1,0 +1,8 @@
+module t.rep
+// maxRepair (10m) far below the mean repair mttr (8h): contradictory figures
+const Idx: Component = { label: "index", mtbf: 100h, mttr: 8h, maxRepair: 10m, scope: "global", fulfils: Index }
+const Q1: Component = { label: "q1", mtbf: 10000h, mttr: 1h, scope: "global", fulfils: Query, requires: [soft(Index, 1h)] }
+const Index: Role = { label: "index", needs: 1 }
+const Query: Role = { label: "query", needs: 1 }
+const S: Service = { label: "s", slo: 99.9, requires: [Query] }
+tolerates(S, 1)

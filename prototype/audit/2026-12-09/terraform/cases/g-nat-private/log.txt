@@ -1,0 +1,180 @@
+$ infracle import terraform base.state.json -o old/generated.infra
+[exit 0]
+
+$ infracle import terraform mut.state.json -o new/generated.infra
+[exit 0]
+
+$ infracle verify old/intent.infra
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+old/generated.infra:16:7: warning[OrphanComponent]: component `InstanceBastion` fulfils no role
+old/generated.infra:21:7: warning[OrphanComponent]: component `SqlDatabaseInstanceCache` fulfils no role
+
+service Shop "shop"
+  basic events:            6: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB
+  availability (exact):    not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  fully up:                not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  slo 99.9% / 30d: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  minimal cut sets (size <= 3): 6
+    {AsiaNortheast1}
+    {GlobalForwardingRuleApp}
+    {AsiaNortheast1A, AsiaNortheast1B}
+    {AsiaNortheast1A, InstanceAppB}
+    {AsiaNortheast1B, InstanceAppA}
+    {InstanceAppA, InstanceAppB}
+  importance: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+
+service Db "db"
+  basic events:            5: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby
+  availability (exact):    not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+  switchover term:         not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+  avail. with switchover:  not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+  fully up:                not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+  slo 99.9% / 30d: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+  minimal cut sets (size <= 3): 5
+    {AsiaNortheast1}
+    {AsiaNortheast1A, AsiaNortheast1B}
+    {AsiaNortheast1A, SqlDatabaseInstanceOrdersStandby}
+    {AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary}
+    {SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby}
+  importance: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+
+flows
+  PayA  pay  not decided (no figure for AsiaNortheast1, RouterNatNat)
+
+flow PayA "pay"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNat}
+
+blast radius (one basic event down at a time):
+  AsiaNortheast1: down Db, Shop; degraded -
+  AsiaNortheast1A: down -; degraded -
+  AsiaNortheast1B: down -; degraded -
+  BatchA: down -; degraded -
+  ForwardingRuleBatch: down -; degraded -
+  GlobalForwardingRuleApp: down Shop; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppB: down -; degraded -
+  InstanceBastion: down -; degraded -
+  PayGw: down -; degraded -
+  RouterNatNat: down -; degraded -
+  SqlDatabaseInstanceCache: down -; degraded -
+  SqlDatabaseInstanceOrdersPrimary: down -; degraded -
+  SqlDatabaseInstanceOrdersStandby: down -; degraded -
+
+survives(Shop, LoseA): met  [up]
+survives(Shop, LoseB): met  [up]
+survives(Db, LoseA): met  [up]
+survives(Db, LoseR): unmet  [down]
+  asserted at old/intent.infra:14:1
+
+$ infracle verify new/intent.infra
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+new/generated.infra:16:7: warning[OrphanComponent]: component `InstanceBastion` fulfils no role
+new/generated.infra:21:7: warning[OrphanComponent]: component `SqlDatabaseInstanceCache` fulfils no role
+
+service Shop "shop"
+  basic events:            6: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB
+  availability (exact):    not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  fully up:                not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  slo 99.9% / 30d: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+  minimal cut sets (size <= 3): 6
+    {AsiaNortheast1}
+    {GlobalForwardingRuleApp}
+    {AsiaNortheast1A, AsiaNortheast1B}
+    {AsiaNortheast1A, InstanceAppB}
+    {AsiaNortheast1B, InstanceAppA}
+    {InstanceAppA, InstanceAppB}
+  importance: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, GlobalForwardingRuleApp, InstanceAppA, InstanceAppB)
+
+service Db "db"
+  basic events:            5: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby
+  availability (exact):    not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+  switchover term:         not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+  avail. with switchover:  not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+  fully up:                not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+  slo 99.9% / 30d: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+  minimal cut sets (size <= 3): 5
+    {AsiaNortheast1}
+    {AsiaNortheast1A, AsiaNortheast1B}
+    {AsiaNortheast1A, SqlDatabaseInstanceOrdersStandby}
+    {AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary}
+    {SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby}
+  importance: not decided (no figure for AsiaNortheast1, AsiaNortheast1A, AsiaNortheast1B, SqlDatabaseInstanceOrdersPrimary, SqlDatabaseInstanceOrdersStandby)
+
+flows
+  PayA  pay  not decided (no figure for AsiaNortheast1, RouterNatNat)
+
+flow PayA "pay"
+  minimal cut sets (size <= 3): 2
+    {AsiaNortheast1}
+    {RouterNatNat}
+
+blast radius (one basic event down at a time):
+  AsiaNortheast1: down Db, Shop; degraded -
+  AsiaNortheast1A: down -; degraded -
+  AsiaNortheast1B: down -; degraded -
+  BatchA: down -; degraded -
+  ForwardingRuleBatch: down -; degraded -
+  GlobalForwardingRuleApp: down Shop; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppB: down -; degraded -
+  InstanceBastion: down -; degraded -
+  PayGw: down -; degraded -
+  RouterNatNat: down -; degraded -
+  SqlDatabaseInstanceCache: down -; degraded -
+  SqlDatabaseInstanceOrdersPrimary: down -; degraded -
+  SqlDatabaseInstanceOrdersStandby: down -; degraded -
+
+survives(Shop, LoseA): met  [up]
+survives(Shop, LoseB): met  [up]
+survives(Db, LoseA): met  [up]
+survives(Db, LoseR): unmet  [down]
+  asserted at new/intent.infra:14:1
+
+$ infracle paths old/intent.infra
+[exit 0]
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+old/generated.infra:16:7: warning[OrphanComponent]: component `InstanceBastion` fulfils no role
+old/generated.infra:21:7: warning[OrphanComponent]: component `SqlDatabaseInstanceCache` fulfils no role
+
+PayA  pay
+  SubnetworkApp -> RouterNatNat -> Internet
+
+$ infracle paths new/intent.infra
+[exit 0]
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+new/generated.infra:16:7: warning[OrphanComponent]: component `InstanceBastion` fulfils no role
+new/generated.infra:21:7: warning[OrphanComponent]: component `SqlDatabaseInstanceCache` fulfils no role
+
+PayA  pay
+  SubnetworkApp -> RouterNatNat -> Internet
+
+$ infracle drift old/intent.infra mut.state.json
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+old/generated.infra:16:7: warning[OrphanComponent]: component `InstanceBastion` fulfils no role
+old/generated.infra:21:7: warning[OrphanComponent]: component `SqlDatabaseInstanceCache` fulfils no role
+
+ok
+
+$ infracle drift new/intent.infra mut.state.json
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+new/generated.infra:16:7: warning[OrphanComponent]: component `InstanceBastion` fulfils no role
+new/generated.infra:21:7: warning[OrphanComponent]: component `SqlDatabaseInstanceCache` fulfils no role
+
+ok
+
+$ infracle import terraform mut.state.json -o old/generated.infra --check
+[exit 0]

@@ -1,0 +1,21 @@
+module t.h
+import { Ec2Instance } from "aws"
+interface SmallVm extends Component {
+  label = "社内標準の VM"
+  type = "vm"
+  sla = 99.5
+  mtbf = 720h
+  mttr = 45m
+  source = "社内運用記録 2026 上期"
+  asOf = "2026-07-01"
+}
+interface Pinned extends SmallVm {
+  in: Zone
+  mtbf: Duration
+}
+const R: Region = { label: "r", mtbf: 43800h, mttr: 2h }
+const Z: Zone = { label: "z", mtbf: 8760h, mttr: 4h, in: R }
+const A: SmallVm = { in: Z, fulfils: Ro }
+const B: Pinned = { in: Z, fulfils: Ro, mtbf: 1h }
+const E: Ec2Instance = { label: "e", in: Z, fulfils: Ro }
+const Ro: Role = { label: "r", needs: 1 }

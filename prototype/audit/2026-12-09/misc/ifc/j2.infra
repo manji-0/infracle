@@ -1,0 +1,6 @@
+interface Base extends Component { estimate = 90  scope = "global" }
+interface Mid extends Base { estimate = 99 }
+interface Leaf extends Mid { }
+const C: Leaf = { label: "c", fulfils: R }
+const R: Role = { label: "r" }
+const S: Service = { label: "s", requires: [R] }

@@ -1,0 +1,35 @@
+// Active-passive DR, pilot light: region A runs app + DB primary. Region B keeps an async DB replica (lag <= 5m)
+// and NO app capacity; a runbook (30m) scales the app up, promotes the DB, and flips DNS.
+// The flip needs the DNS control plane; launching the app needs region B's compute control plane and capacity.
+// real: here app and db fail over independently (app b can reach db a across regions). Whole-site failover is dr_site.infra.
+// real: region A dies, DNS control plane down -> cannot fail over: down until one returns.
+// real: region A dies, DNS control plane up -> down 30m, loss <= 5m.
+// real: DNS control plane down alone -> up.
+module real.dr_pilot
+const A: Region = { label: "region a", mtbf: 8760h, mttr: 4h }
+const B: Region = { label: "region b", mtbf: 8760h, mttr: 4h }
+const AppA: Component = { label: "app a", type: "vm", in: A, mtbf: 720h, mttr: 30m, maxRepair: 1h, fulfils: primary(App) }
+const AppB: Component = { label: "app b (not running)", type: "vm", in: B, mtbf: 720h, mttr: 30m, maxRepair: 1h, fulfils: App, requires: [Launch, DnsControl] }
+const DbA: Component = { label: "db a", type: "rdbms", in: A, mtbf: 4000h, mttr: 1h, maxRepair: 2h, fulfils: primary(Db) }
+const DbB: Component = { label: "db b replica", type: "rdbms", in: B, mtbf: 4000h, mttr: 1h, maxRepair: 2h, fulfils: Db, requires: [DnsControl] }
+const App: Role = { label: "app", mode: "failover", switchover: 30m, requires: [Db] }
+const Db: Role = { label: "db", mode: "failover", switchover: 30m, fencing: true, replication: "async", maxLag: 5m }
+const DnsCp: Component = { label: "DNS control plane", scope: "global", mtbf: 8760h, mttr: 2h, maxRepair: 6h, fulfils: DnsControl }
+const DnsControl: Role = { label: "change DNS records" }
+const Ec2B: Component = { label: "compute control plane + capacity in b", in: B, mtbf: 4380h, mttr: 2h, fulfils: Launch }
+const Launch: Role = { label: "launch instances in b" }
+const Shop: Service = { label: "shop", slo: 99.9, rto: 30m, rpo: 5m, requires: [App] }
+const LoseA: Scenario = { label: "region a", fails: [A] }
+const LoseAandDns: Scenario = { label: "region a + DNS control plane", fails: [A, DnsCp] }
+const DnsOnly: Scenario = { label: "DNS control plane", fails: [DnsCp] }
+const AppOnly: Scenario = { label: "app a only", fails: [AppA] }
+const DestroyA: Scenario = { label: "region a destroyed", destroys: [A] }
+survives(Shop, LoseA)
+meetsRto(Shop, LoseA)
+survives(Shop, LoseAandDns)
+survives(Shop, DnsOnly)
+survives(Shop, DnsOnly).fullyUp()
+meetsRto(Shop, AppOnly)
+meetsRpo(Shop, DestroyA)
+const NoSplit: Property = { label: "one writer", holds: singleActive(Db) }
+const Heals: Property = { label: "region loss heals without repair", holds: recovers(Shop).over("region").faults(1) }

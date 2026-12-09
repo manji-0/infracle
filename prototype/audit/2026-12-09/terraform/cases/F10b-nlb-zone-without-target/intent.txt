@@ -1,0 +1,7 @@
+const Batch: Service = { label: "batch", requires: [LbNlbEntry] }
+const LoseA: Scenario = { label: "1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "1c", fails: [ApNortheast1c] }
+const LoseR: Scenario = { label: "region", fails: [ApNortheast1] }
+survives(Batch, LoseA)
+
+--- truth ---

@@ -1,0 +1,2 @@
+import { Ec2Instance, RdsMultiAz } from "aws"
+extends "./b2.infra"

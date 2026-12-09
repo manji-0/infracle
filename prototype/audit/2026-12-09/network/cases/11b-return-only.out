@@ -1,0 +1,8 @@
+$ infracle paths 11b-return-only.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+11b-return-only.infra:9:7: error[Unreachable]: flow `Back` has no path: routing runs out at PrivateA on the way to Corp
+exit=1
+$ infracle cuts 11b-return-only.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+11b-return-only.infra:9:7: error[Unreachable]: flow `Back` has no path: routing runs out at PrivateA on the way to Corp
+exit=1

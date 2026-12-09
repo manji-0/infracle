@@ -1,0 +1,21 @@
+const Z: Zone = { label: "z" };
+const A: Component = { label: 'a', in: Z, fulfils: W }
+const B: Component = { label: "b", in: Z, fulfils: W, mtbf: 1h30m }
+const C: Component = { label: "c", in: Z, fulfils: W, estimate: 99.9.9 }
+const D: Component = { label: "d", in: Z, fulfils: W, monthlyCost: 1_000 }
+const E: Component = { "label": "e", in: Z, fulfils: W }
+const F: Component = { label: "f" "g", in: Z, fulfils: W }
+const G: Component = { label: "g", in: Z, fulfils: [W W2] }
+const H: Component = { label: "h", in: Z, fulfils: primary(W, W2) }
+const I: Component = { label: "i", in: Z, fulfils: [[W]] }
+const J: Component = { label: "j", in: Z, fulfils: W, requires: [soft(soft(W2))] }
+const K: Component = { label: "k", in: Z, fulfils: W, requires: [soft(W2, 1h, 2h)] }
+const L: Component = { label: "l", in: Z, fulfils: W, requires: [soft(W2, 0s)] }
+const M: Component = { label: "m", in: Z, fulfils: W, requires: [primary(W2)] }
+const N: Component = { label: "n", in: Z, fulfils: W, requires: W2, W }
+const O: Component = { label: "o", in: Z, fulfils: W, estimate: 99,9 }
+const P: Component = { label: "p", in: Z, fulfils: W, estimate: 99.9, estimate: 99.9 }
+const Q: Component = { label: "q", in: Z, fulfils: W, mtbf: 1H, mttr: 5M }
+const W: Role = { label: "w" }
+const W2: Role = { label: "w2" }
+tolerates(S, 1) tolerates(S, 2);

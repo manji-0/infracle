@@ -1,0 +1,2 @@
+module lib.a
+export interface Vm extends Component { type = "vm"  estimate = 99.9 }

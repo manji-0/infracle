@@ -1,0 +1,8 @@
+module audit.b2
+const Db1: Component = { label: "db1", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 10m, scope: "global", fulfils: Database }
+const Snap: Component = { label: "snap", type: "s3", scope: "global", estimate: 99.99, backupInterval: 1h, maxRestore: 10m, backsUp: Database }
+const Database: Role = { label: "db", needs: 1, replication: "none" }
+const Svc: Service = { label: "svc", slo: 99.9, rto: 15m, rpo: 1h, requires: [Database] }
+const Destroy: Scenario = { label: "disk lost; replacement ready in 10m, then restore 10m", destroys: [Db1] }
+meetsRto(Svc, Destroy)
+meetsRpo(Svc, Destroy)

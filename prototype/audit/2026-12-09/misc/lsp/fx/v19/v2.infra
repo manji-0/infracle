@@ -1,0 +1,6 @@
+module t.v2
+extends "./v.infra"
+override Web { needs: 1 }
+delete P
+const LoseDb: Scenario = { label: "x", fails: [D1, Az1] }
+meetsRto(Svc, LoseDb)

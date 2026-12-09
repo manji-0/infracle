@@ -1,0 +1,13 @@
+module t.mask
+// The serving member (primary) loses its soft dependency; the idle standby is intact.
+const LogA: Component = { label: "audit log a", estimate: 99, scope: "global", fulfils: LogsA }
+const LogB: Component = { label: "audit log b", estimate: 99, scope: "global", fulfils: LogsB }
+const P: Component = { label: "db primary", estimate: 99.9, scope: "global", fulfils: primary(Db), requires: [soft(LogsA)] }
+const Q: Component = { label: "db standby", estimate: 99.9, scope: "global", fulfils: Db, requires: [soft(LogsB)] }
+const LogsA: Role = { label: "logs a", needs: 1 }
+const LogsB: Role = { label: "logs b", needs: 1 }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s }
+const S: Service = { label: "s", requires: [Db] }
+const LoseLogA: Scenario = { label: "primary's audit log down", fails: [LogA] }
+survives(S, LoseLogA).fullyUp()
+tolerates(S, 1).fullyUp()

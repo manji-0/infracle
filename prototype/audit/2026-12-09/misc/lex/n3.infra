@@ -1,0 +1,3 @@
+const V: Component = { label: "v", scope: "global", estimate: 99., fulfils: W, monthlyCost: 1 }
+const W: Role = { label: "w" }
+const S: Service = { label: "s", slo: 99.9, requires: [W], downtimeCost: 1000 }

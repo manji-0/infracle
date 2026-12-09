@@ -1,0 +1,8 @@
+extends "./generated.infra"
+override SubnetPrivateA { routes: { Cidr192_168_0_0_16: VpnConnectionOnprem } }
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external", attaches: [Internet] }
+const PayA: Flow = { label: "pay", from: InstanceAppA, to: PayGw }
+const LoseA: Scenario = { label: "1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "1c", fails: [ApNortheast1c] }
+const LoseR: Scenario = { label: "region", fails: [ApNortheast1] }
+survives(PayA, LoseC)

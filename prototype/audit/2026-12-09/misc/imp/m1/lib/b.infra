@@ -1,0 +1,3 @@
+module lib.b
+import { Vm } from "./a.infra"
+export interface Web extends Vm { estimate = 99.0 }

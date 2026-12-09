@@ -1,0 +1,35 @@
+module t.net
+interface Rack extends Zone {
+  mtbf = 8760h
+  mttr = 4h
+}
+interface Box extends Component {
+  mtbf = 1000h
+  in: Rack
+}
+const Tokyo: Region = { label: "r", mtbf: 43800h, mttr: 2h }
+const Az1: Zone = { label: "z", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const Vpc: Network = { label: "vpc", in: Tokyo }
+const Pub: Network = { label: "pub", in: Az1, partOf: Vpc }
+const Priv: Network = { label: "priv", in: Az1, partOf: Vpc, routes: { OnPrem: Dx1, Ext: Nat } }
+const OnPrem: Network = { label: "onprem" }
+const Ext: Network = { label: "ext" }
+const Dx1: Link = { label: "dx", mtbf: 4380h, mttr: 4h, between: [Priv, OnPrem] }
+const Nat: Component = { label: "nat", mtbf: 4000h, mttr: 30m, in: Az1, attaches: [Pub, Priv] }
+const Igw: Link = { label: "igw", mtbf: 4380h, mttr: 4h, between: [Pub, Ext] }
+const App: Component = { label: "app", type: "vm", mtbf: 1000h, mttr: 1h, in: Az1, attaches: [Priv], fulfils: Web, requires: [ToPay, ToDc] }
+const Pay: Component = { label: "pay", scope: "external", estimate: 99.9, attaches: [Ext] }
+const Dc: Component = { label: "dc", scope: "external", estimate: 99.9, attaches: [OnPrem] }
+const ToPay: Flow = { label: "app to pay", from: App, to: Pay }
+const ToDc: Flow = { label: "app to dc", from: App, to: Dc }
+const Web: Role = { label: "web", needs: 1 }
+const Svc: Service = { label: "svc", slo: 99, requires: [Web] }
+const Lose: Scenario = { label: "lose", fails: [Dx1] }
+survives(Svc, Lose)
+tolerates(Svc, 1)
+const P: Property = { label: "p", holds: always(up(Svc) or up(Az1)) }
+const Internet: Network = { label: "inet" }
+const Wall: Firewall = { label: "fw", allows: [Pub] }
+const R2: Rack = { label: "rack", in: Tokyo }
+resistsCompromise(App, 1)
+resistsCompromise(App, 0).from(Ext)

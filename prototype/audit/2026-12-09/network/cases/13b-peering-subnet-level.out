@@ -1,0 +1,6 @@
+$ infracle paths 13b-peering-subnet-level.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+AtoC  a -> c through b (peering is not transitive)
+  SubA -> P1 -> SubB -> P2 -> SubC
+exit=0

@@ -1,0 +1,11 @@
+module t.empty
+const A: Component = { label: "a", mtbf: 100h, mttr: 8h, scope: "global", fulfils: Ra }
+const Ra: Role = { label: "ra", needs: 1 }
+const S: Service = { label: "s", slo: 99.99, requires: [soft(Ra)] }
+const T: Service = { label: "t", slo: 99.99 }
+const U: Service = { label: "u", slo: 99.99, requires: [] }
+const LoseA: Scenario = { label: "la", fails: [A] }
+survives(S, LoseA)
+tolerates(S, 3)
+tolerates(T, 3)
+tolerates(T, 3).fullyUp()

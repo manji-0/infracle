@@ -1,0 +1,9 @@
+module t.v
+extends "./base.infra"
+override const Web: Role = { label: "web2", needs: 2, requires: [soft(Db)] }
+override A1 { mttr: 2h }
+const Kv: Role = { label: "cache", needs: 1 }
+const C1: Component = { label: "c1", mtbf: 1000h, mttr: 1h, in: Az2, fulfils: primary(Kv) }
+const P: Property = { label: "p", holds: always(up(Db) or not down(Az1)) }
+delete LoseAz1
+delete survives(Svc, LoseAz1)

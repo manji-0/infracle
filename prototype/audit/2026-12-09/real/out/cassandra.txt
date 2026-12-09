@@ -1,0 +1,176 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Write "write"
+  basic events:            10: A1, A2, B1, B2, C1, C2, R, ZA, ZB, ZC
+  availability (exact):    99.99442%
+  switchover term:         0.00000%
+  avail. with switchover:  99.99442%
+  fully up:                99.99442%
+  slo 99.95% / 30d: met  (expected downtime 2.4 min, budget 21.6 min)
+  outages:                 0.38 per year, mean 77.4 min  (structure 0.38/y x 77.4 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 28
+    {R}
+    {A1, B1}
+    {A1, B2}
+    {A1, C1}
+    {A1, C2}
+    {A1, ZB}
+    {A1, ZC}
+    {A2, B1}
+    {A2, B2}
+    {A2, C1}
+    {A2, C2}
+    {A2, ZB}
+    {A2, ZC}
+    {B1, C1}
+    {B1, C2}
+    {B1, ZA}
+    {B1, ZC}
+    {B2, C1}
+    {B2, C2}
+    {B2, ZA}
+    {B2, ZC}
+    {C1, ZA}
+    {C1, ZB}
+    {C2, ZA}
+    {C2, ZB}
+    {ZA, ZB}
+    {ZA, ZC}
+    {ZB, ZC}
+  importance (Birnbaum), by I(e) descending:
+    R   I(e)  99.99898%  gain   0.00457%  switchover share   0.00000%
+    A1  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    A2  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    B1  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    B2  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    C1  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    C2  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    ZA  I(e)   0.36744%  gain   0.00017%  switchover share   0.00000%
+    ZB  I(e)   0.36744%  gain   0.00017%  switchover share   0.00000%
+    ZC  I(e)   0.36744%  gain   0.00017%  switchover share   0.00000%
+
+service Read "read"
+  basic events:            10: A1, A2, B1, B2, C1, C2, R, ZA, ZB, ZC
+  availability (exact):    99.99543%
+  switchover term:         0.00000%
+  avail. with switchover:  99.99543%
+  fully up:                99.99543%
+  slo 99.95% / 30d: met  (expected downtime 2.0 min, budget 21.6 min)
+  outages:                 0.10 per year, mean 239.4 min  (structure 0.10/y x 239.4 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 28
+    {R}
+    {A1, B1, C1}
+    {A1, B1, C2}
+    {A1, B1, ZC}
+    {A1, B2, C1}
+    {A1, B2, C2}
+    {A1, B2, ZC}
+    {A1, C1, ZB}
+    {A1, C2, ZB}
+    {A1, ZB, ZC}
+    {A2, B1, C1}
+    {A2, B1, C2}
+    {A2, B1, ZC}
+    {A2, B2, C1}
+    {A2, B2, C2}
+    {A2, B2, ZC}
+    {A2, C1, ZB}
+    {A2, C2, ZB}
+    {A2, ZB, ZC}
+    {B1, C1, ZA}
+    {B1, C2, ZA}
+    {B1, ZA, ZC}
+    {B2, C1, ZA}
+    {B2, C2, ZA}
+    {B2, ZA, ZC}
+    {C1, ZA, ZB}
+    {C2, ZA, ZB}
+    {ZA, ZB, ZC}
+  importance (Birnbaum), by I(e) descending:
+    R   I(e) 100.00000%  gain   0.00457%  switchover share   0.00000%
+    A1  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    A2  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    B1  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    B2  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    C1  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    C2  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    ZA  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    ZB  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+    ZC  I(e)   0.00034%  gain   0.00000%  switchover share   0.00000%
+
+service Both "read+write"
+  basic events:            10: A1, A2, B1, B2, C1, C2, R, ZA, ZB, ZC
+  availability (exact):    99.99442%
+  switchover term:         0.00000%
+  avail. with switchover:  99.99442%
+  fully up:                99.99442%
+  slo 99.95% / 30d: met  (expected downtime 2.4 min, budget 21.6 min)
+  outages:                 0.38 per year, mean 77.4 min  (structure 0.38/y x 77.4 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 28
+    {R}
+    {A1, B1}
+    {A1, B2}
+    {A1, C1}
+    {A1, C2}
+    {A1, ZB}
+    {A1, ZC}
+    {A2, B1}
+    {A2, B2}
+    {A2, C1}
+    {A2, C2}
+    {A2, ZB}
+    {A2, ZC}
+    {B1, C1}
+    {B1, C2}
+    {B1, ZA}
+    {B1, ZC}
+    {B2, C1}
+    {B2, C2}
+    {B2, ZA}
+    {B2, ZC}
+    {C1, ZA}
+    {C1, ZB}
+    {C2, ZA}
+    {C2, ZB}
+    {ZA, ZB}
+    {ZA, ZC}
+    {ZB, ZC}
+  importance (Birnbaum), by I(e) descending:
+    R   I(e)  99.99898%  gain   0.00457%  switchover share   0.00000%
+    A1  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    A2  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    B1  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    B2  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    C1  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    C2  I(e)   0.36753%  gain   0.00026%  switchover share   0.00000%
+    ZA  I(e)   0.36744%  gain   0.00017%  switchover share   0.00000%
+    ZB  I(e)   0.36744%  gain   0.00017%  switchover share   0.00000%
+    ZC  I(e)   0.36744%  gain   0.00017%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  A1: down -; degraded -
+  A2: down -; degraded -
+  B1: down -; degraded -
+  B2: down -; degraded -
+  C1: down -; degraded -
+  C2: down -; degraded -
+  R: down Both, Read, Write; degraded -
+  ZA: down -; degraded -
+  ZB: down -; degraded -
+  ZC: down -; degraded -
+
+survives(Write, TwoNodes): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/cassandra.infra:23:1
+survives(Read, TwoNodes): met  [up]
+survives(Write, LoseAB): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/cassandra.infra:25:1
+survives(Read, LoseAB): met  [up]
+tolerates(Read, 2).over("zone"): met
+tolerates(Write, 1).over("zone"): met
+exit 1

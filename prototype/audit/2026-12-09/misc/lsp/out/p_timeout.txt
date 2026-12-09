@@ -1,0 +1,21 @@
+verifyTimeoutSeconds=1e+300 -> initialize: server EXIT 101 stderr: 
+thread 'main' (452508258) panicked at /nix/store/z2r0z3b6lm6dimqab000ii9ny986j8md-rust-default-1.99.1/lib/rustlib/src/rust/library/core/src/time.rs:962:23:
+cannot convert float seconds to Duration: value is either too big or NaN
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+verifyTimeoutSeconds=1e+20 -> initialize: server EXIT 101 stderr: 
+thread 'main' (452508265) panicked at /nix/store/z2r0z3b6lm6dimqab000ii9ny986j8md-rust-default-1.99.1/lib/rustlib/src/rust/library/core/src/time.rs:962:23:
+cannot convert float seconds to Duration: value is either too big or NaN
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+verifyTimeoutSeconds=1e+19 -> verify: {'EOF': True, 'exit': 101, 'stderr': "\nthread 'main' (452508273) panicked at crates/infracle-lsp/src/server.rs:263:35:\noverflow when adding duration to instant\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"} alive=False 
+thread 'main' (452508273) panicked at crates/infracle-lsp/src/server.rs:263:35:
+overflow when adding duration to instant
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+verifyTimeoutSeconds=1e+18 -> verify: {'met': 2, 'notDecided': 1, 'unmet': 4} alive=True 
+verifyTimeoutSeconds=10000000000.0 -> verify: {'met': 2, 'notDecided': 1, 'unmet': 4} alive=True 
+verifyTimeoutSeconds=-1 -> verify: {'met': 2, 'notDecided': 1, 'unmet': 4} alive=True 
+verifyTimeoutSeconds=0 -> verify: {'met': 2, 'notDecided': 1, 'unmet': 4} alive=True 
+verifyTimeoutSeconds='x' -> verify: {'met': 2, 'notDecided': 1, 'unmet': 4} alive=True 
+verifyTimeoutSeconds=0.0001 -> verify: {'met': 2, 'notDecided': 3, 'unmet': 2} alive=True 

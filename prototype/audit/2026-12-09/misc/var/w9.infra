@@ -1,0 +1,5 @@
+extends "./b2.infra"
+override LoseZ1 { fails: [Z2] }
+tolerates(S, 2)
+delete P
+const P: Property = { label: "p2", holds: always(up(S)) }

@@ -1,0 +1,42 @@
+module fuzz.m
+interface Rack extends Domain { level: "rack" }
+const Rg: Region = { label: "Rg", mtbf: 100h, mttr: 10h }
+const Z0: Zone = { label: "Z0", mtbf: 8760h, mttr: 10h, maxRepair: 2h, in: [Rg] }
+const Z1: Zone = { label: "Z1", mtbf: 50h, mttr: 10h, maxRepair: 5m, in: [Rg] }
+const Rk: Rack = { label: "Rk", mtbf: 50h, mttr: 1h, in: [Z1] }
+const C0: Component = { label: "C0", mtbf: 100h, mttr: 1h, in: [Rg, Z0], fulfils: [R0], requires: [R1] }
+const C1: Component = { label: "C1", mtbf: 500h, mttr: 1h, maxRepair: 30s, in: [Rg], fulfils: [primary(R1)] }
+const C2: Component = { label: "C2", mtbf: 500h, mttr: 10h, in: [Z1], fulfils: [R0], requires: [soft(R1)] }
+const C3: Component = { label: "C3", mtbf: 100h, mttr: 1h, in: [Rg], fulfils: [R1] }
+const C4: Component = { label: "C4", mtbf: 100h, mttr: 1h, estimate: 99.5, in: [Z0], fulfils: [R0], requires: [soft(R1)] }
+const R0: Role = { label: "R0", needs: 1, degradedBelow: 1, replicas: 2, spreadOver: "zone" }
+const R1: Role = { label: "R1", needs: 1, degradedBelow: 1, mode: "failover", switchover: 30m }
+const S0: Service = { label: "S0", requires: [soft(R0, 2h), R1] }
+const S1: Service = { label: "S1", requires: [R0] }
+const Sc0: Scenario = { label: "Sc0", fails: [C1, Z0, Rg] }
+const Sc1: Scenario = { label: "Sc1", fails: [Z1, C3] }
+const Sc2: Scenario = { label: "Sc2", fails: [Rk] }
+survives(S0, Sc0)
+survives(S0, Sc1)
+survives(S0, Sc2)
+tolerates(S0, 0)
+tolerates(S0, 0).fullyUp()
+tolerates(S0, 1)
+tolerates(S0, 1).fullyUp()
+tolerates(S0, 2)
+tolerates(S0, 2).fullyUp()
+tolerates(S0, 2).over("rack")
+tolerates(S0, 1).over("region").fullyUp()
+tolerates(S0, 1).over("zone")
+survives(S1, Sc0)
+survives(S1, Sc1)
+survives(S1, Sc2)
+tolerates(S1, 0)
+tolerates(S1, 0).fullyUp()
+tolerates(S1, 1)
+tolerates(S1, 1).fullyUp()
+tolerates(S1, 2)
+tolerates(S1, 2).fullyUp()
+tolerates(S1, 2).over("rack")
+tolerates(S1, 1).over("region")
+tolerates(S1, 2).over("zone")

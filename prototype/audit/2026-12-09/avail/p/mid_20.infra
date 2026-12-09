@@ -1,0 +1,24 @@
+module t.big
+const C0: Component = { label: "c0", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C1: Component = { label: "c1", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C2: Component = { label: "c2", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C3: Component = { label: "c3", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C4: Component = { label: "c4", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C5: Component = { label: "c5", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C6: Component = { label: "c6", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C7: Component = { label: "c7", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C8: Component = { label: "c8", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C9: Component = { label: "c9", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C10: Component = { label: "c10", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C11: Component = { label: "c11", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C12: Component = { label: "c12", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C13: Component = { label: "c13", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C14: Component = { label: "c14", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C15: Component = { label: "c15", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C16: Component = { label: "c16", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C17: Component = { label: "c17", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C18: Component = { label: "c18", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const C19: Component = { label: "c19", mtbf: 100h, mttr: 1h, scope: "global", fulfils: R }
+const R: Role = { label: "r", needs: 10 }
+const S: Service = { label: "s", requires: [R] }
+tolerates(S, 11)

@@ -1,0 +1,11 @@
+$ infracle compromise 01-snat-allowlist.infra
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+
+resistsCompromise(Vault, 1) from Internet: met
+  minimal compromise sets (size <= 3): 0
+exit=0
+$ infracle paths 01-snat-allowlist.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+Egress  app -> vault
+  PrivateA -> NatA -> PublicA -> Igw -> Internet

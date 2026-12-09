@@ -1,0 +1,32 @@
+// Kubernetes: managed control plane (regional), 4 worker nodes over 2 zones, a Deployment of 3 pods
+// that needs all 3 for peak load (PDB minAvailable 3), one spare node.
+// real: one node dies -> its pod is rescheduled onto the spare in ~6 min (node-monitor-grace 40s +
+//       tolerationSeconds 300s + start). The service is short of capacity for those 6 min: an outage per node failure.
+//       Holds when running pods == needs. 3 home nodes x 12.2 failures/y x 6 min = ~220 min/y (k8s_slots.infra prints 38.41/y x 6.0 min,
+//       which also counts zone and region failures). Inferred from Kubernetes defaults, not measured.
+// real: control plane down alone -> running pods keep serving (up).
+// real: control plane down AND one node dies -> the pod is NOT rescheduled: down until either returns.
+// real: lose zone a (2 nodes) -> 2 nodes left, 3 pods needed -> down (no capacity).
+module real.k8s
+const R: Region = { label: "region", mtbf: 87600h, mttr: 4h }
+const ZA: Zone = { label: "zone a", in: R, mtbf: 8760h, mttr: 4h }
+const ZB: Zone = { label: "zone b", in: R, mtbf: 8760h, mttr: 4h }
+const Cp: Component = { label: "managed control plane", in: R, mtbf: 4380h, mttr: 1h, fulfils: ControlPlane }
+const ControlPlane: Role = { label: "kube-apiserver + scheduler", needs: 1 }
+const N1: Component = { label: "node a1", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, maxRepair: 30m, fulfils: PodSlots }
+const N2: Component = { label: "node a2", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, maxRepair: 30m, fulfils: PodSlots }
+const N3: Component = { label: "node b1", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, maxRepair: 30m, fulfils: PodSlots }
+const N4: Component = { label: "node b2 (spare)", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, maxRepair: 30m, fulfils: PodSlots }
+// closest form: a pod can run on any node, so the role counts nodes. Control plane is needed only to move a pod: soft.
+const PodSlots: Role = { label: "3 pods on 4 nodes", needs: 3, requires: [soft(ControlPlane)] }
+const Api: Service = { label: "api", slo: 99.9, rto: 10m, maxOutages: 4, requires: [PodSlots] }
+const OneNode: Scenario = { label: "node a1 dies", fails: [N1] }
+const CpDown: Scenario = { label: "control plane down", fails: [Cp] }
+const CpAndNode: Scenario = { label: "control plane down, node a1 dies", fails: [Cp, N1] }
+const LoseA: Scenario = { label: "zone a", fails: [ZA] }
+survives(Api, OneNode)
+meetsRto(Api, OneNode)
+survives(Api, CpDown)
+survives(Api, CpAndNode)
+meetsRto(Api, CpAndNode)
+survives(Api, LoseA)

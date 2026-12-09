@@ -1,0 +1,16 @@
+// variant of k8s.infra that buys the rescheduling time by giving up the shared spare:
+// each pod is a failover role (home node primary, spare node standby, switchover 6m).
+// real: see k8s.infra. Also real: N1 and N2 both die -> one spare cannot hold two pods -> down.
+extends "./k8s.infra"
+override const N1: Component = { label: "node a1", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, maxRepair: 30m, fulfils: primary(Pod1) }
+override const N2: Component = { label: "node a2", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, maxRepair: 30m, fulfils: primary(Pod2) }
+override const N3: Component = { label: "node b1", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, maxRepair: 30m, fulfils: primary(Pod3) }
+override const N4: Component = { label: "node b2 (spare)", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, maxRepair: 30m, fulfils: [Pod1, Pod2, Pod3], requires: [ControlPlane] }
+const Pod1: Role = { label: "pod 1", mode: "failover", switchover: 6m }
+const Pod2: Role = { label: "pod 2", mode: "failover", switchover: 6m }
+const Pod3: Role = { label: "pod 3", mode: "failover", switchover: 6m }
+override const PodSlots: Role = { label: "unused", needs: 1 }
+const Dummy: Component = { label: "placeholder", scope: "global", estimate: 100, fulfils: PodSlots }
+override Api { requires: [Pod1, Pod2, Pod3] }
+const TwoHomes: Scenario = { label: "a1 and a2 die", fails: [N1, N2] }
+survives(Api, TwoHomes)

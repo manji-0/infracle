@@ -1,0 +1,67 @@
+// A web product with the usual soft edges.
+//  CDN with stale-if-error 24h in front of an origin; cache with DB fallback; IdP (tokens live 1h, JWKS cached);
+//  DNS with TTL 5m; an order queue whose consumers may lag 4h (batch with a deadline: batch.infra);
+//  payment SaaS with a 99.9 SLA; a certificate shared by every LB; one release train for every app instance.
+// real S_cache: cache down -> up but slow (degraded). (Load shift onto the DB is the documented cascading limit.)
+// real S_origin30m: app down 30m -> Browse still up from CDN stale content (degraded); Checkout down.
+// real S_idp30m: IdP down 30m -> signed-in users keep working (degraded), new logins fail -> Login down, Browse up.
+// real S_idp3h: IdP down 3h -> tokens expire after 1h -> Checkout down.
+// real S_dns: DNS provider down 3m -> up (TTL). down 2h -> down.
+// real S_workers3h: workers down 3h -> orders still accepted (degraded). 6h -> queue retention/SLA blown: down.
+// real S_cert: certificate expires -> every LB in every zone refuses TLS: down, and no zone redundancy helps.
+// real S_release: bad release reaches every instance in both zones -> down until rollback (15m).
+module real.edge
+const R: Region = { label: "region", mtbf: 87600h, mttr: 4h }
+const Z1: Zone = { label: "zone 1", in: R, mtbf: 8760h, mttr: 4h }
+const Z2: Zone = { label: "zone 2", in: R, mtbf: 8760h, mttr: 4h }
+interface Shared extends Domain { level: "shared" }
+const Cert: Shared = { label: "TLS certificate (expiry, bad rotation)", mtbf: 43800h, mttr: 1h, maxRepair: 2h }
+const Release: Shared = { label: "one release train (bad deploy)", mtbf: 2190h, mttr: 15m, maxRepair: 15m }
+const Lb1: Component = { label: "lb 1", type: "lb", in: [Z1, Cert], mtbf: 8760h, mttr: 10m, maxRepair: 30m, fulfils: Ingress }
+const Lb2: Component = { label: "lb 2", type: "lb", in: [Z2, Cert], mtbf: 8760h, mttr: 10m, maxRepair: 30m, fulfils: Ingress }
+const App1: Component = { label: "app 1", type: "vm", in: [Z1, Release], mtbf: 720h, mttr: 30m, maxRepair: 30m, fulfils: App }
+const App2: Component = { label: "app 2", type: "vm", in: [Z2, Release], mtbf: 720h, mttr: 30m, maxRepair: 30m, fulfils: App }
+const Db1: Component = { label: "db 1", type: "rdbms", in: Z1, mtbf: 4000h, mttr: 1h, maxRepair: 2h, fulfils: primary(Db) }
+const Db2: Component = { label: "db 2", type: "rdbms", in: Z2, mtbf: 4000h, mttr: 1h, maxRepair: 2h, fulfils: Db }
+const Redis: Component = { label: "cache", in: Z1, mtbf: 2000h, mttr: 20m, maxRepair: 30m, fulfils: Cache }
+const W1: Component = { label: "worker 1", type: "vm", in: [Z1, Release], mtbf: 720h, mttr: 30m, maxRepair: 3h, fulfils: Workers }
+const W2: Component = { label: "worker 2", type: "vm", in: [Z2, Release], mtbf: 720h, mttr: 30m, maxRepair: 3h, fulfils: Workers }
+const Sqs: Component = { label: "queue", in: R, mtbf: 43800h, mttr: 1h, fulfils: Queue }
+const Cdn: Component = { label: "CDN", scope: "global", mtbf: 17520h, mttr: 1h, fulfils: Edge }
+const Dns: Component = { label: "DNS provider", scope: "external", mtbf: 17520h, mttr: 2h, maxRepair: 3m, fulfils: Resolve }
+const Idp: Component = { label: "identity provider", scope: "external", mtbf: 4380h, mttr: 1h, maxRepair: 30m, fulfils: Auth }
+const Psp: Component = { label: "payment SaaS", scope: "external", sla: 99.9, mtbf: 2190h, mttr: 2h, fulfils: Pay }
+const Ingress: Role = { label: "ingress", needs: 1 }
+const App: Role = { label: "app", needs: 1, requires: [Db, soft(Cache)] }
+const Db: Role = { label: "db", mode: "failover", switchover: 1m, fencing: true }
+const Cache: Role = { label: "cache" }
+const Workers: Role = { label: "order workers", needs: 1 }
+const Queue: Role = { label: "order queue" }
+const Edge: Role = { label: "cdn" }
+const Resolve: Role = { label: "dns" }
+const Auth: Role = { label: "idp" }
+const Pay: Role = { label: "payment" }
+const Browse: Service = { label: "browse", slo: 99.9, rto: 1h, requires: [soft(Resolve, 5m), Edge, soft(Ingress, 24h), soft(App, 24h), soft(Auth, 1h)] }
+const Login: Service = { label: "login", slo: 99.9, requires: [soft(Resolve, 5m), Edge, Ingress, App, Auth] }
+const Checkout: Service = { label: "checkout", slo: 99.9, rto: 1h,
+  requires: [soft(Resolve, 5m), Edge, Ingress, App, soft(Auth, 1h), Pay, Queue, soft(Workers, 4h)] }
+const SCache: Scenario = { label: "cache down", fails: [Redis] }
+const SOrigin: Scenario = { label: "both apps down 30m", fails: [App1, App2] }
+const SIdp: Scenario = { label: "IdP down (maxRepair 30m)", fails: [Idp] }
+const SDns: Scenario = { label: "DNS down (maxRepair 3m)", fails: [Dns] }
+const SWorkers: Scenario = { label: "workers down (maxRepair 3h)", fails: [W1, W2] }
+const SCert: Scenario = { label: "certificate expires", fails: [Cert] }
+const SRelease: Scenario = { label: "bad release", fails: [Release] }
+survives(Checkout, SCache)
+survives(Browse, SOrigin)
+survives(Checkout, SOrigin)
+survives(Browse, SIdp)
+survives(Login, SIdp)
+survives(Checkout, SIdp)
+survives(Checkout, SDns)
+survives(Checkout, SWorkers)
+survives(Checkout, SCert)
+survives(Checkout, SRelease)
+meetsRto(Checkout, SRelease)
+tolerates(Checkout, 1).over("zone")
+tolerates(Checkout, 0).over("shared")

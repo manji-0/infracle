@@ -1,0 +1,22 @@
+// etcd: 5 voters over 3 zones (2-2-1), majority 3.
+// real: lose any one zone -> up. lose 2 zones -> down. any 2 nodes -> up. zone(2 nodes)+1 more node -> down.
+module real.etcd5
+const R: Region = { label: "region", mtbf: 87600h, mttr: 4h }
+const ZA: Zone = { label: "zone a", in: R, mtbf: 8760h, mttr: 4h }
+const ZB: Zone = { label: "zone b", in: R, mtbf: 8760h, mttr: 4h }
+const ZC: Zone = { label: "zone c", in: R, mtbf: 8760h, mttr: 4h }
+const N1: Component = { label: "etcd-1", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, fulfils: Etcd }
+const N2: Component = { label: "etcd-2", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, fulfils: Etcd }
+const N3: Component = { label: "etcd-3", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, fulfils: Etcd }
+const N4: Component = { label: "etcd-4", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, fulfils: Etcd }
+const N5: Component = { label: "etcd-5", type: "vm", in: ZC, mtbf: 720h, mttr: 30m, fulfils: Etcd }
+const Etcd: Role = { label: "etcd quorum", needs: 3 }
+const Kv: Service = { label: "kv", slo: 99.99, requires: [Etcd] }
+const LoseA: Scenario = { label: "lose zone a", fails: [ZA] }
+const LoseAB: Scenario = { label: "lose a+b", fails: [ZA, ZB] }
+const LoseAand5: Scenario = { label: "zone a + etcd-5", fails: [ZA, N5] }
+survives(Kv, LoseA)
+survives(Kv, LoseAB)
+survives(Kv, LoseAand5)
+tolerates(Kv, 1).over("zone")
+tolerates(Kv, 2)

@@ -1,0 +1,7 @@
+module t.cyc
+// Two tiers that call each other optionally (mutual soft dependency)
+const A: Component = { label: "a", estimate: 99, scope: "global", fulfils: Ra }
+const B: Component = { label: "b", estimate: 99, scope: "global", fulfils: Rb }
+const Ra: Role = { label: "ra", needs: 1, requires: [soft(Rb)] }
+const Rb: Role = { label: "rb", needs: 1, requires: [soft(Ra)] }
+const S: Service = { label: "s", slo: 99, requires: [Ra] }

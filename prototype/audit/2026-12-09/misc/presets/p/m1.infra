@@ -1,0 +1,3 @@
+module t
+import { Kms } from "aws"
+import { X } from "azure"

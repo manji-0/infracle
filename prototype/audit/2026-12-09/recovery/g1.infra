@@ -1,0 +1,17 @@
+module audit.g1
+const Db1: Component = { label: "db1", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 1h, scope: "global", fulfils: Database }
+const Database: Role = { label: "db", needs: 1, replication: "none" }
+const Snap: Component = { label: "snap", type: "s3", scope: "global", estimate: 99.99, backupInterval: 1h, retention: 7d, maxRestore: 2h, backsUp: Database }
+const App: Component = { label: "app", type: "vm", mtbf: 2000h, mttr: 1h, maxRepair: 1m, scope: "global", fulfils: AppTier, requires: [soft(Database, 1h)] }
+const AppTier: Role = { label: "app", needs: 1 }
+const Svc: Service = { label: "svc", slo: 99.9, rto: 15m, rpo: 5m, requires: [AppTier] }
+const FailDb: Scenario = { label: "db stops exactly the grace", fails: [Db1] }
+const DestroyDb: Scenario = { label: "db lost: repair 1h, restore 2h", destroys: [Db1] }
+const Bad: Scenario = { label: "corruption: restore 2h", corrupts: [Database], maxDetection: 0s }
+meetsRto(Svc, FailDb)
+survives(Svc, FailDb)
+meetsRto(Svc, DestroyDb)
+survives(Svc, DestroyDb)
+meetsRpo(Svc, DestroyDb)
+meetsRto(Svc, Bad)
+survives(Svc, Bad)

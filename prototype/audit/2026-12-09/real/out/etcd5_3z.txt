@@ -1,0 +1,74 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Kv "kv"
+  basic events:            9: N1, N2, N3, N4, N5, R, ZA, ZB, ZC
+  availability (exact):    99.99518%
+  switchover term:         0.00000%
+  avail. with switchover:  99.99518%
+  fully up:                99.99518%
+  slo 99.99% / 30d: met  (expected downtime 2.1 min, budget 4.3 min)
+  outages:                 0.14 per year, mean 180.5 min  (structure 0.14/y x 180.5 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 26
+    {R}
+    {N1, ZB}
+    {N2, ZB}
+    {N3, ZA}
+    {N4, ZA}
+    {N5, ZA}
+    {N5, ZB}
+    {ZA, ZB}
+    {ZA, ZC}
+    {ZB, ZC}
+    {N1, N2, N3}
+    {N1, N2, N4}
+    {N1, N2, N5}
+    {N1, N2, ZC}
+    {N1, N3, N4}
+    {N1, N3, N5}
+    {N1, N3, ZC}
+    {N1, N4, N5}
+    {N1, N4, ZC}
+    {N2, N3, N4}
+    {N2, N3, N5}
+    {N2, N3, ZC}
+    {N2, N4, N5}
+    {N2, N4, ZC}
+    {N3, N4, N5}
+    {N3, N4, ZC}
+  importance (Birnbaum), by I(e) descending:
+    R   I(e)  99.99975%  gain   0.00457%  switchover share   0.00000%
+    ZA  I(e)   0.29899%  gain   0.00014%  switchover share   0.00000%
+    ZB  I(e)   0.29899%  gain   0.00014%  switchover share   0.00000%
+    N5  I(e)   0.09136%  gain   0.00006%  switchover share   0.00000%
+    ZC  I(e)   0.09133%  gain   0.00004%  switchover share   0.00000%
+    N1  I(e)   0.04592%  gain   0.00003%  switchover share   0.00000%
+    N2  I(e)   0.04592%  gain   0.00003%  switchover share   0.00000%
+    N3  I(e)   0.04592%  gain   0.00003%  switchover share   0.00000%
+    N4  I(e)   0.04592%  gain   0.00003%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  N1: down -; degraded -
+  N2: down -; degraded -
+  N3: down -; degraded -
+  N4: down -; degraded -
+  N5: down -; degraded -
+  R: down Kv; degraded -
+  ZA: down -; degraded -
+  ZB: down -; degraded -
+  ZC: down -; degraded -
+
+survives(Kv, LoseA): met  [up]
+survives(Kv, LoseAB): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/etcd5_3z.infra:19:1
+survives(Kv, LoseAand5): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/etcd5_3z.infra:20:1
+tolerates(Kv, 1).over("zone"): met
+tolerates(Kv, 2): unmet  counterexample {R}
+  R declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/etcd5_3z.infra:4:7
+exit 1

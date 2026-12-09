@@ -1,0 +1,3 @@
+import { Ec2Instance } from "aws"
+extends "./b2.infra"
+const E2: Ec2Instance = { label: "e2", in: Z1, fulfils: App }

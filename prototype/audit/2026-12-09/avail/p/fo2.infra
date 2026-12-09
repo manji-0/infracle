@@ -1,0 +1,10 @@
+module t.fo
+// failover role reached at two times with distinct gates; switchover 2h > both graces
+const P: Component = { label: "p", mtbf: 100h, mttr: 1h, maxRepair: 5m, scope: "global", fulfils: primary(Db) }
+const Q: Component = { label: "q", mtbf: 100h, mttr: 1h, scope: "global", fulfils: Db }
+const A: Component = { label: "a", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: App, requires: [soft(Db, 30m)] }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 2h }
+const App: Role = { label: "app", needs: 1 }
+const S: Service = { label: "s", slo: 99.9, requires: [App, Db] }
+const S2: Service = { label: "s2", slo: 99.9, requires: [App] }
+const S3: Service = { label: "s3", slo: 99.9, requires: [Db] }

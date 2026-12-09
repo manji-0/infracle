@@ -1,0 +1,27 @@
+$ infracle check b2.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify b2.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Svc "svc"
+  basic events:            1: Db1
+  availability (exact):    99.95002%
+  switchover term:         0.00000%
+  avail. with switchover:  99.95002%
+  fully up:                99.95002%
+  slo 99.9% / 30d: met  (expected downtime 21.6 min, budget 43.2 min)
+  outages:                 4.38 per year, mean 60.0 min  (structure 4.38/y x 60.0 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 1
+    {Db1}
+  importance (Birnbaum), by I(e) descending:
+    Db1  I(e) 100.00000%  gain   0.04998%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Db1: down Svc; degraded -
+  Snap: down -; degraded -
+
+meetsRto(Svc, Destroy): met  (recovers at 10m by repair of Db1 via Database; objective 15m)
+meetsRpo(Svc, Destroy): met  (loss 60m: Database restores from Snap, backupInterval 60m; objective 60m)
+exit=0

@@ -1,0 +1,15 @@
+// Cold standby that needs capacity which may not exist during a zone outage (everyone fails over at once).
+// real: P(no capacity in zone 2 | zone 1 is out) ~ 30%; P(no capacity | only my instance died) ~ 0.1%.
+// real: zone 1 out -> up with 70%, down with 30%. A check should not say "met" outright.
+// Closest form: capacity is a role the standby requires; one unconditional figure for both causes.
+module real.capacity
+const Z1: Zone = { label: "zone 1", mtbf: 8760h, mttr: 4h }
+const Z2: Zone = { label: "zone 2", mtbf: 8760h, mttr: 4h }
+const Vm1: Component = { label: "vm (zone 1)", type: "vm", in: Z1, mtbf: 720h, mttr: 30m, fulfils: primary(App) }
+const Vm2: Component = { label: "cold vm (zone 2)", type: "vm", in: Z2, mtbf: 720h, mttr: 30m, fulfils: App, requires: [Capacity] }
+const Cap2: Component = { label: "spare capacity in zone 2", in: Z2, estimate: 70, fulfils: Capacity }
+const Capacity: Role = { label: "capacity to launch" }
+const App: Role = { label: "app", mode: "failover", switchover: 10m }
+const Svc: Service = { label: "svc", slo: 99.9, requires: [App] }
+const LoseZ1: Scenario = { label: "zone 1", fails: [Z1] }
+survives(Svc, LoseZ1)

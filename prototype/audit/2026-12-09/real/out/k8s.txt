@@ -1,0 +1,54 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Api "api"
+  basic events:            7: N1, N2, N3, N4, R, ZA, ZB
+  availability (exact):    99.90389%
+  switchover term:         0.00000%
+  avail. with switchover:  99.90389%
+  fully up:                99.88108%
+  slo 99.9% / 30d: met  (expected downtime 41.5 min, budget 43.2 min)
+  outages:                 2.20 per year, mean 229.7 min  (structure 2.20/y x 229.7 min; switchover 0.00/y)
+  outage objective 4/y:    met
+  minimal cut sets (size <= 3): 9
+    {R}
+    {ZA}
+    {ZB}
+    {N1, N2}
+    {N1, N3}
+    {N1, N4}
+    {N2, N3}
+    {N2, N4}
+    {N3, N4}
+  importance (Birnbaum), by I(e) descending:
+    ZA  I(e)  99.94951%  gain   0.04562%  switchover share   0.00000%
+    ZB  I(e)  99.94951%  gain   0.04562%  switchover share   0.00000%
+    R   I(e)  99.90845%  gain   0.00456%  switchover share   0.00000%
+    N1  I(e)   0.20770%  gain   0.00014%  switchover share   0.00000%
+    N2  I(e)   0.20770%  gain   0.00014%  switchover share   0.00000%
+    N3  I(e)   0.20770%  gain   0.00014%  switchover share   0.00000%
+    N4  I(e)   0.20770%  gain   0.00014%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Cp: down -; degraded Api
+  N1: down -; degraded -
+  N2: down -; degraded -
+  N3: down -; degraded -
+  N4: down -; degraded -
+  R: down Api; degraded -
+  ZA: down Api; degraded -
+  ZB: down Api; degraded -
+
+survives(Api, OneNode): met  [up]
+meetsRto(Api, OneNode): met  (recovers at 0s; objective 10m)
+survives(Api, CpDown): met  [degraded]
+survives(Api, CpAndNode): met  [degraded]
+meetsRto(Api, CpAndNode): met  (recovers at 0s; objective 10m)
+survives(Api, LoseA): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/k8s.infra:32:1
+exit 1

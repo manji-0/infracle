@@ -1,0 +1,46 @@
+1. big file 659733 bytes, 8003 decls: open+diagnostics 0.29s, diags=0
+   30 rapid full-text edits then hover: 8.36s, hover ok=True
+   references of Ro: 4002 in 1.16s
+   rename of Ro: 4002 edits in 1.62s
+2. nl='\n'
+   type annotation       ['Component', 'Domain', 'Firewall', 'Flow', 'Link', 'Network', 'Property', 'Region', 'Role', 'Scenario', 'Service', 'Zone']
+   field name            ['description', 'type', 'scope', 'sla', 'estimate', 'mtbf', 'mttr', 'maxRepair', 'backupInterval', 'maxRestore', 'retention', 'monthlyCost', 'in', 'fulfils', 'requires', 'backsUp', 'attaches', 'guardedBy', 'forwardsTo', 'keepsSource', 'passthrough', 'deliversTo', 'senders', 'sendersAll', 'compromisable', 'address', 'terraform']
+   field name next line  ['description', 'type', 'scope', 'sla', 'estimate', 'mtbf', 'mttr', 'maxRepair', 'backupInterval', 'maxRestore', 'retention', 'monthlyCost', 'in', 'fulfils', 'requires', 'backsUp', 'attaches', 'guardedBy', 'forwardsTo', 'keepsSource', 'passthrough', 'deliversTo', 'senders', 'sendersAll', 'compromisable', 'address', 'terraform']
+   in:                   ['Az1', 'Az2', 'Tokyo']
+   fulfils: [A,          ['Db', 'Web']
+   requires: [soft(      ['Db', 'Web']
+   fails: [              ['A1', 'A2', 'Az1', 'Az2', 'D1', 'Tokyo']
+   check argument        []
+   holds: always(up(     []
+   import names          ['Ec2Instance', 'Ec2MultiAz', 'ElbSingleAz', 'ElbMultiAz', 'Route53HostedZone']
+   import path           ['lib']
+   after a value         []
+   in a comment          []
+2. nl='\r\n'
+   type annotation       ['Component', 'Domain', 'Firewall', 'Flow', 'Link', 'Network', 'Property', 'Region', 'Role', 'Scenario', 'Service', 'Zone']
+   field name            ['description', 'type', 'scope', 'sla', 'estimate', 'mtbf', 'mttr', 'maxRepair', 'backupInterval', 'maxRestore', 'retention', 'monthlyCost', 'in', 'fulfils', 'requires', 'backsUp', 'attaches', 'guardedBy', 'forwardsTo', 'keepsSource', 'passthrough', 'deliversTo', 'senders', 'sendersAll', 'compromisable', 'address', 'terraform']
+   field name next line  ['description', 'type', 'scope', 'sla', 'estimate', 'mtbf', 'mttr', 'maxRepair', 'backupInterval', 'maxRestore', 'retention', 'monthlyCost', 'in', 'fulfils', 'requires', 'backsUp', 'attaches', 'guardedBy', 'forwardsTo', 'keepsSource', 'passthrough', 'deliversTo', 'senders', 'sendersAll', 'compromisable', 'address', 'terraform']
+   in:                   ['Az1', 'Az2', 'Tokyo']
+   fulfils: [A,          ['Db', 'Web']
+   requires: [soft(      ['Db', 'Web']
+   fails: [              ['A1', 'A2', 'Az1', 'Az2', 'D1', 'Tokyo']
+   check argument        []
+   holds: always(up(     []
+   import names          ['Ec2Instance', 'Ec2MultiAz', 'ElbSingleAz', 'ElbMultiAz', 'Route53HostedZone']
+   import path           ['lib']
+   after a value         []
+   in a comment          []
+   override X {          ['label', 'description', 'type', 'scope', 'sla', 'estimate', 'mtbf', 'mttr', 'maxRepair', 'backupInterval', 'maxRestore', 'retention', 'monthlyCost', 'in', 'fulfils', 'requires', 'backsUp', 'attaches', 'guardedBy', 'forwardsTo', 'keepsSource', 'passthrough', 'deliversTo', 'senders', 'sendersAll', 'compromisable', 'address', 'terraform']
+   override X { in:      ['Az1', 'Az2', 'Tokyo']
+   delete                []
+   override (name)       []
+3. both open [] []
+   base renames D1 (unsaved): variant ['4:10-4:12 error NotInBase the base model declares no `D1`'] | base []
+   CLI on disk says ['', 'ok']
+   base closed without saving: variant []
+4. no folder: rename D1 in base -> {'base.infra': 1} (variant v.infra writes `override D1`)
+5. registered watchers: []
+   in model: {'/sub/svc.infra': 0}
+   MODEL removed: {'/sub/svc.infra': ['2:60-2:63 error UnknownReference `Web` is not declared', '3:49-3:52 error UnknownReference `Az1` is not declared']}
+   MODEL back, main.infra broken on disk: {'/sub/svc.infra': [], 'h/m/main.infra': ['7:7-7:10 error RoleUnderfilled role `Bad` needs 1 but has 0 member(s)']}
+   main.infra deleted: {'/sub/svc.infra': ['2:60-2:63 error UnknownReference `Web` is not declared'], 'h/m/main.infra': [], '/m/types.infra': ['6:25-6:27 error UnknownReference no type is named `Vm`']}

@@ -1,0 +1,12 @@
+module t.sites
+// Two independent sites, each with its own failover DB. Service needs 1 of 2 sites.
+const DbA1: Component = { label: "dbA1", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: primary(DbA) }
+const DbA2: Component = { label: "dbA2", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: DbA }
+const DbB1: Component = { label: "dbB1", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: primary(DbB) }
+const DbB2: Component = { label: "dbB2", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: DbB }
+const DbA: Role = { label: "dbA", needs: 1, mode: "failover", switchover: 10m }
+const DbB: Role = { label: "dbB", needs: 1, mode: "failover", switchover: 10m }
+const SiteA: Component = { label: "siteA", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: Sites, requires: [DbA] }
+const SiteB: Component = { label: "siteB", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: Sites, requires: [DbB] }
+const Sites: Role = { label: "sites", needs: 1 }
+const S: Service = { label: "s", slo: 99.99, maxOutages: 1, requires: [Sites] }

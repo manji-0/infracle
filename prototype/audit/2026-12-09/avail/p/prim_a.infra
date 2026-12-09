@@ -1,0 +1,5 @@
+module t.prim
+const P: Component = { label: "p", mtbf: 10000h, mttr: 1h, scope: "global", fulfils: primary(Db) }
+const Q: Component = { label: "q", mtbf: 100h, mttr: 1h, scope: "global", fulfils: Db }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s }
+const S: Service = { label: "s", slo: 99.99, requires: [Db] }

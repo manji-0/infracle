@@ -1,0 +1,5 @@
+$ infracle paths 18-partof-self.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+18-partof-self.infra:1:7: error[PartOfCycle]: A -> A
+18-partof-self.infra:2:7: error[PartOfCycle]: B -> C -> B
+exit=1

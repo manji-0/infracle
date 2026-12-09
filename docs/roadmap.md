@@ -45,6 +45,12 @@ On 2026-12-03 the operator decided the following.
 | P26 | Cost of a design: monthly price of the parts plus expected downtime cost (`infracle cost`) | P1, P8, P24 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-cli/src/cost.rs`, `docs/cost.md`, `samples/cost/` |
 | P27 | Field overrides: add or change fields of a base declaration without copying it (`override X { ... }`) | B2, P20, P26 | `crates/infracle-syntax/`, `crates/infracle-core/src/resolve/variants.rs`, `crates/infracle-core/src/terraform/drift.rs`, `docs/variants.md`, `samples/terraform-flow/` |
 | P28 | Generate managed data stores from Terraform: Aurora, ElastiCache, Memorystore (T5) | T1, T3, P21 | `crates/infracle-core/src/terraform/`, `presets/`, `docs/terraform.md`, `samples/terraform*/` |
+| P29 | Diagnose inputs that drop a dependency or a figure silently (audit A) | P28 | `crates/infracle-core/src/resolve/`, `crates/infracle-core/src/check.rs`, `crates/infracle-lsp/`, `docs/audit-2026-12.md` |
+| P30 | SLA presets that check their members (audit B) | P6 | `presets/`, `crates/infracle-core/src/analysis.rs`, `docs/presets.md` |
+| P31 | Terraform generation and drift gaps (audit C) | P28 | `crates/infracle-core/src/terraform/`, `docs/terraform.md` |
+| P32 | Recovery that promotes only copies holding data; switchover accounting; compromise through source rewriting (audit D, H, G) | P9, P10, P23 | `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/src/loss.rs`, `crates/infracle-core/src/analysis.rs`, `crates/infracle-core/src/compromise.rs`, `docs/rto.md`, `docs/rpo.md` |
+| P33 | Switching time for k-of-n roles and hops; dependencies needed only for a transition; shares of users (audit E, F) | P32 | `docs/` (design first) |
+| P34 | Pessimistic and loud findings: switchover term while a branch serves, clamping, literal constraints by value, deep nesting, long-running `tolerates`, language server robustness (audit P, N, X) | P29 | `crates/` |
 
 P1 and P2 are independent and proceed in parallel. P3 and P4 build on P1.
 
@@ -325,6 +331,24 @@ In the pattern experiment, a service that needs Aurora, ElastiCache or Memorysto
 - [x] Design: [T5 in terraform.md](./terraform.md#t5-managed-data-stores)
 - [x] Change: the mapping, the `MemorystoreRedisStandardHa` preset, `switchover` figures with sources ([SOURCES.md](../presets/SOURCES.md#5-failover-times)), `drift` on the new roles, and `replication: "async"` without `maxLag` as a `not decided` `meetsRpo` ([rpo.md](./rpo.md#verdict)). What T5 left open is in [Interpretations in T5](./terraform.md#interpretations-in-t5)
 - [x] Verification: `crates/infracle-cli/tests/terraform_datastores.rs` generates each row of the T5 table from the pattern states changed by the test. One hand-written `intent.infra` per pattern resolves against every changed state. The three experiment cases give `unmet` from the generated model alone: `survives(Orders, LoseA)` with the Aurora reader removed and with one ElastiCache node, `survives(Api, LoseZoneA)` with Memorystore `BASIC`; each is `met` on the unchanged state. `drift` reports a removed reader, a moved reader, cache nodes in one zone, a moved Memorystore replica and the type in both directions. Five deliberate breaks (primary choice, member zones, the automatic-failover gate, the drift type comparison, a missing `maxLag` read as 0) each fail a test. The pinned CLI outputs of `scripts/snap.sh` are unchanged but for `infracle presets`, with the new samples and states added
+
+## P29 Silent inputs
+
+<!-- derived-from ./audit-2026-12.md#a-inputs-that-drop-a-dependency-or-a-figure-without-a-diagnostic-p29 -->
+
+The [December 2026 audit](./audit-2026-12.md) found inputs that the tool accepts and then ignores in a way that makes a verdict stronger. Each becomes a diagnostic, or the input is read as written.
+
+- [ ] A1 to A9 of the audit, each with its reproduction turned into a test
+
+## P30 to P34
+
+<!-- derived-from ./audit-2026-12.md -->
+
+- [ ] P30: audit B1, B2
+- [ ] P31: audit C1 to C10. C1 (module keys in names) first: it moves hand-written overrides to other resources
+- [ ] P32: audit D1 to D5, H1, H2, G1, G2. Fix the contradiction between the table and the prose of [rto.md](./rto.md) first
+- [ ] P33: audit E1 to E3, F1 to F3. Design first
+- [ ] P34: audit P1 to P4, N4, N6, N7, X1 to X3
 
 ## P6 Profiles and built-in presets
 

@@ -1,0 +1,2 @@
+bounds: static checks only; no numeric bound applies
+chain.infra:1:25: error[InvalidClause]: `.fullyUp` is given twice

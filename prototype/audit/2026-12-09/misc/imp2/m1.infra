@@ -1,0 +1,11 @@
+const Z: Zone = { label: "z", estimate: 99.9 }
+const V1: Component = { label: "v1", estimate: 99, in: Z, fulfils: W }
+const V2: Component = { label: "v2", estimate: 99, in: Z, fulfils: W }
+const D: Component = { label: "d", estimate: 99.5, scope: "global", fulfils: Db }
+const C: Component = { label: "c", scope: "global", fulfils: Ca }
+const W: Role = { label: "w", needs: 1, degradedBelow: 2, requires: [Db, soft(Ca)] }
+const Db: Role = { label: "db" }
+const Ca: Role = { label: "ca" }
+const S: Service = { label: "s", requires: [W] }
+const T: Service = { label: "t", requires: [Ca] }
+const U: Service = { label: "u", requires: [soft(W)] }

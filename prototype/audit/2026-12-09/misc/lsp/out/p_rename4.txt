@@ -1,0 +1,51 @@
+m ['', 'ok']
+other/o.infra ['/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/m0/other/o.infra:5:7: error[RoleUnderfilled]: role `FastVm` needs 1 but has 0 member(s)']
+m/lib/vm.infra ['', 'ok']
+[m1] Web -> Front accepted (5 edits), check+verify unchanged
+[m2] Web -> Front accepted (5 edits), check+verify unchanged
+[m3] Az1 -> ZoneA ACCEPTED (3 edits) but verify of m DIFFERS:
+    --- before rc=0
+    +++ after rc=0
+    @@ -4 +4 @@
+    -  basic events:            6: A1, A2, A3, Az1, Az2, Tokyo
+    +  basic events:            6: A1, A2, A3, Az2, Tokyo, Az1
+    @@ -14 +14 @@
+    -    {Az1, Az2}
+    +    {Az2, Az1}
+    @@ -21 +21 @@
+    -    Az1    I(e)   0.04569%  gain   0.00002%  switchover share   0.00000%
+    +    Az1  I(e)   0.04569%  gain   0.00002%  switchover share   0.00000%
+    @@ -29 +28,0 @@
+    -  Az1: down -; degraded -
+    @@ -31,0 +31 @@
+    +  Az1: down -; degraded -
+[m4] Rack -> Shelf accepted (3 edits), check+verify unchanged
+[m5] Az2 -> ZoneB ACCEPTED (3 edits) but verify of m DIFFERS:
+    --- before rc=0
+    +++ after rc=0
+    @@ -4 +4 @@
+    -  basic events:            6: A1, A2, A3, Az1, Az2, Tokyo
+    +  basic events:            6: A1, A2, A3, Az1, Tokyo, Az2
+    @@ -19 +19 @@
+    -    Az2    I(e)   0.14549%  gain   0.00007%  switchover share   0.00000%
+    +    Az2  I(e)   0.14549%  gain   0.00007%  switchover share   0.00000%
+    @@ -29,0 +30 @@
+    +  Tokyo: down Svc; degraded -
+    @@ -31 +31,0 @@
+    -  Tokyo: down Svc; degraded -
+[m6] Small -> Tiny accepted (2 edits), check+verify unchanged
+[m7] Vm -> Machine accepted (7 edits), check+verify unchanged
+[m8] Vm -> Machine accepted (3 edits), check+verify unchanged
+[m9] Vm -> Machine accepted (7 edits), check+verify unchanged
+[m10] Vm -> Machine accepted (7 edits), check+verify unchanged
+[m11] Vm -> Machine accepted (7 edits), check+verify unchanged
+[m12] FastVm -> Quick accepted (3 edits), check+verify unchanged
+[m13] Vm -> Ro REFUSED: renaming `Vm` to `Ro` would add a NameOverlap diagnostic
+[m14] Vm -> Small REFUSED: renaming `Vm` to `Small` would add a ExtendsCycle diagnostic
+[m15] Vm -> Web REFUSED: renaming `Vm` to `Web` would add a NameOverlap diagnostic
+[m16] Web -> Svc REFUSED: renaming `Web` to `Svc` would add a DuplicateDeclaration diagnostic
+[m17] Web -> Rack REFUSED: renaming `Web` to `Rack` would add a DuplicateDeclaration diagnostic
+[m18] Rack -> Vm REFUSED: renaming `Rack` to `Vm` would add a NameOverlap diagnostic
+[m19] Rack -> FastVm REFUSED: renaming `Rack` to `FastVm` would add a NameOverlap diagnostic
+[m20] Vm -> Component REFUSED: renaming `Vm` to `Component` would add a NameOverlap diagnostic
+[m21] Vm -> FastVm REFUSED: renaming `Vm` to `FastVm` would add a DuplicateDeclaration diagnostic

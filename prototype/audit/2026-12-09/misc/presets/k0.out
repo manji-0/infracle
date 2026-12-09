@@ -1,0 +1,31 @@
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+p/k0.infra:37:7: warning[Unguarded]: `Metrics` has no `guardedBy`: anyone the routes carry can connect to it
+
+resistsCompromise(Orders, 1) from Internet: unmet
+  minimal compromise sets (size <= 3): 2
+    {AppA}
+    {AppC}
+
+resistsCompromise(Orders, 1) from CorpLan: unmet
+  minimal compromise sets (size <= 3): 4
+    {AppA}
+    {AppC}
+    {Bastion}
+    {Reports}
+
+resistsCompromise(Metrics, 1) from Internet: unmet
+  minimal compromise sets (size <= 3): 2
+    {AppA}
+    {AppC}
+
+resistsCompromise(Reports, 1) from Internet: unmet
+  minimal compromise sets (size <= 3): 2
+    {AppA}
+    {AppC}
+
+resistsCompromise(Audit, 3) from Internet: met
+  minimal compromise sets (size <= 3): 0
+
+resistsCompromise(Audit, 1) from CorpLan: unmet
+  minimal compromise sets (size <= 3): 1
+    {Bastion}

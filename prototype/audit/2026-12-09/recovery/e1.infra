@@ -1,0 +1,24 @@
+module audit.e1
+const Db1: Component = { label: "db1", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 15m, scope: "global", fulfils: primary(Database) }
+const Db2: Component = { label: "db2", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 14m, scope: "global", fulfils: Database }
+const Database: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, replication: "async", maxLag: 5m }
+const Snap: Component = { label: "snap", type: "s3", scope: "global", estimate: 99.99, backupInterval: 0s, retention: 0s, maxRestore: 0s, backsUp: Database }
+const Svc: Service = { label: "svc", slo: 99.9, rto: 15m, rpo: 5m, requires: [Database] }
+const Zero: Service = { label: "zero", slo: 99.9, rto: 0s, rpo: 0s, requires: [Database] }
+const Both: Scenario = { label: "both stop", fails: [Db1, Db2] }
+const P: Scenario = { label: "primary lost", destroys: [Db1] }
+const All: Scenario = { label: "all lost", destroys: [Db1, Db2] }
+const Bad0: Scenario = { label: "corruption noticed at once", corrupts: [Database], maxDetection: 0s }
+const Bad1: Scenario = { label: "corruption noticed in 1s", corrupts: [Database], maxDetection: 1s }
+meetsRto(Svc, Both)
+meetsRpo(Svc, Both)
+meetsRto(Svc, P)
+meetsRpo(Svc, P)
+meetsRto(Zero, P)
+meetsRto(Svc, All)
+meetsRpo(Svc, All)
+meetsRpo(Zero, All)
+meetsRto(Zero, Bad0)
+meetsRpo(Zero, Bad0)
+meetsRpo(Zero, Bad1)
+meetsRto(Zero, Bad1)

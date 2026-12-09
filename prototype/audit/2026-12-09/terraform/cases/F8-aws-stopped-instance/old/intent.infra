@@ -1,0 +1,6 @@
+extends "./generated.infra"
+const Shop: Service = { label: "shop", requires: [LbAlbEntry] }
+const LoseA: Scenario = { label: "1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "1c", fails: [ApNortheast1c] }
+const LoseR: Scenario = { label: "region", fails: [ApNortheast1] }
+survives(Shop, LoseA)

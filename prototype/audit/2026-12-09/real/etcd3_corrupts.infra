@@ -1,0 +1,7 @@
+// second encoding of "two etcd disks destroyed": say the ring is corrupted, which makes it wait for a restore.
+// real: recovery = snapshot restore, 2h. loss <= 1h.
+extends "./etcd3_2z.infra"
+override Snap { retention: 7d }
+const Destroy12AsCorrupt: Scenario = { label: "two disks, written as corruption", maxDetection: 0s, destroys: [N1, N2], corrupts: [Etcd] }
+meetsRto(Kv, Destroy12AsCorrupt)
+meetsRpo(Kv, Destroy12AsCorrupt)

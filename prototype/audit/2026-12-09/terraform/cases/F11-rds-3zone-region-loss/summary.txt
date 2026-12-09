@@ -1,0 +1,5 @@
+# F11-rds-3zone-region-loss
+  before change      verify exit 1: survives(Db, LoseR): unmet  [down]
+  after regeneration verify exit 2: warning[UnplacedComponent]: component `DbInstanceOrdersStandby` is placed in no domain and has no `scope`; shared fault domains are invisible to it | survives(Db, LoseR): met  [up]
+  after regeneration import --check exit 0; drift exit 0: ok
+  correct hand model verify exit 1: survives(Db, LoseR): unmet  [down]

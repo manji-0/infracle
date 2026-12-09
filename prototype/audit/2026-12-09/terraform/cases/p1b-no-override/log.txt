@@ -1,0 +1,123 @@
+$ infracle import terraform base.state.json -o old/generated.infra
+[exit 0]
+
+$ infracle import terraform mut.state.json -o new/generated.infra
+[exit 0]
+
+$ infracle verify old/intent.infra
+[exit 2]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+old/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+service Shop "shop"
+  basic events:            8: ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceAppA, InstanceAppC, LbAlb
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceAppA, InstanceAppC, LbAlb)
+  switchover term:         not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceAppA, InstanceAppC, LbAlb)
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceAppA, InstanceAppC, LbAlb)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceAppA, InstanceAppC, LbAlb)
+  slo 99.9% / 30d: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceAppA, InstanceAppC, LbAlb)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceAppA, InstanceAppC, LbAlb)
+  minimal cut sets (size <= 3): 9
+    {ApNortheast1}
+    {LbAlb}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, DbInstanceOrdersStandby}
+    {ApNortheast1a, InstanceAppC}
+    {ApNortheast1c, DbInstanceOrdersPrimary}
+    {ApNortheast1c, InstanceAppA}
+    {DbInstanceOrdersPrimary, DbInstanceOrdersStandby}
+    {InstanceAppA, InstanceAppC}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceAppA, InstanceAppC, LbAlb)
+
+links
+  VpnConnectionOnprem  aws_vpn_connection.onprem  not decided (no figure for ApNortheast1, VpnConnectionOnprem)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Shop; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down -; degraded -
+  DbInstanceOrdersPrimary: down -; degraded -
+  DbInstanceOrdersStandby: down -; degraded -
+  External198_51_100_0_24: down -; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppC: down -; degraded -
+  InstanceBastion: down -; degraded -
+  InstanceBatch: down -; degraded -
+  InstanceMetrics: down -; degraded -
+  InstanceReports: down -; degraded -
+  InternetGatewayIgw: down -; degraded -
+  LbAlb: down Shop; degraded -
+  LbNlb: down -; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  VpnConnectionOnprem: down -; degraded -
+
+survives(Shop, LoseA): met  [up]
+survives(Shop, LoseC): met  [up]
+
+$ infracle verify new/intent.infra
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+new/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+service Shop "shop"
+  basic events:            7: ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceBatch, LbAlb
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceBatch, LbAlb)
+  switchover term:         not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceBatch, LbAlb)
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceBatch, LbAlb)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceBatch, LbAlb)
+  slo 99.9% / 30d: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceBatch, LbAlb)  (budget 43.2 min)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceBatch, LbAlb)
+  minimal cut sets (size <= 3): 6
+    {ApNortheast1}
+    {ApNortheast1c}
+    {InstanceBatch}
+    {LbAlb}
+    {ApNortheast1a, DbInstanceOrdersStandby}
+    {DbInstanceOrdersPrimary, DbInstanceOrdersStandby}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby, InstanceBatch, LbAlb)
+
+links
+  VpnConnectionOnprem  aws_vpn_connection.onprem  not decided (no figure for ApNortheast1, VpnConnectionOnprem)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Shop; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down Shop; degraded -
+  DbInstanceOrdersPrimary: down -; degraded -
+  DbInstanceOrdersStandby: down -; degraded -
+  External198_51_100_0_24: down -; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppC: down -; degraded -
+  InstanceBastion: down -; degraded -
+  InstanceBatch: down Shop; degraded -
+  InstanceMetrics: down -; degraded -
+  InstanceReports: down -; degraded -
+  InternetGatewayIgw: down -; degraded -
+  LbAlb: down Shop; degraded -
+  LbNlb: down -; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  VpnConnectionOnprem: down -; degraded -
+
+survives(Shop, LoseA): met  [up]
+survives(Shop, LoseC): unmet  [down]
+  asserted at new/intent.infra:7:1
+
+$ infracle drift old/intent.infra mut.state.json
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+old/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+ok
+
+$ infracle drift new/intent.infra mut.state.json
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+new/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+ok
+
+$ infracle import terraform mut.state.json -o old/generated.infra --check
+[exit 1]
+error: old/generated.infra is not what the state generates; write it again with `infracle import terraform <state> -o old/generated.infra`

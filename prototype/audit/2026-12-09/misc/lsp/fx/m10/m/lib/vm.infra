@@ -1,0 +1,8 @@
+module t.lib
+export interface Machine extends Component {
+  mtbf = 1000h
+  mttr = 1h
+}
+export interface FastVm extends Machine {
+  mttr = 30m
+}

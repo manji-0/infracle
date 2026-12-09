@@ -1,0 +1,22 @@
+module t.flow
+const Z1: Zone = { label: "z1", estimate: 99 }
+const Z2: Zone = { label: "z2", estimate: 99 }
+const Vpc: Network = { label: "vpc" }
+const PrivA: Network = { label: "privA", in: Z1, partOf: Vpc, routes: { default: [NatA, NatB] } }
+const PubA: Network = { label: "pubA", in: Z1, partOf: Vpc, routes: { default: Igw } }
+const PubB: Network = { label: "pubB", in: Z2, partOf: Vpc, routes: { default: Igw } }
+const Internet: Network = { label: "internet", estimate: 99.9 }
+const NatA: Component = { label: "natA", estimate: 98, in: Z1, attaches: [PubA] }
+const NatB: Component = { label: "natB", estimate: 98, in: Z2, attaches: [PubB] }
+const Igw: Component = { label: "igw", estimate: 99.5, scope: "global", attaches: [Internet] }
+const App1: Component = { label: "app1", estimate: 97, in: Z1, attaches: [PrivA], fulfils: App, requires: [Out] }
+const App: Role = { label: "app", needs: 1 }
+const Out: Flow = { label: "out", from: App1, to: Internet }
+const S: Service = { label: "s", slo: 90, requires: [App] }
+const F: Service = { label: "f", slo: 90, requires: [Out] }
+const LZ2: Scenario = { label: "lz2", fails: [Z2] }
+const LZ1: Scenario = { label: "lz1", fails: [Z1] }
+survives(Out, LZ2)
+survives(Out, LZ1)
+survives(F, LZ1)
+tolerates(Out, 1)

@@ -1,0 +1,12 @@
+module t.b
+const Tokyo: Region = { label: "r", mtbf: 43800h, mttr: 2h }
+const Az1: Zone = { label: "z", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const Az2: Zone = { label: "z2", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const App1: Component = { label: "a1", mtbf: 1000h, mttr: 1h, in: Az1, fulfils: Web }
+const A2: Component = { label: "a2", mtbf: 1000h, mttr: 1h, in: Az2, fulfils: Web }
+const D1: Component = { label: "d1", mtbf: 1000h, mttr: 1h, in: Az1, fulfils: Db }
+const Web: Role = { label: "web", needs: 1, requires: [Db] }
+const Db: Role = { label: "db", needs: 1 }
+const Svc: Service = { label: "svc", slo: 99.9, rto: 1h, requires: [Web] }
+const LoseAz1: Scenario = { label: "lose", fails: [Az1] }
+survives(Svc, LoseAz1)

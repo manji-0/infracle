@@ -1,0 +1,23 @@
+// Secrets manager / KMS needed only when an instance STARTS (decrypt config, unseal). Running instances cache the secret.
+// 2 app instances in 2 zones, need 1.
+// real: KMS down alone -> up, not even degraded for users (S1).
+// real: both instances restart (bad deploy, node drain) while KMS is down -> down until KMS is back:
+//       recovery time = max(instance repair 5m, KMS repair 4h) = 4h (S2).
+// real: KMS down, one instance dies -> up on the other; the dead one cannot come back (lost redundancy).
+// real: autoscaling/deploy during a KMS outage fails; steady state is fine.
+module real.kms_start
+const R: Region = { label: "region", mtbf: 87600h, mttr: 4h }
+const Z1: Zone = { label: "zone 1", in: R, mtbf: 8760h, mttr: 4h }
+const Z2: Zone = { label: "zone 2", in: R, mtbf: 8760h, mttr: 4h }
+const App1: Component = { label: "app 1", type: "vm", in: Z1, mtbf: 720h, mttr: 5m, maxRepair: 5m, fulfils: App }
+const App2: Component = { label: "app 2", type: "vm", in: Z2, mtbf: 720h, mttr: 5m, maxRepair: 5m, fulfils: App }
+const App: Role = { label: "app", needs: 1, requires: [soft(Secrets)] }
+const Kms: Component = { label: "KMS", in: R, mtbf: 8760h, mttr: 2h, maxRepair: 4h, fulfils: Secrets }
+const Secrets: Role = { label: "decrypt at start" }
+const Api: Service = { label: "api", slo: 99.99, rto: 10m, requires: [App] }
+const KmsDown: Scenario = { label: "KMS down", fails: [Kms] }
+const RestartNoKms: Scenario = { label: "both instances restart while KMS is down", fails: [Kms, App1, App2] }
+survives(Api, KmsDown)
+survives(Api, KmsDown).fullyUp()
+survives(Api, RestartNoKms)
+meetsRto(Api, RestartNoKms)

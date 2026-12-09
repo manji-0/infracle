@@ -1,0 +1,27 @@
+module audit.f1
+const R1: Region = { label: "r", mtbf: 43800h, mttr: 2h }
+const ZA: Zone = { label: "a", mtbf: 8760h, mttr: 4h, in: R1 }
+const ZB: Zone = { label: "b", mtbf: 8760h, mttr: 4h, in: R1 }
+const ZC: Zone = { label: "c", mtbf: 8760h, mttr: 4h, in: R1 }
+const A1: Component = { label: "a1", type: "pod", mtbf: 2000h, mttr: 1h, maxRepair: 5m, in: ZA, fulfils: Ring }
+const A2: Component = { label: "a2", type: "pod", mtbf: 2000h, mttr: 1h, maxRepair: 5m, in: ZA, fulfils: Ring }
+const B1: Component = { label: "b1", type: "pod", mtbf: 2000h, mttr: 1h, maxRepair: 3h, in: ZB, fulfils: Ring }
+const B2: Component = { label: "b2", type: "pod", mtbf: 2000h, mttr: 1h, maxRepair: 3h, in: ZB, fulfils: Ring }
+const C1: Component = { label: "c1", type: "pod", mtbf: 2000h, mttr: 1h, maxRepair: 3h, in: ZC, fulfils: Ring }
+const C2: Component = { label: "c2", type: "pod", mtbf: 2000h, mttr: 1h, maxRepair: 3h, in: ZC, fulfils: Ring }
+const Ring: Role = { label: "ring", replicas: 3, needs: 2, spreadOver: "zone", replication: "sync" }
+const Bucket: Component = { label: "bucket", type: "s3", in: R1, estimate: 99.99, backupInterval: 2h, retention: 30d, maxRestore: 30m, backsUp: Ring }
+const Svc: Service = { label: "svc", slo: 99.9, rto: 15m, rpo: 0s, requires: [Ring] }
+// a1 disk lost (back empty at 5m); every pod of b and c stops for 3h with disks kept
+const S1: Scenario = { label: "a1 lost, b and c stopped", destroys: [A1], fails: [B1, B2, C1, C2] }
+// a1 lost, b1 stopped: writes acked on {a,b} exist only on b1 after a1 loss
+const S2: Scenario = { label: "a1 lost, b1 stopped 3h", destroys: [A1], fails: [B1] }
+const S3: Scenario = { label: "a1,b1 lost", destroys: [A1, B1] }
+meetsRto(Svc, S1)
+meetsRpo(Svc, S1)
+survives(Svc, S1)
+meetsRto(Svc, S2)
+meetsRpo(Svc, S2)
+survives(Svc, S2)
+meetsRto(Svc, S3)
+meetsRpo(Svc, S3)

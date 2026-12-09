@@ -1,0 +1,22 @@
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service S "s"
+  basic events:            3: V1, V2, Z
+  availability (exact):    99.89990%
+  switchover term:         0.00000%
+  avail. with switchover:  99.89990%
+  fully up:                99.89990%
+  outages:                 not decided (RateMissing: V1, V2, Z)
+  minimal cut sets (size <= 3): 2
+    {Z}
+    {V1, V2}
+  importance (Birnbaum), by I(e) descending:
+    Z   I(e)  99.99990%  gain   0.10000%  switchover share   0.00000%
+    V1  I(e)   0.09990%  gain   0.00010%  switchover share   0.00000%
+    V2  I(e)   0.09990%  gain   0.00010%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  V1: down -; degraded -
+  V2: down -; degraded -
+  Z: down S; degraded -
+

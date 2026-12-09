@@ -1,0 +1,61 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service UsersA "users near a"
+  basic events:            4: A, B, StackA, StackB
+  availability (exact):    99.99991%
+  switchover term:         0.00255%
+  avail. with switchover:  99.99735%
+  fully up:                99.99991%
+  slo 99.99% / 30d: met  (expected downtime 1.1 min, budget 4.3 min)
+  outages:                 5.38 per year, mean 2.6 min  (structure 0.01/y x 46.7 min; switchover 5.37/y x 2.5 min)
+  outage objective 1/y:    unmet
+  minimal cut sets (size <= 3): 4
+    {A, B}
+    {A, StackB}
+    {B, StackA}
+    {StackA, StackB}
+  importance (Birnbaum), by I(e) descending:
+    StackA  I(e)   0.09555%  gain   0.00005%  switchover share   0.00208%
+    StackB  I(e)   0.09555%  gain   0.00005%  switchover share   0.00000%
+    A       I(e)   0.09555%  gain   0.00004%  switchover share   0.00047%
+    B       I(e)   0.09555%  gain   0.00004%  switchover share   0.00000%
+
+service UsersB "users near b"
+  basic events:            4: A, B, StackA, StackB
+  availability (exact):    99.99991%
+  switchover term:         0.00255%
+  avail. with switchover:  99.99735%
+  fully up:                99.99991%
+  slo 99.99% / 30d: met  (expected downtime 1.1 min, budget 4.3 min)
+  outages:                 5.38 per year, mean 2.6 min  (structure 0.01/y x 46.7 min; switchover 5.37/y x 2.5 min)
+  outage objective 1/y:    unmet
+  minimal cut sets (size <= 3): 4
+    {A, B}
+    {A, StackB}
+    {B, StackA}
+    {StackA, StackB}
+  importance (Birnbaum), by I(e) descending:
+    StackA  I(e)   0.09555%  gain   0.00005%  switchover share   0.00000%
+    StackB  I(e)   0.09555%  gain   0.00005%  switchover share   0.00208%
+    A       I(e)   0.09555%  gain   0.00004%  switchover share   0.00000%
+    B       I(e)   0.09555%  gain   0.00004%  switchover share   0.00047%
+
+blast radius (one basic event down at a time):
+  A: down -; degraded -
+  B: down -; degraded -
+  StackA: down -; degraded -
+  StackB: down -; degraded -
+
+survives(UsersA, LoseA): met  [up]
+meetsRto(UsersA, LoseA): met  (recovers within 150s by switchover of SiteForA; objective 3m)
+meetsRto(UsersB, LoseA): met  (recovers at 0s; objective 3m)
+meetsRpo(UsersA, DestroyB): met  (loss 0s: SiteForA keeps its primary; objective 0s)
+meetsRpo(UsersB, DestroyB): unmet  (loss 1s: SiteForB fails over to StackA, replication async, maxLag 1s; objective 0s)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/activeactive_perpop.infra:20:1
+exit 1

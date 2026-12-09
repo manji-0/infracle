@@ -1,0 +1,41 @@
+request before initialize -> {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32002, 'message': 'expected initialize request, got Request { id: RequestId(I32(1)), method: "textDocument/hover", params: Object {"position": Object {"character": Number(0), "line": Number(0)}, "textDocument": Object {"uri": String("file:///private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/proto/a.infra")}} }'}}
+didOpen before initialize, then initialize -> True True
+initialize with bad params -> {"EOF": true, "exit": 1, "stderr": "error: invalid type: integer `5`, expected struct ClientCapabilities\n"} alive False error: invalid type: integer `5`, expected struct ClientCapabilities
+
+second initialize -> {"EOF": true, "exit": 1, "stderr": "error: expected initialized notification, got: Request(Request { id: RequestId(I32(2)), method: \"initialize\", params: Object {\"capabilities\": Object {}} })\n"}
+malformed JSON body                                  ->  | alive=False exit=1 stderr='error: malformed LSP payload: Error("EOF while parsing an object", line: 1, column: 65)\n'
+JSON array (batch) message                           ->  | alive=False exit=1 stderr='error: malformed LSP payload: Error("data did not match any variant of untagged enum Message", line: 0, column: 0)\n'
+message with neither method nor id                   ->  | alive=False exit=1 stderr='error: malformed LSP payload: Error("data did not match any variant of untagged enum Message", line: 0, column: 0)\n'
+bad Content-Length                                   ->  | alive=False exit=1 stderr='error: invalid digit found in string\n'
+header without Content-Length                        ->  | alive=False exit=1 stderr='error: no Content-Length\n'
+invalid UTF-8 body                                   ->  | alive=False exit=1 stderr='error: invalid utf-8 sequence of 1 bytes from index 40\n'
+unknown request method                               -> {"jsonrpc": "2.0", "id": 3, "error": {"code": -32601, "message": "no handler for foo/bar"}} | alive=True
+unknown notification                                 ->  | alive=True
+hover with params: null                              -> {"jsonrpc": "2.0", "id": 3, "result": null} | alive=True
+hover with negative position                         -> {"jsonrpc": "2.0", "id": 3, "result": null} | alive=True
+hover with huge position                             -> {"jsonrpc": "2.0", "id": 3, "result": null} | alive=True
+hover at 2^32 (out of u32)                           -> {"jsonrpc": "2.0", "id": 3, "result": null} | alive=True
+hover on a document that is not open                 -> {"jsonrpc": "2.0", "id": 3, "result": null} | alive=True
+hover on non-file URI                                -> {"jsonrpc": "2.0", "id": 3, "result": null} | alive=True
+rename with params missing newName                   -> {"jsonrpc": "2.0", "id": 3, "result": null} | alive=True
+didChange with no changes                            -> [] | alive=True
+incremental didChange (range) on a Full-sync server  -> ["1:1-1:6 error Syntax expected a declaration or a check"] | alive=True
+didChange with out-of-range range                    -> ["1:1-1:2 error Syntax expected a declaration or a check"] | alive=True
+didChange for a document never opened                -> {"lsp/fx/proto/a.infra": [], "proto/unopened.infra": ["1:7-1:8 error MissingField `X` needs a `label`"]} | alive=True
+didClose twice / never opened                        ->  | alive=True
+didOpen untitled: (non-file) with an error in it     -> {} | alive=True
+exit without shutdown                                -> alive=False exit=0
+request after shutdown                               -> shutdown=None hover-after={"EOF": true, "exit": 1, "stderr": "error: unexpected message during shutdown: Request(Request { id: RequestId(I32(4)), method: \"textDocument/hover\", params: Object {\"position\": Object {\"characte exit=1
+stdin closed without shutdown                        -> exit=0 stderr=''
+URI percent-encoded (python quote) sent roto/sp%20ace/%E6%B3%A8%E6%96%87%20%2B%40%28x%29%2C%3D.infra
+      diagnostics published under ['t/misc/lsp/fx/proto/sp%20ace/%E6%B3%A8%E6%96%87%20%2B%40%28x%29%2C%3D.infra'] same-string=True n=[2] hover=True
+URI raw unescaped                  sent 8/scratchpad/audit/misc/lsp/fx/proto/sp ace/注文 +@(x),=.infra
+      diagnostics published under [] same-string=False n=[] hover=False
+URI lowercase escapes              sent roto/sp%20ace/%e6%B3%A8%e6%96%87%20%2b%40%28x%29%2C%3D.infra
+      diagnostics published under ['t/misc/lsp/fx/proto/sp%20ace/%E6%B3%A8%E6%96%87%20%2B%40%28x%29%2C%3D.infra'] same-string=False n=[2] hover=True
+URI file://localhost               sent roto/sp%20ace/%E6%B3%A8%E6%96%87%20%2B%40%28x%29%2C%3D.infra
+      diagnostics published under ['t/misc/lsp/fx/proto/sp%20ace/%E6%B3%A8%E6%96%87%20%2B%40%28x%29%2C%3D.infra'] same-string=False n=[2] hover=True
+URI file:/ single slash            sent roto/sp%20ace/%E6%B3%A8%E6%96%87%20%2B%40%28x%29%2C%3D.infra
+      diagnostics published under [] same-string=False n=[] hover=False
+URI with /./ and /../              sent ../sp%20ace/./%E6%B3%A8%E6%96%87%20%2B%40%28x%29%2C%3D.infra
+      diagnostics published under ['t/misc/lsp/fx/proto/sp%20ace/%E6%B3%A8%E6%96%87%20%2B%40%28x%29%2C%3D.infra'] same-string=False n=[2] hover=True

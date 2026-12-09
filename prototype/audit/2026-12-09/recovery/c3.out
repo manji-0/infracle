@@ -1,0 +1,83 @@
+$ infracle check c3.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify c3.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service ViaComp "via one member's requires"
+  basic events:            3: App1, App2, Db1
+  availability (exact):    99.99995%
+  switchover term:         0.00000%
+  avail. with switchover:  99.99995%
+  fully up:                99.99995%
+  slo 99.9% / 30d: met  (expected downtime 0.0 min, budget 43.2 min)
+  outages:                 0.01 per year, mean 30.0 min  (structure 0.01/y x 30.0 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 2
+    {App1, App2}
+    {App2, Db1}
+  importance (Birnbaum), by I(e) descending:
+    App2  I(e)   0.09993%  gain   0.00005%  switchover share   0.00000%
+    App1  I(e)   0.04995%  gain   0.00002%  switchover share   0.00000%
+    Db1   I(e)   0.04995%  gain   0.00002%  switchover share   0.00000%
+
+service ViaRole "via role requires"
+  basic events:            2: Db1, M1
+  availability (exact):    99.90007%
+  switchover term:         0.00000%
+  avail. with switchover:  99.90007%
+  fully up:                99.90007%
+  slo 99.9% / 30d: met  (expected downtime 43.2 min, budget 43.2 min)
+  outages:                 8.75 per year, mean 60.0 min  (structure 8.75/y x 60.0 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 2
+    {Db1}
+    {M1}
+  importance (Birnbaum), by I(e) descending:
+    Db1  I(e)  99.95002%  gain   0.04995%  switchover share   0.00000%
+    M1   I(e)  99.95002%  gain   0.04995%  switchover share   0.00000%
+
+service ViaGrace "via grace"
+  basic events:            1: Q1
+  availability (exact):    99.95002%
+  switchover term:         0.00000%
+  avail. with switchover:  99.95002%
+  fully up:                99.90007%
+  slo 99.9% / 30d: met  (expected downtime 21.6 min, budget 43.2 min)
+  outages:                 4.38 per year, mean 60.0 min  (structure 4.38/y x 60.0 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 1
+    {Q1}
+  importance (Birnbaum), by I(e) descending:
+    Q1  I(e) 100.00000%  gain   0.04998%  switchover share   0.00000%
+
+service ViaSoft "via soft"
+  basic events:            0: 
+  availability (exact):    100.00000%
+  switchover term:         0.00000%
+  avail. with switchover:  100.00000%
+  fully up:                99.95002%
+  slo 99.9% / 30d: met  (expected downtime 0.0 min, budget 43.2 min)
+  outages:                 0.00 per year  (structure 0.00/y; switchover 0.00/y)
+  minimal cut sets (size <= 3): 0
+  importance (Birnbaum), by I(e) descending:
+
+blast radius (one basic event down at a time):
+  App1: down -; degraded -
+  App2: down -; degraded -
+  Db1: down ViaRole; degraded ViaGrace, ViaSoft
+  M1: down ViaRole; degraded -
+  Q1: down ViaGrace; degraded -
+
+meetsRpo(ViaComp, Lose): unmet  (loss unbounded: Database lost Db1 and has no backups)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/c3.infra:16:1
+meetsRto(ViaComp, Lose): met  (recovers at 0s; objective 15m)
+meetsRpo(ViaRole, Lose): unmet  (loss unbounded: Database lost Db1 and has no backups)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/c3.infra:18:1
+meetsRto(ViaRole, Lose): unmet  (recovers at never via Mid -> Database; objective 15m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/c3.infra:19:1
+meetsRpo(ViaGrace, Lose): unmet  (loss unbounded: Database lost Db1 and has no backups)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/c3.infra:20:1
+meetsRto(ViaGrace, Lose): unmet  (recovers at never via Soft -> Q1 -> Database; objective 15m)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/c3.infra:21:1
+meetsRpo(ViaSoft, Lose): not decided (NoDataRole)
+meetsRto(ViaSoft, Lose): met  (recovers at 0s; objective 15m)
+exit=1

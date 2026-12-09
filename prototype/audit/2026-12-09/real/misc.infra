@@ -1,0 +1,18 @@
+// Small shapes that should just work.
+// (1) read replica: writes need the primary (failover), reads are served by any DB node.
+// real: primary and standby both down, replica up -> Write down, Read up.
+// (2) 3 voters over 2 zones written with spreadOver: must be rejected (2 zones cannot hold 3 spread copies).
+module real.misc
+const R: Region = { label: "region", mtbf: 87600h, mttr: 4h }
+const Z1: Zone = { label: "zone 1", in: R, mtbf: 8760h, mttr: 4h }
+const Z2: Zone = { label: "zone 2", in: R, mtbf: 8760h, mttr: 4h }
+const Db1: Component = { label: "db 1", in: Z1, mtbf: 4000h, mttr: 1h, fulfils: [primary(DbWrite), DbRead] }
+const Db2: Component = { label: "db 2", in: Z2, mtbf: 4000h, mttr: 1h, fulfils: [DbWrite, DbRead] }
+const Rr: Component = { label: "read replica", in: Z2, mtbf: 4000h, mttr: 1h, fulfils: DbRead }
+const DbWrite: Role = { label: "writer", mode: "failover", switchover: 1m, fencing: true, replication: "sync" }
+const DbRead: Role = { label: "any reader", needs: 1 }
+const Write: Service = { label: "write", slo: 99.9, requires: [DbWrite] }
+const Read: Service = { label: "read", slo: 99.9, requires: [DbRead] }
+const S: Scenario = { label: "both writers down", fails: [Db1, Db2] }
+survives(Write, S)
+survives(Read, S)

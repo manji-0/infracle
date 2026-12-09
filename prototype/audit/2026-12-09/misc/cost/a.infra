@@ -1,0 +1,5 @@
+const Z: Zone = { label: "z", estimate: 99.9 }
+const V1: Component = { label: "v1", type: "vm", estimate: 99.9, in: Z, fulfils: W, monthlyCost: 100 }
+const W: Role = { label: "w" }
+const S: Service = { label: "s", requires: [W], downtimeCost: 1000 }
+const S2: Service = { label: "s2", slo: 99.9, requires: [W], downtimeCost: 0.1 }

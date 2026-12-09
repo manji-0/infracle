@@ -1,0 +1,5 @@
+// variant: IdP and DNS are third parties, so no maxRepair (the language reference says not to promise their repair).
+// real: unchanged. A typical IdP incident is under 1h and a DNS blip under the TTL, so most of them are still ridden out.
+extends "./edge.infra"
+override const Dns: Component = { label: "DNS provider", scope: "external", mtbf: 17520h, mttr: 2h, fulfils: Resolve }
+override const Idp: Component = { label: "identity provider", scope: "external", mtbf: 4380h, mttr: 1h, fulfils: Auth }

@@ -1,0 +1,8 @@
+$ infracle paths 08-via.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+08-via.infra:5:49: error[UnknownClause]: field `via` is not valid on `Flow`; expected one of label, description, from, to
+exit=1
+$ infracle cuts 08-via.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+08-via.infra:5:49: error[UnknownClause]: field `via` is not valid on `Flow`; expected one of label, description, from, to
+exit=1

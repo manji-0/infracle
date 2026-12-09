@@ -1,0 +1,4 @@
+$ infracle paths 16-link-to-ancestor-V.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+16-link-to-ancestor-V.infra:6:7: error[Unreachable]: flow `F` has no path: routing runs out at Sub on the way to Far
+exit=1

@@ -1,0 +1,7 @@
+module t.other
+import { Vm } from "../m/lib/vm.infra"
+const R: Region = { label: "r", mtbf: 43800h, mttr: 2h }
+const X: Vm = { label: "x", in: R, fulfils: Ro }
+const FastVm: Role = { label: "ro", needs: 1 }
+const Ro: Role = { label: "ro", needs: 1 }
+const Rack: Service = { label: "s", requires: [Ro] }

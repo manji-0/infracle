@@ -1,0 +1,8 @@
+## check
+bounds: static checks only; no numeric bound applies
+/private/tmp/claude-501/s/197959600708/scratchpad/audit/real/misc_spread.infra:7:7: error[RoleUnderfilled]: role `Q` keeps 3 replicas but has 2 domain(s) of level "zone" to hold them
+exit 1
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+/private/tmp/claude-501/s/197959600708/scratchpad/audit/real/misc_spread.infra:7:7: error[RoleUnderfilled]: role `Q` keeps 3 replicas but has 2 domain(s) of level "zone" to hold them
+exit 1

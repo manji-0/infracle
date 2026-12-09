@@ -1,0 +1,19 @@
+module t.one
+const R: Region = { label: "r", mtbf: 10000h, mttr: 2h }
+const Z1: Zone = { label: "z1", mtbf: 8760h, mttr: 4h, in: R, maxRepair: 30m }
+const Z2: Zone = { label: "z2", mtbf: 8760h, mttr: 4h, in: R }
+const A1: Component = { label: "a1", mtbf: 700h, mttr: 1h, in: Z1, fulfils: [App], requires: [soft(Cache, 1h)] }
+const A2: Component = { label: "a2", mtbf: 700h, mttr: 1h, in: Z2, fulfils: [App] }
+const C1: Component = { label: "c1", mtbf: 500h, mttr: 1h, in: Z1, fulfils: [Cache], maxRepair: 30m }
+const D1: Component = { label: "d1", mtbf: 2000h, mttr: 1h, in: Z1, fulfils: primary(Db) }
+const D2: Component = { label: "d2", mtbf: 2000h, mttr: 1h, in: Z2, fulfils: Db }
+const App: Role = { label: "app", needs: 1, degradedBelow: 2, requires: [Db] }
+const Cache: Role = { label: "cache", needs: 1 }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s }
+const S: Service = { label: "s", slo: 99.9, requires: [App], maxOutages: 5 }
+const LZ1: Scenario = { label: "lz1", fails: [Z1] }
+survives(S, LZ1)
+survives(S, LZ1).fullyUp()
+tolerates(S, 1)
+tolerates(S, 1).over("zone")
+tolerates(S, 0).fullyUp()

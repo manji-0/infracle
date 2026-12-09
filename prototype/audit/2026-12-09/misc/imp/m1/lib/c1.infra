@@ -1,0 +1,2 @@
+import { D } from "./c2.infra"
+export interface C extends D { }

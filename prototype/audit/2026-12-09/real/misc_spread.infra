@@ -1,0 +1,8 @@
+module real.misc_spread
+const Z1: Zone = { label: "zone 1", mtbf: 8760h, mttr: 4h }
+const Z2: Zone = { label: "zone 2", mtbf: 8760h, mttr: 4h }
+const N1: Component = { label: "n1", in: Z1, mtbf: 720h, mttr: 30m, fulfils: Q }
+const N2: Component = { label: "n2", in: Z1, mtbf: 720h, mttr: 30m, fulfils: Q }
+const N3: Component = { label: "n3", in: Z2, mtbf: 720h, mttr: 30m, fulfils: Q }
+const Q: Role = { label: "quorum", replicas: 3, needs: 2, spreadOver: "zone" }
+const S: Service = { label: "s", requires: [Q] }

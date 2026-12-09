@@ -1,0 +1,5 @@
+module t.v2
+extends "./v.infra"
+override Web { needs: 3 }
+override const D1: Component = { label: "d1 again", mtbf: 5h, mttr: 5h, in: Az2, fulfils: Db }
+const Y: Component = { label: "y", mtbf: 1h, mttr: 1h, in: Az1, fulfils: Web, requires: [Db] }

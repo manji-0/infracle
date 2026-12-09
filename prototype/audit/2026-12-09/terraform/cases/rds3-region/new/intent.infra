@@ -1,0 +1,5 @@
+extends "./generated.infra"
+
+const Db: Service = { label: "db", slo: 99.9, requires: [DbInstanceOrders] }
+const LoseRegion: Scenario = { label: "tokyo", fails: [ApNortheast1] }
+survives(Db, LoseRegion)

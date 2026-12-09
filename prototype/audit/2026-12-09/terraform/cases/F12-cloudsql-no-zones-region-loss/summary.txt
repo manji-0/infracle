@@ -1,0 +1,5 @@
+# F12-cloudsql-no-zones-region-loss
+  before change      verify exit 1: survives(Db, LoseR): unmet  [down]
+  after regeneration verify exit 2: warning[UnplacedComponent]: component `SqlDatabaseInstanceOrdersPrimary` is placed in no domain and has no `scope`; shared fault domains are invisible to it | warning[UnplacedComponent]: component `SqlDatabaseInstanceOrdersStandby` is placed in no domain and has no `scope`; shared fault domains are invisible to it | survives(Db, LoseR): met  [up]
+  after regeneration import --check exit 0; drift exit 0: ok
+  correct hand model verify exit 1: survives(Db, LoseR): unmet  [down]

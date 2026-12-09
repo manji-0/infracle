@@ -1,0 +1,13 @@
+// Nightly batch: starts 02:00, runs 2h, must finish by 08:00 (4h of slack). Needs the DB only while it runs.
+// real: DB down 3h at 02:00 -> batch still meets the deadline (up). DB down 5h from 02:00 -> missed (down).
+// real: DB down 5h at NOON -> the batch is not running: no effect at all.
+// Closest form: slack as a grace. Time of day cannot be written, so the noon outage counts the same as the 02:00 one.
+module real.batch
+const Z: Zone = { label: "zone", mtbf: 8760h, mttr: 4h }
+const Db: Component = { label: "db", in: Z, mtbf: 2000h, mttr: 3h, maxRepair: 3h, fulfils: Data }
+const Data: Role = { label: "db" }
+const Runner: Component = { label: "batch runner", in: Z, mtbf: 720h, mttr: 30m, maxRepair: 1h, fulfils: Run }
+const Run: Role = { label: "runner" }
+const Report: Service = { label: "report ready by 08:00", slo: 99.0, requires: [soft(Data, 4h), soft(Run, 4h)] }
+const Db3h: Scenario = { label: "db down (maxRepair 3h)", fails: [Db] }
+survives(Report, Db3h)

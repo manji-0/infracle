@@ -1,0 +1,2 @@
+extends "./generated.infra"
+resistsCompromise(InstanceBastion, 1)

@@ -1,0 +1,22 @@
+// Active-active in two regions behind DNS-based global load balancing (health check 30s x 3, TTL 60s).
+// Each region is a full stack; users are split 50/50 by latency routing.
+// real: region A dies -> A's users (50%) fail for ~150s (3 failed health checks + TTL), then B serves all.
+//       So every regional failure is a short outage for half the users; RTO for them is 150s, not 0.
+// real: the DNS provider is needed all the time for resolution (cached for TTL) and for the shift.
+// real: writes go to a multi-writer async store (DynamoDB global tables, ~1s lag). Destroying EITHER region
+//       loses up to the lag of the writes accepted there.
+module real.activeactive
+const A: Region = { label: "region a", mtbf: 8760h, mttr: 4h }
+const B: Region = { label: "region b", mtbf: 8760h, mttr: 4h }
+const StackA: Component = { label: "stack a", in: A, mtbf: 2000h, mttr: 1h, maxRepair: 2h, fulfils: Sites }
+const StackB: Component = { label: "stack b", in: B, mtbf: 2000h, mttr: 1h, maxRepair: 2h, fulfils: Sites }
+const Sites: Role = { label: "either region", needs: 1, degradedBelow: 2 }
+const Dns: Component = { label: "DNS provider", scope: "external", mtbf: 17520h, mttr: 2h, maxRepair: 4h, fulfils: Resolve }
+const Resolve: Role = { label: "name resolution" }
+const Web: Service = { label: "web", slo: 99.99, rto: 1m, maxOutages: 1, requires: [Sites, soft(Resolve, 1m)] }
+const LoseA: Scenario = { label: "region a", fails: [A] }
+const LoseB: Scenario = { label: "region b", fails: [B] }
+survives(Web, LoseA)
+meetsRto(Web, LoseA)
+meetsRto(Web, LoseB)
+tolerates(Web, 1).over("region")

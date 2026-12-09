@@ -1,0 +1,9 @@
+// The VPN is attached to the VPC, corp routes to it, but no subnet route table points back.
+const R: Region = { label: "r" }
+const Corp: Network = { label: "corp", routes: { Vpc: Vpn } }
+const Vpc: Network = { label: "vpc", in: R }
+const PrivateA: Network = { label: "private a", in: R, partOf: Vpc }
+const Vpn: Link = { label: "vpn", estimate: 99.9, between: [Vpc, Corp] }
+const Pc: Component = { label: "pc", type: "vm", estimate: 99.9, scope: "external", attaches: [Corp] }
+const App: Component = { label: "app", type: "vm", estimate: 99.9, in: R, attaches: [PrivateA] }
+const Back: Flow = { label: "app -> pc", from: App, to: Pc }

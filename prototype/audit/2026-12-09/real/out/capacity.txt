@@ -1,0 +1,39 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Svc "svc"
+  basic events:            5: Cap2, Vm1, Vm2, Z1, Z2
+  availability (exact):    99.96541%
+  switchover term:         0.01750%
+  avail. with switchover:  99.94791%
+  fully up:                99.96541%
+  slo 99.9% / 30d: met  (expected downtime 22.5 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: Cap2)
+  minimal cut sets (size <= 3): 6
+    {Cap2, Vm1}
+    {Cap2, Z1}
+    {Vm1, Vm2}
+    {Vm1, Z2}
+    {Vm2, Z1}
+    {Z1, Z2}
+  importance (Birnbaum), by I(e) descending:
+    Vm1   I(e)  30.06677%  gain   0.02087%  switchover share   0.01617%
+    Z1    I(e)  30.05963%  gain   0.01372%  switchover share   0.00133%
+    Cap2  I(e)   0.11487%  gain   0.03446%  switchover share   0.00000%
+    Vm2   I(e)   0.08047%  gain   0.00006%  switchover share   0.00000%
+    Z2    I(e)   0.08045%  gain   0.00004%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Cap2: down -; degraded -
+  Vm1: down -; degraded -
+  Vm2: down -; degraded -
+  Z1: down -; degraded -
+  Z2: down -; degraded -
+
+survives(Svc, LoseZ1): met  [up]
+exit 0

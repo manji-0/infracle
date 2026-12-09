@@ -1,0 +1,54 @@
+$ infracle check i1.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify i1.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order; properties by exhaustive search (state cap 1000000, faults 1 unless a property sets its own)
+
+service Svc "svc"
+  basic events:            4: Az1, Az2, Db1, Db2
+  availability (exact):    99.99991%
+  switchover term:         0.00102%
+  avail. with switchover:  99.99889%
+  fully up:                99.99991%
+  slo 99.9% / 30d: met  (expected downtime 0.5 min, budget 43.2 min)
+  outages:                 5.38 per year, mean 1.1 min  (structure 0.01/y x 46.7 min; switchover 5.37/y x 1.0 min)
+  minimal cut sets (size <= 3): 4
+    {Az1, Az2}
+    {Az1, Db2}
+    {Az2, Db1}
+    {Db1, Db2}
+  importance (Birnbaum), by I(e) descending:
+    Db1  I(e)   0.09555%  gain   0.00005%  switchover share   0.00083%
+    Db2  I(e)   0.09555%  gain   0.00005%  switchover share   0.00000%
+    Az1  I(e)   0.09555%  gain   0.00004%  switchover share   0.00019%
+    Az2  I(e)   0.09555%  gain   0.00004%  switchover share   0.00000%
+
+service Ops "ops"
+  basic events:            2: Az1, Ctl
+  availability (exact):    99.90441%
+  switchover term:         0.00000%
+  avail. with switchover:  99.90441%
+  fully up:                99.90441%
+  slo 99% / 30d: met  (expected downtime 41.3 min, budget 432.0 min)
+  outages:                 5.37 per year, mean 93.5 min  (structure 5.37/y x 93.5 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 2
+    {Az1}
+    {Ctl}
+  importance (Birnbaum), by I(e) descending:
+    Ctl  I(e)  99.95436%  gain   0.04995%  switchover share   0.00000%
+    Az1  I(e)  99.95002%  gain   0.04562%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Az1: down Ops; degraded -
+  Az2: down -; degraded -
+  Ctl: down Ops; degraded -
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+
+meetsRto(Svc, LoseA): met  (recovers within 60s by switchover of Database; objective 15m)
+survives(Svc, LoseA): met  [up]
+property Heals: met  [8 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/i1.infra:15:7
+  recovers(Svc).over("zone").faults(1)  "heals"
+exit=0

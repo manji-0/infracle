@@ -1,0 +1,4 @@
+import { Vm } from "./m1/lib/a.infra"
+import { Vm } from "./m1/lib/../lib/a.infra"
+import { Vm as X } from "./m1/lib/a.infra"
+const V: Vm = {label: "v", scope: "global"}

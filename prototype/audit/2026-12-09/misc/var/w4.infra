@@ -1,0 +1,3 @@
+extends "./b2.infra"
+delete A1
+delete Z1

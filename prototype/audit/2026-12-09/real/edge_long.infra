@@ -1,0 +1,7 @@
+// variant: the long outages. real S_idp3h -> Checkout down, Browse down for signed-in pages (tokens expired).
+// real S_dns 2h -> down. real workers 6h -> Checkout down.
+extends "./edge.infra"
+override Idp { maxRepair: 3h }
+override Dns { maxRepair: 2h }
+override W1 { maxRepair: 6h }
+override W2 { maxRepair: 6h }

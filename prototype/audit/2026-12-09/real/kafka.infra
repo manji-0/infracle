@@ -1,0 +1,43 @@
+// Kafka: 6 brokers, 2 per zone, RF 3 rack-aware, min.insync.replicas 2, acks=all. 3 KRaft controllers.
+// real: produce needs 2 in-sync replicas of every partition; consume needs 1 (the leader) of every partition.
+// real: lose 1 zone -> produce up, consume up. lose 2 zones -> produce DOWN; consume also DOWN here, because 2 of the 3
+//       controllers sit in those zones and partitions led there get no new leader (line corrected after the first run:
+//       it said "consume up", which holds only if the controller quorum survives).
+// real: 2 brokers in different zones -> produce down for partitions on both; consume up.
+// real: controller quorum lost alone -> brokers keep serving existing leaders (produce/consume up),
+//       but no leader election: controllers lost AND one broker lost -> partitions led by that broker are down.
+module real.kafka
+const R: Region = { label: "region", mtbf: 87600h, mttr: 4h }
+const ZA: Zone = { label: "zone a", in: R, mtbf: 8760h, mttr: 4h }
+const ZB: Zone = { label: "zone b", in: R, mtbf: 8760h, mttr: 4h }
+const ZC: Zone = { label: "zone c", in: R, mtbf: 8760h, mttr: 4h }
+const B1: Component = { label: "broker a1", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, fulfils: [Isr, Leaders] }
+const B2: Component = { label: "broker a2", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, fulfils: [Isr, Leaders] }
+const B3: Component = { label: "broker b1", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, fulfils: [Isr, Leaders] }
+const B4: Component = { label: "broker b2", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, fulfils: [Isr, Leaders] }
+const B5: Component = { label: "broker c1", type: "vm", in: ZC, mtbf: 720h, mttr: 30m, fulfils: [Isr, Leaders] }
+const B6: Component = { label: "broker c2", type: "vm", in: ZC, mtbf: 720h, mttr: 30m, fulfils: [Isr, Leaders] }
+const C1: Component = { label: "controller a", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, fulfils: Controllers }
+const C2: Component = { label: "controller b", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, fulfils: Controllers }
+const C3: Component = { label: "controller c", type: "vm", in: ZC, mtbf: 720h, mttr: 30m, fulfils: Controllers }
+const Controllers: Role = { label: "KRaft quorum", needs: 2 }
+const Isr: Role = { label: "min.insync.replicas 2 of RF 3", replicas: 3, needs: 2, spreadOver: "zone", replication: "sync", requires: [soft(Controllers)] }
+const Leaders: Role = { label: "one replica of RF 3", replicas: 3, needs: 1, spreadOver: "zone", requires: [soft(Controllers)] }
+const Produce: Service = { label: "produce acks=all", slo: 99.95, rpo: 0s, requires: [Isr] }
+const Consume: Service = { label: "consume", slo: 99.95, requires: [Leaders] }
+const LoseA: Scenario = { label: "lose zone a", fails: [ZA] }
+const LoseAB: Scenario = { label: "lose a+b", fails: [ZA, ZB] }
+const TwoBrokers: Scenario = { label: "a1 + b1", fails: [B1, B3] }
+const NoCtl: Scenario = { label: "controllers lost", fails: [C1, C2] }
+const NoCtlAndBroker: Scenario = { label: "controllers lost, then a broker", fails: [C1, C2, B1] }
+const DestroyAB: Scenario = { label: "destroy a+b", destroys: [ZA, ZB] }
+survives(Produce, LoseA)
+survives(Consume, LoseA)
+survives(Produce, LoseAB)
+survives(Consume, LoseAB)
+survives(Produce, TwoBrokers)
+survives(Consume, TwoBrokers)
+survives(Produce, NoCtl)
+survives(Produce, NoCtlAndBroker)
+survives(Consume, NoCtlAndBroker)
+meetsRpo(Produce, DestroyAB)

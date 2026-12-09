@@ -1,0 +1,30 @@
+// Cell / shard architecture: 4 independent cells, each a failover DB pair; each user lives in one cell.
+// real: one cell down -> 25% of users down, 75% unaffected. Request-weighted availability = availability of ONE cell.
+// real: SLO measured as successful-request ratio: a 1h outage of one cell burns 15 min of budget, not 60 and not 0.
+// real: all four cells down -> down.
+module real.shards
+const R: Region = { label: "region", mtbf: 876000h, mttr: 4h }
+const Z1: Zone = { label: "zone 1", in: R, mtbf: 87600h, mttr: 4h }
+const Z2: Zone = { label: "zone 2", in: R, mtbf: 87600h, mttr: 4h }
+const C1: Component = { label: "cell 1", in: Z1, mtbf: 2000h, mttr: 1h, fulfils: Cells }
+const C2: Component = { label: "cell 2", in: Z1, mtbf: 2000h, mttr: 1h, fulfils: Cells }
+const C3: Component = { label: "cell 3", in: Z2, mtbf: 2000h, mttr: 1h, fulfils: Cells }
+const C4: Component = { label: "cell 4", in: Z2, mtbf: 2000h, mttr: 1h, fulfils: Cells }
+const Cells: Role = { label: "cells", needs: 1, degradedBelow: 4 }
+const AllCells: Role = { label: "every cell", needs: 4 }
+const C1b: Component = { label: "cell 1 (strict view)", in: Z1, mtbf: 2000h, mttr: 1h, fulfils: AllCells }
+const C2b: Component = { label: "cell 2 (strict view)", in: Z1, mtbf: 2000h, mttr: 1h, fulfils: AllCells }
+const C3b: Component = { label: "cell 3 (strict view)", in: Z2, mtbf: 2000h, mttr: 1h, fulfils: AllCells }
+const C4b: Component = { label: "cell 4 (strict view)", in: Z2, mtbf: 2000h, mttr: 1h, fulfils: AllCells }
+const OneCell: Role = { label: "one cell" }
+const C1c: Component = { label: "cell 1 (one user's view)", in: Z1, mtbf: 2000h, mttr: 1h, fulfils: OneCell }
+// three ways to write the service: any cell (degraded on loss), every cell, one user's cell.
+const Lenient: Service = { label: "any cell serves", slo: 99.95, requires: [Cells] }
+const Strict: Service = { label: "every cell serves", slo: 99.95, requires: [AllCells] }
+const PerUser: Service = { label: "one user's cell (what a request-ratio SLO measures)", slo: 99.95, requires: [OneCell] }
+const LoseCell: Scenario = { label: "cell 1", fails: [C1, C1b, C1c] }
+const LoseZ1: Scenario = { label: "zone 1 = half the users", fails: [Z1] }
+survives(Lenient, LoseCell)
+survives(Strict, LoseCell)
+survives(Lenient, LoseZ1)
+survives(Strict, LoseZ1)

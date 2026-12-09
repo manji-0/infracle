@@ -1,0 +1,5 @@
+const V: Component = { label: "v", scope: "global", estimate: 99.999996, fulfils: W, monthlyCost: 0.004 }
+const V2: Component = { label: "v", scope: "global", estimate: 99.999996, fulfils: W, monthlyCost: 0.004 }
+const V3: Component = { label: "v", scope: "global", estimate: 99.999996, fulfils: W, monthlyCost: 0.004 }
+const W: Role = { label: "w", needs: 3 }
+const S: Service = { label: "s", slo: 99.999995, requires: [W], downtimeCost: 0.005 }

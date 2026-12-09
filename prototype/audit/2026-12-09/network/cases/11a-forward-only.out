@@ -1,0 +1,14 @@
+$ infracle paths 11a-forward-only.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+F  pc -> app
+  Corp -> Vpn -> Vpc -> local(Vpc) -> PrivateA
+exit=0
+$ infracle cuts 11a-forward-only.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+flow F "pc -> app"
+  minimal cut sets (size <= 3): 2
+    {R}
+    {Vpn}
+exit=0

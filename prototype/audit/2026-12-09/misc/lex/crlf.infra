@@ -1,0 +1,2 @@
+const R: Role = { label: "r" }
+const Q: Role = { label: "q", needs: x }

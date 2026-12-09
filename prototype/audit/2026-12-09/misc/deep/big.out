@@ -1,0 +1,2 @@
+bounds: static checks only; no numeric bound applies
+big.infra:1:7: error[RoleUnderfilled]: role `R` needs 1 but has 0 member(s)

@@ -1,0 +1,8 @@
+extends "./b2.infra"
+import { RdsMultiAz } from "aws"
+interface Vm extends Component { }
+override A1 { in: Rg }
+override A2 { in: [] }
+override E1 { }
+override P { holds: always(up(A1)) }
+override S { requires: [] }

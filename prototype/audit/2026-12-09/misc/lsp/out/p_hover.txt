@@ -1,0 +1,68 @@
+v.infra ['', 'ok']
+v2.infra ['', 'ok']
+## hover v.infra `Web`#0 (line 3)
+```infra
+const Web: Role = {
+  label: "web",
+  needs: 1,
+  requires: [Db],
+}
+```
+   def -> ('base.infra', {'character': 6, 'line': 7})
+## hover v.infra `Web`#1 (line 5)
+```infra
+const Web: Role = {
+  label: "web2",
+  needs: 2,
+}
+```
+   def -> ('v.infra', {'character': 15, 'line': 2})
+## hover v.infra `D1`#0 (line 4)
+```infra
+const D1: Component = {
+  label: "d1",
+  mtbf: 1000h,
+  mttr: 2h,
+  in: Az1,
+  fulfils: Db,
+}
+```
+   def -> ('base.infra', {'character': 6, 'line': 6})
+## hover v2.infra `Web`#0 (line 3)
+```infra
+const Web: Role = {
+  label: "web2",
+  needs: 3,
+}
+```
+   def -> ('v.infra', {'character': 15, 'line': 2})
+## hover v2.infra `Web`#1 (line 5)
+```infra
+const Web: Role = {
+  label: "web2",
+  needs: 3,
+}
+```
+   def -> ('v.infra', {'character': 15, 'line': 2})
+## hover v2.infra `D1`#0 (line 4)
+```infra
+const D1: Component = {
+  label: "d1",
+  mtbf: 1000h,
+  mttr: 2h,
+  in: Az1,
+  fulfils: Db,
+}
+```
+   def -> ('base.infra', {'character': 6, 'line': 6})
+## hover v2.infra `Db`#1 (line 5)
+```infra
+const Db: Role = {
+  label: "db",
+  needs: 1,
+}
+```
+   def -> ('base.infra', {'character': 6, 'line': 8})
+symbols v2 [('D1', 'Component'), ('Y', 'Component')]
+refs Web from v2: [('base.infra', 5), ('base.infra', 6), ('base.infra', 8), ('base.infra', 10), ('v.infra', 3), ('v.infra', 5), ('v2.infra', 3), ('v2.infra', 5)]
+refs Web from v2 no decl: [('base.infra', 5), ('base.infra', 6), ('base.infra', 10), ('v.infra', 3), ('v.infra', 5), ('v2.infra', 3), ('v2.infra', 5)]

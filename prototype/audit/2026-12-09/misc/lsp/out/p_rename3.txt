@@ -1,0 +1,236 @@
+base.infra ['', 'ok']
+v.infra ['', 'ok']
+v2.infra ['', 'ok']
+[v1] Web -> Front accepted (6 edits), check+verify unchanged
+[v2] Web -> Front accepted (6 edits), check+verify unchanged
+[v3] Web -> Front accepted (6 edits), check+verify unchanged
+[v4] Db -> Store accepted (5 edits), check+verify unchanged
+[v5] Db -> Store accepted (5 edits), check+verify unchanged
+[v6] Az1 -> ZoneA ACCEPTED (6 edits) but verify of base.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -4 +4 @@
+    -  basic events:            6: A1, A2, Az1, Az2, D1, Tokyo
+    +  basic events:            6: A1, A2, Az2, D1, Tokyo, Az1
+    @@ -12 +11,0 @@
+    -    {Az1}
+    @@ -14,0 +14 @@
+    +    {Az1}
+    @@ -19 +19 @@
+    -    Az1    I(e)  99.89539%  gain   0.04559%  switchover share   0.00000%
+    +    Az1  I(e)  99.89539%  gain   0.04559%  switchover share   0.00000%
+    @@ -28 +27,0 @@
+    -  Az1: down Svc; degraded -
+    @@ -31,0 +31 @@
+    +  Az1: down Svc; degraded -
+[v6] Az1 -> ZoneA ACCEPTED (6 edits) but verify of v.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -4 +4 @@
+    -  basic events:            5: A1, A2, Az1, Az2, Tokyo
+    +  basic events:            5: A1, A2, Az2, Tokyo, Az1
+    @@ -14 +13,0 @@
+    -    {Az1}
+    @@ -16,0 +16 @@
+    +    {Az1}
+    @@ -20 +19,0 @@
+    -    Az1    I(e)  99.65064%  gain   0.04548%  switchover share   0.00000%
+    @@ -21,0 +21 @@
+    +    Az1  I(e)  99.65064%  gain   0.04548%  switchover share   0.00000%
+    @@ -27 +26,0 @@
+    -  Az1: down Svc; degraded -
+    @@ -31,0 +31 @@
+    +  Az1: down Svc; degraded -
+    @@ -37,2 +37,2 @@
+    -    1. Fail(Az1)
+    -  state reached: down {Az1}
+    +    1. Fail(Tokyo)
+    +  state reached: down {Tokyo}
+[v6] Az1 -> ZoneA ACCEPTED (6 edits) but verify of v2.infra DIFFERS:
+    --- before rc=0
+    +++ after rc=0
+    @@ -4 +4 @@
+    -  basic events:            5: A1, A2, Az1, Az2, Tokyo
+    +  basic events:            5: A1, A2, Az2, Tokyo, Az1
+    @@ -16 +16 @@
+    -    {Az1, Az2}
+    +    {Az2, Az1}
+    @@ -22 +22 @@
+    -    Az1    I(e)   0.14520%  gain   0.00007%  switchover share   0.00000%
+    +    Az1  I(e)   0.14520%  gain   0.00007%  switchover share   0.00000%
+    @@ -27 +26,0 @@
+    -  Az1: down -; degraded Svc
+    @@ -31,0 +31 @@
+    +  Az1: down -; degraded Svc
+[v7] Az1 -> ZoneA ACCEPTED (6 edits) but verify of base.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -4 +4 @@
+    -  basic events:            6: A1, A2, Az1, Az2, D1, Tokyo
+    +  basic events:            6: A1, A2, Az2, D1, Tokyo, Az1
+    @@ -12 +11,0 @@
+    -    {Az1}
+    @@ -14,0 +14 @@
+    +    {Az1}
+    @@ -19 +19 @@
+    -    Az1    I(e)  99.89539%  gain   0.04559%  switchover share   0.00000%
+    +    Az1  I(e)  99.89539%  gain   0.04559%  switchover share   0.00000%
+    @@ -28 +27,0 @@
+    -  Az1: down Svc; degraded -
+    @@ -31,0 +31 @@
+    +  Az1: down Svc; degraded -
+[v7] Az1 -> ZoneA ACCEPTED (6 edits) but verify of v.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -4 +4 @@
+    -  basic events:            5: A1, A2, Az1, Az2, Tokyo
+    +  basic events:            5: A1, A2, Az2, Tokyo, Az1
+    @@ -14 +13,0 @@
+    -    {Az1}
+    @@ -16,0 +16 @@
+    +    {Az1}
+    @@ -20 +19,0 @@
+    -    Az1    I(e)  99.65064%  gain   0.04548%  switchover share   0.00000%
+    @@ -21,0 +21 @@
+    +    Az1  I(e)  99.65064%  gain   0.04548%  switchover share   0.00000%
+    @@ -27 +26,0 @@
+    -  Az1: down Svc; degraded -
+    @@ -31,0 +31 @@
+    +  Az1: down Svc; degraded -
+    @@ -37,2 +37,2 @@
+    -    1. Fail(Az1)
+    -  state reached: down {Az1}
+    +    1. Fail(Tokyo)
+    +  state reached: down {Tokyo}
+[v7] Az1 -> ZoneA ACCEPTED (6 edits) but verify of v2.infra DIFFERS:
+    --- before rc=0
+    +++ after rc=0
+    @@ -4 +4 @@
+    -  basic events:            5: A1, A2, Az1, Az2, Tokyo
+    +  basic events:            5: A1, A2, Az2, Tokyo, Az1
+    @@ -16 +16 @@
+    -    {Az1, Az2}
+    +    {Az2, Az1}
+    @@ -22 +22 @@
+    -    Az1    I(e)   0.14520%  gain   0.00007%  switchover share   0.00000%
+    +    Az1  I(e)   0.14520%  gain   0.00007%  switchover share   0.00000%
+    @@ -27 +26,0 @@
+    -  Az1: down -; degraded Svc
+    @@ -31,0 +31 @@
+    +  Az1: down -; degraded Svc
+[v8] LoseAz1 -> Scn accepted (4 edits), check+verify unchanged
+[v9] LoseAz1 -> Scn accepted (4 edits), check+verify unchanged
+[v10] Svc -> Shop accepted (4 edits), check+verify unchanged
+[v11] Svc -> Shop accepted (4 edits), check+verify unchanged
+[v12] A1 -> App1 ACCEPTED (2 edits) but verify of base.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -4 +4 @@
+    -  basic events:            6: A1, A2, Az1, Az2, D1, Tokyo
+    +  basic events:            6: A2, A1, Az1, Az2, D1, Tokyo
+    @@ -15 +15 @@
+    -    {A1, A2}
+    +    {A2, A1}
+    @@ -21 +21 @@
+    -    A1     I(e)   0.14528%  gain   0.00015%  switchover share   0.00000%
+    +    A1   I(e)   0.14528%  gain   0.00015%  switchover share   0.00000%
+    @@ -25,0 +26 @@
+    +  A2: down -; degraded -
+    @@ -27 +27,0 @@
+    -  A2: down -; degraded -
+[v12] A1 -> App1 ACCEPTED (2 edits) but verify of v.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -4 +4 @@
+    -  basic events:            5: A1, A2, Az1, Az2, Tokyo
+    +  basic events:            5: A2, A1, Az1, Az2, Tokyo
+    @@ -11,0 +12 @@
+    +    {A2}
+    @@ -13 +13,0 @@
+    -    {A2}
+    @@ -18 +18 @@
+    -    A1     I(e)  99.80437%  gain   0.19921%  switchover share   0.00000%
+    +    A1   I(e)  99.80437%  gain   0.19921%  switchover share   0.00000%
+    @@ -24,0 +25 @@
+    +  A2: down Svc; degraded -
+    @@ -26 +26,0 @@
+    -  A2: down Svc; degraded -
+[v12] A1 -> App1 ACCEPTED (2 edits) but verify of v2.infra DIFFERS:
+    --- before rc=0
+    +++ after rc=0
+    @@ -4 +4 @@
+    -  basic events:            5: A1, A2, Az1, Az2, Tokyo
+    +  basic events:            5: A2, A1, Az1, Az2, Tokyo
+    @@ -13 +13,2 @@
+    -    {A1, A2}
+    +    {A2, A1}
+    +    {A2, Az1}
+    @@ -15 +15,0 @@
+    -    {A2, Az1}
+    @@ -21 +21 @@
+    -    A1     I(e)   0.14542%  gain   0.00029%  switchover share   0.00000%
+    +    A1   I(e)   0.14542%  gain   0.00029%  switchover share   0.00000%
+    @@ -24,0 +25 @@
+    +  A2: down -; degraded -
+    @@ -26 +26,0 @@
+    -  A2: down -; degraded -
+[v13] A1 -> App1 ACCEPTED (2 edits) but verify of base.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -4 +4 @@
+    -  basic events:            6: A1, A2, Az1, Az2, D1, Tokyo
+    +  basic events:            6: A2, A1, Az1, Az2, D1, Tokyo
+    @@ -15 +15 @@
+    -    {A1, A2}
+    +    {A2, A1}
+    @@ -21 +21 @@
+    -    A1     I(e)   0.14528%  gain   0.00015%  switchover share   0.00000%
+    +    A1   I(e)   0.14528%  gain   0.00015%  switchover share   0.00000%
+    @@ -25,0 +26 @@
+    +  A2: down -; degraded -
+    @@ -27 +27,0 @@
+    -  A2: down -; degraded -
+[v13] A1 -> App1 ACCEPTED (2 edits) but verify of v.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -4 +4 @@
+    -  basic events:            5: A1, A2, Az1, Az2, Tokyo
+    +  basic events:            5: A2, A1, Az1, Az2, Tokyo
+    @@ -11,0 +12 @@
+    +    {A2}
+    @@ -13 +13,0 @@
+    -    {A2}
+    @@ -18 +18 @@
+    -    A1     I(e)  99.80437%  gain   0.19921%  switchover share   0.00000%
+    +    A1   I(e)  99.80437%  gain   0.19921%  switchover share   0.00000%
+    @@ -24,0 +25 @@
+    +  A2: down Svc; degraded -
+    @@ -26 +26,0 @@
+    -  A2: down Svc; degraded -
+[v13] A1 -> App1 ACCEPTED (2 edits) but verify of v2.infra DIFFERS:
+    --- before rc=0
+    +++ after rc=0
+    @@ -4 +4 @@
+    -  basic events:            5: A1, A2, Az1, Az2, Tokyo
+    +  basic events:            5: A2, A1, Az1, Az2, Tokyo
+    @@ -13 +13,2 @@
+    -    {A1, A2}
+    +    {A2, A1}
+    +    {A2, Az1}
+    @@ -15 +15,0 @@
+    -    {A2, Az1}
+    @@ -21 +21 @@
+    -    A1     I(e)   0.14542%  gain   0.00029%  switchover share   0.00000%
+    +    A1   I(e)   0.14542%  gain   0.00029%  switchover share   0.00000%
+    @@ -24,0 +25 @@
+    +  A2: down -; degraded -
+    @@ -26 +26,0 @@
+    -  A2: down -; degraded -
+[v14] P -> Prop accepted (2 edits), check+verify unchanged
+[v15] P -> Prop accepted (2 edits), check+verify unchanged
+[v16] Cache -> Kv accepted (2 edits), check+verify unchanged
+[v17] Db -> Cache REFUSED: renaming `Db` to `Cache` would add a DuplicateDeclaration diagnostic
+[v18] Az2 -> LoseDb REFUSED: renaming `Az2` to `LoseDb` would add a DuplicateDeclaration diagnostic
+[v19] Az2 -> P REFUSED: renaming `Az2` to `P` would add a DuplicateDeclaration diagnostic
+[v20] Cache -> LoseDb REFUSED: renaming `Cache` to `LoseDb` would add a DuplicateDeclaration diagnostic
+[v21] D1 -> C1 REFUSED: renaming `D1` to `C1` would add a DuplicateDeclaration diagnostic

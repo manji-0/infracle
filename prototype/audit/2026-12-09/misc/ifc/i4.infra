@@ -1,0 +1,6 @@
+interface Vm extends Component { type: "vm"  sla: number  estimate = 99  monthlyCost: number }
+const V: Vm = { label: "v", scope: "global", type: "db", fulfils: W }
+const V2: Vm = { label: "v", scope: "global", sla: "x", monthlyCost: 1, fulfils: W }
+const V3: Vm = { label: "v", scope: "global", sla: 101, monthlyCost: 1h, fulfils: W }
+const W: Role = { label: "w" }
+const S: Service = { label: "s", requires: [W] }

@@ -1,0 +1,8 @@
+module t.lib
+export interface Vm extends Component {
+  mtbf = 1000h
+  mttr = 1h
+}
+export interface Quick extends Vm {
+  mttr = 30m
+}

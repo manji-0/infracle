@@ -1,0 +1,8 @@
+extends "./generated.infra"
+const W: Role = { label: "w", needs: 1 }
+override InstanceWebA { estimate: 99.0, fulfils: [W] }
+const Web: Service = { label: "web", slo: 99.9, requires: [W] }
+const LoseA: Scenario = { label: "1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "1c", fails: [ApNortheast1c] }
+survives(Web, LoseA)
+survives(Web, LoseC)

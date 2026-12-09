@@ -1,0 +1,13 @@
+interface MyZ extends Zone { level: "rack" }
+interface MyP extends Domain { level: "partition" }
+interface R1 extends Domain { level = "rack" }
+interface Sv extends Service { slo = 99.9  window = 7d  downtimeCost = 5 }
+interface Sc extends Scenario { maxDetection = 1h }
+interface Pr extends Property { }
+interface Fw extends Firewall { allowsAll = true }
+interface Fl extends Flow { }
+interface Ro extends Role { needs = 2  mode = "failover" switchover = 60s }
+const Z: MyZ = { label: "z" }
+const P: MyP = { label: "z" }
+const R: R1 = { label: "z" }
+const S: Sv = { label: "s", requires: [] }

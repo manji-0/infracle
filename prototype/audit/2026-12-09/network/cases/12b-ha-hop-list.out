@@ -1,0 +1,15 @@
+$ infracle avail 12b-ha-hop-list.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service S "s"
+  basic events:            3: FwA, FwB, R
+  availability (exact):    99.98841%
+  switchover term:         0.00000%
+  avail. with switchover:  99.98841%
+  fully up:                99.98841%
+  slo 99.9% / 30d: met  (expected downtime 5.0 min, budget 43.2 min)
+  outages:                 not decided (RateMissing: R)
+
+flows
+  F  f  99.98841%
+exit=0

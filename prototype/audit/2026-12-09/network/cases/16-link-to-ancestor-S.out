@@ -1,0 +1,6 @@
+$ infracle paths 16-link-to-ancestor-S.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+F  f
+  Sub -> L -> Vpc -> X -> Far
+exit=0

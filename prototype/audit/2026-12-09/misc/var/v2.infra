@@ -1,0 +1,4 @@
+extends "./v1.infra"
+override A1 { monthlyCost: 1 }
+override const App: Role = { label: "app2" }
+tolerates(S, 1)

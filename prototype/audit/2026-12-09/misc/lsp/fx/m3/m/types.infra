@@ -1,0 +1,11 @@
+module t.types
+interface Rack extends Zone {
+  mtbf = 8760h
+  mttr = 4h
+}
+interface Small extends Vm {
+  mttr = 2h
+}
+const Tokyo: Region = { label: "r", mtbf: 43800h, mttr: 2h }
+const ZoneA: Rack = { label: "z1", in: Tokyo }
+const Az2: Rack = { label: "z2", in: Tokyo }

@@ -1,0 +1,20 @@
+// Same system, written per user population: for users routed to A, A is the primary and B the standby
+// (switchover = health check + TTL = 150s), and the reverse for B's users.
+// real: region A dies -> UsersA down 150s then up; UsersB unaffected. And the reverse.
+// real: destroy region B -> writes accepted in B within the replication lag (1s) are lost, for a multi-writer store.
+module real.activeactive_perpop
+const A: Region = { label: "region a", mtbf: 8760h, mttr: 4h }
+const B: Region = { label: "region b", mtbf: 8760h, mttr: 4h }
+const StackA: Component = { label: "stack a", in: A, mtbf: 2000h, mttr: 1h, maxRepair: 2h, fulfils: [primary(SiteForA), SiteForB] }
+const StackB: Component = { label: "stack b", in: B, mtbf: 2000h, mttr: 1h, maxRepair: 2h, fulfils: [SiteForA, primary(SiteForB)] }
+const SiteForA: Role = { label: "site for A's users", mode: "failover", switchover: 150s, replication: "async", maxLag: 1s }
+const SiteForB: Role = { label: "site for B's users", mode: "failover", switchover: 150s, replication: "async", maxLag: 1s }
+const UsersA: Service = { label: "users near a", slo: 99.99, rto: 3m, rpo: 0s, maxOutages: 1, requires: [SiteForA] }
+const UsersB: Service = { label: "users near b", slo: 99.99, rto: 3m, rpo: 0s, maxOutages: 1, requires: [SiteForB] }
+const LoseA: Scenario = { label: "region a", fails: [A] }
+const DestroyB: Scenario = { label: "region b destroyed", destroys: [B] }
+survives(UsersA, LoseA)
+meetsRto(UsersA, LoseA)
+meetsRto(UsersB, LoseA)
+meetsRpo(UsersA, DestroyB)
+meetsRpo(UsersB, DestroyB)

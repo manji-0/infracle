@@ -1,0 +1,3 @@
+// real: DB down 5h from 02:00 -> deadline missed.
+extends "./batch.infra"
+override Db { maxRepair: 5h, mttr: 5h }

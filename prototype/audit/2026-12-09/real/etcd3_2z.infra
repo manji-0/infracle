@@ -1,0 +1,25 @@
+// etcd / ZooKeeper: 3 voters over 2 zones (2 in A, 1 in B). Raft needs a majority of MEMBERS.
+// real: lose zone B -> up. lose zone A -> down (1 of 3 left). lose any one node -> up.
+// real: disks of N1 and N2 destroyed -> quorum is gone for good; nodes that come back empty cannot rejoin.
+//       Recovery is a snapshot restore (force-new-cluster), i.e. maxRestore, not node repair.
+module real.etcd3
+const R: Region = { label: "region", mtbf: 87600h, mttr: 4h }
+const ZA: Zone = { label: "zone a", in: R, mtbf: 8760h, mttr: 4h }
+const ZB: Zone = { label: "zone b", in: R, mtbf: 8760h, mttr: 4h }
+const N1: Component = { label: "etcd-1", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, maxRepair: 10m, fulfils: Etcd }
+const N2: Component = { label: "etcd-2", type: "vm", in: ZA, mtbf: 720h, mttr: 30m, maxRepair: 10m, fulfils: Etcd }
+const N3: Component = { label: "etcd-3", type: "vm", in: ZB, mtbf: 720h, mttr: 30m, maxRepair: 10m, fulfils: Etcd }
+const Etcd: Role = { label: "etcd quorum", replicas: 3, needs: 2, replication: "sync" }
+const Snap: Component = { label: "snapshot bucket", scope: "global", estimate: 99.99, backupInterval: 1h, maxRestore: 2h, backsUp: Etcd }
+const Kv: Service = { label: "kv", slo: 99.9, rto: 30m, rpo: 0s, requires: [Etcd] }
+const LoseA: Scenario = { label: "lose zone a", fails: [ZA] }
+const LoseB: Scenario = { label: "lose zone b", fails: [ZB] }
+const Destroy1: Scenario = { label: "one disk", destroys: [N1] }
+const Destroy12: Scenario = { label: "two disks", destroys: [N1, N2] }
+survives(Kv, LoseA)
+survives(Kv, LoseB)
+tolerates(Kv, 1).over("zone")
+meetsRpo(Kv, Destroy1)
+meetsRpo(Kv, Destroy12)
+meetsRto(Kv, Destroy1)
+meetsRto(Kv, Destroy12)

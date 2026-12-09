@@ -1,0 +1,19 @@
+const Tokyo: Region = { label: "tokyo" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+const Internet: Network = { label: "internet", routes: { PublicA: Igw } }
+const Vpc: Network = { label: "vpc", in: Tokyo }
+const PublicA: Network = { label: "public a", in: Az1, partOf: Vpc, routes: { default: Igw } }
+const PrivateA: Network = { label: "private a", in: Az1, partOf: Vpc, routes: { default: NatA } }
+const Igw: Component = { label: "igw", type: "igw", in: Tokyo, attaches: [Vpc, Internet] }
+const NatA: Component = { label: "nat", type: "nat", in: Az1, attaches: [PublicA] }
+const AlbSg: Firewall = { label: "alb", allowsAll: true }
+const AppSg: Firewall = { label: "app", allows: [AlbSg] }
+const DbSg: Firewall = { label: "db", allows: [AppSg] }
+const AppRole: Role = { label: "app", needs: 1 }
+// CloudFront / API Gateway written without `attaches`, in front of a public-subnet origin.
+const CdnOnly: Firewall = { label: "origin: only the CDN", allows: [Cdn] }
+const Cdn: Component = { label: "cdn", type: "cdn", attaches: [Internet], forwardsTo: [AppRole], scope: "global" }
+const App: Component = { label: "app", type: "vm", in: Az1, attaches: [PublicA], guardedBy: [CdnOnly, AppSg], fulfils: [AppRole] }
+const Db: Component = { label: "db", type: "rdbms", in: Az1, attaches: [PrivateA], guardedBy: [DbSg] }
+resistsCompromise(App, 0)
+resistsCompromise(Db, 3)

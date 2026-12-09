@@ -1,0 +1,31 @@
+$ infracle paths 07d-hairpin-workaround.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+AtoB  a -> b (must cross the firewall)
+  SpokeA -> AttAin -> RtSpoke -> AttIin -> InspVpc -> Fw -> InspOut -> AttIout -> RtInsp -> AttBout -> SpokeB
+exit=0
+$ infracle cuts 07d-hairpin-workaround.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+flow AtoB "a -> b (must cross the firewall)"
+  minimal cut sets (size <= 3): 6
+    {AttAin}
+    {AttBout}
+    {AttIin}
+    {AttIout}
+    {Fw}
+    {R}
+exit=0
+$ infracle avail 07d-hairpin-workaround.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+flows
+  AtoB     a -> b (must cross the firewall)  99.50100%
+links
+  AttAin   att a (in)                        99.90000%
+  AttAout  att a (out)                       99.90000%
+  AttBin   att b (in)                        99.90000%
+  AttBout  att b (out)                       99.90000%
+  AttIin   att insp (in)                     99.90000%
+  AttIout  att insp (out)                    99.90000%
+exit=0

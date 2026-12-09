@@ -1,0 +1,9 @@
+$ infracle paths 16c-fuzz48-between-N2-N5.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+cases/16c-fuzz48-between-N2-N5.infra:14:7: warning[UnplacedComponent]: component `E0` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+cases/16c-fuzz48-between-N2-N5.infra:15:7: warning[UnplacedComponent]: component `E1` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+
+F  F
+  N1 -> local(N1) -> N4
+  N1
+exit=0

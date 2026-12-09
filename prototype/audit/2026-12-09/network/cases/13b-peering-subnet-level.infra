@@ -1,0 +1,12 @@
+const R: Region = { label: "r" }
+const VpcA: Network = { label: "a", in: R }
+const VpcB: Network = { label: "b", in: R }
+const VpcC: Network = { label: "c", in: R }
+const SubA: Network = { label: "sub a", in: R, partOf: VpcA, routes: { VpcB: P1, VpcC: P1 } }
+const SubB: Network = { label: "sub b", in: R, partOf: VpcB, routes: { VpcA: P1, VpcC: P2 } }
+const SubC: Network = { label: "sub c", in: R, partOf: VpcC, routes: { VpcB: P2 } }
+const P1: Link = { label: "peer a-b", estimate: 99.9, between: [SubA, SubB] }
+const P2: Link = { label: "peer b-c", estimate: 99.9, between: [SubB, SubC] }
+const A: Component = { label: "a", type: "vm", estimate: 99.9, in: R, attaches: [SubA] }
+const C: Component = { label: "c", type: "vm", estimate: 99.9, in: R, attaches: [SubC] }
+const AtoC: Flow = { label: "a -> c through b (peering is not transitive)", from: A, to: C }

@@ -1,0 +1,15 @@
+module audit.i1
+// A failover that needs a control plane (orchestrator / DNS update API) only while switching.
+const Az1: Zone = { label: "a", mtbf: 8760h, mttr: 4h }
+const Az2: Zone = { label: "c", mtbf: 8760h, mttr: 4h }
+const Db1: Component = { label: "db1", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az1, fulfils: primary(Database) }
+const Db2: Component = { label: "db2", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az2, fulfils: Database }
+const Ctl: Component = { label: "failover orchestrator", type: "vm", mtbf: 2000h, mttr: 1h, in: Az1, fulfils: Control }
+const Control: Role = { label: "control plane", needs: 1 }
+const Database: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, replication: "sync", fencing: true }
+const Svc: Service = { label: "svc", slo: 99.9, rto: 15m, rpo: 5m, requires: [Database] }
+const Ops: Service = { label: "ops", slo: 99, requires: [Control] }
+const LoseA: Scenario = { label: "zone a (primary and orchestrator) stops", fails: [Az1] }
+meetsRto(Svc, LoseA)
+survives(Svc, LoseA)
+const Heals: Property = { label: "heals", holds: recovers(Svc).over("zone").faults(1) }

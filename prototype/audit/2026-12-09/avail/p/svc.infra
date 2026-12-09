@@ -1,0 +1,5 @@
+module t.svc
+const A: Component = { label: "a", mtbf: 100h, mttr: 8h, scope: "global", fulfils: Ra }
+const Ra: Role = { label: "ra", needs: 1 }
+const Auth: Service = { label: "auth", slo: 99.99, requires: [Ra] }
+const Shop: Service = { label: "shop", slo: 99.99, requires: [Auth] }

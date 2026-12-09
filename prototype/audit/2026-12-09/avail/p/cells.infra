@@ -1,0 +1,12 @@
+module t.cells
+// 4 independent cells, each serves 25% of users. Request-weighted availability = 99.0%.
+const C1: Component = { label: "cell1", estimate: 99, scope: "global", fulfils: [All, Any, Cell1] }
+const C2: Component = { label: "cell2", estimate: 99, scope: "global", fulfils: [All, Any] }
+const C3: Component = { label: "cell3", estimate: 99, scope: "global", fulfils: [All, Any] }
+const C4: Component = { label: "cell4", estimate: 99, scope: "global", fulfils: [All, Any] }
+const All: Role = { label: "all cells", needs: 4 }
+const Any: Role = { label: "any cell", needs: 1, degradedBelow: 4 }
+const Cell1: Role = { label: "one cell", needs: 1 }
+const SAll: Service = { label: "requires every cell", slo: 98.5, requires: [All] }
+const SAny: Service = { label: "requires any cell", slo: 98.5, requires: [Any] }
+const SOne: Service = { label: "one cell's users", slo: 98.5, requires: [Cell1] }

@@ -1,0 +1,65 @@
+== lf CLI rc 1
+:4:44: error[UnknownReference]: `Nope` is not declared
+:8:13: error[UnknownReference]: `Nope2` is not declared
+:4:7: warning[UnplacedComponent]: component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+:4:7: warning[OrphanComponent]: component `Bad` fulfils no role
+ lsp utf8=False ['4:45-4:49 error UnknownReference `Nope` is not declared', '4:7-4:10 warning OrphanComponent component `Bad` fulfils no role', '4:7-4:10 warning UnplacedComponent component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it', '8:13-8:18 error UnknownReference `Nope2` is not declared']
+  fuzz 2145 requests, bad 0 alive True
+ lsp utf8=True ['4:51-4:55 error UnknownReference `Nope` is not declared', '4:7-4:10 warning OrphanComponent component `Bad` fulfils no role', '4:7-4:10 warning UnplacedComponent component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it', '8:13-8:18 error UnknownReference `Nope2` is not declared']
+  fuzz 2145 requests, bad 0 alive True
+== crlf CLI rc 1
+:4:44: error[UnknownReference]: `Nope` is not declared
+:8:13: error[UnknownReference]: `Nope2` is not declared
+:4:7: warning[UnplacedComponent]: component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+:4:7: warning[OrphanComponent]: component `Bad` fulfils no role
+ lsp utf8=False ['4:45-4:49 error UnknownReference `Nope` is not declared', '4:7-4:10 warning OrphanComponent component `Bad` fulfils no role', '4:7-4:10 warning UnplacedComponent component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it', '8:13-8:18 error UnknownReference `Nope2` is not declared']
+  fuzz 2185 requests, bad 0 alive True
+  hover Ro use {'end': {'character': 57, 'line': 6}, 'start': {'character': 55, 'line': 6}} expected line 6 ch 55
+  def {'range': {'end': {'character': 8, 'line': 5}, 'start': {'character': 6, 'line': 5}}, 'uri': 'file:///private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/pos_crlf/a.infra'}
+ lsp utf8=True ['4:51-4:55 error UnknownReference `Nope` is not declared', '4:7-4:10 warning OrphanComponent component `Bad` fulfils no role', '4:7-4:10 warning UnplacedComponent component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it', '8:13-8:18 error UnknownReference `Nope2` is not declared']
+  fuzz 2185 requests, bad 0 alive True
+  hover Ro use {'end': {'character': 57, 'line': 6}, 'start': {'character': 55, 'line': 6}} expected line 6 ch 55
+  def {'range': {'end': {'character': 8, 'line': 5}, 'start': {'character': 6, 'line': 5}}, 'uri': 'file:///private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/pos_crlf/a.infra'}
+== bom CLI rc 1
+:1:1: error[Syntax]: unexpected character `﻿`
+:4:44: error[UnknownReference]: `Nope` is not declared
+:8:13: error[UnknownReference]: `Nope2` is not declared
+:4:7: warning[UnplacedComponent]: component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+:4:7: warning[OrphanComponent]: component `Bad` fulfils no role
+ lsp utf8=False ['1:1-1:2 error Syntax unexpected character `\ufeff`', '4:45-4:49 error UnknownReference `Nope` is not declared', '4:7-4:10 warning OrphanComponent component `Bad` fulfils no role', '4:7-4:10 warning UnplacedComponent component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it', '8:13-8:18 error UnknownReference `Nope2` is not declared']
+  fuzz 2160 requests, bad 0 alive True
+  hover Ro use {'end': {'character': 57, 'line': 6}, 'start': {'character': 55, 'line': 6}} expected line 6 ch 55
+  def {'range': {'end': {'character': 8, 'line': 5}, 'start': {'character': 6, 'line': 5}}, 'uri': 'file:///private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/pos_bom/a.infra'}
+ lsp utf8=True ['1:1-1:4 error Syntax unexpected character `\ufeff`', '4:51-4:55 error UnknownReference `Nope` is not declared', '4:7-4:10 warning OrphanComponent component `Bad` fulfils no role', '4:7-4:10 warning UnplacedComponent component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it', '8:13-8:18 error UnknownReference `Nope2` is not declared']
+  fuzz 2160 requests, bad 0 alive True
+  hover Ro use {'end': {'character': 57, 'line': 6}, 'start': {'character': 55, 'line': 6}} expected line 6 ch 55
+  def {'range': {'end': {'character': 8, 'line': 5}, 'start': {'character': 6, 'line': 5}}, 'uri': 'file:///private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/pos_bom/a.infra'}
+== cr CLI rc 1
+:1:177: error[UnknownReference]: `Nope` is not declared
+:1:377: error[UnknownReference]: `Nope2` is not declared
+:1:140: warning[UnplacedComponent]: component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+:1:140: warning[OrphanComponent]: component `Bad` fulfils no role
+ lsp utf8=False ['1:142-1:145 warning OrphanComponent component `Bad` fulfils no role', '1:142-1:145 warning UnplacedComponent component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it', '1:180-1:184 error UnknownReference `Nope` is not declared', '1:380-1:385 error UnknownReference `Nope2` is not declared']
+  fuzz 2065 requests, bad 0 alive True
+  hover Ro use None expected line 0 ch 0
+  def None
+ lsp utf8=True ['1:154-1:157 warning OrphanComponent component `Bad` fulfils no role', '1:154-1:157 warning UnplacedComponent component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it', '1:198-1:202 error UnknownReference `Nope` is not declared', '1:398-1:403 error UnknownReference `Nope2` is not declared']
+  fuzz 2065 requests, bad 0 alive True
+  hover Ro use None expected line 0 ch 0
+  def None
+== empty CLI rc 0
+
+ok
+ lsp utf8=False []
+  fuzz 45 requests, bad 0 alive True
+ lsp utf8=True []
+  fuzz 45 requests, bad 0 alive True
+== nonl CLI rc 1
+:4:44: error[UnknownReference]: `Nope` is not declared
+:8:13: error[UnknownReference]: `Nope2` is not declared
+:4:7: warning[UnplacedComponent]: component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+:4:7: warning[OrphanComponent]: component `Bad` fulfils no role
+ lsp utf8=False ['4:45-4:49 error UnknownReference `Nope` is not declared', '4:7-4:10 warning OrphanComponent component `Bad` fulfils no role', '4:7-4:10 warning UnplacedComponent component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it', '8:13-8:18 error UnknownReference `Nope2` is not declared']
+  fuzz 2130 requests, bad 0 alive True
+ lsp utf8=True ['4:51-4:55 error UnknownReference `Nope` is not declared', '4:7-4:10 warning OrphanComponent component `Bad` fulfils no role', '4:7-4:10 warning UnplacedComponent component `Bad` is placed in no domain and has no `scope`; shared fault domains are invisible to it', '8:13-8:18 error UnknownReference `Nope2` is not declared']
+  fuzz 2130 requests, bad 0 alive True

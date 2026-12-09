@@ -1,0 +1,58 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Api "api"
+  basic events:            8: Cp, N1, N2, N3, N4, R, ZA, ZB
+  availability (exact):    99.94956%
+  switchover term:         0.04384%
+  avail. with switchover:  99.90572%
+  fully up:                99.94956%
+  slo 99.9% / 30d: met  (expected downtime 40.7 min, budget 43.2 min)
+  outages:                 39.58 per year, mean 12.5 min  (structure 1.17/y x 226.6 min; switchover 38.41/y x 6.0 min)
+  outage objective 4/y:    unmet
+  minimal cut sets (size <= 3): 10
+    {R}
+    {ZB}
+    {Cp, N1}
+    {Cp, N2}
+    {Cp, N3}
+    {Cp, ZA}
+    {N1, N4}
+    {N2, N4}
+    {N3, N4}
+    {N4, ZA}
+  importance (Birnbaum), by I(e) descending:
+    ZB  I(e)  99.99520%  gain   0.04564%  switchover share   0.00000%
+    R   I(e)  99.95413%  gain   0.00456%  switchover share   0.00000%
+    N4  I(e)   0.25341%  gain   0.00018%  switchover share   0.00000%
+    Cp  I(e)   0.25329%  gain   0.00006%  switchover share   0.00000%
+    N1  I(e)   0.09199%  gain   0.00006%  switchover share   0.01385%
+    N2  I(e)   0.09199%  gain   0.00006%  switchover share   0.01385%
+    N3  I(e)   0.09199%  gain   0.00006%  switchover share   0.01386%
+    ZA  I(e)   0.09197%  gain   0.00004%  switchover share   0.00228%
+
+blast radius (one basic event down at a time):
+  Cp: down -; degraded -
+  Dummy: down -; degraded -
+  N1: down -; degraded -
+  N2: down -; degraded -
+  N3: down -; degraded -
+  N4: down -; degraded -
+  R: down Api; degraded -
+  ZA: down -; degraded -
+  ZB: down Api; degraded -
+
+survives(Api, OneNode): met  [up]
+meetsRto(Api, OneNode): met  (recovers at 6m by switchover of Pod1; objective 10m)
+survives(Api, CpDown): met  [up]
+survives(Api, CpAndNode): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/k8s.infra:30:1
+meetsRto(Api, CpAndNode): not decided (RepairUnbounded: Cp; mean recovery 30m from mttr)
+survives(Api, LoseA): met  [up]
+survives(Api, TwoHomes): met  [up]
+exit 1

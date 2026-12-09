@@ -1,0 +1,114 @@
+$ import_old
+[exit 0]
+
+$ import_new
+[exit 0]
+
+$ verify_old
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Orders "orders"
+  basic events:            10: ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+  switchover term:         not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+  minimal cut sets (size <= 3): 12
+    {ApNortheast1}
+    {LbApp}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, ElasticacheReplicationGroupMainNode2}
+    {ApNortheast1a, RdsClusterInstanceMainReader}
+    {ApNortheast1a, TaskC}
+    {ApNortheast1c, ElasticacheReplicationGroupMainNode1}
+    {ApNortheast1c, RdsClusterInstanceMainWriter}
+    {ApNortheast1c, TaskA}
+    {ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2}
+    {RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter}
+    {TaskA, TaskC}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Orders; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down -; degraded -
+  ElasticacheReplicationGroupMainNode1: down -; degraded -
+  ElasticacheReplicationGroupMainNode2: down -; degraded -
+  InternetGatewayIgw: down -; degraded -
+  LbApp: down Orders; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  RdsClusterInstanceMainReader: down -; degraded -
+  RdsClusterInstanceMainWriter: down -; degraded -
+  TaskA: down -; degraded -
+  TaskC: down -; degraded -
+
+survives(Orders, LoseA): met  [up]
+survives(Orders, LoseC): met  [up]
+survives(Orders, LoseR): unmet  [down]
+  asserted at old/intent.infra:12:1
+
+$ verify_new
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+new/generated.infra:23:7: warning[UnplacedComponent]: component `ElasticacheReplicationGroupMainNode1` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+new/generated.infra:24:7: warning[UnplacedComponent]: component `ElasticacheReplicationGroupMainNode2` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+
+service Orders "orders"
+  basic events:            10: ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+  switchover term:         not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+  minimal cut sets (size <= 3): 10
+    {ApNortheast1}
+    {LbApp}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, RdsClusterInstanceMainReader}
+    {ApNortheast1a, TaskC}
+    {ApNortheast1c, RdsClusterInstanceMainWriter}
+    {ApNortheast1c, TaskA}
+    {ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2}
+    {RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter}
+    {TaskA, TaskC}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, ElasticacheReplicationGroupMainNode1, ElasticacheReplicationGroupMainNode2, LbApp, RdsClusterInstanceMainReader, RdsClusterInstanceMainWriter, TaskA, TaskC)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Orders; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down -; degraded -
+  ElasticacheReplicationGroupMainNode1: down -; degraded -
+  ElasticacheReplicationGroupMainNode2: down -; degraded -
+  InternetGatewayIgw: down -; degraded -
+  LbApp: down Orders; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  RdsClusterInstanceMainReader: down -; degraded -
+  RdsClusterInstanceMainWriter: down -; degraded -
+  TaskA: down -; degraded -
+  TaskC: down -; degraded -
+
+survives(Orders, LoseA): met  [up]
+survives(Orders, LoseC): met  [up]
+survives(Orders, LoseR): unmet  [down]
+  asserted at new/intent.infra:12:1
+
+$ drift_oldmodel_newstate
+[exit 1]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+old/generated.infra:22:7: error[DriftMismatch]: `ElasticacheReplicationGroupMain` differs from the state's `aws_elasticache_replication_group.main`: member zones: model [`ap-northeast-1a`, `ap-northeast-1c`], state []; member attaches: model [`aws_subnet.private["a"]`, `aws_subnet.private["c"]`], state []
+
+$ drift_newmodel_newstate
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+new/generated.infra:23:7: warning[UnplacedComponent]: component `ElasticacheReplicationGroupMainNode1` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+new/generated.infra:24:7: warning[UnplacedComponent]: component `ElasticacheReplicationGroupMainNode2` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+
+ok
+
+$ importcheck_old_vs_newstate
+[exit 1]
+error: old/generated.infra is not what the state generates; write it again with `infracle import terraform <state> -o old/generated.infra`

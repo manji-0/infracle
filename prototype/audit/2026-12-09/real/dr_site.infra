@@ -1,0 +1,30 @@
+// Whole-site failover (the runbook moves app AND db together), and a cold standby restored from backups.
+// Site A = app + db. Site B = cold: restored from a cross-region backup (taken every 1h) in 2h.
+// real: region A dies -> down 2h, loss <= 1h.            real: app tier in A dies for good -> same whole-site failover.
+// real: region A dies and the backup bucket is down -> no restore possible -> down.
+// real: region A DESTROYED -> same as dies (the standby never had more than the backup).
+module real.dr_site
+const A: Region = { label: "region a", mtbf: 8760h, mttr: 4h }
+const B: Region = { label: "region b", mtbf: 8760h, mttr: 4h }
+const AppA: Component = { label: "app a", type: "vm", in: A, mtbf: 720h, mttr: 30m, fulfils: AppRoleA }
+const DbA: Component = { label: "db a", type: "rdbms", in: A, mtbf: 4000h, mttr: 1h, fulfils: DbRoleA }
+const AppRoleA: Role = { label: "app in a" }
+const DbRoleA: Role = { label: "db in a" }
+const SiteA: Component = { label: "site a (logical)", in: A, mtbf: 876000h, mttr: 1s, fulfils: primary(Site), requires: [AppRoleA, DbRoleA] }
+const SiteB: Component = { label: "site b, cold (logical)", in: B, mtbf: 876000h, mttr: 1s, fulfils: Site, requires: [Backups] }
+const Bucket: Component = { label: "backup bucket in b", in: B, mtbf: 87600h, mttr: 1h, fulfils: Backups }
+const Backups: Role = { label: "backups readable" }
+const Site: Role = { label: "site", mode: "failover", switchover: 2h, fencing: true, replication: "async", maxLag: 1h }
+const Shop: Service = { label: "shop", slo: 99.5, rto: 2h, rpo: 1h, requires: [Site] }
+const LoseA: Scenario = { label: "region a", fails: [A] }
+const AppGone: Scenario = { label: "app a", fails: [AppA] }
+const LoseAandBucket: Scenario = { label: "region a + bucket", fails: [A, Bucket] }
+const DestroyA: Scenario = { label: "region a destroyed", destroys: [A] }
+const DestroyDbA: Scenario = { label: "db a disk destroyed", destroys: [DbA] }
+survives(Shop, LoseA)
+meetsRto(Shop, LoseA)
+meetsRpo(Shop, LoseA)
+meetsRpo(Shop, AppGone)
+survives(Shop, LoseAandBucket)
+meetsRpo(Shop, DestroyA)
+meetsRpo(Shop, DestroyDbA)

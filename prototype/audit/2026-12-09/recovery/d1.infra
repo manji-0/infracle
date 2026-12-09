@@ -1,0 +1,32 @@
+module audit.d1
+const Az1: Zone = { label: "a", mtbf: 8760h, mttr: 4h }
+const Az2: Zone = { label: "c", mtbf: 8760h, mttr: 4h, maxRepair: 20m }
+const Db1: Component = { label: "db1", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 5m, in: Az1, fulfils: Database }
+const Database: Role = { label: "db", needs: 1, replication: "none" }
+const SnapA: Component = { label: "snap in zone a", type: "s3", in: Az1, estimate: 99.99, backupInterval: 1h, maxRestore: 5m, retention: 7d, backsUp: Database }
+const SnapC: Component = { label: "snap in zone c", type: "s3", in: Az2, estimate: 99.99, backupInterval: 6h, maxRestore: 5m, retention: 7d, backsUp: Database }
+const Kms: Component = { label: "kms", type: "kms", scope: "global", mtbf: 2000h, mttr: 1h, maxRepair: 40m, fulfils: Keys }
+const Keys: Role = { label: "keys", needs: 1 }
+const SnapK: Component = { label: "snap needing kms", type: "s3", scope: "global", estimate: 99.99, backupInterval: 12h, maxRestore: 5m, retention: 7d, backsUp: Database, requires: [Keys] }
+const Svc: Service = { label: "svc", slo: 99.9, rto: 30m, rpo: 1h, requires: [Database] }
+const DestroyA: Scenario = { label: "zone a destroyed", destroys: [Az1] }
+const DestroyDbFailC: Scenario = { label: "db disk lost, zone a intact; zone c down 20m", destroys: [Db1], fails: [Az2] }
+const DestroyDbFailA: Scenario = { label: "db disk lost with zone a down (snapA intact but unreachable)", destroys: [Db1], fails: [Az1, Az2, Kms] }
+const DestroyAC: Scenario = { label: "a and c destroyed, kms down", destroys: [Az1, Az2], fails: [Kms] }
+const Bad: Scenario = { label: "corruption", corrupts: [Database], maxDetection: 1h }
+const BadAndA: Scenario = { label: "corruption with zone a destroyed", corrupts: [Database], maxDetection: 1h, destroys: [Az1] }
+const BadFailKms: Scenario = { label: "corruption, a,c destroyed, kms down", corrupts: [Database], maxDetection: 0s, destroys: [Az1, Az2], fails: [Kms] }
+meetsRto(Svc, DestroyA)
+meetsRpo(Svc, DestroyA)
+meetsRto(Svc, DestroyDbFailC)
+meetsRpo(Svc, DestroyDbFailC)
+meetsRto(Svc, DestroyDbFailA)
+meetsRpo(Svc, DestroyDbFailA)
+meetsRto(Svc, DestroyAC)
+meetsRpo(Svc, DestroyAC)
+meetsRto(Svc, Bad)
+meetsRpo(Svc, Bad)
+meetsRto(Svc, BadAndA)
+meetsRpo(Svc, BadAndA)
+meetsRto(Svc, BadFailKms)
+meetsRpo(Svc, BadFailKms)

@@ -1,0 +1,16 @@
+estimate       {'met': 2, 'notDecided': 1, 'unmet': 4}
+{basis:sla}    {'met': 2, 'notDecided': 3, 'unmet': 2} 6
+arg 'sla'                        -> {'met': 2, 'notDecided': 1, 'unmet': 4} ; PerfectSla shown: False
+arg {'Basis': 'sla'}             -> {'met': 2, 'notDecided': 1, 'unmet': 4} ; PerfectSla shown: False
+arg {'basis': 'SLA'}             -> {'code': -32803, 'message': 'no basis "SLA": estimate or sla'} ; PerfectSla shown: False
+arg ['sla']                      -> {'met': 2, 'notDecided': 1, 'unmet': 4} ; PerfectSla shown: False
+arg {'basis': None}              -> {'code': -32803, 'message': 'no basis null: estimate or sla'} ; PerfectSla shown: False
+arg 5                            -> {'met': 2, 'notDecided': 1, 'unmet': 4} ; PerfectSla shown: False
+arg None                         -> {'met': 2, 'notDecided': 1, 'unmet': 4} ; PerfectSla shown: False
+arg {'basis': 'sla', 'maxCut': 1} -> {'met': 2, 'notDecided': 3, 'unmet': 2} ; PerfectSla shown: True
+extra third arg {'met': 2, 'notDecided': 1, 'unmet': 4}
+no arguments   {'code': -32803, 'message': 'infracle.verify takes the URI of a document'}
+non-file uri   {'code': -32803, 'message': 'infracle.verify takes the URI of a document'}
+not open       {'code': -32803, 'message': '/Users/manji0/src/infracle/samples/failover/failover.infra is not open'}
+other command  {'code': -32601, 'message': 'no handler for x'}
+unsaved slo 90 {'met': 3, 'notDecided': 1, 'unmet': 3} []

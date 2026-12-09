@@ -1,0 +1,154 @@
+ aws Ec2Instance Component bare check 0 [] | sla 0 99.50000% exp 99.50000% | est 2 not decided (no figure for C, R, Z1)
+ aws Ec2Instance Component est check 0 [] | sla 0 99.50000% exp 99.50000% | est 0 99.88002%
+ aws Ec2MultiAz Role bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ aws Ec2MultiAz Role est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.98988%
+ aws ElbSingleAz Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C, R, Z1)
+ aws ElbSingleAz Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.88002%
+ aws ElbMultiAz Role bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ aws ElbMultiAz Role est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.98988%
+ aws Route53HostedZone Component bare check 0 [] | sla 0 100.00000% exp 100.00000% | est 2 not decided (no figure for C)
+ aws Route53HostedZone Component est check 0 [] | sla 0 100.00000% exp 100.00000% | est 0 99.90000%
+ aws RdsSingleAz Component bare check 0 [] | sla 0 99.50000% exp 99.50000% | est 2 not decided (no figure for C, R, Z1)
+ aws RdsSingleAz Component est check 0 [] | sla 0 99.50000% exp 99.50000% | est 0 99.88002%
+ aws RdsMultiAz Role bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ aws RdsMultiAz Role est check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 99.98988%
+ aws AuroraSingleAz Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C, R, Z1)
+ aws AuroraSingleAz Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.88002%
+ aws AuroraMultiAz Role bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ aws AuroraMultiAz Role est check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 99.98988%
+ aws DynamoDb Component bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for C, R)
+ aws DynamoDb Component est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.89001%
+ aws DynamoDbGlobalTables Role bare check 0 [] | sla 0 99.99900% exp 99.99900% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ aws DynamoDbGlobalTables Role est check 0 [] | sla 0 99.99900% exp 99.99900% | est 0 99.98988%
+ aws ElastiCacheServerless Component bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for C, R)
+ aws ElastiCacheServerless Component est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.89001%
+ aws ElastiCacheMultiAz Role bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ aws ElastiCacheMultiAz Role est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.98988%
+ aws ElastiCacheCrossAz Role bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ aws ElastiCacheCrossAz Role est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.98988%
+ aws ElastiCacheSingleAz Component bare check 0 [] | sla 0 99.50000% exp 99.50000% | est 2 not decided (no figure for C, R, Z1)
+ aws ElastiCacheSingleAz Component est check 0 [] | sla 0 99.50000% exp 99.50000% | est 0 99.88002%
+ aws S3Standard Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C, R)
+ aws S3Standard Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.89001%
+ aws S3ExpressOneZone Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C, R, Z1)
+ aws S3ExpressOneZone Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.88002%
+ aws S3StandardIa Component bare check 0 [] | sla 0 99.00000% exp 99.00000% | est 2 not decided (no figure for C, R)
+ aws S3StandardIa Component est check 0 [] | sla 0 99.00000% exp 99.00000% | est 0 99.89001%
+ aws S3OneZoneIa Component bare check 0 [] | sla 0 99.00000% exp 99.00000% | est 2 not decided (no figure for C, R, Z1)
+ aws S3OneZoneIa Component est check 0 [] | sla 0 99.00000% exp 99.00000% | est 0 99.88002%
+ aws Lambda Component bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for C, R)
+ aws Lambda Component est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.89001%
+ aws EcsTask Component bare check 0 [] | sla 0 99.50000% exp 99.50000% | est 2 not decided (no figure for C, R, Z1)
+ aws EcsTask Component est check 0 [] | sla 0 99.50000% exp 99.50000% | est 0 99.88002%
+ aws EcsMultiAz Role bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ aws EcsMultiAz Role est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.98988%
+ aws EksControlPlane Component bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for C, R)
+ aws EksControlPlane Component est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.89001%
+ aws EksProvisionedControlPlane Component bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for C, R)
+ aws EksProvisionedControlPlane Component est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.89001%
+ aws NatGateway Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C)
+ aws NatGateway Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.90000%
+ aws CloudFront Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C)
+ aws CloudFront Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.90000%
+ aws ApiGateway Component bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for C, R)
+ aws ApiGateway Component est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.89001%
+ aws Sqs Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C, R)
+ aws Sqs Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.89001%
+ aws Sns Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C, R)
+ aws Sns Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.89001%
+ aws Vpc Network bare check 0 [] | sla 2 not decided (no figure for R) exp ND | est 2 not decided (no figure for R)
+ aws Vpc Network est check 0 [] | sla 2 not decided (no figure for R) exp ND | est 0 99.99000%
+ aws Subnet Network bare check 0 [] | sla 2 not decided (no figure for R, Z1) exp ND | est 2 not decided (no figure for R, Z1)
+ aws Subnet Network est check 0 [] | sla 2 not decided (no figure for R, Z1) exp ND | est 0 99.98000%
+ aws InternetGateway Component bare check 0 [] | sla 2 not decided (no figure for C, R) exp ND | est 2 not decided (no figure for C, R)
+ aws InternetGateway Component est check 0 [] | sla 2 not decided (no figure for C, R) exp ND | est 0 99.89001%
+ aws TransitGateway Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C, R)
+ aws TransitGateway Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.89001%
+ aws TransitGatewayMultiAz Component bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for C, R)
+ aws TransitGatewayMultiAz Component est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.89001%
+ aws SiteToSiteVpn Link bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for L, R)
+ aws SiteToSiteVpn Link est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.89001%
+ aws DirectConnect Link bare check 0 [] | sla 0 95.00000% exp 95.00000% | est 2 not decided (no figure for L)
+ aws DirectConnect Link est check 0 [] | sla 0 95.00000% exp 95.00000% | est 0 99.90000%
+ gcp GceInstance Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C, R, Z1)
+ gcp GceInstance Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.88002%
+ gcp GceMemoryOptimizedInstance Component bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for C, R, Z1)
+ gcp GceMemoryOptimizedInstance Component est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.88002%
+ gcp GceMultiZone Role bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp GceMultiZone Role est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.98988%
+ gcp GceMultiZoneStandardTier Role bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp GceMultiZoneStandardTier Role est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.98988%
+ gcp CloudLoadBalancing Component bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for C)
+ gcp CloudLoadBalancing Component est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.90000%
+ gcp CloudLoadBalancingStandardTier Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C)
+ gcp CloudLoadBalancingStandardTier Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.90000%
+ gcp CloudDns Component bare check 0 [] | sla 0 100.00000% exp 100.00000% | est 2 not decided (no figure for C)
+ gcp CloudDns Component est check 0 [] | sla 0 100.00000% exp 100.00000% | est 0 99.90000%
+ gcp CloudSqlEnterprisePlusHa Role bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp CloudSqlEnterprisePlusHa Role est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.98988%
+ gcp CloudSqlEnterpriseHa Role bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp CloudSqlEnterpriseHa Role est check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 99.98988%
+ gcp SpannerRegional Component bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for C, R)
+ gcp SpannerRegional Component est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.89001%
+ gcp SpannerDualRegion Role bare check 0 [] | sla 0 99.99900% exp 99.99900% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp SpannerDualRegion Role est check 0 [] | sla 0 99.99900% exp 99.99900% | est 0 99.98988%
+ gcp SpannerMultiRegion Role bare check 0 [] | sla 0 99.99900% exp 99.99900% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp SpannerMultiRegion Role est check 0 [] | sla 0 99.99900% exp 99.99900% | est 0 99.98988%
+ gcp GcsStandardMultiRegion Component bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for C)
+ gcp GcsStandardMultiRegion Component est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.90000%
+ gcp GcsStandardRegional Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C, R)
+ gcp GcsStandardRegional Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.89001%
+ gcp GcsColdMultiRegion Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C)
+ gcp GcsColdMultiRegion Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.90000%
+ gcp GcsRapidZonal Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C, R, Z1)
+ gcp GcsRapidZonal Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.88002%
+ gcp GcsColdRegional Component bare check 0 [] | sla 0 99.00000% exp 99.00000% | est 2 not decided (no figure for C, R)
+ gcp GcsColdRegional Component est check 0 [] | sla 0 99.00000% exp 99.00000% | est 0 99.89001%
+ gcp GkeZonalControlPlane Component bare check 0 [] | sla 0 99.50000% exp 99.50000% | est 2 not decided (no figure for C, R, Z1)
+ gcp GkeZonalControlPlane Component est check 0 [] | sla 0 99.50000% exp 99.50000% | est 0 99.88002%
+ gcp GkeRegionalControlPlane Role bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp GkeRegionalControlPlane Role est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.98988%
+ gcp GkeAutopilotControlPlane Role bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp GkeAutopilotControlPlane Role est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.98988%
+ gcp GkeAutopilotPodsMultiZone Role bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp GkeAutopilotPodsMultiZone Role est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.98988%
+ gcp CloudRun Component bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for C, R)
+ gcp CloudRun Component est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.89001%
+ gcp CloudRunGpuZonalRedundancy Component bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for C, R)
+ gcp CloudRunGpuZonalRedundancy Component est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.89001%
+ gcp CloudRunGpu Component bare check 0 [] | sla 0 99.50000% exp 99.50000% | est 2 not decided (no figure for C)
+ gcp CloudRunGpu Component est check 0 [] | sla 0 99.50000% exp 99.50000% | est 0 99.90000%
+ gcp CloudFunctions Component bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for C, R)
+ gcp CloudFunctions Component est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.89001%
+ gcp MemorystoreClusterMultiZone Role bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp MemorystoreClusterMultiZone Role est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.98988%
+ gcp MemorystoreClusterSingleZone Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C, R, Z1)
+ gcp MemorystoreClusterSingleZone Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.88002%
+ gcp MemorystoreRedisStandard Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C)
+ gcp MemorystoreRedisStandard Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.90000%
+ gcp MemorystoreRedisStandardHa Role bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp MemorystoreRedisStandardHa Role est check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 99.98988%
+ gcp MemorystoreMemcached Role bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp MemorystoreMemcached Role est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.98988%
+ gcp FirestoreRegional Component bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for C, R)
+ gcp FirestoreRegional Component est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.89001%
+ gcp FirestoreMultiRegion Role bare check 0 [] | sla 0 99.99900% exp 99.99900% | est 2 not decided (no figure for A, Bc, R, Z1, Z2)
+ gcp FirestoreMultiRegion Role est check 0 [] | sla 0 99.99900% exp 99.99900% | est 0 99.98988%
+ gcp PubSub Component bare check 0 [] | sla 0 99.95000% exp 99.95000% | est 2 not decided (no figure for C)
+ gcp PubSub Component est check 0 [] | sla 0 99.95000% exp 99.95000% | est 0 99.90000%
+ gcp CloudNat Component bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for C, R)
+ gcp CloudNat Component est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.89001%
+XX gcp VpcNetwork Network bare check 0 [] | sla 0 100.00000% exp ND | est 0 100.00000%
+XX gcp VpcNetwork Network est check 0 [] | sla 0 100.00000% exp ND | est 0 100.00000%
+ gcp Subnetwork Network bare check 0 [] | sla 2 not decided (no figure for R) exp ND | est 2 not decided (no figure for R)
+ gcp Subnetwork Network est check 0 [] | sla 2 not decided (no figure for R) exp ND | est 0 99.99000%
+ gcp HaVpn Link bare check 0 [] | sla 0 99.99000% exp 99.99000% | est 2 not decided (no figure for L, R)
+ gcp HaVpn Link est check 0 [] | sla 0 99.99000% exp 99.99000% | est 0 99.89001%
+ gcp ClassicVpn Link bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for L, R)
+ gcp ClassicVpn Link est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.89001%
+ cloudflare BusinessProxy Component bare check 0 [] | sla 0 100.00000% exp 100.00000% | est 2 not decided (no figure for C)
+ cloudflare BusinessProxy Component est check 0 [] | sla 0 100.00000% exp 100.00000% | est 0 99.90000%
+ cloudflare EnterpriseProxy Component bare check 0 [] | sla 0 100.00000% exp 100.00000% | est 2 not decided (no figure for C)
+ cloudflare EnterpriseProxy Component est check 0 [] | sla 0 100.00000% exp 100.00000% | est 0 99.90000%
+ cloudflare R2 Component bare check 0 [] | sla 0 99.90000% exp 99.90000% | est 2 not decided (no figure for C)
+ cloudflare R2 Component est check 0 [] | sla 0 99.90000% exp 99.90000% | est 0 99.90000%

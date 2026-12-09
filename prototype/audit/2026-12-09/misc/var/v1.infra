@@ -1,0 +1,7 @@
+module m.v1
+extends "./base.infra"
+override A1 { estimate: 50 }
+override App { needs: 2 }
+delete tolerates(S,1)
+delete survives ( S , // x
+ LoseZ1 )

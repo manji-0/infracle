@@ -1,0 +1,114 @@
+$ infracle import terraform base.state.json -o old/generated.infra
+[exit 0]
+
+$ infracle import terraform mut.state.json -o new/generated.infra
+[exit 0]
+
+$ infracle verify old/intent.infra
+[exit 2]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+old/intent.infra:3:7: warning[VacuousScenario]: scenario `LoseA` fails nothing any service depends on
+old/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+service Batch "batch"
+  basic events:            4: ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb)
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1c}
+    {InstanceBatch}
+    {LbNlb}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb)
+
+links
+  VpnConnectionOnprem  aws_vpn_connection.onprem  not decided (no figure for ApNortheast1, VpnConnectionOnprem)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Batch; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down Batch; degraded -
+  DbInstanceOrdersPrimary: down -; degraded -
+  DbInstanceOrdersStandby: down -; degraded -
+  External198_51_100_0_24: down -; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppC: down -; degraded -
+  InstanceBastion: down -; degraded -
+  InstanceBatch: down Batch; degraded -
+  InstanceMetrics: down -; degraded -
+  InstanceReports: down -; degraded -
+  InternetGatewayIgw: down -; degraded -
+  LbAlb: down -; degraded -
+  LbNlb: down Batch; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  VpnConnectionOnprem: down -; degraded -
+
+survives(Batch, LoseA): met  [up]
+
+$ infracle verify new/intent.infra
+[exit 2]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+new/intent.infra:3:7: warning[VacuousScenario]: scenario `LoseA` fails nothing any service depends on
+new/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+service Batch "batch"
+  basic events:            4: ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb)
+  switchover term:         0.00000%
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb)
+  minimal cut sets (size <= 3): 4
+    {ApNortheast1}
+    {ApNortheast1c}
+    {InstanceBatch}
+    {LbNlb}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1c, InstanceBatch, LbNlb)
+
+links
+  VpnConnectionOnprem  aws_vpn_connection.onprem  not decided (no figure for ApNortheast1, VpnConnectionOnprem)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Batch; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down Batch; degraded -
+  DbInstanceOrdersPrimary: down -; degraded -
+  DbInstanceOrdersStandby: down -; degraded -
+  External198_51_100_0_24: down -; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppC: down -; degraded -
+  InstanceBastion: down -; degraded -
+  InstanceBatch: down Batch; degraded -
+  InstanceMetrics: down -; degraded -
+  InstanceReports: down -; degraded -
+  InternetGatewayIgw: down -; degraded -
+  LbAlb: down -; degraded -
+  LbNlb: down Batch; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  VpnConnectionOnprem: down -; degraded -
+
+survives(Batch, LoseA): met  [up]
+
+$ infracle drift old/intent.infra mut.state.json
+[exit 1]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+old/intent.infra:3:7: warning[VacuousScenario]: scenario `LoseA` fails nothing any service depends on
+old/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+old/generated.infra:30:7: error[DriftMismatch]: `LbNlb` differs from the state's `aws_lb.nlb`: attaches: model [`aws_subnet.public["a"]`, `aws_subnet.public["c"]`], state [`aws_subnet.public["a"]`]
+
+$ infracle drift new/intent.infra mut.state.json
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+new/intent.infra:3:7: warning[VacuousScenario]: scenario `LoseA` fails nothing any service depends on
+new/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+ok
+
+$ infracle import terraform mut.state.json -o old/generated.infra --check
+[exit 1]
+error: old/generated.infra is not what the state generates; write it again with `infracle import terraform <state> -o old/generated.infra`

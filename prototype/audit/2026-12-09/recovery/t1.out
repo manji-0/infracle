@@ -1,0 +1,60 @@
+$ infracle check t1.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify t1.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order; properties by exhaustive search (state cap 1000000, faults 1 unless a property sets its own)
+
+service Svc "svc"
+  basic events:            3: Db1, Db2, Db3
+  availability (exact):    100.00000%
+  switchover term:         0.00083%
+  avail. with switchover:  99.99917%
+  fully up:                100.00000%
+  slo 99.9% / 30d: met  (expected downtime 0.4 min, budget 43.2 min)
+  outages:                 4.38 per year, mean 1.0 min  (structure 0.00/y x 20.0 min; switchover 4.38/y x 1.0 min)
+  minimal cut sets (size <= 3): 1
+    {Db1, Db2, Db3}
+  importance (Birnbaum), by I(e) descending:
+    Db1  I(e)   0.00002%  gain   0.00000%  switchover share   0.00083%
+    Db2  I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+    Db3  I(e)   0.00002%  gain   0.00000%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+  Db3: down -; degraded -
+
+property One: met  [327 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t1.infra:7:7
+  singleActive(Database).faults(3)  "one writer"
+property OneP: met  [92 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t1.infra:8:7
+  singleActive(Database).over("partition").faults(3)  "one writer on partitions"
+property H1: met  [17 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t1.infra:9:7
+  recovers(Svc).faults(1)  "heals 1"
+property H2: met  [105 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t1.infra:10:7
+  recovers(Svc).faults(2)  "heals 2"
+property H3: unmet  [327 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t1.infra:11:7
+  recovers(Svc).faults(3)  "heals 3"
+  counterexample, a weakly fair behavior where Svc never comes back up:
+    1. Fail(Db1)
+       --- down from here on
+    2. Fail(Db2)
+    3. Fail(Db3)
+    4. Detect(Database)
+       --- stops: no weakly fair action is enabled
+property HP: unmet  [92 states]
+  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/t1.infra:12:7
+  recovers(Svc).over("partition").faults(3)  "heals partitions"
+  counterexample, a weakly fair behavior where Svc never comes back up:
+    1. Fail(Isolate:Db1)
+    2. Detect(Database)
+       --- down from here on
+    3. Fail(Isolate:Db2)
+    4. Fail(Isolate:Db3)
+       --- stops: no weakly fair action is enabled
+exit=1

@@ -1,0 +1,16 @@
+const A: Component = { label: "a", scope: "global", fulfils: W }
+const B: Component = { label: "b", scope: "global", fulfils: W }
+const C: Component = { label: "c", scope: "global", fulfils: W }
+const W: Role = { label: "w", needs: 1 }
+const P1: Property = { label: "p1", holds: always(up(A) or up(B) and up(C)).faults(1) }
+const P2: Property = { label: "p2", holds: always(up(B) and up(C) or up(A)).faults(1) }
+const P3: Property = { label: "p3", holds: always(not up(A) or up(B)).faults(1) }
+const P4: Property = { label: "p4", holds: always(not (up(A) or up(B)) or up(A)).faults(1) }
+const P5: Property = { label: "p5", holds: always(not not up(A) or not down(A)) }
+const P6: Property = { label: "p6", holds: always(up(A) or
+   // comment
+   up(B))
+   .faults(2) }
+const not: Component = { label: "c", scope: "global", fulfils: W }
+const P7: Property = { label: "p7", holds: always(not up(not) or up(and)) }
+const and: Component = { label: "c", scope: "global", fulfils: W }

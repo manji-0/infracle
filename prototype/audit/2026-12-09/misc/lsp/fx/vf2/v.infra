@@ -1,0 +1,5 @@
+module t.v
+extends "./base.infra"
+override const Web: Role = { label: "web2", needs: 2 }
+override D1 { mttr: 2h }
+const X: Component = { label: "x", mtbf: 1h, mttr: 1h, in: Az1, fulfils: Web, requires: [Db] }

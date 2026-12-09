@@ -1,0 +1,15 @@
+$ infracle cuts 17-hop-requires.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+flow F "f"
+  minimal cut sets (size <= 3): 3
+    {LicSrv}
+    {Proxy}
+    {Z}
+exit=0
+$ infracle avail 17-hop-requires.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+flows
+  F  f  98.80210%
+exit=0

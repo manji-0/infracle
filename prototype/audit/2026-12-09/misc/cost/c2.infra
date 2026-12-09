@@ -1,0 +1,9 @@
+const N1: Network = { label: "n1", monthlyCost: 10 }
+const N2: Network = { label: "n2", estimate: 99, monthlyCost: 0.004 }
+const N3: Network = { label: "n3" }
+const L: Link = { label: "l", between: [N1, N2], estimate: 99 }
+const V: Component = { label: "v", scope: "global", fulfils: W, attaches: [N1] }
+const X: Component = { label: "x", scope: "global", fulfils: W, attaches: [N2], estimate: 99, monthlyCost: 0.004 }
+const W: Role = { label: "w", needs: 1 }
+const S: Service = { label: "s", requires: [W] }
+const T: Service = { label: "t", requires: [W], downtimeCost: 10 }

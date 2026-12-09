@@ -1,0 +1,16 @@
+const Z1: Zone = { label: "Z1" }
+const N3: Network = { label: "N3", partOf: N2 }
+const N1: Network = { label: "N1", partOf: N0, routes: { N2: [H2] } }
+const H0: Component = { label: "H0", estimate: 99.9, type: "gw", in: Z0, attaches: [N6] }
+const H2: Component = { label: "H2", estimate: 99.9, type: "gw", in: Z1, attaches: [N1, N5] }
+const N0: Network = { label: "N0", routes: { N2: [H2], default: [H0] } }
+const N2: Network = { label: "N2", in: Z1, partOf: N0, routes: { N6: [H0] } }
+const N5: Network = { label: "N5", estimate: 99.9, partOf: N3, routes: { N6: [H2], N4: [L0], N1: [H0] } }
+const Z0: Zone = { label: "Z0" }
+const H1: Component = { label: "H1", estimate: 99.9, type: "gw", in: Z0, attaches: [N2, N5] }
+const E1: Component = { label: "E1", estimate: 99.9, type: "vm", attaches: [N4, N1] }
+const N4: Network = { label: "N4", estimate: 99.9, in: Z0, partOf: N1, routes: { N3: [H1] } }
+const F: Flow = { label: "F", from: E0, to: E1 }
+const N6: Network = { label: "N6", estimate: 99.9, partOf: N5, routes: { default: [H2], N4: [H2], N1: [L0] } }
+const L0: Link = { label: "L0", estimate: 99.9, in: Z1, between: [N5, N2] }
+const E0: Component = { label: "E0", estimate: 99.9, type: "vm", attaches: [N5, N1] }

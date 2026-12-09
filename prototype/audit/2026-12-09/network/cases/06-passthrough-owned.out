@@ -1,0 +1,8 @@
+$ infracle compromise 06-passthrough-owned.infra
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+06-passthrough-owned.infra:13:7: warning[Unguarded]: `P` has no `guardedBy`: anyone the routes carry can connect to it
+
+resistsCompromise(T, 1) from Internet: unmet
+  minimal compromise sets (size <= 3): 1
+    {P}
+exit=1

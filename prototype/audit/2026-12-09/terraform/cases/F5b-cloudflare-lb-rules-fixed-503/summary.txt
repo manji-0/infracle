@@ -1,0 +1,4 @@
+# F5b-cloudflare-lb-rules-fixed-503
+  before change      verify exit 2: survives(Www, LoseAlb): met  [up]
+  after regeneration verify exit 2: survives(Www, LoseAlb): met  [up]
+  after regeneration import --check exit 0; drift exit 0: ok

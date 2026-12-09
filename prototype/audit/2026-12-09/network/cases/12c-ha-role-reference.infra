@@ -1,0 +1,5 @@
+const R: Region = { label: "r", estimate: 99.99 }
+const FwPair: Role = { label: "active/standby firewall pair", needs: 1, mode: "failover", switchover: 2m }
+const FwA: Component = { label: "fw a (active)", mtbf: 1000h, mttr: 4h, in: R, fulfils: primary(FwPair) }
+const FwB: Component = { label: "fw b (standby)", mtbf: 1000h, mttr: 4h, in: R, fulfils: [FwPair] }
+const S: Service = { label: "s", slo: 99.9, window: 30d, requires: [FwPair] }

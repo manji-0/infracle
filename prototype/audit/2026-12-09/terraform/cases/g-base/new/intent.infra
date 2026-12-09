@@ -1,0 +1,14 @@
+extends "./generated.infra"
+
+const BatchA: Component = { label: "batch", type: "vm", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [RegionBackendServiceBatch] }
+const Shop: Service = { label: "shop", slo: 99.9, requires: [GlobalForwardingRuleAppEntry] }
+const Db: Service = { label: "db", slo: 99.9, requires: [SqlDatabaseInstanceOrders] }
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external", attaches: [Internet] }
+const PayA: Flow = { label: "pay", from: InstanceAppA, to: PayGw }
+const LoseA: Scenario = { label: "a", fails: [AsiaNortheast1A] }
+const LoseB: Scenario = { label: "b", fails: [AsiaNortheast1B] }
+const LoseR: Scenario = { label: "region", fails: [AsiaNortheast1] }
+survives(Shop, LoseA)
+survives(Shop, LoseB)
+survives(Db, LoseA)
+survives(Db, LoseR)

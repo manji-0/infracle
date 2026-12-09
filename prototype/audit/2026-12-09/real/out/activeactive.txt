@@ -1,0 +1,42 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Web "web"
+  basic events:            5: A, B, Dns, StackA, StackB
+  availability (exact):    99.98849%
+  switchover term:         0.00000%
+  avail. with switchover:  99.98849%
+  fully up:                99.79751%
+  slo 99.99% / 30d: unmet  (expected downtime 5.0 min, budget 4.3 min)
+  outages:                 0.51 per year, mean 118.5 min  (structure 0.51/y x 118.5 min; switchover 0.00/y)
+  outage objective 1/y:    met
+  minimal cut sets (size <= 3): 5
+    {Dns}
+    {A, B}
+    {A, StackB}
+    {B, StackA}
+    {StackA, StackB}
+  importance (Birnbaum), by I(e) descending:
+    Dns     I(e)  99.99991%  gain   0.01141%  switchover share   0.00000%
+    StackA  I(e)   0.09554%  gain   0.00005%  switchover share   0.00000%
+    StackB  I(e)   0.09554%  gain   0.00005%  switchover share   0.00000%
+    A       I(e)   0.09553%  gain   0.00004%  switchover share   0.00000%
+    B       I(e)   0.09553%  gain   0.00004%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  A: down -; degraded Web
+  B: down -; degraded Web
+  Dns: down Web; degraded -
+  StackA: down -; degraded Web
+  StackB: down -; degraded Web
+
+survives(Web, LoseA): met  [degraded]
+meetsRto(Web, LoseA): met  (recovers at 0s; objective 60s)
+meetsRto(Web, LoseB): met  (recovers at 0s; objective 60s)
+tolerates(Web, 1).over("region"): met
+exit 1

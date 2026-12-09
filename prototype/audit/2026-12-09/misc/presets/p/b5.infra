@@ -1,0 +1,9 @@
+module t
+import { RdsMultiAz } from "aws"
+const R: Region = { label: "r", estimate: 99.99 }
+const Z1: Zone = { label: "z1", in: R, estimate: 99.99 }
+const Z2: Zone = { label: "z2", in: R, estimate: 99.99 }
+const A: Component = { label: "a", type: "rdbms", in: Z1, fulfils: T }
+const Bb: Component = { label: "b", type: "rdbms", in: Z2, fulfils: T }
+const T: RdsMultiAz = { label: "t", needs: 1 }
+const S: Service = { label: "s", slo: 99, window: 30d, requires: [T] }

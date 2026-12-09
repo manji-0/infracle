@@ -1,0 +1,5 @@
+module t.svc
+const Svc: Service = { label: "svc", slo: 99.9, requires: [Web] }
+const Lose: Scenario = { label: "lose", fails: [ZoneA, A2] }
+survives(Svc, Lose)
+tolerates(Svc, 1).over("zone")

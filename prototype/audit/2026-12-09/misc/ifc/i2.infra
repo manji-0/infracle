@@ -1,0 +1,10 @@
+interface P extends Component { type: "a" | "b"   in: Zone  mtbf: Duration }
+interface C1 extends P { type: "a" | "c" }
+interface C2 extends P { type = "z" }
+interface C3 extends P { in: Domain }
+interface C4 extends P { in: Region }
+interface C5 extends P { mtbf = 5h }
+interface C6 extends P { mtbf: string }
+interface C7 extends P { type: "a" }
+interface C8 extends C7 { type: "b" }
+interface C9 extends C7 { type: "a" | "b" }

@@ -1,0 +1,4 @@
+// variant: the other way to write the control-plane dependency. real: see k8s.infra.
+// real: control plane down alone -> up.
+extends "./k8s.infra"
+override PodSlots { requires: [ControlPlane] }

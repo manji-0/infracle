@@ -1,0 +1,9 @@
+extends "./generated.infra"
+const Workers: Role = { label: "workers", needs: 1 }
+override InstanceAppA { fulfils: [LbTargetGroupApp, Workers] }
+
+const Shop: Service = { label: "shop", slo: 99.9, requires: [LbAlbEntry, DbInstanceOrders] }
+const LoseA: Scenario = { label: "1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "1c", fails: [ApNortheast1c] }
+survives(Shop, LoseA)
+survives(Shop, LoseC)

@@ -1,0 +1,14 @@
+a1 sync, FailPDestroyS (Db1 stops 2h with data; Db2 disk lost, back empty at 5m)
+  tool pair (recovery 6m, loss 0m) achievable: False
+    achievable: recovery 36m, loss 1440m  (restore Snap onto Db2)
+    achievable: recovery 120m, loss 0m  (serve from Db1)
+b1 none, FailP (Db1 stops 2h with data; Db2 untouched, holds no data)
+  tool pair (recovery 1m, loss 0m) achievable: False
+    achievable: recovery 31m, loss 1440m  (restore Snap onto Db2)
+    achievable: recovery 120m, loss 0m  (serve from Db1)
+b3 async 3 members (Db1,Db2 lost, back at 5m; Db3 stops 3h with data, maxLag 5s)
+  tool pair (recovery 5m, loss 0.08333333333333333m) achievable: False
+    achievable: recovery 181m, loss 0.08333333333333333m  (serve from Db3)
+b2 none single (Db1 lost, back at 10m; restore 10m)
+  tool pair (recovery 10m, loss 60m) achievable: False
+    achievable: recovery 20m, loss 60m  (restore Snap onto Db1)

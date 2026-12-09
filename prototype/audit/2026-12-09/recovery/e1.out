@@ -1,0 +1,56 @@
+$ infracle check e1.infra
+bounds: static checks only; no numeric bound applies
+
+ok
+$ infracle verify e1.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Svc "svc"
+  basic events:            2: Db1, Db2
+  availability (exact):    99.99998%
+  switchover term:         0.00083%
+  avail. with switchover:  99.99914%
+  fully up:                99.99998%
+  slo 99.9% / 30d: met  (expected downtime 0.4 min, budget 43.2 min)
+  outages:                 4.38 per year, mean 1.0 min  (structure 0.00/y x 30.0 min; switchover 4.38/y x 1.0 min)
+  minimal cut sets (size <= 3): 1
+    {Db1, Db2}
+  importance (Birnbaum), by I(e) descending:
+    Db1  I(e)   0.04998%  gain   0.00002%  switchover share   0.00083%
+    Db2  I(e)   0.04998%  gain   0.00002%  switchover share   0.00000%
+
+service Zero "zero"
+  basic events:            2: Db1, Db2
+  availability (exact):    99.99998%
+  switchover term:         0.00083%
+  avail. with switchover:  99.99914%
+  fully up:                99.99998%
+  slo 99.9% / 30d: met  (expected downtime 0.4 min, budget 43.2 min)
+  outages:                 4.38 per year, mean 1.0 min  (structure 0.00/y x 30.0 min; switchover 4.38/y x 1.0 min)
+  minimal cut sets (size <= 3): 1
+    {Db1, Db2}
+  importance (Birnbaum), by I(e) descending:
+    Db1  I(e)   0.04998%  gain   0.00002%  switchover share   0.00083%
+    Db2  I(e)   0.04998%  gain   0.00002%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+  Snap: down -; degraded -
+
+meetsRto(Svc, Both): met  (recovers at 15m by repair of Db1 via Database; objective 15m)
+meetsRpo(Svc, Both): met  (loss 5m: Database fails over to Db2, replication async, maxLag 5m; objective 5m)
+meetsRto(Svc, P): met  (recovers at 60s by switchover of Database; objective 15m)
+meetsRpo(Svc, P): met  (loss 5m: Database fails over to Db2, replication async, maxLag 5m; objective 5m)
+meetsRto(Zero, P): unmet  (recovers at 60s by switchover of Database; objective 0s)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/e1.infra:17:1
+meetsRto(Svc, All): met  (recovers at 15m by repair of Db1 via Database; objective 15m)
+meetsRpo(Svc, All): met  (loss 0s: Database restores from Snap, backupInterval 0s; objective 5m)
+meetsRpo(Zero, All): met  (loss 0s: Database restores from Snap, backupInterval 0s; objective 0s)
+meetsRto(Zero, Bad0): met  (recovers at 0s; objective 0s)
+meetsRpo(Zero, Bad0): met  (loss 0s: Database rolls back to Snap, backupInterval 0s + maxDetection 0s; objective 0s)
+meetsRpo(Zero, Bad1): unmet  (loss unbounded: Database corrupted and no backup outlives detection; objective 0s)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/e1.infra:23:1
+meetsRto(Zero, Bad1): unmet  (recovers at never via Database; objective 0s)
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/recovery/e1.infra:24:1
+exit=1

@@ -1,0 +1,4 @@
+extends "./w1.infra"
+delete tolerates(S, 1)
+override Z9 { label: "x" }
+delete tolerates(S, 1).over( "zone" )

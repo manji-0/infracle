@@ -1,0 +1,17 @@
+$ infracle paths 10-edge-to-edge.infra
+bounds: simple paths from the route tables, at most 1024 per flow; no figure is read
+
+F  office -> saas through the cloud NAT
+  OnPrem -> Dx -> PrivateA -> NatA -> PublicA -> Igw -> Internet
+exit=0
+$ infracle cuts 10-edge-to-edge.infra
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+flow F "office -> saas through the cloud NAT"
+  minimal cut sets (size <= 3): 5
+    {Dx}
+    {Igw}
+    {Internet}
+    {NatA}
+    {R}
+exit=0

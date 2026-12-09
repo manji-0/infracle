@@ -1,0 +1,109 @@
+$ infracle import terraform base.state.json -o old/generated.infra
+[exit 0]
+
+$ infracle import terraform mut.state.json -o new/generated.infra
+[exit 0]
+
+$ infracle verify old/intent.infra
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Db "db"
+  basic events:            5: ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstancePrimaryPrimary, DbInstancePrimaryStandby
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+  switchover term:         not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+  minimal cut sets (size <= 3): 5
+    {ApNortheast1}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, DbInstancePrimaryStandby}
+    {ApNortheast1c, DbInstancePrimaryPrimary}
+    {DbInstancePrimaryPrimary, DbInstancePrimaryStandby}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Db; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down -; degraded -
+  ApNortheast3: down -; degraded -
+  ApNortheast3a: down -; degraded -
+  ApNortheast3b: down -; degraded -
+  DbInstancePrimaryPrimary: down -; degraded -
+  DbInstancePrimaryStandby: down -; degraded -
+  DbInstanceReplica: down -; degraded -
+  OsakaInstanceAppA: down -; degraded -
+  OsakaInstanceAppB: down -; degraded -
+  OsakaInternetGatewayThis: down -; degraded -
+  OsakaLbThis: down -; degraded -
+  OsakaNatGatewayThisA: down -; degraded -
+  OsakaNatGatewayThisB: down -; degraded -
+  TokyoInstanceAppA: down -; degraded -
+  TokyoInstanceAppC: down -; degraded -
+  TokyoInternetGatewayThis: down -; degraded -
+  TokyoLbThis: down -; degraded -
+  TokyoNatGatewayThisA: down -; degraded -
+  TokyoNatGatewayThisC: down -; degraded -
+
+survives(Db, LoseTokyo): unmet  [down]
+  asserted at old/intent.infra:4:1
+
+$ infracle verify new/intent.infra
+[exit 2]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+new/generated.infra:39:7: warning[UnplacedComponent]: component `DbInstancePrimaryStandby` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+
+service Db "db"
+  basic events:            4: ApNortheast1, ApNortheast1a, DbInstancePrimaryPrimary, DbInstancePrimaryStandby
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+  switchover term:         not decided (no figure for ApNortheast1, ApNortheast1a, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+  minimal cut sets (size <= 3): 3
+    {ApNortheast1, DbInstancePrimaryStandby}
+    {ApNortheast1a, DbInstancePrimaryStandby}
+    {DbInstancePrimaryPrimary, DbInstancePrimaryStandby}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, DbInstancePrimaryPrimary, DbInstancePrimaryStandby)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down -; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down -; degraded -
+  ApNortheast3: down -; degraded -
+  ApNortheast3a: down -; degraded -
+  ApNortheast3b: down -; degraded -
+  DbInstancePrimaryPrimary: down -; degraded -
+  DbInstancePrimaryStandby: down -; degraded -
+  DbInstanceReplica: down -; degraded -
+  OsakaInstanceAppA: down -; degraded -
+  OsakaInstanceAppB: down -; degraded -
+  OsakaInternetGatewayThis: down -; degraded -
+  OsakaLbThis: down -; degraded -
+  OsakaNatGatewayThisA: down -; degraded -
+  OsakaNatGatewayThisB: down -; degraded -
+  TokyoInstanceAppA: down -; degraded -
+  TokyoInstanceAppC: down -; degraded -
+  TokyoInternetGatewayThis: down -; degraded -
+  TokyoLbThis: down -; degraded -
+  TokyoNatGatewayThisA: down -; degraded -
+  TokyoNatGatewayThisC: down -; degraded -
+
+survives(Db, LoseTokyo): met  [up]
+
+$ infracle drift old/intent.infra mut.state.json
+[exit 1]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+old/generated.infra:37:7: error[DriftMismatch]: `DbInstancePrimary` differs from the state's `aws_db_instance.primary`: member zones: model [`ap-northeast-1a`, `ap-northeast-1c`], state [`ap-northeast-1a`]; member attaches: model [`module.tokyo.aws_subnet.private["a"]`, `module.tokyo.aws_subnet.private["c"]`], state []
+
+$ infracle drift new/intent.infra mut.state.json
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+new/generated.infra:39:7: warning[UnplacedComponent]: component `DbInstancePrimaryStandby` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+
+ok
+
+$ infracle import terraform mut.state.json -o old/generated.infra --check
+[exit 1]
+error: old/generated.infra is not what the state generates; write it again with `infracle import terraform <state> -o old/generated.infra`

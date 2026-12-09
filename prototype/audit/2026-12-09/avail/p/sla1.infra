@@ -1,0 +1,17 @@
+module t.sla
+const Z: Zone = { label: "z" }
+const X: Component = { label: "x", sla: 99.9, in: Z, fulfils: Web }
+const D1: Component = { label: "d1", sla: 99.5, in: Z, fulfils: primary(Db), requires: [Nat] }
+const D2: Component = { label: "d2", sla: 99.5, in: Z, fulfils: Db, requires: [Nat] }
+const N: Component = { label: "n", sla: 99, in: Z, fulfils: Nat }
+const K: Component = { label: "k", sla: 99.99, scope: "global", fulfils: Kms }
+const Web: Role = { label: "web", needs: 1 }
+const Nat: Role = { label: "nat", needs: 1 }
+const Kms: Role = { label: "kms", needs: 1 }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, sla: 99.95, requires: [Kms] }
+const S: Service = { label: "s", slo: 99.8, requires: [Web, Db] }
+const LoseN: Scenario = { label: "lose nat", fails: [N] }
+const LoseZ: Scenario = { label: "lose z", fails: [Z] }
+survives(S, LoseN)
+survives(S, LoseZ)
+tolerates(S, 1).over("zone")

@@ -1,0 +1,56 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Shop "shop"
+  basic events:            7: A, AppA, B, Bucket, DbA, SiteA, SiteB
+  availability (exact):    99.99993%
+  switchover term:         0.35018%
+  avail. with switchover:  99.64975%
+  fully up:                99.99993%
+  slo 99.5% / 30d: met  (expected downtime 151.3 min, budget 216.0 min)
+  outages:                 15.35 per year, mean 120.0 min  (structure 0.01/y x 39.4 min; switchover 15.34/y x 120.0 min)
+  minimal cut sets (size <= 3): 12
+    {A, B}
+    {A, Bucket}
+    {A, SiteB}
+    {AppA, B}
+    {AppA, Bucket}
+    {AppA, SiteB}
+    {B, DbA}
+    {B, SiteA}
+    {Bucket, DbA}
+    {Bucket, SiteA}
+    {DbA, SiteB}
+    {SiteA, SiteB}
+  importance (Birnbaum), by I(e) descending:
+    B       I(e)   0.13997%  gain   0.00006%  switchover share   0.00000%
+    Bucket  I(e)   0.13991%  gain   0.00000%  switchover share   0.00000%
+    SiteB   I(e)   0.13991%  gain   0.00000%  switchover share   0.00000%
+    AppA    I(e)   0.04675%  gain   0.00003%  switchover share   0.27726%
+    A       I(e)   0.04674%  gain   0.00002%  switchover share   0.02279%
+    DbA     I(e)   0.04673%  gain   0.00001%  switchover share   0.04991%
+    SiteA   I(e)   0.04672%  gain   0.00000%  switchover share   0.00023%
+
+blast radius (one basic event down at a time):
+  A: down -; degraded -
+  AppA: down -; degraded -
+  B: down -; degraded -
+  Bucket: down -; degraded -
+  DbA: down -; degraded -
+  SiteA: down -; degraded -
+  SiteB: down -; degraded -
+
+survives(Shop, LoseA): met  [up]
+meetsRto(Shop, LoseA): met  (recovers within 2h by switchover of Site; objective 2h)
+meetsRpo(Shop, LoseA): met  (loss 60m: Site fails over to SiteB, replication async, maxLag 60m; objective 60m)
+meetsRpo(Shop, AppGone): met  (loss 60m: Site fails over to SiteB, replication async, maxLag 60m; objective 60m)
+survives(Shop, LoseAandBucket): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/dr_site.infra:28:1
+meetsRpo(Shop, DestroyA): met  (loss 60m: Site fails over to SiteB, replication async, maxLag 60m; objective 60m)
+meetsRpo(Shop, DestroyDbA): met  (loss 60m: Site fails over to SiteB, replication async, maxLag 60m; objective 60m)
+exit 1

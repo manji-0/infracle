@@ -1,0 +1,20 @@
+module m.base
+import { Ec2Instance } from "aws"
+interface Vm extends Component { type = "vm"  estimate = 99.9  monthlyCost = 100  in: Zone }
+const Z1: Zone = { label: "z1", estimate: 99.99 }
+const Z2: Zone = { label: "z2", estimate: 99.99 }
+const Rg: Region = { label: "rg", estimate: 99.99 }
+const A1: Vm = { label: "a1", in: Z1, fulfils: App }
+const A2: Vm = { label: "a2", in: Z2, fulfils: App }
+const E1: Ec2Instance = { label: "e1", in: Z1, fulfils: App }
+const App: Role = { label: "app", needs: 1 }
+const S: Service = { label: "s", slo: 99.9, requires: [App], downtimeCost: 1000 }
+const LoseZ1: Scenario = { label: "lose z1", fails: [Z1] }
+const Net: Network = { label: "n" }
+const Internet: Network = { label: "i", }
+const P: Property = { label: "p", holds: always(up(A1) or up(A2)) }
+survives(S, LoseZ1)
+survives(S, LoseZ1).fullyUp()
+tolerates(S, 1)
+tolerates(S, 1).over("zone")
+tolerates(S, 1)

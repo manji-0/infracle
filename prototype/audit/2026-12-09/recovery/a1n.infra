@@ -1,0 +1,19 @@
+module audit.a1n
+const Az1: Zone = { label: "a", mtbf: 8760h, mttr: 4h }
+const Az2: Zone = { label: "c", mtbf: 8760h, mttr: 4h }
+const Db1: Component = { label: "db1", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 2h, in: Az1, fulfils: primary(Database) }
+const Db2: Component = { label: "db2", type: "rdbms", mtbf: 2000h, mttr: 1h, maxRepair: 5m, in: Az2, fulfils: Database }
+const Snap: Component = { label: "snap", type: "s3", scope: "global", estimate: 99.99, backupInterval: 24h, maxRestore: 30m, backsUp: Database }
+const Database: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, replication: "none" }
+const Svc: Service = { label: "svc", slo: 99.9, rto: 15m, rpo: 5m, requires: [Database] }
+// primary stops but keeps data (2h repair); standby destroyed (repaired empty in 5m)
+const FailPDestroyS: Scenario = { label: "x", fails: [Db1], destroys: [Db2] }
+const DestroyBoth: Scenario = { label: "y", destroys: [Db1, Db2] }
+const DestroyP: Scenario = { label: "z", destroys: [Db1] }
+meetsRto(Svc, FailPDestroyS)
+meetsRpo(Svc, FailPDestroyS)
+survives(Svc, FailPDestroyS)
+meetsRto(Svc, DestroyBoth)
+meetsRpo(Svc, DestroyBoth)
+meetsRto(Svc, DestroyP)
+meetsRpo(Svc, DestroyP)

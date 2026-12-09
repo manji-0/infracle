@@ -1,0 +1,5 @@
+module t.e
+const Reg: Region = { label: "r", mtbf: 1h, mttr: 1h }
+const Z: Zone = { label: "注文😀😀", mtbf: 1h, mttr: 1h, in: Reg, description: "😀" }
+const Ro: Role = { label: "😀", needs: 1 }
+const C: Component = { label: "東京😀", mtbf: 1h, mttr: 1h, in: Z, description: "😀😀", fulfils: Ro }

@@ -1,0 +1,164 @@
+## check
+bounds: static checks only; no numeric bound applies
+
+ok
+exit 0
+## verify
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+
+service Browse "browse"
+  basic events:            6: Cdn, Dns, Idp, R, Z1, Z2
+  availability (exact):    99.95547%
+  switchover term:         0.00000%
+  avail. with switchover:  99.95547%
+  fully up:                99.87944%
+  slo 99.9% / 30d: met  (expected downtime 19.2 min, budget 43.2 min)
+  outages:                 3.10 per year, mean 75.5 min  (structure 3.10/y x 75.5 min; switchover 0.00/y)
+  minimal cut sets (size <= 3): 5
+    {Cdn}
+    {Dns}
+    {Idp}
+    {R}
+    {Z1, Z2}
+  importance (Birnbaum), by I(e) descending:
+    Idp  I(e)  99.97829%  gain   0.02282%  switchover share   0.00000%
+    Dns  I(e)  99.96688%  gain   0.01141%  switchover share   0.00000%
+    Cdn  I(e)  99.96118%  gain   0.00571%  switchover share   0.00000%
+    R    I(e)  99.96004%  gain   0.00456%  switchover share   0.00000%
+    Z1   I(e)   0.04562%  gain   0.00002%  switchover share   0.00000%
+    Z2   I(e)   0.04562%  gain   0.00002%  switchover share   0.00000%
+
+service Login "login"
+  basic events:            14: App1, App2, Cdn, Cert, Db1, Db2, Dns, Idp, Lb1, Lb2, R, Release, Z1, Z2
+  availability (exact):    99.94164%
+  switchover term:         0.00061%
+  avail. with switchover:  99.94103%
+  fully up:                99.87944%
+  slo 99.9% / 30d: met  (expected downtime 25.5 min, budget 43.2 min)
+  outages:                 10.51 per year, mean 29.5 min  (structure 7.33/y x 41.8 min; switchover 3.18/y x 1.0 min)
+  minimal cut sets (size <= 3): 16
+    {Cdn}
+    {Cert}
+    {Dns}
+    {Idp}
+    {R}
+    {Release}
+    {App1, App2}
+    {App1, Z2}
+    {App2, Z1}
+    {Db1, Db2}
+    {Db1, Z2}
+    {Db2, Z1}
+    {Lb1, Lb2}
+    {Lb1, Z2}
+    {Lb2, Z1}
+    {Z1, Z2}
+  importance (Birnbaum), by I(e) descending:
+    Idp      I(e)  99.96446%  gain   0.02282%  switchover share   0.00000%
+    Dns      I(e)  99.95305%  gain   0.01141%  switchover share   0.00000%
+    Release  I(e)  99.95305%  gain   0.01141%  switchover share   0.00000%
+    Cdn      I(e)  99.94734%  gain   0.00570%  switchover share   0.00000%
+    R        I(e)  99.94620%  gain   0.00456%  switchover share   0.00000%
+    Cert     I(e)  99.94392%  gain   0.00228%  switchover share   0.00000%
+    Z1       I(e)   0.14169%  gain   0.00006%  switchover share   0.00019%
+    Z2       I(e)   0.14169%  gain   0.00006%  switchover share   0.00000%
+    App1     I(e)   0.11487%  gain   0.00008%  switchover share   0.00000%
+    App2     I(e)   0.11487%  gain   0.00008%  switchover share   0.00000%
+    Db1      I(e)   0.07052%  gain   0.00002%  switchover share   0.00042%
+    Db2      I(e)   0.07052%  gain   0.00002%  switchover share   0.00000%
+    Lb1      I(e)   0.04745%  gain   0.00000%  switchover share   0.00000%
+    Lb2      I(e)   0.04745%  gain   0.00000%  switchover share   0.00000%
+
+service Checkout "checkout"
+  basic events:            18: App1, App2, Cdn, Cert, Db1, Db2, Dns, Idp, Lb1, Lb2, Psp, R, Release, Sqs, W1, W2, Z1, Z2
+  availability (exact):    99.84806%
+  switchover term:         0.00060%
+  avail. with switchover:  99.84746%
+  fully up:                99.78595%
+  slo 99.9% / 30d: unmet  (expected downtime 65.9 min, budget 43.2 min)
+  outages:                 14.73 per year, mean 54.4 min  (structure 11.55/y x 69.2 min; switchover 3.18/y x 1.0 min)
+  minimal cut sets (size <= 3): 21
+    {Cdn}
+    {Cert}
+    {Dns}
+    {Idp}
+    {Psp}
+    {R}
+    {Release}
+    {Sqs}
+    {App1, App2}
+    {App1, Z2}
+    {App2, Z1}
+    {Db1, Db2}
+    {Db1, Z2}
+    {Db2, Z1}
+    {Lb1, Lb2}
+    {Lb1, Z2}
+    {Lb2, Z1}
+    {W1, W2}
+    {W1, Z2}
+    {W2, Z1}
+    {Z1, Z2}
+  importance (Birnbaum), by I(e) descending:
+    Psp      I(e)  99.93925%  gain   0.09119%  switchover share   0.00000%
+    Idp      I(e)  99.87086%  gain   0.02280%  switchover share   0.00000%
+    Dns      I(e)  99.85946%  gain   0.01140%  switchover share   0.00000%
+    Release  I(e)  99.85946%  gain   0.01140%  switchover share   0.00000%
+    Cdn      I(e)  99.85376%  gain   0.00570%  switchover share   0.00000%
+    R        I(e)  99.85262%  gain   0.00456%  switchover share   0.00000%
+    Cert     I(e)  99.85034%  gain   0.00228%  switchover share   0.00000%
+    Sqs      I(e)  99.85034%  gain   0.00228%  switchover share   0.00000%
+    Z1       I(e)   0.21067%  gain   0.00010%  switchover share   0.00019%
+    Z2       I(e)   0.21067%  gain   0.00010%  switchover share   0.00000%
+    App1     I(e)   0.11474%  gain   0.00008%  switchover share   0.00000%
+    App2     I(e)   0.11474%  gain   0.00008%  switchover share   0.00000%
+    W1       I(e)   0.11474%  gain   0.00008%  switchover share   0.00000%
+    W2       I(e)   0.11474%  gain   0.00008%  switchover share   0.00000%
+    Db1      I(e)   0.07042%  gain   0.00002%  switchover share   0.00042%
+    Db2      I(e)   0.07042%  gain   0.00002%  switchover share   0.00000%
+    Lb1      I(e)   0.04737%  gain   0.00000%  switchover share   0.00000%
+    Lb2      I(e)   0.04737%  gain   0.00000%  switchover share   0.00000%
+
+blast radius (one basic event down at a time):
+  App1: down -; degraded -
+  App2: down -; degraded -
+  Cdn: down Browse, Checkout, Login; degraded -
+  Cert: down Checkout, Login; degraded Browse
+  Db1: down -; degraded -
+  Db2: down -; degraded -
+  Dns: down Browse, Checkout, Login; degraded -
+  Idp: down Browse, Checkout, Login; degraded -
+  Lb1: down -; degraded -
+  Lb2: down -; degraded -
+  Psp: down Checkout; degraded -
+  R: down Browse, Checkout, Login; degraded -
+  Redis: down -; degraded Browse, Checkout, Login
+  Release: down Checkout, Login; degraded Browse
+  Sqs: down Checkout; degraded -
+  W1: down -; degraded -
+  W2: down -; degraded -
+  Z1: down -; degraded Browse, Checkout, Login
+  Z2: down -; degraded -
+
+survives(Checkout, SCache): met  [degraded]
+survives(Browse, SOrigin): met  [degraded]
+survives(Checkout, SOrigin): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/edge.infra:57:1
+survives(Browse, SIdp): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/edge.infra:58:1
+survives(Login, SIdp): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/edge.infra:59:1
+survives(Checkout, SIdp): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/edge.infra:60:1
+survives(Checkout, SDns): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/edge.infra:61:1
+survives(Checkout, SWorkers): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/edge.infra:62:1
+survives(Checkout, SCert): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/edge.infra:63:1
+survives(Checkout, SRelease): unmet  [down]
+  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/real/edge.infra:64:1
+meetsRto(Checkout, SRelease): met  (recovers at 15m by repair of Release via App -> App1; objective 60m)
+tolerates(Checkout, 1).over("zone"): met
+tolerates(Checkout, 0).over("shared"): met
+exit 1

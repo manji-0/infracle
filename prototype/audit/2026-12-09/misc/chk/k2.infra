@@ -1,0 +1,16 @@
+const Z: Zone = { label: "z", estimate: 99.9 }
+const V: Component = { label: "v", estimate: 99, in: Z, fulfils: W }
+const V2: Component = { label: "v", estimate: 99, in: Z, fulfils: W }
+const W: Role = { label: "w", needs: 1 }
+const S: Service = { label: "s", requires: [W] }
+tolerates(S, 0)
+tolerates(S, 4294967296)
+tolerates(S, 4294967295)
+tolerates(S, 18446744073709551615)
+tolerates(S, 18446744073709551616)
+tolerates(S, 3)
+tolerates(S, 1).over("zone")
+tolerates(S, 0).over("zone")
+tolerates(S, 2)
+const P3: Property = { label: "p", holds: recovers(S).faults(0) }
+const P4: Property = { label: "p", holds: recovers(S).faults(4294967296) }

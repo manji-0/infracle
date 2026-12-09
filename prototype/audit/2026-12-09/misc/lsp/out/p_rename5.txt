@@ -1,0 +1,27 @@
+base.infra ['/197959600708/scratchpad/audit/misc/lsp/fx/r5/base.infra:23:7: error[Unreachable]: flow `ToPay` has no path: routing runs out at Pub on the way to Ext', 't/misc/lsp/fx/r5/base.infra:6:11: warning[UnusedInterface]: interface `Box` is not used: no declaration has it as its type and no interface extends it']
+v.infra ['01/s/197959600708/scratchpad/audit/misc/lsp/fx/r5/v.infra:9:7: error[Unreachable]: flow `ToExt` has no path: routing runs out at Pub on the way to Ext', '/197959600708/scratchpad/audit/misc/lsp/fx/r5/base.infra:23:7: error[Unreachable]: flow `ToPay` has no path: routing runs out at Pub on the way to Ext']
+[r5_1] Rack -> Shelf accepted (3 edits), check+verify unchanged
+[r5_2] Box -> Chassis accepted (3 edits), check+verify unchanged
+[r5_3] BigBox -> Huge accepted (2 edits), check+verify unchanged
+[r5_4] Ext -> Outside accepted (8 edits), check+verify unchanged
+[r5_5] Ext -> Outside accepted (8 edits), check+verify unchanged
+[r5_6] App -> Api accepted (7 edits), check+verify unchanged
+[r5_7] App -> Api accepted (7 edits), check+verify unchanged
+[r5_8] Priv -> Inner accepted (7 edits), check+verify unchanged
+[r5_9] Priv -> Inner accepted (7 edits), check+verify unchanged
+[r5_10] OnPrem -> Dc1 accepted (6 edits), check+verify unchanged
+[r5_11] Fw -> Wall accepted (2 edits), check+verify unchanged
+[r5_12] Dx1 -> Line accepted (4 edits), check+verify unchanged
+[r5_13] Nat -> Gw accepted (4 edits), check+verify unchanged
+[r5_14] ToExt -> Out accepted (2 edits), check+verify unchanged
+[r5_15] Svc -> Shop accepted (5 edits), check+verify unchanged
+[r5_16] Lose -> Scn accepted (3 edits), check+verify unchanged
+[r5_17] Internet -> Www REFUSED: renaming `Internet` to `Www` would add a NoAttackerOrigin diagnostic
+[r5_18] Ext -> default REFUSED: renaming `Ext` to `default` would add a InvalidClause diagnostic
+[r5_19] Pub -> Internet2 accepted (4 edits), check+verify unchanged
+verify empty          -> {'met': 0, 'notDecided': 0, 'unmet': 0} | CLI rc=0 'sets up to size 3; basis estimate; failover term first order\n\nblast radius (one basic event down at a time):\n\n'
+verify only module    -> {'met': 0, 'notDecided': 0, 'unmet': 0} | CLI rc=0 'sets up to size 3; basis estimate; failover term first order\n\nblast radius (one basic event down at a time):\n\n'
+verify library        -> {'met': 0, 'notDecided': 0, 'unmet': 0} | CLI rc=0 'sets up to size 3; basis estimate; failover term first order\n\nblast radius (one basic event down at a time):\n\n'
+verify no service     -> {'met': 0, 'notDecided': 0, 'unmet': 0} | CLI rc=0 ' estimate; failover term first order\n\nblast radius (one basic event down at a time):\n  R: down -; degraded -\n\n'
+verify service no slo -> {'code': -32803, 'message': 'the model has errors: `infracle check` lists them; fix them first'} | CLI rc=1 'ratchpad/audit/misc/lsp/fx/deg/a.infra:2:39: error[InvalidClause]: `needs` takes a whole number of at least 1\n'
+verify syntax error   -> {'code': -32803, 'message': 'the model has errors: `infracle check` lists them; fix them first'} | CLI rc=1 's/197959600708/scratchpad/audit/misc/lsp/fx/deg/a.infra:1:1: error[Syntax]: expected a declaration or a check\n'

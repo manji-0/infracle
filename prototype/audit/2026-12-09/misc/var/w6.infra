@@ -1,0 +1,9 @@
+extends "./b2.infra"
+delete Z1
+delete Z2
+delete LoseZ1
+delete survives(S, LoseZ1)
+delete survives(S, LoseZ1).fullyUp()
+override const A1: Component = { label: "a1", scope: "global", fulfils: App }
+override const A2: Component = { label: "a1", scope: "global", fulfils: App }
+override const E1: Component = { label: "a1", scope: "global", fulfils: App }

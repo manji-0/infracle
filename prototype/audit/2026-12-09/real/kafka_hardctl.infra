@@ -1,0 +1,4 @@
+// variant: controllers as a hard dependency. real: controllers lost alone -> produce and consume stay up.
+extends "./kafka.infra"
+override Isr { requires: [Controllers] }
+override Leaders { requires: [Controllers] }

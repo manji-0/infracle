@@ -1,0 +1,3 @@
+const R: Role = { label: "a\\", needs: 1 }
+const Q: Role = { label: "a\"b\n\q", description: "multi
+line" }

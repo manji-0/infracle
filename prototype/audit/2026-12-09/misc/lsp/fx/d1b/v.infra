@@ -1,0 +1,3 @@
+module t.v
+extends "./base.infra"
+override D1 { mttr: 2h }

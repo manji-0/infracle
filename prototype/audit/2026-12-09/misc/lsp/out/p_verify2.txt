@@ -1,0 +1,37 @@
+== dir model, main.infra open (verdicts live in sub/svc.infra, not open) basis=estimate: LSP counts {'met': 3, 'notDecided': 0, 'unmet': 2} ; CLI rc=1 met=3 unmet=2 notdecided=0
+   ('svc.infra', 2, 'warning', None, 'slo 99.99999% / 30d: unmet  (expected downtime 2.0 min, budget 0.0 min)')  [in CLI]
+   ('svc.infra', 6, 'warning', None, 'property Pr: unmet  [8 states]\n  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf1/m/sub/svc.infra:6:7\n  always(up(S')  [in CLI]
+== dir model, main.infra open (verdicts live in sub/svc.infra, not open) basis=sla: LSP counts {'met': 3, 'notDecided': 1, 'unmet': 1} ; CLI rc=1 met=3 unmet=1 notdecided=5
+   ('svc.infra', 2, 'info', None, 'slo 99.99999% / 30d: not decided (no figure for A1, A2, A3, Az1, Az2, Tokyo)  (budget 0.0 min)')  [in CLI]
+   ('svc.infra', 6, 'warning', None, 'property Pr: unmet  [8 states]\n  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf1/m/sub/svc.infra:6:7\n  always(up(S')  [in CLI]
+   after closing the only open doc, verdict diagnostics left: []
+== base.infra basis=estimate: LSP counts {'met': 0, 'notDecided': 1, 'unmet': 3} ; CLI rc=1 met=0 unmet=3 notdecided=1
+   ('base.infra', 10, 'warning', None, 'slo 99.99999% / 30d: unmet  (expected downtime 64.9 min, budget 0.0 min)')  [in CLI]
+   ('base.infra', 12, 'warning', None, 'survives(Svc, LoseAz1): unmet  [down]\n  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:12:1')  [in CLI]
+   ('base.infra', 13, 'info', None, 'meetsRto(Svc, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)')  [in CLI]
+   ('base.infra', 14, 'warning', None, 'property Pr: unmet  [8 states]\n  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:14:7\n  always(up(Svc))')  [in CLI]
+== base.infra basis=sla: LSP counts {'met': 0, 'notDecided': 2, 'unmet': 2} ; CLI rc=1 met=0 unmet=2 notdecided=6
+   ('base.infra', 10, 'info', None, 'slo 99.99999% / 30d: not decided (no figure for A1, A2, Az1, Az2, D1, Tokyo)  (budget 0.0 min)')  [in CLI]
+   ('base.infra', 12, 'warning', None, 'survives(Svc, LoseAz1): unmet  [down]\n  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:12:1')  [in CLI]
+   ('base.infra', 13, 'info', None, 'meetsRto(Svc, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)')  [in CLI]
+   ('base.infra', 14, 'warning', None, 'property Pr: unmet  [8 states]\n  declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:14:7\n  always(up(Svc))')  [in CLI]
+== v.infra basis=estimate: LSP counts {'met': 0, 'notDecided': 1, 'unmet': 3} ; CLI rc=1 met=0 unmet=3 notdecided=1
+   ('v.infra', 2, 'warning', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:10:7: slo 99.99999% / 30d: unmet  (expected downtime 74.8 min, b')  [in CLI]
+   ('v.infra', 2, 'warning', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:12:1: survives(Svc, LoseAz1): unmet  [down]\n  asserted at /priva')  [in CLI]
+   ('v.infra', 2, 'info', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:13:1: meetsRto(Svc, LoseAz1): not decided (RepairUnbounded: Az1;')  [in CLI]
+   ('v.infra', 2, 'warning', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:14:7: property Pr: unmet  [9 states]\n  declared at /private/tmp/')  [in CLI]
+== v.infra basis=sla: LSP counts {'met': 0, 'notDecided': 2, 'unmet': 2} ; CLI rc=1 met=0 unmet=2 notdecided=6
+   ('v.infra', 2, 'info', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:10:7: slo 99.99999% / 30d: not decided (no figure for A1, A2, Az')  [in CLI]
+   ('v.infra', 2, 'warning', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:12:1: survives(Svc, LoseAz1): unmet  [down]\n  asserted at /priva')  [in CLI]
+   ('v.infra', 2, 'info', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:13:1: meetsRto(Svc, LoseAz1): not decided (RepairUnbounded: Az1;')  [in CLI]
+   ('v.infra', 2, 'warning', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:14:7: property Pr: unmet  [9 states]\n  declared at /private/tmp/')  [in CLI]
+== v2.infra basis=estimate: LSP counts {'met': 0, 'notDecided': 1, 'unmet': 3} ; CLI rc=1 met=0 unmet=3 notdecided=1
+   ('v2.infra', 2, 'warning', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:10:7: slo 99.99999% / 30d: unmet  (expected downtime 27037.1 min')  [in CLI]
+   ('v2.infra', 2, 'warning', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:12:1: survives(Svc, LoseAz1): unmet  [down]\n  asserted at /priva')  [in CLI]
+   ('v2.infra', 2, 'info', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:13:1: meetsRto(Svc, LoseAz1): not decided (RepairUnbounded: Az1;')  [in CLI]
+   ('v2.infra', 2, 'warning', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:14:7: property Pr: unmet  [10 states]\n  declared at /private/tmp')  [in CLI]
+== v2.infra basis=sla: LSP counts {'met': 0, 'notDecided': 2, 'unmet': 2} ; CLI rc=1 met=0 unmet=2 notdecided=6
+   ('v2.infra', 2, 'info', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:10:7: slo 99.99999% / 30d: not decided (no figure for A1, A2, Az')  [in CLI]
+   ('v2.infra', 2, 'warning', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:12:1: survives(Svc, LoseAz1): unmet  [down]\n  asserted at /priva')  [in CLI]
+   ('v2.infra', 2, 'info', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:13:1: meetsRto(Svc, LoseAz1): not decided (RepairUnbounded: Az1;')  [in CLI]
+   ('v2.infra', 2, 'warning', None, 'in /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/vf2/base.infra:14:7: property Pr: unmet  [10 states]\n  declared at /private/tmp')  [in CLI]

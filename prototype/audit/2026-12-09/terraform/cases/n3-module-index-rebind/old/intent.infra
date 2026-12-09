@@ -1,0 +1,10 @@
+extends "./generated.infra"
+
+// written against module.app["b"] (zone 1c): the one web server the admin service runs on
+const Admin: Role = { label: "admin", needs: 1 }
+override AppInstanceWeb { fulfils: [LbTargetGroupApp, Admin] }
+const AdminSvc: Service = { label: "admin", slo: 99.9, requires: [Admin] }
+const LoseA: Scenario = { label: "1a", fails: [ApNortheast1a] }
+const LoseC: Scenario = { label: "1c", fails: [ApNortheast1c] }
+survives(AdminSvc, LoseA)
+survives(AdminSvc, LoseC)

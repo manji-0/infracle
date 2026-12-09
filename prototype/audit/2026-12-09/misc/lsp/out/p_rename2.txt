@@ -1,0 +1,91 @@
+[capture] Db -> Cache REFUSED: renaming `Db` to `Cache` would add a InvalidClause diagnostic
+[capture2] LoseAz1 -> LoseAz2 ACCEPTED (2 edits) but check of a.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=0
+    @@ -2 +2,2 @@
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture2/a.infra:13: error[UnknownReference]: `LoseAz2` is not declared
+    +
+    +ok
+[capture2] LoseAz1 -> LoseAz2 ACCEPTED (2 edits) but verify of a.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -2 +2,35 @@
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture2/a.infra:13: error[UnknownReference]: `LoseAz2` is not declared
+    +
+    +service Svc "svc"
+    +  basic events:            6: A1, A2, Az1, Az2, D1, Tokyo
+    +  availability (exact):    99.84980%
+    +  switchover term:         0.00000%
+    +  avail. with switchover:  99.84980%
+    +  fully up:                99.84980%
+    +  slo 99.9% / 30d: unmet  (expected downtime 64.9 min, budget 43.2 min)
+    +  outages:                 9.97 per year, mean 79.2 min  (structure 9.97/y x 79.2 min; switchover 0.00/y)
+    +  minimal cut sets (size <= 3): 5
+    +    {Az1}
+    +    {D1}
+    +    {Tokyo}
+    +    {A1, A2}
+    +    {A1, Az2}
+    +  importance (Birnbaum), by I(e) descending:
+    +    D1     I(e)  99.94965%  gain   0.09985%  switchover share   0.00000%
+    +    Az1    I(e)  99.89539%  gain   0.04559%  switchover share   0.00000%
+    +    Tokyo  I(e)  99.85436%  gain   0.00456%  switchover share   0.00000%
+    +    A1     I(e)   0.14528%  gain   0.00015%  switchover share   0.00000%
+    +    A2     I(e)   0.09970%  gain   0.00010%  switchover share   0.00000%
+    +    Az2    I(e)   0.09965%  gain   0.00005%  switchover share   0.00000%
+    +
+    +blast radius (one basic event down at a time):
+    +  A1: down -; degraded -
+    +  A2: down -; degraded -
+    +  Az1: down Svc; degraded -
+    +  Az2: down -; degraded -
+    +  D1: down Svc; degraded -
+    +  Tokyo: down Svc; degraded -
+    +
+    +survives(Svc, LoseAz1): unmet  [down]
+    +  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture2/a.infra:12:1
+    +survives(Svc, LoseAz1): unmet  [down]
+    +  asserted at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/capture2/a.infra:13:1
+[trade] Az1 -> Az2 ACCEPTED (4 edits) but check of a.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -2 +2 @@
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade/a.infra:13: error[DuplicateDeclaration]: `Az1` is already declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade/a.infra:3:7
+    +/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade/a.infra:4: error[DuplicateDeclaration]: `Az1` is already declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade/a.infra:3:7
+[trade] Az1 -> Az2 ACCEPTED (4 edits) but verify of a.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -2 +2 @@
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade/a.infra:13: error[DuplicateDeclaration]: `Az1` is already declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade/a.infra:3:7
+    +/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade/a.infra:4: error[DuplicateDeclaration]: `Az1` is already declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade/a.infra:3:7
+[trade_b] Az1 -> Az2 ACCEPTED (4 edits) but check of a.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -2 +2 @@
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade_b/a.infra:13: error[DuplicateDeclaration]: `Az1` is already declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade_b/a.infra:3:7
+    +/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade_b/a.infra:4: error[DuplicateDeclaration]: `Az1` is already declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade_b/a.infra:3:7
+[trade_b] Az1 -> Az2 ACCEPTED (4 edits) but verify of a.infra DIFFERS:
+    --- before rc=1
+    +++ after rc=1
+    @@ -2 +2 @@
+    -/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade_b/a.infra:13: error[DuplicateDeclaration]: `Az1` is already declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade_b/a.infra:3:7
+    +/private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade_b/a.infra:4: error[DuplicateDeclaration]: `Az1` is already declared at /private/tmp/claude-501/s/197959600708/scratchpad/audit/misc/lsp/fx/trade_b/a.infra:3:7
+[syntax] Web -> Front accepted (3 edits), check+verify unchanged
+module t.b
+const Tokyo: Region = { label: "r", mtbf: 43800h, mttr: 2h }
+const Az1: Zone = { label: "z", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const Az2: Zone = { label: "z2", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const A1: Component = { label: "a1", mtbf: 1000h, mttr: 1h, in: Az1, fulfils: Front }
+const A2: Component = { label: "a2", mtbf: 1000h, mttr: 1h, in: Az2, fulfils: Front }
+const D1: Component = { label: "d1", mtbf: 1000h, mttr: 1h, in: Az1, fulfils: Db }
+const Front: Role = { label: "web", needs: 1, requires: [Db] }
+const Db: Role = { label: "db", needs: 1 }
+const Svc: Service = { label: "svc", slo: 99.9, requires: [Web] 
+const LoseAz1: Scenario = { label: "lose", fails: [Az1] }
+survives(Svc, LoseAz1)
+
+[syntax2] LoseAz1 -> Gone accepted (1 edits), check+verify unchanged
+label: "svc", slo: 99.9, requires: [Web] }
+const Gone: Scenario = { label: "lose", fails: [Az1] }
+survives(Svc, LoseAz1
+

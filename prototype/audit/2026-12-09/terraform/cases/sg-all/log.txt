@@ -1,0 +1,47 @@
+$ infracle import terraform base.state.json -o old/generated.infra
+[exit 0]
+
+$ infracle import terraform mut.state.json -o new/generated.infra
+[exit 0]
+
+$ infracle compromise old/intent.infra
+[exit 0]
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+old/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+old/generated.infra:26:7: warning[Unguarded]: `InstanceMetrics` has no `guardedBy`: anyone the routes carry can connect to it
+old/generated.infra:41:7: warning[Unguarded]: `External198_51_100_0_24` has no `guardedBy`: anyone the routes carry can connect to it
+
+resistsCompromise(DbInstanceOrders, 0) from Internet: met
+  minimal compromise sets (size <= 3): 3
+    {InstanceAppA}
+    {InstanceAppC}
+    {External198_51_100_0_24, InstanceBatch, InstanceReports}
+
+$ infracle compromise new/intent.infra
+[exit 1]
+bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up
+new/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+new/generated.infra:26:7: warning[Unguarded]: `InstanceMetrics` has no `guardedBy`: anyone the routes carry can connect to it
+new/generated.infra:41:7: warning[Unguarded]: `External198_51_100_0_24` has no `guardedBy`: anyone the routes carry can connect to it
+
+resistsCompromise(DbInstanceOrders, 0) from Internet: unmet
+  minimal compromise sets (size <= 3): 1
+    {}
+
+$ infracle drift old/intent.infra mut.state.json
+[exit 1]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+old/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+old/generated.infra:32:7: error[DriftMismatch]: `DbInstanceOrders` differs from the state's `aws_db_instance.orders`: member attaches: model [`aws_subnet.private["a"]`, `aws_subnet.private["c"]`], state [`aws_subnet.public["a"]`, `aws_subnet.public["c"]`]
+old/generated.infra:39:7: error[DriftMismatch]: `SecurityGroupDb` differs from the state's `aws_security_group.db`: allowsAll: model false, state true
+
+$ infracle drift new/intent.infra mut.state.json
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+new/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+ok
+
+$ infracle import terraform mut.state.json -o old/generated.infra --check
+[exit 1]
+error: old/generated.infra is not what the state generates; write it again with `infracle import terraform <state> -o old/generated.infra`

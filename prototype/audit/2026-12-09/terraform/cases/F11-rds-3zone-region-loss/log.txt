@@ -1,0 +1,117 @@
+$ infracle import terraform base.state.json -o old/generated.infra
+[exit 0]
+
+$ infracle import terraform mut.state.json -o new/generated.infra
+[exit 0]
+
+$ infracle verify old/intent.infra
+[exit 1]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+old/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+
+service Db "db"
+  basic events:            5: ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+  switchover term:         not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+  minimal cut sets (size <= 3): 5
+    {ApNortheast1}
+    {ApNortheast1a, ApNortheast1c}
+    {ApNortheast1a, DbInstanceOrdersStandby}
+    {ApNortheast1c, DbInstanceOrdersPrimary}
+    {DbInstanceOrdersPrimary, DbInstanceOrdersStandby}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, ApNortheast1c, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+
+links
+  VpnConnectionOnprem  aws_vpn_connection.onprem  not decided (no figure for ApNortheast1, VpnConnectionOnprem)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down Db; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down -; degraded -
+  DbInstanceOrdersPrimary: down -; degraded -
+  DbInstanceOrdersStandby: down -; degraded -
+  External198_51_100_0_24: down -; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppC: down -; degraded -
+  InstanceBastion: down -; degraded -
+  InstanceBatch: down -; degraded -
+  InstanceMetrics: down -; degraded -
+  InstanceReports: down -; degraded -
+  InternetGatewayIgw: down -; degraded -
+  LbAlb: down -; degraded -
+  LbNlb: down -; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  VpnConnectionOnprem: down -; degraded -
+
+survives(Db, LoseR): unmet  [down]
+  asserted at old/intent.infra:6:1
+
+$ infracle verify new/intent.infra
+[exit 2]
+bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
+new/intent.infra:4:7: warning[VacuousScenario]: scenario `LoseC` fails nothing any service depends on
+new/generated.infra:28:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+new/generated.infra:36:7: warning[UnplacedComponent]: component `DbInstanceOrdersStandby` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+
+service Db "db"
+  basic events:            4: ApNortheast1, ApNortheast1a, DbInstanceOrdersPrimary, DbInstanceOrdersStandby
+  availability (exact):    not decided (no figure for ApNortheast1, ApNortheast1a, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+  switchover term:         not decided (no figure for ApNortheast1, ApNortheast1a, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+  avail. with switchover:  not decided (no figure for ApNortheast1, ApNortheast1a, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+  fully up:                not decided (no figure for ApNortheast1, ApNortheast1a, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+  outages:                 not decided (RateMissing: ApNortheast1, ApNortheast1a, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+  minimal cut sets (size <= 3): 3
+    {ApNortheast1, DbInstanceOrdersStandby}
+    {ApNortheast1a, DbInstanceOrdersStandby}
+    {DbInstanceOrdersPrimary, DbInstanceOrdersStandby}
+  importance: not decided (no figure for ApNortheast1, ApNortheast1a, DbInstanceOrdersPrimary, DbInstanceOrdersStandby)
+
+links
+  VpnConnectionOnprem  aws_vpn_connection.onprem  not decided (no figure for ApNortheast1, VpnConnectionOnprem)
+
+blast radius (one basic event down at a time):
+  ApNortheast1: down -; degraded -
+  ApNortheast1a: down -; degraded -
+  ApNortheast1c: down -; degraded -
+  ApNortheast1d: down -; degraded -
+  DbInstanceOrdersPrimary: down -; degraded -
+  DbInstanceOrdersStandby: down -; degraded -
+  External198_51_100_0_24: down -; degraded -
+  InstanceAppA: down -; degraded -
+  InstanceAppC: down -; degraded -
+  InstanceBastion: down -; degraded -
+  InstanceBatch: down -; degraded -
+  InstanceMetrics: down -; degraded -
+  InstanceReports: down -; degraded -
+  InternetGatewayIgw: down -; degraded -
+  LbAlb: down -; degraded -
+  LbNlb: down -; degraded -
+  NatGatewayNatA: down -; degraded -
+  NatGatewayNatC: down -; degraded -
+  VpnConnectionOnprem: down -; degraded -
+
+survives(Db, LoseR): met  [up]
+
+$ infracle drift old/intent.infra mut.state.json
+[exit 1]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+old/generated.infra:26:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+old/generated.infra:32:7: error[DriftMismatch]: `DbInstanceOrders` differs from the state's `aws_db_instance.orders`: member zones: model [`ap-northeast-1a`, `ap-northeast-1c`], state [`ap-northeast-1a`]; member attaches: model [`aws_subnet.private["a"]`, `aws_subnet.private["c"]`], state [`aws_subnet.private["a"]`]
+mut.state.json: warning[DriftUnmodeled]: `aws_subnet.private["d"]` (aws_subnet) is in the state, and no declaration writes it as `terraform`
+
+$ infracle drift new/intent.infra mut.state.json
+[exit 0]
+bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read
+new/intent.infra:4:7: warning[VacuousScenario]: scenario `LoseC` fails nothing any service depends on
+new/generated.infra:28:7: warning[OrphanComponent]: component `InstanceMetrics` fulfils no role
+new/generated.infra:36:7: warning[UnplacedComponent]: component `DbInstanceOrdersStandby` is placed in no domain and has no `scope`; shared fault domains are invisible to it
+
+ok
+
+$ infracle import terraform mut.state.json -o old/generated.infra --check
+[exit 1]
+error: old/generated.infra is not what the state generates; write it again with `infracle import terraform <state> -o old/generated.infra`
