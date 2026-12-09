@@ -338,7 +338,23 @@ In the pattern experiment, a service that needs Aurora, ElastiCache or Memorysto
 
 The [December 2026 audit](./audit-2026-12.md) found inputs that the tool accepts and then ignores in a way that makes a verdict stronger. Each becomes a diagnostic, or the input is read as written.
 
-- [ ] A1 to A9 of the audit, each with its reproduction turned into a test
+Rules, decided after counting how many existing models (samples, presets, prototypes, generated fixtures) each would touch. A warning does not change the exit code, so a CI that runs `check` stays green; the point is that the input is no longer silent.
+
+| ID | Rule | Kind | Why this kind |
+|---|---|---|---|
+| A1 | `maxRepair` below `mttr` on the same event, after type defaults and `override` are applied: `MaxRepairBelowMttr` at `maxRepair` | warning | 14 declarations in 7 `samples/rpo/` files write `mttr: 1h, maxRepair: 5m` for an RDS node. An error would stop them |
+| A2 | `switchover` on a role, or `primary(R)` naming a role, without `mode: "failover"`: `NotFailover` at the field or the name; neither is read | warning | A generated ElastiCache role loses `mode` when the group drops to one node. An `override X { switchover: ... }` written in `intent.infra` would then become an error from a state change alone (same reasoning as `UnusedMaxLag` in P28). `fencing` stays an error. P33 may give `switchover` a meaning on k-of-n roles; the warning then narrows |
+| A3 | A `Service` whose `requires` has no hard entry (none, empty, or only `soft(...)`): `NoHardRequirement` at the service | warning | The 100% figure follows from the rules. The silence is the defect |
+| A4 | `estimate`, `mtbf` and `mttr` are one group. If a declaration (with its overrides) writes any field of the group, none of the type's defaults for the group apply. `sla` is not in the group | language rule | The declaration's own figures are more specific than its type's. Writing only `mtbf` then gives the diagnostic a declaration without a type would get |
+| A5 | A relation constraint in a type (`in: Zone`) also requires the field: a declaration of the type with no `in` is `ConstraintViolation` at its name, whatever its `scope` | error | 0 of 418 declarations of a constrained preset type lack `in` |
+| A6 | Only in a model with `resistsCompromise`. (a) A firewall's `allows`, or a component's `senders`, names something that can never be a foothold: a component that is not compromisable and has no `forwardsTo`, or a firewall whose every guarded component is such. A firewall allowing itself is skipped. (b) A component with `guardedBy` or `forwardsTo`, a member of a role in some `forwardsTo`, or a `resistsCompromise` target, that attaches no network. Both `Unreachable...` warnings name the field to write | warning | `type` is free text, so the rules key on structure, not on `type: "lb"` |
+| A7 | A member of a `MODEL` directory is a member whatever it exports | fix | Root cause in member classification |
+| A8 | The language server reads a variant's unopened base from disk and reports the base's errors at the `extends` line | fix | |
+| A9 | A `MODEL` member that cannot be read (a dangling symlink) is an error | error | |
+
+- [ ] A1 to A9, one commit each, each reproduction turned into a test that fails with the fix removed
+- [ ] `prototype/audit/2026-12-09/avail/fuzz.py` rerun after A1, A2, A4: 0 differences
+- [ ] The A table of [audit-2026-12.md](./audit-2026-12.md) names the fixing commit of each row
 
 ## P30 to P34
 
