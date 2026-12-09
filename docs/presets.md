@@ -114,9 +114,9 @@ A multi-zone SLA holds for a configuration, not for a type name. The EC2 page pr
 
 A role preset states the condition with `slaAcross = "zone"`. Under `--basis sla` the role folds into its contract only when:
 
-- every member lies in a domain of that level, and the members lie in two or more of them, and
+- the role has members, and the model does not put them all in one domain of that level. A member in no domain of the level does not count against it: a generated Multi-AZ standby whose zone the state omits is placed by the vendor (`check` warns `UnplacedComponent` for it), and
 - the role needs one member (with `replicas`, one unit). The pages count downtime only when all members, or the endpoint, fail. ElastiCache Multi-AZ and Memorystore Cluster count it per shard, when the shard's primary fails; that is the endpoint of a one-shard role too.
-- no one domain of the level holds every member. A member written in two zones stops with either of them, so it does not span them.
+- A member written in two zones stops with either of them, so it does not span them: one domain then still holds every member.
 
 Otherwise `check` warns `SlaConditionUnmet` and the members count with their own figures. One `Ec2Instance` in one zone under `Ec2MultiAz` reads 99.5 (the instance SLA), and three instances that are all needed read 98.507 (99.5 cubed), where both read 99.99 before P30. A warning, not an error, because the model is still a valid description, and a generated model whose cluster shrank to one node must keep resolving ([terraform.md](./terraform.md#t5-managed-data-stores)). Under `--basis estimate` nothing changes.
 

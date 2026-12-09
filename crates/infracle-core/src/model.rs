@@ -318,8 +318,6 @@ pub struct Role {
 pub enum SlaShortfall {
     /// The role needs this many units; the contract promises only that one answers.
     Needs(u32),
-    /// A member lies in no domain of the level.
-    Unplaced(ComponentId),
     /// One domain of the level holds every member (`None` for a role without members).
     OneDomain(Option<DomainId>),
 }
@@ -807,11 +805,16 @@ impl Model {
         if quorum.k > 1 {
             return Some(SlaShortfall::Needs(quorum.k));
         }
+        if role.members.is_empty() {
+            return Some(SlaShortfall::OneDomain(None));
+        }
+        // Only a placement the model states can refute the condition: a member in no domain
+        // of the level may be in any (a generated standby whose zone the state omits).
         let mut shared: Option<BTreeSet<DomainId>> = None;
         for &c in &role.members {
             let at = self.domains_at(c, level);
             if at.is_empty() {
-                return Some(SlaShortfall::Unplaced(c));
+                return None;
             }
             shared = Some(match shared {
                 None => at,
@@ -819,11 +822,8 @@ impl Model {
             });
         }
         // A member in several domains of the level stops with any of them, so the condition
-        // holds when no one domain holds every member.
-        match shared {
-            None => Some(SlaShortfall::OneDomain(None)),
-            Some(s) => s.first().map(|&d| SlaShortfall::OneDomain(Some(d))),
-        }
+        // fails when one domain holds every member.
+        shared.and_then(|s| s.first().map(|&d| SlaShortfall::OneDomain(Some(d))))
     }
     pub fn service(&self, id: ServiceId) -> &Service {
         &self.services[id.index()]

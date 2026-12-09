@@ -533,3 +533,27 @@ const S: Service = { label: "s", requires: [T] }
     );
     assert_eq!(run.code, 1);
 }
+
+/// A member whose zone the model does not state does not count against `slaAcross`: a
+/// generated Multi-AZ standby is placed by the vendor (P30 review).
+#[test]
+fn an_unplaced_standby_keeps_the_multi_az_contract() {
+    let text = r#"import { RdsMultiAz } from "aws"
+const R: Region = { label: "r" }
+const Za: Zone = { label: "a", in: R }
+const Db: RdsMultiAz = { label: "db", needs: 1, switchover: 120s, replication: "sync" }
+const DbPrimary: Component = { label: "p", type: "rdbms", in: Za, fulfils: [primary(Db)] }
+const DbStandby: Component = { label: "s", type: "rdbms", fulfils: [Db] }
+const S: Service = { label: "s", slo: 99.9, window: 30d, requires: [Db] }
+"#;
+    let (_dir, path) = fixture(text);
+    let run = infracle(&["avail", &path, "--basis", "sla"]);
+    assert!(!run.stdout.contains("SlaConditionUnmet"), "{}", run.stdout);
+    let exact = run
+        .stdout
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("availability (exact):"))
+        .unwrap_or_else(|| panic!("{}", run.stdout))
+        .trim();
+    assert_eq!(exact, "99.95000%", "{}", run.stdout);
+}

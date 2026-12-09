@@ -339,10 +339,6 @@ fn sla_condition(model: &Model, r: RoleId) -> Option<Diagnostic> {
         SlaShortfall::Needs(k) => {
             format!("it needs {k} members, and the contract promises only that one answers")
         }
-        SlaShortfall::Unplaced(c) => format!(
-            "member `{}` is in no domain of level \"{level}\"",
-            model.component(c).name
-        ),
         SlaShortfall::OneDomain(None) => "it has no members".to_string(),
         SlaShortfall::OneDomain(Some(d)) => {
             format!("its members are all in `{}`", model.domain(d).name)
