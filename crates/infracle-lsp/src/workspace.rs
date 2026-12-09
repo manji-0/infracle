@@ -317,8 +317,10 @@ impl Workspace {
     }
 
     /// What a variant's model reports in the files of its base that the base's own model does
-    /// not: the changes the variant's clauses cause (docs/variants.md). Each is shown on the
-    /// variant's `extends` string. Empty for a model with no base.
+    /// not: the changes the variant's clauses cause (docs/variants.md). When no open document
+    /// belongs to the base's own model, nobody publishes that model, so the base's errors are
+    /// forwarded too: an error stops the variant's model, and must show somewhere. Each is shown
+    /// on the variant's `extends` string. Empty for a model with no base.
     fn forwarded(
         &self,
         scope: &Scope,
@@ -341,6 +343,7 @@ impl Workspace {
         for &base in &model.base_files {
             let base_path = model.sources.path(base);
             let own_scope = scope_of(base_path, model.sources.text(base));
+            let shown = self.resolved.contains_key(&own_scope);
             let own = match self.resolved.get(&own_scope) {
                 Some(open) => Arc::clone(open),
                 None => Arc::clone(
@@ -358,7 +361,8 @@ impl Workspace {
                 .collect();
             for d in resolved.diagnostics.iter().filter(|d| d.span.file == base) {
                 let key = (d.code.to_string(), d.span.start, d.span.end, &d.message);
-                if known.contains(&key) {
+                let unseen_error = !shown && d.severity() == Severity::Error;
+                if known.contains(&key) && !unseen_error {
                     continue;
                 }
                 out.push(Forwarded {

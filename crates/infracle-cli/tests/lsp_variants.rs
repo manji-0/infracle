@@ -148,6 +148,43 @@ fn what_a_variant_changes_in_its_base_is_shown_on_the_extends_string() {
     );
 }
 
+/// The audit's A8: a variant whose base has an error of its own, the base not open. Nobody
+/// publishes the base's model then, so the error is shown on the variant's `extends`; the
+/// base's own warning (`Stray`) still is not. Once the base is open, its buffer shows the
+/// error and the variant no longer repeats it.
+#[test]
+fn an_error_of_an_unopened_base_is_shown_on_the_extends_string() {
+    let broken = BASE.replace("in: Az2, fulfils: Backup", "in: Nowhere, fulfils: Backup");
+    assert_ne!(broken, BASE);
+    let tree = Tree::new(&[("base.infra", &broken), ("orphaning.infra", ORPHANING)]);
+    let (mut server, _) = Client::start(&[]);
+    let (base, variant) = (tree.path("base.infra"), tree.path("orphaning.infra"));
+    server.open(&variant, ORPHANING);
+    let published = server.settle();
+    let shown = texts(&published, &variant);
+    assert!(
+        shown
+            .iter()
+            .any(|t| t.starts_with("UnknownReference") && t.contains("Nowhere")),
+        "{shown:?}"
+    );
+    assert!(!shown.iter().any(|t| t.contains("Stray")), "{shown:?}");
+    server.open(&base, &broken);
+    let published = server.settle();
+    assert!(
+        texts(&published, &base)
+            .iter()
+            .any(|t| t.starts_with("UnknownReference")),
+        "{published:?}"
+    );
+    assert!(
+        !texts(&published, &variant)
+            .iter()
+            .any(|t| t.starts_with("UnknownReference")),
+        "{published:?}"
+    );
+}
+
 #[test]
 fn editing_the_open_base_republishes_the_open_variant() {
     let tree = Tree::new(&[("base.infra", BASE), ("orphaning.infra", ORPHANING)]);
