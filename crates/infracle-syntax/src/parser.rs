@@ -542,7 +542,9 @@ impl Parser {
                         Some(Tok::Comma) => {
                             self.bump();
                         }
-                        Some(Tok::RBrace) => {}
+                        // The body ends unclosed: the loop says so, once.
+                        Some(Tok::RBrace) | None => {}
+                        Some(_) if self.starts_statement(self.pos) => {}
                         _ => {
                             self.errors
                                 .push(ParseError::new(self.here(), "expected `,` or `}`"));
@@ -956,6 +958,22 @@ mod tests {
             let (_, errs) = parse_str(text);
             assert_eq!(errs.len(), 1, "{text}: {errs:?}");
         }
+    }
+
+    #[test]
+    fn an_unclosed_body_is_one_error() {
+        for text in [
+            "const Y: Role = { label: \"y\"\nconst X: Role = { needs: 1 }\n",
+            "const Y: Role = { label: \"y\"",
+        ] {
+            let (_, errs) = parse_str(text);
+            assert_eq!(errs.len(), 1, "{text}: {errs:?}");
+            assert!(errs[0].message.contains("to close"), "{errs:?}");
+        }
+        // Two fields without a comma between them still say so.
+        let (_, errs) = parse_str("const Y: Role = { label: \"y\" needs: 1 }\n");
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].message.contains("`,` or `}`"), "{errs:?}");
     }
 
     #[test]

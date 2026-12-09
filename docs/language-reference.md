@@ -88,7 +88,7 @@ Write a property as `const <Id>: Property`; see [Properties](#properties). A pro
 | `passthrough` | `true` or `false` | `Component` with `forwardsTo` only. In a compromise check, whether the firewall of the relay's target sees only the source that connected to the relay and not the relay itself. Setting both this and `keepsSource: true` is `InvalidClause`. [Compromise resistance](#compromise-resistance) | `false` |
 | `sendersAll` | `true` or `false` | `Component` with `deliversTo` (a channel) only. If `true`, anyone can put messages into the channel. Writing it as `true` together with `senders` is `InvalidClause`. Writing only `false` means no one can. [Compromise resistance](#compromise-resistance) | If neither is written, anyone is assumed able to, with the warning `UnrestrictedChannel` |
 | `allowsAll` | `true` or `false` | `Firewall` only. If `true`, it allows every source (`0.0.0.0/0`). Writing it together with `allows` is `InvalidClause` | `false` |
-| `terraform` | string | `Network`, `Link`, `Component`, `Role`, `Firewall` only. The address of the Terraform resource this declaration maps to (`aws_subnet.private["a"]`). Only `infracle drift` reads it, and no computation does. Writing the same address on two declarations makes the second `InvalidClause`. [terraform.md](./terraform.md) | none |
+| `terraform` | string | `Network`, `Link`, `Component`, `Role`, `Firewall` only. The address of the Terraform resource this declaration maps to (`aws_subnet.private["a"]`). Only `infracle drift` reads it, and no computation does. Writing the same address on two declarations makes the second `InvalidClause`. In an `extends` chain, the error goes on the one written in the later file, even when a replaced declaration keeps an earlier place in the order. [terraform.md](./terraform.md) | none |
 | `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `deliversTo`, `senders`, `allows`, `partOf`, `between`, `from`, `to`, `fails`, `destroys`, `corrupts` | a name, or a list of names | [Relation fields](#relation-fields) | none |
 
 Value types:
@@ -203,6 +203,7 @@ extends "../checkout/checkout.infra"
 
 override const NatA: Component = { label: "NAT gateway (1a)", type: "nat", in: Az1, fulfils: EgressA }
 override App1 { monthlyCost: 140 }
+override AppTier { requires: [Database, EgressA, soft(Session)] }
 const EgressA: Role = { label: "外向き通信 (1a)", needs: 1 }
 
 delete Egress

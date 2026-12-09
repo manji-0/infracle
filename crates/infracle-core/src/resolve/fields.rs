@@ -212,20 +212,32 @@ impl Resolver {
     }
 
     /// The `terraform` address of a declaration. An address one declaration already wrote is an
-    /// error on the second, which then has none: `drift` reads each address once.
+    /// error, and the second declaration has none: `drift` reads each address once. The error
+    /// goes on whichever of the two a later file of an `extends` chain wrote, since that file is
+    /// the one to fix: a replaced declaration keeps the base's place in the order, so it can come
+    /// first.
     pub(super) fn terraform(&mut self, c: &Fields, owner: &str) -> Option<TerraformRef> {
         let address = self.word(c, "terraform", None)?;
         let span = c.get("terraform")?.value.span;
-        if let Some(first) = self.terraform_seen.get(&address) {
-            let message = format!(
-                "`{}` is already the `terraform` address of `{first}`",
-                infracle_syntax::escape(&address)
-            );
-            self.err(Code::InvalidClause, span, message);
+        if let Some((first, first_span)) = self.terraform_seen.get(&address).cloned() {
+            let shown = infracle_syntax::escape(&address);
+            if self.chain_depth(first_span.file) < self.chain_depth(span.file) {
+                self.err(
+                    Code::InvalidClause,
+                    first_span,
+                    format!("`{shown}` is also the `terraform` address of `{owner}`"),
+                );
+            } else {
+                self.err(
+                    Code::InvalidClause,
+                    span,
+                    format!("`{shown}` is already the `terraform` address of `{first}`"),
+                );
+            }
             return None;
         }
         self.terraform_seen
-            .insert(address.clone(), owner.to_string());
+            .insert(address.clone(), (owner.to_string(), span));
         Some(TerraformRef {
             address,
             span,

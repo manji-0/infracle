@@ -709,3 +709,60 @@ fn a_chain_applies_a_field_override_to_what_the_files_before_it_left() {
         ]
     );
 }
+
+/// A base whose two components carry `terraform` addresses.
+const TRACKED: &str = r#"module base.m
+const Z: Zone = { label: "z" }
+const R: Role = { label: "r", needs: 1 }
+const C1: Component = { label: "c1", type: "vm", in: Z, fulfils: R, terraform: "aws_instance.a" }
+const C2: Component = { label: "c2", type: "vm", in: Z, fulfils: R, terraform: "aws_instance.b" }
+"#;
+
+fn tracked_variant(text: &str) -> (Model, Vec<Diagnostic>) {
+    load(
+        &[(VARIANT_PATH, &format!("extends \"./base.infra\"\n{text}"))],
+        &[(BASE_PATH, TRACKED)],
+    )
+}
+
+#[test]
+fn a_terraform_address_a_variant_repeats_is_reported_in_the_variant() {
+    // `C1` keeps its place ahead of `C2`, so the variant's address is read first; the error still
+    // goes to the variant, the file that has to change.
+    for text in [
+        "override C1 { terraform: \"aws_instance.b\" }",
+        "override const C1: Component = { label: \"c1\", type: \"vm\", in: Z, fulfils: R, terraform: \"aws_instance.b\" }",
+    ] {
+        let (model, diags) = tracked_variant(text);
+        assert_eq!(
+            places(&model, &diags),
+            ["InvalidClause m/v.infra:2:".to_string() + &col_of(text, "\"aws_instance.b\"")],
+            "{text}"
+        );
+        assert!(diags[0].message.contains("`C2`"), "{:?}", diags[0].message);
+    }
+    // An added declaration comes after the base, and is reported where it was before.
+    let text = "const C3: Component = { label: \"c3\", type: \"vm\", in: Z, fulfils: R, terraform: \"aws_instance.a\" }";
+    let (model, diags) = tracked_variant(text);
+    assert_eq!(
+        places(&model, &diags),
+        ["InvalidClause m/v.infra:2:".to_string() + &col_of(text, "\"aws_instance.a\"")]
+    );
+    assert!(diags[0].message.contains("`C1`"), "{:?}", diags[0].message);
+}
+
+#[test]
+fn a_terraform_address_repeated_in_one_file_is_reported_at_the_second() {
+    let text = TRACKED.replace("aws_instance.b", "aws_instance.a");
+    let (model, diags) = load(&[(BASE_PATH, &text)], &[]);
+    let line = text.lines().nth(4).unwrap();
+    assert_eq!(
+        places(&model, &diags),
+        ["InvalidClause m/base.infra:5:".to_string() + &col_of(line, "\"aws_instance.a\"")]
+    );
+}
+
+/// The 1-based column of `needle` in `line`.
+fn col_of(line: &str, needle: &str) -> String {
+    (line.find(needle).unwrap() + 1).to_string()
+}

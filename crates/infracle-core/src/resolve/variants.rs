@@ -409,6 +409,16 @@ impl Resolver {
         }
     }
 
+    /// How far `file` is from the file the model was opened from, along its `extends` chain: 0
+    /// for that file (or a file outside any chain), 1 for its base, 2 for the base's base.
+    pub(super) fn chain_depth(&self, file: FileId) -> usize {
+        self.model
+            .base_files
+            .iter()
+            .position(|&f| f == file)
+            .map_or(0, |i| i + 1)
+    }
+
     /// Records that `at`, written by `by`, names a deleted declaration. `false` if `name` is
     /// not one.
     pub(super) fn use_of_deleted(&mut self, name: &str, at: Span) -> bool {

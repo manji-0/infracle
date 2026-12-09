@@ -203,7 +203,8 @@ struct Resolver {
     /// error. The paths of the flows are not searched then.
     network_broken: bool,
     /// The declaration that wrote each `terraform` address first.
-    terraform_seen: HashMap<String, String>,
+    /// Each `terraform` address, with the declaration that wrote it and where.
+    terraform_seen: HashMap<String, (String, Span)>,
     /// The components that write `keepsSource` or `passthrough`, with the field and the span of
     /// its name: they apply to a relay only, which is known once the relations are read.
     keeps_source: Vec<(ComponentId, &'static str, Span)>,
