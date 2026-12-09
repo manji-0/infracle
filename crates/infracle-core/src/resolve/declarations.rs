@@ -397,6 +397,7 @@ impl Resolver {
                     failover,
                     switchover_hours,
                     sla: self.percent(c, "sla"),
+                    sla_across: self.word(c, "slaAcross", None),
                     fencing: fencing == Some(true),
                     members: Vec::new(),
                     primaries: Vec::new(),

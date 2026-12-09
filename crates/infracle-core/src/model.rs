@@ -298,6 +298,9 @@ pub struct Role {
     pub failover: bool,
     pub switchover_hours: Option<Ratio>,
     pub sla: Option<Ratio>,
+    /// `slaAcross`: the `sla` holds only for members in two or more domains of this level,
+    /// and only while one of them answers (docs/presets.md).
+    pub sla_across: Option<String>,
     /// A promotion revokes the old primary, even one the monitor cannot see.
     pub fencing: bool,
     pub members: Vec<ComponentId>,
@@ -308,6 +311,17 @@ pub struct Role {
     /// The components that store backups of the role's data (`backsUp`).
     pub backups: Vec<ComponentId>,
     pub terraform: Option<TerraformRef>,
+}
+
+/// Why a role's configuration falls outside what its `sla` measures.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SlaShortfall {
+    /// The role needs this many units; the contract promises only that one answers.
+    Needs(u32),
+    /// A member lies in no domain of the level.
+    Unplaced(ComponentId),
+    /// The members lie in fewer than two domains of the level (none for a role without members).
+    OneDomain(Vec<DomainId>),
 }
 
 #[derive(Clone, Debug)]
@@ -783,6 +797,25 @@ impl Model {
         }
         let k = (units.len() as u32).saturating_sub(replicas.count.saturating_sub(role.needs));
         Quorum { units, k }
+    }
+    /// Why role `r`'s `sla` does not hold for its configuration, `None` when it does or the
+    /// role states no condition (`slaAcross`, docs/presets.md).
+    pub fn sla_shortfall(&self, r: RoleId) -> Option<SlaShortfall> {
+        let role = self.role(r);
+        let level = role.sla_across.as_deref()?;
+        let quorum = self.quorum(r);
+        if quorum.k > 1 {
+            return Some(SlaShortfall::Needs(quorum.k));
+        }
+        let mut domains = BTreeSet::new();
+        for &c in &role.members {
+            let at = self.domains_at(c, level);
+            if at.is_empty() {
+                return Some(SlaShortfall::Unplaced(c));
+            }
+            domains.extend(at);
+        }
+        (domains.len() < 2).then_some(SlaShortfall::OneDomain(domains.into_iter().collect()))
     }
     pub fn service(&self, id: ServiceId) -> &Service {
         &self.services[id.index()]

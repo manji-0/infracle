@@ -354,7 +354,7 @@ pub fn covered_by_contract(model: &Model, n: Node) -> Option<Covered> {
         }
         Node::Role(r) => {
             let role = model.role(r);
-            role.sla.is_some().then(|| Covered {
+            (role.sla.is_some() && model.sla_shortfall(r).is_none()).then(|| Covered {
                 events: role.members.iter().map(|&c| Basic::Component(c)).collect(),
                 domains: role
                     .members

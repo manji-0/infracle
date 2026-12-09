@@ -5,7 +5,8 @@ use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::stopped_events;
 use crate::model::{
-    Asset, Endpoint, Hold, Hop, Model, Node, Replicas, Replication, Role, Sender, Senders, Source,
+    Asset, Endpoint, Hold, Hop, Model, Node, Replicas, Replication, Role, Sender, Senders,
+    SlaShortfall, Source,
 };
 use std::collections::HashSet;
 
@@ -91,6 +92,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             Some(replicas) => out.extend(replicas_fit(model, r, replicas)),
         }
         out.extend(degraded_below(role));
+        out.extend(sla_condition(model, r));
         out.extend(replication(role));
         if role.failover {
             if role.primaries.is_empty() {
@@ -326,6 +328,34 @@ fn corruption(model: &Model) -> Vec<Diagnostic> {
         }
     }
     out
+}
+
+/// `SlaConditionUnmet` when role `r` has an `sla` its configuration falls outside.
+fn sla_condition(model: &Model, r: RoleId) -> Option<Diagnostic> {
+    let role = model.role(r);
+    role.sla.as_ref()?;
+    let level = role.sla_across.as_deref()?;
+    let why = match model.sla_shortfall(r)? {
+        SlaShortfall::Needs(k) => {
+            format!("it needs {k} members, and the contract promises only that one answers")
+        }
+        SlaShortfall::Unplaced(c) => format!(
+            "member `{}` is in no domain of level \"{level}\"",
+            model.component(c).name
+        ),
+        SlaShortfall::OneDomain(ds) if ds.is_empty() => "it has no members".to_string(),
+        SlaShortfall::OneDomain(ds) => {
+            format!("its members are all in `{}`", model.domain(ds[0]).name)
+        }
+    };
+    Some(Diagnostic::new(
+        Code::SlaConditionUnmet,
+        role.span,
+        format!(
+            "role `{}` has an `sla` that holds for members in two or more domains of level \"{level}\" while one answers, but {why}; under --basis sla its members count instead",
+            role.name
+        ),
+    ))
 }
 
 /// A role with `replicas` (docs/replicas.md) needs at most `replicas` copies, room for them on

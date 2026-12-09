@@ -25,12 +25,14 @@ export interface GceMemoryOptimizedInstance extends Component {
 export interface GceMultiZone extends Role {
   label = "Compute Engine 複数ゾーン配置 (Premium Tier)"
   sla = 99.99
+  slaAcross = "zone"
   source = "https://cloud.google.com/compute/sla"
   asOf = "2026-12-03"
 }
 export interface GceMultiZoneStandardTier extends Role {
   label = "Compute Engine 複数ゾーン配置 (Standard Tier)"
   sla = 99.9
+  slaAcross = "zone"
   source = "https://cloud.google.com/compute/sla"
   asOf = "2026-12-03"
 }
@@ -58,12 +60,14 @@ export interface CloudDns extends Component {
 export interface CloudSqlEnterprisePlusHa extends Role {
   label = "Cloud SQL Enterprise Plus (HA または 2 ノード以上の読み取りプール)"
   sla = 99.99
+  slaAcross = "zone"
   source = "https://cloud.google.com/sql/sla"
   asOf = "2026-12-03"
 }
 export interface CloudSqlEnterpriseHa extends Role {
   label = "Cloud SQL Enterprise (HA)"
   sla = 99.95
+  slaAcross = "zone"
   mode: "failover"
   source = "https://cloud.google.com/sql/sla"
   asOf = "2026-12-03"
@@ -149,6 +153,7 @@ export interface GkeAutopilotControlPlane extends Role {
 export interface GkeAutopilotPodsMultiZone extends Role {
   label = "GKE Autopilot Pod 複数ゾーン配置"
   sla = 99.9
+  slaAcross = "zone"
   source = "https://cloud.google.com/kubernetes-engine/sla"
   asOf = "2026-12-03"
 }
@@ -186,6 +191,7 @@ export interface CloudFunctions extends Component {
 export interface MemorystoreClusterMultiZone extends Role {
   label = "Memorystore for Redis Cluster / Valkey HA (複数ゾーン)"
   sla = 99.99
+  slaAcross = "zone"
   source = "https://cloud.google.com/memorystore/sla"
   asOf = "2026-12-03"
 }
@@ -214,6 +220,7 @@ export interface MemorystoreRedisStandardHa extends Role {
 export interface MemorystoreMemcached extends Role {
   label = "Memorystore for Memcached (2 ゾーン以上に分散)"
   sla = 99.9
+  slaAcross = "zone"
   source = "https://cloud.google.com/memorystore/sla"
   asOf = "2026-12-03"
 }

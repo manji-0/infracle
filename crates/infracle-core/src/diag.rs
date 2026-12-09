@@ -112,6 +112,9 @@ pub enum Code {
     /// A component the compromise checks connect to or through attaches no network, so nothing
     /// reaches it.
     Unattached,
+    /// A role's configuration falls outside what its `sla` measures (`slaAcross`): under
+    /// `--basis sla` its members count in place of the contract (docs/presets.md).
+    SlaConditionUnmet,
 }
 
 impl Code {
@@ -134,7 +137,8 @@ impl Code {
             | Code::NoHardRequirement
             | Code::NotFailover
             | Code::NeverConnects
-            | Code::Unattached => Severity::Warning,
+            | Code::Unattached
+            | Code::SlaConditionUnmet => Severity::Warning,
             _ => Severity::Error,
         }
     }

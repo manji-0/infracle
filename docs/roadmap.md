@@ -356,11 +356,27 @@ Rules, decided after counting how many existing models (samples, presets, protot
 - [x] `prototype/audit/2026-12-09/avail/fuzz.py` rerun after A1, A2, A4: 0 differences (seeds 0 to 5999, none rejected)
 - [x] The A table of [audit-2026-12.md](./audit-2026-12.md) names the fixing commit of each row
 
+## P30 SLA presets that check their members
+
+<!-- derived-from ./audit-2026-12.md#b-sla-presets-claim-more-than-the-members-support-p30 -->
+
+Under `--basis sla` a role with `sla` folded into one event whatever its members looked like, and the members' own `requires` vanished with them.
+
+| ID | Rule | Kind | Why this kind |
+|---|---|---|---|
+| B2 | A folded role is its own event and `needs` of its members (units) with their `requires` up. A member's `requires` targets are not hidden (`VacuousUnderSla`); its placement still is | semantics | The contract covers the members, not what they depend on. No sample changes output |
+| B1 | A role with `slaAcross: "<level>"` folds only with `needs` 1 and members in two or more domains of the level; otherwise `SlaConditionUnmet` and its members count. Thirteen role presets set `slaAcross = "zone"` ([presets.md](./presets.md#conditions-of-a-role-sla)) | warning | Every quoted page counts downtime only when all members (or the endpoint) fail, and states the zone condition. A warning keeps a generated model whose cluster shrank resolving. The first draft also put it on `ElbMultiAz`; that warned on all 9 samples that write the load balancer as one regional member, so ELB and the GKE regional control plane state the condition by type name |
+
+- [x] The expected answers of B1 checked against the vendor pages first: the downtime definitions are quoted in [SOURCES.md](../presets/SOURCES.md#4-constraints)
+- [x] `prototype/audit/2026-12-09/avail/fuzz_sla.py` rewritten from the new rule: the binary before B2 gives 28 differences on seeds 0 to 399, the new one 0 on seeds 0 to 2999
+- [x] `avail`, `verify`, `cuts` and `impact` under both bases on the 164 models under `samples/` and `prototype/` (audit reproductions excluded): no output changes after B1 and B2
+- [x] Each reproduction is a test that fails with its fix removed
+
 ## P30 to P34
 
 <!-- derived-from ./audit-2026-12.md -->
 
-- [ ] P30: audit B1, B2
+- [x] P30: audit B1, B2
 - [ ] P31: audit C1 to C10. Confirm the expected answer of each against the vendor's documentation or a real state first (C4, C9 are unverified). C1 (module keys in names) first: it moves hand-written overrides to other resources
 - [ ] P32: audit D1 to D5, H1, H2, G1, G2. Separate errors from readings of the spec (D3) before fixing. Fix the contradiction between the table and the prose of [rto.md](./rto.md) first
 - [ ] P33: audit E1 to E3, F1 to F3. Design first

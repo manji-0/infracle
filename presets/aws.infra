@@ -17,6 +17,7 @@ export interface Ec2Instance extends Component {
 export interface Ec2MultiAz extends Role {
   label = "EC2 複数 AZ 配置 (リージョン単位)"
   sla = 99.99
+  slaAcross = "zone"
   source = "https://aws.amazon.com/compute/sla/"
   asOf = "2026-12-03"
 }
@@ -52,6 +53,7 @@ export interface RdsSingleAz extends Component {
 export interface RdsMultiAz extends Role {
   label = "RDS Multi-AZ 配置 (DB インスタンス / DB クラスター)"
   sla = 99.95
+  slaAcross = "zone"
   mode: "failover"
   source = "https://aws.amazon.com/rds/sla/"
   asOf = "2026-12-03"
@@ -67,6 +69,7 @@ export interface AuroraSingleAz extends Component {
 export interface AuroraMultiAz extends Role {
   label = "Aurora 複数 AZ クラスター"
   sla = 99.99
+  slaAcross = "zone"
   mode: "failover"
   source = "https://aws.amazon.com/rds/aurora/sla/"
   asOf = "2026-12-03"
@@ -96,12 +99,14 @@ export interface ElastiCacheServerless extends Component {
 export interface ElastiCacheMultiAz extends Role {
   label = "ElastiCache (Valkey / Redis OSS) Multi-AZ 構成"
   sla = 99.99
+  slaAcross = "zone"
   source = "https://aws.amazon.com/elasticache/sla/"
   asOf = "2026-12-03"
 }
 export interface ElastiCacheCrossAz extends Role {
   label = "ElastiCache for Memcached Cross-AZ 構成"
   sla = 99.9
+  slaAcross = "zone"
   source = "https://aws.amazon.com/elasticache/sla/"
   asOf = "2026-12-03"
 }
@@ -164,6 +169,7 @@ export interface EcsTask extends Component {
 export interface EcsMultiAz extends Role {
   label = "ECS / Fargate 複数 AZ 配置"
   sla = 99.99
+  slaAcross = "zone"
   source = "https://aws.amazon.com/ecs/sla/"
   asOf = "2026-12-03"
 }

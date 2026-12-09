@@ -141,8 +141,9 @@ const Vm: Ec2Instance = {{ label: \"db\", type: \"rdbms\", mtbf: 720h, mttr: 1h,
 
 #[test]
 fn a_multi_az_database_preset_is_a_failover_role_without_writing_the_mode() {
-    let members = r#"const Db1: Component = { label: "db 1", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az1, fulfils: primary(Db) }
-const Db2: Component = { label: "db 2", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az1, fulfils: Db }
+    let members = r#"const Az2: Zone = { label: "b", mtbf: 8760h, mttr: 4h, in: Tokyo }
+const Db1: Component = { label: "db 1", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az1, fulfils: primary(Db) }
+const Db2: Component = { label: "db 2", type: "rdbms", mtbf: 2000h, mttr: 1h, in: Az2, fulfils: Db }
 const Svc: Service = { label: "svc", slo: 99, requires: [Db] }
 const LoseDb1: Scenario = { label: "db1 down", fails: [Db1] }
 survives(Svc, LoseDb1)
@@ -407,5 +408,67 @@ fn every_type_constraint_rejects_another_type() {
         let run = infracle(&["check", &path]);
         let errors = error_lines(&run.stdout, "ConstraintViolation");
         assert_eq!(errors, bad_lines, "{module}: {}", run.stdout);
+    }
+}
+
+/// A multi-zone role preset's `sla` holds only for members in two or more zones while one of
+/// them answers (P30, audit B1). Otherwise the members count under `--basis sla`.
+#[test]
+fn a_multi_zone_role_preset_counts_its_members_when_the_sla_condition_fails() {
+    let model = |members: &str, needs: u32| {
+        format!(
+            r#"import {{ Ec2Instance, Ec2MultiAz }} from "aws"
+const R: Region = {{ label: "r", estimate: 99.99 }}
+const Z1: Zone = {{ label: "z1", in: R, estimate: 99.99 }}
+const Z2: Zone = {{ label: "z2", in: R, estimate: 99.99 }}
+{members}
+const T: Ec2MultiAz = {{ label: "t", needs: {needs} }}
+const S: Service = {{ label: "s", slo: 99, window: 30d, requires: [T] }}
+"#
+        )
+    };
+    let a = r#"const A: Ec2Instance = { label: "a", in: Z1, fulfils: T }"#;
+    let b = r#"const B: Ec2Instance = { label: "b", in: Z2, fulfils: T }"#;
+    let c = r#"const C: Ec2Instance = { label: "c", in: Z2, fulfils: T }"#;
+    let cases = [
+        (
+            a.to_string(),
+            1,
+            "99.50000%",
+            Some("its members are all in `Z1`"),
+        ),
+        (
+            format!("{a}\n{b}\n{c}"),
+            3,
+            "98.50749%",
+            Some("it needs 3 members"),
+        ),
+        (format!("{a}\n{b}"), 1, "99.99000%", None),
+    ];
+    for (members, needs, avail, warning) in cases {
+        let (_dir, path) = fixture(&model(&members, needs));
+        let run = infracle(&["avail", &path, "--basis", "sla"]);
+        let exact = run
+            .stdout
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("availability (exact):"))
+            .unwrap_or_else(|| panic!("{}", run.stdout))
+            .trim();
+        assert_eq!(exact, avail, "{members}\n{}", run.stdout);
+        let check = infracle(&["check", &path]);
+        let found = check
+            .stdout
+            .lines()
+            .chain(check.stderr.lines())
+            .find(|l| l.contains("SlaConditionUnmet"));
+        match warning {
+            Some(why) => assert!(
+                found.is_some_and(|l| l.contains(why)),
+                "{members}\n{}{}",
+                check.stdout,
+                check.stderr
+            ),
+            None => assert!(found.is_none(), "{found:?}"),
+        }
     }
 }

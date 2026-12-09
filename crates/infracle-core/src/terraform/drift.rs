@@ -1254,6 +1254,7 @@ mod tests {
                 "degradedBelow",
                 "replicas",
                 "spreadOver",
+                "slaAcross",
                 "mode",
                 "switchover",
                 "fencing",

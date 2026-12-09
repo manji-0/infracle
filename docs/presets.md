@@ -105,6 +105,33 @@ These presets carry no placement constraint.
 
 The basis of each constraint (a word of the SLA text, or the product's definition) is in [SOURCES.md](../presets/SOURCES.md#4-constraints). When these constraints were added, no sample violated them.
 
+### Conditions of a role SLA
+
+<!-- derived-from ./audit-2026-12.md -->
+
+A multi-zone SLA holds for a configuration, not for a type name. The EC2 page promises 99.99 "with all running instances deployed concurrently across two or more AZs", and counts the region as unavailable only "when all of your running instances ... concurrently have no external connectivity". So the contract says nothing about a role whose members sit in one zone, or about a role that needs three of its three members.
+
+A role preset states the condition with `slaAcross = "zone"`. Under `--basis sla` the role folds into its contract only when:
+
+- every member lies in a domain of that level, and the members lie in two or more of them, and
+- the role needs one member (with `replicas`, one unit). Every page below counts downtime only when all members, or the endpoint, fail.
+
+Otherwise `check` warns `SlaConditionUnmet` and the members count with their own figures. One `Ec2Instance` in one zone under `Ec2MultiAz` reads 99.5 (the instance SLA), and three instances that are all needed read 98.507 (99.5 cubed), where both read 99.99 before P30. A warning, not an error, because the model is still a valid description, and a generated model whose cluster shrank to one node must keep resolving ([terraform.md](./terraform.md#t5-managed-data-stores)). Under `--basis estimate` nothing changes.
+
+| `slaAcross = "zone"` | Basis |
+|---|---|
+| `Ec2MultiAz`, `EcsMultiAz`, `GceMultiZone`, `GceMultiZoneStandardTier`, `GkeAutopilotPodsMultiZone` | All instances (tasks, pods) across two or more zones; down when all of them are |
+| `AuroraMultiAz`, `ElastiCacheMultiAz`, `ElastiCacheCrossAz`, `MemorystoreMemcached` | Nodes in two or more zones |
+| `RdsMultiAz`, `CloudSqlEnterpriseHa`, `CloudSqlEnterprisePlusHa` | The Multi-AZ option or HA: a standby in another zone. Cloud SQL excludes "single-zone Instances" |
+| `MemorystoreClusterMultiZone` | The product name ("Multi-Zone"); the page does not define it |
+
+The quotes are in [SOURCES.md](../presets/SOURCES.md#4-constraints). These role presets carry no condition:
+
+- `ElbMultiAz` and `GkeRegionalControlPlane`. The zones belong to one resource the model writes as one regional member (a load balancer enabled in two AZs, a control plane replicated by Google), not to members the model holds. Choosing the type states the condition, as for `TransitGatewayMultiAz`.
+- `MemorystoreRedisStandardHa`, `GkeAutopilotControlPlane`, `DynamoDbGlobalTables`, `SpannerDualRegion`, `SpannerMultiRegion`, `FirestoreMultiRegion`. The page names a product configuration and no placement of members.
+
+Limit: the condition does not check the level above. A multi-region preset whose members sit in two zones of one region would pass, so no region preset carries one.
+
 ### How values are checked
 
 - Values are not written from memory. Fetch each service's SLA page. Write its URL in `source` and the fetch date in `asOf`.

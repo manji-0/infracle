@@ -204,6 +204,24 @@ Added 2026-12-09 (P28):
 |---|---|---|
 | `mode: "failover"` | gcp.MemorystoreRedisStandardHa | quote: “If the primary instance fails, then the instance fails over automatically to a replica.” (https://docs.cloud.google.com/memorystore/docs/redis/high-availability-for-memorystore-for-redis) |
 
+Added 2026-12-10 (P30). `slaAcross = "zone"`: the role's `sla` holds only for members in two or more zones and `needs` 1 ([presets.md](../docs/presets.md#conditions-of-a-role-sla)). The second quote of each row is the page's definition of downtime:
+
+| Condition | Presets | Basis |
+|---|---|---|
+| `slaAcross = "zone"` | aws.Ec2MultiAz | quote: “with all running instances deployed concurrently across two or more AZs in the same region”; “when all of your running instances deployed in two or more AZs in the same AWS region ... concurrently have no external connectivity.” (https://aws.amazon.com/compute/sla/) |
+| `slaAcross = "zone"` | aws.EcsMultiAz | quote: “with all tasks or pods deployed concurrently across two or more AZs in the same region”; “when all running tasks or pods deployed in two or more AZs concurrently fail during a 1 minute interval” (https://aws.amazon.com/ecs/sla/) |
+| `slaAcross = "zone"` | aws.AuroraMultiAz | quote: “an Amazon Aurora cluster ... that includes instances in at least two availability zones”; “all connection requests to the running Multi-AZ Cluster ... fail during a 1-minute interval.” (https://aws.amazon.com/rds/aurora/sla/) |
+| `slaAcross = "zone"` | aws.RdsMultiAz | definition: “a database instance with the Multi-AZ DB Instance deployment option selected”; “all connection requests to the applicable running Multi-AZ DB Instance ... fail during a 1 minute interval.” (https://aws.amazon.com/rds/sla/) |
+| `slaAcross = "zone"` | aws.ElastiCacheMultiAz | quote: “configured with a primary and replica set in each shard deployed in at least two separate Availability Zones (AZs)”; “all connection requests to the primary node of the shard fail during a 1-minute interval.” (https://aws.amazon.com/elasticache/sla/) |
+| `slaAcross = "zone"` | aws.ElastiCacheCrossAz | quote: “is deployed in at least two separate Availability Zones (AZs) within the same AWS region”; “the cluster has no external connectivity.” (https://aws.amazon.com/elasticache/sla/) |
+| `slaAcross = "zone"` | gcp.GceMultiZone, gcp.GceMultiZoneStandardTier | quote: “instances are placed across two or more Zones in the same Region”; “with respect to Instances in Multiple Zones, all applicable running instances.” (https://cloud.google.com/compute/sla) |
+| `slaAcross = "zone"` | gcp.CloudSqlEnterpriseHa, gcp.CloudSqlEnterprisePlusHa | quote: “Shared-core Instances, single-zone Instances, and read pools with 1 node are excluded from the Covered Service.”; “all Valid Requests to a Cloud SQL Instance with high availability fail” (https://cloud.google.com/sql/sla) |
+| `slaAcross = "zone"` | gcp.GkeAutopilotPodsMultiZone | quote: “where pods are scheduled across two or more Zones in the same Region”; “loss of Autopilot Cluster (control plane) connectivity to all applicable running pod instances.” (https://cloud.google.com/kubernetes-engine/sla) |
+| `slaAcross = "zone"` | gcp.MemorystoreMemcached | quote: “all requests fail on all the nodes in an instance, when nodes are distributed across two or more zones.” (https://cloud.google.com/memorystore/sla) |
+| `slaAcross = "zone"` | gcp.MemorystoreClusterMultiZone | name: “Multi-Zone Memorystore for Redis Cluster with High Availability (HA)”; the page does not define Multi-Zone (https://cloud.google.com/memorystore/sla) |
+
+No condition, with the reason: aws.ElbMultiAz (“enabled in two or more AZs” is a setting of one load balancer, written as one regional member) and gcp.GkeRegionalControlPlane (“multiple replicas of the control plane, running in multiple Zones”, which the model does not hold as members); gcp.MemorystoreRedisStandardHa, gcp.GkeAutopilotControlPlane, aws.DynamoDbGlobalTables, gcp.SpannerDualRegion, gcp.SpannerMultiRegion, gcp.FirestoreMultiRegion (the page names a configuration, not a placement of members). Fetched 2026-12-10.
+
 ## 5. Failover times
 
 <!-- constrained-by ../docs/terraform.md#t5-managed-data-stores -->
