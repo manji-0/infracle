@@ -8,7 +8,7 @@ use crate::workspace::{Overlay, Workspace};
 use infracle_core::model::Model;
 use infracle_core::presets::MODULES;
 use infracle_core::resolve::{is_library, normalize_path};
-use infracle_core::types::{describe, Root, Shape};
+use infracle_core::types::{describe, Root, Shape, TypeEntry};
 use infracle_syntax::{lex, FileId, Item, Tok, Token, TypeExpr};
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionTextEdit, Position, Range, TextEdit,
@@ -16,16 +16,34 @@ use lsp_types::{
 use std::collections::BTreeSet;
 use std::fs;
 
+/// The type of the body around the cursor.
+#[derive(Debug, PartialEq, Eq)]
+enum Body {
+    /// `const X: T = {` and `override const X: T = {`: the type as written.
+    Written(String),
+    /// `override X {`: the type of the declaration `X`.
+    Of(String),
+}
+
+impl Body {
+    fn entry<'m>(&self, model: &'m Model) -> Option<&'m TypeEntry> {
+        match self {
+            Body::Written(ty) => model.registry.lookup(ty),
+            Body::Of(name) => model.registry.types.get(model.types.get(name)?),
+        }
+    }
+}
+
 /// What the cursor is asking for.
 #[derive(Debug, PartialEq, Eq)]
 enum Context {
     /// `const X: |`
     Type,
-    /// A field name in the body of a `const` of this type; `open` is the token of its `{`.
-    Fields { ty: String, open: usize },
-    /// A name in a relation field of a `const` of this type, inside `wrap(` if there is one.
+    /// A field name in a body; `open` is the token of its `{`.
+    Fields { ty: Body, open: usize },
+    /// A name in a relation field of a body, inside `wrap(` if there is one.
     Relation {
-        ty: String,
+        ty: Body,
         field: String,
         wrap: Option<String>,
     },
@@ -35,8 +53,8 @@ enum Context {
     ImportPath { typed: String },
 }
 
-/// Candidates at a position of an open document. Empty when the context is not one of the
-/// five the design names.
+/// Candidates at a position of an open document. Empty when the context is not one of those
+/// the design names (docs/lsp.md, Completion).
 pub fn complete(ws: &Workspace, path: &str, at: Position) -> Vec<CompletionItem> {
     let Some(text) = ws.text(path) else {
         return Vec::new();
@@ -50,10 +68,10 @@ pub fn complete(ws: &Workspace, path: &str, at: Position) -> Vec<CompletionItem>
     match context {
         Context::Type => model.map(types).unwrap_or_default(),
         Context::Fields { ty, open } => model
-            .map(|m| fields(m, &ty, &written(text, open)))
+            .and_then(|m| Some(fields(m, ty.entry(m)?, &written(text, open))))
             .unwrap_or_default(),
         Context::Relation { ty, field, wrap } => model
-            .map(|m| relation(m, &ty, &field, wrap.as_deref()))
+            .and_then(|m| Some(relation(m, ty.entry(m)?, &field, wrap.as_deref())))
             .unwrap_or_default(),
         Context::ImportNames { open } => import_names(ws, path, text, offset, open),
         Context::ImportPath { typed } => import_paths(ws, path, &typed, offset, &index),
@@ -88,7 +106,14 @@ fn lexical_state(line: &str) -> Lexical {
 }
 
 /// The statements a backward read stops at: nothing before one of them belongs to the cursor's.
-const STATEMENT_WORDS: [&str; 5] = ["const", "interface", "import", "export", "module"];
+const STATEMENT_WORDS: [&str; 6] = [
+    "const",
+    "interface",
+    "import",
+    "export",
+    "module",
+    "override",
+];
 
 /// One thing of a segment, for matching the shape of what precedes the cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,23 +165,30 @@ fn context_at(text: &str, offset: usize) -> Option<Context> {
     let cursor_line = text[..offset].matches('\n').count();
     let frames = frames(text, &tokens, cursor_line);
     let inner = &frames[0];
-    let const_body = |frame: usize| -> Option<(String, usize)> {
+    let const_body = |frame: usize| -> Option<(Body, usize)> {
         let f = frames.get(frame)?;
         let outer = frames.get(frame + 1)?;
-        match (&f.open, &outer.open, outer.seg.as_slice()) {
-            (
-                Some(Tok::LBrace),
-                None,
-                [Mark::Word(kw), Mark::Word(_), Mark::Colon, Mark::Word(ty), Mark::Eq, Mark::Open],
-            ) if kw == "const" => Some((ty.clone(), f.at)),
-            _ => None,
+        if f.open != Some(Tok::LBrace) || outer.open.is_some() {
+            return None;
         }
+        let body = match (outer.seg.as_slice(), without_override(&outer.seg)) {
+            ([Mark::Word(kw), ..], [Mark::Word(name), Mark::Open]) if kw == "override" => {
+                Body::Of(name.clone())
+            }
+            (
+                _,
+                [Mark::Word(kw), Mark::Word(_), Mark::Colon, Mark::Word(ty), Mark::Eq, Mark::Open],
+            ) if kw == "const" => Body::Written(ty.clone()),
+            _ => return None,
+        };
+        Some((body, f.at))
     };
     match inner.open {
-        None => match inner.seg.as_slice() {
-            [Mark::Word(kw), Mark::Word(_), Mark::Colon] if kw == "const" => Some(Context::Type),
-            _ => None,
-        },
+        None => matches!(
+            without_override(&inner.seg),
+            [Mark::Word(kw), Mark::Word(_), Mark::Colon] if kw == "const"
+        )
+        .then_some(Context::Type),
         Some(Tok::LBrace) => {
             if let Some((ty, open)) = const_body(0) {
                 return match inner.seg.as_slice() {
@@ -199,6 +231,14 @@ fn context_at(text: &str, offset: usize) -> Option<Context> {
             Some(Context::Relation { ty, field, wrap })
         }
         _ => None,
+    }
+}
+
+/// A statement's marks after its leading `override`, if it has one.
+fn without_override(seg: &[Mark]) -> &[Mark] {
+    match seg {
+        [Mark::Word(kw), rest @ ..] if kw == "override" => rest,
+        _ => seg,
     }
 }
 
@@ -380,10 +420,7 @@ fn shape_detail(shape: Shape) -> String {
 }
 
 /// The fields of the type's root kind that the body has not written, required ones first.
-fn fields(model: &Model, ty: &str, written: &BTreeSet<String>) -> Vec<CompletionItem> {
-    let Some(entry) = model.registry.lookup(ty) else {
-        return Vec::new();
-    };
+fn fields(model: &Model, entry: &TypeEntry, written: &BTreeSet<String>) -> Vec<CompletionItem> {
     let folded = folded(entry);
     let mut out = Vec::new();
     for (i, spec) in entry.root.fields().iter().enumerate() {
@@ -419,10 +456,12 @@ fn fields(model: &Model, ty: &str, written: &BTreeSet<String>) -> Vec<Completion
 
 /// A relation field's values: the declarations of the kinds the field accepts, by the table
 /// the resolver checks the field with, and of the type the field's constraint names, if any.
-fn relation(model: &Model, ty: &str, field: &str, wrap: Option<&str>) -> Vec<CompletionItem> {
-    let Some(entry) = model.registry.lookup(ty) else {
-        return Vec::new();
-    };
+fn relation(
+    model: &Model,
+    entry: &TypeEntry,
+    field: &str,
+    wrap: Option<&str>,
+) -> Vec<CompletionItem> {
     let Some(Shape::Relation { to, word }) = entry.root.field(field).map(|f| f.shape) else {
         return Vec::new();
     };

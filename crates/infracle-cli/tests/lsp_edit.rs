@@ -252,6 +252,43 @@ fn a_relation_field_offers_the_declarations_of_the_kinds_it_accepts() {
     assert_eq!(label_set(&flow), set(&["Db", "Net", "Web"]));
 }
 
+/// In a variant of `MODEL`, the body of `override X {` completes as a body of the type of `X`,
+/// and `override const X: T = {` as one of `T`.
+#[test]
+fn an_override_body_completes_like_a_body_of_its_type() {
+    let (_tmp, dir) = temp();
+    let base = dir.join("a.infra");
+    fs::write(&base, MODEL).unwrap();
+    let path = dir.join("v.infra");
+    let variant = "extends \"./a.infra\"\noverride Web { estimate: 99 }\n";
+    let (mut server, _) = Client::start(&[]);
+    server.open(&path, variant);
+    server.settle();
+    let mut at = |body: &str| items_at(&mut server, &path, &format!("{variant}{body}"));
+    // Against the same body written as a new declaration of the type: the fields, their order
+    // and their details. `Db` is of a type the base imports.
+    for (name, ty) in [("Web", "Vm"), ("Db", "Ec2Instance")] {
+        let declared = at(&format!("const New: {ty} = {{ §"));
+        assert!(!declared.is_empty(), "{ty}");
+        assert_eq!(at(&format!("override {name} {{ §")), declared, "{name}");
+        assert_eq!(
+            at(&format!("override const {name}: {ty} = {{ §")),
+            declared,
+            "{name}"
+        );
+    }
+    // A field the base writes may be written again; one this body writes is left out.
+    let fields = label_set(&at("override Tier { needs: 2, §"));
+    assert!(fields.contains("label"), "{fields:?}");
+    assert!(!fields.contains("needs"), "{fields:?}");
+    assert_eq!(label_set(&at("override Web { fulfils: [§")), set(&["Tier"]));
+    assert_eq!(
+        label_set(&at("override const Web: Vm = { in: §")),
+        set(&["Tokyo", "Az1"])
+    );
+    assert!(label_set(&at("override const Web: §")).contains("Vm"));
+}
+
 #[test]
 fn a_relation_field_offers_only_the_type_its_constraint_names() {
     // The completion reads the last good resolution, so the constrained types are in it.
