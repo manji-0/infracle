@@ -44,6 +44,7 @@ On 2026-12-03 the operator decided the following.
 | P25 | One question per view (fold roles in the architecture view, drop dependency lines from the placement view) | P19, P22 | `crates/infracle-emit/`, `crates/infracle-cli/tests/diagram.rs`, `docs/diagram.md` |
 | P26 | Cost of a design: monthly price of the parts plus expected downtime cost (`infracle cost`) | P1, P8, P24 | `crates/infracle-core/src/analysis.rs`, `crates/infracle-cli/src/cost.rs`, `docs/cost.md`, `samples/cost/` |
 | P27 | Field overrides: add or change fields of a base declaration without copying it (`override X { ... }`) | B2, P20, P26 | `crates/infracle-syntax/`, `crates/infracle-core/src/resolve/variants.rs`, `crates/infracle-core/src/terraform/drift.rs`, `docs/variants.md`, `samples/terraform-flow/` |
+| P28 | Generate managed data stores from Terraform: Aurora, ElastiCache, Memorystore (T5) | T1, T3, P21 | `crates/infracle-core/src/terraform/`, `presets/`, `docs/terraform.md`, `samples/terraform*/` |
 
 P1 and P2 are independent and proceed in parallel. P3 and P4 build on P1.
 
@@ -314,6 +315,16 @@ A generated declaration can take a figure or a price only by copying its whole b
 - [x] Design: [field overrides in variants.md](./variants.md#overriding-fields-b3)
 - [x] Change: `override X { fields }` merges fields into the base declaration (`Item::Patch`, `Resolver::patch`); `Model.field_overrides` makes `drift` report a field-overridden declaration at the last override that writes a field it compares
 - [x] Verification: merge in place, list replaced whole, the type kept, chains, every error row (and the dropped cases) in `crates/infracle-core/tests/variants.rs`; parser tests; rename and go to definition in `lsp_variants.rs`; in `terraform_flow.rs`, regeneration carrying a changed field through a field-overridden declaration, a pinned field reported at the name after `override`, a price-only override in a later file leaving the difference at the pin, at an `override const` or at a stale generated declaration, and `override const` keeping the old body; `compared` in `drift.rs` checked against every field of the kinds `drift` follows; a generated model priced only by field overrides has a decided total (`cost.rs`, `samples/terraform-flow/priced.infra`). Breaking the merge, the `drift` mapping, the reference to the base, or the one-clause check each fails a test
+
+## P28 Managed data stores from Terraform
+
+<!-- constrained-by ./terraform.md#t5-managed-data-stores -->
+
+In the pattern experiment, a service that needs Aurora, ElastiCache or Memorystore kept `met` when the state lost a replica, because the generator did not map them and `drift` could not see them ([patterns/README.md](../prototype/terraform/patterns/README.md#gaps-found)).
+
+- [x] Design: [T5 in terraform.md](./terraform.md#t5-managed-data-stores)
+- [ ] Change: the mapping, the `MemorystoreRedisStandardHa` preset, `switchover` figures with sources, and `drift` on the new roles
+- [ ] Verification: each row of the T5 table from a state fixture; the three experiment cases (Aurora reader removed, ElastiCache one node, Memorystore `BASIC`) give `unmet` from the generated model alone; `drift` reports a changed member zone
 
 ## P6 Profiles and built-in presets
 
