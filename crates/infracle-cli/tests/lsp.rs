@@ -503,6 +503,30 @@ fn a_directory_below_a_model_with_its_own_marker_is_another_model() {
     }
 }
 
+/// The audit's A9 in the editor: a dangling link among the members of a model directory. The
+/// CLI refuses the model; the server reports the member as unreadable, an error, instead of
+/// checking the model without it.
+#[test]
+fn an_unreadable_member_of_a_model_directory_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = fs::canonicalize(tmp.path()).unwrap();
+    fs::write(dir.join("MODEL"), "").unwrap();
+    let text = "const A: Zone = { label: \"a\" }\n";
+    fs::write(dir.join("m.infra"), text).unwrap();
+    let gone = dir.join("gone.infra");
+    std::os::unix::fs::symlink(dir.join("missing.infra"), &gone).unwrap();
+    let (mut server, _) = Client::start(&[]);
+    server.open(&dir.join("m.infra"), text);
+    let published = server.settle();
+    let at_gone = published.get(&uri(&gone)).cloned().unwrap_or_default();
+    assert!(
+        at_gone
+            .iter()
+            .any(|d| d["severity"] == 1 && d["message"].as_str().unwrap().contains("cannot read")),
+        "{published:?}"
+    );
+}
+
 #[test]
 fn definition_from_a_variant_reaches_the_declarations_of_its_base() {
     let (mut server, _) = Client::start(&[]);

@@ -347,14 +347,14 @@ Rules, decided after counting how many existing models (samples, presets, protot
 | A3 | A `Service` whose `requires` has no hard entry (none, empty, or only `soft(...)`): `NoHardRequirement` at the service | warning | The 100% figure follows from the rules. The silence is the defect |
 | A4 | `estimate`, `mtbf` and `mttr` are one group. If a declaration (with its overrides) writes any field of the group, none of the type's defaults for the group apply. `sla` is not in the group | language rule | The declaration's own figures are more specific than its type's. Writing only `mtbf` then gives the diagnostic a declaration without a type would get |
 | A5 | A relation constraint in a type (`in: Zone`) also requires the field: a declaration of the type with no `in` is `ConstraintViolation` at its name, whatever its `scope` | error | 0 of 418 declarations of a constrained preset type lack `in` |
-| A6 | Only in a model with `resistsCompromise`. (a) A firewall's `allows`, or a component's `senders`, names something that can never be a foothold: a component that is not compromisable and has no `forwardsTo`, or a firewall whose every guarded component is such. A firewall allowing itself is skipped. (b) A component with `guardedBy` or `forwardsTo`, a member of a role in some `forwardsTo`, or a `resistsCompromise` target, that attaches no network. Both `Unreachable...` warnings name the field to write | warning | `type` is free text, so the rules key on structure, not on `type: "lb"` |
+| A6 | Only in a model with `resistsCompromise`. (a) `NeverConnects`: a firewall's `allows` names a component that is not compromisable and has no `forwardsTo`, or a firewall whose every guarded component (one at least) is such; or a channel's `senders` names a component, or a role whose every member, that is not compromisable (a relay never sends). A firewall allowing itself is skipped. (b) `Unattached`: a component with `guardedBy` or `forwardsTo`, a member of a role in some `forwardsTo`, or a `resistsCompromise` target, that attaches no network; channels and members of a role a channel delivers to are reached by a message and skipped. Both warnings name the field to write | warning | `type` is free text, so the rules key on structure, not on `type: "lb"` |
 | A7 | A member of a `MODEL` directory is a member whatever it exports | fix | Root cause in member classification |
 | A8 | The language server reads a variant's unopened base from disk and reports the base's errors at the `extends` line | fix | |
 | A9 | A `MODEL` member that cannot be read (a dangling symlink) is an error | error | |
 
-- [ ] A1 to A9, one commit each, each reproduction turned into a test that fails with the fix removed
-- [ ] `prototype/audit/2026-12-09/avail/fuzz.py` rerun after A1, A2, A4: 0 differences
-- [ ] The A table of [audit-2026-12.md](./audit-2026-12.md) names the fixing commit of each row
+- [x] A1 to A9, one commit each, each reproduction turned into a test that fails with the fix removed
+- [x] `prototype/audit/2026-12-09/avail/fuzz.py` rerun after A1, A2, A4: 0 differences (seeds 0 to 5999, none rejected)
+- [x] The A table of [audit-2026-12.md](./audit-2026-12.md) names the fixing commit of each row
 
 ## P30 to P34
 

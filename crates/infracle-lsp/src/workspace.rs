@@ -11,7 +11,7 @@ use infracle_core::presets::{is_module_path, MODULES};
 use infracle_core::render::Judged;
 use infracle_core::resolve::{is_library, normalize_path};
 use infracle_core::{check::diagnose, load_reading, Code, Diagnostic, Files, Model};
-use infracle_syntax::FileId;
+use infracle_syntax::{FileId, Span};
 use lsp_types::{DiagnosticSeverity, NumberOrString, PublishDiagnosticsParams, Uri};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -382,11 +382,35 @@ impl Workspace {
             Scope::File(path) => vec![path.clone()],
             Scope::Dir(dir) => self.dir_files(dir),
         };
-        let sources: Vec<_> = paths
-            .into_iter()
-            .filter_map(|p| Some((p.clone(), self.read(&p, overlay)?)))
-            .collect();
-        let (mut model, diags) = load_reading(sources, MODULES, &Reading { ws: self, overlay });
+        // A member of a model directory that cannot be read (a dangling link) is loaded empty
+        // and reported, as the CLI refuses it, so the model is never checked without it.
+        let member = matches!(scope, Scope::Dir(_));
+        let mut sources = Vec::new();
+        let mut unreadable = Vec::new();
+        for p in paths {
+            match self.read(&p, overlay) {
+                Some(text) => sources.push((p, text)),
+                None if member => {
+                    unreadable.push(p.clone());
+                    sources.push((p, String::new()));
+                }
+                None => {}
+            }
+        }
+        let (mut model, mut diags) = load_reading(sources, MODULES, &Reading { ws: self, overlay });
+        for path in unreadable {
+            if let Some(file) = model.sources.file_id(&path) {
+                diags.push(Diagnostic::new(
+                    Code::UnknownModule,
+                    Span {
+                        file,
+                        start: 0,
+                        end: 0,
+                    },
+                    format!("cannot read `{path}`: the member is left out of the model"),
+                ));
+            }
+        }
         // The model names a file by the first path that reached it, which may be another path
         // of a file this server knows by its own spelling.
         let paths: Vec<_> = model

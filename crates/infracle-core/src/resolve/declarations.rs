@@ -118,14 +118,21 @@ impl Resolver {
             fields.put(name, id.span, value.clone(), None);
         }
         // `estimate`, `mtbf` and `mttr` are one group: a declaration that writes any of them
-        // (itself or through an `override`) takes none of the group from its type, whose
-        // figures are less specific than its own. `sla` is not in the group.
+        // (itself or through an `override`) takes none of the group's defaults from its type,
+        // whose figures are less specific than its own. A literal constraint (`mttr: 1h`) is
+        // the type's shape, not a default, so it stays and is still enforced. `sla` is not in
+        // the group.
         if FIGURE_GROUP
             .iter()
             .any(|f| fields.get(f).is_some_and(|s| s.origin.is_none()))
         {
+            let fixed = |name: &str| {
+                entry
+                    .constraint(name)
+                    .is_some_and(|k| matches!(k.ty, TypeExpr::Literal(_)))
+            };
             fields.map.retain(|name, slot| {
-                slot.origin.is_none() || !FIGURE_GROUP.contains(&name.as_str())
+                slot.origin.is_none() || !FIGURE_GROUP.contains(&name.as_str()) || fixed(name)
             });
         }
         for k in &entry.constraints {

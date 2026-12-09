@@ -1,6 +1,7 @@
 //! The figures of a declaration (docs/language-reference.md): `estimate`, `mtbf` and `mttr` are
 //! one group, and a declaration that writes any of them, itself or through an `override`, takes
-//! none of the group from its type. `sla` is not in the group.
+//! none of the group's defaults from its type; a literal constraint stays. `sla` is not in the
+//! group.
 
 mod common;
 use common::*;
@@ -132,4 +133,39 @@ fn sla_is_not_in_the_group() {
         line(&out, "availability (exact):"),
         "availability (exact):    99.50000%"
     );
+}
+
+/// A literal constraint on a figure is the type's shape, not a default: it stays when the
+/// declaration writes another figure of the group, and a value against it is still an error.
+#[test]
+fn a_literal_constraint_on_a_figure_stays_with_the_group() {
+    let lib = "export interface Fixed extends Component { mttr: 1h  mtbf = 1000h }\n";
+    let model = |fields: &str| {
+        format!(
+            "import {{ Fixed }} from \"./lib.infra\"
+const V: Fixed = {{ label: \"v\", scope: \"global\", {fields}fulfils: W }}
+const W: Role = {{ label: \"w\" }}
+const S: Service = {{ label: \"s\", slo: 99, requires: [W] }}
+"
+        )
+    };
+    // 500h up, the constraint's 1h down: 500/501.
+    let out = avail(
+        &[("lib.infra", lib), ("m.infra", &model("mtbf: 500h, "))],
+        "m.infra",
+        "estimate",
+    );
+    assert_eq!(
+        line(&out, "availability (exact):"),
+        "availability (exact):    99.80040%"
+    );
+    let out = avail(
+        &[
+            ("lib.infra", lib),
+            ("m.infra", &model("mtbf: 500h, mttr: 2h, ")),
+        ],
+        "m.infra",
+        "estimate",
+    );
+    assert!(out.contains("error[ConstraintViolation]"), "{out}");
 }
