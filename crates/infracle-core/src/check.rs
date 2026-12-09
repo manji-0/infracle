@@ -5,7 +5,7 @@ use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::stopped_events;
 use crate::model::{
-    Asset, Endpoint, Hop, Model, Node, Replicas, Replication, Role, Sender, Senders, Source,
+    Asset, Endpoint, Hold, Hop, Model, Node, Replicas, Replication, Role, Sender, Senders, Source,
 };
 use std::collections::HashSet;
 
@@ -22,12 +22,36 @@ impl<'m> Checked<'m> {
         if has_errors(&diags) {
             Err(diags)
         } else {
+            diags.extend(no_hard_requirement(model));
             Ok(Checked {
                 model,
                 warnings: diags,
             })
         }
     }
+}
+
+/// A service whose `requires` has no hard entry: none, an empty list, or only `soft(...)`. It is
+/// down only when an outage outlasts a grace, and never with no grace, so its checks are met on
+/// that alone; the warning says why. A grace that every outage ends within (`maxRepair`) leaves
+/// it at 100% too. Only for a model with no error, where a `requires` entry that did not resolve
+/// cannot be what emptied it.
+fn no_hard_requirement(model: &Model) -> Vec<Diagnostic> {
+    model
+        .services
+        .iter()
+        .filter(|s| s.requires.iter().all(|d| d.hold != Hold::Hard))
+        .map(|s| {
+            Diagnostic::new(
+                Code::NoHardRequirement,
+                s.span,
+                format!(
+                    "service `{}` has no hard requirement (no `requires`, an empty list, or only `soft(...)`): only an outage that outlasts a `soft(X, g)` grace can stop it, and with no grace it is never down",
+                    s.name
+                ),
+            )
+        })
+        .collect()
 }
 
 /// The diagnostics of `infracle check`: `diags` (what loading found), the structural checks, and,

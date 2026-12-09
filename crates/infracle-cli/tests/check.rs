@@ -265,3 +265,56 @@ fn a_model_directory_follows_symbolic_links_and_stops_at_a_loop() {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stdout.contains("error["), "{}", run.stdout);
 }
+
+/// The audit's A3: a service with no hard `requires` is up 100% and meets every check, which
+/// follows from the rules; the silence was the defect. Each such service is a warning at its
+/// name, and the verdicts and the exit code stay as they were.
+#[test]
+fn a_service_with_no_hard_requirement_is_a_warning() {
+    let text = r#"const A: Component = { label: "a", mtbf: 100h, mttr: 8h, scope: "global", fulfils: Ra }
+const Ra: Role = { label: "ra", needs: 1 }
+const S: Service = { label: "s", slo: 99.99, requires: [soft(Ra)] }
+const T: Service = { label: "t", slo: 99.99 }
+const U: Service = { label: "u", slo: 99.99, requires: [] }
+const G: Service = { label: "g", requires: [soft(Ra, 1h)] }
+const H: Service = { label: "h", requires: [soft(Ra), Rb] }
+const B: Component = { label: "b", mtbf: 100h, mttr: 8h, scope: "global", fulfils: Rb }
+const Rb: Role = { label: "rb", needs: 1 }
+const LoseA: Scenario = { label: "la", fails: [A] }
+survives(S, LoseA)
+tolerates(T, 3)
+"#;
+    let (_dir, path) = fixture(text);
+    let run = infracle(&["check", &path]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    // `G` has only a grace: with a `maxRepair` within it, `G` would be 100% too. `H` has a
+    // hard entry, `Rb`.
+    for line in [3, 4, 5, 6] {
+        assert!(
+            has(&run.stdout, line, 7, "warning", "NoHardRequirement"),
+            "line {line}: {}",
+            run.stdout
+        );
+    }
+    assert_eq!(
+        run.stdout.matches("NoHardRequirement").count(),
+        4,
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains("service `T` has no hard requirement"),
+        "{}",
+        run.stdout
+    );
+    let verify = infracle(&["verify", &path]);
+    assert_eq!(verify.code, 0, "{}", verify.stdout);
+    assert!(
+        verify
+            .stdout
+            .contains("survives(S, LoseA): met  [degraded]")
+            && verify.stdout.contains("tolerates(T, 3): met"),
+        "{}",
+        verify.stdout
+    );
+}

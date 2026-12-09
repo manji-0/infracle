@@ -102,6 +102,8 @@ pub enum Code {
     /// A `maxRepair` below the `mttr` of the same event, after the type's defaults and any
     /// `override` (docs/language-reference.md).
     MaxRepairBelowMttr,
+    /// A service whose `requires` has no entry without `soft`: it is never down.
+    NoHardRequirement,
 }
 
 impl Code {
@@ -120,7 +122,8 @@ impl Code {
             | Code::Untyped
             | Code::UnrestrictedChannel
             | Code::UnusedMaxLag
-            | Code::MaxRepairBelowMttr => Severity::Warning,
+            | Code::MaxRepairBelowMttr
+            | Code::NoHardRequirement => Severity::Warning,
             _ => Severity::Error,
         }
     }
