@@ -291,14 +291,10 @@ impl Resolver {
         };
         self.refer(id.span, RefTarget::Decl(base_name));
         self.note_replaced(base_name);
-        self.model
-            .field_overrides
-            .entry(base_name)
-            .or_default()
-            .push(FieldOverride {
-                at: id.span,
-                fields: fields.iter().map(|(k, _)| k.name.clone()).collect(),
-            });
+        let clause = FieldOverride {
+            at: id.span,
+            fields: fields.iter().map(|(k, _)| k.name.clone()).collect(),
+        };
         let Item::Const(c) = &mut base[f].1.items[i] else {
             unreachable!("find_const found a const");
         };
@@ -313,6 +309,9 @@ impl Resolver {
                 _ => c.fields.push((key, value)),
             }
         }
+        let overrides = self.model.field_overrides.entry(base_name).or_default();
+        overrides.clauses.push(clause);
+        overrides.fields = c.fields.iter().map(|(k, v)| (k.span, v.span)).collect();
     }
 
     /// A declaration of a base that an earlier file's `override` had put there is no longer

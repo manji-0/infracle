@@ -958,6 +958,7 @@ fn location(model: &Model, span: Span, kind: Kind, security: bool) -> Span {
         .get(&span)
         .and_then(|overrides| {
             overrides
+                .clauses
                 .iter()
                 .rev()
                 .find(|o| o.fields.iter().any(|f| compared(kind, f, security)))

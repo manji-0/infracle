@@ -112,16 +112,29 @@ fn slice(model: &Model, span: Span) -> &str {
 }
 
 /// The `const` whose name is at `decl`, with its type's defaults laid under the fields it
-/// writes.
+/// writes. The fields are the ones the model reads: those of the declaration, with every
+/// `override X { ... }` of it applied.
 fn const_text(model: &Model, decl: Span) -> Option<String> {
     let (file, _) = infracle_syntax::parse(decl.file, model.sources.text(decl.file));
     let c = file.items.iter().find_map(|item| match item {
         Item::Const(c) if c.id.span == decl => Some(c),
         _ => None,
     })?;
+    let fields: Vec<(&str, &str)> = match model.field_overrides.get(&decl) {
+        Some(overrides) => overrides
+            .fields
+            .iter()
+            .map(|(name, value)| (slice(model, *name), slice(model, *value)))
+            .collect(),
+        None => c
+            .fields
+            .iter()
+            .map(|(name, value)| (name.name.as_str(), slice(model, value.span)))
+            .collect(),
+    };
     let mut out = format!("const {}: {} = {{\n", c.id.name, c.ty.name);
-    for (name, value) in &c.fields {
-        out.push_str(&format!("  {}: {},\n", name.name, slice(model, value.span)));
+    for (name, value) in &fields {
+        out.push_str(&format!("  {name}: {value},\n"));
     }
     let key = model.refs.iter().find_map(|r| match &r.to {
         RefTarget::Type { key, .. } if r.at == c.ty.span => Some(key),
@@ -129,7 +142,7 @@ fn const_text(model: &Model, decl: Span) -> Option<String> {
     });
     if let Some(entry) = key.and_then(|k| model.registry.types.get(k)) {
         for (name, value, origin) in folded(entry) {
-            if c.fields.iter().all(|(written, _)| written.name != name) {
+            if fields.iter().all(|(written, _)| *written != name) {
                 let from = type_name(model, origin);
                 out.push_str(&format!("  {name}: {value},  // from {from}\n"));
             }

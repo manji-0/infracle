@@ -579,6 +579,76 @@ fn renaming_a_base_declaration_rewrites_the_name_of_its_field_override() {
     assert_eq!(from_patch["result"], renamed["result"], "{from_patch}");
 }
 
+/// A base whose `App1` takes `sla` and `type` from an interface default.
+const TYPED: &str = "module t.typed
+interface Vm extends Component {
+  type = \"vm\"
+  sla = 99.5
+}
+const Az1: Zone = { label: \"az1\" }
+const Tier: Role = { label: \"tier\", needs: 1 }
+const Backup: Role = { label: \"backup\", needs: 1 }
+const App1: Vm = { label: \"a1\", in: Az1, fulfils: Tier }
+const Shop: Service = { label: \"shop\", slo: 99.9, window: 30d, requires: [Tier, Backup] }
+";
+
+/// The middle of a chain: replaces the default `sla` of `App1`.
+const PINNED: &str = "module t.pinned
+extends \"./typed.infra\"
+override App1 { sla: 99.99 }
+";
+
+/// The top of the chain: replaces the `fulfils` of the base and adds an `estimate`.
+const SPREAD: &str = "module t.spread
+extends \"./pinned.infra\"
+override App1 { fulfils: [Tier, Backup], estimate: 99.9 }
+const L: Scenario = { label: \"l\", fails: [App1] }
+";
+
+/// Hover on a field-overridden declaration shows the fields the model reads: every override of
+/// the chain applied, and a default no longer shown once an override writes its field.
+#[test]
+fn hover_on_a_field_overridden_declaration_shows_the_overridden_fields() {
+    let tree = Tree::new(&[
+        ("typed.infra", TYPED),
+        ("pinned.infra", PINNED),
+        ("spread.infra", SPREAD),
+    ]);
+    let (mut server, _) = Client::start(&[]);
+    let spread = tree.path("spread.infra");
+    server.open(&spread, SPREAD);
+    let published = server.settle();
+    assert!(
+        texts(&published, &spread).is_empty(),
+        "{:?}",
+        texts(&published, &spread)
+    );
+    let expected = "```infra
+const App1: Vm = {
+  label: \"a1\",
+  in: Az1,
+  fulfils: [Tier, Backup],
+  sla: 99.99,
+  estimate: 99.9,
+  type: \"vm\",  // from Vm
+}
+```";
+    for needle in ["App1 {", "App1]"] {
+        let (line, col) = position(SPREAD, needle);
+        let hover = server.at("textDocument/hover", &spread, line, col);
+        assert_eq!(hover["contents"]["value"], expected, "on {needle}");
+    }
+    // The base by itself has none of them.
+    let typed = tree.path("typed.infra");
+    server.open(&typed, TYPED);
+    server.settle();
+    let (line, col) = position(TYPED, "App1:");
+    let hover = server.at("textDocument/hover", &typed, line, col);
+    let shown = hover["contents"]["value"].as_str().unwrap();
+    assert!(shown.contains("fulfils: Tier,"), "{shown}");
+    assert!(shown.contains("sla: 99.5,  // from Vm"), "{shown}");
+}
+
 // ---- the samples ---------------------------------------------------------------------------
 
 #[test]

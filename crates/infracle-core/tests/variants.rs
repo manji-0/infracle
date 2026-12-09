@@ -663,7 +663,7 @@ fn the_name_in_a_field_override_refers_to_the_base_declaration() {
         .find(|r| model.sources.path(r.at.file) == VARIANT_PATH)
         .expect("the name in `override C1` has a reference");
     assert_eq!(at.to, RefTarget::Decl(base_name));
-    let overrides = &model.field_overrides[&base_name];
+    let overrides = &model.field_overrides[&base_name].clauses;
     assert_eq!(overrides.len(), 1);
     assert_eq!(overrides[0].at, at.at);
     assert_eq!(overrides[0].fields, ["label"]);
@@ -696,7 +696,7 @@ fn a_chain_applies_a_field_override_to_what_the_files_before_it_left() {
     let (model, diags) = load(&[(VARIANT_PATH, top)], &files);
     assert!(diags.is_empty(), "{diags:?}");
     let c2 = component(&model, "C2");
-    let overrides = &model.field_overrides[&c2.span];
+    let overrides = &model.field_overrides[&c2.span].clauses;
     let files: Vec<_> = overrides
         .iter()
         .map(|o| (model.sources.path(o.at.file), o.fields.clone()))
