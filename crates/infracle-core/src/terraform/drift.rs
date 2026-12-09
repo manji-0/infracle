@@ -1302,5 +1302,9 @@ mod tests {
                 );
             }
         }
+        // The security is read only for a model with a `resistsCompromise`.
+        assert!(!compared(Kind::Component, "guardedBy", false));
+        assert!(!compared(Kind::Firewall, "allows", false));
+        assert!(compared(Kind::Firewall, "terraform", false));
     }
 }
