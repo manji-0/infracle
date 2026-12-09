@@ -365,7 +365,7 @@ Under `--basis sla` a role with `sla` folded into one event whatever its members
 | ID | Rule | Kind | Why this kind |
 |---|---|---|---|
 | B2 | A folded role is its own event and `needs` of its members (units) with their `requires` up. A member's `requires` targets are not hidden (`VacuousUnderSla`); its placement still is | semantics | The contract covers the members, not what they depend on. No sample changes output |
-| B1 | A role with `slaAcross: "<level>"` folds only with `needs` 1 and members in two or more domains of the level; otherwise `SlaConditionUnmet` and its members count. Thirteen role presets set `slaAcross = "zone"` ([presets.md](./presets.md#conditions-of-a-role-sla)) | warning | Every quoted page counts downtime only when all members (or the endpoint) fail, and states the zone condition. A warning keeps a generated model whose cluster shrank resolving. The first draft also put it on `ElbMultiAz`; that warned on all 9 samples that write the load balancer as one regional member, so ELB and the GKE regional control plane state the condition by type name |
+| B1 | A role with `slaAcross: "<level>"` folds only with `needs` 1, every member in a domain of the level, and no one domain holding every member; otherwise `SlaConditionUnmet` and its members count. Thirteen role presets set `slaAcross = "zone"` ([presets.md](./presets.md#conditions-of-a-role-sla)) | warning (`slaAcross` without `sla` is `InvalidClause`) | Every quoted page counts downtime only when all members (or the endpoint) fail, and states the zone condition. A warning keeps a generated model whose cluster shrank resolving. The first draft also put it on `ElbMultiAz`; that warned on all 9 samples that write the load balancer as one regional member, so ELB and the GKE regional control plane state the condition by type name |
 
 - [x] The expected answers of B1 checked against the vendor pages first: the downtime definitions are quoted in [SOURCES.md](../presets/SOURCES.md#4-constraints)
 - [x] `prototype/audit/2026-12-09/avail/fuzz_sla.py` rewritten from the new rule: the binary before B2 gives 28 differences on seeds 0 to 399, the new one 0 on seeds 0 to 2999
@@ -377,7 +377,7 @@ Under `--basis sla` a role with `sla` folded into one event whatever its members
 <!-- derived-from ./audit-2026-12.md -->
 
 - [x] P30: audit B1, B2
-- [ ] P31: audit C1 to C10. Confirm the expected answer of each against the vendor's documentation or a real state first (C4, C9 are unverified). C1 (module keys in names) first: it moves hand-written overrides to other resources
+- [ ] P31: audit C1 to C10. Confirm the expected answer of each against the vendor's documentation or a real state first (C4, C9 are unverified). C1 (module keys in names) first: it moves hand-written overrides to other resources. Also: since P29 (A5) a generated single-node ElastiCache group with no `preferred_cache_cluster_azs` is `ConstraintViolation` (an `ElastiCacheSingleAz` with no `in`), so its `generated.infra` no longer resolves
 - [ ] P32: audit D1 to D5, H1, H2, G1, G2. Separate errors from readings of the spec (D3) before fixing. Fix the contradiction between the table and the prose of [rto.md](./rto.md) first
 - [ ] P33: audit E1 to E3, F1 to F3. Design first
 - [ ] P34: audit P1 to P4, N4, N6, N7, X1 to X3

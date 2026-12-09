@@ -320,8 +320,8 @@ pub enum SlaShortfall {
     Needs(u32),
     /// A member lies in no domain of the level.
     Unplaced(ComponentId),
-    /// The members lie in fewer than two domains of the level (none for a role without members).
-    OneDomain(Vec<DomainId>),
+    /// One domain of the level holds every member (`None` for a role without members).
+    OneDomain(Option<DomainId>),
 }
 
 #[derive(Clone, Debug)]
@@ -807,15 +807,23 @@ impl Model {
         if quorum.k > 1 {
             return Some(SlaShortfall::Needs(quorum.k));
         }
-        let mut domains = BTreeSet::new();
+        let mut shared: Option<BTreeSet<DomainId>> = None;
         for &c in &role.members {
             let at = self.domains_at(c, level);
             if at.is_empty() {
                 return Some(SlaShortfall::Unplaced(c));
             }
-            domains.extend(at);
+            shared = Some(match shared {
+                None => at,
+                Some(s) => s.intersection(&at).copied().collect(),
+            });
         }
-        (domains.len() < 2).then_some(SlaShortfall::OneDomain(domains.into_iter().collect()))
+        // A member in several domains of the level stops with any of them, so the condition
+        // holds when no one domain holds every member.
+        match shared {
+            None => Some(SlaShortfall::OneDomain(None)),
+            Some(s) => s.first().map(|&d| SlaShortfall::OneDomain(Some(d))),
+        }
     }
     pub fn service(&self, id: ServiceId) -> &Service {
         &self.services[id.index()]

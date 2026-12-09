@@ -1060,7 +1060,7 @@ impl<'m> Analysis<'m> {
         if self.basis == Basis::Sla {
             events.extend(
                 (0..m.roles.len() as u32)
-                    .filter(|&i| m.roles[i as usize].sla.is_some())
+                    .filter(|&i| covered_by_contract(m, Node::Role(RoleId(i))).is_some())
                     .map(|i| Basic::Role(RoleId(i))),
             );
         }

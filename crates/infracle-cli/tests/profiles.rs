@@ -444,6 +444,14 @@ const S: Service = {{ label: "s", slo: 99, window: 30d, requires: [T] }}
             Some("it needs 3 members"),
         ),
         (format!("{a}\n{b}"), 1, "99.99000%", None),
+        // One member in both zones stops with either of them.
+        (
+            r#"const A: Component = { label: "a", type: "vm", sla: 99.5, in: [Z1, Z2], fulfils: T }"#
+                .to_string(),
+            1,
+            "99.50000%",
+            Some("its members are all in `Z1`"),
+        ),
     ];
     for (members, needs, avail, warning) in cases {
         let (_dir, path) = fixture(&model(&members, needs));
@@ -461,6 +469,14 @@ const S: Service = {{ label: "s", slo: 99, window: 30d, requires: [T] }}
             .lines()
             .chain(check.stderr.lines())
             .find(|l| l.contains("SlaConditionUnmet"));
+        // A role that does not fold is no event of its own.
+        let impact = infracle(&["impact", &path, "--basis", "sla"]);
+        assert_eq!(
+            impact.stdout.lines().any(|l| l.starts_with("  T: ")),
+            warning.is_none(),
+            "{}",
+            impact.stdout
+        );
         match warning {
             Some(why) => assert!(
                 found.is_some_and(|l| l.contains(why)),
@@ -471,4 +487,49 @@ const S: Service = {{ label: "s", slo: 99, window: 30d, requires: [T] }}
             None => assert!(found.is_none(), "{found:?}"),
         }
     }
+}
+
+/// A failover preset with both members in one zone falls outside its SLA too (P30, B1).
+#[test]
+fn a_multi_az_database_in_one_zone_counts_its_members_under_sla() {
+    let text = r#"import { RdsMultiAz, RdsSingleAz } from "aws"
+const R: Region = { label: "r", estimate: 99.99 }
+const Z1: Zone = { label: "z1", in: R, estimate: 99.99 }
+const D1: RdsSingleAz = { label: "d1", in: Z1, fulfils: primary(Db) }
+const D2: RdsSingleAz = { label: "d2", in: Z1, fulfils: Db }
+const Db: RdsMultiAz = { label: "db", needs: 1, switchover: 60s }
+const S: Service = { label: "s", slo: 99, window: 30d, requires: [Db] }
+"#;
+    let (_dir, path) = fixture(text);
+    let run = infracle(&["avail", &path, "--basis", "sla"]);
+    assert!(
+        run.stdout.contains("warning[SlaConditionUnmet]: role `Db`"),
+        "{}",
+        run.stdout
+    );
+    let events = run
+        .stdout
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("basic events:"))
+        .unwrap_or_else(|| panic!("{}", run.stdout))
+        .trim();
+    assert_eq!(events, "2: D1, D2", "{}", run.stdout);
+}
+
+#[test]
+fn sla_across_without_an_sla_is_refused() {
+    let text = r#"const Z1: Zone = { label: "z", estimate: 99 }
+const A: Component = { label: "a", type: "vm", estimate: 99, in: Z1, fulfils: T }
+const T: Role = { label: "t", needs: 1, slaAcross: "zone" }
+const S: Service = { label: "s", requires: [T] }
+"#;
+    let (_dir, path) = fixture(text);
+    let run = infracle(&["check", &path]);
+    assert!(
+        run.stdout
+            .contains("error[InvalidClause]: `slaAcross` applies to a role with `sla`"),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(run.code, 1);
 }

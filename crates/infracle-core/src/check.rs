@@ -343,9 +343,9 @@ fn sla_condition(model: &Model, r: RoleId) -> Option<Diagnostic> {
             "member `{}` is in no domain of level \"{level}\"",
             model.component(c).name
         ),
-        SlaShortfall::OneDomain(ds) if ds.is_empty() => "it has no members".to_string(),
-        SlaShortfall::OneDomain(ds) => {
-            format!("its members are all in `{}`", model.domain(ds[0]).name)
+        SlaShortfall::OneDomain(None) => "it has no members".to_string(),
+        SlaShortfall::OneDomain(Some(d)) => {
+            format!("its members are all in `{}`", model.domain(d).name)
         }
     };
     Some(Diagnostic::new(

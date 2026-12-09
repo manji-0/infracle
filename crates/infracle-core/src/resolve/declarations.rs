@@ -387,6 +387,15 @@ impl Resolver {
                         );
                     }
                 }
+                let sla = self.percent(c, "sla");
+                let sla_across = self.word(c, "slaAcross", None);
+                if let (None, Some(slot)) = (&sla, c.get("slaAcross")) {
+                    self.err(
+                        Code::InvalidClause,
+                        slot.name_span,
+                        "`slaAcross` applies to a role with `sla`",
+                    );
+                }
                 let role = Role {
                     name: name.clone(),
                     label,
@@ -396,8 +405,8 @@ impl Resolver {
                     replicas: self.replicas(c),
                     failover,
                     switchover_hours,
-                    sla: self.percent(c, "sla"),
-                    sla_across: self.word(c, "slaAcross", None),
+                    sla,
+                    sla_across,
                     fencing: fencing == Some(true),
                     members: Vec::new(),
                     primaries: Vec::new(),

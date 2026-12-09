@@ -56,6 +56,10 @@ fn without_locations(output: &str) -> Vec<String> {
 /// prototype's own output, so `scripts/gen-oracle.sh` can regenerate them; these pairs
 /// rewrite the prototype's lines into what infracle must print. Every pair must be used, so
 /// a rule that stops firing fails the test instead of passing silently.
+///
+/// The prototype also predates P30: it drops what the members of a folded role require, and
+/// it folds a role whatever its `slaAcross` condition. No sample has either shape, so no pair
+/// is needed for them (docs/presets.md, Conditions of a role SLA).
 const SLA_VACUITY: &[(&str, &str, &str)] = &[
     (
         "checkout",

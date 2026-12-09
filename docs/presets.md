@@ -74,6 +74,7 @@ A preset holds the values the vendor commits to in its SLA document, a `type`, a
 | `estimate`, `mtbf`, `mttr` | No | Vendors do not publish them. Guessing would mix unfounded numbers into verdicts |
 | `switchover`, `needs` | No | Set by the configuration, not by the contract. A "typical" failover time is not a guarantee either |
 | Constraints on `in`, `mode`, `partOf` | Yes | The shape of the configuration the SLA covers. They are kept as constraints that stop misuse, not as values (next section) |
+| `slaAcross` | Yes, on role presets whose page states a placement | The condition under which a role's `sla` holds ([Conditions of a role SLA](#conditions-of-a-role-sla)) |
 | A type without `sla` | Only `Network`, and parts that stop a real placement mistake | [Network types without an SLA](#network-types-without-an-sla) |
 
 ### Constraints in presets
@@ -114,7 +115,8 @@ A multi-zone SLA holds for a configuration, not for a type name. The EC2 page pr
 A role preset states the condition with `slaAcross = "zone"`. Under `--basis sla` the role folds into its contract only when:
 
 - every member lies in a domain of that level, and the members lie in two or more of them, and
-- the role needs one member (with `replicas`, one unit). Every page below counts downtime only when all members, or the endpoint, fail.
+- the role needs one member (with `replicas`, one unit). The pages count downtime only when all members, or the endpoint, fail. ElastiCache Multi-AZ and Memorystore Cluster count it per shard, when the shard's primary fails; that is the endpoint of a one-shard role too.
+- no one domain of the level holds every member. A member written in two zones stops with either of them, so it does not span them.
 
 Otherwise `check` warns `SlaConditionUnmet` and the members count with their own figures. One `Ec2Instance` in one zone under `Ec2MultiAz` reads 99.5 (the instance SLA), and three instances that are all needed read 98.507 (99.5 cubed), where both read 99.99 before P30. A warning, not an error, because the model is still a valid description, and a generated model whose cluster shrank to one node must keep resolving ([terraform.md](./terraform.md#t5-managed-data-stores)). Under `--basis estimate` nothing changes.
 
