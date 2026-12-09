@@ -235,21 +235,30 @@ fn a_library_reached_by_two_paths_is_loaded_once() {
     assert_eq!(out, Vec::<String>::new());
 }
 
+/// A file that exports and also declares is not a library (the audit's A7): importing it is
+/// `UnknownModule` at the import, whether it is read for the import or given as a member.
 #[test]
-fn a_const_in_a_library_is_an_unknown_kind() {
+fn a_file_that_exports_and_declares_is_not_a_library() {
     let a = format!("{}const X: Zone = {{ label: \"x\" }}\n", lib("A"));
     let text = shop("import { A } from \"./a.infra\"", "A");
+    let said = messages(&[("shop.infra", &text)], &[("a.infra", &a)]);
+    assert!(
+        said[0].contains("`a.infra` is not a library")
+            && said[0].contains("declares and checks nothing"),
+        "{said:?}"
+    );
     let (_, out) = load(&[("shop.infra", &text)], &[("a.infra", &a)]);
-    assert_eq!(out, ["UnknownKind a.infra:4:7"]);
+    assert_eq!(out[0], "UnknownModule shop.infra:1:19");
 }
 
 #[test]
-fn a_library_is_not_a_member_when_the_files_are_given_together() {
+fn a_file_that_declares_is_a_member_whatever_it_exports() {
     let a = format!("{}const X: Zone = {{ label: \"x\" }}\n", lib("A"));
-    let text = shop("import { A } from \"./lib/a.infra\"", "A");
+    let text = shop("", "Component");
     let (model, out) = load(&[("shop.infra", &text), ("lib/a.infra", &a)], &[]);
-    assert_eq!(out, ["UnknownKind lib/a.infra:4:7"]);
-    assert!(model.lookup("X").is_none());
+    assert!(model.lookup("X").is_some());
+    // `A` is the model's own interface now, and nothing uses it.
+    assert_eq!(out, ["UnusedInterface lib/a.infra:1:18"]);
 }
 
 #[test]
@@ -273,13 +282,10 @@ fn a_library_given_alone_is_resolved_with_what_it_imports() {
 }
 
 #[test]
-fn the_unknown_kind_in_a_library_names_the_export_that_made_it_one() {
-    let text = "export interface Vm extends Component {\n  sla = 99.9\n}\nconst Z: Zone = { label: \"z\" }\n";
-    let (_, diags) = infracle_core::load(vec![("m.infra".into(), text.into())]);
-    assert_eq!(diags.len(), 1);
-    assert!(
-        diags[0].message.contains("`export interface Vm`"),
-        "{}",
-        diags[0].message
-    );
+fn a_file_given_alone_that_exports_and_declares_is_a_model() {
+    // The declaration makes it a member: its `export interface` is the model's own type.
+    let text = "export interface Vm extends Component {\n  sla = 99.9\n}\nconst Z: Zone = { label: \"z\" }\nconst R: Role = { label: \"r\", needs: 1 }\nconst C: Vm = { label: \"c\", in: Z, fulfils: R }\nconst S: Service = { label: \"s\", requires: [R] }\n";
+    let (model, out) = load(&[("m.infra", text)], &[]);
+    assert_eq!(out, Vec::<String>::new());
+    assert_eq!(model.service_ids().count(), 1);
 }

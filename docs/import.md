@@ -40,9 +40,10 @@ const App1: AppVm = { label: "app (1a)", in: Az1, fulfils: AppTier }
 
 ## Libraries and model members
 
-A file with at least one `export interface` is a **library**. The file's content alone decides this, not where it is imported from. Deleting an `import` line never changes the model's members. The language server can also decide from the one open file whether it is a library.
+A file with at least one `export interface` and nothing but `module`, `import`, and `export interface` is a **library**. The file's content alone decides this, not where it is imported from. Deleting an `import` line never changes the model's members. The language server can also decide from the one open file whether it is a library.
 
-- A library can hold only `module`, `import`, and `export interface`. A `const`, an `interface` without `export`, or a check call is `UnknownKind`. This is the same rule as for built-in modules, except that built-in modules cannot hold `import`.
+- A library holds only `module`, `import`, and `export interface`, as a built-in module does, except that built-in modules cannot hold `import`.
+- A file that also holds a `const`, an `interface` without `export`, a check call, an `override`, a `delete`, or an `extends` is a member, whatever it exports. Its `export interface` is then one of the model's own interfaces. Importing it is `UnknownModule` (not a library). Until P29 (A7) such a file was a library: a member with one `export interface` lost its declarations and checks without a word when nothing imported it, and an imported one gave `UnknownKind` at each `const`.
 - When you pass a directory, the `.infra` files below it that are not libraries are the model's members. Libraries are not members. They are read only when imported. The loader (`load.rs`) walks down into subdirectories, so `lib/` can sit under the model directory.
 - A library that nobody imports gets only syntax-error reports.
 - A file without `export` (the current `types.infra` style; see [presets.md](./presets.md#import-and-built-in-modules)) stays a member and can be referenced without `import`. Importing such a file gives `UnknownModule` (not a library).

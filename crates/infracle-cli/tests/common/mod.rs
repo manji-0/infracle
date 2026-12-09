@@ -124,9 +124,18 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// A library holds an `export interface`; a member of a model never does.
+/// A library holds an `export interface` and declares and checks nothing; a file that declares
+/// or checks anything is a member whatever it exports (`infracle_core::resolve::is_library`).
 fn is_library(text: &str) -> bool {
-    text.lines().any(|l| l.starts_with("export interface "))
+    let member = |l: &str| {
+        ["const ", "interface ", "override ", "delete ", "extends "]
+            .iter()
+            .any(|w| l.starts_with(w))
+            || l.split_once('(').is_some_and(|(head, _)| {
+                head.chars().all(|c| c.is_ascii_alphabetic()) && !head.is_empty()
+            })
+    };
+    text.lines().any(|l| l.starts_with("export interface ")) && !text.lines().any(member)
 }
 
 /// The text of a model: its files one after the other, which loads as the same model. The

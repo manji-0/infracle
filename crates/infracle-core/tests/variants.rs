@@ -633,7 +633,7 @@ fn a_field_override_in_a_member_of_a_model_directory_is_dropped_with_the_extends
 }
 
 #[test]
-fn a_field_override_in_a_library_is_unknown_kind() {
+fn a_file_with_a_field_override_is_no_library() {
     let (model, diags) = load(
         &[
             (
@@ -644,10 +644,13 @@ fn a_field_override_in_a_library_is_unknown_kind() {
         ],
         &[],
     );
-    assert!(
-        codes(&diags).contains(&Code::UnknownKind),
-        "{:?}",
-        places(&model, &diags)
+    assert_eq!(
+        places(&model, &diags),
+        [
+            "NotInBase m/lib.infra:2:10",
+            "UnknownModule m/v.infra:1:19",
+            "UnusedInterface m/lib.infra:1:18"
+        ]
     );
 }
 

@@ -150,3 +150,48 @@ const S: Service = { label: \"s\", requires: [W] }
     let run = infracle(&["check", &path]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
 }
+
+/// The audit's A7: one `export interface` in a member of a model directory made the whole file
+/// a library, and an unimported library is checked for syntax only, so the member's scenario
+/// and checks were dropped and `verify` exited 0. A file that declares or checks anything is a
+/// member whatever it exports; the libraries under the directory still are libraries.
+#[test]
+fn a_member_that_exports_an_interface_is_still_a_member() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("m");
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::write(dir.join("MODEL"), "").unwrap();
+    std::fs::write(
+        dir.join("lib/vm.infra"),
+        "export interface Vm extends Component {\n  type = \"vm\"\n  estimate = 99.9\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("a.infra"),
+        "import { Vm } from \"./lib/vm.infra\"
+const Z: Zone = { label: \"z\", estimate: 99.9 }
+const V1: Vm = { label: \"v1\", in: Z, fulfils: W }
+const V2: Vm = { label: \"v2\", in: Z, fulfils: W }
+const W: Role = { label: \"w\", needs: 1 }
+const S: Service = { label: \"s\", requires: [W] }
+",
+    )
+    .unwrap();
+    let checks = "const LoseZ: Scenario = { label: \"zone outage\", fails: [Z] }
+survives(S, LoseZ)
+tolerates(S, 1)
+export interface Scn extends Scenario { }
+";
+    std::fs::write(dir.join("checks.infra"), checks).unwrap();
+    let path = dir.display().to_string();
+    let run = infracle(&["verify", &path]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("survives(S, LoseZ): unmet  [down]")
+            && run
+                .stdout
+                .contains("tolerates(S, 1): unmet  counterexample {Z}"),
+        "{}",
+        run.stdout
+    );
+}

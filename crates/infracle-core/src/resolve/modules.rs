@@ -91,7 +91,9 @@ impl Resolver {
             Err(Library::Missing) => (Code::UnknownModule, format!("cannot read `{path}`")),
             Err(Library::Plain) => (
                 Code::UnknownModule,
-                format!("`{path}` is not a library: it has no `export interface`"),
+                format!(
+                    "`{path}` is not a library: a library has an `export interface` and declares and checks nothing"
+                ),
             ),
             Err(_) => (
                 Code::ImportCycle,
@@ -170,23 +172,12 @@ impl Resolver {
     }
 
     /// Registers the interfaces of a module, built-in or a library, under `key`. Both hold only
-    /// `module` and `export interface`; a library may also `import`, and what it imports is
-    /// visible inside it alone.
+    /// `module` and `export interface` (a file with anything else is no library, see
+    /// [`is_library`]); a library may also `import`, and what it imports is visible inside it
+    /// alone.
     fn load_unit(&mut self, key: &str, file: syntax::File, modules: &[Module], read: Reader) {
         let library = self.libraries.contains_key(key);
-        let exported = file.items.iter().find_map(|item| match item {
-            Item::Interface(i) if i.exported => Some(i.id.name.as_str()),
-            _ => None,
-        });
-        let only = match (library, exported) {
-            (true, Some(name)) => format!(
-                "this file is a library because it has `export interface {name}`; \
-                 a library holds only `module`, `import` and `export interface`"
-            ),
-            (true, None) => "a library holds only `module`, `import` and `export interface`".into(),
-            (false, _) => "a built-in module holds only `module` and `export interface`".into(),
-        };
-        let only = only.as_str();
+        let only = "a built-in module holds only `module` and `export interface`";
         let mut targets = Vec::new();
         for import in &file.imports {
             if library {

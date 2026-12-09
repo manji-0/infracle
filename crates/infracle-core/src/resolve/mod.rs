@@ -165,12 +165,21 @@ pub fn load_reading(
     (r.model, r.diags)
 }
 
-/// A file with an `export interface` is a library, whatever imports it. It holds no member of
-/// a model.
+/// A file with an `export interface` and nothing a model is made of is a library, whatever
+/// imports it. A file that declares or checks anything (a `const`, a check, an `interface`
+/// without `export`, an `override`, a `delete`, an `extends`) is a member of a model whatever it
+/// exports, so that its declarations and checks are never dropped as an unimported library's.
 pub fn is_library(file: &syntax::File) -> bool {
-    file.items
+    let exports = file
+        .items
         .iter()
-        .any(|item| matches!(item, Item::Interface(i) if i.exported))
+        .any(|item| matches!(item, Item::Interface(i) if i.exported));
+    let member = file.extends.is_some()
+        || file
+            .items
+            .iter()
+            .any(|item| !matches!(item, Item::Interface(i) if i.exported));
+    exports && !member
 }
 
 struct Resolver {
