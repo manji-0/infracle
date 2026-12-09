@@ -27,20 +27,28 @@ pub const MODEL_MARKER: &str = "MODEL";
 /// under it, except under a directory below it that holds a `MODEL` of its own, which is
 /// another model. `infracle check <dir>` reads these. Symbolic links are followed; a link back
 /// to a directory the walk is inside is not, and a file reached by two paths is read once,
-/// by the first in path order.
+/// by the first in path order. A `.infra` path the walk cannot follow, such as a link to no
+/// file, is listed, so that the command reading it reports it.
 pub fn model_files(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut files: Vec<_> = WalkDir::new(dir)
         .follow_links(true)
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || !e.path().join(MODEL_MARKER).is_file())
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_file() && e.path().extension().is_some_and(|x| x == "infra"))
-        .map(|e| e.into_path())
+        .filter_map(|e| match e {
+            Ok(e) => (e.file_type().is_file() && is_infra(e.path())).then(|| e.into_path()),
+            // A member the walk cannot follow, such as a link to no file, is still a member:
+            // it stays listed, so that reading it fails instead of the model losing it.
+            Err(err) => err.path().filter(|p| is_infra(p)).map(Path::to_path_buf),
+        })
         .collect();
     files.sort();
     let mut seen = BTreeSet::new();
     files.retain(|f| seen.insert(fs::canonicalize(f).unwrap_or_else(|_| f.clone())));
     files
+}
+
+fn is_infra(path: &Path) -> bool {
+    path.extension().is_some_and(|x| x == "infra")
 }
 
 /// The directory of the nearest `MODEL` file above a file, if any.

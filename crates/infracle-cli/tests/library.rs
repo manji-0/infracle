@@ -111,3 +111,42 @@ const S: Service = { label: \"s\", requires: [R] }
     let run = infracle(&["check", &given]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
 }
+
+/// A model directory whose `checks.infra` is a link to a file that is gone: the member is
+/// part of the model, so it is an error that it cannot be read (the audit's A9). Before, the
+/// walk dropped it and the model was checked without its checks.
+#[cfg(unix)]
+#[test]
+fn a_member_that_cannot_be_read_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("m");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("MODEL"), "").unwrap();
+    std::fs::write(
+        dir.join("a.infra"),
+        "const Z: Zone = { label: \"z\", estimate: 99.9 }
+const V1: Component = { label: \"v1\", estimate: 99.9, in: Z, fulfils: W }
+const W: Role = { label: \"w\", needs: 1 }
+const S: Service = { label: \"s\", requires: [W] }
+",
+    )
+    .unwrap();
+    let link = dir.join("checks.infra");
+    std::os::unix::fs::symlink(tmp.path().join("gone.infra"), &link).unwrap();
+    let path = dir.display().to_string();
+    for cmd in ["check", "verify"] {
+        let run = infracle(&[cmd, &path]);
+        assert_eq!(run.code, 1, "{cmd}: {}{}", run.stdout, run.stderr);
+        assert!(
+            run.stderr
+                .contains(&format!("error: cannot read {}", link.display())),
+            "{cmd}: {}",
+            run.stderr
+        );
+    }
+    // A link with another extension is not a member, and is no error.
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(tmp.path().join("gone.txt"), dir.join("notes.txt")).unwrap();
+    let run = infracle(&["check", &path]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}

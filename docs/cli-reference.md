@@ -518,3 +518,4 @@ A file named `MODEL` marks its directory as one model. The CLI, the language ser
 - When collecting files, the tool follows symbolic links. A link to a directory outside the model is also followed, and the files under it are read as members.
   - A link that points to the directory being walked, or to a directory above it, is not followed. The current directory lies below it, so following it would keep reading the same directory. The skipped link is not reported.
   - If two paths reach the same file, it is read once, as the first one in path order.
+  - A `.infra` path that cannot be read, such as a link to a file that is gone, is still a member. The CLI prints `error: cannot read <path>: ...` and exits 1, so the model is never checked without it. A link with another extension is not a member and is not reported.
