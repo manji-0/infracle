@@ -10,7 +10,7 @@ use super::{is_library, Reader, Resolver};
 use crate::diag::Code;
 use crate::model::{Model, RefTarget};
 use infracle_syntax::{
-    self as syntax, Arg, Const, Delete, DeleteTarget, Extends, FileId, Item, Span, Tok,
+    self as syntax, Arg, Const, Delete, DeleteTarget, Extends, FileId, Item, Patch, Span, Tok,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -115,6 +115,14 @@ impl Resolver {
                         d.target_span(),
                         "`delete` needs an `extends` line: this file has no base model",
                     ),
+                    Item::Patch(p) => self.err(
+                        Code::NotInBase,
+                        p.id.span,
+                        format!(
+                            "`override` needs an `extends` line: this file has no base model, so `{}` has no fields to override",
+                            p.id.name
+                        ),
+                    ),
                     _ => {}
                 }
             }
@@ -216,6 +224,7 @@ impl Resolver {
                     self.redeclared(&base, &c, &touched)
                 }
                 Item::Delete(d) => self.delete(&mut base, d, &mut touched),
+                Item::Patch(p) => self.patch(&mut base, p, &mut touched),
                 other => own.push(other),
             }
         }
@@ -263,6 +272,38 @@ impl Resolver {
             None => {
                 self.not_in_base(base, &name, c.id.span);
                 own.push(Item::Const(c));
+            }
+        }
+    }
+
+    /// `override X { ... }`: the written fields replace those of the base's `X` where it has
+    /// them, and follow them where it has not. A field written twice is left twice, for the
+    /// resolver to report in the body.
+    fn patch(&mut self, base: &mut Files, p: Patch, touched: &mut Touched) {
+        let Patch { id, fields, .. } = p;
+        if !touched.names.insert(id.name.clone()) {
+            self.twice(&id.name, id.span);
+            return;
+        }
+        let Some((f, i, base_name)) = find_const(base, &id.name) else {
+            self.not_in_base(base, &id.name, id.span);
+            return;
+        };
+        self.refer(id.span, RefTarget::Decl(base_name));
+        self.note_replaced(base_name);
+        self.model.patched.insert(base_name, id.span);
+        let Item::Const(c) = &mut base[f].1.items[i] else {
+            unreachable!("find_const found a const");
+        };
+        let mut replaced = HashSet::new();
+        let base_fields = c.fields.len();
+        for (key, value) in fields {
+            let slot = c.fields[..base_fields]
+                .iter_mut()
+                .find(|(k, _)| k.name == key.name);
+            match slot {
+                Some(slot) if replaced.insert(key.name.clone()) => *slot = (key, value),
+                _ => c.fields.push((key, value)),
             }
         }
     }
@@ -402,9 +443,10 @@ impl Resolver {
     }
 }
 
-/// The file as plain items: a `delete` that cannot apply is dropped, and an `override const` is
-/// kept as a `const`, so that one mistake is reported once.
+/// The file as plain items: a `delete` or an `override X { ... }` that cannot apply is dropped,
+/// and an `override const` is kept as a `const`, so that one mistake is reported once.
 fn without_deletes(mut file: syntax::File) -> syntax::File {
-    file.items.retain(|item| !matches!(item, Item::Delete(_)));
+    file.items
+        .retain(|item| !matches!(item, Item::Delete(_) | Item::Patch(_)));
     file
 }

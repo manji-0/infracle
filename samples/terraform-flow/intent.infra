@@ -6,10 +6,9 @@ extends "./generated.infra"
 // `infracle import terraform prototype/terraform/shop.tfstate.json -o samples/terraform-flow/generated.infra`
 // writes, and is written again whenever the state changes. Every hand edit lives here.
 
-// A figure the state does not hold, on a generated declaration: the override restates the body.
-override const InstanceAppA: Ec2Instance = { label: "app (1a)", in: ApNortheast1a,
-  attaches: [SubnetPrivateA], fulfils: [LbTargetGroupApp], estimate: 99.9,
-  terraform: "aws_instance.app[\"a\"]" }
+// A figure the state does not hold, on a generated declaration: the override writes that field
+// and keeps the rest, so the declaration still follows the state.
+override InstanceAppA { estimate: 99.9 }
 
 const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
   attaches: [Internet] }

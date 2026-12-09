@@ -492,3 +492,28 @@ const S2: Service = { label: "s2", requires: [R2], downtimeCost: 0.0055 }
     let compare = run.stdout.split("compare").nth(1).expect("a compare table");
     assert_eq!(line(compare, &cents), "0.01 0.01 0.02", "{}", run.stdout);
 }
+
+/// A model generated from a Terraform state is priced by field overrides in a file that extends
+/// it, without copying any declaration (docs/cost.md, "Generated models").
+#[test]
+fn a_generated_model_priced_entirely_through_field_overrides_has_a_decided_total() {
+    let intent = sample("terraform-flow/intent.infra");
+    let priced = sample("terraform-flow/priced.infra");
+
+    let bare = infracle(&["cost", &intent]);
+    assert_eq!(bare.code, 2, "{}", bare.stdout);
+    assert!(
+        line(&bare.stdout, "infrastructure:").starts_with("not decided (CostMissing: "),
+        "{}",
+        bare.stdout
+    );
+
+    let run = infracle(&["cost", &priced]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(line(&run.stdout, "infrastructure:"), "731.00 per month");
+    assert_eq!(line(&run.stdout, "total:"), "731.00 per month");
+    // 140 is the price written on the generated instance, which still has its figure.
+    assert_eq!(line(&run.stdout, "InstanceAppA"), "140.00");
+    let compare = infracle(&["cost", &intent, &priced]);
+    assert_eq!(compare.code, 2, "one of the two is not decided");
+}

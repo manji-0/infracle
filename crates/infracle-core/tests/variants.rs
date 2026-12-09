@@ -459,3 +459,240 @@ fn a_base_file_is_read_once_with_its_own_parse_errors_reported_in_it() {
     );
     assert!(!found.is_empty());
 }
+
+// Field overrides: `override X { ... }` (docs/variants.md, "Overriding fields").
+
+fn component<'a>(model: &'a Model, name: &str) -> &'a infracle_core::model::Component {
+    model.components.iter().find(|c| c.name == name).unwrap()
+}
+
+#[test]
+fn a_field_override_replaces_the_fields_it_writes_and_keeps_the_rest() {
+    let (model, diags) = variant(
+        "const Z2: Zone = { label: \"z2\" }\n\
+         override C1 { label: \"new c1\", estimate: 99.9, in: Z2 }\n",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(names(&model), ["C1", "C2"], "it stays at the base place");
+    let c1 = component(&model, "C1");
+    assert_eq!(c1.label, "new c1", "a field the base has is replaced");
+    assert!(c1.figures.estimate.is_some(), "a field it has not is added");
+    assert_eq!(c1.ty.as_deref(), component(&model, "C2").ty.as_deref());
+    let z2 = model.domains.iter().position(|d| d.name == "Z2").unwrap();
+    assert_eq!(
+        c1.placed,
+        [infracle_core::ids::DomainId(z2 as u32)],
+        "`in` is the new zone"
+    );
+    let roles: Vec<_> = model.roles.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(roles, ["R", "Q"], "`fulfils` stays: R still has its member");
+    assert_eq!(
+        model.sources.path(c1.span.file),
+        BASE_PATH,
+        "it is still the base declaration"
+    );
+}
+
+#[test]
+fn a_field_override_replaces_a_list_whole() {
+    let (model, diags) = variant(
+        "const R2: Role = { label: \"r2\", needs: 1 }\n\
+         const C3: Component = { label: \"c3\", type: \"vm\", in: Z, fulfils: R2 }\n\
+         override C2 { requires: [R2] }\n",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    let c2 = component(&model, "C2");
+    assert_eq!(c2.requires.len(), 1, "the base's `[R]` is not appended to");
+    let r2 = model.roles.iter().position(|r| r.name == "R2").unwrap();
+    assert_eq!(
+        c2.requires[0].target,
+        infracle_core::model::Target::Role(infracle_core::ids::RoleId(r2 as u32))
+    );
+}
+
+#[test]
+fn a_field_override_keeps_the_type_and_the_type_judges_its_fields() {
+    // `needs` is a field of `Role`, not of `Component`: the type stays `Component`.
+    let (model, diags) = variant("override C1 { needs: 2 }\n");
+    assert_eq!(places(&model, &diags), ["UnknownClause m/v.infra:2:15"]);
+}
+
+#[test]
+fn a_field_override_is_one_clause_for_its_name() {
+    let (model, diags) = variant(
+        "override C1 { label: \"a\" }\n\
+         override C1 { label: \"b\" }\n\
+         override const C2: Component = { label: \"x\", type: \"vm\", in: Z, fulfils: Q }\n\
+         override C2 { label: \"y\" }\n\
+         override Q { label: \"q2\" }\n\
+         delete Q\n\
+         delete R\n\
+         override R { label: \"r2\" }\n",
+    );
+    let found = places(&model, &diags);
+    // The `delete R` leaves its users in use, which is its own diagnostic and not tested here.
+    let clauses: Vec<_> = found.iter().filter(|p| p.starts_with("Invalid")).collect();
+    assert_eq!(
+        clauses,
+        [
+            "InvalidClause m/v.infra:3:10",
+            "InvalidClause m/v.infra:5:10",
+            "InvalidClause m/v.infra:7:8",
+            "InvalidClause m/v.infra:9:10",
+        ]
+    );
+    assert_eq!(
+        component(&model, "C1").label,
+        "a",
+        "the first clause stands"
+    );
+    assert_eq!(component(&model, "C2").label, "x");
+}
+
+#[test]
+fn a_field_override_of_a_name_the_base_lacks_or_an_interface_is_not_in_base() {
+    let (model, diags) = variant("override Nope { label: \"n\" }\n");
+    assert_eq!(places(&model, &diags), ["NotInBase m/v.infra:2:10"]);
+    assert!(diags[0].message.contains("no `Nope`"), "{diags:?}");
+    assert!(
+        !names(&model).contains(&"Nope"),
+        "nothing is declared in its place"
+    );
+
+    let base = format!("interface Big extends Component {{ type = \"vm\" }}\n{BASE}");
+    let (model, diags) = load(
+        &[(
+            VARIANT_PATH,
+            "extends \"./base.infra\"\noverride Big { sla: 1 }\n",
+        )],
+        &[(BASE_PATH, &base)],
+    );
+    let found: Vec<_> = diags.iter().filter(|d| d.code == Code::NotInBase).collect();
+    assert_eq!(found.len(), 1, "{diags:?}");
+    assert_eq!(model.sources.location(found[0].span).col, 10);
+    assert!(found[0].message.contains("interface"), "{diags:?}");
+}
+
+#[test]
+fn a_field_override_without_extends_is_not_in_base() {
+    let (model, diags) = load(
+        &[(
+            VARIANT_PATH,
+            "const Z: Zone = { label: \"z\" }\noverride Z { label: \"y\" }\n",
+        )],
+        &[],
+    );
+    assert_eq!(places(&model, &diags), ["NotInBase m/v.infra:2:10"]);
+}
+
+#[test]
+fn a_field_written_twice_is_an_invalid_clause_at_the_second() {
+    // `label` is replaced at the base place, so the second one is a duplicate; `estimate` is
+    // not in the base, so its second is a duplicate of the first.
+    let (model, diags) =
+        variant("override C1 { label: \"a\", estimate: 99, label: \"b\", estimate: 98 }\n");
+    assert_eq!(
+        places(&model, &diags),
+        [
+            "InvalidClause m/v.infra:2:41",
+            "InvalidClause m/v.infra:2:53"
+        ]
+    );
+    assert!(
+        diags[0].message.contains("`label` is given twice"),
+        "{diags:?}"
+    );
+    assert_eq!(component(&model, "C1").label, "a", "the first stands");
+}
+
+#[test]
+fn a_field_override_when_the_base_cannot_be_built_is_dropped() {
+    let (model, diags) = load(
+        &[(
+            VARIANT_PATH,
+            "extends \"./gone.infra\"\noverride C1 { label: \"a\" }\n",
+        )],
+        &[(BASE_PATH, BASE)],
+    );
+    assert_eq!(places(&model, &diags), ["UnknownModule m/v.infra:1:9"]);
+}
+
+#[test]
+fn a_field_override_in_a_member_of_a_model_directory_is_dropped_with_the_extends_error() {
+    let (model, diags) = load(
+        &[
+            (
+                "d/a.infra",
+                "extends \"./base.infra\"\noverride Z { label: \"a\" }\n",
+            ),
+            ("d/b.infra", "const Z: Zone = { label: \"z\" }\n"),
+        ],
+        &[("d/base.infra", BASE)],
+    );
+    assert_eq!(places(&model, &diags), ["InvalidClause d/a.infra:1:9"]);
+}
+
+#[test]
+fn a_field_override_in_a_library_is_unknown_kind() {
+    let (model, diags) = load(
+        &[
+            (
+                "m/lib.infra",
+                "export interface A extends Component { type = \"vm\" }\noverride X { label: \"a\" }\n",
+            ),
+            (VARIANT_PATH, "import { A } from \"./lib.infra\"\n"),
+        ],
+        &[],
+    );
+    assert!(
+        codes(&diags).contains(&Code::UnknownKind),
+        "{:?}",
+        places(&model, &diags)
+    );
+}
+
+#[test]
+fn the_name_in_a_field_override_refers_to_the_base_declaration() {
+    use infracle_core::model::RefTarget;
+    let (model, diags) = variant("override C1 { label: \"a\" }\n");
+    assert!(diags.is_empty(), "{diags:?}");
+    let base_name = component(&model, "C1").span;
+    let at = model
+        .refs
+        .iter()
+        .find(|r| model.sources.path(r.at.file) == VARIANT_PATH)
+        .expect("the name in `override C1` has a reference");
+    assert_eq!(at.to, RefTarget::Decl(base_name));
+    assert_eq!(model.patched.get(&base_name), Some(&at.at));
+}
+
+#[test]
+fn a_chain_applies_a_field_override_to_what_the_files_before_it_left() {
+    let mid = "extends \"./base.infra\"\n\
+               override const C1: Component = { label: \"mid c1\", type: \"vm\", in: Z, fulfils: R }\n\
+               override C2 { label: \"mid c2\" }\n";
+    let files = [(BASE_PATH, BASE), ("m/mid.infra", mid)];
+    // After an `override const`, a field override changes the replacement.
+    let top =
+        "extends \"./mid.infra\"\noverride C1 { estimate: 99.9 }\noverride C2 { estimate: 99 }\n";
+    let (model, diags) = load(&[(VARIANT_PATH, top)], &files);
+    assert!(diags.is_empty(), "{diags:?}");
+    let c1 = component(&model, "C1");
+    assert_eq!(c1.label, "mid c1");
+    assert!(c1.figures.estimate.is_some());
+    let c2 = component(&model, "C2");
+    assert_eq!(c2.label, "mid c2", "the middle's field override stands");
+    assert!(c2.figures.estimate.is_some());
+    // Each file may write one clause for a name: the top may replace what the middle patched.
+    let top = "extends \"./mid.infra\"\noverride const C2: Component = { label: \"top c2\", type: \"vm\", in: Z, fulfils: Q }\n";
+    let (model, diags) = load(&[(VARIANT_PATH, top)], &files);
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(component(&model, "C2").label, "top c2");
+    // `patched` names the last field override of a declaration.
+    let top = "extends \"./mid.infra\"\noverride C2 { estimate: 99 }\n";
+    let (model, diags) = load(&[(VARIANT_PATH, top)], &files);
+    assert!(diags.is_empty(), "{diags:?}");
+    let c2 = component(&model, "C2");
+    let last = model.patched.get(&c2.span).expect("patched");
+    assert_eq!(model.sources.path(last.file), VARIANT_PATH);
+}

@@ -49,10 +49,8 @@ infra/model/
 // intent.infra
 extends "./generated.infra"
 
-// add figures to a generated declaration; write the whole body (override replaces the declaration whole)
-override const InstanceAppA: Ec2Instance = { label: "aws_instance.app[\"a\"]", in: ApNortheast1a,
-  attaches: [SubnetPrivateA], fulfils: [LbTargetGroupApp], mtbf: 2000h, mttr: 1h,
-  terraform: "aws_instance.app[\"a\"]" }
+// add figures to a generated declaration; write only the fields that change
+override InstanceAppA { mtbf: 2000h, mttr: 1h, monthlyCost: 140 }
 
 // not in the state: outside parties, services, flows, scenarios, checks
 const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
@@ -63,9 +61,9 @@ const LoseAz1: Scenario = { label: "1a 全断", fails: [ApNortheast1a] }
 survives(PayA, LoseAz1)
 ```
 
-- To change a generated declaration, rewrite it whole in `intent.infra` with `override const`. Do not edit `generated.infra`.
+- To add or change fields of a generated declaration, write `override X { ... }` in `intent.infra`. The fields you write replace the generated ones and every other field still follows the state. To change the type or drop a field, write the whole declaration with `override const`. Do not edit `generated.infra`.
 - Removing a generated declaration with `delete` is discouraged. The resource of a removed declaration is something no declaration maps, so `drift` keeps reporting `DriftUnmodeled` (see the table below).
-- No new syntax is added. `extends`, `override` and `delete` are used as introduced for variants.
+- The syntax is that of variants: `extends`, `override` (both forms) and `delete` ([variants.md](./variants.md#overriding-fields-b3)).
 - Members of a directory that has `MODEL` cannot write `extends` ([variants.md](./variants.md#where-it-can-be-used)). If your hand-written additions are only additions, with no `override` or `delete`, the old layout is still fine: two files in a `MODEL` directory. The nine `samples/terraform*` use this form.
 
 ## Procedure
@@ -95,7 +93,7 @@ infracle verify infra/model/intent.infra
 | `drift` | An `override` in `intent.infra` does not match the state, or you did not regenerate | Fix that `override` |
 | `verify` | A check is not satisfied | Fix the system or the model |
 
-After `import --check` confirms the generated file equals the current state, `drift` effectively compares only the hand-written declarations (`override`, and hand-written declarations that have `terraform`). Generated declarations already equal the state.
+After `import --check` confirms the generated file equals the current state, `drift` effectively compares only the hand-written declarations (`override const`, the fields of an `override X { ... }`, and hand-written declarations that have `terraform`). Generated declarations already equal the state.
 
 A state contains secrets. In CI, write it to the runner's temporary directory, and do not put it in the repository. Locally, pass it on standard input so it never reaches disk.
 
@@ -107,7 +105,9 @@ These results come from changing the state of `samples/terraform`. The tests are
 |---|---|---|
 | A resource is added | None. Generated declarations increase | None. A `OrphanComponent` warning if the component belongs to no role |
 | A resource that is not `override`n changes | None. The regenerated declaration has the new value | None |
-| A resource that is `override`n changes | The `override` keeps the old value | `DriftMismatch` from `drift`. The location is the `override` in `intent.infra` |
+| A field of a resource changes, and an `override X { ... }` does not write that field | None. The regenerated field has the new value, and the override's fields stay | None |
+| A field of a resource changes, and an `override X { ... }` writes that field | The override keeps the old value (it pins the field) | `DriftMismatch` from `drift`. The location is the name after `override` in `intent.infra` |
+| A resource that is replaced whole with `override const` changes | The `override const` keeps the old body | `DriftMismatch` from `drift`. The location is the `override const` in `intent.infra` |
 | A resource that is `override`n or `delete`d disappears | Nothing to replace | `NotInBase` from `check`. The location is in `intent.infra` |
 | (State unchanged) A generated declaration is `delete`d | No declaration maps the removed declaration's resource | `DriftUnmodeled` from `drift` (a warning, but exit code 1). Regeneration does not remove it |
 | A resource that `intent.infra` references disappears | The reference dangles | A name error from `check`. The location is in `intent.infra` |
@@ -137,7 +137,7 @@ In every case, results never change silently. The place to fix by hand is always
 
 - **No command that calls terraform.** Passing `terraform show -json` on standard input takes one line. If infracle called terraform, it would have to handle the working directory, workspace and backend authentication. That is Terraform's job.
 - **Hand edits to a generated file are not detected.** Detecting them needs a fingerprint of the generated content written into the file. That would change the generated files of the nine samples and every expected output. `-o` does not overwrite a file that is not generated, which prevents mix-ups. If someone writes hand edits into `generated.infra`, CI's `import --check` fails, so they notice.
-- **`override` replaces a declaration whole.** A form that only adds fields (for example, only adding numbers) is not included. A whole `override` can go stale after regeneration, but `drift` reports the stale placement at the position in `intent.infra` (see the table above). A fields-only form is a language change, so I decide it after a need shows up.
+- **`override const` replaces a declaration whole, and `override X { ... }` changes fields.** Adding a figure to a generated declaration with `override const` meant copying its body, and the copy went stale after regeneration. The fields-only form (P27) removes that case. A written field that the generator also derives from the state (`in`, `attaches`) works as a pinned value, which `drift` reports as soon as the state disagrees. A whole `override const` can still go stale, and `drift` reports it at the position in `intent.infra` as before.
 - **`drift` keeps counting an intended `delete`.** `drift` reports a resource that is in the state but that no declaration maps, instead of silently dropping it. Marking `delete` as "decided not to map" and excluding it from `DriftUnmodeled` would change what `drift` means. I decide it after a need shows up. Until then, keep the generated declaration and just do not use it.
 - **The `MODEL` directory form stays.** If you only add things, that form works fine with regeneration. Moving the nine samples would change many tests and snapshots with no visible difference for users.
 

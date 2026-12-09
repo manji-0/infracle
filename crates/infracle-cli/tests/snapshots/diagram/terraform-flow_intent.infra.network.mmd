@@ -6,7 +6,7 @@ flowchart LR
   end
   subgraph VpcShop["VpcShop<br/>aws_vpc.shop"]
     subgraph SubnetPrivateA["SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"]
-      InstanceAppA["InstanceAppA<br/>app (1a)"]
+      InstanceAppA["InstanceAppA<br/>aws_instance.app[#quot;a#quot;]"]
       DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)"]
     end
     subgraph SubnetPrivateC["SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"]

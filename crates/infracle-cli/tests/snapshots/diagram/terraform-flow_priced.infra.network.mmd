@@ -1,0 +1,44 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: ApNortheast1 (PayA, UserIn), ApNortheast1a (PayA), InternetGatewayIgw (PayA, UserIn), NatGatewayNatA (PayA)
+  subgraph Internet["Internet<br/>インターネット"]
+    PayGw["PayGw<br/>payment gateway"]
+  end
+  subgraph VpcShop["VpcShop<br/>aws_vpc.shop"]
+    subgraph SubnetPrivateA["SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"]
+      InstanceAppA["InstanceAppA<br/>aws_instance.app[#quot;a#quot;]"]
+      DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)"]
+    end
+    subgraph SubnetPrivateC["SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"]
+      InstanceAppC["InstanceAppC<br/>aws_instance.app[#quot;c#quot;]"]
+      DbInstanceOrdersStandby["DbInstanceOrdersStandby<br/>aws_db_instance.orders (standby)"]
+    end
+    subgraph SubnetPublicA["SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"]
+      NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
+    end
+    subgraph SubnetPublicC["SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"]
+      NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
+    end
+    LbAlb["LbAlb<br/>aws_lb.alb"]
+  end
+  subgraph VpnGatewayVgw["VpnGatewayVgw<br/>aws_vpn_gateway.vgw"]
+    subgraph Cidr192_168_0_0_16["Cidr192_168_0_0_16<br/>192.168.0.0/16"]
+    end
+    subgraph CustomerGatewayOnprem["CustomerGatewayOnprem<br/>aws_customer_gateway.onprem"]
+    end
+  end
+  InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
+  InternetGatewayIgw --- VpcShop
+  InternetGatewayIgw --- Internet
+  LbAlb --- SubnetPublicA
+  LbAlb --- SubnetPublicC
+  VpcShop <-->|"VpnConnectionOnprem (ApNortheast1)"| CustomerGatewayOnprem
+  Internet -.->|"SubnetPublicA, SubnetPublicC"| InternetGatewayIgw
+  SubnetPrivateA -.->|default| NatGatewayNatA
+  SubnetPrivateC -.->|default| NatGatewayNatC
+  SubnetPublicA -.->|default| InternetGatewayIgw
+  SubnetPublicC -.->|default| InternetGatewayIgw
+  Internet ==>|UserIn| LbAlb
+  InstanceAppA ==>|PayA| PayGw
+  classDef spof stroke:#c00,stroke-width:3px
+  class InternetGatewayIgw,NatGatewayNatA spof

@@ -939,7 +939,8 @@ fn tracked(model: &Model) -> Vec<Tracked> {
             out.push(Tracked {
                 kind,
                 name: name.to_string(),
-                span,
+                // A declaration some `override X { ... }` changed fields of is the variant's to fix.
+                span: model.patched.get(&span).copied().unwrap_or(span),
                 address: Address::new(&t.address),
                 types: t.types.clone(),
                 view,

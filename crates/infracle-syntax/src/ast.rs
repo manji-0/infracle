@@ -209,12 +209,22 @@ impl Delete {
     }
 }
 
+/// `override Name { field: value, ... }`: the fields of a declaration of the model this file
+/// extends that change. Every other field stays.
+#[derive(Clone, Debug)]
+pub struct Patch {
+    pub id: Ident,
+    pub fields: Vec<(Ident, Value)>,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug)]
 pub enum Item {
     Interface(Interface),
     Const(Const),
     Predicate(Predicate),
     Delete(Delete),
+    Patch(Patch),
 }
 
 #[derive(Clone, Debug)]

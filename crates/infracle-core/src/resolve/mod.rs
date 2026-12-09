@@ -122,7 +122,7 @@ pub fn load_reading(
             match item {
                 Item::Interface(i) => r.declare_interface(i, None),
                 Item::Const(c) => r.declare_const(c, &mut consts),
-                Item::Predicate(_) | Item::Delete(_) => {}
+                Item::Predicate(_) | Item::Delete(_) | Item::Patch(_) => {}
             }
         }
     }

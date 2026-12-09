@@ -115,11 +115,12 @@ samples/cost/shop-single-az.infra          780.00   3964.64  4744.64
 - **No cost per incident.** Some outages cost a fixed amount each time (a support call, a refund). The outage count from [outage.md](./outage.md) could carry one, but it needs `mtbf` and `mttr` on every event, which most models lack.
 - **No cost of lost data.** `meetsRpo` computes the loss of a scenario, but scenarios have no frequency, so there is no expected loss per month.
 - **Usage is not modeled.** Transfer, requests, and storage that grow with traffic are written as the expected monthly figure on the part that bills them.
-- **Generated models.** `override` replaces a whole declaration ([variants.md](./variants.md#syntax)), so pricing a component from `generated.infra` means copying its declaration into `intent.infra`. Pricing by type through an `interface` default avoids this only when the generator already uses that type. One billed resource can become two components, such as the primary and standby of a Multi-AZ `aws_db_instance`. Put the whole price on one and `monthlyCost: 0` on the other.
+- **Generated models.** A price goes on a generated component with a field override, `override InstanceAppA { monthlyCost: 140 }`, in the file that extends `generated.infra` ([variants.md](./variants.md#overriding-fields-b3)). The declaration is not copied, so it still follows the state. `samples/terraform-flow/priced.infra` prices every part of that sample this way. A part with no price is `CostMissing`, so a resource added by regeneration shows up there until it has one. One billed resource can become two components, such as the primary and standby of a Multi-AZ `aws_db_instance`. Put the whole price on one and `monthlyCost: 0` on the other.
 
 ## Verification
 
 - Hand-computed values. One VM with `estimate: 99.9`, `monthlyCost: 100`, and a service with `downtimeCost: 1000` gives downtime `0.001 × 730 × 1000 = 730.00` and a total of `830.00`. Two such VMs in two zones whose `estimate` is 99.9, with `needs: 1`, give `U = (1 - 0.999²)² = 0.000003996001`, downtime `2.92`, and a total of `202.92`.
 - The downtime uses the same `U` as the `slo` line. A test reads both from one model and checks `downtime = U × 730 × downtimeCost` as rationals.
 - Each missing-figure row of the table above has a test, including a model with no prices at all.
+- A generated model priced entirely by field overrides (`samples/terraform-flow/priced.infra`) has a decided total, and the same model without them is `not decided`.
 - `samples/cost/` holds a two-zone shop and a single-zone variant. The single-zone variant costs less per month and loses more to downtime.

@@ -675,6 +675,9 @@ pub struct Model {
     /// The place of each declaration, by its span, in the order the model reads them: the base's
     /// first, a replaced declaration where it was, a variant's own after.
     pub(crate) declaration_order: HashMap<infracle_syntax::Span, u32>,
+    /// The name of a declaration, by its span, to the name in the last `override X { ... }` that
+    /// changed fields of it: where a difference with the state is the variant's to fix.
+    pub patched: HashMap<infracle_syntax::Span, infracle_syntax::Span>,
 }
 
 impl Model {

@@ -195,13 +195,14 @@ A `from` string that starts with `./` or `../` names a user file. As in `import 
 <!-- derived-from ./variants.md#syntax -->
 <!-- constrained-by ./variants.md#errors -->
 
-`extends "./base.infra"` makes this file a variant of the model at that path. The variant inherits all declarations and checks of the base model, applies its own `override` and `delete`, adds its own `const`s and checks, and resolves the whole as one model. The design is in [variants.md](./variants.md).
+`extends "./base.infra"` makes this file a variant of the model at that path. The variant inherits all declarations and checks of the base model, applies its own `override` and `delete` (the clauses), adds its own `const`s and checks, and resolves the whole as one model. The design is in [variants.md](./variants.md).
 
 ```text
 module shop.checkout_fixed
 extends "../checkout/checkout.infra"
 
 override const NatA: Component = { label: "NAT gateway (1a)", type: "nat", in: Az1, fulfils: EgressA }
+override App1 { monthlyCost: 140 }
 const EgressA: Role = { label: "外向き通信 (1a)", needs: 1 }
 
 delete Egress
@@ -210,15 +211,19 @@ delete meetsRto(Checkout, LoseApps)
 
 - A file can have one `extends`. Write it after `module` and `import` and before the first declaration. Two of them, or one after a declaration, is a syntax error (`Syntax`). The path rules are the same as for a user-module `import`: start with `./` or `../` and include `.infra`. If the base itself has an `extends`, the chain is followed.
 - `override const X: T = { ... }` replaces declaration `X` of the base model. Fields are not merged: the body you write is the whole new body. The type `T` may differ from the base's. The replaced declaration stays at its original position.
+- `override X { ... }`, with no `const` and no type, overrides fields of declaration `X` of the base model. Each field written replaces the base field of the same name in place, or is added after the base fields if the base has none. Every other base field stays. A written value replaces the whole value (a list is not appended to, an object is not merged). The type stays the base's. The declaration stays the base declaration, so go to definition from another declaration leads to the base. Use it to add a price or a figure to a generated declaration without copying it ([terraform-flow.md](./terraform-flow.md#layout)).
 - `delete X` removes declaration `X` (any `const`, including a `Property`) of the base model. `delete <check>` removes the base model's check call by token match, ignoring whitespace and comments. If two or more identical checks exist, all are removed.
 - Every other `const` and check is added after the base model. The base model's `module`, `import`, and `interface` are also inherited.
+- A file writes one clause (`override const X`, `override X { ... }` or `delete X`) for a name. In a chain, a field override applies to the declaration as the files before it left it.
 - `override` and `delete` are reserved words only at the start of a statement. A field name may be `delete`.
 - Both the variant and its base are single-file models. If a member of a directory that has a `MODEL` writes `extends`, that is `InvalidClause`.
 
 | Error | Diagnostic | Position |
 |---|---|---|
-| The name in `override` or `delete`, or the check in `delete`, is not in the base model. A file without `extends` has `override` or `delete`. The name refers to an `interface` | `NotInBase` | The target of `override` or `delete` |
-| `override` or `delete` written twice for the same name or check | `InvalidClause` | The second one |
+| The name in `override` (either form) or `delete`, or the check in `delete`, is not in the base model. A file without `extends` has `override` or `delete`. The name refers to an `interface` | `NotInBase` | The target of `override` or `delete` |
+| `override` (either form) or `delete` written twice for the same name or check | `InvalidClause` | The second one |
+| A field written twice in one `override X { ... }` | `InvalidClause` (as in any body) | The second field |
+| `override X` followed by anything but `{` or `const` | `Syntax` | After the name |
 | Declared the same name as the base model without `override` (including a `const X` after `delete X`) | `DuplicateDeclaration` | The variant's name |
 | A remaining declaration or check still refers to a removed name | `DeletedInUse` (lists the place and name of every referrer) | The `delete` name |
 | The base file is missing, unreadable, or a library | `UnknownModule` | The `extends` string |

@@ -6,7 +6,7 @@ flowchart TB
       SubnetPrivateA{{"SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"}}
       SubnetPublicA{{"SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"}}
       NatGatewayNatA["NatGatewayNatA<br/>aws_nat_gateway.nat[#quot;a#quot;]"]
-      InstanceAppA["InstanceAppA<br/>app (1a)<br/>fulfils LbTargetGroupApp"]
+      InstanceAppA["InstanceAppA<br/>aws_instance.app[#quot;a#quot;]<br/>fulfils LbTargetGroupApp"]
       DbInstanceOrdersPrimary["DbInstanceOrdersPrimary<br/>aws_db_instance.orders (primary)<br/>fulfils DbInstanceOrders (primary)"]
     end
     subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]

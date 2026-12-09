@@ -1,0 +1,17 @@
+// expect: tolerates(PayA, 1) unmet; survives(PayA, LoseAz1) unmet; survives(UserIn, LoseAz1) met
+extends "./intent.infra"
+
+// The prices of the parts, for `infracle cost samples/terraform-flow/priced.infra`. Each one is
+// a field override: the generated declaration is not copied, so it follows the state.
+// A billed resource that the generator writes as two components carries its whole price on one.
+
+override InternetGatewayIgw { monthlyCost: 0 }
+override NatGatewayNatA { monthlyCost: 45 }
+override NatGatewayNatC { monthlyCost: 45 }
+override InstanceAppA { monthlyCost: 140 }
+override InstanceAppC { monthlyCost: 140 }
+override LbAlb { monthlyCost: 25 }
+override DbInstanceOrdersPrimary { monthlyCost: 300 }
+override DbInstanceOrdersStandby { monthlyCost: 0 }
+override VpnConnectionOnprem { monthlyCost: 36 }
+override PayGw { monthlyCost: 0 }

@@ -303,7 +303,7 @@ In the Loki and Cortex experiment, the architecture view had 120 to 265 lines an
 - [x] Design: [cost.md](./cost.md)
 - [x] Change: `monthlyCost` on `Component`, `Link`, and `Network`, `downtimeCost` on `Service` (`Shape::Amount`). `Analysis::cost` returns a `CostReport`. The unavailability is the `(1 - availability) + failover term` of the `slo` line, from one helper (`unavailability` in `analysis.rs`). `infracle cost <path>... [--basis] [--bdd-nodes]` prints each model and a compare table. The sample `samples/cost/`
 - [x] Verification: `crates/infracle-cli/tests/cost.rs` checks the two hand-computed cases of the design, every row of the missing-figures table, the compare table, the exit codes, and `--basis sla`. The output example in `docs/cost.md` is checked against the real output. An exact-rational test in `analysis.rs` checks `downtime = U x 730 x downtimeCost` against `avail`. Dropping the failover term, reading a missing price as 0, and a 720-hour month each make a test fail
-- [ ] Remaining: no cost per incident, no cost of lost data, and usage is not modeled ([limits in cost.md](./cost.md#limits)). A price of a generated component needs an `override` in `intent.infra`
+- [ ] Remaining: no cost per incident, no cost of lost data, and usage is not modeled ([limits in cost.md](./cost.md#limits))
 
 ## P27 Field overrides
 
@@ -312,8 +312,8 @@ In the Loki and Cortex experiment, the architecture view had 120 to 265 lines an
 A generated declaration can take a figure or a price only by copying its whole body into `intent.infra`, and the copy stops following the state. `cost` needs a price on every part, so a model generated from Terraform could not be priced in practice.
 
 - [x] Design: [field overrides in variants.md](./variants.md#overriding-fields-b3)
-- [ ] Change: `override X { fields }` merges fields into the base declaration; `drift` reports a field-overridden declaration at the override
-- [ ] Verification: merge rules, every error row, chains, rename and go to definition, `drift` location, and regeneration carrying a state change through a field-overridden declaration
+- [x] Change: `override X { fields }` merges fields into the base declaration (`Item::Patch`, `Resolver::patch`); `Model.patched` makes `drift` report a field-overridden declaration at the override
+- [x] Verification: merge in place, list replaced whole, the type kept, chains, every error row (and the dropped cases) in `crates/infracle-core/tests/variants.rs`; parser tests; rename and go to definition in `lsp_variants.rs`; in `terraform_flow.rs`, regeneration carrying a changed field through a field-overridden declaration, a pinned field reported at the name after `override`, and `override const` keeping the old body; a generated model priced only by field overrides has a decided total (`cost.rs`, `samples/terraform-flow/priced.infra`). Breaking the merge, the `drift` mapping, the reference to the base, or the one-clause check each fails a test
 
 ## P6 Profiles and built-in presets
 

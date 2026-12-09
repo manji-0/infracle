@@ -269,8 +269,20 @@ impl Parser {
                 item.span = kw.span.to(item.span);
                 out.items.push(Item::Const(item));
             }
+            ("override", Some(Tok::Ident(_))) if self.peek(2) == Some(&Tok::LBrace) => {
+                let kw = self.bump();
+                let id = self.ident("a name")?;
+                let (fields, close) = self.body("field override")?;
+                out.items.push(Item::Patch(Patch {
+                    id,
+                    fields,
+                    span: kw.span.to(close),
+                }));
+            }
             ("override", Some(Tok::Ident(_))) => {
-                return self.err_here("`override` is followed by a declaration; write `override const Name: Type = { ... }`");
+                // The name is read, and the error is where the `{` or `const` was due.
+                self.pos += 2;
+                return self.err_here("`override` is followed by a declaration or a name and its fields; write `override const Name: Type = { ... }` or `override Name { field: value }`");
             }
             ("delete", Some(Tok::Ident(_))) => {
                 let kw = self.bump();
@@ -944,6 +956,32 @@ mod tests {
             let (_, errs) = parse_str(text);
             assert_eq!(errs.len(), 1, "{text}: {errs:?}");
         }
+    }
+
+    #[test]
+    fn a_field_override_is_a_name_and_a_body() {
+        let text = "extends \"./b.infra\"\noverride A { monthlyCost: 140, estimate: 99.9 }\n";
+        let (f, errs) = parse_str(text);
+        assert!(errs.is_empty(), "{errs:?}");
+        let Item::Patch(p) = &f.items[0] else {
+            panic!("not a patch: {:?}", f.items[0])
+        };
+        assert_eq!(p.id.name, "A");
+        let names: Vec<_> = p.fields.iter().map(|(k, _)| k.name.as_str()).collect();
+        assert_eq!(names, ["monthlyCost", "estimate"]);
+        assert_eq!(p.span.start as usize, text.find("override").unwrap());
+        assert_eq!(p.span.end as usize, text.rfind('}').unwrap() + 1);
+    }
+
+    #[test]
+    fn override_without_a_body_or_const_is_an_error_after_the_name() {
+        let text = "override A label: 1\nconst B: Role = { needs: 1 }\n";
+        let (f, errs) = parse_str(text);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert_eq!(errs[0].span.start as usize, text.find("label").unwrap());
+        assert!(errs[0].message.contains("override const Name"), "{errs:?}");
+        assert!(errs[0].message.contains("override Name {"), "{errs:?}");
+        assert_eq!(f.items.len(), 1, "the next declaration is read");
     }
 
     #[test]

@@ -338,22 +338,83 @@ fn a_change_to_a_resource_nobody_overrides_is_taken_up() {
     assert_eq!(drift.code, 0, "{}", drift.stdout);
 }
 
-#[test]
-fn a_change_to_an_overridden_resource_is_reported_at_the_override() {
-    let copy = Copy::new();
-    let mut state = shop_json();
-    move_app(&mut state, "a", "c");
-    let state = copy.regenerate(&state);
-    let drift = infracle(&["drift", &copy.intent(), &state]);
-    assert_eq!(drift.code, 1);
+const FIELD_OVERRIDE: &str = "override InstanceAppA { estimate: 99.9 }";
+
+impl Copy {
+    /// Writes `replacement` in place of the field override of `InstanceAppA` in `intent.infra`.
+    fn rewrite_override(&self, replacement: &str) {
+        let path = self.dir.path().join("intent.infra");
+        let text = read(&path);
+        assert!(text.contains(FIELD_OVERRIDE));
+        std::fs::write(path, text.replace(FIELD_OVERRIDE, replacement)).unwrap();
+    }
+}
+
+/// The first `DriftMismatch` line of `drift`, which is expected to name `InstanceAppA`.
+fn mismatch(drift: &Run) -> &str {
     let line = drift
         .stdout
         .lines()
         .find(|l| l.contains("error[DriftMismatch]"))
         .unwrap_or_else(|| panic!("{}", drift.stdout));
-    assert!(line.starts_with(&format!("{}:", copy.intent())), "{line}");
     assert!(line.contains("`InstanceAppA`"), "{line}");
     assert!(line.contains("state [`ap-northeast-1c`]"), "{line}");
+    line
+}
+
+/// The field override writes one field, so a change to another one is taken up like any change
+/// to a resource nobody overrides.
+#[test]
+fn a_change_to_a_field_an_override_does_not_write_is_taken_up() {
+    let copy = Copy::new();
+    let mut state = shop_json();
+    move_app(&mut state, "a", "c");
+    let state = copy.regenerate(&state);
+    let drift = infracle(&["drift", &copy.intent(), &state]);
+    assert_eq!(drift.code, 0, "{}", drift.stdout);
+    let check = infracle(&["check", &copy.intent()]);
+    assert_eq!(check.code, 0, "{}", check.stdout);
+}
+
+/// A field override that writes a field the state also holds pins it, and the difference is the
+/// override's to fix: reported at the name after `override`.
+#[test]
+fn a_field_override_that_disagrees_with_the_state_is_reported_at_its_name() {
+    let copy = Copy::new();
+    copy.rewrite_override("override InstanceAppA { in: ApNortheast1a, estimate: 99.9 }");
+    let drift = infracle(&["drift", &copy.intent(), &s(&shop_state())]);
+    assert_eq!(
+        drift.code, 0,
+        "pinned to what the state says: {}",
+        drift.stdout
+    );
+    let mut state = shop_json();
+    move_app(&mut state, "a", "c");
+    let state = copy.regenerate(&state);
+    let drift = infracle(&["drift", &copy.intent(), &state]);
+    assert_eq!(drift.code, 1);
+    let line = mismatch(&drift);
+    // The name after `override` on line 11 of the intent, not the declaration in `generated.infra`.
+    assert!(
+        line.starts_with(&format!("{}:11:10: ", copy.intent())),
+        "{line}"
+    );
+}
+
+/// What `override const` does with the same change: it keeps the body it restated.
+#[test]
+fn a_change_to_a_resource_replaced_whole_is_reported_at_the_override() {
+    let copy = Copy::new();
+    copy.rewrite_override(
+        "override const InstanceAppA: Ec2Instance = { label: \"app (1a)\", in: ApNortheast1a,\n  attaches: [SubnetPrivateA], fulfils: [LbTargetGroupApp], estimate: 99.9,\n  terraform: \"aws_instance.app[\\\"a\\\"]\" }",
+    );
+    let mut state = shop_json();
+    move_app(&mut state, "a", "c");
+    let state = copy.regenerate(&state);
+    let drift = infracle(&["drift", &copy.intent(), &state]);
+    assert_eq!(drift.code, 1);
+    let line = mismatch(&drift);
+    assert!(line.starts_with(&format!("{}:", copy.intent())), "{line}");
 }
 
 #[test]
@@ -367,7 +428,7 @@ fn an_overridden_resource_that_goes_away_is_reported_at_the_override() {
     assert_eq!(check.code, 1);
     assert!(
         check.stdout.contains(&format!(
-            "{}:10:16: error[NotInBase]: the base model declares no `InstanceAppA`",
+            "{}:11:10: error[NotInBase]: the base model declares no `InstanceAppA`",
             copy.intent()
         )),
         "{}",

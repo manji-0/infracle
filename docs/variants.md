@@ -168,7 +168,7 @@ Using a directory model as the base of a variant will be added once an example n
 
 - **B1:** Syntax, assembly, resolver diagnostics, CLI, `samples/variants/`, and equivalence tests. The language server goes as far as resolving the variant and the base files when a variant is opened (go to definition reaches the base file).
 - **B2:** In the language server, diagnostics at base-file positions shown on `extends`, and rename and the reference list reaching variants. Implemented.
-- **B3:** Field overrides ([above](#overriding-fields-b3)). Syntax `Item::Patch` (name, fields, span), applied in assembly after `override const` rules; `Model.patched` maps a declaration's name span to the name in its last field override, and `drift` reports at that place.
+- **B3:** Field overrides ([above](#overriding-fields-b3)). Syntax `Item::Patch` (name, fields, span), applied in assembly after `override const` rules; `Model.patched` maps a declaration's name span to the name in its last field override, and `drift` reports at that place. Implemented.
 
 ## Implementation shape
 
@@ -205,7 +205,7 @@ These two are default choices that can be reversed later.
 
 ## Implementation status
 
-Stages B1 and B2 are implemented.
+Stages B1, B2 and B3 are implemented.
 
 - The syntax is `File.extends` (`Extends`: the path and the string position), `Const.overrides`, and `Item::Delete` (`DeleteTarget::Name` or `DeleteTarget::Check`). `Const.span` of an `override const` starts at `override`. `override`, `delete`, and `extends` are statement-leading words only when a name follows `override` or `delete`, or a string follows `extends`. A field name `delete: true` still reads as before. `extends` goes after `module` and `import` and before the first declaration. A `module` or `import` after `extends` is also a syntax error.
 - Assembly is in `resolve/variants.rs`. `load_reading` applies `assemble` to the members left after separating libraries. The base file is read by the same reader (`Reader`) as libraries and enters the `SourceMap` under the `FileId` of its path, normalized by the same rules. Items keep the `FileId` and position of their original file. The base files stay in `Model.base_files`.
@@ -213,6 +213,14 @@ Stages B1 and B2 are implemented.
 - Referenced names are looked up in one place, `node` in `args.rs`. For a removed name, that place collects the reference position and the referrer (a declaration name or a check name) instead of reporting `UnknownReference`. At the end it reports one `DeletedInUse` per name. If there are several referrers, it lists all of them in position order.
 - `Ref` records the `X` in `delete X` and the `X` in `override const X` as pointing at the name of the base declaration. The argument names of a check being deleted also point at the base declaration. For the name in `override const X`, the `Ref` to the base declaration comes before the declaration's own `Ref`. Go to definition takes the earlier `Ref`.
 - The language server still resolves a file with `extends` as a one-file model. The reader returns the open buffer, or the disk if there is none. The base file's buffer shows only the diagnostics from opening the base model (files in `Model.base_files` are not sent from the variant's model).
+
+### Stage B3 implementation
+
+- **Syntax:** `Item::Patch(Patch)` (`id`, `fields`, `span`). The parser reads `override` followed by a name (not `const`) and `{` as a field override, with the same body reader as a declaration. `override <name>` followed by anything else is a syntax error at the token after the name, and its message names both forms.
+- **Assembly:** `Resolver::patch` in `resolve/variants.rs`, in the same loop as `override_const`, and sharing its `Touched.names`, so a name has one clause per file (`twice`). It merges into the base `Const` in place: a written field replaces the base field of the same name where the base has one and this patch has not yet replaced it; otherwise it is pushed after the base fields. A field written twice therefore reaches the resolver twice, and its existing "field is given twice" `InvalidClause` fires at the second one, in the variant. A name that is not found, or is an interface, is `NotInBase` and the patch is dropped.
+- **References:** the name after `override` gets a `Ref` to the base declaration and `note_replaced`, as the name after `delete` does. Go to definition and rename needed no other change.
+- **`Model.patched`:** maps the name span of a declaration to the name span of the last field override that changed it. `drift` (`tracked` in `terraform/drift.rs`) reports a declaration at `patched[span]` when there is one.
+- **Dropped:** with an unbuildable base, or in a member of a `MODEL` directory (`without_deletes`), a field override is dropped, so the only error is the one on `extends`. In a library it is `UnknownKind`, as `delete` is.
 
 ### Stage B2 implementation
 

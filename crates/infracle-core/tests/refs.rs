@@ -142,6 +142,13 @@ fn reference_positions(file: &infracle_syntax::File) -> Vec<(Span, String)> {
                     ids.0.push((id.span, id.name.clone()));
                 }
             }
+            // The name after `override` stands for the base's declaration.
+            Item::Patch(p) => {
+                ids.0.push((p.id.span, p.id.name.clone()));
+                for (_, v) in &p.fields {
+                    ids.value(v);
+                }
+            }
         }
     }
     ids.0

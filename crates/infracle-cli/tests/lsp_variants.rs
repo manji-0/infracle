@@ -518,6 +518,67 @@ fn definition_from_an_override_in_a_chain_reaches_the_replaced_declaration() {
     );
 }
 
+/// Changes fields of `App1` and `Backup` without replacing them.
+const PATCHING: &str = "module t.patching
+extends \"./base.infra\"
+override App1 { sla: 99.9, estimate: 99.9, fulfils: [Tier, Backup] }
+override Backup { needs: 2 }
+";
+
+#[test]
+fn definition_from_the_name_of_a_field_override_reaches_the_base_declaration() {
+    let tree = Tree::new(&[("base.infra", BASE), ("patching.infra", PATCHING)]);
+    let (mut server, _) = Client::start(&[]);
+    let (base, patching) = (tree.path("base.infra"), tree.path("patching.infra"));
+    server.open(&patching, PATCHING);
+    let published = server.settle();
+    assert!(
+        texts(&published, &patching).is_empty(),
+        "{:?}",
+        texts(&published, &patching)
+    );
+    let (line, col) = position(PATCHING, "App1");
+    let at = server.at("textDocument/definition", &patching, line, col);
+    assert_eq!(at["uri"], uri(&base), "{at}");
+    let (base_line, base_col) = position(BASE, "App1:");
+    assert_eq!(
+        at["range"]["start"],
+        json!({ "line": base_line, "character": base_col })
+    );
+    // A name the body writes goes to its declaration as well.
+    let (line, col) = position(PATCHING, "Backup]");
+    let at = server.at("textDocument/definition", &patching, line, col);
+    assert_eq!(at["uri"], uri(&base), "{at}");
+}
+
+#[test]
+fn renaming_a_base_declaration_rewrites_the_name_of_its_field_override() {
+    let tree = Tree::new(&[("base.infra", BASE), ("patching.infra", PATCHING)]);
+    let (mut server, _) = Client::start_with(&[], &[&tree.dir], false);
+    let (base, patching) = (tree.path("base.infra"), tree.path("patching.infra"));
+    server.open(&base, BASE);
+    server.settle();
+    let (line, col) = position(BASE, "Backup:");
+    let renamed = rename(&mut server, &base, line, col, "Spare");
+    assert!(renamed.get("error").is_none(), "{renamed}");
+    let changes = renamed["result"]["changes"].as_object().unwrap();
+    assert_eq!(
+        changes.keys().cloned().collect::<BTreeSet<_>>(),
+        BTreeSet::from([uri(&base), uri(&patching)])
+    );
+    assert_eq!(
+        apply(PATCHING, changes[&uri(&patching)].as_array().unwrap()),
+        PATCHING.replace("Backup", "Spare"),
+        "the name after `override` and the use in `fulfils`"
+    );
+    // The same from the name in the override.
+    server.open(&patching, PATCHING);
+    server.settle();
+    let (line, col) = position(PATCHING, "Backup {");
+    let from_patch = rename(&mut server, &patching, line, col, "Spare");
+    assert_eq!(from_patch["result"], renamed["result"], "{from_patch}");
+}
+
 // ---- the samples ---------------------------------------------------------------------------
 
 #[test]

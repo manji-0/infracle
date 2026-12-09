@@ -202,6 +202,7 @@ impl Resolver {
                 Item::Const(c) => self.err(Code::UnknownKind, c.id.span, only),
                 Item::Predicate(p) => self.err(Code::UnknownKind, p.span, only),
                 Item::Delete(x) => self.err(Code::UnknownKind, x.span, only),
+                Item::Patch(x) => self.err(Code::UnknownKind, x.span, only),
             }
         }
         for (import, target) in file.imports.iter().zip(targets) {
