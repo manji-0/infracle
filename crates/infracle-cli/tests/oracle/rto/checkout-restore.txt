@@ -1,6 +1,6 @@
 # 108 (service, failure set) pairs agree with the simulation and are monotone
 Checkout after LoseDb1: bound=60 free=60
-Checkout after LoseDbs: bound=600 free=600
+Checkout after LoseDbs: bound=900 free=900
 Checkout after LoseDbsAndSnap: bound=never free=never
 meets_rto(Checkout, LoseDb1) met
 meets_rto(Checkout, LoseDbs) met

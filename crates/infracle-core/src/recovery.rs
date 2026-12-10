@@ -52,6 +52,13 @@ enum Cause {
     Standby(ComponentId),
     /// The role's data was restored from this backup.
     Restore { role: RoleId, backup: ComponentId },
+    /// The role's data was restored from this backup onto the component, which the restore
+    /// waited for: its own repair (`None`) or the input that set its time.
+    RestoreOnto {
+        role: RoleId,
+        backup: ComponentId,
+        waited: Option<Node>,
+    },
 }
 
 /// How a path ends at the node that set the time.
@@ -65,6 +72,8 @@ pub enum End {
     Switchover(RoleId),
     /// A role restored its data from a backup that was already up.
     Restore(RoleId, ComponentId),
+    /// A component was repaired, and then the role's data was restored onto it.
+    RepairThenRestore(Basic, RoleId, ComponentId),
 }
 
 /// One node on the path from the service to the node that set its time.
@@ -137,7 +146,7 @@ struct Solver<'a> {
     /// The roles with `replication` whose every data member is destroyed, or that are corrupted.
     lost: Vec<RoleId>,
     memo: HashMap<Node, Entry>,
-    restored: HashMap<RoleId, Entry>,
+    restored: HashMap<RoleId, Vec<(ComponentId, Time, usize)>>,
     /// The roles whose restore is being worked out, to cut a restore that waits on itself.
     active: Vec<RoleId>,
     /// How many restores were cut. A result that depends on a cut is not remembered.
@@ -210,10 +219,12 @@ impl<'a> Solver<'a> {
                     candidates.push(self.input(Node::Domain(d)));
                 }
                 self.hard(&m.component(c).requires, &mut candidates);
-                // A member of a role that lost all its data is back with the data.
+                // A member of a role that lost all its data is back with the data: the restore
+                // onto it starts once both it and the backup are up.
+                let (base, cause, depth) = largest(candidates.clone());
                 for r in self.lost.clone() {
                     if m.role(r).members.contains(&c) {
-                        candidates.push(self.restoration(r));
+                        candidates.push(self.restore_onto(r, &base, cause, depth));
                     }
                 }
                 largest(candidates)
@@ -290,41 +301,74 @@ impl<'a> Solver<'a> {
         result
     }
 
-    /// When the data of `r` is back: the earliest of its usable backups, each once it is up
-    /// and its restore has run. Never when none is usable.
-    fn restoration(&mut self, r: RoleId) -> Entry {
+    /// When the data of `r` is back on a member whose time without it is `base`, set by `cause`
+    /// below `depth` steps: the earliest over the usable backups of the restore onto it, which
+    /// starts once both the member and the backup are up. Never when none is usable.
+    fn restore_onto(&mut self, r: RoleId, base: &Time, cause: Cause, depth: usize) -> Entry {
+        let took = self.restore.expect("a lost role has a restore").time;
+        let mut best = (Time::Never, Cause::Nothing, 0);
+        for (backup, up, below) in self.backups_up(r) {
+            let (start, why, steps) = match (base, &up) {
+                (Time::At(b), Time::At(u)) if b > u => {
+                    let waited = match cause {
+                        Cause::Input(n) => Some(n),
+                        _ => None,
+                    };
+                    (
+                        base.clone(),
+                        Cause::RestoreOnto {
+                            role: r,
+                            backup,
+                            waited,
+                        },
+                        depth,
+                    )
+                }
+                (Time::Never, _) => (Time::Never, cause, depth),
+                _ => {
+                    let steps = if up.is_zero() { 0 } else { below + 1 };
+                    (up.clone(), Cause::Restore { role: r, backup }, steps)
+                }
+            };
+            let time = match (&start, took(backup)) {
+                (Time::At(a), Time::At(d)) => Time::At(a + d),
+                _ => Time::Never,
+            };
+            if time < best.0 || (time == best.0 && time != Time::Never && steps < best.2) {
+                best = (time, why, steps);
+            }
+        }
+        best
+    }
+
+    /// The usable backups of `r`, each with when it is up and how many steps lie below it. None
+    /// while the restore of `r` is being worked out: a restore that waits on itself never ends.
+    fn backups_up(&mut self, r: RoleId) -> Vec<(ComponentId, Time, usize)> {
         if let Some(hit) = self.restored.get(&r) {
             return hit.clone();
         }
         if self.active.contains(&r) {
             self.cuts += 1;
-            return (Time::Never, Cause::Nothing, 0);
+            return Vec::new();
         }
         let rs = self
             .restore
             .expect("a lost role exists only with a restore");
         self.active.push(r);
         let cuts = self.cuts;
-        let mut best = (Time::Never, Cause::Nothing, 0);
         let detection = rs.corruption.and_then(|c| c.detection_of(r));
         let usable: Vec<ComponentId> =
             usable_backups(self.model, r, rs.destroyed, detection).collect();
+        let mut out = Vec::with_capacity(usable.len());
         for b in usable {
             let (up, _, below) = self.solve(Node::Component(b));
-            let time = match (&up, (rs.time)(b)) {
-                (Time::At(a), Time::At(d)) => Time::At(a + d),
-                _ => Time::Never,
-            };
-            let depth = if up.is_zero() { 0 } else { below + 1 };
-            if time < best.0 || (time == best.0 && time != Time::Never && depth < best.2) {
-                best = (time, Cause::Restore { role: r, backup: b }, depth);
-            }
+            out.push((b, up, below));
         }
         self.active.pop();
         if self.cuts == cuts {
-            self.restored.insert(r, best.clone());
+            self.restored.insert(r, out.clone());
         }
-        best
+        out
     }
 
     /// The earliest path of a flow: each path is back when the last of its elements is, and
@@ -471,6 +515,26 @@ impl<'a> Solver<'a> {
                     step.switchover = self.model.role(r).switchover_hours.clone();
                     steps.push(step);
                     n = next;
+                }
+                Cause::RestoreOnto {
+                    role,
+                    backup,
+                    waited,
+                } => {
+                    step.restore = self.model.component(backup).max_restore_hours.clone();
+                    steps.push(step);
+                    match waited {
+                        Some(next) => n = next,
+                        None => {
+                            let Node::Component(c) = n else {
+                                unreachable!("only a member is restored onto")
+                            };
+                            return Path {
+                                steps,
+                                end: End::RepairThenRestore(Basic::Component(c), role, backup),
+                            };
+                        }
+                    }
                 }
                 Cause::Restore { role, backup } => {
                     self.active.push(role);

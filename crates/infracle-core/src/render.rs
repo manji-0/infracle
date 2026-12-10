@@ -369,6 +369,12 @@ fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
             model.role(*role).name,
             model.component(*backup).name
         ),
+        End::RepairThenRestore(b, role, backup) => format!(
+            " by repair of {}, then restore of {} from {}",
+            model.basic_name(*b),
+            model.role(*role).name,
+            model.component(*backup).name
+        ),
     };
     let between: Vec<String> = path
         .steps

@@ -91,8 +91,7 @@ The loss of a corrupted role is decided by the rule below, before the table in [
 
 A corrupted role is treated like a role whose data-holding members were all lost by `destroys`. The only difference is the test for usable backups.
 
-- The `T` of a member of the corrupted role is `max(T, restore time)`. The member itself has not failed, so `T` is normally 0.
-- The restore time is the minimum, over usable backups `B`, of `T(B) + maxRestore(B)`. With no usable backup, it never recovers.
+- The `T` of a member of the corrupted role is the minimum, over usable backups `B`, of `max(T, T(B)) + maxRestore(B)`: the restore onto it starts once both it and `B` are up ([rto.md](./rto.md#recovery-after-data-is-lost)). The member itself has not failed, so its own `T` is normally 0. With no usable backup, it never recovers.
 - A backup without `maxRestore` is an unbounded event, as in [rto.md](./rto.md#verdict).
 
 `meetsRpo` chooses the backup with the smallest `backupInterval`, and `meetsRto` chooses the backup that restores fastest. The two may choose different backups. Each verdict is met if its own backup is chosen, but meeting both at the same time is not guaranteed. This mismatch already exists with `destroys`, and this stage does not fix it.

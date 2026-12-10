@@ -16,8 +16,11 @@ Repair times are `max_repair`. An event with none is either `never` repaired or 
 Data. A role with `replication` whose every data holder is destroyed (every member, or the
 primary alone under `replication none`) is back only after a restore: a member is up at t when
 some surviving backup of the role was up at t - restore, restore being the backup's
-`max_restore`. A backup without one is `never` or `free` like an event without `max_repair`
-(one flag per component). Where a member keeps its data, repair alone brings it back.
+`max_restore`, and the member itself was up at t - restore: the restore onto it starts once
+both are. A backup without one is `never` or `free` like an event without `max_repair` (one flag
+per component). Where a member keeps its data, repair alone brings it back, and a `sync` or
+`async` failover role promotes only the members that kept theirs while any did: one destroyed
+comes back empty.
 
 Corruption (docs/corruption.md). A scenario that `corrupts` a role is noticed at time 0 and the
 corruption happened at some time c in [-max_detection, 0]. A backup takes a snapshot every
@@ -97,6 +100,13 @@ class Data:
                 return False
             d = m.parent[d]
 
+    def serves(self, m, r, c):
+        """Whether failover member `c` of `r` has its data once up: not one destroyed while
+        another member of a `sync` or `async` role kept its copy."""
+        v = m.d[r]
+        partial = v.get("replication") not in (None, "none") and r not in self.lost
+        return not partial or c not in self.destroyed
+
     def roles_of(self, m, c):
         return [r for r in self.lost if c in m.members[r]]
 
@@ -148,14 +158,16 @@ def earliest(m, n, failed, rep, memo, x):
             inputs.append(sub(m.parent[n]))
         if k == "component":
             inputs += [sub(y) for y in m.placed.get(n, [])]
+            bare = max(inputs)
             for role in x.roles_of(m, n):
-                inputs.append(min([sub(b) + x.rest(b) for b in x.lost[role]] + [INF]))
+                inputs.append(min([max(bare, sub(b)) + x.rest(b) for b in x.lost[role]] + [INF]))
         r = max(inputs)
     elif k == "role":
         if v.get("mode") == "failover":
             p = m.primary[n]
             sw = switch(m, n)
-            base = min([sub(p)] + [sub(c) + sw for c in m.members[n] if c != p])
+            base = min([sub(p) if x.serves(m, n, p) else INF]
+                       + [sub(c) + sw for c in m.members[n] if c != p and x.serves(m, n, c)])
         else:
             ts = sorted(sub(c) for c in m.members.get(n, []))
             need = int(v.get("needs", 1))
@@ -178,17 +190,24 @@ def up_at(m, n, failed, rep, t, memo, x):
     sub = lambda y, at=t: up_at(m, y, failed, rep, at, memo, x)  # noqa: E731
     deps = all(sub(y) for y in m.deps(n, False))
     if k in ("domain", "component"):
-        r = (n not in failed or rep(n) <= t) and deps
-        if k == "domain" and n in m.parent:
-            r = r and sub(m.parent[n])
+        def bare(at):
+            if at < 0:
+                return False
+            ok = (n not in failed or rep(n) <= at) and all(sub(y, at) for y in m.deps(n, False))
+            if k == "domain" and n in m.parent:
+                ok = ok and sub(m.parent[n], at)
+            if k == "component":
+                ok = ok and all(sub(y, at) for y in m.placed.get(n, []))
+            return ok
+        r = bare(t)
         if k == "component":
-            r = r and all(sub(y) for y in m.placed.get(n, []))
-            r = r and all(any(sub(b, t - x.rest(b)) for b in x.lost[role]) for role in x.roles_of(m, n))
+            r = r and all(any(sub(b, t - x.rest(b)) and bare(t - x.rest(b)) for b in x.lost[role])
+                          for role in x.roles_of(m, n))
     elif k == "role":
         if v.get("mode") == "failover":
             p = m.primary[n]
             sw = switch(m, n)
-            r = sub(p) or any(sub(c, t - sw) for c in m.members[n] if c != p)
+            r = (sub(p) and x.serves(m, n, p)) or any(sub(c, t - sw) for c in m.members[n] if c != p and x.serves(m, n, c))
         else:
             live = sum(sub(c) for c in m.members.get(n, []))
             r = live >= int(v.get("needs", 1))

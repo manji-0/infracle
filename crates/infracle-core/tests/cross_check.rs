@@ -672,6 +672,16 @@ impl Simulation<'_> {
         }
     }
 
+    /// Whether `c` is up at `t` apart from its data: the restore onto it starts once it is
+    /// (docs/rto.md).
+    fn bare_up(&self, c: ComponentId, t: &Ratio) -> bool {
+        let comp = self.model.component(c);
+        *t >= Ratio::zero()
+            && self.own_up(Basic::Component(c), t)
+            && comp.placed.iter().all(|&d| self.up(Node::Domain(d), t))
+            && self.hard_up(&comp.requires, t)
+    }
+
     /// Whether `c` has its data at `t`: unless it belongs to a role with `replication` that
     /// lost every copy or is corrupted, a backup that survived, and that a corruption left
     /// usable, must have been up a restore ago.
@@ -698,7 +708,10 @@ impl Simulation<'_> {
                 || role.backups.iter().any(|&b| {
                     !self.destroyed(b)
                         && (!corrupted || self.usable(b))
-                        && (self.restore)(b).is_some_and(|d| self.up(Node::Component(b), &(t - d)))
+                        && (self.restore)(b).is_some_and(|d| {
+                            let start = t - d;
+                            self.up(Node::Component(b), &start) && self.bare_up(c, &start)
+                        })
                 })
         })
     }
@@ -1115,6 +1128,12 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
         seen.restore_matters
     );
     assert!(seen.by_restore >= 20, "by restore {}", seen.by_restore);
+    // A member repaired after its backup was up, then restored onto (audit D3).
+    assert!(
+        seen.restored_onto >= 5,
+        "restored onto {}",
+        seen.restored_onto
+    );
     assert!(
         seen.through_backup >= 3,
         "through backup {}",
@@ -1174,6 +1193,8 @@ struct Coverage {
     restore_matters: usize,
     /// A path that ends in a restore from a backup that was up, or waits for one.
     by_restore: usize,
+    /// A path that ends in a member's repair and the restore onto it after.
+    restored_onto: usize,
     /// A path that goes through a backup that had to come up first.
     through_backup: usize,
     /// Cases that corrupt a role, and those where that changed the time against a run that
@@ -1224,6 +1245,10 @@ impl Coverage {
         match r.path.end {
             End::Switchover(_) => self.by_switchover += 1,
             End::Restore(..) => self.by_restore += 1,
+            End::RepairThenRestore(..) => {
+                self.by_restore += 1;
+                self.restored_onto += 1;
+            }
             End::Repair(Basic::Domain(d)) => {
                 self.by_repair += 1;
                 if !model.domain(d).parents.is_empty() {

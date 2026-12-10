@@ -73,11 +73,11 @@ When `destroys` loses data, repair alone does not bring the role back, because t
 | Condition | Member `T` |
 |---|---|
 | Some data-holding member was not lost | As in the table above, but a failover role promotes only a member that was not lost. A lost member comes back empty and serves nothing, so the role waits for a member that kept the data, as `meetsRpo` does |
-| Every data-holding member was lost | The larger of the `T` in the table above and the restore time of `R`. The same time applies to every member of `R` |
+| Every data-holding member was lost | The restore onto the member: the earliest over the backups `B` of `max(T, T(B)) + maxRestore(B)`, where `T` is the member's time in the table above |
 
 - If some member keeps its data, the service need not stop. It can promote that member or wait for its repair. A lost member is rebuilt from a member that kept the data, which must then be up and could serve itself, so rebuilding never brings the role back sooner and is not counted. Until P32 the lost member counted as serving from its repair (audit D2), so the recovery time and the loss came from two different timelines.
 - A `replicas` role (ring) does not wait for a restore even after losing data. A member's `T` is as in the table above, because flushed data is read from the backup location and the ring runs without the writes it lost ([replicas.md](./replicas.md#data-loss)). A corrupted ring waits, like any other role.
-- The restore time of `R` is the minimum over the `backsUp` components `B` that were not lost of `T(B) + maxRestore(B)`. It adds the two because the restore can start only after `B` is up.
+- The restore onto a member can start only once both the member and `B` are up, so it starts at `max(T, T(B))` and ends `maxRestore(B)` later. The earliest backup wins. Until P32 the member's `T` was the larger of its repair and `T(B) + maxRestore(B)`, as if the restore ran while the member was being repaired (audit D3). Restoring onto a new instance instead does not wait for the repair, but then the new instance's provisioning is part of `maxRestore`, and the repair does not bound it either way.
 - With no backup that was not lost, the restore time is never (`never`).
 - A backup without `maxRestore` makes its restore an event without a bound. In the [verdict](#verdict) below, it counts like an event without `maxRepair`: `T_bound` treats it as never recovering, and `T_free` treats it as time 0.
 - If a dependency makes `B` wait for the restore of `R` (for example, `B` hard-depends on `R`), the restore waits for itself. This case is treated as never (`never`).
@@ -120,10 +120,10 @@ A backup without `maxRestore` enters the same table as an unbounded event. `Repa
 
 A failover role without `switchover` is already a `SwitchoverMissing` error, so it does not occur here.
 
-When recovery is by restore, the output is `by restore of <role> from <backup>`.
+When recovery is by restore, the output is `by restore of <role> from <backup>`. When the restore waited for the member's own repair, it is `by repair of <member>, then restore of <role> from <backup>`. When the member waited for something it depends on, the path goes on from the member, marked `(restore <time>)`, to what it waited for.
 
 ```text
-meetsRto(Checkout, LoseDbs): met  (recovers at 10m by restore of Database from Snap via Database; objective 15m)
+meetsRto(Checkout, LoseDbs): met  (recovers at 15m by repair of Db1, then restore of Database from Snap via Database; objective 15m)
 meetsRto(Checkout, LoseDbs): not decided (RepairUnbounded: Snap)
 ```
 

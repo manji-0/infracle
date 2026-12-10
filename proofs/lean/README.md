@@ -372,7 +372,7 @@ It was checked that writing a wrong expected value fails the build.
 <!-- derived-from ../../docs/rto.md#verdict -->
 <!-- derived-from ../../docs/roadmap.md#f4-proofs-of-rto-monotonicity-and-of-verdict-correctness -->
 
-[`Infracle/Recovery.lean`](./Infracle/Recovery.lean) is a definition that mirrors, row by row, the recovery time `T` computed by `Solver::solve` in `crates/infracle-core/src/recovery.rs`. It does not mirror the row for a dependency with a grace, `soft(X, g)` (P24, [delayed.md](../../docs/delayed.md)). It depends on no other file. Names are written without the `Infracle.Recovery.` prefix.
+[`Infracle/Recovery.lean`](./Infracle/Recovery.lean) is a definition that mirrors, row by row, the recovery time `T` computed by `Solver::solve` in `crates/infracle-core/src/recovery.rs`. It does not mirror the row for a dependency with a grace, `soft(X, g)` (P24, [delayed.md](../../docs/delayed.md)). Nor does it mirror the restore onto a member that starts once the member is up (P32, [formal.md](../../docs/formal.md)): its component row still starts the restore at `T(B)`. It depends on no other file. Names are written without the `Infracle.Recovery.` prefix.
 
 ### Definitions and Rust correspondence
 

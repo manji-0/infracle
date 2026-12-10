@@ -245,13 +245,15 @@ fn a_restore_without_max_restore_is_not_decided_even_when_repair_is_bounded() {
     );
 }
 
+/// The restore onto a member starts once the member is up: 5m of repair, then 10m of restore
+/// (audit D3).
 #[test]
 fn a_restore_within_the_objective_is_met_and_names_the_backup() {
     let text = restore_model(", maxRestore: 10m", "meetsRto(Checkout, LoseDbs)\n");
     let (_, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Checkout, LoseDbs"),
-        "met  (recovers at 10m by restore of Database from Snap via Database; objective 15m)"
+        "met  (recovers at 15m by repair of Db1, then restore of Database from Snap via Database; objective 15m)"
     );
 }
 
@@ -261,7 +263,7 @@ fn a_restore_beyond_the_objective_is_unmet() {
     let (run, out) = verify(&text);
     assert_eq!(
         rto_line(&out, "Checkout, LoseDbs"),
-        "unmet  (recovers at 30m by restore of Database from Snap via Database; objective 15m)"
+        "unmet  (recovers at 35m by repair of Db1, then restore of Database from Snap via Database; objective 15m)"
     );
     assert_eq!(run.code, 1);
 }
@@ -291,14 +293,18 @@ fn losing_every_backup_too_means_the_service_never_recovers() {
 
 #[test]
 fn a_stopped_but_intact_backup_delays_the_restore_by_its_own_repair() {
-    // Snap's zone-level host stops for 4m (maxRepair on Snap), then the restore takes 10m.
+    // Snap stops for 8m (maxRepair on Snap), longer than the members' 5m, then the restore
+    // takes 10m.
     let text = restore_model(
-        ", maxRepair: 4m, maxRestore: 10m",
+        ", maxRepair: 8m, maxRestore: 10m",
         "const LoseDbsStopSnap: Scenario = { label: \"dbs destroyed, snapshot store down\",\n  destroys: [Db1, Db2], fails: [Snap] }\nmeetsRto(Checkout, LoseDbsStopSnap)\n",
     );
     let (_, out) = verify(&text);
     let line = rto_line(&out, "Checkout, LoseDbsStopSnap");
-    assert!(line.starts_with("met  (recovers at 14m"), "{line}");
+    assert_eq!(
+        line,
+        "unmet  (recovers at 18m by repair of Snap via Database -> Db1 (restore 10m); objective 15m)"
+    );
 }
 
 #[test]
@@ -380,5 +386,44 @@ meetsRto(Svc, P)
     assert_eq!(
         rto_line(&out, "Svc, P"),
         "met  (recovers at 60s by switchover of Database; objective 15m)"
+    );
+}
+
+/// A member that waits for its zone takes the restore after the zone is back, and the path
+/// goes on from the member to the zone (audit D3).
+#[test]
+fn a_restore_onto_a_member_waits_for_the_zone_it_is_in() {
+    let text = r#"const Az1: Zone = { label: "a", maxRepair: 20m }
+const Db1: Component = { label: "db1", type: "rdbms", maxRepair: 5m, in: Az1, fulfils: Database }
+const Snap: Component = { label: "snap", type: "s3", scope: "global", backupInterval: 1h, maxRestore: 10m, backsUp: Database }
+const Database: Role = { label: "db", needs: 1, replication: "none" }
+const Svc: Service = { label: "svc", rto: 1h, requires: [Database] }
+const LoseAz: Scenario = { label: "zone a destroyed", destroys: [Az1] }
+meetsRto(Svc, LoseAz)
+"#;
+    let (_, out) = verify(text);
+    assert_eq!(
+        rto_line(&out, "Svc, LoseAz"),
+        "met  (recovers at 30m by repair of Az1 via Database -> Db1 (restore 10m); objective 60m)"
+    );
+}
+
+/// The restore onto a member is the earliest over every backup, each started once both are up:
+/// the member is back at 1h; B1 is up at 0 and takes 30m, B2 is up at 50m and takes 10m. B1
+/// alone is earlier (30m against 60m), but onto the member B2 is (1h10m against 1h30m).
+#[test]
+fn the_restore_onto_a_member_picks_the_backup_that_ends_first_after_it() {
+    let text = r#"const Db1: Component = { label: "db1", type: "rdbms", maxRepair: 1h, scope: "global", fulfils: Database }
+const B1: Component = { label: "b1", type: "s3", scope: "global", backupInterval: 1h, maxRestore: 30m, backsUp: Database }
+const B2: Component = { label: "b2", type: "s3", scope: "global", maxRepair: 50m, backupInterval: 1h, maxRestore: 10m, backsUp: Database }
+const Database: Role = { label: "db", needs: 1, replication: "none" }
+const Svc: Service = { label: "svc", rto: 2h, requires: [Database] }
+const S: Scenario = { label: "s", destroys: [Db1], fails: [B2] }
+meetsRto(Svc, S)
+"#;
+    let (_, out) = verify(text);
+    assert_eq!(
+        rto_line(&out, "Svc, S"),
+        "met  (recovers at 70m by repair of Db1, then restore of Database from B2 via Database; objective 2h)"
     );
 }

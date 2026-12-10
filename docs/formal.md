@@ -349,6 +349,8 @@ R(r) = min_{B ∈ usable(r)} (T(B) + maxRestore(B))
 
 It is `Never` if there is no usable backup. It is also `Never` when the restoration waits for itself (the computation returns to the same `R(r)`).
 
+Since P32 the restore onto a component starts once the component is up as well: its row is `min_{B}(max(base, T(B)) + maxRestore(B))` over the usable backups, `base` being the maximum of the other inputs (audit D3). `Recovery.lean` still models the restore as starting at `T(B)`, so it no longer mirrors this row. The new row is built from max, sum and min, which are monotone, so `time_mono` holds by the same argument, and `recovery/monotone.rs` checks it on random models; the Lean model has not been updated.
+
 The verdict sandwiches inputs without a bound (a failure event without `maxRepair`, and a usable backup without `maxRestore`) between two settings.
 
 - `T_bound`: the `T` of the service with all unbounded inputs set to `Never`.
