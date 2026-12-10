@@ -31,6 +31,48 @@ pub(super) fn normal(address: &str) -> String {
     address.strip_suffix('.').unwrap_or(address).to_lowercase()
 }
 
+/// The address `address` resolves to through the records of the state that Cloudflare does not
+/// proxy: a proxied record or a pool origin that names a DNS-only record of the state reaches
+/// what that record points to, not an origin outside the state (audit C8). A name only one
+/// such record has is followed, up to a few steps; a name several records share is not.
+fn through_dns_only(p: &mut Pass<'_>, owner: &Resource, address: &str) -> String {
+    let mut at = address.to_string();
+    let mut seen = vec![normal(&at)];
+    for _ in 0..4 {
+        let records: Vec<&Resource> = p
+            .ids
+            .of_type(RECORD)
+            .iter()
+            .copied()
+            .filter(|r| {
+                r.attrs.flag("proxied") != Some(true)
+                    && r.attrs
+                        .text("type")
+                        .is_some_and(|t| PROXIED_TYPES.contains(&t))
+                    && r.attrs
+                        .text("name")
+                        .is_some_and(|n| normal(n) == normal(&at))
+            })
+            .collect();
+        let [record] = records.as_slice() else {
+            break;
+        };
+        let Some(next) = record.attrs.text("content") else {
+            break;
+        };
+        if seen.contains(&normal(next)) {
+            break;
+        }
+        p.note(format!(
+            "{}: {at} is the DNS-only record {}, so the origin is {next}",
+            owner.address, record.address
+        ));
+        seen.push(normal(next));
+        at = next.to_string();
+    }
+    at
+}
+
 /// An origin no resource of the state stands for, declared after every declaration of a
 /// resource.
 struct External {
@@ -450,7 +492,8 @@ fn addresses_of(r: &Resource) -> Vec<&str> {
 /// address, its declaration fulfils the role; an elastic IP stands for the instance it is
 /// associated with. Otherwise the origin is a component of its own, with a note.
 fn origin(p: &mut Pass<'_>, owner: &Resource, address: &str, role: &Identity) -> Origin {
-    let host = normal(address);
+    let address = through_dns_only(p, owner, address);
+    let host = normal(&address);
     let ids = p.ids;
     // The resources whose declarations the address names, and the elastic IPs that name none.
     let mut found: Vec<&Resource> = Vec::new();

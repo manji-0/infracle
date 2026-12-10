@@ -110,6 +110,7 @@ The origin's `address` (`content` in a record) is compared with these attributes
 | `google_compute_global_forwarding_rule`, `google_compute_forwarding_rule` | `ip_address` |
 | `google_compute_instance` | `network_interface[].access_config[].nat_ip` |
 
+- An address that is the name of a DNS-only record of the state (type A, AAAA or CNAME, not proxied) is first replaced by that record's `content`, up to four steps, with a `// note:` (audit C8). A name several such records share is not followed.
 - With no match, one external component is created per address and noted in `// note:`. An origin that lives in another state ends up this way.
 - If two or more resources match, none is chosen. The origin becomes an external component and is noted in `// note:`.
 - Case is ignored. A trailing `.` is removed before comparing.

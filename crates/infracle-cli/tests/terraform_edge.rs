@@ -1101,3 +1101,38 @@ fn a_rule_with_a_condition_or_disabled_is_noted_or_ignored_and_changes_nothing()
         base.lines().skip(1).collect::<Vec<_>>()
     );
 }
+
+/// A proxied CNAME to a DNS-only record of the state reaches what that record points to, here
+/// the global forwarding rule, not an origin outside the state named after the record (audit C8).
+#[test]
+fn a_proxied_record_to_a_dns_only_record_reaches_its_target() {
+    let mut state = edge_state();
+    let all = state["values"]["root_module"]["resources"]
+        .as_array_mut()
+        .unwrap();
+    let api = all
+        .iter()
+        .position(|r| r["address"] == "cloudflare_dns_record.api")
+        .unwrap();
+    let mut target = all[api].clone();
+    target["address"] = json!("cloudflare_dns_record.origin");
+    target["name"] = json!("origin");
+    target["values"]["id"] = json!("000000000000000000000000000001ff");
+    target["values"]["name"] = json!("origin.shop.example");
+    target["values"]["proxied"] = json!(false);
+    all.push(target);
+    edit_values(&mut state, "cloudflare_dns_record.api", |v| {
+        v["type"] = json!("CNAME");
+        v["content"] = json!("origin.shop.example");
+    });
+    let text = import_of(&state);
+    assert!(!text.contains("CfOriginOriginShopExample"), "{text}");
+    let rule = text
+        .lines()
+        .find(|l| l.starts_with("const GlobalForwardingRuleApp:"))
+        .unwrap();
+    assert!(rule.contains("CfDnsRecordApi"), "{rule}");
+    assert!(
+        text.contains("origin.shop.example is the DNS-only record cloudflare_dns_record.origin")
+    );
+}
