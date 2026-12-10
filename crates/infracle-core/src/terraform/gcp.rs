@@ -689,11 +689,12 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
         let mut fields = vec![Field::Type("rdbms")];
         match zone_of(key) {
             Some(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
-            None => p.note(format!(
-                "{}: the state has no {key}; the {} has no `in`",
-                r.address,
-                suffix.to_lowercase()
-            )),
+            None => {
+                let why = format!("the state has no {key}");
+                if let Some(region) = p.zone_unknown(r, &suffix.to_lowercase(), &why) {
+                    fields.push(Field::In(vec![region]));
+                }
+            }
         }
         if !attaches.is_empty() {
             fields.push(Field::Attaches(attaches.clone()));

@@ -589,12 +589,20 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         ("Standby", standby_zone, false),
     ] {
         let mut fields = vec![Field::Type("rdbms")];
-        if let Some(zone) = zone {
-            let place: Place = p.zone(r, zone)?;
-            fields.push(Field::In(vec![place]));
-            let own = in_zone(zone);
-            if !own.is_empty() {
-                fields.push(Field::Attaches(own));
+        match zone {
+            Some(zone) => {
+                let place: Place = p.zone(r, zone)?;
+                fields.push(Field::In(vec![place]));
+                let own = in_zone(zone);
+                if !own.is_empty() {
+                    fields.push(Field::Attaches(own));
+                }
+            }
+            None => {
+                let why = "the state has no zone for the standby";
+                if let Some(region) = p.zone_unknown(r, "standby", why) {
+                    fields.push(Field::In(vec![region]));
+                }
             }
         }
         fields.push(Field::Fulfils(vec![Fulfil {

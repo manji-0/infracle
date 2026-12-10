@@ -246,13 +246,15 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
     let members = if failover { nodes } else { 1 };
     for n in 0..members {
         let mut fields = Vec::new();
-        let ty = if nodes == 1 {
+        // `ElastiCacheSingleAz` is `in` a zone: a node whose zone is not known is a cache.
+        let zone = azs.get(n);
+        let ty = if nodes == 1 && zone.is_some() {
             Ty::Preset(Preset::ElastiCacheSingleAz)
         } else {
             fields.push(Field::Type("cache"));
             Ty::Component
         };
-        match azs.get(n) {
+        match zone {
             Some(zone) => {
                 fields.push(Field::In(vec![p.zone(r, zone)?]));
                 let own = in_zone(&subnets, zone);
@@ -260,11 +262,15 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
                     fields.push(Field::Attaches(own));
                 }
             }
-            None => p.note(format!(
-                "{}: preferred_cache_cluster_azs names no zone for node {}; it has no `in`",
-                r.address,
-                n + 1
-            )),
+            None => {
+                let why = format!(
+                    "preferred_cache_cluster_azs names no zone for node {}",
+                    n + 1
+                );
+                if let Some(region) = p.zone_unknown(r, "node", &why) {
+                    fields.push(Field::In(vec![region]));
+                }
+            }
         }
         fields.push(membership(r, failover && n == 0));
         p.declare_part(&role, &format!("Node{}", n + 1), r, ty, fields);
@@ -328,11 +334,12 @@ pub(super) fn memorystore(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
         let mut fields = vec![Field::Type("cache")];
         match r.attrs.text(key) {
             Some(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
-            None => p.note(format!(
-                "{}: the state has no {key}; the {} has no `in`",
-                r.address,
-                suffix.to_lowercase()
-            )),
+            None => {
+                let why = format!("the state has no {key}");
+                if let Some(region) = p.zone_unknown(r, &suffix.to_lowercase(), &why) {
+                    fields.push(Field::In(vec![region]));
+                }
+            }
         }
         if !attaches.is_empty() {
             fields.push(Field::Attaches(attaches.clone()));

@@ -470,6 +470,23 @@ impl<'a> Pass<'a> {
         Ok(Place::Region(region.to_string()))
     }
 
+    /// For a part of `r` whose zone the state does not hold: its region, when the state names
+    /// it, so that the loss of the region reaches the part (audit C6), with a note. `what` names
+    /// the part, `why` says why its zone is not known.
+    pub(super) fn zone_unknown(&mut self, r: &Resource, what: &str, why: &str) -> Option<Place> {
+        let region = r.attrs.text("region");
+        self.note(match region {
+            Some(region) => format!(
+                "{}: {why}, so the {what} is in the region {region}, and no zone loss reaches it",
+                r.address
+            ),
+            None => format!("{}: {why}; the {what} has no `in`", r.address),
+        });
+        let region = region?;
+        self.regions.insert(region.to_string());
+        Some(Place::Region(region.to_string()))
+    }
+
     /// The Direct Connect location `name`.
     pub(super) fn location(&mut self, name: &str) -> Place {
         self.locations.insert(name.to_string());

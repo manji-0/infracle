@@ -703,7 +703,7 @@ fn a_standby_zone_that_left_the_subnet_group_is_a_mismatch_of_the_role() {
     assert_eq!(found.len(), 1, "{}", run.stdout);
     assert!(
         found[0].contains("`DbInstanceOrders`")
-            && found[0].contains("member zones: model [`ap-northeast-1a`, `ap-northeast-1c`], state [`ap-northeast-1a`]"),
+            && found[0].contains("member zones: model [`ap-northeast-1a`, `ap-northeast-1c`], state [`ap-northeast-1`, `ap-northeast-1a`]"),
         "{}",
         found[0]
     );
@@ -2416,4 +2416,69 @@ fn a_drained_backend_gives_the_service_no_member() {
             "{text}"
         );
     }
+}
+
+// ---- parts whose zone the state does not hold (audit C6) ---------------------------------------
+
+/// Checks `intent` written beside the import of `state`.
+fn verify_beside(state: &Value, intent: &str) -> Run {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("generated.infra"), import_of(state)).unwrap();
+    let path = dir.path().join("intent.infra");
+    std::fs::write(&path, format!("extends \"./generated.infra\"\n{intent}")).unwrap();
+    infracle(&["verify", &path.display().to_string()])
+}
+
+/// The standby of a Multi-AZ RDS whose subnet group leaves its zone open is in the region, so
+/// the loss of the region stops the database (F11).
+#[test]
+fn a_standby_with_no_zone_is_in_the_region_and_goes_down_with_it() {
+    let mut state = fixture_state();
+    set_attr(
+        &mut state,
+        "aws_db_subnet_group.db",
+        "subnet_ids",
+        json!(["subnet-private-a"]),
+    );
+    let text = import_of(&state);
+    assert!(
+        decl_line(&text, "DbInstanceOrdersStandby").contains("in: ApNortheast1,"),
+        "{text}"
+    );
+    assert!(text.contains(
+        "the state has no zone for the standby, so the standby is in the region ap-northeast-1"
+    ));
+    let run = verify_beside(
+        &state,
+        "const Db: Service = { label: \"db\", requires: [DbInstanceOrders] }\n\
+         const LoseR: Scenario = { label: \"region\", fails: [ApNortheast1] }\n\
+         survives(Db, LoseR)\n",
+    );
+    assert!(
+        run.stdout.contains("survives(Db, LoseR): unmet"),
+        "{}",
+        run.stdout
+    );
+}
+
+/// A regional Cloud SQL instance whose state names no zones: both parts are in the region (F12).
+#[test]
+fn cloud_sql_parts_with_no_zone_are_in_the_region() {
+    let mut state = gshop_state();
+    gshop_values(&mut state, "google_sql_database_instance.orders")["settings"][0]
+        ["location_preference"] = json!([]);
+    let text = import_of(&state);
+    for part in [
+        "SqlDatabaseInstanceOrdersPrimary",
+        "SqlDatabaseInstanceOrdersStandby",
+    ] {
+        assert!(
+            decl_line(&text, part).contains("in: AsiaNortheast1,"),
+            "{}",
+            decl_line(&text, part)
+        );
+    }
+    assert!(text.contains(
+        "the state has no secondary_zone, so the standby is in the region asia-northeast1"
+    ));
 }

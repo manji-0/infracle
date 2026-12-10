@@ -683,8 +683,10 @@ fn an_aurora_cluster_without_instances_is_a_role_with_no_member_and_no_guard() {
     ));
 }
 
+/// A node whose zone the state does not hold is in the region, so the loss of the region
+/// reaches it (audit C6).
 #[test]
-fn cache_nodes_without_a_preferred_zone_have_no_in_and_a_note() {
+fn cache_nodes_without_a_preferred_zone_are_in_the_region_with_a_note() {
     let mut s = state(AWS);
     set(&mut s, CACHE, "preferred_cache_cluster_azs", json!([]));
     let g = Generated::new(AWS_SAMPLE, &s);
@@ -694,13 +696,33 @@ fn cache_nodes_without_a_preferred_zone_have_no_in_and_a_note() {
     ] {
         let decl = g.decl(node);
         assert!(
-            !decl.contains(" in: ") && !decl.contains("attaches"),
+            decl.contains(" in: ApNortheast1,") && !decl.contains("attaches"),
             "{decl}"
         );
     }
-    assert!(g
-        .text
-        .contains("preferred_cache_cluster_azs names no zone for node 1; it has no `in`"));
+    assert!(g.text.contains(
+        "preferred_cache_cluster_azs names no zone for node 1, so the node is in the region ap-northeast-1"
+    ));
+}
+
+/// One node with no zone is a cache in the region, not an `ElastiCacheSingleAz`, which must be in
+/// a zone: the generated file checks with no `ConstraintViolation` (since P29, A5).
+#[test]
+fn a_single_node_without_a_preferred_zone_is_a_cache_in_the_region() {
+    let mut s = state(AWS);
+    set(&mut s, CACHE, "num_cache_clusters", json!(1));
+    set(&mut s, CACHE, "preferred_cache_cluster_azs", json!([]));
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(g.decl("ElasticacheReplicationGroupMainNode1").starts_with(
+        "const ElasticacheReplicationGroupMainNode1: Component = { label: \"aws_elasticache_replication_group.main (node1)\", type: \"cache\", in: ApNortheast1,"
+    ));
+    let run = infracle(&["check", &g.intent()]);
+    assert!(
+        !run.stdout.contains("ConstraintViolation"),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
 }
 
 /// The security groups of a cluster and of a replication group are compared on their members
