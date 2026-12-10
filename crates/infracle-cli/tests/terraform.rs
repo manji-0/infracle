@@ -2352,3 +2352,68 @@ fn an_entry_takes_a_name_no_declaration_of_the_state_has() {
         "const GlobalForwardingRuleAppEntry2: Role = { label: \"google_compute_global_forwarding_rule.app (entry)\", needs: 1 }"
     );
 }
+
+// ---- instances that serve nothing (audit C4) ---------------------------------------------------
+
+fn gshop_values<'a>(state: &'a mut Value, address: &str) -> &'a mut Value {
+    state["values"]["root_module"]["resources"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["address"] == address)
+        .map(|r| &mut r["values"])
+        .unwrap_or_else(|| panic!("no {address}"))
+}
+
+fn app_b_fulfils(text: &str) -> bool {
+    decl_line(text, "InstanceAppB").contains("fulfils: [BackendServiceApp]")
+}
+
+/// "Stop operation: the compute instance state changes to TERMINATED": a stopped or suspended
+/// instance is no member of the backend services of its group.
+#[test]
+fn a_terminated_or_suspended_instance_is_no_member_of_a_backend_service() {
+    assert!(app_b_fulfils(&import_of(&gshop_state())));
+    for (attr, status) in [
+        ("current_status", "TERMINATED"),
+        ("current_status", "SUSPENDED"),
+        ("desired_status", "TERMINATED"),
+    ] {
+        let mut state = gshop_state();
+        gshop_values(&mut state, "google_compute_instance.app[\"b\"]")[attr] = json!(status);
+        let text = import_of(&state);
+        assert!(!app_b_fulfils(&text), "{attr} {status}");
+        assert!(
+            text.contains(&format!("is {status}, so it is not a member")),
+            "{text}"
+        );
+    }
+    let mut state = gshop_state();
+    gshop_values(&mut state, "google_compute_instance.app[\"b\"]")["current_status"] =
+        json!("RUNNING");
+    assert!(app_b_fulfils(&import_of(&state)));
+}
+
+/// "A setting of 0 means the group is completely drained": the group's instances are no members
+/// of that backend service. The provider writes the number as `0` or `0.0`.
+#[test]
+fn a_drained_backend_gives_the_service_no_member() {
+    for zero in [json!(0), json!(0.0)] {
+        let mut state = gshop_state();
+        let backends =
+            &mut gshop_values(&mut state, "google_compute_backend_service.app")["backend"];
+        let at = backends
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|b| b["group"].as_str().unwrap().ends_with("/app-b"))
+            .unwrap();
+        backends[at]["capacity_scaler"] = zero.clone();
+        let text = import_of(&state);
+        assert!(!app_b_fulfils(&text), "{zero}");
+        assert!(
+            text.contains("has capacity_scaler 0, so it is drained"),
+            "{text}"
+        );
+    }
+}

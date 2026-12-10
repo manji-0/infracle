@@ -424,6 +424,9 @@ fn target_group(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     Ok(())
 }
 
+/// The `instance_state` values of an instance that does not run (docs/terraform.md, audit C4).
+const NOT_RUNNING: [&str; 4] = ["stopping", "stopped", "shutting-down", "terminated"];
+
 fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let zone = p.zone(r, require(r, "availability_zone")?)?;
     let mut fields = vec![Field::In(vec![zone])];
@@ -433,8 +436,16 @@ fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         )]));
     }
     let roles = target_groups_of(r, p);
-    if !roles.is_empty() {
-        fields.push(Field::Fulfils(roles));
+    let state = r.attrs.text("instance_state");
+    match state.filter(|s| NOT_RUNNING.contains(s)) {
+        Some(state) if !roles.is_empty() => p.note(format!(
+            "{}: the instance is {state}, and a target group sends nothing to a stopped \
+             target; it fulfils none of its target groups",
+            r.address
+        )),
+        Some(_) => {}
+        None if !roles.is_empty() => fields.push(Field::Fulfils(roles)),
+        None => {}
     }
     p.declare(r, Ty::Preset(Preset::Ec2Instance), fields);
     Ok(())

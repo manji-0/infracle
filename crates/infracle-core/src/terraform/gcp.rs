@@ -168,10 +168,26 @@ impl<'a> Gcp<'a> {
                 let Some(group) = backend.text("group") else {
                     continue;
                 };
+                // "A setting of 0 means the group is completely drained."
+                if backend.int("capacity_scaler") == Some(0) {
+                    notes.last.push(format!(
+                        "{}: backend {group} has capacity_scaler 0, so it is drained; its \
+                         instances are not members",
+                        service.address
+                    ));
+                    continue;
+                }
                 match ids.by_id(group).filter(|g| g.tf_type == INSTANCE_GROUP) {
                     Some(g) => {
                         for reference in g.attrs.texts("instances") {
                             match ids.by_id(reference).filter(|i| i.tf_type == INSTANCE) {
+                                Some(i) if stopped(i).is_some() => notes.last.push(format!(
+                                    "{}: instance {} of {} is {}, so it is not a member",
+                                    service.address,
+                                    i.address,
+                                    g.address,
+                                    stopped(i).unwrap_or_default()
+                                )),
                                 Some(i) if !instances.contains(&i) => instances.push(i),
                                 Some(_) => {}
                                 None => notes.last.push(format!(
@@ -223,6 +239,17 @@ impl<'a> Gcp<'a> {
             .find(|(s, _)| s.address == service.address)
             .map_or(&[], |(_, m)| m.as_slice())
     }
+}
+
+/// The status of a Compute Engine instance that does not run: its `current_status`, else its
+/// `desired_status`, when that is one a stopped or suspended instance has. "Stop operation: the
+/// compute instance state changes to TERMINATED."
+fn stopped(instance: &Resource) -> Option<&str> {
+    instance
+        .attrs
+        .text("current_status")
+        .or_else(|| instance.attrs.text("desired_status"))
+        .filter(|s| ["STOPPING", "TERMINATED", "SUSPENDING", "SUSPENDED"].contains(s))
 }
 
 /// The router of a NAT. The NAT names it by name only, so it is found by the relative id the

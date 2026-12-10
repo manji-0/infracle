@@ -88,12 +88,20 @@ fn attrs(object: &Map<String, Value>) -> Attrs {
 }
 
 /// The kinds of value a mapping reads. A null, or a number that is not an integer, is left out
-/// and reads as absent.
+/// and reads as absent; a number written with a fraction that is zero, such as a
+/// `capacity_scaler` of `0.0`, is the integer.
 fn attr(value: &Value) -> Option<Attr> {
     match value {
         Value::String(s) => Some(Attr::Text(s.clone())),
         Value::Bool(b) => Some(Attr::Flag(*b)),
-        Value::Number(n) => n.as_i64().map(Attr::Int),
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| {
+                n.as_f64()
+                    .filter(|f| f.fract() == 0.0 && f.abs() < 1e15)
+                    .map(|f| f as i64)
+            })
+            .map(Attr::Int),
         Value::Array(items) => Some(Attr::List(items.iter().filter_map(attr).collect())),
         Value::Object(o) => Some(Attr::Block(attrs(o))),
         Value::Null => None,

@@ -77,7 +77,7 @@ const SubnetPrivateA: Network = { label: "private (1a)", in: ApNortheast1a, part
 | `aws_instance` | `Component`, with `in` the zone and `attaches` the subnet. `guardedBy` in S2a | `availability_zone`, `subnet_id`, `vpc_security_group_ids` |
 | `aws_lb` | `Component`, with `in` the region and `attaches` the subnets. `guardedBy`, `forwardsTo`, and `keepsSource` in S2a | `subnets`, `security_groups`, `load_balancer_type` |
 | `aws_security_group`, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | S2a: `Firewall` and its `allows` or `allowsAll`. If the CIDR of a rule matches nothing, an external source component ([compromise.md](./compromise.md#generation)) | `ingress`, `security_group_id`, `cidr_blocks`, and others |
-| `aws_lb_target_group` and `aws_lb_target_group_attachment` | A role (`needs: 1`). The target instances `fulfils` it | `target_group_arn`, `target_id` |
+| `aws_lb_target_group` and `aws_lb_target_group_attachment` | A role (`needs: 1`). The target instances `fulfils` it, except one whose `instance_state` is `stopping`, `stopped`, `shutting-down` or `terminated`: a target group marks a stopped target `unused` and sends it nothing (audit C4) | `target_group_arn`, `target_id` |
 | `aws_db_instance` (`multi_az = false`) | `Component`, with `in` the zone and `attaches` the subnet of that zone. `guardedBy` in S2a | `availability_zone`, `db_subnet_group_name`, `vpc_security_group_ids` |
 | `aws_db_instance` (`multi_az = true`) | A failover role and two members, primary and standby. In S2a, `guardedBy` on the members | Same |
 | `aws_db_subnet_group` | Folded into the `attaches` of the RDS | `subnet_ids` |
@@ -449,7 +449,7 @@ GCP networking differs from AWS in three ways. Most T3 rules come from these dif
 | `google_compute_router_nat` | `CloudNat`, with `in` the router's region and `attaches` the router's network and `Internet` | `router`, `region`, `source_subnetwork_ip_ranges_to_nat`, `subnetwork` |
 | `google_compute_router` | Folded into the NAT | `network`, `region` |
 | `google_compute_instance` | `GceInstance` or `GceMemoryOptimizedInstance`, with `in` the zone, `attaches` the subnet of the network interface (and `Internet` if there is an external IP), and `fulfils` the backend service. `guardedBy` in S2b ([compromise.md](./compromise.md#s2b-generation)) | `zone`, `machine_type`, `network_interface`, `tags`, `service_account` |
-| `google_compute_backend_service`, `google_compute_region_backend_service` | A role (`needs: 1`). The instances of an unmanaged instance group `fulfils` it | `backend[].group` |
+| `google_compute_backend_service`, `google_compute_region_backend_service` | A role (`needs: 1`). The instances of an unmanaged instance group `fulfils` it, except one whose `current_status` (else `desired_status`) is `STOPPING`, `TERMINATED`, `SUSPENDING` or `SUSPENDED`, and those of a backend with `capacity_scaler` 0, which "means the group is completely drained" (audit C4) | `backend[].group` |
 | `google_compute_instance_group` | Folded into the members of the backend service | `instances` |
 | `google_compute_instance_group_manager`, `google_compute_region_instance_group_manager` | Creates nothing. The instances are not in the state, so the role's members are empty. Left in a `// note:` | `instance_group` |
 | `google_compute_global_forwarding_rule` | `CloudLoadBalancing`, `scope: "global"`, with `attaches` per the rule below. `forwardsTo` in S2b | `load_balancing_scheme`, `target` |

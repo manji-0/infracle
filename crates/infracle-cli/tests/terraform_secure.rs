@@ -1339,3 +1339,44 @@ fn a_pinned_membership_of_a_target_group_the_state_dropped_is_found_at_the_overr
     let (_dir, path) = variant(&state, "const Workers: Role = { label: \"workers\", needs: 1 }\noverride InstanceAppA { fulfils: [Workers] }\n");
     no_drift(&drift_with(&path, &state));
 }
+
+/// A stopped instance is a target group's `unused` target and gets no traffic, so it is no
+/// member; while it runs it is (audit C4). Drift reports a model that still has it as one.
+#[test]
+fn a_stopped_instance_fulfils_none_of_its_target_groups() {
+    let line = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("const InstanceAppC:"))
+            .unwrap()
+            .to_string()
+    };
+    let mut state = secure_state();
+    edit_values(&mut state, "aws_instance.app[\"c\"]", |v| {
+        v["instance_state"] = json!("running")
+    });
+    assert!(line(&import_of(&state)).contains("fulfils: [LbTargetGroupApp]"));
+    for stopped in ["stopping", "stopped", "shutting-down", "terminated"] {
+        edit_values(&mut state, "aws_instance.app[\"c\"]", |v| {
+            v["instance_state"] = json!(stopped)
+        });
+        let text = import_of(&state);
+        assert!(
+            !line(&text).contains("fulfils"),
+            "{stopped}: {}",
+            line(&text)
+        );
+        assert!(
+            text.contains(&format!("the instance is {stopped}")),
+            "{text}"
+        );
+    }
+    let found = one_finding(
+        &drift_with(&sample(SAMPLE), &state),
+        "DriftMismatch",
+        "InstanceAppC",
+    );
+    assert!(
+        found.ends_with("fulfils: model [`aws_lb_target_group.app`], state []"),
+        "{found}"
+    );
+}
