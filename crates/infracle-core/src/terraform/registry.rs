@@ -513,13 +513,12 @@ fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
 
 fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let primary_zone = require(r, "availability_zone")?;
-    let ids = p.ids;
-    let group = r.attrs.text("db_subnet_group_name").and_then(|name| {
-        ids.of_type("aws_db_subnet_group")
-            .iter()
-            .copied()
-            .find(|g| g.attrs.text("name") == Some(name))
-    });
+    let group = datastores::subnet_group(
+        p,
+        "aws_db_subnet_group",
+        r,
+        r.attrs.text("db_subnet_group_name"),
+    );
     let subnets: Vec<&Resource> = group
         .map(|g| {
             g.attrs

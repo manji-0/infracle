@@ -2482,3 +2482,28 @@ fn cloud_sql_parts_with_no_zone_are_in_the_region() {
         "the state has no secondary_zone, so the standby is in the region asia-northeast1"
     ));
 }
+
+/// A subnet group's name is unique only in its region: a group of the same name in another
+/// region, first in the state, is not the database's (audit C7, F13).
+#[test]
+fn a_subnet_group_of_the_same_name_in_another_region_is_not_the_databases() {
+    let mut state = fixture_state();
+    let all = resources(&mut state);
+    let at = all
+        .iter()
+        .position(|r| r["address"] == "aws_db_subnet_group.db")
+        .unwrap();
+    let mut other = all[at].clone();
+    other["address"] = json!("aws_db_subnet_group.osaka");
+    other["name"] = json!("osaka");
+    other["values"]["region"] = json!("ap-northeast-3");
+    other["values"]["subnet_ids"] = json!(["subnet-osaka-a"]);
+    other["values"]["id"] = json!("shop-osaka");
+    all.insert(at, other);
+    let text = import_of(&state);
+    assert!(
+        decl_line(&text, "DbInstanceOrdersStandby").contains("in: ApNortheast1c,"),
+        "{}",
+        decl_line(&text, "DbInstanceOrdersStandby")
+    );
+}

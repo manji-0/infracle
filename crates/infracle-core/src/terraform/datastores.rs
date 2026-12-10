@@ -13,16 +13,32 @@ const CLUSTER_INSTANCE: &str = "aws_rds_cluster_instance";
 const CACHE_SUBNET_GROUP: &str = "aws_elasticache_subnet_group";
 const NETWORK: &str = "google_compute_network";
 
-/// The subnets of the subnet group of type `group_type` named `name`, by the attribute
-/// `subnet_ids`.
-fn subnets_of<'a>(p: &mut Pass<'a>, group_type: &str, name: Option<&str>) -> Vec<&'a Resource> {
-    let ids = p.ids;
-    let Some(group) = name.and_then(|name| {
-        ids.of_type(group_type)
-            .iter()
-            .copied()
-            .find(|g| g.attrs.text("name") == Some(name))
-    }) else {
+/// The subnet group of type `group_type` that `owner` names `name`: a group's name is unique
+/// only in its region, so the group must be in the region of `owner` too (audit C7).
+pub(super) fn subnet_group<'a>(
+    p: &Pass<'a>,
+    group_type: &str,
+    owner: &Resource,
+    name: Option<&str>,
+) -> Option<&'a Resource> {
+    let name = name?;
+    let region = owner.attrs.text("region");
+    p.ids
+        .of_type(group_type)
+        .iter()
+        .copied()
+        .find(|g| g.attrs.text("name") == Some(name) && g.attrs.text("region") == region)
+}
+
+/// The subnets of the subnet group of type `group_type` that `owner` names `name`, by the
+/// attribute `subnet_ids`.
+fn subnets_of<'a>(
+    p: &mut Pass<'a>,
+    group_type: &str,
+    owner: &Resource,
+    name: Option<&str>,
+) -> Vec<&'a Resource> {
+    let Some(group) = subnet_group(p, group_type, owner, name) else {
         return Vec::new();
     };
     group
@@ -119,7 +135,7 @@ pub(super) fn aurora(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
             ));
         }
     }
-    let subnets = subnets_of(p, DB_SUBNET_GROUP, r.attrs.text("db_subnet_group_name"));
+    let subnets = subnets_of(p, DB_SUBNET_GROUP, r, r.attrs.text("db_subnet_group_name"));
     let mut zones = Vec::with_capacity(instances.len());
     for i in &instances {
         zones.push(require(i, "availability_zone")?);
@@ -204,7 +220,7 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
     let automatic = r.attrs.flag("automatic_failover_enabled") == Some(true);
     let failover = nodes >= 2 && automatic;
     let azs = r.attrs.texts("preferred_cache_cluster_azs");
-    let subnets = subnets_of(p, CACHE_SUBNET_GROUP, r.attrs.text("subnet_group_name"));
+    let subnets = subnets_of(p, CACHE_SUBNET_GROUP, r, r.attrs.text("subnet_group_name"));
     let (ty, fields) = if failover {
         let ty = if r.attrs.flag("multi_az_enabled") == Some(true) {
             Ty::Preset(Preset::ElastiCacheMultiAz)
