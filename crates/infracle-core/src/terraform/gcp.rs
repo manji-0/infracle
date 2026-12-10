@@ -325,6 +325,12 @@ pub(super) fn subnetwork(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
     Ok(())
 }
 
+/// A Cloud NAT of `type = "PRIVATE"`, which translates only to other VPC networks and
+/// on-premises networks (audit C9).
+fn is_private_nat(nat: &Resource) -> bool {
+    nat.attrs.text("type") == Some("PRIVATE")
+}
+
 /// The Cloud NATs that serve a subnetwork's primary range: those of a router in its network and
 /// region that serve every subnetwork, or list it with its primary range.
 fn nats_serving<'a>(
@@ -338,6 +344,10 @@ fn nats_serving<'a>(
     };
     let mut out = Vec::new();
     for nat in ids.of_type(NAT) {
+        // A Private NAT is no way to the internet; its rule writes the note.
+        if is_private_nat(nat) {
+            continue;
+        }
         let Some(router) = router_of(nat, ids) else {
             continue;
         };
@@ -411,8 +421,17 @@ pub(super) fn router_nat(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
             other.unwrap_or("(none)")
         )),
     }
-    attaches.push(Target::Internet);
-    p.use_internet();
+    // Private NAT translates to other VPC networks and on-premises networks only; internet
+    // traffic takes Public NAT (audit C9).
+    if is_private_nat(r) {
+        p.note(format!(
+            "{}: a Private NAT does not reach the internet; it is not attached to Internet",
+            r.address
+        ));
+    } else {
+        attaches.push(Target::Internet);
+        p.use_internet();
+    }
     p.compare_internet(r);
     p.declare(
         r,

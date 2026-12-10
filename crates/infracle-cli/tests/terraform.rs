@@ -1768,6 +1768,55 @@ fn a_nat_that_serves_only_secondary_ranges_is_no_default_route_and_a_note() {
 }
 
 #[test]
+fn a_private_cloud_nat_is_no_way_to_the_internet() {
+    let mut state = gshop_state();
+    set_attr(
+        &mut state,
+        "google_compute_router_nat.nat",
+        "type",
+        json!("PRIVATE"),
+    );
+    let out = import_of(&state);
+    assert!(
+        decl_line(&out, "RouterNatNat").contains("attaches: [NetworkShop], terraform"),
+        "{out}"
+    );
+    assert!(
+        !decl_line(&out, "SubnetworkApp").contains("routes"),
+        "{out}"
+    );
+    assert!(notes(&out).contains(
+        &"// note: google_compute_router_nat.nat: a Private NAT does not reach the internet; it is not attached to Internet"
+    ));
+}
+
+#[test]
+fn a_route_to_a_private_nat_gateway_is_no_default_route() {
+    let mut state = fixture_state();
+    set_attr(
+        &mut state,
+        "aws_nat_gateway.nat[\"a\"]",
+        "connectivity_type",
+        json!("private"),
+    );
+    let out = import_of(&state);
+    assert!(
+        !decl_line(&out, "SubnetPrivateA").contains("default:"),
+        "{out}"
+    );
+    assert!(
+        decl_line(&out, "SubnetPrivateC").contains("default: NatGatewayNatC"),
+        "{out}"
+    );
+    assert!(
+        notes(&out).iter().any(|n| n.contains(
+            "route 0.0.0.0/0 -> aws_nat_gateway.nat[\"a\"]: a private NAT gateway does not reach the internet"
+        )),
+        "{out}"
+    );
+}
+
+#[test]
 fn a_better_route_to_another_next_hop_takes_the_internet_from_the_network() {
     let mut state = gshop_state();
     resources(&mut state).push(ip_route(500));

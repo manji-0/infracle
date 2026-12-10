@@ -317,6 +317,16 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
             ));
             continue;
         }
+        // "If you route traffic from the private NAT gateway to the internet gateway, the
+        // internet gateway drops the traffic" (audit C9).
+        if target.attrs.text("connectivity_type") == Some("private") {
+            p.note(format!(
+                "{}: route {} -> {}: a private NAT gateway does not reach the internet; the \
+                 route is not modeled",
+                subnet.address, cidr.text, target.address
+            ));
+            continue;
+        }
         if entries.iter().any(|e| e.key == RouteKey::Default) {
             p.note(format!(
                 "{}: route {} -> {}: the subnet already has a default route",

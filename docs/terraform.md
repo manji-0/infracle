@@ -72,7 +72,7 @@ const SubnetPrivateA: Network = { label: "private (1a)", in: ApNortheast1a, part
 | `aws_route_table`, `aws_route`, `aws_route_table_association` | Folded into the subnet's `routes` | `route`, `destination_cidr_block`, the ID of each target |
 | `aws_internet_gateway` | `Component`, with `in` the region and `attaches` the VPC and `Internet` | `vpc_id` |
 | (a subnet that has a path to the internet gateway) | Added to the `routes` of `Internet`, keyed by that subnet | |
-| `aws_nat_gateway` | `Component`, with `in` the zone of the subnet it sits in and `attaches` that subnet | `subnet_id` |
+| `aws_nat_gateway` | `Component`, with `in` the zone of the subnet it sits in and `attaches` that subnet. A route to a private NAT gateway (`connectivity_type = "private"`) is not modeled and leaves a `// note:`: AWS drops traffic sent from it to an internet gateway | `subnet_id`, `connectivity_type` |
 | `aws_eip`, `aws_lb_listener` | Creates nothing. A NAT address and a listener do not fail alone. In S2a, the `forward` action of a listener (and of `aws_lb_listener_rule`) becomes the `forwardsTo` of the load balancer ([compromise.md](./compromise.md#generation)) | `default_action`, `action` |
 | `aws_instance` | `Component`, with `in` the zone and `attaches` the subnet. `guardedBy` in S2a | `availability_zone`, `subnet_id`, `vpc_security_group_ids` |
 | `aws_lb` | `Component`, with `in` the region and `attaches` the subnets. When every subnet is in one zone (a Network Load Balancer may have one), `in` is that zone, with a `// note:`: its node goes down with the zone (audit C5). Whether a zone's node has a target to send to, as an NLB without cross-zone load balancing needs, is not read. `guardedBy`, `forwardsTo`, and `keepsSource` in S2a | `subnets`, `security_groups`, `load_balancer_type` |
@@ -446,7 +446,7 @@ GCP networking differs from AWS in three ways. Most T3 rules come from these dif
 | `google_compute_network` | `VpcNetwork`. `in` is not written | `delete_default_routes_on_create` |
 | `google_compute_subnetwork` | `Subnetwork`, with `in` the region, `partOf` the network, and `routes` per [T3 route rules](#t3-route-rules) | `region`, `network` |
 | `google_compute_route` | Folded into the subnet's `routes` | `network`, `dest_range`, `priority`, `tags`, `next_hop_gateway` |
-| `google_compute_router_nat` | `CloudNat`, with `in` the router's region and `attaches` the router's network and `Internet` | `router`, `region`, `source_subnetwork_ip_ranges_to_nat`, `subnetwork` |
+| `google_compute_router_nat` | `CloudNat`, with `in` the router's region and `attaches` the router's network and `Internet`. A Private NAT (`type = "PRIVATE"`) does not attach `Internet` and serves no subnet's `default`, with a `// note:` | `router`, `region`, `type`, `source_subnetwork_ip_ranges_to_nat`, `subnetwork` |
 | `google_compute_router` | Folded into the NAT | `network`, `region` |
 | `google_compute_instance` | `GceInstance` or `GceMemoryOptimizedInstance`, with `in` the zone, `attaches` the subnet of the network interface (and `Internet` if there is an external IP), and `fulfils` the backend service. `guardedBy` in S2b ([compromise.md](./compromise.md#s2b-generation)) | `zone`, `machine_type`, `network_interface`, `tags`, `service_account` |
 | `google_compute_backend_service`, `google_compute_region_backend_service` | A role (`needs: 1`). The instances of an unmanaged instance group `fulfils` it, except one whose `current_status` (else `desired_status`) is `STOPPING`, `TERMINATED`, `SUSPENDING` or `SUSPENDED`, and those of a backend with `capacity_scaler` 0, which "means the group is completely drained" (audit C4) | `backend[].group` |
@@ -506,7 +506,7 @@ The built-in types `aws.Subnet` and `gcp.Subnet` had the same name, so one model
 
 The network counts as "having a default route to the internet" only when every candidate with the lowest priority value goes to the default internet gateway (`next_hop_gateway` ends with `default-internet-gateway`). If another next hop (an instance, an internal LB, an IP, a VPN tunnel) is mixed in, the network counts as having no default route, and a `// note:` remains. T3 does not model those next hops, so it does not claim the internet is reachable.
 
-**`routes` of a subnet.** If the network has a default route to the internet and a Cloud NAT serves the subnet, `default` names that NAT. Otherwise `routes` is not written. The subnets a Cloud NAT serves are decided as follows.
+**`routes` of a subnet.** If the network has a default route to the internet and a Cloud NAT other than a Private NAT serves the subnet, `default` names that NAT. Otherwise `routes` is not written. The subnets a Cloud NAT serves are decided as follows.
 
 - Subnets of the same region and the same network as the NAT's router.
 - If `source_subnetwork_ip_ranges_to_nat` is `ALL_SUBNETWORKS_ALL_IP_RANGES` or `ALL_SUBNETWORKS_ALL_PRIMARY_IP_RANGES`, all of those subnets.
