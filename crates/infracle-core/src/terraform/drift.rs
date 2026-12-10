@@ -618,6 +618,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         ),
         _ => (None, None),
     };
+    let is_relay = decl.address().is_some_and(|a| skeleton.relays.contains(a));
     let relay = decl
         .address()
         .filter(|a| skeleton.relays.contains(*a))
@@ -689,7 +690,9 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         lost_member: false,
         edges: origins.map(|_| decl.edges().into_iter().cloned().collect()),
         roles,
-        requires: (!requires.is_empty()).then_some(requires),
+        // A relay's `requires` are its targets: none is an answer, so a model that still
+        // requires one is a mismatch. Elsewhere an empty set says nothing.
+        requires: (is_relay || !requires.is_empty()).then_some(requires),
     }
 }
 

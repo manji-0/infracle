@@ -1315,6 +1315,20 @@ fn a_pinned_requires_the_listener_no_longer_forwards_to_is_found_at_the_override
     );
 }
 
+/// A load balancer whose listener is gone forwards to nothing: the model that still requires the
+/// target group differs from the state (review of P31).
+#[test]
+fn a_load_balancer_that_forwards_nowhere_no_longer_requires_its_target_group() {
+    let (_dir, path) = variant(&secure_state(), "");
+    let mut state = secure_state();
+    remove_resource(&mut state, "aws_lb_listener.https");
+    let found = one_finding(&drift_with(&path, &state), "DriftMismatch", "LbAlb");
+    assert!(
+        found.ends_with("requires: model [`aws_lb_target_group.app`], state []"),
+        "{found}"
+    );
+}
+
 /// A `fulfils` an override pins on an instance whose target group attachment is gone is a
 /// difference at the override; a hand-written role beside it is the model's own (audit C2, F3).
 #[test]
