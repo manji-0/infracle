@@ -1545,3 +1545,28 @@ fn a_load_balancer_may_require_fewer_targets_than_it_forwards_to() {
     .unwrap();
     no_drift(&drift_with(&path.display().to_string(), &state));
 }
+
+/// A regional passthrough load balancer "doesn't support a target capacity or a capacity
+/// scaler", and the provider may store 0 for the field never set: an `INTERNAL` region backend
+/// service with `capacity_scaler` 0 keeps its members. A managed one is drained (review of P31).
+#[test]
+fn capacity_scaler_drains_only_where_the_load_balancer_reads_it() {
+    for (scheme, drained) in [
+        ("INTERNAL", false),
+        ("EXTERNAL", false),
+        ("INTERNAL_MANAGED", true),
+    ] {
+        let mut state = gsecure_state();
+        let service = values(&mut state, "google_compute_region_backend_service.admin");
+        service["load_balancing_scheme"] = json!(scheme);
+        service["backend"][0]["capacity_scaler"] = json!(0);
+        let out = import_of(&state);
+        let member = decl_line(&out, "InstanceReports").contains("RegionBackendServiceAdmin");
+        assert_eq!(member, !drained, "{scheme}\n{out}");
+        assert_eq!(
+            notes(&out).iter().any(|n| n.contains("capacity_scaler 0")),
+            drained,
+            "{scheme}"
+        );
+    }
+}

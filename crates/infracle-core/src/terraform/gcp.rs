@@ -164,12 +164,13 @@ impl<'a> Gcp<'a> {
         let mut backends = Vec::new();
         for service in ids.of_types(&BACKEND_SERVICES) {
             let mut instances: Vec<&'a Resource> = Vec::new();
+            let scales = scales_capacity(service);
             for backend in service.attrs.blocks("backend") {
                 let Some(group) = backend.text("group") else {
                     continue;
                 };
                 // "A setting of 0 means the group is completely drained."
-                if backend.int("capacity_scaler") == Some(0) {
+                if scales && backend.int("capacity_scaler") == Some(0) {
                     notes.last.push(format!(
                         "{}: backend {group} has capacity_scaler 0, so it is drained; its \
                          instances are not members",
@@ -323,6 +324,18 @@ pub(super) fn subnetwork(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
     }
     p.declare(r, Ty::Preset(Preset::Subnetwork), fields);
     Ok(())
+}
+
+/// Whether a backend service reads `capacity_scaler`. A regional passthrough load balancer, a
+/// region backend service with the scheme `INTERNAL` (its default) or `EXTERNAL`, "doesn't
+/// support a target capacity or a capacity scaler", and the provider may store 0 for the field
+/// never set, so a 0 there drains nothing (review of P31).
+fn scales_capacity(service: &Resource) -> bool {
+    service.tf_type != "google_compute_region_backend_service"
+        || matches!(
+            service.attrs.text("load_balancing_scheme"),
+            Some("INTERNAL_MANAGED" | "EXTERNAL_MANAGED")
+        )
 }
 
 /// A Cloud NAT of `type = "PRIVATE"`, which translates only to other VPC networks and
