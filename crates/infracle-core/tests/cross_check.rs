@@ -703,6 +703,27 @@ impl Simulation<'_> {
         })
     }
 
+    /// Whether member `c` of failover role `r` has the role's data at `t`, so that it can
+    /// serve (docs/rto.md). Without `replication`, always. With `"none"` the members share the
+    /// primary's one copy. With `"sync"` or `"async"`, while some member kept its copy, only
+    /// those that did: one that came back empty has nothing to serve. Once every copy is lost
+    /// or corrupted, a member a restore has refilled.
+    fn holds(&self, r: RoleId, c: ComponentId, t: &Ratio) -> bool {
+        let role = self.model.role(r);
+        let Some(clause) = &role.replication else {
+            return true;
+        };
+        if !self.corrupts.contains(&r) {
+            match clause.mode {
+                Replication::None if !self.destroyed(role.primaries[0]) => return true,
+                Replication::None => {}
+                _ if role.members.iter().any(|&m| !self.destroyed(m)) => return !self.destroyed(c),
+                _ => {}
+            }
+        }
+        self.data_back(c, t)
+    }
+
     /// A dependency with a grace `g` stops its dependant at `t` when its target is down at
     /// `t` and `t > g`: every failure is at 0 (docs/delayed.md).
     fn hard_up(&self, deps: &[Dep], t: &Ratio) -> bool {
@@ -738,12 +759,10 @@ impl Simulation<'_> {
                 let members_up = if role.failover {
                     let primary = role.primaries[0];
                     let before = t - role.switchover_hours.clone().unwrap();
-                    self.up(Node::Component(primary), t)
-                        || role
-                            .members
-                            .iter()
-                            .filter(|&&c| c != primary)
-                            .any(|&c| self.up(Node::Component(c), &before))
+                    (self.up(Node::Component(primary), t) && self.holds(r, primary, t))
+                        || role.members.iter().filter(|&&c| c != primary).any(|&c| {
+                            self.up(Node::Component(c), &before) && self.holds(r, c, &before)
+                        })
                 } else if let Some(replicas) = &role.replicas {
                     // Count what failed: members, or the domains of the level that hold one.
                     let down = role

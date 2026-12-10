@@ -10,7 +10,7 @@
 
 use crate::ids::*;
 use crate::loss::{data_members, destroyed_components, usable_backups};
-use crate::model::{Corruption, Dep, Hold, Model, Node};
+use crate::model::{Corruption, Dep, Hold, Model, Node, Replication};
 use crate::num::Ratio;
 use num_traits::Zero;
 use std::collections::{HashMap, HashSet};
@@ -381,8 +381,13 @@ impl<'a> Solver<'a> {
             .clone()
             .expect("a checked failover role has a switchover");
         let primary = role.primaries[0];
-        let mut best = self.input(Node::Component(primary));
-        for &c in role.members.iter().filter(|&&c| c != primary) {
+        let serves = self.can_serve(r);
+        let mut best = if serves(primary) {
+            self.input(Node::Component(primary))
+        } else {
+            (Time::Never, Cause::Nothing, 0)
+        };
+        for &c in role.members.iter().filter(|&&c| c != primary && serves(c)) {
             let (up, _, below) = self.solve(Node::Component(c));
             // A standby that never failed ends the path at the role; a repaired one continues.
             let depth = if up.is_zero() { 0 } else { below + 1 };
@@ -392,6 +397,21 @@ impl<'a> Solver<'a> {
             }
         }
         best
+    }
+
+    /// Which members of failover role `r` have its data once they are up (docs/rto.md). With
+    /// `"sync"` or `"async"`, while some member kept its copy, only those that did: one that
+    /// came back empty has nothing to serve. Otherwise every member: they share the primary's
+    /// copy (`"none"`), hold no data, or wait for the restore that refills them all.
+    fn can_serve(&self, r: RoleId) -> impl Fn(ComponentId) -> bool + 'a {
+        let role = self.model.role(r);
+        let destroyed = self.restore.map(|rs| rs.destroyed);
+        let replicated = role
+            .replication
+            .as_ref()
+            .is_some_and(|c| c.mode != Replication::None);
+        let partial = replicated && !self.lost.contains(&r);
+        move |c| !partial || destroyed.is_none_or(|d| !d.contains(&c))
     }
 
     /// Follows the causes from `start` down to the node that set its time.

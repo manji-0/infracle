@@ -351,3 +351,34 @@ meetsRto(S, Corrupt)
         "met  (recovers at 60m by repair of C4 via R0; objective 2h)"
     );
 }
+
+/// A member that came back empty has nothing to serve while another member kept its copy: the
+/// role waits for that member, as `meetsRpo` does (audit D2).
+#[test]
+fn a_member_back_empty_does_not_serve_while_another_kept_the_data() {
+    let text = r#"const Db1: Component = { label: "db1", type: "rdbms", maxRepair: 5m, scope: "global", fulfils: primary(Database) }
+const Db2: Component = { label: "db2", type: "rdbms", maxRepair: 5m, scope: "global", fulfils: Database }
+const Db3: Component = { label: "db3", type: "rdbms", maxRepair: 3h, scope: "global", fulfils: Database }
+const Database: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, replication: "async", maxLag: 5s }
+const Svc: Service = { label: "svc", rto: 15m, rpo: 5m, requires: [Database] }
+const S: Scenario = { label: "s", destroys: [Db1, Db2], fails: [Db3] }
+const P: Scenario = { label: "p", destroys: [Db1] }
+meetsRto(Svc, S)
+meetsRpo(Svc, S)
+meetsRto(Svc, P)
+"#;
+    let (_, out) = verify(text);
+    assert_eq!(
+        rto_line(&out, "Svc, S"),
+        "unmet  (recovers at 181m by repair of Db3 via Database (switchover 60s); objective 15m)"
+    );
+    assert!(
+        out.contains("meetsRpo(Svc, S): met  (loss 5s: Database fails over to Db3"),
+        "{out}"
+    );
+    // A standby that kept its copy is promoted while the destroyed primary comes back empty.
+    assert_eq!(
+        rto_line(&out, "Svc, P"),
+        "met  (recovers at 60s by switchover of Database; objective 15m)"
+    );
+}

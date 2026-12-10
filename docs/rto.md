@@ -68,14 +68,14 @@ For each node, the earliest time `T` at which it is up again is found by followi
 
 <!-- constrained-by ./rpo.md#stopping-versus-losing -->
 
-When `destroys` loses data, repair alone does not bring the role back, because the repaired member has no data. For a role with `replication`, decide in the order below. The members of role `R` that hold data are the same as in [rpo.md](./rpo.md#computing-the-loss): with `replication: "none"`, only the primary; otherwise, all members.
+When `destroys` loses data, repair alone does not bring the role back, because the repaired member has no data. For a role with `replication`, decide in the order below. The members of role `R` that hold data are the same as in [rpo.md](./rpo.md#computing-the-loss): with `replication: "none"`, only the primary; otherwise, all members. A `"none"` standby of a failover role takes over the primary's one copy, as a cluster on shared storage does: it serves while that copy survives, and the primary's repair and loss read as the copy's.
 
 | Condition | Member `T` |
 |---|---|
-| Some data-holding member was not lost | As in the table above. Lost members are irrelevant for data |
+| Some data-holding member was not lost | As in the table above, but a failover role promotes only a member that was not lost. A lost member comes back empty and serves nothing, so the role waits for a member that kept the data, as `meetsRpo` does |
 | Every data-holding member was lost | The larger of the `T` in the table above and the restore time of `R`. The same time applies to every member of `R` |
 
-- If some member keeps its data, the service need not stop. It can promote that member or wait for its repair. The time to rebuild a replica on a lost member does not count toward service recovery.
+- If some member keeps its data, the service need not stop. It can promote that member or wait for its repair. A lost member is rebuilt from a member that kept the data, which must then be up and could serve itself, so rebuilding never brings the role back sooner and is not counted. Until P32 the lost member counted as serving from its repair (audit D2), so the recovery time and the loss came from two different timelines.
 - A `replicas` role (ring) does not wait for a restore even after losing data. A member's `T` is as in the table above, because flushed data is read from the backup location and the ring runs without the writes it lost ([replicas.md](./replicas.md#data-loss)). A corrupted ring waits, like any other role.
 - The restore time of `R` is the minimum over the `backsUp` components `B` that were not lost of `T(B) + maxRestore(B)`. It adds the two because the restore can start only after `B` is up.
 - With no backup that was not lost, the restore time is never (`never`).
