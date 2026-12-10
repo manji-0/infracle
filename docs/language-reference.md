@@ -352,7 +352,7 @@ A predicate name that does not exist is `UnknownPredicate`, and the message list
 |---|---|---|
 | `.over("level")` | `tolerates` | Count only failures of domains that have `level` |
 | `.fullyUp()` | `survives`, `tolerates` | Require the level to be `up`, not just up. Takes no argument. Writing it twice is `InvalidClause`. See [Checks that require `up`](#checks-that-require-up) |
-| `.from(N)` | `resistsCompromise` | The network the attacker is in. If omitted, the network named `Internet`. If there is none, `NoAttackerOrigin`. Writing it twice is `InvalidClause` |
+| `.from(N)` | `resistsCompromise` | The network the attacker is in: `N` or any network that is part of it. If omitted, the network named `Internet`. If there is none, `NoAttackerOrigin`. Writing it twice is `InvalidClause` |
 
 A method a check does not have is `UnknownMethod`. This includes `.fullyUp()` on `meetsRto`, `meetsRpo`, or `resistsCompromise`. Passing an argument, as in `.fullyUp(x)`, is `BadArity`. The `level` in `.over("level")` is a string. If no domain has that level, it is `UnknownReference`. An unquoted word is `InvalidClause`.
 

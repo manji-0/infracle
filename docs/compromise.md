@@ -30,7 +30,7 @@ It answers in the same form as the minimal cut set of failures. A **minimal comp
 | Field `forwardsTo` | `Component` | List of `Role` | This component relays requests it receives to the members of the role. Load balancers and reverse proxies |
 | Field `compromisable` | `Component` | Boolean | Whether the component can be taken over. The default follows `type` ([Component roles](#component-roles)). Writing it overrides the type rule |
 | Check `resistsCompromise` | | `(Component or Role, n)` | Assertion: even if the attacker takes over n or fewer components, it cannot connect to the target |
-| Chain method `.from(N)` | `resistsCompromise` | `Network` | The network the attacker is on. If omitted, the network named `Internet` |
+| Chain method `.from(N)` | `resistsCompromise` | `Network` | The network the attacker is on: `N` or any network that is part of it (`partOf`, at any depth), so a network is never safer as an origin than a part of it (P32, audit G2). If omitted, the network named `Internet` |
 
 **When a firewall allows a source:** firewall `F` allows source `P` in any of these cases.
 

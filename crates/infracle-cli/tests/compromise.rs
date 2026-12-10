@@ -1593,3 +1593,37 @@ fn an_input_that_puts_a_part_out_of_reach_is_warned_about() {
         );
     }
 }
+
+/// An attacker somewhere on a network may be on any network that is part of it, so an origin
+/// is never safer than a network inside it (audit G2).
+#[test]
+fn an_attacker_on_a_network_is_also_on_each_of_its_parts() {
+    let text = r#"const Corp: Network = { label: "corporate lan" }
+const CorpAdmin: Network = { label: "admin segment", partOf: Corp, routes: { Dc: Vpn } }
+const CorpUsers: Network = { label: "user segment", partOf: Corp }
+const Dc: Network = { label: "data centre" }
+const Vpn: Link = { label: "vpn", between: [CorpAdmin, Dc] }
+const AdminOnly: Firewall = { label: "admin segment only", allows: [CorpAdmin] }
+const Console: Component = { label: "console", type: "vm", scope: "external", attaches: [CorpUsers], guardedBy: [AdminOnly] }
+const Vault: Component = { label: "vault", type: "rdbms", scope: "external", attaches: [Dc] }
+resistsCompromise(Console, 0).from(Corp)
+resistsCompromise(Console, 0).from(CorpUsers)
+resistsCompromise(Vault, 0).from(Corp)
+resistsCompromise(Vault, 0).from(CorpUsers)
+"#;
+    let (_dir, path) = fixture(text);
+    let run = compromise(&path);
+    for (head, met) in [
+        ("resistsCompromise(Console, 0) from Corp", false),
+        ("resistsCompromise(Console, 0) from CorpUsers", true),
+        ("resistsCompromise(Vault, 0) from Corp", false),
+        ("resistsCompromise(Vault, 0) from CorpUsers", true),
+    ] {
+        let line = run
+            .stdout
+            .lines()
+            .find(|l| l.starts_with(head))
+            .unwrap_or_else(|| panic!("no {head} in\n{}", run.stdout));
+        assert_eq!(line.ends_with(": met"), met, "{line}");
+    }
+}

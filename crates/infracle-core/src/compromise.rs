@@ -495,12 +495,28 @@ impl<'m> Attack<'m> {
     }
 
     /// Every position the attacker reaches from `origin` when it may take over exactly the
-    /// components of `allowed`. Relays are passed through any number of times.
+    /// components of `allowed`. Relays are passed through any number of times. An attacker
+    /// somewhere on `origin` may be on any network that is part of it, so each of those is a
+    /// start as well (audit G2).
     fn closure(&mut self, origin: NetworkId, allowed: &HashSet<ComponentId>) -> Vec<Position> {
-        let start = Position::Origin(origin);
-        let mut seen: HashSet<Position> = HashSet::from([start.clone()]);
-        let mut order = vec![start.clone()];
-        let mut stack = vec![start];
+        let model = self.model;
+        let within = |mut n: NetworkId| loop {
+            if n == origin {
+                return true;
+            }
+            match model.network(n).part_of {
+                Some(p) => n = p,
+                None => return false,
+            }
+        };
+        let starts: Vec<Position> = (0..model.networks.len() as u32)
+            .map(NetworkId)
+            .filter(|&n| within(n))
+            .map(Position::Origin)
+            .collect();
+        let mut seen: HashSet<Position> = starts.iter().cloned().collect();
+        let mut order = starts.clone();
+        let mut stack = starts;
         while let Some(p) = stack.pop() {
             for next in self.moves(&p) {
                 if let Position::Owned(c) = next {
