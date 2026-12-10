@@ -653,8 +653,9 @@ fn a_new_resource_never_takes_the_name_of_one_the_file_has() {
     assert_eq!(check.code, 0, "{}", check.stderr);
 }
 
-/// The instances of a module with `for_each`: a new key that sorts first does not take the names
-/// of the instances the file has (F1 of the audit).
+/// The instances of a module with `for_each`. A file written before names had module keys
+/// (F1 of the audit) calls `module.app["b"]` `AppInstanceWeb` and `module.app["c"]`
+/// `AppInstanceWeb2`; a new key that sorts first takes neither, and gets a name with its key.
 #[test]
 fn a_new_module_instance_keeps_the_names_of_the_others() {
     let copy = Copy::new();
@@ -671,21 +672,19 @@ fn a_new_module_instance_keeps_the_names_of_the_others() {
     };
     module(&mut state, &["b", "c"]);
     copy.regenerate(&state);
-    let before = read(&copy.generated());
+    let keyed = read(&copy.generated());
+    assert!(line_of(&keyed, "AppBInstanceWeb").contains("module.app[\\\"b\\\"]"));
+    let unkeyed = keyed
+        .replace("AppBInstanceWeb", "AppInstanceWeb")
+        .replace("AppCInstanceWeb", "AppInstanceWeb2");
+    std::fs::write(copy.generated(), &unkeyed).unwrap();
     module(&mut state, &["a", "b", "c"]);
-    let fresh = infracle(&["import", "terraform", &copy.state(&state)]);
-    assert!(
-        !fresh
-            .stdout
-            .lines()
-            .any(|l| before.contains(l) && l.contains("module.app")),
-        "the case needs a state whose new instance renames the others when written fresh"
-    );
     copy.regenerate(&state);
     let after = read(&copy.generated());
-    for l in before.lines().filter(|l| l.contains("module.app")) {
+    for l in unkeyed.lines().filter(|l| l.contains("module.app")) {
         assert!(after.contains(l), "{l} is gone from\n{after}");
     }
+    assert!(line_of(&after, "AppAInstanceWeb").contains("module.app[\\\"a\\\"]"));
 }
 
 /// A resource whose address changes in one apply, as `moved` does: its name is not given to the

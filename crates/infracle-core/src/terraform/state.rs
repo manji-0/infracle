@@ -18,9 +18,9 @@ impl Address {
         &self.0
     }
 
-    /// The names of the modules the address is inside, outermost first, without their
-    /// indexes: `module.net["a"].module.db.aws_db_instance.x` is `net`, `db`.
-    pub fn module_names(&self) -> Vec<&str> {
+    /// The modules the address is inside, outermost first, each with its `for_each` key or
+    /// `count` index: `module.net["a"].module.db[0].aws_db_instance.x` is `net["a"]`, `db[0]`.
+    pub fn modules(&self) -> Vec<&str> {
         let segments = split_segments(&self.0);
         let mut names = Vec::new();
         let mut at = segments.iter();
@@ -29,7 +29,7 @@ impl Address {
                 break;
             }
             match at.next() {
-                Some(&name) => names.push(name.split('[').next().unwrap_or(name)),
+                Some(&name) => names.push(name),
                 None => break,
             }
         }
@@ -210,10 +210,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn module_names_are_the_module_steps_without_their_index() {
+    fn modules_are_the_module_steps_with_their_index() {
         let names = |a: &str| {
             Address::new(a)
-                .module_names()
+                .modules()
                 .into_iter()
                 .map(String::from)
                 .collect::<Vec<_>>()
@@ -222,7 +222,7 @@ mod tests {
         assert_eq!(names("module.net.aws_vpc.main"), ["net"]);
         assert_eq!(
             names("module.net[\"a.b\"].module.db[0].aws_db_instance.x[\"k\"]"),
-            ["net", "db"]
+            ["net[\"a.b\"]", "db[0]"]
         );
     }
 

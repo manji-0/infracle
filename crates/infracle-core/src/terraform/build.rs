@@ -915,11 +915,12 @@ pub(super) fn camel(text: &str) -> String {
 }
 
 /// The name a resource's declaration starts from: `aws_subnet.private["a"]` is
-/// `SubnetPrivateA`, and a resource in modules has the module names in front. The type loses the
+/// `SubnetPrivateA`, and a resource in modules has the module names and their keys in front:
+/// `module.app["b"].aws_instance.web` is `AppBInstanceWeb`. The type loses the
 /// front its provider gives every type: `aws_`, `google_compute_`, else `google_`; Cloudflare's
 /// `cloudflare_` becomes `Cf`.
 fn base_name(r: &Resource) -> String {
-    let mut name: String = r.address.module_names().into_iter().map(camel).collect();
+    let mut name: String = r.address.modules().into_iter().map(camel).collect();
     let ty = match r.tf_type.strip_prefix("cloudflare_") {
         Some(rest) => {
             name.push_str("Cf");
