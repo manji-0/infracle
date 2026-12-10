@@ -81,7 +81,7 @@ pub fn bounds_line(
 
 /// The first line of `infracle drift`.
 pub fn drift_bounds_line() -> String {
-    "bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves and the zones and attachments of a role's parts; no figure is read\n".to_string()
+    "bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, the routes the state proves, the zones and attachments of a role's parts, the target groups a component fulfils and the targets a load balancer requires; no figure is read\n".to_string()
 }
 
 /// Errors first, then in source order.

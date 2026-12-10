@@ -365,12 +365,12 @@ const ROWS: [Row; 10] = [
             set(s, "google_compute_url_map.app", "host_rule", json!([]));
             set(s, "google_compute_url_map.app", "path_matcher", json!([]));
         },
-        &[("DriftMismatch", "`GlobalForwardingRuleApp` differs from the state's `google_compute_global_forwarding_rule.app`: forwardsTo: model [`google_compute_backend_service.app`, `google_compute_backend_service.reports`], state [`google_compute_backend_service.app`]")],
+        &[("DriftMismatch", "`GlobalForwardingRuleApp` differs from the state's `google_compute_global_forwarding_rule.app`: requires: model [`google_compute_backend_service.app`, `google_compute_backend_service.reports`], state [`google_compute_backend_service.app`]; forwardsTo: model [`google_compute_backend_service.app`, `google_compute_backend_service.reports`], state [`google_compute_backend_service.app`]")],
     ),
     (
         "batch to the admin backend service",
         |s| set(s, BATCH_RULE, "backend_service", json!("projects/shop-synthetic/regions/asia-northeast1/backendServices/admin")),
-        &[("DriftMismatch", "`ForwardingRuleBatch` differs from the state's `google_compute_forwarding_rule.batch`: forwardsTo: model [`google_compute_region_backend_service.batch`], state [`google_compute_region_backend_service.admin`]")],
+        &[("DriftMismatch", "`ForwardingRuleBatch` differs from the state's `google_compute_forwarding_rule.batch`: requires: model [`google_compute_region_backend_service.batch`], state [`google_compute_region_backend_service.admin`]; forwardsTo: model [`google_compute_region_backend_service.batch`], state [`google_compute_region_backend_service.admin`]")],
     ),
     (
         "an untargeted allow rule on ops",
@@ -429,16 +429,32 @@ fn every_row_of_the_drift_table_gives_its_findings() {
     }
 }
 
+/// Without a `resistsCompromise`, a row gives only its removed resource, or the targets a load
+/// balancer requires, which are not security.
 #[test]
-fn without_resists_compromise_only_a_removed_resource_is_found() {
+fn without_resists_compromise_only_a_removed_resource_or_a_required_target_is_found() {
     let (_dir, path) = model_with(&generated(), false);
     for (row, edit, want) in ROWS {
         let mut state = gsecure_state();
         edit(&mut state);
         let run = drift_with(&path, &state);
+        let required: Vec<(String, String)> = want
+            .iter()
+            .filter_map(|(code, message)| {
+                let (head, rest) = message.split_once(": ")?;
+                let kept: Vec<&str> = rest
+                    .split("; ")
+                    .filter(|d| d.starts_with("requires: "))
+                    .collect();
+                (!kept.is_empty())
+                    .then(|| (code.to_string(), format!("{head}: {}", kept.join("; "))))
+            })
+            .collect();
         if want[0].0 == "DriftMissing" {
             assert_eq!(coded(&run).len(), 1, "{row}\n{}", run.stdout);
             assert_eq!(coded(&run)[0].0, "DriftMissing", "{row}");
+        } else if !required.is_empty() {
+            assert_eq!(coded(&run), required, "{row}");
         } else {
             no_drift(&run);
         }
@@ -1509,4 +1525,23 @@ fn the_entry_of_an_indexed_rule_escapes_its_label_and_not_its_note() {
         )),
         "{out}"
     );
+}
+
+/// A load balancer that forwards to two backend services may require only the one a service
+/// needs, as the note of its entry proposes: a narrower `requires` is no difference (audit C2).
+#[test]
+fn a_load_balancer_may_require_fewer_targets_than_it_forwards_to() {
+    let state = gsecure_state();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("generated.infra"), import_of(&state)).unwrap();
+    let path = dir.path().join("intent.infra");
+    std::fs::write(
+        &path,
+        "extends \"./generated.infra\"\n\
+         const BatchA: Component = { label: \"batch\", type: \"vm\", in: AsiaNortheast1A,\n\
+           attaches: [SubnetworkApp], fulfils: [RegionBackendServiceBatch] }\n\
+         override GlobalForwardingRuleApp { requires: [BackendServiceApp] }\n",
+    )
+    .unwrap();
+    no_drift(&drift_with(&path.display().to_string(), &state));
 }

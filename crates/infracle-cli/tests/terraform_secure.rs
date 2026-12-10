@@ -1058,7 +1058,7 @@ const ROWS: [Row; 8] = [
     ("db_from_app removed", remove_db_from_app, "DriftMismatch", "SecurityGroupDb", "allows: model [`aws_instance.bastion`, `aws_security_group.app`, `aws_security_group.reports`], state [`aws_instance.bastion`, `aws_security_group.reports`]"),
     ("reports gets bastion", reports_gets_bastion, "DriftMismatch", "InstanceReports", "guardedBy: model [`aws_security_group.reports`], state [`aws_security_group.bastion`, `aws_security_group.reports`]"),
     ("orders gets app", orders_gets_app, "DriftMismatch", "DbInstanceOrders", "member guardedBy: model [`aws_security_group.db`], state [`aws_security_group.app`]"),
-    ("https to batch", https_to_batch, "DriftMismatch", "LbAlb", "forwardsTo: model [`aws_lb_target_group.app`], state [`aws_lb_target_group.batch`]"),
+    ("https to batch", https_to_batch, "DriftMismatch", "LbAlb", "requires: model [`aws_lb_target_group.app`], state [`aws_lb_target_group.batch`]; forwardsTo: model [`aws_lb_target_group.app`], state [`aws_lb_target_group.batch`]"),
     ("batch drops the client IP", batch_drops_client_ip, "DriftMismatch", "LbNlb", "keepsSource: model true, state false"),
     ("bastion group removed", remove_bastion_group, "DriftMissing", "SecurityGroupBastion", "writes terraform `aws_security_group.bastion`, which the state does not have"),
     ("an idle group", add_idle_group, "DriftUnmodeled", "aws_security_group.idle", "(aws_security_group) is in the state"),
@@ -1073,14 +1073,16 @@ fn every_row_of_the_drift_table_gives_its_one_finding() {
         let found = one_finding(&run, code, name);
         assert!(found.contains(difference), "{row}: {found}");
         if code == "DriftMismatch" {
-            // One field differs, and only it.
-            assert!(!found.contains("; "), "{row}: {found}");
+            // The fields of the row differ, and only they.
+            assert!(found.ends_with(difference), "{row}: {found}");
         }
     }
 }
 
+/// Without a `resistsCompromise`, a row gives only its removed resource, or the targets a load
+/// balancer requires, which are not security.
 #[test]
-fn without_resists_compromise_only_a_removed_resource_is_found() {
+fn without_resists_compromise_only_a_removed_resource_or_a_required_target_is_found() {
     let (_dir, path) = model_with(
         &read(
             repo_root()
@@ -1090,12 +1092,15 @@ fn without_resists_compromise_only_a_removed_resource_is_found() {
         ),
         false,
     );
-    for (_, edit, code, name, _) in ROWS {
+    for (_, edit, code, name, difference) in ROWS {
         let mut state = secure_state();
         edit(&mut state);
         let run = drift_with(&path, &state);
         if code == "DriftMissing" {
             one_finding(&run, code, name);
+        } else if let Some(required) = difference.split("; ").find(|d| d.starts_with("requires: "))
+        {
+            assert!(one_finding(&run, code, name).ends_with(required));
         } else {
             no_drift(&run);
         }
@@ -1281,4 +1286,56 @@ fn a_member_with_its_own_address_is_not_a_part_of_the_database() {
     );
     let (_dir, path) = model_with(&generated, true);
     no_drift(&drift_with(&path, &secure_state()));
+}
+
+/// A variant of the import of `state` whose hand-written half is `intent`, and the path of
+/// that half.
+fn variant(state: &Value, intent: &str) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("generated.infra"), import_of(state)).unwrap();
+    let path = dir.path().join("intent.infra");
+    std::fs::write(&path, format!("extends \"./generated.infra\"\n{intent}")).unwrap();
+    (dir, path.display().to_string())
+}
+
+/// A `requires` an override pins on a load balancer whose listener now forwards elsewhere is a
+/// difference at the override, with or without a `resistsCompromise` (audit C2, F2).
+#[test]
+fn a_pinned_requires_the_listener_no_longer_forwards_to_is_found_at_the_override() {
+    let mut state = secure_state();
+    https_to_batch(&mut state);
+    let (_dir, path) = variant(&state, "override LbAlb { requires: [LbTargetGroupApp] }\n");
+    let found = one_finding(&drift_with(&path, &state), "DriftMismatch", "LbAlb");
+    assert!(found.contains("intent.infra:2:10: "), "{found}");
+    assert!(
+        found.ends_with(
+            "requires: model [`aws_lb_target_group.app`], state [`aws_lb_target_group.batch`]"
+        ),
+        "{found}"
+    );
+}
+
+/// A `fulfils` an override pins on an instance whose target group attachment is gone is a
+/// difference at the override; a hand-written role beside it is the model's own (audit C2, F3).
+#[test]
+fn a_pinned_membership_of_a_target_group_the_state_dropped_is_found_at_the_override() {
+    let mut state = secure_state();
+    let all = state["values"]["root_module"]["resources"]
+        .as_array_mut()
+        .unwrap();
+    let before = all.len();
+    all.retain(|r| r["address"] != "aws_lb_target_group_attachment.app[\"a\"]");
+    assert_eq!(all.len(), before - 1);
+    let intent = "const Workers: Role = { label: \"workers\", needs: 1 }\n\
+                  override InstanceAppA { fulfils: [LbTargetGroupApp, Workers] }\n";
+    let (_dir, path) = variant(&state, intent);
+    let found = one_finding(&drift_with(&path, &state), "DriftMismatch", "InstanceAppA");
+    assert!(found.contains("intent.infra:3:10: "), "{found}");
+    assert!(
+        found.ends_with("fulfils: model [`aws_lb_target_group.app`], state []"),
+        "{found}"
+    );
+    // Without the pin, the regenerated membership is the state's.
+    let (_dir, path) = variant(&state, "const Workers: Role = { label: \"workers\", needs: 1 }\noverride InstanceAppA { fulfils: [Workers] }\n");
+    no_drift(&drift_with(&path, &state));
 }

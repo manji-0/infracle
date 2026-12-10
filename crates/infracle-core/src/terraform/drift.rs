@@ -4,8 +4,9 @@
 //! model that writes a `terraform` address, the declaration the state generates for that
 //! address is the expected one. Only what the generator makes from a state is compared: `in`,
 //! `partOf`, `attaches`, `between`, the routes it proves and the zones and
-//! attachments of the parts of a role; for a Cloudflare role, `needs`, its members and whether
-//! it requires the edge of its zone.
+//! attachments of the parts of a role; the roles of resources a component fulfils, and the
+//! ones a load balancer requires, which must be among its targets; for a Cloudflare role,
+//! `needs`, its members and whether it requires the edge of its zone.
 //! Numbers, other `requires` and hand-written roles are the model's own.
 //!
 //! A model with a `resistsCompromise` is compared on its security too (docs/compromise.md, S2a,
@@ -99,6 +100,15 @@ struct View {
     relay: Option<(BTreeSet<String>, bool, bool)>,
     /// For a queue or a topic: who may send and who reads it. `None` when not compared.
     channel: Option<ChannelView>,
+    /// For a component: the roles it fulfils whose members are the resources that name them
+    /// ([`fulfilled_by_resources`]), such as target groups. A hand-written role is the model's
+    /// own. `None` for any other declaration.
+    roles: Option<BTreeSet<Address>>,
+    /// For the model: the roles of resources a component requires. For the state: those it
+    /// generates `requires` on, the targets of a load balancer, among which the model may keep
+    /// only those a service needs (docs/terraform.md, P21). `None` for a declaration the state
+    /// gives none.
+    requires: Option<BTreeSet<Address>>,
 }
 
 /// Who may put a message in a channel and who reads it, by [key](identity_key): a component by
@@ -123,6 +133,9 @@ impl View {
         self.between.retain(|a| !apart.contains(a));
         if let Some(members) = &mut self.members {
             members.retain(|a, _| !apart.contains(a));
+        }
+        for roles in [&mut self.roles, &mut self.requires].into_iter().flatten() {
+            roles.retain(|a| !apart.contains(a));
         }
         if let Some((attaches, _)) = &mut self.member_attaches {
             attaches.retain(|a| !apart.contains(a));
@@ -270,6 +283,26 @@ impl View {
                     "member zones: model {}, state {}",
                     list(&found),
                     list(&expected)
+                ));
+            }
+        }
+        if let Some(expected) = &state.roles {
+            let found = self.roles.clone().unwrap_or_default();
+            if &found != expected {
+                out.push(format!(
+                    "fulfils: model {}, state {}",
+                    list(&found),
+                    list(expected)
+                ));
+            }
+        }
+        if let Some(allowed) = &state.requires {
+            let found = self.requires.clone().unwrap_or_default();
+            if !found.is_subset(allowed) {
+                out.push(format!(
+                    "requires: model {}, state {}",
+                    list(&found),
+                    list(allowed)
                 ));
             }
         }
@@ -603,6 +636,30 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
                 .map(|a| a.to_string())
                 .collect(),
         });
+    let roles = (decl.ty.kind() == Kind::Component).then(|| {
+        decl.fulfils()
+            .into_iter()
+            .filter_map(|f| match &f.role {
+                Identity::Resource(role) => Some(role),
+                _ => None,
+            })
+            .filter(|role| fulfilled_by_resources(skeleton, role))
+            .cloned()
+            .collect()
+    });
+    let requires: BTreeSet<Address> = decl
+        .fields
+        .iter()
+        .filter_map(|f| match f {
+            super::skeleton::Field::Requires(roles) => Some(roles.iter()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|i| match i {
+            Identity::Resource(role) => Some(role.clone()),
+            _ => None,
+        })
+        .collect();
     let allows = (decl.ty == Ty::Firewall).then(|| {
         let (all, sources) = decl.allows();
         (all, sources.into_iter().map(identity_key).collect())
@@ -631,7 +688,19 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         origins: origins.map(|o| o.iter().cloned().collect()),
         lost_member: false,
         edges: origins.map(|_| decl.edges().into_iter().cloned().collect()),
+        roles,
+        requires: (!requires.is_empty()).then_some(requires),
     }
+}
+
+/// Whether the members of `role` are the resources whose `fulfils` names it, as for a target
+/// group. The members of a Cloudflare record or load balancer ([`View::origins`]) and of a
+/// backend service ([`View::members`]) are compared on the role, so that one change of the state
+/// gives one finding; a database's are its parts, and a resource the model adds is its own.
+fn fulfilled_by_resources(skeleton: &Skeleton, role: &Address) -> bool {
+    skeleton.decl(role).is_some_and(|d| {
+        d.origins().is_none() && d.members().is_none() && skeleton.parts_of(role).next().is_none()
+    })
 }
 
 /// What a declaration of the model says, with the same fields.
@@ -837,8 +906,29 @@ impl ModelView<'_> {
                 c.keeps_source,
                 c.passthrough,
             )),
+            roles: Some(
+                (0..self.model.roles.len() as u32)
+                    .map(RoleId)
+                    .filter(|r| self.model.role(*r).members.contains(&id))
+                    .filter_map(|r| self.address_of_role(r))
+                    .collect(),
+            ),
+            requires: Some(
+                c.requires
+                    .iter()
+                    .filter_map(|d| match d.target {
+                        Required::Role(r) => self.address_of_role(r),
+                        Required::Flow(_) => None,
+                    })
+                    .collect(),
+            ),
             ..View::default()
         }
+    }
+
+    fn address_of_role(&self, id: RoleId) -> Option<Address> {
+        let t = self.model.role(id).terraform.as_ref()?;
+        Some(Address::new(&t.address))
     }
 
     fn role(&self, id: RoleId) -> View {
@@ -921,13 +1011,13 @@ impl ModelView<'_> {
 ///
 /// Keep this in step with [`ModelView`]. Left out on purpose: `label`, `cidr` and `address`,
 /// which are read only as the key of a declaration with no `terraform`, and such a declaration
-/// is never one `drift` reports; and a component's `requires`, read only for a role's. A
-/// component's `fulfils` is here: it makes the members of a role, whose view reads them.
+/// is never one `drift` reports. A component's `fulfils` and `requires` are read for the roles
+/// of resources it fulfils and requires.
 pub(crate) fn compared(kind: Kind, field: &str, security: bool) -> bool {
     let fields: &[&str] = match kind {
         Kind::Network => &["in", "partOf", "routes"],
         Kind::Link => &["in", "between"],
-        Kind::Component => &["in", "attaches", "fulfils"],
+        Kind::Component => &["in", "attaches", "fulfils", "requires"],
         Kind::Role => &["needs", "requires"],
         Kind::Firewall | Kind::Domain => &[],
     };
@@ -1202,7 +1292,11 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         if !security {
             expected = expected.without_security();
         }
-        let differences = t.view.clone().without(&apart).differences(&expected);
+        let mut found = t.view.clone().without(&apart);
+        if let Some(roles) = &mut found.roles {
+            roles.retain(|role| fulfilled_by_resources(&skeleton, role));
+        }
+        let differences = found.differences(&expected);
         if !differences.is_empty() {
             findings.push(Finding {
                 code: Code::DriftMismatch,
@@ -1245,7 +1339,6 @@ mod tests {
                 "backupInterval",
                 "maxRestore",
                 "retention",
-                "requires",
                 "backsUp",
                 "compromisable",
                 "address",
