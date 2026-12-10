@@ -326,15 +326,15 @@ pub(super) fn subnetwork(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
     Ok(())
 }
 
-/// Whether a backend service reads `capacity_scaler`. A regional passthrough load balancer, a
-/// region backend service with the scheme `INTERNAL` (its default) or `EXTERNAL`, "doesn't
-/// support a target capacity or a capacity scaler", and the provider may store 0 for the field
-/// never set, so a 0 there drains nothing (review of P31).
+/// Whether a backend service reads `capacity_scaler`. The provider says the field cannot be set
+/// on an `INTERNAL` region backend service, the scheme it has when none is written, and its
+/// state may hold 0 for a field never set, so a 0 there drains nothing (review of P31). Every
+/// other scheme reads it, which errs toward draining.
 fn scales_capacity(service: &Resource) -> bool {
     service.tf_type != "google_compute_region_backend_service"
-        || matches!(
+        || !matches!(
             service.attrs.text("load_balancing_scheme"),
-            Some("INTERNAL_MANAGED" | "EXTERNAL_MANAGED")
+            None | Some("INTERNAL")
         )
 }
 
