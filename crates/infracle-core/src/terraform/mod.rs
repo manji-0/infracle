@@ -23,7 +23,7 @@ mod security;
 pub mod skeleton;
 pub mod state;
 
-pub use build::{build, BuildError};
+pub use build::{build, build_after, BuildError, Previous};
 pub use drift::{drift, Finding};
 pub use render::render;
 pub use skeleton::Skeleton;

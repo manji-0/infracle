@@ -66,7 +66,18 @@ pub fn import(state_path: &Path, to: To) -> ExitCode {
         Ok(read) => read,
         Err(e) => return fail(e),
     };
-    let skeleton = match terraform::build(&state) {
+    // The file written before, whose names the declarations it has keep.
+    let old = match &to {
+        To::Stdout => None,
+        To::File(file) | To::Check(file) => match generated(file) {
+            Ok(old) => old,
+            Err(e) => return fail(e),
+        },
+    };
+    let previous = old
+        .as_deref()
+        .map_or_else(terraform::Previous::default, terraform::Previous::read);
+    let skeleton = match terraform::build_after(&state, previous) {
         Ok(skeleton) => skeleton,
         Err(e) => return fail(e),
     };
@@ -76,8 +87,8 @@ pub fn import(state_path: &Path, to: To) -> ExitCode {
             print!("{text}");
             Ok(())
         }
-        To::File(file) => generated(&file).and_then(|old| replace(&file, old.is_some(), &text)),
-        To::Check(file) => generated(&file).and_then(|old| match old {
+        To::File(file) => replace(&file, old.is_some(), &text),
+        To::Check(file) => match old {
             Some(old) if body(&old) == body(&text) => Ok(()),
             Some(_) => Err(format!(
                 "{} is not what the state generates; write it again with \
@@ -86,7 +97,7 @@ pub fn import(state_path: &Path, to: To) -> ExitCode {
                 file.display()
             )),
             None => Err(format!("{} does not exist or is empty", file.display())),
-        }),
+        },
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

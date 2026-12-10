@@ -713,7 +713,7 @@ impl<'a> Reading<'a> {
                 let Identity::Principal(member) = m else {
                     unreachable!("the senders outside a Google Cloud state are principals")
                 };
-                (p.claim(principal_base(member)), m, member)
+                (p.claim(principal_base(member), member), m, member)
             })
             .collect();
         named.sort();

@@ -636,7 +636,7 @@ fn declare_accounts(p: &mut Pass<'_>, channels: &[Channel<'_>], notes: &mut Note
                 .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
                 .collect::<String>()
         );
-        let name = p.claim(name);
+        let name = p.claim(name, &account_label(id));
         messaging::declare_external(p, account.clone(), name, account_label(id));
         let mut reached: Vec<&str> = channels
             .iter()

@@ -589,3 +589,123 @@ fn a_deleted_generated_declaration_keeps_drift_failing() {
         drift.stdout
     );
 }
+
+// ---- names kept across regenerations (audit C1) ------------------------------------------------
+
+/// A copy of `aws_instance.app["c"]` at `address`, with an id of its own.
+fn app_copy(state: &mut Value, address: &str, index: Option<&str>) -> Value {
+    let mut extra = resource(state, "aws_instance.app[\"c\"]").clone();
+    extra["address"] = json!(address);
+    match index {
+        Some(key) => extra["index"] = json!(key),
+        None => {
+            extra.as_object_mut().unwrap().remove("index");
+        }
+    }
+    let name = address
+        .rsplit('.')
+        .next()
+        .unwrap()
+        .split('[')
+        .next()
+        .unwrap();
+    extra["name"] = json!(name);
+    extra["values"]["id"] = json!(format!("i-{}", address.len()));
+    extra
+}
+
+/// The declaration line of `name` in a generated file.
+fn line_of<'t>(text: &'t str, name: &str) -> &'t str {
+    let head = format!("const {name}: ");
+    text.lines()
+        .find(|l| l.starts_with(&head))
+        .unwrap_or_else(|| panic!("no {name} in\n{text}"))
+}
+
+/// `aws_instance.app_a` makes the same name as `aws_instance.app["a"]` and comes first in the
+/// state. Written fresh, it would take `InstanceAppA`, and the override in `intent.infra` would
+/// move to it; written over the file, the name stays with the resource it was given to.
+#[test]
+fn a_new_resource_never_takes_the_name_of_one_the_file_has() {
+    let copy = Copy::new();
+    let mut state = shop_json();
+    let extra = app_copy(&mut state, "aws_instance.app_a", None);
+    resources(&mut state).insert(0, extra);
+    let fresh = infracle(&["import", "terraform", &copy.state(&state)]);
+    assert!(
+        line_of(&fresh.stdout, "InstanceAppA").contains("\"aws_instance.app_a\""),
+        "the case needs a state whose new resource takes the name when written fresh"
+    );
+    let state = copy.regenerate(&state);
+    let text = read(&copy.generated());
+    assert!(line_of(&text, "InstanceAppA").contains("terraform: \"aws_instance.app[\\\"a\\\"]\""));
+    assert!(line_of(&text, "InstanceAppA2").contains("terraform: \"aws_instance.app_a\""));
+    let drift = infracle(&["drift", &copy.intent(), &state]);
+    assert_eq!(drift.code, 0, "{}", drift.stdout);
+    let check = infracle(&[
+        "import",
+        "terraform",
+        &state,
+        "--check",
+        "-o",
+        &s(&copy.generated()),
+    ]);
+    assert_eq!(check.code, 0, "{}", check.stderr);
+}
+
+/// The instances of a module with `for_each`: a new key that sorts first does not take the names
+/// of the instances the file has (F1 of the audit).
+#[test]
+fn a_new_module_instance_keeps_the_names_of_the_others() {
+    let copy = Copy::new();
+    let mut state = shop_json();
+    let module = |state: &mut Value, keys: &[&str]| {
+        let children: Vec<Value> = keys
+            .iter()
+            .map(|k| {
+                let at = format!("module.app[\"{k}\"]");
+                json!({"address": at, "resources": [app_copy(state, &format!("{at}.aws_instance.web"), None)]})
+            })
+            .collect();
+        state["values"]["root_module"]["child_modules"] = json!(children);
+    };
+    module(&mut state, &["b", "c"]);
+    copy.regenerate(&state);
+    let before = read(&copy.generated());
+    module(&mut state, &["a", "b", "c"]);
+    let fresh = infracle(&["import", "terraform", &copy.state(&state)]);
+    assert!(
+        !fresh
+            .stdout
+            .lines()
+            .any(|l| before.contains(l) && l.contains("module.app")),
+        "the case needs a state whose new instance renames the others when written fresh"
+    );
+    copy.regenerate(&state);
+    let after = read(&copy.generated());
+    for l in before.lines().filter(|l| l.contains("module.app")) {
+        assert!(after.contains(l), "{l} is gone from\n{after}");
+    }
+}
+
+/// A resource whose address changes in one apply, as `moved` does: its name is not given to the
+/// new address, so the override that named it reports `NotInBase` and moves nowhere.
+#[test]
+fn the_name_of_a_resource_gone_is_not_given_to_another() {
+    let copy = Copy::new();
+    let mut state = shop_json();
+    let moved = app_copy(&mut state, "aws_instance.app_a", None);
+    let old = resource(&mut state, "aws_instance.app[\"a\"]");
+    let mut moved_whole = old.clone();
+    moved_whole["address"] = moved["address"].clone();
+    moved_whole["name"] = moved["name"].clone();
+    moved_whole.as_object_mut().unwrap().remove("index");
+    remove(&mut state, "aws_instance.app[\"a\"]");
+    resources(&mut state).push(moved_whole);
+    copy.regenerate(&state);
+    let text = read(&copy.generated());
+    assert!(!text.contains("const InstanceAppA:"), "{text}");
+    let check = infracle(&["check", &copy.intent()]);
+    assert_ne!(check.code, 0);
+    assert!(check.stdout.contains("NotInBase"), "{}", check.stdout);
+}

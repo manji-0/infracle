@@ -114,7 +114,12 @@ These results come from changing the state of `samples/terraform`. The tests are
 
 In every case, results never change silently. The place to fix by hand is always inside `intent.infra`. As the last row shows, `delete` on a generated declaration keeps failing CI's `drift`, so do not use it.
 
-**Declaration names are built from the Terraform address** (`aws_instance.app["a"]` becomes `InstanceAppA`). A number is added only when two addresses give the same name. Adding or removing a resource does not change the names of other declarations unless such a clash exists. If a name changes, references in `intent.infra` become the errors in the last two rows of the table above.
+**Declaration names are built from the Terraform address** (`aws_instance.app["a"]` becomes `InstanceAppA`). A number is added only when two addresses give the same name, such as `aws_instance.app_a` and `aws_instance.app["a"]`.
+
+**`-o` keeps the names of the file it writes over.** A declaration whose label the file already has gets the name the file gives it. A new declaration never takes a name the file has, including the name of a resource that is gone. So a new resource never takes over the name an `override` in `intent.infra` uses (audit C1). When a resource's address changes, as with a `moved` block, the old name is not reused: `check` reports `NotInBase` on the override, and you rename it in `intent.infra`.
+
+- Standard output and `> generated.infra` start from no file, so they give fresh names. Keep `generated.infra` and write it with `-o`, or names can move when the state gains a resource whose name sorts first.
+- `--check` compares with the file using the file's names. It checks that the declarations follow the state, not how names were assigned.
 
 ## What the command adds
 

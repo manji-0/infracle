@@ -427,7 +427,7 @@ fn origin(p: &mut Pass<'_>, owner: &Resource, address: &str, role: &Identity) ->
         }
         return Origin::External(host);
     }
-    let name = p.claim(format!("CfOrigin{}", camel(&host)));
+    let name = p.claim(format!("CfOrigin{}", camel(&host)), &host);
     p.note(format!(
         "{}: origin {host} {why}; {} stands for it",
         owner.address,

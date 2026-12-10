@@ -14,6 +14,7 @@ use super::skeleton::{
     Skeleton, Ty,
 };
 use super::state::{Address, Resource, State};
+use infracle_syntax::escape;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
@@ -52,11 +53,17 @@ impl std::error::Error for BuildError {}
 
 /// The declarations and notes of a state, by the mappings of the registry.
 pub fn build(state: &State) -> Result<Skeleton, BuildError> {
+    build_after(state, Previous::default())
+}
+
+/// [`build`], with the names of the file `import terraform` wrote before kept for the
+/// declarations it has.
+pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildError> {
     let ids = Ids::new(state);
     let (hybrid, mut notes) = Hybrid::analyze(&ids);
     let (gcp, gcp_notes) = Gcp::analyze(&ids);
     notes.extend(gcp_notes.first.iter().map(|n| vec![Piece::Text(n.clone())]));
-    let mut pass = Pass::new(&ids, &hybrid, &gcp, notes);
+    let mut pass = Pass::new(&ids, &hybrid, &gcp, notes, previous);
     for note in gcp_notes.last {
         pass.note_late(note);
     }
@@ -91,6 +98,9 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
     pass.entries();
     Ok(pass.finish(state))
 }
+
+/// The label of the Internet's declaration.
+const INTERNET_LABEL: &str = "インターネット";
 
 /// The resources of a state found by `id` and by type.
 pub struct Ids<'a> {
@@ -237,12 +247,13 @@ impl<'a> Pass<'a> {
         hybrid: &'a Hybrid<'a>,
         gcp: &'a Gcp<'a>,
         notes: Vec<Vec<Piece>>,
+        previous: Previous,
     ) -> Self {
         Pass {
             ids,
             hybrid,
             gcp,
-            names: Names::new(),
+            names: Names::new(previous),
             decls: Vec::new(),
             notes,
             late: Vec::new(),
@@ -336,7 +347,7 @@ impl<'a> Pass<'a> {
 
     /// Declares what the resource `r` writes after every other declaration: a firewall.
     pub(super) fn declare_security(&mut self, r: &Resource, ty: Ty, fields: Vec<Field>) {
-        let name = self.names.claim(base_name(r));
+        let name = self.names.claim(base_name(r), r.address.as_str());
         self.named.insert(r.address.clone(), name.clone());
         self.security.push(Decl {
             name,
@@ -357,7 +368,7 @@ impl<'a> Pass<'a> {
         label: String,
         fields: Vec<Field>,
     ) -> DeclName {
-        let name = self.names.claim(base);
+        let name = self.names.claim(base, &label);
         self.security.push(Decl {
             name: name.clone(),
             ty,
@@ -370,7 +381,7 @@ impl<'a> Pass<'a> {
 
     /// Declares what the resource `r` writes after the security: a queue, a topic or a function.
     pub(super) fn declare_channel(&mut self, r: &Resource, ty: Ty, fields: Vec<Field>) -> DeclName {
-        let name = self.names.claim(base_name(r));
+        let name = self.names.claim(base_name(r), r.address.as_str());
         self.named.insert(r.address.clone(), name.clone());
         self.channels.push(Decl {
             name: name.clone(),
@@ -392,7 +403,7 @@ impl<'a> Pass<'a> {
         label: String,
         fields: Vec<Field>,
     ) -> DeclName {
-        let name = self.names.claim(base);
+        let name = self.names.claim(base, &label);
         self.declare_channel_named(identity, name.clone(), ty, label, fields);
         name
     }
@@ -630,7 +641,7 @@ impl<'a> Pass<'a> {
         label: String,
         fields: Vec<Field>,
     ) -> DeclName {
-        let name = self.names.claim(base);
+        let name = self.names.claim(base, &label);
         self.decls.push(Decl {
             name: name.clone(),
             ty,
@@ -704,26 +715,29 @@ impl<'a> Pass<'a> {
                     listed.join(", ")
                 ));
             }
-            let name = self.names.claim(format!("{}Entry", decl.name.as_str()));
+            let label = format!("{address} (entry)");
+            let name = self
+                .names
+                .claim(format!("{}Entry", decl.name.as_str()), &label);
             self.decls.push(decl);
             self.decls.push(Decl {
                 name,
                 ty: Ty::Role,
-                label: format!("{address} (entry)"),
+                label,
                 identity: Identity::Entry(address),
                 fields: vec![Field::Needs(1)],
             });
         }
     }
 
-    /// Claims a name for a declaration that is made later.
-    pub(super) fn claim(&mut self, base: String) -> DeclName {
-        self.names.claim(base)
+    /// Claims a name for a declaration labelled `label` that is made later.
+    pub(super) fn claim(&mut self, base: String, label: &str) -> DeclName {
+        self.names.claim(base, label)
     }
 
     /// Declares what the resource `r` writes and returns the name of the declaration.
     pub fn declare(&mut self, r: &Resource, ty: Ty, fields: Vec<Field>) -> DeclName {
-        let name = self.names.claim(base_name(r));
+        let name = self.names.claim(base_name(r), r.address.as_str());
         self.named.insert(r.address.clone(), name.clone());
         self.decls.push(Decl {
             name: name.clone(),
@@ -743,7 +757,7 @@ impl<'a> Pass<'a> {
         label: String,
         fields: Vec<Field>,
     ) {
-        let name = self.names.claim(base);
+        let name = self.names.claim(base, &label);
         self.decls.push(Decl {
             name,
             ty: Ty::Network,
@@ -763,11 +777,14 @@ impl<'a> Pass<'a> {
         ty: Ty,
         fields: Vec<Field>,
     ) {
-        let name = self.names.claim(format!("{}{suffix}", whole.as_str()));
+        let label = format!("{} ({})", r.address, suffix.to_lowercase());
+        let name = self
+            .names
+            .claim(format!("{}{suffix}", whole.as_str()), &label);
         self.decls.push(Decl {
             name,
             ty,
-            label: format!("{} ({})", r.address, suffix.to_lowercase()),
+            label,
             identity: Identity::Part(suffix.to_lowercase()),
             fields,
         });
@@ -784,7 +801,7 @@ impl<'a> Pass<'a> {
         let mut head = Vec::new();
         for region in &self.regions {
             head.push(Decl {
-                name: self.names.claim(camel(region)),
+                name: self.names.claim(camel(region), region),
                 ty: Ty::Region,
                 label: region.clone(),
                 identity: Identity::Place(Place::Region(region.clone())),
@@ -793,7 +810,7 @@ impl<'a> Pass<'a> {
         }
         for (zone, region) in &self.zones {
             head.push(Decl {
-                name: self.names.claim(camel(zone)),
+                name: self.names.claim(camel(zone), zone),
                 ty: Ty::Zone,
                 label: zone.clone(),
                 identity: Identity::Place(Place::Zone(zone.clone())),
@@ -802,7 +819,9 @@ impl<'a> Pass<'a> {
         }
         for location in &self.locations {
             head.push(Decl {
-                name: self.names.claim(camel(&format!("dx location {location}"))),
+                name: self
+                    .names
+                    .claim(camel(&format!("dx location {location}")), location),
                 ty: Ty::Domain,
                 label: location.clone(),
                 identity: Identity::Place(Place::Location(location.clone())),
@@ -821,9 +840,9 @@ impl<'a> Pass<'a> {
                 })
                 .collect();
             head.push(Decl {
-                name: self.names.claim("Internet".to_string()),
+                name: self.names.claim("Internet".to_string(), INTERNET_LABEL),
                 ty: Ty::Network,
-                label: "インターネット".to_string(),
+                label: INTERNET_LABEL.to_string(),
                 identity: Identity::Internet,
                 fields: if entries.is_empty() {
                     Vec::new()
@@ -925,10 +944,11 @@ fn base_name(r: &Resource) -> String {
 /// built-in type or of a preset.
 struct Names {
     taken: BTreeSet<String>,
+    previous: Previous,
 }
 
 impl Names {
-    fn new() -> Self {
+    fn new(previous: Previous) -> Self {
         let builtins = [
             "Domain",
             "Region",
@@ -945,6 +965,7 @@ impl Names {
         ];
         let mut names = Names {
             taken: builtins.into_iter().map(String::from).collect(),
+            previous,
         };
         names.reserve("aws");
         names
@@ -960,21 +981,88 @@ impl Names {
         );
     }
 
-    /// `base`, or `base` with the first number from 2 that makes it new. A name an identifier
-    /// cannot start with gets an underscore in front.
-    fn claim(&mut self, base: String) -> DeclName {
+    /// The name of the declaration labelled `label`: the one the previous file gave it, unless
+    /// that is taken; else `base`, or `base` with the first number from 2 that makes it new, and
+    /// never a name of the previous file. A name an identifier cannot start with gets an
+    /// underscore in front.
+    fn claim(&mut self, base: String, label: &str) -> DeclName {
+        if let Some(name) = self.previous.by_label.get(&escape(label)) {
+            if self.taken.insert(name.clone()) {
+                return DeclName(name.clone());
+            }
+        }
         let base = match base.chars().next() {
             Some(c) if c.is_ascii_alphabetic() || c == '_' => base,
             _ => format!("_{base}"),
         };
         let mut name = base.clone();
         let mut n = 2;
-        while !self.taken.insert(name.clone()) {
+        while self.previous.names.contains(&name) || !self.taken.insert(name.clone()) {
             name = format!("{base}{n}");
             n += 1;
         }
         DeclName(name)
     }
+}
+
+/// The names of a file `import terraform` wrote before, so that a declaration keeps its name
+/// when the state changes and a name a hand-written `override` uses never passes to another
+/// resource (docs/terraform-flow.md).
+#[derive(Default)]
+pub struct Previous {
+    /// The name of each label, as the file writes the label, escaped. A label two declarations
+    /// share gives neither its name.
+    by_label: BTreeMap<String, String>,
+    /// Every name the file declares, which no new declaration takes.
+    names: BTreeSet<String>,
+}
+
+impl Previous {
+    /// Reads the declarations `render` writes, one a line: `const Name: Type = { label: "...", ...`.
+    pub fn read(text: &str) -> Self {
+        let mut previous = Previous::default();
+        let mut shared = BTreeSet::new();
+        for line in text.lines() {
+            let Some(rest) = line.strip_prefix("const ") else {
+                continue;
+            };
+            let Some((name, rest)) = rest.split_once(':') else {
+                continue;
+            };
+            previous.names.insert(name.to_string());
+            let Some(label) = rest
+                .split_once(" = { label: \"")
+                .and_then(|(_, rest)| escaped_text(rest))
+            else {
+                continue;
+            };
+            if previous
+                .by_label
+                .insert(label.to_string(), name.to_string())
+                .is_some()
+            {
+                shared.insert(label.to_string());
+            }
+        }
+        for label in shared {
+            previous.by_label.remove(&label);
+        }
+        previous
+    }
+}
+
+/// The text before the first quote no backslash escapes.
+fn escaped_text(text: &str) -> Option<&str> {
+    let mut escaped = false;
+    for (i, c) in text.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => return Some(&text[..i]),
+            _ => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -990,22 +1078,67 @@ mod tests {
 
     #[test]
     fn a_name_that_is_taken_gets_the_next_number() {
-        let mut names = Names::new();
-        assert_eq!(names.claim("SubnetA".into()).as_str(), "SubnetA");
-        assert_eq!(names.claim("SubnetA".into()).as_str(), "SubnetA2");
-        assert_eq!(names.claim("SubnetA".into()).as_str(), "SubnetA3");
+        let mut names = Names::new(Previous::default());
+        assert_eq!(names.claim("SubnetA".into(), "SubnetA").as_str(), "SubnetA");
+        assert_eq!(
+            names.claim("SubnetA".into(), "SubnetA").as_str(),
+            "SubnetA2"
+        );
+        assert_eq!(
+            names.claim("SubnetA".into(), "SubnetA").as_str(),
+            "SubnetA3"
+        );
     }
 
     #[test]
     fn the_name_of_a_type_is_taken_before_any_declaration() {
-        let mut names = Names::new();
-        assert_eq!(names.claim("Vpc".into()).as_str(), "Vpc2");
-        assert_eq!(names.claim("Network".into()).as_str(), "Network2");
+        let mut names = Names::new(Previous::default());
+        assert_eq!(names.claim("Vpc".into(), "Vpc").as_str(), "Vpc2");
+        assert_eq!(
+            names.claim("Network".into(), "Network").as_str(),
+            "Network2"
+        );
+    }
+
+    #[test]
+    fn a_label_the_previous_file_has_keeps_its_name_and_no_other_takes_one() {
+        let previous = Previous::read(
+            "// generated by infracle import terraform from s.json\n\
+             const AppInstanceWeb: Ec2Instance = { label: \"module.app[\\\"b\\\"].aws_instance.web\", in: Z }\n\
+             const Gone: Ec2Instance = { label: \"aws_instance.gone\" }\n",
+        );
+        let mut names = Names::new(previous);
+        let a = "module.app[\"a\"].aws_instance.web";
+        let b = "module.app[\"b\"].aws_instance.web";
+        assert_eq!(
+            names.claim("AppInstanceWeb".into(), a).as_str(),
+            "AppInstanceWeb2"
+        );
+        assert_eq!(
+            names.claim("AppInstanceWeb".into(), b).as_str(),
+            "AppInstanceWeb"
+        );
+        assert_eq!(
+            names.claim("Gone".into(), "aws_instance.other").as_str(),
+            "Gone2"
+        );
+    }
+
+    #[test]
+    fn a_label_two_declarations_of_the_previous_file_share_keeps_no_name() {
+        let previous =
+            Previous::read("const A: Role = { label: \"x\" }\nconst B: Role = { label: \"x\" }\n");
+        let mut names = Names::new(previous);
+        assert_eq!(names.claim("C".into(), "x").as_str(), "C");
+        assert_eq!(names.claim("A".into(), "y").as_str(), "A2");
     }
 
     #[test]
     fn a_name_that_cannot_start_an_identifier_gets_an_underscore() {
-        let mut names = Names::new();
-        assert_eq!(names.claim("9netVpcMain".into()).as_str(), "_9netVpcMain");
+        let mut names = Names::new(Previous::default());
+        assert_eq!(
+            names.claim("9netVpcMain".into(), "9netVpcMain").as_str(),
+            "_9netVpcMain"
+        );
     }
 }
