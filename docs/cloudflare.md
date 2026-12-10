@@ -135,6 +135,25 @@ The pools in use are those of `default_pools` and `fallback_pool` whose `enabled
 - If the load balancer's `enabled` is false, no role is created, and a `// note:` records it. The documentation says "disabling your load balancer prevents traffic from going to any associated endpoint or fallback pools".
 - `region_pools`, `pop_pools` and `country_pools` are not counted, since they affect only some users. If any is non-empty, a `// note:` records it.
 
+### Load balancer rules
+
+The basis is Cloudflare's documentation (fetched on 2026-12-10, audit C3): the [Load Balancing rules](https://developers.cloudflare.com/load-balancing/additional-options/load-balancing-rules/) pages and the `rules` field of the [load balancer API](https://developers.cloudflare.com/api/resources/load_balancers/methods/create/).
+
+- "An empty condition is always true."
+- A disabled rule "will no longer be evaluated by this load balancer."
+- `fixed_response` is used "to directly respond to the eyeball instead of routing to a pool. If a fixed_response is supplied the rule will be marked as terminates."
+- `terminates`: "Stop processing Load Balancing rules and apply the current load balancing logic to the request." Rules run by `priority`, lower first.
+
+The generator reads the enabled rules in the order of `priority`:
+
+| Rule | Reading |
+|---|---|
+| `condition` is not empty | It applies to some requests only, so it is not counted. A `// note:` records it. The expression is not read, `true` included: the documentation does not say which expressions match every request |
+| Empty `condition`, `fixed_response` | Every request gets the fixed response and no origin, so no role is created, as for a disabled load balancer. A `// note:` records it |
+| Empty `condition`, `overrides` with `default_pools` or `fallback_pool` | Those pools take the place of the load balancer's for every request, and the members come from them. A `// note:` records it. A second such rule is not counted, because the documentation does not say how the overrides of two rules combine |
+
+A rule with `terminates` ends the reading. The `region_pools`, `pop_pools` and `country_pools` of an override are not counted, as above.
+
 ### Proxied records
 
 - **Records with the same hostname become one role.** The documentation says several A/AAAA records can sit on one hostname as a simple way to spread load ("You can have more than one A/AAAA record per hostname, which is a way some domains do simple load balancing"). It does not say traffic is steered by health, so `needs` is the number of members. Any one going down is assumed to fail some requests. The role's `terraform` is the address of the first record of that hostname. The other records are noted in `// note:`.

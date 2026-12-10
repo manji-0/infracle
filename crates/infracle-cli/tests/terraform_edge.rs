@@ -1020,3 +1020,84 @@ fn region_pools_are_not_counted_and_are_noted() {
     };
     assert_eq!(decls(&out), decls(&before));
 }
+
+// ---- rules of a load balancer (audit C3) --------------------------------------------------------
+
+/// The pool of the edge state that holds the AWS origin.
+const AWS_POOL: &str = "00000000000000000000000000000105";
+
+fn with_rule(rule: Value) -> String {
+    let mut state = edge_state();
+    edit_values(&mut state, "cloudflare_load_balancer.www", |v| {
+        v["rules"] = json!([rule])
+    });
+    import_of(&state)
+}
+
+fn role_line(text: &str) -> Option<&str> {
+    text.lines()
+        .find(|l| l.starts_with("const CfLoadBalancerWww: Role"))
+}
+
+/// The members of the load balancer's role: the declarations that fulfil it.
+fn members(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|l| {
+            l.split("fulfils: [")
+                .nth(1)
+                .and_then(|rest| rest.split(']').next())
+                .is_some_and(|roles| roles.split(", ").any(|r| r == "CfLoadBalancerWww"))
+        })
+        .filter_map(|l| l.strip_prefix("const ")?.split(':').next())
+        .collect()
+}
+
+#[test]
+fn a_rule_for_every_request_that_overrides_the_pools_makes_the_members() {
+    let base = import_of(&edge_state());
+    assert!(members(&base).len() > 1, "{base}");
+    let text = with_rule(
+        json!({"name": "only-aws", "condition": "", "disabled": false,
+        "priority": 0, "terminates": false, "fixed_response": null,
+        "overrides": {"default_pools": [AWS_POOL], "fallback_pool": AWS_POOL}}),
+    );
+    assert_eq!(
+        members(&text),
+        ["CfOriginShopAlb123ApNortheast1ElbAmazonawsCom"],
+        "{text}"
+    );
+    assert!(text.contains("rule only-aws overrides the pools of every request"));
+}
+
+#[test]
+fn a_rule_that_answers_every_request_itself_leaves_no_role() {
+    let text = with_rule(json!({"name": "maint", "condition": "", "disabled": false,
+        "priority": 0, "terminates": true, "overrides": null,
+        "fixed_response": {"status_code": 503, "message_body": "maintenance"}}));
+    assert!(role_line(&text).is_none(), "{text}");
+    assert!(text.contains("rule maint answers every request with a fixed response"));
+    // As for a disabled load balancer, the sample's role is then a kind drift.
+    let mut state = edge_state();
+    edit_values(&mut state, "cloudflare_load_balancer.www", |v| {
+        v["rules"] = json!([{"name": "maint", "condition": "",
+            "fixed_response": {"status_code": 503}}])
+    });
+    let line = one_finding(&drift_edge(&state), "DriftKind", "CfLoadBalancerWww");
+    assert!(line.contains("no rule answers every request"), "{line}");
+}
+
+#[test]
+fn a_rule_with_a_condition_or_disabled_is_noted_or_ignored_and_changes_nothing() {
+    let base = import_of(&edge_state());
+    let fixed = json!({"status_code": 503});
+    let conditional = with_rule(json!({"name": "some", "condition": "http.host eq \"a\"",
+        "fixed_response": fixed}));
+    assert_eq!(members(&conditional), members(&base));
+    assert!(conditional.contains("rule some applies only to the requests that match"));
+    let disabled = with_rule(json!({"name": "off", "condition": "", "disabled": true,
+        "fixed_response": fixed}));
+    assert_eq!(
+        disabled.lines().skip(1).collect::<Vec<_>>(),
+        base.lines().skip(1).collect::<Vec<_>>()
+    );
+}

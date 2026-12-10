@@ -1254,7 +1254,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
                      is the first of its host name, and no load balancer has the name",
                 ),
                 Some("cloudflare_load_balancer") => {
-                    Some("a load balancer is a role when it is enabled")
+                    Some("a load balancer is a role when it is enabled and no rule answers every request with a fixed response")
                 }
                 _ => None,
             };

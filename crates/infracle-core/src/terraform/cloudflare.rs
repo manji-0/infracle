@@ -5,7 +5,7 @@
 
 use super::build::{camel, BuildError, Pass};
 use super::skeleton::{Decl, DeclName, Field, Fulfil, Identity, Origin, Preset, Target, Ty};
-use super::state::Resource;
+use super::state::{Attrs, Resource};
 
 const ZONE: &str = "cloudflare_zone";
 const POOL: &str = "cloudflare_load_balancer_pool";
@@ -165,13 +165,15 @@ pub(super) fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildE
             ));
         }
     }
-    let defaults: Vec<&Resource> = r
-        .attrs
-        .texts("default_pools")
+    let (default_ids, fallback_id) = match rules(r, p) {
+        Some(pools) => pools,
+        None => return Ok(()),
+    };
+    let defaults: Vec<&Resource> = default_ids
         .into_iter()
         .filter_map(|id| p.resolve_id(r, "default_pools", id, POOL))
         .collect();
-    let fallback = p.resolve(r, "fallback_pool", POOL);
+    let fallback = fallback_id.and_then(|id| p.resolve_id(r, "fallback_pool", id, POOL));
     let mut used: Vec<&Resource> = Vec::new();
     for pool in defaults.into_iter().chain(fallback) {
         if pool.attrs.flag("enabled") != Some(false)
@@ -254,6 +256,84 @@ pub(super) fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildE
     fields.push(Field::Origins(members));
     p.declare(r, Ty::Role, fields);
     Ok(())
+}
+
+/// The pool ids every request of the load balancer `r` is steered by, `default_pools` and
+/// `fallback_pool`, after its rules (docs/cloudflare.md, Load balancer rules); `None` when a rule
+/// answers every request itself, and then the load balancer makes no role. Enabled rules apply in
+/// the order of `priority`. A rule with an empty `condition` applies to every request: a
+/// `fixed_response` answers it without a pool, and `overrides` of the pools replace the load
+/// balancer's. Any other rule applies to some requests only and is not counted, with a note.
+fn rules<'r>(r: &'r Resource, p: &mut Pass<'_>) -> Option<(Vec<&'r str>, Option<&'r str>)> {
+    let mut defaults = r.attrs.texts("default_pools");
+    let mut fallback = r.attrs.text("fallback_pool");
+    let mut rules: Vec<&Attrs> = r
+        .attrs
+        .blocks("rules")
+        .into_iter()
+        .filter(|rule| rule.flag("disabled") != Some(true))
+        .collect();
+    rules.sort_by_key(|rule| rule.int("priority").unwrap_or(0));
+    let mut overridden = false;
+    for rule in rules {
+        let name = rule.text("name").unwrap_or("(no name)");
+        if let Some(condition) = rule.text("condition") {
+            p.note(format!(
+                "{}: rule {name} applies only to the requests that match `{condition}`, so it is \
+                 not counted",
+                r.address
+            ));
+            continue;
+        }
+        if rule.is_set("fixed_response") {
+            p.note(format!(
+                "{}: rule {name} answers every request with a fixed response, so the load \
+                 balancer sends to no origin; no role",
+                r.address
+            ));
+            return None;
+        }
+        let overrides = rule
+            .block("overrides")
+            .or_else(|| rule.blocks("overrides").into_iter().next());
+        if let Some(o) = overrides {
+            let pools = o.texts("default_pools");
+            let pool = o.text("fallback_pool");
+            if !pools.is_empty() || pool.is_some() {
+                if overridden {
+                    p.note(format!(
+                        "{}: rule {name} overrides the pools again, and how two rules combine \
+                         is not known; only the first is counted",
+                        r.address
+                    ));
+                } else {
+                    p.note(format!(
+                        "{}: rule {name} overrides the pools of every request; its pools are \
+                         counted",
+                        r.address
+                    ));
+                    if !pools.is_empty() {
+                        defaults = pools;
+                    }
+                    fallback = pool.or(fallback);
+                    overridden = true;
+                }
+            }
+            for attr in ["region_pools", "pop_pools", "country_pools"] {
+                if o.block(attr).is_some_and(|b| !b.is_empty()) {
+                    p.note(format!(
+                        "{}: rule {name}'s {attr} steer some clients only, so they are not \
+                         counted",
+                        r.address
+                    ));
+                }
+            }
+        }
+        if rule.flag("terminates") == Some(true) {
+            break;
+        }
+    }
+    Some((defaults, fallback))
 }
 
 /// Whether Cloudflare proxies the record to an origin.
