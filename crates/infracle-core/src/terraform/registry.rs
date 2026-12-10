@@ -471,15 +471,32 @@ fn target_groups_of(instance: &Resource, p: &Pass<'_>) -> Vec<Fulfil> {
         .collect()
 }
 
-/// A load balancer attaches to every subnet it has a node in. No preset fits: `ElbSingleAz` is
-/// bound to one zone.
+/// A load balancer attaches to every subnet it has a node in. It is in its region, or in its one
+/// zone when every subnet is in that zone: a Network Load Balancer may have one, and its node
+/// goes down with the zone (audit C5). No preset fits: `ElbSingleAz` is bound to one zone.
 fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
-    let region = p.region(r)?;
-    let attaches = r
-        .attrs
-        .texts("subnets")
-        .into_iter()
+    let ids = r.attrs.texts("subnets");
+    let subnets: Vec<&Resource> = ids
+        .iter()
         .filter_map(|id| p.resolve_id(r, "subnets", id, "aws_subnet"))
+        .collect();
+    let zones: BTreeSet<&str> = subnets
+        .iter()
+        .filter_map(|s| s.attrs.text("availability_zone"))
+        .collect();
+    let place = match zones.iter().next() {
+        Some(zone) if zones.len() == 1 && subnets.len() == ids.len() => {
+            let zone = p.zone(r, zone)?;
+            p.note(format!(
+                "{}: every subnet of the load balancer is in one zone, so it is in that zone",
+                r.address
+            ));
+            zone
+        }
+        _ => p.region(r)?,
+    };
+    let attaches = subnets
+        .iter()
         .map(|s| Target::Resource(s.address.clone()))
         .collect();
     p.declare(
@@ -487,7 +504,7 @@ fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         Ty::Component,
         vec![
             Field::Type("lb"),
-            Field::In(vec![region]),
+            Field::In(vec![place]),
             Field::Attaches(attaches),
         ],
     );

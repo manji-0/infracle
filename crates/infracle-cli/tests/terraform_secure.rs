@@ -1380,3 +1380,49 @@ fn a_stopped_instance_fulfils_none_of_its_target_groups() {
         "{found}"
     );
 }
+
+/// A Network Load Balancer whose subnets are all in one zone is in that zone, so losing the
+/// zone stops it; with subnets in two zones it is in the region (audit C5).
+#[test]
+fn a_load_balancer_in_one_zone_is_in_that_zone() {
+    let line = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("const LbNlb:"))
+            .unwrap()
+            .to_string()
+    };
+    assert!(line(&import_of(&secure_state())).contains("in: ApNortheast1,"));
+    let mut state = secure_state();
+    edit_values(&mut state, "aws_lb.nlb", |v| {
+        v["subnets"] = json!(["subnet-public-a"])
+    });
+    let text = import_of(&state);
+    assert!(
+        line(&text).contains("in: ApNortheast1a,"),
+        "{}",
+        line(&text)
+    );
+    assert!(text.contains("aws_lb.nlb: every subnet of the load balancer is in one zone"));
+    let found = one_finding(
+        &drift_with(&sample(SAMPLE), &state),
+        "DriftMismatch",
+        "LbNlb",
+    );
+    assert!(
+        found.contains("in: model [`ap-northeast-1`], state [`ap-northeast-1a`]"),
+        "{found}"
+    );
+    // The service behind it no longer survives the loss of 1a.
+    let (_dir, path) = variant(
+        &state,
+        "const Batch: Service = { label: \"batch\", requires: [LbNlbEntry] }\n\
+         const LoseA: Scenario = { label: \"1a\", fails: [ApNortheast1a] }\n\
+         survives(Batch, LoseA)\n",
+    );
+    let run = infracle(&["verify", &path]);
+    assert!(
+        run.stdout.contains("survives(Batch, LoseA): unmet"),
+        "{}",
+        run.stdout
+    );
+}
