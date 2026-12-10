@@ -209,6 +209,13 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
         return Ok(());
     }
     p.choose_among(r, Preset::ELASTICACHE);
+    if let Some(global) = r.attrs.text("global_replication_group_id") {
+        p.note(format!(
+            "{}: global_replication_group_id {global}: the global datastore's other regions are \
+             not modeled; the group is declared as its own region's",
+            r.address
+        ));
+    }
     let nodes = r
         .attrs
         .int("num_cache_clusters")

@@ -290,6 +290,26 @@ fn a_global_or_cross_region_aurora_cluster_is_its_own_region_with_a_note() {
 }
 
 #[test]
+fn an_elasticache_group_of_a_global_datastore_is_its_own_region_with_a_note() {
+    let mut s = state(AWS);
+    let before = Generated::new(AWS_SAMPLE, &state(AWS));
+    set(
+        &mut s,
+        CACHE,
+        "global_replication_group_id",
+        json!("ldgnf-orders-global"),
+    );
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert_eq!(
+        g.decl("ElasticacheReplicationGroupMain"),
+        before.decl("ElasticacheReplicationGroupMain")
+    );
+    assert!(g.text.contains(
+        "// note: aws_elasticache_replication_group.main: global_replication_group_id ldgnf-orders-global: the global datastore's other regions are not modeled"
+    ));
+}
+
+#[test]
 fn drift_reports_a_removed_reader_on_its_member_and_the_cluster_type() {
     let mut s = state(AWS);
     remove(&mut s, READER);
