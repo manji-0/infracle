@@ -68,7 +68,7 @@ For each node, the earliest time `T` at which it is up again is found by followi
 
 <!-- constrained-by ./rpo.md#stopping-versus-losing -->
 
-When `destroys` loses data, repair alone does not bring the role back, because the repaired member has no data. For a role with `replication`, decide in the order below. The members of role `R` that hold data are the same as in [rpo.md](./rpo.md#computing-the-loss): with `replication: "none"`, only the primary; otherwise, all members. A `"none"` standby of a failover role takes over the primary's one copy, as a cluster on shared storage does: it serves while that copy survives, and the primary's repair and loss read as the copy's.
+When `destroys` loses data, repair alone does not bring the role back, because the repaired member has no data. For a role with `replication`, decide in the order below. The members of role `R` that hold data are the same as in [rpo.md](./rpo.md#computing-the-loss): with `replication: "none"`, only the primary; otherwise, all members.
 
 | Condition | Member `T` |
 |---|---|
