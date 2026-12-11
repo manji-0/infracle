@@ -252,8 +252,7 @@ impl<'a> Solver<'a> {
                     let quorum = m.quorum(r);
                     let destroyed = self.restore.map(|rs| rs.destroyed);
                     // A ring is the same while the units that kept their data are enough to
-                    // serve; with fewer it has lost writes and serves without them once its
-                    // members are back (docs/replicas.md).
+                    // serve; with fewer every unit counts again (docs/replicas.md).
                     let kept = |unit: &&Vec<ComponentId>| {
                         destroyed.is_none_or(|d| !unit.iter().any(|c| d.contains(c)))
                     };
