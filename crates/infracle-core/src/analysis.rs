@@ -849,11 +849,10 @@ impl<'m> Analysis<'m> {
                 .expect("figures were checked above")
         };
         let mut structure = Ratio::zero();
+        let importances = bdd.importances(root, &p);
         for &e in &support {
             self.stop.check()?;
-            let fixed =
-                |v: Ratio| bdd.probability(root, &|x| if x == e { v.clone() } else { p(x) });
-            let importance = fixed(Ratio::one()) - fixed(Ratio::zero());
+            let importance = importances.get(&e).cloned().unwrap_or_else(Ratio::zero);
             let f = self.model.basic_figures(c.event_node(e));
             let (up, down) = (f.mtbf_hours.unwrap(), f.mttr_hours.unwrap());
             // A failure repaired at once stops nothing for any time: no outage (audit P3).
@@ -926,6 +925,31 @@ impl<'m> Analysis<'m> {
             .collect())
     }
 
+    /// The first of the minimal cut sets [`Self::cut_sets`] lists, of any size, found without
+    /// listing them: near the middle of a large k-of-n there are millions of one size.
+    fn first_cut(
+        &self,
+        node: Node,
+        mode: Mode,
+        only: &dyn Fn(Basic) -> bool,
+    ) -> Result<Option<Vec<Basic>>, NotDecided> {
+        let (bdd, root) = self.function(node, mode)?;
+        let c = &self.circuit;
+        let events = c.support(c.root(node), mode);
+        let candidates: Vec<Basic> = self
+            .sorted_by_name(c, &events)
+            .into_iter()
+            .filter(|&b| only(b))
+            .collect();
+        let position: HashMap<EventId, usize> = candidates
+            .iter()
+            .enumerate()
+            .map(|(i, &b)| (c.event_of(b).expect("support events exist"), i))
+            .collect();
+        let first = bdd.first_false_set(root, &|e| position.get(&e).copied(), candidates.len());
+        Ok(first.map(|set| set.into_iter().map(|i| candidates[i]).collect()))
+    }
+
     /// Minimal cut sets up to `bounds.max_cut`. A set of size 1 is a single point of failure.
     pub fn cuts(&self, s: ServiceId) -> Result<CutSets, NotDecided> {
         self.cut_sets(Node::Service(s), Mode::Core, self.bounds.max_cut, &|_| true)
@@ -992,6 +1016,7 @@ impl<'m> Analysis<'m> {
             }
         }
         let absorbed = self.absorbed(Node::Service(s), Mode::Core);
+        let importances = bdd.importances(root, &p);
         let mut rows: Vec<ImportanceRow> = Vec::new();
         let mut seen: BTreeSet<Basic> = BTreeSet::new();
         for e in c.support(c.root(Node::Service(s)), Mode::Core) {
@@ -1000,11 +1025,12 @@ impl<'m> Analysis<'m> {
                 continue;
             }
             seen.insert(b);
-            let fixed =
-                |v: Ratio| bdd.probability(root, &|x| if x == e { v.clone() } else { p(x) });
-            let (up, down) = (fixed(Ratio::one()), fixed(Ratio::zero()));
+            // `A = p_e * up + (1 - p_e) * down`, so `down = A - p_e * I` and `up = down + I`.
+            let birnbaum = importances.get(&e).cloned().unwrap_or_else(Ratio::zero);
+            let down = a - p(e) * &birnbaum;
+            let up = &down + &birnbaum;
             let importance = Importance {
-                birnbaum: &up - &down,
+                birnbaum,
                 gain: &up - a,
                 up,
                 down,
@@ -1179,13 +1205,11 @@ impl<'m> Analysis<'m> {
                         loss: None,
                     };
                 }
-                let verdict = match self.cut_sets(subject.node(), mode, *n as usize, &in_level) {
-                    Ok(cuts) => match cuts.into_iter().next() {
-                        None => Verdict::Met,
-                        Some(cut) => Verdict::Unmet {
-                            counterexample: Counterexample::CutSet(cut),
-                        },
+                let verdict = match self.first_cut(subject.node(), mode, &in_level) {
+                    Ok(Some(cut)) if cut.len() <= *n as usize => Verdict::Unmet {
+                        counterexample: Counterexample::CutSet(cut),
                     },
+                    Ok(_) => Verdict::Met,
                     Err(reason) => Verdict::NotDecided { reason },
                 };
                 AssertionReport {

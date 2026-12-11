@@ -178,6 +178,10 @@ impl Bdd {
     /// At least `k` of `members` are true. Members share events, so this is built from
     /// BDD operations, never from member probabilities.
     pub fn at_least(&mut self, k: usize, members: &[Ref]) -> Built {
+        // More than there are members is never met; the table would be `k` long (audit X2).
+        if k > members.len() {
+            return Ok(FALSE);
+        }
         let mut at = vec![FALSE; k + 1];
         at[0] = TRUE;
         for &m in members {
@@ -290,6 +294,84 @@ impl Bdd {
         Rc::unwrap_or_clone(family)
     }
 
+    /// The first of [`Bdd::minimal_false_sets`] in the order of size and then of positions,
+    /// with no bound on the size, or `None` when no failure of candidates makes the function
+    /// false. A set of the fewest candidates is minimal, so it is the smallest such set whose
+    /// positions come first: each position in turn is the lowest that still leaves a set of
+    /// that size, the ones below it held up. A check is one pass over the diagram, where the
+    /// sets of a size can be too many to list (audit X2).
+    pub fn first_false_set(
+        &self,
+        root: Ref,
+        position: &dyn Fn(EventId) -> Option<usize>,
+        candidates: usize,
+    ) -> Option<Vec<usize>> {
+        // Per candidate: `None` free, `Some(true)` down, `Some(false)` up.
+        let mut held: Vec<Option<bool>> = vec![None; candidates];
+        let size = self.fewest_down(root, position, &held)?;
+        let mut chosen = Vec::with_capacity(size);
+        let mut from = 0;
+        while chosen.len() < size {
+            let next = (from..candidates).find(|&j| {
+                let mut trial = held.clone();
+                trial[from..j].fill(Some(false));
+                trial[j] = Some(true);
+                self.fewest_down(root, position, &trial) == Some(size)
+            })?;
+            held[from..next].fill(Some(false));
+            held[next] = Some(true);
+            chosen.push(next);
+            from = next + 1;
+        }
+        Some(chosen)
+    }
+
+    /// The fewest candidates down, those `held` down included, that make the function false
+    /// with the rest as `held` says and every other event up.
+    fn fewest_down(
+        &self,
+        root: Ref,
+        position: &dyn Fn(EventId) -> Option<usize>,
+        held: &[Option<bool>],
+    ) -> Option<usize> {
+        fn go(
+            bdd: &Bdd,
+            r: Ref,
+            state: &dyn Fn(EventId) -> Option<bool>,
+            memo: &mut HashMap<Ref, Option<usize>>,
+        ) -> Option<usize> {
+            if r == FALSE {
+                return Some(0);
+            }
+            if r == TRUE {
+                return None;
+            }
+            if let Some(&known) = memo.get(&r) {
+                return known;
+            }
+            let n = bdd.node(r);
+            let fewest = match state(EventId(n.var)) {
+                Some(false) => go(bdd, n.hi, state, memo),
+                Some(true) => go(bdd, n.lo, state, memo),
+                None => {
+                    let up = go(bdd, n.hi, state, memo);
+                    let down = go(bdd, n.lo, state, memo).map(|d| d + 1);
+                    up.into_iter().chain(down).min()
+                }
+            };
+            memo.insert(r, fewest);
+            fewest
+        }
+        // An event that is no candidate is held up; one held down counts once, on the path or
+        // not.
+        let state = |e: EventId| match position(e) {
+            None => Some(false),
+            Some(i) => held[i],
+        };
+        let down = held.iter().filter(|h| **h == Some(true)).count();
+        go(self, root, &state, &mut HashMap::new()).map(|d| d + down)
+    }
+
     fn false_sets(
         &self,
         r: Ref,
@@ -355,6 +437,48 @@ impl Bdd {
         self.prob(root, p_up, &mut memo)
     }
 
+    /// The Birnbaum importance of every variable the function at `root` depends on: its
+    /// probability with the variable up, less that with it down. A variable it does not depend
+    /// on is absent (importance 0). The same ratios as fixing each variable in turn and calling
+    /// [`Bdd::probability`] twice, in two passes instead of two per variable: one up the
+    /// diagram for the probability under each node, one down it for the probability of
+    /// reaching each node; `I(x)` sums, over the nodes of `x`, the chance of reaching the node
+    /// times the difference between its two branches.
+    pub fn importances(
+        &self,
+        root: Ref,
+        p_up: &dyn Fn(EventId) -> Ratio,
+    ) -> HashMap<EventId, Ratio> {
+        let mut below: HashMap<Ref, Ratio> = HashMap::new();
+        self.prob(root, p_up, &mut below);
+        let value = |r: Ref| match r {
+            TRUE => Ratio::one(),
+            FALSE => Ratio::zero(),
+            r => below[&r].clone(),
+        };
+        // A node is made after both its branches, so a higher index never lies below a lower
+        // one: in descending order, every way into a node is counted before the node is read.
+        let mut order: Vec<Ref> = below.keys().copied().collect();
+        order.sort_by_key(|r| std::cmp::Reverse(r.0));
+        let mut reach: HashMap<Ref, Ratio> = HashMap::from([(root, Ratio::one())]);
+        let mut out: HashMap<EventId, Ratio> = HashMap::new();
+        for r in order {
+            let Some(chance) = reach.remove(&r) else {
+                continue;
+            };
+            let n = self.node(r);
+            let p = p_up(EventId(n.var));
+            *out.entry(EventId(n.var)).or_insert_with(Ratio::zero) +=
+                &chance * (value(n.hi) - value(n.lo));
+            for (next, share) in [(n.hi, &chance * &p), (n.lo, &chance * (Ratio::one() - &p))] {
+                if next != TRUE && next != FALSE {
+                    *reach.entry(next).or_insert_with(Ratio::zero) += share;
+                }
+            }
+        }
+        out
+    }
+
     fn prob(
         &self,
         r: Ref,
@@ -417,6 +541,64 @@ mod tests {
 
     fn var(b: &mut Bdd, i: u32) -> Ref {
         b.var(EventId(i)).unwrap()
+    }
+
+    #[test]
+    fn every_importance_in_one_pass_is_the_difference_of_two_probabilities() {
+        let mut compared = 0;
+        for seed in 0..300 {
+            let (c, n_events) = random_circuit(seed);
+            let mut rng = Rng(seed);
+            let p: Vec<Ratio> = (0..n_events)
+                .map(|_| ratio(rng.between(0, 10) as u64, 10))
+                .collect();
+            for g in gate_ids(&c) {
+                for mode in [Mode::Core, Mode::Full] {
+                    let mut b = Bdd::new(100_000);
+                    let root = b.from_gate(&c, mode, g).unwrap();
+                    let all = b.importances(root, &|e| p[e.0 as usize].clone());
+                    for e in (0..n_events as u32).map(EventId) {
+                        let fixed = |v: Ratio| {
+                            b.probability(root, &|x| {
+                                if x == e {
+                                    v.clone()
+                                } else {
+                                    p[x.0 as usize].clone()
+                                }
+                            })
+                        };
+                        let want = fixed(Ratio::one()) - fixed(Ratio::zero());
+                        let got = all.get(&e).cloned().unwrap_or_else(Ratio::zero);
+                        assert_eq!(got, want, "seed {seed}, gate {g:?}, {mode:?}, event {e:?}");
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        assert!(compared > 1000, "{compared}");
+    }
+
+    #[test]
+    fn the_first_false_set_is_the_first_minimal_false_set_by_size_and_position() {
+        let mut compared = 0;
+        for seed in 0..400 {
+            let (c, n_events) = random_circuit(seed);
+            let mut rng = Rng(seed);
+            for g in gate_ids(&c) {
+                for mode in [Mode::Core, Mode::Full] {
+                    let mut b = Bdd::new(100_000);
+                    let root = b.from_gate(&c, mode, g).unwrap();
+                    let candidates = random_candidates(&mut rng, n_events);
+                    let position = |e: EventId| candidates.iter().position(|&x| x == e);
+                    let mut all = b.minimal_false_sets(root, n_events, &position);
+                    all.sort_by(|x, y| x.len().cmp(&y.len()).then_with(|| x.cmp(y)));
+                    let got = b.first_false_set(root, &position, candidates.len());
+                    assert_eq!(got, all.into_iter().next(), "seed {seed}, {g:?}, {mode:?}");
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared > 1000, "{compared}");
     }
 
     #[test]
