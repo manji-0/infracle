@@ -108,6 +108,9 @@ fn random_model(seed: u64) -> String {
     // Graces on some dependencies, from a stream of their own: every failure here lasts, so a
     // grace reads like hard except where it outlasts a switchover (docs/delayed.md).
     let mut delay = Rng(seed.wrapping_mul(0x9FB2_1C65_1E98_DF25) ^ 0x7A3B_9C1D);
+    // `replication: "none"` on some failover roles, from another stream: only the primary
+    // holds the data, so no standby is promoted (audit D1).
+    let mut data = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x51DE_0D1A);
     let zones = rng.between(2, 4);
     let comps = rng.between(4, 8);
     let nroles = rng.between(2, 4);
@@ -212,6 +215,9 @@ fn random_model(seed: u64) -> String {
                 text += &format!(
                     "const R{r}: Role = {{ label: \"r\", needs: 1, mode: \"failover\", switchover: 1m, fencing: {fencing}"
                 );
+                if data.chance(30) {
+                    text += ", replication: \"none\"";
+                }
             }
             None => text += &format!("const R{r}: Role = {{ label: \"r\", needs: {}", role.needs),
         }
@@ -236,7 +242,7 @@ fn random_model(seed: u64) -> String {
 
 #[test]
 fn recovery_without_repair_is_tolerance_on_random_models() {
-    let (mut met, mut unmet, mut failover_paths, mut graced) = (0, 0, 0, 0);
+    let (mut met, mut unmet, mut failover_paths, mut graced, mut held_by_primary) = (0, 0, 0, 0, 0);
     for seed in 0..400u64 {
         let text = random_model(seed);
         let (model, diags) = load(vec![("m.infra".into(), text.clone())]);
@@ -273,9 +279,14 @@ fn recovery_without_repair_is_tolerance_on_random_models() {
         if model.roles.iter().any(|r| r.failover) {
             failover_paths += 1;
         }
+        held_by_primary += usize::from(text.contains("replication: \"none\""));
         graced += usize::from(GRACES.iter().any(|g| text.contains(&format!(", {g})"))));
     }
     assert!(graced >= 50, "graces in {graced} models");
+    assert!(
+        held_by_primary >= 50,
+        "replication none in {held_by_primary} models"
+    );
     assert!(met >= 150 && unmet >= 150, "met {met}, unmet {unmet}");
     assert!(
         failover_paths >= 250,
@@ -717,10 +728,11 @@ impl Simulation<'_> {
     }
 
     /// Whether member `c` of failover role `r` has the role's data at `t`, so that it can
-    /// serve (docs/rto.md). Without `replication`, always. With `"none"` the members share the
-    /// primary's one copy. With `"sync"` or `"async"`, while some member kept its copy, only
-    /// those that did: one that came back empty has nothing to serve. Once every copy is lost
-    /// or corrupted, a member a restore has refilled.
+    /// serve (docs/rto.md). Without `replication`, always. With `"none"`, while the primary
+    /// kept its one copy, only the primary: a standby holds no data. With `"sync"` or
+    /// `"async"`, while some member kept its copy, only those that did: one that came back
+    /// empty has nothing to serve. Once every copy is lost or corrupted, a member a restore
+    /// has refilled.
     fn holds(&self, r: RoleId, c: ComponentId, t: &Ratio) -> bool {
         let role = self.model.role(r);
         let Some(clause) = &role.replication else {
@@ -728,7 +740,9 @@ impl Simulation<'_> {
         };
         if !self.corrupts.contains(&r) {
             match clause.mode {
-                Replication::None if !self.destroyed(role.primaries[0]) => return true,
+                Replication::None if !self.destroyed(role.primaries[0]) => {
+                    return c == role.primaries[0];
+                }
                 Replication::None => {}
                 _ if role.members.iter().any(|&m| !self.destroyed(m)) => return !self.destroyed(c),
                 _ => {}
@@ -1114,6 +1128,12 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
         seen.through_standby
     );
     assert!(seen.kth >= 100, "k-th {}", seen.kth);
+    eprintln!("held by primary {}", seen.held_by_primary);
+    assert!(
+        seen.held_by_primary >= 20,
+        "held by primary {}",
+        seen.held_by_primary
+    );
     eprintln!(
         "ring {} spread {} data {}",
         seen.ring, seen.spread_ring, seen.data_ring
@@ -1187,6 +1207,8 @@ struct Coverage {
     ring: usize,
     spread_ring: usize,
     data_ring: usize,
+    /// A path through a failover role whose one copy is the primary's (audit D1).
+    held_by_primary: usize,
     /// A repair of a domain below another one.
     within: usize,
     /// Cases where the restore rule changed the time against a run without it.
@@ -1274,6 +1296,15 @@ impl Coverage {
                 .count();
             for s in &r.path.steps {
                 if let Node::Role(role) = s.node {
+                    let role_ = model.role(role);
+                    if role_.failover
+                        && role_
+                            .replication
+                            .as_ref()
+                            .is_some_and(|c| c.mode == Replication::None)
+                    {
+                        self.held_by_primary += 1;
+                    }
                     if let Some(replicas) = &model.role(role).replicas {
                         self.ring += 1;
                         self.spread_ring += usize::from(replicas.spread.is_some());

@@ -7,19 +7,21 @@ computes it, row by row:
 | node | `T` |
 |---|---|
 | domain | max of its own repair and its parents |
-| component | max of its own repair, its domains, its hard requires, and the restore of every lost role it belongs to |
+| component | max of `base` (its own repair, its domains, its hard requires) and, for every lost role it belongs to, the restore onto it |
 | role (k-of-n) | max of the k-th smallest member and its hard requires; `Never` with fewer than k members |
-| role (failover) | max of `min(T(primary), min over standbys (T(s) + switchover))` and its hard requires |
+| role (failover) | max of `min(T(primary), min over standbys (T(s) + switchover))` and its hard requires, over the members that hold the data |
 | service | max of its hard requires; 0 with none |
 | network, link | max of its own repair (if it has an event), its domains and its `partOf` parent |
 | flow | min over paths of the max over the path's elements; `Never` with no path |
 
-The restore of a lost role `r` is `min over usable backups b (T(b) + restore(b))`, worked out with
-`r` active. While `r` is active, a restore of `r` that is reached again is `Never` (the Rust
-`active` set). The structure without restores is acyclic and is written as a list of gates in
+The restore of a lost role `r` onto a member is `min over usable backups b (max(base, T(b)) +
+restore(b))`: it starts once both the member and the backup are up (P32, audit D3). `T(b)` is
+worked out with `r` active. While `r` is active, a restore of `r` that is reached again is
+`Never` (the Rust `active` set). Which members a failover role may promote (those that hold the
+data: audit D1, D2) is fixed by the scenario, so it is part of the structure, not an input. The structure without restores is acyclic and is written as a list of gates in
 topological order (`Net`), as in `Infracle/Circuit.lean`. Restores are the one way back up the
-order; they are an environment `Fin k → Time` that `Model.solve` builds by recursion on the
-number of roles not yet active.
+order; they are an environment `Fin k → List (Time × Time)`, each usable backup's up time and
+restore time, that `Model.solve` builds by recursion on the number of roles not yet active.
 
 Times are natural numbers or `never` (`Time`). The Rust uses exact non-negative rationals; see
 `proofs/lean/README.md` for why `Nat` is enough.
@@ -27,6 +29,8 @@ Times are natural numbers or `never` (`Time`). The Rust uses exact non-negative 
 Main results:
 
 * `Model.time_mono`: `T` is monotone in every repair and restore input.
+* `Example`: the restore onto a member waits for the member (audit D3), and a failover role
+  promotes only members that hold the data (audit D1, D2).
 * `Model.sandwich`, `judge_met_sound`, `judge_unmet_sound`, `judge_waiting_undecided`: `judge`'s
   two runs bound every admissible assignment, so `Met` and `Unmet` are sound.
 * `Model.late_mono`: `judge`'s `Waiting` pivot reads a function monotone in the never-set.
@@ -159,6 +163,33 @@ theorem minList_mono {as bs : List Time} (h : LeList as bs) : minList as ≤ min
   | nil => exact le_refl _
   | cons h _ ih => exact min_mono h ih
 
+/-- The restore options of a role: for each usable backup, when it is up and how long its
+restore takes (`backups_up` and `Restore::time`). -/
+abbrev Opts := List (Time × Time)
+
+/-- Two option lists of the same length, the first pointwise no later in both parts. -/
+inductive LeOpts : Opts → Opts → Prop
+  | nil : LeOpts [] []
+  | cons {a b : Time × Time} {o o' : Opts} : a.1 ≤ b.1 ∧ a.2 ≤ b.2 → LeOpts o o' →
+      LeOpts (a :: o) (b :: o')
+
+theorem LeOpts.refl : ∀ o : Opts, LeOpts o o
+  | [] => .nil
+  | _ :: o => .cons ⟨le_refl _, le_refl _⟩ (LeOpts.refl o)
+
+/-- `restore_onto`: the earliest end of a restore onto a member up at `base`. Each starts once
+both the member and the backup are up; `never` with no option. -/
+def onto (base : Time) (o : Opts) : Time :=
+  minList (o.map fun b => (base.max b.1).add b.2)
+
+theorem onto_mono {base base' : Time} {o o' : Opts} (hb : base ≤ base') (ho : LeOpts o o') :
+    onto base o ≤ onto base' o' := by
+  unfold onto
+  apply minList_mono
+  induction ho with
+  | nil => exact .nil
+  | cons h _ ih => exact .cons (add_mono (max_mono hb h.1) h.2) ih
+
 /-- The `k`-element sublists of a list, in order. -/
 def choose {α : Type} : Nat → List α → List (List α)
   | 0, _ => [[]]
@@ -191,8 +222,10 @@ theorem kth_map_mono {α : Type} (k : Nat) (l : List α) {f g : α → Time}
 inductive Pick (n : Nat) where
   /-- `needs k` over `members`: the `k`-th smallest member. -/
   | kOfN (k : Nat) (members : List (Fin n))
-  /-- `mode: "failover"`: the primary, or a standby `switchover` after it is up (`failover`). -/
-  | failover (primary : Fin n) (standbys : List (Fin n)) (switchover : Nat)
+  /-- `mode: "failover"`: the primary, or a standby `switchover` after it is up (`failover`).
+  Only members that hold the data are listed (`can_serve`): `none` for a primary that came back
+  empty, and no standby for `replication: "none"` while the primary kept its copy. -/
+  | failover (primary : Option (Fin n)) (standbys : List (Fin n)) (switchover : Nat)
 
 /-- A node after `n` earlier nodes, in a model with `k` roles. `E` is the type of basic events.
 Each constructor is one row of `solve`; `inputs` lists the nodes the row takes the max over. -/
@@ -222,14 +255,17 @@ inductive Net (E : Type) (k : Nat) : Nat → Type where
 
 def Pick.time {n : Nat} (σ : Fin n → Time) : Pick n → Time
   | .kOfN k members => kth k (members.map σ)
-  | .failover p standbys sw => (σ p).min (minList (standbys.map fun s => (σ s).add (fin sw)))
+  | .failover p standbys sw =>
+    ((p.map σ).getD never).min (minList (standbys.map fun s => (σ s).add (fin sw)))
 
-/-- One row of `solve`: the time of a node given the repair inputs `ρ`, the restore times `R` of
-the roles, and the times `σ` of the earlier nodes. -/
-def Gate.time {E : Type} {k n : Nat} (ρ : E → Time) (R : Fin k → Time) (σ : Fin n → Time) :
+/-- One row of `solve`: the time of a node given the repair inputs `ρ`, the restore options `R`
+of the roles, and the times `σ` of the earlier nodes. -/
+def Gate.time {E : Type} {k n : Nat} (ρ : E → Time) (R : Fin k → Opts) (σ : Fin n → Time) :
     Gate E k n → Time
   | .domain e parents => maxList (ρ e :: parents.map σ)
-  | .component e inputs lost => maxList (ρ e :: inputs.map σ ++ lost.map R)
+  | .component e inputs lost =>
+    let base := maxList (ρ e :: inputs.map σ)
+    maxList (base :: lost.map fun r => onto base (R r))
   | .role pick hard => maxList (pick.time σ :: hard.map σ)
   | .service hard => maxList (hard.map σ)
   | .network e inputs => maxList (e.toList.map ρ ++ inputs.map σ)
@@ -238,7 +274,7 @@ def Gate.time {E : Type} {k n : Nat} (ρ : E → Time) (R : Fin k → Time) (σ 
   | .zero => fin 0
 
 /-- The time of every node, given the repairs and the restore times of the roles. -/
-def Net.eval {E : Type} {k : Nat} (ρ : E → Time) (R : Fin k → Time) :
+def Net.eval {E : Type} {k : Nat} (ρ : E → Time) (R : Fin k → Opts) :
     ∀ {n : Nat}, Net E k n → Fin n → Time
   | _, .empty => fun i => i.elim0
   | _, @Net.push _ _ n c g => fun i =>
@@ -248,14 +284,16 @@ theorem Pick.time_mono {n : Nat} {σ σ' : Fin n → Time} (h : ∀ j, σ j ≤ 
     ∀ p : Pick n, p.time σ ≤ p.time σ'
   | .kOfN k members => kth_map_mono k members h
   | .failover p standbys _ =>
-    min_mono (h p) (minList_mono (LeList.map (fun s => add_mono (h s) (le_refl _)) standbys))
+    min_mono (by cases p <;> simp [h, le_refl])
+      (minList_mono (LeList.map (fun s => add_mono (h s) (le_refl _)) standbys))
 
-theorem Gate.time_mono {E : Type} {k n : Nat} {ρ ρ' : E → Time} {R R' : Fin k → Time}
-    {σ σ' : Fin n → Time} (hρ : ∀ e, ρ e ≤ ρ' e) (hR : ∀ r, R r ≤ R' r)
+theorem Gate.time_mono {E : Type} {k n : Nat} {ρ ρ' : E → Time} {R R' : Fin k → Opts}
+    {σ σ' : Fin n → Time} (hρ : ∀ e, ρ e ≤ ρ' e) (hR : ∀ r, LeOpts (R r) (R' r))
     (hσ : ∀ j, σ j ≤ σ' j) : ∀ g : Gate E k n, g.time ρ R σ ≤ g.time ρ' R' σ'
   | .domain e parents => maxList_mono (.cons (hρ e) (LeList.map hσ parents))
-  | .component e inputs lost =>
-    maxList_mono (.cons (hρ e) ((LeList.map hσ inputs).append (LeList.map hR lost)))
+  | .component e inputs lost => by
+    have hb := maxList_mono (.cons (hρ e) (LeList.map hσ inputs))
+    exact maxList_mono (.cons hb (LeList.map (fun r => onto_mono hb (hR r)) lost))
   | .role pick hard => maxList_mono (.cons (pick.time_mono hσ) (LeList.map hσ hard))
   | .service hard => maxList_mono (LeList.map hσ hard)
   | .network e inputs => maxList_mono ((LeList.map hρ e.toList).append (LeList.map hσ inputs))
@@ -265,8 +303,8 @@ theorem Gate.time_mono {E : Type} {k n : Nat} {ρ ρ' : E → Time} {R R' : Fin 
   | .zero => le_refl _
 
 /-- Later repairs and later restores never make a node earlier, for a fixed structure. -/
-theorem Net.eval_mono {E : Type} {k : Nat} {ρ ρ' : E → Time} {R R' : Fin k → Time}
-    (hρ : ∀ e, ρ e ≤ ρ' e) (hR : ∀ r, R r ≤ R' r) :
+theorem Net.eval_mono {E : Type} {k : Nat} {ρ ρ' : E → Time} {R R' : Fin k → Opts}
+    (hρ : ∀ e, ρ e ≤ ρ' e) (hR : ∀ r, LeOpts (R r) (R' r)) :
     ∀ {n : Nat} (c : Net E k n) (i : Fin n), c.eval ρ R i ≤ c.eval ρ' R' i
   | _, .empty, i => i.elim0
   | _, @Net.push _ _ n c g, i => by
@@ -301,18 +339,19 @@ namespace Model
 
 variable {E : Type} {k N : Nat}
 
-/-- `restoration`: when the data of `r` is back, given `T`, the times of the nodes for each
-active set. `never` when `r` is active already: a restore that waits on itself. Otherwise the
-earliest usable backup once it is up and restored, worked out with `r` active. -/
+/-- `restoration`: the restore options of `r`, given `T`, the times of the nodes for each
+active set. None when `r` is active already: a restore that waits on itself is `never`.
+Otherwise each usable backup with the time it is up, worked out with `r` active, and its
+restore time. -/
 def restoration (M : Model E k N) (x : Inputs E N) (T : (Fin k → Bool) → Fin N → Time)
-    (A : Fin k → Bool) (r : Fin k) : Time :=
-  if A r then never
-  else minList ((M.backups r).map fun b => (T (activate A r) b).add (x.restore b))
+    (A : Fin k → Bool) (r : Fin k) : Opts :=
+  if A r then []
+  else (M.backups r).map fun b => (T (activate A r) b, x.restore b)
 
 /-- `solve` with the active set `A` and `fuel` levels of restore left. With no fuel every
 restore is `never`; `solve_fuel` shows that enough fuel makes this case unreachable. -/
 def solve (M : Model E k N) (x : Inputs E N) : Nat → (Fin k → Bool) → Fin N → Time
-  | 0, _ => M.net.eval x.repair fun _ => never
+  | 0, _ => M.net.eval x.repair fun _ => []
   | f + 1, A => M.net.eval x.repair (M.restoration x (M.solve x f) A)
 
 /-- The recovery time of every node: no role active, one level of fuel per role. -/
@@ -323,14 +362,15 @@ def time (M : Model E k N) (x : Inputs E N) : Fin N → Time :=
 `never`") depends on the active set only, never on a time, so it cannot break monotonicity. -/
 theorem solve_mono (M : Model E k N) {x y : Inputs E N} (h : x ≤ y) :
     ∀ (f : Nat) (A : Fin k → Bool) (i : Fin N), M.solve x f A i ≤ M.solve y f A i
-  | 0, _, i => Net.eval_mono h.1 (fun _ => le_refl _) _ i
+  | 0, _, i => Net.eval_mono h.1 (fun _ => .nil) _ i
   | f + 1, A, i => by
     refine Net.eval_mono h.1 (fun r => ?_) _ i
     unfold restoration
     split
-    · exact le_refl _
-    · exact minList_mono
-        (LeList.map (fun b => add_mono (solve_mono M h f _ b) (h.2 b)) _)
+    · exact .nil
+    · induction M.backups r with
+      | nil => exact .nil
+      | cons b _ ih => exact .cons ⟨solve_mono M h f _ b, h.2 b⟩ ih
 
 /-- **Monotonicity.** Raising any repair input or restore input never makes any node earlier. -/
 theorem time_mono (M : Model E k N) {x y : Inputs E N} (h : x ≤ y) (i : Fin N) :
@@ -538,12 +578,13 @@ end Model
 
 /-! ## The recovery time is when the structure function turns true
 
-Without failover roles, a node is back by `t` exactly when the structure function holds with
-"event `e` is up at `t` iff it is repaired by `t`" (and "the restore of `r` is done at `t` iff
-`R r ≤ t`"). Each row reads as a gate of `Mode.core` in `Infracle/Structure.lean`: an `and` of
-its inputs, `atLeast k` for a k-of-n role, and for a flow the `or` over paths of the `and` along
-each. A failover role is left out: its standbys count from `t - switchover`, which is not a
-condition at the single time `t`. -/
+Without failover roles and restores, a node is back by `t` exactly when the structure function
+holds with "event `e` is up at `t` iff it is repaired by `t`". Each row reads as a gate of
+`Mode.core` in `Infracle/Structure.lean`: an `and` of its inputs, `atLeast k` for a k-of-n role,
+and for a flow the `or` over paths of the `and` along each. A failover role is left out: its
+standbys count from `t - switchover`, which is not a condition at the single time `t`. So is a
+member of a lost role: the restore onto it starts when it is up (audit D3), not at a fixed
+time. -/
 
 theorem maxList_le_iff {l : List Time} {x : Time} : maxList l ≤ x ↔ ∀ a ∈ l, a ≤ x := by
   induction l with
@@ -618,9 +659,10 @@ theorem kth_le_fin_iff (k : Nat) (l : List Time) (t : Nat) :
   rw [minList_map_le_fin_iff, ← exists_choose_iff]
   simp [maxList_le_iff]
 
-/-- A gate that is not a failover role. -/
-def Gate.NoFailover {E : Type} {k n : Nat} : Gate E k n → Prop
+/-- A gate that is neither a failover role nor a member of a lost role. -/
+def Gate.Plain {E : Type} {k n : Nat} : Gate E k n → Prop
   | .role (.failover ..) _ => False
+  | .component _ _ lost => lost = []
   | _ => True
 
 /-- Every gate of the net satisfies `P`. -/
@@ -630,12 +672,11 @@ def Net.All {E : Type} {k : Nat} (P : ∀ {m : Nat}, Gate E k m → Prop) :
   | _, .push c g => Net.All P c ∧ P g
 
 /-- One gate of the structure function at time `t`: is the node up, given which earlier nodes
-are (`τ`)? An event is up when it is repaired by `t`, a restore when it is done by `t`. -/
-def Gate.up {E : Type} {k n : Nat} (ρ : E → Time) (R : Fin k → Time) (t : Nat)
-    (τ : Fin n → Bool) : Gate E k n → Bool
+are (`τ`)? An event is up when it is repaired by `t`. -/
+def Gate.up {E : Type} {k n : Nat} (ρ : E → Time) (t : Nat) (τ : Fin n → Bool) :
+    Gate E k n → Bool
   | .domain e parents => decide (ρ e ≤ fin t) && parents.all τ
-  | .component e inputs lost =>
-    decide (ρ e ≤ fin t) && inputs.all τ && lost.all fun r => decide (R r ≤ fin t)
+  | .component e inputs _ => decide (ρ e ≤ fin t) && inputs.all τ
   | .role (.kOfN k members) hard => decide (k ≤ members.countP τ) && hard.all τ
   | .role (.failover ..) _ => false
   | .service hard => hard.all τ
@@ -645,18 +686,19 @@ def Gate.up {E : Type} {k n : Nat} (ρ : E → Time) (R : Fin k → Time) (t : N
   | .zero => true
 
 /-- The structure function at time `t`, gate by gate. -/
-def Net.up {E : Type} {k : Nat} (ρ : E → Time) (R : Fin k → Time) (t : Nat) :
+def Net.up {E : Type} {k : Nat} (ρ : E → Time) (t : Nat) :
     ∀ {n : Nat}, Net E k n → Fin n → Bool
   | _, .empty => fun i => i.elim0
   | _, @Net.push _ _ n c g => fun i =>
-      if h : i.val < n then up ρ R t c ⟨i.val, h⟩ else g.up ρ R t (up ρ R t c)
+      if h : i.val < n then up ρ t c ⟨i.val, h⟩ else g.up ρ t (up ρ t c)
 
-theorem Gate.time_le_iff_up {E : Type} {k n : Nat} (ρ : E → Time) (R : Fin k → Time) (t : Nat)
+theorem Gate.time_le_iff_up {E : Type} {k n : Nat} (ρ : E → Time) (R : Fin k → Opts) (t : Nat)
     {σ : Fin n → Time} {τ : Fin n → Bool} (hστ : ∀ j, σ j ≤ fin t ↔ τ j = true) :
-    ∀ g : Gate E k n, g.NoFailover → (g.time ρ R σ ≤ fin t ↔ g.up ρ R t τ = true)
+    ∀ g : Gate E k n, g.Plain → (g.time ρ R σ ≤ fin t ↔ g.up ρ t τ = true)
   | .domain e parents, _ => by simp [Gate.time, Gate.up, maxList_le_iff, hστ]
-  | .component e inputs lost, _ => by
-    simp [Gate.time, Gate.up, maxList_le_iff, hστ, or_imp, forall_and, and_assoc]
+  | .component e inputs lost, hl => by
+    cases (hl : lost = [])
+    simp [Gate.time, Gate.up, maxList_le_iff, hστ, or_imp, forall_and]
   | .role (.kOfN k members) hard, _ => by
     have hc : (members.map σ).countP (fun a => decide (a ≤ fin t)) = members.countP τ := by
       rw [List.countP_map]
@@ -673,12 +715,11 @@ theorem Gate.time_le_iff_up {E : Type} {k n : Nat} (ρ : E → Time) (R : Fin k 
   | .zero, _ => by simp [Gate.time, Gate.up]
 
 /-- **The recovery time is the first time the structure function holds.** In a net without
-failover roles, node `i` is back by `t` iff it is up at `t` when each event is up from its
-repair on and each restore from its end on. So `T(i)` is the least such `t` (or `never` when
-there is none). -/
-theorem Net.time_le_iff_up {E : Type} {k : Nat} (ρ : E → Time) (R : Fin k → Time) (t : Nat) :
-    ∀ {n : Nat} (c : Net E k n), c.All Gate.NoFailover →
-      ∀ i, c.eval ρ R i ≤ fin t ↔ c.up ρ R t i = true
+failover roles and restores, node `i` is back by `t` iff it is up at `t` when each event is up
+from its repair on. So `T(i)` is the least such `t` (or `never` when there is none). -/
+theorem Net.time_le_iff_up {E : Type} {k : Nat} (ρ : E → Time) (R : Fin k → Opts) (t : Nat) :
+    ∀ {n : Nat} (c : Net E k n), c.All Gate.Plain →
+      ∀ i, c.eval ρ R i ≤ fin t ↔ c.up ρ t i = true
   | _, .empty, _, i => i.elim0
   | _, @Net.push _ _ n c g, ⟨hc, hg⟩, i => by
     simp only [Net.eval, Net.up]
@@ -702,7 +743,7 @@ def selfWait (cyclic : Bool) : Model (Fin 4) 1 6 where
     |>.push (.component 3 [] [])
     |>.push (.component 0 [] [0])
     |>.push (.component 1 [] [0])
-    |>.push (.role (.failover 1 [2] 1) [])
+    |>.push (.role (.failover (some 1) [2] 1) [])
     |>.push (.component 2 (if cyclic then [3] else []) [])
     |>.push (.service [3])
   backups := fun _ => [4, 0]
@@ -715,8 +756,34 @@ def inputs : Inputs (Fin 4) 6 :=
 and the restore comes from `B1`: 3 + 4 = 7. -/
 example : (selfWait true).time inputs 5 = .fin 7 := by decide +kernel
 
-/-- Without the cycle `B0` is up at 0 and restores by 4; the failover keeps the primary. -/
-example : (selfWait false).time inputs 5 = .fin 4 := by decide +kernel
+/-- Without the cycle `B0` is up at 0, but the restore onto `C0` waits for `C0` at 1: 1 + 4 = 5,
+not 4 (audit D3). The failover keeps the primary. -/
+example : (selfWait false).time inputs 5 = .fin 5 := by decide +kernel
+
+/-- Nodes: 0 `C0`, 1 `C1`, 2 `R` (failover, standby `C1`, switchover 1), 3 `S`. `primary` is the
+primary when it holds the data, and `standbys` the standbys that do. Events: 0 `C0`, 1 `C1`. -/
+def promote (primary : Option (Fin 2)) (standbys : List (Fin 2)) : Model (Fin 2) 0 4 where
+  net := Net.empty
+    |>.push (.component 0 [] [])
+    |>.push (.component 1 [] [])
+    |>.push (.role (.failover (primary.map (Fin.castLE (by omega))) (standbys.map
+      (Fin.castLE (by omega))) 1) [])
+    |>.push (.service [2])
+  backups := fun r => r.elim0
+
+/-- `C0` back at 9, `C1` up throughout. -/
+def primaryDown : Inputs (Fin 2) 4 := ⟨fun e => [Time.fin 9, .fin 0].getD e.val .never, fun _ => .fin 0⟩
+
+/-- A standby that holds the data takes over after the switchover. -/
+example : (promote (some 0) [1]).time primaryDown 3 = .fin 1 := by decide +kernel
+
+/-- With `replication: "none"` the standby holds no copy, so the role waits for the primary
+(audit D1). -/
+example : (promote (some 0) []).time primaryDown 3 = .fin 9 := by decide +kernel
+
+/-- A primary that came back empty while the standby kept its copy serves nothing (audit D2). -/
+example : (promote none [1]).time ⟨fun _ => .fin 9, fun _ => .fin 0⟩ 3 = .fin 10 := by
+  decide +kernel
 
 /-- The k-th smallest: the 2nd of {5, 1, never, 3} is 3, the 4th is never, a 5th is never. -/
 example : kth 2 [.fin 5, .fin 1, .never, .fin 3] = .fin 3 := by decide

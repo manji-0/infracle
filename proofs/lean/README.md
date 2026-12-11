@@ -372,7 +372,7 @@ It was checked that writing a wrong expected value fails the build.
 <!-- derived-from ../../docs/rto.md#verdict -->
 <!-- derived-from ../../docs/roadmap.md#f4-proofs-of-rto-monotonicity-and-of-verdict-correctness -->
 
-[`Infracle/Recovery.lean`](./Infracle/Recovery.lean) is a definition that mirrors, row by row, the recovery time `T` computed by `Solver::solve` in `crates/infracle-core/src/recovery.rs`. It does not mirror the row for a dependency with a grace, `soft(X, g)` (P24, [delayed.md](../../docs/delayed.md)). Nor does it mirror the restore onto a member that starts once the member is up (P32, [formal.md](../../docs/formal.md)): its component row still starts the restore at `T(B)`. It depends on no other file. Names are written without the `Infracle.Recovery.` prefix.
+[`Infracle/Recovery.lean`](./Infracle/Recovery.lean) is a definition that mirrors, row by row, the recovery time `T` computed by `Solver::solve` in `crates/infracle-core/src/recovery.rs`. It does not mirror the row for a dependency with a grace, `soft(X, g)` (P24, [delayed.md](../../docs/delayed.md)). It mirrors the P32 rules (audit D1 to D3): a restore onto a member starts once both the member and the backup are up, and a failover role promotes only the members that hold the data. It depends on no other file. Names are written without the `Infracle.Recovery.` prefix.
 
 ### Definitions and Rust correspondence
 
@@ -383,19 +383,20 @@ It was checked that writing a wrong expected value fails the build.
 | `minList` | `best` in `flow` (317) and `restoration` (280) | Minimum. `never` if empty |
 | `kth k` | the sort and `nth(needs - 1)` of `Node::Role` (217) in `solve` | The k-th smallest value. `never` if there are fewer than k |
 | `Gate.domain` | `Node::Domain` (196) | The maximum of its own repair and the parent |
-| `Gate.component` | `Node::Component` (203) | The maximum of itself, the domain it is placed in, the hard `requires`, and the restoration of the roles it belongs to that lost data |
+| `Gate.component` | `Node::Component` (224) | The maximum of `base` (itself, the domain it is placed in, the hard `requires`) and, for each role it belongs to that lost data, the restore onto it (`onto`) |
+| `onto`, `Opts` | `restore_onto` (315), `backups_up` | The minimum over usable backups `b` of `max(base, T(b)) + restore(b)`: the restore starts once both the member and `b` are up. `never` if there is none |
 | `Gate.role` and `Pick.kOfN` | `Node::Role` (217) | The maximum of the k-th member and the hard `requires` |
-| `Gate.role` and `Pick.failover` | `failover` (352) | The maximum of `min(T(primary), min(T(standby) + switchover))` and the hard `requires` |
+| `Gate.role` and `Pick.failover` | `failover`, `can_serve` | The maximum of `min(T(primary), min(T(standby) + switchover))` and the hard `requires`. Only members that hold the data are listed: the primary is `none` when it came back empty while a standby kept its copy (D2), and there is no standby with `replication: "none"` while the primary kept its copy (D1). The scenario fixes the list, so it is structure, not an input |
 | `Gate.service` | `Node::Service` (239) | The maximum of the hard `requires` |
 | `Gate.network` | `Node::Network` (243) | The maximum of itself (if it has an event), the domain, and `partOf` |
 | `Gate.link` | `Node::Link` (256) | The maximum of itself and the domain |
 | `Gate.flow` | `flow` (317) | The minimum over paths of the maximum per path |
 | `Gate.zero` | `Node::Scenario`, `Node::Firewall` | 0 |
-| `Model.restoration` | `restoration` (280) | `min(T(b) + restore(b))` over usable backups. `never` if the role is under computation (`active`) |
+| `Model.restoration` | `backups_up` | Each usable backup with the time it is up and its restore time. None if the role is under computation (`active`), so the restore is `never` |
 | `Model.solve`, `Model.time` | `Solver::solve` (188) | A recursion with the set `A` of roles under computation and the remaining number of steps (fuel) |
 | `Model.judge` | `judge` (503) | met if `T_bound ≤ obj`, unmet if `T_free > obj`, waiting otherwise |
 
-The structure without restoration is acyclic, and `Net` orders nodes topologically. This is the same shape as `Infracle/Circuit.lean`. Only restoration goes back against the topological order (because a backup can `requires` a role). So `Model.solve` takes the restoration times of roles as an environment `Fin k → Time` from outside, and builds that environment recursively with one less fuel and with that role added to `A`.
+The structure without restoration is acyclic, and `Net` orders nodes topologically. This is the same shape as `Infracle/Circuit.lean`. Only restoration goes back against the topological order (because a backup can `requires` a role). So `Model.solve` takes the restore options of roles (each usable backup's up time and restore time) as an environment `Fin k → Opts` from outside, and builds that environment recursively with one less fuel and with that role added to `A`.
 
 ### Theorems
 
@@ -412,7 +413,7 @@ The structure without restoration is acyclic, and `Net` orders nodes topological
 | `Model.judge_waiting_undecided` | If waiting, some inputs the specification allows meet the objective and some do not |
 | `Model.late_mono` | Enlarging the set made `never` makes `T` later. The `late` that the event selection of `RepairUnbounded` in `judge` (`PIVOT_LIMIT`, 450) reads is monotone |
 | `kth_le_fin_iff` | `kth k l ≤ t` is equivalent to at least k values of `l` being at most `t` |
-| `Net.time_le_iff_up` | For a model without failover, `T(i) ≤ t` is equivalent to the structure function being true at time `t`, where event `e` is up from its repair time and a restoration is complete from its finish time |
+| `Net.time_le_iff_up` | For a model without failover and without restores (`Gate.Plain`), `T(i) ≤ t` is equivalent to the structure function being true at time `t`, where event `e` is up from its repair time. A restore onto a member starts when the member is up (P32, audit D3), so it is not a condition at one time `t`, like a switchover |
 
 Monotonicity is not troubled by the cut "a restoration that waits for itself is `never`", because whether to cut is decided by the set `A` of roles under computation alone and does not depend on time. `solve_mono` is shown by induction on fuel with `A` fixed.
 
@@ -434,7 +435,7 @@ Rust times are rational numbers at least 0. The numbers that appear in one model
 - **Definition of k-th.** Lean `kth` is "the maximum over k-element subsequences of the minimum". This equals sorting and taking the k-th, but the equivalence is not proven (it is checked by `kth_le_fin_iff` and examples). A role with `needs` of 0 is 0 in Lean and an overflow of `needs - 1` in Rust. Whether the checks let such a role through is not checked.
 - **Premise of unmet.** Unmet is a claim for the case where bounded events return at exactly `maxRepair` (`judge_unmet_sound` speaks of inputs at least the `free` input). Met also covers the case where bounded events return earlier than `maxRepair`.
 - **Enumeration of `RepairUnbounded` events.** `late_mono` shows only that `late` is monotone. That the enumeration picks up everything, that it names all of them when `PIVOT_LIMIT` is exceeded, and the mean time with `mttr` are not covered.
-- **Link to the structure function with failover.** `Net.time_le_iff_up` covers only models without failover. A standby is counted at time `t - switchover`, so it is not a structure function at a single time.
+- **Link to the structure function with failover or restores.** `Net.time_le_iff_up` covers only models without failover and without restores. A standby is counted at time `t - switchover`, and a restore onto a member starts when the member is up, so neither is a structure function at a single time.
 
 ### Standing Rust tests
 

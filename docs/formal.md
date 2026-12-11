@@ -42,7 +42,7 @@ Each node becomes a gate:
 
 - A domain is an `And` of its own `Event` and its `in` parent domain.
 - A component is an `And` of its own `Event`, its `in` domain, and its `requires` targets.
-- A role is an `And` of two parts: an `AtLeast { k: needs }` or `Failover` over its members, and its `requires` targets. A role with `mode: "failover"` becomes `Failover`. A role with `replicas: R` becomes an `AtLeast { k: u - (R - needs) }` of units. A unit is either the `And` of the members in one domain of the `spreadOver` level, or a member itself. `u` is the number of units ([replicas.md](./replicas.md#up-condition)). There is no new gate.
+- A role is an `And` of two parts: an `AtLeast { k: needs }` or `Failover` over its members, and its `requires` targets. A role with `mode: "failover"` becomes `Failover`, except with `replication: "none"`: only the primary holds the data, so the role's gate is the primary's own gate, and under `Basis::Sla` only the primary's unit counts (P32, audit D1). A role with `replicas: R` becomes an `AtLeast { k: u - (R - needs) }` of units. A unit is either the `And` of the members in one domain of the `spreadOver` level, or a member itself. `u` is the number of units ([replicas.md](./replicas.md#up-condition)). There is no new gate.
 - A service is an `And` of its `requires` targets.
 - Networks, links, and flows (`Flow`) are in [network paths and reachability](#network-paths-and-reachability).
 
@@ -370,14 +370,14 @@ For the events named by `RepairUnbounded`: with 12 or fewer unbounded inputs, tr
 
 **Implementation.**
 
-- Table: `recovery.rs:192` `Solver::solve`. Failover: `recovery.rs:377` `failover`. Restoration: `recovery.rs:295` `restoration`. Flow: `recovery.rs:332` `flow`
-- Verdict: `recovery.rs:528` `judge` (the sandwich is inside `recovery.rs:528` `judge`). The cap is `recovery.rs:475` `PIVOT_LIMIT`
-- Explanation path: `recovery.rs:403` `Solver::path`
+- Table: `recovery.rs:209` `Solver::solve`. Failover: `recovery.rs:429` `failover`. Restoration: `recovery.rs:315` `restore_onto` over `recovery.rs:354` `backups_up`. Flow: `recovery.rs:384` `flow`
+- Verdict: `recovery.rs:633` `judge` (the sandwich is inside `recovery.rs:633` `judge`). The cap is `recovery.rs:580` `PIVOT_LIMIT`
+- Explanation path: `recovery.rs:480` `Solver::path`
 
 **Checks and what is unproven.**
 
 - `recovery_times_match_a_time_stepped_simulation_on_random_models` in `crates/infracle-core/tests/cross_check.rs` compares `T_bound` and `T_free` on 300 random models with a simulation that advances time and evaluates state directly. `prototype/rto_proto.py` makes the same comparison on the samples (`crates/infracle-cli/tests/oracle.rs`).
-- Proven ([Lean README](../proofs/lean/README.md), `Infracle/Recovery.lean`): time evaluation that mirrors the `solve` table is monotone in all repair and restoration inputs (`Model.time_mono`), including the cut that makes a self-waiting restoration `Never` (`Model.solve_mono`; whether to cut depends only on the set of roles under evaluation, not on time). The three verdicts of `judge` are correct (`Model.sandwich`, `judge_met_sound`, `judge_unmet_sound`, `judge_waiting_undecided`). The monotonicity that the choice of `RepairUnbounded` events relies on (`Model.late_mono`). In the part without failover, `T(i) ≤ t` is equivalent to "`i` is up using only events repaired by time `t`" (`Net.time_le_iff_up`).
+- Proven ([Lean README](../proofs/lean/README.md), `Infracle/Recovery.lean`): time evaluation that mirrors the `solve` table is monotone in all repair and restoration inputs (`Model.time_mono`), including the cut that makes a self-waiting restoration `Never` (`Model.solve_mono`; whether to cut depends only on the set of roles under evaluation, not on time). The three verdicts of `judge` are correct (`Model.sandwich`, `judge_met_sound`, `judge_unmet_sound`, `judge_waiting_undecided`). The monotonicity that the choice of `RepairUnbounded` events relies on (`Model.late_mono`). In the part without failover and restores, `T(i) ≤ t` is equivalent to "`i` is up using only events repaired by time `t`" (`Net.time_le_iff_up`). The Lean definition mirrors the P32 rules: the restore onto a member starts once the member is up (D3), and a failover role promotes only members that hold the data (D1, D2); `Example` in `Recovery.lean` checks each on a small model.
 - Lean times are natural numbers and `Never`. The inputs of one model are finitely many rational numbers, so multiplying by a common denominator keeps order and addition, and commutes with every row of the table (`max`, `min`, k-th, addition).
 - Not proven: that the Rust memos (`memo`, `restored`) return the same value as the Lean definition without memos (argued in prose). The computation of `lost` and usable backups (given as inputs in Lean). That picking the k-th by sorting equals Lean `kth`. `Cause` and the explanation path. The link between roles with failover and the structure function.
 - Comparison: the test `recovery_is_monotone_and_judge_is_sound` in `recovery.rs` checks, on three handwritten models and 150 random models (with networks, subnets, links, and flows), that raising one input at a time never lowers `T`, the sandwich and the verdict, and monotonicity in the set that is made `Never`.
@@ -459,7 +459,7 @@ The loss of a corrupted role is the smallest `backupInterval(B) + d` among usabl
 
 - Usable backups: `loss.rs:174` `usable_backups`. Loss choice: `loss.rs:199` `newest_backup`
 - Loss: inside `loss.rs:219` `role_rule` (at its start)
-- RTO: inside `recovery.rs:160` `new` (`lost` of `Solver::new`) and `recovery.rs:295` `restoration`
+- RTO: inside `recovery.rs:177` `new` (`lost` of `Solver::new`) and `recovery.rs:354` `backups_up`
 
 **Checks and what is unproven.**
 
@@ -534,7 +534,7 @@ From a component `x` that was connected to, the attacker can advance to the next
 
 A channel (S3, a component with `deliversTo`) is entered by permission, not by connection. Paths and firewalls are not read.
 
-- Positions that can send: if `sendersAll: true`, or neither `senders` nor `sendersAll` is written (`UnrestrictedChannel`), all `Origin(n)` and `Owned(x)`. If `senders` is written, the `Owned(x)` where `x` is named in `senders` or is a member of a role in `senders`. `Relay` and `Channel` do not send. The implementation is `compromise.rs:416` `may_send`.
+- Positions that can send: if `sendersAll: true`, or neither `senders` nor `sendersAll` is written (`UnrestrictedChannel`), all `Origin(n)` and `Owned(x)`. If `senders` is written, the `Owned(x)` where `x` is named in `senders` or is a member of a role in `senders`. `Relay` and `Channel` do not send. The implementation is `compromise.rs:418` `may_send`.
 - From `Channel(c)`, for each member `m` of the roles in `c`'s `deliversTo`, advance to `Channel(m)` if `m` is a channel, and to `Owned(m)` if it can be taken over. For any other `m`, the message only arrives.
 - The target is reached if some position can connect to the target (to any member, for a role), or a `Channel(c)` exists and the target is `c` itself or a destination `c` delivers to.
 
@@ -566,22 +566,22 @@ That the enumeration returns exactly the minimal sets follows the same argument 
 **Implementation.**
 
 - Verdict: `compromise.rs:127` `Attack::report`. The limit is inside `compromise.rs:127` `report`, and so is the met condition
-- Enumeration: `compromise.rs:458` `minimal_sets` (candidate narrowing) calls `minimal.rs:10` `minimal_sets`
-- Closure: `compromise.rs:499` `closure`, `compromise.rs:550` `moves`, `compromise.rs:598` `hits`
-- Connection: `compromise.rs:635` `can_connect`, `compromise.rs:625` `own` (`passthrough`), `compromise.rs:671` `admits`
+- Enumeration: `compromise.rs:460` `minimal_sets` (candidate narrowing) calls `minimal.rs:10` `minimal_sets`
+- Closure: `compromise.rs:521` `closure`, `compromise.rs:576` `moves`, `compromise.rs:624` `hits`
+- Connection: `compromise.rs:661` `can_connect`, `compromise.rs:651` `own` (`passthrough`), `compromise.rs:697` `admits`
 
 **Checks and what is unproven.**
 
 - `crates/infracle-cli/tests/compromise.rs` compares the verdicts and sets of samples and variants with the answers of two methods in `prototype/compromise_proto.py` (set enumeration, and simple paths in the position graph).
 - Proven ([Lean README](../proofs/lean/README.md#compromise-closure)): the position closure is monotone in the components that may be taken over (`Game.reach_mono`, `Game.breaks_mono`). The components of a minimal compromise set appear in the closure with everything allowed (`Game.minimal_owned_in_closure_all`). Even with narrowed candidates, every reaching set contains a reaching set inside the candidates (`Game.breaks_restrict`). The predicate passed to `minimal_sets` is upward closed (`Game.breaksIdx_upClosed`). The enumeration is correct by the same theorems as [cut sets and tolerates](#cut-sets-and-tolerates).
-- The Lean `Game` abstracts the computation of the next positions as an argument, and reads `allowed` only when entering `Owned`. That Rust `compromise.rs:499` `closure` has this shape was checked by reading the code (not a proof). The contents of paths, firewalls, relays, and channels (S3) are inside this abstraction.
+- The Lean `Game` abstracts the computation of the next positions as an argument, and reads `allowed` only when entering `Owned`. That Rust `compromise.rs:521` `closure` has this shape was checked by reading the code (not a proof). The contents of paths, firewalls, relays, and channels (S3) are inside this abstraction.
 - Comparison: a test in `compromise.rs` checks closure monotonicity on every pair of allowed sets, on models with channels. A one-time check before planning found no counterexample on 1,200 random models.
 
 ## Drift check (drift)
 
 <!-- derived-from ./cli-reference.md#drift -->
 
-`infracle drift` outputs no verdict. It compares a declaration with `terraform` entries to the resources in the state, and outputs `DriftMissing`, `DriftMismatch`, `DriftKind`, and `DriftUnmodeled` per entry. It does not read numbers. The meaning is "the relations the declaration writes (`in`, `partOf`, `attaches`, `between`, the routes the state shows, and the firewalls and forwarding targets if `resistsCompromise` is present) match the declaration built from the state". The implementation is `terraform/drift.rs:1070` `drift`. The checks are CLI tests (four that start with `terraform`, such as `crates/infracle-cli/tests/terraform.rs`). There is no proof.
+`infracle drift` outputs no verdict. It compares a declaration with `terraform` entries to the resources in the state, and outputs `DriftMissing`, `DriftMismatch`, `DriftKind`, and `DriftUnmodeled` per entry. It does not read numbers. The meaning is "the relations the declaration writes (`in`, `partOf`, `attaches`, `between`, the routes the state shows, and the firewalls and forwarding targets if `resistsCompromise` is present) match the declaration built from the state". The implementation is `terraform/drift.rs:1163` `drift`. The checks are CLI tests (four that start with `terraform`, such as `crates/infracle-cli/tests/terraform.rs`). There is no proof.
 
 ## Discrepancies
 
@@ -597,6 +597,6 @@ These are discrepancies found while writing this document, by comparing the impl
    - This example reports too many outages, so the `maxOutages` verdict errs on the strict side. However, `F_sw` counts only events that stop the primary alone. It does not count switchovers where a set of events stops the primary. So it is neither an upper nor a lower bound. The same holds for `U_sw` (SLO verdict), which uses the same `1 / mtbf`.
    - With the FO prototype (`prototype/outage_proto.py`), a model that reports too few was built. The primary depends on a 1-of-2 role. Before FO it gave 1.00 per year, the transition frequency is 44.54 per year, and the simulation gives 44.70 per year.
 2. **There was a model where `meetsRto` returned no answer (fixed in FB).** The explanation path is now followed in the same context as `solve`. What follows is the record from before the fix. On the model in the [roadmap](./roadmap.md#check-of-the-premise), `infracle verify` in the debug build at `fcfc5a3` did not finish in 5 seconds. What did not terminate was not the computation of `T` but the explanation path in `Solver::path`.
-3. **`survives` and `meetsRto` disagree when `destroys` hits a primary with `replication: "none"` (known).** `survives` does not stop the standby, but `meetsRto` makes the standby wait for restoration too. See [metrics.md](./metrics.md#points-interpreted-in-p11).
+3. **(Resolved in P32) `survives` and `meetsRto` disagreed when `destroys` hit a primary with `replication: "none"`.** `survives` did not stop the standby, but `meetsRto` made the standby wait for restoration too. Since audit D1 such a role is its primary in every check. See [metrics.md](./metrics.md#points-interpreted-in-p11).
 4. **`meetsRpo` and `meetsRto` can choose different backups (known).** Loss chooses the backup with the smallest `backupInterval`, and recovery chooses the one that restores fastest. Both cannot always be met at once. See [corruption.md](./corruption.md#computing-the-recovery-time).
 5. **(Resolved in F2) Saying that the cut set enumeration relies on upward closure is too strong.** F2 proved that the enumeration returns exactly the minimal sets without monotonicity, and the README was corrected. The original finding: the [Lean README](../proofs/lean/README.md#use-in-minimal-cut-set-enumeration) said the enumeration relies on `stops_upward_closed`. In an enumeration by size, skipping combinations that contain a found set returns exactly the minimal sets without monotonicity. Monotonicity is needed for the other reading, that the list of minimal cut sets represents all stopping sets ([cut sets and tolerates](#cut-sets-and-tolerates)).

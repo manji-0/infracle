@@ -451,19 +451,24 @@ impl<'a> Solver<'a> {
         best
     }
 
-    /// Which members of failover role `r` have its data once they are up (docs/rto.md). With
-    /// `"sync"` or `"async"`, while some member kept its copy, only those that did: one that
-    /// came back empty has nothing to serve. Otherwise every member: they share the primary's
-    /// copy (`"none"`), hold no data, or wait for the restore that refills them all.
+    /// Which members of failover role `r` have its data once they are up (docs/rto.md). While
+    /// some member kept its copy, only those that did: with `"none"` only the primary holds
+    /// one, so a standby is never promoted; with `"sync"` or `"async"` a member that came back
+    /// empty has nothing to serve. Without `replication`, or once every copy is lost, every
+    /// member: they hold no data, or wait for the restore that refills them all.
     fn can_serve(&self, r: RoleId) -> impl Fn(ComponentId) -> bool + 'a {
         let role = self.model.role(r);
         let destroyed = self.restore.map(|rs| rs.destroyed);
-        let replicated = role
+        let only_primary = role
             .replication
             .as_ref()
-            .is_some_and(|c| c.mode != Replication::None);
-        let partial = replicated && !self.lost.contains(&r);
-        move |c| !partial || destroyed.is_none_or(|d| !d.contains(&c))
+            .is_some_and(|c| c.mode == Replication::None);
+        let primary = role.primaries[0];
+        let partial = role.replication.is_some() && !self.lost.contains(&r);
+        move |c| {
+            !partial
+                || (destroyed.is_none_or(|d| !d.contains(&c)) && (!only_primary || c == primary))
+        }
     }
 
     /// Follows the causes from `start` down to the node that set its time.

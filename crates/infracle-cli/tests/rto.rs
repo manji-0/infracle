@@ -448,3 +448,61 @@ meetsRto(Svc, ZoneDown)
         "met  (recovers at 27m by repair of Az1 via Database -> Db1 (restore of Cache from Snap2, 7m); objective 30m)"
     );
 }
+
+#[test]
+fn a_standby_without_a_copy_is_never_promoted() {
+    // With `replication: "none"` only Db1 holds the data, so Db2 cannot take over: every
+    // check waits for Db1's repair, as `meetsRpo` does (audit D1).
+    let text = r#"const Z1: Zone = { label: "z1" }
+const Z2: Zone = { label: "z2" }
+const Db1: Component = { label: "d1", type: "db", maxRepair: 2h, in: Z1, fulfils: primary(Db) }
+const Db2: Component = { label: "d2", type: "db", maxRepair: 5m, in: Z2, fulfils: Db }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, replication: "none" }
+const Shop: Service = { label: "shop", rto: 30m, rpo: 5m, requires: [Db] }
+const Primary: Scenario = { label: "primary", fails: [Db1] }
+meetsRto(Shop, Primary)
+meetsRpo(Shop, Primary)
+survives(Shop, Primary)
+"#;
+    let (_, out) = verify(text);
+    assert_eq!(
+        rto_line(&out, "Shop, Primary"),
+        "unmet  (recovers at 2h by repair of Db1 via Db; objective 30m)"
+    );
+    assert!(
+        out.contains("meetsRpo(Shop, Primary): met  (loss 0s: Db waits for the repair of its only copy; objective 5m)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("survives(Shop, Primary): unmet  [down]"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_contract_does_not_promote_a_standby_without_a_copy() {
+    // Under `--basis sla` the contract covers the members but not what they require. With
+    // `replication: "none"` only Db1's `requires` counts, since Db2 cannot take over (audit D1).
+    let text = r#"const Z1: Zone = { label: "z1" }
+const Z2: Zone = { label: "z2" }
+const K1: Component = { label: "k1", type: "vm", estimate: 99.9, in: Z1, fulfils: Keys1 }
+const K2: Component = { label: "k2", type: "vm", estimate: 99.9, in: Z2, fulfils: Keys2 }
+const Keys1: Role = { label: "keys1", needs: 1 }
+const Keys2: Role = { label: "keys2", needs: 1 }
+const Db1: Component = { label: "d1", type: "db", maxRepair: 2h, in: Z1, fulfils: primary(Db), requires: [Keys1] }
+const Db2: Component = { label: "d2", type: "db", maxRepair: 5m, in: Z2, fulfils: Db, requires: [Keys2] }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, replication: "none", sla: 99.95 }
+const Shop: Service = { label: "shop", slo: 99.9, requires: [Db] }
+const LoseK1: Scenario = { label: "k1", fails: [K1] }
+survives(Shop, LoseK1)
+"#;
+    let (_dir, path) = fixture(text);
+    for basis in ["estimate", "sla"] {
+        let run = infracle(&["verify", "--basis", basis, &path]);
+        assert!(
+            run.stdout.contains("survives(Shop, LoseK1): unmet  [down]"),
+            "{basis}: {}",
+            run.stdout
+        );
+    }
+}

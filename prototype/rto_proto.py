@@ -101,11 +101,16 @@ class Data:
             d = m.parent[d]
 
     def serves(self, m, r, c):
-        """Whether failover member `c` of `r` has its data once up: not one destroyed while
-        another member of a `sync` or `async` role kept its copy."""
+        """Whether failover member `c` of `r` has its data once up. While some member kept
+        its copy, only those that did: with `none` only the primary holds one, so a standby
+        is never promoted; with `sync` or `async` one destroyed has nothing to serve."""
         v = m.d[r]
-        partial = v.get("replication") not in (None, "none") and r not in self.lost
-        return not partial or c not in self.destroyed
+        partial = v.get("replication") is not None and r not in self.lost
+        if not partial:
+            return True
+        if v["replication"] == "none":
+            return c == m.primary.get(r, m.members[r][0])
+        return c not in self.destroyed
 
     def roles_of(self, m, c):
         return [r for r in self.lost if c in m.members[r]]

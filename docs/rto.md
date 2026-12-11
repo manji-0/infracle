@@ -61,6 +61,7 @@ For each node, the earliest time `T` at which it is up again is found by followi
 | `Service` | The maximum of the `T` of the hard-dependency roles |
 
 - A standby accepts writes `switchover` after it is itself up.
+- With `replication: "none"`, only the primary holds the data, so a standby is never promoted: the role's `T` is the primary's. Until P32 a `"none"` standby was promoted, so `meetsRto` switched over while `meetsRpo` waited for the primary's repair (audit D1).
 - The recovery time is the `T` of the service. Soft dependencies do not count. A service running degraded counts as recovered. A dependency with a grace, `soft(X, g)`, counts `T(X)` only when `T(X) > g` ([delayed.md](./delayed.md#checks)).
 - The structure is read on the `estimate` basis, as in the property checks. It does not depend on `--basis`.
 

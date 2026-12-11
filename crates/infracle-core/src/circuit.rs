@@ -6,7 +6,7 @@
 
 use crate::check::Checked;
 use crate::ids::*;
-use crate::model::{Dep, Hold, Model, Node};
+use crate::model::{Dep, Hold, Model, Node, Replication};
 use crate::num::Ratio;
 use std::collections::HashMap;
 
@@ -539,11 +539,23 @@ impl Builder<'_> {
             }
             Node::Role(r) => {
                 let role = model.role(r);
+                // With `"none"` only the primary holds the data, so a standby has nothing to
+                // serve and is never promoted (docs/rto.md).
+                let alone = role.failover
+                    && role
+                        .replication
+                        .as_ref()
+                        .is_some_and(|c| c.mode == Replication::None);
                 let mut of = if collapsed {
                     // The contract covers the members and their placement, not what they
                     // require: `k` units must still have their `requires` up.
                     let mut of = vec![Edge::hard(self.event(Basic::Role(r), at))];
-                    let quorum = model.quorum(r);
+                    let mut quorum = model.quorum(r);
+                    if alone {
+                        quorum
+                            .units
+                            .retain(|unit| unit.contains(&role.primaries[0]));
+                    }
                     let requires = quorum
                         .units
                         .iter()
@@ -591,6 +603,13 @@ impl Builder<'_> {
                     let switched = at
                         .is_some_and(|t| role.switchover_hours.as_ref().is_some_and(|sw| sw <= t));
                     let gate = match role.primaries.first() {
+                        Some(p) if alone => {
+                            members[role
+                                .members
+                                .iter()
+                                .position(|m| m == p)
+                                .expect("a primary is a member")]
+                        }
                         Some(p) if role.failover && !switched => {
                             let primary = role
                                 .members
