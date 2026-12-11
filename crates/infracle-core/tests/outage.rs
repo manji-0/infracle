@@ -194,6 +194,7 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
                 role,
                 members,
                 primary,
+                untimed: false,
                 ..
             } => model
                 .role(*role)

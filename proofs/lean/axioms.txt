@@ -1,7 +1,7 @@
 'Infracle.Circuit.eval_rel' does not depend on any axioms
 'Infracle.Circuit.sf_mono' depends on axioms: [propext, Quot.sound]
 'Infracle.Circuit.stops_upward_closed' depends on axioms: [propext, Quot.sound]
-'Infracle.Gate.atLeast_level_ge_iff' depends on axioms: [propext]
+'Infracle.Gate.atLeast_levelCount_ge_iff' depends on axioms: [propext]
 'Infracle.Circuit.degraded_le_level_iff' depends on axioms: [propext, Quot.sound]
 'Infracle.Circuit.level_eq_up_iff' depends on axioms: [propext, Quot.sound]
 'Infracle.Circuit.level_mono' depends on axioms: [propext, Quot.sound]
@@ -9,6 +9,12 @@
 'Infracle.Circuit.sf_full_le_sf_core' depends on axioms: [propext, Quot.sound]
 'Infracle.Circuit.sf_full_eq_sf_softHard' depends on axioms: [propext, Quot.sound]
 'Infracle.Circuit.level_eq_up_iff_softHard' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.levelCount_mono' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.levelCount_eq_up_iff' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.level_eq_levelCount' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.level_eq_up_sf_full' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.degraded_le_level_mono' depends on axioms: [propext, Quot.sound]
+'Infracle.Circuit.level_not_mono' depends on axioms: [propext]
 'Infracle.Minimal.sublist_range_iff' depends on axioms: [propext, Quot.sound]
 'Infracle.Minimal.mem_combos' depends on axioms: [propext, Quot.sound]
 'Infracle.Minimal.mem_minimalSets' depends on axioms: [propext, Quot.sound]
@@ -26,7 +32,7 @@
 'Infracle.Game.breaksIdx_upClosed' depends on axioms: [propext, Quot.sound]
 'Infracle.Game.breaks_restrict' depends on axioms: [propext, Quot.sound]
 'Infracle.Gate.sf_failover' does not depend on any axioms
-'Infracle.Gate.level_failover' does not depend on any axioms
+'Infracle.Gate.levelCount_failover' does not depend on any axioms
 'Infracle.Gate.failover_static' does not depend on any axioms
 'Infracle.Recovery.Net.eval_mono' depends on axioms: [propext, Quot.sound]
 'Infracle.Recovery.Model.solve_mono' depends on axioms: [propext, Quot.sound]

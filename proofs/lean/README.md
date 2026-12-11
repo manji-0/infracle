@@ -65,7 +65,7 @@ lake exe level-oracle < cases.json  # evaluate circuit levels with the Lean defi
 
 <!-- constrained-by ../../docs/degraded.md#how-agreement-is-checked -->
 
-`level-oracle` runs the Lean definitions themselves. It calls `Circuit.level` and `Circuit.sf` and keeps no copy of the definitions. It reads a JSON array from standard input. Each element is one case with `gates` (the circuit, in order from the front) and `failed` (an array of names of failed basic events). Other fields are ignored.
+`level-oracle` runs the Lean definitions themselves. It calls `Circuit.level` and `Circuit.sf Mode.core` and keeps no copy of the definitions. It reads a JSON array from standard input. Each element is one case with `gates` (the circuit, in order from the front) and `failed` (an array of names of failed basic events). Other fields are ignored.
 
 ```text
 {"gates": [{"kind": "event", "event": "a"},
@@ -75,17 +75,17 @@ lake exe level-oracle < cases.json  # evaluate circuit levels with the Lean defi
  "failed": ["a"]}
 ```
 
-The output is an array in the same order as the input. Each element is `{"levels": ["down" | "degraded" | "up", ...], "sf_core": [bool, ...], "sf_full": [bool, ...]}`, with one value per gate. `sf_core` and `sf_full` are `Circuit.sf Mode.core` and `Mode.full`.
+The output is an array in the same order as the input. Each element is `{"levels": ["down" | "degraded" | "up", ...], "sf_core": [bool, ...]}`, with one value per gate. `sf_core` is `Circuit.sf Mode.core`. The Rust `Mode::Full` is compared with the level being `up`: Lean's `Mode.full` reads a failover role as `atLeast` and is not it (audit H1).
 
 Gate `j` may refer only to gates before `j`. A reference to a later gate, to itself, or to a negative or non-integer value is not silently fixed. The program writes the reason to standard error and exits with code 1.
 
-`scripts/gen-level-oracle` makes 300 cases with a fixed random seed (5 to 20 gates each). It passes them through `level-oracle` and writes the inputs and answers to [`oracle/level.json`](./oracle/level.json). The script fails unless each of these appears in at least 20 cases: `atLeast` and `failover` with `spare > 0`, soft edges, and root levels `up`, `degraded`, and `down`. `--check` verifies that the committed file is up to date.
+`scripts/gen-level-oracle` makes 300 cases with a fixed random seed (5 to 20 gates each). It passes them through `level-oracle` and writes the inputs and answers to [`oracle/level.json`](./oracle/level.json). The script fails unless each of these appears in at least 20 cases: `atLeast` and `failover` with `spare > 0`, soft edges, and root levels `up`, `degraded`, and `down`; and a failover gate held `degraded` by its primary in at least 5. The H1 circuit is added by hand with four failure sets, and a failover gate's primary is a gate with a soft edge when one is among its members. `--check` verifies that the committed file is up to date.
 
 ```text
 LAKE=/path/to/lake python3 -I proofs/lean/scripts/gen-level-oracle
 ```
 
-The shape of `oracle/level.json` is `{"schema": "infracle-level-oracle/1", "seed": integer, "cases": [case...]}`. A case is the input fields above plus the three output arrays. The root is the last gate.
+The shape of `oracle/level.json` is `{"schema": "infracle-level-oracle/2", "seed": integer, "cases": [case...]}`. A case is the input fields above plus the two output arrays. The root is the last gate.
 
 ## Definitions
 
@@ -104,7 +104,7 @@ A circuit is a directed acyclic graph of the same shape as the design's `Circuit
   - `event e` says basic event `e` has not failed.
   - `and deps` says all dependencies in `deps` are up. A soft edge causes only degradation.
   - `atLeast k spare members` is a role with `needs k` and `degraded_below m`, where `m = k + spare`. The role does its job if at least `k` of `members` are up, and is not degraded if at least `m` are up.
-  - `failover k spare members primary` corresponds to Rust `Gate::Failover`. Like `atLeast`, it has `needs k` and `degraded_below m` (`m = k + spare`). Its static reading (structure function and level) equals `atLeast k spare members` (`Gate.failover_static`). `primary` does not affect the static reading. A role with `spare = 1` that lost its standby is `degraded` (`Examples.lean`).
+  - `failover k spare members primary` corresponds to Rust `Gate::Failover`. Like `atLeast`, it has `needs k` and `degraded_below m` (`m = k + spare`). Its structure function and counting level equal those of `atLeast k spare members` (`Gate.failover_static`). Its level is the counting level lowered from `up` to `degraded` when the member `primary` indexes is `degraded`: a primary that is up serves, and one that serves degraded is not lifted by an idle standby (audit H1). A role with `spare = 1` that lost its standby is `degraded` (`Examples.lean`).
 - `Circuit E n` is a circuit of `n` gates, built from `empty` by adding one gate at a time with `push`.
 
 The gate added as number `n` can refer only to the `n` gates before it (`Fin n`). So a cycle cannot be written. Several parents can refer to one gate, so counting a shared dependency twice cannot happen.
@@ -151,15 +151,18 @@ The only word that an item of `fulfils` can carry is `primary`. There is no soft
 - `event e` is `down` if `e` has failed and `up` otherwise.
 - `and deps` is the meet of the edge levels. A hard edge passes the target's level unchanged. A soft edge passes the `softened` level.
 - `atLeast k spare members` is `up` if at least `k + spare` members are `up`. Otherwise it is `degraded` if at least `k` members are `degraded` or above. Otherwise it is `down`.
+- `failover k spare members primary` is the same (`Gate.levelCount`), except that it is `degraded` instead of `up` when its primary is `degraded` (`Gate.masked`). This is the only place the level reads which member serves, and the only one that is not monotone: with the primary `down` too, the count decides and can be `up` again (`Circuit.level_not_mono`).
 
-**Meaning of `degraded`.** The service performs its core function, but something is missing. Formally, the `Mode.core` structure function is true and the `Mode.full` structure function is false (`level_eq_ite`). What is missing is one of these:
+**Meaning of `degraded`.** The service performs its core function, but something is missing. Formally, the `Mode.core` structure function is true and the level is not `up`; on a circuit without failover roles, the `Mode.full` structure function is false (`level_eq_ite`). What is missing is one of these:
 
 - A soft dependency is not up. When the soft target is `degraded`, the dependant is also `degraded`, because the target is not fully up.
 - In some role, the up members meet `needs` but do not reach `m` of `degraded_below m`. A member that became `degraded` by losing a soft dependency is not counted as an `up` member, so `m` is not reached.
 
+- The primary of a failover role serves `degraded`, whatever its standbys are.
+
 If a hard dependency or `needs` is not met, the level is `down`. A missing soft dependency does not make it `down`.
 
-An `atLeast k` with `spare = 0` has the level of the member that is k-th best (`atLeast_level_ge_iff`).
+An `atLeast k` with `spare = 0` has the level of the member that is k-th best (`atLeast_levelCount_ge_iff`).
 
 ## Theorems
 
@@ -169,11 +172,15 @@ Names are written without the `Infracle.` prefix.
 |---|---|---|
 | 1 | `Circuit.sf_mono` | If `F ⊆ G` and the gate is up under `G`, it is up under `F`. Holds for every `Mode` |
 | corollary of 1 | `Circuit.stops_upward_closed` | The set of failure sets that stop a gate is upward closed. A superset of a stopping set also stops |
-| 2 | `Circuit.level_mono` | If `F ⊆ G`, the level under `G` is at most the level under `F` |
-| 3 | `Circuit.degraded_le_level_iff` | Level `degraded` or above is equivalent to the `Mode.core` structure function being true |
-| 4 (corrected) | `Circuit.level_eq_up_iff` | Level `up` is equivalent to the `Mode.full` structure function being true |
-| 4 (original form) | `Circuit.level_eq_up_iff_softHard` | For a circuit with no capacity spare (`NoSpare`), level `up` is equivalent to the `Mode.softHard` structure function being true |
+| 2 | `Circuit.level_mono` | On a circuit with no failover role (`NoFailover`): if `F ⊆ G`, the level under `G` is at most the level under `F` |
+| 2, for `down` | `Circuit.degraded_le_level_mono` | If `F ⊆ G` and the level under `G` is `degraded` or above, so is the level under `F`. Holds with failover roles |
+| not 2 | `Circuit.level_not_mono` | The H1 circuit (`maskExample`): one more failure raises a failover role from `degraded` to `up` |
+| 3 | `Circuit.degraded_le_level_iff` | Level `degraded` or above is equivalent to the `Mode.core` structure function being true. Holds with failover roles |
+| 4 (corrected) | `Circuit.level_eq_up_iff` | On a circuit with no failover role: level `up` is equivalent to the `Mode.full` structure function being true |
+| half of 4 | `Circuit.level_eq_up_sf_full` | Level `up` implies the `Mode.full` structure function. Holds with failover roles |
+| 4 (original form) | `Circuit.level_eq_up_iff_softHard` | For a circuit with no capacity spare (`NoSpare`) and no failover role, level `up` is equivalent to the `Mode.softHard` structure function being true |
 | 5 | 2 to 4 above | Hold unchanged for circuits where `atLeast` has `spare`. A circuit with `spare = 0` returns to the original form by `sf_full_eq_sf_softHard` |
+| counting level | `Circuit.levelCount_mono`, `Circuit.levelCount_eq_up_iff`, `Circuit.levelCount_eq_ite`, `Circuit.degraded_le_levelCount_iff`, `Circuit.levelCount_eq_up_iff_softHard` | Properties 2 to 4 for the counting level, which reads a failover role as `atLeast`, with failover roles. `Circuit.level_eq_levelCount` says the level is the counting level on a circuit with no failover role |
 
 Property 4 is corrected when capacity degradation is added:
 
@@ -181,7 +188,7 @@ Property 4 is corrected when capacity degradation is added:
 - The corrected statement is "level `up` is equivalent to the structure function being true when soft is treated as hard and the required count of every `atLeast k spare` gate is raised from `k` to `k + spare`". This is `level_eq_up_iff`, the `Mode.full` structure function.
 - For a circuit with no spare (`spare = 0`), the required count does not change and the original statement returns. This is `level_eq_up_iff_softHard`.
 
-No claim was weakened.
+Until audit H1 no claim was weakened. H1 weakened properties 2 and 4 to circuits without failover roles: a failover role's level reads its primary, and Rust's `Mode::Full` is `level = up`, which `Mode.full` (counting) no longer is with failover roles. The counting level keeps the old theorems in general.
 
 Property 5 is not a separate theorem, because capacity degradation was built into the gates from the start as one model. The theorems of properties 2 to 4 already include capacity degradation.
 
@@ -189,14 +196,14 @@ There are also supporting theorems.
 
 | Lean name | Statement |
 |---|---|
-| `Circuit.level_eq_ite` | The level is `up` if `Mode.full` is true, otherwise `degraded` if `Mode.core` is true, otherwise `down`. This is the same as the `survives` verdict of the prototype |
+| `Circuit.level_eq_ite` | On a circuit with no failover role, the level is `up` if `Mode.full` is true, otherwise `degraded` if `Mode.core` is true, otherwise `down` |
 | `Circuit.sf_full_le_sf_core` | If `Mode.full` is true, `Mode.core` is also true |
 | `Circuit.sf_full_eq_sf_softHard` | For a circuit with no capacity spare, the `Mode.full` and `Mode.softHard` structure functions are equal |
-| `Gate.atLeast_level_ge_iff` | The level of an `atLeast k` with `spare = 0` is at least `ℓ` if and only if at least `k` members have level at least `ℓ` (when `ℓ` is not `down`) |
-| `Gate.failover_static` | The structure function (in every `Mode`) and the level of `failover k spare members primary` equal those of `atLeast k spare members`. Properties 1 to 4 hold unchanged for circuits that contain `failover` |
+| `Gate.atLeast_levelCount_ge_iff` | The level of an `atLeast k` with `spare = 0` is at least `ℓ` if and only if at least `k` members have level at least `ℓ` (when `ℓ` is not `down`) |
+| `Gate.failover_static` | The structure function (in every `Mode`) and the counting level of `failover k spare members primary` equal those of `atLeast k spare members`. Property 1 holds unchanged for circuits that contain `failover` |
 | `Circuit.eval_rel` | If two evaluations preserve a relation gate by gate, they preserve it for the whole circuit. Properties 1, 3, and 4 use this induction once and need only per-gate lemmas |
 
-Property 2 is derived from properties 1, 3, and 4, because the level is decided by two facts, "is it `degraded` or above" and "is it `up`", and both are monotone in the failure set.
+Property 2 is derived from properties 1, 3, and 4, because the level is decided by two facts, "is it `degraded` or above" and "is it `up`". The first is monotone in the failure set always; the second only without failover roles.
 
 ### Use in minimal cut set enumeration
 
@@ -352,7 +359,7 @@ It was checked that writing a wrong expected value fails the build.
 
 - **That the Rust implementation matches these Lean definitions.** The proofs hold for the circuits and evaluation defined here. That `Circuit` in `infracle-core` has the same meaning is checked by the P4 tests that use the answers of `level-oracle` ([cross-checking with Rust](#cross-checking-with-rust)).
 - **The translation from model to circuit.** Name resolution, the `--basis sla` collapse, and the reading of `Failover` gates are not defined. The node-to-gate table above is prose.
-- **The temporal reading of the `Failover` gate.** The static reading is defined as the `failover` gate, and `Gate.failover_static` proves it equals `atLeast k spare`. The part where the temporal check reads `Failover` as state (switchover, fencing) is not covered.
+- **The temporal reading of the `Failover` gate.** The static reading is defined as the `failover` gate, and `Gate.failover_static` proves its count reading equals `atLeast k spare`. The part where the temporal check reads `Failover` as state (switchover, fencing) is not covered.
 - **Probability and BDDs.** The availability computation and the correctness of the BDD conversion are not covered. Only the monotonicity of the structure function is shown.
 - **Whether the meaning of `degraded` fits the design.** What is proven is that the level definition is consistent with the two structure functions. Whether choices such as "when a soft target is `degraded`, the dependant is also `degraded`" and "`up` needs `m` members" are right in operation is outside this proof.
 - **Circuits where `needs` exceeds the member count.** `atLeast 3 0 [a, b]` is always `down`, and the theorems hold for this circuit too. Static checks such as `RoleUnderfilled` are Rust's job. Likewise, a role whose `m` exceeds the member count cannot be `up`.

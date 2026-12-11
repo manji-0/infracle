@@ -6,9 +6,10 @@ import Infracle
 
 Reads a JSON array of cases on stdin. Each case is a circuit (`gates`, in topological order)
 and a set of failed basic events (`failed`). For each case it prints, in one JSON array, the
-`Circuit.level` of every gate and the `Circuit.sf` of every gate under `Mode.core` and
-`Mode.full`. The answers come from the definitions in `Infracle/`, not from a copy, so the Rust
-`Circuit::level` and structure function can be checked against them
+`Circuit.level` of every gate and the `Circuit.sf` of every gate under `Mode.core`. The answers
+come from the definitions in `Infracle/`, not from a copy, so the Rust `Circuit::level` and
+structure function can be checked against them. Rust's `Mode::Full` is `level = up`: the Lean
+`Mode.full` reads a failover role as `atLeast` and is no longer it (audit H1)
 (`docs/degraded.md`, "一致の確かめ方").
 
 Input case (extra fields are ignored):
@@ -21,8 +22,8 @@ Input case (extra fields are ignored):
  "failed": ["a"]}
 ```
 
-Output element: `{"levels": ["down" | "degraded" | "up", ...], "sf_core": [bool, ...],
-"sf_full": [bool, ...]}`, one entry per gate. A reference to a gate that is not strictly
+Output element: `{"levels": ["down" | "degraded" | "up", ...], "sf_core": [bool, ...]}`, one
+entry per gate. A reference to a gate that is not strictly
 earlier is rejected, with a message on stderr and exit code 1. Nothing is coerced.
 -/
 
@@ -79,8 +80,7 @@ def answer (c : AnyCircuit) (failed : List String) : Lean.Json :=
     Lean.Json.arr (ids.map fun i => Lean.Json.bool (c.2.sf md F i)).toArray
   Lean.Json.mkObj
     [("levels", Lean.Json.arr (ids.map fun i => Lean.Json.str (levelName (c.2.level F i))).toArray),
-     ("sf_core", bools Mode.core),
-     ("sf_full", bools Mode.full)]
+     ("sf_core", bools Mode.core)]
 
 def runCase (j : Lean.Json) : Except String Lean.Json := do
   let c ← buildCircuit (← (← j.getObjVal? "gates").getArr?).toList

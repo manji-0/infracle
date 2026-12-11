@@ -647,6 +647,7 @@ impl<'m> Analysis<'m> {
                     role,
                     members,
                     primary,
+                    untimed: false,
                     ..
                 } => (self.model.role(*role).switchover_hours.clone())
                     .map(|switchover| (*role, members[*primary], switchover)),

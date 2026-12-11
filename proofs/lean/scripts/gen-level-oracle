@@ -3,7 +3,8 @@
 
 Run `python3 -I proofs/lean/scripts/gen-level-oracle` from anywhere. It builds `level-oracle`
 (`lake build level-oracle`), feeds it the circuits, and writes `proofs/lean/oracle/level.json`.
-The answers come from Lean's `Circuit.level` and `Circuit.sf`, never from this script. The
+The answers come from Lean's `Circuit.level` and `Circuit.sf`, never from this script. Rust's
+`Mode::Full` is compared with `level == "up"`. The
 Rust tests read the file (docs/degraded.md, "一致の確かめ方").
 
   --check   regenerate in memory and fail when the committed file differs
@@ -28,7 +29,7 @@ MAX_COST = 60000  # bounds the oracle's work: Circuit.eval re-evaluates shared g
 
 LEAN = pathlib.Path(__file__).resolve().parent.parent
 OUT = LEAN / "oracle" / "level.json"
-SCHEMA = "infracle-level-oracle/1"
+SCHEMA = "infracle-level-oracle/2"
 
 # Minimum number of cases that must show each feature, or the script fails.
 MIN_FEATURE = 20
@@ -51,11 +52,13 @@ def refs(g):
 
 def cost(gates):
     """Number of gate evaluations Circuit.eval makes for the last gate; the level function
-    reads each member twice, so role gates count twice."""
+    reads each member twice, so role gates count twice, and a failover gate reads its
+    primary once more."""
     c = []
     for g in gates:
         mult = 2 if g["kind"] in ("atLeast", "failover") else 1
-        c.append(1 + mult * sum(c[r] for r in refs(g)))
+        extra = c[g["members"][g["primary"]]] if g["kind"] == "failover" else 0
+        c.append(1 + mult * sum(c[r] for r in refs(g)) + extra)
     return max(c)
 
 
@@ -84,7 +87,11 @@ def circuit(rng):
             spare = rng.randint(0, len(picks) - k) if rng.random() < 0.6 else 0
             g = {"kind": kind, "k": k, "spare": spare, "members": picks}
             if kind == "failover":
-                g["primary"] = rng.randrange(len(picks))
+                # A primary with a soft edge, when there is one, so that it can serve degraded
+                # while a standby is up (audit H1).
+                soft = [i for i, j in enumerate(picks) if gates[j]["kind"] == "and"
+                        and any(d["soft"] for d in gates[j]["deps"])]
+                g["primary"] = soft[0] if soft else rng.randrange(len(picks))
         trial = gates + [g]
         if cost(trial) <= MAX_COST:
             gates = trial
@@ -94,9 +101,17 @@ def circuit(rng):
     return gates
 
 
+# Audit H1 (`avail/p/mask.infra`): P needs soft(L), Q is an idle standby. With L down the
+# role is degraded, and with P down too it is up again.
+MASK = [{"kind": "event", "event": "L"}, {"kind": "event", "event": "P"},
+        {"kind": "event", "event": "Q"},
+        {"kind": "and", "deps": [{"target": 0, "soft": True}, {"target": 1, "soft": False}]},
+        {"kind": "failover", "k": 1, "spare": 0, "members": [3, 2], "primary": 0}]
+
+
 def cases():
     rng = random.Random(SEED)
-    out = []
+    out = [{"gates": MASK, "failed": f} for f in ([], ["L"], ["L", "P"], ["L", "P", "Q"])]
     while len(out) < CASES:
         gates = circuit(rng)
         if cost(gates) > MAX_COST:
@@ -123,14 +138,15 @@ def run_oracle(inputs):
 def sanity(case, a):
     """The answers satisfy Lean's properties 3 and 4; a mismatch means a broken pipeline."""
     n = len(case["gates"])
-    assert len(a["levels"]) == len(a["sf_core"]) == len(a["sf_full"]) == n
-    for lv, core, full in zip(a["levels"], a["sf_core"], a["sf_full"]):
-        assert (lv != "down") == core and (lv == "up") == full, (case, a)
+    assert len(a["levels"]) == len(a["sf_core"]) == n
+    for lv, core in zip(a["levels"], a["sf_core"]):
+        assert (lv != "down") == core, (case, a)
 
 
 def coverage(data):
     c = {k: 0 for k in ("cases", "atLeast spare>0", "failover spare>0", "soft edges",
-                        "root up", "root degraded", "root down", "failover spare>0 degraded")}
+                        "root up", "root degraded", "root down", "failover spare>0 degraded",
+                        "failover held by its primary")}
     gates = {"event": 0, "and": 0, "atLeast": 0, "failover": 0}
     for case in data:
         c["cases"] += 1
@@ -144,6 +160,12 @@ def coverage(data):
         c["failover spare>0 degraded"] += any(
             g["kind"] == "failover" and g["spare"] > 0 and lv == "degraded"
             for g, lv in zip(gs, case["levels"]))
+        lv = case["levels"]
+        c["failover held by its primary"] += any(
+            g["kind"] == "failover" and lv[i] == "degraded"
+            and lv[g["members"][g["primary"]]] == "degraded"
+            and sum(lv[m] == "up" for m in g["members"]) >= g["k"] + g["spare"]
+            for i, g in enumerate(gs))
     return c, gates
 
 
@@ -166,7 +188,10 @@ def main():
         print(f"  {k}: {v}")
     for k, v in c.items():
         if k not in ("cases",):
-            assert v >= MIN_FEATURE, f"too few cases with {k}: {v} < {MIN_FEATURE}"
+            # The H1 shape needs a soft target down, its primary up and a standby up: rare in
+            # random circuits, so the MASK cases are added by hand.
+            least = 5 if k == "failover held by its primary" else MIN_FEATURE
+            assert v >= least, f"too few cases with {k}: {v} < {least}"
     text = render(data)
     json.loads(text)
     if check:

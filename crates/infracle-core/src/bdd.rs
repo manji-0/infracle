@@ -33,6 +33,7 @@ pub struct Bdd {
     unique: HashMap<(u32, Ref, Ref), Ref>,
     and_cache: HashMap<(Ref, Ref), Ref>,
     or_cache: HashMap<(Ref, Ref), Ref>,
+    not_cache: HashMap<Ref, Ref>,
     cap: usize,
 }
 
@@ -50,6 +51,7 @@ impl Bdd {
             unique: HashMap::new(),
             and_cache: HashMap::new(),
             or_cache: HashMap::new(),
+            not_cache: HashMap::new(),
             cap,
         }
     }
@@ -84,6 +86,24 @@ impl Bdd {
 
     pub fn or(&mut self, a: Ref, b: Ref) -> Built {
         self.apply(a, b, false)
+    }
+
+    pub fn not(&mut self, a: Ref) -> Built {
+        if a == TRUE {
+            return Ok(FALSE);
+        }
+        if a == FALSE {
+            return Ok(TRUE);
+        }
+        if let Some(&r) = self.not_cache.get(&a) {
+            return Ok(r);
+        }
+        let n = self.node(a);
+        let lo = self.not(n.lo)?;
+        let hi = self.not(n.hi)?;
+        let r = self.mk(n.var, lo, hi)?;
+        self.not_cache.insert(a, r);
+        Ok(r)
     }
 
     fn apply(&mut self, a: Ref, b: Ref, is_and: bool) -> Built {
@@ -181,9 +201,9 @@ impl Bdd {
         c: &Circuit,
         mode: Mode,
         g: GateId,
-        memo: &mut HashMap<GateId, Ref>,
+        memo: &mut HashMap<(Mode, GateId), Ref>,
     ) -> Built {
-        if let Some(&r) = memo.get(&g) {
+        if let Some(&r) = memo.get(&(mode, g)) {
             return Ok(r);
         }
         let r = match c.gate(g) {
@@ -200,12 +220,29 @@ impl Bdd {
                 k,
                 spare,
                 of: members,
-            }
-            | Gate::Failover {
-                k, spare, members, ..
             } => self.build_at_least(c, mode, mode.need(*k, *spare), members, memo)?,
+            Gate::Failover {
+                k,
+                spare,
+                members,
+                primary,
+                ..
+            } => {
+                let count = self.build_at_least(c, mode, mode.need(*k, *spare), members, memo)?;
+                match mode {
+                    Mode::Core => count,
+                    // A primary that serves degraded keeps the role from `Full` (audit H1).
+                    Mode::Full => {
+                        let full = self.build(c, Mode::Full, members[*primary], memo)?;
+                        let core = self.build(c, Mode::Core, members[*primary], memo)?;
+                        let stopped = self.not(core)?;
+                        let serves_fully = self.or(full, stopped)?;
+                        self.and(count, serves_fully)?
+                    }
+                }
+            }
         };
-        memo.insert(g, r);
+        memo.insert((mode, g), r);
         Ok(r)
     }
 
@@ -215,7 +252,7 @@ impl Bdd {
         mode: Mode,
         k: usize,
         of: &[GateId],
-        memo: &mut HashMap<GateId, Ref>,
+        memo: &mut HashMap<(Mode, GateId), Ref>,
     ) -> Built {
         let members = of
             .iter()
@@ -376,7 +413,6 @@ fn is_subset(small: &[usize], big: &[usize]) -> bool {
 mod tests {
     use super::*;
     use crate::circuit::random::{gate_ids, random_circuit, Rng};
-    use crate::minimal::minimal_sets;
     use crate::num::ratio;
 
     fn var(b: &mut Bdd, i: u32) -> Ref {
@@ -444,12 +480,35 @@ mod tests {
         candidates
     }
 
-    /// `minimal_false_sets` against `minimal_sets` over the circuit's own `eval`, on every gate
-    /// of random circuits (failover, `spare`, soft edges), in both modes, with random
-    /// candidates and every bound from 0 to two past the number of events.
+    /// The sets of at most `k` of `n` candidates for which `stops` holds and for no proper
+    /// subset, by trying every set: unlike `minimal_sets`, it needs no upward closure, which
+    /// `Full` lacks (audit H1). Ordered by size, then lexicographically.
+    fn minimal_by_every_set(
+        n: usize,
+        k: usize,
+        stops: impl Fn(&[usize]) -> bool,
+    ) -> Vec<Vec<usize>> {
+        let set = |mask: u32| -> Vec<usize> { (0..n).filter(|&i| mask >> i & 1 == 1).collect() };
+        let stopping: Vec<u32> = (0u32..1 << n).filter(|&m| stops(&set(m))).collect();
+        let mut out: Vec<Vec<usize>> = stopping
+            .iter()
+            .filter(|&&m| m.count_ones() as usize <= k)
+            .filter(|&&m| !stopping.iter().any(|&o| o != m && o & m == o))
+            .map(|&m| set(m))
+            .collect();
+        out.sort_by(|x, y| x.len().cmp(&y.len()).then_with(|| x.cmp(y)));
+        out
+    }
+
+    /// `minimal_false_sets` against every set over the circuit's own `eval`, on every gate of
+    /// random circuits (failover, `spare`, soft edges), in both modes, with random candidates
+    /// and every bound from 0 to two past the number of events. Non-candidates are held up.
     #[test]
     fn false_sets_are_the_minimal_sets_of_the_circuit() {
         let mut checked = 0;
+        // Cases where a set stops the gate and one more failure brings it back: `Full` with
+        // a degraded primary that then stops (audit H1).
+        let mut rises = 0;
         for seed in 0..400 {
             let (c, n_events) = random_circuit(seed);
             let mut rng = Rng(seed);
@@ -463,7 +522,18 @@ mod tests {
                         let stops = |set: &[usize]| {
                             !c.eval(g, mode, &|e| set.iter().any(|&i| candidates[i] == e), None)
                         };
-                        let want = minimal_sets(candidates.len(), k, stops);
+                        let want = minimal_by_every_set(candidates.len(), k, stops);
+                        if k == 0 {
+                            let n = candidates.len();
+                            rises += (0u32..1 << n)
+                                .filter(|&m| {
+                                    let at = |m: u32| -> Vec<usize> {
+                                        (0..n).filter(|&i| m >> i & 1 == 1).collect()
+                                    };
+                                    stops(&at(m)) && (0..n).any(|i| !stops(&at(m | 1 << i)))
+                                })
+                                .count();
+                        }
                         let mut got = b.minimal_false_sets(root, k, &position);
                         got.sort_by(|x, y| x.len().cmp(&y.len()).then_with(|| x.cmp(y)));
                         let ctx = format!("seed {seed} gate {g:?} {mode:?} k {k} {candidates:?}");
@@ -477,24 +547,38 @@ mod tests {
             checked > 1000,
             "{checked} cases had a cut set of two or more"
         );
+        assert!(
+            rises > 10,
+            "{rises} sets stop a gate that one more failure brings up"
+        );
     }
 
-    /// The precondition of the extraction (Lean `stops_upward_closed`): on every gate of
-    /// random circuits, in both modes, no node's `lo` is true where its `hi` is false, so
-    /// failing one more event never brings a stopped gate up.
+    /// Lean `stops_upward_closed`: on every gate of random circuits, no node's `lo` is true
+    /// where its `hi` is false in `Core`, so failing one more event never brings a stopped
+    /// gate up. `Full` is the same below no failover gate; above one it is not (audit H1).
     #[test]
-    fn every_node_of_a_random_circuit_is_monotone() {
+    fn every_node_of_a_random_circuit_is_monotone_in_core() {
+        let mut full_rises = 0;
         for seed in 0..400 {
             let (c, _) = random_circuit(seed);
             for g in gate_ids(&c) {
+                let failover = c
+                    .reach(g, Mode::Full)
+                    .iter()
+                    .any(|&r| matches!(c.gate(r), Gate::Failover { .. }));
                 for mode in [Mode::Core, Mode::Full] {
                     let mut b = Bdd::new(100_000);
                     let root = b.from_gate(&c, mode, g).unwrap();
                     let bad = b.non_monotone_nodes(root);
-                    assert!(bad.is_empty(), "seed {seed} gate {g:?} {mode:?}: {bad:?}");
+                    if mode == Mode::Full && failover {
+                        full_rises += usize::from(!bad.is_empty());
+                    } else {
+                        assert!(bad.is_empty(), "seed {seed} gate {g:?} {mode:?}: {bad:?}");
+                    }
                 }
             }
         }
+        assert!(full_rises > 10, "{full_rises} Full gates rise on a failure");
     }
 
     #[test]

@@ -23,7 +23,7 @@ elab "#check_axioms " ids:ident* : command => do
 #check_axioms Infracle.Circuit.eval_rel
 #check_axioms Infracle.Circuit.sf_mono
 #check_axioms Infracle.Circuit.stops_upward_closed
-#check_axioms Infracle.Gate.atLeast_level_ge_iff
+#check_axioms Infracle.Gate.atLeast_levelCount_ge_iff
 #check_axioms Infracle.Circuit.degraded_le_level_iff
 #check_axioms Infracle.Circuit.level_eq_up_iff
 #check_axioms Infracle.Circuit.level_mono
@@ -31,6 +31,12 @@ elab "#check_axioms " ids:ident* : command => do
 #check_axioms Infracle.Circuit.sf_full_le_sf_core
 #check_axioms Infracle.Circuit.sf_full_eq_sf_softHard
 #check_axioms Infracle.Circuit.level_eq_up_iff_softHard
+#check_axioms Infracle.Circuit.levelCount_mono
+#check_axioms Infracle.Circuit.levelCount_eq_up_iff
+#check_axioms Infracle.Circuit.level_eq_levelCount
+#check_axioms Infracle.Circuit.level_eq_up_sf_full
+#check_axioms Infracle.Circuit.degraded_le_level_mono
+#check_axioms Infracle.Circuit.level_not_mono
 #check_axioms Infracle.Minimal.sublist_range_iff
 #check_axioms Infracle.Minimal.mem_combos
 #check_axioms Infracle.Minimal.mem_minimalSets
@@ -48,7 +54,7 @@ elab "#check_axioms " ids:ident* : command => do
 #check_axioms Infracle.Game.breaksIdx_upClosed
 #check_axioms Infracle.Game.breaks_restrict
 #check_axioms Infracle.Gate.sf_failover
-#check_axioms Infracle.Gate.level_failover
+#check_axioms Infracle.Gate.levelCount_failover
 #check_axioms Infracle.Gate.failover_static
 #check_axioms Infracle.Recovery.Net.eval_mono
 #check_axioms Infracle.Recovery.Model.solve_mono

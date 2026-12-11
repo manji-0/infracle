@@ -387,3 +387,54 @@ fn a_model_with_fully_up_assertions_checks_clean() {
     let out = run(&["check"], &text);
     assert_eq!(out.code, 0, "{}", out.stdout);
 }
+
+/// Audit H1: the primary P loses its soft log while the standby Q is intact and idle. P still
+/// serves, degraded, so the role is degraded: Q being up does not lift it. Read through a grace
+/// longer than the switchover, the role keeps its primary as well.
+#[test]
+fn an_idle_standby_does_not_hide_a_degraded_primary() {
+    let text = r#"
+module t.mask
+const LogA: Component = { label: "audit log a", estimate: 99, scope: "global", fulfils: LogsA }
+const LogB: Component = { label: "audit log b", estimate: 99, scope: "global", fulfils: LogsB }
+const P: Component = { label: "db primary", estimate: 99.9, scope: "global", fulfils: primary(Db), requires: [soft(LogsA)] }
+const Q: Component = { label: "db standby", estimate: 99.9, scope: "global", fulfils: Db, requires: [soft(LogsB)] }
+const LogsA: Role = { label: "logs a", needs: 1 }
+const LogsB: Role = { label: "logs b", needs: 1 }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s }
+const S: Service = { label: "s", requires: [Db] }
+const LoseLogA: Scenario = { label: "primary's audit log down", fails: [LogA] }
+const LoseBoth: Scenario = { label: "primary's log and the primary down", fails: [LogA, P] }
+survives(S, LoseLogA).fullyUp()
+survives(S, LoseBoth).fullyUp()
+tolerates(S, 1).fullyUp()
+"#;
+    for text in [
+        text.to_string(),
+        text.replace("requires: [Db]", "requires: [soft(Db, 5m)]"),
+    ] {
+        for basis in ["estimate", "sla"] {
+            let out = verify(&text, basis);
+            assert_eq!(
+                verdict(&out, "survives(S, LoseLogA).fullyUp()"),
+                "unmet  [degraded]",
+                "{basis}\n{out}"
+            );
+            // With P down too, Q takes over: more failures, a higher level.
+            assert_eq!(
+                verdict(&out, "survives(S, LoseBoth).fullyUp()"),
+                "met  [up]",
+                "{basis}\n{out}"
+            );
+            assert_eq!(
+                verdict(&out, "tolerates(S, 1).fullyUp()"),
+                "unmet  counterexample {LogA}",
+                "{basis}\n{out}"
+            );
+            // `estimate` only: no part has an `sla`. 99% of the time LogA is up.
+            if basis == "estimate" {
+                assert!(out.contains("fully up:                98.99990%"), "{out}");
+            }
+        }
+    }
+}

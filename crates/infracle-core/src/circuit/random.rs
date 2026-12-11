@@ -71,12 +71,20 @@ pub(crate) fn random_circuit(seed: u64) -> (Circuit, usize) {
                     .into_iter()
                     .map(|g| GateId(g as u32))
                     .collect();
+                // A primary with a soft edge, when there is one, so that it can serve
+                // degraded while a standby is up (audit H1).
+                let soft = |g: &GateId| matches!(&gates[g.index()], Gate::And(edges) if edges.iter().any(|e| e.soft));
+                let primary = members
+                    .iter()
+                    .position(soft)
+                    .unwrap_or_else(|| rng.between(0, members.len() - 1));
                 Gate::Failover {
                     role: RoleId(0),
                     k: rng.between(1, members.len()) as u32,
-                    spare: 0,
+                    spare: rng.between(0, 2) as u32,
+                    primary,
                     members,
-                    primary: 0,
+                    untimed: rng.between(0, 1) == 0,
                 }
             }
         };

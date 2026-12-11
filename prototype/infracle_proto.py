@@ -312,6 +312,11 @@ class Model:
         elif k == "role":
             live = sum(self.up(c, failed, with_soft, memo) for c in self.members.get(n, []))
             r = live >= self.need(n, with_soft) and all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft))
+            # a failover role's primary serves while it is up: serving degraded, it keeps the
+            # role from fully up, whatever the idle standbys are (audit H1)
+            prim = self.primary.get(n)
+            if r and with_soft and v.get("mode") == "failover" and prim is not None:
+                r = self.up(prim, failed, True, memo) or not self.up(prim, failed, False)
         elif k == "service":
             r = all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft))
         else:

@@ -50,26 +50,26 @@ One circuit is built per basis. The reading is chosen at evaluation time by `Mod
 
 - An `And` edge records whether it is soft. A dependency with a grace, `soft(X, g)`, becomes two edges: a soft edge to `X` and a hard edge to `X@g`. `X@g` is a copy of `X` in which the gate of every event with `maxRepair` at most `g` is replaced by an empty `And`, which is always up. Graces inside it are read as `max(t, g)` ([delayed.md](./delayed.md#up-condition)). There is no new gate. `AtLeast` and `Failover` carry a spare count `spare`. `spare` is `m - needs` from the role's `degradedBelow: m`, or 0 without that field. If edges to the same target are both hard and soft, they merge into one hard edge.
 - `Mode::Core` ignores soft edges and requires `k` members from `AtLeast`. `Mode::Full` reads soft edges as hard and requires `k + spare` members.
-- With `Basis::Sla`, components, roles, networks, and links that have `sla` collapse. A component keeps only its own `Event` and `requires`, and drops its placement domains. A role becomes an `And` of its own `Event` and an `AtLeast { k, spare: 0 }` whose units are the `And` of the units' members' `requires` targets, in place of its members. The `AtLeast` is left out when no member requires anything. Its own `requires` targets stay.
+- With `Basis::Sla`, components, roles, networks, and links that have `sla` collapse. A component keeps only its own `Event` and `requires`, and drops its placement domains. A role becomes an `And` of its own `Event` and an `AtLeast { k, spare: 0 }` whose units are the `And` of the units' members' `requires` targets, in place of its members. For a failover role that is a `Failover { untimed: true }` over the units, so that a primary whose requires are degraded keeps the role from `Full` (audit H1); `untimed` counts no switchover, as the contract covers it. The `AtLeast` is left out when no member requires anything. Its own `requires` targets stay.
 - Gates of the same shape merge into one. A shared dependency points to one gate, so it is not counted twice.
 
-The static reading of `Failover` is the same as `AtLeast { k: needs, spare }`. The `FailoverNeedsOne` check makes `needs` always 1. The gate holds k itself (`Failover { k, .. }`). Only `RoleOverride`, the temporal check, and the switchover computation read `role` and `primary`. In Lean, `Gate.failover_static` proves this same reading for both the structure function and the level. Only the temporal check replaces this reading with state ([temporal properties](#temporal-properties)).
+In `Mode::Core` the static reading of `Failover` is the same as `AtLeast { k: needs, spare }`. The `FailoverNeedsOne` check makes `needs` always 1. The gate holds k itself (`Failover { k, .. }`). In `Mode::Full` it also needs its primary fully up or stopped: `count ∧ (Full(primary) ∨ ¬Core(primary))`, because a primary that is up serves, and one that serves degraded keeps the role degraded however many idle standbys are up (audit H1, [degraded.md](./degraded.md#additions-to-the-language)). `RoleOverride`, the temporal check, and the switchover computation read `role` and `primary` too. `untimed` marks a gate with no switchover to count and no `RoleOverride`: the copy read through a grace past the switchover, and the units of a role under contract. In Lean the count reading is `Gate.levelCount` (`Gate.failover_static`), and `Gate.level` lowers it by the primary. Only the temporal check replaces this reading with state ([temporal properties](#temporal-properties)).
 
-**Procedure and the properties it relies on.** `Circuit::eval` evaluates gates recursively with memoization, in the reading given by `Mode`. Every gate is monotone in its inputs, so the structure function is monotone in `F`. If `F ⊆ G` and `up(n, G)`, then `up(n, F)`. Monotonicity is a premise for cut sets, `tolerates`, the RTO sandwich, and non-negative importance.
+**Procedure and the properties it relies on.** `Circuit::eval` evaluates gates recursively with memoization per mode, in the reading given by `Mode`. In `Mode::Core` every gate is monotone in its inputs, so the structure function is monotone in `F`. If `F ⊆ G` and `up(n, G)`, then `up(n, F)`. Monotonicity is a premise for cut sets, `tolerates`, the RTO sandwich, and non-negative importance, all of which read `Mode::Core`. `Mode::Full` is monotone on circuits without failover roles; with them, a primary that stops brings a role whose primary served degraded back to full (the negation in the `Failover` reading). Only `fully up`, `.fullyUp()`, and the `degraded` column of the blast radius read `Mode::Full`, and none of them needs monotonicity (see [cut sets](#cut-sets-and-tolerates)).
 
 **Implementation.**
 
-- Gate type: `circuit.rs:81` `Gate`
-- Evaluation: `circuit.rs:184` `Circuit::eval`, `circuit.rs:195` `eval_in`. The static reading of `Failover` is inside `circuit.rs:195` `eval_in`, which uses the gate's `k`
-- Construction: `circuit.rs:510` `Builder::at`. Soft edges and graces: `circuit.rs:446` `deps`. Collapsing: `circuit.rs:345` `covered_by_contract` and `circuit.rs:506` `collapsed`
-- BDD conversion: `bdd.rs:174` `Bdd::from_gate`. `Failover` is built inside `bdd.rs:179` `build` as "`k` or more", like `AtLeast`
+- Gate type: `circuit.rs:83` `Gate`
+- Evaluation: `circuit.rs:190` `Circuit::eval`, `circuit.rs:202` `eval_in`. The static reading of `Failover` is inside `circuit.rs:202` `eval_in`, which uses the gate's `k`
+- Construction: `circuit.rs:534` `Builder::at`. Soft edges and graces: `circuit.rs:470` `deps`. Collapsing: `circuit.rs:369` `covered_by_contract` and `circuit.rs:530` `collapsed`
+- BDD conversion: `bdd.rs:194` `Bdd::from_gate`. `Failover` is built inside `bdd.rs:199` `build` as "`k` or more", like `AtLeast`, and in `Mode::Full` with its primary's condition through `Bdd::not`
 
 **Checks and what is unproven.**
 
-- Proven: Lean `Circuit.sf_mono` (the structure function is monotone) and `Circuit.stops_upward_closed` (the set of stopping sets is upward closed). Both are theorems about the Lean `Circuit`. F3 added a `Failover` gate to the Lean `Circuit` and showed that its static reading equals `atLeast k 0` (`Gate.failover_static`). Both theorems hold for circuits that contain `Failover`.
+- Proven: Lean `Circuit.sf_mono` (the structure function is monotone) and `Circuit.stops_upward_closed` (the set of stopping sets is upward closed). Both are theorems about the Lean `Circuit` and its `Circuit.sf`, which reads `Failover` as `atLeast` in every mode (`Gate.failover_static`). For `Mode.core` that is the Rust reading. For `Mode.full` it is not: the Rust `Mode::Full` is `level = up`, which Lean's `Mode.full` equals only without failover roles (`Circuit.level_eq_up_iff`).
 - Not proven: that the Rust `Circuit` and the Lean `Circuit` have the same meaning. The gate correspondence is only prose in the [README](../proofs/lean/README.md#correspondence-between-design-nodes-and-gates). Since F3, `Failover` carries k, so Rust and Lean gates line up one to one.
 - Not defined or proven: the translation from model to circuit (name resolution, the `--basis sla` collapse).
-- BDD and circuit agree: `analysis.rs:1310` `the_bdd_agrees_with_the_circuit_on_every_failure_set` checks every failure set of one sample (`checkout-fixed.infra`), on both bases. No other model is checked.
+- BDD and circuit agree: `analysis.rs:1311` `the_bdd_agrees_with_the_circuit_on_every_failure_set` checks every failure set of one sample (`checkout-fixed.infra`), on both bases. No other model is checked.
 
 ## Availability and SLO verdict
 
@@ -130,9 +130,9 @@ When `p = q` (`q_e = mtbf_e / (mtbf_e + mttr_e)`), the frequency `f_r(S)` equals
 
 **Implementation.**
 
-- Probability: `analysis.rs:558` `p_up`, `analysis.rs:584` `exact`, `bdd.rs:316` `Bdd::probability`
-- Failover term: `analysis.rs:606` `failover_term`, `analysis.rs:639` `failover_rows`, `bdd.rs:134` `restrict`
-- Verdict: `analysis.rs:704` `avail` (the comparison is inside it)
+- Probability: `analysis.rs:558` `p_up`, `analysis.rs:584` `exact`, `bdd.rs:353` `Bdd::probability`
+- Failover term: `analysis.rs:606` `failover_term`, `analysis.rs:639` `failover_rows`, `bdd.rs:154` `restrict`
+- Verdict: `analysis.rs:705` `avail` (the comparison is inside it)
 
 **Checks and what is unproven.**
 
@@ -153,7 +153,7 @@ When `p = q` (`q_e = mtbf_e / (mtbf_e + mttr_e)`), the frequency `f_r(S)` equals
 - A minimal cut set is an `X ⊆ C` that satisfies `stops(X)` where no proper subset satisfies `stops`.
 - `cuts` lists the minimal cut sets of size at most `--max-cut` (default 3), by size, then by name within a size.
 - `tolerates(S, n)` is met when no minimal cut set of size at most `n` exists. The unmet counterexample is the first minimal cut set in the same order as `cuts` (smallest size, first by name).
-- `tolerates(S, n).fullyUp()` is met when no minimal cut set of size at most `n` satisfies `stops_full`. The counterexample is chosen the same way. `stops_full` is also monotone. By Lean `level_eq_up_iff`, `stops_full(X)` holds exactly when the `survives` level with `X` failed is not `up`. So a met `tolerates(S, n).fullyUp()` means "the service stays `up` when `n` or fewer fail".
+- `tolerates(S, n).fullyUp()` is met when no minimal cut set of size at most `n` satisfies `stops_full`. The counterexample is chosen the same way. `stops_full(X)` holds exactly when the `survives` level with `X` failed is not `up` (a `Failover` reads its primary in `Mode::Full`, `degraded.md`). `stops_full` is not monotone when a failover role is reached: with the primary's soft dependency down the role is not `up`, and with the primary down too it is. A met `tolerates(S, n).fullyUp()` still means "the service stays `up` when `n` or fewer fail, the rest up": a failing set of size at most `n` contains a minimal one, no larger.
 
 If some `X` with `|X| ≤ n` satisfies `stops(X)`, a subset of it is a minimal cut set of size at most `n`. So a met `tolerates` means "the service does not stop when you fail any `n` or fewer from `C`".
 
@@ -165,18 +165,18 @@ If some `X` with `|X| ≤ n` satisfies `stops(X)`, a subset of it is a minimal c
 
 A cut set without `e` depends only on the `hi` branch. A cut set with `e` is a cut set of the `lo` branch plus `e`. A proper subset of `{e} ∪ X` that omits `e` is a subset of `X`. So if no set of the `hi` family is contained in `X`, then `{e} ∪ X` is minimal. The size bound `b` drops by 1 each time the recursion goes down `lo`, so no family has a set above the bound. Families are memoized per (node, remaining size). After extraction, each set is sorted by name, and the families by size, then name. This order is the same as that of the earlier combination enumeration (`minimal_sets`).
 
-- The property it relies on is that the stopping function is monotone (`stops_upward_closed`). In BDD terms, `lo ⇒ hi` at every node. Failing one more event never brings a stopped service back up. Each step of the recursion checks whether a set of the `hi` family is contained in `X` against the family itself, not by evaluating the `hi` branch. So extraction returns exactly the minimal sets without needing monotonicity. Monotonicity is needed to read the result as a complete description of how the service stops.
+- Each step of the recursion checks whether a set of the `hi` family is contained in `X` against the family itself, not by evaluating the `hi` branch. So extraction returns exactly the minimal sets without needing monotonicity: a minimal set with `e` is `e` plus a minimal set of the `lo` branch, and a false subset without `e` holds a minimal one of the `hi` family. `bdd.rs` tests this against every set of random circuits whose `Mode::Full` is not monotone. Monotonicity (`stops_upward_closed`, `lo ⇒ hi` at every node, true in `Mode::Core`) is needed to read the result as a complete description of how the service stops.
 - With monotonicity, the set of all stopping failure sets equals the set of all supersets of the minimal cut sets. In this sense the `cuts` list is a complete description of how the service stops.
 - The cost depends on the number of BDD nodes and the family sizes, not on the number of ways to choose `k` from `|C|`. To test whether a set in the family is contained in `X`, the procedure looks up subsets of `X` by hash when the number of subsets of `X` is at most the family size, and otherwise scans the family. There is no cap on family size. If the BDD exceeds the node cap, the verdict is `not decided` (`BddCapExceeded`).
 
 **Implementation.**
 
-- Extraction: `bdd.rs:245` `minimal_false_sets`. The recursion is `bdd.rs:256` `false_sets`. The containment test is `bdd.rs:350` `has_subset_in`
-- Mapping to name order and sorting: `analysis.rs:895` `cut_sets`
-- `cuts`: `analysis.rs:921` `Analysis::cuts`
-- `tolerates`: inside `analysis.rs:1101` `assertion` (the `Assertion::Tolerates` arm). Candidate narrowing is also inside `analysis.rs:1101` `assertion`
-- `tolerates` with `.fullyUp()`: the same arm passes `Mode::Full` to `cut_sets`. By `Circuit.level_eq_up_iff`, the level being `up` is the same as the `Mode::Full` structure function, so no separate procedure is needed
-- The minimal sets for compromise resistance still use the combination enumeration `minimal.rs:10` `minimal_sets`. For cut sets, `minimal_sets` is the reference that tests compare against.
+- Extraction: `bdd.rs:282` `minimal_false_sets`. The recursion is `bdd.rs:293` `false_sets`. The containment test is `bdd.rs:387` `has_subset_in`
+- Mapping to name order and sorting: `analysis.rs:896` `cut_sets`
+- `cuts`: `analysis.rs:922` `Analysis::cuts`
+- `tolerates`: inside `analysis.rs:1102` `assertion` (the `Assertion::Tolerates` arm). Candidate narrowing is also inside `analysis.rs:1102` `assertion`
+- `tolerates` with `.fullyUp()`: the same arm passes `Mode::Full` to `cut_sets`. The level being `up` is the `Mode::Full` structure function (checked against `Circuit::level` on every gate and failure set of random circuits), so no separate procedure is needed
+- The minimal sets for compromise resistance still use the combination enumeration `minimal.rs:10` `minimal_sets`. It assumes upward closure, so the cut set tests compare against every set instead.
 
 **Checks and what is unproven.**
 
@@ -188,7 +188,7 @@ A cut set without `e` depends only on the `hi` branch. A cut set with `e` is a c
 - Diff against the pre-change binary: `scripts/sweep-cutsets.py` compares the output and exit code of `cuts --max-cut 1` to `5` and `verify`, on both bases, over random models and all samples. The random models include `degradedBelow`, soft dependencies, contracts, and `.over(...)` and `.fullyUp()` in `tolerates`. Not proven: the correspondence between the name order of candidates and the event numbers.
 - Comparison with the temporal check: on models where every failover role can promote any running member, `recovery_without_repair_is_tolerance_on_random_models` in `crates/infracle-core/tests/cross_check.rs` checks on 400 random models that `recovers(S).over("L").faults(n)` and `tolerates(S, n).over("L")` give the same verdict.
 - The `.fullyUp()` verdict is compared row by row with a separate implementation in `prototype/infracle_proto.py` (brute-force minimal cut sets in the `with_soft` reading, which is `Mode::Full`) on `samples/degraded/degraded.infra` (`crates/infracle-cli/tests/oracle.rs`). The prototype does not use `--basis sla` for the comparison.
-- With `--basis sla`, if the injected event is collapsed into a contract, the verdict is `not decided` (`VacuousUnderSla`), inside `analysis.rs:1101` `assertion`.
+- With `--basis sla`, if the injected event is collapsed into a contract, the verdict is `not decided` (`VacuousUnderSla`), inside `analysis.rs:1102` `assertion`.
 
 ## Degraded levels
 
@@ -211,18 +211,18 @@ The level relates to the two readings of the structure function as follows:
 
 `survives` is unmet (`ScenarioDown`) only at `down`. `degraded` is met. A `survives` with `.fullyUp()` is unmet unless the level is `up`, and the counterexample for `degraded` is `NotFullyUp`. With `--basis sla`, if the circuit that the check reads in `Mode::Full` has a role that `sla` collapsed and whose `degradedBelow` exceeds `needs`, the verdict is `not decided` (`DegradedBelowUnderSla`), because a collapsed event has no room to lose members. For a `.fullyUp()` check, `VacuousUnderSla` appears first if the injected event is collapsed.
 
-**Procedure and the properties it relies on.** One evaluation of `Circuit::level`. It takes no `RoleOverride`. The type guarantees that the temporal explorer never reads levels. The table above is the Lean theorems `Circuit.degraded_le_level_iff` (`level >= degraded` and the `Mode.core` structure function) and `Circuit.level_eq_up_iff` (`level == up` and the `Mode.full` structure function). They hold for both `spare` equal to 0 and positive.
+**Procedure and the properties it relies on.** One evaluation of `Circuit::level`. It takes no `RoleOverride`. The type guarantees that the temporal explorer never reads levels. The table above is the Lean theorem `Circuit.degraded_le_level_iff` (`level >= degraded` and the `Mode.core` structure function), and, for `up`, the Rust `Mode::Full`, which reads a failover role's primary. Without failover roles it is the Lean `Mode.full` (`Circuit.level_eq_up_iff`); with them `level = up` implies Lean's `Mode.full` (`Circuit.level_eq_up_sf_full`). They hold for both `spare` equal to 0 and positive.
 
 **Implementation.**
 
-- Level: `analysis.rs:941` `level_failing`. Per-gate evaluation: `circuit.rs:236` `Circuit::level`
-- `survives`: inside `analysis.rs:1101` `assertion` (the `Assertion::Survives` arm). The events a scenario stops: `loss.rs:185` `stopped_events`
+- Level: `analysis.rs:942` `level_failing`. Per-gate evaluation: `circuit.rs:249` `Circuit::level`
+- `survives`: inside `analysis.rs:1102` `assertion` (the `Assertion::Survives` arm). The events a scenario stops: `loss.rs:185` `stopped_events`
 
 **Checks and what is unproven.**
 
-- Proven (for the Lean definitions): `Circuit.level_mono`, `Circuit.degraded_le_level_iff`, `Circuit.level_eq_up_iff`, `Circuit.level_eq_up_iff_softHard`, `Circuit.level_eq_ite`.
-- Not proven: that Rust `Circuit::level` and Lean `Circuit.level` agree, for the same reason the gate correspondence above is prose. Each gate is mapped with the same formula and compared with the answers of the Lean evaluator. `proofs/lean/oracle/level.json` holds the answers that the Lean executable `level-oracle` computed with `Circuit.level` and `Circuit.sf` (`Mode.core`, `Mode.full`) on 300 random circuits with a fixed seed. The test in `circuit/level_oracle.rs` turns each circuit into a Rust `Circuit` with the test-only `Circuit::from_gates` and compares `Circuit::level`, `eval(Mode::Core)`, and `eval(Mode::Full)` on every gate with the Lean answers. It also checks that there are at least 20 cases each of `atLeast` and `failover` with positive `spare`, soft edges, and root levels `up`, `degraded`, and `down`, so an empty or stale file does not pass. A rewrite that ignores `spare` was confirmed to fail this test.
-- Mirror of the theorems: tests in `circuit.rs` check, on every gate and failure set of 400 random circuits (soft edges, `AtLeast` with `spare` 0 and positive, `Failover`), the equivalence of `level >= degraded` with the `Mode::Core` structure function and of `level == up` with the `Mode::Full` structure function, and that adding failures never raises the level.
+- Proven (for the Lean definitions): `Circuit.degraded_le_level_iff` and `Circuit.degraded_le_level_mono` in general; `Circuit.level_mono`, `Circuit.level_eq_up_iff`, `Circuit.level_eq_up_iff_softHard`, and `Circuit.level_eq_ite` on circuits without failover roles; `Circuit.level_not_mono`, the H1 circuit whose level rises on one more failure. The count reading keeps every theorem in general (`Circuit.levelCount_*`).
+- Not proven: that Rust `Circuit::level` and Lean `Circuit.level` agree, for the same reason the gate correspondence above is prose. Each gate is mapped with the same formula and compared with the answers of the Lean evaluator. `proofs/lean/oracle/level.json` holds the answers that the Lean executable `level-oracle` computed with `Circuit.level` and `Circuit.sf Mode.core` on 300 random circuits with a fixed seed and the H1 circuit. The test in `circuit/level_oracle.rs` turns each circuit into a Rust `Circuit` with the test-only `Circuit::from_gates` and compares `Circuit::level` and `eval(Mode::Core)` with the Lean answers, and `eval(Mode::Full)` with the level being `up`, on every gate. It also checks that there are at least 20 cases each of `atLeast` and `failover` with positive `spare`, soft edges, and root levels `up`, `degraded`, and `down`, and at least 5 failover gates held `degraded` by their primary, so an empty or stale file does not pass. A rewrite that ignores `spare` was confirmed to fail this test.
+- Mirror of the theorems: tests in `circuit.rs` check, on every gate and failure set of 400 random circuits (soft edges, `AtLeast` with `spare` 0 and positive, `Failover`), the equivalence of `level >= degraded` with the `Mode::Core` structure function and of `level == up` with the `Mode::Full` structure function, that adding failures never raises the level from `down`, nor at all below no `Failover`, and that some failures do raise it above one.
 - Capacity degradation (P4, `degradedBelow`) is implemented. A role's `degradedBelow: m` becomes `spare = m - needs` on `AtLeast` and `Failover` when the circuit is built (`Builder::up` in `circuit.rs`). Without the field, `spare = 0`. `m < needs` is `DegradedBelowUnderNeeds`. `m` above the member count is `DegradedBelowUnreachable`. A role that `sla` collapsed under `--basis sla` is `DegradedBelowUnderSla`. A failover role with `spare = 1` that lost its standby is `degraded`, checked by `samples/degraded/degraded.infra` and `crates/infracle-cli/tests/degraded.rs`.
 
 ## Blast radius and importance
@@ -240,12 +240,12 @@ The level relates to the two readings of the structure function as follows:
 
 **Implementation.**
 
-- Importance: `analysis.rs:950` `importance`
-- Blast radius: `analysis.rs:1074` `blast_radius`. Row scope: `analysis.rs:1048` `failure_events`
+- Importance: `analysis.rs:951` `importance`
+- Blast radius: `analysis.rs:1075` `blast_radius`. Row scope: `analysis.rs:1049` `failure_events`
 
 **Checks and what is unproven.**
 
-- `analysis.rs:1397` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` checks the identity for every event of every sample. `analysis.rs:1472` `the_switchover_shares_add_up_to_the_failover_term` checks that the row sum equals `U_sw`.
+- `analysis.rs:1398` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` checks the identity for every event of every sample. `analysis.rs:1473` `the_switchover_shares_add_up_to_the_failover_term` checks that the row sum equals `U_sw`.
 - Importance is compared with the enumeration in `prototype/infracle_proto.py`, and blast radius with brute-force `survives` (`crates/infracle-cli/tests/impact.rs`).
 - There is no proof.
 
@@ -270,7 +270,7 @@ The level relates to the two readings of the structure function as follows:
 
 **Procedure and the properties it relies on.** Evaluate the BDD twice per event to get `I_q(e)`, multiply by `w_e`, and sum. `F` equals the frequency of transitions, over all states, in which the service is up and the break of `e` stops it. This holds when events are independent and the structure function is monotone. Under the same conditions, `F_sw` equals the frequency of transitions in which the service is up and the break of `e` stops the primary but not the service. The availability section gives the procedure. Only `U_sw^q` is a first-order approximation in the length of the switchover.
 
-**Implementation.** `analysis.rs:829` `outage_figures`, `analysis.rs:872` `outages`. The probability is `analysis.rs:818` `p_rate`. The switchover term calls `failover_rows` with `p_rate`.
+**Implementation.** `analysis.rs:830` `outage_figures`, `analysis.rs:873` `outages`. The probability is `analysis.rs:819` `p_rate`. The switchover term calls `failover_rows` with `p_rate`.
 
 **Checks and what is unproven.**
 
@@ -370,9 +370,9 @@ For the events named by `RepairUnbounded`: with 12 or fewer unbounded inputs, tr
 
 **Implementation.**
 
-- Table: `recovery.rs:213` `Solver::solve`. Failover: `recovery.rs:444` `failover`. Restoration: `recovery.rs:330` `restore_onto` over `recovery.rs:369` `backups_up`. Flow: `recovery.rs:399` `flow`
-- Verdict: `recovery.rs:648` `judge` (the sandwich is inside `recovery.rs:648` `judge`). The cap is `recovery.rs:595` `PIVOT_LIMIT`
-- Explanation path: `recovery.rs:495` `Solver::path`
+- Table: `recovery.rs:213` `Solver::solve`. Failover: `recovery.rs:449` `failover`. Restoration: `recovery.rs:335` `restore_onto` over `recovery.rs:374` `backups_up`. Flow: `recovery.rs:404` `flow`
+- Verdict: `recovery.rs:653` `judge` (the sandwich is inside `recovery.rs:653` `judge`). The cap is `recovery.rs:600` `PIVOT_LIMIT`
+- Explanation path: `recovery.rs:500` `Solver::path`
 
 **Checks and what is unproven.**
 
@@ -434,7 +434,7 @@ This behavior follows the table in [rpo.md](./rpo.md#computing-the-loss). It is 
 - Table: `loss.rs:246` `role_rule`. Loss: `loss.rs:318` `Rule::loss`
 - Service loss: `loss.rs:354` `service_loss`. Traversal: `loss.rs:114` `reachable_roles`
 - Lost data: `loss.rs:98` `destroyed_components`. Members that hold data: `loss.rs:147` `data_members`
-- Verdict: inside `analysis.rs:1101` `assertion` (the `Assertion::MeetsRpo` arm)
+- Verdict: inside `analysis.rs:1102` `assertion` (the `Assertion::MeetsRpo` arm)
 
 **Checks and what is unproven.**
 
@@ -460,7 +460,7 @@ The loss of a corrupted role is the smallest `backupInterval(B) + d` among usabl
 
 - Usable backups: `loss.rs:201` `usable_backups`. Loss choice: `loss.rs:226` `newest_backup`
 - Loss: inside `loss.rs:246` `role_rule` (at its start)
-- RTO: inside `recovery.rs:177` `new` (`lost` of `Solver::new`) and `recovery.rs:369` `backups_up`
+- RTO: inside `recovery.rs:177` `new` (`lost` of `Solver::new`) and `recovery.rs:374` `backups_up`
 
 **Checks and what is unproven.**
 
@@ -500,7 +500,7 @@ up(flow, F) = ∨_{path π} ∧_{x ∈ elements(π)} up(x, F)
 - Route choice: `network.rs:55` `choose`. Hop targets: `network.rs:86` `next_networks`
 - Path search: `network.rs:128` `find_paths`, `network.rs:185` `Walker::aim`, `network.rs:257` `Walker::walk`
 - Limits and diagnostics: `network.rs:316` `finish`. Limits: `network.rs:13` `PATH_LIMIT` and `network.rs:18` `WALK_LIMIT`
-- Gates: inside `circuit.rs:510` `at` (network), inside `circuit.rs:510` `at` (link), inside `circuit.rs:510` `at` (flow)
+- Gates: inside `circuit.rs:534` `at` (network), inside `circuit.rs:534` `at` (link), inside `circuit.rs:534` `at` (flow)
 - Function that computes reachability only: `network.rs:155` `reaching` (used by compromise resistance)
 
 **Checks and what is unproven.**

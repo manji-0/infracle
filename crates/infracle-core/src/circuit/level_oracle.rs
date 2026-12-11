@@ -1,7 +1,8 @@
 //! `Circuit::level` and `Circuit::eval` against the answers of the Lean definitions. The file
-//! `proofs/lean/oracle/level.json` holds circuits with the levels and the core and full
-//! structure functions that `Circuit.level` and `Circuit.sf` of `proofs/lean` give for them
-//! (proofs/lean/README.md, "Cross-checking with Rust").
+//! `proofs/lean/oracle/level.json` holds circuits with the levels and the core structure
+//! function that `Circuit.level` and `Circuit.sf` of `proofs/lean` give for them
+//! (proofs/lean/README.md, "Cross-checking with Rust"). `Mode::Full` is `level = up`: Lean's
+//! `Mode.full` reads a failover role as `atLeast`, and no longer is it (audit H1).
 
 use super::*;
 use serde_json::Value;
@@ -61,6 +62,7 @@ fn circuit_of(case: &Value) -> (Circuit, Vec<String>) {
                 spare: int(&g["spare"]),
                 members: list("members"),
                 primary: int(&g["primary"]) as usize,
+                untimed: false,
             },
             other => panic!("unknown gate kind {other}"),
         });
@@ -86,12 +88,13 @@ struct Seen {
     soft_edge: usize,
     root: [usize; 3],
     core_differs_from_full: usize,
+    held_by_primary: usize,
 }
 
 #[test]
 fn level_and_both_readings_match_the_lean_answers_on_every_gate() {
     let file = load();
-    assert_eq!(file["schema"], "infracle-level-oracle/1");
+    assert_eq!(file["schema"], "infracle-level-oracle/2");
     let cases = file["cases"].as_array().expect("cases");
     let mut seen = Seen::default();
     for (n, case) in cases.iter().enumerate() {
@@ -104,12 +107,10 @@ fn level_and_both_readings_match_the_lean_answers_on_every_gate() {
             .collect();
         let down = |e: EventId| failed.contains(&names[e.index()].as_str());
         let answers = |key: &str| case[key].as_array().expect(key);
-        let (levels, core, full) = (answers("levels"), answers("sf_core"), answers("sf_full"));
+        let (levels, core) = (answers("levels"), answers("sf_core"));
         let gates = case["gates"].as_array().expect("gates");
         assert!(
-            [levels.len(), core.len(), full.len()]
-                .iter()
-                .all(|&len| len == gates.len()),
+            levels.len() == gates.len() && core.len() == gates.len(),
             "case {n}: one answer per gate"
         );
         for (i, gate) in gates.iter().enumerate() {
@@ -120,10 +121,8 @@ fn level_and_both_readings_match_the_lean_answers_on_every_gate() {
                 level_named(levels[i].as_str().expect("level")),
                 "level, {ctx}"
             );
-            let (want_core, want_full) = (
-                core[i].as_bool().expect("sf_core"),
-                full[i].as_bool().expect("sf_full"),
-            );
+            let level = level_named(levels[i].as_str().expect("level"));
+            let (want_core, want_full) = (core[i].as_bool().expect("sf_core"), level == Level::Up);
             assert_eq!(
                 circuit.eval(id, Mode::Core, &down, None),
                 want_core,
@@ -138,7 +137,22 @@ fn level_and_both_readings_match_the_lean_answers_on_every_gate() {
             let spare = gate["spare"].as_u64().unwrap_or(0) > 0;
             match gate["kind"].as_str().expect("kind") {
                 "atLeast" => seen.at_least_spare += spare as usize,
-                "failover" => seen.failover_spare += spare as usize,
+                "failover" => {
+                    seen.failover_spare += spare as usize;
+                    // Degraded with enough members up: its primary serves degraded (audit H1).
+                    let members: Vec<usize> = gate["members"]
+                        .as_array()
+                        .expect("members")
+                        .iter()
+                        .map(|m| int(m) as usize)
+                        .collect();
+                    let up = members.iter().filter(|&&m| levels[m] == "up").count();
+                    seen.held_by_primary += usize::from(
+                        levels[i] == "degraded"
+                            && up as u64
+                                >= gate["k"].as_u64().unwrap() + gate["spare"].as_u64().unwrap(),
+                    );
+                }
                 "and" => {
                     seen.soft_edge += gate["deps"]
                         .as_array()
@@ -168,4 +182,9 @@ fn level_and_both_readings_match_the_lean_answers_on_every_gate() {
     ] {
         assert!(count >= 20, "only {count} of {what}");
     }
+    assert!(
+        seen.held_by_primary >= 5,
+        "only {} failover gates held degraded by their primary",
+        seen.held_by_primary
+    );
 }

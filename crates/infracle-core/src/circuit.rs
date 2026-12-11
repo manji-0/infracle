@@ -1,8 +1,10 @@
 //! The gate DAG every check reads. One circuit exists per basis, and a [`Mode`] picks how it is
 //! read. Its shape is the `Circuit` of `proofs/lean`.
 //!
-//! Static checks read a [`Gate::Failover`] as `k-of-n` over its members. The temporal
-//! explorer reads it from role state instead, through the `role_override` of [`Circuit::eval`].
+//! Static checks read a [`Gate::Failover`] as `k-of-n` over its members, except that a
+//! primary that still serves, degraded, keeps the role from `Full` (docs/degraded.md). The
+//! temporal explorer reads it from role state instead, through the `role_override` of
+//! [`Circuit::eval`].
 
 use crate::check::Checked;
 use crate::ids::*;
@@ -86,14 +88,18 @@ pub enum Gate {
     And(Vec<Edge>),
     /// `k` members, or `k + spare` when read in [`Mode::Full`]. `spare` is a capacity margin.
     AtLeast { k: u32, spare: u32, of: Vec<GateId> },
-    /// Statically `AtLeast { k, spare, of: members }`; `role` and `primary` matter only to a
-    /// [`RoleOverride`] and to failover timing.
+    /// `AtLeast { k, spare, of: members }` in `Core`. In `Full` the primary must also be fully
+    /// up while it serves: up in `Core` and not in `Full`, it serves degraded and the idle
+    /// standbys do not lift the role (audit H1). `untimed` marks a gate with no switchover to
+    /// count and no [`RoleOverride`]: the copy read at a time past the switchover
+    /// (docs/delayed.md), or what the members of a role under contract require.
     Failover {
         role: RoleId,
         k: u32,
         spare: u32,
         members: Vec<GateId>,
         primary: usize,
+        untimed: bool,
     },
 }
 
@@ -188,22 +194,23 @@ impl Circuit {
         down: &dyn Fn(EventId) -> bool,
         role_override: Option<RoleOverride>,
     ) -> bool {
-        let mut memo = vec![None; self.gates.len()];
+        let mut memo = vec![[None; 2]; self.gates.len()];
         self.eval_in(root, mode, down, role_override, &mut memo)
     }
 
+    /// `memo` holds a gate's value in each mode: `Full` reads a primary in `Core` too.
     fn eval_in(
         &self,
         id: GateId,
         mode: Mode,
         down: &dyn Fn(EventId) -> bool,
         ov: Option<RoleOverride>,
-        memo: &mut Vec<Option<bool>>,
+        memo: &mut Vec<[Option<bool>; 2]>,
     ) -> bool {
-        if let Some(v) = memo[id.index()] {
+        if let Some(v) = memo[id.index()][mode as usize] {
             return v;
         }
-        let count = |ids: &[GateId], memo: &mut Vec<Option<bool>>| {
+        let count = |ids: &[GateId], memo: &mut Vec<[Option<bool>; 2]>| {
             ids.iter()
                 .filter(|&&g| self.eval_in(g, mode, down, ov, memo))
                 .count()
@@ -219,13 +226,19 @@ impl Circuit {
                 k,
                 spare,
                 members,
-                ..
-            } => match ov.and_then(|f| f(*role)) {
+                primary,
+                untimed,
+            } => match ov.filter(|_| !untimed).and_then(|f| f(*role)) {
                 Some(up) => up,
-                None => count(members, memo) >= mode.need(*k, *spare),
+                None => {
+                    count(members, memo) >= mode.need(*k, *spare)
+                        && (mode == Mode::Core
+                            || self.eval_in(members[*primary], Mode::Full, down, ov, memo)
+                            || !self.eval_in(members[*primary], Mode::Core, down, ov, memo))
+                }
             },
         };
-        memo[id.index()] = Some(v);
+        memo[id.index()][mode as usize] = Some(v);
         v
     }
 
@@ -277,9 +290,20 @@ impl Circuit {
                 meet.min(if e.soft { level.softened() } else { level })
             }),
             Gate::AtLeast { k, spare, of } => capped(*k, *spare, counts(of, memo)),
+            // A primary that serves degraded keeps the role degraded, however many idle
+            // standbys are up (audit H1). Down, it serves nothing, and the count decides.
             Gate::Failover {
-                k, spare, members, ..
-            } => capped(*k, *spare, counts(members, memo)),
+                k,
+                spare,
+                members,
+                primary,
+                ..
+            } => match capped(*k, *spare, counts(members, memo)) {
+                Level::Up if self.level_in(members[*primary], down, memo) == Level::Degraded => {
+                    Level::Degraded
+                }
+                level => level,
+            },
         };
         memo[id.index()] = Some(v);
         v
@@ -570,10 +594,28 @@ impl Builder<'_> {
                             }
                             units.push(self.arena.and(deps));
                         }
-                        of.push(Edge::hard(self.arena.intern(Gate::AtLeast {
-                            k: quorum.k,
-                            spare: 0,
-                            of: units,
+                        // A primary whose requires are degraded keeps serving degraded.
+                        let primary = role.primaries.first().filter(|_| role.failover).map(|p| {
+                            quorum
+                                .units
+                                .iter()
+                                .position(|unit| unit.contains(p))
+                                .expect("a primary is a member")
+                        });
+                        of.push(Edge::hard(self.arena.intern(match primary {
+                            Some(primary) => Gate::Failover {
+                                role: r,
+                                k: quorum.k,
+                                spare: 0,
+                                members: units,
+                                primary,
+                                untimed: true,
+                            },
+                            None => Gate::AtLeast {
+                                k: quorum.k,
+                                spare: 0,
+                                of: units,
+                            },
                         })));
                     }
                     of
@@ -610,7 +652,7 @@ impl Builder<'_> {
                                 .position(|m| m == p)
                                 .expect("a primary is a member")]
                         }
-                        Some(p) if role.failover && !switched => {
+                        Some(p) if role.failover => {
                             let primary = role
                                 .members
                                 .iter()
@@ -622,6 +664,7 @@ impl Builder<'_> {
                                 spare,
                                 members,
                                 primary,
+                                untimed: switched,
                             })
                         }
                         _ => self.arena.intern(Gate::AtLeast {
@@ -695,6 +738,7 @@ pub(crate) mod random;
 mod tests {
     use super::random::random_circuit;
     use super::*;
+    use crate::bdd::Bdd;
 
     /// Support is the events a mode reads, sorted by event id whatever order the gates list them in.
     #[test]
@@ -764,23 +808,86 @@ mod tests {
         );
     }
 
-    /// Lean `level_mono`: one more failed event never raises a gate's level.
+    /// Audit H1 (`avail/p/mask.infra`): P needs `soft(L)`, Q is an idle standby. With L down,
+    /// P serves degraded and the role is degraded, however healthy Q is. With P down too, Q
+    /// takes over and the role is up again: the one place a failure raises a level.
+    #[test]
+    fn a_degraded_primary_is_not_hidden_by_an_idle_standby() {
+        // Events: 0 L, 1 P, 2 Q.
+        let gates = vec![
+            Gate::Event(EventId(0)),
+            Gate::Event(EventId(1)),
+            Gate::Event(EventId(2)),
+            Gate::And(vec![
+                Edge {
+                    gate: GateId(0),
+                    soft: true,
+                },
+                Edge {
+                    gate: GateId(1),
+                    soft: false,
+                },
+            ]),
+            Gate::Failover {
+                role: RoleId(0),
+                k: 1,
+                spare: 0,
+                members: vec![GateId(3), GateId(2)],
+                primary: 0,
+                untimed: false,
+            },
+        ];
+        let c = Circuit::from_gates(gates, 3);
+        let role = GateId(4);
+        let at = |down: &[u32]| {
+            let d = |e: EventId| down.contains(&e.0);
+            let mut b = Bdd::new(1000);
+            let full = b.from_gate(&c, Mode::Full, role).unwrap();
+            let bdd_full = b.eval(full, &|e| !d(e));
+            assert_eq!(bdd_full, c.eval(role, Mode::Full, &d, None), "{down:?}");
+            (
+                c.level(role, &d),
+                c.eval(role, Mode::Core, &d, None),
+                bdd_full,
+            )
+        };
+        assert_eq!(at(&[]), (Level::Up, true, true));
+        assert_eq!(at(&[0]), (Level::Degraded, true, false));
+        assert_eq!(at(&[0, 1]), (Level::Up, true, true));
+        assert_eq!(at(&[0, 1, 2]), (Level::Down, false, false));
+        assert_eq!(at(&[1]), (Level::Up, true, true));
+    }
+
+    /// Lean `level_mono`: one more failed event never raises a gate's level from `Down`, and
+    /// never raises it at all below no failover gate. Above one, a degraded primary that
+    /// stops hands the role to a standby that is up (audit H1).
     #[test]
     fn a_failure_never_raises_the_level() {
+        let mut rises = 0;
         for seed in 0..SEEDS {
             let (c, n_events) = random_circuit(seed);
-            for mask in 0u32..1 << n_events {
-                for extra in 0..n_events {
-                    let (before, after) = (mask, mask | 1 << extra);
-                    for g in (0..c.gates.len() as u32).map(GateId) {
+            for g in (0..c.gates.len() as u32).map(GateId) {
+                let failover = c
+                    .reach(g, Mode::Full)
+                    .iter()
+                    .any(|&r| matches!(c.gate(r), Gate::Failover { .. }));
+                for mask in 0u32..1 << n_events {
+                    for extra in 0..n_events {
+                        let (before, after) = (mask, mask | 1 << extra);
                         let at = |m: u32| c.level(g, &|e: EventId| m >> e.0 & 1 == 1);
+                        let ctx = format!("seed {seed} gate {g:?} {before:b} -> {after:b}");
                         assert!(
-                            at(after) <= at(before),
-                            "seed {seed} gate {g:?} {before:b} -> {after:b}"
+                            at(after) == Level::Down || at(before) != Level::Down,
+                            "{ctx}"
                         );
+                        if at(after) > at(before) {
+                            assert!(failover, "{ctx}");
+                            rises += 1;
+                        }
                     }
                 }
             }
         }
+        assert!(rises > 50, "{rises} failures raise a level");
     }
 }
