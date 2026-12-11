@@ -661,8 +661,8 @@ impl<'m> Analysis<'m> {
             .collect();
         // A role reached also through a grace has a second gate, a copy with fewer events
         // (docs/delayed.md). Its switchovers are one set: keep the gate with the most events.
-        // Every timed gate of the role is down during a switchover; the copy read past the
-        // switchover is untimed, so what waits out a grace rides it out.
+        // Every timed gate of the role is down during a switchover. The copy read through a
+        // grace at least as long as the switchover is untimed: what waits it out rides it out.
         let timed = |role: RoleId| -> Vec<GateId> {
             found
                 .iter()

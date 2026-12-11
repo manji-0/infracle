@@ -55,7 +55,7 @@ The implementation is `Analysis::importance` and `Analysis::blast_radius` in `cr
 
 - The new command `infracle impact` lists, for each basic event, the services that stop and the services that degrade when that event fails alone. It is the same as evaluating `survives` for every event.
 - Importance is the Birnbaum importance `I(e) = P(S works | e works) - P(S works | e fails)`. The BDD computes it exactly. The larger the value, the more an improvement of the event raises availability.
-- Under the structure function alone, the importance of a failover primary is nearly 0, because the standby takes over. In practice, every primary failure costs `switchover` of downtime. So the importance table has a separate column for the part of the `avail` failover term that the event causes.
+- Under the structure function alone, the importance of a failover primary is nearly 0, because the standby takes over. In practice, a primary failure costs `switchover` of downtime whenever the service stops while the role switches. So the importance table has a separate column for the part of the `avail` failover term that the event causes.
 - Under `--basis sla`, an event absorbed by a contract is `not decided` (`VacuousUnderSla`) in both blast radius and importance.
 - No new numbers are needed. A model for which `avail` can be computed also gets importance.
 - Check: for every event, `A = A(e fails) + p_e × I(e)` holds as a rational number, and `A` equals the `avail` value. The blast radius equals a brute-force `survives` run.

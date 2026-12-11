@@ -1351,7 +1351,7 @@ fn swap_betweens(text: &str) -> String {
 }
 
 #[test]
-fn the_order_of_between_changes_no_path() {
+fn the_order_of_between_changes_no_path_and_no_verdict() {
     // Every sample, and a copy of them all with the two ends of every link swapped (audit N6).
     let root = std::fs::canonicalize(repo_root().join("samples")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
@@ -1375,9 +1375,9 @@ fn the_order_of_between_changes_no_path() {
         }
     }
     assert!(swapped >= 5, "{swapped}");
-    let paths = |model: &std::path::Path, base: &std::path::Path| {
+    let run = |command: &str, model: &std::path::Path, base: &std::path::Path| {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_infracle"))
-            .arg("paths")
+            .arg(command)
             .arg(model)
             .output()
             .unwrap();
@@ -1387,12 +1387,14 @@ fn the_order_of_between_changes_no_path() {
     for model in sample_models() {
         let model = std::fs::canonicalize(model).unwrap();
         let twin = copy.join(model.strip_prefix(&root).unwrap());
-        assert_eq!(
-            paths(&model, &root),
-            paths(&twin, &copy),
-            "{}",
-            model.display()
-        );
+        for command in ["paths", "verify", "compromise"] {
+            assert_eq!(
+                run(command, &model, &root),
+                run(command, &twin, &copy),
+                "{command} {}",
+                model.display()
+            );
+        }
     }
 }
 
