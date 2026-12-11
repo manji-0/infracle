@@ -158,7 +158,21 @@ fn checked_run(path: PathBuf) -> Run {
     }
 }
 
+/// The stack of the thread that does the work. Resolving, building the circuit and solving
+/// recurse along the model's dependencies, so a deep chain needs a deep stack; the memory is
+/// taken only as it is used (audit X1).
+const STACK: usize = 1 << 30;
+
 fn main() -> ExitCode {
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(run)
+        .expect("start the worker thread")
+        .join()
+        .unwrap_or(ExitCode::from(101))
+}
+
+fn run() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(e) => {
