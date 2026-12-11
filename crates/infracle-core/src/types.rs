@@ -478,9 +478,21 @@ impl Registry {
     }
 }
 
-/// Whether two literals are the same value.
+/// Whether two literals are the same value: numbers and durations by value, so that `1m` is
+/// `60s` and `99.900` is `99.9` (audit P4), anything else as written.
 pub fn same_literal(a: &Value, b: &Value) -> bool {
-    a.kind == b.kind
+    use crate::num::{parse_decimal, parse_hours};
+    match (&a.kind, &b.kind) {
+        (ValueKind::Num(x), ValueKind::Num(y)) => match (parse_decimal(x), parse_decimal(y)) {
+            (Some(x), Some(y)) => x == y,
+            _ => x == y,
+        },
+        (ValueKind::Dur(x), ValueKind::Dur(y)) => match (parse_hours(x), parse_hours(y)) {
+            (Some(x), Some(y)) => x == y,
+            _ => x == y,
+        },
+        _ => a.kind == b.kind,
+    }
 }
 
 /// Whether a value of this kind of literal is of the given kind.

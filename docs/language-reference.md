@@ -146,7 +146,7 @@ const Db1: Rdbms = { label: "DB (1a)", mtbf: 2000h, in: Az1 }
 
 | Constraint | Example | Meaning |
 |---|---|---|
-| Literal | `type: "rdbms"` | The value equals this. If the declaration omits it, the field takes this value |
+| Literal | `type: "rdbms"` | The value equals this. If the declaration omits it, the field takes this value. Numbers and durations are compared by value: `1d` equals `24h` and `99.900` equals `99.9` (since P34, audit P4) |
 | Union | `mode: "failover" \| "quorum"` | The value equals one of them |
 | Type name | `in: Zone` | The type of the referenced target of a relation field is that type or a type that extends it. The field is also required: a declaration that leaves it out, whatever its `scope`, is `ConstraintViolation` at its name (P29, A5) |
 | Required | `mtbf: Duration` | If the declaration omits it, `MissingField`. The type is `Duration`, `number`, `string`, or `boolean` |

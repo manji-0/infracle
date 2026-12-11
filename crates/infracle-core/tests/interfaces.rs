@@ -83,6 +83,31 @@ fn a_written_value_equal_to_the_literal_is_fine() {
 }
 
 #[test]
+fn numbers_and_durations_meet_a_literal_by_value() {
+    // Audit P4: `1d` is `24h` and `99.900` is `99.9`, in a declaration, a default and a
+    // narrowing interface; `25h` and `99.91` are not.
+    let head = "interface Fixed extends Component { mtbf: 24h | 48h  sla: 99.9 }\n\
+        interface Tight extends Fixed { mtbf: 1d  sla = 99.90 }\n";
+    let out = diagnostics(&format!(
+        "{head}{}{}",
+        component("A", "Fixed", ", mtbf: 1d, sla: 99.900"),
+        component("B", "Tight", "")
+    ));
+    assert_eq!(out, Vec::<String>::new());
+    let out = diagnostics(&format!(
+        "{head}{}",
+        component("A", "Fixed", ", mtbf: 25h, sla: 99.91")
+    ));
+    assert_eq!(
+        out.iter()
+            .filter(|d| d.starts_with("ConstraintViolation"))
+            .count(),
+        2,
+        "{out:?}"
+    );
+}
+
+#[test]
 fn a_value_that_breaks_a_literal_constraint_is_one_diagnostic() {
     let out = diagnostics(&format!(
         "interface Rdbms extends Component {{ type: \"rdbms\" }}\n{}",
