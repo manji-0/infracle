@@ -450,7 +450,7 @@ meetsRto(Svc, ZoneDown)
 }
 
 #[test]
-fn a_standby_without_a_copy_is_never_promoted() {
+fn a_standby_without_a_copy_is_not_promoted_while_the_primary_keeps_it() {
     // With `replication: "none"` only Db1 holds the data, so Db2 cannot take over: every
     // check waits for Db1's repair, as `meetsRpo` does (audit D1).
     let text = r#"const Z1: Zone = { label: "z1" }
@@ -476,6 +476,28 @@ survives(Shop, Primary)
     assert!(
         out.contains("survives(Shop, Primary): unmet  [down]"),
         "{out}"
+    );
+}
+
+#[test]
+fn a_standby_without_a_copy_is_promoted_after_a_restore() {
+    // Once Db1's copy is lost every member waits for the restore. Db2 is up first, takes the
+    // restore at 30m and is promoted `switchover` after it, before Db1 is back at 10h. So
+    // `switchover` is still read on a `"none"` role.
+    let text = r#"const Z1: Zone = { label: "z1" }
+const Z2: Zone = { label: "z2" }
+const Db1: Component = { label: "d1", type: "db", maxRepair: 10h, in: Z1, fulfils: primary(Db) }
+const Db2: Component = { label: "d2", type: "db", maxRepair: 5m, in: Z2, fulfils: Db }
+const Snap: Component = { label: "snap", type: "s3", backupInterval: 24h, maxRestore: 30m, backsUp: Db }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 3h, replication: "none" }
+const Shop: Service = { label: "shop", rto: 30m, rpo: 5m, requires: [Db] }
+const Lost: Scenario = { label: "lost", destroys: [Db1] }
+meetsRto(Shop, Lost)
+"#;
+    let (_, out) = verify(text);
+    assert_eq!(
+        rto_line(&out, "Shop, Lost"),
+        "unmet  (recovers at 210m by restore of Db from Snap via Db (switchover 3h); objective 30m)"
     );
 }
 

@@ -468,7 +468,7 @@ impl<'a> Solver<'a> {
 
     /// Which members of failover role `r` have its data once they are up (docs/rto.md). While
     /// some member kept its copy, only those that did: with `"none"` only the primary holds
-    /// one, so a standby is never promoted; with `"sync"` or `"async"` a member that came back
+    /// one, so a standby is not promoted while the primary keeps it; with `"sync"` or `"async"` a member that came back
     /// empty has nothing to serve. Without `replication`, or once every copy is lost, every
     /// member: they hold no data, or wait for the restore that refills them all.
     fn can_serve(&self, r: RoleId) -> impl Fn(ComponentId) -> bool + 'a {
