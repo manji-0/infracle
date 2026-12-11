@@ -51,6 +51,7 @@ On 2026-12-03 the operator decided the following.
 | P32 | Recovery that promotes only copies holding data; switchover accounting; compromise through source rewriting (audit D, H, G) | P9, P10, P23 | `crates/infracle-core/src/recovery.rs`, `crates/infracle-core/src/loss.rs`, `crates/infracle-core/src/analysis.rs`, `crates/infracle-core/src/compromise.rs`, `docs/rto.md`, `docs/rpo.md` |
 | P33 | Switching time for k-of-n roles and hops; dependencies needed only for a transition; shares of users (audit E, F) | P32 | `docs/` (design first) |
 | P34 | Pessimistic and loud findings: switchover term while a branch serves, clamping, literal constraints by value, deep nesting, long-running `tolerates`, language server robustness (audit P, N, X) | P29 | `crates/` |
+| P35 | Language for failback and for a hop that rewrites the source address (audit H2, G1) | P32 | `crates/infracle-syntax/`, `crates/infracle-core/`, `docs/` (design first) |
 
 P1 and P2 are independent and proceed in parallel. P3 and P4 build on P1.
 
@@ -378,9 +379,10 @@ Under `--basis sla` a role with `sla` folded into one event whatever its members
 
 - [x] P30: audit B1, B2
 - [x] P31: audit C1 to C10. C4 (the state of a stopped EC2 instance) and C9 (private NAT) were confirmed against the vendors' documentation before the fix. The single-node ElastiCache group with no `preferred_cache_cluster_azs` that P29 (A5) left unresolvable is a cache in the region since C6. The repros F5 and F5b write `condition = "true"`, which Cloudflare does not document as an expression: the fix reads the documented empty condition, and a `true` rule stays a note
-- [ ] P32: audit D1 to D5, H1, H2, G1, G2. Separate errors from readings of the spec (D3) before fixing. Fix the contradiction between the table and the prose of [rto.md](./rto.md) first. Done: D2 (a member back empty serves nothing while another kept the data), D3 (a restore onto a member starts once the member is up), G2 (an attacker on a network is also on its parts). Open, each needing a decision: D1 (a `"none"` standby is promoted by `meetsRto` while `meetsRpo` waits for the primary's repair: either the standby holds no data and is not promoted, or it shares the primary's copy and `meetsRpo` reads a switchover), D4 and D5 (the `replicas` rule assumes a ring whose flushed data is read from the backup store, so a consensus store that loses a majority's disks recovers by repair, not by a snapshot restore), H1 (a failover gate's level is k-of-n in `Degraded.lean`, so an idle standby hides a degraded primary; fixing it changes the Lean definition and `proofs/lean/oracle/level.json`, and no Lean toolchain is installed), H2 (failback cannot be written), G1 (a NAT on a path does not become the source an allowlist sees)
+- [ ] P32: audit D1 to D5, H1, G2. Separate errors from readings of the spec (D3) before fixing. Fix the contradiction between the table and the prose of [rto.md](./rto.md) first. Done: D1 (a `replication: "none"` standby holds no data and is never promoted, in every check), D2 (a member back empty serves nothing while another kept the data), D3 (a restore onto a member starts once the member is up), G2 (an attacker on a network is also on its parts). `Recovery.lean` mirrors D1 to D3. Open: D4 and D5 (a way to declare a consensus store, whose loss of a majority's disks needs a snapshot restore), H1 (a failover gate's level is k-of-n in `Degraded.lean`, so an idle standby hides a degraded primary; the fix changes the Lean definition and `proofs/lean/oracle/level.json` along with the code). H2 and G1 need new language and moved to P35
 - [ ] P33: audit E1 to E3, F1 to F3. Design first
 - [ ] P34: audit P1 to P4, N4, N6, N7, X1 to X3
+- [ ] P35: audit H2 (failback cannot be written: only the declared primary's failures count as switchovers) and G1 (a NAT or proxy on a path does not become the source an allowlist sees). Design first
 
 ## P6 Profiles and built-in presets
 
