@@ -96,13 +96,15 @@ fn next_networks(model: &Model, hop: Hop, from: NetworkId) -> Vec<NetworkId> {
             let Some((a, b)) = model.link(l).between else {
                 return Vec::new();
             };
+            // The packet is at the end nearest `from`, which may be part of the other end: the
+            // order of `between` says nothing (audit N6).
             let here = ancestors_or_self(model, from);
-            if here.contains(&a) {
-                vec![b]
-            } else if here.contains(&b) {
-                vec![a]
-            } else {
-                Vec::new()
+            let at = |n: NetworkId| here.iter().position(|&h| h == n);
+            match (at(a), at(b)) {
+                (Some(i), Some(j)) if i <= j => vec![b],
+                (Some(_), Some(_)) | (None, Some(_)) => vec![a],
+                (Some(_), None) => vec![b],
+                (None, None) => Vec::new(),
             }
         }
     }

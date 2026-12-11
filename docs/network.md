@@ -83,7 +83,7 @@ The path of a flow `from → to` starts at the `from` network. It looks up the r
 4. **Pick the deepest key.** Among candidates, pick the one whose key network is deepest in the `partOf` tree. `default` has depth 0. This is the same idea as longest-prefix-match routing. If there are no candidates, this path does not reach.
 5. **Follow the hops.** Move to the next network for each hop of the chosen route.
    - If the hop is a component, move to all of its `attaches` except the network we came from.
-   - If the hop is a link, move to its opposite end. An end of the link must be `N` or an ancestor of `N`. A dedicated line attached to a VPC can be used from that VPC's subnets.
+   - If the hop is a link, move to its opposite end. An end of the link must be `N` or an ancestor of `N`. A dedicated line attached to a VPC can be used from that VPC's subnets. When both ends are `N` or its ancestors (a link from a subnet to its own VPC), the packet is at the end nearest `N` and moves to the other one, whichever end `between` lists first.
    - For a local route, move to `D`.
 6. **Never return to a network already passed.** A path is a path that visits each network at most once (a simple path).
 

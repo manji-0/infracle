@@ -1330,3 +1330,90 @@ fn the_routed_shop_is_as_available_as_the_roles_times_the_two_new_events() {
     assert_eq!(routed, roles * new_events.clone());
     assert_eq!(routed_full, roles_full * new_events);
 }
+
+/// `between: [A, B]` written `[B, A]` everywhere in `text`.
+fn swap_betweens(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("between: [") {
+        let open = at + "between: [".len();
+        let close = open + rest[open..].find(']').expect("a closed list");
+        let ends: Vec<&str> = rest[open..close].split(", ").collect();
+        out.push_str(&rest[..open]);
+        match ends.as_slice() {
+            [a, b] => out.push_str(&format!("{b}, {a}")),
+            _ => out.push_str(&rest[open..close]),
+        }
+        rest = &rest[close..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn the_order_of_between_changes_no_path() {
+    // Every sample, and a copy of them all with the two ends of every link swapped (audit N6).
+    let root = std::fs::canonicalize(repo_root().join("samples")).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let copy = std::fs::canonicalize(tmp.path()).unwrap().join("samples");
+    let mut swapped = 0;
+    for entry in walkdir::WalkDir::new(&root) {
+        let entry = entry.unwrap();
+        let target = copy.join(entry.path().strip_prefix(&root).unwrap());
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(&target).unwrap();
+            continue;
+        }
+        let bytes = std::fs::read(entry.path()).unwrap();
+        let is_infra = entry.path().extension().is_some_and(|x| x == "infra");
+        match String::from_utf8(bytes.clone()) {
+            Ok(text) if is_infra && text.contains("between: [") => {
+                std::fs::write(&target, swap_betweens(&text)).unwrap();
+                swapped += 1;
+            }
+            _ => std::fs::write(&target, bytes).unwrap(),
+        }
+    }
+    assert!(swapped >= 5, "{swapped}");
+    let paths = |model: &std::path::Path, base: &std::path::Path| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_infracle"))
+            .arg("paths")
+            .arg(model)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap();
+        text.replace(&base.display().to_string(), "<samples>")
+    };
+    for model in sample_models() {
+        let model = std::fs::canonicalize(model).unwrap();
+        let twin = copy.join(model.strip_prefix(&root).unwrap());
+        assert_eq!(
+            paths(&model, &root),
+            paths(&twin, &copy),
+            "{}",
+            model.display()
+        );
+    }
+}
+
+#[test]
+fn a_link_to_a_network_the_sender_is_part_of_leads_to_that_network_either_way() {
+    // The packet is at `Sub`, which is part of `Vpc`: the link leads to `Vpc` however its ends
+    // are written (audit N6).
+    for between in ["[Sub, Vpc]", "[Vpc, Sub]"] {
+        let text = format!(
+            "const Vpc: Network = {{ label: \"vpc\", routes: {{ Far: X }} }}
+const Sub: Network = {{ label: \"sub\", partOf: Vpc, routes: {{ Far: L }} }}
+const Far: Network = {{ label: \"far\" }}
+const L: Link = {{ label: \"l\", estimate: 99.9, between: {between} }}
+const X: Link = {{ label: \"x\", estimate: 99.9, between: [Vpc, Far] }}
+const F: Flow = {{ label: \"f\", from: Sub, to: Far }}
+"
+        );
+        assert_eq!(
+            path_lines(&text, "F"),
+            ["Sub -> L -> Vpc -> X -> Far"],
+            "{between}"
+        );
+    }
+}
