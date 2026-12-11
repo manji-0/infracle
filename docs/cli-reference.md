@@ -127,7 +127,7 @@ service Checkout "注文確定"
 - `basic events` is the number of basic events the service depends on structurally, and a list of them in name order.
 - `availability (exact)` is the exact availability computed with an ROBDD. It is a percentage to 5 decimal places. Rounding is done on the exact rational.
 - `switchover term` is the sum, over each role with `mode: "failover"`, of the switchover frequency times `switchover`. A switchover is a transition where one event's fault stops the primary and the service stays up. The formula is in [formal.md](./formal.md#availability-and-slo-verdict). It is a first-order approximation that ignores faults during a switchover.
-- `avail. with switchover` is `1 - ((1 - availability) + failover term)`.
+- `avail. with switchover` is `1 - ((1 - availability) + failover term)`, and 0% when that sum passes 1: the first-order term counts overlapping switchovers each in full, and the line says so.
 - `fully up` is the probability that no part is degraded: every soft dependency is up, and every role with `degradedBelow` has its spare members up. It equals the probability that the service level is `up`.
 - The `slo` line is the verdict of comparing the unavailability `(1 - availability) + failover term` with `1 - slo`, as exact rationals. It shows the expected downtime and the error budget in minutes over the period. A service without `slo` has no such line.
 - `avail. (mtbf/mttr)` is an availability consistent with the outage frequency. It comes from `mtbf / (mtbf + mttr)` of each event and does not use `estimate`. It appears only when it differs from `availability (exact)`.

@@ -242,14 +242,19 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
             if mask >> i & 1 == 1 {
                 continue;
             }
-            let step = &prob / hours(model, c, e).0;
+            // A failure repaired at once is no outage, and a switchover of 0 none (audit P3).
+            let (up, down) = hours(model, c, e);
+            let step = &prob / up;
             let after = mask | 1 << i;
             if !c.eval(root, Mode::Core, &down_in(after), None) {
-                steps.stops += step;
+                if !down.is_zero() {
+                    steps.stops += step;
+                }
                 continue;
             }
             for (prim, hours) in &primaries {
-                if c.eval(*prim, Mode::Core, &down_in(mask), None)
+                if !hours.is_zero()
+                    && c.eval(*prim, Mode::Core, &down_in(mask), None)
                     && !c.eval(*prim, Mode::Core, &down_in(after), None)
                 {
                     steps.switchovers += &step;
@@ -442,9 +447,9 @@ fn a_single_part_stops_once_per_mtbf_plus_mttr() {
 
 #[test]
 fn max_outages_is_met_at_the_limit_and_unmet_above_it() {
-    // mtbf 1000h and no repair time: exactly 8.76 stops per year
+    // mtbf + mttr = 1000h: exactly 8.76 stops per year
     let part =
-        "const A: Component = { label: \"a\", type: \"vm\", mtbf: 1000h, mttr: 0s, fulfils: R }\n\
+        "const A: Component = { label: \"a\", type: \"vm\", mtbf: 999h, mttr: 1h, fulfils: R }\n\
         const R: Role = { label: \"r\", needs: 1 }\n";
     for (limit, met) in [
         ("8.75", false),
@@ -456,7 +461,7 @@ fn max_outages_is_met_at_the_limit_and_unmet_above_it() {
             "{part}const S: Service = {{ label: \"s\", maxOutages: {limit}, requires: [R] }}\n"
         );
         let report = outages_of(&text, Basis::Estimate);
-        assert_eq!(report.figures.unwrap().mean(), Some(Ratio::zero()));
+        assert_eq!(report.figures.unwrap().mean(), Some(Ratio::one()));
         let want = if met {
             Verdict::Met
         } else {
@@ -466,6 +471,21 @@ fn max_outages_is_met_at_the_limit_and_unmet_above_it() {
         };
         assert_eq!(report.objective.unwrap().verdict, want, "limit {limit}");
     }
+}
+
+#[test]
+fn a_failure_repaired_at_once_is_no_outage() {
+    // Audit P3: `mttr: 0s` stops the service for no time, so `maxOutages` does not count it.
+    let part =
+        "const A: Component = { label: \"a\", type: \"vm\", mtbf: 1h, mttr: 0s, fulfils: R }\n\
+        const R: Role = { label: \"r\", needs: 1 }\n";
+    let text =
+        format!("{part}const S: Service = {{ label: \"s\", maxOutages: 1, requires: [R] }}\n");
+    let report = outages_of(&text, Basis::Estimate);
+    let f = report.figures.unwrap();
+    assert_eq!(f.frequency(), Ratio::zero());
+    assert_eq!(f.mean(), None);
+    assert_eq!(report.objective.unwrap().verdict, Verdict::Met);
 }
 
 #[test]

@@ -154,7 +154,9 @@ pub fn unavailability(
 ) -> Result<Ratio, NotDecided> {
     match (availability, failover_term) {
         (Err(reason), _) | (_, Err(reason)) => Err(reason.clone()),
-        (Ok(a), Ok(fo)) => Ok((Ratio::one() - a) + fo),
+        // The first-order term counts overlapping switchovers once each, so past the whole
+        // time it only says the switchovers never end: no availability is below 0 (audit P2).
+        (Ok(a), Ok(fo)) => Ok(((Ratio::one() - a) + fo).min(Ratio::one())),
     }
 }
 
@@ -854,11 +856,17 @@ impl<'m> Analysis<'m> {
             let importance = fixed(Ratio::one()) - fixed(Ratio::zero());
             let f = self.model.basic_figures(c.event_node(e));
             let (up, down) = (f.mtbf_hours.unwrap(), f.mttr_hours.unwrap());
-            structure += importance / (up + down);
+            // A failure repaired at once stops nothing for any time: no outage (audit P3).
+            if !down.is_zero() {
+                structure += importance / (up + down);
+            }
         }
         let (mut switchover, mut switchover_term) = (Ratio::zero(), Ratio::zero());
         for (_, _, hours, frequency) in self.failover_rows(s, &|b| self.p_rate(b))? {
             let frequency = frequency.expect("every support event has an mtbf");
+            if hours.is_zero() {
+                continue;
+            }
             switchover_term += &frequency * hours;
             switchover += frequency;
         }

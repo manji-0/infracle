@@ -21,7 +21,7 @@ When events fail independently and the structure function is monotone, the frequ
 F = Σ_e I(e) × w_e
 ```
 
-`I(e)` is the P7 Birnbaum importance. The service stops the moment `e` fails exactly when the other events are in a state that depends on `e`, and `I(e)` is the probability of that. The mean outage time is `D = (1 - A) / F`. `A` is the availability computed with the same probabilities.
+`I(e)` is the P7 Birnbaum importance. The service stops the moment `e` fails exactly when the other events are in a state that depends on `e`, and `I(e)` is the probability of that. An event with `mttr: 0s` is repaired the moment it fails: it stops the service for no time, so it is left out of `F` (audit P3). Until P34 it counted, and `maxOutages` read outages of length 0. The mean outage time is `D = (1 - A) / F`. `A` is the availability computed with the same probabilities.
 
 ### Outages from switchover
 
@@ -31,7 +31,7 @@ At each failover, the service stops for `switchover`. A switchover is a transiti
 F_sw = Σ_r Σ_e w_e × Pr[ primary up with e up ∧ primary down with e down ∧ S up with e down ]
 ```
 
-`r` is a failover role the service goes through, and `e` is an event of that primary's machine. The probability is over events other than `e`. Besides events that stop the primary alone, events that stop it together with the failure of other events are counted. The switchover time term is `U_sw = Σ_r F_sw,r × switchover_r`. Failures during a switchover are ignored, so this is the only first-order approximation.
+`r` is a failover role the service goes through, and `e` is an event of that primary's machine. The probability is over events other than `e`. Besides events that stop the primary alone, events that stop it together with the failure of other events are counted. The switchover time term is `U_sw = Σ_r F_sw,r × switchover_r`. Failures during a switchover are ignored, so this is the only first-order approximation. A role with `switchover: 0s` adds no outage to `F_sw`.
 
 Structural outages count transitions where the service stops, and switchovers count transitions where it does not, so no transition is counted twice. If one transition stops the primaries of two roles, it is counted per role.
 

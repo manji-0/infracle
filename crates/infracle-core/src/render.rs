@@ -1,6 +1,7 @@
 //! Text output of every command of the CLI, which the language server reuses for its verdicts. The layout is the contract documented in
 //! `docs/cli-reference.md`; `crates/infracle-cli/tests` reads it back.
 
+use crate::analysis::unavailability;
 use crate::compromise::{Attack, CompromiseReport, CompromiseVerdict};
 use crate::ids::{Basic, FlowId, ServiceId};
 use crate::loss::{data_members, Loss, Rule};
@@ -547,10 +548,18 @@ fn avail_section(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut
     outcome.figure(&r.availability);
     outcome.figure(&r.failover_term);
     outcome.figure(&r.full);
-    let with_switchover = match (&r.availability, &r.failover_term) {
-        (Ok(av), Ok(fo)) => Ok(Ratio::one() - ((Ratio::one() - av) + fo)),
-        (Err(e), _) | (_, Err(e)) => Err(e.clone()),
+    let with_switchover =
+        unavailability(&r.availability, &r.failover_term).map(|u| Ratio::one() - u);
+    let capped = match (&r.availability, &r.failover_term) {
+        (Ok(av), Ok(fo)) => (Ratio::one() - av) + fo > Ratio::one(),
+        _ => false,
     };
+    let with_switchover_text = figure(model, &with_switchover, pct)
+        + if capped {
+            "  (the first-order switchover term passes 100%: switchovers overlap, see formal.md)"
+        } else {
+            ""
+        };
     let lines = [
         (
             "basic events:",
@@ -558,10 +567,7 @@ fn avail_section(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut
         ),
         ("availability (exact):", figure(model, &r.availability, pct)),
         ("switchover term:", figure(model, &r.failover_term, pct)),
-        (
-            "avail. with switchover:",
-            figure(model, &with_switchover, pct),
-        ),
+        ("avail. with switchover:", with_switchover_text),
         ("fully up:", figure(model, &r.full, pct)),
     ];
     for (label, value) in lines {
