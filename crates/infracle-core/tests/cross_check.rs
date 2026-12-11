@@ -824,21 +824,26 @@ impl Simulation<'_> {
                         })
                 } else if let Some(replicas) = &role.replicas {
                     // Count what failed: members, or the domains of the level that hold one.
-                    let down = role
-                        .members
-                        .iter()
-                        .filter(|&&c| !self.up(Node::Component(c), t));
-                    let failed = match &replicas.spread {
-                        None => down.count(),
+                    let count = |of: &mut dyn Iterator<Item = &ComponentId>| match &replicas.spread
+                    {
+                        None => of.count(),
                         Some(level) => {
                             let mut at: Vec<DomainId> =
-                                down.flat_map(|&c| domains_at(m, c, level)).collect();
+                                of.flat_map(|&c| domains_at(m, c, level)).collect();
                             at.sort();
                             at.dedup();
                             at.len()
                         }
                     };
-                    failed <= (replicas.count - role.needs) as usize
+                    let spare = (replicas.count - role.needs) as usize;
+                    // While the units that kept their data are enough to serve, a member back
+                    // empty serves nothing (docs/replicas.md).
+                    let empty_ones_wait = role.replication.is_some()
+                        && !self.corrupts.contains(&r)
+                        && count(&mut role.members.iter().filter(|&&c| self.destroyed(c))) <= spare;
+                    count(&mut role.members.iter().filter(|&&c| {
+                        !self.up(Node::Component(c), t) || (empty_ones_wait && self.destroyed(c))
+                    })) <= spare
                 } else {
                     let live = role
                         .members

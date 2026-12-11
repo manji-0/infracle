@@ -209,3 +209,35 @@ fn a_ring_loses_the_writes_whose_acknowledged_copies_all_went() {
         assert!(out.contains(line), "{line}\n{out}");
     }
 }
+
+#[test]
+fn a_ring_waits_for_the_units_that_kept_their_data() {
+    // A1 is back empty at 5m and B1 stops for 3h. A write acknowledged on zones a and b is
+    // only on B1 now, so the ring waits for B1, as `meetsRpo` keeps that write. Once two
+    // units lost their data, the ring has lost writes and serves without them when its pods
+    // are back (audit D5).
+    let text = r#"const ZA: Zone = { label: "a" }
+const ZB: Zone = { label: "b" }
+const ZC: Zone = { label: "c" }
+const A1: Component = { label: "a1", type: "pod", maxRepair: 5m, in: ZA, fulfils: Ring }
+const B1: Component = { label: "b1", type: "pod", maxRepair: 3h, in: ZB, fulfils: Ring }
+const C1: Component = { label: "c1", type: "pod", maxRepair: 3h, in: ZC, fulfils: Ring }
+const Ring: Role = { label: "ring", replicas: 3, needs: 2, spreadOver: "zone", replication: "sync" }
+const Bucket: Component = { label: "bucket", type: "s3", backupInterval: 2h, backsUp: Ring }
+const Svc: Service = { label: "svc", rto: 15m, rpo: 0s, requires: [Ring] }
+const Kept: Scenario = { label: "a1 lost, b1 stopped", destroys: [A1], fails: [B1] }
+const Gone: Scenario = { label: "a1 and b1 lost", destroys: [A1, B1] }
+meetsRto(Svc, Kept)
+meetsRpo(Svc, Kept)
+meetsRto(Svc, Gone)
+"#;
+    let (_dir, path) = fixture(text);
+    let out = infracle(&["verify", &path]).stdout;
+    for line in [
+        "meetsRto(Svc, Kept): unmet  (recovers at 3h by repair of B1 via Ring; objective 15m)",
+        "meetsRpo(Svc, Kept): met  (loss 0s: Ring keeps a copy of every write it holds: data lost on 1 of its units, a write is on 2; objective 0s)",
+        "meetsRto(Svc, Gone): met  (recovers at 5m by repair of A1 via Ring; objective 15m)",
+    ] {
+        assert!(out.contains(line), "{line}\n{out}");
+    }
+}

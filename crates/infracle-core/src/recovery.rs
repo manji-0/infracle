@@ -251,14 +251,20 @@ impl<'a> Solver<'a> {
                     // vote: it rejoins as a new member (docs/consensus.md).
                     let quorum = m.quorum(r);
                     let destroyed = self.restore.map(|rs| rs.destroyed);
-                    let empty_ones_wait = role.consensus && !self.lost.contains(&r);
+                    // A ring is the same while the units that kept their data are enough to
+                    // serve; with fewer it has lost writes and serves without them once its
+                    // members are back (docs/replicas.md).
+                    let kept = |unit: &&Vec<ComponentId>| {
+                        destroyed.is_none_or(|d| !unit.iter().any(|c| d.contains(c)))
+                    };
+                    let empty_ones_wait = role.replication.is_some()
+                        && (role.consensus || role.replicas.is_some())
+                        && !self.lost.contains(&r)
+                        && quorum.units.iter().filter(kept).count() >= quorum.k as usize;
                     let voters: Vec<&Vec<ComponentId>> = quorum
                         .units
                         .iter()
-                        .filter(|unit| {
-                            !empty_ones_wait
-                                || destroyed.is_none_or(|d| !unit.iter().any(|c| d.contains(c)))
-                        })
+                        .filter(|unit| !empty_ones_wait || kept(unit))
                         .collect();
                     let mut units: Vec<Entry> = voters
                         .into_iter()

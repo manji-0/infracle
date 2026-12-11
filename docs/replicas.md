@@ -53,7 +53,7 @@ With `u` units, the role is up when at most `R - Q` units are down. If `R - Q + 
 
 A role without `replicas` has one member per unit and `k = needs`. This is the same as before.
 
-The recovery time (`meetsRto`) is counted over the same units. A unit returns when its slowest member returns, and the role returns at the time of the k-th unit to return.
+The recovery time (`meetsRto`) is counted over the same units. A unit returns when its slowest member returns, and the role returns at the time of the k-th unit to return. With `replication` and a `destroys`, a unit with a member that lost its disk returns empty. While at least k units kept their data, only those count: a write acknowledged on an empty unit and a stopped one is only on the stopped one, and `meetsRpo` counts it as kept. With fewer, the ring has lost writes and every unit counts again (see [Data loss](#data-loss)). Until P32 an empty unit always counted, so `meetsRto` read the ring as up before some writes were back (audit D5).
 
 ## Checks
 
