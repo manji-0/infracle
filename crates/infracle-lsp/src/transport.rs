@@ -95,10 +95,15 @@ pub fn frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(body))
 }
 
-/// A message from its body, or why it is none.
+/// A message from its body, or why it is none. A message is a JSON object: serde would also
+/// read an array as the fields of one in order, and `["exit"]` as the exit notification.
 pub fn parse(body: Vec<u8>) -> Result<Message, String> {
     let text = String::from_utf8(body).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if !value.is_object() {
+        return Err("a message is a JSON object".into());
+    }
+    serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -116,6 +121,8 @@ mod tests {
         let mut input = Vec::new();
         input.extend(framed(b"{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\""));
         input.extend(framed(b"Content-Length: 3"));
+        input.extend(framed(b"[1, 2]"));
+        input.extend(framed(b"[\"exit\"]"));
         input.extend(framed(&[0xff, 0xfe]));
         input.extend(framed(b"{\"jsonrpc\": \"2.0\", \"method\": \"exit\"}"));
         let mut input = io::Cursor::new(input);
@@ -123,7 +130,7 @@ mod tests {
         while let Some(body) = frame(&mut input).unwrap() {
             parsed.push(parse(body).is_ok());
         }
-        assert_eq!(parsed, [false, false, false, true]);
+        assert_eq!(parsed, [false, false, false, false, false, true]);
     }
 
     #[test]

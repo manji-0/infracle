@@ -280,8 +280,8 @@ impl Jobs {
                 // The server may have exited: nothing waits for the answer then.
                 let _ = tx.send(Done { result, ..done });
             });
-        if spawned.is_err() {
-            return None;
+        if let Err(e) = spawned {
+            return Some(refused(id, format!("cannot start the analysis: {e}")));
         }
         self.running.insert(scope, Running { id, flag, read });
         None

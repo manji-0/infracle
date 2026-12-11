@@ -651,6 +651,37 @@ fn a_library_name_is_renamed_in_models_that_are_not_open() {
     );
 }
 
+#[test]
+fn a_name_only_a_library_or_a_built_in_module_writes_can_be_taken() {
+    let tmp = copy_sample("library");
+    let dir = fs::canonicalize(tmp.path()).unwrap();
+    let shop = dir.join("shop.infra");
+    let shop_text = fs::read_to_string(&shop).unwrap();
+    let (mut server, _) = Client::start_with(&[], &[&dir], false);
+    server.open(&shop, &shop_text);
+    server.settle();
+    // `AppVm` is declared in `lib/app.infra`, which `shop.infra` does not import from;
+    // `Ec2Instance` and `RdsSingleAz` are names of `aws` that `shop.infra` does not import.
+    let (line, col) = position(&shop_text, "Tokyo:");
+    for name in ["AppVm", "Ec2Instance", "RdsSingleAz"] {
+        let response = rename(&mut server, &shop, line, col, name);
+        assert!(response.get("error").is_none(), "{name}: {response}");
+    }
+    // A name `shop.infra` imports, or one the library a rename edits writes, is taken.
+    for name in ["NatGateway", "OrderDb"] {
+        let response = rename(&mut server, &shop, line, col, name);
+        assert!(response["error"].is_object(), "{name}: {response}");
+    }
+    let (line, col) = position(&shop_text, "WebVm, ApiVm");
+    let response = rename(&mut server, &shop, line, col, "AppVm");
+    assert!(
+        response["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("lib/app.infra") || m.contains("lib/web.infra")),
+        "{response}"
+    );
+}
+
 /// A model where `Web` is declared once and used, `Db` too, and `Cache` is used but declared
 /// nowhere; the second text declares `Az1` twice.
 const CAPTURE: &str = "const Tokyo: Region = { label: \"r\" }\n\

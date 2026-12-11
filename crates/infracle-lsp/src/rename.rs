@@ -10,6 +10,7 @@ use crate::features::ref_at;
 use crate::paths::path_to_uri;
 use crate::position::LineIndex;
 use crate::workspace::{scope_of, Overlay, Resolved, Scope, Workspace};
+use infracle_core::diag::Code;
 use infracle_core::model::{Model, RefTarget};
 use infracle_core::presets::is_module_path;
 use infracle_core::resolve::is_library;
@@ -275,18 +276,29 @@ pub fn rename(
         .iter()
         .map(|scope| ws.resolve(scope, &Overlay::new()))
         .collect();
+    let edited: BTreeSet<&str> = found.sites.iter().map(|s| s.path.as_str()).collect();
     for before in &befores {
         // A use in text that does not parse is in no reference, so it would keep the old name.
-        if before.has_syntax_errors() {
+        if let Some(d) = before
+            .diagnostics
+            .iter()
+            .find(|d| matches!(d.code, Code::Syntax | Code::OldForm))
+        {
+            let model = &before.model;
+            let at = model
+                .sources
+                .files()
+                .nth(d.span.file.0 as usize)
+                .map_or("", |(_, p)| p);
             return Err(format!(
-                "a model that writes `{}` has a syntax error; fix it before renaming",
+                "`{at}` has a syntax error, and a model there writes `{}`; fix it before renaming",
                 found.name
             ));
         }
         // The new name already written anywhere, declared, used or left undeclared, would
         // stand for something else after the rename: a dangling use would be captured, and a
         // declaration would merge with the renamed one (audit X3).
-        if let Some(at) = written(before, new_name) {
+        if let Some(at) = written(before, new_name, &edited) {
             let model = &before.model;
             let line = LineIndex::new(model.sources.text(at.file), ws.encoding())
                 .range(at.start as usize, at.end as usize)
@@ -350,22 +362,53 @@ pub fn rename(
 }
 
 /// Where `name` is written in a resolved model: as a name that resolved, a declaration's own
-/// name, or the place of a diagnostic, such as a reference to nothing or a second declaration.
-fn written(resolved: &Resolved, name: &str) -> Option<Span> {
+/// name, or a name a diagnostic is about: a reference to nothing or a second declaration.
+/// Only the files whose names the renamed one shares count: the model's own, and of the
+/// libraries, which each have names of their own, those the rename edits. A built-in module's
+/// names reach a model only through an `import`, which the model's own file writes.
+fn written(resolved: &Resolved, name: &str, edited: &BTreeSet<&str>) -> Option<Span> {
     let model = &resolved.model;
     let files = model.sources.files().count();
-    let is = |span: Span| {
-        (span.file.0 as usize) < files
-            && model
-                .sources
-                .text(span.file)
-                .get(span.start as usize..span.end as usize)
-                == Some(name)
+    let mut shares: HashMap<FileId, bool> = HashMap::new();
+    let mut is = |span: Span| {
+        if span.file.0 as usize >= files {
+            return false;
+        }
+        let text = model.sources.text(span.file);
+        if text.get(span.start as usize..span.end as usize) != Some(name) {
+            return false;
+        }
+        *shares.entry(span.file).or_insert_with(|| {
+            let path = model.sources.path(span.file);
+            if is_module_path(path) {
+                return false;
+            }
+            edited.contains(path) || !is_library(&infracle_syntax::parse(span.file, text).0)
+        })
     };
     model
         .refs
         .iter()
         .map(|r| r.at)
-        .chain(resolved.diagnostics.iter().map(|d| d.span))
+        .chain(
+            resolved
+                .diagnostics
+                .iter()
+                .filter(|d| names_a_declaration(&d.code))
+                .map(|d| d.span),
+        )
         .find(|&span| is(span))
+}
+
+/// Whether a diagnostic of this code sits on a name that stands, or would stand, for a
+/// declaration. Others can sit on a field's name, which a rename does not touch.
+fn names_a_declaration(code: &Code) -> bool {
+    matches!(
+        code,
+        Code::UnknownReference
+            | Code::UnknownKind
+            | Code::DuplicateDeclaration
+            | Code::NotInBase
+            | Code::NameOverlap
+    )
 }
