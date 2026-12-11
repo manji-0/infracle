@@ -239,6 +239,8 @@ pub struct Pass<'a> {
     /// forwarding rules whose `forwardsTo`, `keepsSource` and `passthrough` it compares.
     guarded: BTreeSet<Address>,
     relays: BTreeSet<Address>,
+    /// The relays whose `requires` the generator writes: its forwarding targets.
+    entries: BTreeSet<Address>,
 }
 
 impl<'a> Pass<'a> {
@@ -277,6 +279,7 @@ impl<'a> Pass<'a> {
             entry_notes: Vec::new(),
             guarded: BTreeSet::new(),
             relays: BTreeSet::new(),
+            entries: BTreeSet::new(),
         }
     }
 
@@ -680,6 +683,7 @@ impl<'a> Pass<'a> {
             .into_iter()
             .map(|r| &r.address)
             .collect();
+        self.entries = relays.iter().map(|&a| a.clone()).collect();
         let decls = std::mem::take(&mut self.decls);
         for mut decl in decls {
             let address = match &decl.identity {
@@ -908,6 +912,7 @@ impl<'a> Pass<'a> {
             typed: self.typed,
             guarded: self.guarded,
             relays: self.relays,
+            entries: self.entries,
         }
     }
 }

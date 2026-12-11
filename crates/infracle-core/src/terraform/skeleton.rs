@@ -726,6 +726,10 @@ pub struct Skeleton {
     /// The load balancers and forwarding rules, whose `forwardsTo`, `keepsSource` and
     /// `passthrough` `drift` compares.
     pub relays: BTreeSet<Address>,
+    /// The load balancers and forwarding rules, whose `requires` the generator writes from
+    /// their forwarding targets, so that none is an answer `drift` compares. Not a Cloudflare
+    /// zone: the roles it forwards to require its edge instead.
+    pub entries: BTreeSet<Address>,
 }
 
 impl Skeleton {

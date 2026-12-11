@@ -632,3 +632,20 @@ fn without_resists_compromise_only_c2_and_a_removed_resource_are_found() {
         }
     }
 }
+
+/// A `requires` written on a zone is the model's own: the generator writes none on a zone, so
+/// the state's empty set says nothing (review of P32).
+#[test]
+fn a_requires_written_on_a_zone_is_no_drift() {
+    let (dir, path) = model_with(false);
+    let file = dir.path().join("generated.infra");
+    let text = read(file.clone()).replacen(
+        "forwardsTo: [CfLoadBalancerWww, CfDnsRecordCms], fulfils",
+        "forwardsTo: [CfLoadBalancerWww, CfDnsRecordCms], requires: [RegionBackendServiceAdmin], fulfils",
+        1,
+    );
+    assert!(text.contains("requires: [RegionBackendServiceAdmin]"));
+    std::fs::write(file, text).unwrap();
+    let run = drift_with(&path, &cfsecure_state());
+    assert!(coded(&run).is_empty(), "{}", run.stdout);
+}
