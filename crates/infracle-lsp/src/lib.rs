@@ -8,6 +8,7 @@ pub mod paths;
 pub mod position;
 pub mod rename;
 pub mod server;
+pub mod transport;
 pub mod verify;
 pub mod workspace;
 

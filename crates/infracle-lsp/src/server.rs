@@ -39,7 +39,7 @@ type Error = Box<dyn std::error::Error + Sync + Send>;
 
 /// Runs the server on the standard input and output until the client exits.
 pub fn run_stdio() -> Result<(), Error> {
-    let (connection, io) = Connection::stdio();
+    let (connection, io) = crate::transport::stdio();
     serve(connection)?;
     io.join()?;
     Ok(())
@@ -62,7 +62,8 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
         .and_then(serde_json::Value::as_f64)
         .filter(|s| s.is_finite() && *s > 0.0)
         .unwrap_or(verify::DEFAULT_TIMEOUT_SECONDS);
-    let timeout = Duration::from_secs_f64(timeout);
+    // Past what a `Duration` holds there is no deadline at all (audit X3).
+    let timeout = Duration::try_from_secs_f64(timeout).unwrap_or(Duration::MAX);
     let watches = params
         .capabilities
         .workspace
@@ -260,7 +261,8 @@ impl Jobs {
             old.flag.store(true, Ordering::Relaxed);
         }
         let flag = Arc::new(AtomicBool::new(false));
-        let stop = Stop::new(Some(Instant::now() + self.timeout), Arc::clone(&flag));
+        // A deadline past what an `Instant` holds is none (audit X3).
+        let stop = Stop::new(Instant::now().checked_add(self.timeout), Arc::clone(&flag));
         let done = Done {
             id: id.clone(),
             scope: scope.clone(),
@@ -269,11 +271,17 @@ impl Jobs {
             result: Err(String::new()),
         };
         let tx = self.done_tx.clone();
-        std::thread::spawn(move || {
-            let result = verify::run(&done.read, basis, stop);
-            // The server may have exited: nothing waits for the answer then.
-            let _ = tx.send(Done { result, ..done });
-        });
+        // A deep chain of dependencies needs a deep stack (audit X1).
+        let spawned = std::thread::Builder::new()
+            .stack_size(1 << 30)
+            .spawn(move || {
+                let result = verify::run(&done.read, basis, stop);
+                // The server may have exited: nothing waits for the answer then.
+                let _ = tx.send(Done { result, ..done });
+            });
+        if spawned.is_err() {
+            return None;
+        }
         self.running.insert(scope, Running { id, flag, read });
         None
     }
