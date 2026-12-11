@@ -341,7 +341,9 @@ impl Resolver {
             }
             Root::Role => {
                 let needs = self.needs(c);
-                let failover = self.word(c, "mode", Some(&["failover"])).is_some();
+                let mode = self.word(c, "mode", Some(&["failover", "consensus"]));
+                let failover = mode.as_deref() == Some("failover");
+                let consensus = mode.as_deref() == Some("consensus");
                 let fencing = self.flag(c, "fencing");
                 if let (Some(_), Some(slot)) = (fencing, c.get("fencing")) {
                     if !failover {
@@ -404,6 +406,7 @@ impl Resolver {
                     degraded_below: self.degraded_below(c),
                     replicas: self.replicas(c),
                     failover,
+                    consensus,
                     switchover_hours,
                     sla,
                     sla_across,

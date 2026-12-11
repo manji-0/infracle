@@ -94,6 +94,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         out.extend(degraded_below(role));
         out.extend(sla_condition(model, r));
         out.extend(replication(role));
+        out.extend(consensus(role));
         if role.failover {
             if role.primaries.is_empty() {
                 out.push(Diagnostic::new(
@@ -477,6 +478,11 @@ fn replication(role: &Role) -> Option<Diagnostic> {
             return None;
         }
         "a role with `replicas` acknowledges a write on `needs` copies; only `replication sync` fits"
+    } else if role.consensus {
+        if clause.mode == Replication::Sync {
+            return None;
+        }
+        "a consensus role commits a write on a majority; only `replication sync` fits"
     } else if !role.failover && !single {
         "`replication` applies to a role with mode failover or a single member"
     } else if single && clause.mode != Replication::None {
@@ -489,6 +495,39 @@ fn replication(role: &Role) -> Option<Diagnostic> {
         clause.span,
         format!("role `{}`: {problem}", role.name),
     ))
+}
+
+/// A consensus role (docs/consensus.md) votes among its members: it holds data, counts
+/// members rather than copies, and serves while a majority does, so `needs` is that majority.
+fn consensus(role: &Role) -> Vec<Diagnostic> {
+    if !role.consensus {
+        return Vec::new();
+    }
+    let mut problems = Vec::new();
+    if role.replication.is_none() {
+        problems.push("a consensus role holds data; write `replication: \"sync\"`".to_string());
+    }
+    if role.replicas.is_some() {
+        problems.push("a consensus role counts its members; `replicas` does not apply".to_string());
+    }
+    let majority = role.members.len() as u32 / 2 + 1;
+    if role.needs != majority {
+        problems.push(format!(
+            "a consensus role of {} member(s) needs a majority, {majority}, not {}",
+            role.members.len(),
+            role.needs
+        ));
+    }
+    problems
+        .into_iter()
+        .map(|p| {
+            Diagnostic::new(
+                Code::InvalidClause,
+                role.span,
+                format!("role `{}`: {p}", role.name),
+            )
+        })
+        .collect()
 }
 
 /// A scenario is vacuous when none of its events can stop or degrade any service, whichever

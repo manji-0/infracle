@@ -785,6 +785,31 @@ example : (promote (some 0) []).time primaryDown 3 = .fin 9 := by decide +kernel
 example : (promote none [1]).time ⟨fun _ => .fin 9, fun _ => .fin 0⟩ 3 = .fin 10 := by
   decide +kernel
 
+/-- A consensus role of three voters `C0`, `C1`, `C2` needing 2, and its backup `B`
+(docs/consensus.md). Nodes: 0 `B`, 1 `C0`, 2 `C1`, 3 `C2`, 4 the role, 5 `S`. With `lostRole`,
+fewer than a majority kept their data: every member is restored from `B`, and the role is the
+2nd of them. Otherwise a member back empty (`C0`) does not vote: the role is the 2nd of the
+other two. No new gate is needed. Events: 0 `B`, 1 `C0`, 2 `C1`, 3 `C2`. -/
+def consensus (lostRole : Bool) : Model (Fin 4) 1 6 where
+  net := Net.empty
+    |>.push (.component 0 [] [])
+    |>.push (.component 1 [] (if lostRole then [0] else []))
+    |>.push (.component 2 [] (if lostRole then [0] else []))
+    |>.push (.component 3 [] (if lostRole then [0] else []))
+    |>.push (.role (.kOfN 2 (if lostRole then [1, 2, 3] else [2, 3])) [])
+    |>.push (.service [4])
+  backups := fun _ => [0]
+
+/-- `C0` back at 1, `C1` at 2, `C2` at 6, `B` up; a restore takes 10. -/
+def votes : Inputs (Fin 4) 6 :=
+  ⟨fun e => [Time.fin 0, .fin 1, .fin 2, .fin 6].getD e.val .never, fun _ => .fin 10⟩
+
+/-- The majority kept its data: `C1` and `C2`, so 6, though `C0` is back at 1. -/
+example : (consensus false).time votes 5 = .fin 6 := by decide +kernel
+
+/-- The majority lost it: restores end at 11, 12 and 16, and the 2nd is 12. -/
+example : (consensus true).time votes 5 = .fin 12 := by decide +kernel
+
 /-- The k-th smallest: the 2nd of {5, 1, never, 3} is 3, the 4th is never, a 5th is never. -/
 example : kth 2 [.fin 5, .fin 1, .never, .fin 3] = .fin 3 := by decide
 example : kth 4 [.fin 5, .fin 1, .never, .fin 3] = .never := by decide

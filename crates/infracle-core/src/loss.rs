@@ -52,6 +52,16 @@ pub enum Rule {
         lost: usize,
         backup: Option<ComponentId>,
     },
+    /// A consensus role whose members that kept their data are still a majority, `kept` of
+    /// them: every committed write is on one of them (docs/consensus.md).
+    MajorityKept { kept: usize },
+    /// A consensus role whose members that kept their data are fewer than a majority: the
+    /// quorum is gone for good, and every member is restored from one backup, which keeps
+    /// what is older than its interval; `None` when none remains.
+    MajorityLost {
+        kept: usize,
+        backup: Option<ComponentId>,
+    },
 }
 
 /// The loss of one role, and the row that set it.
@@ -139,6 +149,23 @@ pub fn data_members(role: &Role) -> Vec<ComponentId> {
         Some(Replication::None) => vec![primary_of(role)],
         _ => role.members.clone(),
     }
+}
+
+/// Whether consensus role `r` lost its quorum's data: fewer members than `needs`, a
+/// majority, kept theirs, so the members that are left cannot elect a leader and a restore of
+/// every member from a backup is the way back (docs/consensus.md). `meetsRpo` and `meetsRto`
+/// both read this one test.
+pub fn majority_lost(model: &Model, r: RoleId, destroyed: &HashSet<ComponentId>) -> bool {
+    let role = model.role(r);
+    role.consensus && kept_members(role, destroyed) < role.needs as usize
+}
+
+/// How many members of `role` kept their data.
+fn kept_members(role: &Role, destroyed: &HashSet<ComponentId>) -> usize {
+    role.members
+        .iter()
+        .filter(|c| !destroyed.contains(c))
+        .count()
 }
 
 /// How many units of role `r` (`Model::quorum`) hold a member whose data is destroyed.
@@ -234,6 +261,17 @@ fn role_rule(
         };
     }
     let role = model.role(r);
+    if role.consensus {
+        let kept = kept_members(role, destroyed);
+        return if majority_lost(model, r, destroyed) {
+            Rule::MajorityLost {
+                kept,
+                backup: newest_backup(model, r, destroyed, None).map(|(_, b)| b),
+            }
+        } else {
+            Rule::MajorityKept { kept }
+        };
+    }
     // A ring has no primary: it loses a write when every copy acknowledged went.
     if role.replicas.is_some() {
         let lost = lost_units(model, r, destroyed);
@@ -286,9 +324,15 @@ impl Rule {
                 .expect("a restore names a component with a backup interval")
         };
         Some(match self {
-            Rule::PrimaryUp | Rule::WaitForPrimary | Rule::QuorumKept { .. } => {
-                Loss::Bounded(Ratio::zero())
-            }
+            Rule::PrimaryUp
+            | Rule::WaitForPrimary
+            | Rule::QuorumKept { .. }
+            | Rule::MajorityKept { .. } => Loss::Bounded(Ratio::zero()),
+            Rule::MajorityLost {
+                backup: Some(backup),
+                ..
+            } => Loss::Bounded(interval(backup)),
+            Rule::MajorityLost { backup: None, .. } => Loss::Unbounded,
             Rule::QuorumLost {
                 backup: Some(backup),
                 ..

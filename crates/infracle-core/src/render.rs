@@ -490,6 +490,31 @@ fn loss_text(model: &Model, r: &LossReport) -> String {
                 None => return format!("{loss}: {copies}, and no backup remains"),
             }
         }
+        Rule::MajorityKept { kept } => format!(
+            "{} keeps its majority: {kept} of {} members kept their data, it needs {}",
+            role.name,
+            role.members.len(),
+            role.needs
+        ),
+        Rule::MajorityLost { kept, backup } => {
+            let quorum = format!(
+                "{} kept data on {kept} of {} members, fewer than its majority of {}",
+                role.name,
+                role.members.len(),
+                role.needs
+            );
+            match backup {
+                Some(b) => {
+                    let interval = model.component(*b).backup_interval_hours.as_ref();
+                    format!(
+                        "{quorum}; every member restores from {}, backupInterval {}",
+                        name(*b),
+                        interval.map_or(String::new(), duration)
+                    )
+                }
+                None => return format!("{loss}: {quorum}, and no backup remains"),
+            }
+        }
         Rule::Lost => {
             let lost: Vec<&str> = data_members(role).into_iter().map(name).collect();
             let backups = if role.backups.is_empty() {

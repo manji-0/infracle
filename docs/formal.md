@@ -216,7 +216,7 @@ The level relates to the two readings of the structure function as follows:
 **Implementation.**
 
 - Level: `analysis.rs:941` `level_failing`. Per-gate evaluation: `circuit.rs:236` `Circuit::level`
-- `survives`: inside `analysis.rs:1101` `assertion` (the `Assertion::Survives` arm). The events a scenario stops: `loss.rs:158` `stopped_events`
+- `survives`: inside `analysis.rs:1101` `assertion` (the `Assertion::Survives` arm). The events a scenario stops: `loss.rs:185` `stopped_events`
 
 **Checks and what is unproven.**
 
@@ -370,9 +370,9 @@ For the events named by `RepairUnbounded`: with 12 or fewer unbounded inputs, tr
 
 **Implementation.**
 
-- Table: `recovery.rs:209` `Solver::solve`. Failover: `recovery.rs:429` `failover`. Restoration: `recovery.rs:315` `restore_onto` over `recovery.rs:354` `backups_up`. Flow: `recovery.rs:384` `flow`
-- Verdict: `recovery.rs:633` `judge` (the sandwich is inside `recovery.rs:633` `judge`). The cap is `recovery.rs:580` `PIVOT_LIMIT`
-- Explanation path: `recovery.rs:480` `Solver::path`
+- Table: `recovery.rs:213` `Solver::solve`. Failover: `recovery.rs:444` `failover`. Restoration: `recovery.rs:330` `restore_onto` over `recovery.rs:369` `backups_up`. Flow: `recovery.rs:399` `flow`
+- Verdict: `recovery.rs:648` `judge` (the sandwich is inside `recovery.rs:648` `judge`). The cap is `recovery.rs:595` `PIVOT_LIMIT`
+- Explanation path: `recovery.rs:495` `Solver::path`
 
 **Checks and what is unproven.**
 
@@ -399,6 +399,7 @@ For the events named by `RepairUnbounded`: with 12 or fewer unbounded inputs, tr
 | `Lost` | otherwise | unbounded |
 
 - The members that hold data are only the primary with `replication: "none"`, and all members otherwise.
+- A role with `replicas` and a `mode: "consensus"` role are decided before this table: a ring by the units that lost data ([replicas.md](./replicas.md#data-loss)), a consensus role by whether a majority of its members kept theirs (`loss.rs` `majority_lost`, [consensus.md](./consensus.md)). `meetsRto` reads the same test for which roles wait for a restore.
 - "Stopped" means the primary's `T` is not 0 in the RTO table with the `fails` events set to `Never`.
 - Lost data is the data of the components that `destroys` names, and of the components placed in the named domains by following `in`.
 
@@ -430,9 +431,9 @@ This behavior follows the table in [rpo.md](./rpo.md#computing-the-loss). It is 
 
 **Implementation.**
 
-- Table: `loss.rs:219` `role_rule`. Loss: `loss.rs:280` `Rule::loss`
-- Service loss: `loss.rs:310` `service_loss`. Traversal: `loss.rs:104` `reachable_roles`
-- Lost data: `loss.rs:88` `destroyed_components`. Members that hold data: `loss.rs:137` `data_members`
+- Table: `loss.rs:246` `role_rule`. Loss: `loss.rs:318` `Rule::loss`
+- Service loss: `loss.rs:354` `service_loss`. Traversal: `loss.rs:114` `reachable_roles`
+- Lost data: `loss.rs:98` `destroyed_components`. Members that hold data: `loss.rs:147` `data_members`
 - Verdict: inside `analysis.rs:1101` `assertion` (the `Assertion::MeetsRpo` arm)
 
 **Checks and what is unproven.**
@@ -457,9 +458,9 @@ The loss of a corrupted role is the smallest `backupInterval(B) + d` among usabl
 
 **Implementation.**
 
-- Usable backups: `loss.rs:174` `usable_backups`. Loss choice: `loss.rs:199` `newest_backup`
-- Loss: inside `loss.rs:219` `role_rule` (at its start)
-- RTO: inside `recovery.rs:177` `new` (`lost` of `Solver::new`) and `recovery.rs:354` `backups_up`
+- Usable backups: `loss.rs:201` `usable_backups`. Loss choice: `loss.rs:226` `newest_backup`
+- Loss: inside `loss.rs:246` `role_rule` (at its start)
+- RTO: inside `recovery.rs:177` `new` (`lost` of `Solver::new`) and `recovery.rs:369` `backups_up`
 
 **Checks and what is unproven.**
 

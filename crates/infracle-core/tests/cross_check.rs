@@ -8,7 +8,7 @@
 
 use infracle_core::circuit::{Circuit, Level};
 use infracle_core::ids::{Basic, ComponentId, DomainId, RoleId, ScenarioId, ServiceId};
-use infracle_core::loss::destroyed_components;
+use infracle_core::loss::{destroyed_components, majority_lost};
 use infracle_core::model::{Dep, Hold, Model, Node, Replication};
 use infracle_core::num::Ratio;
 use infracle_core::recovery::{recover, End, Recovery, Restore, Time};
@@ -437,8 +437,16 @@ fn random_timed_model(seed: u64) -> String {
             ));
             (Some("false"), 1)
         } else {
-            failover_text.push(String::new());
-            (None, rng.between(1, size))
+            let needs = rng.between(1, size);
+            // A consensus role from the data stream, where `needs` is already the majority
+            // (docs/consensus.md).
+            if needs == size / 2 + 1 && data.chance(50) {
+                replicated.push(r);
+                failover_text.push(r#", mode: "consensus", replication: "sync""#.to_string());
+            } else {
+                failover_text.push(String::new());
+            }
+            (None, needs)
         };
         for &c in &members {
             lowest[c] = lowest[c].min(r);
@@ -551,7 +559,13 @@ fn random_timed_model(seed: u64) -> String {
             }
             None => {
                 text += &format!("const R{r}: Role = {{ label: \"r\", needs: {}", role.needs);
-                text += &replicas_text(&mut ring, role, &placed, dcs);
+                // Drawn for every k-of-n role, so the ring stream stays as it was.
+                let ring_text = replicas_text(&mut ring, role, &placed, dcs);
+                text += if failover_text[r].is_empty() {
+                    &ring_text
+                } else {
+                    &failover_text[r]
+                };
             }
         }
         if let Some(dep) = role.requires {
@@ -715,7 +729,15 @@ impl Simulation<'_> {
                 }
                 _ => role.members.clone(),
             };
-            (!corrupted && holders.iter().any(|&h| !self.destroyed(h)))
+            // A consensus role keeps its data while a majority of its members kept theirs
+            // (docs/consensus.md); otherwise every member waits for a restore.
+            let kept = holders.iter().filter(|&&h| !self.destroyed(h)).count();
+            let kept_enough = if role.consensus {
+                kept >= role.needs as usize
+            } else {
+                kept > 0
+            };
+            (!corrupted && kept_enough)
                 || role.backups.iter().any(|&b| {
                     !self.destroyed(b)
                         && (!corrupted || self.usable(b))
@@ -739,6 +761,16 @@ impl Simulation<'_> {
             return true;
         };
         if !self.corrupts.contains(&r) {
+            let kept = role.members.iter().filter(|&&m| !self.destroyed(m)).count();
+            if role.consensus {
+                // A member back empty does not vote while the majority kept the data; once
+                // the majority lost it, every member waits for a restore.
+                return if kept >= role.needs as usize {
+                    !self.destroyed(c)
+                } else {
+                    self.data_back(c, t)
+                };
+            }
             match clause.mode {
                 Replication::None if !self.destroyed(role.primaries[0]) => {
                     return c == role.primaries[0];
@@ -811,7 +843,10 @@ impl Simulation<'_> {
                     let live = role
                         .members
                         .iter()
-                        .filter(|&&c| self.up(Node::Component(c), t))
+                        .filter(|&&c| {
+                            self.up(Node::Component(c), t)
+                                && (!role.consensus || self.holds(r, c, t))
+                        })
                         .count();
                     live >= role.needs as usize
                 };
@@ -864,18 +899,26 @@ impl Simulation<'_> {
             .iter()
             .filter_map(|r| r.switchover_hours.clone())
             .collect();
+        // A restore can come twice on one path: onto a member, then onto another that needs
+        // the first through its `requires`.
         for role in &self.model.roles {
-            switchovers.extend(role.backups.iter().filter_map(|&b| (self.restore)(b)));
+            for restore in role.backups.iter().filter_map(|&b| (self.restore)(b)) {
+                switchovers.push(restore.clone());
+                switchovers.push(restore);
+            }
         }
-        let mut times = Vec::new();
-        for mask in 0..1u32 << switchovers.len() {
-            let sum = switchovers
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| mask >> i & 1 == 1)
-                .fold(Ratio::zero(), |acc, (_, sw)| acc + sw);
-            times.extend(base.iter().map(|b| b + &sum));
+        // Every sum of a subset, built one term at a time with duplicates dropped.
+        let mut sums = vec![Ratio::zero()];
+        for sw in &switchovers {
+            let more: Vec<Ratio> = sums.iter().map(|s| s + sw).collect();
+            sums.extend(more);
+            sums.sort();
+            sums.dedup();
         }
+        let mut times: Vec<Ratio> = sums
+            .iter()
+            .flat_map(|sum| base.iter().map(move |b| b + sum))
+            .collect();
         times.sort();
         times.dedup();
         times
@@ -1019,6 +1062,15 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
             };
             failed.extend(destroys.iter().copied());
             let destroyed = destroyed_components(&model, &destroys);
+            for (i, role) in model.roles.iter().enumerate() {
+                if role.consensus && role.members.iter().any(|c| destroyed.contains(c)) {
+                    if majority_lost(&model, RoleId(i as u32), &destroyed) {
+                        seen.majority_lost += 1;
+                    } else {
+                        seen.majority_kept += 1;
+                    }
+                }
+            }
             // About a third of the cases, in a model that has them, also corrupt data.
             let corrupting = (!model.scenarios.is_empty() && crng.chance(35)).then(|| {
                 model.scenario(ScenarioId(crng.between(0, model.scenarios.len() - 1) as u32))
@@ -1101,7 +1153,7 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
                 assert_eq!(
                     got.time,
                     want,
-                    "seed {seed}, failed {failed:?}, unbounded as {}\n{text}",
+                    "seed {seed}, failed {failed:?}, destroys {destroys:?}, corrupts {corrupts:?}, unbounded as {}\n{text}",
                     if never { "never" } else { "free" }
                 );
                 seen.note(&model, &got);
@@ -1128,7 +1180,20 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
         seen.through_standby
     );
     assert!(seen.kth >= 100, "k-th {}", seen.kth);
-    eprintln!("held by primary {}", seen.held_by_primary);
+    eprintln!(
+        "held by primary {} majority kept {} lost {}",
+        seen.held_by_primary, seen.majority_kept, seen.majority_lost
+    );
+    assert!(
+        seen.majority_kept >= 20,
+        "majority kept {}",
+        seen.majority_kept
+    );
+    assert!(
+        seen.majority_lost >= 20,
+        "majority lost {}",
+        seen.majority_lost
+    );
     assert!(
         seen.held_by_primary >= 20,
         "held by primary {}",
@@ -1209,6 +1274,10 @@ struct Coverage {
     data_ring: usize,
     /// A path through a failover role whose one copy is the primary's (audit D1).
     held_by_primary: usize,
+    /// Cases where a consensus role lost data on some member, and kept or lost its majority
+    /// (audit D4).
+    majority_kept: usize,
+    majority_lost: usize,
     /// A repair of a domain below another one.
     within: usize,
     /// Cases where the restore rule changed the time against a run without it.

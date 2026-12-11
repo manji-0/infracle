@@ -392,6 +392,7 @@ It was checked that writing a wrong expected value fails the build.
 | `Gate.link` | `Node::Link` (256) | The maximum of itself and the domain |
 | `Gate.flow` | `flow` (317) | The minimum over paths of the maximum per path |
 | `Gate.zero` | `Node::Scenario`, `Node::Firewall` | 0 |
+| `Pick.kOfN` over the members that kept their data, or `Gate.component` with the role in `lost` | `Node::Role` for `mode: "consensus"`, `loss::majority_lost` | A consensus role (docs/consensus.md) needs no new gate. While a majority kept its data, the role is the k-th over those members; otherwise each member waits for the restore onto it. The scenario fixes which case applies. `Example.consensus` checks both |
 | `Model.restoration` | `backups_up` | Each usable backup with the time it is up and its restore time. None if the role is under computation (`active`), so the restore is `never` |
 | `Model.solve`, `Model.time` | `Solver::solve` (188) | A recursion with the set `A` of roles under computation and the remaining number of steps (fuel) |
 | `Model.judge` | `judge` (503) | met if `T_bound ≤ obj`, unmet if `T_free > obj`, waiting otherwise |

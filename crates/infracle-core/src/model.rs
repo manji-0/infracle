@@ -296,6 +296,9 @@ pub struct Role {
     /// With `replicas`, `needs` and `degradedBelow` count copies of one piece of data.
     pub replicas: Option<Replicas>,
     pub failover: bool,
+    /// `mode: "consensus"`: the members vote, and a write is committed on a majority
+    /// (docs/consensus.md).
+    pub consensus: bool,
     pub switchover_hours: Option<Ratio>,
     pub sla: Option<Ratio>,
     /// `slaAcross`: the `sla` holds only for members in two or more domains of this level,

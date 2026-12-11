@@ -100,5 +100,6 @@ When a scenario's `destroys` makes any member of a unit lose data, that unit cou
 ## Remaining limits
 
 - The plain `needs: 2` form still gives a strong verdict with no warning. What is fixed is that a correct form now exists.
+- A ring serves again without the writes it lost. A store that commits on a majority and cannot serve once a majority's disks are gone (etcd, ZooKeeper) is `mode: "consensus"` ([consensus.md](./consensus.md)), not a ring.
 - Losing the backup leaves the ring's loss at 0. Write flushed data separately as a backup role ([Data loss](#data-loss)).
 - When a write is acknowledged by fewer replicas than the quorum (Cassandra with write `ONE` and read `QUORUM`), writing `needs` as the read quorum makes the loss come out smaller than reality. To see data loss, set `needs` to the number of write acknowledgments.

@@ -9,7 +9,7 @@
 //! wait for `restore` as well as for their repair.
 
 use crate::ids::*;
-use crate::loss::{data_members, destroyed_components, usable_backups};
+use crate::loss::{data_members, destroyed_components, majority_lost, usable_backups};
 use crate::model::{Corruption, Dep, Hold, Model, Node, Replication};
 use crate::num::Ratio;
 use num_traits::Zero;
@@ -187,9 +187,13 @@ impl<'a> Solver<'a> {
                     // A ring that lost writes does not restore them: what was backed up is
                     // read where it is, and the ring serves again once its members are back
                     // (docs/replicas.md). A corrupted one does, as any role.
+                    // A consensus role restores once its majority lost the data
+                    // (docs/consensus.md).
                     role.replication.is_some()
                         && (rs.corruption.is_some_and(|c| c.detection_of(r).is_some())
+                            || majority_lost(model, r, rs.destroyed)
                             || (role.replicas.is_none()
+                                && !role.consensus
                                 && data_members(role).iter().all(|c| rs.destroyed.contains(c))))
                 })
                 .collect()
@@ -242,11 +246,22 @@ impl<'a> Solver<'a> {
                 candidates.push(if role.failover {
                     self.failover(r)
                 } else {
-                    // A unit is back when its last member is (docs/replicas.md).
+                    // A unit is back when its last member is (docs/replicas.md). While a
+                    // consensus role's majority kept the data, a member back empty does not
+                    // vote: it rejoins as a new member (docs/consensus.md).
                     let quorum = m.quorum(r);
-                    let mut units: Vec<Entry> = quorum
+                    let destroyed = self.restore.map(|rs| rs.destroyed);
+                    let empty_ones_wait = role.consensus && !self.lost.contains(&r);
+                    let voters: Vec<&Vec<ComponentId>> = quorum
                         .units
                         .iter()
+                        .filter(|unit| {
+                            !empty_ones_wait
+                                || destroyed.is_none_or(|d| !unit.iter().any(|c| d.contains(c)))
+                        })
+                        .collect();
+                    let mut units: Vec<Entry> = voters
+                        .into_iter()
                         .map(|unit| {
                             let mut of: Vec<Entry> = unit
                                 .iter()
