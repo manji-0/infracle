@@ -1627,3 +1627,24 @@ resistsCompromise(Vault, 0).from(CorpUsers)
         assert_eq!(line.ends_with(": met"), met, "{line}");
     }
 }
+
+/// When only a part of the origin reaches anything, the origin reaches it too: the check is
+/// decided, not "the origin reaches no component" (review of P32, G2).
+#[test]
+fn an_origin_whose_only_route_is_on_a_part_of_it_is_decided() {
+    let text = r#"const Corp: Network = { label: "corporate lan" }
+const CorpAdmin: Network = { label: "admin segment", partOf: Corp, routes: { Dc: Vpn } }
+const Dc: Network = { label: "data centre" }
+const Vpn: Link = { label: "vpn", between: [CorpAdmin, Dc] }
+const Vault: Component = { label: "vault", type: "rdbms", scope: "external", attaches: [Dc] }
+resistsCompromise(Vault, 0).from(Corp)
+"#;
+    let (_dir, path) = fixture(text);
+    let run = compromise(&path);
+    assert!(
+        run.stdout
+            .contains("resistsCompromise(Vault, 0) from Corp: unmet"),
+        "{}",
+        run.stdout
+    );
+}

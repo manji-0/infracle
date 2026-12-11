@@ -165,9 +165,11 @@ impl<'m> Attack<'m> {
         // The routes carry the attacker nowhere, and no channel lets it send.
         let sends = self.channels.iter().any(|&c| self.may_send(c, None));
         if !sends
-            && !everyone
-                .map(ComponentId)
-                .any(|x| self.routes_carry(Actor::Network(origin), x))
+            && !everyone.map(ComponentId).any(|x| {
+                self.starts(origin)
+                    .into_iter()
+                    .any(|n| self.routes_carry(Actor::Network(n), x))
+            })
         {
             return CompromiseReport {
                 check,
@@ -494,11 +496,9 @@ impl<'m> Attack<'m> {
         found
     }
 
-    /// Every position the attacker reaches from `origin` when it may take over exactly the
-    /// components of `allowed`. Relays are passed through any number of times. An attacker
-    /// somewhere on `origin` may be on any network that is part of it, so each of those is a
-    /// start as well (audit G2).
-    fn closure(&mut self, origin: NetworkId, allowed: &HashSet<ComponentId>) -> Vec<Position> {
+    /// The networks an attacker somewhere on `origin` may be on: it and every network that is
+    /// part of it, at any depth (audit G2).
+    fn starts(&self, origin: NetworkId) -> Vec<NetworkId> {
         let model = self.model;
         let within = |mut n: NetworkId| loop {
             if n == origin {
@@ -509,9 +509,19 @@ impl<'m> Attack<'m> {
                 None => return false,
             }
         };
-        let starts: Vec<Position> = (0..model.networks.len() as u32)
+        (0..model.networks.len() as u32)
             .map(NetworkId)
             .filter(|&n| within(n))
+            .collect()
+    }
+
+    /// Every position the attacker reaches from `origin` when it may take over exactly the
+    /// components of `allowed`. Relays are passed through any number of times. Each network of
+    /// [`Self::starts`] is a start.
+    fn closure(&mut self, origin: NetworkId, allowed: &HashSet<ComponentId>) -> Vec<Position> {
+        let starts: Vec<Position> = self
+            .starts(origin)
+            .into_iter()
             .map(Position::Origin)
             .collect();
         let mut seen: HashSet<Position> = starts.iter().cloned().collect();
