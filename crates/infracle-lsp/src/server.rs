@@ -114,6 +114,12 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
             "serverInfo": { "name": "infracle" },
         }),
     )?;
+    // `initialize_finish` has read the client's `initialized`: the client may be asked now.
+    if watches {
+        connection
+            .sender
+            .send(Message::Request(watch_registration()))?;
+    }
     let mut ws = Workspace::new(encoding);
     ws.set_folders(folders);
     let mut jobs = Jobs::new(timeout);
@@ -148,11 +154,6 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
                 connection.sender.send(Message::Response(response))?;
             }
             Message::Notification(note) => {
-                if watches && note.method == "initialized" {
-                    connection
-                        .sender
-                        .send(Message::Request(watch_registration()))?;
-                }
                 if note.method == Cancel::METHOD {
                     if let Some(p) = self::params::<lsp_types::CancelParams>(note.params) {
                         jobs.cancel(&match p.id {

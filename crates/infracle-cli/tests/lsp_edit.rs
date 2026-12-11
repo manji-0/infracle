@@ -425,8 +425,8 @@ fn a_file_that_changes_on_disk_is_picked_up_after_the_watch_notification() {
     .unwrap();
     let user = dir.join("user.infra");
     let text = "const B: Zone = { label: \"b\", in: Tokyo }\n";
+    // `initialized` is sent once, by `start_with`: the registration follows it.
     let (mut server, _) = Client::start_with(&[], &[&dir], true);
-    server.notify("initialized", json!({}));
     server.open(&user, text);
     let published = server.settle();
     let unknown = |published: &BTreeMap<String, Vec<Value>>| {
@@ -491,7 +491,6 @@ fn a_file_that_changes_on_disk_is_picked_up_after_the_watch_notification() {
 #[test]
 fn a_client_that_cannot_register_watchers_is_not_asked_to() {
     let (mut server, _) = Client::start_with(&[], &[], false);
-    server.notify("initialized", json!({}));
     server.settle();
     assert!(server.requests.is_empty(), "{:?}", server.requests);
 }
@@ -536,9 +535,9 @@ fn a_rename_that_collides_or_is_no_identifier_is_refused() {
     let (mut server, _tmp, path) = open_model();
     let (line, col) = position(MODEL, "Az1:");
     for (name, why) in [
-        ("Tokyo", "DuplicateDeclaration"),
-        ("Zone", "NameOverlap"),
-        ("Ec2Instance", "NameOverlap"),
+        ("Tokyo", "already written"),
+        ("Zone", "already written"),
+        ("Ec2Instance", "already written"),
     ] {
         let response = rename(&mut server, &path, line, col, name);
         let error = response["error"]["message"].as_str().unwrap_or_else(|| {
@@ -647,9 +646,53 @@ fn a_library_name_is_renamed_in_models_that_are_not_open() {
     assert!(
         collide["error"]["message"]
             .as_str()
-            .is_some_and(|m| m.contains("DuplicateDeclaration") || m.contains("NameOverlap")),
+            .is_some_and(|m| m.contains("already written")),
         "{collide}"
     );
+}
+
+/// A model where `Web` is declared once and used, `Db` too, and `Cache` is used but declared
+/// nowhere; the second text declares `Az1` twice.
+const CAPTURE: &str = "const Tokyo: Region = { label: \"r\" }\n\
+const Az1: Zone = { label: \"z\", in: Tokyo }\n\
+const Az2: Zone = { label: \"z2\", in: Tokyo }\n\
+const A1: Component = { label: \"a1\", estimate: 99.9, in: Az1, fulfils: Web }\n\
+const D1: Component = { label: \"d1\", estimate: 99.9, in: Az2, fulfils: Db }\n\
+const Web: Role = { label: \"web\", requires: [Db] }\n\
+const Db: Role = { label: \"db\" }\n\
+const Svc: Service = { label: \"svc\", slo: 99, requires: [Web, Cache] }\n";
+
+#[test]
+fn a_rename_that_would_capture_a_use_merge_declarations_or_miss_unparsed_text_is_refused() {
+    let (tmp, dir) = temp();
+    let path = dir.join("a.infra");
+    let (mut server, _) = Client::start(&[]);
+    let refused = |server: &mut Client, text: &str, needle: &str, name: &str, why: &str| {
+        server.open(&path, text);
+        server.settle();
+        let (line, col) = position(text, needle);
+        let response = rename(server, &path, line, col, name);
+        let error = response["error"]["message"].as_str().unwrap_or_else(|| {
+            panic!("{needle} -> {name} is refused: {response}");
+        });
+        assert!(error.contains(why), "{name}: {error}");
+    };
+    // `Cache` is used and undeclared: renaming `Db` to it would make that use mean `Db`.
+    refused(&mut server, CAPTURE, "Db: Role", "Cache", "already written");
+    // `Az1` is declared twice: renaming the first to `Az2` moves the duplicate, it does not
+    // add one, and `Az2` would stand for two zones.
+    let twice = format!("{CAPTURE}const Az1: Zone = {{ label: \"dup\", in: Tokyo }}\n");
+    refused(&mut server, &twice, "Az1: Zone", "Az2", "already written");
+    // A use inside text that does not parse is in no reference: it would keep the old name.
+    let broken = CAPTURE.replace("requires: [Web, Cache] }", "requires: [Web, Cache] ");
+    refused(&mut server, &broken, "Web: Role", "Front", "syntax error");
+    // A fresh name is still taken.
+    server.open(&path, CAPTURE);
+    server.settle();
+    let (line, col) = position(CAPTURE, "Db: Role");
+    let response = rename(&mut server, &path, line, col, "Store");
+    assert!(response.get("error").is_none(), "{response}");
+    drop(tmp);
 }
 
 // ---- the sweep -----------------------------------------------------------------------------

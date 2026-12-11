@@ -9,7 +9,7 @@
 use crate::features::ref_at;
 use crate::paths::path_to_uri;
 use crate::position::LineIndex;
-use crate::workspace::{scope_of, Overlay, Scope, Workspace};
+use crate::workspace::{scope_of, Overlay, Resolved, Scope, Workspace};
 use infracle_core::model::{Model, RefTarget};
 use infracle_core::presets::is_module_path;
 use infracle_core::resolve::is_library;
@@ -270,6 +270,36 @@ pub fn rename(
     if found.name == new_name {
         return Ok(WorkspaceEdit::default());
     }
+    let befores: Vec<_> = found
+        .scopes
+        .iter()
+        .map(|scope| ws.resolve(scope, &Overlay::new()))
+        .collect();
+    for before in &befores {
+        // A use in text that does not parse is in no reference, so it would keep the old name.
+        if before.has_syntax_errors() {
+            return Err(format!(
+                "a model that writes `{}` has a syntax error; fix it before renaming",
+                found.name
+            ));
+        }
+        // The new name already written anywhere, declared, used or left undeclared, would
+        // stand for something else after the rename: a dangling use would be captured, and a
+        // declaration would merge with the renamed one (audit X3).
+        if let Some(at) = written(before, new_name) {
+            let model = &before.model;
+            let line = LineIndex::new(model.sources.text(at.file), ws.encoding())
+                .range(at.start as usize, at.end as usize)
+                .start
+                .line;
+            return Err(format!(
+                "`{new_name}` is already written at {}:{}; renaming `{}` to it would change what it stands for",
+                model.sources.path(at.file),
+                line + 1,
+                found.name
+            ));
+        }
+    }
     let mut overlay = Overlay::new();
     let mut by_path: BTreeMap<&str, Vec<&Site>> = BTreeMap::new();
     for site in &found.sites {
@@ -300,8 +330,8 @@ pub fn rename(
                 .collect(),
         );
     }
-    for scope in &found.scopes {
-        let before = ws.resolve(scope, &Overlay::new()).counts();
+    for (scope, before) in found.scopes.iter().zip(&befores) {
+        let before = before.counts();
         let after = ws.resolve(scope, &overlay).counts();
         if let Some((code, _)) = after
             .iter()
@@ -317,4 +347,25 @@ pub fn rename(
         changes: Some(changes),
         ..Default::default()
     })
+}
+
+/// Where `name` is written in a resolved model: as a name that resolved, a declaration's own
+/// name, or the place of a diagnostic, such as a reference to nothing or a second declaration.
+fn written(resolved: &Resolved, name: &str) -> Option<Span> {
+    let model = &resolved.model;
+    let files = model.sources.files().count();
+    let is = |span: Span| {
+        (span.file.0 as usize) < files
+            && model
+                .sources
+                .text(span.file)
+                .get(span.start as usize..span.end as usize)
+                == Some(name)
+    };
+    model
+        .refs
+        .iter()
+        .map(|r| r.at)
+        .chain(resolved.diagnostics.iter().map(|d| d.span))
+        .find(|&span| is(span))
 }

@@ -93,7 +93,9 @@ pub fn hover(ws: &Workspace, path: &str, at: Position) -> Option<Hover> {
     let (resolved, r) = ref_at(ws, path, at)?;
     let model = &resolved.model;
     let text = match &r.to {
-        RefTarget::Decl(span) => const_text(model, *span)?,
+        // The name of an `override const X` refers to the declaration it replaces; what the
+        // model reads is the replacing one, written right there (audit X3).
+        RefTarget::Decl(span) => const_text(model, r.at).or_else(|| const_text(model, *span))?,
         RefTarget::Type { key, span } => type_text(model, key, *span)?,
     };
     let file = r.at.file;

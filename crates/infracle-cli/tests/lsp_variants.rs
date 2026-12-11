@@ -454,7 +454,10 @@ fn a_rename_that_collides_in_a_variant_is_refused() {
     let message = refused["error"]["message"].as_str().unwrap_or_else(|| {
         panic!("a name the variant declares is refused: {refused}");
     });
-    assert!(message.contains("DuplicateDeclaration"), "{message}");
+    assert!(
+        message.contains("already written") && message.contains("replacing.infra"),
+        "{message}"
+    );
     // A name nothing declares is fine, and so is the base's own.
     let fine = rename(&mut server, &base, line, col, "Spare");
     assert!(fine.get("error").is_none(), "{fine}");
@@ -684,6 +687,27 @@ const App1: Vm = {
     let shown = hover["contents"]["value"].as_str().unwrap();
     assert!(shown.contains("fulfils: Tier,"), "{shown}");
     assert!(shown.contains("sla: 99.5,  // from Vm"), "{shown}");
+}
+
+#[test]
+fn hover_on_the_name_of_an_override_const_shows_the_replacing_declaration() {
+    let tree = Tree::new(&[("base.infra", BASE), ("replacing.infra", REPLACING)]);
+    let (mut server, _) = Client::start(&[]);
+    let path = tree.path("replacing.infra");
+    server.open(&path, REPLACING);
+    server.settle();
+    let expected = "```infra
+const Backup: Role = {
+  label: \"backup\",
+  needs: 2,
+}
+```";
+    // On the declaration's own name and on a use of it alike.
+    for needle in ["Backup: Role", "Backup] }"] {
+        let (line, col) = position(REPLACING, needle);
+        let hover = server.at("textDocument/hover", &path, line, col);
+        assert_eq!(hover["contents"]["value"], expected, "on {needle}");
+    }
 }
 
 // ---- the samples ---------------------------------------------------------------------------
