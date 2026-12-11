@@ -200,6 +200,20 @@ impl Bdd {
         self.build(circuit, mode, root, &mut memo)
     }
 
+    /// The function of `root` with the gates `off` read as false: what it is while they are
+    /// down, such as a failover role during its switchover.
+    pub fn from_gate_without(
+        &mut self,
+        circuit: &Circuit,
+        mode: Mode,
+        root: GateId,
+        off: &[GateId],
+    ) -> Built {
+        let mut memo: HashMap<(Mode, GateId), Ref> =
+            off.iter().map(|&g| ((mode, g), FALSE)).collect();
+        self.build(circuit, mode, root, &mut memo)
+    }
+
     fn build(
         &mut self,
         c: &Circuit,

@@ -150,7 +150,7 @@ For each service it reports:
 
 - The number of basic events in the support of the structure function.
 - The exact availability.
-- The failover term. For each role with `mode: "failover"`, it finds the frequency of transitions in which one event's failure stops the primary but not the service. It multiplies that frequency by `switchover` and adds the sum to the unavailability. It does not add the outage of transitions that stop the service, because the exact availability already counts them. This term is a first-order approximation and ignores failures during a switchover. The result says so. The formula is in [formal.md](./formal.md#availability-and-slo-verdict).
+- The failover term. For each role with `mode: "failover"`, it finds the frequency of transitions in which one event's failure stops the primary but not the service, and the service is down while the role switches. It multiplies that frequency by `switchover` and adds the sum to the unavailability. It does not add the outage of transitions that stop the service, because the exact availability already counts them. This term is a first-order approximation and ignores failures during a switchover. The result says so. The formula is in [formal.md](./formal.md#availability-and-slo-verdict).
 - If any collected event lacks `mtbf`, the SLO verdict is `not decided` and `FailoverRateMissing` is reported. It does not decide from a partial sum.
 - The probability that the service is up including soft dependencies (the probability of not being degraded).
 - The SLO verdict. It compares the unavailability `(1 - availability) + failover term` with `1 - slo`. The comparison uses rationals, not floating point. It shows the expected downtime over the period and the error budget in minutes.

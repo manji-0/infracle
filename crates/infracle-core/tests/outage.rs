@@ -3,7 +3,7 @@
 //! of the design's prototype.
 
 use infracle_core::circuit::{Circuit, Gate, Mode};
-use infracle_core::ids::{EventId, ServiceId};
+use infracle_core::ids::{EventId, RoleId, ServiceId};
 use infracle_core::model::Node;
 use infracle_core::num::{fixed, percent, Ratio};
 use infracle_core::{
@@ -175,7 +175,8 @@ fn hours(model: &infracle_core::Model, c: &Circuit, e: EventId) -> (Ratio, Ratio
 struct Steps {
     /// Steps that stop the service.
     stops: Ratio,
-    /// Steps that stop the primary of a failover role and leave the service up, once per role.
+    /// Steps that stop the primary of a failover role and leave the service up, but stop it
+    /// while the role switches, once per role.
     switchovers: Ratio,
     /// The same steps, each costing its role's `switchover`.
     switchover_down: Ratio,
@@ -200,7 +201,7 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
                 .role(*role)
                 .switchover_hours
                 .clone()
-                .map(|hours| (members[*primary], hours)),
+                .map(|hours| (*role, members[*primary], hours)),
             _ => None,
         })
         .collect();
@@ -252,10 +253,14 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
                 }
                 continue;
             }
-            for (prim, hours) in &primaries {
+            for (role, prim, hours) in &primaries {
+                // The role is down while it switches: a switchover costs only when that stops
+                // the service (audit P1).
+                let switching = |r: RoleId| (r == *role).then_some(false);
                 if !hours.is_zero()
                     && c.eval(*prim, Mode::Core, &down_in(mask), None)
                     && !c.eval(*prim, Mode::Core, &down_in(after), None)
+                    && !c.eval(root, Mode::Core, &down_in(after), Some(&switching))
                 {
                     steps.switchovers += &step;
                     steps.switchover_down += &step * hours;
@@ -527,4 +532,29 @@ fn max_outages_takes_a_positive_number() {
             "maxOutages {bad}: {diags:?}"
         );
     }
+}
+
+#[test]
+fn a_switchover_another_site_rides_out_costs_nothing() {
+    // One site behind a failover database: every primary failure that the standby takes over
+    // stops the service for the switchover. With a second site carrying the service, the
+    // switchover stops it only while that site is down too (audit P1).
+    let site = |x: &str| {
+        format!(
+            "const Db{x}1: Component = {{ label: \"p\", mtbf: 1000h, mttr: 1h, scope: \"global\", fulfils: primary(Db{x}) }}\n\
+             const Db{x}2: Component = {{ label: \"s\", mtbf: 1000h, mttr: 1h, scope: \"global\", fulfils: Db{x} }}\n\
+             const Db{x}: Role = {{ label: \"db\", needs: 1, mode: \"failover\", switchover: 10m }}\n\
+             const Site{x}: Component = {{ label: \"site\", mtbf: 1000h, mttr: 1h, scope: \"global\", fulfils: Sites, requires: [Db{x}] }}\n"
+        )
+    };
+    let service = "const Sites: Role = { label: \"sites\", needs: 1 }\n\
+        const S: Service = { label: \"s\", requires: [Sites] }\n";
+    let one = outages_of(&(site("A") + service), Basis::Estimate)
+        .figures
+        .unwrap();
+    let two = outages_of(&(site("A") + &site("B") + service), Basis::Estimate)
+        .figures
+        .unwrap();
+    assert_eq!(fixed(&OutageFigures::per_year(&one.switchover), 2), "8.73");
+    assert_eq!(fixed(&OutageFigures::per_year(&two.switchover), 2), "0.02");
 }

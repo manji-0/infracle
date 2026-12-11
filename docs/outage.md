@@ -25,10 +25,11 @@ F = Σ_e I(e) × w_e
 
 ### Outages from switchover
 
-At each failover, the service stops for `switchover`. A switchover is a transition where the service is up, one event's failure stops the primary, and the service does not stop. Its frequency is counted the same way as structural outages, and is exactly:
+At each failover, the service stops for `switchover`. A switchover is a transition where the service is up, one event's failure stops the primary, and the service does not stop once the standby serves. It costs `switchover` only when the service stops while the role switches: when another branch carries the service meanwhile, as a second site does, it costs nothing (audit P1). Its frequency is counted the same way as structural outages, and is exactly:
 
 ```text
-F_sw = Σ_r Σ_e w_e × Pr[ primary up with e up ∧ primary down with e down ∧ S up with e down ]
+F_sw = Σ_r Σ_e w_e × Pr[ primary up with e up ∧ primary down with e down ∧ S up with e down
+                           ∧ S down with e down and r switching ]
 ```
 
 `r` is a failover role the service goes through, and `e` is an event of that primary's machine. The probability is over events other than `e`. Besides events that stop the primary alone, events that stop it together with the failure of other events are counted. The switchover time term is `U_sw = Σ_r F_sw,r × switchover_r`. Failures during a switchover are ignored, so this is the only first-order approximation. A role with `switchover: 0s` adds no outage to `F_sw`.

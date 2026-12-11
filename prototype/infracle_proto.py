@@ -427,7 +427,8 @@ class Model:
 
         The frequency counts state transitions by enumerating every state x of the service's
         events: when `event` is up in x, the primary is up in x, and failing `event` stops the
-        primary but not the service, the step adds P(x) * (1 / mtbf). `ps` gives P (default
+        primary but not the service, and the service is down while the role switches, the step
+        adds P(x) * (1 / mtbf). `ps` gives P (default
         p_up). A row is kept when some state has such a step, whatever its probability."""
         sup = sorted(self.support(svc))
         ps = {b: self.p_up(b) for b in sup} if ps is None else ps
@@ -449,6 +450,10 @@ class Model:
                     if b in failed or not self.up(prim, failed):
                         continue
                     if self.up(prim, failed | {b}) or not self.up(svc, failed | {b}):
+                        continue
+                    # the role is down while it switches: that stops the service only when
+                    # nothing else carries it meanwhile (audit P1)
+                    if self.up(svc, failed | {b}, memo={r: False}):
                         continue
                     possible = True
                     pr = Fraction(1)

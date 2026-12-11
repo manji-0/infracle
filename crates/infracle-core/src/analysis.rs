@@ -632,16 +632,19 @@ impl<'m> Analysis<'m> {
     }
 
     /// The switchovers of the service before they cost: per (role, event), the role's
-    /// `switchover` and how often the event's failure stops the primary and leaves the service
-    /// up, `None` when the event has no `mtbf`. An event is listed when some state of the
-    /// others has such a step. The frequency is the rate of those steps of the state chain,
-    /// `w_e * (P[prim(e up) ∧ svc(e down)] - P[prim(e down) ∧ svc(e down)])` with
-    /// `w_e = p_e / mtbf_e`, the others up with probability `p`; monotonicity makes the
-    /// difference the probability that `e` alone flips the primary while the service stays up.
+    /// `switchover` and how often the event's failure stops the primary, leaves the service
+    /// up once the standby serves, and stops it while the role switches, `None` when the event
+    /// has no `mtbf`. An event is listed when some state of the others has such a step. The
+    /// frequency is the rate of those steps of the state chain,
+    /// `w_e * (P[prim(e up) ∧ svc(e down) ∧ ¬off(e down)] - P[prim(e down) ∧ svc(e down) ∧ ¬off(e down)])`
+    /// with `w_e = p_e / mtbf_e`, the others up with probability `p`, and `off` the service
+    /// with the role's gate down; monotonicity makes the difference the probability that `e`
+    /// alone flips the primary while the service stays up after the switchover and not during
+    /// it. A switchover another branch rides out costs nothing (audit P1).
     fn failover_rows(&self, s: ServiceId, p: Prob) -> Result<Vec<FailoverRow>, NotDecided> {
         let c = &self.circuit;
         let root = c.root(Node::Service(s));
-        let found: Vec<(RoleId, GateId, Ratio)> = c
+        let found: Vec<(RoleId, GateId, GateId, Ratio)> = c
             .reach(root, Mode::Core)
             .into_iter()
             .filter_map(|g| match c.gate(g) {
@@ -652,19 +655,28 @@ impl<'m> Analysis<'m> {
                     untimed: false,
                     ..
                 } => (self.model.role(*role).switchover_hours.clone())
-                    .map(|switchover| (*role, members[*primary], switchover)),
+                    .map(|switchover| (*role, g, members[*primary], switchover)),
                 _ => None,
             })
             .collect();
         // A role reached also through a grace has a second gate, a copy with fewer events
         // (docs/delayed.md). Its switchovers are one set: keep the gate with the most events.
+        // Every timed gate of the role is down during a switchover; the copy read past the
+        // switchover is untimed, so what waits out a grace rides it out.
+        let timed = |role: RoleId| -> Vec<GateId> {
+            found
+                .iter()
+                .filter(|(r, ..)| *r == role)
+                .map(|(_, g, ..)| *g)
+                .collect()
+        };
         let events = |g: GateId| c.support(g, Mode::Core).len();
-        let mut roles: Vec<(RoleId, GateId, Ratio)> = Vec::new();
-        for (role, gate, switchover) in found {
-            match roles.iter_mut().find(|(r, _, _)| *r == role) {
-                Some(kept) if events(gate) > events(kept.1) => kept.1 = gate,
+        let mut roles: Vec<(RoleId, GateId, GateId, Ratio)> = Vec::new();
+        for &(role, gate, prim, ref switchover) in &found {
+            match roles.iter_mut().find(|(r, ..)| *r == role) {
+                Some(kept) if events(prim) > events(kept.2) => (kept.1, kept.2) = (gate, prim),
                 Some(_) => {}
-                None => roles.push((role, gate, switchover)),
+                None => roles.push((role, gate, prim, switchover.clone())),
             }
         }
         if roles.is_empty() {
@@ -682,12 +694,17 @@ impl<'m> Analysis<'m> {
         let p = |e: EventId| p(c.event_node(e)).expect("figures were checked above");
         let (mut bdd, svc) = self.function(Node::Service(s), Mode::Core)?;
         let mut rows = Vec::new();
-        for (role, gate, switchover) in roles {
-            let prim = bdd.from_gate(c, Mode::Core, gate)?;
-            for b in self.sorted_by_name(c, &c.support(gate, Mode::Core)) {
+        for (role, _, prim_gate, switchover) in roles {
+            let prim = bdd.from_gate(c, Mode::Core, prim_gate)?;
+            let off =
+                bdd.from_gate_without(c, Mode::Core, c.root(Node::Service(s)), &timed(role))?;
+            for b in self.sorted_by_name(c, &c.support(prim_gate, Mode::Core)) {
                 self.stop.check()?;
                 let e = c.event_of(b).expect("support events exist");
                 let svc_down = bdd.restrict(svc, e, false)?;
+                let off_down = bdd.restrict(off, e, false)?;
+                let stops = bdd.not(off_down)?;
+                let svc_down = bdd.and(svc_down, stops)?;
                 let prim_up = bdd.restrict(prim, e, true)?;
                 let prim_down = bdd.restrict(prim, e, false)?;
                 let before = bdd.and(prim_up, svc_down)?;

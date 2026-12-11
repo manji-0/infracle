@@ -62,14 +62,14 @@ In `Mode::Core` the static reading of `Failover` is the same as `AtLeast { k: ne
 - Gate type: `circuit.rs:83` `Gate`
 - Evaluation: `circuit.rs:190` `Circuit::eval`, `circuit.rs:202` `eval_in`. The static reading of `Failover` is inside `circuit.rs:202` `eval_in`, which uses the gate's `k`
 - Construction: `circuit.rs:534` `Builder::at`. Soft edges and graces: `circuit.rs:470` `deps`. Collapsing: `circuit.rs:369` `covered_by_contract` and `circuit.rs:530` `collapsed`
-- BDD conversion: `bdd.rs:194` `Bdd::from_gate`. `Failover` is built inside `bdd.rs:199` `build` as "`k` or more", like `AtLeast`, and in `Mode::Full` with its primary's condition through `Bdd::not`
+- BDD conversion: `bdd.rs:198` `Bdd::from_gate`. `Failover` is built inside `bdd.rs:217` `build` as "`k` or more", like `AtLeast`, and in `Mode::Full` with its primary's condition through `Bdd::not`
 
 **Checks and what is unproven.**
 
 - Proven: Lean `Circuit.sf_mono` (the structure function is monotone) and `Circuit.stops_upward_closed` (the set of stopping sets is upward closed). Both are theorems about the Lean `Circuit` and its `Circuit.sf`, which reads `Failover` as `atLeast` in every mode (`Gate.failover_static`). For `Mode.core` that is the Rust reading. For `Mode.full` it is not: the Rust `Mode::Full` is `level = up`, which Lean's `Mode.full` equals only without failover roles (`Circuit.level_eq_up_iff`).
 - Not proven: that the Rust `Circuit` and the Lean `Circuit` have the same meaning. The gate correspondence is only prose in the [README](../proofs/lean/README.md#correspondence-between-design-nodes-and-gates). Since F3, `Failover` carries k, so Rust and Lean gates line up one to one.
 - Not defined or proven: the translation from model to circuit (name resolution, the `--basis sla` collapse).
-- BDD and circuit agree: `analysis.rs:1319` `the_bdd_agrees_with_the_circuit_on_every_failure_set` checks every failure set of one sample (`checkout-fixed.infra`), on both bases. No other model is checked.
+- BDD and circuit agree: `analysis.rs:1360` `the_bdd_agrees_with_the_circuit_on_every_failure_set` checks every failure set of one sample (`checkout-fixed.infra`), on both bases. No other model is checked.
 
 ## Availability and SLO verdict
 
@@ -93,13 +93,13 @@ The failover term `U_sw` is this sum:
 
 ```text
 U_sw(S)   = Σ_{r ∈ R(S)} f_r(S) × switchover_r
-f_r(S)    = Σ_{e ∈ D(r)} w_e × Pr_F[ up(P_r, F) ∧ ¬up(P_r, F ∪ {e}) ∧ up(S, F ∪ {e}) ]
+f_r(S)    = Σ_{e ∈ D(r)} w_e × Pr_F[ up(P_r, F) ∧ ¬up(P_r, F ∪ {e}) ∧ up(S, F ∪ {e}) ∧ ¬up_r↓(S, F ∪ {e}) ]
 w_e       = p_e / mtbf_e
 ```
 
 - `R(S)` is the set of roles of the `Failover` gates that the hard circuit of `S` passes through. A role without `switchover` is not counted.
-- `P_r` is the primary of role `r`. `Pr_F` is the probability over failure sets `F` of the events other than `e`, where each event is up with probability `p`.
-- `f_r(S)` is the switchover frequency. Treat each event as a two-state chain that moves from up to failed at rate `1 / mtbf` and from failed to up at rate `1 / mttr`. `f_r(S)` is the frequency of transitions in which one event's failure moves the primary from up to stopped while `S` stays up. `w_e` is the probability that `e` is up times its failure rate. It is the frequency at which `e` breaks.
+- `P_r` is the primary of role `r`. `up_r↓(S, F)` is `S` with every timed `Failover` gate of `r` down, as during its switchover: a switchover costs only when that stops `S`, and nothing when another branch carries `S` meanwhile (audit P1). The copy of a role read past a grace is untimed, so a dependent that waits out a grace rides the switchover out. `Pr_F` is the probability over failure sets `F` of the events other than `e`, where each event is up with probability `p`.
+- `f_r(S)` is the switchover frequency. Treat each event as a two-state chain that moves from up to failed at rate `1 / mtbf` and from failed to up at rate `1 / mttr`. `f_r(S)` is the frequency of transitions in which one event's failure moves the primary from up to stopped while `S` stays up once the standby serves and stops while the role switches. `w_e` is the probability that `e` is up times its failure rate. It is the frequency at which `e` breaks.
 - `D(r)` is the set of events in the primary's support for which some `F` satisfies the condition in the probability. It includes events that stop the primary alone with `{e}`, and events that stop it only together with other failures.
 - If an event in `D(r)` has no `mtbf`, the term is `not decided` (`FailoverRateMissing`). Partial sums are not used.
 - If `R(S)` is non-empty and the support of `S` has an event with undecided `p`, the term is `not decided` (`NoFigure`), as for availability.
@@ -122,7 +122,7 @@ Independence is a model assumption. Making each fault domain a basic event bring
 
 When `p = q` (`q_e = mtbf_e / (mtbf_e + mttr_e)`), the frequency `f_r(S)` equals the transition frequency of the chain above under the same assumption. The stationary distribution of the chain is the product of per-event `q`, so the frequency of the transition in which `e` breaks from state `x` is `P(x) × (1 / mtbf_e)`. Summing over the state of `e` puts the probability `q_e` that `e` is up into `w_e`. For an event with `estimate`, the up probability is replaced by `estimate`. The BDD computes it as follows:
 
-- Build the service and the primary in one BDD. Build the function with `e` fixed using `Bdd::restrict`.
+- Build the service and the primary in one BDD. Build the function with `e` fixed using `Bdd::restrict`. The service with the role switching is a third function in the same BDD, built with the role's timed gates read as false (`Bdd::from_gate_without`).
 - The probability is `Pr[P_r(e up) ∧ S(e failed)] - Pr[P_r(e failed) ∧ S(e failed)]`. The structure function is monotone, so `P_r(e failed)` implies `P_r(e up)`. The difference is the probability that `e` alone stops the primary while `S` stays up.
 - If the two functions are the same BDD, the event is not in `D(r)`. BDDs are reduced, so the same function is the same node.
 
@@ -130,9 +130,9 @@ When `p = q` (`q_e = mtbf_e / (mtbf_e + mttr_e)`), the frequency `f_r(S)` equals
 
 **Implementation.**
 
-- Probability: `analysis.rs:560` `p_up`, `analysis.rs:586` `exact`, `bdd.rs:353` `Bdd::probability`
-- Failover term: `analysis.rs:608` `failover_term`, `analysis.rs:641` `failover_rows`, `bdd.rs:154` `restrict`
-- Verdict: `analysis.rs:707` `avail` (the comparison is inside it)
+- Probability: `analysis.rs:560` `p_up`, `analysis.rs:586` `exact`, `bdd.rs:449` `Bdd::probability`
+- Failover term: `analysis.rs:608` `failover_term`, `analysis.rs:644` `failover_rows`, `bdd.rs:154` `restrict`
+- Verdict: `analysis.rs:724` `avail` (the comparison is inside it)
 
 **Checks and what is unproven.**
 
@@ -171,10 +171,10 @@ A cut set without `e` depends only on the `hi` branch. A cut set with `e` is a c
 
 **Implementation.**
 
-- Extraction: `bdd.rs:282` `minimal_false_sets`. The recursion is `bdd.rs:293` `false_sets`. The containment test is `bdd.rs:387` `has_subset_in`
-- Mapping to name order and sorting: `analysis.rs:904` `cut_sets`
-- `cuts`: `analysis.rs:930` `Analysis::cuts`
-- `tolerates`: inside `analysis.rs:1110` `assertion` (the `Assertion::Tolerates` arm). Candidate narrowing is also inside `analysis.rs:1110` `assertion`
+- Extraction: `bdd.rs:300` `minimal_false_sets`. The recursion is `bdd.rs:389` `false_sets`. The containment test is `bdd.rs:525` `has_subset_in`
+- Mapping to name order and sorting: `analysis.rs:920` `cut_sets`
+- `cuts`: `analysis.rs:971` `Analysis::cuts`
+- `tolerates`: inside `analysis.rs:1153` `assertion` (the `Assertion::Tolerates` arm). Candidate narrowing is also inside `analysis.rs:1153` `assertion`
 - `tolerates` with `.fullyUp()`: the same arm passes `Mode::Full` to `cut_sets`. The level being `up` is the `Mode::Full` structure function (checked against `Circuit::level` on every gate and failure set of random circuits), so no separate procedure is needed
 - The minimal sets for compromise resistance still use the combination enumeration `minimal.rs:10` `minimal_sets`. It assumes upward closure, so the cut set tests compare against every set instead.
 
@@ -188,7 +188,7 @@ A cut set without `e` depends only on the `hi` branch. A cut set with `e` is a c
 - Diff against the pre-change binary: `scripts/sweep-cutsets.py` compares the output and exit code of `cuts --max-cut 1` to `5` and `verify`, on both bases, over random models and all samples. The random models include `degradedBelow`, soft dependencies, contracts, and `.over(...)` and `.fullyUp()` in `tolerates`. Not proven: the correspondence between the name order of candidates and the event numbers.
 - Comparison with the temporal check: on models where every failover role can promote any running member, `recovery_without_repair_is_tolerance_on_random_models` in `crates/infracle-core/tests/cross_check.rs` checks on 400 random models that `recovers(S).over("L").faults(n)` and `tolerates(S, n).over("L")` give the same verdict.
 - The `.fullyUp()` verdict is compared row by row with a separate implementation in `prototype/infracle_proto.py` (brute-force minimal cut sets in the `with_soft` reading, which is `Mode::Full`) on `samples/degraded/degraded.infra` (`crates/infracle-cli/tests/oracle.rs`). The prototype does not use `--basis sla` for the comparison.
-- With `--basis sla`, if the injected event is collapsed into a contract, the verdict is `not decided` (`VacuousUnderSla`), inside `analysis.rs:1110` `assertion`.
+- With `--basis sla`, if the injected event is collapsed into a contract, the verdict is `not decided` (`VacuousUnderSla`), inside `analysis.rs:1153` `assertion`.
 
 ## Degraded levels
 
@@ -215,8 +215,8 @@ The level relates to the two readings of the structure function as follows:
 
 **Implementation.**
 
-- Level: `analysis.rs:950` `level_failing`. Per-gate evaluation: `circuit.rs:249` `Circuit::level`
-- `survives`: inside `analysis.rs:1110` `assertion` (the `Assertion::Survives` arm). The events a scenario stops: `loss.rs:185` `stopped_events`
+- Level: `analysis.rs:991` `level_failing`. Per-gate evaluation: `circuit.rs:249` `Circuit::level`
+- `survives`: inside `analysis.rs:1153` `assertion` (the `Assertion::Survives` arm). The events a scenario stops: `loss.rs:185` `stopped_events`
 
 **Checks and what is unproven.**
 
@@ -240,12 +240,12 @@ The level relates to the two readings of the structure function as follows:
 
 **Implementation.**
 
-- Importance: `analysis.rs:959` `importance`
-- Blast radius: `analysis.rs:1083` `blast_radius`. Row scope: `analysis.rs:1057` `failure_events`
+- Importance: `analysis.rs:1000` `importance`
+- Blast radius: `analysis.rs:1126` `blast_radius`. Row scope: `analysis.rs:1100` `failure_events`
 
 **Checks and what is unproven.**
 
-- `analysis.rs:1406` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` checks the identity for every event of every sample. `analysis.rs:1481` `the_switchover_shares_add_up_to_the_failover_term` checks that the row sum equals `U_sw`.
+- `analysis.rs:1447` `importance_obeys_the_birnbaum_identity_for_every_event_of_every_sample` checks the identity for every event of every sample. `analysis.rs:1522` `the_switchover_shares_add_up_to_the_failover_term` checks that the row sum equals `U_sw`.
 - Importance is compared with the enumeration in `prototype/infracle_proto.py`, and blast radius with brute-force `survives` (`crates/infracle-cli/tests/impact.rs`).
 - There is no proof.
 
@@ -270,7 +270,7 @@ The level relates to the two readings of the structure function as follows:
 
 **Procedure and the properties it relies on.** Evaluate the BDD twice per event to get `I_q(e)`, multiply by `w_e`, and sum. `F` equals the frequency of transitions, over all states, in which the service is up and the break of `e` stops it. This holds when events are independent and the structure function is monotone. Under the same conditions, `F_sw` equals the frequency of transitions in which the service is up and the break of `e` stops the primary but not the service. The availability section gives the procedure. Only `U_sw^q` is a first-order approximation in the length of the switchover.
 
-**Implementation.** `analysis.rs:832` `outage_figures`, `analysis.rs:881` `outages`. The probability is `analysis.rs:821` `p_rate`. The switchover term calls `failover_rows` with `p_rate`.
+**Implementation.** `analysis.rs:849` `outage_figures`, `analysis.rs:897` `outages`. The probability is `analysis.rs:838` `p_rate`. The switchover term calls `failover_rows` with `p_rate`.
 
 **Checks and what is unproven.**
 
@@ -434,7 +434,7 @@ This behavior follows the table in [rpo.md](./rpo.md#computing-the-loss). It is 
 - Table: `loss.rs:246` `role_rule`. Loss: `loss.rs:318` `Rule::loss`
 - Service loss: `loss.rs:354` `service_loss`. Traversal: `loss.rs:114` `reachable_roles`
 - Lost data: `loss.rs:98` `destroyed_components`. Members that hold data: `loss.rs:147` `data_members`
-- Verdict: inside `analysis.rs:1110` `assertion` (the `Assertion::MeetsRpo` arm)
+- Verdict: inside `analysis.rs:1153` `assertion` (the `Assertion::MeetsRpo` arm)
 
 **Checks and what is unproven.**
 
@@ -498,10 +498,10 @@ up(flow, F) = ∨_{path π} ∧_{x ∈ elements(π)} up(x, F)
 **Implementation.**
 
 - Route choice: `network.rs:55` `choose`. Hop targets: `network.rs:86` `next_networks`
-- Path search: `network.rs:128` `find_paths`, `network.rs:185` `Walker::aim`, `network.rs:257` `Walker::walk`
-- Limits and diagnostics: `network.rs:316` `finish`. Limits: `network.rs:13` `PATH_LIMIT` and `network.rs:18` `WALK_LIMIT`
+- Path search: `network.rs:130` `find_paths`, `network.rs:187` `Walker::aim`, `network.rs:259` `Walker::walk`
+- Limits and diagnostics: `network.rs:318` `finish`. Limits: `network.rs:13` `PATH_LIMIT` and `network.rs:18` `WALK_LIMIT`
 - Gates: inside `circuit.rs:534` `at` (network), inside `circuit.rs:534` `at` (link), inside `circuit.rs:534` `at` (flow)
-- Function that computes reachability only: `network.rs:155` `reaching` (used by compromise resistance)
+- Function that computes reachability only: `network.rs:157` `reaching` (used by compromise resistance)
 
 **Checks and what is unproven.**
 
