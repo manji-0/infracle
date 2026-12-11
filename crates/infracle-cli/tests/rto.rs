@@ -303,7 +303,7 @@ fn a_stopped_but_intact_backup_delays_the_restore_by_its_own_repair() {
     let line = rto_line(&out, "Checkout, LoseDbsStopSnap");
     assert_eq!(
         line,
-        "unmet  (recovers at 18m by repair of Snap via Database -> Db1 (restore 10m); objective 15m)"
+        "unmet  (recovers at 18m by repair of Snap via Database -> Db1 (restore of Database from Snap, 10m); objective 15m)"
     );
 }
 
@@ -404,7 +404,7 @@ meetsRto(Svc, LoseAz)
     let (_, out) = verify(text);
     assert_eq!(
         rto_line(&out, "Svc, LoseAz"),
-        "met  (recovers at 30m by repair of Az1 via Database -> Db1 (restore 10m); objective 60m)"
+        "met  (recovers at 30m by repair of Az1 via Database -> Db1 (restore of Database from Snap, 10m); objective 60m)"
     );
 }
 
@@ -425,5 +425,26 @@ meetsRto(Svc, S)
     assert_eq!(
         rto_line(&out, "Svc, S"),
         "met  (recovers at 70m by repair of Db1, then restore of Database from B2 via Database; objective 2h)"
+    );
+}
+
+/// A member of two roles that lost their data waits for both restores; the path names the one
+/// that set the time, not only its duration (review of P32).
+#[test]
+fn the_path_names_the_restore_a_member_waited_for() {
+    let text = r#"const Az1: Zone = { label: "a", maxRepair: 20m }
+const Db1: Component = { label: "db1", type: "rdbms", maxRepair: 5m, in: Az1, fulfils: [Database, Cache] }
+const Database: Role = { label: "db", needs: 1, replication: "none" }
+const Cache: Role = { label: "cache", needs: 1, replication: "none" }
+const Snap: Component = { label: "snap", type: "s3", scope: "global", backupInterval: 1h, maxRestore: 5m, backsUp: Database }
+const Snap2: Component = { label: "snap2", type: "s3", scope: "global", backupInterval: 1h, maxRestore: 7m, backsUp: Cache }
+const Svc: Service = { label: "svc", rto: 30m, requires: [Database] }
+const ZoneDown: Scenario = { label: "db1 destroyed, zone a down", destroys: [Db1], fails: [Az1] }
+meetsRto(Svc, ZoneDown)
+"#;
+    let (_, out) = verify(text);
+    assert_eq!(
+        rto_line(&out, "Svc, ZoneDown"),
+        "met  (recovers at 27m by repair of Az1 via Database -> Db1 (restore of Cache from Snap2, 7m); objective 30m)"
     );
 }

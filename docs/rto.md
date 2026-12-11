@@ -120,7 +120,7 @@ A backup without `maxRestore` enters the same table as an unbounded event. `Repa
 
 A failover role without `switchover` is already a `SwitchoverMissing` error, so it does not occur here.
 
-When recovery is by restore, the output is `by restore of <role> from <backup>`. When the restore waited for the member's own repair, it is `by repair of <member>, then restore of <role> from <backup>`. When the member waited for something it depends on, the path goes on from the member, marked `(restore <time>)`, to what it waited for.
+When recovery is by restore, the output is `by restore of <role> from <backup>`. When the restore waited for the member's own repair, it is `by repair of <member>, then restore of <role> from <backup>`. When the member waited for something it depends on, the path goes on from the member, marked `(restore of <role> from <backup>, <time>)`, to what it waited for. A member that waited for its backup to come up is marked the same way.
 
 ```text
 meetsRto(Checkout, LoseDbs): met  (recovers at 15m by repair of Db1, then restore of Database from Snap via Database; objective 15m)

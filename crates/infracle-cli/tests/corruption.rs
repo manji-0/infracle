@@ -269,7 +269,7 @@ fn a_usable_backup_that_is_down_delays_the_restore_until_it_is_repaired() {
     let text = model("retention: 7d, maxRestore: 10m, maxRepair: 1h", extra);
     assert_eq!(
         verdict_line(&verify(&text), "meetsRto(Shop, Bad)"),
-        "unmet  (recovers at 70m by repair of Snap via Db -> Db1 (restore 10m); objective 15m)"
+        "unmet  (recovers at 70m by repair of Snap via Db -> Db1 (restore of Db from Snap, 10m); objective 15m)"
     );
 }
 

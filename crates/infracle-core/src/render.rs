@@ -385,7 +385,17 @@ fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
             let name = model.node_name(step.node);
             match (&step.switchover, &step.restore) {
                 (Some(sw), _) => format!("{name} (switchover {})", duration(sw)),
-                (None, Some(rs)) => format!("{name} (restore {})", duration(rs)),
+                (None, Some(rs)) => {
+                    let took = rs
+                        .took
+                        .as_ref()
+                        .map_or(String::new(), |t| format!(", {}", duration(t)));
+                    format!(
+                        "{name} (restore of {} from {}{took})",
+                        model.role(rs.role).name,
+                        model.component(rs.backup).name
+                    )
+                }
                 (None, None) => name.to_string(),
             }
         })

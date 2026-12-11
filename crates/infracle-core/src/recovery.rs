@@ -82,9 +82,17 @@ pub struct Step {
     pub node: Node,
     /// For a failover role whose standby was repaired first: the switchover that followed.
     pub switchover: Option<Ratio>,
-    /// For a member that waited for its role's restore from the next node: how long the
-    /// restore takes, when the backup declares it.
-    pub restore: Option<Ratio>,
+    /// For a member that waited for a restore onto it: which role, from which backup, and how
+    /// long the restore takes when the backup declares it.
+    pub restore: Option<StepRestore>,
+}
+
+/// A restore a member of a path waited for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepRestore {
+    pub role: RoleId,
+    pub backup: ComponentId,
+    pub took: Option<Ratio>,
 }
 
 /// The chain of nodes that decided the recovery time, service first.
@@ -521,7 +529,11 @@ impl<'a> Solver<'a> {
                     backup,
                     waited,
                 } => {
-                    step.restore = self.model.component(backup).max_restore_hours.clone();
+                    step.restore = Some(StepRestore {
+                        role,
+                        backup,
+                        took: self.model.component(backup).max_restore_hours.clone(),
+                    });
                     steps.push(step);
                     match waited {
                         Some(next) => n = next,
@@ -546,7 +558,11 @@ impl<'a> Solver<'a> {
                             end: End::Restore(role, backup),
                         };
                     }
-                    step.restore = self.model.component(backup).max_restore_hours.clone();
+                    step.restore = Some(StepRestore {
+                        role,
+                        backup,
+                        took: self.model.component(backup).max_restore_hours.clone(),
+                    });
                     steps.push(step);
                     n = next;
                 }
