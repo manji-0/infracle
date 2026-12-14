@@ -1,0 +1,14 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: R (Api)
+  subgraph R["R<br/>region"]
+    subgraph Z1["Z1<br/>zone 1"]
+      App1["App1<br/>app 1<br/>fulfils App"]
+    end
+    subgraph Z2["Z2<br/>zone 2"]
+      App2["App2<br/>app 2<br/>fulfils App"]
+    end
+    Kms["Kms<br/>KMS<br/>fulfils Secrets"]
+  end
+  classDef spof stroke:#c00,stroke-width:3px
+  style R stroke:#c00,stroke-width:3px

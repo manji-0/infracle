@@ -55,10 +55,10 @@ For each node, the earliest time `T` at which it is up again is found by followi
 | Node | `T` |
 |---|---|
 | `Domain` | The maximum of itself and its `in` parents |
-| `Component` | The maximum of itself, its `in` domains, and its hard-dependency roles |
+| `Component` | The maximum of itself, its `in` domains, and its hard-dependency roles. When itself or a domain failed, also its `start(X)` targets ([transitions.md](./transitions.md#f1-a-dependency-needed-only-to-start)) |
 | `Role` (k-of-n) | The maximum of the k-th smallest member `T` and the `T` of the hard-dependency roles. For a `replicas` role, it is the k-th smallest unit `T` ([replicas.md](./replicas.md#up-condition)), where a unit's `T` is the maximum of its members' `T`, and k is the number of units minus `replicas - needs` |
 | `Role` (`mode: "failover"`) | The maximum of `min(T(primary), min(T(standby) + switchover))` and the `T` of the hard-dependency roles |
-| `Role` with `switchover` and no `mode` | With members marked `primary`, the `needs`-th smallest of `T(p)` for the primaries and `T(s) + switchover` for the spares. With none, for `T_k` the `needs`-th smallest member `T`, the maximum of `T_k` and `min(T(m), T_k + switchover)` over the members `m` down at 0. Then the maximum with the `T` of the hard-dependency roles ([transitions.md](./transitions.md#e1-and-e2-switchover-on-a-k-of-n-role)) |
+| `Role` with `switchover` and no `mode` | With members marked `primary`, the `needs`-th smallest of `T(p)` for the primaries and `T(s) + switchover` for the spares. With none, for `T_k` the `needs`-th smallest member `T`, the maximum of `T_k` and `min(T(m), T_k + switchover)` over the members `m` down at 0. A takeover also waits for the role's `start(X)` targets. Then the maximum with the `T` of the hard-dependency roles ([transitions.md](./transitions.md#e1-and-e2-switchover-on-a-k-of-n-role)) |
 | `Service` | The maximum of the `T` of the hard-dependency roles |
 
 - A standby accepts writes `switchover` after it is itself up.

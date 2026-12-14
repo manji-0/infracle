@@ -1,0 +1,16 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: R (Api)
+  %% single points of failure of required flows only: none
+  subgraph R["R<br/>region<br/>SPOF"]
+    App(["App<br/>app<br/>1 of 2"])
+    Kms["Kms<br/>KMS"]
+  end
+  Api[["Api<br/>api"]]
+  App -.->|start| Kms
+  Api --> App
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Api service
+  style R stroke:#d1242f,stroke-width:3px

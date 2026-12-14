@@ -2,7 +2,7 @@
 
 <!-- derived-from ./audit-2026-12.md#e-and-f-concepts-the-language-lacks-p33 -->
 
-Status: E1, E2 and E3 implemented; F1 next. The user took the recommended answer to every **Decision** (2026-12-15).
+Status: E1, E2, E3 and F1 implemented. The samples are in `samples/transitions/`. The user took the recommended answer to every **Decision** (2026-12-15).
 
 ## The problem
 
@@ -104,9 +104,12 @@ A route's next hop (`routes: { default: FwPair }`) can name a role whose members
 
 | Check | Reading |
 |---|---|
-| Structure (`survives`, `avail`, `tolerates`, `cuts`) for a role | The spares' path requires `X`: a spare serves only with `X` up. This is pessimistic only where `X` failed after the takeover, which needs two failures |
-| Structure for a component | No edge. A running component does not need `X` |
-| `meetsRto` | A component that failed waits for `T(X)`: its `T` is the maximum of today's terms and `T(X)`. A spare's takeover waits for it: `T(s) + switchover` becomes `max(T(s), T(X)) + switchover` |
+| Structure (`survives`, `avail`, `tolerates`, `cuts`) for a role | The role is up while `needs` members are and either every `start` target is up or every serving member is: with `X` down nothing takes over. For a failover role this is `primary ∨ (standby ∧ X)`. It is pessimistic only where `X` failed after the takeover, which needs two failures. Under `--basis sla` a role folded by its contract does not read `start`: the contract covers the takeover |
+| Structure for a component | No edge at time 0: a running component does not need `X`. In the copy read at `t` past a grace (`X@t`, [delayed.md](./delayed.md#up-condition)), a component down at 0 (itself or its placement) is back only if `X@t` is up too, so a grace waits for what a member needs to start, as `meetsRto` does |
+| `VacuousScenario` | A scenario that fails only a `start` target of a component the services reach is not vacuous: a restart reads it |
+| `meetsRto` | A component down at 0 (itself or its placement) waits for `T(X)`: its `T` is the maximum of today's terms and `T(X)`. A takeover waits for it: `T(s) + switchover` becomes `max(T(s), T(X)) + switchover`, and the path names `X` when it waited (`recovers at 16m by repair of Cp via PodSlots (switchover 6m) -> ControlPlane`) |
+| `meetsRpo` | Not read: `X` holds none of the subject's data |
+| Temporal checks | Not read |
 | `avail` term for a component | None. A start that waits needs the component and `X` down together (second order), like the failures during a switchover that the term already leaves out. The bounds line says so |
 | Diagram | A dashed line labeled `start` |
 

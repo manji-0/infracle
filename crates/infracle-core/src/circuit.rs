@@ -498,6 +498,8 @@ impl Builder<'_> {
                     });
                     out.push(Edge::hard(later));
                 }
+                // Never read while the dependant runs; a role reads it on its spares' path.
+                Hold::Start => {}
             }
         }
         out
@@ -565,6 +567,25 @@ impl Builder<'_> {
                             .iter()
                             .map(|&d| Edge::hard(self.at(Node::Domain(d), at))),
                     );
+                }
+                // Read at `t`, a component down at 0 (itself or its placement) is back only if
+                // its `start(X)` targets are up at `t` too (docs/transitions.md). At 0 nothing
+                // has started again, so no gate reads them.
+                let starts: Vec<Node> = comp
+                    .requires
+                    .iter()
+                    .filter(|d| d.hold == Hold::Start)
+                    .map(|d| d.target.node())
+                    .collect();
+                if at.is_some() && !starts.is_empty() {
+                    let mut at_zero = vec![self.event(Basic::Component(c), None)];
+                    if !collapsed {
+                        at_zero.extend(comp.placed.iter().map(|&d| self.at(Node::Domain(d), None)));
+                    }
+                    let never_down = self.arena.all(at_zero);
+                    let targets: Vec<GateId> = starts.into_iter().map(|n| self.at(n, at)).collect();
+                    let started = self.arena.all(targets);
+                    of.push(Edge::hard(self.arena.any(vec![never_down, started])));
                 }
                 of.extend(self.deps(&comp.requires, at));
                 self.arena.and(of)
@@ -655,6 +676,13 @@ impl Builder<'_> {
                     // members is left (docs/delayed.md).
                     let switched = at
                         .is_some_and(|t| role.switchover_hours.as_ref().is_some_and(|sw| sw <= t));
+                    let serving: Vec<GateId> = role
+                        .members
+                        .iter()
+                        .zip(&members)
+                        .filter(|(m, _)| role.serving().contains(m))
+                        .map(|(_, &g)| g)
+                        .collect();
                     let gate = match role.primaries.first() {
                         Some(p) if alone => {
                             members[role
@@ -685,6 +713,26 @@ impl Builder<'_> {
                             spare,
                             of: members,
                         }),
+                    };
+                    // A spare takes over, or a share moves, only while every `start(X)` is up:
+                    // with one down the role serves only while its serving members all do
+                    // (docs/transitions.md).
+                    let starts: Vec<GateId> = role
+                        .requires
+                        .iter()
+                        .filter(|d| d.hold == Hold::Start)
+                        .map(|d| d.target.node())
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .map(|n| self.at(n, at))
+                        .collect();
+                    let gate = if starts.is_empty() || !role.switching() {
+                        gate
+                    } else {
+                        let can_switch = self.arena.all(starts);
+                        let all_serve = self.arena.all(serving);
+                        let either = self.arena.any(vec![can_switch, all_serve]);
+                        self.arena.all(vec![gate, either])
                     };
                     vec![Edge::hard(gate)]
                 };

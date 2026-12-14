@@ -1,0 +1,22 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: R (Api), ZA (Api), ZB (Api)
+  %% single points of failure of required flows only: none
+  subgraph R["R<br/>region<br/>SPOF"]
+    subgraph ZA["ZA<br/>zone a<br/>SPOF"]
+    end
+    subgraph ZB["ZB<br/>zone b<br/>SPOF"]
+    end
+    Cp["Cp<br/>managed control plane"]
+    PodSlots(["PodSlots<br/>3 pods on 4 nodes<br/>3 of 4"])
+  end
+  Api[["Api<br/>api"]]
+  PodSlots -.->|start| Cp
+  Api --> PodSlots
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
+  class Api service
+  style R stroke:#d1242f,stroke-width:3px
+  style ZA stroke:#d1242f,stroke-width:3px
+  style ZB stroke:#d1242f,stroke-width:3px

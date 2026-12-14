@@ -1,0 +1,10 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph A["A<br/>region a"]
+    StackA["StackA<br/>stack a<br/>fulfils Sites"]
+  end
+  subgraph B["B<br/>region b"]
+    StackB["StackB<br/>stack b<br/>fulfils Sites"]
+  end
+  classDef spof stroke:#c00,stroke-width:3px

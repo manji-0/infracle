@@ -1,0 +1,19 @@
+// expect: survives(Api, KmsDown).fullyUp() met; meetsRto(Api, RestartNoKms) unmet; meetsRto(Api, Restart) met
+// A secret is decrypted when an instance starts; running instances keep it in memory. KMS down
+// alone stops nothing, but an instance that restarts meanwhile waits for it. docs/transitions.md
+module transitions.kms
+const R: Region = { label: "region", mtbf: 87600h, mttr: 4h }
+const Z1: Zone = { label: "zone 1", in: R, mtbf: 8760h, mttr: 4h }
+const Z2: Zone = { label: "zone 2", in: R, mtbf: 8760h, mttr: 4h }
+const App1: Component = { label: "app 1", type: "vm", in: Z1, mtbf: 720h, mttr: 5m, maxRepair: 5m, fulfils: App, requires: [start(Secrets)] }
+const App2: Component = { label: "app 2", type: "vm", in: Z2, mtbf: 720h, mttr: 5m, maxRepair: 5m, fulfils: App, requires: [start(Secrets)] }
+const App: Role = { label: "app", needs: 1 }
+const Kms: Component = { label: "KMS", in: R, mtbf: 8760h, mttr: 2h, maxRepair: 4h, fulfils: Secrets }
+const Secrets: Role = { label: "decrypt at start" }
+const Api: Service = { label: "api", slo: 99.99, rto: 10m, requires: [App] }
+const KmsDown: Scenario = { label: "KMS down", fails: [Kms] }
+const RestartNoKms: Scenario = { label: "both instances restart while KMS is down", fails: [Kms, App1, App2] }
+const Restart: Scenario = { label: "both instances restart", fails: [App1, App2] }
+survives(Api, KmsDown).fullyUp()
+meetsRto(Api, RestartNoKms)
+meetsRto(Api, Restart)

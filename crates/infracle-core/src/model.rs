@@ -71,6 +71,10 @@ pub enum Hold {
     /// Degraded while the target is down, and down once it has been down longer than this
     /// many hours: `soft(X, 1h)`.
     SoftFor(Ratio),
+    /// Needed only for a transition, never while the dependant runs: `start(X)`. A component
+    /// cannot come back from its own failure while `X` is down; a role's spares cannot take
+    /// over (docs/transitions.md).
+    Start,
 }
 
 #[derive(Clone, Debug)]
@@ -81,9 +85,10 @@ pub struct Dep {
 }
 
 impl Dep {
-    /// Whether the dependency can never stop its dependant: `soft(X)` with no grace.
+    /// Whether the dependency can never stop its dependant while it runs: `soft(X)` with no
+    /// grace, or `start(X)`. Neither carries the target's data into the dependant.
     pub fn soft(&self) -> bool {
-        self.hold == Hold::Soft
+        matches!(self.hold, Hold::Soft | Hold::Start)
     }
 }
 

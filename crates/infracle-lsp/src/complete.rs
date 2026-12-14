@@ -462,11 +462,12 @@ fn relation(
     field: &str,
     wrap: Option<&str>,
 ) -> Vec<CompletionItem> {
-    let Some(Shape::Relation { to, word }) = entry.root.field(field).map(|f| f.shape) else {
+    let Some(Shape::Relation { to, words }) = entry.root.field(field).map(|f| f.shape) else {
         return Vec::new();
     };
-    // `primary(` is the wrapper of `fulfils` and `soft(` of `requires`; any other is no context.
-    if wrap.is_some() && wrap != word {
+    // `primary(` is the wrapper of `fulfils`, and `soft(` and `start(` of `requires`; any other
+    // is no context.
+    if wrap.is_some_and(|w| !words.contains(&w)) {
         return Vec::new();
     }
     let want = entry.constraint(field).and_then(|c| c.named.as_deref());

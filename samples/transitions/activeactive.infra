@@ -1,0 +1,15 @@
+// expect: slo Web met; survives(Web, LoseStackA) met; meetsRto(Web, LoseStackA) unmet
+// Two regions behind DNS-based global load balancing (health check 30s x 3, TTL 60s). Both
+// serve; when one dies, its users fail for about 150 s until DNS moves them. Every member serves
+// (no `primary`), so losing either costs `switchover`. Shares cannot be written yet: the outage
+// counts for every user, though only the lost region's users see it. docs/transitions.md
+module transitions.activeactive
+const A: Region = { label: "region a", mtbf: 8760h, mttr: 4h }
+const B: Region = { label: "region b", mtbf: 8760h, mttr: 4h }
+const StackA: Component = { label: "stack a", in: A, mtbf: 2000h, mttr: 1h, maxRepair: 2h, fulfils: Sites }
+const StackB: Component = { label: "stack b", in: B, mtbf: 2000h, mttr: 1h, maxRepair: 2h, fulfils: Sites }
+const Sites: Role = { label: "either region", needs: 1, degradedBelow: 2, switchover: 150s }
+const Web: Service = { label: "web", slo: 99.99, rto: 1m, requires: [Sites] }
+const LoseStackA: Scenario = { label: "stack a", fails: [StackA] }
+survives(Web, LoseStackA)
+meetsRto(Web, LoseStackA)

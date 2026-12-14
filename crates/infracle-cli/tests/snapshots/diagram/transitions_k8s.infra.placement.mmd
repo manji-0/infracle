@@ -1,0 +1,20 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: R (Api), ZA (Api), ZB (Api)
+  subgraph R["R<br/>region"]
+    subgraph ZA["ZA<br/>zone a"]
+      N1["N1<br/>node a1<br/>fulfils PodSlots (primary)"]
+      N2["N2<br/>node a2<br/>fulfils PodSlots (primary)"]
+    end
+    subgraph ZB["ZB<br/>zone b"]
+      N3["N3<br/>node b1<br/>fulfils PodSlots (primary)"]
+      N4["N4<br/>node b2 (spare)<br/>fulfils PodSlots"]
+    end
+    Cp["Cp<br/>managed control plane<br/>fulfils ControlPlane"]
+  end
+  N1 ~~~ N2
+  N3 ~~~ N4
+  classDef spof stroke:#c00,stroke-width:3px
+  style R stroke:#c00,stroke-width:3px
+  style ZA stroke:#c00,stroke-width:3px
+  style ZB stroke:#c00,stroke-width:3px

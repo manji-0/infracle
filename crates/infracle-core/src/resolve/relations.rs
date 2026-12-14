@@ -116,13 +116,13 @@ impl Resolver {
                 }
                 continue;
             }
-            let Shape::Relation { to, word } = spec.shape else {
+            let Shape::Relation { to, words } = spec.shape else {
                 continue;
             };
             if !seen.insert(id.name.as_str()) {
                 continue;
             }
-            let items = self.items(id, value, word);
+            let items = self.items(id, value, words);
             let constraint = entry.constraint(&id.name).cloned();
             self.relation(subject, id, &items, to, constraint.as_ref(), &entry.name);
         }
@@ -268,8 +268,8 @@ impl Resolver {
     }
 
     /// The names in the value of a relation field: one name, or a list of them, each possibly
-    /// wrapped in the word the field takes.
-    fn items(&mut self, field: &Ident, value: &Value, word: Option<&str>) -> Vec<RelItem> {
+    /// wrapped in one of the words the field takes.
+    fn items(&mut self, field: &Ident, value: &Value, words: &[&str]) -> Vec<RelItem> {
         let mut out = Vec::new();
         let list: Vec<&Value> = match &value.kind {
             ValueKind::List(vs) => vs.iter().collect(),
@@ -289,14 +289,14 @@ impl Resolver {
                 ValueKind::Call(p)
                     if p.chain.is_empty()
                         && matches!(p.call.args.first(), Some(Arg::Ident(_)))
-                        && Some(p.call.name.name.as_str()) == word =>
+                        && words.contains(&p.call.name.name.as_str()) =>
                 {
                     let Some(Arg::Ident(target)) = p.call.args.first() else {
                         unreachable!()
                     };
                     let grace = match &p.call.args[1..] {
                         [] => None,
-                        [Arg::Dur { text, .. }] if word == Some("soft") => {
+                        [Arg::Dur { text, .. }] if p.call.name.name == "soft" => {
                             parse_hours(text).filter(|h| !h.is_zero())
                         }
                         _ => None,
@@ -319,7 +319,7 @@ impl Resolver {
                     });
                 }
                 _ => {
-                    let wrap = word.map_or(String::new(), |w| format!(" or `{w}(Name)`"));
+                    let wrap: String = words.iter().map(|w| format!(" or `{w}(Name)`")).collect();
                     self.err(
                         Code::InvalidClause,
                         v.span,
@@ -433,6 +433,7 @@ impl Resolver {
                     };
                     let hold = match (&item.word, &item.grace) {
                         (None, _) => Hold::Hard,
+                        (Some(w), _) if w.name == "start" => Hold::Start,
                         (Some(_), None) => Hold::Soft,
                         (Some(_), Some(g)) => Hold::SoftFor(g.clone()),
                     };

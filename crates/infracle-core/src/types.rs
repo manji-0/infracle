@@ -104,10 +104,11 @@ pub enum Shape {
     Amount,
     Duration,
     Flag,
-    /// Names of declarations of these roots. A name may be wrapped in `word(...)`.
+    /// Names of declarations of these roots. A name may be wrapped in one of `words`, as in
+    /// `word(...)`.
     Relation {
         to: &'static [Root],
-        word: Option<&'static str>,
+        words: &'static [&'static str],
     },
     /// The form of a property.
     Form,
@@ -182,9 +183,9 @@ const fn needed(name: &'static str, shape: Shape) -> FieldSpec {
 const fn relation(
     name: &'static str,
     to: &'static [Root],
-    word: Option<&'static str>,
+    words: &'static [&'static str],
 ) -> FieldSpec {
-    field(name, Shape::Relation { to, word })
+    field(name, Shape::Relation { to, words })
 }
 
 const DOMAIN: &[FieldSpec] = &[
@@ -200,7 +201,7 @@ const DOMAIN: &[FieldSpec] = &[
     field("mtbf", Shape::Duration),
     field("mttr", Shape::Duration),
     field("maxRepair", Shape::Duration),
-    relation("in", &[Root::Domain], None),
+    relation("in", &[Root::Domain], &[]),
 ];
 
 const COMPONENT: &[FieldSpec] = &[
@@ -217,17 +218,17 @@ const COMPONENT: &[FieldSpec] = &[
     field("maxRestore", Shape::Duration),
     field("retention", Shape::Duration),
     field("monthlyCost", Shape::Amount),
-    relation("in", &[Root::Domain], None),
-    relation("fulfils", &[Root::Role], Some("primary")),
-    relation("requires", &[Root::Role, Root::Flow], Some("soft")),
-    relation("backsUp", &[Root::Role], None),
-    relation("attaches", &[Root::Network], None),
-    relation("guardedBy", &[Root::Firewall], None),
-    relation("forwardsTo", &[Root::Role], None),
+    relation("in", &[Root::Domain], &[]),
+    relation("fulfils", &[Root::Role], &["primary"]),
+    relation("requires", &[Root::Role, Root::Flow], &["soft", "start"]),
+    relation("backsUp", &[Root::Role], &[]),
+    relation("attaches", &[Root::Network], &[]),
+    relation("guardedBy", &[Root::Firewall], &[]),
+    relation("forwardsTo", &[Root::Role], &[]),
     field("keepsSource", Shape::Flag),
     field("passthrough", Shape::Flag),
-    relation("deliversTo", &[Root::Role], None),
-    relation("senders", &[Root::Component, Root::Role], None),
+    relation("deliversTo", &[Root::Role], &[]),
+    relation("senders", &[Root::Component, Root::Role], &[]),
     field("sendersAll", Shape::Flag),
     field("compromisable", Shape::Flag),
     field("address", Shape::Text),
@@ -248,7 +249,7 @@ const ROLE: &[FieldSpec] = &[
     field("fencing", Shape::Flag),
     field("replication", Shape::Words(&["sync", "async", "none"])),
     field("maxLag", Shape::Duration),
-    relation("requires", &[Root::Role, Root::Flow], Some("soft")),
+    relation("requires", &[Root::Role, Root::Flow], &["soft", "start"]),
     field("terraform", Shape::Text),
 ];
 
@@ -261,7 +262,7 @@ const SERVICE: &[FieldSpec] = &[
     field("rpo", Shape::Duration),
     field("maxOutages", Shape::Number),
     field("downtimeCost", Shape::Amount),
-    relation("requires", &[Root::Role, Root::Flow], Some("soft")),
+    relation("requires", &[Root::Role, Root::Flow], &["soft"]),
 ];
 
 const SCENARIO: &[FieldSpec] = &[
@@ -271,14 +272,14 @@ const SCENARIO: &[FieldSpec] = &[
     relation(
         "fails",
         &[Root::Domain, Root::Component, Root::Network, Root::Link],
-        None,
+        &[],
     ),
     relation(
         "destroys",
         &[Root::Domain, Root::Component, Root::Network, Root::Link],
-        None,
+        &[],
     ),
-    relation("corrupts", &[Root::Role], None),
+    relation("corrupts", &[Root::Role], &[]),
 ];
 
 const PROPERTY: &[FieldSpec] = &[needed("label", Shape::Text), needed("holds", Shape::Form)];
@@ -292,8 +293,8 @@ const NETWORK: &[FieldSpec] = &[
     field("mttr", Shape::Duration),
     field("maxRepair", Shape::Duration),
     field("monthlyCost", Shape::Amount),
-    relation("in", &[Root::Domain], None),
-    relation("partOf", &[Root::Network], None),
+    relation("in", &[Root::Domain], &[]),
+    relation("partOf", &[Root::Network], &[]),
     field("routes", Shape::Routes),
     field("cidr", Shape::Text),
     field("terraform", Shape::Text),
@@ -309,10 +310,10 @@ const LINK: &[FieldSpec] = &[
     field("mttr", Shape::Duration),
     field("maxRepair", Shape::Duration),
     field("monthlyCost", Shape::Amount),
-    relation("in", &[Root::Domain], None),
+    relation("in", &[Root::Domain], &[]),
     FieldSpec {
         required: true,
-        ..relation("between", &[Root::Network], None)
+        ..relation("between", &[Root::Network], &[])
     },
     field("terraform", Shape::Text),
 ];
@@ -322,11 +323,11 @@ const FLOW: &[FieldSpec] = &[
     field("description", Shape::Text),
     FieldSpec {
         required: true,
-        ..relation("from", &[Root::Component, Root::Network], None)
+        ..relation("from", &[Root::Component, Root::Network], &[])
     },
     FieldSpec {
         required: true,
-        ..relation("to", &[Root::Component, Root::Network], None)
+        ..relation("to", &[Root::Component, Root::Network], &[])
     },
 ];
 
@@ -336,7 +337,7 @@ const FIREWALL: &[FieldSpec] = &[
     relation(
         "allows",
         &[Root::Firewall, Root::Component, Root::Network],
-        None,
+        &[],
     ),
     field("allowsAll", Shape::Flag),
     field("terraform", Shape::Text),

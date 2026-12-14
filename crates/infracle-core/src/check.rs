@@ -134,7 +134,21 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                     format!("role `{}` has mode failover but no `switchover`", role.name),
                 ));
             }
-        } else if role.switchover_hours.is_some() {
+        }
+        // A role reads `start(X)` on its takeover: one that does not switch has none.
+        if !role.switching() {
+            for d in role.requires.iter().filter(|d| d.hold == Hold::Start) {
+                out.push(Diagnostic::new(
+                    Code::InvalidClause,
+                    d.span,
+                    format!(
+                        "`start` on role `{}` has no transition to wait for: the role has no `switchover`, or one member; write it on the members that need it to start",
+                        role.name
+                    ),
+                ));
+            }
+        }
+        if !role.failover && role.switchover_hours.is_some() {
             // docs/transitions.md: the members marked `primary` serve and the rest are spares,
             // or every member serves.
             if role.members.len() <= 1 {
@@ -575,6 +589,22 @@ fn vacuous_scenarios(model: &Model) -> Vec<Diagnostic> {
     for root in roots {
         for e in circuit.support(circuit.root(root), Mode::Full) {
             touched.insert(circuit.event_node(e));
+        }
+    }
+    // What a component reached needs to start again matters too, though no gate reads it
+    // while the component runs (docs/transitions.md).
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (i, comp) in model.components.iter().enumerate() {
+            if !touched.contains(&Basic::Component(ComponentId(i as u32))) {
+                continue;
+            }
+            for d in comp.requires.iter().filter(|d| d.hold == Hold::Start) {
+                for e in circuit.support(circuit.root(d.target.node()), Mode::Full) {
+                    grew |= touched.insert(circuit.event_node(e));
+                }
+            }
         }
     }
     model

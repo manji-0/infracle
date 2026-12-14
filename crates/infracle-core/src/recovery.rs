@@ -48,8 +48,9 @@ enum Cause {
     Repair,
     /// The input with the largest time, or the k-th smallest member, or the primary.
     Input(Node),
-    /// A failover role switched over to this standby.
-    Standby(ComponentId),
+    /// A role that switches took over once this node was up: a standby or spare, the member
+    /// whose arrival let a share move, or a `start(X)` target the takeover waited for.
+    Takeover(Node),
     /// The role's data was restored from this backup.
     Restore { role: RoleId, backup: ComponentId },
     /// The role's data was restored from this backup onto the component, which the restore
@@ -229,6 +230,10 @@ impl<'a> Solver<'a> {
                 candidates.push((self.own(Basic::Component(c)), Cause::Repair, 0));
                 for &d in &m.component(c).placed {
                     candidates.push(self.input(Node::Domain(d)));
+                }
+                // Down itself, it starts again only once its `start(X)` targets are up.
+                if !largest(candidates.clone()).0.is_zero() {
+                    candidates.push(self.starts(&m.component(c).requires));
                 }
                 self.hard(&m.component(c).requires, &mut candidates);
                 // A member of a role that lost all its data is back with the data: the restore
@@ -422,13 +427,24 @@ impl<'a> Solver<'a> {
         (time, Cause::Input(n), below + 1)
     }
 
+    /// The latest of the `start(X)` targets in `deps`: a component back from its own failure,
+    /// or a spare taking over, waits for it (docs/transitions.md). 0 when there is none.
+    fn starts(&mut self, deps: &[Dep]) -> Entry {
+        let mut of = Vec::new();
+        for d in deps.iter().filter(|d| d.hold == Hold::Start) {
+            of.push(self.input(d.target.node()));
+        }
+        largest(of)
+    }
+
     /// The hard dependencies as candidates. A soft dependency never delays recovery; one with
-    /// a grace does when its target stays down past the grace (docs/delayed.md).
+    /// a grace does when its target stays down past the grace (docs/delayed.md). One needed
+    /// only to start is read where the start happens: [`Self::starts`].
     fn hard(&mut self, deps: &[Dep], out: &mut Vec<Entry>) {
         for d in deps {
             match &d.hold {
                 Hold::Hard => out.push(self.input(d.target.node())),
-                Hold::Soft => {}
+                Hold::Soft | Hold::Start => {}
                 Hold::SoftFor(grace) => {
                     let entry = self.input(d.target.node());
                     if entry.0 > Time::At(grace.clone()) {
@@ -460,11 +476,31 @@ impl<'a> Solver<'a> {
         let serves = self.can_serve(r);
         let by_time = |a: &Entry, b: &Entry| a.0.cmp(&b.0).then(a.2.cmp(&b.2));
         let never = (Time::Never, Cause::Nothing, 0);
+        // The takeover waits for every `start(X)` target too.
+        let (wait, _, wait_below) = self.starts(&role.requires);
+        let wait_node = role
+            .requires
+            .iter()
+            .filter(|d| d.hold == Hold::Start)
+            .map(|d| d.target.node())
+            .max_by_key(|&n| self.solve(n).0);
         // A spare that never failed ends the path at the role; a repaired one continues.
         let takes_over = |solver: &mut Self, c: ComponentId, after: &Time| {
             let (up, _, below) = solver.solve(Node::Component(c));
-            let depth = if up.is_zero() { 0 } else { below + 1 };
-            (after.max(&up).plus(&switchover), Cause::Standby(c), depth)
+            let ready = after.max(&up);
+            match wait_node {
+                Some(x) if wait > *ready => {
+                    (wait.plus(&switchover), Cause::Takeover(x), wait_below)
+                }
+                _ => {
+                    let depth = if up.is_zero() { 0 } else { below + 1 };
+                    (
+                        ready.plus(&switchover),
+                        Cause::Takeover(Node::Component(c)),
+                        depth,
+                    )
+                }
+            }
         };
         if !role.primaries.is_empty() {
             let mut slots: Vec<Entry> = Vec::new();
@@ -569,11 +605,10 @@ impl<'a> Solver<'a> {
                     steps.push(step);
                     n = next;
                 }
-                Cause::Standby(c) => {
+                Cause::Takeover(next) => {
                     let Node::Role(r) = n else {
-                        unreachable!("only a role has a standby")
+                        unreachable!("only a role takes over")
                     };
-                    let next = Node::Component(c);
                     if self.solve(next).0.is_zero() {
                         steps.push(step);
                         return Path {

@@ -65,8 +65,9 @@ pub enum Item {
     Group(Group),
 }
 
-/// How a dependency is drawn: hard as a plain arrow, soft dotted, and a soft one with a grace
-/// dotted with the grace (`soft 1h`, docs/delayed.md).
+/// How a dependency is drawn: hard as a plain arrow, soft dotted, a soft one with a grace
+/// dotted with the grace (`soft 1h`, docs/delayed.md), and one needed only to start dotted with
+/// `start` (docs/transitions.md).
 pub(crate) fn dep_arrow(dep: &infracle_core::model::Dep) -> (Arrow, Option<String>) {
     use infracle_core::model::Hold;
     match &dep.hold {
@@ -76,6 +77,7 @@ pub(crate) fn dep_arrow(dep: &infracle_core::model::Dep) -> (Arrow, Option<Strin
             Arrow::DottedArrow,
             Some(format!("soft {}", infracle_core::num::duration(g))),
         ),
+        Hold::Start => (Arrow::DottedArrow, Some("start".into())),
     }
 }
 

@@ -58,11 +58,14 @@ struct Need {
     role: usize,
     soft: bool,
     grace: Option<&'static str>,
+    /// `start(R<role>)`: needed only to start (docs/transitions.md).
+    start: bool,
 }
 
 impl Need {
     fn text(self) -> String {
         match (self.soft, self.grace) {
+            _ if self.start => format!("start(R{})", self.role),
             (true, Some(g)) => format!("soft(R{}, {g})", self.role),
             (true, None) => format!("soft(R{})", self.role),
             _ => format!("R{}", self.role),
@@ -165,6 +168,7 @@ fn random_model(seed: u64) -> String {
                 role: rng.between(0, r - 1),
                 soft: grace.is_some(),
                 grace,
+                start: false,
             }
         });
         roles.push(RoleDraw {
@@ -185,6 +189,7 @@ fn random_model(seed: u64) -> String {
                     soft,
                     grace: (soft && delay.chance(75))
                         .then(|| GRACES[delay.between(0, GRACES.len() - 1)]),
+                    start: false,
                 }
             })
         })
@@ -378,6 +383,8 @@ fn random_timed_model(seed: u64) -> String {
     let mut ring = Rng(seed.wrapping_mul(0xA076_1D64_78BD_642F) ^ 0x0F1E_2D3C);
     // Some k-of-n roles switch, from a stream of their own (docs/transitions.md).
     let mut takeover = Rng(seed.wrapping_mul(0x8CB9_2BA7_2F3D_8DD7) ^ 0x7A6B_5C4D);
+    // Some dependencies are needed only to start, from another (docs/transitions.md).
+    let mut begin = Rng(seed.wrapping_mul(0x94D0_49BB_1331_11EB) ^ 0x6E5D_4C3B);
     // Most soft dependencies get a grace, from a stream of their own.
     let mut delay = Rng(seed.wrapping_mul(0xE703_7ED1_A0B4_28DB) ^ 0x3C2D_1E0F);
     let mut grace = move || {
@@ -465,13 +472,19 @@ fn random_timed_model(seed: u64) -> String {
         for &c in &members {
             lowest[c] = lowest[c].min(r);
         }
+        let switches = fencing.is_some() || failover_text[r].contains("switchover");
         let requires = (r > 0 && rng.chance(35)).then(|| {
             let soft = rng.chance(25);
             Need {
                 role: rng.between(0, r - 1),
                 soft,
                 grace: if soft { grace() } else { None },
+                start: false,
             }
+        });
+        let requires = requires.map(|need| Need {
+            start: switches && begin.chance(35),
+            ..need
         });
         roles.push(RoleDraw {
             fencing,
@@ -490,7 +503,14 @@ fn random_timed_model(seed: u64) -> String {
                     role: rng.between(0, low - 1),
                     soft,
                     grace: if soft { grace() } else { None },
+                    start: false,
                 }
+            })
+        })
+        .map(|need: Option<Need>| {
+            need.map(|need| Need {
+                start: begin.chance(30),
+                ..need
             })
         })
         .collect();
@@ -533,6 +553,7 @@ fn random_timed_model(seed: u64) -> String {
                     role: r,
                     soft,
                     grace: if soft { grace() } else { None },
+                    start: false,
                 }
                 .text(),
             );
@@ -798,11 +819,18 @@ impl Simulation<'_> {
         self.data_back(c, t)
     }
 
+    /// Whether every `start(X)` target in `deps` is up at `t` (docs/transitions.md).
+    fn started(&self, deps: &[Dep], t: &Ratio) -> bool {
+        deps.iter()
+            .filter(|d| d.hold == Hold::Start)
+            .all(|d| self.up(d.target.node(), t))
+    }
+
     /// A dependency with a grace `g` stops its dependant at `t` when its target is down at
     /// `t` and `t > g`: every failure is at 0 (docs/delayed.md).
     fn hard_up(&self, deps: &[Dep], t: &Ratio) -> bool {
         deps.iter().all(|d| match (&d.hold, self.graces) {
-            (Hold::Soft, _) | (Hold::SoftFor(_), Graces::Soft) => true,
+            (Hold::Soft, _) | (Hold::Start, _) | (Hold::SoftFor(_), Graces::Soft) => true,
             (Hold::Hard, _) | (Hold::SoftFor(_), Graces::Hard) => self.up(d.target.node(), t),
             (Hold::SoftFor(g), Graces::Written) => t <= g || self.up(d.target.node(), t),
         })
@@ -823,8 +851,13 @@ impl Simulation<'_> {
             }
             Node::Component(c) => {
                 let comp = m.component(c);
-                self.own_up(Basic::Component(c), t)
-                    && comp.placed.iter().all(|&d| self.up(Node::Domain(d), t))
+                let back = |at: &Ratio| {
+                    self.own_up(Basic::Component(c), at)
+                        && comp.placed.iter().all(|&d| self.up(Node::Domain(d), at))
+                };
+                // Down at 0, it is up again only while its `start(X)` targets are.
+                back(t)
+                    && (back(&Ratio::zero()) || self.started(&comp.requires, t))
                     && self.hard_up(&comp.requires, t)
                     && self.data_back(c, t)
             }
@@ -835,7 +868,9 @@ impl Simulation<'_> {
                     let before = t - role.switchover_hours.clone().unwrap();
                     (self.up(Node::Component(primary), t) && self.holds(r, primary, t))
                         || role.members.iter().filter(|&&c| c != primary).any(|&c| {
-                            self.up(Node::Component(c), &before) && self.holds(r, c, &before)
+                            self.up(Node::Component(c), &before)
+                                && self.holds(r, c, &before)
+                                && self.started(&role.requires, &before)
                         })
                 } else if role.switching() {
                     // docs/transitions.md: a spare takes a slot `switchover` after it is up;
@@ -846,16 +881,22 @@ impl Simulation<'_> {
                     let needs = role.needs as usize;
                     if role.primaries.is_empty() {
                         let live = |at: &Ratio| role.members.iter().filter(|&&c| up(c, at)).count();
+                        let moved = live(&before) >= needs && self.started(&role.requires, &before);
                         live(t) >= needs
-                            && role.members.iter().all(|&c| {
-                                up(c, &Ratio::zero()) || up(c, t) || live(&before) >= needs
-                            })
+                            && role
+                                .members
+                                .iter()
+                                .all(|&c| up(c, &Ratio::zero()) || up(c, t) || moved)
                     } else {
                         let held = role.primaries.iter().filter(|&&p| up(p, t)).count();
                         let taken = role
                             .members
                             .iter()
-                            .filter(|&&c| !role.primaries.contains(&c) && up(c, &before))
+                            .filter(|&&c| {
+                                !role.primaries.contains(&c)
+                                    && up(c, &before)
+                                    && self.started(&role.requires, &before)
+                            })
                             .count();
                         held + taken >= needs
                     }
@@ -1033,10 +1074,12 @@ fn the_circuit_stops_a_service_exactly_when_the_simulation_ever_does() {
             .collect();
         let bounded = |b: Basic| model.basic_figures(b).max_repair_hours;
         let mut rng = Rng(seed ^ 0x0BAD_CAFE);
+        let mut srng = Rng(seed ^ 0x5747_A27E);
         for _ in 0..40 {
-            let failed: Vec<Basic> = (0..rng.between(0, 4))
+            let mut failed: Vec<Basic> = (0..rng.between(0, 4))
                 .map(|_| events[rng.between(0, events.len() - 1)])
                 .collect();
+            failed.extend(start_failures(&model, &mut srng));
             let simulate = |graces| {
                 Simulation {
                     model: &model,
@@ -1067,6 +1110,29 @@ fn the_circuit_stops_a_service_exactly_when_the_simulation_ever_does() {
     assert!(spares >= 30, "a grace that spared the service {spares}");
 }
 
+/// A component that needs a role to start, with that role's members: failing them together
+/// makes the component wait for the role (docs/transitions.md). Drawn from its own stream.
+fn start_failures(model: &Model, rng: &mut Rng) -> Vec<Basic> {
+    let waiting: Vec<(ComponentId, RoleId)> = model
+        .components
+        .iter()
+        .enumerate()
+        .flat_map(|(i, comp)| {
+            comp.requires
+                .iter()
+                .filter(|d| d.hold == Hold::Start)
+                .filter_map(move |d| d.target.role().map(|r| (ComponentId(i as u32), r)))
+        })
+        .collect();
+    if waiting.is_empty() || !rng.chance(40) {
+        return Vec::new();
+    }
+    let (c, r) = waiting[rng.between(0, waiting.len() - 1)];
+    let mut out = vec![Basic::Component(c)];
+    out.extend(model.role(r).members.iter().map(|&m| Basic::Component(m)));
+    out
+}
+
 #[test]
 fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
     let mut seen = Coverage::default();
@@ -1083,11 +1149,13 @@ fn recovery_times_match_a_time_stepped_simulation_on_random_models() {
         let mut rng = Rng(seed ^ 0xDEAD_BEEF);
         let mut drng = Rng(seed ^ 0xFEED_F00D);
         let mut crng = Rng(seed ^ 0xC0DE_C0DE);
+        let mut srng = Rng(seed ^ 0x5747_A27E);
         for _ in 0..12 {
             let size = rng.between(0, 4);
             let mut failed: Vec<Basic> = (0..size)
                 .map(|_| events[rng.between(0, events.len() - 1)])
                 .collect();
+            failed.extend(start_failures(&model, &mut srng));
             // About half the cases destroy data, mostly whole domains. A destroyed event is down.
             let destroys: Vec<Basic> = if drng.chance(50) {
                 (0..drng.between(1, 2))
