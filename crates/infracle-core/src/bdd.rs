@@ -6,6 +6,7 @@
 use crate::circuit::{Circuit, Gate, Mode};
 use crate::ids::{EventId, GateId};
 use crate::num::Ratio;
+use crate::stop::{Stop, Stopped};
 use num_traits::{One, Zero};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -35,6 +36,8 @@ pub struct Bdd {
     or_cache: HashMap<(Ref, Ref), Ref>,
     not_cache: HashMap<Ref, Ref>,
     cap: usize,
+    /// Read by the walks over a built diagram, which can take long on exact ratios.
+    stop: Stop,
 }
 
 type Built = Result<Ref, CapExceeded>;
@@ -53,7 +56,14 @@ impl Bdd {
             or_cache: HashMap::new(),
             not_cache: HashMap::new(),
             cap,
+            stop: Stop::never(),
         }
+    }
+
+    /// The same diagram, with the walks over it giving up when `stop` says.
+    pub fn with_stop(mut self, stop: Stop) -> Self {
+        self.stop = stop;
+        self
     }
 
     fn node(&self, r: Ref) -> Node {
@@ -302,10 +312,10 @@ impl Bdd {
         root: Ref,
         max_size: usize,
         position: &dyn Fn(EventId) -> Option<usize>,
-    ) -> Vec<Vec<usize>> {
+    ) -> Result<Vec<Vec<usize>>, Stopped> {
         let mut memo = HashMap::new();
-        let family = self.false_sets(root, max_size, position, &mut memo);
-        Rc::unwrap_or_clone(family)
+        let family = self.false_sets(root, max_size, position, &mut memo)?;
+        Ok(Rc::unwrap_or_clone(family))
     }
 
     /// The first of [`Bdd::minimal_false_sets`] in the order of size and then of positions,
@@ -319,25 +329,33 @@ impl Bdd {
         root: Ref,
         position: &dyn Fn(EventId) -> Option<usize>,
         candidates: usize,
-    ) -> Option<Vec<usize>> {
+    ) -> Result<Option<Vec<usize>>, Stopped> {
         // Per candidate: `None` free, `Some(true)` down, `Some(false)` up.
         let mut held: Vec<Option<bool>> = vec![None; candidates];
-        let size = self.fewest_down(root, position, &held)?;
+        let Some(size) = self.fewest_down(root, position, &held)? else {
+            return Ok(None);
+        };
         let mut chosen = Vec::with_capacity(size);
         let mut from = 0;
         while chosen.len() < size {
-            let next = (from..candidates).find(|&j| {
+            let mut next = None;
+            for j in from..candidates {
                 let mut trial = held.clone();
                 trial[from..j].fill(Some(false));
                 trial[j] = Some(true);
-                self.fewest_down(root, position, &trial) == Some(size)
-            })?;
+                if self.fewest_down(root, position, &trial)? == Some(size) {
+                    next = Some(j);
+                    break;
+                }
+            }
+            // A set of `size` exists, so some position leads to one.
+            let next = next.expect("a set of the fewest candidates");
             held[from..next].fill(Some(false));
             held[next] = Some(true);
             chosen.push(next);
             from = next + 1;
         }
-        Some(chosen)
+        Ok(Some(chosen))
     }
 
     /// The fewest candidates down, those `held` down included, that make the function false
@@ -347,34 +365,35 @@ impl Bdd {
         root: Ref,
         position: &dyn Fn(EventId) -> Option<usize>,
         held: &[Option<bool>],
-    ) -> Option<usize> {
+    ) -> Result<Option<usize>, Stopped> {
         fn go(
             bdd: &Bdd,
             r: Ref,
             state: &dyn Fn(EventId) -> Option<bool>,
             memo: &mut HashMap<Ref, Option<usize>>,
-        ) -> Option<usize> {
+        ) -> Result<Option<usize>, Stopped> {
             if r == FALSE {
-                return Some(0);
+                return Ok(Some(0));
             }
             if r == TRUE {
-                return None;
+                return Ok(None);
             }
             if let Some(&known) = memo.get(&r) {
-                return known;
+                return Ok(known);
             }
+            bdd.stop.check()?;
             let n = bdd.node(r);
             let fewest = match state(EventId(n.var)) {
-                Some(false) => go(bdd, n.hi, state, memo),
-                Some(true) => go(bdd, n.lo, state, memo),
+                Some(false) => go(bdd, n.hi, state, memo)?,
+                Some(true) => go(bdd, n.lo, state, memo)?,
                 None => {
-                    let up = go(bdd, n.hi, state, memo);
-                    let down = go(bdd, n.lo, state, memo).map(|d| d + 1);
+                    let up = go(bdd, n.hi, state, memo)?;
+                    let down = go(bdd, n.lo, state, memo)?.map(|d| d + 1);
                     up.into_iter().chain(down).min()
                 }
             };
             memo.insert(r, fewest);
-            fewest
+            Ok(fewest)
         }
         // An event that is no candidate is held up; one held down counts once, on the path or
         // not.
@@ -383,7 +402,7 @@ impl Bdd {
             Some(i) => held[i],
         };
         let down = held.iter().filter(|h| **h == Some(true)).count();
-        go(self, root, &state, &mut HashMap::new()).map(|d| d + down)
+        Ok(go(self, root, &state, &mut HashMap::new())?.map(|d| d + down))
     }
 
     fn false_sets(
@@ -392,21 +411,22 @@ impl Bdd {
         budget: usize,
         position: &dyn Fn(EventId) -> Option<usize>,
         memo: &mut HashMap<(Ref, usize), Rc<Family>>,
-    ) -> Rc<Family> {
+    ) -> Result<Rc<Family>, Stopped> {
         if r == TRUE {
-            return Rc::new(Vec::new());
+            return Ok(Rc::new(Vec::new()));
         }
         if r == FALSE {
-            return Rc::new(vec![Vec::new()]);
+            return Ok(Rc::new(vec![Vec::new()]));
         }
         if let Some(family) = memo.get(&(r, budget)) {
-            return Rc::clone(family);
+            return Ok(Rc::clone(family));
         }
         let n = self.node(r);
-        let up = self.false_sets(n.hi, budget, position, memo);
+        let up = self.false_sets(n.hi, budget, position, memo)?;
         let family = match position(EventId(n.var)) {
             Some(at) if budget > 0 => {
-                let down = self.false_sets(n.lo, budget - 1, position, memo);
+                let down = self.false_sets(n.lo, budget - 1, position, memo)?;
+                self.stop.check()?;
                 let mut family = (*up).clone();
                 let index: HashSet<&[usize]> = up.iter().map(Vec::as_slice).collect();
                 for set in down.iter() {
@@ -422,7 +442,7 @@ impl Bdd {
             _ => up,
         };
         memo.insert((r, budget), Rc::clone(&family));
-        family
+        Ok(family)
     }
 
     /// The nodes reachable from `root` whose `lo` branch (its event down) is true somewhere
@@ -446,7 +466,11 @@ impl Bdd {
     }
 
     /// Probability that the function is true, given each event's probability of being up.
-    pub fn probability(&self, root: Ref, p_up: &dyn Fn(EventId) -> Ratio) -> Ratio {
+    pub fn probability(
+        &self,
+        root: Ref,
+        p_up: &dyn Fn(EventId) -> Ratio,
+    ) -> Result<Ratio, Stopped> {
         let mut memo: HashMap<Ref, Ratio> = HashMap::new();
         self.prob(root, p_up, &mut memo)
     }
@@ -462,9 +486,9 @@ impl Bdd {
         &self,
         root: Ref,
         p_up: &dyn Fn(EventId) -> Ratio,
-    ) -> HashMap<EventId, Ratio> {
+    ) -> Result<HashMap<EventId, Ratio>, Stopped> {
         let mut below: HashMap<Ref, Ratio> = HashMap::new();
-        self.prob(root, p_up, &mut below);
+        self.prob(root, p_up, &mut below)?;
         let value = |r: Ref| match r {
             TRUE => Ratio::one(),
             FALSE => Ratio::zero(),
@@ -480,6 +504,7 @@ impl Bdd {
             let Some(chance) = reach.remove(&r) else {
                 continue;
             };
+            self.stop.check()?;
             let n = self.node(r);
             let p = p_up(EventId(n.var));
             *out.entry(EventId(n.var)).or_insert_with(Ratio::zero) +=
@@ -490,7 +515,7 @@ impl Bdd {
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     fn prob(
@@ -498,22 +523,26 @@ impl Bdd {
         r: Ref,
         p_up: &dyn Fn(EventId) -> Ratio,
         memo: &mut HashMap<Ref, Ratio>,
-    ) -> Ratio {
+    ) -> Result<Ratio, Stopped> {
         if r == TRUE {
-            return Ratio::one();
+            return Ok(Ratio::one());
         }
         if r == FALSE {
-            return Ratio::zero();
+            return Ok(Ratio::zero());
         }
         if let Some(p) = memo.get(&r) {
-            return p.clone();
+            return Ok(p.clone());
         }
         let n = self.node(r);
+        let hi = self.prob(n.hi, p_up, memo)?;
+        let lo = self.prob(n.lo, p_up, memo)?;
+        // Checked after the branches: the descent is quick, the products on the way back up
+        // are what take long on exact ratios.
+        self.stop.check()?;
         let p = p_up(EventId(n.var));
-        let q =
-            &p * self.prob(n.hi, p_up, memo) + (Ratio::one() - &p) * self.prob(n.lo, p_up, memo);
+        let q = &p * hi + (Ratio::one() - &p) * lo;
         memo.insert(r, q.clone());
-        q
+        Ok(q)
     }
 }
 
@@ -570,7 +599,7 @@ mod tests {
                 for mode in [Mode::Core, Mode::Full] {
                     let mut b = Bdd::new(100_000);
                     let root = b.from_gate(&c, mode, g).unwrap();
-                    let all = b.importances(root, &|e| p[e.0 as usize].clone());
+                    let all = b.importances(root, &|e| p[e.0 as usize].clone()).unwrap();
                     for e in (0..n_events as u32).map(EventId) {
                         let fixed = |v: Ratio| {
                             b.probability(root, &|x| {
@@ -580,6 +609,7 @@ mod tests {
                                     p[x.0 as usize].clone()
                                 }
                             })
+                            .unwrap()
                         };
                         let want = fixed(Ratio::one()) - fixed(Ratio::zero());
                         let got = all.get(&e).cloned().unwrap_or_else(Ratio::zero);
@@ -604,9 +634,11 @@ mod tests {
                     let root = b.from_gate(&c, mode, g).unwrap();
                     let candidates = random_candidates(&mut rng, n_events);
                     let position = |e: EventId| candidates.iter().position(|&x| x == e);
-                    let mut all = b.minimal_false_sets(root, n_events, &position);
+                    let mut all = b.minimal_false_sets(root, n_events, &position).unwrap();
                     all.sort_by(|x, y| x.len().cmp(&y.len()).then_with(|| x.cmp(y)));
-                    let got = b.first_false_set(root, &position, candidates.len());
+                    let got = b
+                        .first_false_set(root, &position, candidates.len())
+                        .unwrap();
                     assert_eq!(got, all.into_iter().next(), "seed {seed}, {g:?}, {mode:?}");
                     compared += 1;
                 }
@@ -616,15 +648,34 @@ mod tests {
     }
 
     #[test]
+    fn every_walk_over_the_diagram_gives_up_when_told() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+        let mut b = Bdd::new(1000);
+        let vs: Vec<Ref> = (0..3).map(|i| var(&mut b, i)).collect();
+        let f = b.at_least(2, &vs).unwrap();
+        let b = b.with_stop(Stop::new(None, Arc::new(AtomicBool::new(true))));
+        let half = |_| ratio(1, 2);
+        let position = |e: EventId| Some(e.0 as usize);
+        assert_eq!(b.probability(f, &half), Err(Stopped));
+        assert_eq!(b.importances(f, &half), Err(Stopped));
+        assert_eq!(b.first_false_set(f, &position, 3), Err(Stopped));
+        assert_eq!(b.minimal_false_sets(f, 3, &position), Err(Stopped));
+    }
+
+    #[test]
     fn two_of_three_probability_is_exact() {
         let mut b = Bdd::new(1000);
         let vs: Vec<Ref> = (0..3).map(|i| var(&mut b, i)).collect();
         let f = b.at_least(2, &vs).unwrap();
         let half = ratio(1, 2);
-        assert_eq!(b.probability(f, &|_| half.clone()), ratio(1, 2));
+        assert_eq!(b.probability(f, &|_| half.clone()).unwrap(), ratio(1, 2));
         let nine_tenths = ratio(9, 10);
         // 3 * 0.81 * 0.1 + 0.729 = 0.972
-        assert_eq!(b.probability(f, &|_| nine_tenths.clone()), ratio(972, 1000));
+        assert_eq!(
+            b.probability(f, &|_| nine_tenths.clone()).unwrap(),
+            ratio(972, 1000)
+        );
     }
 
     #[test]
@@ -730,7 +781,7 @@ mod tests {
                                 })
                                 .count();
                         }
-                        let mut got = b.minimal_false_sets(root, k, &position);
+                        let mut got = b.minimal_false_sets(root, k, &position).unwrap();
                         got.sort_by(|x, y| x.len().cmp(&y.len()).then_with(|| x.cmp(y)));
                         let ctx = format!("seed {seed} gate {g:?} {mode:?} k {k} {candidates:?}");
                         assert_eq!(got, want, "{ctx}");

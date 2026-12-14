@@ -578,7 +578,7 @@ impl<'m> Analysis<'m> {
     fn function(&self, node: Node, mode: Mode) -> Result<(Bdd, Ref), NotDecided> {
         self.stop.check()?;
         let circuit = &self.circuit;
-        let mut bdd = Bdd::new(self.bounds.bdd_nodes);
+        let mut bdd = Bdd::new(self.bounds.bdd_nodes).with_stop(self.stop.clone());
         let root = bdd.from_gate(circuit, mode, circuit.root(node))?;
         Ok((bdd, root))
     }
@@ -599,7 +599,7 @@ impl<'m> Analysis<'m> {
             self.p_up(circuit.event_node(e))
                 .expect("figures were checked above")
         };
-        Ok(bdd.probability(root, &p))
+        Ok(bdd.probability(root, &p)?)
     }
 
     /// The switchover downtime: for each failover role the service reaches, how often a failure
@@ -712,7 +712,7 @@ impl<'m> Analysis<'m> {
                 if before == after {
                     continue;
                 }
-                let flips = bdd.probability(before, &p) - bdd.probability(after, &p);
+                let flips = bdd.probability(before, &p)? - bdd.probability(after, &p)?;
                 let frequency =
                     (self.model.basic_figures(b).mtbf_hours).map(|mtbf| p(e) / mtbf * flips);
                 rows.push((role, b, switchover.clone(), frequency));
@@ -866,7 +866,7 @@ impl<'m> Analysis<'m> {
                 .expect("figures were checked above")
         };
         let mut structure = Ratio::zero();
-        let importances = bdd.importances(root, &p);
+        let importances = bdd.importances(root, &p)?;
         for &e in &support {
             self.stop.check()?;
             let importance = importances.get(&e).cloned().unwrap_or_else(Ratio::zero);
@@ -887,7 +887,7 @@ impl<'m> Analysis<'m> {
             switchover += frequency;
         }
         Ok(OutageFigures {
-            availability: bdd.probability(root, &p),
+            availability: bdd.probability(root, &p)?,
             structure,
             switchover,
             switchover_term,
@@ -934,7 +934,7 @@ impl<'m> Analysis<'m> {
             .enumerate()
             .map(|(i, &b)| (c.event_of(b).expect("support events exist"), i))
             .collect();
-        let mut cuts = bdd.minimal_false_sets(root, max_size, &|e| position.get(&e).copied());
+        let mut cuts = bdd.minimal_false_sets(root, max_size, &|e| position.get(&e).copied())?;
         cuts.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
         Ok(cuts
             .into_iter()
@@ -963,7 +963,7 @@ impl<'m> Analysis<'m> {
             .enumerate()
             .map(|(i, &b)| (c.event_of(b).expect("support events exist"), i))
             .collect();
-        let first = bdd.first_false_set(root, &|e| position.get(&e).copied(), candidates.len());
+        let first = bdd.first_false_set(root, &|e| position.get(&e).copied(), candidates.len())?;
         Ok(first.map(|set| set.into_iter().map(|i| candidates[i]).collect()))
     }
 
@@ -1033,7 +1033,15 @@ impl<'m> Analysis<'m> {
             }
         }
         let absorbed = self.absorbed(Node::Service(s), Mode::Core);
-        let importances = bdd.importances(root, &p);
+        let importances = match bdd.importances(root, &p) {
+            Ok(all) => all,
+            Err(stopped) => {
+                return ImportanceReport {
+                    availability: Err(stopped.into()),
+                    rows: Vec::new(),
+                }
+            }
+        };
         let mut rows: Vec<ImportanceRow> = Vec::new();
         let mut seen: BTreeSet<Basic> = BTreeSet::new();
         for e in c.support(c.root(Node::Service(s)), Mode::Core) {
