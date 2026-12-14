@@ -78,11 +78,19 @@ pub(crate) fn random_circuit(seed: u64) -> (Circuit, usize) {
                     .iter()
                     .position(soft)
                     .unwrap_or_else(|| rng.between(0, members.len() - 1));
+                // Sometimes several serving members, or every member (docs/transitions.md).
+                let serving = match rng.between(0, 2) {
+                    0 => vec![primary],
+                    1 => (0..members.len()).collect(),
+                    _ => (0..members.len())
+                        .filter(|&i| i == primary || rng.between(0, 1) == 0)
+                        .collect(),
+                };
                 Gate::Failover {
                     role: RoleId(0),
                     k: rng.between(1, members.len()) as u32,
                     spare: rng.between(0, 2) as u32,
-                    primary,
+                    serving,
                     members,
                     untimed: rng.between(0, 1) == 0,
                 }

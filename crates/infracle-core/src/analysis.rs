@@ -632,30 +632,36 @@ impl<'m> Analysis<'m> {
     }
 
     /// The switchovers of the service before they cost: per (role, event), the role's
-    /// `switchover` and how often the event's failure stops the primary, leaves the service
-    /// up once the standby serves, and stops it while the role switches, `None` when the event
-    /// has no `mtbf`. An event is listed when some state of the others has such a step. The
-    /// frequency is the rate of those steps of the state chain,
-    /// `w_e * (P[prim(e up) ∧ svc(e down) ∧ ¬off(e down)] - P[prim(e down) ∧ svc(e down) ∧ ¬off(e down)])`
-    /// with `w_e = p_e / mtbf_e`, the others up with probability `p`, and `off` the service
-    /// with the role's gate down; monotonicity makes the difference the probability that `e`
-    /// alone flips the primary while the service stays up after the switchover and not during
-    /// it. A switchover another branch rides out costs nothing (audit P1).
+    /// `switchover` and how often the event's failure stops a serving member that was up,
+    /// leaves the service up once a spare or the other members serve, and stops it while the
+    /// role switches, `None` when the event has no `mtbf`. An event is listed when some state
+    /// of the others has such a step. The frequency is the rate of those steps of the state
+    /// chain, `w_e * P[∨_m (m(e up) ∧ ¬m(e down)) ∧ svc(e down) ∧ ¬off(e down)]` over the
+    /// serving members `m` (docs/transitions.md), with `w_e = p_e / mtbf_e`, the others up with
+    /// probability `p`, and `off` the service with the role's gate down. One step that stops
+    /// two serving members of a role counts once for it. A switchover another branch rides
+    /// out costs nothing (audit P1).
     fn failover_rows(&self, s: ServiceId, p: Prob) -> Result<Vec<FailoverRow>, NotDecided> {
         let c = &self.circuit;
         let root = c.root(Node::Service(s));
-        let found: Vec<(RoleId, GateId, GateId, Ratio)> = c
+        let found: Vec<(RoleId, GateId, Vec<GateId>, Ratio)> = c
             .reach(root, Mode::Core)
             .into_iter()
             .filter_map(|g| match c.gate(g) {
                 Gate::Failover {
                     role,
                     members,
-                    primary,
+                    serving,
                     untimed: false,
                     ..
-                } => (self.model.role(*role).switchover_hours.clone())
-                    .map(|switchover| (*role, g, members[*primary], switchover)),
+                } => (self.model.role(*role).switchover_hours.clone()).map(|switchover| {
+                    (
+                        *role,
+                        g,
+                        serving.iter().map(|&i| members[i]).collect(),
+                        switchover,
+                    )
+                }),
                 _ => None,
             })
             .collect();
@@ -671,12 +677,14 @@ impl<'m> Analysis<'m> {
                 .collect()
         };
         let events = |g: GateId| c.support(g, Mode::Core).len();
-        let mut roles: Vec<(RoleId, GateId, GateId, Ratio)> = Vec::new();
-        for &(role, gate, prim, ref switchover) in &found {
-            match roles.iter_mut().find(|(r, ..)| *r == role) {
-                Some(kept) if events(prim) > events(kept.2) => (kept.1, kept.2) = (gate, prim),
+        let mut roles: Vec<(RoleId, GateId, Vec<GateId>, Ratio)> = Vec::new();
+        for (role, gate, serving, switchover) in &found {
+            match roles.iter_mut().find(|(r, ..)| r == role) {
+                Some(kept) if events(*gate) > events(kept.1) => {
+                    (kept.1, kept.2) = (*gate, serving.clone())
+                }
                 Some(_) => {}
-                None => roles.push((role, gate, prim, switchover.clone())),
+                None => roles.push((*role, *gate, serving.clone(), switchover.clone())),
             }
         }
         if roles.is_empty() {
@@ -694,25 +702,40 @@ impl<'m> Analysis<'m> {
         let p = |e: EventId| p(c.event_node(e)).expect("figures were checked above");
         let (mut bdd, svc) = self.function(Node::Service(s), Mode::Core)?;
         let mut rows = Vec::new();
-        for (role, _, prim_gate, switchover) in roles {
-            let prim = bdd.from_gate(c, Mode::Core, prim_gate)?;
+        for (role, _, serving_gates, switchover) in roles {
+            let serving = serving_gates
+                .iter()
+                .map(|&g| bdd.from_gate(c, Mode::Core, g))
+                .collect::<Result<Vec<_>, _>>()?;
             let off =
                 bdd.from_gate_without(c, Mode::Core, c.root(Node::Service(s)), &timed(role))?;
-            for b in self.sorted_by_name(c, &c.support(prim_gate, Mode::Core)) {
+            let mut support: Vec<EventId> = serving_gates
+                .iter()
+                .flat_map(|&g| c.support(g, Mode::Core))
+                .collect();
+            support.sort();
+            support.dedup();
+            for b in self.sorted_by_name(c, &support) {
                 self.stop.check()?;
                 let e = c.event_of(b).expect("support events exist");
                 let svc_down = bdd.restrict(svc, e, false)?;
                 let off_down = bdd.restrict(off, e, false)?;
                 let stops = bdd.not(off_down)?;
                 let svc_down = bdd.and(svc_down, stops)?;
-                let prim_up = bdd.restrict(prim, e, true)?;
-                let prim_down = bdd.restrict(prim, e, false)?;
-                let before = bdd.and(prim_up, svc_down)?;
-                let after = bdd.and(prim_down, svc_down)?;
-                if before == after {
+                // Failing `e` stops some serving member that was up.
+                let mut stopped = crate::bdd::FALSE;
+                for &m in &serving {
+                    let up = bdd.restrict(m, e, true)?;
+                    let down = bdd.restrict(m, e, false)?;
+                    let not_down = bdd.not(down)?;
+                    let flips = bdd.and(up, not_down)?;
+                    stopped = bdd.or(stopped, flips)?;
+                }
+                let step = bdd.and(stopped, svc_down)?;
+                if step == crate::bdd::FALSE {
                     continue;
                 }
-                let flips = bdd.probability(before, &p)? - bdd.probability(after, &p)?;
+                let flips = bdd.probability(step, &p)?;
                 let frequency =
                     (self.model.basic_figures(b).mtbf_hours).map(|mtbf| p(e) / mtbf * flips);
                 rows.push((role, b, switchover.clone(), frequency));

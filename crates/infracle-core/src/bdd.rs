@@ -253,21 +253,21 @@ impl Bdd {
                 k,
                 spare,
                 members,
-                primary,
+                serving,
                 ..
             } => {
-                let count = self.build_at_least(c, mode, mode.need(*k, *spare), members, memo)?;
-                match mode {
-                    Mode::Core => count,
-                    // A primary that serves degraded keeps the role from `Full` (audit H1).
-                    Mode::Full => {
-                        let full = self.build(c, Mode::Full, members[*primary], memo)?;
-                        let core = self.build(c, Mode::Core, members[*primary], memo)?;
+                let mut acc = self.build_at_least(c, mode, mode.need(*k, *spare), members, memo)?;
+                // A serving member that serves degraded keeps the role from `Full` (audit H1).
+                if mode == Mode::Full {
+                    for &i in serving {
+                        let full = self.build(c, Mode::Full, members[i], memo)?;
+                        let core = self.build(c, Mode::Core, members[i], memo)?;
                         let stopped = self.not(core)?;
                         let serves_fully = self.or(full, stopped)?;
-                        self.and(count, serves_fully)?
+                        acc = self.and(acc, serves_fully)?;
                     }
                 }
+                acc
             }
         };
         memo.insert((mode, g), r);

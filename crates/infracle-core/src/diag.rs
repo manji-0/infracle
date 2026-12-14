@@ -46,6 +46,12 @@ pub enum Code {
     SpreadUnplaced,
     PrimaryMissing,
     PrimaryAmbiguous,
+    /// A role with `switchover` and no `mode` marks some members `primary`, but not as many as
+    /// it `needs` (docs/transitions.md).
+    PrimaryCountNotNeeds,
+    /// A role that is a route hop has a member off the route's network, or members on
+    /// different networks (docs/transitions.md).
+    RoleHopUnattached,
     SwitchoverMissing,
     BackupIntervalMissing,
     DetectionMissing,

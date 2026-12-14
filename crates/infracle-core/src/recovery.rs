@@ -243,8 +243,8 @@ impl<'a> Solver<'a> {
             }
             Node::Role(r) => {
                 let role = m.role(r);
-                candidates.push(if role.failover {
-                    self.failover(r)
+                candidates.push(if role.switching() {
+                    self.switching(r)
                 } else {
                     // A unit is back when its last member is (docs/replicas.md). While a
                     // consensus role's majority kept the data, a member back empty does not
@@ -444,31 +444,66 @@ impl<'a> Solver<'a> {
         (self.repair)(b)
     }
 
-    /// The earlier of the primary and a promoted standby. A standby takes writes `switchover`
-    /// after it is up. Of equal candidates the shorter path wins, then the first.
-    fn failover(&mut self, r: RoleId) -> Entry {
+    /// A role that switches (docs/transitions.md). With primaries, the `needs`-th earliest of
+    /// the primaries and the spares, a spare taking a slot `switchover` after it is up: for a
+    /// failover role, the earlier of the primary and a promoted standby. With every member
+    /// serving, the `needs`-th earliest member, and a member down at 0 holds its share until it
+    /// is back or until the load moves, `switchover` after that member. Of equal candidates
+    /// the shorter path wins, then the first.
+    fn switching(&mut self, r: RoleId) -> Entry {
         let role = self.model.role(r);
         let switchover = role
             .switchover_hours
             .clone()
-            .expect("a checked failover role has a switchover");
-        let primary = role.primaries[0];
+            .expect("a role that switches has a switchover");
+        let k = role.needs as usize;
         let serves = self.can_serve(r);
-        let mut best = if serves(primary) {
-            self.input(Node::Component(primary))
-        } else {
-            (Time::Never, Cause::Nothing, 0)
-        };
-        for &c in role.members.iter().filter(|&&c| c != primary && serves(c)) {
-            let (up, _, below) = self.solve(Node::Component(c));
-            // A standby that never failed ends the path at the role; a repaired one continues.
+        let by_time = |a: &Entry, b: &Entry| a.0.cmp(&b.0).then(a.2.cmp(&b.2));
+        let never = (Time::Never, Cause::Nothing, 0);
+        // A spare that never failed ends the path at the role; a repaired one continues.
+        let takes_over = |solver: &mut Self, c: ComponentId, after: &Time| {
+            let (up, _, below) = solver.solve(Node::Component(c));
             let depth = if up.is_zero() { 0 } else { below + 1 };
-            let candidate = (up.plus(&switchover), Cause::Standby(c), depth);
-            if candidate.0 < best.0 || (candidate.0 == best.0 && candidate.2 < best.2) {
-                best = candidate;
+            (after.max(&up).plus(&switchover), Cause::Standby(c), depth)
+        };
+        if !role.primaries.is_empty() {
+            let mut slots: Vec<Entry> = Vec::new();
+            for &p in role.primaries.iter().filter(|&&p| serves(p)) {
+                slots.push(self.input(Node::Component(p)));
             }
+            for &c in role
+                .members
+                .iter()
+                .filter(|&&c| !role.primaries.contains(&c) && serves(c))
+            {
+                slots.push(takes_over(self, c, &Time::zero()));
+            }
+            slots.sort_by(by_time);
+            return slots.into_iter().nth(k - 1).unwrap_or(never);
         }
-        best
+        let mut members: Vec<(ComponentId, Entry)> = role
+            .members
+            .iter()
+            .filter(|&&c| serves(c))
+            .map(|&c| (c, self.input(Node::Component(c))))
+            .collect();
+        members.sort_by(|a, b| by_time(&a.1, &b.1));
+        let Some((kth, at)) = members.get(k - 1).cloned() else {
+            return never;
+        };
+        let mut candidates = vec![at.clone()];
+        for (c, entry) in &members {
+            if entry.0.is_zero() || *c == kth {
+                continue;
+            }
+            let moved = takes_over(self, kth, &at.0);
+            candidates.push(if entry.0 <= moved.0 {
+                entry.clone()
+            } else {
+                moved
+            });
+        }
+        largest(candidates)
     }
 
     /// Which members of failover role `r` have its data once they are up (docs/rto.md). While
@@ -483,11 +518,12 @@ impl<'a> Solver<'a> {
             .replication
             .as_ref()
             .is_some_and(|c| c.mode == Replication::None);
-        let primary = role.primaries[0];
+        let primary = role.primaries.first().copied();
         let partial = role.replication.is_some() && !self.lost.contains(&r);
         move |c| {
             !partial
-                || (destroyed.is_none_or(|d| !d.contains(&c)) && (!only_primary || c == primary))
+                || (destroyed.is_none_or(|d| !d.contains(&c))
+                    && (!only_primary || Some(c) == primary))
         }
     }
 

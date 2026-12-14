@@ -56,8 +56,12 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
     for n in &model.networks {
         for r in &n.routes {
             for h in &r.hops {
-                if let Hop::Component(c) = h.hop {
-                    used.insert(c);
+                match h.hop {
+                    Hop::Component(c) => {
+                        used.insert(c);
+                    }
+                    Hop::Role(role) => used.extend(model.role(role).members.iter().copied()),
+                    Hop::Link(_) => {}
                 }
             }
         }
@@ -138,11 +142,18 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
                 RouteKey::Default => "default".to_string(),
                 RouteKey::Network(d) => model.network(d).name.clone(),
             };
+            // A role hop is an edge to each member: whichever serves carries the packet.
             for h in &r.hops {
-                let Hop::Component(c) = h.hop else { continue };
-                match by_hop.iter_mut().find(|(hop, _)| *hop == c) {
-                    Some((_, keys)) => keys.push(key.clone()),
-                    None => by_hop.push((c, vec![key.clone()])),
+                let members = match h.hop {
+                    Hop::Component(c) => vec![c],
+                    Hop::Role(role) => model.role(role).members.clone(),
+                    Hop::Link(_) => continue,
+                };
+                for c in members {
+                    match by_hop.iter_mut().find(|(hop, _)| *hop == c) {
+                        Some((_, keys)) => keys.push(key.clone()),
+                        None => by_hop.push((c, vec![key.clone()])),
+                    }
                 }
             }
         }

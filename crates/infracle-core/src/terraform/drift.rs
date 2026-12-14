@@ -838,6 +838,7 @@ impl ModelView<'_> {
             let hops = r.hops.iter().filter_map(|h| match h.hop {
                 Hop::Component(c) => self.address_of_component(c),
                 Hop::Link(l) => self.address_of_link(l),
+                Hop::Role(_) => None,
             });
             routes.entry(key).or_default().proven.extend(hops);
         }

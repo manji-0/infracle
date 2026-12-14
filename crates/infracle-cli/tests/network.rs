@@ -1419,3 +1419,69 @@ const F: Flow = {{ label: \"f\", from: Sub, to: Far }}
         );
     }
 }
+
+// ---- a role as a hop (docs/transitions.md#e3-a-role-as-a-hop) ----------------------------------
+
+const FW_PAIR: &str = r#"const R: Region = { label: "r", estimate: 99.99 }
+const In: Network = { label: "inside", in: R, routes: { default: FwPair } }
+const Out: Network = { label: "outside", in: R }
+const FwPair: Role = { label: "active/standby firewall pair", needs: 1, mode: "failover", switchover: 2m }
+const FwA: Component = { label: "fw a", mtbf: 1000h, mttr: 4h, in: R, attaches: [In, Out], fulfils: primary(FwPair) }
+const FwB: Component = { label: "fw b", mtbf: 1000h, mttr: 4h, in: R, attaches: [In, Out], fulfils: [FwPair] }
+const F: Flow = { label: "f", from: In, to: Out }
+const S: Service = { label: "s", slo: 99.9, window: 30d, requires: [F] }
+"#;
+
+/// The audit's E3: a firewall pair that switches in 2 minutes could not be a hop (`WrongKind`),
+/// and a list of the two firewalls has no switchover. Named as a hop, the role carries the
+/// flow, and the flow's figures are the role's: the same availability and switchover term as
+/// a service that requires the role directly.
+#[test]
+fn a_role_hop_carries_the_flow_with_its_switchover() {
+    assert_eq!(path_lines(FW_PAIR, "F"), ["In -> FwPair -> Out"]);
+    let direct = FW_PAIR
+        .replace("requires: [F]", "requires: [FwPair]")
+        .replace("routes: { default: FwPair } ", "")
+        .replace("const F: Flow = { label: \"f\", from: In, to: Out }\n", "");
+    let figures = |text: &str| {
+        let (_dir, path) = fixture(text);
+        let run = infracle(&["avail", &path]);
+        assert_eq!(run.code, 0, "{}", run.stdout);
+        run.stdout
+            .lines()
+            .filter(|l| l.contains("availability (exact)") || l.contains("switchover term"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let through_hop = figures(FW_PAIR);
+    assert_eq!(
+        through_hop,
+        [
+            "  availability (exact):    99.98841%",
+            "  switchover term:         0.00331%"
+        ]
+    );
+    assert_eq!(through_hop, figures(&direct));
+    // The list of the two firewalls is the same structure with no switchover.
+    let list = FW_PAIR.replace("default: FwPair", "default: [FwA, FwB]");
+    assert_eq!(
+        figures(&list),
+        [
+            "  availability (exact):    99.98841%",
+            "  switchover term:         0.00000%"
+        ]
+    );
+}
+
+/// Every member of a role hop must be on the same networks, so that whichever serves, the
+/// packet comes out in the same places.
+#[test]
+fn a_role_hop_with_members_on_other_networks_is_an_error() {
+    let text = FW_PAIR.replace(
+        "attaches: [In, Out], fulfils: [FwPair]",
+        "attaches: [In], fulfils: [FwPair]",
+    );
+    let errs = errors(&text);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].0, Code::RoleHopUnattached);
+}

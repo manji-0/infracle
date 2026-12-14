@@ -316,6 +316,24 @@ pub struct Role {
     pub terraform: Option<TerraformRef>,
 }
 
+impl Role {
+    /// Whether losing a serving member costs `switchover`: a failover role, or a role with
+    /// `switchover` and more than one member (docs/transitions.md).
+    pub fn switching(&self) -> bool {
+        self.failover || (self.switchover_hours.is_some() && self.members.len() > 1)
+    }
+
+    /// The members that serve: the primaries, or every member when none is marked. The others
+    /// are spares (docs/transitions.md).
+    pub fn serving(&self) -> &[ComponentId] {
+        if self.primaries.is_empty() {
+            &self.members
+        } else {
+            &self.primaries
+        }
+    }
+}
+
 /// Why a role's configuration falls outside what its `sla` measures.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SlaShortfall {
@@ -375,11 +393,13 @@ impl Scenario {
     }
 }
 
-/// A part of the network a packet crosses: a component, or a link.
+/// A part of the network a packet crosses: a component, a link, or a role whose members
+/// each carry it, such as an active/standby firewall pair (docs/transitions.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hop {
     Component(ComponentId),
     Link(LinkId),
+    Role(RoleId),
 }
 
 impl Hop {
@@ -387,6 +407,7 @@ impl Hop {
         match self {
             Hop::Component(c) => Node::Component(c),
             Hop::Link(l) => Node::Link(l),
+            Hop::Role(r) => Node::Role(r),
         }
     }
 }

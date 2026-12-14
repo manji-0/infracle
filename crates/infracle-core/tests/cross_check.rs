@@ -43,6 +43,9 @@ impl Rng {
 struct RoleDraw {
     /// `Some(fencing)` for a failover role. Its first member is the primary.
     fencing: Option<&'static str>,
+    /// For a k-of-n role with `switchover`, its first `primaries` members are marked `primary`
+    /// (0: every member serves, docs/transitions.md).
+    primaries: usize,
     needs: usize,
     members: Vec<usize>,
     requires: Option<Need>,
@@ -80,7 +83,8 @@ fn component_clauses(c: usize, roles: &[RoleDraw], requires: Option<Need>) -> St
         .enumerate()
         .filter(|(_, role)| role.members.contains(&c))
         .map(|(r, role)| {
-            let primary = role.fencing.is_some() && role.members[0] == c;
+            let primary = (role.fencing.is_some() && role.members[0] == c)
+                || role.members[..role.primaries].contains(&c);
             if primary {
                 format!("primary(R{r})")
             } else {
@@ -165,6 +169,7 @@ fn random_model(seed: u64) -> String {
         });
         roles.push(RoleDraw {
             fencing,
+            primaries: 0,
             needs,
             members,
             requires,
@@ -371,6 +376,8 @@ fn random_timed_model(seed: u64) -> String {
     let mut data = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x1357_9BDF);
     let mut corr = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) ^ 0x2468_ACE0);
     let mut ring = Rng(seed.wrapping_mul(0xA076_1D64_78BD_642F) ^ 0x0F1E_2D3C);
+    // Some k-of-n roles switch, from a stream of their own (docs/transitions.md).
+    let mut takeover = Rng(seed.wrapping_mul(0x8CB9_2BA7_2F3D_8DD7) ^ 0x7A6B_5C4D);
     // Most soft dependencies get a grace, from a stream of their own.
     let mut delay = Rng(seed.wrapping_mul(0xE703_7ED1_A0B4_28DB) ^ 0x3C2D_1E0F);
     let mut grace = move || {
@@ -420,6 +427,7 @@ fn random_timed_model(seed: u64) -> String {
                 members.push(c);
             }
         }
+        let mut primaries = 0;
         let (fencing, needs) = if rng.chance(50) {
             let sw = SWITCHOVERS[rng.between(0, SWITCHOVERS.len() - 1)];
             let replication = if data.chance(60) {
@@ -443,6 +451,12 @@ fn random_timed_model(seed: u64) -> String {
             if needs == size / 2 + 1 && data.chance(50) {
                 replicated.push(r);
                 failover_text.push(r#", mode: "consensus", replication: "sync""#.to_string());
+            } else if takeover.chance(40) {
+                let sw = SWITCHOVERS[takeover.between(0, SWITCHOVERS.len() - 1)];
+                if takeover.chance(50) {
+                    primaries = needs;
+                }
+                failover_text.push(format!(", switchover: {sw}"));
             } else {
                 failover_text.push(String::new());
             }
@@ -461,6 +475,7 @@ fn random_timed_model(seed: u64) -> String {
         });
         roles.push(RoleDraw {
             fencing,
+            primaries,
             needs,
             members,
             requires,
@@ -822,6 +837,28 @@ impl Simulation<'_> {
                         || role.members.iter().filter(|&&c| c != primary).any(|&c| {
                             self.up(Node::Component(c), &before) && self.holds(r, c, &before)
                         })
+                } else if role.switching() {
+                    // docs/transitions.md: a spare takes a slot `switchover` after it is up;
+                    // with every member serving, the share of a member down at 0 moves
+                    // `switchover` after enough members are up.
+                    let before = t - role.switchover_hours.clone().unwrap();
+                    let up = |c: ComponentId, at: &Ratio| self.up(Node::Component(c), at);
+                    let needs = role.needs as usize;
+                    if role.primaries.is_empty() {
+                        let live = |at: &Ratio| role.members.iter().filter(|&&c| up(c, at)).count();
+                        live(t) >= needs
+                            && role.members.iter().all(|&c| {
+                                up(c, &Ratio::zero()) || up(c, t) || live(&before) >= needs
+                            })
+                    } else {
+                        let held = role.primaries.iter().filter(|&&p| up(p, t)).count();
+                        let taken = role
+                            .members
+                            .iter()
+                            .filter(|&&c| !role.primaries.contains(&c) && up(c, &before))
+                            .count();
+                        held + taken >= needs
+                    }
                 } else if let Some(replicas) = &role.replicas {
                     // Count what failed: members, or the domains of the level that hold one.
                     let count = |of: &mut dyn Iterator<Item = &ComponentId>| match &replicas.spread

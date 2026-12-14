@@ -770,6 +770,7 @@ pub fn paths(model: &Model, out: &mut String) {
                 let via = match step {
                     Step::Hop(Hop::Component(c)) => model.component(*c).name.clone(),
                     Step::Hop(Hop::Link(l)) => model.link(*l).name.clone(),
+                    Step::Hop(Hop::Role(r)) => model.role(*r).name.clone(),
                     Step::Local(p) => format!("local({})", model.network(*p).name),
                 };
                 write!(line, " -> {via} -> {}", model.network(*next).name).unwrap();

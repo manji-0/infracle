@@ -77,7 +77,7 @@ class Data:
         self.lost = {}
         for r, v in m.d.items():
             if v["kind"] == "role" and "replication" in v:
-                holders = [m.primary.get(r, m.members[r][0])] if v["replication"] == "none" else m.members[r]
+                holders = (m.primaries.get(r) or m.members[r][:1]) if v["replication"] == "none" else m.members[r]
                 if all(h in self.destroyed for h in holders):
                     self.lost[r] = [b for b in m.backups.get(r, []) if b not in self.destroyed]
         for r in corrupts:
@@ -109,7 +109,7 @@ class Data:
         if not partial:
             return True
         if v["replication"] == "none":
-            return c == m.primary.get(r, m.members[r][0])
+            return c in (m.primaries.get(r) or m.members[r][:1])
         return c not in self.destroyed
 
     def roles_of(self, m, c):
@@ -168,11 +168,21 @@ def earliest(m, n, failed, rep, memo, x):
                 inputs.append(min([max(bare, sub(b)) + x.rest(b) for b in x.lost[role]] + [INF]))
         r = max(inputs)
     elif k == "role":
-        if v.get("mode") == "failover":
-            p = m.primary[n]
+        if m.switching(n):
+            # docs/transitions.md: the primaries hold the slots, a spare takes one switchover
+            # after it is up; with no primary every member serves, and the load of a member
+            # that is down moves onto the others switchover after enough are up
             sw = switch(m, n)
-            base = min([sub(p) if x.serves(m, n, p) else INF]
-                       + [sub(c) + sw for c in m.members[n] if c != p and x.serves(m, n, c)])
+            need = int(v.get("needs", 1))
+            prims = m.primaries.get(n, [])
+            if prims:
+                ts = sorted([sub(p) for p in prims if x.serves(m, n, p)]
+                            + [sub(c) + sw for c in m.members[n] if c not in prims and x.serves(m, n, c)])
+                base = ts[need - 1] if need <= len(ts) else INF
+            else:
+                ts = sorted(sub(c) for c in m.members[n] if x.serves(m, n, c))
+                tk = ts[need - 1] if need <= len(ts) else INF
+                base = max([tk] + [min(sub(c), tk + sw) for c in m.members[n] if sub(c) > 0])
         else:
             ts = sorted(sub(c) for c in m.members.get(n, []))
             need = int(v.get("needs", 1))
@@ -209,10 +219,17 @@ def up_at(m, n, failed, rep, t, memo, x):
             r = r and all(any(sub(b, t - x.rest(b)) and bare(t - x.rest(b)) for b in x.lost[role])
                           for role in x.roles_of(m, n))
     elif k == "role":
-        if v.get("mode") == "failover":
-            p = m.primary[n]
+        if m.switching(n):
             sw = switch(m, n)
-            r = (sub(p) and x.serves(m, n, p)) or any(sub(c, t - sw) for c in m.members[n] if c != p and x.serves(m, n, c))
+            need = int(v.get("needs", 1))
+            prims = m.primaries.get(n, [])
+            if prims:
+                r = (sum(1 for p in prims if sub(p) and x.serves(m, n, p))
+                     + sum(1 for c in m.members[n] if c not in prims and x.serves(m, n, c) and sub(c, t - sw))) >= need
+            else:
+                def live(at):
+                    return sum(1 for c in m.members[n] if x.serves(m, n, c) and sub(c, at)) >= need
+                r = live(t) and all(sub(c) or live(t - sw) for c in m.members[n] if not sub(c, 0))
         else:
             live = sum(sub(c) for c in m.members.get(n, []))
             r = live >= int(v.get("needs", 1))
@@ -227,7 +244,7 @@ def change_times(m, failed, rep, x):
     """Every time the state can change: a repair time plus any sum of distinct switchovers and
     restores."""
     base = {0} | {rep(e) for e in failed} - {INF}
-    sws = [switch(m, r) for r, v in m.d.items() if v.get("mode") == "failover"]
+    sws = [switch(m, r) for r, v in m.d.items() if v["kind"] == "role" and m.switching(r)]
     sws += [x.rest(b) for r in m.backups for b in m.backups[r] if x.rest(b) != INF]
     sums = {sum(c) for k in range(len(sws) + 1) for c in itertools.combinations(sws, k)}
     return sorted({b + x for b in base for x in sums})

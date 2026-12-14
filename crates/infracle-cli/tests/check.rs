@@ -319,11 +319,14 @@ tolerates(T, 3)
     );
 }
 
-/// The audit's A2: `switchover` and `primary(...)` on a role without `mode: "failover"` were
-/// dropped without a word. Each is now the warning `NotFailover` at the field or the name, and
-/// neither is read: the placement view does not call the member a primary.
+/// The audit's A2 made `switchover` and `primary(...)` on a role without `mode: "failover"`
+/// the warning `NotFailover`. Since P33 (audit E1, E2) a role with `switchover` and two members
+/// switches: the same role reads as the failover role does (docs/transitions.md). What is still
+/// not read stays a warning: `primary` on a role with no `switchover`, and `switchover` on a
+/// role with one member. Marking some members `primary`, but not as many as the role needs,
+/// is `PrimaryCountNotNeeds`.
 #[test]
-fn switchover_and_primary_without_failover_are_warnings() {
+fn switchover_without_failover_switches_and_what_is_not_read_warns() {
     let text = r#"const A: Component = { label: "a", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: primary(Ra) }
 const B: Component = { label: "b", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: Ra }
 const Ra: Role = { label: "ra", needs: 1, switchover: 10m }
@@ -332,9 +335,41 @@ const S: Service = { label: "s", slo: 99.99, requires: [Ra] }
     let (_dir, path) = fixture(text);
     let run = infracle(&["check", &path]);
     assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
+    let plain = infracle(&["avail", &path]);
+    let failover = text.edit(
+        "needs: 1, switchover",
+        "needs: 1, mode: \"failover\", switchover",
+    );
+    let (_dir2, failover_path) = fixture(&failover);
+    let run = infracle(&["check", &failover_path]);
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
+    let with_mode = infracle(&["avail", &failover_path]);
     assert!(
-        has(&run.stdout, 1, 93, "warning", "NotFailover")
-            && has(&run.stdout, 3, 43, "warning", "NotFailover"),
+        plain.stdout.contains("switchover term:         0.01663%"),
+        "{}",
+        plain.stdout
+    );
+    assert_eq!(
+        plain.stdout.replace(&path, "m"),
+        with_mode.stdout.replace(&failover_path, "m")
+    );
+    let diagram = infracle(&["diagram", "--view", "placement", &path]);
+    assert!(diagram.stdout.contains("(primary)"), "{}", diagram.stdout);
+
+    // `primary` with no `switchover`, and `switchover` with one member, are not read.
+    let unread = r#"const A: Component = { label: "a", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: [primary(Ra), Rb] }
+const B: Component = { label: "b", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: Ra }
+const Ra: Role = { label: "ra", needs: 1 }
+const Rb: Role = { label: "rb", needs: 1, switchover: 10m }
+const S: Service = { label: "s", slo: 99.99, requires: [Ra, Rb] }
+"#;
+    let (_dir3, path) = fixture(unread);
+    let run = infracle(&["check", &path]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(
+        has(&run.stdout, 1, 94, "warning", "NotFailover")
+            && has(&run.stdout, 4, 7, "warning", "NotFailover"),
         "{}",
         run.stdout
     );
@@ -344,14 +379,14 @@ const S: Service = { label: "s", slo: 99.99, requires: [Ra] }
         "{}",
         run.stdout
     );
-    let diagram = infracle(&["diagram", "--view", "placement", &path]);
-    assert!(!diagram.stdout.contains("(primary)"), "{}", diagram.stdout);
-    // The same role with `mode: "failover"` is silent.
-    let failover = text.edit(
-        "needs: 1, switchover",
-        "needs: 1, mode: \"failover\", switchover",
-    );
-    let (_dir, path) = fixture(&failover);
+
+    // Two serving members marked where the role needs one.
+    let count = text.edit("fulfils: Ra }", "fulfils: primary(Ra) }");
+    let (_dir4, path) = fixture(&count);
     let run = infracle(&["check", &path]);
-    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
+    assert!(
+        has(&run.stdout, 3, 7, "error", "PrimaryCountNotNeeds"),
+        "{}",
+        run.stdout
+    );
 }

@@ -2,7 +2,7 @@
 
 <!-- derived-from ./audit-2026-12.md#e-and-f-concepts-the-language-lacks-p33 -->
 
-Status: design, not implemented. The points marked **Decision** wait for the user.
+Status: E1, E2 and E3 implemented; F1 next. The user took the recommended answer to every **Decision** (2026-12-15).
 
 ## The problem
 
@@ -21,7 +21,7 @@ The [December 2026 audit](./audit-2026-12.md#e-and-f-concepts-the-language-lacks
 
 - 47 models write `primary(R)` on a role without `mode: "failover"` and get `NotFailover` (`primary` has no effect). Most are generated or copied database roles (`samples/cost/shop.infra`). None of them writes `switchover`, so under this design `primary` stays unread there and the warning stays.
 - 2 models write `switchover` on a role without `mode` and get `NotFailover`: `prototype/audit/2026-12-09/avail/p/swplain.infra` (the repro of this gap) and the single-node ElastiCache case `t5-ec-nofailover`. A role with one member has no takeover, so the second does not change.
-- 1 model writes `mode: "failover"` with `needs` above 1 and gets `FailoverNeedsOne`: the E2 repro.
+- 1 model writes `mode: "failover"` with `needs` above 1 and gets `FailoverNeedsOne`: the E2 repro. It is rewritten as a role without `mode`, below.
 
 The acceptance test includes a run over every model: only models that use the new forms, plus `swplain.infra`, may change.
 
@@ -36,11 +36,11 @@ Which members serve:
 - The members marked `primary(R)` serve and the others are spares. The number of `primary` members must equal `needs` (`PrimaryCountNotNeeds` otherwise). This is E2: `needs: 2` with two `primary` members and one spare.
 - With no `primary` member, every member serves. This is E1: a DNS shift between two active regions, or pods spread over every node.
 
-`mode: "failover"` keeps what it adds today (fencing, `replication`, the split-brain check). `FailoverNeedsOne` goes: a failover role needs `needs` primaries. It still needs a `primary` and a `switchover`.
+`mode: "failover"` keeps what it adds (fencing, `replication`, the split-brain check) and keeps `needs: 1` (`FailoverNeedsOne`). The first draft dropped that rule, but `meetsRpo` and the split-brain explorer read one primary per failover role: several writers with their own standbys are another design. A role without `mode` cannot hold `replication`, so E2 is written there and neither check is touched. `FailoverNeedsOne` now says how to write it.
 
-`NotFailover` narrows: it stays for `primary(R)` on a role with no `switchover` and no `mode: "failover"`, where nothing reads it, and for `switchover` on a role with one member.
+`NotFailover` narrows: it stays for `primary(R)` on a role with no `switchover` and no `mode: "failover"`, where nothing reads it, and for `switchover` on a role with one member (at the role, since the member count is known only there).
 
-**Decision 1 (how spares are marked).** Recommended: `primary` marks the serving members, as above. The alternative is a new `spare(R)` marker on the spares, which leaves the 47 `primary` warnings untouched in meaning but adds a word. With `primary`, the rule "exactly `needs` primaries, or none" is the one new rule.
+**Decision 1 (how spares are marked), taken.** `primary` marks the serving members, as above. The alternative is a new `spare(R)` marker on the spares, which leaves the 47 `primary` warnings untouched in meaning but adds a word. With `primary`, the rule "exactly `needs` primaries, or none" is the one new rule.
 
 ### Up condition
 
@@ -57,14 +57,14 @@ F_sw = Σ_r Σ_e w_e × Pr[ some serving member of r up with e up and down with 
 
 The P1 rule stays: a switchover the service rides out on another branch costs nothing. P3 stays: `switchover: 0s` costs nothing. A transition that takes down two serving members of one role counts once for that role.
 
-**Decision 2 (every member serves, and F2 is missing).** In `real/activeactive.infra` a region failure stops half the users for 150 s. Without shares (F2) the term counts it as a 150 s outage for everyone: pessimistic by the share, where today it counts 0. Recommended: read it so and say so in the output's bounds line. The alternative is to accept `switchover` without `primary` only once F2 exists.
+**Decision 2 (every member serves, and F2 is missing), taken: count it for everyone.** In `real/activeactive.infra` a region failure stops half the users for 150 s. Without shares (F2) the term counts it as a 150 s outage for everyone: pessimistic by the share, where today it counts 0. Recommended: read it so and say so in the output's bounds line. The alternative is to accept `switchover` without `primary` only once F2 exists.
 
 ### `meetsRto`
 
 A failover role's `T` is today `min(T(primary), min(T(standby) + switchover))`. It generalizes as:
 
 - With `primary` members: `T` is the `needs`-th smallest of `{T(p) : p primary} ∪ {T(s) + switchover : s spare}`. With `needs: 1` this is today's formula.
-- With every member serving: `T` is the larger of the `needs`-th smallest member `T` and, for each serving member `m` that failed, `min(T(m), switchover)`. A member back before the shift ends costs only its own return.
+- With every member serving: let `T_k` be the `needs`-th smallest member `T`. `T` is the larger of `T_k` and, for each member `m` down at 0, `min(T(m), T_k + switchover)`: its share moves `switchover` after enough members are up, unless it is back first.
 
 `replication: "none"` keeps its rule (a spare without data is not promoted while the primaries keep their copy).
 
@@ -78,15 +78,16 @@ A failover role's `T` is today `min(T(primary), min(T(standby) + switchover))`. 
 | `soft(X, g)` | A `switchover` at most `g` does not reach the edge, as in [delayed.md](./delayed.md#approximations) |
 | `replicas`, `mode: "consensus"` | `switchover` on them is `InvalidClause` in this stage: a ring re-routes per datum and a consensus store elects a leader, which are different takeovers. A leader election is written on a plain role over the voters |
 | Temporal checks, fencing | Unchanged: `fencing` stays on `mode: "failover"` only |
-| Lean | `Recovery.lean`'s failover constructor takes a list of primaries; `Degraded.lean`'s failover gate already counts `k` |
+| Lean | Not mirrored yet: `Degraded.lean`'s failover gate and `Recovery.lean`'s failover constructor read one primary, and the level oracle draws circuits with one serving member |
 
 ## E3: a role as a hop
 
-A route's next hop (`routes: { default: FwPair }`) can name a role whose members each attach to both networks the hop joins (`RoleHopUnattached` otherwise). The path then goes through the role: the flow requires the role's gate, so its `switchover` enters the flow's figures as in the `12c` repro (0.00331% there).
+A route's next hop (`routes: { default: FwPair }`) can name a role whose members are all on the same networks, and on one at least (`RoleHopUnattached` otherwise). A packet comes out where a member would carry it. The path then goes through the role: the flow requires the role's gate, so its `switchover` enters the flow's figures, the same as a service that requires the role (99.98841% and a term of 0.00331% for the `12c` figures).
 
-- `paths` prints the role as one hop.
-- `compromise` and `reaching` read a role hop as its list of members: an attacker passes through any member.
-- The network diagram draws the role as one hop, as the architecture view folds roles.
+- `paths` prints the role as one hop (`In -> FwPair -> Out`).
+- `compromise` reads reachability between networks (`network::reaching`), which a role hop joins as a member would.
+- The network diagram draws an edge from the network to each member: whichever serves carries the packet. The architecture view prints the role's name in the chain.
+- A component that relays (`forwardsTo`) cannot be a member of a role hop, as it cannot be a hop (`InvalidClause`).
 - A list of components (`[FwA, FwB]`) keeps its meaning: alternatives with no switchover.
 
 ## F1: a dependency needed only to start
@@ -109,11 +110,11 @@ A route's next hop (`routes: { default: FwPair }`) can name a role whose members
 | `avail` term for a component | None. A start that waits needs the component and `X` down together (second order), like the failures during a switchover that the term already leaves out. The bounds line says so |
 | Diagram | A dashed line labeled `start` |
 
-**Decision 3 (name).** Recommended: `start(X)`, one word for both attachment points. The alternative is two words, `start(X)` on components and `switch(X)` on roles.
+**Decision 3 (name), taken.** `start(X)`, one word for both attachment points. The alternative is two words, `start(X)` on components and `switch(X)` on roles.
 
 ## F2 and F3: proposed to move out of P33
 
-**Decision 4.** Recommended: move F2 and F3 to a new stage P36, design first, as N4 and N7 moved to P35.
+**Decision 4, taken.** Move F2 and F3 to a new stage P36, design first, as N4 and N7 moved to P35.
 
 - F2 (shares) changes what availability means: a request-weighted figure next to the all-users one, in `avail`, `survives` and the SLO verdict. It touches every reader, while E1 to F1 each touch one gate.
 - F3 (ordered failures) gives scenarios a time order. `meetsRpo` reads every failure at time 0 today; a stale sync standby (`recovery/c1s.infra`) needs the standby's down time before the primary's loss.

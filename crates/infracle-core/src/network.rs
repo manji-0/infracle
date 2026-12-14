@@ -81,7 +81,8 @@ pub fn choose<'m>(model: &'m Model, at: NetworkId, dest: NetworkId) -> Option<Ch
 }
 
 /// Where a packet that goes through `hop` from network `from` comes out: a component carries
-/// it to every network it is on but `from`, and a link to its other end. A link's end is
+/// it to every network it is on but `from`, a role as its members do (they are on the same
+/// networks, which `check_role_hops` makes sure of), and a link to its other end. A link's end is
 /// `from` or a network `from` is part of; `finish` rejects a route through any other link.
 fn next_networks(model: &Model, hop: Hop, from: NetworkId) -> Vec<NetworkId> {
     match hop {
@@ -92,6 +93,10 @@ fn next_networks(model: &Model, hop: Hop, from: NetworkId) -> Vec<NetworkId> {
             .copied()
             .filter(|&m| m != from)
             .collect(),
+        Hop::Role(r) => match model.role(r).members.first() {
+            Some(&c) => next_networks(model, Hop::Component(c), from),
+            None => Vec::new(),
+        },
         Hop::Link(l) => {
             let Some((a, b)) = model.link(l).between else {
                 return Vec::new();
@@ -450,6 +455,9 @@ fn check_routes(model: &Model, diags: &mut Vec<Diagnostic>) -> bool {
                 }
             }
             for rh in &route.hops {
+                if let Hop::Role(r) = rh.hop {
+                    sound &= role_hop_attached(model, NetworkId(n as u32), r, rh, diags);
+                }
                 let Hop::Link(l) = rh.hop else { continue };
                 let link = model.link(l);
                 let Some((a, b)) = link.between else { continue };
@@ -466,6 +474,40 @@ fn check_routes(model: &Model, diags: &mut Vec<Diagnostic>) -> bool {
                 }
             }
         }
+    }
+    sound
+}
+
+/// A role a route sends through carries packets as each member would: every member is on the
+/// same networks as the others, and on one at least, so whichever serves, the packet comes out
+/// in the same places (docs/transitions.md).
+fn role_hop_attached(
+    model: &Model,
+    net: NetworkId,
+    r: RoleId,
+    rh: &RouteHop,
+    diags: &mut Vec<Diagnostic>,
+) -> bool {
+    let role = model.role(r);
+    let networks = |c: ComponentId| {
+        let mut on: Vec<NetworkId> = model.component(c).attaches.clone();
+        on.sort();
+        on
+    };
+    let first = role.members.first().map(|&c| networks(c));
+    let sound = first.as_ref().is_some_and(|first| {
+        !first.is_empty() && role.members.iter().all(|&c| networks(c) == *first)
+    });
+    if !sound {
+        let net = &model.network(net).name;
+        diags.push(Diagnostic::new(
+            Code::RoleHopUnattached,
+            rh.span,
+            format!(
+                "role `{}` is a hop of a route of `{net}`, so every member must be on the same networks as the others, and on one at least",
+                role.name
+            ),
+        ));
     }
     sound
 }

@@ -225,7 +225,7 @@ impl Resolver {
                 self.err(
                     Code::InvalidClause,
                     v.span,
-                    "a route takes a component or a link, or a list of them, as in `OnPrem: [Dx1, Dx2]`",
+                    "a route takes a component, a role or a link, or a list of them, as in `OnPrem: [Dx1, Dx2]`",
                 );
                 continue;
             };
@@ -233,9 +233,13 @@ impl Resolver {
                 name: name.clone(),
                 span: v.span,
             };
-            let hop = match self.node(&Arg::Ident(ident), &[Root::Component, Root::Link]) {
+            let hop = match self.node(
+                &Arg::Ident(ident),
+                &[Root::Component, Root::Link, Root::Role],
+            ) {
                 Some(Node::Component(c)) => Hop::Component(c),
                 Some(Node::Link(l)) => Hop::Link(l),
+                Some(Node::Role(r)) => Hop::Role(r),
                 _ => {
                     self.network_broken = true;
                     continue;
@@ -408,12 +412,12 @@ impl Resolver {
                     if item.word.is_none() || role.primaries.contains(&c) {
                         continue;
                     }
-                    if role.failover {
+                    if role.failover || role.switchover_hours.is_some() {
                         role.primaries.push(c);
                     } else {
-                        // Not read: only a failover role has a primary.
+                        // Not read: only a role that switches has members that serve.
                         let message = format!(
-                            "`primary` has no effect: role `{}` has no `mode: \"failover\"`",
+                            "`primary` has no effect: role `{}` has no `mode: \"failover\"` and no `switchover`",
                             role.name
                         );
                         self.err(Code::NotFailover, item.name.span, message);

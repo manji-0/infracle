@@ -28,11 +28,11 @@ F = Σ_e I(e) × w_e
 At each failover, the service stops for `switchover`. A switchover is a transition where the service is up, one event's failure stops the primary, and the service does not stop once the standby serves. It costs `switchover` only when the service stops while the role switches: when another branch carries the service meanwhile, as a second site does, it costs nothing (audit P1). Its frequency is counted the same way as structural outages, and is exactly:
 
 ```text
-F_sw = Σ_r Σ_e w_e × Pr[ primary up with e up ∧ primary down with e down ∧ S up with e down
-                           ∧ S down with e down and r switching ]
+F_sw = Σ_r Σ_e w_e × Pr[ some serving member of r up with e up and down with e down
+                           ∧ S up with e down ∧ S down with e down and r switching ]
 ```
 
-`r` is a failover role the service goes through, and `e` is an event of that primary's machine. The probability is over events other than `e`. Besides events that stop the primary alone, events that stop it together with the failure of other events are counted. The switchover time term is `U_sw = Σ_r F_sw,r × switchover_r`. Failures during a switchover are ignored, so this is the only first-order approximation. A role with `switchover: 0s` adds no outage to `F_sw`.
+`r` is a role that switches and that the service goes through: a failover role, whose serving member is its primary, or a role with `switchover` and no `mode`, whose serving members are those marked `primary` or every member ([transitions.md](./transitions.md#e1-and-e2-switchover-on-a-k-of-n-role)). `e` is an event of a serving member's machine. One transition that stops two serving members of one role counts once for it. The probability is over events other than `e`. Besides events that stop the primary alone, events that stop it together with the failure of other events are counted. The switchover time term is `U_sw = Σ_r F_sw,r × switchover_r`. Failures during a switchover are ignored, so this is the only first-order approximation. A role with `switchover: 0s` adds no outage to `F_sw`.
 
 Structural outages count transitions where the service stops, and switchovers count transitions where it does not, so no transition is counted twice. If one transition stops the primaries of two roles, it is counted per role.
 

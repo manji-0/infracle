@@ -354,16 +354,16 @@ impl Resolver {
                         );
                     }
                 }
-                // A warning, not an error: a generated store role loses `mode` when its group
-                // drops to one node, and an `override` that bounds its switchover still
-                // resolves. The value is not read.
+                // On a role without `mode` it is the takeover after a serving member is lost
+                // (docs/transitions.md). A ring re-routes per datum and a consensus store
+                // elects a leader: neither is this takeover.
                 let switchover_hours = match c.get("switchover") {
-                    Some(slot) if !failover => {
+                    Some(slot) if consensus || c.get("replicas").is_some() => {
                         self.err(
-                            Code::NotFailover,
+                            Code::InvalidClause,
                             slot.name_span,
                             format!(
-                                "`switchover` has no effect: role `{name}` has no `mode: \"failover\"`"
+                                "`switchover` does not apply to role `{name}`: a role with `replicas` or `mode: \"consensus\"` has no takeover to time"
                             ),
                         );
                         None

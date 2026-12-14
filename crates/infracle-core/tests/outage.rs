@@ -3,7 +3,7 @@
 //! of the design's prototype.
 
 use infracle_core::circuit::{Circuit, Gate, Mode};
-use infracle_core::ids::{EventId, RoleId, ServiceId};
+use infracle_core::ids::{EventId, GateId, RoleId, ServiceId};
 use infracle_core::model::Node;
 use infracle_core::num::{fixed, percent, Ratio};
 use infracle_core::{
@@ -44,10 +44,13 @@ fn figures(rng: &mut Rng) -> String {
     )
 }
 
-/// A role as drawn: failover with a switchover, or k-of-n, over members given in the order
-/// the generator drew them. `requires` points at a lower role.
+/// A role as drawn: with a switchover (failover, or a role that switches with `primaries`
+/// serving members, 0 for every member, docs/transitions.md), or k-of-n, over members given
+/// in the order the generator drew them. `requires` points at a lower role.
 struct RoleSpec {
     switchover: Option<&'static str>,
+    failover: bool,
+    primaries: usize,
     needs: usize,
     members: Vec<usize>,
     requires: Option<(usize, bool)>,
@@ -86,12 +89,23 @@ fn random_model(seed: u64) -> String {
         } else {
             (None, rng.between(1, size))
         };
+        let (failover, needs, primaries) = match switchover.map(|_| rng.between(0, 2)) {
+            None => (false, needs, 0),
+            Some(0) => (true, 1, 1),
+            Some(1) => {
+                let k = rng.between(1, size - 1);
+                (false, k, k)
+            }
+            Some(_) => (false, rng.between(1, size - 1), 0),
+        };
         for &c in &members {
             lowest[c] = lowest[c].min(r);
         }
         let requires = (r > 0 && rng.chance(35)).then(|| (rng.chance(25), rng.between(0, r - 1)));
         specs.push(RoleSpec {
             switchover,
+            failover,
+            primaries,
             needs,
             members,
             requires: requires.map(|(soft, to)| (to, soft)),
@@ -125,7 +139,7 @@ fn random_model(seed: u64) -> String {
             .enumerate()
             .filter(|(_, spec)| spec.members.contains(&c))
             .map(|(r, spec)| {
-                let primary = spec.switchover.is_some() && spec.members[0] == c;
+                let primary = spec.members[..spec.primaries].contains(&c);
                 if primary {
                     format!("primary(R{r})")
                 } else {
@@ -143,13 +157,12 @@ fn random_model(seed: u64) -> String {
         text += " }\n";
     }
     for (r, spec) in specs.iter().enumerate() {
-        match spec.switchover {
-            Some(sw) => {
-                text += &format!(
-                    "const R{r}: Role = {{ label: \"r\", needs: 1, mode: \"failover\", switchover: {sw}"
-                )
-            }
-            None => text += &format!("const R{r}: Role = {{ label: \"r\", needs: {}", spec.needs),
+        text += &format!("const R{r}: Role = {{ label: \"r\", needs: {}", spec.needs);
+        if spec.failover {
+            text += ", mode: \"failover\"";
+        }
+        if let Some(sw) = spec.switchover {
+            text += &format!(", switchover: {sw}");
         }
         if let Some(d) = spec.requires {
             text += &format!(", requires: [{}]", dep(d));
@@ -187,21 +200,20 @@ struct Steps {
 fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps {
     let root = c.root(Node::Service(s));
     let events = c.support(root, Mode::Core);
-    let primaries: Vec<_> = c
+    let switching: Vec<_> = c
         .reach(root, Mode::Core)
         .into_iter()
         .filter_map(|g| match c.gate(g) {
             Gate::Failover {
                 role,
                 members,
-                primary,
+                serving,
                 untimed: false,
                 ..
-            } => model
-                .role(*role)
-                .switchover_hours
-                .clone()
-                .map(|hours| (*role, members[*primary], hours)),
+            } => model.role(*role).switchover_hours.clone().map(|hours| {
+                let serving: Vec<GateId> = serving.iter().map(|&i| members[i]).collect();
+                (*role, serving, hours)
+            }),
             _ => None,
         })
         .collect();
@@ -253,14 +265,18 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
                 }
                 continue;
             }
-            for (role, prim, hours) in &primaries {
+            for (role, serving, hours) in &switching {
                 // The role is down while it switches: a switchover costs only when that stops
-                // the service (audit P1).
-                let switching = |r: RoleId| (r == *role).then_some(false);
+                // the service (audit P1). One step that stops two serving members is one
+                // switchover.
+                let off = |r: RoleId| (r == *role).then_some(false);
+                let stops_one = serving.iter().any(|&m| {
+                    c.eval(m, Mode::Core, &down_in(mask), None)
+                        && !c.eval(m, Mode::Core, &down_in(after), None)
+                });
                 if !hours.is_zero()
-                    && c.eval(*prim, Mode::Core, &down_in(mask), None)
-                    && !c.eval(*prim, Mode::Core, &down_in(after), None)
-                    && !c.eval(root, Mode::Core, &down_in(after), Some(&switching))
+                    && stops_one
+                    && !c.eval(root, Mode::Core, &down_in(after), Some(&off))
                 {
                     steps.switchovers += &step;
                     steps.switchover_down += &step * hours;

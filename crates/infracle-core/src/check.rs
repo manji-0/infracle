@@ -122,8 +122,8 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                     Code::FailoverNeedsOne,
                     role.span,
                     format!(
-                        "role `{}` has mode failover and needs {}; a failover role needs exactly 1",
-                        role.name, role.needs
+                        "role `{}` has mode failover and needs {}; a failover role needs exactly 1 (for {} serving members and spares, write `switchover` without `mode` and mark {} members `primary`)",
+                        role.name, role.needs, role.needs, role.needs
                     ),
                 ));
             }
@@ -132,6 +132,31 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                     Code::SwitchoverMissing,
                     role.span,
                     format!("role `{}` has mode failover but no `switchover`", role.name),
+                ));
+            }
+        } else if role.switchover_hours.is_some() {
+            // docs/transitions.md: the members marked `primary` serve and the rest are spares,
+            // or every member serves.
+            if role.members.len() <= 1 {
+                out.push(Diagnostic::new(
+                    Code::NotFailover,
+                    role.span,
+                    format!(
+                        "`switchover` has no effect: role `{}` has {} member, so no other member takes over",
+                        role.name,
+                        role.members.len()
+                    ),
+                ));
+            } else if !role.primaries.is_empty() && role.primaries.len() != role.needs as usize {
+                out.push(Diagnostic::new(
+                    Code::PrimaryCountNotNeeds,
+                    role.span,
+                    format!(
+                        "role `{}` needs {} but marks {} members `primary`; mark as many as it needs, or none for every member to serve",
+                        role.name,
+                        role.needs,
+                        role.primaries.len()
+                    ),
                 ));
             }
         }
@@ -155,7 +180,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                 .flat_map(|r| &r.hops)
                 .filter_map(|h| match h.hop {
                     Hop::Component(c) => Some(c),
-                    Hop::Link(_) => None,
+                    Hop::Link(_) | Hop::Role(_) => None,
                 })
         }))
         .chain(model.flows.iter().flat_map(|f| {
@@ -264,10 +289,16 @@ fn relay_hops(model: &Model) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for net in &model.networks {
         for rh in net.routes.iter().flat_map(|r| &r.hops) {
-            let Hop::Component(c) = rh.hop else { continue };
-            let comp = model.component(c);
-            if !comp.forwards_to.is_empty() {
-                out.push(Diagnostic::new(
+            // A role hop carries packets through its members.
+            let members = match rh.hop {
+                Hop::Component(c) => vec![c],
+                Hop::Role(r) => model.role(r).members.clone(),
+                Hop::Link(_) => continue,
+            };
+            for c in members {
+                let comp = model.component(c);
+                if !comp.forwards_to.is_empty() {
+                    out.push(Diagnostic::new(
                     Code::InvalidClause,
                     rh.span,
                     format!(
@@ -275,6 +306,7 @@ fn relay_hops(model: &Model) -> Vec<Diagnostic> {
                         comp.name, net.name
                     ),
                 ));
+                }
             }
         }
     }

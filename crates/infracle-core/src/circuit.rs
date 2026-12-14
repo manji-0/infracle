@@ -88,17 +88,19 @@ pub enum Gate {
     And(Vec<Edge>),
     /// `k` members, or `k + spare` when read in [`Mode::Full`]. `spare` is a capacity margin.
     AtLeast { k: u32, spare: u32, of: Vec<GateId> },
-    /// `AtLeast { k, spare, of: members }` in `Core`. In `Full` the primary must also be fully
-    /// up while it serves: up in `Core` and not in `Full`, it serves degraded and the idle
-    /// standbys do not lift the role (audit H1). `untimed` marks a gate with no switchover to
-    /// count and no [`RoleOverride`]: the copy read at a time past the switchover
-    /// (docs/delayed.md), or what the members of a role under contract require.
+    /// `AtLeast { k, spare, of: members }` in `Core`. `serving` indexes the members that
+    /// serve: a failover role's primary, the `primary` members of a role that switches, or
+    /// every member (docs/transitions.md); the others are spares. In `Full` each serving member
+    /// must also be fully up while it serves: up in `Core` and not in `Full`, it serves
+    /// degraded and the idle spares do not lift the role (audit H1). `untimed` marks a gate with
+    /// no switchover to count and no [`RoleOverride`]: the copy read at a time past the
+    /// switchover (docs/delayed.md), or what the members of a role under contract require.
     Failover {
         role: RoleId,
         k: u32,
         spare: u32,
         members: Vec<GateId>,
-        primary: usize,
+        serving: Vec<usize>,
         untimed: bool,
     },
 }
@@ -226,15 +228,17 @@ impl Circuit {
                 k,
                 spare,
                 members,
-                primary,
+                serving,
                 untimed,
             } => match ov.filter(|_| !untimed).and_then(|f| f(*role)) {
                 Some(up) => up,
                 None => {
                     count(members, memo) >= mode.need(*k, *spare)
                         && (mode == Mode::Core
-                            || self.eval_in(members[*primary], Mode::Full, down, ov, memo)
-                            || !self.eval_in(members[*primary], Mode::Core, down, ov, memo))
+                            || serving.iter().all(|&i| {
+                                self.eval_in(members[i], Mode::Full, down, ov, memo)
+                                    || !self.eval_in(members[i], Mode::Core, down, ov, memo)
+                            }))
                 }
             },
         };
@@ -290,16 +294,20 @@ impl Circuit {
                 meet.min(if e.soft { level.softened() } else { level })
             }),
             Gate::AtLeast { k, spare, of } => capped(*k, *spare, counts(of, memo)),
-            // A primary that serves degraded keeps the role degraded, however many idle
-            // standbys are up (audit H1). Down, it serves nothing, and the count decides.
+            // A serving member that serves degraded keeps the role degraded, however many idle
+            // spares are up (audit H1). Down, it serves nothing, and the count decides.
             Gate::Failover {
                 k,
                 spare,
                 members,
-                primary,
+                serving,
                 ..
             } => match capped(*k, *spare, counts(members, memo)) {
-                Level::Up if self.level_in(members[*primary], down, memo) == Level::Degraded => {
+                Level::Up
+                    if serving
+                        .iter()
+                        .any(|&i| self.level_in(members[i], down, memo) == Level::Degraded) =>
+                {
                     Level::Degraded
                 }
                 level => level,
@@ -594,21 +602,23 @@ impl Builder<'_> {
                             }
                             units.push(self.arena.and(deps));
                         }
-                        // A primary whose requires are degraded keeps serving degraded.
-                        let primary = role.primaries.first().filter(|_| role.failover).map(|p| {
+                        // A serving member whose requires are degraded keeps serving degraded.
+                        let serving = role.switching().then(|| {
                             quorum
                                 .units
                                 .iter()
-                                .position(|unit| unit.contains(p))
-                                .expect("a primary is a member")
+                                .enumerate()
+                                .filter(|(_, unit)| unit.iter().any(|c| role.serving().contains(c)))
+                                .map(|(i, _)| i)
+                                .collect::<Vec<usize>>()
                         });
-                        of.push(Edge::hard(self.arena.intern(match primary {
-                            Some(primary) => Gate::Failover {
+                        of.push(Edge::hard(self.arena.intern(match serving {
+                            Some(serving) => Gate::Failover {
                                 role: r,
                                 k: quorum.k,
                                 spare: 0,
                                 members: units,
-                                primary,
+                                serving,
                                 untimed: true,
                             },
                             None => Gate::AtLeast {
@@ -620,7 +630,8 @@ impl Builder<'_> {
                     }
                     of
                 } else {
-                    // `check` leaves a failover role one member per unit and `k` its `needs`.
+                    // `check` leaves a role that switches one member per unit and `k` its
+                    // `needs`: such a role has no `replicas`.
                     let quorum = model.quorum(r);
                     let members: Vec<GateId> = quorum
                         .units
@@ -652,18 +663,20 @@ impl Builder<'_> {
                                 .position(|m| m == p)
                                 .expect("a primary is a member")]
                         }
-                        Some(p) if role.failover => {
-                            let primary = role
+                        _ if role.switching() => {
+                            let serving = role
                                 .members
                                 .iter()
-                                .position(|m| m == p)
-                                .expect("a primary is a member");
+                                .enumerate()
+                                .filter(|(_, m)| role.serving().contains(m))
+                                .map(|(i, _)| i)
+                                .collect();
                             self.arena.intern(Gate::Failover {
                                 role: r,
                                 k: quorum.k,
                                 spare,
                                 members,
-                                primary,
+                                serving,
                                 untimed: switched,
                             })
                         }
@@ -833,7 +846,7 @@ mod tests {
                 k: 1,
                 spare: 0,
                 members: vec![GateId(3), GateId(2)],
-                primary: 0,
+                serving: vec![0],
                 untimed: false,
             },
         ];

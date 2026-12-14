@@ -61,7 +61,7 @@ fn circuit_of(case: &Value) -> (Circuit, Vec<String>) {
                 k: int(&g["k"]),
                 spare: int(&g["spare"]),
                 members: list("members"),
-                primary: int(&g["primary"]) as usize,
+                serving: vec![int(&g["primary"]) as usize],
                 untimed: false,
             },
             other => panic!("unknown gate kind {other}"),

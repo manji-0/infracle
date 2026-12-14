@@ -202,7 +202,7 @@ class Model:
         self.parent = {}
         self.placed = {}
         self.members = {}
-        self.primary = {}
+        self.primaries = {}
         self.hard, self.soft = {}, {}
         self.scen = {}
         self.asserts = []
@@ -218,7 +218,7 @@ class Model:
             elif name == "fulfils":
                 self.members.setdefault(a[1], []).append(a[0])
                 if "primary" in ch:
-                    self.primary[a[1]] = a[0]
+                    self.primaries.setdefault(a[1], []).append(a[0])
             elif name == "requires":
                 (self.soft if "soft" in ch else self.hard).setdefault(a[0], []).append(a[1])
             elif name == "fails":
@@ -268,7 +268,7 @@ class Model:
                 out.append(f"error RoleUnderfilled: {n}")
             if k == "role" and int(v.get("degradedBelow", v.get("needs", 1))) < int(v.get("needs", 1)):
                 out.append(f"error DegradedBelowUnderNeeds: {n}")
-            if k == "role" and v.get("mode") == "failover" and n not in self.primary:
+            if k == "role" and v.get("mode") == "failover" and n not in self.primaries:
                 out.append(f"error PrimaryMissing: {n}")
         return out
 
@@ -312,11 +312,11 @@ class Model:
         elif k == "role":
             live = sum(self.up(c, failed, with_soft, memo) for c in self.members.get(n, []))
             r = live >= self.need(n, with_soft) and all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft))
-            # a failover role's primary serves while it is up: serving degraded, it keeps the
-            # role from fully up, whatever the idle standbys are (audit H1)
-            prim = self.primary.get(n)
-            if r and with_soft and v.get("mode") == "failover" and prim is not None:
-                r = self.up(prim, failed, True, memo) or not self.up(prim, failed, False)
+            # a switching role's serving members serve while they are up: one serving
+            # degraded keeps the role from fully up, whatever the idle spares are (audit H1)
+            if r and with_soft and self.switching(n):
+                r = all(self.up(m, failed, True, memo) or not self.up(m, failed, False)
+                        for m in self.serving(n))
         elif k == "service":
             r = all(self.up(x, failed, with_soft, memo) for x in self.deps(n, with_soft))
         else:
@@ -415,6 +415,22 @@ class Model:
             out |= self.roles_in(m, seen)
         return out
 
+    @property
+    def primary(self):
+        """The first primary of each role, for the prototypes that read one."""
+        return {r: ps[0] for r, ps in self.primaries.items()}
+
+    def serving(self, r):
+        """The members that serve: the primaries, or every member when none is marked
+        (docs/transitions.md)."""
+        return self.primaries.get(r) or self.members.get(r, [])
+
+    def switching(self, r):
+        """Whether losing a serving member costs `switchover`: a failover role, or a role with
+        `switchover` and more than one member (docs/transitions.md)."""
+        v = self.d[r]
+        return v.get("mode") == "failover" or ("switchover" in v and len(self.members.get(r, [])) > 1)
+
     # the failover term: the switchovers that leave the service up, each costing switchover
     def failover_costs(self, svc, ps=None):
         """(role, event, frequency * switchover or None when the event has no mtbf) per term,
@@ -435,21 +451,24 @@ class Model:
         costs, no_primary = [], []
         for r in sorted(self.roles_in(svc)):
             v = self.d[r]
-            if v.get("mode") != "failover" or self.collapsed(r):
+            if not self.switching(r) or self.collapsed(r):
                 continue
-            prim = self.primary.get(r)
-            if prim is None:
+            if v.get("mode") == "failover" and not self.primaries.get(r):
                 no_primary.append(f"{r}: no primary member")
                 continue
             switchover = hours(v["switchover"])
-            for b in sorted(self.support(prim)):
+            serving = self.serving(r)
+            for b in sorted(set().union(*(self.support(m) for m in serving))):
                 steps = Fraction(0)
                 possible = False
                 for bits in itertools.product((True, False), repeat=len(sup)):
                     failed = {x for x, ok in zip(sup, bits) if not ok}
-                    if b in failed or not self.up(prim, failed):
+                    # failing b takes down a serving member that was up (once per role)
+                    if b in failed or not any(
+                        self.up(m, failed) and not self.up(m, failed | {b}) for m in serving
+                    ):
                         continue
-                    if self.up(prim, failed | {b}) or not self.up(svc, failed | {b}):
+                    if not self.up(svc, failed | {b}):
                         continue
                     # the role is down while it switches: that stops the service only when
                     # nothing else carries it meanwhile (audit P1)

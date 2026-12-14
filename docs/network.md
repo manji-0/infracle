@@ -128,6 +128,7 @@ const PayA: Flow = { label: "app (1a) → 決済", from: App1, to: PayGw }
 | `Unreachable` | error | A flow has no path. The message lists the networks where routing ran out and the destinations, in name order |
 | `NotAttached` | error | An endpoint of a flow, or a component used as a hop, has no `attaches` |
 | `LinkNotAttached` | error | A link used as a hop is attached neither to the current network nor to any of its ancestors. The position is that name in the routing table |
+| `RoleHopUnattached` | error | A role used as a hop has a member on other networks than the rest, or members on no network. The position is that name in the routing table. A role hop is read in [transitions.md](./transitions.md#e3-a-role-as-a-hop) |
 | `InvalidClause` | error | A routing table key is the network itself or one of its ancestors (a local route cannot be overridden). `between` does not have exactly two names. The same name appears twice |
 | `PartOfCycle` | error | `partOf` forms a cycle |
 | `PathLimit` | error | One flow has more than 1024 paths. The message gives a lower bound on the count |

@@ -205,6 +205,7 @@ fn chains(model: &Model, f: FlowId) -> Vec<Vec<String>> {
             match path.steps.get(i) {
                 Some(Step::Hop(Hop::Component(c))) => push(model.component(*c).name.clone()),
                 Some(Step::Hop(Hop::Link(l))) => push(model.link(*l).name.clone()),
+                Some(Step::Hop(Hop::Role(r))) => push(model.role(*r).name.clone()),
                 Some(Step::Local(_)) | None => {}
             }
         }

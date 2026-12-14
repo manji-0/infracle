@@ -165,9 +165,9 @@ survives(Svc, LoseDb1)
         assert_eq!(a.stdout, b.stdout, "{basis}");
         assert!(a.stdout.contains("failover"), "{}", a.stdout);
     }
-    let (_c, plain) = fixture(&model(
-        r#"const Db: Role = { label: "db", needs: 1, switchover: 60s }"#,
-    ));
+    // A plain role with the same `switchover` switches the same way (docs/transitions.md);
+    // without it, nothing times the takeover.
+    let (_c, plain) = fixture(&model(r#"const Db: Role = { label: "db", needs: 1 }"#));
     assert_ne!(
         infracle(&["verify", &plain]).stdout,
         infracle(&["verify", &implied]).stdout
