@@ -900,14 +900,14 @@ impl<'m> Analysis<'m> {
             let n = members.len();
             let mut rates = vec![vec![Ratio::zero(); n]; n];
             for m in &moves {
-                for i in 0..n {
+                for (i, row) in rates.iter_mut().enumerate() {
                     let next: Vec<usize> = m.rest.iter().copied().filter(|&j| j != i).collect();
                     if m.leaves[i].is_zero() || next.is_empty() {
                         continue;
                     }
                     let to_each = &m.leaves[i] / Ratio::from_integer(next.len().into());
                     for j in next {
-                        rates[i][j] += &to_each;
+                        row[j] += &to_each;
                     }
                 }
             }
@@ -1882,6 +1882,36 @@ struct Move {
     failback: Ratio,
 }
 
+/// Every class of users: one member of each shards role, in model order, each class with the
+/// same share. Empty when the model has no shards role; `Err` holds the count past
+/// [`MAX_USERS`] (docs/shares.md).
+fn user_classes(model: &Model) -> Result<Vec<HashMap<RoleId, ComponentId>>, usize> {
+    let mut classes = vec![HashMap::new()];
+    let mut count: usize = 1;
+    for r in model.role_ids().filter(|&r| model.role(r).shards) {
+        let members = &model.role(r).members;
+        count = count.saturating_mul(members.len().max(1));
+        if count > MAX_USERS {
+            continue;
+        }
+        classes = classes
+            .into_iter()
+            .flat_map(|class: HashMap<RoleId, ComponentId>| {
+                members.iter().map(move |&m| {
+                    let mut class = class.clone();
+                    class.insert(r, m);
+                    class
+                })
+            })
+            .collect();
+    }
+    match count {
+        _ if count > MAX_USERS => Err(count),
+        _ if classes.len() == 1 && classes[0].is_empty() => Ok(Vec::new()),
+        _ => Ok(classes),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2126,35 +2156,5 @@ mod tests {
             let infra = report.infrastructure.clone().unwrap();
             assert_eq!(report.total.unwrap(), infra + sum);
         }
-    }
-}
-
-/// Every class of users: one member of each shards role, in model order, each class with the
-/// same share. Empty when the model has no shards role; `Err` holds the count past
-/// [`MAX_USERS`] (docs/shares.md).
-fn user_classes(model: &Model) -> Result<Vec<HashMap<RoleId, ComponentId>>, usize> {
-    let mut classes = vec![HashMap::new()];
-    let mut count: usize = 1;
-    for r in model.role_ids().filter(|&r| model.role(r).shards) {
-        let members = &model.role(r).members;
-        count = count.saturating_mul(members.len().max(1));
-        if count > MAX_USERS {
-            continue;
-        }
-        classes = classes
-            .into_iter()
-            .flat_map(|class: HashMap<RoleId, ComponentId>| {
-                members.iter().map(move |&m| {
-                    let mut class = class.clone();
-                    class.insert(r, m);
-                    class
-                })
-            })
-            .collect();
-    }
-    match count {
-        _ if count > MAX_USERS => Err(count),
-        _ if classes.len() == 1 && classes[0].is_empty() => Ok(Vec::new()),
-        _ => Ok(classes),
     }
 }

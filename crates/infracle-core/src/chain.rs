@@ -28,13 +28,10 @@ pub fn long_run(rates: &[Vec<Ratio>], start: usize) -> Vec<Ratio> {
         }
     }
     for k in 0..n {
-        for i in 0..n {
-            if reach[i][k] {
-                for j in 0..n {
-                    if reach[k][j] {
-                        reach[i][j] = true;
-                    }
-                }
+        let via = reach[k].clone();
+        for row in reach.iter_mut().filter(|row| row[k]) {
+            for (to, &hop) in row.iter_mut().zip(&via) {
+                *to |= hop;
             }
         }
     }
@@ -116,9 +113,9 @@ fn solve(mut a: Vec<Vec<Ratio>>, mut b: Vec<Ratio>) -> Vec<Ratio> {
         for r in 0..n {
             if r != c && !a[r][c].is_zero() {
                 let f = &a[r][c] / &a[c][c];
-                for k in c..n {
-                    let d = &f * &a[c][k];
-                    a[r][k] -= d;
+                let pivot = a[c].clone();
+                for (x, p) in a[r].iter_mut().zip(&pivot).skip(c) {
+                    *x -= &f * p;
                 }
                 let d = &f * &b[c];
                 b[r] -= d;
