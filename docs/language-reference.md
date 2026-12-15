@@ -295,6 +295,7 @@ const PayA: Flow = { label: "app (1a) → 決済", from: App1, to: PayGw }
 const App1: Component = { label: "app (1a)", in: Az1, attaches: [PrivateA], requires: [PayA] }
 ```
 
+- A packet that crossed a link with `type: "peering"` is delivered in the network it arrived in, or by its local route, and takes no other hop ([forwarding.md](./forwarding.md#n7-a-peering-does-not-forward)). Any other `type` on a link is a label.
 - The keys of the routing table `routes` are a destination network's name or `default`. A value is one hop or a list of hops of the form `[A, B]`. A hop is a component, a link, or a role. Reaching the destination through any one hop is enough. A role hop carries the packet through whichever member serves, so the path reads the role's up condition and its `switchover` (a firewall pair, [transitions.md](./transitions.md#e3-a-role-as-a-hop)); every member must be on the same networks (`RoleHopUnattached`). A list `[FwA, FwB]` reads the two as alternatives with no switchover.
 - Paths are chosen as in [network.md](./network.md#how-routes-are-chosen). Among entries whose key is an ancestor of the destination network or the network itself, and local routes through a common ancestor, the one deepest in the `partOf` tree is chosen. `default` has depth 0.
 - If a flow endpoint is a component, the networks in its `attaches` are the start and end. If it is a network, the network itself is. The endpoint component's own up state is not part of the flow.

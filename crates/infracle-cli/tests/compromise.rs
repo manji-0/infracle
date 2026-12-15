@@ -1648,3 +1648,40 @@ resistsCompromise(Vault, 0).from(Corp)
         run.stdout
     );
 }
+
+/// An attacker on one side of two peerings in a row reaches the middle VPC only; a foothold
+/// there opens its own connection onward (docs/forwarding.md, audit N7).
+#[test]
+fn a_peering_does_not_carry_an_attacker_on() {
+    let text = r#"const R: Region = { label: "r" }
+const VpcA: Network = { label: "a", in: R }
+const VpcB: Network = { label: "b", in: R }
+const VpcC: Network = { label: "c", in: R }
+const SubA: Network = { label: "sub a", in: R, partOf: VpcA, routes: { VpcB: P1, VpcC: P1 } }
+const SubB: Network = { label: "sub b", in: R, partOf: VpcB, routes: { VpcA: P1, VpcC: P2 } }
+const SubC: Network = { label: "sub c", in: R, partOf: VpcC, routes: { VpcB: P2 } }
+const P1: Link = { label: "peer a-b", type: "peering", estimate: 99.9, between: [SubA, SubB] }
+const P2: Link = { label: "peer b-c", type: "peering", estimate: 99.9, between: [SubB, SubC] }
+const Mid: Component = { label: "mid", type: "vm", in: R, attaches: [SubB] }
+const Vault: Component = { label: "vault", type: "rdbms", in: R, attaches: [SubC] }
+resistsCompromise(Vault, 0).from(SubA)
+resistsCompromise(Vault, 1).from(SubA)
+"#;
+    let (_dir, path) = fixture(text);
+    let run = compromise(&path);
+    assert_eq!(
+        verdict_of(&run.stdout, "resistsCompromise(Vault, 0)"),
+        "resistsCompromise(Vault, 0).from(SubA): met  sets: {Mid}"
+    );
+    assert_eq!(
+        verdict_of(&run.stdout, "resistsCompromise(Vault, 1)"),
+        "resistsCompromise(Vault, 1).from(SubA): unmet  sets: {Mid}"
+    );
+    // Not a peering: the origin reaches the vault itself.
+    let (_dir, path) = fixture(&text.replace("type: \"peering\", ", ""));
+    let run = compromise(&path);
+    assert_eq!(
+        verdict_of(&run.stdout, "resistsCompromise(Vault, 0)"),
+        "resistsCompromise(Vault, 0).from(SubA): unmet  sets: {}"
+    );
+}

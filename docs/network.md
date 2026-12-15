@@ -85,6 +85,7 @@ The path of a flow `from → to` starts at the `from` network. It looks up the r
 5. **Follow the hops.** Move to the next network for each hop of the chosen route.
    - If the hop is a component, move to all of its `attaches` except the network we came from.
    - If the hop is a link, move to its opposite end. An end of the link must be `N` or an ancestor of `N`. A dedicated line attached to a VPC can be used from that VPC's subnets. When both ends are `N` or its ancestors (a link from a subnet to its own VPC), the packet is at the end nearest `N` and moves to the other one, whichever end `between` lists first. If the link has `entersAt` and the end reached is a parent of it, the packet lands in the `entersAt` network instead.
+   - A packet that crossed a link with `type: "peering"` is delivered in the network it arrived in or by its local route, and takes no other hop: a peering is not transitive and has no edge to edge routing ([forwarding.md](./forwarding.md#n7-a-peering-does-not-forward)). The Terraform import writes peerings this way.
    - For a local route, move to `D`.
 6. **Never return to a network already passed.** A path is a path that visits each network at most once (a simple path).
 

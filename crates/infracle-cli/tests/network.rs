@@ -1550,3 +1550,54 @@ fn enters_at_must_be_part_of_exactly_one_end() {
         );
     }
 }
+
+/// Three VPCs in a row, peered at the subnets: B's table sends traffic for C over the second
+/// peering (docs/forwarding.md, audit N7).
+const PEERED: &str = r#"const R: Region = { label: "r" }
+const VpcA: Network = { label: "a", in: R }
+const VpcB: Network = { label: "b", in: R }
+const VpcC: Network = { label: "c", in: R }
+const SubA: Network = { label: "sub a", in: R, partOf: VpcA, routes: { VpcB: P1, VpcC: P1 } }
+const SubB: Network = { label: "sub b", in: R, partOf: VpcB, routes: { VpcA: P1, VpcC: P2 } }
+const SubB2: Network = { label: "sub b2", in: R, partOf: VpcB }
+const SubC: Network = { label: "sub c", in: R, partOf: VpcC, routes: { VpcB: P2 } }
+const P1: Link = { label: "peer a-b", type: "peering", estimate: 99.9, between: [SubA, SubB] }
+const P2: Link = { label: "peer b-c", type: "peering", estimate: 99.9, between: [SubB, SubC] }
+const A: Component = { label: "a", type: "vm", estimate: 99.9, in: R, attaches: [SubA] }
+const B2: Component = { label: "b2", type: "vm", estimate: 99.9, in: R, attaches: [SubB2] }
+const C: Component = { label: "c", type: "vm", estimate: 99.9, in: R, attaches: [SubC] }
+const AtoB2: Flow = { label: "a -> b2", from: A, to: B2 }
+"#;
+
+#[test]
+fn a_peering_delivers_in_the_peer_and_forwards_nothing() {
+    // Inside the peer VPC the local route still carries it.
+    assert_eq!(
+        path_lines(PEERED, "AtoB2"),
+        ["SubA -> P1 -> SubB -> local(VpcB) -> SubB2"]
+    );
+    let through = format!("{PEERED}const AtoC: Flow = {{ label: \"a -> c\", from: A, to: C }}\n");
+    let errs = errors(&through);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].0, Code::Unreachable);
+    assert!(
+        errs[0].1.contains("runs out at SubB on the way to SubC"),
+        "{}",
+        errs[0].1
+    );
+    // With a second way to C, the peering branch still ends in B: one path, over the line.
+    let both = through
+        .replace(
+            "routes: { VpcB: P1, VpcC: P1 }",
+            "routes: { VpcB: P1, VpcC: [P1, Dx] }",
+        )
+        .replace("routes: { VpcB: P2 }", "routes: { VpcB: P2, VpcA: Dx }")
+        + "const Dx: Link = { label: \"line a-c\", estimate: 99.9, between: [SubA, SubC] }\n";
+    assert_eq!(path_lines(&both, "AtoC"), ["SubA -> Dx -> SubC"]);
+    // A link that is not a peering forwards as before.
+    let lines = through.replace("type: \"peering\", ", "");
+    assert_eq!(
+        path_lines(&lines, "AtoC"),
+        ["SubA -> P1 -> SubB -> P2 -> SubC"]
+    );
+}
