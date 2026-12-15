@@ -217,9 +217,13 @@ fn fulfils_line(model: &Model, c: ComponentId) -> Option<String> {
     (!roles.is_empty()).then(|| format!("fulfils {}", roles.join(", ")))
 }
 
-/// How many of a role's members it needs: `2 of 3`, `2 of 3 replicas, one per zone`. Only a
+/// How many of a role's members it needs: `2 of 3`, `2 of 3 replicas, one per zone`, or
+/// `shards, 4 members` for a role whose members each serve their own users. Only a
 /// role that is not failover is drawn as a node.
 pub(crate) fn role_line(r: &Role) -> String {
+    if r.shards {
+        return format!("shards, {} members", r.members.len());
+    }
     match &r.replicas {
         None => format!("{} of {}", r.needs, r.members.len()),
         Some(rep) => match &rep.spread {

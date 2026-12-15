@@ -412,7 +412,13 @@ impl Resolver {
                     if item.word.is_none() || role.primaries.contains(&c) {
                         continue;
                     }
-                    if role.failover || role.switchover_hours.is_some() {
+                    if role.shards {
+                        let message = format!(
+                            "`primary` does not apply to role `{}`: with `mode: \"shards\"` every member serves its own share",
+                            role.name
+                        );
+                        self.err(Code::InvalidClause, item.name.span, message);
+                    } else if role.failover || role.switchover_hours.is_some() {
                         role.primaries.push(c);
                     } else {
                         // Not read: only a role that switches has members that serve.

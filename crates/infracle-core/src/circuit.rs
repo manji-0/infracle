@@ -126,9 +126,21 @@ impl Circuit {
     /// and gates are numbered once, in the order the build first reaches them; every
     /// [`Mode`] reads the same circuit.
     pub(crate) fn build_unchecked(model: &Model, basis: Basis) -> Circuit {
+        Circuit::build_for(model, basis, &HashMap::new())
+    }
+
+    /// The circuit one user sees: each shards role in `user` is the member that holds the
+    /// user (docs/shares.md). A shards role missing from `user` needs every member, which is
+    /// what every user at once sees.
+    pub(crate) fn build_for(
+        model: &Model,
+        basis: Basis,
+        user: &HashMap<RoleId, ComponentId>,
+    ) -> Circuit {
         let mut b = Builder {
             model,
             basis,
+            user,
             arena: Arena::default(),
             roots: HashMap::new(),
             later: HashMap::new(),
@@ -462,6 +474,8 @@ impl Arena {
 struct Builder<'m> {
     model: &'m Model,
     basis: Basis,
+    /// The member of each shards role that holds the user, see [`Circuit::build_for`].
+    user: &'m HashMap<RoleId, ComponentId>,
     arena: Arena,
     roots: HashMap<Node, GateId>,
     /// `X@t` for `t > 0`: the node with every event whose `maxRepair` is at most `t` hours
@@ -599,7 +613,9 @@ impl Builder<'_> {
                         .replication
                         .as_ref()
                         .is_some_and(|c| c.mode == Replication::None);
-                let mut of = if collapsed {
+                let mut of = if let Some(&m) = self.user.get(&r) {
+                    vec![Edge::hard(self.at(Node::Component(m), at))]
+                } else if collapsed {
                     // The contract covers the members and their placement, not what they
                     // require: `k` units must still have their `requires` up.
                     let mut of = vec![Edge::hard(self.event(Basic::Role(r), at))];

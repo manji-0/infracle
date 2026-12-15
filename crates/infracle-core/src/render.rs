@@ -5,7 +5,7 @@ use crate::analysis::unavailability;
 use crate::compromise::{Attack, CompromiseReport, CompromiseVerdict};
 use crate::ids::{Basic, FlowId, ServiceId};
 use crate::loss::{data_members, Loss, Rule};
-use crate::model::{Assertion, Asset, Form, Hop, Property, Replication, Step};
+use crate::model::{Assertion, Asset, Form, Hop, Node, Property, Replication, Step};
 use crate::num::{duration, exact, fixed, percent, Ratio};
 use crate::recovery::{End, Time};
 use crate::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
@@ -320,6 +320,10 @@ pub fn reason(model: &Model, r: &NotDecided) -> String {
             format!("MaxLagMissing: {}", list.join("; "))
         }
         NotDecided::Stopped => "Stopped: given up at the deadline or on a cancel".to_string(),
+        NotDecided::TooManyUsers(n) => format!(
+            "TooManyUsers: the shards roles split the users into {n} classes, over {}",
+            crate::analysis::MAX_USERS
+        ),
         NotDecided::RepairUnbounded { events, mean } => {
             let mean = mean.as_ref().map_or(String::new(), |m| {
                 format!("; mean recovery {} from mttr", duration(m))
@@ -560,7 +564,7 @@ fn avail_section(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut
         } else {
             ""
         };
-    let lines = [
+    let mut lines = vec![
         (
             "basic events:",
             format!("{}: {}", r.support.len(), names(model, &r.support)),
@@ -570,6 +574,11 @@ fn avail_section(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut
         ("avail. with switchover:", with_switchover_text),
         ("fully up:", figure(model, &r.full, pct)),
     ];
+    // Above, the means over users; here, every user at once (docs/shares.md).
+    if let Some(everyone) = &r.everyone {
+        outcome.figure(everyone);
+        lines.push(("everyone served:", figure(model, everyone, pct)));
+    }
     for (label, value) in lines {
         writeln!(out, "  {label:<24} {value}").unwrap();
     }
@@ -750,7 +759,7 @@ fn flow_and_link_avail(a: &Analysis, outcome: &mut Outcome, out: &mut String) {
 fn flow_cuts_section(a: &Analysis, f: FlowId, outcome: &mut Outcome, out: &mut String) {
     let flow = a.model.flow(f);
     write!(out, "\nflow {} \"{}\"\n", flow.name, flow.label).unwrap();
-    cut_lines(a, a.flow_cuts(f), outcome, out);
+    cut_lines(a, Node::Flow(f), a.flow_cuts(f), outcome, out);
 }
 
 /// One path per line: the networks it crosses, each pair joined by the hop between them, or by
@@ -781,11 +790,14 @@ pub fn paths(model: &Model, out: &mut String) {
 }
 
 fn cuts_section(a: &Analysis, s: ServiceId, outcome: &mut Outcome, out: &mut String) {
-    cut_lines(a, a.cuts(s), outcome, out);
+    cut_lines(a, Node::Service(s), a.cuts(s), outcome, out);
 }
 
+/// A cut stops some user; one that stops only some carries the share it stops
+/// (docs/shares.md).
 fn cut_lines(
     a: &Analysis,
+    node: Node,
     cuts: Result<Vec<Vec<Basic>>, NotDecided>,
     outcome: &mut Outcome,
     out: &mut String,
@@ -795,7 +807,13 @@ fn cut_lines(
         Ok(cuts) => {
             writeln!(out, "  minimal cut sets (size <= {max}): {}", cuts.len()).unwrap();
             for c in cuts {
-                writeln!(out, "    {{{}}}", names(a.model, &c)).unwrap();
+                let share = match a.users_down(node, &c) {
+                    Some(share) if !share.is_one() => {
+                        format!("  ({} of users)", share_text(&share))
+                    }
+                    _ => String::new(),
+                };
+                writeln!(out, "    {{{}}}{share}", names(a.model, &c)).unwrap();
             }
         }
         Err(why) => {
@@ -861,15 +879,20 @@ fn blast_section(a: &Analysis, r: &BlastRadius, outcome: &mut Outcome, out: &mut
         let mut degraded = Vec::new();
         let mut undecided = Vec::new();
         for (s, level) in &row.services {
-            let name = model.service(*s).name.as_str();
+            let name = model.service(*s).name.clone();
             match level {
-                Ok(Level::Down) => down.push(name),
+                Ok(Level::Down) => down.push(match a.users_down(Node::Service(*s), &[row.event]) {
+                    Some(share) if !share.is_one() => {
+                        format!("{name} ({})", share_text(&share))
+                    }
+                    _ => name,
+                }),
                 Ok(Level::Degraded) => degraded.push(name),
                 Ok(Level::Up) => {}
                 Err(why) => undecided.push((name, why)),
             }
         }
-        let list = |mut names: Vec<&str>| {
+        let list = |mut names: Vec<String>| {
             names.sort_unstable();
             if names.is_empty() {
                 "-".to_string()
@@ -885,7 +908,7 @@ fn blast_section(a: &Analysis, r: &BlastRadius, outcome: &mut Outcome, out: &mut
             list(degraded)
         )
         .unwrap();
-        undecided.sort_by_key(|(name, _)| *name);
+        undecided.sort_by(|x, y| x.0.cmp(&y.0));
         for (name, why) in undecided {
             outcome.undecided = true;
             writeln!(out, "    {name}: not decided ({})", reason(model, why)).unwrap();
@@ -963,10 +986,14 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
         ),
     };
     let level = r.level.map_or(String::new(), |l| {
+        let down = match &r.users_down {
+            Some(share) if !share.is_one() => format!("down for {}", share_text(share)),
+            _ => "down".to_string(),
+        };
         format!(
             "  [{}]",
             match l {
-                Level::Down => "down",
+                Level::Down => down.as_str(),
                 Level::Degraded => "degraded",
                 Level::Up => "up",
             }
@@ -1293,4 +1320,10 @@ pub fn cost_compare(rows: &[(String, Option<CostSummary>)]) -> String {
         out.push_str(&line(path, [&c[0], &c[1], &c[2]]));
     }
     out
+}
+
+/// A share of users as a percentage, to one decimal, without a trailing `.0`.
+fn share_text(share: &Ratio) -> String {
+    let text = fixed(&(share * Ratio::from_integer(100.into())), 1);
+    format!("{}%", text.strip_suffix(".0").unwrap_or(&text))
 }

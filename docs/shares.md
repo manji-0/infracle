@@ -4,7 +4,7 @@
 <!-- constrained-by ./transitions.md#f2-and-f3-proposed-to-move-out-of-p33 -->
 <!-- constrained-by ./degraded.md#additions-to-the-language -->
 
-Status: design. Nothing is implemented. The **Decisions** below wait for the user.
+Status: implemented in P36. The user took every recommended Decision.
 
 ## The problem
 
@@ -34,10 +34,11 @@ const C1: Component = { label: "cell 1", in: Z1, mtbf: 2000h, mttr: 1h, requires
 
 ## Reading: a user is a draw
 
-For each shards role, add a hidden choice: which member holds the user, each with its share as probability. The service, for one user, is the circuit with every shards role replaced by the chosen member. Every reading below is either the mean over users (a probability over the choice, like any other event's) or the worst user (the choice taken by an adversary).
+A class of users is a choice of one member of each shards role. The service, for one class, is the circuit with every shards role replaced by the chosen member. Every reading below is either the mean over classes (each with the same share) or the worst class.
 
-- In the BDD, the choice of an `n`-member role is a one-hot over `ceil(log2 n)` new variables that never fail and have no `mtbf`. The availability, the Birnbaum importances, the outage frequency and the switchover term are then the means over users with no other change, because each is linear in the probabilities.
-- The worst user is the existential quantifier over those variables (`∃ choice. down`), a standard BDD operation.
+- The mean: one circuit per class, each read as today. The availability, the Birnbaum importances, the outage frequency and the switchover term are linear in the share, so their means are the figures over users. A failover role inside a cell counts its switchovers in the classes that reach it, which is its users' share. The classes are the product of the members of every shards role; past 4,096 the means are `not decided (TooManyUsers)`.
+- The worst user: the circuit with each shards role reading every member (`needs` all of them). For a function that only gets worse as events fail, "some class down" is exactly "the role with every member down": the class that picks a stopped member of each shards role sees the same inputs. So `cuts` and `tolerates` read that one circuit, and `meetsRto` and `meetsRpo` read every member's recovery and data. The levels of `survives` and the blast radius take the lowest level over the classes directly, since a degraded primary of a failover role can raise a level when it stops (audit H1).
+- The design first proposed hidden BDD variables for the choice. They would have had to be kept out of every reader that lists events (cuts, importance rows, the `mtbf` checks); a circuit per class needs none of that.
 
 ## Which reader reads which user
 
@@ -80,6 +81,10 @@ A threshold (`survives(S, X).atLeast(75%)`) is not proposed. It can be added lat
 ## Existing models
 
 No model writes `mode: "shards"` (checked over the 1,047 `.infra` files). Every reading above applies only to a service that reaches a shards role, so no existing figure or verdict changes. The all-model comparison must show zero differences.
+
+## Checked
+
+[`prototype/shards/oracle.py`](../prototype/shards/oracle.py) generates models with one or two shards roles (2 to 5 members), members in shared zones and a common dependency, shares of shares, and a failover role with or without `failback` inside a cell. It compares `infracle verify` with brute force over every failure set and every class (availability, `everyone served`, the cut sets and their shares, `survives` and its share, the outage frequency) and with the mean of `infracle avail` over the per-class models (availability, switchover term, outages): 80 of 80 agree. Four mutations each fail it: the worst user read as the best, the mean read as a sum, a shards role read as `needs: 1`, and the structure frequency summed rather than averaged.
 
 ## Acceptance
 

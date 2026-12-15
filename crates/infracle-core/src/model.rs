@@ -304,6 +304,9 @@ pub struct Role {
     /// `mode: "consensus"`: the members vote, and a write is committed on a majority
     /// (docs/consensus.md).
     pub consensus: bool,
+    /// `mode: "shards"`: each member serves its own equal share of the users, and only that
+    /// share (docs/shares.md).
+    pub shards: bool,
     pub switchover_hours: Option<Ratio>,
     /// `failback`: the primary takes over again once repaired, and the service is down this
     /// long. `None`: whoever took over keeps serving (docs/failback.md).
@@ -816,7 +819,12 @@ impl Model {
         let Some(replicas) = &role.replicas else {
             return Quorum {
                 units: role.members.iter().map(|&c| vec![c]).collect(),
-                k: role.needs,
+                // Read for every user at once, a shards role needs each member.
+                k: if role.shards {
+                    role.members.len() as u32
+                } else {
+                    role.needs
+                },
             };
         };
         let mut units: Vec<Vec<ComponentId>> = Vec::new();

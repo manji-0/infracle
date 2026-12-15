@@ -72,7 +72,13 @@ pub enum NotDecided {
     /// The calculation was given up: the language server's deadline passed, or its result was
     /// no longer wanted. The CLI never stops.
     Stopped,
+    /// The shards roles split the users into more classes than [`MAX_USERS`], this many: a mean
+    /// over users is not computed (docs/shares.md).
+    TooManyUsers(usize),
 }
+
+/// The most classes of users a mean over users enumerates.
+pub const MAX_USERS: usize = 4096;
 
 /// A basic event that a contract (`sla`) on other nodes hides from the service's circuit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,6 +142,9 @@ pub struct AvailReport {
     pub failover_term: Result<Ratio, NotDecided>,
     /// Availability with soft dependencies counted as hard: the chance of not being degraded.
     pub full: Result<Ratio, NotDecided>,
+    /// When the service reaches a shards role, the availability for every user at once; the
+    /// figures above are then means over users (docs/shares.md).
+    pub everyone: Option<Result<Ratio, NotDecided>>,
     pub slo: Option<SloReport>,
     pub outages: OutageReport,
 }
@@ -242,8 +251,10 @@ pub struct OutageReport {
 pub struct AssertionReport {
     pub assertion: usize,
     pub verdict: Verdict,
-    /// For `survives`, how far the service falls.
+    /// For `survives`, how far the service falls, for the worst user.
     pub level: Option<Level>,
+    /// For `survives` of a service that reaches a shards role, the share of users it stops.
+    pub users_down: Option<Ratio>,
     /// For `meetsRto` once decided, when and by what the service is back.
     pub recovery: Option<RecoveryReport>,
     /// For `meetsRpo`, how much data is lost and by what.
@@ -359,25 +370,124 @@ pub struct Analysis<'m> {
     /// fold away.
     uncollapsed: Option<Circuit>,
     stop: Stop,
+    /// One analysis per class of users when a shards role splits them, each with an equal
+    /// share; empty without one. `Err` holds the count past [`MAX_USERS`] (docs/shares.md).
+    users: Result<Vec<Analysis<'m>>, usize>,
 }
 
 impl<'m> Analysis<'m> {
     pub fn new(checked: &Checked<'m>, basis: Basis, bounds: Bounds) -> Self {
+        let model = checked.model;
+        let users = user_classes(model).map(|classes| {
+            classes
+                .iter()
+                .map(|user| Analysis::for_user(model, basis, bounds, user))
+                .collect()
+        });
         Analysis {
-            model: checked.model,
+            users,
+            ..Analysis::for_user(model, basis, bounds, &HashMap::new())
+        }
+    }
+
+    /// The analysis one user sees, with no users of its own; with `user` empty, what every
+    /// user at once sees.
+    fn for_user(
+        model: &'m Model,
+        basis: Basis,
+        bounds: Bounds,
+        user: &HashMap<RoleId, ComponentId>,
+    ) -> Self {
+        Analysis {
+            model,
             basis,
             bounds,
-            circuit: Circuit::build(checked, basis),
-            uncollapsed: (basis == Basis::Sla).then(|| Circuit::build(checked, Basis::Estimate)),
+            circuit: Circuit::build_for(model, basis, user),
+            uncollapsed: (basis == Basis::Sla)
+                .then(|| Circuit::build_for(model, Basis::Estimate, user)),
             stop: Stop::never(),
+            users: Ok(Vec::new()),
         }
     }
 
     /// The same analysis, giving up a check when `stop` says so: the check is then
     /// `NotDecided::Stopped`.
     pub fn stopping(mut self, stop: Stop) -> Self {
-        self.stop = stop;
+        self.stop = stop.clone();
+        self.users = self.users.map(|users| {
+            users
+                .into_iter()
+                .map(|u| u.stopping(stop.clone()))
+                .collect()
+        });
         self
+    }
+
+    /// The analyses of the classes of users, `None` when no shards role splits them.
+    fn users(&self) -> Option<Result<&[Analysis<'m>], NotDecided>> {
+        match &self.users {
+            Ok(users) if users.is_empty() => None,
+            Ok(users) => Some(Ok(users)),
+            Err(n) => Some(Err(NotDecided::TooManyUsers(*n))),
+        }
+    }
+
+    /// The mean of `figure` over the classes of users, or `figure` of `self` when no shards
+    /// role splits them. Each class has the same share.
+    fn per_user(
+        &self,
+        figure: impl Fn(&Analysis<'m>) -> Result<Ratio, NotDecided>,
+    ) -> Result<Ratio, NotDecided> {
+        let Some(users) = self.users() else {
+            return figure(self);
+        };
+        let users = users?;
+        let mut sum = Ratio::zero();
+        for u in users {
+            sum += figure(u)?;
+        }
+        Ok(sum / Ratio::from_integer(users.len().into()))
+    }
+
+    /// Whether `node` reaches a shards role through what it requires, its roles' members and
+    /// what they require.
+    pub fn reaches_shards(&self, node: Node) -> bool {
+        let model = self.model;
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![node];
+        while let Some(n) = todo.pop() {
+            if !seen.insert(n) {
+                continue;
+            }
+            let deps = match n {
+                Node::Service(s) => &model.service(s).requires,
+                Node::Component(c) => &model.component(c).requires,
+                Node::Role(r) => {
+                    let role = model.role(r);
+                    if role.shards {
+                        return true;
+                    }
+                    todo.extend(role.members.iter().map(|&c| Node::Component(c)));
+                    &role.requires
+                }
+                _ => continue,
+            };
+            todo.extend(deps.iter().map(|d| d.target.node()));
+        }
+        false
+    }
+
+    /// The share of users that `fails` stops at `node`, when `node` reaches a shards role.
+    pub fn users_down(&self, node: Node, fails: &[Basic]) -> Option<Ratio> {
+        if !self.reaches_shards(node) {
+            return None;
+        }
+        let users = self.users()?.ok()?;
+        let down = users
+            .iter()
+            .filter(|u| u.level_one(node, fails) == Level::Down)
+            .count();
+        Some(Ratio::new(down.into(), users.len().into()))
     }
 
     /// Every event that a collapsed node in the service's circuit covers, with the nodes that
@@ -595,7 +705,14 @@ impl<'m> Analysis<'m> {
         Ok((bdd, root))
     }
 
+    /// The availability of `node` in `mode`: the mean over users when a shards role splits them.
     fn exact(&self, node: Node, mode: Mode) -> Result<Ratio, NotDecided> {
+        self.per_user(|u| u.exact_all(node, mode))
+    }
+
+    /// The availability of `node` in `mode` read from this analysis's circuit: for every user at
+    /// once in the analysis of the model.
+    fn exact_all(&self, node: Node, mode: Mode) -> Result<Ratio, NotDecided> {
         let circuit = &self.circuit;
         let support = circuit.support(circuit.root(node), mode);
         let missing: Vec<EventId> = support
@@ -618,6 +735,10 @@ impl<'m> Analysis<'m> {
     /// stops the primary and leaves the service up, times the role's `switchover`. Failures that
     /// stop the service are the exact availability's. A failure during a switchover is ignored.
     fn failover_term(&self, s: ServiceId) -> Result<Ratio, NotDecided> {
+        self.per_user(|u| u.failover_term_one(s))
+    }
+
+    fn failover_term_one(&self, s: ServiceId) -> Result<Ratio, NotDecided> {
         let mut total = Ratio::zero();
         let mut missing = Vec::new();
         for (role, b, cost) in self.failover_costs(s, &|b| self.p_up(b))? {
@@ -968,6 +1089,9 @@ impl<'m> Analysis<'m> {
         let availability = self.exact(Node::Service(s), Mode::Core);
         let failover_term = self.failover_term(s);
         let full = self.exact(Node::Service(s), Mode::Full);
+        let everyone = self
+            .reaches_shards(Node::Service(s))
+            .then(|| self.exact_all(Node::Service(s), Mode::Core));
         let slo = svc.slo.clone().map(|target| {
             let window_hours = svc
                 .window_hours
@@ -1002,6 +1126,7 @@ impl<'m> Analysis<'m> {
             availability,
             failover_term,
             full,
+            everyone,
             slo,
             outages,
         }
@@ -1089,6 +1214,28 @@ impl<'m> Analysis<'m> {
     /// `sum I(e) * w_e` with `w_e = 1 / (mtbf + mttr)`; the switchover part is the frequency of
     /// the failover rows with the same probabilities.
     fn outage_figures(&self, s: ServiceId) -> Result<OutageFigures, NotDecided> {
+        let Some(users) = self.users() else {
+            return self.outage_figures_one(s);
+        };
+        let users = users?;
+        let n = Ratio::from_integer(users.len().into());
+        let mut mean = OutageFigures {
+            availability: Ratio::zero(),
+            structure: Ratio::zero(),
+            switchover: Ratio::zero(),
+            switchover_term: Ratio::zero(),
+        };
+        for u in users {
+            let f = u.outage_figures_one(s)?;
+            mean.availability += f.availability / &n;
+            mean.structure += f.structure / &n;
+            mean.switchover += f.switchover / &n;
+            mean.switchover_term += f.switchover_term / &n;
+        }
+        Ok(mean)
+    }
+
+    fn outage_figures_one(&self, s: ServiceId) -> Result<OutageFigures, NotDecided> {
         if self.basis == Basis::Sla {
             return Err(NotDecided::NoRatesUnderSla);
         }
@@ -1230,7 +1377,19 @@ impl<'m> Analysis<'m> {
         self.cut_sets(Node::Flow(f), Mode::Core, self.bounds.max_cut, &|_| true)
     }
 
+    /// How `node` ends up when `fails` fail: for the worst user when a shards role splits them.
     fn level_failing(&self, node: Node, fails: &[Basic]) -> Level {
+        match self.users() {
+            Some(Ok(users)) if self.reaches_shards(node) => users
+                .iter()
+                .map(|u| u.level_one(node, fails))
+                .min()
+                .unwrap_or(Level::Up),
+            _ => self.level_one(node, fails),
+        }
+    }
+
+    fn level_one(&self, node: Node, fails: &[Basic]) -> Level {
         let c = &self.circuit;
         let down = |e: EventId| fails.contains(&c.event_node(e));
         c.level(c.root(node), &down)
@@ -1239,7 +1398,108 @@ impl<'m> Analysis<'m> {
     /// Birnbaum importance of every basic event in the service's support, from the BDD of the
     /// hard circuit. `I(e) = A(e up) - A(e down)`; both are the same BDD with `p_e` set to 1
     /// or 0, so `A = A(e down) + p_e * I(e)` holds exactly.
+    /// With a shards role, each figure is the mean over users; an event a user does not reach
+    /// counts for that user as an importance of 0 (docs/shares.md).
     pub fn importance(&self, s: ServiceId) -> ImportanceReport {
+        let users = match self.users() {
+            None => return self.importance_one(s),
+            Some(Ok(users)) => users,
+            Some(Err(why)) => {
+                return ImportanceReport {
+                    availability: Err(why),
+                    rows: Vec::new(),
+                }
+            }
+        };
+        let reports: Vec<ImportanceReport> = users.iter().map(|u| u.importance_one(s)).collect();
+        if let Some(r) = reports.iter().find(|r| r.availability.is_err()) {
+            return ImportanceReport {
+                availability: r.availability.clone(),
+                rows: Vec::new(),
+            };
+        }
+        let n = Ratio::from_integer(users.len().into());
+        let mut hidden: BTreeMap<Basic, ImportanceRow> = BTreeMap::new();
+        let mut decided: BTreeSet<Basic> = BTreeSet::new();
+        for row in reports.iter().flat_map(|r| &r.rows) {
+            match row.importance {
+                Ok(_) => {
+                    decided.insert(row.event);
+                }
+                Err(_) => {
+                    hidden.entry(row.event).or_insert_with(|| row.clone());
+                }
+            }
+        }
+        let mut rows: Vec<ImportanceRow> = Vec::new();
+        for event in decided.into_iter().filter(|e| !hidden.contains_key(e)) {
+            let mut mean = Importance {
+                up: Ratio::zero(),
+                down: Ratio::zero(),
+                birnbaum: Ratio::zero(),
+                gain: Ratio::zero(),
+            };
+            let mut share = Ok(Ratio::zero());
+            for r in &reports {
+                let a = r.availability.as_ref().expect("checked above");
+                let row = r.rows.iter().find(|row| row.event == event);
+                let (imp, sh) = match row {
+                    Some(row) => (
+                        row.importance.clone().expect("hidden rows are left out"),
+                        row.switchover_share.clone(),
+                    ),
+                    None => (
+                        Importance {
+                            up: a.clone(),
+                            down: a.clone(),
+                            birnbaum: Ratio::zero(),
+                            gain: Ratio::zero(),
+                        },
+                        Ok(Ratio::zero()),
+                    ),
+                };
+                mean.up += imp.up / &n;
+                mean.down += imp.down / &n;
+                mean.birnbaum += imp.birnbaum / &n;
+                mean.gain += imp.gain / &n;
+                share = match (share, sh) {
+                    (Ok(total), Ok(x)) => Ok(total + x / &n),
+                    (Err(e), _) | (_, Err(e)) => Err(e),
+                };
+            }
+            rows.push(ImportanceRow {
+                event,
+                importance: Ok(mean),
+                switchover_share: share,
+            });
+        }
+        self.sort_rows(&mut rows);
+        let mut hidden: Vec<ImportanceRow> = hidden.into_values().collect();
+        hidden.sort_by(|x, y| {
+            self.model
+                .basic_name(x.event)
+                .cmp(self.model.basic_name(y.event))
+        });
+        rows.extend(hidden);
+        ImportanceReport {
+            availability: self.exact(Node::Service(s), Mode::Core),
+            rows,
+        }
+    }
+
+    /// Decided rows by descending Birnbaum importance, ties by name.
+    fn sort_rows(&self, rows: &mut [ImportanceRow]) {
+        rows.sort_by(|x, y| {
+            let key = |r: &ImportanceRow| r.importance.as_ref().ok().map(|i| i.birnbaum.clone());
+            key(y).cmp(&key(x)).then_with(|| {
+                self.model
+                    .basic_name(x.event)
+                    .cmp(self.model.basic_name(y.event))
+            })
+        });
+    }
+
+    fn importance_one(&self, s: ServiceId) -> ImportanceReport {
         let c = &self.circuit;
         let availability = self.exact(Node::Service(s), Mode::Core);
         let Ok(a) = &availability else {
@@ -1331,14 +1591,7 @@ impl<'m> Analysis<'m> {
                 switchover_share,
             });
         }
-        rows.sort_by(|x, y| {
-            let key = |r: &ImportanceRow| r.importance.as_ref().ok().map(|i| i.birnbaum.clone());
-            key(y).cmp(&key(x)).then_with(|| {
-                self.model
-                    .basic_name(x.event)
-                    .cmp(self.model.basic_name(y.event))
-            })
-        });
+        self.sort_rows(&mut rows);
         let mut hidden: Vec<ImportanceRow> = absorbed
             .into_iter()
             .map(|hit| {
@@ -1436,6 +1689,7 @@ impl<'m> Analysis<'m> {
                         assertion: index,
                         verdict: Verdict::NotDecided { reason },
                         level: None,
+                        users_down: None,
                         recovery: None,
                         loss: None,
                     };
@@ -1454,6 +1708,7 @@ impl<'m> Analysis<'m> {
                     assertion: index,
                     verdict,
                     level: Some(level),
+                    users_down: self.users_down(subject.node(), &stopped),
                     recovery: None,
                     loss: None,
                 }
@@ -1483,6 +1738,7 @@ impl<'m> Analysis<'m> {
                         assertion: index,
                         verdict: Verdict::NotDecided { reason },
                         level: None,
+                        users_down: None,
                         recovery: None,
                         loss: None,
                     };
@@ -1498,6 +1754,7 @@ impl<'m> Analysis<'m> {
                     assertion: index,
                     verdict,
                     level: None,
+                    users_down: None,
                     recovery: None,
                     loss: None,
                 }
@@ -1558,6 +1815,7 @@ impl<'m> Analysis<'m> {
                     assertion: index,
                     verdict,
                     level: None,
+                    users_down: None,
                     recovery,
                     loss: None,
                 }
@@ -1602,6 +1860,7 @@ impl<'m> Analysis<'m> {
                     assertion: index,
                     verdict,
                     level: None,
+                    users_down: None,
                     recovery: None,
                     loss: reported.then_some(LossReport { loss, objective }),
                 }
@@ -1865,5 +2124,35 @@ mod tests {
             let infra = report.infrastructure.clone().unwrap();
             assert_eq!(report.total.unwrap(), infra + sum);
         }
+    }
+}
+
+/// Every class of users: one member of each shards role, in model order, each class with the
+/// same share. Empty when the model has no shards role; `Err` holds the count past
+/// [`MAX_USERS`] (docs/shares.md).
+fn user_classes(model: &Model) -> Result<Vec<HashMap<RoleId, ComponentId>>, usize> {
+    let mut classes = vec![HashMap::new()];
+    let mut count: usize = 1;
+    for r in model.role_ids().filter(|&r| model.role(r).shards) {
+        let members = &model.role(r).members;
+        count = count.saturating_mul(members.len().max(1));
+        if count > MAX_USERS {
+            continue;
+        }
+        classes = classes
+            .into_iter()
+            .flat_map(|class: HashMap<RoleId, ComponentId>| {
+                members.iter().map(move |&m| {
+                    let mut class = class.clone();
+                    class.insert(r, m);
+                    class
+                })
+            })
+            .collect();
+    }
+    match count {
+        _ if count > MAX_USERS => Err(count),
+        _ if classes.len() == 1 && classes[0].is_empty() => Ok(Vec::new()),
+        _ => Ok(classes),
     }
 }

@@ -341,9 +341,37 @@ impl Resolver {
             }
             Root::Role => {
                 let needs = self.needs(c);
-                let mode = self.word(c, "mode", Some(&["failover", "consensus"]));
+                let mode = self.word(c, "mode", Some(&["failover", "consensus", "shards"]));
                 let failover = mode.as_deref() == Some("failover");
                 let consensus = mode.as_deref() == Some("consensus");
+                let shards = mode.as_deref() == Some("shards");
+                // Each member serves its own users and no other member takes them over
+                // (docs/shares.md): nothing counts members, moves a share, or folds it.
+                if shards {
+                    let fields = [
+                        "needs",
+                        "degradedBelow",
+                        "switchover",
+                        "failback",
+                        "replication",
+                        "maxLag",
+                        "replicas",
+                        "spreadOver",
+                        "sla",
+                        "slaAcross",
+                    ];
+                    for field in fields {
+                        if let Some(slot) = c.get(field) {
+                            self.err(
+                                Code::InvalidClause,
+                                slot.name_span,
+                                format!(
+                                    "`{field}` does not apply to role `{name}`: with `mode: \"shards\"` each member serves its own share of the users, and no other member takes it over"
+                                ),
+                            );
+                        }
+                    }
+                }
                 let fencing = self.flag(c, "fencing");
                 if let (Some(_), Some(slot)) = (fencing, c.get("fencing")) {
                     if !failover {
@@ -407,6 +435,7 @@ impl Resolver {
                     replicas: self.replicas(c),
                     failover,
                     consensus,
+                    shards,
                     switchover_hours,
                     failback_hours: self.hours(c, "failback", false),
                     sla,

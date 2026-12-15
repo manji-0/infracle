@@ -18,13 +18,22 @@ const C3b: Component = { label: "cell 3 (strict view)", in: Z2, mtbf: 2000h, mtt
 const C4b: Component = { label: "cell 4 (strict view)", in: Z2, mtbf: 2000h, mttr: 1h, fulfils: AllCells }
 const OneCell: Role = { label: "one cell" }
 const C1c: Component = { label: "cell 1 (one user's view)", in: Z1, mtbf: 2000h, mttr: 1h, fulfils: OneCell }
+const ByUser: Role = { label: "cells, one share each (P36)", mode: "shards" }
+const C1d: Component = { label: "cell 1 (shards)", in: Z1, mtbf: 2000h, mttr: 1h, fulfils: ByUser }
+const C2d: Component = { label: "cell 2 (shards)", in: Z1, mtbf: 2000h, mttr: 1h, fulfils: ByUser }
+const C3d: Component = { label: "cell 3 (shards)", in: Z2, mtbf: 2000h, mttr: 1h, fulfils: ByUser }
+const C4d: Component = { label: "cell 4 (shards)", in: Z2, mtbf: 2000h, mttr: 1h, fulfils: ByUser }
 // three ways to write the service: any cell (degraded on loss), every cell, one user's cell.
+// P36 adds the fourth, `Shares`: the mean over users, with every user at once beside it.
 const Lenient: Service = { label: "any cell serves", slo: 99.95, requires: [Cells] }
 const Strict: Service = { label: "every cell serves", slo: 99.95, requires: [AllCells] }
 const PerUser: Service = { label: "one user's cell (what a request-ratio SLO measures)", slo: 99.95, requires: [OneCell] }
-const LoseCell: Scenario = { label: "cell 1", fails: [C1, C1b, C1c] }
+const Shares: Service = { label: "each user in one cell", slo: 99.95, requires: [ByUser] }
+const LoseCell: Scenario = { label: "cell 1", fails: [C1, C1b, C1c, C1d] }
 const LoseZ1: Scenario = { label: "zone 1 = half the users", fails: [Z1] }
 survives(Lenient, LoseCell)
 survives(Strict, LoseCell)
 survives(Lenient, LoseZ1)
 survives(Strict, LoseZ1)
+survives(Shares, LoseCell)
+survives(Shares, LoseZ1)
