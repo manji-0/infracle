@@ -364,6 +364,12 @@ fn recovery_text(model: &Model, r: &RecoveryReport) -> String {
         Precision::Latest => "recovers within",
         Precision::Earliest => "recovers no earlier than",
     };
+    // An outage that began after the start is measured from then (docs/ordered-failures.md).
+    let when = if r.recovery.from.is_zero() {
+        when.to_string()
+    } else {
+        format!("down from {}, {when}", duration(&r.recovery.from))
+    };
     let path = &r.recovery.path;
     let cause = match &path.end {
         End::Nothing => String::new(),
@@ -435,6 +441,7 @@ fn loss_text(model: &Model, r: &LossReport) -> String {
         Rule::Promote {
             standby,
             replication,
+            stale,
         } => {
             let how = match replication {
                 Replication::Sync => "replication sync".to_string(),
@@ -446,7 +453,17 @@ fn loss_text(model: &Model, r: &LossReport) -> String {
                 }
                 Replication::None => unreachable!("a standby needs replication"),
             };
-            format!("{} fails over to {}, {how}", role.name, name(*standby))
+            // A standby that stopped first missed the writes since (docs/ordered-failures.md).
+            let missed = if stale.is_zero() {
+                String::new()
+            } else {
+                format!(", down for {} before the primary stopped", duration(stale))
+            };
+            format!(
+                "{} fails over to {}, {how}{missed}",
+                role.name,
+                name(*standby)
+            )
         }
         Rule::WaitForPrimary => format!("{} waits for the repair of its only copy", role.name),
         Rule::Restore { backup } => {

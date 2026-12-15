@@ -121,6 +121,9 @@ pub enum Code {
     /// A role's configuration falls outside what its `sla` measures (`slaAcross`): under
     /// `--basis sla` its members count in place of the contract (docs/presets.md).
     SlaConditionUnmet,
+    /// A scenario with `after` stops a member of a ring or a consensus role, which reads every
+    /// event as happening at the start (docs/ordered-failures.md).
+    OrderNotRead,
 }
 
 impl Code {
@@ -144,7 +147,8 @@ impl Code {
             | Code::NotFailover
             | Code::NeverConnects
             | Code::Unattached
-            | Code::SlaConditionUnmet => Severity::Warning,
+            | Code::SlaConditionUnmet
+            | Code::OrderNotRead => Severity::Warning,
             _ => Severity::Error,
         }
     }

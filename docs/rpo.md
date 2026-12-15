@@ -68,6 +68,7 @@ The loss of role `R` is decided in the order below, assuming the scenario's even
 
 - When the primary stops, automatic failover is assumed to happen. The primary may return before `switchover`, but that case is not counted, so the loss comes out high. The error is on the safe side.
 - In row 2, a standby counts even if it stopped at time 0, as long as its data remains. It can be promoted after repair.
+- With `after` in the scenario, row 2 reads the times: the primary stops at the first time some event down then stops it, and a standby still stopped then missed the writes since it stopped. Promoting it loses that time, plus `maxLag` when `async`; the role promotes the standby that missed the least. A standby back by then caught up at once, which can hide a loss. With `withoutStandby: "block"` writes waited and nothing is missed ([ordered-failures.md](./ordered-failures.md)).
 - A `none` role has no standby. If the members' data is lost, it relies on backups.
 - A ring (`replicas`) follows [replicas.md](./replicas.md#data-loss), and a `mode: "consensus"` role [consensus.md](./consensus.md#data-loss-and-recovery): it loses data once fewer than a majority of its members kept theirs.
 - The loss is decided only by the declared bounds (`maxLag`, `backupInterval`). A role that holds data gives a loss unless row 2 promotes a standby of an `async` role with no `maxLag`. Only that row reads `maxLag`, so the same role gives a loss in every scenario that reaches another row.

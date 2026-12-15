@@ -126,7 +126,14 @@ fn pick(rng: &mut Rng, events: &[Basic], most: usize) -> Vec<Basic> {
 /// The loss with `destroys` destroyed and, besides them, `stops` stopped.
 fn loss(model: &Model, destroys: &[Basic], stops: &[Basic]) -> ServiceLoss {
     let fails: Vec<Basic> = destroys.iter().chain(stops).copied().collect();
-    service_loss(model, ServiceId(0), &fails, destroys, None)
+    service_loss(
+        model,
+        ServiceId(0),
+        &fails,
+        &|_| infracle_core::num::Ratio::from_integer(0.into()),
+        destroys,
+        None,
+    )
 }
 
 #[test]

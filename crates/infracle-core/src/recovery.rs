@@ -105,8 +105,22 @@ pub struct Path {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recovery {
+    /// When the service is back, in hours after the scenario starts.
     pub time: Time,
+    /// When the outage that `time` ends began: 0 unless the scenario times its events
+    /// (docs/ordered-failures.md).
+    pub from: Ratio,
     pub path: Path,
+}
+
+impl Recovery {
+    /// How long the outage lasts.
+    pub fn length(&self) -> Time {
+        match &self.time {
+            Time::At(t) => Time::At((t - &self.from).max(Ratio::zero())),
+            Time::Never => Time::Never,
+        }
+    }
 }
 
 /// What a scenario that destroys or corrupts data adds to the recovery time.
@@ -130,11 +144,26 @@ pub fn recover(
     repair: &dyn Fn(Basic) -> Time,
     restore: Option<&Restore>,
 ) -> Recovery {
-    let mut solver = Solver::new(model, repair, restore);
+    let at_start = |b: Basic| (repair(b) != Time::zero()).then(Ratio::zero);
+    recover_at(model, service, repair, &at_start, restore)
+}
+
+/// As [`recover`], with each failed event `b` stopping at `start(b)` hours, `None` for one
+/// that did not fail: a takeover begins when the member that served stops, and a grace when
+/// its target does (docs/ordered-failures.md).
+fn recover_at(
+    model: &Model,
+    service: ServiceId,
+    repair: &dyn Fn(Basic) -> Time,
+    start: &dyn Fn(Basic) -> Option<Ratio>,
+    restore: Option<&Restore>,
+) -> Recovery {
+    let mut solver = Solver::new(model, repair, start, restore);
     let root = Node::Service(service);
     let (time, ..) = solver.solve(root);
     Recovery {
         time,
+        from: Ratio::zero(),
         path: solver.path(root),
     }
 }
@@ -142,7 +171,8 @@ pub fn recover(
 /// When `node` is up again: `At(0)` for a node that never stopped. The same rules as
 /// `recover`, for any node.
 pub fn recover_node(model: &Model, node: Node, repair: &dyn Fn(Basic) -> Time) -> Time {
-    Solver::new(model, repair, None).solve(node).0
+    let at_start = |b: Basic| (repair(b) != Time::zero()).then(Ratio::zero);
+    Solver::new(model, repair, &at_start, None).solve(node).0
 }
 
 /// A node's time, what set it, and how many steps lie below the node on that path.
@@ -151,6 +181,10 @@ type Entry = (Time, Cause, usize);
 struct Solver<'a> {
     model: &'a Model,
     repair: &'a dyn Fn(Basic) -> Time,
+    /// When each failed event stops; `None` for one that did not fail.
+    start: &'a dyn Fn(Basic) -> Option<Ratio>,
+    /// When each node first stops, `None` for one that never does (see [`Self::stop`]).
+    stops: HashMap<Node, Option<Ratio>>,
     restore: Option<&'a Restore<'a>>,
     /// The roles with `replication` whose every data member is destroyed, or that are corrupted.
     lost: Vec<RoleId>,
@@ -178,6 +212,7 @@ impl<'a> Solver<'a> {
     fn new(
         model: &'a Model,
         repair: &'a dyn Fn(Basic) -> Time,
+        start: &'a dyn Fn(Basic) -> Option<Ratio>,
         restore: Option<&'a Restore<'a>>,
     ) -> Self {
         let lost = restore.map_or_else(Vec::new, |rs| {
@@ -202,6 +237,8 @@ impl<'a> Solver<'a> {
         Solver {
             model,
             repair,
+            start,
+            stops: HashMap::new(),
             restore,
             lost,
             memo: HashMap::new(),
@@ -447,7 +484,9 @@ impl<'a> Solver<'a> {
                 Hold::Soft | Hold::Start => {}
                 Hold::SoftFor(grace) => {
                     let entry = self.input(d.target.node());
-                    if entry.0 > Time::At(grace.clone()) {
+                    // The grace runs from when the target stopped.
+                    let since = self.stop(d.target.node()).unwrap_or_else(Ratio::zero);
+                    if entry.0 > Time::At(since + grace) {
                         out.push(entry);
                     }
                 }
@@ -458,6 +497,112 @@ impl<'a> Solver<'a> {
     /// The failed event's repair time, or 0 for one that did not fail.
     fn own(&self, b: Basic) -> Time {
         (self.repair)(b)
+    }
+
+    /// When `n` first stops, `None` when nothing it needs fails: the earliest stop of its own
+    /// event and its hard inputs, the stop that leaves a role short of `needs` units, or the
+    /// stop of a member that serves. With every event at 0 it is 0 for a node that stops, so
+    /// a scenario without `after` reads as before (docs/ordered-failures.md).
+    fn stop(&mut self, n: Node) -> Option<Ratio> {
+        if let Some(hit) = self.stops.get(&n) {
+            return hit.clone();
+        }
+        // A dependency cycle is rejected by `check`; this guards the recursion all the same.
+        self.stops.insert(n, None);
+        let m = self.model;
+        let mut of: Vec<Option<Ratio>> = Vec::new();
+        let deps = |deps: &[Dep]| -> Vec<Node> {
+            deps.iter()
+                .filter(|d| matches!(d.hold, Hold::Hard | Hold::SoftFor(_)))
+                .map(|d| d.target.node())
+                .collect()
+        };
+        let result = match n {
+            Node::Domain(d) => {
+                of.push((self.start)(Basic::Domain(d)));
+                for &p in &m.domain(d).parents {
+                    of.push(self.stop(Node::Domain(p)));
+                }
+                of.into_iter().flatten().min()
+            }
+            Node::Component(c) => {
+                of.push((self.start)(Basic::Component(c)));
+                for &d in &m.component(c).placed {
+                    of.push(self.stop(Node::Domain(d)));
+                }
+                for x in deps(&m.component(c).requires) {
+                    of.push(self.stop(x));
+                }
+                of.into_iter().flatten().min()
+            }
+            Node::Role(r) => {
+                let role = m.role(r);
+                let own = if role.switching() {
+                    role.serving()
+                        .iter()
+                        .filter_map(|&c| self.stop(Node::Component(c)))
+                        .min()
+                } else {
+                    let quorum = m.quorum(r);
+                    let mut units: Vec<Ratio> = quorum
+                        .units
+                        .iter()
+                        .filter_map(|unit| {
+                            unit.iter()
+                                .filter_map(|&c| self.stop(Node::Component(c)))
+                                .min()
+                        })
+                        .collect();
+                    units.sort();
+                    let spare = quorum.units.len().saturating_sub(quorum.k as usize);
+                    units.into_iter().nth(spare)
+                };
+                of.push(own);
+                for x in deps(&role.requires) {
+                    of.push(self.stop(x));
+                }
+                of.into_iter().flatten().min()
+            }
+            Node::Service(s) => {
+                for x in deps(&m.service(s).requires) {
+                    of.push(self.stop(x));
+                }
+                of.into_iter().flatten().min()
+            }
+            Node::Network(net) => {
+                let network = m.network(net);
+                of.push((self.start)(Basic::Network(net)));
+                for &d in &network.placed {
+                    of.push(self.stop(Node::Domain(d)));
+                }
+                if let Some(p) = network.part_of {
+                    of.push(self.stop(Node::Network(p)));
+                }
+                of.into_iter().flatten().min()
+            }
+            Node::Link(l) => {
+                of.push((self.start)(Basic::Link(l)));
+                for &d in &m.link(l).placed {
+                    of.push(self.stop(Node::Domain(d)));
+                }
+                of.into_iter().flatten().min()
+            }
+            // A flow stops once every path has.
+            Node::Flow(f) => {
+                let mut latest: Option<Ratio> = Some(Ratio::zero());
+                for path in &m.flow(f).paths {
+                    let first = path.elements().filter_map(|e| self.stop(e)).min();
+                    latest = match (latest, first) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        _ => None,
+                    };
+                }
+                latest.filter(|_| !m.flow(f).paths.is_empty())
+            }
+            Node::Scenario(_) | Node::Firewall(_) => None,
+        };
+        self.stops.insert(n, result.clone());
+        result
     }
 
     /// A role that switches (docs/transitions.md). With primaries, the `needs`-th earliest of
@@ -503,6 +648,13 @@ impl<'a> Solver<'a> {
             }
         };
         if !role.primaries.is_empty() {
+            // A spare takes a slot once a primary has stopped: the first that did.
+            let after = role
+                .primaries
+                .iter()
+                .filter_map(|&p| self.stop(Node::Component(p)))
+                .min()
+                .map_or_else(Time::zero, Time::At);
             let mut slots: Vec<Entry> = Vec::new();
             for &p in role.primaries.iter().filter(|&&p| serves(p)) {
                 slots.push(self.input(Node::Component(p)));
@@ -512,10 +664,23 @@ impl<'a> Solver<'a> {
                 .iter()
                 .filter(|&&c| !role.primaries.contains(&c) && serves(c))
             {
-                slots.push(takes_over(self, c, &Time::zero()));
+                slots.push(takes_over(self, c, &after));
             }
             slots.sort_by(by_time);
-            return slots.into_iter().nth(k - 1).unwrap_or(never);
+            let served = slots.into_iter().nth(k - 1).unwrap_or(never.clone());
+            if !role.blocks_without_standby {
+                return served;
+            }
+            // Writes also wait for a member besides the one that serves: any member, one
+            // back empty catching up as soon as it is up (docs/ordered-failures.md).
+            let mut members: Vec<Entry> = role
+                .members
+                .iter()
+                .map(|&c| self.input(Node::Component(c)))
+                .collect();
+            members.sort_by(by_time);
+            let standby = members.into_iter().nth(k).unwrap_or(never);
+            return largest(vec![served, standby]);
         }
         let mut members: Vec<(ComponentId, Entry)> = role
             .members
@@ -729,6 +894,104 @@ pub fn judge(
     corruption: Option<Corruption>,
     objective: &Ratio,
 ) -> Judgement {
+    judge_at(
+        model,
+        service,
+        fails,
+        &|_| Ratio::zero(),
+        destroys,
+        corruption,
+        objective,
+    )
+}
+
+/// The longest outage of `service` when each event `b` of `fails` stops `at(b)` hours after the
+/// start and is back `repair(b)` hours after that (docs/ordered-failures.md).
+///
+/// Between two event times nothing stops, so the service recovers as `recover` says for the
+/// events that have happened, read as if the primaries served at each: a takeover earlier in
+/// the scenario is not carried to a later event. An outage under way when the next event
+/// happens goes on through it. Each outage is measured from the event time it began at, and
+/// `from` is that time. With every event at 0 this is `recover`.
+#[allow(clippy::too_many_arguments)]
+fn outages(
+    model: &Model,
+    service: ServiceId,
+    fails: &[Basic],
+    at: &dyn Fn(Basic) -> Ratio,
+    destroys: &[Basic],
+    corruption: Option<Corruption>,
+    repair: &dyn Fn(Basic) -> Time,
+    restore_time: &dyn Fn(ComponentId) -> Time,
+) -> Recovery {
+    // The start is always a time: a corruption alone stops the service from there.
+    let mut times: Vec<Ratio> = fails.iter().map(|&b| at(b)).collect();
+    times.push(Ratio::zero());
+    times.sort();
+    times.dedup();
+    let mut done: Vec<Recovery> = Vec::new();
+    let mut current: Option<Recovery> = None;
+    for tau in &times {
+        let happened = |b: Basic| fails.contains(&b) && at(b) <= *tau;
+        let now: Vec<Basic> = destroys.iter().copied().filter(|&b| happened(b)).collect();
+        let destroyed = destroyed_components(model, &now);
+        let rec = recover_at(
+            model,
+            service,
+            &|b| {
+                if happened(b) {
+                    repair(b).plus(&at(b))
+                } else {
+                    Time::zero()
+                }
+            },
+            &|b| happened(b).then(|| at(b)),
+            Some(&Restore {
+                destroyed: &destroyed,
+                corruption,
+                time: restore_time,
+            }),
+        );
+        let start = Time::At(tau.clone());
+        // The outage before this event either ended by now or goes on through it.
+        let ongoing = match current.take() {
+            Some(c) if c.time > start => Some(c),
+            ended => {
+                done.extend(ended);
+                None
+            }
+        };
+        if rec.time <= start {
+            done.extend(ongoing);
+            continue;
+        }
+        let from = ongoing.map_or_else(|| tau.clone(), |c| c.from);
+        current = Some(Recovery { from, ..rec });
+    }
+    done.extend(current);
+    // The longest; of equal ones the first.
+    done.into_iter()
+        .reduce(|best, next| {
+            if next.length() > best.length() {
+                next
+            } else {
+                best
+            }
+        })
+        .unwrap_or_else(|| recover(model, service, &|_| Time::zero(), None))
+}
+
+/// [`judge`] for a scenario whose events happen at different times: event `b` at `at(b)` hours
+/// after the start. The verdict reads the longest outage (docs/ordered-failures.md).
+pub fn judge_at(
+    model: &Model,
+    service: ServiceId,
+    fails: &[Basic],
+    at: &dyn Fn(Basic) -> Ratio,
+    destroys: &[Basic],
+    corruption: Option<Corruption>,
+    objective: &Ratio,
+) -> Judgement {
     let objective = Time::At(objective.clone());
     let destroyed = destroyed_components(model, destroys);
     let bounded = |b: Basic| model.basic_figures(b).max_repair_hours.map(Time::At);
@@ -740,33 +1003,27 @@ pub fn judge(
                 .clone()
                 .map_or_else(|| unbounded(Basic::Component(c)), Time::At)
         };
-        recover(
+        outages(
             model,
             service,
-            &|b| {
-                if fails.contains(&b) {
-                    bounded(b).unwrap_or_else(|| unbounded(b))
-                } else {
-                    Time::zero()
-                }
-            },
-            Some(&Restore {
-                destroyed: &destroyed,
-                corruption,
-                time: &restore_time,
-            }),
+            fails,
+            at,
+            destroys,
+            corruption,
+            &|b| bounded(b).unwrap_or_else(|| unbounded(b)),
+            &restore_time,
         )
     };
     let bound = run(&|_| Time::Never);
     let free = run(&|_| Time::zero());
-    let exact = bound.time == free.time;
-    if bound.time <= objective {
+    let exact = bound.length() == free.length();
+    if bound.length() <= objective {
         return Judgement::Met {
             recovery: bound,
             exact,
         };
     }
-    if free.time > objective {
+    if free.length() > objective {
         return Judgement::Unmet {
             recovery: free,
             exact,
@@ -790,7 +1047,7 @@ pub fn judge(
                 Time::zero()
             }
         })
-        .time
+        .length()
             > objective
     };
     let mut events: Vec<Basic> = if unbounded.len() <= PIVOT_LIMIT {
@@ -818,7 +1075,7 @@ pub fn judge(
         unbounded
     };
     events.sort_by(|a, b| model.basic_name(*a).cmp(model.basic_name(*b)));
-    let mean = match run_with_mttr(model, service, fails, destroys, corruption).time {
+    let mean = match run_with_mttr(model, service, fails, at, destroys, corruption).length() {
         Time::At(t) => Some(t),
         Time::Never => None,
     };
@@ -829,10 +1086,10 @@ fn run_with_mttr(
     model: &Model,
     service: ServiceId,
     fails: &[Basic],
+    at: &dyn Fn(Basic) -> Ratio,
     destroys: &[Basic],
     corruption: Option<Corruption>,
 ) -> Recovery {
-    let destroyed = destroyed_components(model, destroys);
     let restore_time = |c: ComponentId| {
         model
             .component(c)
@@ -840,24 +1097,20 @@ fn run_with_mttr(
             .clone()
             .map_or(Time::Never, Time::At)
     };
-    recover(
+    outages(
         model,
         service,
+        fails,
+        at,
+        destroys,
+        corruption,
         &|b| {
-            if fails.contains(&b) {
-                model
-                    .basic_figures(b)
-                    .mttr_hours
-                    .map_or(Time::Never, Time::At)
-            } else {
-                Time::zero()
-            }
+            model
+                .basic_figures(b)
+                .mttr_hours
+                .map_or(Time::Never, Time::At)
         },
-        Some(&Restore {
-            destroyed: &destroyed,
-            corruption,
-            time: &restore_time,
-        }),
+        &restore_time,
     )
 }
 

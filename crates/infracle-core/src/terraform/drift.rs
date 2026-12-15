@@ -1355,6 +1355,7 @@ mod tests {
                 "mode",
                 "switchover",
                 "failback",
+                "withoutStandby",
                 "fencing",
                 "replication",
                 "maxLag",

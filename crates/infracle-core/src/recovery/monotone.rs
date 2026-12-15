@@ -509,7 +509,8 @@ impl Inputs<'_> {
     /// How many restores the solver cut for these inputs.
     fn cuts(&self) -> usize {
         self.with(|rep, rs| {
-            let mut solver = Solver::new(self.model, rep, Some(rs));
+            let at_start = |b: Basic| (rep(b) != Time::zero()).then(Ratio::zero);
+            let mut solver = Solver::new(self.model, rep, &at_start, Some(rs));
             solver.solve(Node::Service(ServiceId(0)));
             solver.cuts
         })
@@ -609,7 +610,7 @@ fn check_model(model: &Model, text: &str, label: &str, rng: &mut Rng, seen: &mut
                 corruption,
                 time: &zt,
             };
-            Solver::new(model, &z, Some(&rs)).lost.len()
+            Solver::new(model, &z, &|_| None, Some(&rs)).lost.len()
         };
         seen.lost_role_cases += usize::from(lost > 0);
         for _ in 0..2 {

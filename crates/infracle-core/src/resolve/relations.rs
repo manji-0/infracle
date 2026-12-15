@@ -14,6 +14,8 @@ struct RelItem {
     word: Option<Ident>,
     /// The grace of `soft(X, 1h)`, in hours (docs/delayed.md).
     grace: Option<Ratio>,
+    /// The time of `after(X, 4m)`, in hours (docs/ordered-failures.md).
+    at: Option<Ratio>,
     span: Span,
 }
 
@@ -284,6 +286,7 @@ impl Resolver {
                     },
                     word: None,
                     grace: None,
+                    at: None,
                     span: v.span,
                 }),
                 ValueKind::Call(p)
@@ -294,27 +297,30 @@ impl Resolver {
                     let Some(Arg::Ident(target)) = p.call.args.first() else {
                         unreachable!()
                     };
-                    let grace = match &p.call.args[1..] {
-                        [] => None,
-                        [Arg::Dur { text, .. }] if p.call.name.name == "soft" => {
-                            parse_hours(text).filter(|h| !h.is_zero())
-                        }
+                    let w = p.call.name.name.as_str();
+                    let duration = match &p.call.args[1..] {
+                        [Arg::Dur { text, .. }] => Some(parse_hours(text)),
                         _ => None,
                     };
-                    if p.call.args.len() > 1 && grace.is_none() {
-                        let w = &p.call.name.name;
-                        let message = if w == "soft" {
-                            format!("`{w}` takes a name and at most one duration greater than 0, as in `{w}(Name, 1h)`")
-                        } else {
-                            format!("`{w}` takes one name, as in `{w}(Name)`")
-                        };
-                        self.err(Code::InvalidClause, v.span, message);
-                        continue;
-                    }
+                    let (grace, at) = match (w, p.call.args.len(), duration) {
+                        ("after", 2, Some(Some(t))) => (None, Some(t)),
+                        ("soft", 2, Some(Some(g))) if !g.is_zero() => (Some(g), None),
+                        (w, 1, _) if w != "after" => (None, None),
+                        _ => {
+                            let message = match w {
+                                "soft" => format!("`{w}` takes a name and at most one duration greater than 0, as in `{w}(Name, 1h)`"),
+                                "after" => format!("`{w}` takes a name and a duration, as in `{w}(Name, 4m)`"),
+                                _ => format!("`{w}` takes one name, as in `{w}(Name)`"),
+                            };
+                            self.err(Code::InvalidClause, v.span, message);
+                            continue;
+                        }
+                    };
                     out.push(RelItem {
                         name: target.clone(),
                         word: Some(p.call.name.clone()),
                         grace,
+                        at,
                         span: v.span,
                     });
                 }
@@ -661,6 +667,20 @@ impl Resolver {
                         _ => continue,
                     };
                     let scenario = &mut self.model.scenarios[s.index()];
+                    // One event happens at one time, wherever the scenario names it.
+                    let at = item.at.clone().unwrap_or_else(Ratio::zero);
+                    if scenario.fails.contains(&basic) && scenario.time_of(basic) != at {
+                        let message = format!(
+                            "`{}` happens once in a scenario: name it at one time, in `destroys` alone if its data is lost",
+                            item.name.name
+                        );
+                        self.err(Code::InvalidClause, item.span, message);
+                        continue;
+                    }
+                    let scenario = &mut self.model.scenarios[s.index()];
+                    if !at.is_zero() && !scenario.at.iter().any(|(e, _)| *e == basic) {
+                        scenario.at.push((basic, at));
+                    }
                     // A destroyed event is down too.
                     if !scenario.fails.contains(&basic) {
                         scenario.fails.push(basic);

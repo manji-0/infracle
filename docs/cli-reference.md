@@ -177,6 +177,7 @@ meetsRto(Checkout, LoseApps): unmet  (recovers at 2h by repair of App1 via AppTi
 meetsRto(Checkout, LoseAz1): not decided (RepairUnbounded: Az1; mean recovery 4h from mttr)
 ```
 
+- `down from S, recovers at T` appears for a scenario with `after`: the longest outage began at the event time `S`, and the objective is compared with `T - S` ([ordered-failures.md](./ordered-failures.md)).
 - `recovers at T` is the exact recovery time. It appears when no faulted event without `maxRepair` exists, or none affects the result.
 - `recovers within T` appears when the verdict is met and a faulted event without `maxRepair` could make recovery earlier. `T` is the time if that event never came back, so it is the worst case.
 - `recovers no earlier than T` appears when the verdict is unmet and a faulted event without `maxRepair` could make recovery later. `T` is the time if that event came back at once, so it is the best case.

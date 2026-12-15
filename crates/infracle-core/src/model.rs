@@ -317,6 +317,10 @@ pub struct Role {
     pub sla_across: Option<String>,
     /// A promotion revokes the old primary, even one the monitor cannot see.
     pub fencing: bool,
+    /// `withoutStandby: "block"` on a sync failover role: writes wait while the member that
+    /// serves has no other member up, so the role needs one member more than `needs`
+    /// (docs/ordered-failures.md).
+    pub blocks_without_standby: bool,
     pub members: Vec<ComponentId>,
     pub primaries: Vec<ComponentId>,
     pub requires: Vec<Dep>,
@@ -391,9 +395,25 @@ pub struct Scenario {
     pub corrupts: Vec<RoleId>,
     /// The longest time between the corruption and noticing it (`maxDetection`).
     pub max_detection: Option<Ratio>,
+    /// The hours after the start at which an event of `fails` happens, `after(X, d)`, for the
+    /// events written with a time above 0 (docs/ordered-failures.md).
+    pub at: Vec<(Basic, Ratio)>,
 }
 
 impl Scenario {
+    /// When event `b` happens: hours after the start, 0 unless written with `after`.
+    pub fn time_of(&self, b: Basic) -> Ratio {
+        self.at
+            .iter()
+            .find(|(e, _)| *e == b)
+            .map_or_else(<Ratio as num_traits::Zero>::zero, |(_, t)| t.clone())
+    }
+
+    /// Whether some event happens after the start.
+    pub fn timed(&self) -> bool {
+        !self.at.is_empty()
+    }
+
     /// The scenario's corruption, when it corrupts a role. A checked model gives every such
     /// scenario a `maxDetection`.
     pub fn corruption(&self) -> Option<Corruption<'_>> {
@@ -819,9 +839,12 @@ impl Model {
         let Some(replicas) = &role.replicas else {
             return Quorum {
                 units: role.members.iter().map(|&c| vec![c]).collect(),
-                // Read for every user at once, a shards role needs each member.
+                // Read for every user at once, a shards role needs each member; a role that
+                // blocks writes without a standby needs one.
                 k: if role.shards {
                     role.members.len() as u32
+                } else if role.blocks_without_standby {
+                    role.needs + 1
                 } else {
                     role.needs
                 },

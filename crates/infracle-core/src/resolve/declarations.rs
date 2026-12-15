@@ -417,6 +417,22 @@ impl Resolver {
                         );
                     }
                 }
+                // Only a sync failover role waits for a standby: an async one never did.
+                let without_standby = self.word(c, "withoutStandby", Some(&["async", "block"]));
+                if let Some(slot) = c.get("withoutStandby") {
+                    let sync = replication
+                        .as_ref()
+                        .is_some_and(|r| r.mode == Replication::Sync);
+                    if !(failover && sync) {
+                        self.err(
+                            Code::InvalidClause,
+                            slot.name_span,
+                            format!(
+                                "`withoutStandby` applies to a role with `mode: \"failover\"` and `replication: \"sync\"`, not to role `{name}`"
+                            ),
+                        );
+                    }
+                }
                 let sla = self.percent(c, "sla");
                 let sla_across = self.word(c, "slaAcross", None);
                 if let (None, Some(slot)) = (&sla, c.get("slaAcross")) {
@@ -441,6 +457,7 @@ impl Resolver {
                     sla,
                     sla_across,
                     fencing: fencing == Some(true),
+                    blocks_without_standby: failover && without_standby.as_deref() == Some("block"),
                     members: Vec::new(),
                     primaries: Vec::new(),
                     requires: Vec::new(),
@@ -476,6 +493,7 @@ impl Resolver {
                     destroys: Vec::new(),
                     corrupts: Vec::new(),
                     max_detection: self.hours(c, "maxDetection", false),
+                    at: Vec::new(),
                 };
                 self.model.scenarios.push(scenario);
                 Node::Scenario(ScenarioId(self.model.scenarios.len() as u32 - 1))

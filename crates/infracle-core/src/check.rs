@@ -303,6 +303,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
     out.extend(relay_hops(model));
     if !has_errors(&out) {
         out.extend(vacuous_scenarios(model));
+        out.extend(order_not_read(model));
     }
     out.sort_by_key(|d| d.severity() != crate::diag::Severity::Error);
     out
@@ -747,6 +748,49 @@ fn cycles(model: &Model) -> Vec<Diagnostic> {
     for n in model.nodes() {
         if !marks.contains_key(&n) {
             walk(model, n, &mut marks, &mut Vec::new(), &mut out);
+        }
+    }
+    out
+}
+
+/// `OrderNotRead` for a scenario with `after` that stops a member of a ring (`replicas`) or of a
+/// consensus role: those read every event as happening at the start (docs/ordered-failures.md).
+fn order_not_read(model: &Model) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for sc in model.scenarios.iter().filter(|sc| sc.timed()) {
+        let down = |b: Basic| {
+            if sc.fails.contains(&b) {
+                crate::recovery::Time::Never
+            } else {
+                crate::recovery::Time::zero()
+            }
+        };
+        let roles: Vec<&str> = model
+            .roles
+            .iter()
+            .filter(|role| role.replicas.is_some() || role.consensus)
+            .filter(|role| {
+                role.members.iter().any(|&c| {
+                    crate::recovery::recover_node(model, Node::Component(c), &down)
+                        != crate::recovery::Time::zero()
+                })
+            })
+            .map(|role| role.name.as_str())
+            .collect();
+        if !roles.is_empty() {
+            out.push(Diagnostic::new(
+                Code::OrderNotRead,
+                sc.span,
+                format!(
+                    "scenario `{}` times its events with `after`, but {} read every event as happening at the start",
+                    sc.name,
+                    roles
+                        .iter()
+                        .map(|r| format!("`{r}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ));
         }
     }
     out

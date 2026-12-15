@@ -23,10 +23,12 @@ pub enum Loss {
 pub enum Rule {
     /// The primary did not stop.
     PrimaryUp,
-    /// The primary stopped and a standby with data takes over.
+    /// The primary stopped and a standby with data takes over. `stale` is how long before the
+    /// primary stopped the standby did: it missed the writes since (docs/ordered-failures.md).
     Promote {
         standby: ComponentId,
         replication: Replication,
+        stale: Ratio,
     },
     /// The primary stopped and holds the only copy; its repair is awaited.
     WaitForPrimary,
@@ -240,6 +242,74 @@ fn newest_backup(
         .min()
 }
 
+/// When each event of a scenario is down: from `at(b)` until `at(b)` plus its `maxRepair`, or for
+/// ever without one (docs/ordered-failures.md).
+struct Timeline<'a> {
+    model: &'a Model,
+    fails: &'a [Basic],
+    at: &'a dyn Fn(Basic) -> Ratio,
+}
+
+impl Timeline<'_> {
+    fn down(&self, b: Basic, t: &Ratio) -> bool {
+        let start = (self.at)(b);
+        self.fails.contains(&b)
+            && start <= *t
+            && self
+                .model
+                .basic_figures(b)
+                .max_repair_hours
+                .is_none_or(|r| start + r > *t)
+    }
+
+    /// Whether `node` is stopped at `t` by the events down then.
+    fn stopped(&self, node: Node, t: &Ratio) -> bool {
+        recover_node(self.model, node, &|b| {
+            if self.down(b, t) {
+                Time::Never
+            } else {
+                Time::zero()
+            }
+        }) != Time::zero()
+    }
+
+    /// The times at which some event starts or ends, in order.
+    fn breaks(&self) -> Vec<Ratio> {
+        let mut out: Vec<Ratio> = Vec::new();
+        for &b in self.fails {
+            let start = (self.at)(b);
+            if let Some(r) = self.model.basic_figures(b).max_repair_hours {
+                out.push(&start + r);
+            }
+            out.push(start);
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The first time `node` is stopped, `None` when it never is.
+    fn first_stop(&self, node: Node) -> Option<Ratio> {
+        self.breaks().into_iter().find(|t| self.stopped(node, t))
+    }
+
+    /// How long `node` has been stopped at `t`: 0 when it is up then, else back to the start of
+    /// that stop. The state changes only at the breaks, so they are the candidates.
+    fn stopped_for(&self, node: Node, t: &Ratio) -> Ratio {
+        if !self.stopped(node, t) {
+            return Ratio::zero();
+        }
+        let mut since = t.clone();
+        for b in self.breaks().into_iter().rev().filter(|b| b < t) {
+            if !self.stopped(node, &b) {
+                break;
+            }
+            since = b;
+        }
+        t - since
+    }
+}
+
 /// The row of the loss tables that sets the loss of one role with `replication`, when `fails`
 /// stop and `destroyed` lose their data. A corrupted role is judged by its backups alone:
 /// corruption reaches every copy.
@@ -247,7 +317,7 @@ fn role_rule(
     model: &Model,
     r: RoleId,
     replication: &Replication,
-    fails: &[Basic],
+    timeline: &Timeline,
     destroyed: &HashSet<ComponentId>,
     corruption: Option<Corruption>,
 ) -> Rule {
@@ -285,22 +355,28 @@ fn role_rule(
         };
     }
     let primary = primary_of(role);
-    let stopped = recover_node(model, Node::Component(primary), &|b| {
-        if fails.contains(&b) {
-            Time::Never
-        } else {
-            Time::zero()
-        }
-    }) != Time::zero();
+    let Some(stop) = timeline.first_stop(Node::Component(primary)) else {
+        return Rule::PrimaryUp;
+    };
+    // The standby that missed the least since it stopped: writes go on without a standby
+    // unless the role blocks them. Of equal ones the first.
     let standby = data_members(role)
         .into_iter()
-        .find(|&c| c != primary && !destroyed.contains(&c));
-    if !stopped {
-        Rule::PrimaryUp
-    } else if let Some(standby) = standby {
+        .filter(|&c| c != primary && !destroyed.contains(&c))
+        .map(|c| {
+            let stale = if role.blocks_without_standby {
+                Ratio::zero()
+            } else {
+                timeline.stopped_for(Node::Component(c), &stop)
+            };
+            (stale, c)
+        })
+        .reduce(|best, next| if next.0 < best.0 { next } else { best });
+    if let Some((stale, standby)) = standby {
         Rule::Promote {
             standby,
             replication: replication.clone(),
+            stale,
         }
     } else if !destroyed.contains(&primary) {
         Rule::WaitForPrimary
@@ -338,9 +414,11 @@ impl Rule {
                 ..
             } => Loss::Bounded(interval(backup)),
             Rule::QuorumLost { backup: None, .. } => Loss::Unbounded,
-            Rule::Promote { replication, .. } => match replication {
-                Replication::Async { max_lag } => Loss::Bounded(max_lag.clone()?),
-                _ => Loss::Bounded(Ratio::zero()),
+            Rule::Promote {
+                replication, stale, ..
+            } => match replication {
+                Replication::Async { max_lag } => Loss::Bounded(stale + max_lag.clone()?),
+                _ => Loss::Bounded(stale.clone()),
             },
             Rule::Restore { backup } => Loss::Bounded(interval(backup)),
             Rule::Rollback { backup, detection } => Loss::Bounded(interval(backup) + detection),
@@ -349,15 +427,18 @@ impl Rule {
     }
 }
 
-/// What `service` loses when the events of `fails` stop, those of `destroys` lose their data
-/// and `corruption` corrupts its roles. The worst role wins; of equal ones the first declared.
+/// What `service` loses when the events of `fails` stop, each `at(b)` hours after the start,
+/// those of `destroys` lose their data and `corruption` corrupts its roles. The worst role wins;
+/// of equal ones the first declared.
 pub fn service_loss(
     model: &Model,
     service: ServiceId,
     fails: &[Basic],
+    at: &dyn Fn(Basic) -> Ratio,
     destroys: &[Basic],
     corruption: Option<Corruption>,
 ) -> ServiceLoss {
+    let timeline = Timeline { model, fails, at };
     let destroyed = destroyed_components(model, destroys);
     let mut worst: Option<RoleLoss> = None;
     let mut lag_unknown = Vec::new();
@@ -365,7 +446,7 @@ pub fn service_loss(
         let Some(clause) = &model.role(r).replication else {
             continue;
         };
-        let rule = role_rule(model, r, &clause.mode, fails, &destroyed, corruption);
+        let rule = role_rule(model, r, &clause.mode, &timeline, &destroyed, corruption);
         let Some(loss) = rule.loss(model) else {
             if let Rule::Promote { standby, .. } = rule {
                 lag_unknown.push((r, standby));

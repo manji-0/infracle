@@ -3,8 +3,9 @@
 <!-- derived-from ./audit-2026-12.md#e-and-f-concepts-the-language-lacks-p33 -->
 <!-- constrained-by ./transitions.md#f2-and-f3-proposed-to-move-out-of-p33 -->
 <!-- constrained-by ./rpo.md#computing-the-loss -->
+<!-- constrained-by ./rto.md -->
 
-Status: design. Nothing is implemented. The **Decisions** below wait for the user.
+Status: implemented in P36. The user took every recommended Decision. Two points changed in the implementation; [Implemented](#implemented) lists them.
 
 ## The problem
 
@@ -34,7 +35,7 @@ const Database: Role = { ..., mode: "failover", replication: "sync", withoutStan
 ```
 
 - `withoutStandby: "async"` (the default): the primary keeps taking writes while no standby is up, and a standby that comes back catches up. A standby that was down when the primary is lost misses the writes since it stopped.
-- `withoutStandby: "block"`: writes wait while no standby is up. The role is down then: it needs its primary and one standby up. No write is lost, and the availability is lower.
+- `withoutStandby: "block"`: writes wait while no standby is up. The role is down then: it needs its primary and one standby up, `needs + 1` members, also after a takeover until a second member is back. No write is lost, and the availability is lower.
 - Only on a `replication: "sync"` failover role (`InvalidClause` elsewhere).
 
 The default is the reading that never hides a loss, and it changes no existing figure: with every event at time 0, a standby has missed nothing (below). The other option, `block` by default, would make every `sync` failover role down whenever its standby is down. 20 models have such a role, so their availability and `survives` verdicts would move.
@@ -48,7 +49,7 @@ const Both: Scenario = { label: "standby stops, primary disk lost 4 minutes late
   fails: [Db2], destroys: [after(Db1, 4m)] }
 ```
 
-- `after(X, d)` in `fails`, `destroys` or `corrupts`: the event happens `d` after the scenario starts. A bare name is `after(X, 0s)`.
+- `after(X, d)` in `fails` or `destroys`: the event happens `d` after the scenario starts. A bare name is `after(X, 0s)`. An event happens once: naming it at two times, as in `fails: [X], destroys: [after(X, 4m)]`, is `InvalidClause` (write it in `destroys` alone). `corrupts` takes no `after` in P36.
 - The other options considered:
   - **Staged scenarios** (`steps: [{ fails: [Db2] }, { after: 4m, destroys: [Db1] }]`): the same information in a new nested form that no other field uses.
   - **No new syntax**, reading a standby that stops in the scenario as stale by up to its `maxRepair`: this guesses an order the scenario never states, and it would move every existing `meetsRpo` that stops a standby.
@@ -60,7 +61,7 @@ Each event is down from its time `t_e` until `t_e` plus its repair (the same rep
 | Check | Reads the times | How |
 |---|---|---|
 | `meetsRpo` | yes | row 2 of [the loss table](./rpo.md#computing-the-loss) gains a stale window, below |
-| `meetsRto` | yes | each member and repair counts from its own event's time; the verdict reads every outage the scenario causes, each from the moment the service stops to the moment it is back, against the objective |
+| `meetsRto` | yes | each member and repair counts from its own event's time; the verdict reads the longest outage the scenario causes, from the event time it began at to the moment the service is back, against the objective |
 | `survives` | no | reads every event down at once, the state once all have happened. Unchanged |
 | `avail`, `cuts`, `tolerates` | no | they read no scenario |
 | rings (`replicas`) and `mode: "consensus"` | no | a member that stopped earlier is read as at time 0; a scenario with `after` on such a role gives the warning `OrderNotRead` |
@@ -71,10 +72,12 @@ Each event is down from its time `t_e` until `t_e` plus its repair (the same rep
 
 | Scenario | `async` (recommended) | `block` |
 |---|---|---|
-| `fails: [Db2], destroys: [Db1]` (today) | loss 0, recovers 6m: unchanged | loss 0, down from 0, recovers 6m |
-| `destroys: [after(Db1, 4m)]` | loss 4m (`Db2` may still be down at 4m): met; down from 4m to 6m | loss 0; down from 0 (writes wait) to 6m |
-| `destroys: [after(Db1, 10m)]` | loss 0 (`Db2` back by 5m and caught up); down from 10m to 11m | loss 0; down from 0 to 5m, and from 10m to 11m |
+| `fails: [Db2], destroys: [Db1]` (today) | loss 0, recovers 6m: unchanged | loss 0, down from 0, recovers 6m (`Db2` promoted at 6m, `Db1` back empty at 5m to be its standby) |
+| `destroys: [after(Db1, 4m)]` | loss 4m (`Db2` may still be down at 4m): met; down from 4m to 6m | loss 0; down from 0 (writes wait) to 9m: `Db2` serves from 6m, and its writes wait for `Db1`, back at 9m |
+| `destroys: [after(Db1, 10m)]` | loss 0 (`Db2` back by 5m and caught up); down from 10m to 11m | loss 0; down from 0 to 5m, and from 10m to 15m (`Db2` serves from 11m and waits for `Db1`) |
 | `Db2` without `maxRepair`, `after(Db1, 10m)` | loss 10m: unmet; `meetsRto` not decided (`Db2` never bounded) | loss 0; `meetsRto` not decided: writes wait with no bound |
+
+The `block` column of the design said the promoted standby serves alone (6m, 6m, and 10m to 11m). That contradicts its own rule, that the role needs a second member up. PostgreSQL commits wait for the synchronous standbys, and Patroni's `synchronous_mode_strict` keeps "blocking all client write requests until at least one synchronous replica comes up" ([Patroni replication modes](https://patroni.readthedocs.io/en/latest/replication_modes.html)). Neither page says what a promoted standby does with no other member up; the table reads the same rule after a takeover, which is an inference from those pages, not a documented behavior.
 
 ## Moved here from P35
 
@@ -83,6 +86,15 @@ Each event is down from its time `t_e` until `t_e` plus its repair (the same rep
 ## Existing models
 
 No model writes `after(...)` or `withoutStandby` (checked over the 1,047 `.infra` files). Under the recommended default, a scenario without `after` reads exactly as today, because every stale window is empty. The all-model comparison must show zero differences.
+
+## Implemented
+
+- `withoutStandby: "block"` makes the role need `needs + 1` members, in every reading. `meetsRto` reads it as the takeover as before, and then the time a second member is up; a member back empty counts, catching up at once.
+- `meetsRto` runs the recovery once per event time `τ`, with the events up to `τ`, each back at its own time plus its repair. A spare takes over once the primary has stopped, and a grace `soft(X, g)` runs from when `X` stopped. Between two event times nothing stops, so the service is down from `τ` until that run's recovery, or until the next event time, where an outage under way goes on. The longest outage decides; of equal ones the first is reported, as `down from 4m, recovers at 6m`. The primary is read as serving at each event time: a takeover earlier in the scenario is not carried to a later event. With every event at 0 there is one run, the one of before.
+- The loss: the primary stops at the first time some event down then stops it; each standby not destroyed has been stopped for some time then (0 when up), and the role promotes the one stopped for the least. With every event at 0 both are 0.
+- `after` in `corrupts` is left out: the time a corruption is noticed would have to move with it.
+
+[`prototype/ordered/oracle.py`](../prototype/ordered/oracle.py) generates failover pairs in one zone or two, `sync` or `async`, unwritten, `async` or `block`, with events at random times, with and without `maxRepair`, and a destroyed primary. It compares `infracle verify`'s loss and longest outage with its own time line: 400 of 400 agree. Each of these mutations fails it: the window read from the latest break instead of the stop, a standby that came back read as still stale, `block` read as `async` in `meetsRto`, and a takeover read as starting at 0.
 
 ## Acceptance
 

@@ -247,6 +247,7 @@ const ROLE: &[FieldSpec] = &[
     field("mode", Shape::Words(&["failover", "consensus", "shards"])),
     field("switchover", Shape::Duration),
     field("failback", Shape::Duration),
+    field("withoutStandby", Shape::Words(&["async", "block"])),
     field("fencing", Shape::Flag),
     field("replication", Shape::Words(&["sync", "async", "none"])),
     field("maxLag", Shape::Duration),
@@ -273,12 +274,12 @@ const SCENARIO: &[FieldSpec] = &[
     relation(
         "fails",
         &[Root::Domain, Root::Component, Root::Network, Root::Link],
-        &[],
+        &["after"],
     ),
     relation(
         "destroys",
         &[Root::Domain, Root::Component, Root::Network, Root::Link],
-        &[],
+        &["after"],
     ),
     relation("corrupts", &[Root::Role], &[]),
 ];

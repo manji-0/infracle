@@ -12,7 +12,7 @@ use crate::ids::*;
 use crate::loss::{service_loss, stopped_events, Loss, ServiceLoss};
 use crate::model::{Assertion, Model, Node};
 use crate::num::Ratio;
-use crate::recovery::{judge, Judgement, Recovery};
+use crate::recovery::{judge_at, Judgement, Recovery};
 use crate::stop::{Stop, Stopped};
 use num_traits::{One, Zero};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1769,10 +1769,11 @@ impl<'m> Analysis<'m> {
                     .clone()
                     .expect("resolve rejects `meetsRto` on a service without `rto`");
                 let sc = self.model.scenario(*scenario);
-                let judged = judge(
+                let judged = judge_at(
                     self.model,
                     *service,
                     &sc.fails,
+                    &|b| sc.time_of(b),
                     &sc.destroys,
                     sc.corruption(),
                     &objective,
@@ -1834,6 +1835,7 @@ impl<'m> Analysis<'m> {
                     self.model,
                     *service,
                     &sc.fails,
+                    &|b| sc.time_of(b),
                     &sc.destroys,
                     sc.corruption(),
                 );

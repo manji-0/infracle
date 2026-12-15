@@ -139,6 +139,7 @@ fn loss_of(model: &Model, case: &Case) -> ServiceLoss {
         model,
         ServiceId(0),
         &fails,
+        &|_| Ratio::from_integer(0.into()),
         &case.destroys,
         Some(corruption(model)),
     )
