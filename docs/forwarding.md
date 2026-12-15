@@ -106,7 +106,7 @@ Repro `10-edge-to-edge.infra` sends on-premises traffic over Direct Connect and 
 
 ## Acceptance
 
-- The repros: `01-snat-allowlist` unmet with `{App}`; `01-control` unchanged; `07a` rewritten with `entersAt` finds the one path through the firewall, and its cut sets are `07d`'s with one event per attachment; `13b` with `type: "peering"` is `Unreachable`; `13a` and `10` unchanged.
+- The repros: `01-snat-allowlist` unmet with `{App}`; `01-control` (the vault allows the app's private subnet) goes from unmet to met, since what arrives shows the NAT's address; `07a` rewritten with `entersAt` finds the one path through the firewall, and its cut sets are `07d`'s with one event per attachment; `13b` with `type: "peering"` is `Unreachable`; `13a` and `10` unchanged.
 - A brute-force check on random small networks: enumerate every walk under the three rules directly, and compare the paths and the reach sets with the implementation.
 - Mutations that must fail it: the peering flag dropped; the seen source left as the sender; `entersAt` ignored.
 - The all-model comparison of `paths`, `cuts`, `avail` and `compromise`, with each change explained.

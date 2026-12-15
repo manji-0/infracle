@@ -203,7 +203,9 @@ const VERDICTS: [&str; 5] = [
     "resistsCompromise(InstanceCms, 0) from Internet: unmet  sets: {}",
     "resistsCompromise(InstancePortal, 0) from Internet: unmet  sets: {}",
     "resistsCompromise(InstanceCms, 0) from SubnetworkApp: unmet  sets: {}",
-    "resistsCompromise(InstancePortal, 0) from SubnetworkApp: met  sets: {External104_16_0_0_12}, {External198_51_100_0_24}, {InstanceBastion}",
+    // Out through Cloud NAT, a packet shows an internet address, which the rule that reads
+    // Cloudflare's ranges as `Internet` admits (docs/forwarding.md, G1).
+    "resistsCompromise(InstancePortal, 0) from SubnetworkApp: unmet  sets: {}",
 ];
 
 /// The `resistsCompromise` blocks of `compromise` output as one line each, the sets joined.
@@ -234,9 +236,10 @@ fn compromise_gives_the_verdicts_of_the_example() {
 }
 
 #[test]
-fn the_cms_is_reached_from_inside_only_through_the_zone() {
-    // Without the zone's relay, an attacker in the app subnetwork does not reach the CMS: its
-    // group allows only Cloudflare's ranges, read as the Internet.
+fn the_cms_is_reached_from_inside_through_the_nat_without_the_zone() {
+    // Without the zone's relay, an attacker in the app subnetwork still reaches the CMS: it goes
+    // out through Cloud NAT and arrives showing an internet address, and the group allows
+    // Cloudflare's ranges, read as the Internet (docs/forwarding.md, G1).
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("MODEL"), "").unwrap();
     let text = generated().replace("forwardsTo: [CfLoadBalancerWww, CfDnsRecordCms], ", "");
@@ -253,7 +256,7 @@ fn the_cms_is_reached_from_inside_only_through_the_zone() {
     let run = infracle(&["compromise", &dir.path().display().to_string()]);
     let lines = verdict_lines(&run.stdout);
     assert!(
-        lines[3].starts_with("resistsCompromise(InstanceCms, 0) from SubnetworkApp: met"),
+        lines[3] == "resistsCompromise(InstanceCms, 0) from SubnetworkApp: unmet  sets: {}",
         "{}",
         lines[3]
     );

@@ -1,4 +1,4 @@
-// expect: resistsCompromise(SqlDatabaseInstanceOrders, 1) from Internet unmet; resistsCompromise(InstanceCms, 0) from Internet unmet; resistsCompromise(InstancePortal, 0) from Internet unmet; resistsCompromise(InstanceCms, 0) from SubnetworkApp unmet; resistsCompromise(InstancePortal, 0) from SubnetworkApp met
+// expect: resistsCompromise(SqlDatabaseInstanceOrders, 1) from Internet unmet; resistsCompromise(InstanceCms, 0) from Internet unmet; resistsCompromise(InstancePortal, 0) from Internet unmet; resistsCompromise(InstanceCms, 0) from SubnetworkApp unmet; resistsCompromise(InstancePortal, 0) from SubnetworkApp unmet
 // The hand-written part of the model of cfsecure.tfstate.json (docs/compromise.md, S2c の例):
 // infracle import terraform prototype/terraform/cfsecure.tfstate.json writes the rest.
 //

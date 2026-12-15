@@ -183,9 +183,18 @@ pub fn find_paths(model: &Model, from: Endpoint, to: Endpoint) -> Found {
     walker.found
 }
 
-/// The networks from which the route tables carry a packet to `target`, `target` included,
-/// with every element up (docs/compromise.md reads reachability only, never the paths).
-pub fn reaching(model: &Model, target: NetworkId) -> HashSet<NetworkId> {
+/// The source a packet shows when it arrives: its sender, or the last NAT on its way, which put
+/// its own address on it (docs/forwarding.md, G1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Seen {
+    Sender,
+    Nat(ComponentId),
+}
+
+/// For every network the route tables carry a packet from to `target` (`target` included), the
+/// sources it can show on arrival, with every element up. Compromise reads only this, never the
+/// paths (docs/compromise.md).
+pub fn arrivals(model: &Model, target: NetworkId) -> HashMap<NetworkId, HashSet<Seen>> {
     let mut walker = Walker {
         model,
         target,
@@ -197,15 +206,55 @@ pub fn reaching(model: &Model, target: NetworkId) -> HashSet<NetworkId> {
         moves: 0,
     };
     walker.aim(target);
-    walker.reaches
+    let mut before: HashMap<NetworkId, Vec<(NetworkId, Option<ComponentId>)>> = HashMap::new();
+    for (&n, successors) in &walker.next {
+        for &(m, nat) in successors {
+            before.entry(m).or_default().push((n, nat));
+        }
+    }
+    // Backwards from the target: what a packet shows at the target depends on the last NAT,
+    // so the part of the way still ahead decides it.
+    let mut out: HashMap<NetworkId, HashSet<Seen>> = HashMap::new();
+    out.entry(target).or_default().insert(Seen::Sender);
+    let mut stack = vec![(target, Seen::Sender)];
+    while let Some((m, ahead)) = stack.pop() {
+        for &(n, nat) in before.get(&m).into_iter().flatten() {
+            let shown = match (ahead, nat) {
+                (Seen::Nat(_), _) | (Seen::Sender, None) => ahead,
+                (Seen::Sender, Some(c)) => Seen::Nat(c),
+            };
+            if out.entry(n).or_default().insert(shown) {
+                stack.push((n, shown));
+            }
+        }
+    }
+    out
+}
+
+/// What a hop shows as the source: the NAT itself for a component with `type: "nat"`, `None`
+/// (the source it came with) for any other hop, and for a role hop what each member would show.
+fn nats(model: &Model, hop: Hop) -> Vec<Option<ComponentId>> {
+    let shown = |c: ComponentId| (model.component(c).ty.as_deref() == Some("nat")).then_some(c);
+    match hop {
+        Hop::Component(c) => vec![shown(c)],
+        Hop::Role(r) => {
+            let mut all: Vec<Option<ComponentId>> =
+                model.role(r).members.iter().map(|&c| shown(c)).collect();
+            all.sort_unstable();
+            all.dedup();
+            all
+        }
+        Hop::Link(_) => vec![None],
+    }
 }
 
 struct Walker<'m> {
     model: &'m Model,
     target: NetworkId,
     found: Found,
-    /// Where a packet bound for `target` can go from each network, whatever it crossed before.
-    next: HashMap<NetworkId, Vec<NetworkId>>,
+    /// Where a packet bound for `target` can go from each network, whatever it crossed before,
+    /// and the NAT the move goes through, if any (docs/forwarding.md, G1).
+    next: HashMap<NetworkId, Vec<(NetworkId, Option<ComponentId>)>>,
     /// The networks from which `target` can be reached along `next`.
     reaches: HashSet<NetworkId>,
     /// The networks routing ends at when it starts from a network, memoised.
@@ -230,13 +279,14 @@ impl Walker<'_> {
             let mut successors = Vec::new();
             match choose(model, at, target) {
                 None | Some(Choice::Deliver) => {}
-                Some(Choice::Local(_)) => successors.push(target),
+                Some(Choice::Local(_)) => successors.push((target, None)),
                 Some(Choice::Route(route)) => {
                     for rh in &route.hops {
                         let over_peering = peering(model, &Step::Hop(rh.hop));
+                        let nats = nats(model, rh.hop);
                         for m in next_networks(model, rh.hop, at) {
                             if !over_peering || delivers(model, target, m) {
-                                successors.push(m);
+                                successors.extend(nats.iter().map(|&nat| (m, nat)));
                             } else {
                                 // It arrives in `m` and goes no further.
                                 self.peered_ends.entry(at).or_default().push(m);
@@ -249,7 +299,7 @@ impl Walker<'_> {
         }
         let mut before: HashMap<NetworkId, Vec<NetworkId>> = HashMap::new();
         for (&n, successors) in &self.next {
-            for &m in successors {
+            for &(m, _) in successors {
                 before.entry(m).or_default().push(n);
             }
         }
@@ -280,7 +330,7 @@ impl Walker<'_> {
             if successors.is_empty() && peered.is_empty() && at != self.target {
                 ends.push(at);
             }
-            for &m in successors {
+            for &(m, _) in successors {
                 if seen.insert(m) {
                     stack.push(m);
                 }

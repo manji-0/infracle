@@ -62,7 +62,7 @@ It answers in the same form as the minimal cut set of failures. A **minimal comp
 A foothold `P` (the attacker's origin network, a taken-over component, or a relay passed through) can connect to component `X` when both of these hold.
 
 1. **Path:** from one of the networks of `P` (the origin itself, or for a component its `attaches`), the path rules reach one of `X`'s `attaches`. Failures are ignored, so one path is enough.
-2. **Firewall:** `X` has no `guardedBy`, or one of them allows `P`.
+2. **Firewall:** `X` has no `guardedBy`, or one of them allows the source a packet from `P` shows when it arrives. That is `P`, or the last hop with `type: "nat"` on its way, which puts its own address on the packet ([forwarding.md](./forwarding.md#g1-a-nat-rewrites-the-source)). One way that is carried and admitted is enough.
 
 If the target is a role, reaching any member counts as reaching the target.
 
@@ -574,7 +574,7 @@ Generation before S2c makes each of the five ranges an external source (`Externa
 
 - **CMS is reachable without taking anything over.** The zone relays to the proxied record `cms`, and the group allows Cloudflare's ranges. Generation before S2c reads the ranges as external sources that can be taken over, and answers "it is not reached unless you take over one external machine" (`met`). This is the error S2c fixes. The unproxied `status` does not go into the zone's `forwardsTo`, but the answer does not change.
 - **The portal is also reachable without taking anything over.** No Cloudflare record points to the portal, but another customer's zone can send from Cloudflare's ranges. Reading it as own-zone-only gives `met`, and the only route is taking over the bastion ({InstanceBastion}).
-- **For an internal attacker, the zone's relay matters.** An attacker in the app subnet can go out to the internet and send requests to the zone, and the zone relays them to the CMS (`{}`). Without `forwardsTo`, this path is invisible and the result is `met`. The portal is `met`, because paths through another customer's zone are not counted (the limit in [Reading Cloudflare](#reading-cloudflare)).
+- **For an internal attacker, the zone's relay matters.** An attacker in the app subnet can go out to the internet and send requests to the zone, and the zone relays them to the CMS (`{}`). Without `forwardsTo`, this path is invisible and the result is `met`. Since P35 (audit G1) it is `unmet {}` without `forwardsTo` too: the app subnet goes out through Cloud NAT, and what arrives shows the NAT's internet address, which the rule read as `Internet` admits. The portal is `met`, because paths through another customer's zone are not counted (the limit in [Reading Cloudflare](#reading-cloudflare)). Since P35 (audit G1) the sample gives `unmet {}` here: the app subnet's default route goes out through Cloud NAT, a packet arrives at the portal's external address showing the NAT, an internet source, and the rule that reads Cloudflare's ranges as `Internet` admits it. An attacker inside who can reach the internet is at least an internet attacker ([forwarding.md](./forwarding.md#g1-a-nat-rewrites-the-source)).
 - **The orders DB is also reachable from the portal with one machine.** The portal is on network `shop`, and Cloud SQL has no `guardedBy`.
 - The warnings are `Unguarded` for `External104_16_0_0_12` and `External198_51_100_0_24`, and `OrphanComponent` for `SqlDatabaseInstanceCache`.
 

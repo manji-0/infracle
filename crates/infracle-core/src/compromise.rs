@@ -4,8 +4,9 @@
 //! The attacker stands on positions: the network it starts on, a component it took over, or a
 //! relay it sends requests through. From a position it connects to a component when the route
 //! tables carry packets from a network of the position to one of the component's, and one of
-//! the component's firewalls admits the position. Every element is up. Routes come from
-//! [`crate::network::reaching`]; nothing here reads a route table.
+//! the component's firewalls admits the source the packet shows: the position's, or the last
+//! NAT on the way (docs/forwarding.md, G1). Every element is up. Routes come from
+//! [`crate::network::arrivals`]; nothing here reads a route table.
 //!
 //! A channel (a queue or a topic, `deliversTo`, docs/compromise.md S3) is entered by permission,
 //! not by connection: the attacker puts a message in it from the origin or from a component it
@@ -16,7 +17,7 @@ use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::minimal::minimal_sets;
 use crate::model::*;
-use crate::network::{ancestors_or_self, reaching};
+use crate::network::{ancestors_or_self, arrivals, Seen};
 use crate::stop::Stop;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -86,9 +87,11 @@ pub const STOPPED: &str = "Stopped: given up at the deadline or on a cancel";
 /// The connections of one model, worked out once and kept.
 pub struct Attack<'m> {
     model: &'m Model,
-    /// For each destination network, the networks the routes carry packets to it from.
-    reach: HashMap<NetworkId, HashSet<NetworkId>>,
-    routes: HashMap<(Actor, ComponentId), bool>,
+    /// For each destination network, the networks the routes carry packets to it from, and the
+    /// sources those packets can show there.
+    reach: HashMap<NetworkId, HashMap<NetworkId, HashSet<Seen>>>,
+    /// The sources `actor`'s packets can show at `x`; empty when no route carries them.
+    routes: HashMap<(Actor, ComponentId), Vec<Seen>>,
     admits: HashMap<(Actor, ComponentId), bool>,
     /// The components that deliver (`deliversTo`): never the target of a connection.
     channels: Vec<ComponentId>,
@@ -168,7 +171,7 @@ impl<'m> Attack<'m> {
             && !everyone.map(ComponentId).any(|x| {
                 self.starts(origin)
                     .into_iter()
-                    .any(|n| self.routes_carry(Actor::Network(n), x))
+                    .any(|n| !self.routes_carry(Actor::Network(n), x).is_empty())
             })
         {
             return CompromiseReport {
@@ -655,12 +658,19 @@ impl<'m> Attack<'m> {
         }
     }
 
-    /// The routes carry `actor`'s packets to `x`, and `x`'s firewalls admit `actor` (when `own`,
-    /// it is the source firewalls see) or one of the sources `kept` that a relay `actor` kept
-    /// (docs/compromise.md, S2a, `keepsSource`; S2b, `passthrough`).
+    /// The routes carry `actor`'s packets to `x`, and `x`'s firewalls admit the source they show.
+    /// On a way with no NAT that is `actor` (when `own`, it is the source firewalls see) or one of
+    /// the sources `kept` that a relay `actor` kept (docs/compromise.md, S2a, `keepsSource`; S2b,
+    /// `passthrough`); past a NAT it is the NAT (docs/forwarding.md, G1).
     fn can_connect(&mut self, actor: Actor, own: bool, kept: &Kept, x: ComponentId) -> bool {
         self.routes_carry(actor, x)
-            && (own && self.admitted(x, actor) || kept.iter().any(|&k| self.admitted(x, k)))
+            .into_iter()
+            .any(|seen| match seen {
+                Seen::Sender => {
+                    own && self.admitted(x, actor) || kept.iter().any(|&k| self.admitted(x, k))
+                }
+                Seen::Nat(nat) => self.admitted(x, Actor::Component(nat)),
+            })
     }
 
     fn admitted(&mut self, x: ComponentId, actor: Actor) -> bool {
@@ -679,18 +689,23 @@ impl<'m> Attack<'m> {
         }
     }
 
-    fn routes_carry(&mut self, actor: Actor, x: ComponentId) -> bool {
-        if let Some(&hit) = self.routes.get(&(actor, x)) {
-            return hit;
+    fn routes_carry(&mut self, actor: Actor, x: ComponentId) -> Vec<Seen> {
+        if let Some(hit) = self.routes.get(&(actor, x)) {
+            return hit.clone();
         }
         let model = self.model;
         let from = self.networks_of(actor);
-        let ok = model.component(x).attaches.iter().any(|&d| {
-            let reach = self.reach.entry(d).or_insert_with(|| reaching(model, d));
-            from.iter().any(|s| reach.contains(s))
-        });
-        self.routes.insert((actor, x), ok);
-        ok
+        let mut shown: Vec<Seen> = Vec::new();
+        for &d in &model.component(x).attaches {
+            let reach = self.reach.entry(d).or_insert_with(|| arrivals(model, d));
+            for s in from.iter().filter_map(|s| reach.get(s)).flatten() {
+                if !shown.contains(s) {
+                    shown.push(*s);
+                }
+            }
+        }
+        self.routes.insert((actor, x), shown.clone());
+        shown
     }
 
     /// No firewall guards `x`, or one of them admits `actor` (docs/compromise.md, When a firewall allows a source).

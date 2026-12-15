@@ -1685,3 +1685,51 @@ resistsCompromise(Vault, 1).from(SubA)
         "resistsCompromise(Vault, 0).from(SubA): unmet  sets: {}"
     );
 }
+
+/// A partner on the internet allowlists the NAT gateway's address; the app goes out through it
+/// (docs/forwarding.md, audit G1).
+const SNAT: &str = r#"const Tokyo: Region = { label: "tokyo" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+const Internet: Network = { label: "internet", routes: { PublicA: Igw } }
+const Vpc: Network = { label: "vpc", in: Tokyo }
+const PublicA: Network = { label: "public a", in: Az1, partOf: Vpc, routes: { default: Igw } }
+const PrivateA: Network = { label: "private a", in: Az1, partOf: Vpc, routes: { default: NatA } }
+const Igw: Component = { label: "igw", type: "igw", in: Tokyo, attaches: [Vpc, Internet] }
+const NatA: Component = { label: "nat", type: "nat", in: Az1, attaches: [PublicA] }
+const AlbSg: Firewall = { label: "alb", allowsAll: true }
+const AppSg: Firewall = { label: "app", allows: [AlbSg] }
+const AppRole: Role = { label: "app", needs: 1 }
+const Alb: Component = { label: "alb", type: "lb", in: Tokyo, attaches: [PublicA], guardedBy: [AlbSg], forwardsTo: [AppRole] }
+const App: Component = { label: "app", type: "vm", in: Az1, attaches: [PrivateA], guardedBy: [AppSg], fulfils: [AppRole] }
+const VaultFw: Firewall = { label: "partner allowlist", allows: [NatA] }
+const Vault: Component = { label: "vault", type: "saas", scope: "external", attaches: [Internet], guardedBy: [VaultFw] }
+resistsCompromise(Vault, 1)
+"#;
+
+#[test]
+fn a_firewall_past_a_nat_sees_the_nat() {
+    let verdict = |text: &str| {
+        let (_dir, path) = fixture(text);
+        verdict_of(&compromise(&path).stdout, "resistsCompromise(Vault, 1)")
+    };
+    // The app's packets reach the vault showing the NAT's address.
+    assert_eq!(
+        verdict(SNAT),
+        "resistsCompromise(Vault, 1).from(Internet): unmet  sets: {App}"
+    );
+    // An allowlist of the app's own subnet admits nothing that went out through the NAT.
+    assert_eq!(
+        verdict(&SNAT.replace("allows: [NatA]", "allows: [PrivateA]")),
+        "resistsCompromise(Vault, 1).from(Internet): met  sets: none"
+    );
+    // The NAT's own network admits it, as for any source.
+    assert_eq!(
+        verdict(&SNAT.replace("allows: [NatA]", "allows: [PublicA]")),
+        "resistsCompromise(Vault, 1).from(Internet): unmet  sets: {App}"
+    );
+    // A hop of another type leaves the source alone.
+    assert_eq!(
+        verdict(&SNAT.replace("type: \"nat\"", "type: \"router\"")),
+        "resistsCompromise(Vault, 1).from(Internet): met  sets: none"
+    );
+}
