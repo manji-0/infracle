@@ -50,11 +50,11 @@ fn targets(model: &Model, r: RoleId) -> Vec<String> {
 /// The names a role's own dependencies start from: every member, since a standby needs them
 /// once it is promoted.
 fn sources(model: &Model, r: RoleId) -> Vec<String> {
+    // A shards role's own dependencies start from its member roles' members too.
     model
-        .role(r)
-        .members
-        .iter()
-        .map(|&c| model.component(c).name.clone())
+        .flat_members(r)
+        .into_iter()
+        .map(|c| model.component(c).name.clone())
         .collect()
 }
 

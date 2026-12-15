@@ -53,6 +53,24 @@ fn with_two_shards_the_quorum_makes_one_lost_shard_stop_everyone() {
     has(&held, "everyone served:         99.99984%");
 }
 
+/// While one of two shards switches over, no majority is left: every user waits, so the
+/// switchover term and the switchovers per year double. With three, the other two are a majority.
+#[test]
+fn with_two_shards_the_quorum_doubles_the_switchover_term_and_with_three_it_does_not() {
+    let two = [("Za", "Zb"), ("Zb", "Za")];
+    let three = [("Za", "Zb"), ("Zb", "Zc"), ("Zc", "Za")];
+    for (shards, quorum, term, outages) in [
+        (&two[..], false, "0.00051%", "5.38 per year"),
+        (&two[..], true, "0.00102%", "10.76 per year"),
+        (&three[..], false, "0.00051%", "5.38 per year"),
+        (&three[..], true, "0.00051%", "5.38 per year"),
+    ] {
+        let out = run("avail", &cluster(shards, quorum)).stdout;
+        has(&out, &format!("switchover term:         {term}"));
+        has(&out, &format!("outages:                 {outages}"));
+    }
+}
+
 #[test]
 fn with_three_shards_a_set_that_stops_two_stops_everyone() {
     // Shards 0 and 1 live in zones a and b, shard 2 in zone c alone.
@@ -124,4 +142,16 @@ fn the_architecture_draws_the_service_to_each_shard() {
     let arch = infracle(&["diagram", "--view", "architecture", &path]).stdout;
     has(&arch, "Svc --> P0");
     has(&arch, "Svc --> P1");
+}
+
+#[test]
+fn the_architecture_draws_what_a_shards_role_requires_from_its_shards_nodes() {
+    let text = cluster(&[("Za", "Zb"), ("Zb", "Za")], true)
+        .replace(r#"mode: "shards", quorum"#, r#"mode: "shards", requires: [Net], quorum"#)
+        + "const Net: Role = { label: \"net\", needs: 1 }\nconst Nat: Component = { label: \"nat\", in: Za, mtbf: 1000h, mttr: 1h, fulfils: Net }\n";
+    let (_dir, path) = fixture(&text);
+    let arch = infracle(&["diagram", "--view", "architecture", &path]).stdout;
+    for node in ["P0", "R0", "P1", "R1"] {
+        has(&arch, &format!("{node} --> Nat"));
+    }
 }

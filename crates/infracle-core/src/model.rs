@@ -839,13 +839,23 @@ impl Model {
 
     /// The components of role `r` and, through the roles that are members of a shards role, of
     /// those roles, each once, in order (docs/cluster-mode.md).
+    /// A cycle of such roles, which `check` reports, is read once.
     pub fn flat_members(&self, r: RoleId) -> Vec<ComponentId> {
-        let role = self.role(r);
-        let mut out = role.members.clone();
-        for &s in &role.shard_roles {
-            for c in self.flat_members(s) {
+        let mut out = Vec::new();
+        let mut seen = vec![r];
+        let mut todo = vec![r];
+        while let Some(r) = todo.pop() {
+            let role = self.role(r);
+            for &c in &role.members {
                 if !out.contains(&c) {
                     out.push(c);
+                }
+            }
+            // Depth first, in declaration order.
+            for &s in role.shard_roles.iter().rev() {
+                if !seen.contains(&s) {
+                    seen.push(s);
+                    todo.push(s);
                 }
             }
         }

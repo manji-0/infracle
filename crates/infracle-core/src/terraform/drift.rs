@@ -552,6 +552,21 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         .collect();
     let member_zones = decl.address().and_then(|role| {
         let parts: Vec<&Decl> = skeleton.parts_of(role).collect();
+        // The nodes of a cluster-mode cache: the zones of each shard (docs/cluster-mode.md).
+        let mut shards: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+        for d in &parts {
+            for f in d.fulfils() {
+                if let Identity::Shard { shard, .. } = &f.role {
+                    shards
+                        .entry(shard.as_str())
+                        .or_default()
+                        .extend(d.places().iter().map(|p| p.name().to_string()));
+                }
+            }
+        }
+        if !shards.is_empty() {
+            return Some(shard_zones(shards.into_values()));
+        }
         (!parts.is_empty()).then(|| {
             parts
                 .iter()
@@ -694,6 +709,20 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         // still requires one is a mismatch. Elsewhere an empty set says nothing.
         requires: (is_entry || !requires.is_empty()).then_some(requires),
     }
+}
+
+/// The zones of the shards of a cluster-mode cache, one entry per set of zones, with the number of
+/// shards that have it when more than one does: `[ap-northeast-1a, ap-northeast-1c] ×3`.
+fn shard_zones(shards: impl Iterator<Item = BTreeSet<String>>) -> BTreeSet<String> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for zones in shards {
+        let key = format!("[{}]", zones.into_iter().collect::<Vec<_>>().join(", "));
+        *counts.entry(key).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .map(|(key, n)| if n == 1 { key } else { format!("{key} ×{n}") })
+        .collect()
 }
 
 /// Whether the members of `role` are the resources whose `fulfils` names it, as for a target
@@ -938,11 +967,23 @@ impl ModelView<'_> {
     fn role(&self, id: RoleId) -> View {
         // A cluster-mode cache's parts are the nodes of its shards (docs/cluster-mode.md).
         let members = &self.model.flat_members(id);
-        let zones = members
-            .iter()
-            .filter(|m| self.model.component(**m).terraform.is_none())
-            .flat_map(|m| self.places(&self.model.component(*m).placed, false))
-            .collect();
+        let zones_of = |members: &[ComponentId]| -> BTreeSet<String> {
+            members
+                .iter()
+                .filter(|m| self.model.component(**m).terraform.is_none())
+                .flat_map(|m| self.places(&self.model.component(*m).placed, false))
+                .collect()
+        };
+        let shard_roles = &self.model.role(id).shard_roles;
+        let zones = if shard_roles.is_empty() {
+            zones_of(members)
+        } else {
+            shard_zones(
+                shard_roles
+                    .iter()
+                    .map(|&s| zones_of(&self.model.flat_members(s))),
+            )
+        };
         let parts = members
             .iter()
             .filter(|m| self.model.component(**m).terraform.is_none());

@@ -6,7 +6,11 @@ A random model has one shards role `G` of two to four members. A member is a fai
 one or two nodes (a shard), or now and then a component. Nodes sit in two or three zones. With
 `quorum`, a user is served only while more than half of the members are up. Brute force over
 every failure set and every class gives the mean availability, `everyone served`, the cuts with
-the share of users each stops, and the share a scenario stops.
+the share of users each stops, and the share a scenario stops. An expansion checks the readings
+that the switchover enters: each class is the same model without the shards role, the service
+requiring the chosen member and, with `quorum`, a plain role `Q` that is up while a majority of
+members are, one never-failing component per majority subset (`mtbf` 10^12 h). The switchover
+term, `avail. with switchover` and the outages of the shards model are the means over classes.
 
 Run from the repository root:
     python3 prototype/cluster-mode/oracle.py target/release/infracle [cases]
@@ -55,6 +59,32 @@ def text(m):
     out.append('const Svc: Service = { label: "svc", requires: [G] }')
     out.append(f'const Sc: Scenario = {{ label: "sc", fails: [{", ".join(m["scenario"])}] }}')
     out.append("survives(Svc, Sc)")
+    return "\n".join(out) + "\n"
+
+
+def expansion(m, i):
+    """Class `i` without the shards role: member `i` and, with `quorum`, the majority gate."""
+    lines = text(m).splitlines()
+    out = [l.replace(", fulfils: G }", " }") for l in lines
+           if not l.startswith(("const G:", "const Svc:", "const Sc:", "survives"))]
+    names = []
+    for j, (kind, _) in enumerate(m["members"]):
+        if kind == "comp":
+            out = [l.replace(f'const N{j}_0: Component = {{', f'const N{j}_0: Component = {{', 1) for l in out]
+            out.append(f'const M{j}: Role = {{ label: "m{j}", needs: 1 }}')
+            out = [l[:-2] + f", fulfils: M{j} }}" if l.startswith(f"const N{j}_0:") else l for l in out]
+            names.append(f"M{j}")
+        else:
+            names.append(f"S{j}")
+    need = [names[i]]
+    if m["quorum"]:
+        n = len(names)
+        out.append('const Q: Role = { label: "q", needs: 1 }')
+        for k, subset in enumerate(itertools.combinations(names, n // 2 + 1)):
+            out.append(f'const X{k}: Component = {{ label: "x", mtbf: 1000000000000h, mttr: 1h, '
+                       f'requires: [{", ".join(subset)}], fulfils: Q }}')
+        need.append("Q")
+    out.append(f'const Svc: Service = {{ label: "svc", requires: [{", ".join(need)}] }}')
     return "\n".join(out) + "\n"
 
 
@@ -109,13 +139,22 @@ def share_text(s):
     return t[:-2] if t.endswith(".0") else t
 
 
-def check(binary, m):
+def run(binary, cmd, body):
     with tempfile.NamedTemporaryFile("w", suffix=".infra", delete=False) as t:
-        t.write(text(m))
+        t.write(body)
     try:
-        out = subprocess.run([binary, "verify", t.name], capture_output=True, text=True).stdout
+        return subprocess.run([binary, cmd, t.name], capture_output=True, text=True).stdout
     finally:
         os.unlink(t.name)
+
+
+def per_year(out):
+    mm = re.search(r"outages:\s+([0-9.]+) per year", out)
+    return Fr(mm.group(1)) if mm else None
+
+
+def check(binary, m):
+    out = run(binary, "verify", text(m))
     b = brute(m)
     errs = []
     tol = Fr(1, 10**7)
@@ -132,6 +171,21 @@ def check(binary, m):
     want = {tuple(sorted(c)): share_text(sh) for c, sh in b["cuts"]}
     if listed != want:
         errs.append(f"cuts: {sorted(listed.items())} vs {sorted(want.items())}")
+    # The readings the switchover enters, against the mean of the expanded classes. Each figure is
+    # printed rounded: percentages to 1e-7, outages to 0.01 per year.
+    parts = [run(binary, "avail", expansion(m, i)) for i in range(len(m["members"]))]
+    n = len(parts)
+    for label, read, tol in [("switchover term", lambda o: pct(o, "switchover term"), Fr(1, 10**7)),
+                             ("avail. with switchover", lambda o: pct(o, "avail. with switchover"), Fr(1, 10**7)),
+                             ("outages", per_year, Fr(11, 1000))]:
+        each = [read(o) for o in parts]
+        got = read(out)
+        if any(e is None for e in each) or got is None:
+            errs.append(f"{label}: not read ({got}, {each})")
+            continue
+        want = sum(each) / n
+        if abs(got - want) > tol:
+            errs.append(f"{label}: {float(got)} vs mean {float(want)} of {[float(e) for e in each]}")
     sv = re.search(r"survives\(Svc, Sc\): (\w+)", out)
     met = b["scenario"] == 0
     if not sv or (sv.group(1) == "met") != met:

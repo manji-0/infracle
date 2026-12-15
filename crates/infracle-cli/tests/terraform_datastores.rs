@@ -572,25 +572,47 @@ fn cluster_mode_is_a_shards_role_of_failover_shards_by_node_group() {
     assert_eq!(run.code, 0, "{}", run.stdout);
 }
 
-/// The zones of a cache's nodes are compared as a set, as for cluster mode disabled: here every
-/// node has moved to one zone.
-#[test]
-fn drift_reports_shard_nodes_that_left_a_zone() {
+/// `drift` of the cluster-mode sample against `state` once changed by `change`.
+fn cluster_drift(change: impl FnOnce(&mut Value)) -> Run {
     let mut s = state(AWS);
     cluster_mode(&mut s);
     let g = cluster_generated(&s);
-    for group in values(&mut s, CACHE)["node_group_configuration"]
-        .as_array_mut()
-        .unwrap()
-    {
-        group["primary_availability_zone"] = json!("ap-northeast-1a");
-        group["replica_availability_zones"] = json!(["ap-northeast-1a"]);
-    }
+    change(&mut s);
     std::fs::write(g.state(), serde_json::to_string_pretty(&s).unwrap()).unwrap();
-    let run = infracle(&["drift", &g.intent(), &g.state()]);
-    assert_eq!(run.code, 1, "{}", run.stdout);
+    infracle(&["drift", &g.intent(), &g.state()])
+}
+
+/// The zones are compared shard by shard: one shard whose two nodes now share a zone is found,
+/// though the group as a whole is still in both.
+#[test]
+fn drift_reports_a_shard_whose_nodes_now_share_a_zone() {
+    let run = cluster_drift(|s| {
+        values(s, CACHE)["node_group_configuration"][1]["replica_availability_zones"] =
+            json!(["ap-northeast-1a"]);
+    });
+    assert_eq!(
+        findings(&run),
+        vec!["error[DriftMismatch]: `ElasticacheReplicationGroupMain` differs from the state's `aws_elasticache_replication_group.main`: member zones: model [`[ap-northeast-1a, ap-northeast-1c] ×3`], state [`[ap-northeast-1a, ap-northeast-1c] ×2`, `[ap-northeast-1a]`]"],
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn drift_reports_a_shard_added_to_the_group() {
+    let run = cluster_drift(|s| {
+        let v = values(s, CACHE);
+        v["num_node_groups"] = json!(4);
+        v["node_group_configuration"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+            "node_group_id": "0004", "primary_availability_zone": "ap-northeast-1c",
+            "replica_availability_zones": ["ap-northeast-1a"], "replica_count": 1,
+            "slots": "12288-16383", "primary_outpost_arn": "", "replica_outpost_arns": [] }));
+    });
     assert!(
-        run.stdout.contains("`ElasticacheReplicationGroupMain` differs from the state's `aws_elasticache_replication_group.main`: member zones: model [`ap-northeast-1a`, `ap-northeast-1c`], state [`ap-northeast-1a`]"),
+        run.stdout.contains("member zones: model [`[ap-northeast-1a, ap-northeast-1c] ×3`], state [`[ap-northeast-1a, ap-northeast-1c] ×4`]"),
         "{}",
         run.stdout
     );
