@@ -483,6 +483,9 @@ pub struct Link {
     pub placed: Vec<DomainId>,
     /// The two ends. `None` when `between` was missing or wrong, which is an error.
     pub between: Option<(NetworkId, NetworkId)>,
+    /// The network a packet lands in when it crosses toward the end this network is part of:
+    /// the route table the attachment is associated with (`entersAt`, docs/forwarding.md#n4).
+    pub enters_at: Option<(NetworkId, Span)>,
     /// The price per month (`monthlyCost`, docs/cost.md).
     pub monthly_cost: Option<Ratio>,
     pub terraform: Option<TerraformRef>,

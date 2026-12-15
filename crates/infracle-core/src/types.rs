@@ -315,6 +315,7 @@ const LINK: &[FieldSpec] = &[
         required: true,
         ..relation("between", &[Root::Network], &[])
     },
+    relation("entersAt", &[Root::Network], &[]),
     field("terraform", Shape::Text),
 ];
 

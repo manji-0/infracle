@@ -32,7 +32,7 @@ Three built-in types are added. Like `Domain`, each is a root type and can be ex
 | Type | What it is | Basic event | Clauses |
 |---|---|---|---|
 | `Network` | A segment in which packets move according to routing tables: a VPC, a subnet, the internet, an on-premises LAN, a Transit Gateway routing table | Only if at least one availability number (`sla`, `estimate`, `mtbf`, `mttr`) is written | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `partOf`, `routes` |
-| `Link` | A line that connects two networks: a dedicated line, a VPN tunnel, peering, a Transit Gateway attachment | Yes | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between` |
+| `Link` | A line that connects two networks: a dedicated line, a VPN tunnel, peering, a Transit Gateway attachment | Yes | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between`, `entersAt` |
 | `Flow` | A connection from endpoint to endpoint. A pipe | No | `label`, `description`, `from`, `to` |
 
 The relation clause `attaches` is added to `Component`, and `Flow` can appear in the `requires` of `Component`, `Role`, and `Service`.
@@ -43,6 +43,7 @@ The relation clause `attaches` is added to `Component`, and `Flow` can appear in
 | `partOf` | `Network` | One network | The parent network. A subnet's parent is the VPC. When the parent stops, the child stops. Networks that share a parent reach each other by the local route |
 | `routes` | `Network` | Routing table of the form `{ destination: hop, ... }` | [How routes are chosen](#how-routes-are-chosen) |
 | `between` | `Link` | List of exactly two networks | The two ends of the line. It has no direction |
+| `entersAt` | `Link` | One network, part of one end | Where a packet crossing toward that end lands: the route table of a Transit Gateway the attachment is associated with ([forwarding.md](./forwarding.md#n4-a-route-table-chosen-by-the-attachment)) |
 | `attaches` | `Component` | List of networks | The component's interfaces. It sends and receives on those networks |
 | `from`, `to` | `Flow` | One component or network | The start and end of the flow. Traffic starts at the start, and the return traffic is assumed to take the same path |
 | `requires` | `Component`, `Role`, `Service` | List of roles or flows | Flows can also be written. `soft(...)` can wrap them |
@@ -83,7 +84,7 @@ The path of a flow `from → to` starts at the `from` network. It looks up the r
 4. **Pick the deepest key.** Among candidates, pick the one whose key network is deepest in the `partOf` tree. `default` has depth 0. This is the same idea as longest-prefix-match routing. If there are no candidates, this path does not reach.
 5. **Follow the hops.** Move to the next network for each hop of the chosen route.
    - If the hop is a component, move to all of its `attaches` except the network we came from.
-   - If the hop is a link, move to its opposite end. An end of the link must be `N` or an ancestor of `N`. A dedicated line attached to a VPC can be used from that VPC's subnets. When both ends are `N` or its ancestors (a link from a subnet to its own VPC), the packet is at the end nearest `N` and moves to the other one, whichever end `between` lists first.
+   - If the hop is a link, move to its opposite end. An end of the link must be `N` or an ancestor of `N`. A dedicated line attached to a VPC can be used from that VPC's subnets. When both ends are `N` or its ancestors (a link from a subnet to its own VPC), the packet is at the end nearest `N` and moves to the other one, whichever end `between` lists first. If the link has `entersAt` and the end reached is a parent of it, the packet lands in the `entersAt` network instead.
    - For a local route, move to `D`.
 6. **Never return to a network already passed.** A path is a path that visits each network at most once (a simple path).
 
@@ -129,7 +130,7 @@ const PayA: Flow = { label: "app (1a) → 決済", from: App1, to: PayGw }
 | `NotAttached` | error | An endpoint of a flow, or a component used as a hop, has no `attaches` |
 | `LinkNotAttached` | error | A link used as a hop is attached neither to the current network nor to any of its ancestors. The position is that name in the routing table |
 | `RoleHopUnattached` | error | A role used as a hop has a member on other networks than the rest, or members on no network. The position is that name in the routing table. A role hop is read in [transitions.md](./transitions.md#e3-a-role-as-a-hop) |
-| `InvalidClause` | error | A routing table key is the network itself or one of its ancestors (a local route cannot be overridden). `between` does not have exactly two names. The same name appears twice |
+| `InvalidClause` | error | A routing table key is the network itself or one of its ancestors (a local route cannot be overridden). `between` does not have exactly two names. `entersAt` is not part of exactly one end. The same name appears twice |
 | `PartOfCycle` | error | `partOf` forms a cycle |
 | `PathLimit` | error | One flow has more than 1024 paths. The message gives a lower bound on the count |
 | `WrongKind` | error | A `routes` key is not a network, a hop is neither a component nor a link, and so on |

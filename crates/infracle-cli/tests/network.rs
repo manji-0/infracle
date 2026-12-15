@@ -1485,3 +1485,68 @@ fn a_role_hop_with_members_on_other_networks_is_an_error() {
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].0, Code::RoleHopUnattached);
 }
+
+/// Spoke A to spoke B through an inspection VPC: each Transit Gateway route table is a network
+/// part of the gateway, and an attachment lands a packet in the table it is associated with
+/// (docs/forwarding.md, audit N4).
+const HAIRPIN: &str = r#"const R: Region = { label: "r", estimate: 100 }
+const Tgw: Network = { label: "tgw", in: R, estimate: 99.99 }
+const RtSpokes: Network = { label: "spokes table", in: R, partOf: Tgw, routes: { default: AttI } }
+const RtInsp: Network = { label: "inspection table", in: R, partOf: Tgw, routes: { SpokeA: AttA, SpokeB: AttB } }
+const SpokeA: Network = { label: "spoke a", in: R, routes: { default: AttA } }
+const SpokeB: Network = { label: "spoke b", in: R, routes: { default: AttB } }
+const InspVpc: Network = { label: "inspection vpc", in: R, routes: { default: Fw } }
+const InspOut: Network = { label: "firewall egress", in: R, partOf: InspVpc, routes: { default: AttI } }
+const AttA: Link = { label: "att a", estimate: 99.9, between: [SpokeA, Tgw], entersAt: RtSpokes }
+const AttB: Link = { label: "att b", estimate: 99.9, between: [SpokeB, Tgw], entersAt: RtSpokes }
+const AttI: Link = { label: "att insp", estimate: 99.9, between: [InspVpc, Tgw], entersAt: RtInsp }
+const Fw: Component = { label: "fw", type: "fw", estimate: 99.9, in: R, attaches: [InspVpc, InspOut] }
+const A: Component = { label: "a", type: "vm", estimate: 99.9, in: R, attaches: [SpokeA] }
+const Bb: Component = { label: "b", type: "vm", estimate: 99.9, in: R, attaches: [SpokeB] }
+const AtoB: Flow = { label: "a -> b", from: A, to: Bb }
+"#;
+
+#[test]
+fn an_attachment_lands_a_packet_in_its_route_table() {
+    assert_eq!(
+        path_lines(HAIRPIN, "AtoB"),
+        ["SpokeA -> AttA -> RtSpokes -> AttI -> InspVpc -> Fw -> InspOut -> AttI -> RtInsp -> AttB -> SpokeB"]
+    );
+    // Each attachment is one failure, crossed once or twice: 0.999^4 for AttA, AttI, Fw, AttB,
+    // and the gateway's own figure through `partOf`.
+    let (_dir, path) = fixture(HAIRPIN);
+    let run = infracle(&["avail", &path]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let line = run
+        .stdout
+        .lines()
+        .find(|l| l.trim_start().starts_with("AtoB"));
+    assert!(
+        line.is_some_and(|l| l.ends_with("99.59064%")),
+        "{}",
+        run.stdout
+    );
+    // Without `entersAt` the gateway is one table and the packet would enter it twice.
+    let one_table = HAIRPIN
+        .replace(", entersAt: RtSpokes", "")
+        .replace(", entersAt: RtInsp", "");
+    let errs = errors(&one_table);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].0, Code::Unreachable);
+}
+
+#[test]
+fn enters_at_must_be_part_of_exactly_one_end() {
+    // An end itself, and a network part of neither end.
+    for table in ["SpokeA", "InspOut"] {
+        let text = HAIRPIN.replacen("entersAt: RtSpokes", &format!("entersAt: {table}"), 1);
+        let errs = errors(&text);
+        assert_eq!(errs.len(), 1, "{table}: {errs:?}");
+        assert_eq!(errs[0].0, Code::InvalidClause, "{table}");
+        assert!(
+            errs[0].1.contains("exactly one of its ends"),
+            "{}",
+            errs[0].1
+        );
+    }
+}

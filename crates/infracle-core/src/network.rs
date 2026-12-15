@@ -105,11 +105,21 @@ fn next_networks(model: &Model, hop: Hop, from: NetworkId) -> Vec<NetworkId> {
             // order of `between` says nothing (audit N6).
             let here = ancestors_or_self(model, from);
             let at = |n: NetworkId| here.iter().position(|&h| h == n);
-            match (at(a), at(b)) {
-                (Some(i), Some(j)) if i <= j => vec![b],
-                (Some(_), Some(_)) | (None, Some(_)) => vec![a],
-                (Some(_), None) => vec![b],
-                (None, None) => Vec::new(),
+            let end = match (at(a), at(b)) {
+                (Some(i), Some(j)) if i <= j => b,
+                (Some(_), Some(_)) | (None, Some(_)) => a,
+                (Some(_), None) => b,
+                (None, None) => return Vec::new(),
+            };
+            // Crossing toward the end a route table is part of, the packet is looked up in that
+            // table (audit N4). `check_enters` makes sure it is part of one end only.
+            match model.link(l).enters_at {
+                Some((table, _))
+                    if table != end && ancestors_or_self(model, table).contains(&end) =>
+                {
+                    vec![table]
+                }
+                _ => vec![end],
             }
         }
     }
@@ -324,6 +334,7 @@ pub(crate) fn finish(model: &mut Model, diags: &mut Vec<Diagnostic>, broken: boo
     let mut sound = !broken;
     sound &= break_part_of_cycles(model, diags);
     sound &= check_routes(model, diags);
+    sound &= check_enters(model, diags);
     sound &= check_attached(model, diags);
     if !sound {
         return;
@@ -428,6 +439,33 @@ fn break_part_of_cycles(model: &mut Model, diags: &mut Vec<Diagnostic>) -> bool 
         }
         for p in path {
             marks[p] = Mark::Done;
+        }
+    }
+    sound
+}
+
+/// `entersAt` names a network that is part of exactly one end of its link, and not the end
+/// itself: the route table of the side the packet arrives on.
+fn check_enters(model: &Model, diags: &mut Vec<Diagnostic>) -> bool {
+    let mut sound = true;
+    for link in &model.links {
+        let (Some((table, span)), Some((a, b))) = (link.enters_at, link.between) else {
+            continue;
+        };
+        let above = ancestors_or_self(model, table);
+        let below = |end: NetworkId| end != table && above.contains(&end);
+        if below(a) == below(b) {
+            sound = false;
+            diags.push(Diagnostic::new(
+                Code::InvalidClause,
+                span,
+                format!(
+                    "`entersAt` of `{}` must be part of exactly one of its ends, `{}` or `{}`",
+                    link.name,
+                    model.network(a).name,
+                    model.network(b).name
+                ),
+            ));
         }
     }
     sound

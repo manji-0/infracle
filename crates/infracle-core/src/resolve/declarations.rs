@@ -483,6 +483,7 @@ impl Resolver {
                     monthly_cost: self.amount(c, "monthlyCost"),
                     placed: Vec::new(),
                     between: None,
+                    enters_at: None,
                     terraform: self.terraform(c, &name),
                 };
                 self.model.links.push(link);

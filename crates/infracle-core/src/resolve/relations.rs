@@ -595,6 +595,21 @@ impl Resolver {
                     _ => self.network_broken = true,
                 }
             }
+            (Node::Link(l), "entersAt") => {
+                let targets = self.targets(field, items, kinds, constraint, owner);
+                if items.len() != 1 {
+                    self.network_broken = true;
+                    self.err(
+                        Code::InvalidClause,
+                        field.span,
+                        "`entersAt` takes one network, a route table of one end",
+                    );
+                } else if let Some((Node::Network(t), _)) = targets.first() {
+                    self.model.links[l.index()].enters_at = Some((*t, items[0].span));
+                } else {
+                    self.network_broken = true;
+                }
+            }
             (Node::Flow(f), name @ ("from" | "to")) => {
                 let targets = self.targets(field, items, kinds, constraint, owner);
                 if items.len() != 1 {
