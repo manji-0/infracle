@@ -35,4 +35,4 @@ for name,sh,zs in [
   ('3 shards, primaries spread', [('a',['b']),('b',['c']),('c',['a'])], 'abc')]:
     r,e=run(sh,zs)
     print(name)
-    for m in r: print(f'  {m:10s} mean {100*r[m]:.5f}%  everyone {100*e[m]:.5f}%  downtime {(1-r[m])*525960:.1f} min/y')
+    for m in r: print(f'  {m:10s} mean {100*r[m]:.7f}%  everyone {100*e[m]:.7f}%  downtime {(1-r[m])*525960:.1f} min/y')

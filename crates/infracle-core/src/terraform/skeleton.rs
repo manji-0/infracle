@@ -428,6 +428,8 @@ pub enum Field {
     Replication(&'static str),
     /// The `mode` of a role whose type does not give one.
     Mode(&'static str),
+    /// `quorum: "majority"` on a shards role.
+    Quorum(&'static str),
     /// The `scope` of a component that sits in no domain on purpose.
     Scope(&'static str),
     /// The resources whose declarations fulfil the role. Not written (each member writes its
@@ -485,6 +487,12 @@ pub enum Identity {
     Part(String),
     /// The edge of the Cloudflare zone of this address: the role its component fulfils.
     Edge(Address),
+    /// One shard of the cluster-mode cache `group`, by its `node_group_id`: a failover role of
+    /// its nodes that is a member of the group's shards role (docs/cluster-mode.md).
+    Shard {
+        group: Address,
+        shard: String,
+    },
     /// An origin of a Cloudflare role that is no resource of the state, by its address as
     /// compared.
     Origin(String),
@@ -741,12 +749,9 @@ impl Skeleton {
     /// The declarations that fulfil `role` and that no single resource backs: the primary and
     /// the standby of a Multi-AZ database.
     pub fn parts_of<'a>(&'a self, role: &'a Address) -> impl Iterator<Item = &'a Decl> {
-        self.decls.iter().filter(move |d| {
-            matches!(d.identity, Identity::Part(_))
-                && d.fulfils()
-                    .iter()
-                    .any(|f| f.role == Identity::Resource(role.clone()))
-        })
+        self.decls
+            .iter()
+            .filter(move |d| matches!(d.identity, Identity::Part(_)) && part_of_role(d, role))
     }
 
     /// The resources whose declarations fulfil the role `role`, which no resource backs: the
@@ -769,4 +774,14 @@ impl Skeleton {
             })
             .collect()
     }
+}
+
+/// Whether the part `d` belongs to the role of the resource `role`: it fulfils the role, or a
+/// shard of it (docs/cluster-mode.md).
+pub(super) fn part_of_role(d: &Decl, role: &Address) -> bool {
+    d.fulfils().iter().any(|f| match &f.role {
+        Identity::Resource(r) => r == role,
+        Identity::Shard { group, .. } => group == role,
+        _ => false,
+    })
 }

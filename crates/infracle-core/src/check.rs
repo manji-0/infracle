@@ -76,7 +76,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
     for (r, role) in model.role_ids().zip(&model.roles) {
         match &role.replicas {
             None => {
-                if (role.needs as usize) > role.members.len() {
+                if (role.needs as usize) > role.members.len() + role.shard_roles.len() {
                     out.push(Diagnostic::new(
                         Code::RoleUnderfilled,
                         role.span,
@@ -84,7 +84,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                             "role `{}` needs {} but has {} member(s)",
                             role.name,
                             role.needs,
-                            role.members.len()
+                            role.members.len() + role.shard_roles.len()
                         ),
                     ));
                 }
@@ -318,7 +318,7 @@ fn relay_hops(model: &Model) -> Vec<Diagnostic> {
             // A role hop carries packets through its members.
             let members = match rh.hop {
                 Hop::Component(c) => vec![c],
-                Hop::Role(r) => model.role(r).members.clone(),
+                Hop::Role(r) => model.flat_members(r),
                 Hop::Link(_) => continue,
             };
             for c in members {

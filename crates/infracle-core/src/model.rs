@@ -307,6 +307,13 @@ pub struct Role {
     /// `mode: "shards"`: each member serves its own equal share of the users, and only that
     /// share (docs/shares.md).
     pub shards: bool,
+    /// The roles that write `fulfils` this shards role: members besides `members`. Each is
+    /// also a hard entry of `requires`, which is what every user at once needs; one user's
+    /// circuit reads only the member that holds the user (docs/cluster-mode.md).
+    pub shard_roles: Vec<RoleId>,
+    /// `quorum: "majority"` on a shards role: a user is served only while more than half of
+    /// its members are up (docs/cluster-mode.md).
+    pub majority: bool,
     pub switchover_hours: Option<Ratio>,
     /// `failback`: the primary takes over again once repaired, and the service is down this
     /// long. `None`: whoever took over keeps serving (docs/failback.md).
@@ -828,6 +835,21 @@ impl Model {
             stack.extend(dom.parents.iter().copied());
         }
         found
+    }
+
+    /// The components of role `r` and, through the roles that are members of a shards role, of
+    /// those roles, each once, in order (docs/cluster-mode.md).
+    pub fn flat_members(&self, r: RoleId) -> Vec<ComponentId> {
+        let role = self.role(r);
+        let mut out = role.members.clone();
+        for &s in &role.shard_roles {
+            for c in self.flat_members(s) {
+                if !out.contains(&c) {
+                    out.push(c);
+                }
+            }
+        }
+        out
     }
 
     /// The units role `r` counts and how many must be up (docs/replicas.md). Without

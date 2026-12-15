@@ -251,6 +251,8 @@ const ROLE: &[FieldSpec] = &[
     field("fencing", Shape::Flag),
     field("replication", Shape::Words(&["sync", "async", "none"])),
     field("maxLag", Shape::Duration),
+    field("quorum", Shape::Words(&["majority"])),
+    relation("fulfils", &[Root::Role], &[]),
     relation("requires", &[Root::Role, Root::Flow], &["soft", "start"]),
     field("terraform", Shape::Text),
 ];

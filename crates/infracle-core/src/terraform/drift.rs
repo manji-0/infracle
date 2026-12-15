@@ -936,7 +936,8 @@ impl ModelView<'_> {
     }
 
     fn role(&self, id: RoleId) -> View {
-        let members = &self.model.role(id).members;
+        // A cluster-mode cache's parts are the nodes of its shards (docs/cluster-mode.md).
+        let members = &self.model.flat_members(id);
         let zones = members
             .iter()
             .filter(|m| self.model.component(**m).terraform.is_none())
@@ -1359,6 +1360,10 @@ mod tests {
                 "fencing",
                 "replication",
                 "maxLag",
+                // A shard role's members and zones are compared at its nodes
+                // (docs/cluster-mode.md).
+                "quorum",
+                "fulfils",
             ],
             Kind::Network => &["cidr"],
             // Generation writes no Transit Gateway route table yet (docs/forwarding.md, N4).

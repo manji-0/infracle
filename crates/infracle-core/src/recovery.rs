@@ -323,11 +323,16 @@ impl<'a> Solver<'a> {
                     // Of units up at the same time the shorter path wins, as in `largest` and
                     // `failover`, then the first.
                     units.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
-                    units.into_iter().nth(quorum.k as usize - 1).unwrap_or((
-                        Time::Never,
-                        Cause::Nothing,
-                        0,
-                    ))
+                    // A shards role whose members are all roles counts no unit: it waits only
+                    // for them, through `requires` (docs/cluster-mode.md).
+                    match quorum.k {
+                        0 => (Time::zero(), Cause::Nothing, 0),
+                        k => units.into_iter().nth(k as usize - 1).unwrap_or((
+                            Time::Never,
+                            Cause::Nothing,
+                            0,
+                        )),
+                    }
                 });
                 self.hard(&role.requires, &mut candidates);
                 largest(candidates)

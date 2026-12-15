@@ -142,7 +142,7 @@ impl<'m> Attack<'m> {
         let model = self.model;
         let members: Vec<ComponentId> = match target {
             Asset::Component(c) => vec![c],
-            Asset::Role(r) => model.role(r).members.clone(),
+            Asset::Role(r) => model.flat_members(r),
         };
         // A channel attaches to no network and is reached by sending, not by routes; so is a
         // member of a role some channel delivers to (docs/compromise.md, Additions to S3a).
@@ -154,7 +154,7 @@ impl<'m> Attack<'m> {
                         .component(ch)
                         .delivers_to
                         .iter()
-                        .any(|&r| model.role(r).members.contains(&m))
+                        .any(|&r| model.flat_members(r).contains(&m))
                 })
         }) {
             return CompromiseReport {
@@ -332,7 +332,7 @@ impl<'m> Attack<'m> {
                     Sender::Component(x) => (model.component(x).name.clone(), vec![x]),
                     Sender::Role(r) => {
                         let role = model.role(r);
-                        (role.name.clone(), role.members.clone())
+                        (role.name.clone(), model.flat_members(r))
                     }
                 };
                 if !parts.is_empty() && !parts.iter().any(|&x| model.component(x).compromisable) {
@@ -369,7 +369,7 @@ impl<'m> Attack<'m> {
                 wanted.insert(x);
             }
             for &r in &c.forwards_to {
-                wanted.extend(model.role(r).members.iter().copied());
+                wanted.extend(model.flat_members(r));
             }
         }
         for check in &model.compromise {
@@ -377,7 +377,7 @@ impl<'m> Attack<'m> {
                 Asset::Component(x) => {
                     wanted.insert(x);
                 }
-                Asset::Role(r) => wanted.extend(model.role(r).members.iter().copied()),
+                Asset::Role(r) => wanted.extend(model.flat_members(r)),
             }
         }
         let mut by_message: HashSet<ComponentId> = HashSet::new();
@@ -386,7 +386,7 @@ impl<'m> Attack<'m> {
                 by_message.insert(ComponentId(i as u32));
             }
             for &r in &c.delivers_to {
-                by_message.extend(model.role(r).members.iter().copied());
+                by_message.extend(model.flat_members(r));
             }
         }
         wanted
@@ -424,7 +424,7 @@ impl<'m> Attack<'m> {
             Senders::Named(list) => owned.is_some_and(|x| {
                 list.iter().any(|s| match *s {
                     Sender::Component(c) => c == x,
-                    Sender::Role(r) => self.model.role(r).members.contains(&x),
+                    Sender::Role(r) => self.model.flat_members(r).contains(&x),
                 })
             }),
         }
@@ -439,7 +439,7 @@ impl<'m> Attack<'m> {
             .component(ch)
             .delivers_to
             .iter()
-            .flat_map(|&r| model.role(r).members.iter().copied())
+            .flat_map(|&r| model.flat_members(r))
             .filter_map(|m| {
                 if self.is_channel(m) {
                     Some(Position::Channel(m))
@@ -565,7 +565,7 @@ impl<'m> Attack<'m> {
                     .component(*c)
                     .forwards_to
                     .iter()
-                    .flat_map(|&r| model.role(r).members.iter().copied())
+                    .flat_map(|&r| model.flat_members(r))
                     .filter(|&m| !self.is_channel(m))
                     .collect(),
                 kept,
@@ -628,7 +628,7 @@ impl<'m> Attack<'m> {
         let model = self.model;
         let members: Vec<ComponentId> = match target {
             Asset::Component(c) => vec![c],
-            Asset::Role(r) => model.role(r).members.clone(),
+            Asset::Role(r) => model.flat_members(r),
         };
         // From a channel, a member that is the channel or is delivered to by it is reached.
         if let Position::Channel(ch) = p {
@@ -638,7 +638,7 @@ impl<'m> Attack<'m> {
                         .component(*ch)
                         .delivers_to
                         .iter()
-                        .any(|&r| model.role(r).members.contains(&m))
+                        .any(|&r| model.flat_members(r).contains(&m))
             });
         }
         let (actor, pool, kept) = self.pool(p);

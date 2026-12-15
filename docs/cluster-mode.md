@@ -3,7 +3,7 @@
 <!-- derived-from ./shares.md#language -->
 <!-- constrained-by ./terraform.md#t5-managed-data-stores -->
 
-Status: design. Nothing is implemented. The **Decisions** below wait for the user.
+Status: implemented in P37. The user took every recommended Decision. [Implemented](#implemented) lists what the design did not say.
 
 ## The problem
 
@@ -80,6 +80,16 @@ From `node_group_configuration`, for a group named `Cache`:
 - **Superseded:** [shares.md](./shares.md#what-does-not-read-it) says "`import terraform` does not generate shards roles". After P37 it generates one for ElastiCache cluster mode. The "Not covered" line on cluster mode in [terraform.md](./terraform.md#t5-managed-data-stores) goes.
 - Existing models: none writes `fulfils` on a role or `quorum`. The Terraform fixtures have no cluster-mode group (`aws-ecs-aurora-redis` has `num_node_groups: 0`). The all-model comparison must show zero differences.
 - Lean: the structure of one user does not change. The quorum is a k-of-n gate over the shard roles; `formal.md` gets a line.
+
+## Implemented
+
+- A role that writes `fulfils` is also a hard entry of the shards role's `requires`: every user at once needs every member, so the readers of the worst user (`cuts`, `tolerates`, `survives`, `meetsRto`, `meetsRpo`) read the member roles with no change of their own. One class's circuit drops those entries and reads the chosen member. A shards role whose members are all roles counts no unit of its own in `meetsRto`.
+- The readers that ask which components stand for a role read a shards role's member roles' components too (`Model::flat_members`): a compromise target or sender, a route hop through the role, the network diagram, and the model side of `drift`. For every other role it is the same list as `members`.
+- The architecture view draws a dependency on a shards role to each member role's primaries.
+- `drift` compares the zones of the nodes of every shard as one set on the group, as it does for cluster mode disabled. A node that moves to a zone another node already uses is not reported. `quorum` and a role's `fulfils` are not compared: the members are compared at the nodes.
+- The even split AWS makes leaves the first shard one slot more (5,462, 5,461 and 5,461 of 16,384 over three shards), so the note on unequal slots allows a difference of one.
+- [`prototype/cluster-mode/oracle.py`](../prototype/cluster-mode/oracle.py) generates shards roles of two to four members, each a failover pair, a single node or now and then a component, in two or three zones, with and without `quorum`. It compares `infracle verify`'s mean availability, `everyone served`, the cuts with their shares and a `survives` with brute force over every failure set and every class: 200 of 200 agree. Each of these mutations fails it: no quorum gate, a quorum of half rather than more than half, the member roles kept in one class's circuit, and a quorum that counts only component members.
+- The all-model comparison against the design commit: no figure changes; one error message lists the two new fields of `Role`.
 
 ## Acceptance
 

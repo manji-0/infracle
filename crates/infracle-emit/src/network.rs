@@ -60,7 +60,7 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
                     Hop::Component(c) => {
                         used.insert(c);
                     }
-                    Hop::Role(role) => used.extend(model.role(role).members.iter().copied()),
+                    Hop::Role(role) => used.extend(model.flat_members(role)),
                     Hop::Link(_) => {}
                 }
             }
@@ -146,7 +146,7 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
             for h in &r.hops {
                 let members = match h.hop {
                     Hop::Component(c) => vec![c],
-                    Hop::Role(role) => model.role(role).members.clone(),
+                    Hop::Role(role) => model.flat_members(role),
                     Hop::Link(_) => continue,
                 };
                 for c in members {

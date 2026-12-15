@@ -396,7 +396,7 @@ impl<'m> Analysis<'m> {
         model: &'m Model,
         basis: Basis,
         bounds: Bounds,
-        user: &HashMap<RoleId, ComponentId>,
+        user: &HashMap<RoleId, Node>,
     ) -> Self {
         Analysis {
             model,
@@ -1885,18 +1885,25 @@ struct Move {
 /// Every class of users: one member of each shards role, in model order, each class with the
 /// same share. Empty when the model has no shards role; `Err` holds the count past
 /// [`MAX_USERS`] (docs/shares.md).
-fn user_classes(model: &Model) -> Result<Vec<HashMap<RoleId, ComponentId>>, usize> {
+fn user_classes(model: &Model) -> Result<Vec<HashMap<RoleId, Node>>, usize> {
     let mut classes = vec![HashMap::new()];
     let mut count: usize = 1;
     for r in model.role_ids().filter(|&r| model.role(r).shards) {
-        let members = &model.role(r).members;
+        let role = model.role(r);
+        let members: Vec<Node> = role
+            .members
+            .iter()
+            .map(|&c| Node::Component(c))
+            .chain(role.shard_roles.iter().map(|&s| Node::Role(s)))
+            .collect();
         count = count.saturating_mul(members.len().max(1));
         if count > MAX_USERS {
             continue;
         }
         classes = classes
             .into_iter()
-            .flat_map(|class: HashMap<RoleId, ComponentId>| {
+            .flat_map(|class: HashMap<RoleId, Node>| {
+                let members = &members;
                 members.iter().map(move |&m| {
                     let mut class = class.clone();
                     class.insert(r, m);

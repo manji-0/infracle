@@ -1,16 +1,18 @@
 //! The managed data stores (docs/terraform.md, T5): an Aurora cluster, an ElastiCache replication
-//! group with cluster mode disabled, and a Memorystore for Redis instance. Each is one role named
+//! group (with cluster mode, a shards role of its shards: docs/cluster-mode.md), and a Memorystore
+//! for Redis instance. Each is one role named
 //! from its resource, whatever its configuration, so a service that requires it resolves against
 //! any state of it; the configuration decides its type, its `mode` and its members.
 
 use super::build::{require, BuildError, Pass, Piece};
-use super::skeleton::{Field, Fulfil, Identity, Place, Preset, Target, Ty};
+use super::skeleton::{DeclName, Field, Fulfil, Identity, Place, Preset, Target, Ty};
 use super::state::Resource;
 use std::collections::BTreeSet;
 
 const DB_SUBNET_GROUP: &str = "aws_db_subnet_group";
 const CLUSTER_INSTANCE: &str = "aws_rds_cluster_instance";
 const CACHE_SUBNET_GROUP: &str = "aws_elasticache_subnet_group";
+const CACHE_PARAMETER_GROUP: &str = "aws_elasticache_parameter_group";
 const NETWORK: &str = "google_compute_network";
 
 /// The subnet group of type `group_type` that `owner` names `name`: a group's name is unique
@@ -200,22 +202,10 @@ pub(super) fn aurora(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
 /// role of its primary node otherwise. No `switchover` is written: AWS documents none.
 pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     if let Some(shards @ 2..) = r.attrs.int("num_node_groups") {
-        p.note(format!(
-            "{}: cluster mode with {shards} shards is not modeled: one role that needs 1 node \
-             would overstate a group that needs every shard",
-            r.address
-        ));
-        p.not_modeled(r);
-        return Ok(());
+        return cluster_mode(r, p, shards as usize);
     }
     p.choose_among(r, Preset::ELASTICACHE);
-    if let Some(global) = r.attrs.text("global_replication_group_id") {
-        p.note(format!(
-            "{}: global_replication_group_id {global}: the global datastore's other regions are \
-             not modeled; the group is declared as its own region's",
-            r.address
-        ));
-    }
+    global_note(r, p);
     let nodes = r
         .attrs
         .int("num_cache_clusters")
@@ -297,6 +287,239 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
         }
         fields.push(membership(r, failover && n == 0));
         p.declare_part(&role, &format!("Node{}", n + 1), r, ty, fields);
+    }
+    Ok(())
+}
+
+/// The note that a group of a global datastore is declared as its own region's.
+fn global_note(r: &Resource, p: &mut Pass<'_>) {
+    if let Some(global) = r.attrs.text("global_replication_group_id") {
+        p.note(format!(
+            "{}: global_replication_group_id {global}: the global datastore's other regions are \
+             not modeled; the group is declared as its own region's",
+            r.address
+        ));
+    }
+}
+
+/// How a cluster-mode group reads a shard with no primary (docs/cluster-mode.md, Decision 3).
+enum Coverage {
+    /// The other shards keep serving their slots: `cluster-require-full-coverage` is `no`.
+    Partial,
+    /// Every node stops while a slot is uncovered: the parameter is `yes`.
+    Full,
+    /// A custom parameter group the state does not have.
+    Unknown(String),
+}
+
+fn coverage(p: &Pass<'_>, r: &Resource) -> Coverage {
+    let Some(name) = r.attrs.text("parameter_group_name") else {
+        return Coverage::Partial;
+    };
+    // The default groups leave the parameter at its default, `no`.
+    if name.starts_with("default.") {
+        return Coverage::Partial;
+    }
+    let region = r.attrs.text("region");
+    let group = p
+        .ids
+        .of_type(CACHE_PARAMETER_GROUP)
+        .iter()
+        .copied()
+        .find(|g| g.attrs.text("name") == Some(name) && g.attrs.text("region") == region);
+    let Some(group) = group else {
+        return Coverage::Unknown(name.to_string());
+    };
+    let full = group.attrs.blocks("parameter").iter().any(|b| {
+        b.text("name") == Some("cluster-require-full-coverage") && b.text("value") == Some("yes")
+    });
+    if full {
+        Coverage::Full
+    } else {
+        Coverage::Partial
+    }
+}
+
+/// The number of hash slots a `slots` range names, as `0-5460` or `0-100,200-300`.
+fn slot_count(slots: &str) -> Option<u32> {
+    let mut total = 0;
+    for range in slots.split(',') {
+        let (a, b) = match range.split_once('-') {
+            Some((a, b)) => (a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?),
+            None => {
+                let a = range.trim().parse::<u32>().ok()?;
+                (a, a)
+            }
+        };
+        total += b.checked_sub(a)? + 1;
+    }
+    Some(total)
+}
+
+/// One shard of a cluster-mode group: its id, its slots, and the zones of its nodes, the
+/// primary first (`None` where the state names none).
+struct Shard<'a> {
+    id: String,
+    slots: Option<&'a str>,
+    zones: Vec<Option<&'a str>>,
+}
+
+/// The shards of a cluster-mode group, by `node_group_id`. The provider reads
+/// `node_group_configuration` back from every group from 6.20.0; before it, the shards are
+/// numbered and their nodes have no zone.
+fn shards_of<'a>(r: &'a Resource, count: usize) -> Vec<Shard<'a>> {
+    let blocks = r.attrs.blocks("node_group_configuration");
+    let zone = |z: Option<&'a str>| z.filter(|z| !z.is_empty());
+    if blocks.len() == count {
+        let mut shards: Vec<Shard> = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let replicas = b.texts("replica_availability_zones");
+                let count = b
+                    .int("replica_count")
+                    .map_or(replicas.len(), |n| n.max(0) as usize);
+                let mut zones = vec![zone(b.text("primary_availability_zone"))];
+                zones.extend((0..count).map(|n| zone(replicas.get(n).copied())));
+                Shard {
+                    id: b
+                        .text("node_group_id")
+                        .map_or(format!("{:04}", i + 1), str::to_string),
+                    slots: b.text("slots"),
+                    zones,
+                }
+            })
+            .collect();
+        shards.sort_by(|a, b| a.id.cmp(&b.id));
+        return shards;
+    }
+    let replicas = r.attrs.int("replicas_per_node_group").unwrap_or(0).max(0) as usize;
+    (0..count)
+        .map(|i| Shard {
+            id: format!("{:04}", i + 1),
+            slots: None,
+            zones: vec![None; replicas + 1],
+        })
+        .collect()
+}
+
+/// An ElastiCache replication group with cluster mode: a shards role with `quorum:
+/// "majority"` whose members are its shards, each a failover role of its nodes, or a plain role
+/// of its one node (docs/cluster-mode.md).
+fn cluster_mode(r: &Resource, p: &mut Pass<'_>, count: usize) -> Result<(), BuildError> {
+    match coverage(p, r) {
+        Coverage::Full => {
+            p.note(format!(
+                "{}: cluster mode with cluster-require-full-coverage yes is not modeled: every \
+                 node stops while one shard has no primary, so the group needs every shard",
+                r.address
+            ));
+            p.not_modeled(r);
+            return Ok(());
+        }
+        Coverage::Unknown(name) => p.note(format!(
+            "{}: parameter group {name} is not in the state, so it is read as leaving \
+             cluster-require-full-coverage at no; with yes the group needs every shard",
+            r.address
+        )),
+        Coverage::Partial => {}
+    }
+    p.choose_among(r, Preset::ELASTICACHE);
+    global_note(r, p);
+    let shards = shards_of(r, count);
+    let role = p.declare(
+        r,
+        Ty::Role,
+        vec![Field::Mode("shards"), Field::Quorum("majority")],
+    );
+    let slots: Vec<Option<u32>> = shards
+        .iter()
+        .map(|s| s.slots.and_then(slot_count))
+        .collect();
+    // AWS spreads 16,384 slots as evenly as they go: three shards hold 5,462, 5,461 and 5,461.
+    let counts: Vec<u32> = slots.iter().flatten().copied().collect();
+    let uneven = counts.len() == slots.len()
+        && counts
+            .iter()
+            .max()
+            .zip(counts.iter().min())
+            .is_some_and(|(hi, lo)| hi - lo > 1);
+    if uneven {
+        let ranges: Vec<String> = shards
+            .iter()
+            .map(|s| format!("{} {}", s.id, s.slots.unwrap_or_default()))
+            .collect();
+        p.note(format!(
+            "{}: the shards hold unequal slots ({}), but each is read as an equal share of the \
+             users; a share of the slots is a share of the requests only when keys and traffic \
+             are spread evenly",
+            r.address,
+            ranges.join(", ")
+        ));
+    }
+    let subnets = subnets_of(p, CACHE_SUBNET_GROUP, r, r.attrs.text("subnet_group_name"));
+    let mut failover: Vec<DeclName> = Vec::new();
+    for shard in &shards {
+        let pair = shard.zones.len() >= 2;
+        let mut fields = if pair {
+            vec![
+                Field::Needs(1),
+                Field::Mode("failover"),
+                Field::Replication("async"),
+            ]
+        } else {
+            vec![Field::Needs(1), Field::Replication("none")]
+        };
+        fields.push(membership(r, false));
+        let name = p.declare_shard(&role, &shard.id, r, fields);
+        for (n, zone) in shard.zones.iter().enumerate() {
+            let mut fields = vec![Field::Type("cache")];
+            match zone {
+                Some(zone) => {
+                    fields.push(Field::In(vec![p.zone(r, zone)?]));
+                    let own = in_zone(&subnets, zone);
+                    if !own.is_empty() {
+                        fields.push(Field::Attaches(own));
+                    }
+                }
+                None => {
+                    let why = format!(
+                        "node_group_configuration names no zone for node {} of shard {}",
+                        n + 1,
+                        shard.id
+                    );
+                    if let Some(region) = p.zone_unknown(r, "node", &why) {
+                        fields.push(Field::In(vec![region]));
+                    }
+                }
+            }
+            fields.push(Field::Fulfils(vec![Fulfil {
+                role: Identity::Shard {
+                    group: r.address.clone(),
+                    shard: shard.id.clone(),
+                },
+                primary: pair && n == 0,
+            }]));
+            let suffix = format!("Shard{}Node{}", shard.id, n + 1);
+            p.declare_part(&role, &suffix, r, Ty::Component, fields);
+        }
+        if pair {
+            failover.push(name);
+        }
+    }
+    if !failover.is_empty() {
+        let overrides: Vec<String> = failover
+            .iter()
+            .map(|n| format!("`override {} {{ switchover: 30s }}`", n.as_str()))
+            .collect();
+        p.note(format!(
+            "{}: no switchover is written: AWS documents a failover of \"typically just a few \
+             seconds\", which is no figure; check stops with SwitchoverMissing until intent.infra \
+             writes a bound you trust on each shard, such as {}",
+            r.address,
+            overrides.join(", ")
+        ));
+        no_max_lag(p, r);
     }
     Ok(())
 }

@@ -132,11 +132,7 @@ impl Circuit {
     /// The circuit one user sees: each shards role in `user` is the member that holds the
     /// user (docs/shares.md). A shards role missing from `user` needs every member, which is
     /// what every user at once sees.
-    pub(crate) fn build_for(
-        model: &Model,
-        basis: Basis,
-        user: &HashMap<RoleId, ComponentId>,
-    ) -> Circuit {
+    pub(crate) fn build_for(model: &Model, basis: Basis, user: &HashMap<RoleId, Node>) -> Circuit {
         let mut b = Builder {
             model,
             basis,
@@ -475,7 +471,7 @@ struct Builder<'m> {
     model: &'m Model,
     basis: Basis,
     /// The member of each shards role that holds the user, see [`Circuit::build_for`].
-    user: &'m HashMap<RoleId, ComponentId>,
+    user: &'m HashMap<RoleId, Node>,
     arena: Arena,
     roots: HashMap<Node, GateId>,
     /// `X@t` for `t > 0`: the node with every event whose `maxRepair` is at most `t` hours
@@ -614,7 +610,24 @@ impl Builder<'_> {
                         .as_ref()
                         .is_some_and(|c| c.mode == Replication::None);
                 let mut of = if let Some(&m) = self.user.get(&r) {
-                    vec![Edge::hard(self.at(Node::Component(m), at))]
+                    let mut of = vec![Edge::hard(self.at(m, at))];
+                    // A user is served only while more than half of the members are up.
+                    if role.majority {
+                        let members: Vec<GateId> = role
+                            .members
+                            .iter()
+                            .map(|&c| Node::Component(c))
+                            .chain(role.shard_roles.iter().map(|&s| Node::Role(s)))
+                            .map(|n| self.at(n, at))
+                            .collect();
+                        let k = members.len() as u32 / 2 + 1;
+                        of.push(Edge::hard(self.arena.intern(Gate::AtLeast {
+                            k,
+                            spare: 0,
+                            of: members,
+                        })));
+                    }
+                    of
                 } else if collapsed {
                     // The contract covers the members and their placement, not what they
                     // require: `k` units must still have their `requires` up.
@@ -752,7 +765,19 @@ impl Builder<'_> {
                     };
                     vec![Edge::hard(gate)]
                 };
-                of.extend(self.deps(&role.requires, at));
+                if self.user.contains_key(&r) {
+                    // The member roles are what every user at once needs; this user reads
+                    // only the member chosen above.
+                    let own: Vec<Dep> = role
+                        .requires
+                        .iter()
+                        .filter(|d| !matches!(d.target, crate::model::Target::Role(s) if role.shard_roles.contains(&s)))
+                        .cloned()
+                        .collect();
+                    of.extend(self.deps(&own, at));
+                } else {
+                    of.extend(self.deps(&role.requires, at));
+                }
                 self.arena.and(of)
             }
             Node::Service(s) => {

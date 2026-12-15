@@ -76,7 +76,7 @@ A threshold (`survives(S, X).atLeast(75%)`) is not proposed. It can be added lat
 - The temporal explorer, `singleActive` and the split-brain search do not read shards roles; a property that names one is `WrongKind`, like a property on a role it does not apply to today.
 - The Lean model reads the structure of one user. The one-hot choice is not in Lean; `formal.md` says so.
 - Diagrams draw a shards role like any role, with `shards` in its label.
-- `import terraform` does not generate shards roles. A shard is a naming or routing convention, not a resource type.
+- `import terraform` generates a shards role for one resource: an ElastiCache group with cluster mode, whose members are roles ([cluster-mode.md](./cluster-mode.md), P37). Elsewhere a shard is a naming or routing convention, not a resource type.
 
 ## Existing models
 

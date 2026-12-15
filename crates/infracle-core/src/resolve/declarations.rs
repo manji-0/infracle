@@ -442,6 +442,14 @@ impl Resolver {
                         "`slaAcross` applies to a role with `sla`",
                     );
                 }
+                let majority = self.word(c, "quorum", Some(&["majority"])).is_some();
+                if let (true, Some(slot)) = (!shards, c.get("quorum")) {
+                    self.err(
+                        Code::InvalidClause,
+                        slot.name_span,
+                        format!("`quorum` applies to a role with `mode: \"shards\"`; role `{name}` has none"),
+                    );
+                }
                 let role = Role {
                     name: name.clone(),
                     label,
@@ -452,6 +460,8 @@ impl Resolver {
                     failover,
                     consensus,
                     shards,
+                    shard_roles: Vec::new(),
+                    majority: shards && majority,
                     switchover_hours,
                     failback_hours: self.hours(c, "failback", false),
                     sla,

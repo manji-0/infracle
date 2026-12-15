@@ -222,7 +222,7 @@ fn fulfils_line(model: &Model, c: ComponentId) -> Option<String> {
 /// role that is not failover is drawn as a node.
 pub(crate) fn role_line(r: &Role) -> String {
     if r.shards {
-        return format!("shards, {} members", r.members.len());
+        return format!("shards, {} members", r.members.len() + r.shard_roles.len());
     }
     match &r.replicas {
         None => format!("{} of {}", r.needs, r.members.len()),

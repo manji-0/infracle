@@ -108,7 +108,7 @@ fn next_networks(model: &Model, hop: Hop, from: NetworkId) -> Vec<NetworkId> {
             .copied()
             .filter(|&m| m != from)
             .collect(),
-        Hop::Role(r) => match model.role(r).members.first() {
+        Hop::Role(r) => match model.flat_members(r).first() {
             Some(&c) => next_networks(model, Hop::Component(c), from),
             None => Vec::new(),
         },
@@ -239,7 +239,7 @@ fn nats(model: &Model, hop: Hop) -> Vec<Option<ComponentId>> {
         Hop::Component(c) => vec![shown(c)],
         Hop::Role(r) => {
             let mut all: Vec<Option<ComponentId>> =
-                model.role(r).members.iter().map(|&c| shown(c)).collect();
+                model.flat_members(r).iter().map(|&c| shown(c)).collect();
             all.sort_unstable();
             all.dedup();
             all
@@ -614,15 +614,16 @@ fn role_hop_attached(
     diags: &mut Vec<Diagnostic>,
 ) -> bool {
     let role = model.role(r);
+    let members = model.flat_members(r);
     let networks = |c: ComponentId| {
         let mut on: Vec<NetworkId> = model.component(c).attaches.clone();
         on.sort();
         on
     };
-    let first = role.members.first().map(|&c| networks(c));
-    let sound = first.as_ref().is_some_and(|first| {
-        !first.is_empty() && role.members.iter().all(|&c| networks(c) == *first)
-    });
+    let first = members.first().map(|&c| networks(c));
+    let sound = first
+        .as_ref()
+        .is_some_and(|first| !first.is_empty() && members.iter().all(|&c| networks(c) == *first));
     if !sound {
         let net = &model.network(net).name;
         diags.push(Diagnostic::new(

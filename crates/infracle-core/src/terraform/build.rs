@@ -305,11 +305,10 @@ impl<'a> Pass<'a> {
     /// standby of a Multi-AZ database, a node of a cache) known by the role and its part, and a
     /// resource (an Aurora instance) by its address.
     pub(super) fn members_of(&self, role: &Address) -> Vec<(usize, Identity)> {
-        let backed = Identity::Resource(role.clone());
         self.decls
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.fulfils().iter().any(|f| f.role == backed))
+            .filter(|(_, d)| super::skeleton::part_of_role(d, role))
             .filter_map(|(i, d)| {
                 let identity = match &d.identity {
                     Identity::Part(part) => Identity::Member {
@@ -809,6 +808,32 @@ impl<'a> Pass<'a> {
             identity: Identity::Part(suffix.to_lowercase()),
             fields,
         });
+    }
+
+    /// Declares the shard `shard` of the cluster-mode cache `r`, a member of the role `whole`
+    /// writes, and returns its name (docs/cluster-mode.md).
+    pub(super) fn declare_shard(
+        &mut self,
+        whole: &DeclName,
+        shard: &str,
+        r: &Resource,
+        fields: Vec<Field>,
+    ) -> DeclName {
+        let label = format!("{} (shard {shard})", r.address);
+        let name = self
+            .names
+            .claim(format!("{}Shard{shard}", whole.as_str()), &label);
+        self.decls.push(Decl {
+            name: name.clone(),
+            ty: Ty::Role,
+            label,
+            identity: Identity::Shard {
+                group: r.address.clone(),
+                shard: shard.to_string(),
+            },
+            fields,
+        });
+        name
     }
 
     fn finish(mut self, state: &State) -> Skeleton {

@@ -436,6 +436,31 @@ impl Resolver {
                     }
                 }
             }
+            (Node::Role(sub), "fulfils") => {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
+                    let Node::Role(r) = target else { continue };
+                    let role = &mut self.model.roles[r.index()];
+                    if !role.shards {
+                        let message = format!(
+                            "a role can be a member only of a role with `mode: \"shards\"`; role `{}` has none",
+                            role.name
+                        );
+                        self.err(Code::InvalidClause, item.name.span, message);
+                        continue;
+                    }
+                    if role.shard_roles.contains(&sub) {
+                        continue;
+                    }
+                    // Every user at once needs every member: a hard dependency, which is how
+                    // the readers of the worst user see it (docs/cluster-mode.md).
+                    role.shard_roles.push(sub);
+                    role.requires.push(Dep {
+                        target: Target::Role(sub),
+                        hold: Hold::Hard,
+                        span: item.span,
+                    });
+                }
+            }
             (subject, "requires") => {
                 for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     let target = match target {

@@ -63,13 +63,17 @@ impl Names {
                 // A part is named, as a source a security group allows, by its role and its part.
                 Identity::Part(part) => {
                     for f in d.fulfils() {
-                        if let Identity::Resource(role) = &f.role {
-                            let member = Identity::Member {
-                                role: role.clone(),
-                                part: part.clone(),
-                            };
-                            names.by_identity.insert(member, name.clone());
-                        }
+                        let role = match &f.role {
+                            Identity::Resource(role) => role,
+                            // A node of a shard is a part of the cache (docs/cluster-mode.md).
+                            Identity::Shard { group, .. } => group,
+                            _ => continue,
+                        };
+                        let member = Identity::Member {
+                            role: role.clone(),
+                            part: part.clone(),
+                        };
+                        names.by_identity.insert(member, name.clone());
                     }
                 }
                 other => {
@@ -169,6 +173,7 @@ fn field(field: &Field, names: &Names) -> Option<String> {
         Field::Switchover(time) => format!("switchover: {time}"),
         Field::Replication(mode) => format!("replication: \"{mode}\""),
         Field::Mode(mode) => format!("mode: \"{mode}\""),
+        Field::Quorum(quorum) => format!("quorum: \"{quorum}\""),
         Field::Scope(scope) => format!("scope: \"{scope}\""),
         Field::Requires(roles) => format!(
             "requires: [{}]",

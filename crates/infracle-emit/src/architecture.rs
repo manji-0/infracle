@@ -36,9 +36,15 @@ fn targets(model: &Model, r: RoleId) -> Vec<String> {
     } else {
         &role.members
     };
-    ids.iter()
+    let mut names: Vec<String> = ids
+        .iter()
         .map(|&c| model.component(c).name.clone())
-        .collect()
+        .collect();
+    // A shards role whose members are roles: each of them (docs/cluster-mode.md).
+    for &s in &role.shard_roles {
+        names.extend(targets(model, s));
+    }
+    names
 }
 
 /// The names a role's own dependencies start from: every member, since a standby needs them
@@ -389,15 +395,21 @@ pub(crate) fn build(model: &Model, strong: Spofs, weak: Spofs) -> Diagram {
         .collect();
 
     let mut edges = Vec::new();
-    let mut dependents: Vec<(Span, Vec<String>, &[Dep])> = Vec::new();
+    let mut dependents: Vec<(Span, Vec<String>, Vec<&Dep>)> = Vec::new();
     for c in &model.components {
-        dependents.push((c.span, vec![c.name.clone()], &c.requires));
+        dependents.push((c.span, vec![c.name.clone()], c.requires.iter().collect()));
     }
     for (i, r) in model.roles.iter().enumerate() {
-        dependents.push((r.span, sources(model, RoleId(i as u32)), &r.requires));
+        // A shards role's member roles are drawn as its targets, not as what its members need.
+        let own = r
+            .requires
+            .iter()
+            .filter(|d| !matches!(d.target, infracle_core::model::Target::Role(s) if r.shard_roles.contains(&s)))
+            .collect();
+        dependents.push((r.span, sources(model, RoleId(i as u32)), own));
     }
     for s in &model.services {
-        dependents.push((s.span, vec![s.name.clone()], &s.requires));
+        dependents.push((s.span, vec![s.name.clone()], s.requires.iter().collect()));
     }
     dependents.sort_by_key(|(span, ..)| model.declared_at(*span));
     for (_, from, deps) in &dependents {

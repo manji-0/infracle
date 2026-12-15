@@ -486,21 +486,191 @@ fn automatic_failover_without_multi_az_is_a_plain_failover_role() {
     assert_eq!(verdict(&g.verify(), "survives(Orders, LoseA)"), "met  [up]");
 }
 
+/// The cache of the AWS state with cluster mode: three shards, each a primary and a replica,
+/// with `node_group_configuration` as the provider reads it back from 6.20.0 (docs/cluster-mode.md).
+fn cluster_mode(s: &mut Value) {
+    set(s, CACHE, "num_node_groups", json!(3));
+    set(s, CACHE, "num_cache_clusters", json!(6));
+    set(s, CACHE, "replicas_per_node_group", json!(1));
+    set(s, CACHE, "preferred_cache_cluster_azs", Value::Null);
+    set(
+        s,
+        CACHE,
+        "parameter_group_name",
+        json!("default.redis7.cluster.on"),
+    );
+    let group = |id: &str, primary: &str, replica: &str, slots: &str| {
+        json!({ "node_group_id": id, "primary_availability_zone": primary,
+                "replica_availability_zones": [replica], "replica_count": 1, "slots": slots,
+                "primary_outpost_arn": "", "replica_outpost_arns": [] })
+    };
+    set(
+        s,
+        CACHE,
+        "node_group_configuration",
+        json!([
+            group("0002", "ap-northeast-1c", "ap-northeast-1a", "5462-10922"),
+            group("0001", "ap-northeast-1a", "ap-northeast-1c", "0-5461"),
+            group("0003", "ap-northeast-1a", "ap-northeast-1c", "10923-16383"),
+        ]),
+    );
+}
+
+/// The hand-written half for a cluster-mode cache: a bound on each shard's switchover, and the
+/// sample's tasks.
+const CLUSTER_INTENT: &str = r#"import { EcsTask } from "aws"
+extends "./generated.infra"
+override RdsClusterMain { switchover: 60s }
+override ElasticacheReplicationGroupMainShard0001 { switchover: 30s }
+override ElasticacheReplicationGroupMainShard0002 { switchover: 30s }
+override ElasticacheReplicationGroupMainShard0003 { switchover: 30s }
+const TaskA: EcsTask = { label: "orders task (1a)", in: ApNortheast1a, attaches: [SubnetPrivateA],
+  fulfils: [LbTargetGroupApp], requires: [RdsClusterMain, ElasticacheReplicationGroupMain] }
+const TaskC: EcsTask = { label: "orders task (1c)", in: ApNortheast1c, attaches: [SubnetPrivateC],
+  fulfils: [LbTargetGroupApp], requires: [RdsClusterMain, ElasticacheReplicationGroupMain] }
+const Orders: Service = { label: "orders", requires: [LbAppEntry] }
+const LoseA: Scenario = { label: "lose ap-northeast-1a", fails: [ApNortheast1a] }
+survives(Orders, LoseA)
+"#;
+
+/// `import` of `state`, with [`CLUSTER_INTENT`] beside it.
+fn cluster_generated(state: &Value) -> Generated {
+    let g = Generated::new(AWS_SAMPLE, state);
+    std::fs::write(g.dir.path().join("intent.infra"), CLUSTER_INTENT).unwrap();
+    g
+}
+
 #[test]
-fn cluster_mode_with_shards_is_not_modeled_and_a_model_that_names_it_does_not_resolve() {
+fn cluster_mode_is_a_shards_role_of_failover_shards_by_node_group() {
     let mut s = state(AWS);
-    set(&mut s, CACHE, "num_node_groups", json!(2));
+    cluster_mode(&mut s);
+    let g = cluster_generated(&s);
+    assert!(g
+        .decl("ElasticacheReplicationGroupMain")
+        .contains(r#"mode: "shards", quorum: "majority""#));
+    // Shards by `node_group_id`, the primary first, each node in its own zone and subnet.
+    assert!(g
+        .decl("ElasticacheReplicationGroupMainShard0002")
+        .contains(r#"needs: 1, mode: "failover", replication: "async", fulfils: [ElasticacheReplicationGroupMain]"#));
+    assert!(g
+        .decl("ElasticacheReplicationGroupMainShard0002Node1")
+        .contains("in: ApNortheast1c, attaches: [SubnetPrivateC]"));
+    assert!(g
+        .decl("ElasticacheReplicationGroupMainShard0002Node1")
+        .contains("fulfils: [primary(ElasticacheReplicationGroupMainShard0002)]"));
+    assert!(g
+        .decl("ElasticacheReplicationGroupMainShard0002Node2")
+        .contains("in: ApNortheast1a"));
+    // AWS's even split leaves one slot over: no note.
+    assert!(!g.text.contains("unequal slots"), "{}", g.text);
+    assert!(g.text.contains(
+        "such as `override ElasticacheReplicationGroupMainShard0001 { switchover: 30s }`, `override ElasticacheReplicationGroupMainShard0002"
+    ));
+    let run = g.verify();
+    assert_eq!(verdict(&run, "survives(Orders, LoseA)"), "met  [up]");
+    let run = infracle(&["drift", &g.intent(), &g.state()]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+}
+
+/// The zones of a cache's nodes are compared as a set, as for cluster mode disabled: here every
+/// node has moved to one zone.
+#[test]
+fn drift_reports_shard_nodes_that_left_a_zone() {
+    let mut s = state(AWS);
+    cluster_mode(&mut s);
+    let g = cluster_generated(&s);
+    for group in values(&mut s, CACHE)["node_group_configuration"]
+        .as_array_mut()
+        .unwrap()
+    {
+        group["primary_availability_zone"] = json!("ap-northeast-1a");
+        group["replica_availability_zones"] = json!(["ap-northeast-1a"]);
+    }
+    std::fs::write(g.state(), serde_json::to_string_pretty(&s).unwrap()).unwrap();
+    let run = infracle(&["drift", &g.intent(), &g.state()]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(
+        run.stdout.contains("`ElasticacheReplicationGroupMain` differs from the state's `aws_elasticache_replication_group.main`: member zones: model [`ap-northeast-1a`, `ap-northeast-1c`], state [`ap-northeast-1a`]"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn cluster_mode_without_node_group_configuration_places_its_nodes_in_the_region() {
+    let mut s = state(AWS);
+    cluster_mode(&mut s);
+    values(&mut s, CACHE)["node_group_configuration"] = json!([]);
+    set(&mut s, CACHE, "replicas_per_node_group", json!(0));
+    let g = Generated::new(AWS_SAMPLE, &s);
+    // A shard without a replica is a plain role of its one node.
+    assert!(g
+        .decl("ElasticacheReplicationGroupMainShard0001")
+        .contains(r#"needs: 1, replication: "none""#));
+    assert!(g
+        .decl("ElasticacheReplicationGroupMainShard0001Node1")
+        .contains("in: ApNortheast1,"));
+    assert!(g.text.contains(
+        "node_group_configuration names no zone for node 1 of shard 0001, so the node is in the region ap-northeast-1"
+    ));
+    assert!(!g.text.contains("no switchover is written"));
+}
+
+#[test]
+fn cluster_mode_reads_full_coverage_from_its_parameter_group() {
+    let mut s = state(AWS);
+    cluster_mode(&mut s);
+    set(
+        &mut s,
+        CACHE,
+        "parameter_group_name",
+        json!("orders-cache-params"),
+    );
+    // Not in the state: read as `no`, with a note.
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(g
+        .text
+        .contains("parameter group orders-cache-params is not in the state"));
+    assert!(g
+        .text
+        .contains("const ElasticacheReplicationGroupMain: Role"));
+    let group = |value: &str| {
+        json!({ "mode": "managed", "type": "aws_elasticache_parameter_group", "name": "cache",
+                "address": "aws_elasticache_parameter_group.cache", "provider_name": "registry.terraform.io/hashicorp/aws",
+                "schema_version": 0,
+                "values": { "name": "orders-cache-params", "region": "ap-northeast-1", "family": "redis7",
+                            "parameter": [{ "name": "cluster-enabled", "value": "yes" },
+                                          { "name": "cluster-require-full-coverage", "value": value }] } })
+    };
+    resources(&mut s).push(group("no"));
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(!g.text.contains("is not in the state"));
+    assert!(g
+        .text
+        .contains("const ElasticacheReplicationGroupMain: Role"));
+    resources(&mut s).pop();
+    resources(&mut s).push(group("yes"));
     let g = Generated::new(AWS_SAMPLE, &s);
     assert!(!g.text.contains("const ElasticacheReplicationGroupMain"));
-    assert!(g.text.contains(
-        "// note: aws_elasticache_replication_group.main: cluster mode with 2 shards is not modeled"
-    ));
+    assert!(g
+        .text
+        .contains("cluster-require-full-coverage yes is not modeled"));
     assert!(g.text.contains(
         "// not modeled: aws_elasticache_replication_group.main (aws_elasticache_replication_group)"
     ));
-    let run = infracle(&["check", &g.intent()]);
-    assert_eq!(run.code, 1);
-    assert!(run.stdout.contains("ElasticacheReplicationGroupMain"));
+}
+
+#[test]
+fn cluster_mode_notes_unequal_slots() {
+    let mut s = state(AWS);
+    cluster_mode(&mut s);
+    let groups = &mut values(&mut s, CACHE)["node_group_configuration"];
+    groups[1]["slots"] = json!("0-999");
+    groups[0]["slots"] = json!("1000-10922");
+    let g = Generated::new(AWS_SAMPLE, &s);
+    assert!(g.text.contains(
+        "the shards hold unequal slots (0001 0-999, 0002 1000-10922, 0003 10923-16383), but each is read as an equal share"
+    ));
 }
 
 #[test]
