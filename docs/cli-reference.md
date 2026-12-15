@@ -75,13 +75,13 @@ Before it prints a counterexample to a property, the tool replays it. It checks 
 
 <!-- constrained-by ./temporal.md#search -->
 
-Output goes to standard output. The first line is always the `bounds:` line.
+Output goes to standard output. The first line is always the `bounds:` line. It names the bounds of what the command computes. The `bounds:` line of `verify`:
 
 ```text
 bounds: exact availability by ROBDD (node cap 500000); cut sets up to size 3; basis estimate; failover term first order
 ```
 
-The `bounds:` line of `check` is `bounds: static checks only; no numeric bound applies`. The `bounds:` line of `paths` is `bounds: simple paths from the route tables, at most 1024 per flow; no figure is read`.
+`avail` and `impact` list no cut set: their line is `bounds: exact availability by ROBDD (node cap 500000); basis estimate; failover term first order`. `cuts` reads no probability: its line is `bounds: minimal cut sets up to size 3 by ROBDD (node cap 500000); basis estimate`. The `bounds:` line of `check` is `bounds: static checks only; no numeric bound applies`. The `bounds:` line of `paths` is `bounds: simple paths from the route tables, at most 1024 per flow; no figure is read`.
 
 For `verify` on a model with properties, the `bounds:` line ends with `; properties by exhaustive search (state cap N, faults F unless a property sets its own)`. For `verify` on a model with `resistsCompromise`, it also ends with `; minimal compromise sets up to size 3, routes and firewalls only, no port, egress rule or credential is read; every element is up`. The `bounds:` line of `compromise` is in [compromise](#compromise).
 

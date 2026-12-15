@@ -350,6 +350,11 @@ fn slow_model(roles: usize) -> String {
 }
 
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "optimized, the outage frequency finishes within milliseconds of the availability, \
+              so no deadline falls between them"
+)]
 fn a_run_past_its_deadline_gives_what_it_decided_and_stops_the_rest() {
     let tmp = tempfile::tempdir().unwrap();
     let path = fs::canonicalize(tmp.path()).unwrap().join("big.infra");

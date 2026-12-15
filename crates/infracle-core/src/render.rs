@@ -72,12 +72,27 @@ pub fn bounds_line(
     let compromise = compromise.map_or(String::new(), |max_set| {
         format!("; minimal compromise sets up to size {max_set}, {COMPROMISE}")
     });
-    format!(
-        "bounds: exact availability by ROBDD (node cap {}); cut sets up to size {}; basis {}; failover term first order{properties}{compromise}\n",
-        b.bdd_nodes,
-        b.max_cut,
-        basis.name()
-    )
+    // Each command names the bounds of what it computes: `avail` and `impact` list no cut set,
+    // `cuts` reads no probability.
+    match mode {
+        Mode::Cuts => format!(
+            "bounds: minimal cut sets up to size {} by ROBDD (node cap {}); basis {}\n",
+            b.max_cut,
+            b.bdd_nodes,
+            basis.name()
+        ),
+        Mode::Avail | Mode::Impact => format!(
+            "bounds: exact availability by ROBDD (node cap {}); basis {}; failover term first order\n",
+            b.bdd_nodes,
+            basis.name()
+        ),
+        _ => format!(
+            "bounds: exact availability by ROBDD (node cap {}); cut sets up to size {}; basis {}; failover term first order{properties}{compromise}\n",
+            b.bdd_nodes,
+            b.max_cut,
+            basis.name()
+        ),
+    }
 }
 
 /// The first line of `infracle drift`.
