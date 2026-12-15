@@ -305,6 +305,9 @@ pub struct Role {
     /// (docs/consensus.md).
     pub consensus: bool,
     pub switchover_hours: Option<Ratio>,
+    /// `failback`: the primary takes over again once repaired, and the service is down this
+    /// long. `None`: whoever took over keeps serving (docs/failback.md).
+    pub failback_hours: Option<Ratio>,
     pub sla: Option<Ratio>,
     /// `slaAcross`: the `sla` holds only for members in two or more domains of this level,
     /// and only while one of them answers (docs/presets.md).
@@ -326,6 +329,12 @@ impl Role {
     /// `switchover` and more than one member (docs/transitions.md).
     pub fn switching(&self) -> bool {
         self.failover || (self.switchover_hours.is_some() && self.members.len() > 1)
+    }
+
+    /// One member serves and the others are spares: the roles whose serving member moves at a
+    /// takeover, and that `failback` can move back (docs/failback.md).
+    pub fn one_serving(&self) -> bool {
+        self.switching() && self.serving().len() == 1 && self.members.len() > 1
     }
 
     /// The members that serve: the primaries, or every member when none is marked. The others

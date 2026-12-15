@@ -135,6 +135,17 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                 ));
             }
         }
+        // docs/failback.md: only a role with one serving member has a primary to move back to.
+        if role.failback_hours.is_some() && !role.one_serving() {
+            out.push(Diagnostic::new(
+                Code::InvalidClause,
+                role.span,
+                format!(
+                    "`failback` has no effect: role `{}` does not have one serving member and spares with a `switchover`",
+                    role.name
+                ),
+            ));
+        }
         // A role reads `start(X)` on its takeover: one that does not switch has none.
         if !role.switching() {
             for d in role.requires.iter().filter(|d| d.hold == Hold::Start) {

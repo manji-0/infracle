@@ -119,10 +119,10 @@ fn a_met_objective_exits_zero() {
 #[test]
 fn a_switchover_term_past_the_whole_time_is_capped() {
     // Audit P2: P fails every hour and a switchover takes 6h, so the first-order term passes
-    // 100%. Availability does not go below 0.
+    // 100%. Availability does not go below 0. `failback: 0s` keeps P the one that serves.
     let text = r#"const P: Component = { label: "p", mtbf: 1h, mttr: 1m, scope: "global", fulfils: primary(Db) }
 const Q: Component = { label: "q", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: Db }
-const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 6h }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 6h, failback: 0s }
 const S: Service = { label: "s", slo: 50, requires: [Db] }
 "#;
     let (_dir, path) = fixture(text);

@@ -113,10 +113,10 @@ After the diagnostics comes one section per service.
 service Checkout "注文確定"
   basic events:            11: App1, App2, Az1, Az2, Db1, Db2, Dns, Lb, NatA, PayGw, Tokyo
   availability (exact):    99.88363%
-  switchover term:         0.00083%
-  avail. with switchover:  99.88280%
+  switchover term:         0.00092%
+  avail. with switchover:  99.88272%
   fully up:                99.78375%
-  slo 99.9% / 30d: unmet  (expected downtime 50.6 min, budget 43.2 min)
+  slo 99.9% / 30d: unmet  (expected downtime 50.7 min, budget 43.2 min)
   outages:                 not decided (RateMissing: Dns, Lb, NatA, PayGw)
   minimal cut sets (size <= 3): 10
     {Az1}
@@ -126,7 +126,7 @@ service Checkout "注文確定"
 
 - `basic events` is the number of basic events the service depends on structurally, and a list of them in name order.
 - `availability (exact)` is the exact availability computed with an ROBDD. It is a percentage to 5 decimal places. Rounding is done on the exact rational.
-- `switchover term` is the sum, over each role with `mode: "failover"`, of the switchover frequency times `switchover`. A switchover is a transition where one event's fault stops the primary, the service stays up once the standby serves, and the service is down while the role switches (a switchover another branch rides out costs nothing). The formula is in [formal.md](./formal.md#availability-and-slo-verdict). It is a first-order approximation that ignores faults during a switchover.
+- `switchover term` is the sum, over each role that switches, of the switchover frequency times `switchover`. A switchover is a transition where one event's fault stops the serving member, the service stays up once a standby serves, and the service is down while the role switches (a switchover another branch rides out costs nothing). Without `failback`, the member that took over keeps serving, so each member's switchovers count in proportion to the time it serves; with `failback`, the primary serves and each switchover is followed by a failback of that length ([failback.md](./failback.md)). The formula is in [formal.md](./formal.md#availability-and-slo-verdict). It is a first-order approximation that ignores faults during a switchover.
 - `avail. with switchover` is `1 - ((1 - availability) + failover term)`, and 0% when that sum passes 1: the first-order term counts overlapping switchovers each in full, and the line says so.
 - `fully up` is the probability that no part is degraded: every soft dependency is up, and every role with `degradedBelow` has its spare members up. It equals the probability that the service level is `up`.
 - The `slo` line is the verdict of comparing the unavailability `(1 - availability) + failover term` with `1 - slo`, as exact rationals. It shows the expected downtime and the error budget in minutes over the period. A service without `slo` has no such line.
@@ -390,9 +390,9 @@ service Checkout "注文確定"
     PayGw  I(e)  99.98911%  gain   0.04999%  switchover share   0.00000%
     Lb     I(e)  99.94411%  gain   0.00500%  switchover share   0.00000%
     ...
-    Az1    I(e)   0.20918%  gain   0.00010%  switchover share   0.00019%
+    Az1    I(e)   0.20918%  gain   0.00010%  switchover share   0.00009%
     ...
-    Db1    I(e)   0.09544%  gain   0.00005%  switchover share   0.00083%
+    Db1    I(e)   0.09544%  gain   0.00005%  switchover share   0.00042%
 
 blast radius (one basic event down at a time):
   Az1: down -; degraded Checkout
@@ -403,7 +403,7 @@ blast radius (one basic event down at a time):
 - The importance table has one line per basic event in the service's support. It is sorted by `I(e)` descending, and by name on ties.
 - `I(e)` is the Birnbaum importance `A(e up) - A(e down)`. It fixes the event as up or down in the same BDD as the other events and computes it as an exact rational. `A = A(e down) + p_e × I(e)` holds.
 - `gain` is the availability increase if the event never failed, `A(e up) - A`. It equals `I(e) × (1 - p_e)`.
-- `switchover share` is the part of the `switchover term` that this event causes. It is the frequency of transitions where the event's fault stops the primary, the service stays up once the standby serves, and the switchover stops it, times `switchover`, summed across roles. The sum over all events is the `switchover term`. It is not included in `I(e)`. The primary of a failover role has a small `I(e)` and a large `switchover share`, because the standby takes over.
+- `switchover share` is the part of the `switchover term` that this event causes. It is the frequency of transitions where the event's fault stops the primary, the service stays up once the standby serves, and the switchover stops it, times `switchover`, summed across roles. The sum over all events is the `switchover term`. It is not included in `I(e)`. A member of a failover role has a small `I(e)` and a large `switchover share`, because another member takes over. Without `failback`, the share splits between the members by the time each serves.
 - Percentages have 5 decimal places and are rounded on the exact rational.
 - The blast radius table has one line per event, in name order. For each event, it lists in name order the services that go down (`down`) and the services that are degraded (`degraded`) when only that event breaks. If there are none, it shows `-`. A service that neither goes down nor degrades appears in neither column. The verdict is the same as `survives` for a scenario that faults only that event. A role with `degradedBelow` marks the services that depend on it as `degraded` in the row of an event that takes it below its spare count.
 - The events are all fault domains, components, and links, plus the networks that have figures. With `--basis sla`, roles with `sla` are also added. The service columns of the table hold services only. Flows are not listed.

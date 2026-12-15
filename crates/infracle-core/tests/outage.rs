@@ -163,6 +163,14 @@ fn random_model(seed: u64) -> String {
         }
         if let Some(sw) = spec.switchover {
             text += &format!(", switchover: {sw}");
+            // One serving member and spares: a third of them fail back (docs/failback.md).
+            // Drawn from the seed, not `rng`, so the rest of the model stays as it was.
+            if spec.needs == 1 && spec.primaries == 1 && (seed as usize + r).is_multiple_of(3) {
+                text += &format!(
+                    ", failback: {}",
+                    SWITCHOVERS[(seed as usize + r) % SWITCHOVERS.len()]
+                );
+            }
         }
         if let Some(d) = spec.requires {
             text += &format!(", requires: [{}]", dep(d));
@@ -200,6 +208,8 @@ struct Steps {
 fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps {
     let root = c.root(Node::Service(s));
     let events = c.support(root, Mode::Core);
+    // Per role, the serving sets to count steps for: the declared one, or for a role that stays
+    // on whoever took over, each member alone (docs/failback.md).
     let switching: Vec<_> = c
         .reach(root, Mode::Core)
         .into_iter()
@@ -211,11 +221,21 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
                 untimed: false,
                 ..
             } => model.role(*role).switchover_hours.clone().map(|hours| {
-                let serving: Vec<GateId> = serving.iter().map(|&i| members[i]).collect();
-                (*role, serving, hours)
+                let r = model.role(*role);
+                let sets: Vec<Vec<GateId>> = if r.one_serving() && r.failback_hours.is_none() {
+                    members.iter().map(|&m| vec![m]).collect()
+                } else {
+                    vec![serving.iter().map(|&i| members[i]).collect()]
+                };
+                (*role, sets, hours)
             }),
             _ => None,
         })
+        .collect();
+    // Per role and serving set: (steps, steps * switchover).
+    let mut counted: Vec<Vec<(Ratio, Ratio)>> = switching
+        .iter()
+        .map(|(_, sets, _)| vec![(Ratio::zero(), Ratio::zero()); sets.len()])
         .collect();
     let p: Vec<Ratio> = events
         .iter()
@@ -265,25 +285,59 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
                 }
                 continue;
             }
-            for (role, serving, hours) in &switching {
+            for (k, (role, sets, hours)) in switching.iter().enumerate() {
                 // The role is down while it switches: a switchover costs only when that stops
                 // the service (audit P1). One step that stops two serving members is one
                 // switchover.
                 let off = |r: RoleId| (r == *role).then_some(false);
-                let stops_one = serving.iter().any(|&m| {
-                    c.eval(m, Mode::Core, &down_in(mask), None)
-                        && !c.eval(m, Mode::Core, &down_in(after), None)
-                });
-                if !hours.is_zero()
-                    && stops_one
-                    && !c.eval(root, Mode::Core, &down_in(after), Some(&off))
-                {
-                    steps.switchovers += &step;
-                    steps.switchover_down += &step * hours;
+                if hours.is_zero() || c.eval(root, Mode::Core, &down_in(after), Some(&off)) {
+                    continue;
+                }
+                for (j, serving) in sets.iter().enumerate() {
+                    let stops_one = serving.iter().any(|&m| {
+                        c.eval(m, Mode::Core, &down_in(mask), None)
+                            && !c.eval(m, Mode::Core, &down_in(after), None)
+                    });
+                    if stops_one {
+                        counted[k][j].0 += &step;
+                        counted[k][j].1 += &step * hours;
+                    }
                 }
             }
         }
         steps.availability += prob;
+    }
+    for ((role, _, _), sets) in switching.iter().zip(counted) {
+        let r = model.role(*role);
+        // The time on each serving set: `1 / F_j` of its own steps, or all of it on the ones
+        // with none; a single set gets it all.
+        let still = sets.iter().filter(|(f, _)| f.is_zero()).count();
+        let weights: Vec<Ratio> = if still > 0 {
+            sets.iter()
+                .map(|(f, _)| {
+                    if f.is_zero() {
+                        Ratio::new(1.into(), still.into())
+                    } else {
+                        Ratio::zero()
+                    }
+                })
+                .collect()
+        } else {
+            let sum = sets
+                .iter()
+                .fold(Ratio::zero(), |t, (f, _)| t + Ratio::one() / f);
+            sets.iter().map(|(f, _)| Ratio::one() / f / &sum).collect()
+        };
+        for ((f, down), w) in sets.iter().zip(&weights) {
+            steps.switchovers += w * f;
+            steps.switchover_down += w * down;
+        }
+        // A role that fails back pays a second switchover, of `failback`, after each one.
+        if let Some(back) = r.failback_hours.as_ref().filter(|b| !b.is_zero()) {
+            let (f, _) = &sets[0];
+            steps.switchovers += f;
+            steps.switchover_down += f * back;
+        }
     }
     steps
 }
@@ -291,6 +345,7 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
 #[test]
 fn the_outage_frequencies_are_the_transition_frequencies_on_random_models() {
     let (mut stopping, mut with_switchover) = (0, 0);
+    let (mut failing_back, mut staying) = (0, 0);
     for seed in 0..300u64 {
         let text = random_model(seed);
         let (model, diags) = load(vec![("m.infra".into(), text.clone())]);
@@ -329,8 +384,19 @@ fn the_outage_frequencies_are_the_transition_frequencies_on_random_models() {
             None => assert!(down.is_zero(), "seed {seed}: never stops yet is down"),
         }
         with_switchover += usize::from(!figures.switchover.is_zero());
+        if !figures.switchover.is_zero() {
+            for r in model.roles.iter().filter(|r| r.one_serving()) {
+                match r.failback_hours {
+                    Some(_) => failing_back += 1,
+                    None => staying += 1,
+                }
+            }
+        }
     }
     assert!(stopping > 250, "{stopping} models stop");
+    // Both readings of docs/failback.md, in models that switch.
+    assert!(failing_back > 15, "{failing_back} roles fail back");
+    assert!(staying > 30, "{staying} roles stay on whoever took over");
     assert!(
         with_switchover > 40,
         "{with_switchover} models have failover"
@@ -381,14 +447,14 @@ fn avail_weighs_switchovers_with_the_basis_and_outages_with_the_rates() {
 #[test]
 fn a_primary_that_stops_on_two_failures_switches_over_too() {
     // P needs one of A and B: neither stops it alone, yet A failing while B is down (or the
-    // other way round) stops P while S takes over.
+    // other way round) stops P while S takes over. `failback: 0s` keeps P the one that serves.
     let text = "const Z: Zone = { label: \"z\", mtbf: 1000000h, mttr: 1h }\n\
         const A: Component = { label: \"a\", type: \"vm\", mtbf: 100h, mttr: 100h, in: Z, fulfils: [X] }\n\
         const B: Component = { label: \"b\", type: \"vm\", mtbf: 100h, mttr: 100h, in: Z, fulfils: [X] }\n\
         const X: Role = { label: \"x\", needs: 1 }\n\
         const P: Component = { label: \"p\", type: \"vm\", mtbf: 8760h, mttr: 1h, in: Z, requires: [X], fulfils: [primary(Db)] }\n\
         const S: Component = { label: \"s\", type: \"vm\", mtbf: 8760h, mttr: 1h, in: Z, fulfils: [Db] }\n\
-        const Db: Role = { label: \"db\", needs: 1, mode: \"failover\", switchover: 1m }\n\
+        const Db: Role = { label: \"db\", needs: 1, mode: \"failover\", switchover: 1m, failback: 0s }\n\
         const Svc: Service = { label: \"svc\", requires: [Db] }\n";
     let f = outages_of(text, Basis::Estimate).figures.unwrap();
     assert_eq!(fixed(&OutageFigures::per_year(&f.switchover), 2), "44.54");

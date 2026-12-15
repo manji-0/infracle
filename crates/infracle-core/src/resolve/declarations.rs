@@ -408,6 +408,7 @@ impl Resolver {
                     failover,
                     consensus,
                     switchover_hours,
+                    failback_hours: self.hours(c, "failback", false),
                     sla,
                     sla_across,
                     fencing: fencing == Some(true),

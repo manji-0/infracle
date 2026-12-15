@@ -5,7 +5,7 @@
 <!-- constrained-by ./network.md#how-routes-are-chosen -->
 <!-- constrained-by ./compromise.md#connection-conditions -->
 
-Status: design. Nothing is implemented. The **Decisions** wait for the user.
+Status: implemented (P35). The user took the recommended answer to every **Decision** (2026-12-15). Over every model, only the G1 repro, its control and `samples/terraform-cloudflare-secure` change (G1); N4 and N7 change no existing model.
 
 ## The problem
 

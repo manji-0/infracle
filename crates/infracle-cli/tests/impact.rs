@@ -178,7 +178,9 @@ fn impact_prints_the_bounds_line_the_services_and_the_blast_radius() {
 }
 
 #[test]
-fn the_failover_primary_has_a_small_importance_and_a_large_switchover_share() {
+fn failover_members_have_a_small_importance_and_split_the_switchover_share() {
+    // The two DB members are alike, and the role stays on whoever took over, so each serves
+    // half the time (docs/failback.md).
     let run = infracle(&[
         "impact",
         &format!("{}.infra", sample("checkout/checkout-fixed")),
@@ -191,12 +193,12 @@ fn the_failover_primary_has_a_small_importance_and_a_large_switchover_share() {
             .to_string()
     };
     assert!(
-        row("Db1").ends_with("switchover share   0.00083%"),
+        row("Db1").ends_with("switchover share   0.00042%"),
         "{}",
         row("Db1")
     );
     assert!(
-        row("Db2").ends_with("switchover share   0.00000%"),
+        row("Db2").ends_with("switchover share   0.00042%"),
         "{}",
         row("Db2")
     );

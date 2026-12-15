@@ -83,16 +83,106 @@ const SLA_VACUITY: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// The oracle's lines with the deliberate sla differences applied.
-fn expected_lines(name: &str, basis: &str, oracle: &str) -> Vec<String> {
-    let mut lines: Vec<String> = oracle.lines().map(str::to_string).collect();
-    if basis != "sla" {
-        return lines;
-    }
-    // The prototype does not warn about a 100% SLA (docs/cloudflare.md); infracle prints the
-    // warning first, before the first service.
-    lines.insert(0, "warning[PerfectSla]: `Dns` has sla 100: under --basis sla it never fails, so no availability figure counts its outages; a 100% SLA promises credits, not availability; write `estimate` to count them".to_string());
-    for (sample, prototype, infracle) in SLA_VACUITY {
+/// The prototype reads only the declared primary's failures as switchovers. Since P35 (audit
+/// H2) a role without `failback` stays on whoever took over, so the term weighs each member's
+/// switchovers by the time spent on it, and the shares split between the members
+/// (docs/failback.md). On the estimate basis only: the sla basis prints no shares here.
+const NO_FAILBACK: &[(&str, &str, &str)] = &[
+    (
+        "checkout",
+        "  switchover term:         0.00083%",
+        "  switchover term:         0.00092%",
+    ),
+    (
+        "checkout",
+        "  avail. with switchover:  99.88280%",
+        "  avail. with switchover:  99.88272%",
+    ),
+    (
+        "checkout",
+        "  slo 99.9% / 30d: unmet  (expected downtime 50.6 min, budget 43.2 min)",
+        "  slo 99.9% / 30d: unmet  (expected downtime 50.7 min, budget 43.2 min)",
+    ),
+    (
+        "checkout",
+        "    Az2    I(e)   0.15367%  gain   0.00007%  switchover share   0.00000%",
+        "    Az2    I(e)   0.15367%  gain   0.00007%  switchover share   0.00009%",
+    ),
+    (
+        "checkout",
+        "    Db1    I(e)   0.09543%  gain   0.00005%  switchover share   0.00083%",
+        "    Db1    I(e)   0.09543%  gain   0.00005%  switchover share   0.00046%",
+    ),
+    (
+        "checkout",
+        "    Db2    I(e)   0.04989%  gain   0.00002%  switchover share   0.00000%",
+        "    Db2    I(e)   0.04989%  gain   0.00002%  switchover share   0.00037%",
+    ),
+    (
+        "checkout-fixed",
+        "    Az1    I(e)   0.20918%  gain   0.00010%  switchover share   0.00019%",
+        "    Az1    I(e)   0.20918%  gain   0.00010%  switchover share   0.00009%",
+    ),
+    (
+        "checkout-fixed",
+        "    Az2    I(e)   0.20918%  gain   0.00010%  switchover share   0.00000%",
+        "    Az2    I(e)   0.20918%  gain   0.00010%  switchover share   0.00009%",
+    ),
+    (
+        "checkout-fixed",
+        "    Db1    I(e)   0.09544%  gain   0.00005%  switchover share   0.00083%",
+        "    Db1    I(e)   0.09544%  gain   0.00005%  switchover share   0.00042%",
+    ),
+    (
+        "checkout-fixed",
+        "    Db2    I(e)   0.09544%  gain   0.00005%  switchover share   0.00000%",
+        "    Db2    I(e)   0.09544%  gain   0.00005%  switchover share   0.00042%",
+    ),
+    (
+        "checkout-outage",
+        "    Az1    I(e)   0.20918%  gain   0.00010%  switchover share   0.00019%",
+        "    Az1    I(e)   0.20918%  gain   0.00010%  switchover share   0.00009%",
+    ),
+    (
+        "checkout-outage",
+        "    Az2    I(e)   0.20918%  gain   0.00010%  switchover share   0.00000%",
+        "    Az2    I(e)   0.20918%  gain   0.00010%  switchover share   0.00009%",
+    ),
+    (
+        "checkout-outage",
+        "    Db1    I(e)   0.09544%  gain   0.00005%  switchover share   0.00083%",
+        "    Db1    I(e)   0.09544%  gain   0.00005%  switchover share   0.00042%",
+    ),
+    (
+        "checkout-outage",
+        "    Db2    I(e)   0.09544%  gain   0.00005%  switchover share   0.00000%",
+        "    Db2    I(e)   0.09544%  gain   0.00005%  switchover share   0.00042%",
+    ),
+    (
+        "degraded",
+        "    Db1  I(e)   0.09555%  gain   0.00005%  switchover share   0.00083%",
+        "    Db1  I(e)   0.09555%  gain   0.00005%  switchover share   0.00042%",
+    ),
+    (
+        "degraded",
+        "    Db2  I(e)   0.09555%  gain   0.00005%  switchover share   0.00000%",
+        "    Db2  I(e)   0.09555%  gain   0.00005%  switchover share   0.00042%",
+    ),
+    (
+        "degraded",
+        "    Az1  I(e)   0.09555%  gain   0.00004%  switchover share   0.00019%",
+        "    Az1  I(e)   0.09555%  gain   0.00004%  switchover share   0.00009%",
+    ),
+    (
+        "degraded",
+        "    Az2  I(e)   0.09555%  gain   0.00004%  switchover share   0.00000%",
+        "    Az2  I(e)   0.09555%  gain   0.00004%  switchover share   0.00009%",
+    ),
+];
+
+/// Replaces each prototype line of `name` by what infracle prints instead.
+fn apply(lines: &mut [String], name: &str, pairs: &[(&str, &str, &str)]) {
+    for (sample, prototype, infracle) in pairs {
         if *sample != name {
             continue;
         }
@@ -102,6 +192,21 @@ fn expected_lines(name: &str, basis: &str, oracle: &str) -> Vec<String> {
             .unwrap_or_else(|| panic!("{name}: the prototype no longer prints `{prototype}`"));
         lines[at] = infracle.to_string();
     }
+}
+
+/// The oracle's lines with the deliberate differences applied.
+fn expected_lines(name: &str, basis: &str, oracle: &str) -> Vec<String> {
+    let mut lines: Vec<String> = oracle.lines().map(str::to_string).collect();
+    if basis == "estimate" {
+        apply(&mut lines, name, NO_FAILBACK);
+    }
+    if basis != "sla" {
+        return lines;
+    }
+    // The prototype does not warn about a 100% SLA (docs/cloudflare.md); infracle prints the
+    // warning first, before the first service.
+    lines.insert(0, "warning[PerfectSla]: `Dns` has sla 100: under --basis sla it never fails, so no availability figure counts its outages; a 100% SLA promises credits, not availability; write `estimate` to count them".to_string());
+    apply(&mut lines, name, SLA_VACUITY);
     lines
 }
 
@@ -152,8 +257,9 @@ fn the_design_table_numbers() {
             "checkout/checkout",
             "estimate",
             "99.88363%",
-            "99.88280%",
-            "unmet  (expected downtime 50.6 min, budget 43.2 min)",
+            // 99.88280% before P35: the two DB members differ, so not failing back moves it.
+            "99.88272%",
+            "unmet  (expected downtime 50.7 min, budget 43.2 min)",
         ),
         (
             "checkout/checkout-fixed",

@@ -1354,6 +1354,7 @@ mod tests {
                 "slaAcross",
                 "mode",
                 "switchover",
+                "failback",
                 "fencing",
                 "replication",
                 "maxLag",
