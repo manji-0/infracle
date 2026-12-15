@@ -3,7 +3,7 @@
 <!-- derived-from ./audit-2026-12.md#h-switchover-accounting-p32 -->
 <!-- constrained-by ./transitions.md#e1-and-e2-switchover-on-a-k-of-n-role -->
 
-Status: implemented (P35). The user took the recommended answer to both **Decisions** (2026-12-15). The exact Markov chain in [`prototype/failback/ctmc.py`](../prototype/failback/ctmc.py) checks the first-order figures on random roles of two and three independent members, with and without failback (80 cases, within 0.9%).
+Status: implemented (P35). The user took the recommended answer to both **Decisions** (2026-12-15). The exact Markov chain in [`prototype/failback/ctmc.py`](../prototype/failback/ctmc.py) checks the first-order figures on random roles of two and three members, some in a zone that can also stop the service, with and without failback (96 cases, within 0.9%).
 
 ## The problem
 
