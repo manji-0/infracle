@@ -113,8 +113,8 @@ After the diagnostics comes one section per service.
 service Checkout "注文確定"
   basic events:            11: App1, App2, Az1, Az2, Db1, Db2, Dns, Lb, NatA, PayGw, Tokyo
   availability (exact):    99.88363%
-  switchover term:         0.00092%
-  avail. with switchover:  99.88272%
+  switchover term:         0.00093%
+  avail. with switchover:  99.88271%
   fully up:                99.78375%
   slo 99.9% / 30d: unmet  (expected downtime 50.7 min, budget 43.2 min)
   outages:                 not decided (RateMissing: Dns, Lb, NatA, PayGw)
@@ -126,7 +126,7 @@ service Checkout "注文確定"
 
 - `basic events` is the number of basic events the service depends on structurally, and a list of them in name order.
 - `availability (exact)` is the exact availability computed with an ROBDD. It is a percentage to 5 decimal places. Rounding is done on the exact rational.
-- `switchover term` is the sum, over each role that switches, of the switchover frequency times `switchover`. A switchover is a transition where one event's fault stops the serving member, the service stays up once a standby serves, and the service is down while the role switches (a switchover another branch rides out costs nothing). Without `failback`, the member that took over keeps serving, so each member's switchovers count in proportion to the time it serves; with `failback`, the primary serves and each switchover is followed by a failback of that length ([failback.md](./failback.md)). The formula is in [formal.md](./formal.md#availability-and-slo-verdict). It is a first-order approximation that ignores faults during a switchover.
+- `switchover term` is the sum, over each role that switches, of the switchover frequency times `switchover`. A switchover is a transition where one event's fault stops the serving member, the service stays up once a standby serves, and the service is down while the role switches (a switchover another branch rides out costs nothing). Without `failback`, the member that took over keeps serving, so each member's switchovers count in proportion to the time it serves; with `failback`, the primary serves and each move off it, costed or not, is followed by a failback of that length ([failback.md](./failback.md)). The formula is in [formal.md](./formal.md#availability-and-slo-verdict). It is a first-order approximation that ignores faults during a switchover.
 - `avail. with switchover` is `1 - ((1 - availability) + failover term)`, and 0% when that sum passes 1: the first-order term counts overlapping switchovers each in full, and the line says so.
 - `fully up` is the probability that no part is degraded: every soft dependency is up, and every role with `degradedBelow` has its spare members up. It equals the probability that the service level is `up`.
 - The `slo` line is the verdict of comparing the unavailability `(1 - availability) + failover term` with `1 - slo`, as exact rationals. It shows the expected downtime and the error budget in minutes over the period. A service without `slo` has no such line.

@@ -2,6 +2,7 @@
 
 pub mod analysis;
 pub mod bdd;
+pub mod chain;
 pub mod check;
 pub mod circuit;
 pub mod compromise;

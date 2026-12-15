@@ -214,7 +214,7 @@ Reproduce with `python3 -I prototype/infracle_proto.py <file> [--basis sla]`. Th
 
 | Sample | Basis | Exact availability | Edge product | With switchover | SLO verdict (expected downtime / budget, 30 days) |
 |---|---|---|---|---|---|
-| checkout | estimate | 99.88363% | 99.87884% | 99.88272% | 99.9% unmet (50.7 min / 43.2 min) |
+| checkout | estimate | 99.88363% | 99.87884% | 99.88271% | 99.9% unmet (50.7 min / 43.2 min) |
 | checkout-fixed | estimate | 99.93911% | 99.93878% | 99.93809% | 99.9% met (26.7 min / 43.2 min) |
 | checkout | sla | 99.87755% | 99.82761% | 99.87755% | 99.9% unmet (52.9 min / 43.2 min) |
 | checkout-fixed | sla | 99.88744% | 99.83749% | 99.88744% | 99.9% unmet (48.6 min / 43.2 min) |

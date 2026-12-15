@@ -88,3 +88,86 @@ const S: Service = { label: "s", slo: 99.9, requires: [R] }
         run.stdout
     );
 }
+
+#[test]
+fn a_failback_another_branch_rides_out_costs_nothing() {
+    // `Front` keeps serving through `B` while `Db` switches, so a failback costs only when `B`
+    // is down too: about as rare as the switchover, not once per stop of `P` (8.76 a year).
+    let text = r#"const P: Component = { label: "p", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: primary(Db) }
+const Q: Component = { label: "q", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: Db }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, failback: 60s }
+const A: Component = { label: "a", mtbf: 1000h, mttr: 1h, scope: "global", requires: [Db], fulfils: Front }
+const B: Component = { label: "b", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: Front }
+const Front: Role = { label: "front", needs: 1 }
+const S: Service = { label: "s", slo: 99.0, requires: [Front] }
+"#;
+    assert_eq!(switchovers(text), "switchover 0.02/y x 1.0 min");
+    assert_eq!(
+        switchovers(&text.replace("failback: 60s", "failback: 0s")),
+        "switchover 0.01/y x 1.0 min"
+    );
+}
+
+#[test]
+fn a_zone_outage_that_stops_the_service_still_moves_the_role() {
+    // `P` and the cache `X` share zone `Z`: a zone outage stops the service, so the move to `Q`
+    // costs nothing, but `Q` then serves until it fails itself. With failback, `P` takes over
+    // again when the zone is back, with the service up: one more failback per zone outage.
+    // The exact chain (`prototype/failback/ctmc.py`): 5.56 without failback, 10.20 with it;
+    // counting only the moves that cost gave 4.37 and 5.83.
+    let text = r#"const Z: Zone = { label: "z", mtbf: 2000h, mttr: 1h }
+const P: Component = { label: "p", mtbf: 3000h, mttr: 1h, in: Z, fulfils: primary(Db) }
+const Q: Component = { label: "q", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: Db }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s }
+const X: Component = { label: "x", mtbf: 4000h, mttr: 1h, in: Z, fulfils: Xr }
+const Xr: Role = { label: "x", needs: 1 }
+const S: Service = { label: "s", slo: 99.0, requires: [Db, Xr] }
+"#;
+    assert_eq!(switchovers(text), "switchover 5.56/y x 1.0 min");
+    assert_eq!(
+        switchovers(&text.replace("switchover: 60s", "switchover: 60s, failback: 60s")),
+        "switchover 10.20/y x 1.0 min"
+    );
+}
+
+#[test]
+fn a_standby_without_mtbf_decides_only_a_role_that_fails_back() {
+    // With failback the primary serves, and only its stops are read. Without it the role can
+    // end up on `Q`, whose switchovers cannot be counted.
+    let text = r#"const P: Component = { label: "p", mtbf: 1000h, mttr: 1h, scope: "global", fulfils: primary(Db) }
+const Q: Component = { label: "q", estimate: 99.9, scope: "global", fulfils: Db }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, failback: 60s }
+const S: Service = { label: "s", slo: 99.0, requires: [Db] }
+"#;
+    let term = |text: &str| {
+        let (_dir, path) = fixture(text);
+        let run = infracle(&["avail", &path]);
+        let line = run
+            .stdout
+            .lines()
+            .find(|l| l.contains("switchover term:"))
+            .unwrap_or_else(|| panic!("no switchover term in\n{}", run.stdout))
+            .to_string();
+        line.trim().to_string()
+    };
+    assert_eq!(term(text), "switchover term:         0.00333%");
+    assert_eq!(
+        term(&text.replace(", failback: 60s", "")),
+        "switchover term:         not decided (FailoverRateMissing: Db: Q has no mtbf)"
+    );
+}
+
+#[test]
+fn after_a_stop_of_every_member_the_one_that_served_last_serves_again() {
+    // `P` (300h) and `Q` (3000h) share zone `Z` (1000h). A zone outage stops both; the one that
+    // served before serves again once it is back, so the role stays mostly on the solid `Q`.
+    // The exact chain: 5.27 a year; drawing the member again after each zone outage would give
+    // 7.55.
+    let text = r#"const Z: Zone = { label: "z", mtbf: 1000h, mttr: 4h }
+const P: Component = { label: "p", mtbf: 300h, mttr: 1h, in: Z, fulfils: primary(Db) }
+const Q: Component = { label: "q", mtbf: 3000h, mttr: 1h, in: Z, fulfils: Db }
+const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s }
+const S: Service = { label: "s", slo: 99.0, requires: [Db] }
+"#;
+    assert_eq!(switchovers(text), "switchover 5.27/y x 1.0 min");
+}

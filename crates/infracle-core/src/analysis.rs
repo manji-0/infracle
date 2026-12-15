@@ -3,6 +3,7 @@
 //! text layout belongs to the caller.
 
 use crate::bdd::{Bdd, CapExceeded, Ref};
+use crate::chain::long_run;
 use crate::check::Checked;
 pub use crate::circuit::Level;
 use crate::circuit::{covered_by_contract, Basis, Circuit, Gate, Mode};
@@ -622,7 +623,8 @@ impl<'m> Analysis<'m> {
         for (role, b, cost) in self.failover_costs(s, &|b| self.p_up(b))? {
             match cost {
                 Some(cost) => total += cost,
-                None => missing.push((role, b)),
+                None if self.has_no_mtbf(b) => missing.push((role, b)),
+                None => {}
             }
         }
         if missing.is_empty() {
@@ -722,62 +724,190 @@ impl<'m> Analysis<'m> {
         {
             let r = self.model.role(role);
             let declared: Vec<GateId> = serving.iter().map(|&i| members[i]).collect();
-            let mut steps = |serving_gates: &[GateId]| {
-                self.switchover_steps(&mut bdd, svc, s, serving_gates, &timed(role), &p)
+            let steps = |bdd: &mut Bdd, serving_gates: &[GateId]| {
+                self.switchover_steps(bdd, svc, s, serving_gates, &timed(role), &p)
             };
-            if r.one_serving() && r.failback_hours.is_none() {
-                // Whoever took over keeps serving (docs/failback.md): in first order the role
-                // spends time on member `i` in proportion to `1 / F_i`, `F_i` its switchovers
-                // when it serves.
-                let each = members
-                    .iter()
-                    .map(|&m| steps(&[m]))
-                    .collect::<Result<Vec<_>, _>>()?;
-                if each.iter().flatten().any(|(_, f)| f.is_none()) {
+            if !r.one_serving() {
+                rows.extend(
+                    steps(&mut bdd, &declared)?
+                        .into_iter()
+                        .map(|(b, f)| (role, b, switchover.clone(), f)),
+                );
+                continue;
+            }
+            let primary = serving[0];
+            let moves = match self.moves(
+                &mut bdd,
+                svc,
+                s,
+                &members,
+                primary,
+                r.failback_hours.is_some(),
+                &timed(role),
+                &p,
+            )? {
+                Ok(moves) => moves,
+                Err(read) => {
+                    // Without `mtbf` on an event that moves the role, the count is not decided,
+                    // and so is every such event's share of it.
                     rows.extend(
-                        steps(&declared)?
-                            .into_iter()
-                            .map(|(b, f)| (role, b, switchover.clone(), f)),
+                        read.into_iter()
+                            .map(|b| (role, b, switchover.clone(), None)),
                     );
                     continue;
                 }
-                let totals: Vec<Ratio> = each
-                    .iter()
-                    .map(|rows| {
-                        rows.iter()
-                            .fold(Ratio::zero(), |t, (_, f)| t + f.clone().expect("checked"))
-                    })
-                    .collect();
-                let weights = stay_weights(&totals);
-                let mut events: Vec<Basic> = Vec::new();
-                for (rows_i, w) in each.iter().zip(&weights) {
-                    if !w.is_zero() {
-                        events.extend(rows_i.iter().map(|(b, _)| *b));
+            };
+            if let Some(failback) = &r.failback_hours {
+                // The declared primary serves, and takes over again once back from any stop that
+                // moved the role, whether that move cost anything or not (docs/failback.md).
+                for (b, f) in steps(&mut bdd, &declared)? {
+                    rows.push((role, b, switchover.clone(), f));
+                }
+                for m in &moves {
+                    if !m.failback.is_zero() {
+                        rows.push((role, m.event, failback.clone(), Some(m.failback.clone())));
                     }
                 }
-                events.sort_by(|a, b| self.model.basic_name(*a).cmp(self.model.basic_name(*b)));
-                events.dedup();
-                for b in events {
-                    let mut f = Ratio::zero();
-                    for (rows_i, w) in each.iter().zip(&weights) {
-                        if let Some((_, Some(fi))) = rows_i.iter().find(|(e, _)| *e == b) {
-                            f += w * fi;
-                        }
+                continue;
+            }
+            // Whoever took over keeps serving (docs/failback.md): the time on each member is the
+            // long-run share of the chain whose steps are every event that moves the role.
+            let mut each = Vec::new();
+            for &m in &members {
+                each.push(steps(&mut bdd, &[m])?);
+            }
+            let n = members.len();
+            let mut rates = vec![vec![Ratio::zero(); n]; n];
+            for m in &moves {
+                for i in 0..n {
+                    let next: Vec<usize> = m.rest.iter().copied().filter(|&j| j != i).collect();
+                    if m.leaves[i].is_zero() || next.is_empty() {
+                        continue;
                     }
-                    rows.push((role, b, switchover.clone(), Some(f)));
-                }
-            } else {
-                for (b, f) in steps(&declared)? {
-                    rows.push((role, b, switchover.clone(), f.clone()));
-                    // The primary comes back once repaired: a second switchover, of its own
-                    // length, as often as the first.
-                    if let Some(failback) = &r.failback_hours {
-                        rows.push((role, b, failback.clone(), f));
+                    let to_each = &m.leaves[i] / Ratio::from_integer(next.len().into());
+                    for j in next {
+                        rates[i][j] += &to_each;
                     }
                 }
             }
+            let weights = long_run(&rates, primary);
+            let mut events: Vec<Basic> = Vec::new();
+            for (rows_i, w) in each.iter().zip(&weights) {
+                if !w.is_zero() {
+                    events.extend(rows_i.iter().map(|(b, _)| *b));
+                }
+            }
+            events.sort_by(|a, b| self.model.basic_name(*a).cmp(self.model.basic_name(*b)));
+            events.dedup();
+            for b in events {
+                let mut f = Ratio::zero();
+                for (rows_i, w) in each.iter().zip(&weights) {
+                    if let Some((_, Some(fi))) = rows_i.iter().find(|(e, _)| *e == b) {
+                        f += w * fi;
+                    }
+                }
+                rows.push((role, b, switchover.clone(), Some(f)));
+            }
         }
         Ok(rows)
+    }
+
+    fn has_no_mtbf(&self, b: Basic) -> bool {
+        self.model.basic_figures(b).mtbf_hours.is_none()
+    }
+
+    /// For a role with one serving member, each event that can stop a member: which members it
+    /// leaves up when everything else is up (the ones the role can move to, docs/failback.md),
+    /// how often it stops each member while another is up, and how often it moves the role off `primary` at a
+    /// moment its return costs a failback; or, when one of them has no `mtbf`, all the events read.
+    #[allow(clippy::too_many_arguments)]
+    fn moves(
+        &self,
+        bdd: &mut Bdd,
+        svc: Ref,
+        s: ServiceId,
+        members: &[GateId],
+        primary: usize,
+        failing_back: bool,
+        timed: &[GateId],
+        p: &dyn Fn(EventId) -> Ratio,
+    ) -> Result<Result<Vec<Move>, Vec<Basic>>, NotDecided> {
+        let c = &self.circuit;
+        let gates = members
+            .iter()
+            .map(|&g| bdd.from_gate(c, Mode::Core, g))
+            .collect::<Result<Vec<_>, _>>()?;
+        let off = bdd.from_gate_without(c, Mode::Core, c.root(Node::Service(s)), timed)?;
+        let mut support: Vec<EventId> = members
+            .iter()
+            .flat_map(|&g| c.support(g, Mode::Core))
+            .collect();
+        support.sort();
+        support.dedup();
+        let (mut out, mut read, mut missing) = (Vec::new(), Vec::new(), false);
+        for b in self.sorted_by_name(c, &support) {
+            self.stop.check()?;
+            let e = c.event_of(b).expect("support events exist");
+            let rest: Vec<usize> = (0..members.len())
+                .filter(|&i| c.eval(members[i], Mode::Core, &|x| x == e, None))
+                .collect();
+            // Moved off by `e`: up before it fails, down after, with another member up to take
+            // over.
+            let mut after = Vec::new();
+            for &g in &gates {
+                after.push(bdd.restrict(g, e, false)?);
+            }
+            let mut flips = Vec::new();
+            for (i, &g) in gates.iter().enumerate() {
+                let up = bdd.restrict(g, e, true)?;
+                let not_down = bdd.not(after[i])?;
+                let mut other = crate::bdd::FALSE;
+                for (j, &a) in after.iter().enumerate() {
+                    if j != i {
+                        other = bdd.or(other, a)?;
+                    }
+                }
+                let flip = bdd.and(up, not_down)?;
+                flips.push(bdd.and(flip, other)?);
+            }
+            // With failback only the moves off the primary are read.
+            let moved = if failing_back {
+                flips[primary] != crate::bdd::FALSE
+            } else {
+                flips.iter().any(|&f| f != crate::bdd::FALSE)
+            };
+            if !moved {
+                continue;
+            }
+            read.push(b);
+            let Some(mtbf) = self.model.basic_figures(b).mtbf_hours.clone() else {
+                missing = true;
+                continue;
+            };
+            let rate = p(e) / mtbf;
+            let mut leaves = Vec::new();
+            for &f in &flips {
+                leaves.push(&rate * bdd.probability(f, p)?);
+            }
+            // The primary comes back to a service that is up, and taking over again stops it.
+            let failback = if rest.iter().any(|&j| j != primary) {
+                let svc_up = bdd.restrict(svc, e, true)?;
+                let off_up = bdd.restrict(off, e, true)?;
+                let costs = bdd.not(off_up)?;
+                let step = bdd.and(flips[primary], svc_up)?;
+                let step = bdd.and(step, costs)?;
+                &rate * bdd.probability(step, p)?
+            } else {
+                Ratio::zero()
+            };
+            out.push(Move {
+                event: b,
+                rest,
+                leaves,
+                failback,
+            });
+        }
+        Ok(if missing { Err(read) } else { Ok(out) })
     }
 
     /// For one set of serving members, each event whose failure stops one of them while the
@@ -1133,14 +1263,29 @@ impl<'m> Analysis<'m> {
         };
         let mut costs: BTreeMap<Basic, Result<Ratio, Vec<(RoleId, Basic)>>> = BTreeMap::new();
         let failover = self.failover_costs(s, &|b| self.p_up(b));
+        // A share without a figure names the events of its role that have no `mtbf`.
+        let why = |role: RoleId| -> Vec<(RoleId, Basic)> {
+            failover
+                .iter()
+                .flatten()
+                .filter(|(r, x, cost)| *r == role && cost.is_none() && self.has_no_mtbf(*x))
+                .map(|&(r, x, _)| (r, x))
+                .collect()
+        };
         for &(role, b, ref cost) in failover.iter().flatten() {
             let entry = costs.entry(b).or_insert_with(|| Ok(Ratio::zero()));
             match (entry, cost) {
                 (Ok(total), Some(cost)) => *total += cost,
                 (Ok(_), None) => {
-                    costs.insert(b, Err(vec![(role, b)]));
+                    costs.insert(b, Err(why(role)));
                 }
-                (Err(missing), None) => missing.push((role, b)),
+                (Err(missing), None) => {
+                    for pair in why(role) {
+                        if !missing.contains(&pair) {
+                            missing.push(pair);
+                        }
+                    }
+                }
                 (Err(_), Some(_)) => {}
             }
         }
@@ -1465,27 +1610,15 @@ impl<'m> Analysis<'m> {
     }
 }
 
-/// The share of time a role that does not fail back spends on each member, from each member's
-/// switchovers when it serves: `(1 / F_i) / Σ_j (1 / F_j)`, all of it on the members that never
-/// switch when some do not (docs/failback.md).
-fn stay_weights(totals: &[Ratio]) -> Vec<Ratio> {
-    let still = totals.iter().filter(|f| f.is_zero()).count();
-    if still > 0 {
-        let share = Ratio::new(1.into(), still.into());
-        return totals
-            .iter()
-            .map(|f| {
-                if f.is_zero() {
-                    share.clone()
-                } else {
-                    Ratio::zero()
-                }
-            })
-            .collect();
-    }
-    let inverse: Vec<Ratio> = totals.iter().map(|f| Ratio::one() / f).collect();
-    let sum = inverse.iter().fold(Ratio::zero(), |t, x| t + x);
-    inverse.into_iter().map(|x| x / &sum).collect()
+/// An event that can stop a member of a role with one serving member; see [`Analysis::moves`].
+struct Move {
+    event: Basic,
+    /// The members up after it fails, everything else up.
+    rest: Vec<usize>,
+    /// How often it stops each member while another is up.
+    leaves: Vec<Ratio>,
+    /// How often it moves the role off the primary at a moment a failback costs.
+    failback: Ratio,
 }
 
 #[cfg(test)]

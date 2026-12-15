@@ -45,10 +45,15 @@ const Db: Role = { label: "db", needs: 1, mode: "failover", switchover: 60s, fai
 
 Let `f_i` be the frequency of switchover transitions if member `i` were the one serving: today's term computed with `i` as the primary (the same events, the same P1 rule that a branch which rides it out costs nothing).
 
-- **With `failback`:** the declared primary serves, as today. Each switchover is followed by a failback, so the term is `f_P × (switchover + failback)` in first order. The outage count adds `f_P` failbacks a year when `failback` is above 0.
-- **Without `failback`:** the serving member moves. In first order the time spent on member `i` is proportional to `1 / f_i`, so the rate is `n / Σ_i (1 / f_i)` for `n` members, times `switchover`. For two members this is `2 f_P f_Q / (f_P + f_Q)`, which matches the simulation (1.75, 1.73 and 8.76 a year for the three rows above). When some `f_i` is 0, the role ends up on that member and the rate is 0.
-  - With three members or more, this assumes the next serving member is any of the others with equal chance. Priorities (Aurora failover tiers) are not read; the doc of the field says so.
-- The `switchover share` of `impact` splits the same way: event `e`'s share is `Σ_i share_i(e) / f_i` over `Σ_i 1 / f_i`, so the shares still sum to the term.
+- **With `failback`:** the declared primary serves, as today. Each switchover is followed by a failback, so the term is `f_P × switchover + b_P × failback` in first order. `b_P` counts every move off the primary, not only the ones that cost a switchover: when a zone outage stops the primary and the service together, the move costs nothing, but the primary comes back with the zone to a service that is up, and taking over again stops it. The outage count adds `b_P` failbacks a year when `failback` is above 0.
+- **Without `failback`:** the serving member moves. The time on each member is the long-run share of a chain over the members whose steps are every event that moves the role, costed or not. An event moves the role from `i` when it stops `i` and leaves another member up, to one of the members it leaves up (with everything else up), with equal chance. The term is `Σ_i π_i f_i × switchover`.
+  - With independent members this is `π_i ∝ 1 / f_i`, so the rate is `n / Σ_i (1 / f_i)`. For two members it is `2 f_P f_Q / (f_P + f_Q)`, which matches the simulation (1.75, 1.73 and 8.76 a year for the three rows above).
+  - A move that costs nothing still moves the role. In `samples/checkout/checkout.infra` the zone of the primary is a single point of failure: its outages stop the service, and the role is on the standby when the zone is back. A weight of `1 / f_i` missed that, and the exact chain was 45% away on some roles.
+  - After a stop of every member, the member that served last serves again. With failback, the primary does. Both readings follow from counting a move only when another member is up after the event.
+  - With three members or more, the next serving member is any of the ones the event leaves up, with equal chance. Priorities (Aurora failover tiers) are not read; the doc of the field says so.
+  - When the chain can end in several closed classes (a member that never fails, say), each class gets the chance of reaching it from the declared primary.
+- The `switchover share` of `impact` splits the same way: event `e`'s share is `Σ_i π_i share_i(e)`, so the shares still sum to the term.
+- [`prototype/failback/ctmc.py`](../prototype/failback/ctmc.py) solves the exact chain over which events are up and who serves, for roles of two and three members, some in a zone that can also stop the service, and compares the count with `infracle avail`: 96 cases within the first-order tolerance.
 
 What stays on the declared primary: the structure (who is needed is unchanged), H1's degraded reading, `meetsRpo` (which copy is newest) and the split-brain explorer. These read one primary and do not depend on who served last in first order. `meetsRto` is unchanged.
 
@@ -66,6 +71,12 @@ A prototype computed `f_P` and `f_Q` with the real CLI, by running `avail` on ea
 
 The implementation reruns this over every model with the real code, including the ones the prototype skipped.
 
+The first implementation weighed each member by `1 / f_i`, its costed switchovers only, and paired each failback with a costed switchover. With members in a zone that can also stop the service, the exact chain was up to 45% away. Counting every move changed, against that first implementation, over all 1,046 models:
+
+- `samples/checkout/checkout.infra` and its two copies in `failover/` and `variants/` 99.88272% to 99.88271%, `recovery/i1h.infra` and `real/k8s_slots.infra` by under 0.1% of their term: a zone that stops the service also moves the role.
+- `real/capacity.infra` from `met` to `not decided`: the standby requires `Cap2`, which has no `mtbf`, and a role without failback can end up on the standby. The first implementation fell back to the primary's count without saying so. A role with failback reads only the moves off the primary, so a standby without `mtbf` leaves it decided.
+- `avail/p/mask.infra` and three `probe-rpo-*` models list more events without `mtbf` in their `not decided`. In `impact`, every event that moves such a role has a `not decided` share, where the first implementation printed 0 for some.
+
 ## What else reads it
 
 - `formal.md` defines the term; its section gets the two readings.
@@ -74,6 +85,7 @@ The implementation reruns this over every model with the real code, including th
 
 ## Acceptance
 
-- `sim_primary.py` extended to `n` members and to a failback duration, as an independent check: on low-unavailability random cases the first-order formula agrees within the simulation's noise.
-- Mutations that must fail it: today's `f_P` used without failback; the failback duration dropped; `1/f_i` weights replaced by equal weights.
+- [`prototype/failback/ctmc.py`](../prototype/failback/ctmc.py), the exact chain over which events are up and who serves, for roles of two and three members, some in a zone that can also stop the service, with and without failback: every case agrees with `infracle avail` within the first-order tolerance. It replaced the simulation planned here, since an exact chain has no noise.
+- Mutations that must fail it or the random-model brute force in `crates/infracle-core/tests/outage.rs`: the declared primary's `f_P` used without failback; the failback duration dropped; weights by costed switchovers only; the next member drawn from all others rather than the ones the event leaves up; a move counted with no other member up.
+- `crates/infracle-cli/tests/failback.rs` pins what neither check reaches: a failback another branch rides out costs nothing, the member that served last serves again after a stop of every member (a redraw fails it), and a standby without `mtbf` leaves only a role that fails back decided.
 - The all-model comparison: only the models listed above, plus any the prototype skipped, with each change explained.

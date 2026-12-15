@@ -91,12 +91,12 @@ const NO_FAILBACK: &[(&str, &str, &str)] = &[
     (
         "checkout",
         "  switchover term:         0.00083%",
-        "  switchover term:         0.00092%",
+        "  switchover term:         0.00093%",
     ),
     (
         "checkout",
         "  avail. with switchover:  99.88280%",
-        "  avail. with switchover:  99.88272%",
+        "  avail. with switchover:  99.88271%",
     ),
     (
         "checkout",
@@ -111,12 +111,12 @@ const NO_FAILBACK: &[(&str, &str, &str)] = &[
     (
         "checkout",
         "    Db1    I(e)   0.09543%  gain   0.00005%  switchover share   0.00083%",
-        "    Db1    I(e)   0.09543%  gain   0.00005%  switchover share   0.00046%",
+        "    Db1    I(e)   0.09543%  gain   0.00005%  switchover share   0.00042%",
     ),
     (
         "checkout",
         "    Db2    I(e)   0.04989%  gain   0.00002%  switchover share   0.00000%",
-        "    Db2    I(e)   0.04989%  gain   0.00002%  switchover share   0.00037%",
+        "    Db2    I(e)   0.04989%  gain   0.00002%  switchover share   0.00042%",
     ),
     (
         "checkout-fixed",
@@ -258,7 +258,7 @@ fn the_design_table_numbers() {
             "estimate",
             "99.88363%",
             // 99.88280% before P35: the two DB members differ, so not failing back moves it.
-            "99.88272%",
+            "99.88271%",
             "unmet  (expected downtime 50.7 min, budget 43.2 min)",
         ),
         (

@@ -2,6 +2,7 @@
 //! force over every state, the identity `frequency * mean = unavailability`, and the number
 //! of the design's prototype.
 
+use infracle_core::chain::long_run;
 use infracle_core::circuit::{Circuit, Gate, Mode};
 use infracle_core::ids::{EventId, GateId, RoleId, ServiceId};
 use infracle_core::model::Node;
@@ -227,7 +228,8 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
                 } else {
                     vec![serving.iter().map(|&i| members[i]).collect()]
                 };
-                (*role, sets, hours)
+                let one = r.one_serving().then(|| (members.clone(), serving[0]));
+                (*role, sets, hours, one)
             }),
             _ => None,
         })
@@ -235,7 +237,26 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
     // Per role and serving set: (steps, steps * switchover).
     let mut counted: Vec<Vec<(Ratio, Ratio)>> = switching
         .iter()
-        .map(|(_, sets, _)| vec![(Ratio::zero(), Ratio::zero()); sets.len()])
+        .map(|(_, sets, _, _)| vec![(Ratio::zero(), Ratio::zero()); sets.len()])
+        .collect();
+    // Per role with one serving member and per event: the members up after it fails with all
+    // else up, how often it stops each member while another is up, and how often it moves the
+    // role off the primary when the service is up and a failback stops it.
+    type Moves = Vec<(Vec<usize>, Vec<Ratio>, Ratio)>;
+    let mut moves: Vec<Moves> = switching
+        .iter()
+        .map(|(_, _, _, one)| match one {
+            Some((members, _)) => events
+                .iter()
+                .map(|&e| {
+                    let rest = (0..members.len())
+                        .filter(|&i| c.eval(members[i], Mode::Core, &|x| x == e, None))
+                        .collect();
+                    (rest, vec![Ratio::zero(); members.len()], Ratio::zero())
+                })
+                .collect(),
+            None => Vec::new(),
+        })
         .collect();
     let p: Vec<Ratio> = events
         .iter()
@@ -260,9 +281,6 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
                     .is_some_and(|i| mask >> i & 1 == 1)
             }
         };
-        if !c.eval(root, Mode::Core, &down_in(mask), None) {
-            continue;
-        }
         let mut prob = Ratio::one();
         for (i, q) in p.iter().enumerate() {
             prob *= if mask >> i & 1 == 1 {
@@ -270,6 +288,42 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
             } else {
                 q.clone()
             };
+        }
+        let service_up = c.eval(root, Mode::Core, &down_in(mask), None);
+        for (k, (role, _, _, one)) in switching.iter().enumerate() {
+            let Some((members, primary)) = one else {
+                continue;
+            };
+            let off = |r: RoleId| (r == *role).then_some(false);
+            let failback_costs =
+                service_up && !c.eval(root, Mode::Core, &down_in(mask), Some(&off));
+            for (i, &e) in events.iter().enumerate() {
+                if mask >> i & 1 == 1 {
+                    continue;
+                }
+                let (up, _) = hours(model, c, e);
+                let step = &prob / up;
+                let after = mask | 1 << i;
+                let up_after: Vec<bool> = members
+                    .iter()
+                    .map(|&m| c.eval(m, Mode::Core, &down_in(after), None))
+                    .collect();
+                let (rest, leaves, failback) = &mut moves[k][i];
+                for (j, &m) in members.iter().enumerate() {
+                    let moved = c.eval(m, Mode::Core, &down_in(mask), None)
+                        && !up_after[j]
+                        && (0..members.len()).any(|o| o != j && up_after[o]);
+                    if moved {
+                        leaves[j] += &step;
+                        if j == *primary && failback_costs && rest.iter().any(|&o| o != j) {
+                            *failback += &step;
+                        }
+                    }
+                }
+            }
+        }
+        if !service_up {
+            continue;
         }
         for (i, &e) in events.iter().enumerate() {
             if mask >> i & 1 == 1 {
@@ -285,7 +339,7 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
                 }
                 continue;
             }
-            for (k, (role, sets, hours)) in switching.iter().enumerate() {
+            for (k, (role, sets, hours, _)) in switching.iter().enumerate() {
                 // The role is down while it switches: a switchover costs only when that stops
                 // the service (audit P1). One step that stops two serving members is one
                 // switchover.
@@ -307,36 +361,46 @@ fn brute_force(model: &infracle_core::Model, c: &Circuit, s: ServiceId) -> Steps
         }
         steps.availability += prob;
     }
-    for ((role, _, _), sets) in switching.iter().zip(counted) {
-        let r = model.role(*role);
-        // The time on each serving set: `1 / F_j` of its own steps, or all of it on the ones
-        // with none; a single set gets it all.
-        let still = sets.iter().filter(|(f, _)| f.is_zero()).count();
-        let weights: Vec<Ratio> = if still > 0 {
-            sets.iter()
-                .map(|(f, _)| {
-                    if f.is_zero() {
-                        Ratio::new(1.into(), still.into())
-                    } else {
-                        Ratio::zero()
-                    }
-                })
-                .collect()
-        } else {
-            let sum = sets
-                .iter()
-                .fold(Ratio::zero(), |t, (f, _)| t + Ratio::one() / f);
-            sets.iter().map(|(f, _)| Ratio::one() / f / &sum).collect()
+    for (((role, _, _, one), sets), role_moves) in switching.iter().zip(counted).zip(&moves) {
+        let fails_back = model.role(*role).failback_hours.clone();
+        let Some((members, primary)) = one else {
+            let (f, down) = &sets[0];
+            steps.switchovers += f;
+            steps.switchover_down += down;
+            continue;
         };
+        if let Some(back) = fails_back {
+            // The primary serves, and takes over again after every move off it.
+            let (f, down) = &sets[0];
+            steps.switchovers += f;
+            steps.switchover_down += down;
+            if !back.is_zero() {
+                for (_, _, failback) in role_moves {
+                    steps.switchovers += failback;
+                    steps.switchover_down += failback * &back;
+                }
+            }
+            continue;
+        }
+        // The time on each member: the long-run share of the chain of moves, each to one of the
+        // members the event leaves up, with equal chance.
+        let n = members.len();
+        let mut rates = vec![vec![Ratio::zero(); n]; n];
+        for (rest, leaves, _) in role_moves {
+            for i in 0..n {
+                let next: Vec<usize> = rest.iter().copied().filter(|&j| j != i).collect();
+                if next.is_empty() {
+                    continue;
+                }
+                for &j in &next {
+                    rates[i][j] += &leaves[i] / Ratio::from_integer(next.len().into());
+                }
+            }
+        }
+        let weights = long_run(&rates, *primary);
         for ((f, down), w) in sets.iter().zip(&weights) {
             steps.switchovers += w * f;
             steps.switchover_down += w * down;
-        }
-        // A role that fails back pays a second switchover, of `failback`, after each one.
-        if let Some(back) = r.failback_hours.as_ref().filter(|b| !b.is_zero()) {
-            let (f, _) = &sets[0];
-            steps.switchovers += f;
-            steps.switchover_down += f * back;
         }
     }
     steps
