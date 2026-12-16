@@ -2,7 +2,7 @@
 //! `survives` and `tolerates`. Each one reads a [`Circuit`] and returns a typed result;
 //! text layout belongs to the caller.
 
-use crate::bdd::{Bdd, CapExceeded, Ref};
+use crate::bdd::{Bdd, CapExceeded, Ref, Scaled};
 use crate::chain::long_run;
 use crate::check::Checked;
 pub use crate::circuit::Level;
@@ -15,6 +15,7 @@ use crate::num::Ratio;
 use crate::recovery::{judge_at, Judgement, Recovery};
 use crate::stop::{Stop, Stopped};
 use num_traits::{One, Zero};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The limits that make a check finish. Hitting one gives `NotDecided`, never a verdict.
@@ -373,6 +374,19 @@ pub struct Analysis<'m> {
     /// One analysis per class of users when a shards role splits them, each with an equal
     /// share; empty without one. `Err` holds the count past [`MAX_USERS`] (docs/shares.md).
     users: Result<Vec<Analysis<'m>>, usize>,
+    /// [`Analysis::failover_rows`] once read, by service and figure.
+    switchovers: RefCell<Switchovers>,
+}
+
+type Switchovers = HashMap<(ServiceId, Figure), Result<Vec<FailoverRow>, NotDecided>>;
+
+/// Which probability of each event the switchover rows are read with.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Figure {
+    /// [`Analysis::p_up`], for downtime.
+    Up,
+    /// [`Analysis::p_rate`], for how often the service stops.
+    Rate,
 }
 
 impl<'m> Analysis<'m> {
@@ -407,6 +421,7 @@ impl<'m> Analysis<'m> {
                 .then(|| Circuit::build_for(model, Basis::Estimate, user)),
             stop: Stop::never(),
             users: Ok(Vec::new()),
+            switchovers: RefCell::default(),
         }
     }
 
@@ -741,7 +756,7 @@ impl<'m> Analysis<'m> {
     fn failover_term_one(&self, s: ServiceId) -> Result<Ratio, NotDecided> {
         let mut total = Ratio::zero();
         let mut missing = Vec::new();
-        for (role, b, cost) in self.failover_costs(s, &|b| self.p_up(b))? {
+        for (role, b, cost) in self.failover_costs(s, Figure::Up)? {
             match cost {
                 Some(cost) => total += cost,
                 None if self.has_no_mtbf(b) => missing.push((role, b)),
@@ -757,9 +772,13 @@ impl<'m> Analysis<'m> {
 
     /// The terms of the failover sum, one per (role, event): `frequency * switchover`, or `None`
     /// when the event has no `mtbf`.
-    fn failover_costs(&self, s: ServiceId, p: Prob) -> Result<Vec<FailoverCost>, NotDecided> {
+    fn failover_costs(
+        &self,
+        s: ServiceId,
+        figure: Figure,
+    ) -> Result<Vec<FailoverCost>, NotDecided> {
         Ok(self
-            .failover_rows(s, p)?
+            .failover_rows(s, figure)?
             .into_iter()
             .map(|(role, b, switchover, f)| (role, b, f.map(|f| f * switchover)))
             .collect())
@@ -775,7 +794,22 @@ impl<'m> Analysis<'m> {
     /// probability `p`, and `off` the service with the role's gate down. One step that stops
     /// two serving members of a role counts once for it. A switchover another branch rides
     /// out costs nothing (audit P1).
-    fn failover_rows(&self, s: ServiceId, p: Prob) -> Result<Vec<FailoverRow>, NotDecided> {
+    fn failover_rows(&self, s: ServiceId, figure: Figure) -> Result<Vec<FailoverRow>, NotDecided> {
+        if let Some(rows) = self.switchovers.borrow().get(&(s, figure)) {
+            return rows.clone();
+        }
+        let rows = match figure {
+            Figure::Up => self.switchover_rows(s, &|b| self.p_up(b)),
+            Figure::Rate => self.switchover_rows(s, &|b| self.p_rate(b)),
+        };
+        self.switchovers
+            .borrow_mut()
+            .insert((s, figure), rows.clone());
+        rows
+    }
+
+    /// [`Analysis::failover_rows`] read with `p`.
+    fn switchover_rows(&self, s: ServiceId, p: Prob) -> Result<Vec<FailoverRow>, NotDecided> {
         let c = &self.circuit;
         let root = c.root(Node::Service(s));
         let found: Vec<Switching> = c
@@ -834,6 +868,8 @@ impl<'m> Analysis<'m> {
         }
         let p = |e: EventId| p(c.event_node(e)).expect("figures were checked above");
         let (mut bdd, svc) = self.function(Node::Service(s), Mode::Core)?;
+        // Every probability below is read on `bdd` with `p`, over events of the service.
+        let mut scale = Scaled::new(&support, &p);
         let mut rows = Vec::new();
         for Switching {
             role,
@@ -845,12 +881,12 @@ impl<'m> Analysis<'m> {
         {
             let r = self.model.role(role);
             let declared: Vec<GateId> = serving.iter().map(|&i| members[i]).collect();
-            let steps = |bdd: &mut Bdd, serving_gates: &[GateId]| {
-                self.switchover_steps(bdd, svc, s, serving_gates, &timed(role), &p)
+            let steps = |bdd: &mut Bdd, scale: &mut Scaled, serving_gates: &[GateId]| {
+                self.switchover_steps(bdd, scale, svc, s, serving_gates, &timed(role), &p)
             };
             if !r.one_serving() {
                 rows.extend(
-                    steps(&mut bdd, &declared)?
+                    steps(&mut bdd, &mut scale, &declared)?
                         .into_iter()
                         .map(|(b, f)| (role, b, switchover.clone(), f)),
                 );
@@ -859,6 +895,7 @@ impl<'m> Analysis<'m> {
             let primary = serving[0];
             let moves = match self.moves(
                 &mut bdd,
+                &mut scale,
                 svc,
                 s,
                 &members,
@@ -881,7 +918,7 @@ impl<'m> Analysis<'m> {
             if let Some(failback) = &r.failback_hours {
                 // The declared primary serves, and takes over again once back from any stop that
                 // moved the role, whether that move cost anything or not (docs/failback.md).
-                for (b, f) in steps(&mut bdd, &declared)? {
+                for (b, f) in steps(&mut bdd, &mut scale, &declared)? {
                     rows.push((role, b, switchover.clone(), f));
                 }
                 for m in &moves {
@@ -895,7 +932,7 @@ impl<'m> Analysis<'m> {
             // long-run share of the chain whose steps are every event that moves the role.
             let mut each = Vec::new();
             for &m in &members {
-                each.push(steps(&mut bdd, &[m])?);
+                each.push(steps(&mut bdd, &mut scale, &[m])?);
             }
             let n = members.len();
             let mut rates = vec![vec![Ratio::zero(); n]; n];
@@ -933,6 +970,45 @@ impl<'m> Analysis<'m> {
         Ok(rows)
     }
 
+    /// The service `svc` with the gates `timed` down, as while a role switches. When some
+    /// events reach the service only through these gates and stop them all, that is `svc`
+    /// with those events down, with no second build of the circuit.
+    fn service_without(
+        &self,
+        bdd: &mut Bdd,
+        svc: Ref,
+        s: ServiceId,
+        timed: &[GateId],
+    ) -> Result<Ref, CapExceeded> {
+        let c = &self.circuit;
+        let root = c.root(Node::Service(s));
+        let outside = c.support_without(root, Mode::Core, timed);
+        let mut own: Vec<EventId> = timed
+            .iter()
+            .flat_map(|&g| c.support(g, Mode::Core))
+            .filter(|e| outside.binary_search(e).is_err())
+            .collect();
+        own.sort();
+        own.dedup();
+        let down = |bdd: &mut Bdd, mut f: Ref| -> Result<Ref, CapExceeded> {
+            for &e in &own {
+                f = bdd.restrict(f, e, false)?;
+            }
+            Ok(f)
+        };
+        if !own.is_empty() {
+            let mut stopped = true;
+            for &g in timed {
+                let gate = bdd.from_gate(c, Mode::Core, g)?;
+                stopped &= down(bdd, gate)? == crate::bdd::FALSE;
+            }
+            if stopped {
+                return down(bdd, svc);
+            }
+        }
+        bdd.from_gate_without(c, Mode::Core, root, timed)
+    }
+
     fn has_no_mtbf(&self, b: Basic) -> bool {
         self.model.basic_figures(b).mtbf_hours.is_none()
     }
@@ -945,6 +1021,7 @@ impl<'m> Analysis<'m> {
     fn moves(
         &self,
         bdd: &mut Bdd,
+        scale: &mut Scaled,
         svc: Ref,
         s: ServiceId,
         members: &[GateId],
@@ -958,7 +1035,12 @@ impl<'m> Analysis<'m> {
             .iter()
             .map(|&g| bdd.from_gate(c, Mode::Core, g))
             .collect::<Result<Vec<_>, _>>()?;
-        let off = bdd.from_gate_without(c, Mode::Core, c.root(Node::Service(s)), timed)?;
+        // Only a failback reads the service with the role switching.
+        let off = if failing_back {
+            Some(self.service_without(bdd, svc, s, timed)?)
+        } else {
+            None
+        };
         let mut support: Vec<EventId> = members
             .iter()
             .flat_map(|&g| c.support(g, Mode::Core))
@@ -1008,16 +1090,16 @@ impl<'m> Analysis<'m> {
             let rate = p(e) / mtbf;
             let mut leaves = Vec::new();
             for &f in &flips {
-                leaves.push(&rate * bdd.probability(f, p)?);
+                leaves.push(&rate * bdd.probability_in(f, scale)?);
             }
             // The primary comes back to a service that is up, and taking over again stops it.
-            let failback = if rest.iter().any(|&j| j != primary) {
+            let failback = if let Some(off) = off.filter(|_| rest.iter().any(|&j| j != primary)) {
                 let svc_up = bdd.restrict(svc, e, true)?;
                 let off_up = bdd.restrict(off, e, true)?;
                 let costs = bdd.not(off_up)?;
                 let step = bdd.and(flips[primary], svc_up)?;
                 let step = bdd.and(step, costs)?;
-                &rate * bdd.probability(step, p)?
+                &rate * bdd.probability_in(step, scale)?
             } else {
                 Ratio::zero()
             };
@@ -1034,9 +1116,11 @@ impl<'m> Analysis<'m> {
     /// For one set of serving members, each event whose failure stops one of them while the
     /// service stays up once the role switches, and how often (`None` without `mtbf`); see
     /// [`Self::failover_rows`].
+    #[allow(clippy::too_many_arguments)]
     fn switchover_steps(
         &self,
         bdd: &mut Bdd,
+        scale: &mut Scaled,
         svc: Ref,
         s: ServiceId,
         serving_gates: &[GateId],
@@ -1048,7 +1132,7 @@ impl<'m> Analysis<'m> {
             .iter()
             .map(|&g| bdd.from_gate(c, Mode::Core, g))
             .collect::<Result<Vec<_>, _>>()?;
-        let off = bdd.from_gate_without(c, Mode::Core, c.root(Node::Service(s)), timed)?;
+        let off = self.service_without(bdd, svc, s, timed)?;
         let mut support: Vec<EventId> = serving_gates
             .iter()
             .flat_map(|&g| c.support(g, Mode::Core))
@@ -1076,7 +1160,7 @@ impl<'m> Analysis<'m> {
             if step == crate::bdd::FALSE {
                 continue;
             }
-            let flips = bdd.probability(step, p)?;
+            let flips = bdd.probability_in(step, scale)?;
             let frequency =
                 (self.model.basic_figures(b).mtbf_hours).map(|mtbf| p(e) / mtbf * flips);
             out.push((b, frequency));
@@ -1267,7 +1351,7 @@ impl<'m> Analysis<'m> {
             }
         }
         let (mut switchover, mut switchover_term) = (Ratio::zero(), Ratio::zero());
-        for (_, _, hours, frequency) in self.failover_rows(s, &|b| self.p_rate(b))? {
+        for (_, _, hours, frequency) in self.failover_rows(s, Figure::Rate)? {
             let frequency = frequency.expect("every support event has an mtbf");
             if hours.is_zero() {
                 continue;
@@ -1522,7 +1606,7 @@ impl<'m> Analysis<'m> {
                 .expect("figures were checked above")
         };
         let mut costs: BTreeMap<Basic, Result<Ratio, Vec<(RoleId, Basic)>>> = BTreeMap::new();
-        let failover = self.failover_costs(s, &|b| self.p_up(b));
+        let failover = self.failover_costs(s, Figure::Up);
         // A share without a figure names the events of its role that have no `mtbf`.
         let why = |role: RoleId| -> Vec<(RoleId, Basic)> {
             failover

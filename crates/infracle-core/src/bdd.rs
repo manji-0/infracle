@@ -7,6 +7,7 @@ use crate::circuit::{Circuit, Gate, Mode};
 use crate::ids::{EventId, GateId};
 use crate::num::Ratio;
 use crate::stop::{Stop, Stopped};
+use num_bigint::BigInt;
 use num_traits::{One, Zero};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -35,6 +36,7 @@ pub struct Bdd {
     and_cache: HashMap<(Ref, Ref), Ref>,
     or_cache: HashMap<(Ref, Ref), Ref>,
     not_cache: HashMap<Ref, Ref>,
+    ite_cache: HashMap<(Ref, Ref, Ref), Ref>,
     cap: usize,
     /// Read by the walks over a built diagram, which can take long on exact ratios.
     stop: Stop,
@@ -55,6 +57,7 @@ impl Bdd {
             and_cache: HashMap::new(),
             or_cache: HashMap::new(),
             not_cache: HashMap::new(),
+            ite_cache: HashMap::new(),
             cap,
             stop: Stop::never(),
         }
@@ -192,15 +195,62 @@ impl Bdd {
         if k > members.len() {
             return Ok(FALSE);
         }
-        let mut at = vec![FALSE; k + 1];
-        at[0] = TRUE;
-        for &m in members {
-            for j in (1..=k).rev() {
-                let both = self.and(m, at[j - 1])?;
-                at[j] = self.or(at[j], both)?;
+        // Read from the last member back, "at least `c` of the members from `i` on" is `ite(m_i,
+        // at least c - 1 of those after it, at least c of them)`. With each member's events
+        // above those after it, `ite` only puts the member's own nodes over ones already built.
+        // The members are taken in the order of their last event; the count does not depend on
+        // the order.
+        let mut order: Vec<(u32, Ref)> = members
+            .iter()
+            .map(|&m| (self.events_under(m).last().map_or(0, |e| e.0), m))
+            .collect();
+        order.sort();
+        let mut row = vec![FALSE; k + 1];
+        row[0] = TRUE;
+        for (i, &(_, m)) in order.iter().enumerate().rev() {
+            // The members before `i` can make up at most `i` of the count.
+            for c in (k.saturating_sub(i).max(1)..=k).rev() {
+                row[c] = self.ite(m, row[c - 1], row[c])?;
             }
         }
-        Ok(at[k])
+        Ok(row[k])
+    }
+
+    /// `then` where `f` is true and `otherwise` where it is false.
+    pub fn ite(&mut self, f: Ref, then: Ref, otherwise: Ref) -> Built {
+        if f == TRUE || then == otherwise {
+            return Ok(then);
+        }
+        if f == FALSE {
+            return Ok(otherwise);
+        }
+        if then == TRUE && otherwise == FALSE {
+            return Ok(f);
+        }
+        if let Some(&r) = self.ite_cache.get(&(f, then, otherwise)) {
+            return Ok(r);
+        }
+        let var = [f, then, otherwise]
+            .iter()
+            .map(|&r| self.node(r).var)
+            .min()
+            .expect("three functions");
+        let split = |bdd: &Bdd, r: Ref| {
+            let n = bdd.node(r);
+            if n.var == var {
+                (n.lo, n.hi)
+            } else {
+                (r, r)
+            }
+        };
+        let (flo, fhi) = split(self, f);
+        let (tlo, thi) = split(self, then);
+        let (olo, ohi) = split(self, otherwise);
+        let lo = self.ite(flo, tlo, olo)?;
+        let hi = self.ite(fhi, thi, ohi)?;
+        let r = self.mk(var, lo, hi)?;
+        self.ite_cache.insert((f, then, otherwise), r);
+        Ok(r)
     }
 
     /// The function a gate computes in `mode`, read statically (a failover role is
@@ -471,8 +521,45 @@ impl Bdd {
         root: Ref,
         p_up: &dyn Fn(EventId) -> Ratio,
     ) -> Result<Ratio, Stopped> {
-        let mut memo: HashMap<Ref, Ratio> = HashMap::new();
-        self.prob(root, p_up, &mut memo)
+        let mut scale = Scaled::new(&self.events_under(root), p_up);
+        self.probability_in(root, &mut scale)
+    }
+
+    /// [`Bdd::probability`] with the events' probabilities in `scale`, which keeps what it has
+    /// read: a node never changes, so one `scale` serves every call on this diagram.
+    pub fn probability_in(&self, root: Ref, scale: &mut Scaled) -> Result<Ratio, Stopped> {
+        let n = self.scaled(root, scale)?;
+        Ok(Ratio::new(
+            n,
+            scale.below[scale.position(root, self)].clone(),
+        ))
+    }
+
+    /// `scale`'s integer for `r`: its probability times the denominators of the events from
+    /// its own on.
+    fn scaled(&self, r: Ref, scale: &mut Scaled) -> Result<BigInt, Stopped> {
+        if r == TRUE {
+            return Ok(BigInt::one());
+        }
+        if r == FALSE {
+            return Ok(BigInt::zero());
+        }
+        if let Some(n) = scale.memo.get(&r) {
+            return Ok(n.clone());
+        }
+        let node = self.node(r);
+        let hi = self.scaled(node.hi, scale)?;
+        let lo = self.scaled(node.lo, scale)?;
+        // Checked after the branches: the descent is quick, the products on the way back up
+        // are what take long.
+        self.stop.check()?;
+        let at = scale.position(r, self);
+        let (up, of) = scale.events[at].clone();
+        let hi = up.clone() * hi * scale.between(at, scale.position(node.hi, self));
+        let lo = (of - up) * lo * scale.between(at, scale.position(node.lo, self));
+        let n = hi + lo;
+        scale.memo.insert(r, n.clone());
+        Ok(n)
     }
 
     /// The Birnbaum importance of every variable the function at `root` depends on: its
@@ -487,62 +574,133 @@ impl Bdd {
         root: Ref,
         p_up: &dyn Fn(EventId) -> Ratio,
     ) -> Result<HashMap<EventId, Ratio>, Stopped> {
-        let mut below: HashMap<Ref, Ratio> = HashMap::new();
-        self.prob(root, p_up, &mut below)?;
-        let value = |r: Ref| match r {
-            TRUE => Ratio::one(),
-            FALSE => Ratio::zero(),
-            r => below[&r].clone(),
+        let mut scale = Scaled::new(&self.events_under(root), p_up);
+        self.scaled(root, &mut scale)?;
+        // In `scale`'s integers: the chance of reaching a node times the `of` of every event
+        // before its own, and each importance times the `of` of every event.
+        let value = |r: Ref, scale: &Scaled| match r {
+            TRUE => BigInt::one(),
+            FALSE => BigInt::zero(),
+            r => scale.memo[&r].clone(),
         };
         // A node is made after both its branches, so a higher index never lies below a lower
         // one: in descending order, every way into a node is counted before the node is read.
-        let mut order: Vec<Ref> = below.keys().copied().collect();
+        let mut order: Vec<Ref> = scale.memo.keys().copied().collect();
         order.sort_by_key(|r| std::cmp::Reverse(r.0));
-        let mut reach: HashMap<Ref, Ratio> = HashMap::from([(root, Ratio::one())]);
-        let mut out: HashMap<EventId, Ratio> = HashMap::new();
+        let start = scale.position(root, self);
+        let mut reach: HashMap<Ref, BigInt> =
+            HashMap::from([(root, &scale.below[0] / &scale.below[start])]);
+        let mut out: HashMap<EventId, BigInt> = HashMap::new();
         for r in order {
             let Some(chance) = reach.remove(&r) else {
                 continue;
             };
             self.stop.check()?;
             let n = self.node(r);
-            let p = p_up(EventId(n.var));
-            *out.entry(EventId(n.var)).or_insert_with(Ratio::zero) +=
-                &chance * (value(n.hi) - value(n.lo));
-            for (next, share) in [(n.hi, &chance * &p), (n.lo, &chance * (Ratio::one() - &p))] {
+            let at = scale.position(r, self);
+            let (hi_at, lo_at) = (scale.position(n.hi, self), scale.position(n.lo, self));
+            let (up, of) = scale.events[at].clone();
+            let (to_hi, to_lo) = (scale.between(at, hi_at), scale.between(at, lo_at));
+            let gain = value(n.hi, &scale) * &to_hi - value(n.lo, &scale) * &to_lo;
+            *out.entry(EventId(n.var)).or_insert_with(BigInt::zero) += &chance * &of * gain;
+            for (next, share) in [
+                (n.hi, &chance * &up * to_hi),
+                (n.lo, &chance * (of - up) * to_lo),
+            ] {
                 if next != TRUE && next != FALSE {
-                    *reach.entry(next).or_insert_with(Ratio::zero) += share;
+                    *reach.entry(next).or_insert_with(BigInt::zero) += share;
                 }
             }
         }
-        Ok(out)
+        Ok(out
+            .into_iter()
+            .map(|(e, i)| (e, Ratio::new(i, scale.below[0].clone())))
+            .collect())
     }
 
-    fn prob(
-        &self,
-        r: Ref,
-        p_up: &dyn Fn(EventId) -> Ratio,
-        memo: &mut HashMap<Ref, Ratio>,
-    ) -> Result<Ratio, Stopped> {
-        if r == TRUE {
-            return Ok(Ratio::one());
+    /// The events of the nodes under `root`.
+    fn events_under(&self, root: Ref) -> Vec<EventId> {
+        let mut seen = HashSet::new();
+        let mut todo = vec![root];
+        while let Some(r) = todo.pop() {
+            if r == TRUE || r == FALSE || !seen.insert(r) {
+                continue;
+            }
+            let n = self.node(r);
+            todo.extend([n.hi, n.lo]);
         }
-        if r == FALSE {
-            return Ok(Ratio::zero());
+        let mut events: Vec<EventId> = seen
+            .into_iter()
+            .map(|r| EventId(self.node(r).var))
+            .collect();
+        events.sort_unstable();
+        events.dedup();
+        events
+    }
+}
+
+/// Exact probabilities read in integers: an event's probability up is `up / of`, and a node's
+/// figure is its probability times the `of` of every event from its own on, in the diagram's
+/// order. Each node then takes products and a sum, with no division.
+pub struct Scaled {
+    /// The events in the diagram's order, each as (`up`, `of`).
+    events: Vec<(BigInt, BigInt)>,
+    position: HashMap<u32, usize>,
+    /// `below[i]`: the product of `of` over the events from the `i`th on.
+    below: Vec<BigInt>,
+    /// The product of `of` over the events strictly between two positions.
+    gaps: HashMap<(usize, usize), BigInt>,
+    memo: HashMap<Ref, BigInt>,
+}
+
+impl Scaled {
+    /// The scale of `events`, every event a diagram it reads can hold.
+    pub fn new(events: &[EventId], p_up: &dyn Fn(EventId) -> Ratio) -> Self {
+        let mut order: Vec<u32> = events.iter().map(|e| e.0).collect();
+        order.sort_unstable();
+        order.dedup();
+        let events: Vec<(BigInt, BigInt)> = order
+            .iter()
+            .map(|&v| {
+                let p = p_up(EventId(v));
+                (p.numer().clone(), p.denom().clone())
+            })
+            .collect();
+        let mut below = vec![BigInt::one(); events.len() + 1];
+        for i in (0..events.len()).rev() {
+            below[i] = &below[i + 1] * &events[i].1;
         }
-        if let Some(p) = memo.get(&r) {
-            return Ok(p.clone());
+        Scaled {
+            position: order.iter().enumerate().map(|(i, &v)| (v, i)).collect(),
+            events,
+            below,
+            gaps: HashMap::new(),
+            memo: HashMap::new(),
         }
-        let n = self.node(r);
-        let hi = self.prob(n.hi, p_up, memo)?;
-        let lo = self.prob(n.lo, p_up, memo)?;
-        // Checked after the branches: the descent is quick, the products on the way back up
-        // are what take long on exact ratios.
-        self.stop.check()?;
-        let p = p_up(EventId(n.var));
-        let q = &p * hi + (Ratio::one() - &p) * lo;
-        memo.insert(r, q.clone());
-        Ok(q)
+    }
+
+    /// The position of `r`'s event, past the last for a terminal.
+    fn position(&self, r: Ref, bdd: &Bdd) -> usize {
+        if r == TRUE || r == FALSE {
+            return self.events.len();
+        }
+        *self
+            .position
+            .get(&bdd.node(r).var)
+            .expect("the scale holds every event of the diagram")
+    }
+
+    /// The product of `of` over the events strictly between positions `from` and `to`.
+    fn between(&mut self, from: usize, to: usize) -> BigInt {
+        if to == from + 1 {
+            return BigInt::one();
+        }
+        if let Some(g) = self.gaps.get(&(from, to)) {
+            return g.clone();
+        }
+        let g = &self.below[from + 1] / &self.below[to];
+        self.gaps.insert((from, to), g.clone());
+        g
     }
 }
 

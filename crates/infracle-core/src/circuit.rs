@@ -371,6 +371,25 @@ impl Circuit {
         events.sort();
         events
     }
+
+    /// The events `root` reads other than through the gates `cut`.
+    pub fn support_without(&self, root: GateId, mode: Mode, cut: &[GateId]) -> Vec<EventId> {
+        let mut seen = vec![false; self.gates.len()];
+        for g in cut {
+            seen[g.index()] = true;
+        }
+        let mut order = Vec::new();
+        self.visit(root, mode, &mut seen, &mut order);
+        let mut events: Vec<EventId> = order
+            .into_iter()
+            .filter_map(|g| match self.gates[g.index()] {
+                Gate::Event(e) => Some(e),
+                _ => None,
+            })
+            .collect();
+        events.sort();
+        events
+    }
 }
 
 /// What a contract folds away under `--basis sla`: the placement of a component, a link or a

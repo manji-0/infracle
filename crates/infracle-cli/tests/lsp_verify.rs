@@ -358,7 +358,7 @@ fn slow_model(roles: usize) -> String {
 fn a_run_past_its_deadline_gives_what_it_decided_and_stops_the_rest() {
     let tmp = tempfile::tempdir().unwrap();
     let path = fs::canonicalize(tmp.path()).unwrap().join("big.infra");
-    let text = slow_model(40);
+    let text = slow_model(160);
     fs::write(&path, &text).unwrap();
     // Long enough for the availability to finish, so that the deadline falls inside the
     // outage frequency's loop over the events, which then has to give up by itself.
@@ -389,7 +389,7 @@ fn a_run_past_its_deadline_gives_what_it_decided_and_stops_the_rest() {
 fn a_run_answers_other_requests_meanwhile_and_stops_on_cancel_or_on_an_edit() {
     let tmp = tempfile::tempdir().unwrap();
     let path = fs::canonicalize(tmp.path()).unwrap().join("big.infra");
-    let text = slow_model(40);
+    let text = slow_model(160);
     let (mut server, _) = Client::start(&[]);
     server.open(&path, &text);
     server.settle();
@@ -523,7 +523,7 @@ fn a_verdict_written_in_the_base_is_shown_on_the_extends_line_of_the_variant() {
 fn a_new_run_of_the_same_model_stops_the_one_before() {
     let tmp = tempfile::tempdir().unwrap();
     let path = fs::canonicalize(tmp.path()).unwrap().join("big.infra");
-    let text = slow_model(40);
+    let text = slow_model(160);
     let (mut server, _) = Client::start(&[]);
     server.open(&path, &text);
     server.settle();
