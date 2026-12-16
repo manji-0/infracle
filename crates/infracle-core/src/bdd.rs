@@ -30,13 +30,44 @@ struct Node {
     hi: Ref,
 }
 
+/// A hasher for the tables of small integer keys below, the multiply-and-rotate of rustc's
+/// FxHash. The keys are the diagram's own, never input an adversary picks.
+#[derive(Default, Clone, Copy)]
+struct Fx(u64);
+
+impl std::hash::Hasher for Fx {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(b.into());
+        }
+    }
+    fn write_u8(&mut self, n: u8) {
+        self.write_u64(n.into());
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(n.into());
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type Table<K> = HashMap<K, Ref, std::hash::BuildHasherDefault<Fx>>;
+
 pub struct Bdd {
     nodes: Vec<Node>,
-    unique: HashMap<(u32, Ref, Ref), Ref>,
-    and_cache: HashMap<(Ref, Ref), Ref>,
-    or_cache: HashMap<(Ref, Ref), Ref>,
-    not_cache: HashMap<Ref, Ref>,
-    ite_cache: HashMap<(Ref, Ref, Ref), Ref>,
+    unique: Table<(u32, Ref, Ref)>,
+    and_cache: Table<(Ref, Ref)>,
+    or_cache: Table<(Ref, Ref)>,
+    not_cache: Table<Ref>,
+    ite_cache: Table<(Ref, Ref, Ref)>,
+    restrict_cache: Table<(Ref, u32, bool)>,
     cap: usize,
     /// Read by the walks over a built diagram, which can take long on exact ratios.
     stop: Stop,
@@ -53,11 +84,12 @@ impl Bdd {
         };
         Bdd {
             nodes: vec![terminal, terminal],
-            unique: HashMap::new(),
-            and_cache: HashMap::new(),
-            or_cache: HashMap::new(),
-            not_cache: HashMap::new(),
-            ite_cache: HashMap::new(),
+            unique: Table::default(),
+            and_cache: Table::default(),
+            or_cache: Table::default(),
+            not_cache: Table::default(),
+            ite_cache: Table::default(),
+            restrict_cache: Table::default(),
             cap,
             stop: Stop::never(),
         }
@@ -67,6 +99,40 @@ impl Bdd {
     pub fn with_stop(mut self, stop: Stop) -> Self {
         self.stop = stop;
         self
+    }
+
+    /// Whether the table holds more than half the cap, when [`Bdd::keep`] is worth its cost.
+    pub fn crowded(&self) -> bool {
+        self.nodes.len() > self.cap / 2
+    }
+
+    /// Drops every node that `roots` do not reach, and every cache, and returns `roots` as
+    /// they are in the smaller table. Every other `Ref` of this diagram is void after.
+    pub fn keep(&mut self, roots: &[Ref]) -> Vec<Ref> {
+        let mut reached = HashSet::new();
+        let mut todo: Vec<Ref> = roots.to_vec();
+        while let Some(r) = todo.pop() {
+            if r == TRUE || r == FALSE || !reached.insert(r) {
+                continue;
+            }
+            let n = self.node(r);
+            todo.push(n.lo);
+            todo.push(n.hi);
+        }
+        // A node is made after its children, so in increasing order each child is moved first.
+        let mut order: Vec<Ref> = reached.into_iter().collect();
+        order.sort_unstable();
+        let mut fresh = Bdd::new(self.cap).with_stop(self.stop.clone());
+        let mut moved: HashMap<Ref, Ref> = HashMap::from([(FALSE, FALSE), (TRUE, TRUE)]);
+        for r in order {
+            let n = self.node(r);
+            let m = fresh
+                .mk(n.var, moved[&n.lo], moved[&n.hi])
+                .expect("a part of a table within the cap is within it");
+            moved.insert(r, m);
+        }
+        *self = fresh;
+        roots.iter().map(|r| moved[r]).collect()
     }
 
     fn node(&self, r: Ref) -> Node {
@@ -165,11 +231,10 @@ impl Bdd {
 
     /// The function with event `e` fixed up (`up`) or down.
     pub fn restrict(&mut self, root: Ref, e: EventId, up: bool) -> Built {
-        let mut memo = HashMap::new();
-        self.restrict_in(root, e.0, up, &mut memo)
+        self.restrict_in(root, e.0, up)
     }
 
-    fn restrict_in(&mut self, r: Ref, var: u32, up: bool, memo: &mut HashMap<Ref, Ref>) -> Built {
+    fn restrict_in(&mut self, r: Ref, var: u32, up: bool) -> Built {
         let n = self.node(r);
         // Variables grow from the root down, and a terminal's var is u32::MAX.
         if n.var > var {
@@ -178,13 +243,13 @@ impl Bdd {
         if n.var == var {
             return Ok(if up { n.hi } else { n.lo });
         }
-        if let Some(&out) = memo.get(&r) {
+        if let Some(&out) = self.restrict_cache.get(&(r, var, up)) {
             return Ok(out);
         }
-        let lo = self.restrict_in(n.lo, var, up, memo)?;
-        let hi = self.restrict_in(n.hi, var, up, memo)?;
+        let lo = self.restrict_in(n.lo, var, up)?;
+        let hi = self.restrict_in(n.hi, var, up)?;
         let out = self.mk(n.var, lo, hi)?;
-        memo.insert(r, out);
+        self.restrict_cache.insert((r, var, up), out);
         Ok(out)
     }
 
@@ -679,6 +744,11 @@ impl Scaled {
         }
     }
 
+    /// Forgets the figures of nodes, for a diagram whose `Ref`s [`Bdd::keep`] changed.
+    pub fn forget(&mut self) {
+        self.memo.clear();
+    }
+
     /// The position of `r`'s event, past the last for a terminal.
     fn position(&self, r: Ref, bdd: &Bdd) -> usize {
         if r == TRUE || r == FALSE {
@@ -843,6 +913,64 @@ mod tests {
         let both = b.and(x, y).unwrap();
         let either = b.or(x, both).unwrap();
         assert_eq!(either, x);
+    }
+
+    /// The truth table of `f` over events 0..6: bit `j` is its value when event `i` is up
+    /// exactly when bit `i` of `j` is set.
+    fn table(b: &Bdd, f: Ref) -> u64 {
+        (0..64).fold(0, |t, j: u32| {
+            t | u64::from(b.eval(f, &|e| j >> e.0 & 1 == 1)) << j
+        })
+    }
+
+    #[test]
+    fn keep_holds_the_function_and_drops_the_rest() {
+        let p = |e: EventId| ratio(u64::from(e.0) + 1, 10);
+        for seed in 0..200 {
+            let mut rng = Rng(seed);
+            let mut b = Bdd::new(100_000);
+            // Functions `f` does not reach, with every cache holding their nodes' numbers,
+            // which `keep` gives to `f`'s: a stale cache answers for the wrong node.
+            let mut pool: Vec<Ref> = (0..6).map(|i| var(&mut b, i)).collect();
+            for _ in 0..30 {
+                let x = pool[rng.between(0, pool.len() - 1)];
+                let y = pool[rng.between(0, pool.len() - 1)];
+                let e = EventId(rng.between(0, 5) as u32);
+                let made = match rng.between(0, 3) {
+                    0 => b.and(x, y),
+                    1 => b.or(x, y),
+                    2 => b.not(x),
+                    _ => b.restrict(x, e, rng.between(0, 1) == 1),
+                };
+                pool.push(made.unwrap());
+            }
+            let f = pool[rng.between(6, pool.len() - 1)];
+            let (want, prob, before) = (table(&b, f), b.probability(f, &p).unwrap(), b.nodes.len());
+            let kept = b.keep(&[f])[0];
+            assert!(b.nodes.len() <= before, "seed {seed}");
+            assert_eq!(table(&b, kept), want, "seed {seed}");
+            assert_eq!(b.probability(kept, &p).unwrap(), prob, "seed {seed}");
+            for i in 0..6u32 {
+                let v = var(&mut b, i);
+                let bit: u64 = (0..64)
+                    .filter(|j| j >> i & 1 == 1)
+                    .fold(0, |t, j| t | 1 << j);
+                let and = b.and(kept, v).unwrap();
+                assert_eq!(table(&b, and), want & bit, "seed {seed} and {i}");
+                let or = b.or(kept, v).unwrap();
+                assert_eq!(table(&b, or), want | bit, "seed {seed} or {i}");
+                let not = b.not(kept).unwrap();
+                assert_eq!(table(&b, not), !want, "seed {seed} not");
+                for up in [false, true] {
+                    let r = b.restrict(kept, EventId(i), up).unwrap();
+                    let fixed = (0..64u32).fold(0, |t, j| {
+                        let k = if up { j | 1 << i } else { j & !(1 << i) };
+                        t | (want >> k & 1) << j
+                    });
+                    assert_eq!(table(&b, r), fixed, "seed {seed} restrict {i} {up}");
+                }
+            }
+        }
     }
 
     #[test]

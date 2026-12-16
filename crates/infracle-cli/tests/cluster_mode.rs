@@ -155,3 +155,18 @@ fn the_architecture_draws_what_a_shards_role_requires_from_its_shards_nodes() {
         has(&arch, &format!("{node} --> Nat"));
     }
 }
+
+/// Each class of users reads every shard's switchover on one diagram, and each shard leaves
+/// nodes no later one reads. Under a cap that the nodes of every shard together would pass,
+/// the diagram drops them between shards, and the figures stay those of the default cap.
+#[test]
+fn a_cap_below_the_nodes_of_every_shard_together_still_decides_the_switchover_term() {
+    let zones = ["Za", "Zb", "Zc"];
+    let eight: Vec<(&str, &str)> = (0..8).map(|i| (zones[i % 3], zones[(i + 1) % 3])).collect();
+    let (_dir, path) = fixture(&cluster(&eight, true));
+    let small = infracle(&["verify", "--bdd-nodes", "2000", &path]).stdout;
+    let default = infracle(&["verify", &path]).stdout;
+    assert!(!small.contains("not decided"), "{small}");
+    let body = |out: &str| out.lines().skip(1).collect::<Vec<_>>().join("\n");
+    assert_eq!(body(&small), body(&default));
+}

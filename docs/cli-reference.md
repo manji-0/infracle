@@ -49,7 +49,7 @@ infracle lsp
 |---|---|---|
 | `--basis estimate` or `sla` | `estimate` | The basis of the computation. `estimate` uses `estimate` and `mtbf`/`mttr`. `sla` uses only `sla` |
 | `--max-cut N` | 3 | The largest minimal cut set to enumerate. It does not affect the `tolerates` search |
-| `--bdd-nodes N` | 500000 | The BDD node limit. A computation that exceeds it is `not decided` |
+| `--bdd-nodes N` | 500000 | The BDD node limit. A computation that exceeds it is `not decided`. The switchover term drops the nodes no later role reads once the table holds half of it, so there it bounds the nodes held at once |
 | `--faults N` | 1 | The number of faults a property without `.faults(n)` may cause |
 | `--state-cap N` | 1000000 | The limit on the states one property search keeps. A property that exceeds it without finding a counterexample is `not decided` |
 | `--max-set N` | 3 | `compromise` only. The largest minimal compromise set to enumerate. A check whose `n` in `resistsCompromise(T, n)` is larger than this searches up to `n` |

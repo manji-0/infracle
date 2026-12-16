@@ -867,7 +867,7 @@ impl<'m> Analysis<'m> {
             return Err(NotDecided::NoFigure(self.sorted_by_name(c, &missing)));
         }
         let p = |e: EventId| p(c.event_node(e)).expect("figures were checked above");
-        let (mut bdd, svc) = self.function(Node::Service(s), Mode::Core)?;
+        let (mut bdd, mut svc) = self.function(Node::Service(s), Mode::Core)?;
         // Every probability below is read on `bdd` with `p`, over events of the service.
         let mut scale = Scaled::new(&support, &p);
         let mut rows = Vec::new();
@@ -879,6 +879,11 @@ impl<'m> Analysis<'m> {
             ..
         } in roles
         {
+            // Each role leaves nodes no later role reads: only `svc` is carried over.
+            if bdd.crowded() {
+                svc = bdd.keep(&[svc])[0];
+                scale.forget();
+            }
             let r = self.model.role(role);
             let declared: Vec<GateId> = serving.iter().map(|&i| members[i]).collect();
             let steps = |bdd: &mut Bdd, scale: &mut Scaled, serving_gates: &[GateId]| {
