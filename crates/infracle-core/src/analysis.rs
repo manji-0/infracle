@@ -14,6 +14,7 @@ use crate::model::{Assertion, Model, Node};
 use crate::num::Ratio;
 use crate::recovery::{judge_at, Judgement, Recovery};
 use crate::stop::{Stop, Stopped};
+use crate::twins::{self, Orbit};
 use num_traits::{One, Zero};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -374,6 +375,9 @@ pub struct Analysis<'m> {
     /// One analysis per class of users when a shards role splits them, each with an equal
     /// share; empty without one. `Err` holds the count past [`MAX_USERS`] (docs/shares.md).
     users: Result<Vec<Analysis<'m>>, usize>,
+    /// The classes of `users` in orbits of twins (docs/twin-classes.md), in class order;
+    /// empty without classes.
+    orbits: Vec<Orbit>,
     /// [`Analysis::failover_rows`] once read, by service and figure.
     switchovers: RefCell<Switchovers>,
 }
@@ -392,14 +396,24 @@ enum Figure {
 impl<'m> Analysis<'m> {
     pub fn new(checked: &Checked<'m>, basis: Basis, bounds: Bounds) -> Self {
         let model = checked.model;
-        let users = user_classes(model).map(|classes| {
-            classes
-                .iter()
-                .map(|user| Analysis::for_user(model, basis, bounds, user))
-                .collect()
-        });
+        let classes = user_classes(model);
+        let users: Result<Vec<Analysis<'m>>, usize> =
+            classes.as_ref().map_err(|&n| n).map(|classes| {
+                classes
+                    .iter()
+                    .map(|user| Analysis::for_user(model, basis, bounds, user))
+                    .collect()
+            });
+        let orbits = match (&classes, &users) {
+            (Ok(classes), Ok(users)) => twins::orbits(model, classes, |i| {
+                let u = &users[i];
+                std::iter::once(&u.circuit).chain(&u.uncollapsed).collect()
+            }),
+            _ => Vec::new(),
+        };
         Analysis {
             users,
+            orbits,
             ..Analysis::for_user(model, basis, bounds, &HashMap::new())
         }
     }
@@ -421,6 +435,7 @@ impl<'m> Analysis<'m> {
                 .then(|| Circuit::build_for(model, Basis::Estimate, user)),
             stop: Stop::never(),
             users: Ok(Vec::new()),
+            orbits: Vec::new(),
             switchovers: RefCell::default(),
         }
     }
@@ -435,6 +450,54 @@ impl<'m> Analysis<'m> {
                 .map(|u| u.stopping(stop.clone()))
                 .collect()
         });
+        self
+    }
+
+    /// Each class's importance report, in class order: a twin's is its representative's with
+    /// each event renamed. When some representative's report is not decided anywhere, every
+    /// class is read on its own, so each reason names its own class's events.
+    fn class_importances(&self, users: &[Analysis<'m>], s: ServiceId) -> Vec<ImportanceReport> {
+        let mut by_class: Vec<Option<ImportanceReport>> = users.iter().map(|_| None).collect();
+        for o in &self.orbits {
+            let rep = users[o.rep].importance_one(s);
+            let decided = rep.availability.is_ok()
+                && rep
+                    .rows
+                    .iter()
+                    .all(|r| r.importance.is_ok() && r.switchover_share.is_ok());
+            if !decided {
+                return users.iter().map(|u| u.importance_one(s)).collect();
+            }
+            for (i, swap) in &o.others {
+                by_class[*i] = Some(ImportanceReport {
+                    availability: rep.availability.clone(),
+                    rows: rep
+                        .rows
+                        .iter()
+                        .map(|r| ImportanceRow {
+                            event: swap.basic(r.event),
+                            ..r.clone()
+                        })
+                        .collect(),
+                });
+            }
+            by_class[o.rep] = Some(rep);
+        }
+        by_class
+            .into_iter()
+            .map(|r| r.expect("every class is in an orbit"))
+            .collect()
+    }
+
+    /// The same analysis with every class its own orbit: each figure read over every class.
+    #[cfg(test)]
+    fn without_twins(mut self) -> Self {
+        self.orbits = (0..self.orbits.iter().map(Orbit::size).sum())
+            .map(|rep| Orbit {
+                rep,
+                others: Vec::new(),
+            })
+            .collect();
         self
     }
 
@@ -457,9 +520,11 @@ impl<'m> Analysis<'m> {
             return figure(self);
         };
         let users = users?;
+        // A twin's figure is its representative's, the first class of each orbit: the first
+        // class not decided is a representative, so its own reason is the one returned.
         let mut sum = Ratio::zero();
-        for u in users {
-            sum += figure(u)?;
+        for o in &self.orbits {
+            sum += figure(&users[o.rep])? * Ratio::from_integer(o.size().into());
         }
         Ok(sum / Ratio::from_integer(users.len().into()))
     }
@@ -1386,12 +1451,13 @@ impl<'m> Analysis<'m> {
             switchover: Ratio::zero(),
             switchover_term: Ratio::zero(),
         };
-        for u in users {
-            let f = u.outage_figures_one(s)?;
-            mean.availability += f.availability / &n;
-            mean.structure += f.structure / &n;
-            mean.switchover += f.switchover / &n;
-            mean.switchover_term += f.switchover_term / &n;
+        for o in &self.orbits {
+            let f = users[o.rep].outage_figures_one(s)?;
+            let share = Ratio::from_integer(o.size().into()) / &n;
+            mean.availability += f.availability * &share;
+            mean.structure += f.structure * &share;
+            mean.switchover += f.switchover * &share;
+            mean.switchover_term += f.switchover_term * &share;
         }
         Ok(mean)
     }
@@ -1572,7 +1638,7 @@ impl<'m> Analysis<'m> {
                 }
             }
         };
-        let reports: Vec<ImportanceReport> = users.iter().map(|u| u.importance_one(s)).collect();
+        let reports = self.class_importances(users, s);
         if let Some(r) = reports.iter().find(|r| r.availability.is_err()) {
             return ImportanceReport {
                 availability: r.availability.clone(),
@@ -2089,6 +2155,113 @@ mod tests {
         let (model, diags) = load(vec![("t.infra".into(), text.into())]);
         assert!(diags.is_empty(), "{diags:?}");
         model
+    }
+
+    /// A shards role over `zones.len()` failover shards, shard `i` with its primary and replica
+    /// in `zones[i]`, `mtbf[i]` hours between failures, and a sidecar of its own when `sidecar[i]`.
+    fn shards_model(
+        zones: &[(&str, &str)],
+        mtbf: &[u32],
+        sidecar: &[bool],
+        quorum: bool,
+    ) -> String {
+        let q = if quorum {
+            r#", quorum: "majority""#
+        } else {
+            ""
+        };
+        let mut out = format!(
+            r#"const Za: Zone = {{ label: "a", mtbf: 8760h, mttr: 4h }}
+const Zb: Zone = {{ label: "b", mtbf: 8760h, mttr: 4h }}
+const Zc: Zone = {{ label: "c", mtbf: 8760h, mttr: 4h }}
+const G: Role = {{ label: "g", mode: "shards"{q} }}
+const Svc: Service = {{ label: "svc", slo: 99.9, requires: [G] }}
+"#
+        );
+        for (i, ((p, r), m)) in zones.iter().zip(mtbf).enumerate() {
+            let needs = if sidecar[i] {
+                out += &format!(
+                    "const XR{i}: Role = {{ label: \"xr\", needs: 1 }}\nconst X{i}: Component = {{ label: \"x\", in: {p}, mtbf: 5000h, mttr: 1h, fulfils: XR{i} }}\n"
+                );
+                format!(", requires: [XR{i}]")
+            } else {
+                String::new()
+            };
+            out += &format!(
+                r#"const S{i}: Role = {{ label: "s", needs: 1, mode: "failover", switchover: 30s, fulfils: G }}
+const P{i}: Component = {{ label: "p", in: {p}, mtbf: {m}h, mttr: 1h, fulfils: primary(S{i}){needs} }}
+const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, fulfils: S{i} }}
+"#
+            );
+        }
+        out
+    }
+
+    fn orbits_of(text: &str) -> Vec<usize> {
+        let model = model_of(text);
+        let checked = Checked::new(&model, Vec::new()).unwrap();
+        let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
+        a.orbits.iter().map(Orbit::size).collect()
+    }
+
+    #[test]
+    fn a_figure_a_sidecar_or_a_zone_keeps_two_shards_apart() {
+        let za = ("Za", "Zb");
+        let alike = shards_model(&[za, za, za], &[2000; 3], &[false; 3], true);
+        assert_eq!(orbits_of(&alike), [3]);
+        let figure = shards_model(&[za, za, za], &[2000, 2000, 3000], &[false; 3], true);
+        assert_eq!(orbits_of(&figure), [2, 1]);
+        let sidecar = shards_model(&[za, za, za], &[2000; 3], &[false, true, false], true);
+        assert_eq!(orbits_of(&sidecar), [2, 1]);
+        let zone = shards_model(&[za, ("Zb", "Zc"), za], &[2000; 3], &[false; 3], true);
+        assert_eq!(orbits_of(&zone), [2, 1]);
+        // A swapped primary and replica is a zone difference too.
+        let turned = shards_model(&[za, ("Zb", "Za")], &[2000; 2], &[false; 2], false);
+        assert_eq!(orbits_of(&turned), [1, 1]);
+    }
+
+    /// Random shards roles whose shards are often alike: the figures read through orbits are
+    /// the figures read over every class, to the digit.
+    #[test]
+    fn twin_classes_read_the_figures_of_every_class() {
+        use crate::circuit::random::Rng;
+        let zones = ["Za", "Zb", "Zc"];
+        let mut twinned = 0;
+        for seed in 0..40 {
+            let mut rng = Rng(seed);
+            let n = rng.between(2, 5);
+            let placed: Vec<(&str, &str)> = (0..n)
+                .map(|_| {
+                    let p = rng.between(0, 1);
+                    (zones[p], zones[p + 1])
+                })
+                .collect();
+            let mtbf: Vec<u32> = (0..n)
+                .map(|_| [2000, 2000, 3000][rng.between(0, 2)])
+                .collect();
+            let sidecar: Vec<bool> = (0..n).map(|_| rng.between(0, 4) == 0).collect();
+            let text = shards_model(&placed, &mtbf, &sidecar, rng.between(0, 1) == 1);
+            let model = model_of(&text);
+            let checked = Checked::new(&model, Vec::new()).unwrap();
+            let s = ServiceId(0);
+            let twins = Analysis::new(&checked, Basis::Estimate, Bounds::default());
+            if twins.orbits.len() < n {
+                twinned += 1;
+            }
+            let every = Analysis::new(&checked, Basis::Estimate, Bounds::default()).without_twins();
+            assert_eq!(every.orbits.len(), n, "seed {seed}");
+            assert_eq!(
+                format!("{:?}", twins.avail(s)),
+                format!("{:?}", every.avail(s)),
+                "seed {seed}\n{text}"
+            );
+            assert_eq!(
+                format!("{:?}", twins.importance(s)),
+                format!("{:?}", every.importance(s)),
+                "seed {seed}\n{text}"
+            );
+        }
+        assert!(twinned >= 15, "only {twinned} of 40 models have twins");
     }
 
     #[test]

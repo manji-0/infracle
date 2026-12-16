@@ -178,6 +178,11 @@ impl Circuit {
         &self.gates[id.index()]
     }
 
+    /// The gate of every node the circuit builds, by node.
+    pub fn roots(&self) -> &HashMap<Node, GateId> {
+        &self.roots
+    }
+
     pub fn root(&self, node: Node) -> GateId {
         self.roots[&node]
     }

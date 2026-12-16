@@ -20,6 +20,7 @@ pub mod resolve;
 pub mod stop;
 pub mod temporal;
 pub mod terraform;
+pub mod twins;
 pub mod types;
 
 pub use analysis::{
