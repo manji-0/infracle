@@ -863,15 +863,47 @@ impl<'m> Analysis<'m> {
         if let Some(rows) = self.switchovers.borrow().get(&(s, figure)) {
             return rows.clone();
         }
-        // Both figures read the same steps: one build of the diagrams serves both.
         let up = |b| self.p_up(b);
         let rate = |b| self.p_rate(b);
-        let both = self.switchover_rows(s, &[&up, &rate]);
-        let mut cache = self.switchovers.borrow_mut();
-        for (f, rows) in [Figure::Up, Figure::Rate].into_iter().zip(both) {
-            cache.insert((s, f), rows);
+        let p: Prob = match figure {
+            Figure::Up => &up,
+            Figure::Rate => &rate,
+        };
+        let rows = self
+            .switchover_rows(s, &[p])
+            .pop()
+            .expect("one set of rows per figure");
+        self.switchovers
+            .borrow_mut()
+            .insert((s, figure), rows.clone());
+        rows
+    }
+
+    /// Reads the switchover rows of both figures in one build of their diagrams, for `avail`,
+    /// which reads both: the switchover term and, on the estimate basis, the outages. The
+    /// readers of one figure (`impact`, `cost`) read only theirs.
+    fn read_both_switchovers(&self, s: ServiceId) {
+        if self.basis != Basis::Estimate {
+            return;
         }
-        cache[&(s, figure)].clone()
+        let readers: Vec<&Analysis<'m>> = match self.users() {
+            Some(Ok(users)) => self.orbits.iter().map(|o| &users[o.rep]).collect(),
+            Some(Err(_)) => return,
+            None => vec![self],
+        };
+        for a in readers {
+            let cached = |f| a.switchovers.borrow().contains_key(&(s, f));
+            if cached(Figure::Up) || cached(Figure::Rate) {
+                continue;
+            }
+            let up = |b| a.p_up(b);
+            let rate = |b| a.p_rate(b);
+            let both = a.switchover_rows(s, &[&up, &rate]);
+            let mut cache = a.switchovers.borrow_mut();
+            for (f, rows) in [Figure::Up, Figure::Rate].into_iter().zip(both) {
+                cache.insert((s, f), rows);
+            }
+        }
     }
 
     /// [`Analysis::failover_rows`] read with each of `ps`, in their order.
@@ -1313,6 +1345,7 @@ impl<'m> Analysis<'m> {
     pub fn avail(&self, s: ServiceId) -> AvailReport {
         let svc = self.model.service(s);
         let availability = self.exact(Node::Service(s), Mode::Core);
+        self.read_both_switchovers(s);
         let failover_term = self.failover_term(s);
         let full = self.exact(Node::Service(s), Mode::Full);
         let everyone = self
@@ -2189,8 +2222,8 @@ const Svc: Service = {{ label: "svc", slo: 99.9, requires: [G] }}
             };
             out += &format!(
                 r#"const S{i}: Role = {{ label: "s", needs: 1, mode: "failover", switchover: 30s, fulfils: G }}
-const P{i}: Component = {{ label: "p", in: {p}, mtbf: {m}h, mttr: 1h, fulfils: primary(S{i}){needs} }}
-const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, fulfils: S{i} }}
+const P{i}: Component = {{ label: "p", in: {p}, mtbf: {m}h, mttr: 1h, sla: 99.9, fulfils: primary(S{i}){needs} }}
+const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9, fulfils: S{i} }}
 "#
             );
         }
@@ -2220,8 +2253,9 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, fulfils: S
         assert_eq!(orbits_of(&turned), [1, 1]);
     }
 
-    /// Random shards roles whose shards are often alike: the figures read through orbits are
-    /// the figures read over every class, to the digit.
+    /// Random shards roles whose shards are often alike, now and then with `failback` and a
+    /// second shards role of components: the figures read through orbits are the figures read
+    /// over every class, to the digit, on either basis.
     #[test]
     fn twin_classes_read_the_figures_of_every_class() {
         use crate::circuit::random::Rng;
@@ -2240,26 +2274,44 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, fulfils: S
                 .map(|_| [2000, 2000, 3000][rng.between(0, 2)])
                 .collect();
             let sidecar: Vec<bool> = (0..n).map(|_| rng.between(0, 4) == 0).collect();
-            let text = shards_model(&placed, &mtbf, &sidecar, rng.between(0, 1) == 1);
+            let mut text = shards_model(&placed, &mtbf, &sidecar, rng.between(0, 1) == 1);
+            if rng.between(0, 2) == 0 {
+                text = text.replace("switchover: 30s", "switchover: 30s, failback: 1m");
+            }
+            let m = if rng.between(0, 1) == 0 {
+                1
+            } else {
+                rng.between(2, 3)
+            };
+            if m > 1 {
+                text += "const H: Role = { label: \"h\", mode: \"shards\" }\n";
+                for j in 0..m {
+                    let z = zones[rng.between(0, 1)];
+                    text += &format!("const C{j}: Component = {{ label: \"c\", in: {z}, mtbf: 1000h, mttr: 1h, sla: 99.9, fulfils: H }}\n");
+                }
+                text = text.replace("requires: [G]", "requires: [G, H]");
+            }
             let model = model_of(&text);
             let checked = Checked::new(&model, Vec::new()).unwrap();
             let s = ServiceId(0);
-            let twins = Analysis::new(&checked, Basis::Estimate, Bounds::default());
-            if twins.orbits.len() < n {
-                twinned += 1;
+            for basis in [Basis::Estimate, Basis::Sla] {
+                let twins = Analysis::new(&checked, basis, Bounds::default());
+                if basis == Basis::Estimate && twins.orbits.len() < n * m {
+                    twinned += 1;
+                }
+                let every = Analysis::new(&checked, basis, Bounds::default()).without_twins();
+                assert_eq!(every.orbits.len(), n * m, "seed {seed}");
+                assert_eq!(
+                    format!("{:?}", twins.avail(s)),
+                    format!("{:?}", every.avail(s)),
+                    "seed {seed}\n{text}"
+                );
+                assert_eq!(
+                    format!("{:?}", twins.importance(s)),
+                    format!("{:?}", every.importance(s)),
+                    "seed {seed}\n{text}"
+                );
             }
-            let every = Analysis::new(&checked, Basis::Estimate, Bounds::default()).without_twins();
-            assert_eq!(every.orbits.len(), n, "seed {seed}");
-            assert_eq!(
-                format!("{:?}", twins.avail(s)),
-                format!("{:?}", every.avail(s)),
-                "seed {seed}\n{text}"
-            );
-            assert_eq!(
-                format!("{:?}", twins.importance(s)),
-                format!("{:?}", every.importance(s)),
-                "seed {seed}\n{text}"
-            );
         }
         assert!(twinned >= 15, "only {twinned} of 40 models have twins");
     }

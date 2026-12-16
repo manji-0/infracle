@@ -9,7 +9,7 @@ Status: implemented in P38. It changes no figure.
 
 The figures that are a mean over users (docs/shares.md, Decision 1) are computed once per class of users. With `quorum`, each class's circuit holds every shard, so the switchover count of every shard runs once per class: `n` classes times `n` shards, each on a diagram that grows with `n`. On the models of [`prototype/cluster-mode/scale.py`](../prototype/cluster-mode/scale.py), `verify` takes 18 s with 60 shards and 100 s with 90.
 
-At 60 shards, a profile puts 86% of the time in the switchover rows: 45% in the rows read with the probability up (the switchover term) and 41% in the rows read with the outage probability (`outages`). Since P38 the two figures read the same diagrams, built once. The other per-class readers (exact availability, `fully up`, the importances) take the rest.
+At 60 shards, a profile puts 86% of the time in the switchover rows: 45% in the rows read with the probability up (the switchover term) and 41% in the rows read with the outage probability (`outages`). Since P38 `avail` (and so `verify`) reads the two figures from one build of their diagrams on the estimate basis; `impact` and `cost`, which read only the first, build only for it. A deadline that stops that build leaves both figures not decided, where the switchover term could be decided before; the language server's runs read the availability first, as before. The other per-class readers (exact availability, `fully up`, the importances) take the rest.
 
 Most shards are alike. The import writes one failover role per shard, its nodes of the same type in the zones of `node_group_configuration`, so a group of 60 shards over three zones has a few kinds of shard, not 60. Two classes whose shards are alike in every respect but their names see the same figures.
 
@@ -22,7 +22,7 @@ Two classes are **twins** when a renaming `σ` maps one class's circuit onto the
 
 The check is a test, not an assumption. A shard that requires a sidecar of its own, a different `mtbf`, or a route through one shard's subnet fails it. A class that has no twin is computed as now.
 
-The classes are put in orbits in model order. Each class is checked against the representative of each orbit so far, and either joins the first orbit it is a twin of, with its `σ`, or starts a new one.
+The classes are put in orbits in model order. Each class is first read with every name a swap can rename erased (every member of a shards role, and every member of a member role): twins read alike that way. It is then checked against the representative of each orbit so far that reads alike, and either joins the first one it is a twin of, with its `σ`, or starts a new one.
 
 ## What each reader reads
 
@@ -39,7 +39,9 @@ Every figure is an exact rational, and a sum does not depend on its order, so th
 
 ## Cost
 
-The check costs one pass over each pair of circuits it compares: the number of classes times the number of orbits, each pass linear in the circuit. A group of `n` alike shards over `z` zones has about `z` orbits, so the switchover count runs `z × n` times rather than `n × n`.
+The check costs one pass over each class's circuits with the names erased, and one per representative it is compared with, each linear in the circuit. A group of `n` alike shards over `z` zones has about `z` orbits, so the switchover count runs `z × n` times rather than `n × n`.
+
+When no class has a twin, nothing is saved and the check is the cost. Without the erased reading, every class was compared with every orbit: two shards roles of 64 components, each in a zone of its own, took 497 s against 5.4 s before. With it, they take 6.6 s; 60 shards with a different `mtbf` each take 18.6 s against 22.3 s before (both figures in one pass).
 
 ## Measured
 

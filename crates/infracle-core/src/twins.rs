@@ -5,7 +5,7 @@
 use crate::circuit::{Circuit, Gate};
 use crate::ids::{Basic, ComponentId, RoleId};
 use crate::model::{Figures, Model, Node, Role};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A renaming that swaps the members two classes choose, and with them their roles' members.
 /// It is its own inverse; whatever it does not name maps to itself.
@@ -19,14 +19,6 @@ pub struct Swap {
 impl Swap {
     pub fn basic(&self, b: Basic) -> Basic {
         self.basics.get(&b).copied().unwrap_or(b)
-    }
-
-    fn node(&self, n: Node) -> Node {
-        self.nodes.get(&n).copied().unwrap_or(n)
-    }
-
-    fn role(&self, r: RoleId) -> RoleId {
-        self.roles.get(&r).copied().unwrap_or(r)
     }
 
     /// Adds `a ↔ b`, `false` when either is already renamed.
@@ -67,6 +59,61 @@ impl Orbit {
     }
 }
 
+/// How a circuit's names are read: each as itself or another name, or as no name at all.
+trait Renaming {
+    fn basic(&self, b: Basic) -> Option<Basic>;
+    fn node(&self, n: Node) -> Option<Node>;
+    fn role(&self, r: RoleId) -> Option<RoleId>;
+}
+
+impl Renaming for Swap {
+    fn basic(&self, b: Basic) -> Option<Basic> {
+        Some(self.basics.get(&b).copied().unwrap_or(b))
+    }
+    fn node(&self, n: Node) -> Option<Node> {
+        Some(self.nodes.get(&n).copied().unwrap_or(n))
+    }
+    fn role(&self, r: RoleId) -> Option<RoleId> {
+        Some(self.roles.get(&r).copied().unwrap_or(r))
+    }
+}
+
+/// Every member of a shards role, and every member of a member role, read as no name: what
+/// any [`Swap`] can rename. Twins read alike through it.
+struct Erase(HashSet<Node>);
+
+impl Erase {
+    fn of(model: &Model) -> Erase {
+        let mut nodes = HashSet::new();
+        for r in model.role_ids().filter(|&r| model.role(r).shards) {
+            let role = model.role(r);
+            nodes.extend(role.members.iter().map(|&c| Node::Component(c)));
+            for &s in &role.shard_roles {
+                nodes.insert(Node::Role(s));
+                nodes.extend(model.role(s).members.iter().map(|&c| Node::Component(c)));
+            }
+        }
+        Erase(nodes)
+    }
+}
+
+impl Renaming for Erase {
+    fn basic(&self, b: Basic) -> Option<Basic> {
+        let n = match b {
+            Basic::Component(c) => Node::Component(c),
+            Basic::Role(r) => Node::Role(r),
+            _ => return Some(b),
+        };
+        (!self.0.contains(&n)).then_some(b)
+    }
+    fn node(&self, n: Node) -> Option<Node> {
+        (!self.0.contains(&n)).then_some(n)
+    }
+    fn role(&self, r: RoleId) -> Option<RoleId> {
+        (!self.0.contains(&Node::Role(r))).then_some(r)
+    }
+}
+
 /// The orbits of `classes`, in class order. `circuits(i)` gives class `i`'s circuits: the one
 /// its figures read, and under `--basis sla` the one on the estimate basis.
 pub fn orbits<'c>(
@@ -75,13 +122,21 @@ pub fn orbits<'c>(
     circuits: impl Fn(usize) -> Vec<&'c Circuit>,
 ) -> Vec<Orbit> {
     let mut forms = Forms::default();
+    let erase = Erase::of(model);
     let mut orbits: Vec<Orbit> = Vec::new();
     // Each representative's circuits read without a renaming, kept for every comparison.
     let mut reps: Vec<Vec<Shape>> = Vec::new();
+    // The orbits by the circuits' shapes with every name a swap can rename erased: a class is
+    // compared only with the orbits of its own shape, as twins have the same.
+    let mut by_erased: HashMap<Vec<Vec<(Option<Node>, u32)>>, Vec<usize>> = HashMap::new();
     for (i, class) in classes.iter().enumerate() {
         let mine = circuits(i);
+        let erased: Vec<Vec<(Option<Node>, u32)>> =
+            mine.iter().map(|c| key(forms.shape(c, &erase))).collect();
+        let near = by_erased.entry(erased).or_default();
         let mut joined = false;
-        for (orbit, rep) in orbits.iter_mut().zip(&reps) {
+        for &o in near.iter() {
+            let (orbit, rep) = (&mut orbits[o], &reps[o]);
             let Some(swap) = swap(model, &classes[orbit.rep], class) else {
                 continue;
             };
@@ -97,6 +152,7 @@ pub fn orbits<'c>(
             }
         }
         if !joined {
+            near.push(orbits.len());
             reps.push(
                 mine.iter()
                     .map(|c| forms.shape(c, &Swap::default()))
@@ -195,7 +251,7 @@ fn alike_roles(a: &Role, b: &Role) -> bool {
 /// order of what `And` and `AtLeast` read.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Form {
-    Event(Basic),
+    Event(Option<Basic>),
     And(Vec<(u32, bool)>),
     AtLeast {
         k: u32,
@@ -203,7 +259,7 @@ enum Form {
         of: Vec<u32>,
     },
     Failover {
-        role: RoleId,
+        role: Option<RoleId>,
         k: u32,
         spare: u32,
         members: Vec<u32>,
@@ -212,8 +268,24 @@ enum Form {
     },
 }
 
-/// A circuit as the form of each root, by node.
-type Shape = HashMap<Node, u32>;
+/// A circuit as the form of each root, by node; the roots of erased nodes as `None`, with
+/// their forms in order.
+#[derive(PartialEq)]
+struct Shape {
+    named: HashMap<Node, u32>,
+    erased: Vec<u32>,
+}
+
+/// A shape as a key: its named roots in an order of their own, and the erased ones.
+fn key(s: Shape) -> Vec<(Option<Node>, u32)> {
+    let mut named: Vec<(Node, u32)> = s.named.into_iter().collect();
+    named.sort_by_key(|&(n, id)| (format!("{n:?}"), id));
+    named
+        .into_iter()
+        .map(|(n, id)| (Some(n), id))
+        .chain(s.erased.into_iter().map(|id| (None, id)))
+        .collect()
+}
 
 /// The forms seen so far, numbered: two circuits read with one table compare by number.
 #[derive(Default)]
@@ -228,9 +300,12 @@ impl Forms {
     }
 
     /// The form of every root of `c` read through `swap`, by renamed node.
-    fn shape(&mut self, c: &Circuit, swap: &Swap) -> Shape {
+    fn shape(&mut self, c: &Circuit, swap: &impl Renaming) -> Shape {
         let mut memo: HashMap<u32, u32> = HashMap::new();
-        let mut out: Shape = HashMap::new();
+        let mut out = Shape {
+            named: HashMap::new(),
+            erased: Vec::new(),
+        };
         for (&node, &root) in c.roots() {
             // Post-order without recursion: a chain of requires can be thousands deep.
             let mut todo = vec![(root, false)];
@@ -286,8 +361,14 @@ impl Forms {
                 let id = self.id(form);
                 memo.insert(g.0, id);
             }
-            out.insert(swap.node(node), memo[&root.0]);
+            match swap.node(node) {
+                Some(n) => {
+                    out.named.insert(n, memo[&root.0]);
+                }
+                None => out.erased.push(memo[&root.0]),
+            }
         }
+        out.erased.sort_unstable();
         out
     }
 }
