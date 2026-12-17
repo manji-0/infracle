@@ -177,6 +177,13 @@ fn a_share_weighs_each_cell_by_its_users() {
         &infracle(&["impact", &path]).stdout,
         "Small  I(e)  25.00000%",
     );
+    // Downtime costs per request: 0.325% of 730 h at 1,000 an hour.
+    let (_dir, path) =
+        fixture(&SIZED.replace(r#"label: "users""#, r#"label: "users", downtimeCost: 1000"#));
+    has(
+        &infracle(&["cost", &path]).stdout,
+        "downtime S:     2372.50 per month  (unavailability 0.32500%",
+    );
     // Equal shares, as before P40.
     let out = verify(&SIZED.replace("share(Cells, 3)", "Cells"));
     has(&out, "availability (exact):    99.45000%");
@@ -231,6 +238,10 @@ fn a_share_needs_a_shards_role_and_a_weight_above_zero() {
             "error[InvalidClause]: `share` takes a name and a weight greater than 0, as in `share(Name, 2)`",
         );
     }
+    // No number in the language is negative: a syntax error, before any clause is read.
+    let run = check(&SIZED.replace("share(Cells, 3)", "share(Cells, -1)"));
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    has(&run.stdout, "error[Syntax]: unexpected character `-`");
     let run = check(&SIZED.replace(r#"mode: "shards""#, "needs: 1"));
     assert_eq!(run.code, 1, "{}", run.stdout);
     has(

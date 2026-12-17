@@ -561,8 +561,9 @@ fn cluster_mode_is_a_shards_role_of_failover_shards_by_node_group() {
     assert!(g
         .decl("ElasticacheReplicationGroupMainShard0002Node2")
         .contains("in: ApNortheast1a"));
-    // AWS's even split leaves one slot over: no note.
-    assert!(!g.text.contains("unequal slots"), "{}", g.text);
+    // AWS's even split leaves one slot over: no share and no note.
+    assert!(!g.text.contains("share("), "{}", g.text);
+    assert!(!g.text.contains("count of slots"), "{}", g.text);
     assert!(g.text.contains(
         "such as `override ElasticacheReplicationGroupMainShard0001 { switchover: 30s }`, `override ElasticacheReplicationGroupMainShard0002"
     ));
