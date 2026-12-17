@@ -11,7 +11,6 @@ NatAToApp1C
 {ApNortheast1}
 {ApNortheast1a}
 {Ec2TransitGatewayHub}
-{InstanceAppApp1A}
 {InternetGatewayEgress}
 {NatGatewayEgressA}
 ## verdicts
