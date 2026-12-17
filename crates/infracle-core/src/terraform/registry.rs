@@ -7,7 +7,9 @@ use super::cloudflare;
 use super::datastores;
 use super::gcp;
 use super::hybrid;
-use super::skeleton::{Field, Fulfil, Identity, Place, Preset, RouteEntry, RouteKey, Target, Ty};
+use super::skeleton::{
+    Field, Fulfil, Identity, Place, Preset, RouteEntry, RouteKey, Target, Ty, Wrap,
+};
 use super::state::{Attrs, Resource};
 use std::collections::BTreeSet;
 
@@ -616,7 +618,7 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         }
         fields.push(Field::Fulfils(vec![Fulfil {
             role: Identity::Resource(role.clone()),
-            primary: primary_member,
+            wrap: Wrap::primary_if(primary_member),
         }]));
         p.declare_part(&name, suffix, r, Ty::Component, fields);
     }

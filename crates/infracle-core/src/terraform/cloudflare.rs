@@ -4,7 +4,7 @@
 //! address, or a component of its own when the state has none or more than one.
 
 use super::build::{camel, BuildError, Pass};
-use super::skeleton::{Decl, DeclName, Field, Fulfil, Identity, Origin, Preset, Target, Ty};
+use super::skeleton::{Decl, DeclName, Field, Fulfil, Identity, Origin, Preset, Target, Ty, Wrap};
 use super::state::{Attrs, Resource};
 
 const ZONE: &str = "cloudflare_zone";
@@ -105,7 +105,7 @@ impl Origins {
                             .into_iter()
                             .map(|role| Fulfil {
                                 role,
-                                primary: false,
+                                wrap: Wrap::Plain,
                             })
                             .collect(),
                     ),
@@ -140,7 +140,7 @@ pub(super) fn zone(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     fields.push(Field::Attaches(vec![Target::Internet]));
     fields.push(Field::Fulfils(vec![Fulfil {
         role: edge.clone(),
-        primary: false,
+        wrap: Wrap::Plain,
     }]));
     p.use_internet();
     p.choose_among(r, Preset::PROXIES);

@@ -19,13 +19,16 @@ use super::build::{build, BuildError};
 use super::channels::account_label;
 use super::cloudflare::normal;
 use super::gcp_security::implied_deny_label;
-use super::skeleton::{Decl, Identity, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty};
+use super::skeleton::{
+    Decl, Field, Identity, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty,
+};
 use super::state::{Address, State};
 use crate::diag::Code;
 use crate::ids::{ComponentId, FirewallId, LinkId, NetworkId, RoleId};
 use crate::model::{
     Hop, Model, RouteKey as ModelRouteKey, Sender, Senders, Source, Target as Required,
 };
+use crate::num::{fixed, Ratio};
 use infracle_syntax::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,6 +72,10 @@ struct View {
     routes: BTreeMap<RouteKey, Hops>,
     /// For a role: the zones of the members no resource backs. `None` for a role that has none.
     member_zones: Option<BTreeSet<String>>,
+    /// For a shards role, each member's weight: for the state, the slots of each shard of a
+    /// cluster-mode cache, when it gives every shard's; for the model, each member's share
+    /// (docs/shares.md, P40). `None` for any other role.
+    shares: Option<Vec<Ratio>>,
     /// For a role: the networks the members no resource backs attach to, and whether one
     /// attaches to the Internet (`None` when that is not compared). `None` for a role that has
     /// no such member.
@@ -257,6 +264,16 @@ impl View {
                     "member zones: model {}, state {}",
                     list(&found),
                     list(expected)
+                ));
+            }
+        }
+        if let (Some(expected), Some(found)) = (&state.shares, &self.shares) {
+            // A shard added or removed is a difference of `member zones`.
+            if found.len() == expected.len() && !within_a_slot(found, expected) {
+                out.push(format!(
+                    "shares: model {}, state {}",
+                    percents(found),
+                    percents(expected)
                 ));
             }
         }
@@ -475,6 +492,37 @@ fn list<T: std::fmt::Display>(items: &BTreeSet<T>) -> String {
     format!("[{}]", items.join(", "))
 }
 
+/// Whether each share of `found`, as slots of the total of `slots`, is within one slot of a
+/// count of `slots`. Shards have no names to match on, so both are compared in order of size.
+fn within_a_slot(found: &[Ratio], slots: &[Ratio]) -> bool {
+    let total: Ratio = slots.iter().sum();
+    let weight: Ratio = found.iter().sum();
+    let mut found: Vec<Ratio> = found.iter().map(|w| w * &total / &weight).collect();
+    let mut slots = slots.to_vec();
+    found.sort();
+    slots.sort();
+    let one = Ratio::from_integer(1.into());
+    found
+        .iter()
+        .zip(&slots)
+        .all(|(f, s)| num_traits::Signed::abs(&(f - s)) <= one)
+}
+
+/// Weights as shares of their total, largest first: `[50%, 25%, 25%]`.
+fn percents(weights: &[Ratio]) -> String {
+    let total: Ratio = weights.iter().sum();
+    let mut shares: Vec<Ratio> = weights.iter().map(|w| w / &total).collect();
+    shares.sort_by(|a, b| b.cmp(a));
+    let text: Vec<String> = shares
+        .iter()
+        .map(|s| {
+            let t = fixed(&(s * Ratio::from_integer(100.into())), 1);
+            format!("{}%", t.strip_suffix(".0").unwrap_or(&t))
+        })
+        .collect();
+    format!("[{}]", text.join(", "))
+}
+
 /// The members of a Cloudflare role: addresses of the state, and the addresses of origins
 /// outside it.
 fn origins(items: &BTreeSet<Origin>) -> String {
@@ -574,6 +622,21 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
                 .map(|p| p.name().to_string())
                 .collect()
         })
+    });
+    // The slots of each shard of a cluster-mode cache, when the state gives every shard's.
+    let shares = decl.address().and_then(|group| {
+        let slots: Option<Vec<Ratio>> = skeleton
+            .decls
+            .iter()
+            .filter(|d| matches!(&d.identity, Identity::Shard { group: g, .. } if g == group))
+            .map(|d| {
+                d.fields.iter().find_map(|f| match f {
+                    Field::Slots(n) => Some(Ratio::from_integer((*n).into())),
+                    _ => None,
+                })
+            })
+            .collect();
+        slots.filter(|s| !s.is_empty())
     });
     let addresses = |targets: Vec<&Target>| -> BTreeSet<Address> {
         targets
@@ -693,6 +756,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         between: addresses(decl.between()),
         routes,
         member_zones,
+        shares,
         member_attaches,
         members,
         needs: origins.and_then(|_| {
@@ -1040,6 +1104,9 @@ impl ModelView<'_> {
         View {
             member_guarded: Some(member_guarded),
             member_zones: Some(zones),
+            shares: role
+                .shards
+                .then(|| role.shard_members().into_iter().map(|(_, w)| w).collect()),
             member_attaches: Some((member_attaches, Some(member_internet))),
             members: Some(addressed),
             needs: Some(role.needs),

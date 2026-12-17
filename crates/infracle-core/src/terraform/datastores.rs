@@ -5,7 +5,7 @@
 //! any state of it; the configuration decides its type, its `mode` and its members.
 
 use super::build::{require, BuildError, Pass, Piece};
-use super::skeleton::{DeclName, Field, Fulfil, Identity, Place, Preset, Target, Ty};
+use super::skeleton::{DeclName, Field, Fulfil, Identity, Place, Preset, Target, Ty, Wrap};
 use super::state::Resource;
 use std::collections::BTreeSet;
 
@@ -63,7 +63,7 @@ fn in_zone(subnets: &[&Resource], zone: &str) -> Vec<Target> {
 fn membership(role: &Resource, primary: bool) -> Field {
     Field::Fulfils(vec![Fulfil {
         role: Identity::Resource(role.address.clone()),
-        primary,
+        wrap: Wrap::primary_if(primary),
     }])
 }
 
@@ -437,6 +437,7 @@ fn cluster_mode(r: &Resource, p: &mut Pass<'_>, count: usize) -> Result<(), Buil
         .map(|s| s.slots.and_then(slot_count))
         .collect();
     // AWS spreads 16,384 slots as evenly as they go: three shards hold 5,462, 5,461 and 5,461.
+    // An uneven split weighs each shard by its slots (docs/shares.md, P40).
     let counts: Vec<u32> = slots.iter().flatten().copied().collect();
     let uneven = counts.len() == slots.len()
         && counts
@@ -445,21 +446,15 @@ fn cluster_mode(r: &Resource, p: &mut Pass<'_>, count: usize) -> Result<(), Buil
             .zip(counts.iter().min())
             .is_some_and(|(hi, lo)| hi - lo > 1);
     if uneven {
-        let ranges: Vec<String> = shards
-            .iter()
-            .map(|s| format!("{} {}", s.id, s.slots.unwrap_or_default()))
-            .collect();
         p.note(format!(
-            "{}: the shards hold unequal slots ({}), but each is read as an equal share of the \
-             users; a share of the slots is a share of the requests only when keys and traffic \
-             are spread evenly",
-            r.address,
-            ranges.join(", ")
+            "{}: each shard's share is its count of slots; a share of the slots is a share of \
+             the requests only when keys and traffic are spread evenly",
+            r.address
         ));
     }
     let subnets = subnets_of(p, CACHE_SUBNET_GROUP, r, r.attrs.text("subnet_group_name"));
     let mut failover: Vec<DeclName> = Vec::new();
-    for shard in &shards {
+    for (shard, count) in shards.iter().zip(&slots) {
         let pair = shard.zones.len() >= 2;
         let mut fields = if pair {
             vec![
@@ -470,7 +465,14 @@ fn cluster_mode(r: &Resource, p: &mut Pass<'_>, count: usize) -> Result<(), Buil
         } else {
             vec![Field::Needs(1), Field::Replication("none")]
         };
-        fields.push(membership(r, false));
+        fields.push(Field::Fulfils(vec![Fulfil {
+            role: Identity::Resource(r.address.clone()),
+            wrap: match count {
+                Some(n) if uneven => Wrap::Share(*n),
+                _ => Wrap::Plain,
+            },
+        }]));
+        fields.extend(count.map(Field::Slots));
         let name = p.declare_shard(&role, &shard.id, r, fields);
         for (n, zone) in shard.zones.iter().enumerate() {
             let mut fields = vec![Field::Type("cache")];
@@ -498,7 +500,7 @@ fn cluster_mode(r: &Resource, p: &mut Pass<'_>, count: usize) -> Result<(), Buil
                     group: r.address.clone(),
                     shard: shard.id.clone(),
                 },
-                primary: pair && n == 0,
+                wrap: Wrap::primary_if(pair && n == 0),
             }]));
             let suffix = format!("Shard{}Node{}", shard.id, n + 1);
             p.declare_part(&role, &suffix, r, Ty::Component, fields);

@@ -12,7 +12,7 @@
 //! rules share (the default route of each network, the instances of each backend service).
 
 use super::build::{path, require, BuildError, Ids, Pass};
-use super::skeleton::{Field, Fulfil, Identity, Preset, RouteEntry, RouteKey, Target, Ty};
+use super::skeleton::{Field, Fulfil, Identity, Preset, RouteEntry, RouteKey, Target, Ty, Wrap};
 use super::state::{Address, Attrs, Resource};
 use std::collections::HashMap;
 
@@ -733,7 +733,7 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
         }
         fields.push(Field::Fulfils(vec![Fulfil {
             role: Identity::Resource(r.address.clone()),
-            primary,
+            wrap: Wrap::primary_if(primary),
         }]));
         p.declare_part(&role, suffix, r, Ty::Component, fields);
     }

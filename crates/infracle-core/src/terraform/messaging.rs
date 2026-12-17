@@ -4,7 +4,7 @@
 //! that stands for a sender outside the state.
 
 use super::build::{Ids, Pass};
-use super::skeleton::{DeclName, Field, Fulfil, Identity, Target, Ty};
+use super::skeleton::{DeclName, Field, Fulfil, Identity, Target, Ty, Wrap};
 use super::state::Address;
 use std::collections::{BTreeSet, HashMap};
 
@@ -78,7 +78,7 @@ pub(super) fn readers_fulfils<'a: 'c, 'c>(
         for reader in readers {
             fulfils.entry(*reader).or_default().push(Fulfil {
                 role: Identity::Readers(channel.clone()),
-                primary: false,
+                wrap: Wrap::Plain,
             });
         }
     }

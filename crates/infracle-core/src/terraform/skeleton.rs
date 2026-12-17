@@ -387,7 +387,7 @@ pub struct RouteEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fulfil {
     pub role: Identity,
-    pub primary: bool,
+    pub wrap: Wrap,
 }
 
 impl Fulfil {
@@ -395,7 +395,27 @@ impl Fulfil {
     pub fn of(role: &Address) -> Self {
         Fulfil {
             role: Identity::Resource(role.clone()),
-            primary: false,
+            wrap: Wrap::Plain,
+        }
+    }
+}
+
+/// The word around a role in `fulfils`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrap {
+    Plain,
+    Primary,
+    /// `share(R, slots)`: a shard of a cluster-mode cache that holds `slots` hash slots
+    /// (docs/shares.md, P40).
+    Share(u32),
+}
+
+impl Wrap {
+    pub fn primary_if(primary: bool) -> Wrap {
+        if primary {
+            Wrap::Primary
+        } else {
+            Wrap::Plain
         }
     }
 }
@@ -430,6 +450,9 @@ pub enum Field {
     Mode(&'static str),
     /// `quorum: "majority"` on a shards role.
     Quorum(&'static str),
+    /// The hash slots a shard of a cluster-mode cache holds. Not written (an uneven split writes
+    /// `share`); `drift` compares each shard's share with them.
+    Slots(u32),
     /// The `scope` of a component that sits in no domain on purpose.
     Scope(&'static str),
     /// The resources whose declarations fulfil the role. Not written (each member writes its

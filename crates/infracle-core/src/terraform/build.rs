@@ -11,7 +11,7 @@ use super::registry::{self, Disposition};
 use super::security;
 use super::skeleton::{
     Decl, DeclName, Field, Fulfil, Identity, Kind, NotModeled, Place, Preset, RouteEntry, RouteKey,
-    Skeleton, Ty,
+    Skeleton, Ty, Wrap,
 };
 use super::state::{Address, Resource, State};
 use infracle_syntax::escape;
@@ -635,7 +635,7 @@ impl<'a> Pass<'a> {
         };
         let fulfil = Fulfil {
             role,
-            primary: false,
+            wrap: Wrap::Plain,
         };
         match decl.fields.iter_mut().find_map(|f| match f {
             Field::Fulfils(roles) => Some(roles),
@@ -714,7 +714,7 @@ impl<'a> Pass<'a> {
             decl.fields.insert(at, Field::Requires(requires));
             let entry = Fulfil {
                 role: Identity::Entry(address.clone()),
-                primary: false,
+                wrap: Wrap::Plain,
             };
             match decl.fields.iter_mut().find_map(|f| match f {
                 Field::Fulfils(roles) => Some(roles),

@@ -682,17 +682,82 @@ fn cluster_mode_reads_full_coverage_from_its_parameter_group() {
     ));
 }
 
-#[test]
-fn cluster_mode_notes_unequal_slots() {
-    let mut s = state(AWS);
-    cluster_mode(&mut s);
-    let groups = &mut values(&mut s, CACHE)["node_group_configuration"];
+/// Shard 0001 down to 1,000 slots and 0002 up to 9,923; 0003 keeps 5,461.
+fn uneven_slots(s: &mut Value) {
+    let groups = &mut values(s, CACHE)["node_group_configuration"];
     groups[1]["slots"] = json!("0-999");
     groups[0]["slots"] = json!("1000-10922");
-    let g = Generated::new(AWS_SAMPLE, &s);
+}
+
+/// Uneven slots weigh each shard by its slots (docs/shares.md, P40), with a note that a share of
+/// the slots is a share of the requests only when traffic is spread evenly.
+#[test]
+fn cluster_mode_weighs_unequal_slots_by_share() {
+    let mut s = state(AWS);
+    cluster_mode(&mut s);
+    uneven_slots(&mut s);
+    let g = cluster_generated(&s);
+    assert!(g
+        .decl("ElasticacheReplicationGroupMainShard0001")
+        .contains("fulfils: [share(ElasticacheReplicationGroupMain, 1000)]"));
+    assert!(g
+        .decl("ElasticacheReplicationGroupMainShard0002")
+        .contains("fulfils: [share(ElasticacheReplicationGroupMain, 9923)]"));
     assert!(g.text.contains(
-        "the shards hold unequal slots (0001 0-999, 0002 1000-10922, 0003 10923-16383), but each is read as an equal share"
+        "each shard's share is its count of slots; a share of the slots is a share of the requests only when keys and traffic are spread evenly"
     ));
+    let run = infracle(&["drift", &g.intent(), &g.state()]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    // A thousand slots moved from 0003 to 0002 are a difference; one slot is not.
+    let groups = &mut values(&mut s, CACHE)["node_group_configuration"];
+    groups[0]["slots"] = json!("1000-10923");
+    groups[2]["slots"] = json!("10924-16383");
+    std::fs::write(g.state(), serde_json::to_string_pretty(&s).unwrap()).unwrap();
+    let run = infracle(&["drift", &g.intent(), &g.state()]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let groups = &mut values(&mut s, CACHE)["node_group_configuration"];
+    groups[0]["slots"] = json!("1000-11922");
+    groups[2]["slots"] = json!("11923-16383");
+    std::fs::write(g.state(), serde_json::to_string_pretty(&s).unwrap()).unwrap();
+    let run = infracle(&["drift", &g.intent(), &g.state()]);
+    assert!(
+        run.stdout
+            .contains("shares: model [60.6%, 33.3%, 6.1%], state [66.7%, 27.2%, 6.1%]"),
+        "{}",
+        run.stdout
+    );
+}
+
+/// The import of even slots writes no `share`; a reshard that makes them uneven is a difference.
+#[test]
+fn drift_reports_slots_made_uneven() {
+    let run = cluster_drift(uneven_slots);
+    assert_eq!(
+        findings(&run),
+        vec!["error[DriftMismatch]: `ElasticacheReplicationGroupMain` differs from the state's `aws_elasticache_replication_group.main`: shares: model [33.3%, 33.3%, 33.3%], state [60.6%, 33.3%, 6.1%]"],
+        "{}",
+        run.stdout
+    );
+}
+
+/// A `share` written by hand on a group whose slots are even is a difference too.
+#[test]
+fn drift_reports_a_share_the_even_slots_do_not_have() {
+    let mut s = state(AWS);
+    cluster_mode(&mut s);
+    let g = cluster_generated(&s);
+    let intent = std::fs::read_to_string(g.intent()).unwrap().replace(
+        "override ElasticacheReplicationGroupMainShard0001 { switchover: 30s }",
+        "override ElasticacheReplicationGroupMainShard0001 { switchover: 30s, fulfils: share(ElasticacheReplicationGroupMain, 2) }",
+    );
+    std::fs::write(g.intent(), intent).unwrap();
+    let run = infracle(&["drift", &g.intent(), &g.state()]);
+    assert!(
+        run.stdout
+            .contains("shares: model [50%, 25%, 25%], state [33.3%, 33.3%, 33.3%]"),
+        "{}",
+        run.stdout
+    );
 }
 
 #[test]

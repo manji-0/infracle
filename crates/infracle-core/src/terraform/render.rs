@@ -1,6 +1,6 @@
 //! A [`Skeleton`] as the text of a `.infra` file.
 
-use super::skeleton::{Decl, Field, Fulfil, Identity, Place, Skeleton, Target, MODULES};
+use super::skeleton::{Decl, Field, Fulfil, Identity, Place, Skeleton, Target, Wrap, MODULES};
 use super::state::Address;
 use infracle_syntax::escape;
 use std::collections::BTreeMap;
@@ -233,7 +233,7 @@ fn field(field: &Field, names: &Names) -> Option<String> {
                 .join(", ")
         ),
         Field::Compromisable(b) => format!("compromisable: {b}"),
-        Field::Members(_) | Field::Origins(_) => return None,
+        Field::Members(_) | Field::Origins(_) | Field::Slots(_) => return None,
     };
     Some(text)
 }
@@ -248,10 +248,10 @@ fn targets_text(targets: &[Target], names: &Names) -> String {
 
 fn fulfil(f: &Fulfil, names: &Names) -> String {
     let role = names.of_identity(f.role.clone());
-    if f.primary {
-        format!("primary({role})")
-    } else {
-        role.to_string()
+    match f.wrap {
+        Wrap::Plain => role.to_string(),
+        Wrap::Primary => format!("primary({role})"),
+        Wrap::Share(w) => format!("share({role}, {w})"),
     }
 }
 
