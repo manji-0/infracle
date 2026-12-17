@@ -2491,6 +2491,18 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9,
                 {
                     unequal += 1;
                 }
+                // The orbits' mean is each class's own figure weighted by its share.
+                let users = twins.users.as_ref().unwrap();
+                let direct: Result<Ratio, NotDecided> = users
+                    .iter()
+                    .zip(&twins.weights)
+                    .map(|(u, w)| Ok(u.exact_all(Node::Service(s), Mode::Core)? * w))
+                    .sum();
+                assert_eq!(
+                    format!("{:?}", twins.exact(Node::Service(s), Mode::Core)),
+                    format!("{direct:?}"),
+                    "seed {seed}\n{text}"
+                );
                 let every = Analysis::new(&checked, basis, Bounds::default()).without_twins();
                 assert_eq!(every.orbits.len(), n * m, "seed {seed}");
                 assert_eq!(
