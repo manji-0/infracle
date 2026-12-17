@@ -61,6 +61,8 @@ const SubnetSpokeApp1A: Subnet = { ..., routes: { default: AttSpokeApp1A } }
 4. **`entersAt` takes a list.** Each entry is `partOf` exactly one end (`InvalidClause` otherwise). A packet crossing toward an end lands in the entries under that end; several entries are alternatives, as several hops are. The entry under the VPC end is the attachment's subnet, so the subnet's route table applies next (the egress VPC's NAT route).
 5. **Zone affinity by copies.** Every table and every attachment is written once per zone the attachment has a subnet in. The copy for zone `z` lands in the attachment's subnet in `z` and in the table copy for `z`; a table copy for `z` names the destination attachment's copy for `z`, or all its copies when it has no subnet in `z` (AWS's "random Availability Zone": any one of them, read as alternatives). A subnet routes to its own VPC's attachment copy for its zone, and no route is written from a zone with no attachment subnet (today's source-zone rule). The copies add declarations, not events.
 
+6. **`drop` as a route value.** `routes: { VpcSpokeApp2: drop }`: a packet for that destination is dropped and falls to no broader key. It is a route with no path, so a flow whose every path ends there is `Unreachable`. `drop` is a reserved word (a declaration named `drop` is `InvalidClause`, as `default` is for networks), cannot be mixed with hops in one route, and `[]` stays an error. Hand-written models can use it too, for a subnet route to a blackhole.
+
 The plain default-table case (today's three conditions) keeps the component output byte for byte.
 
 ### Which routes a table gets
@@ -71,7 +73,8 @@ Keys are networks, so a table is read per destination network. For each network 
 
 - `0.0.0.0/0` becomes `default`.
 - An entry whose CIDR equals a network's `cidr_block` becomes that key. An entry wider than a network (`10.0.0.0/8` over spoke VPCs) becomes a key for each network it is the longest prefix for. This replaces "exact CIDR or note" for TGW routes.
-- **Soundness:** if a network's longest-prefix entry cannot be written (a blackhole, an attachment the import does not model such as a VPN or peering attachment, or an entry that covers only part of the network), the network gets no key, and every broader key that would cover it (an ancestor's key, or `default`) is dropped too, each with a `// note:`. Otherwise the deepest-key rule would send the packet where AWS drops or diverts it.
+- A blackhole entry becomes `drop` for each network it is the longest prefix for (item 6).
+- **Soundness:** if a network's longest-prefix entry cannot be written (an attachment the import does not model, such as a VPN or peering attachment, or an entry that covers only part of the network), the network gets `drop` and a `// note:`. Leaving it out would let a broader key (an ancestor's, or `default`) send the packet where AWS does not; `drop` errs on the pessimistic side.
 
 The subnet side uses the same longest-prefix reading for routes whose target is a TGW: `0.0.0.0/0 → tgw` becomes `default: <attachment copy>`.
 
@@ -95,6 +98,8 @@ The user took the recommended option of each (2026-12-17).
 **Decision 3: zone affinity.** Recommended: copies per zone (item 5). It closes the optimistic verdict of findings gap 1 at the cost of more declarations (hub-spoke: 2 table copies and 6 attachment copies). The other option is one table and one attachment each, landing in all attachment subnets, with a `// note:` on the gateway that the path may leave its zone.
 
 **Decision 4: scope.** Recommended: VPC attachments only. VPN and Direct Connect attachments on a TGW (findings E9, E13), peering attachments, and Connect attachments stay in notes; the soundness rule keeps their routes from being shadowed by a broader key. Appliance mode (`appliance_mode_support = "enable"`, where AWS pins a flow to one zone for its life) reads as no affinity: those attachments get one copy that lands in all their subnets.
+
+**Decision 5: blackhole routes.** Raised while writing the checks: the common isolation table (`10.0.0.0/8` blackhole next to `0.0.0.0/0 → egress`) cannot be written, and dropping `default` with it loses the egress. Recommended and taken: the route value `drop` (item 6). The other options were reading `[]` as a blackhole (indistinguishable from a forgotten hop) or leaving such tables to notes.
 
 ## Checks
 
