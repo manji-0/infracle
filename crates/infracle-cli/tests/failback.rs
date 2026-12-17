@@ -165,9 +165,9 @@ fn a_role_short_of_spares_keeps_the_slots_no_spare_takes() {
 }
 
 #[test]
-fn past_70_serving_sets_the_term_is_not_decided() {
-    // 4 of 9 members is 126 sets. With failback only the declared set serves, so it is read.
-    let members = [(1000, false); 9];
+fn past_256_serving_sets_the_term_is_not_decided() {
+    // 4 of 11 members is 330 sets. With failback only the declared set serves, so it is read.
+    let members = [(1000, false); 11];
     let term = |text: &str| {
         let (_dir, path) = fixture(text);
         let run = infracle(&["avail", &path]);
@@ -181,7 +181,7 @@ fn past_70_serving_sets_the_term_is_not_decided() {
     };
     assert_eq!(
         term(&slots(100000, &members, 4, "")),
-        "switchover term:         not decided (ServingSetsPastCap: role Db can serve from 126 sets of members, over 70)"
+        "switchover term:         not decided (ServingSetsPastCap: role Db can serve from 330 sets of members, over 256)"
     );
     assert_eq!(
         term(&slots(100000, &members, 4, ", failback: 60s")),

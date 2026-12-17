@@ -89,10 +89,10 @@ pub enum NotDecided {
 /// The most classes of users a mean over users enumerates.
 pub const MAX_USERS: usize = 4096;
 
-/// The most serving sets the switchover term of a role without `failback` walks: `needs: 4` of
-/// 8 members is 70. Its exact chain takes seconds there and grows as the cube of the sets, with
-/// numbers as long as its determinant (docs/failback.md).
-pub const MAX_SERVING_SETS: usize = 70;
+/// The most serving sets the switchover term of a role without `failback` walks: `needs: 5` of
+/// 10 members is 252. Its exact chain grows as the cube of the sets, with numbers as long as its
+/// determinant: seconds at 70 sets, minutes at 252 (docs/failback.md).
+pub const MAX_SERVING_SETS: usize = 256;
 
 /// A basic event that a contract (`sla`) on other nodes hides from the service's circuit.
 #[derive(Clone, Debug, PartialEq, Eq)]
