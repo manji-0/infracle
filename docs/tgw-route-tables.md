@@ -4,7 +4,7 @@
 <!-- constrained-by ./terraform.md#t2-hybrid-connections-and-vpc-to-vpc -->
 <!-- constrained-by ./network.md#how-routes-are-chosen -->
 
-Status: design. The user took every recommended Decision (2026-12-17).
+Status: implemented (2026-12-17). The user took every recommended Decision. What the implementation changed is in [Implemented](#implemented).
 
 ## The problem
 
@@ -114,3 +114,22 @@ Written before the implementation, independent of it:
 - **Soundness:** a blackhole of one spoke's CIDR next to `0.0.0.0/0` must leave that spoke unreachable, never reached through `default`.
 - The expected `paths`, cut sets and verdicts are in [`prototype/terraform/patterns/p41-checks/`](../prototype/terraform/patterns/p41-checks/run.sh) (`*.expected`, run with `run.sh`). On today's binary every flow there is `Unreachable`.
 - **Unchanged:** every existing state imports byte for byte, `samples/terraform-hybrid` included; `import --check` on the new outputs is clean.
+
+## Implemented
+
+<!-- derived-from #design -->
+
+The language, the import and `drift` follow the design above. `p41-checks/run.sh` prints exactly what `hub-spoke.expected` and `isolated.expected` state. Every other model gives the same `check`, `verify`, `avail` and `paths` as before, and every other state imports byte for byte. `import --check` and `drift` on the two new outputs are clean. Where the design left a point open, or the implementation reads it differently, it is listed here.
+
+- **Labels.** A zone copy's `label` is `<address> (<zone>)`. The default table's is `<gateway address> default route table (<zone>)`. An attachment in appliance mode keeps its address as its label. `drift` pairs copies by label.
+- **`terraform` addresses.** Every zone copy writes its resource's address. The default table writes the gateway's. The resolver accepts one address on several declarations only when each is `partOf` a network that a `Link` is also `partOf` (a gateway in the network form), or `partOf` the first declaration of the address (the default table under its gateway). Two subnets with one address are still `InvalidClause`.
+- **No `in` on copies.** Table copies and attachment links write no `in`. A table is up when its gateway is, and the gateway carries the region.
+- **Blocked gateways.** Besides an attachment with no association or with two, a gateway is blocked when an association, route or propagation names a table not in the state, when an attachment's VPC is not in the state, or when none of its subnets is. A blocked gateway keeps the component form with no route, a note on it and one per subnet route.
+- **A table no attachment is associated with** is not written, with a note: no packet is looked up in it.
+- **Unwritable entries.** An entry the import cannot write that is the longest prefix of no network a key can name gets only its note. Two routes of one prefix to different attachments, after a static route has beaten a propagated one, are unwritable too.
+- **Subnet side.** A subnet route to the gateway is written for each VPC or subnet of another attachment whose longest prefix in the subnet's table it is, and `default` for `0.0.0.0/0`. A key is left out when the VPC above it, or `default`, already goes to the gateway. A more specific subnet route that sends part of such a network elsewhere does not turn the key into `drop`: the other route keeps its own note, as today.
+- **Presets.** `TransitGatewayNetwork` and `TransitGatewayMultiAzNetwork` take Japanese labels, as every other preset does. `asOf` is the date the SLA rows were read, 2026-12-04, and `scripts/check-network-preset-sources.py` checks both.
+- **`drop` as a name.** A declaration named `drop` is `InvalidClause`, except a `Property`: properties are not built as nodes, and a property is never a route target.
+- **`drift` bounds.** The bounds line now lists `entersAt` among the compared fields.
+- **`tests/terraform.rs`.** Three tests pinned the old output of a gateway whose default table was not proven. They now check the new readings on purpose: a gateway whose attachment does not propagate, or that has a route table of its own, is written as networks; one whose attachment has no association is blocked, with a note per subnet route.
+- **Left open.** The inspection pattern of [Checks](#checks) (`aws-tgw-inspection`) was not written: its expectations were to be written before the implementation and independent of it. The language test of the N4 example with `partOf` attachments covers its path and figure.

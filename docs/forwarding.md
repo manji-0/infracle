@@ -94,6 +94,8 @@ const AttI: Link = { label: "att insp", between: [InspVpc, Tgw], entersAt: RtIns
 
 **Decision 6: the Terraform import of TGW route tables.** Recommended: not in P35. Today the import models a TGW only when the default route table is proven, and leaves a `// note:` otherwise ([terraform.md](./terraform.md#t2-hybrid-connections-and-vpc-to-vpc)). Generating `entersAt` from `aws_ec2_transit_gateway_route_table_association` is a follow-up stage once the language form is settled.
 
+P41 did that follow-up: the import now writes a TGW with route tables of its own in this form, with attachments `partOf` the gateway, `entersAt` lists and the route value `drop` ([tgw-route-tables.md](./tgw-route-tables.md#implemented)).
+
 ## Left open: a VPN or Direct Connect leaving through a NAT gateway
 
 Repro `10-edge-to-edge.infra` sends on-premises traffic over Direct Connect and out through the VPC's NAT gateway to the internet. The NAT gateway page says a NAT gateway can route traffic *to* transit gateways and virtual private gateways, and that "connections must always be initiated from within the VPC containing the NAT gateway" ([vpc-nat-gateway](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html)). No page read says whether traffic that *arrives* over a virtual private gateway may leave through it. Centralized egress through a transit gateway attachment is documented ([how-transit-gateways-work](https://docs.aws.amazon.com/vpc/latest/tgw/how-transit-gateways-work.html)). As for C10, this is not settled by analogy: P35 leaves it as it is (the path is found) and the roadmap keeps it open.

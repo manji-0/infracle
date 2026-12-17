@@ -236,8 +236,13 @@ Listing a link as a path hop because it "can probably be used" would claim redun
 | `aws_vpc_peering_connection` | `Link`, `type: "peering"`, `in` the requester's region, `between` the two VPCs | `vpc_id`, `peer_vpc_id` |
 | (a peer VPC not in the state) | `Network`, with `label` the ID of the peer VPC | `peer_vpc_id` |
 | `aws_vpc_peering_connection_accepter` | Creates nothing. The peering declaration covers it | |
-| `aws_ec2_transit_gateway` | `TransitGatewayMultiAz` or `TransitGateway`, `in` the region, `attaches` the subnets of the attachments | `default_route_table_association`, `default_route_table_propagation` |
-| `aws_ec2_transit_gateway_vpc_attachment` | Folded into the `attaches` of the Transit Gateway | `subnet_ids`, `vpc_id`, and the two attributes for the default route table |
+| `aws_ec2_transit_gateway` (component form) | `TransitGatewayMultiAz` or `TransitGateway`, `in` the region, `attaches` the subnets of the attachments | `default_route_table_association`, `default_route_table_propagation` |
+| `aws_ec2_transit_gateway_vpc_attachment` (component form) | Folded into the `attaches` of the Transit Gateway | `subnet_ids`, `vpc_id`, and the two attributes for the default route table |
+| `aws_ec2_transit_gateway` (network form) | `TransitGatewayMultiAzNetwork` or `TransitGatewayNetwork`, `in` the region ([Transit Gateway route tables](#transit-gateway-route-tables-p41)) | `default_route_table_association`, `default_route_table_propagation`, `association_default_route_table_id`, `propagation_default_route_table_id` |
+| (the default route table, network form) | One `Network` per zone, `partOf` the gateway, named `<gateway>DefaultTable<zone>`, with the gateway's address | the attributes above |
+| `aws_ec2_transit_gateway_route_table` (network form) | One `Network` per zone, `partOf` the gateway, with `routes` | `transit_gateway_id` |
+| `aws_ec2_transit_gateway_vpc_attachment` (network form) | One `Link` per zone: `type: "attachment"`, `partOf` the gateway, `between: [Vpc, Gateway]`, `entersAt: [table copy, subnet in that zone]`. One `Link` with no zone in appliance mode | `subnet_ids`, `vpc_id`, `appliance_mode_support`, the two default-table flags |
+| `aws_ec2_transit_gateway_route`, `aws_ec2_transit_gateway_route_table_association`, `aws_ec2_transit_gateway_route_table_propagation` | Folded into the tables' `routes` and the attachments' `entersAt` | `destination_cidr_block`, `blackhole`, `transit_gateway_attachment_id`, `transit_gateway_route_table_id` |
 | `aws_vpn_gateway_route_propagation`, `propagating_vgws` of a route table | Creates nothing. Left in a `// note:` | |
 
 ### Language additions
@@ -276,7 +281,8 @@ The key is chosen only from the networks on the side the target can deliver to. 
 | VPN gateway | The destination CIDR network. One is made per pair of far-side network and CIDR. The name has the form `Cidr192_168_0_0_16`, and a clash gets a number (from 2). It is made even for a route with no provable hop, so the user can add a BGP link to that key |
 | Peering (peer VPC is in the state) | The peer VPC or one of its subnets whose `cidr_block` equals the destination exactly. If there is not exactly one, the route stays in a `// note:` and is not modeled. A destination that points at only part of a VPC is not modeled either |
 | Peering (peer VPC is not in the state) | The network of the peer VPC. Peering delivers only inside the peer VPC, so any destination is in the peer VPC |
-| Transit Gateway | Among the other VPCs and subnets attached to the same Transit Gateway, the one whose `cidr_block` equals the destination exactly. If there is not exactly one, the route stays in a `// note:` and is not modeled |
+| Transit Gateway (component form) | Among the other VPCs and subnets attached to the same Transit Gateway, the one whose `cidr_block` equals the destination exactly. If there is not exactly one, the route stays in a `// note:` and is not modeled |
+| Transit Gateway (network form) | `default` for `0.0.0.0/0`, and each VPC or subnet of another attachment that the route is the longest prefix for in the subnet's table ([Transit Gateway route tables](#transit-gateway-route-tables-p41)) |
 
 **When the same key appears twice:** If a peering whose peer VPC is not in the state has two destinations, both become the key of the peer VPC. If the hops are the same, they merge into one. If the hops differ, the generator cannot decide which is right, so it models neither and leaves a `// note:`.
 
@@ -287,16 +293,35 @@ The key is chosen only from the networks on the side the target can deliver to. 
 | VPN gateway | All VPN connections whose static routes contain exactly that CIDR | `routes` |
 | VPN gateway (not settled by static routes) | If the gateway's connections are one BGP connection only, that one | No other exit exists. Advertising is an assumption, so a `// note:` says so |
 | Peering | That peering | ID |
-| Transit Gateway | The Transit Gateway, only when all the conditions below hold | Default route table |
+| Transit Gateway (component form) | The Transit Gateway, only when all the conditions below hold | Default route table |
+| Transit Gateway (network form) | The subnet's VPC's attachment copy for the subnet's zone | Association |
 
 - **A BGP connection is not written as a path hop** (except the single-connection case above), because the state does not say which destinations it advertises. The link declaration is still written, so the user can add it to a route table. A `// note:` prompts for this.
 - **Propagated routes are not modeled.** The destinations of routes from `propagating_vgws` or `aws_vpn_gateway_route_propagation` are not in the state. A `// note:` remains for each subnet.
-- **Transit Gateway conditions:** (1) The default association and propagation of the Transit Gateway are `enable`. (2) Every attachment has association and propagation to the default route table set to `true`. A missing value counts as unproven. (3) The state has no Transit Gateway route table, route, association, or propagation resource. Then the default route table makes all attachments reach each other. If any condition fails, the state cannot prove which attachment reaches where, so the route is not modeled and a `// note:` remains.
+- **Transit Gateway conditions:** (1) The default association and propagation of the Transit Gateway are `enable`. (2) Every attachment of the gateway has association and propagation to the default route table set to `true`. A missing value counts as unproven. (3) The state has no route table, route, association, or propagation resource of this gateway. Then the default route table makes all attachments reach each other, and the gateway is one component (the component form). Each gateway is decided on its own resources. If any condition fails, the gateway is written in the network form ([Transit Gateway route tables](#transit-gateway-route-tables-p41)).
 - **Source zone of a Transit Gateway:** If no subnet of an attachment in the same VPC is in the subnet's zone, the Transit Gateway is unreachable from that subnet. The route is not modeled and a `// note:` remains.
+
+### Transit Gateway route tables (P41)
+
+<!-- constrained-by ./tgw-route-tables.md#design -->
+
+A gateway that fails a condition above is written as networks: the gateway a `Network`, each route table a `Network` `partOf` it per zone, each VPC attachment a `Link` `partOf` it per zone. The design and its reasons are in [tgw-route-tables.md](./tgw-route-tables.md#design).
+
+- **Association and propagation** come from the association and propagation resources, and from the default-table flags (gateway `enable` and attachment `true`).
+- **A table's entries** are its static routes and the VPC CIDRs of the attachments that propagate to it. For each network a key can name (the attached VPCs and their subnets, and the destination CIDR networks of VPN gateways), the longest prefix decides. A static route beats a propagated one of the same CIDR. `0.0.0.0/0` becomes `default`. A blackhole becomes `drop`.
+- **An entry the import cannot write** (an attachment it does not model, such as a VPN, Direct Connect, peering or Connect attachment; two routes of one prefix to different attachments; a route that covers only part of a network) makes the network `drop`, with a `// note:`. Leaving it out would let a broader key send the packet where AWS does not.
+- **A key is left out** when its decision equals the one it would inherit: its parent network's, or `default`'s.
+- **Zones:** a table is copied for each zone of the attachments associated with it. Its copy for zone z names the destination attachment's copy for z, or all its copies when that attachment has no subnet in z. An attachment copy for z lands in its table's copy for z and in its subnet in z.
+- **Appliance mode** (`appliance_mode_support = "enable"`): the attachment is one `Link` with no suffix that lands in every copy of its table and in all its subnets.
+- **Subnet routes to the gateway** use the same longest-prefix reading over the subnet's IPv4 routes, its VPC's local route included. The hop is the subnet's VPC's attachment copy for the subnet's zone. A subnet in a zone with no attachment subnet gets no route, and a `// note:`.
+- **Names:** a zone copy appends the zone's last letter in upper case, as `Ec2TransitGatewayRouteTableSpokesA`. The default route table is `<gateway>DefaultTable<zone>`. Each copy writes the resource's address as `terraform` (the gateway's, for the default table) and its own `label`, `<address> (<zone>)`.
+- **Blocked:** an attachment with no association or with two, an association, route or propagation that names a table not in the state, an attachment whose VPC is not in the state or that has no subnet in the state. Then the gateway keeps the component form, no route names it, and a `// note:` on the gateway and one per subnet route say why.
+- **A table no attachment is associated with** is not written: no packet is looked up in it. A `// note:` says so.
+- **Not modeled:** VPN, Direct Connect, peering and Connect attachments of a gateway, which stay in notes as before, and IPv6 or prefix-list routes of a table.
 
 ### Choosing the type
 
-- **Transit Gateway:** `TransitGatewayMultiAz` (SLA 99.99%) if every VPC attachment has subnets in two or more zones. Otherwise `TransitGateway` (99.9%).
+- **Transit Gateway:** `TransitGatewayMultiAz` (SLA 99.99%) if every VPC attachment has subnets in two or more zones. Otherwise `TransitGateway` (99.9%). In the network form, `TransitGatewayMultiAzNetwork` and `TransitGatewayNetwork` by the same rule.
 - **Peering:** There is no built-in type, so it is `Link` with `type: "peering"`. AWS publishes no SLA for peering. A `Link` is a basic event whether or not it has numbers. So a flow through a peering is `not decided` on both bases until the user writes an `estimate` or the like. This is intended, so that no unfounded number is invented.
 - **SLA of redundant setups:** No syntax is added for the SLA (99.9% or 99.99%) of a setup that uses two or more Direct Connect lines. Generation writes one `DirectConnect` per line (the single-line SLA of 95%), and the cut sets and the exact calculation derive the redundancy from the structure. Applying a contractual number to the whole setup would hide the shared failure of two lines at the same location.
 
@@ -320,7 +345,10 @@ This adds the following to the T1 rules.
 | Customer gateway network | `partOf` |
 | Destination CIDR network | The pair `cidr` and `partOf`, matched against the destination of a state route. `cidr` alone does not decide it when the same CIDR is on two far sides |
 | VPN, dedicated line, and peering links | `in`, `between` |
-| Transit Gateway | `in`, `attaches`, and whether the type extends `TransitGatewayMultiAz` |
+| Transit Gateway (component form) | `in`, `attaches`, and whether the type extends `TransitGatewayMultiAz` |
+| Transit Gateway (network form) | `in`, and whether the type extends `TransitGatewayMultiAzNetwork`. A gateway written in the other form is `DriftKind` (a network against a component) |
+| Transit Gateway route table copy | `partOf`, `routes` (a `drop` entry is compared as such) |
+| Transit Gateway attachment copy | `partOf`, `between`, `entersAt` |
 
 - **Route keys compared:** Both the keys in the state and the keys in the model. A key matches by address, or by the pair `cidr` and `partOf`. A key whose provable hops dropped to 0 is also compared. A key only the model has is compared as a key with 0 state hops. This way a route that vanished from the state is not reported as no drift.
   - A hop with no address (a hand-written link, for example) is not among the compared values. So a key with only hand-written hops, such as `OnPrem: [Dx1, Dx2]`, is still not drift, as before.
@@ -328,6 +356,7 @@ This adds the following to the T1 rules.
 - **Route hops:** The model must contain every hop the generation rules prove. The model may add BGP connections and dedicated lines of the same VPN gateway, because the generated note prompts for them. Adding any other link is `DriftMismatch`.
 - **Location domain:** Matched by `label`, like zones.
 - **A reference to a network with no address** (a peer VPC not in the state) is not compared, as in T1.
+- **Zone copies** share their resource's address. A copy is compared with the state's copy of the same `label`, else with one of the same kind it does not differ from, else with the first of the same kind. A reference to a copy is compared by its address, so `entersAt` and `routes` name the table or attachment, not the zone.
 - `DriftUnmodeled` covers only resources for which generation creates a declaration. The resources listed under "What is not modeled" are excluded.
 
 ### T2 example
@@ -358,7 +387,7 @@ ToShared  app → shared (Transit Gateway) {ApNortheast1} {ApNortheast1a} {Ec2Tr
 - The Transit Gateway type is `TransitGateway`, because the attachment of the shared VPC is in one zone only.
 - `vgw2` shares Tokyo's customer gateway with `vgw`, so it gets no declaration, and the far side is `VpnGatewayVgw`. The flow from the second VPC is `SubnetApp2 -> VpnConnectionApp2 -> CustomerGatewayTokyo -> local(VpnGatewayVgw) -> Cidr192_168_0_0_16`. The destination is the same `Cidr192_168_0_0_16` as the flow from `app`.
 - Both destinations of `partner` have the hop `VpcPeeringConnectionPartner`, so they merge into the one key `PeerVpcVpc0partner`. `10.1.5.0/24` is not modeled and stays in a `// note:`.
-- I checked the negative side of the Transit Gateway by rewriting the state. Setting the attachment's propagation to `false`, deleting the association attribute, or adding a Transit Gateway route table resource each removes every route that has the Transit Gateway as a hop, and one `// note:` appears.
+- I checked the negative side of the Transit Gateway by rewriting the state. Setting the attachment's propagation to `false`, deleting the association attribute, or adding a Transit Gateway route table resource each removes every route that has the Transit Gateway as a hop, and one `// note:` appears. Since P41, setting the propagation to `false` or adding a route table resource writes the gateway in the network form instead ([Transit Gateway route tables](#transit-gateway-route-tables-p41)). Deleting the association attribute leaves the attachment with no association, so the gateway is blocked: no route names it, and a `// note:` on the gateway and one per subnet route appear.
 - [samples/terraform-hybrid](../samples/terraform-hybrid/) also has `ToPartner` to the partner, `SharedToApp` from `shared` to `app`, `DataToApp` from `data` to `app`, and `App2ToLedger` from `app2` of the second VPC to the ledger.
 - The `// note:` lines list the VPN `tgw` that ends at a Transit Gateway, the dedicated line `os1` with no VIF, the BGP `backup` and `ty2`, and the route table of `app["c"]`, which receives propagation from the VPN gateway.
 

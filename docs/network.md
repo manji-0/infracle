@@ -32,7 +32,7 @@ Three built-in types are added. Like `Domain`, each is a root type and can be ex
 | Type | What it is | Basic event | Clauses |
 |---|---|---|---|
 | `Network` | A segment in which packets move according to routing tables: a VPC, a subnet, the internet, an on-premises LAN, a Transit Gateway routing table | Only if at least one availability number (`sla`, `estimate`, `mtbf`, `mttr`) is written | `label`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `partOf`, `routes` |
-| `Link` | A line that connects two networks: a dedicated line, a VPN tunnel, peering, a Transit Gateway attachment | Yes | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between`, `entersAt` |
+| `Link` | A line that connects two networks: a dedicated line, a VPN tunnel, peering, a Transit Gateway attachment | Yes, unless it is `partOf` a network | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in`, `between`, `entersAt`, `partOf` |
 | `Flow` | A connection from endpoint to endpoint. A pipe | No | `label`, `description`, `from`, `to` |
 
 The relation clause `attaches` is added to `Component`, and `Flow` can appear in the `requires` of `Component`, `Role`, and `Service`.
@@ -41,14 +41,15 @@ The relation clause `attaches` is added to `Component`, and `Flow` can appear in
 |---|---|---|---|
 | `in` | `Network`, `Link` | List of domains | The domains it sits in. Same as `in` on `Component` |
 | `partOf` | `Network` | One network | The parent network. A subnet's parent is the VPC. When the parent stops, the child stops. Networks that share a parent reach each other by the local route |
+| `partOf` | `Link` | One network, one of its ends | The link is no basic event and fails exactly when that network fails: a Transit Gateway attachment is part of its gateway ([tgw-route-tables.md](./tgw-route-tables.md#shape)). It takes no numbers |
 | `routes` | `Network` | Routing table of the form `{ destination: hop, ... }` | [How routes are chosen](#how-routes-are-chosen) |
 | `between` | `Link` | List of exactly two networks | The two ends of the line. It has no direction |
-| `entersAt` | `Link` | One network, part of one end | Where a packet crossing toward that end lands: the route table of a Transit Gateway the attachment is associated with ([forwarding.md](./forwarding.md#n4-a-route-table-chosen-by-the-attachment)) |
+| `entersAt` | `Link` | One network or a list, each part of one end | Where a packet crossing toward that end lands: the route table of a Transit Gateway the attachment is associated with ([forwarding.md](./forwarding.md#n4-a-route-table-chosen-by-the-attachment)), or the attachment's subnet in the VPC. Several entries under one end are alternatives |
 | `attaches` | `Component` | List of networks | The component's interfaces. It sends and receives on those networks |
 | `from`, `to` | `Flow` | One component or network | The start and end of the flow. Traffic starts at the start, and the return traffic is assumed to take the same path |
 | `requires` | `Component`, `Role`, `Service` | List of roles or flows | Flows can also be written. `soft(...)` can wrap them |
 
-A routing table is written as a TypeScript object. A key is a destination network name or `default`. A value is one hop or a list of hops. A hop is a component or a link.
+A routing table is written as a TypeScript object. A key is a destination network name or `default`. A value is one hop, a list of hops, or `drop`. A hop is a component or a link. `drop` drops the packet ([tgw-route-tables.md](./tgw-route-tables.md#shape), item 6).
 
 ```ts
 const PrivateA: Network = { label: "private (1a)", in: Az1, partOf: Vpc,
@@ -81,10 +82,10 @@ The path of a flow `from → to` starts at the `from` network. It looks up the r
 3. **Collect candidates.** For the current network `N` and the end network `D`, collect these candidates.
    - **Local route:** If some network is an ancestor of (or equal to) both `N` and `D` (following `partOf`), take the deepest one, `P`. It is a candidate. The path goes through `P` and reaches `D` directly. Subnets in the same VPC reach each other this way.
    - **Explicit route:** If a key in the `routes` of `N` is an ancestor of (or equal to) `D`, it is a candidate. The key `default` matches any destination.
-4. **Pick the deepest key.** Among candidates, pick the one whose key network is deepest in the `partOf` tree. `default` has depth 0. This is the same idea as longest-prefix-match routing. If there are no candidates, this path does not reach.
+4. **Pick the deepest key.** Among candidates, pick the one whose key network is deepest in the `partOf` tree. `default` has depth 0. This is the same idea as longest-prefix-match routing. If there are no candidates, this path does not reach. If the chosen route is `drop`, the path does not reach either: the packet is dropped here and does not fall to a broader key or to `default`. `Unreachable` then says `it is dropped at N`.
 5. **Follow the hops.** Move to the next network for each hop of the chosen route.
    - If the hop is a component, move to all of its `attaches` except the network we came from.
-   - If the hop is a link, move to its opposite end. An end of the link must be `N` or an ancestor of `N`. A dedicated line attached to a VPC can be used from that VPC's subnets. When both ends are `N` or its ancestors (a link from a subnet to its own VPC), the packet is at the end nearest `N` and moves to the other one, whichever end `between` lists first. If the link has `entersAt` and the end reached is a parent of it, the packet lands in the `entersAt` network instead.
+   - If the hop is a link, move to its opposite end. An end of the link must be `N` or an ancestor of `N`. A dedicated line attached to a VPC can be used from that VPC's subnets. When both ends are `N` or its ancestors (a link from a subnet to its own VPC), the packet is at the end nearest `N` and moves to the other one, whichever end `between` lists first. If the link has `entersAt` entries part of the end reached, the packet lands in each of them instead, as alternatives. A Transit Gateway attachment lands in its route table on the gateway's side and in its subnet on the VPC's side.
    - A packet that crossed a link with `type: "peering"` is delivered in the network it arrived in or by its local route, and takes no other hop: a peering is not transitive and has no edge to edge routing ([forwarding.md](./forwarding.md#n7-a-peering-does-not-forward)). The Terraform import writes peerings this way.
    - For a local route, move to `D`.
 6. **Never return to a network already passed.** A path is a path that visits each network at most once (a simple path).
@@ -97,7 +98,7 @@ A single path is up when all of the following are up.
 
 - Every network the path passes through, including the start and end networks. A network is up when its own basic event (if any), its `in` domains, and its `partOf` parents are all up.
 - The common ancestor `P` used by a local route.
-- Every hop on the path. A component hop is up under the existing rule for components: itself, its `in` domains, and the roles and flows it hard-depends on. A link is up when itself and its `in` domains are up.
+- Every hop on the path. A component hop is up under the existing rule for components: itself, its `in` domains, and the roles and flows it hard-depends on. A link is up when itself and its `in` domains are up. A link with `partOf` is up when that network is up.
 
 The endpoint components themselves are not included. A flow expresses the availability of the pipe, and each node expresses the availability of its endpoint. If `App1` writes `requires: [PayA]`, the availability of `App1` is its own availability AND the availability of the pipe.
 
