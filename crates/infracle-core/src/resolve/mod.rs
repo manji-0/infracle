@@ -133,6 +133,7 @@ pub fn load_reading(
         }
     }
     r.resolve_types();
+    r.find_link_parents(&consts);
     for c in &consts {
         r.build_const(c);
     }
@@ -213,7 +214,14 @@ struct Resolver {
     network_broken: bool,
     /// The declaration that wrote each `terraform` address first.
     /// Each `terraform` address, with the declaration that wrote it and where.
-    terraform_seen: HashMap<String, (String, Span)>,
+    /// Each `terraform` address written so far: the first declaration that wrote it, where,
+    /// and the network it names in `partOf`, if any.
+    terraform_seen: HashMap<String, (String, Span, Option<String>)>,
+    /// The network the declaration being built names in `partOf`, as written.
+    part_of_written: Option<String>,
+    /// The networks some `Link` names in `partOf`, as written: a Transit Gateway in the network
+    /// form, whose zone copies share a `terraform` address.
+    link_parents: HashSet<String>,
     /// The components that write `keepsSource` or `passthrough`, with the field and the span of
     /// its name: they apply to a relay only, which is known once the relations are read.
     keeps_source: Vec<(ComponentId, &'static str, Span)>,
@@ -350,6 +358,8 @@ impl Resolver {
             properties: HashSet::new(),
             network_broken: false,
             terraform_seen: HashMap::new(),
+            part_of_written: None,
+            link_parents: HashSet::new(),
             keeps_source: Vec::new(),
             deleted: Vec::new(),
             override_bases: HashMap::new(),

@@ -241,10 +241,29 @@ impl Resolver {
     /// goes on whichever of the two a later file of an `extends` chain wrote, since that file is
     /// the one to fix: a replaced declaration keeps the base's place in the order, so it can come
     /// first.
+    ///
+    /// The zone copies of one Transit Gateway attachment or route table share its address
+    /// (docs/tgw-route-tables.md): a declaration may write an address another wrote when both are
+    /// `partOf` the same network that a `Link` is also `partOf`, or when it is `partOf` the other
+    /// (a gateway's default table).
+    /// `drift` tells such declarations apart by their labels.
     pub(super) fn terraform(&mut self, c: &Fields, owner: &str) -> Option<TerraformRef> {
         let address = self.word(c, "terraform", None)?;
         let span = c.get("terraform")?.value.span;
-        if let Some((first, first_span)) = self.terraform_seen.get(&address).cloned() {
+        let part_of = self.part_of_written.clone();
+        if let Some((first, first_span, first_part_of)) = self.terraform_seen.get(&address).cloned()
+        {
+            let copies = part_of
+                .as_ref()
+                .is_some_and(|p| self.link_parents.contains(p))
+                && (part_of == first_part_of || part_of.as_deref() == Some(first.as_str()));
+            if copies {
+                return Some(TerraformRef {
+                    address,
+                    span,
+                    types: Vec::new(),
+                });
+            }
             let shown = infracle_syntax::escape(&address);
             if self.chain_depth(first_span.file) < self.chain_depth(span.file) {
                 self.err(
@@ -262,7 +281,7 @@ impl Resolver {
             return None;
         }
         self.terraform_seen
-            .insert(address.clone(), (owner.to_string(), span));
+            .insert(address.clone(), (owner.to_string(), span, part_of));
         Some(TerraformRef {
             address,
             span,

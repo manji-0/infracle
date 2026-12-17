@@ -155,6 +155,26 @@ impl Resolver {
         fields
     }
 
+    /// Notes the networks a `Link` names in `partOf` before any declaration is built: the
+    /// `terraform` address of a declaration reads them.
+    pub(super) fn find_link_parents(&mut self, consts: &[&Const]) {
+        for c in consts {
+            let is_link = self
+                .registry
+                .key(&c.ty.name)
+                .and_then(|k| self.registry.types.get(k))
+                .is_some_and(|e| e.root == Root::Link);
+            if !is_link {
+                continue;
+            }
+            for (id, v) in &c.fields {
+                if let (true, ValueKind::Name(n)) = (id.name == "partOf", &v.kind) {
+                    self.link_parents.insert(n.clone());
+                }
+            }
+        }
+    }
+
     /// Builds the node of a declaration whose type is known, or says why it cannot.
     pub(super) fn build_const(&mut self, c: &Const) {
         let name = c.id.name.clone();
@@ -202,7 +222,13 @@ impl Resolver {
             self.relocate(before, &fields, &c.ty);
             return;
         }
+        // `partOf` is read with the relations, later; the `terraform` address reads it now.
+        self.part_of_written = c.fields.iter().find_map(|(id, v)| match &v.kind {
+            ValueKind::Name(n) if id.name == "partOf" => Some(n.clone()),
+            _ => None,
+        });
         let node = self.build(entry.root, &name, label, c.id.span, &fields);
+        self.part_of_written = None;
         self.record_types(node, &key);
         self.relocate(before, &fields, &c.ty);
         self.model.names.insert(name, node);
