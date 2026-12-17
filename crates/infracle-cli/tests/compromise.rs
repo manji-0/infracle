@@ -1733,3 +1733,84 @@ fn a_firewall_past_a_nat_sees_the_nat() {
         "resistsCompromise(Vault, 1).from(Internet): met  sets: none"
     );
 }
+
+/// Audit repro 10 with the line typed: an office on premises reaches a private subnet over
+/// Direct Connect, and the subnet leaves through a NAT gateway (docs/edge-to-edge.md).
+const EDGE: &str = r#"const R: Region = { label: "r" }
+const Internet: Network = { label: "internet", estimate: 99.99 }
+const OnPrem: Network = { label: "on-prem", routes: { default: Dx } }
+const Vpc: Network = { label: "vpc", in: R }
+const PublicA: Network = { label: "public a", in: R, partOf: Vpc, routes: { default: Igw } }
+const PrivateA: Network = { label: "private a", in: R, partOf: Vpc, routes: { default: NatA, OnPrem: Dx } }
+const Dx: Link = { label: "dx", type: "directconnect", estimate: 99.9, between: [PrivateA, OnPrem] }
+const Igw: Component = { label: "igw", type: "igw", estimate: 99.999, in: R, attaches: [Vpc, Internet] }
+const NatA: Component = { label: "nat", type: "nat", estimate: 99.9, in: R, attaches: [PublicA] }
+const App: Component = { label: "app", type: "vm", estimate: 99.9, in: R, attaches: [PrivateA] }
+const Saas: Component = { label: "saas", type: "saas", estimate: 99.9, scope: "external", attaches: [Internet] }
+resistsCompromise(Saas, 0).from(OnPrem)
+"#;
+
+/// A foothold on premises reaches the internet through the NAT only from a host it took over in
+/// the VPC; through a transit gateway the packet leaves itself.
+#[test]
+fn an_edge_link_does_not_carry_an_attacker_through_a_nat() {
+    let verdict = |text: &str| {
+        let (_dir, path) = fixture(text);
+        verdict_of(&compromise(&path).stdout, "resistsCompromise(Saas, 0)")
+    };
+    assert_eq!(
+        verdict(EDGE),
+        "resistsCompromise(Saas, 0).from(OnPrem): met  sets: {App}"
+    );
+    assert_eq!(
+        verdict(&EDGE.replace("\"directconnect\"", "\"vpn\"")),
+        "resistsCompromise(Saas, 0).from(OnPrem): met  sets: {App}"
+    );
+    // A line of no type carries the packet on.
+    assert_eq!(
+        verdict(&EDGE.replace("type: \"directconnect\", ", "")),
+        "resistsCompromise(Saas, 0).from(OnPrem): unmet  sets: {}"
+    );
+    // P41's transit gateway network: the attachment is a hop, so the NAT takes the packet.
+    let tgw = EDGE
+        .replace(
+            "routes: { default: Dx } }",
+            "routes: { default: Dx } }\nconst TgwNet: Network = { label: \"tgw\", estimate: 99.99, in: R, routes: { default: Att, OnPrem: Dx } }\nconst Att: Link = { label: \"att\", type: \"attachment\", partOf: TgwNet, between: [Vpc, TgwNet], entersAt: [PrivateA] }",
+        )
+        .replace("OnPrem: Dx } }\nconst Dx", "OnPrem: Att } }\nconst Dx")
+        .replace("between: [PrivateA, OnPrem]", "between: [TgwNet, OnPrem]");
+    assert_eq!(
+        verdict(&tgw),
+        "resistsCompromise(Saas, 0).from(OnPrem): unmet  sets: {}"
+    );
+}
+
+/// After an edge link a role of a NAT and a proxy carries the packet through the proxy only, so a
+/// firewall that allows only the NAT does not see the NAT's address on it.
+#[test]
+fn after_an_edge_link_a_mixed_role_does_not_show_the_nat() {
+    let text = EDGE
+        .replace("default: NatA, OnPrem", "default: Egress, OnPrem")
+        .replace(
+            "attaches: [PublicA] }",
+            "attaches: [PublicA], fulfils: [Egress] }",
+        )
+        .replace(
+            "attaches: [Internet] }",
+            "attaches: [Internet], guardedBy: [SaasFw] }",
+        )
+        + "const ProxyB: Component = { label: \"proxy\", type: \"proxy\", estimate: 99.9, in: R, attaches: [PublicA], fulfils: [Egress], compromisable: false }\n"
+        + "const Egress: Role = { label: \"egress\", needs: 1 }\n"
+        + "const SaasFw: Firewall = { label: \"allowlist\", allows: [NatA] }\n";
+    let (_dir, path) = fixture(&text);
+    assert_eq!(
+        verdict_of(&compromise(&path).stdout, "resistsCompromise(Saas, 0)"),
+        "resistsCompromise(Saas, 0).from(OnPrem): met  sets: {App}"
+    );
+    // Without the line's type the NAT member shows its address, and the firewall admits it.
+    let (_dir, path) = fixture(&text.replace("type: \"directconnect\", ", ""));
+    assert_eq!(
+        verdict_of(&compromise(&path).stdout, "resistsCompromise(Saas, 0)"),
+        "resistsCompromise(Saas, 0).from(OnPrem): unmet  sets: {}"
+    );
+}

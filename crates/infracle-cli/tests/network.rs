@@ -1851,3 +1851,133 @@ fn a_peering_delivers_in_the_peer_and_forwards_nothing() {
         ["SubA -> P1 -> SubB -> P2 -> SubC"]
     );
 }
+
+/// Audit repro 10: office traffic comes over a dedicated line into a private subnet and leaves
+/// through the subnet's NAT gateway (docs/edge-to-edge.md). The file writes the line with no
+/// `type`; the rule reads the type, so the tests add it.
+const EDGE_REPRO: &str =
+    include_str!("../../../prototype/audit/2026-12-09/network/cases/10-edge-to-edge.infra");
+
+fn edge(text: &str) -> String {
+    text.replace(
+        "label: \"dx\", estimate",
+        "label: \"dx\", type: \"directconnect\", estimate",
+    )
+}
+
+/// The one error of a model with an edge link before a NAT: the flow is unreachable, and the
+/// subnet the line ends in is the dead end.
+fn assert_cut_at(text: &str, flow: &str, at: &str, dest: &str) {
+    let errs = errors(text);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].0, Code::Unreachable, "{errs:?}");
+    assert!(
+        errs[0].1.contains(&format!("flow `{flow}` has no path"))
+            && errs[0]
+                .1
+                .contains(&format!("runs out at {at} on the way to {dest}")),
+        "{}",
+        errs[0].1
+    );
+}
+
+#[test]
+fn a_direct_connect_or_vpn_does_not_leave_through_a_nat() {
+    let dx = edge(EDGE_REPRO);
+    assert_cut_at(&dx, "F", "PrivateA", "Internet");
+    let vpn = dx.replace("\"directconnect\"", "\"vpn\"");
+    assert_cut_at(&vpn, "F", "PrivateA", "Internet");
+    // A line of no type, or of another type, is not an edge link: the path stays.
+    let path = ["OnPrem -> Dx -> PrivateA -> NatA -> PublicA -> Igw -> Internet"];
+    assert_eq!(path_lines(EDGE_REPRO, "F"), path);
+    let other = dx.replace("\"directconnect\"", "\"attachment\"");
+    assert_eq!(path_lines(&other, "F"), path);
+}
+
+#[test]
+fn an_edge_link_still_reaches_the_vpc_and_carries_its_replies() {
+    let dx = edge(EDGE_REPRO)
+        + "const App: Component = { label: \"app\", type: \"vm\", estimate: 99.9, in: R, attaches: [PrivateA] }\n"
+        + "const ToApp: Flow = { label: \"office -> app\", from: Pc, to: App }\n"
+        + "const ToNat: Flow = { label: \"office -> nat\", from: Pc, to: NatA }\n"
+        + "const Home: Flow = { label: \"app -> office\", from: App, to: Pc }\n"
+        + "const Out: Flow = { label: \"app -> saas\", from: App, to: Saas }\n";
+    let dx = dx.replace("const F: Flow", "// const F: Flow");
+    assert_eq!(path_lines(&dx, "ToApp"), ["OnPrem -> Dx -> PrivateA"]);
+    // A local route is not a hop: the packet that came over the line is still delivered by it.
+    assert_eq!(
+        path_lines(&dx, "ToNat"),
+        ["OnPrem -> Dx -> PrivateA -> local(Vpc) -> PublicA"]
+    );
+    // From the VPC to the office over the same line, and out through the NAT, as before.
+    assert_eq!(path_lines(&dx, "Home"), ["PrivateA -> Dx -> OnPrem"]);
+    assert_eq!(
+        path_lines(&dx, "Out"),
+        ["PrivateA -> NatA -> PublicA -> Igw -> Internet"]
+    );
+}
+
+#[test]
+fn a_transit_gateway_between_the_edge_link_and_the_nat_keeps_the_path() {
+    // P41's form: the connection ends at the gateway's network, and an attachment enters the VPC.
+    let network = edge(EDGE_REPRO)
+        .replace(
+            "routes: { default: Dx } }",
+            "routes: { default: Dx } }\nconst TgwNet: Network = { label: \"tgw\", estimate: 99.99, in: R, routes: { default: Att, OnPrem: Dx } }\nconst Att: Link = { label: \"att\", type: \"attachment\", partOf: TgwNet, between: [Vpc, TgwNet], entersAt: [PrivateA] }",
+        )
+        .replace("OnPrem: Dx } }\nconst Dx", "OnPrem: Att } }\nconst Dx")
+        .replace("between: [PrivateA, OnPrem]", "between: [TgwNet, OnPrem]");
+    assert_eq!(
+        path_lines(&network, "F"),
+        ["OnPrem -> Dx -> TgwNet -> Att -> PrivateA -> NatA -> PublicA -> Igw -> Internet"]
+    );
+    assert_eq!(
+        path_lines(&network.replace("\"directconnect\"", "\"vpn\""), "F"),
+        ["OnPrem -> Dx -> TgwNet -> Att -> PrivateA -> NatA -> PublicA -> Igw -> Internet"]
+    );
+    // A gateway written as a component is a hop too.
+    let component = edge(EDGE_REPRO)
+        .replace(
+            "routes: { default: Dx } }",
+            "routes: { default: Dx } }\nconst Transit: Network = { label: \"transit\", in: R, routes: { default: Tgw, OnPrem: Dx } }\nconst Tgw: Component = { label: \"tgw\", type: \"tgw\", estimate: 99.99, in: R, attaches: [Transit, PrivateA] }",
+        )
+        .replace("OnPrem: Dx } }\nconst Dx", "OnPrem: Tgw } }\nconst Dx")
+        .replace("between: [PrivateA, OnPrem]", "between: [Transit, OnPrem]");
+    assert_eq!(
+        path_lines(&component, "F"),
+        ["OnPrem -> Dx -> Transit -> Tgw -> PrivateA -> NatA -> PublicA -> Igw -> Internet"]
+    );
+}
+
+#[test]
+fn an_appliance_before_the_nat_keeps_the_path() {
+    let fw = "const FwNet: Network = { label: \"fw\", in: R, partOf: Vpc, routes: { default: NatA } }\nconst Fw: Component = { label: \"fw\", type: \"vm\", estimate: 99.9, in: R, attaches: [PrivateA, FwNet] }\n";
+    let text = edge(EDGE_REPRO).replace("default: NatA, OnPrem", "default: Fw, OnPrem") + fw;
+    assert_eq!(
+        path_lines(&text, "F"),
+        ["OnPrem -> Dx -> PrivateA -> Fw -> FwNet -> NatA -> PublicA -> Igw -> Internet"]
+    );
+    // Of two hops, the NAT is cut and the appliance stays.
+    let both =
+        edge(EDGE_REPRO).replace("default: NatA, OnPrem", "default: [NatA, Fw], OnPrem") + fw;
+    assert_eq!(
+        path_lines(&both, "F"),
+        ["OnPrem -> Dx -> PrivateA -> Fw -> FwNet -> NatA -> PublicA -> Igw -> Internet"]
+    );
+}
+
+#[test]
+fn a_role_hop_after_an_edge_link_moves_only_through_members_that_are_not_nats() {
+    let role = |second: &str, ty: &str| {
+        edge(EDGE_REPRO)
+            .replace("default: NatA, OnPrem", "default: Egress, OnPrem")
+            .replace("attaches: [PublicA] }", "attaches: [PublicA], fulfils: [Egress] }")
+            + &format!("const {second}: Component = {{ label: \"second\", type: \"{ty}\", estimate: 99.9, in: R, attaches: [PublicA], fulfils: [Egress] }}\n")
+            + "const Egress: Role = { label: \"egress\", needs: 1 }\n"
+    };
+    assert_cut_at(&role("NatB", "nat"), "F", "PrivateA", "Internet");
+    assert_eq!(
+        path_lines(&role("ProxyB", "proxy"), "F"),
+        ["OnPrem -> Dx -> PrivateA -> Egress -> PublicA -> Igw -> Internet"]
+    );
+}
