@@ -1,8 +1,11 @@
 //! The long-run share of time a continuous-time Markov chain spends in each state, in exact
-//! arithmetic: which member of a role serves, for a role that does not fail back
+//! arithmetic: which members of a role serve, for a role that does not fail back
 //! (docs/failback.md).
 
 use crate::num::Ratio;
+use crate::stop::{Stop, Stopped};
+use num_bigint::BigInt;
+use num_integer::Integer;
 use num_traits::{One, Zero};
 
 /// The share of time in each state in the long run, starting from `start`, for the chain that
@@ -11,7 +14,7 @@ use num_traits::{One, Zero};
 /// A chain can end up in one of several closed classes, sets of states it never leaves: the
 /// shares are each class's own, weighted by the chance of reaching that class from `start`. A
 /// state with no way out is a class of its own.
-pub fn long_run(rates: &[Vec<Ratio>], start: usize) -> Vec<Ratio> {
+pub fn long_run(rates: &[Vec<Ratio>], start: usize, stop: &Stop) -> Result<Vec<Ratio>, Stopped> {
     let n = rates.len();
     let out = |i: usize| -> Ratio {
         (0..n)
@@ -70,7 +73,7 @@ pub fn long_run(rates: &[Vec<Ratio>], start: usize) -> Vec<Ratio> {
                 .iter()
                 .map(|&i| class.iter().fold(Ratio::zero(), |t, &j| t + &rates[i][j]))
                 .collect();
-            let h = solve(a, b);
+            let h = solve(a, b, stop)?;
             let at = transient
                 .iter()
                 .position(|&i| i == start)
@@ -94,35 +97,55 @@ pub fn long_run(rates: &[Vec<Ratio>], start: usize) -> Vec<Ratio> {
         let mut b = vec![Ratio::zero(); m];
         a[m - 1] = vec![Ratio::one(); m];
         b[m - 1] = Ratio::one();
-        for (&j, pi) in class.iter().zip(solve(a, b)) {
+        for (&j, pi) in class.iter().zip(solve(a, b, stop)?) {
             shares[j] = &into * pi;
         }
     }
-    shares
+    Ok(shares)
 }
 
-/// `x` with `a x = b`, by Gauss-Jordan elimination; `a` must be invertible.
-fn solve(mut a: Vec<Vec<Ratio>>, mut b: Vec<Ratio>) -> Vec<Ratio> {
+/// `x` with `a x = b`; `a` must be invertible. Each row is scaled to integers and eliminated
+/// without fractions (Bareiss): every division is exact, so the entries grow with the
+/// determinant rather than with each step, which keeps a chain of a few hundred states in reach.
+fn solve(a: Vec<Vec<Ratio>>, b: Vec<Ratio>, stop: &Stop) -> Result<Vec<Ratio>, Stopped> {
     let n = b.len();
-    for c in 0..n {
-        let p = (c..n)
-            .find(|&r| !a[r][c].is_zero())
+    let mut m: Vec<Vec<BigInt>> = a
+        .into_iter()
+        .zip(b)
+        .map(|(mut row, b)| {
+            row.push(b);
+            let scale = row.iter().fold(BigInt::one(), |l, x| l.lcm(x.denom()));
+            row.iter()
+                .map(|x| x.numer() * (&scale / x.denom()))
+                .collect()
+        })
+        .collect();
+    let mut prev = BigInt::one();
+    for k in 0..n {
+        stop.check()?;
+        let p = (k..n)
+            .find(|&r| !m[r][k].is_zero())
             .expect("the system has one solution");
-        a.swap(c, p);
-        b.swap(c, p);
-        for r in 0..n {
-            if r != c && !a[r][c].is_zero() {
-                let f = &a[r][c] / &a[c][c];
-                let pivot = a[c].clone();
-                for (x, p) in a[r].iter_mut().zip(&pivot).skip(c) {
-                    *x -= &f * p;
-                }
-                let d = &f * &b[c];
-                b[r] -= d;
+        m.swap(k, p);
+        let (done, below) = m.split_at_mut(k + 1);
+        let pivot = &done[k];
+        for row in below.iter_mut() {
+            for j in k + 1..=n {
+                row[j] = (&row[j] * &pivot[k] - &row[k] * &pivot[j]) / &prev;
             }
+            row[k] = BigInt::zero();
         }
+        prev = pivot[k].clone();
     }
-    (0..n).map(|i| &b[i] / &a[i][i]).collect()
+    let mut x = vec![Ratio::zero(); n];
+    for i in (0..n).rev() {
+        let mut t = Ratio::from_integer(m[i][n].clone());
+        for j in i + 1..n {
+            t -= &x[j] * &m[i][j];
+        }
+        x[i] = t / &m[i][i];
+    }
+    Ok(x)
 }
 
 #[cfg(test)]
@@ -141,13 +164,21 @@ mod tests {
 
     #[test]
     fn two_states_share_time_inversely_to_their_rates_out() {
-        assert_eq!(long_run(&rates(&[&[0, 1], &[3, 0]]), 1), [r(3, 4), r(1, 4)]);
+        assert_eq!(
+            long_run(&rates(&[&[0, 1], &[3, 0]]), 1, &Stop::never()).unwrap(),
+            [r(3, 4), r(1, 4)]
+        );
     }
 
     #[test]
     fn a_state_with_no_way_out_keeps_all_of_it() {
         assert_eq!(
-            long_run(&rates(&[&[0, 1, 0], &[0, 0, 0], &[2, 0, 0]]), 2),
+            long_run(
+                &rates(&[&[0, 1, 0], &[0, 0, 0], &[2, 0, 0]]),
+                2,
+                &Stop::never()
+            )
+            .unwrap(),
             [r(0, 1), r(1, 1), r(0, 1)]
         );
     }
@@ -156,11 +187,21 @@ mod tests {
     fn two_closed_classes_split_by_the_chance_of_reaching_each() {
         // From 0: to 1 at 1, to 2 at 3; 1 and 2 never leave.
         assert_eq!(
-            long_run(&rates(&[&[0, 1, 3], &[0, 0, 0], &[0, 0, 0]]), 0),
+            long_run(
+                &rates(&[&[0, 1, 3], &[0, 0, 0], &[0, 0, 0]]),
+                0,
+                &Stop::never()
+            )
+            .unwrap(),
             [r(0, 1), r(1, 4), r(3, 4)]
         );
         assert_eq!(
-            long_run(&rates(&[&[0, 1, 3], &[0, 0, 0], &[0, 0, 0]]), 1),
+            long_run(
+                &rates(&[&[0, 1, 3], &[0, 0, 0], &[0, 0, 0]]),
+                1,
+                &Stop::never()
+            )
+            .unwrap(),
             [r(0, 1), r(1, 1), r(0, 1)]
         );
     }
@@ -169,7 +210,12 @@ mod tests {
     fn a_three_state_cycle_matches_the_balance_equations() {
         // 0 -> 1 at 1, 1 -> 2 at 2, 2 -> 0 at 4: time in each is 1/rate out, normalised.
         assert_eq!(
-            long_run(&rates(&[&[0, 1, 0], &[0, 0, 2], &[4, 0, 0]]), 0),
+            long_run(
+                &rates(&[&[0, 1, 0], &[0, 0, 2], &[4, 0, 0]]),
+                0,
+                &Stop::never()
+            )
+            .unwrap(),
             [r(4, 7), r(2, 7), r(1, 7)]
         );
     }

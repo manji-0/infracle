@@ -339,6 +339,11 @@ pub fn reason(model: &Model, r: &NotDecided) -> String {
             "TooManyUsers: the shards roles split the users into {n} classes, over {}",
             crate::analysis::MAX_USERS
         ),
+        NotDecided::ServingSetsPastCap { role, sets } => format!(
+            "ServingSetsPastCap: role {} can serve from {sets} sets of members, over {}",
+            model.role(*role).name,
+            crate::analysis::MAX_SERVING_SETS
+        ),
         NotDecided::RepairUnbounded { events, mean } => {
             let mean = mean.as_ref().map_or(String::new(), |m| {
                 format!("; mean recovery {} from mttr", duration(m))

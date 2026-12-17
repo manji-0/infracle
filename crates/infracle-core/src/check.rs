@@ -135,13 +135,13 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                 ));
             }
         }
-        // docs/failback.md: only a role with one serving member has a primary to move back to.
-        if role.failback_hours.is_some() && !role.one_serving() {
+        // docs/failback.md: only a role with spares has primaries to move back to.
+        if role.failback_hours.is_some() && !role.serving_moves() {
             out.push(Diagnostic::new(
                 Code::InvalidClause,
                 role.span,
                 format!(
-                    "`failback` has no effect: role `{}` does not have one serving member and spares with a `switchover`",
+                    "`failback` has no effect: role `{}` does not have `needs` members marked `primary`, spares and a `switchover`",
                     role.name
                 ),
             ));

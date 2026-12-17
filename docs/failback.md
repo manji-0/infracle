@@ -3,7 +3,7 @@
 <!-- derived-from ./audit-2026-12.md#h-switchover-accounting-p32 -->
 <!-- constrained-by ./transitions.md#e1-and-e2-switchover-on-a-k-of-n-role -->
 
-Status: implemented (P35) for roles with one serving member. The user took the recommended answer to both **Decisions** (2026-12-15). Roles with several serving members and spares: designed in [Roles that need several members](#roles-that-need-several-members-p39); the user took the recommended answer to its four Decisions (2026-12-17). The exact Markov chain in [`prototype/failback/ctmc.py`](../prototype/failback/ctmc.py) checks the first-order figures on random roles of two and three members, some in a zone that can also stop the service, with and without failback (96 cases, within 0.9%).
+Status: implemented (P35) for roles with one serving member. The user took the recommended answer to both **Decisions** (2026-12-15). Roles with several serving members and spares: implemented (P39), see [Roles that need several members](#roles-that-need-several-members-p39); the user took the recommended answer to its four Decisions (2026-12-17). The exact Markov chain in [`prototype/failback/ctmc.py`](../prototype/failback/ctmc.py) checks the first-order figures on random roles of two and three members, some in a zone that can also stop the service, with and without failback (96 cases, within 0.9%).
 
 ## The problem
 
@@ -112,7 +112,7 @@ A k-of-n role with spares (`needs: 3`, three members marked `primary`, one spare
 The role has `needs` slots. Its state is the set of members holding them, one of `C(n, needs)` sets. Both readings of [Readings](#readings) carry over, with "the serving member" read as "the set that serves":
 
 - **Without `failback`:** an event moves the role when it stops a member of the set `S` that serves and leaves a member outside `S` up (everything else up). The members of `S` it stops give up their slots. The members up outside `S` take them, with equal chance over which ones when there are more than slots. The term is `Σ_S π_S f_S × switchover`, with `π_S` the long-run share of the chain over the sets and `f_S` today's term computed with `S` as the primaries.
-- **With `failback`:** the declared primaries serve. Each primary that comes back takes its slot back from a spare, and that costs `failback` when the service is up. One event that stopped several primaries brings them back together: one failback. The term is `f_P × switchover + b_P × failback`, as for one serving member.
+- **With `failback`:** the declared primaries serve. Each primary that comes back takes its slot back from a spare, and that costs `failback` when the service is up. One event that stopped several primaries brings them back together: one failback. A return costs only when the spares up took every slot the event stopped (with everything else up): a role left short is down until the primaries are back, and serves again from them at no cost. The term is `f_P × switchover + b_P × failback`, as for one serving member.
 - With `needs: 1` both are the readings above, unchanged.
 
 What stays on the declared primaries: the structure, H1's degraded reading, `meetsRto`, `meetsRpo` and `start(X)`. A takeover that waits for a `start` target is a second failure, as for one serving member. The `switchover share` of `impact` splits by `π_S`, as above.
@@ -131,3 +131,9 @@ What stays on the declared primaries: the structure, H1's degraded reading, `mee
 - Mutations that must fail it or `crates/infracle-core/tests/outage.rs`: the declared set read without failback, a slot taken by a spare that is down, a move counted with no spare up, the failback cost dropped, and a failback counted per primary for an event that stopped two.
 - Every model with one serving member byte-identical; `k8s.infra` within rounding.
 - The deadline is checked inside the loop over sets, so the language server stops on time.
+
+### Changed in the implementation
+
+- **The cap is 70 sets, not 256.** The long-run shares are exact rationals, and the solve's numbers grow as long as the chain's determinant. With fraction-free elimination, roles in two zones with members of mixed mtbf took 1.6 s for 70 sets (4 of 8 members), 4.3 s for 66 (2 of 12), 11 s for 126 (4 of 9), 22 s for 120 (3 of 10) and 247 s for 252 (5 of 10). Past 70 the term is `not decided` (`ServingSetsPastCap`), never a figure read on the declared set. Lumping members that are alike, as [twin-classes.md](./twin-classes.md) does for users, would shrink the chain; it is not built.
+- **A failback costs only when the spares took every slot.** The design charged a failback for every move off the declared set. When an event stops more primaries than there are spares up, the role is short, so down, and the primaries take their slots back as it comes up again: the exact chain charges nothing, and charging it gave 20.91 a year where the chain gives 3.485 (two primaries in a zone that fails every 500 hours, one spare outside it; `crates/infracle-cli/tests/failback.rs`). With `needs: 1` a move always fills the one slot, so nothing changes there.
+- The deadline is also read inside the solve, once per row.

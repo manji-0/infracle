@@ -20,14 +20,16 @@ fn lines_with(out: &str, part: &str) -> Vec<String> {
 
 /// The audit's E1 and E2: 3 pods on 4 nodes, one a spare. A node with a pod dies 12.2 times a
 /// year (720h + 30m apart), and each costs the 6 minutes of the reschedule: 3 nodes x 12.2 x
-/// 6 min is about 220 minutes a year. The spare's failures cost nothing.
+/// 6 min is about 220 minutes a year. A pod moved to the spare stays there (docs/failback.md,
+/// P39), and the nodes are alike: each holds a pod 3/4 of the time, and its share is 3/4 of
+/// what it was when the declared three always held them.
 #[test]
 fn a_spare_takes_a_slot_after_the_switchover() {
     let run = infracle(&["verify", &sample("transitions/k8s.infra")]);
     assert_eq!(run.code, 1, "{}", run.stdout);
     let out = run.stdout;
     assert!(out.contains("switchover 36.36/y x 6.0 min"), "{out}");
-    for (event, share) in [("N1", "0.01383%"), ("N4", "0.00000%")] {
+    for (event, share) in [("N1", "0.01038%"), ("N4", "0.01038%")] {
         let line = lines_with(&out, &format!("{event}  I(e)"));
         assert!(
             line[0].ends_with(&format!("switchover share   {share}")),

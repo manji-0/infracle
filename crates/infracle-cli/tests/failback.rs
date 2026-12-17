@@ -1,7 +1,7 @@
-//! Which member serves after a switchover (docs/failback.md, audit H2): without `failback` the
-//! member that took over keeps serving, with it the primary takes over again once repaired. The
-//! exact Markov chain in `prototype/failback/ctmc.py` checks the figures on random roles; these
-//! are the audit's repros.
+//! Which members serve after a switchover (docs/failback.md, audit H2, P39): without `failback`
+//! the members that took over keep serving, with it the primaries take over again once
+//! repaired. The exact Markov chain in `prototype/failback/ctmc.py` checks the figures on random
+//! roles; these are the audit's repros and the cases P39 names.
 
 mod common;
 use common::*;
@@ -71,7 +71,8 @@ fn a_failback_is_a_second_switchover_of_its_own_length() {
 }
 
 #[test]
-fn failback_needs_one_serving_member_and_spares() {
+fn failback_needs_spares() {
+    // Every member serves: there is no spare to move to, nor back from.
     let text = r#"const R: Role = { label: "r", needs: 2, switchover: 60s, failback: 30s }
 const A: Component = { label: "a", mtbf: 100h, mttr: 1h, scope: "global", fulfils: [R] }
 const B: Component = { label: "b", mtbf: 100h, mttr: 1h, scope: "global", fulfils: [R] }
@@ -83,9 +84,108 @@ const S: Service = { label: "s", slo: 99.9, requires: [R] }
     assert_eq!(run.code, 1, "{}", run.stdout);
     assert!(
         run.stdout
-            .contains("error[InvalidClause]: `failback` has no effect: role `R`"),
+            .contains("error[InvalidClause]: `failback` has no effect: role `R` does not have `needs` members marked `primary`, spares and a `switchover`"),
         "{}",
         run.stdout
+    );
+}
+
+/// A role of `members` (mtbf, in zone `Z`) needing `needs`, the first `needs` marked
+/// `primary`; `Z` fails every `zone` hours, everything is repaired in 1h.
+fn slots(zone: u32, members: &[(u32, bool)], needs: usize, extra: &str) -> String {
+    let mut text = format!("const Z: Zone = {{ label: \"z\", mtbf: {zone}h, mttr: 1h }}\n");
+    for (i, (mtbf, in_zone)) in members.iter().enumerate() {
+        let place = if *in_zone {
+            "in: Z"
+        } else {
+            "scope: \"global\""
+        };
+        let role = if i < needs { "primary(Db)" } else { "Db" };
+        text += &format!(
+            "const M{i}: Component = {{ label: \"m\", mtbf: {mtbf}h, mttr: 1h, {place}, fulfils: {role} }}\n"
+        );
+    }
+    text +=
+        &format!("const Db: Role = {{ label: \"db\", needs: {needs}, switchover: 60s{extra} }}\n");
+    text + "const S: Service = { label: \"s\", slo: 99.0, requires: [Db] }\n"
+}
+
+#[test]
+fn without_failback_a_spare_that_took_a_slot_keeps_it() {
+    // Two solid primaries (10,000h) and a flaky spare (100h). Read on the declared pair, as
+    // `failback: 0s` does, only the primaries' failures switch: 1.73 a year. Without failback
+    // the spare takes a slot and keeps it until it fails itself, which it often does. The
+    // exact chain (`prototype/failback/ctmc.py`): 3.418.
+    let members = [(10000, false), (10000, false), (100, false)];
+    assert_eq!(
+        switchovers(&slots(100000, &members, 2, ", failback: 0s")),
+        "switchover 1.73/y x 1.0 min"
+    );
+    assert_eq!(
+        switchovers(&slots(100000, &members, 2, "")),
+        "switchover 3.42/y x 1.0 min"
+    );
+}
+
+#[test]
+fn one_event_that_stops_two_primaries_is_one_failback() {
+    // Primaries M0 and M1 share zone `Z` (1,000h, 8.76 a year); two spares outside it take
+    // both slots when it fails. Switchovers off the primaries: 8.76 for the zone and 0.87 for
+    // each primary, 10.50. With failback each is followed by one failback, the zone's
+    // included: 21.00, where the exact chain gives 20.999. A failback per primary stopped
+    // would add 8.76 more.
+    let members = [(10000, true), (10000, true), (10000, false), (10000, false)];
+    assert_eq!(
+        switchovers(&slots(1000, &members, 2, ", failback: 0s")),
+        "switchover 10.50/y x 1.0 min"
+    );
+    assert_eq!(
+        switchovers(&slots(1000, &members, 2, ", failback: 60s")),
+        "switchover 21.00/y x 1.0 min"
+    );
+}
+
+#[test]
+fn a_role_short_of_spares_keeps_the_slots_no_spare_takes() {
+    // Zone `Z` (500h) stops both primaries while one spare (300h) is up: the spare takes one
+    // slot, the other stays with a primary, who serves again once the zone is back
+    // (docs/failback.md, Decision 2). The exact chain: 12.942 without failback.
+    let members = [(10000, true), (10000, true), (300, false)];
+    assert_eq!(
+        switchovers(&slots(500, &members, 2, "")),
+        "switchover 12.94/y x 1.0 min"
+    );
+    // With failback the zone's return costs nothing: the role was short, so down, and serves
+    // again from the primaries as they come back. The exact chain: 3.485; a failback after
+    // every zone outage would give 20.91.
+    assert_eq!(
+        switchovers(&slots(500, &members, 2, ", failback: 60s")),
+        "switchover 3.48/y x 1.0 min"
+    );
+}
+
+#[test]
+fn past_70_serving_sets_the_term_is_not_decided() {
+    // 4 of 9 members is 126 sets. With failback only the declared set serves, so it is read.
+    let members = [(1000, false); 9];
+    let term = |text: &str| {
+        let (_dir, path) = fixture(text);
+        let run = infracle(&["avail", &path]);
+        let line = run
+            .stdout
+            .lines()
+            .find(|l| l.contains("switchover term:"))
+            .unwrap_or_else(|| panic!("no switchover term in\n{}", run.stdout))
+            .to_string();
+        line.trim().to_string()
+    };
+    assert_eq!(
+        term(&slots(100000, &members, 4, "")),
+        "switchover term:         not decided (ServingSetsPastCap: role Db can serve from 126 sets of members, over 70)"
+    );
+    assert_eq!(
+        term(&slots(100000, &members, 4, ", failback: 60s")),
+        "switchover term:         0.01330%"
     );
 }
 

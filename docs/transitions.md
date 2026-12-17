@@ -55,7 +55,7 @@ F_sw = Σ_r Σ_e w_e × Pr[ some serving member of r up with e up and down with 
                            ∧ S up with e down ∧ S down with e down and r switching ]
 ```
 
-The P1 rule stays: a switchover the service rides out on another branch costs nothing. P3 stays: `switchover: 0s` costs nothing. A transition that takes down two serving members of one role counts once for that role.
+The P1 rule stays: a switchover the service rides out on another branch costs nothing. P3 stays: `switchover: 0s` costs nothing. A transition that takes down two serving members of one role counts once for that role. Which members serve moves with the takeovers, unless the role has `failback`: [failback.md](./failback.md#roles-that-need-several-members-p39) (P39).
 
 **Decision 2 (every member serves, and F2 is missing), taken: count it for everyone.** In `real/activeactive.infra` a region failure stops half the users for 150 s. Without shares (F2) the term counts it as a 150 s outage for everyone: pessimistic by the share, where today it counts 0. Recommended: read it so and say so in the output's bounds line. The alternative is to accept `switchover` without `primary` only once F2 exists.
 

@@ -345,10 +345,13 @@ impl Role {
         self.failover || (self.switchover_hours.is_some() && self.members.len() > 1)
     }
 
-    /// One member serves and the others are spares: the roles whose serving member moves at a
-    /// takeover, and that `failback` can move back (docs/failback.md).
-    pub fn one_serving(&self) -> bool {
-        self.switching() && self.serving().len() == 1 && self.members.len() > 1
+    /// The members marked `primary` serve, as many as `needs`, and the others are spares: the
+    /// roles whose serving set moves at a takeover, and that `failback` can move back
+    /// (docs/failback.md). A failover role is the case `needs: 1`.
+    pub fn serving_moves(&self) -> bool {
+        self.switching()
+            && self.primaries.len() == self.needs as usize
+            && self.primaries.len() < self.members.len()
     }
 
     /// The members that serve: the primaries, or every member when none is marked. The others
