@@ -63,7 +63,7 @@ Which gate the quorum is, is an inference: AWS does not document it. Three readi
 | a custom group in the state with `yes` | `// not modeled`, with the reason: every shard is needed, which is a plain role of the shard roles, and P37 does not add that form |
 | a custom group not in the state | shards, with a `// note:` that `yes` would make every shard needed |
 
-**Decision 4: shares.** Recommended: equal shares only, as in P36. A group whose `slots` are uneven gets a `// note:` naming the ranges. The share is a share of the slots, which is a share of the requests only when keys and traffic are spread evenly. The note says so.
+**Decision 4: shares.** (P40 proposes `share` for uneven slots: [shares.md](./shares.md#unequal-shares-p40).) Recommended: equal shares only, as in P36. A group whose `slots` are uneven gets a `// note:` naming the ranges. The share is a share of the slots, which is a share of the requests only when keys and traffic are spread evenly. The note says so.
 
 ## What the import writes
 

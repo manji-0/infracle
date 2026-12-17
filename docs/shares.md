@@ -29,7 +29,7 @@ const C1: Component = { label: "cell 1", in: Z1, mtbf: 2000h, mttr: 1h, requires
 
 - `mode: "shards"`: each member serves its own share of the users, and only that share. A user's request reaches the service through the member that holds the user. The member brings its `requires`, so a cell can be a stack: a component that needs its own failover database, its own cache, and so on.
 - `needs`, `degradedBelow`, `switchover`, `replication`, `replicas` and `primary(...)` are `InvalidClause` on a shards role: a share does not move to another member.
-- Members serve equal shares. **Decision 3** covers unequal ones.
+- Members serve equal shares unless written otherwise: [Unequal shares](#unequal-shares-p40) (P40).
 - A shards role reached through another shards role (shards of shards) splits each share again: a user is in one member of each, drawn independently.
 
 ## Reading: a user is a draw
@@ -92,3 +92,50 @@ No model writes `mode: "shards"` (checked over the 1,047 `.infra` files). Every 
 - The four unlike cells: 99.87020%, the mean of the four per-cell figures.
 - An exact check: random models with two shards roles, members that share zones and a common dependency, compared against brute force over every user class (the product of the members) and every failure set. This is the case the first H2 check left out.
 - Mutations: the choice read as a failing event (it shows up in cuts); the worst user replaced by the mean in `tolerates`; a share of `1/n` replaced by `1`.
+
+## Unequal shares (P40)
+
+<!-- derived-from #which-reader-reads-which-user -->
+<!-- constrained-by ./twin-classes.md -->
+
+Status: designed, awaiting the user's answer to its Decisions.
+
+P36 left unequal shares out (Decision 3 above). Two cases need them:
+
+- Cells of different sizes. A cell that holds 3/4 of the users at 99.9% and one that holds 1/4 at 99.0% serve 99.675% of the requests. The equal reading prints 99.45%, and a cut of the small cell reads `(50% of users)` where it stops 25%.
+- ElastiCache cluster mode with custom `slots` ([cluster-mode.md](./cluster-mode.md), Decision 4). The import writes a `// note:` today and reads the shards as equal.
+
+### Language
+
+```ts
+const Big: Component = { label: "cell 1", in: Z1, fulfils: share(Cells, 3) }
+const Small: Component = { label: "cell 2", in: Z2, fulfils: Cells }
+```
+
+- `share(R, w)` in `fulfils`, on a component or a role that is a member of the shards role `R`: the member serves `w` parts of `R`'s users, against the sum over its members. A member written without `share` has weight 1. `w` is a positive number.
+- `share` on a role that is not `mode: "shards"` is `InvalidClause`, as `primary` is on a shards role. `share(R, 0)` is `InvalidClause`: a member that serves no one is not a member.
+
+### Readings
+
+- A class of users is still one member of each shards role, drawn independently. Its weight is the product, over the shards roles, of its member's weight over the role's total. With every weight 1 that is `1/n`, today's reading.
+- Every mean of [Which reader reads which user](#which-reader-reads-which-user) becomes the mean weighted by class: availability, `fully up`, outages, the switchover term, the importances and `cost` downtime.
+- The share a worst-user reader prints (`(25% of users)`, `[down for 25%]`, the blast radius) is the total weight of the classes down.
+- Twins ([twin-classes.md](./twin-classes.md)) need no new rule. Classes in one orbit have the same figures, so an orbit stands for the total weight of its classes instead of their count. Two classes whose members differ only in weight stay twins.
+- `MAX_USERS` still counts classes.
+
+**Decision 1: what `w` is.** Recommended: a relative weight, any positive number, with no sum to meet. ElastiCache slot counts go in as written (`share(Shard1, 5462)`), and a cell sized in customers needs no arithmetic. The other option is a percentage of the users (`share(Cells, 40%)`) whose sum must be 100%. It reads more directly, but it needs a rule for sums that do not add up, and it changes all of a role's members when one is added.
+
+**Decision 2: the ElastiCache import.** Recommended: when the shards' slot counts differ by more than one, write `share(<shard role>, <slots>)` on each shard role's `fulfils` instead of the `// note:` P37 writes. The note stays, shorter: a share of the slots is a share of the requests only when keys and traffic are spread evenly. AWS's own even split (5,462, 5,461 and 5,461) writes no `share`, so every state imported today keeps its text. The other option keeps the note and equal shares, as P37 decided.
+
+**Decision 3: drift.** Recommended: `drift` compares each shard's share, as its total weight over the role's, with the state's slot counts, within one slot. A model written by hand with `share` on a group whose slots are even reports the difference, and so does one without `share` on uneven slots. The other option leaves shares out of `drift`, which then misses an uneven reshard.
+
+### Existing models
+
+No model writes `share`. With every weight 1 the readings are today's, so the all-model comparison must show no difference outside the import fixtures with uneven slots, where the note becomes `share` (Decision 2).
+
+### Acceptance
+
+- `prototype/shards/oracle.py` with random weights on the members of one or two shards roles, shares of shares, and a failover role inside a cell: the means, the cut and `survives` shares, and the outage frequency agree with brute force over every class, each class weighted, and with the weighted mean of `infracle avail` over the per-class models.
+- Mutations that must fail it: a weight read as 1; the weight of a class summed over its roles instead of multiplied; the cut share read as a class count; an orbit weighted by its size instead of its total weight.
+- The import of a state with uneven slots writes `share`, and `drift` on it is clean; changing one shard's slots in the state makes `drift` report it.
+- The language server completes `share(` in `fulfils`.
