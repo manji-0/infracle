@@ -3,7 +3,7 @@
 <!-- derived-from ./audit-2026-12.md#h-switchover-accounting-p32 -->
 <!-- constrained-by ./transitions.md#e1-and-e2-switchover-on-a-k-of-n-role -->
 
-Status: implemented (P35). The user took the recommended answer to both **Decisions** (2026-12-15). The exact Markov chain in [`prototype/failback/ctmc.py`](../prototype/failback/ctmc.py) checks the first-order figures on random roles of two and three members, some in a zone that can also stop the service, with and without failback (96 cases, within 0.9%).
+Status: implemented (P35) for roles with one serving member. The user took the recommended answer to both **Decisions** (2026-12-15). Roles with several serving members and spares: designed in [Roles that need several members](#roles-that-need-several-members-p39), awaiting the user's answer to its Decisions. The exact Markov chain in [`prototype/failback/ctmc.py`](../prototype/failback/ctmc.py) checks the first-order figures on random roles of two and three members, some in a zone that can also stop the service, with and without failback (96 cases, within 0.9%).
 
 ## The problem
 
@@ -59,7 +59,7 @@ What stays on the declared primary: the structure (who is needed is unchanged), 
 
 **Decision 1: the default.** Recommended: no `failback` means the role does not fail back. It is the only documented behavior (Cloud SQL), and it is the reading where symmetric members give the same figure as today. The other option keeps today's reading as the default (`failback: 0s` implied) and adds a way to say "no failback"; that leaves today's 2x optimism in every model that does not write the field.
 
-**Decision 2: which roles.** Recommended: the roles with one serving member (`mode: "failover"`, and an E1 role with `needs: 1` and one `primary`). A k-of-n role with spares (E1/E2) keeps the declared serving set: which spares serve after several takeovers is a walk over subsets, and no model or audit case needs it yet. It moves to P36 with F2 and F3.
+**Decision 2: which roles.** Recommended: the roles with one serving member (`mode: "failover"`, and an E1 role with `needs: 1` and one `primary`). A k-of-n role with spares (E1/E2) keeps the declared serving set: which spares serve after several takeovers is a walk over subsets, and no model or audit case needs it yet. It moves to P36 with F2 and F3. (P36 left it out again; [P39](#roles-that-need-several-members-p39) designs it.)
 
 ## Existing models
 
@@ -89,3 +89,45 @@ The first implementation weighed each member by `1 / f_i`, its costed switchover
 - Mutations that must fail it or the random-model brute force in `crates/infracle-core/tests/outage.rs`: the declared primary's `f_P` used without failback; the failback duration dropped; weights by costed switchovers only; the next member drawn from all others rather than the ones the event leaves up; a move counted with no other member up.
 - `crates/infracle-cli/tests/failback.rs` pins what neither check reaches: a failback another branch rides out costs nothing, the member that served last serves again after a stop of every member (a redraw fails it), and a standby without `mtbf` leaves only a role that fails back decided.
 - The all-model comparison: only the models listed above, plus any the prototype skipped, with each change explained.
+
+## Roles that need several members (P39)
+
+<!-- derived-from ./ordered-failures.md -->
+
+A k-of-n role with spares (`needs: 3`, three members marked `primary`, one spare: [transitions.md](./transitions.md#e1-and-e2-switchover-on-a-k-of-n-role), E2) is read today as if its declared primaries always serve, and `failback` on it is `InvalidClause`. That is the reading P35 removed for one serving member.
+
+### How far today's count is off
+
+`prototype/failback/ctmc.py` now builds the exact chain for any `needs`: the state is which events are up and which members hold the role's slots. On 48 random roles (3 members needing 2, 4 needing 2, 4 needing 3, some in a shared zone), against today's binary:
+
+| Reading | Today against the exact chain |
+|---|---|
+| No failback (the spare keeps the slot) | From 0.5x to 7x: 11.6/y counted where the chain gives 24.2/y, 90.5/y where it gives 12.8/y |
+| Failback | About 0.5x: every switchover is followed by a failback, and `failback` cannot be written |
+
+`samples/transitions/k8s.infra` (3 pods on 4 nodes, all alike) is the one existing model with such a role. Its members are symmetric, so the chain without failback gives today's count: 36.36/y both.
+
+### Readings
+
+The role has `needs` slots. Its state is the set of members holding them, one of `C(n, needs)` sets. Both readings of [Readings](#readings) carry over, with "the serving member" read as "the set that serves":
+
+- **Without `failback`:** an event moves the role when it stops a member of the set `S` that serves and leaves a member outside `S` up (everything else up). The members of `S` it stops give up their slots. The members up outside `S` take them, with equal chance over which ones when there are more than slots. The term is `Σ_S π_S f_S × switchover`, with `π_S` the long-run share of the chain over the sets and `f_S` today's term computed with `S` as the primaries.
+- **With `failback`:** the declared primaries serve. Each primary that comes back takes its slot back from a spare, and that costs `failback` when the service is up. One event that stopped several primaries brings them back together: one failback. The term is `f_P × switchover + b_P × failback`, as for one serving member.
+- With `needs: 1` both are the readings above, unchanged.
+
+What stays on the declared primaries: the structure, H1's degraded reading, `meetsRto`, `meetsRpo` and `start(X)`. A takeover that waits for a `start` target is a second failure, as for one serving member. The `switchover share` of `impact` splits by `π_S`, as above.
+
+**Decision 1: the default.** Recommended: no `failback` means a spare that took over keeps its slot, as P35 decided for one serving member. Kubernetes does not move a pod back when its node returns. The other option keeps today's reading for k-of-n roles only, which leaves the error above and two defaults for one field.
+
+**Decision 2: short of spares.** An event can stop more members of `S` than there are spares up: a zone outage in `k8s.infra` stops two nodes with pods while one spare is up. Recommended: the spares up take what slots they can, and the other slots stay with the members that held them, who serve again when they are back. With `needs: 1` this is "the member that served last serves again". Kubernetes behaves this way: the pod left pending is scheduled once a node is back. The other option is no move at all while the role is short, which ignores that the spare took a slot.
+
+**Decision 3: which roles.** Recommended: a role with `switchover` whose `primary` members number `needs`, fewer than its members (E2), and the failover roles as today. A role where every member serves (E1) has no spare to move to, so `failback` stays `InvalidClause` there.
+
+**Decision 4: the size of the chain.** The chain has `C(n, needs)` states, and each set needs its own term `f_S`. Recommended: past 256 sets (`needs: 5` of 10 members is 252) the switchover term is not decided, with a reason that names the role and the count, as [`MAX_USERS`](./shares.md) does for classes of users. The other option is to read the declared set past the cap with a warning, which is today's error, silent in the figure.
+
+### Acceptance
+
+- `prototype/failback/ctmc.py` with 3 members needing 2, 4 needing 2 and 4 needing 3, some in a shared zone, with and without failback: every case within the first-order tolerance, and the cases with `needs: 1` unchanged.
+- Mutations that must fail it or `crates/infracle-core/tests/outage.rs`: the declared set read without failback, a slot taken by a spare that is down, a move counted with no spare up, the failback cost dropped, and a failback counted per primary for an event that stopped two.
+- Every model with one serving member byte-identical; `k8s.infra` within rounding.
+- The deadline is checked inside the loop over sets, so the language server stops on time.
