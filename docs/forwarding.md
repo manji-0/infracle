@@ -100,6 +100,8 @@ P41 did that follow-up: the import now writes a TGW with route tables of its own
 
 Repro `10-edge-to-edge.infra` sends on-premises traffic over Direct Connect and out through the VPC's NAT gateway to the internet. The NAT gateway page says a NAT gateway can route traffic *to* transit gateways and virtual private gateways, and that "connections must always be initiated from within the VPC containing the NAT gateway" ([vpc-nat-gateway](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html)). No page read says whether traffic that *arrives* over a virtual private gateway may leave through it. Centralized egress through a transit gateway attachment is documented ([how-transit-gateways-work](https://docs.aws.amazon.com/vpc/latest/tgw/how-transit-gateways-work.html)). As for C10, this is not settled by analogy: P35 leaves it as it is (the path is found) and the roadmap keeps it open.
 
+P42 settles it: the NAT gateway basics page says a NAT gateway takes no traffic from a VPN or Direct Connect on a virtual private gateway, and does through a transit gateway. A packet that came over a link with `type: "vpn"` or `"directconnect"` is not sent through a NAT until it has crossed some other hop ([edge-to-edge.md](./edge-to-edge.md)).
+
 ## What else reads it
 
 - `paths`, `cuts`, `avail` and the flow figures read N4 and N7 through `find_paths`.

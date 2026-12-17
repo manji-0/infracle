@@ -61,7 +61,7 @@ It answers in the same form as the minimal cut set of failures. A **minimal comp
 
 A foothold `P` (the attacker's origin network, a taken-over component, or a relay passed through) can connect to component `X` when both of these hold.
 
-1. **Path:** from one of the networks of `P` (the origin itself, or for a component its `attaches`), the path rules reach one of `X`'s `attaches`. Failures are ignored, so one path is enough.
+1. **Path:** from one of the networks of `P` (the origin itself, or for a component its `attaches`), the path rules reach one of `X`'s `attaches`. Failures are ignored, so one path is enough. The path rules include how a packet arrived: one that came over a peering takes no other hop, and one that came over a VPN or Direct Connect takes no NAT next ([edge-to-edge.md](./edge-to-edge.md#rule)). The packets of `P` start on its networks, so they came over no link.
 2. **Firewall:** `X` has no `guardedBy`, or one of them allows the source a packet from `P` shows when it arrives. That is `P`, or the last hop with `type: "nat"` on its way, which puts its own address on the packet ([forwarding.md](./forwarding.md#g1-a-nat-rewrites-the-source)). One way that is carried and admitted is enough.
 
 If the target is a role, reaching any member counts as reaching the target.

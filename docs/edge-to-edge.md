@@ -4,7 +4,7 @@
 <!-- constrained-by ./network.md#how-routes-are-chosen -->
 <!-- constrained-by ./compromise.md#connection-conditions -->
 
-Status: design. The user took the recommended answer to every Decision (2026-12-17).
+Status: implemented (P42). The user took the recommended answer to every Decision (2026-12-17).
 
 ## The problem
 
@@ -50,3 +50,17 @@ In the repro, the flow becomes `Unreachable` with `PrivateA` as the dead end, an
 - An oracle written before the implementation and independent of it: `prototype/forwarding/walks.py BASELINE TEST [count] [seed]`. It generates random small models: on premises reaches a subnet over a link of each type (`vpn`, `directconnect`, `peering`, `attachment`, none), directly, through a transit gateway network or through a transit gateway component, and the subnet leaves through a NAT, a firewall then a NAT, a role of NATs, a role of a NAT and a proxy, or the internet gateway. Each flow is in a file of its own. The expected paths are the baseline binary's (before P42) less those where a NAT hop comes right after an edge link. The rule only prunes, so that filter is exact. On 1,000 models (seed 7), 3,377 of 4,000 flows have a path, and 67 lose all of them. Like the cases of `network/cases`, it does not check N4 or G1: P35's acceptance named a brute-force check of them that was never built.
 - Mutations that must fail it: the flag never set; the flag not cleared by a hop; the flag cleared by a local route; `compromise` ignoring the flag.
 - The all-model comparison of `paths`, `cuts`, `avail` and `compromise`, with each change explained. A grep finds three sample models with an edge link and a NAT (`samples/network/shop-network*.infra`). Their paths through the links go toward on premises, so no change is expected there.
+
+## Implemented
+
+<!-- derived-from #rule -->
+
+`network.rs` follows the [Rule](#rule). The walk's state is a network and whether the packet came over an edge link. The language tests are in `tests/network.rs` and `tests/compromise.rs`. Where the design left a point open, or the implementation reads it differently, it is listed here.
+
+- **Exact, not an over-approximation.** `Walker::aim` works out the moves from both states of every network. `reaches` and the dead ends are kept per state. `find_paths` prunes with them as before, and they are exact: a packet that came over an edge link and reaches only a NAT is not walked past it.
+- **`compromise` reads `arrivals`.** There is no function `reaching`. `arrivals` walks backwards over the states from the target and returns those that came over no link: a foothold sends packets of its own.
+- **The dead end.** A network where a NAT hop is cut is a dead end, even when another hop of the same route moves the packet on. Only a flow with no path names it.
+- **The repro writes no type.** `10-edge-to-edge.infra` writes `Dx` with no `type`, so the rule does not apply to the file as it is, and its path is still found. The tests add `type: "directconnect"` to it, and then the flow is `Unreachable` at `PrivateA`. The file and the `.out` files of `network/cases` are audit records, written by hand, and stay as they are.
+- **A local route ends the path.** A local route goes straight to the destination, so no hop follows one. That it keeps the flag cannot be observed: a mutant that clears the flag there passes every test and the oracle. The test that comes closest delivers by a local route after the line (`OnPrem -> Dx -> PrivateA -> local(Vpc) -> PublicA`).
+- **A role of a NAT and another member.** After an edge link the path still names the role, and `avail` and `cuts` read the role's up condition. With the NAT member up and the other down, the role reads as up though no member carries the packet. This is optimistic and left open: a path would need to name the members that carry it.
+- **Checks.** `walks.py` reports `flow diffs 0` on 1,000 models (seed 7: 3,377 flows with a path before, 67 left with none) and on 300 models each for seeds 1 to 5. The all-model comparison of `paths`, `cuts`, `avail`, `verify` and `compromise` over `samples/` and `prototype/` changed nothing: no model there has a typed edge link followed by a NAT. `p41-checks/run.sh` prints the same as before.
