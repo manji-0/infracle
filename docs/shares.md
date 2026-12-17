@@ -98,7 +98,7 @@ No model writes `mode: "shards"` (checked over the 1,047 `.infra` files). Every 
 <!-- derived-from #which-reader-reads-which-user -->
 <!-- constrained-by ./twin-classes.md -->
 
-Status: designed, awaiting the user's answer to its Decisions.
+Status: designed; the user took the recommended answer to all three Decisions (2026-12-17).
 
 P36 left unequal shares out (Decision 3 above). Two cases need them:
 
