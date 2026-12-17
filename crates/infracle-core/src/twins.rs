@@ -53,12 +53,6 @@ pub struct Orbit {
     pub others: Vec<(usize, Swap)>,
 }
 
-impl Orbit {
-    pub fn size(&self) -> usize {
-        1 + self.others.len()
-    }
-}
-
 /// How a circuit's names are read: each as itself or another name, or as no name at all.
 trait Renaming {
     fn basic(&self, b: Basic) -> Option<Basic>;

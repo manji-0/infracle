@@ -219,7 +219,7 @@ const COMPONENT: &[FieldSpec] = &[
     field("retention", Shape::Duration),
     field("monthlyCost", Shape::Amount),
     relation("in", &[Root::Domain], &[]),
-    relation("fulfils", &[Root::Role], &["primary"]),
+    relation("fulfils", &[Root::Role], &["primary", "share"]),
     relation("requires", &[Root::Role, Root::Flow], &["soft", "start"]),
     relation("backsUp", &[Root::Role], &[]),
     relation("attaches", &[Root::Network], &[]),
@@ -252,7 +252,7 @@ const ROLE: &[FieldSpec] = &[
     field("replication", Shape::Words(&["sync", "async", "none"])),
     field("maxLag", Shape::Duration),
     field("quorum", Shape::Words(&["majority"])),
-    relation("fulfils", &[Root::Role], &[]),
+    relation("fulfils", &[Root::Role], &["share"]),
     relation("requires", &[Root::Role, Root::Flow], &["soft", "start"]),
     field("terraform", Shape::Text),
 ];

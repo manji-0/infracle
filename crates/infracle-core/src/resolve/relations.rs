@@ -2,7 +2,7 @@ use super::Resolver;
 use crate::diag::Code;
 use crate::ids::*;
 use crate::model::*;
-use crate::num::{parse_hours, Ratio};
+use crate::num::{parse_decimal, parse_hours, Ratio};
 use crate::types::{Constraint, Root, Shape};
 use infracle_syntax::{Arg, Const, Ident, Span, Value, ValueKind};
 use num_traits::Zero;
@@ -16,6 +16,8 @@ struct RelItem {
     grace: Option<Ratio>,
     /// The time of `after(X, 4m)`, in hours (docs/ordered-failures.md).
     at: Option<Ratio>,
+    /// The weight of `share(R, 2)` (docs/shares.md, P40).
+    weight: Option<Ratio>,
     span: Span,
 }
 
@@ -287,6 +289,7 @@ impl Resolver {
                     word: None,
                     grace: None,
                     at: None,
+                    weight: None,
                     span: v.span,
                 }),
                 ValueKind::Call(p)
@@ -302,14 +305,20 @@ impl Resolver {
                         [Arg::Dur { text, .. }] => Some(parse_hours(text)),
                         _ => None,
                     };
-                    let (grace, at) = match (w, p.call.args.len(), duration) {
-                        ("after", 2, Some(Some(t))) => (None, Some(t)),
-                        ("soft", 2, Some(Some(g))) if !g.is_zero() => (Some(g), None),
-                        (w, 1, _) if w != "after" => (None, None),
+                    let number = match &p.call.args[1..] {
+                        [Arg::Num { text, .. }] => parse_decimal(text),
+                        _ => None,
+                    };
+                    let (grace, at, weight) = match (w, p.call.args.len(), duration, number) {
+                        ("after", 2, Some(Some(t)), _) => (None, Some(t), None),
+                        ("soft", 2, Some(Some(g)), _) if !g.is_zero() => (Some(g), None, None),
+                        ("share", 2, _, Some(n)) if !n.is_zero() => (None, None, Some(n)),
+                        (w, 1, _, _) if w != "after" && w != "share" => (None, None, None),
                         _ => {
                             let message = match w {
                                 "soft" => format!("`{w}` takes a name and at most one duration greater than 0, as in `{w}(Name, 1h)`"),
                                 "after" => format!("`{w}` takes a name and a duration, as in `{w}(Name, 4m)`"),
+                                "share" => format!("`{w}` takes a name and a weight greater than 0, as in `{w}(Name, 2)`"),
                                 _ => format!("`{w}` takes one name, as in `{w}(Name)`"),
                             };
                             self.err(Code::InvalidClause, v.span, message);
@@ -321,11 +330,18 @@ impl Resolver {
                         word: Some(p.call.name.clone()),
                         grace,
                         at,
+                        weight,
                         span: v.span,
                     });
                 }
                 _ => {
-                    let wrap: String = words.iter().map(|w| format!(" or `{w}(Name)`")).collect();
+                    let wrap: String = words
+                        .iter()
+                        .map(|&w| match w {
+                            "share" => " or `share(Name, 2)`".to_string(),
+                            _ => format!(" or `{w}(Name)`"),
+                        })
+                        .collect();
                     self.err(
                         Code::InvalidClause,
                         v.span,
@@ -415,6 +431,18 @@ impl Resolver {
                     if !role.members.contains(&c) {
                         role.members.push(c);
                     }
+                    if let Some(w) = &item.weight {
+                        if role.shards {
+                            role.shares.insert(Node::Component(c), w.clone());
+                        } else {
+                            let message = format!(
+                                "`share` does not apply to role `{}`: only a member of a role with `mode: \"shards\"` serves a share of the users",
+                                role.name
+                            );
+                            self.err(Code::InvalidClause, item.name.span, message);
+                        }
+                        continue;
+                    }
                     if item.word.is_none() || role.primaries.contains(&c) {
                         continue;
                     }
@@ -447,6 +475,9 @@ impl Resolver {
                         );
                         self.err(Code::InvalidClause, item.name.span, message);
                         continue;
+                    }
+                    if let Some(w) = &item.weight {
+                        role.shares.insert(Node::Role(sub), w.clone());
                     }
                     if role.shard_roles.contains(&sub) {
                         continue;

@@ -384,9 +384,11 @@ pub struct Analysis<'m> {
     /// fold away.
     uncollapsed: Option<Circuit>,
     stop: Stop,
-    /// One analysis per class of users when a shards role splits them, each with an equal
-    /// share; empty without one. `Err` holds the count past [`MAX_USERS`] (docs/shares.md).
+    /// One analysis per class of users when a shards role splits them; empty without one.
+    /// `Err` holds the count past [`MAX_USERS`] (docs/shares.md).
     users: Result<Vec<Analysis<'m>>, usize>,
+    /// Each class's share of the users, in class order: they sum to 1.
+    weights: Vec<Ratio>,
     /// The classes of `users` in orbits of twins (docs/twin-classes.md), in class order;
     /// empty without classes.
     orbits: Vec<Orbit>,
@@ -408,7 +410,13 @@ enum Figure {
 impl<'m> Analysis<'m> {
     pub fn new(checked: &Checked<'m>, basis: Basis, bounds: Bounds) -> Self {
         let model = checked.model;
-        let classes = user_classes(model);
+        let (classes, weights) = match user_classes(model) {
+            Ok(classes) => {
+                let (chosen, weights): (Vec<_>, _) = classes.into_iter().unzip();
+                (Ok(chosen), weights)
+            }
+            Err(n) => (Err(n), Vec::new()),
+        };
         let users: Result<Vec<Analysis<'m>>, usize> =
             classes.as_ref().map_err(|&n| n).map(|classes| {
                 classes
@@ -425,6 +433,7 @@ impl<'m> Analysis<'m> {
         };
         Analysis {
             users,
+            weights,
             orbits,
             ..Analysis::for_user(model, basis, bounds, &HashMap::new())
         }
@@ -447,6 +456,7 @@ impl<'m> Analysis<'m> {
                 .then(|| Circuit::build_for(model, Basis::Estimate, user)),
             stop: Stop::never(),
             users: Ok(Vec::new()),
+            weights: Vec::new(),
             orbits: Vec::new(),
             switchovers: RefCell::default(),
         }
@@ -504,7 +514,7 @@ impl<'m> Analysis<'m> {
     /// The same analysis with every class its own orbit: each figure read over every class.
     #[cfg(test)]
     fn without_twins(mut self) -> Self {
-        self.orbits = (0..self.orbits.iter().map(Orbit::size).sum())
+        self.orbits = (0..self.weights.len())
             .map(|rep| Orbit {
                 rep,
                 others: Vec::new(),
@@ -522,8 +532,16 @@ impl<'m> Analysis<'m> {
         }
     }
 
-    /// The mean of `figure` over the classes of users, or `figure` of `self` when no shards
-    /// role splits them. Each class has the same share.
+    /// The share of the users the classes of `o` hold together.
+    fn orbit_weight(&self, o: &Orbit) -> Ratio {
+        std::iter::once(o.rep)
+            .chain(o.others.iter().map(|(i, _)| *i))
+            .map(|i| &self.weights[i])
+            .sum()
+    }
+
+    /// The mean of `figure` over the classes of users, each weighted by its share, or `figure`
+    /// of `self` when no shards role splits them.
     fn per_user(
         &self,
         figure: impl Fn(&Analysis<'m>) -> Result<Ratio, NotDecided>,
@@ -536,9 +554,9 @@ impl<'m> Analysis<'m> {
         // class not decided is a representative, so its own reason is the one returned.
         let mut sum = Ratio::zero();
         for o in &self.orbits {
-            sum += figure(&users[o.rep])? * Ratio::from_integer(o.size().into());
+            sum += figure(&users[o.rep])? * self.orbit_weight(o);
         }
-        Ok(sum / Ratio::from_integer(users.len().into()))
+        Ok(sum)
     }
 
     /// Whether `node` reaches a shards role through what it requires, its roles' members and
@@ -575,11 +593,14 @@ impl<'m> Analysis<'m> {
             return None;
         }
         let users = self.users()?.ok()?;
-        let down = users
-            .iter()
-            .filter(|u| u.level_one(node, fails) == Level::Down)
-            .count();
-        Some(Ratio::new(down.into(), users.len().into()))
+        Some(
+            users
+                .iter()
+                .zip(&self.weights)
+                .filter(|(u, _)| u.level_one(node, fails) == Level::Down)
+                .map(|(_, w)| w)
+                .sum(),
+        )
     }
 
     /// Every event that a collapsed node in the service's circuit covers, with the nodes that
@@ -1503,7 +1524,6 @@ impl<'m> Analysis<'m> {
             return self.outage_figures_one(s);
         };
         let users = users?;
-        let n = Ratio::from_integer(users.len().into());
         let mut mean = OutageFigures {
             availability: Ratio::zero(),
             structure: Ratio::zero(),
@@ -1512,7 +1532,7 @@ impl<'m> Analysis<'m> {
         };
         for o in &self.orbits {
             let f = users[o.rep].outage_figures_one(s)?;
-            let share = Ratio::from_integer(o.size().into()) / &n;
+            let share = self.orbit_weight(o);
             mean.availability += f.availability * &share;
             mean.structure += f.structure * &share;
             mean.switchover += f.switchover * &share;
@@ -1704,7 +1724,6 @@ impl<'m> Analysis<'m> {
                 rows: Vec::new(),
             };
         }
-        let n = Ratio::from_integer(users.len().into());
         let mut hidden: BTreeMap<Basic, ImportanceRow> = BTreeMap::new();
         let mut decided: BTreeSet<Basic> = BTreeSet::new();
         for row in reports.iter().flat_map(|r| &r.rows) {
@@ -1726,7 +1745,7 @@ impl<'m> Analysis<'m> {
                 gain: Ratio::zero(),
             };
             let mut share = Ok(Ratio::zero());
-            for r in &reports {
+            for (r, w) in reports.iter().zip(&self.weights) {
                 let a = r.availability.as_ref().expect("checked above");
                 let row = r.rows.iter().find(|row| row.event == event);
                 let (imp, sh) = match row {
@@ -1744,12 +1763,12 @@ impl<'m> Analysis<'m> {
                         Ok(Ratio::zero()),
                     ),
                 };
-                mean.up += imp.up / &n;
-                mean.down += imp.down / &n;
-                mean.birnbaum += imp.birnbaum / &n;
-                mean.gain += imp.gain / &n;
+                mean.up += imp.up * w;
+                mean.down += imp.down * w;
+                mean.birnbaum += imp.birnbaum * w;
+                mean.gain += imp.gain * w;
                 share = match (share, sh) {
-                    (Ok(total), Ok(x)) => Ok(total + x / &n),
+                    (Ok(total), Ok(x)) => Ok(total + x * w),
                     (Err(e), _) | (_, Err(e)) => Err(e),
                 };
             }
@@ -2285,39 +2304,36 @@ fn choose(n: usize, k: usize) -> usize {
     c
 }
 
-/// Every class of users: one member of each shards role, in model order, each class with the
-/// same share. Empty when the model has no shards role; `Err` holds the count past
-/// [`MAX_USERS`] (docs/shares.md).
-fn user_classes(model: &Model) -> Result<Vec<HashMap<RoleId, Node>>, usize> {
-    let mut classes = vec![HashMap::new()];
+/// A class of users: the member it chooses of each shards role, and its share of the users.
+type Class = (HashMap<RoleId, Node>, Ratio);
+
+/// Every class of users: one member of each shards role, in model order, with its share of
+/// the users, the product over the roles of its member's share of the role. Empty when the
+/// model has no shards role; `Err` holds the count past [`MAX_USERS`] (docs/shares.md).
+fn user_classes(model: &Model) -> Result<Vec<Class>, usize> {
+    let mut classes = vec![(HashMap::new(), Ratio::one())];
     let mut count: usize = 1;
     for r in model.role_ids().filter(|&r| model.role(r).shards) {
-        let role = model.role(r);
-        let members: Vec<Node> = role
-            .members
-            .iter()
-            .map(|&c| Node::Component(c))
-            .chain(role.shard_roles.iter().map(|&s| Node::Role(s)))
-            .collect();
+        let members = model.role(r).shard_members();
         count = count.saturating_mul(members.len().max(1));
         if count > MAX_USERS {
             continue;
         }
         classes = classes
             .into_iter()
-            .flat_map(|class: HashMap<RoleId, Node>| {
+            .flat_map(|(class, weight): Class| {
                 let members = &members;
-                members.iter().map(move |&m| {
+                members.iter().map(move |(m, share)| {
                     let mut class = class.clone();
-                    class.insert(r, m);
-                    class
+                    class.insert(r, *m);
+                    (class, &weight * share)
                 })
             })
             .collect();
     }
     match count {
         _ if count > MAX_USERS => Err(count),
-        _ if classes.len() == 1 && classes[0].is_empty() => Ok(Vec::new()),
+        _ if classes.len() == 1 && classes[0].0.is_empty() => Ok(Vec::new()),
         _ => Ok(classes),
     }
 }
@@ -2377,7 +2393,7 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9,
         let model = model_of(text);
         let checked = Checked::new(&model, Vec::new()).unwrap();
         let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
-        a.orbits.iter().map(Orbit::size).collect()
+        a.orbits.iter().map(|o| 1 + o.others.len()).collect()
     }
 
     #[test]
@@ -2404,6 +2420,7 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9,
         use crate::circuit::random::Rng;
         let zones = ["Za", "Zb", "Zc"];
         let mut twinned = 0;
+        let mut unequal = 0;
         for seed in 0..40 {
             let mut rng = Rng(seed);
             let n = rng.between(2, 5);
@@ -2434,6 +2451,29 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9,
                 }
                 text = text.replace("requires: [G]", "requires: [G, H]");
             }
+            // A share on some members (docs/shares.md, P40): twins may differ in weight.
+            let weight = |rng: &mut Rng| [1, 2, 3, 5][rng.between(0, 3)];
+            for i in 0..n {
+                let w = weight(&mut rng);
+                text = text.replace(
+                    &format!("fulfils: G }}\nconst P{i}:"),
+                    &format!("fulfils: share(G, {w}) }}\nconst P{i}:"),
+                );
+            }
+            let shares: Vec<u32> = (0..m).map(|_| weight(&mut rng)).collect();
+            text = text
+                .lines()
+                .map(|line| {
+                    let j = (0..m).find(|j| line.starts_with(&format!("const C{j}:")));
+                    match j {
+                        Some(j) => {
+                            line.replace("fulfils: H", &format!("fulfils: share(H, {})", shares[j]))
+                        }
+                        None => line.to_string(),
+                    }
+                })
+                .map(|line| line + "\n")
+                .collect();
             let model = model_of(&text);
             let checked = Checked::new(&model, Vec::new()).unwrap();
             let s = ServiceId(0);
@@ -2441,6 +2481,15 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9,
                 let twins = Analysis::new(&checked, basis, Bounds::default());
                 if basis == Basis::Estimate && twins.orbits.len() < n * m {
                     twinned += 1;
+                }
+                let weighs = |i: usize| &twins.weights[i];
+                if basis == Basis::Estimate
+                    && twins
+                        .orbits
+                        .iter()
+                        .any(|o| o.others.iter().any(|(i, _)| weighs(*i) != weighs(o.rep)))
+                {
+                    unequal += 1;
                 }
                 let every = Analysis::new(&checked, basis, Bounds::default()).without_twins();
                 assert_eq!(every.orbits.len(), n * m, "seed {seed}");
@@ -2457,6 +2506,10 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9,
             }
         }
         assert!(twinned >= 15, "only {twinned} of 40 models have twins");
+        assert!(
+            unequal >= 20,
+            "only {unequal} of 40 models have twins of unequal shares"
+        );
     }
 
     #[test]

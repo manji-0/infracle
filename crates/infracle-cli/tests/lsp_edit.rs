@@ -234,6 +234,7 @@ fn a_relation_field_offers_the_declarations_of_the_kinds_it_accepts() {
     assert_eq!(at(&mut server, "fulfils: [Tier, §"), set(&["Tier"]));
     assert_eq!(at(&mut server, "fulfils: [§"), set(&["Tier"]));
     assert_eq!(at(&mut server, "fulfils: primary(§"), set(&["Tier"]));
+    assert_eq!(at(&mut server, "fulfils: [share(§"), set(&["Tier"]));
     assert_eq!(at(&mut server, "requires: [soft(§"), set(&["Tier"]));
     assert_eq!(at(&mut server, "requires: soft(§"), set(&["Tier"]));
     assert_eq!(at(&mut server, "attaches: [§"), set(&["Net"]));

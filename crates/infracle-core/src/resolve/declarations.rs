@@ -461,6 +461,7 @@ impl Resolver {
                     consensus,
                     shards,
                     shard_roles: Vec::new(),
+                    shares: HashMap::new(),
                     majority: shards && majority,
                     switchover_hours,
                     failback_hours: self.hours(c, "failback", false),

@@ -465,8 +465,8 @@ fn relation(
     let Some(Shape::Relation { to, words }) = entry.root.field(field).map(|f| f.shape) else {
         return Vec::new();
     };
-    // `primary(` is the wrapper of `fulfils`, and `soft(` and `start(` of `requires`; any other
-    // is no context.
+    // `primary(` and `share(` are the wrappers of `fulfils`, and `soft(` and `start(` of
+    // `requires`; any other is no context.
     if wrap.is_some_and(|w| !words.contains(&w)) {
         return Vec::new();
     }

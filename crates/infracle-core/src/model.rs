@@ -304,13 +304,16 @@ pub struct Role {
     /// `mode: "consensus"`: the members vote, and a write is committed on a majority
     /// (docs/consensus.md).
     pub consensus: bool,
-    /// `mode: "shards"`: each member serves its own equal share of the users, and only that
-    /// share (docs/shares.md).
+    /// `mode: "shards"`: each member serves its own share of the users, and only that share
+    /// (docs/shares.md).
     pub shards: bool,
     /// The roles that write `fulfils` this shards role: members besides `members`. Each is
     /// also a hard entry of `requires`, which is what every user at once needs; one user's
     /// circuit reads only the member that holds the user (docs/cluster-mode.md).
     pub shard_roles: Vec<RoleId>,
+    /// The weight `share(R, w)` gives a member of this shards role, a positive number; a
+    /// member not here weighs 1 (docs/shares.md, P40).
+    pub shares: HashMap<Node, Ratio>,
     /// `quorum: "majority"` on a shards role: a user is served only while more than half of
     /// its members are up (docs/cluster-mode.md).
     pub majority: bool,
@@ -339,6 +342,25 @@ pub struct Role {
 }
 
 impl Role {
+    /// The members of a shards role, the components then the roles, each with its share of
+    /// the role's users.
+    pub fn shard_members(&self) -> Vec<(Node, Ratio)> {
+        let members: Vec<Node> = self
+            .members
+            .iter()
+            .map(|&c| Node::Component(c))
+            .chain(self.shard_roles.iter().map(|&s| Node::Role(s)))
+            .collect();
+        let weight = |m: &Node| {
+            self.shares
+                .get(m)
+                .cloned()
+                .unwrap_or_else(<Ratio as num_traits::One>::one)
+        };
+        let total: Ratio = members.iter().map(weight).sum();
+        members.iter().map(|m| (*m, weight(m) / &total)).collect()
+    }
+
     /// Whether losing a serving member costs `switchover`: a failover role, or a role with
     /// `switchover` and more than one member (docs/transitions.md).
     pub fn switching(&self) -> bool {

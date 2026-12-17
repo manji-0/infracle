@@ -151,3 +151,107 @@ fn a_model_without_shards_prints_no_everyone_line() {
     assert!(!out.contains("everyone served"), "{out}");
     assert!(!out.contains("of users"), "{out}");
 }
+
+/// Two cells of unequal size (docs/shares.md, P40): `Big` holds three parts of the users at
+/// 99.9%, `Small` one part at 99.0%.
+const SIZED: &str = r#"const Cells: Role = { label: "cells", mode: "shards" }
+const Big: Component = { label: "cell 1", scope: "global", mtbf: 999h, mttr: 1h, fulfils: share(Cells, 3) }
+const Small: Component = { label: "cell 2", scope: "global", mtbf: 99h, mttr: 1h, fulfils: Cells }
+const S: Service = { label: "users", requires: [Cells] }
+const LoseSmall: Scenario = { label: "small", fails: [Small] }
+survives(S, LoseSmall)
+"#;
+
+#[test]
+fn a_share_weighs_each_cell_by_its_users() {
+    let out = verify(SIZED);
+    has(&out, "availability (exact):    99.67500%");
+    // 8.76 a year for `Big` and 87.6 for `Small`, weighted 3 to 1.
+    has(&out, "outages:                 28.47 per year");
+    has(&out, "    {Small}  (25% of users)\n");
+    has(&out, "    {Big}  (75% of users)\n");
+    has(&out, "survives(S, LoseSmall): unmet  [down for 25%]");
+    has(&out, "Small: down S (25%); degraded -");
+    let (_dir, path) = fixture(SIZED);
+    has(
+        &infracle(&["impact", &path]).stdout,
+        "Small  I(e)  25.00000%",
+    );
+    // Equal shares, as before P40.
+    let out = verify(&SIZED.replace("share(Cells, 3)", "Cells"));
+    has(&out, "availability (exact):    99.45000%");
+    has(&out, "    {Small}  (50% of users)\n");
+}
+
+#[test]
+fn a_share_of_one_reads_as_no_share() {
+    // Every line but the temporary path of the assertion.
+    let text = |share: &str| -> Vec<String> {
+        verify(&SIZED.replace("share(Cells, 3)", share))
+            .lines()
+            .filter(|l| !l.contains("asserted at"))
+            .map(String::from)
+            .collect()
+    };
+    assert_eq!(text("share(Cells, 1)"), text("Cells"));
+}
+
+/// A user is in one member of each shards role, so a class's share is the product of its
+/// members' shares: `A2` and `B1` together stop all but 75% × 60% of the users.
+#[test]
+fn the_share_of_a_class_is_the_product_over_its_shards_roles() {
+    let text = r#"const A: Role = { label: "a", mode: "shards" }
+const B: Role = { label: "b", mode: "shards" }
+const A1: Component = { label: "a1", scope: "global", mtbf: 999h, mttr: 1h, fulfils: share(A, 3) }
+const A2: Component = { label: "a2", scope: "global", mtbf: 99h, mttr: 1h, fulfils: A }
+const B1: Component = { label: "b1", scope: "global", mtbf: 999h, mttr: 1h, fulfils: B }
+const B2: Component = { label: "b2", scope: "global", mtbf: 99h, mttr: 1h, fulfils: share(B, 1.5) }
+const S: Service = { label: "users", requires: [A, B] }
+const LoseTwo: Scenario = { label: "a2 and b1", fails: [A2, B1] }
+survives(S, LoseTwo)
+"#;
+    let out = verify(text);
+    // (75% × 99.9% + 25% × 99%) × (40% × 99.9% + 60% × 99%).
+    has(&out, "availability (exact):    99.03708%");
+    has(&out, "    {B1}  (40% of users)\n");
+    has(&out, "survives(S, LoseTwo): unmet  [down for 55%]");
+}
+
+#[test]
+fn a_share_needs_a_shards_role_and_a_weight_above_zero() {
+    let check = |text: &str| {
+        let (_dir, path) = fixture(text);
+        infracle(&["check", &path])
+    };
+    for bad in ["share(Cells, 0)", "share(Cells)", "share(Cells, 2h)"] {
+        let run = check(&SIZED.replace("share(Cells, 3)", bad));
+        assert_eq!(run.code, 1, "{bad}: {}", run.stdout);
+        has(
+            &run.stdout,
+            "error[InvalidClause]: `share` takes a name and a weight greater than 0, as in `share(Name, 2)`",
+        );
+    }
+    let run = check(&SIZED.replace(r#"mode: "shards""#, "needs: 1"));
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    has(
+        &run.stdout,
+        "error[InvalidClause]: `share` does not apply to role `Cells`: only a member of a role with `mode: \"shards\"` serves a share of the users",
+    );
+}
+
+/// An imported model is edited with `override`; a share written there weighs as one written in
+/// place.
+#[test]
+fn an_override_can_give_a_member_its_share() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base.infra");
+    std::fs::write(&base, SIZED.replace("share(Cells, 3)", "Cells")).unwrap();
+    let intent = dir.path().join("intent.infra");
+    std::fs::write(
+        &intent,
+        "extends \"./base.infra\"\noverride Big { fulfils: share(Cells, 3) }\n",
+    )
+    .unwrap();
+    let out = infracle(&["verify", intent.to_str().unwrap()]).stdout;
+    has(&out, "availability (exact):    99.67500%");
+}

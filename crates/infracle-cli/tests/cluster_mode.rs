@@ -170,3 +170,17 @@ fn a_cap_below_the_nodes_of_every_shard_together_still_decides_the_switchover_te
     let body = |out: &str| out.lines().skip(1).collect::<Vec<_>>().join("\n");
     assert_eq!(body(&small), body(&default));
 }
+
+/// A shard role takes a share as a component does (docs/shares.md, P40): shard 0 of three,
+/// alike in all else, holds half the users.
+#[test]
+fn a_shard_role_takes_its_share() {
+    let three = [("Za", "Zb"), ("Za", "Zb"), ("Za", "Zb")];
+    let text = cluster(&three, false).replace(
+        "maxLag: 1s, fulfils: G }\nconst P0",
+        "maxLag: 1s, fulfils: share(G, 2) }\nconst P0",
+    );
+    let out = run("verify", &text).stdout;
+    has(&out, "    {P0, R0}  (50% of users)\n");
+    has(&out, "    {P1, R1}  (25% of users)\n");
+}
