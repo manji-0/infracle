@@ -175,6 +175,14 @@ fn field_names_are_the_unwritten_fields_of_the_root_kind_required_ones_first() {
     assert_eq!(labels(&link).iter().filter(|l| *l == "between").count(), 1);
     let between = link.iter().find(|i| i["label"] == "between").unwrap();
     assert_eq!(between["insertText"], "between: ");
+    // A Transit Gateway attachment is `partOf` its gateway (docs/tgw-route-tables.md).
+    assert!(label_set(&link).contains("partOf") && label_set(&link).contains("entersAt"));
+    let part_of = label_set(&items_at(
+        &mut server,
+        &path,
+        &format!("{MODEL}const X: Link = {{ label: \"x\", partOf: §"),
+    ));
+    assert_eq!(part_of, set(&["Net"]));
 }
 
 #[test]

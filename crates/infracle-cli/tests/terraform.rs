@@ -746,6 +746,40 @@ fn two_declarations_with_one_address_are_the_error_of_the_model() {
     );
 }
 
+/// The zone copies of a Transit Gateway table share its address: allowed only under a network
+/// that a link is also part of, or under the declaration that wrote the address first.
+#[test]
+fn one_address_is_shared_only_by_the_copies_under_a_gateway() {
+    let copies = r#"const R: Region = { label: "r" }
+const G: Network = { label: "g", in: R, terraform: "aws_ec2_transit_gateway.g" }
+const DefA: Network = { label: "default (a)", partOf: G, terraform: "aws_ec2_transit_gateway.g" }
+const TA: Network = { label: "t (a)", partOf: G, terraform: "aws_ec2_transit_gateway_route_table.t" }
+const TC: Network = { label: "t (c)", partOf: G, terraform: "aws_ec2_transit_gateway_route_table.t" }
+const V: Network = { label: "v", in: R }
+const Att: Link = { label: "att", partOf: G, between: [V, G], entersAt: TA }
+"#;
+    let check = |text: &str| {
+        let (_dir, path) = fixture(text);
+        infracle(&["check", &path])
+    };
+    let run = check(copies);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+    // With no link part of G, G is a VPC and the copies are two declarations of one address.
+    let run = check(&copies.edit(
+        "const Att: Link = { label: \"att\", partOf: G, between: [V, G], entersAt: TA }\n",
+        "",
+    ));
+    let errs: Vec<&str> = run
+        .stdout
+        .lines()
+        .filter(|l| l.contains("error["))
+        .collect();
+    assert_eq!(errs.len(), 2, "{}", run.stdout);
+    assert!(errs
+        .iter()
+        .all(|e| e.contains("InvalidClause") && e.contains("is already the `terraform` address")));
+}
+
 #[test]
 fn a_plan_is_not_a_state() {
     let (_dir, path) = state_file(&json!({"format_version": "1.2", "planned_values": {}}));
@@ -1365,6 +1399,25 @@ fn a_subnet_in_a_zone_without_an_attachment_subnet_gets_a_note() {
         "{out}"
     );
     assert!(notes(&out).iter().any(|n| n.starts_with("// note: aws_subnet.spoke[\"app1-c\"]: route 0.0.0.0/0 -> aws_ec2_transit_gateway.hub: no attachment subnet in ap-northeast-1c")), "{out}");
+    // Appliance mode chooses the destination's zone only: the source zone still needs an
+    // attachment subnet.
+    let out = isolated_with(|s| {
+        let att = "aws_ec2_transit_gateway_vpc_attachment.spoke[\"app1\"]";
+        set_attr(s, att, "appliance_mode_support", json!("enable"));
+        resource(s, att)["values"]["subnet_ids"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+    });
+    assert!(
+        decl_line(&out, "SubnetSpokeApp1A")
+            .contains("routes: { default: Ec2TransitGatewayVpcAttachmentSpokeApp1 }"),
+        "{out}"
+    );
+    assert!(
+        !decl_line(&out, "SubnetSpokeApp1C").contains("routes:"),
+        "{out}"
+    );
 }
 
 // ---- P41: drift of the network form ------------------------------------------------------------
@@ -1454,6 +1507,36 @@ fn a_changed_association_in_the_state_is_found_too() {
                 && f.contains("entersAt:")),
         "{}",
         run.stdout
+    );
+}
+
+/// Zone copies share an address: a model that leaves one out still writes the address, and the
+/// missing copy is reported by its label.
+#[test]
+fn a_zone_copy_the_model_leaves_out_is_unmodeled() {
+    let run = drift_isolated(|t| {
+        let kept: Vec<&str> = t
+            .lines()
+            .filter(|l| !l.starts_with("const Ec2TransitGatewayRouteTableSpokesC:"))
+            .collect();
+        assert_eq!(kept.len() + 1, t.lines().count());
+        kept.join("\n").replace(
+            "Ec2TransitGatewayRouteTableSpokesC",
+            "Ec2TransitGatewayRouteTableSpokesA",
+        )
+    });
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = drift_errors(&run);
+    assert_eq!(found.len(), 0, "{}", run.stdout);
+    let unmodeled: Vec<&str> = findings(&run)
+        .into_iter()
+        .filter(|f| f.contains("DriftUnmodeled"))
+        .collect();
+    assert_eq!(unmodeled.len(), 1, "{}", run.stdout);
+    assert!(
+        unmodeled[0].contains("`aws_ec2_transit_gateway_route_table.spokes (ap-northeast-1c)`"),
+        "{}",
+        unmodeled[0]
     );
 }
 

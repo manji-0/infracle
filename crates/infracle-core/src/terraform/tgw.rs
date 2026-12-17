@@ -819,8 +819,10 @@ pub(super) fn subnet_routes(
             skipped(p, "the subnet's VPC has no attachment".into());
             Vec::new()
         }
-        Some(a) if a.appliance => a.copies(),
+        // Only a subnet in a zone the attachment has a subnet in reaches the gateway, in
+        // appliance mode too: that mode only chooses the destination's zone.
         Some(a) => match zone.filter(|z| a.zones().contains(z)) {
+            Some(_) if a.appliance => a.copies(),
             Some(z) => vec![a.copy(Some(z))],
             None => {
                 skipped(

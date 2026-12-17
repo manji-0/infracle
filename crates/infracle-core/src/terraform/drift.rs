@@ -1511,6 +1511,37 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         }
     }
 
+    // The zone copies of a Transit Gateway table or attachment, and the default table under its
+    // gateway, share an address: one the model leaves out is a copy fewer, not an unwritten
+    // resource. A copy whose label no declaration has is reported, as many as are missing.
+    for r in &state.resources {
+        let copies: Vec<&Decl> = skeleton
+            .decls_of(&r.address)
+            .into_iter()
+            .filter(|d| compared(d))
+            .collect();
+        let mine: Vec<&Tracked> = tracked.iter().filter(|t| t.address == r.address).collect();
+        if copies.len() <= 1 || mine.is_empty() || mine.len() >= copies.len() {
+            continue;
+        }
+        let gone = copies
+            .iter()
+            .filter(|d| !mine.iter().any(|t| t.label == d.label))
+            .take(copies.len() - mine.len());
+        for d in gone {
+            findings.push(Finding {
+                code: Code::DriftUnmodeled,
+                span: None,
+                message: format!(
+                    "{} ({}) is in the state, and no declaration writes its copy `{}`",
+                    quoted(r.address.as_str()),
+                    r.tf_type,
+                    d.label
+                ),
+            });
+        }
+    }
+
     for r in &state.resources {
         if unwritten.contains(&r.address) {
             findings.push(Finding {
