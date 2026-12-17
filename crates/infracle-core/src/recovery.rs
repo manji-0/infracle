@@ -355,9 +355,15 @@ impl<'a> Solver<'a> {
                 largest(candidates)
             }
             Node::Link(l) => {
-                candidates.push((self.own(Basic::Link(l)), Cause::Repair, 0));
-                for &d in &m.link(l).placed {
+                let link = m.link(l);
+                if link.has_event() {
+                    candidates.push((self.own(Basic::Link(l)), Cause::Repair, 0));
+                }
+                for &d in &link.placed {
                     candidates.push(self.input(Node::Domain(d)));
+                }
+                if let Some((p, _)) = link.part_of {
+                    candidates.push(self.input(Node::Network(p)));
                 }
                 largest(candidates)
             }
@@ -586,9 +592,15 @@ impl<'a> Solver<'a> {
                 of.into_iter().flatten().min()
             }
             Node::Link(l) => {
-                of.push((self.start)(Basic::Link(l)));
-                for &d in &m.link(l).placed {
+                let link = m.link(l);
+                if link.has_event() {
+                    of.push((self.start)(Basic::Link(l)));
+                }
+                for &d in &link.placed {
                     of.push(self.stop(Node::Domain(d)));
+                }
+                if let Some((p, _)) = link.part_of {
+                    of.push(self.stop(Node::Network(p)));
                 }
                 of.into_iter().flatten().min()
             }

@@ -127,14 +127,19 @@ fn next_networks(model: &Model, hop: Hop, from: NetworkId) -> Vec<NetworkId> {
                 (None, None) => return Vec::new(),
             };
             // Crossing toward the end a route table is part of, the packet is looked up in that
-            // table (audit N4). `check_enters` makes sure it is part of one end only.
-            match model.link(l).enters_at {
-                Some((table, _))
-                    if table != end && ancestors_or_self(model, table).contains(&end) =>
-                {
-                    vec![table]
-                }
-                _ => vec![end],
+            // table (audit N4). `check_enters` makes sure each entry is part of one end only;
+            // several under the end it crosses toward are alternatives, as several hops are.
+            let lands: Vec<NetworkId> = model
+                .link(l)
+                .enters_at
+                .iter()
+                .map(|&(n, _)| n)
+                .filter(|&n| n != end && ancestors_or_self(model, n).contains(&end))
+                .collect();
+            if lands.is_empty() {
+                vec![end]
+            } else {
+                lands
             }
         }
     }
@@ -422,6 +427,7 @@ pub(crate) fn finish(model: &mut Model, diags: &mut Vec<Diagnostic>, broken: boo
     sound &= break_part_of_cycles(model, diags);
     sound &= check_routes(model, diags);
     sound &= check_enters(model, diags);
+    sound &= check_link_part_of(model, diags);
     sound &= check_attached(model, diags);
     if !sound {
         return;
@@ -462,13 +468,29 @@ pub(crate) fn finish(model: &mut Model, diags: &mut Vec<Diagnostic>, broken: boo
                 names.dedup();
                 names.join(", ")
             };
-            let stuck = named(found.dead_ends.iter().copied().collect());
-            let dest = named(model.endpoint_networks(to));
+            // A dead end whose entry for the destination is `drop` dropped the packet.
+            let targets = model.endpoint_networks(to);
+            let (dropped, stuck): (Vec<NetworkId>, Vec<NetworkId>) =
+                found.dead_ends.iter().partition(|&&n| {
+                    targets
+                        .iter()
+                        .any(|&t| matches!(choose(model, n, t), Some(Choice::Route(r)) if r.drop))
+                });
+            let dest = named(targets);
+            let why = match (stuck.is_empty(), dropped.is_empty()) {
+                (_, true) => format!("routing runs out at {}", named(stuck)),
+                (true, false) => format!("it is dropped at {}", named(dropped)),
+                (false, false) => format!(
+                    "routing runs out at {}, and it is dropped at {},",
+                    named(stuck),
+                    named(dropped)
+                ),
+            };
             diags.push(Diagnostic::new(
                 Code::Unreachable,
                 flow.span,
                 format!(
-                    "flow `{}` has no path: routing runs out at {stuck} on the way to {dest}",
+                    "flow `{}` has no path: {why} on the way to {dest}",
                     flow.name
                 ),
             ));
@@ -531,29 +553,101 @@ fn break_part_of_cycles(model: &mut Model, diags: &mut Vec<Diagnostic>) -> bool 
     sound
 }
 
-/// `entersAt` names a network that is part of exactly one end of its link, and not the end
-/// itself: the route table of the side the packet arrives on.
+/// Each network of `entersAt` is part of exactly one end of its link, and not the end itself:
+/// the route table of the side the packet arrives on.
 fn check_enters(model: &Model, diags: &mut Vec<Diagnostic>) -> bool {
     let mut sound = true;
     for link in &model.links {
-        let (Some((table, span)), Some((a, b))) = (link.enters_at, link.between) else {
+        let Some((a, b)) = link.between else {
             continue;
         };
-        let above = ancestors_or_self(model, table);
-        let below = |end: NetworkId| end != table && above.contains(&end);
-        if below(a) == below(b) {
+        for &(table, span) in &link.enters_at {
+            let above = ancestors_or_self(model, table);
+            let below = |end: NetworkId| end != table && above.contains(&end);
+            if below(a) == below(b) {
+                sound = false;
+                diags.push(Diagnostic::new(
+                    Code::InvalidClause,
+                    span,
+                    format!(
+                        "`entersAt` of `{}` must be part of exactly one of its ends, `{}` or `{}`",
+                        link.name,
+                        model.network(a).name,
+                        model.network(b).name
+                    ),
+                ));
+            }
+        }
+    }
+    sound
+}
+
+/// A link `partOf` a network fails exactly when that network does, so the network is one of its
+/// ends and the link has no figure of its own (docs/tgw-route-tables.md). A scenario cannot fail
+/// such a link by itself.
+fn check_link_part_of(model: &mut Model, diags: &mut Vec<Diagnostic>) -> bool {
+    let mut sound = true;
+    for link in &model.links {
+        let Some((parent, span)) = link.part_of else {
+            continue;
+        };
+        if link
+            .between
+            .is_some_and(|(a, b)| parent != a && parent != b)
+        {
             sound = false;
             diags.push(Diagnostic::new(
                 Code::InvalidClause,
                 span,
                 format!(
-                    "`entersAt` of `{}` must be part of exactly one of its ends, `{}` or `{}`",
+                    "`partOf` of link `{}` must be one of its ends: the link fails when `{}` does",
                     link.name,
-                    model.network(a).name,
-                    model.network(b).name
+                    model.network(parent).name
                 ),
             ));
         }
+        let f = &link.figures;
+        if f.sla.is_some()
+            || f.estimate.is_some()
+            || f.mtbf_hours.is_some()
+            || f.mttr_hours.is_some()
+        {
+            sound = false;
+            diags.push(Diagnostic::new(
+                Code::InvalidClause,
+                span,
+                format!(
+                    "link `{}` is `partOf` `{}`, so it fails exactly when that network does and takes no `sla`, `estimate`, `mtbf` or `mttr`",
+                    link.name,
+                    model.network(parent).name
+                ),
+            ));
+        }
+    }
+    for s in 0..model.scenarios.len() {
+        let scenario = &model.scenarios[s];
+        let mut vacuous: Vec<Basic> = Vec::new();
+        for &b in scenario.fails.iter().chain(&scenario.destroys) {
+            if matches!(b, Basic::Link(l) if !model.link(l).has_event()) && !vacuous.contains(&b) {
+                vacuous.push(b);
+            }
+        }
+        for b in &vacuous {
+            let Basic::Link(l) = *b else { continue };
+            diags.push(Diagnostic::new(
+                Code::VacuousScenario,
+                scenario.span,
+                format!(
+                    "link `{}` is `partOf` a network, so it has no event of its own and scenario `{}` cannot stop it; name the network",
+                    model.link(l).name,
+                    scenario.name
+                ),
+            ));
+        }
+        let scenario = &mut model.scenarios[s];
+        scenario.fails.retain(|b| !vacuous.contains(b));
+        scenario.destroys.retain(|b| !vacuous.contains(b));
+        scenario.at.retain(|(b, _)| !vacuous.contains(b));
     }
     sound
 }

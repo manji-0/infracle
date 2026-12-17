@@ -202,6 +202,19 @@ impl Resolver {
                 );
                 continue;
             }
+            if let Some(drop) = self.drop_value(hops) {
+                if drop {
+                    routes.push(Route {
+                        key: route_key,
+                        span: key.span,
+                        hops: Vec::new(),
+                        drop: true,
+                    });
+                } else {
+                    self.network_broken = true;
+                }
+                continue;
+            }
             let hops = self.hops(hops);
             if hops.is_empty() {
                 self.network_broken = true;
@@ -211,9 +224,31 @@ impl Resolver {
                 key: route_key,
                 span: key.span,
                 hops,
+                drop: false,
             });
         }
         self.model.networks[n.index()].routes = routes;
+    }
+
+    /// Whether a route's value is `drop`: `Some(true)` for `drop` alone, `Some(false)` (an error
+    /// reported) for `drop` listed with hops, `None` when it does not name `drop`.
+    fn drop_value(&mut self, value: &Value) -> Option<bool> {
+        let is_drop = |v: &Value| matches!(&v.kind, ValueKind::Name(n) if n == DROP);
+        match &value.kind {
+            ValueKind::Name(_) if is_drop(value) => Some(true),
+            ValueKind::List(vs) if vs.iter().any(is_drop) => {
+                if vs.len() == 1 {
+                    return Some(true);
+                }
+                self.err(
+                    Code::InvalidClause,
+                    value.span,
+                    "`drop` drops the packet, so a route that drops lists no hop besides",
+                );
+                Some(false)
+            }
+            _ => None,
+        }
     }
 
     /// The hops of one route entry: a name, or a list of names, each a component or a link.
@@ -665,17 +700,36 @@ impl Resolver {
             }
             (Node::Link(l), "entersAt") => {
                 let targets = self.targets(field, items, kinds, constraint, owner);
-                if items.len() != 1 {
+                if items.is_empty() {
                     self.network_broken = true;
                     self.err(
                         Code::InvalidClause,
                         field.span,
-                        "`entersAt` takes one network, a route table of one end",
+                        "`entersAt` takes a network part of one end, or a list of them",
                     );
-                } else if let Some((Node::Network(t), _)) = targets.first() {
-                    self.model.links[l.index()].enters_at = Some((*t, items[0].span));
-                } else {
+                }
+                if targets.len() != items.len() {
                     self.network_broken = true;
+                }
+                for (target, item) in targets {
+                    if let Node::Network(t) = target {
+                        self.model.links[l.index()].enters_at.push((t, item.span));
+                    }
+                }
+            }
+            (Node::Link(l), "partOf") => {
+                let targets = self.targets(field, items, kinds, constraint, owner);
+                if items.len() != 1 || targets.len() != 1 {
+                    self.network_broken = true;
+                }
+                if items.len() > 1 {
+                    self.err(
+                        Code::InvalidClause,
+                        items[1].span,
+                        "`partOf` takes one network",
+                    );
+                } else if let Some((Node::Network(parent), item)) = targets.first() {
+                    self.model.links[l.index()].part_of = Some((*parent, item.span));
                 }
             }
             (Node::Flow(f), name @ ("from" | "to")) => {

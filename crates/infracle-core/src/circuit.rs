@@ -823,10 +823,15 @@ impl Builder<'_> {
             }
             Node::Link(l) => {
                 let link = model.link(l);
-                let mut of = vec![self.event(Basic::Link(l), at)];
+                let mut of = Vec::new();
+                if link.has_event() {
+                    of.push(self.event(Basic::Link(l), at));
+                }
                 if !collapsed {
                     of.extend(link.placed.iter().map(|&d| self.at(Node::Domain(d), at)));
                 }
+                // A link `partOf` a network fails exactly when that network does.
+                of.extend(link.part_of.map(|(p, _)| self.at(Node::Network(p), at)));
                 self.arena.all(of)
             }
             Node::Flow(f) => {

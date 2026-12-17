@@ -1475,7 +1475,7 @@ mod tests {
             ],
             Kind::Network => &["cidr"],
             // Generation writes no Transit Gateway route table yet (docs/forwarding.md, N4).
-            Kind::Link => &["entersAt"],
+            Kind::Link => &["entersAt", "partOf"],
             _ => &[],
         }
     }

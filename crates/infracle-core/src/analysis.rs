@@ -1930,7 +1930,11 @@ impl<'m> Analysis<'m> {
                     .filter(|&i| m.networks[i as usize].has_event())
                     .map(|i| Basic::Network(NetworkId(i))),
             )
-            .chain((0..m.links.len() as u32).map(|i| Basic::Link(LinkId(i))))
+            .chain(
+                (0..m.links.len() as u32)
+                    .filter(|&i| m.links[i as usize].has_event())
+                    .map(|i| Basic::Link(LinkId(i))),
+            )
             .collect();
         if self.basis == Basis::Sla {
             events.extend(

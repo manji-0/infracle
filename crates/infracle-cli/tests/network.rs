@@ -1551,6 +1551,256 @@ fn enters_at_must_be_part_of_exactly_one_end() {
     }
 }
 
+/// The N4 example written as the import writes a Transit Gateway with tables of its own: the
+/// attachments are `partOf` the gateway and carry no numbers (docs/tgw-route-tables.md, item 3).
+fn hairpin_part_of() -> String {
+    HAIRPIN
+        .edit(
+            "const Tgw: Network = { label: \"tgw\", in: R, estimate: 99.99 }",
+            "const Tgw: Network = { label: \"tgw\", in: R, sla: 99.99 }",
+        )
+        .replace("estimate: 99.9, between:", "partOf: Tgw, between:")
+        .replace("estimate: 99.9, in: R", "sla: 99.9, in: R")
+        .lines()
+        .map(|l| {
+            // Under the sla basis a network with no figure would read the region's.
+            if l.contains(": Network = ") && !l.starts_with("const Tgw:") {
+                l.replace(", in: R", "")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Spoke to spoke through one table, in the network form and in the component form the import
+/// writes for a plain default table.
+const SPOKES_NETWORK: &str = r#"const R: Region = { label: "r", estimate: 100 }
+const Tgw: Network = { label: "tgw", in: R, sla: 99.99 }
+const Rt: Network = { label: "rt", partOf: Tgw, routes: { SpokeA: AttA, SpokeB: AttB } }
+const SpokeA: Network = { label: "a", routes: { default: AttA } }
+const SpokeB: Network = { label: "b", routes: { default: AttB } }
+const AttA: Link = { label: "att a", partOf: Tgw, between: [SpokeA, Tgw], entersAt: Rt }
+const AttB: Link = { label: "att b", partOf: Tgw, between: [SpokeB, Tgw], entersAt: Rt }
+const A: Component = { label: "a", type: "vm", sla: 99.9, in: R, attaches: [SpokeA] }
+const Bb: Component = { label: "b", type: "vm", sla: 99.9, in: R, attaches: [SpokeB] }
+const AtoB: Flow = { label: "a -> b", from: A, to: Bb }
+"#;
+
+const SPOKES_COMPONENT: &str = r#"const R: Region = { label: "r", estimate: 100 }
+const Tgw: Component = { label: "tgw", type: "tgw", in: R, sla: 99.99, attaches: [SpokeA, SpokeB] }
+const SpokeA: Network = { label: "a", routes: { default: Tgw } }
+const SpokeB: Network = { label: "b", routes: { default: Tgw } }
+const A: Component = { label: "a", type: "vm", sla: 99.9, in: R, attaches: [SpokeA] }
+const Bb: Component = { label: "b", type: "vm", sla: 99.9, in: R, attaches: [SpokeB] }
+const AtoB: Flow = { label: "a -> b", from: A, to: Bb }
+"#;
+
+#[test]
+fn a_link_part_of_a_network_is_no_event_and_the_figures_equal_the_component_form() {
+    assert_eq!(
+        path_lines(SPOKES_NETWORK, "AtoB"),
+        ["SpokeA -> AttA -> Rt -> AttB -> SpokeB"]
+    );
+    let network = flow_figure(SPOKES_NETWORK, "AtoB", Basis::Sla);
+    assert_eq!(network, flow_figure(SPOKES_COMPONENT, "AtoB", Basis::Sla));
+    // The path is the gateway alone: the attachments add no event.
+    assert_eq!(network, rational("9999/10000"));
+    assert_eq!(
+        flow_cut_sets(SPOKES_NETWORK, "AtoB", Basis::Sla),
+        flow_cut_sets(SPOKES_COMPONENT, "AtoB", Basis::Sla)
+    );
+    assert!(flow_cut_sets(SPOKES_NETWORK, "AtoB", Basis::Sla)
+        .iter()
+        .all(|c| !c.contains("Att")));
+    // The N4 example is decided under the sla basis, crossing the inspection attachment twice
+    // and counting the gateway once: the gateway and the firewall.
+    let hairpin = hairpin_part_of();
+    assert_eq!(
+        flow_figure(&hairpin, "AtoB", Basis::Sla),
+        rational("9999/10000") * rational("999/1000")
+    );
+    assert!(flow_cut_sets(&hairpin, "AtoB", Basis::Sla)
+        .iter()
+        .all(|c| !c.contains("Att")));
+}
+
+#[test]
+fn a_link_part_of_a_network_must_name_one_of_its_ends_and_have_no_numbers() {
+    let text = SPOKES_NETWORK.edit(
+        "const AttA: Link = { label: \"att a\", partOf: Tgw,",
+        "const AttA: Link = { label: \"att a\", partOf: Rt,",
+    );
+    let errs = errors(&text);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].0, Code::InvalidClause);
+    assert!(errs[0].1.contains("one of its ends"), "{}", errs[0].1);
+    for figure in ["sla: 99.9", "estimate: 99.9", "mtbf: 1000h, mttr: 1h"] {
+        let text = SPOKES_NETWORK.edit(
+            "const AttA: Link = { label: \"att a\", partOf: Tgw,",
+            &format!("const AttA: Link = {{ label: \"att a\", {figure}, partOf: Tgw,"),
+        );
+        let errs = errors(&text);
+        assert_eq!(errs.len(), 1, "{figure}: {errs:?}");
+        assert_eq!(errs[0].0, Code::InvalidClause, "{figure}");
+        assert!(errs[0].1.contains("partOf"), "{}", errs[0].1);
+    }
+}
+
+#[test]
+fn a_scenario_that_fails_a_link_part_of_a_network_is_vacuous() {
+    let text = format!(
+        "{SPOKES_NETWORK}const LoseAtt: Scenario = {{ fails: [AttA] }}\n\
+         const P: Property = survives(AtoB, LoseAtt)\n"
+    );
+    let (_, diags) = model_of(&text);
+    assert!(
+        diags.iter().any(|d| d.code == Code::VacuousScenario),
+        "{:?}",
+        diags
+            .iter()
+            .map(|d| (d.code, &d.message))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// An attachment that lands in two subnets of its VPC: a packet crossing toward the VPC lands in
+/// every entry under that end, as alternatives.
+const TWO_LANDINGS: &str = r#"const R: Region = { label: "r" }
+const Tgw: Network = { label: "tgw", in: R, sla: 99.99 }
+const Rt: Network = { label: "rt", partOf: Tgw, routes: { default: AttB } }
+const VpcA: Network = { label: "vpc a", in: R }
+const SubA: Network = { label: "sub a", in: R, partOf: VpcA, routes: { default: AttA } }
+const VpcB: Network = { label: "vpc b", in: R }
+const SubB1: Network = { label: "sub b1", in: R, partOf: VpcB, routes: { default: Nat1 } }
+const SubB2: Network = { label: "sub b2", in: R, partOf: VpcB, routes: { default: Nat2 } }
+const Out: Network = { label: "out", in: R }
+const AttA: Link = { label: "att a", partOf: Tgw, between: [VpcA, Tgw], entersAt: [Rt, SubA] }
+const AttB: Link = { label: "att b", partOf: Tgw, between: [VpcB, Tgw], entersAt: [Rt, SubB1, SubB2] }
+const Nat1: Component = { label: "nat 1", type: "nat", sla: 99.9, in: R, attaches: [SubB1, Out] }
+const Nat2: Component = { label: "nat 2", type: "nat", sla: 99.9, in: R, attaches: [SubB2, Out] }
+const A: Component = { label: "a", type: "vm", sla: 99.9, in: R, attaches: [SubA] }
+const Saas: Component = { label: "saas", type: "api", sla: 99.9, in: R, attaches: [Out] }
+const AOut: Flow = { label: "a -> out", from: A, to: Saas }
+"#;
+
+#[test]
+fn an_enters_at_list_lands_in_every_entry_under_the_end_crossed_toward() {
+    assert_eq!(
+        path_lines(TWO_LANDINGS, "AOut"),
+        [
+            "SubA -> AttA -> Rt -> AttB -> SubB1 -> Nat1 -> Out",
+            "SubA -> AttA -> Rt -> AttB -> SubB2 -> Nat2 -> Out"
+        ]
+    );
+    // One entry behaves as the single network it names.
+    let one = TWO_LANDINGS.edit("entersAt: [Rt, SubB1, SubB2]", "entersAt: [Rt, SubB1]");
+    assert_eq!(
+        path_lines(&one, "AOut"),
+        ["SubA -> AttA -> Rt -> AttB -> SubB1 -> Nat1 -> Out"]
+    );
+}
+
+#[test]
+fn every_enters_at_entry_must_be_part_of_exactly_one_end_and_the_list_not_empty() {
+    for (entry, why) in [
+        ("VpcB", "exactly one of its ends"),
+        ("Out", "exactly one of its ends"),
+    ] {
+        let text = TWO_LANDINGS.edit(
+            "entersAt: [Rt, SubB1, SubB2]",
+            &format!("entersAt: [Rt, SubB1, {entry}]"),
+        );
+        let errs = errors(&text);
+        assert_eq!(errs.len(), 1, "{entry}: {errs:?}");
+        assert_eq!(errs[0].0, Code::InvalidClause, "{entry}");
+        assert!(errs[0].1.contains(why), "{}", errs[0].1);
+    }
+    let errs = errors(&TWO_LANDINGS.edit("entersAt: [Rt, SubB1, SubB2]", "entersAt: []"));
+    assert!(
+        errs.iter()
+            .any(|e| e.0 == Code::InvalidClause && e.1.contains("entersAt")),
+        "{errs:?}"
+    );
+}
+
+/// The isolation table: spoke traffic for the other spoke is dropped, never sent through the
+/// default route to the egress (docs/tgw-route-tables.md, item 6).
+const ISOLATED: &str = r#"const R: Region = { label: "r" }
+const Tgw: Network = { label: "tgw", in: R, sla: 99.99 }
+const RtSpokes: Network = { label: "spokes", partOf: Tgw, routes: { default: AttE, SpokeB: drop } }
+const RtEgress: Network = { label: "egress", partOf: Tgw, routes: { SpokeA: AttA, SpokeB: AttB } }
+const SpokeA: Network = { label: "a", in: R, routes: { default: AttA } }
+const SpokeB: Network = { label: "b", in: R, routes: { default: AttB } }
+const Egress: Network = { label: "egress vpc", in: R, routes: { default: AttE } }
+const AttA: Link = { label: "att a", partOf: Tgw, between: [SpokeA, Tgw], entersAt: RtSpokes }
+const AttB: Link = { label: "att b", partOf: Tgw, between: [SpokeB, Tgw], entersAt: RtSpokes }
+const AttE: Link = { label: "att e", partOf: Tgw, between: [Egress, Tgw], entersAt: RtEgress }
+const A: Component = { label: "a", type: "vm", sla: 99.9, in: R, attaches: [SpokeA] }
+const Bb: Component = { label: "b", type: "vm", sla: 99.9, in: R, attaches: [SpokeB] }
+const E: Component = { label: "e", type: "vm", sla: 99.9, in: R, attaches: [Egress] }
+const AtoE: Flow = { label: "a -> e", from: A, to: E }
+const AtoB: Flow = { label: "a -> b", from: A, to: Bb }
+"#;
+
+#[test]
+fn a_dropped_destination_does_not_fall_to_default_and_is_unreachable() {
+    let errs = errors(ISOLATED);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].0, Code::Unreachable);
+    assert!(
+        errs[0].1.contains("`AtoB`") && errs[0].1.contains("it is dropped at RtSpokes"),
+        "{}",
+        errs[0].1
+    );
+    // The default route still carries what is not dropped.
+    let reachable = ISOLATED.edit(
+        "const AtoB: Flow = { label: \"a -> b\", from: A, to: Bb }\n",
+        "",
+    );
+    assert_eq!(
+        path_lines(&reachable, "AtoE"),
+        ["SpokeA -> AttA -> RtSpokes -> AttE -> Egress"]
+    );
+    // Without the drop, the default route sends it to the egress VPC, which sends it back.
+    let open = ISOLATED.edit(", SpokeB: drop", "");
+    assert_eq!(errors(&open), []);
+    assert!(
+        path_lines(&open, "AtoB")
+            .iter()
+            .all(|p| p.starts_with("SpokeA -> AttA -> RtSpokes -> AttE -> Egress")),
+        "{:?}",
+        path_lines(&open, "AtoB")
+    );
+    // `[drop]` is `drop`.
+    assert_eq!(
+        errors(&ISOLATED.edit("SpokeB: drop", "SpokeB: [drop]")),
+        errors(ISOLATED)
+    );
+}
+
+#[test]
+fn drop_is_reserved_and_takes_no_hop_beside() {
+    let errs = errors(&ISOLATED.edit("SpokeB: drop", "SpokeB: [drop, AttE]"));
+    assert!(
+        errs.iter()
+            .any(|e| e.0 == Code::InvalidClause && e.1.contains("lists no hop besides")),
+        "{errs:?}"
+    );
+    let errs = errors(&format!(
+        "{ISOLATED}const drop: Network = {{ label: \"d\", in: R }}\n"
+    ));
+    assert!(
+        errs.iter()
+            .any(|e| e.0 == Code::InvalidClause && e.1.contains("cannot be named so")),
+        "{errs:?}"
+    );
+    // An empty route is still an error, not a drop.
+    let errs = errors(&ISOLATED.edit("SpokeB: drop", "SpokeB: []"));
+    assert!(errs.iter().any(|e| e.0 == Code::InvalidClause), "{errs:?}");
+}
+
 /// Three VPCs in a row, peered at the subnets: B's table sends traffic for C over the second
 /// peering (docs/forwarding.md, audit N7).
 const PEERED: &str = r#"const R: Region = { label: "r" }

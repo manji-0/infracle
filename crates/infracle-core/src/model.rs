@@ -497,6 +497,10 @@ pub struct RouteHop {
     pub span: Span,
 }
 
+/// The route value that drops a packet: `routes: { X: drop }` (docs/network.md). No
+/// declaration may take the name.
+pub const DROP: &str = "drop";
+
 /// One entry of a network's route table: where it sends traffic bound for `key`.
 #[derive(Clone, Debug)]
 pub struct Route {
@@ -504,7 +508,10 @@ pub struct Route {
     /// Where the key is written.
     pub span: Span,
     /// The candidate hops, in the order written. Any one that carries the traffic is enough.
+    /// Empty for a route that drops.
     pub hops: Vec<RouteHop>,
+    /// `drop`: a packet bound for `key` is dropped here and falls to no broader key.
+    pub drop: bool,
 }
 
 /// A region packets are carried in following route tables: a VPC, a subnet, the Internet, a
@@ -547,12 +554,24 @@ pub struct Link {
     pub placed: Vec<DomainId>,
     /// The two ends. `None` when `between` was missing or wrong, which is an error.
     pub between: Option<(NetworkId, NetworkId)>,
-    /// The network a packet lands in when it crosses toward the end this network is part of:
-    /// the route table the attachment is associated with (`entersAt`, docs/forwarding.md#n4).
-    pub enters_at: Option<(NetworkId, Span)>,
+    /// The networks a packet lands in when it crosses toward the end they are part of: the
+    /// route table the attachment is associated with, and the attachment's subnet on the other
+    /// side (`entersAt`, docs/forwarding.md#n4). Several under one end are alternatives.
+    pub enters_at: Vec<(NetworkId, Span)>,
+    /// The network whose failure is this link's (`partOf`, docs/tgw-route-tables.md): a link
+    /// with one and no figure is no event of its own. It is one of the link's ends.
+    pub part_of: Option<(NetworkId, Span)>,
     /// The price per month (`monthlyCost`, docs/cost.md).
     pub monthly_cost: Option<Ratio>,
     pub terraform: Option<TerraformRef>,
+}
+
+impl Link {
+    /// A link fails by itself unless it is `partOf` a network: then it fails exactly when that
+    /// network does (docs/tgw-route-tables.md). `check` makes sure such a link has no figure.
+    pub fn has_event(&self) -> bool {
+        self.part_of.is_none()
+    }
 }
 
 /// An end of a flow: a component, which is on the networks it `attaches` to, or one network.

@@ -262,6 +262,13 @@ impl Resolver {
         c: &Fields,
     ) -> Node {
         let name = name.to_string();
+        if name == DROP {
+            self.err(
+                Code::InvalidClause,
+                span,
+                "`drop` is the route value that drops a packet; a declaration cannot be named so",
+            );
+        }
         match root {
             Root::Domain => {
                 let level = self.word(c, "level", None);
@@ -542,7 +549,8 @@ impl Resolver {
                     monthly_cost: self.amount(c, "monthlyCost"),
                     placed: Vec::new(),
                     between: None,
-                    enters_at: None,
+                    enters_at: Vec::new(),
+                    part_of: None,
                     terraform: self.terraform(c, &name),
                 };
                 self.model.links.push(link);

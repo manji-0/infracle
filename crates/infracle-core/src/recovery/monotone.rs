@@ -586,7 +586,11 @@ fn repair_events(model: &Model) -> Vec<Basic> {
                 .filter(|&i| model.network(NetworkId(i)).has_event())
                 .map(|i| Basic::Network(NetworkId(i))),
         )
-        .chain((0..model.links.len() as u32).map(|i| Basic::Link(LinkId(i))))
+        .chain(
+            (0..model.links.len() as u32)
+                .filter(|&i| model.link(LinkId(i)).has_event())
+                .map(|i| Basic::Link(LinkId(i))),
+        )
         .collect()
 }
 
