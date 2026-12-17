@@ -28,8 +28,8 @@ The classes are put in orbits in model order. Each class is first read with ever
 
 Each per-class reader reads only the representatives.
 
-- **A mean of one figure** (exact availability, `fully up`, the switchover term, the outage figures): the representative's figure times the size of its orbit, over the number of classes.
-- **A mean per event** (`impact` importances and their shares of the switchover term): a class in an orbit has the representative's row of `σ(e)` as its row of `e`. The mean of `e` sums those rows over the classes, so each event's mean is the same sum as before. An event whose row is `not decided` for some class is still `not decided`.
+- **A mean of one figure** (exact availability, `fully up`, the switchover term, the outage figures): the representative's figure times the share of the users its orbit's classes hold together. Since P40 a class weighs its share ([shares.md](./shares.md#unequal-shares-p40)); without `share` every class weighs the same, and the orbit's weight is its size over the number of classes. Twins compare no weight: two classes whose members differ only in weight stay twins.
+- **A mean per event** (`impact` importances and their shares of the switchover term): a class in an orbit has the representative's row of `σ(e)` as its row of `e`. The mean of `e` sums those rows over the classes, each weighted by its share, so each event's mean is the same sum as before. An event whose row is `not decided` for some class is still `not decided`.
 - **The worst user** (`cuts`, `survives`, `meetsRto`, `meetsRpo`) and the share of users a failure set stops read every class as now. They evaluate the circuit for given failures and build no probability, and given failures are not symmetric.
 
 Every figure is an exact rational, and a sum does not depend on its order, so the output is the same, byte for byte, with two exceptions:
@@ -62,5 +62,5 @@ Each group there has three kinds of shard, so three orbits. The worst-user reade
 
 - All 1,056 models, the three oracles (cluster mode 200 of 200, shards 60 of 60, ordered failures 200 of 200), and `scale.py` at 30 to 90 shards against the binary before P38: byte-identical output.
 - `a_figure_a_sidecar_or_a_zone_keeps_two_shards_apart`: each kind of difference above (a figure, a sidecar, a zone, a primary and replica swapped between zones) splits the orbit.
-- `twin_classes_read_the_figures_of_every_class`: on 40 random shards roles, 19 of them with twins, `avail` and `impact` read through orbits print what they print with every class its own orbit.
-- Each of these mutations fails a test: no figure compared, a mean not weighted by the orbit's size, an importance row not renamed, and the role of a failover gate not renamed.
+- `twin_classes_read_the_figures_of_every_class`: on 40 random shards roles, 28 of them with twins, `avail` and `impact` read through orbits print what they print with every class its own orbit. Since P40 some members carry a `share`, and 25 of the 40 have an orbit whose classes differ in weight; the orbits' mean availability is checked against each class's own figure weighted by its share, since an orbit weighted by its size would pass the comparison with every class its own orbit.
+- Each of these mutations fails a test: no figure compared, a mean not weighted by the orbit's size (since P40, its total weight), an importance row not renamed, and the role of a failover gate not renamed.

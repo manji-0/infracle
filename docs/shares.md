@@ -34,7 +34,7 @@ const C1: Component = { label: "cell 1", in: Z1, mtbf: 2000h, mttr: 1h, requires
 
 ## Reading: a user is a draw
 
-A class of users is a choice of one member of each shards role. The service, for one class, is the circuit with every shards role replaced by the chosen member. Every reading below is either the mean over classes (each with the same share) or the worst class.
+A class of users is a choice of one member of each shards role. The service, for one class, is the circuit with every shards role replaced by the chosen member. Every reading below is either the mean over classes, each weighted by its share (equal without `share`: [Unequal shares](#unequal-shares-p40)), or the worst class.
 
 - The mean: one circuit per class, each read as today. The availability, the Birnbaum importances, the outage frequency and the switchover term are linear in the share, so their means are the figures over users. A failover role inside a cell counts its switchovers in the classes that reach it, which is its users' share. The classes are the product of the members of every shards role; past 4,096 the means are `not decided (TooManyUsers)`.
 - The worst user: the circuit with each shards role reading every member (`needs` all of them). For a function that only gets worse as events fail, "some class down" is exactly "the role with every member down": the class that picks a stopped member of each shards role sees the same inputs. So `cuts` and `tolerates` read that one circuit, and `meetsRto` and `meetsRpo` read every member's recovery and data. The levels of `survives` and the blast radius take the lowest level over the classes directly, since a degraded primary of a failover role can raise a level when it stops (audit H1).
@@ -98,7 +98,7 @@ No model writes `mode: "shards"` (checked over the 1,047 `.infra` files). Every 
 <!-- derived-from #which-reader-reads-which-user -->
 <!-- constrained-by ./twin-classes.md -->
 
-Status: designed; the user took the recommended answer to all three Decisions (2026-12-17).
+Status: implemented in P40; the user took the recommended answer to all three Decisions (2026-12-17). [Implemented](#implemented) lists what the design did not say.
 
 P36 left unequal shares out (Decision 3 above). Two cases need them:
 
@@ -139,3 +139,13 @@ No model writes `share`. With every weight 1 the readings are today's, so the al
 - Mutations that must fail it: a weight read as 1; the weight of a class summed over its roles instead of multiplied; the cut share read as a class count; an orbit weighted by its size instead of its total weight.
 - The import of a state with uneven slots writes `share`, and `drift` on it is clean; changing one shard's slots in the state makes `drift` report it.
 - The language server completes `share(` in `fulfils`.
+
+### Implemented
+
+- `share(R)`, `share(R, 2h)` and `share(R, 0)` are `InvalidClause` with one message. A negative weight or `share(R, 40%)` is a syntax error, as wherever a number is written. `share(R, 1)` reads as no `share`. A malformed `fulfils` lists `share(Name, 2)` among the forms it takes: the one change in the all-model comparison (one audit model, three runs).
+- An `override` can give a member its share (`override Big { fulfils: share(Cells, 3) }`), which is how an imported model is edited.
+- The import keeps every shard's slots, not written, for `drift`. A state without `node_group_configuration` gives no slots, so no share is compared. The note on uneven slots no longer names the ranges: each `share` writes its count.
+- `drift` reports `shares: model [33.3%, 33.3%, 33.3%], state [60.6%, 33.3%, 6.1%]` on the group, largest first. Shards have no names to match on (as for `member zones`), so the shares are compared in order of size. They are compared only when the model and the state have as many shards: a shard added or removed is a `member zones` difference alone. The `bounds:` line of `drift` is unchanged.
+- `prototype/shards/oracle.py` printed a share with Python's float format, which rounds a tie to even: 5/16 of the users read 31.2%, where the CLI, as for every figure, rounds half up to 31.3%. Weighted shares hit the tie (3 of 200 seeds); the oracle now rounds half up.
+- Checked: `prototype/shards/oracle.py`, about half of whose models carry weights, 200 of 200; the cluster-mode and ordered-failure oracles 200 of 200 each, and `prototype/failback/ctmc.py` 192 cases with no mismatch, as before. The import of the 25 Terraform states in the repository is unchanged: none has uneven slots. Each mutation fails the oracle or a test: a weight read as 1 (oracle 98 of 200, `shards.rs`, `cluster_mode.rs`); a class's weight summed over its roles from 0 (oracle 84 of 200, `the_share_of_a_class_is_the_product_over_its_shards_roles`); the cut share read as a class count (oracle 98 of 200, `shards.rs`); an orbit weighted by its size (oracle 98 of 200, `twin_classes_read_the_figures_of_every_class`, which now also checks the orbits' mean against each class's own figure weighted by its share); the share comparison taken out of `drift` (three tests of `terraform_datastores.rs`).
+- `verify` on the 90 shards of `prototype/cluster-mode/scale.py`, with `quorum`: 8.63 s, against 8.64 s before (median of five), with byte-identical output.
