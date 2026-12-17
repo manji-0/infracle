@@ -4,7 +4,7 @@
 <!-- constrained-by ./terraform.md#t2-hybrid-connections-and-vpc-to-vpc -->
 <!-- constrained-by ./network.md#how-routes-are-chosen -->
 
-Status: design. The Decisions below wait for the user.
+Status: design. The user took every recommended Decision (2026-12-17).
 
 ## The problem
 
@@ -85,6 +85,8 @@ The subnet side uses the same longest-prefix reading for routes whose target is 
 Table networks and attachment links are generated declarations. `drift` compares a table's `routes` and `partOf`, and an attachment's `between`, `partOf` and `entersAt`, by the declaration's `terraform:` address. `DriftKind` covers the gateway switching between the component and the network form, and between the Multi-AZ and the single presets.
 
 ## Decisions
+
+The user took the recommended option of each (2026-12-17).
 
 **Decision 1: when the network form is written.** Recommended: only for a TGW whose state has a route, table, association or propagation resource of its own, or whose default-table flags are not all on; today's component form otherwise, byte for byte. The other option is the network form always: one form to read, but every existing TGW output changes shape and an `intent.infra` that names the component as a hop breaks.
 
