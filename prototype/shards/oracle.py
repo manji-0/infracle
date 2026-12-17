@@ -188,8 +188,9 @@ def brute(m):
 
 
 def share(s):
-    """A share as the CLI prints it: a percentage to one decimal, without a trailing `.0`."""
-    t = f"{float(s) * 100:.1f}"
+    """A share as the CLI prints it: a percentage to one decimal, half up, without a trailing `.0`."""
+    tenths = (Fr(s) * 2000 + 1) // 2
+    t = f"{tenths // 10}.{tenths % 10}"
     return t[:-2] if t.endswith(".0") else t
 
 
