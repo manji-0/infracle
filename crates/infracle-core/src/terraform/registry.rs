@@ -272,6 +272,14 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
         .filter(|r| r.attrs.text("route_table_id") == Some(table_id))
         .map(|r| &r.attrs);
     let routes: Vec<&Attrs> = table.into_iter().flatten().chain(separate).collect();
+    // The IPv4 routes of the table, which a Transit Gateway in the network form reads by
+    // longest prefix.
+    let ipv4: Vec<(&str, Option<&str>)> = routes
+        .iter()
+        .map(|r| route_of(r))
+        .filter(|(cidr, _)| cidr.ipv4)
+        .map(|(cidr, target)| (cidr.text, target))
+        .collect();
 
     let mut entries: Vec<RouteEntry> = Vec::new();
     for route in routes {
@@ -299,8 +307,8 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
                     "{}: route {} -> {}: only an IPv4 destination maps to a key",
                     subnet.address, cidr.text, target.address
                 ));
-            } else if let Some(entry) = hybrid::route(p, subnet, cidr.text, target) {
-                entries.push(entry);
+            } else {
+                entries.extend(hybrid::route(p, subnet, cidr.text, target, &ipv4));
             }
             continue;
         }
@@ -341,7 +349,8 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
         }
         entries.push(RouteEntry {
             key: RouteKey::Default,
-            hops: vec![target.address.clone()],
+            hops: vec![Identity::Resource(target.address.clone())],
+            drop: false,
             may_add: Vec::new(),
         });
     }

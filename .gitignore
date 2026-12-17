@@ -11,3 +11,6 @@ prototype/terraform/patterns/*/.mocktest/
 prototype/distributed/*/.terraform/
 prototype/distributed/*/.terraform.lock.hcl
 prototype/distributed/*/.mocktest/
+
+# what p41-checks/run.sh imports beside its probes
+prototype/terraform/patterns/p41-checks/*.generated.infra

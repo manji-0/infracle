@@ -24,6 +24,8 @@ pub enum Preset {
     DirectConnect,
     TransitGateway,
     TransitGatewayMultiAz,
+    TransitGatewayNetwork,
+    TransitGatewayMultiAzNetwork,
     Lambda,
     VpcNetwork,
     Subnetwork,
@@ -46,7 +48,7 @@ pub enum Preset {
 pub const MODULES: [&str; 3] = ["aws", "gcp", "cloudflare"];
 
 impl Preset {
-    pub const ALL: [Preset; 31] = [
+    pub const ALL: [Preset; 33] = [
         Preset::Vpc,
         Preset::Subnet,
         Preset::InternetGateway,
@@ -62,6 +64,8 @@ impl Preset {
         Preset::DirectConnect,
         Preset::TransitGateway,
         Preset::TransitGatewayMultiAz,
+        Preset::TransitGatewayNetwork,
+        Preset::TransitGatewayMultiAzNetwork,
         Preset::Lambda,
         Preset::VpcNetwork,
         Preset::Subnetwork,
@@ -110,6 +114,8 @@ impl Preset {
             Preset::DirectConnect => "DirectConnect",
             Preset::TransitGateway => "TransitGateway",
             Preset::TransitGatewayMultiAz => "TransitGatewayMultiAz",
+            Preset::TransitGatewayNetwork => "TransitGatewayNetwork",
+            Preset::TransitGatewayMultiAzNetwork => "TransitGatewayMultiAzNetwork",
             Preset::Lambda => "Lambda",
             Preset::VpcNetwork => "VpcNetwork",
             Preset::Subnetwork => "Subnetwork",
@@ -147,6 +153,8 @@ impl Preset {
             | Preset::DirectConnect
             | Preset::TransitGateway
             | Preset::TransitGatewayMultiAz
+            | Preset::TransitGatewayNetwork
+            | Preset::TransitGatewayMultiAzNetwork
             | Preset::Lambda => "aws",
             Preset::VpcNetwork
             | Preset::Subnetwork
@@ -180,6 +188,10 @@ impl Preset {
             Preset::TransitGateway | Preset::TransitGatewayMultiAz => {
                 Some(&[Preset::TransitGatewayMultiAz, Preset::TransitGateway])
             }
+            Preset::TransitGatewayNetwork | Preset::TransitGatewayMultiAzNetwork => Some(&[
+                Preset::TransitGatewayMultiAzNetwork,
+                Preset::TransitGatewayNetwork,
+            ]),
             Preset::GceInstance | Preset::GceMemoryOptimizedInstance => {
                 Some(&[Preset::GceMemoryOptimizedInstance, Preset::GceInstance])
             }
@@ -197,7 +209,12 @@ impl Preset {
 
     const fn kind(self) -> Kind {
         match self {
-            Preset::Vpc | Preset::Subnet | Preset::VpcNetwork | Preset::Subnetwork => Kind::Network,
+            Preset::Vpc
+            | Preset::Subnet
+            | Preset::VpcNetwork
+            | Preset::Subnetwork
+            | Preset::TransitGatewayNetwork
+            | Preset::TransitGatewayMultiAzNetwork => Kind::Network,
             Preset::InternetGateway
             | Preset::NatGateway
             | Preset::Ec2Instance
@@ -374,10 +391,13 @@ impl RouteKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteEntry {
     pub key: RouteKey,
-    /// The resources a packet may go through that the state proves, as addresses. Empty when
-    /// the state has a route to the key and proves no hop: the entry is not written, but
-    /// `drift` still compares it.
-    pub hops: Vec<Address>,
+    /// The declarations a packet may go through that the state proves: resources, or the zone
+    /// copies of a Transit Gateway attachment. Empty when the state has a route to the key and
+    /// proves no hop: the entry is not written, but `drift` still compares it.
+    pub hops: Vec<Identity>,
+    /// `drop`: the state drops what is bound for the key, a blackhole of a Transit Gateway
+    /// route table or a route the import cannot write (docs/tgw-route-tables.md).
+    pub drop: bool,
     /// Resources a model may add to `hops` without a difference: the generator cannot tell
     /// whether they carry the route, and says so in a note.
     pub may_add: Vec<Address>,
@@ -438,6 +458,9 @@ pub enum Field {
     Attaches(Vec<Target>),
     /// The two ends of a link.
     Between(Vec<Target>),
+    /// Where a packet that crosses a Transit Gateway attachment lands: the route table copies
+    /// on the gateway's side, the attachment's subnets on the VPC's.
+    EntersAt(Vec<Identity>),
     Routes(Vec<RouteEntry>),
     /// The destination CIDR a network stands for.
     Cidr(String),
@@ -547,6 +570,30 @@ pub enum Identity {
     /// The entry of the load balancer or forwarding rule of this address: the role it fulfils
     /// alone, which a service requires to reach it (docs/terraform.md, Entry and forwarding targets).
     Entry(Address),
+    /// One zone copy of a Transit Gateway attachment or route table resource, or the one
+    /// declaration of an attachment in appliance mode (`zone` none). It writes the resource's
+    /// address as `terraform` (docs/tgw-route-tables.md).
+    Copy {
+        of: Address,
+        zone: Option<String>,
+    },
+    /// One zone copy of the default route table of the Transit Gateway `gateway`, which the
+    /// gateway resource makes: it writes the gateway's address as `terraform`.
+    DefaultTable {
+        gateway: Address,
+        zone: String,
+    },
+}
+
+impl Identity {
+    /// The resource a declaration with this identity writes as `terraform`.
+    pub fn terraform(&self) -> Option<&Address> {
+        match self {
+            Identity::Resource(a) | Identity::Copy { of: a, .. } => Some(a),
+            Identity::DefaultTable { gateway, .. } => Some(gateway),
+            _ => None,
+        }
+    }
 }
 
 /// A declaration the generator writes. `label` is the text of the `label` field.
@@ -566,6 +613,24 @@ impl Decl {
             Identity::Resource(a) => Some(a),
             _ => None,
         }
+    }
+
+    /// The resource the declaration writes as `terraform`: its own, or the one a zone copy is
+    /// of.
+    pub fn terraform(&self) -> Option<&Address> {
+        self.identity.terraform()
+    }
+
+    /// Where a Transit Gateway attachment lands.
+    pub fn enters_at(&self) -> Vec<&Identity> {
+        self.fields
+            .iter()
+            .filter_map(|f| match f {
+                Field::EntersAt(targets) => Some(targets.iter()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
     }
 
     pub fn places(&self) -> Vec<&Place> {
@@ -767,6 +832,15 @@ impl Skeleton {
     /// The declaration written for a resource.
     pub fn decl(&self, address: &Address) -> Option<&Decl> {
         self.decls.iter().find(|d| d.address() == Some(address))
+    }
+
+    /// Every declaration that writes `address` as `terraform`: the resource's own, and the zone
+    /// copies of a Transit Gateway attachment or route table.
+    pub fn decls_of(&self, address: &Address) -> Vec<&Decl> {
+        self.decls
+            .iter()
+            .filter(|d| d.terraform() == Some(address))
+            .collect()
     }
 
     /// The declarations that fulfil `role` and that no single resource backs: the primary and

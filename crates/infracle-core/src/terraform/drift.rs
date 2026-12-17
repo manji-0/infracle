@@ -50,6 +50,8 @@ pub struct Finding {
 struct Hops {
     proven: BTreeSet<Address>,
     may_add: BTreeSet<Address>,
+    /// The entry is `drop` (docs/tgw-route-tables.md).
+    drop: bool,
 }
 
 /// What is compared of a declaration, whether it is read from the model or from the state.
@@ -67,6 +69,9 @@ struct View {
     internet: Option<bool>,
     /// The two ends of a link.
     between: BTreeSet<Address>,
+    /// Where a Transit Gateway attachment lands, by address: a zone copy of a route table by
+    /// the table's (the gateway's, for the default table), a subnet by its own.
+    enters_at: BTreeSet<Address>,
     /// The entries of the route table, by destination. The route to every destination is always
     /// compared; the others are the ones the state has an entry for.
     routes: BTreeMap<RouteKey, Hops>,
@@ -138,6 +143,7 @@ impl View {
         }
         self.attaches.retain(|a| !apart.contains(a));
         self.between.retain(|a| !apart.contains(a));
+        self.enters_at.retain(|a| !apart.contains(a));
         if let Some(members) = &mut self.members {
             members.retain(|a, _| !apart.contains(a));
         }
@@ -209,8 +215,9 @@ impl View {
                     _ => None,
                 };
                 let state = state.routes.get(*key).or(propagated).unwrap_or(&none);
-                !(state.proven.is_subset(&model.proven)
-                    && model.proven.is_subset(&(&state.proven | &state.may_add)))
+                model.drop != state.drop
+                    || !(state.proven.is_subset(&model.proven)
+                        && model.proven.is_subset(&(&state.proven | &state.may_add)))
             })
             .cloned()
             .collect()
@@ -247,6 +254,13 @@ impl View {
                 "between: model {}, state {}",
                 list(&self.between),
                 list(&state.between)
+            ));
+        }
+        if self.enters_at != state.enters_at {
+            out.push(format!(
+                "entersAt: model {}, state {}",
+                list(&self.enters_at),
+                list(&state.enters_at)
             ));
         }
         let keys = self.route_differences(state);
@@ -546,7 +560,13 @@ fn route(routes: &BTreeMap<RouteKey, Hops>, keys: &[RouteKey]) -> String {
     let text = |key: &RouteKey| -> String {
         let hops: Vec<String> = routes
             .get(key)
-            .map(|h| h.proven.iter().map(|a| quoted(a.as_str())).collect())
+            .map(|h| {
+                if h.drop {
+                    vec!["drop".to_string()]
+                } else {
+                    h.proven.iter().map(|a| quoted(a.as_str())).collect()
+                }
+            })
             .unwrap_or_default();
         let name = match key {
             RouteKey::Default => "default".to_string(),
@@ -592,8 +612,14 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             (
                 e.key.clone(),
                 Hops {
-                    proven: e.hops.iter().cloned().collect(),
+                    proven: e
+                        .hops
+                        .iter()
+                        .filter_map(|h| h.terraform())
+                        .cloned()
+                        .collect(),
                     may_add: e.may_add.iter().cloned().collect(),
+                    drop: e.drop,
                 },
             )
         })
@@ -754,6 +780,12 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         attaches: addresses(decl.attaches()),
         internet,
         between: addresses(decl.between()),
+        enters_at: decl
+            .enters_at()
+            .into_iter()
+            .filter_map(|i| i.terraform())
+            .cloned()
+            .collect(),
         routes,
         member_zones,
         shares,
@@ -933,7 +965,9 @@ impl ModelView<'_> {
                 Hop::Link(l) => self.address_of_link(l),
                 Hop::Role(_) => None,
             });
-            routes.entry(key).or_default().proven.extend(hops);
+            let entry = routes.entry(key).or_default();
+            entry.proven.extend(hops);
+            entry.drop |= r.drop;
         }
         View {
             places: self.places(&n.placed, false),
@@ -947,6 +981,12 @@ impl ModelView<'_> {
         let l = self.model.link(id);
         View {
             places: self.places(&l.placed, true),
+            part_of: l.part_of.and_then(|(p, _)| self.address_of_network(p)),
+            enters_at: l
+                .enters_at
+                .iter()
+                .filter_map(|&(n, _)| self.address_of_network(n))
+                .collect(),
             between: l
                 .between
                 .into_iter()
@@ -1129,7 +1169,7 @@ impl ModelView<'_> {
 pub(crate) fn compared(kind: Kind, field: &str, security: bool) -> bool {
     let fields: &[&str] = match kind {
         Kind::Network => &["in", "partOf", "routes"],
-        Kind::Link => &["in", "between"],
+        Kind::Link => &["in", "between", "partOf", "entersAt"],
         Kind::Component => &["in", "attaches", "fulfils", "requires"],
         Kind::Role => &["needs", "requires"],
         Kind::Firewall | Kind::Domain => &[],
@@ -1172,6 +1212,8 @@ fn location(model: &Model, span: Span, kind: Kind, security: bool) -> Span {
 struct Tracked {
     kind: Kind,
     name: String,
+    /// Its `label`: the zone copies of one resource are told apart by it.
+    label: String,
     span: Span,
     address: Address,
     /// The type of the declaration and the types it extends.
@@ -1187,11 +1229,17 @@ fn tracked(model: &Model, security: bool) -> Vec<Tracked> {
         .map(|i| NetworkId(i as u32));
     let views = ModelView { model, internet };
     let mut out = Vec::new();
-    let mut add = |kind, name: &str, span, terraform: &Option<crate::model::TerraformRef>, view| {
+    let mut add = |kind,
+                   name: &str,
+                   label: &str,
+                   span,
+                   terraform: &Option<crate::model::TerraformRef>,
+                   view| {
         if let Some(t) = terraform {
             out.push(Tracked {
                 kind,
                 name: name.to_string(),
+                label: label.to_string(),
                 span: location(model, span, kind, security),
                 address: Address::new(&t.address),
                 types: t.types.clone(),
@@ -1201,23 +1249,37 @@ fn tracked(model: &Model, security: bool) -> Vec<Tracked> {
     };
     for (i, n) in model.networks.iter().enumerate() {
         let view = views.network(NetworkId(i as u32));
-        add(Kind::Network, &n.name, n.span, &n.terraform, view);
+        add(Kind::Network, &n.name, &n.label, n.span, &n.terraform, view);
     }
     for (i, l) in model.links.iter().enumerate() {
         let view = views.link(LinkId(i as u32));
-        add(Kind::Link, &l.name, l.span, &l.terraform, view);
+        add(Kind::Link, &l.name, &l.label, l.span, &l.terraform, view);
     }
     for (i, c) in model.components.iter().enumerate() {
         let view = views.component(ComponentId(i as u32));
-        add(Kind::Component, &c.name, c.span, &c.terraform, view);
+        add(
+            Kind::Component,
+            &c.name,
+            &c.label,
+            c.span,
+            &c.terraform,
+            view,
+        );
     }
     for (i, r) in model.roles.iter().enumerate() {
         let view = views.role(RoleId(i as u32));
-        add(Kind::Role, &r.name, r.span, &r.terraform, view);
+        add(Kind::Role, &r.name, &r.label, r.span, &r.terraform, view);
     }
     for (i, f) in model.firewalls.iter().enumerate() {
         let view = views.firewall(FirewallId(i as u32));
-        add(Kind::Firewall, &f.name, f.span, &f.terraform, view);
+        add(
+            Kind::Firewall,
+            &f.name,
+            &f.label,
+            f.span,
+            &f.terraform,
+            view,
+        );
     }
     out.sort_by_key(|t| (t.span.file, t.span.start));
     out
@@ -1266,6 +1328,32 @@ fn group_finding(t: &Tracked, skeleton: &Skeleton, decl: &Decl, at: &str) -> Opt
             decl.ty.name()
         ),
     })
+}
+
+/// The declaration of the state a tracked declaration is compared with. A resource the state
+/// writes once is its declaration. The zone copies of a Transit Gateway attachment or route
+/// table, and the default table that writes its gateway's address, share an address: the one
+/// with the same label, else one of the same kind the model's declaration does not differ from,
+/// else the first of the same kind (docs/tgw-route-tables.md, Drift).
+fn paired<'s>(skeleton: &'s Skeleton, t: &Tracked) -> Option<&'s Decl> {
+    let all: Vec<&Decl> = skeleton.decls_of(&t.address);
+    if all.len() <= 1 {
+        return all.first().copied();
+    }
+    if let Some(d) = all.iter().find(|d| d.label == t.label) {
+        return Some(d);
+    }
+    let same: Vec<&Decl> = all
+        .iter()
+        .copied()
+        .filter(|d| d.ty.kind() == t.kind)
+        .collect();
+    same.iter()
+        .copied()
+        .find(|d| t.view.differences(&state_view(skeleton, d)).is_empty())
+        .or_else(|| same.first().copied())
+        .or_else(|| skeleton.decl(&t.address))
+        .or_else(|| all.first().copied())
 }
 
 /// The differences between `model` and `state`, in the order of the declarations of the model,
@@ -1322,7 +1410,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         .resources
         .iter()
         .filter(|r| {
-            skeleton.decl(&r.address).filter(compared).is_some() && !written.contains(&r.address)
+            skeleton.decls_of(&r.address).iter().any(compared) && !written.contains(&r.address)
         })
         .map(|r| r.address.clone())
         .collect();
@@ -1348,7 +1436,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         // A resource of a type no mapping declares is in the state, but there is nothing to
         // compare it with. A DNS record and a load balancer are the exceptions: the role of one
         // the state makes none for says traffic goes through Cloudflare when it no longer does.
-        let Some(decl) = skeleton.decl(&t.address).filter(compared) else {
+        let Some(decl) = paired(&skeleton, t).filter(compared) else {
             if no_firewall.contains(&t.address) {
                 findings.push(Finding {
                     code: Code::DriftKind,
@@ -1474,8 +1562,6 @@ mod tests {
                 "fulfils",
             ],
             Kind::Network => &["cidr"],
-            // Generation writes no Transit Gateway route table yet (docs/forwarding.md, N4).
-            Kind::Link => &["entersAt", "partOf"],
             _ => &[],
         }
     }

@@ -11,6 +11,7 @@
 use super::build::{require, BuildError, Ids, Pass, Piece};
 use super::skeleton::{Field, Identity, Preset, RouteEntry, RouteKey, Target, Ty};
 use super::state::{Address, Resource};
+use super::tgw::{self, Form};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A VPN gateway attached to a VPC of the state.
@@ -54,12 +55,13 @@ impl Conn<'_> {
     }
 }
 
-/// What a Transit Gateway's default route table proves.
+/// What a Transit Gateway's route tables prove.
 pub(super) struct Tgw<'a> {
     /// The subnets the attachments of each VPC use, in the order of the state.
     per_vpc: Vec<(&'a str, Vec<&'a Resource>)>,
-    /// Why the state does not prove which attachment reaches which. `None`: all reach all.
-    why: Option<&'static str>,
+    /// How it is written: one component its default route table proves, one that proves
+    /// nothing, or the network form of its route tables (docs/tgw-route-tables.md).
+    form: Form<'a>,
 }
 
 /// The two sides of a VPC peering.
@@ -84,13 +86,6 @@ pub(super) struct Hybrid<'a> {
     far: Vec<Option<usize>>,
     tgws: HashMap<&'a str, Tgw<'a>>,
 }
-
-const TGW_ROUTE_TYPES: [&str; 4] = [
-    "aws_ec2_transit_gateway_route_table",
-    "aws_ec2_transit_gateway_route",
-    "aws_ec2_transit_gateway_route_table_association",
-    "aws_ec2_transit_gateway_route_table_propagation",
-];
 
 fn text(name: &str) -> Vec<Piece> {
     vec![Piece::Text(name.to_string())]
@@ -364,13 +359,13 @@ impl<'a> Hybrid<'a> {
             }
         }
 
-        let custom = TGW_ROUTE_TYPES.iter().any(|t| !ids.of_type(t).is_empty());
         let mut tgws = HashMap::new();
         for t in ids.of_type("aws_ec2_transit_gateway") {
             let Some(id) = t.id() else { continue };
-            let attachments: Vec<&&Resource> = ids
+            let attachments: Vec<&Resource> = ids
                 .of_type("aws_ec2_transit_gateway_vpc_attachment")
                 .iter()
+                .copied()
                 .filter(|a| a.attrs.text("transit_gateway_id") == Some(id))
                 .collect();
             let mut per_vpc: Vec<(&str, Vec<&Resource>)> = Vec::new();
@@ -389,28 +384,9 @@ impl<'a> Hybrid<'a> {
                     None => per_vpc.push((vpc, subnets.collect())),
                 }
             }
-            // A value the state does not hold is not proven.
-            let why = if t.attrs.text("default_route_table_association") != Some("enable")
-                || t.attrs.text("default_route_table_propagation") != Some("enable")
-            {
-                Some("default route table association or propagation is off")
-            } else if attachments.iter().any(|a| {
-                a.attrs
-                    .flag("transit_gateway_default_route_table_association")
-                    != Some(true)
-                    || a.attrs
-                        .flag("transit_gateway_default_route_table_propagation")
-                        != Some(true)
-            }) {
-                Some(
-                    "an attachment is not associated with or propagated to the default route table",
-                )
-            } else if custom {
-                Some("the state has its own route tables or routes")
-            } else {
-                None
-            };
-            if let Some(why) = why {
+            let mut tgw_notes = Vec::new();
+            let form = tgw::analyze(ids, t, &attachments, &mut tgw_notes);
+            if let Form::Blocked(why) = &form {
                 say(
                     &mut notes,
                     format!(
@@ -419,7 +395,10 @@ impl<'a> Hybrid<'a> {
                 ),
                 );
             }
-            tgws.insert(id, Tgw { per_vpc, why });
+            for n in tgw_notes {
+                say(&mut notes, n);
+            }
+            tgws.insert(id, Tgw { per_vpc, form });
         }
 
         (
@@ -629,6 +608,10 @@ pub(super) fn transit_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), Buil
                 .len()
                 >= 2
         });
+    if let Form::Network(tables) = &t.form {
+        tgw::declare(p, r, tables, region, multi_az);
+        return Ok(());
+    }
     let preset = if multi_az {
         Preset::TransitGatewayMultiAz
     } else {
@@ -650,16 +633,30 @@ pub(super) fn transit_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), Buil
 ///
 /// The key is found first and the hops are proven after, so that a key whose hops cannot be
 /// proven is still an entry with no hop: `drift` compares it.
+///
+/// A Transit Gateway in the network form reads the route by longest prefix among the table's
+/// IPv4 routes `table`, so one route may give several entries (docs/tgw-route-tables.md).
 pub(super) fn route(
     p: &mut Pass<'_>,
     subnet: &Resource,
     cidr: &str,
     target: &Resource,
-) -> Option<RouteEntry> {
+    table: &[(&str, Option<&str>)],
+) -> Vec<RouteEntry> {
     match target.tf_type.as_str() {
-        "aws_vpn_gateway" => via_gateway(p, subnet, cidr, target),
-        "aws_vpc_peering_connection" => via_peering(p, subnet, cidr, target),
-        _ => via_transit_gateway(p, subnet, cidr, target),
+        "aws_vpn_gateway" => via_gateway(p, subnet, cidr, target).into_iter().collect(),
+        "aws_vpc_peering_connection" => via_peering(p, subnet, cidr, target).into_iter().collect(),
+        _ => {
+            let hy = p.hybrid;
+            match hy.tgw(target).map(|t| &t.form) {
+                Some(Form::Network(tables)) => {
+                    tgw::subnet_routes(p, subnet, cidr, target, tables, table)
+                }
+                _ => via_transit_gateway(p, subnet, cidr, target)
+                    .into_iter()
+                    .collect(),
+            }
+        }
     }
 }
 
@@ -742,7 +739,11 @@ fn via_gateway(
             far,
             cidr: cidr.to_string(),
         },
-        hops: addresses(&hops),
+        hops: hops
+            .iter()
+            .map(|c| Identity::Resource(c.resource.address.clone()))
+            .collect(),
+        drop: false,
         may_add: addresses(&may_add),
     })
 }
@@ -770,18 +771,20 @@ fn via_peering(
         );
         return None;
     };
-    let hop = vec![target.address.clone()];
+    let hop = vec![Identity::Resource(target.address.clone())];
     match other {
         // The peering reaches only the VPC outside the state, so every destination is in it.
         Peer::Outside(id) => Some(RouteEntry {
             key: RouteKey::Foreign(id.to_string()),
             hops: hop,
+            drop: false,
             may_add: Vec::new(),
         }),
         Peer::Vpc(vpc) => match exact(ids, cidr, &[vpc.id()?]).as_slice() {
             [found] => Some(RouteEntry {
                 key: RouteKey::Network(found.address.clone()),
                 hops: hop,
+                drop: false,
                 may_add: Vec::new(),
             }),
             _ => {
@@ -823,8 +826,10 @@ fn via_transit_gateway(
     };
     // Why no hop is proven, when none is. A Transit Gateway that proves nothing has said so in
     // a note of its own.
-    let blocked: Option<Option<String>> = if t.why.is_some() {
-        Some(None)
+    let blocked: Option<Option<String>> = if matches!(t.form, Form::Blocked(_)) {
+        Some(Some(
+            "the Transit Gateway's route tables cannot be read; its note says why".to_string(),
+        ))
     } else {
         match t.per_vpc.iter().find(|(v, _)| Some(*v) == own) {
             None => Some(Some("the subnet's VPC has no attachment".to_string())),
@@ -851,8 +856,9 @@ fn via_transit_gateway(
             hops: if blocked.is_some() {
                 Vec::new()
             } else {
-                vec![target.address.clone()]
+                vec![Identity::Resource(target.address.clone())]
             },
+            drop: false,
             may_add: Vec::new(),
         }),
         (None, Some(_)) => None,
@@ -923,6 +929,7 @@ pub(super) fn propagation(
                 far: far.resource.address.clone(),
             },
             hops: Vec::new(),
+            drop: false,
             may_add: hy
                 .conns_of(i)
                 .iter()

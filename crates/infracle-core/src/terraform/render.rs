@@ -119,7 +119,7 @@ impl Names {
 fn decl_line(decl: &Decl, names: &Names) -> String {
     let mut fields = vec![format!("label: \"{}\"", escape(&decl.label))];
     fields.extend(decl.fields.iter().filter_map(|f| field(f, names)));
-    if let Some(address) = decl.address() {
+    if let Some(address) = decl.terraform() {
         fields.push(format!("terraform: \"{}\"", escape(address.as_str())));
     }
     format!(
@@ -142,17 +142,32 @@ fn field(field: &Field, names: &Names) -> Option<String> {
         Field::PartOf(parent) => format!("partOf: {}", names.resource(parent)),
         Field::Attaches(targets) => format!("attaches: [{}]", targets_text(targets, names)),
         Field::Between(targets) => format!("between: [{}]", targets_text(targets, names)),
+        Field::EntersAt(targets) => format!(
+            "entersAt: {}",
+            one_or_list(
+                targets
+                    .iter()
+                    .map(|t| names.of_identity(t.clone()).to_string())
+                    .collect()
+            )
+        ),
         Field::Cidr(cidr) => format!("cidr: \"{}\"", escape(cidr)),
         Field::Routes(entries) => {
             let written: Vec<String> = entries
                 .iter()
-                .filter(|e| !e.hops.is_empty())
+                .filter(|e| !e.hops.is_empty() || e.drop)
                 .map(|e| {
                     let key = match e.key.identity() {
                         None => "default",
                         Some(identity) => names.of_identity(identity),
                     };
-                    let hops = e.hops.iter().map(|h| names.resource(h).to_string());
+                    if e.drop {
+                        return format!("{key}: drop");
+                    }
+                    let hops = e
+                        .hops
+                        .iter()
+                        .map(|h| names.of_identity(h.clone()).to_string());
                     format!("{key}: {}", one_or_list(hops.collect()))
                 })
                 .collect();

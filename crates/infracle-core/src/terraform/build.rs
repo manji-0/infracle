@@ -512,6 +512,11 @@ impl<'a> Pass<'a> {
             .collect()
     }
 
+    /// Every destination behind a far side that a route names, in the order found.
+    pub(super) fn cidr_keys(&self) -> &[(Address, String)] {
+        &self.cidr_keys
+    }
+
     /// Whether this is the first time the VPC outside the state `id` is named.
     pub(super) fn first_foreign(&mut self, id: &str) -> bool {
         self.foreign.insert(id.to_string())
@@ -881,7 +886,8 @@ impl<'a> Pass<'a> {
                 .iter()
                 .map(|(subnet, gateway)| RouteEntry {
                     key: RouteKey::Network(subnet.clone()),
-                    hops: vec![gateway.clone()],
+                    hops: vec![Identity::Resource(gateway.clone())],
+                    drop: false,
                     may_add: Vec::new(),
                 })
                 .collect();
@@ -966,7 +972,7 @@ pub(super) fn camel(text: &str) -> String {
 /// `module.app["b"].aws_instance.web` is `AppBInstanceWeb`. The type loses the
 /// front its provider gives every type: `aws_`, `google_compute_`, else `google_`; Cloudflare's
 /// `cloudflare_` becomes `Cf`.
-fn base_name(r: &Resource) -> String {
+pub(super) fn base_name(r: &Resource) -> String {
     let mut name: String = r.address.modules().into_iter().map(camel).collect();
     let ty = match r.tf_type.strip_prefix("cloudflare_") {
         Some(rest) => {

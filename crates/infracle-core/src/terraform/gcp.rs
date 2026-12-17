@@ -308,7 +308,11 @@ pub(super) fn subnetwork(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
         if p.gcp.reaches_internet(net) {
             fields.push(Field::Routes(vec![RouteEntry {
                 key: RouteKey::Default,
-                hops: nats.iter().map(|n| n.address.clone()).collect(),
+                hops: nats
+                    .iter()
+                    .map(|n| Identity::Resource(n.address.clone()))
+                    .collect(),
+                drop: false,
                 may_add: Vec::new(),
             }]));
         } else {

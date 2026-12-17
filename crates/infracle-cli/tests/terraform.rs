@@ -973,55 +973,52 @@ fn fs_import(path: &std::path::Path) -> String {
     run.stdout
 }
 
-/// A Transit Gateway whose default route table does not prove which attachment reaches which
-/// is declared and attached, and no route names it; a note says why.
-fn assert_transit_gateway_unproven(state: &Value, why: &str) {
+/// A Transit Gateway whose route tables the state cannot read keeps the component form: it is
+/// declared and attached, no route names it, a note on it says why, and each subnet route that
+/// names it has a note of its own (docs/tgw-route-tables.md, Notes).
+fn assert_transit_gateway_blocked(state: &Value, why: &str) {
     let out = import_of(state);
     let baseline = import_of(&hybrid_state());
     for line in out.lines().filter(|l| l.starts_with("const Subnet")) {
         assert!(!line.contains("Ec2TransitGatewayHub"), "{why}: {line}");
     }
     assert!(decl_line(&out, "Ec2TransitGatewayHub")
-        .contains("attaches: [SubnetAppA, SubnetAppC, SubnetShared]"));
+        .contains("TransitGateway = { label: \"aws_ec2_transit_gateway.hub\", in: ApNortheast1, attaches: [SubnetAppA, SubnetAppC, SubnetShared]"));
     let about: Vec<&str> = notes(&out)
         .into_iter()
         .filter(|n| n.starts_with("// note: aws_ec2_transit_gateway.hub:"))
         .collect();
     assert_eq!(about.len(), 1, "{why}: {out}");
     assert!(about[0].contains(why), "{about:?}");
+    // The hybrid state has three subnet routes to the gateway: app a and c to 10.2.0.0/16,
+    // shared to 10.0.0.0/16.
+    let per_route: Vec<&str> = notes(&out)
+        .into_iter()
+        .filter(|n| {
+            n.contains(
+                "-> aws_ec2_transit_gateway.hub: the Transit Gateway's route tables cannot be read",
+            )
+        })
+        .collect();
+    assert_eq!(per_route.len(), 3, "{why}: {out}");
     assert_eq!(
         notes(&out).len(),
-        notes(&baseline).len() + 1,
-        "{why}: one note more, no other"
+        notes(&baseline).len() + 4,
+        "{why}: one note on the gateway and one per route, no other"
     );
 }
 
 #[test]
-fn a_transit_gateway_whose_attachment_does_not_propagate_names_no_route() {
-    let mut state = hybrid_state();
-    set_attr(
-        &mut state,
-        "aws_ec2_transit_gateway_vpc_attachment.shared",
-        "transit_gateway_default_route_table_propagation",
-        json!(false),
-    );
-    assert_transit_gateway_unproven(
-        &state,
-        "an attachment is not associated with or propagated to the default route table",
-    );
-}
-
-#[test]
-fn a_transit_gateway_whose_association_is_not_in_the_state_names_no_route() {
+fn a_transit_gateway_whose_association_is_not_in_the_state_is_blocked() {
     let mut state = hybrid_state();
     remove_attr(
         &mut state,
         "aws_ec2_transit_gateway_vpc_attachment.app",
         "transit_gateway_default_route_table_association",
     );
-    assert_transit_gateway_unproven(
+    assert_transit_gateway_blocked(
         &state,
-        "an attachment is not associated with or propagated to the default route table",
+        "aws_ec2_transit_gateway_vpc_attachment.app is associated with no route table",
     );
     let mut state = hybrid_state();
     remove_attr(
@@ -1029,14 +1026,63 @@ fn a_transit_gateway_whose_association_is_not_in_the_state_names_no_route() {
         "aws_ec2_transit_gateway.hub",
         "default_route_table_association",
     );
-    assert_transit_gateway_unproven(
+    assert_transit_gateway_blocked(
         &state,
-        "default route table association or propagation is off",
+        "aws_ec2_transit_gateway_vpc_attachment.app is associated with no route table",
     );
 }
 
 #[test]
-fn a_transit_gateway_route_table_of_its_own_means_no_route_names_the_transit_gateway() {
+fn a_transit_gateway_association_with_a_table_not_in_the_state_is_blocked() {
+    let mut state = hybrid_state();
+    resources(&mut state).push(json!({
+        "address": "aws_ec2_transit_gateway_route_table_association.app",
+        "mode": "managed",
+        "type": "aws_ec2_transit_gateway_route_table_association",
+        "name": "app",
+        "values": {
+            "id": "assoc-app",
+            "transit_gateway_attachment_id": "ec2_transit_gateway_vpc_attachment-app",
+            "transit_gateway_route_table_id": "tgw-rtb-elsewhere"
+        }
+    }));
+    assert_transit_gateway_blocked(
+        &state,
+        "names the route table tgw-rtb-elsewhere, which is not in the state",
+    );
+}
+
+/// An attachment that does not propagate to the default route table: the flags are not all on,
+/// so the gateway is written in the network form, and the default table holds only the routes
+/// that are propagated.
+#[test]
+fn a_transit_gateway_whose_attachment_does_not_propagate_is_written_as_networks() {
+    let mut state = hybrid_state();
+    set_attr(
+        &mut state,
+        "aws_ec2_transit_gateway_vpc_attachment.shared",
+        "transit_gateway_default_route_table_propagation",
+        json!(false),
+    );
+    let out = import_of(&state);
+    // The shared attachment has one zone: the single preset.
+    assert!(decl_line(&out, "Ec2TransitGatewayHub").contains(
+        "TransitGatewayNetwork = { label: \"aws_ec2_transit_gateway.hub\", in: ApNortheast1, terraform: \"aws_ec2_transit_gateway.hub\" }"
+    ));
+    assert!(decl_line(&out, "Ec2TransitGatewayHubDefaultTableA")
+        .contains("partOf: Ec2TransitGatewayHub, routes: { VpcApp: Ec2TransitGatewayVpcAttachmentAppA }, terraform: \"aws_ec2_transit_gateway.hub\""));
+    assert!(decl_line(&out, "Ec2TransitGatewayVpcAttachmentSharedA").contains(
+        "type: \"attachment\", partOf: Ec2TransitGatewayHub, between: [VpcShared, Ec2TransitGatewayHub], entersAt: [Ec2TransitGatewayHubDefaultTableA, SubnetShared]"
+    ));
+    // A subnet routes to its own VPC's attachment copy for its zone.
+    assert!(decl_line(&out, "SubnetAppC").contains("VpcShared: Ec2TransitGatewayVpcAttachmentAppC"));
+    assert!(
+        decl_line(&out, "SubnetShared").contains("VpcApp: Ec2TransitGatewayVpcAttachmentSharedA")
+    );
+}
+
+#[test]
+fn a_route_table_no_attachment_uses_is_a_note_and_the_others_are_networks() {
     let mut state = hybrid_state();
     resources(&mut state).push(json!({
         "address": "aws_ec2_transit_gateway_route_table.own",
@@ -1049,9 +1095,403 @@ fn a_transit_gateway_route_table_of_its_own_means_no_route_names_the_transit_gat
             "transit_gateway_id": "ec2_transit_gateway-hub"
         }
     }));
-    assert_transit_gateway_unproven(&state, "the state has its own route tables or routes");
-    // The route table is read, not listed as left out.
-    assert!(!import_of(&state).contains("// not modeled:"));
+    let out = import_of(&state);
+    assert!(decl_line(&out, "Ec2TransitGatewayHubDefaultTableC").contains(
+        "routes: { VpcApp: Ec2TransitGatewayVpcAttachmentAppC, VpcShared: Ec2TransitGatewayVpcAttachmentSharedA }"
+    ), "a table copy for a zone the attachment has no subnet in names all its copies");
+    assert!(notes(&out).contains(&"// note: aws_ec2_transit_gateway_route_table.own: no attachment is associated with it, so no packet is looked up in it; it is not written"), "{out}");
+    assert!(!out.contains("// not modeled:"));
+}
+
+/// Each Transit Gateway is read on its own resources: a second gateway with a route table of its
+/// own leaves the first in the component form, byte for byte.
+#[test]
+fn a_route_table_of_another_transit_gateway_leaves_this_one_a_component() {
+    let baseline = import_of(&hybrid_state());
+    let mut state = hybrid_state();
+    resources(&mut state).push(json!({
+        "address": "aws_ec2_transit_gateway.other",
+        "mode": "managed",
+        "type": "aws_ec2_transit_gateway",
+        "name": "other",
+        "values": {
+            "id": "ec2_transit_gateway-other",
+            "region": "ap-northeast-1",
+            "default_route_table_association": "disable",
+            "default_route_table_propagation": "disable"
+        }
+    }));
+    resources(&mut state).push(json!({
+        "address": "aws_ec2_transit_gateway_route_table.other",
+        "mode": "managed",
+        "type": "aws_ec2_transit_gateway_route_table",
+        "name": "other",
+        "values": {
+            "id": "tgw-rtb-other",
+            "region": "ap-northeast-1",
+            "transit_gateway_id": "ec2_transit_gateway-other"
+        }
+    }));
+    let out = import_of(&state);
+    let unchanged = |name: &str| assert_eq!(decl_line(&out, name), decl_line(&baseline, name));
+    for name in [
+        "Ec2TransitGatewayHub",
+        "SubnetAppA",
+        "SubnetAppC",
+        "SubnetShared",
+    ] {
+        unchanged(name);
+    }
+    assert!(!out.contains("Ec2TransitGatewayVpcAttachment"), "{out}");
+}
+
+/// The state of a TGW pattern, read as JSON.
+fn pattern_state(name: &str) -> Value {
+    serde_json::from_str(&read(
+        repo_root().join(format!("prototype/terraform/patterns/{name}/state.json")),
+    ))
+    .unwrap()
+}
+
+/// The `## paths` section of a P41 expectation, as the CLI prints the paths: the flow's name,
+/// then its paths.
+fn expected_paths(name: &str) -> Vec<String> {
+    let text = read(repo_root().join(format!(
+        "prototype/terraform/patterns/p41-checks/{name}.expected"
+    )));
+    let section = text
+        .split("## paths\n")
+        .nth(1)
+        .and_then(|s| s.split("\n## ").next())
+        .expect("the expectation has a paths section");
+    section.lines().map(str::to_string).collect()
+}
+
+/// Imports a TGW pattern beside its probe, as `p41-checks/run.sh` does, and gives the `paths`
+/// of the probe as the expectation writes them.
+fn probe_paths(pattern: &str, check: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let checks = repo_root().join("prototype/terraform/patterns/p41-checks");
+    let (_s, state) = state_file(&pattern_state(pattern));
+    let generated = infracle(&["import", "terraform", &state]);
+    assert_eq!(generated.code, 0);
+    std::fs::write(
+        dir.path().join(format!("{check}.generated.infra")),
+        generated.stdout,
+    )
+    .unwrap();
+    let probe = format!("{check}.probe.infra");
+    std::fs::copy(checks.join(&probe), dir.path().join(&probe)).unwrap();
+    let run = infracle(&["paths", &dir.path().join(&probe).display().to_string()]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    run.stdout
+        .lines()
+        .skip_while(|l| !l.is_empty())
+        .skip(1)
+        .map(|l| match l.split_once("  ") {
+            Some((flow, _)) if !l.starts_with(' ') => flow.to_string(),
+            _ => l.to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn the_hub_spoke_state_is_written_as_networks_whose_paths_are_the_expected_ones() {
+    assert_eq!(
+        probe_paths("aws-tgw-hub-spoke", "hub-spoke"),
+        expected_paths("hub-spoke")
+    );
+    let out = import_of(&pattern_state("aws-tgw-hub-spoke"));
+    // The default table holds the static default route and the propagated spoke CIDRs; the
+    // egress VPC's own propagated CIDR is what `default` already says.
+    assert!(decl_line(&out, "Ec2TransitGatewayHubDefaultTableA").contains(
+        "routes: { default: Ec2TransitGatewayVpcAttachmentEgressA, VpcSpokeApp1: Ec2TransitGatewayVpcAttachmentSpokeApp1A, VpcSpokeApp2: Ec2TransitGatewayVpcAttachmentSpokeApp2A }"
+    ));
+    assert!(notes(&out).contains(&"// note: aws_ec2_transit_gateway_route.onprem: 192.168.0.0/16 -> ymqg2fm1: an attachment the import does not model; a network it is the longest prefix for is dropped"), "{out}");
+}
+
+#[test]
+fn the_isolated_egress_state_is_written_as_networks_whose_paths_are_the_expected_ones() {
+    assert_eq!(
+        probe_paths("aws-tgw-isolated-egress", "isolated"),
+        expected_paths("isolated")
+    );
+    let out = import_of(&pattern_state("aws-tgw-isolated-egress"));
+    assert!(decl_line(&out, "Ec2TransitGatewayRouteTableSpokesA").contains(
+        "routes: { default: Ec2TransitGatewayVpcAttachmentEgressA, VpcEgress: drop, VpcSpokeApp1: drop, VpcSpokeApp2: drop }, terraform: \"aws_ec2_transit_gateway_route_table.spokes\""
+    ));
+    assert!(decl_line(&out, "Ec2TransitGatewayRouteTableEgressC").contains(
+        "routes: { VpcSpokeApp1: Ec2TransitGatewayVpcAttachmentSpokeApp1C, VpcSpokeApp2: Ec2TransitGatewayVpcAttachmentSpokeApp2C }"
+    ));
+}
+
+#[test]
+fn import_check_and_drift_of_the_tgw_patterns_are_clean() {
+    for pattern in ["aws-tgw-hub-spoke", "aws-tgw-isolated-egress"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_s, state) = state_file(&pattern_state(pattern));
+        let out = dir.path().join("generated.infra").display().to_string();
+        assert_eq!(
+            infracle(&["import", "terraform", &state, "-o", &out]).code,
+            0
+        );
+        let check = infracle(&["import", "terraform", &state, "-o", &out, "--check"]);
+        assert_eq!(check.code, 0, "{pattern}: {}", check.stdout);
+        let run = infracle(&["drift", &out, &state]);
+        assert_eq!(run.code, 0, "{pattern}: {}", run.stdout);
+        assert!(
+            findings(&run).iter().all(|f| f.contains("OrphanComponent")),
+            "{pattern}: {}",
+            run.stdout
+        );
+    }
+}
+
+/// The isolated-egress state with `edit` applied, imported.
+fn isolated_with(edit: impl Fn(&mut Value)) -> String {
+    let mut state = pattern_state("aws-tgw-isolated-egress");
+    edit(&mut state);
+    import_of(&state)
+}
+
+fn tgw_route(name: &str, table: &str, cidr: &str, attachment: &str) -> Value {
+    json!({
+        "address": format!("aws_ec2_transit_gateway_route.{name}"),
+        "mode": "managed",
+        "type": "aws_ec2_transit_gateway_route",
+        "name": name,
+        "values": {
+            "id": format!("route-{name}"),
+            "blackhole": false,
+            "destination_cidr_block": cidr,
+            "transit_gateway_attachment_id": attachment,
+            "transit_gateway_route_table_id": table
+        }
+    })
+}
+
+/// A static route beats a propagated one of the same CIDR.
+#[test]
+fn a_static_route_beats_a_propagated_one() {
+    let out = isolated_with(|s| {
+        resources(s).push(tgw_route("pin", "gl0np97f", "10.1.0.0/16", "s0pgry7j"));
+    });
+    assert!(decl_line(&out, "Ec2TransitGatewayRouteTableEgressA").contains(
+        "routes: { VpcSpokeApp1: Ec2TransitGatewayVpcAttachmentEgressA, VpcSpokeApp2: Ec2TransitGatewayVpcAttachmentSpokeApp2A }"
+    ), "{out}");
+}
+
+/// A network whose longest prefix goes to an attachment the import does not model is dropped,
+/// never left to a broader key, and a note says why.
+#[test]
+fn a_route_the_import_cannot_write_drops_the_network_with_a_note() {
+    let out = isolated_with(|s| {
+        resources(s).push(tgw_route(
+            "vpn",
+            "gl0np97f",
+            "10.1.0.0/16",
+            "tgw-attach-vpn",
+        ));
+    });
+    assert!(
+        decl_line(&out, "Ec2TransitGatewayRouteTableEgressA").contains(
+            "routes: { VpcSpokeApp1: drop, VpcSpokeApp2: Ec2TransitGatewayVpcAttachmentSpokeApp2A }"
+        ),
+        "{out}"
+    );
+    let all = notes(&out);
+    assert!(all.contains(&"// note: aws_ec2_transit_gateway_route.vpn: 10.1.0.0/16 -> tgw-attach-vpn: an attachment the import does not model; a network it is the longest prefix for is dropped"), "{out}");
+    assert!(all.contains(&"// note: aws_ec2_transit_gateway_route_table.egress: aws_vpc.spoke[\"app1\"]: its longest prefix goes to an attachment the import does not model; it is dropped"), "{out}");
+    // A route that covers only part of a network drops the network too.
+    let out = isolated_with(|s| {
+        resources(s).push(tgw_route("part", "gl0np97f", "10.1.200.0/24", "s0pgry7j"));
+    });
+    assert!(
+        decl_line(&out, "Ec2TransitGatewayRouteTableEgressA").contains("VpcSpokeApp1: drop"),
+        "{out}"
+    );
+    assert!(notes(&out).contains(&"// note: aws_ec2_transit_gateway_route_table.egress: aws_vpc.spoke[\"app1\"]: a route covers only part of it; it is dropped"), "{out}");
+}
+
+/// An attachment in appliance mode has no zone affinity: one declaration with no suffix that
+/// lands in every copy of its table and in all its subnets.
+#[test]
+fn an_attachment_in_appliance_mode_is_one_link_with_no_zone() {
+    let out = isolated_with(|s| {
+        set_attr(
+            s,
+            "aws_ec2_transit_gateway_vpc_attachment.egress",
+            "appliance_mode_support",
+            json!("enable"),
+        );
+    });
+    assert!(decl_line(&out, "Ec2TransitGatewayVpcAttachmentEgress").contains(
+        "label: \"aws_ec2_transit_gateway_vpc_attachment.egress\", type: \"attachment\", partOf: Ec2TransitGatewayHub, between: [VpcEgress, Ec2TransitGatewayHub], entersAt: [Ec2TransitGatewayRouteTableEgressA, Ec2TransitGatewayRouteTableEgressC, SubnetEgressTgwA, SubnetEgressTgwC]"
+    ), "{out}");
+    assert!(
+        !out.contains("const Ec2TransitGatewayVpcAttachmentEgressA:"),
+        "{out}"
+    );
+    assert!(
+        decl_line(&out, "Ec2TransitGatewayRouteTableSpokesC")
+            .contains("default: Ec2TransitGatewayVpcAttachmentEgress,"),
+        "{out}"
+    );
+    assert!(
+        decl_line(&out, "SubnetEgressPublicC")
+            .contains("VpcSpokeApp1: Ec2TransitGatewayVpcAttachmentEgress,"),
+        "{out}"
+    );
+}
+
+/// A subnet in a zone where its VPC's attachment has no subnet gets no route to the gateway, and
+/// a note says why.
+#[test]
+fn a_subnet_in_a_zone_without_an_attachment_subnet_gets_a_note() {
+    let out = isolated_with(|s| {
+        let tgw_subnets =
+            &mut resource(s, "aws_ec2_transit_gateway_vpc_attachment.spoke[\"app1\"]")["values"]
+                ["subnet_ids"];
+        let ids = tgw_subnets.as_array_mut().unwrap();
+        assert_eq!(ids.len(), 2);
+        ids.pop();
+    });
+    assert!(
+        !out.contains("const Ec2TransitGatewayVpcAttachmentSpokeApp1C:"),
+        "{out}"
+    );
+    assert!(
+        !decl_line(&out, "SubnetSpokeApp1C").contains("routes:"),
+        "{out}"
+    );
+    assert!(notes(&out).iter().any(|n| n.starts_with("// note: aws_subnet.spoke[\"app1-c\"]: route 0.0.0.0/0 -> aws_ec2_transit_gateway.hub: no attachment subnet in ap-northeast-1c")), "{out}");
+}
+
+// ---- P41: drift of the network form ------------------------------------------------------------
+
+/// The isolated-egress import in a temporary directory, with `edit` applied to its text.
+fn isolated_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let text = import_of(&pattern_state("aws-tgw-isolated-egress"));
+    let path = dir.path().join("generated.infra");
+    std::fs::write(&path, edit(text)).unwrap();
+    let path = path.display().to_string();
+    (dir, path)
+}
+
+fn drift_isolated(edit: impl Fn(String) -> String) -> Run {
+    let (_dir, model) = isolated_model_with(edit);
+    drift_with(&model, &pattern_state("aws-tgw-isolated-egress"))
+}
+
+fn drift_errors(run: &Run) -> Vec<&str> {
+    findings(run)
+        .into_iter()
+        .filter(|f| f.contains(": error["))
+        .collect()
+}
+
+#[test]
+fn a_changed_table_route_is_a_mismatch_of_that_table_copy() {
+    let run = drift_isolated(|t| {
+        t.edit(
+            "routes: { default: Ec2TransitGatewayVpcAttachmentEgressC, VpcEgress: drop, VpcSpokeApp1: drop, VpcSpokeApp2: drop }",
+            "routes: { default: Ec2TransitGatewayVpcAttachmentEgressC, VpcEgress: drop, VpcSpokeApp1: drop, VpcSpokeApp2: Ec2TransitGatewayVpcAttachmentSpokeApp2C }",
+        )
+    });
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = drift_errors(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftMismatch]")
+            && found[0].contains("`Ec2TransitGatewayRouteTableSpokesC`")
+            && found[0].contains("routes:")
+            && found[0].contains("drop"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_changed_association_is_a_mismatch_of_the_attachment() {
+    // The model lands app1's 1a copy in the egress table: the state associates it with spokes.
+    let run = drift_isolated(|t| {
+        t.edit(
+            "entersAt: [Ec2TransitGatewayRouteTableSpokesA, SubnetSpokeApp1A]",
+            "entersAt: [Ec2TransitGatewayRouteTableEgressA, SubnetSpokeApp1A]",
+        )
+    });
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = drift_errors(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftMismatch]")
+            && found[0].contains("`Ec2TransitGatewayVpcAttachmentSpokeApp1A`")
+            && found[0].contains("entersAt: model")
+            && found[0].contains("aws_ec2_transit_gateway_route_table.egress"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn a_changed_association_in_the_state_is_found_too() {
+    let mut state = pattern_state("aws-tgw-isolated-egress");
+    set_attr(
+        &mut state,
+        "aws_ec2_transit_gateway_route_table_association.spoke[\"app1\"]",
+        "transit_gateway_route_table_id",
+        json!("gl0np97f"),
+    );
+    let (_dir, model) = isolated_model_with(|t| t);
+    let run = drift_with(&model, &state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = drift_errors(&run);
+    assert!(
+        found
+            .iter()
+            .any(|f| f.contains("`Ec2TransitGatewayVpcAttachmentSpokeApp1A`")
+                && f.contains("entersAt:")),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn a_transit_gateway_in_the_other_form_or_preset_is_kind_drift() {
+    // The network form written as the single preset while the state is Multi-AZ.
+    let run =
+        drift_isolated(|t| t.replace("TransitGatewayMultiAzNetwork", "TransitGatewayNetwork"));
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let found = drift_errors(&run);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert!(
+        found[0].contains("error[DriftKind]")
+            && found[0].contains("`Ec2TransitGatewayHub`")
+            && found[0].contains("`TransitGatewayMultiAzNetwork`"),
+        "{}",
+        found[0]
+    );
+    // The component form against a state whose tables are of their own.
+    let dir = tempfile::tempdir().unwrap();
+    let model = dir.path().join("hybrid.infra");
+    std::fs::write(&model, import_of(&hybrid_state())).unwrap();
+    let mut state = hybrid_state();
+    set_attr(
+        &mut state,
+        "aws_ec2_transit_gateway_vpc_attachment.shared",
+        "transit_gateway_default_route_table_propagation",
+        json!(false),
+    );
+    let run = drift_with(&model.display().to_string(), &state);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(
+        drift_errors(&run)
+            .iter()
+            .any(|f| f.contains("error[DriftKind]") && f.contains("`Ec2TransitGatewayHub`")),
+        "{}",
+        run.stdout
+    );
 }
 
 // ---- T2: drift on the hybrid sample -----------------------------------------------------------
