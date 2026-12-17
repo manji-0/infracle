@@ -1,0 +1,21 @@
+## paths
+App1AOut
+  SubnetSpokeApp1A -> Ec2TransitGatewayVpcAttachmentSpokeApp1A -> Ec2TransitGatewayHubDefaultTableA -> Ec2TransitGatewayVpcAttachmentEgressA -> SubnetEgressTgwA -> NatGatewayEgressA -> SubnetEgressPublicA -> InternetGatewayEgress -> Internet
+App1COut
+  SubnetSpokeApp1C -> Ec2TransitGatewayVpcAttachmentSpokeApp1C -> Ec2TransitGatewayHubDefaultTableC -> Ec2TransitGatewayVpcAttachmentEgressC -> SubnetEgressTgwC -> NatGatewayEgressC -> SubnetEgressPublicC -> InternetGatewayEgress -> Internet
+App1ToApp2
+  SubnetSpokeApp1A -> Ec2TransitGatewayVpcAttachmentSpokeApp1A -> Ec2TransitGatewayHubDefaultTableA -> Ec2TransitGatewayVpcAttachmentSpokeApp2A -> SubnetSpokeApp2A -> local(VpcSpokeApp2) -> SubnetSpokeApp2C
+NatAToApp1C
+  SubnetEgressPublicA -> Ec2TransitGatewayVpcAttachmentEgressA -> Ec2TransitGatewayHubDefaultTableA -> Ec2TransitGatewayVpcAttachmentSpokeApp1A -> SubnetSpokeApp1A -> local(VpcSpokeApp1) -> SubnetSpokeApp1C
+## cuts Out1A
+{ApNortheast1}
+{ApNortheast1a}
+{Ec2TransitGatewayHub}
+{InstanceAppApp1A}
+{InternetGatewayEgress}
+{NatGatewayEgressA}
+## verdicts
+survives(App1COut, LoseAz1a): met
+survives(App1COut, LoseNatA): met
+survives(App1AOut, LoseNatA): unmet
+survives(App1ToApp2, LoseNatA): met

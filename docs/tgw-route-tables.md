@@ -65,6 +65,10 @@ const SubnetSpokeApp1A: Subnet = { ..., routes: { default: AttSpokeApp1A } }
 
 The plain default-table case (today's three conditions) keeps the component output byte for byte.
 
+### Names
+
+A copy for a zone appends the zone's last letter, upper case, to the name the declaration would get: `Ec2TransitGatewayVpcAttachmentSpokeApp1A` for `aws_ec2_transit_gateway_vpc_attachment.spoke["app1"]` in `ap-northeast-1a`, `Ec2TransitGatewayRouteTableSpokesA` for a table resource. The default route table has no resource and is `<gateway>DefaultTable<zone>`, as `Ec2TransitGatewayHubDefaultTableA`. A clash gets a number, as other generated names do. An attachment read with no affinity (appliance mode) has no suffix.
+
 ### Which routes a table gets
 
 For each table, its entries are the static routes whose `transit_gateway_route_table_id` names it, and the CIDR blocks of the VPCs whose attachments propagate to it (`aws_ec2_transit_gateway_route_table_propagation`, or the default-table flags). A static route beats a propagated one of the same CIDR.
@@ -108,4 +112,5 @@ Written before the implementation, independent of it:
 - **Hub-spoke:** the generated model's `paths` for E11–E13 follow the AWS rules above by hand; its minimal cut sets and the verdicts E14–E18 match `intent-user-fix.infra`, except `survives(App1AOut, LoseNatA)`, which must be `unmet` as in `probe-per-zone-tgw.infra`.
 - **Inspection:** a new pattern `aws-tgw-inspection` (two tables, spokes associated with one that sends `0.0.0.0/0` to the inspection attachment, the inspection attachment associated with one that holds the spokes' propagated CIDRs), its state made with `mockstate.py`. The expected path is the N4 path above, per zone.
 - **Soundness:** a blackhole of one spoke's CIDR next to `0.0.0.0/0` must leave that spoke unreachable, never reached through `default`.
+- The expected `paths`, cut sets and verdicts are in [`prototype/terraform/patterns/p41-checks/`](../prototype/terraform/patterns/p41-checks/run.sh) (`*.expected`, run with `run.sh`). On today's binary every flow there is `Unreachable`.
 - **Unchanged:** every existing state imports byte for byte, `samples/terraform-hybrid` included; `import --check` on the new outputs is clean.

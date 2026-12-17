@@ -1,0 +1,4 @@
+extends "./isolated.generated.infra"
+// P41 check: the blackhole of 10.0.0.0/8 drops spoke-to-spoke traffic; it must not fall to
+// the spokes table's default route (to the egress VPC, then back through the NAT).
+const App1ToApp2: Flow = { label: "app1 (1a) → app2 (1c)", from: InstanceAppApp1A, to: InstanceAppApp2C }

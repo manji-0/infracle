@@ -1,0 +1,13 @@
+extends "./isolated.generated.infra"
+// P41 check, written before the implementation: isolated spokes on two TGW route tables,
+// 10.0.0.0/8 blackholed in the spokes table. Each flow stays in its zone.
+const SaaS: Component = { label: "SaaS API", type: "external", scope: "external", attaches: [Internet] }
+const App1AOut: Flow = { label: "app1 (1a) → SaaS", from: InstanceAppApp1A, to: SaaS }
+const App1COut: Flow = { label: "app1 (1c) → SaaS", from: InstanceAppApp1C, to: SaaS }
+const NatAToApp1C: Flow = { label: "NAT 1a → app1 (1c)", from: NatGatewayEgressA, to: InstanceAppApp1C }
+const Out1A: Service = { label: "app1 (1a) out", requires: [App1AOut] }
+const LoseAz1a: Scenario = { label: "lose 1a", fails: [ApNortheast1a] }
+const LoseNatA: Scenario = { label: "lose NAT 1a", fails: [NatGatewayEgressA] }
+survives(App1COut, LoseAz1a)
+survives(App1COut, LoseNatA)
+survives(App1AOut, LoseNatA)
