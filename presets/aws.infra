@@ -268,6 +268,20 @@ export interface TransitGatewayMultiAz extends Component {
   source = "https://aws.amazon.com/transit-gateway/sla/"
   asOf = "2026-12-04"
 }
+export interface TransitGatewayNetwork extends Network {
+  label = "Transit Gateway (単体、ルートテーブルをネットワークとして書く形)"
+  sla = 99.9
+  in: Region
+  source = "https://aws.amazon.com/transit-gateway/sla/"
+  asOf = "2026-12-04"
+}
+export interface TransitGatewayMultiAzNetwork extends Network {
+  label = "Transit Gateway (アタッチメントを 2 AZ 以上に配置、ルートテーブルをネットワークとして書く形)"
+  sla = 99.99
+  in: Region
+  source = "https://aws.amazon.com/transit-gateway/sla/"
+  asOf = "2026-12-04"
+}
 export interface SiteToSiteVpn extends Link {
   label = "Site-to-Site VPN 接続 (AWS VPN 接続カテゴリ)"
   type: "vpn"

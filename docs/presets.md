@@ -89,7 +89,7 @@ A placement or parent constraint (`in:`, `partOf:`) also requires the field. A d
 |---|---|---|
 | `type: "..."` | All component and link presets. `Network` has no `type` | Mixing up kinds, such as writing `type: "rdbms"` on `Ec2Instance` |
 | `in: Zone` | Components that run in one zone: `Ec2Instance`, `ElbSingleAz`, `RdsSingleAz`, `AuroraSingleAz`, `ElastiCacheSingleAz`, `S3ExpressOneZone`, `S3OneZoneIa`, `EcsTask`, `GceInstance`, `GceMemoryOptimizedInstance`, `GcsRapidZonal`, `GkeZonalControlPlane`, `MemorystoreClusterSingleZone`. Network: aws `Subnet` | Placing a zone-level component in a region and missing the zone outage |
-| `in: Region` | Components that are regional: `DynamoDb`, `ElastiCacheServerless`, `S3Standard`, `S3StandardIa`, `Lambda`, `ApiGateway`, `Sqs`, `Sns`, `EksControlPlane`, `EksProvisionedControlPlane`, `SpannerRegional`, `GcsStandardRegional`, `GcsColdRegional`, `CloudRun`, `CloudRunGpuZonalRedundancy`, `CloudFunctions`, `FirestoreRegional`, `CloudNat`. Network: aws `Vpc`, `InternetGateway`, `TransitGateway`, `TransitGatewayMultiAz`, `SiteToSiteVpn`; gcp `Subnetwork`, `HaVpn`, `ClassicVpn` | Placing a regional component in a zone and wrongly judging that one zone outage stops it |
+| `in: Region` | Components that are regional: `DynamoDb`, `ElastiCacheServerless`, `S3Standard`, `S3StandardIa`, `Lambda`, `ApiGateway`, `Sqs`, `Sns`, `EksControlPlane`, `EksProvisionedControlPlane`, `SpannerRegional`, `GcsStandardRegional`, `GcsColdRegional`, `CloudRun`, `CloudRunGpuZonalRedundancy`, `CloudFunctions`, `FirestoreRegional`, `CloudNat`. Network: aws `Vpc`, `InternetGateway`, `TransitGateway`, `TransitGatewayMultiAz`, `TransitGatewayNetwork`, `TransitGatewayMultiAzNetwork`, `SiteToSiteVpn`; gcp `Subnetwork`, `HaVpn`, `ClassicVpn` | Placing a regional component in a zone and wrongly judging that one zone outage stops it |
 | `mode: "failover"` | Roles with one write target that switch to a standby: `RdsMultiAz`, `AuroraMultiAz`, `CloudSqlEnterpriseHa`, `MemorystoreRedisStandardHa` | Calculating a failover configuration as redundancy where everyone runs at once. A declaration that omits `mode` gets `"failover"` |
 | `partOf: <type>` | aws `Subnet` (`Vpc`), gcp `Subnetwork` (`VpcNetwork`) | Giving a subnet a parent of another kind of network. A `Network` meant as a VPC is stopped by the name difference |
 
@@ -197,6 +197,8 @@ Stage N2 added network types to `aws` and `gcp` ([network.md](./network.md#stage
 | aws `InternetGateway` | `Component` | none | `type: "igw"`, `in: Region` |
 | aws `TransitGateway` | `Component` | 99.9 | `type: "tgw"`, `in: Region` |
 | aws `TransitGatewayMultiAz` | `Component` | 99.99 | `type: "tgw"`, `in: Region` |
+| aws `TransitGatewayNetwork` | `Network` | 99.9 | `in: Region` |
+| aws `TransitGatewayMultiAzNetwork` | `Network` | 99.99 | `in: Region` |
 | aws `SiteToSiteVpn` | `Link` | 99.95 | `type: "vpn"`, `in: Region` |
 | aws `DirectConnect` | `Link` | 95.0 | `type: "directconnect"` |
 | gcp `VpcNetwork` | `Network` | none | none |
