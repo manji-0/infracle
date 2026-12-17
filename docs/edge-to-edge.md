@@ -4,7 +4,7 @@
 <!-- constrained-by ./network.md#how-routes-are-chosen -->
 <!-- constrained-by ./compromise.md#connection-conditions -->
 
-Status: design. The Decisions below wait for the user.
+Status: design. The user took the recommended answer to every Decision (2026-12-17).
 
 ## The problem
 
