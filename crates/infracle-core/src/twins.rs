@@ -128,11 +128,10 @@ pub fn orbits<'c>(
     let mut reps: Vec<Vec<Shape>> = Vec::new();
     // The orbits by the circuits' shapes with every name a swap can rename erased: a class is
     // compared only with the orbits of its own shape, as twins have the same.
-    let mut by_erased: HashMap<Vec<Vec<(Option<Node>, u32)>>, Vec<usize>> = HashMap::new();
+    let mut by_erased: HashMap<Vec<Key>, Vec<usize>> = HashMap::new();
     for (i, class) in classes.iter().enumerate() {
         let mine = circuits(i);
-        let erased: Vec<Vec<(Option<Node>, u32)>> =
-            mine.iter().map(|c| key(forms.shape(c, &erase))).collect();
+        let erased: Vec<Key> = mine.iter().map(|c| key(forms.shape(c, &erase))).collect();
         let near = by_erased.entry(erased).or_default();
         let mut joined = false;
         for &o in near.iter() {
@@ -277,7 +276,9 @@ struct Shape {
 }
 
 /// A shape as a key: its named roots in an order of their own, and the erased ones.
-fn key(s: Shape) -> Vec<(Option<Node>, u32)> {
+type Key = Vec<(Option<Node>, u32)>;
+
+fn key(s: Shape) -> Key {
     let mut named: Vec<(Node, u32)> = s.named.into_iter().collect();
     named.sort_by_key(|&(n, id)| (format!("{n:?}"), id));
     named
