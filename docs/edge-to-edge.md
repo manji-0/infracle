@@ -64,3 +64,45 @@ In the repro, the flow becomes `Unreachable` with `PrivateA` as the dead end, an
 - **A local route ends the path.** A local route goes straight to the destination, so no hop follows one. That it keeps the flag cannot be observed: a mutant that clears the flag there passes every test and the oracle. The test that comes closest delivers by a local route after the line (`OnPrem -> Dx -> PrivateA -> local(Vpc) -> PublicA`).
 - **A role of a NAT and another member.** After an edge link the path still names the role, and `avail` and `cuts` read the role's up condition. With the NAT member up and the other down, the role reads as up though no member carries the packet. This is optimistic and left open: a path would need to name the members that carry it.
 - **Checks.** `walks.py` reports `flow diffs 0` on 1,000 models (seed 7: 3,377 flows with a path before, 67 left with none) and on 300 models each for seeds 1 to 5. The all-model comparison of `paths`, `cuts`, `avail`, `verify` and `compromise` over `samples/` and `prototype/`, file by file and directory by directory, changed nothing: no model there has a typed edge link followed by a NAT. `p41-checks/run.sh` prints the same as before.
+
+## A role of a NAT and other members (P43)
+
+<!-- derived-from #implemented -->
+
+### The problem
+
+A route can name a role as its hop. After an edge link, P42 drops the role's NAT members from the walk, so a role with a NAT and, say, a proxy still moves the packet through the proxy. But the path names only the role, and `avail`, `cuts`, `impact` and `meetsRto` read the role's own up condition: `needs` of all its members. With the NAT up and the proxy down, the role is up, and the flow reads as up though no member carries the packet. The error is optimistic.
+
+No model under `samples/` or `prototype/` has such a role on a route: every role with a NAT member is reached through the NAT itself, never named as a hop (a scan of route values against roles that a NAT fulfils found none). The fix changes no figure today. It closes a hole that a hand-written model, or the generator in `walks.py` (`mixed-role`), can reach.
+
+### Rule
+
+After an edge link, a role hop is carried by its members that are not NATs, its *carriers*. A path through such a hop needs the role up and, in addition, `k` of the carriers up, where `k` is what the role's quorum asks (`needs`, or `needs + 1` for a role that blocks writes without a standby). The path is written once for each set of `k` carriers, and the set is part of the path. Without an edge link before it, or when the role has no NAT member, a role hop reads as today.
+
+- **Why the role stays.** The role's own condition keeps what only the role knows: its `requires`, its SLA contract and its switchover term. The carriers add only what the edge link takes away.
+- **Why one path per set.** A path is a conjunction. "The role and `k` of the carriers" is a union of conjunctions, one per set, which every reader of `Path::elements` already reads as the union of paths. No new gate is needed.
+- **Fewer carriers than `k`.** No set exists, so the hop does not move the packet: a dead end, as for a role of NATs only today.
+
+### Decisions
+
+The user took every recommended Decision (2026-12-20).
+
+**Decision 1: how a path names the carriers.** Recommended: a path holds the carriers it needs for each role step, and `Path::elements` adds them as components. `paths` writes them after the role, `Egress[ProxyB]`. A role step that needs no carriers is written as today, so no output changes for any model. The alternatives: (a) a new circuit node, the role with some members held down, which reads the role exactly but repeats the role's gate (quorum units, failover, contract, shards) for each variant; (b) the path names the carrier components instead of the role, which drops the role's `requires`, contract and switchover term, and so is optimistic in its own way.
+
+**Decision 2: `needs` above 1.** Recommended: `k` carriers, as the [Rule](#rule-1) says. For a role without `replicas`, one member per unit and `k` its quorum, the role and `k` carriers reads exactly "k carriers up", since a carrier's node holds its `requires` and placement. The alternative is one carrier whatever `needs` says: it reads reachability, as `compromise` does, but is optimistic for a role that needs several members to carry the load.
+
+**Decision 3: roles that switch.** A failover role whose primary is the NAT carries edge traffic only after the proxy has taken over. "The role and the proxy up" reads it as carried while the NAT still serves. Recommended: read it as the Rule says, and record this as optimistic and left open: the role's gate would have to say which member serves. The alternative is a `check` warning on a switching role with a NAT and another member on a route after an edge link. No model has one, so a warning would only describe a model nobody wrote.
+
+**Decision 4: roles with `replicas`, `mode: "shards"` or `quorum`.** These are data roles and not hops in any model. Recommended: not in P43; they read as today, and the memo says so. The alternative applies the Rule with the quorum's units in place of members, a carrier unit being one with no NAT member.
+
+### What else reads it
+
+- `compromise` is unchanged: it asks whether a packet can get through, and one carrier lets it through whatever `needs` says. It already drops NAT members after an edge link (`carriers` in `network.rs`).
+- `find_paths` must keep the dead end of the Rule (fewer carriers than `k`) and expand the sets. `Walker::aim`'s moves and dead ends are per state (network, came over an edge link), so the count of carriers joins the test that today asks whether any carrier is left.
+- `check`'s dependency check and the recovery time read `Path::elements`, so they follow without change.
+
+### Acceptance
+
+- `walks.py` gains a check of `cuts` for each flow through `mixed-role` after an edge link: the cut sets must name the proxy alone, and no longer only the role. Written before the implementation, and failing on today's binary.
+- The same oracle gains roles of two to four members, some NATs, with `needs` from 1 to 3, and computes the expected cut sets of each flow by brute force over the members' and links' states, independently of the binary's paths.
+- The all-model comparison of `paths`, `cuts`, `avail`, `verify` and `compromise` changes nothing.
