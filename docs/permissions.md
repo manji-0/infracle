@@ -133,11 +133,11 @@ A component with `runsAs` gets no `OrphanComponent`, like the other components t
 ```text
 permission set App "app role"
   holds: Admin, App, Deployer
-  read: AppA, Jobs, OrdersA, OrdersC
-  write: AppA, Jobs, OrdersA, OrdersC
-  delete: AppA, Jobs, OrdersA, OrdersC
+  read: AppA, AppC, Audit, Jobs, OrdersA, OrdersC
+  write: AppA, AppC, Audit, Jobs, OrdersA, OrdersC
+  delete: AppA, AppC, Audit, Jobs, OrdersA, OrdersC
 
-cannot(App, "delete", Orders): unmet
+cannot(App, "delete", OrdersA): unmet
   App assumes Deployer
   Deployer passes Admin from CorpLan
   Admin deletes OrdersA
@@ -145,7 +145,7 @@ cannot(App, "delete", Orders): unmet
 
 - Each block starts with a blank line. The set block lists, in name order, the sets held (the set itself among them) and, for each of `read`, `write`, `delete`, the components (`none` when there are none). It reads the set from anywhere.
 - The `cannot` line is `cannot(X, "action", target) from N: verdict` with `from N` only when `.from` is written; `target` is the name or the pattern as written (in quotes for a pattern).
-- An unmet `cannot` prints its chain, one step per line, in the order the steps happen. The steps are `C runs as S` (a component subject's start), `S assumes T`, `S passes T`, `S grants T`, `S writes C` (followed by the line `C runs as T1, T2` when the write takes compute over), and the last step, `S reads C`, `S writes C`, `S deletes C`, or, for `"hold"`, the step that gains the set. A step ends with ` from N` when a condition of the deciding set covers the request, `N` being the network the attacker sent from (`elsewhere` for a network not in the model). A `"hold"` of the subject itself prints no step. The chain is one the solver found, not necessarily the shortest.
+- An unmet `cannot` prints its chain, one step per line, in the order the steps happen. The steps are `C runs as S` (a component subject's start), `S assumes T`, `S passes T`, `S grants T`, `S writes C` (followed by the line `C runs as T1, T2` when the write takes compute over), and the last step, `S reads C`, `S writes C`, `S deletes C`, or, for `"hold"`, the step that gains the set. A step ends with ` from N` when a condition of the deciding set covers the request, `N` being the network the attacker sent from (`elsewhere` for a network not in the model). A `"hold"` of the subject itself prints no step. The chain is one the solver found, not necessarily the shortest ([Implemented](#implemented) gives the rule that picks it).
 - `verify` prints the `cannot` lines and their chains after the `resistsCompromise` lines, with no blank line and no set block.
 - **The `bounds:` line:** for a model with a permission set, `compromise` appends `; permissions: every escalation, conditions on the source network only`. `verify` appends the same for a model with a `cannot`. A model with neither prints the line it prints today, byte for byte.
 - `compromise --smt2 DIR` also writes, for each set block and each `cannot`, the queries it asked as an SMT-LIB 2 file (`DIR/<name>.smt2`, numbered for `cannot`), so any SMT solver can check them ([Decision 1](#decision-1-the-solver-and-how-it-is-linked)).
@@ -260,3 +260,28 @@ No model writes `PermissionSet`, `runsAs` or `cannot` (checked over the 1,050 `.
 - The `--smt2` files of the sample models, given to z3, give the answers the CLI printed.
 - Every existing model's `avail`, `cuts`, `paths`, `verify` and `compromise` output equals the output of the binary built from `b3e0dbd`.
 - Samples in `samples/permissions/` with `// expect:` lines; language tests in `crates/infracle-cli/tests/permissions.rs`.
+
+## Implemented
+
+<!-- derived-from #acceptance -->
+
+The six Decisions are implemented as recommended; none is confirmed by the user yet. The code is `crates/infracle-core/src/permissions/` (`formula.rs`: the solver interface, batsat behind it, Tseitin gates with constants folded, the SMT-LIB text; `mod.rs`: the formula of each subject, the set blocks, the verdicts and chains, `UnmatchedPattern`), `resolve/permissions.rs` (statements and `cannot`), and the wiring in `render.rs` and the CLI.
+
+What the implementation fixed that this document left open:
+
+- **Granting goes on.** A granted set gets `any("*")`, which covers `grant` too, so it may grant any set its own deny does not exclude. The oracle had this from the rules above; the first language test did not, and now checks both cases.
+- **The rounds stop early.** Each round is a function of the one before, so the unrolling stops at the first round equal to the one before it, never past `2n`.
+- **Which chain is printed.** The last step is the request done in the earliest round, then by deed, target name and set name; a `"hold"` takes the set held earliest, then by name. Each held set is explained by the first round it is held in, from a set held in the round before, in name order, trying `assume`, then `pass`, then a `write` on compute in name order; a request only a grant allows is explained by the earliest grant. Steps print in the round they happen, then by text, with a takeover's `S writes C` and `C runs as ...` kept together. A component subject's first line names only the sets of its `runsAs` that the chain uses. Every value a chain reads comes from the solved model; no gate is built after the solve.
+- **The `bounds:` clause** is appended by `compromise` when the model has a permission set or a `cannot`.
+- **`--smt2`** names the files `<Set>.smt2` and `cannot-<i>.smt2` (`i` from 1). Each query is `push`, `assert`, `check-sat`, `pop`, after a comment with the answer the CLI took.
+- `PermissionSet` is reserved in the names the Terraform import gives, and `drift` lists `runsAs` as a field it does not compare.
+
+Checked:
+
+- The oracle: `diffs 0` on 4,000 models (seeds 21 to 24, 1,000 each) on the final binary; on the binary built from `b3e0dbd`, `diffs 50` of 50 and exit 1. Each coverage counter (patterns matching two names, chains of three steps or more, chains replayed, cycles, fixpoints of three rounds or more) and each mutant the oracle computes on itself (deny, literal, one round, conditions, trust, grant, takeover) is between 196 and 765 of each 1,000 models.
+- Mutants of `permissions/mod.rs`, each caught by the oracle (300 models, seed 1) and by the language tests: deny ignored (50 diffs, 5 tests), a pattern read as a literal name (113, 7), one round only (176, 5), `trusts` ignored (46, 1), the grant not read (182, 2), the takeover dropped (61, 3), conditions dropped (111, 4), `.notFrom` read as `.from` (91, 2).
+- z3 5.5.0 reads the `--smt2` files of both samples (19 files, 189 queries) and of 200 random oracle models (1,318 files, 14,005 queries) and gives every answer the CLI took.
+- All 1,050 existing models through `avail`, `cuts`, `paths`, `verify` and `compromise` against `b3e0dbd`: 20 differences, all one message, the unknown-field list of `Component` that now names `runsAs` (4 files, 5 commands each); with `runsAs, ` removed, all 5,250 runs equal the old binary byte for byte, stdout, stderr and exit code. No existing model hits the unknown-check message, which now names `cannot`.
+- Build: a clean release build takes 10.58 s against 10.36 s for `b3e0dbd` on the same machine; batsat brings one dependency (`bit-vec`); the binary grows from 7.79 MB to 8.04 MB.
+
+Left open: the Terraform import reads no IAM policy (Decision 6); `compromise` does not combine a stolen credential with network takeovers; the conditions are the source network only.

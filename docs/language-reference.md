@@ -29,7 +29,7 @@ Types are distinguished by name (nominal typing). Types with the same shape but 
 |---|---|---|
 | `Domain` | A fault domain. Becomes a basic event. Has no level | `label`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `description`, `in` |
 | `Region`, `Zone` | Built-in types that extend `Domain`. They fix the level to `"region"` and `"zone"` | Same as `Domain` |
-| `Component` | A placed infrastructure element. Becomes a basic event | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `monthlyCost`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `keepsSource`, `passthrough`, `deliversTo`, `senders`, `sendersAll`, `compromisable`, `address`, `terraform` |
+| `Component` | A placed infrastructure element. Becomes a basic event | `label`, `type`, `scope`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `backupInterval`, `maxRestore`, `retention`, `monthlyCost`, `description`, `in`, `fulfils`, `requires`, `backsUp`, `attaches`, `guardedBy`, `forwardsTo`, `keepsSource`, `passthrough`, `deliversTo`, `senders`, `sendersAll`, `compromisable`, `runsAs`, `address`, `terraform` |
 | `Role` | A role that a group of components fulfills | `label`, `needs`, `degradedBelow`, `replicas`, `spreadOver`, `mode`, `quorum`, `switchover`, `sla`, `fencing`, `replication`, `maxLag`, `description`, `fulfils`, `requires`, `terraform` |
 | `Service` | A function visible to users | `label`, `slo`, `window`, `rto`, `rpo`, `maxOutages`, `downtimeCost`, `description`, `requires` |
 | `Scenario` | A named set of failures | `label`, `maxDetection`, `description`, `fails`, `destroys`, `corrupts` |
@@ -38,8 +38,9 @@ Types are distinguished by name (nominal typing). Types with the same shape but 
 | `Link` | A link joining two networks (a leased line, a VPN, peering). Becomes a basic event, unless it is `partOf` a network | `label`, `type`, `sla`, `estimate`, `mtbf`, `mttr`, `maxRepair`, `monthlyCost`, `description`, `in`, `between`, `entersAt`, `partOf`, `terraform` |
 | `Flow` | A flow from endpoint to endpoint (a pipe). Not a basic event. Becomes a gate in the circuit | `label`, `description`, `from`, `to` |
 | `Firewall` | Rules that accept flows to a part. Not a basic event, and not in the structure function. See [compromise resistance](#compromise-resistance) | `label`, `description`, `allows`, `allowsAll`, `terraform` |
+| `PermissionSet` | A set of permissions a credential carries (an IAM role, a service account). Not a basic event, and not in the structure function. See [permission sets](#permission-sets) | `label`, `description`, `allow`, `deny`, `trusts`, `terraform` |
 
-For levels other than `Zone` and `Region`, create a type, as in `interface Rack extends Domain { level: "rack" }`. A missing type name is `UnknownReference`. A field the type does not allow is `UnknownClause`. The 12 names above (including `Region` and `Zone`) are built-in type names. Using one as the name of a declaration or `interface` is `NameOverlap`.
+For levels other than `Zone` and `Region`, create a type, as in `interface Rack extends Domain { level: "rack" }`. A missing type name is `UnknownReference`. A field the type does not allow is `UnknownClause`. The 13 names above (including `Region` and `Zone`) are built-in type names. Using one as the name of a declaration or `interface` is `NameOverlap`.
 
 Write a property as `const <Id>: Property`; see [Properties](#properties). A property's Id is in the same namespace.
 
@@ -341,6 +342,30 @@ resistsCompromise(Orders, 1).from(CorpLan)
 - A check whose target (every member, for a role) has no `attaches` is `not decided` (`the target attaches to no network`). Otherwise, a check whose origin reaches no part by a path (firewalls are not looked at) is `not decided` (`the origin reaches no component`).
 - `infracle compromise` prints the minimal compromise set and verdict for each check. See [`compromise`](./cli-reference.md#compromise).
 
+## Permission sets
+
+<!-- constrained-by ./permissions.md#language -->
+
+`PermissionSet`, `runsAs` and the check `cannot` say what an attacker who steals a credential comes to hold and do. The reasons and the computation are in [permissions.md](./permissions.md).
+
+```text
+const Deployer: PermissionSet = { label: "deploy role",
+  allow: [write("App*"), pass(Admin).from(CorpLan)], trusts: [App, Ci] }
+const App: PermissionSet = { label: "app role",
+  allow: [read(Orders), write(Jobs), assume(Deployer)], deny: [delete("*")] }
+const AppA: Component = { label: "app (1a)", type: "vm", in: Az1, fulfils: [AppRole], runsAs: [App] }
+cannot(App, "delete", OrdersA)
+cannot(Ci, "hold", Admin).from(Internet)
+```
+
+- A statement in `allow` or `deny` is `action(target, ...)` with an action of `read`, `write`, `delete` (on components), `assume`, `pass`, `grant` (on permission sets) or `any` (all six). A target is a component, a role (each member), a permission set, or a quoted pattern with `*` and `?`, matched case-sensitively against the names of the kinds the action applies to.
+- `.from(N, ...)` and `.notFrom(N, ...)` after a statement make it apply only to requests sent from (or not from) `N` or a network that is part of it. Several conditions must all hold. Without `.from` on the check, the attacker may send from every network of the model or from one the model does not declare (`elsewhere`).
+- A request is permitted when an `allow` statement of the set covers it and no `deny` statement of the same set does. Each set is evaluated alone.
+- The attacker starts holding the subject (a set, or every set in a component's `runsAs`) and repeats until nothing changes: `assume` on `T` holds `T` when `T` has no `trusts` or its `trusts` names the caller; `pass` on `T` holds `T` regardless of `trusts`; `grant` on `T` adds `any("*")` to `T`'s allow while `T`'s denies stay, so a granted set may grant on; `write` on a component that can be taken over holds every set in its `runsAs`.
+- `cannot(X, "action", target)` is met when no chain reaches it: `"read"`, `"write"`, `"delete"` or `"any"` on a component, a role (any member) or a pattern of component names; `"hold"` on a permission set or a pattern of set names. `X` is a permission set or a component. `.from(N)` limits the attacker to `N` and the networks part of it. Writing it twice is `InvalidClause`. It is never `not decided`.
+- A component with `runsAs` is not `OrphanComponent`.
+- `infracle compromise` prints what each set comes to hold, read, write and delete, and each `cannot` verdict with a chain; `verify` prints the verdicts. See [`compromise`](./cli-reference.md#compromise).
+
 ## Checks
 
 A check is a function call of the form `name(A, B)`. A chain method `.method(...)` can follow. Only assertions are checks. Arguments are declared identifiers. A wrong argument count is `BadArity`. An undeclared name is `UnknownReference`. A name of the wrong node kind is `WrongKind`.
@@ -352,6 +377,7 @@ A check is a function call of the form `name(A, B)`. A chain method `.method(...
 | `meetsRto` | `(Service, Scenario)` | Assertion that, after the scenario's events all break at time 0, the service is back within `rto`. `InvalidClause` if the service has no `rto` |
 | `meetsRpo` | `(Service, Scenario)` | Assertion that the time span of data lost in the scenario is within `rpo`. `InvalidClause` if the service has no `rpo`. If no role with `replication` is reachable through hard dependencies of the service, it is `not decided` (`NoDataRole`). The computation is in [rpo.md](./rpo.md) |
 | `resistsCompromise` | `(Component or Role, n)` | Assertion that an attacker cannot connect to the target even after taking over n or fewer parts. For a role, reaching any one member counts. `n` is an integer, 0 or more. `compromise` and `verify` decide it. The computation is in [compromise.md](./compromise.md#computation) |
+| `cannot` | `(PermissionSet or Component, "action", target)` | Assertion that an attacker holding the set (or the component's `runsAs`) cannot, by any escalation, do the action to the target. See [permission sets](#permission-sets) |
 
 A predicate name that does not exist is `UnknownPredicate`, and the message lists the available checks. Writing the old relation predicates `within`, `placed`, `fulfils`, `requires`, `fails`, `destroys`, `corrupts`, and `backsUp` in predicate form gets the same error. Write relations in declaration fields.
 
@@ -361,6 +387,7 @@ A predicate name that does not exist is `UnknownPredicate`, and the message list
 |---|---|---|
 | `.over("level")` | `tolerates` | Count only failures of domains that have `level` |
 | `.fullyUp()` | `survives`, `tolerates` | Require the level to be `up`, not just up. Takes no argument. Writing it twice is `InvalidClause`. See [Checks that require `up`](#checks-that-require-up) |
+| `.from(N)` | `cannot` | The networks the attacker sends from: `N` or any network that is part of it. If omitted, every network and `elsewhere`. Writing it twice is `InvalidClause` |
 | `.from(N)` | `resistsCompromise` | The network the attacker is in: `N` or any network that is part of it. If omitted, the network named `Internet`. If there is none, `NoAttackerOrigin`. Writing it twice is `InvalidClause` |
 
 A method a check does not have is `UnknownMethod`. This includes `.fullyUp()` on `meetsRto`, `meetsRpo`, or `resistsCompromise`. Passing an argument, as in `.fullyUp(x)`, is `BadArity`. The `level` in `.over("level")` is a string. If no domain has that level, it is `UnknownReference`. An unquoted word is `InvalidClause`.
@@ -527,7 +554,7 @@ A diagnostic has the form `path:line:col: severity[Code]: message`. If there is 
 | `TypeMismatch` | error | The type of the target of a relation field is neither the constraint's type (such as `in: Zone`) nor a type that extends it |
 | `MissingField` | error | A field the type requires is missing (`label`, `holds`, `mtbf: Duration`, a link's `between`, a flow's `from` and `to`, and so on) |
 | `ExtendsCycle` | error | `interface`s form a cycle through `extends`. Prints the path as `A -> B -> A`. Positioned at the first `interface` of the cycle |
-| `WrongKind` | error | The node kind an argument or a relation field's list name points to is wrong. Includes: a routing table key that is not a network; a hop that is neither a component nor a link; a `guardedBy` entry that is not a firewall; a `forwardsTo` entry that is not a role; an `allows` entry that is not a firewall, part, or network; a `deliversTo` entry that is not a role; a `senders` entry that is neither a part nor a role; a `resistsCompromise` `n` that is not an integer |
+| `WrongKind` | error | The node kind an argument or a relation field's list name points to is wrong. Includes: a routing table key that is not a network; a hop that is neither a component nor a link; a `guardedBy` entry that is not a firewall; a `forwardsTo` entry that is not a role; an `allows` entry that is not a firewall, part, or network; a `deliversTo` entry that is not a role; a `senders` entry that is neither a part nor a role; a `resistsCompromise` `n` that is not an integer; a `runsAs` or `trusts` entry that is not a permission set; a statement target the action does not apply to; a `cannot` subject that is neither a permission set nor a component, or a target not of the kind its action takes |
 | `NoAttackerOrigin` | error | A `resistsCompromise` omits `.from` and no network is named `Internet`. Positioned at the check |
 | `BadArity` | error | Wrong argument count |
 | `DuplicateDeclaration` | error | The same name declared twice. Includes an `interface` and a `const` with the same name, and across files. When a base model's name is declared without `override`, the message points to writing `override const` |
@@ -551,7 +578,8 @@ A diagnostic has the form `path:line:col: severity[Code]: message`. If there is 
 | `RetentionMissing` | error | A component that `backsUp` a `corrupts`ed role has no `retention`. One per component |
 | `DegradedBelowUnderNeeds` | error | A role whose `degradedBelow` is below `needs`. Positioned at the `degradedBelow` name |
 | `UnplacedComponent` | warning | A component placed in no domain and with no `scope` |
-| `OrphanComponent` | warning | A component that belongs to no role, does not `backsUp`, is neither a path hop nor a flow endpoint, has none of `guardedBy`, `forwardsTo`, `deliversTo`, is not a target of `resistsCompromise`, and is not named in a firewall's `allows` or a channel's `senders` |
+| `OrphanComponent` | warning | A component that belongs to no role, does not `backsUp`, is neither a path hop nor a flow endpoint, has none of `guardedBy`, `forwardsTo`, `deliversTo`, `runsAs`, is not a target of `resistsCompromise`, and is not named in a firewall's `allows` or a channel's `senders` |
+| `UnmatchedPattern` | warning | A pattern in a permission set's statement, or the target pattern of `cannot`, matches no declaration of the kinds it is matched against. One per pattern ([permissions.md](./permissions.md#diagnostics)) |
 | `UnusedBackupClause` | warning | A component with any of `backupInterval`, `maxRestore`, `retention` that no role `backsUp`. No check reads those fields |
 | `UnusedMaxLag` | warning | A `maxLag` on a role without `replication: "async"`. No check reads it ([rpo.md](./rpo.md)) |
 | `MaxRepairBelowMttr` | warning | A `maxRepair` below the `mttr` of the same event, after the type's defaults and any `override` apply. A repair that always ends within `maxRepair` cannot take longer on average, so one of the two figures is wrong. Positioned at `maxRepair`, or at the type annotation when the type supplies it |

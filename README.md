@@ -65,7 +65,7 @@ target/release/infracle --help
 | `impact` | For each basic event, the services that stop or run degraded, and its importance to availability |
 | `paths` | The path of each flow, found by following the routing tables |
 | `verify` | Availability, cut sets, all assertions and properties |
-| `compromise` | Minimal compromise sets and the verdict of each `resistsCompromise` |
+| `compromise` | Minimal compromise sets and the verdict of each `resistsCompromise`; what each permission set comes to hold and do, and each `cannot` |
 | `diagram` | Mermaid diagram. `--view architecture` draws a review diagram in the order of the request path and marks SPOFs |
 | `import terraform` | Write a model skeleton from a Terraform state (AWS, GCP, Cloudflare) |
 | `drift` | Differences between declarations that have a `terraform` address and the state |

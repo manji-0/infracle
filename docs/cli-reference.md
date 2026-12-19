@@ -16,7 +16,7 @@ infracle cuts   <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N]
 infracle impact <path> [--basis estimate|sla] [--bdd-nodes N]
 infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N] [--faults N] [--state-cap N]
 infracle paths  <path>
-infracle compromise <path> [--max-set N]
+infracle compromise <path> [--max-set N] [--smt2 DIR]
 infracle diagram <path> [--view placement|network|architecture]
 infracle cost <path>... [--basis estimate|sla] [--bdd-nodes N]
 infracle presets [<module>]
@@ -33,9 +33,9 @@ infracle lsp
 | `avail` | Per service: basic events, exact availability, failover term, availability with switchover, probability of being up through the soft dependencies, SLO verdict, outage count and mean length, and the `maxOutages` verdict. If the model has flows (`Flow`) and links (`Link`), the per-service sections are followed by availability per flow (end to end) and per link (alone). See [Flows and links](#flows-and-links) |
 | `cuts` | Minimal cut sets per service and per flow |
 | `impact` | Blast radius per basic event and importance per service. See [impact](#impact) |
-| `verify` | All of `avail`, `cuts`, and `impact`, plus the verdict of every `survives`, `tolerates`, `meetsRto`, `meetsRpo`, `property`, and `resistsCompromise` |
+| `verify` | All of `avail`, `cuts`, and `impact`, plus the verdict of every `survives`, `tolerates`, `meetsRto`, `meetsRpo`, `property`, `resistsCompromise`, and `cannot` |
 | `paths` | One line per path for each flow. It reads no numbers, so it does not depend on the basis. See [paths](#paths) |
-| `compromise` | The minimal compromise sets and verdict of each `resistsCompromise` check. It reads no numbers. See [compromise](#compromise) |
+| `compromise` | The minimal compromise sets and verdict of each `resistsCompromise` check, then what each permission set comes to hold, read, write and delete, and the verdict of each `cannot`. It reads no numbers. See [compromise](#compromise) |
 | `diagram` | The model's Mermaid diagram on standard output, with single points of failure marked. See [diagram](#diagram) |
 | `cost` | Per model: the monthly price of the parts, the expected monthly cost of downtime of each service, and the total. With two or more paths, a table that compares the models. See [cost](#cost) |
 | `presets` | The list of built-in module `interface`s. See [presets](#presets) |
@@ -53,6 +53,7 @@ infracle lsp
 | `--faults N` | 1 | The number of faults a property without `.faults(n)` may cause |
 | `--state-cap N` | 1000000 | The limit on the states one property search keeps. A property that exceeds it without finding a counterexample is `not decided` |
 | `--max-set N` | 3 | `compromise` only. The largest minimal compromise set to enumerate. A check whose `n` in `resistsCompromise(T, n)` is larger than this searches up to `n` |
+| `--smt2 DIR` | none | `compromise` only. Also writes the queries of each permission set and each `cannot` as SMT-LIB 2 files in `DIR` (created if missing): `<Set>.smt2` and `cannot-<i>.smt2`, `i` counting the `cannot` checks from 1. Each query is preceded by a comment with the answer the CLI took, so another solver can check it |
 
 Only `verify` reads `--faults` and `--state-cap`. `avail`, `cuts`, and `impact` accept them and ignore them. `--max-cut` does not affect `impact`. `--basis` does not affect properties, `meetsRto`, or `meetsRpo`. These always read the structure on the `estimate` basis. `--basis sla` prints no outage frequency.
 
@@ -65,7 +66,7 @@ Only `verify` reads `--faults` and `--state-cap`. `avail`, `cuts`, and `impact` 
 | 1 | At least one verdict is unmet, or there is an error (a diagnostic error, an unreadable file, or a bad flag or argument) |
 | 2 | At least one verdict is not decided, and none is unmet |
 
-The `resistsCompromise` verdict follows the same rule. `compromise` decides the exit code from the `resistsCompromise` verdicts alone. `verify` combines them with the other verdicts. For a model with no `resistsCompromise`, `compromise` prints no verdict and exits 0.
+The `resistsCompromise` and `cannot` verdicts follow the same rule. `compromise` decides the exit code from the `resistsCompromise` and `cannot` verdicts alone. `verify` combines them with the other verdicts. For a model with no `resistsCompromise`, `compromise` prints no verdict and exits 0.
 
 Unmet takes priority over not decided. The tool never treats `not decided` as `met`. An availability, failover term, or cut set that cannot be computed also counts as not decided.
 
@@ -315,7 +316,43 @@ resistsCompromise(Audit, 3) from Internet: met
 - A check whose target has `attaches` but where no component is reachable from the origin by a route (firewalls are not considered) also prints only one line: `resistsCompromise(T, n) from N: not decided (the origin reaches no component)`. A check that matches both prints the target's reason.
 - Sets are sorted by size, then by name within a size, and each set's members are in name order. The empty set is written `{}`. If it exists, it is the only set.
 - The attacker's path is not printed.
-- If there is no `resistsCompromise`, the output is only the `bounds:` line and the diagnostics. The exit code is 0.
+- If there is no `resistsCompromise`, no permission set and no `cannot`, the output is only the `bounds:` line and the diagnostics. The exit code is 0.
+
+### Permission sets
+
+<!-- constrained-by ./permissions.md#output -->
+
+After the `resistsCompromise` checks, `compromise` prints one block per permission set in declaration order, then one line per `cannot` in source order, each after a blank line. This is the end of the output for `samples/permissions/escalation.infra`.
+
+```text
+permission set Reader "read only"
+  holds: Reader
+  read: AppA, AppC, Jobs, OrdersA, OrdersC
+  write: none
+  delete: none
+
+cannot(App, "delete", OrdersA): unmet
+  App assumes Deployer
+  Deployer passes Admin from CorpLan
+  Admin deletes OrdersA
+
+cannot(Ci, "hold", Admin) from Internet: met
+
+cannot(Reader, "write", "*"): met
+
+cannot(AppA, "read", Audit): unmet
+  AppA runs as App
+  App assumes Deployer
+  Deployer passes Admin from CorpLan
+  Admin reads Audit
+```
+
+- A set block lists, in name order, the sets held (the set itself among them) and the components read, written and deleted (`none` when there are none), the attacker sending from anywhere.
+- `from N` after a `cannot` appears when the check has `.from(N)`. The target is written as in the check, in quotes for a pattern.
+- An unmet `cannot` prints one chain, one step per line: `C runs as S` (a component subject's start, naming the sets the chain uses), `S assumes T`, `S passes T`, `S grants T`, `S writes C` followed by `C runs as T1, T2` when the write takes compute over, and the last step (`S reads C`, `S writes C`, `S deletes C`; for `"hold"`, the step that gains the set). Steps are in the round they happen, then by text. A step ends with ` from N` when a condition of the deciding set covers the request (`elsewhere` for a network the model does not declare). The last step is the request done in the earliest round.
+- `verify` prints the `cannot` lines and chains after the `resistsCompromise` lines, with no blank line and no set block.
+- The `bounds:` line ends with `; permissions: every escalation, conditions on the source network only` in `compromise` when the model has a permission set or a `cannot`, and in `verify` when it has a `cannot`.
+- An unmet `cannot` makes the exit code 1. A `cannot` is never `not decided`.
 
 ## diagram
 
