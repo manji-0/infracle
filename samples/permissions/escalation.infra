@@ -1,0 +1,34 @@
+// expect: cannot(App, "delete", OrdersA) unmet; cannot(Ci, "hold", Admin) from Internet met; cannot(Reader, "write", "*") met; cannot(AppA, "read", Audit) unmet
+// An app role that may not delete anything, a deploy role it may assume, and an admin role the
+// deploy role may pass to new compute from the corporate LAN (docs/permissions.md).
+module demo.permissions.escalation
+
+const Tokyo: Region = { label: "東京" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+const Az2: Zone = { label: "1c", in: Tokyo }
+
+const Internet: Network = { label: "インターネット" }
+const CorpLan: Network = { label: "社内 LAN" }
+
+const App: PermissionSet = { label: "app role", allow: [read(Orders), write(Jobs), assume(Deployer)], deny: [delete("*")] }
+const Deployer: PermissionSet = { label: "deploy role", allow: [write("App*"), pass(Admin).from(CorpLan)], trusts: [App, Ci] }
+const Admin: PermissionSet = { label: "admin", allow: [read("*"), write("*"), delete("*")], trusts: [] }
+const Ci: PermissionSet = { label: "CI", allow: [assume(Deployer)] }
+const Reader: PermissionSet = { label: "read only", allow: [read("*")], deny: [read(Audit)] }
+
+const AppRole: Role = { label: "app", needs: 1 }
+const Orders: Role = { label: "注文 DB", needs: 1 }
+const Queues: Role = { label: "queues", needs: 1 }
+const AuditLog: Role = { label: "audit log", needs: 1 }
+
+const AppA: Component = { label: "app (1a)", type: "vm", in: Az1, runsAs: [App], fulfils: [AppRole] }
+const AppC: Component = { label: "app (1c)", type: "vm", in: Az2, runsAs: [App], fulfils: [AppRole] }
+const OrdersA: Component = { label: "DB (1a)", type: "rdbms", in: Az1, fulfils: [Orders] }
+const OrdersC: Component = { label: "DB (1c)", type: "rdbms", in: Az2, fulfils: [Orders] }
+const Jobs: Component = { label: "jobs", type: "queue", in: Tokyo, fulfils: [Queues] }
+const Audit: Component = { label: "監査ログ", type: "rdbms", in: Az1, fulfils: [AuditLog] }
+
+cannot(App, "delete", OrdersA)
+cannot(Ci, "hold", Admin).from(Internet)
+cannot(Reader, "write", "*")
+cannot(AppA, "read", Audit)

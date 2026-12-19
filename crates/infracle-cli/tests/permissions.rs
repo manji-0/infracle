@@ -1,0 +1,496 @@
+//! Permission sets and the damage of a stolen credential (docs/permissions.md), through the
+//! binary: the two samples' set blocks, verdicts and chains; what `verify` prints; the escalations
+//! one by one (assume and trust, pass, grant, write on compute); conditions; rounds and cycles;
+//! the SMT-LIB files; and each diagnostic of the memo's table. The random comparison with an
+//! explicit fixpoint is `prototype/permissions/oracle.py`.
+
+mod common;
+use common::*;
+
+const BOUNDS: &str = "bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up; permissions: every escalation, conditions on the source network only\n";
+
+fn compromise_of(text: &str) -> Run {
+    let (_dir, path) = fixture(text);
+    infracle(&["compromise", &path])
+}
+
+/// Two networks and four components: `Db` and `Log` data, `Fn` a function, `Vm` a VM.
+const BASE: &str = r#"const Internet: Network = { label: "internet" }
+const Corp: Network = { label: "corp" }
+const Lan: Network = { label: "lan", partOf: Corp }
+const Data: Role = { label: "data" }
+const Db: Component = { label: "db", type: "rdbms", scope: "global", fulfils: [Data] }
+const Log: Component = { label: "log", type: "rdbms", scope: "global", fulfils: [Data] }
+"#;
+
+/// The verdict line of the one `cannot` in `stdout`, and the chain under it.
+fn verdict(stdout: &str) -> (String, Vec<String>) {
+    let block = stdout
+        .split("\n\n")
+        .find(|b| b.starts_with("cannot("))
+        .unwrap_or_else(|| panic!("no cannot in\n{stdout}"));
+    let mut lines = block.lines();
+    let head = lines.next().unwrap().to_string();
+    (head, lines.map(|l| l.trim().to_string()).collect())
+}
+
+fn run_check(sets: &str, more: &str, check: &str) -> (String, Vec<String>) {
+    let run = compromise_of(&format!("{BASE}{sets}\n{more}\n{check}\n"));
+    assert!(run.code <= 1, "{}{}", run.stdout, run.stderr);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+    verdict(&run.stdout)
+}
+
+// ---- the samples ------------------------------------------------------------------------------
+
+#[test]
+fn the_escalation_sample_lists_each_set_and_each_verdict_with_its_chain() {
+    let run = infracle(&["compromise", &sample("permissions/escalation.infra")]);
+    let all = "AppA, AppC, Audit, Jobs, OrdersA, OrdersC";
+    let block = |name: &str, label: &str, holds: &str| {
+        format!("\npermission set {name} \"{label}\"\n  holds: {holds}\n  read: {all}\n  write: {all}\n  delete: {all}\n")
+    };
+    let want = format!(
+        "{BOUNDS}{}{}{}{}
+permission set Reader \"read only\"
+  holds: Reader
+  read: AppA, AppC, Jobs, OrdersA, OrdersC
+  write: none
+  delete: none
+
+cannot(App, \"delete\", OrdersA): unmet
+  App assumes Deployer
+  Deployer passes Admin from CorpLan
+  Admin deletes OrdersA
+
+cannot(Ci, \"hold\", Admin) from Internet: met
+
+cannot(Reader, \"write\", \"*\"): met
+
+cannot(AppA, \"read\", Audit): unmet
+  AppA runs as App
+  App assumes Deployer
+  Deployer passes Admin from CorpLan
+  Admin reads Audit
+",
+        block("App", "app role", "Admin, App, Deployer"),
+        block("Deployer", "deploy role", "Admin, App, Deployer"),
+        block("Admin", "admin", "Admin, App, Deployer"),
+        block("Ci", "CI", "Admin, App, Ci, Deployer"),
+    );
+    assert_eq!(run.stdout, want);
+    assert_eq!(run.code, 1);
+}
+
+#[test]
+fn the_guardrails_sample_keeps_a_deny_after_a_grant_and_reads_a_condition() {
+    let run = infracle(&["compromise", &sample("permissions/guardrails.infra")]);
+    let want = format!(
+        "{BOUNDS}
+permission set Batch \"batch\"
+  holds: Batch
+  read: Jobs
+  write: none
+  delete: none
+
+permission set Builder \"builder\"
+  holds: Batch, Builder
+  read: Jobs
+  write: BatchFn
+  delete: none
+
+permission set Ops \"ops\"
+  holds: Ops
+  read: DbAudit, DbOrders
+  write: none
+  delete: none
+
+permission set Ops2 \"ops with pass\"
+  holds: Batch, Ops2
+  read: BatchFn, DbAudit, DbOrders, Jobs
+  write: BatchFn, DbAudit, DbOrders, Jobs
+  delete: BatchFn, DbAudit, Jobs
+
+cannot(Builder, \"delete\", DbAudit): met
+
+cannot(Ops, \"delete\", DbOrders): met
+
+cannot(Ops2, \"delete\", DbAudit): unmet
+  Ops2 grants Batch
+  Ops2 passes Batch
+  Batch deletes DbAudit
+
+cannot(Ops2, \"delete\", DbOrders): met
+
+cannot(Ops, \"read\", DbAudit) from Internet: met
+
+cannot(Ops, \"read\", DbAudit): unmet
+  Ops reads DbAudit from Office
+"
+    );
+    assert_eq!(run.stdout, want);
+    assert_eq!(run.code, 1);
+}
+
+#[test]
+fn verify_prints_the_verdicts_and_chains_but_no_set_block() {
+    let run = infracle(&["verify", &sample("permissions/escalation.infra")]);
+    assert!(!run.stdout.contains("permission set"), "{}", run.stdout);
+    assert!(run
+        .stdout
+        .lines()
+        .next()
+        .unwrap()
+        .ends_with("; permissions: every escalation, conditions on the source network only"));
+    assert!(run.stdout.contains(
+        "cannot(App, \"delete\", OrdersA): unmet\n  App assumes Deployer\n  Deployer passes Admin from CorpLan\n  Admin deletes OrdersA\ncannot(Ci, \"hold\", Admin) from Internet: met\n"
+    ), "{}", run.stdout);
+    assert_eq!(run.code, 1);
+}
+
+#[test]
+fn a_model_with_no_permission_set_keeps_its_bounds_line() {
+    let run = infracle(&["compromise", &sample("compromise/shop.infra")]);
+    assert!(run.stdout.starts_with(
+        "bounds: minimal compromise sets up to size 3; routes and firewalls only, no port, egress rule or credential is read; every element is up\n"
+    ));
+    let run = compromise_of(&format!(
+        "{BASE}const S: PermissionSet = {{ label: \"s\" }}\n"
+    ));
+    assert_eq!(
+        run.stdout,
+        format!("{BOUNDS}\npermission set S \"s\"\n  holds: S\n  read: none\n  write: none\n  delete: none\n")
+    );
+    assert_eq!(run.code, 0, "a set block alone is no verdict");
+}
+
+#[test]
+fn every_met_check_exits_zero() {
+    let (head, chain) = run_check(
+        r#"const S: PermissionSet = { label: "s", allow: [read(Db)] }"#,
+        "",
+        r#"cannot(S, "write", Db)"#,
+    );
+    assert_eq!(head, r#"cannot(S, "write", Db): met"#);
+    assert!(chain.is_empty());
+    let run = compromise_of(&format!(
+        "{BASE}const S: PermissionSet = {{ label: \"s\", allow: [read(Db)] }}\ncannot(S, \"write\", Db)\n"
+    ));
+    assert_eq!(run.code, 0);
+}
+
+// ---- evaluation -------------------------------------------------------------------------------
+
+#[test]
+fn a_deny_wins_over_an_allow_of_the_same_set_only() {
+    let sets = r#"const S: PermissionSet = { label: "s", allow: [any(Db)], deny: [delete("*")] }
+const T: PermissionSet = { label: "t", allow: [delete(Db)] }
+const Both: Component = { label: "both", type: "vm", scope: "global", runsAs: [S, T] }"#;
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "delete", Db)"#).0,
+        r#"cannot(S, "delete", Db): met"#
+    );
+    // A component that runs as both acts as each: S's deny does not bind T.
+    assert_eq!(
+        run_check(sets, "", r#"cannot(Both, "delete", Db)"#),
+        (
+            r#"cannot(Both, "delete", Db): unmet"#.to_string(),
+            vec!["Both runs as T".to_string(), "T deletes Db".to_string()]
+        )
+    );
+}
+
+#[test]
+fn a_pattern_matches_declaration_names_and_a_role_stands_for_its_members() {
+    let sets = r#"const S: PermissionSet = { label: "s", allow: [read("L?g"), write(Data)] }"#;
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "read", Log)"#).0,
+        r#"cannot(S, "read", Log): unmet"#
+    );
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "read", Db)"#).0,
+        r#"cannot(S, "read", Db): met"#
+    );
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "write", Db)"#).0,
+        r#"cannot(S, "write", Db): unmet"#
+    );
+    // A pattern is matched against names, not labels.
+    let sets = r#"const S: PermissionSet = { label: "s", allow: [read("db")] }"#;
+    let run = compromise_of(&format!("{BASE}{sets}\ncannot(S, \"read\", Db)\n"));
+    assert!(
+        run.stdout.contains("cannot(S, \"read\", Db): met"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn a_condition_is_read_at_the_networks_the_attacker_sends_from() {
+    let sets = r#"const S: PermissionSet = { label: "s", allow: [read(Db).from(Corp)], deny: [read(Db).from(Lan)] }"#;
+    // From anywhere: Corp itself admits the read, and Lan (part of Corp) is denied.
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "read", Db)"#),
+        (
+            r#"cannot(S, "read", Db): unmet"#.to_string(),
+            vec!["S reads Db from Corp".to_string()]
+        )
+    );
+    // On Lan only: denied.
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "read", Db).from(Lan)"#).0,
+        r#"cannot(S, "read", Db) from Lan: met"#
+    );
+    // On Corp, which holds Lan: Corp itself is a position.
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "read", Db).from(Corp)"#).0,
+        r#"cannot(S, "read", Db) from Corp: unmet"#
+    );
+    // `notFrom` holds elsewhere too.
+    let sets =
+        r#"const S: PermissionSet = { label: "s", allow: [read(Db).notFrom(Internet, Corp)] }"#;
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "read", Db)"#).1,
+        vec!["S reads Db from elsewhere".to_string()]
+    );
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "read", Db).from(Lan)"#).0,
+        r#"cannot(S, "read", Db) from Lan: met"#
+    );
+}
+
+// ---- escalation -------------------------------------------------------------------------------
+
+#[test]
+fn assume_needs_the_target_to_trust_the_caller_and_pass_does_not() {
+    let sets = |trusts: &str, verb: &str| {
+        format!(
+            r#"const S: PermissionSet = {{ label: "s", allow: [{verb}(T)] }}
+const T: PermissionSet = {{ label: "t", allow: [delete(Db)]{trusts} }}
+const U: PermissionSet = {{ label: "u" }}"#
+        )
+    };
+    let check = r#"cannot(S, "delete", Db)"#;
+    let unmet = r#"cannot(S, "delete", Db): unmet"#;
+    let met = r#"cannot(S, "delete", Db): met"#;
+    assert_eq!(run_check(&sets("", "assume"), "", check).0, unmet);
+    assert_eq!(
+        run_check(&sets(", trusts: [S]", "assume"), "", check).0,
+        unmet
+    );
+    assert_eq!(
+        run_check(&sets(", trusts: [U]", "assume"), "", check).0,
+        met
+    );
+    assert_eq!(run_check(&sets(", trusts: []", "assume"), "", check).0, met);
+    assert_eq!(
+        run_check(&sets(", trusts: []", "pass"), "", check),
+        (
+            unmet.to_string(),
+            vec!["S passes T".to_string(), "T deletes Db".to_string()]
+        )
+    );
+}
+
+#[test]
+fn a_grant_helps_only_a_set_the_attacker_holds_and_leaves_its_denies() {
+    let sets = r#"const S: PermissionSet = { label: "s", allow: [grant(T)] }
+const T: PermissionSet = { label: "t", deny: [delete(Log)] }
+const R: PermissionSet = { label: "r", allow: [grant(T), assume(T)] }"#;
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "delete", Db)"#).0,
+        r#"cannot(S, "delete", Db): met"#
+    );
+    assert_eq!(
+        run_check(sets, "", r#"cannot(R, "delete", Db)"#),
+        (
+            r#"cannot(R, "delete", Db): unmet"#.to_string(),
+            vec![
+                "R assumes T".to_string(),
+                "R grants T".to_string(),
+                "T deletes Db".to_string()
+            ]
+        )
+    );
+    assert_eq!(
+        run_check(sets, "", r#"cannot(R, "delete", Log)"#).0,
+        r#"cannot(R, "delete", Log): met"#
+    );
+}
+
+#[test]
+fn writing_compute_takes_over_the_sets_it_runs_as() {
+    let sets = r#"const S: PermissionSet = { label: "s", allow: [write("*")] }
+const T: PermissionSet = { label: "t", allow: [delete(Db)] }
+const U: PermissionSet = { label: "u", allow: [delete(Log)] }
+const Fn: Component = { label: "fn", type: "function", scope: "global", runsAs: [T, U] }
+const Store: Component = { label: "store", type: "s3", scope: "global", runsAs: [U] }"#;
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "delete", Db)"#),
+        (
+            r#"cannot(S, "delete", Db): unmet"#.to_string(),
+            vec![
+                "S writes Fn".to_string(),
+                "Fn runs as T, U".to_string(),
+                "T deletes Db".to_string()
+            ]
+        )
+    );
+    // A store runs no code: writing it takes nothing over, unless it says it can be taken over.
+    let store_only = sets.edit(r#"type: "function""#, r#"type: "s3""#);
+    assert_eq!(
+        run_check(&store_only, "", r#"cannot(S, "delete", Log)"#).0,
+        r#"cannot(S, "delete", Log): met"#
+    );
+    let flagged = store_only.edit(
+        r#"type: "s3", scope: "global", runsAs: [U]"#,
+        r#"type: "s3", compromisable: true, scope: "global", runsAs: [U]"#,
+    );
+    assert_eq!(
+        run_check(&flagged, "", r#"cannot(S, "delete", Log)"#).0,
+        r#"cannot(S, "delete", Log): unmet"#
+    );
+}
+
+#[test]
+fn a_long_chain_is_followed_and_a_cycle_no_one_enters_holds_nothing() {
+    let sets = r#"const S: PermissionSet = { label: "s", allow: [assume(A)] }
+const A: PermissionSet = { label: "a", allow: [assume(B)] }
+const B: PermissionSet = { label: "b", allow: [assume(C)] }
+const C: PermissionSet = { label: "c", allow: [assume(D)] }
+const D: PermissionSet = { label: "d", allow: [delete(Db)] }
+const X: PermissionSet = { label: "x", allow: [assume(Y), delete(Log)], trusts: [Y] }
+const Y: PermissionSet = { label: "y", allow: [assume(X)], trusts: [X] }"#;
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "delete", Db)"#).1,
+        vec![
+            "S assumes A",
+            "A assumes B",
+            "B assumes C",
+            "C assumes D",
+            "D deletes Db"
+        ]
+    );
+    // X and Y trust each other and only each other: from S, neither is ever held.
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "delete", Log)"#).0,
+        r#"cannot(S, "delete", Log): met"#
+    );
+    assert_eq!(
+        run_check(sets, "", r#"cannot(Y, "delete", Log)"#).1,
+        vec!["Y assumes X", "X deletes Log"]
+    );
+}
+
+#[test]
+fn hold_asks_whether_a_set_is_ever_held() {
+    let sets = r#"const S: PermissionSet = { label: "s", allow: [pass("Ad*")] }
+const Admin: PermissionSet = { label: "admin", allow: [any("*")] }
+const Vm: Component = { label: "vm", type: "vm", scope: "global", runsAs: [S] }"#;
+    assert_eq!(
+        run_check(sets, "", r#"cannot(Vm, "hold", Admin)"#).1,
+        vec!["Vm runs as S", "S passes Admin"]
+    );
+    assert_eq!(
+        run_check(sets, "", r#"cannot(S, "hold", S)"#),
+        (r#"cannot(S, "hold", S): unmet"#.to_string(), vec![])
+    );
+    assert_eq!(
+        run_check(sets, "", r#"cannot(Admin, "hold", "S*")"#).0,
+        r#"cannot(Admin, "hold", "S*"): unmet"#
+    );
+}
+
+// ---- SMT-LIB ------------------------------------------------------------------------------------
+
+#[test]
+fn smt2_writes_the_queries_of_each_set_and_each_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().display().to_string();
+    let run = infracle(&[
+        "compromise",
+        "--smt2",
+        &out,
+        &sample("permissions/escalation.infra"),
+    ]);
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "Admin.smt2",
+            "App.smt2",
+            "Ci.smt2",
+            "Deployer.smt2",
+            "Reader.smt2",
+            "cannot-1.smt2",
+            "cannot-2.smt2",
+            "cannot-3.smt2",
+            "cannot-4.smt2"
+        ]
+    );
+    let text = std::fs::read_to_string(dir.path().join("cannot-1.smt2")).unwrap();
+    assert!(text.contains("(declare-const "), "{text}");
+    assert_eq!(text.matches("(check-sat)").count(), 1, "{text}");
+    let reader = std::fs::read_to_string(dir.path().join("Reader.smt2")).unwrap();
+    // one query per held set candidate and per action on each component
+    assert_eq!(reader.matches("(check-sat)").count(), 5 + 3 * 6, "{reader}");
+}
+
+// ---- diagnostics ------------------------------------------------------------------------------
+
+fn diagnostics_of(text: &str) -> String {
+    let (_dir, path) = fixture(text);
+    infracle(&["check", &path]).stdout
+}
+
+#[test]
+fn each_wrong_kind_is_reported_where_it_is_written() {
+    let out = diagnostics_of(&format!(
+        r#"{BASE}const S: PermissionSet = {{ label: "s", allow: [read(S), assume(Db), read(Db).from(Db)], trusts: [Db] }}
+const Vm: Component = {{ label: "vm", type: "vm", scope: "global", runsAs: [Db] }}
+cannot(Internet, "read", Db)
+cannot(S, "read", S)
+cannot(S, "hold", Db)
+"#
+    ));
+    assert_eq!(out.matches("error[WrongKind]").count(), 8, "{out}");
+}
+
+#[test]
+fn each_malformed_statement_or_check_is_an_invalid_clause() {
+    let out = diagnostics_of(&format!(
+        r#"{BASE}const S: PermissionSet = {{ label: "s", allow: [frobnicate(Db), read(), Db, read(Db).when(Corp), read(Db).from()] }}
+cannot(S, "steal", Db)
+cannot(S, "read", Db).from(Corp).from(Lan)
+"#
+    ));
+    assert_eq!(out.matches("error[InvalidClause]").count(), 7, "{out}");
+}
+
+#[test]
+fn a_pattern_that_matches_nothing_is_a_warning() {
+    let out = diagnostics_of(&format!(
+        r#"{BASE}const S: PermissionSet = {{ label: "s", allow: [read("Zz*"), assume("Db*"), read("D*")], deny: [delete("Nope")] }}
+cannot(S, "read", "Qq*")
+"#
+    ));
+    assert_eq!(out.matches("warning[UnmatchedPattern]").count(), 4, "{out}");
+    assert!(out.ends_with("\nok\n"), "{out}");
+}
+
+#[test]
+fn a_component_that_runs_as_a_set_is_no_orphan() {
+    let out = diagnostics_of(&format!(
+        r#"{BASE}const S: PermissionSet = {{ label: "s" }}
+const Vm: Component = {{ label: "vm", type: "vm", scope: "global", runsAs: [S] }}
+const Lone: Component = {{ label: "lone", type: "vm", scope: "global" }}
+"#
+    ));
+    assert!(!out.contains("`Vm` fulfils no role"), "{out}");
+    assert!(out.contains("`Lone` fulfils no role"), "{out}");
+}

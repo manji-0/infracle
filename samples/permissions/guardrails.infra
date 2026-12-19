@@ -1,0 +1,31 @@
+// expect: cannot(Builder, "delete", DbAudit) met; cannot(Ops, "delete", DbOrders) met; cannot(Ops2, "delete", DbAudit) unmet; cannot(Ops2, "delete", DbOrders) met; cannot(Ops, "read", DbAudit) from Internet met; cannot(Ops, "read", DbAudit) unmet
+// What a deny still holds back once a policy is attached, what a grant gives only to whoever
+// holds the set, a function taken over by writing its code, and a deny that binds outside the
+// office only (docs/permissions.md).
+module demo.permissions.guardrails
+
+const Tokyo: Region = { label: "東京" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+
+const Internet: Network = { label: "インターネット" }
+const Office: Network = { label: "本社" }
+
+const Batch: PermissionSet = { label: "batch", allow: [read(Jobs)], deny: [delete(DbOrders), assume("*"), pass("*"), grant("*")] }
+const Builder: PermissionSet = { label: "builder", allow: [write(BatchFn)] }
+const Ops: PermissionSet = { label: "ops", allow: [grant(Batch), read("Db*")], deny: [read(DbAudit).notFrom(Office)] }
+const Ops2: PermissionSet = { label: "ops with pass", allow: [grant(Batch), pass(Batch)] }
+
+const Data: Role = { label: "data", needs: 1 }
+const Workers: Role = { label: "workers", needs: 1 }
+
+const BatchFn: Component = { label: "batch function", type: "function", in: Az1, runsAs: [Batch], fulfils: [Workers] }
+const Jobs: Component = { label: "jobs", type: "queue", in: Tokyo, fulfils: [Data] }
+const DbOrders: Component = { label: "orders DB", type: "rdbms", in: Az1, fulfils: [Data] }
+const DbAudit: Component = { label: "audit DB", type: "rdbms", in: Az1, fulfils: [Data] }
+
+cannot(Builder, "delete", DbAudit)
+cannot(Ops, "delete", DbOrders)
+cannot(Ops2, "delete", DbAudit)
+cannot(Ops2, "delete", DbOrders)
+cannot(Ops, "read", DbAudit).from(Internet)
+cannot(Ops, "read", DbAudit)
