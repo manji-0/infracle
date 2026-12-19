@@ -83,7 +83,7 @@ cannot(AppA, \"read\", Audit): unmet
 }
 
 #[test]
-fn the_guardrails_sample_keeps_a_deny_after_a_grant_and_reads_a_condition() {
+fn the_guardrails_sample_lifts_a_deny_with_a_grant_and_reads_a_condition() {
     let run = infracle(&["compromise", &sample("permissions/guardrails.infra")]);
     let want = format!(
         "{BOUNDS}
@@ -106,10 +106,10 @@ permission set Ops \"ops\"
   delete: none
 
 permission set Ops2 \"ops with pass\"
-  holds: Batch, Ops2
+  holds: Batch, Builder, Ops, Ops2
   read: BatchFn, DbAudit, DbOrders, Jobs
   write: BatchFn, DbAudit, DbOrders, Jobs
-  delete: BatchFn, DbAudit, Jobs
+  delete: BatchFn, DbAudit, DbOrders, Jobs
 
 cannot(Builder, \"delete\", DbAudit): met
 
@@ -120,7 +120,10 @@ cannot(Ops2, \"delete\", DbAudit): unmet
   Ops2 passes Batch
   Batch deletes DbAudit
 
-cannot(Ops2, \"delete\", DbOrders): met
+cannot(Ops2, \"delete\", DbOrders): unmet
+  Ops2 grants Batch
+  Ops2 passes Batch
+  Batch deletes DbOrders
 
 cannot(Ops, \"read\", DbAudit) from Internet: met
 
@@ -293,24 +296,12 @@ const U: PermissionSet = {{ label: "u" }}"#
 }
 
 #[test]
-fn a_grant_helps_only_a_set_the_attacker_holds_and_leaves_its_denies() {
+fn a_grant_helps_only_a_set_the_attacker_holds_and_lifts_its_denies() {
+    // Whoever may attach a policy may detach one too: a granted set's own denies no longer
+    // hold (docs/permissions.md, Decision 4).
     let sets = r#"const S: PermissionSet = { label: "s", allow: [grant(T)] }
 const T: PermissionSet = { label: "t", deny: [delete(Log), grant("*")] }
 const R: PermissionSet = { label: "r", allow: [grant(T), assume(T)] }"#;
-    // Granted, T may grant too, unless it denies it: then R is granted and nothing denies Log.
-    let open = sets.replace(r#"grant("*")] }"#, "] }");
-    assert_eq!(
-        run_check(&open, "", r#"cannot(R, "delete", Log)"#),
-        (
-            r#"cannot(R, "delete", Log): unmet"#.to_string(),
-            vec![
-                "R assumes T".to_string(),
-                "R grants T".to_string(),
-                "T grants R".to_string(),
-                "R deletes Log".to_string()
-            ]
-        )
-    );
     assert_eq!(
         run_check(sets, "", r#"cannot(S, "delete", Db)"#).0,
         r#"cannot(S, "delete", Db): met"#
@@ -327,7 +318,20 @@ const R: PermissionSet = { label: "r", allow: [grant(T), assume(T)] }"#;
         )
     );
     assert_eq!(
-        run_check(sets, "", r#"cannot(R, "delete", Log)"#).0,
+        run_check(sets, "", r#"cannot(R, "delete", Log)"#),
+        (
+            r#"cannot(R, "delete", Log): unmet"#.to_string(),
+            vec![
+                "R assumes T".to_string(),
+                "R grants T".to_string(),
+                "T deletes Log".to_string()
+            ]
+        )
+    );
+    // Held but never granted, T's deny still holds.
+    let held = sets.replace("allow: [grant(T), assume(T)]", "allow: [assume(T)]");
+    assert_eq!(
+        run_check(&held, "", r#"cannot(R, "delete", Log)"#).0,
         r#"cannot(R, "delete", Log): met"#
     );
 }

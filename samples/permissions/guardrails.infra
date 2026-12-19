@@ -1,6 +1,6 @@
-// expect: cannot(Builder, "delete", DbAudit) met; cannot(Ops, "delete", DbOrders) met; cannot(Ops2, "delete", DbAudit) unmet; cannot(Ops2, "delete", DbOrders) met; cannot(Ops, "read", DbAudit) from Internet met; cannot(Ops, "read", DbAudit) unmet
-// What a deny still holds back once a policy is attached, what a grant gives only to whoever
-// holds the set, a function taken over by writing its code, and a deny that binds outside the
+// expect: cannot(Builder, "delete", DbAudit) met; cannot(Ops, "delete", DbOrders) met; cannot(Ops2, "delete", DbAudit) unmet; cannot(Ops2, "delete", DbOrders) unmet; cannot(Ops, "read", DbAudit) from Internet met; cannot(Ops, "read", DbAudit) unmet
+// A deny that holds until a policy is attached and is lifted with it, what a grant gives only to
+// whoever holds the set, a function taken over by writing its code, and a deny that binds outside the
 // office only (docs/permissions.md).
 module demo.permissions.guardrails
 
