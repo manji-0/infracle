@@ -8,8 +8,8 @@ explicit fixpoint the damage of every set and the verdict of every `cannot`, and
 with `infracle compromise`. Each counterexample chain the CLI prints is replayed step by step
 against the rules of the memo.
 
-It also computes, for each model, the answers under six broken readings of the rules (the
-mutants of the memo's acceptance) and counts the models where each would differ: a mutant that
+It also computes, for each model, the answers under eight broken readings of the rules (the
+mutants of the memo's acceptance, and a granted set keeping its denies) and counts the models where each would differ: a mutant that
 differs on no model could not be caught by this oracle.
 
 Run: python3 prototype/permissions/oracle.py BINARY [count] [seed]
@@ -145,7 +145,11 @@ class Semantics:
     def perm_at(self, s, action, x, p, granted):
         st = self.m.sets[s]
         allowed = any(self.covers(a, action, x) and self.cond_true(a, p) for a in st["allow"])
+        # A granted set may do anything, and its own denies no longer hold: whoever may attach a
+        # policy may detach one too (docs/permissions.md, Decision 4 as the user took it).
         if s in granted and self.mutant != "grant":
+            if self.mutant != "grant-keeps-deny":
+                return True
             allowed = True
         if not allowed:
             return False
@@ -457,7 +461,7 @@ def replay(m, sem, ch, chain):
 
 # ---------------------------------------------------------------------------------------------
 
-MUTANTS = ["deny", "literal", "one-round", "conditions", "trust", "grant", "takeover"]
+MUTANTS = ["deny", "literal", "one-round", "conditions", "trust", "grant", "grant-keeps-deny", "takeover"]
 
 
 def expected(m, mutant=None):
