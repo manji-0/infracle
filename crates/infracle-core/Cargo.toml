@@ -8,6 +8,7 @@ description.workspace = true
 [dependencies]
 infracle-syntax = { path = "../infracle-syntax" }
 serde_json   = { workspace = true }
+batsat       = { workspace = true }
 num-bigint   = { workspace = true }
 num-integer  = { workspace = true }
 num-rational = { workspace = true }

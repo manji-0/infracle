@@ -1,0 +1,22 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph Tokyo["Tokyo<br/>東京"]
+    subgraph Az1["Az1<br/>1a"]
+      AppA["AppA<br/>app (1a)<br/>fulfils AppRole"]
+      OrdersA["OrdersA<br/>DB (1a)<br/>fulfils Orders"]
+      Audit["Audit<br/>監査ログ<br/>fulfils AuditLog"]
+    end
+    subgraph Az2["Az2<br/>1c"]
+      AppC["AppC<br/>app (1c)<br/>fulfils AppRole"]
+      OrdersC["OrdersC<br/>DB (1c)<br/>fulfils Orders"]
+    end
+    Jobs["Jobs<br/>jobs<br/>fulfils Queues"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  CorpLan{{"CorpLan<br/>社内 LAN"}}
+  AppA ~~~ OrdersA
+  OrdersA ~~~ Audit
+  AppC ~~~ OrdersC
+  Internet ~~~ CorpLan
+  classDef spof stroke:#c00,stroke-width:3px

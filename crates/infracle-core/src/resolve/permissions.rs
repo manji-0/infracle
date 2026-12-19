@@ -1,0 +1,228 @@
+//! The permission sets of docs/permissions.md: the statements of `allow` and `deny`, and the
+//! check `cannot`.
+
+use super::Resolver;
+use crate::diag::Code;
+use crate::model::*;
+use crate::types::Root;
+use infracle_syntax::{Arg, Call, Ident, Predicate, Value, ValueKind};
+
+/// What a statement is, for the messages that say how to write one.
+const STATEMENT: &str = "a statement is `read(X)`, `write(X)`, `delete(X)`, `assume(S)`, `pass(S)`, `grant(S)` or `any(X)`, optionally followed by `.from(N)` or `.notFrom(N)`";
+
+impl Resolver {
+    /// The statements of a permission set's `allow` or `deny`: one, or a list of them.
+    pub(super) fn statements(&mut self, subject: Node, field: &Ident, value: &Value) {
+        let Node::PermissionSet(p) = subject else {
+            return;
+        };
+        let items: Vec<&Value> = match &value.kind {
+            ValueKind::List(vs) => vs.iter().collect(),
+            _ => vec![value],
+        };
+        let mut out = Vec::new();
+        for v in items {
+            let ValueKind::Call(pred) = &v.kind else {
+                self.err(
+                    Code::InvalidClause,
+                    v.span,
+                    format!("`{}` takes statements; {STATEMENT}", field.name),
+                );
+                continue;
+            };
+            if let Some(statement) = self.statement(pred) {
+                out.push(statement);
+            }
+        }
+        let set = &mut self.model.permission_sets[p.index()];
+        match field.name.as_str() {
+            "allow" => set.allow = out,
+            _ => set.deny = out,
+        }
+    }
+
+    fn statement(&mut self, pred: &Predicate) -> Option<Statement> {
+        let call = &pred.call;
+        let Some(action) = Action::parse(&call.name.name) else {
+            self.err(
+                Code::InvalidClause,
+                call.name.span,
+                format!("`{}` is no action; {STATEMENT}", call.name.name),
+            );
+            return None;
+        };
+        if call.args.is_empty() {
+            self.err(
+                Code::InvalidClause,
+                call.span,
+                format!(
+                    "`{}` names what it is done to, as in `{0}(Name)` or `{0}(\"Prefix*\")`",
+                    action.word()
+                ),
+            );
+            return None;
+        }
+        let mut kinds = Vec::new();
+        if action.on_components() {
+            kinds.extend([Root::Component, Root::Role]);
+        }
+        if action.on_sets() {
+            kinds.push(Root::PermissionSet);
+        }
+        let mut ok = true;
+        let mut targets = Vec::new();
+        for arg in &call.args {
+            match arg {
+                Arg::Str { text, span } => targets.push(Grantee::Pattern(text.clone(), *span)),
+                Arg::Ident(_) => match self.node(arg, &kinds) {
+                    Some(Node::Component(c)) => targets.push(Grantee::Component(c)),
+                    Some(Node::Role(r)) => targets.push(Grantee::Role(r)),
+                    Some(Node::PermissionSet(s)) => targets.push(Grantee::Set(s)),
+                    _ => ok = false,
+                },
+                _ => {
+                    self.err(
+                        Code::InvalidClause,
+                        arg.span(),
+                        format!(
+                            "`{}` takes names and patterns such as `\"Prefix*\"`",
+                            action.word()
+                        ),
+                    );
+                    ok = false;
+                }
+            }
+        }
+        let mut conditions = Vec::new();
+        for method in &pred.chain {
+            match self.condition(method) {
+                Some(c) => conditions.push(c),
+                None => ok = false,
+            }
+        }
+        ok.then_some(Statement {
+            action,
+            targets,
+            conditions,
+            span: pred.span,
+        })
+    }
+
+    /// `.from(N, ...)` or `.notFrom(N, ...)`.
+    fn condition(&mut self, method: &Call) -> Option<Condition> {
+        let word = method.name.name.as_str();
+        if word != "from" && word != "notFrom" {
+            self.err(
+                Code::InvalidClause,
+                method.name.span,
+                format!(
+                    "`.{word}` is no condition; a statement takes `.from(N)` and `.notFrom(N)`"
+                ),
+            );
+            return None;
+        }
+        if method.args.is_empty() {
+            self.err(
+                Code::InvalidClause,
+                method.span,
+                format!("`.{word}` names at least one network"),
+            );
+            return None;
+        }
+        let mut nets = Vec::new();
+        let mut ok = true;
+        for arg in &method.args {
+            match self.node(arg, &[Root::Network]) {
+                Some(Node::Network(n)) => nets.push(n),
+                _ => ok = false,
+            }
+        }
+        ok.then_some(match word {
+            "from" => Condition::From(nets),
+            _ => Condition::NotFrom(nets),
+        })
+    }
+
+    /// `cannot(X, "action", target).from(N)` (docs/permissions.md).
+    pub(super) fn cannot(&mut self, p: &Predicate) {
+        let call = &p.call;
+        let subject = match self.node(&call.args[0], &[Root::PermissionSet, Root::Component]) {
+            Some(Node::PermissionSet(s)) => Some(Holder::Set(s)),
+            Some(Node::Component(c)) => Some(Holder::Component(c)),
+            _ => None,
+        };
+        let deed = match &call.args[1] {
+            Arg::Str { text, span } => {
+                let deed = Deed::parse(text);
+                if deed.is_none() {
+                    self.err(
+                        Code::InvalidClause,
+                        *span,
+                        format!("`cannot` asks about \"read\", \"write\", \"delete\", \"any\" or \"hold\", not \"{text}\""),
+                    );
+                }
+                deed
+            }
+            other => {
+                self.err(
+                    Code::InvalidClause,
+                    other.span(),
+                    "`cannot` takes the action in quotes, as in `cannot(App, \"delete\", Orders)`",
+                );
+                None
+            }
+        };
+        let froms: Vec<&Call> = p.chain.iter().filter(|c| c.name.name == "from").collect();
+        if let Some(second) = froms.get(1) {
+            self.err(
+                Code::InvalidClause,
+                second.name.span,
+                "`.from` is given twice",
+            );
+            return;
+        }
+        let origin = match froms.first() {
+            Some(from) if from.args.len() == 1 => {
+                match self.node(&from.args[0], &[Root::Network]) {
+                    Some(Node::Network(net)) => Some(Some(net)),
+                    _ => None,
+                }
+            }
+            Some(_) => None,
+            None => Some(None),
+        };
+        let Some(deed) = deed else { return };
+        let kinds: &[Root] = match deed {
+            Deed::Hold => &[Root::PermissionSet],
+            _ => &[Root::Component, Root::Role],
+        };
+        let target_arg = &call.args[2];
+        let target = match target_arg {
+            Arg::Str { text, span } => {
+                Some((Grantee::Pattern(text.clone(), *span), format!("\"{text}\"")))
+            }
+            _ => match self.node(target_arg, kinds) {
+                Some(Node::Component(c)) => {
+                    Some((Grantee::Component(c), self.model.component(c).name.clone()))
+                }
+                Some(Node::Role(r)) => Some((Grantee::Role(r), self.model.role(r).name.clone())),
+                Some(Node::PermissionSet(s)) => {
+                    Some((Grantee::Set(s), self.model.permission_set(s).name.clone()))
+                }
+                _ => None,
+            },
+        };
+        if let (Some(subject), Some((target, target_text)), Some(origin)) =
+            (subject, target, origin)
+        {
+            self.model.cannot.push(CannotCheck {
+                subject,
+                deed,
+                target,
+                target_text,
+                origin,
+                span: p.span,
+            });
+        }
+    }
+}

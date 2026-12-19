@@ -373,6 +373,7 @@ mod checks;
 mod declarations;
 mod fields;
 mod modules;
+mod permissions;
 pub use modules::normalize as normalize_path;
 mod properties;
 mod relations;

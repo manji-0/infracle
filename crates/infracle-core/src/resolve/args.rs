@@ -59,6 +59,7 @@ impl Resolver {
             Node::Link(_) => Root::Link,
             Node::Flow(_) => Root::Flow,
             Node::Firewall(_) => Root::Firewall,
+            Node::PermissionSet(_) => Root::PermissionSet,
         };
         self.refer_decl(id);
         if roots.contains(&root) {

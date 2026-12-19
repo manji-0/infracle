@@ -21,10 +21,12 @@ pub enum Root {
     Flow,
     /// A rule that admits connections (docs/compromise.md). Not a basic event.
     Firewall,
+    /// One identity and what it may do (docs/permissions.md). Not a basic event.
+    PermissionSet,
 }
 
 impl Root {
-    pub const ALL: [Root; 10] = [
+    pub const ALL: [Root; 11] = [
         Root::Domain,
         Root::Component,
         Root::Role,
@@ -35,6 +37,7 @@ impl Root {
         Root::Link,
         Root::Flow,
         Root::Firewall,
+        Root::PermissionSet,
     ];
 
     /// The name of the built-in type, as written after `extends`.
@@ -50,6 +53,7 @@ impl Root {
             Root::Link => "Link",
             Root::Flow => "Flow",
             Root::Firewall => "Firewall",
+            Root::PermissionSet => "PermissionSet",
         }
     }
 
@@ -66,6 +70,7 @@ impl Root {
             Root::Link => "link",
             Root::Flow => "flow",
             Root::Firewall => "firewall",
+            Root::PermissionSet => "permission set",
         }
     }
 
@@ -81,6 +86,7 @@ impl Root {
             Root::Link => LINK,
             Root::Flow => FLOW,
             Root::Firewall => FIREWALL,
+            Root::PermissionSet => PERMISSION_SET,
         }
     }
 
@@ -114,6 +120,8 @@ pub enum Shape {
     Form,
     /// The route table of a network: `{ OnPrem: [Dx1, Dx2], default: NatA }`.
     Routes,
+    /// The statements of a permission set: `[read(Orders), assume(Deployer).from(CorpLan)]`.
+    Statements,
 }
 
 impl Shape {
@@ -124,7 +132,7 @@ impl Shape {
             Shape::Percent | Shape::Number | Shape::Amount => Some(Kind::Number),
             Shape::Duration => Some(Kind::Duration),
             Shape::Flag => Some(Kind::Boolean),
-            Shape::Relation { .. } | Shape::Form | Shape::Routes => None,
+            Shape::Relation { .. } | Shape::Form | Shape::Routes | Shape::Statements => None,
         }
     }
 
@@ -135,7 +143,10 @@ impl Shape {
     /// Whether the value is names of declarations, read when the relations are, and so not
     /// a literal a constraint or a default can hold.
     pub fn is_read_with_relations(self) -> bool {
-        matches!(self, Shape::Relation { .. } | Shape::Routes)
+        matches!(
+            self,
+            Shape::Relation { .. } | Shape::Routes | Shape::Statements
+        )
     }
 }
 
@@ -157,7 +168,9 @@ impl FieldSpec {
             Shape::Form => {
                 format!("`{decl}` needs a `{name}` form such as `{name}: singleActive(Role)`")
             }
-            Shape::Relation { .. } | Shape::Routes => format!("`{decl}` needs `{name}`"),
+            Shape::Relation { .. } | Shape::Routes | Shape::Statements => {
+                format!("`{decl}` needs `{name}`")
+            }
             _ => format!("`{decl}` needs a `{name}`"),
         }
     }
@@ -231,6 +244,7 @@ const COMPONENT: &[FieldSpec] = &[
     relation("senders", &[Root::Component, Root::Role], &[]),
     field("sendersAll", Shape::Flag),
     field("compromisable", Shape::Flag),
+    relation("runsAs", &[Root::PermissionSet], &[]),
     field("address", Shape::Text),
     field("terraform", Shape::Text),
 ];
@@ -346,6 +360,15 @@ const FIREWALL: &[FieldSpec] = &[
         &[],
     ),
     field("allowsAll", Shape::Flag),
+    field("terraform", Shape::Text),
+];
+
+const PERMISSION_SET: &[FieldSpec] = &[
+    needed("label", Shape::Text),
+    field("description", Shape::Text),
+    field("allow", Shape::Statements),
+    field("deny", Shape::Statements),
+    relation("trusts", &[Root::PermissionSet], &[]),
     field("terraform", Shape::Text),
 ];
 

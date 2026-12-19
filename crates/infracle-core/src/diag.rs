@@ -124,6 +124,9 @@ pub enum Code {
     /// A scenario with `after` stops a member of a ring or a consensus role, which reads every
     /// event as happening at the start (docs/ordered-failures.md).
     OrderNotRead,
+    /// A pattern of a permission statement, or of a `cannot`, matches no declaration of the
+    /// kinds it is matched against (docs/permissions.md).
+    UnmatchedPattern,
 }
 
 impl Code {
@@ -148,7 +151,8 @@ impl Code {
             | Code::NeverConnects
             | Code::Unattached
             | Code::SlaConditionUnmet
-            | Code::OrderNotRead => Severity::Warning,
+            | Code::OrderNotRead
+            | Code::UnmatchedPattern => Severity::Warning,
             _ => Severity::Error,
         }
     }

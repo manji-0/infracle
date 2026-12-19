@@ -850,6 +850,7 @@ impl Builder<'_> {
             }
             Node::Scenario(_) => unreachable!("scenarios have no gate"),
             Node::Firewall(_) => unreachable!("firewalls have no gate"),
+            Node::PermissionSet(_) => unreachable!("permission sets have no gate"),
         };
         match at {
             None => self.roots.insert(n, gate),

@@ -13,6 +13,7 @@ pub mod minimal;
 pub mod model;
 pub mod network;
 pub mod num;
+pub mod permissions;
 pub mod presets;
 pub mod recovery;
 pub mod render;

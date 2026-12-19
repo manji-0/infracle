@@ -46,6 +46,10 @@ enum Command {
         /// to `n`.
         #[arg(long, default_value_t = infracle_core::compromise::DEFAULT_MAX_SET)]
         max_set: usize,
+        /// Also write the queries of each permission set and each `cannot`, as SMT-LIB 2 files
+        /// in this directory.
+        #[arg(long)]
+        smt2: Option<PathBuf>,
     },
     /// A Mermaid flowchart of the model, with its single points of failure marked.
     Diagram {
@@ -218,13 +222,19 @@ fn run() -> ExitCode {
         other => other,
     };
     let mut max_set = infracle_core::compromise::DEFAULT_MAX_SET;
+    let mut smt2 = None;
     let (mode, run) = match command {
         Command::Check { path } => (Mode::Check, checked_run(path)),
         Command::Avail(r) => (Mode::Avail, r),
         Command::Cuts(r) => (Mode::Cuts, r),
         Command::Paths { path } => (Mode::Paths, checked_run(path)),
-        Command::Compromise { model, max_set: m } => {
+        Command::Compromise {
+            model,
+            max_set: m,
+            smt2: dir,
+        } => {
             max_set = m;
+            smt2 = dir;
             (Mode::Compromise, checked_run(model))
         }
         Command::Impact(r) => (Mode::Impact, r),
@@ -263,14 +273,26 @@ fn run() -> ExitCode {
         Mode::Verify if !model.compromise.is_empty() => Some(max_set),
         _ => None,
     };
-    out.push_str(&render::bounds_line(
+    let mut bounds_line = render::bounds_line(
         mode,
         basis,
         bounds,
         config,
         !model.properties.is_empty(),
         compromise_bound,
-    ));
+    );
+    // `compromise` prints the permission sets, `verify` the `cannot` verdicts.
+    let reads_permissions = match mode {
+        Mode::Compromise => !model.permission_sets.is_empty() || !model.cannot.is_empty(),
+        Mode::Verify => !model.cannot.is_empty(),
+        _ => false,
+    };
+    if reads_permissions {
+        bounds_line.pop();
+        bounds_line.push_str(render::PERMISSIONS_BOUNDS);
+        bounds_line.push('\n');
+    }
+    out.push_str(&bounds_line);
     if mode == Mode::Check {
         let diags = infracle_core::check::diagnose(&model, diags);
         out.push_str(&render::diagnostics(&model, &diags));
@@ -300,7 +322,21 @@ fn run() -> ExitCode {
                 warnings.extend(unguarded);
                 out.push_str(&render::diagnostics(&model, &warnings));
                 let reports = attack.reports(max_set);
-                render::compromise(&model, &reports, true, &mut out)
+                let code = render::compromise(&model, &reports, true, &mut out);
+                let report = infracle_core::permissions::analyse(&model, true, smt2.is_some());
+                if let Some(dir) = &smt2 {
+                    if let Err(e) = write_smt(dir, &report.smt) {
+                        eprintln!("error: {}: {e}", dir.display());
+                        print!("{out}");
+                        return ExitCode::from(1);
+                    }
+                }
+                let perms = render::permissions(&model, &report, true, &mut out);
+                if perms == 1 {
+                    1
+                } else {
+                    code
+                }
             } else if mode == Mode::Paths {
                 out.push_str(&render::diagnostics(&model, &checked.warnings));
                 render::paths(&model, &mut out);
@@ -325,9 +361,14 @@ fn run() -> ExitCode {
                 if mode == Mode::Verify {
                     let reports = attack.reports(max_set);
                     // unmet over not decided over met, as for every other verdict
-                    match render::compromise(&model, &reports, false, &mut out) {
+                    let code = match render::compromise(&model, &reports, false, &mut out) {
                         1 => 1,
                         2 if code == 0 => 2,
+                        _ => code,
+                    };
+                    let report = infracle_core::permissions::analyse(&model, false, false);
+                    match render::permissions(&model, &report, false, &mut out) {
+                        1 => 1,
                         _ => code,
                     }
                 } else {
@@ -338,6 +379,15 @@ fn run() -> ExitCode {
     };
     print!("{out}");
     ExitCode::from(code)
+}
+
+/// The SMT-LIB files of `compromise --smt2`.
+fn write_smt(dir: &std::path::Path, files: &[(String, String)]) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text)?;
+    }
+    Ok(())
 }
 
 fn lsp() -> ExitCode {

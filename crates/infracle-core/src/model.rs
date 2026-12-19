@@ -16,6 +16,8 @@ pub enum Node {
     Flow(FlowId),
     /// A firewall: a rule, never a basic event, and not part of the structure function.
     Firewall(FirewallId),
+    /// A permission set (docs/permissions.md): never a basic event either.
+    PermissionSet(PermissionSetId),
 }
 
 impl Node {
@@ -32,6 +34,7 @@ impl Node {
             Node::Link(_) => Root::Link,
             Node::Flow(_) => Root::Flow,
             Node::Firewall(_) => Root::Firewall,
+            Node::PermissionSet(_) => Root::PermissionSet,
         }
     }
 }
@@ -182,6 +185,8 @@ pub struct Component {
     /// It has no `type` and writes no `compromisable`, so it is not compromisable by default
     /// only: the `Untyped` warning names it when the attacker can connect to it.
     pub untyped: bool,
+    /// The permission sets its code runs as (`runsAs`, docs/permissions.md).
+    pub runs_as: Vec<PermissionSetId>,
 }
 
 /// Who `senders` names: a component, or the members of a role.
@@ -228,6 +233,190 @@ pub struct Firewall {
     /// nothing.
     pub allows: Vec<Source>,
     pub terraform: Option<TerraformRef>,
+}
+
+/// One identity and what it may do (docs/permissions.md): an IAM role with its policies, a
+/// service account with its grants, a user.
+#[derive(Clone, Debug)]
+pub struct PermissionSet {
+    pub name: String,
+    pub label: String,
+    pub span: Span,
+    pub allow: Vec<Statement>,
+    pub deny: Vec<Statement>,
+    /// Who may assume it (`trusts`). `None` when it is not written: any set whose own `allow`
+    /// permits `assume` on it.
+    pub trusts: Option<Vec<PermissionSetId>>,
+    pub terraform: Option<TerraformRef>,
+}
+
+/// What a statement lets a set do (docs/permissions.md, Statements).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Action {
+    Read,
+    Write,
+    Delete,
+    Assume,
+    Pass,
+    Grant,
+    /// Every action that applies to the target.
+    Any,
+}
+
+impl Action {
+    pub const DATA: [Action; 3] = [Action::Read, Action::Write, Action::Delete];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Action::Read => "read",
+            Action::Write => "write",
+            Action::Delete => "delete",
+            Action::Assume => "assume",
+            Action::Pass => "pass",
+            Action::Grant => "grant",
+            Action::Any => "any",
+        }
+    }
+
+    /// The word a counterexample step uses: `reads`, `assumes`.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Action::Read => "reads",
+            Action::Write => "writes",
+            Action::Delete => "deletes",
+            Action::Assume => "assumes",
+            Action::Pass => "passes",
+            Action::Grant => "grants",
+            Action::Any => "may do anything to",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Action> {
+        [
+            Action::Read,
+            Action::Write,
+            Action::Delete,
+            Action::Assume,
+            Action::Pass,
+            Action::Grant,
+            Action::Any,
+        ]
+        .into_iter()
+        .find(|a| a.word() == word)
+    }
+
+    /// Whether it is done to components (`read`, `write`, `delete`, `any`).
+    pub fn on_components(self) -> bool {
+        matches!(
+            self,
+            Action::Read | Action::Write | Action::Delete | Action::Any
+        )
+    }
+
+    /// Whether it is done to permission sets (`assume`, `pass`, `grant`, `any`).
+    pub fn on_sets(self) -> bool {
+        matches!(
+            self,
+            Action::Assume | Action::Pass | Action::Grant | Action::Any
+        )
+    }
+
+    /// Whether a statement of this action covers a request for `a`.
+    pub fn covers(self, a: Action) -> bool {
+        self == a || self == Action::Any
+    }
+}
+
+/// What a statement names: a declaration, or a pattern over declaration names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Grantee {
+    Component(ComponentId),
+    /// Its members, at any depth.
+    Role(RoleId),
+    Set(PermissionSetId),
+    /// `*` and `?` over the names of the kinds the action is done to.
+    Pattern(String, Span),
+}
+
+/// A condition on the network a request comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Condition {
+    /// `.from(N, ...)`: from one of them, or a network that is part of one.
+    From(Vec<NetworkId>),
+    /// `.notFrom(N, ...)`: from none of them, nor from their parts.
+    NotFrom(Vec<NetworkId>),
+}
+
+/// `action(target, ...).from(N)`, one item of a permission set's `allow` or `deny`.
+#[derive(Clone, Debug)]
+pub struct Statement {
+    pub action: Action,
+    pub targets: Vec<Grantee>,
+    /// All must hold.
+    pub conditions: Vec<Condition>,
+    pub span: Span,
+}
+
+/// Who the attacker of a `cannot` holds at the start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holder {
+    Set(PermissionSetId),
+    /// Every set the component runs as.
+    Component(ComponentId),
+}
+
+/// What a `cannot` asks about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    Read,
+    Write,
+    Delete,
+    /// Any of the three.
+    Any,
+    /// Coming to hold a set.
+    Hold,
+}
+
+impl Deed {
+    pub fn word(self) -> &'static str {
+        match self {
+            Deed::Read => "read",
+            Deed::Write => "write",
+            Deed::Delete => "delete",
+            Deed::Any => "any",
+            Deed::Hold => "hold",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Deed> {
+        [Deed::Read, Deed::Write, Deed::Delete, Deed::Any, Deed::Hold]
+            .into_iter()
+            .find(|d| d.word() == word)
+    }
+
+    /// The data actions that meet it; none for `hold`.
+    pub fn actions(self) -> &'static [Action] {
+        match self {
+            Deed::Read => &[Action::Read],
+            Deed::Write => &[Action::Write],
+            Deed::Delete => &[Action::Delete],
+            Deed::Any => &Action::DATA,
+            Deed::Hold => &[],
+        }
+    }
+}
+
+/// `cannot(X, "action", target).from(N)` (docs/permissions.md).
+#[derive(Clone, Debug)]
+pub struct CannotCheck {
+    pub subject: Holder,
+    pub deed: Deed,
+    /// A component, a role, a set, or a pattern; of the kind `deed` takes.
+    pub target: Grantee,
+    /// The target as written: a name, or a pattern in quotes.
+    pub target_text: String,
+    pub origin: Option<NetworkId>,
+    pub span: Span,
 }
 
 /// What `resistsCompromise` protects: a component, or a role reached through any member.
@@ -798,6 +987,9 @@ pub struct Model {
     pub firewalls: Vec<Firewall>,
     /// The `resistsCompromise` checks, in source order.
     pub compromise: Vec<CompromiseCheck>,
+    pub permission_sets: Vec<PermissionSet>,
+    /// The `cannot` checks, in source order.
+    pub cannot: Vec<CannotCheck>,
     pub(crate) names: HashMap<String, Node>,
     /// The key in [`Model::registry`] of each declaration's type, by the declaration's name. A
     /// `Property` is here too.
@@ -996,6 +1188,10 @@ impl Model {
         &self.firewalls[id.index()]
     }
 
+    pub fn permission_set(&self, id: PermissionSetId) -> &PermissionSet {
+        &self.permission_sets[id.index()]
+    }
+
     pub fn service_ids(&self) -> impl Iterator<Item = ServiceId> {
         (0..self.services.len() as u32).map(ServiceId)
     }
@@ -1045,6 +1241,7 @@ impl Model {
             Node::Link(l) => &self.link(l).name,
             Node::Flow(f) => &self.flow(f).name,
             Node::Firewall(f) => &self.firewall(f).name,
+            Node::PermissionSet(p) => &self.permission_set(p).name,
         }
     }
 
@@ -1059,6 +1256,7 @@ impl Model {
             Node::Link(l) => self.link(l).span,
             Node::Flow(f) => self.flow(f).span,
             Node::Firewall(f) => self.firewall(f).span,
+            Node::PermissionSet(p) => self.permission_set(p).span,
         }
     }
 

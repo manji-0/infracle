@@ -1016,6 +1016,7 @@ impl Names {
             "Link",
             "Flow",
             "Firewall",
+            "PermissionSet",
         ];
         let mut names = Names {
             taken: builtins.into_iter().map(String::from).collect(),

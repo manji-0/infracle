@@ -416,6 +416,7 @@ fn shape_detail(shape: Shape) -> String {
         Shape::Relation { to, .. } => to.iter().map(|r| r.word()).collect::<Vec<_>>().join(" | "),
         Shape::Form => "form".into(),
         Shape::Routes => "route table".into(),
+        Shape::Statements => "statements".into(),
     }
 }
 

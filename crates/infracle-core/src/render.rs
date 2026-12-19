@@ -1132,6 +1132,80 @@ pub fn compromise(model: &Model, reports: &[CompromiseReport], gap: bool, out: &
     code
 }
 
+/// What the `bounds:` line adds for the permission checks (docs/permissions.md).
+pub const PERMISSIONS_BOUNDS: &str =
+    "; permissions: every escalation, conditions on the source network only";
+
+/// The set blocks of `compromise` (when `gap`, each after a blank line) and every `cannot`
+/// verdict with its chain. The exit code: 1 when a `cannot` is unmet.
+pub fn permissions(
+    model: &Model,
+    report: &crate::permissions::Report,
+    gap: bool,
+    out: &mut String,
+) -> u8 {
+    let names = |cs: &[crate::ids::ComponentId]| {
+        if cs.is_empty() {
+            "none".to_string()
+        } else {
+            cs.iter()
+                .map(|&c| model.component(c).name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    for b in &report.blocks {
+        let set = model.permission_set(b.set);
+        let holds: Vec<&str> = b
+            .holds
+            .iter()
+            .map(|&s| model.permission_set(s).name.as_str())
+            .collect();
+        writeln!(
+            out,
+            "\npermission set {} \"{}\"\n  holds: {}\n  read: {}\n  write: {}\n  delete: {}",
+            set.name,
+            set.label,
+            holds.join(", "),
+            names(&b.read),
+            names(&b.write),
+            names(&b.delete)
+        )
+        .unwrap();
+    }
+    let mut code = 0;
+    for r in &report.checks {
+        let check = &model.cannot[r.check];
+        let subject = match check.subject {
+            crate::model::Holder::Set(s) => &model.permission_set(s).name,
+            crate::model::Holder::Component(c) => &model.component(c).name,
+        };
+        let from = check.origin.map_or(String::new(), |n| {
+            format!(" from {}", model.network(n).name)
+        });
+        let word = if r.met {
+            "met"
+        } else {
+            code = 1;
+            "unmet"
+        };
+        if gap {
+            out.push('\n');
+        }
+        writeln!(
+            out,
+            "cannot({subject}, \"{}\", {}){from}: {word}",
+            check.deed.word(),
+            check.target_text
+        )
+        .unwrap();
+        for line in &r.chain {
+            writeln!(out, "  {line}").unwrap();
+        }
+    }
+    code
+}
+
 /// The property as written, on one line: `recovers(Checkout).over(zone)`.
 fn form_text(model: &Model, p: &Property) -> String {
     let span = p.form_span;

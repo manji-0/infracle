@@ -246,6 +246,15 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                 Senders::Unwritten | Senders::All => Vec::new(),
             }
         }))
+        // A component that runs as a permission set (docs/permissions.md).
+        .chain(
+            model
+                .components
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.runs_as.is_empty())
+                .map(|(i, _)| ComponentId(i as u32)),
+        )
         .chain(model.compromise.iter().filter_map(|c| match c.target {
             Asset::Component(c) => Some(c),
             Asset::Role(_) => None,
@@ -301,6 +310,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
     }
     out.extend(corruption(model));
     out.extend(relay_hops(model));
+    out.extend(crate::permissions::unmatched(model));
     if !has_errors(&out) {
         out.extend(vacuous_scenarios(model));
         out.extend(order_not_read(model));
@@ -672,7 +682,7 @@ fn edges(model: &Model, n: Node) -> Vec<Node> {
             .iter()
             .map(|d| d.target.node())
             .collect(),
-        Node::Scenario(_) | Node::Firewall(_) => Vec::new(),
+        Node::Scenario(_) | Node::Firewall(_) | Node::PermissionSet(_) => Vec::new(),
         Node::Network(n) => {
             let net = model.network(n);
             net.placed

@@ -120,6 +120,12 @@ impl Resolver {
                 }
                 continue;
             }
+            if spec.shape == Shape::Statements {
+                if seen.insert(id.name.as_str()) {
+                    self.statements(subject, id, value);
+                }
+                continue;
+            }
             let Shape::Relation { to, words } = spec.shape else {
                 continue;
             };
@@ -641,6 +647,24 @@ impl Resolver {
                     // `sendersAll: true` already says everyone; the pair is an `InvalidClause`.
                     Senders::All => {}
                 }
+            }
+            (Node::Component(c), "runsAs") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::PermissionSet(p) = target {
+                        self.model.components[c.index()].runs_as.push(p);
+                    }
+                }
+            }
+            (Node::PermissionSet(p), "trusts") => {
+                let trusted = self
+                    .targets(field, items, kinds, constraint, owner)
+                    .into_iter()
+                    .filter_map(|(target, _)| match target {
+                        Node::PermissionSet(t) => Some(t),
+                        _ => None,
+                    })
+                    .collect();
+                self.model.permission_sets[p.index()].trusts = Some(trusted);
             }
             (Node::Firewall(f), "allows") => {
                 if self.model.firewall(f).allows_all {

@@ -30,6 +30,7 @@ impl Resolver {
             "survives" => (2, &[(FULLY_UP, 0)]),
             "tolerates" => (2, &[("over", 1), (FULLY_UP, 0)]),
             "resistsCompromise" => (2, &[("from", 1)]),
+            "cannot" => (3, &[("from", 1)]),
             _ if FORMS.contains(&name) => {
                 self.err(
                     Code::UnknownPredicate,
@@ -45,7 +46,7 @@ impl Resolver {
                     Code::UnknownPredicate,
                     call.name.span,
                     format!(
-                        "unknown check `{name}`; expected survives, meetsRto, meetsRpo, tolerates or resistsCompromise"
+                        "unknown check `{name}`; expected survives, meetsRto, meetsRpo, tolerates, resistsCompromise or cannot"
                     ),
                 );
                 return;
@@ -123,6 +124,7 @@ impl Resolver {
                 }
             }
             "resistsCompromise" => self.resists_compromise(p),
+            "cannot" => self.cannot(p),
             "survives" => {
                 if let (Some(subject), Some(Node::Scenario(scenario))) = (
                     self.subject(&call.args[0]),

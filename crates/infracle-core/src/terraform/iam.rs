@@ -194,7 +194,7 @@ pub(super) fn allow_everything() -> Statement {
 
 /// Whether `value` matches `pattern`, where `*` stands for any run of characters and `?` for one
 /// (IAM has no other wildcard). With `case_sensitive` false both are read in lower case.
-pub(super) fn glob(pattern: &str, value: &str, case_sensitive: bool) -> bool {
+pub(crate) fn glob(pattern: &str, value: &str, case_sensitive: bool) -> bool {
     let fold = |s: &str| -> Vec<char> {
         if case_sensitive {
             s.chars().collect()

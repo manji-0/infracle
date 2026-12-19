@@ -252,6 +252,7 @@ impl Resolver {
             Node::Component(c) => &mut self.model.components[c.index()].terraform,
             Node::Role(r) => &mut self.model.roles[r.index()].terraform,
             Node::Firewall(f) => &mut self.model.firewalls[f.index()].terraform,
+            Node::PermissionSet(p) => &mut self.model.permission_sets[p.index()].terraform,
             _ => return,
         };
         if let Some(t) = slot {
@@ -362,6 +363,7 @@ impl Resolver {
                     },
                     compromisable,
                     untyped,
+                    runs_as: Vec::new(),
                 };
                 self.model.components.push(component);
                 let id = ComponentId(self.model.components.len() as u32 - 1);
@@ -605,6 +607,19 @@ impl Resolver {
                 };
                 self.model.firewalls.push(firewall);
                 Node::Firewall(FirewallId(self.model.firewalls.len() as u32 - 1))
+            }
+            Root::PermissionSet => {
+                let set = PermissionSet {
+                    name: name.clone(),
+                    label,
+                    span,
+                    allow: Vec::new(),
+                    deny: Vec::new(),
+                    trusts: None,
+                    terraform: self.terraform(c, &name),
+                };
+                self.model.permission_sets.push(set);
+                Node::PermissionSet(PermissionSetId(self.model.permission_sets.len() as u32 - 1))
             }
             Root::Property => unreachable!("a property is not a node"),
         }

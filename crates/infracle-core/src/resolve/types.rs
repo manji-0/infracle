@@ -219,6 +219,14 @@ impl Resolver {
                         );
                         continue;
                     }
+                    if spec.shape == Shape::Statements {
+                        self.err(
+                            Code::InvalidClause,
+                            id.span,
+                            format!("`{fname}` is set by a declaration; an interface gives no statements"),
+                        );
+                        continue;
+                    }
                     if spec.shape.is_relation() {
                         self.err(
                             Code::InvalidClause,
@@ -391,6 +399,14 @@ impl Resolver {
                     Code::ConstraintViolation,
                     ty.span(),
                     format!("`{name}` is the form of a property; it takes no constraint"),
+                );
+                None
+            }
+            (Shape::Statements, _) => {
+                self.err(
+                    Code::ConstraintViolation,
+                    ty.span(),
+                    format!("`{name}` holds statements; it takes no constraint"),
                 );
                 None
             }

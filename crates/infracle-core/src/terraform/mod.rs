@@ -14,7 +14,7 @@ mod drift;
 mod gcp;
 mod gcp_security;
 mod hybrid;
-mod iam;
+pub(crate) mod iam;
 mod messaging;
 mod pubsub;
 mod registry;
