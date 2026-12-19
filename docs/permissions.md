@@ -1,0 +1,262 @@
+# Permission sets: the damage of a stolen credential (P44)
+
+<!-- derived-from ./compromise.md#stages -->
+<!-- constrained-by ./compromise.md#s3-paths-through-messages -->
+<!-- constrained-by ./compromise.md#reading-aws-permissions -->
+<!-- constrained-by ./compromise.md#component-roles -->
+<!-- constrained-by ./language-reference.md#checks -->
+
+Status: design. The Decisions below are recommendations; the user has not taken them yet.
+
+## The problem
+
+`infracle compromise` answers "which machines must an attacker take over to connect to the orders DB". It treats a source a firewall admits as a legitimate user holding credentials, and leaves credentials and permissions to a later stage ([compromise.md](./compromise.md#approach), [stages](./compromise.md#stages)). S3 reads one permission, who may put a message into a channel (`senders`, `sendersAll`), and the Terraform import reads AWS IAM policies and GCP grants for that one permission only ([reading AWS permissions](./compromise.md#reading-aws-permissions), [reading GCP permissions](./compromise.md#reading-gcp-permissions)).
+
+Most of the damage of a real breach goes through credentials, not connections: a CI token that can assume the deploy role, a function whose role may `iam:PassRole` an admin role to a new function, an app role that may rewrite its own policy. None of these can be written today. The question this stage answers is:
+
+> If an attacker takes over this permission set (or a component that runs as it), what can it read, write and delete, and which other permission sets does it come to hold, by any chain of escalations?
+
+and the assertion form of it:
+
+> Taking over `App` never lets the attacker delete the orders DB.
+
+## Language
+
+```ts
+const App: PermissionSet = {
+  label: "app role",
+  allow: [read(Orders), write(Jobs), assume(Deployer)],
+  deny: [delete("*")],
+}
+const Deployer: PermissionSet = {
+  label: "deploy role",
+  allow: [write("App*"), pass(Admin).from(CorpLan)],
+  trusts: [App, Ci],
+}
+const Admin: PermissionSet = { label: "admin", allow: [any("*")], trusts: [] }
+const Ci: PermissionSet = { label: "CI", allow: [assume(Deployer)] }
+
+const AppA: Component = { label: "app (1a)", type: "vm", in: Az1, runsAs: [App], fulfils: [AppRole] }
+
+cannot(App, "delete", Orders)
+cannot(Ci, "hold", Admin).from(Internet)
+```
+
+### Additions
+
+| Addition | Attaches to | Value | Meaning |
+|---|---|---|---|
+| Type `PermissionSet` | (root type) | | One identity and everything it may do: an IAM role with its policies, a service account with its grants, a user. Not a basic event. Fields: `label`, `allow`, `deny`, `trusts`, `description`, `terraform` |
+| Field `allow` | `PermissionSet` | List of statements | What the set may do |
+| Field `deny` | `PermissionSet` | List of statements | What the set may not do, whatever `allow` says |
+| Field `trusts` | `PermissionSet` | List of `PermissionSet` | Who may assume this set (the trust policy). Left out: any set whose own `allow` permits `assume` on it. `trusts: []`: no one |
+| Field `runsAs` | `Component` | List of `PermissionSet` | The identities the component's code runs as (instance profile, Lambda role, service account) |
+| Check `cannot` | | `(PermissionSet or Component, "action", target)` | Assertion: an attacker holding the subject never does `action` on `target`, by any chain of escalations |
+| Chain method `.from(N)` | `cannot` | `Network` | The attacker sends its requests from `N` or a network that is part of it. Left out: from anywhere |
+
+### Statements
+
+A statement is `action(target, ...)` followed by zero or more conditions:
+
+| Action | Applies to | Meaning |
+|---|---|---|
+| `read` | components | Read the data the component holds |
+| `write` | components | Change the component's data, configuration or code |
+| `delete` | components | Destroy the component or its data |
+| `assume` | permission sets | Take on the set as one's own identity (`sts:AssumeRole`, `iam.serviceAccounts.getAccessToken`). Needs the target's `trusts` too ([escalation](#escalation)) |
+| `pass` | permission sets | Start compute that runs as the set, and so hold it (`iam:PassRole` with a launch permission, `iam.serviceAccounts.actAs`). The target's `trusts` is not read: the compute service is the one trusted |
+| `grant` | permission sets | Attach any policy to the set (`iam:PutRolePolicy`, `iam:AttachRolePolicy`, `setIamPolicy` on the account) |
+| `any` | both | Every action that applies to the target |
+
+- **Targets:** a name or a pattern. A name is a component, a role (its members, at any depth) or a permission set, and must be of a kind the action applies to (`WrongKind` otherwise; `any` takes both kinds). A pattern is a string with `*` (any run of characters, the empty run included) and `?` (one character), matched case-sensitively against the **declaration names** of the kinds the action applies to: `read("Orders*")` matches the components whose names start with `Orders`; `assume("*")` matches every permission set. The matcher is the one `terraform/iam.rs` uses for resources.
+- **Conditions** (all must hold, as the keys of an IAM `Condition` block):
+  - `.from(N, ...)`: the request comes from `N` or a network that is `partOf` it, at any depth (`aws:SourceVpc`, `aws:SourceIp` on a CIDR the model names).
+  - `.notFrom(N, ...)`: the request comes from none of them, nor from their parts. A request from [elsewhere](#where-the-attacker-sends-from) is from none of them.
+- **Nothing else.** There is no `NotAction`, `NotResource`, tag or time condition in P44 ([left out](#left-out-of-p44)).
+
+### Evaluation of one request
+
+A request is (set `s`, action `a`, target `x`, source network `n`). `s` permits it when:
+
+1. some statement of `s`'s `allow` names `a` (or `any`), covers `x`, and has every condition true at `n`; and
+2. no statement of `s`'s `deny` names `a` (or `any`), covers `x`, and has every condition true at `n`.
+
+An explicit deny wins over any allow, and a request no allow covers is refused, as in AWS's evaluation logic. **A set is evaluated alone.** A component that runs as two sets acts as each of them in turn: a deny in one never limits the other, as with two IAM roles. A guardrail that must bind every set is written into each set's `deny` ([Decision 2](#decision-2-the-shape-of-the-language)).
+
+### Where the attacker sends from
+
+The attacker chooses the source network of each request, from its **positions**:
+
+- With `.from(N)` on the check: `N` and every network that is part of `N` at any depth (an attacker on a network is also on its parts, as `resistsCompromise` reads it since P32).
+- Without it: every network the model declares, and **elsewhere**, a network the model does not declare (the internet as a whole, a laptop, another cloud). This is the house rule that what is not written resolves toward reachable: a stolen key can be used from anywhere.
+- The per-set listing of `compromise` reads every set from anywhere.
+
+Each request picks its own position. The same request (same set, action and target) has the same answer at every point of a chain.
+
+### Escalation
+
+The attacker starts by **holding** the subject: a permission set, or every set in a component's `runsAs`. Holding is monotone: nothing the attacker does makes it lose a set. In each round, for each set `s` it holds:
+
+- **assume:** if `s` permits `assume` on `T`, and `T` has no `trusts` or `T`'s `trusts` contains `s`, the attacker holds `T`. Both sides must agree, as with an IAM role's trust policy and the caller's identity policy. A trust policy that names the account root (and so leaves the decision to the caller's policy) is written by leaving `trusts` out.
+- **pass:** if `s` permits `pass` on `T`, the attacker holds `T`.
+- **grant:** if `s` permits `grant` on `T`, `T` is **granted**: from then on `T`'s allow has one more statement, `any("*")` with no condition. `T`'s own `deny` still applies (attaching a policy removes no statement; [Decision 4](#decision-4-which-escalations)). Granting a set the attacker does not hold changes nothing until it holds it.
+- **write on compute:** if `s` permits `write` on a component that can be taken over (the rule of [component roles](./compromise.md#component-roles): `type` `"vm"`, `"container"` or `"function"`, or `compromisable: true`), the attacker runs its own code there and holds every set in that component's `runsAs` (`lambda:UpdateFunctionCode`, `ssm:SendCommand`).
+
+Rounds repeat until nothing changes. **Damage** is then every (action, component) with action `read`, `write` or `delete` that some held set permits, and every held set.
+
+The power of the attacker is monotone in what it holds: more sets, or more granted sets, never permit less. So the closure is a least fixpoint, and the minimal-set search of `compromise.rs` could later read it ([Decision 5](#decision-5-how-results-meet-compromise)).
+
+### The check `cannot`
+
+`cannot(X, "action", target)` is **met** when no chain of escalations from `X` reaches the damage, and **unmet** otherwise, with one chain as the counterexample.
+
+- `X`: a `PermissionSet` (the attacker holds it, and controls no component) or a `Component` (the attacker holds its `runsAs`).
+- `"action"`: `"read"`, `"write"`, `"delete"` or `"any"` (any of the three) on a component, a role (any member) or a pattern matching component names; or `"hold"` on a permission set or a pattern matching set names (the attacker comes to hold it, by any route).
+- `.from(N)`: the attacker's positions, as [above](#where-the-attacker-sends-from).
+- The verdict is never `not decided`: the model is finite and the search is complete ([Decision 3](#decision-3-how-escalation-is-bounded)).
+- `compromise` and `verify` both print it. The exit code follows [cli-reference.md](./cli-reference.md#exit-codes): 1 if any `cannot` is unmet.
+
+### Diagnostics
+
+| Diagnostic | Severity | Condition |
+|---|---|---|
+| `WrongKind` | Error | `runsAs` or `trusts` names something that is not a permission set; a statement names a target the action does not apply to; `.from`/`.notFrom` names a non-network; `cannot`'s subject is not a set or a component; its target is not of the kind its action takes |
+| `InvalidClause` | Error | A statement that is not `action(target, ...)` with an action of the table; a statement with no target; a condition other than `.from`/`.notFrom`, or one with no network; `cannot` with an action not in its list, or with `.from` twice |
+| `UnmatchedPattern` | Warning | A pattern in a statement, or the target pattern of `cannot`, matches no declaration of the kinds it is matched against. A typo in an `allow` would hide damage, so it does not pass silently. One per pattern |
+
+A component with `runsAs` gets no `OrphanComponent`, like the other components the security checks read.
+
+### Output
+
+`compromise` prints, after the `resistsCompromise` checks, one block per permission set in declaration order, then one block per `cannot` in source order:
+
+```text
+permission set App "app role"
+  holds: Admin, App, Deployer
+  read: AppA, Jobs, OrdersA, OrdersC
+  write: AppA, Jobs, OrdersA, OrdersC
+  delete: AppA, Jobs, OrdersA, OrdersC
+
+cannot(App, "delete", Orders): unmet
+  App assumes Deployer
+  Deployer passes Admin from CorpLan
+  Admin deletes OrdersA
+```
+
+- Each block starts with a blank line. The set block lists, in name order, the sets held (the set itself among them) and, for each of `read`, `write`, `delete`, the components (`none` when there are none). It reads the set from anywhere.
+- The `cannot` line is `cannot(X, "action", target) from N: verdict` with `from N` only when `.from` is written; `target` is the name or the pattern as written (in quotes for a pattern).
+- An unmet `cannot` prints its chain, one step per line, in the order the steps happen. The steps are `C runs as S` (a component subject's start), `S assumes T`, `S passes T`, `S grants T`, `S writes C` (followed by the line `C runs as T1, T2` when the write takes compute over), and the last step, `S reads C`, `S writes C`, `S deletes C`, or, for `"hold"`, the step that gains the set. A step ends with ` from N` when a condition of the deciding set covers the request, `N` being the network the attacker sent from (`elsewhere` for a network not in the model). A `"hold"` of the subject itself prints no step. The chain is one the solver found, not necessarily the shortest.
+- `verify` prints the `cannot` lines and their chains after the `resistsCompromise` lines, with no blank line and no set block.
+- **The `bounds:` line:** for a model with a permission set, `compromise` appends `; permissions: every escalation, conditions on the source network only`. `verify` appends the same for a model with a `cannot`. A model with neither prints the line it prints today, byte for byte.
+- `compromise --smt2 DIR` also writes, for each set block and each `cannot`, the queries it asked as an SMT-LIB 2 file (`DIR/<name>.smt2`, numbered for `cannot`), so any SMT solver can check them ([Decision 1](#decision-1-the-solver-and-how-it-is-linked)).
+
+## Why a solver, and the encoding
+
+For the fragment of P44 the answer is a least fixpoint over a finite model, and that is how the [oracle](#acceptance) computes it. A solver earns its place on the parts that are existential, and on the questions the next stages ask:
+
+- **Conditions:** each request is permitted when *some* position makes an allow's conditions true and *every* deny's false. With several condition keys, that is a satisfiability question, not a lookup.
+- **Counterexamples:** one satisfying assignment is the chain to print; no separate search is written.
+- **What comes next:** "no k stolen credentials together reach the DB" (a cardinality constraint over the start, the analogue of minimal compromise sets), conditions on numeric ranges (a CIDR as a bit-vector, a time window), and names outside the model (a role the attacker can create that matches `arn:...:role/app-*`, a string-theory question). None of these is a fixpoint. P44 builds the encoding and the solver interface on the smallest fragment where two independent methods can be compared exhaustively.
+
+**The encoding of one subject.** Let `S` be the permission sets (`n = |S|`), `C` the components, and `K = 2n`.
+
+- `h[s][k]` (the attacker holds `s` after `k` rounds) and `g[s][k]` (`s` is granted after `k` rounds), for `k = 0..K`.
+- One context variable per request `(s, a, x)` whose statements have a condition: a finite-domain variable over the attacker's positions, encoded one-hot (exactly one of `src[s,a,x] = p` for each position `p`). A condition `.from(N)` is the disjunction of the positions that are `N` or part of it. A request with no conditional statement has a constant answer and no variable.
+- `perm(s, a, x)` = (some covering allow with its conditions true) ∧ ¬(some covering deny with its conditions true), at that request's context. `perm_k(s, a, x)` = (`perm(s, a, x)` ∨ (`g[s][k]` ∧ no covering deny true)), the second disjunct being the granted `any("*")`.
+- `h[s][0]` ⇔ `s` is a start set; `g[s][0]` ⇔ false.
+- `h[t][k+1]` ⇔ `h[t][k]` ∨ ⋁ over `s` of `h[s][k]` ∧ (`perm_k(s, assume, t)` ∧ trust(t, s) ∨ `perm_k(s, pass, t)` ∨ ⋁ over compute `c` with `t` in its `runsAs` of `perm_k(s, write, c)`).
+- `g[t][k+1]` ⇔ `g[t][k]` ∨ ⋁ over `s` of `h[s][k]` ∧ `perm_k(s, grant, t)`.
+- A goal, such as "delete on `c`", is ⋁ over `s` of `h[s][K]` ∧ `perm_K(s, delete, c)`; "hold `t`" is `h[t][K]`.
+
+Each round depends only on the round before, so no cycle of escalations can support itself (an encoding `h[t] ⇔ start ∨ ⋁ h[s] ∧ edge` without rounds would let two sets that assume each other hold each other from nothing). Every round adds a set or a grant, or none ever again, so `K = 2n` rounds reach the fixpoint: the bound is complete, not an approximation.
+
+**The theory.** Booleans, and finite domains encoded one-hot: patterns are expanded to the names they match before encoding, so the formula is propositional (an eager, bit-blasted encoding of finite-domain SMT). The SMT-LIB files declare only `Bool` constants, so z3, cvc5 or any SAT-backed solver reads them. String and regex theory (QF_S) would decide patterns against names that are not in the model; it is not in P44.
+
+**Queries.** For each subject the formula is built once and each goal is asked under an assumption (incremental solving): `n + 3|C|` queries for a set block, one for a `cannot`.
+
+## Decisions
+
+### Decision 1: the solver and how it is linked
+
+No SMT solver is installed on this machine (no `z3`, `cvc5` or `yices`, and no `cmake`). Measured on 2026-12-20:
+
+| Option | Build | Portability and CI | License |
+|---|---|---|---|
+| `z3` crate, `vendored` feature | builds Z3 from source with the `cmake` crate (`z3-src` 504.0.0, a 5.3 MB crate, 30 MB of C++); needs `cmake` and a C++ compiler. Fails here: no `cmake`. Several minutes per clean build where it works | every developer and CI image needs `cmake` and a C++ toolchain | MIT |
+| `z3` crate, `gh-release` feature | downloads a prebuilt Z3 from GitHub at build time (`reqwest`, `rustls`, `zip` in the build tree) | a build needs the network and GitHub's release to stay; offline builds break | MIT |
+| `z3` crate, system library | `pkg-config` finds an installed `libz3` | every machine installs Z3 (brew, apt) | MIT |
+| External solver binary, SMT-LIB over a pipe | none | the binary must be on `PATH`; without it every verdict is `not decided`. `cargo test` cannot check the feature where it is absent; results depend on the installed version | whatever is installed |
+| **Pure-Rust SAT solver (`batsat` 0.6)** behind an interface, with the finite-domain encoding above | one crate plus `bit-vec`, no native code; a clean build of a crate using it takes 2.7 s alone | builds wherever Rust does; `cargo test` checks it everywhere | MIT |
+| A solver written in the repository (as `bdd.rs`) | none | as above | MIT (ours) |
+
+**Recommended: `batsat`, behind a small `Solver` interface, plus the SMT-LIB files of `--smt2`.** It keeps `cargo build` working with Rust alone, as the README promises, and lets `cargo test` check every verdict. It is a SAT solver, not an SMT solver: the theories it decides are the finite domains P44 needs, and no more. The `--smt2` files let z3 or cvc5 check the same queries outside the build, which is also a second, independent solver for the acceptance. If a later stage needs strings or bit-vectors, the interface takes a second backend (an external solver over SMT-LIB, or `z3` behind a cargo feature) without touching the encoding. The alternatives: `z3` vendored is the most capable, but changes how everyone builds and does not build on this machine; the external binary keeps the build but leaves the feature unchecked wherever Z3 is absent; an in-repo solver avoids a dependency, but a CDCL solver with clause learning is more code to trust than the feature itself.
+
+### Decision 2: the shape of the language
+
+**Recommended: a `PermissionSet` root type whose `allow` and `deny` are lists of call-form statements (`read(Orders)`, `assume(Deployer).from(CorpLan)`), `trusts` on the set, `runsAs` on a component; a set is one identity, evaluated alone.** The call form is the form `fulfils` and `requires` already take (`primary(R)`, `soft(X, 1h)`, `share(R, 2)`), and the chain method is the one `resistsCompromise` takes. A fixed list of seven actions keeps the model provider-neutral; the import maps provider actions onto them ([Decision 4](#decision-4-which-escalations), [Decision 6](#decision-6-what-the-terraform-import-reads)).
+
+Alternatives:
+
+- **Object statements**, closer to IAM JSON: `allow: [{ actions: ["read", "write"], on: [Orders], from: [CorpLan] }]`. One statement covers several actions, but it is longer for the common case and the parser takes objects only for `routes` today.
+- **Provider action strings** (`"s3:Get*"`, `"sts:AssumeRole"`) with a table from actions to the seven effects. Patterns over actions would then mean something, but every hand-written model would depend on the table, and a GCP model would read AWS words.
+- **A principal type holding several sets evaluated together**, so that a deny in one set binds the others (an IAM role with several policies, or a permissions boundary). More faithful to one AWS role with several attached policies, but a set would no longer be the unit the user asked to check, and "take over this set" would depend on who else holds it.
+
+### Decision 3: how escalation is bounded
+
+**Recommended: unroll `K = 2n` rounds in one formula** (`n` permission sets): complete, because every round adds a held set or a grant or the closure is fixed. The solver returns the chain with the verdict.
+
+Alternatives:
+
+- **The fixpoint outside the solver**, with the solver deciding single requests only. Simpler formulas, but then the solver decides only conditions, and the chain needs its own search.
+- **A user bound** (`--max-hops N`), with `met` meaning "not within N hops". Smaller formulas for huge models, but `met` would then be an approximation the verdict would have to say.
+- **Rank variables** (a least-fixpoint encoding with an order on sets) instead of rounds: one copy of the variables, but an arithmetic or order encoding P44 does not otherwise need.
+
+### Decision 4: which escalations
+
+**Recommended: `assume` (both the caller's allow and the target's `trusts`), `pass` (no trust read), `grant` (adds an unconditional `any("*")`; the granted set's own `deny` stays), and `write` on compute (holds the compute's `runsAs`).**
+
+Alternatives:
+
+- **`grant` also removes the set's denies.** An attacker who can attach a policy can often detach one too (`iam:DeleteRolePolicy`); reading it so resolves further toward reachable, but makes a deny guardrail on a set worthless as soon as anyone can grant to it, which is the case the user most wants to see.
+- **Leave `write` on compute to the compromise check.** It keeps the permission check free of the compute rule, but misses `lambda:UpdateFunctionCode`, one of the commonest escalations.
+- **Read `pass` as needing trust too.** AWS checks only that the service is trusted, so this would hide real paths.
+
+### Decision 5: how results meet `compromise`
+
+**Recommended: `compromise` prints the set blocks and the `cannot` verdicts, `verify` prints the `cannot` verdicts, with the same exit-code rule; `resistsCompromise` does not read permissions in P44.** A model with no permission set and no `cannot` prints exactly what it prints today.
+
+Alternatives:
+
+- **`resistsCompromise` reads permissions too:** a foothold that holds a set permitting any action on the target reaches it; a set permitting `write` on a channel makes its components senders; a set permitting `write` on compute takes it over as one compromise. This is the natural next stage (the closure stays monotone, so the minimal-set search needs no change), but it changes the meaning of every `resistsCompromise` in a model that writes `runsAs`, and how it composes with `senders` (a union, or `senders` replaced) needs its own design.
+- **A separate command `infracle permissions`.** Cleaner output, but `verify` would still need the verdicts, and the user asked for the existing commands.
+
+`senders` and `sendersAll` keep their meaning: a set's `write` on a channel is listed as damage and does not add senders in P44.
+
+### Decision 6: what the Terraform import reads
+
+**Recommended: nothing in P44.** The language is checked on hand-written models first, as S1 was before S2a.
+
+The next stage would read `aws_iam_role` (its `assume_role_policy` as `trusts`), its inline and attached policies (with the managed-policy table S3b started), instance profiles and Lambda roles as `runsAs`, and map actions onto the seven (`s3:GetObject` → `read`, `sts:AssumeRole` → `assume`, `iam:PassRole` with a launch action → `pass`, `iam:Put*Policy` and `iam:Attach*Policy` → `grant`), with `terraform/iam.rs`'s matcher; GCP would read project and service-account grants (`roles/iam.serviceAccountUser` → `pass`, `roles/iam.serviceAccountTokenCreator` → `assume`).
+
+## What else reads it
+
+- `check`: the new diagnostics; components with `runsAs` exempt from `OrphanComponent`.
+- `avail`, `cuts`, `impact`, `paths`, `diagram`, `cost`: a permission set is not a basic event and is not drawn. Their output does not change.
+- The language server: completion and hover of the new type and fields come from the type registry, as for `Firewall`. The statement forms inside `allow` are not completed in P44.
+- `import terraform` reserves the name `PermissionSet` (no generated declaration takes it); `drift` does not read permission sets.
+
+## Left out of P44
+
+`NotAction`/`NotResource`, conditions other than the source network (MFA, tags, time, IP ranges as numbers), permission boundaries and SCPs (a deny every set inherits), sessions with fewer rights than the role, resources an attacker could create, and k stolen credentials together.
+
+## Existing models
+
+No model writes `PermissionSet`, `runsAs` or `cannot` (checked over the 1,050 `.infra` files). Two messages list names and gain the new ones: an unknown field of a component lists `runsAs`, and an unknown check lists `cannot`. The all-model comparison must show no other difference.
+
+## Acceptance
+
+- An oracle written before the implementation and from this document alone, `prototype/permissions/oracle.py`: random small models (sets, components that run as them, roles, networks with `partOf`, allow and deny with names, patterns and conditions, `trusts`, escalation chains and cycles not reachable from the start), the per-set damage and every `cannot` verdict computed by an explicit fixpoint with no solver, compared with `infracle compromise`; each counterexample chain replayed step by step against the rules. No difference on at least 1,000 models over several seeds, and coverage counters that show denies, patterns, conditions, grants, write-takeovers, trust refusals, chains of three or more hops and cycles each deciding some answer.
+- Mutants that must each be caught by the oracle or a test: deny ignored; a pattern read as a literal name; escalation stopped after one round; conditions dropped; `trusts` ignored; `grant` not read.
+- The `--smt2` files of the sample models, given to z3, give the answers the CLI printed.
+- Every existing model's `avail`, `cuts`, `paths`, `verify` and `compromise` output equals the output of the binary built from `b3e0dbd`.
+- Samples in `samples/permissions/` with `// expect:` lines; language tests in `crates/infracle-cli/tests/permissions.rs`.
