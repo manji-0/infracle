@@ -2069,8 +2069,14 @@ fn after_an_edge_link_a_mixed_role_needs_as_many_carriers_as_its_quorum() {
             "ProxyC, ProxyD"
         ]
     );
-    // A role that switches follows the rule as written (Decision 3).
-    let failover = egress_role(&[("ProxyB", "proxy")], 1, ", mode: \"failover\"");
+    // A role that switches follows the rule as written, even with the NAT its primary
+    // (Decision 3).
+    let failover = egress_role(
+        &[("ProxyB", "proxy")],
+        1,
+        ", mode: \"failover\", switchover: 60s",
+    )
+    .replacen("fulfils: [Egress]", "fulfils: [primary(Egress)]", 1);
     assert_eq!(
         path_lines(&failover, "F"),
         ["OnPrem -> Dx -> PrivateA -> Egress[ProxyB] -> PublicA -> Igw -> Internet"]

@@ -800,7 +800,8 @@ fn flow_cuts_section(a: &Analysis, f: FlowId, outcome: &mut Outcome, out: &mut S
 }
 
 /// One path per line: the networks it crosses, each pair joined by the hop between them, or by
-/// `local(P)` where the fabric of their common ancestor `P` carried the packet.
+/// `local(P)` where the fabric of their common ancestor `P` carried the packet. A role step that
+/// needs carriers names them after the role, `Egress[ProxyB, ProxyC]`.
 pub fn paths(model: &Model, out: &mut String) {
     out.push('\n');
     if model.flows.is_empty() {
@@ -812,13 +813,22 @@ pub fn paths(model: &Model, out: &mut String) {
         writeln!(out, "{}  {}", flow.name, flow.label).unwrap();
         for path in &flow.paths {
             let mut line = model.network(path.networks[0]).name.clone();
-            for (step, next) in path.steps.iter().zip(&path.networks[1..]) {
-                let via = match step {
+            for (i, (step, next)) in path.steps.iter().zip(&path.networks[1..]).enumerate() {
+                let mut via = match step {
                     Step::Hop(Hop::Component(c)) => model.component(*c).name.clone(),
                     Step::Hop(Hop::Link(l)) => model.link(*l).name.clone(),
                     Step::Hop(Hop::Role(r)) => model.role(*r).name.clone(),
                     Step::Local(p) => format!("local({})", model.network(*p).name),
                 };
+                // The members a role step needs besides the role (docs/edge-to-edge.md, P43).
+                let carriers = path.carriers.get(i).map_or(&[][..], Vec::as_slice);
+                if !carriers.is_empty() {
+                    let names: Vec<&str> = carriers
+                        .iter()
+                        .map(|&c| model.component(c).name.as_str())
+                        .collect();
+                    write!(via, "[{}]", names.join(", ")).unwrap();
+                }
                 write!(line, " -> {via} -> {}", model.network(*next).name).unwrap();
             }
             writeln!(out, "  {line}").unwrap();

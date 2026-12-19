@@ -190,7 +190,9 @@ pub fn find_paths(model: &Model, from: Endpoint, to: Endpoint) -> Found {
     let mut walker = Walker {
         model,
         target: NetworkId(0),
+        for_paths: true,
         found: Found::default(),
+        carried: Vec::new(),
         next: HashMap::new(),
         reaches: HashSet::new(),
         sinks: HashMap::new(),
@@ -227,7 +229,9 @@ pub fn arrivals(model: &Model, target: NetworkId) -> HashMap<NetworkId, HashSet<
     let mut walker = Walker {
         model,
         target,
+        for_paths: false,
         found: Found::default(),
+        carried: Vec::new(),
         next: HashMap::new(),
         reaches: HashSet::new(),
         sinks: HashMap::new(),
@@ -298,10 +302,72 @@ fn carriers(model: &Model, hop: Hop, edge: bool) -> Vec<Option<ComponentId>> {
     shown
 }
 
+/// For a packet that came over an edge link (`edge`), when `hop` is a role with a NAT member: the
+/// members that carry it, those that are not NATs, and how many of them a path needs, the role's
+/// quorum `k` (docs/edge-to-edge.md, P43). `None` when the hop reads as before: no edge link, not
+/// a role, no NAT member, or a role of copies or shards, which P43 leaves as it was.
+fn needed_carriers(model: &Model, hop: Hop, edge: bool) -> Option<(Vec<ComponentId>, usize)> {
+    let Hop::Role(r) = hop else { return None };
+    let role = model.role(r);
+    if !edge || role.replicas.is_some() || role.shards || role.majority {
+        return None;
+    }
+    let is_nat = |c: ComponentId| model.component(c).ty.as_deref() == Some("nat");
+    let members = model.flat_members(r);
+    if !members.iter().any(|&c| is_nat(c)) {
+        return None;
+    }
+    let carriers = members.into_iter().filter(|&c| !is_nat(c)).collect();
+    Some((carriers, model.quorum(r).k as usize))
+}
+
+/// The sets of `k` of `items`, in order: `[a, b], [a, c], [b, c]` for `k` = 2 of three. One empty
+/// set when `k` is 0, none when there are fewer than `k` items.
+struct Choose<'a> {
+    items: &'a [ComponentId],
+    picks: Option<Vec<usize>>,
+}
+
+impl<'a> Choose<'a> {
+    fn new(items: &'a [ComponentId], k: usize) -> Self {
+        Choose {
+            items,
+            picks: (k <= items.len()).then(|| (0..k).collect()),
+        }
+    }
+}
+
+impl Iterator for Choose<'_> {
+    type Item = Vec<ComponentId>;
+
+    fn next(&mut self) -> Option<Vec<ComponentId>> {
+        let picks = self.picks.as_mut()?;
+        let set = picks.iter().map(|&i| self.items[i]).collect();
+        let (n, k) = (self.items.len(), picks.len());
+        // The last pick that can still move right moves, and those after it follow it.
+        match (0..k).rev().find(|&i| picks[i] < n - k + i) {
+            Some(i) => {
+                picks[i] += 1;
+                let base = picks[i];
+                for (d, p) in picks[i + 1..].iter_mut().enumerate() {
+                    *p = base + d + 1;
+                }
+            }
+            None => self.picks = None,
+        }
+        Some(set)
+    }
+}
+
 struct Walker<'m> {
     model: &'m Model,
     target: NetworkId,
+    /// The walk finds paths, which need `k` carriers of a role after an edge link; compromise
+    /// asks only whether one gets the packet through (docs/edge-to-edge.md, P43).
+    for_paths: bool,
     found: Found,
+    /// The carriers each step of the path walked so far needs, beside its `steps`.
+    carried: Vec<Vec<ComponentId>>,
     /// Where a packet bound for `target` can go from each network, by whether it came over an
     /// edge link and whatever else it crossed before, and the NAT the move goes through, if any
     /// (docs/forwarding.md, G1).
@@ -375,8 +441,9 @@ impl Walker<'_> {
             Some(Choice::Route(route)) => {
                 for rh in &route.hops {
                     let carried = carriers(model, rh.hop, at.edge);
-                    if carried.is_empty() {
-                        // It came over an edge link, and the hop is a NAT.
+                    if carried.is_empty() || self.too_few_carriers(rh.hop, at.edge) {
+                        // It came over an edge link, and the hop is a NAT, or a role with fewer
+                        // carriers than a path needs.
                         self.stops.entry(at).or_default().push(at.network);
                         continue;
                     }
@@ -435,7 +502,14 @@ impl Walker<'_> {
         self.found.paths.push(Path {
             networks: networks.to_vec(),
             steps: steps.to_vec(),
+            carriers: self.carried.clone(),
         });
+    }
+
+    /// A path through `hop` needs more carriers than the role has (docs/edge-to-edge.md, P43).
+    /// Never for compromise, which one carrier lets through.
+    fn too_few_carriers(&self, hop: Hop, edge: bool) -> bool {
+        self.for_paths && needed_carriers(self.model, hop, edge).is_some_and(|(c, k)| c.len() < k)
     }
 
     fn walk(&mut self, networks: &mut Vec<NetworkId>, steps: &mut Vec<Step>) {
@@ -459,7 +533,9 @@ impl Walker<'_> {
                 }
                 networks.push(self.target);
                 steps.push(Step::Local(shared));
+                self.carried.push(Vec::new());
                 self.finish_path(networks, steps);
+                self.carried.pop();
                 steps.pop();
                 networks.pop();
             }
@@ -471,12 +547,18 @@ impl Walker<'_> {
                 let came_over_edge = steps.last().is_some_and(|s| edge_link(self.model, s));
                 let mut moved = false;
                 for rh in &route.hops {
-                    if carriers(self.model, rh.hop, came_over_edge).is_empty() {
-                        // A packet that came over an edge link is not sent through a NAT
-                        // (docs/edge-to-edge.md).
+                    if carriers(self.model, rh.hop, came_over_edge).is_empty()
+                        || self.too_few_carriers(rh.hop, came_over_edge)
+                    {
+                        // A packet that came over an edge link is not sent through a NAT, and a
+                        // role then needs `k` members that are not NATs (docs/edge-to-edge.md).
                         self.found.dead_ends.insert(at);
                         continue;
                     }
+                    // The sets of carriers a path through the hop may need: one empty set when
+                    // it needs none.
+                    let (pool, k) =
+                        needed_carriers(self.model, rh.hop, came_over_edge).unwrap_or_default();
                     let edge = edge_link(self.model, &Step::Hop(rh.hop));
                     for next in next_networks(self.model, rh.hop, at) {
                         if networks.contains(&next) {
@@ -494,7 +576,14 @@ impl Walker<'_> {
                         }
                         networks.push(next);
                         steps.push(Step::Hop(rh.hop));
-                        self.walk(networks, steps);
+                        for set in Choose::new(&pool, k) {
+                            if self.found.over_limit || self.found.over_budget {
+                                break;
+                            }
+                            self.carried.push(set);
+                            self.walk(networks, steps);
+                            self.carried.pop();
+                        }
                         steps.pop();
                         networks.pop();
                     }

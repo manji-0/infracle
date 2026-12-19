@@ -596,6 +596,9 @@ pub enum Step {
 pub struct Path {
     pub networks: Vec<NetworkId>,
     pub steps: Vec<Step>,
+    /// One entry per step: the members a role step needs up besides the role, its carriers
+    /// after an edge link (docs/edge-to-edge.md, P43). Empty for every other step.
+    pub carriers: Vec<Vec<ComponentId>>,
 }
 
 impl Path {
@@ -616,8 +619,8 @@ impl Path {
     }
 
     /// Everything the path needs to be up: its networks, the common ancestors of its local
-    /// steps, and its hops. The one list the circuit, the recovery time and the dependency
-    /// check read.
+    /// steps, its hops, and the carriers its role steps need. The one list the circuit, the
+    /// recovery time and the dependency check read.
     pub fn elements(&self) -> impl Iterator<Item = Node> + '_ {
         self.networks
             .iter()
@@ -625,6 +628,7 @@ impl Path {
             .chain(self.locals())
             .map(Node::Network)
             .chain(self.hops().map(Hop::node))
+            .chain(self.carriers.iter().flatten().map(|&c| Node::Component(c)))
     }
 }
 
