@@ -1,0 +1,23 @@
+// P45 check, written before the implementation and from docs/iam-import.md alone: the permission
+// sets and runsAs the import must write for ../aws-iam-escalation/state.json, under the Recommended
+// option of every Decision. The order of statements in a list and of declarations is not compared
+// (compare.py). The tag after a declaration names the Decisions its text depends on
+// (docs/iam-import.md, Decisions: D-table is "the action table", and so on).
+//
+// run.sh --selfcheck appends these lines to today's import, so they must stay valid .infra.
+
+const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs), assume(IamRoleDeployer)], deny: [delete(DbInstanceOrders), write(SqsQueueJobs).notFrom(VpcMain)], trusts: [], terraform: "aws_iam_role.app" } // D-table D-targets D-conditions
+const IamRoleDeployer: PermissionSet = { label: "aws_iam_role.deployer", allow: [read(LambdaFunctionWorker), write(LambdaFunctionWorker), pass(IamRoleAdmin).from(VpcMain)], trusts: [IamRoleApp, IamRoleWorker, IamUserCi], terraform: "aws_iam_role.deployer" } // D-table D-pass D-conditions
+// D-trust: deployer's trust names worker, and no policy of worker names deployer; worker may still
+// assume it, so the import writes assume(IamRoleDeployer) on worker.
+const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueJobs), delete(SqsQueueJobs), assume(IamRoleDeployer)], trusts: [], terraform: "aws_iam_role.worker" } // D-table D-managed D-trust
+const IamRoleAdmin: PermissionSet = { label: "aws_iam_role.admin", allow: [any("*")], trusts: [], terraform: "aws_iam_role.admin" } // D-managed D-targets
+const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", allow: [grant(IamRoleBatch)], deny: [delete(DbInstanceOrders)], trusts: [], terraform: "aws_iam_role.batch" } // D-table D-targets
+const IamRoleReports: PermissionSet = { label: "aws_iam_role.reports", allow: [read("*"), write("*"), delete("*"), assume("*")], trusts: [], terraform: "aws_iam_role.reports" } // D-table D-managed D-targets D-not
+const IamRoleInsights: PermissionSet = { label: "aws_iam_role.insights", allow: [any("*")], trusts: [], terraform: "aws_iam_role.insights" } // D-managed
+const IamRolePartner: PermissionSet = { label: "aws_iam_role.partner", allow: [write(SqsQueueJobs)], trusts: [IdentityAccount444455556666], terraform: "aws_iam_role.partner" } // D-principals D-conditions
+const IamUserCi: PermissionSet = { label: "aws_iam_user.ci", allow: [assume(IamRoleDeployer), read(SqsQueueJobs)], trusts: [], terraform: "aws_iam_user.ci" } // D-principals
+const IdentityAccount444455556666: PermissionSet = { label: "arn:aws:iam::444455556666:root", allow: [assume(IamRolePartner)], trusts: [] } // D-principals D-names
+
+override InstanceApp { runsAs: [IamRoleApp] }
+override LambdaFunctionWorker { runsAs: [IamRoleWorker] }

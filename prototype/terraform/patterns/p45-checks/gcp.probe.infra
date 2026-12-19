@@ -1,0 +1,12 @@
+extends "./gcp.generated.infra"
+// P45 check, written before the implementation: what a stolen credential of the
+// gcp-iam-escalation state reaches. Expected verdicts are in gcp.expected.
+
+cannot(ServiceAccountApp, "delete", SqlDatabaseInstanceOrders)
+cannot(ServiceAccountWorker, "hold", ServiceAccountApp)
+cannot(ServiceAccountWorker, "delete", SqlDatabaseInstanceOrders)
+cannot(ServiceAccountDeployer, "hold", ServiceAccountApp)
+cannot(ServiceAccountAdmin, "hold", ServiceAccountDeployer)
+cannot(ServiceAccountReports, "write", "*")
+cannot(IdentityOpsExample, "delete", SqlDatabaseInstanceOrders)
+cannot(InstanceApp, "delete", SqlDatabaseInstanceOrders)

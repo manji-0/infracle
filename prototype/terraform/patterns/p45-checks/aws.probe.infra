@@ -1,0 +1,22 @@
+extends "./aws.generated.infra"
+// P45 check, written before the implementation: what a stolen credential of the
+// aws-iam-escalation state reaches. Expected verdicts are in aws.expected, derived by hand from
+// docs/permissions.md (escalation) and docs/iam-import.md (the mapping).
+const Corp: Network = { label: "corp LAN" }
+
+cannot(IamRoleApp, "delete", DbInstanceOrders)
+cannot(IamRoleApp, "delete", DbInstanceOrders).from(Corp)
+cannot(IamRoleApp, "write", SqsQueueJobs)
+cannot(IamRoleApp, "write", SqsQueueJobs).from(Corp)
+cannot(IamRoleDeployer, "hold", IamRoleAdmin)
+cannot(IamRoleDeployer, "hold", IamRoleAdmin).from(Corp)
+cannot(IamRoleWorker, "hold", IamRoleAdmin)
+cannot(IamRoleBatch, "delete", DbInstanceOrders)
+cannot(IamRoleReports, "hold", IamRoleAdmin)
+cannot(IamRoleReports, "hold", IamRoleAdmin).from(Corp)
+cannot(IamRoleInsights, "hold", IamRoleAdmin).from(Corp)
+cannot(IdentityAccount444455556666, "write", SqsQueueJobs)
+cannot(IdentityAccount444455556666, "delete", DbInstanceOrders)
+cannot(IamUserCi, "delete", DbInstanceOrders)
+cannot(IamUserCi, "delete", DbInstanceOrders).from(Corp)
+cannot(InstanceApp, "hold", IamRoleWorker)
