@@ -103,6 +103,5 @@ The user took every recommended Decision (2026-12-20).
 
 ### Acceptance
 
-- `walks.py` gains a check of `cuts` for each flow through `mixed-role` after an edge link: the cut sets must name the proxy alone, and no longer only the role. Written before the implementation, and failing on today's binary.
-- The same oracle gains roles of two to four members, some NATs, with `needs` from 1 to 3, and computes the expected cut sets of each flow by brute force over the members' and links' states, independently of the binary's paths.
+- An oracle written before the implementation and independent of it: `prototype/forwarding/carriers.py BINARY [count] [seed]`. Each model sends traffic from on premises over a link (`vpn`, `directconnect` or untyped) to a subnet whose default route names a role of one to four members, each a NAT or a proxy, in a zone or the region, with `needs` from 1 to 3; a member or the role may require another component. It computes the flow's minimal cut sets up to size 3 by brute force over every set of events and compares them with `infracle cuts`; a flow with fewer carriers than `needs` must be `Unreachable`. With `P43_NO_RULE=1` it expects the reading from before P43, and agrees with that binary on 300 models each for seeds 1 to 3. With the rule, today's binary differs on 352 of 1,000 models (seed 7); in 205 of them the rule changes the cut sets, the rest are flows with too few carriers.
 - The all-model comparison of `paths`, `cuts`, `avail`, `verify` and `compromise` changes nothing.
