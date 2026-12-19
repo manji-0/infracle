@@ -2081,6 +2081,17 @@ fn after_an_edge_link_a_mixed_role_needs_as_many_carriers_as_its_quorum() {
         path_lines(&failover, "F"),
         ["OnPrem -> Dx -> PrivateA -> Egress[ProxyB] -> PublicA -> Igw -> Internet"]
     );
+    // A role that blocks writes without a standby needs one member more than `needs`.
+    let block = egress_role(
+        &[("ProxyB", "proxy"), ("ProxyC", "proxy")],
+        1,
+        ", mode: \"failover\", switchover: 60s, replication: \"sync\", withoutStandby: \"block\"",
+    )
+    .replacen("fulfils: [Egress]", "fulfils: [primary(Egress)]", 1);
+    assert_eq!(
+        path_lines(&block, "F"),
+        ["OnPrem -> Dx -> PrivateA -> Egress[ProxyB, ProxyC] -> PublicA -> Igw -> Internet"]
+    );
 }
 
 #[test]

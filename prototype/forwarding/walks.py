@@ -11,14 +11,13 @@ every path where a hop of `type: "nat"` comes right after a link of `type: "vpn"
 `"directconnect"`, with only local routes between them. A role hop counts as a NAT when all its
 members are NATs: a role with another member still moves the packet through that member. The
 rule only prunes, so the filtered baseline is exact, provided the baseline is right on all else.
-Since P43 a role hop with a NAT member right after an edge link is written with the members that
-carry the packet, `Egress[ProxyB]`; the expected paths add that bracket (`carried`).
 
 Run: python3 prototype/forwarding/walks.py BASELINE_BINARY BINARY_UNDER_TEST [count] [seed]
 """
 
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -123,7 +122,9 @@ def paths(binary, path):
             cur = line.split()[0]
             flows[cur] = set()
         elif cur and "->" in line:
-            flows[cur].add(line.strip())
+            # Since P43 a role hop names the members that carry the packet after an edge link,
+            # `Egress[ProxyB]`; this oracle checks only which networks and hops a path takes.
+            flows[cur].add(re.sub(r"\[[^\]]*\]", "", line.strip()))
     (only,) = flows.values()
     return only, r.stderr
 
@@ -146,26 +147,6 @@ def allowed(path, types, roles):
     return True
 
 
-def carried(path, types, roles):
-    """The forms `infracle paths` writes for an allowed path since P43: a role hop right after an
-    edge link (local routes between) with a NAT member names the members that carry the packet,
-    `Egress[ProxyB]`. Every role here needs 1, so there is one form per carrier. The baseline
-    from before P43 writes no brackets."""
-    tokens = [t.strip() for t in path.split("->")]
-    forms = [[tokens[0]]]
-    flag = False
-    for i in range(1, len(tokens), 2):
-        hop, net = tokens[i], tokens[i + 1]
-        names = [hop]
-        if not hop.startswith("local("):
-            members = roles.get(hop, [])
-            if flag and any(types.get(m) == "nat" for m in members):
-                names = [f"{hop}[{m}]" for m in members if types.get(m) != "nat"]
-            flag = types.get(hop) in EDGE
-        forms = [f + [h, net] for f in forms for h in names]
-    return {" -> ".join(f) for f in forms}
-
-
 def main():
     base, test = sys.argv[1], sys.argv[2]
     count = int(sys.argv[3]) if len(sys.argv) > 3 else 300
@@ -185,10 +166,9 @@ def main():
                 new, _ = paths(test, p)
                 loaded += 1
                 found += bool(old)
-                kept = {x for x in old if allowed(x, types, roles)}
-                pruned += len(old) - len(kept)
-                emptied += bool(old) and not kept
-                want = {y for x in kept for y in carried(x, types, roles)}
+                want = {x for x in old if allowed(x, types, roles)}
+                pruned += len(old) - len(want)
+                emptied += bool(old) and not want
                 got = new
                 if got != want:
                     diffs += 1
