@@ -295,8 +295,22 @@ const U: PermissionSet = {{ label: "u" }}"#
 #[test]
 fn a_grant_helps_only_a_set_the_attacker_holds_and_leaves_its_denies() {
     let sets = r#"const S: PermissionSet = { label: "s", allow: [grant(T)] }
-const T: PermissionSet = { label: "t", deny: [delete(Log)] }
+const T: PermissionSet = { label: "t", deny: [delete(Log), grant("*")] }
 const R: PermissionSet = { label: "r", allow: [grant(T), assume(T)] }"#;
+    // Granted, T may grant too, unless it denies it: then R is granted and nothing denies Log.
+    let open = sets.replace(r#"grant("*")] }"#, "] }");
+    assert_eq!(
+        run_check(&open, "", r#"cannot(R, "delete", Log)"#),
+        (
+            r#"cannot(R, "delete", Log): unmet"#.to_string(),
+            vec![
+                "R assumes T".to_string(),
+                "R grants T".to_string(),
+                "T grants R".to_string(),
+                "R deletes Log".to_string()
+            ]
+        )
+    );
     assert_eq!(
         run_check(sets, "", r#"cannot(S, "delete", Db)"#).0,
         r#"cannot(S, "delete", Db): met"#

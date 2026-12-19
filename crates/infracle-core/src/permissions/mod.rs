@@ -456,33 +456,44 @@ impl<'m> Build<'m> {
         let mut chain = Chain::default();
         let mut last = None;
         if check.deed == Deed::Hold {
-            // A set held from the start is the shortest answer: none for the subject itself.
-            let mut targets = self.target_sets(&check.target);
-            targets.sort_by_key(|t| !self.start[t.index()]);
-            if let Some(&t) = targets.iter().find(|t| self.f.value(self.h[k][t.index()])) {
-                self.explain_held(t.index(), &mut chain);
+            // The target held in the earliest round (none for the subject itself), then by name.
+            let targets = self.target_sets(&check.target);
+            let found = targets
+                .iter()
+                .filter_map(|&t| self.first(&self.h, t.index()).map(|k| (k, t.index())))
+                .min_by_key(|&(k, _)| k);
+            if let Some((_, t)) = found {
+                self.explain_held(t, &mut chain);
             }
         } else {
+            // The request done in the earliest round, then by deed, target and set name.
             let targets = self.target_components(&check.target);
-            'found: for &a in check.deed.actions() {
+            let mut found: Option<(usize, usize, Action, ComponentId)> = None;
+            for &a in check.deed.actions() {
                 for &c in &targets {
-                    for &s in &self.sets.clone() {
+                    for &s in &self.sets {
                         let obj = Object::Component(c);
-                        let p = self.perm(k, s, a, obj);
-                        if self.f.value(self.h[k][s]) && self.f.value(p) {
-                            let line = format!(
-                                "{} {} {}{}",
-                                m.permission_sets[s].name,
-                                a.verb(),
-                                m.component(c).name,
-                                self.from(s, a, obj)
-                            );
-                            self.explain_request(k, s, a, obj, &mut chain);
-                            last = Some(line);
-                            break 'found;
+                        let at =
+                            (0..=k).find(|&j| self.f.value(self.h[j][s]) && self.can(j, s, a, obj));
+                        if let Some(j) = at {
+                            if found.is_none_or(|(best, ..)| j < best) {
+                                found = Some((j, s, a, c));
+                            }
                         }
                     }
                 }
+            }
+            if let Some((j, s, a, c)) = found {
+                let obj = Object::Component(c);
+                let line = format!(
+                    "{} {} {}{}",
+                    m.permission_sets[s].name,
+                    a.verb(),
+                    m.component(c).name,
+                    self.from(s, a, obj)
+                );
+                self.explain_request(j, s, a, obj, &mut chain);
+                last = Some(line);
             }
         }
         let mut lines = Vec::new();
@@ -551,6 +562,15 @@ impl<'m> Build<'m> {
         }
     }
 
+    /// Whether `s` may do the request in round `k`, read from the model: no gate is built after
+    /// the solve, so every literal read here was part of it.
+    fn can(&self, k: usize, s: usize, a: Action, obj: Object) -> bool {
+        let Some(r) = self.requests.get(&(s, a, obj)) else {
+            return false;
+        };
+        (self.f.value(r.base) || self.f.value(self.g[k][s])) && !self.f.value(r.denied)
+    }
+
     fn first(&self, rows: &[Vec<Lit>], s: usize) -> Option<usize> {
         (0..rows.len()).find(|&k| self.f.value(rows[k][s]))
     }
@@ -585,23 +605,20 @@ impl<'m> Build<'m> {
                 continue;
             }
             let sname = &m.permission_sets[s].name;
-            let assume = self.perm(k, s, Action::Assume, ts);
-            let pass = self.perm(k, s, Action::Pass, ts);
-            let (a, obj, lines) = if self.trusted(t, s) && self.f.value(assume) {
+            let (a, obj, lines) = if self.trusted(t, s) && self.can(k, s, Action::Assume, ts) {
                 let line = format!(
                     "{sname} assumes {tname}{}",
                     self.from(s, Action::Assume, ts)
                 );
                 (Action::Assume, ts, vec![line])
-            } else if self.f.value(pass) {
+            } else if self.can(k, s, Action::Pass, ts) {
                 let line = format!("{sname} passes {tname}{}", self.from(s, Action::Pass, ts));
                 (Action::Pass, ts, vec![line])
             } else {
                 let mut found = None;
                 for c in self.compute_running(t) {
                     let obj = Object::Component(c);
-                    let w = self.perm(k, s, Action::Write, obj);
-                    if self.f.value(w) {
+                    if self.can(k, s, Action::Write, obj) {
                         let comp = m.component(c);
                         let names: BTreeSet<&str> = comp
                             .runs_as
@@ -645,8 +662,7 @@ impl<'m> Build<'m> {
         let k = k1 - 1;
         let ts = Object::Set(PermissionSetId(t as u32));
         for &s in &self.sets.clone() {
-            let p = self.perm(k, s, Action::Grant, ts);
-            if self.f.value(self.h[k][s]) && self.f.value(p) {
+            if self.f.value(self.h[k][s]) && self.can(k, s, Action::Grant, ts) {
                 let line = format!(
                     "{} grants {}{}",
                     self.m.permission_sets[s].name,
