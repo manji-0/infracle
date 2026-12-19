@@ -210,6 +210,8 @@ A role or service account gone from the state is `DriftMissing`. An IAM role, us
 
 ## Decisions
 
+The user took every recommended option, all twelve Decisions (2026-12-20).
+
 Each Decision has a tag (`D-…`). The expected files of the checks name, after each declaration, the Decisions its text depends on, so a different choice points at the lines it changes. [Checks](#checks) lists the verdicts each alternative flips.
 
 ### Decision D-table: the action table's scope and where it lives
