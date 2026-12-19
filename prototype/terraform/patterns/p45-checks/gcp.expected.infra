@@ -2,8 +2,8 @@
 // sets and runsAs the import must write for ../gcp-iam-escalation/state.json, under the Recommended
 // option of every Decision. Statement and declaration order are not compared (compare.py). The tag
 // after a declaration names the Decisions its text depends on (docs/iam-import.md, Decisions).
-// A GCP set writes no `trusts`: the grant on the service account is written on the caller, and
-// nothing else limits who may take it on.
+// A service account writes no `trusts`: the grant on the account is written on the caller, and
+// nothing else limits who may take it on. An outside identity writes `trusts: []`, as on AWS.
 //
 // run.sh --selfcheck appends these lines to today's import, so they must stay valid .infra.
 
@@ -11,14 +11,14 @@ const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", 
 // run.developer has run.services.update and .delete and no actAs (roles page, read 2026-12-20).
 const ServiceAccountDeployer: PermissionSet = { label: "google_service_account.deployer", allow: [write(CloudRunV2ServiceWorker), delete(CloudRunV2ServiceWorker), pass(ServiceAccountAdmin)], terraform: "google_service_account.deployer" } // D-table D-targets D-pass
 // compute.instanceAdmin (beta) has compute.instances.setMetadata and .delete.
-const ServiceAccountWorker: PermissionSet = { label: "google_service_account.worker", allow: [write(InstanceApp), delete(InstanceApp)], terraform: "google_service_account.worker" } // D-table D-targets
+const ServiceAccountWorker: PermissionSet = { label: "google_service_account.worker", allow: [write(InstanceApp), delete(InstanceApp)], terraform: "google_service_account.worker" } // D-table D-targets D-pass
 // cloudsql.admin has instances.export (read), instances.import and users.update (write), instances.delete.
 const ServiceAccountAdmin: PermissionSet = { label: "google_service_account.admin", allow: [read(SqlDatabaseInstanceOrders), write(SqlDatabaseInstanceOrders), delete(SqlDatabaseInstanceOrders)], terraform: "google_service_account.admin" } // D-table D-targets
 // logging.logWriter maps to nothing.
 const ServiceAccountReports: PermissionSet = { label: "google_service_account.reports", allow: [], terraform: "google_service_account.reports" } // D-table D-unmapped
 // A project grant of serviceAccountTokenCreator: every service account of the project, by name. Its
 // condition (a time of day) is not read.
-const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow: [assume(ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountReports, ServiceAccountWorker)] } // D-principals D-names D-targets D-conditions
+const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow: [assume(ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountReports, ServiceAccountWorker)], trusts: [] } // D-principals D-names D-targets D-conditions
 
 override InstanceApp { runsAs: [ServiceAccountApp] }
 override CloudRunV2ServiceWorker { runsAs: [ServiceAccountWorker] }
