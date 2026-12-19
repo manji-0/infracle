@@ -1814,3 +1814,23 @@ fn after_an_edge_link_a_mixed_role_does_not_show_the_nat() {
         "resistsCompromise(Saas, 0).from(OnPrem): unmet  sets: {}"
     );
 }
+
+/// Compromise asks only whether a packet gets through: after an edge link one carrier of a role
+/// of a NAT and a proxy lets it through, whatever `needs` says (docs/edge-to-edge.md, P43). The
+/// model has no flow, which would have too few carriers to have a path.
+#[test]
+fn after_an_edge_link_one_carrier_lets_an_attacker_through_whatever_the_role_needs() {
+    let text = EDGE
+        .replace("default: NatA, OnPrem", "default: Egress, OnPrem")
+        .replace(
+            "attaches: [PublicA] }",
+            "attaches: [PublicA], fulfils: [Egress] }",
+        )
+        + "const ProxyB: Component = { label: \"proxy\", type: \"proxy\", estimate: 99.9, in: R, attaches: [PublicA], fulfils: [Egress], compromisable: false }\n"
+        + "const Egress: Role = { label: \"egress\", needs: 2 }\n";
+    let (_dir, path) = fixture(&text);
+    assert_eq!(
+        verdict_of(&compromise(&path).stdout, "resistsCompromise(Saas, 0)"),
+        "resistsCompromise(Saas, 0).from(OnPrem): unmet  sets: {}"
+    );
+}

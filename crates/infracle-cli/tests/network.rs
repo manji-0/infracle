@@ -1978,6 +1978,156 @@ fn a_role_hop_after_an_edge_link_moves_only_through_members_that_are_not_nats() 
     assert_cut_at(&role("NatB", "nat"), "F", "PrivateA", "Internet");
     assert_eq!(
         path_lines(&role("ProxyB", "proxy"), "F"),
-        ["OnPrem -> Dx -> PrivateA -> Egress -> PublicA -> Igw -> Internet"]
+        ["OnPrem -> Dx -> PrivateA -> Egress[ProxyB] -> PublicA -> Igw -> Internet"]
     );
+}
+
+/// Repro 10 with the line typed and the region given a figure, its default route through role
+/// `Egress` of `needs`, which `NatA` and the given members fulfil (docs/edge-to-edge.md, P43).
+fn egress_role(members: &[(&str, &str)], needs: u32, role: &str) -> String {
+    let mut text = edge(EDGE_REPRO)
+        .replace(
+            "const R: Region = { label: \"r\" }",
+            "const R: Region = { label: \"r\", estimate: 99.99 }",
+        )
+        .replace("default: NatA, OnPrem", "default: Egress, OnPrem")
+        .replace(
+            "attaches: [PublicA] }",
+            "attaches: [PublicA], fulfils: [Egress] }",
+        );
+    for (name, ty) in members {
+        text += &format!(
+            "const {name}: Component = {{ label: \"{}\", type: \"{ty}\", estimate: 99.9, in: R, attaches: [PublicA], fulfils: [Egress] }}\n",
+            name.to_lowercase()
+        );
+    }
+    text + &format!("const Egress: Role = {{ label: \"egress\", needs: {needs}{role} }}\n")
+}
+
+#[test]
+fn after_an_edge_link_a_role_of_a_nat_and_a_proxy_needs_the_proxy() {
+    let text = egress_role(&[("ProxyB", "proxy")], 1, "");
+    assert_eq!(
+        path_lines(&text, "F"),
+        ["OnPrem -> Dx -> PrivateA -> Egress[ProxyB] -> PublicA -> Igw -> Internet"]
+    );
+    // The NAT up and the proxy down no longer reads as up: the proxy alone cuts the flow.
+    assert_eq!(
+        flow_cut_sets(&text, "F", Basis::Estimate),
+        ["Dx", "Igw", "Internet", "ProxyB", "R"]
+    );
+    // With the proxy up the role is up, so the flow reads as a route through the proxy itself.
+    let direct = text.replace("default: Egress, OnPrem", "default: ProxyB, OnPrem");
+    assert_eq!(
+        path_lines(&direct, "F"),
+        ["OnPrem -> Dx -> PrivateA -> ProxyB -> PublicA -> Igw -> Internet"]
+    );
+    assert_eq!(
+        flow_availability(&text, "F"),
+        flow_availability(&direct, "F")
+    );
+}
+
+#[test]
+fn after_an_edge_link_a_mixed_role_needs_as_many_carriers_as_its_quorum() {
+    let two = egress_role(&[("ProxyB", "proxy"), ("ProxyC", "proxy")], 2, "");
+    assert_eq!(
+        path_lines(&two, "F"),
+        ["OnPrem -> Dx -> PrivateA -> Egress[ProxyB, ProxyC] -> PublicA -> Igw -> Internet"]
+    );
+    assert_eq!(
+        flow_cut_sets(&two, "F", Basis::Estimate),
+        ["Dx", "Igw", "Internet", "ProxyB", "ProxyC", "R"]
+    );
+    // One path for each set of two carriers, in the order the members are declared.
+    let three = egress_role(
+        &[
+            ("ProxyB", "proxy"),
+            ("ProxyC", "proxy"),
+            ("ProxyD", "proxy"),
+        ],
+        2,
+        "",
+    );
+    assert_eq!(
+        path_lines(&three, "F"),
+        [
+            "OnPrem -> Dx -> PrivateA -> Egress[ProxyB, ProxyC] -> PublicA -> Igw -> Internet",
+            "OnPrem -> Dx -> PrivateA -> Egress[ProxyB, ProxyD] -> PublicA -> Igw -> Internet",
+            "OnPrem -> Dx -> PrivateA -> Egress[ProxyC, ProxyD] -> PublicA -> Igw -> Internet",
+        ]
+    );
+    assert_eq!(
+        flow_cut_sets(&three, "F", Basis::Estimate),
+        [
+            "Dx",
+            "Igw",
+            "Internet",
+            "R",
+            "ProxyB, ProxyC",
+            "ProxyB, ProxyD",
+            "ProxyC, ProxyD"
+        ]
+    );
+    // A role that switches follows the rule as written (Decision 3).
+    let failover = egress_role(&[("ProxyB", "proxy")], 1, ", mode: \"failover\"");
+    assert_eq!(
+        path_lines(&failover, "F"),
+        ["OnPrem -> Dx -> PrivateA -> Egress[ProxyB] -> PublicA -> Igw -> Internet"]
+    );
+}
+
+#[test]
+fn after_an_edge_link_a_mixed_role_with_fewer_carriers_than_it_needs_is_a_dead_end() {
+    let text = egress_role(&[("ProxyB", "proxy")], 2, "");
+    assert_cut_at(&text, "F", "PrivateA", "Internet");
+    let text = egress_role(
+        &[("ProxyB", "proxy"), ("ProxyC", "proxy"), ("NatD", "nat")],
+        3,
+        "",
+    );
+    assert_cut_at(&text, "F", "PrivateA", "Internet");
+}
+
+#[test]
+fn a_mixed_role_without_an_edge_link_or_a_role_without_a_nat_reads_as_before() {
+    let mixed = egress_role(&[("ProxyB", "proxy")], 1, "");
+    let path = ["OnPrem -> Dx -> PrivateA -> Egress -> PublicA -> Igw -> Internet"];
+    let cuts = ["Dx", "Igw", "Internet", "R", "NatA, ProxyB"];
+    // A line of no type, or of another type, is not an edge link.
+    for plain in [
+        mixed.replace("type: \"directconnect\", ", ""),
+        mixed.replace("\"directconnect\"", "\"attachment\""),
+    ] {
+        assert_eq!(path_lines(&plain, "F"), path);
+        assert_eq!(flow_cut_sets(&plain, "F", Basis::Estimate), cuts);
+    }
+    // A role with no NAT member: every member carries the packet.
+    let proxies = mixed.replace("type: \"nat\"", "type: \"proxy\"");
+    assert_eq!(path_lines(&proxies, "F"), path);
+    assert_eq!(flow_cut_sets(&proxies, "F", Basis::Estimate), cuts);
+    // A role of copies reads as before (Decision 4).
+    let replicas = egress_role(&[("ProxyB", "proxy")], 1, ", replicas: 2");
+    assert_eq!(path_lines(&replicas, "F"), path);
+}
+
+#[test]
+fn the_path_limit_counts_each_set_of_carriers() {
+    let proxies = |n: usize| -> Vec<(String, &str)> {
+        (1..=n).map(|i| (format!("Proxy{i}"), "proxy")).collect()
+    };
+    let text = |n: usize| {
+        let members = proxies(n);
+        let members: Vec<(&str, &str)> = members.iter().map(|(m, t)| (m.as_str(), *t)).collect();
+        egress_role(&members, 6, "")
+    };
+    // 12 carriers taken 6 at a time: 924 paths.
+    let at = text(12);
+    assert_eq!(errors(&at), []);
+    let (model, _) = model_of(&at);
+    assert_eq!(model.flows[0].paths.len(), 924);
+    // 13 taken 6 at a time: 1,716.
+    let over = errors(&text(13));
+    assert_eq!(over.len(), 1, "{over:?}");
+    assert_eq!(over[0].0, Code::PathLimit);
 }
