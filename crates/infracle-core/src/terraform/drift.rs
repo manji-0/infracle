@@ -1573,6 +1573,8 @@ mod tests {
                 "retention",
                 "backsUp",
                 "compromisable",
+                // The import reads no IAM (docs/permissions.md, Decision 6).
+                "runsAs",
                 "address",
             ],
             Kind::Role => &[
