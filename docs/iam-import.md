@@ -1,0 +1,391 @@
+# IAM in the Terraform import: permission sets from AWS and GCP (P45)
+
+<!-- derived-from ./permissions.md#decision-6-what-the-terraform-import-reads -->
+<!-- constrained-by ./permissions.md#language -->
+<!-- constrained-by ./compromise.md#reading-aws-permissions -->
+<!-- constrained-by ./compromise.md#reading-gcp-permissions -->
+<!-- constrained-by ./terraform.md#drift-check -->
+<!-- constrained-by ./terraform-flow.md#what-happens-on-regeneration -->
+
+Status: design. The Decisions below are recommendations; the user has not taken them yet. The checks in [`p45-checks`](../prototype/terraform/patterns/p45-checks/run.sh) were written before any implementation.
+
+## The problem
+
+P44 added permission sets to the language: `PermissionSet` with `allow` and `deny` lists over seven actions, `trusts`, `Component.runsAs`, and the check `cannot` ([permissions.md](./permissions.md)). The user took Decision 6 as "the Terraform import comes next, in its own stage". Today the import reads IAM for one question only, who may put a message into a channel ([reading AWS permissions](./compromise.md#reading-aws-permissions), [reading GCP permissions](./compromise.md#reading-gcp-permissions)), and writes no permission set. Every role, user and service account in a state shows up as a `// not modeled:` line or as a `senders` entry.
+
+Run on the two P45 patterns, today's import writes no `PermissionSet` and no `runsAs`. The probes then fail with `UnknownReference` on every set they name ([Checks](#checks)).
+
+P45 makes `infracle import terraform` write the permission sets of a state: AWS IAM roles and users, GCP service accounts and the people they grant to. It also writes which components run as them, and makes `drift` compare them. The language does not change. Everything below maps provider IAM onto what P44 already reads.
+
+## What the providers document
+
+These pages were read on 2026-12-20. A row marked *inference* is a reading this document makes and the page does not state.
+
+| Rule | Source and quote |
+|---|---|
+| Deny wins; nothing allowed by default | "By default, all requests are implicitly denied ... An explicit deny overrides an explicit allow." [evaluation logic, deny/allow](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_policy-eval-denyallow.html) |
+| Identity and resource policies, same account | "The resulting permissions are the union of the permissions of the two types." [evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html) |
+| A resource policy naming a role ARN | "Resource-based policies that grant permissions to an IAM role ARN are limited by an implicit deny in a permissions boundary or session policy." The page does not say an identity-policy allow is needed. [deny/allow](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_policy-eval-denyallow.html). *Inference:* a trust policy (a resource policy on the role) that names a role or user of the same account lets it assume the role with no `sts:AssumeRole` in its own policies |
+| Trust policies must name the principal | "IAM role trust policies and KMS key policies are exceptions to this logic, because they must explicitly allow access for principals." (same page) |
+| Cross-account needs both sides | "In cross account access, a principal needs an `Allow` in the identity policy **and** the resource-based policy." [cross-account resource access](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies-cross-account-resource-access.html) |
+| An account in a trust policy | "This delegates authority to the account. ... Using the account ARN in the `Principal` element does not limit permissions to only the root user of the account." [Principal](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html) |
+| Groups are not principals | "You cannot identify a user group as a principal in a policy ... because groups relate to permissions, not authentication" (same page) |
+| `"*"` in a trust policy | "This is especially true for IAM role trust policies, because they allow other principals to become a principal in your account." (same page) |
+| PassRole | "To pass a role (and its permissions) to an AWS service, a user must have permissions to *pass the role* to the service." "`PassRole` is not an API call. `PassRole` is a permission". The role needs "A *trust policy* for the role that allows the service to assume the role". [PassRole](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_passrole.html) |
+| Launch actions name PassRole | `lambda:CreateFunction` lists the dependent action `iam:PassRole` (`iam:PassedToService` = `lambda.amazonaws.com`) [Lambda actions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awslambda.html); so does `ec2:AssociateIamInstanceProfile` [EC2 actions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html). The `RunInstances` row was past what I could read |
+| NotAction | "all of the applicable actions or services that are not listed are allowed if you use the `Allow` effect ... unlisted actions or services are denied if you use the `Deny` effect" [NotAction](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_notaction.html) |
+| Permissions boundary | "it limits the user's permissions but does not provide permissions on its own"; "The effective permissions are the intersection of both policy types." [boundaries](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html) |
+| SCPs | "the resulting permissions are the intersection of the user's policies, service control policies (SCPs), and resource control policy (RCP)" [evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html) |
+| `aws:SourceVpc` | "This key is included in the request context only if the requester uses a VPC endpoint to make the request." [condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html) |
+| `aws:SourceIp` | "can only be used for public IP address ranges"; "included in the request context, except when the requester uses a VPC endpoint" (same page) |
+| Access levels | The Service Authorization Reference gives each action a level: `s3:GetObject` Read, `s3:PutObject` Write, `s3:DeleteObject` Write, `s3:DeleteBucket` Write, `s3:ListBucket` List, `s3:PutBucketPolicy` "Permissions management, Write" [S3](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazons3.html); `iam:PutRolePolicy`, `AttachRolePolicy`, `DeleteRolePolicy`, `DetachRolePolicy`, `UpdateAssumeRolePolicy`, `CreatePolicyVersion`, `PutUserPolicy`, `PutGroupPolicy` "Permissions management, Write", `iam:CreateAccessKey` and `iam:AddUserToGroup` Write [IAM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_identityandaccessmanagement.html); `lambda:UpdateFunctionCode` Write, `lambda:InvokeFunction` Write, `lambda:GetFunction` Read, `lambda:AddPermission` "Permissions management, Write" [Lambda](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awslambda.html); `ssm:SendCommand` Write, `ssm:StartSession` Write [SSM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssystemsmanager.html). **There is no "delete" level** (deleting an object or a bucket is Write), and a control-plane Read (`ec2:DescribeInstances` is List) is not a read of the data |
+| AWS managed policies | `AdministratorAccess` v1: `Allow` `*` on `*`. `PowerUserAccess` v12: `Allow` `NotAction` `iam:*`, `organizations:*`, `account:*` on `*`, plus a few named `iam:`/`account:`/`organizations:` actions [AdministratorAccess](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AdministratorAccess.html), [PowerUserAccess](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/PowerUserAccess.html) |
+| GCP: actAs | `roles/iam.serviceAccountUser` "lets a principal attach a service account to a resource" and "does *not* allow principals to create short-lived credentials" [service account permissions](https://docs.cloud.google.com/iam/docs/service-account-permissions) |
+| GCP: impersonation | `roles/iam.serviceAccountTokenCreator` "lets principals create short-lived credentials for a service account" (same page); "To impersonate a service account, you need the `iam.serviceAccounts.getAccessToken` permission." [impersonation](https://docs.cloud.google.com/iam/docs/service-account-impersonation) |
+| GCP: role contents | serviceAccountUser has `iam.serviceAccounts.actAs`; serviceAccountTokenCreator has `getAccessToken`, `getOpenIdToken`, `implicitDelegation`, `signBlob`, `signJwt`; serviceAccountAdmin has `iam.serviceAccounts.setIamPolicy`; workloadIdentityUser has `getAccessToken`, `getOpenIdToken`; `iam.serviceAccountKeys.create` only in serviceAccountKeyAdmin among those read [IAM roles](https://docs.cloud.google.com/iam/docs/roles-permissions/iam) (characters 200,000 to 300,000 of the page). run.developer has `run.services.update` and `run.services.delete`, run.admin has those and `run.services.setIamPolicy`, neither has `actAs` [Run roles](https://docs.cloud.google.com/iam/docs/roles-permissions/run). cloudsql.admin has `cloudsql.instances.delete`, `.export`, `.import`, `.update`, `.connect` and `cloudsql.users.create`, `.update`; cloudsql.editor has `.export`, `.connect`, `.update` and no delete [Cloud SQL roles](https://docs.cloud.google.com/iam/docs/roles-permissions/cloudsql). compute.instanceAdmin (beta) has `compute.instances.setMetadata`, `.delete`, `.setServiceAccount` [Compute roles](https://docs.cloud.google.com/iam/docs/roles-permissions/compute) |
+| GCP: inheritance | Role bindings grant roles "both on the resource that the allow policy is attached to and on all of that resource's descendants" [manage access to service accounts](https://docs.cloud.google.com/iam/docs/manage-access-service-accounts) |
+| GCP: basic roles | Owner adds to Editor "Managing roles and permissions for a project and all resources within the project" [roles overview](https://docs.cloud.google.com/iam/docs/roles-overview). The page does not say whether Editor has `actAs` or `setIamPolicy` |
+
+Not read, or not readable:
+
+- `docs.cloud.google.com` was reachable (`cloud.google.com` redirects there).
+- The pages that list every permission (IAM roles, 440,158 characters; Compute, 4.7 million) were read only in parts. `roles/compute.instanceAdmin.v1`, the contents of `roles/owner`, `roles/editor` and `roles/viewer`, and project-level `setIamPolicy` (`resourcemanager.projects.setIamPolicy`) are **not verified**. The table rows that rest on them are marked *inference*.
+- The `ec2:RunInstances` row of the EC2 page was past what I could read. That it needs `iam:PassRole` to set an instance profile is an *inference* from the PassRole page's EC2 example.
+- Whether updating a Cloud Run service also checks `iam.serviceAccounts.actAs` on its runtime account was not checked. See [Decision D-pass](#decision-d-pass-pass-and-takeover-preconditions).
+
+## Design
+
+### What becomes a permission set
+
+| State | Declaration | Its statements |
+|---|---|---|
+| `aws_iam_role` | `const IamRole<Name>: PermissionSet = { label: "<address>", allow, deny, trusts, terraform: "<address>" }` | The union of the role's policies, as S3b reads it: inline (`inline_policy`, `aws_iam_role_policy`) and attached (`managed_policy_arns`, `aws_iam_role_policy_attachment`; customer policies from `aws_iam_policy`, AWS managed policies from a table). Plus the `Allow`s of resource policies the state holds that name the role (`aws_sqs_queue_policy`, a queue's or topic's `policy`, `aws_sns_topic_policy`) |
+| `aws_iam_user` | `const IamUser<Name>: PermissionSet = { ..., trusts: [] }` | The user's own policies (`aws_iam_user_policy`, `aws_iam_user_policy_attachment`) and those of every group it is in (`aws_iam_user_group_membership`, `aws_iam_group_membership`; `aws_iam_group_policy`, `aws_iam_group_policy_attachment`). A user cannot be assumed, so `trusts: []` |
+| `aws_iam_group` | No declaration ([D-principals](#decision-d-principals-which-principals-become-sets)) | Folded into its members |
+| `google_service_account`, and any `serviceAccount:` of a project in the state that a component runs as or a grant names | `const ServiceAccount<Name>: PermissionSet = { label: "<address>", allow, terraform: "<address>" }` (an account with no resource: an identity, below). No `trusts`: GCP has no trust policy, and the grant on the account is written on the caller | The grants that name it as `member`, from project grants (`google_project_iam_member`, `_binding`, `_policy`) and resource grants on modeled resources (`google_service_account_iam_*` on a set; `google_pubsub_topic_iam_*`, `google_pubsub_subscription_iam_*`, `google_cloud_run_v2_service_iam_*`, `google_cloudfunctions2_function_iam_*`, `google_compute_instance_iam_*` on a component) |
+| An outside principal: another AWS account, an OIDC or SAML provider in a trust policy, `"*"` in a trust policy, a GCP `user:`, `group:`, `domain:` or another project's `serviceAccount:` | `const Identity<Name>: PermissionSet = { label: "<principal>", allow, trusts: [] }`, no `terraform` | AWS: `assume(T)` for each role `T` whose trust names it (its own account's policies are not in the state and are read as allowing). GCP: its grants, as for a service account |
+
+`runsAs` is written on the components the import already declares:
+
+| Component | `runsAs` |
+|---|---|
+| `aws_instance` | The role of the instance profile named by `iam_instance_profile` (`aws_iam_instance_profile.role`), as S3b finds it |
+| `aws_lambda_function` | The role whose ARN is `role` |
+| `google_compute_instance` | `service_account.email` |
+| `google_cloud_run_v2_service` | `template.service_account` (the state value, the Compute Engine default included, as S3c reads it) |
+| `google_cloudfunctions2_function` | `service_config.service_account_email` |
+
+Anything else that runs code as a role (ECS tasks, EKS pods through IRSA, CodeBuild, Glue) has no component today. It leaves a `// note:` on the role. The role is still written, and it can be the subject of a `cannot`.
+
+### Trust policies (AWS)
+
+Each `Allow` statement of `assume_role_policy` whose action covers `sts:AssumeRole` is read by its `Principal`:
+
+| Principal | Reading |
+|---|---|
+| `{"Service": ...}` | Adds nothing to `trusts`. It marks the role as one a service may run as, which [D-pass](#decision-d-pass-pass-and-takeover-preconditions) reads |
+| A role or user ARN of the same account, in the state | Added to `trusts`, **and** `assume(T)` is written on that principal's set ([D-trust](#decision-d-trust-a-same-account-trust-without-an-identity-allow)) |
+| The account itself (`arn:aws:iam::<own>:root` or the bare id) | `trusts` is left out: any set of the account whose policies allow `sts:AssumeRole` on the role may assume it (P44: "A trust policy that names the account root ... is written by leaving `trusts` out") |
+| Another account, or an ARN inside it | The identity `IdentityAccount<ID>` is added to `trusts` and gets `assume(T)` |
+| `{"Federated": <provider>}` | The identity `IdentityOidc<Name>` or `IdentitySaml<Name>` is added to `trusts` and gets `assume(T)` |
+| `"*"` or `{"AWS": "*"}` | `trusts` is left out, and the identity `IdentityAnyone` (`label: "*"`) gets `assume(T)` |
+| A same-account ARN not in the state | A `// note:`. It adds nothing |
+
+A trust policy with no statement that lets an AWS principal assume the role gives `trusts: []`. The account root wins over named principals: a trust that names both leaves `trusts` out, and still writes `assume(T)` on the named sets. Conditions in a trust policy (`sts:ExternalId`, `token.actions.githubusercontent.com:sub`) are not read. Each leaves a `// note:`, and the statement counts as if it had none.
+
+### Reading a statement
+
+The **targets** of P44 are declaration names. A pattern `"*"` matches every declaration of a kind, the hand-written ones of `intent.infra` included. A provider's `Resource` is an ARN pattern and `Action` a list of service actions. The two do not line up: `sqs:SendMessage` on `"*"` must give `write` on the queues, not on every component. So the import evaluates each statement against each declaration it writes:
+
+1. For each deed `d` (`read`, `write`, `delete`, `assume`, `pass`, `grant`) and each generated declaration `X` of the kind `d` applies to, the statement **covers** `(d, X)` when some row `(action a, deed d, kind of X)` of the [action table](#the-action-table) has `a` matched by `Action` (not matched by `NotAction`), and `X`'s ARN is matched by `Resource` (not matched by `NotResource`). The matcher is `terraform/iam.rs`'s, unchanged: actions without regard to case, ARNs with it. A GCP grant covers `(d, X)` when its role holds a permission whose row gives `d` on `X`'s kind, and `X` lies under the resource the grant is on (the project, or `X` itself).
+2. An **allow** writes `d(X, Y, ...)` for the covered declarations, in name order. It writes `d("*")` when the statement's `Resource` is `"*"` and its `Action` matches the rows of `d` for every kind: `"*"`, or a `NotAction` that leaves them all. It writes `any("*")` when that holds for all six deeds. This rule widens toward reachable: a hand-written component is covered only by a statement that names no service.
+3. A **deny** always writes names, never a pattern. A deny must not widen, because widening a deny hides damage. For the same reason, a deny whose reading is uncertain (an unread condition, an action matched only by a fallback) is dropped, with a `// note:`.
+4. Statements of one set with the same deed and the same conditions are merged into one statement with several targets.
+
+ARNs are those of the declarations' resources (`arn`), and a role's or user's own ARN. GCP has no ARNs. A grant's resource is the project, or the resource the `_iam_` resource names.
+
+### The action table
+
+The table maps provider actions to deeds, by the kind of the target. It lives in code as data: `terraform/iam_actions.rs` for AWS, next to the managed-policy table, and the GCP rows next to S3c's role table. Every row says whether it comes from a page quoted [above](#what-the-providers-document) or is an *inference*. The rows below are the ones the checks need, plus the ones the design rests on. The full table is part of the implementation and follows [D-table](#decision-d-table-the-action-tables-scope-and-where-it-lives).
+
+**AWS, on permission sets:**
+
+| Actions | Deed | Target | Source |
+|---|---|---|---|
+| `sts:AssumeRole` | `assume` | the role | Principal page, trust policies |
+| `iam:PassRole` | `pass` | the role | PassRole page |
+| `iam:PutRolePolicy`, `AttachRolePolicy`, `DeleteRolePolicy`, `DetachRolePolicy`, `PutRolePermissionsBoundary`, `DeleteRolePermissionsBoundary` | `grant` | the role | IAM actions page: "Permissions management" |
+| `iam:PutUserPolicy`, `AttachUserPolicy`, `DeleteUserPolicy`, `DetachUserPolicy` | `grant` | the user | same |
+| `iam:PutGroupPolicy`, `AttachGroupPolicy`, `DeleteGroupPolicy`, `DetachGroupPolicy` | `grant` | each user in the group | same |
+| `iam:CreatePolicyVersion`, `SetDefaultPolicyVersion` on a customer policy | `grant` | each set the policy is attached to | same |
+| `iam:UpdateAssumeRolePolicy` | `pass` (holds the role whatever its trust) | the role | *inference*, [D-indirect](#decision-d-indirect-actions-the-seven-do-not-name) |
+| `iam:CreateAccessKey`, `CreateLoginProfile`, `UpdateLoginProfile` | `pass` (a new credential of the user) | the user | *inference*, D-indirect |
+| `iam:AddUserToGroup` | `grant` | every user set | *inference*, D-indirect |
+
+**AWS, on components:**
+
+| Kind | `read` | `write` | `delete` | Source |
+|---|---|---|---|---|
+| queue (`aws_sqs_queue`) | `sqs:ReceiveMessage` | `sqs:SendMessage` | `sqs:DeleteMessage`, `sqs:PurgeQueue`, `sqs:DeleteQueue` | *inference* from the action names (SQS page not read) |
+| topic (`aws_sns_topic`) | `sns:Subscribe` | `sns:Publish` | `sns:DeleteTopic` | *inference* |
+| queue, topic | `sqs:SetQueueAttributes`, `sqs:AddPermission`, `sns:SetTopicAttributes`, `sns:AddPermission` give all three: rewriting the resource policy opens the channel to the caller | | | *inference*; the levels are "Permissions management" on the S3 and Lambda pages |
+| function (`aws_lambda_function`) | `lambda:GetFunction` (its code) | `lambda:UpdateFunctionCode`, `lambda:UpdateFunctionConfiguration` (takes the function over) | `lambda:DeleteFunction` | Lambda page (levels); takeover by P44's rule |
+| instance (`aws_instance`) | none | `ssm:SendCommand`, `ssm:StartSession`, `ec2-instance-connect:SendSSHPublicKey`, `ec2:ModifyInstanceAttribute` (user data) | `ec2:TerminateInstances` | SSM page (levels); the rest *inference* |
+| RDS, Aurora, ElastiCache | `rds-db:connect`, `rds:ModifyDBInstance`, `rds:ModifyDBCluster` (a new master password), `rds:CreateDBSnapshot`, `rds:StartExportTask`; `elasticache:Connect`, `elasticache:ModifyReplicationGroup` | the same, except snapshots and exports | `rds:DeleteDBInstance`, `rds:DeleteDBCluster`, `elasticache:DeleteReplicationGroup` | *inference* |
+
+Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions and `lambda:InvokeFunction` map to nothing. Invoking runs the function's own code, and a tag changes no data. Writing them as `write` on compute would make every `ec2:CreateTags` a takeover.
+
+**GCP permissions** (a role maps to the deeds of the permissions it holds; the role-to-permission rows come from Google's roles pages, as S3c built its Pub/Sub table):
+
+| Permission | Deed | Target |
+|---|---|---|
+| `iam.serviceAccounts.actAs` | `pass` | the account |
+| `iam.serviceAccounts.getAccessToken`, `getOpenIdToken`, `implicitDelegation`, `signBlob`, `signJwt`; `iam.serviceAccountKeys.create` | `assume` | the account |
+| `iam.serviceAccounts.setIamPolicy` | `assume` (the caller grants itself a token role) | the account (*inference*, D-indirect) |
+| `resourcemanager.projects.setIamPolicy` | `grant` | every set of the project (*inference*, not verified on a page) |
+| `pubsub.topics.publish` / `pubsub.subscriptions.consume` / `pubsub.topics.delete` | `write` / `read` / `delete` | the topic (subscriptions fold into it, as in S3c) |
+| `run.services.update` / `run.services.delete` | `write` (takeover) / `delete` | the Cloud Run service |
+| `cloudfunctions.functions.update`, `.sourceCodeSet` / `.delete` | `write` (takeover) / `delete` | the function |
+| `compute.instances.setMetadata`, `.setServiceAccount`; `compute.projects.setCommonInstanceMetadata` (every instance of the project) / `compute.instances.delete` | `write` (takeover: SSH keys and startup scripts are metadata, *inference*) / `delete` | the instance |
+| `cloudsql.instances.export` / `cloudsql.instances.import` / `cloudsql.users.create`, `.update` / `cloudsql.instances.delete` | `read` / `write` / `read` and `write` (a new database password) / `delete` | the Cloud SQL instance |
+| `cloudsql.instances.connect` | nothing: the database login decides, and the network check reads the connection | |
+
+### Conditions
+
+P44 conditions are the source network only (`.from`, `.notFrom`). Each condition key of a statement is read on its own:
+
+| Condition | Reading |
+|---|---|
+| `aws:SourceVpc` with `StringEquals` or `StringLike`, value the `id` of an `aws_vpc` in the state | `.from(Vpc<Name>)`. Several values: `.from(A, B)` |
+| The same with `StringNotEquals` or `StringNotLike` | `.notFrom(Vpc<Name>)`. This is the common guardrail "deny unless through our endpoint". AWS leaves the key out of the request when no endpoint is used, a negated operator is then true, and a request from `elsewhere` is "from none of them" in P44. The two agree |
+| `aws:SourceVpce`, value the `id` of an `aws_vpc_endpoint` in the state | As `aws:SourceVpc`, with the endpoint's VPC (*inference*: an endpoint is reached from its VPC; peered or TGW-attached VPCs are not added) |
+| `aws:SourceIp` with `IpAddress` / `NotIpAddress` | `.from(N)` / `.notFrom(N)` only when the generated model declares a network whose CIDR is exactly the value (an S2a external source `External<CIDR>`). Otherwise not read. The key holds a **public** address, so a request from a private subnet arrives with its NAT's address, and the model ties no VPC or subnet to it. A SourceIp condition never maps to a VPC |
+| A value naming nothing in the state, `...IfExists` operators, and every other key (`aws:PrincipalOrgID`, `aws:MultiFactorAuthPresent`, tags, time, `aws:ViaAWSService`, `iam:PassedToService`) | Not read, as in S3b: an `Allow` keeps its other conditions and loses this one; a `Deny` with it is dropped. One `// note:` per statement, naming the keys in lower case and name order |
+| GCP `condition` (CEL) | Not read, as in S3c: the grant counts, with a `// note:` naming the condition's `title` |
+
+`iam:PassedToService` limits which service the role is passed to, not which role. It is read as not limiting, with no note.
+
+### What is left as a `// note:`
+
+- A statement, or part of one, whose resource names nothing the import declares: an S3 bucket, a DynamoDB table, a KMS key, a secret ([D-targets](#decision-d-targets-arns-that-name-no-modeled-component)). One note per set and service, listing the ARNs or patterns.
+- An unread condition (above), an unread trust condition.
+- A managed policy not in the table ([D-managed](#decision-d-managed-managed-policies-not-in-the-table)), a custom GCP role not in the state.
+- A permissions boundary, a `NotResource` on a deny ([D-not](#decision-d-not-notaction-notresource-boundaries-scps)).
+- A role nothing in the state runs as or assumes (CI, a person): no note. The set is written and is the natural subject of `cannot`. S3b's note "no part of the state takes the role" stays, since it concerns `senders`.
+- A component kind that runs as a role but is not modeled (ECS task role, EKS IRSA).
+- A policy that is not JSON, as S3b reads it today.
+
+Note sentences follow the S3b and S3c style. Their text is fixed by the implementation, as S3b's were by its prototype.
+
+### Names and order
+
+Set names come from the address, as every generated name does (`aws_iam_role.admin` becomes `IamRoleAdmin`; `google_service_account.app` becomes `ServiceAccountApp`). Identities are `Identity` plus the S3c name rule: `user:ops@example.com` becomes `IdentityOpsExample`, `arn:aws:iam::444455556666:root` becomes `IdentityAccount444455556666`. The prefix keeps them apart from S3b's and S3c's external components (`Account<ID>`, `Principal<Name>`), which share the one namespace ([D-names](#decision-d-names-names-of-identities)). Sets are written after every other declaration: roles and users in state order, service accounts in state order, then identities in name order. `runsAs` goes after `fulfils` and before `terraform` in the component it belongs to.
+
+### Where P45 reuses S3b and S3c, and where it diverges
+
+- **The same policy union and matcher.** A role's policies are read by the code S3b uses for `senders` (`channels.rs`, `Iam::load`), and statements are matched by `iam.rs`. The two readings stay independent: P44 Decision 5 keeps `senders` as it is, and a set's `write` on a channel adds no sender.
+- **Conditions need their values.** `iam.rs` keeps only the lower-cased keys of a `Condition`. P45 needs the operator, the key and the values (`aws:SourceVpc = vpc-…`), so `Statement::condition` grows. S3b's reading of it (any condition means "not read") does not change.
+- **The managed-policy table holds whole documents.** S3b's table keeps only send-related statements of five policies. P45 needs every statement, and more policies. Growing the shared table changes S3b output too ([D-managed](#decision-d-managed-managed-policies-not-in-the-table)).
+- **Deny is read.** S3b reads identity-policy denies, and so does P45. A deny in a resource policy is still not read, as in S3b, with a note. It could only remove damage.
+- **More resources are read.** Users, groups and their policies, trust policies, `google_service_account_iam_*`, `google_project_iam_policy` and the resource-level grants above. Each leaves `// not modeled:` (users, groups) or becomes `folded` in the registry.
+- **The S3c role table grows** from two permissions (`pubsub.topics.publish`, `pubsub.subscriptions.consume`) to the GCP rows above, built the same way: for each permission, the roles Google lists as holding it.
+- **Outside principals become identities, not only components.** S3b's `Account<ID>` and S3c's `Principal<Name>` stay as they are, for the network question. P45 writes an `Identity…` set for the credential question. Joining them, `runsAs: [IdentityX]` on the external component, would let a later stage combine the two questions (P44 Decision 5). It is not written in P45.
+
+### `drift`
+
+`drift` compares, by `terraform` address (identities by `label`):
+
+- a set's `allow`, `deny` and `trusts`. Statements are compared as sets, a multi-target statement being one per target, names replaced by their declarations' `terraform` addresses, patterns as text;
+- a component's `runsAs`, as a set of addresses.
+
+A role or service account gone from the state is `DriftMissing`. An IAM role, user or service account no declaration names is `DriftUnmodeled`, since they become declared kinds. When the comparison runs is [D-existing](#decision-d-existing-existing-output-and-when-drift-compares). Each set gives at most one diagnostic, with its fields joined by `; ` as S3b does.
+
+| State change (AWS pattern) | Diagnostic |
+|---|---|
+| Delete `aws_iam_role_policy.deployer` | One `DriftMismatch` (`allow` of `IamRoleDeployer`) |
+| Remove `aws_iam_role.worker`'s ARN from deployer's trust policy | Two `DriftMismatch`: `trusts` of `IamRoleDeployer`, `allow` of `IamRoleWorker` |
+| Empty `aws_instance.app`'s `iam_instance_profile` | One `DriftMismatch` (`runsAs` of `InstanceApp`) |
+| Delete `aws_iam_role.insights` and its attachment | One `DriftMissing` |
+| Remove the `cannot` checks (under the recommended D-existing) | Only `DriftMissing` and `DriftUnmodeled` remain |
+
+## Decisions
+
+Each Decision has a tag (`D-…`). The expected files of the checks name, after each declaration, the Decisions its text depends on, so a different choice points at the lines it changes. [Checks](#checks) lists the verdicts each alternative flips.
+
+### Decision D-table: the action table's scope and where it lives
+
+**Recommended: explicit rows in code, per target kind, for the kinds the import declares** (queues, topics, functions, instances, RDS, Aurora, ElastiCache, Cloud SQL, Memorystore, Cloud Run, functions, Pub/Sub, permission sets), as data next to the managed-policy table (`terraform/iam_actions.rs`). Each row says whether a page states it or it is an inference. A new modeled kind adds its rows. The P44 vocabulary has no "control plane": a row maps to a deed only when the action reads, changes or destroys the data or the code, or changes who holds what.
+
+Alternatives:
+
+- **Derived from the Service Authorization Reference's access levels** (Read → `read`, Write → `write`, Permissions management → `grant`), generated for every action. Complete by construction, but the levels do not say what the deeds need: there is no delete level (`s3:DeleteObject` is Write), Read includes metadata (`lambda:GetFunction` aside, most Read actions read configuration), and Write on compute would make `ec2:StopInstances` or `ec2:CreateTags` a takeover.
+- **A table outside the binary** (a JSON file the user can extend). It is flexible, but the import's output would then depend on a file next to the state, and `import --check` in CI would need it too.
+
+### Decision D-unmapped: unknown actions and wildcards
+
+**Recommended: an action pattern is matched against the rows, so wildcards cover exactly the rows they match** (`sqs:*` covers every SQS row, `"*"` every row). The table also lists actions known to give nothing (`Describe*`, `List*`, `Get*Attributes`, tagging, `logs:*`). A literal action in neither list gives nothing and leaves a `// note:` when the statement's resource covers a declared component. A GCP predefined role that holds none of the table's permissions gives nothing, with no note, because Google publishes the roles per permission and the table lists them all (S3c's reading).
+
+Alternatives:
+
+- **An unknown action on a declared component reads as `write`** (and as `delete` when its name starts with `Delete`), toward reachable. Nothing is missed, but every unlisted action becomes damage, and on compute a takeover.
+- **An unknown action reads as `any`** on the components its resource covers. As above, wider.
+
+In the fixture, worker's `sqs:GetQueueAttributes`, reports' `logging.logWriter` and the logs statements of `AWSLambdaBasicExecutionRole` give nothing; deployer's `lambda:GetFunction` gives `read(LambdaFunctionWorker)` (the function's code). No verdict of the probes rests on this Decision.
+
+### Decision D-managed: managed policies not in the table
+
+**Recommended: a table of whole AWS managed policy documents for the common ones** (`AdministratorAccess`, `PowerUserAccess`, `ReadOnlyAccess`, `AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`, `AWSLambdaSQSQueueExecutionRole`, `AmazonSSMManagedInstanceCore`, `AmazonSQSFullAccess`, `AmazonSNSFullAccess`, `AmazonS3ReadOnlyAccess`, `AmazonS3FullAccess`, `AmazonEC2ContainerRegistryReadOnly`, `AmazonECSTaskExecutionRolePolicy`, `CloudWatchAgentServerPolicy`, each with its version and the date read). **A policy not in the table reads as `any("*")`**, with a note, as S3b reads it as "allows every send". This one table replaces S3b's.
+
+The fixture's `insights` role carries `CloudWatchLambdaInsightsExecutionRolePolicy` (also qsecure's `reporter`). Read as `any("*")`, its `cannot(IamRoleInsights, "hold", IamRoleAdmin).from(Corp)` is `unmet`. Read as nothing, it is `met`.
+
+Consequence for S3b: one table means S3b's senders change for a role whose managed policy becomes known. `AdministratorAccess` and `PowerUserAccess` still allow every send, so only notes change. A known `ReadOnlyAccess` stops being read as a sender. qsecure's `reporter` stays out of the table, or its senders change too.
+
+Alternatives:
+
+- **Not in the table reads as nothing**, with a note. It is quiet, but a role with an unknown admin-like policy then looks harmless: the opposite of the house rule.
+- **Two tables**, S3b's unchanged and P45's whole documents. Existing S3b output stays byte for byte, at the cost of two lists of the same policies that can disagree.
+- **`any("*")` minus `grant` and `pass`** for an unknown policy (most managed policies are service policies). Fewer false escalations, but the cut is a guess with no source.
+
+### Decision D-principals: which principals become sets
+
+**Recommended: roles, users (with their groups folded in), service accounts, and outside identities. No set for a group or for the account root.**
+
+- A group is not a principal (AWS: "You cannot identify a user group as a principal"). A stolen credential is a user's. Its policies are its members'.
+- The account root is not in a state, and its credential is outside what an import can see. A trust that names the account is written by leaving `trusts` out, as P44 says.
+- An outside identity (another account, an OIDC provider, a person) is the most common start of a real breach, so it is a set the user can name in `cannot`.
+
+Alternatives:
+
+- **Roles and service accounts only.** Smallest, and it matches P44 Decision 6's sketch. It drops `IamUserCi` and `IdentityOpsExample`, the long-lived credentials most likely stolen.
+- **Groups as sets too**, with users `runsAs`-like members. It needs a language change (a set holding sets), which P44 Decision 2 declined.
+- **The account root as a set with `any("*")`.** True, but it adds one set that reaches everything to every model.
+
+### Decision D-not: NotAction, NotResource, boundaries, SCPs
+
+**Recommended:**
+
+- **`NotAction`** is matched against the rows like `Action`: `PowerUserAccess` covers every row but `iam:*`, `organizations:*` and `account:*`, so it gives `read`, `write`, `delete` on everything and `assume("*")`, but no `pass` or `grant`.
+- **`NotResource`** expands to the generated declarations whose ARNs it does not match (step 1). On an allow, hand-written declarations are then not covered, with a note. On a deny it is dropped, with a note.
+- **Permissions boundaries** are not read. Each role with `permissions_boundary` leaves a note. A boundary only removes damage.
+- **SCPs and RCPs** are not read. They are normally not in a workload's state (`aws_organizations_policy` lives in the organization's).
+
+Alternatives:
+
+- **A boundary as `deny` statements**: the complement of what the boundary allows, expanded over the generated declarations. This is precise for generated targets. Two catches: under P44's Decision 4 as taken, a `grant` lifts it, which AWS does not (only `iam:DeleteRolePermissionsBoundary` does), and the boundary's own content must be known (a customer policy, or the managed table).
+- **`NotResource` on an allow as `d("*")`** plus a deny of the excluded names: shorter, but a deny would also bind the set's other allows on those names, which AWS does not.
+- **SCPs read when the state has `aws_organizations_policy` and its attachments**, as a deny on every set of the account. A state that holds both the organization and the workload is rare.
+
+### Decision D-targets: ARNs that name no modeled component
+
+**Recommended: such a statement, or the part of it, leaves a `// note:` and writes nothing.** The import declares no S3 bucket, DynamoDB table, KMS key or secret today. A note per set and service lists what it could reach (`aws_iam_role.app: s3:GetObject on arn:aws:s3:::orders-exports/* names nothing the import declares`). The fixture's `app` role has one such statement.
+
+Alternatives:
+
+- **A stand-in component per ARN** (`const S3OrdersExports: Component = { type: "external", ... }`). Damage on data stores the import does not model would then show in the set blocks. But it is a component with no placement and no figures, it changes `avail`'s view of the model, and the ARN may be a pattern (`orders-*`) that names several resources or none.
+- **Declare the data stores themselves** (S3, DynamoDB, KMS) as components. That is the real fix, and it belongs to T5 ([terraform.md](./terraform.md#t5-managed-data-stores)), not to IAM.
+- **Write the ARN as a pattern target** (`read("arn:aws:s3:::orders-exports/*")`). Patterns match declaration names, so this matches nothing and gives `UnmatchedPattern` on every generated model.
+
+Also part of this Decision: **`"*"` versus names** (step 2). The recommended rule writes `d("*")` only for a service-agnostic `Action` on `Resource: "*"`. The alternative, `d("*")` for any `Resource: "*"`, is shorter, but it turns `sqs:SendMessage` on `"*"` into `write` on every component, functions included, which P44 reads as a takeover.
+
+### Decision D-trust: a same-account trust without an identity allow
+
+**Recommended: a trust policy that names a role or user of the same account lets it assume the role on its own, so the import writes `assume(T)` on that set as well as `T`'s `trusts`.** The evaluation page says a resource policy naming a role ARN is limited only by a boundary or session policy, and a trust policy is a resource policy. That it needs no identity allow is an *inference* from those quotes. No page says it in one sentence.
+
+In the fixture, deployer's trust names `worker`, whose policies never mention deployer. Under the recommended reading, `cannot(IamRoleWorker, "hold", IamRoleAdmin)` is `unmet`.
+
+Alternative: **both sides are needed** (`assume` only when the caller's policy allows it, as P44 evaluates it). Then that check is `met`, and worker holds only itself. If AWS honours the trust alone, this alternative hides a real path. If AWS does not, the recommended reading adds a false one. The recommended reading errs toward reachable.
+
+### Decision D-pass: pass and takeover preconditions
+
+**Recommended:**
+
+- **`iam:PassRole` on `T` writes `pass(T)` when `T`'s trust names some service**, whatever launch actions the caller has. The launch actions are many (EC2, Lambda, ECS, Glue, SageMaker, CloudFormation, CodeBuild, …), and leaving one out would hide the path.
+- A role whose trust names no service cannot be passed to anything. `iam:PassRole` on it writes nothing, with a note.
+- **GCP: `run.services.update` and `cloudfunctions.functions.update` are `write` on the service, and P44 reads them as a takeover**, whether or not the caller also holds `actAs` on the runtime account.
+
+Alternatives:
+
+- **`pass(T)` only with a launch action** from a table, matching a service `T` trusts. More exact. In the fixture, deployer has no launch action, so every path through `pass(IamRoleAdmin)` disappears: five verdicts flip to `met` ([Checks](#checks)).
+- **`pass` also when `T` trusts no service.** Simpler, and wider.
+- **GCP: an update is a takeover only with `actAs` on the runtime account.** If Cloud Run checks it on deploy (not verified), this is the exact reading. In the fixture, `cannot(ServiceAccountDeployer, "hold", ServiceAccountApp)` becomes `met`.
+
+### Decision D-conditions: which conditions become `.from`
+
+**Recommended: the table in [Conditions](#conditions).** `aws:SourceVpc` and `aws:SourceVpce` map to the VPC. `aws:SourceIp` maps only to a network the model declares with that exact CIDR. Every other condition is not read: an allow loses it, a deny is dropped. GCP conditions are not read.
+
+In the fixture, deployer's `iam:PassRole` is limited to the VPC, and app's deny on `sqs:SendMessage` binds outside it. Every `.from(Corp)` verdict rests on these two.
+
+Alternatives:
+
+- **Conditions ignored** (S3b's reading, extended: an allow is unconditional, a deny binds). In the fixture, five `.from(Corp)` checks flip from `met` to `unmet`, among them `cannot(IamRoleApp, "write", SqsQueueJobs).from(Corp)`, whose guardrail is ignored.
+- **A conditional statement is dropped** (an allow with an unread condition gives nothing). This is the opposite of the house rule. In the fixture it removes the pass to admin and the partner's send: six verdicts flip from `unmet` to `met`.
+- **`aws:SourceIp` on a private CIDR mapped to the subnet with that CIDR.** It reads like what people mean, but AWS says the key holds public addresses, so it would be wrong.
+
+### Decision D-names: names of identities
+
+**Recommended: `Identity` + the S3c principal name** (`IdentityOpsExample`, `IdentityAccount444455556666`, `IdentityOidcTokenActionsGithubusercontent`, `IdentityAnyone`), and `IamRole…`, `IamUser…`, `ServiceAccount…` from the address. A service account with no resource (the Compute Engine default, another project's account) is an identity.
+
+Alternatives:
+
+- **`Principal…` for both the component and the set**, with a suffix on one of them (`PrincipalOpsExampleCreds`). Then the two declarations of one person sort together, but one of them gets an awkward name.
+- **One declaration for both**: the external component writes `runsAs` and the set is implicit. P44 has no implicit sets.
+
+### Decision D-indirect: actions the seven do not name
+
+Some escalations have no action of their own in P44: rewriting a trust policy, minting a user's access key, adding oneself to a group, granting oneself a token role on a service account.
+
+**Recommended: write each as the deed whose effect P44 already has:**
+
+- `iam:UpdateAssumeRolePolicy` on `T`, and `iam:CreateAccessKey`, `CreateLoginProfile`, `UpdateLoginProfile` on a user: `pass(T)`. P44's `pass` means "holds `T`, whatever its trust".
+- `iam:AddUserToGroup`: `grant` on every user set.
+- GCP `iam.serviceAccounts.setIamPolicy`: `assume`. GCP sets have no `trusts`, so `assume` holds them.
+
+Each leaves a note naming the provider action.
+
+Alternatives:
+
+- **New actions in the language** (`takeover`, `mint`). Exact names, but a language change, which P45 means to avoid.
+- **Not read**, with a note. It misses well-known escalations (`iam:CreateAccessKey` on an admin user).
+
+### Decision D-existing: existing output and when `drift` compares
+
+Eight states the repository pins carry IAM resources: `qsecure`, `pgsecure`, `gsecure` and `cfsecure` (`prototype/terraform/`), the patterns `aws-serverless`, `aws-eks` and `gcp-cloudrun-sql`, and `prototype/distributed/loki-aws`. So do the joined expected outputs (`pgq.expected.infra`) and the tests that pin them (`terraform_qsecure.rs`, `terraform_pgsecure.rs`, …). Once the import writes sets, `compromise` on those models prints a set block per set and appends the permissions clause to `bounds:`.
+
+**Recommended: the import always writes permission sets when the state has IAM**, and every pinned output is updated in the same change, each diff reviewed. **`drift` compares the permission fields only when the model has a `cannot`**, as S2a and S3b compare only with `resistsCompromise`. `DriftMissing` and `DriftUnmodeled` hold always.
+
+Alternatives:
+
+- **A flag, `import terraform --permissions`.** Existing output stays byte for byte, but a CI that forgets the flag never sees an escalation, and `import --check` would need the same flag.
+- **Write sets only when the state has a trust or a user** (something beyond S3b's reading). Arbitrary: an instance role with `iam:PassRole` matters as much.
+- **`drift` always compares** the permission fields. Simpler, but a model that never asks a permission question fails CI on a policy edit.
+
+## Checks
+
+Written before the implementation and independent of it, from this document alone, in [`prototype/terraform/patterns/p45-checks/`](../prototype/terraform/patterns/p45-checks/run.sh):
+
+- **Two patterns.** [`aws-iam-escalation`](../prototype/terraform/patterns/aws-iam-escalation/main.tf) has eight roles, a user in a group, an instance, a Lambda function, an RDS instance and a queue. It exercises a chain through assume, takeover and a conditional pass, a self-grant that lifts a deny, `PowerUserAccess` (`NotAction`), an unknown managed policy, another account with an external id, a `SourceVpc` allow and guardrail, a `SourceIp` allow, a bucket the import does not model, and a trust that names a role with no identity allow. [`gcp-iam-escalation`](../prototype/terraform/patterns/gcp-iam-escalation/main.tf) has five service accounts, an instance, Cloud Run, Cloud SQL and a topic, with a token-creator chain, `serviceAccountUser`, project-level `run.developer`, `compute.instanceAdmin` and `cloudsql.admin`, and a person with a conditional project grant.
+- **States.** `mockstate.py` (providers aws 6.x and google 7.x under `terraform test` mocks), then each pattern's `fixstate.py`. It writes the ARN forms AWS documents (`role/<name>`, `function:<name>`, `db:<id>`, ids of the form `vpc-…`), and the service-account email, name and member the provider documents, replacing every reference, inside policy documents too.
+- **Expected sets.** `aws.expected.infra` and `gcp.expected.infra` give the `PermissionSet` declarations and the `runsAs` overrides under the Recommended options, each tagged with its Decisions. `compare.py` compares them with the import's output, ignoring order.
+- **Expected answers.** `aws.probe.infra` (16 `cannot`) and `gcp.probe.infra` (8) extend the generated file. `aws.expected` and `gcp.expected` give the `holds:` line of each set block of `compromise` and every verdict, derived by hand from [permissions.md](./permissions.md#escalation).
+- **`run.sh`** imports with the binary under test, compares the sets, runs both probes, and diffs against the expected files. Exit 1 on a difference.
+- **`run.sh --selfcheck`** does not test the import. It appends the expected sets to today's import and runs the probes on that, so the P44 solver checks the hand-derived answers. On `1cc2b52` both diffs are empty.
+- **Today** (`1cc2b52`), `run.sh` exits 1: every set is missing, `runsAs` is empty on the four components, and both probes stop at `UnknownReference` on each set they name.
+
+Verdicts that flip under an alternative, measured with `--selfcheck` and the expected declaration changed as the alternative would write it:
+
+| Alternative | Verdicts that change |
+|---|---|
+| D-trust: both sides needed | `cannot(IamRoleWorker, "hold", IamRoleAdmin)` unmet → met |
+| D-managed: unknown reads as nothing | `cannot(IamRoleInsights, "hold", IamRoleAdmin) from Corp` unmet → met |
+| D-conditions: ignored | `from Corp` checks of `IamRoleApp` (delete, write), `IamRoleDeployer`, `IamRoleReports`, `IamUserCi`: met → unmet |
+| D-conditions: conditional statements dropped | `IamRoleApp` delete, `IamRoleDeployer`, `IamRoleWorker`, `IamRoleReports` hold, `IdentityAccount444455556666` write, `IamUserCi` delete: unmet → met |
+| D-pass: launch action needed | as the row above, without the partner's write |
+| D-pass (GCP): update needs `actAs` | `cannot(ServiceAccountDeployer, "hold", ServiceAccountApp)` unmet → met |
+| D-conditions (GCP): conditional grant dropped | `cannot(IdentityOpsExample, "delete", SqlDatabaseInstanceOrders)` unmet → met |
+| Project-level grants not read (GCP) | every `unmet` of `gcp.probe.infra` → met |
+
+To be added with the implementation, as for S3b: the drift table above as tests; `import --check` and `drift` clean on both generated files; every other state imports byte for byte except the eight states of [D-existing](#decision-d-existing-existing-output-and-when-drift-compares), whose diffs are reviewed one by one.
+
+## Implemented
+
+<!-- derived-from #design -->
