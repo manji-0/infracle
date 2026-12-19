@@ -286,6 +286,7 @@ LedgerA  app (1a) → 台帳 (社内)
 
 - Each flow gets a `name  label` line, followed by one line per path. Flows are in declaration order.
 - One path line joins the networks it passes through with hops (components or links). A segment reached by a local route is written `local(P)`. `P` is the common ancestor network that the local route passes through.
+- After a link of `type: "vpn"` or `"directconnect"`, a role hop with a NAT member needs `k` of its members that are not NATs, `k` the role's quorum. The path line names them in brackets after the role, in declaration order, as in `OnPrem -> Dx -> PrivateA -> Egress[ProxyB, ProxyC] -> PublicA`, and the flow has one path line per set of `k` such members ([edge-to-edge.md](./edge-to-edge.md#a-role-of-a-nat-and-other-members-p43)). Any other hop is written by its name alone.
 - Paths are ordered by the pair of start and end networks, then by the hop order of the route tables.
 - If there is no flow, the output is `no flows`. The exit code is 0.
 

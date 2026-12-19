@@ -4,7 +4,7 @@
 <!-- constrained-by ./network.md#how-routes-are-chosen -->
 <!-- constrained-by ./compromise.md#connection-conditions -->
 
-Status: implemented (P42). The user took the recommended answer to every Decision (2026-12-17).
+Status: implemented (P42). The user took the recommended answer to every Decision (2026-12-17). The role of a NAT and other members that P42 left open is implemented in [P43](#a-role-of-a-nat-and-other-members-p43).
 
 ## The problem
 
@@ -62,7 +62,7 @@ In the repro, the flow becomes `Unreachable` with `PrivateA` as the dead end, an
 - **The dead end.** A network where a NAT hop is cut is a dead end, even when another hop of the same route moves the packet on. Only a flow with no path names it.
 - **The repro writes no type.** `10-edge-to-edge.infra` writes `Dx` with no `type`, so the rule does not apply to the file as it is, and its path is still found. The tests add `type: "directconnect"` to it, and then the flow is `Unreachable` at `PrivateA`. The file and the `.out` files of `network/cases` are audit records, which no script under `network/` writes, and they stay as they are.
 - **A local route ends the path.** A local route goes straight to the destination, so no hop follows one. That it keeps the flag cannot be observed: a mutant that clears the flag there passes every test and the oracle. The test that comes closest delivers by a local route after the line (`OnPrem -> Dx -> PrivateA -> local(Vpc) -> PublicA`).
-- **A role of a NAT and another member.** After an edge link the path still names the role, and `avail` and `cuts` read the role's up condition. With the NAT member up and the other down, the role reads as up though no member carries the packet. This is optimistic and left open: a path would need to name the members that carry it.
+- **A role of a NAT and another member.** After an edge link the path still named the role, and `avail` and `cuts` read the role's up condition. With the NAT member up and the other down, the role read as up though no member carries the packet. P43 closes this: such a path also names the members that carry it ([A role of a NAT and other members](#a-role-of-a-nat-and-other-members-p43)).
 - **Checks.** `walks.py` reports `flow diffs 0` on 1,000 models (seed 7: 3,377 flows with a path before, 67 left with none) and on 300 models each for seeds 1 to 5. The all-model comparison of `paths`, `cuts`, `avail`, `verify` and `compromise` over `samples/` and `prototype/`, file by file and directory by directory, changed nothing: no model there has a typed edge link followed by a NAT. `p41-checks/run.sh` prints the same as before.
 
 ## A role of a NAT and other members (P43)
@@ -105,3 +105,18 @@ The user took every recommended Decision (2026-12-20).
 
 - An oracle written before the implementation and independent of it: `prototype/forwarding/carriers.py BINARY [count] [seed]`. Each model sends traffic from on premises over a link (`vpn`, `directconnect` or untyped) to a subnet whose default route names a role of one to four members, each a NAT or a proxy, in a zone or the region, with `needs` from 1 to 3; a member or the role may require another component. It computes the flow's minimal cut sets up to size 3 by brute force over every set of events and compares them with `infracle cuts`; a flow with fewer carriers than `needs` must be `Unreachable`. With `P43_NO_RULE=1` it expects the reading from before P43, and agrees with that binary on 300 models each for seeds 1 to 3. With the rule, today's binary differs on 352 of 1,000 models (seed 7); in 205 of them the rule changes the cut sets, the rest are flows with too few carriers.
 - The all-model comparison of `paths`, `cuts`, `avail`, `verify` and `compromise` changes nothing.
+
+### Implemented
+
+<!-- derived-from #rule-1 -->
+
+`network.rs` follows the [Rule](#rule-1), `model.rs` holds the carriers on the path, and `render.rs` writes them. The language tests are in `tests/network.rs` and `tests/compromise.rs`. Where the design left a point open, or the implementation reads it differently, it is listed here.
+
+- **The path holds the carriers.** `Path` has a list of carriers per step, empty except on a role step that needs some. `Path::elements` adds them as components after the hops. The circuit, the recovery time, the dependency check and `tests/cross_check.rs` read only `elements`, so they follow without change. The only other readers of a path's steps are `paths` and the architecture diagram, which draws the role and drops repeated arrows.
+- **The written form.** `paths` writes the set in brackets after the role, members in declaration order and separated by `, `: `Egress[ProxyB, ProxyC]`. The flow has one path line per set, the sets in the order of the members (`[B, C]`, `[B, D]`, `[C, D]`). A step with no carriers is written as before, so no output of any model changed.
+- **Paths only.** `Walker` knows whether it finds paths or answers `compromise`. For paths, `Walker::aim`'s moves and dead ends cut a role hop with fewer carriers than `k`, so `reaches` and the dead ends stay exact. For `compromise` (`arrivals`) only P42's test applies: any carrier lets the packet through.
+- **`k`** is `Model::quorum(r).k`: `needs`, or `needs + 1` for a role with `withoutStandby: "block"`.
+- **Roles left as they were (Decision 4).** A role with `replicas`, `mode: "shards"` or `quorum: "majority"` (which only a shards role takes) reads as before. `mode: "consensus"` is not in the design's list and is not left out: its `k` is `needs`, which `check` makes a majority, so the Rule reads it as written. No model has a consensus role on a route.
+- **Switching roles (Decision 3).** A failover role follows the Rule: with the NAT as its primary, the path reads the role and the proxy up, so the flow reads as carried while the NAT still serves. This is optimistic and left open: the role's gate would have to say which member serves.
+- **The path limit** counts each set: 12 carriers taken 6 at a time give 924 paths, 13 give 1,716 and a `PathLimit` error. The sets are made one at a time, and the walk stops at the limit.
+- **Checks.** `carriers.py` reports `diffs 0` on 1,000 models (seed 7: the rule changes the cut sets in 205, and 326 flows have too few carriers) and on 300 models each for seeds 1 to 5. `walks.py` now expects the bracket where its `mixed-role` hop follows an edge link (`carried`; the filter is unchanged): `flow diffs 0` on 1,000 models (seed 7: 3,377 flows with a path and 67 left with none, as in P42) and on 300 each for seeds 1 to 5, against a baseline built from before P42. `oracle.py` (no roles) reports `diffs 0` on 1,000 models (seed 7) and on 300 each for seeds 1 and 3. On seed 2 it reports one `compromise` diff, which the binary from before P43 reports too. The all-model comparison of `paths`, `cuts`, `avail`, `verify` and `compromise` over the 1,047 files and 427 directories under `samples/` and `prototype/` (7,370 runs) changed nothing. Mutants that fail a test or the oracle: `k` = 1 (three tests, `carriers.py` 212 diffs); carriers left out of `elements` (two tests, 205 diffs); the dead end applied to `compromise` (the compromise test); the rule applied without an edge link (one test, 256 diffs); a role of copies expanded (one test).
