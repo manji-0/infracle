@@ -99,7 +99,7 @@ The attacker starts by **holding** the subject: a permission set, or every set i
 
 - **assume:** if `s` permits `assume` on `T`, and `T` has no `trusts` or `T`'s `trusts` contains `s`, the attacker holds `T`. Both sides must agree, as with an IAM role's trust policy and the caller's identity policy. A trust policy that names the account root (and so leaves the decision to the caller's policy) is written by leaving `trusts` out.
 - **pass:** if `s` permits `pass` on `T`, the attacker holds `T`.
-- **grant:** if `s` permits `grant` on `T`, `T` is **granted**: from then on `T`'s allow has one more statement, `any("*")` with no condition. `T`'s own `deny` still applies (attaching a policy removes no statement; [Decision 4](#decision-4-which-escalations)). Granting a set the attacker does not hold changes nothing until it holds it.
+- **grant:** if `s` permits `grant` on `T`, `T` is **granted**: from then on `T` permits every request, whatever its `deny` says. Whoever may attach a policy may detach one too (`iam:DeleteRolePolicy`, `iam:DetachRolePolicy`), so a deny on the set no longer holds ([Decision 4](#decision-4-which-escalations), as the user took it). Granting a set the attacker does not hold changes nothing until it holds it.
 - **write on compute:** if `s` permits `write` on a component that can be taken over (the rule of [component roles](./compromise.md#component-roles): `type` `"vm"`, `"container"` or `"function"`, or `compromisable: true`), the attacker runs its own code there and holds every set in that component's `runsAs` (`lambda:UpdateFunctionCode`, `ssm:SendCommand`).
 
 Rounds repeat until nothing changes. **Damage** is then every (action, component) with action `read`, `write` or `delete` that some held set permits, and every held set.
@@ -176,6 +176,8 @@ Each round depends only on the round before, so no cycle of escalations can supp
 
 ## Decisions
 
+The user took the recommended option for Decisions 1, 2, 3 and 5, and the alternatives for 4 (a grant lifts the granted set's denies) and 6 (the Terraform import comes next, in its own stage) (2026-12-20).
+
 ### Decision 1: the solver and how it is linked
 
 No SMT solver is installed on this machine (no `z3`, `cvc5` or `yices`, and no `cmake`). Measured on 2026-12-20:
@@ -212,6 +214,8 @@ Alternatives:
 - **Rank variables** (a least-fixpoint encoding with an order on sets) instead of rounds: one copy of the variables, but an arithmetic or order encoding P44 does not otherwise need.
 
 ### Decision 4: which escalations
+
+**Taken: `grant` also removes the set's denies (the first alternative below).** The rest of the recommendation stands.
 
 **Recommended: `assume` (both the caller's allow and the target's `trusts`), `pass` (no trust read), `grant` (adds an unconditional `any("*")`; the granted set's own `deny` stays), and `write` on compute (holds the compute's `runsAs`).**
 
@@ -265,11 +269,12 @@ No model writes `PermissionSet`, `runsAs` or `cannot` (checked over the 1,050 `.
 
 <!-- derived-from #acceptance -->
 
-The six Decisions are implemented as recommended; none is confirmed by the user yet. The code is `crates/infracle-core/src/permissions/` (`formula.rs`: the solver interface, batsat behind it, Tseitin gates with constants folded, the SMT-LIB text; `mod.rs`: the formula of each subject, the set blocks, the verdicts and chains, `UnmatchedPattern`), `resolve/permissions.rs` (statements and `cannot`), and the wiring in `render.rs` and the CLI.
+The Decisions are implemented as the user took them ([Decisions](#decisions)). The first implementation kept a granted set's denies, as recommended; the change to lifting them touched only `perm` and the chain's reading of it. The code is `crates/infracle-core/src/permissions/` (`formula.rs`: the solver interface, batsat behind it, Tseitin gates with constants folded, the SMT-LIB text; `mod.rs`: the formula of each subject, the set blocks, the verdicts and chains, `UnmatchedPattern`), `resolve/permissions.rs` (statements and `cannot`), and the wiring in `render.rs` and the CLI.
 
 What the implementation fixed that this document left open:
 
-- **Granting goes on.** A granted set gets `any("*")`, which covers `grant` too, so it may grant any set its own deny does not exclude. The oracle had this from the rules above; the first language test did not, and now checks both cases.
+- **Granting goes on.** A granted set permits everything, `grant` and `pass` included, so it may grant and pass any set. Once a held set is granted, every set the model declares is within reach.
+- **A deny binds until the set is granted.** A set held but never granted keeps its denies; a set granted loses them, even for requests its own allow covers. The rule changes the answer of few random models (3 to 4 of each 1,000 in the oracle), since a granted set can usually reach another set without that deny; `a_grant_helps_only_a_set_the_attacker_holds_and_lifts_its_denies` and the guardrails sample check it directly.
 - **The rounds stop early.** Each round is a function of the one before, so the unrolling stops at the first round equal to the one before it, never past `2n`.
 - **Which chain is printed.** The last step is the request done in the earliest round, then by deed, target name and set name; a `"hold"` takes the set held earliest, then by name. Each held set is explained by the first round it is held in, from a set held in the round before, in name order, trying `assume`, then `pass`, then a `write` on compute in name order; a request only a grant allows is explained by the earliest grant. Steps print in the round they happen, then by text, with a takeover's `S writes C` and `C runs as ...` kept together. A component subject's first line names only the sets of its `runsAs` that the chain uses. Every value a chain reads comes from the solved model; no gate is built after the solve.
 - **The `bounds:` clause** is appended by `compromise` when the model has a permission set or a `cannot`.
@@ -284,4 +289,6 @@ Checked:
 - All 1,050 existing models through `avail`, `cuts`, `paths`, `verify` and `compromise` against `b3e0dbd`: 20 differences, all one message, the unknown-field list of `Component` that now names `runsAs` (4 files, 5 commands each); with `runsAs, ` removed, all 5,250 runs equal the old binary byte for byte, stdout, stderr and exit code. No existing model hits the unknown-check message, which now names `cannot`.
 - Build: a clean release build takes 10.58 s against 10.36 s for `b3e0dbd` on the same machine; batsat brings one dependency (`bit-vec`); the binary grows from 7.79 MB to 8.04 MB.
 
-Left open: the Terraform import reads no IAM policy (Decision 6); `compromise` does not combine a stolen credential with network takeovers; the conditions are the source network only.
+- After the change to Decision 4: the oracle (with the mutant `grant-keeps-deny` added) gives `diffs 0` on seeds 7, 8 and 9, 1,000 models each; the binary that keeps the denies differs on 3 of 1,000 (seed 7) and fails two language tests.
+
+Left open: the Terraform import reads no IAM policy (Decision 6, the next stage); `compromise` does not combine a stolen credential with network takeovers; the conditions are the source network only.
