@@ -342,9 +342,11 @@ impl<'m> Build<'m> {
             return l;
         }
         let r = self.request(s, a, obj);
+        // A granted set may do anything, and its own denies no longer hold: whoever may attach
+        // a policy may detach one too (docs/permissions.md, Decision 4).
         let granted = self.g[k][s];
-        let allowed = self.f.or(vec![r.base, granted]);
-        let l = self.f.and(vec![allowed, -r.denied]);
+        let own = self.f.and(vec![r.base, -r.denied]);
+        let l = self.f.or(vec![own, granted]);
         self.perms.insert(key, l);
         l
     }
@@ -568,7 +570,7 @@ impl<'m> Build<'m> {
         let Some(r) = self.requests.get(&(s, a, obj)) else {
             return false;
         };
-        (self.f.value(r.base) || self.f.value(self.g[k][s])) && !self.f.value(r.denied)
+        (self.f.value(r.base) && !self.f.value(r.denied)) || self.f.value(self.g[k][s])
     }
 
     fn first(&self, rows: &[Vec<Lit>], s: usize) -> Option<usize> {
@@ -580,7 +582,8 @@ impl<'m> Build<'m> {
     fn explain_request(&mut self, k: usize, s: usize, a: Action, obj: Object, chain: &mut Chain) {
         self.explain_held(s, chain);
         let r = self.request(s, a, obj);
-        if !self.f.value(r.base) && self.f.value(self.g[k][s]) {
+        let own = self.f.value(r.base) && !self.f.value(r.denied);
+        if !own && self.f.value(self.g[k][s]) {
             self.explain_granted(s, chain);
         }
     }
