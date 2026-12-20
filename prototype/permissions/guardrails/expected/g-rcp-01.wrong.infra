@@ -10,3 +10,9 @@ const AwsAccount999999999999: Account = { label: "999999999999 (management)", pa
 const AwsAccount111111111111: Account = { label: "111111111111", partOf: AwsOuProd } // GI3
 const AwsAccount222222222222: Account = { label: "222222222222", partOf: AwsOuDev } // GI3
 const RcpPerimeter111111111111: Guardrail = { label: "aws_organizations_policy.perimeter on 111111111111", deny: [read(SqsQueueJobs), write(SqsQueueJobs), delete(SqsQueueJobs)], bounds: [IdentityAnyone], over: [AwsAccount111111111111], managedFrom: [AwsAccount999999999999, AwsAccount111111111111, AwsAccount222222222222], terraform: "aws_organizations_policy_attachment.p" } // GI6 GI7
+// So the queue's "*" grant is not copied onto the sets of the organization the RCP leaves out.
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // wrong
+const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.app" } // wrong
+const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.worker" } // wrong
+const IamRoleCreated111111111111: PermissionSet = { label: "a role created in 111111111111", allow: [], trusts: [IamRoleAdmin], account: AwsAccount111111111111, createdBy: [IamRoleAdmin] } // wrong
+const IamUserCreated111111111111: PermissionSet = { label: "a user created in 111111111111", allow: [], trusts: [], account: AwsAccount111111111111, createdBy: [IamRoleAdmin] } // wrong

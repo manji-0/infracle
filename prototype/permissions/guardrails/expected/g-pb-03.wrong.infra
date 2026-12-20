@@ -4,3 +4,5 @@
 // changes: cannot(IamRoleAtk, "delete", DbInstanceOrders) to met
 // Wrong: the boundary is written but its removal is not.
 const BoundaryAtk: Guardrail = { label: "the permissions boundary of aws_iam_role.atk", deny: [], allow: [read(InstanceApp), write(InstanceApp), delete(InstanceApp), revoke(BoundaryAtk)], bounds: [IamRoleAtk], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // GI8
+// The rejected option writes no revoke for iam:DeleteRolePermissionsBoundary, so atk holds its delete alone.
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [delete(DbInstanceOrders)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // wrong
