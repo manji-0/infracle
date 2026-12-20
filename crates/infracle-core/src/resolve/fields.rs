@@ -236,6 +236,20 @@ impl Resolver {
         word
     }
 
+    /// The `terraform` address of a `Guardrail`, which may repeat one another declaration writes:
+    /// an SCP's guardrails carry its attachment's address, one per account, and a permissions
+    /// boundary's the role's or the user's (docs/guardrail-import.md, Decision 15). `drift` tells
+    /// them apart by their labels. It does not take the address from any other declaration.
+    pub(super) fn terraform_shared(&mut self, c: &Fields) -> Option<TerraformRef> {
+        let address = self.word(c, "terraform", None)?;
+        let span = c.get("terraform")?.value.span;
+        Some(TerraformRef {
+            address,
+            span,
+            types: Vec::new(),
+        })
+    }
+
     /// The `terraform` address of a declaration. An address one declaration already wrote is an
     /// error, and the second declaration has none: `drift` reads each address once. The error
     /// goes on whichever of the two a later file of an `extends` chain wrote, since that file is

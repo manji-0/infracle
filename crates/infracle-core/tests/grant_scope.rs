@@ -213,3 +213,27 @@ const Scp: Guardrail = { label: "scp", deny: [delete(Db)], bounds: [Me], managed
     let unmatched = infracle_core::permissions::unmatched(&model);
     assert!(unmatched.is_empty(), "{unmatched:?}");
 }
+
+#[test]
+fn guardrails_may_share_a_terraform_address_and_other_declarations_may_not() {
+    // An SCP's guardrails carry its attachment's address, one per account; a boundary's guardrail
+    // its role's (docs/guardrail-import.md, Decision 15).
+    let body = r#"const Me: PermissionSet = { label: "me", allow: [delete(Db)], account: Prod, terraform: "aws_iam_role.me" }
+const BoundaryMe: Guardrail = { label: "the permissions boundary of aws_iam_role.me", allow: [read(Db)], bounds: [Me], account: Prod, terraform: "aws_iam_role.me" }
+const ScpProd: Guardrail = { label: "scp on prod", deny: [delete(Db)], bounds: [Prod], terraform: "aws_organizations_policy_attachment.g" }
+const ScpDev: Guardrail = { label: "scp on dev", deny: [delete(Db)], bounds: [Dev], terraform: "aws_organizations_policy_attachment.g" }"#;
+    assert_eq!(verdicts(body, &[r#"cannot(Me, "delete", Db)"#]), [true]);
+    let (model, _) = load(vec![("m.infra".to_string(), format!("{BASE}{body}\n"))]);
+    assert!(model.guardrails.iter().all(|g| g.terraform.is_some()));
+    // Two sets still may not.
+    let twice = format!(
+        "{BASE}{}\n",
+        r#"const A: PermissionSet = { label: "a", allow: [], terraform: "aws_iam_role.me" }
+const B: PermissionSet = { label: "b", allow: [], terraform: "aws_iam_role.me" }"#
+    );
+    let (_, diags) = load(vec![("m.infra".to_string(), twice)]);
+    assert!(
+        diags.iter().any(|d| d.code.to_string() == "InvalidClause"),
+        "{diags:?}"
+    );
+}

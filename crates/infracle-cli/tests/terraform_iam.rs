@@ -892,7 +892,9 @@ fn not_action_leaves_rows_out_and_not_resource_names_the_rest() {
 }
 
 #[test]
-fn a_permissions_boundary_is_not_read_and_leaves_a_note() {
+fn a_permissions_boundary_whose_document_is_not_read_leaves_a_note() {
+    // The document is neither in the state nor in the table of managed policies: no guardrail,
+    // and a note (docs/guardrail-import.md, Decision 8; Pinned outputs).
     let mut state = state_at(AWS);
     values(&mut state, "aws_iam_role.batch")["permissions_boundary"] =
         json!("arn:aws:iam::111111111111:policy/boundary");
@@ -901,8 +903,249 @@ fn a_permissions_boundary_is_not_read_and_leaves_a_note() {
         set_of(&out, "IamRoleBatch").allow,
         set_text(&["grant(IamRoleBatch)", "revoke(IamRolePolicyBatch)"])
     );
+    assert!(guardrails(&out).is_empty(), "{out}");
     assert!(
-        has_note(&out, "aws_iam_role.batch: the permissions boundary"),
+        has_note(
+            &out,
+            "aws_iam_role.batch: the permissions boundary arn:aws:iam::111111111111:policy/boundary \
+             is not in the state or in the table of managed policies; no ceiling is written for it"
+        ),
+        "{out}"
+    );
+}
+
+/// The `Guardrail` declarations of a generated file, by name: each field's text.
+fn guardrails(out: &str) -> BTreeMap<String, BTreeMap<String, String>> {
+    out.lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("const ")?;
+            let (name, _) = rest.split_once(": Guardrail = ")?;
+            Some((name.to_string(), fields(line)))
+        })
+        .collect()
+}
+
+const BOUNDARY: &str = "arn:aws:iam::111111111111:policy/boundary";
+
+/// The state with `aws_iam_policy.boundary` holding `statements`, the boundary of `set`.
+fn with_boundary(state: &mut Value, set: &str, statements: Value) {
+    add_resource(
+        state,
+        "aws_iam_policy.boundary",
+        json!({"arn": BOUNDARY, "id": BOUNDARY, "name": "boundary", "policy": doc(statements)}),
+    );
+    values(state, set)["permissions_boundary"] = json!(BOUNDARY);
+}
+
+#[test]
+fn a_permissions_boundary_is_a_guardrail_with_its_ceiling_and_its_denies() {
+    let mut state = state_at(AWS);
+    with_boundary(
+        &mut state,
+        "aws_iam_role.batch",
+        json!([allow("sqs:*", "*"), deny("rds:DeleteDBInstance", "*")]),
+    );
+    let out = import_of(&state);
+    let g = &guardrails(&out)["BoundaryBatch"];
+    assert_eq!(
+        g["label"],
+        r#""the permissions boundary of aws_iam_role.batch""#
+    );
+    assert_eq!(
+        statements(&g["allow"]),
+        set_text(&[
+            "read(SqsQueueJobs)",
+            "write(SqsQueueJobs)",
+            "delete(SqsQueueJobs)"
+        ])
+    );
+    assert_eq!(
+        statements(&g["deny"]),
+        set_text(&["delete(DbInstanceOrders)"])
+    );
+    assert_eq!(g["bounds"], "[IamRoleBatch]");
+    assert_eq!(g["account"], "AwsAccount111111111111");
+    assert_eq!(g["terraform"], r#""aws_iam_role.batch""#);
+    assert!(!has_note(&out, "permissions boundary"), "{out}");
+    // An Allow of everything is no ceiling.
+    let mut state = state_at(AWS);
+    with_boundary(&mut state, "aws_iam_role.batch", json!([allow("*", "*")]));
+    let out = import_of(&state);
+    assert!(
+        !guardrails(&out)["BoundaryBatch"].contains_key("allow"),
+        "{out}"
+    );
+}
+
+#[test]
+fn removing_a_boundary_revokes_its_guardrail_and_a_deny_must_cover_both_ways() {
+    let mut state = state_at(AWS);
+    with_boundary(
+        &mut state,
+        "aws_iam_role.batch",
+        json!([allow("sqs:*", "*")]),
+    );
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow("iam:DeleteRolePermissionsBoundary", BATCH)]),
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        set_of(&out, "IamRoleBatch").allow,
+        set_text(&["revoke(BoundaryBatch)"])
+    );
+    // Replacing it (PutRolePermissionsBoundary) lifts it too: a Deny of deleting it alone does not
+    // deny the revoke (Decision 16).
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow("*", "*"),
+            deny("iam:DeleteRolePermissionsBoundary", BATCH)
+        ]),
+    );
+    let out = import_of(&state);
+    assert!(!set_of(&out, "IamRoleBatch")
+        .deny
+        .contains("revoke(BoundaryBatch)"));
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow("*", "*"),
+            deny(
+                json!([
+                    "iam:DeleteRolePermissionsBoundary",
+                    "iam:PutRolePermissionsBoundary"
+                ]),
+                BATCH
+            )
+        ]),
+    );
+    let out = import_of(&state);
+    // A new version of the boundary document lifts it as well.
+    assert!(!set_of(&out, "IamRoleBatch")
+        .deny
+        .contains("revoke(BoundaryBatch)"));
+    assert!(has_note(&out, "iam:CreatePolicyVersion"), "{out}");
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow("*", "*"),
+            deny(
+                json!([
+                    "iam:DeleteRolePermissionsBoundary",
+                    "iam:PutRolePermissionsBoundary"
+                ]),
+                BATCH
+            ),
+            deny(
+                json!(["iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion"]),
+                BOUNDARY
+            )
+        ]),
+    );
+    let out = import_of(&state);
+    assert!(set_of(&out, "IamRoleBatch")
+        .deny
+        .contains("revoke(BoundaryBatch)"));
+}
+
+#[test]
+fn a_users_ceiling_holds_what_a_same_account_resource_or_trust_policy_gives_its_arn() {
+    // ci's boundary allows only Lambda; the queue's policy names ci's ARN, and deployer's trust
+    // names it too: both pass the boundary (Decision 9).
+    let mut state = state_at(AWS);
+    with_boundary(
+        &mut state,
+        "aws_iam_user.ci",
+        json!([allow("lambda:*", "*")]),
+    );
+    add_resource(
+        &mut state,
+        "aws_sqs_queue_policy.jobs",
+        json!({"id": "jobs", "queue_url": "https://sqs.ap-northeast-1.amazonaws.com/111111111111/jobs",
+               "policy": doc(json!([{"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::111111111111:user/ci"},
+                                     "Action": "sqs:SendMessage", "Resource": JOBS}]))}),
+    );
+    let out = import_of(&state);
+    let g = &guardrails(&out)["BoundaryCi"];
+    let ceiling = statements(&g["allow"]);
+    assert!(ceiling.contains("write(SqsQueueJobs)"), "{ceiling:?}");
+    assert!(ceiling.contains("assume(IamRoleDeployer)"), "{ceiling:?}");
+    assert!(
+        ceiling.contains("write(LambdaFunctionWorker)"),
+        "{ceiling:?}"
+    );
+    // A role's resource-policy grant does not pass its boundary.
+    let mut state = state_at(AWS);
+    with_boundary(
+        &mut state,
+        "aws_iam_role.batch",
+        json!([allow("lambda:*", "*")]),
+    );
+    add_resource(
+        &mut state,
+        "aws_sqs_queue_policy.jobs",
+        json!({"id": "jobs", "queue_url": "https://sqs.ap-northeast-1.amazonaws.com/111111111111/jobs",
+               "policy": doc(json!([{"Effect": "Allow", "Principal": {"AWS": BATCH},
+                                     "Action": "sqs:SendMessage", "Resource": JOBS}]))}),
+    );
+    let out = import_of(&state);
+    let ceiling = statements(&guardrails(&out)["BoundaryBatch"]["allow"]);
+    assert!(!ceiling.contains("write(SqsQueueJobs)"), "{ceiling:?}");
+}
+
+#[test]
+fn a_boundary_forced_at_creation_makes_a_created_set_of_its_own() {
+    let tmp = "arn:aws:iam::111111111111:role/tmp-*";
+    let create = |operator: &str| {
+        let mut state = state_at(AWS);
+        add_resource(
+            &mut state,
+            "aws_iam_policy.boundary",
+            json!({"arn": BOUNDARY, "id": BOUNDARY, "name": "boundary",
+                   "policy": doc(json!([allow("sqs:*", "*")]))}),
+        );
+        role_policy(
+            &mut state,
+            "batch",
+            json!([with(
+                allow(json!(["iam:CreateRole", "iam:AttachRolePolicy"]), tmp),
+                "Condition",
+                json!({operator: {"iam:PermissionsBoundary": BOUNDARY}})
+            )]),
+        );
+        import_of(&state)
+    };
+    let out = create("StringEquals");
+    let created = "IamRoleCreated111111111111Boundary";
+    assert!(
+        set_of(&out, "IamRoleBatch")
+            .allow
+            .contains(&format!("grant({created})")),
+        "{out}"
+    );
+    assert_eq!(
+        set_of(&out, created).label,
+        "a role created in 111111111111 with the boundary boundary"
+    );
+    let g = &guardrails(&out)["BoundaryCreated111111111111Boundary"];
+    assert_eq!(g["bounds"], format!("[{created}]"));
+    assert_eq!(g["terraform"], r#""aws_iam_policy.boundary""#);
+    // StringLike is not read: the created role is the unbounded one, with the note.
+    let out = create("StringLike");
+    assert!(guardrails(&out).is_empty(), "{out}");
+    assert!(set_of(&out, "IamRoleBatch")
+        .allow
+        .contains("grant(IamRoleCreated111111111111)"));
+    assert!(
+        has_note(
+            &out,
+            "the condition on iam:PermissionsBoundary of iam:CreateRole is not read"
+        ),
         "{out}"
     );
 }

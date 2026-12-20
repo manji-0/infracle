@@ -665,7 +665,7 @@ impl Resolver {
                     over: None,
                     account: None,
                     managed_from: Vec::new(),
-                    terraform: self.terraform(c, &name),
+                    terraform: self.terraform_shared(c),
                 };
                 self.model.guardrails.push(guardrail);
                 Node::Guardrail(GuardrailId(self.model.guardrails.len() as u32 - 1))

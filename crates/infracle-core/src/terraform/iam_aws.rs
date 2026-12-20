@@ -9,7 +9,7 @@ use super::channels::{
 };
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
-use super::iam_sets::{identity_base, Doc, Draft, Item, Outside};
+use super::iam_sets::{identity_base, Doc, Draft, GuardDraft, Item, Outside};
 use super::messaging::Notes;
 use super::skeleton::{Condition, Deed, Grantee, Identity};
 use super::state::{Address, Resource};
@@ -73,6 +73,16 @@ fn dbuser_template(r: &Resource, arn: &str) -> Option<(String, bool)> {
         ),
         id.is_some(),
     ))
+}
+
+/// Whose requests a statement is read for: a permission set, or every principal of an account
+/// (an SCP's, an RCP's guardrail, docs/guardrail-import.md).
+#[derive(Clone, Copy, Debug)]
+enum Who<'a> {
+    Set(&'a Address),
+    // Read for by the organization's guardrails, in the next stage.
+    #[allow(dead_code)]
+    Account(&'a str),
 }
 
 /// Statements read together: the `Deny` statements of one document under one set of conditions
@@ -211,9 +221,48 @@ struct Created<'a> {
     role: bool,
     account: String,
     creators: Vec<(&'a Address, Vec<Match>)>,
+    /// The boundary its creators' `iam:PermissionsBoundary` condition forces on it, by the
+    /// document's ARN, and the guardrail made from it (docs/guardrail-import.md, Decision 10).
+    boundary: Option<(String, Identity)>,
+}
+
+/// The permissions boundary of a role or a user of the state whose document the import reads
+/// (docs/guardrail-import.md, Decision 8).
+struct Bound<'a> {
+    set: &'a Address,
+    role: bool,
+    set_arn: Option<&'a str>,
+    /// The document's ARN, its owner as notes name it, its statements.
+    doc: String,
+    owner: String,
+    statements: Vec<Statement>,
+    guard: Identity,
+}
+
+impl<'a> Who<'a> {
+    fn set(self) -> Option<&'a Address> {
+        match self {
+            Who::Set(s) => Some(s),
+            Who::Account(_) => None,
+        }
+    }
 }
 
 impl Created<'_> {
+    /// The names `who` may create it with: a set's own `Create…` resources, or for an account
+    /// every creator's when the set is created in it. `None`: `who` does not create it.
+    fn made_by(&self, who: Who<'_>) -> Option<Vec<Match>> {
+        match who {
+            Who::Set(set) => self
+                .creators
+                .iter()
+                .find(|(a, _)| *a == set)
+                .map(|(_, m)| m.clone()),
+            Who::Account(a) => (self.account == a && !self.creators.is_empty())
+                .then(|| self.creators.iter().flat_map(|(_, m)| m.clone()).collect()),
+        }
+    }
+
     /// The ARNs a created principal of its kind may have in its account.
     fn template(&self) -> String {
         format!(
@@ -262,6 +311,11 @@ pub(super) struct Reading<'p, 'a> {
     /// The queues and topics whose resource policy the state does not give
     /// ([`policy_unknown`]): another account's own allow is read as admitted there.
     unknown_policy: HashSet<&'a Address>,
+    /// The permissions boundaries the import reads (Decision 8).
+    bounds: Vec<Bound<'a>>,
+    /// What a same-account resource policy gives a user by its ARN, by user: it passes the
+    /// user's boundary (Decision 9).
+    past_boundary: HashMap<&'a Address, Vec<Item>>,
 }
 
 /// One `Allow` of a channel's resource policy that lets a principal of another account take an
@@ -343,6 +397,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             created: Vec::new(),
             cross: HashMap::new(),
             unknown_policy: HashSet::new(),
+            bounds: Vec::new(),
+            past_boundary: HashMap::new(),
             channel_accounts: ids
                 .of_types(&["aws_sqs_queue", "aws_sns_topic"])
                 .iter()
@@ -378,6 +434,13 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The account of the principal at `address`.
+    fn account_of(&self, who: Who<'a>) -> Option<&'a str> {
+        match who {
+            Who::Set(s) => self.account_of_set(s),
+            Who::Account(a) => Some(a),
+        }
+    }
+
     fn account_of_set(&self, address: &Address) -> Option<&'a str> {
         self.principals
             .iter()
@@ -448,13 +511,34 @@ impl<'p, 'a> Reading<'p, 'a> {
         // longer writes the assume P45's D-trust needed.
         let mut policies: Vec<Vec<Policy>> = Vec::new();
         for r in &principals {
-            if let Some(boundary) = r.attrs.text("permissions_boundary") {
-                self.notes.add(
-                    &r.address,
-                    format!(
-                        "the permissions boundary {boundary} is not read; it could only remove damage"
+            if let Some(boundary) = r
+                .attrs
+                .text("permissions_boundary")
+                .filter(|b| !b.is_empty())
+            {
+                match self.boundary_document(boundary) {
+                    Some((owner, statements)) => {
+                        self.bounds.push(Bound {
+                            set: &r.address,
+                            role: r.tf_type == "aws_iam_role",
+                            set_arn: r.arn(),
+                            doc: boundary.to_string(),
+                            owner,
+                            statements,
+                            guard: Identity::Guardrail {
+                                key: format!("boundary:{}", r.address),
+                                terraform: Some(r.address.clone()),
+                            },
+                        });
+                    }
+                    None => self.notes.add(
+                        &r.address,
+                        format!(
+                            "the permissions boundary {boundary} is not in the state or in the table \
+                             of managed policies; no ceiling is written for it"
+                        ),
                     ),
-                );
+                }
             }
             policies.push(self.policies(r));
         }
@@ -496,13 +580,17 @@ impl<'p, 'a> Reading<'p, 'a> {
                     written += self.read_statement(
                         st,
                         &policy.owner,
-                        &r.address,
+                        Who::Set(&r.address),
                         None,
                         &mut allow,
                         &mut deny,
                     );
                 }
-                deny.extend(self.doc_denies(&policy.statements, &policy.owner, &r.address));
+                deny.extend(self.doc_denies(
+                    &policy.statements,
+                    &policy.owner,
+                    Who::Set(&r.address),
+                ));
                 if is_doc {
                     drafts[i].docs.push(Doc {
                         identity: doc,
@@ -544,6 +632,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         self.read_resource_policies(&mut drafts);
+        self.write_boundaries();
         self.write_gathered_notes();
         // The external component of S3b for another account runs as that account's set and lives
         // in it (docs/grant-scope.md, Outsiders: joined with S3b).
@@ -583,10 +672,17 @@ impl<'p, 'a> Reading<'p, 'a> {
             // The creator writes a new role's trust policy, so it may name itself; a user is held
             // through its keys.
             let trusts = if c.role { creators.clone() } else { Vec::new() };
+            let (suffix, with) = match &c.boundary {
+                Some((doc, _)) => {
+                    let short = doc.rsplit('/').next().unwrap_or(doc);
+                    (camel(short), format!(" with the boundary {short}"))
+                }
+                None => (String::new(), String::new()),
+            };
             let mut d = Draft::new(
                 c.identity.clone(),
-                format!("{base}{}", c.account),
-                format!("a {kind} created in {}", c.account),
+                format!("{base}{}{suffix}", c.account),
+                format!("a {kind} created in {}{with}", c.account),
                 Some(trusts),
             );
             d.account = Some(account);
@@ -595,6 +691,135 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         self.place_components();
         drafts
+    }
+
+    /// The owner and the statements of a boundary document: a customer policy of the state, or
+    /// one of the table of managed policies (Decision 8). `None`: the import cannot read it.
+    fn boundary_document(&mut self, arn: &str) -> Option<(String, Vec<Statement>)> {
+        if let Some(c) = self.customer.get(arn).copied() {
+            let owner = c.address.to_string();
+            let statements = self.parse(&owner, c.attrs.text("policy"));
+            return Some((owner, statements));
+        }
+        iam::managed(arn).map(|statements| (arn.to_string(), statements))
+    }
+
+    /// The ceiling and the deny of a boundary document, read for the set `set` (Decision 8): the
+    /// allows as an identity policy's, with no ceiling when they allow everything, and the denies
+    /// as an identity policy's (Decision 16). An `Allow` with an unread condition is read without
+    /// it, a `Deny` with one is dropped, each with its note.
+    fn read_boundary(
+        &mut self,
+        owner: &str,
+        statements: &[Statement],
+        set: &'a Address,
+    ) -> (Option<Vec<Item>>, Vec<Item>) {
+        let mut allow = Vec::new();
+        for st in statements {
+            self.read_statement(st, owner, Who::Set(set), None, &mut allow, &mut Vec::new());
+        }
+        let deny = self.doc_denies(statements, owner, Who::Set(set));
+        let star = Grantee::Pattern("*".to_string());
+        let everything = Deed::SEVEN.iter().all(|d| {
+            allow
+                .iter()
+                .any(|i| i.deed == *d && i.target == star && i.conditions.is_empty())
+        });
+        ((!everything).then_some(allow), deny)
+    }
+
+    /// The guardrail of each permissions boundary the import reads (Decision 8), and of each
+    /// boundary a creator forces on the sets it creates (Decision 10). A user's ceiling also holds
+    /// what a same-account resource policy or trust policy gives its ARN, which passes the
+    /// boundary (Decision 9).
+    fn write_boundaries(&mut self) {
+        for i in 0..self.bounds.len() {
+            let (set, owner, statements) = {
+                let b = &self.bounds[i];
+                (b.set, b.owner.clone(), b.statements.clone())
+            };
+            let (mut allow, deny) = self.read_boundary(&owner, &statements, set);
+            let b = &self.bounds[i];
+            if !b.role {
+                if let Some(allow) = allow.as_mut() {
+                    allow.extend(self.past_boundary.get(set).into_iter().flatten().cloned());
+                    for (role, trust) in &self.trust {
+                        let named = trust
+                            .trusts
+                            .iter()
+                            .flatten()
+                            .any(|t| *t == Identity::Resource(set.clone()));
+                        if named && self.account_of_set(role) == self.account_of_set(set) {
+                            allow.push(Item::on(Deed::Assume, Identity::Resource((*role).clone())));
+                        }
+                    }
+                }
+            }
+            let base = super::build::base_name(
+                self.principals
+                    .iter()
+                    .find(|r| &r.address == set)
+                    .expect("a bound is of a principal"),
+            );
+            let suffix = base
+                .strip_prefix("IamRole")
+                .or_else(|| base.strip_prefix("IamUser"))
+                .unwrap_or(&base);
+            let account = self
+                .account_of_set(set)
+                .map(str::to_string)
+                .map(|a| self.account(&a));
+            let guard = GuardDraft {
+                identity: self.bounds[i].guard.clone(),
+                base: format!("Boundary{suffix}"),
+                label: format!("the permissions boundary of {set}"),
+                deny,
+                allow,
+                bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],
+                over: Vec::new(),
+                account,
+                managed_from: Vec::new(),
+            };
+            self.outside.guards.push(guard);
+        }
+        // A boundary forced at creation, read for one of the creators (they share the account);
+        // what it gives on the creator's own created sets is not the created set's.
+        for i in 0..self.created.len() {
+            let Some((doc, guard)) = self.created[i].boundary.clone() else {
+                continue;
+            };
+            let Some(&(creator, _)) = self.created[i].creators.first() else {
+                continue;
+            };
+            let Some((owner, statements)) = self.boundary_document(&doc) else {
+                continue;
+            };
+            let (allow, deny) = self.read_boundary(&owner, &statements, creator);
+            let created = |i: &Item| matches!(&i.target, Grantee::Decl(Identity::Created(_)));
+            let allow = allow.map(|a| a.into_iter().filter(|i| !created(i)).collect());
+            let deny = deny.into_iter().filter(|i| !created(i)).collect();
+            let c = &self.created[i];
+            let short = camel(doc.rsplit('/').next().unwrap_or(&doc));
+            let account = c.account.clone();
+            let identity = c.identity.clone();
+            let label = match self.customer.get(doc.as_str()) {
+                Some(r) => format!("the permissions boundary of {}", r.address),
+                None => format!("the permissions boundary of {doc}"),
+            };
+            let base = format!("BoundaryCreated{account}{short}");
+            let account = self.account(&account);
+            self.outside.guards.push(GuardDraft {
+                identity: guard,
+                base,
+                label,
+                deny,
+                allow,
+                bounds: vec![Grantee::Decl(identity)],
+                over: Vec::new(),
+                account: Some(account),
+                managed_from: Vec::new(),
+            });
+        }
     }
 
     /// Whether the import reads a `Deny` statement: one whose conditions it reads and that has
@@ -677,12 +902,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                             if !some {
                                 continue;
                             }
-                            if st
-                                .condition
-                                .iter()
-                                .flatten()
-                                .any(|c| c.key == "iam:permissionsboundary")
-                            {
+                            let forced = self.forced_boundaries(st);
+                            if forced.is_none() {
                                 self.notes.add(
                                     &policy.owner,
                                     format!(
@@ -691,34 +912,87 @@ impl<'p, 'a> Reading<'p, 'a> {
                                     ),
                                 );
                             }
-                            let identity = Identity::Created(format!("{kind}:{account}"));
-                            let at = match self.created.iter().position(|c| c.identity == identity)
-                            {
-                                Some(at) => at,
-                                None => {
-                                    self.created.push(Created {
-                                        identity,
-                                        role,
-                                        account: account.to_string(),
-                                        creators: Vec::new(),
-                                    });
-                                    self.created.len() - 1
+                            for boundary in forced.unwrap_or_else(|| vec![None]) {
+                                let identity = Identity::Created(match &boundary {
+                                    None => format!("{kind}:{account}"),
+                                    Some(doc) => format!("{kind}:{account}:{doc}"),
+                                });
+                                let at = match self
+                                    .created
+                                    .iter()
+                                    .position(|c| c.identity == identity)
+                                {
+                                    Some(at) => at,
+                                    None => {
+                                        let boundary = boundary.map(|doc| {
+                                            let guard = Identity::Guardrail {
+                                                key: format!("boundary:{identity:?}"),
+                                                terraform: self
+                                                    .customer
+                                                    .get(doc.as_str())
+                                                    .map(|r| r.address.clone()),
+                                            };
+                                            (doc, guard)
+                                        });
+                                        self.created.push(Created {
+                                            identity,
+                                            role,
+                                            account: account.to_string(),
+                                            creators: Vec::new(),
+                                            boundary,
+                                        });
+                                        self.created.len() - 1
+                                    }
+                                };
+                                let resource = st
+                                    .resource
+                                    .clone()
+                                    .unwrap_or_else(|| Match::Is(vec!["*".to_string()]));
+                                let c = &mut self.created[at];
+                                match c.creators.iter_mut().find(|(a, _)| *a == &r.address) {
+                                    Some((_, list)) => list.push(resource),
+                                    None => c.creators.push((&r.address, vec![resource])),
                                 }
-                            };
-                            let resource = st
-                                .resource
-                                .clone()
-                                .unwrap_or_else(|| Match::Is(vec!["*".to_string()]));
-                            let c = &mut self.created[at];
-                            match c.creators.iter_mut().find(|(a, _)| *a == &r.address) {
-                                Some((_, list)) => list.push(resource),
-                                None => c.creators.push((&r.address, vec![resource])),
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    /// The boundaries an `Allow` of `Create…` forces through `iam:PermissionsBoundary`
+    /// (docs/guardrail-import.md, Decision 10): `[None]` with no such condition; one ARN each
+    /// for `StringEquals` or `ArnEquals` naming documents the import reads (several entries of
+    /// the key must all hold); `None` when the import cannot read it (another operator, an
+    /// `IfExists`, which a request with no boundary meets, or a document it cannot read).
+    fn forced_boundaries(&mut self, st: &Statement) -> Option<Vec<Option<String>>> {
+        let entries: Vec<&iam::Condition> = st
+            .condition
+            .iter()
+            .flatten()
+            .filter(|c| c.key == "iam:permissionsboundary")
+            .collect();
+        if entries.is_empty() {
+            return Some(vec![None]);
+        }
+        if !entries
+            .iter()
+            .all(|c| matches!(c.operator.as_str(), "StringEquals" | "ArnEquals"))
+        {
+            return None;
+        }
+        let mut values: Vec<String> = entries[0].values.clone();
+        values.retain(|v| entries.iter().all(|c| c.values.contains(v)));
+        values.sort();
+        values.dedup();
+        if values.is_empty() {
+            return None;
+        }
+        for v in &values {
+            self.boundary_document(v)?;
+        }
+        Some(values.into_iter().map(Some).collect())
     }
 
     /// The trust policy of a role (docs/iam-import.md, Trust policies).
@@ -1132,7 +1406,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         &mut self,
         st: &Statement,
         owner: &str,
-        set: &'a Address,
+        who: Who<'a>,
         only: Option<&'a Address>,
         allow_to: &mut Vec<Item>,
         deny_to: &mut Vec<Item>,
@@ -1260,7 +1534,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 // account (docs/grant-scope.md, Scope).
                 if matches!(r.deed, Deed::Grant | Deed::Revoke | Deed::Pass)
                     && matches!(x.target, Target::Role | Target::User)
-                    && self.account_of_set(x.address) != self.account_of_set(set)
+                    && self.account_of_set(x.address) != self.account_of(who)
                 {
                     continue;
                 }
@@ -1298,8 +1572,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 // grant, revoke and pass never cross, above.
                 let elsewhere = allow
                     && only.is_none()
+                    && matches!(who, Who::Set(_))
                     && !matches!(x.target, Target::Role | Target::User)
-                    && match (self.account_of_set(set), Self::arn_account(x.arn)) {
+                    && match (self.account_of(who), Self::arn_account(x.arn)) {
                         (Some(mine), Some(theirs)) => mine != theirs,
                         _ => false,
                     };
@@ -1320,7 +1595,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                         Target::Queue | Target::Topic => {
                             for extra in self
                                 .cross
-                                .get(&(set, x.address, r.action))
+                                .get(&(
+                                    who.set().expect("elsewhere is a set's"),
+                                    x.address,
+                                    r.action,
+                                ))
                                 .into_iter()
                                 .flatten()
                             {
@@ -1378,7 +1657,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         if only.is_none() {
             if allow && !patterns.contains(&Deed::Revoke) {
-                let revoked = self.revoked(&Statements(vec![st]), owner, set, true);
+                let revoked = self.revoked(&Statements(vec![st]), owner, who, true);
                 items.extend(revoked.into_iter().map(|(deed, target)| Item {
                     deed,
                     target,
@@ -1386,9 +1665,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }));
             }
             if allow {
-                items.extend(self.on_created(st, set, &conditions));
+                items.extend(self.on_created(st, who, &conditions));
             }
-            self.gather_notes(st, set);
+            if let Who::Set(set) = who {
+                self.gather_notes(st, set);
+            }
         }
         if allow && !unread.is_empty() && !items.is_empty() {
             self.notes.add(
@@ -1419,7 +1700,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// that cannot give `d` on `X` (a pass of a role no service trusts, a grant across accounts,
     /// a cluster-only RDS action on an instance) need not be covered. Writes names, never a
     /// pattern.
-    fn doc_denies(&mut self, statements: &[Statement], owner: &str, set: &Address) -> Vec<Item> {
+    fn doc_denies(&mut self, statements: &[Statement], owner: &str, who: Who<'a>) -> Vec<Item> {
         let kept: Vec<(Statement, Vec<super::skeleton::Condition>)> = statements
             .iter()
             .filter(|st| self.kept_deny(st))
@@ -1439,9 +1720,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .map(|(st, _)| st)
                     .collect(),
             );
-            let mut targets = self.denied(&by, owner, set);
-            targets.extend(self.revoked(&by, owner, set, false));
-            targets.extend(self.denied_created(&by, set));
+            let mut targets = self.denied(&by, owner, who);
+            targets.extend(self.revoked(&by, owner, who, false));
+            targets.extend(self.denied_created(&by, who));
             for (deed, target) in targets {
                 // Under no condition already: the conditioned copy adds nothing.
                 if out
@@ -1461,7 +1742,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The deeds `by` denies on the declarations.
-    fn denied(&mut self, by: &Statements<'_>, owner: &str, set: &Address) -> Vec<(Deed, Grantee)> {
+    fn denied(&mut self, by: &Statements<'_>, owner: &str, who: Who<'a>) -> Vec<(Deed, Grantee)> {
         let mut out = Vec::new();
         for x in self.declared.iter() {
             for d in Deed::SEVEN {
@@ -1489,7 +1770,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         _ if x.db_instance && iam_actions::cluster_only(r.action) => None,
                         _ if matches!(r.deed, Deed::Grant | Deed::Revoke | Deed::Pass)
                             && matches!(x.target, Target::Role | Target::User)
-                            && self.account_of_set(x.address) != self.account_of_set(set) =>
+                            && self.account_of_set(x.address) != self.account_of(who) =>
                         {
                             None
                         }
@@ -1538,10 +1819,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         &mut self,
         by: &Statements<'_>,
         owner: &str,
-        set: &Address,
+        who: Who<'a>,
         allow: bool,
     ) -> Vec<(Deed, Grantee)> {
-        let mine = self.account_of_set(set);
+        let mine = self.account_of(who);
         let mut out = Vec::new();
         for doc in self.docs.iter().filter(|d| d.account.as_deref() == mine) {
             let holder = doc.holder_arn.unwrap_or_default();
@@ -1589,6 +1870,41 @@ impl<'p, 'a> Reading<'p, 'a> {
                 out.push((Deed::Revoke, Grantee::Decl(doc.identity.clone())));
             }
         }
+        // A permissions boundary: removed or replaced on its set, or rewritten in its document
+        // (docs/guardrail-import.md, Decision 5's table).
+        for b in &self.bounds {
+            if self.account_of_set(b.set) != mine {
+                continue;
+            }
+            let kind = if b.role {
+                Target::RoleBoundary
+            } else {
+                Target::UserBoundary
+            };
+            let customer = self.customer.contains_key(b.doc.as_str());
+            let rows: Vec<(&str, bool)> = ROWS
+                .iter()
+                .filter(|r| r.deed == Deed::Revoke)
+                .filter_map(|r| {
+                    let arn = match r.target {
+                        t if t == kind => b.set_arn.unwrap_or_default(),
+                        Target::PolicyCopies if customer => b.doc.as_str(),
+                        _ => return None,
+                    };
+                    Some((r.action, !arn.is_empty() && by.covers(r.action, arn)))
+                })
+                .collect();
+            let hit = if allow {
+                rows.iter().any(|(_, c)| *c)
+            } else {
+                by.complete(&rows, owner, self.notes, || {
+                    format!("revoke of the permissions boundary of {}", b.set)
+                })
+            };
+            if hit {
+                out.push((Deed::Revoke, Grantee::Decl(b.guard.clone())));
+            }
+        }
         out
     }
 
@@ -1598,14 +1914,15 @@ impl<'p, 'a> Reading<'p, 'a> {
     fn on_created(
         &self,
         st: &Statement,
-        set: &Address,
+        who: Who<'a>,
         conditions: &[super::skeleton::Condition],
     ) -> Vec<Item> {
         let mut out = Vec::new();
         for c in &self.created {
-            let Some((_, made)) = c.creators.iter().find(|(a, _)| *a == set) else {
+            let Some(made) = c.made_by(who) else {
                 continue;
             };
+            let made = &made;
             let template = c.template();
             let meets = made
                 .iter()
@@ -1623,6 +1940,24 @@ impl<'p, 'a> Reading<'p, 'a> {
                     deeds.insert(r.deed);
                 }
             }
+            // Removing or replacing the boundary it was created with (Decision 10).
+            if let Some((_, guard)) = &c.boundary {
+                let rows = if c.role {
+                    Target::RoleBoundary
+                } else {
+                    Target::UserBoundary
+                };
+                if ROWS
+                    .iter()
+                    .any(|r| r.target == rows && st.action.covers(r.action, false))
+                {
+                    out.push(Item {
+                        deed: Deed::Revoke,
+                        target: Grantee::Decl(guard.clone()),
+                        conditions: conditions.to_vec(),
+                    });
+                }
+            }
             for deed in deeds {
                 out.push(Item {
                     deed,
@@ -1636,12 +1971,13 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// What `by` denies on the sets `set` may create: a deed whose every row on the kind some
     /// statement covers over every name the set may have (Decision 16).
-    fn denied_created(&self, by: &Statements<'_>, set: &Address) -> Vec<(Deed, Grantee)> {
+    fn denied_created(&self, by: &Statements<'_>, who: Who<'a>) -> Vec<(Deed, Grantee)> {
         let mut out = Vec::new();
         for c in &self.created {
-            let Some((_, made)) = c.creators.iter().find(|(a, _)| *a == set) else {
+            let Some(made) = c.made_by(who) else {
                 continue;
             };
+            let made = &made;
             let template = c.template();
             let kind = if c.role { Target::Role } else { Target::User };
             for deed in [Deed::Assume, Deed::Pass, Deed::Grant] {
@@ -1653,6 +1989,20 @@ impl<'p, 'a> Reading<'p, 'a> {
                         .all(|r| by.covers_created(r.action, made, &Template(&template)))
                 }) {
                     out.push((deed, Grantee::Decl(c.identity.clone())));
+                }
+            }
+            if let Some((_, guard)) = &c.boundary {
+                let kind = if c.role {
+                    Target::RoleBoundary
+                } else {
+                    Target::UserBoundary
+                };
+                if ROWS
+                    .iter()
+                    .filter(|r| r.target == kind)
+                    .all(|r| by.covers_created(r.action, made, &Template(&template)))
+                {
+                    out.push((Deed::Revoke, Grantee::Decl(guard.clone())));
                 }
             }
         }
@@ -1983,7 +2333,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         self.read_statement(
                             &open,
                             &owner,
-                            &c.address,
+                            Who::Set(&c.address),
                             Some(&c.address),
                             &mut allow,
                             &mut Vec::new(),
@@ -2001,7 +2351,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         self.read_statement(
                             &st,
                             &owner,
-                            &c.address,
+                            Who::Set(&c.address),
                             Some(&c.address),
                             &mut allow,
                             &mut Vec::new(),
@@ -2026,13 +2376,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                     self.read_statement(
                         &st,
                         &owner,
-                        &r.address,
+                        Who::Set(&r.address),
                         Some(&c.address),
                         &mut items,
                         &mut Vec::new(),
                     );
                     if r.arn().and_then(Self::arn_account) == channel_account {
-                        // In the same account the resource policy is enough on its own.
+                        // In the same account the resource policy is enough on its own, and a
+                        // grant to a user's ARN passes its boundary (docs/guardrail-import.md,
+                        // Decision 9).
+                        if r.tf_type == "aws_iam_user" {
+                            self.past_boundary
+                                .entry(&r.address)
+                                .or_default()
+                                .extend(items.iter().cloned());
+                        }
                         drafts[i].allow.extend(items);
                         continue;
                     }

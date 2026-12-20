@@ -38,9 +38,11 @@ pub(super) enum Target {
     GroupCopies,
     /// Every `Policy` made from the customer policy whose ARN the resource names.
     PolicyCopies,
-    /// The permissions boundary of the role or user: a `Guardrail`, which P47 does not import,
-    /// so the row gives nothing.
-    Boundary,
+    /// The permissions boundary of the role whose ARN the resource names: its `Guardrail`
+    /// (docs/guardrail-import.md, Decision 8).
+    RoleBoundary,
+    /// The permissions boundary of the user.
+    UserBoundary,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,15 +119,25 @@ pub(super) const ROWS: &[Row] = &[
     row("iam:AttachRolePolicy", Grant, Role, Page),
     row("iam:DeleteRolePolicy", Revoke, RoleInline, Inference),
     row("iam:DetachRolePolicy", Revoke, RoleAttached, Page),
-    row("iam:PutRolePermissionsBoundary", Revoke, Boundary, Page),
-    row("iam:DeleteRolePermissionsBoundary", Revoke, Boundary, Page),
+    row("iam:PutRolePermissionsBoundary", Revoke, RoleBoundary, Page),
+    row(
+        "iam:DeleteRolePermissionsBoundary",
+        Revoke,
+        RoleBoundary,
+        Page,
+    ),
     row("iam:PutUserPolicy", Grant, User, Page),
     row("iam:PutUserPolicy", Revoke, UserInline, Inference),
     row("iam:AttachUserPolicy", Grant, User, Page),
     row("iam:DeleteUserPolicy", Revoke, UserInline, Inference),
     row("iam:DetachUserPolicy", Revoke, UserAttached, Inference),
-    row("iam:PutUserPermissionsBoundary", Revoke, Boundary, Page),
-    row("iam:DeleteUserPermissionsBoundary", Revoke, Boundary, Page),
+    row("iam:PutUserPermissionsBoundary", Revoke, UserBoundary, Page),
+    row(
+        "iam:DeleteUserPermissionsBoundary",
+        Revoke,
+        UserBoundary,
+        Page,
+    ),
     row("iam:PutGroupPolicy", Grant, GroupMembers, Page),
     row("iam:PutGroupPolicy", Revoke, GroupInline, Inference),
     row("iam:AttachGroupPolicy", Grant, GroupMembers, Page),

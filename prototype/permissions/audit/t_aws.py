@@ -101,7 +101,7 @@ case("64-deny-notresource", standard(allow("rds:*"), {"Effect": "Deny", "Action"
 case("65-allow-notresource", standard({"Effect": "Allow", "Action": "rds:*", "NotResource": DB}), [(DEL_DB, "met", "")])
 case("66-boundary", standard(allow("*"), ), [(DEL_DB, "unmet", "")])
 rs = standard(allow("rds:*")); rs[0]["values"]["permissions_boundary"] = parn("b"); rs.append(pol("b", allow("sqs:*")))
-case("67-boundary-blocks", rs, [(DEL_DB, "met", "boundary allows only sqs: pessimistic by design")])
+case("67-boundary-blocks", rs, [(DEL_DB, "met", "boundary allows only sqs: read as a guardrail (P53, Decision 8)")])
 case("68-group-deny", standard(allow("rds:*"), atk_kind="user", extra=[group("devs"), member("atk", "devs"), res("aws_iam_group_policy", "devs", id="devs", name="devs", group="devs", policy=doc(deny("rds:Delete*")))]), [(U_DEL, "met", "")])
 case("69-deny-sourcevpc", standard(allow("rds:*"), deny("*", Condition={"StringNotEquals": {"aws:SourceVpc": VPC}})), [(DEL_DB, "unmet", "from anywhere includes from inside the VPC"), ('cannot(IamRoleAtk, "delete", DbInstanceOrders).from(VpcMain)', "unmet", "")])
 case("6a-deny-from-vpc", standard(allow("rds:*"), deny("rds:Delete*", Condition={"StringEquals": {"aws:SourceVpc": VPC}})), [('cannot(IamRoleAtk, "delete", DbInstanceOrders).from(VpcMain)', "unmet", "a request from the VPC that skips the endpoint carries no aws:SourceVpc"), (DEL_DB, "unmet", "")])

@@ -86,6 +86,21 @@ impl Draft {
     }
 }
 
+/// A `Guardrail` declaration being made (docs/guardrail-import.md): an SCP's or an RCP's deny, an
+/// SCP ceiling, a permissions boundary, a GCP deny rule.
+pub(super) struct GuardDraft {
+    pub identity: Identity,
+    pub base: String,
+    pub label: String,
+    pub deny: Vec<Item>,
+    /// The ceiling: `None` when it has none.
+    pub allow: Option<Vec<Item>>,
+    pub bounds: Vec<Grantee>,
+    pub over: Vec<Identity>,
+    pub account: Option<Identity>,
+    pub managed_from: Vec<Identity>,
+}
+
 /// An `Account` declaration being made.
 pub(super) struct AccountDraft {
     pub identity: Identity,
@@ -169,6 +184,8 @@ pub(super) struct Outside {
     pub placed: Vec<(Identity, Identity)>,
     /// `(external component, the set it runs as)` (docs/grant-scope.md, Outsiders).
     pub joins: Vec<(Identity, Identity)>,
+    /// The guardrails, in the order found.
+    pub guards: Vec<GuardDraft>,
 }
 
 /// The labels of the sets every attacker holds (docs/grant-scope.md, Outsiders).
@@ -238,6 +255,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
         accounts,
         placed,
         joins,
+        guards,
     } = outside;
     // Names: the accounts by name base, the sets of the state in their order, then the
     // identities in the order of their names.
@@ -275,6 +293,12 @@ pub(super) fn run(p: &mut Pass<'_>) {
             list.push(name);
         }
         doc_names.push(list);
+    }
+    let mut guard_names: Vec<DeclName> = Vec::new();
+    for g in &guards {
+        let name = p.claim(g.base.clone(), &g.label);
+        names.insert(g.identity.clone(), name.as_str().to_string());
+        guard_names.push(name);
     }
     let resources = p.names_of_resources();
     let name_of = |identity: &Identity| -> String {
@@ -366,6 +390,39 @@ pub(super) fn run(p: &mut Pass<'_>) {
             fields.push(Field::CreatedBy(by));
         }
         p.push_set(name, d.identity, d.label, fields);
+    }
+    for (g, name) in guards.into_iter().zip(guard_names) {
+        // A pattern of the guardrail is scoped by its `account`, as a set's is.
+        let covered = |target: &Identity| -> bool {
+            if unmatched.contains(target) {
+                return false;
+            }
+            match (lives.get(target).cloned().flatten(), &g.account) {
+                (None, _) | (_, None) => true,
+                (Some(x), Some(h)) => accounts.within(&x, h),
+            }
+        };
+        let mut fields = vec![Field::Deny(statements(g.deny, false, &name_of, &covered))];
+        if let Some(allow) = g.allow {
+            fields.push(Field::Allow(statements(allow, true, &name_of, &covered)));
+        }
+        let mut bounds = g.bounds;
+        bounds.sort_by_key(|t| match t {
+            Grantee::Pattern(p) => (0, p.clone()),
+            Grantee::Decl(i) => (1, name_of(i)),
+        });
+        bounds.dedup();
+        fields.push(Field::Bounds(bounds));
+        if !g.over.is_empty() {
+            fields.push(Field::Over(g.over));
+        }
+        if let Some(a) = g.account {
+            fields.push(Field::Account(a));
+        }
+        if !g.managed_from.is_empty() {
+            fields.push(Field::ManagedFrom(g.managed_from));
+        }
+        p.push_iam(name, Ty::Guardrail, g.identity, g.label, fields);
     }
     for (address, mut sets) in runs {
         sets.sort_by_key(|s| name_of(s));

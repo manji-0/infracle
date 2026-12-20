@@ -260,6 +260,20 @@ fn field(field: &Field, names: &Names) -> Option<String> {
         Field::Within(a) => format!("partOf: {}", names.of_identity(a.clone())),
         Field::Anyone => "anyone: true".to_string(),
         Field::CreatedBy(sets) => format!("createdBy: [{}]", identities_text(sets, names)),
+        Field::Bounds(sets) => format!(
+            "bounds: [{}]",
+            sets.iter()
+                .map(|t| match t {
+                    Grantee::Decl(identity) => names.of_identity(identity.clone()).to_string(),
+                    Grantee::Pattern(p) => format!("\"{}\"", escape(p)),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Field::Over(accounts) => format!("over: [{}]", identities_text(accounts, names)),
+        Field::ManagedFrom(accounts) => {
+            format!("managedFrom: [{}]", identities_text(accounts, names))
+        }
         Field::Members(_) | Field::Origins(_) | Field::Slots(_) => return None,
     };
     Some(text)

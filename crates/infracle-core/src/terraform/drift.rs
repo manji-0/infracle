@@ -1486,7 +1486,12 @@ pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: boo
         Kind::Link => &["in", "between", "partOf", "entersAt"],
         Kind::Component => &["in", "attaches", "fulfils", "requires"],
         Kind::Role => &["needs", "requires"],
-        Kind::Firewall | Kind::Domain | Kind::PermissionSet | Kind::Account | Kind::Policy => &[],
+        Kind::Firewall
+        | Kind::Domain
+        | Kind::PermissionSet
+        | Kind::Account
+        | Kind::Policy
+        | Kind::Guardrail => &[],
     };
     // Read only for a model with a `resistsCompromise`.
     let secured: &[&str] = match kind {

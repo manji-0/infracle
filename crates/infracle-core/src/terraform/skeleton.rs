@@ -259,6 +259,8 @@ pub enum Kind {
     Account,
     /// A document attached to one permission set, that holds a deny (docs/grant-scope.md).
     Policy,
+    /// An SCP, an RCP, a permissions boundary or a GCP deny rule (docs/guardrail-import.md).
+    Guardrail,
 }
 
 impl Kind {
@@ -273,6 +275,7 @@ impl Kind {
             Kind::PermissionSet => "permission set",
             Kind::Account => "account",
             Kind::Policy => "policy",
+            Kind::Guardrail => "guardrail",
         }
     }
 }
@@ -299,6 +302,8 @@ pub enum Ty {
     /// A document of a set that holds a `Deny`, one per attachment (docs/grant-scope.md,
     /// Decision 2).
     Policy,
+    /// An SCP, an RCP, a permissions boundary or a GCP deny rule (docs/guardrail-import.md).
+    Guardrail,
     Preset(Preset),
 }
 
@@ -316,6 +321,7 @@ impl Ty {
             Ty::PermissionSet => "PermissionSet",
             Ty::Account => "Account",
             Ty::Policy => "Policy",
+            Ty::Guardrail => "Guardrail",
             Ty::Preset(p) => p.name(),
         }
     }
@@ -331,6 +337,7 @@ impl Ty {
             Ty::PermissionSet => Kind::PermissionSet,
             Ty::Account => Kind::Account,
             Ty::Policy => Kind::Policy,
+            Ty::Guardrail => Kind::Guardrail,
             Ty::Preset(p) => p.kind(),
         }
     }
@@ -551,6 +558,12 @@ pub enum Field {
     Anyone,
     /// The sets that may create the set (docs/grant-scope.md, Created principals).
     CreatedBy(Vec<Identity>),
+    /// The sets a guardrail binds: sets, accounts, or `"*"` (docs/guardrail-import.md).
+    Bounds(Vec<Grantee>),
+    /// The accounts whose targets a guardrail applies to.
+    Over(Vec<Identity>),
+    /// The accounts that administer a guardrail (docs/guardrail-import.md, Decision 4).
+    ManagedFrom(Vec<Identity>),
 }
 
 /// `allow`, `deny` and `trusts` of a permission set (`None` when left out).
@@ -708,6 +721,13 @@ pub enum Identity {
     /// The set a principal of the state may create, by kind and account: `role:111111111111`
     /// (docs/grant-scope.md, Created principals).
     Created(String),
+    /// A `Guardrail` declaration, by a key of what it is made from (`boundary:aws_iam_role.atk`,
+    /// `scp:<attachment>:<account>:<group>`), with the resource it writes as `terraform`
+    /// (docs/guardrail-import.md).
+    Guardrail {
+        key: String,
+        terraform: Option<Address>,
+    },
 }
 
 impl Identity {
@@ -716,7 +736,9 @@ impl Identity {
         match self {
             Identity::Resource(a) | Identity::Copy { of: a, .. } => Some(a),
             Identity::DefaultTable { gateway, .. } => Some(gateway),
-            Identity::Document { terraform, .. } => terraform.as_ref(),
+            Identity::Document { terraform, .. } | Identity::Guardrail { terraform, .. } => {
+                terraform.as_ref()
+            }
             _ => None,
         }
     }
