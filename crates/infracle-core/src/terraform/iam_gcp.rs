@@ -14,6 +14,8 @@ use super::skeleton::{Deed, Grantee, Identity};
 use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+mod deny;
+
 /// The kinds of declaration a GCP row applies to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -731,6 +733,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             d.created_by = creators;
             drafts.push(d);
         }
+        self.read_deny_policies(&grants, &mut drafts);
         self.place();
         drafts
     }

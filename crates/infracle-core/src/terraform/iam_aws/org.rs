@@ -3,6 +3,7 @@
 //! and group of statements with one principal condition, the SCP ceilings of each level the
 //! state lists whole, and who may lift each of them.
 
+use super::super::iam_sets::give_anyone;
 use super::{
     camel, iam, Draft, Effect, GuardDraft, Identity, Item, Match, Reading, Resource, Statement,
     Statements, Template, Who,
@@ -793,7 +794,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .into_iter()
                 .map(|a| self.account(&a))
                 .collect();
-            self.copy_anyone(&bounds, drafts);
+            give_anyone(&bounds, drafts, &mut self.outside.drafts);
             let g = &self.org_guards[i];
             self.outside.guards.push(GuardDraft {
                 identity: g.identity.clone(),
@@ -822,36 +823,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             .iter()
             .find(|d| d.address == address)
             .and_then(|d| Self::arn_account(d.arn))
-    }
-
-    /// Decision 7: when `bounds` holds an `anyone` set and not everyone, each set it leaves out
-    /// gets that set's allow.
-    fn copy_anyone(&mut self, bounds: &[Grantee], drafts: &mut [Draft]) {
-        if bounds.iter().any(|b| matches!(b, Grantee::Pattern(_))) {
-            return;
-        }
-        let bound = |i: &Identity| bounds.iter().any(|b| b == &Grantee::Decl(i.clone()));
-        let given: Vec<Item> = self
-            .outside
-            .drafts
-            .iter()
-            .filter(|d| d.anyone && bound(&d.identity))
-            .flat_map(|d| d.allow.clone())
-            .collect();
-        if given.is_empty() {
-            return;
-        }
-        let left_out = drafts
-            .iter_mut()
-            .chain(self.outside.drafts.iter_mut().filter(|d| !d.anyone))
-            .filter(|d| !bound(&d.identity));
-        for d in left_out {
-            for item in &given {
-                if !d.allow.contains(item) {
-                    d.allow.push(item.clone());
-                }
-            }
-        }
     }
 
     /// An RCP's statement on the services RCPs apply to; the rest gives nothing, with a note.

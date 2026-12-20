@@ -1424,6 +1424,199 @@ fn an_rcp_binds_the_anonymous_caller_and_gives_its_grant_to_the_sets_it_leaves_o
     );
 }
 
+// ---- GCP deny policies (docs/guardrail-import.md, Decisions 11, 12, 13, 16) -----------------
+
+const SQL_ADMIN: &str = "sql-admin@patterns-synthetic.iam.gserviceaccount.com";
+const SQL_DELETE: &str = "cloudsql.googleapis.com/instances.delete";
+const ADMIN_DELETES: &str = r#"cannot(ServiceAccountAdmin, "delete", SqlDatabaseInstanceOrders)"#;
+
+fn sa_v2(email: &str) -> String {
+    format!("principal://iam.googleapis.com/projects/-/serviceAccounts/{email}")
+}
+
+/// The GCP pattern with `google_iam_deny_policy.guard` on its project, holding one rule per
+/// entry: `(denied principals, denied permissions, exception principals, a denial condition)`.
+fn with_deny_rules(state: &mut Value, rules: &[(Value, Value, Value, bool)]) {
+    let rules: Vec<Value> = rules
+        .iter()
+        .map(|(denied, permissions, exceptions, condition)| {
+            let condition = if *condition {
+                json!([{"title": "not test",
+                        "expression": "!resource.matchTag('12345678/env', 'test')"}])
+            } else {
+                json!([])
+            };
+            json!({"description": "", "deny_rule": [{
+                "denied_principals": denied, "exception_principals": exceptions,
+                "denied_permissions": permissions, "exception_permissions": [],
+                "denial_condition": condition}]})
+        })
+        .collect();
+    let parent = "cloudresourcemanager.googleapis.com%2Fprojects%2Fpatterns-synthetic";
+    add_resource(
+        state,
+        "google_iam_deny_policy.guard",
+        json!({"id": format!("{parent}/guard"), "name": "guard", "parent": parent,
+               "display_name": "guard", "rules": rules}),
+    );
+}
+
+#[test]
+fn a_deny_rule_binds_its_principals_less_the_modeled_exceptions() {
+    let mut state = state_at(GCP);
+    with_deny_rules(
+        &mut state,
+        &[(
+            json!([sa_v2(SQL_ADMIN)]),
+            json!([SQL_DELETE]),
+            json!([]),
+            false,
+        )],
+    );
+    let out = import_of(&state);
+    let g = &guardrails(&out)["DenyGuard"];
+    assert_eq!(g["label"], r#""google_iam_deny_policy.guard rule 1""#);
+    assert_eq!(
+        statements(&g["deny"]),
+        set_text(&["delete(SqlDatabaseInstanceOrders)"])
+    );
+    assert_eq!(g["bounds"], "[ServiceAccountAdmin]");
+    assert_eq!(g["over"], "[GcpProjectPatternsSynthetic]");
+    assert_eq!(g["terraform"], r#""google_iam_deny_policy.guard""#);
+    assert!(!g.contains_key("managedFrom"), "{out}");
+    assert!(has_note(&out, "the organization above the parent"), "{out}");
+    assert_eq!(verdict(&out, ADMIN_DELETES), "met");
+    // Everyone but sql-admin: every other set is bound, and sql-admin keeps its delete.
+    let mut state = state_at(GCP);
+    with_deny_rules(
+        &mut state,
+        &[(
+            json!(["principalSet://goog/public:all"]),
+            json!([SQL_DELETE]),
+            json!([sa_v2(SQL_ADMIN)]),
+            false,
+        )],
+    );
+    let out = import_of(&state);
+    let bounds = names(&guardrails(&out)["DenyGuard"]["bounds"]);
+    assert!(bounds.contains("ServiceAccountDeployer"), "{out}");
+    assert!(bounds.contains("IdentityOpsExample"), "{out}");
+    assert!(!bounds.contains("ServiceAccountAdmin"), "{out}");
+    assert_eq!(verdict(&out, ADMIN_DELETES), "unmet");
+    // An exception group may hold any set, and a denial condition cannot be evaluated: neither
+    // rule is read.
+    let mut state = state_at(GCP);
+    with_deny_rules(
+        &mut state,
+        &[
+            (
+                json!(["principalSet://goog/public:all"]),
+                json!([SQL_DELETE]),
+                json!(["principalSet://goog/group/dba@example.com"]),
+                false,
+            ),
+            (
+                json!(["principalSet://goog/public:all"]),
+                json!([SQL_DELETE]),
+                json!([]),
+                true,
+            ),
+        ],
+    );
+    let out = import_of(&state);
+    assert!(guardrails(&out).is_empty(), "{out}");
+    assert!(
+        has_note(&out, "whose members the state does not give"),
+        "{out}"
+    );
+    assert!(has_note(&out, "denial condition"), "{out}");
+}
+
+#[test]
+fn a_deny_rule_denies_a_deed_only_when_it_denies_every_permission_that_gives_it() {
+    let mut state = state_at(GCP);
+    with_deny_rules(
+        &mut state,
+        &[(
+            json!([sa_v2(SQL_ADMIN)]),
+            json!([
+                "cloudsql.googleapis.com/instances.import",
+                "compute.googleapis.com/nothing.at"
+            ]),
+            json!([]),
+            false,
+        )],
+    );
+    let out = import_of(&state);
+    assert!(guardrails(&out).is_empty(), "{out}");
+    assert!(
+        has_note(
+            &out,
+            "cloudsql.users.create, cloudsql.users.update also give it"
+        ),
+        "{out}"
+    );
+    assert!(
+        has_note(&out, "compute.googleapis.com/nothing.at not in the table"),
+        "{out}"
+    );
+    let mut state = state_at(GCP);
+    with_deny_rules(
+        &mut state,
+        &[(
+            json!([sa_v2(SQL_ADMIN)]),
+            json!([
+                "cloudsql.googleapis.com/instances.import",
+                "cloudsql.googleapis.com/users.*"
+            ]),
+            json!([]),
+            false,
+        )],
+    );
+    let out = import_of(&state);
+    assert!(
+        statements(&guardrails(&out)["DenyGuard"]["deny"])
+            .contains("write(SqlDatabaseInstanceOrders)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_deny_policy_is_lifted_from_the_organization_above_it() {
+    let mut state = state_at(GCP);
+    with_deny_rules(
+        &mut state,
+        &[(
+            json!(["principalSet://goog/public:all"]),
+            json!([SQL_DELETE]),
+            json!([]),
+            false,
+        )],
+    );
+    add_resource(
+        &mut state,
+        "google_project.p",
+        json!({"project_id": "patterns-synthetic", "name": "patterns-synthetic",
+               "number": "123456789012", "org_id": "999"}),
+    );
+    add_resource(
+        &mut state,
+        "google_organization_iam_member.deny",
+        json!({"org_id": "999", "role": "roles/iam.denyAdmin", "member": "user:sec@example.com"}),
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        guardrails(&out)["DenyGuard"]["managedFrom"],
+        "[GcpOrganization999]"
+    );
+    assert!(
+        set_of(&out, "IdentitySecExample")
+            .allow
+            .contains("revoke(DenyGuard)"),
+        "{out}"
+    );
+}
+
 const BOUNDARY: &str = "arn:aws:iam::111111111111:policy/boundary";
 
 /// The state with `aws_iam_policy.boundary` holding `statements`, the boundary of `set`.

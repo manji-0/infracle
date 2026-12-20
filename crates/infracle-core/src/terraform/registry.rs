@@ -231,6 +231,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_organizations_policy_attachment"),
     folded("aws_organizations_resource_policy"),
     folded("aws_organizations_policies_for_target"),
+    // A GCP deny policy: one guardrail per rule the import reads.
+    folded("google_iam_deny_policy"),
     // ---- P46: read where they were left silent (docs/iam-import.md, P46) ----
     // One policy attached to lists of roles, users and groups; read as one attachment each.
     folded("aws_iam_policy_attachment"),

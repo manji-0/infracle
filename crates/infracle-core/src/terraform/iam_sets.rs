@@ -223,6 +223,35 @@ impl Outside {
     }
 }
 
+/// When a guardrail's `bounds` holds an `anyone` set and not everyone, each set it leaves out
+/// gets that set's allow as its own request (docs/guardrail-import.md, Decision 7): `drafts` are
+/// the sets of the state, `outside` the identities outside it.
+pub(super) fn give_anyone(bounds: &[Grantee], drafts: &mut [Draft], outside: &mut [Draft]) {
+    if bounds.iter().any(|b| matches!(b, Grantee::Pattern(_))) {
+        return;
+    }
+    let bound = |i: &Identity| bounds.iter().any(|b| b == &Grantee::Decl(i.clone()));
+    let given: Vec<Item> = outside
+        .iter()
+        .filter(|d| d.anyone && bound(&d.identity))
+        .flat_map(|d| d.allow.clone())
+        .collect();
+    if given.is_empty() {
+        return;
+    }
+    let left_out = drafts
+        .iter_mut()
+        .chain(outside.iter_mut().filter(|d| !d.anyone))
+        .filter(|d| !bound(&d.identity));
+    for d in left_out {
+        for item in &given {
+            if !d.allow.contains(item) {
+                d.allow.push(item.clone());
+            }
+        }
+    }
+}
+
 /// `Identity` and the words of a name: `token.actions.githubusercontent` is
 /// `IdentityTokenActionsGithubusercontent`.
 pub(super) fn identity_base(words: &str) -> String {
