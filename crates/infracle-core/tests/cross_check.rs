@@ -954,7 +954,12 @@ impl Simulation<'_> {
                 .paths
                 .iter()
                 .any(|p| p.elements().all(|e| self.up(e, t))),
-            Node::Scenario(_) | Node::Firewall(_) | Node::PermissionSet(_) => true,
+            Node::Scenario(_)
+            | Node::Firewall(_)
+            | Node::PermissionSet(_)
+            | Node::Account(_)
+            | Node::Policy(_)
+            | Node::Guardrail(_) => true,
         }
     }
 

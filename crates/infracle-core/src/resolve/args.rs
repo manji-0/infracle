@@ -72,17 +72,23 @@ impl Resolver {
                 Code::WrongKind,
                 id.span,
                 format!(
-                    "`{}` is a {}, expected a {}",
+                    "`{}` is {}, expected {}",
                     id.name,
-                    root.word(),
+                    with_article(root.word()),
                     roots
                         .iter()
-                        .map(|r| r.word())
+                        .map(|r| with_article(r.word()))
                         .collect::<Vec<_>>()
-                        .join(" or a ")
+                        .join(" or ")
                 ),
             );
             None
         }
     }
+}
+
+/// `a component`, `an account`.
+fn with_article(word: &str) -> String {
+    let an = word.starts_with(['a', 'e', 'i', 'o', 'u']);
+    format!("{} {word}", if an { "an" } else { "a" })
 }

@@ -3,6 +3,7 @@
 
 use super::Resolver;
 use crate::diag::Code;
+use crate::ids::*;
 use crate::model::*;
 use crate::types::Root;
 use infracle_syntax::{Arg, Call, Ident, Predicate, Value, ValueKind};
@@ -64,6 +65,65 @@ impl Resolver {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The rules on accounts and documents that need every declaration read
+    /// (docs/grant-scope.md, Output and diagnostics): a `Policy` is attached to one set, in that
+    /// set's account (`PolicyAccount`), and accounts are not `partOf` each other in a cycle.
+    pub(super) fn check_layers(&mut self) {
+        let mut owner: Vec<Option<PermissionSetId>> = vec![None; self.model.policies.len()];
+        for i in 0..self.model.permission_sets.len() {
+            let s = PermissionSetId(i as u32);
+            for x in self.model.permission_sets[i].policies.clone() {
+                let set = self.model.permission_set(s);
+                let policy = self.model.policy(x);
+                if let Some(first) = owner[x.index()] {
+                    if first != s {
+                        let message = format!(
+                            "`{}` is attached to `{}` and to `{}`; a `Policy` is one attachment, so write one per set",
+                            policy.name,
+                            self.model.permission_set(first).name,
+                            set.name
+                        );
+                        self.err(Code::InvalidClause, set.span, message);
+                    }
+                    continue;
+                }
+                owner[x.index()] = Some(s);
+                if let (Some(pa), Some(sa)) = (policy.account, set.account) {
+                    if pa != sa {
+                        let message = format!(
+                            "`{}` lives in `{}`, and the set `{}` it is attached to lives in `{}`; a policy is attached only to sets of its own account",
+                            policy.name,
+                            self.model.account(pa).name,
+                            set.name,
+                            self.model.account(sa).name
+                        );
+                        self.err(Code::PolicyAccount, policy.span, message);
+                    }
+                }
+            }
+        }
+        for i in 0..self.model.accounts.len() {
+            let start = AccountId(i as u32);
+            let mut at = self.model.account(start).part_of;
+            let mut hops = 0;
+            while let Some(a) = at {
+                if a == start {
+                    let message = format!(
+                        "account `{}` is `partOf` itself through a cycle",
+                        self.model.account(start).name
+                    );
+                    self.err(Code::InvalidClause, self.model.account(start).span, message);
+                    break;
+                }
+                hops += 1;
+                if hops > self.model.accounts.len() {
+                    break;
+                }
+                at = self.model.account(a).part_of;
+            }
         }
     }
 

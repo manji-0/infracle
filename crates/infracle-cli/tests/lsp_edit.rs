@@ -135,6 +135,9 @@ fn field_names_are_the_unwritten_fields_of_the_root_kind_required_ones_first() {
         (Root::Flow, "Flow"),
         (Root::Firewall, "Firewall"),
         (Root::PermissionSet, "PermissionSet"),
+        (Root::Account, "Account"),
+        (Root::Policy, "Policy"),
+        (Root::Guardrail, "Guardrail"),
     ];
     assert_eq!(roots.len(), Root::ALL.len());
     for (root, ty) in roots {

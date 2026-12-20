@@ -133,6 +133,9 @@ pub enum Code {
     /// A `cannot(X, "hold", target)` whose target names a set the attacker holds from the start:
     /// it is unmet whatever the sets allow (P46).
     HeldFromStart,
+    /// A `Policy` with an `account` is attached to a set of another account
+    /// (docs/grant-scope.md, Scope): AWS attaches a policy only within its account.
+    PolicyAccount,
 }
 
 impl Code {

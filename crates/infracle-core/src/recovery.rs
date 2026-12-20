@@ -369,13 +369,11 @@ impl<'a> Solver<'a> {
             }
             Node::Flow(f) => self.flow(f),
             Node::Scenario(_)
-        | Node::Firewall(_)
-        | Node::PermissionSet(_)
-        | Node::Account(_)
-        | Node::Policy(_)
-        | Node::Guardrail(_) => {
-                (Time::zero(), Cause::Nothing, 0)
-            }
+            | Node::Firewall(_)
+            | Node::PermissionSet(_)
+            | Node::Account(_)
+            | Node::Policy(_)
+            | Node::Guardrail(_) => (Time::zero(), Cause::Nothing, 0),
         };
         // A time of 0 has no cause to name, whichever input reached it.
         let result = if result.0.is_zero() {
@@ -624,11 +622,11 @@ impl<'a> Solver<'a> {
                 latest.filter(|_| !m.flow(f).paths.is_empty())
             }
             Node::Scenario(_)
-        | Node::Firewall(_)
-        | Node::PermissionSet(_)
-        | Node::Account(_)
-        | Node::Policy(_)
-        | Node::Guardrail(_) => None,
+            | Node::Firewall(_)
+            | Node::PermissionSet(_)
+            | Node::Account(_)
+            | Node::Policy(_)
+            | Node::Guardrail(_) => None,
         };
         self.stops.insert(n, result.clone());
         result

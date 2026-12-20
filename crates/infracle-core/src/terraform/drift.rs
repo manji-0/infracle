@@ -1851,7 +1851,9 @@ mod tests {
                 "backsUp",
                 "compromisable",
                 "address",
+                "account",
             ],
+            Kind::PermissionSet => &["account", "policies", "anyone", "createdBy"],
             Kind::Role => &[
                 "degradedBelow",
                 "replicas",

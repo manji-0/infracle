@@ -83,7 +83,7 @@ cannot(AppA, \"read\", Audit): unmet
 }
 
 #[test]
-fn the_guardrails_sample_lifts_a_deny_with_a_grant_and_reads_a_condition() {
+fn the_guardrails_sample_keeps_a_deny_a_grant_cannot_revoke_and_reads_a_condition() {
     let run = infracle(&["compromise", &sample("permissions/guardrails.infra")]);
     let want = format!(
         "{BOUNDS}
@@ -106,10 +106,10 @@ permission set Ops \"ops\"
   delete: none
 
 permission set Ops2 \"ops with pass\"
-  holds: Batch, Builder, Ops, Ops2
+  holds: Batch, Ops2
   read: BatchFn, DbAudit, DbOrders, Jobs
   write: BatchFn, DbAudit, DbOrders, Jobs
-  delete: BatchFn, DbAudit, DbOrders, Jobs
+  delete: BatchFn, DbAudit, Jobs
 
 cannot(Builder, \"delete\", DbAudit): met
 
@@ -120,10 +120,7 @@ cannot(Ops2, \"delete\", DbAudit): unmet
   Ops2 passes Batch
   Batch deletes DbAudit
 
-cannot(Ops2, \"delete\", DbOrders): unmet
-  Ops2 grants Batch
-  Ops2 passes Batch
-  Batch deletes DbOrders
+cannot(Ops2, \"delete\", DbOrders): met
 
 cannot(Ops, \"read\", DbAudit) from Internet: met
 
@@ -296,9 +293,10 @@ const U: PermissionSet = {{ label: "u" }}"#
 }
 
 #[test]
-fn a_grant_helps_only_a_set_the_attacker_holds_and_lifts_its_denies() {
-    // Whoever may attach a policy may detach one too: a granted set's own denies no longer
-    // hold (docs/permissions.md, Decision 4).
+fn a_grant_adds_an_allow_and_a_deny_goes_only_by_revoke() {
+    // A grant adds `any("*")` and lifts nothing; the granted `any` includes `revoke`, so the
+    // grantee lifts its own deny one round later, unless that deny covers `revoke` too
+    // (docs/grant-scope.md, Adds and removes; Decision 1).
     let sets = r#"const S: PermissionSet = { label: "s", allow: [grant(T)] }
 const T: PermissionSet = { label: "t", deny: [delete(Log), grant("*")] }
 const R: PermissionSet = { label: "r", allow: [grant(T), assume(T)] }"#;
@@ -324,9 +322,20 @@ const R: PermissionSet = { label: "r", allow: [grant(T), assume(T)] }"#;
             vec![
                 "R assumes T".to_string(),
                 "R grants T".to_string(),
+                "T revokes T".to_string(),
                 "T deletes Log".to_string()
             ]
         )
+    );
+    // Mutation of P44 Decision 4: a deny that also covers `revoke` stays, granted or not.
+    let locked = sets.replace(r#"grant("*")]"#, r#"grant("*"), revoke("*")]"#);
+    assert_eq!(
+        run_check(&locked, "", r#"cannot(R, "delete", Log)"#).0,
+        r#"cannot(R, "delete", Log): met"#
+    );
+    assert_eq!(
+        run_check(&locked, "", r#"cannot(R, "delete", Db)"#).0,
+        r#"cannot(R, "delete", Db): unmet"#
     );
     // Held but never granted, T's deny still holds.
     let held = sets.replace("allow: [grant(T), assume(T)]", "allow: [assume(T)]");
@@ -529,9 +538,10 @@ cannot(S, "delete", Db)
     );
 }
 
-/// P46: a `"hold"` whose target matches a set the attacker holds from the start (the subject,
-/// or a set of a component subject's `runsAs`) is always unmet; the warning says so. The
-/// verdict does not change (docs/permissions.md: a hold of the subject itself prints no step).
+/// P46: a `"hold"` whose target names a set the attacker holds from the start (the subject, a
+/// set of a component subject's `runsAs`, or an `anyone` set) is always unmet; the warning says
+/// so. A pattern leaves those sets out (docs/grant-scope.md, Decision 14), so it is not warned
+/// about, and `cannot(S, "hold", "*")` asks whether S comes to hold any other set.
 #[test]
 fn a_hold_of_a_set_held_from_the_start_is_a_warning() {
     let text = format!(
@@ -546,11 +556,35 @@ cannot(S, "hold", "T*")
 "#
     );
     let out = diagnostics_of(&text);
-    assert_eq!(out.matches("warning[HeldFromStart]").count(), 3, "{out}");
+    assert_eq!(out.matches("warning[HeldFromStart]").count(), 1, "{out}");
+    assert!(out.contains("set `S` is held from the start"), "{out}");
     let (_dir, path) = fixture(&text);
     let run = infracle(&["verify", &path]);
+    for line in [
+        "cannot(S, \"hold\", \"*\"): met",
+        "cannot(S, \"hold\", S): unmet",
+        "cannot(Vm, \"hold\", \"T*\"): met",
+        "cannot(S, \"hold\", \"T*\"): met",
+    ] {
+        assert!(run.stdout.contains(line), "{line}\n{}", run.stdout);
+    }
+    // Mutation of Decision 14 (b): an `anyone` set is held from the start, by name, and a
+    // pattern leaves it out too.
+    let anyone = text.replace(
+        r#"const T: PermissionSet = { label: "t" }"#,
+        r#"const T: PermissionSet = { label: "t", anyone: true }"#,
+    );
+    let out = diagnostics_of(&anyone);
+    assert_eq!(out.matches("warning[HeldFromStart]").count(), 2, "{out}");
+    let (_dir, path) = fixture(&anyone);
+    let run = infracle(&["verify", &path]);
     assert!(
-        run.stdout.contains("cannot(S, \"hold\", \"*\"): unmet"),
+        run.stdout.contains("cannot(S, \"hold\", T): unmet"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains("cannot(S, \"hold\", \"T*\"): met"),
         "{}",
         run.stdout
     );

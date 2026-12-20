@@ -417,6 +417,7 @@ fn shape_detail(shape: Shape) -> String {
         Shape::Form => "form".into(),
         Shape::Routes => "route table".into(),
         Shape::Statements => "statements".into(),
+        Shape::Bounds => "permission sets, accounts and patterns".into(),
     }
 }
 

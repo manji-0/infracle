@@ -143,6 +143,7 @@ pub fn load_reading(
         r.relations(c);
     }
     r.check_keeps_source();
+    r.check_layers();
     r.finish_networks();
     for (_, file) in &files {
         for item in &file.items {
