@@ -228,12 +228,17 @@ impl State {
     }
 
     /// Adds the resources of [`GUARDRAIL_TYPES`] of `other`, a state that holds guardrails for
-    /// this one. A resource at an address this state already has is left out; the addresses
-    /// left out are returned.
-    pub fn add_guardrails(&mut self, other: State) -> Vec<Address> {
+    /// this one. A resource at an address this state already has is left out. Returns those
+    /// addresses, and the IAM resources of `other` that are not read: who they let lift a
+    /// guardrail is then not known.
+    pub fn add_guardrails(&mut self, other: State) -> (Vec<Address>, Vec<Address>) {
         let mut left_out = Vec::new();
+        let mut iam = Vec::new();
         for r in other.resources {
             if !GUARDRAIL_TYPES.contains(&r.tf_type.as_str()) {
+                if r.tf_type.contains("_iam_") || r.tf_type.starts_with("aws_iam_") {
+                    iam.push(r.address);
+                }
                 continue;
             }
             if self.get(&r.address).is_some() {
@@ -242,7 +247,7 @@ impl State {
             }
             self.resources.push(r);
         }
-        left_out
+        (left_out, iam)
     }
 }
 

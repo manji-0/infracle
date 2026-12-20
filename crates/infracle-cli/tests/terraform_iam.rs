@@ -1514,6 +1514,17 @@ fn a_guardrail_the_state_no_longer_makes_is_missing_and_one_no_declaration_names
         found[0].1.starts_with("`ScpGuard222222222222` writes"),
         "{found:?}"
     );
+    // Without a `cannot` too, as for sets (iam-import.md, D-existing).
+    let gone = |s: &mut Value| {
+        let org = values(s, "aws_organizations_organization.org");
+        let accounts = org["accounts"].as_array_mut().unwrap();
+        accounts.retain(|a| a["id"] != MEMBER);
+        remove_resource(s, "aws_organizations_account.dev");
+        values(s, "aws_organizations_organizational_unit.dev")["accounts"] = json!([]);
+    };
+    let found = guard_drift(&scp_at_root(), |_| true, false, gone);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "DriftMissing");
     // A model written before the guardrail import names neither guardrail.
     let found = guard_drift(
         &scp_at_root(),
@@ -1545,6 +1556,19 @@ fn a_guardrail_the_state_no_longer_makes_is_missing_and_one_no_declaration_names
             .contains("the permissions boundary of aws_iam_role.batch"),
         "{found:?}"
     );
+    // Without a `cannot`, the boundary's guardrail unnamed or removed is reported the same way.
+    let unbound = |s: &mut Value| {
+        values(s, "aws_iam_role.batch")
+            .as_object_mut()
+            .unwrap()
+            .remove("permissions_boundary");
+    };
+    let found = guard_drift(&state, |l| !l.contains(": Guardrail = "), false, |_| {});
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "DriftUnmodeled");
+    let found = guard_drift(&state, |_| true, false, unbound);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "DriftMissing");
     // The boundary removed from the role.
     let found = guard_drift(
         &state,
@@ -1774,6 +1798,50 @@ fn a_deny_rule_denies_a_deed_only_when_it_denies_every_permission_that_gives_it(
         statements(&guardrails(&out)["DenyGuard"]["deny"])
             .contains("write(SqlDatabaseInstanceOrders)"),
         "{out}"
+    );
+}
+
+#[test]
+fn a_deny_policy_held_in_the_organizations_state_is_read_without_its_iam() {
+    let mut org = state_at(GCP);
+    resources(&mut org).clear();
+    with_deny_rules(
+        &mut org,
+        &[(
+            json!(["principalSet://goog/public:all"]),
+            json!([SQL_DELETE]),
+            json!([]),
+            false,
+        )],
+    );
+    add_resource(
+        &mut org,
+        "google_project.p",
+        json!({"project_id": "patterns-synthetic", "name": "patterns-synthetic",
+               "number": "123456789012", "org_id": "999"}),
+    );
+    add_resource(
+        &mut org,
+        "google_organization_iam_member.deny",
+        json!({"org_id": "999", "role": "roles/iam.denyAdmin", "member": "user:sec@example.com"}),
+    );
+    let (_w, workload) = state_file(&state_at(GCP));
+    let (_o, org_path) = state_file(&org);
+    let run = infracle(&["import", "terraform", &workload, "--guardrails", &org_path]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        guardrails(&run.stdout)["DenyGuard"]["managedFrom"],
+        "[GcpOrganization999]",
+        "{}",
+        run.stdout
+    );
+    // The organization's IAM is not read, and the command says so.
+    assert!(!run.stdout.contains("IdentitySecExample"), "{}", run.stdout);
+    assert!(
+        run.stderr.contains("google_organization_iam_member.deny")
+            && run.stderr.contains("not in the model"),
+        "{}",
+        run.stderr
     );
 }
 

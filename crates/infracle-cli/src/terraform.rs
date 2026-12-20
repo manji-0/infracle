@@ -52,12 +52,22 @@ fn read_with_guardrails(path: &Path, guardrails: &[PathBuf]) -> Result<(State, S
     let (mut state, source) = read_state(path)?;
     for g in guardrails {
         let (other, _) = read_state(g)?;
-        for address in state.add_guardrails(other) {
+        let (left_out, iam) = state.add_guardrails(other);
+        for address in left_out {
             eprintln!(
                 "warning: {address} of {} is also in {}; the one of {} is read",
                 shown(g),
                 shown(path),
                 shown(path)
+            );
+        }
+        if let Some(first) = iam.first() {
+            eprintln!(
+                "warning: {} IAM resource(s) of {} are not read ({first}{}): only guardrails are \
+                 read from it, so who they let lift a guardrail is not in the model",
+                iam.len(),
+                shown(g),
+                if iam.len() > 1 { ", ..." } else { "" }
             );
         }
     }

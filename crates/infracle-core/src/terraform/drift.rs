@@ -1837,10 +1837,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
     let security = !model.compromise.is_empty();
     // The permissions are compared only for a model that asks about them (Decision D-existing).
     let permissions = !model.cannot.is_empty();
-    // A guardrail is compared, and is a resource to write, only for a model that asks about the
-    // permissions (docs/guardrail-import.md, Decision 15).
-    let compared =
-        |d: &&Decl| (security || d.ty != Ty::Firewall) && (permissions || d.ty != Ty::Guardrail);
+    let compared = |d: &&Decl| security || d.ty != Ty::Firewall;
     let in_state: BTreeSet<&Address> = state.resources.iter().map(|r| &r.address).collect();
     let tracked = tracked(model, security, permissions);
     let missing: BTreeSet<Address> = tracked
@@ -1912,9 +1909,10 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
             continue;
         }
         // The guardrails of one resource are told apart by label: one the state no longer makes
-        // is gone, though its resource is there (an account moved out of an SCP's target).
+        // is gone, though its resource is there (an account moved out of an SCP's target). As
+        // for sets, this is checked with or without a `cannot`; the fields only with one
+        // (docs/guardrail-import.md, Decision 15).
         if t.kind == Kind::Guardrail
-            && permissions
             && !skeleton
                 .decls_of(&t.address)
                 .iter()
