@@ -1,0 +1,511 @@
+# What a grant gives, guardrails, and the scope of a set (P47)
+
+<!-- derived-from ./audit-permissions-2026-12.md#decisions-taken-2026-12-20 -->
+<!-- constrained-by ./permissions.md#escalation -->
+<!-- constrained-by ./iam-import.md#design -->
+<!-- constrained-by ./compromise.md#reading-aws-permissions -->
+<!-- constrained-by ./compromise.md#reading-gcp-permissions -->
+
+Status: design. Nothing here is implemented. The Decisions below are recommendations, and the user has not taken them. The checks in [`prototype/permissions/p47/`](../prototype/permissions/p47/README.md) were written before any implementation, and they fail on today's binary.
+
+**Why this is a separate memo.** [permissions.md](./permissions.md) and [iam-import.md](./iam-import.md) describe what the binary does today, and that stays true until P47 is implemented. When it is implemented, the sections that change are rewritten in place: [Escalation](./permissions.md#escalation), [Evaluation of one request](./permissions.md#evaluation-of-one-request), the encoding, the [action table](./iam-import.md#the-action-table) and [Conditions](./iam-import.md#conditions). The doc drift the audit lists is fixed in that same change (`permissions.md:9` and `:165`, and `iam-import.md:10`). This memo then gains a `supersedes` line in those sections and becomes the record of the Decisions.
+
+## The problem
+
+The audit ([Decisions taken](./audit-permissions-2026-12.md#decisions-taken-2026-12-20)) found three faults in how P44 and P45 read permissions. Each has a quick fix and a semantically right one, and the user chose the right one.
+
+1. **`grant` means "everything, with the denies lifted"** (P44 [Decision 4](./permissions.md#decision-4-which-escalations), as the user took it). AWS does not work that way. An added `Allow` never beats an explicit `Deny` in another policy. A policy can be removed only by an action that removes policies, and some denies cannot be removed from inside the account at all. Because the current reading treats every permissions-management action as `grant`, three things go wrong:
+   - **Too pessimistic:** cases `aws-91` (`PutRolePolicy` against a deny in an attached policy), `aws-92` (`PutRolePermissionsBoundary`) and `aws-93` (`DeleteRolePolicy`) are false alarms.
+   - **No guardrail possible:** a guardrail cannot be written at all (X1). A set with `any("*")` grants itself and so lifts its own denies (`core/c1.infra`).
+2. **No scope.** A pattern matches declaration names across accounts, projects and clouds:
+   - In `p45-checks/aws.expected`, eight roles hold the partner account's identity (P3).
+   - A project `setIamPolicy` held by a person reaches nothing, because the grant is written onto the project's service accounts (O1).
+   - Folder and organization grants are not read (O2).
+3. **Outsiders and created principals are missing:**
+   - A resource policy that names another account or `"*"` gives that caller nothing (O8). S3b reads the same policy as open, so the network check and the permission check disagree.
+   - A principal the attacker creates is not modeled (O10).
+   - GCP takeovers are counted without the `actAs` Google requires, and `iam:PassedToService` is ignored (P4).
+
+This memo sets out the semantics of each part (adds versus removes, guardrails, scope, outsiders and created principals) and writes the fixes against them.
+
+## What the providers document
+
+These pages were read on 2026-12-20. Quotes are verbatim. The Google pages were downloaded and searched for each sentence, and the AWS pages were read whole. A reading marked *inference* is this memo's own; the page does not state it.
+
+| Rule | Source and quote |
+|---|---|
+| An explicit deny in any policy wins | "In all those policies, the enforcement code looks for a `Deny` statement that applies to the request. ... If the enforcement code finds even one explicit deny that applies, the enforcement code returns a final decision of **Deny**." "Those policies" are listed as "AWS Organizations SCPs and RCPs, resource-based policies, identity-based policies, IAM permissions boundaries, and session policies" ([evaluation logic, deny/allow](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_policy-eval-denyallow.html)) |
+| Same account: a resource policy alone is enough | "For most resources, you only need an explicit `Allow` for the principal in either an identity-based policy or a resource-based policy to grant access. IAM role trust policies and KMS key policies are exceptions to this logic, because they must explicitly allow access for principals." (same page) |
+| A resource policy naming a role, and the boundary | "Resource-based policies that grant permissions to an IAM role ARN are limited by an implicit deny in a permissions boundary or session policy." For a user: "resource-based policies that grant permissions to an IAM user ARN ... are not limited by an implicit deny in an identity-based policy or permissions boundary." (same page) |
+| `PutRolePolicy` also replaces | "Adds or updates an inline policy document that is embedded in the specified IAM role." ([PutRolePolicy](https://docs.aws.amazon.com/IAM/latest/APIReference/API_PutRolePolicy.html)) |
+| A boundary gives nothing and removing it is a separate action | "it limits the user's permissions but does not provide permissions on its own"; "An entity's permissions boundary allows it to perform only the actions that are allowed by both its identity-based policies and its permissions boundaries." The page's delegation example blocks removal with a `Deny` of `iam:DeleteUserPermissionsBoundary`, and blocks editing with a `Deny` of `iam:CreatePolicyVersion` and `iam:SetDefaultPolicyVersion` on the boundary policy ([boundaries](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html)) |
+| A created principal escapes the creator's limits | "Zhang's policies allow him to create a user that can then access Amazon S3 resources that he can't access." (same page, after a boundary that denies Zhang every S3 action) |
+| SCPs grant nothing and bind the whole member account | "SCPs do not grant permissions to the IAM users and IAM roles in your organization." "An SCP restricts permissions for IAM users and roles in member accounts, including the member account's root user." "even if the account administrator attaches the `AdministratorAccess` IAM policy with \*/\* permissions to the user." "SCPs don't affect users or roles in the management account." "SCPs ***do not*** affect any service-linked role." "They also don't affect users or roles from accounts outside the organization." ([SCPs](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html)) |
+| PassRole stays within the account | "You can only use the `PassRole` permission to pass an IAM role to a service that shares the same AWS account." ([PassRole](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_passrole.html)) |
+| `iam:PassedToService` | "Specifies the service principal of the service to which a role can be passed. This condition key applies to only the PassRole action in a policy." "if a user with the preceding policy attempts to create a service role for Amazon EC2, the operation will fail ... because the user does not have permission to pass the role to Amazon EC2." "Some services do not support this condition key." ([IAM condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html)) |
+| Cloud Run deploy needs `actAs` on the runtime account | "To get the permissions that you need to deploy Cloud Run services, ask your administrator to grant you the following IAM roles: Cloud Run Developer (`roles/run.developer`) on the Cloud Run service Service Account User (`roles/iam.serviceAccountUser`) on the service identity ..." and "To deploy a new revision, send a `PATCH` HTTP request" ([deploying](https://docs.cloud.google.com/run/docs/deploying)) |
+| Compute: metadata and SSH need `actAs` on the instance's account | "When granted together with the Compute Instance Admin (v1) role (`roles/compute.instanceAdmin.v1`), the Service Account User role (`roles/iam.serviceAccountUser`) gives members the ability to create and manage instances that use a service account. Specifically, granting `roles/iam.serviceAccountUser` and `roles/compute.instanceAdmin.v1` together gives members permission to do the following: Create an instance that runs as a service account. Attach a persistent disk to an instance that runs as a service account. Set instance metadata on an instance that runs as a service account. Use SSH to connect to an instance that runs as a service account. Reconfigure an instance to run as a service account." ([Compute IAM](https://docs.cloud.google.com/compute/docs/access/iam)) |
+| Cloud Functions deploy needs `actAs` | "Service Account User role (`roles/iam.serviceAccountUser`) on the runtime service account and the Cloud Build service account. Note: If the user has the Service Account User permission on the project itself, that automatically grants the Service Account User permission to the runtime service account also." ([Functions roles](https://docs.cloud.google.com/functions/docs/reference/iam/roles)) |
+| An ID token is not an access token | "A user (or service) can generate an OpenID Connect (OIDC)-compatible JWT token ... that represents the identity of the service account using the `iam.serviceAccounts.getOpenIdToken` permission. These tokens are not directly accepted by most Google APIs without your organization deploying additional identity federation to grant access to Google." ([service account permissions](https://docs.cloud.google.com/iam/docs/service-account-permissions)) |
+| Who holds project `setIamPolicy` | The `resourcemanager.projects.setIamPolicy` row lists "Admin (`roles/admin`) Owner (Legacy) (`roles/owner`) Security Admin (`roles/iam.securityAdmin`) Folder Admin (`roles/resourcemanager.folderAdmin`) Organization Administrator (`roles/resourcemanager.organizationAdmin`) Project IAM Admin (`roles/resourcemanager.projectIamAdmin`)" ([resourcemanager roles](https://docs.cloud.google.com/iam/docs/roles-permissions/resourcemanager)). This settles the row `iam-import.md` marked "not verified". |
+| Inheritance down the hierarchy | "Allow, deny, and organization policies are inherited through the hierarchy"; "IAM roles granted on a folder resource are inherited by all project and folder resources in that folder." ([resource hierarchy](https://docs.cloud.google.com/resource-manager/docs/cloud-platform-resource-hierarchy)) |
+| GCP deny policies | "IAM always checks relevant deny policies before checking relevant allow policies." "When a deny policy is attached to one of these resources, the principals in the policy can't use the specified permissions to access the resource, or any of the resource's descendants." ([deny overview](https://docs.cloud.google.com/iam/docs/deny-overview)) |
+| Who may change a GCP deny policy | The `iam.denypolicies.update` row lists only "Deny Admin (`roles/iam.denyAdmin`)", and that role's "Lowest-level resources where you can grant this role: Organization" ([IAM roles](https://docs.cloud.google.com/iam/docs/roles-permissions/iam)). `roles/owner` does not hold it. |
+
+Not settled by a page, so left as they are, each marked *inference*:
+
+- `iam:DeleteRolePolicy`, `DetachRolePolicy` and `RemoveUserFromGroup` remove what their names say. Their own API pages were not read. The IAM actions page gives them only the level "Permissions management, Write".
+- `compute.projects.setCommonInstanceMetadata`: the page lists the permission in roles but says nothing about `actAs`. It follows the instance rule, as an inference.
+- `iam.roles.update` and the O6 rows belong to P48 ([audit stages](./audit-permissions-2026-12.md#decisions-taken-2026-12-20)).
+
+## Semantics
+
+<!-- constrained-by #what-the-providers-document -->
+
+### Overview
+
+**A set is a stack of layers.** A request by set `s` is permitted when all of the following hold:
+
+- some allow covers it;
+- no deny that still holds covers it;
+- the request stays inside every ceiling that still holds;
+- the request stays inside the set's scope, unless the target admits it.
+
+Each deny and ceiling sits in a **layer**. The layer says which deed lifts it:
+
+| Layer | Written as | Lifted by | Provider |
+|---|---|---|---|
+| The set's own denies | `deny` on the `PermissionSet` | `revoke(S)` | hand-written models; the import writes none ([Decision 2](#decision-2-where-a-deny-lives)) |
+| A document attached to the set | a `Policy`, named in the set's `policies` | `revoke(P)`; lifting removes the whole document, its allows included | an AWS inline or managed policy that holds a `Deny` |
+| A guardrail | a `Guardrail` that `bounds` the set | `revoke(G)`, by name only; no pattern and no grant lifts it | an SCP or RCP, a permissions boundary, a GCP deny policy |
+
+**Adding is separate from lifting.**
+- `grant` adds an allow and lifts nothing.
+- `revoke` lifts one layer and adds nothing.
+
+An administrator's `any("*")` still holds both deeds on the declarations in its scope, so it may still remove its own documents. It does not reach a guardrail that has no account.
+
+### Additions to the language
+
+| Addition | Attaches to | Value | Meaning |
+|---|---|---|---|
+| Type `Account` | (root type) | | A unit of IAM scope: an AWS account, OU or organization; a GCP project, folder or organization. Fields: `label`, `partOf` (another `Account`), `terraform` |
+| Field `account` | `PermissionSet`, `Component`, `Policy`, `Guardrail` | `Account` | Where the declaration lives. Left out: in no account (see [scope](#scope)) |
+| Type `Policy` | (root type) | | A document attached to one set: `label`, `allow`, `deny`, `account`, `terraform`. It binds the sets whose `policies` name it |
+| Field `policies` | `PermissionSet` | List of `Policy` | The documents attached to the set, beyond its own `allow` and `deny` |
+| Type `Guardrail` | (root type) | | `label`, `deny`, `allow` (a ceiling; left out: no ceiling), `bounds`, `account`, `terraform`. It grants nothing |
+| Field `bounds` | `Guardrail` | List of `PermissionSet`, `Account` or pattern | The sets it binds: each named set, every set whose account is a named account or one of its descendants, every set a pattern matches |
+| Deed `revoke` | statements | `PermissionSet`, `Policy` or `Guardrail` | Lift that layer ([removes](#adds-and-removes)) |
+| `grant` on an `Account` | statements | `Account` | The holder may add any allow within that account ([grant on an account](#grant-on-a-set-and-on-an-account)) |
+| `trusts` entries | `PermissionSet` | `PermissionSet` or `Account` | An account in `trusts` admits any set of that account whose own allow permits the assume (an AWS trust that names another account's root) |
+| Field `anyone` | `PermissionSet` | Boolean | Every attacker holds this set from the start. Used for `"*"`, `allUsers` and `allAuthenticatedUsers` ([outsiders](#outsiders-and-anonymous-callers)) |
+| Field `createdBy` | `PermissionSet` | List of `PermissionSet` | A principal these sets may create ([created principals](#created-principals)) |
+
+The deeds become `read`, `write`, `delete`, `assume`, `pass`, `grant`, `revoke` and `any`. `any` covers every deed that applies to the target, `revoke` included.
+
+### Adds and removes
+
+<!-- constrained-by #what-the-providers-document -->
+
+- **`grant(T)`**, with `T` a set: from then on, `T` has an unconditional `any("*")` within `T`'s scope. It is written as one more document with no deny. Every deny, document and guardrail that binds `T` still binds it.
+- **`revoke(S)`**, with `S` a set: `S`'s own `deny` no longer holds. `S`'s own `allow` stays.
+- **`revoke(P)`**, with `P` a `Policy`: `P` is gone. Its denies no longer bind, and its allows no longer apply.
+- **`revoke(G)`**, with `G` a `Guardrail`: its denies and its ceiling no longer bind any set.
+
+**A request after lifting.** Set `s` permits request `(a, x)` at position `p` when all four of the following hold. The current rule permits it when an allow covers it and no deny of `s` covers it:
+
+1. **Some document of `s` allows it and does not deny it.** The documents are:
+   - `s`'s own `allow`, which is never blocked by a deny of the same document;
+   - the granted `any("*")`, if `s` is granted within a scope that covers `x`;
+   - a `Policy` of `s` whose `allow` covers `(a, x)` at `p` and whose `deny` does not.
+2. **Every deny that covers it is lifted.** For `s`'s own `deny`, `s` is revoked. For each `Policy` of `s` whose `deny` covers `(a, x)` at `p`, that `Policy` is revoked.
+3. **Every guardrail that bounds `s` lets it through, or is revoked.** A guardrail lets the request through when its `deny` does not cover it and, if it has a ceiling, its `allow` does.
+4. **The request is in scope** ([scope](#scope)).
+
+Each request picks its own position, as in P44. It also picks which of the revokable documents are gone, which is why a `Policy` whose deny covers the request can never supply its allow. This is the faithful reading of "detaching a policy removes its allows too" ([Decision 2](#decision-2-where-a-deny-lives)).
+
+**One known widening.** The attacker could detach `P` for one request and need `P`'s allow for a later one. With no attach permission it cannot put `P` back, but the rule lets it use both. Since holding is monotone, this matters only when the later request also depends on something the first one won. That is P44's "each request picks its own position" again, and it resolves toward reachable.
+
+**AWS actions** (the import's rows change; [the action table](./iam-import.md#the-action-table)):
+
+| Provider action on `T` | Deeds | Source |
+|---|---|---|
+| `iam:AttachRolePolicy`, `AttachUserPolicy` | `grant(T)` | PutRolePolicy page ("To attach a managed policy to a role, use `AttachRolePolicy`") |
+| `iam:PutRolePolicy`, `PutUserPolicy` | `grant(T)`, and `revoke` of each inline `Policy` of `T` | PutRolePolicy page ("Adds or updates") |
+| `iam:DeleteRolePolicy`, `DeleteUserPolicy` | `revoke` of each inline `Policy` of `T` | *inference* from the name; IAM actions page level |
+| `iam:DetachRolePolicy`, `DetachUserPolicy` | `revoke` of each attached managed `Policy` of `T` | *inference*, as above |
+| `iam:AttachGroupPolicy` | `grant` of each member | as today |
+| `iam:PutGroupPolicy` | `grant` of each member, and `revoke` of the members' copies of the group's inline documents | PutRolePolicy page, by analogy (*inference*) |
+| `iam:DeleteGroupPolicy`, `DetachGroupPolicy` | `revoke` of the members' copies of the group's documents | *inference* |
+| `iam:RemoveUserFromGroup` (new row) | `revoke` of that user's copies of the group's documents | *inference* |
+| `iam:CreatePolicyVersion`, `SetDefaultPolicyVersion` on document `D` | `grant` of each holder of `D`, and `revoke` of every `Policy` and boundary `Guardrail` made from `D` | boundaries page (the delegation example denies them to protect a boundary) |
+| `iam:PutRolePermissionsBoundary`, `DeleteRolePermissionsBoundary` (and the `User` pair) | `revoke` of `T`'s boundary `Guardrail`; nothing when `T` has none | boundaries page |
+| `iam:AddUserToGroup` | `grant` of every user set | as today (D-indirect) |
+| `iam:CreateRole`, `CreateUser` | a created principal ([below](#created-principals)) | boundaries page (Zhang) |
+| `organizations:UpdatePolicy`, `DetachPolicy`, `DeletePolicy` | `revoke` of the SCP `Guardrail` | SCP page; only a set in the management account, which no SCP binds |
+
+Case by case:
+
+- **`aws-91`** (put a policy on itself, the deny in an attached policy): `grant(Atk)` adds an allow, and the attached `Policy` still denies, so the verdict is `met`.
+- **`aws-92`** (put a boundary on a role with none): nothing, `met`.
+- **`aws-93`** (delete its own policy): `revoke` of a document that holds no allow, `met`.
+- **`aws-61`** (`*` and its own deny): `any("*")` revokes the deny's document, and the set's own allow (`*`) stays. The verdict stays `unmet`.
+- **`batch` in `p45-checks`** (puts a policy on itself and denies the delete in the same inline policy): `PutRolePolicy` revokes that inline document, and `grant(Batch)` supplies the allow, so the verdict stays `unmet`.
+
+**GCP permissions:** GCP has no deny inside an allow policy. Its denies are deny policies, which are guardrails (see below).
+
+| Permission | Deed | Source |
+|---|---|---|
+| `resourcemanager.projects.setIamPolicy` (and the `folders` and `organizations` forms) | `grant(<the Account of that project, folder or organization>)` | resourcemanager roles page |
+| `iam.denypolicies.update`, `.delete` at a node | `revoke` of the deny-policy guardrails attached there | IAM roles page (only `roles/iam.denyAdmin`) |
+| `iam.serviceAccounts.setIamPolicy` | `assume`, as today (D-indirect) | |
+
+### Grant on a set and on an account
+
+- **`grant(T)` on a set:** the granted document is `any("*")` with `T`'s scope (its account, or none). AWS can attach a policy only to a role or user of the caller's own account, so a `grant` by pattern never leaves the subject's account ([scope](#scope)).
+- **`grant(A)` on an account:** the set that holds the statement gets the document `any("*")` with scope `A`. That scope covers the declarations in `A` and its descendants. This is GCP's "may change the allow policy of the project, folder or organization". The caller can grant any role there to itself, so one self-grant is the whole effect.
+  - **O1:** `user:eve` with `roles/resourcemanager.projectIamAdmin` gets `grant(GcpProjectPatternsSynthetic)`. She then holds every service account of the project and deletes the database.
+  - **O2:** a folder or organization grant of `roles/owner` is `grant(<the folder or organization>)`, and inheritance comes from `partOf`.
+
+### Guardrails
+
+A `Guardrail` is a deny, with an optional ceiling, that binds sets **from outside them**. Three things follow:
+
+- **No grant ever lifts it.** A grant adds an allow, and the guardrail's deny still wins.
+- **No pattern matches a guardrail that has no account.** Only a statement that names it can `revoke` it, so `any("*")` never reaches it. A guardrail with an account (a permissions boundary in that account) is in the scope of the account's sets, so an in-account administrator's patterns can lift it. That is AWS's rule: a role with `iam:*` can replace its own boundary.
+- **It binds created principals.** A guardrail that bounds an account binds a set the attacker creates in that account.
+
+This answers the audit's `core/c1.infra`:
+
+```ts
+const Scp: Guardrail = { label: "organization SCP", deny: [delete(Db)], bounds: ["*"] }
+const Admin: PermissionSet = { label: "admin", allow: [any("*")], trusts: [] }
+const Dev: PermissionSet = { label: "dev", allow: [read(Db), grant(Dev)] }
+
+cannot(Admin, "delete", Db)   // met: no grant lifts Scp, and no pattern matches it
+cannot(Dev, "delete", Db)     // met
+```
+
+**What the import writes** comes in a later stage, the guardrail import. P47 fixes the shape, so that the later stage only reads providers:
+
+| Provider resource | Guardrail | `bounds` | `account` |
+|---|---|---|---|
+| `aws_organizations_policy` (SERVICE_CONTROL_POLICY) and its `aws_organizations_policy_attachment` | deny = its `Deny` statements; ceiling = its `Allow` statements unless they are `FullAWSAccess` | the attached accounts and OUs, as `Account` declarations with `partOf` | none: lifted only from the management account |
+| `permissions_boundary` on `aws_iam_role` or `aws_iam_user` | one guardrail per role: ceiling = the boundary document's allows, deny = its denies | that one set | the role's account |
+| `google_iam_deny_policy` | deny = its denied permissions, mapped by the action table | its `parent` (an organization, folder or project `Account`), every set in it or below it | none |
+
+Two notes on these rows:
+
+- **A boundary and a resource policy.** The AWS evaluation page says a resource policy that names a **user** is not limited by that user's boundary. So for a user named directly by a same-account resource policy, the import writes the boundary without its ceiling and leaves a note. That keeps the reading toward reachable.
+- **Who bounds a set.** A guardrail bounds every set it names, including `anyone` and created sets, because an SCP binds the member account's root. The exceptions are sets in another account: the SCP page says "They also don't affect users or roles from accounts outside the organization."
+
+### Scope
+
+<!-- constrained-by ./iam-import.md#decision-d-targets-arns-that-name-no-modeled-component -->
+
+**Where things live.** Every set, component, `Policy` and `Guardrail` may carry an `account`. Accounts nest by `partOf`:
+
+- AWS: an account is `partOf` an OU, and an OU is `partOf` the organization.
+- GCP: a project is `partOf` a folder or an organization, and a folder is `partOf` a folder or the organization.
+
+`within(A)` is `A` and every account below it.
+
+**Coverage by a pattern.** A pattern in a statement of set `s` matches a declaration `x` of the right kind when either of these holds:
+
+- **In scope:** `x` has no account, or `s` has no account, or `x`'s account is `within(s.account)`. The exception is a `Guardrail` with no account, which no pattern matches.
+- **Admitted:** the target's own policy admits `s`. For an `assume`, `x`'s `trusts` names `s` or an account that holds `s`. Nothing admits `grant`, `revoke` or `pass` across accounts. AWS cannot attach a policy in another account, and "You can only use the `PassRole` permission to pass an IAM role to a service that shares the same AWS account".
+
+A set marked `anyone` or `createdBy` is matched by no pattern.
+
+**Coverage by a name.** A name always covers. Whoever writes a name asserts that the provider allows that request. The import writes a name across accounts only when both sides allow it (AWS cross-account: an identity allow **and** a resource policy). On GCP it writes a name wherever the grant on the target allows it, since every GCP grant is on the resource.
+
+**Trust.** `assume(T)` by `s` requires:
+
+| `s` and `T` | Requirement |
+|---|---|
+| Same account (or either has none) | `s`'s allow covers the assume and `T`'s `trusts` is left out, **or** `T`'s `trusts` names `s` or `s`'s account. Naming `s` is enough on its own ([Decision 6](#decision-6-a-same-account-trust-is-enough-on-its-own)) |
+| Different accounts | `s`'s allow covers the assume **and** `T`'s `trusts` names `s` or an account that holds `s` |
+
+**Granted scope.** The document a grant adds covers the declarations its scope covers. It is `any("*")` read with `s`'s scope replaced by the grant's.
+
+**Hand-written models.** A model that declares no `Account` puts everything in no account, so scope changes none of its answers.
+
+**Effect on P3:** in `p45-checks/aws.expected`, `IamRoleAdmin`'s `any("*")` no longer matches `IdentityAccount444455556666`, which lives in account `444455556666`. The eight `holds:` lines lose it.
+
+### Outsiders and anonymous callers
+
+<!-- constrained-by ./compromise.md#reading-aws-permissions -->
+
+- **An outside identity** (`IdentityAccount<ID>`, `IdentityOidc…`, a GCP `user:`, `group:` or `domain:`, another project's service account) is a set in its own `Account`:
+  - for another AWS account, the account `AwsAccount<ID>`;
+  - for an OIDC or SAML provider, an account labelled with the provider's host;
+  - for a GCP person or group, an account labelled with the domain.
+  
+  Patterns of in-state sets therefore never reach it.
+- **The anonymous caller.** `Principal: "*"` (including `{"AWS": "*"}`), `allUsers` and `allAuthenticatedUsers` become a set with `anyone: true` (`IdentityAnyone`, `IdentityAllUsers`, `IdentityAllAuthenticatedUsers`). **Every attacker holds it from the start**, since anyone may send an anonymous request, and anyone can open an AWS or Google account. The `holds:` line of every set lists it.
+- **Resource policies (O8).** A queue or topic policy `Allow` writes its deeds on the principals it names:
+  - the anonymous set, for `"*"`;
+  - `IdentityAccount<ID>`, for another account, whose own policies are outside the state and read as allowing;
+  - a role or user of the state:
+    - **in the same account:** a union of the two policies, as today;
+    - **in another account:** written only when that principal's own policies also allow the request.
+  - The S3b reading of conditions on `"*"` applies too. A condition that limits the caller to a service on behalf of a resource (`aws:SourceArn` and the rest) adds nothing.
+- **Joined with S3b and S3c.** The external components `Account<ID>` (S3b) and `Principal<Name>` (S3c) gain `account` and `runsAs: [Identity…]`, so `cannot(Account444455556666, "write", SqsQueueJobs)` can be asked. A channel with `sendersAll: true` corresponds to the anonymous set's `write` on it. Both are written from **one reading** of the policy, so the network answer and the permission answer agree by construction. The checks test the agreement directly: for each channel, its external senders are exactly the external components whose set writes it, and `sendersAll` holds exactly when an anonymous set writes it.
+- **`"*"` in a trust policy** (`aws-54`, an O11 item). The import already writes `IdentityAnyone` with `assume(T)`. Every attacker now holds that set, so every attacker holds `T`, which is AWS's answer. The other O11 items stay out of P47: the `SourceVpc` deny, a project named by its number, and the missing `_iam_policy` types.
+
+### Created principals
+
+<!-- constrained-by #guardrails -->
+
+When a set may create a principal (`iam:CreateRole`, `iam:CreateUser`, `iam.serviceAccounts.create`), the import writes **one created set per account and kind**:
+
+```ts
+const IamRoleCreated111111111111: PermissionSet = {
+  label: "a role created in 111111111111", allow: [], account: AwsAccount111111111111,
+  trusts: [IamRoleAtk], createdBy: [IamRoleAtk],
+}
+```
+
+- **Trust.** The creator writes the new role's trust policy, so it can name itself. `trusts` lists every creator. Under [Decision 6](#decision-6-a-same-account-trust-is-enough-on-its-own), a creator then holds the role with no `sts:AssumeRole`. A created user has `trusts: []` and is held through `iam:CreateAccessKey` or `CreateLoginProfile`, written as `pass` (D-indirect).
+- **What reaches it.** The creators' other statements are matched against the ARN pattern the `Create…` statement allows (`arn:aws:iam::111111111111:role/tmp-*`). `AttachRolePolicy` and `PutRolePolicy` there become `grant(IamRoleCreated…)`, and `iam:PassRole` there becomes `pass`.
+- **What binds it.** No document of the creator binds it, and no `deny` of the creator does: the page says Zhang "can create a user that can then access Amazon S3 resources that he can't access". Guardrails that bound its account do bind it.
+- **Boundary conditions.** A `Create…` statement with an `iam:PermissionsBoundary` condition would force a boundary onto the new set. That condition is not read: the allow keeps it, with a note. That is toward reachable.
+- **Patterns and drift.** No pattern matches a created set, since it does not exist until someone creates it, and `drift` skips it, since it has no `terraform`.
+- **One set per account is enough.** A second creator's grants to the shared set matter only if the attacker holds that creator, and then it can create its own.
+
+Case `aws-6b` (create, attach and assume `tmp-*`) becomes `unmet`. So does a new case `aws-6e`, the same with the creator denied the delete. Case `aws-6c` (create a user and its key) becomes `unmet`.
+
+### Preconditions of a takeover (P4)
+
+**GCP: a takeover needs `actAs`** ([Decision 9](#decision-9-where-the-actas-precondition-lives)). The import writes `write(C)` for these permissions only when **the same member** also holds `iam.serviceAccounts.actAs` on every service account `C` runs as, or `C` runs as none:
+
+| Permission | Source |
+|---|---|
+| `run.services.update` | Cloud Run deploying page |
+| `cloudfunctions.functions.update`, `.sourceCodeSet` | Functions roles page |
+| `compute.instances.setMetadata` | Compute IAM page ("Set instance metadata on an instance that runs as a service account") |
+| `compute.instances.setServiceAccount` | Compute IAM page ("Reconfigure an instance to run as a service account") |
+| `compute.projects.setCommonInstanceMetadata` | *inference*, by the same rule |
+
+`delete` rows are unchanged.
+
+**AWS: `iam:PassedToService` is read.** An `iam:PassRole` statement with `iam:PassedToService` under `StringEquals` or `StringLike` writes `pass(T)` only for a role `T` whose trust names a service the values match. Other operators, and values that match no service of the trust, give nothing for that role, with a note. This replaces "read as not limiting, with no note" ([Conditions](./iam-import.md#conditions)). Case `aws-20` becomes `met`, and its control `aws-20b` (the condition names `ec2.amazonaws.com`, and the role trusts EC2) stays `unmet`.
+
+**`getOpenIdToken`** gives nothing ([Decision 10](#decision-10-getopenidtoken)). Case `gcp-31` becomes `met`.
+
+### Fixpoint and encoding
+
+The P44 bound `K = 2n` counted two monotone bits per set (held, granted). P47 has these bits:
+
+- `h[s]` (held);
+- `g[s][A]` (granted with scope `A`, for each account and "none");
+- `r[s]` (own deny revoked);
+- `r[P]` for each `Policy`;
+- `r[G]` for each `Guardrail`.
+
+All of them are monotone: nothing the attacker does turns one off. Each round turns on at least one bit, or the closure is fixed. So `K` = the number of bits is complete, and the unrolling still stops at the first round equal to the one before. `perm_k(s, a, x)` is the four-part rule [above](#adds-and-removes), with the bits of round `k`. The formula stays propositional.
+
+### Output and diagnostics
+
+- **New chain steps:**
+  - `S revokes X`, for a set, `Policy` or `Guardrail`;
+  - `S grants A`, for an account;
+  - `S creates T`, which the chain prints before the first step on a created set.
+- **Set blocks:** one block per `PermissionSet`, the `anyone` and created sets included. No block is printed for a `Policy`, a `Guardrail` or an `Account`.
+- **The `bounds:` clause:** `; permissions: every escalation, conditions on the source network only` is unchanged.
+- **`WrongKind`:** `revoke` on something that is not a set, a `Policy` or a `Guardrail`; `grant` on a component; `bounds` holding a component; `account` naming a non-`Account`; `partOf` on an `Account` naming a non-`Account`.
+- **`InvalidClause`:** a `Policy` named by two sets ([Decision 2](#decision-2-where-a-deny-lives)); a cycle of `partOf`; `createdBy` naming the set itself.
+- **`UnmatchedPattern`:** also for a pattern in `bounds`.
+
+## Decisions
+
+Each Decision gives its options, what each costs, and a recommendation. Every recommendation follows the user's rule: the option that is semantically right, never the one that is quick. Decisions 1, 3, 6, 7 and 11 change earlier Decisions, and each one says which.
+
+### Decision 1: what `grant` gives
+
+<!-- derived-from ./permissions.md#decision-4-which-escalations -->
+
+This changes P44 Decision 4 as the user took it ("a grant lifts the granted set's denies").
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) `grant` adds only, and a new deed `revoke` lifts one layer** | AWS's rule: an added allow never beats an explicit deny. `aws-91`, `92` and `93` stop being false alarms. An administrator with `any("*")` still revokes its own documents | One deed more. The samples' `Ops2` verdict flips. Hand-written models that relied on `grant` to lift a deny must add `revoke` |
+| (b) Keep P44 Decision 4 and add only the guardrail | `aws-91`, `92` and `93` stay false alarms. Every permissions-management action keeps meaning "everything" | none beyond the guardrail |
+| (c) Keep `grant` as it is, and add a pure-add deed (`attach`) | Old models keep their answers. The import writes `attach` for adds, and `grant` becomes "add and lift everything" | Two deeds that overlap, and `grant` keeps a meaning no provider action has |
+
+**Recommended: (a).** The cost is the `revoke` deed, the per-layer bits in the encoding, and the changed verdicts listed in [Pinned outputs](#pinned-outputs).
+
+### Decision 2: where a deny lives
+
+Whether "deleting a policy" lifts a deny depends on which document holds the deny.
+
+| Option | `aws-91` (`PutRolePolicy`, deny in an attached policy) | `aws-93c` (allow and deny in one inline document, then `DeleteRolePolicy`) | Cost |
+|---|---|---|---|
+| (a) One deny list per set, and `revoke(S)` lifts all of it | `unmet` (false alarm): `PutRolePolicy` must lift inline denies, and so lifts this one too | `unmet` (false alarm) | none beyond Decision 1 |
+| (b) Denies in per-attachment guardrail-like layers; lifting keeps the document's allows | `met` | `unmet` (false alarm): the deleted document's `rds:*` is kept | A layer declaration per deny-holding document |
+| **(c) Per-attachment `Policy` declarations that hold the document's allows and denies; lifting removes the whole document** | `met` | `met` | As (b), and the allows of a deny-holding document move into its `Policy`. The `perm` rule gets the "some document allows and does not deny" part |
+
+**Recommended: (c).** It is the only option that reads both cases as AWS does.
+
+- **Size:** the import writes a `Policy` only for a document that holds a `Deny`. That is one per attachment, so that detaching from one role leaves the others bound. Documents with no deny stay merged into `allow`, as today, so only states with denies change.
+- **Shared documents:** a document shared by two roles becomes two `Policy` declarations. `CreatePolicyVersion` revokes both.
+- **Hand-written models:** in these, `deny` on the set stays the set's own layer.
+
+### Decision 3: the guardrail
+
+This changes P44 [Decision 2](./permissions.md#decision-2-the-shape-of-the-language) ("a guardrail that must bind every set is written into each set's `deny`") and P45 [D-not](./iam-import.md#decision-d-not-notaction-notresource-boundaries-scps) (boundaries and SCPs not read).
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) A `Guardrail` root type with `deny`, an optional ceiling, `bounds` and `account`; lifted only by a named `revoke`, or by patterns in its own account** | X1 can be written. SCPs, permissions boundaries and GCP deny policies share one shape. Created and anonymous sets are bound too | A type and the `r[G]` bits |
+| (b) A `guardrails` field of deny statements on each set | Simple, but an SCP must be copied into every set. It cannot bind a created set, and it cannot be lifted as one thing (`CreatePolicyVersion` on a boundary) | Duplication |
+| (c) Boundaries only (a `boundary` field) | No SCPs or GCP deny policies | Leaves X1 for hand-written models |
+
+**Recommended: (a).** The import of SCPs, boundaries and deny policies comes in the guardrail-import stage. P47 implements the type and the semantics, and the import writes only the boundary note it writes today.
+
+### Decision 4: scope as an `Account` declaration
+
+This changes P45 [D-targets](./iam-import.md#decision-d-targets-arns-that-name-no-modeled-component) on "`"*"` versus names", the audit's Decision 5 in its careful form.
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) An `Account` root type with `partOf`, a field `account`, and the [pattern rule](#scope): in scope, or admitted by the target** | Patterns stop at the account. GCP folders and organizations nest. Cross-account trust works by pattern only where the trust admits. Hand-written models with no account keep their answers | Every imported set and component in a state with IAM gains `account:`, and each account is declared |
+| (b) A string field (`account: "111111111111"`) | No ancestry for GCP folders, so O2 cannot use inheritance | GCP needs a second mechanism |
+| (c) The audit's quick form: no pattern or grant reaches an `Identity…` set | P3's eight lines are fixed. Cross-account in-state roles (`aws-5a`) and AWS joined with GCP (`pgq`) stay wrong | none, but the user rejected it |
+
+**Recommended: (a).** The import writes `Account` declarations and `account:` only when it writes permission sets, so states without IAM do not change.
+
+A naming sub-choice: `Account` is used for AWS accounts and GCP projects alike, and is named `AwsAccount<ID>`, `GcpProject<Name>`, `GcpFolder<ID>` or `GcpOrganization<ID>`. The alternative is a provider-neutral word (`Realm`, `Tenancy`). That reads worse in an AWS model, and the label carries the provider's word anyway.
+
+### Decision 5: does a name cross accounts unchecked
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) A name always covers, and the import writes a cross-account name only where both sides allow** | GCP grants (which are resource-side) need no extra field. The solver does not need the target's resource policy | A hand-written cross-account name asserts the other side's consent |
+| (b) A name across accounts also needs the target's admission (`admits` on components) | The resource policy becomes language | A new field on every component a resource policy covers, and GCP must write `admits` for every grant |
+
+**Recommended: (a).** It is as faithful as (b) for imported models, since the import reads both sides from the state. For hand-written models, the name is the user's statement of consent.
+
+### Decision 6: a same-account trust is enough on its own
+
+This changes P44 ("Both sides must agree", [Escalation](./permissions.md#escalation)) and moves P45 [D-trust](./iam-import.md#decision-d-trust-a-same-account-trust-without-an-identity-allow) into the language.
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) In the same account, `trusts` that names `s` lets `s` assume with no allow of its own** | The evaluation page: a resource policy that names the principal is enough in the same account, and a role trust policy "must explicitly allow". The import stops writing the extra `assume(T)` D-trust needed. A created role trusts its creator | A hand-written set named in `trusts` with no `assume` in `allow` now holds the target. `aws.expected.infra` loses `assume(IamRoleDeployer)` on `IamRoleWorker`, and no verdict changes |
+| (b) Keep "both sides", with the import's duplicate `assume` | No language change | The language disagrees with AWS, and a created role needs the creator's `sts:AssumeRole` |
+
+**Recommended: (a).**
+
+### Decision 7: outside and anonymous callers
+
+This changes P44 [Decision 5](./permissions.md#decision-5-how-results-meet-compromise) in one point, and P45's "not written in P45" join of identities with external components ([Where P45 diverges](./iam-import.md#where-p45-reuses-s3b-and-s3c-and-where-it-diverges)).
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) `anyone` sets that every attacker holds; outside identities in their own accounts; external components with `runsAs` their identity, written from one reading** | `aws-80`, `80b`, `81` and `54` read as AWS does. The network and permission checks agree by construction, and the checks test that. `resistsCompromise` still does not read permissions | Every `holds:` line of a state with a public channel lists the anonymous set. S3b and S3c outputs gain `runsAs` and `account` on their external components |
+| (b) The audit's quick form: a `"*"` statement's deeds go to every same-account set | Callers outside the account and anonymous callers still reach nothing | The disagreement with S3b stays |
+| (c) Anonymous as a special principal `"*"` inside `trusts` and statements, with no set | No extra set | `cannot(IdentityAnyone, …)` cannot be asked, and there is a second way to name a principal |
+
+**Recommended: (a).**
+
+### Decision 8: principals the attacker creates
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) One created set per account and kind (`createdBy`), trusted by its creators, bound by the account's guardrails, not by the creators' documents** | `aws-6b`, `6c` and `6e` read as AWS does, and a guardrail still binds the created set | A field, and a set in each state where a role can be created |
+| (b) The audit's quick form: `grant(<creator>)` | `aws-6e` stays a miss, because the creator's own deny still binds it under Decision 1 | none |
+| (c) Not modeled, with a note | Known escalations (`CreateRole` with `AttachRolePolicy`) are missed | none |
+
+**Recommended: (a).**
+
+### Decision 9: where the `actAs` precondition lives
+
+The pages say a GCP update of compute needs `actAs` on its runtime account. This changes the GCP half of P45 [D-pass](./iam-import.md#decision-d-pass-pass-and-takeover-preconditions). The audit's Decision 3, as the user took it, applies this per action, after each action's page has been fetched. All five are settled above, four by a page and one by inference.
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) In the import: `write(C)` only when the same member also holds `actAs` on every account `C` runs as** | Exact against the solver. Both permissions must belong to the one caller, so two held sets cannot combine them. A later grant to the caller adds `any("*")` within the project, which covers both anyway | No language change. Three verdicts of `gcp.expected` flip |
+| (b) In the language: a component field `takeoverNeeds: pass`, and the solver requires `pass` on each `runsAs` along with the `write` | The same verdicts, and visible in a hand-written model | A field and a solver rule, with no answer different from (a) |
+| (c) Keep today's reading | `gcp-20`, `21` and `22` stay false alarms | none |
+
+**Recommended: (a).** It is as faithful as (b), and (b) adds a rule that changes no answer. With `actAs` the caller already holds the account by `pass`, so the write then adds only damage to `C`.
+
+### Decision 10: `getOpenIdToken`
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) Gives nothing** | The page says ID tokens "are not directly accepted by most Google APIs". An ID token calls a Cloud Run service or function, which runs that service's own code, like `lambda:InvokeFunction` | An organization that deployed identity federation to accept ID tokens would be missed. The state does not show that federation |
+| (b) Keep `assume` | `gcp-31` stays a false alarm | none |
+
+**Recommended: (a).** It changes only `roles/iam.serviceAccountOpenIdTokenCreator`, since every other role that holds `getOpenIdToken` also holds `getAccessToken`.
+
+### Decision 11: `iam:PassedToService`
+
+This changes the P45 [Conditions](./iam-import.md#conditions) line "read as not limiting, with no note".
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) Read it against the services `T` trusts** | The page states what the key limits. `aws-20` reads as AWS does | Rows of the trust are matched against the condition values |
+| (b) Keep it unread | `aws-20` stays a false alarm | none |
+
+**Recommended: (a).** A gap remains: the page says "Some services do not support this condition key", and a service that ignores the key would accept the pass. The page does not list those services, so the condition is read as written, and the note names the services it excludes.
+
+## Fixes written against these semantics
+
+<!-- derived-from #semantics -->
+
+| Finding | Fix | Probes that flip | Controls that stay |
+|---|---|---|---|
+| O1 | `resourcemanager.projects.setIamPolicy` → `grant(<project Account>)` on the member's set, for a person as for a service account | `gcp-08` (both checks) | `gcp-07`, `gcp-09` (`unmet`) |
+| O2 | `google_folder_iam_*` and `google_organization_iam_*` read. A grant on a folder or organization is a grant on that `Account`, and inheritance comes from `partOf`, which `google_project.folder_id` and `org_id` and `google_folder.parent` give. Only when the state holds no `google_project` for a project does the import add the folder or organization as that project's parent, with a note | `gcp-13`, `14` (fallback), `gcp-13b`, `14b` (project under that folder or organization) | `gcp-13c`, `14c` (project under another folder or organization: `met`) |
+| O8 | [Outsiders](#outsiders-and-anonymous-callers): anonymous sets, identities in their own accounts, the join with S3b and S3c | `aws-80`, `80b`, `81`, `81b`; `gcp-24b` (an `allUsers` topic written by any service account) | `aws-82` (`unmet`), `aws-83` (`met`) |
+| O10 | [Created principals](#created-principals) | `aws-6b`, `6c`, `6e` | `aws-60` (`met`) |
+| P2 | [Adds and removes](#adds-and-removes) | `aws-91`, `92`, `93`, `93c` | `aws-61`, `93b`, `01`, `03`, `04` (`unmet`); `aws-90` (`met`) |
+| P3 | [Scope](#scope) | `aws-5a`; `aws-p3` (admin no longer holds the partner identity) | `aws-5b` (the other account's trust names ours: `unmet`) |
+| P4, Decision 3 | [Preconditions](#preconditions-of-a-takeover-p4) | `gcp-20`, `21`, `22`, `31`; `aws-20` | `gcp-02`, `03`, `04`, `05`, `19` (`unmet`); `aws-14`, `aws-20b` (`unmet`) |
+| X1 | [Guardrails](#guardrails) | `core` probes (hand-written) | `core` probes without a guardrail |
+
+The cases of P46 (`aws-27`, `40`, `70` and `94`, `gcp-23`) are not asserted here, so the checks stay valid when P46 lands.
+
+## Pinned outputs
+
+<!-- derived-from #fixes-written-against-these-semantics -->
+
+The expected answers below were derived by hand from this memo. Where an oracle computes them, that is said. The checks pin the hand-derived ones (`prototype/permissions/p47/expected/`).
+
+| Class | Files | Change |
+|---|---|---|
+| Hand-written `grant` | `samples/permissions/guardrails.infra` | `cannot(Ops2, "delete", DbOrders)`: `unmet` → `met`. `grant(Batch)` no longer lifts `Batch`'s deny. Its `// expect:` line changes. The language test `a_grant_helps_only_a_set_the_attacker_holds_and_lifts_its_denies` (`crates/infracle-cli/tests/permissions.rs`) is rewritten around `revoke` |
+| Hand-written, no `grant` | `samples/permissions/escalation.infra`, `prototype/permissions/audit/core/c1.infra` | `escalation.infra`: no change (the P47 oracle computes it). `c1.infra`: `cannot(Dev, "delete", Db)`: `unmet` → `met` (`grant(Dev)` no longer lifts `Dev`'s deny); `Admin` stays `unmet` (`any("*")` revokes its own deny) |
+| `gcp.expected` (`p45-checks`) | three verdicts, three `holds:` lines | `cannot(ServiceAccountWorker, "hold", ServiceAccountApp)`, `cannot(ServiceAccountWorker, "delete", SqlDatabaseInstanceOrders)` and `cannot(ServiceAccountDeployer, "hold", ServiceAccountApp)` go `unmet` → `met`. `ServiceAccountApp` holds `Admin, App, Deployer`; `Deployer` holds `Admin, Deployer`; `Worker` holds `Worker`. `gcp.expected.infra` loses `write(CloudRunV2ServiceWorker)` and `write(InstanceApp)` |
+| `aws.expected` (`p45-checks`) | eight `holds:` lines | Each loses `IdentityAccount444455556666`. No verdict changes. `aws.expected.infra`: `IamRoleApp`'s and `IamRoleBatch`'s denies move into `Policy` declarations (Decision 2); `IamRoleBatch` gains `revoke` of its inline `Policy`; `IamRoleWorker` loses `assume(IamRoleDeployer)` (Decision 6); every set gains `account: AwsAccount111111111111` |
+| States with IAM and a public or partner channel | `qsecure`, `qalone`, `pgq`, `palone`, `pgsecure`, `samples/terraform-queue-secure`, `samples/terraform-pubsub-secure` | Anonymous sets (`IdentityAnyone` with `write` on the open queue; `IdentityAllUsers`), `IdentityAccount<ID>` for the partner queue's account, and `runsAs` and `account` on `Account<ID>` and `Principal<Name>`. `compromise` blocks gain the anonymous set in every `holds:` line, plus the writes it permits. Where these models have `resistsCompromise`, the verdicts do not change: P44 Decision 5 still keeps permissions out of them |
+| States with IAM and nothing outside | `cfsecure`, `gsecure`, `aws-serverless`, `aws-eks`, `gcp-cloudrun-sql`, `loki-aws`, `samples/terraform-cloudflare-secure`, `samples/terraform-gcp-secure`, `samples/terraform-memorystore` | `Account` declarations and `account:` on sets and components. No verdict or `holds:` change expected; any difference is reviewed. In `pgq`, the AWS sets with `any("*")` stop reaching the GCP service accounts (P3) |
+| States without IAM | every other state | Byte for byte |
+
+## Checks
+
+<!-- derived-from #fixes-written-against-these-semantics -->
+
+Written before the implementation, in [`prototype/permissions/p47/`](../prototype/permissions/p47/README.md):
+
+- **`oracle.py`:** an oracle forked from P44's and written from this memo alone. It generates random models in the new language (accounts with `partOf`, `Policy`, `Guardrail`, `revoke`, `grant` on accounts, `anyone` and created sets, account `trusts`) and computes every set block and verdict by an explicit fixpoint.
+  - **`P47_NO_RULE=1`:** generates only P44's syntax and computes P44's rules. It must give `diffs 0` against today's binary, which checks that the fork still reads P44 as the binary does.
+  - **Default:** on models in P44's syntax, the P47 rules must differ from today's binary on some models (Decisions 1 and 6). On models that use the new syntax, today's binary rejects every one.
+  - **Mutants:** guardrail ignored; `revoke` read as `grant`; scope ignored; a created set bound by its creator's deny; `grant` lifting denies (P44 Decision 4); a lifted `Policy` keeping its allows (Decision 2 (b)); the anonymous set not held; trust needing both sides (Decision 6 (b)).
+- **`checks.py`:** builds the audit probes and the new cases of [Fixes](#fixes-written-against-these-semantics) with the audit labs, imports them, appends their `cannot` lines and runs `verify`. Verdicts are matched by the check's text; a missing verdict counts as a failure.
+  - **`--today`:** asserts today's verdicts, to check the script itself.
+  - **Default:** asserts the P47 verdicts and lists every case that must flip and every control that must stay.
+  - It also checks the S3b and S3c agreement of O8.
+- **`expected/`:** the P47 `holds:` lines and verdicts of `p45-checks` (`aws.expected`, `gcp.expected`). `run_p45.sh` runs the P45 probes with a binary and diffs against them.
+- **`core.infra`:** hand-written probes of X1, `revoke`, scope and created sets, with `// expect:` verdicts.
+
+## Left out of P47
+
+- **The guardrail import** (SCPs, boundaries' ceilings, GCP deny policies): the shape is fixed [here](#guardrails), and the reading comes in the guardrail-import stage.
+- **Session policies** and `aws:PrincipalArn` wildcards in resource policies.
+- **GCP:** organization policy constraints and `iam.roles.update`, which belong to P48.
+- **The rest of O11:** the `SourceVpc` deny, a project named by its number, and the missing `_iam_policy` types.
+- **Positive requirements** (P52).
+- **Reading permissions in `resistsCompromise`** (P44 Decision 5).
