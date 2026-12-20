@@ -1,6 +1,6 @@
 // Guardrail-import check, written before the implementation from docs/guardrail-import.md alone:
 // the declarations the import must write for case g-pb-06 (checks.py), laid over today's import.
-// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI15: Decision 1 .. 15).
+// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI16: Decision 1 .. 16).
 // iam:PermissionsBoundary on CreateRole: atk's created roles carry the ec2-only boundary, so they are a
 // created set of their own, apart from admin's (GI10).
 const IamRoleCreated111111111111Ec2Only: PermissionSet = { label: "a role created in 111111111111 with the boundary ec2-only", allow: [], trusts: [IamRoleAtk], account: AwsAccount111111111111, createdBy: [IamRoleAtk] } // GI10

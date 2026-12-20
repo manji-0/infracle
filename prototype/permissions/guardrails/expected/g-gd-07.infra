@@ -1,0 +1,5 @@
+// Guardrail-import check, written before the implementation from docs/guardrail-import.md alone:
+// the declarations the import must write for case g-gd-07 (checks.py), laid over today's import.
+// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI16: Decision 1 .. 16).
+// Denying cloudsql.googleapis.com/instances.import leaves cloudsql.users.update, which also gives
+// write on the instance, so the rule denies no deed and no guardrail is written (GI16).

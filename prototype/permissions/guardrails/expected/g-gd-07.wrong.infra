@@ -1,0 +1,6 @@
+// Guardrail-import check, written before the implementation from docs/guardrail-import.md alone:
+// the declarations the import must write for case g-gd-07 (checks.py), laid over today's import.
+// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI16: Decision 1 .. 16).
+// changes: cannot(ServiceAccountAtk, "write", SqlDatabaseInstanceOrders) to met
+// Wrong: a denied permission denies its deed though another permission still gives it.
+const DenyGuard: Guardrail = { label: "google_iam_deny_policy.guard rule 1", deny: [write(SqlDatabaseInstanceOrders)], bounds: [ServiceAccountAtk], over: [GcpProjectPatternsSynthetic], terraform: "google_iam_deny_policy.guard" } // GI11 GI12

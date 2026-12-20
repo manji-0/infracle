@@ -1,6 +1,6 @@
 // Guardrail-import check, written before the implementation from docs/guardrail-import.md alone:
 // the declarations the import must write for case g-rcp-01 (checks.py), laid over today's import.
-// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI15: Decision 1 .. 15).
+// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI16: Decision 1 .. 16).
 // changes: cannot(IamRoleAtk, "write", SqsQueueJobs) to met
 // Wrong: the RCP binds the anonymous set, and the sets of the organization reach the queue only through it.
 const AwsRootRex12: Account = { label: "r-ex12" } // GI3

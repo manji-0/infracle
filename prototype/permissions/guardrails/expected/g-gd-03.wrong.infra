@@ -1,6 +1,6 @@
 // Guardrail-import check, written before the implementation from docs/guardrail-import.md alone:
 // the declarations the import must write for case g-gd-03 (checks.py), laid over today's import.
-// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI15: Decision 1 .. 15).
+// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI16: Decision 1 .. 16).
 // changes: cannot(ServiceAccountAtk, "delete", SqlDatabaseInstanceOrders) to met
 // Wrong: the denial condition is ignored.
 const DenyGuard: Guardrail = { label: "google_iam_deny_policy.guard rule 1", deny: [delete(SqlDatabaseInstanceOrders)], bounds: ["*"], over: [GcpProjectPatternsSynthetic], terraform: "google_iam_deny_policy.guard" } // GI11 GI12

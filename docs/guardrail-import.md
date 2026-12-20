@@ -76,9 +76,9 @@ From the provider docs (`hashicorp/terraform-provider-aws` and `terraform-provid
 
 - `aws_organizations_policy`: `content`, `name`, `type` ("Default: `SERVICE_CONTROL_POLICY`"; `RESOURCE_CONTROL_POLICY` among the others), `id`, `arn`.
 - `aws_organizations_policy_attachment`: `policy_id`, `target_id` ("Unique identifier (ID) of the root, organizational unit, or account number that you want to attach the policy to.").
-- `aws_organizations_organization` (resource and data source): `accounts` ("List of organization accounts including the master account."), `non_master_accounts`, `master_account_id`, `roots` with `policy_types`. The data source exports `accounts` and `roots` "only for the master account or a delegated administrator".
+- `aws_organizations_organization` (resource and data source): `accounts` ("List of organization accounts including the master account."), `non_master_accounts`, `master_account_id`, `roots` with `policy_types`. The data source page says `accounts` and `roots` are exported only for the management account or a delegated administrator, and are empty otherwise (paraphrased).
 - `aws_organizations_organizational_unit`: `parent_id` ("ID of the parent organizational unit, which may be the root"), `accounts` ("Does not return account information for child Organizational Units."). `aws_organizations_account`: `parent_id`, `id` ("AWS account ID").
-- `data.aws_organizations_policies_for_target`: `target_id`, `filter`, `ids` ("List of all the policy IDs found.").
+- `data.aws_organizations_policies_for_target`: `target_id`, `filter`, `ids` ("List of all the policy IDs found."). That `ids` holds the policies attached to the target itself, not those inherited, is *inference* from the underlying `ListPoliciesForTarget` call; Decision 2 reads one data source per level.
 - `aws_organizations_resource_policy`: `content`, the delegation policy.
 - `aws_iam_role` and `aws_iam_user`: `permissions_boundary` ("ARN of the policy that is used to set the permissions boundary").
 - `google_iam_deny_policy`: `parent` ("The attachment point is identified by its URL-encoded full resource name."), `name`, `rules[].deny_rule` with `denied_principals`, `exception_principals`, `denied_permissions`, `exception_permissions`, `denial_condition` (`expression`, `title`).
@@ -87,7 +87,8 @@ Not settled by a page, each marked *inference* where the memo leans on it:
 
 - Whether the account in an Organizations policy ARN is the management account. The ARN format was read only through a summary, and no sentence says which account appears. The import does not rely on it ([Decision 3](#decision-3-which-accounts-an-attachment-binds)).
 - Whether a policy can be attached directly to the management account. The attach page is silent. Under Decision 3 it does not matter: the management account is never bound.
-- How the `aws:PrincipalOrgID` key behaves for an anonymous request under an operator without `IfExists` ([Decision 6](#decision-6-conditions-on-a-guardrails-statements)).
+- How a principal key reads for an anonymous request, which carries none. That an `…IfExists` operator is true when the key is absent is *inference* here: the IAM condition-operator page was not read for this memo ([Decision 6](#decision-6-conditions-on-a-guardrails-statements)).
+- That the delegation policy is the only way a member account may call `AttachPolicy`, `DetachPolicy` or `UpdatePolicy`. The API pages say "the management account or a member account that is a delegated administrator", and the delegation page describes the policy; that no other route makes a member account a delegated administrator for policies is *inference* ([Decision 4](#decision-4-who-may-lift-an-organization-guardrail)).
 - The full table of permissions a deny policy supports was read only in part: the Cloud Functions and Cloud SQL rows (`cloudfunctions.googleapis.com/functions.delete`, `cloudsql.googleapis.com/instances.delete` and others) were read; the `iam`, `pubsub`, `cloudresourcemanager` and `run` rows were not ([Decision 12](#decision-12-gcp-permission-names)).
 
 ## What the import writes
@@ -117,12 +118,12 @@ Not settled by a page, each marked *inference* where the memo leans on it:
 | `organizations:AttachPolicy` | `revoke` of each ceiling guardrail at a target it may attach to: the holder may attach `FullAWSAccess` |
 | `organizations:DisablePolicyType` | `revoke` of every guardrail of that type below the root |
 | `organizations:DeletePolicy` | nothing: an attached policy cannot be deleted |
-| `organizations:LeaveOrganization` (a member account, not a delegated administrator) | `revoke` of every SCP and RCP guardrail of the holder's account |
+| `organizations:LeaveOrganization` (a member account) | `revoke` of every SCP and RCP guardrail of the holder's account |
 | `iam:DeleteRolePermissionsBoundary`, `PutRolePermissionsBoundary` (and the `User` pair) | `revoke` of the target's boundary guardrail (P47's row, now with something to revoke) |
 | `iam:CreatePolicyVersion`, `SetDefaultPolicyVersion` on a boundary document | `revoke` of every boundary guardrail made from it (P47's row) |
 | `iam.denypolicies.update`, `.delete` held on the organization | `revoke` of the deny guardrails below it |
 
-The holder must be in an account of the guardrail's `managedFrom` for the organizations rows, or the bound account itself for `LeaveOrganization`.
+The import writes the organizations rows only for a holder in an account of the guardrail's `managedFrom`, and `LeaveOrganization` only for a holder in the bound account.
 
 **Language:** one field, `managedFrom: [Account]` on a `Guardrail` ([Decision 4](#decision-4-who-may-lift-an-organization-guardrail)). A pattern of set `s` matches a guardrail with `managedFrom` when one of its accounts is `within(s.account)`, or `s` has no account. The guardrail's own patterns are still scoped by its `account`. Without the field, P47's rule stands. The P47 oracle reads the field (`prototype/permissions/p47/oracle.py`); every P47 check is unchanged by it.
 
@@ -139,9 +140,11 @@ The holder must be in an account of the guardrail's `managedFrom` for the organi
 
 ## Decisions
 
-Each Decision gives its options, what each costs, and a recommendation. Every recommendation is the option that is semantically right, never the one that is quick. **A Decision that changes something the user decided earlier says so in bold at its top**: Decisions 2, 4, 5, 7, 9, 10, 11 and 13 change rows of P47's [What the import writes](./grant-scope.md#guardrails) table or its action table, and Decision 10 changes P47 [Decision 8](./grant-scope.md#decision-8-principals-the-attacker-creates). Decision 14 revises the reasoning of P45 [D-not](./iam-import.md#decision-d-not-notaction-notresource-boundaries-scps).
+Each Decision gives its options, what each costs, and a recommendation. Every recommendation is the option that is semantically right, never the one that is quick. **A Decision that changes something the user decided earlier says so in bold at its top**: Decisions 1, 2, 3, 4, 5, 7, 9, 10, 11 and 13 change rows of P47's [What the import writes](./grant-scope.md#guardrails) table or its action table, and Decision 10 also changes P47 [Decision 8](./grant-scope.md#decision-8-principals-the-attacker-creates). Decision 14 revises the reasoning of P45 [D-not](./iam-import.md#decision-d-not-notaction-notresource-boundaries-scps). Decision 16 departs, for guardrails only, from P45's rule for reading a deny ([Reading a statement](./iam-import.md#reading-a-statement)).
 
 ### Decision 1: one SCP guardrail per attachment and account
+
+**This changes P47's table row for SCPs: `bounds` = "the attached accounts and OUs".**
 
 `revoke(G)` lifts `G` for every set it binds. Detaching lifts one attachment, and leaving the organization lifts every SCP for one account.
 
@@ -168,6 +171,8 @@ Each Decision gives its options, what each costs, and a recommendation. Every re
 
 ### Decision 3: which accounts an attachment binds
 
+**This changes P47's SCP row, whose `bounds` named the attached OUs and so, through `partOf`, every account below them, the management account included.**
+
 | Option | Effect | Cost |
 |---|---|---|
 | **(a) An account is bound when the state shows it below the target (`parent_id` chains, an OU's `accounts`, the organization's `accounts` for the root) and the state names the management account (`master_account_id`), which is never bound** | Nothing is bound on a guess. A workload state without the organization reads no SCP, with a note | Needs the organization in the state, or Decision 14's second input |
@@ -188,7 +193,7 @@ The management account and every delegated administrator may detach, update and 
 | **(b) A field `managedFrom: [Account]`: the management account and the delegated accounts. Patterns of sets in those accounts reach the guardrail. Without the delegation policy in the state, every member account may be delegated, and is listed** | A grant into an administering account reaches the guardrail, as in AWS. A state without the delegation policy reads SCPs as liftable by any member account whose sets hold the actions, with a note | A field, and in the encoding a guardrail's reach tested against a list. The oracle has it |
 | (c) `account` as a list | Same answers | Overloads `account`, whose single value also scopes the guardrail's own patterns |
 
-**Recommended: (b).** The delegation policy is read for its principals (account roots) and its `organizations:PolicyType` condition; an account that it allows any lifting action of Decision 5 joins `managedFrom`. A condition the import does not read is dropped from the allow, toward reachable.
+**Recommended: (b).** That the delegation policy is the only way a member account administers policies is *inference* from the pages ([What the providers document](#what-the-providers-document)); `g-scp-08`, `12` and `13` rest on it. The delegation policy is read for its principals (account roots) and its `organizations:PolicyType` condition; an account that it allows any lifting action of Decision 5 joins `managedFrom`. A condition the import does not read is dropped from the allow, toward reachable.
 
 ### Decision 5: what each organizations action lifts
 
@@ -197,9 +202,9 @@ The management account and every delegated administrator may detach, update and 
 | Option | Effect | Cost |
 |---|---|---|
 | (a) P47's row | `DeletePolicy` alone reads as a lift, though AWS refuses to delete an attached policy; `AttachPolicy`, `DisablePolicyType` and `LeaveOrganization` lift nothing, though each can | none |
-| **(b) The rows in [What the import writes](#what-the-import-writes)** | Each action lifts what its page says. `DetachPolicy` lifts the attachment's denies but no ceiling: removing one SCP of a level only narrows the union, and the last one cannot be detached. `AttachPolicy` lifts ceilings by attaching `FullAWSAccess`. `LeaveOrganization` lifts the account's guardrails unless the delegation policy names the account | Rows matched against each guardrail's policy, attachment and level |
+| **(b) The rows in [What the import writes](#what-the-import-writes)** | Each action lifts what its page says. `DetachPolicy` lifts the attachment's denies but no ceiling: removing one SCP of a level only narrows the union, and the last one cannot be detached. `AttachPolicy` lifts ceilings by attaching `FullAWSAccess`. `LeaveOrganization` lifts the account's guardrails | Rows matched against each guardrail's policy, attachment and level |
 
-**Recommended: (b).** `LeaveOrganization`'s other preconditions (a payment method, four days since creation) are not in the state, so leaving is read as possible, with a note. An SCP that denies `organizations:LeaveOrganization` denies that `revoke` (`g-scp-10`).
+**Recommended: (b).** `LeaveOrganization`'s preconditions are not in the state: a payment method, four days since creation, and not being a delegated administrator "for any AWS service enabled for your organization". The last is about services, not the policy-delegation policy, so the state never rules it out. Leaving is read as possible, with a note. An SCP that denies `organizations:LeaveOrganization` denies that `revoke` (`g-scp-10`).
 
 ### Decision 6: conditions on a guardrail's statements
 
@@ -214,7 +219,7 @@ SCP and RCP denies carry conditions far more often than identity policies: the b
 
 - An in-state role or user has its ARN and account. A created set's ARN is the pattern its `Create…` statement allows. It is left out of a `Deny` whose exception that pattern could match (`g-scp-12`), toward reachable.
 - `aws:PrincipalOrgID`: a set is in the organization when its account is in the organization's `accounts`. With no `accounts` in the state, an outside account's membership is unknown, and the statement binds no outside set.
-- The anonymous set has none of the keys. Under an `IfExists` operator the condition holds and the statement binds it. Under the same operator without `IfExists`, the pages read for this memo do not settle the result, so the statement does not bind it.
+- The anonymous set has none of the keys. Under an `IfExists` operator the condition holds and the statement binds it (*inference*, see [What the providers document](#what-the-providers-document); `g-rcp-01`'s flip rests on it). Under the same operator without `IfExists`, the pages read for this memo do not settle the result, so the statement does not bind it.
 - `aws:PrincipalIsAWSService` is false for every set the import writes.
 
 Other keys (`aws:RequestedRegion`, `aws:SourceVpce`, tags) are read as [Conditions](./iam-import.md#conditions) reads them for identity denies, or the statement is dropped (`g-scp-11`).
@@ -323,10 +328,21 @@ SCPs and deny policies usually live in the organization's state, not the workloa
 
 | Option | Effect | Cost |
 |---|---|---|
-| **(a) Compare each `Guardrail` by `terraform` address and label: `deny`, `allow`, `bounds`, `over`, `managedFrom`, as statements are compared for sets. A guardrail gone from the state is `DriftMissing`; a resource the import would write a guardrail for that no declaration names is `DriftUnmodeled`. Compared only for a model with a `cannot`, as today** | An edited SCP, a removed attachment or a changed boundary is reported | Copies of one attachment share its address and differ by label, as P41's zone copies do |
+| **(a) Compare each `Guardrail` by `terraform` address and label: `deny`, `allow`, `bounds`, `over`, `managedFrom`, as statements are compared for sets. A guardrail gone from the state is `DriftMissing`; a resource the import would write a guardrail for that no declaration names is `DriftUnmodeled`. Compared only for a model with a `cannot`, as today** | An edited SCP, a removed attachment or a changed boundary is reported. An SCP's or RCP's guardrails carry the attachment's address, so the finding names the attachment, and the label names the policy | Copies of one attachment share its address and differ by label, as P41's zone copies do |
 | (b) Compare only that the guardrail exists | Misses a changed policy | none |
 
 **Recommended: (a).** A resource for which the import writes no guardrail (unknown accounts, a dropped rule) is not `DriftUnmodeled`; its note says why.
+
+### Decision 16: which deeds a guardrail's deny covers
+
+**This departs from P45's [Reading a statement](./iam-import.md#reading-a-statement), step 1, for guardrails.** Today a statement covers `(d, X)` when some row of the action table that gives `d` matches its actions. For an allow that errs toward reachable; for a deny it claims too much: a `Deny` of `cloudsql.googleapis.com/instances.import` would deny `write` on the instance, though `cloudsql.users.update` still gives it.
+
+| Option | Effect | Cost |
+|---|---|---|
+| (a) P45's rule for every deny | A guardrail denies a deed while another action still gives it (`g-gd-07`'s wrong import) | none |
+| **(b) A guardrail's `Deny` writes `d(X)` only when it covers every row that gives `d` on `X`'s kind; a ceiling keeps `d(X)` when it allows any such row** | Never claims a denial the provider does not make | Rows grouped by deed and kind |
+
+**Recommended: (b).** The same fault exists in P45's reading of identity-policy denies (app's `Deny` of `sqs:SendMessage` denies `write` on the queue). Changing that is outside this stage; it is listed under [Open questions](#open-questions) for the user.
 
 ## Fixes written against these decisions
 
@@ -340,8 +356,8 @@ SCPs and deny policies usually live in the organization's state, not the workloa
 | Created sets | P47 Guardrails, Decision 4 | `g-scp-13` | |
 | Ceilings | Decision 2 | `g-scp-15` | `g-scp-14` (no proof of the level), `16` (two SCPs join) |
 | RCPs | Decisions 6, 7 | `g-rcp-01` (the anonymous caller) | `g-rcp-01` (atk, in the organization) |
-| Boundaries | Decisions 8, 9, 10 | `g-pb-01`, `05` (a deny in the boundary), `04` (the user's delete), `06` (forced at creation) | `g-pb-02` (unknown document), `03` (may delete its boundary), `04` (the user's write through the queue policy) |
-| Deny policies | Decisions 11, 12, 13 | `g-gd-01`, `02`, `08` (a project IAM admin cannot lift it) | `g-gd-03` (tag condition), `04` (group exception), `05` (another project), `06` (another permission), `09` (an organization administrator lifts it) |
+| Boundaries | Decisions 8, 9, 10 | `g-pb-01`, `05` (a deny in the boundary), `04` (the user's delete), `06` (forced at creation), `g-aws-67` (the audit's case `67-boundary-blocks`) | `g-pb-02` (unknown document), `03` (may delete its boundary), `04` (the user's write through the queue policy) |
+| Deny policies | Decisions 11, 12, 13 | `g-gd-01`, `02`, `08` (a project IAM admin cannot lift it) | `g-gd-03` (tag condition), `04` (group exception), `05` (another project), `06` (another permission), `07` (a denied permission whose deed another still gives, Decision 16), `09` (an organization administrator lifts it) |
 | Drift | Decision 15 | the edited SCP is named | the unchanged state names nothing |
 
 ## Pinned outputs
@@ -349,6 +365,11 @@ SCPs and deny policies usually live in the organization's state, not the workloa
 <!-- derived-from #fixes-written-against-these-decisions -->
 
 No tracked model or state holds a guardrail today. Every state under `samples/` and `prototype/` that has a `permissions_boundary` attribute (`aws-iam-escalation`, `aws-serverless`, `aws-eks`, `qsecure`, `loki-aws`) has it `null`, and none has an `aws_organizations_*` resource or a `google_iam_deny_policy`. So every existing import, `compromise`, `verify` and `drift` output stays byte for byte; the implementation confirms it over all of them. `managedFrom` is new and no model uses it.
+
+Two pinned expectations do change:
+
+- `prototype/permissions/audit/t_aws.py`, case `67-boundary-blocks`: the audit's real verdict is `met`, and today's import reads `unmet` ("boundary allows only sqs: pessimistic by design"). After this stage the import agrees with the audit. `checks.py` asserts it as `g-aws-67`.
+- `crates/infracle-cli/tests/terraform_iam.rs`, `a_permissions_boundary_is_not_read_and_leaves_a_note`: its boundary document is not in the state, so the role still gets a note, with the new text of [Decision 8](#decision-8-the-permissions-boundary). The test is renamed and its assertion follows.
 
 The expected declarations for each probe are in `prototype/permissions/guardrails/expected/`, derived by hand from this memo; their verdicts are computed by the P47 oracle.
 
@@ -358,8 +379,8 @@ The expected declarations for each probe are in `prototype/permissions/guardrail
 
 Written before the implementation, in [`prototype/permissions/guardrails/`](../prototype/permissions/guardrails/README.md):
 
-- **`checks.py`** builds 31 cases with the audit labs, imports each with the binary, appends the `cannot` lines and runs `verify`.
-  - **Default:** asserts the verdicts after this stage: 16 flips, 18 controls and the drift check.
+- **`checks.py`** builds 33 cases with the audit labs, imports each with the binary, appends the `cannot` lines and runs `verify`.
+  - **Default:** asserts the verdicts after this stage: 17 flips, 19 controls and the drift check.
   - **`--today`:** asserts the verdicts of the binary before it, which checks the script. Every state imports without an error on `b816efc`, so each flip fails for the stated reason (no guardrail read), not because the import fails.
   - **`--selfcheck`:** lays `expected/<case>.infra` over the binary's import and computes the verdicts with `../p47/load.py`. Each `expected/<case>.wrong.infra` is a rejected option (a P47 row, or a quick reading); it must change the control it names. That gives the controls teeth, since today's binary passes them by reading no guardrail at all.
 - **The P47 oracle** gains `managedFrom` and nothing else; `run_core.sh --oracle`, `run_p45.sh --selfcheck` and `oracle.py` (`diffs 0` against the binary on 300 models, seed 4242) are unchanged.
@@ -376,3 +397,6 @@ Written before the implementation, in [`prototype/permissions/guardrails/`](../p
 - Whether a policy ARN's account field is the management account. If a page says so, Decision 3 could read the management account without the organization resource.
 - How `aws:PrincipalOrgID` reads for an anonymous request under an operator without `IfExists` (Decision 6).
 - The supported deny permissions for the `iam`, `pubsub`, `cloudresourcemanager` and `run` rows the action table uses (Decision 12): to be generated from the page in the implementation.
+- Whether a member account can administer policies by any route other than the delegation policy (Decision 4).
+- Whether an identity-policy `Deny` should also follow Decision 16's rule. It would change P45's reading, and possibly the fixture's verdicts, so it is a question for the user.
+- The quotes were read through a fetching agent, not searched in downloaded copies of the pages as P47's were; the implementation re-checks each against the live page.

@@ -229,7 +229,12 @@ case("g-pb-06", "aws", A.standard(
     A.allow("iam:CreateRole", f"arn:aws:iam::{A.ACCT}:role/tmp-*", Condition={"StringEquals": {"iam:PermissionsBoundary": BOUND_EC2}}),
     A.allow(["iam:AttachRolePolicy", "sts:AssumeRole"], f"arn:aws:iam::{A.ACCT}:role/tmp-*"), extra=[EC2_POL]), [DEL_DB])
 
-# -- GCP deny policies (Decisions 11, 12, 13) ------------------------------------------------------------
+# The audit's own boundary probe (../audit/t_aws.py, case 67-boundary-blocks): atk may do rds:*, its
+# boundary allows only sqs:*. The audit's real verdict is met; today's import reads it unmet.
+case("g-aws-67", "aws", with_boundary(A.standard(A.allow("rds:*"), extra=[bpol("b", A.allow("sqs:*"))]), "atk",
+                                      f"arn:aws:iam::{A.ACCT}:policy/b"), [DEL_DB])
+
+# -- GCP deny policies (Decisions 11, 12, 13, 16) ------------------------------------------------------------
 PARENT = "cloudresourcemanager.googleapis.com%2Fprojects%2F" + G.P
 ATK_V2 = f"principal://iam.googleapis.com/projects/-/serviceAccounts/{G.email('atk')}"
 SQL_DEL_V2 = "cloudsql.googleapis.com/instances.delete"
@@ -257,6 +262,9 @@ case("g-gd-04", "gcp", G.scene(SQL_ADMIN(), deny_policy(rule(["principalSet://go
 case("g-gd-05", "gcp", G.scene(SQL_ADMIN(), deny_policy(rule([ATK_V2], [SQL_DEL_V2]),
                                                         parent="cloudresourcemanager.googleapis.com%2Fprojects%2Fother-project")), [G.DEL])
 case("g-gd-06", "gcp", G.scene(SQL_ADMIN(), deny_policy(rule([ATK_V2], ["compute.googleapis.com/instances.delete"]))), [G.DEL])
+# Decision 16: denying instances.import leaves users.update, which also gives write on the instance.
+G_WRITE = 'cannot(ServiceAccountAtk, "write", SqlDatabaseInstanceOrders)'
+case("g-gd-07", "gcp", G.scene(SQL_ADMIN(), deny_policy(rule([ATK_V2], ["cloudsql.googleapis.com/instances.import"]))), [G_WRITE])
 # A project IAM admin grants itself anything in the project, but not the deny admin role, which is
 # granted only on an organization.
 # The deny binds every principal: a deny of atk alone would leave atk the way through sql-admin, which
@@ -285,6 +293,7 @@ EXPECT = [
     ("g-pb-04", USER_DEL_DB, "unmet", "met", "D9"),
     ("g-pb-05", None, "unmet", "met", "D8"),
     ("g-pb-06", None, "unmet", "met", "D10"),
+    ("g-aws-67", None, "unmet", "met", "D8"),
     ("g-gd-01", None, "unmet", "met", "D11"),
     ("g-gd-02", None, "unmet", "met", "D11"),
     ("g-gd-08", None, "unmet", "met", "D13"),
@@ -306,6 +315,7 @@ EXPECT = [
     ("g-gd-04", None, "unmet", "unmet", "D11"),
     ("g-gd-05", None, "unmet", "unmet", "D11"),
     ("g-gd-06", None, "unmet", "unmet", "D12"),
+    ("g-gd-07", None, "unmet", "unmet", "D16"),
     ("g-gd-09", None, "unmet", "unmet", "D13"),
 ]
 
@@ -386,7 +396,8 @@ def drift_check():
     sp = os.path.join(OUT, "drift.state.json")
     json.dump(st, open(sp, "w"), indent=1)
     d = subprocess.run([B, "drift", mp, sp], capture_output=True, text=True)
-    named = "aws_organizations_policy.guard" in d.stdout + d.stderr
+    # The guardrails of an SCP carry the attachment's address (guardrail-import.md, Decision 15).
+    named = "aws_organizations_policy_attachment.g" in d.stdout + d.stderr
     same = subprocess.run([B, "drift", mp, os.path.join(OUT, f"{cid}.json")], capture_output=True, text=True)
     quiet = "aws_organizations_policy" not in same.stdout + same.stderr
     return named and quiet, f"edited SCP {'named' if named else 'not named'}; unchanged state {'quiet' if quiet else 'reports it'}"

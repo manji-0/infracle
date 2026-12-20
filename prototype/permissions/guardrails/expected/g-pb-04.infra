@@ -1,5 +1,5 @@
 // Guardrail-import check, written before the implementation from docs/guardrail-import.md alone:
 // the declarations the import must write for case g-pb-04 (checks.py), laid over today's import.
-// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI15: Decision 1 .. 15).
+// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI16: Decision 1 .. 16).
 // The same-account queue policy names the user's ARN: its grant joins the ceiling (GI9).
 const BoundaryAtk: Guardrail = { label: "the permissions boundary of aws_iam_user.atk", deny: [], allow: [read(InstanceApp), write(InstanceApp), delete(InstanceApp), write(SqsQueueJobs)], bounds: [IamUserAtk], account: AwsAccount111111111111, terraform: "aws_iam_user.atk" } // GI8
