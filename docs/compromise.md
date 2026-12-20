@@ -873,7 +873,7 @@ As the S3 rules say, permissions alone decide whether something can be put into 
 | `serviceAccount:` in a project in the state (`@<P>.iam.gserviceaccount.com` where `<P>` is the `project` of some resource in the state; the default `<number>-compute@developer.gserviceaccount.com` also goes here, because the state has no project number), and no component runs as it | Not counted as a sender, and leaves a `// note:` (someone outside the state, such as CI, uses it). Same as S3b's "a role no component assumes" |
 | `serviceAccount:` in another project | An external component `Principal<Name>` that the attacker can take over. Same as S3b's other account |
 | `user:`, `group:`, `domain:` | Also an external component `Principal<Name>`. A person's account can be taken over too |
-| Others (`principal://`, `projectOwner:`, and so on) | Not read, and leaves a `// note:` |
+| Others (`principal://`, `projectOwner:`, and so on) | Not read, and leaves a `// note:` (`the member <member> is not read for who may publish`). Since P46 the permission sets read `principal://` and `principalSet://` members as identities ([iam-import.md](./iam-import.md#implemented-in-p46)) |
 
 An external principal is created once per `member` string. Its name joins the part before `@` and the first label after `@`, each with the first letter of each word capitalized (`user:ops@example.com` becomes `PrincipalOpsExample`). If names collide, as with `user:ops@example.com` and `group:ops@example.com`, add `2`, `3` from the second one on, in `member` order. A principal that appears only on a `sendersAll` topic creates no component (same as S3b's other account).
 

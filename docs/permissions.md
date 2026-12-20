@@ -123,6 +123,8 @@ The power of the attacker is monotone in what it holds: more sets, or more grant
 | `WrongKind` | Error | `runsAs` or `trusts` names something that is not a permission set; a statement names a target the action does not apply to; `.from`/`.notFrom` names a non-network; `cannot`'s subject is not a set or a component; its target is not of the kind its action takes |
 | `InvalidClause` | Error | A statement that is not `action(target, ...)` with an action of the table; a statement with no target; a condition other than `.from`/`.notFrom`, or one with no network; `cannot` with an action not in its list, or with `.from` twice |
 | `UnmatchedPattern` | Warning | A pattern in a statement, or the target pattern of `cannot`, matches no declaration of the kinds it is matched against. A typo in an `allow` would hide damage, so it does not pass silently. One per pattern |
+| `VacuousSubject` | Warning | `cannot`'s subject is a component with no `runsAs` (or `runsAs: []`): the attacker holds no set, so the check is `met` with nothing to escalate from. The verdict does not change (P46, [iam-import.md](./iam-import.md#implemented-in-p46)) |
+| `HeldFromStart` | Warning | A `"hold"` whose target, a name or a pattern, matches a set the attacker holds from the start (the subject, or a set of a component subject's `runsAs`): the check is `unmet` whatever the sets allow. The verdict does not change (P46) |
 
 A component with `runsAs` gets no `OrphanComponent`, like the other components the security checks read.
 

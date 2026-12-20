@@ -581,6 +581,8 @@ A diagnostic has the form `path:line:col: severity[Code]: message`. If there is 
 | `UnplacedComponent` | warning | A component placed in no domain and with no `scope` |
 | `OrphanComponent` | warning | A component that belongs to no role, does not `backsUp`, is neither a path hop nor a flow endpoint, has none of `guardedBy`, `forwardsTo`, `deliversTo`, `runsAs`, is not a target of `resistsCompromise`, and is not named in a firewall's `allows` or a channel's `senders` |
 | `UnmatchedPattern` | warning | A pattern in a permission set's statement, or the target pattern of `cannot`, matches no declaration of the kinds it is matched against. One per pattern ([permissions.md](./permissions.md#diagnostics)) |
+| `VacuousSubject` | warning | `cannot` on a component that runs as no permission set: it is `met` with nothing to escalate from ([permissions.md](./permissions.md#diagnostics)) |
+| `HeldFromStart` | warning | `cannot(X, "hold", target)` whose target matches a set the attacker holds from the start: it is `unmet` whatever the sets allow ([permissions.md](./permissions.md#diagnostics)) |
 | `UnusedBackupClause` | warning | A component with any of `backupInterval`, `maxRestore`, `retention` that no role `backsUp`. No check reads those fields |
 | `UnusedMaxLag` | warning | A `maxLag` on a role without `replication: "async"`. No check reads it ([rpo.md](./rpo.md)) |
 | `MaxRepairBelowMttr` | warning | A `maxRepair` below the `mttr` of the same event, after the type's defaults and any `override` apply. A repair that always ends within `maxRepair` cannot take longer on average, so one of the two figures is wrong. Positioned at `maxRepair`, or at the type annotation when the type supplies it |

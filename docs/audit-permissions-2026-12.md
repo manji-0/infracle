@@ -65,6 +65,7 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
 - **Fix:**
   - (a) one note per set, listing the services that have no row. Size S.
   - (b) declare the data stores as components and give them rows. Size L.
+- **P46:** (a) done, and its GCP twin (a role that holds no permission of the table). `aws-94` and `aws-47` keep the verdict `met`, since S3 and the other stores are still not modeled (P50); the set now carries the note `the actions of cloudformation, codebuild, dynamodb, ecs, eks, glue, kms, rds-data, s3, secretsmanager, states have no row in the action table; read as giving nothing`. `AmazonS3FullAccess` says it gives no deed ([P46](./iam-import.md#implemented-in-p46)).
 
 ### O4. Compute that runs as a role but is not a component
 
@@ -78,6 +79,7 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
 - **Cause:** the import matches the ARN of the declaration, not the documented `dbuser:DbiResourceId/user` form.
 - **Repro:** case `aws-40` is `met`. Case `aws-41`, with `Resource: "*"`, is `unmet`.
 - **Fix:** build the ARN from `resource_id`. Size S.
+- **P46:** fixed. `aws-40` is `unmet`, `aws-41` stays `unmet`. The fixture's `resource_id` is null, so the id is read as unknown, with a note.
 
 ### O6. Missing rows on kinds the import declares
 
@@ -98,6 +100,7 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
 
 - **Repro:** case `aws-70`. An `AdministratorAccess` attachment written this way leaves `allow: []`.
 - **Fix:** read it in `policies()`. Size S.
+- **P46:** fixed, for roles, users and groups, and in S3b's reading of senders too. `aws-70` is `unmet`.
 
 ### O8. Resource policies give nothing to outsiders or to `"*"`
 
@@ -110,6 +113,7 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
 
 - **Affected:** `principal://` and `principalSet://` members, which write no identity.
 - **Fix:** one identity per pool. Size S.
+- **P46:** fixed, one identity per member as written (a subject, or a set of subjects of a pool), not one per pool. `gcp-23` names the identity `IdentityWorkloadGithubRepositoryAcmeApp` and is `unmet`; the case as first written had a pattern as the subject, which the language does not take.
 
 ### O10. Principals that an attacker can create
 
@@ -123,6 +127,8 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
 - `cannot` on a component with no `runsAs` is vacuously `met`, with no warning.
 - A project named by its number matches nothing.
 - The `_iam_policy` types of Cloud Run v2, Cloud Functions 2nd gen and instances are missing.
+
+**P46:** the vacuous `cannot` gives `VacuousSubject`, and `cannot(X, "hold", "*")` gives `HeldFromStart`; neither verdict changes. A project named by its number is read through `google_project` (`gcp-34`, `34b` `unmet`; `34c` `met`). The three `_iam_policy` types are read. The first two bullets stay open (P47).
 
 ## Pessimistic findings (false alarms)
 
