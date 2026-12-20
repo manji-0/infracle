@@ -1886,8 +1886,9 @@ fn aws_principals(st: &Statement) -> Vec<String> {
 }
 
 /// The AWS account a resource's own attributes say it lives in: the account field of its ARN,
-/// or its `owner_id` ("the ID of the AWS account that owns" a VPC, a subnet, an internet gateway,
-/// a security group, a transit gateway). None when it has neither, or when the two disagree:
+/// or its `owner_id` (the AWS provider: "The ID of the AWS account that owns the internet
+/// gateway"; a VPC's, a subnet's, a security group's and a transit gateway's name their owner
+/// account too). None when it has neither, or when the two disagree:
 /// the import cannot tell, and no account leaves it in every pattern's scope.
 fn own_account(r: &Resource) -> Option<&str> {
     let arn = r.arn().and_then(Reading::arn_account);
