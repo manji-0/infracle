@@ -8,7 +8,11 @@ const AwsAccount111111111111: Account = { label: "111111111111" } // G4
 const AwsAccount444455556666: Account = { label: "444455556666" } // G4 G7
 
 // app's inline policy holds a Deny, so it is a Policy with its allows (Decision 2 (c)).
-const IamRolePolicyApp: Policy = { label: "aws_iam_role_policy.app", allow: [write(SqsQueueJobs), assume(IamRoleDeployer)], deny: [delete(DbInstanceOrders), write(SqsQueueJobs).notFrom(VpcMain)], account: AwsAccount111111111111, terraform: "aws_iam_role_policy.app" } // G2 D-conditions
+// Its Deny of sqs:SendMessage outside VpcMain denies no write: sqs:SetQueueAttributes and
+// sqs:AddPermission also give write on the queue (docs/guardrail-import.md, Decision 16, which the
+// user extended to identity policies on 2026-12-21). Its Deny of rds:DeleteDBInstance covers every
+// row that deletes an aws_db_instance.
+const IamRolePolicyApp: Policy = { label: "aws_iam_role_policy.app", allow: [write(SqsQueueJobs), assume(IamRoleDeployer)], deny: [delete(DbInstanceOrders)], account: AwsAccount111111111111, terraform: "aws_iam_role_policy.app" } // G2 D-conditions
 const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", policies: [IamRolePolicyApp], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.app" } // G2 G4
 const IamRoleDeployer: PermissionSet = { label: "aws_iam_role.deployer", allow: [read(LambdaFunctionWorker), write(LambdaFunctionWorker), pass(IamRoleAdmin).from(VpcMain)], trusts: [IamRoleApp, IamRoleWorker, IamUserCi], account: AwsAccount111111111111, terraform: "aws_iam_role.deployer" } // D-pass D-conditions G4
 // Decision 6: deployer's trust names worker, which is enough; the import no longer writes

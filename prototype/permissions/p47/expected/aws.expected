@@ -15,7 +15,7 @@ IdentityAccount444455556666 holds: IamRolePartner, IdentityAccount444455556666
 cannot(IamRoleApp, "delete", DbInstanceOrders): unmet
 cannot(IamRoleApp, "delete", DbInstanceOrders) from Corp: met
 cannot(IamRoleApp, "write", SqsQueueJobs): unmet
-cannot(IamRoleApp, "write", SqsQueueJobs) from Corp: met
+cannot(IamRoleApp, "write", SqsQueueJobs) from Corp: unmet
 cannot(IamRoleDeployer, "hold", IamRoleAdmin): unmet
 cannot(IamRoleDeployer, "hold", IamRoleAdmin) from Corp: met
 cannot(IamRoleWorker, "hold", IamRoleAdmin): unmet

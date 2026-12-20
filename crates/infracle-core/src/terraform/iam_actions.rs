@@ -238,6 +238,14 @@ pub(super) const NOTHING: &[&str] = &[
     "lambda:InvokeFunction",
 ];
 
+/// A row whose action takes an Aurora cluster's identifier ("DBClusterIdentifier The DB cluster
+/// identifier for the DB cluster to be deleted", the RDS API reference): it does not act on an
+/// `aws_db_instance`, so a deny of a deed on one need not cover it (docs/guardrail-import.md,
+/// Decision 16). An allow still reads it, toward reachable.
+pub(super) fn cluster_only(action: &str) -> bool {
+    matches!(action, "rds:DeleteDBCluster" | "rds:ModifyDBCluster")
+}
+
 /// The service prefixes the rows name, for the note on an unknown action.
 pub(super) fn has_rows(service: &str) -> bool {
     ROWS.iter().any(|r| {

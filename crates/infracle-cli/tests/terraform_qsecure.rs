@@ -478,8 +478,14 @@ fn a_channel_writes_its_senders_by_name_and_the_readers_of_its_mappings_and_subs
     let notes: Vec<&str> = out.lines().filter(|l| l.starts_with("// note:")).collect();
     let at = |text: &str| notes.iter().position(|n| n.contains(text)).unwrap();
     assert!(at("aws_instance.metrics") < at("aws_iam_role.ci"));
-    assert_eq!(at("Account444455556666"), notes.len() - 2);
-    assert_eq!(at("in the table of managed policies"), notes.len() - 1);
+    assert_eq!(at("Account444455556666"), notes.len() - 3);
+    assert_eq!(at("in the table of managed policies"), notes.len() - 2);
+    // reports' Deny of sqs:SendMessage leaves the other actions that write the queue (P53,
+    // Decision 16); its note is keyed by the document, which is no resource, so it comes last.
+    assert_eq!(
+        at("a Deny denies no write on aws_sqs_queue.jobs"),
+        notes.len() - 1
+    );
     let unmodeled: Vec<&str> = out
         .lines()
         .filter(|l| l.starts_with("// not modeled:"))
@@ -530,7 +536,8 @@ const REWRITES: &[Rewrite] = &[
         added: &[
             r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }"##,
             r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [], policies: [IamRolePolicyAppSend], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.app" }"##,
-            r##"const IamRolePolicyAppSend: Policy = { label: "aws_iam_role_policy.app_send", allow: [write(SqsQueueJobs)], deny: [write(SqsQueueJobs)], account: AwsAccount111122223333, terraform: "aws_iam_role_policy.app_send" }"##,
+            r##"const IamRolePolicyAppSend: Policy = { label: "aws_iam_role_policy.app_send", allow: [write(SqsQueueJobs)], account: AwsAccount111122223333, terraform: "aws_iam_role_policy.app_send" }"##,
+            r##"// note: aws_iam_role.app (send-jobs): a Deny denies no write on aws_sqs_queue.jobs: sqs:AddPermission, sqs:SetQueueAttributes also give it, and no Deny of the document covers them there"##,
         ],
     },
     Rewrite {
@@ -551,7 +558,8 @@ const REWRITES: &[Rewrite] = &[
         ],
         added: &[
             r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [], policies: [IamRolePolicyAppSend], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.app" }"##,
-            r##"const IamRolePolicyAppSend: Policy = { label: "aws_iam_role_policy.app_send", allow: [write(SqsQueueJobs)], deny: [write(SqsQueueResults)], account: AwsAccount111122223333, terraform: "aws_iam_role_policy.app_send" }"##,
+            r##"const IamRolePolicyAppSend: Policy = { label: "aws_iam_role_policy.app_send", allow: [write(SqsQueueJobs)], account: AwsAccount111122223333, terraform: "aws_iam_role_policy.app_send" }"##,
+            r##"// note: aws_iam_role.app (send-jobs): a Deny denies no write on aws_sqs_queue.results: sqs:AddPermission, sqs:SetQueueAttributes also give it, and no Deny of the document covers them there"##,
         ],
     },
     Rewrite {
@@ -1103,12 +1111,12 @@ const REWRITES: &[Rewrite] = &[
             }
         },
         removed: &[
-            r##"const IamRolePolicyReportsSqs: Policy = { label: "aws_iam_role_policy.reports_sqs", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], deny: [write(SqsQueueJobs)], account: AwsAccount111122223333, terraform: "aws_iam_role_policy.reports_sqs" }"##,
+            r##"const IamRolePolicyReportsSqs: Policy = { label: "aws_iam_role_policy.reports_sqs", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], account: AwsAccount111122223333, terraform: "aws_iam_role_policy.reports_sqs" }"##,
             r##"const IamRoleReports: PermissionSet = { label: "aws_iam_role.reports", allow: [], policies: [IamRolePolicyReportsSqs], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.reports" }"##,
         ],
         added: &[
             r##"const IamRoleReports: PermissionSet = { label: "aws_iam_role.reports", allow: [], policies: [IamRoleReportsPolicySqs], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.reports" }"##,
-            r##"const IamRoleReportsPolicySqs: Policy = { label: "aws_iam_role.reports (sqs) on aws_iam_role.reports", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], deny: [write(SqsQueueJobs)], account: AwsAccount111122223333 }"##,
+            r##"const IamRoleReportsPolicySqs: Policy = { label: "aws_iam_role.reports (sqs) on aws_iam_role.reports", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], account: AwsAccount111122223333 }"##,
         ],
     },
     Rewrite {

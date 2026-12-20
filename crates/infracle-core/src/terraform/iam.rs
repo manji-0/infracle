@@ -350,6 +350,42 @@ impl Match {
             .any(|v| hit(self, &v[..mine]) && other.is_none_or(|o| hit(o, &v[mine..])))
     }
 
+    /// Every value of the template that some of `within` covers is covered by `self` (`None`:
+    /// every value), and some value is: a deny over the values another statement allows.
+    pub(super) fn covers_every_of(
+        resource: Option<&Match>,
+        within: &[Match],
+        t: &Template<'_>,
+        case_sensitive: bool,
+    ) -> bool {
+        let mut all: Vec<String> = Vec::new();
+        let mut spans = Vec::new();
+        for m in within {
+            spans.push((all.len(), all.len() + m.patterns().len()));
+            all.extend(m.patterns().iter().cloned());
+        }
+        let mine = all.len();
+        all.extend(resource.map(|r| r.patterns().to_vec()).unwrap_or_default());
+        let hit = |m: &Match, v: &[bool]| match m {
+            Match::Is(_) => v.iter().any(|x| *x),
+            Match::Not(_) => v.iter().all(|x| !*x),
+        };
+        let found = profiles(&all, t.0, case_sensitive);
+        let made: Vec<&Vec<bool>> = found
+            .iter()
+            .filter(|v| {
+                within
+                    .iter()
+                    .zip(&spans)
+                    .any(|(m, (a, b))| hit(m, &v[*a..*b]))
+            })
+            .collect();
+        !made.is_empty()
+            && made
+                .iter()
+                .all(|v| resource.is_none_or(|r| hit(r, &v[mine..])))
+    }
+
     fn patterns(&self) -> &[String] {
         match self {
             Match::Is(p) | Match::Not(p) => p,
@@ -462,6 +498,25 @@ mod tests {
         let any_id = Template("arn:aws:rds-db:r:1:dbuser:?*/?*");
         assert!(is(&["arn:aws:rds-db:r:1:dbuser:db-B/app"]).covers_some(&any_id, true));
         assert!(!is(&["arn:aws:rds-db:r:2:dbuser:*"]).covers_some(&any_id, true));
+    }
+
+    #[test]
+    fn a_deny_covers_every_value_another_statement_allows_or_not() {
+        let is = |p: &[&str]| Match::Is(p.iter().map(|s| s.to_string()).collect());
+        let not = |p: &[&str]| Match::Not(p.iter().map(|s| s.to_string()).collect());
+        let role = Template("arn:aws:iam::1:role/?*");
+        let tmp = [is(&["arn:aws:iam::1:role/tmp-*"])];
+        let every = |r: Option<&Match>, w: &[Match]| Match::covers_every_of(r, w, &role, true);
+        assert!(every(Some(&is(&["arn:aws:iam::1:role/tmp-*"])), &tmp));
+        assert!(every(Some(&is(&["arn:aws:iam::1:role/*"])), &tmp));
+        assert!(every(None, &tmp));
+        assert!(!every(Some(&is(&["arn:aws:iam::1:role/tmp-a*"])), &tmp));
+        assert!(!every(Some(&not(&["arn:aws:iam::1:role/tmp-x"])), &tmp));
+        assert!(every(Some(&not(&["arn:aws:iam::1:role/app"])), &tmp));
+        let two = [tmp[0].clone(), is(&["arn:aws:iam::1:role/ci-*"])];
+        assert!(!every(Some(&is(&["arn:aws:iam::1:role/tmp-*"])), &two));
+        // Nothing of the template is allowed: nothing to cover.
+        assert!(!every(None, &[is(&["arn:aws:iam::2:role/*"])]));
     }
 
     #[test]

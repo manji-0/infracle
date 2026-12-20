@@ -599,6 +599,218 @@ fn a_deny_of_every_action_on_every_resource_still_writes_names() {
     );
 }
 
+// ---- a deny covers a deed only through every action that gives it (P53, Decision 16) ---------
+
+const BATCH: &str = "arn:aws:iam::111111111111:role/batch";
+/// Every action of the table that gives write on a queue, and every one that deletes it: what a
+/// Deny must cover to deny the deed (Decision 16).
+const SQS_WRITE: [&str; 3] = [
+    "sqs:SendMessage",
+    "sqs:SetQueueAttributes",
+    "sqs:AddPermission",
+];
+const SQS_DELETE: [&str; 5] = [
+    "sqs:DeleteMessage",
+    "sqs:PurgeQueue",
+    "sqs:DeleteQueue",
+    "sqs:SetQueueAttributes",
+    "sqs:AddPermission",
+];
+const WORKER: &str = "arn:aws:iam::111111111111:role/worker";
+
+#[test]
+fn a_deny_writes_a_deed_only_when_it_covers_every_action_that_gives_it() {
+    // sqs:SetQueueAttributes and sqs:AddPermission also give write on the queue: a Deny of
+    // sqs:SendMessage alone leaves them, so it denies no write (docs/guardrail-import.md,
+    // Decision 16 and Open questions: the user, 2026-12-21).
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow("*", "*"), deny("sqs:SendMessage", JOBS)]),
+    );
+    let out = import_of(&state);
+    assert_eq!(set_of(&out, "IamRoleBatch").deny, BTreeSet::new());
+    assert!(
+        has_note(&out, "sqs:SetQueueAttributes") && has_note(&out, "write on aws_sqs_queue.jobs"),
+        "{out}"
+    );
+
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow("*", "*"),
+            deny(
+                json!([
+                    "sqs:SendMessage",
+                    "sqs:SetQueueAttributes",
+                    "sqs:AddPermission"
+                ]),
+                JOBS
+            )
+        ]),
+    );
+    let out = import_of(&state);
+    // Read and delete have rows the deny leaves (sqs:ReceiveMessage, sqs:DeleteMessage, ...).
+    assert_eq!(
+        set_of(&out, "IamRoleBatch").deny,
+        set_text(&["write(SqsQueueJobs)"])
+    );
+}
+
+#[test]
+fn the_denies_of_one_document_are_read_together_and_of_two_apart() {
+    // One document: the statements are removed together, so together they cover the rows. A
+    // statement with a condition joins the unconditioned ones under that condition.
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow("*", "*"),
+            deny("sqs:SendMessage", JOBS),
+            with(
+                deny(json!(["sqs:SetQueueAttributes", "sqs:AddPermission"]), JOBS),
+                "Condition",
+                json!({"StringNotEquals": {"aws:SourceVpc": VPC_ID}})
+            ),
+        ]),
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        set_of(&out, "IamRoleBatch").deny,
+        set_text(&["write(SqsQueueJobs).notFrom(VpcMain)"])
+    );
+    // Two documents: removing one lifts its part, so neither denies the deed.
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow("*", "*"), deny("sqs:SendMessage", JOBS)]),
+    );
+    add_resource(
+        &mut state,
+        "aws_iam_role_policy.batch_more",
+        json!({"id": "batch:more", "name": "more", "role": "batch",
+               "policy": doc(json!([deny(json!(["sqs:SetQueueAttributes", "sqs:AddPermission"]), JOBS)]))}),
+    );
+    let out = import_of(&state);
+    assert_eq!(set_of(&out, "IamRoleBatch").deny, BTreeSet::new(), "{out}");
+}
+
+#[test]
+fn a_deny_of_pass_role_alone_leaves_the_trust_rewrite_and_denies_no_pass() {
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow("*", "*"), deny("iam:PassRole", WORKER)]),
+    );
+    let out = import_of(&state);
+    assert_eq!(set_of(&out, "IamRoleBatch").deny, BTreeSet::new());
+
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow("*", "*"),
+            deny(
+                json!(["iam:PassRole", "iam:UpdateAssumeRolePolicy"]),
+                WORKER
+            )
+        ]),
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        set_of(&out, "IamRoleBatch").deny,
+        set_text(&["pass(IamRoleWorker)"])
+    );
+}
+
+#[test]
+fn a_deny_of_deleting_an_inline_policy_alone_denies_no_revoke_of_it() {
+    // iam:PutRolePolicy replaces the inline document too ("Adds or updates"), so only a Deny of
+    // both removals denies its revoke.
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow("*", "*"), deny("iam:DeleteRolePolicy", BATCH)]),
+    );
+    let out = import_of(&state);
+    assert_eq!(set_of(&out, "IamRoleBatch").deny, BTreeSet::new());
+
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow("*", "*"),
+            deny(json!(["iam:DeleteRolePolicy", "iam:PutRolePolicy"]), BATCH)
+        ]),
+    );
+    let out = import_of(&state);
+    // iam:AttachRolePolicy still gives grant on batch.
+    assert_eq!(
+        set_of(&out, "IamRoleBatch").deny,
+        set_text(&["revoke(IamRolePolicyBatch)"])
+    );
+}
+
+#[test]
+fn a_deny_of_deleting_a_db_instance_covers_every_row_that_acts_on_an_instance() {
+    // rds:DeleteDBCluster takes a cluster identifier, so it does not act on an aws_db_instance
+    // (Decision 16, taken 2026-12-21): rds:DeleteDBInstance alone denies the delete.
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow("*", "*"), deny("rds:DeleteDBInstance", "*")]),
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        set_of(&out, "IamRoleBatch").deny,
+        set_text(&["delete(DbInstanceOrders)"])
+    );
+}
+
+#[test]
+fn a_deny_on_a_created_set_covers_every_action_and_every_arn_it_may_have() {
+    let created = "grant(IamRoleCreated111111111111)";
+    let tmp = "arn:aws:iam::111111111111:role/tmp-*";
+    let with_deny = |actions: Value, resource: &str| {
+        let mut state = state_at(AWS);
+        role_policy(
+            &mut state,
+            "batch",
+            json!([
+                allow(
+                    json!([
+                        "iam:CreateRole",
+                        "iam:PutRolePolicy",
+                        "iam:AttachRolePolicy"
+                    ]),
+                    tmp
+                ),
+                deny(actions, resource)
+            ]),
+        );
+        set_of(&import_of(&state), "IamRoleBatch").deny
+    };
+    // iam:AttachRolePolicy also gives grant on the created role.
+    assert!(!with_deny(json!("iam:PutRolePolicy"), tmp).contains(created));
+    assert!(with_deny(json!(["iam:PutRolePolicy", "iam:AttachRolePolicy"]), tmp).contains(created));
+    // The created role may be named tmp-b...: a Deny on tmp-a* does not bind it.
+    assert!(!with_deny(
+        json!(["iam:PutRolePolicy", "iam:AttachRolePolicy"]),
+        "arn:aws:iam::111111111111:role/tmp-a*"
+    )
+    .contains(created));
+}
+
 // ---- managed policies -----------------------------------------------------------------------
 
 #[test]
@@ -699,7 +911,22 @@ fn a_permissions_boundary_is_not_read_and_leaves_a_note() {
 
 #[test]
 fn source_vpc_is_from_and_its_negation_not_from() {
-    let out = import_of(&state_at(AWS));
+    // app's Deny of sqs:SendMessage outside the VPC, widened to every action that writes the
+    // queue so that it denies the deed (Decision 16).
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "app",
+        json!([
+            allow("sqs:SendMessage", JOBS),
+            with(
+                deny(json!(SQS_WRITE), JOBS),
+                "Condition",
+                json!({"StringNotEquals": {"aws:SourceVpc": VPC_ID}})
+            ),
+        ]),
+    );
+    let out = import_of(&state);
     let app = set_of(&out, "IamRoleApp");
     assert!(
         app.deny.contains("write(SqsQueueJobs).notFrom(VpcMain)"),
@@ -1282,7 +1509,17 @@ fn an_rds_db_connect_deny_binds_only_when_it_covers_every_user() {
         "batch",
         json!([
             allow("rds-db:connect", "*"),
-            deny("rds-db:connect", dbuser(&format!("{DBI}/*")))
+            deny("rds-db:connect", dbuser(&format!("{DBI}/*"))),
+            // The other rows that read or write an instance, in a second statement of the same
+            // document: the document's denies are read together (Decision 16).
+            deny(
+                json!([
+                    "rds:ModifyDBInstance",
+                    "rds:CreateDBSnapshot",
+                    "rds:StartExportTask"
+                ]),
+                "*"
+            )
         ]),
     );
     let out = import_of(&state);
@@ -1642,7 +1879,7 @@ fn a_managed_policy_with_a_deny_is_a_policy_for_each_attachment() {
         &mut state,
         json!([
             allow("sqs:SendMessage", JOBS),
-            deny("sqs:DeleteQueue", JOBS)
+            deny(json!(SQS_DELETE), JOBS)
         ]),
     );
     add_resource(
@@ -2114,7 +2351,7 @@ fn a_role_of_another_account_is_bound_by_its_own_denies() {
             "arn:aws:iam::222222222222:role/other",
         )
     };
-    let stop = || deny("sqs:SendMessage", JOBS);
+    let stop = || deny(json!(SQS_WRITE), JOBS);
     // Its allow alone: it sends.
     let out = other_account_role(&[("own", json!([send()]))]);
     assert_eq!(verdict(&out, OTHER_SENDS), "unmet");
@@ -2326,7 +2563,7 @@ fn a_role_of_another_account_that_may_be_granted_a_policy_still_sends() {
                 "own",
                 json!([
                     allow("sqs:SendMessage", "*"),
-                    deny("sqs:SendMessage", JOBS),
+                    deny(json!(SQS_WRITE), JOBS),
                     put()
                 ]),
             )],
@@ -2341,7 +2578,7 @@ fn a_role_of_another_account_that_may_be_granted_a_policy_still_sends() {
     let out = other_account_role_in(
         &[(
             "own",
-            json!([allow("sqs:SendMessage", "*"), deny("sqs:SendMessage", JOBS)]),
+            json!([allow("sqs:SendMessage", "*"), deny(json!(SQS_WRITE), JOBS)]),
         )],
         true,
     );

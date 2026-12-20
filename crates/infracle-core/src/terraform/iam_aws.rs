@@ -46,6 +46,8 @@ struct Declared<'a> {
     /// `rds-db:connect`: a template whose unknown parts are the user and, when the state lacks
     /// it, the resource id (the second field: the id is known).
     dbuser: Option<(String, bool)>,
+    /// An `aws_db_instance`: the cluster-only rows do not act on it.
+    db_instance: bool,
 }
 
 /// `arn:<partition>:rds-db:<region>:<account>:dbuser:<resource id>/<user>` (AWS, "Creating
@@ -71,6 +73,83 @@ fn dbuser_template(r: &Resource, arn: &str) -> Option<(String, bool)> {
         ),
         id.is_some(),
     ))
+}
+
+/// Statements read together: the `Deny` statements of one document under one set of conditions
+/// (docs/guardrail-import.md, Decision 16), or one `Allow`.
+struct Statements<'s>(Vec<&'s Statement>);
+
+impl Statements<'_> {
+    /// Some statement covers `action` on `arn`.
+    fn covers(&self, action: &str, arn: &str) -> bool {
+        self.0.iter().any(|st| {
+            st.action.covers(action, false)
+                && st.resource.as_ref().is_none_or(|r| r.covers(arn, true))
+        })
+    }
+
+    /// Some statement covers `action` on every value of the template.
+    fn covers_every(&self, action: &str, t: &Template<'_>) -> bool {
+        self.0.iter().any(|st| {
+            st.action.covers(action, false)
+                && st.resource.as_ref().is_none_or(|r| r.covers_every(t, true))
+        })
+    }
+
+    /// Some statement covers `action` on some value of the template.
+    fn covers_some(&self, action: &str, t: &Template<'_>) -> bool {
+        self.0.iter().any(|st| {
+            st.action.covers(action, false)
+                && st.resource.as_ref().is_none_or(|r| r.covers_some(t, true))
+        })
+    }
+
+    /// Some statement covers `action` on every name of the template that `made` allows.
+    fn covers_created(&self, action: &str, made: &[Match], t: &Template<'_>) -> bool {
+        self.0.iter().any(|st| {
+            st.action.covers(action, false)
+                && Match::covers_every_of(st.resource.as_ref(), made, t, true)
+        })
+    }
+
+    /// A deny of `what` holds: every row that gives it is covered (`rows`: each row's action and
+    /// whether it is). When some are and some are not, a note names the rest.
+    fn complete(
+        &self,
+        rows: &[(&str, bool)],
+        owner: &str,
+        notes: &mut Notes,
+        what: impl FnOnce() -> String,
+    ) -> bool {
+        if !rows.iter().any(|(_, c)| *c) {
+            return false;
+        }
+        let left: BTreeSet<&str> = rows.iter().filter(|(_, c)| !*c).map(|(a, _)| *a).collect();
+        if left.is_empty() {
+            return true;
+        }
+        notes.add(
+            owner,
+            format!(
+                "a Deny denies no {}: {} also give it, and no Deny of the document covers them there",
+                what(),
+                left.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+        );
+        false
+    }
+}
+
+/// A statement as the rows read it: one whose `iam:PassedToService` condition limits it to
+/// `iam:PassRole` names only that action; `None` when it names no `iam:PassRole` at all.
+fn narrowed(st: &Statement) -> Option<Statement> {
+    if !pass_role_only(st) {
+        return Some(st.clone());
+    }
+    st.action.covers("iam:PassRole", false).then(|| Statement {
+        action: Match::Is(vec!["iam:PassRole".to_string()]),
+        ..st.clone()
+    })
 }
 
 /// What a role's trust policy says.
@@ -120,6 +199,8 @@ struct DocInfo<'a> {
     holder_arn: Option<&'a str>,
     account: Option<String>,
     attached: Attached,
+    /// What a note calls it: its resource, else the document on its holder.
+    label: String,
 }
 
 /// The set a principal of the state may create in an account: its kind, the account, and each
@@ -332,6 +413,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     target,
                     arn,
                     dbuser: dbuser_template(r, arn),
+                    db_instance: r.tf_type == "aws_db_instance",
                 })
             })
             .collect()
@@ -390,6 +472,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                         holder_arn: r.arn(),
                         account: r.arn().and_then(Self::arn_account).map(str::to_string),
                         attached: policy.attached.clone(),
+                        label: match &policy.terraform {
+                            Some(t) => t.to_string(),
+                            None => format!("{} on {}", policy.owner, r.address),
+                        },
                     });
                 }
             }
@@ -416,6 +502,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         &mut deny,
                     );
                 }
+                deny.extend(self.doc_denies(&policy.statements, &policy.owner, &r.address));
                 if is_doc {
                     drafts[i].docs.push(Doc {
                         identity: doc,
@@ -1117,7 +1204,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 conditions: conditions.clone(),
             })
             .collect();
-        for x in self.declared.iter() {
+        // A `Deny` is read with the other statements of its document (`doc_denies`); here only its
+        // notes are written.
+        for x in self.declared.iter().filter(|_| allow) {
             if only.is_some_and(|o| o != x.address) {
                 continue;
             }
@@ -1140,10 +1229,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     _ => match (&x.dbuser, r.reading) {
                         (Some((template, known)), RowReading::DbUser) => {
                             let t = Template(template);
-                            let (some, every) = st.resource.as_ref().map_or((true, true), |m| {
-                                (m.covers_some(&t, true), m.covers_every(&t, true))
-                            });
-                            if allow && some && !known {
+                            let some = st.resource.as_ref().is_none_or(|m| m.covers_some(&t, true));
+                            if some && !known {
                                 self.notes.add(
                                     owner,
                                     format!(
@@ -1151,7 +1238,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                         x.address
                                     ),
                                 );
-                            } else if allow && !some && covers(x.arn) {
+                            } else if !some && covers(x.arn) {
                                 self.notes.add(
                                     owner,
                                     format!(
@@ -1160,21 +1247,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                                         x.address
                                     ),
                                 );
-                            } else if !allow && some && !every {
-                                self.notes.add(
-                                    owner,
-                                    format!(
-                                        "a Deny of rds-db:connect that covers some database users of {} is \
-                                         dropped; it could only remove damage",
-                                        x.address
-                                    ),
-                                );
                             }
-                            if allow {
-                                some
-                            } else {
-                                every
-                            }
+                            some
                         }
                         _ => covers(x.arn),
                     },
@@ -1303,8 +1377,17 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         if only.is_none() {
-            items.extend(self.revokes(st, set, &patterns));
-            items.extend(self.on_created(st, set, &conditions));
+            if allow && !patterns.contains(&Deed::Revoke) {
+                let revoked = self.revoked(&Statements(vec![st]), owner, set, true);
+                items.extend(revoked.into_iter().map(|(deed, target)| Item {
+                    deed,
+                    target,
+                    conditions: Vec::new(),
+                }));
+            }
+            if allow {
+                items.extend(self.on_created(st, set, &conditions));
+            }
             self.gather_notes(st, set);
         }
         if allow && !unread.is_empty() && !items.is_empty() {
@@ -1328,41 +1411,182 @@ impl<'p, 'a> Reading<'p, 'a> {
         written
     }
 
-    /// The revokes a statement of the set `set` gives: the `Policy` declarations of its account
-    /// that the removal actions it covers remove (docs/grant-scope.md, Adds and removes). With
-    /// `revoke("*")` the pattern covers them.
-    fn revokes(&self, st: &Statement, set: &Address, patterns: &BTreeSet<Deed>) -> Vec<Item> {
-        if patterns.contains(&Deed::Revoke) {
-            return Vec::new();
+    /// What the `Deny` statements of one document of the set `set` deny (docs/guardrail-import.md,
+    /// Decision 16, which the user extended to identity policies on 2026-12-21): `d(X)` only when
+    /// every row that gives `d` on `X` is covered, by action and by resource, by some statement.
+    /// The statements of one document are revoked together, so they are read together; a
+    /// statement with conditions joins the unconditioned ones under its own conditions. A row
+    /// that cannot give `d` on `X` (a pass of a role no service trusts, a grant across accounts,
+    /// a cluster-only RDS action on an instance) need not be covered. Writes names, never a
+    /// pattern.
+    fn doc_denies(&mut self, statements: &[Statement], owner: &str, set: &Address) -> Vec<Item> {
+        let kept: Vec<(Statement, Vec<super::skeleton::Condition>)> = statements
+            .iter()
+            .filter(|st| self.kept_deny(st))
+            .filter_map(narrowed)
+            .map(|st| {
+                let conditions = self.conditions(&st).0;
+                (st, conditions)
+            })
+            .collect();
+        let groups: BTreeSet<&Vec<super::skeleton::Condition>> =
+            kept.iter().map(|(_, c)| c).collect();
+        let mut out: Vec<Item> = Vec::new();
+        for conditions in groups {
+            let by = Statements(
+                kept.iter()
+                    .filter(|(_, c)| c.is_empty() || c == conditions)
+                    .map(|(st, _)| st)
+                    .collect(),
+            );
+            let mut targets = self.denied(&by, owner, set);
+            targets.extend(self.revoked(&by, owner, set, false));
+            targets.extend(self.denied_created(&by, set));
+            for (deed, target) in targets {
+                // Under no condition already: the conditioned copy adds nothing.
+                if out
+                    .iter()
+                    .any(|i| i.deed == deed && i.target == target && i.conditions.is_empty())
+                {
+                    continue;
+                }
+                out.push(Item {
+                    deed,
+                    target,
+                    conditions: conditions.clone(),
+                });
+            }
         }
-        let covers = |arn: &str| st.resource.as_ref().is_none_or(|r| r.covers(arn, true));
+        out
+    }
+
+    /// The deeds `by` denies on the declarations.
+    fn denied(&mut self, by: &Statements<'_>, owner: &str, set: &Address) -> Vec<(Deed, Grantee)> {
+        let mut out = Vec::new();
+        for x in self.declared.iter() {
+            for d in Deed::SEVEN {
+                // Each row that can give `d` on `x`, and whether `by` covers it.
+                let mut rows: Vec<(&str, bool)> = Vec::new();
+                for r in ROWS.iter().filter(|r| r.deed == d) {
+                    let all = |arns: Vec<&str>| {
+                        (!arns.is_empty()).then(|| arns.iter().all(|a| by.covers(r.action, a)))
+                    };
+                    let covered = match (r.target, x.target) {
+                        (Target::GroupMembers, Target::User) => all(self
+                            .groups_of_user(x.address)
+                            .iter()
+                            .map(|g| g.arn().unwrap_or_default())
+                            .collect()),
+                        (Target::EveryUser, Target::User) => all(self
+                            .groups
+                            .values()
+                            .map(|g| g.arn().unwrap_or_default())
+                            .collect()),
+                        (Target::PolicyHolders, Target::Role | Target::User) => {
+                            all(self.attached_customer(x.address))
+                        }
+                        (a, b) if a != b => None,
+                        _ if x.db_instance && iam_actions::cluster_only(r.action) => None,
+                        _ if matches!(r.deed, Deed::Grant | Deed::Revoke | Deed::Pass)
+                            && matches!(x.target, Target::Role | Target::User)
+                            && self.account_of_set(x.address) != self.account_of_set(set) =>
+                        {
+                            None
+                        }
+                        _ if r.reading == RowReading::PassRole
+                            && !self.trust.get(x.address).is_some_and(|t| t.service) =>
+                        {
+                            None
+                        }
+                        _ => Some(match (&x.dbuser, r.reading) {
+                            (Some((template, _)), RowReading::DbUser) => {
+                                let t = Template(template);
+                                let every = by.covers_every(r.action, &t);
+                                if !every && by.covers_some(r.action, &t) {
+                                    self.notes.add(
+                                        owner,
+                                        format!(
+                                            "a Deny of rds-db:connect that covers some database users of {} is \
+                                             dropped; it could only remove damage",
+                                            x.address
+                                        ),
+                                    );
+                                }
+                                every
+                            }
+                            _ => by.covers(r.action, x.arn),
+                        }),
+                    };
+                    if let Some(covered) = covered {
+                        rows.push((r.action, covered));
+                    }
+                }
+                if by.complete(&rows, owner, self.notes, || {
+                    format!("{} on {}", d.word(), x.address)
+                }) {
+                    out.push((d, Grantee::Decl(Identity::Resource(x.address.clone()))));
+                }
+            }
+        }
+        out
+    }
+
+    /// The `Policy` declarations of the account of the set `set` whose removal `by` covers
+    /// (docs/grant-scope.md, Adds and removes): for an allow through any removal row, for a deny
+    /// through every one (Decision 16).
+    fn revoked(
+        &mut self,
+        by: &Statements<'_>,
+        owner: &str,
+        set: &Address,
+        allow: bool,
+    ) -> Vec<(Deed, Grantee)> {
         let mine = self.account_of_set(set);
         let mut out = Vec::new();
         for doc in self.docs.iter().filter(|d| d.account.as_deref() == mine) {
-            let holder = doc.holder_arn.is_some_and(covers);
-            let customer = |arn: &String| self.customer.contains_key(arn.as_str()) && covers(arn);
-            let hit = ROWS
+            let holder = doc.holder_arn.unwrap_or_default();
+            // Each removal row that acts on the document, and whether `by` covers it.
+            let rows: Vec<(&str, bool)> = ROWS
                 .iter()
-                .filter(|r| r.deed == Deed::Revoke && st.action.covers(r.action, false))
-                .any(|r| match (r.target, &doc.attached) {
-                    (Target::RoleInline, Attached::Inline) => doc.role && holder,
-                    (Target::RoleAttached, Attached::Managed(_)) => doc.role && holder,
-                    (Target::UserInline, Attached::Inline) => !doc.role && holder,
-                    (Target::UserAttached, Attached::Managed(_)) => !doc.role && holder,
-                    (Target::GroupInline, Attached::GroupInline(Some(g)))
-                    | (Target::GroupAttached, Attached::GroupManaged(Some(g), _))
-                    | (Target::GroupCopies, Attached::GroupInline(Some(g)))
-                    | (Target::GroupCopies, Attached::GroupManaged(Some(g), _)) => covers(g),
-                    (Target::PolicyCopies, Attached::Managed(arn))
-                    | (Target::PolicyCopies, Attached::GroupManaged(_, arn)) => customer(arn),
-                    _ => false,
-                });
+                .filter(|r| r.deed == Deed::Revoke)
+                .filter_map(|r| {
+                    let arn = match (r.target, &doc.attached) {
+                        (Target::RoleInline, Attached::Inline)
+                        | (Target::RoleAttached, Attached::Managed(_))
+                            if doc.role =>
+                        {
+                            holder
+                        }
+                        (Target::UserInline, Attached::Inline)
+                        | (Target::UserAttached, Attached::Managed(_))
+                            if !doc.role =>
+                        {
+                            holder
+                        }
+                        (Target::GroupInline, Attached::GroupInline(Some(g)))
+                        | (Target::GroupAttached, Attached::GroupManaged(Some(g), _))
+                        | (Target::GroupCopies, Attached::GroupInline(Some(g)))
+                        | (Target::GroupCopies, Attached::GroupManaged(Some(g), _)) => g,
+                        (Target::PolicyCopies, Attached::Managed(arn))
+                        | (Target::PolicyCopies, Attached::GroupManaged(_, arn))
+                            if self.customer.contains_key(arn.as_str()) =>
+                        {
+                            arn
+                        }
+                        _ => return None,
+                    };
+                    Some((r.action, !arn.is_empty() && by.covers(r.action, arn)))
+                })
+                .collect();
+            let hit = if allow {
+                rows.iter().any(|(_, c)| *c)
+            } else {
+                by.complete(&rows, owner, self.notes, || {
+                    format!("revoke of {}", doc.label)
+                })
+            };
             if hit {
-                out.push(Item {
-                    deed: Deed::Revoke,
-                    target: Grantee::Decl(doc.identity.clone()),
-                    conditions: Vec::new(),
-                });
+                out.push((Deed::Revoke, Grantee::Decl(doc.identity.clone())));
             }
         }
         out
@@ -1405,6 +1629,31 @@ impl<'p, 'a> Reading<'p, 'a> {
                     target: Grantee::Decl(c.identity.clone()),
                     conditions: conditions.to_vec(),
                 });
+            }
+        }
+        out
+    }
+
+    /// What `by` denies on the sets `set` may create: a deed whose every row on the kind some
+    /// statement covers over every name the set may have (Decision 16).
+    fn denied_created(&self, by: &Statements<'_>, set: &Address) -> Vec<(Deed, Grantee)> {
+        let mut out = Vec::new();
+        for c in &self.created {
+            let Some((_, made)) = c.creators.iter().find(|(a, _)| *a == set) else {
+                continue;
+            };
+            let template = c.template();
+            let kind = if c.role { Target::Role } else { Target::User };
+            for deed in [Deed::Assume, Deed::Pass, Deed::Grant] {
+                let mut rows = ROWS.iter().filter(|r| r.target == kind && r.deed == deed);
+                let first = rows.next();
+                if first.is_some_and(|f| {
+                    std::iter::once(f)
+                        .chain(rows)
+                        .all(|r| by.covers_created(r.action, made, &Template(&template)))
+                }) {
+                    out.push((deed, Grantee::Decl(c.identity.clone())));
+                }
             }
         }
         out
