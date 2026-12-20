@@ -191,11 +191,16 @@ impl<'p, 'a> Reading<'p, 'a> {
             if !lifting.iter().any(|a| st.action.covers(a, false)) {
                 continue;
             }
+            // Only an equality limits the types; another operator is read as every type, toward
+            // reachable.
             let types: Option<Vec<String>> = st
                 .condition
                 .iter()
                 .flatten()
-                .find(|c| c.key == "organizations:policytype")
+                .find(|c| {
+                    c.key == "organizations:policytype"
+                        && matches!(c.operator.as_str(), "StringEquals" | "StringLike")
+                })
                 .map(|c| c.values.clone());
             let accounts: Vec<String> = match &st.principal {
                 iam::Principal::Any => vec!["*".to_string()],
@@ -608,51 +613,52 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The ways a principal of `account` may lift `g` (Decision 5), each an action and the ARNs
-    /// its request names. Leaving lifts every guardrail of the account; detaching an SCP's or an
-    /// RCP's deny, attaching `FullAWSAccess` under a ceiling, updating one of its policies and
-    /// disabling its policy type need an account of its `managedFrom`.
+    /// its request names, `None` for one the state does not give. Leaving lifts every guardrail
+    /// of the account; detaching an SCP's or an RCP's deny, attaching `FullAWSAccess` under a
+    /// ceiling, updating one of its policies and disabling its policy type need an account of its
+    /// `managedFrom`.
     pub(super) fn routes(
         &self,
         g: &OrgGuard<'a>,
         account: &str,
-    ) -> Vec<(&'static str, Vec<String>)> {
+    ) -> Vec<(&'static str, Vec<Option<String>>)> {
         let Some(org) = self.org.as_ref() else {
             return Vec::new();
         };
         let mut out = Vec::new();
         if g.account == account && org.master != Some(account) {
-            out.push(("organizations:LeaveOrganization", Vec::new()));
+            // Its only resource is "*".
+            out.push((
+                "organizations:LeaveOrganization",
+                vec![Some("*".to_string())],
+            ));
         }
         if g.managed_from.iter().any(|m| m == account) {
             let target = org.arns.get(g.target).map(|a| a.to_string());
             for p in &g.policies {
-                let arn = p.arn().unwrap_or_default().to_string();
-                match g.kind {
-                    Kind::Scp | Kind::Rcp => out.push((
+                let arn = p.arn().map(str::to_string);
+                if g.kind != Kind::Ceiling {
+                    out.push((
                         "organizations:DetachPolicy",
-                        [Some(arn.clone()), target.clone()]
-                            .into_iter()
-                            .flatten()
-                            .collect(),
-                    )),
-                    Kind::Ceiling => {}
+                        vec![arn.clone(), target.clone()],
+                    ));
                 }
                 out.push(("organizations:UpdatePolicy", vec![arn]));
             }
             if g.kind == Kind::Ceiling {
                 out.push((
                     "organizations:AttachPolicy",
-                    [Some(FULL_ACCESS_ARN.to_string()), target]
-                        .into_iter()
-                        .flatten()
-                        .collect(),
+                    vec![Some(FULL_ACCESS_ARN.to_string()), target],
                 ));
             }
-            let roots: Vec<String> = org
+            let mut roots: Vec<Option<String>> = org
                 .roots
                 .iter()
-                .filter_map(|r| org.arns.get(r).map(|a| a.to_string()))
+                .map(|r| org.arns.get(r).map(|a| a.to_string()))
                 .collect();
+            if roots.is_empty() {
+                roots.push(None);
+            }
             out.push(("organizations:DisablePolicyType", roots));
         }
         out
@@ -677,12 +683,16 @@ impl<'p, 'a> Reading<'p, 'a> {
             let rows: Vec<(&str, bool)> = routes
                 .iter()
                 .map(|(action, arns)| {
-                    let covered = if arns.is_empty() {
-                        by.covers(action, "*")
-                    } else if allow {
-                        arns.iter().any(|a| by.covers(action, a))
+                    // An ARN the state does not give may be any: an Allow of the action on
+                    // anything may name it, and only a Deny of it on "*" surely does.
+                    let covered = if allow {
+                        arns.iter().any(|a| match a {
+                            Some(a) => by.covers(action, a),
+                            None => by.0.iter().any(|st| st.action.covers(action, false)),
+                        })
                     } else {
-                        arns.iter().all(|a| by.covers(action, a))
+                        arns.iter()
+                            .all(|a| by.covers(action, a.as_deref().unwrap_or("*")))
                     };
                     (*action, covered)
                 })

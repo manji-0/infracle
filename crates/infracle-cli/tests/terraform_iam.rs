@@ -1149,6 +1149,49 @@ fn a_workload_state_that_reads_the_organization_binds_the_account_an_scp_names()
         guardrails(&out)["ScpGuard111111111111"]["managedFrom"],
         "[AwsAccount999999999999, AwsAccount111111111111]"
     );
+    // The state does not give the root's ARN: an Allow of disabling the policy type on some
+    // root may name it.
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow(
+            "organizations:DisablePolicyType",
+            org_arn("root", "r-other")
+        )]),
+    );
+    let out = import_of(&state);
+    assert!(
+        set_of(&out, "IamRoleBatch")
+            .allow
+            .contains("revoke(ScpGuard111111111111)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_delegation_limited_by_another_operator_than_equality_delegates_every_type() {
+    let mut state = in_organization(Some(&[MEMBER]));
+    let at = resources(&mut state)
+        .iter()
+        .position(|r| r["address"] == "aws_organizations_resource_policy.delegation")
+        .unwrap();
+    let st = json!({"Effect": "Allow", "Principal": {"AWS": format!("arn:aws:iam::{ACCOUNT}:root")},
+                    "Action": "organizations:DetachPolicy", "Resource": "*",
+                    "Condition": {"StringNotEquals":
+                                  {"organizations:PolicyType": "RESOURCE_CONTROL_POLICY"}}});
+    resources(&mut state)[at]["values"]["content"] = json!(doc(json!([st])));
+    scp(
+        &mut state,
+        "guard",
+        json!([deny("rds:DeleteDBInstance", "*")]),
+        ACCOUNT,
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        guardrails(&out)["ScpGuard111111111111"]["managedFrom"],
+        "[AwsAccount999999999999, AwsAccount111111111111]",
+        "{out}"
+    );
 }
 
 #[test]
