@@ -1605,3 +1605,40 @@ fn without_resists_compromise_only_a_removed_resource_is_found() {
         }
     }
 }
+
+// ---- P46: a policy attached by aws_iam_policy_attachment ----------------------------------------
+
+/// `aws_iam_policy_attachment` attaches its policy to each of its roles, as an
+/// `aws_iam_role_policy_attachment` would: the senders read it too (docs/iam-import.md, P46).
+#[test]
+fn a_policy_attached_by_aws_iam_policy_attachment_makes_a_sender() {
+    let base = import_of(&qsecure_state());
+    let senders = |out: &str| decl_line(out, "SnsTopicOrders").to_string();
+    assert!(senders(&base).contains("InstanceBatch"), "{base}");
+
+    // A refresh writes the attachment into the role's `managed_policy_arns` too; both go.
+    let mut state = qsecure_state();
+    remove_resource(&mut state, "aws_iam_role_policy_attachment.batch_publish");
+    set(
+        &mut state,
+        "aws_iam_role.batch",
+        "managed_policy_arns",
+        json!([]),
+    );
+    let unattached = import_of(&state);
+    assert!(
+        !senders(&unattached).contains("InstanceBatch"),
+        "{unattached}"
+    );
+
+    add_resource(
+        &mut state,
+        "aws_iam_policy_attachment.publish",
+        json!({
+            "name": "publish-orders",
+            "policy_arn": "arn:aws:iam::111122223333:policy/publish-orders",
+            "roles": ["batch"], "users": [], "groups": []
+        }),
+    );
+    assert_eq!(import_of(&state), base);
+}
