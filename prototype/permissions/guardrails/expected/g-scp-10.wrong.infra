@@ -1,0 +1,11 @@
+// changes: cannot(IamRoleAtk, "delete", DbInstanceOrders) to met
+// Wrong: a Deny of LeaveOrganization denies the revoke, though DetachPolicy, UpdatePolicy and
+// DisablePolicyType still lift the SCP from an account of its managedFrom.
+const AwsRootRex12: Account = { label: "r-ex12" } // GI3
+const AwsOuProd: Account = { label: "ou-ex12-prod0001", partOf: AwsRootRex12 } // GI3
+const AwsOuDev: Account = { label: "ou-ex12-dev00001", partOf: AwsRootRex12 } // GI3
+const AwsAccount999999999999: Account = { label: "999999999999 (management)", partOf: AwsRootRex12 } // GI3
+const AwsAccount111111111111: Account = { label: "111111111111", partOf: AwsOuProd } // GI3
+const AwsAccount222222222222: Account = { label: "222222222222", partOf: AwsOuDev } // GI3
+const ScpGuard111111111111: Guardrail = { label: "aws_organizations_policy.guard on 111111111111", deny: [delete(DbInstanceOrders), revoke(ScpGuard111111111111)], bounds: [AwsAccount111111111111], managedFrom: [AwsAccount999999999999, AwsAccount111111111111, AwsAccount222222222222], terraform: "aws_organizations_policy_attachment.g" } // GI1 GI4
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [delete(DbInstanceOrders), revoke(ScpGuard111111111111)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // GI5

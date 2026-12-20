@@ -179,6 +179,12 @@ case("g-scp-09", "aws", A.standard(ATK_DEL, A.allow("organizations:LeaveOrganiza
 # The SCP also denies leaving.
 case("g-scp-10", "aws", A.standard(ATK_DEL, A.allow("organizations:LeaveOrganization"), extra=structure() + [
     SCP(DENY_DEL, A.deny("organizations:LeaveOrganization")), attach("g", "p-guard0001", A.ACCT)]), [DEL_DB])
+# The same, with a delegation policy that names only 222222222222: 111111111111 is outside
+# managedFrom, so leaving is the only route that lifts the SCP for atk, and the SCP denies it.
+# Without the delegation policy (g-scp-10) DetachPolicy, UpdatePolicy and DisablePolicyType are
+# routes too, which the SCP does not deny, so it denies no revoke (Decision 16 with Decision 4).
+case("g-scp-10b", "aws", A.standard(ATK_DEL, A.allow("organizations:LeaveOrganization"), extra=structure() + [
+    SCP(DENY_DEL, A.deny("organizations:LeaveOrganization")), attach("g", "p-guard0001", A.ACCT), delegation(OTHER)]), [DEL_DB])
 # -- conditions on an SCP's Deny (Decision 6) ---------------------------------------------------------
 case("g-scp-11", "aws", A.standard(ATK_DEL, extra=structure() + [
     SCP(A.deny("rds:DeleteDBInstance", Condition={"StringNotEquals": {"aws:RequestedRegion": "us-east-1"}})),
@@ -284,7 +290,7 @@ EXPECT = [
     ("g-scp-02", None, "unmet", "met", "D1 D3"),
     ("g-scp-03", None, "unmet", "met", "D1 D3"),
     ("g-scp-08", None, "unmet", "met", "D4"),
-    ("g-scp-10", None, "unmet", "met", "D5"),
+    ("g-scp-10b", None, "unmet", "met", "D5 D16"),
     ("g-scp-12", DEL_DB, "unmet", "met", "D6"),
     ("g-scp-13", None, "unmet", "met", "GS"),
     ("g-scp-15", None, "unmet", "met", "D2"),
@@ -303,6 +309,7 @@ EXPECT = [
     ("g-scp-06", None, "unmet", "unmet", "D3"),
     ("g-scp-07", None, "unmet", "unmet", "D4"),
     ("g-scp-09", None, "unmet", "unmet", "D5"),
+    ("g-scp-10", None, "unmet", "unmet", "D16"),
     ("g-scp-11", None, "unmet", "unmet", "D6"),
     ("g-scp-12", ADMIN_DEL_DB, "unmet", "unmet", "D6"),
     ("g-scp-14", None, "unmet", "unmet", "D2"),
