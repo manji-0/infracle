@@ -84,6 +84,10 @@ enum Command {
         model: PathBuf,
         /// The JSON `terraform show -json` writes for a state; `-` reads standard input.
         state: PathBuf,
+        /// States that hold the guardrails of this one (an organization's SCPs and structure,
+        /// GCP deny policies), read for those alone.
+        #[arg(long, num_args = 1.., value_name = "STATE")]
+        guardrails: Vec<PathBuf>,
     },
     /// Run the language server on the standard input and output.
     Lsp,
@@ -109,6 +113,10 @@ enum ImportFrom {
         /// Write nothing; exit 1 when the model differs from the file of `--output`.
         #[arg(long, requires = "output")]
         check: bool,
+        /// States that hold the guardrails of this one (an organization's SCPs and structure,
+        /// GCP deny policies), read for those alone.
+        #[arg(long, num_args = 1.., value_name = "STATE")]
+        guardrails: Vec<PathBuf>,
     },
 }
 
@@ -194,6 +202,7 @@ fn run() -> ExitCode {
                     state,
                     output,
                     check,
+                    guardrails,
                 },
         } => {
             let to = match (output, check) {
@@ -201,14 +210,18 @@ fn run() -> ExitCode {
                 (Some(file), false) => terraform::To::File(file),
                 (Some(file), true) => terraform::To::Check(file),
             };
-            return terraform::import(&state, to);
+            return terraform::import(&state, &guardrails, to);
         }
         Command::Cost {
             paths,
             basis,
             bdd_nodes,
         } => return cost::run(&paths, basis, bdd_nodes),
-        Command::Drift { model, state } => return terraform::drift(&model, &state),
+        Command::Drift {
+            model,
+            state,
+            guardrails,
+        } => return terraform::drift(&model, &state, &guardrails),
         Command::Diagram { model, view } => {
             return diagram::run(
                 &model,

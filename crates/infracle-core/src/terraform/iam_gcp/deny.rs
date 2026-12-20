@@ -202,6 +202,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             self.outside.guards.push(GuardDraft {
                 identity: Identity::Guardrail {
                     key: format!("deny:{}:{}", r.address, i + 1),
+                    label: label.clone(),
                     terraform: Some(r.address.clone()),
                 },
                 base: format!("Deny{}", camel(&r.name)),

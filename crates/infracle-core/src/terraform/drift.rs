@@ -25,7 +25,8 @@ use super::skeleton::{
 use super::state::{Address, State};
 use crate::diag::Code;
 use crate::ids::{
-    AccountId, ComponentId, FirewallId, LinkId, NetworkId, PermissionSetId, PolicyId, RoleId,
+    AccountId, ComponentId, FirewallId, GuardrailId, LinkId, NetworkId, PermissionSetId, PolicyId,
+    RoleId,
 };
 use crate::model::{
     Condition as ModelCondition, Grantee as ModelGrantee, Hop, Model, RouteKey as ModelRouteKey,
@@ -130,6 +131,30 @@ struct View {
     /// For a component of a model with a `cannot`: the sets it runs as, by key. `None` when not
     /// compared.
     runs_as: Option<BTreeSet<String>>,
+    /// For a guardrail of a model with a `cannot` (docs/guardrail-import.md, Decision 15).
+    /// `None` when not compared.
+    guard: Option<GuardView>,
+}
+
+/// What is compared of a guardrail: its statements as a set's, the sets and accounts it binds,
+/// the accounts it applies over, and those that administer it, by key.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct GuardView {
+    deny: BTreeSet<Grant>,
+    /// `None`: no ceiling.
+    allow: Option<BTreeSet<Grant>>,
+    bounds: BTreeSet<String>,
+    over: BTreeSet<String>,
+    managed_from: BTreeSet<String>,
+}
+
+/// How a guardrail is named in a comparison: its address and its label, since the guardrails of
+/// one attachment, or a boundary and its role, share an address (Decision 15).
+fn guard_key(terraform: Option<&str>, label: &str) -> String {
+    match terraform {
+        Some(t) => format!("{t} ({label})"),
+        None => label.to_string(),
+    }
 }
 
 /// One statement for one target: the deed, the target's [key](identity_key) (a pattern in
@@ -453,6 +478,34 @@ impl View {
                 ));
             }
         }
+        if let Some(expected) = &state.guard {
+            let found = self.guard.clone().unwrap_or_default();
+            if found.deny != expected.deny {
+                out.push(format!(
+                    "deny: model {}, state {}",
+                    grants(&found.deny),
+                    grants(&expected.deny)
+                ));
+            }
+            if found.allow != expected.allow {
+                let text =
+                    |a: &Option<BTreeSet<Grant>>| a.as_ref().map_or("none".to_string(), grants);
+                out.push(format!(
+                    "allow: model {}, state {}",
+                    text(&found.allow),
+                    text(&expected.allow)
+                ));
+            }
+            for (field, f, e) in [
+                ("bounds", &found.bounds, &expected.bounds),
+                ("over", &found.over, &expected.over),
+                ("managedFrom", &found.managed_from, &expected.managed_from),
+            ] {
+                if f != e {
+                    out.push(format!("{field}: model {}, state {}", list(f), list(e)));
+                }
+            }
+        }
         if let Some(expected) = &state.runs_as {
             let found = self.runs_as.clone().unwrap_or_default();
             if &found != expected {
@@ -471,6 +524,7 @@ impl View {
         View {
             permissions: None,
             runs_as: None,
+            guard: None,
             ..self
         }
     }
@@ -595,6 +649,9 @@ fn identity_key(identity: &Identity) -> String {
             terraform: Some(t), ..
         } => t.to_string(),
         Identity::Document { doc, holder, .. } => format!("{doc} on {}", identity_key(holder)),
+        Identity::Guardrail {
+            terraform, label, ..
+        } => guard_key(terraform.as_ref().map(Address::as_str), label),
         Identity::Created(key) => match key.split_once(':') {
             Some((kind, at)) => format!(
                 "a {} created in {at}",
@@ -671,8 +728,24 @@ fn condition_text(conditions: impl Iterator<Item = (bool, BTreeSet<String>)>) ->
     parts.concat()
 }
 
+/// The key of an identity of the state: an account by the label its declaration has (an
+/// organization's management account says so, docs/guardrail-import.md), anything else by
+/// [`identity_key`].
+fn state_key(skeleton: &Skeleton, identity: &Identity) -> String {
+    if matches!(identity, Identity::Scope(_)) {
+        if let Some(d) = skeleton
+            .decls
+            .iter()
+            .find(|d| d.ty == Ty::Account && &d.identity == identity)
+        {
+            return d.label.clone();
+        }
+    }
+    identity_key(identity)
+}
+
 /// The statements of a generated `allow` or `deny`, one per target.
-fn state_grants(statements: &[super::skeleton::Statement]) -> BTreeSet<Grant> {
+fn state_grants(skeleton: &Skeleton, statements: &[super::skeleton::Statement]) -> BTreeSet<Grant> {
     statements
         .iter()
         .flat_map(|st| {
@@ -682,11 +755,11 @@ fn state_grants(statements: &[super::skeleton::Statement]) -> BTreeSet<Grant> {
                     .map(|c| (c.negated, c.networks.iter().map(identity_key).collect())),
             );
             st.targets.iter().map(move |t| {
-                (
-                    st.deed.word().to_string(),
-                    grantee_key(t),
-                    conditions.clone(),
-                )
+                let key = match t {
+                    Grantee::Decl(i) => state_key(skeleton, i),
+                    Grantee::Pattern(_) => grantee_key(t),
+                };
+                (st.deed.word().to_string(), key, conditions.clone())
             })
         })
         .collect()
@@ -961,11 +1034,11 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         (all, sources.into_iter().map(identity_key).collect())
     });
     let permissions = decl.permissions().map(|(allow, deny, trusts)| SetView {
-        allow: state_grants(allow),
-        deny: state_grants(deny),
-        trusts: trusts.map(|t| t.iter().map(identity_key).collect()),
+        allow: state_grants(skeleton, allow),
+        deny: state_grants(skeleton, deny),
+        trusts: trusts.map(|t| t.iter().map(|i| state_key(skeleton, i)).collect()),
         account: decl.fields.iter().find_map(|f| match f {
-            Field::Account(a) => Some(identity_key(a)),
+            Field::Account(a) => Some(state_key(skeleton, a)),
             _ => None,
         }),
         policies: decl
@@ -982,9 +1055,34 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         .address()
         .filter(|a| skeleton.runs_as.contains(*a))
         .map(|_| decl.runs_as().into_iter().map(identity_key).collect());
+    let guard = (decl.ty == Ty::Guardrail).then(|| {
+        let mut g = GuardView::default();
+        for f in &decl.fields {
+            match f {
+                Field::Deny(s) => g.deny = state_grants(skeleton, s),
+                Field::Allow(s) => g.allow = Some(state_grants(skeleton, s)),
+                Field::Bounds(b) => {
+                    g.bounds = b
+                        .iter()
+                        .map(|t| match t {
+                            Grantee::Decl(i) => state_key(skeleton, i),
+                            Grantee::Pattern(_) => grantee_key(t),
+                        })
+                        .collect();
+                }
+                Field::Over(o) => g.over = o.iter().map(|i| state_key(skeleton, i)).collect(),
+                Field::ManagedFrom(m) => {
+                    g.managed_from = m.iter().map(|i| state_key(skeleton, i)).collect();
+                }
+                _ => {}
+            }
+        }
+        g
+    });
     View {
         permissions,
         runs_as,
+        guard,
         allows,
         channel,
         guarded,
@@ -1261,24 +1359,53 @@ impl ModelView<'_> {
                     }
                 }));
                 st.targets.iter().map(move |t| {
-                    let key = match t {
-                        ModelGrantee::Component(c) => self.component_key(*c),
-                        ModelGrantee::Role(r) => self.role_key(*r),
-                        ModelGrantee::Set(s) => self.set_key(*s),
-                        ModelGrantee::Account(a) => self.account_key(*a),
-                        ModelGrantee::Policy(x) => self.policy_key(*x),
-                        ModelGrantee::Guardrail(g) => {
-                            let g = self.model.guardrail(*g);
-                            g.terraform
-                                .as_ref()
-                                .map_or_else(|| g.label.clone(), |t| t.address.clone())
-                        }
-                        ModelGrantee::Pattern(p, _) => format!("\"{p}\""),
-                    };
-                    (st.action.word().to_string(), key, conditions.clone())
+                    (
+                        st.action.word().to_string(),
+                        self.grantee_key(t),
+                        conditions.clone(),
+                    )
                 })
             })
             .collect()
+    }
+
+    fn grantee_key(&self, t: &ModelGrantee) -> String {
+        match t {
+            ModelGrantee::Component(c) => self.component_key(*c),
+            ModelGrantee::Role(r) => self.role_key(*r),
+            ModelGrantee::Set(s) => self.set_key(*s),
+            ModelGrantee::Account(a) => self.account_key(*a),
+            ModelGrantee::Policy(x) => self.policy_key(*x),
+            ModelGrantee::Guardrail(g) => {
+                let g = self.model.guardrail(*g);
+                guard_key(g.terraform.as_ref().map(|t| t.address.as_str()), &g.label)
+            }
+            ModelGrantee::Pattern(p, _) => format!("\"{p}\""),
+        }
+    }
+
+    /// A `Guardrail`: its statements, `bounds`, `over` and `managedFrom` (Decision 15).
+    fn guardrail(&self, id: GuardrailId) -> View {
+        let g = self.model.guardrail(id);
+        View {
+            guard: Some(GuardView {
+                deny: self.grants(&g.deny),
+                allow: g.ceiling.as_ref().map(|c| self.grants(c)),
+                bounds: g.bounds.iter().map(|b| self.grantee_key(b)).collect(),
+                over: g
+                    .over
+                    .iter()
+                    .flatten()
+                    .map(|a| self.account_key(*a))
+                    .collect(),
+                managed_from: g
+                    .managed_from
+                    .iter()
+                    .map(|a| self.account_key(*a))
+                    .collect(),
+            }),
+            ..View::default()
+        }
     }
 
     fn account_key(&self, id: AccountId) -> String {
@@ -1476,6 +1603,7 @@ pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: boo
         Kind::Component => &["runsAs"],
         Kind::PermissionSet => &["allow", "deny", "trusts", "account", "policies"],
         Kind::Policy => &["allow", "deny", "account"],
+        Kind::Guardrail => &["deny", "allow", "bounds", "over", "managedFrom"],
         _ => &[],
     };
     if permissions && permitted.contains(&field) {
@@ -1604,6 +1732,17 @@ fn tracked(model: &Model, security: bool, permissions: bool) -> Vec<Tracked> {
         let view = views.policy(PolicyId(i as u32));
         add(Kind::Policy, &x.name, &x.label, x.span, &x.terraform, view);
     }
+    for (i, g) in model.guardrails.iter().enumerate() {
+        let view = views.guardrail(GuardrailId(i as u32));
+        add(
+            Kind::Guardrail,
+            &g.name,
+            &g.label,
+            g.span,
+            &g.terraform,
+            view,
+        );
+    }
     for (i, f) in model.firewalls.iter().enumerate() {
         let view = views.firewall(FirewallId(i as u32));
         add(
@@ -1698,7 +1837,10 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
     let security = !model.compromise.is_empty();
     // The permissions are compared only for a model that asks about them (Decision D-existing).
     let permissions = !model.cannot.is_empty();
-    let compared = |d: &&Decl| security || d.ty != Ty::Firewall;
+    // A guardrail is compared, and is a resource to write, only for a model that asks about the
+    // permissions (docs/guardrail-import.md, Decision 15).
+    let compared =
+        |d: &&Decl| (security || d.ty != Ty::Firewall) && (permissions || d.ty != Ty::Guardrail);
     let in_state: BTreeSet<&Address> = state.resources.iter().map(|r| &r.address).collect();
     let tracked = tracked(model, security, permissions);
     let missing: BTreeSet<Address> = tracked
@@ -1767,6 +1909,26 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         }
         // A firewall of a model with no `resistsCompromise` is only checked to be in the state.
         if t.kind == Kind::Firewall && !security {
+            continue;
+        }
+        // The guardrails of one resource are told apart by label: one the state no longer makes
+        // is gone, though its resource is there (an account moved out of an SCP's target).
+        if t.kind == Kind::Guardrail
+            && permissions
+            && !skeleton
+                .decls_of(&t.address)
+                .iter()
+                .any(|d| d.ty == Ty::Guardrail && d.label == t.label)
+        {
+            findings.push(Finding {
+                code: Code::DriftMissing,
+                span: Some(t.span),
+                message: format!(
+                    "`{}` writes terraform {at} as {}, which the state does not make",
+                    t.name,
+                    quoted(&t.label)
+                ),
+            });
             continue;
         }
         // A resource of a type no mapping declares is in the state, but there is nothing to
@@ -1969,6 +2131,9 @@ mod tests {
                 "fulfils",
             ],
             Kind::Network => &["cidr"],
+            // Decision 15 compares what binds and lifts it; its own patterns' scope is the set's
+            // account, compared at the set.
+            Kind::Guardrail => &["account"],
             _ => &[],
         }
     }
@@ -1996,6 +2161,7 @@ mod tests {
             (Root::Role, Kind::Role),
             (Root::Firewall, Kind::Firewall),
             (Root::PermissionSet, Kind::PermissionSet),
+            (Root::Guardrail, Kind::Guardrail),
         ];
         for (root, kind) in kinds {
             for spec in root.fields() {
@@ -2018,5 +2184,7 @@ mod tests {
         assert!(!compared(Kind::Component, "runsAs", true, false));
         assert!(!compared(Kind::PermissionSet, "allow", true, false));
         assert!(compared(Kind::PermissionSet, "trusts", false, true));
+        assert!(!compared(Kind::Guardrail, "bounds", true, false));
+        assert!(compared(Kind::Guardrail, "managedFrom", false, true));
     }
 }

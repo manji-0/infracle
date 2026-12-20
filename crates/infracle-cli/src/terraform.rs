@@ -45,6 +45,25 @@ fn read_state(path: &Path) -> Result<(State, String), String> {
     Ok((state, source))
 }
 
+/// The state at `path` with the guardrails of the states at `guardrails` (docs/guardrail-import.md,
+/// Decision 14). A resource of a guardrail state at an address the state already has is left out,
+/// with a warning.
+fn read_with_guardrails(path: &Path, guardrails: &[PathBuf]) -> Result<(State, String), String> {
+    let (mut state, source) = read_state(path)?;
+    for g in guardrails {
+        let (other, _) = read_state(g)?;
+        for address in state.add_guardrails(other) {
+            eprintln!(
+                "warning: {address} of {} is also in {}; the one of {} is read",
+                shown(g),
+                shown(path),
+                shown(path)
+            );
+        }
+    }
+    Ok((state, source))
+}
+
 fn fail(message: impl std::fmt::Display) -> ExitCode {
     eprintln!("error: {message}");
     ExitCode::from(1)
@@ -61,8 +80,8 @@ pub enum To {
 
 /// Writes the skeleton model of a state to standard output, or to a file `import terraform`
 /// wrote before, or compares it with that file.
-pub fn import(state_path: &Path, to: To) -> ExitCode {
-    let (state, source) = match read_state(state_path) {
+pub fn import(state_path: &Path, guardrails: &[PathBuf], to: To) -> ExitCode {
+    let (state, source) = match read_with_guardrails(state_path, guardrails) {
         Ok(read) => read,
         Err(e) => return fail(e),
     };
@@ -155,8 +174,8 @@ fn replace(file: &Path, exists: bool, text: &str) -> Result<(), String> {
 
 /// Checks the model, then reports where it and the state disagree. Exit code 1 for an error in
 /// the model or any difference, 0 for none.
-pub fn drift(model_path: &Path, state_path: &Path) -> ExitCode {
-    let state = match read_state(state_path) {
+pub fn drift(model_path: &Path, state_path: &Path, guardrails: &[PathBuf]) -> ExitCode {
+    let state = match read_with_guardrails(state_path, guardrails) {
         Ok((state, _)) => state,
         Err(e) => return fail(e),
     };

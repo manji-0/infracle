@@ -534,6 +534,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             statements,
                             guard: Identity::Guardrail {
                                 key: format!("boundary:{}", r.address),
+                                label: format!("the permissions boundary of {}", r.address),
                                 terraform: Some(r.address.clone()),
                             },
                         });
@@ -935,12 +936,19 @@ impl<'p, 'a> Reading<'p, 'a> {
                                     Some(at) => at,
                                     None => {
                                         let boundary = boundary.map(|doc| {
+                                            let terraform = self
+                                                .customer
+                                                .get(doc.as_str())
+                                                .map(|r| r.address.clone());
                                             let guard = Identity::Guardrail {
                                                 key: format!("boundary:{identity:?}"),
-                                                terraform: self
-                                                    .customer
-                                                    .get(doc.as_str())
-                                                    .map(|r| r.address.clone()),
+                                                label: format!(
+                                                    "the permissions boundary of {}",
+                                                    terraform
+                                                        .as_ref()
+                                                        .map_or(doc.clone(), |t| t.to_string())
+                                                ),
+                                                terraform,
                                             };
                                             (doc, guard)
                                         });

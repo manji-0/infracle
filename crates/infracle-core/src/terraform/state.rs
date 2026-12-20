@@ -200,15 +200,49 @@ impl Resource {
 }
 
 /// The managed resources of a state, in the order `terraform show -json` lists them. Data
-/// sources are not part of it.
+/// sources are not part of it, but for the few the import reads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub resources: Vec<Resource>,
 }
 
+/// The types read from a state given with `--guardrails` (docs/guardrail-import.md, Decision 14):
+/// the organization's structure, its SCPs, RCPs and delegation policy, GCP deny policies and the
+/// hierarchy of projects and folders.
+pub const GUARDRAIL_TYPES: &[&str] = &[
+    "aws_organizations_organization",
+    "aws_organizations_organizational_unit",
+    "aws_organizations_account",
+    "aws_organizations_policy",
+    "aws_organizations_policy_attachment",
+    "aws_organizations_resource_policy",
+    "aws_organizations_policies_for_target",
+    "google_iam_deny_policy",
+    "google_folder",
+    "google_project",
+];
+
 impl State {
     pub fn get(&self, address: &Address) -> Option<&Resource> {
         self.resources.iter().find(|r| &r.address == address)
+    }
+
+    /// Adds the resources of [`GUARDRAIL_TYPES`] of `other`, a state that holds guardrails for
+    /// this one. A resource at an address this state already has is left out; the addresses
+    /// left out are returned.
+    pub fn add_guardrails(&mut self, other: State) -> Vec<Address> {
+        let mut left_out = Vec::new();
+        for r in other.resources {
+            if !GUARDRAIL_TYPES.contains(&r.tf_type.as_str()) {
+                continue;
+            }
+            if self.get(&r.address).is_some() {
+                left_out.push(r.address);
+                continue;
+            }
+            self.resources.push(r);
+        }
+        left_out
     }
 }
 

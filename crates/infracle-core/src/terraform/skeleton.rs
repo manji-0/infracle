@@ -722,10 +722,12 @@ pub enum Identity {
     /// (docs/grant-scope.md, Created principals).
     Created(String),
     /// A `Guardrail` declaration, by a key of what it is made from (`boundary:aws_iam_role.atk`,
-    /// `scp:<attachment>:<account>:<group>`), with the resource it writes as `terraform`
-    /// (docs/guardrail-import.md).
+    /// `org:<attachment>:<account>:<group>`), with its label and the resource it writes as
+    /// `terraform` (docs/guardrail-import.md). Copies that share a resource differ by label,
+    /// which `drift` keys them by (Decision 15).
     Guardrail {
         key: String,
+        label: String,
         terraform: Option<Address>,
     },
 }

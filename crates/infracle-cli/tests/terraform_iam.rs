@@ -1424,6 +1424,202 @@ fn an_rcp_binds_the_anonymous_caller_and_gives_its_grant_to_the_sets_it_leaves_o
     );
 }
 
+// ---- drift of guardrails (docs/guardrail-import.md, Decision 15) ----------------------------
+
+/// The drift findings of a model generated from `base` (its lines passed through `keep`) with
+/// one `cannot` when `checks`, against `base` edited by `edit`.
+fn guard_drift(
+    base: &Value,
+    keep: impl Fn(&str) -> bool,
+    checks: bool,
+    edit: impl Fn(&mut Value),
+) -> Vec<(String, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    let generated: String = import_of(base)
+        .lines()
+        .filter(|l| keep(l))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(dir.path().join("generated.infra"), generated).unwrap();
+    let check = if checks { DELETE_DB } else { "" };
+    let model = dir.path().join("model.infra");
+    std::fs::write(&model, format!("extends \"./generated.infra\"\n{check}\n")).unwrap();
+    let mut state = base.clone();
+    edit(&mut state);
+    let (_s, path) = state_file(&state);
+    let run = infracle(&["drift", &model.display().to_string(), &path]);
+    run.stdout
+        .lines()
+        .chain(run.stderr.lines())
+        .filter_map(|l| {
+            let at = l.find("[Drift")?;
+            let rest = &l[at + 1..];
+            let close = rest.find("]: ")?;
+            Some((rest[..close].to_string(), rest[close + 3..].to_string()))
+        })
+        .collect()
+}
+
+fn scp_at_root() -> Value {
+    let mut state = in_organization(Some(&[MEMBER]));
+    scp(
+        &mut state,
+        "guard",
+        json!([deny("rds:DeleteDBInstance", "*")]),
+        ROOT,
+    );
+    state
+}
+
+fn edit_policy(state: &mut Value, statements: Value) {
+    values(state, "aws_organizations_policy.guard")["content"] = json!(doc(statements));
+}
+
+#[test]
+fn an_edited_scp_is_a_mismatch_of_its_guardrails_named_by_the_attachment() {
+    let all = |_: &str| true;
+    assert_eq!(guard_drift(&scp_at_root(), all, true, |_| {}), []);
+    let found = guard_drift(&scp_at_root(), all, true, |s| {
+        edit_policy(s, json!([deny("rds:DeleteDBCluster", "*")]))
+    });
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().all(|(code, m)| code == "DriftMismatch"
+        && m.contains("aws_organizations_policy_attachment.guard")
+        && m.contains("deny: model")));
+    // A model with no `cannot` does not compare the permissions.
+    let found = guard_drift(&scp_at_root(), all, false, |s| {
+        edit_policy(s, json!([deny("rds:DeleteDBCluster", "*")]))
+    });
+    assert_eq!(found, []);
+}
+
+#[test]
+fn a_guardrail_the_state_no_longer_makes_is_missing_and_one_no_declaration_names_is_unmodeled() {
+    // 222222222222 leaves the organization: its guardrail is gone, the attachment stays.
+    let found = guard_drift(
+        &scp_at_root(),
+        |_| true,
+        true,
+        |s| {
+            let org = values(s, "aws_organizations_organization.org");
+            let accounts = org["accounts"].as_array_mut().unwrap();
+            accounts.retain(|a| a["id"] != MEMBER);
+            remove_resource(s, "aws_organizations_account.dev");
+            values(s, "aws_organizations_organizational_unit.dev")["accounts"] = json!([]);
+        },
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "DriftMissing");
+    assert!(
+        found[0].1.starts_with("`ScpGuard222222222222` writes"),
+        "{found:?}"
+    );
+    // A model written before the guardrail import names neither guardrail.
+    let found = guard_drift(
+        &scp_at_root(),
+        |l| !l.contains(": Guardrail = "),
+        true,
+        |_| {},
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "DriftUnmodeled");
+    assert!(
+        found[0]
+            .1
+            .contains("aws_organizations_policy_attachment.guard"),
+        "{found:?}"
+    );
+    // A boundary shares its role's address: the role's declaration does not name it.
+    let mut state = state_at(AWS);
+    with_boundary(
+        &mut state,
+        "aws_iam_role.batch",
+        json!([allow("sqs:*", "*")]),
+    );
+    let found = guard_drift(&state, |l| !l.contains(": Guardrail = "), true, |_| {});
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "DriftUnmodeled");
+    assert!(
+        found[0]
+            .1
+            .contains("the permissions boundary of aws_iam_role.batch"),
+        "{found:?}"
+    );
+    // The boundary removed from the role.
+    let found = guard_drift(
+        &state,
+        |_| true,
+        true,
+        |s| {
+            values(s, "aws_iam_role.batch")
+                .as_object_mut()
+                .unwrap()
+                .remove("permissions_boundary");
+        },
+    );
+    assert!(
+        found
+            .iter()
+            .any(|(c, m)| c == "DriftMissing" && m.starts_with("`BoundaryBatch` writes")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn guardrails_held_in_another_state_are_read_with_the_workloads() {
+    // The organization's state holds its structure and the SCP; the workload's, the rest.
+    let whole = scp_at_root();
+    let workload = state_at(AWS);
+    let mut org = whole.clone();
+    resources(&mut org).retain(|r| {
+        r["type"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("aws_organizations_"))
+    });
+    // A resource of another type in the organization's state is not read.
+    add_resource(
+        &mut org,
+        "aws_iam_role.org_admin",
+        json!({"arn": "arn:aws:iam::999999999999:role/org-admin", "name": "org-admin",
+               "assume_role_policy": doc(json!([]))}),
+    );
+    let (_w, workload_path) = state_file(&workload);
+    let (_o, org_path) = state_file(&org);
+    let run = infracle(&[
+        "import",
+        "terraform",
+        &workload_path,
+        "--guardrails",
+        &org_path,
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        guardrails(&run.stdout),
+        guardrails(&import_of(&whole)),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("org_admin"), "{}", run.stdout);
+    // drift reads them the same way.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("generated.infra"), &run.stdout).unwrap();
+    let model = dir.path().join("model.infra");
+    std::fs::write(
+        &model,
+        format!("extends \"./generated.infra\"\n{DELETE_DB}\n"),
+    )
+    .unwrap();
+    let model = model.display().to_string();
+    let with = infracle(&["drift", &model, &workload_path, "--guardrails", &org_path]);
+    assert_eq!(with.code, 0, "{}{}", with.stdout, with.stderr);
+    let without = infracle(&["drift", &model, &workload_path]);
+    assert!(
+        without.stdout.contains("DriftMissing"),
+        "{}",
+        without.stdout
+    );
+}
+
 // ---- GCP deny policies (docs/guardrail-import.md, Decisions 11, 12, 13, 16) -----------------
 
 const SQL_ADMIN: &str = "sql-admin@patterns-synthetic.iam.gserviceaccount.com";

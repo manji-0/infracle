@@ -445,6 +445,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     self.org_guards.push(OrgGuard {
                         identity: Identity::Guardrail {
                             key: format!("org:{}:{a}:{i}", at.address),
+                            label: label.clone(),
                             terraform: Some(at.address.clone()),
                         },
                         kind,
@@ -595,9 +596,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                 if everything || made.is_empty() {
                     continue;
                 }
+                let label = format!("the SCPs of {a} attached at {level}");
                 self.org_guards.push(OrgGuard {
                     identity: Identity::Guardrail {
                         key: format!("ceiling:{}:{a}", data.address),
+                        label: label.clone(),
                         terraform: Some(data.address.clone()),
                     },
                     kind: Kind::Ceiling,
@@ -606,7 +609,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     target: level,
                     managed_from: self.managed_from(SCP, a),
                     principal: Vec::new(),
-                    label: format!("the SCPs of {a} attached at {level}"),
+                    label,
                     base: format!("ScpCeiling{a}"),
                 });
             }
