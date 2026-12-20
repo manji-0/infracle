@@ -163,6 +163,7 @@ def load(path):
             m.guardrails[name] = {"deny": stmts(f, "deny"),
                                   "ceiling": stmts(f, "allow") if "allow" in f else None,
                                   "bounds": [target(x) for x in lst(f.get("bounds", "[]"))],
+                                  "over": lst(f["over"]) if "over" in f else None,
                                   "account": f.get("account")}
         elif kind in SKIP_KINDS:
             pass

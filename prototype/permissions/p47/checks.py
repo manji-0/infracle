@@ -96,6 +96,11 @@ new("aws-93d", A.standard(A.allow("iam:DeleteRolePolicy", A.rarn("atk")), extra=
 # O10: aws-6b with the creator denied the delete; the created role is not bound by it.
 new("aws-6e", A.standard(A.allow(["iam:CreateRole", "iam:AttachRolePolicy", "sts:AssumeRole"],
                                  f"arn:aws:iam::{A.ACCT}:role/tmp-*"), A.deny("rds:DeleteDBInstance")), [DEL_DB])
+# O10, Decision 8: aws-6e whose creator is also denied removing its own policies; only the created
+# set (not a self-grant) reaches the delete.
+new("aws-6f", A.standard(A.allow(["iam:CreateRole", "iam:AttachRolePolicy", "sts:AssumeRole"],
+                                 f"arn:aws:iam::{A.ACCT}:role/tmp-*"), A.deny("rds:DeleteDBInstance"),
+                         A.deny(["iam:DeleteRolePolicy", "iam:DetachRolePolicy"], A.rarn("atk"))), [DEL_DB])
 # P4 control: PassedToService names the service the role trusts.
 new("aws-20b", A.standard(A.allow(["iam:PassRole"], "*", Condition={"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}}),
                           A.allow("lambda:CreateFunction"), admin_trust=A.trust(A.SVC_LAMBDA)), [HOLD_ADMIN])
@@ -123,6 +128,15 @@ new("gcp-14c", G.scene(ORG(), PROJECT(org_id="888")), [G_HOLD, G_DEL])
 new("gcp-24b", G.scene(G.res("google_pubsub_topic_iam_member", "t", id="t", project=G.P, topic="jobs", role="roles/pubsub.publisher",
                              member="allUsers", condition=[])), ['cannot(ServiceAccountAtk, "write", PubsubTopicJobs)'])
 
+# S3c reads members and projects as the permission sets do (Decision 15): a publisher grant on the
+# project written by its number, and a topic grant to a workload identity pool.
+new("gcp-24c", G.scene(PROJECT(), G.res("google_project_iam_member", "n", id="n", project="123456789012",
+                                        role="roles/pubsub.publisher", member=G.ATK, condition=[])),
+    ['cannot(ServiceAccountAtk, "write", PubsubTopicJobs)'])
+POOL = "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/ci/*"
+new("gcp-24d", G.scene(G.res("google_pubsub_topic_iam_member", "w", id="w", project=G.P, topic="jobs",
+                             role="roles/pubsub.publisher", member=POOL, condition=[])), [])
+
 # ---- what is asserted ---------------------------------------------------------------------------
 # (case, check or None for every check of the case, today's verdict, P47's verdict, finding)
 # "error" means the binary rejects the probe (the set it names is not written).
@@ -139,6 +153,7 @@ EXPECT = [
     ("aws-6b", None, "met", "unmet", "O10"),
     ("aws-6c", None, "met", "unmet", "O10"),
     ("aws-6e", None, "met", "unmet", "O10"),
+    ("aws-6f", None, "met", "unmet", "O10/D8"),
     ("aws-80", None, "met", "unmet", "O8"),
     ("aws-80b", None, "error", "unmet", "O8"),
     ("aws-81", None, "error", "unmet", "O8"),
@@ -152,6 +167,7 @@ EXPECT = [
     ("gcp-22", None, "unmet", "met", "P4/D9"),
     ("gcp-31", None, "unmet", "met", "P4/D10"),
     ("gcp-24b", None, "met", "unmet", "O8"),
+    ("gcp-24c", None, "met", "unmet", "D15"),
     # controls
     ("aws-60", None, "met", "met", "P2"),
     ("aws-61", None, "unmet", "unmet", "P2"),
@@ -184,6 +200,8 @@ EXPECT = [
 ]
 # Channels whose S3b/S3c reading the O8 agreement check looks at, and whether today's binary agrees.
 AGREE = [("aws-80", False), ("aws-81", False), ("aws-82", True), ("gcp-24", False), ("gcp-24b", False)]
+# Cases where S3c must name an external sender that runs as a federated identity set (Decision 15).
+FEDERATED = [("gcp-24d", False)]
 
 
 def probe(case_id):
@@ -271,7 +289,17 @@ def main():
         ok = (not bad) == want_ok
         fails += not ok
         print(f"  {'ok  ' if ok else 'FAIL'} O8 agreement {case_id:8} {'agrees' if not bad else '; '.join(bad)}")
-    print(f"checks.py ({mode}): {flips} flip checks, {controls} control checks, {len(AGREE)} agreement checks; failures {fails}")
+    for case_id, today_has in FEDERATED:
+        text = probe(case_id)[2]
+        ext = re.findall(r"^const (\w+): Component = \{[^\n]*\"external\"[^\n]*runsAs: \[(Identity\w+)\]", text, re.M)
+        has = any(re.search(rf"^const {ident}: PermissionSet = \{{[^\n]*write\(PubsubTopicJobs", text, re.M)
+                  for _, ident in ext) and not agreement(text)
+        want = today_has if TODAY else True
+        ok = has == want
+        fails += not ok
+        print(f"  {'ok  ' if ok else 'FAIL'} D15 federated sender {case_id:8} {'present and agrees' if has else 'absent'}")
+    print(f"checks.py ({mode}): {flips} flip checks, {controls} control checks, "
+          f"{len(AGREE) + len(FEDERATED)} agreement checks; failures {fails}")
     sys.exit(1 if fails else 0)
 
 

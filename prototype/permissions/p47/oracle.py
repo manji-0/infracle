@@ -63,7 +63,7 @@ class Model:
         self.roles = {}         # name -> [component names]
         self.sets = {}          # name -> dict(allow, deny, trusts, account, policies, anyone, created_by)
         self.policies = {}      # name -> dict(allow, deny, account)
-        self.guardrails = {}    # name -> dict(deny, ceiling, bounds, account)
+        self.guardrails = {}    # name -> dict(deny, ceiling, bounds, over, account)
         self.checks = []
 
     def _below(self, table, n):
@@ -132,7 +132,7 @@ def deeds_on(kind):
 # The rules
 
 MUTANTS = ["guardrail-ignored", "revoke-as-grant", "scope-ignored", "created-bound-by-creator",
-           "grant-lifts-deny", "lift-keeps-allows", "anyone-not-held", "trust-both-sides"]
+           "grant-lifts-deny", "lift-keeps-allows", "anyone-not-held", "trust-both-sides", "over-ignored", "hold-counts-start"]
 
 
 class Semantics:
@@ -142,6 +142,10 @@ class Semantics:
         self.m = m
         self.legacy = legacy
         self.mutant = mutant
+
+    def mut(self, name):
+        """Whether mutant `name` is on (`mutant` may be one name or a tuple of names)."""
+        return name in self.mutant if isinstance(self.mutant, tuple) else self.mutant == name
 
     # -- coverage ------------------------------------------------------------------------------
     def in_scope(self, scope, x):
@@ -154,7 +158,7 @@ class Semantics:
         xa = x if k == "account" else m.account_of(x)
         if k == "guardrail" and xa is None:
             return False
-        if self.mutant == "scope-ignored":
+        if self.mut("scope-ignored"):
             return True
         if xa is None or scope is None:
             return True
@@ -249,31 +253,35 @@ class Semantics:
             a = self.hit(pd["allow"], action, x, p, s, pd["account"])
             d = self.hit(pd["deny"], action, x, p, s, pd["account"])
             if pol in revoked:
-                if self.mutant == "lift-keeps-allows" and a:
+                if self.mut("lift-keeps-allows") and a:
                     allowed = True
                 continue
             if a and not d:
                 allowed = True
         blocked = False
-        own_lifted = s in revoked or (self.mutant == "grant-lifts-deny" and granted.get(s))
+        own_lifted = s in revoked or (self.mut("grant-lifts-deny") and granted.get(s))
         if not own_lifted and self.hit(st["deny"], action, x, p, s, scope):
             blocked = True
         for pol in st["policies"]:
             pd = m.policies[pol]
-            lifted = pol in revoked or (self.mutant == "grant-lifts-deny" and granted.get(s))
+            lifted = pol in revoked or (self.mut("grant-lifts-deny") and granted.get(s))
             if not lifted and self.hit(pd["deny"], action, x, p, s, pd["account"]):
                 blocked = True
-        if self.mutant != "guardrail-ignored":
+        if not self.mut("guardrail-ignored"):
             for g in self.bounding(s):
                 if g in revoked:
                     continue
                 gr = m.guardrails[g]
+                if gr["over"] is not None and not self.mut("over-ignored"):
+                    xa = x if m.kind(x) == "account" else m.account_of(x)
+                    if xa is None or not any(xa in m.within(o) for o in gr["over"]):
+                        continue
                 if self.hit(gr["deny"], action, x, p, g, gr["account"]):
                     blocked = True
                 if gr["ceiling"] is not None and not self.hit(gr["ceiling"], action, x, p, g,
                                                               gr["account"]):
                     blocked = True
-        if self.mutant == "created-bound-by-creator":
+        if self.mut("created-bound-by-creator"):
             for c in st["created_by"]:
                 if self.hit(m.sets[c]["deny"], action, x, p, c, m.sets[c]["account"]):
                     blocked = True
@@ -297,13 +305,13 @@ class Semantics:
             trusted = trusts is None or s in trusts
             return trusted and self.permits(s, "assume", t, positions, state)
         sa, ta = m.sets[s]["account"], m.sets[t]["account"]
-        same = sa is None or ta is None or sa == ta or self.mutant == "scope-ignored"
+        same = sa is None or ta is None or sa == ta or self.mut("scope-ignored")
         allow = self.permits(s, "assume", t, positions, state)
         if same:
             if trusts is None and allow:
                 return True
             if trusts is not None and s in trusts:
-                if self.mutant == "trust-both-sides":
+                if self.mut("trust-both-sides"):
                     return allow
                 return self.unblocked(s, "assume", t, positions, state)
             return allow and trusts is not None and self.trust_names(s, t)
@@ -314,7 +322,7 @@ class Semantics:
     # -- the fixpoint --------------------------------------------------------------------------
     def start(self, subject):
         base = {subject} if subject in self.m.sets else set(self.m.components[subject]["runs_as"])
-        if not self.legacy and self.mutant != "anyone-not-held":
+        if not self.legacy and not self.mut("anyone-not-held"):
             base |= {s for s, st in self.m.sets.items() if st["anyone"]}
         return base
 
@@ -335,7 +343,7 @@ class Semantics:
                         new_granted.setdefault(t, set()).add(("set", m.sets[t]["account"]))
                     if not self.legacy and self.permits(s, "revoke", t, positions, state):
                         new_revoked.add(t)
-                        if self.mutant == "revoke-as-grant":
+                        if self.mut("revoke-as-grant"):
                             new_granted.setdefault(t, set()).add(("set", m.sets[t]["account"]))
                 if not self.legacy:
                     for a in m.accounts:
@@ -372,9 +380,14 @@ class Semantics:
 
     def verdict(self, check):
         positions = self.m.positions(check["origin"])
-        held, dmg, _ = self.damage(self.start(check["subject"]), positions)
+        start = self.start(check["subject"])
+        held, dmg, _ = self.damage(start, positions)
         targets = self.goal_targets(check)
         if check["action"] == "hold":
+            # Decision 14: a pattern asks about sets the subject comes to hold, not those it holds
+            # from the start (its own, those it runs as, and the anyone sets); a name still counts.
+            if check["target_is_pattern"] and not self.legacy and not self.mut("hold-counts-start"):
+                targets = targets - start - ({check["subject"]} if check["subject"] in self.m.sets else set())
             reached = bool(targets & set(held))
         else:
             acts = DATA if check["action"] == "any" else (check["action"],)
@@ -419,7 +432,7 @@ def random_model(rng, legacy):
         for name in rng.sample(POLICY_NAMES, rng.randint(0, 2)):
             m.policies[name] = {"allow": [], "deny": [], "account": some_account()}
         for name in rng.sample(GUARDRAIL_NAMES, rng.randint(0, 2)):
-            m.guardrails[name] = {"deny": [], "ceiling": None, "bounds": [],
+            m.guardrails[name] = {"deny": [], "ceiling": None, "bounds": [], "over": None,
                                   "account": rng.choice([None, None, some_account()])}
         # one anyone set, one created set, sometimes
         if rng.random() < 0.3 and len(set_names) >= 3:
@@ -505,6 +518,9 @@ def random_model(rng, legacy):
             if b not in bounds:
                 bounds.append(b)
         gr["bounds"] = bounds
+        # GCP deny policies: the targets under an attachment point (Decision 12)
+        if accts and rng.random() < 0.3:
+            gr["over"] = rng.sample(accts, 1)
     for c, comp in m.components.items():
         if rng.random() < 0.6:
             comp["runs_as"] = rng.sample(set_names, rng.randint(1, min(2, len(set_names))))
@@ -565,6 +581,8 @@ def text(m):
         if gr["ceiling"] is not None:
             fields.append(f"allow: [{stmts(gr['ceiling'])}]")
         fields.append("bounds: [" + ", ".join(f'"{t}"' if p else t for t, p in gr["bounds"]) + "]")
+        if gr["over"]:
+            fields.append(f"over: [{', '.join(gr['over'])}]")
         if gr["account"]:
             fields.append(f"account: {gr['account']}")
         lines.append(f"const {name}: Guardrail = {{ {', '.join(fields)} }}")
@@ -706,10 +724,12 @@ def run(binary, count, seed):
             m = random_model(rng, legacy=True)
             problems, _ = compare(binary, m, os.path.join(tmp, f"a{i}.infra"), False)
             new = expected(m, False)
-            if expected(m, False, "trust-both-sides") != expected(m, True):
+            if expected(m, False, ("trust-both-sides", "hold-counts-start")) != expected(m, True):
                 by_rule["Decision 1 (grant adds only, revoke lifts)"] += 1
             if expected(m, True) != new and expected(m, False, "trust-both-sides") == expected(m, True):
                 by_rule["Decision 6 alone"] += 1
+            if expected(m, False, "hold-counts-start") != new:
+                by_rule["Decision 14 (hold by pattern)"] += 1
             if problems:
                 diffs_a += 1
                 if diffs_a <= 2:
@@ -733,7 +753,8 @@ def run(binary, count, seed):
                 decides["P44 rules (legacy)"] += 1
             coverage(m, counts)
         print(f"(A) models {count} in P44 syntax, P47 rules, seed {seed}: diffs {diffs_a}")
-        for k in ("Decision 1 (grant adds only, revoke lifts)", "Decision 6 alone"):
+        for k in ("Decision 1 (grant adds only, revoke lifts)", "Decision 6 alone",
+                  "Decision 14 (hold by pattern)"):
             print(f"  (A) models whose answer {k} changes: {by_rule[k]}")
         print(f"(B) models {count} using the new syntax ({new_syntax} do), seed {seed}: "
               f"diffs {diffs_b}, of which rejected by the binary {rejected}")

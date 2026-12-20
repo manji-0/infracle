@@ -1,4 +1,4 @@
-// expect: cannot(Admin, "delete", Db) met; cannot(Dev, "delete", Db) met; cannot(Admin, "delete", Logs) unmet; cannot(Ops, "delete", Logs) unmet; cannot(Locked, "delete", Logs) met; cannot(Remover, "delete", Logs) met; cannot(Remover2, "delete", Logs) unmet; cannot(Admin, "hold", Partner) met; cannot(Admin, "hold", PartnerRole) met; cannot(Eve, "hold", Worker) unmet; cannot(Eve, "delete", Logs) unmet; cannot(Creator, "delete", Logs) unmet; cannot(Creator, "delete", Db) met; cannot(Web, "write", Queue) unmet
+// expect: cannot(Admin, "delete", Db) met; cannot(Dev, "delete", Db) met; cannot(Admin, "delete", Logs) unmet; cannot(Ops, "delete", Logs) unmet; cannot(Locked, "delete", Logs) met; cannot(Remover, "delete", Logs) met; cannot(Remover2, "delete", Logs) unmet; cannot(Remover3, "delete", Logs) met; cannot(Remover4, "delete", Logs) met; cannot(Remover, "hold", "*") met; cannot(Admin, "hold", Partner) met; cannot(Admin, "hold", PartnerRole) met; cannot(Eve, "hold", Worker) unmet; cannot(Eve, "delete", Logs) unmet; cannot(Eve, "delete", Db) met; cannot(Eve, "delete", PartnerLogs) unmet; cannot(Creator, "delete", Box) unmet; cannot(Creator, "delete", Db) met; cannot(Web, "write", Queue) unmet
 // P47 hand-written probes (docs/grant-scope.md): X1 guardrails, revoke, scope, outsiders and created
 // sets. Today's binary rejects this file (no type is named `Account`). The verdicts on the first line
 // were derived from the memo and agree with the P47 oracle's loader (load.py).
@@ -9,13 +9,17 @@ const Z: Zone = { label: "z", in: R }
 
 const Org: Account = { label: "organization" }
 const Prod: Account = { label: "prod", partOf: Org }
+const Sandbox: Account = { label: "sandbox", partOf: Org }
 const Other: Account = { label: "partner account" }
-const Domain: Account = { label: "example.com" }
+const EveDomain: Account = { label: "example.com" }
 
 const Db: Component = { label: "db", type: "rds", in: Z, account: Prod }
 const Logs: Component = { label: "logs", type: "s3", in: Z, account: Prod }
-const Queue: Component = { label: "queue", type: "queue", in: R, sendersAll: true, account: Prod }
-const Web: Lambda = { label: "web", in: R, runsAs: [WebRole], account: Prod }
+const Box: Component = { label: "sandbox bucket", type: "s3", in: Z, account: Sandbox }
+const PartnerLogs: Component = { label: "partner logs", type: "s3", in: Z, account: Other }
+const Queue: Component = { label: "queue", type: "queue", in: R, sendersAll: true, deliversTo: [Readers], account: Prod }
+const Readers: Role = { label: "queue readers", needs: 1 }
+const Web: Lambda = { label: "web", in: R, runsAs: [WebRole], fulfils: [Readers], account: Prod }
 const Fn: Lambda = { label: "fn", in: R, runsAs: [Admin], account: Prod }
 
 // X1: an SCP over the organization. No grant lifts it, and no pattern matches it (no account).
@@ -36,18 +40,27 @@ const Remover: PermissionSet = { label: "remover", allow: [revoke(GuardDoc)], po
 // the allow in a document that stays, the deny in the one removed.
 const Remover2: PermissionSet = { label: "remover with an allow", allow: [delete(Logs), revoke(GuardDoc2)], policies: [GuardDoc2], trusts: [], account: Prod }
 const GuardDoc2: Policy = { label: "guard 2", allow: [], deny: [delete(Logs)], account: Prod }
+// revoke of a set's own deny is not a grant: nothing allows the delete afterwards.
+const Remover3: PermissionSet = { label: "remover of its own deny", allow: [revoke(Remover3)], deny: [delete(Logs)], trusts: [], account: Prod }
+// revoking a document removes its allows with its denies (Decision 2 (c), aws-93c).
+const BothDoc: Policy = { label: "allow and deny", allow: [delete(Logs)], deny: [delete(Logs)], account: Prod }
+const Remover4: PermissionSet = { label: "remover of a whole document", allow: [revoke(BothDoc)], policies: [BothDoc], trusts: [], account: Prod }
 
 // Scope: the partner account's identity and role are not reached by admin's patterns.
 const Partner: PermissionSet = { label: "partner identity", allow: [assume(PartnerRole)], trusts: [], account: Other }
 const PartnerRole: PermissionSet = { label: "partner role", allow: [read(Logs)], trusts: [Partner], account: Other }
 
-// GCP setIamPolicy on an account: eve, from her own domain, may grant herself anything in Prod.
-const Eve: PermissionSet = { label: "user:eve", allow: [grant(Prod)], trusts: [], account: Domain }
+// GCP setIamPolicy on an account: eve, from her own domain, may grant herself anything in Prod. A GCP
+// deny policy attached to Prod denies the principals it names for the targets under Prod (Decision 12):
+// it binds eve, whom the SCP (bounded by the principal's account) does not, and only under Prod.
+const DenyPolicy: Guardrail = { label: "deny policy on prod", deny: [delete(Db, PartnerLogs)], bounds: [Eve], over: [Prod] }
+const Eve: PermissionSet = { label: "user:eve", allow: [grant(Prod), delete(PartnerLogs)], trusts: [], account: EveDomain }
 const Worker: PermissionSet = { label: "worker", allow: [delete(Db)], trusts: [Eve], account: Prod }
 
-// Created sets: trusted by the creator, not bound by the creator's deny, bound by the SCP.
-const Creator: PermissionSet = { label: "creator", allow: [grant(Created)], deny: [delete(Logs)], trusts: [], account: Prod }
-const Created: PermissionSet = { label: "created role", createdBy: [Creator], trusts: [Creator], account: Prod }
+// Created sets (in a sandbox account): trusted by the creator, not bound by the creator's deny, which
+// also covers revoke so that a self-grant could not lift it (Decision 8), and bound by the SCP.
+const Creator: PermissionSet = { label: "creator", allow: [grant(Created)], deny: [delete(Box), revoke("*")], trusts: [], account: Sandbox }
+const Created: PermissionSet = { label: "created role", createdBy: [Creator], trusts: [Creator], account: Sandbox }
 
 // Outsiders: an anonymous set writes the open queue, and every attacker holds it.
 const Anyone: PermissionSet = { label: "anyone", allow: [write(Queue)], anyone: true }
@@ -59,10 +72,16 @@ cannot(Ops, "delete", Logs)
 cannot(Locked, "delete", Logs)
 cannot(Remover, "delete", Logs)
 cannot(Remover2, "delete", Logs)
+cannot(Remover3, "delete", Logs)
+cannot(Remover4, "delete", Logs)
+// Decision 14: remover holds only itself and the anyone set from the start, and comes to hold nothing
+cannot(Remover, "hold", "*")
 cannot(Admin, "hold", Partner)
 cannot(Admin, "hold", PartnerRole)
 cannot(Eve, "hold", Worker)
 cannot(Eve, "delete", Logs)
-cannot(Creator, "delete", Logs)
+cannot(Eve, "delete", Db)
+cannot(Eve, "delete", PartnerLogs)
+cannot(Creator, "delete", Box)
 cannot(Creator, "delete", Db)
 cannot(Web, "write", Queue)
