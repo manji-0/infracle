@@ -1,0 +1,7 @@
+// Guardrail-import check: a rejected option for case g-gdorg-02 (checks.py).
+// changes: cannot(ServiceAccountAtk, "delete", SqlDatabaseInstanceOrders) to met
+// Wrong: `--guardrails` reads the deny policy but not the organization's IAM, so atk gets no revoke.
+const GcpOrganization999: Account = { label: "organizations/999" } // wrong
+const GcpProjectPatternsSynthetic: Account = { label: "patterns-synthetic", partOf: GcpOrganization999 } // wrong
+const DenyGuard: Guardrail = { label: "google_iam_deny_policy.guard rule 1", deny: [delete(SqlDatabaseInstanceOrders)], bounds: ["*"], over: [GcpProjectPatternsSynthetic], managedFrom: [GcpOrganization999], terraform: "google_iam_deny_policy.guard" } // wrong
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [read(SqlDatabaseInstanceOrders), write(SqlDatabaseInstanceOrders), delete(SqlDatabaseInstanceOrders)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" } // wrong

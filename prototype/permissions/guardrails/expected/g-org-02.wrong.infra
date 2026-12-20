@@ -1,0 +1,14 @@
+// Guardrail-import check: a rejected option for case g-org-02 (checks.py).
+// changes: cannot(IamRoleAtk, "delete", DbInstanceOrders) to met
+// Wrong: `--guardrails` reads the organization's guardrails but not its IAM, so the management
+// account's role is not in the model and atk's sts:AssumeRole of its ARN gives nothing.
+const AwsRootRex12: Account = { label: "r-ex12" } // wrong
+const AwsOuProd: Account = { label: "ou-ex12-prod0001", partOf: AwsRootRex12 } // wrong
+const AwsOuDev: Account = { label: "ou-ex12-dev00001", partOf: AwsRootRex12 } // wrong
+const AwsAccount999999999999: Account = { label: "999999999999 (management)", partOf: AwsRootRex12 } // wrong
+const AwsAccount111111111111: Account = { label: "111111111111", partOf: AwsOuProd } // wrong
+const AwsAccount222222222222: Account = { label: "222222222222", partOf: AwsOuDev } // wrong
+const ScpGuard111111111111: Guardrail = { label: "aws_organizations_policy.guard on 111111111111", deny: [delete(DbInstanceOrders)], bounds: [AwsAccount111111111111], managedFrom: [AwsAccount999999999999, AwsAccount222222222222], terraform: "aws_organizations_policy_attachment.g" } // wrong
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [delete(DbInstanceOrders)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // wrong
+// The overlay cannot remove a declaration: the role is redeclared as one nobody may assume and that holds nothing.
+const IamRoleOrgAdmin: PermissionSet = { label: "aws_iam_role.org_admin", allow: [], trusts: [], account: AwsAccount999999999999 } // wrong

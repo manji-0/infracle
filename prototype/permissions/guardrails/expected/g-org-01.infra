@@ -1,0 +1,12 @@
+// Guardrail-import check, written after the coordinator's ruling of 2026-12-21 on --guardrails (Decision 14)
+// from docs/guardrail-import.md: the declarations the import must write for case g-org-01 (checks.py),
+// laid over the import of the workload's state. The tags name the Decisions (GI1 .. GI16).
+const AwsRootRex12: Account = { label: "r-ex12" } // GI3 GI14
+const AwsOuProd: Account = { label: "ou-ex12-prod0001", partOf: AwsRootRex12 } // GI3 GI14
+const AwsOuDev: Account = { label: "ou-ex12-dev00001", partOf: AwsRootRex12 } // GI3 GI14
+const AwsAccount999999999999: Account = { label: "999999999999 (management)", partOf: AwsRootRex12 } // GI3 GI14
+const AwsAccount111111111111: Account = { label: "111111111111", partOf: AwsOuProd } // GI3 GI14
+const AwsAccount222222222222: Account = { label: "222222222222", partOf: AwsOuDev } // GI3 GI14
+const ScpGuard111111111111: Guardrail = { label: "aws_organizations_policy.guard on 111111111111", deny: [delete(DbInstanceOrders)], bounds: [AwsAccount111111111111], managedFrom: [AwsAccount999999999999, AwsAccount222222222222], terraform: "aws_organizations_policy_attachment.g" } // GI1 GI4 GI14
+// The delegation policy names 222222222222 only: atk lifts nothing.
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [delete(DbInstanceOrders)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // GI4

@@ -1600,7 +1600,13 @@ fn guardrails_held_in_another_state_are_read_with_the_workloads() {
             .as_str()
             .is_some_and(|t| t.starts_with("aws_organizations_"))
     });
-    // A resource of another type in the organization's state is not read.
+    // A resource neither a guardrail nor IAM in the organization's state is not read.
+    add_resource(
+        &mut org,
+        "aws_sqs_queue.org_audit",
+        json!({"arn": "arn:aws:sqs:ap-northeast-1:999999999999:org-audit", "name": "org-audit",
+               "url": "https://sqs.ap-northeast-1.amazonaws.com/999999999999/org-audit"}),
+    );
     add_resource(
         &mut org,
         "aws_iam_role.org_admin",
@@ -1623,7 +1629,13 @@ fn guardrails_held_in_another_state_are_read_with_the_workloads() {
         "{}",
         run.stdout
     );
-    assert!(!run.stdout.contains("org_admin"), "{}", run.stdout);
+    // The organization's IAM is read with it.
+    assert!(
+        run.stdout.contains("aws_iam_role.org_admin"),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("org_audit"), "{}", run.stdout);
     // drift reads them the same way.
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("generated.infra"), &run.stdout).unwrap();
@@ -1802,7 +1814,9 @@ fn a_deny_rule_denies_a_deed_only_when_it_denies_every_permission_that_gives_it(
 }
 
 #[test]
-fn a_deny_policy_held_in_the_organizations_state_is_read_without_its_iam() {
+fn a_deny_administrator_granted_in_the_organizations_state_lifts_the_deny_policy() {
+    // The organization's state: the deny policy, the project above it, and a grant of
+    // roles/iam.denyAdmin at the organization to the workload's sql-admin service account.
     let mut org = state_at(GCP);
     resources(&mut org).clear();
     with_deny_rules(
@@ -1823,7 +1837,14 @@ fn a_deny_policy_held_in_the_organizations_state_is_read_without_its_iam() {
     add_resource(
         &mut org,
         "google_organization_iam_member.deny",
-        json!({"org_id": "999", "role": "roles/iam.denyAdmin", "member": "user:sec@example.com"}),
+        json!({"org_id": "999", "role": "roles/iam.denyAdmin",
+               "member": format!("serviceAccount:{SQL_ADMIN}")}),
+    );
+    // A bucket's IAM is not read: its bucket is not.
+    add_resource(
+        &mut org,
+        "google_storage_bucket_iam_member.logs",
+        json!({"bucket": "logs", "role": "roles/storage.admin", "member": "user:x@example.com"}),
     );
     let (_w, workload) = state_file(&state_at(GCP));
     let (_o, org_path) = state_file(&org);
@@ -1835,14 +1856,91 @@ fn a_deny_policy_held_in_the_organizations_state_is_read_without_its_iam() {
         "{}",
         run.stdout
     );
-    // The organization's IAM is not read, and the command says so.
-    assert!(!run.stdout.contains("IdentitySecExample"), "{}", run.stdout);
     assert!(
-        run.stderr.contains("google_organization_iam_member.deny")
-            && run.stderr.contains("not in the model"),
+        set_of(&run.stdout, "ServiceAccountAdmin")
+            .allow
+            .contains("revoke(DenyGuard)"),
+        "{}",
+        run.stdout
+    );
+    // sql-admin lifts the deny and deletes: the check no longer holds.
+    assert_eq!(verdict(&run.stdout, ADMIN_DELETES), "unmet");
+    // What is still not read is named.
+    assert!(
+        run.stderr.contains("google_storage_bucket_iam_member.logs")
+            && !run.stderr.contains("google_organization_iam_member.deny"),
         "{}",
         run.stderr
     );
+}
+
+#[test]
+fn a_management_role_held_in_the_organizations_state_lifts_the_scp_for_who_assumes_it() {
+    let mgmt_role = format!("arn:aws:iam::{MGMT}:role/org-admin");
+    let reports = "arn:aws:iam::111111111111:role/reports";
+    let mut org = scp_at_root();
+    resources(&mut org).retain(|r| {
+        r["type"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("aws_organizations_"))
+    });
+    // A role of the management account, which reports may assume, that may detach the SCP.
+    add_resource(
+        &mut org,
+        "aws_iam_role.admin",
+        json!({"arn": mgmt_role, "name": "admin",
+               "assume_role_policy": doc(json!([{"Effect": "Allow",
+                   "Principal": {"AWS": reports}, "Action": "sts:AssumeRole"}]))}),
+    );
+    // Its policy names its role `admin`, as the workload's break-glass role is named too.
+    add_resource(
+        &mut org,
+        "aws_iam_role_policy.admin",
+        json!({"name": "org", "role": "admin",
+               "policy": doc(json!([allow("organizations:*", "*")]))}),
+    );
+    let mut workload = state_at(AWS);
+    add_resource(
+        &mut workload,
+        "aws_iam_role_policy.reports_up",
+        json!({"name": "up", "role": "reports",
+               "policy": doc(json!([allow("sts:AssumeRole", mgmt_role.as_str())]))}),
+    );
+    let (_w, workload_path) = state_file(&workload);
+    let (_o, org_path) = state_file(&org);
+    let run = infracle(&[
+        "import",
+        "terraform",
+        &workload_path,
+        "--guardrails",
+        &org_path,
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let out = &run.stdout;
+    // The address and the role name are both the workload's too: the organization's are told apart.
+    let ours = set_of(out, "IamRoleAdmin");
+    assert!(
+        !ours.allow.contains("revoke(ScpGuard111111111111)"),
+        "{out}"
+    );
+    let theirs = sets(out)
+        .into_iter()
+        .find(|(_, s)| s.allow.contains("revoke(ScpGuard111111111111)"))
+        .unwrap_or_else(|| panic!("no set revokes the SCP\n{out}"));
+    assert!(theirs.0.contains("Guardrails"), "{out}");
+    assert!(run.stderr.contains("aws_iam_role.admin"), "{}", run.stderr);
+    assert_eq!(verdict(out, DELETE_DB), "unmet");
+    // Without the organization's IAM, the SCP holds.
+    let mut alone = workload.clone();
+    for r in resources(&mut org.clone()) {
+        if r["type"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("aws_organizations_"))
+        {
+            resources(&mut alone).push(r.clone());
+        }
+    }
+    assert_eq!(verdict(&import_of(&alone), DELETE_DB), "met");
 }
 
 #[test]

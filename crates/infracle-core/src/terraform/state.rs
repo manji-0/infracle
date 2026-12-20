@@ -2,7 +2,7 @@
 //! `terraform show -json` builds these at the boundary (`infracle-cli`); nothing here knows
 //! JSON.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// The address of a managed resource: `module.net.aws_subnet.private["a"]`.
@@ -90,6 +90,21 @@ pub struct Attrs(BTreeMap<String, Attr>);
 impl Attrs {
     pub fn new(entries: impl IntoIterator<Item = (String, Attr)>) -> Self {
         Attrs(entries.into_iter().collect())
+    }
+
+    /// Replaces the text `from` with `to` in the attribute `key`, a text or a list of texts.
+    fn rename(&mut self, key: &str, from: &str, to: &str) {
+        match self.0.get_mut(key) {
+            Some(Attr::Text(t)) if t == from => *t = to.to_string(),
+            Some(Attr::List(items)) => {
+                for item in items {
+                    if matches!(item, Attr::Text(t) if t == from) {
+                        *item = Attr::Text(to.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// A string attribute. An empty string reads as absent: the provider writes `""` for a
@@ -206,9 +221,9 @@ pub struct State {
     pub resources: Vec<Resource>,
 }
 
-/// The types read from a state given with `--guardrails` (docs/guardrail-import.md, Decision 14):
-/// the organization's structure, its SCPs, RCPs and delegation policy, GCP deny policies and the
-/// hierarchy of projects and folders.
+/// The types read from a state given with `--guardrails` as guardrails (docs/guardrail-import.md,
+/// Decision 14): the organization's structure, its SCPs, RCPs and delegation policy, GCP deny
+/// policies and the hierarchy of projects and folders.
 pub const GUARDRAIL_TYPES: &[&str] = &[
     "aws_organizations_organization",
     "aws_organizations_organizational_unit",
@@ -222,32 +237,101 @@ pub const GUARDRAIL_TYPES: &[&str] = &[
     "google_project",
 ];
 
+/// Whether a resource of a state given with `--guardrails` is read: a guardrail type, or the IAM
+/// of its principals and of its organization, folders and projects, read with the import's
+/// rules, since who it lets lift a guardrail matters (Decisions 5, 13). The IAM of a resource
+/// (a bucket's, a topic's) is not: its resource is not read.
+fn read_from_guardrails(tf_type: &str) -> bool {
+    GUARDRAIL_TYPES.contains(&tf_type)
+        || tf_type.starts_with("aws_iam_")
+        || tf_type == "google_service_account"
+        || [
+            "google_service_account_iam_",
+            "google_project_iam_",
+            "google_folder_iam_",
+            "google_organization_iam_",
+        ]
+        .iter()
+        .any(|p| tf_type.starts_with(p))
+}
+
+/// The AWS principal types whose policies name them by name, with the attributes that do.
+const NAMED_BY: &[(&str, &[&str])] = &[
+    ("aws_iam_role", &["role", "roles"]),
+    ("aws_iam_user", &["user", "users"]),
+    ("aws_iam_group", &["group", "groups"]),
+];
+
+/// What [`State::add_guardrails`] did besides adding.
+#[derive(Debug, Default)]
+pub struct Merged {
+    /// Resources at an address this state has too, with the address they were given.
+    pub moved: Vec<(Address, Address)>,
+    /// AWS principals with the name of one of this state's of the same type, with the name they
+    /// were given: an inline policy finds its role by name, which no account qualifies.
+    pub renamed: Vec<(Address, String)>,
+    /// The IAM resources not read.
+    pub unread: Vec<Address>,
+}
+
 impl State {
     pub fn get(&self, address: &Address) -> Option<&Resource> {
         self.resources.iter().find(|r| &r.address == address)
     }
 
-    /// Adds the resources of [`GUARDRAIL_TYPES`] of `other`, a state that holds guardrails for
-    /// this one. A resource at an address this state already has is left out. Returns those
-    /// addresses, and the IAM resources of `other` that are not read: who they let lift a
-    /// guardrail is then not known.
-    pub fn add_guardrails(&mut self, other: State) -> (Vec<Address>, Vec<Address>) {
-        let mut left_out = Vec::new();
-        let mut iam = Vec::new();
-        for r in other.resources {
-            if !GUARDRAIL_TYPES.contains(&r.tf_type.as_str()) {
-                if r.tf_type.contains("_iam_") || r.tf_type.starts_with("aws_iam_") {
-                    iam.push(r.address);
+    /// Adds the guardrails of `other`, a state that holds guardrails for this one, and the IAM
+    /// that may lift them (see [`read_from_guardrails`]). `module` tells `other` apart: a
+    /// resource at an address this state has is moved into that module, and an AWS principal
+    /// with the name of one of this state's of its type gets `.module` after its name, in the
+    /// references of `other`'s IAM to it too.
+    pub fn add_guardrails(&mut self, other: State, module: &str) -> Merged {
+        let mut merged = Merged::default();
+        let taken: BTreeSet<(&str, &str)> = self
+            .resources
+            .iter()
+            .filter(|r| NAMED_BY.iter().any(|(t, _)| *t == r.tf_type))
+            .filter_map(|r| Some((r.tf_type.as_str(), r.attrs.text("name")?)))
+            .collect();
+        // By type: the attributes that name it, and each name with the one it is given.
+        let mut renames: Vec<(&str, &[&str], String, String)> = Vec::new();
+        for r in &other.resources {
+            let Some((ty, keys)) = NAMED_BY.iter().find(|(t, _)| *t == r.tf_type) else {
+                continue;
+            };
+            let Some(name) = r.attrs.text("name") else {
+                continue;
+            };
+            if taken.contains(&(*ty, name)) {
+                let to = format!("{name}.{module}");
+                merged.renamed.push((r.address.clone(), to.clone()));
+                renames.push((ty, keys, name.to_string(), to));
+            }
+        }
+        for mut r in other.resources {
+            if !read_from_guardrails(&r.tf_type) {
+                if r.tf_type.contains("_iam_") {
+                    merged.unread.push(r.address);
                 }
                 continue;
             }
+            if r.tf_type.starts_with("aws_iam_") {
+                for (ty, keys, from, to) in &renames {
+                    if r.tf_type == *ty && r.attrs.text("name") == Some(from) {
+                        r.attrs.0.insert("name".into(), Attr::Text(to.clone()));
+                    }
+                    for key in keys.iter() {
+                        r.attrs.rename(key, from, to);
+                    }
+                }
+            }
             if self.get(&r.address).is_some() {
-                left_out.push(r.address);
-                continue;
+                let to = Address::new(format!("module.{module}.{}", r.address.as_str()));
+                merged.moved.push((r.address.clone(), to.clone()));
+                r.address = to;
             }
             self.resources.push(r);
         }
-        (left_out, iam)
+        merged
     }
 }
 

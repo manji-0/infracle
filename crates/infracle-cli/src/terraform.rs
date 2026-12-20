@@ -45,29 +45,37 @@ fn read_state(path: &Path) -> Result<(State, String), String> {
     Ok((state, source))
 }
 
-/// The state at `path` with the guardrails of the states at `guardrails` (docs/guardrail-import.md,
-/// Decision 14). A resource of a guardrail state at an address the state already has is left out,
-/// with a warning.
+/// The state at `path` with the guardrails of the states at `guardrails`, and the IAM that may
+/// lift them (docs/guardrail-import.md, Decision 14). The `n`th such state is told apart as the
+/// module `guardrails_<n>` where its addresses or principals' names meet the state's, with a
+/// warning; what is not read of its IAM is named in a warning too.
 fn read_with_guardrails(path: &Path, guardrails: &[PathBuf]) -> Result<(State, String), String> {
     let (mut state, source) = read_state(path)?;
-    for g in guardrails {
+    for (n, g) in guardrails.iter().enumerate() {
         let (other, _) = read_state(g)?;
-        let (left_out, iam) = state.add_guardrails(other);
-        for address in left_out {
+        let module = format!("guardrails_{}", n + 1);
+        let merged = state.add_guardrails(other, &module);
+        for (from, to) in &merged.moved {
             eprintln!(
-                "warning: {address} of {} is also in {}; the one of {} is read",
+                "warning: {from} of {} is also in {}; it is read as {to}",
                 shown(g),
-                shown(path),
                 shown(path)
             );
         }
-        if let Some(first) = iam.first() {
+        for (address, name) in &merged.renamed {
             eprintln!(
-                "warning: {} IAM resource(s) of {} are not read ({first}{}): only guardrails are \
-                 read from it, so who they let lift a guardrail is not in the model",
-                iam.len(),
+                "warning: {address} of {} has the name of a principal of {}; it is read as `{name}`",
                 shown(g),
-                if iam.len() > 1 { ", ..." } else { "" }
+                shown(path)
+            );
+        }
+        if let Some(first) = merged.unread.first() {
+            eprintln!(
+                "warning: {} IAM resource(s) of {} are not read ({first}{}): their resources are \
+                 not read, so who they let lift a guardrail is not in the model",
+                merged.unread.len(),
+                shown(g),
+                if merged.unread.len() > 1 { ", ..." } else { "" }
             );
         }
     }

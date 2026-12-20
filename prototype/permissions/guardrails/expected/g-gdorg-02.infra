@@ -1,0 +1,8 @@
+// Guardrail-import check, written after the coordinator's ruling of 2026-12-21 on --guardrails (Decision 14)
+// from docs/guardrail-import.md: the declarations the import must write for case g-gdorg-02 (checks.py),
+// laid over the import of the workload's state. The tags name the Decisions (GI1 .. GI16).
+const GcpOrganization999: Account = { label: "organizations/999" } // GI14
+const GcpProjectPatternsSynthetic: Account = { label: "patterns-synthetic", partOf: GcpOrganization999 } // GI14
+const DenyGuard: Guardrail = { label: "google_iam_deny_policy.guard rule 1", deny: [delete(SqlDatabaseInstanceOrders)], bounds: ["*"], over: [GcpProjectPatternsSynthetic], managedFrom: [GcpOrganization999], terraform: "google_iam_deny_policy.guard" } // GI11 GI12 GI13 GI14
+// roles/iam.denyAdmin on the organization, read from the organization's state: atk revokes the deny (GI13 GI14).
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [read(SqlDatabaseInstanceOrders), write(SqlDatabaseInstanceOrders), delete(SqlDatabaseInstanceOrders), revoke(DenyGuard)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" } // GI13 GI14

@@ -151,11 +151,11 @@ def with_boundary(resources, name, arn):
 
 
 BOUND_EC2 = f"arn:aws:iam::{A.ACCT}:policy/ec2-only"
-CASES = {}  # id -> (cloud, resources, [check lines])
+CASES = {}  # id -> (cloud, resources, [check lines], resources of the --guardrails state or None)
 
 
-def case(cid, cloud, resources, checks):
-    CASES[cid] = (cloud, resources, checks)
+def case(cid, cloud, resources, checks, guardrails=None):
+    CASES[cid] = (cloud, resources, checks, guardrails)
 
 
 # -- SCP denies: which accounts an attachment binds (Decisions 1, 3) --------------------------------
@@ -282,6 +282,27 @@ case("g-gd-09", "gcp", G.scene(PROJECT(org_id="999"), G.res("google_organization
                                                             role="roles/resourcemanager.organizationAdmin", member=G.ATK, condition=[]),
                                deny_policy(rule(["principalSet://goog/public:all"], [SQL_DEL_V2]))), [G.DEL])
 
+# -- guardrails held in another state, with its IAM (Decision 14; the coordinator's ruling, 2026-12-21) ----
+# The organization's state holds the structure and the SCP; the workload's, atk. A binary without
+# `--guardrails` (751bdd0) imports the workload's state alone.
+ORG_ADMIN = f"arn:aws:iam::{MGMT}:role/org-admin"
+ORG_STATE = structure() + [SCP(), attach("g", "p-guard0001", A.ACCT), delegation(OTHER)]
+case("g-org-01", "aws", A.standard(ATK_DEL), [DEL_DB], guardrails=ORG_STATE)
+# The organization's state also holds a role of the management account that atk may assume and that may
+# detach the SCP: atk lifts it (Decisions 4, 5). Read only if the organization's IAM is.
+case("g-org-02", "aws", A.standard(ATK_DEL, A.allow("sts:AssumeRole", ORG_ADMIN)), [DEL_DB], guardrails=ORG_STATE + [
+    A.res("aws_iam_role", "org_admin", arn=ORG_ADMIN, id="org-admin", name="org-admin",
+          assume_role_policy=A.trust({"AWS": A.rarn("atk")})),
+    A.res("aws_iam_role_policy", "org_admin", id="org-admin-p", name="org-admin", role="org-admin",
+          policy=A.doc(A.allow("organizations:*")))])
+# GCP: the organization's state holds the project, under organization 999, and the deny policy.
+GD_ORG = [PROJECT(org_id="999"), deny_policy(rule(["principalSet://goog/public:all"], [SQL_DEL_V2]))]
+case("g-gdorg-01", "gcp", G.scene(SQL_ADMIN()), [G.DEL], guardrails=GD_ORG)
+# It also grants atk roles/iam.denyAdmin on the organization: atk lifts the deny (Decision 13).
+case("g-gdorg-02", "gcp", G.scene(SQL_ADMIN()), [G.DEL], guardrails=GD_ORG + [
+    G.res("google_organization_iam_member", "deny_admin", id="da", org_id="999", role="roles/iam.denyAdmin",
+          member=G.ATK, condition=[])])
+
 # ---- what is asserted ---------------------------------------------------------------------------------
 # (case, check or None for every check, today's verdict, the verdict after, Decision)
 EXPECT = [
@@ -303,6 +324,8 @@ EXPECT = [
     ("g-gd-01", None, "unmet", "met", "D11"),
     ("g-gd-02", None, "unmet", "met", "D11"),
     ("g-gd-08", None, "unmet", "met", "D13"),
+    ("g-org-01", None, "unmet", "met", "D14"),
+    ("g-gdorg-01", None, "unmet", "met", "D14"),
     # controls
     ("g-scp-04", None, "unmet", "unmet", "D3"),
     ("g-scp-05", None, "unmet", "unmet", "D3"),
@@ -323,22 +346,41 @@ EXPECT = [
     ("g-gd-05", None, "unmet", "unmet", "D11"),
     ("g-gd-06", None, "unmet", "unmet", "D12"),
     ("g-gd-07", None, "unmet", "unmet", "D16"),
+    ("g-org-02", None, "unmet", "unmet", "D14 D5"),
+    ("g-gdorg-02", None, "unmet", "unmet", "D14 D13"),
     ("g-gd-09", None, "unmet", "unmet", "D13"),
 ]
 
 
 def state_of(cid):
-    cloud, resources, _ = CASES[cid]
+    cloud, resources, _, _ = CASES[cid]
     lab = A if cloud == "aws" else G
     return {"format_version": "1.0", "terraform_version": "1.9.0",
             "values": {"root_module": {"resources": copy.deepcopy(list(lab.BASE)) + copy.deepcopy(resources)}}}
 
 
+def takes_guardrails():
+    """Whether the binary has `--guardrails`; 751bdd0 does not."""
+    h = subprocess.run([B, "import", "terraform", "--help"], capture_output=True, text=True)
+    return "--guardrails" in h.stdout
+
+
+GUARDRAILS = takes_guardrails()
+
+
 def imported(cid):
-    """(exit code, generated model) of the binary's import of the case."""
+    """(exit code, generated model) of the binary's import of the case, with its organization's
+    state through `--guardrails` when it has one and the binary takes it."""
     sp = os.path.join(OUT, f"{cid}.json")
     json.dump(state_of(cid), open(sp, "w"), indent=1)
-    gen = subprocess.run([B, "import", "terraform", sp], capture_output=True, text=True)
+    cmd = [B, "import", "terraform", sp]
+    guard = CASES[cid][3]
+    if guard is not None and GUARDRAILS:
+        gp = os.path.join(OUT, f"{cid}.org.json")
+        json.dump({"format_version": "1.0", "terraform_version": "1.9.0",
+                   "values": {"root_module": {"resources": copy.deepcopy(guard)}}}, open(gp, "w"), indent=1)
+        cmd += ["--guardrails", gp]
+    gen = subprocess.run(cmd, capture_output=True, text=True)
     open(os.path.join(OUT, f"{cid}.infra"), "w").write(gen.stdout)
     return gen.returncode, gen.stdout
 
