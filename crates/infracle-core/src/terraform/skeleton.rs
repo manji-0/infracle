@@ -255,6 +255,10 @@ pub enum Kind {
     Role,
     Firewall,
     PermissionSet,
+    /// A unit of IAM scope (docs/grant-scope.md, Scope).
+    Account,
+    /// A document attached to one permission set, that holds a deny (docs/grant-scope.md).
+    Policy,
 }
 
 impl Kind {
@@ -267,6 +271,8 @@ impl Kind {
             Kind::Role => "role",
             Kind::Firewall => "firewall",
             Kind::PermissionSet => "permission set",
+            Kind::Account => "account",
+            Kind::Policy => "policy",
         }
     }
 }
@@ -287,6 +293,12 @@ pub enum Ty {
     /// An IAM role or user, a service account, or an identity outside the state
     /// (docs/iam-import.md).
     PermissionSet,
+    /// An AWS account or a provider of identities, a Google Cloud project, folder, organization
+    /// or domain (docs/grant-scope.md, Scope).
+    Account,
+    /// A document of a set that holds a `Deny`, one per attachment (docs/grant-scope.md,
+    /// Decision 2).
+    Policy,
     Preset(Preset),
 }
 
@@ -302,6 +314,8 @@ impl Ty {
             Ty::Role => "Role",
             Ty::Firewall => "Firewall",
             Ty::PermissionSet => "PermissionSet",
+            Ty::Account => "Account",
+            Ty::Policy => "Policy",
             Ty::Preset(p) => p.name(),
         }
     }
@@ -315,6 +329,8 @@ impl Ty {
             Ty::Role => Kind::Role,
             Ty::Firewall => Kind::Firewall,
             Ty::PermissionSet => Kind::PermissionSet,
+            Ty::Account => Kind::Account,
+            Ty::Policy => Kind::Policy,
             Ty::Preset(p) => p.kind(),
         }
     }
@@ -525,6 +541,16 @@ pub enum Field {
     Trusts(Vec<Identity>),
     /// The permission sets a component's code runs as.
     RunsAs(Vec<Identity>),
+    /// The `Policy` declarations attached to a set (docs/grant-scope.md, Decision 2).
+    Policies(Vec<Identity>),
+    /// Where a set, a component or a `Policy` lives: an `Account` declaration.
+    Account(Identity),
+    /// `partOf` of an `Account`: the account, folder or organization above it.
+    Within(Identity),
+    /// `anyone: true`: every attacker holds the set from the start.
+    Anyone,
+    /// The sets that may create the set (docs/grant-scope.md, Created principals).
+    CreatedBy(Vec<Identity>),
 }
 
 /// `allow`, `deny` and `trusts` of a permission set (`None` when left out).
@@ -539,18 +565,20 @@ pub enum Deed {
     Assume,
     Pass,
     Grant,
+    Revoke,
     Any,
 }
 
 impl Deed {
-    /// The six deeds `any` stands for, in order.
-    pub const SIX: [Deed; 6] = [
+    /// The seven deeds `any` stands for, in order.
+    pub const SEVEN: [Deed; 7] = [
         Deed::Read,
         Deed::Write,
         Deed::Delete,
         Deed::Assume,
         Deed::Pass,
         Deed::Grant,
+        Deed::Revoke,
     ];
 
     pub fn word(self) -> &'static str {
@@ -561,13 +589,9 @@ impl Deed {
             Deed::Assume => "assume",
             Deed::Pass => "pass",
             Deed::Grant => "grant",
+            Deed::Revoke => "revoke",
             Deed::Any => "any",
         }
-    }
-
-    /// Whether it is done to permission sets.
-    pub fn on_sets(self) -> bool {
-        matches!(self, Deed::Assume | Deed::Pass | Deed::Grant)
     }
 }
 
@@ -668,6 +692,22 @@ pub enum Identity {
     /// (`arn:aws:iam::444455556666:root`), an identity provider, `*`, a Google Cloud member
     /// (`user:ops@example.com`) or a service account with no resource (docs/iam-import.md).
     Credential(String),
+    /// An `Account` declaration, by a key of its provider and id: `aws:111111111111`,
+    /// `gcp-project:p`, `gcp-folder:123`, `gcp-organization:999`, `domain:example.com`
+    /// (docs/grant-scope.md, Scope).
+    Scope(String),
+    /// A `Policy` declaration: the document, by its owner as notes name it, attached to the set
+    /// `holder` (docs/grant-scope.md, Decision 2).
+    /// `terraform`: the resource of the state that is this one attachment, written as the
+    /// declaration's `terraform` (an inline policy, or the attachment of a managed one).
+    Document {
+        doc: String,
+        holder: Box<Identity>,
+        terraform: Option<Address>,
+    },
+    /// The set a principal of the state may create, by kind and account: `role:111111111111`
+    /// (docs/grant-scope.md, Created principals).
+    Created(String),
 }
 
 impl Identity {
@@ -676,6 +716,7 @@ impl Identity {
         match self {
             Identity::Resource(a) | Identity::Copy { of: a, .. } => Some(a),
             Identity::DefaultTable { gateway, .. } => Some(gateway),
+            Identity::Document { terraform, .. } => terraform.as_ref(),
             _ => None,
         }
     }
@@ -845,7 +886,7 @@ impl Decl {
     /// For a permission set: `allow`, `deny` and `trusts` (`None` when left out). `None` for any
     /// other declaration.
     pub fn permissions(&self) -> Option<Permissions<'_>> {
-        (self.ty == Ty::PermissionSet).then(|| {
+        matches!(self.ty, Ty::PermissionSet | Ty::Policy).then(|| {
             let mut allow: &[Statement] = &[];
             let mut deny: &[Statement] = &[];
             let mut trusts = None;

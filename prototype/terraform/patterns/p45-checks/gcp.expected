@@ -3,15 +3,15 @@ ok: the permission sets and runsAs equal gcp.expected.infra
 ## holds
 IdentityOpsExample holds: IdentityOpsExample, ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountReports, ServiceAccountWorker
 ServiceAccountAdmin holds: ServiceAccountAdmin
-ServiceAccountApp holds: ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountWorker
-ServiceAccountDeployer holds: ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountWorker
+ServiceAccountApp holds: ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer
+ServiceAccountDeployer holds: ServiceAccountAdmin, ServiceAccountDeployer
 ServiceAccountReports holds: ServiceAccountReports
-ServiceAccountWorker holds: ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountWorker
+ServiceAccountWorker holds: ServiceAccountWorker
 ## verdicts
 cannot(ServiceAccountApp, "delete", SqlDatabaseInstanceOrders): unmet
-cannot(ServiceAccountWorker, "hold", ServiceAccountApp): unmet
-cannot(ServiceAccountWorker, "delete", SqlDatabaseInstanceOrders): unmet
-cannot(ServiceAccountDeployer, "hold", ServiceAccountApp): unmet
+cannot(ServiceAccountWorker, "hold", ServiceAccountApp): met
+cannot(ServiceAccountWorker, "delete", SqlDatabaseInstanceOrders): met
+cannot(ServiceAccountDeployer, "hold", ServiceAccountApp): met
 cannot(ServiceAccountAdmin, "hold", ServiceAccountDeployer): met
 cannot(ServiceAccountReports, "write", "*"): met
 cannot(IdentityOpsExample, "delete", SqlDatabaseInstanceOrders): unmet

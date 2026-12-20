@@ -23,6 +23,24 @@ pub(super) enum Target {
     PolicyHolders,
     /// Every user, when the resource names a group of the state.
     EveryUser,
+    /// The inline `Policy` documents of the role whose ARN the resource names
+    /// (docs/grant-scope.md, Adds and removes).
+    RoleInline,
+    /// The attached managed `Policy` documents of the role whose ARN the resource names.
+    RoleAttached,
+    UserInline,
+    UserAttached,
+    /// The members' copies of the inline documents of the group whose ARN the resource names.
+    GroupInline,
+    /// The members' copies of the attached documents of the group.
+    GroupAttached,
+    /// The members' copies of every document of the group.
+    GroupCopies,
+    /// Every `Policy` made from the customer policy whose ARN the resource names.
+    PolicyCopies,
+    /// The permissions boundary of the role or user: a `Guardrail`, which P47 does not import,
+    /// so the row gives nothing.
+    Boundary,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +95,7 @@ const fn indirect(action: &'static str, deed: Deed, target: Target) -> Row {
     }
 }
 
-use Deed::{Assume, Delete, Grant, Pass, Read, Write};
+use Deed::{Assume, Delete, Grant, Pass, Read, Revoke, Write};
 use Source::{Inference, Page};
 use Target::*;
 
@@ -91,22 +109,33 @@ pub(super) const ROWS: &[Row] = &[
         source: Page,
         reading: Reading::PassRole,
     },
+    // An add is a grant, a removal a revoke of the documents it removes (docs/grant-scope.md,
+    // Adds and removes: PutRolePolicy "Adds or updates", DetachRolePolicy "Removes the
+    // specified managed policy", the boundaries page's delegation example).
     row("iam:PutRolePolicy", Grant, Role, Page),
+    row("iam:PutRolePolicy", Revoke, RoleInline, Page),
     row("iam:AttachRolePolicy", Grant, Role, Page),
-    row("iam:DeleteRolePolicy", Grant, Role, Page),
-    row("iam:DetachRolePolicy", Grant, Role, Page),
-    row("iam:PutRolePermissionsBoundary", Grant, Role, Page),
-    row("iam:DeleteRolePermissionsBoundary", Grant, Role, Page),
+    row("iam:DeleteRolePolicy", Revoke, RoleInline, Inference),
+    row("iam:DetachRolePolicy", Revoke, RoleAttached, Page),
+    row("iam:PutRolePermissionsBoundary", Revoke, Boundary, Page),
+    row("iam:DeleteRolePermissionsBoundary", Revoke, Boundary, Page),
     row("iam:PutUserPolicy", Grant, User, Page),
+    row("iam:PutUserPolicy", Revoke, UserInline, Inference),
     row("iam:AttachUserPolicy", Grant, User, Page),
-    row("iam:DeleteUserPolicy", Grant, User, Page),
-    row("iam:DetachUserPolicy", Grant, User, Page),
+    row("iam:DeleteUserPolicy", Revoke, UserInline, Inference),
+    row("iam:DetachUserPolicy", Revoke, UserAttached, Inference),
+    row("iam:PutUserPermissionsBoundary", Revoke, Boundary, Page),
+    row("iam:DeleteUserPermissionsBoundary", Revoke, Boundary, Page),
     row("iam:PutGroupPolicy", Grant, GroupMembers, Page),
+    row("iam:PutGroupPolicy", Revoke, GroupInline, Inference),
     row("iam:AttachGroupPolicy", Grant, GroupMembers, Page),
-    row("iam:DeleteGroupPolicy", Grant, GroupMembers, Page),
-    row("iam:DetachGroupPolicy", Grant, GroupMembers, Page),
+    row("iam:DeleteGroupPolicy", Revoke, GroupInline, Inference),
+    row("iam:DetachGroupPolicy", Revoke, GroupAttached, Inference),
+    row("iam:RemoveUserFromGroup", Revoke, GroupCopies, Inference),
     row("iam:CreatePolicyVersion", Grant, PolicyHolders, Page),
+    row("iam:CreatePolicyVersion", Revoke, PolicyCopies, Page),
     row("iam:SetDefaultPolicyVersion", Grant, PolicyHolders, Page),
+    row("iam:SetDefaultPolicyVersion", Revoke, PolicyCopies, Page),
     indirect("iam:UpdateAssumeRolePolicy", Pass, Role),
     indirect("iam:CreateAccessKey", Pass, User),
     indirect("iam:CreateLoginProfile", Pass, User),
@@ -243,7 +272,7 @@ mod tests {
             assert_eq!(r.source, Source::Inference, "{}", r.action);
         }
         // Every deed has a row, so a pattern can be written for each.
-        for d in Deed::SIX {
+        for d in Deed::SEVEN {
             assert!(ROWS.iter().any(|r| r.deed == d), "{d:?}");
         }
     }

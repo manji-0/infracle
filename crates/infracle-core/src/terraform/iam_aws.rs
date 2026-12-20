@@ -4,10 +4,10 @@
 //! import writes, by the [action table](super::iam_actions).
 
 use super::build::{camel, Ids, Pass};
-use super::channels::account_label;
+use super::channels::{account_label, open_to_anyone};
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
-use super::iam_sets::{identity_base, Draft, Item, Outside};
+use super::iam_sets::{identity_base, Doc, Draft, Item, Outside};
 use super::messaging::Notes;
 use super::skeleton::{Condition, Deed, Grantee, Identity};
 use super::state::{Address, Resource};
@@ -60,16 +60,71 @@ fn dbuser_template(r: &Resource, arn: &str) -> Option<(String, bool)> {
 /// What a role's trust policy says.
 #[derive(Default)]
 struct Trust {
-    /// `None`: left out (the account itself, or anyone).
+    /// `None`: left out (anyone).
     trusts: Option<Vec<Identity>>,
     /// Some service may run as it: `iam:PassRole` on it is a `pass`.
     service: bool,
+    /// The services it names, for `iam:PassedToService`.
+    services: Vec<String>,
 }
 
-/// One policy of a set: who the note names, and its statements.
+/// How a document is attached to a set, which says the actions that remove it
+/// (docs/grant-scope.md, Adds and removes).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Attached {
+    /// An inline policy of the role or the user itself.
+    Inline,
+    /// A managed policy attached to the role or the user itself, by ARN.
+    Managed(String),
+    /// An inline policy of a group the user is in, by the group's ARN.
+    GroupInline(Option<String>),
+    /// A managed policy attached to a group the user is in: the group's ARN and the policy's.
+    GroupManaged(Option<String>, String),
+}
+
+/// One policy of a set: who the note names, how it is attached, and its statements.
 struct Policy {
     owner: String,
+    /// The name base of its `Policy` declaration, when it holds a deny.
+    base: String,
+    attached: Attached,
+    /// The resource that is this attachment: an inline policy resource, or the attachment of a
+    /// managed policy to this set. `None` for an `inline_policy` block, `managed_policy_arns`
+    /// and a group's documents copied to its users.
+    terraform: Option<Address>,
     statements: Vec<Statement>,
+}
+
+/// A `Policy` declaration: a document of a set that holds a `Deny`, one per attachment
+/// (Decision 2).
+struct DocInfo<'a> {
+    identity: Identity,
+    /// The holder is a role (else a user).
+    role: bool,
+    holder_arn: Option<&'a str>,
+    account: Option<String>,
+    attached: Attached,
+}
+
+/// The set a principal of the state may create in an account: its kind, the account, and each
+/// creator with the resources its `Create…` statements allow (docs/grant-scope.md, Created
+/// principals).
+struct Created<'a> {
+    identity: Identity,
+    role: bool,
+    account: String,
+    creators: Vec<(&'a Address, Vec<Match>)>,
+}
+
+impl Created<'_> {
+    /// The ARNs a created principal of its kind may have in its account.
+    fn template(&self) -> String {
+        format!(
+            "arn:aws:iam::{}:{}/?*",
+            self.account,
+            if self.role { "role" } else { "user" }
+        )
+    }
 }
 
 pub(super) struct Reading<'p, 'a> {
@@ -95,6 +150,13 @@ pub(super) struct Reading<'p, 'a> {
     /// The services with no row whose actions a set's statements name, by set and whether the
     /// statement is a Deny (P46, O3).
     silent: BTreeMap<(&'a Address, bool), BTreeSet<String>>,
+    /// The `Policy` declarations of every set (Decision 2).
+    docs: Vec<DocInfo<'a>>,
+    /// The accounts of the queues and topics: a principal of another account is outside the
+    /// state, as S3b reads it.
+    channel_accounts: BTreeSet<&'a str>,
+    /// The sets the principals may create (Decision 8).
+    created: Vec<Created<'a>>,
 }
 
 /// The actions and the ARN patterns of a set's statements, of one service, that name nothing the
@@ -161,9 +223,49 @@ impl<'p, 'a> Reading<'p, 'a> {
             unknown: BTreeMap::new(),
             unmodeled: BTreeMap::new(),
             silent: BTreeMap::new(),
+            docs: Vec::new(),
+            created: Vec::new(),
+            channel_accounts: ids
+                .of_types(&["aws_sqs_queue", "aws_sns_topic"])
+                .iter()
+                .filter_map(|r| r.arn()?.split(':').nth(4))
+                .collect(),
         };
         reading.declared = reading.declared_targets();
+        for account in reading.own.clone() {
+            reading.account(account);
+        }
         reading
+    }
+
+    /// The `Account` of the AWS account `id` (Decision 4).
+    fn account(&mut self, id: &str) -> Identity {
+        self.outside.accounts.get(
+            &format!("aws:{id}"),
+            || {
+                format!(
+                    "AwsAccount{}",
+                    id.chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect::<String>()
+                )
+            },
+            id,
+        )
+    }
+
+    /// The account of an ARN, when it names one.
+    fn arn_account(arn: &str) -> Option<&str> {
+        arn.split(':').nth(4).filter(|a| !a.is_empty())
+    }
+
+    /// The account of the principal at `address`.
+    fn account_of_set(&self, address: &Address) -> Option<&'a str> {
+        self.principals
+            .iter()
+            .find(|r| &r.address == address)
+            .and_then(|r| r.arn())
+            .and_then(Self::arn_account)
     }
 
     /// The declarations of the file a statement may name, in state order.
@@ -198,7 +300,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect()
     }
 
-    /// The sets of the roles and the users, in state order.
+    /// The sets of the roles and the users, in state order, then the sets they may create.
     pub(super) fn sets(&mut self) -> Vec<Draft> {
         let principals = self.principals.clone();
         for r in principals.iter().filter(|r| r.tf_type == "aws_iam_role") {
@@ -207,31 +309,26 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         let mut drafts: Vec<Draft> = principals
             .iter()
-            .map(|r| Draft {
-                identity: Identity::Resource(r.address.clone()),
-                base: super::build::base_name(r),
-                label: r.address.to_string(),
-                allow: Vec::new(),
-                deny: Vec::new(),
-                trusts: if r.tf_type == "aws_iam_role" {
+            .map(|r| {
+                let trusts = if r.tf_type == "aws_iam_role" {
                     self.trust[&r.address].trusts.clone()
                 } else {
                     Some(Vec::new())
-                },
+                };
+                let mut d = Draft::new(
+                    Identity::Resource(r.address.clone()),
+                    super::build::base_name(r),
+                    r.address.to_string(),
+                    trusts,
+                );
+                d.account = r.arn().and_then(Self::arn_account).map(|a| self.account(a));
+                d
             })
             .collect();
-        // The trusts that name a set of the state let it assume the role (Decision D-trust).
-        for r in principals.iter().filter(|r| r.tf_type == "aws_iam_role") {
-            for t in self.trusted_sets(r) {
-                if let Some(d) = drafts.iter_mut().find(|d| d.identity == t) {
-                    d.allow.push(Item::on(
-                        Deed::Assume,
-                        Identity::Resource(r.address.clone()),
-                    ));
-                }
-            }
-        }
-        for (i, r) in principals.iter().enumerate() {
+        // A same-account trust that names a set is enough on its own (Decision 6): the import no
+        // longer writes the assume P45's D-trust needed.
+        let mut policies: Vec<Vec<Policy>> = Vec::new();
+        for r in &principals {
             if let Some(boundary) = r.attrs.text("permissions_boundary") {
                 self.notes.add(
                     &r.address,
@@ -240,11 +337,63 @@ impl<'p, 'a> Reading<'p, 'a> {
                     ),
                 );
             }
-            for policy in self.policies(r) {
+            policies.push(self.policies(r));
+        }
+        // The documents that hold a Deny the import reads are `Policy` declarations (Decision 2).
+        for (i, r) in principals.iter().enumerate() {
+            for policy in &policies[i] {
+                if policy.statements.iter().any(|st| self.kept_deny(st)) {
+                    self.docs.push(DocInfo {
+                        identity: Identity::Document {
+                            doc: policy.owner.clone(),
+                            holder: Box::new(Identity::Resource(r.address.clone())),
+                            terraform: policy.terraform.clone(),
+                        },
+                        role: r.tf_type == "aws_iam_role",
+                        holder_arn: r.arn(),
+                        account: r.arn().and_then(Self::arn_account).map(str::to_string),
+                        attached: policy.attached.clone(),
+                    });
+                }
+            }
+        }
+        self.find_created(&principals, &policies);
+        for (i, r) in principals.iter().enumerate() {
+            for policy in std::mem::take(&mut policies[i]) {
+                let doc = Identity::Document {
+                    doc: policy.owner.clone(),
+                    holder: Box::new(Identity::Resource(r.address.clone())),
+                    terraform: policy.terraform.clone(),
+                };
+                let is_doc = self.docs.iter().any(|d| d.identity == doc);
+                let (mut allow, mut deny) = (Vec::new(), Vec::new());
                 let mut written = 0;
                 for st in &policy.statements {
-                    written +=
-                        self.read_statement(st, &policy.owner, &r.address, None, &mut drafts[i]);
+                    written += self.read_statement(
+                        st,
+                        &policy.owner,
+                        &r.address,
+                        None,
+                        &mut allow,
+                        &mut deny,
+                    );
+                }
+                if is_doc {
+                    drafts[i].docs.push(Doc {
+                        identity: doc,
+                        base: policy.base.clone(),
+                        // With no resource of its own, `drift` keys it by this label, which it
+                        // rebuilds from the identity (the document, then the set).
+                        label: match &policy.terraform {
+                            Some(t) => t.to_string(),
+                            None => format!("{} on {}", policy.owner, r.address),
+                        },
+                        allow,
+                        deny,
+                    });
+                } else {
+                    drafts[i].allow.extend(allow);
+                    drafts[i].deny.extend(deny);
                 }
                 // A managed policy of the table that gives nothing says so (P46): its owner is
                 // its ARN. One whose every action the table knows gives nothing (the logs of
@@ -271,20 +420,147 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         self.read_resource_policies(&mut drafts);
         self.write_gathered_notes();
+        // The external component of S3b for another account runs as that account's set and lives
+        // in it (docs/grant-scope.md, Outsiders: joined with S3b).
+        let joins: Vec<(String, Identity)> = self
+            .outside
+            .drafts
+            .iter()
+            .filter_map(|d| {
+                let id = d
+                    .label
+                    .strip_prefix("arn:aws:iam::")?
+                    .strip_suffix(":root")?;
+                let external = Identity::Account(id.to_string());
+                self.p
+                    .has_identity(&external)
+                    .then(|| (id.to_string(), d.identity.clone()))
+            })
+            .collect();
+        for (id, set) in joins {
+            let account = self.account(&id);
+            let external = Identity::Account(id);
+            self.outside.joins.push((external.clone(), set));
+            self.outside.placed.push((external, account));
+        }
+        for c in std::mem::take(&mut self.created) {
+            let account = self.account(&c.account);
+            let creators: Vec<Identity> = c
+                .creators
+                .iter()
+                .map(|(a, _)| Identity::Resource((*a).clone()))
+                .collect();
+            let (kind, base) = if c.role {
+                ("role", "IamRoleCreated")
+            } else {
+                ("user", "IamUserCreated")
+            };
+            // The creator writes a new role's trust policy, so it may name itself; a user is held
+            // through its keys.
+            let trusts = if c.role { creators.clone() } else { Vec::new() };
+            let mut d = Draft::new(
+                c.identity.clone(),
+                format!("{base}{}", c.account),
+                format!("a {kind} created in {}", c.account),
+                Some(trusts),
+            );
+            d.account = Some(account);
+            d.created_by = creators;
+            drafts.push(d);
+        }
+        self.place_components();
         drafts
     }
 
-    /// The trusted principals of a role that are sets of the state.
-    fn trusted_sets(&self, role: &Resource) -> Vec<Identity> {
-        let mut out = Vec::new();
-        for st in trust_statements(role) {
-            for arn in aws_principals(&st) {
-                if let Some(r) = self.by_arn.get(arn.as_str()) {
-                    out.push(Identity::Resource(r.address.clone()));
+    /// Whether the import reads a `Deny` statement: one whose conditions it reads and that has
+    /// no `NotResource`. Its document is then a `Policy`.
+    fn kept_deny(&self, st: &Statement) -> bool {
+        st.effect == Effect::Deny
+            && self.conditions(st).1.is_empty()
+            && !matches!(st.resource, Some(Match::Not(_)))
+    }
+
+    /// The account of each declared component, by its ARN (Decision 4).
+    fn place_components(&mut self) {
+        let placed: Vec<(Address, String)> = self
+            .declared
+            .iter()
+            .filter(|d| !matches!(d.target, Target::Role | Target::User))
+            .filter_map(|d| Some((d.address.clone(), Self::arn_account(d.arn)?.to_string())))
+            .collect();
+        for (address, account) in placed {
+            let a = self.account(&account);
+            self.outside.placed.push((Identity::Resource(address), a));
+        }
+    }
+
+    /// The sets the principals may create: an `Allow` of `iam:CreateRole` or `iam:CreateUser`
+    /// on some ARN of the kind in an account of the state (Decision 8).
+    fn find_created(&mut self, principals: &[&'a Resource], policies: &[Vec<Policy>]) {
+        let accounts: Vec<&str> = self.own.iter().copied().collect();
+        for (i, r) in principals.iter().enumerate() {
+            for policy in &policies[i] {
+                for st in policy
+                    .statements
+                    .iter()
+                    .filter(|s| s.effect == Effect::Allow)
+                {
+                    for (role, action) in [(true, "iam:CreateRole"), (false, "iam:CreateUser")] {
+                        if !st.action.covers(action, false) {
+                            continue;
+                        }
+                        for account in &accounts {
+                            let kind = if role { "role" } else { "user" };
+                            let template = format!("arn:aws:iam::{account}:{kind}/?*");
+                            let some = st
+                                .resource
+                                .as_ref()
+                                .is_none_or(|m| m.covers_some(&Template(&template), true));
+                            if !some {
+                                continue;
+                            }
+                            if st
+                                .condition
+                                .iter()
+                                .flatten()
+                                .any(|c| c.key == "iam:permissionsboundary")
+                            {
+                                self.notes.add(
+                                    &policy.owner,
+                                    format!(
+                                        "the condition on iam:PermissionsBoundary of {action} is \
+                                         not read; the created {kind} is read with no boundary"
+                                    ),
+                                );
+                            }
+                            let identity = Identity::Created(format!("{kind}:{account}"));
+                            let at = match self.created.iter().position(|c| c.identity == identity)
+                            {
+                                Some(at) => at,
+                                None => {
+                                    self.created.push(Created {
+                                        identity,
+                                        role,
+                                        account: account.to_string(),
+                                        creators: Vec::new(),
+                                    });
+                                    self.created.len() - 1
+                                }
+                            };
+                            let resource = st
+                                .resource
+                                .clone()
+                                .unwrap_or_else(|| Match::Is(vec!["*".to_string()]));
+                            let c = &mut self.created[at];
+                            match c.creators.iter_mut().find(|(a, _)| *a == &r.address) {
+                                Some((_, list)) => list.push(resource),
+                                None => c.creators.push((&r.address, vec![resource])),
+                            }
+                        }
+                    }
                 }
             }
         }
-        out
     }
 
     /// The trust policy of a role (docs/iam-import.md, Trust policies).
@@ -330,6 +606,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Principal::None => continue,
             };
             trust.service |= !service.is_empty();
+            trust.services.extend(service.iter().cloned());
             for s in &service {
                 if !MODELED_SERVICES.contains(&s.as_str()) {
                     self.notes.add(
@@ -340,8 +617,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             for provider in federated {
                 let base = federated_base(&provider);
+                let account = self.provider_account(&provider);
                 let d = self.outside.get(&provider, || base);
                 d.allow.push(Item::on(Deed::Assume, target.clone()));
+                d.account = Some(account);
                 named.push(d.identity.clone());
             }
             for principal in aws {
@@ -355,7 +634,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let root = principal == account || principal == account_label(account);
                 if self.own.contains(account) {
                     if root {
-                        open = true;
+                        // The account itself: any set of it whose own allow permits the assume
+                        // (Decision 4: an account in `trusts`).
+                        named.push(self.account(account));
                     } else if let Some(r) = self.by_arn.get(principal.as_str()) {
                         named.push(Identity::Resource(r.address.clone()));
                     } else {
@@ -366,108 +647,227 @@ impl<'p, 'a> Reading<'p, 'a> {
                     }
                     continue;
                 }
-                let label = account_label(account);
-                let d = self.outside.get(&label, || {
-                    format!(
-                        "IdentityAccount{}",
-                        account
-                            .chars()
-                            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                            .collect::<String>()
-                    )
-                });
+                let identity = self.outside_account(account);
+                let d = self
+                    .outside
+                    .drafts
+                    .iter_mut()
+                    .find(|d| d.identity == identity)
+                    .expect("made by outside_account");
                 d.allow.push(Item::on(Deed::Assume, target.clone()));
-                named.push(d.identity.clone());
+                named.push(identity);
             }
         }
         trust.trusts = (!open).then_some(named);
         trust
     }
 
+    /// The set of another AWS account, which lives in that account (Decision 7).
+    fn outside_account(&mut self, account: &str) -> Identity {
+        let a = self.account(account);
+        let label = account_label(account);
+        let d = self.outside.get(&label, || {
+            format!(
+                "IdentityAccount{}",
+                account
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                    .collect::<String>()
+            )
+        });
+        d.account = Some(a);
+        d.identity.clone()
+    }
+
+    /// The account of an identity provider: labelled with the OIDC provider's host, or the SAML
+    /// provider's name (docs/grant-scope.md, Outsiders).
+    fn provider_account(&mut self, provider: &str) -> Identity {
+        let label = if let Some((_, name)) = provider.split_once(":saml-provider/") {
+            name.to_string()
+        } else {
+            let host = provider
+                .split_once(":oidc-provider/")
+                .map_or(provider, |(_, h)| h);
+            host.split('/').next().unwrap_or(host).to_string()
+        };
+        self.outside.accounts.get(
+            &format!("provider:{label}"),
+            || format!("Provider{}", camel(&label)),
+            &label,
+        )
+    }
+
     /// The policies of a role or a user, a user's groups' included: the inline ones by name,
-    /// then the attached ones by ARN.
+    /// then the attached ones by ARN. Each is one attachment: a document shared by two sets, or
+    /// by the users of a group, is read once for each (Decision 2).
     fn policies(&mut self, r: &'a Resource) -> Vec<Policy> {
         let name = r.attrs.text("name").unwrap_or_default();
-        let mut inline: BTreeMap<String, (String, Option<&'a str>)> = BTreeMap::new();
-        let mut attached: BTreeSet<&'a str> = BTreeSet::new();
+        let set_base = super::build::base_name(r);
+        // key -> (owner, text, base, label, attached)
+        type Inline<'t> = (
+            String,
+            Option<&'t str>,
+            String,
+            String,
+            Attached,
+            Option<Address>,
+        );
+        let mut inline: BTreeMap<String, Inline<'a>> = BTreeMap::new();
+        let mut attached: Vec<(&'a str, Attached, Option<Address>)> = Vec::new();
+        type Attach<'t> = Vec<(&'t str, Attached, Option<Address>)>;
+        let attach =
+            |arn: &'a str, how: Attached, by: Option<&Address>, list: &mut Attach<'a>| match list
+                .iter_mut()
+                .find(|(a, h, _)| *a == arn && *h == how)
+            {
+                Some((_, _, t)) => {
+                    if t.is_none() {
+                        *t = by.cloned();
+                    }
+                }
+                None => list.push((arn, how, by.cloned())),
+            };
         if r.tf_type == "aws_iam_role" {
             for block in r.attrs.blocks("inline_policy") {
                 if let Some(n) = block.text("name") {
+                    let owner = format!("{} ({n})", r.address);
                     inline.insert(
                         n.to_string(),
-                        (format!("{} ({n})", r.address), block.text("policy")),
+                        (
+                            owner.clone(),
+                            block.text("policy"),
+                            format!("{set_base}Policy{}", camel(n)),
+                            owner,
+                            Attached::Inline,
+                            None,
+                        ),
                     );
                 }
             }
+            // The resource of an inline policy names the Policy over the role's block of the
+            // same name: it has the address drift tracks the Policy by.
             for p in self.ids.of_type("aws_iam_role_policy") {
                 if let (Some(n), true) = (p.attrs.text("name"), p.attrs.text("role") == Some(name))
                 {
-                    inline
-                        .entry(n.to_string())
-                        .or_insert((format!("{} ({n})", r.address), p.attrs.text("policy")));
+                    let block = inline.get(n).and_then(|b| b.1);
+                    inline.insert(
+                        n.to_string(),
+                        (
+                            format!("{} ({n})", r.address),
+                            p.attrs.text("policy").or(block),
+                            super::build::base_name(p),
+                            p.address.to_string(),
+                            Attached::Inline,
+                            Some(p.address.clone()),
+                        ),
+                    );
                 }
             }
-            attached.extend(r.attrs.texts("managed_policy_arns"));
+            for arn in r.attrs.texts("managed_policy_arns") {
+                attach(arn, Attached::Managed(arn.to_string()), None, &mut attached);
+            }
             for a in self.ids.of_type("aws_iam_role_policy_attachment") {
                 if a.attrs.text("role") == Some(name) {
-                    attached.extend(a.attrs.text("policy_arn"));
+                    if let Some(arn) = a.attrs.text("policy_arn") {
+                        let how = Attached::Managed(arn.to_string());
+                        attach(arn, how, Some(&a.address), &mut attached);
+                    }
                 }
             }
-            attached.extend(shared_attachments(self.ids, "roles", name));
+            for arn in shared_attachments(self.ids, "roles", name) {
+                attach(arn, Attached::Managed(arn.to_string()), None, &mut attached);
+            }
         } else {
             for p in self.ids.of_type("aws_iam_user_policy") {
                 if let (Some(n), true) = (p.attrs.text("name"), p.attrs.text("user") == Some(name))
                 {
                     inline.insert(
                         format!("user {n}"),
-                        (format!("{} ({n})", r.address), p.attrs.text("policy")),
+                        (
+                            format!("{} ({n})", r.address),
+                            p.attrs.text("policy"),
+                            super::build::base_name(p),
+                            p.address.to_string(),
+                            Attached::Inline,
+                            Some(p.address.clone()),
+                        ),
                     );
                 }
             }
             for a in self.ids.of_type("aws_iam_user_policy_attachment") {
                 if a.attrs.text("user") == Some(name) {
-                    attached.extend(a.attrs.text("policy_arn"));
+                    if let Some(arn) = a.attrs.text("policy_arn") {
+                        let how = Attached::Managed(arn.to_string());
+                        attach(arn, how, Some(&a.address), &mut attached);
+                    }
                 }
             }
-            attached.extend(shared_attachments(self.ids, "users", name));
+            for arn in shared_attachments(self.ids, "users", name) {
+                attach(arn, Attached::Managed(arn.to_string()), None, &mut attached);
+            }
             for group in self.groups_of.get(name).cloned().unwrap_or_default() {
-                let owner = self
-                    .groups
-                    .get(group)
-                    .map_or_else(|| format!("group {group}"), |g| g.address.to_string());
+                let g = self.groups.get(group).copied();
+                let group_arn = g.and_then(|g| g.arn()).map(str::to_string);
+                let owner = g.map_or_else(|| format!("group {group}"), |g| g.address.to_string());
                 for p in self.ids.of_type("aws_iam_group_policy") {
                     if let (Some(n), true) =
                         (p.attrs.text("name"), p.attrs.text("group") == Some(group))
                     {
                         inline.insert(
                             format!("group {group} {n}"),
-                            (format!("{owner} ({n})"), p.attrs.text("policy")),
+                            (
+                                format!("{owner} ({n})"),
+                                p.attrs.text("policy"),
+                                format!("{}On{set_base}", super::build::base_name(p)),
+                                format!("{} on {}", p.address, r.address),
+                                Attached::GroupInline(group_arn.clone()),
+                                None,
+                            ),
                         );
                     }
                 }
+                let mut arns: Vec<&'a str> = Vec::new();
                 for a in self.ids.of_type("aws_iam_group_policy_attachment") {
                     if a.attrs.text("group") == Some(group) {
-                        attached.extend(a.attrs.text("policy_arn"));
+                        arns.extend(a.attrs.text("policy_arn"));
                     }
                 }
-                attached.extend(shared_attachments(self.ids, "groups", group));
+                arns.extend(shared_attachments(self.ids, "groups", group));
+                for arn in arns {
+                    attach(
+                        arn,
+                        Attached::GroupManaged(group_arn.clone(), arn.to_string()),
+                        None,
+                        &mut attached,
+                    );
+                }
             }
         }
         let mut out = Vec::new();
-        for (_, (owner, text)) in inline {
+        for (_, (owner, text, base, _, how, terraform)) in inline {
             let statements = self.parse(&owner, text);
-            out.push(Policy { owner, statements });
+            out.push(Policy {
+                owner,
+                base,
+                attached: how,
+                terraform,
+                statements,
+            });
         }
-        for arn in attached {
-            let policy = if let Some(c) = self.customer.get(arn) {
+        // A managed policy read once per set: the first attachment, its own before its groups'.
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        attached.sort_by(|a, b| a.0.cmp(b.0));
+        for (arn, how, terraform) in attached {
+            if !seen.insert(arn) {
+                continue;
+            }
+            let (owner, statements, doc_base) = if let Some(c) = self.customer.get(arn).copied() {
                 let owner = c.address.to_string();
                 let statements = self.parse(&owner, c.attrs.text("policy"));
-                Policy { owner, statements }
+                (owner, statements, super::build::base_name(c))
             } else if let Some(statements) = iam::managed(arn) {
-                Policy {
-                    owner: arn.to_string(),
-                    statements,
-                }
+                let short = arn.rsplit('/').next().unwrap_or(arn);
+                (arn.to_string(), statements, camel(short))
             } else {
                 self.notes.add(
                     &r.address,
@@ -476,12 +876,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                          policies; read as any(\"*\")"
                     ),
                 );
-                Policy {
-                    owner: arn.to_string(),
-                    statements: vec![iam::allow_everything()],
-                }
+                let short = arn.rsplit('/').next().unwrap_or(arn);
+                (arn.to_string(), vec![iam::allow_everything()], camel(short))
             };
-            out.push(policy);
+            out.push(Policy {
+                base: format!("{doc_base}On{set_base}"),
+                owner,
+                attached: how,
+                terraform,
+                statements,
+            });
         }
         out
     }
@@ -564,7 +968,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    /// Reads one statement of a policy of the set `set` into `draft`. `only`: the one
+    /// Reads one statement of a policy of the set `set` into `allow` or `deny`. `only`: the one
     /// declaration a resource policy's statement is about.
     fn read_statement(
         &mut self,
@@ -572,7 +976,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         owner: &str,
         set: &'a Address,
         only: Option<&'a Address>,
-        draft: &mut Draft,
+        allow_to: &mut Vec<Item>,
+        deny_to: &mut Vec<Item>,
     ) -> usize {
         let allow = st.effect == Effect::Allow;
         let (conditions, unread) = self.conditions(st);
@@ -592,9 +997,20 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         let everything = only.is_none()
             && matches!(&st.resource, Some(Match::Is(r)) if r.iter().any(|p| p == "*"));
+        // `iam:PassedToService` limits a pass to the roles whose trust names a matching service
+        // (Decision 11), so a pass with it is never `pass("*")`.
+        let passed_to = st
+            .condition
+            .iter()
+            .flatten()
+            .find(|c| c.key == "iam:passedtoservice")
+            .cloned();
         let mut patterns: BTreeSet<Deed> = BTreeSet::new();
         if allow && everything {
-            for d in Deed::SIX {
+            for d in Deed::SEVEN {
+                if d == Deed::Pass && passed_to.is_some() {
+                    continue;
+                }
                 if ROWS
                     .iter()
                     .filter(|r| r.deed == d)
@@ -678,6 +1094,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                 if !hit {
                     continue;
                 }
+                // Nothing admits a grant, a revoke or a pass across accounts: IAM acts in its own
+                // account (docs/grant-scope.md, Scope).
+                if matches!(r.deed, Deed::Grant | Deed::Revoke | Deed::Pass)
+                    && matches!(x.target, Target::Role | Target::User)
+                    && self.account_of_set(x.address) != self.account_of_set(set)
+                {
+                    continue;
+                }
+                if r.reading == RowReading::PassRole && allow {
+                    if let Some(c) = &passed_to {
+                        if !self::passed_to(&self.trust, self.notes, c, x.address, owner) {
+                            continue;
+                        }
+                    }
+                }
                 if r.reading == RowReading::PassRole
                     && !self.trust.get(x.address).is_some_and(|t| t.service)
                 {
@@ -706,6 +1137,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         if only.is_none() {
+            items.extend(self.revokes(st, set, &patterns));
+            items.extend(self.on_created(st, set, &conditions));
             self.gather_notes(st, set);
         }
         if allow && !unread.is_empty() && !items.is_empty() {
@@ -723,14 +1156,92 @@ impl<'p, 'a> Reading<'p, 'a> {
                 "NotResource is read over the generated declarations; a hand-written one is not covered",
             );
         }
-        let to = if allow {
-            &mut draft.allow
-        } else {
-            &mut draft.deny
-        };
+        let to = if allow { allow_to } else { deny_to };
         let written = if allow { items.len() } else { 0 };
         to.extend(items);
         written
+    }
+
+    /// The revokes a statement of the set `set` gives: the `Policy` declarations of its account
+    /// that the removal actions it covers remove (docs/grant-scope.md, Adds and removes). With
+    /// `revoke("*")` the pattern covers them.
+    fn revokes(&self, st: &Statement, set: &Address, patterns: &BTreeSet<Deed>) -> Vec<Item> {
+        if patterns.contains(&Deed::Revoke) {
+            return Vec::new();
+        }
+        let covers = |arn: &str| st.resource.as_ref().is_none_or(|r| r.covers(arn, true));
+        let mine = self.account_of_set(set);
+        let mut out = Vec::new();
+        for doc in self.docs.iter().filter(|d| d.account.as_deref() == mine) {
+            let holder = doc.holder_arn.is_some_and(covers);
+            let customer = |arn: &String| self.customer.contains_key(arn.as_str()) && covers(arn);
+            let hit = ROWS
+                .iter()
+                .filter(|r| r.deed == Deed::Revoke && st.action.covers(r.action, false))
+                .any(|r| match (r.target, &doc.attached) {
+                    (Target::RoleInline, Attached::Inline) => doc.role && holder,
+                    (Target::RoleAttached, Attached::Managed(_)) => doc.role && holder,
+                    (Target::UserInline, Attached::Inline) => !doc.role && holder,
+                    (Target::UserAttached, Attached::Managed(_)) => !doc.role && holder,
+                    (Target::GroupInline, Attached::GroupInline(Some(g)))
+                    | (Target::GroupAttached, Attached::GroupManaged(Some(g), _))
+                    | (Target::GroupCopies, Attached::GroupInline(Some(g)))
+                    | (Target::GroupCopies, Attached::GroupManaged(Some(g), _)) => covers(g),
+                    (Target::PolicyCopies, Attached::Managed(arn))
+                    | (Target::PolicyCopies, Attached::GroupManaged(_, arn)) => customer(arn),
+                    _ => false,
+                });
+            if hit {
+                out.push(Item {
+                    deed: Deed::Revoke,
+                    target: Grantee::Decl(doc.identity.clone()),
+                    conditions: Vec::new(),
+                });
+            }
+        }
+        out
+    }
+
+    /// What a statement of the set `set` gives on the sets it may create: a row on roles (or
+    /// users) whose resource meets an ARN its `Create…` statements allow (Decision 8). Written by
+    /// name: no pattern matches a created set.
+    fn on_created(
+        &self,
+        st: &Statement,
+        set: &Address,
+        conditions: &[super::skeleton::Condition],
+    ) -> Vec<Item> {
+        let mut out = Vec::new();
+        for c in &self.created {
+            let Some((_, made)) = c.creators.iter().find(|(a, _)| *a == set) else {
+                continue;
+            };
+            let template = c.template();
+            let meets = made
+                .iter()
+                .any(|m| m.meets(st.resource.as_ref(), &Template(&template), true));
+            if !meets {
+                continue;
+            }
+            let kind = if c.role { Target::Role } else { Target::User };
+            let mut deeds: BTreeSet<Deed> = BTreeSet::new();
+            for r in ROWS {
+                if r.target == kind
+                    && matches!(r.deed, Deed::Assume | Deed::Pass | Deed::Grant)
+                    && st.action.covers(r.action, false)
+                {
+                    deeds.insert(r.deed);
+                }
+            }
+            for deed in deeds {
+                out.push(Item {
+                    deed,
+                    target: Grantee::Decl(c.identity.clone()),
+                    conditions: conditions.to_vec(),
+                });
+            }
+        }
+        out
     }
 
     /// The ARNs of the groups the user at `address` is in.
@@ -930,11 +1441,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                     }
                 }
             }
+            let channel_account = c.arn().and_then(Self::arn_account);
             for (owner, st) in rows {
-                for arn in aws_principals(&st) {
-                    let Some(r) = self.by_arn.get(arn.as_str()).copied() else {
-                        continue;
-                    };
+                let principals: Vec<String> = match &st.principal {
+                    Principal::Any => vec!["*".to_string()],
+                    _ => aws_principals(&st),
+                };
+                for principal in principals {
                     if st.effect == Effect::Deny {
                         self.notes.add(
                             &owner,
@@ -942,11 +1455,86 @@ impl<'p, 'a> Reading<'p, 'a> {
                         );
                         continue;
                     }
+                    let mut allow = Vec::new();
+                    // The anonymous caller, by the rule S3b reads `sendersAll` with
+                    // (docs/grant-scope.md, Outsiders: one reading). Its conditions are not read.
+                    if principal == "*" {
+                        if !open_to_anyone(&st) {
+                            continue;
+                        }
+                        let open = Statement {
+                            condition: None,
+                            ..st.clone()
+                        };
+                        self.read_statement(
+                            &open,
+                            &owner,
+                            &c.address,
+                            Some(&c.address),
+                            &mut allow,
+                            &mut Vec::new(),
+                        );
+                        self.outside
+                            .get("*", || "IdentityAnyone".to_string())
+                            .allow
+                            .extend(allow);
+                        continue;
+                    }
+                    let account = account_of(&principal);
+                    // Another account than the channels' (as S3b reads it): its own policies are
+                    // outside the state, read as allowing (Decision 7).
+                    if !self.channel_accounts.contains(account) {
+                        self.read_statement(
+                            &st,
+                            &owner,
+                            &c.address,
+                            Some(&c.address),
+                            &mut allow,
+                            &mut Vec::new(),
+                        );
+                        let identity = self.outside_account(account);
+                        self.outside
+                            .drafts
+                            .iter_mut()
+                            .find(|d| d.identity == identity)
+                            .expect("made by outside_account")
+                            .allow
+                            .extend(allow.iter().cloned());
+                    }
+                    let Some(r) = self.by_arn.get(principal.as_str()).copied() else {
+                        continue;
+                    };
                     let Some(i) = self.principals.iter().position(|p| p.address == r.address)
                     else {
                         continue;
                     };
-                    self.read_statement(&st, &owner, &r.address, Some(&c.address), &mut drafts[i]);
+                    let mut items = Vec::new();
+                    self.read_statement(
+                        &st,
+                        &owner,
+                        &r.address,
+                        Some(&c.address),
+                        &mut items,
+                        &mut Vec::new(),
+                    );
+                    // In another account, the principal's own policies must allow it too.
+                    if r.arn().and_then(Self::arn_account) != channel_account {
+                        let d = &drafts[i];
+                        let own: Vec<&Item> = d
+                            .allow
+                            .iter()
+                            .chain(d.docs.iter().flat_map(|x| &x.allow))
+                            .collect();
+                        items.retain(|item| {
+                            own.iter().any(|o| {
+                                o.deed == item.deed
+                                    && (o.target == item.target
+                                        || o.target == Grantee::Pattern("*".to_string()))
+                                    || o.deed == Deed::Any
+                            })
+                        });
+                    }
+                    drafts[i].allow.extend(items);
                 }
             }
         }
@@ -1053,6 +1641,55 @@ fn federated_base(provider: &str) -> String {
     let host = host.split('/').next().unwrap_or(host);
     let trimmed = host.rsplit_once('.').map_or(host, |(front, _)| front);
     identity_base(&format!("oidc {trimmed}"))
+}
+
+/// Whether `iam:PassedToService` lets the pass of the role at `role` through: under
+/// `StringEquals` or `StringLike`, a value matches a service its trust names (Decision 11).
+/// Otherwise the pass gives nothing for that role, with a note that names what it excludes.
+fn passed_to(
+    trust: &HashMap<&Address, Trust>,
+    notes: &mut Notes,
+    c: &iam::Condition,
+    role: &Address,
+    owner: &str,
+) -> bool {
+    let services = trust
+        .get(role)
+        .map(|t| t.services.clone())
+        .unwrap_or_default();
+    let matches = |v: &str, s: &str| match c.operator.as_str() {
+        "StringEquals" => v == s,
+        _ => iam::glob(v, s, true),
+    };
+    if !matches!(c.operator.as_str(), "StringEquals" | "StringLike") {
+        notes.add(
+            owner,
+            format!(
+                "iam:PassRole on {role}: iam:PassedToService under {} is not read; read as \
+                 passing nothing",
+                c.operator
+            ),
+        );
+        return false;
+    }
+    if c.values
+        .iter()
+        .any(|v| services.iter().any(|s| matches(v, s)))
+    {
+        return true;
+    }
+    if !services.is_empty() {
+        notes.add(
+            owner,
+            format!(
+                "iam:PassRole on {role}: iam:PassedToService allows only {}, and the trust \
+                 names {}; read as passing nothing",
+                c.values.join(", "),
+                services.join(", ")
+            ),
+        );
+    }
+    false
 }
 
 #[cfg(test)]

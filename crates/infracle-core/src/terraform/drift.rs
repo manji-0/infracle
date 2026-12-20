@@ -24,7 +24,9 @@ use super::skeleton::{
 };
 use super::state::{Address, State};
 use crate::diag::Code;
-use crate::ids::{ComponentId, FirewallId, LinkId, NetworkId, PermissionSetId, RoleId};
+use crate::ids::{
+    AccountId, ComponentId, FirewallId, LinkId, NetworkId, PermissionSetId, PolicyId, RoleId,
+};
 use crate::model::{
     Condition as ModelCondition, Grantee as ModelGrantee, Hop, Model, RouteKey as ModelRouteKey,
     Sender, Senders, Source, Target as Required,
@@ -139,8 +141,12 @@ type Grant = (String, String, String);
 struct SetView {
     allow: BTreeSet<Grant>,
     deny: BTreeSet<Grant>,
-    /// `None`: left out.
+    /// `None`: left out. The sets and the accounts it names.
     trusts: Option<BTreeSet<String>>,
+    /// The account it lives in, by label (docs/grant-scope.md, Scope).
+    account: Option<String>,
+    /// The `Policy` declarations attached to it, by key.
+    policies: BTreeSet<String>,
 }
 
 /// Who may put a message in a channel and who reads it, by [key](identity_key): a component by
@@ -430,6 +436,22 @@ impl View {
                     text(&expected.trusts)
                 ));
             }
+            if found.account != expected.account {
+                let text =
+                    |a: &Option<String>| a.as_ref().map_or("none".to_string(), |a| quoted(a));
+                out.push(format!(
+                    "account: model {}, state {}",
+                    text(&found.account),
+                    text(&expected.account)
+                ));
+            }
+            if found.policies != expected.policies {
+                out.push(format!(
+                    "policies: model {}, state {}",
+                    list(&found.policies),
+                    list(&expected.policies)
+                ));
+            }
         }
         if let Some(expected) = &state.runs_as {
             let found = self.runs_as.clone().unwrap_or_default();
@@ -566,7 +588,36 @@ fn identity_key(identity: &Identity) -> String {
         Identity::Principal(member) => member.clone(),
         // A permission set outside the state, by its label.
         Identity::Credential(label) => label.clone(),
+        // The labels the generator gives an account, a document with no resource of its own, and
+        // a created set (docs/grant-scope.md): none of them has a `terraform`.
+        Identity::Scope(key) => scope_label(key),
+        Identity::Document {
+            terraform: Some(t), ..
+        } => t.to_string(),
+        Identity::Document { doc, holder, .. } => format!("{doc} on {}", identity_key(holder)),
+        Identity::Created(key) => match key.split_once(':') {
+            Some((kind, at)) => format!(
+                "a {} created in {at}",
+                if kind == "serviceAccount" {
+                    "service account"
+                } else {
+                    kind
+                }
+            ),
+            None => key.clone(),
+        },
         other => format!("{other:?}"),
+    }
+}
+
+/// The label the generator gives the account of `key` (`aws:111111111111` is `111111111111`,
+/// `gcp-folder:123` is `folders/123`).
+fn scope_label(key: &str) -> String {
+    match key.split_once(':') {
+        Some(("gcp-folder", id)) => format!("folders/{id}"),
+        Some(("gcp-organization", id)) => format!("organizations/{id}"),
+        Some((_, rest)) => rest.to_string(),
+        None => key.to_string(),
     }
 }
 
@@ -913,6 +964,19 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         allow: state_grants(allow),
         deny: state_grants(deny),
         trusts: trusts.map(|t| t.iter().map(identity_key).collect()),
+        account: decl.fields.iter().find_map(|f| match f {
+            Field::Account(a) => Some(identity_key(a)),
+            _ => None,
+        }),
+        policies: decl
+            .fields
+            .iter()
+            .filter_map(|f| match f {
+                Field::Policies(p) => Some(p.iter().map(identity_key)),
+                _ => None,
+            })
+            .flatten()
+            .collect(),
     });
     let runs_as = decl
         .address()
@@ -1201,18 +1265,8 @@ impl ModelView<'_> {
                         ModelGrantee::Component(c) => self.component_key(*c),
                         ModelGrantee::Role(r) => self.role_key(*r),
                         ModelGrantee::Set(s) => self.set_key(*s),
-                        ModelGrantee::Account(a) => {
-                            let a = self.model.account(*a);
-                            a.terraform
-                                .as_ref()
-                                .map_or_else(|| a.label.clone(), |t| t.address.clone())
-                        }
-                        ModelGrantee::Policy(x) => {
-                            let x = self.model.policy(*x);
-                            x.terraform
-                                .as_ref()
-                                .map_or_else(|| x.label.clone(), |t| t.address.clone())
-                        }
+                        ModelGrantee::Account(a) => self.account_key(*a),
+                        ModelGrantee::Policy(x) => self.policy_key(*x),
                         ModelGrantee::Guardrail(g) => {
                             let g = self.model.guardrail(*g);
                             g.terraform
@@ -1227,16 +1281,49 @@ impl ModelView<'_> {
             .collect()
     }
 
+    fn account_key(&self, id: AccountId) -> String {
+        let a = self.model.account(id);
+        a.terraform
+            .as_ref()
+            .map_or_else(|| a.label.clone(), |t| t.address.clone())
+    }
+
+    fn policy_key(&self, id: PolicyId) -> String {
+        let x = self.model.policy(id);
+        x.terraform
+            .as_ref()
+            .map_or_else(|| x.label.clone(), |t| t.address.clone())
+    }
+
     fn permission_set(&self, id: PermissionSetId) -> View {
         let s = self.model.permission_set(id);
         View {
             permissions: Some(SetView {
                 allow: self.grants(&s.allow),
                 deny: self.grants(&s.deny),
-                trusts: s
-                    .trusts
-                    .as_ref()
-                    .map(|t| t.iter().map(|x| self.set_key(*x)).collect()),
+                trusts: s.trusts.as_ref().map(|t| {
+                    t.iter()
+                        .map(|x| self.set_key(*x))
+                        .chain(s.trust_accounts.iter().map(|a| self.account_key(*a)))
+                        .collect()
+                }),
+                account: s.account.map(|a| self.account_key(a)),
+                policies: s.policies.iter().map(|p| self.policy_key(*p)).collect(),
+            }),
+            ..View::default()
+        }
+    }
+
+    /// A `Policy`: its statements and its account, compared as a set's are.
+    fn policy(&self, id: PolicyId) -> View {
+        let x = self.model.policy(id);
+        View {
+            permissions: Some(SetView {
+                allow: self.grants(&x.allow),
+                deny: self.grants(&x.deny),
+                trusts: None,
+                account: x.account.map(|a| self.account_key(a)),
+                policies: BTreeSet::new(),
             }),
             ..View::default()
         }
@@ -1387,7 +1474,8 @@ pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: boo
     // Read only for a model with a `cannot` (docs/iam-import.md, drift).
     let permitted: &[&str] = match kind {
         Kind::Component => &["runsAs"],
-        Kind::PermissionSet => &["allow", "deny", "trusts"],
+        Kind::PermissionSet => &["allow", "deny", "trusts", "account", "policies"],
+        Kind::Policy => &["allow", "deny", "account"],
         _ => &[],
     };
     if permissions && permitted.contains(&field) {
@@ -1398,7 +1486,7 @@ pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: boo
         Kind::Link => &["in", "between", "partOf", "entersAt"],
         Kind::Component => &["in", "attaches", "fulfils", "requires"],
         Kind::Role => &["needs", "requires"],
-        Kind::Firewall | Kind::Domain | Kind::PermissionSet => &[],
+        Kind::Firewall | Kind::Domain | Kind::PermissionSet | Kind::Account | Kind::Policy => &[],
     };
     // Read only for a model with a `resistsCompromise`.
     let secured: &[&str] = match kind {
@@ -1506,6 +1594,10 @@ fn tracked(model: &Model, security: bool, permissions: bool) -> Vec<Tracked> {
             &s.terraform,
             view,
         );
+    }
+    for (i, x) in model.policies.iter().enumerate() {
+        let view = views.policy(PolicyId(i as u32));
+        add(Kind::Policy, &x.name, &x.label, x.span, &x.terraform, view);
     }
     for (i, f) in model.firewalls.iter().enumerate() {
         let view = views.firewall(FirewallId(i as u32));
@@ -1853,7 +1945,7 @@ mod tests {
                 "address",
                 "account",
             ],
-            Kind::PermissionSet => &["account", "policies", "anyone", "createdBy"],
+            Kind::PermissionSet => &["anyone", "createdBy"],
             Kind::Role => &[
                 "degradedBelow",
                 "replicas",

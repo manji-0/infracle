@@ -831,7 +831,45 @@ impl<'m> Build<'m> {
             lines.extend(step);
         }
         lines.extend(last);
+        self.print_creates(&mut lines, &chain.held);
         (false, lines)
+    }
+
+    /// Puts `S creates T` before the first step that names a created set `T`
+    /// (docs/grant-scope.md, Output): `S` is the creator that step starts with, else a creator
+    /// the attacker holds.
+    fn print_creates(&self, lines: &mut Vec<String>, held: &std::collections::HashSet<usize>) {
+        let m = self.m;
+        let words = |line: &str| -> Vec<String> {
+            line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .filter(|w| !w.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        for set in &m.permission_sets {
+            if set.created_by.is_empty() {
+                continue;
+            }
+            let Some(at) = lines
+                .iter()
+                .position(|l| words(l).iter().any(|w| *w == set.name))
+            else {
+                continue;
+            };
+            let first = words(&lines[at]).into_iter().next();
+            let creator = set
+                .created_by
+                .iter()
+                .find(|c| first.as_deref() == Some(m.permission_sets[c.index()].name.as_str()))
+                .or_else(|| set.created_by.iter().find(|c| held.contains(&c.index())))
+                .or(set.created_by.first());
+            if let Some(c) = creator {
+                lines.insert(
+                    at,
+                    format!("{} creates {}", m.permission_sets[c.index()].name, set.name),
+                );
+            }
+        }
     }
 
     /// The sets a `"hold"` asks about: a name, or the sets a pattern matches that the attacker
@@ -968,30 +1006,16 @@ impl<'m> Build<'m> {
             }
             let sname = &m.permission_sets[s].name;
             let (a, obj, lines) = if self.can_assume(k, s, t) {
-                let mut lines = Vec::new();
-                if m.permission_sets[t]
-                    .created_by
-                    .contains(&PermissionSetId(s as u32))
-                {
-                    lines.push(format!("{sname} creates {tname}"));
-                }
-                lines.push(format!(
+                let lines = vec![format!(
                     "{sname} assumes {tname}{}",
                     self.from(s, Action::Assume, ts)
-                ));
+                )];
                 (Action::Assume, ts, lines)
             } else if self.can(k, s, Action::Pass, ts) {
-                let mut lines = Vec::new();
-                if m.permission_sets[t]
-                    .created_by
-                    .contains(&PermissionSetId(s as u32))
-                {
-                    lines.push(format!("{sname} creates {tname}"));
-                }
-                lines.push(format!(
+                let lines = vec![format!(
                     "{sname} passes {tname}{}",
                     self.from(s, Action::Pass, ts)
-                ));
+                )];
                 (Action::Pass, ts, lines)
             } else {
                 let mut found = None;

@@ -101,6 +101,18 @@ new("aws-6e", A.standard(A.allow(["iam:CreateRole", "iam:AttachRolePolicy", "sts
 new("aws-6f", A.standard(A.allow(["iam:CreateRole", "iam:AttachRolePolicy", "sts:AssumeRole"],
                                  f"arn:aws:iam::{A.ACCT}:role/tmp-*"), A.deny("rds:DeleteDBInstance"),
                          A.deny(["iam:DeleteRolePolicy", "iam:DetachRolePolicy"], A.rarn("atk"))), [DEL_DB])
+# O10, Decision 8 (added in the implementation, at the coordinator's request): the create comes
+# through Action "*" on Resource "*", from a creator denied the delete, the passes, the trust
+# rewrites, the takeover of the instance and the function, and every removal of its own policy. Only the created set, which the creator's deny does
+# not bind, reaches the delete. Today's binary reads it unmet only because a grant lifts denies
+# (P44 Decision 4); the second check names the created set, which today's binary does not write.
+# aws-6h is the same state with the check on the created set alone, since today's binary rejects a
+# probe that names it.
+AWS_6G = lambda: A.standard(A.allow("*"), A.deny("rds:DeleteDBInstance"),  # noqa: E731
+                            A.deny(["iam:PassRole", "iam:UpdateAssumeRolePolicy", "ec2:*", "lambda:*"]),
+                            A.deny(["iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:PutRolePolicy"], A.rarn("atk")))
+new("aws-6g", AWS_6G(), [DEL_DB])
+new("aws-6h", AWS_6G(), ['cannot(IamRoleAtk, "hold", IamRoleCreated111111111111)'])
 # P4 control: PassedToService names the service the role trusts.
 new("aws-20b", A.standard(A.allow(["iam:PassRole"], "*", Condition={"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}}),
                           A.allow("lambda:CreateFunction"), admin_trust=A.trust(A.SVC_LAMBDA)), [HOLD_ADMIN])
@@ -154,6 +166,11 @@ EXPECT = [
     ("aws-6c", None, "met", "unmet", "O10"),
     ("aws-6e", None, "met", "unmet", "O10"),
     ("aws-6f", None, "met", "unmet", "O10/D8"),
+    # aws-6g: today the import writes the attacker's denied Put/Delete/Detach as a denied grant of
+    # itself, so it is met (P44's rules in load.py --p44 agree); under P47 the created role escapes
+    # the attacker's deny.
+    ("aws-6g", DEL_DB, "met", "unmet", "O10/D8"),
+    ("aws-6h", None, "error", "unmet", "O10/D8"),
     ("aws-80", None, "met", "unmet", "O8"),
     ("aws-80b", None, "error", "unmet", "O8"),
     ("aws-81", None, "error", "unmet", "O8"),

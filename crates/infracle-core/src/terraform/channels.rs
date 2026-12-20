@@ -402,7 +402,7 @@ fn find_senders<'a>(
             }
         }
         for st in resource_policy(c, &policy_resources, notes) {
-            if st.effect == Effect::Allow && st.applies(action, arn) {
+            if st.effect == Effect::Allow && writes(&st, c.kind, arn) {
                 read_grant(c, &st, &own, takers, iam, notes);
             }
         }
@@ -479,13 +479,11 @@ fn read_grant<'a>(
             }
             continue;
         }
-        // A condition on the keys that limit a grant to a service sending for a resource leaves
-        // the grant to the subscriptions.
         let keys: Vec<String> = st.condition_keys().into_iter().flatten().collect();
-        if keys.is_empty() {
+        if open_to_anyone(st) {
             c.senders.all = true;
-        } else if keys.iter().any(|k| !SOURCE_KEYS.contains(&k.as_str())) {
-            c.senders.all = true;
+        }
+        if open_to_anyone(st) && !keys.is_empty() {
             notes.add(
                 &c.resource.address,
                 format!(
@@ -495,6 +493,30 @@ fn read_grant<'a>(
             );
         }
     }
+}
+
+/// Whether an `Allow` of a resource policy for `"*"` lets anyone act. A condition on the keys
+/// that limit a grant to a service sending for a resource leaves the grant to the
+/// subscriptions; any other condition is not read. The permission sets read the anonymous
+/// caller's set from this same rule (docs/grant-scope.md, Outsiders).
+pub(super) fn open_to_anyone(st: &Statement) -> bool {
+    let keys: Vec<String> = st.condition_keys().into_iter().flatten().collect();
+    keys.is_empty() || keys.iter().any(|k| !SOURCE_KEYS.contains(&k.as_str()))
+}
+
+/// Whether a resource policy's statement lets its principals put a message in the channel: it
+/// covers an action of a `write` row of the action table on the channel's kind (the send, or a
+/// rewrite of the policy), which is what the permission sets read (docs/grant-scope.md,
+/// Outsiders: one reading).
+fn writes(st: &Statement, kind: Kind, arn: &str) -> bool {
+    let target = match kind {
+        Kind::Queue => super::iam_actions::Target::Queue,
+        Kind::Topic => super::iam_actions::Target::Topic,
+    };
+    super::iam_actions::ROWS
+        .iter()
+        .filter(|r| r.deed == super::skeleton::Deed::Write && r.target == target)
+        .any(|r| st.applies(r.action, arn))
 }
 
 /// The roles no part of the state takes, that may send: someone outside the state takes them.

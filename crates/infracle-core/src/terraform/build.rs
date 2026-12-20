@@ -470,6 +470,46 @@ impl<'a> Pass<'a> {
         });
     }
 
+    /// Declares a declaration of IAM other than a set (an `Account`, a `Policy`), after every
+    /// other declaration, in the order pushed among the sets.
+    pub(super) fn push_iam(
+        &mut self,
+        name: DeclName,
+        ty: Ty,
+        identity: Identity,
+        label: String,
+        fields: Vec<Field>,
+    ) {
+        self.sets.push(Decl {
+            name,
+            ty,
+            label,
+            identity,
+            fields,
+        });
+    }
+
+    /// Adds `field` last to the declaration whose identity is `identity`, made before the sets:
+    /// `runsAs` on an external sender. `account` goes on every component of the resource: the
+    /// component itself, or the zone copies of a store declared as a role, never the role.
+    pub(super) fn add_field(&mut self, identity: &Identity, field: Field) {
+        let decls = self.decls.iter_mut().chain(self.channels.iter_mut());
+        if matches!(field, Field::Account(_)) {
+            let address = identity.terraform().cloned();
+            for decl in decls {
+                let same = &decl.identity == identity
+                    || (address.is_some() && decl.terraform() == address.as_ref());
+                if same && decl.ty.kind() == Kind::Component {
+                    decl.fields.push(field.clone());
+                }
+            }
+            return;
+        }
+        if let Some(decl) = decls.into_iter().find(|d| &d.identity == identity) {
+            decl.fields.push(field);
+        }
+    }
+
     /// The notes of the permission sets, which follow every other.
     pub(super) fn set_notes(&mut self, notes: Vec<String>) {
         self.set_notes.extend(notes);

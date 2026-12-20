@@ -1,4 +1,4 @@
-//! IAM in `infracle import terraform` and `infracle drift` (docs/iam-import.md, P45): the
+//! IAM in `infracle import terraform` and `infracle drift` (docs/iam-import.md, P45 and P47): the
 //! permission sets and `runsAs` the import writes from AWS IAM and GCP grants, on the two P45
 //! patterns and on edits of them. Sets are compared as `compare.py` of the P45 checks compares
 //! them: statements as sets, one per target, whatever their order.
@@ -172,24 +172,31 @@ fn names(list: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// A permission set of a generated file, as compared.
-#[derive(Debug, PartialEq, Eq)]
+/// A permission set or a `Policy` of a generated file, as compared.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Set {
     label: String,
     terraform: Option<String>,
     allow: BTreeSet<String>,
     deny: BTreeSet<String>,
-    /// `None`: left out.
+    /// `None`: left out (and always for a `Policy`).
     trusts: Option<BTreeSet<String>>,
+    account: Option<String>,
+    policies: BTreeSet<String>,
+    created_by: BTreeSet<String>,
 }
 
+/// The `PermissionSet` and `Policy` declarations of a generated file, by name.
 fn sets(out: &str) -> BTreeMap<String, Set> {
     let mut found = BTreeMap::new();
     for line in out.lines() {
         let Some(rest) = line.strip_prefix("const ") else {
             continue;
         };
-        let Some((name, _)) = rest.split_once(": PermissionSet = ") else {
+        let Some((name, _)) = rest
+            .split_once(": PermissionSet = ")
+            .or_else(|| rest.split_once(": Policy = "))
+        else {
             continue;
         };
         let f = fields(line);
@@ -202,16 +209,48 @@ fn sets(out: &str) -> BTreeMap<String, Set> {
                 allow: statements(f.get("allow").map_or("[]", String::as_str)),
                 deny: statements(f.get("deny").map_or("[]", String::as_str)),
                 trusts: f.get("trusts").map(|t| names(t)),
+                account: f.get("account").cloned(),
+                policies: f.get("policies").map(|t| names(t)).unwrap_or_default(),
+                created_by: f.get("createdBy").map(|t| names(t)).unwrap_or_default(),
             },
         );
     }
     found
 }
 
+/// A permission set with the statements of its `Policy` declarations folded into its own
+/// `allow` and `deny` (docs/grant-scope.md, Decision 2: the import moves the statements of a
+/// document that holds a deny into a `Policy`).
 fn set_of(out: &str, name: &str) -> Set {
-    sets(out)
-        .remove(name)
-        .unwrap_or_else(|| panic!("no permission set {name} in\n{out}"))
+    let all = sets(out);
+    let mut set = all
+        .get(name)
+        .cloned()
+        .unwrap_or_else(|| panic!("no permission set {name} in\n{out}"));
+    for p in set.policies.clone() {
+        let doc = &all[&p];
+        set.allow.extend(doc.allow.iter().cloned());
+        set.deny.extend(doc.deny.iter().cloned());
+    }
+    set
+}
+
+/// What AdministratorAccess (Action `"*"` on Resource `"*"`) gives in account 111111111111
+/// beyond `any("*")`: the role and the user it may create, by name (Decision 8).
+const CREATES: [&str; 5] = [
+    "assume(IamRoleCreated111111111111)",
+    "pass(IamRoleCreated111111111111)",
+    "pass(IamUserCreated111111111111)",
+    "grant(IamRoleCreated111111111111)",
+    "grant(IamUserCreated111111111111)",
+];
+
+/// `list` and [`CREATES`].
+fn with_creates(list: &[&str]) -> BTreeSet<String> {
+    list.iter()
+        .chain(CREATES.iter())
+        .map(|s| s.to_string())
+        .collect()
 }
 
 fn runs_as(out: &str, name: &str) -> BTreeSet<String> {
@@ -284,6 +323,8 @@ fn the_aws_pattern_writes_the_expected_sets_and_runs_as() {
             "IamRoleReports",
             "IamRoleWorker",
             "IamUserCi",
+            "IamRoleCreated111111111111",
+            "IamUserCreated111111111111",
             "IdentityAccount444455556666",
         ]
     );
@@ -518,7 +559,7 @@ fn a_deny_writes_names_and_never_a_pattern() {
     );
     let out = import_of(&state);
     let batch = set_of(&out, "IamRoleBatch");
-    assert_eq!(batch.allow, set_text(&["any(\"*\")"]));
+    assert_eq!(batch.allow, with_creates(&["any(\"*\")"]));
     assert_eq!(
         batch.deny,
         set_text(&[
@@ -573,7 +614,7 @@ fn a_managed_policy_of_the_table_is_read_whole_and_one_outside_it_is_any() {
     let base = import_of(&state_at(AWS));
     assert_eq!(
         set_of(&base, "IamRoleInsights").allow,
-        set_text(&["any(\"*\")"])
+        with_creates(&["any(\"*\")"])
     );
     assert!(
         has_note(&base, "CloudWatchLambdaInsightsExecutionRolePolicy"),
@@ -646,7 +687,7 @@ fn a_permissions_boundary_is_not_read_and_leaves_a_note() {
     let out = import_of(&state);
     assert_eq!(
         set_of(&out, "IamRoleBatch").allow,
-        set_text(&["grant(IamRoleBatch)"])
+        set_text(&["grant(IamRoleBatch)", "revoke(IamRolePolicyBatch)"])
     );
     assert!(
         has_note(&out, "aws_iam_role.batch: the permissions boundary"),
@@ -753,13 +794,15 @@ fn source_vpce_is_from_the_endpoints_vpc() {
 // ---- trusts and identities ------------------------------------------------------------------
 
 #[test]
-fn a_same_account_trust_writes_trusts_and_assume_on_the_trusted() {
+fn a_same_account_trust_writes_trusts_and_no_assume_on_the_trusted() {
     let out = import_of(&state_at(AWS));
     assert_eq!(
         set_of(&out, "IamRoleDeployer").trusts,
         Some(set_text(&["IamRoleApp", "IamRoleWorker", "IamUserCi"]))
     );
-    assert!(set_of(&out, "IamRoleWorker")
+    // The trust is enough on its own (docs/grant-scope.md, Decision 6): P45's D-trust assume is
+    // gone.
+    assert!(!set_of(&out, "IamRoleWorker")
         .allow
         .contains("assume(IamRoleDeployer)"));
     // A service in the trust adds nothing to `trusts`.
@@ -768,7 +811,7 @@ fn a_same_account_trust_writes_trusts_and_assume_on_the_trusted() {
 }
 
 #[test]
-fn the_account_root_and_anyone_leave_trusts_out() {
+fn the_account_root_is_the_account_in_trusts_and_anyone_leaves_trusts_out() {
     let mut state = state_at(AWS);
     trust(
         &mut state,
@@ -781,9 +824,15 @@ fn the_account_root_and_anyone_leave_trusts_out() {
         json!([{"Effect": "Allow", "Principal": "*", "Action": "sts:AssumeRole"}]),
     );
     let out = import_of(&state);
+    // The account's own root names the account: any set of it whose own allow permits the
+    // assume (docs/grant-scope.md, Decision 4); the role it names is enough on its own
+    // (Decision 6), so no assume is written on it.
     let batch = set_of(&out, "IamRoleBatch");
-    assert_eq!(batch.trusts, None);
-    assert!(set_of(&out, "IamRoleApp")
+    assert_eq!(
+        batch.trusts,
+        Some(set_text(&["AwsAccount111111111111", "IamRoleApp"]))
+    );
+    assert!(!set_of(&out, "IamRoleApp")
         .allow
         .contains("assume(IamRoleBatch)"));
     assert_eq!(set_of(&out, "IamRoleReports").trusts, None);
@@ -792,6 +841,11 @@ fn the_account_root_and_anyone_leave_trusts_out() {
     assert_eq!(anyone.allow, set_text(&["assume(IamRoleReports)"]));
     assert_eq!(anyone.trusts, Some(BTreeSet::new()));
     assert_eq!(anyone.terraform, None);
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("const IdentityAnyone:") && l.contains("anyone: true")),
+        "{out}"
+    );
 }
 
 #[test]
@@ -1040,8 +1094,10 @@ fn deleting_a_policy_is_one_mismatch_of_allow() {
     assert!(found[0].1.contains("allow: model"), "{found:?}");
 }
 
+/// One mismatch since P47: the trust alone lets worker assume deployer (Decision 6), so the
+/// import writes no `assume` on worker that the edit would also remove.
 #[test]
-fn removing_a_role_from_a_trust_is_two_mismatches() {
+fn removing_a_role_from_a_trust_is_one_mismatch() {
     let found = drift_of(
         |s| {
             trust(
@@ -1052,15 +1108,9 @@ fn removing_a_role_from_a_trust_is_two_mismatches() {
         },
         true,
     );
-    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found.len(), 1, "{found:?}");
     assert!(found.iter().all(|(c, _)| c == "DriftMismatch"));
     assert!(found.iter().any(|(_, m)| m.starts_with("`IamRoleDeployer` differs") && m.contains("trusts: model")), "{found:?}");
-    assert!(
-        found
-            .iter()
-            .any(|(_, m)| m.starts_with("`IamRoleWorker` differs") && m.contains("allow: model")),
-        "{found:?}"
-    );
 }
 
 #[test]
@@ -1521,15 +1571,350 @@ fn the_iam_policy_of_a_service_and_an_instance_is_read() {
                "instance_name": "app", "policy_data": binding("roles/compute.instanceAdmin")}),
     );
     let out = import_of(&state);
+    // The writes take the service and the instance over, which needs actAs on the accounts they
+    // run as; reports holds none, so only the deletes stay (docs/grant-scope.md, Decision 9).
     assert_eq!(
         set_of(&out, "ServiceAccountReports").allow,
-        set_text(&[
-            "write(CloudRunV2ServiceWorker)",
-            "delete(CloudRunV2ServiceWorker)",
-            "write(InstanceApp)",
-            "delete(InstanceApp)",
-        ]),
+        set_text(&["delete(CloudRunV2ServiceWorker)", "delete(InstanceApp)"]),
+        "{out}"
+    );
+    assert!(
+        has_note(
+            &out,
+            "google_cloud_run_v2_service.worker: serviceAccount:reports@patterns-synthetic.iam.gserviceaccount.com holds run.services.update but not iam.serviceAccounts.actAs on google_service_account.worker"
+        ),
         "{out}"
     );
     assert!(!out.contains("_iam_policy"), "{out}");
+}
+
+// ---- P47: revoke, Policy, created sets, outsiders, accounts (docs/grant-scope.md) -------------
+
+/// The line of a declaration, by name.
+fn decl<'a>(out: &'a str, name: &str) -> &'a str {
+    out.lines()
+        .find(|l| l.starts_with(&format!("const {name}:")))
+        .unwrap_or_else(|| panic!("no declaration {name} in\n{out}"))
+}
+
+#[test]
+fn deleting_an_inline_policy_is_a_revoke_of_its_policy_and_reading_it_is_not() {
+    // batch's inline policy holds a deny, so it is the Policy `IamRolePolicyBatch`; a deny-free
+    // document is no Policy and nothing revokes it (the import writes no set's own deny).
+    let delete = |action: &str, role: &str| {
+        let mut state = state_at(AWS);
+        role_policy(
+            &mut state,
+            "deployer",
+            json!([allow(
+                action,
+                format!("arn:aws:iam::111111111111:role/{role}")
+            )]),
+        );
+        set_of(&import_of(&state), "IamRoleDeployer").allow
+    };
+    assert_eq!(
+        delete("iam:DeleteRolePolicy", "batch"),
+        set_text(&["revoke(IamRolePolicyBatch)"])
+    );
+    // A put both adds a document and replaces the one of that name.
+    assert_eq!(
+        delete("iam:PutRolePolicy", "batch"),
+        set_text(&["grant(IamRoleBatch)", "revoke(IamRolePolicyBatch)"])
+    );
+    assert_eq!(delete("iam:GetRolePolicy", "batch"), BTreeSet::new());
+    // The managed attachments of batch hold no deny: detaching revokes nothing.
+    assert_eq!(delete("iam:DetachRolePolicy", "batch"), BTreeSet::new());
+    assert_eq!(
+        delete("iam:DeleteRolePolicy", "app"),
+        set_text(&["revoke(IamRolePolicyApp)"])
+    );
+    assert_eq!(delete("iam:DeleteRolePolicy", "worker"), BTreeSet::new());
+}
+
+#[test]
+fn a_managed_policy_with_a_deny_is_a_policy_for_each_attachment() {
+    let jobs_doc = |s: &mut Value, statements: Value| {
+        values(s, "aws_iam_policy.worker_jobs")["policy"] = json!(doc(statements));
+    };
+    let mut state = state_at(AWS);
+    jobs_doc(
+        &mut state,
+        json!([
+            allow("sqs:SendMessage", JOBS),
+            deny("sqs:DeleteQueue", JOBS)
+        ]),
+    );
+    add_resource(
+        &mut state,
+        "aws_iam_role_policy_attachment.batch_jobs",
+        json!({"id": "batch-jobs", "role": "batch", "policy_arn": "arn:aws:iam::111111111111:policy/worker-jobs"}),
+    );
+    let out = import_of(&state);
+    let all = sets(&out);
+    let of = |set: &str| -> Vec<&Set> { all[set].policies.iter().map(|p| &all[p]).collect() };
+    for (set, attachment) in [
+        (
+            "IamRoleWorker",
+            "aws_iam_role_policy_attachment.worker_jobs",
+        ),
+        ("IamRoleBatch", "aws_iam_role_policy_attachment.batch_jobs"),
+    ] {
+        let docs: Vec<&Set> = of(set)
+            .into_iter()
+            .filter(|d| d.terraform.as_deref() == Some(attachment))
+            .collect();
+        assert_eq!(docs.len(), 1, "{set}\n{out}");
+        assert_eq!(docs[0].terraform.as_deref(), Some(attachment), "{out}");
+        assert_eq!(docs[0].deny, set_text(&["delete(SqsQueueJobs)"]));
+        assert!(docs[0].allow.contains("write(SqsQueueJobs)"), "{out}");
+    }
+    assert_ne!(all["IamRoleWorker"].policies, all["IamRoleBatch"].policies);
+    // With no deny the document's statements are the set's own, and no Policy is written.
+    jobs_doc(&mut state, json!([allow("sqs:SendMessage", JOBS)]));
+    let out = import_of(&state);
+    assert!(
+        !out.contains("aws_iam_role_policy_attachment.batch_jobs\" }"),
+        "{out}"
+    );
+    assert!(
+        sets(&out)["IamRoleBatch"]
+            .allow
+            .contains("write(SqsQueueJobs)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn create_role_in_the_own_account_writes_the_created_role_and_user() {
+    let created = |resource: &str| {
+        let mut state = state_at(AWS);
+        role_policy(
+            &mut state,
+            "batch",
+            json!([allow(["iam:CreateRole", "iam:CreateUser"], resource)]),
+        );
+        let out = import_of(&state);
+        let all = sets(&out);
+        let by = |name: &str| all.get(name).map(|s| s.created_by.contains("IamRoleBatch"));
+        (
+            by("IamRoleCreated111111111111"),
+            by("IamUserCreated111111111111"),
+            out,
+        )
+    };
+    let (role, user, out) = created("*");
+    assert_eq!((role, user), (Some(true), Some(true)), "{out}");
+    let role = &sets(&out)["IamRoleCreated111111111111"];
+    assert_eq!(role.label, "a role created in 111111111111");
+    assert!(
+        role.trusts.as_ref().unwrap().contains("IamRoleBatch"),
+        "{out}"
+    );
+    assert_eq!(role.account.as_deref(), Some("AwsAccount111111111111"));
+    let (role, user, _) = created("arn:aws:iam::222222222222:role/x");
+    assert_ne!(role, Some(true));
+    assert_ne!(user, Some(true));
+}
+
+#[test]
+fn pass_role_for_a_service_the_role_does_not_trust_gives_nothing_with_a_note() {
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([with(
+            allow(
+                "iam:PassRole",
+                "arn:aws:iam::111111111111:role/admin-breakglass"
+            ),
+            "Condition",
+            json!({"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}})
+        )]),
+    );
+    let out = import_of(&state);
+    assert_eq!(set_of(&out, "IamRoleBatch").allow, BTreeSet::new());
+    assert!(
+        has_note(&out, "iam:PassedToService allows only lambda.amazonaws.com"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_queue_open_to_anyone_and_to_another_account_writes_their_sets() {
+    let queue = |principal: Value| {
+        let mut state = state_at(AWS);
+        values(&mut state, "aws_sqs_queue.jobs")["policy"] = json!(doc(json!([{
+            "Effect": "Allow", "Principal": principal, "Action": "sqs:SendMessage", "Resource": JOBS
+        }])));
+        import_of(&state)
+    };
+    let out = queue(json!("*"));
+    assert!(
+        decl(&out, "IdentityAnyone").contains("anyone: true"),
+        "{out}"
+    );
+    assert_eq!(
+        set_of(&out, "IdentityAnyone").allow,
+        set_text(&["write(SqsQueueJobs)"])
+    );
+    let out = queue(json!({"AWS": "arn:aws:iam::222222222222:root"}));
+    assert!(!out.contains("IdentityAnyone"), "{out}");
+    let other = set_of(&out, "IdentityAccount222222222222");
+    assert_eq!(other.allow, set_text(&["write(SqsQueueJobs)"]));
+    assert_eq!(other.account.as_deref(), Some("AwsAccount222222222222"));
+}
+
+/// The GCP pattern with a folder `123` under organization `999`, the project in `folder`, and
+/// deployer given `role` on the folder.
+fn gcp_in_folder(folder: &str, role: &str) -> String {
+    let mut state = state_at(GCP);
+    add_resource(
+        &mut state,
+        "google_folder.team",
+        json!({"id": "folders/123", "folder_id": "123", "name": "folders/123", "display_name": "team", "parent": "organizations/999"}),
+    );
+    add_resource(
+        &mut state,
+        "google_project.main",
+        json!({"id": "projects/patterns-synthetic", "project_id": "patterns-synthetic", "name": "patterns-synthetic", "number": "123456789012", "folder_id": folder}),
+    );
+    add_resource(
+        &mut state,
+        "google_folder_iam_member.deployer",
+        json!({"id": "f", "folder": "folders/123", "role": role, "member": "serviceAccount:deployer@patterns-synthetic.iam.gserviceaccount.com", "condition": []}),
+    );
+    import_of(&state)
+}
+
+#[test]
+fn a_folder_grant_reaches_the_projects_under_the_folder() {
+    let out = gcp_in_folder("123", "roles/owner");
+    let folder = out
+        .lines()
+        .find(|l| l.contains(": Account = { label: \"folders/123\""))
+        .unwrap_or_else(|| panic!("no folder account in\n{out}"));
+    let folder = folder["const ".len()..folder.find(':').unwrap()].to_string();
+    assert!(
+        decl(&out, "GcpProjectPatternsSynthetic").contains(&format!("partOf: {folder}")),
+        "{out}"
+    );
+    assert!(
+        set_of(&out, "ServiceAccountDeployer")
+            .allow
+            .contains(&format!("grant({folder})")),
+        "{out}"
+    );
+    // A project in another folder is not under it.
+    let out = gcp_in_folder("456", "roles/owner");
+    assert!(
+        !decl(&out, "GcpProjectPatternsSynthetic").contains(&format!("partOf: {folder}")),
+        "{out}"
+    );
+    // A role with no setIamPolicy grants nothing on the folder.
+    let out = gcp_in_folder("123", "roles/viewer");
+    assert!(
+        !set_of(&out, "ServiceAccountDeployer")
+            .allow
+            .contains(&format!("grant({folder})")),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_folder_grant_with_no_google_project_is_placed_above_the_project_with_a_note() {
+    let mut state = state_at(GCP);
+    add_resource(
+        &mut state,
+        "google_folder_iam_member.deployer",
+        json!({"id": "f", "folder": "folders/123", "role": "roles/owner", "member": "serviceAccount:deployer@patterns-synthetic.iam.gserviceaccount.com", "condition": []}),
+    );
+    let out = import_of(&state);
+    assert!(
+        decl(&out, "GcpProjectPatternsSynthetic").contains("partOf: "),
+        "{out}"
+    );
+    assert!(has_note(&out, "folders/123"), "{out}");
+}
+
+#[test]
+fn an_open_id_token_gives_nothing_and_an_access_token_assumes() {
+    let token = |role: &str| {
+        let mut state = state_at(GCP);
+        values(&mut state, "google_service_account_iam_member.deployer_app")["role"] = json!(role);
+        set_of(&import_of(&state), "ServiceAccountApp").allow
+    };
+    assert!(
+        token("roles/iam.serviceAccountTokenCreator").contains("assume(ServiceAccountDeployer)")
+    );
+    assert!(!token("roles/iam.serviceAccountOpenIdTokenCreator")
+        .contains("assume(ServiceAccountDeployer)"));
+}
+
+#[test]
+fn creating_service_accounts_in_a_project_writes_the_created_account() {
+    let create = |role: &str| {
+        let mut state = state_at(GCP);
+        values(&mut state, "google_project_iam_member.reports_logs")["role"] = json!(role);
+        let out = import_of(&state);
+        sets(&out)
+            .get("ServiceAccountCreatedPatternsSynthetic")
+            .map(|s| s.created_by.clone())
+    };
+    assert_eq!(
+        create("roles/iam.serviceAccountAdmin"),
+        Some(set_text(&["ServiceAccountReports"]))
+    );
+    assert_eq!(create("roles/logging.logWriter"), None);
+}
+
+#[test]
+fn adding_a_check_finds_nothing_and_editing_a_deny_is_one_mismatch() {
+    assert!(drift_of(|_| {}, true).is_empty());
+    let found = drift_of(
+        |s| {
+            role_policy(
+                s,
+                "batch",
+                json!([
+                    allow("iam:PutRolePolicy", "arn:aws:iam::111111111111:role/batch"),
+                    deny("sqs:DeleteQueue", JOBS)
+                ]),
+            )
+        },
+        true,
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "DriftMismatch", "{found:?}");
+    assert!(
+        found[0].1.starts_with("`IamRolePolicyBatch` differs"),
+        "{found:?}"
+    );
+    assert!(found[0].1.contains("deny: model"), "{found:?}");
+}
+
+#[test]
+fn updating_a_service_is_a_write_only_with_act_as_on_its_runtime_account() {
+    // deployer may update the Cloud Run service (roles/run.developer) but holds actAs only on
+    // the admin account, not on worker-runtime, which the service runs as (Decision 9).
+    let out = import_of(&state_at(GCP));
+    let deployer = set_of(&out, "ServiceAccountDeployer").allow;
+    assert!(
+        !deployer.contains("write(CloudRunV2ServiceWorker)"),
+        "{out}"
+    );
+    assert!(
+        deployer.contains("delete(CloudRunV2ServiceWorker)"),
+        "{out}"
+    );
+    let mut state = state_at(GCP);
+    add_resource(
+        &mut state,
+        "google_service_account_iam_member.worker_deployer",
+        json!({"id": "w", "service_account_id": "projects/patterns-synthetic/serviceAccounts/worker-runtime@patterns-synthetic.iam.gserviceaccount.com", "role": "roles/iam.serviceAccountUser", "member": "serviceAccount:deployer@patterns-synthetic.iam.gserviceaccount.com", "condition": []}),
+    );
+    let out = import_of(&state);
+    let deployer = set_of(&out, "ServiceAccountDeployer").allow;
+    assert!(deployer.contains("write(CloudRunV2ServiceWorker)"), "{out}");
+    assert!(deployer.contains("pass(ServiceAccountWorker)"), "{out}");
 }

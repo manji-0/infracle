@@ -2,10 +2,12 @@
 //! (docs/compromise.md, S3c; docs/iam-import.md, The action table). Each row is the list of roles
 //! the page `https://docs.cloud.google.com/iam/docs/roles-permissions/<service>` gives for the
 //! permission, service agents' roles included (read 2026-12-20; the Pub/Sub rows also on
-//! 2026-12-07, unchanged). A role not in a row does not hold the permission.
+//! 2026-12-07, unchanged). `iam.serviceAccounts.create` is from the `iam` page, the folder and
+//! organization `setIamPolicy` rows from the `resourcemanager` page (P47, read 2026-12-20). A
+//! role not in a row does not hold the permission.
 
 /// `(permission, the roles that hold it)`.
-pub(super) const HOLDERS: [(&str, &[&str]); 26] = [
+pub(super) const HOLDERS: [(&str, &[&str]); 29] = [
     (
         "iam.serviceAccounts.actAs",
         &[
@@ -639,6 +641,49 @@ pub(super) const HOLDERS: [(&str, &[&str]); 26] = [
             "roles/writer",
         ],
     ),
+    (
+        "iam.serviceAccounts.create",
+        &[
+            "roles/admin",
+            "roles/assuredoss.admin",
+            "roles/assuredoss.projectAdmin",
+            "roles/clouddeploymentmanager.serviceAgent",
+            "roles/earthengine.appsPublisher",
+            "roles/editor",
+            "roles/firebase.managementServiceAgent",
+            "roles/firebasemods.serviceAgent",
+            "roles/iam.admin",
+            "roles/iam.devOps",
+            "roles/iam.editor",
+            "roles/iam.serviceAccountAdmin",
+            "roles/iam.serviceAccountCreator",
+            "roles/owner",
+            "roles/securitycenter.admin",
+            "roles/writer",
+        ],
+    ),
+    (
+        "resourcemanager.folders.setIamPolicy",
+        &[
+            "roles/admin",
+            "roles/iam.securityAdmin",
+            "roles/privilegedaccessmanager.folderServiceAgent",
+            "roles/privilegedaccessmanager.serviceAgent",
+            "roles/resourcemanager.folderAdmin",
+            "roles/resourcemanager.folderIamAdmin",
+            "roles/resourcemanager.organizationAdmin",
+        ],
+    ),
+    (
+        "resourcemanager.organizations.setIamPolicy",
+        &[
+            "roles/admin",
+            "roles/iam.securityAdmin",
+            "roles/privilegedaccessmanager.organizationServiceAgent",
+            "roles/privilegedaccessmanager.serviceAgent",
+            "roles/resourcemanager.organizationAdmin",
+        ],
+    ),
 ];
 
 /// The predefined roles that hold `permission`; none for a permission the table does not list.
@@ -664,6 +709,10 @@ mod tests {
         assert!(holders("cloudsql.instances.delete").contains(&"roles/cloudsql.admin"));
         assert!(!holders("cloudsql.instances.delete").contains(&"roles/cloudsql.editor"));
         assert!(holders("pubsub.topics.publish").contains(&"roles/pubsub.publisher"));
+        assert!(holders("iam.serviceAccounts.create").contains(&"roles/iam.serviceAccountCreator"));
+        assert!(holders("resourcemanager.folders.setIamPolicy")
+            .contains(&"roles/resourcemanager.folderIamAdmin"));
+        assert!(!holders("resourcemanager.folders.setIamPolicy").contains(&"roles/owner"));
         assert!(holders("nothing.at.all").is_empty());
     }
 }

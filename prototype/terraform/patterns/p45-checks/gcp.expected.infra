@@ -6,19 +6,31 @@
 // nothing else limits who may take it on. An outside identity writes `trusts: []`, as on AWS.
 //
 // run.sh --selfcheck appends these lines to today's import, so they must stay valid .infra.
-
-const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs), assume(ServiceAccountDeployer)], terraform: "google_service_account.app" } // D-table
 // run.developer has run.services.update and .delete and no actAs (roles page, read 2026-12-20).
-const ServiceAccountDeployer: PermissionSet = { label: "google_service_account.deployer", allow: [write(CloudRunV2ServiceWorker), delete(CloudRunV2ServiceWorker), pass(ServiceAccountAdmin)], terraform: "google_service_account.deployer" } // D-table D-targets D-pass
 // compute.instanceAdmin (beta) has compute.instances.setMetadata and .delete.
-const ServiceAccountWorker: PermissionSet = { label: "google_service_account.worker", allow: [write(InstanceApp), delete(InstanceApp)], terraform: "google_service_account.worker" } // D-table D-targets D-pass
 // cloudsql.admin has instances.export (read), instances.import and users.update (write), instances.delete.
-const ServiceAccountAdmin: PermissionSet = { label: "google_service_account.admin", allow: [read(SqlDatabaseInstanceOrders), write(SqlDatabaseInstanceOrders), delete(SqlDatabaseInstanceOrders)], terraform: "google_service_account.admin" } // D-table D-targets
 // logging.logWriter maps to nothing.
-const ServiceAccountReports: PermissionSet = { label: "google_service_account.reports", allow: [], terraform: "google_service_account.reports" } // D-table D-unmapped
 // A project grant of serviceAccountTokenCreator: every service account of the project, by name. Its
 // condition (a time of day) is not read.
-const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow: [assume(ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountReports, ServiceAccountWorker)], trusts: [] } // D-principals D-names D-targets D-conditions
+//
+// P47 (docs/grant-scope.md, Pinned outputs) rewrote these declarations from
+// ../../../permissions/p47/expected/gcp.p47.infra: the tags G1 .. G11 name its Decisions,
+// after the P45 tags each declaration keeps.
 
-override InstanceApp { runsAs: [ServiceAccountApp] }
-override CloudRunV2ServiceWorker { runsAs: [ServiceAccountWorker] }
+const GcpProjectPatternsSynthetic: Account = { label: "patterns-synthetic" } // G4
+const GcpDomainExampleCom: Account = { label: "example.com" } // G4 G7
+
+const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs), assume(ServiceAccountDeployer)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.app" } // D-table G4
+// run.developer without actAs on worker's account (Cloud Run runs as worker): no write (Decision 9);
+// the delete stays.
+const ServiceAccountDeployer: PermissionSet = { label: "google_service_account.deployer", allow: [delete(CloudRunV2ServiceWorker), pass(ServiceAccountAdmin)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.deployer" } // D-table D-targets D-pass G9 G4
+// compute.instanceAdmin without actAs on app's account (the instance runs as app): no write.
+const ServiceAccountWorker: PermissionSet = { label: "google_service_account.worker", allow: [delete(InstanceApp)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.worker" } // D-table D-targets D-pass G9 G4
+const ServiceAccountAdmin: PermissionSet = { label: "google_service_account.admin", allow: [read(SqlDatabaseInstanceOrders), write(SqlDatabaseInstanceOrders), delete(SqlDatabaseInstanceOrders)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.admin" } // D-table D-targets G4
+const ServiceAccountReports: PermissionSet = { label: "google_service_account.reports", allow: [], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.reports" } // D-table D-unmapped G4
+const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow: [assume(ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountReports, ServiceAccountWorker)], trusts: [], account: GcpDomainExampleCom } // D-principals D-names D-targets D-conditions G4 G7
+
+override InstanceApp { runsAs: [ServiceAccountApp], account: GcpProjectPatternsSynthetic }
+override CloudRunV2ServiceWorker { runsAs: [ServiceAccountWorker], account: GcpProjectPatternsSynthetic }
+override SqlDatabaseInstanceOrders { account: GcpProjectPatternsSynthetic }
+override PubsubTopicJobs { account: GcpProjectPatternsSynthetic }

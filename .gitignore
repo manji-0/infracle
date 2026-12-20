@@ -17,4 +17,5 @@ prototype/terraform/patterns/p41-checks/*.generated.infra
 # what p45-checks/run.sh imports and prints beside its probes
 prototype/terraform/patterns/p45-checks/*.generated.infra
 prototype/terraform/patterns/p45-checks/*.selfcheck.infra
+prototype/terraform/patterns/p45-checks/*.selfbase.infra
 prototype/terraform/patterns/p45-checks/*.out

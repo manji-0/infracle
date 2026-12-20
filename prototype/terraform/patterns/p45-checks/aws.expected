@@ -1,15 +1,17 @@
 ## sets
 ok: the permission sets and runsAs equal aws.expected.infra
 ## holds
-IamRoleAdmin holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IdentityAccount444455556666
-IamRoleApp holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IdentityAccount444455556666
-IamRoleBatch holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IdentityAccount444455556666
-IamRoleDeployer holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IdentityAccount444455556666
-IamRoleInsights holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IdentityAccount444455556666
+IamRoleAdmin holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
+IamRoleApp holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
+IamRoleBatch holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
+IamRoleCreated111111111111 holds: IamRoleCreated111111111111
+IamRoleDeployer holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
+IamRoleInsights holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
 IamRolePartner holds: IamRolePartner
-IamRoleReports holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IdentityAccount444455556666
-IamRoleWorker holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IdentityAccount444455556666
-IamUserCi holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IdentityAccount444455556666
+IamRoleReports holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
+IamRoleWorker holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
+IamUserCi holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
+IamUserCreated111111111111 holds: IamUserCreated111111111111
 IdentityAccount444455556666 holds: IamRolePartner, IdentityAccount444455556666
 ## verdicts
 cannot(IamRoleApp, "delete", DbInstanceOrders): unmet

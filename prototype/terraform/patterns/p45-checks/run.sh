@@ -19,7 +19,9 @@ for m in aws gcp; do
   probe=$m.probe.infra
   if [ $SELF = 1 ]; then
     probe=$m.selfcheck.infra
-    { echo "extends \"./$m.generated.infra\""; grep -v '^//' $m.expected.infra; sed 1d $m.probe.infra; } > $probe
+    # The import's own permission sets, documents and accounts give way to the expected ones.
+    grep -Ev ': (PermissionSet|Policy|Account) = ' $m.generated.infra > $m.selfbase.infra
+    { echo "extends \"./$m.selfbase.infra\""; grep -v '^//' $m.expected.infra; sed 1d $m.probe.infra; } > $probe
   fi
   {
     echo "## sets"

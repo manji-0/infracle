@@ -7,6 +7,7 @@
 
 use super::build::{camel, require, BuildError, Ids, Pass};
 use super::gcp_roles;
+use super::iam_gcp::{self, Member};
 use super::messaging::{self, Notes, Senders};
 use super::skeleton::{Field, Fulfil, Identity, Preset, Ty};
 use super::state::{Address, Attrs, Resource};
@@ -46,12 +47,13 @@ impl Permission {
     }
 }
 
-/// Where a grant applies: a topic or a subscription by its full name, or a project by its id.
+/// Where a grant applies: a topic or a subscription by its full name, or the projects a project
+/// grant names, read as the permission sets read them (Decision 15).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Scope {
     Topic(String),
     Subscription(String),
-    Project(String),
+    Projects(Vec<String>),
 }
 
 /// One member's grant of one role.
@@ -106,6 +108,13 @@ pub(super) fn google_managed(email: &str) -> bool {
 /// The name of the external part for `member`: the words before the `@` and the first label
 /// after it (`user:ops@example.com` is `PrincipalOpsExample`).
 fn principal_base(member: &str) -> String {
+    if member.starts_with("principal://") || member.starts_with("principalSet://") {
+        let base = iam_gcp::member_base(member);
+        return format!(
+            "Principal{}",
+            base.strip_prefix("Identity").unwrap_or(&base)
+        );
+    }
     let who = member.split_once(':').map_or("", |(_, who)| who);
     let (local, domain) = who.split_once('@').unwrap_or((who, ""));
     format!(
@@ -139,7 +148,7 @@ impl<'a> Iam<'a> {
             grants: ids
                 .of_types(&GRANTS)
                 .into_iter()
-                .flat_map(grants_of)
+                .flat_map(|r| grants_of(ids, r))
                 .collect(),
             custom: ids
                 .of_type("google_project_iam_custom_role")
@@ -216,13 +225,14 @@ impl<'a> Iam<'a> {
     }
 }
 
-/// The grants of one resource, one per member.
-fn grants_of(r: &Resource) -> Vec<Grant<'_>> {
+/// The grants of one resource, one per member. A project grant names its projects as the
+/// permission sets read it (Decision 15); the sets write its note.
+fn grants_of<'a>(ids: &Ids<'_>, r: &'a Resource) -> Vec<Grant<'a>> {
     let a = &r.attrs;
     let project = a.text("project");
     let scope = match r.tf_type.as_str() {
         "google_project_iam_member" | "google_project_iam_binding" => {
-            project.map(|p| Scope::Project(p.to_string()))
+            project.map(|p| Scope::Projects(iam_gcp::projects_named(ids, p).0))
         }
         t if t.starts_with("google_pubsub_topic_") => a
             .text("topic")
@@ -555,7 +565,7 @@ impl<'a> Reading<'a> {
         let (topic, project) = (Scope::Topic(key.clone()), project_of(&key).to_string());
         let holders = self.iam.holders(
             Permission::Publish,
-            |s| *s == topic || matches!(s, Scope::Project(p) if *p == project),
+            |s| *s == topic || matches!(s, Scope::Projects(ps) if ps.contains(&project)),
             &mut self.notes,
         );
         let mut senders = Senders::default();
@@ -581,16 +591,12 @@ impl<'a> Reading<'a> {
         owner: &Address,
         senders: &mut Senders<'a>,
     ) -> bool {
-        if matches!(member, "allUsers" | "allAuthenticatedUsers") {
-            return true;
-        }
-        let (kind, who) = member.split_once(':').unwrap_or((member, ""));
-        match kind {
-            "serviceAccount" => {
+        // The permission sets' reading of the member (Decision 15).
+        match iam_gcp::member(member) {
+            Member::Anyone => return true,
+            Member::ServiceAccount(who) => {
                 if let Some(parts) = self.iam.runs_as.get(who) {
                     senders.parts.extend(parts);
-                } else if google_managed(who) {
-                    // The platform: what it delivers is read on the readers' side.
                 } else if self.iam.own(who) {
                     self.unrun_publishes(member, who, topic);
                 } else {
@@ -599,12 +605,14 @@ impl<'a> Reading<'a> {
                         .insert(Identity::Principal(member.to_string()));
                 }
             }
-            "user" | "group" | "domain" => {
+            // The platform: what it delivers is read on the readers' side.
+            Member::Managed => {}
+            Member::Outside => {
                 senders
                     .outside
                     .insert(Identity::Principal(member.to_string()));
             }
-            _ => self.notes.add(
+            Member::Unread => self.notes.add(
                 owner,
                 format!("the member {member} is not read for who may publish"),
             ),

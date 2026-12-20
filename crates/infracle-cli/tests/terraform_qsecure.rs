@@ -398,8 +398,8 @@ fn a_function_a_channel_delivers_to_is_decided_though_it_attaches_to_no_network(
     };
     assert!(notifier(&out).contains(": met  sets: "));
     let cut = out.replace(
-        "fulfils: [SnsTopicOrdersReaders], runsAs: [IamRoleNotifier], terraform: \"aws_lambda_function.notifier\"",
-        "runsAs: [IamRoleNotifier], terraform: \"aws_lambda_function.notifier\"",
+        "fulfils: [SnsTopicOrdersReaders], runsAs: [IamRoleNotifier], account:",
+        "runsAs: [IamRoleNotifier], account:",
     );
     assert_ne!(cut, out);
     assert!(
@@ -431,17 +431,18 @@ fn a_channel_writes_its_senders_by_name_and_the_readers_of_its_mappings_and_subs
     let out = generated();
     // Senders by name, an account among them.
     assert!(decl_line(&out, "SqsQueuePartnerIn").contains(
-        "senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], terraform:"
+        "senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform:"
     ));
     // `sendersAll` instead of the senders.
     assert!(decl_line(&out, "SqsQueueOpen")
         .contains("in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueOpenReaders]"));
     // A queue the topic delivers to fulfils the topic's readers.
     assert!(decl_line(&out, "SqsQueueAudit").contains(
-        "deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform:"
+        "deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform:"
     ));
     // A queue no mapping reads delivers to nothing, and says so.
-    assert!(decl_line(&out, "SqsQueueOrphan").contains("deliversTo: [], terraform:"));
+    assert!(decl_line(&out, "SqsQueueOrphan")
+        .contains("deliversTo: [], account: AwsAccount111122223333, terraform:"));
     assert!(!has_decl(&out, "SqsQueueOrphanReaders"));
     // The roles of the readers carry no address.
     assert_eq!(
@@ -450,7 +451,7 @@ fn a_channel_writes_its_senders_by_name_and_the_readers_of_its_mappings_and_subs
     );
     // A function in the VPC attaches to its subnets and is guarded by its groups.
     assert!(decl_line(&out, "LambdaFunctionWorker").contains(
-        "attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], terraform:"
+        "attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], account: AwsAccount111122223333, terraform:"
     ));
     // The declarations of S3b come after the firewalls and the external sources, the accounts
     // last.
@@ -517,12 +518,13 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], terraform: "aws_sqs_queue.jobs" }"##,
-            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs)], trusts: [], terraform: "aws_iam_role.app" }"##,
+            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.app" }"##,
+            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }"##,
         ],
         added: &[
-            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], terraform: "aws_sqs_queue.jobs" }"##,
-            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs)], deny: [write(SqsQueueJobs)], trusts: [], terraform: "aws_iam_role.app" }"##,
+            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }"##,
+            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [], policies: [IamRolePolicyAppSend], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.app" }"##,
+            r##"const IamRolePolicyAppSend: Policy = { label: "aws_iam_role_policy.app_send", allow: [write(SqsQueueJobs)], deny: [write(SqsQueueJobs)], account: AwsAccount111122223333, terraform: "aws_iam_role_policy.app_send" }"##,
         ],
     },
     Rewrite {
@@ -539,10 +541,11 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs)], trusts: [], terraform: "aws_iam_role.app" }"##,
+            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.app" }"##,
         ],
         added: &[
-            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs)], deny: [write(SqsQueueResults)], trusts: [], terraform: "aws_iam_role.app" }"##,
+            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [], policies: [IamRolePolicyAppSend], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.app" }"##,
+            r##"const IamRolePolicyAppSend: Policy = { label: "aws_iam_role_policy.app_send", allow: [write(SqsQueueJobs)], deny: [write(SqsQueueResults)], account: AwsAccount111122223333, terraform: "aws_iam_role_policy.app_send" }"##,
         ],
     },
     Rewrite {
@@ -572,12 +575,12 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueueResultsReaders], terraform: "aws_sqs_queue.results" }"##,
-            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], terraform: "aws_iam_role.worker" }"##,
+            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.worker" }"##,
+            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueueResultsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.results" }"##,
         ],
         added: &[
-            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter], deliversTo: [SqsQueueResultsReaders], terraform: "aws_sqs_queue.results" }"##,
-            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], terraform: "aws_iam_role.worker" }"##,
+            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.worker" }"##,
+            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter], deliversTo: [SqsQueueResultsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.results" }"##,
         ],
     },
     Rewrite {
@@ -594,13 +597,13 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueueResultsReaders], terraform: "aws_sqs_queue.results" }"##,
-            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], terraform: "aws_iam_role.worker" }"##,
+            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.worker" }"##,
+            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueueResultsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.results" }"##,
         ],
         added: &[
-            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter], deliversTo: [SqsQueueResultsReaders], terraform: "aws_sqs_queue.results" }"##,
             r##"// note: aws_iam_role.worker: sqs:Send* on arn:aws:sqs:ap-northeast-1:111122223333:resul names nothing the import declares"##,
-            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], terraform: "aws_iam_role.worker" }"##,
+            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.worker" }"##,
+            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter], deliversTo: [SqsQueueResultsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.results" }"##,
         ],
     },
     Rewrite {
@@ -626,13 +629,13 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }"##,
-            r##"const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", allow: [write(SnsTopicOrders)], trusts: [], terraform: "aws_iam_role.batch" }"##,
+            r##"const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", allow: [write(SnsTopicOrders)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.batch" }"##,
+            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }"##,
         ],
         added: &[
-            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }"##,
             r##"// note: aws_iam_role.batch: sns:Publish on arn:aws:sns:ap-northeast-1:111122223333:Orders names nothing the import declares"##,
-            r##"const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", allow: [], trusts: [], terraform: "aws_iam_role.batch" }"##,
+            r##"const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", allow: [], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.batch" }"##,
+            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }"##,
         ],
     },
     Rewrite {
@@ -648,17 +651,15 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }"##,
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
-            r##"const SqsQueueOrphan: Component = { label: "aws_sqs_queue.orphan", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [], terraform: "aws_sqs_queue.orphan" }"##,
-            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], terraform: "aws_sqs_queue.partner_in" }"##,
-            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs)], trusts: [], terraform: "aws_iam_role.app" }"##,
+            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.app" }"##,
+            r##"const IamRoleCreated111122223333: PermissionSet = { label: "a role created in 111122223333", allow: [], trusts: [IamRoleReporter], account: AwsAccount111122223333, createdBy: [IamRoleReporter] }"##,
+            r##"const IamUserCreated111122223333: PermissionSet = { label: "a user created in 111122223333", allow: [], trusts: [], account: AwsAccount111122223333, createdBy: [IamRoleReporter] }"##,
+            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
+            r##"const SqsQueueOrphan: Component = { label: "aws_sqs_queue.orphan", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [], account: AwsAccount111122223333, terraform: "aws_sqs_queue.orphan" }"##,
+            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }"##,
         ],
         added: &[
-            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }"##,
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
-            r##"const SqsQueueOrphan: Component = { label: "aws_sqs_queue.orphan", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, InstanceReports, LambdaFunctionReporter], deliversTo: [], terraform: "aws_sqs_queue.orphan" }"##,
-            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceAppA, InstanceAppC, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], terraform: "aws_sqs_queue.partner_in" }"##,
             r##"// note: aws_iam_role.app (send-jobs): NotResource is read over the generated declarations; a hand-written one is not covered"##,
             r##"// note: aws_iam_role.app (send-jobs): iam:PassRole on aws_iam_role.ci, whose trust names no service; read as passing nothing"##,
             r##"// note: aws_iam_role.app (send-jobs): iam:UpdateAssumeRolePolicy on aws_iam_role.app is read as pass"##,
@@ -669,7 +670,13 @@ const REWRITES: &[Rewrite] = &[
             r##"// note: aws_iam_role.app (send-jobs): iam:UpdateAssumeRolePolicy on aws_iam_role.reporter is read as pass"##,
             r##"// note: aws_iam_role.app (send-jobs): iam:UpdateAssumeRolePolicy on aws_iam_role.reports is read as pass"##,
             r##"// note: aws_iam_role.app (send-jobs): iam:UpdateAssumeRolePolicy on aws_iam_role.worker is read as pass"##,
-            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [read(DbInstanceOrders, LambdaFunctionAuditor, LambdaFunctionIntake, LambdaFunctionNotifier, LambdaFunctionPartnerSync, LambdaFunctionReporter, LambdaFunctionWorker, SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn), write(DbInstanceOrders, InstanceAppA, InstanceAppC, InstanceBastion, InstanceBatch, InstanceMetrics, InstanceReports, LambdaFunctionAuditor, LambdaFunctionIntake, LambdaFunctionNotifier, LambdaFunctionPartnerSync, LambdaFunctionReporter, LambdaFunctionWorker, SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn), delete(DbInstanceOrders, InstanceAppA, InstanceAppC, InstanceBastion, InstanceBatch, InstanceMetrics, InstanceReports, LambdaFunctionAuditor, LambdaFunctionIntake, LambdaFunctionNotifier, LambdaFunctionPartnerSync, LambdaFunctionReporter, LambdaFunctionWorker, SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn), assume(IamRoleApp, IamRoleBatch, IamRoleCi, IamRoleConsumer, IamRoleNotifier, IamRoleReporter, IamRoleReports, IamRoleWorker), pass(IamRoleApp, IamRoleBatch, IamRoleCi, IamRoleConsumer, IamRoleNotifier, IamRoleReporter, IamRoleReports, IamRoleWorker), grant(IamRoleApp, IamRoleBatch, IamRoleCi, IamRoleConsumer, IamRoleNotifier, IamRoleReporter, IamRoleReports, IamRoleWorker)], trusts: [], terraform: "aws_iam_role.app" }"##,
+            r##"const IamRoleCreated111122223333: PermissionSet = { label: "a role created in 111122223333", allow: [], trusts: [IamRoleApp, IamRoleReporter], account: AwsAccount111122223333, createdBy: [IamRoleApp, IamRoleReporter] }"##,
+            r##"const IamUserCreated111122223333: PermissionSet = { label: "a user created in 111122223333", allow: [], trusts: [], account: AwsAccount111122223333, createdBy: [IamRoleApp, IamRoleReporter] }"##,
+            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
+            r##"const SqsQueueOrphan: Component = { label: "aws_sqs_queue.orphan", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, InstanceReports, LambdaFunctionReporter], deliversTo: [], account: AwsAccount111122223333, terraform: "aws_sqs_queue.orphan" }"##,
+            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceAppA, InstanceAppC, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }"##,
+            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [read(DbInstanceOrders, LambdaFunctionAuditor, LambdaFunctionIntake, LambdaFunctionNotifier, LambdaFunctionPartnerSync, LambdaFunctionReporter, LambdaFunctionWorker, SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn), write(DbInstanceOrders, InstanceAppA, InstanceAppC, InstanceBastion, InstanceBatch, InstanceMetrics, InstanceReports, LambdaFunctionAuditor, LambdaFunctionIntake, LambdaFunctionNotifier, LambdaFunctionPartnerSync, LambdaFunctionReporter, LambdaFunctionWorker, SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn), delete(DbInstanceOrders, InstanceAppA, InstanceAppC, InstanceBastion, InstanceBatch, InstanceMetrics, InstanceReports, LambdaFunctionAuditor, LambdaFunctionIntake, LambdaFunctionNotifier, LambdaFunctionPartnerSync, LambdaFunctionReporter, LambdaFunctionWorker, SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn), assume(IamRoleApp, IamRoleBatch, IamRoleCi, IamRoleConsumer, IamRoleCreated111122223333, IamRoleNotifier, IamRoleReporter, IamRoleReports, IamRoleWorker), pass(IamRoleApp, IamRoleBatch, IamRoleCi, IamRoleConsumer, IamRoleCreated111122223333, IamRoleNotifier, IamRoleReporter, IamRoleReports, IamRoleWorker, IamUserCreated111122223333), grant(IamRoleApp, IamRoleBatch, IamRoleCi, IamRoleConsumer, IamRoleCreated111122223333, IamRoleNotifier, IamRoleReporter, IamRoleReports, IamRoleWorker, IamUserCreated111122223333), revoke(IamRolePolicyReportsSqs)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.app" }"##,
         ],
     },
     Rewrite {
@@ -734,11 +741,13 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
+            r##"const IdentityAnyone: PermissionSet = { label: "*", allow: [write(SqsQueueOpen)], trusts: [], anyone: true }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
         ],
         added: &[
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
             r##"// note: aws_sqs_queue.audit: the condition on aws:sourceip is not read; read as letting anyone send"##,
+            r##"const IdentityAnyone: PermissionSet = { label: "*", allow: [write(SqsQueueAudit, SqsQueueOpen)], trusts: [], anyone: true }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
         ],
     },
     Rewrite {
@@ -754,11 +763,13 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
+            r##"const IdentityAnyone: PermissionSet = { label: "*", allow: [write(SqsQueueOpen)], trusts: [], anyone: true }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
         ],
         added: &[
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
             r##"// note: aws_sqs_queue.audit: the condition on aws:sourcearn, aws:sourceip is not read; read as letting anyone send"##,
+            r##"const IdentityAnyone: PermissionSet = { label: "*", allow: [write(SqsQueueAudit, SqsQueueOpen)], trusts: [], anyone: true }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
         ],
     },
     Rewrite {
@@ -789,10 +800,12 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
+            r##"const IdentityAnyone: PermissionSet = { label: "*", allow: [write(SqsQueueOpen)], trusts: [], anyone: true }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
         ],
         added: &[
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
+            r##"const IdentityAnyone: PermissionSet = { label: "*", allow: [write(SqsQueueAudit, SqsQueueOpen)], trusts: [], anyone: true }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
         ],
     },
     Rewrite {
@@ -808,10 +821,12 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
+            r##"const IdentityAnyone: PermissionSet = { label: "*", allow: [write(SqsQueueOpen)], trusts: [], anyone: true }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
         ],
         added: &[
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
+            r##"const IdentityAnyone: PermissionSet = { label: "*", allow: [write(SqsQueueAudit, SqsQueueOpen)], trusts: [], anyone: true }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
         ],
     },
     Rewrite {
@@ -823,7 +838,9 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[],
-        added: &[],
+        added: &[
+            r##"// note: aws_sqs_queue.audit: a Deny of the resource policy is not read for permission sets"##,
+        ],
     },
     Rewrite {
         name: "star for another action",
@@ -833,8 +850,12 @@ const REWRITES: &[Rewrite] = &[
                 with(allow("sqs:ReceiveMessage", AUDIT), "Principal", json!("*")),
             )
         },
-        removed: &[],
-        added: &[],
+        removed: &[
+            r##"const IdentityAnyone: PermissionSet = { label: "*", allow: [write(SqsQueueOpen)], trusts: [], anyone: true }"##,
+        ],
+        added: &[
+            r##"const IdentityAnyone: PermissionSet = { label: "*", allow: [read(SqsQueueAudit), write(SqsQueueOpen)], trusts: [], anyone: true }"##,
+        ],
     },
     Rewrite {
         name: "a service",
@@ -855,14 +876,18 @@ const REWRITES: &[Rewrite] = &[
         name: "another account by role",
         edit: |s| partner_policy(s, json!({"AWS": "arn:aws:iam::999988887777:role/ci"})),
         removed: &[
-            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], terraform: "aws_sqs_queue.partner_in" }"##,
-            r##"const Account444455556666: Component = { label: "arn:aws:iam::444455556666:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }"##,
             r##"// note: Account444455556666: another account may send to aws_sqs_queue.partner_in; read as a part an attacker may take over"##,
+            r##"const Account444455556666: Component = { label: "arn:aws:iam::444455556666:root", type: "external", scope: "external", attaches: [Internet], compromisable: true, runsAs: [IdentityAccount444455556666], account: AwsAccount444455556666 }"##,
+            r##"const AwsAccount444455556666: Account = { label: "444455556666" }"##,
+            r##"const IdentityAccount444455556666: PermissionSet = { label: "arn:aws:iam::444455556666:root", allow: [write(SqsQueuePartnerIn)], trusts: [], account: AwsAccount444455556666 }"##,
+            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }"##,
         ],
         added: &[
-            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account999988887777, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], terraform: "aws_sqs_queue.partner_in" }"##,
-            r##"const Account999988887777: Component = { label: "arn:aws:iam::999988887777:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }"##,
             r##"// note: Account999988887777: another account may send to aws_sqs_queue.partner_in; read as a part an attacker may take over"##,
+            r##"const Account999988887777: Component = { label: "arn:aws:iam::999988887777:root", type: "external", scope: "external", attaches: [Internet], compromisable: true, runsAs: [IdentityAccount999988887777], account: AwsAccount999988887777 }"##,
+            r##"const AwsAccount999988887777: Account = { label: "999988887777" }"##,
+            r##"const IdentityAccount999988887777: PermissionSet = { label: "arn:aws:iam::999988887777:root", allow: [write(SqsQueuePartnerIn)], trusts: [], account: AwsAccount999988887777 }"##,
+            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account999988887777, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }"##,
         ],
     },
     Rewrite {
@@ -874,24 +899,28 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], terraform: "aws_sqs_queue.partner_in" }"##,
+            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }"##,
         ],
         added: &[
-            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, Account999988887777, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], terraform: "aws_sqs_queue.partner_in" }"##,
-            r##"const Account999988887777: Component = { label: "arn:aws:iam::999988887777:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }"##,
             r##"// note: Account999988887777: another account may send to aws_sqs_queue.partner_in; read as a part an attacker may take over"##,
+            r##"const Account999988887777: Component = { label: "arn:aws:iam::999988887777:root", type: "external", scope: "external", attaches: [Internet], compromisable: true, runsAs: [IdentityAccount999988887777], account: AwsAccount999988887777 }"##,
+            r##"const AwsAccount999988887777: Account = { label: "999988887777" }"##,
+            r##"const IdentityAccount999988887777: PermissionSet = { label: "arn:aws:iam::999988887777:root", allow: [write(SqsQueuePartnerIn)], trusts: [], account: AwsAccount999988887777 }"##,
+            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, Account999988887777, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }"##,
         ],
     },
     Rewrite {
         name: "the same account root",
         edit: |s| partner_policy(s, json!({"AWS": "arn:aws:iam::111122223333:root"})),
         removed: &[
-            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], terraform: "aws_sqs_queue.partner_in" }"##,
-            r##"const Account444455556666: Component = { label: "arn:aws:iam::444455556666:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }"##,
             r##"// note: Account444455556666: another account may send to aws_sqs_queue.partner_in; read as a part an attacker may take over"##,
+            r##"const Account444455556666: Component = { label: "arn:aws:iam::444455556666:root", type: "external", scope: "external", attaches: [Internet], compromisable: true, runsAs: [IdentityAccount444455556666], account: AwsAccount444455556666 }"##,
+            r##"const AwsAccount444455556666: Account = { label: "444455556666" }"##,
+            r##"const IdentityAccount444455556666: PermissionSet = { label: "arn:aws:iam::444455556666:root", allow: [write(SqsQueuePartnerIn)], trusts: [], account: AwsAccount444455556666 }"##,
+            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }"##,
         ],
         added: &[
-            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], terraform: "aws_sqs_queue.partner_in" }"##,
+            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }"##,
         ],
     },
     Rewrite {
@@ -910,12 +939,12 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], terraform: "aws_sqs_queue.jobs" }"##,
-            r##"const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", allow: [write(SnsTopicOrders)], trusts: [], terraform: "aws_iam_role.batch" }"##,
+            r##"const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", allow: [write(SnsTopicOrders)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.batch" }"##,
+            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }"##,
         ],
         added: &[
-            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, InstanceBatch, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], terraform: "aws_sqs_queue.jobs" }"##,
-            r##"const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", allow: [write(SnsTopicOrders, SqsQueueJobs)], trusts: [], terraform: "aws_iam_role.batch" }"##,
+            r##"const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", allow: [write(SnsTopicOrders, SqsQueueJobs)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.batch" }"##,
+            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, InstanceBatch, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }"##,
         ],
     },
     Rewrite {
@@ -951,12 +980,12 @@ const REWRITES: &[Rewrite] = &[
             );
         },
         removed: &[
-            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }"##,
-            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs)], trusts: [], terraform: "aws_iam_role.app" }"##,
+            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.app" }"##,
+            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }"##,
         ],
         added: &[
-            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }"##,
-            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SnsTopicOrders, SqsQueueJobs)], trusts: [], terraform: "aws_iam_role.app" }"##,
+            r##"const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SnsTopicOrders, SqsQueueJobs)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.app" }"##,
+            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }"##,
         ],
     },
     Rewrite {
@@ -974,22 +1003,26 @@ const REWRITES: &[Rewrite] = &[
             );
         },
         removed: &[
-            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }"##,
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
-            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], terraform: "aws_sqs_queue.jobs" }"##,
-            r##"const SqsQueueOrphan: Component = { label: "aws_sqs_queue.orphan", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [], terraform: "aws_sqs_queue.orphan" }"##,
-            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], terraform: "aws_sqs_queue.partner_in" }"##,
-            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], terraform: "aws_iam_role.worker" }"##,
+            r##"const IamRoleCreated111122223333: PermissionSet = { label: "a role created in 111122223333", allow: [], trusts: [IamRoleReporter], account: AwsAccount111122223333, createdBy: [IamRoleReporter] }"##,
+            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.worker" }"##,
+            r##"const IamUserCreated111122223333: PermissionSet = { label: "a user created in 111122223333", allow: [], trusts: [], account: AwsAccount111122223333, createdBy: [IamRoleReporter] }"##,
+            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
+            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }"##,
+            r##"const SqsQueueOrphan: Component = { label: "aws_sqs_queue.orphan", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [], account: AwsAccount111122223333, terraform: "aws_sqs_queue.orphan" }"##,
+            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }"##,
         ],
         added: &[
-            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }"##,
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
-            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueueJobsReaders], terraform: "aws_sqs_queue.jobs" }"##,
-            r##"const SqsQueueOrphan: Component = { label: "aws_sqs_queue.orphan", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [], terraform: "aws_sqs_queue.orphan" }"##,
-            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueuePartnerInReaders], terraform: "aws_sqs_queue.partner_in" }"##,
             r##"// note: aws_iam_role.worker: the content of arn:aws:iam::aws:policy/AWSLambdaSQSQueueExecutionRole2 is not in the state; read as allowing every send"##,
             r##"// note: aws_iam_role.worker: the content of arn:aws:iam::aws:policy/AWSLambdaSQSQueueExecutionRole2 is not in the state or in the table of managed policies; read as any("*")"##,
-            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [any("*")], trusts: [], terraform: "aws_iam_role.worker" }"##,
+            r##"const IamRoleCreated111122223333: PermissionSet = { label: "a role created in 111122223333", allow: [], trusts: [IamRoleReporter, IamRoleWorker], account: AwsAccount111122223333, createdBy: [IamRoleReporter, IamRoleWorker] }"##,
+            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [assume(IamRoleCreated111122223333), pass(IamRoleCreated111122223333, IamUserCreated111122223333), grant(IamRoleCreated111122223333, IamUserCreated111122223333), any("*")], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.worker" }"##,
+            r##"const IamUserCreated111122223333: PermissionSet = { label: "a user created in 111122223333", allow: [], trusts: [], account: AwsAccount111122223333, createdBy: [IamRoleReporter, IamRoleWorker] }"##,
+            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
+            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }"##,
+            r##"const SqsQueueOrphan: Component = { label: "aws_sqs_queue.orphan", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [], account: AwsAccount111122223333, terraform: "aws_sqs_queue.orphan" }"##,
+            r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }"##,
         ],
     },
     Rewrite {
@@ -1001,13 +1034,13 @@ const REWRITES: &[Rewrite] = &[
                 .push(json!("arn:aws:iam::aws:policy/AmazonSNSFullAccess"))
         },
         removed: &[
-            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }"##,
-            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], terraform: "aws_iam_role.worker" }"##,
+            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.worker" }"##,
+            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }"##,
         ],
         added: &[
             r##"// note: aws_iam_role.worker: the actions of sms-voice have no row in the action table; read as giving nothing"##,
-            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }"##,
-            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SnsTopicOrders, SqsQueueResults), delete(SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], terraform: "aws_iam_role.worker" }"##,
+            r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SnsTopicOrders, SqsQueueResults), delete(SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.worker" }"##,
+            r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }"##,
         ],
     },
     Rewrite {
@@ -1063,8 +1096,14 @@ const REWRITES: &[Rewrite] = &[
                 remove_resource(s, &format!("aws_iam_role_policy.{p}"));
             }
         },
-        removed: &[],
-        added: &[],
+        removed: &[
+            r##"const IamRolePolicyReportsSqs: Policy = { label: "aws_iam_role_policy.reports_sqs", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], deny: [write(SqsQueueJobs)], account: AwsAccount111122223333, terraform: "aws_iam_role_policy.reports_sqs" }"##,
+            r##"const IamRoleReports: PermissionSet = { label: "aws_iam_role.reports", allow: [], policies: [IamRolePolicyReportsSqs], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.reports" }"##,
+        ],
+        added: &[
+            r##"const IamRoleReports: PermissionSet = { label: "aws_iam_role.reports", allow: [], policies: [IamRoleReportsPolicySqs], trusts: [], account: AwsAccount111122223333, terraform: "aws_iam_role.reports" }"##,
+            r##"const IamRoleReportsPolicySqs: Policy = { label: "aws_iam_role.reports (sqs) on aws_iam_role.reports", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], deny: [write(SqsQueueJobs)], account: AwsAccount111122223333 }"##,
+        ],
     },
     Rewrite {
         name: "the policy of the queue blanked in the queue",
@@ -1095,29 +1134,29 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], terraform: "aws_sqs_queue.jobs" }"##,
             r##"const SqsQueueJobsReaders: Role = { label: "aws_sqs_queue.jobs (readers)", needs: 1 }"##,
-            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], terraform: "aws_lambda_function.worker" }"##,
+            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], account: AwsAccount111122223333, terraform: "aws_lambda_function.worker" }"##,
+            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }"##,
         ],
         added: &[
-            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [], terraform: "aws_sqs_queue.jobs" }"##,
-            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], runsAs: [IamRoleWorker], terraform: "aws_lambda_function.worker" }"##,
             r##"// note: aws_lambda_event_source_mapping.worker_jobs: the mapping is disabled; aws_lambda_function.worker is not read as a reader of aws_sqs_queue.jobs"##,
             r##"// note: aws_sqs_queue.jobs: no event source mapping reads the queue; a reader that polls it is not in the state"##,
+            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], runsAs: [IamRoleWorker], account: AwsAccount111122223333, terraform: "aws_lambda_function.worker" }"##,
+            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }"##,
         ],
     },
     Rewrite {
         name: "every mapping of a queue disabled and removed",
         edit: |s| remove_resource(s, "aws_lambda_event_source_mapping.reporter_results"),
         removed: &[
-            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueueResultsReaders], terraform: "aws_sqs_queue.results" }"##,
             r##"const SqsQueueResultsReaders: Role = { label: "aws_sqs_queue.results (readers)", needs: 1 }"##,
-            r##"const LambdaFunctionReporter: Lambda = { label: "aws_lambda_function.reporter", in: ApNortheast1, fulfils: [SqsQueueResultsReaders], runsAs: [IamRoleReporter], terraform: "aws_lambda_function.reporter" }"##,
+            r##"const LambdaFunctionReporter: Lambda = { label: "aws_lambda_function.reporter", in: ApNortheast1, fulfils: [SqsQueueResultsReaders], runsAs: [IamRoleReporter], account: AwsAccount111122223333, terraform: "aws_lambda_function.reporter" }"##,
+            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SqsQueueResultsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.results" }"##,
         ],
         added: &[
-            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [], terraform: "aws_sqs_queue.results" }"##,
-            r##"const LambdaFunctionReporter: Lambda = { label: "aws_lambda_function.reporter", in: ApNortheast1, runsAs: [IamRoleReporter], terraform: "aws_lambda_function.reporter" }"##,
             r##"// note: aws_sqs_queue.results: no event source mapping reads the queue; a reader that polls it is not in the state"##,
+            r##"const LambdaFunctionReporter: Lambda = { label: "aws_lambda_function.reporter", in: ApNortheast1, runsAs: [IamRoleReporter], account: AwsAccount111122223333, terraform: "aws_lambda_function.reporter" }"##,
+            r##"const SqsQueueResults: Component = { label: "aws_sqs_queue.results", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionNotifier, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [], account: AwsAccount111122223333, terraform: "aws_sqs_queue.results" }"##,
         ],
     },
     Rewrite {
@@ -1127,11 +1166,11 @@ const REWRITES: &[Rewrite] = &[
                 json!(["subnet-private-a", "subnet-gone"])
         },
         removed: &[
-            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], terraform: "aws_lambda_function.worker" }"##,
+            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], account: AwsAccount111122223333, terraform: "aws_lambda_function.worker" }"##,
         ],
         added: &[
-            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], terraform: "aws_lambda_function.worker" }"##,
             r##"// note: aws_lambda_function.worker: vpc_config.subnet_ids subnet-gone is not in the state"##,
+            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], account: AwsAccount111122223333, terraform: "aws_lambda_function.worker" }"##,
         ],
     },
     Rewrite {
@@ -1141,21 +1180,21 @@ const REWRITES: &[Rewrite] = &[
                 json!(["sg-worker", "sg-gone"])
         },
         removed: &[
-            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], terraform: "aws_lambda_function.worker" }"##,
+            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], account: AwsAccount111122223333, terraform: "aws_lambda_function.worker" }"##,
         ],
         added: &[
-            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], terraform: "aws_lambda_function.worker" }"##,
             r##"// note: aws_lambda_function.worker: security group sg-gone is no security group of the state, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect"##,
+            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], account: AwsAccount111122223333, terraform: "aws_lambda_function.worker" }"##,
         ],
     },
     Rewrite {
         name: "a function with no vpc_config",
         edit: |s| set(s, "aws_lambda_function.worker", "vpc_config", json!([])),
         removed: &[
-            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], terraform: "aws_lambda_function.worker" }"##,
+            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], account: AwsAccount111122223333, terraform: "aws_lambda_function.worker" }"##,
         ],
         added: &[
-            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], terraform: "aws_lambda_function.worker" }"##,
+            r##"const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], account: AwsAccount111122223333, terraform: "aws_lambda_function.worker" }"##,
         ],
     },
     Rewrite {
@@ -1169,11 +1208,11 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.audit" }"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
         ],
         added: &[
-            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], terraform: "aws_sqs_queue.audit" }"##,
             r##"// note: aws_sns_topic_subscription.orders_audit: delivers to sqs arn:aws:sqs:ap-northeast-1:111122223333:gone, outside the state"##,
+            r##"const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }"##,
         ],
     },
     Rewrite {
@@ -1184,11 +1223,11 @@ const REWRITES: &[Rewrite] = &[
             sub["endpoint"] = json!(JOBS);
         },
         removed: &[
-            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], terraform: "aws_sqs_queue.jobs" }"##,
             r##"// note: aws_sns_topic_subscription.orders_partner: delivers to https https://hooks.partner.example/orders, outside the state"##,
+            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }"##,
         ],
         added: &[
-            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], fulfils: [SnsTopicOrdersReaders], terraform: "aws_sqs_queue.jobs" }"##,
+            r##"const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }"##,
         ],
     },
 ];
@@ -1228,13 +1267,37 @@ fn both_sources_of_a_policy_give_the_same_output_when_one_is_blanked() {
         "the managed policies blanked in the role",
         "the attachments removed",
         "the inline policies blanked in the roles",
-        "the role policies removed",
         "the policy of the queue blanked in the queue",
         "the policy of the queue blanked in the policy resource",
     ] {
         let r = REWRITES.iter().find(|r| r.name == name).unwrap();
         assert!(r.removed.is_empty() && r.added.is_empty(), "{name}");
     }
+    // Without its `aws_iam_role_policy`, the deny-holding inline policy of `reports` is the role's
+    // block of the same name: the same statements, a Policy named from the role and with no
+    // address (P47).
+    let r = REWRITES
+        .iter()
+        .find(|r| r.name == "the role policies removed")
+        .unwrap();
+    let named =
+        |l: &&str| l.contains("IamRolePolicyReportsSqs") || l.contains("IamRoleReportsPolicySqs");
+    assert!(r.removed.iter().all(named) && r.added.iter().all(named));
+    let body = |lines: &[&str]| -> Vec<String> {
+        let mut v: Vec<String> = lines
+            .iter()
+            .filter(|l| l.contains(": Policy = {"))
+            .map(|l| {
+                l.split(", allow: ")
+                    .nth(1)
+                    .unwrap()
+                    .replace(", terraform: \"aws_iam_role_policy.reports_sqs\"", "")
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(body(r.removed), body(r.added));
 }
 
 #[test]
@@ -1272,7 +1335,17 @@ fn a_queue_anyone_may_send_to_declares_no_account_for_another_account_it_names()
         decl_line(&out, "SqsQueuePartnerIn").contains("sendersAll: true, "),
         "{out}"
     );
-    assert!(!out.contains("444455556666"), "{out}");
+    // No external part for it; the permission side still reads what that account may do (P47,
+    // O8), beside what anyone may.
+    assert!(
+        !out.contains("const Account444455556666: Component"),
+        "{out}"
+    );
+    assert!(
+        decl_line(&out, "IdentityAccount444455556666")
+            .contains("allow: [write(SqsQueuePartnerIn)]"),
+        "{out}"
+    );
 }
 
 #[test]

@@ -255,6 +255,11 @@ fn field(field: &Field, names: &Names) -> Option<String> {
         Field::Deny(statements) => format!("deny: [{}]", statements_text(statements, names)),
         Field::Trusts(sets) => format!("trusts: [{}]", identities_text(sets, names)),
         Field::RunsAs(sets) => format!("runsAs: [{}]", identities_text(sets, names)),
+        Field::Policies(docs) => format!("policies: [{}]", identities_text(docs, names)),
+        Field::Account(a) => format!("account: {}", names.of_identity(a.clone())),
+        Field::Within(a) => format!("partOf: {}", names.of_identity(a.clone())),
+        Field::Anyone => "anyone: true".to_string(),
+        Field::CreatedBy(sets) => format!("createdBy: [{}]", identities_text(sets, names)),
         Field::Members(_) | Field::Origins(_) | Field::Slots(_) => return None,
     };
     Some(text)

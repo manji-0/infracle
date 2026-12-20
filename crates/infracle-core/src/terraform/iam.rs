@@ -330,6 +330,26 @@ impl Match {
             }
     }
 
+    /// Some value of the template is covered by `self` and by `other` (`None`: every value), as
+    /// one value: the two statements meet on it.
+    pub(super) fn meets(
+        &self,
+        other: Option<&Match>,
+        t: &Template<'_>,
+        case_sensitive: bool,
+    ) -> bool {
+        let mine = self.patterns().len();
+        let mut all: Vec<String> = self.patterns().to_vec();
+        all.extend(other.map(|o| o.patterns().to_vec()).unwrap_or_default());
+        let hit = |m: &Match, v: &[bool]| match m {
+            Match::Is(_) => v.iter().any(|x| *x),
+            Match::Not(_) => v.iter().all(|x| !*x),
+        };
+        profiles(&all, t.0, case_sensitive)
+            .iter()
+            .any(|v| hit(self, &v[..mine]) && other.is_none_or(|o| hit(o, &v[mine..])))
+    }
+
     fn patterns(&self) -> &[String] {
         match self {
             Match::Is(p) | Match::Not(p) => p,

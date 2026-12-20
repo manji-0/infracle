@@ -1,0 +1,158 @@
+//! The P47 rules of the permission checks (docs/grant-scope.md), through the library: each test
+//! loads a model, asks its `cannot` checks, and then changes the one thing its rule reads to show
+//! the verdict moves with it (a mutation the rule must catch).
+
+use infracle_core::permissions::analyse;
+use infracle_core::{load, Severity};
+
+const BASE: &str = r#"const Tokyo: Region = { label: "tokyo" }
+const Org: Account = { label: "org" }
+const Prod: Account = { label: "prod", partOf: Org }
+const Dev: Account = { label: "dev", partOf: Org }
+const Db: Component = { label: "db", in: Tokyo, account: Prod }
+const Box: Component = { label: "box", in: Tokyo, account: Dev }
+"#;
+
+/// The verdicts of the model's `cannot` checks, in order: `true` when met.
+fn verdicts(body: &str, checks: &[&str]) -> Vec<bool> {
+    let text = format!("{BASE}{body}\n{}\n", checks.join("\n"));
+    let (model, diags) = load(vec![("m.infra".to_string(), text.clone())]);
+    let errors: Vec<_> = diags
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}\n{text}");
+    analyse(&model, false, false)
+        .checks
+        .iter()
+        .map(|c| c.met)
+        .collect()
+}
+
+fn met(body: &str, check: &str) -> bool {
+    verdicts(body, &[check])[0]
+}
+
+#[test]
+fn a_grant_adds_and_only_a_revoke_lifts_a_deny() {
+    let body = r#"const Me: PermissionSet = { label: "me", allow: [grant(Me), delete(Db)], deny: [delete(Db), revoke(Me)], account: Prod }"#;
+    // P44 Decision 4 read a grant as lifting the deny; P47 Decision 1 does not.
+    assert!(met(body, r#"cannot(Me, "delete", Db)"#));
+    // What a grant adds is `any("*")`, a revoke of the set's own deny among it.
+    let unguarded = body.replace("deny: [delete(Db), revoke(Me)]", "deny: [delete(Db)]");
+    assert!(!met(&unguarded, r#"cannot(Me, "delete", Db)"#));
+    let revokes = unguarded.replace("allow: [grant(Me),", "allow: [revoke(Me),");
+    assert!(!met(&revokes, r#"cannot(Me, "delete", Db)"#));
+}
+
+#[test]
+fn a_revoked_policy_takes_its_allows_with_it() {
+    let body = r#"const Doc: Policy = { label: "doc", allow: [delete(Db), revoke(Doc)], deny: [delete(Db)] }
+const Me: PermissionSet = { label: "me", policies: [Doc], account: Prod }"#;
+    // Decision 2 (c): the document's allow goes with its deny.
+    assert!(met(body, r#"cannot(Me, "delete", Db)"#));
+    // The allow kept in the set itself survives the revoke.
+    let kept = body.replace(
+        r#"policies: [Doc], account"#,
+        r#"allow: [delete(Db)], policies: [Doc], account"#,
+    );
+    assert!(!met(&kept, r#"cannot(Me, "delete", Db)"#));
+}
+
+#[test]
+fn a_guardrail_binds_what_it_bounds_until_it_is_revoked() {
+    let body = r#"const Me: PermissionSet = { label: "me", allow: [delete(Db)], account: Prod }
+const Scp: Guardrail = { label: "scp", deny: [delete(Db)], bounds: [Org] }"#;
+    assert!(met(body, r#"cannot(Me, "delete", Db)"#));
+    let unbound = body.replace("bounds: [Org]", "bounds: [Dev]");
+    assert!(!met(&unbound, r#"cannot(Me, "delete", Db)"#));
+    let revoked = body.replace("allow: [delete(Db)]", "allow: [delete(Db), revoke(Scp)]");
+    assert!(!met(&revoked, r#"cannot(Me, "delete", Db)"#));
+}
+
+#[test]
+fn a_pattern_stops_at_its_account_and_a_name_does_not() {
+    let body = r#"const Me: PermissionSet = { label: "me", allow: [delete("*")], account: Prod }"#;
+    assert!(met(body, r#"cannot(Me, "delete", Box)"#));
+    assert!(!met(body, r#"cannot(Me, "delete", Db)"#));
+    let named = body.replace(r#"delete("*")"#, "delete(Box)");
+    assert!(!met(&named, r#"cannot(Me, "delete", Box)"#));
+}
+
+#[test]
+fn grant_on_an_account_covers_what_lies_below_it() {
+    let body = r#"const Me: PermissionSet = { label: "me", allow: [grant(Dev)], account: Prod }"#;
+    assert!(!met(body, r#"cannot(Me, "delete", Box)"#));
+    assert!(met(body, r#"cannot(Me, "delete", Db)"#));
+    let org = body.replace("grant(Dev)", "grant(Org)");
+    assert!(!met(&org, r#"cannot(Me, "delete", Db)"#));
+}
+
+#[test]
+fn a_same_account_trust_is_enough_and_a_cross_account_one_needs_the_allow() {
+    let body = r#"const Me: PermissionSet = { label: "me", allow: [], account: Prod }
+const Ops: PermissionSet = { label: "ops", allow: [delete(Db)], trusts: [Me], account: Prod }"#;
+    assert!(!met(body, r#"cannot(Me, "delete", Db)"#));
+    let across = body.replace(
+        r#"trusts: [Me], account: Prod"#,
+        r#"trusts: [Me], account: Dev"#,
+    );
+    assert!(met(&across, r#"cannot(Me, "delete", Db)"#));
+    let allowed = across.replace(
+        r#"allow: [], account: Prod"#,
+        r#"allow: [assume(Ops)], account: Prod"#,
+    );
+    assert!(!met(&allowed, r#"cannot(Me, "delete", Db)"#));
+}
+
+#[test]
+fn every_attacker_holds_an_anyone_set() {
+    let body = r#"const Me: PermissionSet = { label: "me", allow: [], account: Prod }
+const Anyone: PermissionSet = { label: "*", allow: [delete(Db)], anyone: true }"#;
+    assert!(!met(body, r#"cannot(Me, "delete", Db)"#));
+    let plain = body.replace(", anyone: true", "");
+    assert!(met(&plain, r#"cannot(Me, "delete", Db)"#));
+}
+
+#[test]
+fn a_created_set_escapes_its_creators_deny() {
+    let body = r#"const Me: PermissionSet = { label: "me", allow: [grant(Made)], deny: [delete(Db), revoke("*")], account: Prod }
+const Made: PermissionSet = { label: "made", createdBy: [Me], trusts: [Me], account: Prod }"#;
+    assert!(!met(body, r#"cannot(Me, "delete", Db)"#));
+    // Without the created set, the creator's own deny binds it.
+    let alone = r#"const Me: PermissionSet = { label: "me", allow: [grant(Me)], deny: [delete(Db), revoke("*")], account: Prod }"#;
+    assert!(met(alone, r#"cannot(Me, "delete", Db)"#));
+}
+
+#[test]
+fn hold_by_pattern_leaves_out_the_sets_held_from_the_start() {
+    let body = r#"const Me: PermissionSet = { label: "me", allow: [], account: Prod }
+const Anyone: PermissionSet = { label: "*", allow: [], anyone: true }
+const Other: PermissionSet = { label: "other", allow: [], account: Prod }"#;
+    assert!(met(body, r#"cannot(Me, "hold", "*")"#));
+    let reach = body.replace(
+        r#"label: "me", allow: []"#,
+        r#"label: "me", allow: [assume(Other)]"#,
+    );
+    assert!(!met(&reach, r#"cannot(Me, "hold", "*")"#));
+}
+
+#[test]
+fn a_policy_in_another_account_than_its_set_is_an_error() {
+    let text = format!(
+        "{BASE}{}\n",
+        r#"const Doc: Policy = { label: "doc", allow: [], account: Dev }
+const Me: PermissionSet = { label: "me", policies: [Doc], account: Prod }"#
+    );
+    let (_, diags) = load(vec![("m.infra".to_string(), text.clone())]);
+    assert!(
+        diags.iter().any(|d| d.code.to_string() == "PolicyAccount"),
+        "{diags:?}"
+    );
+    let same = text.replace(r#"allow: [], account: Dev"#, r#"allow: []"#);
+    let (_, diags) = load(vec![("m.infra".to_string(), same)]);
+    assert!(
+        !diags.iter().any(|d| d.code.to_string() == "PolicyAccount"),
+        "{diags:?}"
+    );
+}

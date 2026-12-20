@@ -285,6 +285,20 @@ const Scp: Guardrail = { label: "scp", deny: [delete(Db)], bounds: [Org] }"#;
             ])
         )
     );
+    // `creates` comes before the first step that names the created set, here a grant that sorts
+    // before the pass that holds it (docs/grant-scope.md, Output).
+    let user = created
+        .replace("allow: [grant(Made)]", "allow: [grant(Made), pass(Made)]")
+        .replace("trusts: [Creator]", "trusts: []");
+    assert_eq!(
+        check(&user, r#"cannot(Creator, "delete", Box)"#).1,
+        lines(&[
+            "Creator creates Made",
+            "Creator grants Made",
+            "Creator passes Made",
+            "Made deletes Box"
+        ])
+    );
     // The account's guardrail binds it.
     assert_eq!(verdict(created, r#"cannot(Creator, "delete", Db)"#), "met");
     // A pattern does not reach a created set.

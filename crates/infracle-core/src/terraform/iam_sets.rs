@@ -1,15 +1,18 @@
-//! The permission sets of a state (docs/iam-import.md, P45): AWS IAM roles and users
-//! ([`iam_aws`](super::iam_aws)), Google Cloud service accounts ([`iam_gcp`](super::iam_gcp)),
-//! and the principals outside the state their trusts and grants name, with the `runsAs` of the
-//! components that run as them. It runs last, once every other declaration is made, because a
-//! statement names them. The sets are written after every other declaration: roles and users in
-//! state order, service accounts in state order, then the identities in name order.
+//! The permission sets of a state (docs/iam-import.md, P45; docs/grant-scope.md, P47): AWS IAM
+//! roles and users ([`iam_aws`](super::iam_aws)), Google Cloud service accounts
+//! ([`iam_gcp`](super::iam_gcp)), the principals outside the state their trusts and grants name,
+//! the sets a principal may create, the `Policy` documents that hold a deny, and the `Account`
+//! declarations every one of them lives in, with the `runsAs` and `account` of the components.
+//! It runs last, once every other declaration is made, because a statement names them. The
+//! accounts come first, then the sets: roles and users in state order, service accounts in state
+//! order, the created sets, then the identities in name order; each set's documents just before
+//! it.
 
 use super::build::{camel, Ids, Pass};
 use super::iam_aws;
 use super::iam_gcp;
 use super::messaging::Notes;
-use super::skeleton::{Condition, DeclName, Deed, Field, Grantee, Identity, Statement};
+use super::skeleton::{Condition, DeclName, Deed, Field, Grantee, Identity, Statement, Ty};
 use super::state::Address;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,38 +34,161 @@ impl Item {
     }
 }
 
+/// A document of a set that holds a deny: a `Policy` declaration (docs/grant-scope.md, Decision
+/// 2). Its allows are its own, not the set's.
+pub(super) struct Doc {
+    pub identity: Identity,
+    pub base: String,
+    pub label: String,
+    pub allow: Vec<Item>,
+    pub deny: Vec<Item>,
+}
+
 /// A permission set being read.
 pub(super) struct Draft {
     pub identity: Identity,
     pub base: String,
     pub label: String,
     pub allow: Vec<Item>,
+    /// The set's own deny. The import writes none: a deny lives in a [`Doc`].
     pub deny: Vec<Item>,
-    /// `trusts`: `None` when it is left out (an AWS trust that names the account or anyone, a
-    /// service account, which has none).
+    /// `trusts`: `None` when it is left out (an AWS trust that names anyone, a service account,
+    /// which has none).
     pub trusts: Option<Vec<Identity>>,
+    /// The `Account` it lives in.
+    pub account: Option<Identity>,
+    pub docs: Vec<Doc>,
+    /// Every attacker holds it from the start (`"*"`, `allUsers`, `allAuthenticatedUsers`).
+    pub anyone: bool,
+    /// The sets that may create it; not empty only for a created set.
+    pub created_by: Vec<Identity>,
 }
 
-/// The identities outside the state, by label, with their name base, in the order found.
+impl Draft {
+    pub(super) fn new(
+        identity: Identity,
+        base: String,
+        label: String,
+        trusts: Option<Vec<Identity>>,
+    ) -> Draft {
+        Draft {
+            identity,
+            base,
+            label,
+            allow: Vec::new(),
+            deny: Vec::new(),
+            trusts,
+            account: None,
+            docs: Vec::new(),
+            anyone: false,
+            created_by: Vec::new(),
+        }
+    }
+}
+
+/// An `Account` declaration being made.
+pub(super) struct AccountDraft {
+    pub identity: Identity,
+    pub base: String,
+    pub label: String,
+    pub part_of: Option<Identity>,
+}
+
+/// The `Account` declarations, in the order found.
+#[derive(Default)]
+pub(super) struct Accounts {
+    pub list: Vec<AccountDraft>,
+}
+
+impl Accounts {
+    /// The account of key `key` (`aws:111111111111`), made the first time with `base` and
+    /// `label`.
+    pub(super) fn get(
+        &mut self,
+        key: &str,
+        base: impl FnOnce() -> String,
+        label: &str,
+    ) -> Identity {
+        let identity = Identity::Scope(key.to_string());
+        if !self.list.iter().any(|a| a.identity == identity) {
+            self.list.push(AccountDraft {
+                identity: identity.clone(),
+                base: base(),
+                label: label.to_string(),
+                part_of: None,
+            });
+        }
+        identity
+    }
+
+    /// Puts `child` under `parent`, unless it has a parent already or that makes a cycle.
+    /// Returns whether it did.
+    pub(super) fn set_parent(&mut self, child: &Identity, parent: Identity) -> bool {
+        if child == &parent || self.within(&parent, child) {
+            return false;
+        }
+        match self.list.iter_mut().find(|a| &a.identity == child) {
+            Some(a) if a.part_of.is_none() => {
+                a.part_of = Some(parent);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The parent of an account.
+    pub(super) fn parent(&self, child: &Identity) -> Option<&Identity> {
+        self.list
+            .iter()
+            .find(|a| &a.identity == child)
+            .and_then(|a| a.part_of.as_ref())
+    }
+
+    /// `x` is `a` or lies below it.
+    pub(super) fn within(&self, x: &Identity, a: &Identity) -> bool {
+        let mut at = Some(x);
+        for _ in 0..=self.list.len() {
+            match at {
+                Some(i) if i == a => return true,
+                Some(i) => at = self.parent(i),
+                None => return false,
+            }
+        }
+        false
+    }
+}
+
+/// What lies outside the sets of the state: the identities outside it, by label, with their
+/// name base, in the order found; the accounts; the account of each component; and the sets the
+/// external components of S3b and S3c run as.
 #[derive(Default)]
 pub(super) struct Outside {
     pub drafts: Vec<Draft>,
+    pub accounts: Accounts,
+    /// `(component, account)`.
+    pub placed: Vec<(Identity, Identity)>,
+    /// `(external component, the set it runs as)` (docs/grant-scope.md, Outsiders).
+    pub joins: Vec<(Identity, Identity)>,
 }
+
+/// The labels of the sets every attacker holds (docs/grant-scope.md, Outsiders).
+pub(super) const ANYONE: [&str; 3] = ["*", "allUsers", "allAuthenticatedUsers"];
 
 impl Outside {
     /// The identity labelled `label`, made with no statement and `trusts: []` the first time.
+    /// The anonymous caller's set is marked `anyone`.
     pub(super) fn get(&mut self, label: &str, base: impl FnOnce() -> String) -> &mut Draft {
         let at = match self.drafts.iter().position(|d| d.label == label) {
             Some(at) => at,
             None => {
-                self.drafts.push(Draft {
-                    identity: Identity::Credential(label.to_string()),
-                    base: base(),
-                    label: label.to_string(),
-                    allow: Vec::new(),
-                    deny: Vec::new(),
-                    trusts: Some(Vec::new()),
-                });
+                let mut d = Draft::new(
+                    Identity::Credential(label.to_string()),
+                    base(),
+                    label.to_string(),
+                    Some(Vec::new()),
+                );
+                d.anyone = ANYONE.contains(&label);
+                self.drafts.push(d);
                 self.drafts.len() - 1
             }
         };
@@ -76,8 +202,8 @@ pub(super) fn identity_base(words: &str) -> String {
     format!("Identity{}", camel(words))
 }
 
-/// Declares the permission sets of the state and the `runsAs` of its components. Nothing for a
-/// state with no IAM.
+/// Declares the accounts, the permission sets and their documents, and the `runsAs` and
+/// `account` of the components. Nothing for a state with no IAM.
 pub(super) fn run(p: &mut Pass<'_>) {
     let ids: &Ids<'_> = p.ids;
     let aws = iam_aws::has_iam(ids);
@@ -98,17 +224,32 @@ pub(super) fn run(p: &mut Pass<'_>) {
         let mut reading = iam_gcp::Reading::new(p, &mut notes, &mut outside);
         drafts.extend(reading.sets());
         runs.extend(reading.runs_as());
+        reading.join_principals();
     }
-    // Names: the sets of the state in their order, then the identities in the order of their
-    // names.
+    let Outside {
+        drafts: identities,
+        accounts,
+        placed,
+        joins,
+    } = outside;
+    // Names: the accounts by name base, the sets of the state in their order, then the
+    // identities in the order of their names.
     let mut names: BTreeMap<Identity, String> = BTreeMap::new();
+    let mut account_list = accounts.list.iter().collect::<Vec<_>>();
+    account_list.sort_by(|a, b| (&a.base, &a.label).cmp(&(&b.base, &b.label)));
+    let mut account_decls = Vec::new();
+    for a in account_list {
+        let name = p.claim(a.base.clone(), &a.label);
+        names.insert(a.identity.clone(), name.as_str().to_string());
+        account_decls.push((name, a));
+    }
     let mut claimed: Vec<(DeclName, Draft)> = Vec::new();
     for d in drafts {
         let name = p.claim_set(&d.identity, d.base.clone(), &d.label);
         names.insert(d.identity.clone(), name.as_str().to_string());
         claimed.push((name, d));
     }
-    let mut identities = outside.drafts;
+    let mut identities = identities;
     identities.sort_by(|a, b| (&a.base, &a.label).cmp(&(&b.base, &b.label)));
     let mut named_identities = Vec::new();
     for d in identities {
@@ -118,6 +259,16 @@ pub(super) fn run(p: &mut Pass<'_>) {
     }
     named_identities.sort_by(|a, b| a.0.cmp(&b.0));
     claimed.extend(named_identities);
+    let mut doc_names: Vec<Vec<DeclName>> = Vec::new();
+    for (_, d) in &claimed {
+        let mut list = Vec::new();
+        for doc in &d.docs {
+            let name = p.claim(doc.base.clone(), &doc.label);
+            names.insert(doc.identity.clone(), name.as_str().to_string());
+            list.push(name);
+        }
+        doc_names.push(list);
+    }
     let resources = p.names_of_resources();
     let name_of = |identity: &Identity| -> String {
         if let Some(n) = names.get(identity) {
@@ -130,43 +281,119 @@ pub(super) fn run(p: &mut Pass<'_>) {
             other => format!("{other:?}"),
         }
     };
-    let mut decls = Vec::new();
-    for (name, d) in claimed {
+    // Where each declaration a statement may name lives, and the sets no pattern matches
+    // (docs/grant-scope.md, Scope).
+    let mut lives: BTreeMap<Identity, Option<Identity>> = BTreeMap::new();
+    let mut unmatched: BTreeSet<Identity> = BTreeSet::new();
+    for (c, a) in &placed {
+        lives.insert(c.clone(), Some(a.clone()));
+    }
+    for (_, d) in &claimed {
+        lives.insert(d.identity.clone(), d.account.clone());
+        for doc in &d.docs {
+            lives.insert(doc.identity.clone(), d.account.clone());
+        }
+        if d.anyone || !d.created_by.is_empty() {
+            unmatched.insert(d.identity.clone());
+        }
+    }
+    for (name, a) in account_decls {
+        let mut fields = Vec::new();
+        if let Some(parent) = &a.part_of {
+            fields.push(Field::Within(parent.clone()));
+        }
+        p.push_iam(
+            name,
+            Ty::Account,
+            a.identity.clone(),
+            a.label.clone(),
+            fields,
+        );
+    }
+    for ((name, d), docs) in claimed.into_iter().zip(doc_names) {
+        let holder = d.account.clone();
+        // A pattern `"*"` of this set matches `target`.
+        let covered = |target: &Identity| -> bool {
+            if unmatched.contains(target) {
+                return false;
+            }
+            match (lives.get(target).cloned().flatten(), &holder) {
+                (None, _) | (_, None) => true,
+                (Some(x), Some(h)) => accounts.within(&x, h),
+            }
+        };
+        let mut doc_ids = Vec::new();
+        for (doc, doc_name) in d.docs.into_iter().zip(docs) {
+            let mut fields = vec![
+                Field::Allow(statements(doc.allow, true, &name_of, &covered)),
+                Field::Deny(statements(doc.deny, false, &name_of, &covered)),
+            ];
+            if let Some(a) = &holder {
+                fields.push(Field::Account(a.clone()));
+            }
+            doc_ids.push(doc.identity.clone());
+            p.push_iam(doc_name, Ty::Policy, doc.identity, doc.label, fields);
+        }
         let mut fields = vec![
-            Field::Allow(statements(d.allow, true, &name_of)),
-            Field::Deny(statements(d.deny, false, &name_of)),
+            Field::Allow(statements(d.allow, true, &name_of, &covered)),
+            Field::Deny(statements(d.deny, false, &name_of, &covered)),
         ];
+        if !doc_ids.is_empty() {
+            fields.push(Field::Policies(doc_ids));
+        }
         if let Some(mut trusts) = d.trusts {
             trusts.sort_by_key(|t| name_of(t));
             trusts.dedup();
             fields.push(Field::Trusts(trusts));
         }
-        decls.push((name, d.identity, d.label, fields));
-    }
-    for (name, identity, label, fields) in decls {
-        p.push_set(name, identity, label, fields);
+        if let Some(a) = holder.clone() {
+            fields.push(Field::Account(a));
+        }
+        if d.anyone {
+            fields.push(Field::Anyone);
+        }
+        if !d.created_by.is_empty() {
+            let mut by = d.created_by;
+            by.sort_by_key(|t| name_of(t));
+            by.dedup();
+            fields.push(Field::CreatedBy(by));
+        }
+        p.push_set(name, d.identity, d.label, fields);
     }
     for (address, mut sets) in runs {
         sets.sort_by_key(|s| name_of(s));
         sets.dedup();
         p.add_runs_as(&address, sets);
     }
+    for (external, set) in joins {
+        p.add_field(&external, Field::RunsAs(vec![set]));
+    }
+    for (component, account) in placed {
+        p.add_field(&component, Field::Account(account));
+    }
     p.set_notes(notes.sorted(ids));
 }
 
 /// The statements of a list, merged: a deed and conditions with several targets is one
 /// statement, its targets in name order. In an `allow`, `d("*")` with no condition stands for
-/// every other target of `d`, and the six of them for `any("*")`.
+/// every other target of `d` that the pattern matches (`covered`: in the set's scope, not an
+/// `anyone` or created set), and the seven of them for `any("*")`; a name the pattern does not
+/// match stays.
 fn statements(
     items: Vec<Item>,
     allow: bool,
     name_of: &dyn Fn(&Identity) -> String,
+    covered: &dyn Fn(&Identity) -> bool,
 ) -> Vec<Statement> {
     let star = Grantee::Pattern("*".to_string());
+    let matched = |g: &Grantee| match g {
+        Grantee::Decl(i) => covered(i),
+        Grantee::Pattern(_) => true,
+    };
     let mut items: BTreeSet<Item> = items.into_iter().collect();
     if allow {
-        // By conditions: a pattern covers the names of its deed under the same conditions, and
-        // an unconditional one under any.
+        // By conditions: a pattern covers the names it matches of its deed under the same
+        // conditions, and an unconditional one under any.
         let groups: BTreeSet<Vec<Condition>> = items.iter().map(|i| i.conditions.clone()).collect();
         let open = |deed: Deed, conditions: &Vec<Condition>, items: &BTreeSet<Item>| {
             items.iter().any(|i| {
@@ -176,20 +403,24 @@ fn statements(
             })
         };
         let snapshot = items.clone();
-        items.retain(|i| i.target == star || !open(i.deed, &i.conditions, &snapshot));
+        items.retain(|i| {
+            i.target == star || !matched(&i.target) || !open(i.deed, &i.conditions, &snapshot)
+        });
         let snapshot = items.clone();
         items.retain(|i| {
             i.target != star || i.conditions.is_empty() || !open(i.deed, &Vec::new(), &snapshot)
         });
         for conditions in groups {
-            if Deed::SIX.iter().all(|d| {
+            if Deed::SEVEN.iter().all(|d| {
                 items.contains(&Item {
                     deed: *d,
                     target: star.clone(),
                     conditions: conditions.clone(),
                 })
             }) {
-                items.retain(|i| !(i.conditions == conditions || conditions.is_empty()));
+                items.retain(|i| {
+                    !((i.conditions == conditions || conditions.is_empty()) && matched(&i.target))
+                });
                 items.insert(Item {
                     deed: Deed::Any,
                     target: star.clone(),

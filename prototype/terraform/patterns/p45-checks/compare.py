@@ -2,7 +2,8 @@
 
 usage: python3 -I compare.py EXPECTED.infra GENERATED.infra
 
-A set is compared by name: label, terraform, allow, deny, trusts. allow and deny are compared as
+A set is compared by name: label, terraform, allow, deny, trusts, and since P47 account, policies
+and createdBy; a `Policy` by name: label, terraform, allow, deny, account (docs/grant-scope.md). allow and deny are compared as
 sets of statements, a statement with several targets being one statement per target, each with
 the statement's conditions; a missing allow or deny is []; a missing trusts is "left out", which
 differs from []. runsAs is read from `override X { runsAs: [...] }` (EXPECTED) or from the
@@ -75,7 +76,7 @@ def read(path):
     sets, runs = {}, {}
     for line in open(path):
         line = line.strip()
-        m = re.match(r"const (\w+): PermissionSet = ", line)
+        m = re.match(r"const (\w+): (PermissionSet|Policy) = ", line)
         if m:
             f = fields(body_of(line))
             sets[m.group(1)] = {
@@ -83,8 +84,14 @@ def read(path):
                 "terraform": f.get("terraform"),
                 "allow": frozenset(statements(f.get("allow", "[]"))),
                 "deny": frozenset(statements(f.get("deny", "[]"))),
-                "trusts": names(f["trusts"]) if "trusts" in f else "left out",
+                "account": f.get("account"),
             }
+            if m.group(2) == "PermissionSet":
+                sets[m.group(1)].update({
+                    "trusts": names(f["trusts"]) if "trusts" in f else "left out",
+                    "policies": names(f.get("policies", "[]")),
+                    "createdBy": names(f.get("createdBy", "[]")),
+                })
             continue
         m = re.match(r"(?:const|override) (\w+)\b", line)
         if m and "runsAs" in line:
