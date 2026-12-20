@@ -31,6 +31,14 @@ impl Kind {
         }
     }
 
+    /// The kind of the rows of the action table on it.
+    fn target(self) -> super::iam_actions::Target {
+        match self {
+            Kind::Queue => super::iam_actions::Target::Queue,
+            Kind::Topic => super::iam_actions::Target::Topic,
+        }
+    }
+
     /// The `type` of the component.
     fn word(self) -> &'static str {
         match self {
@@ -396,12 +404,31 @@ fn find_senders<'a>(
     let policy_resources = ids.of_types(&["aws_sqs_queue_policy", "aws_sns_topic_policy"]);
     for c in channels.iter_mut() {
         let (action, arn) = (c.kind.send(), c.arn);
+        let statements = resource_policy(c, &policy_resources, notes);
+        let here = c.arn.split(':').nth(4);
         for (role, parts) in takers {
-            if iam.may_send(role, action, arn, notes) {
-                c.senders.parts.extend(parts);
+            if !iam.may_send(role, action, arn, notes) {
+                continue;
             }
+            // A role of another account sends only where the channel's policy also allows it
+            // (docs/grant-scope.md, Scope: a cross-account name needs both sides).
+            let role_arn = iam.roles[role].arn();
+            let elsewhere = role_arn
+                .and_then(|a| a.split(':').nth(4))
+                .is_some_and(|a| !a.is_empty() && here.is_some_and(|h| h != a));
+            if elsewhere {
+                let admitted = statements.iter().any(|st| {
+                    st.effect == Effect::Allow
+                        && st.applies(action, arn)
+                        && role_arn.is_some_and(|r| admits(st, r).is_some())
+                });
+                if !admitted {
+                    continue;
+                }
+            }
+            c.senders.parts.extend(parts);
         }
-        for st in resource_policy(c, &policy_resources, notes) {
+        for st in statements {
             if st.effect == Effect::Allow && writes(&st, c.kind, arn) {
                 read_grant(c, &st, &own, takers, iam, notes);
             }
@@ -453,7 +480,7 @@ fn read_grant<'a>(
     st: &Statement,
     own: &BTreeSet<&str>,
     takers: &BTreeMap<&'a str, Vec<&'a Address>>,
-    iam: &Iam<'a>,
+    iam: &mut Iam<'a>,
     notes: &mut Notes,
 ) {
     let principals: Vec<&str> = match &st.principal {
@@ -467,10 +494,22 @@ fn read_grant<'a>(
         if principal != "*" {
             let account = account_of(principal);
             if own.contains(account) {
+                let here = c.arn.split(':').nth(4);
                 for (role, parts) in takers {
-                    if iam.roles[role].arn() == Some(principal) {
-                        c.senders.parts.extend(parts);
+                    if iam.roles[role].arn() != Some(principal) {
+                        continue;
                     }
+                    // A role of another account needs its own allow too, of an action this
+                    // statement allows (docs/grant-scope.md, Scope).
+                    if here != Some(account) {
+                        let mine = write_actions(c.kind)
+                            .filter(|a| st.applies(a, c.arn))
+                            .any(|a| iam.may_send(role, a, c.arn, notes));
+                        if !mine {
+                            continue;
+                        }
+                    }
+                    c.senders.parts.extend(parts);
                 }
             } else {
                 c.senders
@@ -495,6 +534,49 @@ fn read_grant<'a>(
     }
 }
 
+/// How an `Allow` of a resource policy names the principal `arn` in a request from another
+/// account: by its ARN, by its account (the account's root or its bare id, which delegates to
+/// the account's principals whose own policies allow), or as anyone under the reading of
+/// [`open_to_anyone`]. `None` when it names none of them (docs/grant-scope.md, Scope).
+pub(super) fn admits(st: &Statement, arn: &str) -> Option<Admits> {
+    let account = arn.split(':').nth(4).filter(|a| !a.is_empty())?;
+    let principals: Vec<&str> = match &st.principal {
+        Principal::Any => vec!["*"],
+        Principal::Object {
+            aws: Some(list), ..
+        } => list.iter().map(String::as_str).collect(),
+        Principal::Object { aws: None, .. } | Principal::None => Vec::new(),
+    };
+    let root = |p: &str| {
+        p.starts_with("arn:") && p.ends_with(":root") && p.split(':').nth(4) == Some(account)
+    };
+    if principals
+        .iter()
+        .any(|p| *p == arn || *p == account || root(p))
+    {
+        return Some(Admits::Named);
+    }
+    (principals.contains(&"*") && open_to_anyone(st)).then_some(Admits::Anyone)
+}
+
+/// How a resource policy names a principal of another account ([`admits`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Admits {
+    /// By its ARN or its account: the statement's read conditions apply.
+    Named,
+    /// As anyone: as for the anonymous caller, its conditions are not read.
+    Anyone,
+}
+
+/// The actions of the `write` rows of the action table on a channel of the kind.
+fn write_actions(kind: Kind) -> impl Iterator<Item = &'static str> {
+    let target = kind.target();
+    super::iam_actions::ROWS
+        .iter()
+        .filter(move |r| r.deed == super::skeleton::Deed::Write && r.target == target)
+        .map(|r| r.action)
+}
+
 /// Whether an `Allow` of a resource policy for `"*"` lets anyone act. A condition on the keys
 /// that limit a grant to a service sending for a resource leaves the grant to the
 /// subscriptions; any other condition is not read. The permission sets read the anonymous
@@ -509,14 +591,7 @@ pub(super) fn open_to_anyone(st: &Statement) -> bool {
 /// rewrite of the policy), which is what the permission sets read (docs/grant-scope.md,
 /// Outsiders: one reading).
 fn writes(st: &Statement, kind: Kind, arn: &str) -> bool {
-    let target = match kind {
-        Kind::Queue => super::iam_actions::Target::Queue,
-        Kind::Topic => super::iam_actions::Target::Topic,
-    };
-    super::iam_actions::ROWS
-        .iter()
-        .filter(|r| r.deed == super::skeleton::Deed::Write && r.target == target)
-        .any(|r| st.applies(r.action, arn))
+    write_actions(kind).any(|a| st.applies(a, arn))
 }
 
 /// The roles no part of the state takes, that may send: someone outside the state takes them.

@@ -4,7 +4,7 @@
 //! import writes, by the [action table](super::iam_actions).
 
 use super::build::{camel, Ids, Pass};
-use super::channels::{account_label, open_to_anyone};
+use super::channels::{account_label, admits, open_to_anyone, Admits};
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_sets::{identity_base, Doc, Draft, Item, Outside};
@@ -12,6 +12,20 @@ use super::messaging::Notes;
 use super::skeleton::{Condition, Deed, Grantee, Identity};
 use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// The actions of the action table that a Lambda function's resource-based policy may allow
+/// ("Supported API actions", Lambda, Working with resource-based policies): another account may
+/// take them where the function's policy names it. The other rows on a function
+/// (`lambda:UpdateFunctionConfiguration`) and every row on an instance, a database or a cache
+/// belong to services with no resource-based policy for them (IAM, AWS services that work with
+/// IAM: EC2, EC2 Instance Connect, RDS, RDS IAM authentication and ElastiCache "No"; Systems
+/// Manager's resource policies cover OpsItem groups, parameters and documents, not instances),
+/// so another account never takes them.
+const LAMBDA_RESOURCE_POLICY: [&str; 3] = [
+    "lambda:GetFunction",
+    "lambda:UpdateFunctionCode",
+    "lambda:DeleteFunction",
+];
 
 /// The services whose compute the import declares: what runs as a role they take is a component.
 const MODELED_SERVICES: [&str; 2] = ["ec2.amazonaws.com", "lambda.amazonaws.com"];
@@ -157,6 +171,22 @@ pub(super) struct Reading<'p, 'a> {
     channel_accounts: BTreeSet<&'a str>,
     /// The sets the principals may create (Decision 8).
     created: Vec<Created<'a>>,
+    /// For a principal and a queue or topic of another account, and an action of a row on it:
+    /// the conditions under which the channel's policy allows that principal the action, one
+    /// list per statement that does (docs/grant-scope.md, Scope: a cross-account name needs
+    /// both sides). No entry: the channel's side never allows it.
+    cross: HashMap<(&'a Address, &'a Address, &'static str), Vec<Admission>>,
+}
+
+/// One `Allow` of a channel's resource policy that lets a principal of another account take an
+/// action ([`Reading::cross`]).
+struct Admission {
+    /// Its conditions the import reads: none when it admits the principal as anyone.
+    conditions: Vec<Condition>,
+    /// The keys of its conditions the import does not read.
+    unread: Vec<String>,
+    /// The resource it comes from.
+    owner: String,
 }
 
 /// The actions and the ARN patterns of a set's statements, of one service, that name nothing the
@@ -225,6 +255,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             silent: BTreeMap::new(),
             docs: Vec::new(),
             created: Vec::new(),
+            cross: HashMap::new(),
             channel_accounts: ids
                 .of_types(&["aws_sqs_queue", "aws_sns_topic"])
                 .iter()
@@ -358,6 +389,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         self.find_created(&principals, &policies);
+        self.read_cross_admissions();
         for (i, r) in principals.iter().enumerate() {
             for policy in std::mem::take(&mut policies[i]) {
                 let doc = Identity::Document {
@@ -1179,9 +1211,75 @@ impl<'p, 'a> Reading<'p, 'a> {
                         format!("{} on {} is read as {}", r.action, x.address, r.deed.word()),
                     );
                 }
+                let target = Grantee::Decl(Identity::Resource(x.address.clone()));
+                // A set's own allow of a component of another account is one side of a
+                // cross-account request; the component's resource policy is the other
+                // (docs/grant-scope.md, Scope). A role's trust is checked by the solver, and
+                // grant, revoke and pass never cross, above.
+                let elsewhere = allow
+                    && only.is_none()
+                    && !matches!(x.target, Target::Role | Target::User)
+                    && match (self.account_of_set(set), Self::arn_account(x.arn)) {
+                        (Some(mine), Some(theirs)) => mine != theirs,
+                        _ => false,
+                    };
+                if elsewhere {
+                    match x.target {
+                        Target::Queue | Target::Topic => {
+                            for extra in self
+                                .cross
+                                .get(&(set, x.address, r.action))
+                                .into_iter()
+                                .flatten()
+                            {
+                                if !extra.unread.is_empty() {
+                                    self.notes.add(
+                                        &extra.owner,
+                                        format!(
+                                            "the condition on {} is not read; the Allow is read \
+                                             without it",
+                                            extra.unread.join(", ")
+                                        ),
+                                    );
+                                }
+                                let mut both = conditions.clone();
+                                both.extend(extra.conditions.iter().cloned());
+                                both.sort();
+                                both.dedup();
+                                items.push(Item {
+                                    deed: r.deed,
+                                    target: target.clone(),
+                                    conditions: both,
+                                });
+                            }
+                            continue;
+                        }
+                        Target::Function if LAMBDA_RESOURCE_POLICY.contains(&r.action) => {
+                            self.notes.add(
+                                owner,
+                                format!(
+                                    "the resource policy of {} is not in the state; {} from \
+                                     another account is read as allowed by it",
+                                    x.address, r.action
+                                ),
+                            );
+                        }
+                        _ => {
+                            self.notes.add(
+                                owner,
+                                format!(
+                                    "{} on {} of another account gives nothing: no resource-based \
+                                     policy can allow it there",
+                                    r.action, x.address
+                                ),
+                            );
+                            continue;
+                        }
+                    }
+                }
                 items.push(Item {
                     deed: r.deed,
-                    target: Grantee::Decl(Identity::Resource(x.address.clone())),
+                    target,
                     conditions: conditions.clone(),
                 });
             }
@@ -1491,12 +1589,93 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect()
     }
 
-    /// The `Allow`s of the resource policies of the queues and topics that name a role or a user
-    /// of the state, each read against its channel alone.
-    fn read_resource_policies(&mut self, drafts: &mut [Draft]) {
+    /// The statements of the resource policy of the queue or topic `c`, with the address of the
+    /// resource each comes from: its own `policy` and its policy resources, each statement once.
+    fn channel_statements(&self, c: &'a Resource) -> Vec<(String, Statement)> {
         let carriers = self
             .ids
             .of_types(&["aws_sqs_queue_policy", "aws_sns_topic_policy"]);
+        let url = c.attrs.text("url");
+        let mut rows: Vec<(String, Statement)> = Vec::new();
+        let owners = std::iter::once(c).chain(carriers.iter().copied().filter(|p| {
+            match (c.tf_type.as_str(), p.tf_type.as_str()) {
+                ("aws_sqs_queue", "aws_sqs_queue_policy") => {
+                    url.is_some() && p.attrs.text("queue_url") == url
+                }
+                ("aws_sns_topic", "aws_sns_topic_policy") => p.attrs.text("arn") == c.arn(),
+                _ => false,
+            }
+        }));
+        for owner in owners {
+            let Some(Ok(statements)) = owner.attrs.text("policy").map(iam::statements) else {
+                continue;
+            };
+            for st in statements {
+                if !rows.iter().any(|(_, s)| *s == st) {
+                    rows.push((owner.address.to_string(), st));
+                }
+            }
+        }
+        rows
+    }
+
+    /// What the queues' and topics' policies allow each role and user of another account
+    /// ([`Reading::cross`]): for each action of a row on the channel, the read conditions of
+    /// each `Allow` that names the principal, its account, or anyone. AWS evaluates a
+    /// cross-account request in both accounts, and "the request is allowed only if both
+    /// evaluations return a decision of `Allow`" (IAM, Cross-account policy evaluation logic).
+    /// The two sides are matched action by action: a send allowed on one side and a rewrite of
+    /// the attributes on the other allow neither. A `Deny` of the resource policy is not read,
+    /// as for the resource policy's own deeds (toward reachable).
+    fn read_cross_admissions(&mut self) {
+        let channels: Vec<(&'a Address, &'a str, Target)> = self
+            .declared
+            .iter()
+            .filter(|d| matches!(d.target, Target::Queue | Target::Topic))
+            .map(|d| (d.address, d.arn, d.target))
+            .collect();
+        for r in self.principals.clone() {
+            let (Some(arn), Some(mine)) = (r.arn(), r.arn().and_then(Self::arn_account)) else {
+                continue;
+            };
+            for &(address, channel_arn, target) in &channels {
+                if Self::arn_account(channel_arn).is_none_or(|a| a == mine) {
+                    continue;
+                }
+                let Some(c) = self.ids.resources().iter().find(|x| &x.address == address) else {
+                    continue;
+                };
+                for (owner, st) in self.channel_statements(c) {
+                    if st.effect != Effect::Allow {
+                        continue;
+                    }
+                    let Some(how) = admits(&st, arn) else {
+                        continue;
+                    };
+                    let (conditions, unread) = match how {
+                        Admits::Named => self.conditions(&st),
+                        Admits::Anyone => (Vec::new(), Vec::new()),
+                    };
+                    for row in ROWS.iter().filter(|row| row.target == target) {
+                        if st.applies(row.action, channel_arn) {
+                            self.cross
+                                .entry((&r.address, address, row.action))
+                                .or_default()
+                                .push(Admission {
+                                    conditions: conditions.clone(),
+                                    unread: unread.clone(),
+                                    owner: owner.clone(),
+                                });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The `Allow`s of the resource policies of the queues and topics that name a role or a user
+    /// of the state, each read against its channel alone.
+    fn read_resource_policies(&mut self, drafts: &mut [Draft]) {
         let channels: Vec<&'a Resource> = self
             .ids
             .of_types(&["aws_sqs_queue", "aws_sns_topic"])
@@ -1505,27 +1684,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect();
         let grantable = self.grantable(drafts);
         for c in channels {
-            let url = c.attrs.text("url");
-            let mut rows: Vec<(String, Statement)> = Vec::new();
-            let owners = std::iter::once(c).chain(carriers.iter().copied().filter(|p| {
-                match (c.tf_type.as_str(), p.tf_type.as_str()) {
-                    ("aws_sqs_queue", "aws_sqs_queue_policy") => {
-                        url.is_some() && p.attrs.text("queue_url") == url
-                    }
-                    ("aws_sns_topic", "aws_sns_topic_policy") => p.attrs.text("arn") == c.arn(),
-                    _ => false,
-                }
-            }));
-            for owner in owners {
-                let Some(Ok(statements)) = owner.attrs.text("policy").map(iam::statements) else {
-                    continue;
-                };
-                for st in statements {
-                    if !rows.iter().any(|(_, s)| *s == st) {
-                        rows.push((owner.address.to_string(), st));
-                    }
-                }
-            }
+            let rows = self.channel_statements(c);
             let channel_account = c.arn().and_then(Self::arn_account);
             for (owner, st) in rows {
                 let principals: Vec<String> = match &st.principal {

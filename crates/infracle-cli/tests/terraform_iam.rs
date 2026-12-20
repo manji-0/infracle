@@ -2463,3 +2463,195 @@ fn a_gcp_component_with_no_project_lives_in_the_project_of_its_self_link() {
     let out = import_of(&state);
     assert_eq!(account_of_decl(&out, "ForwardingRuleBatch"), None, "{out}");
 }
+
+// ---- a cross-account name needs both sides (account scope, Q2) -----------------------------
+
+/// The AWS pattern with a role `other` of account 222222222222 whose inline policy is `own`, and
+/// the queue's policy set to `queue` (no policy for `[]`); its import.
+fn other_role_with_queue_policy(own: Value, queue: Value) -> String {
+    let mut state = state_at(AWS);
+    add_resource(
+        &mut state,
+        "aws_iam_role.other",
+        json!({"arn": "arn:aws:iam::222222222222:role/other", "id": "other", "name": "other",
+               "assume_role_policy": doc(json!([])),
+               "inline_policy": [{"name": "own", "policy": doc(own)}]}),
+    );
+    let empty = queue.as_array().is_some_and(Vec::is_empty);
+    values(&mut state, "aws_sqs_queue.jobs")["policy"] = if empty {
+        Value::Null
+    } else {
+        json!(doc(queue))
+    };
+    import_of(&state)
+}
+
+fn queue_allows(principal: Value, action: &str) -> Value {
+    json!({"Effect": "Allow", "Principal": principal, "Action": action, "Resource": JOBS})
+}
+
+#[test]
+fn a_role_of_another_account_sends_only_where_the_queue_admits_it() {
+    // AWS: "The request is allowed only if both evaluations return a decision of Allow." The
+    // role's own allow is one side; the queue's policy is the other.
+    let send = || json!([allow("sqs:SendMessage", JOBS)]);
+    let out = other_role_with_queue_policy(send(), json!([]));
+    assert!(
+        !set_of(&out, "IamRoleOther")
+            .allow
+            .contains("write(SqsQueueJobs)"),
+        "{out}"
+    );
+    assert_eq!(verdict(&out, OTHER_SENDS), "met", "{out}");
+    // The queue names another role of that account: still not.
+    let out = other_role_with_queue_policy(
+        send(),
+        json!([queue_allows(
+            json!({"AWS": "arn:aws:iam::222222222222:role/elsewhere"}),
+            "sqs:SendMessage"
+        )]),
+    );
+    assert_eq!(verdict(&out, OTHER_SENDS), "met", "{out}");
+    // The queue names the role's account, by its root or by its id: the account's
+    // administrators delegate to the role, whose own allow is the other side.
+    for principal in [
+        json!({"AWS": "arn:aws:iam::222222222222:root"}),
+        json!({"AWS": "222222222222"}),
+    ] {
+        let out = other_role_with_queue_policy(
+            send(),
+            json!([queue_allows(principal.clone(), "sqs:SendMessage")]),
+        );
+        assert!(
+            set_of(&out, "IamRoleOther")
+                .allow
+                .contains("write(SqsQueueJobs)"),
+            "{principal}\n{out}"
+        );
+        assert_eq!(verdict(&out, OTHER_SENDS), "unmet", "{principal}\n{out}");
+    }
+    // The queue names the role itself: as before.
+    let out = other_role_with_queue_policy(
+        send(),
+        json!([queue_allows(
+            json!({"AWS": "arn:aws:iam::222222222222:role/other"}),
+            "sqs:SendMessage"
+        )]),
+    );
+    assert_eq!(verdict(&out, OTHER_SENDS), "unmet", "{out}");
+    // Anyone may send: the role may too.
+    let out =
+        other_role_with_queue_policy(send(), json!([queue_allows(json!("*"), "sqs:SendMessage")]));
+    assert!(
+        set_of(&out, "IamRoleOther")
+            .allow
+            .contains("write(SqsQueueJobs)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn both_sides_must_allow_the_same_action() {
+    // The role may send and the queue lets its account rewrite the queue's attributes: each is
+    // a `write`, but no one action is allowed on both sides, so AWS refuses both requests.
+    let out = other_role_with_queue_policy(
+        json!([allow("sqs:SendMessage", JOBS)]),
+        json!([queue_allows(
+            json!({"AWS": "arn:aws:iam::222222222222:root"}),
+            "sqs:SetQueueAttributes"
+        )]),
+    );
+    assert_eq!(verdict(&out, OTHER_SENDS), "met", "{out}");
+}
+
+#[test]
+fn the_queue_s_condition_binds_the_role_of_another_account() {
+    // The queue admits the account only from the VPC: the role's send carries that condition.
+    let out = other_role_with_queue_policy(
+        json!([allow("sqs:SendMessage", JOBS)]),
+        json!([with(
+            queue_allows(
+                json!({"AWS": "arn:aws:iam::222222222222:root"}),
+                "sqs:SendMessage"
+            ),
+            "Condition",
+            json!({"StringEquals": {"aws:SourceVpc": VPC_ID}})
+        )]),
+    );
+    let allow = set_of(&out, "IamRoleOther").allow;
+    assert!(allow.contains("write(SqsQueueJobs).from(VpcMain)"), "{out}");
+    assert!(!allow.contains("write(SqsQueueJobs)"), "{out}");
+}
+
+#[test]
+fn a_service_with_no_resource_policy_gives_another_account_nothing() {
+    // EC2, Systems Manager's commands on an instance and RDS have no resource-based policy that
+    // could name the role (IAM, AWS services that work with IAM), so the other account's side
+    // never allows. A function's resource policy is not in the state: for the actions a
+    // function's policy may grant, the import cannot tell, and reads it as allowing, with a
+    // note. `UpdateFunctionConfiguration` is not one of them.
+    let out = other_role_with_queue_policy(
+        json!([
+            allow("ec2:TerminateInstances", INSTANCE),
+            allow("ssm:SendCommand", INSTANCE),
+            allow(
+                "rds:DeleteDBInstance",
+                "arn:aws:rds:ap-northeast-1:111111111111:db:orders"
+            ),
+            allow("lambda:DeleteFunction", WORKER_FN),
+            allow("lambda:UpdateFunctionConfiguration", WORKER_FN)
+        ]),
+        json!([]),
+    );
+    let allow = set_of(&out, "IamRoleOther").allow;
+    for gone in [
+        "delete(InstanceApp)",
+        "write(InstanceApp)",
+        "delete(DbInstanceOrders)",
+        "write(LambdaFunctionWorker)",
+    ] {
+        assert!(!allow.contains(gone), "{gone}\n{out}");
+    }
+    assert!(allow.contains("delete(LambdaFunctionWorker)"), "{out}");
+    assert!(
+        has_note(
+            &out,
+            "the resource policy of aws_lambda_function.worker is not in the state"
+        ),
+        "{out}"
+    );
+    assert!(
+        has_note(
+            &out,
+            "ec2:TerminateInstances on aws_instance.app of another account"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_instance_whose_role_lives_in_another_account_sends_only_where_the_queue_admits_it() {
+    // S3b reads the same two sides: `app`'s role moved to account 222222222222 may send by its
+    // own policy, but the queue names neither it nor its account.
+    let mut state = state_at(AWS);
+    values(&mut state, "aws_iam_role.app")["arn"] = json!("arn:aws:iam::222222222222:role/app");
+    let out = import_of(&state);
+    assert!(
+        !fields(decl(&out, "SqsQueueJobs"))
+            .get("senders")
+            .is_some_and(|s| s.contains("InstanceApp")),
+        "{out}"
+    );
+    // The queue names that account: the instance sends again.
+    values(&mut state, "aws_sqs_queue.jobs")["policy"] = json!(doc(json!([queue_allows(
+        json!({"AWS": "arn:aws:iam::222222222222:root"}),
+        "sqs:SendMessage"
+    )])));
+    let out = import_of(&state);
+    assert!(
+        fields(decl(&out, "SqsQueueJobs"))
+            .get("senders")
+            .is_some_and(|s| s.contains("InstanceApp")),
+        "{out}"
+    );
+}
