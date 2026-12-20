@@ -20,10 +20,11 @@ const InternetGatewayEgress: InternetGateway = { label: "aws_internet_gateway.eg
 const NatGatewayEgressA: NatGateway = { label: "aws_nat_gateway.egress[\"a\"]", in: ApNortheast1a, attaches: [SubnetEgressPublicA], terraform: "aws_nat_gateway.egress[\"a\"]" }
 const NatGatewayEgressC: NatGateway = { label: "aws_nat_gateway.egress[\"c\"]", in: ApNortheast1c, attaches: [SubnetEgressPublicC], terraform: "aws_nat_gateway.egress[\"c\"]" }
 const Ec2TransitGatewayHub: TransitGatewayMultiAz = { label: "aws_ec2_transit_gateway.hub", in: ApNortheast1, attaches: [SubnetEgressTgwC, SubnetEgressTgwA, SubnetSpokeApp1C, SubnetSpokeApp1A, SubnetSpokeApp2A, SubnetSpokeApp2C], terraform: "aws_ec2_transit_gateway.hub" }
-const InstanceAppApp1A: Ec2Instance = { label: "aws_instance.app[\"app1-a\"]", in: ApNortheast1a, attaches: [SubnetSpokeApp1A], terraform: "aws_instance.app[\"app1-a\"]" }
-const InstanceAppApp1C: Ec2Instance = { label: "aws_instance.app[\"app1-c\"]", in: ApNortheast1c, attaches: [SubnetSpokeApp1C], terraform: "aws_instance.app[\"app1-c\"]" }
-const InstanceAppApp2A: Ec2Instance = { label: "aws_instance.app[\"app2-a\"]", in: ApNortheast1a, attaches: [SubnetSpokeApp2A], terraform: "aws_instance.app[\"app2-a\"]" }
-const InstanceAppApp2C: Ec2Instance = { label: "aws_instance.app[\"app2-c\"]", in: ApNortheast1c, attaches: [SubnetSpokeApp2C], terraform: "aws_instance.app[\"app2-c\"]" }
+const InstanceAppApp1A: Ec2Instance = { label: "aws_instance.app[\"app1-a\"]", in: ApNortheast1a, attaches: [SubnetSpokeApp1A], account: AwsAccount111111111111, terraform: "aws_instance.app[\"app1-a\"]" }
+const InstanceAppApp1C: Ec2Instance = { label: "aws_instance.app[\"app1-c\"]", in: ApNortheast1c, attaches: [SubnetSpokeApp1C], account: AwsAccount111111111111, terraform: "aws_instance.app[\"app1-c\"]" }
+const InstanceAppApp2A: Ec2Instance = { label: "aws_instance.app[\"app2-a\"]", in: ApNortheast1a, attaches: [SubnetSpokeApp2A], account: AwsAccount111111111111, terraform: "aws_instance.app[\"app2-a\"]" }
+const InstanceAppApp2C: Ec2Instance = { label: "aws_instance.app[\"app2-c\"]", in: ApNortheast1c, attaches: [SubnetSpokeApp2C], account: AwsAccount111111111111, terraform: "aws_instance.app[\"app2-c\"]" }
+const AwsAccount111111111111: Account = { label: "111111111111" }
 
 // note: aws_vpn_connection.onprem: ends on a Transit Gateway, not on a VPC; not modeled yet
 // note: aws_customer_gateway.onprem: no VPN connection ends on a VPC through it; no network is written

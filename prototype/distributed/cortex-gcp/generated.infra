@@ -11,6 +11,7 @@ const RegionBackendServiceDistributor: Role = { label: "google_compute_region_ba
 const ForwardingRuleRemoteWrite: CloudLoadBalancing = { label: "google_compute_forwarding_rule.remote_write", in: AsiaNortheast1, attaches: [Internet], forwardsTo: [RegionBackendServiceDistributor], requires: [RegionBackendServiceDistributor], fulfils: [ForwardingRuleRemoteWriteEntry], terraform: "google_compute_forwarding_rule.remote_write" }
 const ForwardingRuleRemoteWriteEntry: Role = { label: "google_compute_forwarding_rule.remote_write (entry)", needs: 1 }
 const FirewallAllowLb: Firewall = { label: "google_compute_firewall.allow_lb", allows: [ForwardingRuleRemoteWrite], terraform: "google_compute_firewall.allow_lb" }
+const GcpProjectPatternsSynthetic: Account = { label: "patterns-synthetic" }
 
 // note: google_compute_region_backend_service.distributor: backend projects/patterns-synthetic/zones/asia-northeast1-a/networkEndpointGroups/cortex-distributor is not an instance group in the state
 // note: google_compute_region_backend_service.distributor: backend projects/patterns-synthetic/zones/asia-northeast1-b/networkEndpointGroups/cortex-distributor is not an instance group in the state
