@@ -167,7 +167,8 @@ EXPECT = [
     ("gcp-22", None, "unmet", "met", "P4/D9"),
     ("gcp-31", None, "unmet", "met", "P4/D10"),
     ("gcp-24b", None, "met", "unmet", "O8"),
-    ("gcp-24c", None, "met", "unmet", "D15"),
+    # P46 already reads the numbered project for the sets, so only S3c's half remains (S3C_NOTES)
+    ("gcp-24c", None, "unmet", "unmet", "O11/P46"),
     # controls
     ("aws-60", None, "met", "met", "P2"),
     ("aws-61", None, "unmet", "unmet", "P2"),
@@ -202,6 +203,9 @@ EXPECT = [
 AGREE = [("aws-80", False), ("aws-81", False), ("aws-82", True), ("gcp-24", False), ("gcp-24b", False)]
 # Cases where S3c must name an external sender that runs as a federated identity set (Decision 15).
 FEDERATED = [("gcp-24d", False)]
+# Cases where S3c must read a publisher the permission sets read (Decision 15): (case, note S3c writes,
+# whether today's binary writes it).
+S3C_NOTES = [("gcp-24c", "// note: google_service_account.atk: may publish to google_pubsub_topic.jobs", False)]
 
 
 def probe(case_id):
@@ -298,8 +302,15 @@ def main():
         ok = has == want
         fails += not ok
         print(f"  {'ok  ' if ok else 'FAIL'} D15 federated sender {case_id:8} {'present and agrees' if has else 'absent'}")
+    for case_id, note, today_has in S3C_NOTES:
+        text = probe(case_id)[2]
+        has = any(line.startswith(note) for line in text.splitlines())
+        want = today_has if TODAY else True
+        ok = has == want
+        fails += not ok
+        print(f"  {'ok  ' if ok else 'FAIL'} D15 S3c publisher {case_id:8} {'present' if has else 'absent'}")
     print(f"checks.py ({mode}): {flips} flip checks, {controls} control checks, "
-          f"{len(AGREE) + len(FEDERATED)} agreement checks; failures {fails}")
+          f"{len(AGREE) + len(FEDERATED) + len(S3C_NOTES)} agreement checks; failures {fails}")
     sys.exit(1 if fails else 0)
 
 

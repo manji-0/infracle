@@ -18,8 +18,8 @@ These checks were written before P47's implementation, from [grant-scope.md](../
 |---|---|
 | `P47_NO_RULE=1 oracle.py B 1000 4242` and seed `7` | `diffs 0` on each |
 | `oracle.py B 500 4242` | (A) P44 syntax: `diffs 326`; Decision 1 changes 0, Decision 6 alone 315, Decision 14 7. (B) new syntax: `diffs 498`, all 498 rejected by the binary. Mutants change: guardrail-ignored 143, revoke-as-grant 58, scope-ignored 74, created-bound-by-creator 0, grant-lifts-deny 0, lift-keeps-allows 8, anyone-not-held 101, trust-both-sides 208, over-ignored 25, hold-counts-start 11 |
-| `checks.py --today` | 31 flip checks, 30 control checks, 6 agreement checks; failures 0 |
-| `checks.py` | failures 36: the 31 flip checks and the 5 agreement checks that need P47 (`aws-82`'s agreement holds today). Every control passes |
+| `checks.py --today` | 30 flip checks, 31 control checks, 7 agreement checks; failures 0. Rerun on main `a30772e` (P46): `gcp-24c`'s set verdict was already fixed by P46, so it is a control, and its S3c half is the agreement check `D15 S3c publisher` |
+| `checks.py` | failures 36: the 30 flip checks and the 6 agreement checks that need P47 (`aws-82`'s agreement holds today). Every control passes |
 | `run_p45.sh --selfcheck` | same as both expected files |
 | `run_p45.sh` | differs (28 lines): 3 `gcp` verdicts and the `holds:` lines |
 | `run_core.sh --oracle` | as expected. Every mutant changes at least one of its verdicts |

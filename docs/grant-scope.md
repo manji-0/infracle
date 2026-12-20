@@ -539,7 +539,7 @@ This changes the meaning of `cannot(X, "hold", <pattern>)` in [permissions.md](.
 | P3 | [Scope](#scope) | `aws-5a`; `aws-p3` (admin no longer holds the partner identity) | `aws-5b` (the other account's trust names ours: `unmet`) |
 | Decision 6 | [Scope](#scope): a same-account trust that names the caller is enough | `aws-54` (`Principal: "*"` in the same account) | `aws-50` (`unmet`), `aws-57` (`met`) |
 | P4, Decisions 9 to 11 | [Preconditions](#preconditions-of-a-takeover-p4) | `gcp-20`, `21`, `22`, `31`; `aws-20` | `gcp-02`, `03`, `04`, `05`, `19` (`unmet`); `aws-14`, `aws-20b` (`unmet`) |
-| Decision 15 | [One reading of members and projects](#one-reading-of-members-and-projects-s3c) | `gcp-24c` (publisher granted on the project's number); the federated-sender check on `gcp-24d` | |
+| Decision 15 | [One reading of members and projects](#one-reading-of-members-and-projects-s3c) | `gcp-24c` (publisher granted on the project's number: P46 already reads it for the sets, so the check is that S3c reads it too); the federated-sender check on `gcp-24d` | |
 | Decision 14 | `hold` with a pattern | `core.infra`: `cannot(Remover, "hold", "*")` | |
 | X1 | [Guardrails](#guardrails) | `core` probes (hand-written) | `core` probes without a guardrail |
 
