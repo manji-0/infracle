@@ -299,7 +299,7 @@ const IamRoleCreated111111111111: PermissionSet = {
 - **Trust.** The creator writes the new role's trust policy, so it can name itself. `trusts` lists every creator. Under [Decision 6](#decision-6-a-same-account-trust-is-enough-on-its-own), a creator then holds the role with no `sts:AssumeRole`. A created user has `trusts: []` and is held through `iam:CreateAccessKey` or `CreateLoginProfile`, written as `pass` (D-indirect).
 - **What reaches it.** The creators' other statements are matched against the ARN pattern the `Create…` statement allows (`arn:aws:iam::111111111111:role/tmp-*`). `AttachRolePolicy` and `PutRolePolicy` there become `grant(IamRoleCreated…)`, and `iam:PassRole` there becomes `pass`.
 - **What binds it.** No document of the creator binds it, and no `deny` of the creator does: the page says Zhang "can create a user that can then access Amazon S3 resources that he can't access". Guardrails that bound its account do bind it.
-- **Boundary conditions.** A `Create…` statement with an `iam:PermissionsBoundary` condition would force a boundary onto the new set. That condition is not read: the allow keeps it, with a note. That is toward reachable.
+- **Boundary conditions.** A `Create…` statement with an `iam:PermissionsBoundary` condition would force a boundary onto the new set. That condition is not read: the allow keeps it, with a note. That is toward reachable. **Changed by P53** ([guardrail-import.md, Decision 10](./guardrail-import.md#decision-10-a-boundary-forced-at-creation)): the condition is read, and the forced boundary makes a created set of its own, bound by it.
 - **Patterns and drift.** No pattern matches a created set, since it does not exist until someone creates it, and `drift` skips it, since it has no `terraform`.
 - **One set per account is enough.** A second creator's grants to the shared set matter only if the attacker holds that creator, and then it can create its own.
 
@@ -594,7 +594,7 @@ Written before the implementation, in [`prototype/permissions/p47/`](../prototyp
 
 ## Left out of P47
 
-- **The guardrail import** (SCPs, boundaries' ceilings, GCP deny policies): the shape is fixed [here](#guardrails), and the reading comes in the guardrail-import stage.
+- **The guardrail import** (SCPs, boundaries' ceilings, GCP deny policies): the shape is fixed [here](#guardrails), and the reading comes in the guardrail-import stage (done in P53, [guardrail-import.md](./guardrail-import.md)).
 - **Session policies** and `aws:PrincipalArn` wildcards in resource policies.
 - **GCP:** organization policy constraints and `iam.roles.update`, which belong to P48.
 - **The rest of O11:** the `SourceVpc` deny, a project named by its number, and the missing `_iam_policy` types.

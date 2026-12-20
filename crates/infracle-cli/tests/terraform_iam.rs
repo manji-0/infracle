@@ -1875,6 +1875,23 @@ fn a_deny_administrator_granted_in_the_organizations_state_lifts_the_deny_policy
 }
 
 #[test]
+fn a_state_given_as_its_own_guardrails_is_read_twice_apart_and_keeps_the_verdict() {
+    let state = scp_at_root();
+    let (_s, path) = state_file(&state);
+    let run = infracle(&["import", "terraform", &path, "--guardrails", &path]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            "it is read as module.guardrails_1.aws_organizations_policy_attachment.guard"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(verdict(&import_of(&state), DELETE_DB), "met");
+    assert_eq!(verdict(&run.stdout, DELETE_DB), "met");
+}
+
+#[test]
 fn a_management_role_held_in_the_organizations_state_lifts_the_scp_for_who_assumes_it() {
     let mgmt_role = format!("arn:aws:iam::{MGMT}:role/org-admin");
     let reports = "arn:aws:iam::111111111111:role/reports";
@@ -1888,15 +1905,15 @@ fn a_management_role_held_in_the_organizations_state_lifts_the_scp_for_who_assum
     add_resource(
         &mut org,
         "aws_iam_role.admin",
-        json!({"arn": mgmt_role, "name": "admin",
+        json!({"arn": mgmt_role, "name": "admin-breakglass",
                "assume_role_policy": doc(json!([{"Effect": "Allow",
                    "Principal": {"AWS": reports}, "Action": "sts:AssumeRole"}]))}),
     );
-    // Its policy names its role `admin`, as the workload's break-glass role is named too.
+    // Its policy names its role by the name the workload's break-glass role has too.
     add_resource(
         &mut org,
         "aws_iam_role_policy.admin",
-        json!({"name": "org", "role": "admin",
+        json!({"name": "org", "role": "admin-breakglass",
                "policy": doc(json!([allow("organizations:*", "*")]))}),
     );
     let mut workload = state_at(AWS);
@@ -1928,7 +1945,13 @@ fn a_management_role_held_in_the_organizations_state_lifts_the_scp_for_who_assum
         .find(|(_, s)| s.allow.contains("revoke(ScpGuard111111111111)"))
         .unwrap_or_else(|| panic!("no set revokes the SCP\n{out}"));
     assert!(theirs.0.contains("Guardrails"), "{out}");
-    assert!(run.stderr.contains("aws_iam_role.admin"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("aws_iam_role.admin")
+            && run.stderr.contains("has the name of a principal")
+            && run.stderr.contains("admin-breakglass.guardrails_1"),
+        "{}",
+        run.stderr
+    );
     assert_eq!(verdict(out, DELETE_DB), "unmet");
     // Without the organization's IAM, the SCP holds.
     let mut alone = workload.clone();
