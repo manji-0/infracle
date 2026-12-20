@@ -783,17 +783,36 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.place_components();
     }
 
-    /// Each declared component in its project.
+    /// Each declared component in its project, and every other component in the project its own
+    /// resource names: a forwarding rule, a Cloud NAT, and a part of a role (the primary of a
+    /// Cloud SQL instance) by the role's resource. A declared target that is a role is placed
+    /// too, for the scope of its name; its parts carry the `account`.
     fn place_components(&mut self) {
-        let placed: Vec<(Address, String)> = self
+        let resources = self.ids.resources();
+        let find = |a: &Address| resources.iter().find(|r| &r.address == a);
+        let mut placed: Vec<(Identity, String)> = self
             .declared
             .iter()
             .filter(|(_, k, _)| *k != Kind::Account)
-            .filter_map(|(a, _, p)| Some(((*a).clone(), (*p)?.to_string())))
+            .filter_map(|(a, _, _)| {
+                Some((
+                    Identity::Resource((*a).clone()),
+                    own_project(find(a)?)?.to_string(),
+                ))
+            })
             .collect();
-        for (address, project) in placed {
+        for (key, address) in self.p.component_sources() {
+            let Some(r) = find(&address).filter(|r| r.tf_type.starts_with("google_")) else {
+                continue;
+            };
+            if let Some(project) = own_project(r) {
+                if !placed.iter().any(|(k, _)| k == &key) {
+                    placed.push((key, project.to_string()));
+                }
+            }
+        }
+        for (component, project) in placed {
             let account = self.project(&project);
-            let component = Identity::Resource(address);
             if !self.outside.placed.iter().any(|(c, _)| c == &component) {
                 self.outside.placed.push((component, account));
             }
@@ -1293,15 +1312,33 @@ impl<'p, 'a> Reading<'p, 'a> {
 }
 
 /// The project of a resource: its `project`, or, for a service account, the project its email
-/// names.
+/// names, or the project its `self_link` names.
 fn project_of_resource(r: &Resource) -> Option<&str> {
-    r.attrs.text("project").or_else(|| {
-        r.attrs
-            .text("email")?
-            .rsplit_once('@')?
-            .1
-            .strip_suffix(".iam.gserviceaccount.com")
-    })
+    r.attrs
+        .text("project")
+        .or_else(|| {
+            r.attrs
+                .text("email")?
+                .rsplit_once('@')?
+                .1
+                .strip_suffix(".iam.gserviceaccount.com")
+        })
+        .or_else(|| self_link_project(r))
+}
+
+/// The project a resource's `self_link` names (`…/projects/<id>/…`).
+fn self_link_project(r: &Resource) -> Option<&str> {
+    let (_, rest) = r.attrs.text("self_link")?.split_once("/projects/")?;
+    rest.split('/').next().filter(|p| !p.is_empty())
+}
+
+/// The project a component lives in (Decision 4): [`project_of_resource`], or none when its
+/// `project` and its `self_link` disagree, as the import cannot tell which holds.
+fn own_project(r: &Resource) -> Option<&str> {
+    match (r.attrs.text("project"), self_link_project(r)) {
+        (Some(p), Some(s)) if p != s => None,
+        _ => project_of_resource(r),
+    }
 }
 
 /// The name base of a member: `Identity`, the words before the `@` and the first label after

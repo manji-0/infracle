@@ -1134,44 +1134,44 @@ const CASES: &[Case] = &[
         "// not modeled: google_compute_region_network_firewall_policy_association.p (google_compute_region_network_firewall_policy_association)",
     ]),
     ("target pool", &[
-        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceBatch], passthrough: true, requires: [RegionBackendServiceBatch], fulfils: [ForwardingRuleBatchEntry], terraform: \"google_compute_forwarding_rule.batch\" }",
+        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceBatch], passthrough: true, requires: [RegionBackendServiceBatch], fulfils: [ForwardingRuleBatchEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_forwarding_rule.batch\" }",
         "const ForwardingRuleBatchEntry: Role = { label: \"google_compute_forwarding_rule.batch (entry)\", needs: 1 }",
     ], &[
-        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], terraform: \"google_compute_forwarding_rule.batch\" }",
+        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_forwarding_rule.batch\" }",
         "// note: google_compute_forwarding_rule.batch: target https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/targetPools/pool is not in the state; no backend is read",
         "// note: google_compute_forwarding_rule.batch: target https://www.googleapis.com/compute/v1/projects/shop-synthetic/regions/asia-northeast1/targetPools/pool is a target pool or a target instance; it is not read",
     ]),
     ("target instance", &[
-        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceBatch], passthrough: true, requires: [RegionBackendServiceBatch], fulfils: [ForwardingRuleBatchEntry], terraform: \"google_compute_forwarding_rule.batch\" }",
+        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceBatch], passthrough: true, requires: [RegionBackendServiceBatch], fulfils: [ForwardingRuleBatchEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_forwarding_rule.batch\" }",
         "const ForwardingRuleBatchEntry: Role = { label: \"google_compute_forwarding_rule.batch (entry)\", needs: 1 }",
     ], &[
-        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], terraform: \"google_compute_forwarding_rule.batch\" }",
+        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_forwarding_rule.batch\" }",
         "// note: google_compute_forwarding_rule.batch: target https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-a/targetInstances/ti is not in the state; no backend is read",
         "// note: google_compute_forwarding_rule.batch: target https://www.googleapis.com/compute/v1/projects/shop-synthetic/zones/asia-northeast1-a/targetInstances/ti is a target pool or a target instance; it is not read",
     ]),
     ("tcp proxy", &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "// note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs",
     ], &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet], forwardsTo: [BackendServiceApp], requires: [BackendServiceApp], fulfils: [GlobalForwardingRuleAppEntry], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet], forwardsTo: [BackendServiceApp], requires: [BackendServiceApp], fulfils: [GlobalForwardingRuleAppEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "// note: google_compute_global_forwarding_rule.app: its target is not a proxy in the state; no backend is read",
         "// not modeled: google_compute_target_tcp_proxy.tcp (google_compute_target_tcp_proxy)",
     ]),
     ("ssl proxy", &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "// note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs",
     ], &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet], forwardsTo: [BackendServiceReports], requires: [BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet], forwardsTo: [BackendServiceReports], requires: [BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "// note: google_compute_global_forwarding_rule.app: its target is not a proxy in the state; no backend is read",
         "// not modeled: google_compute_target_ssl_proxy.ssl (google_compute_target_ssl_proxy)",
     ]),
     ("target missing", &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "const GlobalForwardingRuleAppEntry: Role = { label: \"google_compute_global_forwarding_rule.app (entry)\", needs: 1 }",
         "const FirewallAllowGfe: Firewall = { label: \"google_compute_firewall.allow_gfe\", allows: [GlobalForwardingRuleApp], terraform: \"google_compute_firewall.allow_gfe\" }",
         "// note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs",
     ], &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "const FirewallAllowGfe: Firewall = { label: \"google_compute_firewall.allow_gfe\", terraform: \"google_compute_firewall.allow_gfe\" }",
         "// note: google_compute_global_forwarding_rule.app: target https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/targetHttpProxies/nope is not in the state; no backend is read",
         "// note: google_compute_global_forwarding_rule.app: target https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/targetHttpProxies/nope is not in the state",
@@ -1179,11 +1179,11 @@ const CASES: &[Case] = &[
         "// note: google_compute_firewall.allow_gfe: 35.191.0.0/16 is a range of Google's front ends and health checks, and no global external load balancer is in the state; nothing is allowed, and a load balancer outside the state is not seen",
     ]),
     ("url map missing", &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "const GlobalForwardingRuleAppEntry: Role = { label: \"google_compute_global_forwarding_rule.app (entry)\", needs: 1 }",
         "// note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs",
     ], &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "// note: google_compute_global_forwarding_rule.app: the URL map of google_compute_target_http_proxy.app is not in the state",
         "// note: google_compute_target_http_proxy.app: URL map https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/urlMaps/nope is not in the state",
     ]),
@@ -1193,10 +1193,10 @@ const CASES: &[Case] = &[
         "// note: google_compute_global_forwarding_rule.app: backend service https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/backendServices/nope is not in the state",
     ]),
     ("backend service missing (passthrough)", &[
-        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceBatch], passthrough: true, requires: [RegionBackendServiceBatch], fulfils: [ForwardingRuleBatchEntry], terraform: \"google_compute_forwarding_rule.batch\" }",
+        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceBatch], passthrough: true, requires: [RegionBackendServiceBatch], fulfils: [ForwardingRuleBatchEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_forwarding_rule.batch\" }",
         "const ForwardingRuleBatchEntry: Role = { label: \"google_compute_forwarding_rule.batch (entry)\", needs: 1 }",
     ], &[
-        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], terraform: \"google_compute_forwarding_rule.batch\" }",
+        "const ForwardingRuleBatch: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.batch\", in: AsiaNortheast1, attaches: [SubnetworkApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_forwarding_rule.batch\" }",
         "// note: google_compute_forwarding_rule.batch: backend_service projects/shop-synthetic/regions/asia-northeast1/backendServices/nope is not in the state",
         "// note: google_compute_forwarding_rule.batch: backend service projects/shop-synthetic/regions/asia-northeast1/backendServices/nope is not in the state",
     ]),
@@ -1205,12 +1205,12 @@ const CASES: &[Case] = &[
         "// note: google_compute_url_map.app: a route action's weighted backend services are not read",
     ]),
     ("gfe with no global external lb (target missing)", &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "const GlobalForwardingRuleAppEntry: Role = { label: \"google_compute_global_forwarding_rule.app (entry)\", needs: 1 }",
         "const FirewallAllowGfe: Firewall = { label: \"google_compute_firewall.allow_gfe\", allows: [GlobalForwardingRuleApp], terraform: \"google_compute_firewall.allow_gfe\" }",
         "// note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs",
     ], &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "const FirewallAllowGfe: Firewall = { label: \"google_compute_firewall.allow_gfe\", terraform: \"google_compute_firewall.allow_gfe\" }",
         "// note: google_compute_global_forwarding_rule.app: target https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/targetHttpProxies/nope is not in the state; no backend is read",
         "// note: google_compute_global_forwarding_rule.app: target https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/targetHttpProxies/nope is not in the state",
@@ -1332,26 +1332,26 @@ const CASES: &[Case] = &[
         "// note: google_compute_global_forwarding_rule.app: backend service app is not in the state",
     ]),
     ("global rule internal managed", &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "const FirewallAllowGfe: Firewall = { label: \"google_compute_firewall.allow_gfe\", allows: [GlobalForwardingRuleApp], terraform: \"google_compute_firewall.allow_gfe\" }",
     ], &[
-        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], terraform: \"google_compute_global_forwarding_rule.app\" }",
+        "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", scope: \"global\", attaches: [SubnetworkApp], forwardsTo: [BackendServiceApp, BackendServiceReports], requires: [BackendServiceApp, BackendServiceReports], fulfils: [GlobalForwardingRuleAppEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }",
         "const FirewallAllowGfe: Firewall = { label: \"google_compute_firewall.allow_gfe\", terraform: \"google_compute_firewall.allow_gfe\" }",
         "// note: google_compute_global_forwarding_rule.app: an internal forwarding rule that names no subnetwork",
         "// note: google_compute_firewall.allow_gfe: 130.211.0.0/22 is a range of Google's front ends and health checks, and no global external load balancer is in the state; nothing is allowed, and a load balancer outside the state is not seen",
         "// note: google_compute_firewall.allow_gfe: 35.191.0.0/16 is a range of Google's front ends and health checks, and no global external load balancer is in the state; nothing is allowed, and a load balancer outside the state is not seen",
     ]),
     ("regional rule external managed", &[
-        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], requires: [RegionBackendServiceAdmin], fulfils: [ForwardingRuleAdminEntry], terraform: \"google_compute_forwarding_rule.admin\" }",
+        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], requires: [RegionBackendServiceAdmin], fulfils: [ForwardingRuleAdminEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_forwarding_rule.admin\" }",
     ], &[
-        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: AsiaNortheast1, attaches: [Internet, SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], requires: [RegionBackendServiceAdmin], fulfils: [ForwardingRuleAdminEntry], terraform: \"google_compute_forwarding_rule.admin\" }",
+        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: AsiaNortheast1, attaches: [Internet, SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], requires: [RegionBackendServiceAdmin], fulfils: [ForwardingRuleAdminEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_forwarding_rule.admin\" }",
     ]),
     ("admin in another region", &[
-        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], requires: [RegionBackendServiceAdmin], fulfils: [ForwardingRuleAdminEntry], terraform: \"google_compute_forwarding_rule.admin\" }",
+        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: AsiaNortheast1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], requires: [RegionBackendServiceAdmin], fulfils: [ForwardingRuleAdminEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_forwarding_rule.admin\" }",
         "const FirewallAllowProxyOnly: Firewall = { label: \"google_compute_firewall.allow_proxy_only\", allows: [ForwardingRuleAdmin], terraform: \"google_compute_firewall.allow_proxy_only\" }",
     ], &[
         "const UsCentral1: Region = { label: \"us-central1\" }",
-        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: UsCentral1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], requires: [RegionBackendServiceAdmin], fulfils: [ForwardingRuleAdminEntry], terraform: \"google_compute_forwarding_rule.admin\" }",
+        "const ForwardingRuleAdmin: CloudLoadBalancing = { label: \"google_compute_forwarding_rule.admin\", in: UsCentral1, attaches: [SubnetworkApp], forwardsTo: [RegionBackendServiceAdmin], requires: [RegionBackendServiceAdmin], fulfils: [ForwardingRuleAdminEntry], account: GcpProjectShopSynthetic, terraform: \"google_compute_forwarding_rule.admin\" }",
         "const FirewallAllowProxyOnly: Firewall = { label: \"google_compute_firewall.allow_proxy_only\", terraform: \"google_compute_firewall.allow_proxy_only\" }",
         "// note: google_compute_firewall.allow_proxy_only: 10.0.32.0/23 reaches the proxy-only subnet google_compute_subnetwork.proxy, and no load balancer of the state uses it; nothing is allowed for it",
     ]),

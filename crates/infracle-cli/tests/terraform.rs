@@ -2048,7 +2048,7 @@ fn the_gcp_declarations_are_typed_with_the_gcp_presets_and_the_global_ones_sit_n
         "const GlobalForwardingRuleApp: CloudLoadBalancing = { label: \"google_compute_global_forwarding_rule.app\", \
          scope: \"global\", attaches: [Internet, SubnetworkApp], forwardsTo: [BackendServiceApp], \
          requires: [BackendServiceApp], fulfils: [GlobalForwardingRuleAppEntry], \
-         terraform: \"google_compute_global_forwarding_rule.app\" }"
+         account: GcpProjectShopSynthetic, terraform: \"google_compute_global_forwarding_rule.app\" }"
     );
     // A zone's region is its name without the last `-<letter>`; the instances have no region.
     assert_eq!(
@@ -2303,7 +2303,8 @@ fn a_private_cloud_nat_is_no_way_to_the_internet() {
     );
     let out = import_of(&state);
     assert!(
-        decl_line(&out, "RouterNatNat").contains("attaches: [NetworkShop], terraform"),
+        decl_line(&out, "RouterNatNat")
+            .contains("attaches: [NetworkShop], account: GcpProjectShopSynthetic, terraform"),
         "{out}"
     );
     assert!(

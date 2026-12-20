@@ -405,7 +405,7 @@ fn a_replication_group_with_automatic_failover_is_a_failover_role_of_its_nodes_w
         "type: \"cache\", in: ApNortheast1a, attaches: [SubnetPrivateA], guardedBy: [SecurityGroupCache], fulfils: [primary(ElasticacheReplicationGroupMain)]"
     ));
     assert!(g.decl("ElasticacheReplicationGroupMainNode2").contains(
-        "in: ApNortheast1c, attaches: [SubnetPrivateC], guardedBy: [SecurityGroupCache], fulfils: [ElasticacheReplicationGroupMain] }"
+        "in: ApNortheast1c, attaches: [SubnetPrivateC], guardedBy: [SecurityGroupCache], fulfils: [ElasticacheReplicationGroupMain], account: AwsAccount111111111111 }"
     ));
 }
 
@@ -882,11 +882,11 @@ fn a_standard_tier_instance_is_a_failover_role_of_its_primary_and_replica() {
         g.decl("RedisInstanceCachePrimary"),
         "const RedisInstanceCachePrimary: Component = { label: \"google_redis_instance.cache \
          (primary)\", type: \"cache\", in: AsiaNortheast1A, attaches: [NetworkApp], fulfils: \
-         [primary(RedisInstanceCache)] }"
+         [primary(RedisInstanceCache)], account: GcpProjectPatternsSynthetic }"
     );
     assert!(g
         .decl("RedisInstanceCacheReplica")
-        .contains("in: AsiaNortheast1C, attaches: [NetworkApp], fulfils: [RedisInstanceCache] }"));
+        .contains("in: AsiaNortheast1C, attaches: [NetworkApp], fulfils: [RedisInstanceCache], account: GcpProjectPatternsSynthetic }"));
     assert!(g.text.contains("// note: google_redis_instance.cache: switchover 30s is Google's average unavailability during an automated repair, not an upper bound"));
     let run = g.verify();
     assert_eq!(verdict(&run, "survives(Api, LoseZoneA)"), "met  [up]");
@@ -903,7 +903,7 @@ fn a_basic_tier_instance_is_a_plain_role_of_its_primary_and_loses_the_zone() {
     );
     assert!(g
         .decl("RedisInstanceCachePrimary")
-        .contains("type: \"cache\", in: AsiaNortheast1A, attaches: [NetworkApp], fulfils: [RedisInstanceCache] }"));
+        .contains("type: \"cache\", in: AsiaNortheast1A, attaches: [NetworkApp], fulfils: [RedisInstanceCache], account: GcpProjectPatternsSynthetic }"));
     assert!(!g.text.contains("RedisInstanceCacheReplica"));
     let run = g.verify();
     assert_eq!(verdict(&run, "survives(Api, LoseZoneA)"), "unmet  [down]");

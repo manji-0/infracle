@@ -481,16 +481,37 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The account of each declared component, by its ARN (Decision 4).
+    ///
+    /// Every other component lives where its own resource says, the same way: a load balancer,
+    /// an internet gateway, an Aurora instance, and a part of a role (the primary of a Multi-AZ
+    /// database, a node of a cache) by the role's resource. A declared target that is a role
+    /// (a Multi-AZ database) is placed too, for the scope of its name; the role itself carries
+    /// no `account`, its parts do.
     fn place_components(&mut self) {
-        let placed: Vec<(Address, String)> = self
+        let resources = self.ids.resources();
+        let find = |a: &Address| resources.iter().find(|r| &r.address == a);
+        let mut placed: Vec<(Identity, String)> = self
             .declared
             .iter()
             .filter(|d| !matches!(d.target, Target::Role | Target::User))
-            .filter_map(|d| Some((d.address.clone(), Self::arn_account(d.arn)?.to_string())))
+            .filter_map(|d| {
+                let account = own_account(find(d.address)?)?;
+                Some((Identity::Resource(d.address.clone()), account.to_string()))
+            })
             .collect();
-        for (address, account) in placed {
+        for (key, address) in self.p.component_sources() {
+            let Some(r) = find(&address).filter(|r| r.tf_type.starts_with("aws_")) else {
+                continue;
+            };
+            if let Some(account) = own_account(r) {
+                if !placed.iter().any(|(k, _)| k == &key) {
+                    placed.push((key, account.to_string()));
+                }
+            }
+        }
+        for (key, account) in placed {
             let a = self.account(&account);
-            self.outside.placed.push((Identity::Resource(address), a));
+            self.outside.placed.push((key, a));
         }
     }
 
@@ -1702,6 +1723,19 @@ fn aws_principals(st: &Statement) -> Vec<String> {
             aws: Some(list), ..
         } => list.clone(),
         _ => Vec::new(),
+    }
+}
+
+/// The AWS account a resource's own attributes say it lives in: the account field of its ARN,
+/// or its `owner_id` ("the ID of the AWS account that owns" a VPC, a subnet, an internet gateway,
+/// a security group, a transit gateway). None when it has neither, or when the two disagree:
+/// the import cannot tell, and no account leaves it in every pattern's scope.
+fn own_account(r: &Resource) -> Option<&str> {
+    let arn = r.arn().and_then(Reading::arn_account);
+    let owner = r.attrs.text("owner_id").filter(|o| !o.is_empty());
+    match (arn, owner) {
+        (Some(a), Some(o)) if a != o => None,
+        (a, o) => a.or(o),
     }
 }
 

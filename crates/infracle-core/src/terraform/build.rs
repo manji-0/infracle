@@ -491,13 +491,21 @@ impl<'a> Pass<'a> {
 
     /// Adds `field` last to the declaration whose identity is `identity`, made before the sets:
     /// `runsAs` on an external sender. `account` goes on every component of the resource: the
-    /// component itself, or the zone copies of a store declared as a role, never the role.
+    /// component itself, or the zone copies of a store declared as a role, never the role. For
+    /// [`Identity::Member`] it goes on each part of that name of the role.
     pub(super) fn add_field(&mut self, identity: &Identity, field: Field) {
         let decls = self.decls.iter_mut().chain(self.channels.iter_mut());
         if matches!(field, Field::Account(_)) {
             let address = identity.terraform().cloned();
             for decl in decls {
+                let member = match (identity, &decl.identity) {
+                    (Identity::Member { role, part }, Identity::Part(p)) => {
+                        p == part && super::skeleton::part_of_role(decl, role)
+                    }
+                    _ => false,
+                };
                 let same = &decl.identity == identity
+                    || member
                     || (address.is_some() && decl.terraform() == address.as_ref());
                 if same && decl.ty.kind() == Kind::Component {
                     decl.fields.push(field.clone());
@@ -549,6 +557,40 @@ impl<'a> Pass<'a> {
             .chain(&self.security)
             .chain(&self.channels)
             .any(|d| &d.identity == identity)
+    }
+
+    /// Each component declaration with the resource whose own attributes say where it lives:
+    /// its own (or the one a zone copy is of), keyed by that resource; or, for a part that no
+    /// resource of its own backs (the primary of a Multi-AZ database, a node of a cache), the
+    /// resource of the role it is a part of, keyed as [`Identity::Member`]. In declaration
+    /// order, each key once.
+    pub(super) fn component_sources(&self) -> Vec<(Identity, Address)> {
+        let mut out: Vec<(Identity, Address)> = Vec::new();
+        for d in self.decls.iter().chain(&self.channels) {
+            if d.ty.kind() != Kind::Component {
+                continue;
+            }
+            let found = match (&d.identity, d.terraform()) {
+                (_, Some(a)) => Some((Identity::Resource(a.clone()), a.clone())),
+                (Identity::Part(part), None) => d.fulfils().iter().find_map(|f| match &f.role {
+                    Identity::Resource(r) | Identity::Shard { group: r, .. } => Some((
+                        Identity::Member {
+                            role: r.clone(),
+                            part: part.clone(),
+                        },
+                        r.clone(),
+                    )),
+                    _ => None,
+                }),
+                _ => None,
+            };
+            if let Some(found) = found {
+                if !out.iter().any(|(k, _)| k == &found.0) {
+                    out.push(found);
+                }
+            }
+        }
+        out
     }
 
     /// The AWS account ids of the external components of S3b (`Account<ID>`), in the order made.

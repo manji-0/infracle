@@ -2283,8 +2283,8 @@ fn an_external_account_of_a_state_without_iam_lives_in_its_account() {
 #[test]
 fn a_component_whose_own_resource_names_no_account_has_none() {
     // The account comes from the component's own ARN or project, never from a sibling: with the
-    // instance's ARN or project gone, the instance has no account though the function or the
-    // topic beside it has one. No note, as with IAM.
+    // instance's ARN, or its project and self link, gone, the instance has no account though the
+    // function or the topic beside it has one. No note, as with IAM.
     let mut aws = without_iam(AWS);
     values(&mut aws, "aws_instance.app")
         .as_object_mut()
@@ -2297,10 +2297,12 @@ fn a_component_whose_own_resource_names_no_account_has_none() {
         "{out}"
     );
     let mut gcp = without_iam(GCP);
-    values(&mut gcp, "google_compute_instance.app")
+    let instance = values(&mut gcp, "google_compute_instance.app")
         .as_object_mut()
-        .unwrap()
-        .remove("project");
+        .unwrap();
+    // Its self link names the project too.
+    instance.remove("project");
+    instance.remove("self_link");
     let out = import_of(&gcp);
     assert!(!decl(&out, "InstanceApp").contains("account:"), "{out}");
     assert!(
@@ -2344,4 +2346,120 @@ fn a_role_of_another_account_that_may_be_granted_a_policy_still_sends() {
         true,
     );
     assert_eq!(verdict(&out, OTHER_SENDS), "met", "{out}");
+}
+
+// ---- the account of every component (account scope, Q1) ------------------------------------
+
+const AURORA_REDIS: &str = "prototype/terraform/patterns/aws-ecs-aurora-redis/state.json";
+const EDGE: &str = "prototype/terraform/edge.tfstate.json";
+
+fn account_of_decl(out: &str, name: &str) -> Option<String> {
+    fields(decl(out, name)).get("account").cloned()
+}
+
+#[test]
+fn every_component_whose_own_resource_names_its_account_carries_it() {
+    // An internet gateway, a load balancer and an Aurora instance by their ARN; the nodes of a
+    // replication group, which no resource of their own backs, by the group's ARN.
+    let out = import_of(&state_at(AURORA_REDIS));
+    let here = Some("AwsAccount111111111111".to_string());
+    for name in [
+        "InternetGatewayIgw",
+        "LbApp",
+        "RdsClusterInstanceMainReader",
+        "RdsClusterInstanceMainWriter",
+        "ElasticacheReplicationGroupMainNode1",
+        "ElasticacheReplicationGroupMainNode2",
+    ] {
+        assert_eq!(account_of_decl(&out, name), here, "{name}\n{out}");
+    }
+    // A NAT gateway's resource names no account (no ARN, no owner): none is invented.
+    assert_eq!(account_of_decl(&out, "NatGatewayNatA"), None, "{out}");
+    // GCP: a Cloud NAT and the forwarding rules by their `project`, and the primary and the
+    // standby of a Cloud SQL instance by the instance's.
+    let out = import_of(&state_at(EDGE));
+    let shop = Some("GcpProjectShopSynthetic".to_string());
+    for name in [
+        "RouterNatNat",
+        "GlobalForwardingRuleApp",
+        "ForwardingRuleBatch",
+        "SqlDatabaseInstanceOrdersPrimary",
+        "SqlDatabaseInstanceOrdersStandby",
+    ] {
+        assert_eq!(account_of_decl(&out, name), shop, "{name}\n{out}");
+    }
+    // A Cloudflare zone lives in a Cloudflare account, which is no AWS account or GCP project.
+    assert_eq!(account_of_decl(&out, "CfZoneShop"), None, "{out}");
+}
+
+#[test]
+fn no_account_is_declared_that_nothing_lives_in() {
+    // Before, the Aurora cluster and the replication group (roles, which carry no account) made
+    // `AwsAccount111111111111` while no component of the state carried it.
+    for path in [AURORA_REDIS, EDGE] {
+        let out = import_of(&state_at(path));
+        for account in account_decls(&out) {
+            let used = out
+                .lines()
+                .filter(|l| !l.starts_with(&format!("const {account}:")))
+                .any(|l| {
+                    l.contains(&format!("account: {account}"))
+                        || l.contains(&format!("partOf: {account}"))
+                });
+            assert!(used, "{path}: nothing lives in {account}\n{out}");
+        }
+    }
+}
+
+#[test]
+fn an_aws_component_with_no_arn_lives_in_its_owner_and_a_disagreement_gives_none() {
+    let gateway = |arn: Option<&str>, owner: Option<&str>| {
+        let mut state = state_at(AURORA_REDIS);
+        let v = values(&mut state, "aws_internet_gateway.igw");
+        v["arn"] = json!(arn);
+        v["owner_id"] = json!(owner);
+        account_of_decl(&import_of(&state), "InternetGatewayIgw")
+    };
+    // `owner_id`: "The ID of the AWS account that owns the internet gateway".
+    assert_eq!(
+        gateway(None, Some("222222222222")),
+        Some("AwsAccount222222222222".to_string())
+    );
+    // Both, and they agree: that account.
+    assert_eq!(
+        gateway(
+            Some("arn:aws:ec2:ap-northeast-1:222222222222:internet-gateway/igw-1"),
+            Some("222222222222")
+        ),
+        Some("AwsAccount222222222222".to_string())
+    );
+    // They disagree: the import cannot tell, and no account leaves it in every scope.
+    assert_eq!(
+        gateway(
+            Some("arn:aws:ec2:ap-northeast-1:111111111111:internet-gateway/igw-1"),
+            Some("222222222222")
+        ),
+        None
+    );
+    assert_eq!(gateway(None, None), None);
+}
+
+#[test]
+fn a_gcp_component_with_no_project_lives_in_the_project_of_its_self_link() {
+    let mut state = state_at(EDGE);
+    values(&mut state, "google_compute_forwarding_rule.batch")
+        .as_object_mut()
+        .unwrap()
+        .remove("project");
+    let out = import_of(&state);
+    assert_eq!(
+        account_of_decl(&out, "ForwardingRuleBatch"),
+        Some("GcpProjectShopSynthetic".to_string()),
+        "{out}"
+    );
+    // A `project` and a self link that disagree give none.
+    let mut state = state_at(EDGE);
+    values(&mut state, "google_compute_forwarding_rule.batch")["project"] = json!("elsewhere");
+    let out = import_of(&state);
+    assert_eq!(account_of_decl(&out, "ForwardingRuleBatch"), None, "{out}");
 }
