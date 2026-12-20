@@ -365,7 +365,7 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
     assert!(!has_decl(&out, "PubsubTopicOrphanReaders"));
     // An instance that pulls a subscription keeps its roles and reads the topic after them.
     assert!(decl_line(&out, "InstanceReports").contains(
-        "fulfils: [BackendServiceReports, RegionBackendServiceAdmin, PubsubTopicResultsReaders], terraform:"
+        "fulfils: [BackendServiceReports, RegionBackendServiceAdmin, PubsubTopicResultsReaders], runsAs: [ServiceAccountReports], terraform:"
     ));
     // A service or a function attaches to no network.
     for name in ["CloudRunV2ServiceWorker", "Cloudfunctions2FunctionNotifier"] {
@@ -395,7 +395,8 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
     assert!(!out.contains("data.google_iam_policy"), "{out}");
     // The notes of S3c follow those of S2b, the ones for the principals last; then the one of
     // the entry of the load balancer that forwards to two backend services (docs/terraform.md,
-    // Entry and forwarding targets), after every other.
+    // Entry and forwarding targets), after every other. The condition note of the sets (P45) is
+    // S3c's, written once.
     let notes: Vec<&str> = out.lines().filter(|l| l.starts_with("// note:")).collect();
     let at = |text: &str| notes.iter().position(|n| n.contains(text)).unwrap();
     assert!(at("google_compute_firewall.allow_batch") < at("google_cloud_run_v2_service.intake"));
@@ -428,8 +429,8 @@ fn a_service_a_topic_delivers_to_is_decided_though_it_attaches_to_no_network() {
     };
     assert!(worker(&out).contains(": unmet  sets: "));
     let cut = out.replace(
-        "fulfils: [PubsubTopicJobsReaders], terraform: \"google_cloud_run_v2_service.worker\"",
-        "terraform: \"google_cloud_run_v2_service.worker\"",
+        "fulfils: [PubsubTopicJobsReaders], runsAs: [ServiceAccountWorker], terraform: \"google_cloud_run_v2_service.worker\"",
+        "runsAs: [ServiceAccountWorker], terraform: \"google_cloud_run_v2_service.worker\"",
     );
     assert_ne!(cut, out);
     assert!(
@@ -468,6 +469,7 @@ const PubsubTopicOrphan: Component = { label: "google_pubsub_topic.orphan", type
 const Internet: Network = { label: "インターネット" }
 const PubsubTopicPartnerIn: Component = { label: "google_pubsub_topic.partner_in", type: "topic", scope: "global", senders: [PrincipalSyncPartnerProject], deliversTo: [], terraform: "google_pubsub_topic.partner_in" }
 const PrincipalSyncPartnerProject: Component = { label: "serviceAccount:sync@partner-project.iam.gserviceaccount.com", type: "external", scope: "external", attaches: [Internet], compromisable: true }
+const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@partner-project.iam.gserviceaccount.com", allow: [write(PubsubTopicPartnerIn)], trusts: [] }
 
 // note: google_pubsub_topic.partner_in: no subscription in the state delivers the topic
 // note: PrincipalSyncPartnerProject: serviceAccount:sync@partner-project.iam.gserviceaccount.com may publish to google_pubsub_topic.partner_in; read as a part an attacker may take over
@@ -538,6 +540,7 @@ const REWRITES: &[Rewrite] = &[
             r##"const PubsubTopicJobs: Component = { label: "google_pubsub_topic.jobs", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB, PrincipalOpsExample], deliversTo: [PubsubTopicJobsReaders], terraform: "google_pubsub_topic.jobs" }"##,
             r##"const PrincipalOpsExample: Component = { label: "user:ops@example.com", type: "external", scope: "external", attaches: [Internet], compromisable: true }"##,
             r##"// note: PrincipalOpsExample: user:ops@example.com may publish to google_pubsub_topic.jobs; read as a part an attacker may take over"##,
+            r##"const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow: [write(PubsubTopicJobs)], trusts: [] }"##,
         ],
         added: &[
             r##"const PubsubTopicJobs: Component = { label: "google_pubsub_topic.jobs", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB, PrincipalOpsExample, PrincipalOpsExample2], deliversTo: [PubsubTopicJobsReaders], terraform: "google_pubsub_topic.jobs" }"##,
@@ -545,6 +548,8 @@ const REWRITES: &[Rewrite] = &[
             r##"const PrincipalOpsExample2: Component = { label: "user:ops@example.com", type: "external", scope: "external", attaches: [Internet], compromisable: true }"##,
             r##"// note: PrincipalOpsExample: group:ops@example.com may publish to google_pubsub_topic.jobs; read as a part an attacker may take over"##,
             r##"// note: PrincipalOpsExample2: user:ops@example.com may publish to google_pubsub_topic.jobs; read as a part an attacker may take over"##,
+            r##"const IdentityOpsExample2: PermissionSet = { label: "user:ops@example.com", allow: [write(PubsubTopicJobs)], trusts: [] }"##,
+            r##"const IdentityOpsExample: PermissionSet = { label: "group:ops@example.com", allow: [write(PubsubTopicJobs)], trusts: [] }"##,
         ],
     },
     Rewrite {
@@ -557,7 +562,9 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[],
-        added: &[],
+        added: &[
+            r##"const IdentitySomeoneExample: PermissionSet = { label: "user:someone@example.com", allow: [write(PubsubTopicOpen)], trusts: [] }"##,
+        ],
     },
     Rewrite {
         name: "an account of another project on a topic anyone may publish to",
@@ -568,8 +575,12 @@ const REWRITES: &[Rewrite] = &[
                 json!({"condition": [], "etag": "BwYAAAAAAAA=", "id": "projects/shop-synthetic/topics/open/roles/pubsub.publisher/serviceAccount:sync@partner-project.iam.gserviceaccount.com", "member": "serviceAccount:sync@partner-project.iam.gserviceaccount.com", "project": "shop-synthetic", "role": "roles/pubsub.publisher", "topic": "open"}),
             )
         },
-        removed: &[],
-        added: &[],
+        removed: &[
+            r##"const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@partner-project.iam.gserviceaccount.com", allow: [write(PubsubTopicPartnerIn)], trusts: [] }"##,
+        ],
+        added: &[
+            r##"const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@partner-project.iam.gserviceaccount.com", allow: [write(PubsubTopicOpen, PubsubTopicPartnerIn)], trusts: [] }"##,
+        ],
     },
     Rewrite {
         name: "allAuthenticatedUsers",
@@ -583,9 +594,12 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
         added: &[
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", sendersAll: true, deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
+            r##"const IdentityAllAuthenticatedUsers: PermissionSet = { label: "allAuthenticatedUsers", allow: [write(PubsubTopicOrders)], trusts: [] }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs)], terraform: "google_service_account.app" }"##,
         ],
     },
     Rewrite {
@@ -600,11 +614,14 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
         added: &[
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", senders: [PrincipalExampleCom], deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
             r##"const PrincipalExampleCom: Component = { label: "domain:example.com", type: "external", scope: "external", attaches: [Internet], compromisable: true }"##,
             r##"// note: PrincipalExampleCom: domain:example.com may publish to google_pubsub_topic.orders; read as a part an attacker may take over"##,
+            r##"const IdentityExampleCom: PermissionSet = { label: "domain:example.com", allow: [write(PubsubTopicOrders)], trusts: [] }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs)], terraform: "google_service_account.app" }"##,
         ],
     },
     Rewrite {
@@ -633,6 +650,7 @@ const REWRITES: &[Rewrite] = &[
         removed: &[],
         added: &[
             r##"// note: serviceAccount:999999999999-compute@developer.gserviceaccount.com: may publish to google_pubsub_topic.orphan; no part of the state runs as serviceAccount:999999999999-compute@developer.gserviceaccount.com"##,
+            r##"const Identity999999999999ComputeDeveloper: PermissionSet = { label: "serviceAccount:999999999999-compute@developer.gserviceaccount.com", allow: [write(PubsubTopicOrphan)], trusts: [] }"##,
         ],
     },
     Rewrite {
@@ -646,9 +664,11 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicOrphan: Component = { label: "google_pubsub_topic.orphan", type: "topic", scope: "global", senders: [], deliversTo: [], terraform: "google_pubsub_topic.orphan" }"##,
+            r##"const Identity123456789012ComputeDeveloper: PermissionSet = { label: "serviceAccount:123456789012-compute@developer.gserviceaccount.com", allow: [], trusts: [] }"##,
         ],
         added: &[
             r##"const PubsubTopicOrphan: Component = { label: "google_pubsub_topic.orphan", type: "topic", scope: "global", senders: [CloudRunV2ServiceIntake, Cloudfunctions2FunctionPartnerSync], deliversTo: [], terraform: "google_pubsub_topic.orphan" }"##,
+            r##"const Identity123456789012ComputeDeveloper: PermissionSet = { label: "serviceAccount:123456789012-compute@developer.gserviceaccount.com", allow: [write(PubsubTopicOrphan)], trusts: [] }"##,
         ],
     },
     Rewrite {
@@ -663,6 +683,7 @@ const REWRITES: &[Rewrite] = &[
         removed: &[],
         added: &[
             r##"// note: serviceAccount:shop-batch@shop-synthetic.iam.gserviceaccount.com: may publish to google_pubsub_topic.orphan; no part of the state runs as serviceAccount:shop-batch@shop-synthetic.iam.gserviceaccount.com"##,
+            r##"const IdentityShopBatchShopSynthetic: PermissionSet = { label: "serviceAccount:shop-batch@shop-synthetic.iam.gserviceaccount.com", allow: [write(PubsubTopicOrphan)], trusts: [] }"##,
         ],
     },
     Rewrite {
@@ -712,10 +733,12 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicJobsDead: Component = { label: "google_pubsub_topic.jobs_dead", type: "topic", scope: "global", senders: [], deliversTo: [], fulfils: [PubsubTopicJobsReaders], terraform: "google_pubsub_topic.jobs_dead" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
         added: &[
             r##"const PubsubTopicJobsDead: Component = { label: "google_pubsub_topic.jobs_dead", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [], fulfils: [PubsubTopicJobsReaders], terraform: "google_pubsub_topic.jobs_dead" }"##,
             r##"// note: google_pubsub_topic_iam_policy.jobs_dead: the condition drain is not read; read as granting roles/pubsub.publisher to serviceAccount:shop-app@shop-synthetic.iam.gserviceaccount.com"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicJobsDead, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
     },
     Rewrite {
@@ -725,9 +748,13 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicJobsDead: Component = { label: "google_pubsub_topic.jobs_dead", type: "topic", scope: "global", senders: [], deliversTo: [], fulfils: [PubsubTopicJobsReaders], terraform: "google_pubsub_topic.jobs_dead" }"##,
+            r##"const ServiceAccountNotifier: PermissionSet = { label: "google_service_account.notifier", allow: [write(PubsubTopicAudit)], terraform: "google_service_account.notifier" }"##,
+            r##"const ServiceAccountWorker: PermissionSet = { label: "google_service_account.worker", allow: [read(PubsubTopicAudit, PubsubTopicJobs, PubsubTopicJobsDead, PubsubTopicOpen, PubsubTopicOrders, PubsubTopicOrphan, PubsubTopicPartnerIn, PubsubTopicResults), write(PubsubTopicResults), delete(PubsubTopicResults)], terraform: "google_service_account.worker" }"##,
         ],
         added: &[
             r##"const PubsubTopicJobsDead: Component = { label: "google_pubsub_topic.jobs_dead", type: "topic", scope: "global", senders: [CloudRunV2ServiceWorker, Cloudfunctions2FunctionNotifier], deliversTo: [], fulfils: [PubsubTopicJobsReaders], terraform: "google_pubsub_topic.jobs_dead" }"##,
+            r##"const ServiceAccountNotifier: PermissionSet = { label: "google_service_account.notifier", allow: [read(PubsubTopicJobsDead), write(PubsubTopicAudit, PubsubTopicJobsDead), delete(PubsubTopicJobsDead)], terraform: "google_service_account.notifier" }"##,
+            r##"const ServiceAccountWorker: PermissionSet = { label: "google_service_account.worker", allow: [read(PubsubTopicAudit, PubsubTopicJobs, PubsubTopicJobsDead, PubsubTopicOpen, PubsubTopicOrders, PubsubTopicOrphan, PubsubTopicPartnerIn, PubsubTopicResults), write(PubsubTopicJobsDead, PubsubTopicResults), delete(PubsubTopicJobsDead, PubsubTopicResults)], terraform: "google_service_account.worker" }"##,
         ],
     },
     Rewrite {
@@ -742,9 +769,11 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
         added: &[
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", senders: [], deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs)], terraform: "google_service_account.app" }"##,
         ],
     },
     Rewrite {
@@ -757,8 +786,12 @@ const REWRITES: &[Rewrite] = &[
                 json!("roles/iam.devOps"),
             )
         },
-        removed: &[],
-        added: &[],
+        removed: &[
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
+        ],
+        added: &[
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [read(PubsubTopicOrders), write(PubsubTopicJobs, PubsubTopicOrders), delete(PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
+        ],
     },
     Rewrite {
         name: "a service agent role",
@@ -770,8 +803,12 @@ const REWRITES: &[Rewrite] = &[
                 json!("roles/pubsub.serviceAgent"),
             )
         },
-        removed: &[],
-        added: &[],
+        removed: &[
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
+        ],
+        added: &[
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs)], terraform: "google_service_account.app" }"##,
+        ],
     },
     Rewrite {
         name: "a role not in the table that ends in agent",
@@ -785,9 +822,11 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
         added: &[
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", senders: [], deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs)], terraform: "google_service_account.app" }"##,
         ],
     },
     Rewrite {
@@ -801,10 +840,13 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicOrphan: Component = { label: "google_pubsub_topic.orphan", type: "topic", scope: "global", senders: [], deliversTo: [], terraform: "google_pubsub_topic.orphan" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
         added: &[
             r##"const PubsubTopicOrphan: Component = { label: "google_pubsub_topic.orphan", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [], terraform: "google_pubsub_topic.orphan" }"##,
             r##"// note: google_pubsub_topic_iam_member.orphan_custom: the content of projects/other-project/roles/mystery is not in the state; read as allowing pubsub.topics.publish"##,
+            r##"// note: google_pubsub_topic_iam_member.orphan_custom: the content of projects/other-project/roles/mystery is not in the state; read as holding every permission of the action table"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [read(PubsubTopicOrphan), write(PubsubTopicJobs, PubsubTopicOrders, PubsubTopicOrphan), delete(PubsubTopicOrphan)], terraform: "google_service_account.app" }"##,
         ],
     },
     Rewrite {
@@ -818,10 +860,13 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicOrphan: Component = { label: "google_pubsub_topic.orphan", type: "topic", scope: "global", senders: [], deliversTo: [], terraform: "google_pubsub_topic.orphan" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
         added: &[
             r##"const PubsubTopicOrphan: Component = { label: "google_pubsub_topic.orphan", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [], terraform: "google_pubsub_topic.orphan" }"##,
             r##"// note: google_pubsub_topic_iam_member.orphan_custom: the content of organizations/123/roles/mystery is not in the state; read as allowing pubsub.topics.publish"##,
+            r##"// note: google_pubsub_topic_iam_member.orphan_custom: the content of organizations/123/roles/mystery is not in the state; read as holding every permission of the action table"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [read(PubsubTopicOrphan), write(PubsubTopicJobs, PubsubTopicOrders, PubsubTopicOrphan), delete(PubsubTopicOrphan)], terraform: "google_service_account.app" }"##,
         ],
     },
     Rewrite {
@@ -836,9 +881,11 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicAudit: Component = { label: "google_pubsub_topic.audit", type: "topic", scope: "global", senders: [Cloudfunctions2FunctionNotifier, InstanceReports], deliversTo: [], terraform: "google_pubsub_topic.audit" }"##,
+            r##"const ServiceAccountNotifier: PermissionSet = { label: "google_service_account.notifier", allow: [write(PubsubTopicAudit)], terraform: "google_service_account.notifier" }"##,
         ],
         added: &[
             r##"const PubsubTopicAudit: Component = { label: "google_pubsub_topic.audit", type: "topic", scope: "global", senders: [InstanceReports], deliversTo: [], terraform: "google_pubsub_topic.audit" }"##,
+            r##"const ServiceAccountNotifier: PermissionSet = { label: "google_service_account.notifier", allow: [], terraform: "google_service_account.notifier" }"##,
         ],
     },
     Rewrite {
@@ -857,6 +904,7 @@ const REWRITES: &[Rewrite] = &[
             r##"const PubsubTopicOrphan: Component = { label: "google_pubsub_topic.orphan", type: "topic", scope: "global", senders: [], deliversTo: [], terraform: "google_pubsub_topic.orphan" }"##,
             r##"const PubsubTopicPartnerIn: Component = { label: "google_pubsub_topic.partner_in", type: "topic", scope: "global", senders: [PrincipalSyncPartnerProject], deliversTo: [PubsubTopicPartnerInReaders], terraform: "google_pubsub_topic.partner_in" }"##,
             r##"const PubsubTopicResults: Component = { label: "google_pubsub_topic.results", type: "topic", scope: "global", senders: [CloudRunV2ServiceWorker], deliversTo: [PubsubTopicResultsReaders], terraform: "google_pubsub_topic.results" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
         added: &[
             r##"const PubsubTopicAudit: Component = { label: "google_pubsub_topic.audit", type: "topic", scope: "global", senders: [Cloudfunctions2FunctionNotifier, InstanceAppA, InstanceAppB, InstanceReports], deliversTo: [], terraform: "google_pubsub_topic.audit" }"##,
@@ -864,6 +912,7 @@ const REWRITES: &[Rewrite] = &[
             r##"const PubsubTopicOrphan: Component = { label: "google_pubsub_topic.orphan", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [], terraform: "google_pubsub_topic.orphan" }"##,
             r##"const PubsubTopicPartnerIn: Component = { label: "google_pubsub_topic.partner_in", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB, PrincipalSyncPartnerProject], deliversTo: [PubsubTopicPartnerInReaders], terraform: "google_pubsub_topic.partner_in" }"##,
             r##"const PubsubTopicResults: Component = { label: "google_pubsub_topic.results", type: "topic", scope: "global", senders: [CloudRunV2ServiceWorker, InstanceAppA, InstanceAppB], deliversTo: [PubsubTopicResultsReaders], terraform: "google_pubsub_topic.results" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [read(PubsubTopicAudit, PubsubTopicJobs, PubsubTopicJobsDead, PubsubTopicOpen, PubsubTopicOrders, PubsubTopicOrphan, PubsubTopicPartnerIn, PubsubTopicResults, SqlDatabaseInstanceCache, SqlDatabaseInstanceOrders), write(CloudRunV2ServiceIntake, CloudRunV2ServiceWorker, Cloudfunctions2FunctionNotifier, Cloudfunctions2FunctionPartnerSync, InstanceAppA, InstanceAppB, InstanceBastion, InstanceMetrics, InstanceReports, PubsubTopicAudit, PubsubTopicJobs, PubsubTopicJobsDead, PubsubTopicOpen, PubsubTopicOrders, PubsubTopicOrphan, PubsubTopicPartnerIn, PubsubTopicResults, SqlDatabaseInstanceCache, SqlDatabaseInstanceOrders), delete(CloudRunV2ServiceIntake, CloudRunV2ServiceWorker, Cloudfunctions2FunctionNotifier, Cloudfunctions2FunctionPartnerSync, InstanceAppA, InstanceAppB, InstanceBastion, InstanceMetrics, InstanceReports, PubsubTopicAudit, PubsubTopicJobs, PubsubTopicJobsDead, PubsubTopicOpen, PubsubTopicOrders, PubsubTopicOrphan, PubsubTopicPartnerIn, PubsubTopicResults, SqlDatabaseInstanceCache, SqlDatabaseInstanceOrders), assume(ServiceAccountApp, ServiceAccountCi, ServiceAccountNotifier, ServiceAccountPusher, ServiceAccountReports, ServiceAccountWorker), pass(ServiceAccountApp, ServiceAccountCi, ServiceAccountNotifier, ServiceAccountPusher, ServiceAccountReports, ServiceAccountWorker)], terraform: "google_service_account.app" }"##,
         ],
     },
     Rewrite {
@@ -897,8 +946,11 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"// note: google_service_account.ci: may publish to google_pubsub_topic.audit, google_pubsub_topic.jobs, google_pubsub_topic.jobs_dead, google_pubsub_topic.open, google_pubsub_topic.orders, google_pubsub_topic.orphan, google_pubsub_topic.partner_in, google_pubsub_topic.results; no part of the state runs as serviceAccount:shop-ci@shop-synthetic.iam.gserviceaccount.com"##,
+            r##"const ServiceAccountCi: PermissionSet = { label: "google_service_account.ci", allow: [read(PubsubTopicAudit, PubsubTopicJobs, PubsubTopicJobsDead, PubsubTopicOpen, PubsubTopicOrders, PubsubTopicOrphan, PubsubTopicPartnerIn, PubsubTopicResults, SqlDatabaseInstanceCache, SqlDatabaseInstanceOrders), write(CloudRunV2ServiceIntake, CloudRunV2ServiceWorker, Cloudfunctions2FunctionNotifier, Cloudfunctions2FunctionPartnerSync, InstanceAppA, InstanceAppB, InstanceBastion, InstanceMetrics, InstanceReports, PubsubTopicAudit, PubsubTopicJobs, PubsubTopicJobsDead, PubsubTopicOpen, PubsubTopicOrders, PubsubTopicOrphan, PubsubTopicPartnerIn, PubsubTopicResults, SqlDatabaseInstanceCache, SqlDatabaseInstanceOrders), delete(CloudRunV2ServiceIntake, CloudRunV2ServiceWorker, Cloudfunctions2FunctionNotifier, Cloudfunctions2FunctionPartnerSync, InstanceAppA, InstanceAppB, InstanceBastion, InstanceMetrics, InstanceReports, PubsubTopicAudit, PubsubTopicJobs, PubsubTopicJobsDead, PubsubTopicOpen, PubsubTopicOrders, PubsubTopicOrphan, PubsubTopicPartnerIn, PubsubTopicResults, SqlDatabaseInstanceCache, SqlDatabaseInstanceOrders), assume(ServiceAccountApp, ServiceAccountCi, ServiceAccountNotifier, ServiceAccountPusher, ServiceAccountReports, ServiceAccountWorker), pass(ServiceAccountApp, ServiceAccountCi, ServiceAccountNotifier, ServiceAccountPusher, ServiceAccountReports, ServiceAccountWorker)], terraform: "google_service_account.ci" }"##,
         ],
-        added: &[],
+        added: &[
+            r##"const ServiceAccountCi: PermissionSet = { label: "google_service_account.ci", allow: [], terraform: "google_service_account.ci" }"##,
+        ],
     },
     Rewrite {
         name: "a topic named in full",
@@ -938,9 +990,11 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
         added: &[
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", senders: [], deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
+            r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs)], terraform: "google_service_account.app" }"##,
         ],
     },
     Rewrite {
@@ -969,11 +1023,11 @@ const REWRITES: &[Rewrite] = &[
         removed: &[
             r##"const PubsubTopicOpen: Component = { label: "google_pubsub_topic.open", type: "topic", scope: "global", sendersAll: true, deliversTo: [PubsubTopicOpenReaders], terraform: "google_pubsub_topic.open" }"##,
             r##"const PubsubTopicOpenReaders: Role = { label: "google_pubsub_topic.open (readers)", needs: 1 }"##,
-            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders], terraform: "google_cloud_run_v2_service.intake" }"##,
+            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders], runsAs: [Identity123456789012ComputeDeveloper], terraform: "google_cloud_run_v2_service.intake" }"##,
         ],
         added: &[
             r##"const PubsubTopicOpen: Component = { label: "google_pubsub_topic.open", type: "topic", scope: "global", sendersAll: true, deliversTo: [], terraform: "google_pubsub_topic.open" }"##,
-            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, terraform: "google_cloud_run_v2_service.intake" }"##,
+            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, runsAs: [Identity123456789012ComputeDeveloper], terraform: "google_cloud_run_v2_service.intake" }"##,
             r##"// note: google_pubsub_subscription.open_intake: the topic open is not in the state"##,
             r##"// note: google_pubsub_topic.open: no subscription in the state delivers the topic"##,
         ],
@@ -1008,10 +1062,10 @@ const REWRITES: &[Rewrite] = &[
                 json!("https://hooks.example.com/jobs")
         },
         removed: &[
-            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, fulfils: [PubsubTopicJobsReaders], terraform: "google_cloud_run_v2_service.worker" }"##,
+            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, fulfils: [PubsubTopicJobsReaders], runsAs: [ServiceAccountWorker], terraform: "google_cloud_run_v2_service.worker" }"##,
         ],
         added: &[
-            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, terraform: "google_cloud_run_v2_service.worker" }"##,
+            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, runsAs: [ServiceAccountWorker], terraform: "google_cloud_run_v2_service.worker" }"##,
             r##"// note: google_pubsub_subscription.jobs_worker: pushes to https://hooks.example.com/jobs, outside the state"##,
         ],
     },
@@ -1022,12 +1076,12 @@ const REWRITES: &[Rewrite] = &[
                 json!("https://notifier-a1b2c3d4e5-an.a.run.app/open")
         },
         removed: &[
-            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders], terraform: "google_cloud_run_v2_service.intake" }"##,
-            r##"const Cloudfunctions2FunctionNotifier: CloudFunctions = { label: "google_cloudfunctions2_function.notifier", in: AsiaNortheast1, fulfils: [PubsubTopicOrdersReaders], terraform: "google_cloudfunctions2_function.notifier" }"##,
+            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders], runsAs: [Identity123456789012ComputeDeveloper], terraform: "google_cloud_run_v2_service.intake" }"##,
+            r##"const Cloudfunctions2FunctionNotifier: CloudFunctions = { label: "google_cloudfunctions2_function.notifier", in: AsiaNortheast1, fulfils: [PubsubTopicOrdersReaders], runsAs: [ServiceAccountNotifier], terraform: "google_cloudfunctions2_function.notifier" }"##,
         ],
         added: &[
-            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, terraform: "google_cloud_run_v2_service.intake" }"##,
-            r##"const Cloudfunctions2FunctionNotifier: CloudFunctions = { label: "google_cloudfunctions2_function.notifier", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders, PubsubTopicOrdersReaders], terraform: "google_cloudfunctions2_function.notifier" }"##,
+            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, runsAs: [Identity123456789012ComputeDeveloper], terraform: "google_cloud_run_v2_service.intake" }"##,
+            r##"const Cloudfunctions2FunctionNotifier: CloudFunctions = { label: "google_cloudfunctions2_function.notifier", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders, PubsubTopicOrdersReaders], runsAs: [ServiceAccountNotifier], terraform: "google_cloudfunctions2_function.notifier" }"##,
         ],
     },
     Rewrite {
@@ -1037,12 +1091,12 @@ const REWRITES: &[Rewrite] = &[
                 json!("https://asia-northeast1-shop-synthetic.cloudfunctions.net/notifier")
         },
         removed: &[
-            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders], terraform: "google_cloud_run_v2_service.intake" }"##,
-            r##"const Cloudfunctions2FunctionNotifier: CloudFunctions = { label: "google_cloudfunctions2_function.notifier", in: AsiaNortheast1, fulfils: [PubsubTopicOrdersReaders], terraform: "google_cloudfunctions2_function.notifier" }"##,
+            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders], runsAs: [Identity123456789012ComputeDeveloper], terraform: "google_cloud_run_v2_service.intake" }"##,
+            r##"const Cloudfunctions2FunctionNotifier: CloudFunctions = { label: "google_cloudfunctions2_function.notifier", in: AsiaNortheast1, fulfils: [PubsubTopicOrdersReaders], runsAs: [ServiceAccountNotifier], terraform: "google_cloudfunctions2_function.notifier" }"##,
         ],
         added: &[
-            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, terraform: "google_cloud_run_v2_service.intake" }"##,
-            r##"const Cloudfunctions2FunctionNotifier: CloudFunctions = { label: "google_cloudfunctions2_function.notifier", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders, PubsubTopicOrdersReaders], terraform: "google_cloudfunctions2_function.notifier" }"##,
+            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, runsAs: [Identity123456789012ComputeDeveloper], terraform: "google_cloud_run_v2_service.intake" }"##,
+            r##"const Cloudfunctions2FunctionNotifier: CloudFunctions = { label: "google_cloudfunctions2_function.notifier", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders, PubsubTopicOrdersReaders], runsAs: [ServiceAccountNotifier], terraform: "google_cloudfunctions2_function.notifier" }"##,
         ],
     },
     Rewrite {
@@ -1054,11 +1108,11 @@ const REWRITES: &[Rewrite] = &[
         removed: &[
             r##"const PubsubTopicOpen: Component = { label: "google_pubsub_topic.open", type: "topic", scope: "global", sendersAll: true, deliversTo: [PubsubTopicOpenReaders], terraform: "google_pubsub_topic.open" }"##,
             r##"const PubsubTopicOpenReaders: Role = { label: "google_pubsub_topic.open (readers)", needs: 1 }"##,
-            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders], terraform: "google_cloud_run_v2_service.intake" }"##,
+            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, fulfils: [PubsubTopicOpenReaders], runsAs: [Identity123456789012ComputeDeveloper], terraform: "google_cloud_run_v2_service.intake" }"##,
         ],
         added: &[
             r##"const PubsubTopicOpen: Component = { label: "google_pubsub_topic.open", type: "topic", scope: "global", sendersAll: true, deliversTo: [], terraform: "google_pubsub_topic.open" }"##,
-            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, terraform: "google_cloud_run_v2_service.intake" }"##,
+            r##"const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.intake", in: AsiaNortheast1, runsAs: [Identity123456789012ComputeDeveloper], terraform: "google_cloud_run_v2_service.intake" }"##,
             r##"// note: google_pubsub_subscription.open_intake: pushes to https://intake-a1b2c3d4e5-an.a.run.app.example.com, outside the state"##,
             r##"// note: google_pubsub_topic.open: no subscription in the state delivers the topic"##,
         ],
@@ -1122,14 +1176,16 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicAudit: Component = { label: "google_pubsub_topic.audit", type: "topic", scope: "global", senders: [Cloudfunctions2FunctionNotifier, InstanceReports], deliversTo: [], terraform: "google_pubsub_topic.audit" }"##,
-            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, fulfils: [PubsubTopicJobsReaders], terraform: "google_cloud_run_v2_service.worker" }"##,
+            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, fulfils: [PubsubTopicJobsReaders], runsAs: [ServiceAccountWorker], terraform: "google_cloud_run_v2_service.worker" }"##,
             r##"// note: google_pubsub_subscription.audit_pull: a pull subscription; a reader that pulls it is not in the state"##,
             r##"// note: google_pubsub_topic.audit: no subscription in the state delivers the topic"##,
+            r##"const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow: [write(PubsubTopicJobs)], trusts: [] }"##,
         ],
         added: &[
             r##"const PubsubTopicAudit: Component = { label: "google_pubsub_topic.audit", type: "topic", scope: "global", senders: [Cloudfunctions2FunctionNotifier, InstanceReports], deliversTo: [PubsubTopicAuditReaders], terraform: "google_pubsub_topic.audit" }"##,
             r##"const PubsubTopicAuditReaders: Role = { label: "google_pubsub_topic.audit (readers)", needs: 1 }"##,
-            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, fulfils: [PubsubTopicAuditReaders, PubsubTopicJobsReaders], terraform: "google_cloud_run_v2_service.worker" }"##,
+            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, fulfils: [PubsubTopicAuditReaders, PubsubTopicJobsReaders], runsAs: [ServiceAccountWorker], terraform: "google_cloud_run_v2_service.worker" }"##,
+            r##"const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow: [read(PubsubTopicAudit), write(PubsubTopicJobs)], trusts: [] }"##,
         ],
     },
     Rewrite {
@@ -1143,15 +1199,17 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin, PubsubTopicResultsReaders], terraform: "google_compute_instance.reports" }"##,
+            r##"const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin, PubsubTopicResultsReaders], runsAs: [ServiceAccountReports], terraform: "google_compute_instance.reports" }"##,
             r##"const PubsubTopicResults: Component = { label: "google_pubsub_topic.results", type: "topic", scope: "global", senders: [CloudRunV2ServiceWorker], deliversTo: [PubsubTopicResultsReaders], terraform: "google_pubsub_topic.results" }"##,
             r##"const PubsubTopicResultsReaders: Role = { label: "google_pubsub_topic.results (readers)", needs: 1 }"##,
+            r##"const ServiceAccountReports: PermissionSet = { label: "google_service_account.reports", allow: [read(PubsubTopicResults), write(PubsubTopicAudit)], terraform: "google_service_account.reports" }"##,
         ],
         added: &[
-            r##"const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], terraform: "google_compute_instance.reports" }"##,
+            r##"const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], runsAs: [ServiceAccountReports], terraform: "google_compute_instance.reports" }"##,
             r##"const PubsubTopicResults: Component = { label: "google_pubsub_topic.results", type: "topic", scope: "global", senders: [CloudRunV2ServiceWorker], deliversTo: [], terraform: "google_pubsub_topic.results" }"##,
             r##"// note: google_pubsub_subscription.results_reports: a pull subscription; a reader that pulls it is not in the state"##,
             r##"// note: google_pubsub_topic.results: no subscription in the state delivers the topic"##,
+            r##"const ServiceAccountReports: PermissionSet = { label: "google_service_account.reports", allow: [write(PubsubTopicAudit)], terraform: "google_service_account.reports" }"##,
         ],
     },
     Rewrite {
@@ -1165,15 +1223,17 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin, PubsubTopicResultsReaders], terraform: "google_compute_instance.reports" }"##,
+            r##"const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin, PubsubTopicResultsReaders], runsAs: [ServiceAccountReports], terraform: "google_compute_instance.reports" }"##,
             r##"const PubsubTopicResults: Component = { label: "google_pubsub_topic.results", type: "topic", scope: "global", senders: [CloudRunV2ServiceWorker], deliversTo: [PubsubTopicResultsReaders], terraform: "google_pubsub_topic.results" }"##,
             r##"const PubsubTopicResultsReaders: Role = { label: "google_pubsub_topic.results (readers)", needs: 1 }"##,
+            r##"const ServiceAccountReports: PermissionSet = { label: "google_service_account.reports", allow: [read(PubsubTopicResults), write(PubsubTopicAudit)], terraform: "google_service_account.reports" }"##,
         ],
         added: &[
-            r##"const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], terraform: "google_compute_instance.reports" }"##,
+            r##"const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], runsAs: [ServiceAccountReports], terraform: "google_compute_instance.reports" }"##,
             r##"const PubsubTopicResults: Component = { label: "google_pubsub_topic.results", type: "topic", scope: "global", senders: [CloudRunV2ServiceWorker], deliversTo: [], terraform: "google_pubsub_topic.results" }"##,
             r##"// note: google_pubsub_subscription.results_reports: a pull subscription; a reader that pulls it is not in the state"##,
             r##"// note: google_pubsub_topic.results: no subscription in the state delivers the topic"##,
+            r##"const ServiceAccountReports: PermissionSet = { label: "google_service_account.reports", allow: [write(PubsubTopicAudit)], terraform: "google_service_account.reports" }"##,
         ],
     },
     Rewrite {
@@ -1192,8 +1252,12 @@ const REWRITES: &[Rewrite] = &[
     Rewrite {
         name: "the project grant of consume removed",
         edit: |s| remove_resource(s, "google_project_iam_member.worker_subscriber"),
-        removed: &[],
-        added: &[],
+        removed: &[
+            r##"const ServiceAccountWorker: PermissionSet = { label: "google_service_account.worker", allow: [read(PubsubTopicAudit, PubsubTopicJobs, PubsubTopicJobsDead, PubsubTopicOpen, PubsubTopicOrders, PubsubTopicOrphan, PubsubTopicPartnerIn, PubsubTopicResults), write(PubsubTopicResults), delete(PubsubTopicResults)], terraform: "google_service_account.worker" }"##,
+        ],
+        added: &[
+            r##"const ServiceAccountWorker: PermissionSet = { label: "google_service_account.worker", allow: [read(PubsubTopicResults), write(PubsubTopicResults), delete(PubsubTopicResults)], terraform: "google_service_account.worker" }"##,
+        ],
     },
     Rewrite {
         name: "a trigger on a topic outside the state",
@@ -1204,11 +1268,11 @@ const REWRITES: &[Rewrite] = &[
         removed: &[
             r##"const PubsubTopicPartnerIn: Component = { label: "google_pubsub_topic.partner_in", type: "topic", scope: "global", senders: [PrincipalSyncPartnerProject], deliversTo: [PubsubTopicPartnerInReaders], terraform: "google_pubsub_topic.partner_in" }"##,
             r##"const PubsubTopicPartnerInReaders: Role = { label: "google_pubsub_topic.partner_in (readers)", needs: 1 }"##,
-            r##"const Cloudfunctions2FunctionPartnerSync: CloudFunctions = { label: "google_cloudfunctions2_function.partner_sync", in: AsiaNortheast1, fulfils: [PubsubTopicPartnerInReaders], terraform: "google_cloudfunctions2_function.partner_sync" }"##,
+            r##"const Cloudfunctions2FunctionPartnerSync: CloudFunctions = { label: "google_cloudfunctions2_function.partner_sync", in: AsiaNortheast1, fulfils: [PubsubTopicPartnerInReaders], runsAs: [Identity123456789012ComputeDeveloper], terraform: "google_cloudfunctions2_function.partner_sync" }"##,
         ],
         added: &[
             r##"const PubsubTopicPartnerIn: Component = { label: "google_pubsub_topic.partner_in", type: "topic", scope: "global", senders: [PrincipalSyncPartnerProject], deliversTo: [], terraform: "google_pubsub_topic.partner_in" }"##,
-            r##"const Cloudfunctions2FunctionPartnerSync: CloudFunctions = { label: "google_cloudfunctions2_function.partner_sync", in: AsiaNortheast1, terraform: "google_cloudfunctions2_function.partner_sync" }"##,
+            r##"const Cloudfunctions2FunctionPartnerSync: CloudFunctions = { label: "google_cloudfunctions2_function.partner_sync", in: AsiaNortheast1, runsAs: [Identity123456789012ComputeDeveloper], terraform: "google_cloudfunctions2_function.partner_sync" }"##,
             r##"// note: google_cloudfunctions2_function.partner_sync: triggered by projects/shop-synthetic/topics/gone, outside the state"##,
             r##"// note: google_pubsub_topic.partner_in: no subscription in the state delivers the topic"##,
         ],
@@ -1233,11 +1297,11 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, fulfils: [PubsubTopicJobsReaders], terraform: "google_cloud_run_v2_service.worker" }"##,
+            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, fulfils: [PubsubTopicJobsReaders], runsAs: [ServiceAccountWorker], terraform: "google_cloud_run_v2_service.worker" }"##,
         ],
         added: &[
             r##"const UsCentral1: Region = { label: "us-central1" }"##,
-            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: UsCentral1, fulfils: [PubsubTopicJobsReaders], terraform: "google_cloud_run_v2_service.worker" }"##,
+            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: UsCentral1, fulfils: [PubsubTopicJobsReaders], runsAs: [ServiceAccountWorker], terraform: "google_cloud_run_v2_service.worker" }"##,
         ],
     },
     Rewrite {
@@ -1277,7 +1341,7 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin, PubsubTopicResultsReaders], terraform: "google_compute_instance.reports" }"##,
+            r##"const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin, PubsubTopicResultsReaders], runsAs: [ServiceAccountReports], terraform: "google_compute_instance.reports" }"##,
             r##"const PubsubTopicAudit: Component = { label: "google_pubsub_topic.audit", type: "topic", scope: "global", senders: [Cloudfunctions2FunctionNotifier, InstanceReports], deliversTo: [], terraform: "google_pubsub_topic.audit" }"##,
             r##"const PubsubTopicResults: Component = { label: "google_pubsub_topic.results", type: "topic", scope: "global", senders: [CloudRunV2ServiceWorker], deliversTo: [PubsubTopicResultsReaders], terraform: "google_pubsub_topic.results" }"##,
             r##"const PubsubTopicResultsReaders: Role = { label: "google_pubsub_topic.results (readers)", needs: 1 }"##,
@@ -1299,10 +1363,13 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicResults: Component = { label: "google_pubsub_topic.results", type: "topic", scope: "global", senders: [CloudRunV2ServiceWorker], deliversTo: [PubsubTopicResultsReaders], terraform: "google_pubsub_topic.results" }"##,
+            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, fulfils: [PubsubTopicJobsReaders], runsAs: [ServiceAccountWorker], terraform: "google_cloud_run_v2_service.worker" }"##,
         ],
         added: &[
             r##"const PubsubTopicResults: Component = { label: "google_pubsub_topic.results", type: "topic", scope: "global", senders: [], deliversTo: [PubsubTopicResultsReaders], terraform: "google_pubsub_topic.results" }"##,
             r##"// note: google_service_account.worker: may publish to google_pubsub_topic.results; no part of the state runs as serviceAccount:shop-worker@shop-synthetic.iam.gserviceaccount.com"##,
+            r##"const CloudRunV2ServiceWorker: CloudRun = { label: "google_cloud_run_v2_service.worker", in: AsiaNortheast1, fulfils: [PubsubTopicJobsReaders], runsAs: [IdentityServiceAccountShopPusherShopSynthetic], terraform: "google_cloud_run_v2_service.worker" }"##,
+            r##"const IdentityServiceAccountShopPusherShopSynthetic: PermissionSet = { label: "serviceAccount:serviceAccount:shop-pusher@shop-synthetic.iam.gserviceaccount.com", allow: [], trusts: [] }"##,
         ],
     },
 ];
@@ -1339,7 +1406,8 @@ fn the_rewrites_that_change_nothing_are_the_readings_the_design_chose() {
     // Each of these is a choice of docs/compromise.md, S3c: a part to take over adds nothing to a
     // topic anyone may publish to; a grant of another project does not apply; the platform's
     // accounts publish nothing of their own; a name is the same short or in full; a grant on the
-    // project does not make a puller.
+    // project does not make a puller. They may change what a permission set holds (P45), and
+    // nothing else.
     for name in [
         "a member outside the state of a topic anyone may publish to",
         "an account of another project on a topic anyone may publish to",
@@ -1354,7 +1422,11 @@ fn the_rewrites_that_change_nothing_are_the_readings_the_design_chose() {
         "a trigger on a short topic name",
     ] {
         let r = REWRITES.iter().find(|r| r.name == name).unwrap();
-        assert!(r.removed.is_empty() && r.added.is_empty(), "{name}");
+        let set = |l: &&str| l.contains(": PermissionSet = {");
+        assert!(
+            r.removed.iter().all(set) && r.added.iter().all(set),
+            "{name}"
+        );
     }
 }
 

@@ -17,7 +17,8 @@ const SqlDatabaseInstanceMainStandby: Component = { label: "google_sql_database_
 const RedisInstanceCache: MemorystoreRedisStandardHa = { label: "google_redis_instance.cache", needs: 1, switchover: 30s, replication: "async", terraform: "google_redis_instance.cache" }
 const RedisInstanceCachePrimary: Component = { label: "google_redis_instance.cache (primary)", type: "cache", in: AsiaNortheast1A, attaches: [NetworkApp], fulfils: [primary(RedisInstanceCache)] }
 const RedisInstanceCacheReplica: Component = { label: "google_redis_instance.cache (replica)", type: "cache", in: AsiaNortheast1C, attaches: [NetworkApp], fulfils: [RedisInstanceCache] }
-const CloudRunV2ServiceApi: CloudRun = { label: "google_cloud_run_v2_service.api", in: AsiaNortheast1, terraform: "google_cloud_run_v2_service.api" }
+const CloudRunV2ServiceApi: CloudRun = { label: "google_cloud_run_v2_service.api", in: AsiaNortheast1, runsAs: [ServiceAccountApi], terraform: "google_cloud_run_v2_service.api" }
+const ServiceAccountApi: PermissionSet = { label: "google_service_account.api", allow: [], terraform: "google_service_account.api" }
 
 // note: google_sql_database_instance.main: switchover 60s is Google's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
 // note: google_redis_instance.cache: switchover 30s is Google's average unavailability during an automated repair, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind

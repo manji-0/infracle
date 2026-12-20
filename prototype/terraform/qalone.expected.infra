@@ -17,13 +17,21 @@ const SqsQueueJobsReaders: Role = { label: "aws_sqs_queue.jobs (readers)", needs
 const SqsQueueOpenReaders: Role = { label: "aws_sqs_queue.open (readers)", needs: 1 }
 const SqsQueuePartnerInReaders: Role = { label: "aws_sqs_queue.partner_in (readers)", needs: 1 }
 const SqsQueueResultsReaders: Role = { label: "aws_sqs_queue.results (readers)", needs: 1 }
-const LambdaFunctionAuditor: Lambda = { label: "aws_lambda_function.auditor", in: ApNortheast1, fulfils: [SqsQueueAuditReaders], terraform: "aws_lambda_function.auditor" }
-const LambdaFunctionIntake: Lambda = { label: "aws_lambda_function.intake", in: ApNortheast1, fulfils: [SqsQueueOpenReaders], terraform: "aws_lambda_function.intake" }
-const LambdaFunctionNotifier: Lambda = { label: "aws_lambda_function.notifier", in: ApNortheast1, fulfils: [SnsTopicOrdersReaders], terraform: "aws_lambda_function.notifier" }
-const LambdaFunctionPartnerSync: Lambda = { label: "aws_lambda_function.partner_sync", in: ApNortheast1, fulfils: [SqsQueuePartnerInReaders], terraform: "aws_lambda_function.partner_sync" }
-const LambdaFunctionReporter: Lambda = { label: "aws_lambda_function.reporter", in: ApNortheast1, fulfils: [SqsQueueResultsReaders], terraform: "aws_lambda_function.reporter" }
-const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], terraform: "aws_lambda_function.worker" }
+const LambdaFunctionAuditor: Lambda = { label: "aws_lambda_function.auditor", in: ApNortheast1, fulfils: [SqsQueueAuditReaders], runsAs: [IamRoleConsumer], terraform: "aws_lambda_function.auditor" }
+const LambdaFunctionIntake: Lambda = { label: "aws_lambda_function.intake", in: ApNortheast1, fulfils: [SqsQueueOpenReaders], runsAs: [IamRoleConsumer], terraform: "aws_lambda_function.intake" }
+const LambdaFunctionNotifier: Lambda = { label: "aws_lambda_function.notifier", in: ApNortheast1, fulfils: [SnsTopicOrdersReaders], runsAs: [IamRoleNotifier], terraform: "aws_lambda_function.notifier" }
+const LambdaFunctionPartnerSync: Lambda = { label: "aws_lambda_function.partner_sync", in: ApNortheast1, fulfils: [SqsQueuePartnerInReaders], runsAs: [IamRoleConsumer], terraform: "aws_lambda_function.partner_sync" }
+const LambdaFunctionReporter: Lambda = { label: "aws_lambda_function.reporter", in: ApNortheast1, fulfils: [SqsQueueResultsReaders], runsAs: [IamRoleReporter], terraform: "aws_lambda_function.reporter" }
+const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], terraform: "aws_lambda_function.worker" }
 const Account444455556666: Component = { label: "arn:aws:iam::444455556666:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }
+const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", allow: [write(SqsQueueJobs)], trusts: [], terraform: "aws_iam_role.app" }
+const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", allow: [write(SnsTopicOrders)], trusts: [], terraform: "aws_iam_role.batch" }
+const IamRoleCi: PermissionSet = { label: "aws_iam_role.ci", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], terraform: "aws_iam_role.ci" }
+const IamRoleConsumer: PermissionSet = { label: "aws_iam_role.consumer", allow: [], trusts: [], terraform: "aws_iam_role.consumer" }
+const IamRoleNotifier: PermissionSet = { label: "aws_iam_role.notifier", allow: [write(SqsQueueResults)], trusts: [], terraform: "aws_iam_role.notifier" }
+const IamRoleReporter: PermissionSet = { label: "aws_iam_role.reporter", allow: [any("*")], trusts: [], terraform: "aws_iam_role.reporter" }
+const IamRoleReports: PermissionSet = { label: "aws_iam_role.reports", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], deny: [write(SqsQueueJobs)], trusts: [], terraform: "aws_iam_role.reports" }
+const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], terraform: "aws_iam_role.worker" }
 
 // note: aws_iam_role.app: may send to aws_sqs_queue.jobs; no part of the state takes the role
 // note: aws_iam_role.batch: may send to aws_sns_topic.orders; no part of the state takes the role
@@ -35,4 +43,5 @@ const Account444455556666: Component = { label: "arn:aws:iam::444455556666:root"
 // note: aws_sns_topic_subscription.orders_partner: delivers to https https://hooks.partner.example/orders, outside the state
 // note: aws_sqs_queue.orphan: no event source mapping reads the queue; a reader that polls it is not in the state
 // note: Account444455556666: another account may send to aws_sqs_queue.partner_in; read as a part an attacker may take over
+// note: aws_iam_role.reporter: the content of arn:aws:iam::aws:policy/CloudWatchLambdaInsightsExecutionRolePolicy is not in the state or in the table of managed policies; read as any("*")
 // not modeled: aws_lambda_permission.notifier_from_orders (aws_lambda_permission)

@@ -21,7 +21,13 @@ const LbTargetGroupGateway: Role = { label: "aws_lb_target_group.gateway", needs
 const LbGateway: Component = { label: "aws_lb.gateway", type: "lb", in: ApNortheast1, attaches: [NetworkSubnetPublicA, NetworkSubnetPublicD, NetworkSubnetPublicC], guardedBy: [SecurityGroupAlb], forwardsTo: [LbTargetGroupGateway], requires: [LbTargetGroupGateway], fulfils: [LbGatewayEntry], terraform: "aws_lb.gateway" }
 const LbGatewayEntry: Role = { label: "aws_lb.gateway (entry)", needs: 1 }
 const SecurityGroupAlb: Firewall = { label: "aws_security_group.alb", allowsAll: true, terraform: "aws_security_group.alb" }
+const IamRoleCluster: PermissionSet = { label: "aws_iam_role.cluster", allow: [any("*")], trusts: [], terraform: "aws_iam_role.cluster" }
+const IamRoleNode: PermissionSet = { label: "aws_iam_role.node", allow: [any("*")], trusts: [], terraform: "aws_iam_role.node" }
 
+// note: aws_iam_role.cluster: eks.amazonaws.com may run code as the role; that is not modeled
+// note: aws_iam_role.cluster: the content of arn:aws:iam::aws:policy/AmazonEKSClusterPolicy is not in the state or in the table of managed policies; read as any("*")
+// note: aws_iam_role.node: the content of arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy is not in the state or in the table of managed policies; read as any("*")
+// note: aws_iam_role.node: the content of arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy is not in the state or in the table of managed policies; read as any("*")
 // not modeled: aws_eks_cluster.this (aws_eks_cluster)
 // not modeled: aws_eks_node_group.zone["a"] (aws_eks_node_group)
 // not modeled: aws_eks_node_group.zone["c"] (aws_eks_node_group)

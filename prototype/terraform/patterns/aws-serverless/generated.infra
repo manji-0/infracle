@@ -7,10 +7,14 @@ const SqsQueueDlq: Component = { label: "aws_sqs_queue.dlq", type: "queue", in: 
 const SqsQueueOrders: Component = { label: "aws_sqs_queue.orders", type: "queue", in: ApNortheast1, senders: [LambdaFunctionFnApi], deliversTo: [SqsQueueOrdersReaders], fulfils: [SnsTopicOrderEventsReaders], terraform: "aws_sqs_queue.orders" }
 const SnsTopicOrderEventsReaders: Role = { label: "aws_sns_topic.order_events (readers)", needs: 1 }
 const SqsQueueOrdersReaders: Role = { label: "aws_sqs_queue.orders (readers)", needs: 1 }
-const LambdaFunctionFnApi: Lambda = { label: "aws_lambda_function.fn[\"api\"]", in: ApNortheast1, terraform: "aws_lambda_function.fn[\"api\"]" }
-const LambdaFunctionFnWorker: Lambda = { label: "aws_lambda_function.fn[\"worker\"]", in: ApNortheast1, fulfils: [SqsQueueOrdersReaders], terraform: "aws_lambda_function.fn[\"worker\"]" }
+const LambdaFunctionFnApi: Lambda = { label: "aws_lambda_function.fn[\"api\"]", in: ApNortheast1, runsAs: [IamRoleFnApi], terraform: "aws_lambda_function.fn[\"api\"]" }
+const LambdaFunctionFnWorker: Lambda = { label: "aws_lambda_function.fn[\"worker\"]", in: ApNortheast1, fulfils: [SqsQueueOrdersReaders], runsAs: [IamRoleFnWorker], terraform: "aws_lambda_function.fn[\"worker\"]" }
+const IamRoleFnApi: PermissionSet = { label: "aws_iam_role.fn[\"api\"]", allow: [write(SnsTopicOrderEvents, SqsQueueOrders)], trusts: [], terraform: "aws_iam_role.fn[\"api\"]" }
+const IamRoleFnWorker: PermissionSet = { label: "aws_iam_role.fn[\"worker\"]", allow: [read(SqsQueueDlq, SqsQueueOrders), delete(SqsQueueDlq, SqsQueueOrders)], trusts: [], terraform: "aws_iam_role.fn[\"worker\"]" }
 
 // note: aws_sqs_queue.dlq: no event source mapping reads the queue; a reader that polls it is not in the state
+// note: aws_iam_role.fn["api"]: dynamodb:GetItem, dynamodb:PutItem, dynamodb:Query on arn:aws:dynamodb:ap-northeast-1:111111111111:dynamodb_table/aws-dynamodb-table-orders names nothing the import declares
+// note: aws_iam_role.fn["worker"]: dynamodb:GetItem, dynamodb:UpdateItem on arn:aws:dynamodb:ap-northeast-1:111111111111:dynamodb_table/aws-dynamodb-table-orders names nothing the import declares
 // not modeled: aws_apigatewayv2_api.http (aws_apigatewayv2_api)
 // not modeled: aws_apigatewayv2_integration.api (aws_apigatewayv2_integration)
 // not modeled: aws_apigatewayv2_route.orders["GET /orders/{id}"] (aws_apigatewayv2_route)

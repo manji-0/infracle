@@ -669,6 +669,9 @@ fn a_mixed_state_writes_aws_then_gcp_firewalls_then_denies_then_externals_and_s2
             "NetworkOpsImpliedDeny",
             "External192_0_2_0_24",
             "External198_51_100_0_24",
+            // The service accounts of the GCP part, as permission sets (P45).
+            "ServiceAccountApp",
+            "ServiceAccountReports",
         ]
     );
     // One external for the CIDR both clouds allow.
@@ -1095,15 +1098,15 @@ const CASES: &[Case] = &[
         "// note: google_compute_instance.metrics: no firewall rule of the state is on google_compute_network.ops, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect",
     ]),
     ("policy association global", &[
-        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
-        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
+        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
         "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], guardedBy: [FirewallAllowFromBastion, FirewallAllowSsh], terraform: \"google_compute_instance.bastion\" }",
-        "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], terraform: \"google_compute_instance.reports\" }",
+        "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], runsAs: [ServiceAccountReports], terraform: \"google_compute_instance.reports\" }",
     ], &[
-        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
-        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
+        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
         "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], terraform: \"google_compute_instance.bastion\" }",
-        "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], terraform: \"google_compute_instance.reports\" }",
+        "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], runsAs: [ServiceAccountReports], terraform: \"google_compute_instance.reports\" }",
         "// note: google_compute_instance.app[\"a\"]: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
         "// note: google_compute_instance.app[\"b\"]: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
         "// note: google_compute_instance.bastion: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
@@ -1111,15 +1114,15 @@ const CASES: &[Case] = &[
         "// not modeled: google_compute_network_firewall_policy_association.p (google_compute_network_firewall_policy_association)",
     ]),
     ("policy association regional", &[
-        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
-        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
+        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
         "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], guardedBy: [FirewallAllowFromBastion, FirewallAllowSsh], terraform: \"google_compute_instance.bastion\" }",
-        "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], terraform: \"google_compute_instance.reports\" }",
+        "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], runsAs: [ServiceAccountReports], terraform: \"google_compute_instance.reports\" }",
     ], &[
-        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
-        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
+        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
         "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], terraform: \"google_compute_instance.bastion\" }",
-        "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], terraform: \"google_compute_instance.reports\" }",
+        "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], runsAs: [ServiceAccountReports], terraform: \"google_compute_instance.reports\" }",
         "// note: google_compute_instance.app[\"a\"]: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
         "// note: google_compute_instance.app[\"b\"]: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
         "// note: google_compute_instance.bastion: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
@@ -1291,11 +1294,11 @@ const CASES: &[Case] = &[
         "// note: google_compute_firewall.allow_from_bastion: the instances of google_compute_instance_template.batch carry the source tag batch and are not in the state; they are not allowed",
     ]),
     ("target sa of template", &[
-        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
-        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
+        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
     ], &[
-        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
-        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
+        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
         "// note: google_compute_firewall.allow_reports_from_app: the instances of google_compute_instance_template.batch carry the source service account shop-app@shop-synthetic.iam.gserviceaccount.com and are not in the state; they are not allowed",
     ]),
     ("same external in two rules", &[
@@ -1379,11 +1382,11 @@ const CASES: &[Case] = &[
     ], &[
     ]),
     ("a rule late in the state sorts first", &[
-        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
-        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
+        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
     ], &[
-        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAaaLate, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
-        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAaaLate, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+        "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAaaLate, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
+        "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAaaLate, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
         "const FirewallAaaLate: Firewall = { label: \"google_compute_firewall.aaa_late\", allows: [External192_0_2_0_24], terraform: \"google_compute_firewall.aaa_late\" }",
         "const External192_0_2_0_24: Component = { label: \"192.0.2.0/24\", type: \"external\", scope: \"external\", attaches: [Internet], compromisable: true }",
     ]),
