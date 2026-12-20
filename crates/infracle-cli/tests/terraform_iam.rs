@@ -1765,6 +1765,43 @@ fn a_queue_open_to_anyone_and_to_another_account_writes_their_sets() {
     assert_eq!(other.account.as_deref(), Some("AwsAccount222222222222"));
 }
 
+#[test]
+fn a_queue_open_to_anyone_still_writes_the_other_account_it_names() {
+    // Kept by decision (docs/grant-scope.md, Implemented): the policy names the account, so its
+    // set says what that account may do, beside what anyone may. In one statement or in two.
+    let one = doc(json!([{
+        "Effect": "Allow", "Principal": {"AWS": ["*", "arn:aws:iam::222222222222:root"]},
+        "Action": "sqs:SendMessage", "Resource": JOBS
+    }]));
+    let two = doc(json!([
+        {"Effect": "Allow", "Principal": "*", "Action": "sqs:SendMessage", "Resource": JOBS},
+        {"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::222222222222:root"},
+         "Action": "sqs:SendMessage", "Resource": JOBS}
+    ]));
+    for policy in [one, two] {
+        let mut state = state_at(AWS);
+        values(&mut state, "aws_sqs_queue.jobs")["policy"] = json!(policy);
+        let out = import_of(&state);
+        assert!(
+            decl(&out, "IdentityAnyone").contains("anyone: true"),
+            "{out}"
+        );
+        assert_eq!(
+            set_of(&out, "IdentityAnyone").allow,
+            set_text(&["write(SqsQueueJobs)"])
+        );
+        let other = set_of(&out, "IdentityAccount222222222222");
+        assert_eq!(other.allow, set_text(&["write(SqsQueueJobs)"]), "{out}");
+        assert_eq!(other.account.as_deref(), Some("AwsAccount222222222222"));
+        // S3b writes no external part for it: `sendersAll` already admits everyone.
+        assert!(
+            decl(&out, "SqsQueueJobs").contains("sendersAll: true"),
+            "{out}"
+        );
+        assert!(!out.contains("const Account222222222222:"), "{out}");
+    }
+}
+
 /// The GCP pattern with a folder `123` under organization `999`, the project in `folder`, and
 /// deployer given `role` on the folder.
 fn gcp_in_folder(folder: &str, role: &str) -> String {
