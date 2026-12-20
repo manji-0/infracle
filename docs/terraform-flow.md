@@ -28,6 +28,7 @@ Terraform integration is a pair: a generator that reads the state and maps it to
 | S3b, S3c | Compromise paths: queues and topics (AWS, GCP) | [S3b in compromise.md](./compromise.md#s3b-generation-from-aws), [S3c](./compromise.md#s3c-generation-from-gcp) | Implemented |
 | Flow | How to lay out the model, regeneration, CI | This document | Implemented (P20) |
 | Entry | Load balancer entry role and dependency on forwarding targets | [Entry and forwarding targets in terraform.md](./terraform.md#entry-and-forwarding-targets) | Implemented (P21) |
+| P45 | Permission sets: IAM roles, users and service accounts, outside identities, `runsAs` | [Permission sets in terraform.md](./terraform.md#permission-sets-p45) | Implemented (P45) |
 | T3b | GCP hybrid connections | [Stages in terraform.md](./terraform.md#stages) | Not started |
 | T4 | Configuration before apply (`plan`) | [Stages in terraform.md](./terraform.md#stages) | Not started |
 

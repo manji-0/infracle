@@ -247,7 +247,7 @@ The next stage would read `aws_iam_role` (its `assume_role_policy` as `trusts`),
 - `check`: the new diagnostics; components with `runsAs` exempt from `OrphanComponent`.
 - `avail`, `cuts`, `impact`, `paths`, `diagram`, `cost`: a permission set is not a basic event and is not drawn. Their output does not change.
 - The language server: completion and hover of the new type and fields come from the type registry, as for `Firewall`. The statement forms inside `allow` are not completed in P44.
-- `import terraform` reserves the name `PermissionSet` (no generated declaration takes it); `drift` does not read permission sets.
+- `import terraform` reserves the name `PermissionSet` (no generated declaration takes it); `drift` does not read permission sets. Since P45 the import writes sets and `drift` compares them for a model with a `cannot` ([iam-import.md](./iam-import.md#drift)).
 
 ## Left out of P44
 
@@ -279,7 +279,7 @@ What the implementation fixed that this document left open:
 - **Which chain is printed.** The last step is the request done in the earliest round, then by deed, target name and set name; a `"hold"` takes the set held earliest, then by name. Each held set is explained by the first round it is held in, from a set held in the round before, in name order, trying `assume`, then `pass`, then a `write` on compute in name order; a request only a grant allows is explained by the earliest grant. Steps print in the round they happen, then by text, with a takeover's `S writes C` and `C runs as ...` kept together. A component subject's first line names only the sets of its `runsAs` that the chain uses. Every value a chain reads comes from the solved model; no gate is built after the solve.
 - **The `bounds:` clause** is appended by `compromise` when the model has a permission set or a `cannot`.
 - **`--smt2`** names the files `<Set>.smt2` and `cannot-<i>.smt2` (`i` from 1). Each query is `push`, `assert`, `check-sat`, `pop`, after a comment with the answer the CLI took.
-- `PermissionSet` is reserved in the names the Terraform import gives, and `drift` lists `runsAs` as a field it does not compare.
+- `PermissionSet` is reserved in the names the Terraform import gives, and `drift` lists `runsAs` as a field it does not compare (until P45, which compares it for a model with a `cannot`).
 
 Checked:
 

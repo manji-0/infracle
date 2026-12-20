@@ -671,21 +671,24 @@ The sending action is `sqs:SendMessage` for a queue and `sns:Publish` for a topi
 - For one component, if any `Deny` in the role's policies matches, it cannot send. A `Deny` in a resource policy is not read (resolves toward reachable).
 - **Conditions (`Condition`) are not read.** A conditional `Allow` in an identity policy is read as allowing. A conditional `Deny` is read as not denying. Both leave a `// note:`. This rule resolves toward reachable.
 
-**Managed policies with unknown contents:** the contents of AWS managed policies are not in the state. Reading an unknown policy as "allows every send" would make every function a sender to every channel, because of `AWSLambdaSQSQueueExecutionRole`, which almost every Lambda has (see "no managed-policy table" in the [S3b example](#s3b-example)). So the code holds a table of the send-related statements of the five most common managed policies. I built the table by reading each page of the [AWS Managed Policy Reference](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/) on 2026-12-06.
-
-| Managed policy | Send-related statements |
-|---|---|
-| `AWSLambdaSQSQueueExecutionRole` (v1) | None (receive, delete, get attributes, logs) |
-| `AWSLambdaBasicExecutionRole` (v1) | None (logs) |
-| `AWSLambdaVPCAccessExecutionRole` (v3) | None (logs, network interfaces) |
-| `AmazonSQSFullAccess` (v1) | Allows `sqs:*` on `*` |
-| `AmazonSNSFullAccess` (v2) | Allows `sns:*` on `*` |
-
-A managed policy not in the table is read as allowing every send, and leaves a `// note:`. A customer managed policy (`aws_iam_policy`) is read from its contents in the state.
+**Managed policies with unknown contents:** the contents of AWS managed policies are not in the state. Reading an unknown policy as "allows every send" would make every function a sender to every channel, because of `AWSLambdaSQSQueueExecutionRole`, which almost every Lambda has (see "no managed-policy table" in the [S3b example](#s3b-example)). So the code holds a table of managed policy documents, and S3b matches the send actions against each whole document.
 
 <!-- constrained-by ./iam-import.md#decision-d-managed-managed-policies-not-in-the-table -->
 
-Since P45 this table is the one table of whole managed policy documents that the permission sets read ([iam-import.md](./iam-import.md#decision-d-managed-managed-policies-not-in-the-table)): the five above, plus `AdministratorAccess`, `PowerUserAccess`, `ReadOnlyAccess`, `AmazonSSMManagedInstanceCore`, `AmazonS3ReadOnlyAccess`, `AmazonS3FullAccess`, `AmazonEC2ContainerRegistryReadOnly`, `AmazonECSTaskExecutionRolePolicy` and `CloudWatchAgentServerPolicy`, read on 2026-12-20. S3b matches the send actions against the whole documents. `AdministratorAccess` and `PowerUserAccess` still allow every send, so only their note goes. A role with `ReadOnlyAccess` is no longer a sender. No state the repository pins has a role whose senders changed.
+S3b started the table with the send-related statements of five policies, read from the [AWS Managed Policy Reference](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/) on 2026-12-06. Since P45 it is the one table of whole documents that the permission sets read too ([iam-import.md](./iam-import.md#decision-d-managed-managed-policies-not-in-the-table)), read again on 2026-12-20:
+
+| Managed policy | What S3b reads from it |
+|---|---|
+| `AWSLambdaSQSQueueExecutionRole` (v1) | No send (receive, delete, get attributes, logs) |
+| `AWSLambdaBasicExecutionRole` (v1) | No send (logs) |
+| `AWSLambdaVPCAccessExecutionRole` (v3) | No send (logs, network interfaces) |
+| `AmazonSQSFullAccess` (v1) | Allows `sqs:*` on `*` |
+| `AmazonSNSFullAccess` (v2) | Allows `sns:*` on `*` |
+| `AdministratorAccess` (v1) | Allows `*` on `*` |
+| `PowerUserAccess` (v12) | Allows every action but `iam:*`, `organizations:*` and `account:*` (a `NotAction`), so every send |
+| `ReadOnlyAccess` (v193), `AmazonSSMManagedInstanceCore` (v2), `AmazonS3ReadOnlyAccess` (v3), `AmazonS3FullAccess` (v2), `AmazonEC2ContainerRegistryReadOnly` (v3), `AmazonECSTaskExecutionRolePolicy` (v1), `CloudWatchAgentServerPolicy` (v4) | No send |
+
+A managed policy not in the table is read as allowing every send, and leaves a `// note:`. A customer managed policy (`aws_iam_policy`) is read from its contents in the state. The nine policies P45 added change S3b only for a role that has one: `AdministratorAccess` and `PowerUserAccess` still allow every send, so only their note goes, and a role with `ReadOnlyAccess` is no longer a sender. No state the repository pins has such a role.
 
 **Principals of a resource policy:**
 
