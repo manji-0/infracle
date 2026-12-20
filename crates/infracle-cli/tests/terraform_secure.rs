@@ -931,9 +931,11 @@ fn firewalls_and_externals_come_after_every_declaration_and_every_note_of_cloudf
             .cloned(),
     );
     let out = import_of(&state);
+    // The `Account` declarations of the AWS account the instances' ARNs name come after every
+    // other declaration, as in a state with IAM (docs/grant-scope.md, Implemented).
     let decls: Vec<&str> = out
         .lines()
-        .filter(|l| l.starts_with("const "))
+        .filter(|l| l.starts_with("const ") && !l.contains(": Account = "))
         .map(|l| l.split(':').next().unwrap())
         .collect();
     let firewalls = decls
@@ -945,7 +947,7 @@ fn firewalls_and_externals_come_after_every_declaration_and_every_note_of_cloudf
     let edge_only = import_of(&edge);
     let last_edge = edge_only
         .lines()
-        .rfind(|l| l.starts_with("const "))
+        .rfind(|l| l.starts_with("const ") && !l.contains(": Account = "))
         .unwrap();
     assert!(out.find(last_edge).unwrap() < out.find("const SecurityGroupAlb").unwrap());
     // The note of S2a comes after Cloudflare's, which come after the others, and before the

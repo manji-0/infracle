@@ -494,6 +494,18 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
+    /// The accounts of a state with no role or user: each declared component by its ARN, as
+    /// [`place_components`](Self::place_components) reads it in a state with IAM, and each
+    /// external component of S3b in the account it stands for. No set is read, so nothing runs
+    /// as the external component.
+    pub(super) fn place_only(&mut self) {
+        self.place_components();
+        for id in self.p.external_accounts() {
+            let account = self.account(&id);
+            self.outside.placed.push((Identity::Account(id), account));
+        }
+    }
+
     /// The sets the principals may create: an `Allow` of `iam:CreateRole` or `iam:CreateUser`
     /// on some ARN of the kind in an account of the state (Decision 8).
     fn find_created(&mut self, principals: &[&'a Resource], policies: &[Vec<Policy>]) {

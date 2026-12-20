@@ -551,6 +551,18 @@ impl<'a> Pass<'a> {
             .any(|d| &d.identity == identity)
     }
 
+    /// The AWS account ids of the external components of S3b (`Account<ID>`), in the order made.
+    pub(super) fn external_accounts(&self) -> Vec<String> {
+        self.decls
+            .iter()
+            .chain(&self.channels)
+            .filter_map(|d| match &d.identity {
+                Identity::Account(id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The notes of S3b and S3c, which follow those of the security.
     pub(super) fn channel_notes(&mut self, notes: Vec<String>) {
         self.channel_notes.extend(notes);

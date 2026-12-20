@@ -2014,3 +2014,91 @@ fn a_role_of_another_account_named_by_a_queue_writes_it_only_with_its_own_allow(
     assert!(other(json!([allow("sqs:SendMessage", "*")])).contains("write(SqsQueueJobs)"));
     assert!(!other(json!([allow("s3:GetObject", "*")])).contains("write(SqsQueueJobs)"));
 }
+
+// ---- the account of a component, IAM or not (P47 follow-up) ---------------------------------
+
+/// The IAM resources of a state: what makes it a state with permission sets.
+fn is_iam(tf_type: &str) -> bool {
+    tf_type.starts_with("aws_iam_")
+        || tf_type == "google_service_account"
+        || [
+            "_iam_member",
+            "_iam_binding",
+            "_iam_policy",
+            "_iam_custom_role",
+        ]
+        .iter()
+        .any(|s| tf_type.ends_with(s))
+}
+
+/// The state at `path` without its IAM resources.
+fn without_iam(path: &str) -> Value {
+    let mut state = state_at(path);
+    let before = resources(&mut state).len();
+    resources(&mut state).retain(|r| !is_iam(r["type"].as_str().unwrap()));
+    assert!(resources(&mut state).len() < before, "{path} has IAM");
+    state
+}
+
+/// The `account` of every declaration that is not a set, a `Policy` or an `Account`, by name.
+fn component_accounts(out: &str) -> BTreeMap<String, Option<String>> {
+    out.lines()
+        .filter_map(|l| l.strip_prefix("const "))
+        .filter(|l| {
+            ![": PermissionSet = ", ": Policy = ", ": Account = "]
+                .iter()
+                .any(|t| l.contains(t))
+        })
+        .filter(|l| l.contains(" = {"))
+        .map(|l| {
+            let name = l[..l.find(':').unwrap()].to_string();
+            (name, fields(l).get("account").cloned())
+        })
+        .collect()
+}
+
+/// The names of the `Account` declarations of a generated file.
+fn account_decls(out: &str) -> BTreeSet<String> {
+    out.lines()
+        .filter_map(|l| l.strip_prefix("const "))
+        .filter_map(|l| l.split_once(": Account = ").map(|(n, _)| n.to_string()))
+        .collect()
+}
+
+#[test]
+fn a_component_has_the_same_account_with_or_without_iam() {
+    // The account is read from the component's own ARN or project, so whether the state holds
+    // a permission set does not change it.
+    for path in [AWS, GCP, "prototype/terraform/qsecure.tfstate.json"] {
+        let with_iam = import_of(&state_at(path));
+        let without = import_of(&without_iam(path));
+        assert!(!without.contains(": PermissionSet = "), "{without}");
+        let (a, b) = (component_accounts(&with_iam), component_accounts(&without));
+        let mut placed = 0;
+        for (name, account) in &b {
+            let Some(expected) = a.get(name) else {
+                continue;
+            };
+            assert_eq!(account, expected, "{path}: {name}\n{without}");
+            if let Some(account) = account {
+                placed += 1;
+                assert!(account_decls(&without).contains(account), "{without}");
+            }
+        }
+        assert!(placed > 0, "{path}: no component placed\n{without}");
+    }
+}
+
+#[test]
+fn an_external_account_of_a_state_without_iam_lives_in_its_account() {
+    // S3b's external component for the partner account is that account: its `Account` is known
+    // from the queue policy alone. With no permission set, nothing runs as it.
+    let out = import_of(&without_iam("prototype/terraform/qsecure.tfstate.json"));
+    let line = decl(&out, "Account444455556666");
+    assert!(line.contains("account: AwsAccount444455556666"), "{out}");
+    assert!(!line.contains("runsAs"), "{out}");
+    assert!(
+        decl(&out, "AwsAccount444455556666").contains(": Account = { label: \"444455556666\""),
+        "{out}"
+    );
+}

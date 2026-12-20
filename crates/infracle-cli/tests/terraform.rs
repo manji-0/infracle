@@ -162,8 +162,9 @@ fn canonical_decl(line: &str) -> (String, String) {
         let value = match key {
             // `cidr` is the Rust generator's: the prototype names a destination by its label.
             // `scope` is too: docs/terraform.md (T3) has the global load balancer write it,
-            // the prototype does not.
-            "label" | "terraform" | "cidr" | "scope" => continue,
+            // the prototype does not. So is `account`: P47 places a component in the account its
+            // ARN or project names (docs/grant-scope.md, Implemented), after the prototypes.
+            "label" | "terraform" | "cidr" | "scope" | "account" => continue,
             "routes" => {
                 let entries = value
                     .strip_prefix("{ ")
@@ -201,7 +202,8 @@ fn shared(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
     let mut decls = BTreeMap::new();
     let mut comments = Vec::new();
     for line in text.lines() {
-        if line.starts_with("const ") {
+        // The `Account` declarations come after the prototypes, as `account` does.
+        if line.starts_with("const ") && !line.contains(": Account = ") {
             let (name, decl) = canonical_decl(line);
             assert!(decls.insert(name.clone(), decl).is_none(), "{name} twice");
         } else if line.starts_with("// note:") || line.starts_with("// not modeled:") {
@@ -2353,7 +2355,8 @@ fn a_better_route_to_another_next_hop_takes_the_internet_from_the_network() {
     assert!(notes(&out).contains(
         &"// note: google_compute_instance.bastion: has an external IP, but its network has no default route to the internet gateway"
     ));
-    assert!(decl_line(&out, "InstanceBastion").contains("attaches: [SubnetworkWeb], terraform"));
+    assert!(decl_line(&out, "InstanceBastion")
+        .contains("attaches: [SubnetworkWeb], account: GcpProjectShopSynthetic, terraform"));
 }
 
 /// An untagged route to every destination through an IP, at `priority`.

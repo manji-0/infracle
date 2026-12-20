@@ -135,6 +135,24 @@ fn edge_model_with(edit: impl Fn(String) -> String) -> (tempfile::TempDir, Strin
 
 // ---- the example of docs/cloudflare.md ----------------------------------------------------------
 
+/// `text` without its `Account` declarations and without `account` on its components.
+fn without_accounts(text: &str) -> String {
+    text.lines()
+        .filter(|l| !(l.starts_with("const ") && l.contains(": Account = ")))
+        .map(|l| {
+            let mut l = l.to_string();
+            while let Some(at) = l.find(", account: ") {
+                let name = at + ", account: ".len();
+                let end = l[name..]
+                    .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .map_or(l.len(), |e| name + e);
+                l.replace_range(at..end, "");
+            }
+            l + "\n"
+        })
+        .collect()
+}
+
 /// The generated half of `samples/terraform-edge/` is what `import` writes, and so is the
 /// expected output of the design with S2b's, S2c's and P21's additions (docs/compromise.md, S2b
 /// and S2c, Existing output; docs/terraform.md, Entry and forwarding targets), which the S2b, S2c and P21 prototypes write (`scripts/gen-oracle.sh`). Regenerate it with
@@ -147,8 +165,10 @@ fn import_of_the_edge_state_is_the_expected_file_and_the_generated_half_of_the_s
         &edge_state_path().display().to_string(),
     ]);
     assert_eq!(run.code, 0, "{}", run.stderr);
+    // The prototypes predate P47's accounts: the components' `account` and the `Account`
+    // declarations are left out of that comparison (docs/grant-scope.md, Implemented).
     assert_eq!(
-        run.stdout,
+        without_accounts(&run.stdout),
         read(repo_root().join("crates/infracle-cli/tests/oracle/terraform/edge.entry_import.txt"))
     );
     assert_eq!(

@@ -203,28 +203,35 @@ pub(super) fn identity_base(words: &str) -> String {
 }
 
 /// Declares the accounts, the permission sets and their documents, and the `runsAs` and
-/// `account` of the components. Nothing for a state with no IAM.
+/// `account` of the components. A provider with no IAM in the state still gets its accounts and
+/// the `account` of its components, read from the same attributes (an ARN, a `project`); a
+/// component whose account the state does not give has none. Nothing for a state that names no
+/// account.
 pub(super) fn run(p: &mut Pass<'_>) {
     let ids: &Ids<'_> = p.ids;
     let aws = iam_aws::has_iam(ids);
     let gcp = iam_gcp::has_iam(ids);
-    if !aws && !gcp {
-        return;
-    }
     let mut notes = Notes::default();
     let mut outside = Outside::default();
     let mut drafts = Vec::new();
     let mut runs: Vec<(Address, Vec<Identity>)> = Vec::new();
+    let mut reading = iam_aws::Reading::new(p, &mut notes, &mut outside);
     if aws {
-        let mut reading = iam_aws::Reading::new(p, &mut notes, &mut outside);
         drafts.extend(reading.sets());
         runs.extend(reading.runs_as());
+    } else {
+        reading.place_only();
     }
+    let mut reading = iam_gcp::Reading::new(p, &mut notes, &mut outside);
     if gcp {
-        let mut reading = iam_gcp::Reading::new(p, &mut notes, &mut outside);
         drafts.extend(reading.sets());
         runs.extend(reading.runs_as());
         reading.join_principals();
+    } else {
+        reading.place_only();
+    }
+    if !aws && !gcp && outside.accounts.list.is_empty() {
+        return;
     }
     let Outside {
         drafts: identities,

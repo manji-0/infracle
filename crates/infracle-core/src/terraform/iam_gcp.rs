@@ -771,6 +771,20 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// component lives in its project; a person or a group in the account of its domain; another
     /// project's service account in that project; a federation member in its pool.
     fn place(&mut self) {
+        self.place_components();
+        self.place_members();
+    }
+
+    /// The accounts of a state with no service account and no grant: the projects of the state
+    /// with the ancestry `google_project` and `google_folder` give, and each declared component
+    /// in its project, as in a state with IAM.
+    pub(super) fn place_only(&mut self) {
+        self.read_ancestry();
+        self.place_components();
+    }
+
+    /// Each declared component in its project.
+    fn place_components(&mut self) {
         let placed: Vec<(Address, String)> = self
             .declared
             .iter()
@@ -784,7 +798,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.outside.placed.push((component, account));
             }
         }
-        self.place_members();
     }
 
     /// The account of each identity of a member that has none yet.
