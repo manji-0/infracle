@@ -277,14 +277,14 @@ The user took the recommendations, with one rule: a recommendation made because 
 | O10 | `grant(<itself>)` with a note | yes | a set for "a principal the attacker creates". The creator's denies do not bind it; the guardrails do |
 | O6 rows | add the rows | partly: most were not checked against a page | each row is checked against a page and tagged page or inference, like `iam_actions.rs` |
 | GCP roles outside the 26 permissions | not covered by the stages | yes: they give nothing, with no note | generated role data, like AWS's table |
-| P49 performance | replace the solver path with a fixpoint | changes the user's request for an SMT-based check | a Decision for the user in the P49 memo |
+| P49 performance | replace the solver path with a fixpoint | changes the user's request for an SMT-based check | the user's choice (2026-12-20): IAM needs no more than SAT, so the checks stay on a SAT solver (batsat today). The speed-up keeps the solver, for example with one formula per model and assumptions, and does not replace it with a fixpoint |
 
 ### Stages
 
 1. **P46:** the import fixes that do not depend on `grant`. These are O5, O7, O9, the O3 note and its GCP twin, and the warning for a vacuous subject. Each case must flip, and the controls `gcp-07` and `aws-41` must not.
 2. **P47:** the meaning of `grant`: "adds" and "removes" split, a guardrail that no grant lifts, account and project scope, and the joined identities. Then O1, O2, O8, O10, P2, P3, P4 and Decision 3 against it. The doc drift is fixed here too, because this stage rewrites those sections of `permissions.md`. The memo and its checks come before the implementation.
 3. **P48:** generated templates: AWS managed policies, and GCP predefined roles with their permissions. The O6 rows are checked against pages.
-4. **P49:** performance, with the solver question put to the user.
+4. **P49:** performance on a SAT solver.
 5. **P50:** data stores and resource policies: S3, DynamoDB, secrets, KMS and GCS, and X2.
 6. **P51:** compute that runs as a role (O4).
 7. **P52:** language: positive requirements, subject patterns, separation of duties, and credentials joined with network positions.
