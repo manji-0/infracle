@@ -5,7 +5,7 @@
 <!-- constrained-by ./grant-scope.md#scope -->
 <!-- constrained-by ./iam-import.md#conditions -->
 
-Status: design and checks, before the implementation. Nothing in `crates/` changes in this stage. The checks in [`prototype/permissions/guardrails/`](../prototype/permissions/guardrails/README.md) fail on the binary of `b816efc` for the reason each one states, and pass on the oracle with the declarations this memo says the import must write.
+Status: design and checks, before the implementation. **The user took every recommended Decision (2026-12-21)**, Decisions 1 to 16, and also asked that identity-policy denies follow Decision 16's rule (see [Open questions](#open-questions)). Nothing in `crates/` changes in this stage. The checks in [`prototype/permissions/guardrails/`](../prototype/permissions/guardrails/README.md) fail on the binary of `b816efc` for the reason each one states, and pass on the oracle with the declarations this memo says the import must write.
 
 ## Overview
 
@@ -398,5 +398,5 @@ Written before the implementation, in [`prototype/permissions/guardrails/`](../p
 - How `aws:PrincipalOrgID` reads for an anonymous request under an operator without `IfExists` (Decision 6).
 - The supported deny permissions for the `iam`, `pubsub`, `cloudresourcemanager` and `run` rows the action table uses (Decision 12): to be generated from the page in the implementation.
 - Whether a member account can administer policies by any route other than the delegation policy (Decision 4).
-- Whether an identity-policy `Deny` should also follow Decision 16's rule. It would change P45's reading, and possibly the fixture's verdicts, so it is a question for the user.
+- ~~Whether an identity-policy `Deny` should also follow Decision 16's rule.~~ **Decided (the user, 2026-12-21): yes.** An identity-policy or resource-policy `Deny` also writes `d(X)` only when it covers every row that gives `d` on `X`'s kind. This changes P45's [Reading a statement](./iam-import.md#reading-a-statement), step 1, for denies, and is implemented in this stage; every verdict it changes is classified.
 - The quotes were read through a fetching agent, not searched in downloaded copies of the pages as P47's were; the implementation re-checks each against the live page.
