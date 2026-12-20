@@ -664,6 +664,7 @@ impl Resolver {
                     bounds: Vec::new(),
                     over: None,
                     account: None,
+                    managed_from: Vec::new(),
                     terraform: self.terraform(c, &name),
                 };
                 self.model.guardrails.push(guardrail);

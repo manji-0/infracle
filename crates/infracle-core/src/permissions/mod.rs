@@ -302,12 +302,20 @@ impl<'m> Build<'m> {
 
     /// A pattern of a holder whose scope is `scope` matches `obj` (docs/grant-scope.md, Scope):
     /// no `anyone` or created set and no guardrail without an account; otherwise the target has
-    /// no account, the holder has none, or the target's lies within the holder's.
+    /// no account, the holder has none, or the target's lies within the holder's. A guardrail
+    /// with `managedFrom` is matched when the holder has no scope or one of those accounts lies
+    /// within it (docs/guardrail-import.md, Decision 4).
     fn in_scope(&self, scope: Option<AccountId>, obj: Object) -> bool {
         if let Object::Set(s) = obj {
             let set = self.m.permission_set(s);
             if set.anyone || !set.created_by.is_empty() {
                 return false;
+            }
+        }
+        if let Object::Guardrail(g) = obj {
+            let from = &self.m.guardrail(g).managed_from;
+            if !from.is_empty() {
+                return scope.is_none_or(|a| from.iter().any(|&x| self.m.within(x, a)));
             }
         }
         let xa = self.account_of(obj);
@@ -1134,8 +1142,8 @@ struct Chain {
 
 /// `UnmatchedPattern`: a pattern of a statement (of a set, a `Policy` or a `Guardrail`), of a
 /// guardrail's `bounds`, or the target of a `cannot`, that matches no declaration of the kinds it
-/// is matched against. A set marked `anyone` or `createdBy` and a guardrail with no account are
-/// matched by no pattern (docs/grant-scope.md, Scope).
+/// is matched against. A set marked `anyone` or `createdBy` and a guardrail with no account and no
+/// `managedFrom` are matched by no pattern (docs/grant-scope.md, Scope).
 pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
     let any_component = |p: &str| model.components.iter().any(|c| glob(p, &c.name, true));
     let any_set = |p: &str| {
@@ -1146,10 +1154,9 @@ pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
     };
     let any_layer = |p: &str| {
         model.policies.iter().any(|x| glob(p, &x.name, true))
-            || model
-                .guardrails
-                .iter()
-                .any(|g| g.account.is_some() && glob(p, &g.name, true))
+            || model.guardrails.iter().any(|g| {
+                (g.account.is_some() || !g.managed_from.is_empty()) && glob(p, &g.name, true)
+            })
     };
     let any_account = |p: &str| model.accounts.iter().any(|a| glob(p, &a.name, true));
     let mut out = Vec::new();

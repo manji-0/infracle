@@ -54,7 +54,7 @@ cannot(Ci, "hold", Admin).from(Internet)
 | Check `cannot` | | `(PermissionSet or Component, "action", target)` | Assertion: an attacker holding the subject never does `action` on `target`, by any chain of escalations |
 | Chain method `.from(N)` | `cannot` | `Network` | The attacker sends its requests from `N` or a network that is part of it. Left out: from anywhere |
 
-P47 adds `Account` (with `partOf`), the field `account`, `Policy` with the field `policies`, `Guardrail` (`deny`, a ceiling `allow`, `bounds`, `over`), the deed `revoke`, `grant` on an `Account`, accounts in `trusts`, and the fields `anyone` and `createdBy` ([grant-scope.md, Additions](./grant-scope.md#additions-to-the-language)).
+P47 adds `Account` (with `partOf`), the field `account`, `Policy` with the field `policies`, `Guardrail` (`deny`, a ceiling `allow`, `bounds`, `over`), the deed `revoke`, `grant` on an `Account`, accounts in `trusts`, and the fields `anyone` and `createdBy` ([grant-scope.md, Additions](./grant-scope.md#additions-to-the-language)). P53 adds `managedFrom: [Account]` on a `Guardrail`: a pattern of a set whose scope holds one of those accounts (or a set with no account) matches the guardrail, which otherwise only a guardrail with an `account` allows ([guardrail-import.md, Decision 4](./guardrail-import.md#decision-4-who-may-lift-an-organization-guardrail)).
 
 ### Statements
 
@@ -111,7 +111,7 @@ The attacker starts by **holding** the subject (a permission set, or every set i
 - **assume:** the attacker holds `T` when `T`'s `trusts` names `s` (or `s`'s account) and the two are in one account, which is enough on its own; or when `s` permits `assume` on `T` and `T`'s `trusts` is left out (same account) or names `s` or an account that holds `s` (another account).
 - **pass:** if `s` permits `pass` on `T`, the attacker holds `T`.
 - **grant:** if `s` permits `grant` on a set `T`, `T` is granted `any("*")` within `T`'s scope; on an account `A`, `s` is granted `any("*")` within `A`. The grant adds a document and lifts nothing: every deny, `Policy` and guardrail still binds. Since `any` includes `revoke`, a granted set may lift its own deny one round later, unless that deny also covers `revoke`.
-- **revoke:** if `s` permits `revoke` on a set, a `Policy` or a `Guardrail`, that layer is lifted for every later request.
+- **revoke:** if `s` permits `revoke` on a set, a `Policy` or a `Guardrail`, that layer is lifted for every later request. A pattern reaches a `Guardrail` with an `account` in `s`'s scope, or with a `managedFrom` account within it; a guardrail with neither is lifted only by name.
 - **write on compute:** if `s` permits `write` on a component that can be taken over (the rule of [component roles](./compromise.md#component-roles): `type` `"vm"`, `"container"` or `"function"`, or `compromisable: true`), the attacker runs its own code there and holds every set in that component's `runsAs` (`lambda:UpdateFunctionCode`, `ssm:SendCommand`).
 - **created sets:** a set whose `createdBy` names a held set is held through its `trusts` or a `pass` like any other set. No pattern matches it, and no deny of its creator binds it.
 

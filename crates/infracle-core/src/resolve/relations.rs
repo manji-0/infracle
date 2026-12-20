@@ -748,6 +748,17 @@ impl Resolver {
                     .collect();
                 self.model.guardrails[g.index()].over = Some(over);
             }
+            (Node::Guardrail(g), "managedFrom") => {
+                let from = self
+                    .targets(field, items, kinds, constraint, owner)
+                    .into_iter()
+                    .filter_map(|(target, _)| match target {
+                        Node::Account(a) => Some(a),
+                        _ => None,
+                    })
+                    .collect();
+                self.model.guardrails[g.index()].managed_from = from;
+            }
             (Node::Firewall(f), "allows") => {
                 if self.model.firewall(f).allows_all {
                     let message = format!(

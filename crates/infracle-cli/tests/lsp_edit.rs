@@ -187,6 +187,22 @@ fn field_names_are_the_unwritten_fields_of_the_root_kind_required_ones_first() {
         &format!("{MODEL}const X: Link = {{ label: \"x\", partOf: §"),
     ));
     assert_eq!(part_of, set(&["Net"]));
+    // A guardrail names the accounts that administer it (docs/guardrail-import.md, Decision 4).
+    let with_account = format!("{MODEL}const Org: Account = {{ label: \"org\" }}\n");
+    // The account becomes part of the last good resolution, which completion reads.
+    items_at(&mut server, &path, &format!("{with_account}§"));
+    let guardrail = label_set(&items_at(
+        &mut server,
+        &path,
+        &format!("{with_account}const X: Guardrail = {{ label: \"x\", §"),
+    ));
+    assert!(guardrail.contains("managedFrom"), "{guardrail:?}");
+    let managed = label_set(&items_at(
+        &mut server,
+        &path,
+        &format!("{with_account}const X: Guardrail = {{ label: \"x\", managedFrom: [§"),
+    ));
+    assert_eq!(managed, set(&["Org"]));
 }
 
 #[test]

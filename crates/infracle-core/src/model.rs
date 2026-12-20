@@ -312,6 +312,9 @@ pub struct Guardrail {
     /// The targets it applies to: only declarations within one of these accounts. `None`: all.
     pub over: Option<Vec<AccountId>>,
     pub account: Option<AccountId>,
+    /// The accounts that administer it (docs/guardrail-import.md, Decision 4): a pattern of a set
+    /// whose scope holds one of them matches it. Empty: P47's rule, by `account`.
+    pub managed_from: Vec<AccountId>,
     pub terraform: Option<TerraformRef>,
 }
 

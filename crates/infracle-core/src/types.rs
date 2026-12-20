@@ -425,6 +425,8 @@ const GUARDRAIL: &[FieldSpec] = &[
     field("bounds", Shape::Bounds),
     relation("over", &[Root::Account], &[]),
     relation("account", &[Root::Account], &[]),
+    // The accounts that administer it (docs/guardrail-import.md, Decision 4).
+    relation("managedFrom", &[Root::Account], &[]),
     field("terraform", Shape::Text),
 ];
 
