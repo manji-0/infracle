@@ -1436,6 +1436,40 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
+    /// The roles and users of the state some set may `grant`: a statement of any set read so far
+    /// (a document's included, denied or not) names it, or holds `grant("*")` or `any("*")` with
+    /// it in the pattern's scope (docs/grant-scope.md, Scope). Its conditions are not read.
+    fn grantable(&self, drafts: &[Draft]) -> BTreeSet<Address> {
+        let star = Grantee::Pattern("*".to_string());
+        let sets: Vec<&Draft> = drafts.iter().chain(&self.outside.drafts).collect();
+        self.principals
+            .iter()
+            .filter(|r| {
+                let target = Grantee::Decl(Identity::Resource(r.address.clone()));
+                let home = r
+                    .arn()
+                    .and_then(Self::arn_account)
+                    .map(|a| Identity::Scope(format!("aws:{a}")));
+                sets.iter().any(|d| {
+                    let in_scope = match (&home, &d.account) {
+                        (Some(x), Some(a)) => self.outside.accounts.within(x, a),
+                        _ => true,
+                    };
+                    d.allow
+                        .iter()
+                        .chain(d.docs.iter().flat_map(|x| &x.allow))
+                        .any(|i| {
+                            (i.deed == Deed::Grant && i.target == target)
+                                || (matches!(i.deed, Deed::Grant | Deed::Any)
+                                    && i.target == star
+                                    && in_scope)
+                        })
+                })
+            })
+            .map(|r| r.address.clone())
+            .collect()
+    }
+
     /// The `Allow`s of the resource policies of the queues and topics that name a role or a user
     /// of the state, each read against its channel alone.
     fn read_resource_policies(&mut self, drafts: &mut [Draft]) {
@@ -1448,6 +1482,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .into_iter()
             .filter(|r| self.p.is_declared(&r.address))
             .collect();
+        let grantable = self.grantable(drafts);
         for c in channels {
             let url = c.attrs.text("url");
             let mut rows: Vec<(String, Statement)> = Vec::new();
@@ -1557,6 +1592,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                     // request then binds it, and removing that `Policy` removes the identity
                     // allow with it, as the same document's own allows (Decision 2). The allow's
                     // conditions are not compared: the item keeps the resource policy's.
+                    //
+                    // A principal some set may grant can be given a new document that allows the
+                    // request without the deny. The granted `any("*")` stays in the principal's
+                    // own account and never reaches the channel, so the item stays in its own
+                    // `allow`, its own denies still binding it, whatever its documents allow now.
+                    if grantable.contains(&r.address) {
+                        drafts[i].allow.extend(items);
+                        continue;
+                    }
                     let supports = |own: &[Item], item: &Item| {
                         own.iter().any(|o| {
                             o.deed == item.deed

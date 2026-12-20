@@ -2055,7 +2055,24 @@ fn a_role_of_another_account_named_by_a_queue_writes_it_only_with_its_own_allow(
 /// The AWS pattern with a role `other` of account 222222222222 whose inline policies are `docs`
 /// (`(name, statements)`), named by the queue's policy as a sender; its import.
 fn other_account_role(docs: &[(&str, Value)]) -> String {
+    other_account_role_in(docs, false)
+}
+
+/// [`other_account_role`], with a queue of account 222222222222 in the state when `there`: then
+/// S3b reads that account as one of the state's, and no `IdentityAccount222222222222` stands for
+/// it.
+fn other_account_role_in(docs: &[(&str, Value)], there: bool) -> String {
     let mut state = state_at(AWS);
+    if there {
+        add_resource(
+            &mut state,
+            "aws_sqs_queue.there",
+            json!({"arn": "arn:aws:sqs:ap-northeast-1:222222222222:there", "name": "there",
+                   "id": "https://sqs.ap-northeast-1.amazonaws.com/222222222222/there",
+                   "url": "https://sqs.ap-northeast-1.amazonaws.com/222222222222/there",
+                   "region": "ap-northeast-1", "policy": null}),
+        );
+    }
     let inline: Vec<Value> = docs
         .iter()
         .map(|(name, st)| json!({"name": name, "policy": doc(st.clone())}))
@@ -2261,4 +2278,39 @@ fn an_external_account_of_a_state_without_iam_lives_in_its_account() {
         decl(&out, "AwsAccount444455556666").contains(": Account = { label: \"444455556666\""),
         "{out}"
     );
+}
+
+#[test]
+fn a_role_of_another_account_that_may_be_granted_a_policy_still_sends() {
+    // It may put a policy on itself: AWS lets it write one that allows the send without the
+    // deny, so the deny's document does not bind the queue's statement. The granted `any("*")`
+    // stays in its own account, so the statement must stay in the set's own allow. With a queue
+    // of its account in the state, no `IdentityAccount222222222222` stands in for it.
+    let put = || allow("iam:PutRolePolicy", "arn:aws:iam::222222222222:role/other");
+    for there in [false, true] {
+        let out = other_account_role_in(
+            &[(
+                "own",
+                json!([
+                    allow("sqs:SendMessage", "*"),
+                    deny("sqs:SendMessage", JOBS),
+                    put()
+                ]),
+            )],
+            there,
+        );
+        assert_eq!(verdict(&out, OTHER_SENDS), "unmet", "there: {there}\n{out}");
+        // With no allow of the send yet, the put still gives it one.
+        let out = other_account_role_in(&[("own", json!([put()]))], there);
+        assert_eq!(verdict(&out, OTHER_SENDS), "unmet", "there: {there}\n{out}");
+    }
+    // The control: nothing may grant it, and the deny holds.
+    let out = other_account_role_in(
+        &[(
+            "own",
+            json!([allow("sqs:SendMessage", "*"), deny("sqs:SendMessage", JOBS)]),
+        )],
+        true,
+    );
+    assert_eq!(verdict(&out, OTHER_SENDS), "met", "{out}");
 }
