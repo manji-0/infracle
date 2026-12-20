@@ -6,7 +6,7 @@
 <!-- constrained-by ./compromise.md#component-roles -->
 <!-- constrained-by ./language-reference.md#checks -->
 
-Status: implemented in P44, and changed by P47 ([grant-scope.md](./grant-scope.md)). The user took the Decisions below on 2026-12-20. P47 replaced Decision 4 (a grant no longer lifts denies; `revoke` does) and the both-sides rule of `assume` (a same-account trust that names the caller is enough). The sections [Evaluation of one request](#evaluation-of-one-request), [Escalation](#escalation) and the [encoding](#why-a-solver-and-the-encoding) describe P47.
+Status: implemented in P44, and changed by P47 ([grant-scope.md](./grant-scope.md)). The user took the recommended Decisions below but two: a grant lifts the granted set's denies (Decision 4), and the Terraform import is a stage of its own (Decision 6). P47 replaced Decision 4 (a grant no longer lifts denies; `revoke` does) and the both-sides rule of `assume` (a same-account trust that names the caller is enough). The sections [Evaluation of one request](#evaluation-of-one-request), [Escalation](#escalation) and the [encoding](#why-a-solver-and-the-encoding) describe P47.
 
 ## The problem
 
@@ -279,6 +279,8 @@ The next stage would read `aws_iam_role` (its `assume_role_policy` as `trusts`),
 ## Left out of P44
 
 `NotAction`/`NotResource`, conditions other than the source network (MFA, tags, time, IP ranges as numbers), permission boundaries and SCPs (a deny every set inherits), sessions with fewer rights than the role, resources an attacker could create, and k stolen credentials together.
+
+P47 adds guardrails (the shape of boundaries, SCPs and GCP deny policies, not yet their import) and principals an attacker creates (`createdBy`) ([grant-scope.md](./grant-scope.md)).
 
 ## Existing models
 

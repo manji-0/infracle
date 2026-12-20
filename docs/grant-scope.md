@@ -624,10 +624,11 @@ P47 is implemented on branch `p47-grant-scope`: the language, solver and checker
 - **Adding a `Deny` to a deny-free document** moves its statements into a new `Policy`. Drift then reports two findings: a mismatch on the set's `allow` and `policies`, and the document resource as unmodeled.
 - **Revokes** are written only on `Policy` declarations, since the import writes no set's own deny ([Overview](#overview)). A `Delete`, `Detach` or `Put` on a set whose documents hold no deny revokes nothing. A `revoke("*")` pattern in the same statement replaces the names. Grant, revoke and pass are never written across accounts.
 - **Created sets** are written for `iam:CreateRole` and `iam:CreateUser` in the creator's own accounts only. IAM acts only in the caller's own account, as [Grant on a set](#grant-on-a-set-and-on-an-account) and [Scope](#scope) say for attach and pass. The creators' `assume`, `pass` and `grant` rows whose resource meets the created ARN pattern are written by name.
-- **`iam:PassedToService` limits the whole statement.** A statement with this key under any operator except the `…IfExists` ones and those qualified by `ForAllValues` gives nothing for actions other than `iam:PassRole`, and creates nothing. The IAM condition keys page says the key "applies to only the PassRole action". The Condition element page says "A context key that is not present in the request is considered a mismatch", and that `ForAllValues` is true when the key is missing. The memo described only a statement that names `iam:PassRole` alone.
+- **`iam:PassedToService` limits the whole statement.** A statement with this key under any operator except the `…IfExists` ones and those qualified by `ForAllValues` gives nothing for actions other than `iam:PassRole`, and creates nothing. The IAM condition keys page says the key "applies to only the PassRole action" ([What the providers document](#what-the-providers-document)). The [Condition element page](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_condition.html), read on 2026-12-20, says "A context key that is not present in the request is considered a mismatch", and that `ForAllValues` is true when the key is missing. The memo described only a statement that names `iam:PassRole` alone.
 - **Who is another account.** The account root in a trust is the `Account` in `trusts`. `"*"` is left out of `trusts` and written as `IdentityAnyone` with the `assume`. Account keys become `AwsAccount<ID>`. Providers become `Provider<Name>`, labelled with the OIDC host or the SAML name.
 - **A role or user of another account in a resource policy** is written only when its own allow has a matching item: the exact target, a `"*"` pattern, or `any`. That reading ignores the principal's denies and conditions, so it errs toward reachable.
 - **A queue anyone may send to** still writes `IdentityAccount<ID>` for another account it also names: it is a true reading of the permission. S3b writes no external component for it, because `sendersAll` already admits everyone.
+- **A `Deny` in a resource policy is still not read for permission sets**, with the note "a Deny of the resource policy is not read for permission sets"; it could only remove damage.
 - **S3b reads `senders` and `sendersAll` through the action table's write rows**, the same rows the permission sets use, so the two readings agree by construction.
 
 **Import, GCP:**
@@ -652,6 +653,8 @@ P47 is implemented on branch `p47-grant-scope`: the language, solver and checker
 - The Rust tests' "mutations" vary inputs (a state or a model edited so the rule's premise no longer holds). They are not code mutants. The oracle's mutants are code mutants.
 
 **Questions left for the user:**
+
+- A queue open to anyone still writes `IdentityAccount<ID>` for another account it names (above). Both are true readings; whether the second should be left out when `IdentityAnyone` already covers it is a choice of output, not of meaning.
 
 - A state with no permission set writes no `Account`, so its components carry none. A lone topic and the same topic in a state with IAM differ by one field.
 - The cross-account filter above ignores the other principal's denies and conditions. Reading them in full would need that principal's documents to be evaluated per request, as the solver does for in-account sets.
