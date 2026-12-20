@@ -889,10 +889,17 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The sets the principals may create: an `Allow` of `iam:CreateRole` or `iam:CreateUser`
-    /// on some ARN of the kind in an account of the state (Decision 8).
+    /// on some ARN of the kind in the principal's own account (Decision 8): the actions act on
+    /// the caller's account, whatever account the `Resource` names (grant-scope.md, Created
+    /// principals). A principal whose ARN names no account may create in every account of the
+    /// state, which errs toward reachable.
     fn find_created(&mut self, principals: &[&'a Resource], policies: &[Vec<Policy>]) {
-        let accounts: Vec<&str> = self.own.iter().copied().collect();
+        let every: Vec<&str> = self.own.iter().copied().collect();
         for (i, r) in principals.iter().enumerate() {
+            let accounts: Vec<&str> = match r.arn().and_then(Self::arn_account) {
+                Some(own) => every.iter().copied().filter(|a| *a == own).collect(),
+                None => every.clone(),
+            };
             for policy in &policies[i] {
                 for st in policy
                     .statements

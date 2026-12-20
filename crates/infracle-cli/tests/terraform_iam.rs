@@ -1875,6 +1875,30 @@ fn a_deny_administrator_granted_in_the_organizations_state_lifts_the_deny_policy
 }
 
 #[test]
+fn an_aws_principal_creates_roles_and_users_only_in_its_own_account() {
+    // A role of another account in the same state: the break-glass admin of 111111111111 may
+    // create roles and users there only.
+    let mut state = state_at(AWS);
+    add_resource(
+        &mut state,
+        "aws_iam_role.other",
+        json!({"arn": "arn:aws:iam::222222222222:role/other", "name": "other",
+               "assume_role_policy": doc(json!([]))}),
+    );
+    let out = import_of(&state);
+    let admin = set_of(&out, "IamRoleAdmin");
+    let names = |part: &str| admin.allow.iter().any(|st| st.contains(part));
+    assert!(names("IamRoleCreated111111111111"), "{out}");
+    assert!(!names("Created222222222222"), "{out}");
+    assert!(
+        !out.lines().any(
+            |l| l.contains("created in 222222222222") && l.contains("createdBy: [IamRoleAdmin")
+        ),
+        "{out}"
+    );
+}
+
+#[test]
 fn a_state_given_as_its_own_guardrails_is_read_twice_apart_and_keeps_the_verdict() {
     let state = scp_at_root();
     let (_s, path) = state_file(&state);
@@ -1953,6 +1977,11 @@ fn a_management_role_held_in_the_organizations_state_lifts_the_scp_for_who_assum
         run.stderr
     );
     assert_eq!(verdict(out, DELETE_DB), "unmet");
+    // The workload's break-glass admin creates roles only in its own account, so it holds no
+    // set of the management account (its verdict stays unmet, by passing reports' or another
+    // role it may pass, which may assume the management role).
+    assert!(!out.contains("IamRoleCreated999999999999"), "{out}");
+    assert!(!out.contains("IamUserCreated999999999999"), "{out}");
     // Without the organization's IAM, the SCP holds.
     let mut alone = workload.clone();
     for r in resources(&mut org.clone()) {

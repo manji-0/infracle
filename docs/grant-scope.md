@@ -287,7 +287,7 @@ The join of [Outsiders](#outsiders-and-anonymous-callers) holds only if S3c (who
 
 <!-- constrained-by #guardrails -->
 
-When a set may create a principal (`iam:CreateRole`, `iam:CreateUser`, `iam.serviceAccounts.create`), the import writes **one created set per account and kind**:
+When a set may create a principal (`iam:CreateRole`, `iam:CreateUser`, `iam.serviceAccounts.create`), the import writes **one created set per account and kind**. On AWS the account is the creator's own, since those actions act on the caller's account (**fixed in P53**: before, an allow on `"*"` reached every account the state names; a creator whose ARN names no account still does); on GCP it is every project the grant reaches:
 
 ```ts
 const IamRoleCreated111111111111: PermissionSet = {
