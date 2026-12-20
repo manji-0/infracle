@@ -437,6 +437,18 @@ Measured:
 
 Left open: ECS tasks, EKS pods through IRSA and other compute that runs as a role (a note); trust conditions, CEL conditions, permissions boundaries and SCPs (notes, as designed); resource policies other than queues' and topics' (S3 buckets, `aws_lambda_permission`); the regeneration of the two stale experiment files; and joining an outside identity with S3b's or S3c's external component, which P44 Decision 5 leaves to a later stage.
 
+## Follow-ups to P47 (2026-12-21)
+
+<!-- derived-from ./grant-scope.md#implemented -->
+
+The user decided three questions [grant-scope.md, Implemented](./grant-scope.md#implemented) left open. Each is described there in full; the import rules they change:
+
+- **Accounts, IAM or not.** The `Account` declarations and the `account` of components are written from the same attributes whether or not the state holds a permission set: the account field of an AWS component's ARN, S3b's external `Account<ID>` in `AwsAccount<ID>`, every GCP project a resource names with its folder ancestry, and a GCP component's `project`. A state without IAM writes no set, so nothing runs as the external component. A component whose account the state does not give has none, as before. Only the kinds the action table names are placed; whether more should be is a question left in grant-scope.md.
+- **`IdentityAccount<ID>` beside `IdentityAnyone`.** A queue or topic policy that lets anyone send and also names another account writes both sets, in one statement or in two. That was already the behavior; it is kept and pinned.
+- **A role or user of another account named by a resource policy** gets the policy's item in each of its documents whose allow matches: its merged deny-free documents (its `allow`) or a `Policy`. Before, the item always went into the set's `allow`. Its own denies then bind the item as they bind its other allows: a `Policy` that denies the request must be revoked, and revoking it removes the allow that `Policy` held, which a cross-account request needs ("The request is allowed only if both evaluations return a decision of `Allow`", [cross-account policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic-cross-account.html), read 2026-12-21). A `Deny` with an unread condition or `NotResource` is still dropped with its note ([Conditions](#conditions), [D-not](#decision-d-not-notaction-notresource-boundaries-scps)), and the conditions of the matching allow are not compared: both err toward reachable.
+
+Verification: the tests of the first and third were written first and failed on `b816efc`; the second's test passes on `b816efc` by design. Re-importing the 30 state files under `samples/` and `prototype/` and the composed `qalone`, `palone` and `pgq`: 13 states without IAM gain `Account` declarations and `account` fields, and nothing else changes: `edge`, `gshop`, `cortex-gcp`, and the patterns `aws-3tier-asg`, `aws-ecs-aurora-redis`, `aws-multiregion-dr`, `aws-single-az`, `aws-single-nat`, `aws-tgw-hub-spoke` and its `control-no-tgw-routes`, `aws-tgw-isolated-egress`, `cloudflare-front-aws`, `gcp-global-lb-2region`. Four of them (`aws-3tier-asg`, `aws-ecs-aurora-redis`, `gcp-global-lb-2region`, `cortex-gcp`) gain only the `Account`: no component of theirs is of a placed kind, or it is a database preset, whose parts carry no account (the question in grant-scope.md); no state of the repository has a role of another account named by a resource policy, so the third changes none.
+
 ## Implemented in P46
 
 <!-- derived-from ./audit-permissions-2026-12.md#decisions-taken-2026-12-20 -->
