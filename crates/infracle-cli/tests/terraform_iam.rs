@@ -2281,6 +2281,37 @@ fn an_external_account_of_a_state_without_iam_lives_in_its_account() {
 }
 
 #[test]
+fn a_component_whose_own_resource_names_no_account_has_none() {
+    // The account comes from the component's own ARN or project, never from a sibling: with the
+    // instance's ARN or project gone, the instance has no account though the function or the
+    // topic beside it has one. No note, as with IAM.
+    let mut aws = without_iam(AWS);
+    values(&mut aws, "aws_instance.app")
+        .as_object_mut()
+        .unwrap()
+        .remove("arn");
+    let out = import_of(&aws);
+    assert!(!decl(&out, "InstanceApp").contains("account:"), "{out}");
+    assert!(
+        decl(&out, "LambdaFunctionWorker").contains("account: AwsAccount111111111111"),
+        "{out}"
+    );
+    let mut gcp = without_iam(GCP);
+    values(&mut gcp, "google_compute_instance.app")
+        .as_object_mut()
+        .unwrap()
+        .remove("project");
+    let out = import_of(&gcp);
+    assert!(!decl(&out, "InstanceApp").contains("account:"), "{out}");
+    assert!(
+        out.lines()
+            .any(|l| l.contains("account: GcpProjectPatternsSynthetic")),
+        "{out}"
+    );
+    assert_eq!(notes(&out), notes(&import_of(&without_iam(GCP))));
+}
+
+#[test]
 fn a_role_of_another_account_that_may_be_granted_a_policy_still_sends() {
     // It may put a policy on itself: AWS lets it write one that allows the send without the
     // deny, so the deny's document does not bind the queue's statement. The granted `any("*")`
