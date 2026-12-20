@@ -49,12 +49,13 @@ These pages were read on 2026-12-20. Quotes are verbatim. The Google pages were 
 | An ID token is not an access token | "A user (or service) can generate an OpenID Connect (OIDC)-compatible JWT token ... that represents the identity of the service account using the `iam.serviceAccounts.getOpenIdToken` permission. These tokens are not directly accepted by most Google APIs without your organization deploying additional identity federation to grant access to Google." ([service account permissions](https://docs.cloud.google.com/iam/docs/service-account-permissions)) |
 | Who holds project `setIamPolicy` | The `resourcemanager.projects.setIamPolicy` row lists "Admin (`roles/admin`) Owner (Legacy) (`roles/owner`) Security Admin (`roles/iam.securityAdmin`) Folder Admin (`roles/resourcemanager.folderAdmin`) Organization Administrator (`roles/resourcemanager.organizationAdmin`) Project IAM Admin (`roles/resourcemanager.projectIamAdmin`)" ([resourcemanager roles](https://docs.cloud.google.com/iam/docs/roles-permissions/resourcemanager)). This settles the row `iam-import.md` marked "not verified". |
 | Inheritance down the hierarchy | "Allow, deny, and organization policies are inherited through the hierarchy"; "IAM roles granted on a folder resource are inherited by all project and folder resources in that folder." ([resource hierarchy](https://docs.cloud.google.com/resource-manager/docs/cloud-platform-resource-hierarchy)) |
+| `DetachRolePolicy` removes an attached policy | "Removes the specified managed policy from the specified role." ([DetachRolePolicy](https://docs.aws.amazon.com/IAM/latest/APIReference/API_DetachRolePolicy.html)) |
 | GCP deny policies | "IAM always checks relevant deny policies before checking relevant allow policies." "When a deny policy is attached to one of these resources, the principals in the policy can't use the specified permissions to access the resource, or any of the resource's descendants." ([deny overview](https://docs.cloud.google.com/iam/docs/deny-overview)) |
 | Who may change a GCP deny policy | The `iam.denypolicies.update` row lists only "Deny Admin (`roles/iam.denyAdmin`)", and that role's "Lowest-level resources where you can grant this role: Organization" ([IAM roles](https://docs.cloud.google.com/iam/docs/roles-permissions/iam)). `roles/owner` does not hold it. |
 
 Not settled by a page, so left as they are, each marked *inference*:
 
-- `iam:DeleteRolePolicy`, `DetachRolePolicy` and `RemoveUserFromGroup` remove what their names say. Their own API pages were not read. The IAM actions page gives them only the level "Permissions management, Write".
+- `iam:DeleteRolePolicy` and `RemoveUserFromGroup` remove what their names say. Their own API pages were not read (`DetachRolePolicy`'s was, see the table). The IAM actions page gives them only the level "Permissions management, Write".
 - `compute.projects.setCommonInstanceMetadata`: the page lists the permission in roles but says nothing about `actAs`. It follows the instance rule, as an inference.
 - `iam.roles.update` and the O6 rows belong to P48 ([audit stages](./audit-permissions-2026-12.md#decisions-taken-2026-12-20)).
 
@@ -95,6 +96,7 @@ An administrator's `any("*")` still holds both deeds on the declarations in its 
 | Field `policies` | `PermissionSet` | List of `Policy` | The documents attached to the set, beyond its own `allow` and `deny` |
 | Type `Guardrail` | (root type) | | `label`, `deny`, `allow` (a ceiling; left out: no ceiling), `bounds`, `account`, `terraform`. It grants nothing |
 | Field `bounds` | `Guardrail` | List of `PermissionSet`, `Account` or pattern | The sets it binds: each named set, every set whose account is a named account or one of its descendants, every set a pattern matches |
+| Field `over` | `Guardrail` | List of `Account` | Optional. The targets it applies to: only declarations within a listed account. Left out: every target ([Decision 12](#decision-12-where-a-guardrail-applies)) |
 | Deed `revoke` | statements | `PermissionSet`, `Policy` or `Guardrail` | Lift that layer ([removes](#adds-and-removes)) |
 | `grant` on an `Account` | statements | `Account` | The holder may add any allow within that account ([grant on an account](#grant-on-a-set-and-on-an-account)) |
 | `trusts` entries | `PermissionSet` | `PermissionSet` or `Account` | An account in `trusts` admits any set of that account whose own allow permits the assume (an AWS trust that names another account's root) |
@@ -119,7 +121,7 @@ The deeds become `read`, `write`, `delete`, `assume`, `pass`, `grant`, `revoke` 
    - the granted `any("*")`, if `s` is granted within a scope that covers `x`;
    - a `Policy` of `s` whose `allow` covers `(a, x)` at `p` and whose `deny` does not.
 2. **Every deny that covers it is lifted.** For `s`'s own `deny`, `s` is revoked. For each `Policy` of `s` whose `deny` covers `(a, x)` at `p`, that `Policy` is revoked.
-3. **Every guardrail that bounds `s` lets it through, or is revoked.** A guardrail lets the request through when its `deny` does not cover it and, if it has a ceiling, its `allow` does.
+3. **Every guardrail that bounds `s` lets it through, or is revoked.** A guardrail lets the request through when the target is outside its `over`, or when its `deny` does not cover the request and, if it has a ceiling, its `allow` does.
 4. **The request is in scope** ([scope](#scope)).
 
 Each request picks its own position, as in P44. It also picks which of the revokable documents are gone, which is why a `Policy` whose deny covers the request can never supply its allow. This is the faithful reading of "detaching a policy removes its allows too" ([Decision 2](#decision-2-where-a-deny-lives)).
@@ -133,7 +135,7 @@ Each request picks its own position, as in P44. It also picks which of the revok
 | `iam:AttachRolePolicy`, `AttachUserPolicy` | `grant(T)` | PutRolePolicy page ("To attach a managed policy to a role, use `AttachRolePolicy`") |
 | `iam:PutRolePolicy`, `PutUserPolicy` | `grant(T)`, and `revoke` of each inline `Policy` of `T` | PutRolePolicy page ("Adds or updates") |
 | `iam:DeleteRolePolicy`, `DeleteUserPolicy` | `revoke` of each inline `Policy` of `T` | *inference* from the name; IAM actions page level |
-| `iam:DetachRolePolicy`, `DetachUserPolicy` | `revoke` of each attached managed `Policy` of `T` | *inference*, as above |
+| `iam:DetachRolePolicy`, `DetachUserPolicy` | `revoke` of each attached managed `Policy` of `T` | DetachRolePolicy page (the `User` form by analogy) |
 | `iam:AttachGroupPolicy` | `grant` of each member | as today |
 | `iam:PutGroupPolicy` | `grant` of each member, and `revoke` of the members' copies of the group's inline documents | PutRolePolicy page, by analogy (*inference*) |
 | `iam:DeleteGroupPolicy`, `DetachGroupPolicy` | `revoke` of the members' copies of the group's documents | *inference* |
@@ -147,7 +149,7 @@ Each request picks its own position, as in P44. It also picks which of the revok
 Case by case:
 
 - **`aws-91`** (put a policy on itself, the deny in an attached policy): `grant(Atk)` adds `any("*")` in `Atk`'s account. That includes `revoke` of the attached `Policy` (`iam:DetachRolePolicy`), which the attached document does not deny. In the next round the deny is gone, so the verdict is `unmet`.
-  - **This disagrees with the audit**, which reads the case as `met` ("an added inline Allow never beats the Deny of an attached policy"). The added Allow does not beat the Deny directly. It allows the detach, and the detach removes the Deny. The quoted evaluation rule still holds; the audit missed the second step.
+  - **This disagrees with the audit**, which reads the case as `met` ("an added inline Allow never beats the Deny of an attached policy"). The added Allow does not beat the Deny directly. It allows the detach, and the DetachRolePolicy API page says the action "Removes the specified managed policy from the specified role." The quoted evaluation rule still holds; the audit missed the second step. Each step is documented; that an attacker chains them is inference. [Decision 13](#decision-13-the-audits-reading-of-aws-91) records the choice.
   - Today's binary also answers `unmet`, for another reason (P44 Decision 4), so the case is a control, not a flip.
   - It would be `met` only if the attached document also denied `iam:DetachRolePolicy`, `CreatePolicyVersion` and `SetDefaultPolicyVersion` on itself.
 - **`aws-92`** (put a boundary on a role with none): nothing, `met`.
@@ -157,7 +159,7 @@ Case by case:
 - **`aws-61`** (`*` and its own deny): `any("*")` revokes the deny's document, and the set's own allow (`*`) stays. The verdict stays `unmet`.
 - **`batch` in `p45-checks`** (puts a policy on itself and denies the delete in the same inline policy): `PutRolePolicy` revokes that inline document, and `grant(Batch)` supplies the allow, so the verdict stays `unmet`.
 
-**A grant includes revokes.** The granted document is `any("*")` in the target's scope, and `any` includes `revoke` of the declarations in that scope: the set's own deny layer and the `Policy` declarations of its account. AWS works the same way: an attached `AdministratorAccess` allows `iam:DeleteRolePolicy` and `iam:DetachRolePolicy`. So where everything is in one scope and the denies cover only data deeds, Decision 1 changes no answer: the grantee revokes its own deny one round later. The P47 oracle confirms this. On 500 random models in P44's syntax, Decision 1 changes 0 answers, and the `grant-lifts-deny` mutant changes 2 of 500 models in the new syntax. Decision 1 matters where adding cannot reach the deny:
+**A grant includes revokes.** The granted document is `any("*")` in the target's scope, and `any` includes `revoke` of the declarations in that scope: the set's own deny layer and the `Policy` declarations of its account. AWS works the same way: an attached `AdministratorAccess` allows `iam:DeleteRolePolicy` and `iam:DetachRolePolicy`. So where everything is in one scope and the denies cover only data deeds, Decision 1 changes no answer: the grantee revokes its own deny one round later. The P47 oracle confirms this. On 500 random models in P44's syntax, Decision 1 changes 0 answers, and the `grant-lifts-deny` mutant changes 0 of 500 models in the new syntax (`core.infra`'s `Locked` is the case that separates it). Decision 1 matters where adding cannot reach the deny:
 
 - actions that only remove (`aws-92`, `93`, `93c`, `93d`);
 - a guardrail, which no pattern matches (X1);
@@ -186,6 +188,7 @@ A `Guardrail` is a deny, with an optional ceiling, that binds sets **from outsid
 - **No grant ever lifts it.** A grant adds an allow, and the guardrail's deny still wins.
 - **No pattern matches a guardrail that has no account.** Only a statement that names it can `revoke` it, so `any("*")` never reaches it. A guardrail with an account (a permissions boundary in that account) is in the scope of the account's sets, so an in-account administrator's patterns can lift it. That is AWS's rule: a role with `iam:*` can replace its own boundary.
 - **It binds created principals.** A guardrail that bounds an account binds a set the attacker creates in that account.
+- **It binds by the caller, and optionally by the target.** `bounds` selects callers; `over` (when present) limits the targets. An AWS SCP or boundary has no `over`: it binds the principals of its accounts wherever they act, and not principals of other accounts. A GCP deny policy has `over` = its attachment point and `bounds` = its denied principals, wherever those principals come from ([Decision 12](#decision-12-where-a-guardrail-applies)).
 
 This answers the audit's `core/c1.infra`:
 
@@ -204,7 +207,7 @@ cannot(Dev, "delete", Db)     // met
 |---|---|---|---|
 | `aws_organizations_policy` (SERVICE_CONTROL_POLICY) and its `aws_organizations_policy_attachment` | deny = its `Deny` statements; ceiling = its `Allow` statements unless they are `FullAWSAccess` | the attached accounts and OUs, as `Account` declarations with `partOf` | none: lifted only from the management account |
 | `permissions_boundary` on `aws_iam_role` or `aws_iam_user` | one guardrail per role: ceiling = the boundary document's allows, deny = its denies | that one set | the role's account |
-| `google_iam_deny_policy` | deny = its denied permissions, mapped by the action table | its `parent` (an organization, folder or project `Account`), every set in it or below it | none |
+| `google_iam_deny_policy` | deny = its denied permissions, mapped by the action table; `over` = its `parent` (an organization, folder or project `Account`) | its denied principals, `"*"` for `principalSet://goog/public:all`. An exception principal that is a modeled set is left out; other exceptions are not read, with a note | none |
 
 Two notes on these rows:
 
@@ -227,7 +230,7 @@ Two notes on these rows:
 - **In scope:** `x` has no account, or `s` has no account, or `x`'s account is `within(s.account)`. The exception is a `Guardrail` with no account, which no pattern matches.
 - **Admitted:** the target's own policy admits `s`. For an `assume`, `x`'s `trusts` names `s` or an account that holds `s`. Nothing admits `grant`, `revoke` or `pass` across accounts. AWS cannot attach a policy in another account, and "You can only use the `PassRole` permission to pass an IAM role to a service that shares the same AWS account".
 
-A set marked `anyone` or `createdBy` is matched by no pattern.
+A set marked `anyone` or `createdBy` is matched by no pattern. An `Account` is a target only of `grant`, and it lies in itself: a pattern of `s` matches account `A` when `A` is `within(s.account)`, or when `s` has no account.
 
 **Coverage by a name.** A name always covers. Whoever writes a name asserts that the provider allows that request. The import writes a name across accounts only when both sides allow it (AWS cross-account: an identity allow **and** a resource policy). On GCP it writes a name wherever the grant on the target allows it, since every GCP grant is on the resource.
 
@@ -236,7 +239,7 @@ A set marked `anyone` or `createdBy` is matched by no pattern.
 | `s` and `T` | Requirement |
 |---|---|
 | Same account (or either has none) | `s`'s allow covers the assume and `T`'s `trusts` is left out, **or** `T`'s `trusts` names `s` or `s`'s account. Naming `s` is enough on its own ([Decision 6](#decision-6-a-same-account-trust-is-enough-on-its-own)) |
-| Different accounts | `s`'s allow covers the assume **and** `T`'s `trusts` names `s` or an account that holds `s` |
+| Different accounts | `s`'s allow covers the assume **and** `T`'s `trusts` names `s` or an account that holds `s`. When `T`'s `trusts` is left out (a GCP service account, which has no trust policy), the allow alone is enough: on GCP the grant on the service account is the target's consent, and the import writes it as a name |
 
 **Granted scope.** The document a grant adds covers the declarations its scope covers. It is `any("*")` read with `s`'s scope replaced by the grant's.
 
@@ -265,6 +268,16 @@ A set marked `anyone` or `createdBy` is matched by no pattern.
 - **Joined with S3b and S3c.** The external components `Account<ID>` (S3b) and `Principal<Name>` (S3c) gain `account` and `runsAs: [Identity…]`, so `cannot(Account444455556666, "write", SqsQueueJobs)` can be asked. A channel with `sendersAll: true` corresponds to the anonymous set's `write` on it. Both are written from **one reading** of the policy, so the network answer and the permission answer agree by construction. The checks test the agreement directly: for each channel, its external senders are exactly the external components whose set writes it, and `sendersAll` holds exactly when an anonymous set writes it.
 - **`"*"` in a trust policy** (`aws-54`, an O11 item). The import already writes `IdentityAnyone` with `assume(T)`. Every attacker now holds that set, so every attacker holds `T`, which is AWS's answer. The other O11 items stay out of P47: the `SourceVpc` deny, a project named by its number, and the missing `_iam_policy` types.
 
+### One reading of members and projects (S3c)
+
+<!-- constrained-by ./compromise.md#reading-gcp-permissions -->
+
+The join of [Outsiders](#outsiders-and-anonymous-callers) holds only if S3c (who may publish to a topic) and the permission sets read a member and a project the same way. Today they do not: S3c matches a project grant by project ID only, while P46 also matches a project by its number (`google_project.number`); and S3c does not read workload or workforce federation members, which P46 writes as `IdentityWorkload…` and `IdentityWorkforce…` sets. P47 makes S3c use the permission sets' reading ([Decision 15](#decision-15-one-reader-of-members-for-s3c-and-the-permission-sets)):
+
+- **Projects:** a grant on `projects/<number>` or on the bare number applies to the project whose `google_project.number` it is, in S3c as in the sets.
+- **Members:** every member the permission sets turn into a set (`user:`, `group:`, `domain:`, `allUsers`, `allAuthenticatedUsers`, federation `principal://` and `principalSet://`) is a sender in S3c. A member outside the state's service accounts becomes an external component whose `runsAs` is that member's set, so S3c's sender and the set's `write` come from one reading.
+- **Agreement:** for every channel, each external sender runs as a set that writes it, and `sendersAll` holds exactly when an `anyone` set writes it. `checks.py` asserts this, and asserts that a topic granted to a workload pool gets such a sender (`gcp-24d`).
+
 ### Created principals
 
 <!-- constrained-by #guardrails -->
@@ -285,7 +298,7 @@ const IamRoleCreated111111111111: PermissionSet = {
 - **Patterns and drift.** No pattern matches a created set, since it does not exist until someone creates it, and `drift` skips it, since it has no `terraform`.
 - **One set per account is enough.** A second creator's grants to the shared set matter only if the attacker holds that creator, and then it can create its own.
 
-Case `aws-6b` (create, attach and assume `tmp-*`) becomes `unmet`. So does a new case `aws-6e`, the same with the creator denied the delete. Case `aws-6c` (create a user and its key) becomes `unmet`.
+Case `aws-6b` (create, attach and assume `tmp-*`) becomes `unmet`. So does a new case `aws-6e`, the same with the creator denied the delete, and a new case `aws-6f`, which also denies the creator `iam:DeleteRolePolicy` and `iam:DetachRolePolicy`. Case `aws-6c` (create a user and its key) becomes `unmet`. Only `aws-6f` separates the created set from the audit's quick form ([Decision 8](#decision-8-principals-the-attacker-creates)): in `aws-6e` a self-grant also reaches the delete, because the granted `any("*")` revokes the creator's own deny.
 
 ### Preconditions of a takeover (P4)
 
@@ -331,7 +344,7 @@ All of them are monotone: nothing the attacker does turns one off. Each round tu
 
 ## Decisions
 
-Each Decision gives its options, what each costs, and a recommendation. Every recommendation follows the user's rule: the option that is semantically right, never the one that is quick. Decisions 1, 3, 6, 7 and 11 change earlier Decisions, and each one says which.
+Each Decision gives its options, what each costs, and a recommendation. Every recommendation follows the user's rule: the option that is semantically right, never the one that is quick. Decisions 1, 3, 6, 7 and 11 change earlier Decisions, and each one says which. Decision 12 refines Decision 3. Decision 13 changes the audit's reading of one case. Decision 14 changes P44's meaning of `hold` with a pattern, and Decision 15 changes S3c's reading of members.
 
 ### Decision 1: what `grant` gives
 
@@ -427,8 +440,8 @@ This changes P44 [Decision 5](./permissions.md#decision-5-how-results-meet-compr
 
 | Option | Effect | Cost |
 |---|---|---|
-| **(a) One created set per account and kind (`createdBy`), trusted by its creators, bound by the account's guardrails, not by the creators' documents** | `aws-6b`, `6c` and `6e` read as AWS does, and a guardrail still binds the created set | A field, and a set in each state where a role can be created |
-| (b) The audit's quick form: `grant(<creator>)` | `aws-6e` stays a miss, because the creator's own deny still binds it under Decision 1 | none |
+| **(a) One created set per account and kind (`createdBy`), trusted by its creators, bound by the account's guardrails, not by the creators' documents** | `aws-6b`, `6c`, `6e` and `6f` read as AWS does, and a guardrail still binds the created set | A field, and a set in each state where a role can be created |
+| (b) The audit's quick form: `grant(<creator>)` | `aws-6f` stays a miss: the creator's deny covers `revoke`, so under Decision 1 the self-grant cannot lift it. (`aws-6e` does not separate the options: there the granted `any("*")` revokes the creator's deny) | none |
 | (c) Not modeled, with a note | Known escalations (`CreateRole` with `AttachRolePolicy`) are missed | none |
 
 **Recommended: (a).**
@@ -465,6 +478,53 @@ This changes the P45 [Conditions](./iam-import.md#conditions) line "read as not 
 
 **Recommended: (a).** A gap remains: the page says "Some services do not support this condition key", and a service that ignores the key would accept the pass. The page does not list those services, so the condition is read as written, and the note names the services it excludes.
 
+### Decision 12: where a guardrail applies
+
+<!-- constrained-by #guardrails -->
+
+The providers place guardrails differently. The SCP page says SCPs "don't affect users or roles from accounts outside the organization": an SCP binds callers by where the caller lives. Google's deny overview says "When a deny policy is attached to one of these resources, the principals in the policy can't use the specified permissions to access the resource, or any of the resource's descendants": a deny policy binds the callers it names by where the target lives. The same overview's examples deny `principalSet://goog/public:all`, every principal.
+
+| Option | Effect | Cost |
+|---|---|---|
+| (a) `bounds` only, by the caller's account (this memo's first draft) | AWS reads right. A GCP deny policy binds only sets in the project, so `user:eve` from another domain, holding `grant(<project>)`, escapes every deny policy of that project | none |
+| **(b) `bounds` selects callers, and an optional `over` limits the targets to accounts** | Both providers read as their pages say. An outside identity is bound by the deny policy of the project it acts in, and not by SCPs | One field, and in the encoding a guardrail's deny is tested per target, as a set's deny already is |
+| (c) Two types, `Scp` and `DenyPolicy` | Same answers as (b) | Two types with one meaning each, where one field separates them |
+
+**Recommended: (b).** `core.infra` pins it: `DenyPolicy` binds `Eve` for the database under `Prod` and not for the partner's bucket, and the SCP does not bind `Eve` at all. The oracle's `over-ignored` mutant changes 1 of its verdicts.
+
+### Decision 13: the audit's reading of `aws-91`
+
+The audit's [Decisions taken](./audit-permissions-2026-12.md#decisions-taken-2026-12-20) list `aws-91` as a false alarm. Under this memo's semantics it is a real escalation ([Adds and removes](#adds-and-removes)).
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) Two steps: the added inline policy allows `iam:DetachRolePolicy`, and the detach removes the deny** | `aws-91` stays `unmet`, as today, for the right reason. It follows from Decision 1 with no special case | The audit's row for `aws-91` is corrected when P47 lands |
+| (b) The audit's reading: `met` | Needs a rule that a granted document excludes removal of other documents, which no provider page states, and which would make `aws-61` and the `p45-checks` `batch` role `met` too | A special case in the meaning of `grant` |
+
+**Recommended: (a).** `checks.py` asserts `aws-91` as a control (`unmet`).
+
+### Decision 14: `hold` with a pattern
+
+This changes the meaning of `cannot(X, "hold", <pattern>)` in [permissions.md](./permissions.md). Today the sets the subject holds from the start count as held, so `cannot(X, "hold", "*")` is always `unmet`; P46 warns about it (`HeldFromStart`).
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) A pattern excludes the sets held from the start: the subject itself, the sets a subject component runs as, and the `anyone` sets. A name still counts them** | `cannot(X, "hold", "*")` asks "can X come to hold a set it does not already hold", the escalation question. `cannot(X, "hold", X)` stays `unmet` by definition | Pattern checks that relied on always being `unmet` change; the P46 warning becomes unnecessary for patterns |
+| (b) Keep counting them, with P46's warning | The check stays meaningless for patterns that match the subject | none |
+| (c) Reject a pattern that matches a set held from the start | The user must write an exclusion the language does not have | A new error and no way to say "any other set" |
+
+**Recommended: (a).** The oracle computes it (the `hold-counts-start` mutant is option (b)), and `core.infra` pins it with `cannot(Remover, "hold", "*")`: `met`.
+
+### Decision 15: one reader of members for S3c and the permission sets
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) S3c calls the permission sets' member and project reader, and builds its external senders from the sets that reader writes** | The network and permission views of a topic cannot disagree: project numbers and federation members are read in both or in neither. `gcp-24c` and `gcp-24d` read as Google documents | S3c's own member matching is replaced; its notes move with it |
+| (b) Copy P46's number and federation rules into S3c | Same answers today | Two readers that drift again with the next member form |
+| (c) Leave S3c as it is | `gcp-24c`'s publisher is missed by S3c, and the workload pool sends nothing | none |
+
+**Recommended: (a).** It is [One reading of members and projects](#one-reading-of-members-and-projects-s3c).
+
 ## Fixes written against these semantics
 
 <!-- derived-from #semantics -->
@@ -474,11 +534,13 @@ This changes the P45 [Conditions](./iam-import.md#conditions) line "read as not 
 | O1 | `resourcemanager.projects.setIamPolicy` → `grant(<project Account>)` on the member's set, for a person as for a service account | `gcp-08` (both checks) | `gcp-07`, `gcp-09` (`unmet`) |
 | O2 | `google_folder_iam_*` and `google_organization_iam_*` read. A grant on a folder or organization is a grant on that `Account`, and inheritance comes from `partOf`, which `google_project.folder_id` and `org_id` and `google_folder.parent` give. Only when the state holds no `google_project` for a project does the import add the folder or organization as that project's parent, with a note | `gcp-13`, `14` (fallback), `gcp-13b`, `14b` (project under that folder or organization) | `gcp-13c`, `14c` (project under another folder or organization: `met`) |
 | O8 | [Outsiders](#outsiders-and-anonymous-callers): anonymous sets, identities in their own accounts, the join with S3b and S3c | `aws-80`, `80b`, `81`; `gcp-24b` (an `allUsers` topic written by any service account); the agreement check on `aws-80`, `81`, `gcp-24`, `24b` | `aws-82`, `gcp-24` (`unmet`); `aws-83`, `aws-81b` (our role is not the other account: `met`); the agreement check on `aws-82` |
-| O10 | [Created principals](#created-principals) | `aws-6b`, `6c`, `6e` | `aws-60` (`met`) |
+| O10 | [Created principals](#created-principals) | `aws-6b`, `6c`, `6e`, `6f` | `aws-60` (`met`) |
 | P2 | [Adds and removes](#adds-and-removes) | `aws-92`, `93`, `93c`, `93d` | `aws-61`, `91` (the audit's reading corrected), `93b`, `01`, `03`, `04` (`unmet`); `aws-90` (`met`) |
 | P3 | [Scope](#scope) | `aws-5a`; `aws-p3` (admin no longer holds the partner identity) | `aws-5b` (the other account's trust names ours: `unmet`) |
 | Decision 6 | [Scope](#scope): a same-account trust that names the caller is enough | `aws-54` (`Principal: "*"` in the same account) | `aws-50` (`unmet`), `aws-57` (`met`) |
 | P4, Decisions 9 to 11 | [Preconditions](#preconditions-of-a-takeover-p4) | `gcp-20`, `21`, `22`, `31`; `aws-20` | `gcp-02`, `03`, `04`, `05`, `19` (`unmet`); `aws-14`, `aws-20b` (`unmet`) |
+| Decision 15 | [One reading of members and projects](#one-reading-of-members-and-projects-s3c) | `gcp-24c` (publisher granted on the project's number); the federated-sender check on `gcp-24d` | |
+| Decision 14 | `hold` with a pattern | `core.infra`: `cannot(Remover, "hold", "*")` | |
 | X1 | [Guardrails](#guardrails) | `core` probes (hand-written) | `core` probes without a guardrail |
 
 The cases of P46 (`aws-27`, `40`, `70` and `94`, `gcp-23`) are not asserted here, so the checks stay valid when P46 lands.
@@ -487,7 +549,7 @@ The cases of P46 (`aws-27`, `40`, `70` and `94`, `gcp-23`) are not asserted here
 
 <!-- derived-from #fixes-written-against-these-semantics -->
 
-The expected answers below were derived by hand from this memo. Where an oracle computes them, that is said. The checks pin the hand-derived ones (`prototype/permissions/p47/expected/`).
+The expected answers below were derived by hand from this memo. Where an oracle computes them, that is said. `load.py` was run under P47's rules and P44's over every tracked model that declares permission sets, as the models are written today (no accounts): all 19 it reads give the same `holds:` lines and verdicts under both. The rows below about `Account` declarations describe what the new import adds; those answers are not computed by the oracle, because the import does not exist yet. The checks pin the hand-derived ones (`prototype/permissions/p47/expected/`).
 
 | Class | Files | Change |
 |---|---|---|
@@ -508,12 +570,12 @@ Written before the implementation, in [`prototype/permissions/p47/`](../prototyp
 - **`oracle.py`:** an oracle forked from P44's and written from this memo alone. It generates random models in the new language (accounts with `partOf`, `Policy`, `Guardrail`, `revoke`, `grant` on accounts, `anyone` and created sets, account `trusts`) and computes every set block and verdict by an explicit fixpoint.
   - **`P47_NO_RULE=1`:** generates only P44's syntax and computes P44's rules. It must give `diffs 0` against today's binary, which checks that the fork still reads P44 as the binary does.
   - **Default:** on models in P44's syntax, the P47 rules must differ from today's binary on some models (Decision 6; Decision 1 alone changes none, see [Adds and removes](#adds-and-removes)). On models that use the new syntax, today's binary rejects every one.
-  - **Mutants:** guardrail ignored; `revoke` read as `grant`; scope ignored; a created set bound by its creator's deny; `grant` lifting denies (P44 Decision 4); a lifted `Policy` keeping its allows (Decision 2 (b)); the anonymous set not held; trust needing both sides (Decision 6 (b)). The `grant-lifts-deny` mutant decides few models because a grant includes revokes ([Adds and removes](#adds-and-removes)). The cases that separate it are pinned by hand in `core.infra` and `checks.py`.
+  - **Mutants:** guardrail ignored; `revoke` read as `grant`; scope ignored; a created set bound by its creator's deny; `grant` lifting denies (P44 Decision 4); a lifted `Policy` keeping its allows (Decision 2 (b)); the anonymous set not held; trust needing both sides (Decision 6 (b)); a guardrail's `over` ignored (Decision 12 (a)); `hold` by pattern counting the sets held from the start (Decision 14 (b)). The `grant-lifts-deny` mutant decides few models because a grant includes revokes ([Adds and removes](#adds-and-removes)). Every mutant changes at least one verdict of `core.infra`, which pins the cases the random models rarely build.
 - **`load.py`:** reads a hand-written or generated model and computes its `holds:` lines and verdicts under P47's rules, or P44's with `--p44`. The rows of [Pinned outputs](#pinned-outputs) marked "the P47 oracle computes it" come from it.
 - **`checks.py`:** builds the audit probes and the new cases of [Fixes](#fixes-written-against-these-semantics) with the audit labs, imports them, appends their `cannot` lines and runs `verify`. Verdicts are matched by the check's text; a missing verdict counts as a failure.
   - **`--today`:** asserts today's verdicts, to check the script itself.
   - **Default:** asserts the P47 verdicts and lists every case that must flip and every control that must stay.
-  - It also checks the S3b and S3c agreement of O8.
+  - It also checks the S3b and S3c agreement of O8, and that a topic granted to a workload pool gets an external sender running as its set (Decision 15).
 - **`expected/`:** the P47 `holds:` lines and verdicts of `p45-checks` (`aws.expected`, `gcp.expected`), and the sets the import must write (`aws.p47.infra`, `gcp.p47.infra`). `run_p45.sh` runs the P45 probes with a binary and diffs against them. `run_p45.sh --selfcheck` computes them with the oracle from `*.p47.infra`.
 - **`core.infra`:** hand-written probes of X1, `revoke`, scope, outsiders and created sets, with `// expect:` verdicts. `run_core.sh` checks a binary against them, and `run_core.sh --oracle` checks the oracle.
 
