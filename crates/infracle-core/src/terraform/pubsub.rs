@@ -604,9 +604,10 @@ impl<'a> Reading<'a> {
                     .outside
                     .insert(Identity::Principal(member.to_string()));
             }
-            _ => self
-                .notes
-                .add(owner, format!("the member {member} is not read")),
+            _ => self.notes.add(
+                owner,
+                format!("the member {member} is not read for who may publish"),
+            ),
         }
         false
     }

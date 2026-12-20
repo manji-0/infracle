@@ -11,7 +11,7 @@ use super::messaging::Notes;
 use super::pubsub::{first, full_name, google_managed, policy_bindings};
 use super::skeleton::{Deed, Grantee, Identity};
 use super::state::{Address, Resource};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The kinds of declaration a GCP row applies to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,7 +156,7 @@ fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
 }
 
 /// The grant resource types the sets are read from.
-const GRANTS: [&str; 18] = [
+const GRANTS: [&str; 21] = [
     "google_project_iam_member",
     "google_project_iam_binding",
     "google_project_iam_policy",
@@ -171,10 +171,13 @@ const GRANTS: [&str; 18] = [
     "google_pubsub_subscription_iam_policy",
     "google_cloud_run_v2_service_iam_member",
     "google_cloud_run_v2_service_iam_binding",
+    "google_cloud_run_v2_service_iam_policy",
     "google_cloudfunctions2_function_iam_member",
     "google_cloudfunctions2_function_iam_binding",
+    "google_cloudfunctions2_function_iam_policy",
     "google_compute_instance_iam_member",
     "google_compute_instance_iam_binding",
+    "google_compute_instance_iam_policy",
 ];
 
 pub(super) fn has_iam(ids: &Ids<'_>) -> bool {
@@ -184,7 +187,9 @@ pub(super) fn has_iam(ids: &Ids<'_>) -> bool {
 /// Where a grant applies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Scope<'a> {
-    Project(String),
+    /// The projects, by id: one, or for a project named by a number no `google_project` of the
+    /// state has, every project whose number is not known (P46).
+    Projects(Vec<String>),
     /// A service account, a topic, a service, a function or an instance of the state.
     Resource(&'a Address),
     /// A subscription, which folds into its topic: only consuming applies.
@@ -272,8 +277,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             .into_iter()
             .flat_map(|r| self.grants_of(r))
             .collect();
+        // The roles that hold no permission of the table, by the set they are granted to: the
+        // set's address, or an identity's label (P46, the GCP twin of O3).
+        let mut silent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for g in grants {
-            let items = self.items(&g);
+            let (items, none) = self.items(&g);
             if let Some(title) = &g.condition {
                 self.notes.add(
                     g.owner,
@@ -285,6 +293,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             match self.holder(&g.member, g.owner) {
                 Some(Identity::Resource(a)) => {
+                    if none {
+                        silent
+                            .entry(a.to_string())
+                            .or_default()
+                            .insert(g.role.clone());
+                    }
                     if let Some(d) = drafts
                         .iter_mut()
                         .find(|d| d.identity == Identity::Resource(a.clone()))
@@ -293,11 +307,27 @@ impl<'p, 'a> Reading<'p, 'a> {
                     }
                 }
                 Some(Identity::Credential(label)) => {
+                    if none {
+                        silent
+                            .entry(label.clone())
+                            .or_default()
+                            .insert(g.role.clone());
+                    }
                     let base = member_base(&label);
                     self.outside.get(&label, || base).allow.extend(items);
                 }
                 _ => {}
             }
+        }
+        for (owner, roles) in silent {
+            let roles: Vec<String> = roles.into_iter().collect();
+            self.notes.add(
+                owner,
+                format!(
+                    "{} hold no permission of the action table; read as giving nothing",
+                    roles.join(", ")
+                ),
+            );
         }
         drafts
     }
@@ -320,6 +350,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
             "user" | "group" | "domain" => Some(Identity::Credential(member.to_string())),
+            // Workload and workforce identity federation (P46, O9): one identity per member as
+            // written, a subject or a set of them, as an AWS trust's provider is one.
+            "principal" | "principalSet" => Some(Identity::Credential(member.to_string())),
             _ => {
                 self.notes
                     .add(owner, format!("the member {member} is not read"));
@@ -351,8 +384,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         all.collect()
     }
 
-    /// What one grant lets its member do.
-    fn items(&mut self, g: &Grant<'a>) -> Vec<Item> {
+    /// What one grant lets its member do, and whether its role holds no permission of the table.
+    fn items(&mut self, g: &Grant<'a>) -> (Vec<Item>, bool) {
         let held = self.permissions(&g.role, g.owner);
         let mut items = Vec::new();
         for (permission, deed, kind, indirect) in rows() {
@@ -373,21 +406,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                 });
             }
         }
-        items
+        (items, held.is_empty())
     }
 
     /// The declarations of `kind` under `scope`.
     fn under(&self, scope: &Scope<'a>, kind: Kind, permission: &str) -> Vec<&'a Address> {
         let of_kind = |k: Kind| self.declared.iter().filter(move |(_, dk, _)| *dk == k);
         match scope {
-            Scope::Project(p) => {
+            Scope::Projects(ps) => {
                 let k = match kind {
                     Kind::ProjectAccounts => Kind::Account,
                     Kind::ProjectInstances => Kind::Instance,
                     k => k,
                 };
                 of_kind(k)
-                    .filter(|(_, _, project)| *project == Some(p.as_str()))
+                    .filter(|(_, _, project)| project.is_some_and(|p| ps.iter().any(|x| x == p)))
                     .map(|(a, _, _)| *a)
                     .collect()
             }
@@ -402,13 +435,64 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
+    /// The projects a project grant's `project` names (P46). A project id starts with a letter,
+    /// so one of digits only is a project number: the `google_project` of the state with that
+    /// `number`. With none, the grant may be on any project of the state whose number the state
+    /// does not give (toward reachable), with a note.
+    fn projects_named(&mut self, project: &str, owner: &Address) -> Vec<String> {
+        let number = project.strip_prefix("projects/").unwrap_or(project);
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return vec![project.to_string()];
+        }
+        let known: Vec<(&str, Option<&str>)> = self
+            .ids
+            .of_type("google_project")
+            .iter()
+            .filter_map(|r| {
+                let id = r.attrs.text("project_id")?;
+                Some((id, r.attrs.text("number").filter(|n| !n.is_empty())))
+            })
+            .collect();
+        if let Some((id, _)) = known.iter().find(|(_, n)| *n == Some(number)) {
+            return vec![id.to_string()];
+        }
+        let numbered: BTreeSet<&str> = known
+            .iter()
+            .filter(|(_, n)| n.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        let candidates: BTreeSet<String> = self
+            .declared
+            .iter()
+            .filter_map(|(_, _, p)| *p)
+            .filter(|p| !numbered.contains(p))
+            .map(str::to_string)
+            .collect();
+        let reading = if candidates.is_empty() {
+            "the grant reaches nothing".to_string()
+        } else {
+            format!(
+                "read as on every project of the state whose number it does not give: {}",
+                candidates.iter().cloned().collect::<Vec<_>>().join(", ")
+            )
+        };
+        self.notes.add(
+            owner,
+            format!(
+                "the project {number} is named by its number, and no google_project of the state \
+                 has that number; {reading}"
+            ),
+        );
+        candidates.into_iter().collect()
+    }
+
     /// The grants of one resource, one per member.
     fn grants_of(&mut self, r: &'a Resource) -> Vec<Grant<'a>> {
         let a = &r.attrs;
         let project = a.text("project");
         let t = r.tf_type.as_str();
         let scope = if t.starts_with("google_project_iam_") {
-            project.map(|p| Scope::Project(p.to_string()))
+            project.map(|p| Scope::Projects(self.projects_named(p, &r.address)))
         } else if t.starts_with("google_service_account_iam_") {
             let id = a.text("service_account_id").unwrap_or_default();
             let email = id.rsplit('/').next().unwrap_or(id);
@@ -586,6 +670,9 @@ fn project_of_resource(r: &Resource) -> Option<&str> {
 /// The name base of a member: `Identity`, the words before the `@` and the first label after
 /// it (`user:ops@example.com` is `IdentityOpsExample`); a member with no `@` by its words.
 fn member_base(member: &str) -> String {
+    if let Some(base) = federated_base(member) {
+        return base;
+    }
     let who = member.split_once(':').map_or(member, |(_, who)| who);
     let (local, domain) = who.split_once('@').unwrap_or((who, ""));
     identity_base(&format!(
@@ -595,9 +682,64 @@ fn member_base(member: &str) -> String {
     ))
 }
 
+/// The name base of a federated member (P46): `IdentityWorkload` or `IdentityWorkforce`, the
+/// pool, and the words of what the member names in it, its `subject/`, `group/` and
+/// `attribute.` left out (`principalSet://…/workloadIdentityPools/github/attribute.repository/
+/// acme/app` is `IdentityWorkloadGithubRepositoryAcmeApp`). A `principal://` or
+/// `principalSet://` member of no pool is named by the words after `//`.
+fn federated_base(member: &str) -> Option<String> {
+    let path = member
+        .strip_prefix("principal://")
+        .or_else(|| member.strip_prefix("principalSet://"))?;
+    let segments: Vec<&str> = path.split('/').collect();
+    let pool = segments
+        .iter()
+        .position(|s| *s == "workloadIdentityPools" || *s == "workforcePools");
+    let Some(at) = pool else {
+        return Some(identity_base(path));
+    };
+    let kind = if segments[at] == "workforcePools" {
+        "workforce"
+    } else {
+        "workload"
+    };
+    let rest: Vec<&str> = segments
+        .iter()
+        .skip(at + 2)
+        .enumerate()
+        .filter(|(i, s)| !(*i == 0 && matches!(**s, "subject" | "group")))
+        .map(|(_, s)| s.strip_prefix("attribute.").unwrap_or(s))
+        .collect();
+    Some(identity_base(&format!(
+        "{kind} {} {}",
+        segments.get(at + 1).copied().unwrap_or_default(),
+        rest.join(" ")
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_federated_member_is_named_by_its_pool_and_what_it_names() {
+        assert_eq!(
+            member_base("principalSet://iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/github/attribute.repository/acme/app"),
+            "IdentityWorkloadGithubRepositoryAcmeApp"
+        );
+        assert_eq!(
+            member_base("principal://iam.googleapis.com/locations/global/workforcePools/corp/subject/ops@example.com"),
+            "IdentityWorkforceCorpOpsExampleCom"
+        );
+        assert_eq!(
+            member_base("principalSet://iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/github/*"),
+            "IdentityWorkloadGithub"
+        );
+        assert_eq!(
+            member_base("principalSet://goog/public:all"),
+            "IdentityGoogPublicAll"
+        );
+    }
 
     #[test]
     fn a_member_is_named_by_its_local_part_and_the_first_label_of_its_domain() {

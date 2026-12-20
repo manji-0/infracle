@@ -737,6 +737,63 @@ pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
     out
 }
 
+/// The `cannot` checks whose verdict the subject decides before any statement is read (P46):
+/// `VacuousSubject`, a component that runs as no set, so the check is met with nothing to
+/// escalate from; `HeldFromStart`, a `"hold"` whose target names a set the attacker holds from
+/// the start (the subject, or a set of a component subject's `runsAs`), so the check is unmet.
+/// The verdicts stay as docs/permissions.md gives them; the warning says why.
+pub fn subjects(model: &Model) -> Vec<crate::diag::Diagnostic> {
+    let mut out = Vec::new();
+    for check in &model.cannot {
+        let start: Vec<PermissionSetId> = match check.subject {
+            Holder::Set(s) => vec![s],
+            Holder::Component(c) => model.component(c).runs_as.clone(),
+        };
+        if let Holder::Component(c) = check.subject {
+            if start.is_empty() {
+                out.push(crate::diag::Diagnostic::new(
+                    crate::diag::Code::VacuousSubject,
+                    check.span,
+                    format!(
+                        "component `{}` runs as no permission set; the check is met with nothing \
+                         to escalate from",
+                        model.component(c).name
+                    ),
+                ));
+            }
+        }
+        if check.deed != Deed::Hold {
+            continue;
+        }
+        let held: Vec<&str> = start
+            .iter()
+            .map(|s| model.permission_sets[s.index()].name.as_str())
+            .filter(|name| match &check.target {
+                Grantee::Set(t) => model.permission_sets[t.index()].name == *name,
+                Grantee::Pattern(p, _) => glob(p, name, true),
+                _ => false,
+            })
+            .collect();
+        if !held.is_empty() {
+            out.push(crate::diag::Diagnostic::new(
+                crate::diag::Code::HeldFromStart,
+                check.span,
+                format!(
+                    "{} {} matches the target {} and is held from the start; the check is unmet \
+                     whatever the sets allow",
+                    if held.len() == 1 { "set" } else { "sets" },
+                    held.iter()
+                        .map(|n| format!("`{n}`"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    check.target_text
+                ),
+            ));
+        }
+    }
+    out
+}
+
 /// `x` is `n` or a network that is part of it, at any depth.
 fn inside(m: &Model, x: NetworkId, n: NetworkId) -> bool {
     let mut at = Some(x);

@@ -41,6 +41,10 @@ pub(super) enum Reading {
     /// An action the seven do not name, written as the deed with its effect, with a note
     /// (Decision D-indirect).
     Indirect,
+    /// `rds-db:connect`: its resource is a database user of the instance or the cluster,
+    /// `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/<db-user-name>` (P46; AWS,
+    /// "Creating and using an IAM policy for IAM database access"), not the declaration's ARN.
+    DbUser,
 }
 
 pub(super) struct Row {
@@ -147,8 +151,22 @@ pub(super) const ROWS: &[Row] = &[
     row("ec2:ModifyInstanceAttribute", Write, Instance, Inference),
     row("ec2:TerminateInstances", Delete, Instance, Inference),
     // ---- RDS, Aurora, ElastiCache ----
-    row("rds-db:connect", Read, Database, Inference),
-    row("rds-db:connect", Write, Database, Inference),
+    // Logging in as a database user reads and writes what that user may (an inference). The
+    // resource form is the RDS page's: a database user, not the instance (P46).
+    Row {
+        action: "rds-db:connect",
+        deed: Read,
+        target: Database,
+        source: Inference,
+        reading: Reading::DbUser,
+    },
+    Row {
+        action: "rds-db:connect",
+        deed: Write,
+        target: Database,
+        source: Inference,
+        reading: Reading::DbUser,
+    },
     // A new master password.
     row("rds:ModifyDBInstance", Read, Database, Inference),
     row("rds:ModifyDBInstance", Write, Database, Inference),

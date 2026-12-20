@@ -306,9 +306,143 @@ pub(crate) fn glob(pattern: &str, value: &str, case_sensitive: bool) -> bool {
     p[pi..].iter().all(|c| *c == '*')
 }
 
+/// A value of which parts are not known: a glob whose `*` and `?` stand for the unknown parts
+/// (`arn:aws:rds-db:r:a:dbuser:db-1/?*`: some database user, of one character or more).
+pub(super) struct Template<'t>(pub &'t str);
+
+impl Match {
+    /// Some value the template stands for is covered.
+    pub(super) fn covers_some(&self, t: &Template<'_>, case_sensitive: bool) -> bool {
+        let found = profiles(self.patterns(), t.0, case_sensitive);
+        match self {
+            Match::Is(_) => found.iter().any(|v| v.iter().any(|m| *m)),
+            Match::Not(_) => found.iter().any(|v| v.iter().all(|m| !*m)),
+        }
+    }
+
+    /// Every value the template stands for is covered.
+    pub(super) fn covers_every(&self, t: &Template<'_>, case_sensitive: bool) -> bool {
+        let found = profiles(self.patterns(), t.0, case_sensitive);
+        !found.is_empty()
+            && match self {
+                Match::Is(_) => found.iter().all(|v| v.iter().any(|m| *m)),
+                Match::Not(_) => found.iter().all(|v| v.iter().all(|m| !*m)),
+            }
+    }
+
+    fn patterns(&self) -> &[String] {
+        match self {
+            Match::Is(p) | Match::Not(p) => p,
+        }
+    }
+}
+
+/// For the values of the template `t`, which of `patterns` match each: the distinct vectors.
+/// Exact: the patterns and the template are automata over the characters they name plus one
+/// character that stands for every other, explored together state by state.
+fn profiles(patterns: &[String], t: &str, case_sensitive: bool) -> BTreeSet<Vec<bool>> {
+    let fold = |s: &str| -> Vec<char> {
+        if case_sensitive {
+            s.chars().collect()
+        } else {
+            s.to_lowercase().chars().collect()
+        }
+    };
+    let t = fold(t);
+    let ps: Vec<Vec<char>> = patterns.iter().map(|p| fold(p)).collect();
+    let mut alphabet: BTreeSet<char> = ps
+        .iter()
+        .chain(std::iter::once(&t))
+        .flatten()
+        .copied()
+        .filter(|c| !matches!(c, '*' | '?'))
+        .collect();
+    // No pattern or template names it: it stands for every character they do not name.
+    alphabet.insert('\u{0}');
+    fn closure(p: &[char], mut set: BTreeSet<usize>) -> BTreeSet<usize> {
+        let mut todo: Vec<usize> = set.iter().copied().collect();
+        while let Some(i) = todo.pop() {
+            if i < p.len() && p[i] == '*' && set.insert(i + 1) {
+                todo.push(i + 1);
+            }
+        }
+        set
+    }
+    fn step(p: &[char], set: &BTreeSet<usize>, c: char) -> BTreeSet<usize> {
+        let mut next = BTreeSet::new();
+        for &i in set {
+            if i < p.len() {
+                if p[i] == '*' {
+                    next.insert(i);
+                } else if p[i] == '?' || p[i] == c {
+                    next.insert(i + 1);
+                }
+            }
+        }
+        closure(p, next)
+    }
+    type State = (BTreeSet<usize>, Vec<BTreeSet<usize>>);
+    let start: State = (
+        closure(&t, BTreeSet::from([0])),
+        ps.iter().map(|p| closure(p, BTreeSet::from([0]))).collect(),
+    );
+    let mut seen: BTreeSet<State> = BTreeSet::from([start.clone()]);
+    let mut todo = vec![start];
+    let mut out = BTreeSet::new();
+    while let Some((ts, pss)) = todo.pop() {
+        if ts.contains(&t.len()) {
+            out.insert(
+                ps.iter()
+                    .zip(&pss)
+                    .map(|(p, s)| s.contains(&p.len()))
+                    .collect(),
+            );
+        }
+        for &c in &alphabet {
+            let nt = step(&t, &ts, c);
+            if nt.is_empty() {
+                continue;
+            }
+            let next: State = (
+                nt,
+                ps.iter().zip(&pss).map(|(p, s)| step(p, s, c)).collect(),
+            );
+            if seen.insert(next.clone()) {
+                todo.push(next);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_template_is_covered_by_some_or_every_value() {
+        let is = |p: &[&str]| Match::Is(p.iter().map(|s| s.to_string()).collect());
+        let not = |p: &[&str]| Match::Not(p.iter().map(|s| s.to_string()).collect());
+        let user = Template("arn:aws:rds-db:r:1:dbuser:db-A/?*");
+        assert!(is(&["arn:aws:rds-db:r:1:dbuser:db-A/app"]).covers_some(&user, true));
+        assert!(!is(&["arn:aws:rds-db:r:1:dbuser:db-A/app"]).covers_every(&user, true));
+        assert!(is(&["arn:aws:rds-db:r:1:dbuser:*/app"]).covers_some(&user, true));
+        assert!(!is(&["arn:aws:rds-db:r:1:dbuser:db-B/app"]).covers_some(&user, true));
+        assert!(!is(&["arn:aws:rds-db:r:1:dbuser:db-A/"]).covers_some(&user, true));
+        assert!(is(&["arn:aws:rds-db:r:1:dbuser:db-A/*"]).covers_every(&user, true));
+        assert!(is(&["*"]).covers_every(&user, true));
+        assert!(!is(&["arn:aws:rds-db:r:1:dbuser:db-A/?"]).covers_every(&user, true));
+        assert!(is(&[
+            "arn:aws:rds-db:r:1:dbuser:db-A/?",
+            "arn:aws:rds-db:r:1:dbuser:db-A/??*"
+        ])
+        .covers_every(&user, true));
+        assert!(not(&["arn:aws:rds-db:r:1:dbuser:db-A/app"]).covers_some(&user, true));
+        assert!(!not(&["*"]).covers_some(&user, true));
+        let any_id = Template("arn:aws:rds-db:r:1:dbuser:?*/?*");
+        assert!(is(&["arn:aws:rds-db:r:1:dbuser:db-B/app"]).covers_some(&any_id, true));
+        assert!(!is(&["arn:aws:rds-db:r:2:dbuser:*"]).covers_some(&any_id, true));
+    }
 
     #[test]
     fn a_glob_has_star_and_question_mark_and_nothing_else() {

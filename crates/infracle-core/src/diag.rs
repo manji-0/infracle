@@ -127,6 +127,12 @@ pub enum Code {
     /// A pattern of a permission statement, or of a `cannot`, matches no declaration of the
     /// kinds it is matched against (docs/permissions.md).
     UnmatchedPattern,
+    /// A `cannot` on a component that runs as no permission set: it is met with nothing to
+    /// escalate from (P46).
+    VacuousSubject,
+    /// A `cannot(X, "hold", target)` whose target names a set the attacker holds from the start:
+    /// it is unmet whatever the sets allow (P46).
+    HeldFromStart,
 }
 
 impl Code {
@@ -152,7 +158,9 @@ impl Code {
             | Code::Unattached
             | Code::SlaConditionUnmet
             | Code::OrderNotRead
-            | Code::UnmatchedPattern => Severity::Warning,
+            | Code::UnmatchedPattern
+            | Code::VacuousSubject
+            | Code::HeldFromStart => Severity::Warning,
             _ => Severity::Error,
         }
     }

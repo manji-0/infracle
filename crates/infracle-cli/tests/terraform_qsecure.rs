@@ -1005,6 +1005,7 @@ const REWRITES: &[Rewrite] = &[
             r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SqsQueueResults), delete(SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], terraform: "aws_iam_role.worker" }"##,
         ],
         added: &[
+            r##"// note: aws_iam_role.worker: the actions of sms-voice have no row in the action table; read as giving nothing"##,
             r##"const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter, LambdaFunctionWorker], deliversTo: [SnsTopicOrdersReaders], terraform: "aws_sns_topic.orders" }"##,
             r##"const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults), write(SnsTopicOrders, SqsQueueResults), delete(SnsTopicOrders, SqsQueueAudit, SqsQueueJobs, SqsQueueOpen, SqsQueueOrphan, SqsQueuePartnerIn, SqsQueueResults)], trusts: [], terraform: "aws_iam_role.worker" }"##,
         ],

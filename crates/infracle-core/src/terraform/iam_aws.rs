@@ -5,7 +5,7 @@
 
 use super::build::{camel, Ids, Pass};
 use super::channels::account_label;
-use super::iam::{self, Effect, Match, Principal, Statement};
+use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_sets::{identity_base, Draft, Item, Outside};
 use super::messaging::Notes;
@@ -26,6 +26,35 @@ struct Declared<'a> {
     address: &'a Address,
     target: Target,
     arn: &'a str,
+    /// An RDS instance's or an Aurora cluster's database users, the resource of
+    /// `rds-db:connect`: a template whose unknown parts are the user and, when the state lacks
+    /// it, the resource id (the second field: the id is known).
+    dbuser: Option<(String, bool)>,
+}
+
+/// `arn:<partition>:rds-db:<region>:<account>:dbuser:<resource id>/<user>` (AWS, "Creating
+/// and using an IAM policy for IAM database access"): the instance's `resource_id`
+/// (`DbiResourceId`), or the cluster's `cluster_resource_id` (`DbClusterResourceId`, which the
+/// page says to use for Aurora). The user is unknown, and so is the id when the state lacks it.
+fn dbuser_template(r: &Resource, arn: &str) -> Option<(String, bool)> {
+    let key = match r.tf_type.as_str() {
+        "aws_db_instance" => "resource_id",
+        "aws_rds_cluster" => "cluster_resource_id",
+        _ => return None,
+    };
+    let parts: Vec<&str> = arn.split(':').collect();
+    let (partition, region, account) = (parts.get(1)?, parts.get(3)?, parts.get(4)?);
+    let id = r
+        .attrs
+        .text(key)
+        .filter(|id| !id.is_empty() && !id.contains(['*', '?']));
+    Some((
+        format!(
+            "arn:{partition}:rds-db:{region}:{account}:dbuser:{}/?*",
+            id.unwrap_or("?*")
+        ),
+        id.is_some(),
+    ))
 }
 
 /// What a role's trust policy says.
@@ -63,6 +92,9 @@ pub(super) struct Reading<'p, 'a> {
     /// The notes that name what a set reaches, gathered per set and written once each.
     unknown: BTreeMap<&'a Address, BTreeSet<String>>,
     unmodeled: BTreeMap<(&'a Address, String), Unmodeled>,
+    /// The services with no row whose actions a set's statements name, by set and whether the
+    /// statement is a Deny (P46, O3).
+    silent: BTreeMap<(&'a Address, bool), BTreeSet<String>>,
 }
 
 /// The actions and the ARN patterns of a set's statements, of one service, that name nothing the
@@ -128,6 +160,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             trust: HashMap::new(),
             unknown: BTreeMap::new(),
             unmodeled: BTreeMap::new(),
+            silent: BTreeMap::new(),
         };
         reading.declared = reading.declared_targets();
         reading
@@ -154,10 +187,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             .filter(|r| r.tf_type.starts_with("aws_iam_") || self.p.is_declared(&r.address))
             .filter_map(|r| {
                 let target = kinds.iter().find(|(t, _)| *t == r.tf_type)?.1;
+                let arn = r.arn()?;
                 Some(Declared {
                     address: &r.address,
                     target,
-                    arn: r.arn()?,
+                    arn,
+                    dbuser: dbuser_template(r, arn),
                 })
             })
             .collect()
@@ -206,8 +241,31 @@ impl<'p, 'a> Reading<'p, 'a> {
                 );
             }
             for policy in self.policies(r) {
+                let mut written = 0;
                 for st in &policy.statements {
-                    self.read_statement(st, &policy.owner, &r.address, None, &mut drafts[i]);
+                    written +=
+                        self.read_statement(st, &policy.owner, &r.address, None, &mut drafts[i]);
+                }
+                // A managed policy of the table that gives nothing says so (P46): its owner is
+                // its ARN. One whose every action the table knows gives nothing (the logs of
+                // AWSLambdaBasicExecutionRole) is quiet, as those actions are.
+                let known_nothing =
+                    |a: &String| iam_actions::NOTHING.iter().any(|n| iam::glob(n, a, false));
+                let names_more = policy.statements.iter().any(|st| {
+                    st.effect == Effect::Allow
+                        && match &st.action {
+                            Match::Is(actions) => !actions.iter().all(known_nothing),
+                            Match::Not(_) => true,
+                        }
+                });
+                if written == 0 && names_more && iam::managed(&policy.owner).is_some() {
+                    self.notes.add(
+                        &r.address,
+                        format!(
+                            "{} gives no deed of the action table; read as giving nothing",
+                            policy.owner
+                        ),
+                    );
                 }
             }
         }
@@ -355,6 +413,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     attached.extend(a.attrs.text("policy_arn"));
                 }
             }
+            attached.extend(shared_attachments(self.ids, "roles", name));
         } else {
             for p in self.ids.of_type("aws_iam_user_policy") {
                 if let (Some(n), true) = (p.attrs.text("name"), p.attrs.text("user") == Some(name))
@@ -370,6 +429,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     attached.extend(a.attrs.text("policy_arn"));
                 }
             }
+            attached.extend(shared_attachments(self.ids, "users", name));
             for group in self.groups_of.get(name).cloned().unwrap_or_default() {
                 let owner = self
                     .groups
@@ -390,6 +450,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         attached.extend(a.attrs.text("policy_arn"));
                     }
                 }
+                attached.extend(shared_attachments(self.ids, "groups", group));
             }
         }
         let mut out = Vec::new();
@@ -512,7 +573,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         set: &'a Address,
         only: Option<&'a Address>,
         draft: &mut Draft,
-    ) {
+    ) -> usize {
         let allow = st.effect == Effect::Allow;
         let (conditions, unread) = self.conditions(st);
         if !allow && !unread.is_empty() {
@@ -523,11 +584,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                     unread.join(", ")
                 ),
             );
-            return;
+            return 0;
         }
         if !allow && matches!(st.resource, Some(Match::Not(_))) {
             self.notes.add(owner, "a Deny with NotResource is dropped");
-            return;
+            return 0;
         }
         let everything = only.is_none()
             && matches!(&st.resource, Some(Match::Is(r)) if r.iter().any(|p| p == "*"));
@@ -571,7 +632,48 @@ impl<'p, 'a> Reading<'p, 'a> {
                     (Target::PolicyHolders, Target::Role | Target::User) => {
                         self.attached_customer(x.address).iter().any(|a| covers(a))
                     }
-                    (a, b) => a == b && covers(x.arn),
+                    (a, b) if a != b => false,
+                    _ => match (&x.dbuser, r.reading) {
+                        (Some((template, known)), RowReading::DbUser) => {
+                            let t = Template(template);
+                            let (some, every) = st.resource.as_ref().map_or((true, true), |m| {
+                                (m.covers_some(&t, true), m.covers_every(&t, true))
+                            });
+                            if allow && some && !known {
+                                self.notes.add(
+                                    owner,
+                                    format!(
+                                        "the resource id of {} is not in the state; rds-db:connect is matched against any id",
+                                        x.address
+                                    ),
+                                );
+                            } else if allow && !some && covers(x.arn) {
+                                self.notes.add(
+                                    owner,
+                                    format!(
+                                        "rds-db:connect on {} names its ARN, not one of its database users \
+                                         (dbuser:<resource id>/<user>); read as giving nothing",
+                                        x.address
+                                    ),
+                                );
+                            } else if !allow && some && !every {
+                                self.notes.add(
+                                    owner,
+                                    format!(
+                                        "a Deny of rds-db:connect that covers some database users of {} is \
+                                         dropped; it could only remove damage",
+                                        x.address
+                                    ),
+                                );
+                            }
+                            if allow {
+                                some
+                            } else {
+                                every
+                            }
+                        }
+                        _ => covers(x.arn),
+                    },
                 };
                 if !hit {
                     continue;
@@ -626,7 +728,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         } else {
             &mut draft.deny
         };
+        let written = if allow { items.len() } else { 0 };
         to.extend(items);
+        written
     }
 
     /// The ARNs of the groups the user at `address` is in.
@@ -654,23 +758,25 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         let name = r.attrs.text("name").unwrap_or_default();
         let mut arns: Vec<&str> = Vec::new();
-        let (ty, key) = if r.tf_type == "aws_iam_role" {
+        let (ty, key, list) = if r.tf_type == "aws_iam_role" {
             arns.extend(r.attrs.texts("managed_policy_arns"));
-            ("aws_iam_role_policy_attachment", "role")
+            ("aws_iam_role_policy_attachment", "role", "roles")
         } else {
-            ("aws_iam_user_policy_attachment", "user")
+            ("aws_iam_user_policy_attachment", "user", "users")
         };
         for a in self.ids.of_type(ty) {
             if a.attrs.text(key) == Some(name) {
                 arns.extend(a.attrs.text("policy_arn"));
             }
         }
+        arns.extend(shared_attachments(self.ids, list, name));
         for g in self.groups_of.get(name).into_iter().flatten() {
             for a in self.ids.of_type("aws_iam_group_policy_attachment") {
                 if a.attrs.text("group") == Some(*g) {
                     arns.extend(a.attrs.text("policy_arn"));
                 }
             }
+            arns.extend(shared_attachments(self.ids, "groups", g));
         }
         arns.retain(|a| self.customer.contains_key(a));
         arns
@@ -688,7 +794,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         arns.extend(self.customer.keys().copied());
         if let Some(Match::Is(patterns)) = &st.resource {
             for pattern in patterns {
-                if arns.iter().any(|a| iam::glob(pattern, a, true)) {
+                let one = Match::Is(vec![pattern.clone()]);
+                if arns.iter().any(|a| iam::glob(pattern, a, true))
+                    || self.declared.iter().any(|d| {
+                        d.dbuser
+                            .as_ref()
+                            .is_some_and(|(t, _)| one.covers_some(&Template(t), true))
+                    })
+                {
                     continue;
                 }
                 let service = pattern.split(':').nth(2).unwrap_or(pattern).to_string();
@@ -700,9 +813,33 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Match::Is(listed) = &st.action else {
             return;
         };
+        // The actions of a service with no row give nothing, whatever their resource (P46, O3).
+        // An action with no service (`*`) and a `NotAction` are read against every row, so they
+        // name no service; an action the table knows gives nothing is not named.
+        for a in listed {
+            let Some((service, _)) = a.split_once(':') else {
+                continue;
+            };
+            if service.is_empty()
+                || service.contains(['*', '?'])
+                || iam_actions::has_rows(service)
+                || iam_actions::NOTHING.iter().any(|n| iam::glob(n, a, false))
+            {
+                continue;
+            }
+            self.silent
+                .entry((set, st.effect == Effect::Deny))
+                .or_default()
+                .insert(service.to_ascii_lowercase());
+        }
         let covers_component = self.declared.iter().any(|d| {
             !matches!(d.target, Target::Role | Target::User)
-                && st.resource.as_ref().is_none_or(|r| r.covers(d.arn, true))
+                && st.resource.as_ref().is_none_or(|r| {
+                    r.covers(d.arn, true)
+                        || d.dbuser
+                            .as_ref()
+                            .is_some_and(|(t, _)| r.covers_some(&Template(t), true))
+                })
         });
         if !covers_component {
             return;
@@ -742,6 +879,20 @@ impl<'p, 'a> Reading<'p, 'a> {
                     patterns.join(", ")
                 ),
             );
+        }
+        for ((set, deny), services) in std::mem::take(&mut self.silent) {
+            let list = services.into_iter().collect::<Vec<_>>().join(", ");
+            let text = if deny {
+                format!(
+                    "a Deny of the actions of {list} is read as denying nothing: they have no row \
+                     in the action table; it could only remove damage"
+                )
+            } else {
+                format!(
+                    "the actions of {list} have no row in the action table; read as giving nothing"
+                )
+            };
+            self.notes.add(set, text);
         }
     }
 
@@ -839,6 +990,17 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         out
     }
+}
+
+/// The policies `aws_iam_policy_attachment` attaches to the role, user or group `name`:
+/// `list` is `roles`, `users` or `groups` (P46, O7). The resource attaches one policy to
+/// several principals; each is read as if it had its own attachment.
+pub(super) fn shared_attachments<'a>(ids: &'a Ids<'a>, list: &str, name: &str) -> Vec<&'a str> {
+    ids.of_type("aws_iam_policy_attachment")
+        .iter()
+        .filter(|a| a.attrs.texts(list).contains(&name))
+        .filter_map(|a| a.attrs.text("policy_arn"))
+        .collect()
 }
 
 /// The `Allow`s of a role's trust policy whose action covers an assume.

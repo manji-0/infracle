@@ -1158,7 +1158,7 @@ fn rds_db_connect_matches_the_documented_dbuser_arn() {
         };
         assert_eq!(set_of(&out, "IamRoleBatch").allow, want, "{resource}");
         assert!(
-            !reaches || !has_note(&out, "names nothing the import declares"),
+            !reaches || !has_note(&out, "rds-db:connect on arn:"),
             "{resource}: {out}"
         );
     }

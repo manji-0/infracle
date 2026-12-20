@@ -117,7 +117,8 @@ impl<'a> Iam<'a> {
 
     /// The policies of the role `role`: the inline ones (the role's own `inline_policy` and the
     /// `aws_iam_role_policy` that name it, a name once), by name; then the ones attached (its
-    /// `managed_policy_arns` and the `aws_iam_role_policy_attachment` that name it), by ARN.
+    /// `managed_policy_arns`, and the `aws_iam_role_policy_attachment` and
+    /// `aws_iam_policy_attachment` that name it), by ARN.
     fn load(&mut self, role: &'a str, notes: &mut Notes) {
         if self.read.contains_key(role) {
             return;
@@ -141,6 +142,8 @@ impl<'a> Iam<'a> {
                 attached.extend(a.attrs.text("policy_arn"));
             }
         }
+        // The same union as the permission sets read (P46, O7).
+        attached.extend(super::iam_aws::shared_attachments(self.ids, "roles", role));
         let mut policies = Vec::new();
         for (name, policy) in inline {
             let owner = format!("{} ({name})", r.address);

@@ -221,6 +221,15 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_iam_group_policy_attachment"),
     folded("aws_iam_user_group_membership"),
     folded("aws_iam_group_membership"),
+    // ---- P46: read where they were left silent (docs/iam-import.md, P46) ----
+    // One policy attached to lists of roles, users and groups; read as one attachment each.
+    folded("aws_iam_policy_attachment"),
+    // The `_iam_policy` types of the resources whose `_iam_member` and `_iam_binding` are read.
+    folded("google_cloud_run_v2_service_iam_policy"),
+    folded("google_cloudfunctions2_function_iam_policy"),
+    folded("google_compute_instance_iam_policy"),
+    // A project: only its `number` is read, for a grant that names the project by number.
+    folded("google_project"),
     folded("google_project_iam_policy"),
     folded("google_service_account_iam_member"),
     folded("google_service_account_iam_binding"),

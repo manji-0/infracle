@@ -311,6 +311,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
     out.extend(corruption(model));
     out.extend(relay_hops(model));
     out.extend(crate::permissions::unmatched(model));
+    out.extend(crate::permissions::subjects(model));
     if !has_errors(&out) {
         out.extend(vacuous_scenarios(model));
         out.extend(order_not_read(model));
