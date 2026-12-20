@@ -1118,3 +1118,418 @@ fn without_cannot_only_missing_and_unmodeled_remain() {
         "{found:?}"
     );
 }
+
+// ---- P46: what the import read silently (docs/audit-permissions-2026-12.md) -----------------
+
+const DB_ARN: &str = "arn:aws:rds:ap-northeast-1:111111111111:db:orders";
+const DBI: &str = "db-ABCDEFGHIJKL01234";
+
+fn dbuser(rest: &str) -> String {
+    format!("arn:aws:rds-db:ap-northeast-1:111111111111:dbuser:{rest}")
+}
+
+/// O5: `rds-db:connect` names `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/<user>`
+/// (AWS, "Creating and using an IAM policy for IAM database access"). The model knows no
+/// database user, so an Allow covers the instance when some user matches.
+#[test]
+fn rds_db_connect_matches_the_documented_dbuser_arn() {
+    let both = set_text(&["read(DbInstanceOrders)", "write(DbInstanceOrders)"]);
+    let cases: [(String, bool); 6] = [
+        (dbuser(&format!("{DBI}/app")), true),
+        (dbuser("*/app"), true),
+        (dbuser("*"), true),
+        ("*".to_string(), true),
+        (dbuser("db-OTHER0000000000000/app"), false),
+        (dbuser(&format!("{DBI}/")), false),
+    ];
+    for (resource, reaches) in cases {
+        let mut state = state_at(AWS);
+        values(&mut state, "aws_db_instance.orders")["resource_id"] = json!(DBI);
+        role_policy(
+            &mut state,
+            "batch",
+            json!([allow("rds-db:connect", resource.clone())]),
+        );
+        let out = import_of(&state);
+        let want = if reaches {
+            both.clone()
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(set_of(&out, "IamRoleBatch").allow, want, "{resource}");
+        assert!(
+            !reaches || !has_note(&out, "names nothing the import declares"),
+            "{resource}: {out}"
+        );
+    }
+}
+
+#[test]
+fn rds_db_connect_on_the_instance_arn_gives_nothing_with_a_note() {
+    let mut state = state_at(AWS);
+    values(&mut state, "aws_db_instance.orders")["resource_id"] = json!(DBI);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow("rds-db:connect", DB_ARN)]),
+    );
+    let out = import_of(&state);
+    assert_eq!(set_of(&out, "IamRoleBatch").allow, BTreeSet::new());
+    assert!(
+        has_note(&out, "rds-db:connect on aws_db_instance.orders"),
+        "{out}"
+    );
+}
+
+#[test]
+fn rds_db_connect_with_no_resource_id_matches_any_id_with_a_note() {
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow("rds-db:connect", dbuser("db-OTHER0000000000000/app"))]),
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        set_of(&out, "IamRoleBatch").allow,
+        set_text(&["read(DbInstanceOrders)", "write(DbInstanceOrders)"])
+    );
+    assert!(
+        has_note(
+            &out,
+            "the resource id of aws_db_instance.orders is not in the state"
+        ),
+        "{out}"
+    );
+}
+
+/// A deny must not widen: it binds the instance only when it covers every user of it.
+#[test]
+fn an_rds_db_connect_deny_binds_only_when_it_covers_every_user() {
+    let mut state = state_at(AWS);
+    values(&mut state, "aws_db_instance.orders")["resource_id"] = json!(DBI);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow("rds-db:connect", "*"),
+            deny("rds-db:connect", dbuser(&format!("{DBI}/app")))
+        ]),
+    );
+    let out = import_of(&state);
+    assert_eq!(set_of(&out, "IamRoleBatch").deny, BTreeSet::new(), "{out}");
+    assert!(
+        has_note(
+            &out,
+            "a Deny of rds-db:connect that covers some database users"
+        ),
+        "{out}"
+    );
+    let mut state = state_at(AWS);
+    values(&mut state, "aws_db_instance.orders")["resource_id"] = json!(DBI);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow("rds-db:connect", "*"),
+            deny("rds-db:connect", dbuser(&format!("{DBI}/*")))
+        ]),
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        set_of(&out, "IamRoleBatch").deny,
+        set_text(&["read(DbInstanceOrders)", "write(DbInstanceOrders)"])
+    );
+}
+
+/// Aurora: the cluster's `DbClusterResourceId` (`cluster_resource_id` in the state).
+#[test]
+fn rds_db_connect_on_aurora_uses_the_cluster_resource_id() {
+    let mut state = state_at("prototype/terraform/patterns/aws-ecs-aurora-redis/state.json");
+    values(&mut state, "aws_rds_cluster.main")["cluster_resource_id"] =
+        json!("cluster-ABCDEFGHIJKL01234");
+    add_resource(
+        &mut state,
+        "aws_iam_role.app",
+        json!({"arn": "arn:aws:iam::111111111111:role/app", "name": "app", "id": "app",
+               "assume_role_policy": doc(json!([]))}),
+    );
+    for (rest, reaches) in [
+        ("cluster-ABCDEFGHIJKL01234/app", true),
+        ("cluster-OTHER/app", false),
+    ] {
+        let mut state = state.clone();
+        add_resource(
+            &mut state,
+            "aws_iam_role_policy.app",
+            json!({"name": "app", "role": "app", "id": "app:app",
+                   "policy": doc(json!([allow("rds-db:connect", dbuser(rest))]))}),
+        );
+        let out = import_of(&state);
+        let want = if reaches {
+            set_text(&["read(RdsClusterMain)", "write(RdsClusterMain)"])
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(set_of(&out, "IamRoleApp").allow, want, "{rest}: {out}");
+    }
+}
+
+/// O7: `aws_iam_policy_attachment` attaches one policy to lists of roles, users and groups.
+#[test]
+fn aws_iam_policy_attachment_attaches_to_its_roles_users_and_groups() {
+    for (key, list, set) in [
+        ("roles", "batch", "IamRoleBatch"),
+        ("users", "ci", "IamUserCi"),
+        ("groups", "ops", "IamUserCi"),
+    ] {
+        let mut state = state_at(AWS);
+        let mut v = json!({"id": "x", "name": "x",
+            "policy_arn": "arn:aws:iam::aws:policy/AdministratorAccess",
+            "roles": [], "users": [], "groups": []});
+        v[key] = json!([list]);
+        add_resource(&mut state, "aws_iam_policy_attachment.x", v);
+        let out = import_of(&state);
+        assert!(
+            set_of(&out, set).allow.contains("any(\"*\")"),
+            "{key}: {out}"
+        );
+        assert!(!out.contains("aws_iam_policy_attachment.x"), "{key}: {out}");
+    }
+}
+
+#[test]
+fn a_customer_policy_attached_by_aws_iam_policy_attachment_has_holders() {
+    let mut state = state_at(AWS);
+    add_resource(
+        &mut state,
+        "aws_iam_policy.extra",
+        json!({"arn": "arn:aws:iam::111111111111:policy/extra",
+               "id": "arn:aws:iam::111111111111:policy/extra",
+               "name": "extra", "policy": doc(json!([allow("sqs:ListQueues", "*")]))}),
+    );
+    add_resource(
+        &mut state,
+        "aws_iam_policy_attachment.extra",
+        json!({"id": "extra", "name": "extra",
+               "policy_arn": "arn:aws:iam::111111111111:policy/extra",
+               "roles": ["app"], "users": [], "groups": []}),
+    );
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow(
+            "iam:CreatePolicyVersion",
+            "arn:aws:iam::111111111111:policy/extra"
+        )]),
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        set_of(&out, "IamRoleBatch").allow,
+        set_text(&["grant(IamRoleApp)"])
+    );
+}
+
+/// O3: the actions of a service with no row give nothing, and say so once per set.
+#[test]
+fn a_service_with_no_row_leaves_one_note_per_set() {
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow(["s3:*", "kms:Decrypt"], "*"),
+            allow(["dynamodb:GetItem", "s3:GetObject"], "*"),
+            allow(["logs:CreateLogGroup", "ec2:DescribeInstances"], "*")
+        ]),
+    );
+    let out = import_of(&state);
+    assert_eq!(set_of(&out, "IamRoleBatch").allow, BTreeSet::new());
+    let found: Vec<&str> = notes(&out)
+        .into_iter()
+        .filter(|n| n.starts_with("// note: aws_iam_role.batch: the actions of"))
+        .collect();
+    assert_eq!(found.len(), 1, "{out}");
+    assert!(
+        found[0].contains(
+            "the actions of dynamodb, kms, s3 have no row in the action table; read as giving nothing"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_managed_policy_whose_actions_map_to_nothing_says_so() {
+    let mut state = state_at(AWS);
+    add_resource(
+        &mut state,
+        "aws_iam_role_policy_attachment.batch_s3",
+        json!({"id": "batch-s3", "role": "batch",
+               "policy_arn": "arn:aws:iam::aws:policy/AmazonS3FullAccess"}),
+    );
+    role_policy(&mut state, "batch", json!([]));
+    let out = import_of(&state);
+    assert_eq!(set_of(&out, "IamRoleBatch").allow, BTreeSet::new());
+    assert!(
+        has_note(
+            &out,
+            "aws_iam_role.batch: arn:aws:iam::aws:policy/AmazonS3FullAccess gives no deed of the action table; read as giving nothing"
+        ),
+        "{out}"
+    );
+    assert!(
+        has_note(&out, "aws_iam_role.batch: the actions of s3"),
+        "{out}"
+    );
+}
+
+/// The GCP twin of O3: a role that holds no permission of the table, named once per set.
+#[test]
+fn a_gcp_role_with_no_permission_of_the_table_leaves_a_note() {
+    let mut state = state_at(GCP);
+    add_resource(
+        &mut state,
+        "google_project_iam_member.reports_storage",
+        json!({"id": "rs", "project": "patterns-synthetic", "role": "roles/storage.admin",
+               "member": "serviceAccount:reports@patterns-synthetic.iam.gserviceaccount.com",
+               "condition": []}),
+    );
+    let out = import_of(&state);
+    assert_eq!(set_of(&out, "ServiceAccountReports").allow, BTreeSet::new());
+    let found: Vec<&str> = notes(&out)
+        .into_iter()
+        .filter(|n| n.contains("hold no permission of the action table"))
+        .collect();
+    assert_eq!(found.len(), 1, "{out}");
+    assert!(
+        found[0].contains(
+            "google_service_account.reports: roles/logging.logWriter, roles/storage.admin hold no permission of the action table; read as giving nothing"
+        ),
+        "{out}"
+    );
+}
+
+/// O9: workload identity federation members are identities, one per member as written.
+#[test]
+fn a_workload_identity_federation_member_is_an_identity() {
+    let set_member = "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/github/attribute.repository/acme/app";
+    let one_member = "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/github/subject/repo:acme/app:ref:refs/heads/main";
+    let mut state = state_at(GCP);
+    for (name, member) in [("wif_set", set_member), ("wif_one", one_member)] {
+        add_resource(
+            &mut state,
+            &format!("google_service_account_iam_member.{name}"),
+            json!({"id": name, "role": "roles/iam.workloadIdentityUser", "member": member,
+                   "condition": [],
+                   "service_account_id": "projects/patterns-synthetic/serviceAccounts/sql-admin@patterns-synthetic.iam.gserviceaccount.com"}),
+        );
+    }
+    let out = import_of(&state);
+    let found: Vec<(String, Set)> = sets(&out)
+        .into_iter()
+        .filter(|(_, s)| s.label.starts_with("principal"))
+        .collect();
+    assert_eq!(found.len(), 2, "{out}");
+    for (name, s) in &found {
+        assert!(name.starts_with("IdentityWorkloadGithub"), "{name}");
+        assert_eq!(
+            s.allow,
+            set_text(&["assume(ServiceAccountAdmin)"]),
+            "{name}"
+        );
+        assert_eq!(s.trusts, Some(BTreeSet::new()), "{name}");
+        assert_eq!(s.terraform, None, "{name}");
+    }
+    let labels: BTreeSet<&str> = found.iter().map(|(_, s)| s.label.as_str()).collect();
+    assert_eq!(labels, [set_member, one_member].into_iter().collect());
+    assert!(!has_note(&out, "the member principal"), "{out}");
+}
+
+/// O11: a project named by its number is the `google_project` with that `number`; with none,
+/// every project of the state whose number is not known, with a note.
+#[test]
+fn a_project_named_by_its_number_is_read_through_google_project() {
+    let grant = |state: &mut Value| {
+        add_resource(
+            state,
+            "google_project_iam_member.by_number",
+            json!({"id": "n", "project": "123456789012",
+                   "role": "roles/iam.serviceAccountTokenCreator",
+                   "member": "serviceAccount:reports@patterns-synthetic.iam.gserviceaccount.com",
+                   "condition": []}),
+        );
+    };
+    let project = |state: &mut Value, number: &str| {
+        add_resource(
+            state,
+            "google_project.main",
+            json!({"id": "projects/patterns-synthetic", "project_id": "patterns-synthetic",
+                   "number": number, "name": "main"}),
+        );
+    };
+    let reaches = |out: &str| {
+        set_of(out, "ServiceAccountReports")
+            .allow
+            .contains("assume(ServiceAccountAdmin)")
+    };
+    let mut state = state_at(GCP);
+    grant(&mut state);
+    project(&mut state, "123456789012");
+    let out = import_of(&state);
+    assert!(reaches(&out), "{out}");
+    assert!(!has_note(&out, "123456789012"), "{out}");
+
+    let mut state = state_at(GCP);
+    grant(&mut state);
+    project(&mut state, "999999999999");
+    let out = import_of(&state);
+    assert!(!reaches(&out), "{out}");
+    assert!(has_note(&out, "123456789012"), "{out}");
+
+    let mut state = state_at(GCP);
+    grant(&mut state);
+    let out = import_of(&state);
+    assert!(reaches(&out), "{out}");
+    assert!(
+        has_note(
+            &out,
+            "google_project_iam_member.by_number: the project 123456789012 is named by its number"
+        ),
+        "{out}"
+    );
+}
+
+/// O11: the `_iam_policy` types of Cloud Run v2 and instances (and functions, read alike).
+#[test]
+fn the_iam_policy_of_a_service_and_an_instance_is_read() {
+    let binding = |role: &str| {
+        json!({"bindings": [{"role": role,
+            "members": ["serviceAccount:reports@patterns-synthetic.iam.gserviceaccount.com"]}]})
+        .to_string()
+    };
+    let mut state = state_at(GCP);
+    add_resource(
+        &mut state,
+        "google_cloud_run_v2_service_iam_policy.worker",
+        json!({"id": "w", "project": "patterns-synthetic", "location": "asia-northeast1",
+               "name": "worker", "policy_data": binding("roles/run.developer")}),
+    );
+    add_resource(
+        &mut state,
+        "google_compute_instance_iam_policy.app",
+        json!({"id": "a", "project": "patterns-synthetic", "zone": "asia-northeast1-a",
+               "instance_name": "app", "policy_data": binding("roles/compute.instanceAdmin")}),
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        set_of(&out, "ServiceAccountReports").allow,
+        set_text(&[
+            "write(CloudRunV2ServiceWorker)",
+            "delete(CloudRunV2ServiceWorker)",
+            "write(InstanceApp)",
+            "delete(InstanceApp)",
+        ]),
+        "{out}"
+    );
+    assert!(!out.contains("_iam_policy"), "{out}");
+}

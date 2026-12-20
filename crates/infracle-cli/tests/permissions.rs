@@ -501,6 +501,61 @@ cannot(S, "read", "Qq*")
     assert!(out.ends_with("\nok\n"), "{out}");
 }
 
+/// P46: a `cannot` on a component that runs as no set is met with nothing to escalate from, so
+/// it does not pass silently. The verdict does not change.
+#[test]
+fn a_cannot_on_a_component_with_no_runs_as_is_a_warning() {
+    let text = format!(
+        r#"{BASE}const S: PermissionSet = {{ label: "s", allow: [delete(Db)] }}
+const Vm: Component = {{ label: "vm", type: "vm", scope: "global", runsAs: [S] }}
+const Bare: Component = {{ label: "bare", type: "vm", scope: "global" }}
+const Empty: Component = {{ label: "empty", type: "vm", scope: "global", runsAs: [] }}
+cannot(Vm, "delete", Db)
+cannot(Bare, "delete", Db)
+cannot(Empty, "delete", Db)
+cannot(S, "delete", Db)
+"#
+    );
+    let out = diagnostics_of(&text);
+    assert_eq!(out.matches("warning[VacuousSubject]").count(), 2, "{out}");
+    assert!(out.contains("`Bare`"), "{out}");
+    assert!(out.contains("`Empty`"), "{out}");
+    let (_dir, path) = fixture(&text);
+    let run = infracle(&["verify", &path]);
+    assert!(
+        run.stdout.contains("cannot(Bare, \"delete\", Db): met"),
+        "{}",
+        run.stdout
+    );
+}
+
+/// P46: a `"hold"` whose target matches a set the attacker holds from the start (the subject,
+/// or a set of a component subject's `runsAs`) is always unmet; the warning says so. The
+/// verdict does not change (docs/permissions.md: a hold of the subject itself prints no step).
+#[test]
+fn a_hold_of_a_set_held_from_the_start_is_a_warning() {
+    let text = format!(
+        r#"{BASE}const S: PermissionSet = {{ label: "s", allow: [read(Db)] }}
+const T: PermissionSet = {{ label: "t" }}
+const Vm: Component = {{ label: "vm", type: "vm", scope: "global", runsAs: [T] }}
+cannot(S, "hold", "*")
+cannot(S, "hold", S)
+cannot(Vm, "hold", "T*")
+cannot(S, "hold", T)
+cannot(S, "hold", "T*")
+"#
+    );
+    let out = diagnostics_of(&text);
+    assert_eq!(out.matches("warning[HeldFromStart]").count(), 3, "{out}");
+    let (_dir, path) = fixture(&text);
+    let run = infracle(&["verify", &path]);
+    assert!(
+        run.stdout.contains("cannot(S, \"hold\", \"*\"): unmet"),
+        "{}",
+        run.stdout
+    );
+}
+
 #[test]
 fn a_component_that_runs_as_a_set_is_no_orphan() {
     let out = diagnostics_of(&format!(
