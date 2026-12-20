@@ -4,14 +4,16 @@
 //! import writes, by the [action table](super::iam_actions).
 
 use super::build::{camel, Ids, Pass};
-use super::channels::{account_label, admits, open_to_anyone, Admits};
+use super::channels::{
+    account_label, admits, open_to_anyone, policy_owners, policy_unknown, Admits,
+};
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_sets::{identity_base, Doc, Draft, Item, Outside};
 use super::messaging::Notes;
 use super::skeleton::{Condition, Deed, Grantee, Identity};
 use super::state::{Address, Resource};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The actions of the action table that a Lambda function's resource-based policy may allow
 /// ("Supported API actions", Lambda, Working with resource-based policies): another account may
@@ -176,6 +178,9 @@ pub(super) struct Reading<'p, 'a> {
     /// list per statement that does (docs/grant-scope.md, Scope: a cross-account name needs
     /// both sides). No entry: the channel's side never allows it.
     cross: HashMap<(&'a Address, &'a Address, &'static str), Vec<Admission>>,
+    /// The queues and topics whose resource policy the state does not give
+    /// ([`policy_unknown`]): another account's own allow is read as admitted there.
+    unknown_policy: HashSet<&'a Address>,
 }
 
 /// One `Allow` of a channel's resource policy that lets a principal of another account take an
@@ -256,6 +261,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             docs: Vec::new(),
             created: Vec::new(),
             cross: HashMap::new(),
+            unknown_policy: HashSet::new(),
             channel_accounts: ids
                 .of_types(&["aws_sqs_queue", "aws_sns_topic"])
                 .iter()
@@ -1225,6 +1231,18 @@ impl<'p, 'a> Reading<'p, 'a> {
                     };
                 if elsewhere {
                     match x.target {
+                        Target::Queue | Target::Topic
+                            if self.unknown_policy.contains(x.address) =>
+                        {
+                            self.notes.add(
+                                owner,
+                                format!(
+                                    "the resource policy of {} is not in the state; {} from \
+                                     another account is read as allowed by it",
+                                    x.address, r.action
+                                ),
+                            );
+                        }
                         Target::Queue | Target::Topic => {
                             for extra in self
                                 .cross
@@ -1592,21 +1610,8 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// The statements of the resource policy of the queue or topic `c`, with the address of the
     /// resource each comes from: its own `policy` and its policy resources, each statement once.
     fn channel_statements(&self, c: &'a Resource) -> Vec<(String, Statement)> {
-        let carriers = self
-            .ids
-            .of_types(&["aws_sqs_queue_policy", "aws_sns_topic_policy"]);
-        let url = c.attrs.text("url");
         let mut rows: Vec<(String, Statement)> = Vec::new();
-        let owners = std::iter::once(c).chain(carriers.iter().copied().filter(|p| {
-            match (c.tf_type.as_str(), p.tf_type.as_str()) {
-                ("aws_sqs_queue", "aws_sqs_queue_policy") => {
-                    url.is_some() && p.attrs.text("queue_url") == url
-                }
-                ("aws_sns_topic", "aws_sns_topic_policy") => p.attrs.text("arn") == c.arn(),
-                _ => false,
-            }
-        }));
-        for owner in owners {
+        for owner in self.channel_owners(c) {
             let Some(Ok(statements)) = owner.attrs.text("policy").map(iam::statements) else {
                 continue;
             };
@@ -1617,6 +1622,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         rows
+    }
+
+    /// The resources that hold the resource policy of the queue or topic `c`.
+    fn channel_owners(&self, c: &'a Resource) -> Vec<&'a Resource> {
+        let carriers = self
+            .ids
+            .of_types(&["aws_sqs_queue_policy", "aws_sns_topic_policy"]);
+        policy_owners(c, &carriers)
     }
 
     /// What the queues' and topics' policies allow each role and user of another account
@@ -1634,6 +1647,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             .filter(|d| matches!(d.target, Target::Queue | Target::Topic))
             .map(|d| (d.address, d.arn, d.target))
             .collect();
+        for &(address, _, _) in &channels {
+            let Some(c) = self.ids.resources().iter().find(|x| &x.address == address) else {
+                continue;
+            };
+            if policy_unknown(&self.channel_owners(c)) {
+                self.unknown_policy.insert(address);
+            }
+        }
         for r in self.principals.clone() {
             let (Some(arn), Some(mine)) = (r.arn(), r.arn().and_then(Self::arn_account)) else {
                 continue;

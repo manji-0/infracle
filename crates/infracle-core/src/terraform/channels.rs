@@ -406,6 +406,7 @@ fn find_senders<'a>(
         let (action, arn) = (c.kind.send(), c.arn);
         let statements = resource_policy(c, &policy_resources, notes);
         let here = c.arn.split(':').nth(4);
+        let unknown = policy_unknown(&policy_owners(c.resource, &policy_resources));
         for (role, parts) in takers {
             if !iam.may_send(role, action, arn, notes) {
                 continue;
@@ -416,7 +417,16 @@ fn find_senders<'a>(
             let elsewhere = role_arn
                 .and_then(|a| a.split(':').nth(4))
                 .is_some_and(|a| !a.is_empty() && here.is_some_and(|h| h != a));
-            if elsewhere {
+            if elsewhere && unknown {
+                notes.add(
+                    &iam.roles[role].address,
+                    format!(
+                        "the resource policy of {} is not in the state; {action} from another \
+                         account is read as allowed by it",
+                        c.resource.address
+                    ),
+                );
+            } else if elsewhere {
                 let admitted = statements.iter().any(|st| {
                     st.effect == Effect::Allow
                         && st.applies(action, arn)
@@ -449,20 +459,8 @@ fn resource_policy(
     policy_resources: &[&Resource],
     notes: &mut Notes,
 ) -> Vec<Statement> {
-    let url = c.resource.attrs.text("url");
-    let carriers =
-        policy_resources
-            .iter()
-            .copied()
-            .filter(|p| match (c.kind, p.tf_type.as_str()) {
-                (Kind::Queue, "aws_sqs_queue_policy") => {
-                    url.is_some() && p.attrs.text("queue_url") == url
-                }
-                (Kind::Topic, "aws_sns_topic_policy") => p.attrs.text("arn") == Some(c.arn),
-                _ => false,
-            });
     let mut rows: Vec<Statement> = Vec::new();
-    for owner in std::iter::once(c.resource).chain(carriers) {
+    for owner in policy_owners(c.resource, policy_resources) {
         let text = owner.attrs.text("policy");
         for st in Iam::statements(owner.address.as_str(), text, notes) {
             if !rows.contains(&st) {
@@ -471,6 +469,45 @@ fn resource_policy(
         }
     }
     rows
+}
+
+/// The resources that hold the resource policy of the queue or topic `channel`: the channel,
+/// then its policy resources among `policy_resources`.
+pub(super) fn policy_owners<'r>(
+    channel: &'r Resource,
+    policy_resources: &[&'r Resource],
+) -> Vec<&'r Resource> {
+    let url = channel.attrs.text("url");
+    let carriers = policy_resources.iter().copied().filter(|p| {
+        match (channel.tf_type.as_str(), p.tf_type.as_str()) {
+            ("aws_sqs_queue", "aws_sqs_queue_policy") => {
+                url.is_some() && p.attrs.text("queue_url") == url
+            }
+            ("aws_sns_topic", "aws_sns_topic_policy") => p.attrs.text("arn") == channel.arn(),
+            _ => false,
+        }
+    });
+    std::iter::once(channel).chain(carriers).collect()
+}
+
+/// Whether the state does not say what a channel's resource policy allows, given its
+/// [`policy_owners`]: a policy resource sets the whole policy, so with one the policy is its
+/// `policy`, and without, the channel's own; a null there (left out when the state is read)
+/// gives nothing, and neither does a `policy` that is not JSON. `""` is no policy: the provider
+/// writes it for a channel that has none. Cross-account reads take an unknown policy as
+/// allowing (toward reachable).
+pub(super) fn policy_unknown(owners: &[&Resource]) -> bool {
+    let setters = if owners.len() > 1 {
+        &owners[1..]
+    } else {
+        owners
+    };
+    setters.iter().any(|o| !o.attrs.has("policy"))
+        || owners.iter().any(|o| {
+            o.attrs
+                .text("policy")
+                .is_some_and(|t| iam::statements(t).is_err())
+        })
 }
 
 /// What one `Allow` of a resource policy adds to the channel: the parts that take a role of this

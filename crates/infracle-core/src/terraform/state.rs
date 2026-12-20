@@ -141,6 +141,13 @@ impl Attrs {
         self.0.is_empty()
     }
 
+    /// Whether the state writes the attribute at all, even as `""`. A null is left out when the
+    /// state is read, so `false` is also a value the state does not give (a plan writes null
+    /// for one known only after apply).
+    pub fn has(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
     /// Whether the attribute is set to something: a non-empty text, list or object, `true`, or
     /// a number other than zero. The provider writes an unset list as `null` or as `[]`, and an
     /// unset flag as `null` or `false`; both read as not set.

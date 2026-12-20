@@ -2467,7 +2467,8 @@ fn a_gcp_component_with_no_project_lives_in_the_project_of_its_self_link() {
 // ---- a cross-account name needs both sides (account scope, Q2) -----------------------------
 
 /// The AWS pattern with a role `other` of account 222222222222 whose inline policy is `own`, and
-/// the queue's policy set to `queue` (no policy for `[]`); its import.
+/// the queue's policy set to `queue`: no policy for `[]` (`""`, as an applied state writes it),
+/// not in the state for `null`; its import.
 fn other_role_with_queue_policy(own: Value, queue: Value) -> String {
     let mut state = state_at(AWS);
     add_resource(
@@ -2477,11 +2478,10 @@ fn other_role_with_queue_policy(own: Value, queue: Value) -> String {
                "assume_role_policy": doc(json!([])),
                "inline_policy": [{"name": "own", "policy": doc(own)}]}),
     );
-    let empty = queue.as_array().is_some_and(Vec::is_empty);
-    values(&mut state, "aws_sqs_queue.jobs")["policy"] = if empty {
-        Value::Null
-    } else {
-        json!(doc(queue))
+    values(&mut state, "aws_sqs_queue.jobs")["policy"] = match &queue {
+        Value::Null => Value::Null,
+        Value::Array(a) if a.is_empty() => json!(""),
+        _ => json!(doc(queue)),
     };
     import_of(&state)
 }
@@ -2635,6 +2635,7 @@ fn an_instance_whose_role_lives_in_another_account_sends_only_where_the_queue_ad
     // own policy, but the queue names neither it nor its account.
     let mut state = state_at(AWS);
     values(&mut state, "aws_iam_role.app")["arn"] = json!("arn:aws:iam::222222222222:role/app");
+    values(&mut state, "aws_sqs_queue.jobs")["policy"] = json!("");
     let out = import_of(&state);
     assert!(
         !fields(decl(&out, "SqsQueueJobs"))
@@ -2654,4 +2655,76 @@ fn an_instance_whose_role_lives_in_another_account_sends_only_where_the_queue_ad
             .is_some_and(|s| s.contains("InstanceApp")),
         "{out}"
     );
+}
+
+#[test]
+fn a_queue_whose_policy_is_not_in_the_state_is_read_as_admitting_another_account() {
+    // A null `policy` and no policy resource: the state does not say what the queue's side
+    // allows (a plan writes null for a value known only after apply). Toward reachable, the
+    // role's own allow stands, with a note; `""` is a queue with no policy, and gives nothing.
+    let send = || json!([allow("sqs:SendMessage", JOBS)]);
+    let out = other_role_with_queue_policy(send(), Value::Null);
+    assert!(
+        set_of(&out, "IamRoleOther")
+            .allow
+            .contains("write(SqsQueueJobs)"),
+        "{out}"
+    );
+    assert_eq!(verdict(&out, OTHER_SENDS), "unmet", "{out}");
+    assert!(
+        notes(&out).contains(
+            &"// note: aws_iam_role.other (own): the resource policy of aws_sqs_queue.jobs is not \
+              in the state; sqs:SendMessage from another account is read as allowed by it"
+        ),
+        "{out}"
+    );
+    // A policy that is not JSON is not read either: the same.
+    let mut state = state_at(AWS);
+    add_resource(
+        &mut state,
+        "aws_iam_role.other",
+        json!({"arn": "arn:aws:iam::222222222222:role/other", "id": "other", "name": "other",
+               "assume_role_policy": doc(json!([])),
+               "inline_policy": [{"name": "own", "policy": doc(send())}]}),
+    );
+    values(&mut state, "aws_sqs_queue.jobs")["policy"] = json!("{not json");
+    let out = import_of(&state);
+    assert_eq!(verdict(&out, OTHER_SENDS), "unmet", "{out}");
+    // S3b: the instance whose role lives in another account sends to such a queue.
+    let mut state = state_at(AWS);
+    values(&mut state, "aws_iam_role.app")["arn"] = json!("arn:aws:iam::222222222222:role/app");
+    values(&mut state, "aws_sqs_queue.jobs")["policy"] = Value::Null;
+    let out = import_of(&state);
+    assert!(
+        fields(decl(&out, "SqsQueueJobs"))
+            .get("senders")
+            .is_some_and(|s| s.contains("InstanceApp")),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_unread_condition_of_the_queue_s_side_gets_a_note_and_the_send_stands() {
+    let out = other_role_with_queue_policy(
+        json!([allow("sqs:SendMessage", JOBS)]),
+        json!([with(
+            queue_allows(
+                json!({"AWS": "arn:aws:iam::222222222222:root"}),
+                "sqs:SendMessage"
+            ),
+            "Condition",
+            json!({"DateGreaterThan": {"aws:CurrentTime": "2026-01-01T00:00:00Z"}})
+        )]),
+    );
+    assert!(
+        set_of(&out, "IamRoleOther")
+            .allow
+            .contains("write(SqsQueueJobs)"),
+        "{out}"
+    );
+    let unread = notes(&out)
+        .into_iter()
+        .filter(|n| n.contains("aws:currenttime"))
+        .count();
+    assert_eq!(unread, 1, "{out}");
 }
