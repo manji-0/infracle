@@ -252,11 +252,12 @@ class Semantics:
             pd = m.policies[pol]
             a = self.hit(pd["allow"], action, x, p, s, pd["account"])
             d = self.hit(pd["deny"], action, x, p, s, pd["account"])
-            if pol in revoked:
-                if self.mut("lift-keeps-allows") and a:
-                    allowed = True
-                continue
+            # A revoked Policy may still be attached for this request: each request picks which
+            # revokable documents are gone (grant-scope.md, Adds and removes). Kept, it allows
+            # what it allows and does not deny; gone, its deny no longer blocks (below).
             if a and not d:
+                allowed = True
+            elif pol in revoked and self.mut("lift-keeps-allows") and a:
                 allowed = True
         blocked = False
         own_lifted = s in revoked or (self.mut("grant-lifts-deny") and granted.get(s))

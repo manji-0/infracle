@@ -1,4 +1,4 @@
-// expect: cannot(Admin, "delete", Db) met; cannot(Dev, "delete", Db) met; cannot(Admin, "delete", Logs) unmet; cannot(Ops, "delete", Logs) unmet; cannot(Locked, "delete", Logs) met; cannot(Remover, "delete", Logs) met; cannot(Remover2, "delete", Logs) unmet; cannot(Remover3, "delete", Logs) met; cannot(Remover4, "delete", Logs) met; cannot(Remover, "hold", "*") met; cannot(Admin, "hold", Partner) met; cannot(Admin, "hold", PartnerRole) met; cannot(Eve, "hold", Worker) unmet; cannot(Eve, "delete", Logs) unmet; cannot(Eve, "delete", Db) met; cannot(Eve, "delete", PartnerLogs) unmet; cannot(Creator, "delete", Box) unmet; cannot(Creator, "delete", Db) met; cannot(Web, "write", Queue) unmet
+// expect: cannot(Admin, "delete", Db) met; cannot(Dev, "delete", Db) met; cannot(Admin, "delete", Logs) unmet; cannot(Ops, "delete", Logs) unmet; cannot(Locked, "delete", Logs) met; cannot(Remover, "delete", Logs) met; cannot(Remover2, "delete", Logs) unmet; cannot(Remover3, "delete", Logs) met; cannot(Remover4, "delete", Logs) met; cannot(Keeper, "read", Logs) unmet; cannot(Remover, "hold", "*") met; cannot(Admin, "hold", Partner) met; cannot(Admin, "hold", PartnerRole) met; cannot(Eve, "hold", Worker) unmet; cannot(Eve, "delete", Logs) unmet; cannot(Eve, "delete", Db) met; cannot(Eve, "delete", PartnerLogs) unmet; cannot(Creator, "delete", Box) unmet; cannot(Creator, "delete", Db) met; cannot(Web, "write", Queue) unmet
 // P47 hand-written probes (docs/grant-scope.md): X1 guardrails, revoke, scope, outsiders and created
 // sets. Today's binary rejects this file (no type is named `Account`). The verdicts on the first line
 // were derived from the memo and agree with the P47 oracle's loader (load.py).
@@ -45,6 +45,8 @@ const Remover3: PermissionSet = { label: "remover of its own deny", allow: [revo
 // revoking a document removes its allows with its denies (Decision 2 (c), aws-93c).
 const BothDoc: Policy = { label: "allow and deny", allow: [delete(Logs)], deny: [delete(Logs)], account: Prod }
 const Remover4: PermissionSet = { label: "remover of a whole document", allow: [revoke(BothDoc)], policies: [BothDoc], trusts: [], account: Prod }
+const KeptDoc: Policy = { label: "kept document", allow: [read(Logs)], deny: [delete(Db)], account: Prod }
+const Keeper: PermissionSet = { label: "holder that may revoke its own document", allow: [revoke(KeptDoc)], policies: [KeptDoc], trusts: [], account: Prod }
 
 // Scope: the partner account's identity and role are not reached by admin's patterns.
 const Partner: PermissionSet = { label: "partner identity", allow: [assume(PartnerRole)], trusts: [], account: Other }
@@ -74,6 +76,8 @@ cannot(Remover, "delete", Logs)
 cannot(Remover2, "delete", Logs)
 cannot(Remover3, "delete", Logs)
 cannot(Remover4, "delete", Logs)
+// a revokable document still allows what it allows and does not deny: the holder keeps it attached
+cannot(Keeper, "read", Logs)
 // Decision 14: remover holds only itself and the anyone set from the start, and comes to hold nothing
 cannot(Remover, "hold", "*")
 cannot(Admin, "hold", Partner)

@@ -111,7 +111,7 @@ The deeds become `read`, `write`, `delete`, `assume`, `pass`, `grant`, `revoke` 
 
 - **`grant(T)`**, with `T` a set: from then on, `T` has an unconditional `any("*")` within `T`'s scope. It is written as one more document with no deny. Every deny, document and guardrail that binds `T` still binds it.
 - **`revoke(S)`**, with `S` a set: `S`'s own `deny` no longer holds. `S`'s own `allow` stays.
-- **`revoke(P)`**, with `P` a `Policy`: `P` is gone. Its denies no longer bind, and its allows no longer apply.
+- **`revoke(P)`**, with `P` a `Policy`: the holder may remove `P`. A request that treats `P` as gone is no longer bound by its denies and gets none of its allows. A request may also keep `P` attached and use what `P` allows and does not deny, because nothing forces the holder to detach it. Holding more never takes a permission away.
 - **`revoke(G)`**, with `G` a `Guardrail`: its denies and its ceiling no longer bind any set.
 
 **A request after lifting.** Set `s` permits request `(a, x)` at position `p` when all four of the following hold. The current rule permits it when an allow covers it and no deny of `s` covers it:
@@ -224,6 +224,8 @@ Two notes on these rows:
 - GCP: a project is `partOf` a folder or an organization, and a folder is `partOf` a folder or the organization.
 
 `within(A)` is `A` and every account below it.
+
+**A `Policy` lives in its set's account.** AWS attaches a customer-managed policy only to principals of its own account, so a `Policy` whose `account` differs from that of a set it is attached to is an error (`PolicyAccount`). The patterns of a `Policy` are therefore scoped by the one account that the set and the `Policy` share. The patterns of a `Guardrail` are scoped by the guardrail's own `account`. A guardrail with no account matches targets anywhere, and `over` narrows them (Decision 12).
 
 **Coverage by a pattern.** A pattern in a statement of set `s` matches a declaration `x` of the right kind when either of these holds:
 
