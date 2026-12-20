@@ -528,6 +528,12 @@ fn a_topic_without_a_name_fails_the_import() {
 /// `pgsecure.tfstate.json`. `prototype/terraform/pg_cases.py` makes them and
 /// `pg_cases_rust.py` writes this table. A rewrite that the generator reads as the same state
 /// changes nothing.
+///
+/// The P47 part of each entry was taken from the binary, not from the prototype, and reviewed by
+/// kind of change (docs/grant-scope.md, Implemented): `account` on every component and set and
+/// the `Account` declarations, `runsAs` and `account` on external senders, `anyone`, created
+/// sets, the identities of other accounts (O8) and deny-holding documents as `Policy`
+/// declarations.
 struct Rewrite {
     name: &'static str,
     edit: fn(&mut Value),

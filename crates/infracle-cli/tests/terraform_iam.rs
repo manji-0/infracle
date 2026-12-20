@@ -1918,3 +1918,99 @@ fn updating_a_service_is_a_write_only_with_act_as_on_its_runtime_account() {
     assert!(deployer.contains("write(CloudRunV2ServiceWorker)"), "{out}");
     assert!(deployer.contains("pass(ServiceAccountWorker)"), "{out}");
 }
+
+#[test]
+fn an_organization_grant_reaches_its_folders_and_projects() {
+    let org = |role: &str| {
+        let mut state = state_at(GCP);
+        add_resource(
+            &mut state,
+            "google_folder.team",
+            json!({"id": "folders/123", "folder_id": "123", "name": "folders/123", "display_name": "team", "parent": "organizations/999"}),
+        );
+        add_resource(
+            &mut state,
+            "google_project.main",
+            json!({"id": "projects/patterns-synthetic", "project_id": "patterns-synthetic", "name": "patterns-synthetic", "number": "123456789012", "folder_id": "123"}),
+        );
+        add_resource(
+            &mut state,
+            "google_organization_iam_member.deployer",
+            json!({"id": "o", "org_id": "999", "role": role, "member": "serviceAccount:deployer@patterns-synthetic.iam.gserviceaccount.com", "condition": []}),
+        );
+        import_of(&state)
+    };
+    let name_of = |out: &str, label: &str| -> String {
+        let line = out
+            .lines()
+            .find(|l| l.contains(&format!(": Account = {{ label: \"{label}\"")))
+            .unwrap_or_else(|| panic!("no account {label} in\n{out}"));
+        line["const ".len()..line.find(':').unwrap()].to_string()
+    };
+    // roles/iam.securityAdmin sets the IAM policy of the organization and of its folders.
+    let out = org("roles/iam.securityAdmin");
+    let (o, f) = (
+        name_of(&out, "organizations/999"),
+        name_of(&out, "folders/123"),
+    );
+    assert!(decl(&out, &f).contains(&format!("partOf: {o}")), "{out}");
+    let allow = set_of(&out, "ServiceAccountDeployer").allow;
+    assert!(allow.contains(&format!("grant({o})")), "{out}");
+    assert!(allow.contains(&format!("grant({f})")), "{out}");
+    let out = org("roles/viewer");
+    let allow = set_of(&out, "ServiceAccountDeployer").allow;
+    assert!(!allow.iter().any(|a| a.starts_with("grant(")), "{out}");
+}
+
+#[test]
+fn pass_role_on_every_role_for_one_service_names_the_roles_that_trust_it() {
+    let pass = |action: &str, condition: Option<Value>| {
+        let mut state = state_at(AWS);
+        let mut statement = allow(action, "*");
+        if let Some(c) = condition {
+            statement = with(statement, "Condition", c);
+        }
+        role_policy(&mut state, "batch", json!([statement]));
+        set_of(&import_of(&state), "IamRoleBatch").allow
+    };
+    let ec2 = || Some(json!({"StringEquals": {"iam:PassedToService": "ec2.amazonaws.com"}}));
+    // worker is trusted by Lambda only.
+    assert!(pass("iam:PassRole", None).contains("pass(IamRoleWorker)"));
+    let only = pass("iam:PassRole", ec2());
+    assert!(only.contains("pass(IamRoleAdmin)"), "{only:?}");
+    assert!(!only.contains("pass(IamRoleWorker)"), "{only:?}");
+    // Every action on every resource is `any("*")`, but under the condition the pass is by name.
+    assert!(pass("*", None).contains("any(\"*\")"));
+    let all = pass("*", ec2());
+    assert!(
+        !all.iter()
+            .any(|a| a.starts_with("any(") || a.starts_with("pass(\"")),
+        "{all:?}"
+    );
+    assert!(
+        all.contains("pass(IamRoleAdmin)") && !all.contains("pass(IamRoleWorker)"),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_role_of_another_account_named_by_a_queue_writes_it_only_with_its_own_allow() {
+    // The queue's policy admits the role, but the role's account must also allow the send: a
+    // cross-account request needs both sides.
+    let other = |own: Value| {
+        let mut state = state_at(AWS);
+        add_resource(
+            &mut state,
+            "aws_iam_role.other",
+            json!({"arn": "arn:aws:iam::222222222222:role/other", "id": "other", "name": "other",
+                   "assume_role_policy": doc(json!([])), "inline_policy": [{"name": "own", "policy": doc(own)}]}),
+        );
+        values(&mut state, "aws_sqs_queue.jobs")["policy"] = json!(doc(json!([{
+            "Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::222222222222:role/other"},
+            "Action": "sqs:SendMessage", "Resource": JOBS
+        }])));
+        set_of(&import_of(&state), "IamRoleOther").allow
+    };
+    assert!(other(json!([allow("sqs:SendMessage", "*")])).contains("write(SqsQueueJobs)"));
+    assert!(!other(json!([allow("s3:GetObject", "*")])).contains("write(SqsQueueJobs)"));
+}

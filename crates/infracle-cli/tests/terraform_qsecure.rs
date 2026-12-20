@@ -496,6 +496,12 @@ fn a_channel_writes_its_senders_by_name_and_the_readers_of_its_mappings_and_subs
 /// `qsecure.tfstate.json`. `prototype/terraform/q_cases.py` makes them and
 /// `q_cases_rust.py` writes this table. A rewrite that the generator reads as the same state
 /// changes nothing.
+///
+/// The P47 part of each entry was taken from the binary, not from the prototype, and reviewed by
+/// kind of change (docs/grant-scope.md, Implemented): `account` on every component and set and
+/// the `Account` declarations, `runsAs` and `account` on external senders, `anyone`, created
+/// sets, the identities of other accounts (O8) and deny-holding documents as `Policy`
+/// declarations.
 struct Rewrite {
     name: &'static str,
     edit: fn(&mut Value),
@@ -1315,7 +1321,7 @@ fn a_role_the_state_does_not_have_gives_no_sender_and_no_failure() {
 }
 
 #[test]
-fn a_queue_anyone_may_send_to_declares_no_account_for_another_account_it_names() {
+fn a_queue_anyone_may_send_to_writes_no_external_part_for_another_account_it_names() {
     // `sendersAll` already lets anyone send: the partner's account is no part of its own, as
     // S2c's `allowsAll` writes no external source for a range of Cloudflare.
     let mut state = qsecure_state();

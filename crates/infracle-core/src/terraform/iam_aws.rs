@@ -503,7 +503,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 for st in policy
                     .statements
                     .iter()
-                    .filter(|s| s.effect == Effect::Allow)
+                    .filter(|s| s.effect == Effect::Allow && !pass_role_only(s))
                 {
                     for (role, action) in [(true, "iam:CreateRole"), (false, "iam:CreateUser")] {
                         if !st.action.covers(action, false) {
@@ -979,6 +979,23 @@ impl<'p, 'a> Reading<'p, 'a> {
         allow_to: &mut Vec<Item>,
         deny_to: &mut Vec<Item>,
     ) -> usize {
+        // `iam:PassedToService` "applies to only the PassRole action", and "a context key that is
+        // not present in the request is considered a mismatch" (IAM condition keys; IAM JSON
+        // policy elements: Condition). So unless its operator ends in `IfExists`, the statement
+        // gives nothing for any other action.
+        let narrowed;
+        let st = if pass_role_only(st) {
+            if !st.action.covers("iam:PassRole", false) {
+                return 0;
+            }
+            narrowed = Statement {
+                action: Match::Is(vec!["iam:PassRole".to_string()]),
+                ..st.clone()
+            };
+            &narrowed
+        } else {
+            st
+        };
         let allow = st.effect == Effect::Allow;
         let (conditions, unread) = self.conditions(st);
         if !allow && !unread.is_empty() {
@@ -1641,6 +1658,18 @@ fn federated_base(provider: &str) -> String {
     let host = host.split('/').next().unwrap_or(host);
     let trimmed = host.rsplit_once('.').map_or(host, |(front, _)| front);
     identity_base(&format!("oidc {trimmed}"))
+}
+
+/// Whether a statement can match only `iam:PassRole`: it has a condition on
+/// `iam:PassedToService`, a key only PassRole requests carry, under an operator that is false
+/// when the key is missing (every operator but the `…IfExists` ones and those qualified by
+/// `ForAllValues`, which the Condition page says are true then).
+fn pass_role_only(st: &Statement) -> bool {
+    st.condition.iter().flatten().any(|c| {
+        c.key == "iam:passedtoservice"
+            && !c.operator.ends_with("IfExists")
+            && !c.operator.starts_with("ForAllValues")
+    })
 }
 
 /// Whether `iam:PassedToService` lets the pass of the role at `role` through: under

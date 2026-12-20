@@ -711,7 +711,9 @@ fn a_mixed_state_writes_aws_then_gcp_firewalls_then_denies_then_externals_and_s2
 
 /// A case: an edit of the state, the lines of `gsecure.expected.infra` the output no longer has,
 /// and the lines it has that the file does not. Both lists are what `gfw_import.py` gives for
-/// the edited state over the output of `import` before S2b.
+/// the edited state over the output of `import` before S2b. Since P47 every line of a component
+/// carries its `account`: those lines were taken from the binary and reviewed by kind of change
+/// (only `account` differs from the prototype's), not computed by `gfw_import.py`.
 type Case = (
     &'static str,
     &'static [&'static str],
