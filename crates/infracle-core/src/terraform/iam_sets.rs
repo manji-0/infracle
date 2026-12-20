@@ -136,6 +136,13 @@ impl Accounts {
         identity
     }
 
+    /// Gives an account another label (the management account of an organization).
+    pub(super) fn relabel(&mut self, identity: &Identity, label: &str) {
+        if let Some(a) = self.list.iter_mut().find(|a| &a.identity == identity) {
+            a.label = label.to_string();
+        }
+    }
+
     /// Puts `child` under `parent`, unless it has a parent already or that makes a cycle.
     /// Returns whether it did.
     pub(super) fn set_parent(&mut self, child: &Identity, parent: Identity) -> bool {
@@ -186,6 +193,9 @@ pub(super) struct Outside {
     pub joins: Vec<(Identity, Identity)>,
     /// The guardrails, in the order found.
     pub guards: Vec<GuardDraft>,
+    /// Resources of a read type that the import still does not model (an Organizations policy
+    /// of a type other than an SCP or an RCP), listed as not modeled.
+    pub unmodeled: Vec<Address>,
 }
 
 /// The labels of the sets every attacker holds (docs/grant-scope.md, Outsiders).
@@ -256,7 +266,13 @@ pub(super) fn run(p: &mut Pass<'_>) {
         placed,
         joins,
         guards,
+        unmodeled,
     } = outside;
+    for address in &unmodeled {
+        if let Some(r) = ids.resources().iter().find(|r| &r.address == address) {
+            p.not_modeled(r);
+        }
+    }
     // Names: the accounts by name base, the sets of the state in their order, then the
     // identities in the order of their names.
     let mut names: BTreeMap<Identity, String> = BTreeMap::new();

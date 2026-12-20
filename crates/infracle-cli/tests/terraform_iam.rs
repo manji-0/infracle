@@ -925,6 +925,462 @@ fn guardrails(out: &str) -> BTreeMap<String, BTreeMap<String, String>> {
         .collect()
 }
 
+// ---- the guardrails of an AWS organization (docs/guardrail-import.md, Decisions 1 to 7) ------
+
+const MGMT: &str = "999999999999";
+const MEMBER: &str = "222222222222";
+const ORG: &str = "o-exampleorg";
+const ROOT: &str = "r-ex12";
+const OU_PROD: &str = "ou-ex12-prod0001";
+const OU_DEV: &str = "ou-ex12-dev00001";
+
+fn org_arn(kind: &str, id: &str) -> String {
+    format!("arn:aws:organizations::{MGMT}:{kind}/{ORG}/{id}")
+}
+
+/// The AWS pattern inside an organization: the management account 999999999999, OU `prod`
+/// holding 111111111111 and OU `dev` holding 222222222222, both under the root. With
+/// `delegated`, the delegation policy lets those accounts administer policies.
+fn in_organization(delegated: Option<&[&str]>) -> Value {
+    let mut state = state_at(AWS);
+    let account = |id: &str, name: &str| json!({"id": id, "name": name, "arn": org_arn("account", id), "status": "ACTIVE"});
+    let accounts = json!([
+        account(MGMT, "mgmt"),
+        account(ACCOUNT, "prod"),
+        account(MEMBER, "dev")
+    ]);
+    add_resource(
+        &mut state,
+        "aws_organizations_organization.org",
+        json!({"id": ORG, "arn": format!("arn:aws:organizations::{MGMT}:organization/{ORG}"),
+               "master_account_id": MGMT, "accounts": accounts,
+               "roots": [{"id": ROOT, "arn": org_arn("root", ROOT), "name": "Root"}]}),
+    );
+    for (name, id, child) in [("prod", OU_PROD, ACCOUNT), ("dev", OU_DEV, MEMBER)] {
+        add_resource(
+            &mut state,
+            &format!("aws_organizations_organizational_unit.{name}"),
+            json!({"id": id, "name": name, "parent_id": ROOT, "arn": org_arn("ou", id),
+                   "accounts": [account(child, name)]}),
+        );
+        add_resource(
+            &mut state,
+            &format!("aws_organizations_account.{name}"),
+            json!({"id": child, "name": name, "parent_id": id, "arn": org_arn("account", child)}),
+        );
+    }
+    if let Some(accounts) = delegated {
+        let principals: Vec<String> = accounts
+            .iter()
+            .map(|a| format!("arn:aws:iam::{a}:root"))
+            .collect();
+        let st = json!({"Effect": "Allow", "Principal": {"AWS": principals},
+                        "Action": ["organizations:AttachPolicy", "organizations:DetachPolicy",
+                                   "organizations:UpdatePolicy"], "Resource": "*"});
+        add_resource(
+            &mut state,
+            "aws_organizations_resource_policy.delegation",
+            json!({"id": "rp-1", "content": doc(json!([st]))}),
+        );
+    }
+    state
+}
+
+/// `aws_organizations_policy.<name>` of `type_` with `statements`, attached at `target` by
+/// `aws_organizations_policy_attachment.<name>`.
+fn org_policy(state: &mut Value, name: &str, type_: &str, statements: Value, target: &str) {
+    let id = format!("p-{name}");
+    let kind = if type_ == "SERVICE_CONTROL_POLICY" {
+        "service_control_policy"
+    } else {
+        "resource_control_policy"
+    };
+    add_resource(
+        state,
+        &format!("aws_organizations_policy.{name}"),
+        json!({"id": id, "name": name, "type": type_, "content": doc(statements),
+               "arn": org_arn(kind, &format!("p-{name}"))}),
+    );
+    add_resource(
+        state,
+        &format!("aws_organizations_policy_attachment.{name}"),
+        json!({"id": format!("{target}:{id}"), "policy_id": id, "target_id": target}),
+    );
+}
+
+fn scp(state: &mut Value, name: &str, statements: Value, target: &str) {
+    org_policy(state, name, "SERVICE_CONTROL_POLICY", statements, target);
+}
+
+fn accounts_of(out: &str) -> BTreeMap<String, BTreeMap<String, String>> {
+    out.lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("const ")?;
+            let (name, _) = rest.split_once(": Account = ")?;
+            Some((name.to_string(), fields(line)))
+        })
+        .collect()
+}
+
+/// `reports` holds PowerUserAccess: it deletes the database, and may assume `admin`, whose
+/// AdministratorAccess lifts the account's guardrails from an account that administers them.
+const DELETE_DB: &str = r#"cannot(IamRoleReports, "delete", DbInstanceOrders)"#;
+
+#[test]
+fn an_scp_binds_each_member_account_below_its_target_and_never_the_management_account() {
+    let mut state = in_organization(Some(&[MEMBER]));
+    scp(
+        &mut state,
+        "guard",
+        json!([deny("rds:DeleteDBInstance", "*")]),
+        ROOT,
+    );
+    let out = import_of(&state);
+    let accounts = accounts_of(&out);
+    assert_eq!(accounts["AwsRootRex12"]["label"], r#""r-ex12""#);
+    assert_eq!(accounts["AwsOuProd"]["partOf"], "AwsRootRex12");
+    assert_eq!(accounts["AwsAccount111111111111"]["partOf"], "AwsOuProd");
+    assert_eq!(
+        accounts["AwsAccount999999999999"]["label"],
+        r#""999999999999 (management)""#
+    );
+    let guards = guardrails(&out);
+    assert_eq!(
+        guards.keys().cloned().collect::<Vec<_>>(),
+        ["ScpGuard111111111111", "ScpGuard222222222222"],
+        "{out}"
+    );
+    let g = &guards["ScpGuard111111111111"];
+    assert_eq!(
+        g["label"],
+        r#""aws_organizations_policy.guard on 111111111111""#
+    );
+    assert_eq!(
+        statements(&g["deny"]),
+        set_text(&["delete(DbInstanceOrders)"])
+    );
+    assert_eq!(g["bounds"], "[AwsAccount111111111111]");
+    assert_eq!(
+        g["managedFrom"],
+        "[AwsAccount999999999999, AwsAccount222222222222]"
+    );
+    assert_eq!(
+        g["terraform"],
+        r#""aws_organizations_policy_attachment.guard""#
+    );
+    assert!(!g.contains_key("account"), "{out}");
+    assert_eq!(verdict(&out, DELETE_DB), "met");
+    // With no delegation policy, 111111111111 may administer policies: admin lifts the SCP.
+    let mut state = in_organization(None);
+    scp(
+        &mut state,
+        "guard",
+        json!([deny("rds:DeleteDBInstance", "*")]),
+        ROOT,
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        guardrails(&out)["ScpGuard111111111111"]["managedFrom"],
+        "[AwsAccount999999999999, AwsAccount111111111111, AwsAccount222222222222]"
+    );
+    assert!(has_note(&out, "the delegation policy"), "{out}");
+    assert_eq!(verdict(&out, DELETE_DB), "unmet");
+    // Attached at the other OU, it binds nothing of 111111111111.
+    let mut state = in_organization(None);
+    scp(
+        &mut state,
+        "guard",
+        json!([deny("rds:DeleteDBInstance", "*")]),
+        OU_DEV,
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        guardrails(&out).keys().cloned().collect::<Vec<_>>(),
+        ["ScpGuard222222222222"]
+    );
+    assert_eq!(verdict(&out, DELETE_DB), "unmet");
+    // With no organization in the state, no account is bound on a guess.
+    let mut state = state_at(AWS);
+    scp(
+        &mut state,
+        "guard",
+        json!([deny("rds:DeleteDBInstance", "*")]),
+        OU_PROD,
+    );
+    let out = import_of(&state);
+    assert!(guardrails(&out).is_empty(), "{out}");
+    assert!(
+        has_note(&out, "management account is not in the state"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_workload_state_that_reads_the_organization_binds_the_account_an_scp_names() {
+    // A member account's state reads the organization as a data source: the management
+    // account, and no list of accounts.
+    let mut state = state_at(AWS);
+    resources(&mut state).push(json!({
+        "address": "data.aws_organizations_organization.org", "mode": "data",
+        "type": "aws_organizations_organization", "name": "org",
+        "values": {"id": ORG, "master_account_id": MGMT, "accounts": [], "roots": []}
+    }));
+    scp(
+        &mut state,
+        "guard",
+        json!([deny("rds:DeleteDBInstance", "*")]),
+        ACCOUNT,
+    );
+    scp(
+        &mut state,
+        "other",
+        json!([deny("rds:DeleteDBInstance", "*")]),
+        OU_PROD,
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        guardrails(&out).keys().cloned().collect::<Vec<_>>(),
+        ["ScpGuard111111111111"],
+        "{out}"
+    );
+    assert!(has_note(&out, "does not place ou-ex12-prod0001"), "{out}");
+    // The organization lists no account, so any account the state names may be delegated.
+    assert_eq!(
+        guardrails(&out)["ScpGuard111111111111"]["managedFrom"],
+        "[AwsAccount999999999999, AwsAccount111111111111]"
+    );
+}
+
+#[test]
+fn an_scp_is_lifted_from_its_managing_accounts_and_by_leaving_the_organization() {
+    let lift = json!([allow(
+        ["organizations:DetachPolicy", "organizations:UpdatePolicy"],
+        "*"
+    )]);
+    let mut state = in_organization(None);
+    scp(
+        &mut state,
+        "guard",
+        json!([deny("rds:DeleteDBInstance", "*")]),
+        ACCOUNT,
+    );
+    role_policy(&mut state, "batch", lift.clone());
+    let out = import_of(&state);
+    assert!(
+        set_of(&out, "IamRoleBatch")
+            .allow
+            .contains("revoke(ScpGuard111111111111)"),
+        "{out}"
+    );
+    assert!(!has_note(&out, "the actions of organizations"), "{out}");
+    // The delegation policy names only 222222222222: 111111111111 administers no policy.
+    let mut state = in_organization(Some(&[MEMBER]));
+    scp(
+        &mut state,
+        "guard",
+        json!([deny("rds:DeleteDBInstance", "*")]),
+        ACCOUNT,
+    );
+    role_policy(&mut state, "batch", lift);
+    let out = import_of(&state);
+    assert!(
+        !set_of(&out, "IamRoleBatch")
+            .allow
+            .contains("revoke(ScpGuard111111111111)"),
+        "{out}"
+    );
+    assert_eq!(
+        guardrails(&out)["ScpGuard111111111111"]["managedFrom"],
+        "[AwsAccount999999999999, AwsAccount222222222222]"
+    );
+    // Leaving lifts every SCP of the account, with a note on its preconditions.
+    let leave = json!([allow("organizations:LeaveOrganization", "*")]);
+    let denies = json!([
+        deny("rds:DeleteDBInstance", "*"),
+        deny("organizations:LeaveOrganization", "*")
+    ]);
+    let mut state = in_organization(Some(&[MEMBER]));
+    scp(
+        &mut state,
+        "guard",
+        json!([deny("rds:DeleteDBInstance", "*")]),
+        ACCOUNT,
+    );
+    role_policy(&mut state, "batch", leave.clone());
+    let out = import_of(&state);
+    assert!(
+        set_of(&out, "IamRoleBatch")
+            .allow
+            .contains("revoke(ScpGuard111111111111)"),
+        "{out}"
+    );
+    assert!(
+        has_note(&out, "LeaveOrganization is read as possible"),
+        "{out}"
+    );
+    // An SCP that denies leaving denies its revoke only when leaving is the one way left
+    // (Decisions 5, 16): with no delegation policy, 111111111111 may also detach it.
+    let mut state = in_organization(None);
+    scp(&mut state, "guard", denies.clone(), ACCOUNT);
+    role_policy(&mut state, "batch", leave.clone());
+    let out = import_of(&state);
+    assert!(
+        !statements(&guardrails(&out)["ScpGuard111111111111"]["deny"])
+            .contains("revoke(ScpGuard111111111111)"),
+        "{out}"
+    );
+    assert!(has_note(&out, "organizations:DetachPolicy"), "{out}");
+    let mut state = in_organization(Some(&[MEMBER]));
+    scp(&mut state, "guard", denies, ACCOUNT);
+    role_policy(&mut state, "batch", leave);
+    let out = import_of(&state);
+    assert!(
+        statements(&guardrails(&out)["ScpGuard111111111111"]["deny"])
+            .contains("revoke(ScpGuard111111111111)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_principal_condition_on_an_scp_selects_the_sets_it_binds_and_another_drops_it() {
+    let batch = "arn:aws:iam::111111111111:role/batch";
+    let mut state = in_organization(Some(&[MEMBER]));
+    scp(
+        &mut state,
+        "guard",
+        json!([with(
+            deny("rds:DeleteDBInstance", "*"),
+            "Condition",
+            json!({"ArnNotLike": {"aws:PrincipalArn": batch}})
+        )]),
+        ACCOUNT,
+    );
+    let out = import_of(&state);
+    let bounds = names(&guardrails(&out)["ScpGuard111111111111"]["bounds"]);
+    assert!(bounds.contains("IamRoleApp"), "{out}");
+    assert!(!bounds.contains("IamRoleBatch"), "{out}");
+    // A created role's ARN could be batch's: it is left out, toward reachable.
+    assert!(!bounds.contains("IamRoleCreated111111111111"), "{out}");
+    // reports reaches batch (through app, deployer and admin), which the Deny excepts.
+    assert_eq!(verdict(&out, DELETE_DB), "unmet");
+    // A region condition is not read: the Deny is dropped.
+    let mut state = in_organization(None);
+    scp(
+        &mut state,
+        "guard",
+        json!([with(
+            deny("rds:DeleteDBInstance", "*"),
+            "Condition",
+            json!({"StringNotEquals": {"aws:RequestedRegion": "us-east-1"}})
+        )]),
+        ACCOUNT,
+    );
+    let out = import_of(&state);
+    assert!(
+        !guardrails(&out)["ScpGuard111111111111"].contains_key("deny"),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_scp_ceiling_is_written_only_for_a_level_whose_scps_the_state_lists_whole() {
+    let listed = |state: &mut Value, name: &str, target: &str, ids: Value| {
+        resources(state).push(json!({
+            "address": format!("data.aws_organizations_policies_for_target.{name}"),
+            "mode": "data", "type": "aws_organizations_policies_for_target", "name": name,
+            "values": {"id": target, "target_id": target, "filter": "SERVICE_CONTROL_POLICY",
+                       "ids": ids}
+        }));
+    };
+    let mut state = in_organization(Some(&[MEMBER]));
+    scp(&mut state, "ec2only", json!([allow("ec2:*", "*")]), ACCOUNT);
+    let out = import_of(&state);
+    assert!(guardrails(&out).is_empty(), "{out}");
+    assert!(has_note(&out, "does not list every SCP attached"), "{out}");
+    listed(&mut state, "root", ROOT, json!(["p-FullAWSAccess"]));
+    listed(&mut state, "prod", OU_PROD, json!(["p-FullAWSAccess"]));
+    listed(&mut state, "acct", ACCOUNT, json!(["p-ec2only"]));
+    let out = import_of(&state);
+    let g = &guardrails(&out)["ScpCeiling111111111111"];
+    assert_eq!(
+        g["label"],
+        r#""the SCPs of 111111111111 attached at 111111111111""#
+    );
+    assert!(
+        statements(&g["allow"]).contains("delete(InstanceApp)"),
+        "{out}"
+    );
+    assert!(
+        !statements(&g["allow"]).contains("delete(DbInstanceOrders)"),
+        "{out}"
+    );
+    assert_eq!(
+        g["terraform"],
+        r#""data.aws_organizations_policies_for_target.acct""#
+    );
+    assert_eq!(verdict(&out, DELETE_DB), "met");
+    // Two SCPs of one level join.
+    scp(&mut state, "rdsonly", json!([allow("rds:*", "*")]), ACCOUNT);
+    let at = resources(&mut state)
+        .iter()
+        .position(|r| r["address"] == "data.aws_organizations_policies_for_target.acct")
+        .unwrap();
+    resources(&mut state)[at]["values"]["ids"] = json!(["p-ec2only", "p-rdsonly"]);
+    let out = import_of(&state);
+    assert!(
+        statements(&guardrails(&out)["ScpCeiling111111111111"]["allow"])
+            .contains("delete(DbInstanceOrders)"),
+        "{out}"
+    );
+    assert_eq!(verdict(&out, DELETE_DB), "unmet");
+}
+
+#[test]
+fn an_rcp_binds_the_anonymous_caller_and_gives_its_grant_to_the_sets_it_leaves_out() {
+    let mut state = in_organization(None);
+    values(&mut state, "aws_sqs_queue.jobs")["policy"] =
+        json!(doc(json!([queue_allows(json!("*"), "sqs:SendMessage")])));
+    org_policy(
+        &mut state,
+        "perimeter",
+        "RESOURCE_CONTROL_POLICY",
+        json!([{"Effect": "Deny", "Principal": "*", "Action": ["sqs:*", "rds:*"],
+                "Resource": "*",
+                "Condition": {"StringNotEqualsIfExists": {"aws:PrincipalOrgID": ORG}}}]),
+        ACCOUNT,
+    );
+    let out = import_of(&state);
+    let g = &guardrails(&out)["RcpPerimeter111111111111"];
+    // The anonymous caller, and the partner account outside the organization.
+    assert_eq!(g["bounds"], "[IdentityAccount444455556666, IdentityAnyone]");
+    assert_eq!(g["over"], "[AwsAccount111111111111]");
+    assert!(
+        statements(&g["deny"]).contains("write(SqsQueueJobs)"),
+        "{out}"
+    );
+    // RCPs do not apply to RDS.
+    assert!(
+        !statements(&g["deny"]).contains("delete(DbInstanceOrders)"),
+        "{out}"
+    );
+    assert!(has_note(&out, "RCPs do not apply to rds:*"), "{out}");
+    // batch, in the organization, sends through the queue's "*" grant as itself (Decision 7).
+    assert!(
+        set_of(&out, "IamRoleBatch")
+            .allow
+            .contains("write(SqsQueueJobs)"),
+        "{out}"
+    );
+    assert_eq!(
+        verdict(&out, r#"cannot(IdentityAnyone, "write", SqsQueueJobs)"#),
+        "met"
+    );
+    assert_eq!(
+        verdict(&out, r#"cannot(IamRoleBatch, "write", SqsQueueJobs)"#),
+        "unmet"
+    );
+}
+
 const BOUNDARY: &str = "arn:aws:iam::111111111111:policy/boundary";
 
 /// The state with `aws_iam_policy.boundary` holding `statements`, the boundary of `set`.

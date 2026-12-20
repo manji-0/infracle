@@ -28,6 +28,15 @@ pub fn read(text: &str) -> Result<State, String> {
     Ok(state)
 }
 
+/// The data sources the import reads: the organization's structure, which a workload state
+/// often reads rather than manages, and the SCPs attached at a target, which prove a level's
+/// ceiling whole (docs/guardrail-import.md, What the import writes, Decision 2).
+const READ_DATA: &[&str] = &[
+    "aws_organizations_organization",
+    "aws_organizations_organizational_unit",
+    "aws_organizations_policies_for_target",
+];
+
 fn module(module: &Value, state: &mut State) -> Result<(), String> {
     for resource in module
         .get("resources")
@@ -35,8 +44,14 @@ fn module(module: &Value, state: &mut State) -> Result<(), String> {
         .into_iter()
         .flatten()
     {
-        // A data source is read, not managed: nothing to model.
-        if resource.get("mode").and_then(Value::as_str) == Some("data") {
+        // A data source is read, not managed: nothing to model, except the ones the import
+        // reads as proof of what the provider holds (READ_DATA).
+        if resource.get("mode").and_then(Value::as_str) == Some("data")
+            && !resource
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|t| READ_DATA.contains(&t))
+        {
             continue;
         }
         state.resources.push(parse(resource)?);
@@ -145,13 +160,22 @@ mod tests {
              "index":"x","values":{"id":"s-1","count":3,"gone":null,"on":true,
                "list":["p","q",1],"route":[{"cidr_block":"0.0.0.0/0"}]}},
             {"address":"data.aws_region.current","mode":"data","type":"aws_region",
-             "name":"current","values":{}}],
+             "name":"current","values":{}},
+            {"address":"data.aws_organizations_policies_for_target.t","mode":"data",
+             "type":"aws_organizations_policies_for_target","name":"t","values":{"ids":["p-1"]}}],
           "child_modules":[{"address":"module.m","resources":[
             {"address":"module.m.aws_vpc.v[0]","mode":"managed","type":"aws_vpc","name":"v",
              "index":0,"values":{}}]}]}}}"#;
         let state = read(text).unwrap();
         let addresses: Vec<_> = state.resources.iter().map(|r| r.address.as_str()).collect();
-        assert_eq!(addresses, ["aws_subnet.a[\"x\"]", "module.m.aws_vpc.v[0]"]);
+        assert_eq!(
+            addresses,
+            [
+                "aws_subnet.a[\"x\"]",
+                "data.aws_organizations_policies_for_target.t",
+                "module.m.aws_vpc.v[0]"
+            ]
+        );
         let subnet = &state.resources[0];
         assert_eq!(subnet.index, Some(Index::Key("x".into())));
         assert_eq!(subnet.id(), Some("s-1"));
@@ -161,7 +185,7 @@ mod tests {
         assert_eq!(subnet.attrs.int("gone"), None, "a null is not kept");
         assert_eq!(subnet.attrs.texts("list"), ["p", "q"]);
         assert_eq!(subnet.attrs.blocks("route").len(), 1);
-        assert_eq!(state.resources[1].index, Some(Index::Count(0)));
+        assert_eq!(state.resources[2].index, Some(Index::Count(0)));
     }
 
     #[test]

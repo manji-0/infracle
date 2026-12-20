@@ -15,6 +15,8 @@ use super::skeleton::{Condition, Deed, Grantee, Identity};
 use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+mod org;
+
 /// The actions of the action table that a Lambda function's resource-based policy may allow
 /// ("Supported API actions", Lambda, Working with resource-based policies): another account may
 /// take them where the function's policy names it. The other rows on a function
@@ -80,8 +82,6 @@ fn dbuser_template(r: &Resource, arn: &str) -> Option<(String, bool)> {
 #[derive(Clone, Copy, Debug)]
 enum Who<'a> {
     Set(&'a Address),
-    // Read for by the organization's guardrails, in the next stage.
-    #[allow(dead_code)]
     Account(&'a str),
 }
 
@@ -316,6 +316,10 @@ pub(super) struct Reading<'p, 'a> {
     /// What a same-account resource policy gives a user by its ARN, by user: it passes the
     /// user's boundary (Decision 9).
     past_boundary: HashMap<&'a Address, Vec<Item>>,
+    /// The AWS organization the state shows, and the guardrails of its SCPs and RCPs
+    /// (docs/guardrail-import.md, Decisions 1 to 7).
+    org: Option<org::Organization<'a>>,
+    org_guards: Vec<org::OrgGuard<'a>>,
 }
 
 /// One `Allow` of a channel's resource policy that lets a principal of another account take an
@@ -399,6 +403,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             unknown_policy: HashSet::new(),
             bounds: Vec::new(),
             past_boundary: HashMap::new(),
+            org: None,
+            org_guards: Vec::new(),
             channel_accounts: ids
                 .of_types(&["aws_sqs_queue", "aws_sns_topic"])
                 .iter()
@@ -484,6 +490,7 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The sets of the roles and the users, in state order, then the sets they may create.
     pub(super) fn sets(&mut self) -> Vec<Draft> {
+        self.read_organization();
         let principals = self.principals.clone();
         for r in principals.iter().filter(|r| r.tf_type == "aws_iam_role") {
             let trust = self.read_trust(r);
@@ -657,7 +664,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             self.outside.joins.push((external.clone(), set));
             self.outside.placed.push((external, account));
         }
-        for c in std::mem::take(&mut self.created) {
+        let created = std::mem::take(&mut self.created);
+        for c in &created {
             let account = self.account(&c.account);
             let creators: Vec<Identity> = c
                 .creators
@@ -689,6 +697,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             d.created_by = creators;
             drafts.push(d);
         }
+        self.created = created;
+        self.write_org_guards(&mut drafts);
         self.place_components();
         drafts
     }
@@ -1657,7 +1667,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         if only.is_none() {
             if allow && !patterns.contains(&Deed::Revoke) {
-                let revoked = self.revoked(&Statements(vec![st]), owner, who, true);
+                let mut revoked = self.revoked(&Statements(vec![st]), owner, who, true);
+                revoked.extend(self.org_revoked(&Statements(vec![st]), owner, who, true));
                 items.extend(revoked.into_iter().map(|(deed, target)| Item {
                     deed,
                     target,
@@ -1722,6 +1733,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             );
             let mut targets = self.denied(&by, owner, who);
             targets.extend(self.revoked(&by, owner, who, false));
+            targets.extend(self.org_revoked(&by, owner, who, false));
             targets.extend(self.denied_created(&by, who));
             for (deed, target) in targets {
                 // Under no condition already: the conditioned copy adds nothing.
@@ -2100,6 +2112,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 || service.contains(['*', '?'])
                 || iam_actions::has_rows(service)
                 || iam_actions::NOTHING.iter().any(|n| iam::glob(n, a, false))
+                // Read as the ways to lift the organization's guardrails (Decision 5).
+                || (service.eq_ignore_ascii_case("organizations") && !self.org_guards.is_empty())
             {
                 continue;
             }

@@ -221,6 +221,16 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_iam_group_policy_attachment"),
     folded("aws_iam_user_group_membership"),
     folded("aws_iam_group_membership"),
+    // ---- P53: the guardrails of an AWS organization (docs/guardrail-import.md) ----
+    // The organization's structure is written as `Account`s; its SCPs and RCPs as guardrails.
+    // A policy of another type is listed as not modeled by the reading (iam_aws/org.rs).
+    folded("aws_organizations_organization"),
+    folded("aws_organizations_organizational_unit"),
+    folded("aws_organizations_account"),
+    folded("aws_organizations_policy"),
+    folded("aws_organizations_policy_attachment"),
+    folded("aws_organizations_resource_policy"),
+    folded("aws_organizations_policies_for_target"),
     // ---- P46: read where they were left silent (docs/iam-import.md, P46) ----
     // One policy attached to lists of roles, users and groups; read as one attachment each.
     folded("aws_iam_policy_attachment"),
