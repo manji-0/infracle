@@ -6,7 +6,7 @@
 <!-- constrained-by ./compromise.md#reading-aws-permissions -->
 <!-- constrained-by ./compromise.md#reading-gcp-permissions -->
 
-Status: design. Nothing here is implemented. The Decisions below are recommendations, and the user has not taken them. The checks in [`prototype/permissions/p47/`](../prototype/permissions/p47/README.md) were written before any implementation, and they fail on today's binary.
+Status: design, Decisions taken (2026-12-20). Nothing here is implemented yet. The checks in [`prototype/permissions/p47/`](../prototype/permissions/p47/README.md) were written before any implementation, and they fail on today's binary.
 
 **Why this is a separate memo.** [permissions.md](./permissions.md) and [iam-import.md](./iam-import.md) describe what the binary does today, and that stays true until P47 is implemented. When it is implemented, the sections that change are rewritten in place: [Escalation](./permissions.md#escalation), [Evaluation of one request](./permissions.md#evaluation-of-one-request), the encoding, the [action table](./iam-import.md#the-action-table) and [Conditions](./iam-import.md#conditions). The doc drift the audit lists is fixed in that same change (`permissions.md:9` and `:165`, and `iam-import.md:10`). This memo then gains a `supersedes` line in those sections and becomes the record of the Decisions.
 
@@ -343,6 +343,8 @@ All of them are monotone: nothing the attacker does turns one off. Each round tu
 - **`UnmatchedPattern`:** also for a pattern in `bounds`.
 
 ## Decisions
+
+**Taken (2026-12-20):** the user took every recommended option, (a) for Decisions 1 and 3–11 and 13–15, (c) for Decision 2 and (b) for Decision 12. This changes P44 Decision 4 (a grant no longer lifts denies; `revoke` does), P44 Decision 2, the both-sides rule of P44's escalation, and P45 D-trust, D-not and D-pass on GCP.
 
 Each Decision gives its options, what each costs, and a recommendation. Every recommendation follows the user's rule: the option that is semantically right, never the one that is quick. Decisions 1, 3, 6, 7 and 11 change earlier Decisions, and each one says which. Decision 12 refines Decision 3. Decision 13 changes the audit's reading of one case. Decision 14 changes P44's meaning of `hold` with a pattern, and Decision 15 changes S3c's reading of members.
 
