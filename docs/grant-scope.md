@@ -15,7 +15,7 @@ Status: design. Nothing here is implemented. The Decisions below are recommendat
 The audit ([Decisions taken](./audit-permissions-2026-12.md#decisions-taken-2026-12-20)) found three faults in how P44 and P45 read permissions. Each has a quick fix and a semantically right one, and the user chose the right one.
 
 1. **`grant` means "everything, with the denies lifted"** (P44 [Decision 4](./permissions.md#decision-4-which-escalations), as the user took it). AWS does not work that way. An added `Allow` never beats an explicit `Deny` in another policy. A policy can be removed only by an action that removes policies, and some denies cannot be removed from inside the account at all. Because the current reading treats every permissions-management action as `grant`, three things go wrong:
-   - **Too pessimistic:** cases `aws-91` (`PutRolePolicy` against a deny in an attached policy), `aws-92` (`PutRolePermissionsBoundary`) and `aws-93` (`DeleteRolePolicy`) are false alarms.
+   - **Too pessimistic:** cases `aws-92` (`PutRolePermissionsBoundary`) and `aws-93` (`DeleteRolePolicy`) are false alarms. The audit also lists `aws-91` (`PutRolePolicy` against a deny in an attached policy). This memo reads that case as a real escalation, not a false alarm ([below](#adds-and-removes)).
    - **No guardrail possible:** a guardrail cannot be written at all (X1). A set with `any("*")` grants itself and so lifts its own denies (`core/c1.infra`).
 2. **No scope.** A pattern matches declaration names across accounts, projects and clouds:
    - In `p45-checks/aws.expected`, eight roles hold the partner account's identity (P3).
@@ -146,11 +146,23 @@ Each request picks its own position, as in P44. It also picks which of the revok
 
 Case by case:
 
-- **`aws-91`** (put a policy on itself, the deny in an attached policy): `grant(Atk)` adds an allow, and the attached `Policy` still denies, so the verdict is `met`.
+- **`aws-91`** (put a policy on itself, the deny in an attached policy): `grant(Atk)` adds `any("*")` in `Atk`'s account. That includes `revoke` of the attached `Policy` (`iam:DetachRolePolicy`), which the attached document does not deny. In the next round the deny is gone, so the verdict is `unmet`.
+  - **This disagrees with the audit**, which reads the case as `met` ("an added inline Allow never beats the Deny of an attached policy"). The added Allow does not beat the Deny directly. It allows the detach, and the detach removes the Deny. The quoted evaluation rule still holds; the audit missed the second step.
+  - Today's binary also answers `unmet`, for another reason (P44 Decision 4), so the case is a control, not a flip.
+  - It would be `met` only if the attached document also denied `iam:DetachRolePolicy`, `CreatePolicyVersion` and `SetDefaultPolicyVersion` on itself.
 - **`aws-92`** (put a boundary on a role with none): nothing, `met`.
 - **`aws-93`** (delete its own policy): `revoke` of a document that holds no allow, `met`.
+- **`aws-93c`** (one inline document allows the delete and denies it, then `DeleteRolePolicy`): the revoke removes the allow with the deny, `met`.
+- **`aws-93d`** (the deny in one attached policy, the allow in another, and only `DeleteRolePolicy`): the inline revoke cannot reach the attached deny, `met`.
 - **`aws-61`** (`*` and its own deny): `any("*")` revokes the deny's document, and the set's own allow (`*`) stays. The verdict stays `unmet`.
 - **`batch` in `p45-checks`** (puts a policy on itself and denies the delete in the same inline policy): `PutRolePolicy` revokes that inline document, and `grant(Batch)` supplies the allow, so the verdict stays `unmet`.
+
+**A grant includes revokes.** The granted document is `any("*")` in the target's scope, and `any` includes `revoke` of the declarations in that scope: the set's own deny layer and the `Policy` declarations of its account. AWS works the same way: an attached `AdministratorAccess` allows `iam:DeleteRolePolicy` and `iam:DetachRolePolicy`. So where everything is in one scope and the denies cover only data deeds, Decision 1 changes no answer: the grantee revokes its own deny one round later. The P47 oracle confirms this. On 500 random models in P44's syntax, Decision 1 changes 0 answers, and the `grant-lifts-deny` mutant changes 2 of 500 models in the new syntax. Decision 1 matters where adding cannot reach the deny:
+
+- actions that only remove (`aws-92`, `93`, `93c`, `93d`);
+- a guardrail, which no pattern matches (X1);
+- a deny that also covers `revoke` (`Locked` in `core.infra`, and an imported deny of `iam:*` as in `aws-90`);
+- a deny outside the granted scope.
 
 **GCP permissions:** GCP has no deny inside an allow policy. Its denies are deny policies, which are guardrails (see below).
 
@@ -329,8 +341,8 @@ This changes P44 Decision 4 as the user took it ("a grant lifts the granted set'
 
 | Option | Effect | Cost |
 |---|---|---|
-| **(a) `grant` adds only, and a new deed `revoke` lifts one layer** | AWS's rule: an added allow never beats an explicit deny. `aws-91`, `92` and `93` stop being false alarms. An administrator with `any("*")` still revokes its own documents | One deed more. The samples' `Ops2` verdict flips. Hand-written models that relied on `grant` to lift a deny must add `revoke` |
-| (b) Keep P44 Decision 4 and add only the guardrail | `aws-91`, `92` and `93` stay false alarms. Every permissions-management action keeps meaning "everything" | none beyond the guardrail |
+| **(a) `grant` adds only, and a new deed `revoke` lifts one layer** | AWS's rule: an added allow never beats an explicit deny. `aws-92`, `93`, `93c` and `93d` stop being false alarms. A granted `any("*")` includes `revoke`, so a grantee still lifts its own deny unless that deny covers `revoke` ([Adds and removes](#adds-and-removes)) | One deed more. A hand-written deny of `grant("*")` no longer denies removal. `samples/permissions/guardrails.infra` must add `revoke("*")` to `Batch`'s deny to keep the meaning it was written with, and then its `Ops2` verdict flips |
+| (b) Keep P44 Decision 4 and add only the guardrail | `aws-92` and `93` stay false alarms. Every permissions-management action keeps meaning "everything" | none beyond the guardrail |
 | (c) Keep `grant` as it is, and add a pure-add deed (`attach`) | Old models keep their answers. The import writes `attach` for adds, and `grant` becomes "add and lift everything" | Two deeds that overlap, and `grant` keeps a meaning no provider action has |
 
 **Recommended: (a).** The cost is the `revoke` deed, the per-layer bits in the encoding, and the changed verdicts listed in [Pinned outputs](#pinned-outputs).
@@ -339,11 +351,13 @@ This changes P44 Decision 4 as the user took it ("a grant lifts the granted set'
 
 Whether "deleting a policy" lifts a deny depends on which document holds the deny.
 
-| Option | `aws-91` (`PutRolePolicy`, deny in an attached policy) | `aws-93c` (allow and deny in one inline document, then `DeleteRolePolicy`) | Cost |
+| Option | `aws-93d` (deny in an attached policy, allow in another, then `DeleteRolePolicy`) | `aws-93c` (allow and deny in one inline document, then `DeleteRolePolicy`) | Cost |
 |---|---|---|---|
-| (a) One deny list per set, and `revoke(S)` lifts all of it | `unmet` (false alarm): `PutRolePolicy` must lift inline denies, and so lifts this one too | `unmet` (false alarm) | none beyond Decision 1 |
-| (b) Denies in per-attachment guardrail-like layers; lifting keeps the document's allows | `met` | `unmet` (false alarm): the deleted document's `rds:*` is kept | A layer declaration per deny-holding document |
+| (a) One deny list per set, and `revoke(S)` lifts all of it | `unmet` (false alarm): deleting the inline policy must lift inline denies, and so lifts the attached one too | `unmet` (false alarm) | none beyond Decision 1 |
+| (b) Denies in per-attachment guardrail-like layers; lifting keeps the document's allows | `met` | `unmet` (false alarm): the deleted document's allow is kept | A layer declaration per deny-holding document |
 | **(c) Per-attachment `Policy` declarations that hold the document's allows and denies; lifting removes the whole document** | `met` | `met` | As (b), and the allows of a deny-holding document move into its `Policy`. The `perm` rule gets the "some document allows and does not deny" part |
+
+`aws-91` does not separate the options: under all three, the added inline policy allows the detach, and the verdict is `unmet`.
 
 **Recommended: (c).** It is the only option that reads both cases as AWS does.
 
@@ -459,11 +473,12 @@ This changes the P45 [Conditions](./iam-import.md#conditions) line "read as not 
 |---|---|---|---|
 | O1 | `resourcemanager.projects.setIamPolicy` → `grant(<project Account>)` on the member's set, for a person as for a service account | `gcp-08` (both checks) | `gcp-07`, `gcp-09` (`unmet`) |
 | O2 | `google_folder_iam_*` and `google_organization_iam_*` read. A grant on a folder or organization is a grant on that `Account`, and inheritance comes from `partOf`, which `google_project.folder_id` and `org_id` and `google_folder.parent` give. Only when the state holds no `google_project` for a project does the import add the folder or organization as that project's parent, with a note | `gcp-13`, `14` (fallback), `gcp-13b`, `14b` (project under that folder or organization) | `gcp-13c`, `14c` (project under another folder or organization: `met`) |
-| O8 | [Outsiders](#outsiders-and-anonymous-callers): anonymous sets, identities in their own accounts, the join with S3b and S3c | `aws-80`, `80b`, `81`, `81b`; `gcp-24b` (an `allUsers` topic written by any service account) | `aws-82` (`unmet`), `aws-83` (`met`) |
+| O8 | [Outsiders](#outsiders-and-anonymous-callers): anonymous sets, identities in their own accounts, the join with S3b and S3c | `aws-80`, `80b`, `81`; `gcp-24b` (an `allUsers` topic written by any service account); the agreement check on `aws-80`, `81`, `gcp-24`, `24b` | `aws-82`, `gcp-24` (`unmet`); `aws-83`, `aws-81b` (our role is not the other account: `met`); the agreement check on `aws-82` |
 | O10 | [Created principals](#created-principals) | `aws-6b`, `6c`, `6e` | `aws-60` (`met`) |
-| P2 | [Adds and removes](#adds-and-removes) | `aws-91`, `92`, `93`, `93c` | `aws-61`, `93b`, `01`, `03`, `04` (`unmet`); `aws-90` (`met`) |
+| P2 | [Adds and removes](#adds-and-removes) | `aws-92`, `93`, `93c`, `93d` | `aws-61`, `91` (the audit's reading corrected), `93b`, `01`, `03`, `04` (`unmet`); `aws-90` (`met`) |
 | P3 | [Scope](#scope) | `aws-5a`; `aws-p3` (admin no longer holds the partner identity) | `aws-5b` (the other account's trust names ours: `unmet`) |
-| P4, Decision 3 | [Preconditions](#preconditions-of-a-takeover-p4) | `gcp-20`, `21`, `22`, `31`; `aws-20` | `gcp-02`, `03`, `04`, `05`, `19` (`unmet`); `aws-14`, `aws-20b` (`unmet`) |
+| Decision 6 | [Scope](#scope): a same-account trust that names the caller is enough | `aws-54` (`Principal: "*"` in the same account) | `aws-50` (`unmet`), `aws-57` (`met`) |
+| P4, Decisions 9 to 11 | [Preconditions](#preconditions-of-a-takeover-p4) | `gcp-20`, `21`, `22`, `31`; `aws-20` | `gcp-02`, `03`, `04`, `05`, `19` (`unmet`); `aws-14`, `aws-20b` (`unmet`) |
 | X1 | [Guardrails](#guardrails) | `core` probes (hand-written) | `core` probes without a guardrail |
 
 The cases of P46 (`aws-27`, `40`, `70` and `94`, `gcp-23`) are not asserted here, so the checks stay valid when P46 lands.
@@ -476,8 +491,8 @@ The expected answers below were derived by hand from this memo. Where an oracle 
 
 | Class | Files | Change |
 |---|---|---|
-| Hand-written `grant` | `samples/permissions/guardrails.infra` | `cannot(Ops2, "delete", DbOrders)`: `unmet` → `met`. `grant(Batch)` no longer lifts `Batch`'s deny. Its `// expect:` line changes. The language test `a_grant_helps_only_a_set_the_attacker_holds_and_lifts_its_denies` (`crates/infracle-cli/tests/permissions.rs`) is rewritten around `revoke` |
-| Hand-written, no `grant` | `samples/permissions/escalation.infra`, `prototype/permissions/audit/core/c1.infra` | `escalation.infra`: no change (the P47 oracle computes it). `c1.infra`: `cannot(Dev, "delete", Db)`: `unmet` → `met` (`grant(Dev)` no longer lifts `Dev`'s deny); `Admin` stays `unmet` (`any("*")` revokes its own deny) |
+| Hand-written `grant` | `samples/permissions/guardrails.infra` | As written, no verdict changes (the P47 oracle computes it). `grant(Batch)` gives `Batch` `any("*")`, which revokes `Batch`'s own deny, because that deny lists `grant("*")` but not `revoke("*")`. The sample's deny was written to forbid permissions management, so the implementation adds `revoke("*")` to it. Then `cannot(Ops2, "delete", DbOrders)` goes `unmet` → `met` (oracle) and the `// expect:` line changes. The language test `a_grant_helps_only_a_set_the_attacker_holds_and_lifts_its_denies` (`crates/infracle-cli/tests/permissions.rs`) is rewritten around `revoke` |
+| Hand-written, no guardrail | `samples/permissions/escalation.infra`, `prototype/permissions/audit/core/c1.infra` | No change (the P47 oracle computes both). In `c1.infra`, `Dev`'s self-grant revokes its own deny, and `Admin`'s `any("*")` does the same, so both stay `unmet`. The audit's "real = met" for `c1` assumes an SCP. Written as a `Guardrail` ([Guardrails](#guardrails)), both become `met` |
 | `gcp.expected` (`p45-checks`) | three verdicts, three `holds:` lines | `cannot(ServiceAccountWorker, "hold", ServiceAccountApp)`, `cannot(ServiceAccountWorker, "delete", SqlDatabaseInstanceOrders)` and `cannot(ServiceAccountDeployer, "hold", ServiceAccountApp)` go `unmet` → `met`. `ServiceAccountApp` holds `Admin, App, Deployer`; `Deployer` holds `Admin, Deployer`; `Worker` holds `Worker`. `gcp.expected.infra` loses `write(CloudRunV2ServiceWorker)` and `write(InstanceApp)` |
 | `aws.expected` (`p45-checks`) | eight `holds:` lines | Each loses `IdentityAccount444455556666`. No verdict changes. `aws.expected.infra`: `IamRoleApp`'s and `IamRoleBatch`'s denies move into `Policy` declarations (Decision 2); `IamRoleBatch` gains `revoke` of its inline `Policy`; `IamRoleWorker` loses `assume(IamRoleDeployer)` (Decision 6); every set gains `account: AwsAccount111111111111` |
 | States with IAM and a public or partner channel | `qsecure`, `qalone`, `pgq`, `palone`, `pgsecure`, `samples/terraform-queue-secure`, `samples/terraform-pubsub-secure` | Anonymous sets (`IdentityAnyone` with `write` on the open queue; `IdentityAllUsers`), `IdentityAccount<ID>` for the partner queue's account, and `runsAs` and `account` on `Account<ID>` and `Principal<Name>`. `compromise` blocks gain the anonymous set in every `holds:` line, plus the writes it permits. Where these models have `resistsCompromise`, the verdicts do not change: P44 Decision 5 still keeps permissions out of them |
@@ -492,14 +507,15 @@ Written before the implementation, in [`prototype/permissions/p47/`](../prototyp
 
 - **`oracle.py`:** an oracle forked from P44's and written from this memo alone. It generates random models in the new language (accounts with `partOf`, `Policy`, `Guardrail`, `revoke`, `grant` on accounts, `anyone` and created sets, account `trusts`) and computes every set block and verdict by an explicit fixpoint.
   - **`P47_NO_RULE=1`:** generates only P44's syntax and computes P44's rules. It must give `diffs 0` against today's binary, which checks that the fork still reads P44 as the binary does.
-  - **Default:** on models in P44's syntax, the P47 rules must differ from today's binary on some models (Decisions 1 and 6). On models that use the new syntax, today's binary rejects every one.
-  - **Mutants:** guardrail ignored; `revoke` read as `grant`; scope ignored; a created set bound by its creator's deny; `grant` lifting denies (P44 Decision 4); a lifted `Policy` keeping its allows (Decision 2 (b)); the anonymous set not held; trust needing both sides (Decision 6 (b)).
+  - **Default:** on models in P44's syntax, the P47 rules must differ from today's binary on some models (Decision 6; Decision 1 alone changes none, see [Adds and removes](#adds-and-removes)). On models that use the new syntax, today's binary rejects every one.
+  - **Mutants:** guardrail ignored; `revoke` read as `grant`; scope ignored; a created set bound by its creator's deny; `grant` lifting denies (P44 Decision 4); a lifted `Policy` keeping its allows (Decision 2 (b)); the anonymous set not held; trust needing both sides (Decision 6 (b)). The `grant-lifts-deny` mutant decides few models because a grant includes revokes ([Adds and removes](#adds-and-removes)). The cases that separate it are pinned by hand in `core.infra` and `checks.py`.
+- **`load.py`:** reads a hand-written or generated model and computes its `holds:` lines and verdicts under P47's rules, or P44's with `--p44`. The rows of [Pinned outputs](#pinned-outputs) marked "the P47 oracle computes it" come from it.
 - **`checks.py`:** builds the audit probes and the new cases of [Fixes](#fixes-written-against-these-semantics) with the audit labs, imports them, appends their `cannot` lines and runs `verify`. Verdicts are matched by the check's text; a missing verdict counts as a failure.
   - **`--today`:** asserts today's verdicts, to check the script itself.
   - **Default:** asserts the P47 verdicts and lists every case that must flip and every control that must stay.
   - It also checks the S3b and S3c agreement of O8.
-- **`expected/`:** the P47 `holds:` lines and verdicts of `p45-checks` (`aws.expected`, `gcp.expected`). `run_p45.sh` runs the P45 probes with a binary and diffs against them.
-- **`core.infra`:** hand-written probes of X1, `revoke`, scope and created sets, with `// expect:` verdicts.
+- **`expected/`:** the P47 `holds:` lines and verdicts of `p45-checks` (`aws.expected`, `gcp.expected`), and the sets the import must write (`aws.p47.infra`, `gcp.p47.infra`). `run_p45.sh` runs the P45 probes with a binary and diffs against them. `run_p45.sh --selfcheck` computes them with the oracle from `*.p47.infra`.
+- **`core.infra`:** hand-written probes of X1, `revoke`, scope, outsiders and created sets, with `// expect:` verdicts. `run_core.sh` checks a binary against them, and `run_core.sh --oracle` checks the oracle.
 
 ## Left out of P47
 
