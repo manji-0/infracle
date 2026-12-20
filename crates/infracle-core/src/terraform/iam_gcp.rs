@@ -349,6 +349,10 @@ struct Grant<'a> {
 /// whose runtime accounts the member must also act as (Decision 9) and the permission.
 type Gave<'a> = (Item, Option<(&'a Address, &'static str)>);
 
+/// For one (member, component) takeover dropped for want of `actAs`: the permissions that would
+/// have taken it over, and the accounts the component runs as that the member cannot act as.
+type Lacking = (BTreeSet<&'static str>, Vec<Identity>);
+
 pub(super) struct Reading<'p, 'a> {
     p: &'p Pass<'a>,
     ids: &'a Ids<'a>,
@@ -643,8 +647,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
-        let mut lacking: BTreeMap<(String, Address), (BTreeSet<&'static str>, Vec<Identity>)> =
-            BTreeMap::new();
+        let mut lacking: BTreeMap<(String, Address), Lacking> = BTreeMap::new();
         for (holder, member, items) in gave {
             let held = passes.get(&holder);
             let kept: Vec<Item> = items

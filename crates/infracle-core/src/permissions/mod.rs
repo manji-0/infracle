@@ -850,10 +850,7 @@ impl<'m> Build<'m> {
             if set.created_by.is_empty() {
                 continue;
             }
-            let Some(at) = lines
-                .iter()
-                .position(|l| words(l).iter().any(|w| *w == set.name))
-            else {
+            let Some(at) = lines.iter().position(|l| words(l).contains(&set.name)) else {
                 continue;
             };
             let first = words(&lines[at]).into_iter().next();
