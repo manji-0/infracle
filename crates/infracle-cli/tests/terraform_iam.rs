@@ -529,6 +529,35 @@ fn a_deny_writes_names_and_never_a_pattern() {
     );
 }
 
+#[test]
+fn a_deny_of_every_action_on_every_resource_still_writes_names() {
+    // The Action and the Resource of the deny cover every row: an allow would write `any("*")`;
+    // a deny writes each declaration it reaches, by name (docs/iam-import.md, step 3).
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow("*", "*"), deny("*", "*")]),
+    );
+    let out = import_of(&state);
+    let batch = set_of(&out, "IamRoleBatch");
+    assert!(
+        !batch.deny.iter().any(|s| s.contains('"')),
+        "{:?}",
+        batch.deny
+    );
+    assert!(
+        batch.deny.contains("write(SqsQueueJobs)"),
+        "{:?}",
+        batch.deny
+    );
+    assert!(
+        batch.deny.contains("assume(IamRoleAdmin)"),
+        "{:?}",
+        batch.deny
+    );
+}
+
 // ---- managed policies -----------------------------------------------------------------------
 
 #[test]
