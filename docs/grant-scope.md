@@ -204,7 +204,7 @@ cannot(Admin, "delete", Db)   // met: no grant lifts Scp, and no pattern matches
 cannot(Dev, "delete", Db)     // met
 ```
 
-**What the import writes** comes in a later stage, the guardrail import. P47 fixes the shape, so that the later stage only reads providers:
+**What the import writes** comes in a later stage, the guardrail import. P47 fixes the shape, so that the later stage only reads providers. The design of that stage, [guardrail-import.md](./guardrail-import.md#what-the-import-writes) (P53), revises several rows of this table against the provider pages (SCP ceilings, who lifts an SCP, GCP exceptions, a boundary and a resource policy):
 
 | Provider resource | Guardrail | `bounds` | `account` |
 |---|---|---|---|
