@@ -683,7 +683,12 @@ fn edges(model: &Model, n: Node) -> Vec<Node> {
             .iter()
             .map(|d| d.target.node())
             .collect(),
-        Node::Scenario(_) | Node::Firewall(_) | Node::PermissionSet(_) => Vec::new(),
+        Node::Scenario(_)
+        | Node::Firewall(_)
+        | Node::PermissionSet(_)
+        | Node::Account(_)
+        | Node::Policy(_)
+        | Node::Guardrail(_) => Vec::new(),
         Node::Network(n) => {
             let net = model.network(n);
             net.placed

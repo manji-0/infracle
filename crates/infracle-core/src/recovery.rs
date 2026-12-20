@@ -368,7 +368,12 @@ impl<'a> Solver<'a> {
                 largest(candidates)
             }
             Node::Flow(f) => self.flow(f),
-            Node::Scenario(_) | Node::Firewall(_) | Node::PermissionSet(_) => {
+            Node::Scenario(_)
+        | Node::Firewall(_)
+        | Node::PermissionSet(_)
+        | Node::Account(_)
+        | Node::Policy(_)
+        | Node::Guardrail(_) => {
                 (Time::zero(), Cause::Nothing, 0)
             }
         };
@@ -618,7 +623,12 @@ impl<'a> Solver<'a> {
                 }
                 latest.filter(|_| !m.flow(f).paths.is_empty())
             }
-            Node::Scenario(_) | Node::Firewall(_) | Node::PermissionSet(_) => None,
+            Node::Scenario(_)
+        | Node::Firewall(_)
+        | Node::PermissionSet(_)
+        | Node::Account(_)
+        | Node::Policy(_)
+        | Node::Guardrail(_) => None,
         };
         self.stops.insert(n, result.clone());
         result

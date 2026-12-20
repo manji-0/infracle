@@ -1201,6 +1201,24 @@ impl ModelView<'_> {
                         ModelGrantee::Component(c) => self.component_key(*c),
                         ModelGrantee::Role(r) => self.role_key(*r),
                         ModelGrantee::Set(s) => self.set_key(*s),
+                        ModelGrantee::Account(a) => {
+                            let a = self.model.account(*a);
+                            a.terraform
+                                .as_ref()
+                                .map_or_else(|| a.label.clone(), |t| t.address.clone())
+                        }
+                        ModelGrantee::Policy(x) => {
+                            let x = self.model.policy(*x);
+                            x.terraform
+                                .as_ref()
+                                .map_or_else(|| x.label.clone(), |t| t.address.clone())
+                        }
+                        ModelGrantee::Guardrail(g) => {
+                            let g = self.model.guardrail(*g);
+                            g.terraform
+                                .as_ref()
+                                .map_or_else(|| g.label.clone(), |t| t.address.clone())
+                        }
                         ModelGrantee::Pattern(p, _) => format!("\"{p}\""),
                     };
                     (st.action.word().to_string(), key, conditions.clone())

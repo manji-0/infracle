@@ -27,6 +27,8 @@ These checks were written before P47's implementation, from [grant-scope.md](../
 
 The three mutants that decide no random model (`created-bound-by-creator`, `grant-lifts-deny`, and `lift-keeps-allows` since the fix below) are separated by `core.infra` (`Creator`, `Locked`, `Remover4`) and by `checks.py` (`aws-6f`).
 
+**Generator, 2026-12-20:** a random `Policy` takes the account of the set it is attached to, because a `Policy` attached across accounts is the error `PolicyAccount`. The draw order is unchanged, so every other part of a model stays as it was.
+
 **Fixed on 2026-12-20, before the implementation:** the oracle dropped every allow of a revokable `Policy`, even for a request that the `Policy` allows and does not deny. That made holding more shrink damage, and it contradicted the memo, where each request picks which revokable documents are gone. `core.infra`'s `Keeper` pins the fixed reading (`unmet`; the old oracle said `met`). After the fix, `P47_NO_RULE=1` still gives `diffs 0`, `core.infra` and both `run_p45.sh --selfcheck` inputs are unchanged, and on seed 4242 `lift-keeps-allows` changes 0 random models, where it changed 8 before.
 
 `out/` holds the generated files and is not tracked.

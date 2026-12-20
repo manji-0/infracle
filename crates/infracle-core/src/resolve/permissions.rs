@@ -8,14 +8,17 @@ use crate::types::Root;
 use infracle_syntax::{Arg, Call, Ident, Predicate, Value, ValueKind};
 
 /// What a statement is, for the messages that say how to write one.
-const STATEMENT: &str = "a statement is `read(X)`, `write(X)`, `delete(X)`, `assume(S)`, `pass(S)`, `grant(S)` or `any(X)`, optionally followed by `.from(N)` or `.notFrom(N)`";
+const STATEMENT: &str = "a statement is `read(X)`, `write(X)`, `delete(X)`, `assume(S)`, `pass(S)`, `grant(S)`, `revoke(S)` or `any(X)`, optionally followed by `.from(N)` or `.notFrom(N)`";
 
 impl Resolver {
     /// The statements of a permission set's `allow` or `deny`: one, or a list of them.
     pub(super) fn statements(&mut self, subject: Node, field: &Ident, value: &Value) {
-        let Node::PermissionSet(p) = subject else {
+        if !matches!(
+            subject,
+            Node::PermissionSet(_) | Node::Policy(_) | Node::Guardrail(_)
+        ) {
             return;
-        };
+        }
         let items: Vec<&Value> = match &value.kind {
             ValueKind::List(vs) => vs.iter().collect(),
             _ => vec![value],
@@ -34,11 +37,68 @@ impl Resolver {
                 out.push(statement);
             }
         }
-        let set = &mut self.model.permission_sets[p.index()];
-        match field.name.as_str() {
-            "allow" => set.allow = out,
-            _ => set.deny = out,
+        let allow = field.name == "allow";
+        match subject {
+            Node::PermissionSet(p) => {
+                let set = &mut self.model.permission_sets[p.index()];
+                if allow {
+                    set.allow = out
+                } else {
+                    set.deny = out
+                }
+            }
+            Node::Policy(p) => {
+                let policy = &mut self.model.policies[p.index()];
+                if allow {
+                    policy.allow = out
+                } else {
+                    policy.deny = out
+                }
+            }
+            Node::Guardrail(g) => {
+                let guardrail = &mut self.model.guardrails[g.index()];
+                if allow {
+                    guardrail.ceiling = Some(out)
+                } else {
+                    guardrail.deny = out
+                }
+            }
+            _ => {}
         }
+    }
+
+    /// A guardrail's `bounds`: the permission sets it binds, by name, by account or by pattern.
+    pub(super) fn bounds(&mut self, subject: Node, value: &Value) {
+        let Node::Guardrail(g) = subject else {
+            return;
+        };
+        let items: Vec<&Value> = match &value.kind {
+            ValueKind::List(vs) => vs.iter().collect(),
+            _ => vec![value],
+        };
+        let mut out = Vec::new();
+        for v in items {
+            match &v.kind {
+                ValueKind::Str(text) => out.push(Grantee::Pattern(text.clone(), v.span)),
+                ValueKind::Name(n) => {
+                    let ident = Ident {
+                        name: n.clone(),
+                        span: v.span,
+                    };
+                    match self.node(&Arg::Ident(ident), &[Root::PermissionSet, Root::Account]) {
+                        Some(Node::PermissionSet(s)) => out.push(Grantee::Set(s)),
+                        Some(Node::Account(a)) => out.push(Grantee::Account(a)),
+                        _ => {}
+                    }
+                }
+                _ => self.err(
+                    Code::InvalidClause,
+                    v.span,
+                    "`bounds` takes permission sets, accounts and patterns such as `\"Ci*\"`, as in `bounds: [Org, \"Ci*\"]`",
+                ),
+            }
+        }
+        self.model.guardrails[g.index()].bounds = out;
     }
 
     fn statement(&mut self, pred: &Predicate) -> Option<Statement> {
@@ -69,6 +129,12 @@ impl Resolver {
         if action.on_sets() {
             kinds.push(Root::PermissionSet);
         }
+        if action.on_layers() {
+            kinds.extend([Root::Policy, Root::Guardrail]);
+        }
+        if action.on_accounts() {
+            kinds.push(Root::Account);
+        }
         let mut ok = true;
         let mut targets = Vec::new();
         for arg in &call.args {
@@ -78,6 +144,9 @@ impl Resolver {
                     Some(Node::Component(c)) => targets.push(Grantee::Component(c)),
                     Some(Node::Role(r)) => targets.push(Grantee::Role(r)),
                     Some(Node::PermissionSet(s)) => targets.push(Grantee::Set(s)),
+                    Some(Node::Account(a)) => targets.push(Grantee::Account(a)),
+                    Some(Node::Policy(x)) => targets.push(Grantee::Policy(x)),
+                    Some(Node::Guardrail(x)) => targets.push(Grantee::Guardrail(x)),
                     _ => ok = false,
                 },
                 _ => {

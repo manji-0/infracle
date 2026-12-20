@@ -18,6 +18,13 @@ pub enum Node {
     Firewall(FirewallId),
     /// A permission set (docs/permissions.md): never a basic event either.
     PermissionSet(PermissionSetId),
+    /// A unit of IAM scope (docs/grant-scope.md): an AWS account, OU or organization, a GCP
+    /// project, folder or organization.
+    Account(AccountId),
+    /// A document attached to one permission set, that holds a deny (docs/grant-scope.md).
+    Policy(PolicyId),
+    /// A deny, with an optional ceiling, that binds sets from outside them (docs/grant-scope.md).
+    Guardrail(GuardrailId),
 }
 
 impl Node {
@@ -35,6 +42,9 @@ impl Node {
             Node::Flow(_) => Root::Flow,
             Node::Firewall(_) => Root::Firewall,
             Node::PermissionSet(_) => Root::PermissionSet,
+            Node::Account(_) => Root::Account,
+            Node::Policy(_) => Root::Policy,
+            Node::Guardrail(_) => Root::Guardrail,
         }
     }
 }
@@ -187,6 +197,8 @@ pub struct Component {
     pub untyped: bool,
     /// The permission sets its code runs as (`runsAs`, docs/permissions.md).
     pub runs_as: Vec<PermissionSetId>,
+    /// Where it lives, for the scope of a pattern (`account`, docs/grant-scope.md).
+    pub account: Option<AccountId>,
 }
 
 /// Who `senders` names: a component, or the members of a role.
@@ -247,6 +259,59 @@ pub struct PermissionSet {
     /// Who may assume it (`trusts`). `None` when it is not written: any set whose own `allow`
     /// permits `assume` on it.
     pub trusts: Option<Vec<PermissionSetId>>,
+    /// The accounts `trusts` names: any set of such an account (or one below it) whose own
+    /// allow permits the assume (docs/grant-scope.md, Trust). Empty when `trusts` names none.
+    pub trust_accounts: Vec<AccountId>,
+    /// Where it lives (`account`, docs/grant-scope.md, Scope).
+    pub account: Option<AccountId>,
+    /// The documents attached to it beyond its own `allow` and `deny` (`policies`).
+    pub policies: Vec<PolicyId>,
+    /// Every attacker holds it from the start (`anyone: true`): `"*"`, `allUsers`.
+    pub anyone: bool,
+    /// The sets that may create it (`createdBy`): a principal the attacker creates.
+    pub created_by: Vec<PermissionSetId>,
+    pub terraform: Option<TerraformRef>,
+}
+
+/// A unit of IAM scope (docs/grant-scope.md, Scope): an AWS account, OU or organization; a GCP
+/// project, folder or organization. Accounts nest by `partOf`.
+#[derive(Clone, Debug)]
+pub struct Account {
+    pub name: String,
+    pub label: String,
+    pub span: Span,
+    pub part_of: Option<AccountId>,
+    pub terraform: Option<TerraformRef>,
+}
+
+/// A document attached to one permission set (docs/grant-scope.md, Decision 2): an AWS inline or
+/// managed policy that holds a `Deny`. Revoking it removes its allows with its denies.
+#[derive(Clone, Debug)]
+pub struct Policy {
+    pub name: String,
+    pub label: String,
+    pub span: Span,
+    pub allow: Vec<Statement>,
+    pub deny: Vec<Statement>,
+    pub account: Option<AccountId>,
+    pub terraform: Option<TerraformRef>,
+}
+
+/// A deny, with an optional ceiling, that binds sets from outside them (docs/grant-scope.md,
+/// Guardrails): an SCP, a permissions boundary, a GCP deny policy. It grants nothing.
+#[derive(Clone, Debug)]
+pub struct Guardrail {
+    pub name: String,
+    pub label: String,
+    pub span: Span,
+    pub deny: Vec<Statement>,
+    /// `allow`: a request outside it is blocked. `None`: no ceiling.
+    pub ceiling: Option<Vec<Statement>>,
+    /// The sets it binds: named sets, the sets of named accounts (or below), pattern matches.
+    pub bounds: Vec<Grantee>,
+    /// The targets it applies to: only declarations within one of these accounts. `None`: all.
+    pub over: Option<Vec<AccountId>>,
+    pub account: Option<AccountId>,
     pub terraform: Option<TerraformRef>,
 }
 
@@ -259,6 +324,8 @@ pub enum Action {
     Assume,
     Pass,
     Grant,
+    /// Lift one layer: a set's own deny, a `Policy`, a `Guardrail` (docs/grant-scope.md).
+    Revoke,
     /// Every action that applies to the target.
     Any,
 }
@@ -274,6 +341,7 @@ impl Action {
             Action::Assume => "assume",
             Action::Pass => "pass",
             Action::Grant => "grant",
+            Action::Revoke => "revoke",
             Action::Any => "any",
         }
     }
@@ -287,6 +355,7 @@ impl Action {
             Action::Assume => "assumes",
             Action::Pass => "passes",
             Action::Grant => "grants",
+            Action::Revoke => "revokes",
             Action::Any => "may do anything to",
         }
     }
@@ -299,6 +368,7 @@ impl Action {
             Action::Assume,
             Action::Pass,
             Action::Grant,
+            Action::Revoke,
             Action::Any,
         ]
         .into_iter()
@@ -313,12 +383,22 @@ impl Action {
         )
     }
 
-    /// Whether it is done to permission sets (`assume`, `pass`, `grant`, `any`).
+    /// Whether it is done to permission sets (`assume`, `pass`, `grant`, `revoke`, `any`).
     pub fn on_sets(self) -> bool {
         matches!(
             self,
-            Action::Assume | Action::Pass | Action::Grant | Action::Any
+            Action::Assume | Action::Pass | Action::Grant | Action::Revoke | Action::Any
         )
+    }
+
+    /// Whether it is done to `Policy` and `Guardrail` declarations (`revoke`, `any`).
+    pub fn on_layers(self) -> bool {
+        matches!(self, Action::Revoke | Action::Any)
+    }
+
+    /// Whether it is done to accounts (`grant`, `any`).
+    pub fn on_accounts(self) -> bool {
+        matches!(self, Action::Grant | Action::Any)
     }
 
     /// Whether a statement of this action covers a request for `a`.
@@ -334,6 +414,9 @@ pub enum Grantee {
     /// Its members, at any depth.
     Role(RoleId),
     Set(PermissionSetId),
+    Account(AccountId),
+    Policy(PolicyId),
+    Guardrail(GuardrailId),
     /// `*` and `?` over the names of the kinds the action is done to.
     Pattern(String, Span),
 }
@@ -988,6 +1071,9 @@ pub struct Model {
     /// The `resistsCompromise` checks, in source order.
     pub compromise: Vec<CompromiseCheck>,
     pub permission_sets: Vec<PermissionSet>,
+    pub accounts: Vec<Account>,
+    pub policies: Vec<Policy>,
+    pub guardrails: Vec<Guardrail>,
     /// The `cannot` checks, in source order.
     pub cannot: Vec<CannotCheck>,
     pub(crate) names: HashMap<String, Node>,
@@ -1191,6 +1277,32 @@ impl Model {
     pub fn permission_set(&self, id: PermissionSetId) -> &PermissionSet {
         &self.permission_sets[id.index()]
     }
+    pub fn account(&self, id: AccountId) -> &Account {
+        &self.accounts[id.index()]
+    }
+    pub fn policy(&self, id: PolicyId) -> &Policy {
+        &self.policies[id.index()]
+    }
+    pub fn guardrail(&self, id: GuardrailId) -> &Guardrail {
+        &self.guardrails[id.index()]
+    }
+
+    /// Whether account `x` is `a` or below it by `partOf`, at any depth (`within(a)`).
+    pub fn within(&self, x: AccountId, a: AccountId) -> bool {
+        let mut at = Some(x);
+        let mut hops = 0;
+        while let Some(y) = at {
+            if y == a {
+                return true;
+            }
+            hops += 1;
+            if hops > self.accounts.len() {
+                return false;
+            }
+            at = self.account(y).part_of;
+        }
+        false
+    }
 
     pub fn service_ids(&self) -> impl Iterator<Item = ServiceId> {
         (0..self.services.len() as u32).map(ServiceId)
@@ -1242,6 +1354,9 @@ impl Model {
             Node::Flow(f) => &self.flow(f).name,
             Node::Firewall(f) => &self.firewall(f).name,
             Node::PermissionSet(p) => &self.permission_set(p).name,
+            Node::Account(a) => &self.account(a).name,
+            Node::Policy(p) => &self.policy(p).name,
+            Node::Guardrail(g) => &self.guardrail(g).name,
         }
     }
 
@@ -1257,6 +1372,9 @@ impl Model {
             Node::Flow(f) => self.flow(f).span,
             Node::Firewall(f) => self.firewall(f).span,
             Node::PermissionSet(p) => self.permission_set(p).span,
+            Node::Account(a) => self.account(a).span,
+            Node::Policy(p) => self.policy(p).span,
+            Node::Guardrail(g) => self.guardrail(g).span,
         }
     }
 

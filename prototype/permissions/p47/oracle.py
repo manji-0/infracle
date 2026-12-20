@@ -502,6 +502,8 @@ def random_model(rng, legacy):
         if free:
             owner = rng.choice(free)
             m.sets[owner]["policies"].append(p)
+            # A Policy lives in its set's account (grant-scope.md, Scope: `PolicyAccount`)
+            m.policies[p]["account"] = m.sets[owner]["account"]
     for g in m.guardrails:
         gr = m.guardrails[g]
         gr["deny"] = [statement(True) for _ in range(rng.randint(0, 2))]

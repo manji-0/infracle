@@ -219,7 +219,7 @@ impl Resolver {
                         );
                         continue;
                     }
-                    if spec.shape == Shape::Statements {
+                    if spec.shape == Shape::Statements || spec.shape == Shape::Bounds {
                         self.err(
                             Code::InvalidClause,
                             id.span,
@@ -402,7 +402,7 @@ impl Resolver {
                 );
                 None
             }
-            (Shape::Statements, _) => {
+            (Shape::Statements | Shape::Bounds, _) => {
                 self.err(
                     Code::ConstraintViolation,
                     ty.span(),

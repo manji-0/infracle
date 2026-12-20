@@ -126,6 +126,12 @@ impl Resolver {
                 }
                 continue;
             }
+            if spec.shape == Shape::Bounds {
+                if seen.insert(id.name.as_str()) {
+                    self.bounds(subject, value);
+                }
+                continue;
+            }
             let Shape::Relation { to, words } = spec.shape else {
                 continue;
             };
@@ -656,15 +662,91 @@ impl Resolver {
                 }
             }
             (Node::PermissionSet(p), "trusts") => {
-                let trusted = self
-                    .targets(field, items, kinds, constraint, owner)
-                    .into_iter()
+                let targets = self.targets(field, items, kinds, constraint, owner);
+                let trusted = targets
+                    .iter()
                     .filter_map(|(target, _)| match target {
-                        Node::PermissionSet(t) => Some(t),
+                        Node::PermissionSet(t) => Some(*t),
                         _ => None,
                     })
                     .collect();
-                self.model.permission_sets[p.index()].trusts = Some(trusted);
+                let accounts = targets
+                    .iter()
+                    .filter_map(|(target, _)| match target {
+                        Node::Account(a) => Some(*a),
+                        _ => None,
+                    })
+                    .collect();
+                let set = &mut self.model.permission_sets[p.index()];
+                set.trusts = Some(trusted);
+                set.trust_accounts = accounts;
+            }
+            (subject, "account") => {
+                let targets = self.targets(field, items, kinds, constraint, owner);
+                if items.len() > 1 {
+                    self.err(
+                        Code::InvalidClause,
+                        items[1].span,
+                        "`account` takes one account",
+                    );
+                }
+                let Some((Node::Account(a), _)) = targets.first() else {
+                    return;
+                };
+                let a = Some(*a);
+                match subject {
+                    Node::Component(c) => self.model.components[c.index()].account = a,
+                    Node::PermissionSet(s) => self.model.permission_sets[s.index()].account = a,
+                    Node::Policy(x) => self.model.policies[x.index()].account = a,
+                    Node::Guardrail(g) => self.model.guardrails[g.index()].account = a,
+                    _ => {}
+                }
+            }
+            (Node::Account(a), "partOf") => {
+                let targets = self.targets(field, items, kinds, constraint, owner);
+                if items.len() > 1 {
+                    self.err(
+                        Code::InvalidClause,
+                        items[1].span,
+                        "`partOf` takes one account",
+                    );
+                } else if let Some((Node::Account(parent), _)) = targets.first() {
+                    self.model.accounts[a.index()].part_of = Some(*parent);
+                }
+            }
+            (Node::PermissionSet(p), "policies") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::Policy(x) = target {
+                        self.model.permission_sets[p.index()].policies.push(x);
+                    }
+                }
+            }
+            (Node::PermissionSet(p), "createdBy") => {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
+                    let Node::PermissionSet(c) = target else {
+                        continue;
+                    };
+                    if c == p {
+                        let message = format!(
+                            "`{}` cannot be created by itself: `createdBy` names the sets that create it",
+                            self.model.permission_set(p).name
+                        );
+                        self.err(Code::InvalidClause, item.name.span, message);
+                        continue;
+                    }
+                    self.model.permission_sets[p.index()].created_by.push(c);
+                }
+            }
+            (Node::Guardrail(g), "over") => {
+                let over = self
+                    .targets(field, items, kinds, constraint, owner)
+                    .into_iter()
+                    .filter_map(|(target, _)| match target {
+                        Node::Account(a) => Some(a),
+                        _ => None,
+                    })
+                    .collect();
+                self.model.guardrails[g.index()].over = Some(over);
             }
             (Node::Firewall(f), "allows") => {
                 if self.model.firewall(f).allows_all {

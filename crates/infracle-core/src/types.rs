@@ -23,10 +23,16 @@ pub enum Root {
     Firewall,
     /// One identity and what it may do (docs/permissions.md). Not a basic event.
     PermissionSet,
+    /// A unit of IAM scope (docs/grant-scope.md). Not a basic event.
+    Account,
+    /// A document attached to a permission set (docs/grant-scope.md). Not a basic event.
+    Policy,
+    /// A deny that binds sets from outside them (docs/grant-scope.md). Not a basic event.
+    Guardrail,
 }
 
 impl Root {
-    pub const ALL: [Root; 11] = [
+    pub const ALL: [Root; 14] = [
         Root::Domain,
         Root::Component,
         Root::Role,
@@ -38,6 +44,9 @@ impl Root {
         Root::Flow,
         Root::Firewall,
         Root::PermissionSet,
+        Root::Account,
+        Root::Policy,
+        Root::Guardrail,
     ];
 
     /// The name of the built-in type, as written after `extends`.
@@ -54,6 +63,9 @@ impl Root {
             Root::Flow => "Flow",
             Root::Firewall => "Firewall",
             Root::PermissionSet => "PermissionSet",
+            Root::Account => "Account",
+            Root::Policy => "Policy",
+            Root::Guardrail => "Guardrail",
         }
     }
 
@@ -71,6 +83,9 @@ impl Root {
             Root::Flow => "flow",
             Root::Firewall => "firewall",
             Root::PermissionSet => "permission set",
+            Root::Account => "account",
+            Root::Policy => "policy",
+            Root::Guardrail => "guardrail",
         }
     }
 
@@ -87,6 +102,9 @@ impl Root {
             Root::Flow => FLOW,
             Root::Firewall => FIREWALL,
             Root::PermissionSet => PERMISSION_SET,
+            Root::Account => ACCOUNT,
+            Root::Policy => POLICY,
+            Root::Guardrail => GUARDRAIL,
         }
     }
 
@@ -122,6 +140,8 @@ pub enum Shape {
     Routes,
     /// The statements of a permission set: `[read(Orders), assume(Deployer).from(CorpLan)]`.
     Statements,
+    /// The sets a guardrail binds: permission sets, accounts and patterns, `[Org, "Ci*"]`.
+    Bounds,
 }
 
 impl Shape {
@@ -132,7 +152,11 @@ impl Shape {
             Shape::Percent | Shape::Number | Shape::Amount => Some(Kind::Number),
             Shape::Duration => Some(Kind::Duration),
             Shape::Flag => Some(Kind::Boolean),
-            Shape::Relation { .. } | Shape::Form | Shape::Routes | Shape::Statements => None,
+            Shape::Relation { .. }
+            | Shape::Form
+            | Shape::Routes
+            | Shape::Statements
+            | Shape::Bounds => None,
         }
     }
 
@@ -145,7 +169,7 @@ impl Shape {
     pub fn is_read_with_relations(self) -> bool {
         matches!(
             self,
-            Shape::Relation { .. } | Shape::Routes | Shape::Statements
+            Shape::Relation { .. } | Shape::Routes | Shape::Statements | Shape::Bounds
         )
     }
 }
@@ -168,7 +192,7 @@ impl FieldSpec {
             Shape::Form => {
                 format!("`{decl}` needs a `{name}` form such as `{name}: singleActive(Role)`")
             }
-            Shape::Relation { .. } | Shape::Routes | Shape::Statements => {
+            Shape::Relation { .. } | Shape::Routes | Shape::Statements | Shape::Bounds => {
                 format!("`{decl}` needs `{name}`")
             }
             _ => format!("`{decl}` needs a `{name}`"),
@@ -245,6 +269,7 @@ const COMPONENT: &[FieldSpec] = &[
     field("sendersAll", Shape::Flag),
     field("compromisable", Shape::Flag),
     relation("runsAs", &[Root::PermissionSet], &[]),
+    relation("account", &[Root::Account], &[]),
     field("address", Shape::Text),
     field("terraform", Shape::Text),
 ];
@@ -368,7 +393,38 @@ const PERMISSION_SET: &[FieldSpec] = &[
     field("description", Shape::Text),
     field("allow", Shape::Statements),
     field("deny", Shape::Statements),
-    relation("trusts", &[Root::PermissionSet], &[]),
+    relation("trusts", &[Root::PermissionSet, Root::Account], &[]),
+    relation("account", &[Root::Account], &[]),
+    relation("policies", &[Root::Policy], &[]),
+    field("anyone", Shape::Flag),
+    relation("createdBy", &[Root::PermissionSet], &[]),
+    field("terraform", Shape::Text),
+];
+
+const ACCOUNT: &[FieldSpec] = &[
+    needed("label", Shape::Text),
+    field("description", Shape::Text),
+    relation("partOf", &[Root::Account], &[]),
+    field("terraform", Shape::Text),
+];
+
+const POLICY: &[FieldSpec] = &[
+    needed("label", Shape::Text),
+    field("description", Shape::Text),
+    field("allow", Shape::Statements),
+    field("deny", Shape::Statements),
+    relation("account", &[Root::Account], &[]),
+    field("terraform", Shape::Text),
+];
+
+const GUARDRAIL: &[FieldSpec] = &[
+    needed("label", Shape::Text),
+    field("description", Shape::Text),
+    field("deny", Shape::Statements),
+    field("allow", Shape::Statements),
+    field("bounds", Shape::Bounds),
+    relation("over", &[Root::Account], &[]),
+    relation("account", &[Root::Account], &[]),
     field("terraform", Shape::Text),
 ];
 

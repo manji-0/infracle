@@ -253,6 +253,9 @@ impl Resolver {
             Node::Role(r) => &mut self.model.roles[r.index()].terraform,
             Node::Firewall(f) => &mut self.model.firewalls[f.index()].terraform,
             Node::PermissionSet(p) => &mut self.model.permission_sets[p.index()].terraform,
+            Node::Account(a) => &mut self.model.accounts[a.index()].terraform,
+            Node::Policy(p) => &mut self.model.policies[p.index()].terraform,
+            Node::Guardrail(g) => &mut self.model.guardrails[g.index()].terraform,
             _ => return,
         };
         if let Some(t) = slot {
@@ -335,6 +338,7 @@ impl Resolver {
                 let compromisable = written
                     .unwrap_or_else(|| ty.as_deref().is_some_and(|t| COMPUTE_TYPES.contains(&t)));
                 let component = Component {
+                    account: None,
                     name: name.clone(),
                     label,
                     span,
@@ -616,10 +620,54 @@ impl Resolver {
                     allow: Vec::new(),
                     deny: Vec::new(),
                     trusts: None,
+                    trust_accounts: Vec::new(),
+                    account: None,
+                    policies: Vec::new(),
+                    anyone: self.flag(c, "anyone") == Some(true),
+                    created_by: Vec::new(),
                     terraform: self.terraform(c, &name),
                 };
                 self.model.permission_sets.push(set);
                 Node::PermissionSet(PermissionSetId(self.model.permission_sets.len() as u32 - 1))
+            }
+            Root::Account => {
+                let account = Account {
+                    name: name.clone(),
+                    label,
+                    span,
+                    part_of: None,
+                    terraform: self.terraform(c, &name),
+                };
+                self.model.accounts.push(account);
+                Node::Account(AccountId(self.model.accounts.len() as u32 - 1))
+            }
+            Root::Policy => {
+                let policy = Policy {
+                    name: name.clone(),
+                    label,
+                    span,
+                    allow: Vec::new(),
+                    deny: Vec::new(),
+                    account: None,
+                    terraform: self.terraform(c, &name),
+                };
+                self.model.policies.push(policy);
+                Node::Policy(PolicyId(self.model.policies.len() as u32 - 1))
+            }
+            Root::Guardrail => {
+                let guardrail = Guardrail {
+                    name: name.clone(),
+                    label,
+                    span,
+                    deny: Vec::new(),
+                    ceiling: None,
+                    bounds: Vec::new(),
+                    over: None,
+                    account: None,
+                    terraform: self.terraform(c, &name),
+                };
+                self.model.guardrails.push(guardrail);
+                Node::Guardrail(GuardrailId(self.model.guardrails.len() as u32 - 1))
             }
             Root::Property => unreachable!("a property is not a node"),
         }
