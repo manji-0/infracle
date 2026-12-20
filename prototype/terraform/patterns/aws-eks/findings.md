@@ -1,5 +1,11 @@
 # aws-eks: findings
 
+> **Regenerated 2026-12-20.** `generated.infra` is now the import after P21 and P45: the NLB is the
+> one member of its entry role `LbIngressEntry`, and the two IAM roles are permission sets. The
+> intent no longer overrides the NLB; it requires `LbIngressEntry` and changes only the label. The
+> verdicts below are unchanged, and `drift` of the intent is ok. The tables record the import as
+> it was when this pattern was first tried.
+
 Headline: the child module imports cleanly (name prefixes, 3-AZ subnets, NAT-per-AZ routes). `aws_eks_cluster` and both `aws_eks_node_group` are only `// not modeled`. The bare import fails `check` (`RoleUnderfilled` on the NLB target group), so no diagram draws.
 
 | # | Expectation | infracle | Verdict |

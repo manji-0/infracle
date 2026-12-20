@@ -1,5 +1,14 @@
 # Findings: gcp-cloudrun-sql
 
+> **Regenerated 2026-12-20.** `generated.infra` is now the import after P21, P28 and P45: the
+> forwarding rule is the one member of `GlobalForwardingRuleApiEntry`, Memorystore is
+> `RedisInstanceCache` with its primary and replica, and Cloud Run `runsAs` the service account
+> `api`. The intent uses field overrides for what the import still cannot see (the NEG
+> membership, the egress subnet, the 1s lag bound) instead of hand-written copies. The verdicts
+> are unchanged; `drift` keeps the two `DriftMismatch` errors on Cloud Run's `attaches` and the
+> backend's zones. The rest of this file records the import as it was when the pattern was first
+> tried, so finding 1 (Memorystore) and the hand-added `requires` are closed.
+
 Files: `main.tf`, `expected.md`, `state.json`, `generated.infra`, `intent.infra`. Outputs are in
 `out/`. `baseline/check.txt` is `check` on the generated model alone. `probe-generated-cloudrun/`
 uses the generated Cloud Run declaration as it is.

@@ -18,8 +18,15 @@ const NetworkNatGatewayThisA: NatGateway = { label: "module.network.aws_nat_gate
 const NetworkNatGatewayThisC: NatGateway = { label: "module.network.aws_nat_gateway.this[\"c\"]", in: ApNortheast1c, attaches: [NetworkSubnetPublicC], terraform: "module.network.aws_nat_gateway.this[\"c\"]" }
 const NetworkNatGatewayThisD: NatGateway = { label: "module.network.aws_nat_gateway.this[\"d\"]", in: ApNortheast1d, attaches: [NetworkSubnetPublicD], terraform: "module.network.aws_nat_gateway.this[\"d\"]" }
 const LbTargetGroupIngress: Role = { label: "aws_lb_target_group.ingress", needs: 1, terraform: "aws_lb_target_group.ingress" }
-const LbIngress: Component = { label: "aws_lb.ingress", type: "lb", in: ApNortheast1, attaches: [NetworkSubnetPublicC, NetworkSubnetPublicD, NetworkSubnetPublicA], forwardsTo: [LbTargetGroupIngress], keepsSource: true, terraform: "aws_lb.ingress" }
+const LbIngress: Component = { label: "aws_lb.ingress", type: "lb", in: ApNortheast1, attaches: [NetworkSubnetPublicC, NetworkSubnetPublicD, NetworkSubnetPublicA], forwardsTo: [LbTargetGroupIngress], keepsSource: true, requires: [LbTargetGroupIngress], fulfils: [LbIngressEntry], terraform: "aws_lb.ingress" }
+const LbIngressEntry: Role = { label: "aws_lb.ingress (entry)", needs: 1 }
+const IamRoleCluster: PermissionSet = { label: "aws_iam_role.cluster", allow: [any("*")], trusts: [], terraform: "aws_iam_role.cluster" }
+const IamRoleNode: PermissionSet = { label: "aws_iam_role.node", allow: [any("*")], trusts: [], terraform: "aws_iam_role.node" }
 
+// note: aws_iam_role.cluster: eks.amazonaws.com may run code as the role; that is not modeled
+// note: aws_iam_role.cluster: the content of arn:aws:iam::aws:policy/AmazonEKSClusterPolicy is not in the state or in the table of managed policies; read as any("*")
+// note: aws_iam_role.node: the content of arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy is not in the state or in the table of managed policies; read as any("*")
+// note: aws_iam_role.node: the content of arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy is not in the state or in the table of managed policies; read as any("*")
 // not modeled: aws_eks_cluster.this (aws_eks_cluster)
 // not modeled: aws_eks_node_group.this["app"] (aws_eks_node_group)
 // not modeled: aws_eks_node_group.this["system"] (aws_eks_node_group)

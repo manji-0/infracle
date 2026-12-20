@@ -28,12 +28,9 @@ const AppD: Component = { label: "app nodes (1d)", type: "vm", in: ApNortheast1d
   attaches: [NetworkSubnetPrivateD], fulfils: [LbTargetGroupIngress],
   requires: [SystemNodes, EgressD] }
 
-// the NLB itself has to be in a role the service needs: override to add fulfils
-override const LbIngress: Component = { label: "NLB (ingress)", type: "lb", in: ApNortheast1,
-  attaches: [NetworkSubnetPublicC, NetworkSubnetPublicD, NetworkSubnetPublicA],
-  forwardsTo: [LbTargetGroupIngress], keepsSource: true, fulfils: [Ingress],
-  terraform: "aws_lb.ingress" }
-const Ingress: Role = { label: "ingress", needs: 1, requires: [LbTargetGroupIngress] }
+// the import makes the NLB the one member of its entry role, LbIngressEntry, which requires the
+// target group; only the label is the user's
+override LbIngress { label: "NLB (ingress)" }
 
 const Payments: Component = { label: "payments API", type: "external", scope: "external",
   attaches: [Internet] }
@@ -42,7 +39,7 @@ const EgressA: Flow = { label: "app (1a) → payments", from: AppA, to: Payments
 const EgressC: Flow = { label: "app (1c) → payments", from: AppC, to: Payments }
 const EgressD: Flow = { label: "app (1d) → payments", from: AppD, to: Payments }
 
-const Shop: Service = { label: "shop", requires: [UserIn, Ingress] }
+const Shop: Service = { label: "shop", requires: [UserIn, LbIngressEntry] }
 
 const LoseAz1a: Scenario = { label: "lose 1a", fails: [ApNortheast1a] }
 const LoseNatA: Scenario = { label: "lose NAT 1a", fails: [NetworkNatGatewayThisA] }
