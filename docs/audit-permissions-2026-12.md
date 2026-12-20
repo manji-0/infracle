@@ -40,7 +40,7 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
 | AWS extra probes | `python3 t_aws2.py` | stdout |
 | GCP techniques | `python3 t_gcp.py` | `out/gcp-table.txt`, `out/gcp-<case>.*` |
 | Core semantics | `infracle verify core/c1.infra` | stdout |
-| Oracle | `python3 prototype/permissions/oracle.py target/release/infracle 600 4242` | `diffs 0` |
+| Oracle | `python3 prototype/permissions/oracle.py target/release/infracle 600 4242` (since P47: `P47_NO_RULE=1 python3 prototype/permissions/p47/oracle.py` against a binary before P47, and the same without `P47_NO_RULE` against one after it) | `diffs 0` |
 | Fallback survey | `python3 survey.py` | stdout, `repo-states/` |
 | Timing | `python3 perf/gen.py N SHAPE`, then `perf/timeit.py` | stdout |
 
@@ -51,12 +51,14 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
 - **Cause:** `setIamPolicy` on a project is read as `grant` on the project's service accounts (`iam_gcp.rs:85-89`, `:383-393`). A person holds none of those sets, so the grant gives them nothing. In GCP, the caller can grant any role to themselves.
 - **Repro:** case `gcp-08`. Both `cannot` checks for `user:eve` are `met`. The same grant to a service account of the project (case `07`) is `unmet`.
 - **Fix:** also write `grant(<own set>)`. Size S.
+- **P47:** fixed. `setIamPolicy` on a project is `grant` of that project's `Account`, which gives the caller `any("*")` within it ([grant-scope.md](./grant-scope.md)). `gcp-08`'s four checks are `unmet`, as the real verdict.
 
 ### O2. Folder and organization IAM is not read (GCP)
 
 - **Cause:** `GRANTS` has no `google_folder_iam_*` or `google_organization_iam_*` (`iam_gcp.rs:159-178`).
 - **Repro:** cases `gcp-13` and `gcp-14` (`roles/owner` on the folder or organization). The set is `allow: []`, and the checks are `met`.
 - **Fix:** read both as grants on every project in the state. Size S–M.
+- **P47:** fixed. `google_folder_iam_*` and `google_organization_iam_*` are read, a folder or organization is an `Account` with `partOf`, and a grant there reaches the projects below. `gcp-13` and `gcp-14` are `unmet`.
 
 ### O3. Actions of a service with no row vanish without a note (AWS)
 
@@ -108,6 +110,7 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
 - **Repro:** case `aws-80`. With `Principal: "*"` and `sqs:*`, `cannot(Atk, "write", Queue)` is `met`.
 - **Mismatch:** S3b reads the same policy as open, so the network check and the permission check disagree.
 - **Fix:** give the statement's actions to those identities and to every set in the account. Size S.
+- **P47:** fixed. `"*"` gives the `anyone` set `IdentityAnyone`, which every attacker holds, and another account its `IdentityAccount<ID>`; S3b and the permission sets read the policy through the same rows. `aws-80` is `unmet`.
 
 ### O9. Workload identity federation principals are dropped (GCP)
 
@@ -119,6 +122,7 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
 
 - **Effect:** `iam:CreateRole` combined with an attach action gives nothing. `permissions.md:254` documents this as left out.
 - **Fix:** write a grant to the creator itself, with a note. Size S.
+- **P47:** fixed differently: `iam:CreateRole`, `CreateUser` and GCP's `iam.serviceAccounts.create` write a created set per account (`createdBy`), which no pattern reaches and no deny of the creator binds. `aws-6b` and `aws-6c` are `unmet`.
 
 ### O11. Smaller optimistic readings
 
@@ -127,6 +131,8 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
 - `cannot` on a component with no `runsAs` is vacuously `met`, with no warning.
 - A project named by its number matches nothing.
 - The `_iam_policy` types of Cloud Run v2, Cloud Functions 2nd gen and instances are missing.
+
+**P47:** a same-account trust that names the caller, the account root, or `"*"` is enough on its own (`aws-54` `unmet`). `cannot(Ro, "hold", "*")` in `core/c1.infra` is `met`: a pattern leaves out the sets held from the start. The `Deny` with `aws:SourceVpc` (`aws-6a`) is unchanged.
 
 **P46:** the vacuous `cannot` gives `VacuousSubject`, and `cannot(X, "hold", "*")` gives `HeldFromStart`; neither verdict changes. A project named by its number is read through `google_project` (`gcp-34`, `34b` `unmet`; `34c` `met`). The three `_iam_policy` types are read. The first two bullets stay open (P47).
 
@@ -146,23 +152,27 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
 - **Effect:** these actions on a role's own policies read as `unmet`:
   - `iam:PutRolePermissionsBoundary` (case `92`); a boundary gives no permissions of its own.
   - `iam:DeleteRolePolicy` (case `93`)
-  - `iam:PutRolePolicy` when a deny sits in an attached policy (case `91`)
+  - `iam:PutRolePolicy` when a deny sits in an attached policy (case `91`). **Corrected by P47 (Decision 13):** a real escalation, since the added policy may allow the detach; `t_aws2.py` now expects `unmet`
 - **Fix:** remove the two boundary rows (S), and split "adds permissions" from "removes permissions" (M).
+- **P47:** fixed. A grant adds and lifts nothing; `revoke` lifts one `Policy` or a set's own deny ([grant-scope.md](./grant-scope.md)). `aws-92` and `aws-93` are `met`; `aws-91` stays `unmet`.
 
 ### P3. Patterns reach other accounts, other clouds and non-principals
 
 - **Example:** in `p45-checks/aws.expected`, eight roles hold the partner account's identity.
 - **Fix:** no pattern or grant reaches an `Identity…` set or an external component (S). Add account and project scope to set targets (M).
+- **P47:** fixed with scope (M): a set carries `account`, a pattern stays within it, and outsiders live in their own accounts. `aws.expected`'s `holds:` lines lose the partner identity; In `aws-5a`, `sts:AssumeRole` on `"*"` no longer reaches a role of another account that trusts only its own account: `met`, as the real verdict.
 
 ### P4. Preconditions that the import does not require
 
 - **GCP:** `run.services.update` and `compute.instances.setMetadata` count as takeovers without `actAs`. The Cloud Run page states that `actAs` is required, which refutes the D-pass inference.
 - **AWS:** `iam:PassedToService` is ignored.
 - **By design:** MFA, tag, boundary and `NotResource` denies are dropped.
+- **P47:** fixed. A Cloud Run update, a function update or `setMetadata` takes compute over only with `actAs` on the accounts it runs as (`gcp-20`, `21`, `22` agree); `getOpenIdToken` gives nothing (`gcp-31`); `iam:PassedToService` limits `pass` to roles that trust the service, and the statement to `iam:PassRole` (`aws-20`).
 
 ## Cannot be expressed
 
 - **X1. An organization guardrail.** A deny that a grant cannot lift is not expressible. A set with `any("*")` and `deny: [delete(Db)]` is `unmet`, because the set grants itself and the grant lifts the deny (`core/c1.infra`).
+  **P47:** expressible as a `Guardrail` (`deny`, `bounds`, `over`), which a grant does not lift; only `revoke` of the guardrail does. Its import (SCPs, boundaries, GCP deny policies) is a later stage.
 - **X2. Reading a secret to hold a credential.** No deed links reading a secret to holding the credential in it.
 - **X3. Questions with no form:**
   - a subject pattern;

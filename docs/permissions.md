@@ -6,7 +6,7 @@
 <!-- constrained-by ./compromise.md#component-roles -->
 <!-- constrained-by ./language-reference.md#checks -->
 
-Status: design. The Decisions below are recommendations; the user has not taken them yet.
+Status: implemented in P44, and changed by P47 ([grant-scope.md](./grant-scope.md)). The user took the Decisions below on 2026-12-20. P47 replaced Decision 4 (a grant no longer lifts denies; `revoke` does) and the both-sides rule of `assume` (a same-account trust that names the caller is enough). The sections [Evaluation of one request](#evaluation-of-one-request), [Escalation](#escalation) and the [encoding](#why-a-solver-and-the-encoding) describe P47.
 
 ## The problem
 
@@ -54,6 +54,8 @@ cannot(Ci, "hold", Admin).from(Internet)
 | Check `cannot` | | `(PermissionSet or Component, "action", target)` | Assertion: an attacker holding the subject never does `action` on `target`, by any chain of escalations |
 | Chain method `.from(N)` | `cannot` | `Network` | The attacker sends its requests from `N` or a network that is part of it. Left out: from anywhere |
 
+P47 adds `Account` (with `partOf`), the field `account`, `Policy` with the field `policies`, `Guardrail` (`deny`, a ceiling `allow`, `bounds`, `over`), the deed `revoke`, `grant` on an `Account`, accounts in `trusts`, and the fields `anyone` and `createdBy` ([grant-scope.md, Additions](./grant-scope.md#additions-to-the-language)).
+
 ### Statements
 
 A statement is `action(target, ...)` followed by zero or more conditions:
@@ -65,8 +67,9 @@ A statement is `action(target, ...)` followed by zero or more conditions:
 | `delete` | components | Destroy the component or its data |
 | `assume` | permission sets | Take on the set as one's own identity (`sts:AssumeRole`, `iam.serviceAccounts.getAccessToken`). Needs the target's `trusts` too ([escalation](#escalation)) |
 | `pass` | permission sets | Start compute that runs as the set, and so hold it (`iam:PassRole` with a launch permission, `iam.serviceAccounts.actAs`). The target's `trusts` is not read: the compute service is the one trusted |
-| `grant` | permission sets | Attach any policy to the set (`iam:PutRolePolicy`, `iam:AttachRolePolicy`, `setIamPolicy` on the account) |
-| `any` | both | Every action that applies to the target |
+| `grant` | permission sets, accounts | Attach any policy to the set (`iam:PutRolePolicy`, `iam:AttachRolePolicy`), or change the allow policy of the account (`setIamPolicy` on a project, folder or organization). It adds and lifts nothing |
+| `revoke` | permission sets, `Policy`, `Guardrail` | Lift one layer: a set's own `deny`, a document, a guardrail (`iam:DeleteRolePolicy`, `iam:DetachRolePolicy`) (P47) |
+| `any` | all | Every action that applies to the target, `revoke` included |
 
 - **Targets:** a name or a pattern. A name is a component, a role (its members, at any depth) or a permission set, and must be of a kind the action applies to (`WrongKind` otherwise; `any` takes both kinds). A pattern is a string with `*` (any run of characters, the empty run included) and `?` (one character), matched case-sensitively against the **declaration names** of the kinds the action applies to: `read("Orders*")` matches the components whose names start with `Orders`; `assume("*")` matches every permission set. The matcher is the one `terraform/iam.rs` uses for resources.
 - **Conditions** (all must hold, as the keys of an IAM `Condition` block):
@@ -76,12 +79,17 @@ A statement is `action(target, ...)` followed by zero or more conditions:
 
 ### Evaluation of one request
 
-A request is (set `s`, action `a`, target `x`, source network `n`). `s` permits it when:
+<!-- constrained-by ./grant-scope.md#adds-and-removes -->
+<!-- constrained-by ./grant-scope.md#scope -->
 
-1. some statement of `s`'s `allow` names `a` (or `any`), covers `x`, and has every condition true at `n`; and
-2. no statement of `s`'s `deny` names `a` (or `any`), covers `x`, and has every condition true at `n`.
+A request is (set `s`, action `a`, target `x`, source network `n`). `s` permits it when all four hold ([grant-scope.md, Adds and removes](./grant-scope.md#adds-and-removes)):
 
-An explicit deny wins over any allow, and a request no allow covers is refused, as in AWS's evaluation logic. **A set is evaluated alone.** A component that runs as two sets acts as each of them in turn: a deny in one never limits the other, as with two IAM roles. A guardrail that must bind every set is written into each set's `deny` ([Decision 2](#decision-2-the-shape-of-the-language)).
+1. **Some document of `s` allows it and does not deny it:** `s`'s own `allow`; the granted `any("*")`, when `s` is granted within a scope that covers `x`; or a `Policy` of `s` whose `allow` covers the request at `n` and whose `deny` does not.
+2. **Every deny that covers it is lifted:** `s`'s own `deny` only if `s` is revoked, and each covering `Policy` only if that `Policy` is revoked.
+3. **Every guardrail that bounds `s` lets it through or is revoked:** the target lies outside its `over`, or its `deny` does not cover the request and its ceiling, if any, does.
+4. **The request is in scope:** a name always covers; a pattern covers `x` when `x` or `s` has no account, or `x`'s account is within `s`'s, or the target admits `s` ([scope](./grant-scope.md#scope)).
+
+An explicit deny wins over any allow, and a request no allow covers is refused, as in AWS's evaluation logic. **A set is evaluated alone.** A component that runs as two sets acts as each of them in turn: a deny in one never limits the other, as with two IAM roles. A deny that must bind every set is a `Guardrail`.
 
 ### Where the attacker sends from
 
@@ -95,23 +103,28 @@ Each request picks its own position. The same request (same set, action and targ
 
 ### Escalation
 
-The attacker starts by **holding** the subject: a permission set, or every set in a component's `runsAs`. Holding is monotone: nothing the attacker does makes it lose a set. In each round, for each set `s` it holds:
+<!-- constrained-by ./grant-scope.md#adds-and-removes -->
+<!-- constrained-by ./grant-scope.md#scope -->
 
-- **assume:** if `s` permits `assume` on `T`, and `T` has no `trusts` or `T`'s `trusts` contains `s`, the attacker holds `T`. Both sides must agree, as with an IAM role's trust policy and the caller's identity policy. A trust policy that names the account root (and so leaves the decision to the caller's policy) is written by leaving `trusts` out.
+The attacker starts by **holding** the subject (a permission set, or every set in a component's `runsAs`) and every set marked `anyone`. Holding is monotone: nothing the attacker does makes it lose a set. In each round, for each set `s` it holds:
+
+- **assume:** the attacker holds `T` when `T`'s `trusts` names `s` (or `s`'s account) and the two are in one account, which is enough on its own; or when `s` permits `assume` on `T` and `T`'s `trusts` is left out (same account) or names `s` or an account that holds `s` (another account).
 - **pass:** if `s` permits `pass` on `T`, the attacker holds `T`.
-- **grant:** if `s` permits `grant` on `T`, `T` is **granted**: from then on `T` permits every request, whatever its `deny` says. Whoever may attach a policy may detach one too (`iam:DeleteRolePolicy`, `iam:DetachRolePolicy`), so a deny on the set no longer holds ([Decision 4](#decision-4-which-escalations), as the user took it). Granting a set the attacker does not hold changes nothing until it holds it.
+- **grant:** if `s` permits `grant` on a set `T`, `T` is granted `any("*")` within `T`'s scope; on an account `A`, `s` is granted `any("*")` within `A`. The grant adds a document and lifts nothing: every deny, `Policy` and guardrail still binds. Since `any` includes `revoke`, a granted set may lift its own deny one round later, unless that deny also covers `revoke`.
+- **revoke:** if `s` permits `revoke` on a set, a `Policy` or a `Guardrail`, that layer is lifted for every later request.
 - **write on compute:** if `s` permits `write` on a component that can be taken over (the rule of [component roles](./compromise.md#component-roles): `type` `"vm"`, `"container"` or `"function"`, or `compromisable: true`), the attacker runs its own code there and holds every set in that component's `runsAs` (`lambda:UpdateFunctionCode`, `ssm:SendCommand`).
+- **created sets:** a set whose `createdBy` names a held set is held through its `trusts` or a `pass` like any other set. No pattern matches it, and no deny of its creator binds it.
 
 Rounds repeat until nothing changes. **Damage** is then every (action, component) with action `read`, `write` or `delete` that some held set permits, and every held set.
 
-The power of the attacker is monotone in what it holds: more sets, or more granted sets, never permit less. So the closure is a least fixpoint, and the minimal-set search of `compromise.rs` could later read it ([Decision 5](#decision-5-how-results-meet-compromise)).
+The power of the attacker is monotone in what it holds: more sets, grants or revokes never permit less. So the closure is a least fixpoint, and the minimal-set search of `compromise.rs` could later read it ([Decision 5](#decision-5-how-results-meet-compromise)).
 
 ### The check `cannot`
 
 `cannot(X, "action", target)` is **met** when no chain of escalations from `X` reaches the damage, and **unmet** otherwise, with one chain as the counterexample.
 
 - `X`: a `PermissionSet` (the attacker holds it, and controls no component) or a `Component` (the attacker holds its `runsAs`).
-- `"action"`: `"read"`, `"write"`, `"delete"` or `"any"` (any of the three) on a component, a role (any member) or a pattern matching component names; or `"hold"` on a permission set or a pattern matching set names (the attacker comes to hold it, by any route).
+- `"action"`: `"read"`, `"write"`, `"delete"` or `"any"` (any of the three) on a component, a role (any member) or a pattern matching component names; or `"hold"` on a permission set or a pattern matching set names (the attacker comes to hold it, by any route). A pattern leaves out the sets held from the start (P47 Decision 14).
 - `.from(N)`: the attacker's positions, as [above](#where-the-attacker-sends-from).
 - The verdict is never `not decided`: the model is finite and the search is complete ([Decision 3](#decision-3-how-escalation-is-bounded)).
 - `compromise` and `verify` both print it. The exit code follows [cli-reference.md](./cli-reference.md#exit-codes): 1 if any `cannot` is unmet.
@@ -124,7 +137,8 @@ The power of the attacker is monotone in what it holds: more sets, or more grant
 | `InvalidClause` | Error | A statement that is not `action(target, ...)` with an action of the table; a statement with no target; a condition other than `.from`/`.notFrom`, or one with no network; `cannot` with an action not in its list, or with `.from` twice |
 | `UnmatchedPattern` | Warning | A pattern in a statement, or the target pattern of `cannot`, matches no declaration of the kinds it is matched against. A typo in an `allow` would hide damage, so it does not pass silently. One per pattern |
 | `VacuousSubject` | Warning | `cannot`'s subject is a component with no `runsAs` (or `runsAs: []`): the attacker holds no set, so the check is `met` with nothing to escalate from. The verdict does not change (P46, [iam-import.md](./iam-import.md#implemented-in-p46)) |
-| `HeldFromStart` | Warning | A `"hold"` whose target, a name or a pattern, matches a set the attacker holds from the start (the subject, or a set of a component subject's `runsAs`): the check is `unmet` whatever the sets allow. The verdict does not change (P46) |
+| `HeldFromStart` | Warning | A `"hold"` whose target names a set the attacker holds from the start (the subject, a set of a component subject's `runsAs`, or an `anyone` set): the check is `unmet` whatever the sets allow. The verdict does not change (P46). A pattern never warns, since it leaves those sets out (P47) |
+| `PolicyAccount` | Error | A `Policy` and a set it is attached to both carry an account, and the two differ (P47) |
 
 A component with `runsAs` gets no `OrphanComponent`, like the other components the security checks read.
 
@@ -147,7 +161,7 @@ cannot(App, "delete", OrdersA): unmet
 
 - Each block starts with a blank line. The set block lists, in name order, the sets held (the set itself among them) and, for each of `read`, `write`, `delete`, the components (`none` when there are none). It reads the set from anywhere.
 - The `cannot` line is `cannot(X, "action", target) from N: verdict` with `from N` only when `.from` is written; `target` is the name or the pattern as written (in quotes for a pattern).
-- An unmet `cannot` prints its chain, one step per line, in the order the steps happen. The steps are `C runs as S` (a component subject's start), `S assumes T`, `S passes T`, `S grants T`, `S writes C` (followed by the line `C runs as T1, T2` when the write takes compute over), and the last step, `S reads C`, `S writes C`, `S deletes C`, or, for `"hold"`, the step that gains the set. A step ends with ` from N` when a condition of the deciding set covers the request, `N` being the network the attacker sent from (`elsewhere` for a network not in the model). A `"hold"` of the subject itself prints no step. The chain is one the solver found, not necessarily the shortest ([Implemented](#implemented) gives the rule that picks it).
+- An unmet `cannot` prints its chain, one step per line, in the order the steps happen. The steps are `C runs as S` (a component subject's start), `S assumes T`, `S passes T`, `S grants T` (a set or an account), `S revokes X` (a set, `Policy` or `Guardrail`), `S creates T` (before the first step on a created set), `S writes C` (followed by the line `C runs as T1, T2` when the write takes compute over), and the last step, `S reads C`, `S writes C`, `S deletes C`, or, for `"hold"`, the step that gains the set. A step ends with ` from N` when a condition of the deciding set covers the request, `N` being the network the attacker sent from (`elsewhere` for a network not in the model). A `"hold"` of the subject itself prints no step. The chain is one the solver found, not necessarily the shortest ([Implemented](#implemented) gives the rule that picks it).
 - `verify` prints the `cannot` lines and their chains after the `resistsCompromise` lines, with no blank line and no set block.
 - **The `bounds:` line:** for a model with a permission set, `compromise` appends `; permissions: every escalation, conditions on the source network only`. `verify` appends the same for a model with a `cannot`. A model with neither prints the line it prints today, byte for byte.
 - `compromise --smt2 DIR` also writes, for each set block and each `cannot`, the queries it asked as an SMT-LIB 2 file (`DIR/<name>.smt2`, numbered for `cannot`), so any SMT solver can check them ([Decision 1](#decision-1-the-solver-and-how-it-is-linked)).
@@ -160,17 +174,26 @@ For the fragment of P44 the answer is a least fixpoint over a finite model, and 
 - **Counterexamples:** one satisfying assignment is the chain to print; no separate search is written.
 - **What comes next:** "no k stolen credentials together reach the DB" (a cardinality constraint over the start, the analogue of minimal compromise sets), conditions on numeric ranges (a CIDR as a bit-vector, a time window), and names outside the model (a role the attacker can create that matches `arn:...:role/app-*`, a string-theory question). None of these is a fixpoint. P44 builds the encoding and the solver interface on the smallest fragment where two independent methods can be compared exhaustively.
 
-**The encoding of one subject.** Let `S` be the permission sets (`n = |S|`), `C` the components, and `K = 2n`.
+**The encoding of one subject.**
 
-- `h[s][k]` (the attacker holds `s` after `k` rounds) and `g[s][k]` (`s` is granted after `k` rounds), for `k = 0..K`.
+<!-- constrained-by ./grant-scope.md#fixpoint-and-encoding -->
+
+Let `S` be the permission sets, `C` the components, `A` the accounts, `P` the `Policy` and `G` the `Guardrail` declarations. Each round `k` has these monotone bits ([grant-scope.md](./grant-scope.md#fixpoint-and-encoding)):
+
+- `h[s][k]`: the attacker holds `s`;
+- `g[s][a][k]`: `s` is granted `any("*")` with scope `a`, for each account and "none";
+- `r[s][k]`, `r[p][k]`, `r[q][k]`: the own deny of `s`, the `Policy` `p`, the `Guardrail` `q` is revoked.
+
+`K` is the number of bits. Every round turns on at least one, or the closure is fixed, so `K` rounds reach the fixpoint and the unrolling stops at the first round equal to the one before.
+
 - One context variable per request `(s, a, x)` whose statements have a condition: a finite-domain variable over the attacker's positions, encoded one-hot (exactly one of `src[s,a,x] = p` for each position `p`). A condition `.from(N)` is the disjunction of the positions that are `N` or part of it. A request with no conditional statement has a constant answer and no variable.
-- `perm(s, a, x)` = (some covering allow with its conditions true) ∧ ¬(some covering deny with its conditions true), at that request's context. `perm_k(s, a, x)` = (`perm(s, a, x)` ∨ (`g[s][k]` ∧ no covering deny true)), the second disjunct being the granted `any("*")`.
-- `h[s][0]` ⇔ `s` is a start set; `g[s][0]` ⇔ false.
-- `h[t][k+1]` ⇔ `h[t][k]` ∨ ⋁ over `s` of `h[s][k]` ∧ (`perm_k(s, assume, t)` ∧ trust(t, s) ∨ `perm_k(s, pass, t)` ∨ ⋁ over compute `c` with `t` in its `runsAs` of `perm_k(s, write, c)`).
-- `g[t][k+1]` ⇔ `g[t][k]` ∨ ⋁ over `s` of `h[s][k]` ∧ `perm_k(s, grant, t)`.
+- `perm_k(s, a, x)` is the four-part rule of [Evaluation of one request](#evaluation-of-one-request) with the bits of round `k`: (own allow ∨ ⋁ over `a'` covering `x` of `g[s][a'][k]` ∨ ⋁ over `p` of (`p` allows ∧ ¬`p` denies)) ∧ (¬own deny ∨ `r[s][k]`) ∧ ⋀ over covering `p` of `r[p][k]` ∧ ⋀ over binding `q` of `r[q][k]`, at that request's context. Scope is applied when patterns are expanded.
+- `h[s][0]` ⇔ `s` is a start set or `anyone`; every `g` and `r` bit is false at round 0.
+- `h[t][k+1]` ⇔ `h[t][k]` ∨ ⋁ over `s` of `h[s][k]` ∧ (trust(t, s) ∨ `perm_k(s, assume, t)` ∧ admits(t, s) ∨ `perm_k(s, pass, t)` ∨ ⋁ over compute `c` with `t` in its `runsAs` of `perm_k(s, write, c)`).
+- `g` and `r` bits turn on the same way from `perm_k(s, grant, ·)` and `perm_k(s, revoke, ·)`.
 - A goal, such as "delete on `c`", is ⋁ over `s` of `h[s][K]` ∧ `perm_K(s, delete, c)`; "hold `t`" is `h[t][K]`.
 
-Each round depends only on the round before, so no cycle of escalations can support itself (an encoding `h[t] ⇔ start ∨ ⋁ h[s] ∧ edge` without rounds would let two sets that assume each other hold each other from nothing). Every round adds a set or a grant, or none ever again, so `K = 2n` rounds reach the fixpoint: the bound is complete, not an approximation.
+Each round depends only on the round before, so no cycle of escalations can support itself (an encoding `h[t] ⇔ start ∨ ⋁ h[s] ∧ edge` without rounds would let two sets that assume each other hold each other from nothing).
 
 **The theory.** Booleans, and finite domains encoded one-hot: patterns are expanded to the names they match before encoding, so the formula is propositional (an eager, bit-blasted encoding of finite-domain SMT). The SMT-LIB files declare only `Bool` constants, so z3, cvc5 or any SAT-backed solver reads them. String and regex theory (QF_S) would decide patterns against names that are not in the model; it is not in P44.
 
@@ -217,6 +240,8 @@ Alternatives:
 
 ### Decision 4: which escalations
 
+**Changed by P47:** a grant adds and lifts nothing; the deed `revoke` lifts a layer ([grant-scope.md, Decision 1](./grant-scope.md#decision-1-what-grant-gives)). The text below records the P44 choice.
+
 **Taken: `grant` also removes the set's denies (the first alternative below).** The rest of the recommendation stands.
 
 **Recommended: `assume` (both the caller's allow and the target's `trusts`), `pass` (no trust read), `grant` (adds an unconditional `any("*")`; the granted set's own `deny` stays), and `write` on compute (holds the compute's `runsAs`).**
@@ -261,7 +286,7 @@ No model writes `PermissionSet`, `runsAs` or `cannot` (checked over the 1,050 `.
 
 ## Acceptance
 
-- An oracle written before the implementation and from this document alone, `prototype/permissions/oracle.py`: random small models (sets, components that run as them, roles, networks with `partOf`, allow and deny with names, patterns and conditions, `trusts`, escalation chains and cycles not reachable from the start), the per-set damage and every `cannot` verdict computed by an explicit fixpoint with no solver, compared with `infracle compromise`; each counterexample chain replayed step by step against the rules. No difference on at least 1,000 models over several seeds, and coverage counters that show denies, patterns, conditions, grants, write-takeovers, trust refusals, chains of three or more hops and cycles each deciding some answer.
+- An oracle written before the implementation and from this document alone, `prototype/permissions/oracle.py` (removed in P47; its P44 rules live on as `P47_NO_RULE=1` of [`prototype/permissions/p47/oracle.py`](../prototype/permissions/p47/README.md)): random small models (sets, components that run as them, roles, networks with `partOf`, allow and deny with names, patterns and conditions, `trusts`, escalation chains and cycles not reachable from the start), the per-set damage and every `cannot` verdict computed by an explicit fixpoint with no solver, compared with `infracle compromise`; each counterexample chain replayed step by step against the rules. No difference on at least 1,000 models over several seeds, and coverage counters that show denies, patterns, conditions, grants, write-takeovers, trust refusals, chains of three or more hops and cycles each deciding some answer.
 - Mutants that must each be caught by the oracle or a test: deny ignored; a pattern read as a literal name; escalation stopped after one round; conditions dropped; `trusts` ignored; `grant` not read.
 - The `--smt2` files of the sample models, given to z3, give the answers the CLI printed.
 - Every existing model's `avail`, `cuts`, `paths`, `verify` and `compromise` output equals the output of the binary built from `b3e0dbd`.

@@ -2,7 +2,7 @@
 //! binary: the two samples' set blocks, verdicts and chains; what `verify` prints; the escalations
 //! one by one (assume and trust, pass, grant, write on compute); conditions; rounds and cycles;
 //! the SMT-LIB files; and each diagnostic of the memo's table. The random comparison with an
-//! explicit fixpoint is `prototype/permissions/oracle.py`.
+//! explicit fixpoint is `prototype/permissions/p47/oracle.py` (P47; it replaced P44's oracle).
 
 mod common;
 use common::*;

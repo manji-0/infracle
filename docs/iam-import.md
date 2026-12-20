@@ -7,7 +7,7 @@
 <!-- constrained-by ./terraform.md#drift-check -->
 <!-- constrained-by ./terraform-flow.md#what-happens-on-regeneration -->
 
-Status: design. The Decisions below are recommendations; the user has not taken them yet. The checks in [`p45-checks`](../prototype/terraform/patterns/p45-checks/run.sh) were written before any implementation.
+Status: implemented in P45 and P46, and changed by P47 ([grant-scope.md](./grant-scope.md)). The user took the Decisions below; P47 replaced D-trust, D-not and the GCP half of D-pass. The sections [Trust policies](#trust-policies-aws), [The action table](#the-action-table), [Conditions](#conditions) and [`drift`](#drift) describe P47. The checks in [`p45-checks`](../prototype/terraform/patterns/p45-checks/run.sh) were written before the P45 implementation.
 
 ## The problem
 
@@ -59,7 +59,7 @@ Not read, or not readable:
 
 | State | Declaration | Its statements |
 |---|---|---|
-| `aws_iam_role` | `const IamRole<Name>: PermissionSet = { label: "<address>", allow, deny, trusts, terraform: "<address>" }` | The union of the role's policies, as S3b reads it: inline (`inline_policy`, `aws_iam_role_policy`) and attached (`managed_policy_arns`, `aws_iam_role_policy_attachment`; customer policies from `aws_iam_policy`, AWS managed policies from a table). Plus the `Allow`s of resource policies the state holds that name the role (`aws_sqs_queue_policy`, a queue's or topic's `policy`, `aws_sns_topic_policy`) |
+| `aws_iam_role` | `const IamRole<Name>: PermissionSet = { label: "<address>", allow, deny, policies, trusts, account, terraform: "<address>" }`; each document that keeps a `Deny` is a `Policy` of its own, one per attachment (P47 Decision 2) | The union of the role's policies, as S3b reads it: inline (`inline_policy`, `aws_iam_role_policy`) and attached (`managed_policy_arns`, `aws_iam_role_policy_attachment`; customer policies from `aws_iam_policy`, AWS managed policies from a table). Plus the `Allow`s of resource policies the state holds that name the role (`aws_sqs_queue_policy`, a queue's or topic's `policy`, `aws_sns_topic_policy`) |
 | `aws_iam_user` | `const IamUser<Name>: PermissionSet = { ..., trusts: [] }` | The user's own policies (`aws_iam_user_policy`, `aws_iam_user_policy_attachment`) and those of every group it is in (`aws_iam_user_group_membership`, `aws_iam_group_membership`; `aws_iam_group_policy`, `aws_iam_group_policy_attachment`). A user cannot be assumed, so `trusts: []` |
 | `aws_iam_group` | No declaration ([D-principals](#decision-d-principals-which-principals-become-sets)) | Folded into its members |
 | `google_service_account`, and any `serviceAccount:` of a project in the state that a component runs as or a grant names | `const ServiceAccount<Name>: PermissionSet = { label: "<address>", allow, terraform: "<address>" }` (an account with no resource: an identity, below). No `trusts`: GCP has no trust policy, and the grant on the account is written on the caller | The grants that name it as `member`, from project grants (`google_project_iam_member`, `_binding`, `_policy`) and resource grants on modeled resources (`google_service_account_iam_*` on a set; `google_pubsub_topic_iam_*`, `google_pubsub_subscription_iam_*`, `google_cloud_run_v2_service_iam_*`, `google_cloudfunctions2_function_iam_*`, `google_compute_instance_iam_*` on a component) |
@@ -84,14 +84,14 @@ Each `Allow` statement of `assume_role_policy` whose action covers `sts:AssumeRo
 | Principal | Reading |
 |---|---|
 | `{"Service": ...}` | Adds nothing to `trusts`. It marks the role as one a service may run as, which [D-pass](#decision-d-pass-pass-and-takeover-preconditions) reads |
-| A role or user ARN of the same account, in the state | Added to `trusts`, **and** `assume(T)` is written on that principal's set ([D-trust](#decision-d-trust-a-same-account-trust-without-an-identity-allow)) |
-| The account itself (`arn:aws:iam::<own>:root` or the bare id) | `trusts` is left out: any set of the account whose policies allow `sts:AssumeRole` on the role may assume it (P44: "A trust policy that names the account root ... is written by leaving `trusts` out") |
+| A role or user ARN of the same account, in the state | Added to `trusts`. That is enough on its own, so no `assume(T)` is written on the principal (P47 Decision 6, replacing [D-trust](#decision-d-trust-a-same-account-trust-without-an-identity-allow)) |
+| The account itself (`arn:aws:iam::<own>:root` or the bare id) | The account's `Account` is added to `trusts`: any set of the account whose policies allow `sts:AssumeRole` on the role may assume it (P47) |
 | Another account, or an ARN inside it | The identity `IdentityAccount<ID>` is added to `trusts` and gets `assume(T)` |
 | `{"Federated": <provider>}` | The identity `IdentityOidc<Name>` or `IdentitySaml<Name>` is added to `trusts` and gets `assume(T)` |
-| `"*"` or `{"AWS": "*"}` | `trusts` is left out, and the identity `IdentityAnyone` (`label: "*"`) gets `assume(T)` |
+| `"*"` or `{"AWS": "*"}` | Left out of `trusts`; the identity `IdentityAnyone` (`label: "*"`, `anyone: true`) gets `assume(T)`, and every attacker holds it (P47) |
 | A same-account ARN not in the state | A `// note:`. It adds nothing |
 
-A trust policy with no statement that lets an AWS principal assume the role gives `trusts: []`. The account root wins over named principals: a trust that names both leaves `trusts` out, and still writes `assume(T)` on the named sets. Conditions in a trust policy (`sts:ExternalId`, `token.actions.githubusercontent.com:sub`) are not read. Each leaves a `// note:`, and the statement counts as if it had none.
+A trust policy with no statement that lets an AWS principal assume the role gives `trusts: []`. Outside identities are sets in their own `Account` (`AwsAccount<ID>`, a provider's host), so no pattern of an in-state set reaches them ([grant-scope.md, Outsiders](./grant-scope.md#outsiders-and-anonymous-callers)). Conditions in a trust policy (`sts:ExternalId`, `token.actions.githubusercontent.com:sub`) are not read. Each leaves a `// note:`, and the statement counts as if it had none.
 
 ### Reading a statement
 
@@ -114,10 +114,14 @@ The table maps provider actions to deeds, by the kind of the target. It lives in
 |---|---|---|---|
 | `sts:AssumeRole` | `assume` | the role | Principal page, trust policies |
 | `iam:PassRole` | `pass` | the role | PassRole page |
-| `iam:PutRolePolicy`, `AttachRolePolicy`, `DeleteRolePolicy`, `DetachRolePolicy`, `PutRolePermissionsBoundary`, `DeleteRolePermissionsBoundary` | `grant` | the role | IAM actions page: "Permissions management" |
-| `iam:PutUserPolicy`, `AttachUserPolicy`, `DeleteUserPolicy`, `DetachUserPolicy` | `grant` | the user | same |
-| `iam:PutGroupPolicy`, `AttachGroupPolicy`, `DeleteGroupPolicy`, `DetachGroupPolicy` | `grant` | each user in the group | same |
-| `iam:CreatePolicyVersion`, `SetDefaultPolicyVersion` on a customer policy | `grant` | each set the policy is attached to | same |
+| `iam:AttachRolePolicy`, `AttachUserPolicy` | `grant` | the role or user | PutRolePolicy page |
+| `iam:PutRolePolicy`, `PutUserPolicy` | `grant`, and `revoke` of each inline `Policy` | the role or user | PutRolePolicy page ("Adds or updates") |
+| `iam:DeleteRolePolicy`, `DeleteUserPolicy` / `DetachRolePolicy`, `DetachUserPolicy` | `revoke` of each inline / attached `Policy` | the role or user | *inference* / DetachRolePolicy page |
+| `iam:AttachGroupPolicy` / `PutGroupPolicy` | `grant` of each member / and `revoke` of the members' copies of inline documents | each user in the group | *inference* |
+| `iam:DeleteGroupPolicy`, `DetachGroupPolicy`, `RemoveUserFromGroup` | `revoke` of the members' (or that user's) copies of the group's documents | the users | *inference* |
+| `iam:CreatePolicyVersion`, `SetDefaultPolicyVersion` on a customer policy | `grant` of each holder, and `revoke` of every `Policy` made from it | each set the policy is attached to | boundaries page |
+| `iam:PutRolePermissionsBoundary`, `DeleteRolePermissionsBoundary` (and the `User` pair) | `revoke` of the boundary guardrail; nothing until the guardrail import exists | the role or user | boundaries page |
+| `iam:CreateRole`, `CreateUser` | a created set per account and kind (`IamRoleCreated<ID>`, `IamUserCreated<ID>`, `createdBy` its creators) | own accounts | boundaries page |
 | `iam:UpdateAssumeRolePolicy` | `pass` (holds the role whatever its trust) | the role | *inference*, [D-indirect](#decision-d-indirect-actions-the-seven-do-not-name) |
 | `iam:CreateAccessKey`, `CreateLoginProfile`, `UpdateLoginProfile` | `pass` (a new credential of the user) | the user | *inference*, D-indirect |
 | `iam:AddUserToGroup` | `grant` | every user set | *inference*, D-indirect |
@@ -140,11 +144,12 @@ Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions an
 | Permission | Deed | Target |
 |---|---|---|
 | `iam.serviceAccounts.actAs` | `pass` | the account |
-| `iam.serviceAccounts.getAccessToken`, `getOpenIdToken`, `implicitDelegation`, `signBlob`, `signJwt`; `iam.serviceAccountKeys.create` | `assume` | the account |
+| `iam.serviceAccounts.getAccessToken`, `implicitDelegation`, `signBlob`, `signJwt`; `iam.serviceAccountKeys.create` | `assume` | the account. `getOpenIdToken` gives nothing (P47 Decision 10) |
+| `iam.serviceAccounts.create` | a created set `ServiceAccountCreated<Project>` | every project the grant reaches (P47) |
 | `iam.serviceAccounts.setIamPolicy` | `assume` (the caller grants itself a token role) | the account (*inference*, D-indirect) |
-| `resourcemanager.projects.setIamPolicy` | `grant` | every set of the project (*inference*, not verified on a page) |
+| `resourcemanager.projects.setIamPolicy`, `folders.setIamPolicy`, `organizations.setIamPolicy` | `grant` of that `Account`; a folder or organization grant reaches the projects below by `partOf` (P47, O1 and O2) | the project, folder or organization |
 | `pubsub.topics.publish` / `pubsub.subscriptions.consume` / `pubsub.topics.delete` | `write` / `read` / `delete` | the topic (subscriptions fold into it, as in S3c) |
-| `run.services.update` / `run.services.delete` | `write` (takeover) / `delete` | the Cloud Run service |
+| `run.services.update` / `run.services.delete` | `write` (takeover, only with `actAs` on every account the service runs as, P47 Decision 9) / `delete` | the Cloud Run service |
 | `cloudfunctions.functions.update`, `.sourceCodeSet` / `.delete` | `write` (takeover) / `delete` | the function |
 | `compute.instances.setMetadata`, `.setServiceAccount`; `compute.projects.setCommonInstanceMetadata` (every instance of the project) / `compute.instances.delete` | `write` (takeover: SSH keys and startup scripts are metadata, *inference*) / `delete` | the instance |
 | `cloudsql.instances.export` / `cloudsql.instances.import` / `cloudsql.users.create`, `.update` / `cloudsql.instances.delete` | `read` / `write` / `read` and `write` (a new database password) / `delete` | the Cloud SQL instance |
@@ -160,10 +165,11 @@ P44 conditions are the source network only (`.from`, `.notFrom`). Each condition
 | The same with `StringNotEquals` or `StringNotLike` | `.notFrom(Vpc<Name>)`. This is the common guardrail "deny unless through our endpoint". AWS leaves the key out of the request when no endpoint is used, a negated operator is then true, and a request from `elsewhere` is "from none of them" in P44. The two agree |
 | `aws:SourceVpce`, value the `id` of an `aws_vpc_endpoint` in the state | As `aws:SourceVpc`, with the endpoint's VPC (*inference*: an endpoint is reached from its VPC; peered or TGW-attached VPCs are not added) |
 | `aws:SourceIp` with `IpAddress` / `NotIpAddress` | `.from(N)` / `.notFrom(N)` only when the generated model declares a network whose CIDR is exactly the value (an S2a external source `External<CIDR>`). Otherwise not read. The key holds a **public** address, so a request from a private subnet arrives with its NAT's address, and the model ties no VPC or subnet to it. A SourceIp condition never maps to a VPC |
-| A value naming nothing in the state, `...IfExists` operators, and every other key (`aws:PrincipalOrgID`, `aws:MultiFactorAuthPresent`, tags, time, `aws:ViaAWSService`, `iam:PassedToService`) | Not read, as in S3b: an `Allow` keeps its other conditions and loses this one; a `Deny` with it is dropped. One `// note:` per statement, naming the keys in lower case and name order |
+| `iam:PassedToService` with `StringEquals` or `StringLike` | `pass(T)` only for a role whose trust names a matching service; otherwise nothing for that role, with a note. The statement gives nothing for any action but `iam:PassRole` (P47 Decision 11, [Implemented](./grant-scope.md#implemented)) |
+| A value naming nothing in the state, `...IfExists` operators, and every other key (`aws:PrincipalOrgID`, `aws:MultiFactorAuthPresent`, tags, time, `aws:ViaAWSService`) | Not read, as in S3b: an `Allow` keeps its other conditions and loses this one; a `Deny` with it is dropped. One `// note:` per statement, naming the keys in lower case and name order |
 | GCP `condition` (CEL) | Not read, as in S3c: the grant counts, with a `// note:` naming the condition's `title` |
 
-`iam:PassedToService` limits which service the role is passed to, not which role. It is read as not limiting, with no note.
+The P45 reading of `iam:PassedToService` (not limiting, no note) is replaced by the row above.
 
 ### What is left as a `// note:`
 
@@ -189,21 +195,21 @@ Set names come from the address, as every generated name does (`aws_iam_role.adm
 - **Deny is read.** S3b reads identity-policy denies, and so does P45. A deny in a resource policy is still not read, as in S3b, with a note. It could only remove damage.
 - **More resources are read.** Users, groups and their policies, trust policies, `google_service_account_iam_*`, `google_project_iam_policy` and the resource-level grants above. Each leaves `// not modeled:` (users, groups) or becomes `folded` in the registry.
 - **The S3c role table grows** from two permissions (`pubsub.topics.publish`, `pubsub.subscriptions.consume`) to the GCP rows above, built the same way: for each permission, the roles Google lists as holding it.
-- **Outside principals become identities, not only components.** S3b's `Account<ID>` and S3c's `Principal<Name>` stay as they are, for the network question. P45 writes an `Identity…` set for the credential question. Joining them, `runsAs: [IdentityX]` on the external component, would let a later stage combine the two questions (P44 Decision 5). It is not written in P45.
+- **Outside principals become identities, not only components.** S3b's `Account<ID>` and S3c's `Principal<Name>` answer the network question; the `Identity…` set answers the credential question. Since P47 the external component carries `runsAs: [IdentityX]` and `account`, and both come from one reading of the policy ([grant-scope.md, Outsiders](./grant-scope.md#outsiders-and-anonymous-callers)).
 
 ### `drift`
 
 `drift` compares, by `terraform` address (identities by `label`):
 
-- a set's `allow`, `deny` and `trusts`. Statements are compared as sets, a multi-target statement being one per target, names replaced by their declarations' `terraform` addresses, patterns as text;
-- a component's `runsAs`, as a set of addresses.
+- a set's `allow`, `deny`, `trusts`, `account` and `policies`, and a `Policy`'s `allow`, `deny` and `account`. Statements are compared as sets, a multi-target statement being one per target, names replaced by their declarations' `terraform` addresses, patterns as text;
+- a component's `runsAs`, as a set of addresses. A component's `account`, `anyone` and `createdBy` are not compared (P47).
 
 A role or service account gone from the state is `DriftMissing`. An IAM role, user or service account no declaration names is `DriftUnmodeled`, since they become declared kinds. When the comparison runs is [D-existing](#decision-d-existing-existing-output-and-when-drift-compares). Each set gives at most one diagnostic, with its fields joined by `; ` as S3b does.
 
 | State change (AWS pattern) | Diagnostic |
 |---|---|
 | Delete `aws_iam_role_policy.deployer` | One `DriftMismatch` (`allow` of `IamRoleDeployer`) |
-| Remove `aws_iam_role.worker`'s ARN from deployer's trust policy | Two `DriftMismatch`: `trusts` of `IamRoleDeployer`, `allow` of `IamRoleWorker` |
+| Remove `aws_iam_role.worker`'s ARN from deployer's trust policy | One `DriftMismatch`: `trusts` of `IamRoleDeployer` (two before P47, which also wrote `assume` on worker) |
 | Empty `aws_instance.app`'s `iam_instance_profile` | One `DriftMismatch` (`runsAs` of `InstanceApp`) |
 | Delete `aws_iam_role.insights` and its attachment | One `DriftMissing` |
 | Remove the `cannot` checks (under the recommended D-existing) | Only `DriftMissing` and `DriftUnmodeled` remain |
@@ -264,6 +270,8 @@ Alternatives:
 
 ### Decision D-not: NotAction, NotResource, boundaries, SCPs
 
+**Changed by P47:** guardrails (boundaries, SCPs, GCP deny policies) have a shape, `Guardrail`, and their import is a later stage ([grant-scope.md, Guardrails](./grant-scope.md#guardrails)).
+
 **Recommended:**
 
 - **`NotAction`** is matched against the rows like `Action`: `PowerUserAccess` covers every row but `iam:*`, `organizations:*` and `account:*`, so it gives `read`, `write`, `delete` on everything and `assume("*")`, but no `pass` or `grant`.
@@ -298,6 +306,8 @@ The alternative for set targets is **names instead of `"*"` for `assume`, `pass`
 
 ### Decision D-trust: a same-account trust without an identity allow
 
+**Changed by P47:** a same-account trust that names the caller is enough on its own, and no `assume` is written on the caller ([grant-scope.md, Decision 6](./grant-scope.md#decision-6-a-same-account-trust-is-enough-on-its-own)).
+
 **Recommended: a trust policy that names a role or user of the same account lets it assume the role on its own, so the import writes `assume(T)` on that set as well as `T`'s `trusts`.** The evaluation page says a resource policy naming a role ARN is limited only by a boundary or session policy, and a trust policy is a resource policy. That it needs no identity allow is an *inference* from those quotes. No page says it in one sentence.
 
 In the fixture, deployer's trust names `worker`, whose policies never mention deployer. Under the recommended reading, `cannot(IamRoleWorker, "hold", IamRoleAdmin)` is `unmet`.
@@ -305,6 +315,8 @@ In the fixture, deployer's trust names `worker`, whose policies never mention de
 Alternative: **both sides are needed** (`assume` only when the caller's policy allows it, as P44 evaluates it). Then that check is `met`, and worker holds only itself. If AWS honours the trust alone, this alternative hides a real path. If AWS does not, the recommended reading adds a false one. The recommended reading errs toward reachable.
 
 ### Decision D-pass: pass and takeover preconditions
+
+**Changed by P47:** on GCP a takeover needs `actAs` held by the same member, and on AWS `iam:PassedToService` is read ([grant-scope.md, Preconditions](./grant-scope.md#preconditions-of-a-takeover-p4)).
 
 **Recommended:**
 

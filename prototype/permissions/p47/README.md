@@ -2,7 +2,7 @@
 
 <!-- derived-from ../../../docs/grant-scope.md#checks -->
 
-These checks were written before P47's implementation, from [grant-scope.md](../../../docs/grant-scope.md) alone. Each one fails on today's binary and passes once P47 is implemented with the recommended Decisions. Run every command from the repository root. `B` is the binary under test (default `target/release/infracle`).
+These checks were written before P47's implementation, from [grant-scope.md](../../../docs/grant-scope.md) alone. Each one failed on the binary before P47 and passes on the P47 implementation (branch `p47-grant-scope`). Run every command from the repository root. `B` is the binary under test (default `target/release/infracle`).
 
 | File | What it checks | Run |
 |---|---|---|
@@ -12,7 +12,20 @@ These checks were written before P47's implementation, from [grant-scope.md](../
 | `expected/` | The `p45-checks` answers under P47 (`aws.expected`, `gcp.expected`), and the permission sets the import must write (`aws.p47.infra`, `gcp.p47.infra`) | `sh prototype/permissions/p47/run_p45.sh [B]`, and `--selfcheck` to compute the answers from `*.p47.infra` with the oracle |
 | `core.infra` | Hand-written probes of X1, `revoke`, scope, outsiders and created sets, with an `// expect:` line | `sh prototype/permissions/p47/run_core.sh [B]`, and `--oracle` to check the oracle |
 
-## Results on today's binary (2026-12-20)
+## Results on the P47 binary (2026-12-20)
+
+| Command | Result |
+|---|---|
+| `oracle.py B 1000 4242` and seed `7` | (A) P44 syntax: `diffs 0`; (B) new syntax (994 of 1,000 use it): `diffs 0`, none rejected, on each seed |
+| `P47_NO_RULE=1 oracle.py A 1000 4242` and seed `7`, `A` the binary of `a30772e` | `diffs 0` on each: the P44 rules still describe the binary before P47 |
+| `checks.py` | 32 flip checks, 31 control checks, 7 agreement checks; failures 0 |
+| `checks.py --today A` | the same counts; failures 0 |
+| `run_p45.sh` and `run_p45.sh --selfcheck` | same as both expected files |
+| `run_core.sh` and `run_core.sh --oracle` | as expected |
+
+**Changed at implementation:** `aws-6g` (a creator with `Action: "*"` that is denied the delete and its own policy edits) moved from the controls to the flips. Before P47 the binary writes the denied policy edits as a denied `grant` of the set itself, so its verdict is `met`, and `load.py --p44` agrees; under P47 the created role escapes the deny, so it is `unmet`. `aws-6h` asks the same state about the created set by name. That makes 32 flips, not 30. `expected/aws.p47.infra` gained the created sets ([grant-scope.md, Pinned outputs](../../../docs/grant-scope.md#implemented)), and `aws.expected` was recomputed with `--selfcheck`.
+
+## Results on the binary before P47 (2026-12-20)
 
 | Command | Result |
 |---|---|

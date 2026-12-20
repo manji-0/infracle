@@ -1,6 +1,7 @@
 """P47 oracle: what a grant gives, guardrails, and the scope of a set (docs/grant-scope.md).
 
-Forked from the P44 oracle (prototype/permissions/oracle.py) and written from the P47 memo alone,
+Forked from the P44 oracle (prototype/permissions/oracle.py, removed when P47 was implemented: its
+P44 rules are this file's P47_NO_RULE mode) and written from the P47 memo alone,
 before any implementation: no solver, no shared code with the binary. It generates random small
 models, computes every set block and `cannot` verdict by an explicit fixpoint, and compares them with
 `infracle compromise`.

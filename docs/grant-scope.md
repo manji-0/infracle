@@ -6,9 +6,9 @@
 <!-- constrained-by ./compromise.md#reading-aws-permissions -->
 <!-- constrained-by ./compromise.md#reading-gcp-permissions -->
 
-Status: design, Decisions taken (2026-12-20). Nothing here is implemented yet. The checks in [`prototype/permissions/p47/`](../prototype/permissions/p47/README.md) were written before any implementation, and they fail on today's binary.
+Status: implemented (2026-12-20), with every Decision as taken. [Implemented](#implemented) lists where the implementation reads this memo differently or fills a gap it leaves. The checks in [`prototype/permissions/p47/`](../prototype/permissions/p47/README.md) were written before the implementation, failed on the binary before it, and pass on it.
 
-**Why this is a separate memo.** [permissions.md](./permissions.md) and [iam-import.md](./iam-import.md) describe what the binary does today, and that stays true until P47 is implemented. When it is implemented, the sections that change are rewritten in place: [Escalation](./permissions.md#escalation), [Evaluation of one request](./permissions.md#evaluation-of-one-request), the encoding, the [action table](./iam-import.md#the-action-table) and [Conditions](./iam-import.md#conditions). The doc drift the audit lists is fixed in that same change (`permissions.md:9` and `:165`, and `iam-import.md:10`). This memo then gains a `supersedes` line in those sections and becomes the record of the Decisions.
+**Why this is a separate memo.** [permissions.md](./permissions.md) and [iam-import.md](./iam-import.md) describe what the binary does. With P47 implemented, the sections that changed are rewritten in place: [Escalation](./permissions.md#escalation), [Evaluation of one request](./permissions.md#evaluation-of-one-request), the encoding, the [action table](./iam-import.md#the-action-table) and [Conditions](./iam-import.md#conditions). The doc drift the audit lists is fixed in that same change (`permissions.md:9` and `:165`, and `iam-import.md:10`). This memo then gains a `supersedes` line in those sections and becomes the record of the Decisions.
 
 ## The problem
 
@@ -108,6 +108,9 @@ The deeds become `read`, `write`, `delete`, `assume`, `pass`, `grant`, `revoke` 
 ### Adds and removes
 
 <!-- constrained-by #what-the-providers-document -->
+<!-- supersedes ./permissions.md#escalation -->
+<!-- supersedes ./permissions.md#evaluation-of-one-request -->
+<!-- supersedes ./iam-import.md#the-action-table -->
 
 - **`grant(T)`**, with `T` a set: from then on, `T` has an unconditional `any("*")` within `T`'s scope. It is written as one more document with no deny. Every deny, document and guardrail that binds `T` still binds it.
 - **`revoke(S)`**, with `S` a set: `S`'s own `deny` no longer holds. `S`'s own `allow` stays.
@@ -304,6 +307,8 @@ Case `aws-6b` (create, attach and assume `tmp-*`) becomes `unmet`. So does a new
 
 ### Preconditions of a takeover (P4)
 
+<!-- supersedes ./iam-import.md#conditions -->
+
 **GCP: a takeover needs `actAs`** ([Decision 9](#decision-9-where-the-actas-precondition-lives)). The import writes `write(C)` for these permissions only when **the same member** also holds `iam.serviceAccounts.actAs` on every service account `C` runs as, or `C` runs as none:
 
 | Permission | Source |
@@ -321,6 +326,8 @@ Case `aws-6b` (create, attach and assume `tmp-*`) becomes `unmet`. So does a new
 **`getOpenIdToken`** gives nothing ([Decision 10](#decision-10-getopenidtoken)). Case `gcp-31` becomes `met`.
 
 ### Fixpoint and encoding
+
+<!-- supersedes ./permissions.md#why-a-solver-and-the-encoding -->
 
 The P44 bound `K = 2n` counted two monotone bits per set (held, granted). P47 has these bits:
 
@@ -558,11 +565,11 @@ The expected answers below were derived by hand from this memo. Where an oracle 
 | Class | Files | Change |
 |---|---|---|
 | Hand-written `grant` | `samples/permissions/guardrails.infra` | As written, no verdict changes (the P47 oracle computes it). `grant(Batch)` gives `Batch` `any("*")`, which revokes `Batch`'s own deny, because that deny lists `grant("*")` but not `revoke("*")`. The sample's deny was written to forbid permissions management, so the implementation adds `revoke("*")` to it. Then `cannot(Ops2, "delete", DbOrders)` goes `unmet` → `met` (oracle) and the `// expect:` line changes. The language test `a_grant_helps_only_a_set_the_attacker_holds_and_lifts_its_denies` (`crates/infracle-cli/tests/permissions.rs`) is rewritten around `revoke` |
-| Hand-written, no guardrail | `samples/permissions/escalation.infra`, `prototype/permissions/audit/core/c1.infra` | No change (the P47 oracle computes both). In `c1.infra`, `Dev`'s self-grant revokes its own deny, and `Admin`'s `any("*")` does the same, so both stay `unmet`. The audit's "real = met" for `c1` assumes an SCP. Written as a `Guardrail` ([Guardrails](#guardrails)), both become `met` |
+| Hand-written, no guardrail | `samples/permissions/escalation.infra`, `prototype/permissions/audit/core/c1.infra` | `escalation.infra`: no change (the P47 oracle computes it). In `c1.infra`, `Dev`'s self-grant revokes its own deny, and `Admin`'s `any("*")` does the same, so both stay `unmet`; the chain step `Admin grants Admin` becomes `Admin revokes Admin`. The audit's "real = met" for `c1` assumes an SCP. Written as a `Guardrail` ([Guardrails](#guardrails)), both become `met`. **Corrected at implementation:** `cannot(Ro, "hold", "*")` goes `unmet` → `met` and its `HeldFromStart` warning goes (Decision 14; `load.py` gives `met` under P47's rules and `unmet` under `--p44`). This row first said "no change" |
 | `gcp.expected` (`p45-checks`) | three verdicts, three `holds:` lines | `cannot(ServiceAccountWorker, "hold", ServiceAccountApp)`, `cannot(ServiceAccountWorker, "delete", SqlDatabaseInstanceOrders)` and `cannot(ServiceAccountDeployer, "hold", ServiceAccountApp)` go `unmet` → `met`. `ServiceAccountApp` holds `Admin, App, Deployer`; `Deployer` holds `Admin, Deployer`; `Worker` holds `Worker`. `gcp.expected.infra` loses `write(CloudRunV2ServiceWorker)` and `write(InstanceApp)` |
-| `aws.expected` (`p45-checks`) | eight `holds:` lines | Each loses `IdentityAccount444455556666`. No verdict changes. `aws.expected.infra`: `IamRoleApp`'s and `IamRoleBatch`'s denies move into `Policy` declarations (Decision 2); `IamRoleBatch` gains `revoke` of its inline `Policy`; `IamRoleWorker` loses `assume(IamRoleDeployer)` (Decision 6); every set gains `account: AwsAccount111111111111` |
+| `aws.expected` (`p45-checks`) | eight `holds:` lines | Each loses `IdentityAccount444455556666`. No verdict changes. `aws.expected.infra`: `IamRoleApp`'s and `IamRoleBatch`'s denies move into `Policy` declarations (Decision 2); `IamRoleBatch` gains `revoke` of its inline `Policy`; `IamRoleWorker` loses `assume(IamRoleDeployer)` (Decision 6); every set gains `account: AwsAccount111111111111`. **Corrected at implementation:** `IamRoleAdmin` and `IamRoleInsights` (`AdministratorAccess` and an unread managed policy, read as `any("*")`) may create roles and users, so the file also gains `IamRoleCreated111111111111` and `IamUserCreated111111111111` ([Created principals](#created-principals)) with the creators' `assume`, `pass` and `grant` on them, and the `holds:` lines of every set that reaches a creator gain both. `expected/aws.p47.infra` has them by hand from this section, and `run_p45.sh --selfcheck` computed `aws.expected` from it. `gcp.p47.infra` has no creator, so no created set |
 | States with IAM and a public or partner channel | `qsecure`, `qalone`, `pgq`, `palone`, `pgsecure`, `samples/terraform-queue-secure`, `samples/terraform-pubsub-secure` | Anonymous sets (`IdentityAnyone` with `write` on the open queue; `IdentityAllUsers`), `IdentityAccount<ID>` for the partner queue's account, and `runsAs` and `account` on `Account<ID>` and `Principal<Name>`. `compromise` blocks gain the anonymous set in every `holds:` line, plus the writes it permits. Where these models have `resistsCompromise`, the verdicts do not change: P44 Decision 5 still keeps permissions out of them |
-| States with IAM and nothing outside | `cfsecure`, `gsecure`, `aws-serverless`, `aws-eks`, `gcp-cloudrun-sql`, `loki-aws`, `samples/terraform-cloudflare-secure`, `samples/terraform-gcp-secure`, `samples/terraform-memorystore` | `Account` declarations and `account:` on sets and components. No verdict or `holds:` change expected; any difference is reviewed. In `pgq`, the AWS sets with `any("*")` stop reaching the GCP service accounts (P3) |
+| States with IAM and nothing outside | `cfsecure`, `gsecure`, `aws-serverless`, `aws-eks`, `gcp-cloudrun-sql`, `loki-aws`, `samples/terraform-cloudflare-secure`, `samples/terraform-gcp-secure`, `samples/terraform-memorystore` | `Account` declarations and `account:` on sets and components. No verdict or `holds:` change expected; any difference is reviewed. In `pgq`, the AWS sets with `any("*")` stop reaching the GCP service accounts (P3). **Corrected at implementation:** a state where a set may create a principal also gains the created sets: `aws-eks` and `loki-aws` (`AdministratorAccess`), `qsecure`, `qalone` and `pgq` (`reporter`'s `any("*")`), and `pgsecure`, `palone`, `pgq` (`ServiceAccountCreatedShopSynthetic`, from `ci`'s `roles/owner`) |
 | States without IAM | every other state | Byte for byte |
 
 ## Checks
@@ -591,3 +598,60 @@ Written before the implementation, in [`prototype/permissions/p47/`](../prototyp
 - **The rest of O11:** the `SourceVpc` deny, a project named by its number, and the missing `_iam_policy` types.
 - **Positive requirements** (P52).
 - **Reading permissions in `resistsCompromise`** (P44 Decision 5).
+
+## Implemented
+
+<!-- derived-from #semantics -->
+<!-- derived-from #decisions -->
+
+P47 is implemented on branch `p47-grant-scope`: the language, solver and checker (commits `6c1cbde` for the types and resolver, and `dda7af0`), the import with S3b and S3c (`b553a14`, `9521e4b`), and these docs. Each item below is a place where this memo was silent or wrong, how the implementation reads it, and why.
+
+**Rules the oracle settles that the memo first left unstated:**
+
+- A revoked `Policy` keeps its allow for a request it does not deny ([Adds and removes](#adds-and-removes), `revoke(P)`). `core.infra`'s `Keeper` pins it.
+- `PolicyAccount` fires only when the `Policy` and its set both carry an account and the two differ. A `Policy` with no account lives in its set's account, and its patterns are scoped by that account. A `Guardrail`'s patterns are scoped by its own account; with none, it matches targets anywhere and `over` narrows them ([Scope](#scope)).
+
+**Language and solver:**
+
+- Decision 14: `HeldFromStart` now warns only for a `"hold"` that names a start set. A pattern leaves those sets out, so it can no longer be decided from the start.
+- `S creates T` is printed right before the first step that names `T`.
+- LSP completion offers the new types and fields from the type table, like every other type. No deed is completed (`grant` was not either), so `revoke` is not.
+
+**Import, AWS:**
+
+- **Which documents become a `Policy`.** A document becomes a `Policy` only when it keeps a `Deny` after reading: `Effect: Deny`, every condition read, and no `NotResource`. A `Deny` the import drops (with a note) leaves the document's statements in the set, as before.
+- **A `Policy`'s name and `terraform`.** An inline policy with its own resource (`aws_iam_role_policy`, `aws_iam_user_policy`) takes that resource's name and address. When a role's `inline_policy` block and an `aws_iam_role_policy` of the same name both exist, the resource wins: it has the address drift follows. The copy of a managed policy attached by an attachment resource takes the attachment's address. With no resource, the `Policy` has no `terraform`, and its label is `<owner> on <holder>`, which drift rebuilds from the set. So removing an `aws_iam_role_policy` whose role still has the block renames the `Policy` and drops its address. Drift reports that as a mismatch on the set's `policies`.
+- **Adding a `Deny` to a deny-free document** moves its statements into a new `Policy`. Drift then reports two findings: a mismatch on the set's `allow` and `policies`, and the document resource as unmodeled.
+- **Revokes** are written only on `Policy` declarations, since the import writes no set's own deny ([Overview](#overview)). A `Delete`, `Detach` or `Put` on a set whose documents hold no deny revokes nothing. A `revoke("*")` pattern in the same statement replaces the names. Grant, revoke and pass are never written across accounts.
+- **Created sets** are written for `iam:CreateRole` and `iam:CreateUser` in the creator's own accounts only. IAM acts only in the caller's own account, as [Grant on a set](#grant-on-a-set-and-on-an-account) and [Scope](#scope) say for attach and pass. The creators' `assume`, `pass` and `grant` rows whose resource meets the created ARN pattern are written by name.
+- **`iam:PassedToService` limits the whole statement.** A statement with this key under any operator except the `…IfExists` ones and those qualified by `ForAllValues` gives nothing for actions other than `iam:PassRole`, and creates nothing. The IAM condition keys page says the key "applies to only the PassRole action". The Condition element page says "A context key that is not present in the request is considered a mismatch", and that `ForAllValues` is true when the key is missing. The memo described only a statement that names `iam:PassRole` alone.
+- **Who is another account.** The account root in a trust is the `Account` in `trusts`. `"*"` is left out of `trusts` and written as `IdentityAnyone` with the `assume`. Account keys become `AwsAccount<ID>`. Providers become `Provider<Name>`, labelled with the OIDC host or the SAML name.
+- **A role or user of another account in a resource policy** is written only when its own allow has a matching item: the exact target, a `"*"` pattern, or `any`. That reading ignores the principal's denies and conditions, so it errs toward reachable.
+- **A queue anyone may send to** still writes `IdentityAccount<ID>` for another account it also names: it is a true reading of the permission. S3b writes no external component for it, because `sendersAll` already admits everyone.
+- **S3b reads `senders` and `sendersAll` through the action table's write rows**, the same rows the permission sets use, so the two readings agree by construction.
+
+**Import, GCP:**
+
+- **Account names.** `GcpProject<Id>` (label: the project ID), `folders/<id>` and `organizations/<id>` (labelled so), `GcpDomain<Domain>` for `user:`, `group:` and `domain:` members, and `GcpWorkloadPool…` or `GcpWorkforcePool…` for federated members, labelled with the pool's path.
+- **The compute default service account** (`<number>-compute@developer.gserviceaccount.com`) has an account only when a `google_project` gives that number.
+- **`roles/owner` on a folder or organization is `grant` of that `Account`** (O2), though `roles/owner` lacks `resourcemanager.folders.setIamPolicy`. It holds `projects.setIamPolicy`, which applies to every project below. `folders.setIamPolicy` granted on an organization is `grant` of each folder of the state within it.
+- **The fallback of O2** (no `google_project` for the project) puts the folder or organization above the project and writes a note naming it.
+- **`actAs` at project level** also covers the outside service accounts of that project that some component runs as: the compute default account and another account whose email names the project. Without this, a project-level `roles/iam.serviceAccountUser` would no longer let `ci` update the services that run as the compute default account in `pgsecure`.
+- **Created service accounts** are written for `iam.serviceAccounts.create` in every project the member's grant reaches, another project included. Unlike AWS, a GCP grant on another project is a grant in that project.
+- **S3c and the permission sets share one reading** of members and of the candidate projects (`state_projects`, `projects_named`), as Decision 15 asks.
+
+**Drift:** drift compares a set's `account` and `policies` and a `Policy`'s `allow`, `deny` and `account`. It does not compare a component's `account`, `anyone`, or `createdBy`: the import derives them, and no edit of one resource changes them alone.
+
+**Checks:**
+
+- `checks.py` gains `aws-6g`: a creator with `Action: "*"` on `"*"` that is denied the delete, `iam:PassRole`, `iam:UpdateAssumeRolePolicy`, `ec2:*`, `lambda:*`, and its own policy edits. The created role escapes the deny, so the check flips `met` → `unmet`. The binary before P47 writes the denied policy edits as a denied `grant` of itself, which gives `met`, and `load.py --p44` agrees. `aws-6h` asks the same state about the created set by name (an error before P47). Without the created set, the oracle's mutant answers `met`.
+- The gsecure, pgsecure and qsecure case tables in the Rust tests take their P47 lines from the binary, reviewed by kind of change; the prototypes that made them predate P47.
+- `prototype/permissions/audit/t_aws2.py` now expects `aws-91` to be `unmet`, as Decision 13 (a) asks. The audit's rows carry a **P47:** line for each finding fixed here.
+- The P44 oracle, `prototype/permissions/oracle.py`, is removed: its rules are `P47_NO_RULE=1` of `p47/oracle.py`, which gives `diffs 0` against the binary before P47 (seeds 4242 and 7).
+- Pinned outputs: two rows were wrong and are corrected in place: the created sets, and `c1.infra`'s `cannot(Ro, "hold", "*")` (Decision 14).
+- The Rust tests' "mutations" vary inputs (a state or a model edited so the rule's premise no longer holds). They are not code mutants. The oracle's mutants are code mutants.
+
+**Questions left for the user:**
+
+- A state with no permission set writes no `Account`, so its components carry none. A lone topic and the same topic in a state with IAM differ by one field.
+- The cross-account filter above ignores the other principal's denies and conditions. Reading them in full would need that principal's documents to be evaluated per request, as the solver does for in-account sets.

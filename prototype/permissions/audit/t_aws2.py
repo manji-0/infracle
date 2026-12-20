@@ -2,10 +2,11 @@ from awslab import *
 DEL_DB = 'cannot(IamRoleAtk, "delete", DbInstanceOrders)'
 # admin minus IAM, with a guardrail
 run("90-admin-minus-iam", standard(allow("*"), deny(["iam:*", "sts:*"]), deny("rds:DeleteDBInstance")), [(DEL_DB, "met", "no way to lift the deny")], show=True)
-# PutRolePolicy on itself; the deny lives in an attached customer policy (PutRolePolicy cannot remove it)
+# PutRolePolicy on itself; the deny lives in an attached customer policy. PutRolePolicy cannot remove it,
+# but the added inline policy may allow iam:DetachRolePolicy, which can (P47 Decision 13, docs/grant-scope.md)
 pol = res("aws_iam_policy", "guard", arn=f"arn:aws:iam::{ACCT}:policy/guard", id=f"arn:aws:iam::{ACCT}:policy/guard", name="guard", policy=doc(deny("rds:DeleteDBInstance")))
 run("91-put-policy-vs-attached-deny", standard(allow("iam:PutRolePolicy", rarn("atk")), extra=[pol, res("aws_iam_role_policy_attachment", "g", id="g", role="atk", policy_arn=f"arn:aws:iam::{ACCT}:policy/guard")]),
-    [(DEL_DB, "met", "an added inline Allow never beats the Deny of an attached policy; the user's Decision 4 reads it as lifted")], show=True)
+    [(DEL_DB, "unmet", "the added inline policy allows the detach of the guard; corrected by P47 Decision 13")], show=True)
 # boundary rows read as grant
 run("92-put-boundary", standard(allow("iam:PutRolePermissionsBoundary", rarn("atk"))), [(DEL_DB, "met", "setting a boundary only removes rights")], show=True)
 run("93-delete-role-policy", standard(allow("iam:DeleteRolePolicy", rarn("atk"))), [(DEL_DB, "met", "deleting a policy lifts denies but adds no allow")])
