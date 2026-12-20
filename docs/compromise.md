@@ -683,6 +683,10 @@ The sending action is `sqs:SendMessage` for a queue and `sns:Publish` for a topi
 
 A managed policy not in the table is read as allowing every send, and leaves a `// note:`. A customer managed policy (`aws_iam_policy`) is read from its contents in the state.
 
+<!-- constrained-by ./iam-import.md#decision-d-managed-managed-policies-not-in-the-table -->
+
+Since P45 this table is the one table of whole managed policy documents that the permission sets read ([iam-import.md](./iam-import.md#decision-d-managed-managed-policies-not-in-the-table)): the five above, plus `AdministratorAccess`, `PowerUserAccess`, `ReadOnlyAccess`, `AmazonSSMManagedInstanceCore`, `AmazonS3ReadOnlyAccess`, `AmazonS3FullAccess`, `AmazonEC2ContainerRegistryReadOnly`, `AmazonECSTaskExecutionRolePolicy` and `CloudWatchAgentServerPolicy`, read on 2026-12-20. S3b matches the send actions against the whole documents. `AdministratorAccess` and `PowerUserAccess` still allow every send, so only their note goes. A role with `ReadOnlyAccess` is no longer a sender. No state the repository pins has a role whose senders changed.
+
 **Principals of a resource policy:**
 
 | Principal | Reading |

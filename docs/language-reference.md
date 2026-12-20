@@ -364,6 +364,7 @@ cannot(Ci, "hold", Admin).from(Internet)
 - The attacker starts holding the subject (a set, or every set in a component's `runsAs`) and repeats until nothing changes: `assume` on `T` holds `T` when `T` has no `trusts` or its `trusts` names the caller; `pass` on `T` holds `T` regardless of `trusts`; `grant` on `T` lets `T` do anything, its own `deny` included (whoever may attach a policy may detach one), so a granted set may grant and pass on; `write` on a component that can be taken over holds every set in its `runsAs`.
 - `cannot(X, "action", target)` is met when no chain reaches it: `"read"`, `"write"`, `"delete"` or `"any"` on a component, a role (any member) or a pattern of component names; `"hold"` on a permission set or a pattern of set names. `X` is a permission set or a component. `.from(N)` limits the attacker to `N` and the networks part of it. Writing it twice is `InvalidClause`. It is never `not decided`.
 - A component with `runsAs` is not `OrphanComponent`.
+- `import terraform` writes these declarations from the IAM of a state: a set per IAM role, IAM user and service account (with `terraform`), an `Identity…` set per principal outside the state (no `terraform`, `trusts: []`), and `runsAs` on the instances, functions and services. `drift` compares them only for a model with `cannot` ([iam-import.md](./iam-import.md)).
 - `infracle compromise` prints what each set comes to hold, read, write and delete, and each `cannot` verdict with a chain; `verify` prints the verdicts. See [`compromise`](./cli-reference.md#compromise).
 
 ## Checks

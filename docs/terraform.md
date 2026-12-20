@@ -128,6 +128,7 @@ For each declaration that has `terraform`, `drift` compares the model's values w
 - `routes` compares only the modeled routes (key `default` and its destination). Keys you added by hand (such as `OnPrem`) are not compared.
 - Fields you added by hand (numbers, `requires`, hand-written roles with `fulfils`, and so on) are not compared.
 - Like `check`, `drift` loads the whole model. If the model has an error, it prints that first and stops.
+- A permission set's `allow`, `deny` and `trusts`, and a component's `runsAs`, are compared only when the model has a `cannot` ([P45](#permission-sets-p45)).
 
 ## Values checked by example
 
@@ -786,6 +787,21 @@ The table above left these points open. The implementation reads them as below.
 - A generated half of a sample does not check alone, since the ElastiCache role waits for the `switchover` its intent writes. The test walkers of the language server and of the core skip a generated file outside a model directory, as `common::sample_models` already did.
 - In `samples/terraform-memorystore/`, `drift` reports the hand-written Cloud Run member of the backend service, because the serverless endpoint group is not read ([patterns/README.md](../prototype/terraform/patterns/README.md#2-unmapped-resources)). Nothing else differs.
 
+## Permission sets (P45)
+
+<!-- derived-from ./iam-import.md#design -->
+
+`import terraform` writes the IAM of a state as permission sets ([permissions.md](./permissions.md)). The mapping, the action table and every Decision are in [iam-import.md](./iam-import.md).
+
+- An `aws_iam_role`, an `aws_iam_user` and a `google_service_account` become `IamRole<Name>`, `IamUser<Name>` and `ServiceAccount<Name>`, with `terraform`. A role's set is the union of its inline and attached policies (customer policies from the state, AWS managed policies from a table of 14 whole documents) and of the queue and topic policies that name it; `trusts` comes from its trust policy. A user's set adds its groups' policies, and a user has `trusts: []`. A service account's set is the grants that name it.
+- A principal outside the state (another account, an OIDC or SAML provider, `"*"` in a trust, a GCP person, group, domain or another project's account, an account with no resource) becomes `Identity<Name>` with its label and `trusts: []`, and no `terraform`.
+- `aws_instance` (by its instance profile), `aws_lambda_function`, `google_compute_instance`, `google_cloud_run_v2_service` and `google_cloudfunctions2_function` get `runsAs`, after `fulfils`.
+- The sets are written after every other declaration: roles and users, then service accounts, in state order, then identities in name order. Their notes come after every other note.
+- A statement is read against the declarations of the file: an allow writes `d("*")` only when its Resource is `"*"` and its Action covers every row of `d`, and names otherwise; a deny writes names only. `aws:SourceVpc`, `aws:SourceVpce`, and an `aws:SourceIp` whose CIDR is exactly that of a network of the file, become `.from(N)` or `.notFrom(N)`; other conditions are notes.
+- Groups, policies, memberships and grants are folded into the sets; none is `// not modeled:`.
+
+`drift` compares the sets by `terraform` address, identities by `label`, only for a model with a `cannot`. An IAM role, user or service account in the state that no declaration writes is `DriftUnmodeled` in any model.
+
 ## Stages
 
 1. **T1 (implemented):** The mapping table above, `import terraform`, `drift`, the `terraform` field, and string escapes.
@@ -794,7 +810,8 @@ The table above left these points open. The implementation reads them as below.
 4. **Entry and forwarding targets (P21, implemented):** [The section above](#entry-and-forwarding-targets). `requires` and the entry role for load balancers and forwarding rules. It applies on top of any of T1 to T3.
 5. **T3b GCP hybrid connections:** HA VPN, Classic VPN, Cloud Interconnect, VPC network peering, BGP of Cloud Router.
 6. **T5 managed data stores (P28, implemented):** [The section above](#t5-managed-data-stores). Aurora, ElastiCache and Memorystore for Redis; ElastiCache cluster mode in P37 ([cluster-mode.md](./cluster-mode.md)).
-7. **T4 reading a `plan`:** Also read the pre-apply configuration, but only where references can be fixed without evaluating expressions (references with no index, and indexes that are only `count.index` and `each.key`). References that cannot be fixed are errors.
+7. **Permission sets (P45, implemented):** [The section above](#permission-sets-p45). IAM roles, users, groups, service accounts and grants, as `PermissionSet` and `runsAs`.
+8. **T4 reading a `plan`:** Also read the pre-apply configuration, but only where references can be fixed without evaluating expressions (references with no index, and indexes that are only `count.index` and `each.key`). References that cannot be fixed are errors.
 
 [cloudflare.md](./cloudflare.md#c2-generation-from-terraform) defines the generation and drift check for Cloudflare resources (`cloudflare_*`) (C2, implemented). The `import` lines of a generated file go in the order `aws`, `gcp`, `cloudflare`.
 

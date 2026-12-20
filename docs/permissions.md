@@ -291,4 +291,4 @@ Checked:
 
 - After the change to Decision 4: the oracle (with the mutant `grant-keeps-deny` added) gives `diffs 0` on seeds 7, 8 and 9, 1,000 models each; the binary that keeps the denies differs on 3 of 1,000 (seed 7) and fails two language tests.
 
-Left open: the Terraform import reads no IAM policy (Decision 6, the next stage); `compromise` does not combine a stolen credential with network takeovers; the conditions are the source network only.
+Left open: the Terraform import reads no IAM policy (Decision 6, the next stage; done in P45, [iam-import.md](./iam-import.md#implemented)); `compromise` does not combine a stolen credential with network takeovers; the conditions are the source network only.

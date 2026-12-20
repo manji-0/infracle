@@ -399,3 +399,28 @@ To be added with the implementation, as for S3b: the drift table above as tests;
 ## Implemented
 
 <!-- derived-from #design -->
+
+The design is implemented as written, with the recommended option of every Decision. The code is `crates/infracle-core/src/terraform/`: `iam_sets.rs` (the driver: names, order, merging statements), `iam_aws.rs`, `iam_gcp.rs`, `iam_actions.rs` (the AWS rows, each tagged page or inference), `gcp_roles.rs` (the roles that hold each GCP permission of the table, from Google's pages, which S3c now reads too), `iam.rs` (conditions with operator and values, `Principal` with `Federated`, and the table of 14 whole managed policy documents in `managed/`, read 2026-12-20). `drift.rs` compares `allow`, `deny`, `trusts` and `runsAs` only when the model has a `cannot`.
+
+Where the implementation reads the design differently:
+
+- **Groups and users are `folded`, not `// not modeled:`.** A user is a set with `terraform`, and a group is read into its members, so neither is left unread. The registry also folds the memberships, the user and group policies, `google_project_iam_policy`, `google_pubsub_subscription_iam_policy` and the `_iam_member`/`_iam_binding` types of service accounts, Cloud Run, functions and instances.
+- **A note S3b or S3c already writes is written once.** The GCP condition note of a set takes S3c's text (`the condition <title> is not read; read as granting <role> to <member>`), and a member S3c does not read (`principal://…`) is named once. S3b's note on a managed policy outside the table ("read as allowing every send") stays beside the D-managed note ("read as any("*")"): they say different things.
+- **Two identities with one base name** take it in label order, `group:` before `user:`, as S3c's principals do (`IdentityOpsExample`, `IdentityOpsExample2`).
+- **A service account value that is not an email** (`serviceAccount:x@…` in a Cloud Run template) is read literally: an identity labelled `serviceAccount:serviceAccount:x@…`, as S3c reads it as no account of the state.
+- **The D-indirect note is one per target.** `iam:UpdateAssumeRolePolicy` on `"*"` leaves a note for each role it reaches.
+- **A service other than EC2 and Lambda in a trust** (`eks.amazonaws.com`, `ecs-tasks.amazonaws.com`) leaves `<service> may run code as the role; that is not modeled`.
+- **`resourcemanager.projects.setIamPolicy`** gives `grant` on every service account of the project; an identity is not under a project.
+
+Pinned outputs: every diff is a class D-existing foresees. `runsAs` on each instance, function and service whose role or account the state names; the sets after every other declaration; the D-managed note (`CloudWatchLambdaInsightsExecutionRolePolicy` in qsecure, the EKS policies in `aws-eks` and `loki-aws`); the D-targets note (DynamoDB in `aws-serverless`); in `palone`, the accounts of `app` and `reports` as identities, since that state does not hold their resources. `compromise` on those models prints a set block per set and the permissions clause of `bounds:`; no verdict changes. The `generated.infra` of the `aws-eks` and `gcp-cloudrun-sql` experiments were not the import's output at `1cc2b52` already (no P21 entry), so they are left as they were: `drift` on their `intent.infra` now adds `DriftUnmodeled` for the IAM resources they do not declare.
+
+Measured:
+
+- `p45-checks/run.sh` with the P45 binary: both clouds equal to `aws.expected` and `gcp.expected`. `--selfcheck` passes with the `1cc2b52` binary. With the P45 binary it cannot pass by construction: it appends the expected sets to an import that now writes them, so every set is declared twice.
+- `p41-checks/run.sh`: the same 42 lines as with the `1cc2b52` binary. `prototype/permissions/oracle.py` (1,000 models, seed 7): `diffs 0`.
+- `import terraform` on the 30 state files under `samples/` and `prototype/`: 13 change, the states with IAM (the eight of D-existing, both escalation patterns, and their mock states). `import --check` is clean on the four secure samples, and a re-import of `pgq` over its own output is byte for byte.
+- `avail`, `cuts`, `paths`, `verify` and `compromise` on 1,021 models (5,105 runs): the two binaries agree on every run over the same files. Against the `1cc2b52` tree: 76 differences, 40 from the `p45-checks` files that tree lacks, 32 `compromise` runs that gain set blocks and the `bounds:` clause, and 4 where `CloudRunV2ServiceApi` of `terraform-memorystore` is no longer `OrphanComponent` (it has `runsAs`).
+- `drift` on 41 model and state pairs: the two differences above (`aws-eks`, `gcp-cloudrun-sql`).
+- Mutants, each caught: a deny that writes `"*"` (a test added after the first run), no `assume(T)` from a same-account trust, `pass` on a role no service trusts, `drift` comparing permissions without a `cannot`, `StringNotEquals` read as `from`, a GCP project grant reaching every project.
+
+Left open: ECS tasks, EKS pods through IRSA and other compute that runs as a role (a note); trust conditions, CEL conditions, permissions boundaries and SCPs (notes, as designed); resource policies other than queues' and topics' (S3 buckets, `aws_lambda_permission`); the regeneration of the two stale experiment files; and joining an outside identity with S3b's or S3c's external component, which P44 Decision 5 leaves to a later stage.
