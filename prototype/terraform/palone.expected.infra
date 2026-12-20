@@ -48,5 +48,5 @@ const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@
 // note: PrincipalSyncPartnerProject: serviceAccount:sync@partner-project.iam.gserviceaccount.com may publish to google_pubsub_topic.partner_in; read as a part an attacker may take over
 // note: serviceAccount:shop-reports@shop-synthetic.iam.gserviceaccount.com: may publish to google_pubsub_topic.audit; no part of the state runs as serviceAccount:shop-reports@shop-synthetic.iam.gserviceaccount.com
 // note: serviceAccount:shop-app@shop-synthetic.iam.gserviceaccount.com: may publish to google_pubsub_topic.jobs, google_pubsub_topic.orders; no part of the state runs as serviceAccount:shop-app@shop-synthetic.iam.gserviceaccount.com
-// note: google_service_account.worker: roles/logging.logWriter hold no permission of the action table; read as giving nothing
-// note: serviceAccount:shop-app@shop-synthetic.iam.gserviceaccount.com: roles/monitoring.metricWriter hold no permission of the action table; read as giving nothing
+// note: google_service_account.worker: roles/logging.logWriter holds no permission of the action table; read as giving nothing
+// note: serviceAccount:shop-app@shop-synthetic.iam.gserviceaccount.com: roles/monitoring.metricWriter holds no permission of the action table; read as giving nothing

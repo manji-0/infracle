@@ -324,8 +324,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             self.notes.add(
                 owner,
                 format!(
-                    "{} hold no permission of the action table; read as giving nothing",
-                    roles.join(", ")
+                    "{} {} no permission of the action table; read as giving nothing",
+                    roles.join(", "),
+                    if roles.len() == 1 { "holds" } else { "hold" }
                 ),
             );
         }

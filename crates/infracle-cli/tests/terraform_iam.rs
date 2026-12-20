@@ -1398,7 +1398,7 @@ fn a_gcp_role_with_no_permission_of_the_table_leaves_a_note() {
     assert_eq!(set_of(&out, "ServiceAccountReports").allow, BTreeSet::new());
     let found: Vec<&str> = notes(&out)
         .into_iter()
-        .filter(|n| n.contains("hold no permission of the action table"))
+        .filter(|n| n.contains("no permission of the action table"))
         .collect();
     assert_eq!(found.len(), 1, "{out}");
     assert!(

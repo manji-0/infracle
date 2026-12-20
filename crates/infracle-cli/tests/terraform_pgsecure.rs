@@ -404,7 +404,7 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
     // of the action table (P46).
     let sets = notes
         .iter()
-        .filter(|n| n.contains("hold no permission of the action table"))
+        .filter(|n| n.contains("no permission of the action table"))
         .count();
     assert_eq!(sets, 2, "{notes:?}");
     assert_eq!(at("PrincipalSyncPartnerProject"), notes.len() - 2 - sets);
@@ -778,7 +778,7 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"// note: google_service_account.app: roles/monitoring.metricWriter hold no permission of the action table; read as giving nothing"##,
+            r##"// note: google_service_account.app: roles/monitoring.metricWriter holds no permission of the action table; read as giving nothing"##,
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
             r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
@@ -833,7 +833,7 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"// note: google_service_account.app: roles/monitoring.metricWriter hold no permission of the action table; read as giving nothing"##,
+            r##"// note: google_service_account.app: roles/monitoring.metricWriter holds no permission of the action table; read as giving nothing"##,
             r##"const PubsubTopicOrders: Component = { label: "google_pubsub_topic.orders", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [PubsubTopicOrdersReaders], terraform: "google_pubsub_topic.orders" }"##,
             r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], terraform: "google_service_account.app" }"##,
         ],
@@ -898,7 +898,7 @@ const REWRITES: &[Rewrite] = &[
             r##"const ServiceAccountNotifier: PermissionSet = { label: "google_service_account.notifier", allow: [write(PubsubTopicAudit)], terraform: "google_service_account.notifier" }"##,
         ],
         added: &[
-            r##"// note: google_service_account.notifier: projects/shop-synthetic/roles/auditWriter hold no permission of the action table; read as giving nothing"##,
+            r##"// note: google_service_account.notifier: projects/shop-synthetic/roles/auditWriter holds no permission of the action table; read as giving nothing"##,
             r##"const PubsubTopicAudit: Component = { label: "google_pubsub_topic.audit", type: "topic", scope: "global", senders: [InstanceReports], deliversTo: [], terraform: "google_pubsub_topic.audit" }"##,
             r##"const ServiceAccountNotifier: PermissionSet = { label: "google_service_account.notifier", allow: [], terraform: "google_service_account.notifier" }"##,
         ],
@@ -914,7 +914,7 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
-            r##"// note: google_service_account.app: roles/monitoring.metricWriter hold no permission of the action table; read as giving nothing"##,
+            r##"// note: google_service_account.app: roles/monitoring.metricWriter holds no permission of the action table; read as giving nothing"##,
             r##"const PubsubTopicAudit: Component = { label: "google_pubsub_topic.audit", type: "topic", scope: "global", senders: [Cloudfunctions2FunctionNotifier, InstanceReports], deliversTo: [], terraform: "google_pubsub_topic.audit" }"##,
             r##"const PubsubTopicJobsDead: Component = { label: "google_pubsub_topic.jobs_dead", type: "topic", scope: "global", senders: [], deliversTo: [], fulfils: [PubsubTopicJobsReaders], terraform: "google_pubsub_topic.jobs_dead" }"##,
             r##"const PubsubTopicOrphan: Component = { label: "google_pubsub_topic.orphan", type: "topic", scope: "global", senders: [], deliversTo: [], terraform: "google_pubsub_topic.orphan" }"##,
@@ -948,7 +948,7 @@ const REWRITES: &[Rewrite] = &[
             );
         },
         removed: &[
-            r##"// note: google_service_account.app: roles/monitoring.metricWriter hold no permission of the action table; read as giving nothing"##,
+            r##"// note: google_service_account.app: roles/monitoring.metricWriter holds no permission of the action table; read as giving nothing"##,
         ],
         added: &[],
     },
@@ -1223,7 +1223,7 @@ const REWRITES: &[Rewrite] = &[
             r##"const ServiceAccountReports: PermissionSet = { label: "google_service_account.reports", allow: [read(PubsubTopicResults), write(PubsubTopicAudit)], terraform: "google_service_account.reports" }"##,
         ],
         added: &[
-            r##"// note: google_service_account.reports: roles/pubsub.viewer hold no permission of the action table; read as giving nothing"##,
+            r##"// note: google_service_account.reports: roles/pubsub.viewer holds no permission of the action table; read as giving nothing"##,
             r##"const InstanceReports: GceInstance = { label: "google_compute_instance.reports", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], runsAs: [ServiceAccountReports], terraform: "google_compute_instance.reports" }"##,
             r##"const PubsubTopicResults: Component = { label: "google_pubsub_topic.results", type: "topic", scope: "global", senders: [CloudRunV2ServiceWorker], deliversTo: [], terraform: "google_pubsub_topic.results" }"##,
             r##"// note: google_pubsub_subscription.results_reports: a pull subscription; a reader that pulls it is not in the state"##,
@@ -1443,7 +1443,7 @@ fn the_rewrites_that_change_nothing_are_the_readings_the_design_chose() {
         let r = REWRITES.iter().find(|r| r.name == name).unwrap();
         let set = |l: &&str| {
             l.contains(": PermissionSet = {")
-                || l.ends_with("hold no permission of the action table; read as giving nothing")
+                || l.ends_with("no permission of the action table; read as giving nothing")
         };
         assert!(
             r.removed.iter().all(set) && r.added.iter().all(set),
