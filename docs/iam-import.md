@@ -273,7 +273,7 @@ Alternatives:
 
 **Changed by P47:** guardrails (boundaries, SCPs, GCP deny policies) have a shape, `Guardrail`, and their import is a later stage ([grant-scope.md, Guardrails](./grant-scope.md#guardrails)).
 
-**Changed by P53** ([guardrail-import.md](./guardrail-import.md)): a permissions boundary whose document the state or the managed table gives is a `Guardrail` with an `allow` ceiling (Decision 8); SCPs and RCPs are read with their attachments and the organization's structure, from the imported state or from states given with `--guardrails` (Decisions 1 to 7, 14); GCP deny policies likewise (Decisions 11 to 13). The bullets below are the P45 reading.
+**Changed by P53** ([guardrail-import.md](./guardrail-import.md)): a permissions boundary whose document the state or the managed table gives is a `Guardrail` with an `allow` ceiling (Decision 8); SCPs and RCPs are read with their attachments and the organization's structure, from the imported state or from states given with `--guardrails`, whose IAM is read with these rules too (Decisions 1 to 7, 14); GCP deny policies likewise (Decisions 11 to 13). The bullets below are the P45 reading.
 
 **Recommended:**
 
