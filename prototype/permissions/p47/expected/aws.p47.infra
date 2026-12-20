@@ -1,0 +1,32 @@
+// P47 check, written before the implementation and from docs/grant-scope.md alone: the permission
+// sets, documents and accounts the import must write for
+// ../../../terraform/patterns/aws-iam-escalation/state.json under the recommended Decisions. The tag
+// after a declaration names the Decisions of docs/grant-scope.md its text depends on (G1 .. G11: Decision 1 .. 11),
+// beside the P45 tags it keeps. selfcheck.sh evaluates these with the oracle's loader.
+
+const AwsAccount111111111111: Account = { label: "111111111111" } // G4
+const AwsAccount444455556666: Account = { label: "444455556666" } // G4 G7
+
+// app's inline policy holds a Deny, so it is a Policy with its allows (Decision 2 (c)).
+const IamRolePolicyApp: Policy = { label: "aws_iam_role_policy.app", allow: [write(SqsQueueJobs), assume(IamRoleDeployer)], deny: [delete(DbInstanceOrders), write(SqsQueueJobs).notFrom(VpcMain)], account: AwsAccount111111111111, terraform: "aws_iam_role_policy.app" } // G2 D-conditions
+const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", policies: [IamRolePolicyApp], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.app" } // G2 G4
+const IamRoleDeployer: PermissionSet = { label: "aws_iam_role.deployer", allow: [read(LambdaFunctionWorker), write(LambdaFunctionWorker), pass(IamRoleAdmin).from(VpcMain)], trusts: [IamRoleApp, IamRoleWorker, IamUserCi], account: AwsAccount111111111111, terraform: "aws_iam_role.deployer" } // D-pass D-conditions G4
+// Decision 6: deployer's trust names worker, which is enough; the import no longer writes
+// assume(IamRoleDeployer) on worker (P45 D-trust).
+const IamRoleWorker: PermissionSet = { label: "aws_iam_role.worker", allow: [read(SqsQueueJobs), delete(SqsQueueJobs)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.worker" } // G6 G4
+const IamRoleAdmin: PermissionSet = { label: "aws_iam_role.admin", allow: [any("*")], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.admin" } // D-managed G4
+// batch: iam:PutRolePolicy on itself is grant(IamRoleBatch) and revoke of its inline Policy, which
+// holds the Deny (Decision 1, Decision 2).
+const IamRolePolicyBatch: Policy = { label: "aws_iam_role_policy.batch", allow: [grant(IamRoleBatch), revoke(IamRolePolicyBatch)], deny: [delete(DbInstanceOrders)], account: AwsAccount111111111111, terraform: "aws_iam_role_policy.batch" } // G1 G2
+const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", policies: [IamRolePolicyBatch], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.batch" } // G2 G4
+const IamRoleReports: PermissionSet = { label: "aws_iam_role.reports", allow: [read("*"), write("*"), delete("*"), assume("*")], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.reports" } // D-not G4
+const IamRoleInsights: PermissionSet = { label: "aws_iam_role.insights", allow: [any("*")], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.insights" } // D-managed G4
+const IamRolePartner: PermissionSet = { label: "aws_iam_role.partner", allow: [write(SqsQueueJobs)], trusts: [IdentityAccount444455556666], account: AwsAccount111111111111, terraform: "aws_iam_role.partner" } // D-conditions G4
+const IamUserCi: PermissionSet = { label: "aws_iam_user.ci", allow: [assume(IamRoleDeployer), read(SqsQueueJobs)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_user.ci" } // G4
+// The partner identity lives in its own account, so no pattern of this account reaches it (P3).
+const IdentityAccount444455556666: PermissionSet = { label: "arn:aws:iam::444455556666:root", allow: [assume(IamRolePartner)], trusts: [], account: AwsAccount444455556666 } // G4 G7
+
+override InstanceApp { runsAs: [IamRoleApp], account: AwsAccount111111111111 }
+override LambdaFunctionWorker { runsAs: [IamRoleWorker], account: AwsAccount111111111111 }
+override DbInstanceOrders { account: AwsAccount111111111111 }
+override SqsQueueJobs { account: AwsAccount111111111111 }

@@ -1,0 +1,28 @@
+# P47 checks: grant adds, revoke lifts, guardrails, account scope
+
+<!-- derived-from ../../../docs/grant-scope.md#checks -->
+
+These checks were written before P47's implementation, from [grant-scope.md](../../../docs/grant-scope.md) alone. Each one fails on today's binary and passes once P47 is implemented with the recommended Decisions. Run every command from the repository root. `B` is the binary under test (default `target/release/infracle`).
+
+| File | What it checks | Run |
+|---|---|---|
+| `oracle.py` | Random models. With `P47_NO_RULE=1`, P44's syntax and rules must give `diffs 0` against the binary. By default, P47's rules on P44's syntax, and models in the new syntax, must differ. It also counts what each mutant would change | `P47_NO_RULE=1 python3 prototype/permissions/p47/oracle.py B 1000 4242`, and the same without `P47_NO_RULE` |
+| `load.py` | Computes the `holds:` lines and verdicts of one `.infra` file with the oracle, under P47's rules or P44's (`--p44`) | `python3 prototype/permissions/p47/load.py FILE [--p44]` |
+| `checks.py` | The audit probes and the new cases: every flip and every control in the memo's Fixes table, plus the O8 agreement between the S3b and S3c reading and the permission sets | `python3 prototype/permissions/p47/checks.py [--today] [B]` |
+| `expected/` | The `p45-checks` answers under P47 (`aws.expected`, `gcp.expected`), and the permission sets the import must write (`aws.p47.infra`, `gcp.p47.infra`) | `sh prototype/permissions/p47/run_p45.sh [B]`, and `--selfcheck` to compute the answers from `*.p47.infra` with the oracle |
+| `core.infra` | Hand-written probes of X1, `revoke`, scope, outsiders and created sets, with an `// expect:` line | `sh prototype/permissions/p47/run_core.sh [B]`, and `--oracle` to check the oracle |
+
+## Results on today's binary (2026-12-20)
+
+| Command | Result |
+|---|---|
+| `P47_NO_RULE=1 oracle.py B 1000 4242` and seed `7` | `diffs 0` on each |
+| `oracle.py B 500 4242` | (A) P44 syntax: `diffs 321`, all from Decision 6, 0 from Decision 1. (B) new syntax: `diffs 500`, of which 499 the binary rejects |
+| `checks.py --today` | 29 flip checks, 30 control checks, 5 agreement checks; failures 0 |
+| `checks.py` | failures 33: the 29 flip checks and the 4 agreement checks that need P47 (`aws-82`'s agreement holds today). Every control passes |
+| `run_p45.sh --selfcheck` | same as both expected files |
+| `run_p45.sh` | differs: 3 `gcp` verdicts and the `holds:` lines |
+| `run_core.sh --oracle` | as expected |
+| `run_core.sh` | differs: the binary rejects `Account`, `Policy`, `Guardrail` and the new fields |
+
+`out/` holds the generated files and is not tracked.

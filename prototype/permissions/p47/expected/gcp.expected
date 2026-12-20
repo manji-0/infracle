@@ -1,0 +1,16 @@
+## holds
+IdentityOpsExample holds: IdentityOpsExample, ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountReports, ServiceAccountWorker
+ServiceAccountAdmin holds: ServiceAccountAdmin
+ServiceAccountApp holds: ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer
+ServiceAccountDeployer holds: ServiceAccountAdmin, ServiceAccountDeployer
+ServiceAccountReports holds: ServiceAccountReports
+ServiceAccountWorker holds: ServiceAccountWorker
+## verdicts
+cannot(ServiceAccountApp, "delete", SqlDatabaseInstanceOrders): unmet
+cannot(ServiceAccountWorker, "hold", ServiceAccountApp): met
+cannot(ServiceAccountWorker, "delete", SqlDatabaseInstanceOrders): met
+cannot(ServiceAccountDeployer, "hold", ServiceAccountApp): met
+cannot(ServiceAccountAdmin, "hold", ServiceAccountDeployer): met
+cannot(ServiceAccountReports, "write", "*"): met
+cannot(IdentityOpsExample, "delete", SqlDatabaseInstanceOrders): unmet
+cannot(InstanceApp, "delete", SqlDatabaseInstanceOrders): unmet

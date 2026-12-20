@@ -1,0 +1,68 @@
+// expect: cannot(Admin, "delete", Db) met; cannot(Dev, "delete", Db) met; cannot(Admin, "delete", Logs) unmet; cannot(Ops, "delete", Logs) unmet; cannot(Locked, "delete", Logs) met; cannot(Remover, "delete", Logs) met; cannot(Remover2, "delete", Logs) unmet; cannot(Admin, "hold", Partner) met; cannot(Admin, "hold", PartnerRole) met; cannot(Eve, "hold", Worker) unmet; cannot(Eve, "delete", Logs) unmet; cannot(Creator, "delete", Logs) unmet; cannot(Creator, "delete", Db) met; cannot(Web, "write", Queue) unmet
+// P47 hand-written probes (docs/grant-scope.md): X1 guardrails, revoke, scope, outsiders and created
+// sets. Today's binary rejects this file (no type is named `Account`). The verdicts on the first line
+// were derived from the memo and agree with the P47 oracle's loader (load.py).
+import { Lambda } from "aws"
+
+const R: Region = { label: "r" }
+const Z: Zone = { label: "z", in: R }
+
+const Org: Account = { label: "organization" }
+const Prod: Account = { label: "prod", partOf: Org }
+const Other: Account = { label: "partner account" }
+const Domain: Account = { label: "example.com" }
+
+const Db: Component = { label: "db", type: "rds", in: Z, account: Prod }
+const Logs: Component = { label: "logs", type: "s3", in: Z, account: Prod }
+const Queue: Component = { label: "queue", type: "queue", in: R, sendersAll: true, account: Prod }
+const Web: Lambda = { label: "web", in: R, runsAs: [WebRole], account: Prod }
+const Fn: Lambda = { label: "fn", in: R, runsAs: [Admin], account: Prod }
+
+// X1: an SCP over the organization. No grant lifts it, and no pattern matches it (no account).
+const Scp: Guardrail = { label: "organization SCP", deny: [delete(Db)], bounds: [Org] }
+
+const Admin: PermissionSet = { label: "admin", allow: [any("*")], trusts: [], account: Prod }
+const Dev: PermissionSet = { label: "dev", allow: [read(Db), grant(Dev)], deny: [delete(Db)], trusts: [], account: Prod }
+const WebRole: PermissionSet = { label: "web", allow: [], trusts: [], account: Prod }
+
+// revoke: a set's own deny is lifted by a grant (the granted any("*") revokes it) ...
+const Ops: PermissionSet = { label: "ops", allow: [grant(Ops)], deny: [delete(Logs)], trusts: [], account: Prod }
+// ... unless revoke is denied too: a grant adds, and the deny stays (pass and write are denied so
+// that no other set lifts it).
+const Locked: PermissionSet = { label: "locked", allow: [grant(Locked)], deny: [delete(Logs), revoke("*"), pass("*"), write("*")], trusts: [], account: Prod }
+// revoke alone adds nothing: the deny goes, and no allow comes with it.
+const GuardDoc: Policy = { label: "guard", allow: [], deny: [delete(Logs)], account: Prod }
+const Remover: PermissionSet = { label: "remover", allow: [revoke(GuardDoc)], policies: [GuardDoc], trusts: [], account: Prod }
+// the allow in a document that stays, the deny in the one removed.
+const Remover2: PermissionSet = { label: "remover with an allow", allow: [delete(Logs), revoke(GuardDoc2)], policies: [GuardDoc2], trusts: [], account: Prod }
+const GuardDoc2: Policy = { label: "guard 2", allow: [], deny: [delete(Logs)], account: Prod }
+
+// Scope: the partner account's identity and role are not reached by admin's patterns.
+const Partner: PermissionSet = { label: "partner identity", allow: [assume(PartnerRole)], trusts: [], account: Other }
+const PartnerRole: PermissionSet = { label: "partner role", allow: [read(Logs)], trusts: [Partner], account: Other }
+
+// GCP setIamPolicy on an account: eve, from her own domain, may grant herself anything in Prod.
+const Eve: PermissionSet = { label: "user:eve", allow: [grant(Prod)], trusts: [], account: Domain }
+const Worker: PermissionSet = { label: "worker", allow: [delete(Db)], trusts: [Eve], account: Prod }
+
+// Created sets: trusted by the creator, not bound by the creator's deny, bound by the SCP.
+const Creator: PermissionSet = { label: "creator", allow: [grant(Created)], deny: [delete(Logs)], trusts: [], account: Prod }
+const Created: PermissionSet = { label: "created role", createdBy: [Creator], trusts: [Creator], account: Prod }
+
+// Outsiders: an anonymous set writes the open queue, and every attacker holds it.
+const Anyone: PermissionSet = { label: "anyone", allow: [write(Queue)], anyone: true }
+
+cannot(Admin, "delete", Db)
+cannot(Dev, "delete", Db)
+cannot(Admin, "delete", Logs)
+cannot(Ops, "delete", Logs)
+cannot(Locked, "delete", Logs)
+cannot(Remover, "delete", Logs)
+cannot(Remover2, "delete", Logs)
+cannot(Admin, "hold", Partner)
+cannot(Admin, "hold", PartnerRole)
+cannot(Eve, "hold", Worker)
+cannot(Eve, "delete", Logs)
+cannot(Creator, "delete", Logs)
+cannot(Creator, "delete", Db)
+cannot(Web, "write", Queue)

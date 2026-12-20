@@ -1,0 +1,28 @@
+## holds
+IamRoleAdmin holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi
+IamRoleApp holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi
+IamRoleBatch holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi
+IamRoleDeployer holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi
+IamRoleInsights holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi
+IamRolePartner holds: IamRolePartner
+IamRoleReports holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi
+IamRoleWorker holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi
+IamUserCi holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi
+IdentityAccount444455556666 holds: IamRolePartner, IdentityAccount444455556666
+## verdicts
+cannot(IamRoleApp, "delete", DbInstanceOrders): unmet
+cannot(IamRoleApp, "delete", DbInstanceOrders) from Corp: met
+cannot(IamRoleApp, "write", SqsQueueJobs): unmet
+cannot(IamRoleApp, "write", SqsQueueJobs) from Corp: met
+cannot(IamRoleDeployer, "hold", IamRoleAdmin): unmet
+cannot(IamRoleDeployer, "hold", IamRoleAdmin) from Corp: met
+cannot(IamRoleWorker, "hold", IamRoleAdmin): unmet
+cannot(IamRoleBatch, "delete", DbInstanceOrders): unmet
+cannot(IamRoleReports, "hold", IamRoleAdmin): unmet
+cannot(IamRoleReports, "hold", IamRoleAdmin) from Corp: met
+cannot(IamRoleInsights, "hold", IamRoleAdmin) from Corp: unmet
+cannot(IdentityAccount444455556666, "write", SqsQueueJobs): unmet
+cannot(IdentityAccount444455556666, "delete", DbInstanceOrders): met
+cannot(IamUserCi, "delete", DbInstanceOrders): unmet
+cannot(IamUserCi, "delete", DbInstanceOrders) from Corp: met
+cannot(InstanceApp, "hold", IamRoleWorker): unmet

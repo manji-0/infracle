@@ -1,0 +1,22 @@
+// P47 check, written before the implementation and from docs/grant-scope.md alone: the permission
+// sets and accounts the import must write for
+// ../../../terraform/patterns/gcp-iam-escalation/state.json under the recommended Decisions.
+// selfcheck.sh evaluates these with the oracle's loader.
+
+const GcpProjectPatternsSynthetic: Account = { label: "patterns-synthetic" } // G4
+const GcpDomainExampleCom: Account = { label: "example.com" } // G4 G7
+
+const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs), assume(ServiceAccountDeployer)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.app" } // G4
+// run.developer without actAs on worker's account (Cloud Run runs as worker): no write (Decision 9);
+// the delete stays.
+const ServiceAccountDeployer: PermissionSet = { label: "google_service_account.deployer", allow: [delete(CloudRunV2ServiceWorker), pass(ServiceAccountAdmin)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.deployer" } // G9 G4
+// compute.instanceAdmin without actAs on app's account (the instance runs as app): no write.
+const ServiceAccountWorker: PermissionSet = { label: "google_service_account.worker", allow: [delete(InstanceApp)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.worker" } // G9 G4
+const ServiceAccountAdmin: PermissionSet = { label: "google_service_account.admin", allow: [read(SqlDatabaseInstanceOrders), write(SqlDatabaseInstanceOrders), delete(SqlDatabaseInstanceOrders)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.admin" } // G4
+const ServiceAccountReports: PermissionSet = { label: "google_service_account.reports", allow: [], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.reports" } // G4
+const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow: [assume(ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountReports, ServiceAccountWorker)], trusts: [], account: GcpDomainExampleCom } // G4 G7
+
+override InstanceApp { runsAs: [ServiceAccountApp], account: GcpProjectPatternsSynthetic }
+override CloudRunV2ServiceWorker { runsAs: [ServiceAccountWorker], account: GcpProjectPatternsSynthetic }
+override SqlDatabaseInstanceOrders { account: GcpProjectPatternsSynthetic }
+override PubsubTopicJobs { account: GcpProjectPatternsSynthetic }
