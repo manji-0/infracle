@@ -6,6 +6,7 @@ use super::channels;
 use super::cloudflare::Origins;
 use super::gcp::Gcp;
 use super::hybrid::Hybrid;
+use super::iam_sets;
 use super::pubsub;
 use super::registry::{self, Disposition};
 use super::security;
@@ -94,8 +95,11 @@ pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildE
     // S3b: their declarations and notes follow its.
     pubsub::run(&mut pass)?;
     // The entry of each load balancer and its dependency on what it forwards to, once every
-    // `forwardsTo` and `fulfils` is written; its notes follow every other.
+    // `forwardsTo` and `fulfils` is written.
     pass.entries();
+    // The permission sets and the `runsAs` of the components (P45), once everything a statement
+    // may name is declared; their notes follow every other.
+    iam_sets::run(&mut pass);
     Ok(pass.finish(state))
 }
 
@@ -233,8 +237,14 @@ pub struct Pass<'a> {
     channels: Vec<Decl>,
     /// The notes of S3b, then those of S3c, written after those of the security.
     channel_notes: Vec<String>,
-    /// The notes of the entries of the load balancers, written after every other.
+    /// The notes of the entries of the load balancers, written after those of S3b and S3c.
     entry_notes: Vec<String>,
+    /// The permission sets of P45, declared after every other declaration, and their notes,
+    /// written after every other note (docs/iam-import.md).
+    sets: Vec<Decl>,
+    set_notes: Vec<String>,
+    /// The components whose `runsAs` the import reads.
+    runs_as: BTreeSet<Address>,
     /// The declarations whose `guardedBy` `drift` compares, and the load balancers and
     /// forwarding rules whose `forwardsTo`, `keepsSource` and `passthrough` it compares.
     guarded: BTreeSet<Address>,
@@ -277,6 +287,9 @@ impl<'a> Pass<'a> {
             channels: Vec::new(),
             channel_notes: Vec::new(),
             entry_notes: Vec::new(),
+            sets: Vec::new(),
+            set_notes: Vec::new(),
+            runs_as: BTreeSet::new(),
             guarded: BTreeSet::new(),
             relays: BTreeSet::new(),
             entries: BTreeSet::new(),
@@ -428,6 +441,74 @@ impl<'a> Pass<'a> {
             identity,
             fields,
         });
+    }
+
+    /// Claims the name of a permission set. It is looked up among the sets of the previous file
+    /// only: an identity shares its label with the external component of S3b or S3c.
+    pub(super) fn claim_set(&mut self, identity: &Identity, base: String, label: &str) -> DeclName {
+        let name = self.names.claim_set(base, label);
+        if let Identity::Resource(a) = identity {
+            self.named.insert(a.clone(), name.clone());
+        }
+        name
+    }
+
+    /// Declares a permission set whose name is claimed, after every other declaration.
+    pub(super) fn push_set(
+        &mut self,
+        name: DeclName,
+        identity: Identity,
+        label: String,
+        fields: Vec<Field>,
+    ) {
+        self.sets.push(Decl {
+            name,
+            ty: Ty::PermissionSet,
+            label,
+            identity,
+            fields,
+        });
+    }
+
+    /// The notes of the permission sets, which follow every other.
+    pub(super) fn set_notes(&mut self, notes: Vec<String>) {
+        self.set_notes.extend(notes);
+    }
+
+    /// Writes `runsAs` on the declaration of the component `address`, last of its fields, and
+    /// records that `drift` compares it. `sets` empty writes nothing.
+    pub(super) fn add_runs_as(&mut self, address: &Address, sets: Vec<Identity>) {
+        self.runs_as.insert(address.clone());
+        if sets.is_empty() {
+            return;
+        }
+        if let Some(decl) = self
+            .decls
+            .iter_mut()
+            .chain(self.channels.iter_mut())
+            .find(|d| d.address() == Some(address))
+        {
+            decl.fields.push(Field::RunsAs(sets));
+        }
+    }
+
+    /// The name of the declaration of each resource declared so far.
+    pub(super) fn names_of_resources(&self) -> HashMap<Address, DeclName> {
+        self.named.clone()
+    }
+
+    /// Whether a declaration writes the resource `address` as `terraform`.
+    pub(super) fn is_declared(&self, address: &Address) -> bool {
+        self.named.contains_key(address)
+    }
+
+    /// Whether a declaration made so far has the identity `identity`.
+    pub(super) fn has_identity(&self, identity: &Identity) -> bool {
+        self.decls
+            .iter()
+            .chain(&self.security)
+            .chain(&self.channels)
+            .any(|d| &d.identity == identity)
     }
 
     /// The notes of S3b and S3c, which follow those of the security.
@@ -849,6 +930,7 @@ impl<'a> Pass<'a> {
         // Then the firewalls and the external sources.
         self.decls.append(&mut self.security);
         self.decls.append(&mut self.channels);
+        self.decls.append(&mut self.sets);
         let mut head = Vec::new();
         for region in &self.regions {
             head.push(Decl {
@@ -934,6 +1016,7 @@ impl<'a> Pass<'a> {
             .chain(self.security_notes)
             .chain(self.channel_notes)
             .chain(self.entry_notes)
+            .chain(self.set_notes)
             .collect();
         Skeleton {
             decls: head,
@@ -944,6 +1027,7 @@ impl<'a> Pass<'a> {
             guarded: self.guarded,
             relays: self.relays,
             entries: self.entries,
+            runs_as: self.runs_as,
         }
     }
 }
@@ -1036,14 +1120,25 @@ impl Names {
         );
     }
 
+    /// [`Self::claim`] for a permission set: the previous name is looked up among the sets.
+    fn claim_set(&mut self, base: String, label: &str) -> DeclName {
+        let previous = self.previous.set_by_label.get(&escape(label)).cloned();
+        self.claim_from(previous, base)
+    }
+
     /// The name of the declaration labelled `label`: the one the previous file gave it, unless
     /// that is taken; else `base`, or `base` with the first number from 2 that makes it new, and
     /// never a name of the previous file. A name an identifier cannot start with gets an
     /// underscore in front.
     fn claim(&mut self, base: String, label: &str) -> DeclName {
-        if let Some(name) = self.previous.by_label.get(&escape(label)) {
+        let previous = self.previous.by_label.get(&escape(label)).cloned();
+        self.claim_from(previous, base)
+    }
+
+    fn claim_from(&mut self, previous: Option<String>, base: String) -> DeclName {
+        if let Some(name) = previous {
             if self.taken.insert(name.clone()) {
-                return DeclName(name.clone());
+                return DeclName(name);
             }
         }
         let base = match base.chars().next() {
@@ -1068,6 +1163,8 @@ pub struct Previous {
     /// The name of each label, as the file writes the label, escaped. A label two declarations
     /// share gives neither its name.
     by_label: BTreeMap<String, String>,
+    /// The same for the permission sets, whose labels an external component may share.
+    set_by_label: BTreeMap<String, String>,
     /// Every name the file declares, which no new declaration takes.
     names: BTreeSet<String>,
 }
@@ -1076,7 +1173,7 @@ impl Previous {
     /// Reads the declarations `render` writes, one a line: `const Name: Type = { label: "...", ...`.
     pub fn read(text: &str) -> Self {
         let mut previous = Previous::default();
-        let mut shared = BTreeSet::new();
+        let (mut shared, mut shared_sets) = (BTreeSet::new(), BTreeSet::new());
         for line in text.lines() {
             let Some(rest) = line.strip_prefix("const ") else {
                 continue;
@@ -1085,22 +1182,26 @@ impl Previous {
                 continue;
             };
             previous.names.insert(name.to_string());
-            let Some(label) = rest
-                .split_once(" = { label: \"")
-                .and_then(|(_, rest)| escaped_text(rest))
-            else {
+            let Some((ty, rest)) = rest.split_once(" = { label: \"") else {
                 continue;
             };
-            if previous
-                .by_label
-                .insert(label.to_string(), name.to_string())
-                .is_some()
-            {
+            let Some(label) = escaped_text(rest) else {
+                continue;
+            };
+            let (map, shared) = if ty.trim() == "PermissionSet" {
+                (&mut previous.set_by_label, &mut shared_sets)
+            } else {
+                (&mut previous.by_label, &mut shared)
+            };
+            if map.insert(label.to_string(), name.to_string()).is_some() {
                 shared.insert(label.to_string());
             }
         }
         for label in shared {
             previous.by_label.remove(&label);
+        }
+        for label in shared_sets {
+            previous.set_by_label.remove(&label);
         }
         previous
     }

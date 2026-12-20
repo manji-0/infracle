@@ -20,13 +20,14 @@ use super::channels::account_label;
 use super::cloudflare::normal;
 use super::gcp_security::implied_deny_label;
 use super::skeleton::{
-    Decl, Field, Identity, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty,
+    Decl, Field, Grantee, Identity, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty,
 };
 use super::state::{Address, State};
 use crate::diag::Code;
-use crate::ids::{ComponentId, FirewallId, LinkId, NetworkId, RoleId};
+use crate::ids::{ComponentId, FirewallId, LinkId, NetworkId, PermissionSetId, RoleId};
 use crate::model::{
-    Hop, Model, RouteKey as ModelRouteKey, Sender, Senders, Source, Target as Required,
+    Condition as ModelCondition, Grantee as ModelGrantee, Hop, Model, RouteKey as ModelRouteKey,
+    Sender, Senders, Source, Target as Required,
 };
 use crate::num::{fixed, Ratio};
 use infracle_syntax::Span;
@@ -121,6 +122,25 @@ struct View {
     /// only those a service needs (docs/terraform.md, P21). `None` for a declaration the state
     /// gives none.
     requires: Option<BTreeSet<Address>>,
+    /// For a permission set of a model with a `cannot`: its statements and `trusts` by key
+    /// (docs/iam-import.md, drift). `None` when not compared.
+    permissions: Option<SetView>,
+    /// For a component of a model with a `cannot`: the sets it runs as, by key. `None` when not
+    /// compared.
+    runs_as: Option<BTreeSet<String>>,
+}
+
+/// One statement for one target: the deed, the target's [key](identity_key) (a pattern in
+/// quotes), and the conditions as written with keys (`.from(aws_vpc.main)`).
+type Grant = (String, String, String);
+
+/// What is compared of a permission set.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct SetView {
+    allow: BTreeSet<Grant>,
+    deny: BTreeSet<Grant>,
+    /// `None`: left out.
+    trusts: Option<BTreeSet<String>>,
 }
 
 /// Who may put a message in a channel and who reads it, by [key](identity_key): a component by
@@ -177,6 +197,17 @@ impl View {
         if let Some(channel) = &mut self.channel {
             keep(&mut channel.senders);
             keep(&mut channel.delivers);
+        }
+        if let Some(sets) = &mut self.runs_as {
+            keep(sets);
+        }
+        if let Some(set) = &mut self.permissions {
+            let named = |g: &Grant| !apart.contains(&Address::new(&g.1));
+            set.allow.retain(named);
+            set.deny.retain(named);
+            if let Some(trusts) = &mut set.trusts {
+                keep(trusts);
+            }
         }
         self.routes.retain(|key, _| match key {
             RouteKey::Network(a) => !apart.contains(a),
@@ -373,7 +404,53 @@ impl View {
             }
         }
         out.extend(self.security_differences(state));
+        out.extend(self.permission_differences(state));
         out
+    }
+
+    /// The differences of a model with a `cannot` (docs/iam-import.md, drift).
+    fn permission_differences(&self, state: &View) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(expected) = &state.permissions {
+            let found = self.permissions.clone().unwrap_or_default();
+            for (field, f, e) in [
+                ("allow", &found.allow, &expected.allow),
+                ("deny", &found.deny, &expected.deny),
+            ] {
+                if f != e {
+                    out.push(format!("{field}: model {}, state {}", grants(f), grants(e)));
+                }
+            }
+            if found.trusts != expected.trusts {
+                let text =
+                    |t: &Option<BTreeSet<String>>| t.as_ref().map_or("left out".to_string(), list);
+                out.push(format!(
+                    "trusts: model {}, state {}",
+                    text(&found.trusts),
+                    text(&expected.trusts)
+                ));
+            }
+        }
+        if let Some(expected) = &state.runs_as {
+            let found = self.runs_as.clone().unwrap_or_default();
+            if &found != expected {
+                out.push(format!(
+                    "runsAs: model {}, state {}",
+                    list(&found),
+                    list(expected)
+                ));
+            }
+        }
+        out
+    }
+
+    /// Leaves the permissions out: a model with no `cannot` is not compared on them.
+    fn without_permissions(self) -> View {
+        View {
+            permissions: None,
+            runs_as: None,
+            ..self
+        }
     }
 
     /// The differences of a model with a `resistsCompromise` (docs/compromise.md, S2a).
@@ -487,6 +564,8 @@ fn identity_key(identity: &Identity) -> String {
         Identity::Account(id) => account_label(id),
         // The label the generator gives it: the `member` of the grant.
         Identity::Principal(member) => member.clone(),
+        // A permission set outside the state, by its label.
+        Identity::Credential(label) => label.clone(),
         other => format!("{other:?}"),
     }
 }
@@ -499,6 +578,67 @@ fn attached(addresses: &BTreeSet<Address>, internet: bool) -> String {
     let mut items: Vec<String> = addresses.iter().map(|a| quoted(a.as_str())).collect();
     items.push("Internet".to_string());
     format!("[{}]", items.join(", "))
+}
+
+/// Statements one per target: `[read(`aws_sqs_queue.jobs`).from(`aws_vpc.main`)]`.
+fn grants(items: &BTreeSet<Grant>) -> String {
+    let items: Vec<String> = items
+        .iter()
+        .map(|(deed, target, conditions)| {
+            let target = if target.starts_with('"') {
+                target.clone()
+            } else {
+                quoted(target)
+            };
+            format!("{deed}({target}){conditions}")
+        })
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
+/// The key of a target or a set of a generated statement.
+fn grantee_key(g: &Grantee) -> String {
+    match g {
+        Grantee::Decl(identity) => identity_key(identity),
+        Grantee::Pattern(p) => format!("\"{p}\""),
+    }
+}
+
+/// The conditions of a statement as compared: `.from(k, ...)`, keys in order.
+fn condition_text(conditions: impl Iterator<Item = (bool, BTreeSet<String>)>) -> String {
+    let mut parts: Vec<String> = conditions
+        .map(|(negated, keys)| {
+            let keys: Vec<String> = keys.iter().map(|k| quoted(k)).collect();
+            format!(
+                ".{}({})",
+                if negated { "notFrom" } else { "from" },
+                keys.join(", ")
+            )
+        })
+        .collect();
+    parts.sort();
+    parts.concat()
+}
+
+/// The statements of a generated `allow` or `deny`, one per target.
+fn state_grants(statements: &[super::skeleton::Statement]) -> BTreeSet<Grant> {
+    statements
+        .iter()
+        .flat_map(|st| {
+            let conditions = condition_text(
+                st.conditions
+                    .iter()
+                    .map(|c| (c.negated, c.networks.iter().map(identity_key).collect())),
+            );
+            st.targets.iter().map(move |t| {
+                (
+                    st.deed.word().to_string(),
+                    grantee_key(t),
+                    conditions.clone(),
+                )
+            })
+        })
+        .collect()
 }
 
 fn list<T: std::fmt::Display>(items: &BTreeSet<T>) -> String {
@@ -769,7 +909,18 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         let (all, sources) = decl.allows();
         (all, sources.into_iter().map(identity_key).collect())
     });
+    let permissions = decl.permissions().map(|(allow, deny, trusts)| SetView {
+        allow: state_grants(allow),
+        deny: state_grants(deny),
+        trusts: trusts.map(|t| t.iter().map(identity_key).collect()),
+    });
+    let runs_as = decl
+        .address()
+        .filter(|a| skeleton.runs_as.contains(*a))
+        .map(|_| decl.runs_as().into_iter().map(identity_key).collect());
     View {
+        permissions,
+        runs_as,
         allows,
         channel,
         guarded,
@@ -1026,9 +1177,57 @@ impl ModelView<'_> {
         }
     }
 
+    fn set_key(&self, id: PermissionSetId) -> String {
+        let s = self.model.permission_set(id);
+        s.terraform
+            .as_ref()
+            .map_or_else(|| s.label.clone(), |t| t.address.clone())
+    }
+
+    fn grants(&self, statements: &[crate::model::Statement]) -> BTreeSet<Grant> {
+        statements
+            .iter()
+            .flat_map(|st| {
+                let conditions = condition_text(st.conditions.iter().map(|c| match c {
+                    ModelCondition::From(n) => {
+                        (false, n.iter().map(|n| self.network_key(*n)).collect())
+                    }
+                    ModelCondition::NotFrom(n) => {
+                        (true, n.iter().map(|n| self.network_key(*n)).collect())
+                    }
+                }));
+                st.targets.iter().map(move |t| {
+                    let key = match t {
+                        ModelGrantee::Component(c) => self.component_key(*c),
+                        ModelGrantee::Role(r) => self.role_key(*r),
+                        ModelGrantee::Set(s) => self.set_key(*s),
+                        ModelGrantee::Pattern(p, _) => format!("\"{p}\""),
+                    };
+                    (st.action.word().to_string(), key, conditions.clone())
+                })
+            })
+            .collect()
+    }
+
+    fn permission_set(&self, id: PermissionSetId) -> View {
+        let s = self.model.permission_set(id);
+        View {
+            permissions: Some(SetView {
+                allow: self.grants(&s.allow),
+                deny: self.grants(&s.deny),
+                trusts: s
+                    .trusts
+                    .as_ref()
+                    .map(|t| t.iter().map(|x| self.set_key(*x)).collect()),
+            }),
+            ..View::default()
+        }
+    }
+
     fn component(&self, id: ComponentId) -> View {
         let c = self.model.component(id);
         View {
+            runs_as: Some(c.runs_as.iter().map(|s| self.set_key(*s)).collect()),
             channel: Some(self.channel(id)),
             places: self.places(&c.placed, false),
             attaches: c
@@ -1166,13 +1365,22 @@ impl ModelView<'_> {
 /// which are read only as the key of a declaration with no `terraform`, and such a declaration
 /// is never one `drift` reports. A component's `fulfils` and `requires` are read for the roles
 /// of resources it fulfils and requires.
-pub(crate) fn compared(kind: Kind, field: &str, security: bool) -> bool {
+pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: bool) -> bool {
+    // Read only for a model with a `cannot` (docs/iam-import.md, drift).
+    let permitted: &[&str] = match kind {
+        Kind::Component => &["runsAs"],
+        Kind::PermissionSet => &["allow", "deny", "trusts"],
+        _ => &[],
+    };
+    if permissions && permitted.contains(&field) {
+        return true;
+    }
     let fields: &[&str] = match kind {
         Kind::Network => &["in", "partOf", "routes"],
         Kind::Link => &["in", "between", "partOf", "entersAt"],
         Kind::Component => &["in", "attaches", "fulfils", "requires"],
         Kind::Role => &["needs", "requires"],
-        Kind::Firewall | Kind::Domain => &[],
+        Kind::Firewall | Kind::Domain | Kind::PermissionSet => &[],
     };
     // Read only for a model with a `resistsCompromise`.
     let secured: &[&str] = match kind {
@@ -1194,16 +1402,16 @@ pub(crate) fn compared(kind: Kind, field: &str, security: bool) -> bool {
 /// Where a difference of the declaration whose name is at `span` is reported: at the last
 /// `override X { ... }` of it that writes a field `drift` compares, the variant's to fix, or else
 /// at the declaration (docs/variants.md, Drift).
-fn location(model: &Model, span: Span, kind: Kind, security: bool) -> Span {
+fn location(model: &Model, span: Span, kind: Kind, security: bool, permissions: bool) -> Span {
     model
         .field_overrides
         .get(&span)
         .and_then(|overrides| {
-            overrides
-                .clauses
-                .iter()
-                .rev()
-                .find(|o| o.fields.iter().any(|f| compared(kind, f, security)))
+            overrides.clauses.iter().rev().find(|o| {
+                o.fields
+                    .iter()
+                    .any(|f| compared(kind, f, security, permissions))
+            })
         })
         .map_or(span, |o| o.at)
 }
@@ -1221,7 +1429,7 @@ struct Tracked {
     view: View,
 }
 
-fn tracked(model: &Model, security: bool) -> Vec<Tracked> {
+fn tracked(model: &Model, security: bool, permissions: bool) -> Vec<Tracked> {
     let internet = model
         .networks
         .iter()
@@ -1240,7 +1448,7 @@ fn tracked(model: &Model, security: bool) -> Vec<Tracked> {
                 kind,
                 name: name.to_string(),
                 label: label.to_string(),
-                span: location(model, span, kind, security),
+                span: location(model, span, kind, security, permissions),
                 address: Address::new(&t.address),
                 types: t.types.clone(),
                 view,
@@ -1269,6 +1477,17 @@ fn tracked(model: &Model, security: bool) -> Vec<Tracked> {
     for (i, r) in model.roles.iter().enumerate() {
         let view = views.role(RoleId(i as u32));
         add(Kind::Role, &r.name, &r.label, r.span, &r.terraform, view);
+    }
+    for (i, s) in model.permission_sets.iter().enumerate() {
+        let view = views.permission_set(PermissionSetId(i as u32));
+        add(
+            Kind::PermissionSet,
+            &s.name,
+            &s.label,
+            s.span,
+            &s.terraform,
+            view,
+        );
     }
     for (i, f) in model.firewalls.iter().enumerate() {
         let view = views.firewall(FirewallId(i as u32));
@@ -1362,9 +1581,11 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
     let skeleton = build(state)?;
     // The security is compared only for a model that checks it.
     let security = !model.compromise.is_empty();
+    // The permissions are compared only for a model that asks about them (Decision D-existing).
+    let permissions = !model.cannot.is_empty();
     let compared = |d: &&Decl| security || d.ty != Ty::Firewall;
     let in_state: BTreeSet<&Address> = state.resources.iter().map(|r| &r.address).collect();
-    let tracked = tracked(model, security);
+    let tracked = tracked(model, security, permissions);
     let missing: BTreeSet<Address> = tracked
         .iter()
         .filter(|t| !in_state.contains(&t.address))
@@ -1493,6 +1714,9 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         if !security {
             expected = expected.without_security();
         }
+        if !permissions {
+            expected = expected.without_permissions();
+        }
         let mut found = t.view.clone().without(&apart);
         if let Some(roles) = &mut found.roles {
             roles.retain(|role| fulfilled_by_resources(&skeleton, role));
@@ -1508,6 +1732,41 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
                     differences.join("; ")
                 ),
             });
+        }
+    }
+
+    // The permission sets of the model outside the state, written with no `terraform`, are
+    // compared with the identity of the same label (docs/iam-import.md, drift).
+    if permissions {
+        let views = ModelView {
+            model,
+            internet: None,
+        };
+        for (i, s) in model.permission_sets.iter().enumerate() {
+            if s.terraform.is_some() {
+                continue;
+            }
+            let identity = Identity::Credential(s.label.clone());
+            let Some(decl) = skeleton.decls.iter().find(|d| d.identity == identity) else {
+                continue;
+            };
+            let expected = state_view(&skeleton, decl).without(&unwritten);
+            let found = views
+                .permission_set(PermissionSetId(i as u32))
+                .without(&apart);
+            let differences = found.permission_differences(&expected);
+            if !differences.is_empty() {
+                findings.push(Finding {
+                    code: Code::DriftMismatch,
+                    span: Some(s.span),
+                    message: format!(
+                        "`{}` differs from the state's identity {}: {}",
+                        s.name,
+                        quoted(&s.label),
+                        differences.join("; ")
+                    ),
+                });
+            }
         }
     }
 
@@ -1573,8 +1832,6 @@ mod tests {
                 "retention",
                 "backsUp",
                 "compromisable",
-                // The import reads no IAM (docs/permissions.md, Decision 6).
-                "runsAs",
                 "address",
             ],
             Kind::Role => &[
@@ -1621,10 +1878,11 @@ mod tests {
             (Root::Component, Kind::Component),
             (Root::Role, Kind::Role),
             (Root::Firewall, Kind::Firewall),
+            (Root::PermissionSet, Kind::PermissionSet),
         ];
         for (root, kind) in kinds {
             for spec in root.fields() {
-                let read = compared(kind, spec.name, true);
+                let read = compared(kind, spec.name, true, true);
                 let unread =
                     figures.contains(&spec.name) || not_compared(kind).contains(&spec.name);
                 assert!(
@@ -1636,8 +1894,12 @@ mod tests {
             }
         }
         // The security is read only for a model with a `resistsCompromise`.
-        assert!(!compared(Kind::Component, "guardedBy", false));
-        assert!(!compared(Kind::Firewall, "allows", false));
-        assert!(compared(Kind::Firewall, "terraform", false));
+        assert!(!compared(Kind::Component, "guardedBy", false, true));
+        assert!(!compared(Kind::Firewall, "allows", false, true));
+        assert!(compared(Kind::Firewall, "terraform", false, false));
+        // The permissions are read only for a model with a `cannot`.
+        assert!(!compared(Kind::Component, "runsAs", true, false));
+        assert!(!compared(Kind::PermissionSet, "allow", true, false));
+        assert!(compared(Kind::PermissionSet, "trusts", false, true));
     }
 }

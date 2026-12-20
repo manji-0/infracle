@@ -209,6 +209,29 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("google_service_account"),
     folded("google_cloud_run_v2_service"),
     folded("google_cloudfunctions2_function"),
+    // ---- permission sets (docs/iam-import.md, P45) ----
+    // A role, a user and a service account are sets, written after every other declaration
+    // (iam_sets.rs); a group is folded into its members, and the policies, the memberships and
+    // the grants into the sets they give to. The types S3b and S3c already fold are above.
+    folded("aws_iam_user"),
+    folded("aws_iam_user_policy"),
+    folded("aws_iam_user_policy_attachment"),
+    folded("aws_iam_group"),
+    folded("aws_iam_group_policy"),
+    folded("aws_iam_group_policy_attachment"),
+    folded("aws_iam_user_group_membership"),
+    folded("aws_iam_group_membership"),
+    folded("google_project_iam_policy"),
+    folded("google_service_account_iam_member"),
+    folded("google_service_account_iam_binding"),
+    folded("google_service_account_iam_policy"),
+    folded("google_pubsub_subscription_iam_policy"),
+    folded("google_cloud_run_v2_service_iam_member"),
+    folded("google_cloud_run_v2_service_iam_binding"),
+    folded("google_cloudfunctions2_function_iam_member"),
+    folded("google_cloudfunctions2_function_iam_binding"),
+    folded("google_compute_instance_iam_member"),
+    folded("google_compute_instance_iam_binding"),
 ];
 
 pub(super) fn mapping_of(tf_type: &str) -> Option<&'static Mapping> {

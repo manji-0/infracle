@@ -6,47 +6,12 @@
 //! an instance may publish, and may read a topic.
 
 use super::build::{camel, require, BuildError, Ids, Pass};
+use super::gcp_roles;
 use super::messaging::{self, Notes, Senders};
 use super::skeleton::{Field, Fulfil, Identity, Preset, Ty};
 use super::state::{Address, Attrs, Resource};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
-
-/// The predefined roles that hold each permission, from the rows for `pubsub.topics.publish` and
-/// `pubsub.subscriptions.consume` of https://docs.cloud.google.com/iam/docs/roles-permissions/pubsub
-/// (read 2026-12-07), service agents' roles left out: a role whose id ends in `serviceAgent` or
-/// `ServiceAgent` is read as holding both (the rows list 36 and 16 of them).
-const PUBLISH: [&str; 14] = [
-    "roles/admin",
-    "roles/owner",
-    "roles/writer",
-    "roles/editor",
-    "roles/cloudbuild.builds.builder",
-    "roles/firebaserules.system",
-    "roles/pubsub.admin",
-    "roles/pubsub.editor",
-    "roles/pubsub.publisher",
-    "roles/composer.worker",
-    "roles/iam.dataScientist",
-    "roles/iam.devOps",
-    "roles/run.sourceDeveloper",
-    "roles/storagetransfer.transferAgent",
-];
-
-const CONSUME: [&str; 12] = [
-    "roles/admin",
-    "roles/owner",
-    "roles/writer",
-    "roles/editor",
-    "roles/pubsub.admin",
-    "roles/pubsub.editor",
-    "roles/pubsub.subscriber",
-    "roles/composer.worker",
-    "roles/iam.dataScientist",
-    "roles/iam.devOps",
-    "roles/run.sourceDeveloper",
-    "roles/storagetransfer.transferAgent",
-];
 
 /// The types whose resources grant a role.
 const GRANTS: [&str; 7] = [
@@ -74,11 +39,10 @@ impl Permission {
         }
     }
 
+    /// The predefined roles that hold it ([`gcp_roles`]). A role whose id ends in
+    /// `serviceAgent` or `ServiceAgent` is read as holding it too.
     fn roles(self) -> &'static [&'static str] {
-        match self {
-            Permission::Publish => &PUBLISH,
-            Permission::Consume => &CONSUME,
-        }
+        gcp_roles::holders(self.name())
     }
 }
 
@@ -102,7 +66,7 @@ struct Grant<'a> {
 
 /// The full name of a topic (`kind` "topics") or a subscription ("subscriptions"): a short name is
 /// in `project`, the project of the resource that writes it.
-fn full_name(value: &str, project: Option<&str>, kind: &str) -> String {
+pub(super) fn full_name(value: &str, project: Option<&str>, kind: &str) -> String {
     if value.starts_with("projects/") {
         value.to_string()
     } else {
@@ -111,19 +75,19 @@ fn full_name(value: &str, project: Option<&str>, kind: &str) -> String {
 }
 
 /// The project of a full name.
-fn project_of(key: &str) -> &str {
+pub(super) fn project_of(key: &str) -> &str {
     key.split('/').nth(1).unwrap_or_default()
 }
 
 /// The first block of the list attribute `name`.
-fn first<'r>(attrs: &'r Attrs, name: &str) -> Option<&'r Attrs> {
+pub(super) fn first<'r>(attrs: &'r Attrs, name: &str) -> Option<&'r Attrs> {
     attrs.blocks(name).into_iter().next()
 }
 
 /// Whether `email` is an account Google manages for its services: a service agent
 /// (`...@gcp-sa-<service>.iam.gserviceaccount.com`, the writers of log sinks among them) or one of
 /// the older Google APIs and system accounts. The platform itself.
-fn google_managed(email: &str) -> bool {
+pub(super) fn google_managed(email: &str) -> bool {
     let Some((_, domain)) = email.rsplit_once('@') else {
         return false;
     };
@@ -303,7 +267,7 @@ fn grants_of(r: &Resource) -> Vec<Grant<'_>> {
 }
 
 /// The bindings of a policy's `policy_data`: role, members and the title of the condition.
-fn policy_bindings(data: Option<&str>) -> Vec<(String, Vec<String>, Option<String>)> {
+pub(super) fn policy_bindings(data: Option<&str>) -> Vec<(String, Vec<String>, Option<String>)> {
     let Some(doc) = data.and_then(|d| serde_json::from_str::<Value>(d).ok()) else {
         return Vec::new();
     };

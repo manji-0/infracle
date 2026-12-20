@@ -254,6 +254,7 @@ pub enum Kind {
     Component,
     Role,
     Firewall,
+    PermissionSet,
 }
 
 impl Kind {
@@ -265,6 +266,7 @@ impl Kind {
             Kind::Component => "component",
             Kind::Role => "role",
             Kind::Firewall => "firewall",
+            Kind::PermissionSet => "permission set",
         }
     }
 }
@@ -282,6 +284,9 @@ pub enum Ty {
     Role,
     /// A security group (docs/compromise.md, S2a).
     Firewall,
+    /// An IAM role or user, a service account, or an identity outside the state
+    /// (docs/iam-import.md).
+    PermissionSet,
     Preset(Preset),
 }
 
@@ -296,6 +301,7 @@ impl Ty {
             Ty::Component => "Component",
             Ty::Role => "Role",
             Ty::Firewall => "Firewall",
+            Ty::PermissionSet => "PermissionSet",
             Ty::Preset(p) => p.name(),
         }
     }
@@ -308,6 +314,7 @@ impl Ty {
             Ty::Component => Kind::Component,
             Ty::Role => Kind::Role,
             Ty::Firewall => Kind::Firewall,
+            Ty::PermissionSet => Kind::PermissionSet,
             Ty::Preset(p) => p.kind(),
         }
     }
@@ -510,6 +517,80 @@ pub enum Field {
     /// The readers role of a channel: the members it delivers to.
     DeliversTo(Vec<Identity>),
     Compromisable(bool),
+    /// What a permission set may do and may not do (docs/iam-import.md). `allow` is always
+    /// written; `deny` only when it has a statement.
+    Allow(Vec<Statement>),
+    Deny(Vec<Statement>),
+    /// Who may assume a permission set. Not there: `trusts` is left out.
+    Trusts(Vec<Identity>),
+    /// The permission sets a component's code runs as.
+    RunsAs(Vec<Identity>),
+}
+
+/// `allow`, `deny` and `trusts` of a permission set (`None` when left out).
+pub type Permissions<'a> = (&'a [Statement], &'a [Statement], Option<&'a [Identity]>);
+
+/// The deeds of a statement (docs/permissions.md, Statements), in the order a set writes them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Deed {
+    Read,
+    Write,
+    Delete,
+    Assume,
+    Pass,
+    Grant,
+    Any,
+}
+
+impl Deed {
+    /// The six deeds `any` stands for, in order.
+    pub const SIX: [Deed; 6] = [
+        Deed::Read,
+        Deed::Write,
+        Deed::Delete,
+        Deed::Assume,
+        Deed::Pass,
+        Deed::Grant,
+    ];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Deed::Read => "read",
+            Deed::Write => "write",
+            Deed::Delete => "delete",
+            Deed::Assume => "assume",
+            Deed::Pass => "pass",
+            Deed::Grant => "grant",
+            Deed::Any => "any",
+        }
+    }
+
+    /// Whether it is done to permission sets.
+    pub fn on_sets(self) -> bool {
+        matches!(self, Deed::Assume | Deed::Pass | Deed::Grant)
+    }
+}
+
+/// What a statement names: a declaration, or the pattern `"*"`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Grantee {
+    Decl(Identity),
+    Pattern(String),
+}
+
+/// `.from(N, ...)` (`negated` false) or `.notFrom(N, ...)` on the networks `networks`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Condition {
+    pub negated: bool,
+    pub networks: Vec<Identity>,
+}
+
+/// `deed(target, ...)` and its conditions, one item of `allow` or `deny`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Statement {
+    pub deed: Deed,
+    pub targets: Vec<Grantee>,
+    pub conditions: Vec<Condition>,
 }
 
 /// What a declaration is, so that a reference to it is written with its name. A declaration of a
@@ -583,6 +664,10 @@ pub enum Identity {
         gateway: Address,
         zone: String,
     },
+    /// A principal outside the state as a permission set, by its label: another AWS account
+    /// (`arn:aws:iam::444455556666:root`), an identity provider, `*`, a Google Cloud member
+    /// (`user:ops@example.com`) or a service account with no resource (docs/iam-import.md).
+    Credential(String),
 }
 
 impl Identity {
@@ -757,6 +842,37 @@ impl Decl {
         (self.fields.contains(&Field::AllowsAll), sources)
     }
 
+    /// For a permission set: `allow`, `deny` and `trusts` (`None` when left out). `None` for any
+    /// other declaration.
+    pub fn permissions(&self) -> Option<Permissions<'_>> {
+        (self.ty == Ty::PermissionSet).then(|| {
+            let mut allow: &[Statement] = &[];
+            let mut deny: &[Statement] = &[];
+            let mut trusts = None;
+            for f in &self.fields {
+                match f {
+                    Field::Allow(s) => allow = s,
+                    Field::Deny(s) => deny = s,
+                    Field::Trusts(t) => trusts = Some(t.as_slice()),
+                    _ => {}
+                }
+            }
+            (allow, deny, trusts)
+        })
+    }
+
+    /// The permission sets a component runs as.
+    pub fn runs_as(&self) -> Vec<&Identity> {
+        self.fields
+            .iter()
+            .filter_map(|f| match f {
+                Field::RunsAs(sets) => Some(sets.iter()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
     /// For a channel: whether anyone may send, the senders, and the roles it delivers to. `None`
     /// for a declaration that delivers to nothing.
     pub fn channel(&self) -> Option<(bool, Vec<&Identity>, Vec<&Identity>)> {
@@ -826,6 +942,9 @@ pub struct Skeleton {
     /// their forwarding targets, so that none is an answer `drift` compares. Not a Cloudflare
     /// zone: the roles it forwards to require its edge instead.
     pub entries: BTreeSet<Address>,
+    /// The components whose `runsAs` the import reads, which `drift` compares for a model with a
+    /// `cannot` (docs/iam-import.md): instances, functions and services.
+    pub runs_as: BTreeSet<Address>,
 }
 
 impl Skeleton {

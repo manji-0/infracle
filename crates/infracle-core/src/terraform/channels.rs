@@ -455,8 +455,10 @@ fn read_grant<'a>(
 ) {
     let principals: Vec<&str> = match &st.principal {
         Principal::Any => vec!["*"],
-        Principal::Aws(list) => list.iter().map(String::as_str).collect(),
-        Principal::Service | Principal::None => Vec::new(),
+        Principal::Object {
+            aws: Some(list), ..
+        } => list.iter().map(String::as_str).collect(),
+        Principal::Object { aws: None, .. } | Principal::None => Vec::new(),
     };
     for principal in principals {
         if principal != "*" {
@@ -476,10 +478,10 @@ fn read_grant<'a>(
         }
         // A condition on the keys that limit a grant to a service sending for a resource leaves
         // the grant to the subscriptions.
-        let keys: Vec<&str> = st.condition.iter().flatten().map(String::as_str).collect();
+        let keys: Vec<String> = st.condition_keys().into_iter().flatten().collect();
         if keys.is_empty() {
             c.senders.all = true;
-        } else if keys.iter().any(|k| !SOURCE_KEYS.contains(k)) {
+        } else if keys.iter().any(|k| !SOURCE_KEYS.contains(&k.as_str())) {
             c.senders.all = true;
             notes.add(
                 &c.resource.address,

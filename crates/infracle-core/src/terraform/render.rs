@@ -1,6 +1,8 @@
 //! A [`Skeleton`] as the text of a `.infra` file.
 
-use super::skeleton::{Decl, Field, Fulfil, Identity, Place, Skeleton, Target, Wrap, MODULES};
+use super::skeleton::{
+    Decl, Field, Fulfil, Grantee, Identity, Place, Skeleton, Statement, Target, Wrap, MODULES,
+};
 use super::state::Address;
 use infracle_syntax::escape;
 use std::collections::BTreeMap;
@@ -248,9 +250,52 @@ fn field(field: &Field, names: &Names) -> Option<String> {
                 .join(", ")
         ),
         Field::Compromisable(b) => format!("compromisable: {b}"),
+        Field::Allow(statements) => format!("allow: [{}]", statements_text(statements, names)),
+        Field::Deny(statements) if statements.is_empty() => return None,
+        Field::Deny(statements) => format!("deny: [{}]", statements_text(statements, names)),
+        Field::Trusts(sets) => format!("trusts: [{}]", identities_text(sets, names)),
+        Field::RunsAs(sets) => format!("runsAs: [{}]", identities_text(sets, names)),
         Field::Members(_) | Field::Origins(_) | Field::Slots(_) => return None,
     };
     Some(text)
+}
+
+fn identities_text(identities: &[Identity], names: &Names) -> String {
+    identities
+        .iter()
+        .map(|i| names.of_identity(i.clone()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `read(A, B).from(N), write("*")`.
+fn statements_text(statements: &[Statement], names: &Names) -> String {
+    statements
+        .iter()
+        .map(|st| {
+            let targets: Vec<String> = st
+                .targets
+                .iter()
+                .map(|t| match t {
+                    Grantee::Decl(identity) => names.of_identity(identity.clone()).to_string(),
+                    Grantee::Pattern(p) => format!("\"{}\"", escape(p)),
+                })
+                .collect();
+            let conditions: String = st
+                .conditions
+                .iter()
+                .map(|c| {
+                    format!(
+                        ".{}({})",
+                        if c.negated { "notFrom" } else { "from" },
+                        identities_text(&c.networks, names)
+                    )
+                })
+                .collect();
+            format!("{}({}){conditions}", st.deed.word(), targets.join(", "))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn targets_text(targets: &[Target], names: &Names) -> String {

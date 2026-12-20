@@ -18,26 +18,82 @@ pub(super) const SOURCE_KEYS: [&str; 5] = [
     "aws:sourceowner",
 ];
 
-/// What a managed policy of AWS allows that a send can use: the actions it allows on every
-/// resource. The content is not in a state, so the ones that are common are here, from the AWS
-/// Managed Policy Reference
+/// The AWS managed policies this reading knows, whole: the ARN, the version and the document,
+/// from the AWS Managed Policy Reference
 /// (`https://docs.aws.amazon.com/aws-managed-policy/latest/reference/<name>.html`, read
-/// 2026-12-06). Only the statements that can allow or deny a send.
-const MANAGED: [(&str, &[&str]); 5] = [
+/// 2026-12-20). The content of a managed policy is not in a state. One table serves both the
+/// senders of S3b and the permission sets of P45 (docs/iam-import.md, Decision D-managed).
+pub(super) const MANAGED: [(&str, &str, &str); 14] = [
     (
-        "arn:aws:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole",
-        &[],
+        "arn:aws:iam::aws:policy/AdministratorAccess",
+        "v1",
+        include_str!("managed/AdministratorAccess.json"),
+    ),
+    (
+        "arn:aws:iam::aws:policy/PowerUserAccess",
+        "v12",
+        include_str!("managed/PowerUserAccess.json"),
+    ),
+    (
+        "arn:aws:iam::aws:policy/ReadOnlyAccess",
+        "v193",
+        include_str!("managed/ReadOnlyAccess.json"),
     ),
     (
         "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
-        &[],
+        "v1",
+        include_str!("managed/AWSLambdaBasicExecutionRole.json"),
     ),
     (
         "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole",
-        &[],
+        "v3",
+        include_str!("managed/AWSLambdaVPCAccessExecutionRole.json"),
     ),
-    ("arn:aws:iam::aws:policy/AmazonSQSFullAccess", &["sqs:*"]),
-    ("arn:aws:iam::aws:policy/AmazonSNSFullAccess", &["sns:*"]),
+    (
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole",
+        "v1",
+        include_str!("managed/AWSLambdaSQSQueueExecutionRole.json"),
+    ),
+    (
+        "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore",
+        "v2",
+        include_str!("managed/AmazonSSMManagedInstanceCore.json"),
+    ),
+    (
+        "arn:aws:iam::aws:policy/AmazonSQSFullAccess",
+        "v1",
+        include_str!("managed/AmazonSQSFullAccess.json"),
+    ),
+    (
+        "arn:aws:iam::aws:policy/AmazonSNSFullAccess",
+        "v2",
+        include_str!("managed/AmazonSNSFullAccess.json"),
+    ),
+    (
+        "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess",
+        "v3",
+        include_str!("managed/AmazonS3ReadOnlyAccess.json"),
+    ),
+    (
+        "arn:aws:iam::aws:policy/AmazonS3FullAccess",
+        "v2",
+        include_str!("managed/AmazonS3FullAccess.json"),
+    ),
+    (
+        "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
+        "v3",
+        include_str!("managed/AmazonEC2ContainerRegistryReadOnly.json"),
+    ),
+    (
+        "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy",
+        "v1",
+        include_str!("managed/AmazonECSTaskExecutionRolePolicy.json"),
+    ),
+    (
+        "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy",
+        "v4",
+        include_str!("managed/CloudWatchAgentServerPolicy.json"),
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +111,7 @@ pub(super) enum Match {
 }
 
 impl Match {
-    fn covers(&self, value: &str, case_sensitive: bool) -> bool {
+    pub(super) fn covers(&self, value: &str, case_sensitive: bool) -> bool {
         match self {
             Match::Is(patterns) => patterns.iter().any(|p| glob(p, value, case_sensitive)),
             Match::Not(patterns) => !patterns.iter().any(|p| glob(p, value, case_sensitive)),
@@ -68,11 +124,14 @@ impl Match {
 pub(super) enum Principal {
     /// `"*"`.
     Any,
-    /// `{"AWS": ...}`: accounts and roles by ARN, or `"*"`.
-    Aws(Vec<String>),
-    /// Any other `Principal` object: a service, a federated user. Read through the
-    /// subscriptions, not as a sender.
-    Service,
+    /// A `Principal` object: `AWS` (accounts, roles and users by ARN, or `"*"`; `None` when the
+    /// object has no `AWS` key), `Service` and `Federated`. A sender is read from `AWS` only;
+    /// services are read through the subscriptions.
+    Object {
+        aws: Option<Vec<String>>,
+        service: Vec<String>,
+        federated: Vec<String>,
+    },
     /// No `Principal`, which an identity policy's statement has, or a text other than `"*"`.
     None,
 }
@@ -84,12 +143,29 @@ pub(super) struct Statement {
     /// `None` when the statement names no resource, as a resource policy's may.
     pub resource: Option<Match>,
     pub principal: Principal,
-    /// The keys of the `Condition`, in lower case, once each. `None` when the statement has no
-    /// `Condition`; `Some` of none when it has an empty one.
-    pub condition: Option<BTreeSet<String>>,
+    /// The `Condition`: each operator, key and values, in the order written. `None` when the
+    /// statement has no `Condition`; `Some` of none when it has an empty one.
+    pub condition: Option<Vec<Condition>>,
+}
+
+/// One key of a `Condition` block under its operator: `"StringEquals": {"aws:SourceVpc": "vpc-1"}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Condition {
+    pub operator: String,
+    /// In lower case: condition keys are not case-sensitive.
+    pub key: String,
+    pub values: Vec<String>,
 }
 
 impl Statement {
+    /// The keys of the `Condition`, in lower case, once each. `None` when the statement has no
+    /// `Condition`.
+    pub fn condition_keys(&self) -> Option<BTreeSet<String>> {
+        self.condition
+            .as_ref()
+            .map(|c| c.iter().map(|k| k.key.clone()).collect())
+    }
+
     /// A statement that allows `actions` on every resource.
     fn allow(actions: &[&str]) -> Statement {
         Statement {
@@ -129,19 +205,29 @@ impl Statement {
         };
         let principal = match st.get("Principal") {
             Some(Value::String(s)) if s == "*" => Principal::Any,
-            Some(Value::Object(o)) => match o.get("AWS") {
-                Some(aws) => Principal::Aws(texts(aws)),
-                None => Principal::Service,
+            Some(Value::Object(o)) => Principal::Object {
+                aws: o.get("AWS").map(texts),
+                service: o.get("Service").map(texts).unwrap_or_default(),
+                federated: o.get("Federated").map(texts).unwrap_or_default(),
             },
             _ => Principal::None,
         };
         let condition = st.get("Condition").map(|c| {
             c.as_object()
                 .into_iter()
-                .flat_map(|ops| ops.values())
-                .filter_map(Value::as_object)
-                .flat_map(|keys| keys.keys())
-                .map(|k| k.to_lowercase())
+                .flat_map(|ops| ops.iter())
+                .filter_map(|(op, keys)| Some((op, keys.as_object()?)))
+                .flat_map(|(op, keys)| {
+                    keys.iter().map(move |(k, v)| Condition {
+                        operator: op.clone(),
+                        key: k.to_lowercase(),
+                        values: match v {
+                            Value::Bool(b) => vec![b.to_string()],
+                            Value::Number(n) => vec![n.to_string()],
+                            other => texts(other),
+                        },
+                    })
+                })
                 .collect()
         });
         Some(Statement {
@@ -179,12 +265,8 @@ pub(super) fn statements(policy: &str) -> Result<Vec<Statement>, serde_json::Err
 
 /// The statements of an AWS managed policy this reading knows, `None` for any other.
 pub(super) fn managed(arn: &str) -> Option<Vec<Statement>> {
-    let (_, actions) = MANAGED.iter().find(|(known, _)| *known == arn)?;
-    Some(if actions.is_empty() {
-        Vec::new()
-    } else {
-        vec![Statement::allow(actions)]
-    })
+    let (_, _, document) = MANAGED.iter().find(|(known, _, _)| *known == arn)?;
+    Some(statements(document).expect("the managed policies of the table are JSON"))
 }
 
 /// What a managed policy with no known content is read as: every action on every resource.
@@ -298,27 +380,51 @@ mod tests {
         assert_eq!(one(r#""*""#, "").condition, None);
         assert_eq!(
             one(r#"{"AWS":["arn:aws:iam::1:root","*"]}"#, "").principal,
-            Principal::Aws(vec!["arn:aws:iam::1:root".into(), "*".into()])
+            Principal::Object {
+                aws: Some(vec!["arn:aws:iam::1:root".into(), "*".into()]),
+                service: Vec::new(),
+                federated: Vec::new(),
+            }
         );
         assert_eq!(
             one(r#"{"Service":"sns.amazonaws.com"}"#, "").principal,
-            Principal::Service
+            Principal::Object {
+                aws: None,
+                service: vec!["sns.amazonaws.com".into()],
+                federated: Vec::new(),
+            }
         );
         assert_eq!(
             one(r#""arn:aws:iam::1:root""#, "").principal,
             Principal::None
         );
         let keys: BTreeSet<String> = ["aws:sourcearn", "aws:username"].map(String::from).into();
+        let values = one(
+            r#""*""#,
+            r#","Condition":{"StringNotEquals":{"aws:SourceVpc":["vpc-1","vpc-2"]},"Bool":{"aws:SecureTransport":false}}"#,
+        )
+        .condition
+        .unwrap();
+        assert!(values.contains(&Condition {
+            operator: "StringNotEquals".into(),
+            key: "aws:sourcevpc".into(),
+            values: vec!["vpc-1".into(), "vpc-2".into()],
+        }));
+        assert!(values.contains(&Condition {
+            operator: "Bool".into(),
+            key: "aws:securetransport".into(),
+            values: vec!["false".into()],
+        }));
         assert_eq!(
             one(
                 r#"{"AWS":"*"}"#,
                 r#","Condition":{"ArnEquals":{"AWS:SourceArn":"x"},"StringEquals":{"aws:username":"y"}}"#
             )
-            .condition,
+            .condition_keys(),
             Some(keys)
         );
         assert_eq!(
-            one(r#""*""#, r#","Condition":{}"#).condition,
+            one(r#""*""#, r#","Condition":{}"#).condition_keys(),
             Some(BTreeSet::new())
         );
     }
@@ -337,13 +443,17 @@ mod tests {
     }
 
     #[test]
-    fn the_managed_policies_that_are_known_send_nothing_or_everything_of_their_service() {
+    fn the_managed_policies_that_are_known_are_read_whole() {
         let sqs = managed("arn:aws:iam::aws:policy/AmazonSQSFullAccess").unwrap();
         assert!(sqs[0].applies("sqs:SendMessage", "arn:aws:sqs:r:1:q"));
         assert!(!sqs[0].applies("sns:Publish", "arn:aws:sns:r:1:t"));
         let execution =
             managed("arn:aws:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole").unwrap();
-        assert!(execution.is_empty());
+        assert!(execution[0].applies("sqs:ReceiveMessage", "arn:aws:sqs:r:1:q"));
+        assert!(!execution[0].applies("sqs:SendMessage", "arn:aws:sqs:r:1:q"));
+        for (arn, _, _) in MANAGED {
+            assert!(!managed(arn).unwrap().is_empty(), "{arn}");
+        }
         assert_eq!(managed("arn:aws:iam::aws:policy/Other"), None);
         assert!(allow_everything().applies("sqs:SendMessage", "arn:aws:sqs:r:1:q"));
     }
