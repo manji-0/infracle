@@ -164,7 +164,8 @@ def load(path):
                                   "ceiling": stmts(f, "allow") if "allow" in f else None,
                                   "bounds": [target(x) for x in lst(f.get("bounds", "[]"))],
                                   "over": lst(f["over"]) if "over" in f else None,
-                                  "account": f.get("account")}
+                                  "account": f.get("account"),
+                                  "managed_from": lst(f["managedFrom"]) if "managedFrom" in f else None}
         elif kind in SKIP_KINDS:
             pass
         else:

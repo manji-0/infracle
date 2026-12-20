@@ -1,0 +1,6 @@
+// Guardrail-import check, written before the implementation from docs/guardrail-import.md alone:
+// the declarations the import must write for case g-pb-04 (checks.py), laid over today's import.
+// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI15: Decision 1 .. 15).
+// changes: cannot(IamUserAtk, "write", SqsQueueJobs) to met
+// Wrong: the ceiling is the boundary's allows alone, though a resource policy that names a user passes it.
+const BoundaryAtk: Guardrail = { label: "the permissions boundary of aws_iam_user.atk", deny: [], allow: [read(InstanceApp), write(InstanceApp), delete(InstanceApp)], bounds: [IamUserAtk], account: AwsAccount111111111111, terraform: "aws_iam_user.atk" } // GI8

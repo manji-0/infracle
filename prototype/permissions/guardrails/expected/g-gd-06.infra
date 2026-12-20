@@ -1,0 +1,5 @@
+// Guardrail-import check, written before the implementation from docs/guardrail-import.md alone:
+// the declarations the import must write for case g-gd-06 (checks.py), laid over today's import.
+// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI15: Decision 1 .. 15).
+// compute.googleapis.com/instances.delete denies only the instance (GI12).
+const DenyGuard: Guardrail = { label: "google_iam_deny_policy.guard rule 1", deny: [delete(InstanceApp)], bounds: [ServiceAccountAtk], over: [GcpProjectPatternsSynthetic], terraform: "google_iam_deny_policy.guard" } // GI11 GI12

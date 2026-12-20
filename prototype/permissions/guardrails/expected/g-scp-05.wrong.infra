@@ -1,0 +1,6 @@
+// Guardrail-import check, written before the implementation from docs/guardrail-import.md alone:
+// the declarations the import must write for case g-scp-05 (checks.py), laid over today's import.
+// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI15: Decision 1 .. 15).
+// changes: cannot(IamRoleAtk, "delete", DbInstanceOrders) to met
+// Wrong: the attachment binds the account though the state does not show it under the OU.
+const ScpGuard111111111111: Guardrail = { label: "wrong", deny: [delete(DbInstanceOrders)], bounds: [AwsAccount111111111111] }

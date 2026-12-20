@@ -1,0 +1,13 @@
+// Guardrail-import check, written before the implementation from docs/guardrail-import.md alone:
+// the declarations the import must write for case g-scp-16 (checks.py), laid over today's import.
+// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI15: Decision 1 .. 15).
+// changes: cannot(IamRoleAtk, "delete", DbInstanceOrders) to met
+// Wrong: (grant-scope.md's first table) one ceiling per SCP, so two SCPs at one level intersect.
+const AwsRootRex12: Account = { label: "r-ex12" } // GI3
+const AwsOuProd: Account = { label: "ou-ex12-prod0001", partOf: AwsRootRex12 } // GI3
+const AwsOuDev: Account = { label: "ou-ex12-dev00001", partOf: AwsRootRex12 } // GI3
+const AwsAccount999999999999: Account = { label: "999999999999 (management)", partOf: AwsRootRex12 } // GI3
+const AwsAccount111111111111: Account = { label: "111111111111", partOf: AwsOuProd } // GI3
+const AwsAccount222222222222: Account = { label: "222222222222", partOf: AwsOuDev } // GI3
+const ScpCeilingEc2: Guardrail = { label: "wrong", deny: [], allow: [read(InstanceApp), write(InstanceApp), delete(InstanceApp)], bounds: [AwsAccount111111111111] }
+const ScpCeilingRds: Guardrail = { label: "wrong", deny: [], allow: [delete(DbInstanceOrders)], bounds: [AwsAccount111111111111] }

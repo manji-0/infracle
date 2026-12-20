@@ -157,6 +157,13 @@ class Semantics:
             return False
         # an account is matched where it lies: within the holder's account
         xa = x if k == "account" else m.account_of(x)
+        # A guardrail with `managedFrom` (docs/guardrail-import.md, Decision 4) is reached by the
+        # patterns of the sets whose scope holds one of those accounts; P47 models never write it.
+        mf = m.guardrails[x].get("managed_from") if k == "guardrail" else None
+        if mf:
+            if self.mut("scope-ignored") or scope is None:
+                return True
+            return any(a in m.within(scope) for a in mf)
         if k == "guardrail" and xa is None:
             return False
         if self.mut("scope-ignored"):

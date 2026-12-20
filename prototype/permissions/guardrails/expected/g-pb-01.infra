@@ -1,0 +1,4 @@
+// Guardrail-import check, written before the implementation from docs/guardrail-import.md alone:
+// the declarations the import must write for case g-pb-01 (checks.py), laid over today's import.
+// The tags name the Decisions of docs/guardrail-import.md (GI1 .. GI15: Decision 1 .. 15).
+const BoundaryAtk: Guardrail = { label: "the permissions boundary of aws_iam_role.atk", deny: [], allow: [read(InstanceApp), write(InstanceApp), delete(InstanceApp)], bounds: [IamRoleAtk], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // GI8
