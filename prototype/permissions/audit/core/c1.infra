@@ -1,0 +1,24 @@
+// core probes: vacuous subject, SCP-like guardrail, hold "*", positions
+const R: Region = { label: "r" }
+const Z: Zone = { label: "z", in: R }
+const Vpc: Network = { label: "vpc" }
+const Corp: Network = { label: "corp" }
+const Db: Component = { label: "db", type: "db", in: Z }
+const Ecs: Component = { label: "ecs task (no runsAs)", type: "container", in: Z }
+const Fn: Component = { label: "fn", type: "function", in: Z, runsAs: [Admin] }
+
+// every set carries the organisation guardrail "nobody deletes the DB" (an SCP)
+const Admin: PermissionSet = { label: "admin", allow: [any("*")], deny: [delete(Db)], trusts: [] }
+const Dev: PermissionSet = { label: "dev", allow: [read(Db), grant(Dev)], deny: [delete(Db)] }
+const Ro: PermissionSet = { label: "ro", allow: [read(Db)], deny: [delete(Db)] }
+const VpcOnly: PermissionSet = { label: "vpc only", allow: [delete(Db).from(Vpc)] }
+const DenyVpc: PermissionSet = { label: "deny from vpc", allow: [delete(Db)], deny: [delete(Db).from(Vpc)] }
+
+cannot(Ecs, "delete", Db)              // vacuous: Ecs runs as nothing
+cannot(Admin, "delete", Db)            // SCP: real = met; any("*") includes grant(Admin)
+cannot(Dev, "delete", Db)              // SCP: real = met; a self-grant lifts the guardrail
+cannot(Ro, "delete", Db)
+cannot(Ro, "hold", "*")                // the pattern matches the subject itself
+cannot(VpcOnly, "delete", Db)          // from anywhere: the attacker may sit in Vpc
+cannot(VpcOnly, "delete", Db).from(Corp)
+cannot(DenyVpc, "delete", Db).from(Vpc)
