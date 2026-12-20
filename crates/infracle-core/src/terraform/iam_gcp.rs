@@ -278,7 +278,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.notes.add(
                     g.owner,
                     format!(
-                        "the condition {title} is not read; the grant of {} to {} counts",
+                        "the condition {title} is not read; read as granting {} to {}",
                         g.role, g.member
                     ),
                 );

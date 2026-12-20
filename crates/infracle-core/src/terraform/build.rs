@@ -997,7 +997,7 @@ impl<'a> Pass<'a> {
                 tf_type: r.tf_type.clone(),
             })
             .collect();
-        let notes = self
+        let mut notes: Vec<String> = self
             .notes
             .iter()
             .chain(&self.late)
@@ -1016,8 +1016,15 @@ impl<'a> Pass<'a> {
             .chain(self.security_notes)
             .chain(self.channel_notes)
             .chain(self.entry_notes)
-            .chain(self.set_notes)
             .collect();
+        // A note of the sets that S3b or S3c already wrote (a member that is not read) is not
+        // written twice.
+        let sets: Vec<String> = self
+            .set_notes
+            .into_iter()
+            .filter(|n| !notes.contains(n))
+            .collect();
+        notes.extend(sets);
         Skeleton {
             decls: head,
             notes,
