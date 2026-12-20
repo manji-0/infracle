@@ -2052,6 +2052,129 @@ fn a_role_of_another_account_named_by_a_queue_writes_it_only_with_its_own_allow(
     assert!(!other(json!([allow("s3:GetObject", "*")])).contains("write(SqsQueueJobs)"));
 }
 
+/// The AWS pattern with a role `other` of account 222222222222 whose inline policies are `docs`
+/// (`(name, statements)`), named by the queue's policy as a sender; its import.
+fn other_account_role(docs: &[(&str, Value)]) -> String {
+    let mut state = state_at(AWS);
+    let inline: Vec<Value> = docs
+        .iter()
+        .map(|(name, st)| json!({"name": name, "policy": doc(st.clone())}))
+        .collect();
+    add_resource(
+        &mut state,
+        "aws_iam_role.other",
+        json!({"arn": "arn:aws:iam::222222222222:role/other", "id": "other", "name": "other",
+               "assume_role_policy": doc(json!([])), "inline_policy": inline}),
+    );
+    values(&mut state, "aws_sqs_queue.jobs")["policy"] = json!(doc(json!([{
+        "Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::222222222222:role/other"},
+        "Action": "sqs:SendMessage", "Resource": JOBS
+    }])));
+    import_of(&state)
+}
+
+/// The verdict of `check` on a generated file.
+fn verdict(out: &str, check: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.infra");
+    std::fs::write(&path, format!("{out}\n{check}\n")).unwrap();
+    let run = infracle(&["verify", &path.display().to_string()]);
+    run.stdout
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{check}: ")))
+        .unwrap_or_else(|| panic!("no verdict of {check} in\n{}{}", run.stdout, run.stderr))
+        .to_string()
+}
+
+const OTHER_SENDS: &str = r#"cannot(IamRoleOther, "write", SqsQueueJobs)"#;
+
+#[test]
+fn a_role_of_another_account_is_bound_by_its_own_denies() {
+    let send = || allow("sqs:SendMessage", "*");
+    let delete_own = || {
+        allow(
+            "iam:DeleteRolePolicy",
+            "arn:aws:iam::222222222222:role/other",
+        )
+    };
+    let stop = || deny("sqs:SendMessage", JOBS);
+    // Its allow alone: it sends.
+    let out = other_account_role(&[("own", json!([send()]))]);
+    assert_eq!(verdict(&out, OTHER_SENDS), "unmet");
+    // A deny in the same document: it does not.
+    let out = other_account_role(&[("own", json!([send(), stop()]))]);
+    assert_eq!(verdict(&out, OTHER_SENDS), "met");
+    // The same, with leave to delete that document: deleting it removes the identity allow too,
+    // and a cross-account send needs both sides, so it still does not send. The queue's
+    // statement belongs to the document that allows it, not to the set.
+    let out = other_account_role(&[("own", json!([send(), stop(), delete_own()]))]);
+    assert_eq!(verdict(&out, OTHER_SENDS), "met", "{out}");
+    let all = sets(&out);
+    assert!(
+        !all["IamRoleOther"].allow.contains("write(SqsQueueJobs)"),
+        "{out}"
+    );
+    let policy = &all["IamRoleOther"].policies;
+    assert_eq!(policy.len(), 1, "{out}");
+    assert!(all[policy.iter().next().unwrap()]
+        .allow
+        .contains("write(SqsQueueJobs)"));
+}
+
+#[test]
+fn a_role_of_another_account_that_may_lift_its_deny_still_sends() {
+    // The deny in its own document, the allow in another: deleting the deny's document keeps the
+    // allow, so AWS lets it send (docs/grant-scope.md, Adds and removes).
+    let out = other_account_role(&[
+        (
+            "own",
+            json!([
+                allow("sqs:SendMessage", "*"),
+                allow(
+                    "iam:DeleteRolePolicy",
+                    "arn:aws:iam::222222222222:role/other"
+                )
+            ]),
+        ),
+        ("guard", json!([deny("sqs:SendMessage", JOBS)])),
+    ]);
+    assert_eq!(verdict(&out, OTHER_SENDS), "unmet", "{out}");
+    assert!(sets(&out)["IamRoleOther"]
+        .allow
+        .contains("write(SqsQueueJobs)"));
+    // Every action on every resource, and the deny apart: the same.
+    let out = other_account_role(&[
+        ("all", json!([allow("*", "*")])),
+        ("guard", json!([deny("sqs:SendMessage", JOBS)])),
+    ]);
+    assert_eq!(verdict(&out, OTHER_SENDS), "unmet", "{out}");
+}
+
+#[test]
+fn a_deny_of_another_account_s_role_the_import_cannot_read_binds_nothing() {
+    // A Deny whose condition is not read is dropped with a note, as for a role of the queue's
+    // own account: toward reachable.
+    let out = other_account_role(&[(
+        "own",
+        json!([
+            allow("sqs:SendMessage", "*"),
+            with(
+                deny("sqs:SendMessage", JOBS),
+                "Condition",
+                json!({"StringEquals": {"aws:PrincipalTag/team": "ops"}})
+            )
+        ]),
+    )]);
+    assert_eq!(verdict(&out, OTHER_SENDS), "unmet", "{out}");
+    assert!(
+        has_note(
+            &out,
+            "a Deny whose condition on aws:principaltag/team is not read is dropped"
+        ),
+        "{out}"
+    );
+}
+
 // ---- the account of a component, IAM or not (P47 follow-up) ---------------------------------
 
 /// The IAM resources of a state: what makes it a state with permission sets.

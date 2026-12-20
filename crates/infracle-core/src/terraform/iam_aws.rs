@@ -1546,24 +1546,36 @@ impl<'p, 'a> Reading<'p, 'a> {
                         &mut items,
                         &mut Vec::new(),
                     );
-                    // In another account, the principal's own policies must allow it too.
-                    if r.arn().and_then(Self::arn_account) != channel_account {
-                        let d = &drafts[i];
-                        let own: Vec<&Item> = d
-                            .allow
-                            .iter()
-                            .chain(d.docs.iter().flat_map(|x| &x.allow))
-                            .collect();
-                        items.retain(|item| {
-                            own.iter().any(|o| {
-                                o.deed == item.deed
-                                    && (o.target == item.target
-                                        || o.target == Grantee::Pattern("*".to_string()))
-                                    || o.deed == Deed::Any
-                            })
-                        });
+                    if r.arn().and_then(Self::arn_account) == channel_account {
+                        // In the same account the resource policy is enough on its own.
+                        drafts[i].allow.extend(items);
+                        continue;
                     }
-                    drafts[i].allow.extend(items);
+                    // In another account the principal's own policies must allow it too, so the
+                    // item goes into each document of the principal whose allow does: the set's
+                    // merged deny-free documents, or a `Policy`. A `Policy` that denies the
+                    // request then binds it, and removing that `Policy` removes the identity
+                    // allow with it, as the same document's own allows (Decision 2). The allow's
+                    // conditions are not compared: the item keeps the resource policy's.
+                    let supports = |own: &[Item], item: &Item| {
+                        own.iter().any(|o| {
+                            o.deed == item.deed
+                                && (o.target == item.target
+                                    || o.target == Grantee::Pattern("*".to_string()))
+                                || o.deed == Deed::Any
+                        })
+                    };
+                    let d = &mut drafts[i];
+                    for item in items {
+                        if supports(&d.allow, &item) {
+                            d.allow.push(item.clone());
+                        }
+                        for doc in d.docs.iter_mut() {
+                            if supports(&doc.allow, &item) {
+                                doc.allow.push(item.clone());
+                            }
+                        }
+                    }
                 }
             }
         }
