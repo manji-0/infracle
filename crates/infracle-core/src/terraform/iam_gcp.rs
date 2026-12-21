@@ -1995,6 +1995,34 @@ fn federated_base(member: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// The tags of docs/managed-templates.md, the GCP rows table and Decision 12's (a tag that
+    /// is not "page" alone, as "page for the permission, inference for the privileges", is an
+    /// inference, Decision 10).
+    #[test]
+    fn every_gcp_row_has_the_tag_of_the_memo() {
+        use super::Source::{Inference, Page};
+        let inference = [
+            "iam.serviceAccounts.setIamPolicy",
+            "cloudfunctions.functions.sourceCodeSet",
+            "compute.instances.setServiceAccount",
+            "compute.instances.delete",
+            "cloudsql.users.create",
+            "cloudsql.users.update",
+            "cloudsql.instances.delete",
+            "iam.roles.undelete",
+            "cloudsql.instances.login",
+        ];
+        for (permission, _, _, _, source) in super::ROWS {
+            let want = if inference.contains(&permission) {
+                Inference
+            } else {
+                Page
+            };
+            assert_eq!(source, want, "{permission}");
+        }
+        assert_eq!(super::ROWS.len(), 33);
+    }
+
     use super::*;
 
     #[test]

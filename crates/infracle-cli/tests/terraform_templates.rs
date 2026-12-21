@@ -479,3 +479,153 @@ fn a_group_member_keeps_an_iam_database_login() {
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("read(SqlDatabaseInstanceOrders)"), "{out}");
 }
+
+// ---- the paths of copies, cluster rows, undelete and policies (Decisions 10 to 12) -------
+
+fn batch_on_instance(volume: Option<&str>, statements: Value) -> String {
+    let mut state = state_at(AWS);
+    if let Some(v) = volume {
+        values(&mut state, "aws_instance.app")["root_block_device"] = json!([{"volume_id": v}]);
+    }
+    values(&mut state, "aws_iam_role_policy.batch")["policy"] = json!(doc(statements));
+    import_of(&state)
+}
+
+#[test]
+fn a_snapshot_of_a_volume_reads_its_instance() {
+    let vol = |id: &str| format!("arn:aws:ec2:ap-northeast-1:111111111111:volume/{id}");
+    let create = |resource: &str| json!([{"Effect": "Allow", "Action": "ec2:CreateSnapshot", "Resource": resource}]);
+    // The state gives the instance's volume: a snapshot of it reads the instance.
+    let out = batch_on_instance(Some("vol-1"), create(&vol("vol-1")));
+    assert!(
+        allow_of(&out, "IamRoleBatch").contains("read(InstanceApp)"),
+        "{out}"
+    );
+    assert!(!has_note(&out, "the volumes of aws_instance.app"), "{out}");
+    // Another volume is not the instance's.
+    let out = batch_on_instance(Some("vol-1"), create(&vol("vol-2")));
+    assert!(
+        !allow_of(&out, "IamRoleBatch").contains("InstanceApp"),
+        "{out}"
+    );
+    // Without the volumes, any volume may be the instance's, with a note.
+    let out = batch_on_instance(None, create(&vol("vol-2")));
+    assert!(
+        allow_of(&out, "IamRoleBatch").contains("read(InstanceApp)"),
+        "{out}"
+    );
+    assert!(
+        has_note(&out, "the volumes of aws_instance.app are not in the state"),
+        "{out}"
+    );
+    // Sharing a snapshot: any snapshot of the region.
+    let out = batch_on_instance(
+        Some("vol-1"),
+        json!([{"Effect": "Allow", "Action": "ec2:ModifySnapshotAttribute",
+                "Resource": "arn:aws:ec2:ap-northeast-1::snapshot/snap-1"}]),
+    );
+    assert!(
+        allow_of(&out, "IamRoleBatch").contains("read(InstanceApp)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_deny_of_copies_binds_only_when_it_covers_every_one() {
+    // Decision 11: read is reached by the instance's own rows (rds-db:connect, denied apart)
+    // and by the restore rows, whose copies are its snapshots and backups.
+    let deny = |resources: Value| {
+        let out = batch_policy(json!([
+            {"Effect": "Allow", "Action": ["rds:*", "rds-db:connect"], "Resource": "*"},
+            {"Effect": "Deny", "Action": "rds-db:connect", "Resource": "*"},
+            {"Effect": "Deny", "Action": "rds:*", "Resource": resources}
+        ]));
+        let line = out
+            .lines()
+            .find(|l| l.starts_with("const IamRolePolicyBatch:"))
+            .unwrap()
+            .to_string();
+        let denied = line.split("deny: [").nth(1).unwrap_or("").to_string();
+        (denied.contains("read(DbInstanceOrders)"), out)
+    };
+    let (read, out) = deny(json!("*"));
+    assert!(read, "{out}");
+    // The database alone: its snapshots and backups stay open to a restore.
+    let (read, out) = deny(json!("arn:aws:rds:ap-northeast-1:111111111111:db:orders"));
+    assert!(!read, "{out}");
+    // The database and every copy of it.
+    let (read, out) = deny(json!([
+        "arn:aws:rds:ap-northeast-1:111111111111:db:orders",
+        "arn:aws:rds:ap-northeast-1:111111111111:snapshot:*",
+        "arn:aws:rds:ap-northeast-1:111111111111:cluster-snapshot:*",
+        "arn:aws:rds:ap-northeast-1:111111111111:auto-backup:*"
+    ]));
+    assert!(read, "{out}");
+}
+
+#[test]
+fn an_allow_of_a_cluster_action_gives_nothing_on_an_instance() {
+    // Decision 10: rds:DeleteDBCluster takes a cluster.
+    let out = batch_policy(json!([
+        {"Effect": "Allow", "Action": "rds:DeleteDBCluster", "Resource": "*"}
+    ]));
+    assert!(
+        !allow_of(&out, "IamRoleBatch").contains("DbInstanceOrders"),
+        "{out}"
+    );
+}
+
+#[test]
+fn undeleting_a_custom_role_grants_its_members() {
+    // Decision 12: iam.roles.undelete restores a deleted role's bindings.
+    let target = format!("projects/{PROJECT}/roles/publisher");
+    let undeleter = format!("projects/{PROJECT}/roles/undeleter");
+    for (deleted, grants) in [(true, true), (false, false)] {
+        let mut state = gcp_with_role(&undeleter);
+        values(&mut state, "google_pubsub_topic_iam_member.jobs_app")["role"] = json!(target);
+        add(
+            &mut state,
+            "google_project_iam_custom_role.publisher",
+            json!({"id": target, "name": target, "role_id": "publisher", "project": PROJECT,
+                   "permissions": ["pubsub.topics.publish"], "stage": "GA",
+                   "deleted": deleted}),
+        );
+        add(
+            &mut state,
+            "google_project_iam_custom_role.undeleter",
+            json!({"id": undeleter, "name": undeleter, "role_id": "undeleter",
+                   "project": PROJECT, "permissions": ["iam.roles.undelete"], "stage": "GA",
+                   "deleted": false}),
+        );
+        let out = import_of(&state);
+        assert_eq!(
+            allow_of(&out, "ServiceAccountReports").contains("grant(ServiceAccountApp)"),
+            grants,
+            "deleted {deleted}: {out}"
+        );
+    }
+}
+
+#[test]
+fn an_authoritative_policy_without_the_agent_removes_its_editor() {
+    // Decision 12: google_project_iam_policy is authoritative for every role it binds.
+    let mut state = gcp_with_role("roles/deploymentmanager.editor");
+    let policy = json!({"bindings": [
+        {"role": "roles/editor", "members": ["user:eve@example.com"]}
+    ]});
+    add(
+        &mut state,
+        "google_project_iam_policy.project",
+        json!({"project": PROJECT, "policy_data": policy.to_string()}),
+    );
+    let out = import_of(&state);
+    assert_eq!(
+        allow_of(&out, "IdentityCloudservicesPatternsSynthetic"),
+        "",
+        "{out}"
+    );
+    assert!(
+        has_note(&out, "an authoritative binding of roles/editor"),
+        "{out}"
+    );
+}
