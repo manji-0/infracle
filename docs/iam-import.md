@@ -107,6 +107,10 @@ ARNs are those of the declarations' resources (`arn`), and a role's or user's ow
 
 ### The action table
 
+<!-- constrained-by ./managed-templates.md#o6-the-rows-checked-against-the-pages -->
+
+Since P48 every row is tagged against a quoted page and checked against the pinned service reference or role data ([managed-templates.md](./managed-templates.md), Decision 10); the tags below are P48's, and the rows P48 adds are marked "(P48)".
+
 The table maps provider actions to deeds, by the kind of the target. It lives in code as data: `terraform/iam_actions.rs` for AWS, next to the managed-policy table, and the GCP rows next to S3c's role table. Every row says whether it comes from a page quoted [above](#what-the-providers-document) or is an *inference*. The rows below are the ones the checks need, plus the ones the design rests on. The full table is part of the implementation and follows [D-table](#decision-d-table-the-action-tables-scope-and-where-it-lives).
 
 **AWS, on permission sets:**
@@ -117,9 +121,9 @@ The table maps provider actions to deeds, by the kind of the target. It lives in
 | `iam:PassRole` | `pass` | the role | PassRole page |
 | `iam:PutRolePolicy`, `PutUserPolicy`, `PutGroupPolicy`, `AttachRolePolicy`, `AttachUserPolicy`, `AttachGroupPolicy` | `grant` | the role, the user, each user in the group | page: PutRolePolicy ("Adds or updates") and the boundaries page's delegation example |
 | `iam:PutRolePolicy` | `revoke` of each inline `Policy` (the put replaces it) | the role | page: PutRolePolicy |
-| `iam:PutUserPolicy`, `PutGroupPolicy` | `revoke` of each inline `Policy` (of the members, for a group) | the user, each user in the group | *inference*, from the role row |
+| `iam:PutUserPolicy`, `PutGroupPolicy` | `revoke` of each inline `Policy` (of the members, for a group) | the user, each user in the group | page (P48: the API references) |
 | `iam:DetachRolePolicy` | `revoke` of each attached `Policy` | the role | page: DetachRolePolicy ("Removes the specified managed policy") |
-| `iam:DeleteRolePolicy`, `DeleteUserPolicy`, `DetachUserPolicy`, `DeleteGroupPolicy`, `DetachGroupPolicy`, `RemoveUserFromGroup` | `revoke` of the inline or attached `Policy` (the members' copies, for a group; that user's copies, for a removal) | the role, the user, the users | *inference* |
+| `iam:DeleteRolePolicy`, `DeleteUserPolicy`, `DetachUserPolicy`, `DeleteGroupPolicy`, `DetachGroupPolicy`, `RemoveUserFromGroup` | `revoke` of the inline or attached `Policy` (the members' copies, for a group; that user's copies, for a removal) | the role, the user, the users | page (P48: the API references) |
 | `iam:CreatePolicyVersion`, `SetDefaultPolicyVersion` on a customer policy | `grant` of each holder, and `revoke` of every `Policy` made from it | each set the policy is attached to | page: the boundaries page |
 | `iam:PutRolePermissionsBoundary`, `DeleteRolePermissionsBoundary` (and the `User` pair) | `revoke` of the boundary guardrail; nothing until the guardrail import exists | the role or user | page: the boundaries page |
 | `iam:CreateRole`, `CreateUser` | a created set per account and kind (`IamRoleCreated<ID>`, `IamUserCreated<ID>`, `createdBy` its creators) | own accounts | page: the boundaries page (a created principal escapes the creator's limits) |
@@ -131,14 +135,14 @@ The table maps provider actions to deeds, by the kind of the target. It lives in
 
 | Kind | `read` | `write` | `delete` | Source |
 |---|---|---|---|---|
-| queue (`aws_sqs_queue`) | `sqs:ReceiveMessage` | `sqs:SendMessage` | `sqs:DeleteMessage`, `sqs:PurgeQueue`, `sqs:DeleteQueue` | *inference* from the action names (SQS page not read) |
-| topic (`aws_sns_topic`) | `sns:Subscribe` | `sns:Publish` | `sns:DeleteTopic` | *inference* |
+| queue (`aws_sqs_queue`) | `sqs:ReceiveMessage` | `sqs:SendMessage` | `sqs:DeleteMessage`, `sqs:PurgeQueue`, `sqs:DeleteQueue` | page (P48: the SQS API reference) |
+| topic (`aws_sns_topic`) | `sns:Subscribe` | `sns:Publish` | `sns:DeleteTopic` | page (P48: the SNS API reference) |
 | queue, topic | `sqs:SetQueueAttributes`, `sqs:AddPermission`, `sns:SetTopicAttributes`, `sns:AddPermission` give all three: rewriting the resource policy opens the channel to the caller | | | *inference*; the levels are "Permissions management" on the S3 and Lambda pages |
-| function (`aws_lambda_function`) | `lambda:GetFunction` (its code) | `lambda:UpdateFunctionCode`, `lambda:UpdateFunctionConfiguration` (takes the function over) | `lambda:DeleteFunction` | Lambda page (levels); takeover by P44's rule |
-| instance (`aws_instance`) | none | `ssm:SendCommand`, `ssm:StartSession`, `ec2-instance-connect:SendSSHPublicKey`, `ec2:ModifyInstanceAttribute` (user data) | `ec2:TerminateInstances` | SSM page (levels); the rest *inference* |
-| RDS, Aurora, ElastiCache | `rds-db:connect`, `rds:ModifyDBInstance`, `rds:ModifyDBCluster` (a new master password), `rds:CreateDBSnapshot`, `rds:StartExportTask`; `elasticache:Connect`, `elasticache:ModifyReplicationGroup` | the same, except snapshots and exports | `rds:DeleteDBInstance`, `rds:DeleteDBCluster`, `elasticache:DeleteReplicationGroup` | *inference* |
+| function (`aws_lambda_function`) | `lambda:GetFunction` (its code) | `lambda:UpdateFunctionCode`, `lambda:UpdateFunctionConfiguration` (takes the function over) | `lambda:DeleteFunction` | Lambda page (levels); takeover by P44's rule; `UpdateFunctionConfiguration` is *inference* since P48 (the page states "settings") |
+| instance (`aws_instance`) | `ec2:CreateSnapshot` (its volumes), `ec2:ModifySnapshotAttribute` (P48, *inference*) | `ssm:SendCommand`, `ssm:StartSession`, `ssm:CreateAssociation` (P48), `ec2-instance-connect:SendSSHPublicKey` (page since P48); `ssm:UpdateAssociation`, `ec2-instance-connect:SendSerialConsoleSSHPublicKey` (P48), `ec2:ModifyInstanceAttribute` (user data): *inference* | `ec2:TerminateInstances` (page since P48) | SSM page (levels), the API references |
+| RDS, Aurora, ElastiCache | `rds-db:connect`, `rds:ModifyDBInstance`, `rds:ModifyDBCluster` (a new master password), `rds:CreateDBSnapshot`, `rds:StartExportTask`; the restores, `rds:ModifyDBSnapshotAttribute`, `ModifyDBClusterSnapshotAttribute`, `CopyDBSnapshot` (P48, *inference*, matched against the database's snapshots and backups); `rds-data:ExecuteStatement` (P48, clusters only); `elasticache:Connect`, `elasticache:ModifyReplicationGroup` | the same, except snapshots, exports, restores and copies | `rds:DeleteDBInstance`, `rds:DeleteDBCluster`, `elasticache:DeleteReplicationGroup` | `rds:ModifyDBInstance`, `StartExportTask`, the deletes: page since P48; the rest *inference* |
 
-Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions and `lambda:InvokeFunction` map to nothing. Invoking runs the function's own code, and a tag changes no data. Writing them as `write` on compute would make every `ec2:CreateTags` a takeover.
+Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions, `lambda:InvokeFunction` and (P48) `ssm:StartAutomationExecution` map to nothing. Invoking runs the function's own code, and a tag changes no data. Writing them as `write` on compute would make every `ec2:CreateTags` a takeover.
 
 **GCP permissions** (a role maps to the deeds of the permissions it holds; the role-to-permission rows come from Google's roles pages, as S3c built its Pub/Sub table):
 
@@ -155,6 +159,9 @@ Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions an
 | `compute.instances.setMetadata`, `.setServiceAccount`; `compute.projects.setCommonInstanceMetadata` (every instance of the project) / `compute.instances.delete` | `write` (takeover: SSH keys and startup scripts are metadata, *inference*) / `delete` | the instance |
 | `cloudsql.instances.export` / `cloudsql.instances.import` / `cloudsql.users.create`, `.update` / `cloudsql.instances.delete` | `read` / `write` / `read` and `write` (a new database password) / `delete` | the Cloud SQL instance |
 | `cloudsql.instances.connect` | nothing: the database login decides, and the network check reads the connection | |
+| `cloudsql.instances.login` (P48) | `read` and `write`, unless the state lists the instance's IAM users and none is the member | the Cloud SQL instance |
+| `iam.roles.update` / `iam.roles.undelete` (P48) | `grant` of each member of a custom role (a deleted one, for undelete) | the project or organization of the role |
+| `cloudbuild.builds.create` / `deploymentmanager.deployments.create`, `.update` (P48) | `assume` of the legacy Cloud Build service account / the Google APIs Service Agent, each holding its default role | the project |
 
 ### Conditions
 
@@ -232,6 +239,10 @@ Alternatives:
 
 ### Decision D-unmapped: unknown actions and wildcards
 
+<!-- constrained-by ./managed-templates.md#decision-7-a-predefined-role-outside-the-data -->
+
+**P48 changed the GCP half** ([managed-templates.md](./managed-templates.md), Decisions 6 and 7): a predefined role is read from the generated role data, and a `roles/` name the data does not list holds every permission of the action table, with a note naming the data's date. A role the data lists that holds none of the table's permissions still gives nothing, with no note. The AWS half stands.
+
 **Recommended: an action pattern is matched against the rows, so wildcards cover exactly the rows they match** (`sqs:*` covers every SQS row, `"*"` every row). The table also lists actions known to give nothing (`Describe*`, `List*`, `Get*Attributes`, tagging, `logs:*`). A literal action in neither list gives nothing and leaves a `// note:` when the statement's resource covers a declared component. A GCP predefined role that holds none of the table's permissions gives nothing, with no note, because Google publishes the roles per permission and the table lists them all (S3c's reading).
 
 Alternatives:
@@ -242,6 +253,10 @@ Alternatives:
 In the fixture, worker's `sqs:GetQueueAttributes`, reports' `logging.logWriter` and the logs statements of `AWSLambdaBasicExecutionRole` give nothing; deployer's `lambda:GetFunction` gives `read(LambdaFunctionWorker)` (the function's code). No verdict of the probes rests on this Decision.
 
 ### Decision D-managed: managed policies not in the table
+
+<!-- constrained-by ./managed-templates.md#decision-2-the-whole-set-as-generated-data -->
+
+**P48 replaced the table of 14** ([managed-templates.md](./managed-templates.md), Decisions 1 to 5): every policy of the AWS Managed Policy Reference Guide is generated data, matched by exact ARN in the `aws` partition; the state's `data "aws_iam_policy"` wins over it; a table document carries a note with its version, edit time and fetch date. A policy outside the table still reads as `any("*")`, with a note giving the reason. `CloudWatchLambdaInsightsExecutionRolePolicy` is now in the table, so the fixture's `insights` reads as nothing and its probe is `met`, and qsecure's `reporter` left the S3b senders, as foreseen below.
 
 **Recommended: a table of whole AWS managed policy documents for the common ones** (`AdministratorAccess`, `PowerUserAccess`, `ReadOnlyAccess`, `AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`, `AWSLambdaSQSQueueExecutionRole`, `AmazonSSMManagedInstanceCore`, `AmazonSQSFullAccess`, `AmazonSNSFullAccess`, `AmazonS3ReadOnlyAccess`, `AmazonS3FullAccess`, `AmazonEC2ContainerRegistryReadOnly`, `AmazonECSTaskExecutionRolePolicy`, `CloudWatchAgentServerPolicy`, each with its version and the date read). **A policy not in the table reads as `any("*")`**, with a note, as S3b reads it as "allows every send". This one table replaces S3b's.
 
