@@ -103,11 +103,7 @@ impl<'a> Iam<'a> {
                 .iter()
                 .filter_map(|r| Some((r.attrs.text("name")?, *r)))
                 .collect(),
-            customer: ids
-                .of_type("aws_iam_policy")
-                .iter()
-                .filter_map(|r| Some((r.arn()?, *r)))
-                .collect(),
+            customer: super::iam_aws::customer_policies(ids),
             read: HashMap::new(),
         }
     }
@@ -163,10 +159,13 @@ impl<'a> Iam<'a> {
                 let owner = c.address.to_string();
                 let statements = Self::statements(&owner, c.attrs.text("policy"), notes);
                 Policy { owner, statements }
-            } else if let Some(statements) = iam::managed(arn) {
+            } else if let doc @ (super::iam_aws::ManagedDoc::State(..)
+            | super::iam_aws::ManagedDoc::Table(_)) =
+                super::iam_aws::managed_doc(self.ids, arn)
+            {
                 Policy {
                     owner: arn.to_string(),
-                    statements,
+                    statements: doc.read(arn, &r.address, notes).0,
                 }
             } else {
                 notes.add(

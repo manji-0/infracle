@@ -27,6 +27,8 @@ mod render;
 mod security;
 pub mod skeleton;
 pub mod state;
+#[cfg(test)]
+mod tables;
 mod tgw;
 
 pub use build::{build, build_after, BuildError, Previous};

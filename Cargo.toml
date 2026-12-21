@@ -27,6 +27,9 @@ lsp-server   = "0.7"
 lsp-types    = "0.97"
 # The SAT solver of the permission checks (docs/permissions.md, Decision 1): pure Rust, MIT.
 batsat       = "0.6"
+# The checksums of the generated tables, checked by unit tests only (docs/managed-templates.md,
+# Decision 15).
+sha2         = "0.10"
 
 # A wrapped integer would give a wrong verdict, so overflow panics in release too.
 [profile.release]

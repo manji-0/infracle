@@ -15,10 +15,10 @@ use std::sync::OnceLock;
 /// `scripts/gen-gcp-deny-permissions.py`.
 const SUPPORTED: &str = include_str!("../gcp_deny_permissions.tsv");
 
-/// The roles that hold `iam.denypolicies.update` and `.delete`: the IAM roles page lists only
-/// Deny Admin (docs/grant-scope.md, What the providers document).
-const DENY_ADMINS: &[&str] = &["roles/iam.denyAdmin"];
-const DENY_ADMIN_PERMISSIONS: &[&str] = &["iam.denypolicies.update", "iam.denypolicies.delete"];
+/// The permissions of the deny admin: the generated role data gives the roles that hold them
+/// (only Deny Admin among the predefined roles; docs/grant-scope.md, What the providers document).
+pub(super) const DENY_ADMIN_PERMISSIONS: &[&str] =
+    &["iam.denypolicies.update", "iam.denypolicies.delete"];
 
 fn supported() -> &'static BTreeMap<&'static str, &'static str> {
     static TABLE: OnceLock<BTreeMap<&'static str, &'static str>> = OnceLock::new();
@@ -430,17 +430,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             let Scope::Organization(id) = &g.scope else {
                 continue;
             };
-            let holds = if g.role.starts_with("roles/") {
-                DENY_ADMINS.contains(&g.role.as_str())
-            } else {
-                match self.custom.get(g.role.as_str()) {
-                    Some(c) => {
-                        let held = c.attrs.texts("permissions");
-                        DENY_ADMIN_PERMISSIONS.iter().any(|p| held.contains(p))
-                    }
-                    // A custom role whose content is not in the state may hold them.
-                    None => true,
+            // A role whose content the import cannot read may hold them (Decision 7).
+            let holds = match super::role_content(self.ids, &g.role) {
+                super::RoleContent::Held(held) => {
+                    DENY_ADMIN_PERMISSIONS.iter().any(|p| held.contains(p))
                 }
+                super::RoleContent::Inactive(_) => false,
+                super::RoleContent::Unknown(_) => true,
             };
             if !holds {
                 continue;

@@ -3,7 +3,9 @@
 //! statements. Everything here is pure: text in, typed statements out.
 
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 /// The condition keys that limit a grant to an AWS service sending on behalf of a resource: the
 /// service delivers through a subscription, which the generator reads instead. In lower case, as
@@ -18,83 +20,126 @@ pub(super) const SOURCE_KEYS: [&str; 5] = [
     "aws:sourceowner",
 ];
 
-/// The AWS managed policies this reading knows, whole: the ARN, the version and the document,
-/// from the AWS Managed Policy Reference
-/// (`https://docs.aws.amazon.com/aws-managed-policy/latest/reference/<name>.html`, read
-/// 2026-12-20). The content of a managed policy is not in a state. One table serves both the
-/// senders of S3b and the permission sets of P45 (docs/iam-import.md, Decision D-managed).
-pub(super) const MANAGED: [(&str, &str, &str); 14] = [
-    (
-        "arn:aws:iam::aws:policy/AdministratorAccess",
-        "v1",
-        include_str!("managed/AdministratorAccess.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/PowerUserAccess",
-        "v12",
-        include_str!("managed/PowerUserAccess.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/ReadOnlyAccess",
-        "v193",
-        include_str!("managed/ReadOnlyAccess.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
-        "v1",
-        include_str!("managed/AWSLambdaBasicExecutionRole.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole",
-        "v3",
-        include_str!("managed/AWSLambdaVPCAccessExecutionRole.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole",
-        "v1",
-        include_str!("managed/AWSLambdaSQSQueueExecutionRole.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore",
-        "v2",
-        include_str!("managed/AmazonSSMManagedInstanceCore.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/AmazonSQSFullAccess",
-        "v1",
-        include_str!("managed/AmazonSQSFullAccess.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/AmazonSNSFullAccess",
-        "v2",
-        include_str!("managed/AmazonSNSFullAccess.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess",
-        "v3",
-        include_str!("managed/AmazonS3ReadOnlyAccess.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/AmazonS3FullAccess",
-        "v2",
-        include_str!("managed/AmazonS3FullAccess.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
-        "v3",
-        include_str!("managed/AmazonEC2ContainerRegistryReadOnly.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy",
-        "v1",
-        include_str!("managed/AmazonECSTaskExecutionRolePolicy.json"),
-    ),
-    (
-        "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy",
-        "v4",
-        include_str!("managed/CloudWatchAgentServerPolicy.json"),
-    ),
-];
+/// The AWS managed policies, whole default versions, generated from the AWS Managed Policy
+/// Reference Guide by `scripts/gen-aws-managed-policies.py` (docs/managed-templates.md, Decisions
+/// 1, 2 and 15). Every ARN is in the `aws` partition, as the guide gives it. The content of a
+/// managed policy is not in a state, unless a `data "aws_iam_policy"` holds it. One table serves
+/// the senders of S3b, the permission sets of P45 and the boundaries of P53.
+const MANAGED_TABLE: &str = include_str!("aws_managed_policies.tsv");
+
+/// One policy of the table: its default version, the edit time of that version as the guide
+/// gives it, and the document.
+#[derive(Debug)]
+pub(super) struct ManagedEntry {
+    pub version: &'static str,
+    pub edited: &'static str,
+    pub document: &'static str,
+}
+
+/// The table by ARN, indexed once; a document is parsed when it is read.
+fn managed_table() -> &'static HashMap<&'static str, ManagedEntry> {
+    static TABLE: OnceLock<HashMap<&'static str, ManagedEntry>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        MANAGED_TABLE
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .map(|l| {
+                let f: Vec<&str> = l.splitn(6, '\t').collect();
+                assert_eq!(f.len(), 6, "a line of the table of managed policies: {l}");
+                (
+                    f[0],
+                    ManagedEntry {
+                        version: f[1],
+                        edited: f[2],
+                        document: f[5],
+                    },
+                )
+            })
+            .collect()
+    })
+}
+
+/// The date the table was fetched (UTC), as its header gives it.
+pub(super) fn managed_fetched() -> &'static str {
+    fetched(MANAGED_TABLE)
+}
+
+/// A generated table the import may read (docs/managed-templates.md, Decisions 4 and 15).
+#[derive(Clone, Copy)]
+pub(super) enum Table {
+    AwsManagedPolicies,
+    GcpPredefinedRoles,
+}
+
+thread_local! {
+    /// The tables the import running on this thread has read: AWS's, Google Cloud's.
+    static READ: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+}
+
+/// That the import read a table.
+pub(super) fn read_table(table: Table) {
+    READ.with(|r| {
+        let (aws, gcp) = r.get();
+        r.set(match table {
+            Table::AwsManagedPolicies => (true, gcp),
+            Table::GcpPredefinedRoles => (aws, true),
+        });
+    });
+}
+
+/// The tables read since the last call, named with their fetch dates for the generated file's
+/// first line (Decision 4: a stale `import --check` shows why); none forgets them.
+pub(super) fn take_tables() -> Vec<String> {
+    let (aws, gcp) = READ.with(|r| r.replace((false, false)));
+    let mut out = Vec::new();
+    if aws {
+        out.push(format!(
+            "the AWS managed policies fetched {}",
+            managed_fetched()
+        ));
+    }
+    if gcp {
+        out.push(format!(
+            "the Google Cloud predefined roles fetched {}",
+            super::gcp_roles::fetched()
+        ));
+    }
+    out
+}
+
+/// The `fetched YYYY-MM-DD` of a generated table's header.
+pub(super) fn fetched(table: &'static str) -> &'static str {
+    let at = table
+        .lines()
+        .take_while(|l| l.starts_with('#'))
+        .find_map(|l| l.find("fetched ").map(|i| &l[i + "fetched ".len()..]))
+        .expect("a generated table names its fetch date");
+    &at[..10]
+}
+
+/// The entry of the table with exactly this ARN, path and partition included (Decision 3).
+pub(super) fn managed_entry(arn: &str) -> Option<&'static ManagedEntry> {
+    managed_table().get(arn)
+}
+
+/// The ARNs of the table with the policy name of `arn` and another path: an ARN with a wrong path
+/// names no policy AWS has (Decision 3), and a note says which one it may have meant.
+pub(super) fn managed_same_name(arn: &str) -> Vec<&'static str> {
+    let name = arn.rsplit('/').next().unwrap_or(arn);
+    let mut found: Vec<&'static str> = managed_table()
+        .keys()
+        .copied()
+        .filter(|a| *a != arn && a.rsplit('/').next() == Some(name))
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+impl ManagedEntry {
+    pub(super) fn statements(&self) -> Vec<Statement> {
+        statements(self.document).expect("the managed policies of the table are JSON")
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Effect {
@@ -263,10 +308,10 @@ pub(super) fn statements(policy: &str) -> Result<Vec<Statement>, serde_json::Err
     })
 }
 
-/// The statements of an AWS managed policy this reading knows, `None` for any other.
+/// The statements of an AWS managed policy of the table, `None` for any other.
+#[cfg(test)]
 pub(super) fn managed(arn: &str) -> Option<Vec<Statement>> {
-    let (_, _, document) = MANAGED.iter().find(|(known, _, _)| *known == arn)?;
-    Some(statements(document).expect("the managed policies of the table are JSON"))
+    managed_entry(arn).map(ManagedEntry::statements)
 }
 
 /// What a managed policy with no known content is read as: every action on every resource.
@@ -660,8 +705,8 @@ mod tests {
             managed("arn:aws:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole").unwrap();
         assert!(execution[0].applies("sqs:ReceiveMessage", "arn:aws:sqs:r:1:q"));
         assert!(!execution[0].applies("sqs:SendMessage", "arn:aws:sqs:r:1:q"));
-        for (arn, _, _) in MANAGED {
-            assert!(!managed(arn).unwrap().is_empty(), "{arn}");
+        for (arn, entry) in managed_table() {
+            assert!(!entry.statements().is_empty(), "{arn}");
         }
         assert_eq!(managed("arn:aws:iam::aws:policy/Other"), None);
         assert!(allow_everything().applies("sqs:SendMessage", "arn:aws:sqs:r:1:q"));

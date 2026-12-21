@@ -1010,6 +1010,9 @@ pub struct Skeleton {
     /// The components whose `runsAs` the import reads, which `drift` compares for a model with a
     /// `cannot` (docs/iam-import.md): instances, functions and services.
     pub runs_as: BTreeSet<Address>,
+    /// The generated tables the import read, with their fetch dates (docs/managed-templates.md,
+    /// Decision 4), which the file's first line names.
+    pub tables: Vec<String>,
 }
 
 impl Skeleton {

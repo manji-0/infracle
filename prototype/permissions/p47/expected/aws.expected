@@ -4,7 +4,7 @@ IamRoleApp holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated11111111
 IamRoleBatch holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
 IamRoleCreated111111111111 holds: IamRoleCreated111111111111
 IamRoleDeployer holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
-IamRoleInsights holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
+IamRoleInsights holds: IamRoleInsights
 IamRolePartner holds: IamRolePartner
 IamRoleReports holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
 IamRoleWorker holds: IamRoleAdmin, IamRoleApp, IamRoleBatch, IamRoleCreated111111111111, IamRoleDeployer, IamRoleInsights, IamRolePartner, IamRoleReports, IamRoleWorker, IamUserCi, IamUserCreated111111111111
@@ -22,7 +22,7 @@ cannot(IamRoleWorker, "hold", IamRoleAdmin): unmet
 cannot(IamRoleBatch, "delete", DbInstanceOrders): unmet
 cannot(IamRoleReports, "hold", IamRoleAdmin): unmet
 cannot(IamRoleReports, "hold", IamRoleAdmin) from Corp: met
-cannot(IamRoleInsights, "hold", IamRoleAdmin) from Corp: unmet
+cannot(IamRoleInsights, "hold", IamRoleAdmin) from Corp: met
 cannot(IdentityAccount444455556666, "write", SqsQueueJobs): unmet
 cannot(IdentityAccount444455556666, "delete", DbInstanceOrders): met
 cannot(IamUserCi, "delete", DbInstanceOrders): unmet

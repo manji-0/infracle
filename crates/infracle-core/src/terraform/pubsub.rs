@@ -39,12 +39,6 @@ impl Permission {
             Permission::Consume => "pubsub.subscriptions.consume",
         }
     }
-
-    /// The predefined roles that hold it ([`gcp_roles`]). A role whose id ends in
-    /// `serviceAgent` or `ServiceAgent` is read as holding it too.
-    fn roles(self) -> &'static [&'static str] {
-        gcp_roles::holders(self.name())
-    }
 }
 
 /// Where a grant applies: a topic or a subscription by its full name, or the projects a project
@@ -126,9 +120,8 @@ fn principal_base(member: &str) -> String {
 
 /// The grants, the custom roles and who runs as each service account.
 struct Iam<'a> {
+    ids: &'a Ids<'a>,
     grants: Vec<Grant<'a>>,
-    /// The custom roles of the state, by id.
-    custom: HashMap<&'a str, &'a Resource>,
     /// The service accounts of the state, by email.
     accounts: HashMap<&'a str, &'a Address>,
     /// The parts that run as each service account, by email.
@@ -145,15 +138,11 @@ impl<'a> Iam<'a> {
             .filter_map(|r| r.attrs.text("project"))
             .collect();
         Iam {
+            ids,
             grants: ids
                 .of_types(&GRANTS)
                 .into_iter()
                 .flat_map(|r| grants_of(ids, r))
-                .collect(),
-            custom: ids
-                .of_type("google_project_iam_custom_role")
-                .iter()
-                .filter_map(|r| Some((r.id()?, *r)))
                 .collect(),
             accounts: ids
                 .of_type("google_service_account")
@@ -165,26 +154,27 @@ impl<'a> Iam<'a> {
         }
     }
 
-    /// Whether `role` allows `what`. A role whose content is not in the state allows it, and a
-    /// note says so.
+    /// Whether `role` allows `what`, read as the permission sets read it
+    /// ([`iam_gcp::role_content`]; docs/managed-templates.md, Decisions 6 to 8). A role whose
+    /// content the import cannot read allows it, and a note says so; an inactive custom role
+    /// allows nothing.
     fn allows(&self, role: &str, what: Permission, owner: &Address, notes: &mut Notes) -> bool {
-        if what.roles().contains(&role) || role.to_lowercase().ends_with("serviceagent") {
-            return true;
+        match iam_gcp::role_content(self.ids, role) {
+            iam_gcp::RoleContent::Held(held) => held.contains(&what.name()),
+            iam_gcp::RoleContent::Inactive(_) => false,
+            iam_gcp::RoleContent::Unknown(_) => {
+                let source = if role.starts_with("roles/") {
+                    format!(
+                        "{role} is not in the data of predefined roles (fetched {})",
+                        gcp_roles::fetched()
+                    )
+                } else {
+                    format!("the content of {role} is not in the state")
+                };
+                notes.add(owner, format!("{source}; read as allowing {}", what.name()));
+                true
+            }
         }
-        if let Some(custom) = self.custom.get(role) {
-            return custom.attrs.texts("permissions").contains(&what.name());
-        }
-        if role.starts_with("roles/") {
-            return false;
-        }
-        notes.add(
-            owner,
-            format!(
-                "the content of {role} is not in the state; read as allowing {}",
-                what.name()
-            ),
-        );
-        true
     }
 
     /// The members of the grants that allow `what` where `applies` holds, each with the grant it
@@ -769,6 +759,16 @@ fn add_readers_to_parts(p: &mut Pass<'_>, fulfils: &HashMap<&Address, Vec<Fulfil
 
 #[cfg(test)]
 mod tests {
+    /// Every permission S3c asks a role for is one the role data is projected on: a permission
+    /// outside it would read as held by no predefined role (docs/managed-templates.md, Decision 6).
+    #[test]
+    fn every_permission_s3c_reads_is_in_the_projection() {
+        let read = super::super::iam_gcp::read_permissions();
+        for p in [super::Permission::Publish, super::Permission::Consume] {
+            assert!(read.contains(&p.name()), "{}", p.name());
+        }
+    }
+
     use super::*;
 
     #[test]

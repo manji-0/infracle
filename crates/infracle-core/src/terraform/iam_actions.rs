@@ -65,8 +65,14 @@ pub(super) enum Reading {
     /// `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId>/<db-user-name>` (P46; AWS,
     /// "Creating and using an IAM policy for IAM database access"), not the declaration's ARN.
     DbUser,
+    /// A copy of the declaration's data, a snapshot, a backup or a volume, whose names the
+    /// state does not give (docs/managed-templates.md, Decision 11): its resource is one of these
+    /// resource types of the service reference, of the declaration. An Allow covers the
+    /// declaration when it covers some such ARN, a Deny only when it covers every one.
+    Copies(&'static [&'static str]),
 }
 
+#[derive(Debug)]
 pub(super) struct Row {
     pub action: &'static str,
     pub deed: Deed,
@@ -117,7 +123,7 @@ pub(super) const ROWS: &[Row] = &[
     row("iam:PutRolePolicy", Grant, Role, Page),
     row("iam:PutRolePolicy", Revoke, RoleInline, Page),
     row("iam:AttachRolePolicy", Grant, Role, Page),
-    row("iam:DeleteRolePolicy", Revoke, RoleInline, Inference),
+    row("iam:DeleteRolePolicy", Revoke, RoleInline, Page),
     row("iam:DetachRolePolicy", Revoke, RoleAttached, Page),
     row("iam:PutRolePermissionsBoundary", Revoke, RoleBoundary, Page),
     row(
@@ -127,10 +133,10 @@ pub(super) const ROWS: &[Row] = &[
         Page,
     ),
     row("iam:PutUserPolicy", Grant, User, Page),
-    row("iam:PutUserPolicy", Revoke, UserInline, Inference),
+    row("iam:PutUserPolicy", Revoke, UserInline, Page),
     row("iam:AttachUserPolicy", Grant, User, Page),
-    row("iam:DeleteUserPolicy", Revoke, UserInline, Inference),
-    row("iam:DetachUserPolicy", Revoke, UserAttached, Inference),
+    row("iam:DeleteUserPolicy", Revoke, UserInline, Page),
+    row("iam:DetachUserPolicy", Revoke, UserAttached, Page),
     row("iam:PutUserPermissionsBoundary", Revoke, UserBoundary, Page),
     row(
         "iam:DeleteUserPermissionsBoundary",
@@ -139,11 +145,11 @@ pub(super) const ROWS: &[Row] = &[
         Page,
     ),
     row("iam:PutGroupPolicy", Grant, GroupMembers, Page),
-    row("iam:PutGroupPolicy", Revoke, GroupInline, Inference),
+    row("iam:PutGroupPolicy", Revoke, GroupInline, Page),
     row("iam:AttachGroupPolicy", Grant, GroupMembers, Page),
-    row("iam:DeleteGroupPolicy", Revoke, GroupInline, Inference),
-    row("iam:DetachGroupPolicy", Revoke, GroupAttached, Inference),
-    row("iam:RemoveUserFromGroup", Revoke, GroupCopies, Inference),
+    row("iam:DeleteGroupPolicy", Revoke, GroupInline, Page),
+    row("iam:DetachGroupPolicy", Revoke, GroupAttached, Page),
+    row("iam:RemoveUserFromGroup", Revoke, GroupCopies, Page),
     row("iam:CreatePolicyVersion", Grant, PolicyHolders, Page),
     row("iam:CreatePolicyVersion", Revoke, PolicyCopies, Page),
     row("iam:SetDefaultPolicyVersion", Grant, PolicyHolders, Page),
@@ -153,12 +159,12 @@ pub(super) const ROWS: &[Row] = &[
     indirect("iam:CreateLoginProfile", Pass, User),
     indirect("iam:UpdateLoginProfile", Pass, User),
     indirect("iam:AddUserToGroup", Grant, EveryUser),
-    // ---- queues and topics: the action names (the SQS and SNS pages were not read) ----
-    row("sqs:ReceiveMessage", Read, Queue, Inference),
-    row("sqs:SendMessage", Write, Queue, Inference),
-    row("sqs:DeleteMessage", Delete, Queue, Inference),
-    row("sqs:PurgeQueue", Delete, Queue, Inference),
-    row("sqs:DeleteQueue", Delete, Queue, Inference),
+    // ---- queues and topics: the SQS and SNS API references (docs/managed-templates.md, O6) ----
+    row("sqs:ReceiveMessage", Read, Queue, Page),
+    row("sqs:SendMessage", Write, Queue, Page),
+    row("sqs:DeleteMessage", Delete, Queue, Page),
+    row("sqs:PurgeQueue", Delete, Queue, Page),
+    row("sqs:DeleteQueue", Delete, Queue, Page),
     // Rewriting the resource policy opens the channel to the caller.
     row("sqs:SetQueueAttributes", Read, Queue, Inference),
     row("sqs:SetQueueAttributes", Write, Queue, Inference),
@@ -166,31 +172,62 @@ pub(super) const ROWS: &[Row] = &[
     row("sqs:AddPermission", Read, Queue, Inference),
     row("sqs:AddPermission", Write, Queue, Inference),
     row("sqs:AddPermission", Delete, Queue, Inference),
-    row("sns:Subscribe", Read, Topic, Inference),
-    row("sns:Publish", Write, Topic, Inference),
-    row("sns:DeleteTopic", Delete, Topic, Inference),
+    row("sns:Subscribe", Read, Topic, Page),
+    row("sns:Publish", Write, Topic, Page),
+    row("sns:DeleteTopic", Delete, Topic, Page),
     row("sns:SetTopicAttributes", Read, Topic, Inference),
     row("sns:SetTopicAttributes", Write, Topic, Inference),
     row("sns:SetTopicAttributes", Delete, Topic, Inference),
     row("sns:AddPermission", Read, Topic, Inference),
     row("sns:AddPermission", Write, Topic, Inference),
     row("sns:AddPermission", Delete, Topic, Inference),
-    // ---- functions: the Lambda page's levels; a code change is a takeover (P44) ----
+    // ---- functions: the Lambda page's levels; a code change is a takeover (P44). The settings
+    // of UpdateFunctionConfiguration take it over through a layer, a reading (O6) ----
     row("lambda:GetFunction", Read, Function, Page),
     row("lambda:UpdateFunctionCode", Write, Function, Page),
-    row("lambda:UpdateFunctionConfiguration", Write, Function, Page),
+    row(
+        "lambda:UpdateFunctionConfiguration",
+        Write,
+        Function,
+        Inference,
+    ),
     row("lambda:DeleteFunction", Delete, Function, Page),
-    // ---- instances: the SSM page's levels; the rest an inference ----
+    // ---- instances: the SSM page's levels and the API references; the rest an inference ----
     row("ssm:SendCommand", Write, Instance, Page),
     row("ssm:StartSession", Write, Instance, Page),
+    // A State Manager association installs what its document says on its targets (Decision 11).
+    row("ssm:CreateAssociation", Write, Instance, Page),
+    row("ssm:UpdateAssociation", Write, Instance, Inference),
     row(
         "ec2-instance-connect:SendSSHPublicKey",
+        Write,
+        Instance,
+        Page,
+    ),
+    // The serial console's login needs a password or GRUB set up, which the state does not show.
+    row(
+        "ec2-instance-connect:SendSerialConsoleSSHPublicKey",
         Write,
         Instance,
         Inference,
     ),
     row("ec2:ModifyInstanceAttribute", Write, Instance, Inference),
-    row("ec2:TerminateInstances", Delete, Instance, Inference),
+    row("ec2:TerminateInstances", Delete, Instance, Page),
+    // A snapshot of a volume holds the instance's data; sharing one hands it to another account.
+    Row {
+        action: "ec2:CreateSnapshot",
+        deed: Read,
+        target: Instance,
+        source: Inference,
+        reading: Reading::Copies(&["volume"]),
+    },
+    Row {
+        action: "ec2:ModifySnapshotAttribute",
+        deed: Read,
+        target: Instance,
+        source: Inference,
+        reading: Reading::Copies(&["snapshot"]),
+    },
     // ---- RDS, Aurora, ElastiCache ----
     // Logging in as a database user reads and writes what that user may (an inference). The
     // resource form is the RDS page's: a database user, not the instance (P46).
@@ -209,14 +246,69 @@ pub(super) const ROWS: &[Row] = &[
         reading: Reading::DbUser,
     },
     // A new master password.
-    row("rds:ModifyDBInstance", Read, Database, Inference),
-    row("rds:ModifyDBInstance", Write, Database, Inference),
+    row("rds:ModifyDBInstance", Read, Database, Page),
+    row("rds:ModifyDBInstance", Write, Database, Page),
     row("rds:ModifyDBCluster", Read, Database, Inference),
     row("rds:ModifyDBCluster", Write, Database, Inference),
     row("rds:CreateDBSnapshot", Read, Database, Inference),
-    row("rds:StartExportTask", Read, Database, Inference),
-    row("rds:DeleteDBInstance", Delete, Database, Inference),
-    row("rds:DeleteDBCluster", Delete, Database, Inference),
+    row("rds:StartExportTask", Read, Database, Page),
+    row("rds:DeleteDBInstance", Delete, Database, Page),
+    row("rds:DeleteDBCluster", Delete, Database, Page),
+    // A restored copy holds the data, and its master password may be handed to Secrets Manager in
+    // the same call, a secret being read as held (P50, X2); sharing or copying a snapshot hands
+    // it on (Decision 11, option (c)).
+    Row {
+        action: "rds:RestoreDBInstanceFromDBSnapshot",
+        deed: Read,
+        target: Database,
+        source: Inference,
+        reading: Reading::Copies(&["snapshot", "cluster-snapshot"]),
+    },
+    Row {
+        action: "rds:RestoreDBInstanceToPointInTime",
+        deed: Read,
+        target: Database,
+        source: Inference,
+        reading: Reading::Copies(&["auto-backup", "db"]),
+    },
+    Row {
+        action: "rds:RestoreDBClusterFromSnapshot",
+        deed: Read,
+        target: Database,
+        source: Inference,
+        reading: Reading::Copies(&["cluster-snapshot", "snapshot"]),
+    },
+    Row {
+        action: "rds:RestoreDBClusterToPointInTime",
+        deed: Read,
+        target: Database,
+        source: Inference,
+        reading: Reading::Copies(&["cluster-auto-backup", "cluster"]),
+    },
+    Row {
+        action: "rds:ModifyDBSnapshotAttribute",
+        deed: Read,
+        target: Database,
+        source: Inference,
+        reading: Reading::Copies(&["snapshot"]),
+    },
+    Row {
+        action: "rds:ModifyDBClusterSnapshotAttribute",
+        deed: Read,
+        target: Database,
+        source: Inference,
+        reading: Reading::Copies(&["cluster-snapshot"]),
+    },
+    Row {
+        action: "rds:CopyDBSnapshot",
+        deed: Read,
+        target: Database,
+        source: Inference,
+        reading: Reading::Copies(&["snapshot"]),
+    },
+    // The Data API runs SQL on an Aurora cluster with credentials in Secrets Manager, read as held.
+    row("rds-data:ExecuteStatement", Read, Database, Inference),
+    row("rds-data:ExecuteStatement", Write, Database, Inference),
     row("elasticache:Connect", Read, Cache, Inference),
     row("elasticache:Connect", Write, Cache, Inference),
     row("elasticache:ModifyReplicationGroup", Read, Cache, Inference),
@@ -226,12 +318,7 @@ pub(super) const ROWS: &[Row] = &[
         Cache,
         Inference,
     ),
-    row(
-        "elasticache:DeleteReplicationGroup",
-        Delete,
-        Cache,
-        Inference,
-    ),
+    row("elasticache:DeleteReplicationGroup", Delete, Cache, Page),
 ];
 
 /// Actions known to give nothing (Decision D-unmapped): control-plane reads, tags, logs, and
@@ -248,14 +335,22 @@ pub(super) const NOTHING: &[&str] = &[
     "*:DeleteTags",
     "logs:*",
     "lambda:InvokeFunction",
+    // An automation runs as its caller, or as a role passed to it, which `iam:PassRole` reads
+    // (docs/managed-templates.md, Decision 11).
+    "ssm:StartAutomationExecution",
 ];
 
 /// A row whose action takes an Aurora cluster's identifier ("DBClusterIdentifier The DB cluster
-/// identifier for the DB cluster to be deleted", the RDS API reference): it does not act on an
-/// `aws_db_instance`, so a deny of a deed on one need not cover it (docs/guardrail-import.md,
-/// Decision 16). An allow still reads it, toward reachable.
+/// identifier for the DB cluster to be deleted", the RDS API reference), and the Data API, whose
+/// only resource type is `cluster`: it does not act on an `aws_db_instance`, so a deny of a deed on
+/// one need not cover it (docs/guardrail-import.md, Decision 16), and an allow gives nothing on it
+/// (docs/managed-templates.md, Decision 10: a row whose resource types do not include the
+/// declaration's kind gives nothing on it).
 pub(super) fn cluster_only(action: &str) -> bool {
-    matches!(action, "rds:DeleteDBCluster" | "rds:ModifyDBCluster")
+    matches!(
+        action,
+        "rds:DeleteDBCluster" | "rds:ModifyDBCluster" | "rds-data:ExecuteStatement"
+    )
 }
 
 /// The service prefixes the rows name, for the note on an unknown action.
@@ -278,15 +373,6 @@ mod tests {
             assert!(!service.is_empty() && !action.is_empty(), "{}", r.action);
             assert!(!r.action.contains('*'), "{}", r.action);
         }
-        // A row a page states is of a service whose page docs/iam-import.md quotes.
-        for r in ROWS.iter().filter(|r| r.source == Source::Page) {
-            let service = r.action.split_once(':').unwrap().0;
-            assert!(
-                ["sts", "iam", "lambda", "ssm"].contains(&service),
-                "{}",
-                r.action
-            );
-        }
         // Every indirect row is an inference.
         for r in ROWS.iter().filter(|r| r.reading == Reading::Indirect) {
             assert_eq!(r.source, Source::Inference, "{}", r.action);
@@ -294,6 +380,69 @@ mod tests {
         // Every deed has a row, so a pattern can be written for each.
         for d in Deed::SEVEN {
             assert!(ROWS.iter().any(|r| r.deed == d), "{d:?}");
+        }
+    }
+
+    /// The resource types of the service reference a row on each kind of target may act on: the
+    /// declaration's own, or a copy of its data (docs/managed-templates.md, Decisions 10, 11).
+    fn types_of(target: Target) -> &'static [&'static str] {
+        use Target::*;
+        match target {
+            Queue => &["queue"],
+            Topic => &["topic"],
+            Function => &["function"],
+            Instance => &["instance", "volume", "snapshot"],
+            Database => &[
+                "db",
+                "cluster",
+                "db-user",
+                "snapshot",
+                "cluster-snapshot",
+                "auto-backup",
+                "cluster-auto-backup",
+            ],
+            Cache => &["replicationgroup"],
+            Role | RoleInline | RoleAttached | RoleBoundary => &["role"],
+            User | UserInline | UserAttached | UserBoundary => &["user"],
+            // iam:AddUserToGroup acts on the group the user joins.
+            EveryUser | GroupMembers | GroupInline | GroupAttached | GroupCopies => &["group"],
+            PolicyHolders | PolicyCopies => &["policy"],
+        }
+    }
+
+    /// Decision 10: every row exists in the pinned service reference with a resource type it
+    /// acts on; a row of copies names only types its action has.
+    #[test]
+    fn every_row_exists_in_the_service_reference_with_its_resource_type() {
+        let reference: std::collections::HashMap<&str, Vec<&str>> =
+            include_str!("aws_service_reference.tsv")
+                .lines()
+                .filter(|l| !l.starts_with('#'))
+                .filter_map(|l| l.split_once('\t'))
+                .map(|(a, t)| (a, t.split(',').collect()))
+                .collect();
+        for r in ROWS {
+            let types = reference
+                .get(r.action)
+                .unwrap_or_else(|| panic!("{} is not in the service reference", r.action));
+            assert!(
+                types.iter().any(|t| types_of(r.target).contains(t)),
+                "{} acts on none of {:?}: {types:?}",
+                r.action,
+                types_of(r.target)
+            );
+            if let Reading::Copies(copies) = r.reading {
+                for c in copies {
+                    assert!(types.contains(c), "{} has no type {c}", r.action);
+                }
+            }
+        }
+        for a in [
+            "rds:DeleteDBCluster",
+            "rds:ModifyDBCluster",
+            "rds-data:ExecuteStatement",
+        ] {
+            assert!(cluster_only(a) && !reference[a].contains(&"db"), "{a}");
         }
     }
 }

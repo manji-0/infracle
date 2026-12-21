@@ -784,17 +784,17 @@ The implementation checked the diagnostic counts in this table. The tests are `e
 - **`open`:** `{"AWS": "*"}` with no condition. The reader is `intake`.
 - **`partner_in`:** the root of another account `444455556666` can send. The reader is `partner_sync`.
 - **`orphan`:** no policy and no receiver.
-- **`reporter`:** has a managed policy not in the table (`CloudWatchLambdaInsightsExecutionRolePolicy`).
+- **`reporter`:** has `AWSLambdaSQSQueueExecutionRole` and `CloudWatchLambdaInsightsExecutionRolePolicy`. Before P48 the second was not in the table, and S3b read `reporter` as a sender of every channel. Since P48 both are in the generated table ([managed-templates.md](./managed-templates.md), Decision 2): `reporter` reads and deletes the six queues and sends to none.
 - **`ci`:** a role that no component assumes. It has `AmazonSQSFullAccess` and publish to `orders`.
 
 The expected output is [qsecure.expected.infra](../prototype/terraform/qsecure.expected.infra). The generated part is as follows (excerpt).
 
 ```text
-const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch, LambdaFunctionReporter], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }
-const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }
-const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC, LambdaFunctionReporter], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }
+const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }
+const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }
+const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }
 const SqsQueueOpen: Component = { label: "aws_sqs_queue.open", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueOpenReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.open" }
-const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports, LambdaFunctionReporter], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }
+const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }
 const SqsQueueJobsReaders: Role = { label: "aws_sqs_queue.jobs (readers)", needs: 1 }
 const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], account: AwsAccount111122223333, terraform: "aws_lambda_function.worker" }
 const LambdaFunctionNotifier: Lambda = { label: "aws_lambda_function.notifier", in: ApNortheast1, fulfils: [SnsTopicOrdersReaders], runsAs: [IamRoleNotifier], account: AwsAccount111122223333, terraform: "aws_lambda_function.notifier" }
@@ -817,11 +817,13 @@ Sets of size 2 or less are written out, and the rest are given as counts only. `
 | `InstanceBatch, 1` | unmet {Partner} | Same | Same | Same | Same |
 | `LambdaFunctionWorker, 1` | unmet {App} | Same | Same | unmet {App} and {Notifier, Reporter} | unmet {} |
 | `LambdaFunctionReporter, 1` | met {App, Reports}, {App, Worker}, and two of size 3 | not decided | Same as S3b | unmet {Notifier} | unmet {} |
-| `LambdaFunctionAuditor, 1` | met {Partner, Batch}, {App, Reports}, and two more | not decided | met, with {App, Worker} added at size 2 | unmet {} | unmet {Reports}, {Reporter}, {Partner, Batch} |
-| `LambdaFunctionNotifier, 1` | met {Partner, Batch} and four of size 3 | not decided | met, with {App, Worker} added | unmet {} | unmet {Reporter}, {Partner, Batch} |
+| `LambdaFunctionAuditor, 1` | met {Partner, Batch}, {App, Reports} | not decided | met, with {App, Worker} added at size 2 | unmet {} | unmet {Reports}, {Reporter}, {Partner, Batch} |
+| `LambdaFunctionNotifier, 1` | met {Partner, Batch} | not decided | met, with {App, Worker} added | unmet {} | unmet {Reporter}, {Partner, Batch} |
 | `LambdaFunctionIntake, 0` | unmet {} | not decided | unmet {} | unmet {} | unmet {} |
-| `LambdaFunctionPartnerSync, 0` | met {Account444455556666} and five more | not decided | met, with {App, Worker} added | met, with {Notifier, Reporter} added | met {Account444455556666}, {Reports}, {Reporter} |
+| `LambdaFunctionPartnerSync, 0` | met {Account444455556666} and three more | not decided | met, with {App, Worker} added | met, with {Notifier, Reporter} added | met {Account444455556666}, {Reports}, {Reporter} |
 | `SqsQueueOrphan, 1` | not decided | not decided | not decided | not decided | unmet {Reports}, {Reporter} |
+
+The S3b column is as of P48. Before it, `reporter` sent to every channel, and the cut sets of `LambdaFunctionAuditor`, `LambdaFunctionNotifier` and `LambdaFunctionPartnerSync` included sets of size 3 through `reporter`; no verdict changed. The other columns are the answers of the time (`1fabc35`).
 
 - **Taking over one API machine reaches the worker function.** `worker` has no inbound rules, but `jobs` delivers to it. Generation up to S2a writes no functions or queues (`// not modeled:`), so this path was invisible.
 - **The reader of `open`, which anyone can put messages into, is reachable without taking anything over** (`{}`). The check from on-premises becomes `met` because of this queue. In the S2a sample, the origin could connect to no component, so the result was `not decided (the origin reaches no component)`. Under the S3a rules, the check decides if the origin can put into some channel.

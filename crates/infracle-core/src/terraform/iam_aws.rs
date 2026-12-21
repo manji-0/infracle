@@ -50,6 +50,88 @@ struct Declared<'a> {
     dbuser: Option<(String, bool)>,
     /// An `aws_db_instance`: the cluster-only rows do not act on it.
     db_instance: bool,
+    /// The copies of its data a row of [`RowReading::Copies`] may name, by the service and the
+    /// resource type of the service reference: a template of their ARNs, and whether the state
+    /// gives the names (docs/managed-templates.md, Decision 11).
+    copies: Vec<(&'static str, &'static str, String, bool)>,
+}
+
+impl Declared<'_> {
+    /// The templates of the copies of its data that a row of `action` with these resource types
+    /// names; none when the row does not act on this kind of declaration.
+    fn copies_of(&self, action: &str, types: &[&str]) -> Vec<(&str, bool)> {
+        let service = action.split(':').next().unwrap_or_default();
+        self.copies
+            .iter()
+            .filter(|(s, t, _, _)| *s == service && types.contains(t))
+            .map(|(_, _, template, known)| (template.as_str(), *known))
+            .collect()
+    }
+}
+
+/// The copies of a declaration's data, by service and resource type (Decision 11): an RDS
+/// instance's snapshots and automated backups, and its own ARN as the source of a point-in-time
+/// restore; an Aurora cluster's the same; an EC2 instance's volumes, by the ids the state gives
+/// (`root_block_device`, `ebs_block_device`, `aws_volume_attachment`), else some volume, and the
+/// snapshots of the region.
+fn copy_templates(
+    ids: &Ids<'_>,
+    r: &Resource,
+    arn: &str,
+) -> Vec<(&'static str, &'static str, String, bool)> {
+    let parts: Vec<&str> = arn.split(':').collect();
+    let (Some(p), Some(region), Some(account)) = (parts.get(1), parts.get(3), parts.get(4)) else {
+        return Vec::new();
+    };
+    let rds = |kind: &str| format!("arn:{p}:rds:{region}:{account}:{kind}:?*");
+    match r.tf_type.as_str() {
+        "aws_db_instance" => vec![
+            ("rds", "snapshot", rds("snapshot"), false),
+            ("rds", "auto-backup", rds("auto-backup"), false),
+            ("rds", "db", arn.to_string(), true),
+        ],
+        "aws_rds_cluster" => vec![
+            ("rds", "cluster-snapshot", rds("cluster-snapshot"), false),
+            (
+                "rds",
+                "cluster-auto-backup",
+                rds("cluster-auto-backup"),
+                false,
+            ),
+            ("rds", "cluster", arn.to_string(), true),
+        ],
+        "aws_instance" => {
+            let mut volumes: Vec<String> = ["root_block_device", "ebs_block_device"]
+                .iter()
+                .flat_map(|b| r.attrs.blocks(b))
+                .filter_map(|b| b.text("volume_id").map(String::from))
+                .collect();
+            for a in ids.of_type("aws_volume_attachment") {
+                if r.id().is_some() && a.attrs.text("instance_id") == r.id() {
+                    volumes.extend(a.attrs.text("volume_id").map(String::from));
+                }
+            }
+            volumes.sort();
+            volumes.dedup();
+            let volume = |id: &str| format!("arn:{p}:ec2:{region}:{account}:volume/{id}");
+            let mut out: Vec<(&'static str, &'static str, String, bool)> = if volumes.is_empty() {
+                vec![("ec2", "volume", volume("?*"), false)]
+            } else {
+                volumes
+                    .iter()
+                    .map(|v| ("ec2", "volume", volume(v), true))
+                    .collect()
+            };
+            out.push((
+                "ec2",
+                "snapshot",
+                format!("arn:{p}:ec2:{region}::snapshot/?*"),
+                false,
+            ));
+            out
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// `arn:<partition>:rds-db:<region>:<account>:dbuser:<resource id>/<user>` (AWS, "Creating
@@ -198,6 +280,8 @@ struct Policy {
     /// and a group's documents copied to its users.
     terraform: Option<Address>,
     statements: Vec<Statement>,
+    /// An AWS managed policy whose document the import read, from the state or the table.
+    known_managed: bool,
 }
 
 /// A `Policy` declaration: a document of a set that holds a `Deny`, one per attachment
@@ -380,11 +464,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             outside,
             own,
             by_arn,
-            customer: ids
-                .of_type("aws_iam_policy")
-                .iter()
-                .filter_map(|r| Some((r.arn()?, *r)))
-                .collect(),
+            customer: customer_policies(ids),
             groups: ids
                 .of_type("aws_iam_group")
                 .iter()
@@ -483,6 +563,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     arn,
                     dbuser: dbuser_template(r, arn),
                     db_instance: r.tf_type == "aws_db_instance",
+                    copies: copy_templates(self.ids, r, arn),
                 })
             })
             .collect()
@@ -523,7 +604,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .text("permissions_boundary")
                 .filter(|b| !b.is_empty())
             {
-                match self.boundary_document(boundary) {
+                match self.boundary_document(boundary, &r.address) {
                     Some((owner, statements)) => {
                         self.bounds.push(Bound {
                             set: &r.address,
@@ -628,7 +709,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             Match::Not(_) => true,
                         }
                 });
-                if written == 0 && names_more && iam::managed(&policy.owner).is_some() {
+                if written == 0 && names_more && policy.known_managed {
                     self.notes.add(
                         &r.address,
                         format!(
@@ -706,13 +787,16 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The owner and the statements of a boundary document: a customer policy of the state, or
     /// one of the table of managed policies (Decision 8). `None`: the import cannot read it.
-    fn boundary_document(&mut self, arn: &str) -> Option<(String, Vec<Statement>)> {
+    fn boundary_document(&mut self, arn: &str, on: &Address) -> Option<(String, Vec<Statement>)> {
         if let Some(c) = self.customer.get(arn).copied() {
             let owner = c.address.to_string();
             let statements = self.parse(&owner, c.attrs.text("policy"));
             return Some((owner, statements));
         }
-        iam::managed(arn).map(|statements| (arn.to_string(), statements))
+        match managed_doc(self.ids, arn) {
+            ManagedDoc::Unknown(_) => None,
+            doc => Some((arn.to_string(), doc.read(arn, on, self.notes).0)),
+        }
     }
 
     /// The ceiling and the deny of a boundary document, read for the set `set` (Decision 8): the
@@ -802,7 +886,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let Some(&(creator, _)) = self.created[i].creators.first() else {
                 continue;
             };
-            let Some((owner, statements)) = self.boundary_document(&doc) else {
+            let Some((owner, statements)) = self.boundary_document(&doc, &creator.clone()) else {
                 continue;
             };
             let (allow, deny) = self.read_boundary(&owner, &statements, creator);
@@ -1014,8 +1098,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         if values.is_empty() {
             return None;
         }
-        for v in &values {
-            self.boundary_document(v)?;
+        let readable = |v: &String| {
+            self.customer.contains_key(v.as_str())
+                || !matches!(managed_doc(self.ids, v), ManagedDoc::Unknown(_))
+        };
+        if !values.iter().all(readable) {
+            return None;
         }
         Some(values.into_iter().map(Some).collect())
     }
@@ -1309,6 +1397,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 attached: how,
                 terraform,
                 statements,
+                known_managed: false,
             });
         }
         // A managed policy read once per set: the first attachment, its own before its groups'.
@@ -1318,23 +1407,17 @@ impl<'p, 'a> Reading<'p, 'a> {
             if !seen.insert(arn) {
                 continue;
             }
+            let mut known_managed = false;
             let (owner, statements, doc_base) = if let Some(c) = self.customer.get(arn).copied() {
                 let owner = c.address.to_string();
                 let statements = self.parse(&owner, c.attrs.text("policy"));
                 (owner, statements, super::build::base_name(c))
-            } else if let Some(statements) = iam::managed(arn) {
+            } else {
+                let (statements, read) =
+                    managed_doc(self.ids, arn).read(arn, &r.address, self.notes);
+                known_managed = read;
                 let short = arn.rsplit('/').next().unwrap_or(arn);
                 (arn.to_string(), statements, camel(short))
-            } else {
-                self.notes.add(
-                    &r.address,
-                    format!(
-                        "the content of {arn} is not in the state or in the table of managed \
-                         policies; read as any(\"*\")"
-                    ),
-                );
-                let short = arn.rsplit('/').next().unwrap_or(arn);
-                (arn.to_string(), vec![iam::allow_everything()], camel(short))
             };
             out.push(Policy {
                 base: format!("{doc_base}On{set_base}"),
@@ -1342,6 +1425,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 attached: how,
                 terraform,
                 statements,
+                known_managed,
             });
         }
         out
@@ -1525,6 +1609,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                         self.attached_customer(x.address).iter().any(|a| covers(a))
                     }
                     (a, b) if a != b => false,
+                    // A row whose resource types do not include the declaration's kind gives
+                    // nothing on it (docs/managed-templates.md, Decision 10).
+                    _ if x.db_instance && iam_actions::cluster_only(r.action) => false,
                     _ => match (&x.dbuser, r.reading) {
                         (Some((template, known)), RowReading::DbUser) => {
                             let t = Template(template);
@@ -1544,6 +1631,28 @@ impl<'p, 'a> Reading<'p, 'a> {
                                         "rds-db:connect on {} names its ARN, not one of its database users \
                                          (dbuser:<resource id>/<user>); read as giving nothing",
                                         x.address
+                                    ),
+                                );
+                            }
+                            some
+                        }
+                        (_, RowReading::Copies(types)) => {
+                            let copies = x.copies_of(r.action, types);
+                            let some = copies.iter().any(|(t, _)| {
+                                st.resource
+                                    .as_ref()
+                                    .is_none_or(|m| m.covers_some(&Template(t), true))
+                            });
+                            if some
+                                && r.action == "ec2:CreateSnapshot"
+                                && copies.iter().any(|(_, known)| !known)
+                            {
+                                self.notes.add(
+                                    owner,
+                                    format!(
+                                        "the volumes of {} are not in the state; {} is matched \
+                                         against any volume",
+                                        x.address, r.action
                                     ),
                                 );
                             }
@@ -1806,6 +1915,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                         {
                             None
                         }
+                        (_, _) if matches!(r.reading, RowReading::Copies(types) if x.copies_of(r.action, types).is_empty()) => {
+                            None
+                        }
                         _ => Some(match (&x.dbuser, r.reading) {
                             (Some((template, _)), RowReading::DbUser) => {
                                 let t = Template(template);
@@ -1822,6 +1934,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 }
                                 every
                             }
+                            (_, RowReading::Copies(types)) => x
+                                .copies_of(r.action, types)
+                                .iter()
+                                .all(|(t, _)| by.covers_every(r.action, &Template(t))),
                             _ => by.covers(r.action, x.arn),
                         }),
                     };
@@ -2103,6 +2219,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                         d.dbuser
                             .as_ref()
                             .is_some_and(|(t, _)| one.covers_some(&Template(t), true))
+                            || d.copies
+                                .iter()
+                                .any(|(_, _, t, _)| one.covers_some(&Template(t), true))
                     })
                 {
                     continue;
@@ -2511,6 +2630,150 @@ pub(super) fn shared_attachments<'a>(ids: &'a Ids<'a>, list: &str, name: &str) -
         .filter(|a| a.attrs.texts(list).contains(&name))
         .filter_map(|a| a.attrs.text("policy_arn"))
         .collect()
+}
+
+/// The customer policies of the state by ARN: its `aws_iam_policy` resources, not the data
+/// sources of the same type, which hold AWS managed policies (docs/managed-templates.md, Decision 4).
+pub(super) fn customer_policies<'a>(ids: &'a Ids<'a>) -> HashMap<&'a str, &'a Resource> {
+    ids.of_type("aws_iam_policy")
+        .iter()
+        .filter(|r| !r.is_data())
+        .filter_map(|r| Some((r.arn()?, *r)))
+        .collect()
+}
+
+/// Where the import reads the document of a policy ARN that is no customer policy of the state
+/// (docs/managed-templates.md, Decisions 2 to 5).
+pub(super) enum ManagedDoc<'a> {
+    /// A `data "aws_iam_policy"` of the state with that ARN, in any partition: what AWS returned
+    /// at plan time, so it wins over the table (Decision 4). With the table's entry, if any.
+    State(&'a Resource, Option<&'static iam::ManagedEntry>),
+    /// The table's entry: the ARN exactly, so only the `aws` partition (Decision 3).
+    Table(&'static iam::ManagedEntry),
+    /// Neither (Decision 5): the reason, for the note.
+    Unknown(String),
+}
+
+/// The document of the policy `arn` as [`ManagedDoc`] says where it comes from.
+pub(super) fn managed_doc<'a>(ids: &'a Ids<'a>, arn: &str) -> ManagedDoc<'a> {
+    let table = iam::managed_entry(arn);
+    if let Some(data) = ids
+        .of_type("aws_iam_policy")
+        .iter()
+        .find(|r| r.is_data() && r.arn() == Some(arn))
+    {
+        return ManagedDoc::State(data, table);
+    }
+    if let Some(entry) = table {
+        return ManagedDoc::Table(entry);
+    }
+    let parts: Vec<&str> = arn.splitn(6, ':').collect();
+    let aws_managed = parts.len() == 6 && parts[2] == "iam" && parts[4] == "aws";
+    let fetched = iam::managed_fetched();
+    if aws_managed {
+        // Its absence from the table depends on the table's date.
+        iam::read_table(iam::Table::AwsManagedPolicies);
+    }
+    let reason = if !aws_managed {
+        String::new()
+    } else if parts[1] != "aws" {
+        format!(
+            " (the table, fetched {fetched}, gives the aws partition only, and no page gives the \
+             document in {}; a data \"aws_iam_policy\" in the state would)",
+            parts[1]
+        )
+    } else {
+        let same = iam::managed_same_name(arn);
+        if same.is_empty() {
+            format!(
+                " (fetched {fetched}: a deprecated policy, one newer than the table, or a wrong \
+                 name)"
+            )
+        } else {
+            format!(
+                " (fetched {fetched}); the table has the name at another path: {}",
+                same.join(", ")
+            )
+        }
+    };
+    ManagedDoc::Unknown(reason)
+}
+
+impl ManagedDoc<'_> {
+    /// The statements the import reads for `arn`, the notes on `on` that say where they come
+    /// from, and whether the document was read (not taken as `any("*")`).
+    pub(super) fn read(
+        &self,
+        arn: &str,
+        on: &Address,
+        notes: &mut Notes,
+    ) -> (Vec<Statement>, bool) {
+        match self {
+            ManagedDoc::State(data, table) => {
+                if table.is_some() {
+                    // The note that compares it with the table's version depends on the table.
+                    iam::read_table(iam::Table::AwsManagedPolicies);
+                }
+                let text = data.attrs.text("policy");
+                match text.map(iam::statements) {
+                    Some(Ok(statements)) => {
+                        if let Some(entry) = table {
+                            let same = text
+                                .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+                                == serde_json::from_str::<serde_json::Value>(entry.document).ok();
+                            if !same {
+                                notes.add(
+                                    on,
+                                    format!(
+                                        "{} gives a document of {arn} other than {} of the table \
+                                         of managed policies (fetched {}); the state's is read, \
+                                         and the table's version is not the attached one",
+                                        data.address,
+                                        entry.version,
+                                        iam::managed_fetched()
+                                    ),
+                                );
+                            }
+                        }
+                        (statements, true)
+                    }
+                    _ => {
+                        notes.add(
+                            on,
+                            format!(
+                                "the document of {arn} in {} is not JSON; read as any(\"*\")",
+                                data.address
+                            ),
+                        );
+                        (vec![iam::allow_everything()], false)
+                    }
+                }
+            }
+            ManagedDoc::Table(entry) => {
+                iam::read_table(iam::Table::AwsManagedPolicies);
+                notes.add(
+                    on,
+                    format!(
+                        "{arn} is read as {} (edited {}) of the table of managed policies fetched {}",
+                        entry.version,
+                        entry.edited,
+                        iam::managed_fetched()
+                    ),
+                );
+                (entry.statements(), true)
+            }
+            ManagedDoc::Unknown(reason) => {
+                notes.add(
+                    on,
+                    format!(
+                        "the content of {arn} is not in the state or in the table of managed \
+                         policies{reason}; read as any(\"*\")"
+                    ),
+                );
+                (vec![iam::allow_everything()], false)
+            }
+        }
+    }
 }
 
 /// The `Allow`s of a role's trust policy whose action covers an assume.

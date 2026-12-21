@@ -34,6 +34,16 @@ enum Kind {
     FolderPolicy,
     /// The organization the grant is on.
     OrganizationPolicy,
+    /// Each set a custom role of the projects or the organization the grant covers is granted
+    /// to, the role not deleted: adding a permission to the role adds it to every member
+    /// (docs/managed-templates.md, Decisions 8 and 12).
+    RoleMembers,
+    /// The same, of a deleted custom role, which undeleting restores.
+    DeletedRoleMembers,
+    /// The Google APIs Service Agent of each project the grant covers (Decision 12).
+    ApisAgent,
+    /// The legacy Cloud Build service account of each project the grant covers (Decision 12).
+    BuildAgent,
 }
 
 impl Kind {
@@ -47,142 +57,284 @@ impl Kind {
     }
 }
 
-/// `(permission, deed, kind, indirect)`: the GCP rows of the action table. An indirect row is
-/// an action the seven do not name, written as the deed with its effect, with a note (Decision
+/// `(permission, deed, kind, indirect, source)`: the GCP rows of the action table. An indirect row
+/// is an action the seven do not name, written as the deed with its effect, with a note (Decision
 /// D-indirect). A `setIamPolicy` on a project, folder or organization is `grant` of that
 /// `Account` (docs/grant-scope.md, O1, O2). `iam.serviceAccounts.getOpenIdToken` gives nothing
-/// (Decision 10): an ID token is "not directly accepted by most Google APIs".
-const ROWS: [(&str, Deed, Kind, bool); 27] = [
+/// (Decision 10): an ID token is "not directly accepted by most Google APIs". Each row says
+/// whether a page states it or it is a reading (docs/managed-templates.md, Decision 10, the GCP
+/// rows table); every permission is in the generated role data.
+const ROWS: [(&str, Deed, Kind, bool, Source); 33] = [
     (
         "iam.serviceAccounts.actAs",
         Deed::Pass,
         Kind::Account,
         false,
+        Source::Page,
     ),
     (
         "iam.serviceAccounts.getAccessToken",
         Deed::Assume,
         Kind::Account,
         false,
+        Source::Page,
     ),
     (
         "iam.serviceAccounts.implicitDelegation",
         Deed::Assume,
         Kind::Account,
         false,
+        Source::Page,
     ),
     (
         "iam.serviceAccounts.signBlob",
         Deed::Assume,
         Kind::Account,
         false,
+        Source::Page,
     ),
     (
         "iam.serviceAccounts.signJwt",
         Deed::Assume,
         Kind::Account,
         false,
+        Source::Page,
     ),
     (
         "iam.serviceAccountKeys.create",
         Deed::Assume,
         Kind::Account,
         false,
+        Source::Page,
     ),
     (
         "iam.serviceAccounts.setIamPolicy",
         Deed::Assume,
         Kind::Account,
         true,
+        Source::Inference,
     ),
     (
         "resourcemanager.projects.setIamPolicy",
         Deed::Grant,
         Kind::Policy,
         false,
+        Source::Page,
     ),
     (
         "resourcemanager.folders.setIamPolicy",
         Deed::Grant,
         Kind::FolderPolicy,
         false,
+        Source::Page,
     ),
     (
         "resourcemanager.organizations.setIamPolicy",
         Deed::Grant,
         Kind::OrganizationPolicy,
         false,
+        Source::Page,
     ),
-    ("pubsub.topics.publish", Deed::Write, Kind::Topic, false),
+    (
+        "pubsub.topics.publish",
+        Deed::Write,
+        Kind::Topic,
+        false,
+        Source::Page,
+    ),
     (
         "pubsub.subscriptions.consume",
         Deed::Read,
         Kind::Topic,
         false,
+        Source::Page,
     ),
-    ("pubsub.topics.delete", Deed::Delete, Kind::Topic, false),
-    ("run.services.update", Deed::Write, Kind::Run, false),
-    ("run.services.delete", Deed::Delete, Kind::Run, false),
+    (
+        "pubsub.topics.delete",
+        Deed::Delete,
+        Kind::Topic,
+        false,
+        Source::Page,
+    ),
+    (
+        "run.services.update",
+        Deed::Write,
+        Kind::Run,
+        false,
+        Source::Page,
+    ),
+    (
+        "run.services.delete",
+        Deed::Delete,
+        Kind::Run,
+        false,
+        Source::Page,
+    ),
     (
         "cloudfunctions.functions.update",
         Deed::Write,
         Kind::Function,
         false,
+        Source::Page,
     ),
     (
         "cloudfunctions.functions.sourceCodeSet",
         Deed::Write,
         Kind::Function,
         false,
+        Source::Inference,
     ),
     (
         "cloudfunctions.functions.delete",
         Deed::Delete,
         Kind::Function,
         false,
+        Source::Page,
     ),
     (
         "compute.instances.setMetadata",
         Deed::Write,
         Kind::Instance,
         false,
+        Source::Page,
     ),
     (
         "compute.instances.setServiceAccount",
         Deed::Write,
         Kind::Instance,
         false,
+        Source::Inference,
     ),
     (
         "compute.projects.setCommonInstanceMetadata",
         Deed::Write,
         Kind::ProjectInstances,
         false,
+        Source::Page,
     ),
     (
         "compute.instances.delete",
         Deed::Delete,
         Kind::Instance,
         false,
+        Source::Inference,
     ),
-    ("cloudsql.instances.export", Deed::Read, Kind::Sql, false),
-    ("cloudsql.instances.import", Deed::Write, Kind::Sql, false),
-    ("cloudsql.users.create", Deed::Read, Kind::Sql, false),
-    ("cloudsql.users.update", Deed::Write, Kind::Sql, false),
-    ("cloudsql.instances.delete", Deed::Delete, Kind::Sql, false),
+    (
+        "cloudsql.instances.export",
+        Deed::Read,
+        Kind::Sql,
+        false,
+        Source::Page,
+    ),
+    (
+        "cloudsql.instances.import",
+        Deed::Write,
+        Kind::Sql,
+        false,
+        Source::Page,
+    ),
+    (
+        "cloudsql.users.create",
+        Deed::Read,
+        Kind::Sql,
+        false,
+        Source::Inference,
+    ),
+    (
+        "cloudsql.users.update",
+        Deed::Write,
+        Kind::Sql,
+        false,
+        Source::Inference,
+    ),
+    (
+        "cloudsql.instances.delete",
+        Deed::Delete,
+        Kind::Sql,
+        false,
+        Source::Inference,
+    ),
+    (
+        "iam.roles.update",
+        Deed::Grant,
+        Kind::RoleMembers,
+        false,
+        Source::Page,
+    ),
+    (
+        "iam.roles.undelete",
+        Deed::Grant,
+        Kind::DeletedRoleMembers,
+        false,
+        Source::Inference,
+    ),
+    (
+        "cloudbuild.builds.create",
+        Deed::Assume,
+        Kind::BuildAgent,
+        false,
+        Source::Page,
+    ),
+    (
+        "deploymentmanager.deployments.create",
+        Deed::Assume,
+        Kind::ApisAgent,
+        false,
+        Source::Page,
+    ),
+    (
+        "deploymentmanager.deployments.update",
+        Deed::Assume,
+        Kind::ApisAgent,
+        false,
+        Source::Page,
+    ),
+    (
+        "cloudsql.instances.login",
+        Deed::Read,
+        Kind::Sql,
+        false,
+        Source::Inference,
+    ),
 ];
+
+/// Whether a page states a GCP row, as for the AWS rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Page,
+    Inference,
+}
+
+/// The permission of an IAM database login (Decision 13).
+const LOGIN: &str = "cloudsql.instances.login";
 
 /// The permission that lets a member create a service account in a project (docs/grant-scope.md,
 /// Created principals).
 const CREATE: &str = "iam.serviceAccounts.create";
 
 /// A new database password reads and writes the instance: `cloudsql.users.create` and `.update`
-/// each give both.
+/// each give both; an IAM database login reads and writes what its user may, as `rds-db:connect`
+/// does (docs/managed-templates.md, Decision 13).
 fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
-    ROWS.iter().copied().chain([
+    ROWS.iter().map(|(p, d, k, i, _)| (*p, *d, *k, *i)).chain([
         ("cloudsql.users.create", Deed::Write, Kind::Sql, false),
         ("cloudsql.users.update", Deed::Read, Kind::Sql, false),
+        ("cloudsql.instances.login", Deed::Write, Kind::Sql, false),
     ])
+}
+
+/// The permission an ID token needs, which the table knows gives nothing.
+const OPEN_ID_TOKEN: &str = "iam.serviceAccounts.getOpenIdToken";
+
+/// The permissions the import reads of a role: those of the rows, the create, the one known to
+/// give nothing, and the deny admin's (`deny.rs`). The projection of the role data holds these.
+pub(super) fn read_permissions() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = rows().map(|(p, _, _, _)| p).collect();
+    out.extend([CREATE, OPEN_ID_TOKEN]);
+    out.extend(deny::DENY_ADMIN_PERMISSIONS);
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// The grant resource types the sets are read from.
@@ -362,12 +514,63 @@ pub(super) struct Reading<'p, 'a> {
     outside: &'p mut Outside,
     accounts: Vec<&'a Resource>,
     by_email: HashMap<&'a str, &'a Resource>,
-    custom: HashMap<&'a str, &'a Resource>,
     /// The declarations a row may name, with their kind and project.
     declared: Vec<(&'a Address, Kind, Option<&'a str>)>,
     /// The projects in which each member may create a service account (Decision 8).
     creates: BTreeMap<Identity, BTreeSet<String>>,
+    /// Each custom role a grant names, by id, and the sets it is granted to
+    /// (docs/managed-templates.md, Decisions 8 and 12).
+    role_members: Vec<(String, Identity)>,
+    /// The accounts Google creates and grants by itself that a row acts as (Decision 12).
+    agents: Vec<Agent>,
 }
+
+/// The Google APIs Service Agent or the legacy Cloud Build service account of a project
+/// (docs/managed-templates.md, Decision 12).
+#[derive(Clone)]
+struct Agent {
+    kind: Kind,
+    project: String,
+    /// Its email, when the state gives the project's number.
+    email: Option<String>,
+    identity: Identity,
+}
+
+impl Agent {
+    /// The role Google grants it on its project by default, as the pages say.
+    fn default_role(&self) -> &'static str {
+        if self.kind == Kind::ApisAgent {
+            "roles/editor"
+        } else {
+            "roles/cloudbuild.builds.builder"
+        }
+    }
+
+    /// The member a grant names it by: its email, or its label when the email is not known.
+    fn member(&self) -> String {
+        match (&self.email, &self.identity) {
+            (Some(e), _) => format!("serviceAccount:{e}"),
+            (None, Identity::Credential(label)) => label.clone(),
+            _ => unreachable!("an agent is an identity"),
+        }
+    }
+}
+
+/// The two kinds of agent, the permissions whose rows act as each, and how each is named.
+const AGENT_KINDS: [(Kind, &str, &str, &str); 2] = [
+    (
+        Kind::ApisAgent,
+        "the Google APIs Service Agent",
+        "Cloudservices",
+        "cloudservices.gserviceaccount.com",
+    ),
+    (
+        Kind::BuildAgent,
+        "the legacy Cloud Build service account",
+        "Cloudbuild",
+        "cloudbuild.gserviceaccount.com",
+    ),
+];
 
 impl<'p, 'a> Reading<'p, 'a> {
     pub(super) fn new(p: &'p Pass<'a>, notes: &'p mut Notes, outside: &'p mut Outside) -> Self {
@@ -401,13 +604,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .filter_map(|r| Some((r.attrs.text("email")?, *r)))
                 .collect(),
             accounts,
-            custom: ids
-                .of_type("google_project_iam_custom_role")
-                .iter()
-                .filter_map(|r| Some((r.id()?, *r)))
-                .collect(),
             declared,
             creates: BTreeMap::new(),
+            role_members: Vec::new(),
+            agents: Vec::new(),
         }
     }
 
@@ -561,7 +761,25 @@ impl<'p, 'a> Reading<'p, 'a> {
             .into_iter()
             .flat_map(|r| self.grants_of(r))
             .collect();
+        let mut grants = grants;
         self.fallback_parents(&grants);
+        // The accounts Google creates and grants by itself that the rows act as, with the role
+        // each holds by default (Decision 12).
+        self.find_agents(&grants);
+        grants.extend(self.agent_grants());
+        // The members of each custom role (Decisions 8 and 12).
+        for g in &grants {
+            if g.role.starts_with("projects/") || g.role.starts_with("organizations/") {
+                if let Some(holder) = self.holder(&g.member, g.owner) {
+                    if !self
+                        .role_members
+                        .contains(&(g.role.clone(), holder.clone()))
+                    {
+                        self.role_members.push((g.role.clone(), holder));
+                    }
+                }
+            }
+        }
         // Who may create a service account where (Decision 8): a grant of a role that holds the
         // create on a project, or a folder or organization above it.
         for g in &grants {
@@ -598,7 +816,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                 _ => continue,
             };
             if none {
-                silent.entry(key).or_default().insert(g.role.clone());
+                silent
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(g.role.clone());
+            }
+            if gcp_roles::LEGACY_BASIC.contains(&g.role.as_str()) {
+                self.notes.add(
+                    &key,
+                    format!(
+                        "{} is a legacy basic role: its members also get what Cloud Storage \
+                         convenience values and BigQuery special group membership give, which the \
+                         import does not model",
+                        g.role
+                    ),
+                );
             }
             gave.push((holder, g.member.clone(), items));
         }
@@ -736,6 +968,273 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.read_deny_policies(&grants, &mut drafts);
         self.place();
         drafts
+    }
+
+    /// The agents of the projects (Decision 12): one of a kind for each project where a member
+    /// holds a permission whose row acts as it, or a grant of the state names its email, and so on
+    /// through the agents' own default roles until none is added.
+    fn find_agents(&mut self, grants: &[Grant<'a>]) {
+        let mut wanted: BTreeSet<(usize, String)> = BTreeSet::new();
+        for p in state_projects(self.ids) {
+            for (k, kind) in AGENT_KINDS.iter().enumerate() {
+                if let Some(email) = self.agent_email(kind.0, p) {
+                    let m = format!("serviceAccount:{email}");
+                    if grants.iter().any(|g| g.member == m) {
+                        wanted.insert((k, p.to_string()));
+                    }
+                }
+            }
+        }
+        loop {
+            let agents: Vec<(usize, String)> = wanted.iter().cloned().collect();
+            let emails: Vec<String> = agents
+                .iter()
+                .filter_map(|(k, p)| self.agent_email(AGENT_KINDS[*k].0, p))
+                .map(|e| format!("serviceAccount:{e}"))
+                .collect();
+            let mut held: Vec<(String, Scope<'a>)> = grants
+                .iter()
+                .filter(|g| {
+                    emails.contains(&g.member)
+                        || !matches!(member(&g.member), Member::Managed | Member::Unread)
+                })
+                .map(|g| (g.role.clone(), g.scope.clone()))
+                .collect();
+            for (k, p) in &agents {
+                let agent = self.make_agent(*k, p);
+                if !self.default_removed(&agent) {
+                    held.push((
+                        agent.default_role().to_string(),
+                        Scope::Projects(vec![p.clone()]),
+                    ));
+                }
+            }
+            let before = wanted.len();
+            for (role, scope) in held {
+                let perms = match role_content(self.ids, &role) {
+                    RoleContent::Held(h) => h,
+                    RoleContent::Inactive(_) => Vec::new(),
+                    RoleContent::Unknown(_) => read_permissions(),
+                };
+                for (permission, _, kind, _) in rows() {
+                    let Some(k) = AGENT_KINDS.iter().position(|a| a.0 == kind) else {
+                        continue;
+                    };
+                    if perms.contains(&permission) {
+                        for p in self.projects_under(&scope) {
+                            wanted.insert((k, p));
+                        }
+                    }
+                }
+            }
+            if wanted.len() == before {
+                break;
+            }
+        }
+        for (k, p) in wanted {
+            let agent = self.make_agent(k, &p);
+            let Identity::Credential(label) = &agent.identity else {
+                continue;
+            };
+            let (_, _, word, _) = AGENT_KINDS[k];
+            let mut d = Draft::new(
+                agent.identity.clone(),
+                format!("Identity{word}{}", camel(&p)),
+                label.clone(),
+                None,
+            );
+            d.account = Some(self.project(&p));
+            self.outside.drafts.push(d);
+            if agent.email.is_none() {
+                let default = if self.default_removed(&agent) {
+                    format!(
+                        "an authoritative binding of {} on the project leaves it out",
+                        agent.default_role()
+                    )
+                } else {
+                    format!(
+                        "it is read with {}, which Google grants it by default",
+                        agent.default_role()
+                    )
+                };
+                self.notes.add(
+                    label,
+                    format!(
+                        "its email needs the number of {p}, which no google_project of the state \
+                         gives, so no grant of the state is read as naming it; {default}"
+                    ),
+                );
+            }
+            self.agents.push(agent);
+        }
+    }
+
+    fn make_agent(&self, k: usize, project: &str) -> Agent {
+        let (kind, what, _, _) = AGENT_KINDS[k];
+        Agent {
+            kind,
+            project: project.to_string(),
+            email: self.agent_email(kind, project),
+            identity: Identity::Credential(format!("{what} of {project}")),
+        }
+    }
+
+    /// The email of an agent of the project: its number at the agent's domain.
+    fn agent_email(&self, kind: Kind, project: &str) -> Option<String> {
+        let (_, _, _, domain) = AGENT_KINDS.iter().find(|a| a.0 == kind)?;
+        let number = self
+            .ids
+            .of_type("google_project")
+            .iter()
+            .find(|r| r.attrs.text("project_id") == Some(project))?
+            .attrs
+            .text("number")
+            .filter(|n| !n.is_empty())?;
+        Some(format!("{number}@{domain}"))
+    }
+
+    /// Whether the state shows that the agent's default role was taken away: an authoritative
+    /// binding of that role on its project (`google_project_iam_binding`, or a binding of
+    /// `google_project_iam_policy`) with no condition that does not name it. Without its email,
+    /// a binding that names any account of the agent's domain may name it.
+    fn default_removed(&self, agent: &Agent) -> bool {
+        let role = agent.default_role();
+        let (_, _, _, domain) = AGENT_KINDS
+            .iter()
+            .find(|a| a.0 == agent.kind)
+            .expect("an agent kind");
+        let names = |members: &[String]| match &agent.email {
+            Some(e) => members.contains(&format!("serviceAccount:{e}")),
+            None => members.iter().any(|m| m.ends_with(&format!("@{domain}"))),
+        };
+        let on = |r: &Resource| {
+            r.attrs
+                .text("project")
+                .is_some_and(|p| projects_named(self.ids, p).0.contains(&agent.project))
+        };
+        for r in self.ids.of_type("google_project_iam_binding") {
+            let conditioned = first(&r.attrs, "condition").is_some_and(|c| !c.is_empty());
+            let members: Vec<String> = r
+                .attrs
+                .texts("members")
+                .into_iter()
+                .map(String::from)
+                .collect();
+            if on(r) && !conditioned && r.attrs.text("role") == Some(role) && !names(&members) {
+                return true;
+            }
+        }
+        for r in self.ids.of_type("google_project_iam_policy") {
+            if !on(r) {
+                continue;
+            }
+            for (brole, members, condition) in policy_bindings(r.attrs.text("policy_data")) {
+                if brole == role && condition.is_none() && !names(&members) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// The grant of each agent's default role on its project, unless the state shows it was taken
+    /// away (Decision 12).
+    fn agent_grants(&self) -> Vec<Grant<'a>> {
+        let mut out = Vec::new();
+        for agent in &self.agents {
+            if self.default_removed(agent) {
+                continue;
+            }
+            let Identity::Credential(label) = &agent.identity else {
+                continue;
+            };
+            // The grant has no resource of its own: notes on it name the agent.
+            let owner: &'a Address = Box::leak(Box::new(Address::new(label.clone())));
+            out.push(Grant {
+                scope: Scope::Projects(vec![agent.project.clone()]),
+                role: agent.default_role().to_string(),
+                member: agent.member(),
+                condition: None,
+                owner,
+            });
+        }
+        out
+    }
+
+    /// The members of the custom roles of the projects or the organization a scope covers, the
+    /// roles deleted or not (Decisions 8 and 12).
+    fn role_members_under(&mut self, scope: &Scope<'a>, deleted: bool) -> Vec<Identity> {
+        let projects = self.projects_under(scope);
+        let org = match scope {
+            Scope::Organization(id) => Some(id.clone()),
+            _ => None,
+        };
+        let roles = custom_roles(self.ids);
+        let mut out: Vec<Identity> = Vec::new();
+        for (role, holder) in &self.role_members {
+            let parts: Vec<&str> = role.split('/').collect();
+            let under = match parts.as_slice() {
+                ["projects", p, "roles", _] => projects.iter().any(|x| x == p),
+                ["organizations", o, "roles", _] => org.as_deref() == Some(*o),
+                _ => false,
+            };
+            let is_deleted = roles.iter().any(|r| {
+                (r.id() == Some(role.as_str()) || r.attrs.text("name") == Some(role.as_str()))
+                    && r.attrs.flag("deleted") == Some(true)
+            });
+            if under && is_deleted == deleted && !out.contains(holder) {
+                out.push(holder.clone());
+            }
+        }
+        out
+    }
+
+    /// Whether an IAM database login to the instance at `instance` gives `member` anything: the
+    /// state lists no IAM user of the instance, or one is the member or a group, whose members the
+    /// state does not give (Decision 13). A member that is not one person or one service account
+    /// (a group, a domain, a principal set) may hold a listed user, so it is admitted too.
+    fn iam_users_admit(&self, instance: &Address, member: &str) -> bool {
+        let Some(email) = member
+            .strip_prefix("user:")
+            .or_else(|| member.strip_prefix("serviceAccount:"))
+        else {
+            return true;
+        };
+        let Some(r) = self.ids.resources().iter().find(|r| &r.address == instance) else {
+            return true;
+        };
+        let name = r.attrs.text("name");
+        let project = project_of_resource(r);
+        let users: Vec<&Resource> = self
+            .ids
+            .of_type("google_sql_user")
+            .iter()
+            .copied()
+            .filter(|u| u.attrs.text("instance").is_some() && u.attrs.text("instance") == name)
+            .filter(|u| u.attrs.text("project").is_none() || u.attrs.text("project") == project)
+            .filter(|u| {
+                matches!(
+                    u.attrs.text("type"),
+                    Some("CLOUD_IAM_USER" | "CLOUD_IAM_SERVICE_ACCOUNT" | "CLOUD_IAM_GROUP")
+                )
+            })
+            .collect();
+        if users.is_empty()
+            || users
+                .iter()
+                .any(|u| u.attrs.text("type") == Some("CLOUD_IAM_GROUP"))
+        {
+            return true;
+        }
+        // A service account's database user is its email without `.gserviceaccount.com`
+        // (PostgreSQL) or the part before `@` (MySQL).
+        users.iter().any(|u| {
+            u.attrs.text("name").is_some_and(|n| {
+                n == email
+                    || Some(n) == email.strip_suffix(".gserviceaccount.com")
+                    || (member.starts_with("serviceAccount:") && email.split('@').next() == Some(n))
+            })
+        })
     }
 
     /// The text a note names a set by: its address or its label.
@@ -954,6 +1453,9 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// The set a member stands for: a service account of the state, or an identity. None for
     /// the platform's own accounts and for a member that is not read.
     fn holder(&mut self, m: &str, owner: &Address) -> Option<Identity> {
+        if let Some(agent) = self.agents.iter().find(|a| a.member() == m) {
+            return Some(agent.identity.clone());
+        }
         match member(m) {
             Member::Anyone | Member::Outside => Some(Identity::Credential(m.to_string())),
             Member::ServiceAccount(who) => Some(match self.by_email.get(who) {
@@ -968,38 +1470,46 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    /// The permissions of the table a role holds. A custom role not in the state holds them all,
-    /// with a note.
+    /// The permissions of the table a role holds ([`role_content`]), with the notes of a role the
+    /// import cannot read and of an inactive one; the second value is `false` for an inactive
+    /// role, which gives nothing whatever it holds.
+    fn permissions_of(&mut self, role: &str, owner: &Address) -> (Vec<&'static str>, bool) {
+        match role_content(self.ids, role) {
+            RoleContent::Held(held) => (held, true),
+            RoleContent::Inactive(why) => {
+                self.notes.add(
+                    owner,
+                    format!("{role} is {why}: its bindings have no effect; read as giving nothing"),
+                );
+                (Vec::new(), false)
+            }
+            RoleContent::Unknown(note) => {
+                self.notes.add(owner, note);
+                (read_permissions(), true)
+            }
+        }
+    }
+
     fn permissions(&mut self, role: &str, owner: &Address) -> Vec<&'static str> {
-        let all = rows().map(|(p, _, _, _)| p).chain([CREATE]);
-        if role.starts_with("roles/") {
-            return all
-                .filter(|p| gcp_roles::holders(p).contains(&role))
-                .collect();
-        }
-        if let Some(custom) = self.custom.get(role) {
-            let held = custom.attrs.texts("permissions");
-            return all.filter(|p| held.contains(p)).collect();
-        }
-        self.notes.add(
-            owner,
-            format!(
-                "the content of {role} is not in the state; read as holding every permission of \
-                 the action table"
-            ),
-        );
-        all.collect()
+        self.permissions_of(role, owner).0
     }
 
     /// What one grant lets its member do, and whether its role holds no permission of the table.
     fn items(&mut self, g: &Grant<'a>, holder: &Identity) -> (Vec<Gave<'a>>, bool) {
-        let held = self.permissions(&g.role, g.owner);
+        let (held, active) = self.permissions_of(&g.role, g.owner);
         let mut items = Vec::new();
         for (permission, deed, kind, indirect) in rows() {
             if !held.contains(&permission) {
                 continue;
             }
             for target in self.under(&g.scope, kind, permission) {
+                if permission == LOGIN {
+                    if let Identity::Resource(a) = &target {
+                        if !self.iam_users_admit(a, &g.member) {
+                            continue;
+                        }
+                    }
+                }
                 if indirect {
                     self.notes.add(
                         g.owner,
@@ -1049,7 +1559,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
-        (items, held.is_empty())
+        (items, active && held.is_empty())
     }
 
     /// The declarations or accounts of `kind` under `scope`.
@@ -1088,6 +1598,18 @@ impl<'p, 'a> Reading<'p, 'a> {
                     Scope::Organization(id) => vec![self.organization(id)],
                     _ => Vec::new(),
                 };
+            }
+            Kind::RoleMembers | Kind::DeletedRoleMembers => {
+                return self.role_members_under(scope, kind == Kind::DeletedRoleMembers);
+            }
+            Kind::ApisAgent | Kind::BuildAgent => {
+                let projects = self.projects_under(scope);
+                return self
+                    .agents
+                    .iter()
+                    .filter(|a| a.kind == kind && projects.contains(&a.project))
+                    .map(|a| a.identity.clone())
+                    .collect();
             }
             _ => {}
         }
@@ -1312,6 +1834,83 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.place_members();
         out
     }
+}
+
+/// What a role holds, as the import reads it (docs/managed-templates.md, Decisions 6 to 9).
+pub(super) enum RoleContent {
+    /// The permissions the import reads that it holds ([`read_permissions`]).
+    Held(Vec<&'static str>),
+    /// A custom role whose bindings have no effect: why (`disabled`, `deleted`).
+    Inactive(&'static str),
+    /// A role the import cannot read, which holds every permission: the note that says so.
+    Unknown(String),
+}
+
+/// The custom roles of the state, of a project or an organization, by `id` (Decision 8).
+fn custom_roles<'a>(ids: &Ids<'a>) -> Vec<&'a Resource> {
+    ids.of_types(&[
+        "google_project_iam_custom_role",
+        "google_organization_iam_custom_role",
+    ])
+}
+
+/// What `role` holds: a custom role of the state by its stage and `deleted`, then the role a
+/// `data "google_iam_role"` names by its `included_permissions`, then a predefined role by the
+/// generated data. A `roles/` name the data does not list, and a custom role the state does not
+/// give, are unknown: they hold every permission (Decision 7).
+pub(super) fn role_content(ids: &Ids<'_>, role: &str) -> RoleContent {
+    let read = |held: Vec<&str>| -> Vec<&'static str> {
+        read_permissions()
+            .into_iter()
+            .filter(|p| held.contains(p))
+            .collect()
+    };
+    if let Some(c) = custom_roles(ids)
+        .into_iter()
+        .find(|r| r.id() == Some(role) || r.attrs.text("name") == Some(role))
+    {
+        if c.attrs.flag("deleted") == Some(true) {
+            return RoleContent::Inactive("deleted");
+        }
+        if c.attrs.text("stage") == Some("DISABLED") {
+            return RoleContent::Inactive("disabled");
+        }
+        return RoleContent::Held(read(c.attrs.texts("permissions")));
+    }
+    if let Some(d) = ids
+        .of_type("google_iam_role")
+        .iter()
+        .find(|r| r.is_data() && r.attrs.text("name") == Some(role))
+    {
+        if d.attrs.text("stage") == Some("DISABLED") {
+            return RoleContent::Inactive("disabled");
+        }
+        return RoleContent::Held(read(d.attrs.texts("included_permissions")));
+    }
+    if role.starts_with("roles/") {
+        // A predefined role's reading, or its absence, depends on the data's date.
+        super::iam::read_table(super::iam::Table::GcpPredefinedRoles);
+    }
+    if let Some(r) = gcp_roles::role(role) {
+        return RoleContent::Held(
+            read_permissions()
+                .into_iter()
+                .filter(|p| r.holds(p))
+                .collect(),
+        );
+    }
+    RoleContent::Unknown(if role.starts_with("roles/") {
+        format!(
+            "{role} is not in the data of predefined roles (fetched {}); read as holding every \
+             permission of the action table",
+            gcp_roles::fetched()
+        )
+    } else {
+        format!(
+            "the content of {role} is not in the state; read as holding every permission of the \
+             action table"
+        )
+    })
 }
 
 /// The project of a resource: its `project`, or, for a service account, the project its email

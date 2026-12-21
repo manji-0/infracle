@@ -823,14 +823,32 @@ fn a_managed_policy_of_the_table_is_read_whole_and_one_outside_it_is_any() {
         set_of(&out, "IamRoleInsights").allow,
         set_text(&["read(SqsQueueJobs)", "delete(SqsQueueJobs)"])
     );
+    // P48 (docs/managed-templates.md, Decision 2): CloudWatchLambdaInsightsExecutionRolePolicy
+    // is in the generated table; it allows only logs:*, which gives nothing.
     let base = import_of(&state_at(AWS));
+    assert_eq!(set_of(&base, "IamRoleInsights").allow, BTreeSet::new());
+    assert!(
+        has_note(
+            &base,
+            "CloudWatchLambdaInsightsExecutionRolePolicy is read as v1"
+        ),
+        "{base}"
+    );
+    // A managed policy the guide does not list is still any (Decision 5).
+    let mut state = state_at(AWS);
+    values(&mut state, "aws_iam_role_policy_attachment.insights")["policy_arn"] =
+        json!("arn:aws:iam::aws:policy/NotAManagedPolicyOfTheGuide");
+    let out = import_of(&state);
     assert_eq!(
-        set_of(&base, "IamRoleInsights").allow,
+        set_of(&out, "IamRoleInsights").allow,
         with_creates(&["any(\"*\")"])
     );
     assert!(
-        has_note(&base, "CloudWatchLambdaInsightsExecutionRolePolicy"),
-        "{base}"
+        has_note(
+            &out,
+            "NotAManagedPolicyOfTheGuide is not in the state or in the table"
+        ),
+        "{out}"
     );
     // AdministratorAccess is known now: S3b no longer notes its content as unknown.
     assert!(
@@ -1806,9 +1824,16 @@ fn a_deny_rule_denies_a_deed_only_when_it_denies_every_permission_that_gives_it(
         )],
     );
     let out = import_of(&state);
+    // P48 (docs/managed-templates.md, Decision 14): cloudsql.instances.login also gives write,
+    // and no deny policy can name it, so no rule denies write on a Cloud SQL instance.
     assert!(
-        statements(&guardrails(&out)["DenyGuard"]["deny"])
-            .contains("write(SqlDatabaseInstanceOrders)"),
+        !guardrails(&out)
+            .values()
+            .any(|g| statements(&g["deny"]).contains("write(SqlDatabaseInstanceOrders)")),
+        "{out}"
+    );
+    assert!(
+        has_note(&out, "cloudsql.instances.login also give it"),
         "{out}"
     );
 }
@@ -2866,6 +2891,36 @@ fn an_rds_db_connect_deny_binds_only_when_it_covers_every_user() {
                     "rds:ModifyDBInstance",
                     "rds:CreateDBSnapshot",
                     "rds:StartExportTask"
+                ]),
+                "*"
+            )
+        ]),
+    );
+    let out = import_of(&state);
+    // P48 (docs/managed-templates.md, Decision 14): the restore, snapshot-sharing and copy rows
+    // also read an instance, and the document does not deny them.
+    assert_eq!(
+        set_of(&out, "IamRoleBatch").deny,
+        set_text(&["write(DbInstanceOrders)"])
+    );
+    let mut state = state_at(AWS);
+    values(&mut state, "aws_db_instance.orders")["resource_id"] = json!(DBI);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow("rds-db:connect", "*"),
+            deny("rds-db:connect", dbuser(&format!("{DBI}/*"))),
+            deny(
+                json!([
+                    "rds:ModifyDBInstance",
+                    "rds:CreateDBSnapshot",
+                    "rds:StartExportTask",
+                    "rds:RestoreDBInstanceFromDBSnapshot",
+                    "rds:RestoreDBInstanceToPointInTime",
+                    "rds:RestoreDBClusterFromSnapshot",
+                    "rds:ModifyDBSnapshotAttribute",
+                    "rds:CopyDBSnapshot"
                 ]),
                 "*"
             )

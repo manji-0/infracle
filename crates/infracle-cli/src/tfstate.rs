@@ -30,11 +30,15 @@ pub fn read(text: &str) -> Result<State, String> {
 
 /// The data sources the import reads: the organization's structure, which a workload state
 /// often reads rather than manages, and the SCPs attached at a target, which prove a level's
-/// ceiling whole (docs/guardrail-import.md, What the import writes, Decision 2).
+/// ceiling whole (docs/guardrail-import.md, What the import writes, Decision 2); the document of
+/// a managed policy and the permissions of a role, which win over the import's generated tables
+/// (docs/managed-templates.md, Decisions 4 and 8).
 const READ_DATA: &[&str] = &[
     "aws_organizations_organization",
     "aws_organizations_organizational_unit",
     "aws_organizations_policies_for_target",
+    "aws_iam_policy",
+    "google_iam_role",
 ];
 
 fn module(module: &Value, state: &mut State) -> Result<(), String> {

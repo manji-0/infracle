@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Generates the table of AWS managed policies, whole documents, from the AWS Managed Policy
-Reference Guide (docs/managed-templates.md, Decisions M1 to M4). A P48 prototype: the output is
-not read by crates/ yet.
+Reference Guide (docs/managed-templates.md, Decisions 1 to 4 and 15). The import reads the output
+whole (`crates/infracle-core/src/terraform/aws_managed_policies.tsv`), and a unit test recomputes
+its hashes.
 
 Usage:
     gen-aws-managed-policies.py --fetch CACHE_DIR [-o OUT]      # downloads every page, dates it today (UTC)
@@ -36,7 +37,7 @@ import urllib.request
 BASE = "https://docs.aws.amazon.com/aws-managed-policy/latest/reference/"
 DEFAULT_OUT = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
-    "..", "prototype", "permissions", "templates", "data", "aws-managed-policies.tsv",
+    "..", "crates", "infracle-core", "src", "terraform", "aws_managed_policies.tsv",
 )
 NOT_POLICIES = {"about-managed-policy-reference.html", "policy-list.html"}
 

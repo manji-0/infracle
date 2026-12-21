@@ -212,6 +212,13 @@ impl Resource {
     pub fn arn(&self) -> Option<&str> {
         self.attrs.text("arn")
     }
+
+    /// A data source the import reads (`data.aws_iam_policy.basic`), not a managed resource: its
+    /// type may be a managed resource's too.
+    pub fn is_data(&self) -> bool {
+        let segments = split_segments(self.address.as_str());
+        segments.len() >= 3 && segments[segments.len() - 3] == "data"
+    }
 }
 
 /// The managed resources of a state, in the order `terraform show -json` lists them. Data

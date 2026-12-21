@@ -206,6 +206,10 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("google_project_iam_member"),
     folded("google_project_iam_binding"),
     folded("google_project_iam_custom_role"),
+    // A custom role of an organization, and a role whose permissions a data source gives
+    // (docs/managed-templates.md, Decision 8).
+    folded("google_organization_iam_custom_role"),
+    folded("google_iam_role"),
     folded("google_service_account"),
     folded("google_cloud_run_v2_service"),
     folded("google_cloudfunctions2_function"),

@@ -61,6 +61,8 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
 /// declarations it has.
 pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildError> {
     let ids = Ids::new(state);
+    // The tables read by an earlier import on this thread are not this one's.
+    super::iam::take_tables();
     let (hybrid, mut notes) = Hybrid::analyze(&ids);
     let (gcp, gcp_notes) = Gcp::analyze(&ids);
     notes.extend(gcp_notes.first.iter().map(|n| vec![Piece::Text(n.clone())]));
@@ -100,7 +102,9 @@ pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildE
     // The permission sets and the `runsAs` of the components (P45), once everything a statement
     // may name is declared; their notes follow every other.
     iam_sets::run(&mut pass);
-    Ok(pass.finish(state))
+    let mut skeleton = pass.finish(state);
+    skeleton.tables = super::iam::take_tables();
+    Ok(skeleton)
 }
 
 /// The label of the Internet's declaration.
@@ -1129,6 +1133,7 @@ impl<'a> Pass<'a> {
             relays: self.relays,
             entries: self.entries,
             runs_as: self.runs_as,
+            tables: Vec::new(),
         }
     }
 }
