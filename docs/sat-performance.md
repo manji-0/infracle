@@ -1,0 +1,279 @@
+# The permission checks on a SAT solver: where the time goes (P49)
+
+<!-- constrained-by ./audit-permissions-2026-12.md#decisions-taken-2026-12-20 -->
+<!-- constrained-by ./grant-scope.md#fixpoint-and-encoding -->
+<!-- constrained-by ./permissions.md#implemented -->
+
+Status: **design; the Decisions are open.** Nothing under `crates/` changes until the user takes them. The measurements, the prototypes and the checks are in [`prototype/permissions/perf/`](../prototype/permissions/perf/README.md).
+
+## Overview
+
+The audit measured `compromise` at 1.5 s for a chain of 50 sets and over 60 s for 200, and named the cause "one formula per set and `n + 3|C|` queries of it" ([audit](./audit-permissions-2026-12.md#performance)). The user decided that the checks stay on a SAT solver: the speed-up keeps the solver and does not replace it with a fixpoint ([Decisions taken](./audit-permissions-2026-12.md#decisions-taken-2026-12-20), row "P49 performance").
+
+This memo re-measures on today's code (`95a23c2`: P47's revoke layers and scopes, P53's guardrails and `managedFrom`, P48's created sets) and finds:
+
+- **The solver is rarely the cost.** In every shape but one, 75 to 100% of the time is spent building the formula, not solving it. Without a condition that reaches a held set, every subject's formula folds to constants and the solver is never asked anything hard.
+- **The rounds run to their bound** whenever a condition reaches a held set. The unrolling stops at "the first round equal to the one before", and *equal* there means the same literals. A round that depends on a free position variable builds new gates every time, so it never compares equal, and the formula grows to `n + n·(A+1) + L` rounds, while the closure is reached in a tenth of them.
+- **Host work repeats itself.** Each round re-asks the formula for every escalation of every held set. Most of those calls find gates that exist already, so they add nothing, but they are `subjects × rounds × n²` hash lookups: `n⁴` for `compromise`, `n³` for `verify`.
+- **The query count is the smaller term.** Every query that reaches the solver is satisfiable: a goal that cannot be reached folds to the constant false and is answered without a solve. Only the `dense` shape, where every goal depends on a position, spends most of its time solving.
+- **What may change the bytes.** Verdicts and set blocks are answers of the formula: under a solver with randomized heuristics none of them changes on any of 6,292 models. A chain is read from *one model* of the formula, and 11% of the oracle's models print another chain under the same randomization (see [What must stay identical](#what-must-stay-identical)). So any change to a `cannot` formula, its variable numbering or the queries asked before it may change a chain while every answer stays right.
+- **The language server does not run the permission checks.** `infracle.verify` returns no `cannot` verdict, which breaks [lsp.md](./lsp.md#how-to-check-stage-3)'s rule that its verdicts are the CLI's.
+
+The recommendation keeps every byte of every output but the `--smt2` files: the `cannot` formulas keep today's clause stream exactly, with only the host's repeated work removed; the set blocks, whose bytes are answers only, get rounds stopped by a SAT check and goals read from models; the language server runs the checks under its deadline.
+
+## Measurements
+
+<!-- derived-from ../prototype/permissions/perf/README.md -->
+
+**Method.** `bench.py` on an Apple M5 Max (18 cores, 128 GB), release build of `95a23c2`, one process at a time. Each row is one untimed warm-up and then five timed runs (three over 5 s, one over 60 s), reported as the median and the spread `(max − min) / median`. Every timed run printed the same bytes, with one set block per set for `compromise` and one line per `cannot`. Child CPU time equals wall time within 2% on every row over 50 ms, so each run is bound by one core. The spread is at most 8% on every row over 50 ms, and at most 17% below it, where process start-up dominates. The machine was shared: its load average was about 3.6 of 18 cores. A row over 300 s was stopped and is shown as `>300`; larger sizes of that shape and command were skipped (`—`).
+
+The shapes (`gen.py`, with N components, five `cannot` checks): `audit-chain` and `audit-sparse` are the audit's generator, verbatim. `chain` is a chain of assumes. `sparse` is an imported account: named reads and writes, a fifth of them with a network condition, a third of the sets assuming one other. `dense` gives each set three to five trusts and holds patterns and a few grants. `guarded` has four accounts, a `Policy` per ten sets, a `Guardrail` per twenty, `revoke`, an `anyone` set and created sets. The largest tracked real states have 10 to 23 sets ([Checks](#checks)).
+
+`compromise`, median seconds:
+
+| Shape | 10 | 25 | 50 | 100 | 200 | 400 |
+|---|---|---|---|---|---|---|
+| audit-chain | 0.006 | 0.075 | 0.93 | 14.9 | >300 | — |
+| audit-sparse | 0.027 | 0.60 | 8.5 | 75.8 | >300 | — |
+| chain | 0.007 | 0.091 | 1.10 | 16.3 | >300 | — |
+| sparse | 0.003 | 0.047 | 0.039 | 0.51 | 6.5 | 105 |
+| dense | 0.007 | 0.064 | 0.38 | 9.9 | 245 | >300 |
+| guarded | 0.043 | 0.59 | 0.059 | 9.4 | 3.0 | 5.3 |
+
+`verify`, median seconds:
+
+| Shape | 10 | 25 | 50 | 100 | 200 | 400 |
+|---|---|---|---|---|---|---|
+| audit-chain | 0.003 | 0.010 | 0.055 | 0.45 | 5.1 | 56.2 |
+| audit-sparse | 0.006 | 0.028 | 0.004 | 0.006 | 0.008 | 0.015 |
+| chain | 0.005 | 0.028 | 0.21 | 1.78 | 20.3 | 237 |
+| sparse | 0.003 | 0.004 | 0.006 | 0.005 | 0.023 | 0.020 |
+| dense | 0.004 | 0.010 | 0.029 | 0.11 | 0.48 | 2.25 |
+| guarded | 0.018 | 0.081 | 0.007 | 0.83 | 0.011 | 0.022 |
+
+The real states take 6 to 11 ms for either command, most of it process start-up: `samples/terraform-pubsub-secure` (13 sets) 10 ms, `prototype/permissions/p47/core.infra` (17 sets, 20 checks) 11 ms, the composed `p47/out/aws.probe.infra` 7 ms. The audit's figures are reproduced: `audit-chain` at 100 takes 14.9 s (the audit 27.1 s on another machine), `audit-sparse` at 50 takes 8.5 s (8.6 s in the coordinator's re-check). The full table, with the work counts below, is `prototype/permissions/perf/bench-95a23c2.tsv`.
+
+`verify` does not follow the size: it asks five checks, and the time of each is the time of its subject's formula. A subject that reaches little is cheap at any size. Where a subject reaches a long chain (`audit-chain`, `chain`) `verify` grows as `n³`.
+
+## Where the time goes
+
+The instrumented binary (`instrument.patch`) prints, per subject, the goals asked, the solves, the rounds built and their bound, the variables and clauses, and the time spent building and solving. The output is byte-identical to the reference.
+
+| Row | Time | Building | Solving | Solves / goals | Rounds built, largest / bound |
+|---|---|---|---|---|---|
+| audit-chain 100 `compromise` | 14.9 s | 98% | 0% | 10,200 / 40,000 | 100 / 300 |
+| chain 400 `verify` | 237 s | 99% | 0% | 3 / 5 | 400 / 1,200 |
+| audit-sparse 50 `compromise` | 8.5 s | 75% | 23% | 3,630 / 10,000 | 150 / 150 |
+| audit-sparse 100 `compromise` | 75.8 s | 80% | 19% | 7,662 / 40,000 | 300 / 300 |
+| sparse 400 `compromise` | 105 s | 99% | 0% | 9,118 / 640,000 | 1,200 / 1,200 |
+| guarded 100 `compromise` | 9.4 s | ~100% | 1% | 1,698 / 40,000 | 715 / 715 |
+| dense 200 `compromise` | 245 s | 30% | 67% | 158,600 / 160,000 | 600 / 600 |
+
+Three things make up the time.
+
+1. **Host work per round.** Each round asks, for every target and every held set, the escalation between them, and then the grants and revokes. In a model without conditions every answer folds to a constant, so no variable is made and the solver does nothing (`audit-chain` 100 has 101 variables over all 100 subjects). The time is then `rounds × n²` lookups per subject: `n³` per `cannot`, `n⁴` for the set blocks. A profile of `audit-chain` 100 puts it in hashing the per-round cache keys, allocating the list of compute each set runs on, and `gate`'s lookups. Almost every call finds a gate that exists already: it adds nothing to the formula.
+2. **Rounds run to the bound.** The unrolling stops at "the first round equal to the one before" ([grant-scope.md](./grant-scope.md#fixpoint-and-encoding)), and the test compares literals. Once a held set depends on a position variable, its row is a new gate in every round, and every set it reaches follows, so the test never succeeds and the formula is built to `n + n·(A+1) + L` rounds (300 for 100 sets and no account, 715 for `guarded` at 100 with four accounts). The closure is reached much earlier: on `audit-sparse` 50, a SAT check per round ("can any bit still turn on?") finds the fixpoint after 593 rounds in total over the 50 subjects, against 5,893 built.
+3. **Solves.** A goal the attacker cannot reach is the constant false and needs no solve, so every solve is satisfiable, and each answers one goal. In `dense`, where every goal depends on a position, 158,600 solves take two thirds of 245 s. In the other shapes solving is 0 to 23%. The same solves answer most goals for free: on `audit-sparse` 50, reading each solve's model for every other goal of the block and asking the rest together needs 779 solves instead of 3,630, with the same answers.
+
+The audit's cause, "one formula per set and `n + 3|C|` queries", is the third and smallest of these. The first two account for 75 to 100% of the time in every shape but `dense`.
+
+## What must stay identical
+
+<!-- constrained-by ./permissions.md#output -->
+
+The outputs fall in two kinds.
+
+- **Answers of the formula:** each `cannot` verdict, each set block's `holds:`, `read:`, `write:` and `delete:` lines, and the exit code. Any SAT-sound encoding gives the same answers.
+- **Values of one model:** the chain of an unmet `cannot`. [permissions.md](./permissions.md#implemented) says it is "one the solver found", picked by a rule from the model the solver returned. Where several positions or several routes work, the model decides which one the chain names.
+
+`perturb.py` measures how much depends on the model. It reruns every baseline model with batsat's heuristics randomized (random polarity, random initial activity, 5% random decisions; the same formula and the same queries), with three seeds:
+
+| Models | Answers changed | Chains changed: ` from N` only | Chains changed: steps |
+|---|---|---|---|
+| 31 tracked, 237 composed (real states and probes) | 0 | 1 (composed) | 0 |
+| 6,000 oracle (seeds 4242, 7, 99) | 0 | 297 to 314 per seed | 379 to 400 per seed |
+| 24 generated | 0 | 4 | 2 to 3 |
+
+About 700 models (11%) print another chain under each randomization. An example: `Reader writes DbB from Vpc` becomes `Reader writes DbB from elsewhere`. In others the steps change, as in `AppDeploy reads FnA from Office` becoming `Ci grants AcctOrg from Office` followed by `Ci reads FnA`. Both chains are true.
+
+So: the set blocks may move to any SAT-sound encoding with their bytes unchanged. A `cannot` keeps its bytes for certain only if its formula, its variable numbering and the queries asked of it stay the same, clause for clause. Stopping a `cannot`'s rounds early is SAT-sound, and it changes the chains of 309 of the 6,292 baseline models (one composed real state among them).
+
+The `--smt2` files write the formula and every query. They change with any change to the formula, even one that keeps every other byte.
+
+## Options
+
+Every option keeps batsat and decides every answer by SAT. Each was built as a switch in `variants.patch` or `host.patch` (on a copy of the crate under `prototype/permissions/perf/out/`) and run through the baseline and the benchmark.
+
+**(H) Host work removed, the same formula.** `host.patch`: a request's `perm` is reused while its inputs are the same literals; a term of a round whose set is held, granted and lifted by the same literals as in the round before is the term of that round; a disjunction of the same literals is the gate it was. Each skipped call would only have found gates that exist, so the variables, the clauses, their order, the queries and the SMT-LIB text are unchanged. The compute each set runs on is listed once, and maps that are only looked up use FxHash. **Baseline: 0 of 18,876 rows differ, `--smt2` included.**
+
+**(F) Rounds stopped by a SAT check.** After each round, one solve asks whether any bit of the new round can be on where the old one is off, for some choice of the positions. When it cannot, every later round equals this one (each round is a function of the one before), so the unrolling stops. This is the rule [grant-scope.md](./grant-scope.md#fixpoint-and-encoding) states ("stops at the first round equal to the one before"), with *equal* read as equal functions, not equal literals.
+
+**(R) Goals read from models.** A block asks the disjunction of its open goals. Every goal true in the model is reachable. The rest are asked again together, and an unsatisfiable disjunction settles all of them at once. The number of solves is at most the number of reachable goals plus one, and in practice a few per block.
+
+**(S) One formula per model, the start as assumptions.** `h[0][s]` is a fresh input per set (the constant true for an `anyone` set). A block is asked under the assumptions "start `s`, no other start". The rounds are built once for all subjects and stopped by (F) over every choice of start; goals are read by (R). The P44 memo's "incremental solving" becomes incremental across subjects.
+
+**Activation literals for `cannot`.** (S) extends to checks: a component subject is its `runsAs` as assumptions, and `.from(N)` assumes the position literals outside `N` false. It changes chains (above).
+
+**Query reduction by implication.** If a set `t` is in `holds` of `s`, every block line of `t` is within that of `s` (the closure is monotone and idempotent). With (R), a block needs a few solves, so this would save little, and it adds a proof obligation of its own. Not pursued.
+
+**Symmetry (twin classes, as P38).** Sets alike but for their names could share one block, read through a renaming. No real state measured has such twins, and (R) and (S) already make a block cheap. Left out of P49.
+
+**Another SAT solver.** CaDiCaL and Kissat (both MIT) have Rust bindings that build C or C++ sources with the `cc` crate, so a clean build needs a C/C++ compiler, which P44 Decision 1 kept out. `varisat` (MIT/Apache-2.0) and `splr` (MPL-2.0) are pure Rust. Solving is at most 23% of the time in every shape but `dense`, and after (R) in no shape the main cost. A new solver also returns other models, so it changes 11% of the oracle's chains unless chains are defined without the model ([Decision 1](#decision-1-what-a-chain-may-depend-on)). These are read from the crates' licenses as published; the bindings were not built here.
+
+Measured on the prototypes, median seconds (`compromise` uses (H) for its `cannot` lines in every column):
+
+| Shape, sets | Today | (H) | (H) + (F) + (R), per subject | (H) + (S) |
+|---|---|---|---|---|
+| audit-chain 100 | 14.9 | 0.99 | 0.95 | 0.95 |
+| audit-chain 200 | >300 | 10.6 | 9.9 | 10.5 |
+| audit-chain 400 | — | 118 | 111 | >120 |
+| audit-sparse 100 | 75.8 | 32.8 | 1.30 | 2.84 |
+| audit-sparse 200 | >300 | >120 | 16.8 | 33.0 |
+| chain 200 | >300 | 12.4 | 11.1 | 12.1 |
+| chain 400 | — | >120 | 115 | 115 |
+| sparse 400 | 105 | 7.8 | 1.88 | 34.6 |
+| dense 100 | 9.9 | 9.2 | 1.69 | 0.49 |
+| dense 200 | 245 | >120 | 24.2 | 5.2 |
+| dense 400 | >300 | — | >120 | 49.7 |
+| guarded 100 | 9.4 | 1.26 | 0.35 | 0.68 |
+| guarded 400 | 5.3 | 4.07 | 3.90 | 53.5 |
+
+`verify` with (H): `audit-chain` 400 from 56.2 s to 0.60 s, `chain` 400 from 237 s to 2.6 s, `dense` 400 from 2.25 s to 1.50 s, `guarded` 100 from 0.83 s to 0.21 s. The real states stay at 6 to 12 ms under every option.
+
+The prototype columns were timed with a cap of 120 s and, for the last two, while the (H) sweep ran on another core: their spread is up to 47% (`audit-sparse` 100 with (S)) and 63% (`dense` 200 with (F)+(R)), against at most 8% for the reference. They rank the options; they are not the figures of the implementation.
+
+What the table shows:
+
+- (H) alone removes the `n³` host work of a `cannot` (`verify` 20 to 90 times faster on chains) and most of it for the blocks, with every byte unchanged.
+- (F) and (R) remove the rounds past the closure and the solve per goal: 25 to 60 times faster than (H) on the conditional shapes (`audit-sparse`, `sparse`, `guarded`).
+- (S) wins only on `dense`, where every subject reaches most sets and the rounds of one subject are the rounds of all. Elsewhere one formula holds the deepest subject's rounds and every set's inputs for all subjects, and it loses up to 14 times against (F)+(R) (`guarded` 400).
+- Neither breaks the `n⁴` of the chains: 50 subjects that each reach a chain of `n` sets still build `n` rounds each. A chain of 400 sets takes about 110 s for `compromise` under every option.
+
+Equivalence: (H) 0 of 18,876 rows differ (`compromise`, `verify` and `--smt2`). (H) with (F)+(R) on the blocks, and (H) with (S) on the blocks: 0 of 12,584 rows differ (`compromise` and `verify`; these switches are off with `--smt2`). (F) on the `cannot` formulas: 618 of 12,584 rows differ, 309 models, every one a chain.
+
+## The language server
+
+`infracle.verify` in the language server calls `render::verdicts`, which reads `slo`, outage objectives, checks, properties and `resistsCompromise`, and no `cannot`. `lsp_probe.py` on `samples/permissions/escalation.infra`, `samples/permissions/guardrails.infra` and `prototype/permissions/audit/core/c1.infra` gets `{ "met": 0, "unmet": 0, "notDecided": 0 }`, where `infracle verify` prints 4, 6 and 8 `cannot` verdicts. Stage 3 of the language server predates P44, and [lsp.md](./lsp.md#how-to-check-stage-3) requires its verdicts to equal the CLI's. `permissions::analyse` takes no `Stop`. batsat can be stopped: its `Callbacks::stop` is polled during a solve, and a stopped solve answers "unknown".
+
+## Decisions
+
+Each Decision gives its options, what each costs, and a recommendation. Every recommendation follows the user's rule: the option that is semantically right and faithful to what is printed today, never the one that is quick. Decisions 1, 4, 5 and 6 touch earlier decisions, and each says which.
+
+### Decision 1: what a chain may depend on
+
+<!-- constrained-by ./permissions.md#implemented -->
+
+This touches P44's rule "the chain is one the solver found" ([permissions.md, Implemented](./permissions.md#implemented)) and P49's own requirement that every output stay byte-identical.
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) Each `cannot` keeps today's formula clause for clause; only (H) applies to it** | Every chain stays byte-identical, by construction and by the baseline. `verify` on `chain` 400 goes from 237 s to 2.6 s, `audit-chain` 400 from 56 s to 0.60 s | The chain stays tied to batsat 0.6 with its default options: a solver upgrade or a change of the `cannot` encoding moves 11% of the oracle's chains |
+| (b) A chain defined without the model: after the verdict, fix the model by a rule (the earliest round, then the positions in declaration order, each fixed by assumptions) | Chains no longer depend on the solver, so checks may use (F) and (S) too, and the solver may change | Changes the chains of about 700 of the 6,292 baseline models once, and needs a rule and an oracle for it. The P49 requirement does not allow it |
+
+**Recommended: (a).** It is what P49 asks: every printed byte stays. The chain is valid either way, so (b) is not more correct; it is a different output, and it belongs in a stage that wants it (for example one that changes the solver).
+
+### Decision 2: the encoding of the set blocks
+
+| Option | Effect | Cost |
+|---|---|---|
+| (a) Per subject, with (H) only | Byte-identical, `--smt2` too. `audit-sparse` 100 takes 32.8 s, `dense` 200 over 120 s | Leaves the rounds at their bound and one solve per goal |
+| **(b) Per subject, with (H), (F) and (R)** | `audit-sparse` 100 in 1.3 s, `sparse` 400 in 1.9 s, `guarded` 400 in 3.9 s, `dense` 200 in 24 s | A SAT check per round, a few solves per block |
+| (c) One formula per model, with (H), (F), (R) and the start as assumptions (S) | `dense` 200 in 5.2 s and 400 in 50 s; `sparse` 400 in 35 s and `guarded` 400 in 54 s | The `--smt2` files change (Decision 4); one formula holds every subject, so its rounds are the deepest subject's |
+
+**Recommended: (b).** Every option gives the same blocks on all 6,292 baseline models: the set blocks print answers, not a model, so the encoding is free. (b) is fastest or within 2 times of the fastest on five of the six shapes, and it keeps one formula per subject, the unit `--smt2` writes and P44 Decision 3 describes. This touches the user's example in the P49 row ("one formula per model and assumptions"): measured, (c) is the better choice only for `dense`, and up to 14 times slower elsewhere. If the user prefers (c) for its shape, the `dense` rows are its case.
+
+Under (b) and (c) alike, `--smt2` gains the fixpoint queries and the disjunctions of (R) (Decision 4).
+
+### Decision 3: when the rounds stop
+
+<!-- constrained-by ./grant-scope.md#fixpoint-and-encoding -->
+
+This refines [grant-scope.md, Fixpoint and encoding](./grant-scope.md#fixpoint-and-encoding) and P44 Decision 3 ("unroll `K` rounds in one formula"), without changing either.
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) The set blocks stop at the first round equal to the one before as a function, checked by one SAT solve per round; a `cannot` keeps the literal test (Decision 1)** | The blocks' formulas end at the closure (593 rounds for `audit-sparse` 50 instead of 5,893) | One solve per round of a block |
+| (b) The literal test everywhere | Nothing changes | The blocks keep 3n to 7n rounds whenever a condition is reached |
+
+**Recommended: (a).** The bound `K` and its argument stay as they are; the SAT check only finds where the rounds stop changing, which the literal test misses.
+
+### Decision 4: what `--smt2` writes
+
+This changes P44's file layout (`<Set>.smt2` per set block, [permissions.md, Implemented](./permissions.md#implemented)).
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) The formula the CLI solves: under Decision 2 (b), `<Set>.smt2` as today with the fixpoint queries and the disjunctions of (R); under (c), one `blocks.smt2` with `check-sat-assuming`; `cannot-<i>.smt2` unchanged (Decision 1)** | The files remain what z3 can check against the CLI's answers, which is their purpose | The file layout changes; the z3 cross-check of P44 is redone on the new files |
+| (b) Keep today's files: with `--smt2`, the blocks are built the old way | Files byte-identical | The files no longer describe the formula the CLI took its answers from, and the slow path stays for `--smt2` |
+
+**Recommended: (a).** A file that describes a formula the CLI did not solve checks nothing.
+
+### Decision 5: the SAT solver
+
+This keeps P44 Decision 1 ([permissions.md](./permissions.md#decision-1-the-solver-and-how-it-is-linked)).
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) batsat 0.6, pinned, default options** | Chains unchanged (Decision 1 (a)) | none |
+| (b) CaDiCaL or Kissat through `cc`-built bindings | Faster on hard instances; here solving is not the main cost after (R) | A C/C++ compiler for every build, other models, so 11% of the oracle's chains change |
+| (c) Another pure-Rust solver (`varisat`, `splr`) | No build change | Other models, chains change; `splr` is MPL-2.0 |
+
+**Recommended: (a).** Under Decision 1 (a) the chains depend on batsat's exact behaviour, and the measurements give no reason to pay for a change.
+
+### Decision 6: the language server runs the `cannot` checks
+
+This changes the language server's verdicts ([lsp.md, Stage 3](./lsp.md#stage-3-analysis-results)), which today leave out every `cannot`.
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) `infracle.verify` runs every `cannot` and places each verdict on its check, with the CLI's line. `Stop` is checked before each check, before each round and, through batsat's `stop` callback, during each solve; a stopped check is `not decided` (`Stopped`)** | The server's verdicts equal the CLI's again, as lsp.md requires. A check that finishes gives the CLI's bytes; one that does not says so | Adds diagnostics where none were; the deadline must reach into the solver |
+| (b) Leave the server as it is | No change | The server shows a model with only `cannot` checks as having no verdict at all |
+
+**Recommended: (a).**
+
+### Decision 7: the targets
+
+**Recommended: the budgets of [Targets](#targets), checked by `targets.py`, as the acceptance of P49's implementation.** They are set from the prototypes, at about twice their medians, on the shapes and sizes where today's code fails worst.
+
+## Targets
+
+Budgets for one core of the measuring machine (`targets.py`; `--scale` for another machine), about twice the prototype's median under the recommended options:
+
+| Shape, sets | Command | Today | Prototype | Budget |
+|---|---|---|---|---|
+| audit-chain 100 | `compromise` | 14.9 s | 0.95 s | 2 s |
+| audit-chain 200 | `compromise` | >300 s | 9.9 s | 20 s |
+| audit-chain 400 | `verify` | 56.2 s | 0.60 s | 2 s |
+| chain 400 | `verify` | 237 s | 2.6 s | 6 s |
+| audit-sparse 100 | `compromise` | 75.8 s | 1.3 s | 3 s |
+| audit-sparse 200 | `compromise` | >300 s | 16.8 s | 35 s |
+| sparse 400 | `compromise` | 105 s | 1.9 s | 4 s |
+| dense 100 | `compromise` | 9.9 s | 1.7 s | 4 s |
+| dense 200 | `compromise` | 245 s | 24 s | 50 s |
+| guarded 400 | `compromise` | 5.3 s | 3.9 s | 8 s |
+| guarded 400 | `verify` | 0.022 s | 0.021 s | 0.1 s |
+| real states (largest four) | both | ≤ 11 ms | ≤ 12 ms | 50 ms |
+
+Not targeted, because no option measured meets a useful budget: `compromise` on chains of 400 sets (about 110 s under every option) and `dense` at 400 (50 s under (S), over 120 s under (F)+(R)). Both come from building one formula per subject over a long chain, and are left open ([Left out](#left-out)).
+
+## Checks
+
+<!-- derived-from #what-must-stay-identical -->
+
+In [`prototype/permissions/perf/`](../prototype/permissions/perf/README.md), all written before any change to `crates/`:
+
+- **`baseline.tsv`:** the hashes of stdout and stderr and the exit code of `compromise`, `verify` and `compromise --smt2` under the binary of `95a23c2`, for 6,292 models: 31 tracked models with permission output (every `MODEL` directory and every other tracked `.infra` file whose `compromise` prints a set block or a `cannot`), 237 models the P47, P53 and P48 check scripts compose from tracked states and probes, the P47 oracle's 2,000 models for each of seeds 4242, 7 and 99, and 24 generated ones (18,876 rows). The implementation must give 0 differing rows for `compromise` and `verify`, and for `--smt2` on every model whose files Decision 4 does not change (the `cannot-<i>.smt2` files). `baseline.py check B baseline.tsv --smt2 --reference R` prints any difference beside the reference.
+- **The prototypes against it:** the reference binary 0 rows; (H) 0 rows with `--smt2`; (H)+(F)+(R) and (H)+(S) on the blocks 0 rows; (F) on the checks 618 rows (the reason for Decision 1).
+- **`perturb.py`:** what depends on the model, as tabled above. Under the implementation, it must still find 0 changed answers.
+- **`targets.py`:** the budgets of [Targets](#targets); it exits 1 on any median over budget.
+- **`lsp_probe.py`:** under Decision 6 (a), the server's counts must equal the CLI's `cannot` verdicts on the three files above, and a deadline of 0.1 s on `chain` 400 must answer with `notDecided` checks.
+- **The oracles:** P47's `oracle.py` `diffs 0` at seeds 4242 and 7, `checks.py`, `run_p45.sh`, `run_core.sh`, and P53's and P48's `checks.py`, unchanged.
+- **z3:** under Decision 4 (a), z3 gives the CLI's answer to every query of the new `blocks.smt2` files of the samples and of 200 oracle models.
+
+## Left out
+
+- `compromise` on long chains (about 110 s at 400 sets under every option) and `dense` at 400: the remaining `n⁴` is one formula per subject times `n` rounds. Sharing rounds between subjects whose closures nest (a set held by `s` brings its own closure) is the next SAT-side step; it needs a proof that the blocks stay the same, and is not designed here.
+- Chains defined without the model (Decision 1 (b)), activation literals for `cannot`, and another solver: a later stage, together, if wanted.
+- Symmetry between sets alike but for their names.
+- The 128 GB machine is not representative; `targets.py --scale` scales the budgets by a reference row.
+- The perturbation table's 24 generated models are from the first version of `gen.py`; the tracked, composed and oracle rows are from the final corpus.

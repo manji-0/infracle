@@ -17,19 +17,20 @@ import bench  # noqa: E402
 
 # (shape, sets, command): seconds. Shapes as in bench.py; audit-* are the audit's generator.
 BUDGET = {
-    ("audit-chain", 50, "compromise"): 0.5,
     ("audit-chain", 100, "compromise"): 2.0,
-    ("audit-chain", 200, "compromise"): 15.0,
-    ("audit-chain", 400, "verify"): 10.0,
-    ("audit-sparse", 50, "compromise"): 1.0,
-    ("audit-sparse", 100, "compromise"): 5.0,
-    ("audit-sparse", 200, "compromise"): 30.0,
-    ("audit-sparse", 400, "verify"): 10.0,
-    ("sparse", 400, "compromise"): 30.0,
-    ("dense", 200, "compromise"): 30.0,
-    ("guarded", 400, "compromise"): 30.0,
-    ("guarded", 400, "verify"): 10.0,
+    ("audit-chain", 200, "compromise"): 20.0,
+    ("audit-chain", 400, "verify"): 2.0,
+    ("chain", 400, "verify"): 6.0,
+    ("audit-sparse", 100, "compromise"): 3.0,
+    ("audit-sparse", 200, "compromise"): 35.0,
+    ("sparse", 400, "compromise"): 4.0,
+    ("dense", 100, "compromise"): 4.0,
+    ("dense", 200, "compromise"): 50.0,
+    ("guarded", 400, "compromise"): 8.0,
+    ("guarded", 400, "verify"): 0.1,
 }
+# The largest real states, each command: 50 ms.
+REAL_BUDGET = 0.05
 
 
 def main():
@@ -51,7 +52,17 @@ def main():
             ok, got = r["median"] <= budget, f"{r['median']:.3f}s (spread {r['spread']:.0%})"
         failures += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {shape:13} {n:4} {command:10} budget {budget:7.2f}s  got {got}")
-    print(f"targets: {len(BUDGET)}, failures {failures}")
+    for path in bench.REAL:
+        if not os.path.exists(path):
+            continue
+        for command in ("verify", "compromise"):
+            budget = REAL_BUDGET * a.scale
+            r = bench.bench(a.binary, command, path, a.repeats, cap=10, env=env)
+            ok = r["status"] == "ok" and r["median"] <= budget
+            failures += not ok
+            got = f"{r['median']:.3f}s" if r["status"] == "ok" else r["status"]
+            print(f"{'ok  ' if ok else 'FAIL'} {path} {command} budget {budget:.2f}s  got {got}")
+    print(f"targets: {len(BUDGET)} and the real states, failures {failures}")
     return 1 if failures else 0
 
 
