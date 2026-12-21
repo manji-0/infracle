@@ -1995,9 +1995,10 @@ fn federated_base(member: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    /// The tags of docs/managed-templates.md, the GCP rows table and Decision 12's (a tag that
-    /// is not "page" alone, as "page for the permission, inference for the privileges", is an
-    /// inference, Decision 10).
+    /// The tags of docs/managed-templates.md, the GCP rows table and Decision 12's. A tag split
+    /// between page and inference ("page for the permission, inference for the privileges") is an
+    /// inference (Decision 10); a page tag with a premise noted (`setMetadata`, "page (SSH keys)")
+    /// stays page.
     #[test]
     fn every_gcp_row_has_the_tag_of_the_memo() {
         use super::Source::{Inference, Page};

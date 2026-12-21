@@ -107,8 +107,6 @@ ARNs are those of the declarations' resources (`arn`), and a role's or user's ow
 
 ### The action table
 
-<!-- constrained-by ./managed-templates.md#o6-the-rows-checked-against-the-pages -->
-
 Since P48 every row is tagged against a quoted page and checked against the pinned service reference or role data ([managed-templates.md](./managed-templates.md), Decision 10); the tags below are P48's, and the rows P48 adds are marked "(P48)".
 
 The table maps provider actions to deeds, by the kind of the target. It lives in code as data: `terraform/iam_actions.rs` for AWS, next to the managed-policy table, and the GCP rows next to S3c's role table. Every row says whether it comes from a page quoted [above](#what-the-providers-document) or is an *inference*. The rows below are the ones the checks need, plus the ones the design rests on. The full table is part of the implementation and follows [D-table](#decision-d-table-the-action-tables-scope-and-where-it-lives).
@@ -239,8 +237,6 @@ Alternatives:
 
 ### Decision D-unmapped: unknown actions and wildcards
 
-<!-- constrained-by ./managed-templates.md#decision-7-a-predefined-role-outside-the-data -->
-
 **P48 changed the GCP half** ([managed-templates.md](./managed-templates.md), Decisions 6 and 7): a predefined role is read from the generated role data, and a `roles/` name the data does not list holds every permission of the action table, with a note naming the data's date. A role the data lists that holds none of the table's permissions still gives nothing, with no note. The AWS half stands.
 
 **Recommended: an action pattern is matched against the rows, so wildcards cover exactly the rows they match** (`sqs:*` covers every SQS row, `"*"` every row). The table also lists actions known to give nothing (`Describe*`, `List*`, `Get*Attributes`, tagging, `logs:*`). A literal action in neither list gives nothing and leaves a `// note:` when the statement's resource covers a declared component. A GCP predefined role that holds none of the table's permissions gives nothing, with no note, because Google publishes the roles per permission and the table lists them all (S3c's reading).
@@ -253,8 +249,6 @@ Alternatives:
 In the fixture, worker's `sqs:GetQueueAttributes`, reports' `logging.logWriter` and the logs statements of `AWSLambdaBasicExecutionRole` give nothing; deployer's `lambda:GetFunction` gives `read(LambdaFunctionWorker)` (the function's code). No verdict of the probes rests on this Decision.
 
 ### Decision D-managed: managed policies not in the table
-
-<!-- constrained-by ./managed-templates.md#decision-2-the-whole-set-as-generated-data -->
 
 **P48 replaced the table of 14** ([managed-templates.md](./managed-templates.md), Decisions 1 to 5): every policy of the AWS Managed Policy Reference Guide is generated data, matched by exact ARN in the `aws` partition; the state's `data "aws_iam_policy"` wins over it; a table document carries a note with its version, edit time and fetch date. A policy outside the table still reads as `any("*")`, with a note giving the reason. `CloudWatchLambdaInsightsExecutionRolePolicy` is now in the table, so the fixture's `insights` reads as nothing and its probe is `met`, and qsecure's `reporter` left the S3b senders, as foreseen below.
 
