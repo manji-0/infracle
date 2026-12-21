@@ -76,7 +76,7 @@ diff -ru a/crates/infracle-core/src/permissions/formula.rs b/crates/infracle-cor
  
 diff -ru a/crates/infracle-core/src/permissions/mod.rs b/crates/infracle-core/src/permissions/mod.rs
 --- a/crates/infracle-core/src/permissions/mod.rs	2026-12-22 01:01:57
-+++ b/crates/infracle-core/src/permissions/mod.rs	2026-12-22 01:11:03
++++ b/crates/infracle-core/src/permissions/mod.rs	2026-12-22 02:05:51
 @@ -14,7 +14,7 @@
  use crate::model::*;
  use crate::terraform::iam::glob;
@@ -171,3 +171,94 @@ diff -ru a/crates/infracle-core/src/permissions/mod.rs b/crates/infracle-core/sr
          self.comps
              .iter()
              .map(|&c| ComponentId(c as u32))
+@@ -819,7 +837,27 @@
+         self.r.push(vec![f; layers]);
+         // Every bit is monotone, and a round that turns none on is the fixpoint.
+         let bound = n + n * scopes + layers;
++        // P49 host: a term of round k whose set is `clean` (held by the same literal, granted the
++        // same literals, every layer lifted by the same literals as in round k - 1) is the literal
++        // round k - 1 built: rebuilding it would only find gates that exist. The same holds for a
++        // disjunction of the same literals. Skipping both adds no variable, clause or SMT-LIB line.
++        let mut th = vec![vec![f; n]; n];
++        let mut tg = vec![vec![f; n]; n];
++        let mut tr = vec![vec![f; n]; layers];
++        let mut hw: Vec<(Vec<Lit>, Lit)> = vec![(Vec::new(), f); n];
++        let mut gw: Vec<(Vec<Lit>, Lit)> = vec![(Vec::new(), f); n];
++        let mut rw: Vec<(Vec<Lit>, Lit)> = vec![(Vec::new(), f); layers];
+         for k in 0..bound {
++            let clean: Vec<bool> = if k == 0 {
++                vec![false; n]
++            } else {
++                let rsame = self.r[k] == self.r[k - 1];
++                (0..n)
++                    .map(|s| {
++                        rsame && self.h[k][s] == self.h[k - 1][s] && self.g[k][s] == self.g[k - 1][s]
++                    })
++                    .collect()
++            };
+             let mut h = Vec::with_capacity(n);
+             for tt in 0..n {
+                 let mut ways = vec![self.h[k][tt]];
+@@ -828,10 +866,17 @@
+                     if held == f {
+                         continue;
+                     }
+-                    let esc = self.escalation(k, s, tt);
+-                    ways.push(self.f.and(vec![held, esc]));
++                    if !clean[s] {
++                        let esc = self.escalation(k, s, tt);
++                        th[tt][s] = self.f.and(vec![held, esc]);
++                    }
++                    ways.push(th[tt][s]);
+                 }
+-                h.push(self.f.or(ways));
++                if hw[tt].0 != ways {
++                    let l = self.f.or(ways.clone());
++                    hw[tt] = (ways, l);
++                }
++                h.push(hw[tt].1);
+             }
+             let mut g = self.g[k].clone();
+             for (tt, row) in g.iter_mut().enumerate() {
+@@ -843,10 +888,17 @@
+                     if held == f {
+                         continue;
+                     }
+-                    let p = self.perm(k, s, Action::Grant, ts);
+-                    grants.push(self.f.and(vec![held, p]));
++                    if !clean[s] {
++                        let p = self.perm(k, s, Action::Grant, ts);
++                        tg[tt][s] = self.f.and(vec![held, p]);
++                    }
++                    grants.push(tg[tt][s]);
+                 }
+-                row[x] = self.f.or(grants);
++                if gw[tt].0 != grants {
++                    let l = self.f.or(grants.clone());
++                    gw[tt] = (grants, l);
++                }
++                row[x] = gw[tt].1;
+                 let held = self.h[k][tt];
+                 if held != f {
+                     for (a, slot) in row.iter_mut().take(self.m.accounts.len()).enumerate() {
+@@ -866,10 +918,17 @@
+                     if held == f {
+                         continue;
+                     }
+-                    let p = self.perm(k, s, Action::Revoke, obj);
+-                    lifts.push(self.f.and(vec![held, p]));
++                    if !clean[s] {
++                        let p = self.perm(k, s, Action::Revoke, obj);
++                        tr[l][s] = self.f.and(vec![held, p]);
++                    }
++                    lifts.push(tr[l][s]);
+                 }
+-                *slot = self.f.or(lifts);
++                if rw[l].0 != lifts {
++                    let x = self.f.or(lifts.clone());
++                    rw[l] = (lifts, x);
++                }
++                *slot = rw[l].1;
+             }
+             let fixed = h == self.h[k] && g == self.g[k] && r == self.r[k];
+             self.h.push(h);

@@ -1,6 +1,6 @@
 diff -ru a/crates/infracle-core/src/permissions/formula.rs b/crates/infracle-core/src/permissions/formula.rs
 --- a/crates/infracle-core/src/permissions/formula.rs	2026-12-22 01:09:14
-+++ b/crates/infracle-core/src/permissions/formula.rs	2026-12-22 02:00:24
++++ b/crates/infracle-core/src/permissions/formula.rs	2026-12-22 02:05:51
 @@ -286,6 +286,19 @@
          sat
      }
@@ -22,8 +22,8 @@ diff -ru a/crates/infracle-core/src/permissions/formula.rs b/crates/infracle-cor
      pub fn value(&self, l: Lit) -> bool {
          if l == self.truth {
 diff -ru a/crates/infracle-core/src/permissions/mod.rs b/crates/infracle-core/src/permissions/mod.rs
---- a/crates/infracle-core/src/permissions/mod.rs	2026-12-22 01:11:03
-+++ b/crates/infracle-core/src/permissions/mod.rs	2026-12-22 02:00:24
+--- a/crates/infracle-core/src/permissions/mod.rs	2026-12-22 02:05:51
++++ b/crates/infracle-core/src/permissions/mod.rs	2026-12-22 02:05:51
 @@ -67,7 +67,10 @@
      let mut report = Report::default();
      let sets = names_order(model.permission_sets.iter().map(|s| s.name.as_str()));
@@ -213,7 +213,7 @@ diff -ru a/crates/infracle-core/src/permissions/mod.rs b/crates/infracle-core/sr
          self.g.push(vec![vec![f; scopes]; n]);
          self.r.push(vec![f; layers]);
          // Every bit is monotone, and a round that turns none on is the fixpoint.
-@@ -897,7 +1039,35 @@
+@@ -938,7 +1080,35 @@
                  // Each round is a function of the one before: nothing changes from here on.
                  break;
              }
