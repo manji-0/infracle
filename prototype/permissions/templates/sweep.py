@@ -24,7 +24,7 @@ for line in open(HERE + "/data/gcp-predefined-roles.tsv"):
     f = line.rstrip("\n").split("\t")
     roles[f[0]] = set(f[4].split())
 mp = {}
-for line in open(HERE + "/data/aws-managed-policies.tsv"):
+for line in open(HERE + "/../../../crates/infracle-core/src/terraform/aws_managed_policies.tsv"):
     if line.startswith("#"):
         continue
     f = line.rstrip("\n").split("\t")

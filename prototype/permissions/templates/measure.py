@@ -30,7 +30,7 @@ os.makedirs(OUT, exist_ok=True)
 TODAY = set(re.findall(r'"(arn:aws:iam::aws:policy/[^"]+)",\s*"v\d+"',
                        open(os.path.join(REPO, "crates/infracle-core/src/terraform/iam.rs")).read()))
 TABLE = {}
-for line in open(os.path.join(HERE, "data/aws-managed-policies.tsv"), encoding="utf-8"):
+for line in open(os.path.join(HERE, "../../../crates/infracle-core/src/terraform/aws_managed_policies.tsv"), encoding="utf-8"):
     if line.startswith("#"):
         continue
     arn, version, edited, type_, sha, doc = line.rstrip("\n").split("\t")

@@ -8,9 +8,12 @@ SREF_DIR holds the service reference JSON of each AWS service the rows name, as
 https://servicereference.us-east-1.amazonaws.com/v1/<service>/<service>.json serves it, saved as
 <service>.json. The GCP permissions are looked up in data/gcp-predefined-roles.tsv.
 
-Reads the rows from the crate's sources (iam_actions.rs, iam_gcp.rs, gcp_roles.rs), the tags after
-P48 from the memo's AWS rows table (a bold **page** in the last column moves a row to page; a row
-whose last column starts with "inference" is an inference after), and prints:
+Reads the rows from the crate's sources (iam_actions.rs, iam_gcp.rs, and the role projection
+gcp_predefined_roles.tsv, which replaced gcp_roles.rs's HOLDERS in P48), the tags after P48 from
+the memo's AWS rows table (a bold **page** in the last column moves a row to page; a row whose last
+column starts with "inference" is an inference after) and, for the rows P48 adds, from Decision
+11's table (a tag that is exactly "page" is page; any other, a chain with an inferred step, is an
+inference, Decision 10), and prints:
   - each AWS row: action, deed, target, tag today, tag after, exists, resource types;
   - each GCP permission of the rows and of gcp_roles.rs, and whether the data lists it;
   - the new rows of Decisions 11 and 12 and whether they exist;
@@ -59,11 +62,17 @@ def gcp_perms():
     rows_src = src[src.index("const ROWS"):src.index("fn rows()") + 400]
     rows = set(re.findall(r'"([a-z]+\.[A-Za-z]+\.[A-Za-z]+)"', rows_src))
     rows.add(re.search(r'const CREATE: &str = "([^"]+)"', src).group(1))
-    hsrc = open(os.path.join(SRC, "gcp_roles.rs")).read()
-    hsrc = hsrc[hsrc.index("pub(super) const HOLDERS"):]
     holders = {}
-    for m in re.finditer(r'\(\s*"([a-z]+\.[A-Za-z.]+)",\s*&\[(.*?)\]', hsrc, re.S):
-        holders[m.group(1)] = set(re.findall(r'"(roles/[^"]+)"', m.group(2)))
+    projection = open(os.path.join(SRC, "gcp_predefined_roles.tsv")).read().splitlines()
+    read = next(l for l in projection if l.startswith("# Permissions read: ")).split(": ", 1)[1].split()
+    for p in read:
+        holders[p] = set()
+    for line in projection:
+        if line.startswith("#"):
+            continue
+        role, _, _, held = line.split("\t")
+        for p in held.split():
+            holders[p].add(role)
     return rows, holders
 
 
@@ -72,6 +81,22 @@ def memo_aws_tags():
     memo = open(MEMO).read()
     sec = memo[memo.index("### AWS rows"):memo.index("### GCP rows")]
     tags = {}
+    new = memo[memo.index("### Decision 11: new AWS rows"):memo.index("**The restore rows.**")]
+    for line in new.splitlines():
+        if not line.startswith("| `"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if cells[1].startswith("nothing"):
+            continue
+        tag = "Page" if cells[2] == "page" else "Inference"
+        service = None
+        for tok in re.findall(r"`([^`]+)`", cells[0]):
+            for part in re.split(r",\s*", tok):
+                if ":" in part:
+                    service = part.split(":")[0]
+                    tags.setdefault(part, set()).add(("new", tag))
+                elif service:
+                    tags.setdefault(f"{service}:{part}", set()).add(("new", tag))
     for line in sec.splitlines():
         if not line.startswith("| `"):
             continue
@@ -154,7 +179,7 @@ def main():
         f = line.rstrip("\n").split("\t")
         roles[f[0]] = set(f[4].split())
     every = set().union(*roles.values())
-    print(f"GCP permissions of the rows (iam_gcp.rs ROWS and CREATE): {len(gperms)}; gcp_roles.rs HOLDERS: {len(holders)}")
+    print(f"GCP permissions of the rows (iam_gcp.rs ROWS and CREATE): {len(gperms)}; projected holder lists (gcp_predefined_roles.tsv): {len(holders)}")
     for p in sorted(gperms | set(holders)):
         gen = {r for r, ps in roles.items() if p in ps}
         same = holders.get(p) == gen
