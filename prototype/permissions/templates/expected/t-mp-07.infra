@@ -1,0 +1,4 @@
+// P48 check, written before the implementation from docs/managed-templates.md and the generated
+// data alone: the declarations the import must write for case t-mp-07 (checks.py), laid over
+// today's import. The tags name the Decisions of docs/managed-templates.md (M1 .. M15).
+// M3: arn:aws:iam::aws:policy/AWSLambdaRole is not an ARN of the guide (its path is service-role/): any("*"), as today.

@@ -1,0 +1,6 @@
+// P48 check, written before the implementation from docs/managed-templates.md and the generated
+// data alone: the declarations the import must write for case t-gr-05 (checks.py), laid over
+// today's import. The tags name the Decisions of docs/managed-templates.md (M1 .. M15).
+// changes: cannot(ServiceAccountAtk, "delete", SqlDatabaseInstanceOrders) to met
+// Wrong: a disabled role gives nothing and iam.roles.update gives no grant.
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" } // M8 without M12

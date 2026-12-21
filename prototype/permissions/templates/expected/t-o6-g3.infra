@@ -1,0 +1,5 @@
+// P48 check, written before the implementation from docs/managed-templates.md and the generated
+// data alone: the declarations the import must write for case t-o6-g3 (checks.py), laid over
+// today's import. The tags name the Decisions of docs/managed-templates.md (M1 .. M15).
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [assume(IdentityCloudbuildPatternsSynthetic)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" } // M12: cloudbuild.builds.create acts as the legacy Cloud Build service account
+const IdentityCloudbuildPatternsSynthetic: PermissionSet = { label: "the legacy Cloud Build service account of patterns-synthetic", allow: [write(PubsubTopicJobs)], account: GcpProjectPatternsSynthetic } // M12: roles/cloudbuild.builds.builder by default; of the table it holds pubsub.topics.publish

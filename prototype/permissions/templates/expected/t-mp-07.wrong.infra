@@ -1,0 +1,8 @@
+// P48 check, written before the implementation from docs/managed-templates.md and the generated
+// data alone: the declarations the import must write for case t-mp-07 (checks.py), laid over
+// today's import. The tags name the Decisions of docs/managed-templates.md (M1 .. M15).
+// changes: cannot(IamRoleAtk, "delete", DbInstanceOrders) to met
+// Wrong: the ARN matches by name, ignoring the path, and reads service-role/AWSLambdaRole.
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // M3
+const IamRoleCreated111111111111: PermissionSet = { label: "a role created in 111111111111", allow: [], trusts: [IamRoleAdmin], account: AwsAccount111111111111, createdBy: [IamRoleAdmin] } // M2: only admin may create roles
+const IamUserCreated111111111111: PermissionSet = { label: "a user created in 111111111111", allow: [], trusts: [], account: AwsAccount111111111111, createdBy: [IamRoleAdmin] } // M2

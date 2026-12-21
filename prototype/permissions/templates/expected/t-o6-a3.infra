@@ -1,0 +1,4 @@
+// P48 check, written before the implementation from docs/managed-templates.md and the generated
+// data alone: the declarations the import must write for case t-o6-a3 (checks.py), laid over
+// today's import. The tags name the Decisions of docs/managed-templates.md (M1 .. M15).
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(DbInstanceOrders)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // M11: rds:RestoreDBInstanceFromDBSnapshot on *: some snapshot of orders matches

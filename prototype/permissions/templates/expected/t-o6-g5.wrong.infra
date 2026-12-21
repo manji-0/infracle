@@ -1,0 +1,7 @@
+// P48 check, written before the implementation from docs/managed-templates.md and the generated
+// data alone: the declarations the import must write for case t-o6-g5 (checks.py), laid over
+// today's import. The tags name the Decisions of docs/managed-templates.md (M1 .. M15).
+// changes: cannot(ServiceAccountAtk, "delete", SqlDatabaseInstanceOrders) to unmet
+// Wrong: the agent keeps roles/editor though an authoritative binding of it leaves the agent out.
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [assume(IdentityCloudservicesPatternsSynthetic)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" } // M12
+const IdentityCloudservicesPatternsSynthetic: PermissionSet = { label: "the Google APIs Service Agent of patterns-synthetic", allow: [read(SqlDatabaseInstanceOrders), write(SqlDatabaseInstanceOrders, InstanceApp, PubsubTopicJobs, CloudRunV2ServiceWorker), delete(SqlDatabaseInstanceOrders, InstanceApp, PubsubTopicJobs, CloudRunV2ServiceWorker), assume(ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountReports, ServiceAccountWorker, ServiceAccountAtk), pass(ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountReports, ServiceAccountWorker, ServiceAccountAtk)], account: GcpProjectPatternsSynthetic } // M12 (wrong)

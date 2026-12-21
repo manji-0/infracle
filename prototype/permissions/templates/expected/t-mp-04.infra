@@ -1,0 +1,4 @@
+// P48 check, written before the implementation from docs/managed-templates.md and the generated
+// data alone: the declarations the import must write for case t-mp-04 (checks.py), laid over
+// today's import. The tags name the Decisions of docs/managed-templates.md (M1 .. M15).
+const BoundaryAtk: Guardrail = { label: "the permissions boundary of aws_iam_role.atk", deny: [], allow: [], bounds: [IamRoleAtk], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // M2, P53 Decision 8: AmazonEKSWorkerNodePolicy v3 allows ec2:Describe*, eks:DescribeCluster, eks-auth:AssumeRoleForPodIdentity: no row

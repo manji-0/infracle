@@ -1,0 +1,4 @@
+// P48 check, written before the implementation from docs/managed-templates.md and the generated
+// data alone: the declarations the import must write for case t-o6-a2 (checks.py), laid over
+// today's import. The tags name the Decisions of docs/managed-templates.md (M1 .. M15).
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(InstanceApp)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // M11: ec2-instance-connect:SendSerialConsoleSSHPublicKey

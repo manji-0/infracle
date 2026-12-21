@@ -1,0 +1,4 @@
+// P48 check, written before the implementation from docs/managed-templates.md and the generated
+// data alone: the declarations the import must write for case t-gr-05 (checks.py), laid over
+// today's import. The tags name the Decisions of docs/managed-templates.md (M1 .. M15).
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [grant(ServiceAccountAtk)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" } // M8 M12: the disabled role gives nothing; iam.roles.update (roles/iam.roleAdmin) gives grant of the role's members, atk itself
