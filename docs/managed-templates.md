@@ -8,7 +8,7 @@
 <!-- constrained-by ./guardrail-import.md#decision-8-the-permissions-boundary -->
 <!-- constrained-by ./grant-scope.md#grant-on-a-set-and-on-an-account -->
 
-Status: **design and checks, for the user's decisions.** Nothing in `crates/` changed. The two generators and their data are prototypes under `scripts/` and `prototype/permissions/templates/data/`, and no crate reads them yet. The checks in [`prototype/permissions/templates/`](../prototype/permissions/templates/README.md) fail on the `07e1764` release binary for the reason each one states. They pass on the P47 oracle with the declarations this memo says the import must write.
+Status: **design and checks; the user took every recommended Decision (2026-12-21)**, Decisions 1 to 15, including the ones that change earlier decisions (2, 3, 7, 8, 12), and both open questions as recommended: the restore row reads as option (c), and a ceiling or `Deny` read from the table narrows, with its version and fetch date in a note (Decision 4 (b); the state's copy wins where it exists). Nothing in `crates/` changed. The two generators and their data are prototypes under `scripts/` and `prototype/permissions/templates/data/`, and no crate reads them yet. The checks in [`prototype/permissions/templates/`](../prototype/permissions/templates/README.md) fail on the `07e1764` release binary for the reason each one states. They pass on the P47 oracle with the declarations this memo says the import must write.
 
 ## Overview
 
@@ -529,7 +529,7 @@ Results on the `07e1764` release binary (2026-12-21), detailed in the [README](.
 ## Open questions
 
 - **Partitions (Decision 3).** No page says whether an AWS managed policy of one name has the same document in `aws-cn` or `aws-us-gov`. If AWS documents that, option (b) becomes a page reading.
-- **Table-sourced ceilings and denies (Decision 4).** A boundary or `Deny` read from the table is a dated fact. Should it need the state's copy before it narrows anything? Answering yes would make `t-mp-03` and `t-mp-04` controls that stay `unmet`.
+- **Decided (the user, 2026-12-21): table-sourced ceilings and denies narrow, with a note.** Was: **Table-sourced ceilings and denies (Decision 4).** A boundary or `Deny` read from the table is a dated fact. Should it need the state's copy before it narrows anything? Answering yes would make `t-mp-03` and `t-mp-04` controls that stay `unmet`.
 - **`elasticache:Connect`.** It has no API page, and its Service Authorization Reference description was not found in the downloaded HTML. It stays an inference.
 - **Which Cloud Build account a project uses.** That depends on organization settings the state rarely shows. Decision 12 reads the legacy account, the case that needs no `actAs`. A state that shows the organization policy could narrow it.
 - **The GCP data's size on regeneration.** 212 MB of HTML. A CI job that regenerates weekly should cache by `ETag`.
