@@ -1,0 +1,173 @@
+diff -ru a/crates/infracle-core/src/permissions/formula.rs b/crates/infracle-core/src/permissions/formula.rs
+--- a/crates/infracle-core/src/permissions/formula.rs	2026-12-22 01:01:57
++++ b/crates/infracle-core/src/permissions/formula.rs	2026-12-22 01:09:14
+@@ -97,12 +97,44 @@
+     }
+ }
+ 
++/// P49 host: FxHash (rustc's), for maps that are only looked up, never iterated.
++#[derive(Default, Clone, Copy)]
++pub struct Fx(u64);
++
++impl std::hash::Hasher for Fx {
++    fn finish(&self) -> u64 {
++        self.0
++    }
++    fn write(&mut self, bytes: &[u8]) {
++        for &b in bytes {
++            self.write_u64(b as u64);
++        }
++    }
++    fn write_u8(&mut self, i: u8) {
++        self.write_u64(i as u64)
++    }
++    fn write_u32(&mut self, i: u32) {
++        self.write_u64(i as u64)
++    }
++    fn write_i32(&mut self, i: i32) {
++        self.write_u64(i as u32 as u64)
++    }
++    fn write_usize(&mut self, i: usize) {
++        self.write_u64(i as u64)
++    }
++    fn write_u64(&mut self, i: u64) {
++        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
++    }
++}
++
++pub type FxMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Fx>>;
++
+ /// Gates over a [`Sat`], with constants folded and equal gates shared.
+ pub struct Formula<S: Sat> {
+     pub sat: S,
+     /// The literal that is always true.
+     truth: Lit,
+-    pub gates: HashMap<(bool, Vec<Lit>), Lit>,
++    pub gates: [FxMap<Vec<Lit>, Lit>; 2],
+     /// The SMT-LIB text so far, when it is asked for.
+     smt: Option<String>,
+     /// P49: the goals asked, constant ones included.
+@@ -117,7 +149,7 @@
+         Formula {
+             sat,
+             truth,
+-            gates: HashMap::new(),
++            gates: Default::default(),
+             smt,
+             asked: 0,
+         }
+@@ -190,7 +222,7 @@
+             1 => return xs[0],
+             _ => {}
+         }
+-        if let Some(&g) = self.gates.get(&(conj, xs.clone())) {
++        if let Some(&g) = self.gates[conj as usize].get(xs.as_slice()) {
+             return g;
+         }
+         let g = self.sat.var();
+@@ -207,7 +239,7 @@
+             let op = if conj { "and" } else { "or" };
+             writeln!(smt, "(define-fun x{g} () Bool ({op} {}))", args.join(" ")).unwrap();
+         }
+-        self.gates.insert((conj, xs), g);
++        self.gates[conj as usize].insert(xs, g);
+         g
+     }
+ 
+diff -ru a/crates/infracle-core/src/permissions/mod.rs b/crates/infracle-core/src/permissions/mod.rs
+--- a/crates/infracle-core/src/permissions/mod.rs	2026-12-22 01:01:57
++++ b/crates/infracle-core/src/permissions/mod.rs	2026-12-22 01:11:03
+@@ -14,7 +14,7 @@
+ use crate::model::*;
+ use crate::terraform::iam::glob;
+ use formula::{Batsat, Formula, Lit};
+-use std::collections::{BTreeSet, HashMap, HashSet};
++use std::collections::{BTreeSet, HashSet};
+ 
+ /// Where the attacker sends a request from: a network of the model, or one it does not declare.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -162,7 +162,7 @@
+         b.h.len() - 1,
+         sat_vars(b),
+         sat.clauses,
+-        b.f.gates.len(),
++        (b.f.gates[0].len() + b.f.gates[1].len()),
+         sat.solves,
+         sat.sats,
+         encode.as_secs_f64() * 1e3,
+@@ -331,8 +331,13 @@
+     policy_accounts: Vec<Option<AccountId>>,
+     /// The guardrails that bound each set.
+     bounding: Vec<Vec<usize>>,
+-    requests: HashMap<(usize, Action, Object), Request>,
+-    perms: HashMap<(usize, usize, Action, Object), Lit>,
++    requests: formula::FxMap<(usize, Action, Object), Request>,
++    /// P49 host: per request, the inputs of its last `perm` and the literal it gave. The same
++    /// inputs give the same gates, which exist already, so skipping the rebuild adds no variable,
++    /// no clause and no SMT-LIB line.
++    perms: formula::FxMap<(usize, Action, Object), (Vec<Lit>, Lit)>,
++    /// P49 host: the compute components that run as each set, in name order.
++    running: Vec<Vec<ComponentId>>,
+     /// `h[k][s]`, `g[k][s][scope]` (scope: an account's index, or the number of accounts for
+     /// none) and `r[k][layer]` (a set, then the policies, then the guardrails), per round.
+     h: Vec<Vec<Lit>>,
+@@ -385,14 +390,16 @@
+             start,
+             policy_accounts,
+             bounding,
+-            requests: HashMap::new(),
+-            perms: HashMap::new(),
++            requests: Default::default(),
++            perms: Default::default(),
++            running: Vec::new(),
+             h: Vec::new(),
+             g: Vec::new(),
+             r: Vec::new(),
+             sets: names_order(m.permission_sets.iter().map(|s| s.name.as_str())),
+             comps: names_order(m.components.iter().map(|c| c.name.as_str())),
+         };
++        b.running = (0..n).map(|t| b.compute_running_scan(t)).collect();
+         b.rounds();
+         b
+     }
+@@ -744,17 +751,24 @@
+     /// `s` may do `a` to `obj` after `k` rounds: some document allows it and does not deny it,
+     /// and no layer that still holds blocks it.
+     fn perm(&mut self, k: usize, s: usize, a: Action, obj: Object) -> Lit {
+-        let key = (k, s, a, obj);
+-        if let Some(&l) = self.perms.get(&key) {
+-            return l;
+-        }
+         let r = self.request(s, a, obj);
++        let sig: Vec<Lit> = r
++            .granted
++            .iter()
++            .map(|&x| self.g[k][s][x])
++            .chain(r.layers.iter().map(|&(l, _)| self.r[k][l]))
++            .collect();
++        if let Some((old, l)) = self.perms.get(&(s, a, obj)) {
++            if *old == sig {
++                return *l;
++            }
++        }
+         let mut allowed = vec![r.own];
+         allowed.extend(r.granted.iter().map(|&x| self.g[k][s][x]));
+         let allowed = self.f.or(allowed);
+         let blocked = self.blocked(k, &r);
+         let l = self.f.and(vec![allowed, -blocked]);
+-        self.perms.insert(key, l);
++        self.perms.insert((s, a, obj), (sig, l));
+         l
+     }
+ 
+@@ -787,6 +801,10 @@
+ 
+     /// The compute components that run as `t`: a write takes them over.
+     fn compute_running(&self, t: usize) -> Vec<ComponentId> {
++        self.running[t].clone()
++    }
++
++    fn compute_running_scan(&self, t: usize) -> Vec<ComponentId> {
+         self.comps
+             .iter()
+             .map(|&c| ComponentId(c as u32))

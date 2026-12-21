@@ -1,6 +1,9 @@
 """P49: the models the equivalence baseline runs on (docs/sat-performance.md, Checks).
 
-- `tracked`: every tracked `.infra` file that declares a `PermissionSet` or a `cannot` (git ls-files).
+- `tracked`: every tracked model (a directory with a MODEL file, or a tracked `.infra` file outside
+  one) whose `compromise` output has a set block or a `cannot` line (baseline.py selects them).
+- `composed`: the models the P47, P53 and P48 check scripts write to their `out/` directories from
+  tracked states and probes (selected like `tracked`).
 - `oracle`: the models of prototype/permissions/p47/oracle.py for one seed, in the order its run()
   draws them: `count` in P44 syntax (A), then `count` in the new syntax (B).
 - `perf`: gen.py's four shapes at 10, 25 and 50 sets, seeds 1 and 2.
@@ -25,14 +28,28 @@ SHAPES = ("chain", "sparse", "dense", "guarded")
 
 
 def tracked():
-    files = subprocess.run(["git", "ls-files", "-z", "*.infra"], capture_output=True, text=True,
+    """Every tracked model: a directory with a MODEL file is one model (the samples are read that
+    way), every other tracked `.infra` file is one. baseline.py keeps those whose output has a set
+    block or a `cannot` line."""
+    files = subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True,
                            check=True).stdout.split("\0")
-    files = [f for f in files if f]
-    out = []
+    dirs = sorted({os.path.dirname(f) for f in files if os.path.basename(f) == "MODEL"})
+    out = list(dirs)
     for f in sorted(files):
-        t = open(f, errors="replace").read()
-        if re.search(r":\s*PermissionSet\b", t) or re.search(r"^\s*cannot\(", t, re.M):
+        if f.endswith(".infra") and os.path.dirname(f) not in dirs:
             out.append(f)
+    return out
+
+
+def composed():
+    """The models the P47, P53 and P48 check scripts compose from tracked states and probes, in
+    their untracked `out/` directories: run run_p45.sh, guardrails/checks.py, templates/checks.py
+    and p47/checks.py with the reference binary first (README.md)."""
+    out = []
+    for d in ("p47", "guardrails", "templates"):
+        o = os.path.join("prototype", "permissions", d, "out")
+        if os.path.isdir(o):
+            out += sorted(os.path.join(o, f) for f in os.listdir(o) if f.endswith(".infra"))
     return out
 
 
@@ -76,6 +93,8 @@ def corpus(parts, oracle_seeds=(4242, 7, 99), oracle_count=1000):
     out = []
     if "tracked" in parts:
         out += [("tracked", p) for p in tracked()]
+    if "composed" in parts:
+        out += [("composed", p) for p in composed()]
     if "oracle" in parts:
         for s in oracle_seeds:
             out += [(f"oracle-{s}", p) for p in oracle(s, oracle_count)]
@@ -85,5 +104,5 @@ def corpus(parts, oracle_seeds=(4242, 7, 99), oracle_count=1000):
 
 
 if __name__ == "__main__":
-    for group, p in corpus(sys.argv[1:] or ["tracked", "oracle", "perf"]):
+    for group, p in corpus(sys.argv[1:] or ["tracked", "composed", "oracle", "perf"]):
         print(group, p)

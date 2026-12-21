@@ -71,11 +71,21 @@ def run_one(binary, env, group, path, command):
     return (group, path, command, sha(r.stdout), sha(r.stderr), str(r.returncode), str(b), str(c), str(ch))
 
 
-def rows(binary, parts, smt2, jobs, env):
+def rows(binary, parts, smt2, jobs, env, only=None):
+    """`only`: the (path, command) rows of a manifest; without it the tracked models are selected
+    by their output under `binary`."""
     models = corpus.corpus(parts)
     cmds = COMMANDS + (("smt2",) if smt2 else ())
-    work = [(g, p, c) for g, p in models for c in cmds]
     with cf.ThreadPoolExecutor(jobs) as ex:
+        if only is None:
+            tracked = [(g, p) for g, p in models if g in ("tracked", "composed")]
+            probe = list(ex.map(lambda w: run_one(binary, env, w[0], w[1], "compromise"), tracked))
+            keep = {r[1] for r in probe if int(r[6]) + int(r[7]) > 0}
+            print(f"tracked and composed models {len(tracked)}, with permission output {len(keep)}")
+            models = [(g, p) for g, p in models if g not in ("tracked", "composed") or p in keep]
+            work = [(g, p, c) for g, p in models for c in cmds]
+        else:
+            work = [(g, p, c) for (g, p, c) in only if c in cmds and (g in parts)]
         out = list(ex.map(lambda w: run_one(binary, env, *w), work))
     return out
 
@@ -102,7 +112,7 @@ def main():
     ap.add_argument("mode", choices=["record", "check"])
     ap.add_argument("binary")
     ap.add_argument("manifest")
-    ap.add_argument("--parts", default="tracked,oracle,perf")
+    ap.add_argument("--parts", default="tracked,composed,oracle,perf")
     ap.add_argument("--smt2", action="store_true")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--env", action="append", default=[])
@@ -110,8 +120,8 @@ def main():
     a = ap.parse_args()
     env = dict(x.split("=", 1) for x in a.env)
     parts = a.parts.split(",")
-    got = rows(a.binary, parts, a.smt2, a.jobs, env)
     if a.mode == "record":
+        got = rows(a.binary, parts, a.smt2, a.jobs, env)
         with open(a.manifest, "w") as f:
             f.write(head(a.binary))
             f.write("# group\tpath\tcommand\tstdout\tstderr\texit\tblocks\tcannot\tchain\n")
@@ -134,6 +144,7 @@ def main():
             continue
         r = line.rstrip("\n").split("\t")
         want[(r[1], r[2])] = r
+    got = rows(a.binary, parts, a.smt2, a.jobs, env, only=[(w[0], w[1], w[2]) for w in want.values()])
     diffs = []
     seen = set()
     for r in got:

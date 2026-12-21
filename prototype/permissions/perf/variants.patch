@@ -1,0 +1,250 @@
+diff -ru a/crates/infracle-core/src/permissions/formula.rs b/crates/infracle-core/src/permissions/formula.rs
+--- a/crates/infracle-core/src/permissions/formula.rs	2026-12-22 01:01:57
++++ b/crates/infracle-core/src/permissions/formula.rs	2026-12-22 01:04:57
+@@ -254,6 +254,19 @@
+         sat
+     }
+ 
++    /// P49: whether `goal` can be true under `assume`; no SMT-LIB text.
++    pub fn query_under(&mut self, goal: Lit, assume: &[Lit]) -> bool {
++        self.asked += 1;
++        if goal == -self.truth {
++            return false;
++        }
++        let mut a = assume.to_vec();
++        if goal != self.truth {
++            a.push(goal);
++        }
++        self.sat.solve(&a)
++    }
++
+     /// The value of `l` in the model of the last query that was satisfiable.
+     pub fn value(&self, l: Lit) -> bool {
+         if l == self.truth {
+diff -ru a/crates/infracle-core/src/permissions/mod.rs b/crates/infracle-core/src/permissions/mod.rs
+--- a/crates/infracle-core/src/permissions/mod.rs	2026-12-22 01:01:57
++++ b/crates/infracle-core/src/permissions/mod.rs	2026-12-22 01:04:57
+@@ -67,7 +67,10 @@
+     let mut report = Report::default();
+     let sets = names_order(model.permission_sets.iter().map(|s| s.name.as_str()));
+     let comps = names_order(model.components.iter().map(|c| c.name.as_str()));
+-    if blocks {
++    let variant = std::env::var("INFRACLE_P49_BLOCKS").unwrap_or_default();
++    if blocks && !variant.is_empty() && !smt {
++        blocks_variant(model, &variant, &sets, &comps, &mut report);
++    } else if blocks {
+         for i in 0..model.permission_sets.len() {
+             let s = PermissionSetId(i as u32);
+             let t0 = std::time::Instant::now();
+@@ -272,6 +275,111 @@
+     );
+ }
+ 
++/// P49 variants of the set blocks: `semfix` (rounds stopped by a SAT check), `reuse` (goals read
++/// from the models of earlier solves, the rest asked together), `shared` (one formula for the
++/// model, the start sets as assumptions; implies both).
++fn blocks_variant(
++    model: &Model,
++    variant: &str,
++    sets: &[usize],
++    comps: &[usize],
++    report: &mut Report,
++) {
++    let shared = variant.contains("shared");
++    let semfix = variant.contains("semfix");
++    let reuse = variant.contains("reuse") || shared;
++    let t0 = std::time::Instant::now();
++    let mut one = shared.then(|| Build::with(model, Holder::Set(PermissionSetId(0)), None, false, true, true));
++    if let Some(b) = &one {
++        perf_line(b, "shared", "model", t0.elapsed(), std::time::Duration::ZERO, std::time::Duration::ZERO);
++    }
++    for i in 0..model.permission_sets.len() {
++        let s = PermissionSetId(i as u32);
++        let t0 = std::time::Instant::now();
++        let mut own = None;
++        let b: &mut Build = match &mut one {
++            Some(b) => b,
++            None => own.insert(Build::with(model, Holder::Set(s), None, false, semfix, false)),
++        };
++        let encode = t0.elapsed();
++        let t1 = std::time::Instant::now();
++        let assume: Vec<Lit> = match &b.shared {
++            Some(lits) => lits
++                .iter()
++                .enumerate()
++                .filter(|&(_, &l)| !b.f.is_const(l))
++                .map(|(t, &l)| if t == i { l } else { -l })
++                .collect(),
++            None => Vec::new(),
++        };
++        let k = b.top();
++        let mut goals: Vec<Lit> = sets.iter().map(|&t| b.h[k][t]).collect();
++        for a in Action::DATA {
++            for &c in comps {
++                goals.push(b.goal(a, ComponentId(c as u32)));
++            }
++        }
++        let answers = if reuse {
++            answer_together(&mut b.f, &goals, &assume)
++        } else {
++            goals.iter().map(|&g| b.f.query_under(g, &assume)).collect()
++        };
++        let pick = |range: std::ops::Range<usize>, ids: &[usize]| -> Vec<usize> {
++            range.zip(ids).filter(|(j, _)| answers[*j]).map(|(_, &x)| x).collect()
++        };
++        let ns = sets.len();
++        let nc = comps.len();
++        let holds = pick(0..ns, sets).into_iter().map(|x| PermissionSetId(x as u32)).collect();
++        let cs = |v: Vec<usize>| v.into_iter().map(|x| ComponentId(x as u32)).collect();
++        let read = cs(pick(ns..ns + nc, comps));
++        let write = cs(pick(ns + nc..ns + 2 * nc, comps));
++        let delete = cs(pick(ns + 2 * nc..ns + 3 * nc, comps));
++        if one.is_none() {
++            if let Some(b) = &own {
++                perf_line(b, "block", &model.permission_set(s).name, encode, t1.elapsed(), std::time::Duration::ZERO);
++            }
++        }
++        report.blocks.push(SetBlock { set: s, holds, read, write, delete });
++    }
++    if let Some(b) = &one {
++        perf_line(b, "shared", "total", std::time::Duration::ZERO, t0.elapsed(), std::time::Duration::ZERO);
++    }
++}
++
++/// Every goal's answer under `assume`: a goal true in the model of a solve is satisfiable; once
++/// no remaining goal can be true, all of them are unsatisfiable (one solve).
++fn answer_together(f: &mut Formula<Batsat>, goals: &[Lit], assume: &[Lit]) -> Vec<bool> {
++    let mut known: Vec<Option<bool>> = goals
++        .iter()
++        .map(|&g| {
++            if g == f.falsity() {
++                Some(false)
++            } else {
++                None
++            }
++        })
++        .collect();
++    loop {
++        let rest: Vec<usize> = (0..goals.len()).filter(|&j| known[j].is_none()).collect();
++        if rest.is_empty() {
++            break;
++        }
++        let any = f.or(rest.iter().map(|&j| goals[j]).collect());
++        if !f.query_under(any, assume) {
++            for j in rest {
++                known[j] = Some(false);
++            }
++            break;
++        }
++        for j in rest {
++            if f.value(goals[j]) {
++                known[j] = Some(true);
++            }
++        }
++    }
++    known.into_iter().map(|x| x.unwrap()).collect()
++}
++
+ /// The indices of `names`, in name order.
+ fn names_order<'a>(names: impl Iterator<Item = &'a str>) -> Vec<usize> {
+     let mut v: Vec<(&str, usize)> = names.enumerate().map(|(i, n)| (n, i)).collect();
+@@ -340,10 +448,26 @@
+     r: Vec<Vec<Lit>>,
+     sets: Vec<usize>,
+     comps: Vec<usize>,
++    /// P49 variant: stop the rounds at the first round equal to the next as a function.
++    semfix: bool,
++    /// P49 variant: one formula for every subject, the start sets as inputs.
++    shared: Option<Vec<Lit>>,
+ }
+ 
+ impl<'m> Build<'m> {
+     fn new(m: &'m Model, subject: Holder, origin: Option<NetworkId>, smt: bool) -> Self {
++        let semfix = std::env::var("INFRACLE_P49_CHECKS").is_ok_and(|v| v.contains("semfix"));
++        Self::with(m, subject, origin, smt, semfix, false)
++    }
++
++    fn with(
++        m: &'m Model,
++        subject: Holder,
++        origin: Option<NetworkId>,
++        smt: bool,
++        semfix: bool,
++        shared: bool,
++    ) -> Self {
+         let n = m.permission_sets.len();
+         let positions = match origin {
+             Some(o) => (0..m.networks.len() as u32)
+@@ -392,7 +516,21 @@
+             r: Vec::new(),
+             sets: names_order(m.permission_sets.iter().map(|s| s.name.as_str())),
+             comps: names_order(m.components.iter().map(|c| c.name.as_str())),
++            semfix: semfix || shared,
++            shared: None,
+         };
++        if shared {
++            let lits = (0..n)
++                .map(|s| {
++                    if m.permission_sets[s].anyone {
++                        b.f.truth()
++                    } else {
++                        b.f.input(&format!("start {}", m.permission_sets[s].name))
++                    }
++                })
++                .collect();
++            b.shared = Some(lits);
++        }
+         b.rounds();
+         b
+     }
+@@ -813,8 +951,12 @@
+         let scopes = self.none_scope() + 1;
+         let layers = self.layers();
+         let (t, f) = (self.f.truth(), self.f.falsity());
+-        self.h
+-            .push(self.start.iter().map(|&b| if b { t } else { f }).collect());
++        match &self.shared {
++            Some(lits) => self.h.push(lits.clone()),
++            None => self
++                .h
++                .push(self.start.iter().map(|&b| if b { t } else { f }).collect()),
++        }
+         self.g.push(vec![vec![f; scopes]; n]);
+         self.r.push(vec![f; layers]);
+         // Every bit is monotone, and a round that turns none on is the fixpoint.
+@@ -879,7 +1021,35 @@
+                 // Each round is a function of the one before: nothing changes from here on.
+                 break;
+             }
++            if self.semfix && self.unchanged(k) {
++                break;
++            }
+         }
++    }
++
++    /// P49: no bit of round `k + 1` is on where round `k`'s is off, for any choice of the inputs:
++    /// then every later round equals round `k + 1` (each round is a function of the one before).
++    fn unchanged(&mut self, k: usize) -> bool {
++        let mut diffs = Vec::new();
++        let rows: Vec<(Lit, Lit)> = self.h[k + 1]
++            .iter()
++            .zip(&self.h[k])
++            .map(|(&x, &y)| (x, y))
++            .chain(
++                self.g[k + 1]
++                    .iter()
++                    .zip(&self.g[k])
++                    .flat_map(|(a, b)| a.iter().zip(b).map(|(&x, &y)| (x, y)).collect::<Vec<_>>()),
++            )
++            .chain(self.r[k + 1].iter().zip(&self.r[k]).map(|(&x, &y)| (x, y)))
++            .collect();
++        for (x, y) in rows {
++            if x != y {
++                diffs.push(self.f.and(vec![x, -y]));
++            }
++        }
++        let any = self.f.or(diffs);
++        !self.f.query(any, "a bit changes")
+     }
+ 
+     /// Some held set does `a` to `c` at the end.

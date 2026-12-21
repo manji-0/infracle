@@ -1,0 +1,282 @@
+diff -ru a/crates/infracle-core/src/permissions/formula.rs crates/infracle-core/src/permissions/formula.rs
+--- a/crates/infracle-core/src/permissions/formula.rs	2026-12-22 00:42:47
++++ b/crates/infracle-core/src/permissions/formula.rs	2026-12-22 01:01:57
+@@ -24,12 +24,39 @@
+ }
+ 
+ /// [`Sat`] on `batsat`, a CDCL solver in pure Rust (MIT).
+-#[derive(Default)]
+ pub struct Batsat {
+     solver: batsat::BasicSolver,
+-    vars: Vec<batsat::Var>,
++    pub vars: Vec<batsat::Var>,
++    // P49 instrumentation
++    pub clauses: u64,
++    pub solves: u64,
++    pub sats: u64,
++    pub solve_ns: u128,
+ }
+ 
++impl Default for Batsat {
++    fn default() -> Self {
++        // P49: INFRACLE_PERTURB=<seed> randomizes batsat's heuristics (polarity, initial activity,
++        // random decisions) to see which outputs depend on the model the solver happens to find.
++        let mut opts = batsat::SolverOpts::default();
++        if let Ok(s) = std::env::var("INFRACLE_PERTURB") {
++            let seed: f64 = s.parse().unwrap_or(1.0);
++            opts.random_seed = 91648253.0 + seed * 7919.0;
++            opts.rnd_pol = true;
++            opts.rnd_init_act = true;
++            opts.random_var_freq = 0.05;
++        }
++        Batsat {
++            solver: batsat::BasicSolver::new(opts, Default::default()),
++            vars: Vec::new(),
++            clauses: 0,
++            solves: 0,
++            sats: 0,
++            solve_ns: 0,
++        }
++    }
++}
++
+ impl Batsat {
+     fn lit(&self, l: Lit) -> batsat::Lit {
+         let v = self.vars[l.unsigned_abs() as usize - 1];
+@@ -48,6 +75,7 @@
+     fn clause(&mut self, lits: &[Lit]) {
+         use batsat::SolverInterface;
+         let mut c: Vec<batsat::Lit> = lits.iter().map(|&l| self.lit(l)).collect();
++        self.clauses += 1;
+         self.solver.add_clause_reuse(&mut c);
+     }
+ 
+@@ -55,7 +83,12 @@
+         use batsat::SolverInterface;
+         let a: Vec<batsat::Lit> = assumptions.iter().map(|&l| self.lit(l)).collect();
+         // No budget is set, so the answer is never "unknown".
+-        self.solver.solve_limited(&a) == batsat::lbool::TRUE
++        let t0 = std::time::Instant::now();
++        let r = self.solver.solve_limited(&a) == batsat::lbool::TRUE;
++        self.solve_ns += t0.elapsed().as_nanos();
++        self.solves += 1;
++        self.sats += r as u64;
++        r
+     }
+ 
+     fn value(&self, l: Lit) -> bool {
+@@ -66,12 +99,14 @@
+ 
+ /// Gates over a [`Sat`], with constants folded and equal gates shared.
+ pub struct Formula<S: Sat> {
+-    sat: S,
++    pub sat: S,
+     /// The literal that is always true.
+     truth: Lit,
+-    gates: HashMap<(bool, Vec<Lit>), Lit>,
++    pub gates: HashMap<(bool, Vec<Lit>), Lit>,
+     /// The SMT-LIB text so far, when it is asked for.
+     smt: Option<String>,
++    /// P49: the goals asked, constant ones included.
++    pub asked: u64,
+ }
+ 
+ impl<S: Sat> Formula<S> {
+@@ -84,6 +119,7 @@
+             truth,
+             gates: HashMap::new(),
+             smt,
++            asked: 0,
+         }
+     }
+ 
+@@ -196,6 +232,7 @@
+ 
+     /// Whether `goal` can be true. `note` says what is asked, in the SMT-LIB text.
+     pub fn query(&mut self, goal: Lit, note: &str) -> bool {
++        self.asked += 1;
+         // A goal that is true needs a solve too: the values of a counterexample come from a
+         // model.
+         let sat = if goal == self.truth {
+diff -ru a/crates/infracle-core/src/permissions/mod.rs crates/infracle-core/src/permissions/mod.rs
+--- a/crates/infracle-core/src/permissions/mod.rs	2026-12-22 00:42:47
++++ b/crates/infracle-core/src/permissions/mod.rs	2026-12-22 01:01:57
+@@ -70,7 +70,10 @@
+     if blocks {
+         for i in 0..model.permission_sets.len() {
+             let s = PermissionSetId(i as u32);
++            let t0 = std::time::Instant::now();
+             let mut b = Build::new(model, Holder::Set(s), None, smt);
++            let encode = t0.elapsed();
++            let t1 = std::time::Instant::now();
+             let mut holds = Vec::new();
+             for &t in &sets {
+                 let t = PermissionSetId(t as u32);
+@@ -92,6 +95,11 @@
+                 }
+             }
+             let [read, write, delete] = damage;
++            let queries = t1.elapsed();
++            perf_line(&b, "block", &model.permission_set(s).name, encode, queries, std::time::Duration::ZERO);
++            if perf_mode() >= 2 {
++                extra(model, Holder::Set(s), None, &holds, &read, &write, &delete, &comps, &sets);
++            }
+             report.blocks.push(SetBlock {
+                 set: s,
+                 holds,
+@@ -108,8 +116,13 @@
+         }
+     }
+     for (i, check) in model.cannot.iter().enumerate() {
++        let t0 = std::time::Instant::now();
+         let mut b = Build::new(model, check.subject, check.origin, smt);
++        let encode = t0.elapsed();
++        let t1 = std::time::Instant::now();
+         let (met, chain) = b.cannot(check);
++        let rest = t1.elapsed();
++        perf_line(&b, "check", &format!("cannot-{}", i + 1), encode, rest, std::time::Duration::ZERO);
+         report.checks.push(CannotReport {
+             check: i,
+             met,
+@@ -122,6 +135,141 @@
+         }
+     }
+     report
++}
++
++fn perf_mode() -> u32 {
++    std::env::var("INFRACLE_PERF").ok().and_then(|s| s.parse().ok()).unwrap_or(0)
++}
++
++/// P49: one line per subject on stderr when `INFRACLE_PERF` is set.
++fn perf_line(
++    b: &Build,
++    kind: &str,
++    name: &str,
++    encode: std::time::Duration,
++    rest: std::time::Duration,
++    _chain: std::time::Duration,
++) {
++    if perf_mode() == 0 {
++        return;
++    }
++    let n = b.m.permission_sets.len();
++    let bound = n + n * (b.none_scope() + 1) + b.layers();
++    let sat = &b.f.sat;
++    eprintln!(
++        "perf\t{kind}\t{name}\tasked={}\trounds={}\tbound={bound}\tvars={}\tclauses={}\tgates={}\tqueries={}\tsats={}\tencode_ms={:.3}\trest_ms={:.3}\tsolve_ms={:.3}",
++        b.f.asked,
++        b.h.len() - 1,
++        sat_vars(b),
++        sat.clauses,
++        b.f.gates.len(),
++        sat.solves,
++        sat.sats,
++        encode.as_secs_f64() * 1e3,
++        rest.as_secs_f64() * 1e3,
++        sat.solve_ns as f64 / 1e6,
++    );
++}
++
++fn sat_vars(b: &Build) -> i32 {
++    b.f.sat.vars.len() as i32
++}
++
++/// P49 measurement modes, on a separate formula so the printed output is untouched:
++/// the first round at which the rounds are equal as functions (a SAT check per round), and how
++/// many solves the block needs when a goal true in an earlier model is not asked again.
++#[allow(clippy::too_many_arguments)]
++fn extra(
++    model: &Model,
++    subject: Holder,
++    origin: Option<NetworkId>,
++    holds: &[PermissionSetId],
++    read: &[ComponentId],
++    write: &[ComponentId],
++    delete: &[ComponentId],
++    comps: &[usize],
++    sets: &[usize],
++) {
++    // (1) the semantic fixpoint
++    let t0 = std::time::Instant::now();
++    let mut b = Build::new(model, subject, origin, false);
++    let top = b.top();
++    let mut semantic = top;
++    for k in 0..top {
++        let mut diffs = Vec::new();
++        for (row1, row0) in [(&b.h[k + 1].clone(), &b.h[k].clone())] {
++            for (x, y) in row1.iter().zip(row0.iter()) {
++                diffs.push(b.f.and(vec![*x, -*y]));
++            }
++        }
++        for s in 0..b.g[k].len() {
++            for (x, y) in b.g[k + 1][s].clone().iter().zip(b.g[k][s].clone().iter()) {
++                diffs.push(b.f.and(vec![*x, -*y]));
++            }
++        }
++        for (x, y) in b.r[k + 1].clone().iter().zip(b.r[k].clone().iter()) {
++            diffs.push(b.f.and(vec![*x, -*y]));
++        }
++        let any = b.f.or(diffs);
++        if !b.f.query(any, "changes") {
++            semantic = k;
++            break;
++        }
++    }
++    let fix_ms = t0.elapsed().as_secs_f64() * 1e3;
++    // (2) goals answered by an earlier model
++    let t1 = std::time::Instant::now();
++    let mut b = Build::new(model, subject, origin, false);
++    let k = b.top();
++    let mut goals: Vec<Lit> = Vec::new();
++    for &t in sets {
++        goals.push(b.h[k][t]);
++    }
++    for a in Action::DATA {
++        for &c in comps {
++            goals.push(b.goal(a, ComponentId(c as u32)));
++        }
++    }
++    let mut known = vec![false; goals.len()];
++    let mut answer = vec![false; goals.len()];
++    let mut solves = 0;
++    for i in 0..goals.len() {
++        if known[i] {
++            continue;
++        }
++        if b.f.is_const(goals[i]) {
++            known[i] = true;
++            answer[i] = goals[i] == b.f.truth();
++            continue;
++        }
++        solves += 1;
++        if b.f.query(goals[i], "goal") {
++            for j in i..goals.len() {
++                if !known[j] && b.f.value(goals[j]) {
++                    known[j] = true;
++                    answer[j] = true;
++                }
++            }
++        } else {
++            known[i] = true;
++        }
++    }
++    // (3) the remaining goals asked together: one solve says all are unsat
++    let reuse_ms = t1.elapsed().as_secs_f64() * 1e3;
++    let mut want = Vec::new();
++    for &t in sets {
++        want.push(holds.contains(&PermissionSetId(t as u32)));
++    }
++    for list in [read, write, delete] {
++        for &c in comps {
++            want.push(list.contains(&ComponentId(c as u32)));
++        }
++    }
++    let agree = want == answer;
++    eprintln!(
++        "extra\tsemantic_round={semantic}\tbuilt_rounds={top}\tfix_ms={fix_ms:.3}\treuse_solves={solves}\tgoals={}\treuse_ms={reuse_ms:.3}\tagree={agree}",
++        goals.len()
++    );
+ }
+ 
+ /// The indices of `names`, in name order.

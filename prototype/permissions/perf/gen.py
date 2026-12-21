@@ -10,12 +10,14 @@ Shapes:
 
 - `chain`: the audit's chain (prototype/permissions/audit/perf/gen.py): set i reads one component and
   assumes set i+1; the last deletes C0000. Unconditional, so the formula folds to constants.
-- `sparse`: an imported AWS account. Each set reads and writes a few named components, one write
-  only from the VPC (`.from(Vpc)`); a third of the sets assume one other set, whose `trusts` names
-  it; a tenth `pass` a set; a few deny a delete.
+- `sparse`: an imported AWS account. Each set reads and writes a few named components; a fifth of the
+  writes, assumes and deletes carry a source-network condition (`.from(Vpc)`, `.notFrom(Internet)`);
+  a third of the sets assume one other set, whose `trusts` names it; a tenth `pass` a set; a few
+  deny a delete. Component j runs as set j; half the components are compute (a write takes them
+  over).
 - `dense`: a CI/admin-heavy account. Each set trusts three to five others; a fifth of the sets
-  hold patterns (`assume("S00*")`, `read("C0*")`); a tenth hold `grant` of some set; conditions on
-  a third of the statements.
+  hold patterns (`assume("S00*")`, `read("C0*")`); three in a hundred hold `grant` of some set;
+  conditions on a third of the statements.
 - `guarded`: an organization after P47/P53/P48. Four accounts under an organization; every set
   and component in one; one `Policy` with denies per ten sets; one `Guardrail` (an SCP-like deny
   over an account, some with an `allow` ceiling, some with `over`) per twenty sets; `revoke` of a
@@ -56,7 +58,7 @@ def gen(n, shape, seed):
 
     def cond():
         r = rng.random()
-        if shape == "chain" or r > (0.33 if shape == "dense" else 0.15):
+        if shape == "chain" or r > (0.33 if shape == "dense" else 0.2):
             return ""
         return rng.choice([".from(Vpc)", ".notFrom(Internet)", ".from(Corp)"])
 
@@ -101,7 +103,7 @@ def gen(n, shape, seed):
                     g = name("S", rng.randrange(max(1, n // 10)))[:4]
                     allow[s].append(f'assume("{g}*"){cond()}')
                     allow[s].append(f'read("{name("C", rng.randrange(m))[:3]}*")')
-                if rng.random() < 0.1:
+                if rng.random() < 0.03:
                     allow[s].append(f"grant({rng.choice(S)})")
                 if rng.random() < 0.1:
                     deny[s].append(f"assume({rng.choice(S)}){cond()}")
@@ -162,7 +164,7 @@ def gen(n, shape, seed):
             fields.append(f"createdBy: [{created[s]}]")
         out.append(f"const {s}: PermissionSet = {{ {', '.join(fields)} }}")
     for j, c in enumerate(C):
-        runs = f", runsAs: [{S[j % n]}]" if j % 2 == 0 or shape == "chain" else ""
+        runs = f", runsAs: [{S[j % n]}]"
         typ = rng.choice(["vm", "function", "rdbms", "s3"]) if shape != "chain" else "vm"
         acct = f", account: {acct_of_comp[c]}" if guarded else ""
         out.append(f'const {c}: Component = {{ label: "{c.lower()}", type: "{typ}", in: Z, '
