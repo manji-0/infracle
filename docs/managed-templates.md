@@ -99,7 +99,7 @@ Pages that did not answer:
 
 ## What changes, per resource and role
 
-<!-- constrained-by ./iam-import.md#what-is-left-as-a-note -->
+<!-- constrained-by ./iam-import.md#what-is-left-as-a--note -->
 
 | Input | Today | After P48 (recommended options) |
 |---|---|---|
@@ -123,7 +123,7 @@ Each Decision lists its options with their cost and gives a recommendation. Ever
 
 - **Decision 3** changes the taken form of the audit's Decision 2 ("an ARN matches without its partition").
 - **Decision 7** changes P45 [D-unmapped](./iam-import.md#decision-d-unmapped-unknown-actions-and-wildcards) and P46's GCP note, and S3c's reading of an unknown role.
-- **Decision 8** changes how P45 reads custom roles ([What is left as a note](./iam-import.md#what-is-left-as-a-note)).
+- **Decision 8** changes how P45 reads custom roles ([What is left as a note](./iam-import.md#what-is-left-as-a--note)).
 - **Decision 2** changes the outcome P45 [D-managed](./iam-import.md#decision-d-managed-managed-policies-not-in-the-table) chose for `CloudWatchLambdaInsightsExecutionRolePolicy` ("qsecure's `reporter` stays out of the table").
 - **Decision 14** narrows what some denies cover under P53 [Decision 16](./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny-covers).
 
@@ -190,7 +190,7 @@ The user took Decision 2 as "keep `any("*")` for the rare remainder". This Decis
 | **(a) `any("*")` with a note, as today, for a managed ARN in neither the state nor the table: a deprecated policy (removed from the guide but still working where attached), a policy newer than the table, a wrong path, another partition (Decision 3)** | Reading unknown content as everything is the sound choice (the audit's words) |
 | (b) Read as nothing, with a note | A deprecated `AdministratorAccess`-like policy looks harmless |
 
-**Recommended: (a), unchanged.** The note says which case applies when the import can tell. A wrong path is detected when another path of the table has the same name. Another partition is detected from the ARN. Otherwise the note says the ARN is "not in the table fetched YYYY-MM-DD".
+**Recommended: (a), unchanged.** The note says which case applies when the import can tell. A wrong path is detected when another path of the table has the same name. Another partition is detected from the ARN. Otherwise the note says the ARN is not in the table and gives the table's fetch date.
 
 ### Decision 6: the source and storage of GCP roles
 
@@ -215,7 +215,7 @@ Storage:
 
 **This changes P45 [D-unmapped](./iam-import.md#decision-d-unmapped-unknown-actions-and-wildcards) ("A GCP predefined role that holds none of the table's permissions gives nothing, with no note") and P46's GCP note. It also changes S3c, which reads an unknown role as no publisher.**
 
-Today a `roles/…` name that no list holds reads as holding nothing, and P46's note says it "holds no permission of the action table". For a name the pages do not list, the import cannot know that: the role may be newer than the data, or the pages may be incomplete.
+Today a `roles/…` name that no list holds reads as holding nothing, and P46's note (`iam_gcp.rs`) says the role `holds no permission of the action table; read as giving nothing`. For a name the pages do not list, the import cannot know that: the role may be newer than the data, or the pages may be incomplete.
 
 | Option | Effect |
 |---|---|
@@ -264,7 +264,7 @@ Today a `roles/…` name that no list holds reads as holding nothing, and P46's 
 | `ssm:UpdateAssociation` | `write` on instances | inference | "You can update the association name and version, the document version, schedule, parameters" (*excerpt*); pointing an existing association at another document runs it on that association's targets, which may be any node |
 | `ssm:StartAutomationExecution` | nothing (on the known-nothing list) | page | "If you don't specify an assume role, Automation uses the context of the user who invoked the automation." With an assume role, it is `iam:PassRole`, which already reads |
 | `ec2-instance-connect:SendSerialConsoleSSHPublicKey` | `write` on instances | inference | "Pushes an SSH public key to the specified EC2 instance. The key remains for 60 seconds, which gives you 60 seconds to establish a serial console connection to the instance using SSH." The console's login needs a password-based user or GRUB set up on the instance, which the state does not show; read toward reachable |
-| `rds:RestoreDBInstanceFromDBSnapshot`, `RestoreDBInstanceToPointInTime`, `RestoreDBClusterFromSnapshot`, `RestoreDBClusterToPointInTime` | `read` of the database whose snapshots or backups they name | inference | "Creates a new DB instance from a DB snapshot." The restored copy holds the data. Reading it needs its master password, which `ModifyDBInstance` sets ("The new password for the master user."), on a copy that `Resource: "*"` covers |
+| `rds:RestoreDBInstanceFromDBSnapshot`, `RestoreDBInstanceToPointInTime`, `RestoreDBClusterFromSnapshot`, `RestoreDBClusterToPointInTime` | `read` of the database whose snapshots or backups they name | inference | "Creates a new DB instance from a DB snapshot." The restored copy holds the data. Its master password can be handed to Secrets Manager in the same call (`ManageMasterUserPassword`: "Specifies whether to manage the master user password with AWS Secrets Manager in the restored DB instance."), and secrets are read as held (P50, X2), as for `rds-data` below. `ModifyDBInstance` on the copy is a second way ("The new password for the master user.") |
 | `rds:ModifyDBSnapshotAttribute`, `ModifyDBClusterSnapshotAttribute`, `rds:CopyDBSnapshot` | `read` of the database | inference | "Adds an attribute and values to, or removes an attribute and values from, a manual DB snapshot." Sharing the `restore` attribute with an account the attacker holds lets that account restore it |
 | `rds-data:ExecuteStatement` | `read` and `write` of an Aurora cluster (resource type `cluster` only) | page for the effect, inference for the credential | "Runs a SQL statement against a database." "Data API uses database credentials stored in AWS Secrets Manager." Secrets are not modeled (P50, X2), so the credential is read as held |
 | `ec2:CreateSnapshot`, `ec2:ModifySnapshotAttribute` | `read` of the instance whose volumes they name | inference | "Creates a snapshot of an EBS volume". "Adds or removes permission settings for the specified snapshot." The instance's data is on its volumes |
@@ -293,7 +293,7 @@ The deeds of a snapshot row are `read`, not `delete`. `DeleteDBInstance`'s page 
 | Option | Effect |
 |---|---|
 | (a) The rows give nothing, with a note | Misses a documented escalation (a Deployment Manager editor acts as the project's Editor) |
-| **(b) Each is an identity named by D-names (`Identity<number>Cloudservices`, `Identity<number>Cloudbuild`), holding its documented default role on the project, joined with the grants the state gives it. The default role is left out when the state holds an authoritative binding of that role on the project (`google_project_iam_binding` or `google_project_iam_policy`) that does not name the account. The project number comes from `google_project`; without it the identity is written once per project with the number unknown, and a note** | Faithful to the pages. An authoritative binding is the only state that shows the default was removed |
+| **(b) Each is an identity named by D-names after its project (`IdentityCloudservices<Project>`, `IdentityCloudbuild<Project>`), holding its documented default role on the project, joined with the grants the state gives it. The default role is left out when the state holds an authoritative binding of that role on the project (`google_project_iam_binding` or `google_project_iam_policy`) that does not name the account. Its email needs the project number, which comes from `google_project`; without it the identity is still written, once per project, with a note that its email is unknown** | Faithful to the pages. An authoritative binding is the only state that shows the default was removed |
 | (c) Only the grants the state shows | Loses the default grant, which a state rarely holds |
 
 **Recommended: (b).** It is the only option that reads both what the page says Google grants and what the state shows was removed ([`t-o6-g4`](#checks), [`t-o6-g5`](#checks)). It adds identities, and those are a kind P45 already has. The Deployment Manager page carries a deprecation banner. The row stays while the service accepts the call.
@@ -453,7 +453,7 @@ Measured with `prototype/permissions/templates/measure.py` on the `07e1764` bina
 | `aws-eks`, `loki-aws` | `IamRoleCluster` and `IamRoleNode` `any("*")` | Both `allow: []`. The cluster policy's `ec2:ModifyInstanceAttribute` reaches no instance, since neither state declares one. The created sets disappear, and the notes name `autoscaling`, `elasticloadbalancing` and `eks-auth` as services with no row | `aws-eks/generated.infra`, `loki-aws/generated.infra` (stale since P45, regenerated only with a review) |
 | `qsecure`, and `qalone`, `pgq`, `samples/terraform-queue-secure` built from it | `IamRoleReporter` `any("*")`. S3b reads `LambdaFunctionReporter` as a sender of six channels | `read` and `delete` of the six queues, from `AWSLambdaSQSQueueExecutionRole`. `LambdaFunctionReporter` leaves the senders of `orders`, `audit`, `jobs`, `orphan`, `partner_in` and `results`, and the "allowing every send" note goes | `qsecure.expected.infra`, `qalone.expected.infra`, `pgq.expected.infra`, `samples/terraform-queue-secure/generated.infra`, `terraform_qsecure.rs` (senders, and the `resistsCompromise` cut sets at lines 330–334 that hold `LambdaFunctionReporter`) |
 | `aws-serverless` | its policies are among the 14 | unchanged | none |
-| `pgsecure` (GCP) | `roles/editor` on `shop-ci` | Under Decisions 12 and 13, `shop-ci` gains `assume` of `Identity<number>Cloudservices` and `Identity<number>Cloudbuild`, and `read`/`write` of the Cloud SQL instance, which it already had through `import` and `users.*`. The state has no `google_project` number, so each identity carries the note. No deed of `shop-ci` changes. The custom role `auditWriter` is active and reads as before | `pgsecure.expected.infra`, `pgq.expected.infra` |
+| `pgsecure` (GCP) | `roles/editor` on `shop-ci` | Under Decisions 12 and 13, `shop-ci` gains `assume` of `IdentityCloudservicesShopSynthetic` and `IdentityCloudbuildShopSynthetic`, and `read`/`write` of the Cloud SQL instance, which it already had through `import` and `users.*`. The state has no `google_project` number, so each identity carries the note. No deed of `shop-ci` changes. The custom role `auditWriter` is active and reads as before | `pgsecure.expected.infra`, `pgq.expected.infra` |
 | `gcp-iam-escalation` | `roles/cloudsql.admin` already gives `read` and `write` | `cloudsql.instances.login` adds nothing new | none |
 | Every other state | no AWS managed policy outside the 14, no GCP role outside the data, no custom role, no O6 action | unchanged | none |
 
@@ -472,10 +472,16 @@ Written before any implementation, in [`prototype/permissions/templates/`](../pr
   - **Default:** asserts the verdicts after P48.
   - **`--today`:** asserts the verdicts of the `07e1764` binary, which checks the script itself. Every case imports without an error, so each flip fails for the reason it states (the table, row or role reading is missing), not because the import fails.
   - **`--selfcheck`:** lays `expected/<case>.infra` over the binary's import and computes the verdicts with `../p47/load.py`, the P47 oracle's loader. Each `expected/<case>.wrong.infra` encodes a rejected option and must change the check it names. That gives the controls their teeth, since today's binary passes most of them by not reading the new data at all.
-- **`quotes.py`** searches every quote of this memo's Sources and O6 tables in the downloaded pages (cached under `out/pages/`, not tracked) and lists any that are not verbatim.
+- **`quotes.py`** searches every quote of this memo in the downloaded pages (not tracked; their directories are its arguments) and in `docs/`, and lists any that is not verbatim. On 2026-12-21 it found all 141.
 - **`measure.py`** measures the pinned outputs above. It is not a check.
 
-Results on the `07e1764` release binary (2026-12-21): see the [README](../prototype/permissions/templates/README.md#results).
+Results on the `07e1764` release binary (2026-12-21), detailed in the [README](../prototype/permissions/templates/README.md#results):
+
+| Mode | Result |
+|---|---|
+| `--today` | 23 of 23 pass: the script reproduces today's verdicts |
+| default | the 16 flips fail, each for its stated reason (the import's own note names it: an unknown managed policy read as `any("*")`, a boundary with no ceiling, the `data` source dropped, a role that "holds no permission of the action table", a custom role read whatever its stage, an action that maps "to no deed"); the 7 controls pass |
+| `--selfcheck` | 23 of 23 pass on the P47 oracle, and each of the 7 wrong files changes the check it names |
 
 ## Left out
 
