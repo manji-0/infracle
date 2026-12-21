@@ -35,7 +35,7 @@ All three serve more than the permission sets. S3b reads the managed table for `
   - A `roles/…` name that is not on the pages reads as holding nothing today. P46's note then says that the role holds no permission of the table, which the import cannot know (an optimistic reading).
   - A custom role whose stage is `DISABLED`, or which is deleted, still reads as granting its permissions.
   - An organization custom role is not read at all.
-- **O6.** Every row of the action table was checked against the Service Authorization Reference's machine-readable files and the API reference page of its action. 14 AWS rows change their tag from inference to page, and 4 page rows stay page with a sharper quote. Seven AWS actions and five GCP permissions are proposed as new rows. Three actions are proposed as known to give nothing ([O6](#o6-the-rows-checked-against-the-pages)).
+- **O6.** Every row of the action table was checked against the Service Authorization Reference's machine-readable files and the API reference page of its action. Of the 75 AWS rows (57 actions), 24 move from inference to page and one from page to inference; every action exists with the resource type its row acts on. Thirteen AWS actions and six GCP permissions are proposed as new rows, and one action as known to give nothing. `prototype/permissions/templates/o6.py` derives these counts from the crate's sources and the memo's table ([O6](#o6-the-rows-checked-against-the-pages)).
 
 The house rule decides every Decision. The import never claims protection the provider does not give. Where the model cannot know a document, it reads the document as giving everything. A pinned copy of a document is a dated fact, and the import says which version and which date it read.
 
@@ -91,8 +91,9 @@ The quotes for each row are in [the AWS table](#aws-rows) and [the GCP table](#g
 - The service reference JSON of `sts`, `iam`, `sqs`, `sns`, `lambda`, `ssm`, `ec2-instance-connect`, `ec2`, `rds`, `rds-db`, `rds-data` and `elasticache`.
 - Google: the Cloud SQL Admin API (`users.update`, `instances.export`, `instances.import`); Compute Engine (`instances.setServiceAccount`, Linux startup scripts, adding SSH keys); Cloud SQL IAM authentication and IAM users; Cloud Build (the default service account, IAM roles); Deployment Manager (access control, `deployments.insert`); IAM (`roles.patch`, custom roles).
 
-Pages that did not answer:
+Requests that failed, and what was used instead:
 
+- `roles.list` of the IAM API answered `403 PERMISSION_DENIED` without credentials. The roles and permissions reference pages were used instead ([Decision 6](#decision-6-the-source-and-storage-of-gcp-roles)).
 - `elasticache:Connect` has no API page (`API_Connect` is 404). It is a permission only. Its service reference entry gives the resources `replicationgroup`, `serverlesscache` and `user`.
 - The ElastiCache Service Authorization Reference page was downloaded, but its description of `Connect` was not found in the HTML.
 - No page says whether an AWS managed policy has the same document in `aws-cn` or `aws-us-gov` ([Open questions](#open-questions)).
@@ -123,6 +124,7 @@ Each Decision lists its options with their cost and gives a recommendation. Ever
 
 - **Decision 3** changes the taken form of the audit's Decision 2 ("an ARN matches without its partition").
 - **Decision 7** changes P45 [D-unmapped](./iam-import.md#decision-d-unmapped-unknown-actions-and-wildcards) and P46's GCP note, and S3c's reading of an unknown role.
+- **Decision 12** extends P45 [D-principals](./iam-import.md#decision-d-principals-which-principals-become-sets) with two accounts Google creates.
 - **Decision 8** changes how P45 reads custom roles ([What is left as a note](./iam-import.md#what-is-left-as-a--note)).
 - **Decision 2** changes the outcome P45 [D-managed](./iam-import.md#decision-d-managed-managed-policies-not-in-the-table) chose for `CloudWatchLambdaInsightsExecutionRolePolicy` ("qsecure's `reporter` stays out of the table").
 - **Decision 14** narrows what some denies cover under P53 [Decision 16](./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny-covers).
@@ -269,6 +271,16 @@ Today a `roles/…` name that no list holds reads as holding nothing, and P46's 
 | `rds-data:ExecuteStatement` | `read` and `write` of an Aurora cluster (resource type `cluster` only) | page for the effect, inference for the credential | "Runs a SQL statement against a database." "Data API uses database credentials stored in AWS Secrets Manager." Secrets are not modeled (P50, X2), so the credential is read as held |
 | `ec2:CreateSnapshot`, `ec2:ModifySnapshotAttribute` | `read` of the instance whose volumes they name | inference | "Creates a snapshot of an EBS volume". "Adds or removes permission settings for the specified snapshot." The instance's data is on its volumes |
 
+**The restore rows.** No restore call takes a new master password (`RestoreDBInstanceFromDBSnapshot` has no `MasterUserPassword` parameter). What the call does take is `ManageMasterUserPassword`, which hands the copy's password to Secrets Manager. So the row's whole content is how the copy's password is read.
+
+| Option | Effect |
+|---|---|
+| (a) Restore gives nothing: the copy is a new database the model does not hold | Misses the documented route to the data (the audit's `aws-44`, `real = unmet`) |
+| (b) Restore gives `read` only with a second row that resets the copy's password: `rds:ModifyDBInstance` on an ARN that covers some copy (`db:*`, or a pattern) | Faithful to the two calls. A secret in Secrets Manager is still not read (P50) |
+| **(c) Restore gives `read` on its own: the call may set `ManageMasterUserPassword`, and a secret is read as held, as for `rds-data` below and P50's X2 reading** | Pessimistic: it never claims the copy unreadable. It may say `unmet` for a caller who cannot read the secret |
+
+**Recommended: (c).** The model reads no secret, so it cannot know the caller lacks `secretsmanager:GetSecretValue` on the copy's secret. A reading that needs that fact would claim protection the provider does not give. `t-o6-a3` follows (c). Under (b) it would be a control that stays `met`. Once P50 models secrets, (c) narrows to (b) or to the secret's readers.
+
 A snapshot or backup row matches its `Resource` against the snapshots of the declaration, whose names the state does not give. It is read as `rds-db:connect` is (P46): an Allow covers the database when **some** snapshot ARN of it matches (`arn:<p>:rds:<region>:<account>:snapshot:*`, `cluster-snapshot:*`), and a Deny covers it only when it covers every one. The EC2 rows match the instance's volume IDs (`root_block_device`, `ebs_block_device`, `aws_volume_attachment`). An instance whose volumes the state does not give is matched as "some volume", with a note.
 
 The deeds of a snapshot row are `read`, not `delete`. `DeleteDBInstance`'s page says "manual DB snapshots of the DB instance aren't deleted"; deleting snapshots harms no live data.
@@ -276,6 +288,8 @@ The deeds of a snapshot row are `read`, not `delete`. `DeleteDBInstance`'s page 
 ### Decision 12: new GCP rows and Google's default grants
 
 <!-- constrained-by ./audit-permissions-2026-12.md#o6-missing-rows-on-kinds-the-import-declares -->
+
+**Option (b) below extends P45 [D-principals](./iam-import.md#decision-d-principals-which-principals-become-sets): it writes a set for an account that no resource of the state names, the Google APIs Service Agent and the legacy Cloud Build service account, with the role Google grants it by default.**
 
 | Permission | Proposed | Tag | Why |
 |---|---|---|---|
@@ -392,7 +406,8 @@ Each row of `iam_actions.rs` and of `iam_gcp.rs` `ROWS`, with what the pages say
 | `ec2:ModifyInstanceAttribute` → `write` | yes (`instance`) | "Changes the instance's user data to the specified value." User guide: "you can update the instance user data for a stopped instance" and "By default, user data scripts and cloud-init directives run only during the boot cycle when you first launch an instance." | inference | inference: needs a stop and a start, and a boot that runs user data |
 | `ec2:TerminateInstances` → `delete` | yes | "Terminates (deletes) the specified instances." | inference | **page** |
 | `rds-db:connect` → `read`, `write` | permission only (`db-user`) | P46's quote; the privileges of the user are not in the state | inference | inference |
-| `rds:ModifyDBInstance`, `ModifyDBCluster` → `read`, `write` | yes (`db`; `cluster`) | `MasterUserPassword`: "The new password for the master user." "Amazon RDS API operations never return the password, so this operation provides a way to regain access to a primary instance user if the password is lost." | inference | **page** for the instance; the cluster's: "The new password for the master database user." |
+| `rds:ModifyDBInstance` → `read`, `write` | yes (`db`) | `MasterUserPassword`: "The new password for the master user." "Amazon RDS API operations never return the password, so this operation provides a way to regain access to a primary instance user if the password is lost." | inference | **page** |
+| `rds:ModifyDBCluster` → `read`, `write` | yes (`cluster`) | `MasterUserPassword`: "The new password for the master database user." The page does not say the password regains access | inference | inference |
 | `rds:CreateDBSnapshot` → `read` | yes (`db`, `snapshot`) | "Creates a snapshot of a DB instance." | inference | inference: needs a restore or a share ([Decision 11](#decision-11-new-aws-rows)) |
 | `rds:StartExportTask` → `read` | yes (`snapshot`, `cluster`) | "Starts an export of DB snapshot or DB cluster data to Amazon S3." The data lands in a bucket the caller names | inference | **page** |
 | `rds:DeleteDBInstance` → `delete` | yes (`db`) | "Deletes a previously provisioned DB instance." | inference | **page** |
@@ -402,7 +417,7 @@ Each row of `iam_actions.rs` and of `iam_gcp.rs` `ROWS`, with what the pages say
 | `elasticache:DeleteReplicationGroup` → `delete` | yes | "Deletes an existing replication group." | inference | **page** |
 | Known nothing: `lambda:InvokeFunction` | permission (`lambda:Invoke` is the API) | "Invokes a Lambda Event Function." Running the function's own code changes nothing in it | — | inference, unchanged |
 
-Counted: 14 rows move from inference to page (the bold ones). `lambda:UpdateFunctionConfiguration` moves from page to inference: the page states "settings", and that the settings take the function over is a reading. No other page row loses its tag. No existing deed changes. Every action exists with the resource type its row acts on.
+Counted by `o6.py`: of 75 rows, 24 move from inference to page (the bold ones). `lambda:UpdateFunctionConfiguration` moves from page to inference: the page states "settings", and that the settings take the function over is a reading. No other page row loses its tag. No existing deed changes. Every action exists with the resource type its row acts on.
 
 ### GCP rows
 
@@ -411,6 +426,8 @@ Counted: 14 rows move from inference to page (the bold ones). `lambda:UpdateFunc
 | `iam.serviceAccounts.actAs` → `pass` | P45: "lets a principal attach a service account to a resource" | page |
 | `getAccessToken`, `implicitDelegation`, `signBlob`, `signJwt`, `iam.serviceAccountKeys.create` → `assume` | P45: "lets principals create short-lived credentials for a service account" | page |
 | `iam.serviceAccounts.setIamPolicy` → `assume` | the caller grants itself a token role | inference (D-indirect) |
+| `iam.serviceAccounts.create` → created sets (`createdBy`) | P47: Created principals | page |
+| `iam.serviceAccounts.getOpenIdToken` (in `gcp_roles.rs`, no row) → nothing | P47: an OpenID token is no access token | inference, unchanged |
 | `resourcemanager.{projects,folders,organizations}.setIamPolicy` → `grant` | P47's quotes | page |
 | `pubsub.topics.publish`, `subscriptions.consume`, `topics.delete` | S3c's sources | page |
 | `run.services.update` / `.delete` | P47: deploying needs `roles/run.developer` and `actAs` | page |
@@ -429,6 +446,8 @@ The GCP rows gain a tag field like the AWS rows. Their deeds do not change.
 ## Fixes written against these decisions
 
 <!-- derived-from #decisions -->
+
+The retagging needs one test change. `iam_actions.rs`'s `every_row_names_a_service_and_an_action` allows `Page` only for `sts`, `iam`, `lambda` and `ssm`. The 24 rows that move to page add `sqs`, `sns`, `ec2-instance-connect`, `ec2`, `rds` and `elasticache`. The test becomes the check of [Decision 10](#decision-10-page-or-inference): each row exists in the pinned service reference with the resource type it acts on (`o6.py` does that today).
 
 | Part | Decisions | Probes that flip | Controls that keep their verdict |
 |---|---|---|---|
@@ -453,9 +472,22 @@ Measured with `prototype/permissions/templates/measure.py` on the `07e1764` bina
 | `aws-eks`, `loki-aws` | `IamRoleCluster` and `IamRoleNode` `any("*")` | Both `allow: []`. The cluster policy's `ec2:ModifyInstanceAttribute` reaches no instance, since neither state declares one. The created sets disappear, and the notes name `autoscaling`, `elasticloadbalancing` and `eks-auth` as services with no row | `aws-eks/generated.infra`, `loki-aws/generated.infra` (stale since P45, regenerated only with a review) |
 | `qsecure`, and `qalone`, `pgq`, `samples/terraform-queue-secure` built from it | `IamRoleReporter` `any("*")`. S3b reads `LambdaFunctionReporter` as a sender of six channels | `read` and `delete` of the six queues, from `AWSLambdaSQSQueueExecutionRole`. `LambdaFunctionReporter` leaves the senders of `orders`, `audit`, `jobs`, `orphan`, `partner_in` and `results`, and the "allowing every send" note goes | `qsecure.expected.infra`, `qalone.expected.infra`, `pgq.expected.infra`, `samples/terraform-queue-secure/generated.infra`, `terraform_qsecure.rs` (senders, and the `resistsCompromise` cut sets at lines 330–334 that hold `LambdaFunctionReporter`) |
 | `aws-serverless` | its policies are among the 14 | unchanged | none |
-| `pgsecure` (GCP) | `roles/editor` on `shop-ci` | Under Decisions 12 and 13, `shop-ci` gains `assume` of `IdentityCloudservicesShopSynthetic` and `IdentityCloudbuildShopSynthetic`, and `read`/`write` of the Cloud SQL instance, which it already had through `import` and `users.*`. The state has no `google_project` number, so each identity carries the note. No deed of `shop-ci` changes. The custom role `auditWriter` is active and reads as before | `pgsecure.expected.infra`, `pgq.expected.infra` |
+| `pgsecure` (GCP) | `roles/editor` on `shop-ci` | Two new sets, `IdentityCloudservicesShopSynthetic` (Editor) and `IdentityCloudbuildShopSynthetic` (`roles/cloudbuild.builds.builder`), each with a note that its email is unknown (the state has no `google_project`). `shop-ci` gains `assume` of both (Decision 12). `cloudsql.instances.login` gives `shop-ci` `read` and `write` of the instance, which it already has through `import` and `users.*` (Decision 13). On the state's resources, `shop-ci` reaches nothing new: Editor already gives it every deed the agent's Editor gives. The custom role `auditWriter` is active and reads as before | `pgsecure.expected.infra`, `pgq.expected.infra` (two set declarations and one `assume` each) |
+| `aws-iam-escalation` | `AdministratorAccess` reads `any("*")`; `PowerUserAccess` (`reports`) reads `read("*")`, `write("*")`, `delete("*")`, `assume("*")` | Both match every new AWS row, and both already read as patterns that cover every deed the rows give. Unchanged | none (beyond `IamRoleInsights` above) |
 | `gcp-iam-escalation` | `roles/cloudsql.admin` already gives `read` and `write` | `cloudsql.instances.login` adds nothing new | none |
-| Every other state | no AWS managed policy outside the 14, no GCP role outside the data, no custom role, no O6 action | unchanged | none |
+| Every other state | `sweep.py` finds no grant of a role that holds a new permission, and no Allow that matches a new action | unchanged | none |
+
+`prototype/permissions/templates/sweep.py` lists every state that a new row reaches. On 2026-12-21 it found exactly the three states above.
+
+**The check scripts.** They build their states with the audit labs. `gcplab.scene()` grants `sql-admin` `roles/owner`, which holds every new GCP permission. So every GCP case of `p47/checks.py`, `guardrails/checks.py`, `audit/t_gcp.py` and this stage's `checks.py` gains the two agent sets and `assume` of them for `ServiceAccountAdmin`. Owner already gives every deed that Editor or the builder role gives, and a set that reaches `ServiceAccountAdmin` reaches the agents only through it. So no verdict of those scripts changes by this route. Each was re-derived by hand:
+
+- **P47 `checks.py`:** its GCP cases grant `atk` `roles/owner` on a folder or the organization, so `atk` already holds everything. No verdict changes.
+- **P53 `guardrails/checks.py`:** the GCP deny cases deny `delete` of the instance, and no new row gives `delete`. The cases that deny every principal (`principalSet://goog/public:all`) bind the agents too. `g-gd-01`, `g-gd-05`, `g-gd-06` and `g-gd-07` deny `atk` alone, and `atk` (`roles/cloudsql.admin`) holds no permission that reaches an agent; its new `cloudsql.instances.login` gives `read` and `write`, which `import` and `users.*` already give, so `g-gd-07` stays `unmet`. No verdict changes.
+- **`p45-checks`:** both fixtures as above. No verdict changes, beyond `IamRoleInsights`.
+- **The audit probes.** These are real-world verdicts, not pinned expectations:
+  - `t_aws.py` goes from 64 agreeing, 7 pessimistic, 7 optimistic to 67, 7, 4: `aws-27` (`CreateAssociation`), `aws-29` (serial console) and `aws-44` (restore only) now agree.
+  - `t_gcp.py` goes from 42, 2, 6 to 45, 2, 3: `gcp-15` (Deployment Manager), `gcp-16` (`iam.roles.update`) and `gcp-27` (IAM database login) now agree.
+  - `gcp-17` (Cloud Build) stays optimistic. The audit's remark in `t_gcp.py` reads the legacy account as broad by default before 2024, unverified, while the page gives it `roles/cloudbuild.builds.builder`, which holds no `cloudsql.instances.delete`. This memo follows the page.
 
 Two changes are changes of a hand-chosen expectation:
 
@@ -473,6 +505,8 @@ Written before any implementation, in [`prototype/permissions/templates/`](../pr
   - **`--today`:** asserts the verdicts of the `07e1764` binary, which checks the script itself. Every case imports without an error, so each flip fails for the reason it states (the table, row or role reading is missing), not because the import fails.
   - **`--selfcheck`:** lays `expected/<case>.infra` over the binary's import and computes the verdicts with `../p47/load.py`, the P47 oracle's loader. Each `expected/<case>.wrong.infra` encodes a rejected option and must change the check it names. That gives the controls their teeth, since today's binary passes most of them by not reading the new data at all.
 - **`quotes.py`** searches every quote of this memo in the downloaded pages (not tracked; their directories are its arguments) and in `docs/`, and lists any that is not verbatim. On 2026-12-21 it found all 141.
+- **`o6.py`** reads every row of `iam_actions.rs`, `iam_gcp.rs` and `gcp_roles.rs`, joins it with the AWS rows table above, and checks that every action exists in the service reference JSON with the resource types it lists, and every GCP permission in the generated data with the same holders as `gcp_roles.rs`. It gives the counts of the Overview: 75 AWS rows, 24 up and 1 down; 13 new AWS actions and 1 known to give nothing; 28 GCP permissions with rows and 29 holder lists, all equal; problems 0.
+- **`sweep.py`** lists the states that a new row reaches ([Pinned outputs](#pinned-outputs)).
 - **`measure.py`** measures the pinned outputs above. It is not a check.
 
 Results on the `07e1764` release binary (2026-12-21), detailed in the [README](../prototype/permissions/templates/README.md#results):
@@ -499,4 +533,5 @@ Results on the `07e1764` release binary (2026-12-21), detailed in the [README](.
 - **`elasticache:Connect`.** It has no API page, and its Service Authorization Reference description was not found in the downloaded HTML. It stays an inference.
 - **Which Cloud Build account a project uses.** That depends on organization settings the state rarely shows. Decision 12 reads the legacy account, the case that needs no `actAs`. A state that shows the organization policy could narrow it.
 - **The GCP data's size on regeneration.** 212 MB of HTML. A CI job that regenerates weekly should cache by `ETag`.
-- **Pages read through a summary:** none. Every page was downloaded and searched directly, and no fetch was refused.
+- **Pages read through a summary:** none. Every page was downloaded and searched directly. No site refused a fetch. The two failed requests (`roles.list` 403, `API_Connect` 404) are under [Sources](#pages-read-for-the-o6-rows).
+- **What `quotes.py` proves.** It finds each quote of 25 characters or more somewhere in the downloaded pages and `docs/`, not on the page the row cites. Shorter fragments ("have no effect", "are inactivated") are inside longer quotes it does find.
