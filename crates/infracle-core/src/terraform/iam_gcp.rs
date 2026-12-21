@@ -12,6 +12,7 @@ use super::messaging::Notes;
 use super::pubsub::{first, full_name, google_managed, policy_bindings};
 use super::skeleton::{Deed, Grantee, Identity};
 use super::state::{Address, Resource};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod deny;
@@ -496,7 +497,9 @@ struct Grant<'a> {
     role: String,
     member: String,
     condition: Option<String>,
-    owner: &'a Address,
+    /// The resource the grant comes from, whose notes name it; an agent's default grant has
+    /// none, and its notes name the agent.
+    owner: Cow<'a, Address>,
 }
 
 /// What one grant lets its member do: the item, and for a takeover of compute, the component
@@ -724,7 +727,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         _ => String::new(),
                     };
                     self.notes.add(
-                        g.owner,
+                        &g.owner,
                         format!(
                             "no google_project of the state gives where the project {p} lies; {} \
                              is read as above it",
@@ -770,7 +773,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         // The members of each custom role (Decisions 8 and 12).
         for g in &grants {
             if g.role.starts_with("projects/") || g.role.starts_with("organizations/") {
-                if let Some(holder) = self.holder(&g.member, g.owner) {
+                if let Some(holder) = self.holder(&g.member, &g.owner) {
                     if !self
                         .role_members
                         .contains(&(g.role.clone(), holder.clone()))
@@ -783,10 +786,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         // Who may create a service account where (Decision 8): a grant of a role that holds the
         // create on a project, or a folder or organization above it.
         for g in &grants {
-            if !self.permissions(&g.role, g.owner).contains(&CREATE) {
+            if !self.permissions(&g.role, &g.owner).contains(&CREATE) {
                 continue;
             }
-            let Some(holder) = self.holder(&g.member, g.owner) else {
+            let Some(holder) = self.holder(&g.member, &g.owner) else {
                 continue;
             };
             let projects = self.projects_under(&g.scope);
@@ -797,13 +800,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut silent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut gave: Vec<(Identity, String, Vec<Gave<'a>>)> = Vec::new();
         for g in &grants {
-            let Some(holder) = self.holder(&g.member, g.owner) else {
+            let Some(holder) = self.holder(&g.member, &g.owner) else {
                 continue;
             };
             let (items, none) = self.items(g, &holder);
             if let Some(title) = &g.condition {
                 self.notes.add(
-                    g.owner,
+                    &g.owner,
                     format!(
                         "the condition {title} is not read; read as granting {} to {}",
                         g.role, g.member
@@ -859,12 +862,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         for g in &grants {
             if matches!(g.scope, Scope::Resource(_) | Scope::Subscription(_))
                 || !self
-                    .permissions(&g.role, g.owner)
+                    .permissions(&g.role, &g.owner)
                     .contains(&"iam.serviceAccounts.actAs")
             {
                 continue;
             }
-            let Some(holder) = self.holder(&g.member, g.owner) else {
+            let Some(holder) = self.holder(&g.member, &g.owner) else {
                 continue;
             };
             let projects = self.projects_under(&g.scope);
@@ -1148,14 +1151,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             let Identity::Credential(label) = &agent.identity else {
                 continue;
             };
-            // The grant has no resource of its own: notes on it name the agent.
-            let owner: &'a Address = Box::leak(Box::new(Address::new(label.clone())));
             out.push(Grant {
                 scope: Scope::Projects(vec![agent.project.clone()]),
                 role: agent.default_role().to_string(),
                 member: agent.member(),
                 condition: None,
-                owner,
+                owner: Cow::Owned(Address::new(label.clone())),
             });
         }
         out
@@ -1496,7 +1497,7 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// What one grant lets its member do, and whether its role holds no permission of the table.
     fn items(&mut self, g: &Grant<'a>, holder: &Identity) -> (Vec<Gave<'a>>, bool) {
-        let (held, active) = self.permissions_of(&g.role, g.owner);
+        let (held, active) = self.permissions_of(&g.role, &g.owner);
         let mut items = Vec::new();
         for (permission, deed, kind, indirect) in rows() {
             if !held.contains(&permission) {
@@ -1512,7 +1513,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
                 if indirect {
                     self.notes.add(
-                        g.owner,
+                        &g.owner,
                         format!(
                             "{permission} on {} is read as {}",
                             self.name_of(&target),
@@ -1745,7 +1746,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             role: role.to_string(),
             member: member.to_string(),
             condition,
-            owner: &r.address,
+            owner: Cow::Borrowed(&r.address),
         };
         if t.ends_with("_iam_policy") {
             return policy_bindings(a.text("policy_data"))

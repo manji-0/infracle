@@ -455,7 +455,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             if revoked.is_empty() {
                 continue;
             }
-            let Some(holder) = self.holder(&g.member, g.owner) else {
+            let Some(holder) = self.holder(&g.member, &g.owner) else {
                 continue;
             };
             let items: Vec<Item> = revoked
