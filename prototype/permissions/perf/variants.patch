@@ -1,7 +1,7 @@
 diff -ru a/crates/infracle-core/src/permissions/formula.rs b/crates/infracle-core/src/permissions/formula.rs
---- a/crates/infracle-core/src/permissions/formula.rs	2026-12-22 01:01:57
-+++ b/crates/infracle-core/src/permissions/formula.rs	2026-12-22 01:04:57
-@@ -254,6 +254,19 @@
+--- a/crates/infracle-core/src/permissions/formula.rs	2026-12-22 01:09:14
++++ b/crates/infracle-core/src/permissions/formula.rs	2026-12-22 02:00:24
+@@ -286,6 +286,19 @@
          sat
      }
  
@@ -22,8 +22,8 @@ diff -ru a/crates/infracle-core/src/permissions/formula.rs b/crates/infracle-cor
      pub fn value(&self, l: Lit) -> bool {
          if l == self.truth {
 diff -ru a/crates/infracle-core/src/permissions/mod.rs b/crates/infracle-core/src/permissions/mod.rs
---- a/crates/infracle-core/src/permissions/mod.rs	2026-12-22 01:01:57
-+++ b/crates/infracle-core/src/permissions/mod.rs	2026-12-22 01:04:57
+--- a/crates/infracle-core/src/permissions/mod.rs	2026-12-22 01:11:03
++++ b/crates/infracle-core/src/permissions/mod.rs	2026-12-22 02:00:24
 @@ -67,7 +67,10 @@
      let mut report = Report::default();
      let sets = names_order(model.permission_sets.iter().map(|s| s.name.as_str()));
@@ -148,7 +148,7 @@ diff -ru a/crates/infracle-core/src/permissions/mod.rs b/crates/infracle-core/sr
  /// The indices of `names`, in name order.
  fn names_order<'a>(names: impl Iterator<Item = &'a str>) -> Vec<usize> {
      let mut v: Vec<(&str, usize)> = names.enumerate().map(|(i, n)| (n, i)).collect();
-@@ -340,10 +448,26 @@
+@@ -345,10 +453,26 @@
      r: Vec<Vec<Lit>>,
      sets: Vec<usize>,
      comps: Vec<usize>,
@@ -175,13 +175,14 @@ diff -ru a/crates/infracle-core/src/permissions/mod.rs b/crates/infracle-core/sr
          let n = m.permission_sets.len();
          let positions = match origin {
              Some(o) => (0..m.networks.len() as u32)
-@@ -392,7 +516,21 @@
+@@ -398,8 +522,22 @@
              r: Vec::new(),
              sets: names_order(m.permission_sets.iter().map(|s| s.name.as_str())),
              comps: names_order(m.components.iter().map(|c| c.name.as_str())),
 +            semfix: semfix || shared,
 +            shared: None,
          };
+         b.running = (0..n).map(|t| b.compute_running_scan(t)).collect();
 +        if shared {
 +            let lits = (0..n)
 +                .map(|s| {
@@ -197,7 +198,7 @@ diff -ru a/crates/infracle-core/src/permissions/mod.rs b/crates/infracle-core/sr
          b.rounds();
          b
      }
-@@ -813,8 +951,12 @@
+@@ -831,8 +969,12 @@
          let scopes = self.none_scope() + 1;
          let layers = self.layers();
          let (t, f) = (self.f.truth(), self.f.falsity());
@@ -212,7 +213,7 @@ diff -ru a/crates/infracle-core/src/permissions/mod.rs b/crates/infracle-core/sr
          self.g.push(vec![vec![f; scopes]; n]);
          self.r.push(vec![f; layers]);
          // Every bit is monotone, and a round that turns none on is the fixpoint.
-@@ -879,7 +1021,35 @@
+@@ -897,7 +1039,35 @@
                  // Each round is a function of the one before: nothing changes from here on.
                  break;
              }

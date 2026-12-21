@@ -85,7 +85,7 @@ def rows(binary, parts, smt2, jobs, env, only=None):
             models = [(g, p) for g, p in models if g not in ("tracked", "composed") or p in keep]
             work = [(g, p, c) for g, p in models for c in cmds]
         else:
-            work = [(g, p, c) for (g, p, c) in only if c in cmds and (g in parts)]
+            work = [(g, p, c) for (g, p, c) in only if c in cmds and g.split("-")[0] in parts]
         out = list(ex.map(lambda w: run_one(binary, env, *w), work))
     return out
 
