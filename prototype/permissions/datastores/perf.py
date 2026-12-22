@@ -5,8 +5,10 @@ adds what an import would add, and times today's binary:
 
   stores   one store per two sets (no `runsAs`), read by three sets each. This is measured as it
            would be: a store is a component, whatever its type.
-  secrets  `stores`, and one secret per eight sets that `unlocks` the login of a component, which reads
-           and writes it (P50d). Two sets read each; every fourth is under a key as `caller(K)`, which
+  secrets  `stores`, and one secret per eight sets that `unlocks` the login of a database, which reads and
+           writes it, as an import writes them (P50d). A database runs as no set. A login that wrote a
+           component that does would be a new escalation, and those cost the same by `runsAs`: 45 s
+           against 49 s for `audit-sparse` 100. Two sets read each secret; every fourth is under a key as `caller(K)`, which
            one of the two reads. Needs a binary that knows the field.
   policies `stores`, each `shareable`, and one set per eight that may rewrite the policy of one
            (P50b). Needs a binary that knows the field; `--only policies` runs this column alone.
@@ -35,7 +37,6 @@ OUT = os.path.join("prototype", "permissions", "datastores", "out", "perf")
 def grown(text, secrets, policies=False, keys=False):
     sets = re.findall(r"^const (\w+): PermissionSet", text, re.M)
     zone = re.search(r"^const (\w+): Zone", text, re.M).group(1)
-    comps = re.findall(r"^const (\w+): (?:Component|Ec2Instance|Lambda)", text, re.M)
     gives, new = {s: [] for s in sets}, []
     for i in range(len(sets) // 2):
         shared = ", shareable: true" if policies else ""
@@ -50,7 +51,8 @@ def grown(text, secrets, policies=False, keys=False):
             gives[sets[(i * 8 + 5) % len(sets)]].append(f"grant(Store{(i * 3) % (len(sets) // 2):03})")
     if secrets:
         for i in range(max(1, len(sets) // 8)):
-            at = comps[(i * 11) % len(comps)]
+            at = f"Database{i:03}"
+            new.append(f'const {at}: Component = {{ label: "database {i}", type: "rds", in: {zone} }}')
             new.append(f'const Login{i:03}: PermissionSet = {{ label: "login {i}", allow: [read({at}), write({at})], trusts: [] }}')
             sealed = f", encryptedWith: [caller(SecretKey{i:03})]" if i % 4 == 0 else ""
             new.append(f'const Secret{i:03}: Component = {{ label: "secret {i}", type: "secret", in: {zone}, unlocks: [Login{i:03}]{sealed} }}')

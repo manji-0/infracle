@@ -1,4 +1,6 @@
-// P48 check, written before the implementation from docs/managed-templates.md and the generated
-// data alone: the declarations the import must write for case t-o6-a3 (checks.py), laid over
-// today's import. The tags name the Decisions of docs/managed-templates.md (M1 .. M15).
-const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(DbInstanceOrders)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" } // M11: rds:RestoreDBInstanceFromDBSnapshot on *: some snapshot of orders matches
+// The declarations the import must write for case t-o6-a3 (checks.py), laid over today's import. P48
+// wrote read(DbInstanceOrders) here (docs/managed-templates.md, Decision 11). Since P50d a restore creates
+// the set of who opens the copy (docs/data-policies.md, Decision 10), as in d-res-01 of ../../datastores.
+const Derived: Account = { label: "what a secret, a restored copy or a grant gives" }
+const DbInstanceOrdersCopy: PermissionSet = { label: "a restored copy of aws_db_instance.orders", allow: [read(DbInstanceOrders)], trusts: [IamRoleAdmin], account: Derived, createdBy: [IamRoleAtk, IamRoleAdmin] }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }
