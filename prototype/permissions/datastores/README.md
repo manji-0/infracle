@@ -69,4 +69,38 @@ Seconds, median of three runs, one benchmark at a time. Other programs were runn
 
 Before a set block left out the terms that the principal outside gives too, `audit-sparse` 200 with policies took 41.06 s, over its budget of 35. On 100 sets the change took the formula of a block from 2408 to 713 variables; the stores without policies have 661. The rounds (11.8) stay as they were.
 
+## Results on P50c (2026-12-22)
+
+`d-kms-01` and `d-kms-04` left `LATER`. `d-kms-06` stays with P50d: it asks about the login a secret holds.
+
+| Command | Result |
+|---|---|
+| `checks.py` | 57 flips, 7 controls; left to a later stage 9 (P50d: `d-kms-06`, `d-sec-01`, `d-sec-02`, `d-sec-04`, `d-res-01`, `d-data-01`; P50e: `g-sm-01` twice, `g-kms-01`); failures 0 |
+| `checks.py --selfcheck` | 32 wrong-import checks; failures 0 |
+| `oracle.py B 500 4242 --p50b` and `--p50c`, and seeds 7 and 99 | ok, every model agrees. With `--p50c` each of the 10 mutants changes at least 16 of the 500 models of seed 4242 |
+| `load.py --core B` | 19 checks, 10 mutants, failures 0 |
+| `keys.py B 3000 4242`, and seeds 7, 99, 1, 2 and 3 | 270000 checks, about a fifth reached by AWS's rules; false `met` 0; wider than the rules only where its header says so |
+| `availability.py B --after` | ok |
+| `perf.py B` | 11 rows in 5 columns, 0 over the budget, by the table below |
+
+`keys.py` found seven wrong `met` while the import was written. Each now has a test in `crates/infracle-cli/tests/terraform_keys.rs`.
+
+Seconds, median of three runs, one benchmark at a time (load average 2 to 5 on 18 cores).
+
+| Model, sets, command | Budget | Base | Stores | Stores and secrets | Stores with policies | Stores with keys |
+|---|---|---|---|---|---|---|
+| `audit-chain` 100 `compromise` | 2.0 | 1.40 | 1.56 | 1.93 | 1.77 | 1.77 |
+| `audit-chain` 200 `compromise` | 20.0 | 13.14 | 15.20 | 18.73 | 15.62 | 14.61 |
+| `audit-chain` 400 `verify` | 2.0 | 0.61 | 0.61 | 0.77 | 0.73 | 0.67 |
+| `chain` 400 `verify` | 6.0 | 2.58 | 2.58 | 3.35 | 3.05 | 2.74 |
+| `audit-sparse` 100 `compromise` | 3.0 | 1.37 | 1.46 | 1.95 | 1.66 | 1.65 |
+| `audit-sparse` 200 `compromise` | 35.0 | 18.13 | 19.11 | 27.65 | 22.79 | 22.10 |
+| `sparse` 400 `compromise` | 4.0 | 2.01 | 2.45 | 3.44 | 3.27 | 2.83 |
+| `dense` 100 `compromise` | 4.0 | 1.83 | 2.21 | 2.66 | 2.48 | 2.47 |
+| `dense` 200 `compromise` | 50.0 | 18.49 | 22.45 | 29.17 | 26.68 | 25.89 |
+| `guarded` 400 `compromise` | 8.0 | 3.94 | 4.67 | 5.19 | 5.64 | 5.16 |
+| `guarded` 400 `verify` | 0.1 | 0.02 | 0.02 | 0.03 | 0.02 | 0.02 |
+
+The first two rows were measured while the machine was still settling. In alternating runs afterwards, against the binary of `0c1fe2a` on the base models, the medians were 1.03 s against 1.01 (`audit-chain` 100), 1.37 against 1.33 (`audit-sparse` 100), 2.55 against 2.35 (`chain` 400) and 11.01 against 9.92 (`audit-chain` 200). A model without the new fields is thus 2 to 11% slower, with the same output.
+
 `out/` holds the generated files and is not tracked.
