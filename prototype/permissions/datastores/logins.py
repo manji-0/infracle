@@ -84,6 +84,8 @@ def value(rng):
     """A value and what it really holds: logins of databases, or "key", the user's access key."""
     db = rng.choice(DBS)
     other = {"host": HOST[db], "username": "report", "password": "fake-of-another-user"}
+    two = DBS[1 - DBS.index(db)]
+    mixed = {"DB_HOST": HOST[db], "DB_PASSWORD": "fake-of-another-user", "REPORT_PASSWORD": PASSWORD[two]}
     return rng.choice([
         (PASSWORD[db], {db}), (json.dumps({"password": PASSWORD[db]}), {db}),
         (json.dumps({"host": HOST[db], "username": "app", "password": PASSWORD[db]}), {db}),
@@ -91,6 +93,10 @@ def value(rng):
         (json.dumps({"id": KEY_ID, "secret": KEY_SECRET}), {"key"}),
         (json.dumps({"token": "abc"}), set()), (json.dumps({"host": "api.example.test"}), set()),
         (json.dumps({"one": PASSWORD["one"], "two": PASSWORD["two"]}), {"one", "two"}),
+        # One value with the settings of a whole application: an address or a key explains one credential.
+        (json.dumps(dict(mixed, DB_PASSWORD=PASSWORD[db])), set(DBS)), (json.dumps(mixed), set(DBS)),
+        ("".join(f"{k}={v}\n" for k, v in mixed.items()), set(DBS)),
+        (json.dumps({"id": KEY_ID, "secret": KEY_SECRET, "db_password": PASSWORD[db]}), {"key", db}),
     ])
 
 

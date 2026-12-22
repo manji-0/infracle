@@ -247,6 +247,87 @@ fn a_value_that_names_an_address_of_the_database_unlocks_it() {
 }
 
 #[test]
+fn an_address_explains_one_password_beside_it_and_no_other_credential() {
+    // One value with the settings of a whole application: the host of `orders`, and what may be the
+    // password of `ledger`, which the state does not give.
+    let more = || vec![known(), ledger(json!({"master_password": null}))];
+    let env = |a: &str| {
+        format!("# app\nDB_HOST={HOST}\nDB_PASSWORD='{a}'\nexport REPORT_PASSWORD=fake-second\n")
+    };
+    for text in [
+        json!({"DB_HOST": HOST, "DB_PASSWORD": PASSWORD, "REPORT_PASSWORD": "fake-second"}).to_string(),
+        json!({"DB_HOST": HOST, "DB_PASSWORD": "fake-other-user", "REPORT_PASSWORD": "fake-second"})
+            .to_string(),
+        json!({"DB_HOST": HOST, "DB_PASSWORD": PASSWORD, "REPORT": "fake-second"}).to_string(),
+        json!({"DB_URL": format!("postgres://app:fake-other-user@{HOST}/x"), "REPORT_PASSWORD": "fake-second"})
+            .to_string(),
+        json!({"URLS": format!("postgres://app:{PASSWORD}@{HOST}/x,postgres://app:fake-second@db.internal/y")})
+            .to_string(),
+        env(PASSWORD),
+        env("fake-other-user"),
+    ] {
+        let out = with_value(&text, more());
+        assert!(reaches(&out, "IamRoleAtk", "read", DB), "{text}\n{out}");
+        assert!(reaches(&out, "IamRoleAtk", "read", CLUSTER), "{text}\n{out}");
+        note(&out, WAY_OUT);
+    }
+    // What the address does explain opens nothing else.
+    for text in [
+        json!({"host": HOST, "username": "report-user", "password": "fake-other-user"}).to_string(),
+        format!("postgres://app:fake-other-user@{HOST}/x"),
+        format!("host={HOST} user=app password=fake-other-user"),
+        format!("HOST={HOST}\nPASSWORD=fake-other-user\n"),
+    ] {
+        let out = with_value(&text, more());
+        assert_eq!(unlocks(&out), "[DbInstanceOrdersLogin]", "{text}\n{out}");
+    }
+}
+
+#[test]
+fn an_address_or_a_key_explains_no_credential_of_the_other_kind() {
+    let id = "AKIAFAKEFAKEFAKEFAKE";
+    let fake = "fakefakefakefakefakefakefakefakefakefake";
+    let user = |key: Option<Value>| {
+        let ci = json!({"name": "ci", "arn": format!("arn:aws:iam::{HOME}:user/ci")});
+        let mut all = vec![
+            res("aws_iam_user.ci", ci),
+            res(
+                "aws_iam_user_policy.ci",
+                json!({"name": "ci", "user": "ci", "policy": doc(json!([allow(json!("s3:GetObject"), "*")]))}),
+            ),
+            known(),
+        ];
+        all.extend(key.map(|k| res("aws_iam_access_key.ci", k)));
+        all
+    };
+    let held = |out: &str| reaches(out, "IamRoleAtk", "hold", "IamUserCi");
+    // The key is of no resource of the state.
+    let text = json!({"DB_HOST": HOST, "DB_PASSWORD": PASSWORD, "AWS_ACCESS_KEY_ID": id,
+                      "AWS_SECRET_ACCESS_KEY": fake});
+    assert!(held(&with_value(&text.to_string(), user(None))));
+    // The state has the key without its secret, and the value has a text as long as one.
+    let text = json!({"DB_HOST": HOST, "DB_PASSWORD": PASSWORD, "TOKEN": fake});
+    let key = json!({"user": "ci", "id": id, "secret": null});
+    assert!(held(&with_value(&text.to_string(), user(Some(key)))));
+    // The address names a login, which an access key is not.
+    let text = json!({"DB_HOST": HOST, "AWS_SECRET_ACCESS_KEY": fake});
+    let key = json!({"user": "ci", "id": id, "secret": null});
+    assert!(held(&with_value(&text.to_string(), user(Some(key)))));
+    // The key is the user's, and the password beside it may be the database's.
+    let text = json!({"id": id, "secret": fake, "db_password": "fake-maybe-it"});
+    let mut all = user(Some(json!({"user": "ci", "id": id, "secret": null})));
+    all.retain(|r| r["type"] != "aws_db_instance");
+    all.push(orders(json!({"password": null})));
+    let out = with_value(&text.to_string(), all.clone());
+    assert!(held(&out), "{out}");
+    assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+    // The secret of a key explains itself by the id beside it.
+    let text = json!({"id": id, "secret": fake});
+    let out = with_value(&text.to_string(), all);
+    assert_eq!(unlocks(&out), "[IamUserCi]", "{out}");
+}
+
+#[test]
 fn an_address_the_state_does_not_give_is_matched_by_the_identifier() {
     // `address` is known after apply; RDS builds it from the identifier.
     let text = json!({"host": HOST, "password": "fake-other-user"}).to_string();

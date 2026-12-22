@@ -118,7 +118,7 @@ The six P50d entries left `LATER`: `d-kms-06`, `d-sec-01`, `d-sec-02`, `d-sec-04
 | `availability.py B --after` | ok |
 | `perf.py B` | 11 rows in 5 columns; one over the budget under load and none when measured again, by the table below |
 
-`logins.py` found one wrong `met` while the import was written, and tests written by hand three more. Each has a test in `crates/infracle-cli/tests/terraform_secrets.rs`.
+`logins.py` found one wrong `met` while the import was written, and tests written by hand four more. Each has a test in `crates/infracle-cli/tests/terraform_secrets.rs`.
 
 **What the wider reading of Decision 10 (c) costs.** A build that lets RDS keep the password of a restored copy for Oracle only, as the AWS pages say, changes 646 of 48000 checks on 3000 states of `logins.py`, all from `unmet` to `met`, none of them reached by the rules. No verdict of `checks.py` here, in `../templates/` or in `../guardrails/` differs.
 

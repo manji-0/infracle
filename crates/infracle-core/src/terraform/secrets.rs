@@ -495,22 +495,40 @@ impl Leaf {
         self.key.as_deref().unwrap_or_default().to_ascii_lowercase()
     }
 
+    /// How many credentials the text shows by its own words: the logins of its URLs, and in a text
+    /// with no key, each word for a password.
+    fn credentials(&self) -> usize {
+        let text = self.text.to_ascii_lowercase();
+        let words = match self.key {
+            None => text.matches("pass").count() + text.matches("pwd").count(),
+            Some(_) => 0,
+        };
+        urls_with_login(&text)
+            .max(words)
+            .max(usize::from(self.is_password_like()))
+    }
+
+    /// It stands where an access key would.
+    fn is_named_key(&self) -> bool {
+        const WORDS: [&str; 3] = ["accesskey", "access_key", "secretkey"];
+        let key = self.key();
+        WORDS.iter().any(|w| key.contains(w))
+    }
+
+    fn may_be_key(&self) -> bool {
+        self.text.chars().count() >= ACCESS_KEY_SECRET
+    }
+
     /// The text may be a password or an access key by where it stands: under a key that says so, or
     /// after a word or in a URL that does.
     fn is_password_like(&self) -> bool {
         const WORDS: [&str; 5] = ["pass", "pwd", "accesskey", "access_key", "secretkey"];
         let key = self.key();
         let text = self.text.to_ascii_lowercase();
-        let in_url = text.split("://").skip(1).any(|rest| {
-            let front = rest.split(['/', '?', ' ', '\n']).next().unwrap_or_default();
-            front
-                .rsplit_once('@')
-                .is_some_and(|(user, _)| user.contains(':'))
-        });
         key == "pw"
             || key.ends_with("_pw")
             || WORDS.iter().any(|w| key.contains(w))
-            || in_url
+            || urls_with_login(&text) > 0
             || (self.key.is_none() && WORDS.iter().any(|w| text.contains(w)))
     }
 
@@ -535,6 +553,19 @@ impl Leaf {
     fn may_be_password(&self) -> bool {
         self.text.chars().count() >= SHORTEST && !NO_PASSWORD.contains(&self.key().as_str())
     }
+}
+
+/// The URLs of a text that hold a user and a password.
+fn urls_with_login(text: &str) -> usize {
+    let rests = text.split("://").skip(1);
+    rests
+        .filter(|rest| {
+            let front = rest.split(['/', '?', ' ', '\n']).next().unwrap_or_default();
+            front
+                .rsplit_once('@')
+                .is_some_and(|(user, _)| user.contains(':'))
+        })
+        .count()
 }
 
 /// The leaves of a value; `None` when it looks like JSON and is not.
@@ -563,6 +594,26 @@ fn read_text(
             Err(_) => {}
         }
     }
+    if let Some(lines) = settings(text) {
+        let mut whole = true;
+        let mut mine = 0;
+        for line in lines {
+            match line {
+                Some((k, v)) if mine > 0 => {
+                    whole &= read_text(v, Some(k), mine, objects, depth + 1, out)
+                }
+                // A section, or the first line.
+                line => {
+                    *objects += 1;
+                    mine = *objects;
+                    if let Some((k, v)) = line {
+                        whole &= read_text(v, Some(k), mine, objects, depth + 1, out);
+                    }
+                }
+            }
+        }
+        return whole;
+    }
     let mut whole = true;
     if let Some(inner) = base64_decoded(text).filter(|_| depth < 8) {
         let inner_key = key.unwrap_or_default();
@@ -574,6 +625,43 @@ fn read_text(
         text: text.to_string(),
     });
     whole
+}
+
+/// The lines of a text that is a file of settings, each `KEY=value` or `key: value`, and `None` for
+/// the head of a section. A text of one line is none: a password may look like one.
+fn settings(text: &str) -> Option<Vec<Option<(&str, &str)>>> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with(['#', ';']))
+        .collect();
+    if text.trim().lines().count() < 2 {
+        return None;
+    }
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    let read = |line: &'_ str| -> Option<Option<(usize, usize)>> {
+        if line.starts_with('[') && line.ends_with(']') {
+            return Some(None);
+        }
+        let start = line.strip_prefix("export ").map_or(0, |_| "export ".len());
+        let at = start + line[start..].find(['=', ':'])?;
+        let key = line[start..at].trim();
+        // `scheme://` is a URL, not a key.
+        let url = line[at..].starts_with("://");
+        (!key.is_empty() && key.chars().all(part) && !url).then_some(Some((start, at)))
+    };
+    lines
+        .into_iter()
+        .map(|line| {
+            Some(read(line)?.map(|(start, at)| {
+                let value = line[at + 1..].trim();
+                let bare = ['"', '\'']
+                    .iter()
+                    .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q));
+                (line[start..at].trim(), bare.unwrap_or(value))
+            }))
+        })
+        .collect()
 }
 
 fn read_value(
@@ -1198,57 +1286,104 @@ fn look(ids: &Ids<'_>, s: &Resource, dbs: &[Database<'_>], keys: &[UserKey<'_>])
     f
 }
 
+/// What of an object of a value is found, to tell which other texts of it that explains.
+#[derive(Default)]
+struct Beside {
+    /// The databases a text without a credential names, by the one whose users each has.
+    named: BTreeSet<usize>,
+    /// Those of which the object holds the master password.
+    opened: BTreeSet<usize>,
+    /// The keys whose id it holds, and those whose secret it does.
+    ids: BTreeSet<usize>,
+    secrets: BTreeSet<usize>,
+}
+
 /// Compares one value with every credential and every address of the state.
+///
+/// An address says what one password beside it is for, and the id of a key what one secret beside
+/// it is: a value may hold the settings of a whole application.
 fn compare(f: &mut Finding, leaves: &[Leaf], dbs: &[Database<'_>], keys: &[UserKey<'_>]) {
-    // What each leaf is found to be, and the objects a database is named in.
-    let mut known = vec![false; leaves.len()];
-    let mut objects: BTreeSet<usize> = BTreeSet::new();
-    for (l, leaf) in leaves.iter().enumerate() {
+    let mut beside: BTreeMap<usize, Beside> = BTreeMap::new();
+    // The texts nothing in themselves explains.
+    let mut open: Vec<&Leaf> = Vec::new();
+    for leaf in leaves {
+        let object = beside.entry(leaf.object).or_default();
+        let (mut named, mut opened) = (BTreeSet::new(), BTreeSet::new());
         for (i, db) in dbs.iter().enumerate() {
             if db.password.is_some_and(|p| leaf.holds(p)) {
                 f.holds.insert(i);
                 f.places.insert(i);
-                known[l] = true;
+                opened.insert(db.same);
             }
             let key = leaf.key();
-            let named = ["dbinstanceidentifier", "dbclusteridentifier"].contains(&key.as_str())
+            let by_id = ["dbinstanceidentifier", "dbclusteridentifier"].contains(&key.as_str())
                 && db.identifiers.contains(&leaf.text.to_ascii_lowercase());
             let at = leaf.forms().iter().any(|t| {
                 let t = t.to_ascii_lowercase();
                 db.hosts.iter().any(|h| has_host(&t, h))
                     || db.bare.iter().any(|b| has_rds_host(&t, b))
             });
-            if named || at {
+            if by_id || at {
                 f.holds.insert(i);
-                objects.insert(leaf.object);
+                named.insert(db.same);
             }
         }
+        let mut found_keys = 0;
         for (k, key) in keys.iter().enumerate() {
             let id = key.id.is_some_and(|id| leaf.text.contains(id));
+            let secret = key.secret.is_some_and(|s| leaf.holds(s));
             if id {
-                objects.insert(leaf.object);
+                object.ids.insert(k);
             }
-            if id || key.secret.is_some_and(|s| leaf.holds(s)) {
+            if secret {
+                object.secrets.insert(k);
+            }
+            if id || secret {
                 f.keys.insert(k);
-                known[l] = true;
+                found_keys += 1;
             }
+        }
+        let credentials = leaf.credentials();
+        let found = named.union(&opened).count() + found_keys;
+        // The text of an address alone is no credential, and explains one beside it.
+        if credentials == 0 {
+            object.named.extend(named);
+        }
+        object.opened.extend(opened);
+        if found == 0 || credentials > found {
+            open.push(leaf);
         }
     }
-    for (l, leaf) in leaves.iter().enumerate() {
-        if known[l] || objects.contains(&leaf.object) {
-            continue;
+    for (object, beside) in &beside {
+        let here = || open.iter().filter(|l| l.object == *object);
+        let logins = beside.named.difference(&beside.opened).count();
+        let secrets = beside.ids.difference(&beside.secrets).count();
+        let is_secret = |l: &Leaf| secrets > 0 && (l.is_named_key() || l.may_be_key());
+        let is_login = |l: &Leaf| !is_secret(l) && !l.is_named_key() && l.credentials() > 0;
+        let all_secrets = here().filter(|l| is_secret(l)).count() <= secrets;
+        let all_logins = here()
+            .filter(|l| is_login(l))
+            .map(|l| l.credentials())
+            .sum::<usize>()
+            <= logins;
+        for leaf in here() {
+            if (is_secret(leaf) && all_secrets) || (is_login(leaf) && all_logins) {
+                continue;
+            }
+            if has_key_id(&leaf.text) {
+                f.somebody = true;
+                f.why.insert(
+                    "it holds an access key that is no aws_iam_access_key of the state".to_string(),
+                );
+            }
+            if leaf.is_password_like() {
+                f.unknown(
+                    "a password in it is none the state gives, and nothing says what it is for",
+                );
+            }
+            f.may_be_password |= leaf.may_be_password();
+            f.may_be_key |= leaf.may_be_key();
         }
-        if has_key_id(&leaf.text) {
-            f.somebody = true;
-            f.why.insert(
-                "it holds an access key that is no aws_iam_access_key of the state".to_string(),
-            );
-        }
-        if leaf.is_password_like() {
-            f.unknown("a password in it is none the state gives, and nothing says what it is for");
-        }
-        f.may_be_password |= leaf.may_be_password();
-        f.may_be_key |= leaf.text.chars().count() >= ACCESS_KEY_SECRET;
     }
 }
 
