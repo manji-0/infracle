@@ -11,15 +11,40 @@ use infracle_syntax::{Arg, Call, Ident, Predicate, Value, ValueKind};
 /// What a statement is, for the messages that say how to write one.
 const STATEMENT: &str = "a statement is `read(X)`, `write(X)`, `delete(X)`, `assume(S)`, `pass(S)`, `grant(S)`, `revoke(S)` or `any(X)`, optionally followed by `.from(N)` or `.notFrom(N)`";
 
+/// What an entry of `admits` is, for the same messages.
+const ADMITTANCE: &str = "an entry of `admits` is `read(X)`, `write(X)`, `delete(X)`, `grant(X)` or `any(X)`, where X is a permission set or an account, optionally followed by `.from(N)` or `.notFrom(N)`";
+
+/// Where a statement is written, which says what it may name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// `allow` or `deny`: what the action is done to.
+    Document,
+    /// `admits` of a component: who may do the action to it (docs/data-policies.md, Decision 6).
+    Admits,
+}
+
+impl Place {
+    fn help(self) -> &'static str {
+        match self {
+            Place::Document => STATEMENT,
+            Place::Admits => ADMITTANCE,
+        }
+    }
+}
+
 impl Resolver {
     /// The statements of a permission set's `allow` or `deny`: one, or a list of them.
     pub(super) fn statements(&mut self, subject: Node, field: &Ident, value: &Value) {
         if !matches!(
             subject,
-            Node::PermissionSet(_) | Node::Policy(_) | Node::Guardrail(_)
+            Node::PermissionSet(_) | Node::Policy(_) | Node::Guardrail(_) | Node::Component(_)
         ) {
             return;
         }
+        let place = match subject {
+            Node::Component(_) => Place::Admits,
+            _ => Place::Document,
+        };
         let items: Vec<&Value> = match &value.kind {
             ValueKind::List(vs) => vs.iter().collect(),
             _ => vec![value],
@@ -30,16 +55,17 @@ impl Resolver {
                 self.err(
                     Code::InvalidClause,
                     v.span,
-                    format!("`{}` takes statements; {STATEMENT}", field.name),
+                    format!("`{}` takes statements; {}", field.name, place.help()),
                 );
                 continue;
             };
-            if let Some(statement) = self.statement(pred) {
+            if let Some(statement) = self.statement(pred, place) {
                 out.push(statement);
             }
         }
         let allow = field.name == "allow";
         match subject {
+            Node::Component(c) => self.model.components[c.index()].admits = Some(out),
             Node::PermissionSet(p) => {
                 let set = &mut self.model.permission_sets[p.index()];
                 if allow {
@@ -68,7 +94,7 @@ impl Resolver {
         }
     }
 
-    /// The rules on accounts and documents that need every declaration read
+    /// The rules on accounts, documents and keys that need every declaration read
     /// (docs/grant-scope.md, Output and diagnostics): a `Policy` is attached to one set, in that
     /// set's account (`PolicyAccount`), and accounts are not `partOf` each other in a cycle.
     pub(super) fn check_layers(&mut self) {
@@ -102,6 +128,20 @@ impl Resolver {
                         );
                         self.err(Code::PolicyAccount, policy.span, message);
                     }
+                }
+            }
+        }
+        // Each data component is reported once, at the key that leads back to it.
+        for i in 0..self.model.components.len() {
+            let start = ComponentId(i as u32);
+            for used in self.model.component(start).encrypted_with.clone() {
+                if self.model.keys_of(used.key).contains(&start) {
+                    let message = format!(
+                        "`{}` is encrypted with `{}`, which is encrypted with `{0}` through a cycle",
+                        self.model.component(start).name,
+                        self.model.component(used.key).name
+                    );
+                    self.err(Code::InvalidClause, used.span, message);
                 }
             }
         }
@@ -161,44 +201,70 @@ impl Resolver {
         self.model.guardrails[g.index()].bounds = out;
     }
 
-    fn statement(&mut self, pred: &Predicate) -> Option<Statement> {
+    fn statement(&mut self, pred: &Predicate, place: Place) -> Option<Statement> {
         let call = &pred.call;
-        let Some(action) = Action::parse(&call.name.name) else {
+        let action = Action::parse(&call.name.name)
+            .filter(|a| place == Place::Document || a.on_components());
+        let Some(action) = action else {
             self.err(
                 Code::InvalidClause,
                 call.name.span,
-                format!("`{}` is no action; {STATEMENT}", call.name.name),
+                match (place, Action::parse(&call.name.name)) {
+                    (Place::Admits, Some(_)) => format!(
+                        "`{}` is not done to a component; {ADMITTANCE}",
+                        call.name.name
+                    ),
+                    _ => format!("`{}` is no action; {}", call.name.name, place.help()),
+                },
             );
             return None;
         };
         if call.args.is_empty() {
-            self.err(
-                Code::InvalidClause,
-                call.span,
-                format!(
+            let message = match place {
+                Place::Document => format!(
                     "`{}` names what it is done to, as in `{0}(Name)` or `{0}(\"Prefix*\")`",
                     action.word()
                 ),
-            );
+                Place::Admits => format!(
+                    "`{}` names whom it admits, as in `{0}(App)`",
+                    action.word()
+                ),
+            };
+            self.err(Code::InvalidClause, call.span, message);
             return None;
         }
         let mut kinds = Vec::new();
-        if action.on_components() {
-            kinds.extend([Root::Component, Root::Role]);
-        }
-        if action.on_sets() {
-            kinds.push(Root::PermissionSet);
-        }
-        if action.on_layers() {
-            kinds.extend([Root::Policy, Root::Guardrail]);
-        }
-        if action.on_accounts() {
-            kinds.push(Root::Account);
+        if place == Place::Admits {
+            kinds.extend([Root::PermissionSet, Root::Account]);
+        } else {
+            if action.on_components() {
+                kinds.extend([Root::Component, Root::Role]);
+            }
+            if action.on_sets() {
+                kinds.push(Root::PermissionSet);
+            }
+            if action.on_layers() {
+                kinds.extend([Root::Policy, Root::Guardrail]);
+            }
+            if action.on_accounts() {
+                kinds.push(Root::Account);
+            }
         }
         let mut ok = true;
         let mut targets = Vec::new();
         for arg in &call.args {
             match arg {
+                Arg::Str { text, span } if place == Place::Admits => {
+                    self.err(
+                        Code::InvalidClause,
+                        *span,
+                        format!(
+                            "`admits` takes no pattern (\"{text}\"): name each permission set, or \
+                             the account they are in"
+                        ),
+                    );
+                    ok = false;
+                }
                 Arg::Str { text, span } => targets.push(Grantee::Pattern(text.clone(), *span)),
                 Arg::Ident(_) => match self.node(arg, &kinds) {
                     Some(Node::Component(c)) => targets.push(Grantee::Component(c)),
@@ -209,6 +275,11 @@ impl Resolver {
                     Some(Node::Guardrail(x)) => targets.push(Grantee::Guardrail(x)),
                     _ => ok = false,
                 },
+                _ if place == Place::Admits => {
+                    let message = format!("`{}` takes names; {ADMITTANCE}", action.word());
+                    self.err(Code::InvalidClause, arg.span(), message);
+                    ok = false;
+                }
                 _ => {
                     self.err(
                         Code::InvalidClause,

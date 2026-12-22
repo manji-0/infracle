@@ -138,7 +138,8 @@ pub enum Shape {
     Form,
     /// The route table of a network: `{ OnPrem: [Dx1, Dx2], default: NatA }`.
     Routes,
-    /// The statements of a permission set: `[read(Orders), assume(Deployer).from(CorpLan)]`.
+    /// The statements of a permission set, `[read(Orders), assume(Deployer).from(CorpLan)]`, or
+    /// the entries of a component's `admits`, `[read(App), any(Prod)]`.
     Statements,
     /// The sets a guardrail binds: permission sets, accounts and patterns, `[Org, "Ci*"]`.
     Bounds,
@@ -270,6 +271,8 @@ const COMPONENT: &[FieldSpec] = &[
     field("compromisable", Shape::Flag),
     relation("runsAs", &[Root::PermissionSet], &[]),
     field("shareable", Shape::Flag),
+    field("admits", Shape::Statements),
+    relation("encryptedWith", &[Root::Component], &["caller"]),
     relation("account", &[Root::Account], &[]),
     field("address", Shape::Text),
     field("terraform", Shape::Text),

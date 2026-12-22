@@ -6,7 +6,9 @@
 //! none), `r[k][l]` (layer `l` is revoked: a set's own deny, a `Policy` or a `Guardrail`), and
 //! `o[k][c]` (the policy of the `shareable` component `c` is rewritten: docs/data-policies.md,
 //! Decision 5). From an `o` bit on, the sets of `c`'s account are allowed on it, and so is a
-//! principal of the attacker's own outside, the "outsider".
+//! principal of the attacker's own outside, the "outsider". A component with `admits` also asks
+//! its own policy (Decision 6), and one with `encryptedWith` its keys (Decision 7): both are read
+//! per request and per goal, and add no bit.
 //! A one-hot choice of the attacker's position is made for each request a condition covers, and
 //! the goals are asked under assumptions. Rounds keep a cycle of escalations from holding itself
 //! up; each round turns on a bit or the closure is fixed, so the number of bits bounds them.
@@ -273,9 +275,25 @@ struct Request {
     /// The bit of `o` that allows it: the target's, when it is `shareable` and the holder is let
     /// in by a policy the attacker writes there.
     opened: Option<usize>,
+    /// What the target's own policy says of the holder, for a component with `admits`.
+    admission: Option<Admission>,
     /// `(layer, covered)`: the set's own deny, a `Policy`'s deny, a guardrail's deny or ceiling.
     layers: Vec<(usize, Lit)>,
     context: Option<Vec<(Position, Lit)>>,
+}
+
+/// Whom the `admits` of a component lets in (docs/data-policies.md, Decision 6). In one account an
+/// entry that names the set is enough, and one that names the account lets the set's own allow
+/// count. Across accounts the set's own allow is needed beside either.
+#[derive(Clone, Copy)]
+struct Admission {
+    /// An entry names the set.
+    named: Lit,
+    /// An entry names an account that holds the set.
+    account: Lit,
+    same: bool,
+    /// Across accounts: the bit of `o` by which a policy the attacker wrote admits the set.
+    opened: Option<usize>,
 }
 
 /// The formula of one subject.
@@ -624,6 +642,26 @@ impl<'m> Build<'m> {
             set.is_none() || scope.is_none() || xa.is_none() || scope == xa
         });
         let none: &'m [Statement] = &[];
+        // The entries of the target's own policy: whether each names the set, or its account.
+        let entries: Option<(Picked, Picked)> = match (obj, set) {
+            (Object::Component(c), Some(_)) if self.applies(a, obj) => {
+                m.component(c).admits.as_deref().map(|list| {
+                    let who = |hit: &dyn Fn(&Grantee) -> bool| {
+                        list.iter()
+                            .filter(|st| st.action.covers(a) && st.targets.iter().any(hit))
+                            .collect::<Picked>()
+                    };
+                    (
+                        who(&|t| matches!(t, Grantee::Set(x) if x.index() == s)),
+                        who(&|t| match t {
+                            Grantee::Account(x) => scope.is_some_and(|sa| m.within(sa, *x)),
+                            _ => false,
+                        }),
+                    )
+                })
+            }
+            _ => None,
+        };
         let pick = |b: &Self, list: &'m [Statement], holder: Option<usize>, scope| {
             list.iter()
                 .filter(|st| b.covers(st, a, obj, holder, scope))
@@ -677,6 +715,7 @@ impl<'m> Build<'m> {
                     .iter()
                     .flat_map(|(_, x, y)| x.iter().chain(y.iter().flatten())),
             )
+            .chain(entries.iter().flat_map(|(x, y)| x.iter().chain(y)))
             .copied()
             .collect();
         let conditional = all.iter().any(|st| !st.conditions.is_empty());
@@ -732,12 +771,26 @@ impl<'m> Build<'m> {
         layers.retain(|&(_, l)| l != falsity);
         // A block prints answers only, so it leaves out a way in that another term of the same
         // disjunction has already: a `cannot` keeps it, for the chain that names the set.
-        let known = self.fixpoint == Fixpoint::Function && set.is_some() && slot.is_some();
-        let opened = slot.filter(|_| !(known && self.outsider_as_well(a, obj, &layers)));
+        let known = self.fixpoint == Fixpoint::Function
+            && set.is_some()
+            && self.slot(obj).is_some()
+            && !self.by_one_identity(a, obj)
+            && self.outsider_as_well(a, obj, &layers);
+        let opened = slot.filter(|_| !known);
+        let admission = entries.map(|(named, account)| {
+            let same = scope.is_none() || self.account_of(obj).is_none_or(|x| Some(x) == scope);
+            Admission {
+                named: any(self, &named),
+                account: any(self, &account),
+                same,
+                opened: self.slot(obj).filter(|_| !same && !known),
+            }
+        });
         let r = Request {
             own: self.f.or(own),
             granted,
             opened,
+            admission,
             layers,
             context,
         };
@@ -760,6 +813,22 @@ impl<'m> Build<'m> {
                 .iter()
                 .any(|&(x, by)| x == l && (by == truth || by == covered))
         })
+    }
+
+    /// Whether the request may be one of the two a reader needs together, the data and its key
+    /// (Decision 7): then who makes it matters, and the outsider's own request does not stand for
+    /// the set's.
+    fn by_one_identity(&self, a: Action, obj: Object) -> bool {
+        let Object::Component(c) = obj else {
+            return false;
+        };
+        a == Action::Read
+            && (self.m.component(c).caller_keys().next().is_some()
+                || self
+                    .m
+                    .components
+                    .iter()
+                    .any(|x| x.caller_keys().any(|k| k == c)))
     }
 
     /// The statement's conditions, all true at the request's position.
@@ -809,6 +878,11 @@ impl<'m> Build<'m> {
             .iter()
             .map(|&x| self.g[k][s][x])
             .chain(r.opened.map(|i| self.o[k][i]))
+            .chain(
+                r.admission
+                    .and_then(|x| x.opened)
+                    .map(|i| self.o[k][i]),
+            )
             .chain(r.layers.iter().map(|&(l, _)| self.r[k][l]))
             .collect();
         if let Some((last, l)) = self.perms.get(&(s, a, obj)) {
@@ -818,8 +892,26 @@ impl<'m> Build<'m> {
         }
         let mut allowed = vec![r.own];
         allowed.extend(r.granted.iter().map(|&x| self.g[k][s][x]));
-        allowed.extend(r.opened.map(|i| self.o[k][i]));
-        let allowed = self.f.or(allowed);
+        let opened = r.opened.map(|i| self.o[k][i]);
+        let allowed = match r.admission {
+            None => {
+                allowed.extend(opened);
+                self.f.or(allowed)
+            }
+            Some(x) => {
+                let own = self.f.or(allowed);
+                if x.same {
+                    let through = self.f.and(vec![own, x.account]);
+                    let ways = [x.named, through].into_iter().chain(opened).collect();
+                    self.f.or(ways)
+                } else {
+                    let policy = x.opened.map(|i| self.o[k][i]);
+                    let gates = [x.named, x.account].into_iter().chain(policy).collect();
+                    let admitted = self.f.or(gates);
+                    self.f.and(vec![own, admitted])
+                }
+            }
+        };
         let blocked = self.blocked(k, &r);
         let l = self.f.and(vec![allowed, -blocked]);
         self.perms.insert((s, a, obj), (read, l));
@@ -1056,20 +1148,55 @@ impl<'m> Build<'m> {
         Some(self.perm(k, self.outsider(), a, obj))
     }
 
-    /// Some held set, or the outsider, does `a` to `c` at the end.
+    /// Some held set, or the outsider, does `a` to `c` at the end. A delete is also one of a key
+    /// its data is lost with, and a read asks the reader for a key as well where every key is
+    /// `caller(K)` (docs/data-policies.md, Decision 7).
     fn goal(&mut self, a: Action, c: ComponentId) -> Lit {
         let k = self.top();
         let n = self.m.permission_sets.len();
+        let keys: Vec<ComponentId> = match a {
+            Action::Read => self.m.component(c).caller_keys().collect(),
+            _ => Vec::new(),
+        };
         let mut any = Vec::new();
-        for s in 0..n {
-            if self.h[k][s] == self.f.falsity() {
-                continue;
+        for on in self.lost_with(a, c) {
+            for s in 0..n {
+                if self.h[k][s] == self.f.falsity() {
+                    continue;
+                }
+                let p = self.perm(k, s, a, Object::Component(on));
+                let mut all = vec![self.h[k][s], p];
+                if !keys.is_empty() {
+                    let uses = keys
+                        .iter()
+                        .map(|&key| self.perm(k, s, Action::Read, Object::Component(key)))
+                        .collect();
+                    all.push(self.f.or(uses));
+                }
+                any.push(self.f.and(all));
             }
-            let p = self.perm(k, s, a, Object::Component(c));
-            any.push(self.f.and(vec![self.h[k][s], p]));
+            let mut outside = self.outside(k, a, on);
+            if let (Some(p), false) = (outside, keys.is_empty()) {
+                let uses = keys
+                    .iter()
+                    .filter_map(|&key| self.outside(k, Action::Read, key))
+                    .collect();
+                let uses = self.f.or(uses);
+                outside = Some(self.f.and(vec![p, uses]));
+            }
+            any.extend(outside);
         }
-        any.extend(self.outside(k, a, c));
         self.f.or(any)
+    }
+
+    /// The components on which `a` is `a` on `c`: itself, and for a delete the keys its data is
+    /// lost with, nearest first.
+    fn lost_with(&self, a: Action, c: ComponentId) -> Vec<ComponentId> {
+        let mut out = vec![c];
+        if a == Action::Delete {
+            out.extend(self.m.keys_of(c));
+        }
+        out
     }
 
     /// The verdict of `check`, with the chain read from the model of its one query.
@@ -1095,7 +1222,7 @@ impl<'m> Build<'m> {
             return Ok(CannotVerdict::Met);
         }
         let mut chain = Chain::default();
-        let mut last = None;
+        let mut last = Vec::new();
         if check.deed == Deed::Hold {
             // The target held in the earliest round (none for the subject itself), then by name.
             let targets = self.target_sets(check);
@@ -1109,31 +1236,51 @@ impl<'m> Build<'m> {
         } else {
             // The request done in the earliest round, then by deed, target and set name.
             let targets = self.target_components(&check.target);
-            let mut found: Option<(usize, usize, Action, ComponentId)> = None;
+            let mut found: Option<(usize, usize, Action, ComponentId, ComponentId)> = None;
             for &a in check.deed.actions() {
                 for &c in &targets {
-                    for s in self.sets.iter().copied().chain([self.outsider()]) {
-                        let obj = Object::Component(c);
-                        let at = (0..=k).find(|&j| self.held(j, s) && self.can(j, s, a, obj));
-                        if let Some(j) = at {
-                            if found.is_none_or(|(best, ..)| j < best) {
-                                found = Some((j, s, a, c));
+                    for on in self.lost_with(a, c) {
+                        for s in self.sets.iter().copied().chain([self.outsider()]) {
+                            let obj = Object::Component(on);
+                            let at = (0..=k).find(|&j| {
+                                self.held(j, s)
+                                    && self.can(j, s, a, obj)
+                                    && (!needs_key(m, a, c) || self.key_used(j, s, c).is_some())
+                            });
+                            if let Some(j) = at {
+                                if found.is_none_or(|(best, ..)| j < best) {
+                                    found = Some((j, s, a, c, on));
+                                }
                             }
                         }
                     }
                 }
             }
-            if let Some((j, s, a, c)) = found {
-                let obj = Object::Component(c);
-                let line = format!(
+            if let Some((j, s, a, c, on)) = found {
+                let obj = Object::Component(on);
+                last.extend(self.let_in(j, s, a, obj));
+                self.explain_request(j, s, a, obj, &mut chain);
+                let mut line = format!(
                     "{} {} {}{}",
                     self.holder_name(s),
                     a.verb(),
-                    m.component(c).name,
+                    m.component(on).name,
                     self.from(s, a, obj)
                 );
-                self.explain_request(j, s, a, obj, &mut chain);
-                last = Some(line);
+                if needs_key(m, a, c) {
+                    if let Some(key) = self.key_used(j, s, c) {
+                        let used = Object::Component(key);
+                        last.extend(self.let_in(j, s, Action::Read, used));
+                        self.explain_request(j, s, Action::Read, used, &mut chain);
+                        line += &format!(
+                            ", decrypting with {}{}",
+                            m.component(key).name,
+                            self.from(s, Action::Read, used)
+                        );
+                    }
+                }
+                last.push(line);
+                last.extend(lost_through(m, c, on));
             }
         }
         let mut lines = Vec::new();
@@ -1265,9 +1412,40 @@ impl<'m> Build<'m> {
             return false;
         };
         let allowed = self.f.value(r.own)
-            || r.granted.iter().any(|&x| self.f.value(self.g[k][s][x]))
-            || r.opened.is_some_and(|i| self.f.value(self.o[k][i]));
+            || r.granted.iter().any(|&x| self.f.value(self.g[k][s][x]));
+        let opened = |o: Option<usize>| o.is_some_and(|i| self.f.value(self.o[k][i]));
+        let allowed = match r.admission {
+            None => allowed || opened(r.opened),
+            Some(x) if x.same => {
+                self.f.value(x.named)
+                    || (allowed && self.f.value(x.account))
+                    || opened(r.opened)
+            }
+            Some(x) => {
+                allowed && (self.f.value(x.named) || self.f.value(x.account) || opened(x.opened))
+            }
+        };
         allowed && !self.is_blocked(k, r)
+    }
+
+    /// The key of `c` that `s` itself may use in round `k`, for data every key of which is
+    /// `caller(K)`.
+    fn key_used(&self, k: usize, s: usize, c: ComponentId) -> Option<ComponentId> {
+        self.m
+            .component(c)
+            .caller_keys()
+            .find(|&key| self.can(k, s, Action::Read, Object::Component(key)))
+    }
+
+    /// `K admits S`, when that alone lets `s` in: no allow of its own says it may.
+    fn let_in(&self, k: usize, s: usize, a: Action, obj: Object) -> Option<String> {
+        let r = self.requests.get(&(s, a, obj))?;
+        let x = r.admission.filter(|x| x.same && self.f.value(x.named))?;
+        let own = self.f.value(r.own)
+            || r.granted.iter().any(|&g| self.f.value(self.g[k][s][g]));
+        (!own || !self.f.value(x.account)).then(|| {
+            format!("{} admits {}", self.object_name(obj), self.holder_name(s))
+        })
     }
 
     /// Whether `s` assumes `t` in round `k`, read from the model.
@@ -1304,12 +1482,25 @@ impl<'m> Build<'m> {
         let Some(r) = self.requests.get(&(s, a, obj)).cloned() else {
             return;
         };
-        if !self.f.value(r.own) {
-            if let Some(&x) = r.granted.iter().find(|&&x| self.f.value(self.g[k][s][x])) {
-                self.explain_granted(s, x, chain);
-            } else if let Some(i) = r.opened {
-                self.explain_opened(i, chain);
-            }
+        let own = self.f.value(r.own);
+        let granted = r
+            .granted
+            .iter()
+            .copied()
+            .find(|&x| self.f.value(self.g[k][s][x]));
+        // Which of the ways in it is: a grant that gives the allow, a policy that was rewritten.
+        let (by_grant, by_policy) = match r.admission {
+            None => (!own, r.opened.filter(|_| !own && granted.is_none())),
+            Some(x) if self.f.value(x.named) => (!own && !x.same, None),
+            Some(x) if self.f.value(x.account) && (own || granted.is_some()) => (!own, None),
+            Some(x) if x.same => (false, r.opened),
+            Some(x) => (!own, x.opened),
+        };
+        if let Some(x) = granted.filter(|_| by_grant) {
+            self.explain_granted(s, x, chain);
+        }
+        if let Some(i) = by_policy {
+            self.explain_opened(i, chain);
         }
         self.explain_lifts(k, &r, chain);
     }
@@ -1368,14 +1559,16 @@ impl<'m> Build<'m> {
                             .map(|x| m.permission_set(*x).name.as_str())
                             .collect();
                         let names: Vec<&str> = names.into_iter().collect();
-                        let lines = vec![
+                        let mut lines: Vec<String> =
+                            self.let_in(k, s, Action::Write, obj).into_iter().collect();
+                        lines.extend([
                             format!(
                                 "{sname} writes {}{}",
                                 comp.name,
                                 self.from(s, Action::Write, obj)
                             ),
                             format!("{} runs as {}", comp.name, names.join(", ")),
-                        ];
+                        ]);
                         found = Some((Action::Write, obj, lines));
                         break;
                     }
@@ -1456,7 +1649,10 @@ impl<'m> Build<'m> {
                     self.object_name(obj),
                     self.from(s, Action::Grant, obj)
                 );
-                chain.steps.insert((k, vec![line]));
+                let mut lines: Vec<String> =
+                    self.let_in(k, s, Action::Grant, obj).into_iter().collect();
+                lines.push(line);
+                chain.steps.insert((k, lines));
                 self.explain_request(k, s, Action::Grant, obj, chain);
                 return;
             }
@@ -1490,6 +1686,35 @@ impl<'m> Build<'m> {
             }
         }
     }
+}
+
+/// Whether `a` on `c` asks the one who does it for a key as well (docs/data-policies.md, Decision 7).
+fn needs_key(m: &Model, a: Action, c: ComponentId) -> bool {
+    a == Action::Read && m.component(c).caller_keys().next().is_some()
+}
+
+/// Why the data of `c` is gone once the key `on` is deleted: one line for each thing `on` takes
+/// with it, from the key to `c`. None when `on` is `c` itself.
+fn lost_through(m: &Model, c: ComponentId, on: ComponentId) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut at = c;
+    while at != on {
+        let next = m
+            .component(at)
+            .encrypted_with
+            .iter()
+            .map(|k| k.key)
+            .find(|&k| k == on || m.keys_of(k).contains(&on))
+            .expect("`on` is a key of `c`");
+        lines.push(format!(
+            "{} is encrypted with {}, so its data is lost",
+            m.component(at).name,
+            m.component(next).name
+        ));
+        at = next;
+    }
+    lines.reverse();
+    lines
 }
 
 /// The last disjunction built for one bit of the rounds: its inputs and its literal.

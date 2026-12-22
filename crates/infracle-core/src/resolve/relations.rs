@@ -661,6 +661,26 @@ impl Resolver {
                     }
                 }
             }
+            (Node::Component(c), "encryptedWith") => {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
+                    let Node::Component(key) = target else {
+                        continue;
+                    };
+                    if key == c {
+                        let message = format!(
+                            "`{}` is encrypted with itself; `encryptedWith` names the key's component",
+                            item.name.name
+                        );
+                        self.err(Code::InvalidClause, item.name.span, message);
+                        continue;
+                    }
+                    self.model.components[c.index()].encrypted_with.push(KeyUse {
+                        key,
+                        caller: item.word.is_some(),
+                        span: item.span,
+                    });
+                }
+            }
             (Node::PermissionSet(p), "trusts") => {
                 let targets = self.targets(field, items, kinds, constraint, owner);
                 let trusted = targets

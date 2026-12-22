@@ -200,8 +200,35 @@ pub struct Component {
     /// It has a policy of its own, which `grant` on it rewrites (`shareable`,
     /// docs/data-policies.md, Decision 5).
     pub shareable: bool,
+    /// Whom its own policy lets act on it (`admits`, docs/data-policies.md, Decision 6): entries
+    /// whose targets are permission sets and accounts. `None`: left out, and then a set's own
+    /// allow decides, as before; an empty list admits nobody.
+    pub admits: Option<Vec<Statement>>,
+    /// The keys its data is encrypted with (`encryptedWith`, Decision 7).
+    pub encrypted_with: Vec<KeyUse>,
     /// Where it lives, for the scope of a pattern (`account`, docs/grant-scope.md).
     pub account: Option<AccountId>,
+}
+
+/// One key of a component's `encryptedWith`: deleting it deletes the data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyUse {
+    pub key: ComponentId,
+    /// `caller(K)`: a reader of the data uses the key itself, so it needs `read` of it.
+    pub caller: bool,
+    pub span: Span,
+}
+
+impl Component {
+    /// The keys of which a reader of the data needs one itself: every key, when each is written
+    /// `caller(K)`. None when some key is not, since the data may be under that one alone.
+    pub fn caller_keys(&self) -> impl Iterator<Item = ComponentId> + '_ {
+        let all = self.encrypted_with.iter().all(|k| k.caller);
+        self.encrypted_with
+            .iter()
+            .filter(move |_| all)
+            .map(|k| k.key)
+    }
 }
 
 /// Who `senders` names: a component, or the members of a role.
@@ -1296,6 +1323,22 @@ impl Model {
                     .iter()
                     .flat_map(|g| g.deny.iter().chain(g.ceiling.iter().flatten())),
             )
+    }
+
+    /// The keys the data of `c` is lost with: those of its `encryptedWith`, and in turn the keys
+    /// that encrypt them, each once, nearest first.
+    pub fn keys_of(&self, c: ComponentId) -> Vec<ComponentId> {
+        let mut out: Vec<ComponentId> = Vec::new();
+        let mut at = vec![c];
+        while let Some(x) = at.pop() {
+            for k in &self.component(x).encrypted_with {
+                if !out.contains(&k.key) {
+                    out.push(k.key);
+                    at.insert(0, k.key);
+                }
+            }
+        }
+        out
     }
 
     pub fn permission_set(&self, id: PermissionSetId) -> &PermissionSet {
