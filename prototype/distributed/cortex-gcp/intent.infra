@@ -40,9 +40,9 @@ const PagerDuty: Component = { label: "PagerDuty", type: "external", scope: "ext
 const RemoteWriteIn: Flow = { label: "Prometheus → remote-write LB", from: Prometheus, to: ForwardingRuleRemoteWrite }
 
 // ---- object storage ----
-const GcsBlocks: GcsStandardRegional = { label: "GCS cortex-blocks (regional)", in: AsiaNortheast1, estimate: 99.9,
+override const StorageBucketBlocks: GcsStandardRegional = { account: GcpProjectPatternsSynthetic, label: "GCS cortex-blocks (regional)", in: AsiaNortheast1, estimate: 99.9,
   terraform: "google_storage_bucket.blocks", fulfils: [BlocksStore] }
-const GcsRules: GcsStandardRegional = { label: "GCS cortex-rules (regional)", in: AsiaNortheast1, estimate: 99.9,
+override const StorageBucketRules: GcsStandardRegional = { account: GcpProjectPatternsSynthetic, label: "GCS cortex-rules (regional)", in: AsiaNortheast1, estimate: 99.9,
   terraform: "google_storage_bucket.rules", fulfils: [RulesStore] }
 const BlocksStore: Role = { label: "blocks bucket", needs: 1 }
 const RulesStore: Role = { label: "rules and alertmanager config bucket", needs: 1 }
@@ -147,7 +147,7 @@ const S2LoseIngA0B0: Scenario = { label: "2 lose ingester-a-0 and ingester-b-0",
 const S3LoseIngA0A1: Scenario = { label: "3 lose ingester-a-0 and ingester-a-1", fails: [IngA0, IngA1] }
 const S4LoseMemcached: Scenario = { label: "4 lose all memcached", fails: [McIndexA, McIndexB, McIndexC,
   McChunksA, McChunksB, McChunksC, McMetaA, McMetaB, McMetaC, McResultsA, McResultsB, McResultsC] }
-const S5LoseGcsBlocks: Scenario = { label: "5 lose GCS cortex-blocks", fails: [GcsBlocks] }
+const S5LoseGcsBlocks: Scenario = { label: "5 lose GCS cortex-blocks", fails: [StorageBucketBlocks] }
 const S6LoseConsul: Scenario = { label: "6 lose Consul", fails: [ConsulA, ConsulB, ConsulC] }
 const S7LoseCompactor: Scenario = { label: "7 lose the compactor", fails: [Compactor] }
 const S8LoseRegion: Scenario = { label: "8 lose the region", fails: [AsiaNortheast1] }
