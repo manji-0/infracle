@@ -27,6 +27,7 @@ mod render;
 mod security;
 pub mod skeleton;
 pub mod state;
+mod stores;
 #[cfg(test)]
 mod tables;
 mod tgw;

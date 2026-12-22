@@ -88,12 +88,12 @@ fn a_subnet_without_a_route_table_association_has_no_routes_and_says_why() {
 #[test]
 fn a_resource_no_mapping_covers_is_listed_not_modeled() {
     let out = text_of(&state(vec![resource(
-        "aws_s3_bucket.logs",
-        "aws_s3_bucket",
+        "aws_efs_file_system.logs",
+        "aws_efs_file_system",
         &[("id", text("logs"))],
     )]));
     assert!(
-        out.ends_with("// not modeled: aws_s3_bucket.logs (aws_s3_bucket)\n"),
+        out.ends_with("// not modeled: aws_efs_file_system.logs (aws_efs_file_system)\n"),
         "{out}"
     );
 }

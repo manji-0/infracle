@@ -11,6 +11,7 @@ use super::skeleton::{
     Field, Fulfil, Identity, Place, Preset, RouteEntry, RouteKey, Target, Ty, Wrap,
 };
 use super::state::{Attrs, Resource};
+use super::stores;
 use std::collections::BTreeSet;
 
 /// What a mapping does with the resources of its type.
@@ -154,6 +155,12 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     declares("aws_elasticache_replication_group", datastores::elasticache),
     folded("aws_elasticache_subnet_group"),
     declares("google_redis_instance", datastores::memorystore),
+    // ---- the stores only the permission checks read (docs/data-policies.md, Decision 1) ----
+    declares("aws_s3_bucket", stores::aws),
+    declares("aws_dynamodb_table", stores::aws),
+    declares("aws_secretsmanager_secret", stores::aws),
+    declares("aws_kms_key", stores::aws),
+    declares("google_storage_bucket", stores::gcs),
     // A firewall rule that allows is a `Firewall`; one that denies, is disabled or is for egress
     // is a note or nothing. They are read after every mapping (security.rs).
     folded("google_compute_firewall"),
@@ -257,6 +264,12 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("google_cloudfunctions2_function_iam_binding"),
     folded("google_compute_instance_iam_member"),
     folded("google_compute_instance_iam_binding"),
+    folded("google_storage_bucket_iam_member"),
+    folded("google_storage_bucket_iam_binding"),
+    folded("google_storage_bucket_iam_policy"),
+    folded("google_storage_managed_folder_iam_member"),
+    folded("google_storage_managed_folder_iam_binding"),
+    folded("google_storage_managed_folder_iam_policy"),
 ];
 
 pub(super) fn mapping_of(tf_type: &str) -> Option<&'static Mapping> {

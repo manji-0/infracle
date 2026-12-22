@@ -1,0 +1,278 @@
+//! Data stores, their policies and their keys as the import reads them (docs/data-policies.md),
+//! through the binary. `prototype/permissions/datastores/checks.py` gives the verdicts; these give
+//! the declarations and the notes.
+
+mod common;
+use common::*;
+use serde_json::{json, Value};
+
+const ACCOUNT: &str = "111111111111";
+const BUCKET: &str = "arn:aws:s3:::data";
+const TABLE: &str = "arn:aws:dynamodb:ap-northeast-1:111111111111:table/orders";
+const SECRET: &str = "arn:aws:secretsmanager:ap-northeast-1:111111111111:secret:db-AbCdEf";
+const KEY: &str = "arn:aws:kms:ap-northeast-1:111111111111:key/k1";
+const PROJECT: &str = "shop-prod";
+
+fn res(address: &str, mut values: Value) -> Value {
+    let (tf_type, name) = address.split_once('.').unwrap();
+    if values.get("id").is_none() {
+        values["id"] = json!(name);
+    }
+    json!({"address": address, "mode": "managed", "type": tf_type, "name": name,
+           "schema_version": 0, "values": values})
+}
+
+fn import(resources: Vec<Value>) -> String {
+    let state = json!({"format_version": "1.0", "terraform_version": "1.9.0",
+                       "values": {"root_module": {"resources": resources}}});
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    std::fs::write(&path, state.to_string()).unwrap();
+    let run = infracle(&["import", "terraform", &path.display().to_string()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let model = dir.path().join("generated.infra");
+    std::fs::write(&model, &run.stdout).unwrap();
+    let check = infracle(&["check", &model.display().to_string()]);
+    assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
+    run.stdout
+}
+
+fn doc(statements: Value) -> String {
+    json!({"Version": "2012-10-17", "Statement": statements}).to_string()
+}
+
+fn allow(actions: Value, resource: &str) -> Value {
+    json!({"Effect": "Allow", "Action": actions, "Resource": resource})
+}
+
+fn role(name: &str, statements: Value) -> Vec<Value> {
+    vec![
+        res(
+            &format!("aws_iam_role.{name}"),
+            json!({"name": name, "arn": format!("arn:aws:iam::{ACCOUNT}:role/{name}"),
+                   "assume_role_policy": doc(json!([]))}),
+        ),
+        res(
+            &format!("aws_iam_role_policy.{name}"),
+            json!({"name": name, "role": name, "policy": doc(statements)}),
+        ),
+    ]
+}
+
+fn bucket() -> Value {
+    res(
+        "aws_s3_bucket.data",
+        json!({"arn": BUCKET, "bucket": "data", "id": "data", "region": "ap-northeast-1", "policy": ""}),
+    )
+}
+
+fn table() -> Value {
+    res(
+        "aws_dynamodb_table.orders",
+        json!({"arn": TABLE, "name": "orders"}),
+    )
+}
+
+fn decl<'t>(out: &'t str, name: &str) -> &'t str {
+    out.lines()
+        .find(|l| l.starts_with(&format!("const {name}: ")))
+        .unwrap_or_else(|| panic!("no {name} in\n{out}"))
+}
+
+fn has(out: &str, name: &str, part: &str) {
+    let line = decl(out, name);
+    assert!(line.contains(part), "{name} has no {part:?}:\n{line}");
+}
+
+fn note(out: &str, part: &str) {
+    assert!(noted(out, part), "no note {part:?} in\n{out}");
+}
+
+fn noted(out: &str, part: &str) -> bool {
+    out.lines()
+        .any(|l| l.starts_with("// note: ") && l.contains(part))
+}
+
+// ---- Decision 1: a store is a plain component -------------------------------------------------
+
+#[test]
+fn a_store_is_a_plain_component_in_its_region() {
+    let out = import(vec![
+        bucket(),
+        table(),
+        res(
+            "aws_secretsmanager_secret.db",
+            json!({"arn": SECRET, "name": "db"}),
+        ),
+        res("aws_kms_key.k", json!({"arn": KEY, "key_id": "k1"})),
+    ]);
+    for (name, word) in [
+        ("S3BucketData", "s3"),
+        ("DynamodbTableOrders", "dynamodb"),
+        ("SecretsmanagerSecretDb", "secret"),
+        ("KmsKeyK", "key"),
+    ] {
+        has(&out, name, &format!("type: \"{word}\", in: ApNortheast1"));
+        assert!(
+            !decl(&out, name).contains("sla") && !decl(&out, name).contains("estimate"),
+            "{out}"
+        );
+        assert!(!out.contains("// not modeled"), "{out}");
+    }
+    // Decision 13: a table, a secret and a key are in the account of their ARN; a bucket's ARN
+    // names none.
+    has(
+        &out,
+        "DynamodbTableOrders",
+        "account: AwsAccount111111111111",
+    );
+    assert!(!decl(&out, "S3BucketData").contains("account"), "{out}");
+    note(
+        &out,
+        "aws_s3_bucket.data: its ARN names no account, so it is read as in every account",
+    );
+    note(&out, "aws_kms_key.k: no action writes a key");
+    note(
+        &out,
+        "aws_secretsmanager_secret.db: what its value unlocks is not read yet",
+    );
+}
+
+#[test]
+fn a_store_of_no_single_region_is_global_with_a_note() {
+    let gcs = |location: &str| {
+        import(vec![res(
+            "google_storage_bucket.data",
+            json!({"name": "data", "project": PROJECT, "location": location,
+                   "uniform_bucket_level_access": true}),
+        )])
+    };
+    let out = gcs("ASIA-NORTHEAST1");
+    has(
+        &out,
+        "StorageBucketData",
+        "type: \"gcs\", in: AsiaNortheast1",
+    );
+    let out = gcs("EU");
+    has(
+        &out,
+        "StorageBucketData",
+        "type: \"gcs\", scope: \"global\"",
+    );
+    note(&out, "its location eu is no single region");
+}
+
+#[test]
+fn a_store_names_the_key_that_encrypts_it_in_a_note() {
+    let sse = |key: &str| {
+        import(vec![
+            bucket(),
+            res(
+                "aws_s3_bucket_server_side_encryption_configuration.data",
+                json!({"bucket": "data", "rule": [{"apply_server_side_encryption_by_default":
+                       [{"sse_algorithm": "aws:kms", "kms_master_key_id": key}]}]}),
+            ),
+        ])
+    };
+    note(
+        &sse(KEY),
+        &format!("aws_s3_bucket.data: it is encrypted with the key {KEY}"),
+    );
+    assert!(!noted(&sse("alias/aws/s3"), "it is encrypted"));
+}
+
+// ---- Decisions 2 and 3: the rows, and the parts of a store ----------------------------------------
+
+#[test]
+fn an_allow_of_a_part_is_an_allow_of_the_store_and_says_so() {
+    let mut r = role(
+        "app",
+        json!([allow(json!(["s3:GetObject"]), "arn:aws:s3:::data/public/*")]),
+    );
+    r.push(bucket());
+    let out = import(r);
+    has(&out, "IamRoleApp", "allow: [read(S3BucketData)]");
+    note(
+        &out,
+        "aws_iam_role.app: s3:GetObject on arn:aws:s3:::data/public/* is read as on the whole of \
+         aws_s3_bucket.data",
+    );
+    // The objects of the bucket, whole: no note. The bucket alone holds no object.
+    let on = |resource: &str| {
+        let mut r = role("app", json!([allow(json!(["s3:GetObject"]), resource)]));
+        r.push(bucket());
+        import(r)
+    };
+    assert!(!noted(
+        &on("arn:aws:s3:::data/*"),
+        "is read as on the whole"
+    ));
+    has(&on(BUCKET), "IamRoleApp", "allow: []");
+}
+
+#[test]
+fn a_deny_of_a_part_denies_nothing() {
+    let with = |deny: Value| {
+        let mut r = role("app", json!([allow(json!(["s3:*"]), "*"), deny]));
+        r.push(bucket());
+        import(r)
+    };
+    let deny = |actions: Value, resource: &str| json!({"Effect": "Deny", "Action": actions, "Resource": resource});
+    // Every reading action on every object.
+    let out = with(deny(json!(["s3:GetObject*"]), "arn:aws:s3:::data/*"));
+    assert!(out.contains("deny: [read(S3BucketData)]"), "{out}");
+    // One prefix, and one of the two actions.
+    for (d, why) in [
+        (
+            deny(json!(["s3:GetObject*"]), "arn:aws:s3:::data/private/*"),
+            "a Deny of read on part of aws_s3_bucket.data is dropped",
+        ),
+        (
+            deny(json!(["s3:GetObject"]), "arn:aws:s3:::data/*"),
+            "a Deny denies no read on aws_s3_bucket.data: s3:GetObjectVersion also give it",
+        ),
+    ] {
+        let out = with(d);
+        assert!(!out.contains("read(S3BucketData)]"), "{out}");
+        note(&out, why);
+    }
+}
+
+#[test]
+fn a_table_is_read_through_its_index_and_its_stream_where_it_may_have_them() {
+    let read = |table: Value, action: &str, resource: String| {
+        let mut r = role("app", json!([allow(json!([action]), &resource)]));
+        r.push(table);
+        decl(&import(r), "IamRoleApp").contains("read(DynamodbTableOrders)")
+    };
+    let index = format!("{TABLE}/index/by-day");
+    let stream = format!("{TABLE}/stream/*");
+    assert!(read(table(), "dynamodb:Query", index.clone()));
+    assert!(read(table(), "dynamodb:GetRecords", stream.clone()));
+    let bare = res(
+        "aws_dynamodb_table.orders",
+        json!({"arn": TABLE, "name": "orders", "global_secondary_index": [],
+               "local_secondary_index": [], "stream_enabled": false}),
+    );
+    assert!(!read(bare.clone(), "dynamodb:Query", index));
+    assert!(!read(bare, "dynamodb:GetRecords", stream));
+}
+
+#[test]
+fn an_action_of_a_store_without_a_row_is_named() {
+    let mut r = role(
+        "app",
+        json!([allow(
+            json!(["s3:PutBucketTagging", "s3:DeleteBucket", "ec2:AttachVolume"]),
+            "*"
+        )]),
+    );
+    r.push(bucket());
+    let out = import(r);
+    has(&out, "IamRoleApp", "allow: []");
+    // DeleteBucket is known to give nothing, and a bucket is no declaration of EC2.
+    note(
+        &out,
+        "aws_iam_role.app: s3:PutBucketTagging map to no deed of the action table",
+    );
+}

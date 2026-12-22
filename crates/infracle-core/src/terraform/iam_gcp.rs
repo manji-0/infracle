@@ -26,6 +26,8 @@ enum Kind {
     Function,
     Instance,
     Sql,
+    /// A Cloud Storage bucket with its objects (docs/data-policies.md, Decision 11).
+    Bucket,
     /// Every instance of the project the grant is on.
     ProjectInstances,
     /// The project, folder or organization the grant is on, as an `Account`: what its allow
@@ -65,7 +67,7 @@ impl Kind {
 /// (Decision 10): an ID token is "not directly accepted by most Google APIs". Each row says
 /// whether a page states it or it is a reading (docs/managed-templates.md, Decision 10, the GCP
 /// rows table); every permission is in the generated role data.
-const ROWS: [(&str, Deed, Kind, bool, Source); 33] = [
+const ROWS: [(&str, Deed, Kind, bool, Source); 37] = [
     (
         "iam.serviceAccounts.actAs",
         Deed::Pass,
@@ -297,6 +299,35 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 33] = [
         false,
         Source::Inference,
     ),
+    (
+        "storage.objects.get",
+        Deed::Read,
+        Kind::Bucket,
+        false,
+        Source::Page,
+    ),
+    (
+        "storage.objects.create",
+        Deed::Write,
+        Kind::Bucket,
+        false,
+        Source::Page,
+    ),
+    (
+        "storage.objects.delete",
+        Deed::Delete,
+        Kind::Bucket,
+        false,
+        Source::Page,
+    ),
+    // The lifecycle rules, which may delete every object, are bucket metadata.
+    (
+        "storage.buckets.update",
+        Deed::Delete,
+        Kind::Bucket,
+        false,
+        Source::Inference,
+    ),
 ];
 
 /// Whether a page states a GCP row, as for the AWS rows.
@@ -339,7 +370,7 @@ pub(super) fn read_permissions() -> Vec<&'static str> {
 }
 
 /// The grant resource types the sets are read from.
-const GRANTS: [&str; 27] = [
+const GRANTS: [&str; 33] = [
     "google_project_iam_member",
     "google_project_iam_binding",
     "google_project_iam_policy",
@@ -367,6 +398,12 @@ const GRANTS: [&str; 27] = [
     "google_compute_instance_iam_member",
     "google_compute_instance_iam_binding",
     "google_compute_instance_iam_policy",
+    "google_storage_bucket_iam_member",
+    "google_storage_bucket_iam_binding",
+    "google_storage_bucket_iam_policy",
+    "google_storage_managed_folder_iam_member",
+    "google_storage_managed_folder_iam_binding",
+    "google_storage_managed_folder_iam_policy",
 ];
 
 pub(super) fn has_iam(ids: &Ids<'_>) -> bool {
@@ -469,6 +506,11 @@ pub(super) fn projects_named(ids: &Ids<'_>, project: &str) -> (Vec<String>, Opti
          that number; {reading}"
     );
     (candidates.into_iter().collect(), Some(note))
+}
+
+/// The name of a bucket as its grants give it: `data` or `b/data`.
+fn bucket_name(value: &str) -> &str {
+    value.strip_prefix("b/").unwrap_or(value)
 }
 
 /// The id of a folder (`folders/123` or `123`) or an organization (`organizations/999`).
@@ -586,6 +628,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             ("google_cloudfunctions2_function", Kind::Function),
             ("google_compute_instance", Kind::Instance),
             ("google_sql_database_instance", Kind::Sql),
+            ("google_storage_bucket", Kind::Bucket),
         ];
         let types: Vec<&str> = kinds.iter().map(|(t, _)| *t).collect();
         let declared = ids
@@ -1314,6 +1357,19 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
+        super::stores::note_unread(self.ids, "google_", self.notes);
+        for r in self.ids.of_type("google_storage_bucket") {
+            if own_project(r).is_none() {
+                self.notes.add(
+                    &r.address,
+                    "the state does not give its project, so it is read as in every project",
+                );
+            }
+            self.notes.add(
+                &r.address,
+                "its access control lists and the values Google grants by default are not read yet",
+            );
+        }
         for (component, project) in placed {
             let account = self.project(&project);
             if !self.outside.placed.iter().any(|(c, _)| c == &component) {
@@ -1629,7 +1685,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let projects = self.projects_under(scope);
                 of_kind
                     .into_iter()
-                    .filter(|(_, p)| p.is_some_and(|p| projects.iter().any(|x| x == p)))
+                    .filter(|(_, p)| match p {
+                        Some(p) => projects.iter().any(|x| x == p),
+                        // A bucket whose project the state does not give may be of any (toward
+                        // reachable); a note says so.
+                        None => kind == Kind::Bucket,
+                    })
                     .map(|(a, _)| resource(a))
                     .collect()
             }
@@ -1720,6 +1781,20 @@ impl<'p, 'a> Reading<'p, 'a> {
                     self.topic(&topic)
                 })
                 .map(Scope::Subscription)
+        } else if t.starts_with("google_storage_") {
+            let name = bucket_name(a.text("bucket").unwrap_or_default());
+            let found = self
+                .ids
+                .of_type("google_storage_bucket")
+                .iter()
+                .find(|b| b.attrs.text("name") == Some(name) || b.id() == Some(name));
+            if found.is_none() {
+                self.notes.add(
+                    &r.address,
+                    format!("the bucket {name} is not in the state; the grant is not read"),
+                );
+            }
+            found.map(|b| Scope::Resource(&b.address))
         } else {
             let (ty, attr) = match t {
                 _ if t.starts_with("google_cloud_run_v2_service_iam_") => {
@@ -2013,6 +2088,7 @@ mod tests {
             "cloudsql.instances.delete",
             "iam.roles.undelete",
             "cloudsql.instances.login",
+            "storage.buckets.update",
         ];
         for (permission, _, _, _, source) in super::ROWS {
             let want = if inference.contains(&permission) {
@@ -2022,7 +2098,7 @@ mod tests {
             };
             assert_eq!(source, want, "{permission}");
         }
-        assert_eq!(super::ROWS.len(), 33);
+        assert_eq!(super::ROWS.len(), 37);
     }
 
     use super::*;

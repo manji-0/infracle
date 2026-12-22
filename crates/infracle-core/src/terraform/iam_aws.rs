@@ -73,7 +73,7 @@ impl Declared<'_> {
 /// instance's snapshots and automated backups, and its own ARN as the source of a point-in-time
 /// restore; an Aurora cluster's the same; an EC2 instance's volumes, by the ids the state gives
 /// (`root_block_device`, `ebs_block_device`, `aws_volume_attachment`), else some volume, and the
-/// snapshots of the region.
+/// snapshots of the region; a bucket's objects; a table's indexes, stream and backups.
 fn copy_templates(
     ids: &Ids<'_>,
     r: &Resource,
@@ -84,6 +84,7 @@ fn copy_templates(
         return Vec::new();
     };
     let rds = |kind: &str| format!("arn:{p}:rds:{region}:{account}:{kind}:?*");
+    let part = |suffix: &str| format!("{arn}/{suffix}");
     match r.tf_type.as_str() {
         "aws_db_instance" => vec![
             ("rds", "snapshot", rds("snapshot"), false),
@@ -100,6 +101,24 @@ fn copy_templates(
             ),
             ("rds", "cluster", arn.to_string(), true),
         ],
+        "aws_s3_bucket" => vec![("s3", "object", part("?*"), false)],
+        "aws_dynamodb_table" => {
+            let mut out = vec![
+                ("dynamodb", "table", arn.to_string(), true),
+                ("dynamodb", "backup", part("backup/?*"), false),
+            ];
+            // A state that lists no index, or a stream turned off, has none; one that says
+            // nothing may have some.
+            let indexes = ["global_secondary_index", "local_secondary_index"];
+            if indexes.iter().any(|i| r.attrs.is_set(i)) || !indexes.iter().all(|i| r.attrs.has(i))
+            {
+                out.push(("dynamodb", "index", part("index/?*"), false));
+            }
+            if r.attrs.flag("stream_enabled") != Some(false) || r.attrs.is_set("stream_arn") {
+                out.push(("dynamodb", "stream", part("stream/?*"), false));
+            }
+            out
+        }
         "aws_instance" => {
             let mut volumes: Vec<String> = ["root_block_device", "ebs_block_device"]
                 .iter()
@@ -380,6 +399,9 @@ pub(super) struct Reading<'p, 'a> {
     /// The services with no row whose actions a set's statements name, by set and whether the
     /// statement is a Deny (P46, O3).
     silent: BTreeMap<(&'a Address, bool), BTreeSet<String>>,
+    /// The actions a set is allowed on a part of a store only, and the patterns that name it, by
+    /// set and store (docs/data-policies.md, Decision 2).
+    partly: BTreeMap<(&'a Address, &'a Address), Unmodeled>,
     /// The `Policy` declarations of every set (Decision 2).
     docs: Vec<DocInfo<'a>>,
     /// The accounts of the queues and topics: a principal of another account is outside the
@@ -477,6 +499,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             unknown: BTreeMap::new(),
             unmodeled: BTreeMap::new(),
             silent: BTreeMap::new(),
+            partly: BTreeMap::new(),
             docs: Vec::new(),
             created: Vec::new(),
             cross: HashMap::new(),
@@ -546,6 +569,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             ("aws_rds_cluster", Target::Database),
             ("aws_elasticache_replication_group", Target::Cache),
             ("aws_elasticache_cluster", Target::Cache),
+            ("aws_s3_bucket", Target::Bucket),
+            ("aws_dynamodb_table", Target::Table),
+            ("aws_secretsmanager_secret", Target::Secret),
+            ("aws_kms_key", Target::Key),
             ("aws_iam_role", Target::Role),
             ("aws_iam_user", Target::User),
         ];
@@ -957,6 +984,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         for (key, account) in placed {
             let a = self.account(&account);
             self.outside.placed.push((key, a));
+        }
+        super::stores::note_unread(self.ids, "aws_", self.notes);
+        for d in self.declared.iter().filter(|d| d.target.is_store()) {
+            self.notes
+                .add(d.address, "its resource policy is not read yet");
         }
     }
 
@@ -1656,6 +1688,31 @@ impl<'p, 'a> Reading<'p, 'a> {
                                     ),
                                 );
                             }
+                            let whole = || {
+                                covers(x.arn)
+                                    || copies.iter().any(|(t, _)| {
+                                        st.resource
+                                            .as_ref()
+                                            .is_none_or(|m| m.covers_every(&Template(t), true))
+                                    })
+                            };
+                            if let (true, Who::Set(set), Some(Match::Is(patterns))) = (
+                                some && x.target.is_store() && only.is_none(),
+                                who,
+                                &st.resource,
+                            ) {
+                                if !whole() {
+                                    let named = patterns.iter().filter(|p| {
+                                        let one = Match::Is(vec![(*p).clone()]);
+                                        copies
+                                            .iter()
+                                            .any(|(t, _)| one.covers_some(&Template(t), true))
+                                    });
+                                    let e = self.partly.entry((set, x.address)).or_default();
+                                    e.0.insert(r.action.to_string());
+                                    e.1.extend(named.cloned());
+                                }
+                            }
                             some
                         }
                         _ => covers(x.arn),
@@ -1758,6 +1815,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 });
                             }
                             continue;
+                        }
+                        t if t.is_store() => {
+                            self.notes.add(
+                                owner,
+                                format!(
+                                    "the resource policy of {} is not read yet; {} from another \
+                                     account is read as allowed by it",
+                                    x.address, r.action
+                                ),
+                            );
                         }
                         Target::Function if LAMBDA_RESOURCE_POLICY.contains(&r.action) => {
                             self.notes.add(
@@ -1884,6 +1951,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             for d in Deed::SEVEN {
                 // Each row that can give `d` on `x`, and whether `by` covers it.
                 let mut rows: Vec<(&str, bool)> = Vec::new();
+                // Some row on some objects, indexes or streams of a store, not on every one.
+                let mut partly = false;
                 for r in ROWS.iter().filter(|r| r.deed == d) {
                     let all = |arns: Vec<&str>| {
                         (!arns.is_empty()).then(|| arns.iter().all(|a| by.covers(r.action, a)))
@@ -1934,10 +2003,18 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 }
                                 every
                             }
-                            (_, RowReading::Copies(types)) => x
-                                .copies_of(r.action, types)
-                                .iter()
-                                .all(|(t, _)| by.covers_every(r.action, &Template(t))),
+                            (_, RowReading::Copies(types)) => {
+                                let copies = x.copies_of(r.action, types);
+                                let every = copies
+                                    .iter()
+                                    .all(|(t, _)| by.covers_every(r.action, &Template(t)));
+                                partly |= x.target.is_store()
+                                    && !every
+                                    && copies
+                                        .iter()
+                                        .any(|(t, _)| by.covers_some(r.action, &Template(t)));
+                                every
+                            }
                             _ => by.covers(r.action, x.arn),
                         }),
                     };
@@ -1949,6 +2026,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                     format!("{} on {}", d.word(), x.address)
                 }) {
                     out.push((d, Grantee::Decl(Identity::Resource(x.address.clone()))));
+                } else if partly && !rows.iter().any(|(_, c)| *c) {
+                    self.notes.add(
+                        owner,
+                        format!(
+                            "a Deny of {} on part of {} is dropped; the rest of it stays reachable",
+                            d.word(),
+                            x.address
+                        ),
+                    );
                 }
             }
         }
@@ -2256,26 +2342,36 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .or_default()
                 .insert(service.to_ascii_lowercase());
         }
-        let covers_component = self.declared.iter().any(|d| {
-            !matches!(d.target, Target::Role | Target::User)
-                && st.resource.as_ref().is_none_or(|r| {
+        // A statement reaches a service's declarations when it covers one: a store counts for the
+        // actions of its own service only, or every `"*"` would name the actions of the others.
+        let covered: Vec<&Declared<'_>> = self
+            .declared
+            .iter()
+            .filter(|d| !matches!(d.target, Target::Role | Target::User))
+            .filter(|d| {
+                st.resource.as_ref().is_none_or(|r| {
+                    let some = |t: &str| r.covers_some(&Template(t), true);
                     r.covers(d.arn, true)
-                        || d.dbuser
-                            .as_ref()
-                            .is_some_and(|(t, _)| r.covers_some(&Template(t), true))
+                        || (d.target.is_store() && d.copies.iter().any(|(_, _, t, _)| some(t)))
+                        || d.dbuser.as_ref().is_some_and(|(t, _)| some(t))
                 })
-        });
-        if !covers_component {
-            return;
-        }
+            })
+            .collect();
         for a in listed {
             if a.contains(['*', '?']) {
                 continue;
             }
             let service = a.split(':').next().unwrap_or_default();
+            let named = covered.iter().any(|d| {
+                !d.target.is_store()
+                    || d.arn
+                        .split(':')
+                        .nth(2)
+                        .is_some_and(|s| s.eq_ignore_ascii_case(service))
+            });
             let known = ROWS.iter().any(|r| r.action.eq_ignore_ascii_case(a))
                 || iam_actions::NOTHING.iter().any(|n| iam::glob(n, a, false));
-            if !known && iam_actions::has_rows(service) {
+            if named && !known && iam_actions::has_rows(service) {
                 self.unknown.entry(set).or_default().insert(a.clone());
             }
         }
@@ -2299,6 +2395,18 @@ impl<'p, 'a> Reading<'p, 'a> {
                 set,
                 format!(
                     "{} on {} names nothing the import declares",
+                    actions.join(", "),
+                    patterns.join(", ")
+                ),
+            );
+        }
+        for ((set, store), (actions, patterns)) in std::mem::take(&mut self.partly) {
+            let actions: Vec<String> = actions.into_iter().collect();
+            let patterns: Vec<String> = patterns.into_iter().collect();
+            self.notes.add(
+                set,
+                format!(
+                    "{} on {} is read as on the whole of {store}",
                     actions.join(", "),
                     patterns.join(", ")
                 ),

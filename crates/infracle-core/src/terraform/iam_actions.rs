@@ -15,6 +15,14 @@ pub(super) enum Target {
     /// An RDS instance or an Aurora cluster.
     Database,
     Cache,
+    /// An S3 bucket with its objects (docs/data-policies.md, Decision 2).
+    Bucket,
+    /// A DynamoDB table with its indexes, its stream and its backups.
+    Table,
+    /// A Secrets Manager secret with its versions.
+    Secret,
+    /// A KMS key.
+    Key,
     Role,
     User,
     /// Each user in the group whose ARN the resource names.
@@ -45,6 +53,13 @@ pub(super) enum Target {
     UserBoundary,
 }
 
+impl Target {
+    /// A data store that only the permission checks read (docs/data-policies.md).
+    pub(super) fn is_store(self) -> bool {
+        matches!(self, Bucket | Table | Secret | Key)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Source {
     /// A page quoted in docs/iam-import.md, What the providers document.
@@ -68,7 +83,9 @@ pub(super) enum Reading {
     /// A copy of the declaration's data, a snapshot, a backup or a volume, whose names the
     /// state does not give (docs/managed-templates.md, Decision 11): its resource is one of these
     /// resource types of the service reference, of the declaration. An Allow covers the
-    /// declaration when it covers some such ARN, a Deny only when it covers every one.
+    /// declaration when it covers some such ARN, a Deny only when it covers every one. The objects
+    /// of a bucket and the indexes and the stream of a table are read the same way
+    /// (docs/data-policies.md, Decision 2).
     Copies(&'static [&'static str]),
 }
 
@@ -325,6 +342,124 @@ pub(super) const ROWS: &[Row] = &[
         Inference,
     ),
     row("elasticache:DeleteReplicationGroup", Delete, Cache, Page),
+    // ---- data stores (docs/data-policies.md, Decision 3): data/rows.tsv of the prototype has the
+    // page and the sentence of each. An object, an index, a stream or a backup is its store's: an
+    // Allow of some gives the deed, a Deny takes it only when it covers every one (Decision 2) ----
+    Row {
+        action: "s3:GetObject",
+        deed: Read,
+        target: Bucket,
+        source: Page,
+        reading: Reading::Copies(&["object"]),
+    },
+    Row {
+        action: "s3:GetObjectVersion",
+        deed: Read,
+        target: Bucket,
+        source: Inference,
+        reading: Reading::Copies(&["object"]),
+    },
+    Row {
+        action: "s3:PutObject",
+        deed: Write,
+        target: Bucket,
+        source: Page,
+        reading: Reading::Copies(&["object"]),
+    },
+    Row {
+        action: "s3:DeleteObject",
+        deed: Delete,
+        target: Bucket,
+        source: Page,
+        reading: Reading::Copies(&["object"]),
+    },
+    Row {
+        action: "s3:DeleteObjectVersion",
+        deed: Delete,
+        target: Bucket,
+        source: Inference,
+        reading: Reading::Copies(&["object"]),
+    },
+    // A rule that expires every object; a key that is deleted later.
+    row("s3:PutLifecycleConfiguration", Delete, Bucket, Inference),
+    Row {
+        action: "s3:UpdateObjectEncryption",
+        deed: Delete,
+        target: Bucket,
+        source: Inference,
+        reading: Reading::Copies(&["object"]),
+    },
+    row("dynamodb:GetItem", Read, Table, Page),
+    row("dynamodb:BatchGetItem", Read, Table, Page),
+    Row {
+        action: "dynamodb:Query",
+        deed: Read,
+        target: Table,
+        source: Page,
+        reading: Reading::Copies(&["table", "index"]),
+    },
+    Row {
+        action: "dynamodb:Scan",
+        deed: Read,
+        target: Table,
+        source: Page,
+        reading: Reading::Copies(&["table", "index"]),
+    },
+    Row {
+        action: "dynamodb:PartiQLSelect",
+        deed: Read,
+        target: Table,
+        source: Page,
+        reading: Reading::Copies(&["table", "index"]),
+    },
+    Row {
+        action: "dynamodb:GetRecords",
+        deed: Read,
+        target: Table,
+        source: Page,
+        reading: Reading::Copies(&["stream"]),
+    },
+    row("dynamodb:ExportTableToPointInTime", Read, Table, Inference),
+    row(
+        "dynamodb:EnableKinesisStreamingDestination",
+        Read,
+        Table,
+        Inference,
+    ),
+    Row {
+        action: "dynamodb:RestoreTableFromBackup",
+        deed: Read,
+        target: Table,
+        source: Inference,
+        reading: Reading::Copies(&["backup", "table"]),
+    },
+    row("dynamodb:RestoreTableToPointInTime", Read, Table, Inference),
+    row("dynamodb:PutItem", Write, Table, Page),
+    row("dynamodb:UpdateItem", Write, Table, Page),
+    row("dynamodb:BatchWriteItem", Write, Table, Page),
+    row("dynamodb:PartiQLInsert", Write, Table, Page),
+    row("dynamodb:PartiQLUpdate", Write, Table, Page),
+    row("dynamodb:DeleteItem", Delete, Table, Page),
+    row("dynamodb:BatchWriteItem", Delete, Table, Page),
+    row("dynamodb:PartiQLDelete", Delete, Table, Inference),
+    row("dynamodb:DeleteTable", Delete, Table, Page),
+    row("dynamodb:UpdateTimeToLive", Delete, Table, Inference),
+    row("secretsmanager:GetSecretValue", Read, Secret, Page),
+    row("secretsmanager:PutSecretValue", Write, Secret, Page),
+    row("secretsmanager:UpdateSecret", Write, Secret, Page),
+    row(
+        "secretsmanager:UpdateSecretVersionStage",
+        Write,
+        Secret,
+        Inference,
+    ),
+    row("secretsmanager:RotateSecret", Write, Secret, Inference),
+    row("secretsmanager:DeleteSecret", Delete, Secret, Page),
+    // `read` of a key is using it to decrypt. No action gives `write` on one.
+    row("kms:Decrypt", Read, Key, Page),
+    row("kms:ReEncryptFrom", Read, Key, Inference),
+    row("kms:ScheduleKeyDeletion", Delete, Key, Page),
+    row("kms:DeleteImportedKeyMaterial", Delete, Key, Inference),
 ];
 
 /// Actions known to give nothing (Decision D-unmapped): control-plane reads, tags, logs, and
@@ -344,6 +479,11 @@ pub(super) const NOTHING: &[&str] = &[
     // An automation runs as its caller, or as a role passed to it, which `iam:PassRole` reads
     // (docs/managed-templates.md, Decision 11).
     "ssm:StartAutomationExecution",
+    // "All objects (including all object versions and delete markers) in the bucket must be deleted
+    // before the bucket itself can be deleted" (S3, DeleteBucket); "This change temporarily prevents
+    // use of the KMS key" (KMS, DisableKey).
+    "s3:DeleteBucket",
+    "kms:DisableKey",
 ];
 
 /// A row whose action takes an Aurora cluster's identifier ("DBClusterIdentifier The DB cluster
@@ -408,6 +548,10 @@ mod tests {
                 "cluster-auto-backup",
             ],
             Cache => &["replicationgroup"],
+            Bucket => &["object", "bucket"],
+            Table => &["table", "index", "stream", "backup"],
+            Secret => &["Secret"],
+            Key => &["key"],
             Role | RoleInline | RoleAttached | RoleBoundary => &["role"],
             User | UserInline | UserAttached | UserBoundary => &["user"],
             // iam:AddUserToGroup acts on the group the user joins.

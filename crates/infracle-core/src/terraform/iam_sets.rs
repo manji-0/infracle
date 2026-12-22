@@ -287,6 +287,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
         reading.place_only();
     }
     if !aws && !gcp && outside.accounts.list.is_empty() {
+        p.set_notes(notes.sorted(ids));
         return;
     }
     let Outside {

@@ -3070,8 +3070,8 @@ fn a_service_with_no_row_leaves_one_note_per_set() {
         &mut state,
         "batch",
         json!([
-            allow(["s3:*", "kms:Decrypt"], "*"),
-            allow(["dynamodb:GetItem", "s3:GetObject"], "*"),
+            allow(["glue:*", "kinesis:GetRecords"], "*"),
+            allow(["athena:GetQueryResults", "glue:GetTable"], "*"),
             allow(["logs:CreateLogGroup", "ec2:DescribeInstances"], "*")
         ]),
     );
@@ -3084,7 +3084,7 @@ fn a_service_with_no_row_leaves_one_note_per_set() {
     assert_eq!(found.len(), 1, "{out}");
     assert!(
         found[0].contains(
-            "the actions of dynamodb, kms, s3 have no row in the action table; read as giving nothing"
+            "the actions of athena, glue, kinesis have no row in the action table; read as giving nothing"
         ),
         "{out}"
     );
@@ -3121,8 +3121,8 @@ fn a_gcp_role_with_no_permission_of_the_table_leaves_a_note() {
     let mut state = state_at(GCP);
     add_resource(
         &mut state,
-        "google_project_iam_member.reports_storage",
-        json!({"id": "rs", "project": "patterns-synthetic", "role": "roles/storage.admin",
+        "google_project_iam_member.reports_bigquery",
+        json!({"id": "rs", "project": "patterns-synthetic", "role": "roles/bigquery.admin",
                "member": "serviceAccount:reports@patterns-synthetic.iam.gserviceaccount.com",
                "condition": []}),
     );
@@ -3135,7 +3135,7 @@ fn a_gcp_role_with_no_permission_of_the_table_leaves_a_note() {
     assert_eq!(found.len(), 1, "{out}");
     assert!(
         found[0].contains(
-            "google_service_account.reports: roles/logging.logWriter, roles/storage.admin hold no permission of the action table; read as giving nothing"
+            "google_service_account.reports: roles/bigquery.admin, roles/logging.logWriter hold no permission of the action table; read as giving nothing"
         ),
         "{out}"
     );
