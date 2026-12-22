@@ -429,7 +429,7 @@ fn a_key_for_everyone_names_everyone() {
 
 #[test]
 fn a_role_with_no_account_is_named_where_the_key_names_its_account() {
-    let mut own = role(HOME, "own", json!([allow(json!("kms:*"), "*")]));
+    let mut own = role(HOME, "own", json!([allow(json!("kms:Decrypt"), "*")]));
     own[0]["values"].as_object_mut().unwrap().remove("arn");
     own.push(under(json!([to(root(HOME), json!("kms:*"))])));
     let out = import(&own);
@@ -647,11 +647,6 @@ fn a_granted_role_reaches_the_grantee_of_a_key_that_leaves_only_grants_to_the_ac
             json!([allow(json!("iam:PutRolePolicy"), &arn(HOME, "ops"))]),
         );
         all.push(under(json!([to(root(HOME), actions)])));
-        all.extend(role(
-            HOME,
-            "maker",
-            json!([allow(json!("kms:CreateGrant"), KEY)]),
-        ));
         import(&all)
     };
     assert!(reaches(
