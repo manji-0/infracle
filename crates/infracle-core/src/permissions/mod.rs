@@ -1880,6 +1880,83 @@ pub fn not_shareable(model: &Model) -> Vec<crate::diag::Diagnostic> {
     out
 }
 
+/// What a component's `admits` and `encryptedWith` say to no effect (docs/data-policies.md,
+/// Decisions 6 and 7): `NotShareable`, an entry of `admits` for `grant` where there is no policy to
+/// rewrite; `AdmitsNoAccount`, an account that is to let in a set with no `account`;
+/// `KeyNotRequired`, `caller(K)` beside a key a reader does not need.
+pub fn own_policies(model: &Model) -> Vec<crate::diag::Diagnostic> {
+    use crate::diag::{Code, Diagnostic};
+    let mut out = Vec::new();
+    for (i, comp) in model.components.iter().enumerate() {
+        let here = ComponentId(i as u32);
+        for st in comp.admits.iter().flatten() {
+            if st.action == Action::Grant && !comp.shareable {
+                out.push(Diagnostic::new(
+                    Code::NotShareable,
+                    st.span,
+                    format!(
+                        "component `{}` is not `shareable`: it has no policy of its own to rewrite, so `grant` in its `admits` admits nobody",
+                        comp.name
+                    ),
+                ));
+            }
+            let Some(account) = st.targets.iter().find_map(|t| match t {
+                Grantee::Account(x) => Some(*x),
+                _ => None,
+            }) else {
+                continue;
+            };
+            for (j, set) in model.permission_sets.iter().enumerate() {
+                let named = comp.admits.iter().flatten().any(|x| {
+                    let same = x.action.covers(st.action) || st.action == Action::Any;
+                    same && x.targets.contains(&Grantee::Set(PermissionSetId(j as u32)))
+                });
+                let allows = set
+                    .allow
+                    .iter()
+                    .chain(set.policies.iter().flat_map(|&p| &model.policy(p).allow))
+                    .filter(|x| x.action.covers(st.action) || st.action == Action::Any)
+                    .filter(|x| x.action.on_components())
+                    .flat_map(|x| &x.targets)
+                    .any(|t| match t {
+                        Grantee::Component(c) => *c == here,
+                        Grantee::Role(r) => model.flat_members(*r).contains(&here),
+                        Grantee::Pattern(p, _) => glob(p, &comp.name, true),
+                        _ => false,
+                    });
+                if set.account.is_none() && allows && !named {
+                    out.push(Diagnostic::new(
+                        Code::AdmitsNoAccount,
+                        st.span,
+                        format!(
+                            "`{}` admits account `{}`, and set `{}`, whose allow covers it, has no `account`: the entry does not admit it",
+                            comp.name,
+                            model.account(account).name,
+                            set.name
+                        ),
+                    ));
+                }
+            }
+        }
+        let plain = comp.encrypted_with.iter().find(|k| !k.caller);
+        for k in comp.encrypted_with.iter().filter(|k| k.caller) {
+            if let Some(other) = plain {
+                out.push(Diagnostic::new(
+                    Code::KeyNotRequired,
+                    k.span,
+                    format!(
+                        "`caller({})` has no effect: `{}` is encrypted with `{}` as well, without `caller`, so a reader is asked for no key",
+                        model.component(k.key).name,
+                        comp.name,
+                        model.component(other.key).name
+                    ),
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// The `cannot` checks whose verdict the subject decides before any statement is read (P46):
 /// `VacuousSubject`, a component that runs as no set, so the check is met with nothing to
 /// escalate from; `HeldFromStart`, a `"hold"` whose target names a set the attacker holds from

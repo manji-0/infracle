@@ -315,6 +315,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
     out.extend(crate::permissions::unmatched(model));
     out.extend(crate::permissions::subjects(model));
     out.extend(crate::permissions::not_shareable(model));
+    out.extend(crate::permissions::own_policies(model));
     if !has_errors(&out) {
         out.extend(vacuous_scenarios(model));
         out.extend(order_not_read(model));
@@ -327,8 +328,8 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
 const STORES: [&str; 5] = ["s3", "dynamodb", "secret", "key", "gcs"];
 
 /// The data stores that only the permission checks read (docs/data-policies.md, Decision 1): a
-/// component of a store type with no figure, which an `account`, a statement, a `cannot` or a
-/// Terraform address ties to them. It fulfils no role on purpose. One with a figure is meant for
+/// component of a store type with no figure, which an `account`, `admits`, `encryptedWith`, a
+/// statement, a `cannot` or a Terraform address ties to them. It fulfils no role on purpose. One with a figure is meant for
 /// an availability check, so an orphan there is still a mistake.
 fn stores(model: &Model) -> Vec<ComponentId> {
     let named: HashSet<ComponentId> = model
@@ -339,6 +340,12 @@ fn stores(model: &Model) -> Vec<ComponentId> {
             Grantee::Component(c) => Some(*c),
             _ => None,
         })
+        .chain(
+            model
+                .components
+                .iter()
+                .flat_map(|c| c.encrypted_with.iter().map(|k| k.key)),
+        )
         .collect();
     let plain = |f: &Figures| {
         f.sla.is_none() && f.estimate.is_none() && f.mtbf_hours.is_none() && f.mttr_hours.is_none()
@@ -350,7 +357,13 @@ fn stores(model: &Model) -> Vec<ComponentId> {
         .map(|(i, c)| (ComponentId(i as u32), c))
         .filter(|(_, c)| c.ty.as_deref().is_some_and(|t| STORES.contains(&t)))
         .filter(|(_, c)| plain(&c.figures))
-        .filter(|(id, c)| c.account.is_some() || c.terraform.is_some() || named.contains(id))
+        .filter(|(id, c)| {
+            c.account.is_some()
+                || c.terraform.is_some()
+                || c.admits.is_some()
+                || !c.encrypted_with.is_empty()
+                || named.contains(id)
+        })
         .map(|(id, _)| id)
         .collect()
 }

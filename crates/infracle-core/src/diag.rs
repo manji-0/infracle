@@ -136,6 +136,12 @@ pub enum Code {
     /// A `grant` that names a component without `shareable`: it has no policy to rewrite, so the
     /// statement gives nothing there (docs/data-policies.md, Decision 5).
     NotShareable,
+    /// An `admits` names an account to let in a set that carries none: a set with no `account` is
+    /// in no account, so the entry does not reach it (docs/data-policies.md, Decision 6).
+    AdmitsNoAccount,
+    /// `caller(K)` beside a key without `caller`: a reader is asked for no key, since the data may
+    /// be under the other one alone (docs/data-policies.md, Decision 7).
+    KeyNotRequired,
     /// A `Policy` with an `account` is attached to a set of another account
     /// (docs/grant-scope.md, Scope): AWS attaches a policy only within its account.
     PolicyAccount,
@@ -167,7 +173,9 @@ impl Code {
             | Code::UnmatchedPattern
             | Code::VacuousSubject
             | Code::HeldFromStart
-            | Code::NotShareable => Severity::Warning,
+            | Code::NotShareable
+            | Code::AdmitsNoAccount
+            | Code::KeyNotRequired => Severity::Warning,
             _ => Severity::Error,
         }
     }
