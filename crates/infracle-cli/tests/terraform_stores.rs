@@ -764,3 +764,55 @@ fn a_signing_key_acts_as_its_account_on_buckets_and_nowhere_else() {
     assert!(!key.contains("PubsubTopicJobs"), "{out}");
     has(&out, "ServiceAccountOps", "PubsubTopicJobs");
 }
+
+#[test]
+fn a_deny_of_signing_keys_names_only_the_sets_that_are_written() {
+    let deny = res(
+        "google_iam_deny_policy.keys",
+        json!({"parent": format!("cloudresourcemanager.googleapis.com%2Fprojects%2F{PROJECT}"),
+               "rules": [{"deny_rule": [{
+                   "denied_principals": ["principalSet://goog/public:all"],
+                   "denied_permissions": ["storage.googleapis.com/hmacKeys.create"]}]}]}),
+    );
+    // `idle` does nothing to a bucket, so it has no such set; the import must stay a valid file.
+    let out = import(vec![
+        gcs(true, "inherited"),
+        sa("app"),
+        sa("ops"),
+        sa("idle"),
+        member("roles/storage.hmacKeyAdmin", &sa_member("app")),
+        member("roles/storage.objectAdmin", &sa_member("ops")),
+        deny,
+    ]);
+    assert!(
+        out.contains("deny: [assume(ServiceAccountOpsHmac)]"),
+        "{out}"
+    );
+    assert!(!out.contains("ServiceAccountIdleHmac"), "{out}");
+    assert_eq!(
+        verdict(
+            &out,
+            r#"cannot(ServiceAccountApp, "write", StorageBucketData)"#
+        ),
+        "met",
+        "{out}"
+    );
+}
+
+#[test]
+fn a_convenience_value_the_state_gives_no_member_for_is_named() {
+    let out = import(vec![
+        gcs(true, "inherited"),
+        res(
+            "google_storage_bucket_iam_member.other",
+            json!({"bucket": "data", "role": "roles/storage.objectAdmin",
+                   "member": "projectEditor:elsewhere",
+                   "condition": [{"title": "weekdays", "expression": "true"}]}),
+        ),
+    ]);
+    note(
+        &out,
+        "projectEditor:elsewhere stands for the members of roles/editor on elsewhere",
+    );
+    note(&out, "the condition weekdays is not read");
+}

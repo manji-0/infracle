@@ -570,6 +570,7 @@ enum Scope<'a> {
     Subscription(&'a Address),
 }
 
+#[derive(Clone)]
 struct Grant<'a> {
     scope: Scope<'a>,
     role: String,
@@ -604,6 +605,8 @@ pub(super) struct Reading<'p, 'a> {
     role_members: Vec<(String, Identity)>,
     /// The accounts Google creates and grants by itself that a row acts as (Decision 12).
     agents: Vec<Agent>,
+    /// The sets of signing keys that were written, once they are: a rule names no other.
+    signing: Option<Vec<Identity>>,
 }
 
 /// The Google APIs Service Agent or the legacy Cloud Build service account of a project
@@ -690,6 +693,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             creates: BTreeMap::new(),
             role_members: Vec::new(),
             agents: Vec::new(),
+            signing: None,
         }
     }
 
@@ -1738,6 +1742,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         project_of_resource(r).is_some_and(|p| projects.iter().any(|x| x == p))
                     })
                     .map(|r| Self::signing(&r.address))
+                    .filter(|i| self.signing.as_ref().is_none_or(|w| w.contains(i)))
                     .collect();
             }
             _ => {}

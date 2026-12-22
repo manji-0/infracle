@@ -71,7 +71,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// The grants with each binding of a convenience value on a bucket, the defaults included,
     /// replaced by one for each member that holds its basic role on the project.
     pub(super) fn with_convenience(
-        &self,
+        &mut self,
         grants: Vec<Grant<'a>>,
         projects: &Projects,
     ) -> Vec<Grant<'a>> {
@@ -83,9 +83,32 @@ impl<'p, 'a> Reading<'p, 'a> {
         // (bucket, role, basic role, project)
         let mut values: Vec<(&'a Address, String, &'static str, String)> = Vec::new();
         let mut out: Vec<Grant<'a>> = Vec::new();
+        let basics = |g: &&Grant<'a>| gcp_roles::LEGACY_BASIC.contains(&g.role.as_str());
+        let known: Vec<Grant<'a>> = grants.iter().filter(basics).cloned().collect();
         for g in grants {
             match (&g.scope, convenience(&g.member)) {
                 (Scope::Resource(a), Some((basic, project))) if is_bucket(&g) => {
+                    let held =
+                        |x: &Grant<'a>| x.role == basic && projects.covers(&x.scope, project);
+                    if !known.iter().any(held) {
+                        self.notes.add(
+                            &g.owner,
+                            format!(
+                                "{} stands for the members of {basic} on {project}, and the state \
+                                 grants it to none; who they are is not read",
+                                g.member
+                            ),
+                        );
+                    }
+                    if let Some(title) = &g.condition {
+                        self.notes.add(
+                            &g.owner,
+                            format!(
+                                "the condition {title} is not read; read as granting {} to {}",
+                                g.role, g.member
+                            ),
+                        );
+                    }
                     values.push((a, g.role.clone(), basic, project.to_string()));
                 }
                 _ => out.push(g),
@@ -232,6 +255,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             d.account = project_of_resource(r).map(|p| self.project(p));
             made.push(d);
         }
+        self.signing = Some(made.iter().map(|d| d.identity.clone()).collect());
         drafts.extend(made);
     }
 
