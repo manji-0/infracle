@@ -1,0 +1,3 @@
+const KmsKeyK: Component = { label: "aws_kms_key.k", type: "key", in: ApNortheast1, account: AwsAccount111111111111, shareable: true, admits: [any(AwsAccount111111111111)], terraform: "aws_kms_key.k" }
+const S3BucketData: Component = { label: "aws_s3_bucket.data", type: "s3", in: ApNortheast1, shareable: true, encryptedWith: [KmsKeyK], terraform: "aws_s3_bucket.data" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(S3BucketData)], trusts: [], account: AwsAccount111111111111 }

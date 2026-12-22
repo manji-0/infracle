@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "read", S3BucketData) to unmet
+// every bucket read as public
+const S3BucketData: Component = { label: "aws_s3_bucket.data", type: "s3", in: ApNortheast1, shareable: true, terraform: "aws_s3_bucket.data" }
+const IdentityAnyone: PermissionSet = { label: "anyone", allow: [read(S3BucketData)], trusts: [], anyone: true }

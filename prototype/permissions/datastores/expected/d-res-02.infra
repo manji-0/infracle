@@ -1,0 +1,4 @@
+const DatabaseLogins: Account = { label: "logins of databases" }
+const DbInstanceOrdersCopy: Component = { label: "a restored copy of aws_db_instance.orders", type: "rdbms", in: ApNortheast1, account: AwsAccount111111111111, createdBy: [IamRoleAtk, IamRoleAdmin], compromisable: true, runsAs: [DbInstanceOrdersCopyData] }
+const DbInstanceOrdersCopyData: PermissionSet = { label: "the data of a copy of aws_db_instance.orders", allow: [read(DbInstanceOrders)], trusts: [], account: DatabaseLogins }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(DbInstanceOrdersCopy)], trusts: [], account: AwsAccount111111111111 }

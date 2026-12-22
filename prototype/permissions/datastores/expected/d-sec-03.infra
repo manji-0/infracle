@@ -1,0 +1,4 @@
+const DatabaseLogins: Account = { label: "logins of databases" }
+const DbInstanceOrdersLogin: PermissionSet = { label: "the login of aws_db_instance.orders", allow: [read(DbInstanceOrders), write(DbInstanceOrders)], trusts: [], account: DatabaseLogins }
+const SecretsmanagerSecretDb: Component = { label: "aws_secretsmanager_secret.db", type: "secret", in: ApNortheast1, account: AwsAccount111111111111, shareable: true, terraform: "aws_secretsmanager_secret.db" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(SecretsmanagerSecretDb)], trusts: [], account: AwsAccount111111111111 }

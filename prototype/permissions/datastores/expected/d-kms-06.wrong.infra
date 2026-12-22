@@ -1,0 +1,7 @@
+// changes: cannot(IamRoleAtk, "read", DbInstanceOrdersMasterSecret) to unmet
+// the key of an RDS-managed secret not needed
+const KmsKeyK: Component = { label: "aws_kms_key.k", type: "key", in: ApNortheast1, account: AwsAccount111111111111, shareable: true, admits: [any(AwsAccount111111111111)], terraform: "aws_kms_key.k" }
+const DatabaseLogins: Account = { label: "logins of databases" }
+const DbInstanceOrdersLogin: PermissionSet = { label: "the login of aws_db_instance.orders", allow: [read(DbInstanceOrders), write(DbInstanceOrders)], trusts: [], account: DatabaseLogins }
+const DbInstanceOrdersMasterSecret: Component = { label: "the secret RDS manages for aws_db_instance.orders", type: "secret", in: ApNortheast1, account: AwsAccount111111111111, shareable: true, unlocks: [DbInstanceOrdersLogin], encryptedWith: [KmsKeyK] }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(DbInstanceOrdersMasterSecret)], trusts: [], account: AwsAccount111111111111 }

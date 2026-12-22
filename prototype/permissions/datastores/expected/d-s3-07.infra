@@ -1,0 +1,3 @@
+const S3BucketData: Component = { label: "aws_s3_bucket.data", type: "s3", in: ApNortheast1, shareable: true, terraform: "aws_s3_bucket.data" }
+const AwsAccount444455556666: Account = { label: "444455556666" }
+const IdentityAccount444455556666: PermissionSet = { label: "account 444455556666", allow: [read(S3BucketData)], trusts: [], account: AwsAccount444455556666 }

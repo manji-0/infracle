@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "read", S3BucketData) to unmet
+// a Deny of a resource policy left unread, as for queues today
+const S3BucketData: Component = { label: "aws_s3_bucket.data", type: "s3", in: ApNortheast1, shareable: true, terraform: "aws_s3_bucket.data" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(S3BucketData)], trusts: [], account: AwsAccount111111111111 }

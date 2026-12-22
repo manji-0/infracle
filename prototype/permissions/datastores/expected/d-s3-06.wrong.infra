@@ -1,0 +1,5 @@
+// changes: cannot(IdentityAnyone, "read", S3BucketData) to unmet
+// the public access block not read
+const S3BucketData: Component = { label: "aws_s3_bucket.data", type: "s3", in: ApNortheast1, shareable: true, terraform: "aws_s3_bucket.data" }
+const IdentityAnyone: PermissionSet = { label: "anyone", allow: [read(S3BucketData)], trusts: [], anyone: true }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(S3BucketData)], trusts: [], account: AwsAccount111111111111 }

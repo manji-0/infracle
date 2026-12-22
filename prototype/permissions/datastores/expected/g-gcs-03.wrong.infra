@@ -1,0 +1,4 @@
+// changes: cannot(ServiceAccountAtk, "read", StorageBucketData) to unmet
+// the convenience values read past an authoritative policy
+const StorageBucketData: Component = { label: "google_storage_bucket.data", type: "gcs", in: AsiaNortheast1, account: GcpProjectPatternsSynthetic, shareable: true, terraform: "google_storage_bucket.data" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [read(StorageBucketData)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }

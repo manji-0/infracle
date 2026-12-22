@@ -1,0 +1,4 @@
+// changes: cannot(ServiceAccountAtk, "read", StorageBucketData) to unmet
+// public access prevention not read
+const StorageBucketData: Component = { label: "google_storage_bucket.data", type: "gcs", in: AsiaNortheast1, account: GcpProjectPatternsSynthetic, shareable: true, terraform: "google_storage_bucket.data" }
+const IdentityAnyone: PermissionSet = { label: "anyone", allow: [read(StorageBucketData)], trusts: [], anyone: true }

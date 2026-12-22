@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "read", DbInstanceOrders) to met
+// both calls required of one set
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [assume(IamRoleFixer)], trusts: [], account: AwsAccount111111111111 }
+const IamRoleFixer: PermissionSet = { label: "aws_iam_role.fixer", allow: [], trusts: [IamRoleAtk], account: AwsAccount111111111111 }

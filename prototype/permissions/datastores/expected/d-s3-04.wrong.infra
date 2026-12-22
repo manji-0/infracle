@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "read", S3BucketData) to met
+// the three deeds of the queue rows, which the holder's own Deny blocks
+const S3BucketData: Component = { label: "aws_s3_bucket.data", type: "s3", in: ApNortheast1, shareable: true, terraform: "aws_s3_bucket.data" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(S3BucketData), write(S3BucketData), delete(S3BucketData)], trusts: [], account: AwsAccount111111111111, deny: [read(S3BucketData)] }

@@ -1,0 +1,73 @@
+// expect: cannot(Reader, "read", Db) unmet; cannot(Reader, "delete", Db) met; cannot(Changer, "read", Db) met; cannot(KeyAdmin, "read", KeyOwn) unmet; cannot(Broad, "read", KeyOwn) met; cannot(Broad, "read", KeyDefault) unmet; cannot(Nobody, "read", KeyDefault) met; cannot(OnlyData, "read", Sealed) met; cannot(OnlyData, "read", Served) unmet; cannot(Both, "read", Sealed) unmet; cannot(Split, "read", Sealed) met; cannot(Shredder, "delete", Sealed) unmet; cannot(Shredder, "delete", Served) unmet; cannot(Shredder, "read", Served) met; cannot(Editor, "read", Bucket) unmet; cannot(Editor, "read", Fenced) met; cannot(Admin, "read", Bucket) unmet; cannot(Restorer, "read", Vault) unmet; cannot(Restorer2, "read", Vault) met; cannot(Modifier, "read", Vault) met
+// P50 hand-written probes (docs/data-policies.md): the new component fields. Today's binary rejects
+// this file (the fields are unknown). The verdicts on the first line were derived from the memo by
+// hand and are checked by load.py --core, which also checks that each mutant of oracle.py fails one.
+const R: Region = { label: "r" }
+const Z: Zone = { label: "z", in: R }
+const Prod: Account = { label: "prod" }
+const Partner: Account = { label: "partner" }
+const Logins: Account = { label: "database logins" }
+
+// Decision 9: reading the secret holds the login; the login reads and writes the database.
+const Db: Component = { label: "db", type: "rdbms", in: Z, account: Prod }
+const DbLogin: PermissionSet = { label: "login of db", allow: [read(Db), write(Db)], trusts: [], account: Logins }
+const DbSecret: Component = { label: "secret of db", type: "secret", in: R, account: Prod, shareable: true, unlocks: [DbLogin] }
+const Reader: PermissionSet = { label: "reads the secret", allow: [read(DbSecret)], trusts: [], account: Prod }
+const Changer: PermissionSet = { label: "changes the secret", allow: [write(DbSecret)], trusts: [], account: Prod }
+cannot(Reader, "read", Db)
+cannot(Reader, "delete", Db)
+cannot(Changer, "read", Db)
+
+// Decision 6: the key's own policy decides. KeyOwn admits KeyAdmin and nobody through the account;
+// KeyDefault admits its account, so a set of the account needs its own allow as well.
+const KeyOwn: Component = { label: "key of one admin", type: "key", in: R, account: Prod, shareable: true, admits: [any(KeyAdmin)] }
+const KeyDefault: Component = { label: "key with the default policy", type: "key", in: R, account: Prod, shareable: true, admits: [any(Prod)] }
+const KeyAdmin: PermissionSet = { label: "key admin", allow: [], trusts: [], account: Prod }
+const Broad: PermissionSet = { label: "kms:* on everything", allow: [any(KeyOwn, KeyDefault)], trusts: [], account: Prod }
+const Nobody: PermissionSet = { label: "no rights", allow: [], trusts: [], account: Prod }
+cannot(KeyAdmin, "read", KeyOwn)
+cannot(Broad, "read", KeyOwn)
+cannot(Broad, "read", KeyDefault)
+cannot(Nobody, "read", KeyDefault)
+
+// Decision 7: the reader itself needs the key where the key is caller(K); the service decrypts where
+// it is not; whoever deletes the key deletes the data in both.
+const Sealed: Component = { label: "sealed", type: "secret", in: R, account: Prod, encryptedWith: [caller(KeyDefault)] }
+const Served: Component = { label: "served", type: "dynamodb", in: R, account: Prod, encryptedWith: [KeyDefault] }
+const OnlyData: PermissionSet = { label: "data, not key", allow: [read(Sealed, Served)], trusts: [], account: Prod }
+const Both: PermissionSet = { label: "data and key", allow: [read(Sealed), read(KeyDefault)], trusts: [], account: Prod }
+const Shredder: PermissionSet = { label: "deletes the key", allow: [delete(KeyDefault)], trusts: [], account: Prod }
+// Two sets of one attacker, one with the data and one with the key: no request has both.
+const Split: PermissionSet = { label: "data, and assumes the key's reader", allow: [read(Sealed), assume(KeyReader)], trusts: [], account: Prod }
+const KeyReader: PermissionSet = { label: "key, not data", allow: [read(KeyDefault)], trusts: [Split], account: Prod }
+cannot(OnlyData, "read", Sealed)
+cannot(OnlyData, "read", Served)
+cannot(Both, "read", Sealed)
+cannot(Split, "read", Sealed)
+cannot(Shredder, "delete", Sealed)
+cannot(Shredder, "delete", Served)
+cannot(Shredder, "read", Served)
+
+// Decision 5: who rewrites the bucket's policy reads it past its own deny, through a principal of its
+// own; a guardrail on every set still binds that principal, and one on the account's sets does not.
+const Bucket: Component = { label: "bucket", type: "s3", in: R, account: Prod, shareable: true }
+const Fenced: Component = { label: "fenced bucket", type: "s3", in: R, account: Prod, shareable: true }
+const Fence: Guardrail = { label: "resource control policy", deny: [read(Fenced)], bounds: ["*"], over: [Prod] }
+const Scp: Guardrail = { label: "service control policy", deny: [read(Bucket)], bounds: [Prod] }
+const Editor: PermissionSet = { label: "writes bucket policies", allow: [grant(Bucket, Fenced)], deny: [read(Bucket)], trusts: [], account: Prod }
+const Admin: PermissionSet = { label: "any on the bucket", allow: [any(Bucket)], trusts: [], account: Prod }
+cannot(Editor, "read", Bucket)
+cannot(Editor, "read", Fenced)
+cannot(Admin, "read", Bucket)
+
+// Decision 10: the copy of a database exists once someone restores it; its password is set by who
+// may modify the copy, and its data is the database's.
+const Vault: Component = { label: "vault", type: "rdbms", in: Z, account: Prod }
+const VaultCopy: Component = { label: "a restored copy of vault", type: "rdbms", in: Z, account: Prod, createdBy: [Restorer], runsAs: [VaultCopyData], compromisable: true }
+const VaultCopyData: PermissionSet = { label: "the data of a copy of vault", allow: [read(Vault)], trusts: [], account: Logins }
+const Restorer: PermissionSet = { label: "restores, and assumes the modifier", allow: [assume(Modifier)], trusts: [], account: Prod }
+const Restorer2: PermissionSet = { label: "restores only", allow: [], trusts: [], account: Prod }
+const Modifier: PermissionSet = { label: "modifies databases", allow: [write(VaultCopy)], trusts: [Restorer], account: Prod }
+cannot(Restorer, "read", Vault)
+cannot(Restorer2, "read", Vault)
+cannot(Modifier, "read", Vault)

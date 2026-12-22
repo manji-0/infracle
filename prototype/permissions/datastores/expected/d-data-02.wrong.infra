@@ -1,0 +1,3 @@
+// changes: cannot(IamRoleAtk, "read", RdsClusterLedger) to met
+// a secret outside the state read as holding no login
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [], trusts: [], account: AwsAccount111111111111 }

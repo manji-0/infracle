@@ -1,0 +1,2 @@
+const AwsAccount444455556666: Account = { label: "444455556666" }
+const IdentityAccount444455556666: PermissionSet = { label: "account 444455556666", allow: [write(LambdaFunctionWorker)], trusts: [], account: AwsAccount444455556666 }

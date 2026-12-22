@@ -1,0 +1,4 @@
+// changes: cannot(IdentityAnyone, "read", S3BucketData) to met
+// a note alone for unknown access control lists
+const S3BucketData: Component = { label: "aws_s3_bucket.data", type: "s3", in: ApNortheast1, shareable: true, terraform: "aws_s3_bucket.data" }
+const IdentityAnyone: PermissionSet = { label: "anyone", allow: [], trusts: [], anyone: true }

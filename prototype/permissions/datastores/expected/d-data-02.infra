@@ -1,0 +1,1 @@
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(RdsClusterLedger), write(RdsClusterLedger)], trusts: [], account: AwsAccount111111111111 }

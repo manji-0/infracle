@@ -1,0 +1,3 @@
+const StorageBucketData: Component = { label: "google_storage_bucket.data", type: "gcs", in: AsiaNortheast1, account: GcpProjectPatternsSynthetic, shareable: true, terraform: "google_storage_bucket.data" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [assume(ServiceAccountAdminHmac)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }
+const ServiceAccountAdminHmac: PermissionSet = { label: "a signing key of google_service_account.admin", allow: [read(StorageBucketData), write(StorageBucketData), delete(StorageBucketData)], trusts: [ServiceAccountAtk], account: GcpProjectPatternsSynthetic }

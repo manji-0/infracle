@@ -1,0 +1,2 @@
+const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, runsAs: [IamRoleWorker], account: AwsAccount111111111111, shareable: true, terraform: "aws_lambda_function.worker" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [grant(LambdaFunctionWorker)], trusts: [], account: AwsAccount111111111111 }

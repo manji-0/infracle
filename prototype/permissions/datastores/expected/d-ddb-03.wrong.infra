@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "read", DynamodbTableOrders) to unmet
+// an action the service lists as Read taken for a read of the data
+const DynamodbTableOrders: Component = { label: "aws_dynamodb_table.orders", type: "dynamodb", in: ApNortheast1, account: AwsAccount111111111111, shareable: true, terraform: "aws_dynamodb_table.orders" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(DynamodbTableOrders)], trusts: [], account: AwsAccount111111111111 }

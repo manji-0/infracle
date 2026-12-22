@@ -1,0 +1,3 @@
+// changes: cannot(IamRoleAtk, "write", LambdaFunctionWorker) to unmet
+// InvokeFunction read as a write of the function
+const IdentityAnyone: PermissionSet = { label: "anyone", allow: [write(LambdaFunctionWorker)], trusts: [], anyone: true }
