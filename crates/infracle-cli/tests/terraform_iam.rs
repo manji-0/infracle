@@ -430,7 +430,7 @@ fn a_second_import_onto_the_file_keeps_every_name() {
 
 #[test]
 fn each_row_maps_an_action_on_a_declared_arn_to_its_deed() {
-    let rows: [(&str, &str, &[&str]); 12] = [
+    let rows: [(&str, &str, &[&str]); 13] = [
         ("ssm:SendCommand", INSTANCE, &["write(InstanceApp)"]),
         ("ec2:TerminateInstances", INSTANCE, &["delete(InstanceApp)"]),
         (
@@ -439,6 +439,15 @@ fn each_row_maps_an_action_on_a_declared_arn_to_its_deed() {
             &["delete(LambdaFunctionWorker)"],
         ),
         ("lambda:InvokeFunction", WORKER_FN, &[]),
+        (
+            "lambda:AddPermission",
+            WORKER_FN,
+            &[
+                "read(LambdaFunctionWorker)",
+                "write(LambdaFunctionWorker)",
+                "delete(LambdaFunctionWorker)",
+            ],
+        ),
         ("sqs:PurgeQueue", JOBS, &["delete(SqsQueueJobs)"]),
         (
             "sqs:SetQueueAttributes",
@@ -503,6 +512,38 @@ fn each_row_maps_an_action_on_a_declared_arn_to_its_deed() {
             "{action} on {resource}"
         );
     }
+}
+
+#[test]
+fn who_may_add_a_permission_to_a_function_takes_it_over() {
+    // The function's policy may allow UpdateFunctionCode, so whoever writes the policy lets a
+    // principal of its own replace the code and then holds the function's role.
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            allow("lambda:AddPermission", WORKER_FN),
+            deny("lambda:UpdateFunctionCode", WORKER_FN)
+        ]),
+    );
+    let out = import_of(&state);
+    let set = set_of(&out, "IamRoleBatch");
+    assert!(set.allow.contains("write(LambdaFunctionWorker)"), "{out}");
+    // A Deny of the caller does not bind the principal the caller names (Decision 16).
+    assert_eq!(set.deny, BTreeSet::new(), "{out}");
+
+    // On a function PutResourcePolicy also needs AddPermission and RemovePermission (the Service
+    // Authorization Reference), so alone it gives nothing, and says so.
+    let mut state = state_at(AWS);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([allow("lambda:PutResourcePolicy", WORKER_FN)]),
+    );
+    let out = import_of(&state);
+    assert_eq!(set_of(&out, "IamRoleBatch").allow, BTreeSet::new());
+    assert!(has_note(&out, "lambda:PutResourcePolicy"), "{out}");
 }
 
 #[test]
@@ -4230,7 +4271,7 @@ fn a_service_with_no_resource_policy_gives_another_account_nothing() {
     // could name the role (IAM, AWS services that work with IAM), so the other account's side
     // never allows. A function's resource policy is not in the state: for the actions a
     // function's policy may grant, the import cannot tell, and reads it as allowing, with a
-    // note. `UpdateFunctionConfiguration` is not one of them.
+    // note. `UpdateFunctionConfiguration` and `AddPermission` are not among them.
     let out = other_role_with_queue_policy(
         json!([
             allow("ec2:TerminateInstances", INSTANCE),
@@ -4240,7 +4281,8 @@ fn a_service_with_no_resource_policy_gives_another_account_nothing() {
                 "arn:aws:rds:ap-northeast-1:111111111111:db:orders"
             ),
             allow("lambda:DeleteFunction", WORKER_FN),
-            allow("lambda:UpdateFunctionConfiguration", WORKER_FN)
+            allow("lambda:UpdateFunctionConfiguration", WORKER_FN),
+            allow("lambda:AddPermission", WORKER_FN)
         ]),
         json!([]),
     );

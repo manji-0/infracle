@@ -427,6 +427,7 @@ Each row of `iam_actions.rs` and of `iam_gcp.rs` `ROWS`, with what the pages say
 | `lambda:UpdateFunctionCode` → `write` | yes | "Updates a Lambda Event Function's code." | page | page |
 | `lambda:UpdateFunctionConfiguration` → `write` | yes | "Modifies the version-specific settings of a Lambda Event Function." The settings include `Layers` and `Role` ("The Amazon Resource Name (ARN) of the function's execution role.") | page | inference: a layer adds code, a new role needs `iam:PassRole` |
 | `lambda:DeleteFunction` → `delete` | yes | "Deletes a Lambda Event Function." | page | page |
+| `lambda:AddPermission` → all three (added 2026-12-22) | yes (`function`) | "Grants a principal permission to use a function." "To grant permission to another account, specify the account ID as the `Principal`." | no row | inference, as for SQS: the deeds follow from the actions a function's policy may allow |
 | `ssm:SendCommand` → `write` | yes (`instance`) | "Runs commands on one or more managed nodes." | page | page |
 | `ssm:StartSession` → `write` | yes (`instance`) | "Initiates a connection to a target (for example, a managed node) for a Session Manager session." | page | page |
 | `ec2-instance-connect:SendSSHPublicKey` → `write` | yes (`instance`) | "Pushes an SSH public key to the specified EC2 instance for use by the specified user. The key remains for 60 seconds." | inference | **page** |

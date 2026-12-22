@@ -192,6 +192,12 @@ pub(super) const ROWS: &[Row] = &[
         Inference,
     ),
     row("lambda:DeleteFunction", Delete, Function, Page),
+    // The function's policy may allow the three actions above that have a page, to any principal
+    // the caller names. PutResourcePolicy has no row: on a function it also needs AddPermission
+    // and RemovePermission, so AddPermission decides.
+    row("lambda:AddPermission", Read, Function, Inference),
+    row("lambda:AddPermission", Write, Function, Inference),
+    row("lambda:AddPermission", Delete, Function, Inference),
     // ---- instances: the SSM page's levels and the API references; the rest an inference ----
     row("ssm:SendCommand", Write, Instance, Page),
     row("ssm:StartSession", Write, Instance, Page),
