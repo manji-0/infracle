@@ -661,6 +661,13 @@ impl Resolver {
                     }
                 }
             }
+            (Node::Component(c), "unlocks") => {
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    if let Node::PermissionSet(p) = target {
+                        self.model.components[c.index()].unlocks.push(p);
+                    }
+                }
+            }
             (Node::Component(c), "encryptedWith") => {
                 for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     let Node::Component(key) = target else {

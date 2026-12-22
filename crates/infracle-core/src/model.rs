@@ -206,6 +206,9 @@ pub struct Component {
     pub admits: Option<Vec<Statement>>,
     /// The keys its data is encrypted with (`encryptedWith`, Decision 7).
     pub encrypted_with: Vec<KeyUse>,
+    /// The sets whoever reads the component comes to hold (`unlocks`), as a login its value holds
+    /// (docs/data-policies.md, Decision 9).
+    pub unlocks: Vec<PermissionSetId>,
     /// Where it lives, for the scope of a pattern (`account`, docs/grant-scope.md).
     pub account: Option<AccountId>,
 }

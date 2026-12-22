@@ -311,7 +311,7 @@ fn an_override_body_completes_like_a_body_of_its_type() {
     // rewritten (docs/data-policies.md, Decision 5).
     let web = label_set(&at("override Web { §"));
     // Whom that policy lets in, and the keys its data is under (Decisions 6 and 7).
-    for field in ["shareable", "admits", "encryptedWith"] {
+    for field in ["shareable", "admits", "encryptedWith", "unlocks"] {
         assert!(web.contains(field), "{field}: {web:?}");
     }
     let components = label_set(&at("override Web { encryptedWith: [§"));
@@ -576,14 +576,15 @@ fn a_name_of_the_model_is_renamed_at_its_declaration_and_every_use() {
     assert!(same.get("error").is_none());
 }
 
-/// The names in `admits` and `encryptedWith` are uses like any other: renamed with their
+/// The names in `admits`, `encryptedWith` and `unlocks` are uses like any other: renamed with their
 /// declaration, and hovered over.
 #[test]
 fn the_names_of_a_component_s_own_policy_and_keys_are_renamed_and_hovered() {
     let model = r#"const Prod: Account = { label: "prod" }
 const App: PermissionSet = { label: "app", account: Prod }
 const Key: Component = { label: "key", type: "key", scope: "global", account: Prod, admits: [read(App), delete(Prod, App)] }
-const Data: Component = { label: "data", type: "s3", scope: "global", account: Prod, encryptedWith: [caller(Key)] }
+const Data: Component = { label: "data", type: "s3", scope: "global", account: Prod, encryptedWith: [caller(Key)], unlocks: [User] }
+const User: PermissionSet = { label: "user" }
 "#;
     let (_tmp, dir) = temp();
     let path = dir.join("a.infra");
@@ -594,6 +595,7 @@ const Data: Component = { label: "data", type: "s3", scope: "global", account: P
         ("App", "App: ", "Web"),
         ("Prod", "Prod, App", "Live"),
         ("Key", "Key)", "Root"),
+        ("User", "User] }", "Login"),
     ] {
         let (line, col) = position(model, needle);
         let result = rename(&mut server, &path, line, col, to);
@@ -613,7 +615,9 @@ const Data: Component = { label: "data", type: "s3", scope: "global", account: P
     let (line, col) = position(model, "Data: ");
     let hover = server.at("textDocument/hover", &path, line, col);
     let shown = hover["contents"]["value"].as_str().unwrap();
-    assert!(shown.contains("encryptedWith: [caller(Key)]"), "{shown}");
+    for field in ["encryptedWith: [caller(Key)]", "unlocks: [User]"] {
+        assert!(shown.contains(field), "{shown}");
+    }
 }
 
 /// `text` with every whole word `from` replaced.

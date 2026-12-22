@@ -8,7 +8,8 @@
 //! Decision 5). From an `o` bit on, the sets of `c`'s account are allowed on it, and so is a
 //! principal of the attacker's own outside, the "outsider". A component with `admits` also asks
 //! its own policy (Decision 6), and one with `encryptedWith` its keys (Decision 7): both are read
-//! per request and per goal, and add no bit.
+//! per request and per goal, and add no bit. Whoever reads a component with `unlocks` holds those
+//! sets in the next round (Decision 9): one more way to turn an `h` bit on.
 //! A one-hot choice of the attacker's position is made for each request a condition covers, and
 //! the goals are asked under assumptions. Rounds keep a cycle of escalations from holding itself
 //! up; each round turns on a bit or the closure is fixed, so the number of bits bounds them.
@@ -313,6 +314,8 @@ struct Build<'m> {
     perms: FxMap<(usize, Action, Object), (Vec<Lit>, Lit)>,
     /// The compromisable compute components that run as each set, in name order.
     running: Vec<Vec<ComponentId>>,
+    /// The components with `unlocks`, in name order.
+    unlocking: Vec<ComponentId>,
     /// `h[k][s]`, `g[k][s][scope]` (scope: an account's index, or the number of accounts for
     /// none) and `r[k][layer]` (a set, then the policies, then the guardrails), per round.
     h: Vec<Vec<Lit>>,
@@ -404,6 +407,7 @@ impl<'m> Build<'m> {
             requests: Default::default(),
             perms: Default::default(),
             running: Vec::new(),
+            unlocking: Vec::new(),
             h: Vec::new(),
             g: Vec::new(),
             r: Vec::new(),
@@ -418,6 +422,12 @@ impl<'m> Build<'m> {
             fixpoint,
         };
         b.running = (0..n).map(|t| b.compute_running(t)).collect();
+        b.unlocking = b
+            .comps
+            .iter()
+            .map(|&c| ComponentId(c as u32))
+            .filter(|&c| !m.component(c).unlocks.is_empty())
+            .collect();
         b.rounds()?;
         Ok(b)
     }
@@ -996,6 +1006,8 @@ impl<'m> Build<'m> {
         let mut granted_by = vec![Last::default(); n];
         let mut lifted_by = vec![Last::default(); layers];
         let mut opened_by = vec![Last::default(); slots];
+        let mut reads = vec![vec![f; n]; self.unlocking.len()];
+        let mut read_by = vec![Last::default(); self.unlocking.len()];
         for k in 0..bound {
             self.stop.check()?;
             let same_layers = k > 0 && self.r[k] == self.r[k - 1];
@@ -1009,8 +1021,35 @@ impl<'m> Build<'m> {
                         && self.g[k][s] == self.g[k - 1][s]
                 })
                 .collect();
+            // Who reads each component with `unlocks`: as for the escalations, but the policy of a
+            // key is asked as well.
+            let mut unlocked = vec![Vec::new(); n];
+            for i in 0..self.unlocking.len() {
+                let c = self.unlocking[i];
+                let keys: Vec<ComponentId> = self.m.component(c).caller_keys().collect();
+                let reopened = [c]
+                    .iter()
+                    .chain(&keys)
+                    .any(|&x| self.slot(Object::Component(x)).is_some_and(|i| opened[i]));
+                let mut ways = Vec::new();
+                for s in 0..n {
+                    let held = self.h[k][s];
+                    if held == f {
+                        continue;
+                    }
+                    if !clean[s] || reopened {
+                        reads[i][s] = self.does(k, s, Action::Read, c, &keys);
+                    }
+                    ways.push(reads[i][s]);
+                }
+                ways.extend(self.outside_does(k, Action::Read, c, &keys));
+                let read = read_by[i].or(&mut self.f, ways);
+                for set in &self.m.component(c).unlocks {
+                    unlocked[set.index()].push(read);
+                }
+            }
             let mut h = Vec::with_capacity(n);
-            for tt in 0..n {
+            for (tt, unlocked) in unlocked.into_iter().enumerate() {
                 let reopened = self.running[tt]
                     .iter()
                     .any(|&c| self.slot(Object::Component(c)).is_some_and(|i| opened[i]));
@@ -1029,6 +1068,7 @@ impl<'m> Build<'m> {
                 for i in 0..self.running[tt].len() {
                     ways.extend(self.outside(k, Action::Write, self.running[tt][i]));
                 }
+                ways.extend(unlocked);
                 h.push(held_by[tt].or(&mut self.f, ways));
             }
             let mut g = self.g[k].clone();
@@ -1160,29 +1200,53 @@ impl<'m> Build<'m> {
                 if self.h[k][s] == self.f.falsity() {
                     continue;
                 }
-                let p = self.perm(k, s, a, Object::Component(on));
-                let mut all = vec![self.h[k][s], p];
-                if !keys.is_empty() {
-                    let uses = keys
-                        .iter()
-                        .map(|&key| self.perm(k, s, Action::Read, Object::Component(key)))
-                        .collect();
-                    all.push(self.f.or(uses));
-                }
-                any.push(self.f.and(all));
+                any.push(self.does(k, s, a, on, &keys));
             }
-            let mut outside = self.outside(k, a, on);
-            if let (Some(p), false) = (outside, keys.is_empty()) {
-                let uses = keys
-                    .iter()
-                    .filter_map(|&key| self.outside(k, Action::Read, key))
-                    .collect();
-                let uses = self.f.or(uses);
-                outside = Some(self.f.and(vec![p, uses]));
-            }
-            any.extend(outside);
+            any.extend(self.outside_does(k, a, on, &keys));
         }
         self.f.or(any)
+    }
+
+    /// `s` is held after `k` rounds and does `a` to `on`; with `keys`, it may read one of them
+    /// itself.
+    fn does(
+        &mut self,
+        k: usize,
+        s: usize,
+        a: Action,
+        on: ComponentId,
+        keys: &[ComponentId],
+    ) -> Lit {
+        let p = self.perm(k, s, a, Object::Component(on));
+        let mut all = vec![self.h[k][s], p];
+        if !keys.is_empty() {
+            let uses = keys
+                .iter()
+                .map(|&key| self.perm(k, s, Action::Read, Object::Component(key)))
+                .collect();
+            all.push(self.f.or(uses));
+        }
+        self.f.and(all)
+    }
+
+    /// [`Build::does`] for the outsider; none for a component without a policy to rewrite.
+    fn outside_does(
+        &mut self,
+        k: usize,
+        a: Action,
+        on: ComponentId,
+        keys: &[ComponentId],
+    ) -> Option<Lit> {
+        let p = self.outside(k, a, on)?;
+        if keys.is_empty() {
+            return Some(p);
+        }
+        let uses = keys
+            .iter()
+            .filter_map(|&key| self.outside(k, Action::Read, key))
+            .collect();
+        let uses = self.f.or(uses);
+        Some(self.f.and(vec![p, uses]))
     }
 
     /// The components on which `a` is `a` on `c`: itself, and for a delete the keys its data is
@@ -1253,29 +1317,8 @@ impl<'m> Build<'m> {
                 }
             }
             if let Some((j, s, a, c, on)) = found {
-                let obj = Object::Component(on);
-                last.extend(self.let_in(j, s, a, obj));
-                self.explain_request(j, s, a, obj, &mut chain);
-                let mut line = format!(
-                    "{} {} {}{}",
-                    self.holder_name(s),
-                    a.verb(),
-                    m.component(on).name,
-                    self.from(s, a, obj)
-                );
-                if needs_key(m, a, c) {
-                    if let Some(key) = self.key_used(j, s, c) {
-                        let used = Object::Component(key);
-                        last.extend(self.let_in(j, s, Action::Read, used));
-                        self.explain_request(j, s, Action::Read, used, &mut chain);
-                        line += &format!(
-                            ", decrypting with {}{}",
-                            m.component(key).name,
-                            self.from(s, Action::Read, used)
-                        );
-                    }
-                }
-                last.push(line);
+                let key = self.key_used(j, s, c).filter(|_| needs_key(m, a, c));
+                last.extend(self.explain_deed(j, s, a, on, key, &mut chain));
                 last.extend(lost_through(m, c, on));
             }
         }
@@ -1307,6 +1350,42 @@ impl<'m> Build<'m> {
         lines.extend(last);
         self.print_creates(&mut lines, &chain.held);
         Ok(CannotVerdict::Unmet { chain: lines })
+    }
+
+    /// The lines of `s` doing `a` to `on` in round `k`, using `key` where it needs one: who admits
+    /// it, then the deed. Why it may goes into the chain.
+    fn explain_deed(
+        &mut self,
+        k: usize,
+        s: usize,
+        a: Action,
+        on: ComponentId,
+        key: Option<ComponentId>,
+        chain: &mut Chain,
+    ) -> Vec<String> {
+        let m = self.m;
+        let obj = Object::Component(on);
+        let mut lines: Vec<String> = self.let_in(k, s, a, obj).into_iter().collect();
+        self.explain_request(k, s, a, obj, chain);
+        let mut line = format!(
+            "{} {} {}{}",
+            self.holder_name(s),
+            a.verb(),
+            m.component(on).name,
+            self.from(s, a, obj)
+        );
+        if let Some(key) = key {
+            let used = Object::Component(key);
+            lines.extend(self.let_in(k, s, Action::Read, used));
+            self.explain_request(k, s, Action::Read, used, chain);
+            line += &format!(
+                ", decrypting with {}{}",
+                m.component(key).name,
+                self.from(s, Action::Read, used)
+            );
+        }
+        lines.push(line);
+        lines
     }
 
     /// Puts `S creates T` before the first step that names a created set `T`
@@ -1566,6 +1645,10 @@ impl<'m> Build<'m> {
                     }
                 }
                 let Some(found) = found else {
+                    if let Some(lines) = self.explain_unlocked(k, s, t, chain) {
+                        chain.steps.insert((k, lines));
+                        return;
+                    }
                     continue;
                 };
                 found
@@ -1574,6 +1657,41 @@ impl<'m> Build<'m> {
             self.explain_request(k, s, a, obj, chain);
             return;
         }
+    }
+
+    /// The lines of `s` reading a component that unlocks `t` in round `k`, when it does.
+    fn explain_unlocked(
+        &mut self,
+        k: usize,
+        s: usize,
+        t: usize,
+        chain: &mut Chain,
+    ) -> Option<Vec<String>> {
+        let m = self.m;
+        let set = PermissionSetId(t as u32);
+        for c in self.unlocking.clone() {
+            let sealed = needs_key(m, Action::Read, c);
+            let key = self.key_used(k, s, c).filter(|_| sealed);
+            if m.component(c).unlocks.contains(&set)
+                && self.can(k, s, Action::Read, Object::Component(c))
+                && (key.is_some() || !sealed)
+            {
+                let mut lines = self.explain_deed(k, s, Action::Read, c, key, chain);
+                let unlocks = &m.component(c).unlocks;
+                let names: BTreeSet<&str> = unlocks
+                    .iter()
+                    .map(|x| m.permission_set(*x).name.as_str())
+                    .collect();
+                let names: Vec<&str> = names.into_iter().collect();
+                lines.push(format!(
+                    "{} unlocks {}",
+                    m.component(c).name,
+                    names.join(", ")
+                ));
+                return Some(lines);
+            }
+        }
+        None
     }
 
     /// Why `t` is granted `any("*")` with scope `x`: a set grants `t`, or `t` grants itself an

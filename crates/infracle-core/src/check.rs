@@ -328,8 +328,8 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
 const STORES: [&str; 5] = ["s3", "dynamodb", "secret", "key", "gcs"];
 
 /// The data stores that only the permission checks read (docs/data-policies.md, Decision 1): a
-/// component of a store type with no figure, which an `account`, `admits`, `encryptedWith`, a
-/// statement, a `cannot` or a Terraform address ties to them. It fulfils no role on purpose. One with a figure is meant for
+/// component of a store type with no figure, which an `account`, `admits`, `encryptedWith`,
+/// `unlocks`, a statement, a `cannot` or a Terraform address ties to them. It fulfils no role on purpose. One with a figure is meant for
 /// an availability check, so an orphan there is still a mistake.
 fn stores(model: &Model) -> Vec<ComponentId> {
     let named: HashSet<ComponentId> = model
@@ -362,6 +362,7 @@ fn stores(model: &Model) -> Vec<ComponentId> {
                 || c.terraform.is_some()
                 || c.admits.is_some()
                 || !c.encrypted_with.is_empty()
+                || !c.unlocks.is_empty()
                 || named.contains(id)
         })
         .map(|(id, _)| id)

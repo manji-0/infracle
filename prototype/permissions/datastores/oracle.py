@@ -13,13 +13,15 @@ fields, and written from the memo alone, before any implementation. The addition
   the attacker acts on C through any set it holds in C's account and through a principal of its own
   outside (Decision 5).
 
-Run: python3 prototype/permissions/datastores/oracle.py BINARY [count] [seed] [--today | --p50b | --p50c]
+Run: python3 prototype/permissions/datastores/oracle.py BINARY [count] [seed] [--today | --p50b | --p50c | --p50d]
   default  every model (old syntax and new) must agree with the binary: for the implementation
   --today  old-syntax models must agree with the binary (the fork still reads P47) and every model
            with a new field must be rejected by it; then the mutants are counted
   --p50b   the only new field a model carries is `shareable`, with its `grant`: for a binary that has
            P50b and not yet P50c and P50d; the mutants are those of these rules
   --p50c   every new field but `unlocks`, whose stage is P50d; the mutants are all but its own
+  --p50d   every new field, all mutants, and a planted corner of `unlocks` in most models: a secret
+           that leads to another, one under a key, one whose policy is rewritten on the way
 Exit 0 when that holds, and when every mutant changes the answer of some model.
 """
 import os
@@ -268,6 +270,41 @@ def decorate(rng, m):
     return m
 
 
+def plant_unlocks(rng, m):
+    """The corners of `unlocks` that the draws of `decorate` rarely reach."""
+    comps = sorted(m.components)
+    plain = [s for s in sorted(m.sets) if not m.sets[s]["created_by"]]
+    if len(plain) < 3 or len(comps) < 2:
+        return m
+
+    def allow(s, action, c):
+        m.sets[s]["allow"].append({"action": action, "targets": [(c, False)], "conds": []})
+
+    s, t, u = rng.sample(plain, 3)
+    i = rng.randrange(1, len(comps))
+    c, k = comps[rng.randrange(i)], comps[i]
+    r = rng.random()
+    if r < 0.25:  # one secret leads to the next
+        m.components[c]["unlocks"], m.components[k]["unlocks"] = [t], [u]
+        allow(s, "read", c)
+        allow(t, "read", k)
+    elif r < 0.5:  # under a key, in one hand or in two
+        m.components[c]["unlocks"], m.components[c]["encrypted_with"] = [u], [(k, True)]
+        allow(s, "read", c)
+        allow(rng.choice([s, t]), "read", k)
+        allow(s, "pass", t)
+    elif r < 0.75:  # its policy, or the key's, is rewritten by a set reached on the way
+        m.components[c]["unlocks"] = [u]
+        if rng.random() < 0.5:
+            m.components[c]["encrypted_with"] = [(k, True)]
+            m.components[k]["shareable"] = True
+            allow(t, "grant", k)
+        m.components[c]["shareable"] = True
+        allow(s, "pass", t)
+        allow(t, "grant", c)
+    return m
+
+
 def only(m, fields):
     """Drops the new fields a later stage implements."""
     for comp in m.components.values():
@@ -324,6 +361,7 @@ def compare(binary, m, path):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     today, p50b, p50c = ("--today" in sys.argv, "--p50b" in sys.argv, "--p50c" in sys.argv)
+    p50d = "--p50d" in sys.argv
     mutants = P50B_MUTANTS if p50b else P50C_MUTANTS if p50c else MUTANTS
     binary = os.path.abspath(args[0])
     count = int(args[1]) if len(args) > 1 else 100
@@ -338,6 +376,8 @@ def main():
                 old["fork differs from p47/oracle.py"] += 1
             old[compare(binary, m, os.path.join(tmp, f"a{i}.infra"))] += 1
             decorate(rng, m)
+            if p50d:
+                plant_unlocks(rng, m)
             if p50b:
                 only(m, ("shareable",))
             if p50c:
@@ -359,7 +399,7 @@ def main():
     want = "rejected" if today else "agrees"
     ok = old["agrees"] == count and not old["fork differs from p47/oracle.py"] and fresh[want] == n \
         and all(decides[k] for k in mutants)
-    print(f"oracle.py ({'today' if today else 'P50b' if p50b else 'P50c' if p50c else 'after'}): {'ok' if ok else 'FAIL'}")
+    print(f"oracle.py ({'today' if today else 'P50b' if p50b else 'P50c' if p50c else 'P50d' if p50d else 'after'}): {'ok' if ok else 'FAIL'}")
     sys.exit(0 if ok else 1)
 
 
