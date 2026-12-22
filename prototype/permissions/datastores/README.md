@@ -9,8 +9,9 @@ These checks were written before any implementation, from [data-policies.md](../
 | `checks.py` | 47 Terraform states built with the audit labs (`../audit/awslab.py`, `gcplab.py`) and the organization of `../guardrails/checks.py`: 57 flips and 7 controls | `python3 prototype/permissions/datastores/checks.py [--today \| --selfcheck] [B]` |
 | `expected/<case>.infra` | The declarations the import must write for the case, derived by hand | used by `--selfcheck` |
 | `expected/<case>.wrong.infra` | A rejected reading; its first line names the check it must change | used by `--selfcheck` |
-| `oracle.py` | The P47 oracle with `grant` on a component, `shareable`, `admits`, `encryptedWith` and `unlocks`, and 11 mutants. `--p50b` generates only `grant` and `shareable`, and `--p50c` adds `admits` and `encryptedWith` | `python3 prototype/permissions/datastores/oracle.py B [count] [seed] [--today \| --p50b \| --p50c]` |
+| `oracle.py` | The P47 oracle with `grant` on a component, `shareable`, `admits`, `encryptedWith` and `unlocks`, and 11 mutants. `--p50b` generates only `grant` and `shareable`, `--p50c` adds `admits` and `encryptedWith`, and `--p50d` adds `unlocks` | `python3 prototype/permissions/datastores/oracle.py B [count] [seed] [--today \| --p50b \| --p50c \| --p50d]` |
 | `keys.py` | Random KMS key policies, grants and secrets as Terraform states, against a second writing of AWS's evaluation. Fails when the rules reach what the binary calls `met`, and when the binary reaches more than the rules outside the places its header lists | `python3 prototype/permissions/datastores/keys.py B [count] [seed]` |
+| `logins.py` | Random secrets, databases, boundaries, sessions and policies as Terraform states, with values the state shows whole, in part or not at all, against a second writing of AWS's rules. Fails like `keys.py`. It also fails when an import prints a value, and counts apart what Decision 9 leaves out by its own words | `python3 prototype/permissions/datastores/logins.py B [count] [seed]` |
 | `core.infra`, `load.py` | 22 hand-derived verdicts; each mutant must change one of them. With a binary, it asks the binary for those the implemented fields decide | `python3 prototype/permissions/datastores/load.py --core [B]` |
 | `availability.py` | What a bucket and a key change in nine commands on every tracked model, and the migration of one intent. `--after` is for the implementation | `python3 prototype/permissions/datastores/availability.py B [--after]` |
 | `sources.py`, `data/` | The 52 AWS rows against the service reference and the 17 Google rows against P48's role data and the deny-policy list; with the downloaded pages, every quote | `python3 -I prototype/permissions/datastores/sources.py [--pages DIR]` |
@@ -102,5 +103,25 @@ Seconds, median of three runs, one benchmark at a time (load average 2 to 5 on 1
 | `guarded` 400 `verify` | 0.1 | 0.02 | 0.02 | 0.03 | 0.02 | 0.02 |
 
 The first two rows were measured while the machine was still settling. In alternating runs afterwards, against the binary of `0c1fe2a` on the base models, the medians were 1.03 s against 1.01 (`audit-chain` 100), 1.37 against 1.33 (`audit-sparse` 100), 2.55 against 2.35 (`chain` 400) and 11.01 against 9.92 (`audit-chain` 200). With other programs running (load average 7), `audit-sparse` 200 took 33.5 s against 29.8 on the older binary, close to its budget of 35. A model without the new fields is thus 2 to 12% slower, with the same output.
+
+## Results on P50d (2026-12-23)
+
+The six P50d entries left `LATER`: `d-kms-06`, `d-sec-01`, `d-sec-02`, `d-sec-04`, `d-res-01` and `d-data-01`.
+
+| Command | Result |
+|---|---|
+| `checks.py`, `--selfcheck` | 57 flips, 7 controls; left to a later stage 3 (P50e: `g-sm-01` twice, `g-kms-01`); 32 wrong-import checks; failures 0 |
+| `oracle.py B 500 4242 --p50b`, `--p50c` and `--p50d`, and seeds 7 and 99 | ok, every model agrees |
+| `load.py --core B` | 22 checks, 11 mutants, failures 0 |
+| `keys.py B 1000 4242`, and seeds 7 and 99 | 45000 checks; false `met` 0 |
+| `logins.py B 2000 4242`, and seeds 7 and 99 | 96000 checks, 26136 reached by AWS's rules; false `met` 0; wider than the rules only where its header says so; 205 left out by the words of Decision 9 |
+| `availability.py B --after` | ok |
+| `perf.py B` | PERFSUMMARY |
+
+`logins.py` found one wrong `met` while the import was written, and a test with a boundary another. Both have a test in `crates/infracle-cli/tests/terraform_secrets.rs`.
+
+**What the wider reading of Decision 10 (c) costs.** A build that lets RDS keep the password of a restored copy for Oracle only, as the AWS pages say, changes 646 of 48000 checks on 3000 states of `logins.py`, all from `unmet` to `met`, none of them reached by the rules. No verdict of `checks.py` here, in `../templates/` or in `../guardrails/` differs.
+
+PERFTABLE
 
 `out/` holds the generated files and is not tracked.
