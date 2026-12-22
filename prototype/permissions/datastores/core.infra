@@ -1,4 +1,4 @@
-// expect: cannot(Reader, "read", Db) unmet; cannot(Reader, "delete", Db) met; cannot(Changer, "read", Db) met; cannot(KeyAdmin, "read", KeyOwn) unmet; cannot(Broad, "read", KeyOwn) met; cannot(Broad, "read", KeyDefault) unmet; cannot(Nobody, "read", KeyDefault) met; cannot(OnlyData, "read", Sealed) met; cannot(OnlyData, "read", Served) unmet; cannot(Both, "read", Sealed) unmet; cannot(Split, "read", Sealed) met; cannot(Shredder, "delete", Sealed) unmet; cannot(Shredder, "delete", Served) unmet; cannot(Shredder, "read", Served) met; cannot(Editor, "read", Bucket) unmet; cannot(Editor, "read", Fenced) met; cannot(Admin, "read", Bucket) unmet; cannot(Restorer, "read", Vault) unmet; cannot(Restorer2, "read", Vault) met; cannot(Modifier, "read", Vault) met
+// expect: cannot(Reader, "read", Db) unmet; cannot(Reader, "delete", Db) met; cannot(Changer, "read", Db) met; cannot(KeyAdmin, "read", KeyOwn) unmet; cannot(Broad, "read", KeyOwn) met; cannot(Broad, "read", KeyDefault) unmet; cannot(Nobody, "read", KeyDefault) met; cannot(OnlyData, "read", Sealed) met; cannot(OnlyData, "read", Served) unmet; cannot(Both, "read", Sealed) unmet; cannot(Split, "read", Sealed) met; cannot(Shredder, "delete", Sealed) unmet; cannot(Shredder, "delete", Served) unmet; cannot(Shredder, "read", Served) met; cannot(Editor, "read", Bucket) unmet; cannot(Editor, "read", Fenced) met; cannot(Admin, "read", Bucket) unmet; cannot(Restorer, "read", Vault) unmet; cannot(Restorer2, "read", Vault) met; cannot(Modifier, "read", Vault) unmet; cannot(Granter, "read", KeyGranted) unmet; cannot(Granter, "delete", KeyGranted) met
 // P50 hand-written probes (docs/data-policies.md): the new component fields. Today's binary rejects
 // this file (the fields are unknown). The verdicts on the first line were derived from the memo by
 // hand and are checked by load.py --core, which also checks that each mutant of oracle.py fails one.
@@ -60,14 +60,21 @@ cannot(Editor, "read", Bucket)
 cannot(Editor, "read", Fenced)
 cannot(Admin, "read", Bucket)
 
-// Decision 10: the copy of a database exists once someone restores it; its password is set by who
-// may modify the copy, and its data is the database's.
+// Decision 10: the data of a restored copy is a created set (P47), which who may reset a copy's password
+// assumes. This needs no new field. Modifier alone reaches it: a copy may be there, made by another.
 const Vault: Component = { label: "vault", type: "rdbms", in: Z, account: Prod }
-const VaultCopy: Component = { label: "a restored copy of vault", type: "rdbms", in: Z, account: Prod, createdBy: [Restorer], runsAs: [VaultCopyData], compromisable: true }
-const VaultCopyData: PermissionSet = { label: "the data of a copy of vault", allow: [read(Vault)], trusts: [], account: Logins }
+const VaultCopy: PermissionSet = { label: "a restored copy of vault", allow: [read(Vault)], trusts: [Modifier], account: Logins, createdBy: [Restorer, Restorer2] }
 const Restorer: PermissionSet = { label: "restores, and assumes the modifier", allow: [assume(Modifier)], trusts: [], account: Prod }
 const Restorer2: PermissionSet = { label: "restores only", allow: [], trusts: [], account: Prod }
-const Modifier: PermissionSet = { label: "modifies databases", allow: [write(VaultCopy)], trusts: [Restorer], account: Prod }
+const Modifier: PermissionSet = { label: "modifies databases", allow: [assume(VaultCopy)], trusts: [Restorer], account: Prod }
 cannot(Restorer, "read", Vault)
 cannot(Restorer2, "read", Vault)
 cannot(Modifier, "read", Vault)
+
+// Decision 3: a KMS grant gives use of the key and never its deletion: a grantee set, which the key
+// admits and who may create grants assumes.
+const KeyGranted: Component = { label: "key with a grantee", type: "key", in: R, account: Prod, shareable: true, admits: [any(Prod), read(Grantee)] }
+const Grantee: PermissionSet = { label: "a grantee of the key", allow: [read(KeyGranted)], trusts: [Granter], account: Logins }
+const Granter: PermissionSet = { label: "creates grants", allow: [assume(Grantee)], deny: [read(KeyGranted)], trusts: [], account: Prod }
+cannot(Granter, "read", KeyGranted)
+cannot(Granter, "delete", KeyGranted)

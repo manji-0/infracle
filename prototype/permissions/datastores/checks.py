@@ -18,6 +18,7 @@ usage: checks.py [--today | --selfcheck] [path/to/infracle]
                the option would get wrong.
 """
 import copy
+import importlib.util
 import json
 import os
 import re
@@ -182,7 +183,10 @@ case("d-kms-02", A.standard(A.allow("kms:Decrypt", KEY), extra=key()),
      (cannot(ATK, "read", K_), "none", "unmet", "D3 D6"), (cannot("IamRoleApp", "read", K_), "none", "met", "D6"),
      premise=(r"// not modeled: aws_kms_key\.k ", no_row("kms")))
 case("d-kms-03", A.standard(A.allow("kms:CreateGrant", KEY), extra=key()),
-     (cannot(ATK, "read", K_), "none", "unmet", "D3 D5"), premise=(no_row("kms"),))
+     (cannot(ATK, "read", K_), "none", "unmet", "D3"), (cannot(ATK, "delete", K_), "none", "met", "D3"),
+     premise=(no_row("kms"),))
+case("d-kms-07", A.standard(extra=key(A.doc(A.allow("kms:Decrypt", Principal={"AWS": "*"})))),
+     (cannot(ANYONE, "read", K_), "none", "unmet", "D6"), premise=(r"// not modeled: aws_kms_key\.k ",))
 # Deleting the key deletes what it encrypts.
 case("d-kms-04", A.standard(A.allow("kms:ScheduleKeyDeletion", KEY), extra=key() + bucket(sse=KEY)),
      (cannot(ATK, "delete", B_), "none", "unmet", "D7"), (cannot(ATK, "read", B_), "none", "met", "D7"),
@@ -285,6 +289,64 @@ case("g-gcs-06", G.scene(gcs(), G.project("roles/storage.hmacKeyAdmin", G.ATK),
                          gcs_member("roles/storage.objectAdmin", G.sa_member("sql-admin"))),
      (cannot(GATK, "delete", GB), "none", "unmet", "D11"),
      (cannot(GATK, "delete", "SqlDatabaseInstanceOrders"), "met", "met", "D11"), cloud="gcp", premise=(NO_GCS,))
+
+
+# A user's password, in a secret the reader may open.
+case("g-sm-01", G.scene(G.res("google_secret_manager_secret", "db", id="db", secret_id="db", project=P),
+                        G.res("google_secret_manager_secret_version", "db", id="db-1",
+                              secret=f"projects/{P}/secrets/db", secret_data="s3cr3t-of-app"),
+                        G.res("google_sql_user", "app", id="app", name="app", instance="orders", project=P,
+                              password="s3cr3t-of-app"),
+                        G.project("roles/secretmanager.secretAccessor", G.ATK)),
+     (cannot(GATK, "read", "SqlDatabaseInstanceOrders"), "met", "unmet", "D9 D12"),
+     (cannot(GATK, "read", "SecretManagerSecretDb"), "none", "unmet", "D12"), cloud="gcp",
+     premise=(r"// not modeled: google_secret_manager_secret\.db ",))
+CMEK = f"projects/{P}/locations/asia-northeast1/keyRings/r/cryptoKeys/k"
+
+
+def cmek_bucket():
+    b = gcs()
+    b["values"]["encryption"] = [{"default_kms_key_name": CMEK}]
+    return [G.res("google_kms_crypto_key", "k", id=CMEK, name="k",
+                  key_ring=f"projects/{P}/locations/asia-northeast1/keyRings/r"), b]
+
+
+case("g-kms-01", G.scene(*cmek_bucket(), G.project("roles/cloudkms.admin", G.ATK)),
+     (cannot(GATK, "delete", GB), "none", "unmet", "D7 D12"), (cannot(GATK, "read", GB), "none", "met", "D7"), cloud="gcp",
+     premise=(r"// not modeled: google_kms_crypto_key\.k ",))
+case("g-kms-02", G.scene(*cmek_bucket(), G.project("roles/storage.objectViewer", G.ATK)),
+     (cannot(GATK, "read", GB), "none", "unmet", "D7 D11"), cloud="gcp", premise=(NO_GCS,))
+
+# ---- guardrails that exist today --------------------------------------------------------------------
+_argv, sys.argv = sys.argv, [sys.argv[0], B]
+_spec = importlib.util.spec_from_file_location("guard", os.path.join(HERE, "..", "guardrails", "checks.py"))
+GR = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(GR)
+sys.argv = _argv
+
+
+def perimeter(service):
+    """An RCP that denies `service` to callers outside the organization."""
+    return GR.structure() + [
+        GR.policy("perimeter", "p-perim0001", A.deny(f"{service}:*", Principal="*", Condition={
+            "StringNotEqualsIfExists": {"aws:PrincipalOrgID": GR.ORG_ID}}), type_="RESOURCE_CONTROL_POLICY"),
+        GR.attach("p", "p-perim0001", ACCT)]
+
+
+def scp(*actions):
+    return GR.structure() + [GR.SCP(A.deny(list(actions))), GR.attach("g", "p-guard0001", ACCT)]
+
+
+case("d-gr-01", A.standard(extra=perimeter("kms") + key(A.doc(A.allow("kms:Decrypt", Principal={"AWS": "*"})))),
+     (cannot(ANYONE, "read", K_), "none", "met", "D6 D13"), premise=(r"// not modeled: aws_kms_key\.k ",))
+# The same perimeter for S3: the state does not say whose the bucket is, so it is not known to be under it.
+case("d-gr-02", A.standard(extra=perimeter("s3") + bucket(A.allow("s3:GetObject", OBJECTS, Principal="*"))),
+     (cannot(ANYONE, "read", B_), "none", "unmet", "D13"), premise=(NO_BUCKET,))
+# GetObjectVersion is left.
+case("d-gr-03", A.standard(A.allow("s3:*"), extra=scp("s3:GetObject") + bucket()),
+     (cannot(ATK, "read", B_), "none", "unmet", "D13"), premise=(NO_BUCKET,))
+case("d-gr-04", A.standard(A.allow("s3:*"), extra=scp("s3:*") + bucket()),
+     (cannot(ATK, "read", B_), "none", "met", "D13"), premise=(NO_BUCKET,))
 
 
 # ---- running --------------------------------------------------------------------------------------

@@ -1,0 +1,5 @@
+// changes: cannot(ServiceAccountAtk, "read", StorageBucketData) to met
+// the reader asked for the key, which the service agent uses
+const KmsCryptoKeyK: Component = { label: "google_kms_crypto_key.k", type: "key", in: AsiaNortheast1, account: GcpProjectPatternsSynthetic, shareable: true, terraform: "google_kms_crypto_key.k" }
+const StorageBucketData: Component = { label: "google_storage_bucket.data", type: "gcs", in: AsiaNortheast1, account: GcpProjectPatternsSynthetic, shareable: true, encryptedWith: [caller(KmsCryptoKeyK)], terraform: "google_storage_bucket.data" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [read(StorageBucketData)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }

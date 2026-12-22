@@ -1,0 +1,4 @@
+const Derived: Account = { label: "what a secret, a restored copy or a grant gives" }
+const SqlDatabaseInstanceOrdersLogin: PermissionSet = { label: "a login of google_sql_database_instance.orders", allow: [read(SqlDatabaseInstanceOrders), write(SqlDatabaseInstanceOrders)], trusts: [], account: Derived }
+const SecretManagerSecretDb: Component = { label: "google_secret_manager_secret.db", type: "secret", in: AsiaNortheast1, account: GcpProjectPatternsSynthetic, shareable: true, unlocks: [SqlDatabaseInstanceOrdersLogin], terraform: "google_secret_manager_secret.db" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [read(SecretManagerSecretDb)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }

@@ -1,0 +1,3 @@
+const S3BucketData: Component = { label: "aws_s3_bucket.data", type: "s3", in: ApNortheast1, shareable: true, terraform: "aws_s3_bucket.data" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(S3BucketData)], trusts: [], account: AwsAccount111111111111 }
+const ScpGuard: Guardrail = { label: "aws_organizations_policy.guard on 111111111111", deny: [], bounds: [AwsAccount111111111111] }

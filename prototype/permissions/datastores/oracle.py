@@ -12,7 +12,6 @@ fields, and written from the memo alone, before any implementation. The addition
 - `shareable: true` on a component: it has a resource policy, which `grant(C)` rewrites; from then on
   the attacker acts on C through any set it holds in C's account and through a principal of its own
   outside (Decision 5).
-- `createdBy: [Set]` on a component: nothing reaches it until a creator is held (Decision 10).
 
 Run: python3 prototype/permissions/datastores/oracle.py BINARY [count] [seed] [--today]
   default  every model (old syntax and new) must agree with the binary: for the implementation
@@ -37,10 +36,10 @@ _spec.loader.exec_module(P)
 
 DATA = P.DATA
 OUTSIDER = "<outsider>"  # a principal of the attacker's own, named by a policy it rewrote
-NEW_FIELDS = ("unlocks", "encrypted_with", "admits", "shareable", "created_by")
+NEW_FIELDS = ("unlocks", "encrypted_with", "admits", "shareable")
 MUTANTS = ["unlocks-ignored", "key-not-required", "key-by-any-set", "shred-ignored", "admits-ignored",
            "admits-account-enough", "admits-name-needs-allow", "grant-ignored", "outsider-ignored",
-           "outsider-unbound", "any-misses-grant", "created-exists"]
+           "outsider-unbound", "any-misses-grant"]
 
 
 def new(comp, field):
@@ -136,10 +135,6 @@ class Semantics(P.Semantics):
                 return True
         return False
 
-    def exists(self, c, held):
-        by = new(self.m.components[c], "created_by")
-        return not by or self.x == "created-exists" or bool(set(by) & held)
-
     def does(self, who, action, c, positions, state):
         if who == OUTSIDER:
             return self.outsider(action, c, positions, state)
@@ -147,8 +142,6 @@ class Semantics(P.Semantics):
 
     def can(self, held, action, c, positions, state, seen=()):
         """Whether the attacker reaches the damage `action` on component `c`."""
-        if not self.exists(c, held):
-            return False
         keys = new(self.m.components[c], "encrypted_with") or []
         actors = sorted(held) + [OUTSIDER]
         for who in actors:
@@ -158,7 +151,7 @@ class Semantics(P.Semantics):
                     or self.x == "key-not-required":
                 return True
             readers = actors if self.x == "key-by-any-set" else [who]
-            if any(self.exists(k, held) and self.does(w, "read", k, positions, state)
+            if any(self.does(w, "read", k, positions, state)
                    for k, _ in keys for w in readers):
                 return True
         if action == "delete" and self.x != "shred-ignored":
@@ -193,7 +186,7 @@ class Semantics(P.Semantics):
                 if new(comp, "unlocks") and self.x != "unlocks-ignored" and \
                         self.can(held, "read", c, positions, state):
                     h |= set(comp["unlocks"])
-                if new(comp, "shareable") and self.x != "grant-ignored" and self.exists(c, held) and any(
+                if new(comp, "shareable") and self.x != "grant-ignored" and any(
                         self.does(w, "grant", c, positions, state) for w in sorted(held) + [OUTSIDER]):
                     o.add(c)
             if (h, g, r, o) == (held, granted, revoked, opened):
@@ -230,8 +223,6 @@ def decorate(rng, m):
             comp["admits"] = [{"action": rng.choice(DATA + ("any",)),
                                "targets": [(t, False) for t in rng.sample(pool, rng.randint(1, min(2, len(pool))))],
                                "conds": conds()} for _ in range(rng.randint(0, 2))]
-        if rng.random() < 0.15:
-            comp["created_by"] = rng.sample(sets, 1)
     # keys: components that encrypt a component declared before them, so there is no cycle
     for i, k in enumerate(comps):
         for c in comps[:i]:
@@ -291,8 +282,6 @@ def text(m):
             if comp.get("encrypted_with"):
                 keys = ", ".join(f"caller({k})" if c else k for k, c in comp["encrypted_with"])
                 extra.append(f"encryptedWith: [{keys}]")
-            if comp.get("created_by"):
-                extra.append(f"createdBy: [{', '.join(comp['created_by'])}]")
             if extra:
                 line = line[:-2] + ", " + ", ".join(extra) + " }"
         lines.append(line)

@@ -1,0 +1,19 @@
+# P50 Google Cloud rows (docs/data-policies.md, Decisions 11 and 12). Read by sources.py.
+# permission	deed	kind	tag	page	quote
+storage.objects.get	read	gcs	page	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Read object data and metadata, excluding ACLs.
+storage.objects.create	write	gcs	page	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Add new objects to a bucket.
+storage.objects.delete	delete	gcs	page	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	storage.objects.delete Delete objects.
+storage.buckets.update	delete	gcs	inference	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Update bucket metadata
+storage.buckets.setIamPolicy	grant	gcs	page	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Update bucket IAM policies.
+storage.managedFolders.setIamPolicy	grant	gcs	page	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Update managed folder IAM policies.
+storage.objects.setIamPolicy	grant, unless uniform access is on	gcs	page	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Update object ACLs.
+storage.hmacKeys.create	assume (a set with the account's storage deeds)	gcs	inference	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Create new HMAC keys for service accounts in a project.
+secretmanager.versions.access	read	secret	page	https://docs.cloud.google.com/secret-manager/docs/access-control	Allows accessing the payload of secrets.
+secretmanager.versions.add	write	secret	page	https://docs.cloud.google.com/secret-manager/docs/access-control	Allows adding versions to existing secrets.
+secretmanager.secrets.delete	delete	secret	page	https://docs.cloud.google.com/secret-manager/docs/delete-secrets	Deleting a secret is an irreversible operation.
+secretmanager.versions.destroy	delete	secret	inference	https://docs.cloud.google.com/secret-manager/docs/access-control	Allows creating and managing versions of existing secrets.
+secretmanager.secrets.setIamPolicy	grant	secret	inference	https://docs.cloud.google.com/secret-manager/docs/access-control	Full access to administer Secret Manager resources.
+cloudkms.cryptoKeyVersions.useToDecrypt	read	key	page	https://docs.cloud.google.com/kms/docs/reference/permissions-and-roles	Provides ability to use Cloud KMS resources for decrypt operations only.
+cloudkms.cryptoKeyVersions.destroy	delete	key	page	https://docs.cloud.google.com/kms/docs/destroy-restore	Destroying a key version means that the key material is permanently deleted.
+cloudkms.cryptoKeys.setIamPolicy	grant	key	inference	https://docs.cloud.google.com/kms/docs/reference/permissions-and-roles	Provides access to Cloud KMS resources, except for access to restricted resource types and cryptographic operations.
+cloudkms.keyRings.setIamPolicy	grant	key	inference	https://docs.cloud.google.com/kms/docs/reference/permissions-and-roles	Provides access to Cloud KMS resources, except for access to restricted resource types and cryptographic operations.

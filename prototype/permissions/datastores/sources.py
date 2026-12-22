@@ -7,6 +7,8 @@ usage: python3 -I sources.py                                 the rows against da
                                                              service reference JSON of AWS
 
 Every action of data/rows.tsv must exist in the service reference with the resource type of its row.
+Every permission of data/gcp-rows.tsv must be held by a predefined role of P48's data, and must be one
+that a deny policy can name.
 With --pages, the quote of each row must stand on the page the row cites (a file whose name is the URL
 without its scheme, `/` as `_`), and every quotation of the memo of 25 characters or more must stand in
 some page, or in docs/ for a quotation of an earlier decision. The pages are not tracked.
@@ -60,6 +62,15 @@ def main():
             bad.append(f"{action} does not act on `{rtype}` in the service reference")
         if tag not in ("page", "inference") or not page.startswith("https://"):
             bad.append(f"{action}: tag {tag}, page {page}")
+    roles = open(os.path.join(HERE, "../templates/data/gcp-predefined-roles.tsv")).read()
+    denies = open(os.path.join(REPO, "crates/infracle-core/src/terraform/gcp_deny_permissions.tsv")).read()
+    google = table(os.path.join(HERE, "data/gcp-rows.tsv"))
+    for permission, *_ in google:
+        service, rest = permission.split(".", 1)
+        if not re.search(rf"[\t ,]{re.escape(permission)}[\s,]", roles):
+            bad.append(f"{permission}: no predefined role holds it")
+        if f"{service}.googleapis.com/{rest}" not in denies:
+            bad.append(f"{permission}: a deny policy cannot name it")
     memo = open(MEMO).read() if os.path.exists(MEMO) else ""
     for action, *_ in rows:
         if memo and action.split(":")[1] not in memo:
@@ -75,6 +86,10 @@ def main():
             name = page.split("://")[1].replace("/", "_")
             if norm(quote) not in pages.get(name, ""):
                 bad.append(f"{action}: not on {page}: {quote}")
+        for permission, _, _, _, page, quote in google:
+            name = page.split("://")[1].replace("/", "_")
+            if norm(quote) not in pages.get(name, ""):
+                bad.append(f"{permission}: not on {page}: {quote}")
         docs = [norm(open(os.path.join(REPO, "docs", f)).read()) for f in os.listdir(os.path.join(REPO, "docs"))
                 if f.endswith(".md") and f != "data-policies.md"]
         everything = "\n".join(list(pages.values()) + docs)
@@ -88,7 +103,7 @@ def main():
                     bad.append(f"memo quote not found: {q}")
     for b in bad:
         print(f"  {b}")
-    print(f"sources.py: {len(rows)} rows, {quotes} memo quotes, problems {len(bad)}")
+    print(f"sources.py: {len(rows)} AWS rows, {len(google)} Google rows, {quotes} memo quotes, problems {len(bad)}")
     sys.exit(1 if bad else 0)
 
 

@@ -1,0 +1,5 @@
+// changes: cannot(IdentityAnyone, "read", S3BucketData) to met
+// the account of the bucket taken from the only account of the state
+const S3BucketData: Component = { label: "aws_s3_bucket.data", type: "s3", in: ApNortheast1, account: AwsAccount111111111111, shareable: true, terraform: "aws_s3_bucket.data" }
+const IdentityAnyone: PermissionSet = { label: "anyone", allow: [read(S3BucketData)], trusts: [], anyone: true }
+const RcpPerimeter: Guardrail = { label: "aws_organizations_policy.perimeter on 111111111111", deny: [read(S3BucketData), write(S3BucketData), delete(S3BucketData), grant(S3BucketData)], bounds: [IdentityAnyone], over: [AwsAccount111111111111] }

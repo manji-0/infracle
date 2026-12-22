@@ -46,8 +46,6 @@ def load(path):
             comp["admits"] = L.stmts(f, "admits")
         if "shareable" in f:
             comp["shareable"] = f["shareable"] == "true"
-        if "createdBy" in f:
-            comp["created_by"] = L.lst(f["createdBy"])
     for name, comp in m.components.items():
         for s in comp.get("unlocks") or []:
             assert s in m.sets, f"{name} unlocks {s}, which is not declared"

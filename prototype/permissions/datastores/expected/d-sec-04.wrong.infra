@@ -1,6 +1,6 @@
 // changes: cannot(IamRoleAtk, "read", DbInstanceOrders) to met
 // an unknown value read as holding nothing
-const DatabaseLogins: Account = { label: "logins of databases" }
-const DbInstanceOrdersLogin: PermissionSet = { label: "the login of aws_db_instance.orders", allow: [read(DbInstanceOrders), write(DbInstanceOrders)], trusts: [], account: DatabaseLogins }
+const Derived: Account = { label: "what a secret, a restored copy or a grant gives" }
+const DbInstanceOrdersLogin: PermissionSet = { label: "the login of aws_db_instance.orders", allow: [read(DbInstanceOrders), write(DbInstanceOrders)], trusts: [], account: Derived }
 const SecretsmanagerSecretDb: Component = { label: "aws_secretsmanager_secret.db", type: "secret", in: ApNortheast1, account: AwsAccount111111111111, shareable: true, terraform: "aws_secretsmanager_secret.db" }
 const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(SecretsmanagerSecretDb)], trusts: [], account: AwsAccount111111111111 }

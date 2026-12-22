@@ -7,7 +7,10 @@ kinds listed in KINDS, and no exit code may differ except where a decided cost b
 hand-written intent of aws-static-site is checked beside a generated bucket: as it stands today, and
 with the `override const` the memo's migration asks for.
 
-Run from the repository root:  python3 prototype/permissions/datastores/availability.py B
+Run from the repository root:  python3 prototype/permissions/datastores/availability.py B [--after]
+
+`--after` is for the implementation: the added stores carry an `account`, as an import writes it, and
+there must be no OrphanComponent warning for them and no `property` that explores more states.
 """
 import concurrent.futures
 import difflib
@@ -22,11 +25,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "../../.."))
 OUT = os.path.join(HERE, "out", "corpus")
 B = os.path.abspath(sys.argv[1])
+AFTER = "--after" in sys.argv
 COMMANDS = ["check", "avail", "cuts", "impact", "paths", "verify", "compromise", "cost", "diagram"]
 STORES = '''const ZzRegion: Region = { label: "zz region" }
 const ZzBucket: Component = { label: "zz bucket", type: "s3", in: ZzRegion }
 const ZzKey: Component = { label: "zz key", type: "key", in: ZzRegion }
 '''
+if AFTER:
+    STORES = 'const ZzAccount: Account = { label: "zz account" }\n' + STORES.replace("in: ZzRegion", "in: ZzRegion, account: ZzAccount")
 KINDS = [
     ("the OrphanComponent warning of a store", re.compile(r"warning\[OrphanComponent\]: component `Zz(Bucket|Key)`")),
     ("a row `Zz...: down -` of a scenario over everything", re.compile(r"^\s*Zz\w+: down -; degraded -$")),
@@ -139,6 +145,8 @@ def main():
     print(f"lines of any other kind: {len(unknown)}")
     for x in unknown[:15]:
         print(f"  {x[:260]}")
+    if AFTER:
+        unknown += [f"{k}: {n} lines" for k, n in kinds.items() if "OrphanComponent" in k or "states a" in k]
     ok = migration() and not unknown and not sum(r[3] for r in rows)
     print(f"availability.py: {'ok' if ok else 'FAIL'}")
     sys.exit(0 if ok else 1)

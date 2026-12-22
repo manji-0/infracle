@@ -1,2 +1,4 @@
-const KmsKeyK: Component = { label: "aws_kms_key.k", type: "key", in: ApNortheast1, account: AwsAccount111111111111, shareable: true, admits: [any(AwsAccount111111111111)], terraform: "aws_kms_key.k" }
-const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [grant(KmsKeyK)], trusts: [], account: AwsAccount111111111111 }
+const Derived: Account = { label: "what a secret, a restored copy or a grant gives" }
+const KmsKeyK: Component = { label: "aws_kms_key.k", type: "key", in: ApNortheast1, account: AwsAccount111111111111, shareable: true, admits: [any(AwsAccount111111111111), read(KmsKeyKGrantee)], terraform: "aws_kms_key.k" }
+const KmsKeyKGrantee: PermissionSet = { label: "a grantee of aws_kms_key.k", allow: [read(KmsKeyK)], trusts: [IamRoleAtk], account: Derived }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [assume(KmsKeyKGrantee)], trusts: [], account: AwsAccount111111111111 }
