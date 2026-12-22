@@ -1,0 +1,21 @@
+diff -ru a/crates/infracle-core/src/permissions/formula.rs b/crates/infracle-core/src/permissions/formula.rs
+--- a/crates/infracle-core/src/permissions/formula.rs	2026-12-22 11:45:18
++++ b/crates/infracle-core/src/permissions/formula.rs	2026-12-22 11:45:22
+@@ -40,6 +40,17 @@
+     /// callback, so the solver is batsat's own and finds the same models.
+     pub fn new(stop: &Stop) -> Self {
+         let mut b = Batsat::default();
++        // P49 perturb.py: INFRACLE_PERTURB=<seed> randomizes batsat's heuristics (polarity,
++        // initial activity, 5% random decisions): the same formula and queries, another model.
++        if let Ok(s) = std::env::var("INFRACLE_PERTURB") {
++            let seed: f64 = s.parse().unwrap_or(1.0);
++            let mut opts = batsat::SolverOpts::default();
++            opts.random_seed = 91648253.0 + seed * 7919.0;
++            opts.rnd_pol = true;
++            opts.rnd_init_act = true;
++            opts.random_var_freq = 0.05;
++            b.solver = batsat::BasicSolver::new(opts, Default::default());
++        }
+         if !stop.is_never() {
+             let stop = stop.clone();
+             let polls = Cell::new(0u32);
