@@ -954,7 +954,8 @@ fn a_set_of_another_account_reads_a_sealed_secret_once_a_policy_is_rewritten() {
 }
 
 /// Whoever may write its own policies gives itself `kms:CreateGrant` or `kms:PutKeyPolicy`, and the
-/// grantee it then makes may be a set of another account that holds the secret.
+/// grantee it then makes may be a set of another account that holds the secret. The secret's policy
+/// denies it to the set itself, and is out of its reach.
 #[test]
 fn a_set_that_grants_itself_makes_the_grantee_of_a_sealed_secret() {
     let far_secret = SECRET.replace(HOME, FAR);
@@ -963,7 +964,9 @@ fn a_set_that_grants_itself_makes_the_grantee_of_a_sealed_secret() {
             json!({"AWS": arn(FAR, "far")}),
             json!("secretsmanager:GetSecretValue"),
         );
-        let mut all = managed(KEY, KEY, json!(doc(json!([policy]))));
+        let deny = json!({"Effect": "Deny", "Principal": {"AWS": arn(HOME, "ops")},
+                          "Action": "secretsmanager:GetSecretValue", "Resource": "*"});
+        let mut all = managed(KEY, KEY, json!(doc(json!([policy, deny]))));
         all[0]["values"]["arn"] = json!(far_secret);
         all[1]["values"]["master_user_secret"][0]["secret_arn"] = json!(far_secret);
         all.push(key);
@@ -998,7 +1001,13 @@ fn a_set_that_grants_itself_makes_the_grantee_of_a_sealed_secret() {
         let out = ops(key, nothing());
         assert!(!read(&out), "{actions}\n{out}");
     }
-    // The key policy is not known, and no statement of the state names either action.
+    // The key policy leaves neither action to the account; or it is not known, and no statement of
+    // the state names either.
+    let out = ops(
+        under(json!([to(root(HOME), json!("kms:Decrypt"))])),
+        itself(),
+    );
+    assert!(!read(&out), "{out}");
     let out = ops(key(json!(null)), itself());
     assert!(read(&out), "{out}");
 }
@@ -1034,6 +1043,26 @@ fn a_role_another_set_takes_over_uses_a_key_of_another_account() {
     all.push(under(json!([to(root(HOME), json!("kms:Decrypt"))])));
     let out = crate::import(&all);
     assert!(!reaches(&out, "IamRoleBoss", "read", "KmsKeyK"), "{out}");
+}
+
+/// So is one of another account that gives itself `kms:CreateGrant`, where the key's policy lets that
+/// account create grants and not use the key.
+#[test]
+fn a_set_of_another_account_that_grants_itself_makes_the_grantee_of_a_key() {
+    for (action, reached) in [("kms:CreateGrant", true), ("kms:PutKeyPolicy", false)] {
+        let mut all = role(
+            FAR,
+            "boss",
+            json!([allow(json!("iam:PutRolePolicy"), &arn(FAR, "boss"))]),
+        );
+        all.push(under(json!([to(root(FAR), json!(action))])));
+        let out = import(&all);
+        assert_eq!(
+            reaches(&out, "IamRoleBoss", "read", "KmsKeyK"),
+            reached,
+            "{action}\n{out}"
+        );
+    }
 }
 
 /// A condition that also holds when the key is missing ties the request to no service.

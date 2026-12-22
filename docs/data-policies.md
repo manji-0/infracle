@@ -462,7 +462,12 @@ Decisions 6 and 7 are implemented. `admits` and `encryptedWith` are fields of a 
 - **`aws_kms_grant` is an entry that names its grantee**, in any account and with no policy of its own: the grantee uses the key "just as they would if the permissions came from a key policy or IAM policy" ([grants](https://docs.aws.amazon.com/kms/latest/developerguide/grants.html)).
 - **Whoever may create a grant** reaches `<Key>Grantee`, as since P48, but only when the key policy lets it. The grantee is a principal the caller chooses, so it can hold the data as well as the key. The import therefore gives `<Key>Grantee` `read` of every store under `caller(K)`, with a note on the key. Without this the check would be `met` wrongly.
 - **Whoever may write the key policy may then create a grant.** Beside a store under `caller(K)` this gets a set of its own, `<Key>NewGrantee`.
+- **A set that another set may be granted** (one whose policies someone may write, or any set of an account where someone may) is trusted by the grantee where the grantee reaches more than the set does.
 - **Grants that AWS services create, and AWS RAM shares**, are not in a state. The note of P50b stays. Someone who reaches a key only through one of them is not read, so **a `cannot` on a key can still be `met` wrongly for that reason**.
+
+**Sets that are granted rights, across accounts**
+
+What a set is granted stays in its account ([grant-scope.md](./grant-scope.md#grant-on-a-set-and-on-an-account)). For other components that costs nothing, because the set that stands for an outside principal of the account holds what the other account's policy gives. It is not enough for a key, whose policy names one identity, nor for a store whose reader needs the key as well. So where some role of an account may write policies, each set of that account gets `read` of every key, and of every store under `caller(K)`, in another account. The key's `admits` still decides whether it uses the key. A note names each such set. The cost: a set that nobody but another role can grant is itself read as holding that right.
 
 **Data under a key**
 
@@ -479,11 +484,12 @@ Decisions 6 and 7 are implemented. `admits` and `encryptedWith` are fields of a 
 - **On a `shareable` component, whoever holds `grant` rewrites the policy**, and then `admits` stops nobody.
 - **`caller(K)` beside a key without `caller` asks for nothing** (`KeyNotRequired`).
 
-**Three wrong `met` of P47 and P50b, found here and fixed**
+**Wrong `met` of P47 and P50b, found here and fixed**
 
 - A principal that a resource policy itself lets rewrite that policy did not lift the policy's own `Deny`s. This held for buckets and the other stores too.
 - `aws:SourceArn` or `aws:SourceAccount` under a `Null` operator was read as "for a service only", though it lets everyone in.
 - A role of another account of the state with `Action: *` got the pattern `any("*")` and no name. A pattern stops at its account, so what a component of the first account lets that role do was lost.
+- A `Deny` in a key policy with no `Action` or no `Resource` was read as a deny, though AWS gives it no effect.
 
 **Checks.** `keys.py` writes random key policies, grants and secrets, evaluates AWS's rules for them independently of the binary, and compares. A check that the rules reach and the binary calls `met` fails it. The figures are in the [README](../prototype/permissions/datastores/README.md#results-on-p50c-2026-12-22).
 
