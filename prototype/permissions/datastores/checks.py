@@ -6,7 +6,7 @@ stores, keys, secrets and policies of the case. The case is imported with the bi
 `cannot` lines are appended, and `verify` runs.
 
 usage: checks.py [--today | --selfcheck] [path/to/infracle]
-  default      asserts the verdicts after P50
+  default      asserts the verdicts after P50, but for the flips a later stage answers (LATER)
   --today      asserts what the binary of 1901b67 does. A store is not a declaration there, so a
                check on it has no verdict (`none`: the name is unknown). For each case the lines of
                the import that state the premise must be there as well: the store is `not modeled`,
@@ -349,6 +349,23 @@ case("d-gr-04", A.standard(A.allow("s3:*"), extra=scp("s3:*") + bucket()),
      (cannot(ATK, "read", B_), "none", "met", "D13"), premise=(NO_BUCKET,))
 
 
+# The flips a later stage of the memo's plan answers (docs/data-policies.md, Stages), by case and
+# checked deed: until it lands they are listed and do not fail the run. A stage removes its lines.
+LATER = {
+    ("d-kms-01", 'cannot(IamRoleAtk, "read", KmsKeyK)'): "P50c",
+    ("d-kms-04", 'cannot(IamRoleAtk, "delete", S3BucketData)'): "P50c",
+    ("d-kms-06", 'cannot(IamRoleAtk, "read", DbInstanceOrdersMasterSecret)'): "P50d",
+    ("d-sec-01", 'cannot(IamRoleAtk, "read", DbInstanceOrders)'): "P50d",
+    ("d-sec-02", 'cannot(IamRoleAtk, "read", DbInstanceOrders)'): "P50d",
+    ("d-sec-04", 'cannot(IamRoleAtk, "read", DbInstanceOrders)'): "P50d",
+    ("d-res-01", 'cannot(IamRoleAtk, "read", DbInstanceOrders)'): "P50d",
+    ("d-data-01", 'cannot(IamRoleAtk, "read", RdsClusterLedger)'): "P50d",
+    ("g-sm-01", 'cannot(ServiceAccountAtk, "read", SqlDatabaseInstanceOrders)'): "P50e",
+    ("g-sm-01", 'cannot(ServiceAccountAtk, "read", SecretManagerSecretDb)'): "P50e",
+    ("g-kms-01", 'cannot(ServiceAccountAtk, "delete", StorageBucketData)'): "P50e",
+}
+
+
 # ---- running --------------------------------------------------------------------------------------
 def state_of(cid):
     c = CASES[cid]
@@ -406,7 +423,7 @@ def by_oracle(cid, text, suffix=""):
 def main():
     mode = "today" if TODAY else ("selfcheck" if SELF else "after")
     print(f"checks.py: binary {B}, asserting {mode} verdicts")
-    fails = flips = controls = wrongs = premises = 0
+    fails = flips = controls = wrongs = premises = later = 0
     for cid in CASES:
         code, text = imported(cid)
         fails += code != 0
@@ -427,8 +444,13 @@ def main():
             want, have = today if TODAY else after, got.get(c, "error")
             kind = "flip" if today != after else "control"
             flips, controls = flips + (kind == "flip"), controls + (kind == "control")
-            fails += have != want
-            print(f"  {'ok  ' if have == want else 'FAIL'} {kind:7} {dec:6} {cid:9} want {want:5} got {have:5} {c}")
+            word, stage = "ok  " if have == want else "FAIL", LATER.get((cid, c))
+            if stage and not (TODAY or SELF):
+                # One that passes is a line to remove, so it fails too.
+                word = f"FAIL listed for {stage}, passes:" if have == want else stage
+            fails += word.startswith("FAIL")
+            later += word == stage
+            print(f"  {word} {kind:7} {dec:6} {cid:9} want {want:5} got {have:5} {c}")
         ep = os.path.join(EXP, f"{cid}.wrong.infra")
         if SELF and os.path.exists(ep):
             wrongs += 1
@@ -438,7 +460,7 @@ def main():
             fails += not ok
             print(f"  {'ok  ' if ok else 'FAIL'} wrong          {cid:9} want {want:5} got {have:5} {check}")
     print(f"checks.py ({mode}): {flips} flip checks, {controls} control checks, {premises} premises, "
-          f"{wrongs} wrong-import checks; failures {fails}")
+          f"{wrongs} wrong-import checks; left to a later stage {later}; failures {fails}")
     sys.exit(1 if fails else 0)
 
 

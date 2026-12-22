@@ -10,7 +10,8 @@ with the `override const` the memo's migration asks for.
 Run from the repository root:  python3 prototype/permissions/datastores/availability.py B [--after]
 
 `--after` is for the implementation: the added stores carry an `account`, as an import writes it, and
-there must be no OrphanComponent warning for them and no `property` that explores more states.
+there must be no OrphanComponent warning for them and no `property` that explores more states. The
+migration compared is then the tracked one, against the files of 1901b67.
 """
 import concurrent.futures
 import difflib
@@ -103,6 +104,15 @@ def migration():
     src = os.path.join(REPO, "prototype/terraform/patterns/aws-static-site")
     gen = open(os.path.join(src, "generated.infra")).read()
     intent = open(os.path.join(src, "intent.infra")).read()
+    if AFTER:  # the tracked files are the migrated ones: compare them with those of 1901b67
+        old = {n: subprocess.run(["git", "show", f"1901b67:prototype/terraform/patterns/aws-static-site/{n}.infra"],
+                                 capture_output=True, text=True, cwd=REPO, check=True).stdout
+               for n in ("generated", "intent")}
+        files = {"today": old["intent"].replace("./generated.infra", "./gen0.infra"), "gen0": old["generated"],
+                 "generated": gen, "unchanged": old["intent"], "migrated": intent}
+        for n, text in files.items():
+            open(os.path.join(d, f"{n}.infra"), "w").write(text)
+        return compare(d)
     open(os.path.join(d, "today.infra"), "w").write(intent.replace("./generated.infra", "./gen0.infra"))
     open(os.path.join(d, "gen0.infra"), "w").write(gen)
     open(os.path.join(d, "generated.infra"), "w").write(gen + '''const ApNortheast1: Region = { label: "ap-northeast-1" }
@@ -112,6 +122,10 @@ const S3BucketSite: Component = { label: "aws_s3_bucket.site", type: "s3", in: A
     open(os.path.join(d, "unchanged.infra"), "w").write(intent)
     moved = intent.replace("const SiteBucket: S3Standard", "override const S3BucketSite: S3Standard")
     open(os.path.join(d, "migrated.infra"), "w").write(moved)
+    return compare(d)
+
+
+def compare(d):
     a, b, c = (run("verify", os.path.join(d, f"{n}.infra")) for n in ("today", "unchanged", "migrated"))
     clash = [ln.split("error")[1] for ln in b[1].splitlines() if "error[" in ln]
     norm = lambda t: [re.sub(r" at /.*", "", ln.replace("SiteBucket", "S3BucketSite")) for ln in t.splitlines() if not re.search(r"warning\[|^bounds:", ln)]
