@@ -434,6 +434,7 @@ Decisions 1 to 5, 8, 11 and 13 are implemented. The evaluator is `crates/infracl
 <!-- derived-from #decision-6-a-kms-keys-own-policy -->
 <!-- derived-from #decision-7-data-under-a-key -->
 <!-- derived-from #decision-14-cost -->
+<!-- constrained-by ./grant-scope.md#grant-on-a-set-and-on-an-account -->
 
 Decisions 6 and 7 are implemented. `admits` and `encryptedWith` are fields of a component ([language-reference.md](./language-reference.md#permission-sets)). The evaluator is `crates/infracle-core/src/permissions/mod.rs`; the import is `iam_aws/keys.rs` (key policies and grants) and `stores.rs` (the key of each store) under `crates/infracle-core/src/terraform/`.
 
@@ -467,7 +468,12 @@ Decisions 6 and 7 are implemented. `admits` and `encryptedWith` are fields of a 
 
 **Sets that are granted rights, across accounts**
 
-What a set is granted stays in its account ([grant-scope.md](./grant-scope.md#grant-on-a-set-and-on-an-account)). For other components that costs nothing, because the set that stands for an outside principal of the account holds what the other account's policy gives. It is not enough for a key, whose policy names one identity, nor for a store whose reader needs the key as well. So where some role of an account may write policies, each set of that account gets `read` of every key, and of every store under `caller(K)`, in another account. The key's `admits` still decides whether it uses the key. A note names each such set. The cost: a set that nobody but another role can grant is itself read as holding that right.
+What a set is granted stays in its account ([grant-scope.md](./grant-scope.md#grant-on-a-set-and-on-an-account)). AWS asks for a policy of the caller's own as well, but a role whose policies someone may write can be given one. The import therefore treats every set of an account in which some role may be granted rights as having such a policy:
+
+- **On a key, and on a store under `caller(K)`, of another account** it gets `read`. The key's `admits` still decides whether it uses the key.
+- **On any other component of another account** it gets what the component's policy gives the set by name, or its account. This fixes a wrong `met` of P47 and P50b, where only a role that someone may grant directly and that the policy names got it.
+
+A note names each such set. The cost: a set that only another role can grant is itself read as holding that right. A function whose permissions the state does not hold gives such a set nothing, so a `cannot` on it can still be `met` wrongly.
 
 **Data under a key**
 
@@ -484,7 +490,7 @@ What a set is granted stays in its account ([grant-scope.md](./grant-scope.md#gr
 - **On a `shareable` component, whoever holds `grant` rewrites the policy**, and then `admits` stops nobody.
 - **`caller(K)` beside a key without `caller` asks for nothing** (`KeyNotRequired`).
 
-**Wrong `met` of P47 and P50b, found here and fixed**
+**Wrong `met` of P47 and P50b, found here and fixed**, beside the one above
 
 - A principal that a resource policy itself lets rewrite that policy did not lift the policy's own `Deny`s. This held for buckets and the other stores too.
 - `aws:SourceArn` or `aws:SourceAccount` under a `Null` operator was read as "for a service only", though it lets everyone in.

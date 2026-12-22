@@ -5,8 +5,8 @@
 //! `admits` takes reach away, so everything here errs one way: whoever the state does not prove to
 //! be left out is let in, with a note. A policy the import cannot read whole leaves the field out.
 
-use super::super::channels::for_services;
-use super::super::iam_actions::Target;
+use super::super::channels::{admits, for_services, Admits};
+use super::super::iam_actions::{Target, ROWS};
 use super::super::stores;
 use super::resource::{principals_of, Named};
 use super::*;
@@ -305,12 +305,14 @@ impl<'a> Reading<'_, 'a> {
             .collect()
     }
 
-    /// Gives each set some other set may be granted what the granted `any("*")` does not reach: a key
-    /// of another account, and a store of another account whose reader needs a key. Such a set can
-    /// write itself the policy that a request to another account asks for. Elsewhere the set of its
-    /// account that stands for a principal outside the state holds as much, but here one identity must
-    /// hold the entry of the key's policy, or both the data and the key. A key's `admits` still asks
-    /// for the entry; a store's policy is not asked, as whoever rewrites it may name the set.
+    /// Gives each set some other set may be granted what the granted `any("*")` does not reach, since
+    /// it stays in the set's account: what the policy of a component of another account gives the set
+    /// or its account. Such a set can write itself the policy that a request to another account asks
+    /// for.
+    ///
+    /// A key, and a store whose reader needs one, are given it whatever their policy says. A key's
+    /// `admits` still asks for the entry. Such a store's policy may be rewritten to name the set, and
+    /// the principal outside that stands for it elsewhere does not hold the key.
     pub(super) fn give_granted(&mut self, drafts: &mut [Draft], grantable: &BTreeSet<Address>) {
         // Whoever is granted `any` in an account grants every other set of it in turn.
         let accounts: BTreeSet<&str> = grantable
@@ -342,11 +344,11 @@ impl<'a> Reading<'_, 'a> {
                 self.derived[i].trusted(callers);
             }
         }
-        let found: Vec<&'a Address> = self
+        let found: Vec<(&'a Address, Target)> = self
             .declared
             .iter()
-            .filter(|d| d.target == Target::Key || self.sealed.contains_key(d.address))
-            .map(|d| d.address)
+            .filter(|d| d.target.has_policy() || d.target == Target::Function)
+            .map(|d| (d.address, d.target))
             .collect();
         for (set, account) in &granted {
             let (Some(account), Some(d)) =
@@ -354,22 +356,54 @@ impl<'a> Reading<'_, 'a> {
             else {
                 continue;
             };
-            for &address in &found {
+            for &(address, target) in &found {
                 let here = Self::arn_account(self.declared_at(address).arn);
-                let item = Item::on(Deed::Read, Identity::Resource(address.clone()));
-                if here.is_some_and(|h| h != account) && !d.allow.contains(&item) {
-                    d.allow.push(item);
-                    self.notes.add(
-                        address,
-                        format!(
-                            "{} may be given a policy that allows it to read this, which is of \
-                             another account, so it is read as having one",
-                            d.label
-                        ),
-                    );
+                if here.is_none_or(|h| h == account) {
+                    continue;
                 }
+                let on = |deed: Deed| Item::on(deed, Identity::Resource(address.clone()));
+                let mut items = Vec::new();
+                if target == Target::Key || self.sealed.contains_key(address) {
+                    items.push(on(Deed::Read));
+                }
+                if target != Target::Key && self.unknown_policy.contains(address) {
+                    let deeds = [Deed::Read, Deed::Write, Deed::Delete, Deed::Grant];
+                    let some = |d: &Deed| ROWS.iter().any(|r| r.target == target && r.deed == *d);
+                    items.extend(deeds.into_iter().filter(some).map(on));
+                } else if target != Target::Key {
+                    for (owner, st) in self.policy_statements(address) {
+                        if st.effect == Effect::Allow && self.names_granted(&st, set, account) {
+                            items.extend(self.given(&st, &owner, address));
+                        }
+                    }
+                }
+                items.retain(|i| !d.allow.contains(i));
+                if items.is_empty() {
+                    continue;
+                }
+                d.allow.extend(items);
+                self.notes.add(
+                    address,
+                    format!(
+                        "{} may be given a policy that allows it to use this, which is of another \
+                         account, so it is read as having one",
+                        d.label
+                    ),
+                );
             }
         }
+    }
+
+    /// Whether an `Allow` of a policy of another account names the set `set` of `account`, or the
+    /// account. What it gives everyone, the anonymous caller has.
+    fn names_granted(&self, st: &Statement, set: &Identity, account: &str) -> bool {
+        // One that is created has no ARN yet.
+        let made = format!("arn:aws:iam::{account}:role/");
+        let Identity::Resource(address) = set else {
+            return admits(st, &made) == Some(Admits::Named);
+        };
+        let arn = self.resource(address).arn().unwrap_or(&made);
+        admits(st, arn) == Some(Admits::Named) || self.names_session(st, address)
     }
 
     /// Writes the `admits` of each key whose policy the import reads, once every set is made: an
