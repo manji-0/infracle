@@ -3,8 +3,9 @@ oracle.py of this directory.
 
 Run: python3 prototype/permissions/datastores/load.py FILE.infra
      python3 prototype/permissions/datastores/load.py --core    checks core.infra against its first line
-     python3 prototype/permissions/datastores/load.py --core BINARY   the Decision 5 part of core.infra,
-           which carries no field of a later stage, against its first line, by oracle.py and by BINARY
+     python3 prototype/permissions/datastores/load.py --core BINARY   the parts of core.infra whose
+           fields BINARY implements (all but `unlocks`, P50d), against its first line, by oracle.py
+           and by BINARY; each mutant of these rules must change one
 Prints the `holds:` line of every set and every `cannot` verdict.
 """
 import importlib.util
@@ -89,13 +90,12 @@ def core():
     return 1 if bad else 0
 
 
-def core_p50b(binary):
-    """The declarations of core.infra before `Decision 9`, and the paragraph of Decision 5."""
+def core_by_binary(binary):
+    """core.infra without the paragraph that carries `unlocks` (Decision 9)."""
     parts = open(os.path.join(HERE, "core.infra")).read().split("\n\n")
     first = parts[0].splitlines()[0]
-    text = "\n\n".join([parts[0]] + [p for p in parts if p.startswith("// Decision 5")])
-    assert not re.search(r"unlocks|admits|encryptedWith", text.split("\n", 1)[1]), text
-    path = os.path.join(tempfile.mkdtemp(), "core-p50b.infra")
+    text = "\n\n".join(p for p in parts if "unlocks" not in p)
+    path = os.path.join(tempfile.mkdtemp(), "core-p50c.infra")
     open(path, "w").write(text)
     want = {c: v for c, v in re.findall(r"(cannot\([^;]*\)) (met|unmet)", first)
             if f"\n{c}\n" in text + "\n"}
@@ -108,17 +108,17 @@ def core_p50b(binary):
             if want.get(c) != got.get(c):
                 bad += 1
                 print(f"  FAIL {c}: want {want.get(c)}, {who} gives {got.get(c)}")
-    for mutant in O.P50B_MUTANTS:
-        if dict(re.findall(verdicts, evaluate(path, mutant), re.M)) == want and mutant != "any-misses-grant":
+    for mutant in O.P50C_MUTANTS:
+        if dict(re.findall(verdicts, evaluate(path, mutant), re.M)) == want:
             bad += 1
             print(f"  FAIL no check catches the mutant {mutant}")
-    print(f"load.py --core BINARY: {len(want)} checks, failures {bad}")
+    print(f"load.py --core BINARY: {len(want)} checks, {len(O.P50C_MUTANTS)} mutants, failures {bad}")
     return 1 if bad else 0
 
 
 if __name__ == "__main__":
     if "--core" in sys.argv and len(sys.argv) == 3:
-        sys.exit(core_p50b(sys.argv[-1]))
+        sys.exit(core_by_binary(sys.argv[-1]))
     if "--core" in sys.argv:
         sys.exit(core())
     print(evaluate(sys.argv[1]))

@@ -13,12 +13,13 @@ fields, and written from the memo alone, before any implementation. The addition
   the attacker acts on C through any set it holds in C's account and through a principal of its own
   outside (Decision 5).
 
-Run: python3 prototype/permissions/datastores/oracle.py BINARY [count] [seed] [--today | --p50b]
+Run: python3 prototype/permissions/datastores/oracle.py BINARY [count] [seed] [--today | --p50b | --p50c]
   default  every model (old syntax and new) must agree with the binary: for the implementation
   --today  old-syntax models must agree with the binary (the fork still reads P47) and every model
            with a new field must be rejected by it; then the mutants are counted
   --p50b   the only new field a model carries is `shareable`, with its `grant`: for a binary that has
            P50b and not yet P50c and P50d; the mutants are those of these rules
+  --p50c   every new field but `unlocks`, whose stage is P50d; the mutants are all but its own
 Exit 0 when that holds, and when every mutant changes the answer of some model.
 """
 import os
@@ -43,6 +44,7 @@ MUTANTS = ["unlocks-ignored", "key-not-required", "key-by-any-set", "shred-ignor
            "admits-account-enough", "admits-name-needs-allow", "grant-ignored", "outsider-ignored",
            "outsider-unbound", "any-misses-grant"]
 P50B_MUTANTS = ["grant-ignored", "outsider-ignored", "outsider-unbound", "any-misses-grant"]
+P50C_MUTANTS = [m for m in MUTANTS if m != "unlocks-ignored"]
 
 
 def new(comp, field):
@@ -266,10 +268,11 @@ def decorate(rng, m):
     return m
 
 
-def only_p50b(m):
+def only(m, fields):
+    """Drops the new fields a later stage implements."""
     for comp in m.components.values():
         for f in NEW_FIELDS:
-            if f != "shareable":
+            if f not in fields:
                 comp.pop(f, None)
     return m
 
@@ -320,8 +323,8 @@ def compare(binary, m, path):
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    today, p50b = "--today" in sys.argv, "--p50b" in sys.argv
-    mutants = P50B_MUTANTS if p50b else MUTANTS
+    today, p50b, p50c = ("--today" in sys.argv, "--p50b" in sys.argv, "--p50c" in sys.argv)
+    mutants = P50B_MUTANTS if p50b else P50C_MUTANTS if p50c else MUTANTS
     binary = os.path.abspath(args[0])
     count = int(args[1]) if len(args) > 1 else 100
     seed = int(args[2]) if len(args) > 2 else 4242
@@ -336,7 +339,9 @@ def main():
             old[compare(binary, m, os.path.join(tmp, f"a{i}.infra"))] += 1
             decorate(rng, m)
             if p50b:
-                only_p50b(m)
+                only(m, ("shareable",))
+            if p50c:
+                only(m, ("shareable", "admits", "encrypted_with"))
             if not uses_p50(m):
                 continue
             verdict = compare(binary, m, os.path.join(tmp, f"b{i}.infra"))
@@ -354,7 +359,7 @@ def main():
     want = "rejected" if today else "agrees"
     ok = old["agrees"] == count and not old["fork differs from p47/oracle.py"] and fresh[want] == n \
         and all(decides[k] for k in mutants)
-    print(f"oracle.py ({'today' if today else 'P50b' if p50b else 'after'}): {'ok' if ok else 'FAIL'}")
+    print(f"oracle.py ({'today' if today else 'P50b' if p50b else 'P50c' if p50c else 'after'}): {'ok' if ok else 'FAIL'}")
     sys.exit(0 if ok else 1)
 
 
