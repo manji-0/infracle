@@ -35,7 +35,7 @@ Node availability is evaluated with the same `Circuit` as the static checks. The
 
 | Action | Enabled when | Effect | Weakly fair |
 |---|---|---|---|
-| `Fail(e)` | `e` is not in `down` and `used < F`. If `.over("level")` is given, `e` is a domain of that level. If `.over("partition")`, `e` is a partition event | Add `e` to `down` and increase `used` by 1 | no |
+| `Fail(e)` | `e` is not in `down` and `used < F`. If `.over("level")` is given, `e` is a domain of that level. If `.over("partition")`, `e` is a partition event. An event no property can see never fails: that of a component nothing requires and the property does not name, and of a domain that holds nothing else | Add `e` to `down` and increase `used` by 1 | no |
 | `Repair(e)` | `e` is failed | Remove `e` from `down` | no |
 | `Detect(r)` | `r` is `serving` and the active member is not visible | Set `r` to `switching` | yes |
 | `Resume(r)` | `r` is `switching` and the active member is visible | Set `r` back to `serving` | yes |

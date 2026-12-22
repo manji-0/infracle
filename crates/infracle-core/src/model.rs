@@ -1277,6 +1277,23 @@ impl Model {
         &self.firewalls[id.index()]
     }
 
+    /// Every statement of the permission sets, the policies and the guardrails.
+    pub fn statements(&self) -> impl Iterator<Item = &Statement> {
+        self.permission_sets
+            .iter()
+            .flat_map(|s| s.allow.iter().chain(&s.deny))
+            .chain(
+                self.policies
+                    .iter()
+                    .flat_map(|x| x.allow.iter().chain(&x.deny)),
+            )
+            .chain(
+                self.guardrails
+                    .iter()
+                    .flat_map(|g| g.deny.iter().chain(g.ceiling.iter().flatten())),
+            )
+    }
+
     pub fn permission_set(&self, id: PermissionSetId) -> &PermissionSet {
         &self.permission_sets[id.index()]
     }

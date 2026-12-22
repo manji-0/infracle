@@ -11,10 +11,12 @@ mod selfcheck;
 mod system;
 
 use crate::check::Checked;
-use crate::circuit::{Basis, Circuit};
-use crate::model::{Form, Model};
+use crate::circuit::{Basis, Circuit, Mode};
+use crate::ids::*;
+use crate::model::{Cond, Form, Model, Node};
 use crate::stop::Stop;
 use machine::{explore, Graph, Machine};
+use std::collections::HashSet;
 use system::System;
 
 /// The limits that make a property finish, for properties that do not set their own.
@@ -104,6 +106,7 @@ impl<'m> Temporal<'m> {
             &self.circuit,
             prop.faults.unwrap_or(config.faults),
             prop.over.as_ref(),
+            &unread(self.model, &self.circuit, &prop.form),
         );
         let graph = explore(&sys, config.state_cap, &self.stop);
         let verdict = match &prop.form {
@@ -119,6 +122,42 @@ impl<'m> Temporal<'m> {
             verdict,
         }
     }
+}
+
+/// The events the property of `form` cannot see: those of a component that no other gate reads
+/// and the property does not name, and of a domain that holds nothing but such components. Their
+/// failure changes no answer and only multiplies the states, as a data store that nothing
+/// requires does (docs/data-policies.md, Decision 1).
+fn unread(model: &Model, circuit: &Circuit, form: &Form) -> HashSet<EventId> {
+    fn named(c: &Cond, out: &mut Vec<Node>) {
+        match c {
+            Cond::Up(n) | Cond::Down(n) => out.push(*n),
+            Cond::Not(x) => named(x, out),
+            Cond::And(a, b) | Cond::Or(a, b) => {
+                named(a, out);
+                named(b, out);
+            }
+        }
+    }
+    let mut nodes = Vec::new();
+    match form {
+        Form::SingleActive(_) => {}
+        Form::Always(cond) => named(cond, &mut nodes),
+        Form::Recovers(node) => nodes.push(*node),
+    }
+    let mut read: HashSet<EventId> = HashSet::new();
+    for (&node, &gate) in circuit.roots() {
+        if !matches!(node, Node::Component(_) | Node::Domain(_)) || nodes.contains(&node) {
+            read.extend(circuit.support(gate, Mode::Full));
+        }
+    }
+    let components = (0..model.components.len() as u32).map(|i| Basic::Component(ComponentId(i)));
+    let domains = (0..model.domains.len() as u32).map(|i| Basic::Domain(DomainId(i)));
+    components
+        .chain(domains)
+        .filter_map(|b| circuit.event_of(b))
+        .filter(|e| !read.contains(e))
+        .collect()
 }
 
 fn labels(sys: &System, path: &[system::Action]) -> Vec<String> {
@@ -412,7 +451,7 @@ const Orders: Service = {{ label: "orders", requires: [Database] }}
         let (model, diags) = load(vec![("t.infra".into(), text)]);
         let checked = Checked::new(&model, diags).unwrap();
         let temporal = Temporal::new(&checked);
-        let sys = System::new(&model, &temporal.circuit, 1, None);
+        let sys = System::new(&model, &temporal.circuit, 1, None, &HashSet::new());
         let Form::Recovers(node) = model.properties[0].form else {
             panic!()
         };

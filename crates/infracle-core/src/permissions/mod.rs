@@ -1387,23 +1387,7 @@ pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
             format!("pattern \"{p}\" matches no {kinds}"),
         ));
     };
-    let statements = model
-        .permission_sets
-        .iter()
-        .flat_map(|s| s.allow.iter().chain(&s.deny))
-        .chain(
-            model
-                .policies
-                .iter()
-                .flat_map(|x| x.allow.iter().chain(&x.deny)),
-        )
-        .chain(
-            model
-                .guardrails
-                .iter()
-                .flat_map(|g| g.deny.iter().chain(g.ceiling.iter().flatten())),
-        );
-    for st in statements {
+    for st in model.statements() {
         for t in &st.targets {
             let Grantee::Pattern(p, span) = t else {
                 continue;

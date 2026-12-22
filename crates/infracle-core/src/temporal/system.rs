@@ -6,6 +6,7 @@ use crate::circuit::{Circuit, Mode};
 use crate::ids::*;
 use crate::model::{Cond, Model, Node, Over};
 use std::cell::RefCell;
+use std::collections::HashSet;
 
 /// A fixed-size set of small integers.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -104,12 +105,14 @@ pub struct System<'a> {
 }
 
 impl<'a> System<'a> {
-    /// `circuit` must be built over the estimate basis, from a checked model: every failover role then has its [`crate::circuit::Gate::Failover`].
+    /// The events of `unread` never fail. `circuit` must be built over the estimate basis, from a
+    /// checked model: every failover role then has its [`crate::circuit::Gate::Failover`].
     pub fn new(
         model: &'a Model,
         circuit: &'a Circuit,
         faults: u32,
         over: Option<&Over>,
+        unread: &HashSet<EventId>,
     ) -> System<'a> {
         let mut basics: Vec<(Basic, EventId)> = (0..model.domains.len() as u32)
             .map(|i| Basic::Domain(DomainId(i)))
@@ -172,6 +175,7 @@ impl<'a> System<'a> {
         let fallible = events
             .iter()
             .map(|e| match (over, e) {
+                (_, Event::Basic(e)) if unread.contains(e) => false,
                 (None, _) => true,
                 (Some(Over::Partition), Event::Isolate(_)) => true,
                 (Some(Over::Level(level)), Event::Basic(e)) => matches!(

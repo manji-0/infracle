@@ -5,8 +5,8 @@ use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::stopped_events;
 use crate::model::{
-    Asset, Endpoint, Hold, Hop, Model, Node, Replicas, Replication, Role, Sender, Senders,
-    SlaShortfall, Source,
+    Asset, Endpoint, Figures, Grantee, Hold, Hop, Model, Node, Replicas, Replication, Role, Sender,
+    Senders, SlaShortfall, Source,
 };
 use std::collections::HashSet;
 
@@ -255,6 +255,8 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
                 .filter(|(_, c)| !c.runs_as.is_empty())
                 .map(|(i, _)| ComponentId(i as u32)),
         )
+        // A data store of the permission model (docs/data-policies.md, Decision 1).
+        .chain(stores(model))
         .chain(model.compromise.iter().filter_map(|c| match c.target {
             Asset::Component(c) => Some(c),
             Asset::Role(_) => None,
@@ -318,6 +320,38 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
     }
     out.sort_by_key(|d| d.severity() != crate::diag::Severity::Error);
     out
+}
+
+/// The `type` of the data stores the Terraform import writes as plain components.
+const STORES: [&str; 5] = ["s3", "dynamodb", "secret", "key", "gcs"];
+
+/// The data stores that only the permission checks read (docs/data-policies.md, Decision 1): a
+/// component of a store type with no figure, which an `account`, a statement, a `cannot` or a
+/// Terraform address ties to them. It fulfils no role on purpose. One with a figure is meant for
+/// an availability check, so an orphan there is still a mistake.
+fn stores(model: &Model) -> Vec<ComponentId> {
+    let named: HashSet<ComponentId> = model
+        .statements()
+        .flat_map(|st| &st.targets)
+        .chain(model.cannot.iter().map(|c| &c.target))
+        .filter_map(|t| match t {
+            Grantee::Component(c) => Some(*c),
+            _ => None,
+        })
+        .collect();
+    let plain = |f: &Figures| {
+        f.sla.is_none() && f.estimate.is_none() && f.mtbf_hours.is_none() && f.mttr_hours.is_none()
+    };
+    model
+        .components
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (ComponentId(i as u32), c))
+        .filter(|(_, c)| c.ty.as_deref().is_some_and(|t| STORES.contains(&t)))
+        .filter(|(_, c)| plain(&c.figures))
+        .filter(|(id, c)| c.account.is_some() || c.terraform.is_some() || named.contains(id))
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// A relay (`forwardsTo`) passes requests on in its own name; a route hop carries packets as

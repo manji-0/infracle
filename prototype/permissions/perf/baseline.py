@@ -12,7 +12,10 @@ Run from the repository root:
   options: --parts tracked,oracle,perf   --smt2   --jobs N   --env NAME=VALUE (for the binary)
 
 `check` exits 1 when any row differs and prints the first differences with both outputs' cannot
-and chain lines, so a change in a chain is visible. A row is (group, path, command); the manifest's
+and chain lines, so a change in a chain is visible. With `--reference R --stores`, a differing row is
+run again on both binaries, and one whose only change is `OrphanComponent` warnings that R prints and B
+does not is counted apart: P50 exempts a data store of the permission model (docs/data-policies.md,
+Decision 1), which the P47 oracle's models hold. A row is (group, path, command); the manifest's
 header names the binary's commit it was recorded with.
 """
 
@@ -107,6 +110,19 @@ def show(binary, env, path, command):
     return "\n".join(keep[:40])
 
 
+def only_orphans(reference, binary, env, path, command):
+    """Both outputs are equal but for OrphanComponent warnings that only the reference prints."""
+    def lines(b, e):
+        r = subprocess.run([b, command, path], capture_output=True, env=dict(os.environ, **e))
+        text = r.stdout.decode(errors="replace").splitlines() + ["--"] + r.stderr.decode(errors="replace").splitlines()
+        orphans = [l for l in text if "warning[OrphanComponent]" in l]
+        return r.returncode, [l for l in text if l not in orphans], set(orphans)
+    if command == "smt2":
+        return False
+    a, b = lines(reference, {}), lines(binary, env)
+    return a[:2] == b[:2] and b[2] < a[2]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["record", "check"])
@@ -117,6 +133,8 @@ def main():
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--env", action="append", default=[])
     ap.add_argument("--reference", help="a binary whose output to show beside a differing row")
+    ap.add_argument("--stores", action="store_true",
+                    help="count apart the rows that only lose the OrphanComponent warning of a store")
     a = ap.parse_args()
     env = dict(x.split("=", 1) for x in a.env)
     parts = a.parts.split(",")
@@ -155,6 +173,11 @@ def main():
             continue
         if w[3:6] != list(r[3:6]):
             diffs.append((w, r))
+    if a.stores and a.reference:
+        with cf.ThreadPoolExecutor(a.jobs) as ex:
+            lost = list(ex.map(lambda d: only_orphans(a.reference, a.binary, env, d[0][1], d[0][2]), diffs))
+        print(f"rows that only lose the OrphanComponent warning of a store: {sum(lost)}")
+        diffs = [d for d, l in zip(diffs, lost) if not l]
     missing = [k for k in want if k not in seen and want[k][0] in parts and (a.smt2 or k[1] != "smt2")]
     by_group = {}
     for w, r in diffs:
