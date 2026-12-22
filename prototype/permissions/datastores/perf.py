@@ -12,9 +12,13 @@ adds what an import would add, and times today's binary:
 
   policies `stores`, each `shareable`, and one set per eight that may rewrite the policy of one
            (P50b). Needs a binary that knows the field; `--only policies` runs this column alone.
+  keys     `stores`, and one key per eight sets (P50c), as an import writes a state of one account:
+           every set lives in the account, each key is `shareable` and its `admits` holds the account
+           and two sets by name; each store is under a key, every fourth under `caller(K)`. Of each
+           key three sets may read, one delete and one rewrite the policy. Needs a binary that knows
+           the fields.
 
-`admits` and `encryptedWith` have no stand-in in today's syntax and are not measured. Method as
-bench.py: a warm-up, three runs, the median, equal output each time.
+Method as bench.py: a warm-up, three runs, the median, equal output each time.
 
 Run from the repository root:  python3 prototype/permissions/datastores/perf.py B [--quick] [--only COLUMN]
 """
@@ -30,13 +34,16 @@ import targets  # noqa: E402
 OUT = os.path.join("prototype", "permissions", "datastores", "out", "perf")
 
 
-def grown(text, secrets, policies=False):
+def grown(text, secrets, policies=False, keys=False):
     sets = re.findall(r"^const (\w+): PermissionSet", text, re.M)
     zone = re.search(r"^const (\w+): Zone", text, re.M).group(1)
     comps = re.findall(r"^const (\w+): (?:Component|Ec2Instance|Lambda)", text, re.M)
     gives, new = {s: [] for s in sets}, []
     for i in range(len(sets) // 2):
         shared = ", shareable: true" if policies else ""
+        if keys:
+            key = f"Key{i % max(1, len(sets) // 8):03}"
+            shared = f", encryptedWith: [{f'caller({key})' if i % 4 == 0 else key}]"
         new.append(f'const Store{i:03}: Component = {{ label: "store {i}", type: "s3", in: {zone}{shared} }}')
         for k in range(3):
             gives[sets[(i * 2 + k * 7) % len(sets)]].append(f"read(Store{i:03})")
@@ -49,6 +56,16 @@ def grown(text, secrets, policies=False):
             new.append(f'const Secret{i:03}: Component = {{ label: "secret {i}", type: "function", in: {zone}, runsAs: [Login{i:03}] }}')
             for k in range(2):
                 gives[sets[(i * 8 + 3 + k * 5) % len(sets)]].append(f"write(Secret{i:03})")
+    if keys:
+        new.append('const KeyHome: Account = { label: "the account of the keys" }')
+        for i in range(max(1, len(sets) // 8)):
+            by = [sets[(i * 8 + k) % len(sets)] for k in (1, 6)]
+            new.append(f'const Key{i:03}: Component = {{ label: "key {i}", type: "key", in: {zone}, account: KeyHome, '
+                       f"shareable: true, admits: [read(KeyHome, {', '.join(by)}), delete(KeyHome), grant(KeyHome)] }}")
+            for k in range(3):
+                gives[sets[(i * 8 + k * 7) % len(sets)]].append(f"read(Key{i:03})")
+            gives[sets[(i * 8 + 3) % len(sets)]].append(f"delete(Key{i:03})")
+            gives[sets[(i * 8 + 5) % len(sets)]].append(f"grant(Key{i:03})")
     out = []
     for line in text.splitlines():
         m = re.match(r"^const (\w+): PermissionSet", line)
@@ -60,6 +77,8 @@ def grown(text, secrets, policies=False):
                 line = line.replace("allow: [", f"allow: [{add}, ", 1)
             else:
                 line = line.replace("{ ", "{ " + f"allow: [{add}], ", 1)
+        if keys and m and "account:" not in line:
+            line = line.replace("{ ", "{ account: KeyHome, ", 1)
         out.append(line)
     return "\n".join(out + new) + "\n"
 
@@ -70,7 +89,7 @@ def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     os.makedirs(OUT, exist_ok=True)
     over = 0
-    names = [n for n in ("base", "stores", "secrets", "policies") if only in (None, n)]
+    names = [n for n in ("base", "stores", "secrets", "policies", "keys") if only in (None, n)]
     print(f"{'shape':13} {'sets':>4} {'command':10} {'budget':>7} " + " ".join(f"{n:>8}" for n in names))
     for (shape, n, command), budget in targets.BUDGET.items():
         if quick and budget > 10:
@@ -78,7 +97,7 @@ def main():
         base, cells = bench.model(shape, n), []
         text = open(base).read()
         for name in names:
-            body = text if name == "base" else grown(text, name == "secrets", name == "policies")
+            body = text if name == "base" else grown(text, name == "secrets", name == "policies", name == "keys")
             path = os.path.join(OUT, f"{shape}-{n}-{name}.infra")
             open(path, "w").write(body)
             r = bench.bench(binary, command, path, 3, cap=max(budget * 6, 10))
