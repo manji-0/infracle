@@ -11,9 +11,8 @@ use super::super::stores::is_for_bucket;
 use super::*;
 
 /// What a grant of `WRITE` gives beyond `write` (docs/data-policies.md, Open questions).
-const NO_DELETE: &str =
-    "read as giving `write` only: whether its credentials delete objects too, or change their \
-     lists, is not read, and the role AWS shows for a location allows both";
+const NO_DELETE: &str = "read as giving `write` only: its credentials also delete objects and \
+                         change their lists, which is not read yet";
 
 /// The resources that hold a part of a store's policy, with the type each is for: listed as not
 /// modeled when the import does not declare what they are for.

@@ -382,9 +382,11 @@ In [`prototype/permissions/datastores/`](../prototype/permissions/datastores/REA
 
 ## Implemented (P50a and P50b)
 
+<!-- derived-from #decision-3-the-aws-rows -->
 <!-- derived-from #decision-4-what-a-resource-policy-gives -->
 <!-- derived-from #decision-5-rewriting-the-policy-is-grant-on-the-component -->
 <!-- derived-from #decision-11-cloud-storage -->
+<!-- derived-from #decision-14-cost -->
 
 Decisions 1 to 5, 8, 11 and 13 are implemented. The evaluator is `crates/infracle-core/src/permissions/`. The import is `stores.rs` (the components), `iam_actions.rs` (the rows), `iam_aws/resource.rs` (policies, blocks, lists, grants) and `iam_gcp/storage.rs` (Cloud Storage), under `crates/infracle-core/src/terraform/`. Each item below is a place where the memo was silent, and how the implementation reads it.
 
@@ -410,7 +412,7 @@ Decisions 1 to 5, 8, 11 and 13 are implemented. The evaluator is `crates/infracl
 - **A guardrail of a bucket whose account is unknown** has `managedFrom` with every account of the state. A bucket's ARN names no account, so without this no pattern would reach the guardrail.
 - **A public access block closes a policy only when some `Allow` for anyone has no condition.** When each has one, whether AWS calls the policy public is not read, and the block is read as leaving it open, with a note.
 - **A list that names an account by its canonical id** is not read, with a note.
-- **S3 Access Grants give `read` and `write` only, as Decision 3 says, and AWS's page suggests that `WRITE` gives more.** The role AWS shows for a grants location puts `s3:DeleteObject`, `s3:DeleteObjectVersion` and `s3:PutObjectAcl` in one statement named `ObjectLevelWritePermissions` ([Register a location](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-grants-location-register.html)). So a `cannot(…, "delete", …)` or a `grant` through such a set can be missed, and **a verdict can be `met` wrongly**. The import prints a note on each grant that writes. Changing Decision 3 is an [open question](#open-questions).
+- **S3 Access Grants give `read` and `write` only, as Decision 3 says, and AWS's page contradicts it.** The page lists `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:PutObjectAcl` and `s3:PutObjectVersionAcl` with the permission `WRITE` ([Supported S3 actions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-grants-get-data.html#access-grants-s3-actions)). So a `cannot(…, "delete", …)` through such a set **can be `met` wrongly**, and `grant` is missed too. The import prints a note on each grant that writes. The change to Decision 3 is [for the user to take](#open-questions).
 - **An `aws_lambda_permission` or a policy whose component is not in the state** is `// not modeled:`.
 - **A `Deny` of `sqs:SendMessage` alone denies `write` again.** Since P53 it did not, because `SetQueueAttributes` and `AddPermission` gave `write` too. Now those are `grant`.
 
@@ -444,5 +446,5 @@ Decisions 1 to 5, 8, 11 and 13 are implemented. The evaluator is `crates/infracl
 - **Which identity needs the key when an encrypted snapshot is restored?** Not verified. Read as not needed.
 - **What `aws_s3_bucket.policy` holds in a real state with no policy** (empty string or null) was read from the provider's source, not from a real state. The two readings differ in Decision 4d.
 - **Whether a public statement alone authorizes a user of the same account under `RestrictPublicBuckets`.** Read as reachable.
-- **Whether an S3 Access Grant of `WRITE` also gives `delete` and `grant`: a change to Decision 3 to decide.** The API says only "Grant write-only access to the S3 data" ([CreateAccessGrant](https://docs.aws.amazon.com/AmazonS3/latest/API/API_control_CreateAccessGrant.html)). The user guide says that S3 Access Grants "assumes this IAM role to vend temporary credentials", and its example role calls `s3:DeleteObject` and `s3:PutObjectAcl` write permissions. No page was found that lists what the vended session allows. By the rule that an unknown is read as reachable, the proposal is that `WRITE`, `READWRITE` and an account with no grant in the state give `write`, `delete` and `grant`. Until that is decided the reading is `write` only, the less careful side, with a note.
+- **A change to Decision 3, to be taken: a `WRITE` grant of S3 Access Grants gives `write`, `delete` and `grant`.** Decision 3 has `GetDataAccess` under `read` and `write` only. AWS says "Which actions are allowable depends on the level of permission granted in the access grant", and its table gives `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:PutObjectAcl` and `s3:PutObjectVersionAcl` for `WRITE` ([Supported S3 actions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-grants-get-data.html#access-grants-s3-actions)). By the rows of Decision 3 those are `delete` and `grant`. `READWRITE`, and an account with no grant in the state, would give `read` as well.
 - **The access point page's old address** (`access-points-delegating-control`), `auth-and-access_determine-acccess_examples` and KMS's `aws-managed-policies` returned 404. Nothing here relies on them.

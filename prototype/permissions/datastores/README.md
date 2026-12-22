@@ -50,7 +50,7 @@ The states are written by hand. They show what the import must do with an attrib
 | `availability.py B --after` | 613 models, 9 commands: 0 exit codes differ apart from the cost check; 30 models lose a decided cost (`CostMissing` of the store); 0 lines of any other kind; the migration by `override const` gives the same 37 `verify` lines |
 | `perf.py B` | 11 rows in 4 columns, 0 over the budget, by the table below |
 
-Seconds, median of three runs, alone on the machine, with the binary of `e9cf8eb`:
+Seconds, median of three runs, one benchmark at a time. Other programs were running (load average 2.5 to 4.7 on 18 cores).
 
 | Model, sets, command | Budget | Base | Stores | Stores and secrets | Stores with policies |
 |---|---|---|---|---|---|

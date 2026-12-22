@@ -834,7 +834,7 @@ fn an_access_grant_that_writes_says_that_a_delete_is_not_read() {
         }));
         import(with(vec![no_lists()], all))
     };
-    let said = "whether its credentials delete objects too, or change their lists, is not read";
+    let said = "its credentials also delete objects and change their lists, which is not read yet";
     for permission in [Some("WRITE"), Some("READWRITE"), None] {
         let out = caller(permission);
         assert!(noted(&out, said), "{permission:?}\n{out}");
