@@ -13,8 +13,8 @@ pub mod formula;
 use crate::ids::*;
 use crate::model::*;
 use crate::terraform::iam::glob;
-use formula::{Batsat, Formula, Lit};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use formula::{Batsat, Formula, FxMap, Lit};
+use std::collections::{BTreeSet, HashSet};
 
 /// Where the attacker sends a request from: a network of the model, or one it does not declare.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,8 +183,13 @@ struct Build<'m> {
     policy_accounts: Vec<Option<AccountId>>,
     /// The guardrails that bound each set.
     bounding: Vec<Vec<usize>>,
-    requests: HashMap<(usize, Action, Object), Request>,
-    perms: HashMap<(usize, usize, Action, Object), Lit>,
+    requests: FxMap<(usize, Action, Object), Request>,
+    /// Per request, the literals its last [`Build::perm`] read (the grants of its scopes and its
+    /// layers' revokes) and the literal it gave. The same inputs give the same gates, which exist
+    /// already, so reusing the literal adds no variable, no clause and no SMT-LIB line.
+    perms: FxMap<(usize, Action, Object), (Vec<Lit>, Lit)>,
+    /// The compromisable compute components that run as each set, in name order.
+    running: Vec<Vec<ComponentId>>,
     /// `h[k][s]`, `g[k][s][scope]` (scope: an account's index, or the number of accounts for
     /// none) and `r[k][layer]` (a set, then the policies, then the guardrails), per round.
     h: Vec<Vec<Lit>>,
@@ -237,14 +242,16 @@ impl<'m> Build<'m> {
             start,
             policy_accounts,
             bounding,
-            requests: HashMap::new(),
-            perms: HashMap::new(),
+            requests: Default::default(),
+            perms: Default::default(),
+            running: Vec::new(),
             h: Vec::new(),
             g: Vec::new(),
             r: Vec::new(),
             sets: names_order(m.permission_sets.iter().map(|s| s.name.as_str())),
             comps: names_order(m.components.iter().map(|c| c.name.as_str())),
         };
+        b.running = (0..n).map(|t| b.compute_running(t)).collect();
         b.rounds();
         b
     }
@@ -596,17 +603,24 @@ impl<'m> Build<'m> {
     /// `s` may do `a` to `obj` after `k` rounds: some document allows it and does not deny it,
     /// and no layer that still holds blocks it.
     fn perm(&mut self, k: usize, s: usize, a: Action, obj: Object) -> Lit {
-        let key = (k, s, a, obj);
-        if let Some(&l) = self.perms.get(&key) {
-            return l;
-        }
         let r = self.request(s, a, obj);
+        let read: Vec<Lit> = r
+            .granted
+            .iter()
+            .map(|&x| self.g[k][s][x])
+            .chain(r.layers.iter().map(|&(l, _)| self.r[k][l]))
+            .collect();
+        if let Some((last, l)) = self.perms.get(&(s, a, obj)) {
+            if *last == read {
+                return *l;
+            }
+        }
         let mut allowed = vec![r.own];
         allowed.extend(r.granted.iter().map(|&x| self.g[k][s][x]));
         let allowed = self.f.or(allowed);
         let blocked = self.blocked(k, &r);
         let l = self.f.and(vec![allowed, -blocked]);
-        self.perms.insert(key, l);
+        self.perms.insert((s, a, obj), (read, l));
         l
     }
 
@@ -637,7 +651,8 @@ impl<'m> Build<'m> {
         }
     }
 
-    /// The compute components that run as `t`: a write takes them over.
+    /// The compute components that run as `t`, in name order: a write takes them over. Read
+    /// once per set into `running`.
     fn compute_running(&self, t: usize) -> Vec<ComponentId> {
         self.comps
             .iter()
@@ -654,7 +669,8 @@ impl<'m> Build<'m> {
         let ts = Object::Set(PermissionSetId(t as u32));
         let mut ways = vec![self.assumes(k, s, t)];
         ways.push(self.perm(k, s, Action::Pass, ts));
-        for c in self.compute_running(t) {
+        for i in 0..self.running[t].len() {
+            let c = self.running[t][i];
             ways.push(self.perm(k, s, Action::Write, Object::Component(c)));
         }
         self.f.or(ways)
@@ -671,7 +687,28 @@ impl<'m> Build<'m> {
         self.r.push(vec![f; layers]);
         // Every bit is monotone, and a round that turns none on is the fixpoint.
         let bound = n + n * scopes + layers;
+        // Host work only: the formula is the one the rounds below would build without it. A set
+        // `s` is clean in round `k` when it is held by the same literal, granted the same
+        // literals, and every layer is lifted by the same literals as in round `k - 1`; then each
+        // term `held ∧ ...` of `s` reads only literals of round `k - 1`'s term, and is that
+        // literal. A disjunction of the same literals as in the round before is the gate it was.
+        // Rebuilding either would only find gates that exist, so skipping it adds no variable, no
+        // clause and no SMT-LIB line (docs/sat-performance.md, (H)).
+        let mut escalates = vec![vec![f; n]; n];
+        let mut grants_set = vec![vec![f; n]; n];
+        let mut revokes = vec![vec![f; n]; layers];
+        let mut held_by = vec![Last::default(); n];
+        let mut granted_by = vec![Last::default(); n];
+        let mut lifted_by = vec![Last::default(); layers];
         for k in 0..bound {
+            let same_layers = k > 0 && self.r[k] == self.r[k - 1];
+            let clean: Vec<bool> = (0..n)
+                .map(|s| {
+                    same_layers
+                        && self.h[k][s] == self.h[k - 1][s]
+                        && self.g[k][s] == self.g[k - 1][s]
+                })
+                .collect();
             let mut h = Vec::with_capacity(n);
             for tt in 0..n {
                 let mut ways = vec![self.h[k][tt]];
@@ -680,10 +717,13 @@ impl<'m> Build<'m> {
                     if held == f {
                         continue;
                     }
-                    let esc = self.escalation(k, s, tt);
-                    ways.push(self.f.and(vec![held, esc]));
+                    if !clean[s] {
+                        let esc = self.escalation(k, s, tt);
+                        escalates[tt][s] = self.f.and(vec![held, esc]);
+                    }
+                    ways.push(escalates[tt][s]);
                 }
-                h.push(self.f.or(ways));
+                h.push(held_by[tt].or(&mut self.f, ways));
             }
             let mut g = self.g[k].clone();
             for (tt, row) in g.iter_mut().enumerate() {
@@ -695,10 +735,13 @@ impl<'m> Build<'m> {
                     if held == f {
                         continue;
                     }
-                    let p = self.perm(k, s, Action::Grant, ts);
-                    grants.push(self.f.and(vec![held, p]));
+                    if !clean[s] {
+                        let p = self.perm(k, s, Action::Grant, ts);
+                        grants_set[tt][s] = self.f.and(vec![held, p]);
+                    }
+                    grants.push(grants_set[tt][s]);
                 }
-                row[x] = self.f.or(grants);
+                row[x] = granted_by[tt].or(&mut self.f, grants);
                 let held = self.h[k][tt];
                 if held != f {
                     for (a, slot) in row.iter_mut().take(self.m.accounts.len()).enumerate() {
@@ -718,10 +761,13 @@ impl<'m> Build<'m> {
                     if held == f {
                         continue;
                     }
-                    let p = self.perm(k, s, Action::Revoke, obj);
-                    lifts.push(self.f.and(vec![held, p]));
+                    if !clean[s] {
+                        let p = self.perm(k, s, Action::Revoke, obj);
+                        revokes[l][s] = self.f.and(vec![held, p]);
+                    }
+                    lifts.push(revokes[l][s]);
                 }
-                *slot = self.f.or(lifts);
+                *slot = lifted_by[l].or(&mut self.f, lifts);
             }
             let fixed = h == self.h[k] && g == self.g[k] && r == self.r[k];
             self.h.push(h);
@@ -1024,7 +1070,7 @@ impl<'m> Build<'m> {
                 (Action::Pass, ts, lines)
             } else {
                 let mut found = None;
-                for c in self.compute_running(t) {
+                for &c in &self.running[t] {
                     let obj = Object::Component(c);
                     if self.can(k, s, Action::Write, obj) {
                         let comp = m.component(c);
@@ -1127,6 +1173,25 @@ impl<'m> Build<'m> {
                 return;
             }
         }
+    }
+}
+
+/// The last disjunction built for one bit of the rounds: its inputs and its literal.
+#[derive(Clone, Default)]
+struct Last {
+    inputs: Vec<Lit>,
+    lit: Lit,
+}
+
+impl Last {
+    /// `or(inputs)`, built only when the inputs differ from the last ones: the same inputs give
+    /// the gate that exists.
+    fn or(&mut self, f: &mut Formula<Batsat>, inputs: Vec<Lit>) -> Lit {
+        if inputs != self.inputs || self.inputs.is_empty() {
+            self.lit = f.or(inputs.clone());
+            self.inputs = inputs;
+        }
+        self.lit
     }
 }
 

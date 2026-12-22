@@ -64,12 +64,57 @@ impl Sat for Batsat {
     }
 }
 
+/// FxHash (rustc's): a fast hash for maps that are only looked up, never iterated, so their
+/// order cannot reach an output.
+#[derive(Default, Clone, Copy)]
+pub struct Fx(u64);
+
+impl Fx {
+    fn add(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+}
+
+impl std::hash::Hasher for Fx {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for &w in words {
+            self.add(u64::from_le_bytes(w));
+        }
+        for &b in rest {
+            self.add(b as u64);
+        }
+    }
+    fn write_u8(&mut self, i: u8) {
+        self.add(i as u64)
+    }
+    fn write_u32(&mut self, i: u32) {
+        self.add(i as u64)
+    }
+    fn write_i32(&mut self, i: i32) {
+        self.add(i as u32 as u64)
+    }
+    fn write_u64(&mut self, i: u64) {
+        self.add(i)
+    }
+    fn write_usize(&mut self, i: usize) {
+        self.add(i as u64)
+    }
+}
+
+/// A map hashed by [`Fx`]: look it up, never iterate it.
+pub type FxMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Fx>>;
+
 /// Gates over a [`Sat`], with constants folded and equal gates shared.
 pub struct Formula<S: Sat> {
     sat: S,
     /// The literal that is always true.
     truth: Lit,
-    gates: HashMap<(bool, Vec<Lit>), Lit>,
+    /// The `or` gates, then the `and` gates, by their sorted inputs.
+    gates: [FxMap<Vec<Lit>, Lit>; 2],
     /// The SMT-LIB text so far, when it is asked for.
     smt: Option<String>,
 }
@@ -82,7 +127,7 @@ impl<S: Sat> Formula<S> {
         Formula {
             sat,
             truth,
-            gates: HashMap::new(),
+            gates: Default::default(),
             smt,
         }
     }
@@ -154,7 +199,7 @@ impl<S: Sat> Formula<S> {
             1 => return xs[0],
             _ => {}
         }
-        if let Some(&g) = self.gates.get(&(conj, xs.clone())) {
+        if let Some(&g) = self.gates[conj as usize].get(xs.as_slice()) {
             return g;
         }
         let g = self.sat.var();
@@ -171,7 +216,7 @@ impl<S: Sat> Formula<S> {
             let op = if conj { "and" } else { "or" };
             writeln!(smt, "(define-fun x{g} () Bool ({op} {}))", args.join(" ")).unwrap();
         }
-        self.gates.insert((conj, xs), g);
+        self.gates[conj as usize].insert(xs, g);
         g
     }
 
