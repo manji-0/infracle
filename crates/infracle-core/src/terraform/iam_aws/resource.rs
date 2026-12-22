@@ -1220,8 +1220,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                     format!("a grantee of {address} under a new key policy"),
                 ));
             }
+            // Under a key policy the import does not know, whoever is granted `any` in the account may
+            // take either action, though no statement of the state names it.
+            let unknown = self.seals(address) && self.open_ended(address);
             for (action, base, label) in ways {
-                if !some(self, action, arn) {
+                if !unknown && !some(self, action, arn) {
                     continue;
                 }
                 self.derived.push(Derived {

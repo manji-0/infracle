@@ -789,7 +789,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
-        self.read_resource_policies(&mut drafts);
+        let grantable = self.read_resource_policies(&mut drafts);
         self.write_boundaries();
         self.write_gathered_notes();
         // The external component of S3b for another account runs as that account's set and lives
@@ -849,6 +849,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             drafts.push(d);
         }
         self.created = created;
+        self.give_granted(&mut drafts, &grantable);
         self.write_guards(&mut drafts);
         self.write_admissions(&drafts);
         self.write_org_guards(&mut drafts);
@@ -2645,7 +2646,7 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The `Allow`s of the resource policies of the queues and topics that name a role or a user
     /// of the state, each read against its channel alone.
-    fn read_resource_policies(&mut self, drafts: &mut [Draft]) {
+    fn read_resource_policies(&mut self, drafts: &mut [Draft]) -> BTreeSet<Address> {
         let channels: Vec<&'a Resource> = self
             .ids
             .of_types(&["aws_sqs_queue", "aws_sns_topic"])
@@ -2734,12 +2735,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         self.read_store_policies(drafts, &grantable);
         self.give_other_accounts();
-        for i in 0..self.derived.len() {
-            if let Some(key) = self.derived[i].key() {
-                let callers = self.granted_callers(key, &grantable);
-                self.derived[i].trusted(callers);
-            }
-        }
+        grantable
     }
 
     /// Gives the set `d` of the principal `r` what the policy of the component `address`, which names

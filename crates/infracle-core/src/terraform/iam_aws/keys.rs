@@ -245,44 +245,131 @@ impl<'a> Reading<'_, 'a> {
         out
     }
 
-    /// Whether a set that is granted `any` in the key's account may create a grant on the key and
-    /// not use the key itself: the key's policy leaves one to the account's policies and not the
-    /// other. Its pattern then has to reach the grantee.
-    fn only_grants(&self, key: &Address) -> bool {
+    /// Whether a set that is granted `any` in the key's account reaches by `action` what it does not
+    /// reach itself, so that its pattern has to reach the grantee: the key's policy leaves the action
+    /// to the account's policies, and either not the use of the key, or some store asks its reader
+    /// for the key and the grantee may be who holds that store.
+    fn grantee_reaches_more(&self, key: &Address, action: &'static str) -> bool {
+        let Some(entries) = self.admissions.get(key) else {
+            return self.seals(key);
+        };
         let home = Self::arn_account(self.declared_at(key).arn);
         let lets = |what: What, free: bool| {
-            self.admissions.get(key).is_some_and(|entries| {
-                entries.iter().any(|e| {
-                    e.what == what
-                        && matches!(&e.whom, Whom::Account(a) if Some(a.as_str()) == home)
-                        && !(free && !e.conditions.is_empty())
-                })
+            entries.iter().any(|e| {
+                e.what == what
+                    && match &e.whom {
+                        Whom::Account(a) => Some(a.as_str()) == home,
+                        Whom::Everyone => true,
+                        Whom::Set(_) => false,
+                    }
+                    && !(free && !e.conditions.is_empty())
             })
         };
-        lets(What::Grantee("kms:CreateGrant"), false) && !lets(What::Deed(Deed::Read), true)
+        lets(What::Grantee(action), false)
+            && (self.seals(key) || !lets(What::Deed(Deed::Read), true))
     }
 
-    /// The sets of the key's account some other set may be granted: a role or a user, or one that
-    /// is created. They are trusted by the grantee of a key only [`Self::only_grants`] is true of.
-    pub(super) fn granted_callers(
+    /// The sets some other set may be granted, a role or a user of the state or one that is created,
+    /// that the grantee which `action` gives has to trust: one of the key's account where the grantee
+    /// [reaches more](Self::grantee_reaches_more) than it does, and one of another account the key's
+    /// policy lets take the action. KMS lets no other account write a key policy.
+    fn granted_callers(
         &self,
         key: &Address,
-        grantable: &BTreeSet<Address>,
+        action: &'static str,
+        granted: &[(Identity, Option<String>)],
     ) -> Vec<Identity> {
-        if !self.only_grants(key) {
-            return Vec::new();
-        }
         let home = Self::arn_account(self.declared_at(key).arn);
-        let roles = grantable
+        let more = self.grantee_reaches_more(key, action);
+        let lets = |set: &Identity, account: &str| {
+            let Some(entries) = self.admissions.get(key) else {
+                return true;
+            };
+            entries.iter().any(|e| {
+                e.what == What::Grantee(action)
+                    && match &e.whom {
+                        Whom::Set(s) => *set == Identity::Resource(s.clone()),
+                        Whom::Account(a) => a == account,
+                        Whom::Everyone => true,
+                    }
+            })
+        };
+        granted
             .iter()
-            .filter(|a| self.account_of_set(a) == home)
-            .map(|a| Identity::Resource(a.clone()));
-        let created = self
-            .created
+            .filter(|(set, account)| match account.as_deref() {
+                None => more,
+                account if account == home => more,
+                Some(account) => action == "kms:CreateGrant" && lets(set, account),
+            })
+            .map(|(set, _)| set.clone())
+            .collect()
+    }
+
+    /// Gives each set some other set may be granted what the granted `any("*")` does not reach: a key
+    /// of another account, and a store of another account whose reader needs a key. Such a set can
+    /// write itself the policy that a request to another account asks for. Elsewhere the set of its
+    /// account that stands for a principal outside the state holds as much, but here one identity must
+    /// hold the entry of the key's policy, or both the data and the key. A key's `admits` still asks
+    /// for the entry; a store's policy is not asked, as whoever rewrites it may name the set.
+    pub(super) fn give_granted(&mut self, drafts: &mut [Draft], grantable: &BTreeSet<Address>) {
+        // Whoever is granted `any` in an account grants every other set of it in turn.
+        let accounts: BTreeSet<&str> = grantable
             .iter()
-            .filter(|c| Some(c.account.as_str()) == home)
-            .map(|c| c.identity.clone());
-        roles.chain(created).collect()
+            .filter_map(|a| self.account_of_set(a))
+            .collect();
+        let mut granted: Vec<(Identity, Option<String>)> = self
+            .principals
+            .iter()
+            .filter(|r| {
+                grantable.contains(&r.address)
+                    || self
+                        .account_of_set(&r.address)
+                        .is_some_and(|a| accounts.contains(a))
+            })
+            .map(|r| {
+                let account = self.account_of_set(&r.address).map(str::to_string);
+                (Identity::Resource(r.address.clone()), account)
+            })
+            .collect();
+        granted.extend(
+            self.created
+                .iter()
+                .map(|c| (c.identity.clone(), Some(c.account.clone()))),
+        );
+        for i in 0..self.derived.len() {
+            if let Some(key) = self.derived[i].key() {
+                let callers = self.granted_callers(key, self.derived[i].action(), &granted);
+                self.derived[i].trusted(callers);
+            }
+        }
+        let found: Vec<&'a Address> = self
+            .declared
+            .iter()
+            .filter(|d| d.target == Target::Key || self.sealed.contains_key(d.address))
+            .map(|d| d.address)
+            .collect();
+        for (set, account) in &granted {
+            let (Some(account), Some(d)) =
+                (account, drafts.iter_mut().find(|d| d.identity == *set))
+            else {
+                continue;
+            };
+            for &address in &found {
+                let here = Self::arn_account(self.declared_at(address).arn);
+                let item = Item::on(Deed::Read, Identity::Resource(address.clone()));
+                if here.is_some_and(|h| h != account) && !d.allow.contains(&item) {
+                    d.allow.push(item);
+                    self.notes.add(
+                        address,
+                        format!(
+                            "{} may be given a policy that allows it to read this, which is of \
+                             another account, so it is read as having one",
+                            d.label
+                        ),
+                    );
+                }
+            }
+        }
     }
 
     /// Writes the `admits` of each key whose policy the import reads, once every set is made: an
@@ -442,6 +529,13 @@ impl<'a> Reading<'_, 'a> {
     /// Whether the reader of some store needs `key`.
     pub(super) fn seals(&self, key: &Address) -> bool {
         self.sealed.values().flatten().any(|k| *k == key)
+    }
+
+    /// Whether who the policies of `key` let in is not proved: its own policy is not known, or it may
+    /// have replicas, each with a policy of its own.
+    pub(super) fn open_ended(&self, key: &Address) -> bool {
+        self.unknown_policy.contains(key)
+            || self.resource(key).attrs.flag("multi_region") == Some(true)
     }
 
     /// What the grantee of `key` reads beside it: the stores whose reader needs the key. Whoever

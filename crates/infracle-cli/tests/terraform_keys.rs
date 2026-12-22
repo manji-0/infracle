@@ -953,6 +953,134 @@ fn a_set_of_another_account_reads_a_sealed_secret_once_a_policy_is_rewritten() {
     );
 }
 
+/// Whoever may write its own policies gives itself `kms:CreateGrant` or `kms:PutKeyPolicy`, and the
+/// grantee it then makes may be a set of another account that holds the secret.
+#[test]
+fn a_set_that_grants_itself_makes_the_grantee_of_a_sealed_secret() {
+    let far_secret = SECRET.replace(HOME, FAR);
+    let ops = |key: Value, more: Value| {
+        let policy = to(
+            json!({"AWS": arn(FAR, "far")}),
+            json!("secretsmanager:GetSecretValue"),
+        );
+        let mut all = managed(KEY, KEY, json!(doc(json!([policy]))));
+        all[0]["values"]["arn"] = json!(far_secret);
+        all[1]["values"]["master_user_secret"][0]["secret_arn"] = json!(far_secret);
+        all.push(key);
+        all.extend(role(
+            FAR,
+            "far",
+            json!([allow(json!("secretsmanager:GetSecretValue"), &far_secret)]),
+        ));
+        for r in &mut all {
+            if r["address"] == json!("aws_iam_role.far") {
+                r["values"]["assume_role_policy"] = json!(doc(json!([{"Effect": "Allow",
+                    "Principal": {"AWS": arn(HOME, "ops")}, "Action": "sts:AssumeRole"}])));
+            }
+        }
+        let own = json!([allow(json!("sts:AssumeRole"), &arn(FAR, "far")), more]);
+        all.extend(role(HOME, "ops", own));
+        import(&all)
+    };
+    let itself = || allow(json!("iam:PutRolePolicy"), &arn(HOME, "ops"));
+    let nothing = || allow(json!("iam:ListRoles"), "*");
+    let read = |out: &str| reaches(out, "IamRoleOps", "read", MASTER);
+    for actions in [
+        json!("kms:*"),
+        json!(["kms:Decrypt", "kms:CreateGrant"]),
+        json!("kms:CreateGrant"),
+        json!("kms:PutKeyPolicy"),
+        json!(["kms:Decrypt", "kms:ReEncryptFrom", "kms:PutKeyPolicy"]),
+    ] {
+        let key = under(json!([to(root(HOME), actions.clone())]));
+        let out = ops(key.clone(), itself());
+        assert!(read(&out), "{actions}\n{out}");
+        let out = ops(key, nothing());
+        assert!(!read(&out), "{actions}\n{out}");
+    }
+    // The key policy is not known, and no statement of the state names either action.
+    let out = ops(key(json!(null)), itself());
+    assert!(read(&out), "{out}");
+}
+
+/// What one set may be granted does not leave its account, so a role another set may take over is
+/// read as allowed to use a key of another account that names it.
+#[test]
+fn a_role_another_set_takes_over_uses_a_key_of_another_account() {
+    let import = |boss: Value, named: &str| {
+        let mut all = role(FAR, "boss", json!([boss]));
+        all.extend(role(FAR, "worker", json!([])));
+        all.push(under(json!([to(
+            json!({"AWS": arn(FAR, named)}),
+            json!("kms:Decrypt")
+        )])));
+        import(&all)
+    };
+    let itself = allow(json!("iam:PutRolePolicy"), &arn(FAR, "boss"));
+    let out = import(itself.clone(), "worker");
+    assert!(reaches(&out, "IamRoleBoss", "read", "KmsKeyK"), "{out}");
+    note(&out, "aws_iam_role.worker may be given a policy that allows it to read this, which is of another account, so it is read as having one");
+    // KMS lets no other account delete a key.
+    assert!(!reaches(&out, "IamRoleBoss", "delete", "KmsKeyK"), "{out}");
+    let out = import(itself, "nobody");
+    assert!(reaches(&out, "IamRoleBoss", "read", "KmsKeyK"), "{out}");
+    let out = import(allow(json!("iam:ListRoles"), "*"), "worker");
+    assert!(!reaches(&out, "IamRoleBoss", "read", "KmsKeyK"), "{out}");
+    let mut all = role(
+        FAR,
+        "boss",
+        json!([allow(json!("iam:PutRolePolicy"), &arn(FAR, "boss"))]),
+    );
+    all.push(under(json!([to(root(HOME), json!("kms:Decrypt"))])));
+    let out = crate::import(&all);
+    assert!(!reaches(&out, "IamRoleBoss", "read", "KmsKeyK"), "{out}");
+}
+
+/// A condition that also holds when the key is missing ties the request to no service.
+#[test]
+fn a_source_condition_that_holds_without_the_key_lets_everyone_in() {
+    let open = |operator: &str| {
+        let mut st = to(json!("*"), json!("kms:Decrypt"));
+        st["Condition"] = json!({operator: {"aws:SourceAccount": HOME}});
+        readers(&with(under(json!([st])), vec![])).1
+    };
+    for operator in [
+        "StringNotEquals",
+        "StringEqualsIfExists",
+        "ForAllValues:StringEquals",
+        "ArnNotLike",
+    ] {
+        assert!(open(operator), "{operator}");
+    }
+    for operator in ["StringEquals", "StringLike", "ForAnyValue:StringEquals"] {
+        assert!(!open(operator), "{operator}");
+    }
+}
+
+/// The same lift on a channel, whose policy is read beside the stores': for a role it names, and for
+/// everyone.
+#[test]
+fn whom_a_queue_policy_lets_rewrite_it_lifts_its_denies() {
+    let queue = format!("arn:aws:sqs:ap-northeast-1:{HOME}:jobs");
+    let read = |principal: Value, action: &str| {
+        let mut all = role(HOME, "none", json!([]));
+        let deny = json!({"Effect": "Deny", "Principal": "*", "Action": "sqs:ReceiveMessage", "Resource": "*"});
+        all.push(res(
+            "aws_sqs_queue.jobs",
+            json!({"arn": queue, "name": "jobs", "region": "ap-northeast-1",
+                   "policy": doc(json!([to(principal, json!(["sqs:ReceiveMessage", action])), deny]))}),
+        ));
+        reaches(&import(&all), "IamRoleNone", "read", "SqsQueueJobs")
+    };
+    for principal in [json!({"AWS": arn(HOME, "none")}), json!("*")] {
+        assert!(
+            read(principal.clone(), "sqs:SetQueueAttributes"),
+            "{principal}"
+        );
+        assert!(!read(principal.clone(), "sqs:SendMessage"), "{principal}");
+    }
+}
+
 #[test]
 fn a_managed_secret_whose_two_resources_disagree_proves_nothing() {
     let second = "arn:aws:kms:ap-northeast-1:111111111111:key/k2";
