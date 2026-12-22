@@ -873,9 +873,10 @@ impl<'m> Build<'m> {
         let bound = n + n * scopes + layers + slots;
         // Host work only: the formula is the one the rounds below would build without it. A set
         // `s` is clean in round `k` when it is held by the same literal, granted the same
-        // literals, and every layer is lifted and every policy opened by the same literals as in round `k - 1`; then each
+        // literals, and every layer is lifted by the same literals as in round `k - 1`; then each
         // term `held ∧ ...` of `s` reads only literals of round `k - 1`'s term, and is that
-        // literal. A disjunction of the same literals as in the round before is the gate it was.
+        // literal, unless it asks for a component whose policy another literal opens now. A
+        // disjunction of the same literals as in the round before is the gate it was.
         // Rebuilding either would only find gates that exist, so skipping it adds no variable, no
         // clause and no SMT-LIB line (docs/sat-performance.md, (H)).
         let mut escalates = vec![vec![f; n]; n];
@@ -888,7 +889,10 @@ impl<'m> Build<'m> {
         let mut opened_by = vec![Last::default(); slots];
         for k in 0..bound {
             self.stop.check()?;
-            let same_layers = k > 0 && self.r[k] == self.r[k - 1] && self.o[k] == self.o[k - 1];
+            let same_layers = k > 0 && self.r[k] == self.r[k - 1];
+            let opened: Vec<bool> = (0..slots)
+                .map(|i| k > 0 && self.o[k][i] != self.o[k - 1][i])
+                .collect();
             let clean: Vec<bool> = (0..n)
                 .map(|s| {
                     same_layers
@@ -898,13 +902,16 @@ impl<'m> Build<'m> {
                 .collect();
             let mut h = Vec::with_capacity(n);
             for tt in 0..n {
+                let reopened = self.running[tt]
+                    .iter()
+                    .any(|&c| self.slot(Object::Component(c)).is_some_and(|i| opened[i]));
                 let mut ways = vec![self.h[k][tt]];
                 for s in 0..n {
                     let held = self.h[k][s];
                     if held == f {
                         continue;
                     }
-                    if !clean[s] {
+                    if !clean[s] || reopened {
                         let esc = self.escalation(k, s, tt);
                         escalates[tt][s] = self.f.and(vec![held, esc]);
                     }
@@ -969,7 +976,7 @@ impl<'m> Build<'m> {
                     if held == f {
                         continue;
                     }
-                    if !clean[s] {
+                    if !clean[s] || opened[i] {
                         let p = self.perm(k, s, Action::Grant, obj);
                         opens[i][s] = self.f.and(vec![held, p]);
                     }
