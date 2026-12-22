@@ -41,8 +41,10 @@ const RemoteWriteIn: Flow = { label: "Prometheus → remote-write LB", from: Pro
 
 // ---- object storage ----
 override const StorageBucketBlocks: GcsStandardRegional = { account: GcpProjectPatternsSynthetic, label: "GCS cortex-blocks (regional)", in: AsiaNortheast1, estimate: 99.9,
+  shareable: true,
   terraform: "google_storage_bucket.blocks", fulfils: [BlocksStore] }
 override const StorageBucketRules: GcsStandardRegional = { account: GcpProjectPatternsSynthetic, label: "GCS cortex-rules (regional)", in: AsiaNortheast1, estimate: 99.9,
+  shareable: true,
   terraform: "google_storage_bucket.rules", fulfils: [RulesStore] }
 const BlocksStore: Role = { label: "blocks bucket", needs: 1 }
 const RulesStore: Role = { label: "rules and alertmanager config bucket", needs: 1 }

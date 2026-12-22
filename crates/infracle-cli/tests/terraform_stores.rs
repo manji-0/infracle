@@ -554,10 +554,15 @@ fn a_part_of_a_store_the_state_does_not_hold_is_not_modeled() {
             "aws_lambda_permission.gone",
             json!({"function_name": "gone", "action": "lambda:InvokeFunction"}),
         ),
+        res(
+            "google_storage_bucket_acl.gone",
+            json!({"bucket": "gone", "role_entity": []}),
+        ),
     ]);
     for address in [
         "aws_s3_bucket_policy.gone",
         "aws_lambda_permission.gone",
+        "google_storage_bucket_acl.gone",
     ] {
         assert!(out.contains(&format!("// not modeled: {address}")), "{out}");
     }
@@ -597,4 +602,151 @@ fn a_permission_of_a_function_gives_the_principal_what_it_names() {
         "allow: [grant(LambdaFunctionWorker)]",
     );
     has(&given("lambda:InvokeFunction"), "IamRoleApp", "allow: []");
+}
+
+// ---- Decision 11: Cloud Storage -------------------------------------------------------------------
+
+fn gcs(uniform: bool, prevention: &str) -> Value {
+    res(
+        "google_storage_bucket.data",
+        json!({"name": "data", "location": "ASIA-NORTHEAST1", "project": PROJECT,
+               "uniform_bucket_level_access": uniform, "public_access_prevention": prevention}),
+    )
+}
+
+fn member(role: &str, who: &str) -> Value {
+    res(
+        &format!(
+            "google_project_iam_member.{}",
+            who.split(['@', ':']).nth(1).unwrap_or(who)
+        ),
+        json!({"project": PROJECT, "role": role, "member": who}),
+    )
+}
+
+fn sa(name: &str) -> Value {
+    res(
+        &format!("google_service_account.{name}"),
+        json!({"email": format!("{name}@{PROJECT}.iam.gserviceaccount.com"), "project": PROJECT}),
+    )
+}
+
+fn sa_member(name: &str) -> String {
+    format!("serviceAccount:{name}@{PROJECT}.iam.gserviceaccount.com")
+}
+
+#[test]
+fn a_basic_role_reads_a_new_bucket_through_its_convenience_values() {
+    for (role, deeds) in [
+        ("roles/viewer", "read(StorageBucketData)"),
+        // Reads through the object owner's role, and writes and deletes through the bucket owner's.
+        (
+            "roles/editor",
+            "read(StorageBucketData), write(StorageBucketData), delete(StorageBucketData)",
+        ),
+    ] {
+        let state = |more: Vec<Value>| {
+            import(with(
+                vec![
+                    gcs(true, "inherited"),
+                    sa("app"),
+                    member(role, &sa_member("app")),
+                ],
+                more,
+            ))
+        };
+        has(&state(vec![]), "ServiceAccountApp", deeds);
+        // An authoritative policy that leaves the values out takes them away.
+        let policy = res(
+            "google_storage_bucket_iam_policy.data",
+            json!({"bucket": "data", "policy_data": "{\"bindings\":[]}"}),
+        );
+        assert!(
+            !decl(&state(vec![policy]), "ServiceAccountApp").contains("StorageBucketData"),
+            "{role}"
+        );
+    }
+}
+
+#[test]
+fn a_public_grant_of_a_bucket_is_anyone_s_and_prevention_is_a_guardrail() {
+    let public = res(
+        "google_storage_bucket_iam_member.public",
+        json!({"bucket": "data", "role": "roles/storage.objectViewer", "member": "allUsers"}),
+    );
+    let check = r#"cannot(IdentityAnyone, "read", StorageBucketData)"#;
+    let out = import(vec![gcs(true, "inherited"), public.clone()]);
+    has(&out, "IdentityAnyone", "allow: [read(StorageBucketData)]");
+    note(&out, "whether the organization prevents public access");
+    assert_eq!(verdict(&out, check), "unmet", "{out}");
+    let out = import(vec![
+        gcs(true, "enforced"),
+        public,
+        sa("ops"),
+        member("roles/storage.admin", &sa_member("ops")),
+    ]);
+    has(
+        &out,
+        "StorageBucketDataPublicAccessPrevention",
+        "deny: [read(StorageBucketData)]",
+    );
+    has(
+        &out,
+        "ServiceAccountOps",
+        "revoke(StorageBucketDataPublicAccessPrevention)",
+    );
+    assert_eq!(verdict(&out, check), "met", "{out}");
+}
+
+#[test]
+fn the_lists_of_a_bucket_without_uniform_access_are_read() {
+    let list = |entries: Value| {
+        res(
+            "google_storage_bucket_acl.data",
+            json!({"bucket": "data", "role_entity": entries}),
+        )
+    };
+    let out = import(vec![gcs(false, "inherited")]);
+    has(&out, "IdentityAnyone", "allow: [read(StorageBucketData)]");
+    let out = import(vec![
+        gcs(false, "inherited"),
+        sa("app"),
+        list(json!([
+            format!("WRITER:user-app@{PROJECT}.iam.gserviceaccount.com"),
+            "OWNER:allUsers"
+        ])),
+    ]);
+    has(&out, "ServiceAccountApp", "write(StorageBucketData)");
+    has(&out, "IdentityAnyone", "grant(StorageBucketData)");
+    // With uniform access the lists give nothing.
+    let out = import(vec![
+        gcs(true, "inherited"),
+        list(json!(["OWNER:allUsers"])),
+    ]);
+    assert!(!out.contains("IdentityAnyone"), "{out}");
+}
+
+#[test]
+fn a_signing_key_acts_as_its_account_on_buckets_and_nowhere_else() {
+    let topic = res(
+        "google_pubsub_topic.jobs",
+        json!({"name": "jobs", "project": PROJECT}),
+    );
+    let out = import(vec![
+        gcs(true, "inherited"),
+        topic,
+        sa("app"),
+        sa("ops"),
+        member("roles/storage.hmacKeyAdmin", &sa_member("app")),
+        member("roles/storage.objectAdmin", &sa_member("ops")),
+        res(
+            "google_project_iam_member.publisher",
+            json!({"project": PROJECT, "role": "roles/pubsub.publisher", "member": sa_member("ops")}),
+        ),
+    ]);
+    has(&out, "ServiceAccountApp", "assume(ServiceAccountOpsHmac)");
+    let key = decl(&out, "ServiceAccountOpsHmac");
+    assert!(key.contains("write(StorageBucketData)"), "{out}");
+    assert!(!key.contains("PubsubTopicJobs"), "{out}");
+    has(&out, "ServiceAccountOps", "PubsubTopicJobs");
 }

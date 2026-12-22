@@ -2,3 +2,4 @@
 // public access prevention not read
 const StorageBucketData: Component = { label: "google_storage_bucket.data", type: "gcs", in: AsiaNortheast1, account: GcpProjectPatternsSynthetic, shareable: true, terraform: "google_storage_bucket.data" }
 const IdentityAnyone: PermissionSet = { label: "anyone", allow: [read(StorageBucketData)], trusts: [], anyone: true }
+const StorageBucketDataPublicAccessPrevention: Guardrail = { label: "the option does not read the prevention", deny: [], bounds: [IdentityAnyone] }

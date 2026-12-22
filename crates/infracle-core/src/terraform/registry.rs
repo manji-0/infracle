@@ -247,6 +247,9 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_kms_key_policy"),
     folded("aws_kms_grant"),
     folded("aws_lambda_permission"),
+    // The lists of a bucket (iam_gcp/storage.rs).
+    folded("google_storage_bucket_acl"),
+    folded("google_storage_bucket_access_control"),
     // ---- P53: the guardrails of an AWS organization (docs/guardrail-import.md) ----
     // The organization's structure is written as `Account`s; its SCPs and RCPs as guardrails.
     // A policy of another type is listed as not modeled by the reading (iam_aws/org.rs).

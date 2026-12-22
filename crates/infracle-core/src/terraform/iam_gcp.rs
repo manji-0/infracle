@@ -16,6 +16,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod deny;
+mod storage;
 
 /// The kinds of declaration a GCP row applies to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +48,9 @@ enum Kind {
     ApisAgent,
     /// The legacy Cloud Build service account of each project the grant covers (Decision 12).
     BuildAgent,
+    /// The set of a signing key of each service account of the projects the grant covers
+    /// (docs/data-policies.md, Decision 11).
+    Signing,
 }
 
 impl Kind {
@@ -67,7 +71,7 @@ impl Kind {
 /// (Decision 10): an ID token is "not directly accepted by most Google APIs". Each row says
 /// whether a page states it or it is a reading (docs/managed-templates.md, Decision 10, the GCP
 /// rows table); every permission is in the generated role data.
-const ROWS: [(&str, Deed, Kind, bool, Source); 37] = [
+const ROWS: [(&str, Deed, Kind, bool, Source); 41] = [
     (
         "iam.serviceAccounts.actAs",
         Deed::Pass,
@@ -328,6 +332,35 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 37] = [
         false,
         Source::Inference,
     ),
+    (
+        "storage.buckets.setIamPolicy",
+        Deed::Grant,
+        Kind::Bucket,
+        false,
+        Source::Page,
+    ),
+    (
+        "storage.managedFolders.setIamPolicy",
+        Deed::Grant,
+        Kind::Bucket,
+        false,
+        Source::Page,
+    ),
+    // Only where lists are on ([`Reading::under`]).
+    (
+        "storage.objects.setIamPolicy",
+        Deed::Grant,
+        Kind::Bucket,
+        false,
+        Source::Page,
+    ),
+    (
+        "storage.hmacKeys.create",
+        Deed::Assume,
+        Kind::Signing,
+        false,
+        Source::Inference,
+    ),
 ];
 
 /// Whether a page states a GCP row, as for the AWS rows.
@@ -407,7 +440,10 @@ const GRANTS: [&str; 33] = [
 ];
 
 pub(super) fn has_iam(ids: &Ids<'_>) -> bool {
-    !ids.of_type("google_service_account").is_empty() || !ids.of_types(&GRANTS).is_empty()
+    // A bucket's lists say who reaches it, with or without a grant in the state.
+    !ids.of_type("google_service_account").is_empty()
+        || !ids.of_type("google_storage_bucket").is_empty()
+        || !ids.of_types(&GRANTS).is_empty()
 }
 
 /// What a member names, read one way by the permission sets and by S3c (Decision 15).
@@ -808,11 +844,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             .flat_map(|r| self.grants_of(r))
             .collect();
         let mut grants = grants;
+        grants.extend(self.list_grants());
         self.fallback_parents(&grants);
         // The accounts Google creates and grants by itself that the rows act as, with the role
         // each holds by default (Decision 12).
         self.find_agents(&grants);
         grants.extend(self.agent_grants());
+        let projects = self.covered(&grants);
+        let grants = self.with_convenience(grants, &projects);
         // The members of each custom role (Decisions 8 and 12).
         for g in &grants {
             if g.role.starts_with("projects/") || g.role.starts_with("organizations/") {
@@ -843,7 +882,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut silent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut gave: Vec<(Identity, String, Vec<Gave<'a>>)> = Vec::new();
         for g in &grants {
-            let Some(holder) = self.holder(&g.member, &g.owner) else {
+            let holder = if self.anyone_on_bucket(g) {
+                Some(Identity::Credential("*".to_string()))
+            } else {
+                self.holder(&g.member, &g.owner)
+            };
+            let Some(holder) = holder else {
                 continue;
             };
             let (items, none) = self.items(g, &holder);
@@ -861,7 +905,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Identity::Credential(label) => label.clone(),
                 _ => continue,
             };
-            if none {
+            // A basic role gives through the convenience values of a bucket what its own permissions
+            // do not (`storage.rs`).
+            let through_bucket = gcp_roles::LEGACY_BASIC.contains(&g.role.as_str())
+                && grants.iter().any(|x| {
+                    x.owner == g.owner && x.member == g.member && self.is_bucket_scope(&x.scope)
+                });
+            if none && !through_bucket {
                 silent
                     .entry(key.clone())
                     .or_default()
@@ -871,9 +921,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.notes.add(
                     &key,
                     format!(
-                        "{} is a legacy basic role: its members also get what Cloud Storage \
-                         convenience values and BigQuery special group membership give, which the \
-                         import does not model",
+                        "{} is a legacy basic role: its members also get what BigQuery special \
+                         group membership gives, which the import does not model",
                         g.role
                     ),
                 );
@@ -962,7 +1011,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                     }
                 }
                 Identity::Credential(label) => {
-                    let base = member_base(label);
+                    let base = if label == "*" {
+                        "IdentityAnyone".to_string()
+                    } else {
+                        member_base(label)
+                    };
                     self.outside.get(label, || base).allow.extend(kept);
                 }
                 _ => {}
@@ -1010,6 +1063,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             d.account = Some(self.project(&project));
             d.created_by = creators;
             drafts.push(d);
+        }
+        self.read_public(&grants, &mut drafts);
+        self.write_signing(&mut drafts);
+        for (a, _, _) in self.declared.iter().filter(|(_, k, _)| *k == Kind::Bucket) {
+            self.outside
+                .shareable
+                .push(Identity::Resource((*a).clone()));
         }
         self.read_deny_policies(&grants, &mut drafts);
         self.place();
@@ -1327,6 +1387,11 @@ impl<'p, 'a> Reading<'p, 'a> {
     pub(super) fn place_only(&mut self) {
         self.read_ancestry();
         self.place_components();
+        for ty in storage::LISTS {
+            for r in self.ids.of_type(ty) {
+                self.outside.unmodeled.push(r.address.clone());
+            }
+        }
     }
 
     /// Each declared component in its project, and every other component in the project its own
@@ -1365,10 +1430,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                     "the state does not give its project, so it is read as in every project",
                 );
             }
-            self.notes.add(
-                &r.address,
-                "its access control lists and the values Google grants by default are not read yet",
-            );
         }
         for (component, project) in placed {
             let account = self.project(&project);
@@ -1668,6 +1729,17 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .map(|a| a.identity.clone())
                     .collect();
             }
+            Kind::Signing => {
+                let projects = self.projects_under(scope);
+                return self
+                    .accounts
+                    .iter()
+                    .filter(|r| {
+                        project_of_resource(r).is_some_and(|p| projects.iter().any(|x| x == p))
+                    })
+                    .map(|r| Self::signing(&r.address))
+                    .collect();
+            }
             _ => {}
         }
         let k = match kind {
@@ -1679,6 +1751,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             .iter()
             .filter(|(_, dk, _)| *dk == k)
             .map(|(a, _, p)| (*a, *p))
+            .filter(|(a, _)| {
+                permission != "storage.objects.setIamPolicy"
+                    || !self
+                        .ids
+                        .resources()
+                        .iter()
+                        .any(|r| &r.address == *a && storage::is_uniform(r))
+            })
             .collect();
         match scope {
             Scope::Projects(_) | Scope::Folder(_) | Scope::Organization(_) => {
@@ -2089,6 +2169,7 @@ mod tests {
             "iam.roles.undelete",
             "cloudsql.instances.login",
             "storage.buckets.update",
+            "storage.hmacKeys.create",
         ];
         for (permission, _, _, _, source) in super::ROWS {
             let want = if inference.contains(&permission) {
@@ -2098,7 +2179,7 @@ mod tests {
             };
             assert_eq!(source, want, "{permission}");
         }
-        assert_eq!(super::ROWS.len(), 37);
+        assert_eq!(super::ROWS.len(), 41);
     }
 
     use super::*;

@@ -253,7 +253,16 @@ impl<'p, 'a> Reading<'p, 'a> {
             principal.strip_prefix("principal://iam.googleapis.com/projects/-/serviceAccounts/")
         {
             return Principal::Sets(match self.by_email.get(email) {
-                Some(r) => vec![Identity::Resource(r.address.clone())],
+                // Who signs with one of its keys acts as it.
+                Some(r) => vec![Identity::Resource(r.address.clone())]
+                    .into_iter()
+                    .chain(
+                        drafts
+                            .iter()
+                            .map(|d| d.identity.clone())
+                            .filter(|i| *i == Self::signing(&r.address)),
+                    )
+                    .collect(),
                 None => known(&format!("serviceAccount:{email}"), &self.outside.drafts),
             });
         }

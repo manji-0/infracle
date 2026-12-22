@@ -954,7 +954,7 @@ const REWRITES: &[Rewrite] = &[
             r##"const ServiceAccountCreatedShopSynthetic: PermissionSet = { label: "a service account created in shop-synthetic", allow: [], account: GcpProjectShopSynthetic, createdBy: [ServiceAccountCi] }"##,
         ],
         added: &[
-            r##"// note: google_service_account.app: roles/editor is a legacy basic role: its members also get what Cloud Storage convenience values and BigQuery special group membership give, which the import does not model"##,
+            r##"// note: google_service_account.app: roles/editor is a legacy basic role: its members also get what BigQuery special group membership gives, which the import does not model"##,
             r##"const PubsubTopicAudit: Component = { label: "google_pubsub_topic.audit", type: "topic", scope: "global", senders: [Cloudfunctions2FunctionNotifier, InstanceAppA, InstanceAppB, InstanceReports], deliversTo: [], account: GcpProjectShopSynthetic, terraform: "google_pubsub_topic.audit" }"##,
             r##"const PubsubTopicJobsDead: Component = { label: "google_pubsub_topic.jobs_dead", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [], fulfils: [PubsubTopicJobsReaders], account: GcpProjectShopSynthetic, terraform: "google_pubsub_topic.jobs_dead" }"##,
             r##"const PubsubTopicOrphan: Component = { label: "google_pubsub_topic.orphan", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [], account: GcpProjectShopSynthetic, terraform: "google_pubsub_topic.orphan" }"##,
@@ -987,9 +987,9 @@ const REWRITES: &[Rewrite] = &[
             r##"const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], account: GcpProjectShopSynthetic, terraform: "google_service_account.app" }"##,
         ],
         added: &[
-            r##"// note: google_service_account.app: roles/editor is a legacy basic role: its members also get what Cloud Storage convenience values and BigQuery special group membership give, which the import does not model"##,
+            r##"// note: google_service_account.app: roles/editor is a legacy basic role: its members also get what BigQuery special group membership gives, which the import does not model"##,
             r##"// note: the Google APIs Service Agent of other-project: its email needs the number of other-project, which no google_project of the state gives, so no grant of the state is read as naming it; it is read with roles/editor, which Google grants it by default"##,
-            r##"// note: the Google APIs Service Agent of other-project: roles/editor is a legacy basic role: its members also get what Cloud Storage convenience values and BigQuery special group membership give, which the import does not model"##,
+            r##"// note: the Google APIs Service Agent of other-project: roles/editor is a legacy basic role: its members also get what BigQuery special group membership gives, which the import does not model"##,
             r##"// note: the legacy Cloud Build service account of other-project: its email needs the number of other-project, which no google_project of the state gives, so no grant of the state is read as naming it; it is read with roles/cloudbuild.builds.builder, which Google grants it by default"##,
             r##"const GcpProjectOtherProject: Account = { label: "other-project" }"##,
             r##"const IdentityCloudbuildOtherProject: PermissionSet = { label: "the legacy Cloud Build service account of other-project", allow: [assume(IdentityCloudbuildOtherProject)], account: GcpProjectOtherProject }"##,

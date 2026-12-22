@@ -80,7 +80,8 @@ pub(super) fn holders(permission: &str) -> Vec<&'static str> {
 }
 
 /// The legacy basic roles: the pages say they give more than their permissions, through Cloud
-/// Storage convenience values and BigQuery special group membership (Decision 9).
+/// Storage convenience values, which `iam_gcp/storage.rs` reads, and BigQuery special group
+/// membership (Decision 9).
 pub(super) const LEGACY_BASIC: [&str; 3] = ["roles/owner", "roles/editor", "roles/viewer"];
 
 #[cfg(test)]
