@@ -352,12 +352,6 @@ case("d-gr-04", A.standard(A.allow("s3:*"), extra=scp("s3:*") + bucket()),
 # The flips a later stage of the memo's plan answers (docs/data-policies.md, Stages), by case and
 # checked deed: until it lands they are listed and do not fail the run. A stage removes its lines.
 LATER = {
-    ("d-kms-06", 'cannot(IamRoleAtk, "read", DbInstanceOrdersMasterSecret)'): "P50d",
-    ("d-sec-01", 'cannot(IamRoleAtk, "read", DbInstanceOrders)'): "P50d",
-    ("d-sec-02", 'cannot(IamRoleAtk, "read", DbInstanceOrders)'): "P50d",
-    ("d-sec-04", 'cannot(IamRoleAtk, "read", DbInstanceOrders)'): "P50d",
-    ("d-res-01", 'cannot(IamRoleAtk, "read", DbInstanceOrders)'): "P50d",
-    ("d-data-01", 'cannot(IamRoleAtk, "read", RdsClusterLedger)'): "P50d",
     ("g-sm-01", 'cannot(ServiceAccountAtk, "read", SqlDatabaseInstanceOrders)'): "P50e",
     ("g-sm-01", 'cannot(ServiceAccountAtk, "read", SecretManagerSecretDb)'): "P50e",
     ("g-kms-01", 'cannot(ServiceAccountAtk, "delete", StorageBucketData)'): "P50e",

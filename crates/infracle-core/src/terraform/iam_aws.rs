@@ -11,10 +11,12 @@ use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_sets::{identity_base, Doc, Draft, GuardDraft, Item, Outside};
 use super::messaging::Notes;
+use super::secrets::{self, Unlocks};
 use super::skeleton::{Condition, Deed, Grantee, Identity};
 use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+mod databases;
 mod keys;
 mod org;
 pub(super) mod resource;
@@ -60,9 +62,47 @@ struct Declared<'a> {
     /// resource type of the service reference: a template of their ARNs, and whether the state
     /// gives the names (docs/managed-templates.md, Decision 11).
     copies: Vec<(&'static str, &'static str, String, bool)>,
+    /// The ARNs of the replicas of a secret in other Regions: "the same as the primary secret except
+    /// for the Region" (Secrets Manager, Replicate secrets). Each holds its value, behind a policy of
+    /// its own.
+    replicas: Vec<String>,
 }
 
 impl Declared<'_> {
+    /// The ARNs that give `deed` on it: its own, and the replicas' for what reads its value. One the
+    /// state does not give is a [`Template`].
+    fn names(&self, deed: Deed) -> Vec<&str> {
+        let more = matches!(deed, Deed::Read | Deed::Grant);
+        std::iter::once(self.arn)
+            .chain(self.replicas.iter().filter(|_| more).map(String::as_str))
+            .collect()
+    }
+
+    /// Whether the resources `m` of an `Allow` name it for `deed`.
+    fn allowed(&self, m: Option<&Match>, deed: Deed) -> bool {
+        self.names(deed).iter().any(|a| {
+            m.is_none_or(|m| match a.contains(['*', '?']) {
+                true => m.covers_some(&Template(a), true),
+                false => m.covers(a, true),
+            })
+        })
+    }
+
+    /// Whether `by` covers `action` on it for `deed`: some ARN for an allow, every one for a deny.
+    fn met(&self, by: &Statements<'_>, action: &str, deed: Deed, some: bool) -> bool {
+        let one = |a: &&str| match (a.contains(['*', '?']), some) {
+            (false, _) => by.covers(action, a),
+            (true, true) => by.covers_some(action, &Template(a)),
+            (true, false) => by.covers_every(action, &Template(a)),
+        };
+        let names = self.names(deed);
+        if some {
+            names.iter().any(one)
+        } else {
+            names.iter().all(one)
+        }
+    }
+
     /// The templates of the copies of its data that a row of `action` with these resource types
     /// names; none when the row does not act on this kind of declaration.
     fn copies_of(&self, action: &str, types: &[&str]) -> Vec<(&str, bool)> {
@@ -166,11 +206,27 @@ fn copy_templates(
     }
 }
 
+/// The ARNs of the replicas the state gives a secret.
+fn replicas_of(r: &Resource, arn: &str) -> Vec<String> {
+    let mut parts: Vec<&str> = arn.split(':').collect();
+    if r.tf_type != "aws_secretsmanager_secret" || parts.len() < 5 {
+        return Vec::new();
+    }
+    let blocks = r.attrs.blocks("replica");
+    let regions = blocks.iter().map(|b| b.text("region").unwrap_or("?*"));
+    regions
+        .map(|region| {
+            parts[3] = region;
+            parts.join(":")
+        })
+        .collect()
+}
+
 /// `arn:<partition>:rds-db:<region>:<account>:dbuser:<resource id>/<user>` (AWS, "Creating
 /// and using an IAM policy for IAM database access"): the instance's `resource_id`
 /// (`DbiResourceId`), or the cluster's `cluster_resource_id` (`DbClusterResourceId`, which the
 /// page says to use for Aurora). The user is unknown, and so is the id when the state lacks it.
-fn dbuser_template(r: &Resource, arn: &str) -> Option<(String, bool)> {
+pub(super) fn dbuser_template(r: &Resource, arn: &str) -> Option<(String, bool)> {
     let key = match r.tf_type.as_str() {
         "aws_db_instance" => "resource_id",
         "aws_rds_cluster" => "cluster_resource_id",
@@ -455,6 +511,14 @@ pub(super) struct Reading<'p, 'a> {
     sealed: BTreeMap<&'a Address, Vec<&'a Address>>,
     /// What the policies of the keys and of the sealed stores give everyone.
     for_everyone: Vec<Item>,
+    /// What each secret unlocks (Decision 9).
+    unlocks: Unlocks,
+    /// The restored copies of the databases (Decision 10).
+    copies: Vec<databases::DbCopy<'a>>,
+    /// The sets that read a secret which may hold a login of a cluster, with the cluster.
+    data_api: HashSet<(&'a Address, &'a Address)>,
+    /// A ceiling is being read: what it allows is no request of a set.
+    in_ceiling: bool,
 }
 
 /// One `Allow` of a channel's resource policy that lets a principal of another account take an
@@ -545,6 +609,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             admissions: BTreeMap::new(),
             sealed: BTreeMap::new(),
             for_everyone: Vec::new(),
+            unlocks: Unlocks::default(),
+            copies: Vec::new(),
+            data_api: HashSet::new(),
+            in_ceiling: false,
             channel_accounts: ids
                 .of_types(&["aws_sqs_queue", "aws_sns_topic"])
                 .iter()
@@ -576,7 +644,9 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The account of an ARN, when it names one.
     fn arn_account(arn: &str) -> Option<&str> {
-        arn.split(':').nth(4).filter(|a| !a.is_empty())
+        arn.split(':')
+            .nth(4)
+            .filter(|a| !a.is_empty() && !a.contains('*'))
     }
 
     /// The account of the principal at `address`.
@@ -630,6 +700,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     lists: r.tf_type == "aws_s3_bucket",
                     multi_region: r.attrs.flag("multi_region") == Some(true),
                     copies: copy_templates(self.ids, r, arn),
+                    replicas: replicas_of(r, arn),
                 })
             })
             .collect()
@@ -721,7 +792,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         self.find_created(&principals, &policies);
         self.find_encryption();
+        self.unlocks = secrets::unlocks(self.ids);
+        self.find_copies(&principals, &policies);
         self.read_policies(&policies);
+        self.find_data_api(&principals, &policies);
         self.read_cross_admissions();
         for (i, r) in principals.iter().enumerate() {
             for policy in std::mem::take(&mut policies[i]) {
@@ -854,6 +928,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.write_admissions(&drafts);
         self.write_org_guards(&mut drafts);
         self.write_derived(&mut drafts);
+        self.write_copies(&mut drafts);
+        self.write_logins(&mut drafts);
         self.unread_parts(false);
         self.place_components();
         for d in self.declared.iter().filter(|d| d.target.has_policy()) {
@@ -889,9 +965,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         set: &'a Address,
     ) -> (Option<Vec<Item>>, Vec<Item>) {
         let mut allow = Vec::new();
+        self.in_ceiling = true;
         for st in statements {
             self.read_statement(st, owner, Who::Set(set), None, &mut allow, &mut Vec::new());
         }
+        self.in_ceiling = false;
         let deny = self.doc_denies(statements, owner, Who::Set(set), None);
         let star = Grantee::Pattern("*".to_string());
         let everything = Deed::SEVEN.iter().all(|d| {
@@ -1775,11 +1853,26 @@ impl<'p, 'a> Reading<'p, 'a> {
                             }
                             some
                         }
-                        _ => covers(x.arn),
+                        _ => x.allowed(st.resource.as_ref(), r.deed),
                     },
                 };
                 if !hit {
                     continue;
+                }
+                if let (databases::DATA_API, Who::Set(set), false) =
+                    (r.action, who, self.in_ceiling)
+                {
+                    if !self.data_api.contains(&(set, x.address)) {
+                        self.notes.add(
+                            owner,
+                            format!(
+                                "{} on {} needs {} on a secret that may hold one of its logins, which \
+                                 no policy of the set allows; read as giving nothing",
+                                r.action, x.address, "secretsmanager:GetSecretValue"
+                            ),
+                        );
+                        continue;
+                    }
                 }
                 // Nothing admits a grant, a revoke or a pass across accounts: IAM acts in its own
                 // account (docs/grant-scope.md, Scope).
@@ -1936,6 +2029,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         if allow {
             items.extend(self.derives(st, who, only, &conditions));
+            if only.is_none() {
+                items.extend(self.opens_copies(st, who, &conditions));
+            }
         }
         if only.is_none() {
             if let Who::Set(set) = who {
@@ -2004,6 +2100,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 targets.extend(self.revoked(&by, owner, who, false));
                 targets.extend(self.org_revoked(&by, owner, who, false));
                 targets.extend(self.denied_created(&by, who));
+                targets.extend(self.copies_denied(&by));
             }
             for (deed, target) in targets {
                 // Under no condition already: the conditioned copy adds nothing.
@@ -2104,7 +2201,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                         .any(|(t, _)| by.covers_some(r.action, &Template(t)));
                                 every
                             }
-                            _ => by.covers(r.action, x.arn),
+                            _ => x.met(by, r.action, r.deed, false),
                         }),
                     };
                     if let Some(covered) = covered {
@@ -2392,7 +2489,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let one = Match::Is(vec![pattern.clone()]);
                 if arns.iter().any(|a| iam::glob(pattern, a, true))
                     || self.declared.iter().any(|d| {
-                        d.dbuser
+                        (d.target == Target::Secret && d.allowed(Some(&one), Deed::Read))
+                            || d.dbuser
                             .as_ref()
                             .is_some_and(|(t, _)| one.covers_some(&Template(t), true))
                             || d.copies
@@ -2443,7 +2541,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .filter(|d| {
                 st.resource.as_ref().is_none_or(|r| {
                     let some = |t: &str| r.covers_some(&Template(t), true);
-                    r.covers(d.arn, true)
+                    d.allowed(Some(r), Deed::Read)
                         || (d.target.is_store() && d.copies.iter().any(|(_, _, t, _)| some(t)))
                         || d.dbuser.as_ref().is_some_and(|(t, _)| some(t))
                 })
@@ -2917,6 +3015,19 @@ pub(super) fn managed_doc<'a>(ids: &'a Ids<'a>, arn: &str) -> ManagedDoc<'a> {
 }
 
 impl ManagedDoc<'_> {
+    /// The statements alone, as [`read`](Self::read) gives them.
+    pub(super) fn statements(&self) -> Vec<Statement> {
+        let read = match self {
+            ManagedDoc::State(data, _) => data
+                .attrs
+                .text("policy")
+                .and_then(|t| iam::statements(t).ok()),
+            ManagedDoc::Table(entry) => Some(entry.statements()),
+            ManagedDoc::Unknown(_) => None,
+        };
+        read.unwrap_or_else(|| vec![iam::allow_everything()])
+    }
+
     /// The statements the import reads for `arn`, the notes on `on` that say where they come
     /// from, and whether the document was read (not taken as `any("*")`).
     pub(super) fn read(

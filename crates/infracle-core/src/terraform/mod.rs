@@ -24,6 +24,7 @@ mod messaging;
 mod pubsub;
 mod registry;
 mod render;
+mod secrets;
 mod security;
 pub mod skeleton;
 pub mod state;

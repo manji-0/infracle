@@ -198,6 +198,8 @@ pub(super) struct Outside {
     /// The keys the data of a component is under, and whether its reader needs the key (Decision
     /// 7).
     pub encrypted: Vec<(Identity, Vec<(Identity, bool)>)>,
+    /// The sets whoever reads a component holds, and whether the state proves each (Decision 9).
+    pub unlocks: Vec<(Identity, Vec<(Identity, bool)>)>,
     /// The guardrails, in the order found.
     pub guards: Vec<GuardDraft>,
     /// Resources of a read type that the import still does not model (an Organizations policy
@@ -311,6 +313,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
         shareable,
         admits,
         encrypted,
+        unlocks,
         guards,
         ..
     } = outside;
@@ -518,6 +521,10 @@ pub(super) fn run(p: &mut Pass<'_>) {
     for (component, mut keys) in encrypted {
         keys.sort_by_key(|(k, _)| name_of(k));
         p.add_field(&component, Field::EncryptedWith(keys));
+    }
+    for (component, mut sets) in unlocks {
+        sets.sort_by_key(|(s, _)| name_of(s));
+        p.add_field(&component, Field::Unlocks(sets));
     }
     p.set_notes(notes.sorted(ids));
 }

@@ -19,6 +19,7 @@ use super::build::{build, BuildError};
 use super::channels::account_label;
 use super::cloudflare::normal;
 use super::gcp_security::implied_deny_label;
+use super::secrets::login_label;
 use super::skeleton::{
     Decl, Field, Grantee, Identity, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty,
 };
@@ -146,6 +147,12 @@ struct View {
     /// For a component of AWS, of a model with a `cannot`: the keys of its `encryptedWith`, and
     /// whether each is `caller(K)` (Decision 7). `None` when not compared.
     keys: Option<BTreeMap<String, bool>>,
+    /// For a component of a model with a `cannot`: the sets its reader holds, and whether the state
+    /// proves each (Decision 9). `None` when not compared.
+    unlocks: Option<BTreeMap<String, bool>>,
+    /// For the state: the sets whose place it knows about, so that one of them the model writes and
+    /// the state does not is a difference. Any other is the model's own.
+    logins: BTreeSet<String>,
 }
 
 /// What is compared of a guardrail: its statements as a set's, the sets and accounts it binds,
@@ -243,6 +250,9 @@ impl View {
         }
         if let Some(sets) = &mut self.runs_as {
             keep(sets);
+        }
+        if let Some(sets) = &mut self.unlocks {
+            sets.retain(|k, _| !apart.contains(&Address::new(k)));
         }
         if let Some(set) = &mut self.permissions {
             let named = |g: &Grant| !apart.contains(&Address::new(&g.1));
@@ -566,6 +576,28 @@ impl View {
                 ));
             }
         }
+        if let Some(expected) = &state.unlocks {
+            // A set the state does not prove, only does not rule out, may be left out: that is the
+            // claim the import's note asks for (Decision 9).
+            let found: BTreeSet<String> = self
+                .unlocks
+                .iter()
+                .flatten()
+                .map(|(k, _)| k.clone())
+                .collect();
+            let lost = expected
+                .iter()
+                .any(|(k, proven)| *proven && !found.contains(k));
+            let more = |k: &&String| state.logins.contains(*k) && !expected.contains_key(*k);
+            if lost || found.iter().any(|k| more(&k)) {
+                let proven: BTreeSet<String> = expected.keys().cloned().collect();
+                out.push(format!(
+                    "unlocks: model {}, state {}",
+                    list(&found),
+                    list(&proven)
+                ));
+            }
+        }
         if let Some(expected) = &state.runs_as {
             let found = self.runs_as.clone().unwrap_or_default();
             if &found != expected {
@@ -588,6 +620,7 @@ impl View {
             shared: None,
             admits: None,
             keys: None,
+            unlocks: None,
             ..self
         }
     }
@@ -805,6 +838,24 @@ fn state_key(skeleton: &Skeleton, identity: &Identity) -> String {
         }
     }
     identity_key(identity)
+}
+
+/// The declaration is of a secret the state proves and holds no resource of.
+fn is_made(identity: &Identity) -> bool {
+    matches!(identity, Identity::Resource(a) if a.is_made())
+}
+
+/// The sets a secret of the state may be seen to unlock: the login of each of its databases, and
+/// its IAM users.
+fn known_logins(skeleton: &Skeleton) -> BTreeSet<String> {
+    let addresses = skeleton.decls.iter().filter_map(|d| d.address());
+    addresses
+        .filter_map(|a| match a.tf_type() {
+            "aws_db_instance" | "aws_rds_cluster" => Some(login_label(a)),
+            "aws_iam_user" => Some(a.to_string()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The statements of a generated `allow` or `deny`, one per target.
@@ -1156,18 +1207,34 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             _ => None,
         })
     });
-    let keys = (decl.ty.kind() == Kind::Component && kind.is_some_and(|k| k.starts_with("aws_")))
-        .then(|| {
+    let of_aws = kind.is_some_and(|k| k.starts_with("aws_")) || is_made(&decl.identity);
+    let keys = (decl.ty.kind() == Kind::Component && of_aws).then(|| {
+        decl.fields
+            .iter()
+            .filter_map(|f| match f {
+                Field::EncryptedWith(keys) => Some(keys),
+                _ => None,
+            })
+            .flatten()
+            .map(|(k, caller)| (state_key(skeleton, k), *caller))
+            .collect()
+    });
+    let unlocks =
+        (kind == Some("aws_secretsmanager_secret") || is_made(&decl.identity)).then(|| {
             decl.fields
                 .iter()
                 .filter_map(|f| match f {
-                    Field::EncryptedWith(keys) => Some(keys),
+                    Field::Unlocks(sets) => Some(sets),
                     _ => None,
                 })
                 .flatten()
-                .map(|(k, caller)| (state_key(skeleton, k), *caller))
+                .map(|(set, proven)| (state_key(skeleton, set), *proven))
                 .collect()
         });
+    let logins = match unlocks {
+        Some(_) => known_logins(skeleton),
+        None => BTreeSet::new(),
+    };
     View {
         permissions,
         runs_as,
@@ -1175,6 +1242,8 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         shared,
         admits,
         keys,
+        unlocks,
+        logins,
         allows,
         channel,
         guarded,
@@ -1554,6 +1623,7 @@ impl ModelView<'_> {
             runs_as: Some(c.runs_as.iter().map(|s| self.set_key(*s)).collect()),
             shared: Some((c.shareable, c.account.map(|a| self.account_key(a)))),
             admits: Some(c.admits.as_deref().map(|a| self.grants(a))),
+            unlocks: Some(c.unlocks.iter().map(|s| (self.set_key(*s), true)).collect()),
             keys: Some(
                 c.encrypted_with
                     .iter()
@@ -1700,7 +1770,14 @@ impl ModelView<'_> {
 pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: bool) -> bool {
     // Read only for a model with a `cannot` (docs/iam-import.md, drift).
     let permitted: &[&str] = match kind {
-        Kind::Component => &["runsAs", "shareable", "admits", "encryptedWith", "account"],
+        Kind::Component => &[
+            "runsAs",
+            "shareable",
+            "admits",
+            "encryptedWith",
+            "unlocks",
+            "account",
+        ],
         Kind::PermissionSet => &["allow", "deny", "trusts", "account", "policies"],
         Kind::Policy => &["allow", "deny", "account"],
         Kind::Guardrail => &["deny", "allow", "bounds", "over", "managedFrom"],
@@ -2142,6 +2219,46 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
                     ),
                 });
             }
+        }
+    }
+
+    // A secret the state proves and holds no resource of has no `terraform` either, and is compared
+    // with the declaration of its label (docs/data-policies.md, Decision 9).
+    for decl in skeleton.decls.iter().filter(|_| permissions) {
+        if !is_made(&decl.identity) {
+            continue;
+        }
+        let views = ModelView {
+            model,
+            internet: None,
+        };
+        let same = |c: &crate::model::Component| c.terraform.is_none() && c.label == decl.label;
+        let Some(i) = model.components.iter().position(same) else {
+            findings.push(Finding {
+                code: Code::DriftUnmodeled,
+                span: None,
+                message: format!(
+                    "the state proves {}, and no declaration has the label {}",
+                    decl.label,
+                    quoted(&decl.label)
+                ),
+            });
+            continue;
+        };
+        let expected = state_view(&skeleton, decl).without(&unwritten);
+        let found = views.component(ComponentId(i as u32)).without(&apart);
+        let differences = found.permission_differences(&expected);
+        if !differences.is_empty() {
+            findings.push(Finding {
+                code: Code::DriftMismatch,
+                span: Some(model.components[i].span),
+                message: format!(
+                    "`{}` differs from {} of the state: {}",
+                    model.components[i].name,
+                    decl.label,
+                    differences.join("; ")
+                ),
+            });
         }
     }
 

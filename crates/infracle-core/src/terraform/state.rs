@@ -7,11 +7,22 @@ use std::fmt;
 
 /// The address of a managed resource: `module.net.aws_subnet.private["a"]`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Address(String);
+pub struct Address(String, bool);
 
 impl Address {
     pub fn new(text: impl Into<String>) -> Self {
-        Address(text.into())
+        Address(text.into(), false)
+    }
+
+    /// The name of something the state proves to exist and holds no resource of: the secret RDS
+    /// keeps a master password in. The import reads it as a resource, but no declaration writes it
+    /// as `terraform`.
+    pub(super) fn made(label: impl Into<String>) -> Self {
+        Address(label.into(), true)
+    }
+
+    pub(super) fn is_made(&self) -> bool {
+        self.1
     }
 
     pub fn as_str(&self) -> &str {
@@ -291,6 +302,14 @@ pub struct Merged {
     pub renamed: Vec<(Address, String)>,
     /// The IAM resources not read.
     pub unread: Vec<Address>,
+}
+
+impl Resource {
+    /// The resource with the attribute `key` set to `text`.
+    pub(super) fn with_text(mut self, key: &str, text: String) -> Self {
+        self.attrs.0.insert(key.to_string(), Attr::Text(text));
+        self
+    }
 }
 
 impl State {

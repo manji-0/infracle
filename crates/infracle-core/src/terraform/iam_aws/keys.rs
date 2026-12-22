@@ -338,6 +338,7 @@ impl<'a> Reading<'_, 'a> {
                 .iter()
                 .map(|c| (c.identity.clone(), Some(c.account.clone()))),
         );
+        self.copies_of_granted(&granted);
         for i in 0..self.derived.len() {
             if let Some(key) = self.derived[i].key() {
                 let callers = self.granted_callers(key, self.derived[i].action(), &granted);

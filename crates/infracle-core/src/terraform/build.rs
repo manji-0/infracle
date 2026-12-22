@@ -9,6 +9,7 @@ use super::hybrid::Hybrid;
 use super::iam_sets;
 use super::pubsub;
 use super::registry::{self, Disposition};
+use super::secrets;
 use super::security;
 use super::skeleton::{
     Decl, DeclName, Field, Fulfil, Identity, Kind, NotModeled, Place, Preset, RouteEntry, RouteKey,
@@ -60,6 +61,8 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
 /// [`build`], with the names of the file `import terraform` wrote before kept for the
 /// declarations it has.
 pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildError> {
+    let completed = secrets::complete(state);
+    let state = completed.as_ref().unwrap_or(state);
     let ids = Ids::new(state);
     // The tables read by an earlier import on this thread are not this one's.
     super::iam::take_tables();
@@ -137,7 +140,7 @@ pub(super) fn path(reference: &str) -> &str {
 }
 
 impl<'a> Ids<'a> {
-    fn new(state: &'a State) -> Self {
+    pub(super) fn new(state: &'a State) -> Self {
         let mut ids = Ids {
             all: &state.resources,
             by_id: HashMap::new(),
@@ -575,7 +578,7 @@ impl<'a> Pass<'a> {
             if d.ty.kind() != Kind::Component {
                 continue;
             }
-            let found = match (&d.identity, d.terraform()) {
+            let found = match (&d.identity, d.identity.source()) {
                 (_, Some(a)) => Some((Identity::Resource(a.clone()), a.clone())),
                 (Identity::Part(part), None) => d.fulfils().iter().find_map(|f| match &f.role {
                     Identity::Resource(r) | Identity::Shard { group: r, .. } => Some((
@@ -1164,6 +1167,9 @@ pub(super) fn camel(text: &str) -> String {
 /// front its provider gives every type: `aws_`, `google_compute_`, else `google_`; Cloudflare's
 /// `cloudflare_` becomes `Cf`.
 pub(super) fn base_name(r: &Resource) -> String {
+    if r.address.is_made() {
+        return r.name.clone();
+    }
     let mut name: String = r.address.modules().into_iter().map(camel).collect();
     let ty = match r.tf_type.strip_prefix("cloudflare_") {
         Some(rest) => {

@@ -1,0 +1,1170 @@
+//! What a secret of AWS unlocks (docs/data-policies.md, Decision 9): the logins of the databases of
+//! the state and the IAM users whose access key it may hold.
+//!
+//! The values of the secrets are compared here, in memory. None of them leaves this file: what it
+//! returns, and every note made from it, names resources and reasons only, never a value, a part of
+//! one, its length or a hash.
+//!
+//! A secret the state does not prove to hold nothing is read as holding what it may hold.
+
+use super::build::{base_name, Ids};
+use super::iam::{self, Effect, Match, Statement, Template};
+use super::iam_actions::{Target, ROWS};
+use super::iam_aws::{self, managed_doc};
+use super::skeleton::Deed;
+use super::state::{Address, Attrs, Resource, State};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The databases of AWS with a master user, whose logins a secret may hold.
+const DATABASES: [&str; 2] = ["aws_db_instance", "aws_rds_cluster"];
+
+/// The attribute of a secret this file [makes](complete): the address of the resource that names it,
+/// a database for its master password.
+pub(super) const MADE_FOR: &str = "made_for";
+
+/// RDS: "Must contain from 8 to ..." characters, the shortest of any engine. A shorter text is no
+/// password of a database, and one that is only a part of a longer text is no evidence.
+const SHORTEST: usize = 8;
+
+/// The length of the secret of an access key, and what the id of a user's key starts with (IAM,
+/// Understanding unique ID prefixes: "AKIA Access key").
+const ACCESS_KEY_SECRET: usize = 40;
+const ACCESS_KEY_ID: &str = "AKIA";
+
+/// The label of the set that logs in to the database `db`.
+pub(super) fn login_label(db: &Address) -> String {
+    format!("the login of {db}")
+}
+
+/// What a secret may let its reader log in as.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Login {
+    /// A user of the database of this address.
+    Database(Address),
+    /// The IAM user of this address, by its access key or its console password.
+    User(Address),
+}
+
+/// What one secret holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Held {
+    /// The state shows it.
+    pub proven: BTreeSet<Login>,
+    /// The state does not show that it does not, for these reasons.
+    pub assumed: BTreeSet<Login>,
+    pub why: BTreeSet<String>,
+}
+
+/// What the secrets of the state unlock.
+#[derive(Default)]
+pub(super) struct Unlocks {
+    pub secrets: BTreeMap<Address, Held>,
+    /// A note on a resource: what of it is not known.
+    pub notes: Vec<(Address, String)>,
+}
+
+impl Unlocks {
+    /// Whether the secret at `address` may hold a login of the database `db`.
+    pub(super) fn opens(&self, address: &Address, db: &Address) -> bool {
+        let login = Login::Database(db.clone());
+        self.secrets
+            .get(address)
+            .is_some_and(|h| h.proven.contains(&login) || h.assumed.contains(&login))
+    }
+
+    /// The databases some secret unlocks.
+    pub(super) fn databases(&self) -> BTreeSet<&Address> {
+        let held = self.secrets.values();
+        held.flat_map(|h| h.proven.iter().chain(&h.assumed))
+            .filter_map(|l| match l {
+                Login::Database(a) => Some(a),
+                Login::User(_) => None,
+            })
+            .collect()
+    }
+}
+
+// ---- the secrets the state proves and holds no resource of ---------------------------------------
+
+/// The state with what it proves about secrets it holds no resource of, or whose ARN it does not
+/// give: `None` when there is nothing to add. A secret with no ARN gets the ARNs its name allows, as
+/// a [`Template`]. One that a database, a proxy or a version names, and that is no
+/// `aws_secretsmanager_secret` of the state, is made as a resource at a [made](Address::made)
+/// address. Only a state whose permissions are read needs them.
+pub(super) fn complete(state: &State) -> Option<State> {
+    let ids = Ids::new(state);
+    if !(iam_aws::has_iam(&ids) || iam_aws::resource::has_policied(&ids)) {
+        return None;
+    }
+    let secrets = ids.of_type("aws_secretsmanager_secret");
+    let home = only_account(state);
+    let mut made: Vec<Resource> = Vec::new();
+    let known = |made: &[Resource], reference: &str| {
+        secrets.iter().any(|s| is_named(s, reference))
+            || made.iter().any(|s| is_named(s, reference))
+    };
+    for db in ids.of_types(&DATABASES) {
+        let blocks = db.attrs.blocks("master_user_secret");
+        let arns: Vec<&str> = blocks.iter().filter_map(|b| b.text("secret_arn")).collect();
+        let key = blocks
+            .iter()
+            .find_map(|b| b.text("kms_key_id"))
+            .or_else(|| db.attrs.text("master_user_secret_kms_key_id"));
+        let label = format!("the secret RDS manages for {}", db.address);
+        let base = format!("{}MasterSecret", base_name(db));
+        for arn in &arns {
+            if !known(&made, arn) {
+                made.push(secret(&label, &base, arn, db).with(key, None));
+            }
+        }
+        // RDS makes the secret, and the state does not say under which ARN.
+        let manages = db.attrs.flag("manage_master_user_password") == Some(true);
+        if arns.is_empty() && (manages || !blocks.is_empty()) {
+            let arn = managed_template(db, home.as_deref());
+            if someone_reads(&ids, &arn, Some(db)) {
+                made.push(secret(&label, &base, &arn, db).with(key, None));
+            }
+        }
+    }
+    for proxy in ids.of_type("aws_db_proxy") {
+        let named = proxy.attrs.blocks("auth").into_iter().map(|a| {
+            let arn = a.text("secret_arn");
+            (a.text("auth_scheme") != Some("NONE"), arn)
+        });
+        for (with_secret, arn) in named {
+            let unknown = arn.is_none() && with_secret;
+            let arn = match arn {
+                Some(arn) => arn.to_string(),
+                None if unknown => any_template(proxy, home.as_deref()),
+                None => continue,
+            };
+            if !known(&made, &arn) && (!unknown || someone_reads(&ids, &arn, None)) {
+                let (label, base) = of(proxy, &arn, made.len());
+                made.push(secret(&label, &base, &arn, proxy));
+            }
+        }
+    }
+    for version in ids.of_type("aws_secretsmanager_secret_version") {
+        let named = references(version);
+        if named.is_empty() || named.iter().any(|n| known(&made, n)) {
+            continue;
+        }
+        let arn = match named.iter().find(|n| n.starts_with("arn:")) {
+            Some(arn) => arn.to_string(),
+            None => named_template(version, home.as_deref(), named[0]),
+        };
+        let (label, base) = of(version, &arn, made.len());
+        let name = Some(named[0]).filter(|n| !n.starts_with("arn:"));
+        made.push(secret(&label, &base, &arn, version).with(None, name));
+    }
+    let bare: Vec<usize> = state
+        .resources
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.tf_type == "aws_secretsmanager_secret" && r.arn().is_none())
+        .map(|(i, _)| i)
+        .collect();
+    if made.is_empty() && bare.is_empty() {
+        return None;
+    }
+    let mut full = state.clone();
+    for i in bare {
+        let r = full.resources[i].clone();
+        let name = r.attrs.text("name").map(str::to_string).or_else(|| {
+            let prefix = r.attrs.text("name_prefix")?;
+            Some(format!("{prefix}?*"))
+        });
+        let arn = named_template(&r, home.as_deref(), name.as_deref().unwrap_or("?*"));
+        full.resources[i] = r.with_text("arn", arn);
+    }
+    full.resources.extend(made);
+    Some(full)
+}
+
+/// A secret of its own, with the ARN the state gives it or a template of it.
+fn secret(label: &str, base: &str, arn: &str, of: &Resource) -> Resource {
+    let region = arn.split(':').nth(3);
+    let made = Resource {
+        address: Address::made(label),
+        tf_type: "aws_secretsmanager_secret".to_string(),
+        name: base.to_string(),
+        index: None,
+        attrs: Attrs::default(),
+    };
+    let made = made
+        .with_text("arn", arn.to_string())
+        .with_text(MADE_FOR, of.address.to_string());
+    match region.filter(|r| !r.is_empty() && !r.contains('*')) {
+        Some(region) => made.with_text("region", region.to_string()),
+        None => made,
+    }
+}
+
+impl Resource {
+    /// The secret with its key and its name, where the state gives them.
+    fn with(mut self, key: Option<&str>, name: Option<&str>) -> Self {
+        for (k, v) in [("kms_key_id", key), ("name", name)] {
+            if let Some(v) = v {
+                self = self.with_text(k, v.to_string());
+            }
+        }
+        self
+    }
+}
+
+/// The label and the name of the secret `r` names, the `n`th one made.
+fn of(r: &Resource, arn: &str, n: usize) -> (String, String) {
+    let name = arn.rsplit(':').next().filter(|x| !x.contains('*'));
+    let label = match name {
+        Some(name) => format!("the secret {name} of {}", r.address),
+        None => format!("the secret of {} (number {n})", r.address),
+    };
+    (label, format!("{}Secret", base_name(r)))
+}
+
+/// The one account the ARNs of the state name.
+fn only_account(state: &State) -> Option<String> {
+    let mut accounts = state
+        .resources
+        .iter()
+        .filter_map(|r| r.arn()?.split(':').nth(4))
+        .filter(|a| a.len() == 12 && a.bytes().all(|b| b.is_ascii_digit()));
+    let first = accounts.next()?;
+    accounts.all(|a| a == first).then(|| first.to_string())
+}
+
+/// The partition, the region and the account of `r`, `?*` where the state does not give them.
+fn place_of(r: &Resource, home: Option<&str>) -> (String, String, String) {
+    let part = |n: usize| {
+        r.arn()
+            .and_then(|a| a.split(':').nth(n))
+            .filter(|p| !p.is_empty())
+    };
+    (
+        part(1).unwrap_or("aws*").to_string(),
+        part(3)
+            .or_else(|| r.attrs.text("region"))
+            .unwrap_or("?*")
+            .to_string(),
+        part(4).or(home).unwrap_or("?*").to_string(),
+    )
+}
+
+/// The ARNs of the secret RDS manages for `db`. "Managed secrets use a naming convention that
+/// includes the managing service ID", `rds!` (Secrets Manager, Secrets managed by other services).
+fn managed_template(db: &Resource, home: Option<&str>) -> String {
+    let (partition, region, account) = place_of(db, home);
+    format!("arn:{partition}:secretsmanager:{region}:{account}:secret:rds!?*")
+}
+
+fn any_template(r: &Resource, home: Option<&str>) -> String {
+    let (partition, region, _) = place_of(r, home);
+    // A proxy may use a secret of another account.
+    format!("arn:{partition}:secretsmanager:{region}:?*:secret:?*")
+}
+
+/// "Secrets Manager automatically adds a hyphen and six random characters after the secret name at
+/// the end of the ARN" (CreateSecret).
+fn named_template(r: &Resource, home: Option<&str>, name: &str) -> String {
+    let (partition, region, account) = place_of(r, home);
+    format!("arn:{partition}:secretsmanager:{region}:{account}:secret:{name}-??????")
+}
+
+/// Whether `reference` names the secret: its ARN, its id or its name.
+fn is_named(secret: &Resource, reference: &str) -> bool {
+    [secret.arn(), secret.id(), secret.attrs.text("name")].contains(&Some(reference))
+}
+
+/// How a version names its secret.
+fn references(version: &Resource) -> Vec<&str> {
+    ["secret_id", "arn"]
+        .iter()
+        .filter_map(|k| version.attrs.text(k))
+        .collect()
+}
+
+// ---- who may read what ----------------------------------------------------------------------------
+
+/// The statements of every identity policy of the state, each once per place it is written.
+fn identity_statements(ids: &Ids<'_>) -> Vec<Statement> {
+    let mut texts: Vec<&str> = Vec::new();
+    let mut arns: BTreeSet<&str> = BTreeSet::new();
+    for r in ids.resources() {
+        match r.tf_type.as_str() {
+            "aws_iam_role" => {
+                let blocks = r.attrs.blocks("inline_policy");
+                texts.extend(blocks.iter().filter_map(|b| b.text("policy")));
+                arns.extend(r.attrs.texts("managed_policy_arns"));
+            }
+            "aws_iam_role_policy" | "aws_iam_user_policy" | "aws_iam_group_policy" => {
+                texts.extend(r.attrs.text("policy"));
+            }
+            "aws_iam_policy" if !r.is_data() => texts.extend(r.attrs.text("policy")),
+            "aws_iam_role_policy_attachment"
+            | "aws_iam_user_policy_attachment"
+            | "aws_iam_group_policy_attachment"
+            | "aws_iam_policy_attachment" => arns.extend(r.attrs.text("policy_arn")),
+            _ => {}
+        }
+    }
+    let customer = iam_aws::customer_policies(ids);
+    let managed = arns
+        .into_iter()
+        .filter(|a| !customer.contains_key(a))
+        .flat_map(|a| managed_doc(ids, a).statements());
+    texts
+        .into_iter()
+        .filter_map(|t| iam::statements(t).ok())
+        .flatten()
+        .chain(managed)
+        .collect()
+}
+
+/// An `Allow` of everything on everything, as an administrator's.
+fn is_everything(st: &Statement) -> bool {
+    let star = |m: &Match| matches!(m, Match::Is(l) if l.iter().any(|x| x == "*"));
+    star(&st.action)
+        && st.resource.as_ref().is_none_or(star)
+        && st.condition.iter().flatten().next().is_none()
+}
+
+/// Whether what an administrator of the state may do to a database is what another way to it would
+/// give, so that the way adds nothing for one: no boundary, no organization and no `Deny` that the
+/// way would go around, and one account.
+pub(super) fn unlimited(ids: &Ids<'_>, account: Option<&str>) -> bool {
+    let principals = ids.of_types(&["aws_iam_role", "aws_iam_user"]);
+    let bounded = principals
+        .iter()
+        .any(|r| r.attrs.text("permissions_boundary").is_some());
+    // A component whose ARN names no account is read as in every one.
+    let mut accounts: BTreeSet<Option<&str>> = principals
+        .iter()
+        .map(|r| r.arn().and_then(|a| a.split(':').nth(4)))
+        .collect();
+    accounts.extend(account.filter(|a| !a.contains('*')).map(Some));
+    let organized = !ids.of_type("aws_organizations_policy").is_empty();
+    let denied = identity_statements(ids).iter().any(|st| {
+        st.effect == Effect::Deny
+            && ROWS.iter().any(|r| {
+                r.target == Target::Database
+                    && matches!(r.deed, Deed::Read | Deed::Write)
+                    && st.action.covers(r.action, false)
+            })
+    });
+    accounts.len() <= 1 && !bounded && !organized && !denied
+}
+
+/// Whether an `Allow` gives a login of the database `db` on its own, so that it reads and writes the
+/// database without the detour of a secret or a copy: everything, or `rds-db:connect` as one of its
+/// users, with no condition.
+pub(super) fn logs_in(st: &Statement, db: &Resource) -> bool {
+    let connects = || {
+        let user = db.arn().and_then(|arn| iam_aws::dbuser_template(db, arn));
+        st.condition.iter().flatten().next().is_none()
+            && st.action.covers("rds-db:connect", false)
+            && user.is_some_and(|(t, _)| {
+                let covers = |m: &Match| m.covers_some(&Template(&t), true);
+                st.resource.as_ref().is_none_or(covers)
+            })
+    };
+    is_everything(st) || connects()
+}
+
+/// Whether some policy lets one read a secret the template stands for who does not reach what it
+/// opens anyway: the database `db`, or all of an account when no one database is known. Where none
+/// does, the secret adds nothing.
+fn someone_reads(ids: &Ids<'_>, template: &str, db: Option<&Resource>) -> bool {
+    let account = template.split(':').nth(4);
+    let reads = |st: &Statement| {
+        [
+            "secretsmanager:GetSecretValue",
+            "secretsmanager:PutResourcePolicy",
+        ]
+        .iter()
+        .any(|a| st.action.covers(a, false))
+            && st
+                .resource
+                .as_ref()
+                .is_none_or(|r| r.covers_some(&Template(template), true))
+    };
+    let already = |st: &Statement| match db {
+        Some(db) => logs_in(st, db),
+        None => is_everything(st),
+    };
+    !unlimited(ids, account)
+        || identity_statements(ids)
+            .iter()
+            .any(|st| st.effect == Effect::Allow && !already(st) && reads(st))
+}
+
+// ---- what a value holds ----------------------------------------------------------------------------
+
+/// A text of a secret's value: a string of its JSON with its key and the object it is in, or the
+/// whole of a value that is no JSON.
+struct Leaf {
+    object: usize,
+    key: Option<String>,
+    text: String,
+}
+
+/// The keys AWS documents for a database secret that hold no password (Secrets Manager, JSON
+/// structure of secrets).
+const NO_PASSWORD: [&str; 10] = [
+    "engine",
+    "host",
+    "username",
+    "dbname",
+    "port",
+    "masterarn",
+    "dbinstanceidentifier",
+    "dbclusteridentifier",
+    "ssl",
+    "namespacename",
+];
+
+impl Leaf {
+    fn key(&self) -> String {
+        self.key.as_deref().unwrap_or_default().to_ascii_lowercase()
+    }
+
+    /// The text may be a password or an access key by where it stands: under a key that says so, or
+    /// after a word or in a URL that does.
+    fn is_password_like(&self) -> bool {
+        const WORDS: [&str; 5] = ["pass", "pwd", "accesskey", "access_key", "secretkey"];
+        let key = self.key();
+        let text = self.text.to_ascii_lowercase();
+        let in_url = text.split("://").skip(1).any(|rest| {
+            let front = rest.split(['/', '?', ' ', '\n']).next().unwrap_or_default();
+            front
+                .rsplit_once('@')
+                .is_some_and(|(user, _)| user.contains(':'))
+        });
+        key == "pw"
+            || key.ends_with("_pw")
+            || WORDS.iter().any(|w| key.contains(w))
+            || in_url
+            || (self.key.is_none() && WORDS.iter().any(|w| text.contains(w)))
+    }
+
+    /// The texts it may be compared as: itself and with its percent-encoding undone.
+    fn forms(&self) -> Vec<String> {
+        let mut out = vec![self.text.clone()];
+        let plain = percent_decoded(&self.text);
+        if plain != self.text {
+            out.push(plain);
+        }
+        out
+    }
+
+    /// It is `credential`, or a longer text that holds it.
+    fn holds(&self, credential: &str) -> bool {
+        self.forms().iter().any(|t| {
+            t == credential || (credential.chars().count() >= SHORTEST && t.contains(credential))
+        })
+    }
+
+    /// It may be a password the state does not give.
+    fn may_be_password(&self) -> bool {
+        self.text.chars().count() >= SHORTEST && !NO_PASSWORD.contains(&self.key().as_str())
+    }
+}
+
+/// The leaves of a value; `None` when it looks like JSON and is not.
+fn leaves(text: &str) -> Option<Vec<Leaf>> {
+    let mut out = Vec::new();
+    let mut objects = 0;
+    read_text(text, None, 0, &mut objects, 0, &mut out).then_some(out)
+}
+
+/// Reads a text, and what is encoded in it. False when a part looks like JSON and is not.
+fn read_text(
+    text: &str,
+    key: Option<&str>,
+    object: usize,
+    objects: &mut usize,
+    depth: usize,
+    out: &mut Vec<Leaf>,
+) -> bool {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with(['{', '[', '"']) && depth < 8 {
+        match serde_json::from_str::<Value>(trimmed) {
+            Ok(Value::String(s)) if s == text => {}
+            Ok(v) => return read_value(&v, key, object, objects, depth + 1, out),
+            Err(_) if key.is_none() => return false,
+            // A password may start with any character.
+            Err(_) => {}
+        }
+    }
+    let mut whole = true;
+    if let Some(inner) = base64_decoded(text).filter(|_| depth < 8) {
+        let inner_key = key.unwrap_or_default();
+        whole = read_text(&inner, Some(inner_key), object, objects, depth + 1, out);
+    }
+    out.push(Leaf {
+        object,
+        key: key.map(str::to_string),
+        text: text.to_string(),
+    });
+    whole
+}
+
+fn read_value(
+    value: &Value,
+    key: Option<&str>,
+    object: usize,
+    objects: &mut usize,
+    depth: usize,
+    out: &mut Vec<Leaf>,
+) -> bool {
+    match value {
+        Value::String(s) => read_text(s, key, object, objects, depth, out),
+        Value::Number(n) => {
+            out.push(Leaf {
+                object,
+                key: key.map(str::to_string),
+                text: n.to_string(),
+            });
+            true
+        }
+        // Every part is read, whatever another one is.
+        Value::Array(list) => {
+            let mut whole = true;
+            for v in list {
+                whole &= read_value(v, key, object, objects, depth, out);
+            }
+            whole
+        }
+        Value::Object(map) => {
+            *objects += 1;
+            let mine = *objects;
+            let mut whole = true;
+            for (k, v) in map {
+                whole &= read_value(v, Some(k), mine, objects, depth, out);
+            }
+            whole
+        }
+        Value::Bool(_) | Value::Null => true,
+    }
+}
+
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let hex = |b: Option<&u8>| (*b? as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match (bytes[i], hex(bytes.get(i + 1)), hex(bytes.get(i + 2))) {
+            (b'%', Some(a), Some(b)) => {
+                out.push(a * 16 + b);
+                i += 3;
+            }
+            (b, ..) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
+}
+
+/// The text a Base64 text encodes, when it is one and encodes a printable text.
+fn base64_decoded(text: &str) -> Option<String> {
+    let body = text.trim().trim_end_matches('=');
+    if body.len() < SHORTEST {
+        return None;
+    }
+    let (mut bits, mut n, mut out) = (0u32, 0, Vec::new());
+    for b in body.bytes().filter(|b| !matches!(b, b'\n' | b'\r')) {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        };
+        bits = (bits << 6) | u32::from(v);
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+            bits &= (1 << n) - 1;
+        }
+    }
+    let text = String::from_utf8(out).ok()?;
+    let printable = |c: char| !c.is_control() || c.is_ascii_whitespace();
+    (!text.is_empty() && text.chars().all(printable)).then_some(text)
+}
+
+// ---- the logins of the state -----------------------------------------------------------------------
+
+/// A database whose login a secret may hold.
+struct Database<'a> {
+    r: &'a Resource,
+    /// The names it answers to: its own, its members', its proxies', and the records that point at
+    /// one of them.
+    hosts: BTreeSet<String>,
+    /// The identifiers whose addresses the state does not give.
+    bare: BTreeSet<String>,
+    identifiers: BTreeSet<String>,
+    password: Option<&'a str>,
+    /// RDS keeps the master password in a secret of its own.
+    managed: bool,
+    /// The database whose users it has: the source of a replica.
+    same: usize,
+    /// The databases it was restored from.
+    restored: Vec<usize>,
+}
+
+/// A credential of an IAM user in the state.
+struct UserKey<'a> {
+    user: &'a Address,
+    id: Option<&'a str>,
+    secret: Option<&'a str>,
+    /// An access key, whose secret has one length; else a console password.
+    access_key: bool,
+}
+
+fn host(text: &str) -> String {
+    let text = text.trim().trim_end_matches('.').to_ascii_lowercase();
+    match text.rsplit_once(':') {
+        Some((front, port)) if port.bytes().all(|b| b.is_ascii_digit()) => front.to_string(),
+        _ => text,
+    }
+}
+
+/// `name` stands in `text` as a whole host name.
+fn has_host(text: &str, name: &str) -> bool {
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    text.match_indices(name).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = &text[at + name.len()..];
+        let more = after.strip_prefix('.').unwrap_or(after);
+        !before.is_some_and(|c| part(c) || c == '.')
+            && !after.starts_with(part)
+            && !(after.starts_with('.') && more.starts_with(part))
+    })
+}
+
+/// `text` holds an address RDS gives something named `id`.
+fn has_rds_host(text: &str, id: &str) -> bool {
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+    let front = format!("{id}.");
+    text.match_indices(&front).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let name: String = text[at..].chars().take_while(|c| part(*c)).collect();
+        !before.is_some_and(part) && name.contains(".rds.amazonaws.com")
+    })
+}
+
+fn databases<'a>(ids: &Ids<'a>) -> Vec<Database<'a>> {
+    let found = ids.of_types(&DATABASES);
+    let all = &found;
+    let identifier = |r: &'a Resource| {
+        let key = if r.tf_type == "aws_db_instance" {
+            "identifier"
+        } else {
+            "cluster_identifier"
+        };
+        r.attrs.text(key)
+    };
+    // An identifier, an ARN or an id names a database.
+    let named = |reference: Option<&str>| -> Vec<usize> {
+        let Some(reference) = reference else {
+            return Vec::new();
+        };
+        (0..all.len())
+            .filter(|&i| [identifier(all[i]), all[i].arn(), all[i].id()].contains(&Some(reference)))
+            .collect()
+    };
+    let mut out: Vec<Database<'a>> = Vec::new();
+    for (i, &r) in all.iter().enumerate() {
+        let mut parts: Vec<(&Resource, Option<&str>)> = vec![(r, identifier(r))];
+        if r.tf_type == "aws_rds_cluster" {
+            for m in ids.of_type("aws_rds_cluster_instance") {
+                if named(m.attrs.text("cluster_identifier")).contains(&i) {
+                    parts.push((m, m.attrs.text("identifier")));
+                }
+            }
+            for e in ids.of_type("aws_rds_cluster_endpoint") {
+                if named(e.attrs.text("cluster_identifier")).contains(&i) {
+                    parts.push((e, e.attrs.text("cluster_endpoint_identifier")));
+                }
+            }
+        }
+        let (mut hosts, mut bare) = (BTreeSet::new(), BTreeSet::new());
+        for (part, id) in &parts {
+            let known: Vec<String> = ["address", "endpoint", "reader_endpoint"]
+                .iter()
+                .filter_map(|k| part.attrs.text(k))
+                .map(host)
+                .collect();
+            if known.is_empty() {
+                bare.extend(id.map(str::to_ascii_lowercase));
+            }
+            hosts.extend(known);
+        }
+        let restored = r
+            .attrs
+            .blocks("restore_to_point_in_time")
+            .iter()
+            .flat_map(|b| {
+                [
+                    b.text("source_db_instance_identifier"),
+                    b.text("source_cluster_identifier"),
+                    b.text("source_dbi_resource_id"),
+                    b.text("source_cluster_resource_id"),
+                    b.text("source_db_instance_automated_backups_arn"),
+                ]
+            })
+            .chain([snapshot_source(ids, r)])
+            .flat_map(|reference| {
+                let by_resource = (0..all.len()).filter(move |&i| {
+                    reference.is_some()
+                        && [
+                            all[i].attrs.text("resource_id"),
+                            all[i].attrs.text("cluster_resource_id"),
+                        ]
+                        .contains(&reference)
+                });
+                named(reference).into_iter().chain(by_resource)
+            })
+            .filter(|&s| s != i)
+            .collect();
+        out.push(Database {
+            r,
+            hosts,
+            bare,
+            identifiers: parts
+                .iter()
+                .filter_map(|(_, id)| id.map(str::to_ascii_lowercase))
+                .collect(),
+            password: r
+                .attrs
+                .text("password")
+                .or_else(|| r.attrs.text("master_password")),
+            managed: r.attrs.flag("manage_master_user_password") == Some(true)
+                || !r.attrs.blocks("master_user_secret").is_empty(),
+            same: i,
+            restored,
+        });
+    }
+    // A replica has its source's users; the clusters of a global database are one.
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for (i, r) in all.iter().enumerate() {
+        for key in ["replicate_source_db", "replication_source_identifier"] {
+            pairs.extend(named(r.attrs.text(key)).into_iter().map(|s| (i, s)));
+        }
+        if let Some(global) = r.attrs.text("global_cluster_identifier") {
+            let same = |x: &&Resource| x.attrs.text("global_cluster_identifier") == Some(global);
+            pairs.extend((0..i).filter(|&j| same(&all[j])).map(|j| (i, j)));
+        }
+    }
+    for _ in 0..out.len() {
+        for &(a, b) in &pairs {
+            let low = out[a].same.min(out[b].same);
+            out[a].same = low;
+            out[b].same = low;
+        }
+    }
+    add_aliases(ids, &mut out);
+    out
+}
+
+/// The database a snapshot of the state is of, when `r` was restored from it.
+fn snapshot_source<'a>(ids: &Ids<'a>, r: &Resource) -> Option<&'a str> {
+    let from = r.attrs.text("snapshot_identifier")?;
+    let of = |ty: &str, id: &str, arn: &str, source: &str| {
+        ids.of_type(ty)
+            .iter()
+            .find(|s| [s.id(), s.attrs.text(id), s.attrs.text(arn)].contains(&Some(from)))
+            .and_then(|s| s.attrs.text(source))
+    };
+    of(
+        "aws_db_snapshot",
+        "db_snapshot_identifier",
+        "db_snapshot_arn",
+        "db_instance_identifier",
+    )
+    .or_else(|| {
+        of(
+            "aws_db_cluster_snapshot",
+            "db_cluster_snapshot_identifier",
+            "db_cluster_snapshot_arn",
+            "db_cluster_identifier",
+        )
+    })
+}
+
+/// The proxy endpoints and the DNS records of the state that lead to each database.
+fn add_aliases(ids: &Ids<'_>, dbs: &mut [Database<'_>]) {
+    for proxy in ids.of_type("aws_db_proxy") {
+        let endpoints = ids
+            .of_type("aws_db_proxy_endpoint")
+            .iter()
+            .filter(|e| is_same_proxy(e, proxy))
+            .chain([proxy])
+            .filter_map(|e| e.attrs.text("endpoint"))
+            .map(host)
+            .collect::<Vec<_>>();
+        let (targets, _) = targets_of(ids, proxy, dbs);
+        for i in targets {
+            dbs[i].hosts.extend(endpoints.iter().cloned());
+        }
+    }
+    // A record may point at another record.
+    for _ in 0..4 {
+        for record in ids.of_type("aws_route53_record") {
+            let mut to: Vec<String> = record
+                .attrs
+                .texts("records")
+                .into_iter()
+                .map(host)
+                .collect();
+            let aliases = record.attrs.blocks("alias");
+            to.extend(aliases.iter().filter_map(|a| a.text("name")).map(host));
+            let names = ["fqdn", "name"].map(|k| record.attrs.text(k).map(host));
+            for db in dbs.iter_mut() {
+                let leads = |t: &String| {
+                    db.hosts.contains(t) || db.bare.iter().any(|id| has_rds_host(t, id))
+                };
+                if to.iter().any(leads) {
+                    db.hosts.extend(names.iter().flatten().cloned());
+                }
+            }
+        }
+    }
+}
+
+fn is_same_proxy(part: &Resource, proxy: &Resource) -> bool {
+    let name = proxy.attrs.text("name").or(proxy.id());
+    let regions = [part.attrs.text("region"), proxy.attrs.text("region")];
+    let apart = matches!(regions, [Some(a), Some(b)] if a != b);
+    name.is_some() && part.attrs.text("db_proxy_name") == name && !apart
+}
+
+/// The databases the proxy leads to, and whether the state shows them all.
+fn targets_of(ids: &Ids<'_>, proxy: &Resource, dbs: &[Database<'_>]) -> (BTreeSet<usize>, bool) {
+    let mut out = BTreeSet::new();
+    let mut whole = true;
+    let mut some = false;
+    let place = |r: &Resource| -> Option<(String, String)> {
+        let mut parts = r.arn()?.split(':').skip(3);
+        Some((parts.next()?.to_string(), parts.next()?.to_string()))
+    };
+    for t in ids.of_type("aws_db_proxy_target") {
+        if !is_same_proxy(t, proxy) {
+            continue;
+        }
+        some = true;
+        let id = ["db_instance_identifier", "db_cluster_identifier"]
+            .iter()
+            .find_map(|k| t.attrs.text(k))
+            .map(str::to_ascii_lowercase);
+        let found: Vec<usize> = (0..dbs.len())
+            .filter(|&i| {
+                id.as_ref()
+                    .is_some_and(|id| dbs[i].identifiers.contains(id))
+            })
+            // One identifier may be used in each region of each account.
+            .filter(|&i| match (place(dbs[i].r), place(proxy)) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            })
+            .collect();
+        whole &= !found.is_empty();
+        out.extend(found);
+    }
+    (out, whole && some)
+}
+
+fn user_keys<'a>(ids: &Ids<'a>) -> Vec<UserKey<'a>> {
+    let mut out = Vec::new();
+    for (ty, secret, access_key) in [
+        ("aws_iam_access_key", "secret", true),
+        ("aws_iam_user_login_profile", "password", false),
+    ] {
+        for k in ids.of_type(ty) {
+            let users = ids.of_type("aws_iam_user").iter().filter(|u| {
+                k.attrs.text("user").is_none() || k.attrs.text("user") == u.attrs.text("name")
+            });
+            out.extend(users.map(|u| UserKey {
+                user: &u.address,
+                id: k.id().filter(|i| access_key && i.len() >= 16),
+                secret: k.attrs.text(secret),
+                access_key,
+            }));
+        }
+    }
+    out
+}
+
+// ---- the evidence ------------------------------------------------------------------------------------
+
+/// What each secret of the state unlocks, by the table of Decision 9.
+pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
+    let secrets = ids.of_type("aws_secretsmanager_secret");
+    let mut out = Unlocks::default();
+    if secrets.is_empty() {
+        return out;
+    }
+    let dbs = databases(ids);
+    let keys = user_keys(ids);
+    let login = |i: usize| Login::Database(dbs[i].r.address.clone());
+    // By secret: the databases and the users the state shows, and whether it proves the place of
+    // their own credential, not of another user's of the same database.
+    let mut found: Vec<Finding> = secrets.iter().map(|s| look(ids, s, &dbs, &keys)).collect();
+    for proxy in ids.of_type("aws_db_proxy") {
+        let auths = proxy.attrs.blocks("auth");
+        let (targets, whole) = targets_of(ids, proxy, &dbs);
+        for (s, f) in secrets.iter().zip(&mut found) {
+            let arns = auths.iter().filter_map(|a| a.text("secret_arn"));
+            let named = arns.map(|a| is_named(s, a));
+            let unsaid = s.attrs.text(MADE_FOR) == Some(proxy.address.as_str());
+            if f.managed || !(unsaid || named.into_iter().any(|n| n)) {
+                continue;
+            }
+            f.holds.extend(targets.iter().copied());
+            f.explained = true;
+            if !whole {
+                f.all = true;
+                f.why.insert(format!(
+                    "{} uses it, and the state does not show every target of that proxy",
+                    proxy.address
+                ));
+            }
+        }
+        if !whole && !auths.is_empty() {
+            out.notes.push((
+                proxy.address.clone(),
+                "the state does not show every target of it, so what its secrets open is not \
+                 known"
+                    .to_string(),
+            ));
+        }
+    }
+    let mut placed: BTreeSet<usize> = found.iter().flat_map(|f| f.places.clone()).collect();
+    placed.extend((0..dbs.len()).filter(|&i| dbs[i].managed));
+    let groups: BTreeSet<usize> = placed.iter().map(|&i| dbs[i].same).collect();
+    placed.extend((0..dbs.len()).filter(|&i| groups.contains(&dbs[i].same)));
+    let keyed: BTreeSet<usize> = found.iter().flat_map(|f| f.keys.clone()).collect();
+    for (s, f) in secrets.iter().zip(found) {
+        let mut held = Held::default();
+        // A replica has the users of its source.
+        let same: BTreeSet<usize> = f.holds.iter().map(|&i| dbs[i].same).collect();
+        let holds: BTreeSet<usize> = (0..dbs.len())
+            .filter(|&i| same.contains(&dbs[i].same))
+            .collect();
+        held.proven.extend(holds.iter().map(|&i| login(i)));
+        held.proven
+            .extend(f.keys.iter().map(|&k| Login::User(keys[k].user.clone())));
+        let unknown = f.all || (f.unknown && !f.explained);
+        let mut why = f.why;
+        let mut assumed: BTreeSet<Login> = BTreeSet::new();
+        if unknown {
+            let open = (0..dbs.len()).filter(|i| f.all || !placed.contains(i));
+            assumed.extend(open.map(login));
+        }
+        if f.unknown && !f.explained {
+            let open = (0..keys.len()).filter(|k| !keyed.contains(k));
+            assumed.extend(open.map(|k| Login::User(keys[k].user.clone())));
+        }
+        if f.somebody {
+            let users = ids.of_type("aws_iam_user");
+            assumed.extend(users.iter().map(|u| Login::User(u.address.clone())));
+        }
+        // A credential the state does not give cannot be told from a text of the value.
+        if f.may_be_password && !unknown {
+            for i in (0..dbs.len()).filter(|i| dbs[*i].password.is_none() && !placed.contains(i)) {
+                why.insert(format!(
+                    "the password of {} is not in the state, so the value cannot be compared with it",
+                    dbs[i].r.address
+                ));
+                assumed.insert(login(i));
+            }
+        }
+        if f.may_be_key && !unknown {
+            for k in keys.iter().filter(|k| k.access_key && k.secret.is_none()) {
+                why.insert(format!(
+                    "the access key of {} is not in the state, so the value cannot be compared \
+                     with it",
+                    k.user
+                ));
+                assumed.insert(Login::User(k.user.clone()));
+            }
+        }
+        // A restored copy keeps the logins of what it was restored from until someone changes them.
+        for _ in 0..dbs.len() {
+            for (i, db) in dbs.iter().enumerate() {
+                let from = db
+                    .restored
+                    .iter()
+                    .find(|&&s| held.proven.contains(&login(s)) || assumed.contains(&login(s)));
+                if let Some(&s) = from {
+                    if !held.proven.contains(&login(i)) && assumed.insert(login(i)) {
+                        why.insert(format!(
+                            "{} was restored from {} and may keep its logins",
+                            db.r.address, dbs[s].r.address
+                        ));
+                    }
+                }
+            }
+        }
+        assumed.retain(|l| !held.proven.contains(l));
+        if !assumed.is_empty() {
+            held.assumed = assumed;
+            held.why = why;
+        }
+        out.secrets.insert(s.address.clone(), held);
+    }
+    out
+}
+
+/// What one secret shows on its own.
+#[derive(Default)]
+struct Finding {
+    /// The databases it holds a login of, and those of which it holds the master's.
+    holds: BTreeSet<usize>,
+    places: BTreeSet<usize>,
+    /// The credentials of IAM users it holds.
+    keys: BTreeSet<usize>,
+    /// The state does not show what it holds.
+    unknown: bool,
+    /// It holds a login of some database, whichever.
+    all: bool,
+    /// It holds an access key of no resource of the state, so of some user.
+    somebody: bool,
+    /// What its value holds is a login found by another way than its password.
+    explained: bool,
+    /// RDS writes it.
+    managed: bool,
+    may_be_password: bool,
+    may_be_key: bool,
+    why: BTreeSet<String>,
+}
+
+impl Finding {
+    fn unknown(&mut self, why: &str) {
+        self.unknown = true;
+        self.why.insert(why.to_string());
+    }
+}
+
+fn look(ids: &Ids<'_>, s: &Resource, dbs: &[Database<'_>], keys: &[UserKey<'_>]) -> Finding {
+    let mut f = Finding::default();
+    // RDS writes the secret of a master password, and nobody else does.
+    for (i, db) in dbs.iter().enumerate() {
+        let blocks = db.r.attrs.blocks("master_user_secret");
+        let arns: Vec<&str> = blocks.iter().filter_map(|b| b.text("secret_arn")).collect();
+        let made = s.attrs.text(MADE_FOR) == Some(db.r.address.as_str());
+        if made || (s.arn().is_some() && arns.iter().any(|a| s.arn() == Some(a))) {
+            f.managed = true;
+            f.holds.insert(i);
+            f.places.insert(i);
+        }
+    }
+    if f.managed {
+        return f;
+    }
+    let mut versions = 0;
+    for v in ids.of_type("aws_secretsmanager_secret_version") {
+        let named = references(v);
+        // One that names no secret may be a version of any.
+        if !named.is_empty() && !named.iter().any(|n| is_named(s, n)) {
+            continue;
+        }
+        versions += 1;
+        let text = v.attrs.text("secret_string");
+        match text.map(leaves) {
+            Some(Some(found)) => compare(&mut f, &found, dbs, keys),
+            Some(None) => {
+                let whole = Leaf {
+                    object: 0,
+                    key: None,
+                    text: text.unwrap_or_default().to_string(),
+                };
+                compare(&mut f, &[whole], dbs, keys);
+                f.unknown("its value looks like JSON and is not");
+            }
+            None if v.attrs.text("secret_binary").is_some() => f.unknown("its value is binary"),
+            None => f.unknown("the state does not give its value"),
+        }
+    }
+    if versions == 0 {
+        f.unknown("the state has no version of it");
+    }
+    let rotated = ids
+        .of_type("aws_secretsmanager_secret_rotation")
+        .iter()
+        .any(|r| r.attrs.text("secret_id").is_none_or(|n| is_named(s, n)));
+    if rotated || s.attrs.flag("rotation_enabled") == Some(true) {
+        f.unknown("it is rotated, so its value is newer than the state's");
+    }
+    f
+}
+
+/// Compares one value with every credential and every address of the state.
+fn compare(f: &mut Finding, leaves: &[Leaf], dbs: &[Database<'_>], keys: &[UserKey<'_>]) {
+    // What each leaf is found to be, and the objects a database is named in.
+    let mut known = vec![false; leaves.len()];
+    let mut objects: BTreeSet<usize> = BTreeSet::new();
+    for (l, leaf) in leaves.iter().enumerate() {
+        for (i, db) in dbs.iter().enumerate() {
+            if db.password.is_some_and(|p| leaf.holds(p)) {
+                f.holds.insert(i);
+                f.places.insert(i);
+                known[l] = true;
+            }
+            let key = leaf.key();
+            let named = ["dbinstanceidentifier", "dbclusteridentifier"].contains(&key.as_str())
+                && db.identifiers.contains(&leaf.text.to_ascii_lowercase());
+            let at = leaf.forms().iter().any(|t| {
+                let t = t.to_ascii_lowercase();
+                db.hosts.iter().any(|h| has_host(&t, h))
+                    || db.bare.iter().any(|b| has_rds_host(&t, b))
+            });
+            if named || at {
+                f.holds.insert(i);
+                objects.insert(leaf.object);
+            }
+        }
+        for (k, key) in keys.iter().enumerate() {
+            let id = key.id.is_some_and(|id| leaf.text.contains(id));
+            if id {
+                objects.insert(leaf.object);
+            }
+            if id || key.secret.is_some_and(|s| leaf.holds(s)) {
+                f.keys.insert(k);
+                known[l] = true;
+            }
+        }
+    }
+    for (l, leaf) in leaves.iter().enumerate() {
+        if known[l] || objects.contains(&leaf.object) {
+            continue;
+        }
+        if has_key_id(&leaf.text) {
+            f.somebody = true;
+            f.why.insert(
+                "it holds an access key that is no aws_iam_access_key of the state".to_string(),
+            );
+        }
+        if leaf.is_password_like() {
+            f.unknown("a password in it is none the state gives, and nothing says what it is for");
+        }
+        f.may_be_password |= leaf.may_be_password();
+        f.may_be_key |= leaf.text.chars().count() >= ACCESS_KEY_SECRET;
+    }
+}
+
+/// The text holds the id of a user's access key.
+fn has_key_id(text: &str) -> bool {
+    text.match_indices(ACCESS_KEY_ID).any(|(at, _)| {
+        let rest = &text[at + ACCESS_KEY_ID.len()..];
+        let long = rest
+            .bytes()
+            .take_while(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+        long.count() >= 12
+    })
+}

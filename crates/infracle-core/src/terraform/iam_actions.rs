@@ -67,6 +67,9 @@ pub(super) enum Target {
     KeyGrantee,
     /// The set of what S3 Access Grants give, which their grantee assumes (Decision 3).
     AccessGrants,
+    /// The set of who logs in to a restored copy of the database, which the restore creates
+    /// (docs/data-policies.md, Decision 10).
+    DatabaseCopy,
 }
 
 impl Target {
@@ -306,37 +309,37 @@ pub(super) const ROWS: &[Row] = &[
     row("rds:StartExportTask", Read, Database, Page),
     row("rds:DeleteDBInstance", Delete, Database, Page),
     row("rds:DeleteDBCluster", Delete, Database, Page),
-    // A restored copy holds the data, and its master password may be handed to Secrets Manager in
-    // the same call, a secret being read as held (P50, X2); sharing or copying a snapshot hands
-    // it on (Decision 11, option (c)).
+    // A restored copy holds the data and keeps the logins, so a restore creates the set of who logs in
+    // to it, and gives nothing on its own (docs/data-policies.md, Decision 10).
     Row {
         action: "rds:RestoreDBInstanceFromDBSnapshot",
-        deed: Read,
-        target: Database,
+        deed: Assume,
+        target: DatabaseCopy,
         source: Inference,
         reading: Reading::Copies(&["snapshot", "cluster-snapshot"]),
     },
     Row {
         action: "rds:RestoreDBInstanceToPointInTime",
-        deed: Read,
-        target: Database,
+        deed: Assume,
+        target: DatabaseCopy,
         source: Inference,
         reading: Reading::Copies(&["auto-backup", "db"]),
     },
     Row {
         action: "rds:RestoreDBClusterFromSnapshot",
-        deed: Read,
-        target: Database,
+        deed: Assume,
+        target: DatabaseCopy,
         source: Inference,
         reading: Reading::Copies(&["cluster-snapshot", "snapshot"]),
     },
     Row {
         action: "rds:RestoreDBClusterToPointInTime",
-        deed: Read,
-        target: Database,
+        deed: Assume,
+        target: DatabaseCopy,
         source: Inference,
         reading: Reading::Copies(&["cluster-auto-backup", "cluster"]),
     },
+    // Sharing or copying a snapshot hands the data on (docs/managed-templates.md, Decision 11).
     Row {
         action: "rds:ModifyDBSnapshotAttribute",
         deed: Read,
@@ -358,7 +361,8 @@ pub(super) const ROWS: &[Row] = &[
         source: Inference,
         reading: Reading::Copies(&["snapshot"]),
     },
-    // The Data API runs SQL on an Aurora cluster with credentials in Secrets Manager, read as held.
+    // The Data API runs SQL on an Aurora cluster with a login its caller reads from Secrets Manager:
+    // the row gives a set nothing unless it reads one (docs/data-policies.md, Decision 10).
     row("rds-data:ExecuteStatement", Read, Database, Inference),
     row("rds-data:ExecuteStatement", Write, Database, Inference),
     row("elasticache:Connect", Read, Cache, Inference),
@@ -657,6 +661,14 @@ mod tests {
             TablePolicy => &["table"],
             SecretPolicy => &["Secret"],
             KeyPolicy | KeyGrantee => &["key"],
+            DatabaseCopy => &[
+                "db",
+                "cluster",
+                "snapshot",
+                "cluster-snapshot",
+                "auto-backup",
+                "cluster-auto-backup",
+            ],
             QueuePolicy => &["queue"],
             TopicPolicy => &["topic"],
             AccessGrants => &["accessgrantsinstance"],

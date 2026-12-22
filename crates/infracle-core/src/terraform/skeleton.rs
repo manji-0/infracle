@@ -555,6 +555,8 @@ pub enum Field {
     Admits(Vec<Statement>),
     /// The keys its data is under, and whether the reader itself needs the key (Decision 7).
     EncryptedWith(Vec<(Identity, bool)>),
+    /// The sets whoever reads it holds, and whether the state proves each (Decision 9).
+    Unlocks(Vec<(Identity, bool)>),
     /// The `Policy` declarations attached to a set (docs/grant-scope.md, Decision 2).
     Policies(Vec<Identity>),
     /// Where a set, a component or a `Policy` lives: an `Account` declaration.
@@ -742,6 +744,12 @@ pub enum Identity {
 impl Identity {
     /// The resource a declaration with this identity writes as `terraform`.
     pub fn terraform(&self) -> Option<&Address> {
+        self.source().filter(|a| !a.is_made())
+    }
+
+    /// The resource it is read from: the one it writes as `terraform`, or one
+    /// [made](Address::made) for the import.
+    pub(super) fn source(&self) -> Option<&Address> {
         match self {
             Identity::Resource(a) | Identity::Copy { of: a, .. } => Some(a),
             Identity::DefaultTable { gateway, .. } => Some(gateway),
@@ -767,7 +775,7 @@ impl Decl {
     /// The resource the declaration writes as `terraform`.
     pub fn address(&self) -> Option<&Address> {
         match &self.identity {
-            Identity::Resource(a) => Some(a),
+            Identity::Resource(a) if !a.is_made() => Some(a),
             _ => None,
         }
     }

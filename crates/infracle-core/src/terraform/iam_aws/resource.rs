@@ -397,12 +397,10 @@ impl Declared<'_> {
                 }
             });
         }
-        let arn = if row.target == Target::AccountBlock {
-            "*"
-        } else {
-            self.arn
-        };
-        Some(by.covers(row.action, arn))
+        Some(match row.target {
+            Target::AccountBlock => by.covers(row.action, "*"),
+            _ => self.met(by, row.action, row.deed, some),
+        })
     }
 }
 
@@ -1116,7 +1114,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     pub(super) fn counts(&self, row: &Row) -> bool {
         use Target::*;
         match row.target {
-            KeyGrantee | AccessGrants => false,
+            KeyGrantee | AccessGrants | DatabaseCopy => false,
             t if t.has_policy() && row.deed == Deed::Grant => self
                 .declared
                 .iter()
@@ -1440,6 +1438,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .iter()
             .find(|d| &d.identity == identity)
             .and_then(|d| d.account)
+            .or_else(|| self.copied_account(identity))
     }
 
     /// The account the derived sets live in, which is no account of AWS.

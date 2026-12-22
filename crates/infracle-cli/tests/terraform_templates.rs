@@ -209,29 +209,34 @@ fn an_association_writes_an_instance_and_an_automation_gives_nothing() {
 }
 
 #[test]
-fn a_restore_reads_the_database_and_a_deny_of_some_snapshots_denies_nothing() {
+fn a_restore_makes_a_copy_and_a_deny_of_some_snapshots_denies_nothing() {
+    // docs/data-policies.md, Decision 10 (P50d), changes Decision 11's option (c): a restore makes
+    // the copy's set, and reads nothing on its own.
+    let copy = |out: &str| {
+        out.lines()
+            .find(|l| l.starts_with("const DbInstanceOrdersCopy: "))
+            .is_some_and(|l| {
+                l.contains("allow: [read(DbInstanceOrders)]") && l.contains("IamRoleBatch")
+            })
+    };
     let restore = json!({"Effect": "Allow", "Action": "rds:RestoreDBInstanceFromDBSnapshot",
                          "Resource": "*"});
     let out = batch_policy(json!([restore]));
-    assert!(
-        allow_of(&out, "IamRoleBatch").contains("read(DbInstanceOrders)"),
-        "{out}"
-    );
+    assert_eq!(allow_of(&out, "IamRoleBatch"), "", "{out}");
+    assert!(copy(&out), "{out}");
     // An Allow on one snapshot name covers some snapshot of the database.
     let out = batch_policy(json!([{"Effect": "Allow",
         "Action": "rds:RestoreDBInstanceFromDBSnapshot",
         "Resource": "arn:aws:rds:ap-northeast-1:111111111111:snapshot:nightly"}]));
-    assert!(
-        allow_of(&out, "IamRoleBatch").contains("read(DbInstanceOrders)"),
-        "{out}"
-    );
-    // A Deny of one snapshot name does not cover every snapshot: no deny of read.
+    assert!(copy(&out), "{out}");
+    // A Deny of one snapshot name does not cover every snapshot: no deny of the copy.
     let out = batch_policy(json!([
         restore,
         {"Effect": "Deny", "Action": "rds:*",
          "Resource": "arn:aws:rds:ap-northeast-1:111111111111:snapshot:nightly"}
     ]));
-    assert!(!out.contains("deny: [read(DbInstanceOrders)"), "{out}");
+    let denies = |l: &str| l.contains("IamRolePolicyBatch: ") && l.contains("deny: [");
+    assert!(copy(&out) && !out.lines().any(denies), "{out}");
 }
 
 #[test]
@@ -244,7 +249,7 @@ fn the_data_api_acts_on_clusters_only() {
         !allow_of(&out, "IamRoleBatch").contains("DbInstanceOrders"),
         "{out}"
     );
-    // On an Aurora cluster it reads and writes, the credentials in Secrets Manager read as held.
+    // On an Aurora cluster it reads and writes.
     let mut state = state_at("prototype/terraform/patterns/aws-ecs-aurora-redis/state.json");
     add(
         &mut state,
@@ -259,10 +264,17 @@ fn the_data_api_acts_on_clusters_only() {
             {"Effect": "Allow", "Action": "rds-data:ExecuteStatement", "Resource": "*"}
         ]))}),
     );
+    // P50d, Decision 10: only with a secret the caller may read.
+    let out = import_of(&state);
+    assert_eq!(allow_of(&out, "IamRoleApp"), "", "{out}");
+    values(&mut state, "aws_iam_role_policy.app")["policy"] = json!(doc(json!([
+        {"Effect": "Allow", "Action": ["rds-data:ExecuteStatement",
+                                       "secretsmanager:GetSecretValue"], "Resource": "*"}
+    ])));
     let out = import_of(&state);
     assert_eq!(
         allow_of(&out, "IamRoleApp"),
-        "read(RdsClusterMain), write(RdsClusterMain)",
+        "read(RdsClusterMain, RdsClusterMainMasterSecret), write(RdsClusterMain)",
         "{out}"
     );
 }

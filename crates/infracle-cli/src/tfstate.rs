@@ -32,12 +32,14 @@ pub fn read(text: &str) -> Result<State, String> {
 /// often reads rather than manages, and the SCPs attached at a target, which prove a level's
 /// ceiling whole (docs/guardrail-import.md, What the import writes, Decision 2); the document of
 /// a managed policy and the permissions of a role, which win over the import's generated tables
-/// (docs/managed-templates.md, Decisions 4 and 8).
+/// (docs/managed-templates.md, Decisions 4 and 8); and a version of a secret made elsewhere, which
+/// may hold the login of a database of the state (docs/data-policies.md, Decision 9).
 const READ_DATA: &[&str] = &[
     "aws_organizations_organization",
     "aws_organizations_organizational_unit",
     "aws_organizations_policies_for_target",
     "aws_iam_policy",
+    "aws_secretsmanager_secret_version",
     "google_iam_role",
 ];
 
@@ -77,13 +79,26 @@ fn parse(resource: &Value) -> Result<Resource, String> {
             .get(key)
             .and_then(Value::as_str)
             .map(String::from)
-            .ok_or_else(|| format!("a resource of the state has no `{key}`: {resource}"))
+            .ok_or_else(|| {
+                // Never the resource itself: its values may hold a secret.
+                let named = ["address", "type", "name"]
+                    .iter()
+                    .filter_map(|k| Some(format!("{k} `{}`", resource.get(k)?.as_str()?)))
+                    .collect::<Vec<_>>();
+                let which = match named.is_empty() {
+                    true => "it names nothing else".to_string(),
+                    false => named.join(", "),
+                };
+                format!("a resource of the state has no `{key}` ({which})")
+            })
     };
     let index = match resource.get("index") {
         None | Some(Value::Null) => None,
         Some(Value::String(key)) => Some(Index::Key(key.clone())),
         Some(Value::Number(n)) => n.as_u64().map(Index::Count),
-        Some(other) => return Err(format!("unexpected `index` {other} in a resource")),
+        Some(_) => {
+            return Err("an `index` of a resource is neither a text nor a whole number".into())
+        }
     };
     Ok(Resource {
         address: Address::new(text("address")?),

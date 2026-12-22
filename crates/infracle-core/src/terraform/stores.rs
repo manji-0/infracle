@@ -6,8 +6,9 @@
 
 use super::build::{BuildError, Ids, Pass};
 use super::messaging::Notes;
+use super::secrets::MADE_FOR;
 use super::skeleton::{Field, Ty};
-use super::state::Resource;
+use super::state::{Attrs, Resource};
 
 /// An S3 bucket, a DynamoDB table, a Secrets Manager secret or a KMS key, in the region its
 /// `region` or its ARN names.
@@ -18,6 +19,12 @@ pub(super) fn aws(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         "aws_secretsmanager_secret" => "secret",
         _ => "key",
     };
+    if r.arn().is_some_and(|a| a.contains(['*', '?'])) {
+        p.note_late(format!(
+            "{}: the state does not give its ARN; a policy is matched against every ARN it may have",
+            r.address
+        ));
+    }
     if r.arn().is_none() {
         p.note(format!(
             "{}: the state has no `arn`, so no policy is read as reaching it",
@@ -28,7 +35,10 @@ pub(super) fn aws(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         .attrs
         .text("region")
         .or_else(|| r.attrs.text("bucket_region"))
-        .or_else(|| r.arn()?.split(':').nth(3).filter(|x| !x.is_empty()))
+        .or_else(|| {
+            let region = r.arn()?.split(':').nth(3);
+            region.filter(|x| !x.is_empty() && !x.contains('*'))
+        })
         .map(str::to_string);
     declare(r, p, word, region, "the state does not name its region");
     Ok(())
@@ -183,13 +193,16 @@ fn managed_by<'a>(secret: &Resource, ids: &Ids<'a>) -> Option<(&'a Resource, Opt
     ids.of_types(&["aws_db_instance", "aws_rds_cluster"])
         .into_iter()
         .find_map(|db| {
-            let block = db
-                .attrs
-                .blocks("master_user_secret")
-                .into_iter()
-                .find(|s| s.text("secret_arn").is_some() && s.text("secret_arn") == secret.arn())?;
+            let of =
+                |s: &&Attrs| s.text("secret_arn").is_some() && s.text("secret_arn") == secret.arn();
+            let block = db.attrs.blocks("master_user_secret").into_iter().find(of);
+            // One made for the database, whose ARN the state may not give.
+            let made = secret.attrs.text(MADE_FOR) == Some(db.address.as_str());
+            if block.is_none() && !made {
+                return None;
+            }
             let key = block
-                .text("kms_key_id")
+                .and_then(|b| b.text("kms_key_id"))
                 .or_else(|| db.attrs.text("master_user_secret_kms_key_id"));
             Some((db, key.filter(customer)))
         })
@@ -255,15 +268,21 @@ pub(super) fn keys_of<'a>(
         .join(", ");
     // RDS: "you can't change the KMS key that is used to encrypt the secret", and whoever reads it
     // needs `kms:Decrypt`. The two resources must name one key.
-    let one = !lacking && managed.is_some_and(|(_, key)| key.is_some()) && out.len() == 1;
+    // A replica in another Region is under a key of that Region, and a key whose ARN the state does not
+    // give is named by no statement the import reads.
+    let one = !lacking
+        && managed.is_some_and(|(_, key)| key.is_some())
+        && r.attrs.blocks("replica").is_empty()
+        && out.len() == 1
+        && out[0].0.arn().is_some();
     if one {
         out[0].1 = Use::Caller;
         return out;
     }
     let why = match r.tf_type.as_str() {
         "aws_secretsmanager_secret" if managed.is_some() => {
-            "its reader needs the key too, but the secret and its database do not name one key of the \
-             state"
+            "its reader needs the key too, but the secret, its database and its replicas do not name \
+             one key of the state whose ARN it gives"
         }
         "aws_secretsmanager_secret" => {
             "its reader needs the key too, but an older key may still open it, and the state does \
@@ -304,8 +323,7 @@ fn google_key(r: &Resource) -> Option<&str> {
 }
 
 /// What the import does not read of the stores yet, so that no output looks complete when it is
-/// not: the key of a store of Google Cloud (docs/data-policies.md, Decision 7) and what a secret
-/// unlocks (Decision 9).
+/// not: the key of a store of Google Cloud (docs/data-policies.md, Decision 7).
 pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
     for r in ids
         .resources()
@@ -322,21 +340,21 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
             );
         }
         match r.tf_type.as_str() {
-            "aws_secretsmanager_secret" => notes.add(
-                &r.address,
-                "what its value unlocks is not read yet: a set that reads it may log in elsewhere, \
-                 and no statement says so",
-            ),
+            // Where the sets are read, the secret is a component of its own.
             "aws_db_instance" | "aws_rds_cluster" => {
                 for s in r.attrs.blocks("master_user_secret") {
-                    notes.add(
-                        &r.address,
-                        format!(
-                            "its master password is in the secret {}, which is not declared; that \
-                             whoever reads the secret logs in here is not read yet",
-                            s.text("secret_arn").unwrap_or("that RDS manages")
-                        ),
-                    );
+                    let arn = s.text("secret_arn");
+                    let secrets = ids.of_type("aws_secretsmanager_secret");
+                    if arn.is_some() && !secrets.iter().any(|x| x.arn() == arn) {
+                        notes.add(
+                            &r.address,
+                            format!(
+                                "its master password is in the secret {}, and the state has no \
+                                 permission set, so who reads the secret is not said",
+                                arn.unwrap_or_default()
+                            ),
+                        );
+                    }
                 }
             }
             "aws_kms_key" => {
