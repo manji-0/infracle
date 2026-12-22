@@ -309,7 +309,21 @@ fn an_override_body_completes_like_a_body_of_its_type() {
     // A field the base writes may be written again; one this body writes is left out.
     // A field a component may carry besides its figures: whether a policy of its own may be
     // rewritten (docs/data-policies.md, Decision 5).
-    assert!(label_set(&at("override Web { §")).contains("shareable"));
+    let web = label_set(&at("override Web { §"));
+    // Whom that policy lets in, and the keys its data is under (Decisions 6 and 7).
+    for field in ["shareable", "admits", "encryptedWith"] {
+        assert!(web.contains(field), "{field}: {web:?}");
+    }
+    let components = label_set(&at("override Web { encryptedWith: [§"));
+    assert!(
+        components.contains("Db") && !components.contains("Tier"),
+        "{components:?}"
+    );
+    assert_eq!(
+        label_set(&at("override Web { encryptedWith: [caller(§")),
+        components
+    );
+    assert!(label_set(&at("override Web { encryptedWith: [soft(§")).is_empty());
     let fields = label_set(&at("override Tier { needs: 2, §"));
     assert!(fields.contains("label"), "{fields:?}");
     assert!(!fields.contains("needs"), "{fields:?}");
@@ -560,6 +574,63 @@ fn a_name_of_the_model_is_renamed_at_its_declaration_and_every_use() {
     // The same name is accepted as a no-op.
     let same = rename(&mut server, &path, line, col, "Vm");
     assert!(same.get("error").is_none());
+}
+
+/// The names in `admits` and `encryptedWith` are uses like any other: renamed with their
+/// declaration, and hovered over.
+#[test]
+fn the_names_of_a_component_s_own_policy_and_keys_are_renamed_and_hovered() {
+    let model = r#"const Prod: Account = { label: "prod" }
+const App: PermissionSet = { label: "app", account: Prod }
+const Key: Component = { label: "key", type: "key", scope: "global", account: Prod, admits: [read(App), delete(Prod, App)] }
+const Data: Component = { label: "data", type: "s3", scope: "global", account: Prod, encryptedWith: [caller(Key)] }
+"#;
+    let (_tmp, dir) = temp();
+    let path = dir.join("a.infra");
+    let (mut server, _) = Client::start(&[]);
+    server.open(&path, model);
+    server.settle();
+    for (from, needle, to) in [
+        ("App", "App: ", "Web"),
+        ("Prod", "Prod, App", "Live"),
+        ("Key", "Key)", "Root"),
+    ] {
+        let (line, col) = position(model, needle);
+        let result = rename(&mut server, &path, line, col, to);
+        let edits = result["result"]["changes"][uri(&path)]
+            .as_array()
+            .unwrap_or_else(|| panic!("{from}: {result}"))
+            .clone();
+        let want = rename_words(model, from, to);
+        assert_eq!(apply(model, &edits), want, "{from}");
+        let hover = server.at("textDocument/hover", &path, line, col);
+        let shown = hover["contents"]["value"].as_str().unwrap_or_default();
+        assert!(
+            shown.contains(&format!("const {from}: ")),
+            "{from}: {hover}"
+        );
+    }
+    let (line, col) = position(model, "Data: ");
+    let hover = server.at("textDocument/hover", &path, line, col);
+    let shown = hover["contents"]["value"].as_str().unwrap();
+    assert!(shown.contains("encryptedWith: [caller(Key)]"), "{shown}");
+}
+
+/// `text` with every whole word `from` replaced.
+fn rename_words(text: &str, from: &str, to: &str) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    for c in text.chars().chain(['\n']) {
+        if c.is_ascii_alphanumeric() {
+            word.push(c);
+            continue;
+        }
+        out.push_str(if word == from { to } else { &word });
+        word.clear();
+        out.push(c);
+    }
+    out.pop();
+    out
 }
 
 #[test]

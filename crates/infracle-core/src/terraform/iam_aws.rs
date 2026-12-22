@@ -15,6 +15,7 @@ use super::skeleton::{Condition, Deed, Grantee, Identity};
 use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+mod keys;
 mod org;
 pub(super) mod resource;
 
@@ -53,6 +54,8 @@ struct Declared<'a> {
     db_instance: bool,
     /// A bucket whose access control lists may be on (docs/data-policies.md, Decision 4c).
     lists: bool,
+    /// A multi-Region key: a replica of it has a key policy of its own.
+    multi_region: bool,
     /// The copies of its data a row of [`RowReading::Copies`] may name, by the service and the
     /// resource type of the service reference: a template of their ARNs, and whether the state
     /// gives the names (docs/managed-templates.md, Decision 11).
@@ -446,6 +449,12 @@ pub(super) struct Reading<'p, 'a> {
     kept_in_account: BTreeMap<&'a Address, Vec<Item>>,
     /// The guardrails of a bucket policy's Denies that also keep its public access block.
     block_kept: Vec<usize>,
+    /// Whom each key whose policy the import reads lets in (Decision 6).
+    admissions: BTreeMap<&'a Address, Vec<keys::Entry>>,
+    /// The stores whose reader needs a key itself, with their keys (Decision 7).
+    sealed: BTreeMap<&'a Address, Vec<&'a Address>>,
+    /// What the policies of the keys and of the sealed stores give everyone.
+    for_everyone: Vec<Item>,
 }
 
 /// One `Allow` of a channel's resource policy that lets a principal of another account take an
@@ -533,6 +542,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             derived: Vec::new(),
             kept_in_account: BTreeMap::new(),
             block_kept: Vec::new(),
+            admissions: BTreeMap::new(),
+            sealed: BTreeMap::new(),
+            for_everyone: Vec::new(),
             channel_accounts: ids
                 .of_types(&["aws_sqs_queue", "aws_sns_topic"])
                 .iter()
@@ -616,6 +628,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     dbuser: dbuser_template(r, arn),
                     db_instance: r.tf_type == "aws_db_instance",
                     lists: r.tf_type == "aws_s3_bucket",
+                    multi_region: r.attrs.flag("multi_region") == Some(true),
                     copies: copy_templates(self.ids, r, arn),
                 })
             })
@@ -707,6 +720,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         self.find_created(&principals, &policies);
+        self.find_encryption();
         self.read_policies(&policies);
         self.read_cross_admissions();
         for (i, r) in principals.iter().enumerate() {
@@ -836,6 +850,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         self.created = created;
         self.write_guards(&mut drafts);
+        self.write_admissions(&drafts);
         self.write_org_guards(&mut drafts);
         self.write_derived(&mut drafts);
         self.unread_parts(false);
@@ -1022,6 +1037,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             self.outside.placed.push((key, a));
         }
         super::stores::note_unread(self.ids, "aws_", self.notes);
+        // A state with no permission set has not read them yet.
+        if self.outside.encrypted.is_empty() {
+            self.find_encryption();
+        }
     }
 
     /// The accounts of a state with no role or user: each declared component by its ARN, as
@@ -2688,6 +2707,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         self.read_store_policies(drafts, &grantable);
+        self.give_other_accounts();
+        for i in 0..self.derived.len() {
+            if let Some(key) = self.derived[i].key() {
+                let callers = self.granted_callers(key, &grantable);
+                self.derived[i].trusted(callers);
+            }
+        }
     }
 
     /// Gives the set `d` of the principal `r` what the policy of the component `address`, which names

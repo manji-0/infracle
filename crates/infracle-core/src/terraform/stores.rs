@@ -68,32 +68,212 @@ pub(super) fn is_for_bucket(r: &Resource, bucket: &Resource) -> bool {
     named.is_some() && [bucket.attrs.text("bucket"), bucket.id()].contains(&named)
 }
 
-/// The customer key a store names as the one that encrypts it, as the state writes it. A key AWS
-/// manages (`alias/aws/s3`) is not one: nobody else can delete it or change who may use it.
-fn key_of<'a>(r: &'a Resource, ids: &Ids<'a>) -> Option<&'a str> {
-    let default_of = |r: &'a Resource| {
+/// Who uses the key of a store when its data is read (docs/data-policies.md, Decision 7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Use {
+    /// The service, or the caller where the state does not prove it.
+    Service,
+    /// The caller: a reader needs the key itself.
+    Caller,
+}
+
+/// A key AWS manages (`alias/aws/s3`): nobody else can delete it or change who may use it.
+fn customer(key: &&str) -> bool {
+    !key.is_empty() && !key.contains("alias/aws/")
+}
+
+/// The customer keys an AWS resource names as the ones that encrypt its data, as the state writes
+/// them, each once.
+fn named_keys<'a>(r: &'a Resource, ids: &Ids<'a>) -> Vec<&'a str> {
+    let default_of = |r: &'a Resource, block: &str| -> Vec<&'a str> {
         r.attrs
-            .blocks("rule")
+            .blocks(block)
             .into_iter()
             .flat_map(|b| b.blocks("apply_server_side_encryption_by_default"))
-            .find_map(|b| b.text("kms_master_key_id"))
+            .filter_map(|b| b.text("kms_master_key_id"))
+            .collect()
     };
-    let key = match r.tf_type.as_str() {
-        "aws_s3_bucket" => ids
-            .of_type("aws_s3_bucket_server_side_encryption_configuration")
-            .iter()
-            .filter(|c| is_for_bucket(c, r))
-            .find_map(|c| default_of(c)),
+    let mut keys: Vec<&str> = match r.tf_type.as_str() {
+        "aws_s3_bucket" => {
+            let mut keys: Vec<&str> = ids
+                .of_type("aws_s3_bucket_server_side_encryption_configuration")
+                .iter()
+                .filter(|c| is_for_bucket(c, r))
+                .flat_map(|c| default_of(c, "rule"))
+                .collect();
+            keys.extend(
+                r.attrs
+                    .blocks("server_side_encryption_configuration")
+                    .into_iter()
+                    .flat_map(|c| c.blocks("rule"))
+                    .flat_map(|b| b.blocks("apply_server_side_encryption_by_default"))
+                    .filter_map(|b| b.text("kms_master_key_id")),
+            );
+            // An object may name a key of its own.
+            for ty in ["aws_s3_object", "aws_s3_bucket_object"] {
+                let objects = ids.of_type(ty).iter().filter(|o| is_for_bucket(o, r));
+                keys.extend(objects.filter_map(|o| o.attrs.text("kms_key_id")));
+            }
+            keys
+        }
         "aws_dynamodb_table" => r
             .attrs
             .blocks("server_side_encryption")
             .into_iter()
-            .find_map(|b| b.text("kms_key_arn")),
-        // A database's data goes with its key too (Decision 7).
+            .filter_map(|b| b.text("kms_key_arn"))
+            .collect(),
         "aws_secretsmanager_secret"
         | "aws_db_instance"
         | "aws_rds_cluster"
-        | "aws_elasticache_replication_group" => r.attrs.text("kms_key_id"),
+        | "aws_elasticache_replication_group" => r.attrs.text("kms_key_id").into_iter().collect(),
+        // The data of an Aurora instance is its cluster's.
+        "aws_rds_cluster_instance" => {
+            let cluster = r.attrs.text("cluster_identifier");
+            let clusters = ids.of_type("aws_rds_cluster").iter().filter(|c| {
+                cluster.is_some() && [c.attrs.text("cluster_identifier"), c.id()].contains(&cluster)
+            });
+            clusters
+                .filter_map(|c| c.attrs.text("kms_key_id"))
+                .chain(r.attrs.text("kms_key_id"))
+                .collect()
+        }
+        "aws_sqs_queue" => r.attrs.text("kms_master_key_id").into_iter().collect(),
+        "aws_instance" => ["root_block_device", "ebs_block_device"]
+            .iter()
+            .flat_map(|b| r.attrs.blocks(b))
+            .filter_map(|b| b.text("kms_key_id"))
+            .collect(),
+        _ => Vec::new(),
+    };
+    keys.retain(|k| customer(k));
+    let mut seen = std::collections::BTreeSet::new();
+    keys.retain(|k| seen.insert(*k));
+    keys
+}
+
+/// The keys of the state that `key`, an ARN, a key id, or an alias by its name or ARN, may be. An
+/// alias name is one of its account and Region, so several of one name are each a key it may be.
+fn keys_named<'a>(key: &str, ids: &Ids<'a>) -> Vec<&'a Resource> {
+    let is = |k: &Resource, name: Option<&str>| {
+        name.is_some_and(|n| {
+            !n.is_empty() && [k.arn(), k.id(), k.attrs.text("key_id")].contains(&Some(n))
+        })
+    };
+    let mut targets = vec![Some(key)];
+    if key.starts_with("alias/") || key.contains(":alias/") {
+        for a in ids.of_type("aws_kms_alias") {
+            if [a.attrs.text("name"), a.arn(), a.id()].contains(&Some(key)) {
+                targets.extend([
+                    a.attrs.text("target_key_arn"),
+                    a.attrs.text("target_key_id"),
+                ]);
+            }
+        }
+    }
+    ids.of_type("aws_kms_key")
+        .iter()
+        .filter(|k| targets.iter().any(|t| is(k, *t)))
+        .copied()
+        .collect()
+}
+
+/// The key RDS encrypts the master password `secret` with, and the database it is of, when the secret
+/// is one RDS manages.
+fn managed_by<'a>(secret: &Resource, ids: &Ids<'a>) -> Option<(&'a Resource, Option<&'a str>)> {
+    ids.of_types(&["aws_db_instance", "aws_rds_cluster"])
+        .into_iter()
+        .find_map(|db| {
+            let block = db
+                .attrs
+                .blocks("master_user_secret")
+                .into_iter()
+                .find(|s| s.text("secret_arn").is_some() && s.text("secret_arn") == secret.arn())?;
+            let key = block
+                .text("kms_key_id")
+                .or_else(|| db.attrs.text("master_user_secret_kms_key_id"));
+            Some((db, key.filter(customer)))
+        })
+}
+
+/// The declared keys the data of an AWS component is under, each with who uses it when the data is
+/// read (Decision 7's table), and the notes that say what is not read of them.
+pub(super) fn keys_of<'a>(
+    r: &'a Resource,
+    ids: &Ids<'a>,
+    notes: &mut Notes,
+) -> Vec<(&'a Resource, Use)> {
+    let mut out: Vec<(&'a Resource, Use)> = Vec::new();
+    let mut named = named_keys(r, ids);
+    let managed = (r.tf_type == "aws_secretsmanager_secret")
+        .then(|| managed_by(r, ids))
+        .flatten();
+    if let Some((_, Some(key))) = managed {
+        if !named.contains(&key) {
+            named.push(key);
+        }
+    }
+    for key in named {
+        let found = keys_named(key, ids);
+        if found.is_empty() {
+            notes.add(
+                &r.address,
+                format!(
+                    "it is encrypted with the key {key}, which is no aws_kms_key of the state; that whoever \
+                     deletes the key deletes the data, and that a reader may need the key, is not \
+                     read"
+                ),
+            );
+        }
+        for k in found {
+            if !out.iter().any(|(x, _)| x.address == k.address) {
+                out.push((k, Use::Service));
+            }
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    let keys = out
+        .iter()
+        .map(|(k, _)| k.address.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    // RDS: "you can't change the KMS key that is used to encrypt the secret", and whoever reads it
+    // needs `kms:Decrypt`. The two resources must name one key.
+    let one = managed.is_some_and(|(_, key)| key.is_some()) && out.len() == 1;
+    if one {
+        out[0].1 = Use::Caller;
+        return out;
+    }
+    let why = match r.tf_type.as_str() {
+        "aws_secretsmanager_secret" => {
+            "its reader needs the key too, but an older key may still open it, and the state does \
+             not show one"
+        }
+        "aws_s3_bucket" => {
+            "its reader needs the key too, object by object, but objects from before the setting, or \
+             uploaded with another key, do not follow it"
+        }
+        "aws_dynamodb_table" => "the DynamoDB pages leave open whether its reader needs the key",
+        "aws_sqs_queue" => {
+            "its reader needs the key too, but messages from before the setting do not follow it"
+        }
+        // The service uses the key; its reader needs none.
+        _ => return out,
+    };
+    notes.add(
+        &r.address,
+        format!(
+            "it is encrypted with {keys}: {why}, so a set that reads it is read as needing no key; \
+             if it does, write `caller(...)` in an `override` of `encryptedWith`"
+        ),
+    );
+    out
+}
+
+/// The customer key a store of Google Cloud names as the one that encrypts it.
+fn google_key(r: &Resource) -> Option<&str> {
+    match r.tf_type.as_str() {
         "google_sql_database_instance" => r.attrs.text("encryption_key_name"),
         "google_storage_bucket" => r
             .attrs
@@ -101,20 +281,19 @@ fn key_of<'a>(r: &'a Resource, ids: &Ids<'a>) -> Option<&'a str> {
             .into_iter()
             .find_map(|b| b.text("default_kms_key_name")),
         _ => None,
-    };
-    key.filter(|k| !k.contains("alias/aws/"))
+    }
 }
 
 /// What the import does not read of the stores yet, so that no output looks complete when it is
-/// not: the key that encrypts one (docs/data-policies.md, Decision 7), what a secret unlocks
-/// (Decision 9) and whom a key's policy leaves out (Decision 6), which errs toward reachable.
+/// not: the key of a store of Google Cloud (docs/data-policies.md, Decision 7) and what a secret
+/// unlocks (Decision 9).
 pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
     for r in ids
         .resources()
         .iter()
         .filter(|r| r.tf_type.starts_with(prefix))
     {
-        if let Some(key) = key_of(r, ids) {
+        if let Some(key) = google_key(r) {
             notes.add(
                 &r.address,
                 format!(
@@ -149,13 +328,8 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
                 );
                 notes.add(
                     &r.address,
-                    "a set whose own policies allow the key is read as reaching it, whether or not \
-                     the key policy lets the account's policies count",
-                );
-                notes.add(
-                    &r.address,
                     "the grants AWS services create on it, and an account it is shared with by AWS \
-                     RAM, are not in a state",
+                     RAM, are not in a state; who reaches it only through them is not read",
                 );
             }
             "aws_s3_bucket" => notes.add(

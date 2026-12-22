@@ -225,10 +225,9 @@ impl Resolver {
                     "`{}` names what it is done to, as in `{0}(Name)` or `{0}(\"Prefix*\")`",
                     action.word()
                 ),
-                Place::Admits => format!(
-                    "`{}` names whom it admits, as in `{0}(App)`",
-                    action.word()
-                ),
+                Place::Admits => {
+                    format!("`{}` names whom it admits, as in `{0}(App)`", action.word())
+                }
             };
             self.err(Code::InvalidClause, call.span, message);
             return None;

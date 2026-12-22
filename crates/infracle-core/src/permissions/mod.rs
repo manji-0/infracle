@@ -878,11 +878,7 @@ impl<'m> Build<'m> {
             .iter()
             .map(|&x| self.g[k][s][x])
             .chain(r.opened.map(|i| self.o[k][i]))
-            .chain(
-                r.admission
-                    .and_then(|x| x.opened)
-                    .map(|i| self.o[k][i]),
-            )
+            .chain(r.admission.and_then(|x| x.opened).map(|i| self.o[k][i]))
             .chain(r.layers.iter().map(|&(l, _)| self.r[k][l]))
             .collect();
         if let Some((last, l)) = self.perms.get(&(s, a, obj)) {
@@ -1411,15 +1407,13 @@ impl<'m> Build<'m> {
         let Some(r) = self.requests.get(&(s, a, obj)) else {
             return false;
         };
-        let allowed = self.f.value(r.own)
-            || r.granted.iter().any(|&x| self.f.value(self.g[k][s][x]));
+        let allowed =
+            self.f.value(r.own) || r.granted.iter().any(|&x| self.f.value(self.g[k][s][x]));
         let opened = |o: Option<usize>| o.is_some_and(|i| self.f.value(self.o[k][i]));
         let allowed = match r.admission {
             None => allowed || opened(r.opened),
             Some(x) if x.same => {
-                self.f.value(x.named)
-                    || (allowed && self.f.value(x.account))
-                    || opened(r.opened)
+                self.f.value(x.named) || (allowed && self.f.value(x.account)) || opened(r.opened)
             }
             Some(x) => {
                 allowed && (self.f.value(x.named) || self.f.value(x.account) || opened(x.opened))
@@ -1441,11 +1435,9 @@ impl<'m> Build<'m> {
     fn let_in(&self, k: usize, s: usize, a: Action, obj: Object) -> Option<String> {
         let r = self.requests.get(&(s, a, obj))?;
         let x = r.admission.filter(|x| x.same && self.f.value(x.named))?;
-        let own = self.f.value(r.own)
-            || r.granted.iter().any(|&g| self.f.value(self.g[k][s][g]));
-        (!own || !self.f.value(x.account)).then(|| {
-            format!("{} admits {}", self.object_name(obj), self.holder_name(s))
-        })
+        let own = self.f.value(r.own) || r.granted.iter().any(|&g| self.f.value(self.g[k][s][g]));
+        (!own || !self.f.value(x.account))
+            .then(|| format!("{} admits {}", self.object_name(obj), self.holder_name(s)))
     }
 
     /// Whether `s` assumes `t` in round `k`, read from the model.

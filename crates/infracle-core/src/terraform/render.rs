@@ -260,6 +260,21 @@ fn field(field: &Field, names: &Names) -> Option<String> {
         Field::Trusts(sets) => format!("trusts: [{}]", identities_text(sets, names)),
         Field::RunsAs(sets) => format!("runsAs: [{}]", identities_text(sets, names)),
         Field::Shareable => "shareable: true".to_string(),
+        Field::Admits(entries) => format!("admits: [{}]", statements_text(entries, names)),
+        Field::EncryptedWith(keys) => format!(
+            "encryptedWith: [{}]",
+            keys.iter()
+                .map(|(key, caller)| {
+                    let name = names.of_identity(key.clone());
+                    if *caller {
+                        format!("caller({name})")
+                    } else {
+                        name.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         Field::Policies(docs) => format!("policies: [{}]", identities_text(docs, names)),
         Field::Account(a) => format!("account: {}", names.of_identity(a.clone())),
         Field::Within(a) => format!("partOf: {}", names.of_identity(a.clone())),

@@ -473,6 +473,9 @@ pub(super) const ROWS: &[Row] = &[
         Page,
     ),
     row("kms:PutKeyPolicy", Grant, Key, Page),
+    // On a multi-Region key only ([`replicates`]): the caller writes the key policy of the replica,
+    // which holds the same key material.
+    row("kms:ReplicateKey", Grant, Key, Page),
     row("kms:PutKeyPolicy", Revoke, KeyPolicy, Page),
     row("kms:CreateGrant", Assume, KeyGrantee, Page),
     row("dynamodb:GetItem", Read, Table, Page),
@@ -592,6 +595,12 @@ pub(super) fn needs_lists(action: &str) -> bool {
         action,
         "s3:PutBucketAcl" | "s3:PutObjectAcl" | "s3:PutObjectVersionAcl"
     )
+}
+
+/// The action that makes a replica of a key under a new key policy: it gives nothing on a key of one
+/// Region (docs/data-policies.md, Implemented (P50c)).
+pub(super) fn replicates(action: &str) -> bool {
+    action == "kms:ReplicateKey"
 }
 
 /// The service prefixes the rows name, for the note on an unknown action.

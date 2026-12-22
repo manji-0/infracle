@@ -674,11 +674,13 @@ impl Resolver {
                         self.err(Code::InvalidClause, item.name.span, message);
                         continue;
                     }
-                    self.model.components[c.index()].encrypted_with.push(KeyUse {
-                        key,
-                        caller: item.word.is_some(),
-                        span: item.span,
-                    });
+                    self.model.components[c.index()]
+                        .encrypted_with
+                        .push(KeyUse {
+                            key,
+                            caller: item.word.is_some(),
+                            span: item.span,
+                        });
                 }
             }
             (Node::PermissionSet(p), "trusts") => {

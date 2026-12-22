@@ -23,6 +23,7 @@ const PARTS: &[(&str, Target)] = &[
     ("aws_secretsmanager_secret_policy", Target::Secret),
     ("aws_kms_key_policy", Target::Key),
     ("aws_kms_grant", Target::Key),
+    ("aws_kms_replica_key", Target::Key),
     ("aws_lambda_permission", Target::Function),
 ];
 
@@ -67,6 +68,7 @@ fn is_part_of(r: &Resource, of: &Resource) -> bool {
         "aws_kms_key_policy" | "aws_kms_grant" => {
             named("key_id", &[of.arn(), of.id(), of.attrs.text("key_id")])
         }
+        "aws_kms_replica_key" => named("primary_key_arn", &[of.arn()]),
         "aws_lambda_permission" => {
             // A name, an ARN, or the account and the name; a version or an alias may follow.
             let on = r.attrs.text("function_name").unwrap_or_default();
@@ -132,20 +134,29 @@ fn permission(p: &Resource, function: &str) -> Option<Statement> {
     })
 }
 
-/// An `aws_kms_grant` as an `Allow` of its operations to its grantee.
+/// The operations of a grant that a row of the action table reads, for one whose operations the
+/// state does not give.
+const GRANTED: [&str; 3] = ["Decrypt", "ReEncryptFrom", "CreateGrant"];
+
+/// An `aws_kms_grant` as an `Allow` of its operations to its grantee. What the state does not say
+/// is read wide: any operation, and as grantee the account of the key, whose sets' own policies
+/// then count ([`Reading::note_grant`]).
 fn grant(g: &Resource, key: &str) -> Option<Statement> {
+    let mut operations = g.attrs.texts("operations");
+    if operations.is_empty() {
+        operations = GRANTED.to_vec();
+    }
+    let grantee = g
+        .attrs
+        .text("grantee_principal")
+        .filter(|p| !p.is_empty())
+        .or_else(|| key.split(':').nth(4))?;
     Some(Statement {
         effect: Effect::Allow,
-        action: Match::Is(
-            g.attrs
-                .texts("operations")
-                .iter()
-                .map(|o| format!("kms:{o}"))
-                .collect(),
-        ),
+        action: Match::Is(operations.iter().map(|o| format!("kms:{o}")).collect()),
         resource: Some(Match::Is(vec![key.to_string()])),
         principal: Principal::Object {
-            aws: Some(vec![g.attrs.text("grantee_principal")?.to_string()]),
+            aws: Some(vec![grantee.to_string()]),
             service: Vec::new(),
             federated: Vec::new(),
             canonical: Vec::new(),
@@ -191,6 +202,17 @@ pub(super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
     }
     out.known = true;
     for p in from {
+        if r.tf_type == "aws_kms_key" {
+            // "A key policy document must have at least one statement", so an empty one is no
+            // answer.
+            match p.attrs.text("policy").and_then(super::keys::key_statements) {
+                Some(list) => out
+                    .statements
+                    .extend(list.into_iter().map(|st| (p.address.to_string(), st))),
+                None => out.known = false,
+            }
+            continue;
+        }
         match p.attrs.text("policy") {
             Some(text) => match iam::statements(text) {
                 Ok(list) => out
@@ -204,6 +226,20 @@ pub(super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
         }
     }
     if r.tf_type == "aws_kms_key" {
+        // A replica is the same key material behind a policy of its own; whom it lets in reads what
+        // the primary encrypts.
+        for replica in parts("aws_kms_replica_key") {
+            let list = replica
+                .attrs
+                .text("policy")
+                .and_then(super::keys::key_statements);
+            for mut st in list.into_iter().flatten() {
+                if st.effect == Effect::Allow {
+                    st.resource = None;
+                    out.statements.push((replica.address.to_string(), st));
+                }
+            }
+        }
         for g in parts("aws_kms_grant") {
             let st = grant(g, arn);
             out.statements
@@ -226,7 +262,7 @@ pub(super) fn delegates(ids: &Ids<'_>, bucket: &Resource) -> bool {
 
 /// Whom a principal of a resource policy names.
 #[derive(Clone, Debug)]
-enum Named<'a> {
+pub(super) enum Named<'a> {
     Anyone,
     /// A whole account of the state.
     Account(String),
@@ -292,6 +328,20 @@ pub(super) struct Derived<'a> {
     callers: BTreeSet<Identity>,
 }
 
+impl<'a> Derived<'a> {
+    pub(super) fn key(&self) -> Option<&'a Address> {
+        self.key
+    }
+
+    pub(super) fn identity(&self) -> &Identity {
+        &self.identity
+    }
+
+    pub(super) fn trusted(&mut self, callers: Vec<Identity>) {
+        self.callers.extend(callers);
+    }
+}
+
 /// What the state says of who may open a bucket without naming anyone.
 #[derive(Default)]
 struct Public {
@@ -306,7 +356,7 @@ struct Public {
 }
 
 /// The principals a statement names in `AWS`, `"*"` for a `NotPrincipal`.
-fn principals_of(st: &Statement) -> Vec<String> {
+pub(super) fn principals_of(st: &Statement) -> Vec<String> {
     match &st.principal {
         Principal::Any => vec!["*".to_string()],
         Principal::None if st.not_principal => vec!["*".to_string()],
@@ -320,6 +370,7 @@ impl Declared<'_> {
     pub(super) fn acts(&self, action: &str) -> bool {
         !(self.db_instance && iam_actions::cluster_only(action))
             && (self.lists || !iam_actions::needs_lists(action))
+            && (self.multi_region || !iam_actions::replicates(action))
     }
 
     /// Whether `by` covers the row on this declaration: for an allow (`some`) on a part of it, for
@@ -374,7 +425,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             if !policy.known && target != Target::Function {
                 self.unknown_policy.insert(address);
-                if target.is_store() {
+                // A key says so with whom it lets in ([`Reading::find_admissions`]).
+                if target.is_store() && target != Target::Key {
                     self.notes.add(
                         address,
                         "its resource policy is not in the state; who else it lets in is not read",
@@ -402,6 +454,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             d.lists = on;
         }
         self.find_derived(sets);
+        self.note_grants();
+        self.find_admissions();
         for &(address, target) in &found {
             self.find_denies(address, target);
             if target == Target::Bucket {
@@ -410,7 +464,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    fn resource(&self, address: &Address) -> &'a Resource {
+    pub(super) fn resource(&self, address: &Address) -> &'a Resource {
         self.ids
             .resources()
             .iter()
@@ -418,7 +472,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .expect("a declaration of the state")
     }
 
-    fn declared_at(&self, address: &Address) -> &Declared<'a> {
+    pub(super) fn declared_at(&self, address: &Address) -> &Declared<'a> {
         self.declared
             .iter()
             .find(|d| d.address == address)
@@ -443,7 +497,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .any(|d| Self::arn_account(d.arn) == Some(account))
     }
 
-    fn named(&self, principal: &str) -> Named<'a> {
+    pub(super) fn named(&self, principal: &str) -> Named<'a> {
         if principal == "*" {
             return Named::Anyone;
         }
@@ -485,7 +539,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The items one `Allow` of the policy of `address` gives its principals.
-    fn given(&mut self, st: &Statement, owner: &str, address: &'a Address) -> Vec<Item> {
+    pub(super) fn given(&mut self, st: &Statement, owner: &str, address: &'a Address) -> Vec<Item> {
         let mut items = Vec::new();
         // One that lets only AWS services in gives no set anything: its condition is no news.
         let named = principals_of(st);
@@ -505,6 +559,37 @@ impl<'p, 'a> Reading<'p, 'a> {
             &mut Vec::new(),
         );
         items
+    }
+
+    /// What the grants of the state leave out.
+    fn note_grants(&mut self) {
+        for g in self.ids.of_type("aws_kms_grant") {
+            let text = |k: &str| g.attrs.text(k).is_some_and(|v| !v.is_empty());
+            let missing: Vec<&str> = [
+                (!text("grantee_principal"), "grantee"),
+                (g.attrs.texts("operations").is_empty(), "operations"),
+            ]
+            .iter()
+            .filter(|(no, _)| *no)
+            .map(|(_, what)| *what)
+            .collect();
+            if !missing.is_empty() {
+                self.notes.add(
+                    &g.address,
+                    format!(
+                        "the state does not give its {}; it is read as any",
+                        missing.join(" and its ")
+                    ),
+                );
+            }
+            if !g.attrs.blocks("constraints").is_empty() {
+                self.notes.add(
+                    &g.address,
+                    "its constraints on the encryption context are not read; the grant is read \
+                     without them",
+                );
+            }
+        }
     }
 
     // ---- access control lists (Decision 4c) ------------------------------------------------------
@@ -1260,11 +1345,29 @@ impl<'p, 'a> Reading<'p, 'a> {
             if caller.is_some() && d.grantee.is_some() && d.grantee.as_deref() != arn {
                 continue;
             }
-            out.push(Item {
-                deed: Deed::Assume,
-                target: Grantee::Decl(d.identity.clone()),
-                conditions: conditions.to_vec(),
-            });
+            // In the key's account the key policy must let the caller's own policies count, or name
+            // it (Decision 6).
+            let lets = match d.key {
+                Some(key) if only.is_none() && (mine.is_none() || d.account == mine) => {
+                    self.creates_grants(key, who)
+                }
+                _ => vec![Vec::new()],
+            };
+            if lets.is_empty() {
+                continue;
+            }
+            let target = Grantee::Decl(self.derived[i].identity.clone());
+            for more in lets {
+                let mut both = conditions.to_vec();
+                both.extend(more);
+                both.sort();
+                both.dedup();
+                out.push(Item {
+                    deed: Deed::Assume,
+                    target: target.clone(),
+                    conditions: both,
+                });
+            }
             if let Some(c) = caller {
                 self.derived[i]
                     .callers
@@ -1314,6 +1417,7 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     pub(super) fn write_derived(&mut self, drafts: &mut Vec<Draft>) {
         for d in std::mem::take(&mut self.derived) {
+            let beside = d.key.map(|k| self.grantee_reads(k)).unwrap_or_default();
             let mut draft = Draft::new(
                 d.identity.clone(),
                 d.base.clone(),
@@ -1321,6 +1425,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Some(d.callers.iter().cloned().collect()),
             );
             draft.allow = d.allow.clone();
+            draft.allow.extend(beside);
             draft.account = Some(self.derived_home());
             drafts.push(draft);
         }
@@ -1329,7 +1434,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     // ---- what the policies give (Decision 4) ---------------------------------------------------------
 
     /// Gives an identity outside the state what a policy gives it.
-    fn give_outside(&mut self, identity: &Identity, items: &[Item]) {
+    pub(super) fn give_outside(&mut self, identity: &Identity, items: &[Item]) {
         let d = self
             .outside
             .drafts
@@ -1388,6 +1493,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.give_anyone_items(&items);
             }
         }
+    }
+
+    fn is_grant(&self, owner: &str) -> bool {
+        self.ids
+            .of_type("aws_kms_grant")
+            .iter()
+            .any(|g| g.address.as_str() == owner)
     }
 
     fn give_anyone_items(&mut self, items: &[Item]) {
@@ -1454,12 +1566,24 @@ impl<'p, 'a> Reading<'p, 'a> {
                             .join(", ")
                     ),
                 ),
-                Named::Anyone => self.give_anyone_items(items),
+                Named::Anyone => {
+                    self.give_anyone_items(items);
+                    self.give_everyone(address, items);
+                }
                 // The sets of the account whose own policies allow it, which are read as they are;
                 // of another account of the state, through `cross`.
                 Named::Account(_) => {}
                 Named::Principal { of, .. } => {
                     if let Some(i) = self.principals.iter().position(|r| r.address == of.address) {
+                        // "The grantee principal can use the permissions in the grant just as they
+                        // would if the permissions came from a key policy, IAM policy": of another
+                        // account it needs no policy of its own.
+                        if self.is_grant(owner) {
+                            drafts[i].allow.extend(items.iter().cloned());
+                            let set = Identity::Resource(of.address.clone());
+                            self.record_callers(&set, items);
+                            continue;
+                        }
                         self.give_named(&mut drafts[i], of, address, items.to_vec(), grantable);
                     }
                 }

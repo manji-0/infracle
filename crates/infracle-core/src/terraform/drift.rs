@@ -139,6 +139,13 @@ struct View {
     /// (docs/data-policies.md, Decision 5). For the state, `None` when it does not write
     /// `shareable`.
     shared: Option<(bool, Option<String>)>,
+    /// For a KMS key, of a model with a `cannot`: whom its `admits` lets in, or that it is left
+    /// out (docs/data-policies.md, Decision 6). `None` when not compared: a component of another
+    /// kind has no such policy, so what a model writes there is its own.
+    admits: Option<Option<BTreeSet<Grant>>>,
+    /// For a component of AWS, of a model with a `cannot`: the keys of its `encryptedWith`, and
+    /// whether each is `caller(K)` (Decision 7). `None` when not compared.
+    keys: Option<BTreeMap<String, bool>>,
 }
 
 /// What is compared of a guardrail: its statements as a set's, the sets and accounts it binds,
@@ -522,6 +529,43 @@ impl View {
                 ));
             }
         }
+        if let Some(expected) = &state.admits {
+            let found = self.admits.clone().unwrap_or_default();
+            if &found != expected {
+                let text =
+                    |a: &Option<BTreeSet<Grant>>| a.as_ref().map_or("left out".to_string(), grants);
+                out.push(format!(
+                    "admits: model {}, state {}",
+                    text(&found),
+                    text(expected)
+                ));
+            }
+        }
+        if let Some(expected) = &state.keys {
+            let found = self.keys.clone().unwrap_or_default();
+            // `caller(K)` where the state does not prove it is the model's claim (Decision 7).
+            let same = found.len() == expected.len()
+                && expected
+                    .iter()
+                    .all(|(k, caller)| found.get(k).is_some_and(|c| *c || !caller));
+            if !same {
+                let text = |keys: &BTreeMap<String, bool>| {
+                    let keys: Vec<String> = keys
+                        .iter()
+                        .map(|(k, caller)| match caller {
+                            true => format!("caller({})", quoted(k)),
+                            false => quoted(k),
+                        })
+                        .collect();
+                    format!("[{}]", keys.join(", "))
+                };
+                out.push(format!(
+                    "encryptedWith: model {}, state {}",
+                    text(&found),
+                    text(expected)
+                ));
+            }
+        }
         if let Some(expected) = &state.runs_as {
             let found = self.runs_as.clone().unwrap_or_default();
             if &found != expected {
@@ -542,6 +586,8 @@ impl View {
             runs_as: None,
             guard: None,
             shared: None,
+            admits: None,
+            keys: None,
             ..self
         }
     }
@@ -1103,11 +1149,32 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         });
         (true, account)
     });
+    let kind = decl.terraform().map(Address::tf_type);
+    let admits = (kind == Some("aws_kms_key")).then(|| {
+        decl.fields.iter().find_map(|f| match f {
+            Field::Admits(entries) => Some(state_grants(skeleton, entries)),
+            _ => None,
+        })
+    });
+    let keys = (decl.ty.kind() == Kind::Component && kind.is_some_and(|k| k.starts_with("aws_")))
+        .then(|| {
+            decl.fields
+                .iter()
+                .filter_map(|f| match f {
+                    Field::EncryptedWith(keys) => Some(keys),
+                    _ => None,
+                })
+                .flatten()
+                .map(|(k, caller)| (state_key(skeleton, k), *caller))
+                .collect()
+        });
     View {
         permissions,
         runs_as,
         guard,
         shared,
+        admits,
+        keys,
         allows,
         channel,
         guarded,
@@ -1486,6 +1553,13 @@ impl ModelView<'_> {
         View {
             runs_as: Some(c.runs_as.iter().map(|s| self.set_key(*s)).collect()),
             shared: Some((c.shareable, c.account.map(|a| self.account_key(a)))),
+            admits: Some(c.admits.as_deref().map(|a| self.grants(a))),
+            keys: Some(
+                c.encrypted_with
+                    .iter()
+                    .map(|k| (self.component_key(k.key), k.caller))
+                    .collect(),
+            ),
             channel: Some(self.channel(id)),
             places: self.places(&c.placed, false),
             attaches: c
@@ -1626,7 +1700,7 @@ impl ModelView<'_> {
 pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: bool) -> bool {
     // Read only for a model with a `cannot` (docs/iam-import.md, drift).
     let permitted: &[&str] = match kind {
-        Kind::Component => &["runsAs", "shareable", "account"],
+        Kind::Component => &["runsAs", "shareable", "admits", "encryptedWith", "account"],
         Kind::PermissionSet => &["allow", "deny", "trusts", "account", "policies"],
         Kind::Policy => &["allow", "deny", "account"],
         Kind::Guardrail => &["deny", "allow", "bounds", "over", "managedFrom"],

@@ -550,6 +550,11 @@ pub enum Field {
     RunsAs(Vec<Identity>),
     /// `shareable: true`: a component with a resource policy (docs/data-policies.md, Decision 5).
     Shareable,
+    /// Whom a component's own policy lets in (docs/data-policies.md, Decision 6): the targets are
+    /// permission sets and accounts.
+    Admits(Vec<Statement>),
+    /// The keys its data is under, and whether the reader itself needs the key (Decision 7).
+    EncryptedWith(Vec<(Identity, bool)>),
     /// The `Policy` declarations attached to a set (docs/grant-scope.md, Decision 2).
     Policies(Vec<Identity>),
     /// Where a set, a component or a `Policy` lives: an `Account` declaration.

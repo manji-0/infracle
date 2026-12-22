@@ -37,6 +37,18 @@ impl Address {
     }
 }
 
+impl Address {
+    /// The type of the resource: `aws_vpc` of `module.net.aws_vpc.main["a.b"]`.
+    pub fn tf_type(&self) -> &str {
+        split_segments(&self.0)
+            .iter()
+            .rev()
+            .nth(1)
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
 /// The dot-separated parts of an address, keeping a quoted index such as `["a.b"]` whole.
 fn split_segments(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
@@ -361,6 +373,13 @@ mod tests {
             names("module.net[\"a.b\"].module.db[0].aws_db_instance.x[\"k\"]"),
             ["net[\"a.b\"]", "db[0]"]
         );
+        for a in [
+            "aws_vpc.a",
+            "module.net.aws_vpc.a",
+            "module.n[\"a.b\"].aws_vpc.a[\"c.d\"]",
+        ] {
+            assert_eq!(Address::new(a).tf_type(), "aws_vpc", "{a}");
+        }
     }
 
     #[test]

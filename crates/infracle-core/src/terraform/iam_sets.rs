@@ -193,6 +193,11 @@ pub(super) struct Outside {
     pub joins: Vec<(Identity, Identity)>,
     /// The components with a resource policy (docs/data-policies.md, Decision 5).
     pub shareable: Vec<Identity>,
+    /// Whom the own policy of a component lets in (Decision 6).
+    pub admits: Vec<(Identity, Vec<Item>)>,
+    /// The keys the data of a component is under, and whether its reader needs the key (Decision
+    /// 7).
+    pub encrypted: Vec<(Identity, Vec<(Identity, bool)>)>,
     /// The guardrails, in the order found.
     pub guards: Vec<GuardDraft>,
     /// Resources of a read type that the import still does not model (an Organizations policy
@@ -304,6 +309,8 @@ pub(super) fn run(p: &mut Pass<'_>) {
         placed,
         joins,
         shareable,
+        admits,
+        encrypted,
         guards,
         ..
     } = outside;
@@ -487,6 +494,30 @@ pub(super) fn run(p: &mut Pass<'_>) {
     }
     for component in shareable {
         p.add_field(&component, Field::Shareable);
+    }
+    for (component, entries) in admits {
+        // The entries that have no condition stand for the same ones that have.
+        let free: BTreeSet<Item> = entries
+            .iter()
+            .filter(|i| i.conditions.is_empty())
+            .cloned()
+            .collect();
+        let entries = entries
+            .into_iter()
+            .filter(|i| {
+                i.conditions.is_empty()
+                    || !free.contains(&Item {
+                        conditions: Vec::new(),
+                        ..i.clone()
+                    })
+            })
+            .collect();
+        let entries = statements(entries, false, &name_of, &|_| false);
+        p.add_field(&component, Field::Admits(entries));
+    }
+    for (component, mut keys) in encrypted {
+        keys.sort_by_key(|(k, _)| name_of(k));
+        p.add_field(&component, Field::EncryptedWith(keys));
     }
     p.set_notes(notes.sorted(ids));
 }

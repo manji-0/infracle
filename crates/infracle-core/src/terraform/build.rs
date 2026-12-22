@@ -494,12 +494,13 @@ impl<'a> Pass<'a> {
     }
 
     /// Adds `field` last to the declaration whose identity is `identity`, made before the sets:
-    /// `runsAs` on an external sender. `account` goes on every component of the resource: the
+    /// `runsAs` on an external sender. `account` and `encryptedWith` go on every component of the
+    /// resource: the
     /// component itself, or the zone copies of a store declared as a role, never the role. For
     /// [`Identity::Member`] it goes on each part of that name of the role.
     pub(super) fn add_field(&mut self, identity: &Identity, field: Field) {
         let decls = self.decls.iter_mut().chain(self.channels.iter_mut());
-        if matches!(field, Field::Account(_)) {
+        if matches!(field, Field::Account(_) | Field::EncryptedWith(_)) {
             let address = identity.terraform().cloned();
             for decl in decls {
                 let member = match (identity, &decl.identity) {
