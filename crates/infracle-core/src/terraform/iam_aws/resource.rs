@@ -5,7 +5,7 @@
 //! read as open, with a note that names it.
 
 use super::super::build::base_name;
-use super::super::iam::SOURCE_KEYS;
+use super::super::channels::for_services;
 use super::super::iam_actions::{Row, Target};
 use super::super::stores::is_for_bucket;
 use super::*;
@@ -303,19 +303,6 @@ struct Public {
     /// What the lists give anyone.
     lists: BTreeSet<Deed>,
     outside: BTreeSet<String>,
-}
-
-/// An `Allow` for anyone whose every condition ties the request to the resource an AWS service
-/// acts for: it lets that service in, and nobody else.
-fn for_services(st: &Statement) -> bool {
-    let conditions: Vec<&iam::Condition> = st.condition.iter().flatten().collect();
-    !conditions.is_empty()
-        && conditions.iter().all(|c| {
-            SOURCE_KEYS.contains(&c.key.as_str())
-                && !c.operator.contains("Not")
-                && !c.operator.ends_with("IfExists")
-                && !c.operator.starts_with("ForAllValues")
-        })
 }
 
 /// The principals a statement names in `AWS`, `"*"` for a `NotPrincipal`.

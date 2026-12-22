@@ -1659,8 +1659,20 @@ impl<'p, 'a> Reading<'p, 'a> {
             if only.is_some_and(|o| o != x.address) {
                 continue;
             }
+            // The set's own allow of a component of another account is one side of a cross-account
+            // request, and a pattern stops at the set's account: what both sides allow is written by
+            // name beside it.
+            let elsewhere = allow
+                && only.is_none()
+                && matches!(who, Who::Set(_))
+                && !matches!(x.target, Target::Role | Target::User)
+                && match (self.account_of(who), Self::arn_account(x.arn)) {
+                    (Some(mine), Some(theirs)) => mine != theirs,
+                    _ => false,
+                };
             for r in ROWS {
-                if patterns.contains(&r.deed) || !st.action.covers(r.action, false) {
+                if (patterns.contains(&r.deed) && !elsewhere) || !st.action.covers(r.action, false)
+                {
                     continue;
                 }
                 let hit = match (r.target, x.target) {
@@ -1791,18 +1803,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     );
                 }
                 let target = Grantee::Decl(Identity::Resource(x.address.clone()));
-                // A set's own allow of a component of another account is one side of a
-                // cross-account request; the component's resource policy is the other
-                // (docs/grant-scope.md, Scope). A role's trust is checked by the solver, and
-                // grant, revoke and pass never cross, above.
-                let elsewhere = allow
-                    && only.is_none()
-                    && matches!(who, Who::Set(_))
-                    && !matches!(x.target, Target::Role | Target::User)
-                    && match (self.account_of(who), Self::arn_account(x.arn)) {
-                        (Some(mine), Some(theirs)) => mine != theirs,
-                        _ => false,
-                    };
+                // The component's resource policy is the other side (docs/grant-scope.md, Scope). A
+                // role's trust is checked by the solver, and grant, revoke and pass never cross,
+                // above.
                 if elsewhere {
                     match x.target {
                         t if t.has_policy()
@@ -1861,6 +1864,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 ),
                             );
                         }
+                        // A statement on everything names no component of another account.
+                        _ if patterns.contains(&r.deed) => continue,
                         _ => {
                             self.notes.add(
                                 owner,

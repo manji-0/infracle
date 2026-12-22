@@ -390,6 +390,58 @@ fn a_kms_grant_gives_its_grantee_and_a_grant_maker_a_set_of_its_own() {
     has(&out, "KmsKeyKGrantee", "trusts: [IamRoleApp]");
 }
 
+/// The set of an administrator of another account holds a pattern, which stops at its own account
+/// (docs/grant-scope.md, Scope); what both sides allow is written by name beside it.
+#[test]
+fn a_pattern_does_not_hide_what_another_account_admits() {
+    let far = |statement: Value| {
+        import(vec![
+            res(
+                "aws_iam_role.far",
+                json!({"name": "far", "arn": "arn:aws:iam::222222222222:role/far",
+                       "assume_role_policy": doc(json!([]))}),
+            ),
+            res(
+                "aws_iam_role_policy.far",
+                json!({"name": "far", "role": "far", "policy": doc(json!([statement]))}),
+            ),
+            res(
+                "aws_secretsmanager_secret.db",
+                json!({"arn": SECRET, "name": "db", "policy": doc(json!([
+                    {"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::222222222222:root"},
+                     "Action": "secretsmanager:GetSecretValue", "Resource": "*"}]))}),
+            ),
+        ])
+    };
+    for actions in [json!("*"), json!("secretsmanager:GetSecretValue")] {
+        has(
+            &far(allow(actions, "*")),
+            "IamRoleFar",
+            "read(SecretsmanagerSecretDb)",
+        );
+    }
+    // One side is not enough.
+    let out = far(allow(json!("s3:*"), "*"));
+    assert!(!decl(&out, "IamRoleFar").contains("read("), "{out}");
+}
+
+/// `Null: true` asks that the key is missing: every caller but a service.
+#[test]
+fn a_condition_that_asks_for_no_source_lets_everyone_in() {
+    let with = |condition: Value| {
+        import(vec![res(
+            "aws_secretsmanager_secret.db",
+            json!({"arn": SECRET, "name": "db", "policy": doc(json!([
+                {"Effect": "Allow", "Principal": "*", "Action": "secretsmanager:GetSecretValue",
+                 "Resource": "*", "Condition": condition}]))}),
+        )])
+    };
+    let open = with(json!({"Null": {"aws:SourceArn": "true"}}));
+    has(&open, "IdentityAnyone", "read(SecretsmanagerSecretDb)");
+    let service = with(json!({"ArnLike": {"aws:SourceArn": "arn:aws:s3:::data"}}));
+    assert!(!service.contains("const IdentityAnyone"), "{service}");
+}
+
 // ---- Decision 4: what a resource policy gives -----------------------------------------------------
 
 #[test]

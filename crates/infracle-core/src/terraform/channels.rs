@@ -627,8 +627,22 @@ fn write_actions(kind: Kind) -> impl Iterator<Item = &'static str> {
 /// subscriptions; any other condition is not read. The permission sets read the anonymous
 /// caller's set from this same rule (docs/grant-scope.md, Outsiders).
 pub(super) fn open_to_anyone(st: &Statement) -> bool {
-    let keys: Vec<String> = st.condition_keys().into_iter().flatten().collect();
-    keys.is_empty() || keys.iter().any(|k| !SOURCE_KEYS.contains(&k.as_str()))
+    !for_services(st)
+}
+
+/// An `Allow` for anyone whose every condition ties the request to the resource an AWS service
+/// acts for: it lets that service in, and nobody else. A condition that also holds when the key is
+/// missing (a negated operator, `...IfExists`, `ForAllValues`, `Null`) ties it to nothing.
+pub(super) fn for_services(st: &Statement) -> bool {
+    let conditions: Vec<&iam::Condition> = st.condition.iter().flatten().collect();
+    !conditions.is_empty()
+        && conditions.iter().all(|c| {
+            SOURCE_KEYS.contains(&c.key.as_str())
+                && !c.operator.contains("Not")
+                && !c.operator.ends_with("IfExists")
+                && !c.operator.starts_with("ForAllValues")
+                && c.operator != "Null"
+        })
 }
 
 /// Whether a resource policy's statement lets its principals put a message in the channel: it
