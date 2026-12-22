@@ -83,7 +83,7 @@ Before a set block left out the terms that the principal outside gives too, `aud
 | `availability.py B --after` | ok |
 | `perf.py B` | 11 rows in 5 columns, 0 over the budget, by the table below |
 
-`keys.py` found seven wrong `met` while the import was written. Each now has a test in `crates/infracle-cli/tests/terraform_keys.rs`.
+`keys.py` found several wrong `met` while the import was written. The rules that fix them are tested in `crates/infracle-cli/tests/terraform_keys.rs`.
 
 Seconds, median of three runs, one benchmark at a time (load average 2 to 5 on 18 cores).
 
