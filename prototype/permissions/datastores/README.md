@@ -9,8 +9,8 @@ These checks were written before any implementation, from [data-policies.md](../
 | `checks.py` | 47 Terraform states built with the audit labs (`../audit/awslab.py`, `gcplab.py`) and the organization of `../guardrails/checks.py`: 57 flips and 7 controls | `python3 prototype/permissions/datastores/checks.py [--today \| --selfcheck] [B]` |
 | `expected/<case>.infra` | The declarations the import must write for the case, derived by hand | used by `--selfcheck` |
 | `expected/<case>.wrong.infra` | A rejected reading; its first line names the check it must change | used by `--selfcheck` |
-| `oracle.py` | The P47 oracle with `grant` on a component, `shareable`, `admits`, `encryptedWith` and `unlocks`, and 11 mutants | `python3 prototype/permissions/datastores/oracle.py B [count] [seed] [--today]` |
-| `core.infra`, `load.py` | 22 hand-derived verdicts; each mutant must change one of them | `python3 prototype/permissions/datastores/load.py --core` |
+| `oracle.py` | The P47 oracle with `grant` on a component, `shareable`, `admits`, `encryptedWith` and `unlocks`, and 11 mutants. `--p50b` generates only `grant` and `shareable`, the fields P50b implements | `python3 prototype/permissions/datastores/oracle.py B [count] [seed] [--today \| --p50b]` |
+| `core.infra`, `load.py` | 22 hand-derived verdicts; each mutant must change one of them. With a binary, it asks the binary for those the implemented fields decide | `python3 prototype/permissions/datastores/load.py --core [B]` |
 | `availability.py` | What a bucket and a key change in nine commands on every tracked model, and the migration of one intent. `--after` is for the implementation | `python3 prototype/permissions/datastores/availability.py B [--after]` |
 | `sources.py`, `data/` | The 52 AWS rows against the service reference and the 17 Google rows against P48's role data and the deny-policy list; with the downloaded pages, every quote | `python3 -I prototype/permissions/datastores/sources.py [--pages DIR]` |
 | `sweep.py` | Which tracked states the Decisions reach | `python3 prototype/permissions/datastores/sweep.py B` |
@@ -36,5 +36,36 @@ The states are written by hand. They show what the import must do with an attrib
 | `perf.py` | rows over the P49 budget 0, run alone; the figures are in [Decision 14](../../../docs/data-policies.md#decision-14-cost) |
 
 `oracle.py` without `--today` is the comparison for the implementation: every model must agree.
+
+## Results on P50a and P50b (2026-12-22)
+
+`LATER` in `checks.py` lists the flips that a later stage answers. They are printed with their stage and do not fail the run. One that starts to pass fails it, until its line is removed.
+
+| Command | Result |
+|---|---|
+| `checks.py` | 57 flips, 7 controls; left to a later stage 11 (P50c: `d-kms-01`, `d-kms-04`; P50d: `d-kms-06`, `d-sec-01`, `d-sec-02`, `d-sec-04`, `d-res-01`, `d-data-01`; P50e: `g-sm-01` twice, `g-kms-01`); failures 0 |
+| `checks.py --selfcheck` | 32 wrong-import checks; failures 0. Four wrong files (`d-s3-06`, `d-s3-09`, `d-gr-01`, `g-gcs-04`) also empty the guardrail that the import now writes, so that each still encodes its rejected option |
+| `oracle.py B 500 4242 --p50b`, and seeds 7 and 99 | ok, every model agrees |
+| `load.py --core B` | 3 checks, failures 0 |
+| `availability.py B --after` | 613 models, 9 commands: 0 exit codes differ apart from the cost check; 30 models lose a decided cost (`CostMissing` of the store); 0 lines of any other kind; the migration by `override const` gives the same 37 `verify` lines |
+| `perf.py B` | 11 rows in 4 columns, 0 over the budget, by the table below |
+
+Seconds, median of three runs, alone on the machine, with the binary of `e9cf8eb`:
+
+| Model, sets, command | Budget | Base | Stores | Stores and secrets | Stores with policies |
+|---|---|---|---|---|---|
+| `audit-chain` 100 `compromise` | 2.0 | 1.01 | 1.17 | 1.46 | 1.33 |
+| `audit-chain` 200 `compromise` | 20.0 | 10.64 | 12.19 | 15.06 | 13.68 |
+| `audit-chain` 400 `verify` | 2.0 | 0.56 | 0.56 | 0.72 | 0.68 |
+| `chain` 400 `verify` | 6.0 | 2.39 | 2.38 | 3.04 | 2.87 |
+| `audit-sparse` 100 `compromise` | 3.0 | 1.36 | 1.44 | 1.86 | 1.62 |
+| `audit-sparse` 200 `compromise` | 35.0 | 18.66 | 19.56 | 26.37 | 20.54 |
+| `sparse` 400 `compromise` | 4.0 | 1.89 | 2.27 | 3.18 | 2.85 |
+| `dense` 100 `compromise` | 4.0 | 1.87 | 1.96 | 2.85 | 2.21 |
+| `dense` 200 `compromise` | 50.0 | 16.49 | 19.62 | 31.16 | 22.57 |
+| `guarded` 400 `compromise` | 8.0 | 3.96 | 4.37 | 5.02 | 5.13 |
+| `guarded` 400 `verify` | 0.1 | 0.02 | 0.02 | 0.03 | 0.02 |
+
+Before a set block left out the terms that the principal outside gives too, `audit-sparse` 200 with policies took 41.06 s, over its budget of 35. On 100 sets the change took the formula of a block from 2408 to 713 variables; the stores without policies have 661. The rounds (11.8) stay as they were.
 
 `out/` holds the generated files and is not tracked.

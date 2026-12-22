@@ -10,10 +10,13 @@ adds what an import would add, and times today's binary:
            written instead of read: the same edge from a deed on a component to a held set. The new
            rule's own cost is therefore a stand-in, not a measurement of an implementation.
 
-`grant` on a component, `admits` and `encryptedWith` have no stand-in in today's syntax and are not
-measured. Method as bench.py: a warm-up, three runs, the median, equal output each time.
+  policies `stores`, each `shareable`, and one set per eight that may rewrite the policy of one
+           (P50b). Needs a binary that knows the field; `--only policies` runs this column alone.
 
-Run from the repository root:  python3 prototype/permissions/datastores/perf.py B [--quick]
+`admits` and `encryptedWith` have no stand-in in today's syntax and are not measured. Method as
+bench.py: a warm-up, three runs, the median, equal output each time.
+
+Run from the repository root:  python3 prototype/permissions/datastores/perf.py B [--quick] [--only COLUMN]
 """
 import os
 import re
@@ -27,15 +30,19 @@ import targets  # noqa: E402
 OUT = os.path.join("prototype", "permissions", "datastores", "out", "perf")
 
 
-def grown(text, secrets):
+def grown(text, secrets, policies=False):
     sets = re.findall(r"^const (\w+): PermissionSet", text, re.M)
     zone = re.search(r"^const (\w+): Zone", text, re.M).group(1)
     comps = re.findall(r"^const (\w+): (?:Component|Ec2Instance|Lambda)", text, re.M)
     gives, new = {s: [] for s in sets}, []
     for i in range(len(sets) // 2):
-        new.append(f'const Store{i:03}: Component = {{ label: "store {i}", type: "s3", in: {zone} }}')
+        shared = ", shareable: true" if policies else ""
+        new.append(f'const Store{i:03}: Component = {{ label: "store {i}", type: "s3", in: {zone}{shared} }}')
         for k in range(3):
             gives[sets[(i * 2 + k * 7) % len(sets)]].append(f"read(Store{i:03})")
+    if policies:
+        for i in range(max(1, len(sets) // 8)):
+            gives[sets[(i * 8 + 5) % len(sets)]].append(f"grant(Store{(i * 3) % (len(sets) // 2):03})")
     if secrets:
         for i in range(max(1, len(sets) // 8)):
             new.append(f'const Login{i:03}: PermissionSet = {{ label: "login {i}", allow: [read({comps[(i * 11) % len(comps)]})], trusts: [] }}')
@@ -60,15 +67,18 @@ def grown(text, secrets):
 def main():
     binary = os.path.abspath(sys.argv[1])
     quick = "--quick" in sys.argv
+    only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     os.makedirs(OUT, exist_ok=True)
     over = 0
-    print(f"{'shape':13} {'sets':>4} {'command':10} {'budget':>7} {'today':>8} {'stores':>8} {'secrets':>8}")
+    names = [n for n in ("base", "stores", "secrets", "policies") if only in (None, n)]
+    print(f"{'shape':13} {'sets':>4} {'command':10} {'budget':>7} " + " ".join(f"{n:>8}" for n in names))
     for (shape, n, command), budget in targets.BUDGET.items():
         if quick and budget > 10:
             continue
         base, cells = bench.model(shape, n), []
         text = open(base).read()
-        for name, body in (("base", text), ("stores", grown(text, False)), ("secrets", grown(text, True))):
+        for name in names:
+            body = text if name == "base" else grown(text, name == "secrets", name == "policies")
             path = os.path.join(OUT, f"{shape}-{n}-{name}.infra")
             open(path, "w").write(body)
             r = bench.bench(binary, command, path, 3, cap=max(budget * 6, 10))

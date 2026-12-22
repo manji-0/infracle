@@ -136,11 +136,12 @@ The power of the attacker is monotone in what it holds: more sets, grants or rev
 | `WrongKind` | Error | `runsAs` or `trusts` names something that is not a permission set; a statement names a target the action does not apply to; `.from`/`.notFrom` names a non-network; `cannot`'s subject is not a set or a component; its target is not of the kind its action takes |
 | `InvalidClause` | Error | A statement that is not `action(target, ...)` with an action of the table; a statement with no target; a condition other than `.from`/`.notFrom`, or one with no network; `cannot` with an action not in its list, or with `.from` twice |
 | `UnmatchedPattern` | Warning | A pattern in a statement, or the target pattern of `cannot`, matches no declaration of the kinds it is matched against. A typo in an `allow` would hide damage, so it does not pass silently. One per pattern |
+| `NotShareable` | Warning | A `grant` names a component without `shareable: true`: it has no policy to rewrite, so the statement gives nothing there (P50, [data-policies.md, Decision 5](./data-policies.md#decision-5-rewriting-the-policy-is-grant-on-the-component)) |
 | `VacuousSubject` | Warning | `cannot`'s subject is a component with no `runsAs` (or `runsAs: []`): the attacker holds no set, so the check is `met` with nothing to escalate from. The verdict does not change (P46, [iam-import.md](./iam-import.md#implemented-in-p46)) |
 | `HeldFromStart` | Warning | A `"hold"` whose target names a set the attacker holds from the start (the subject, a set of a component subject's `runsAs`, or an `anyone` set): the check is `unmet` whatever the sets allow. The verdict does not change (P46). A pattern never warns, since it leaves those sets out (P47) |
 | `PolicyAccount` | Error | A `Policy` and a set it is attached to both carry an account, and the two differ (P47) |
 
-A component with `runsAs` gets no `OrphanComponent`, like the other components the security checks read.
+A component with `runsAs` gets no `OrphanComponent`, like the other components the security checks read. Neither does a data store with no figure that these checks read (P50, [data-policies.md, Decision 1](./data-policies.md#decision-1-what-a-store-is-in-the-model)).
 
 ### Output
 

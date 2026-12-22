@@ -347,7 +347,7 @@ All of them are monotone: nothing the attacker does turns one off. Each round tu
   - `S creates T`, which the chain prints before the first step on a created set.
 - **Set blocks:** one block per `PermissionSet`, the `anyone` and created sets included. No block is printed for a `Policy`, a `Guardrail` or an `Account`.
 - **The `bounds:` clause:** `; permissions: every escalation, conditions on the source network only` is unchanged.
-- **`WrongKind`:** `revoke` on something that is not a set, a `Policy` or a `Guardrail`; `grant` on a component; `bounds` holding a component; `account` naming a non-`Account`; `partOf` on an `Account` naming a non-`Account`.
+- **`WrongKind`:** `revoke` on something that is not a set, a `Policy` or a `Guardrail`; `grant` on a component (since P50 a warning, `NotShareable`, and only without `shareable`: [data-policies.md, Decision 5](./data-policies.md#decision-5-rewriting-the-policy-is-grant-on-the-component)); `bounds` holding a component; `account` naming a non-`Account`; `partOf` on an `Account` naming a non-`Account`.
 - **`InvalidClause`:** a `Policy` named by two sets ([Decision 2](#decision-2-where-a-deny-lives)); a cycle of `partOf`; `createdBy` naming the set itself.
 - **`UnmatchedPattern`:** also for a pattern in `bounds`.
 

@@ -8,7 +8,7 @@
 <!-- constrained-by ./managed-templates.md#decision-11-new-aws-rows -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-22); P50a and P50b reach main together (Decision 15).** Each Decision below records the option taken. Nothing under `crates/` has changed yet, except the `lambda:AddPermission` rows fixed ahead (Decision 8). "Today" is the release binary of `1901b67`.
+Status: **the user took every recommended Decision (2026-12-22); P50a and P50b are implemented and reach main together (Decision 15).** P50c, P50d and P50e are not started. Each Decision below records the option taken; [Implemented](#implemented-p50a-and-p50b) says where the implementation had to choose. "Today" is the release binary of `1901b67`.
 
 The permission model knows databases, queues, topics, functions and machines. It does not know where most data lies. A role with `s3:*`, `dynamodb:*`, `kms:*` and `secretsmanager:*` reaches nothing (the audit's `aws-94`), a bucket policy that admits everyone is not read (O8), and a set that reads the secret of a database is not said to read the database (X2). This memo decides what these resources are in the model, what each action on them gives, how their own policies join with identity policies, and what a secret or a key unlocks.
 
@@ -340,7 +340,7 @@ A reader of the login is said to reach the database whether or not the network l
 
 - **Measured: stores.** One store per two sets, read by three sets each. A store is a component whatever its type, so this is its real cost.
 - **A stand-in: secrets.** One secret per eight sets. Each is written as a function that runs as the login, which is the same edge in today's syntax, and each adds a login set.
-- **Not measured: `grant` on a component with its outsider, `admits` and `encryptedWith`.** Today's binary has no equivalent. By P49's count a set block asks `n + 3|C|` goals, for `n` sets and `|C|` components. `grant` adds one deed per shareable component to the rounds, and at most `|C|` formulas; `admits` and `caller(K)` add conditions to formulas that exist. An extrapolation, no more.
+- **Not measured at design time: `grant` on a component with its outsider, `admits` and `encryptedWith`.** Today's binary has no equivalent. `grant` is measured since P50b, within every budget ([Implemented](#implemented-p50a-and-p50b)). By P49's count a set block asks `n + 3|C|` goals, for `n` sets and `|C|` components. `grant` adds one deed per shareable component to the rounds, and at most `|C|` formulas; `admits` and `caller(K)` add conditions to formulas that exist. An extrapolation, no more.
 
 | Option | Effect | Cost |
 |---|---|---|
@@ -380,6 +380,57 @@ In [`prototype/permissions/datastores/`](../prototype/permissions/datastores/REA
 - **`oracle.py`**: the P47 oracle with the new rules, 11 mutants, random models. **`core.infra`**: 22 hand-derived verdicts that between them catch every mutant.
 - **`availability.py`**, **`perf.py`**, **`sources.py`** and **`sweep.py`**: Decision 1, Decision 14, the rows and quotes, and the pinned outputs.
 
+## Implemented (P50a and P50b)
+
+<!-- derived-from #decision-4-what-a-resource-policy-gives -->
+<!-- derived-from #decision-5-rewriting-the-policy-is-grant-on-the-component -->
+<!-- derived-from #decision-11-cloud-storage -->
+
+Decisions 1 to 5, 8, 11 and 13 are implemented. The evaluator is `crates/infracle-core/src/permissions/`. The import is `stores.rs` (the components), `iam_actions.rs` (the rows), `iam_aws/resource.rs` (policies, blocks, lists, grants) and `iam_gcp/storage.rs` (Cloud Storage), under `crates/infracle-core/src/terraform/`. Each item below is a place where the memo was silent, and how the implementation reads it.
+
+**What stays unread, and says so.** Until the later stages land, the import prints a note for each of these:
+
+- **Keys (Decision 6, P50c).** A key has no `admits` yet. A set whose own policies allow the key is read as reaching it, whether or not the key policy lets the account's policies count. That is Decision 6's option (a): it errs toward reachable, so no `cannot` on a key is `met` wrongly for that reason. `d-kms-01` stays `unmet` until P50c. A second note says that the grants AWS services create, and AWS RAM shares of a key, are not in a state.
+- **Data under a key (Decision 7, P50c).** A store with a customer key has a note that names the key. Deleting the key is not yet read as deleting the store's data, so **such a `cannot(…, "delete", …)` can be `met` wrongly**, as before P50.
+- **Secrets (Decision 9, P50d).** A secret has a note that what it unlocks is not read. A `cannot` on the database behind it can be `met` wrongly, as before P50.
+- **S3 Access Grants that write.** What their credentials do beyond `write` is not read (see below).
+- **Google Secret Manager and Cloud KMS (Decision 12, P50e)** stay `// not modeled:`.
+
+**The language**
+
+- **`grant` on a component without `shareable` is a warning** (`NotShareable`), not an error. A role or a pattern may name both kinds, and the statement gives nothing on the others.
+- **`any` covers `grant` only on a component with `shareable`**, so `any("*")` opens no database to outsiders.
+- **A chain names the outsider** `a principal outside`. A held `anyone` set is named first when it does the same.
+
+**Resource policies on AWS**
+
+- **They are read without IAM in the state too**, for queues, topics and functions as for stores. A queue that admits another account or anyone now gives that identity its set in a state with no role.
+- **`sqs:RemovePermission` and `sns:RemovePermission` revoke** the guardrails of the policy, like `SetQueueAttributes`. Decision 3 lists no row for them. This is an inference toward reachable: a `Deny` added with a label can be removed with it.
+- **Whoever may rewrite a bucket's policy also lifts its public access block.** A policy that names one outside account is not public, so the block does not stop it.
+- **A guardrail of a bucket whose account is unknown** has `managedFrom` with every account of the state. A bucket's ARN names no account, so without this no pattern would reach the guardrail.
+- **A public access block closes a policy only when some `Allow` for anyone has no condition.** When each has one, whether AWS calls the policy public is not read, and the block is read as leaving it open, with a note.
+- **A list that names an account by its canonical id** is not read, with a note.
+- **S3 Access Grants give `read` and `write` only, as Decision 3 says, and AWS's page suggests that `WRITE` gives more.** The role AWS shows for a grants location puts `s3:DeleteObject`, `s3:DeleteObjectVersion` and `s3:PutObjectAcl` in one statement named `ObjectLevelWritePermissions` ([Register a location](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-grants-location-register.html)). So a `cannot(…, "delete", …)` or a `grant` through such a set can be missed, and **a verdict can be `met` wrongly**. The import prints a note on each grant that writes. Changing Decision 3 is an [open question](#open-questions).
+- **An `aws_lambda_permission` or a policy whose component is not in the state** is `// not modeled:`.
+- **A `Deny` of `sqs:SendMessage` alone denies `write` again.** Since P53 it did not, because `SetQueueAttributes` and `AddPermission` gave `write` too. Now those are `grant`.
+
+**Cloud Storage**
+
+- **A bucket's own list is read as grants of the legacy bucket roles**, by the page's table of equivalents ("Legacy Bucket IAM roles work in tandem with bucket ACLs", [IAM and Cloud Storage](https://docs.cloud.google.com/storage/docs/access-control/iam)). An entity that names a person, a group, a domain, a service account or a project team gets its deeds.
+- **The object roles of the convenience values hold on a bucket without uniform access** even where an authoritative policy of the state leaves them out, since the default object list gives them beside IAM.
+- **A public grant on a bucket goes to `IdentityAnyone`.** On Pub/Sub, `allUsers` keeps its name `IdentityAllUsers`.
+- **A signing key's set is `<ServiceAccount>Hmac`.** It is written only when the account does something to a bucket and someone may create a key. A service account that has no resource in the state gets none.
+
+**Cost (Decision 14)**
+
+- **A set block leaves out what a set does through a policy it opened when the principal outside does it too.** The block prints answers only, and that term is implied by the outsider's own, unless a guardrail binds the outsider and not the set. The answers are the same; the text of `--smt2` for the block is shorter. A `cannot` keeps its formula, because its chain names the set. Measured with `perf.py --only policies`: [results](../prototype/permissions/datastores/README.md#results-on-p50a-and-p50b-2026-12-22).
+
+**Neighbours of the change**
+
+- **An `OrphanComponent` warning is dropped only for a store with no figure.** One with an `sla` or an `mtbf` is meant for an availability check, so an orphan there is still a mistake.
+- **`property` leaves out a store that nothing requires**, so it explores no more states than before. In seven tracked models that already held such a component, only the count in `[N states]` fell.
+- **An intent that keeps its hand-written store** writes `override const` with `account`, `terraform` and `shareable: true`. `drift` reports the ones it leaves out ([terraform-flow.md](./terraform-flow.md)).
+
 ## Left out
 
 - Object-level questions, S3 Object Lock and versioning as protection against `delete`, and the waiting periods for keys and secrets: a `delete` is read as final.
@@ -393,4 +444,5 @@ In [`prototype/permissions/datastores/`](../prototype/permissions/datastores/REA
 - **Which identity needs the key when an encrypted snapshot is restored?** Not verified. Read as not needed.
 - **What `aws_s3_bucket.policy` holds in a real state with no policy** (empty string or null) was read from the provider's source, not from a real state. The two readings differ in Decision 4d.
 - **Whether a public statement alone authorizes a user of the same account under `RestrictPublicBuckets`.** Read as reachable.
+- **Whether an S3 Access Grant of `WRITE` also gives `delete` and `grant`: a change to Decision 3 to decide.** The API says only "Grant write-only access to the S3 data" ([CreateAccessGrant](https://docs.aws.amazon.com/AmazonS3/latest/API/API_control_CreateAccessGrant.html)). The user guide says that S3 Access Grants "assumes this IAM role to vend temporary credentials", and its example role calls `s3:DeleteObject` and `s3:PutObjectAcl` write permissions. No page was found that lists what the vended session allows. By the rule that an unknown is read as reachable, the proposal is that `WRITE`, `READWRITE` and an account with no grant in the state give `write`, `delete` and `grant`. Until that is decided the reading is `write` only, the less careful side, with a note.
 - **The access point page's old address** (`access-points-delegating-control`), `auth-and-access_determine-acccess_examples` and KMS's `aws-managed-policies` returned 404. Nothing here relies on them.

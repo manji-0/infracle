@@ -418,16 +418,16 @@ Each row of `iam_actions.rs` and of `iam_gcp.rs` `ROWS`, with what the pages say
 | `sqs:ReceiveMessage` → `read` | yes (`queue`) | "Retrieves one or more messages (up to 10), from the specified queue." | inference | **page** |
 | `sqs:SendMessage` → `write` | yes | "Delivers a message to the specified queue." | inference | **page** |
 | `sqs:DeleteMessage`, `PurgeQueue`, `DeleteQueue` → `delete` | yes | "Deletes the specified message from the specified queue." "Deletes available messages in a queue (including in-flight messages)" (*excerpt*). "Deletes the queue specified by the `QueueUrl`, regardless of the queue's contents." | inference | **page** |
-| `sqs:SetQueueAttributes`, `AddPermission` → all three | yes | "Sets the value of one or more queue attributes, like a policy." "Adds a permission to a queue for a specific principal. This allows sharing access to the queue." | inference | inference: the deeds follow from opening the policy to the caller |
+| `sqs:SetQueueAttributes`, `AddPermission` → all three; `grant` since P50 | yes | "Sets the value of one or more queue attributes, like a policy." "Adds a permission to a queue for a specific principal. This allows sharing access to the queue." | inference | inference: the deeds follow from opening the policy to the caller |
 | `sns:Subscribe` → `read` | yes (`topic`) | "Subscribes an endpoint to an Amazon SNS topic." | inference | **page** |
 | `sns:Publish` → `write` | yes | "Sends a message to an Amazon SNS topic" (*excerpt*) | inference | **page** |
 | `sns:DeleteTopic` → `delete` | yes | "Deletes a topic and all its subscriptions." | inference | **page** |
-| `sns:SetTopicAttributes`, `AddPermission` → all three | yes | "Allows a topic owner to set an attribute of the topic to a new value." "Adds a statement to a topic's access control policy, granting access for the specified AWS accounts to the specified actions." | inference | inference, as for SQS |
+| `sns:SetTopicAttributes`, `AddPermission` → all three; `grant` since P50 | yes | "Allows a topic owner to set an attribute of the topic to a new value." "Adds a statement to a topic's access control policy, granting access for the specified AWS accounts to the specified actions." | inference | inference, as for SQS |
 | `lambda:GetFunction` → `read` | yes (`function`) | "Returns information about a Lambda Event Function or function version, with a link to download the deployment package that's valid for 10 minutes." | page | page |
 | `lambda:UpdateFunctionCode` → `write` | yes | "Updates a Lambda Event Function's code." | page | page |
 | `lambda:UpdateFunctionConfiguration` → `write` | yes | "Modifies the version-specific settings of a Lambda Event Function." The settings include `Layers` and `Role` ("The Amazon Resource Name (ARN) of the function's execution role.") | page | inference: a layer adds code, a new role needs `iam:PassRole` |
 | `lambda:DeleteFunction` → `delete` | yes | "Deletes a Lambda Event Function." | page | page |
-| `lambda:AddPermission` → all three (added 2026-12-22) | yes (`function`) | "Grants a principal permission to use a function." "To grant permission to another account, specify the account ID as the `Principal`." | no row | inference, as for SQS: the deeds follow from the actions a function's policy may allow |
+| `lambda:AddPermission` → all three (added 2026-12-22); `grant` since P50 | yes (`function`) | "Grants a principal permission to use a function." "To grant permission to another account, specify the account ID as the `Principal`." | no row | inference, as for SQS: the deeds follow from the actions a function's policy may allow |
 | `ssm:SendCommand` → `write` | yes (`instance`) | "Runs commands on one or more managed nodes." | page | page |
 | `ssm:StartSession` → `write` | yes (`instance`) | "Initiates a connection to a target (for example, a managed node) for a Session Manager session." | page | page |
 | `ec2-instance-connect:SendSSHPublicKey` → `write` | yes (`instance`) | "Pushes an SSH public key to the specified EC2 instance for use by the specified user. The key remains for 60 seconds." | inference | **page** |
@@ -550,7 +550,7 @@ Results on the `07e1764` release binary (2026-12-21), detailed in the [README](.
 - **Credentials in another partition.** Decision 3's (c) leaves `aws-cn` and `aws-us-gov` to the state's `data.aws_iam_policy`. A generator that reads `get-account-authorization-details` from an account of that partition is possible (Decision 1 (b)) and is left to a user who has one.
 - **Session policies, and policies that a service-linked role's service uses on its own behalf** (`aws_iam_service_linked_role` declares no set).
 - **GCP service agents in general.** Only the two accounts that a new row acts as are modeled (Decision 12). Other agents hold their service agent roles, which the pages warn against granting to anyone else. No state grants one to a principal today.
-- **Cloud Storage convenience values and BigQuery special groups** (Decision 9): a note until P50 models the stores.
+- **Cloud Storage convenience values and BigQuery special groups** (Decision 9): a note until P50 models the stores. P50 reads the convenience values ([data-policies.md, Decision 11](./data-policies.md#decision-11-cloud-storage)), so the note is now about BigQuery alone.
 - **ElastiCache snapshots** (`elasticache:CreateSnapshot`, `CopySnapshot`): the same shape as the RDS rows, left for the caches' stage, since the audit's O6 did not list them.
 - **History of versions.** The guide gives only the default version. A state never says which version applied on a past date.
 
