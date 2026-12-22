@@ -337,7 +337,7 @@ The P44 bound `K = 2n` counted two monotone bits per set (held, granted). P47 ha
 - `r[P]` for each `Policy`;
 - `r[G]` for each `Guardrail`.
 
-All of them are monotone: nothing the attacker does turns one off. Each round turns on at least one bit, or the closure is fixed. So `K` = the number of bits is complete, and the unrolling still stops at the first round equal to the one before. `perm_k(s, a, x)` is the four-part rule [above](#adds-and-removes), with the bits of round `k`. The formula stays propositional.
+All of them are monotone: nothing the attacker does turns one off. Each round turns on at least one bit, or the closure is fixed. So `K` = the number of bits is complete, and the unrolling still stops at the first round equal to the one before. `perm_k(s, a, x)` is the four-part rule [above](#adds-and-removes), with the bits of round `k`. The formula stays propositional. Since P49, *equal* is read as the same literals for a `cannot` and as the same function of the positions, asked by one solve per round, for a set block ([sat-performance.md, Decision 3](./sat-performance.md#decision-3-when-the-rounds-stop)); `K` is unchanged.
 
 ### Output and diagnostics
 

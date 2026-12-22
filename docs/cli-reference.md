@@ -53,7 +53,7 @@ infracle lsp
 | `--faults N` | 1 | The number of faults a property without `.faults(n)` may cause |
 | `--state-cap N` | 1000000 | The limit on the states one property search keeps. A property that exceeds it without finding a counterexample is `not decided` |
 | `--max-set N` | 3 | `compromise` only. The largest minimal compromise set to enumerate. A check whose `n` in `resistsCompromise(T, n)` is larger than this searches up to `n` |
-| `--smt2 DIR` | none | `compromise` only. Also writes the queries of each permission set and each `cannot` as SMT-LIB 2 files in `DIR` (created if missing): `<Set>.smt2` and `cannot-<i>.smt2`, `i` counting the `cannot` checks from 1. Each query is preceded by a comment with the answer the CLI took, so another solver can check it |
+| `--smt2 DIR` | none | `compromise` only. Also writes the queries of each permission set and each `cannot` as SMT-LIB 2 files in `DIR` (created if missing): `<Set>.smt2` and `cannot-<i>.smt2`, `i` counting the `cannot` checks from 1. Each query is preceded by a comment with the answer the CLI took, so another solver can check it. A set's file also holds the solve that stops its rounds and the disjunctions that answer its goals together, then one query per goal with the answer the block prints ([permissions.md](./permissions.md#implemented)) |
 
 Only `verify` reads `--faults` and `--state-cap`. `avail`, `cuts`, and `impact` accept them and ignore them. `--max-cut` does not affect `impact`. `--basis` does not affect properties, `meetsRto`, or `meetsRpo`. These always read the structure on the `estimate` basis. `--basis sla` prints no outage frequency.
 

@@ -4,7 +4,7 @@
 <!-- constrained-by ./grant-scope.md#fixpoint-and-encoding -->
 <!-- constrained-by ./permissions.md#implemented -->
 
-Status: **design; the user took every recommended Decision (2026-12-22).** Each Decision below records the option taken. The measurements, the prototypes and the checks are in [`prototype/permissions/perf/`](../prototype/permissions/perf/README.md).
+Status: **implemented (2026-12-22, branch `p49-impl`); the user took every recommended Decision (2026-12-22).** Each Decision below records the option taken; [Implemented](#implemented) says what was built and checked. The measurements, the prototypes and the checks are in [`prototype/permissions/perf/`](../prototype/permissions/perf/README.md).
 
 ## Overview
 
@@ -277,3 +277,30 @@ In [`prototype/permissions/perf/`](../prototype/permissions/perf/README.md), all
 - Symmetry between sets alike but for their names.
 - The 128 GB machine is not representative; `targets.py --scale` scales the budgets by a reference row.
 - The perturbation table's 24 generated models are from the first version of `gen.py`; the tracked, composed and oracle rows are from the final corpus.
+
+## Implemented
+
+<!-- derived-from #decisions -->
+<!-- derived-from #checks -->
+
+Built on branch `p49-impl` from `d46d0d0`, every Decision as taken. The code is `crates/infracle-core/src/permissions/` and the language server's `verify.rs`.
+
+- **(H), every subject (Decision 1).** A request's `perm` is reused while the literals it reads are the same; a term of a set held, granted and lifted by the same literals as in the round before is that round's term; a disjunction of the same literals is the gate it was; the compute each set runs on is listed once; the maps only looked up hash with FxHash. With (H) alone, `baseline.py --smt2` gives 0 of 18,876 rows differing.
+- **A `cannot`** keeps the literal fixpoint test (`Fixpoint::Literal`): its formula, variable numbering, query and chain are those of `95a23c2`.
+- **A set block** (`Fixpoint::Function`, Decisions 2 (b) and 3 (a)) stops its rounds at the literal test or, after it, at the first round where one solve finds that no bit can turn on for any choice of the positions; a constant question is answered without a solve. Its goals are answered together (R): the disjunction of the open goals is asked, every goal true in the model is reachable, and the rest are asked again until a disjunction is unsatisfiable. The bound `K` is unchanged.
+- **`--smt2` (Decision 4 (a)).** Under Decision 2 (b) the files stay one per subject: `<Set>.smt2` holds the formula, the round queries (`round k+1 turns on a bit round k has off`), the disjunctions (`some of N open goals`), and then, after a comment line, one query per goal in the block's order with the answer the block prints. Those per-goal queries are not solved one by one by the CLI: each answer is read from the model of a disjunction above or settled by the unsatisfiable one, and is written as a query so that z3 checks every printed answer on its own (a disjunction alone would not show which goals its model makes true). The Checks bullet's `blocks.smt2` is the file of option (c), not taken; the files checked are the `<Set>.smt2` files. `cannot-<i>.smt2` is unchanged.
+- **The solver (Decision 5 (a)).** `batsat = "=0.6.0"`, default options. A solve is three-valued: an interrupted one is `Stopped`, never "unsat".
+- **The language server (Decision 6 (a)).** `permissions::analyse` takes a `Stop`, checked before each block and each check and before each round; batsat's `stop` callback reads it on the first poll and every 64th (a poll comes before each decision) and keeps answering "stop" once it has, since batsat polls again after a search gives up. `Stop::never` installs no callback. `render::verdicts` asks for the `cannot` checks after the compromise checks; a check that finishes shows the CLI's line and chain on its statement, a stopped one `not decided (Stopped: ...)`. A stopped set block prints `permission set S "label": not decided (Stopped: ...)`, which the CLI, passing no stop, never prints.
+- **No switch of the prototypes is in `crates/`.** `instrument.sh` now builds `instrument.patch`, `host.patch` and `variants.patch` on the crates of `95a23c2` (`git archive`), where they still apply, and `--current` builds `perturb.patch` (`INFRACLE_PERTURB` alone) on the implementation. `smt2_check.py` compares the `--smt2` files file by file and runs z3 on them.
+
+Checked, on the release binary of the implementation (`R` the binary of `95a23c2`):
+
+- **`baseline.py check B baseline.tsv --smt2 --reference R`**, after the composing scripts with `R`: of 18,876 rows, 0 of the 12,584 `compromise` and `verify` rows differ. All 6,292 `--smt2` rows differ, since every model has a set; `smt2_check.py files R B` classifies each of the 6,292 models as "only set files differ": the file names are the same and every `cannot-<i>.smt2` is byte-identical.
+- **z3 5.5.0** (`smt2_check.py z3`) gives the CLI's answer to every query of the two samples (19 files, 9 of them set files, 208 queries) and of 200 oracle models of seed 4242 (1,311 files, 815 set files, 16,520 queries).
+- **`perturb.py R I 1 2 3`**, `I` built with `--current perturb.patch`: 0 changed answers; 705, 705 and 702 models print another chain (` from N` or steps), as under the reference.
+- **`targets.py B`**: every budget met (failures 0). Medians on the measuring machine, three runs each (seven below 5 s), with the load average 12.0 at the start and 8.7 at the end on 18 cores (other sessions were building): `audit-chain` 100 1.12 s, 200 11.2 s; `audit-chain` 400 `verify` 0.60 s; `chain` 400 `verify` 2.48 s; `audit-sparse` 100 1.51 s, 200 23.8 s; `sparse` 400 2.75 s (spread 26%); `dense` 100 2.24 s (spread 40%), 200 18.3 s; `guarded` 400 4.06 s, `verify` 0.023 s; the four real states 6 to 12 ms. An earlier run while another session's `rustc` held 14 cores (load 23 at its end) put `guarded` 400 at 8.30 s (spread 35%), over its 8 s budget; rerun alone with seven repeats it took 4.14 s (spread 4%).
+- **`lsp_probe.py`**: the server's counts equal the CLI's `cannot` verdicts on `escalation.infra` (2 met, 2 unmet), `guardrails.infra` (4, 2) and `c1.infra` (5, 3). `chain` 400 with a 0.1 s deadline answers in 0.110 s with 5 `notDecided`; with the default deadline, 2 met and 3 unmet in 2.75 s, as the CLI.
+- **Unchanged oracles:** P47 `oracle.py` `diffs 0` on (A) and (B) at seeds 4242 and 7; `checks.py` 32 flips, 31 controls, 7 agreements, failures 0; `run_p45.sh` same as both expected files; `run_core.sh` as expected; P53 `checks.py` 19 flips, 22 controls, 1 drift, failures 0; P48 `checks.py` 16 flips, 7 controls, failures 0, and `--selfcheck` 0 failures on both binaries.
+- **Tests** written first: the language server's sample comparison counts `cannot` lines; the three files above place each verdict with the CLI's line and chain; a 0.1 s deadline on a chain of 400 sets (fails at 4.95 s without the check before each round); a raised `Stop` leaves every check and block not decided; a pigeonhole solve stops at its deadline; the `--smt2` layout of a set file, a block whose rounds a solve stops, and the same `compromise` output with and without `--smt2`. `cargo test`: 1,399 passed.
+
+Left open: as [Left out](#left-out); `instrument.patch`'s `INFRACLE_PERF` counters are not rebased onto the implementation (no check needs them).
