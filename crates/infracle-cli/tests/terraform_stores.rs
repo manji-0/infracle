@@ -816,3 +816,42 @@ fn a_convenience_value_the_state_gives_no_member_for_is_named() {
     );
     note(&out, "the condition weekdays is not read");
 }
+
+// ---- what S3 Access Grants give (Decision 3) ----------------------------------------------------
+
+#[test]
+fn an_access_grant_that_writes_says_that_a_delete_is_not_read() {
+    let caller = |permission: Option<&str>| {
+        let grants = "arn:aws:s3:ap-northeast-1:111111111111:access-grants/default";
+        let mut all = role("app", json!([allow(json!("s3:GetDataAccess"), grants)]));
+        all.push(bucket());
+        all.extend(permission.map(|p| {
+            res(
+                "aws_s3control_access_grant.g",
+                json!({"account_id": ACCOUNT, "permission": p, "grant_scope": "s3://data/*",
+                       "grantee": [{"grantee_type": "IAM", "grantee_identifier": app_arn()}]}),
+            )
+        }));
+        import(with(vec![no_lists()], all))
+    };
+    let said = "whether its credentials delete objects too, or change their lists, is not read";
+    for permission in [Some("WRITE"), Some("READWRITE"), None] {
+        let out = caller(permission);
+        assert!(noted(&out, said), "{permission:?}\n{out}");
+        assert_eq!(
+            verdict(&out, r#"cannot(IamRoleApp, "write", S3BucketData)"#),
+            "unmet",
+            "{out}"
+        );
+    }
+    let out = caller(Some("READ"));
+    assert!(!noted(&out, said), "{out}");
+    // The grantee is a role of the state, and the grants instance is read.
+    has(
+        &out,
+        "S3AccessGrants111111111111App",
+        "trusts: [IamRoleApp]",
+    );
+    assert!(!noted(&out, "its grantee is no role"), "{out}");
+    assert!(!noted(&out, "names nothing the import declares"), "{out}");
+}

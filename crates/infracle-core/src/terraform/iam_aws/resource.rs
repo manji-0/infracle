@@ -10,6 +10,11 @@ use super::super::iam_actions::{Row, Target};
 use super::super::stores::is_for_bucket;
 use super::*;
 
+/// What a grant of `WRITE` gives beyond `write` (docs/data-policies.md, Open questions).
+const NO_DELETE: &str =
+    "read as giving `write` only: whether its credentials delete objects too, or change their \
+     lists, is not read, and the role AWS shows for a location allows both";
+
 /// The resources that hold a part of a store's policy, with the type each is for: listed as not
 /// modeled when the import does not declare what they are for.
 const PARTS: &[(&str, Target)] = &[
@@ -1186,11 +1191,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 "no aws_s3control_access_grant is in the state; every bucket is read as granted to \
                  whoever may call it",
             );
+            self.notes
+                .add(format!("s3:GetDataAccess in {account}"), NO_DELETE);
             return vec![(None, on(deeds(None), buckets))];
         }
         let mut out: BTreeMap<Option<String>, Vec<Item>> = BTreeMap::new();
         for g in grants {
-            let who = g.attrs.block("grantee");
+            let who = g.attrs.blocks("grantee").into_iter().next();
             let iam = who.is_some_and(|w| w.text("grantee_type") == Some("IAM"));
             let grantee = who
                 .and_then(|w| w.text("grantee_identifier"))
@@ -1216,9 +1223,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                     scope.is_none_or(|s| s == "*" || Some(s) == name)
                 })
                 .collect();
-            out.entry(grantee)
-                .or_default()
-                .extend(on(deeds(g.attrs.text("permission")), &named));
+            let given = deeds(g.attrs.text("permission"));
+            if given.contains(&Deed::Write) {
+                self.notes.add(&g.address, NO_DELETE);
+            }
+            out.entry(grantee).or_default().extend(on(given, &named));
         }
         out.into_iter().filter(|(_, i)| !i.is_empty()).collect()
     }
@@ -1291,6 +1300,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             .filter(|d| by.covers_every(d.action, &Template(&d.resource)))
             .map(|d| (Deed::Assume, Grantee::Decl(d.identity.clone())))
             .collect()
+    }
+
+    /// Whether an action on a resource gives a derived set.
+    pub(super) fn names_derived(&self, action: &Match, resource: &Match) -> bool {
+        self.derived.iter().any(|d| {
+            action.covers(d.action, false) && resource.covers_some(&Template(&d.resource), true)
+        })
     }
 
     /// The account of what a derived set reaches: the key's, or that of the grants.

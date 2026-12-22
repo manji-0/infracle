@@ -2360,6 +2360,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 .iter()
                                 .any(|(_, _, t, _)| one.covers_some(&Template(t), true))
                     })
+                    // The S3 Access Grants of an account, whose credentials are a set.
+                    || self.names_derived(&st.action, &one)
                 {
                     continue;
                 }
