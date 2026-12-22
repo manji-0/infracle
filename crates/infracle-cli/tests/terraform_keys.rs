@@ -271,7 +271,7 @@ fn a_key_policy_the_state_does_not_give_whole_leaves_admits_out() {
     for policy in policies {
         let out = with(key(policy.clone()), vec![]);
         assert_eq!(admits(&out), None, "{policy}");
-        assert_eq!(readers(&out).0, true, "{policy}");
+        assert!(readers(&out).0, "{policy}");
         note(
             &out,
             "aws_kms_key.k: its key policy is not in the state in a form this import reads, so \

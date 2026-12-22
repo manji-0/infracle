@@ -128,7 +128,7 @@ For each declaration that has `terraform`, `drift` compares the model's values w
 - `routes` compares only the modeled routes (key `default` and its destination). Keys you added by hand (such as `OnPrem`) are not compared.
 - Fields you added by hand (numbers, `requires`, hand-written roles with `fulfils`, and so on) are not compared.
 - Like `check`, `drift` loads the whole model. If the model has an error, it prints that first and stops.
-- A permission set's `allow`, `deny` and `trusts`, and a component's `runsAs`, `shareable` and `account` (the last for one with a policy of its own), are compared only when the model has a `cannot` ([P45](#permission-sets-p45)).
+- A permission set's `allow`, `deny` and `trusts`, and a component's `runsAs`, `shareable`, `admits`, `encryptedWith` and `account` (the last for one with a policy of its own), are compared only when the model has a `cannot` ([P45](#permission-sets-p45)).
 
 ## Values checked by example
 
@@ -798,7 +798,7 @@ The table above left these points open. The implementation reads them as below.
 - `aws_instance` (by its instance profile), `aws_lambda_function`, `google_compute_instance`, `google_cloud_run_v2_service` and `google_cloudfunctions2_function` get `runsAs`, after `fulfils`.
 - The sets are written after every other declaration: roles and users, then service accounts, in state order, then identities in name order. Their notes come after every other note.
 - A statement is read against the declarations of the file: an allow writes `d("*")` only when its Resource is `"*"` and its Action covers every row of `d`, and names otherwise; a deny writes names only. `aws:SourceVpc`, `aws:SourceVpce`, and an `aws:SourceIp` whose CIDR is exactly that of a network of the file, become `.from(N)` or `.notFrom(N)`; other conditions are notes.
-- Since P50 `aws_s3_bucket`, `aws_dynamodb_table`, `aws_secretsmanager_secret`, `aws_kms_key` and `google_storage_bucket` are plain components with `account`, and their policies, public access blocks and lists are folded into the sets and into guardrails ([data-policies.md](./data-policies.md#implemented-p50a-and-p50b)).
+- Since P50 `aws_s3_bucket`, `aws_dynamodb_table`, `aws_secretsmanager_secret`, `aws_kms_key` and `google_storage_bucket` are plain components with `account`, and their policies, public access blocks and lists are folded into the sets and into guardrails ([data-policies.md](./data-policies.md#implemented-p50a-and-p50b)). Since P50c the policy of an `aws_kms_key` and the `aws_kms_grant`s on it become the key's `admits`, and a customer key of a store, a queue, a database or a volume becomes `encryptedWith` ([data-policies.md](./data-policies.md#implemented-p50c)).
 - Groups, policies, memberships and grants are folded into the sets; none is `// not modeled:`.
 
 `drift` compares the sets by `terraform` address, identities by `label`, only for a model with a `cannot`. An IAM role, user or service account in the state that no declaration writes is `DriftUnmodeled` in any model.

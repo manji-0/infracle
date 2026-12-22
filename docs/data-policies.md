@@ -8,7 +8,7 @@
 <!-- constrained-by ./managed-templates.md#decision-11-new-aws-rows -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-22); P50a and P50b are implemented and reach main together (Decision 15).** P50c, P50d and P50e are not started. Each Decision below records the option taken; [Implemented](#implemented-p50a-and-p50b) says where the implementation had to choose. "Today" is the release binary of `1901b67`.
+Status: **the user took every recommended Decision (2026-12-22); P50a and P50b are implemented and reach main together (Decision 15); P50c is implemented on `p50c-impl`.** P50d and P50e are not started. Each Decision below records the option taken; [Implemented (P50a and P50b)](#implemented-p50a-and-p50b) and [Implemented (P50c)](#implemented-p50c) say where the implementation had to choose. "Today" is the release binary of `1901b67`.
 
 The permission model knows databases, queues, topics, functions and machines. It does not know where most data lies. A role with `s3:*`, `dynamodb:*`, `kms:*` and `secretsmanager:*` reaches nothing (the audit's `aws-94`), a bucket policy that admits everyone is not read (O8), and a set that reads the secret of a database is not said to read the database (X2). This memo decides what these resources are in the model, what each action on them gives, how their own policies join with identity policies, and what a secret or a key unlocks.
 
@@ -340,7 +340,7 @@ A reader of the login is said to reach the database whether or not the network l
 
 - **Measured: stores.** One store per two sets, read by three sets each. A store is a component whatever its type, so this is its real cost.
 - **A stand-in: secrets.** One secret per eight sets. Each is written as a function that runs as the login, which is the same edge in today's syntax, and each adds a login set.
-- **Not measured at design time: `grant` on a component with its outsider, `admits` and `encryptedWith`.** Today's binary has no equivalent. `grant` is measured since P50b, within every budget ([Implemented](#implemented-p50a-and-p50b)). By P49's count a set block asks `n + 3|C|` goals, for `n` sets and `|C|` components. `grant` adds one deed per shareable component to the rounds, and at most `|C|` formulas; `admits` and `caller(K)` add conditions to formulas that exist. An extrapolation, no more.
+- **Not measured at design time: `grant` on a component with its outsider, `admits` and `encryptedWith`.** Today's binary has no equivalent. `grant` is measured since P50b and the other two since P50c, all within every budget ([README](../prototype/permissions/datastores/README.md#results-on-p50c-2026-12-22)). By P49's count a set block asks `n + 3|C|` goals, for `n` sets and `|C|` components. `grant` adds one deed per shareable component to the rounds, and at most `|C|` formulas; `admits` and `caller(K)` add conditions to formulas that exist. An extrapolation, no more.
 
 | Option | Effect | Cost |
 |---|---|---|
@@ -392,8 +392,6 @@ Decisions 1 to 5, 8, 11 and 13 are implemented. The evaluator is `crates/infracl
 
 **What stays unread, and says so.** Until the later stages land, the import prints a note for each of these:
 
-- **Keys (Decision 6, P50c).** A key has no `admits` yet. A set whose own policies allow the key is read as reaching it, whether or not the key policy lets the account's policies count. That is Decision 6's option (a): it errs toward reachable, so no `cannot` on a key is `met` wrongly for that reason. `d-kms-01` stays `unmet` until P50c. A second note says that the grants AWS services create, and AWS RAM shares of a key, are not in a state.
-- **Data under a key (Decision 7, P50c).** A store with a customer key has a note that names the key. Deleting the key is not yet read as deleting the store's data, so **such a `cannot(…, "delete", …)` can be `met` wrongly**, as before P50.
 - **Secrets (Decision 9, P50d).** A secret has a note that what it unlocks is not read. A `cannot` on the database behind it can be `met` wrongly, as before P50.
 - **Google Secret Manager and Cloud KMS (Decision 12, P50e)** stay `// not modeled:`.
 
@@ -430,6 +428,64 @@ Decisions 1 to 5, 8, 11 and 13 are implemented. The evaluator is `crates/infracl
 - **An `OrphanComponent` warning is dropped only for a store with no figure.** One with an `sla` or an `mtbf` is meant for an availability check, so an orphan there is still a mistake.
 - **`property` leaves out a store that nothing requires**, so it explores no more states than before. In seven tracked models that already held such a component, only the count in `[N states]` fell.
 - **An intent that keeps its hand-written store** writes `override const` with `account`, `terraform` and `shareable: true`. `drift` reports the ones it leaves out ([terraform-flow.md](./terraform-flow.md)).
+
+## Implemented (P50c)
+
+<!-- derived-from #decision-6-a-kms-keys-own-policy -->
+<!-- derived-from #decision-7-data-under-a-key -->
+<!-- derived-from #decision-14-cost -->
+
+Decisions 6 and 7 are implemented. `admits` and `encryptedWith` are fields of a component ([language-reference.md](./language-reference.md#permission-sets)). The evaluator is `crates/infracle-core/src/permissions/mod.rs`; the import is `iam_aws/keys.rs` (key policies and grants) and `stores.rs` (the key of each store) under `crates/infracle-core/src/terraform/`.
+
+`admits` is the first rule here that takes reach away, so an error in it makes a check `met` wrongly. **Whenever the state does not prove that a key policy leaves someone out, the import reads it as letting them in.**
+
+**When a key gets no `admits`**, every set whose own policies allow the key reaches it, with a note:
+
+- The state holds no key policy, an empty one, or one with no statement.
+- The policy is not JSON, or some part of it has a form the import does not know. This includes `NotPrincipal`.
+- The key is a multi-Region key. "A replica key is a fully functional KMS key with it own key policy, grants, alias, tags, and other properties" ([multi-Region keys](https://docs.aws.amazon.com/kms/latest/developerguide/multi-region-keys-overview.html)), and a replica may exist outside the state. For the same reason `kms:ReplicateKey` is `grant` on such a key, and on no other. Decision 3 has no such row.
+
+**When an entry is read wider than it is written**
+
+- **A condition the import does not read** is left out of an `Allow`, with a note. So is every constraint of a grant on the encryption context.
+- **A principal that is not in the state** (a deleted role, a unique id, a `Federated` principal, a session of an unknown role) is read as its account, with a note. The sets of that account then reach the key by their own policies.
+- **A set with no account** is named where the policy names an account, with a note.
+- **`"*"`** names every set of the key's account and the anonymous caller, as Decision 6 says, and also the other accounts, whose sets need their own policies as well.
+- **A grant whose operations or grantee the state does not give** is read as any.
+- **A `Deny` of the key policy** is lifted by whoever's own policies allow `kms:PutKeyPolicy`, even when the key policy does not let them use it.
+- **A `Deny` with no `Action` or no `Resource`** denies nothing: such a statement "has no effect" ([key policy overview](https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-overview.html)). P50b read it as a deny.
+- **Actions are matched by deed, not by name.** A role allowed `Decrypt` under a key policy that delegates only `ReEncryptFrom` is read as reading the key.
+- **What KMS allows to no other account** (`PutKeyPolicy`, `ScheduleKeyDeletion`, `ReplicateKey`: "Cross-account use: No" in the [permissions reference](https://docs.aws.amazon.com/kms/latest/developerguide/kms-api-permissions-reference.html)) is read as allowed when both sides allow it.
+
+**Grants**
+
+- **`aws_kms_grant` is an entry that names its grantee**, in any account and with no policy of its own: the grantee uses the key "just as they would if the permissions came from a key policy or IAM policy" ([grants](https://docs.aws.amazon.com/kms/latest/developerguide/grants.html)).
+- **Whoever may create a grant** reaches `<Key>Grantee`, as since P48, but only when the key policy lets it. The grantee is a principal the caller chooses, so it can hold the data as well as the key. The import therefore gives `<Key>Grantee` `read` of every store under `caller(K)`, with a note on the key. Without this the check would be `met` wrongly.
+- **Whoever may write the key policy may then create a grant.** Beside a store under `caller(K)` this gets a set of its own, `<Key>NewGrantee`.
+- **Grants that AWS services create, and AWS RAM shares**, are not in a state. The note of P50b stays. Someone who reaches a key only through one of them is not read, so **a `cannot` on a key can still be `met` wrongly for that reason**.
+
+**Data under a key**
+
+- **The table of Decision 7 is followed.** `caller(K)` is written for the secret that RDS manages, and only when the secret and the database name the same key.
+- **Also `[K]`**: a queue, the volumes of an instance, a Redis group, an `aws_s3_object` with a key of its own, and the older inline block of a bucket. Decision 7 is silent on them. Leaving them out would have read deletion of the key as harmless.
+- **A key AWS manages** (`alias/aws/…`) is no customer key and is left out.
+- **A key that the state does not hold** gives a note and no component.
+- **`d-kms-06` stays with P50d**, since it asks about the login a secret holds. Decision 7 alone does not answer it.
+
+**The language, where the Decisions were silent**
+
+- **`admits: []` lets nobody in.** Leaving the field out asks nothing.
+- **An entry for an account does not let in a set that has no `account`**, and a warning says so (`AdmitsNoAccount`). The import never writes such a model.
+- **On a `shareable` component, whoever holds `grant` rewrites the policy**, and then `admits` stops nobody.
+- **`caller(K)` beside a key without `caller` asks for nothing** (`KeyNotRequired`).
+
+**Three wrong `met` of P47 and P50b, found here and fixed**
+
+- A principal that a resource policy itself lets rewrite that policy did not lift the policy's own `Deny`s. This held for buckets and the other stores too.
+- `aws:SourceArn` or `aws:SourceAccount` under a `Null` operator was read as "for a service only", though it lets everyone in.
+- A role of another account of the state with `Action: *` got the pattern `any("*")` and no name. A pattern stops at its account, so what a component of the first account lets that role do was lost.
+
+**Checks.** `keys.py` writes random key policies, grants and secrets, evaluates AWS's rules for them independently of the binary, and compares. A check that the rules reach and the binary calls `met` fails it. The figures are in the [README](../prototype/permissions/datastores/README.md#results-on-p50c-2026-12-22).
 
 ## Left out
 
