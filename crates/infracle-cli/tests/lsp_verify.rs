@@ -101,8 +101,8 @@ fn member(files: &[PathBuf]) -> &Path {
 }
 
 /// How `verify` judged each check, counted from its output: the `slo` and outage objective
-/// lines of each service, and the lines that start a check, a property or a
-/// `resistsCompromise`.
+/// lines of each service, and the lines that start a check, a property, a `resistsCompromise`
+/// or a `cannot`.
 fn cli_counts(target: &Path, basis: &str) -> (String, Value) {
     let out = Command::new(env!("CARGO_BIN_EXE_infracle"))
         .args(["verify", "--basis", basis])
@@ -118,6 +118,7 @@ fn cli_counts(target: &Path, basis: &str) -> (String, Value) {
         "meetsRpo(",
         "property ",
         "resistsCompromise(",
+        "cannot(",
     ];
     for line in text.lines() {
         let verdict_line = line.starts_with("  slo ")
@@ -476,6 +477,133 @@ fn a_property_a_compromise_check_and_an_outage_objective_sit_on_their_own_lines(
         shown.iter().any(|(l, m)| *l == line
             && m.starts_with("outage objective 2/y:")
             && m.ends_with("unmet")),
+        "{shown:?}"
+    );
+}
+
+/// The `cannot` checks of the two permission samples and of the audit's core probes: the
+/// server's counts are the CLI's, and each unmet check shows the CLI's line and chain on its
+/// own statement (docs/sat-performance.md, Decision 6).
+#[test]
+fn each_cannot_sits_on_its_check_with_the_line_and_chain_verify_prints() {
+    for rel in [
+        "samples/permissions/escalation.infra",
+        "samples/permissions/guardrails.infra",
+        "prototype/permissions/audit/core/c1.infra",
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = fs::canonicalize(tmp.path()).unwrap().join("model.infra");
+        let text = fs::read_to_string(repo().join(rel)).unwrap();
+        fs::write(&path, &text).unwrap();
+        let (cli, counts) = cli_counts(&path, "estimate");
+        let cannot = cli.lines().filter(|l| l.starts_with("cannot(")).count();
+        assert!(cannot >= 4, "{rel}: {cli}");
+        let (mut server, _) = Client::start(&[]);
+        server.open(&path, &text);
+        server.settle();
+        let answer = verify(&mut server, &path, "estimate");
+        assert_eq!(answer["result"], counts, "{rel}");
+        let published = verdicts(&server.settle());
+        let shown = published.get(&uri(&path)).cloned().unwrap_or_default();
+        // The CLI's unmet `cannot` lines with their chains, in order.
+        let blocks: Vec<String> = cli
+            .split_inclusive('\n')
+            .fold(Vec::<String>::new(), |mut out, line| {
+                if line.starts_with("cannot(") {
+                    out.push(line.to_string());
+                } else if line.starts_with("  ")
+                    && out.last().is_some_and(|b| b.starts_with("cannot("))
+                {
+                    out.last_mut().unwrap().push_str(line);
+                } else {
+                    out.push(String::new());
+                }
+                out
+            })
+            .into_iter()
+            .filter(|b| b.contains("): unmet") || b.contains(": unmet\n"))
+            .map(|b| b.trim_end().to_string())
+            .collect();
+        let statements: Vec<usize> = text
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.starts_with("cannot("))
+            .map(|(i, _)| i)
+            .collect();
+        let mine: Vec<(usize, String)> = shown
+            .iter()
+            .filter(|d| d["message"].as_str().unwrap().starts_with("cannot("))
+            .map(|d| {
+                (
+                    d["range"]["start"]["line"].as_u64().unwrap() as usize,
+                    d["message"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            mine.iter().map(|(_, m)| m.clone()).collect::<Vec<_>>(),
+            blocks,
+            "{rel}"
+        );
+        // Each sits on a `cannot` statement, the one whose verdict it is: the i-th unmet line
+        // of the CLI is the check on the i-th statement that is unmet.
+        let unmet_statements: Vec<usize> = cli
+            .lines()
+            .filter(|l| l.starts_with("cannot("))
+            .zip(&statements)
+            .filter(|(l, _)| l.ends_with(": unmet"))
+            .map(|(_, &s)| s)
+            .collect();
+        assert_eq!(
+            mine.iter().map(|&(l, _)| l).collect::<Vec<_>>(),
+            unmet_statements,
+            "{rel}"
+        );
+    }
+}
+
+/// A chain of `n` sets, each assuming the next, and five `cannot` checks along it: each check
+/// builds `n` rounds, which takes a debug build seconds at 400 sets, so only a stop inside the
+/// rounds of the first check gives an answer in time.
+fn long_chain(n: usize) -> String {
+    let mut out = String::new();
+    for i in 0..n {
+        let next = (i + 1).min(n - 1);
+        out +=
+            &format!("const S{i}: PermissionSet = {{ label: \"s\", allow: [assume(S{next})] }}\n");
+    }
+    for i in 0..5 {
+        out += &format!("cannot(S{i}, \"hold\", S{})\n", n - 1 - i);
+    }
+    out
+}
+
+#[test]
+fn a_cannot_past_its_deadline_is_not_decided_and_the_answer_comes_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = fs::canonicalize(tmp.path()).unwrap().join("chain.infra");
+    let text = long_chain(400);
+    fs::write(&path, &text).unwrap();
+    let mut server = Client::start_with_options(json!({ "verifyTimeoutSeconds": 0.1 }));
+    server.open(&path, &text);
+    server.settle();
+    let started = Instant::now();
+    let answer = verify(&mut server, &path, "estimate");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert_eq!(
+        answer["result"],
+        json!({ "met": 0, "unmet": 0, "notDecided": 5 }),
+        "{answer}"
+    );
+    let published = verdicts(&server.settle());
+    let shown: Vec<&str> = published[&uri(&path)]
+        .iter()
+        .map(|d| d["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(shown.len(), 5);
+    assert!(
+        shown[0].starts_with("cannot(S0, \"hold\", S399): not decided (Stopped:"),
         "{shown:?}"
     );
 }

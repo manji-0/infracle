@@ -57,13 +57,14 @@ pub fn run(read: &Resolved, basis: Basis, stop: Stop) -> Result<Ran, String> {
     let mut warnings = analysis.perfect_sla(Reads::Availability);
     warnings.extend(analysis.degraded_below_under_sla());
     let temporal = Temporal::new(&checked).stopping(stop.clone());
-    let mut attack = Attack::new(model).stopping(stop);
+    let mut attack = Attack::new(model).stopping(stop.clone());
     let findings = verdicts(
         &analysis,
         &temporal,
         Config::default(),
         &mut attack,
         DEFAULT_MAX_SET,
+        &stop,
     );
     Ok(Ran { findings, warnings })
 }

@@ -169,13 +169,15 @@ pub struct Finding {
 }
 
 /// Every verdict `verify` prints, in its order, with nothing else: no figure, no cut set, no
-/// importance. The language server shows these (docs/lsp.md, stage 3).
+/// importance. The language server shows these (docs/lsp.md, stage 3). `stop` gives up the
+/// `cannot` checks as `Analysis`, `Temporal` and `Attack` give up theirs.
 pub fn verdicts(
     a: &Analysis,
     temporal: &Temporal,
     config: Config,
     attack: &mut Attack,
     max_set: usize,
+    stop: &crate::stop::Stop,
 ) -> Vec<Finding> {
     let model = a.model;
     let mut found = Vec::new();
@@ -234,6 +236,20 @@ pub fn verdicts(
         let mut text = String::new();
         compromise(model, &[report], false, &mut text);
         push(model.compromise[i].span, judged, text);
+    }
+    if !model.cannot.is_empty() {
+        let report = crate::permissions::analyse(model, false, false, stop);
+        for r in &report.checks {
+            use crate::permissions::CannotVerdict;
+            let judged = match r.verdict {
+                CannotVerdict::Met => Judged::Met,
+                CannotVerdict::Unmet { .. } => Judged::Unmet,
+                CannotVerdict::Stopped => Judged::NotDecided,
+            };
+            let mut text = String::new();
+            cannot_lines(model, r, &mut text);
+            push(model.cannot[r.check].span, judged, text);
+        }
     }
     found
 }
