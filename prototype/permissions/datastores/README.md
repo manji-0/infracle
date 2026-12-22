@@ -101,6 +101,6 @@ Seconds, median of three runs, one benchmark at a time (load average 2 to 5 on 1
 | `guarded` 400 `compromise` | 8.0 | 3.94 | 4.67 | 5.19 | 5.64 | 5.16 |
 | `guarded` 400 `verify` | 0.1 | 0.02 | 0.02 | 0.03 | 0.02 | 0.02 |
 
-The first two rows were measured while the machine was still settling. In alternating runs afterwards, against the binary of `0c1fe2a` on the base models, the medians were 1.03 s against 1.01 (`audit-chain` 100), 1.37 against 1.33 (`audit-sparse` 100), 2.55 against 2.35 (`chain` 400) and 11.01 against 9.92 (`audit-chain` 200). A model without the new fields is thus 2 to 11% slower, with the same output.
+The first two rows were measured while the machine was still settling. In alternating runs afterwards, against the binary of `0c1fe2a` on the base models, the medians were 1.03 s against 1.01 (`audit-chain` 100), 1.37 against 1.33 (`audit-sparse` 100), 2.55 against 2.35 (`chain` 400) and 11.01 against 9.92 (`audit-chain` 200). With other programs running (load average 7), `audit-sparse` 200 took 33.5 s against 29.8 on the older binary, close to its budget of 35. A model without the new fields is thus 2 to 12% slower, with the same output.
 
 `out/` holds the generated files and is not tracked.
