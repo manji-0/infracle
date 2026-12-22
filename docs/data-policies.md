@@ -8,7 +8,7 @@
 <!-- constrained-by ./managed-templates.md#decision-11-new-aws-rows -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-22); P50a and P50b are implemented and reach main together (Decision 15); P50c is implemented on `p50c-impl`.** P50d and P50e are not started. Each Decision below records the option taken; [Implemented (P50a and P50b)](#implemented-p50a-and-p50b) and [Implemented (P50c)](#implemented-p50c) say where the implementation had to choose. "Today" is the release binary of `1901b67`.
+Status: **the user took every recommended Decision (2026-12-22); P50a and P50b are implemented and reach main together (Decision 15); P50c and P50d are implemented.** P50e is not started. Each Decision below records the option taken; [Implemented (P50a and P50b)](#implemented-p50a-and-p50b), [Implemented (P50c)](#implemented-p50c) and [Implemented (P50d)](#implemented-p50d) say where the implementation had to choose. "Today" is the release binary of `1901b67`.
 
 The permission model knows databases, queues, topics, functions and machines. It does not know where most data lies. A role with `s3:*`, `dynamodb:*`, `kms:*` and `secretsmanager:*` reaches nothing (the audit's `aws-94`), a bucket policy that admits everyone is not read (O8), and a set that reads the secret of a database is not said to read the database (X2). This memo decides what these resources are in the model, what each action on them gives, how their own policies join with identity policies, and what a secret or a key unlocks.
 
@@ -339,7 +339,7 @@ A reader of the login is said to reach the database whether or not the network l
 | `guarded` 400 `verify` | 0.1 | 0.02 | 0.02 | 0.03 |
 
 - **Measured: stores.** One store per two sets, read by three sets each. A store is a component whatever its type, so this is its real cost.
-- **A stand-in: secrets.** One secret per eight sets. Each is written as a function that runs as the login, which is the same edge in today's syntax, and each adds a login set.
+- **A stand-in at design time: secrets** (measured with the real field since P50d, [README](../prototype/permissions/datastores/README.md#results-on-p50d-2026-12-23)). One secret per eight sets. Each is written as a function that runs as the login, which is the same edge in today's syntax, and each adds a login set.
 - **Not measured at design time: `grant` on a component with its outsider, `admits` and `encryptedWith`.** Today's binary has no equivalent. `grant` is measured since P50b and the other two since P50c, all within every budget ([README](../prototype/permissions/datastores/README.md#results-on-p50c-2026-12-22)). By P49's count a set block asks `n + 3|C|` goals, for `n` sets and `|C|` components. `grant` adds one deed per shareable component to the rounds, and at most `|C|` formulas; `admits` and `caller(K)` add conditions to formulas that exist. An extrapolation, no more.
 
 | Option | Effect | Cost |
@@ -392,7 +392,7 @@ Decisions 1 to 5, 8, 11 and 13 are implemented. The evaluator is `crates/infracl
 
 **What stays unread, and says so.** Until the later stages land, the import prints a note for each of these:
 
-- **Secrets (Decision 9, P50d).** A secret has a note that what it unlocks is not read. A `cannot` on the database behind it can be `met` wrongly, as before P50.
+- **Secrets (Decision 9).** Read since [P50d](#implemented-p50d).
 - **Google Secret Manager and Cloud KMS (Decision 12, P50e)** stay `// not modeled:`.
 
 **The language**
@@ -481,7 +481,7 @@ A note names each such set. The cost: a set that only another role can grant is 
 - **Also `[K]`**: a queue, the volumes of an instance, a Redis group, an `aws_s3_object` with a key of its own, and the older inline block of a bucket. Decision 7 is silent on them. Leaving them out would have read deletion of the key as harmless.
 - **A key AWS manages** (`alias/aws/…`) is no customer key and is left out.
 - **A key that the state does not hold** gives a note and no component.
-- **`d-kms-06` stays with P50d**, since it asks about the login a secret holds. Decision 7 alone does not answer it.
+- **`d-kms-06` was answered in P50d**, since it asks about the login a secret holds. Decision 7 alone does not answer it.
 
 **The language, where the Decisions were silent**
 
@@ -501,6 +501,56 @@ A note names each such set. The cost: a set that only another role can grant is 
 **A grant and a permissions boundary.** The KMS pages do not say how they meet. A grantee uses the key "just as they would if the permissions came from a key policy", so a grant to a user's ARN or to a session passes the boundary, and one to a role's ARN does not.
 
 **Checks.** `keys.py` writes random key policies, grants and secrets, evaluates AWS's rules for them independently of the binary, and compares. A check that the rules reach and the binary calls `met` fails it. The figures are in the [README](../prototype/permissions/datastores/README.md#results-on-p50c-2026-12-22).
+
+## Implemented (P50d)
+
+<!-- derived-from #decision-9-what-a-secret-unlocks -->
+<!-- derived-from #decision-10-restore-and-the-data-api -->
+<!-- derived-from #decision-14-cost -->
+<!-- constrained-by ./grant-scope.md#grant-on-a-set-and-on-an-account -->
+<!-- constrained-by ./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny-covers -->
+
+Decisions 9 and 10 are implemented. `unlocks` is a field of a component ([language-reference.md](./language-reference.md#permission-sets)). The evaluator is `crates/infracle-core/src/permissions/mod.rs`. The import is `secrets.rs` (what a value holds) and `iam_aws/databases.rs` (logins, copies, the Data API) under `crates/infracle-core/src/terraform/`.
+
+**An AWS fact that Decision 10 does not match.** Decision 10 (c) lets RDS keep the password of a restored copy in a new secret for every engine. The pages allow that at restore for RDS for Oracle only: `ManageMasterUserPassword` of [`RestoreDBInstanceFromDBSnapshot`](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_RestoreDBInstanceFromDBSnapshot.html) "Applies to RDS for Oracle only". The import follows the Decision as written, which is the wider reading: for another engine a set that restores, creates secrets and reads them is said to open the copy.
+
+**What no output holds: a value.** Values are compared in memory. No note, name, error or drift message holds a value, a part of one, its length or a hash. Two errors of the state reader printed the resource they could not read, with its values. They now name its address, type and name only.
+
+**What a secret holds**
+
+- **A text of the value is each string of its JSON**, also in JSON inside a string, in Base64 or percent-encoded. A password counts when a text is equal to it, or holds it and it has eight characters or more, the shortest RDS accepts.
+- **An address is one of the database, of a cluster's instance or endpoint, of a proxy that leads to it, or of a Route 53 record that points at one of these.** Where the state gives no address, the identifier followed by an RDS host name counts.
+- **An access key counts by its id or its secret, and a console password by its text.**
+- **A replica has the logins of its source. A database restored from another may still have them**, so it is held as not proven.
+- **The place of a login is proven by the master password only**: by the secret RDS manages, or by a value that holds the password. A secret that names the host with another user's password proves no place.
+- **A secret holds what all its versions hold together.** One version that is not known makes the secret unknown. So does rotation.
+
+**Read wider than the state proves, each with a note**
+
+- **A value with a text of eight characters or more, under any key, may be the password of a database whose password the state does not give.** Decision 9's table reads a value without a `password` key as holding none. Under a key such as `token` that may be wrong when nothing can be compared.
+- **A secret whose ARN is not known yet** is matched against every ARN its name allows, `rds!` for one RDS manages. An `Allow` covers it when it covers one of them, and a `Deny` only when it covers all.
+- **A version that names no secret** may be of each secret of the state, and leaves each as unknown as it was.
+- **A proxy whose targets the state does not show** makes its secret hold every login.
+- **An access key id that is of no key of the state** makes its secret hold every IAM user.
+- **A secret with a replica in another Region** is read through each of their ARNs, and its reader is asked for no key.
+- **Who opens a copy** is asked for one way only: `rds:ModifyDBInstance` or `ModifyDBCluster` on some name, `rds-db:connect` on a resource id with a wildcard, or the secret RDS makes. Who may write the policy of that secret counts as its reader. Any set of the account may have restored it. A boundary that leaves one way open leaves them all open.
+- **A `Deny` closes a copy only when it covers every way**, on every name.
+- **The Data API** asks for one `Allow` of `GetSecretValue` that may name a secret with a login of the cluster. A secret that is not in the state may be one. A `Deny`, a condition or a boundary on that action does not take the Data API away. A ceiling that leaves the secret open leaves the copy open, whoever makes the secret.
+
+**Left out where it adds nothing.** A set that already logs in to the database, by everything on everything or by `rds-db:connect` without a condition, gains nothing from its secret or its copy. When no other set reaches a secret whose ARN is unknown, or a copy, and the state has one account, no boundary, no organization and no `Deny` of a way into a database, neither is written. This keeps the pinned output of `aws-iam-escalation`, whose managed secret has no ARN.
+
+**A wrong `met` that Decision 9 itself leaves.** An unknown secret is read as holding every login whose own place is not proven. A second copy of a proven login, in a secret whose value the state does not show, is therefore not seen. `logins.py` counts these apart. Reading an unknown secret as holding every login would close it, and every state with one unknown secret would then reach every database.
+
+**Not read, so a `cannot` on the database can be `met` wrongly**
+
+- A password in an SSM parameter, an environment variable or user data.
+- `rds-db:connect` on a proxy (`dbuser:prx-…`), and `rds-data:BatchExecuteStatement`, which has no row (a note names it).
+- `rds:CreateDBInstanceReadReplica` and `rds:CreateBlueGreenDeployment`, which also make a second database with the data.
+- The auth token of an ElastiCache group in a secret.
+
+**Drift.** `unlocks` is compared for a model with a `cannot`. A login the state proves and the model leaves out is a difference, and so is one of a database or a user of the state that the model adds. A login that is only assumed may be left out: that is the claim its note asks for. A secret that the state only names is compared by its label, and is reported when no declaration has it.
+
+**Checks.** `logins.py` draws random secrets, databases, boundaries and policies, evaluates AWS's rules independently of the binary, and compares. It found one wrong `met` while the import was written: a version that names no secret made another secret look whole. The figures are in the [README](../prototype/permissions/datastores/README.md#results-on-p50d-2026-12-23).
 
 ## Left out
 

@@ -643,6 +643,10 @@ fn an_access_key_in_a_secret_is_the_user() {
     let mut all = user(whole());
     all.retain(|r| r["type"] != "aws_iam_access_key");
     let out = with_value(&text, all);
+    note(
+        &out,
+        "an access key that is no aws_iam_access_key of the state",
+    );
     assert!(reaches(&out, "IamRoleAtk", "hold", "IamUserCi"), "{out}");
 }
 
@@ -876,6 +880,7 @@ fn a_restore_alone_opens_nothing_and_each_way_in_opens_the_copy() {
     let restore = allow(json!(RESTORE), "*");
     let out = copy_run(json!({}), json!([restore]));
     assert!(!reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+    note(&out, "whether a copy exists is not");
     assert!(
         decl(&out, "DbInstanceOrdersCopy").contains("createdBy: [IamRoleAtk]"),
         "{out}"
@@ -1026,6 +1031,112 @@ fn the_data_api_needs_a_secret_that_may_hold_a_login_of_the_cluster() {
     let half = "arn:aws:secretsmanager:ap-northeast-1:111111111111:secret:db-??????";
     let out = data_api(token, json!([call, allow(json!(GET), half)]));
     assert!(!reaches(&out, "IamRoleAtk", "read", CLUSTER), "{out}");
+}
+
+#[test]
+fn a_deny_of_the_secret_does_not_take_the_data_api_away() {
+    // Which secret the caller uses is not known, so a Deny of one, or one under a condition, proves
+    // nothing. One of every secret is read the same way, which is wider than AWS.
+    let out = data_api(
+        vec![],
+        json!([
+            allow(json!(["rds-data:ExecuteStatement", GET]), "*"),
+            deny(json!(GET), SECRET)
+        ]),
+    );
+    assert!(reaches(&out, "IamRoleAtk", "read", CLUSTER), "{out}");
+    note(
+        &out,
+        "a Deny, a condition or a permissions boundary on secretsmanager:GetSecretValue",
+    );
+}
+
+#[test]
+fn a_boundary_that_leaves_one_way_into_a_copy_leaves_them_all() {
+    let run = |limit: Value| {
+        let mut all = role(
+            HOME,
+            "atk",
+            json!([
+                allow(
+                    json!([RESTORE, "rds:ModifyDBInstance"]),
+                    "arn:aws:rds:ap-northeast-1:111111111111:db:copy-*"
+                ),
+                allow(json!(RESTORE), "*")
+            ]),
+        );
+        all[0]["values"]["permissions_boundary"] = json!(format!("arn:aws:iam::{HOME}:policy/b"));
+        all.extend([
+            orders(json!({"resource_id": "db-ORDERS"})),
+            res(
+                "aws_iam_policy.b",
+                json!({"name": "b", "arn": format!("arn:aws:iam::{HOME}:policy/b"),
+                       "policy": doc(json!([limit]))}),
+            ),
+        ]);
+        reaches(&import(&all), "IamRoleAtk", "read", DB)
+    };
+    assert!(run(allow(json!("rds:*"), "*")));
+    // Wider than AWS: this boundary leaves only the secret, and the role may only reset.
+    assert!(run(allow(json!(GET), "*")));
+    assert!(!run(allow(json!("s3:*"), "*")));
+}
+
+#[test]
+fn a_role_that_may_write_its_own_policies_opens_a_copy_within_its_boundary() {
+    let run = |limit: Value| {
+        let mut all = role(
+            HOME,
+            "atk",
+            json!([allow(
+                json!("iam:PutRolePolicy"),
+                &format!("arn:aws:iam::{HOME}:role/atk")
+            )]),
+        );
+        all[0]["values"]["permissions_boundary"] = json!(format!("arn:aws:iam::{HOME}:policy/b"));
+        all.extend([
+            orders(json!({"resource_id": "db-ORDERS", "engine": "oracle-ee"})),
+            res(
+                "aws_iam_policy.b",
+                json!({"name": "b", "arn": format!("arn:aws:iam::{HOME}:policy/b"),
+                       "policy": doc(json!([allow(json!("iam:PutRolePolicy"), "*"), limit]))}),
+            ),
+        ]);
+        reaches(&import(&all), "IamRoleAtk", "read", DB)
+    };
+    assert!(run(allow(
+        json!([RESTORE, "secretsmanager:CreateSecret", GET]),
+        "*"
+    )));
+    assert!(!run(allow(json!("s3:*"), "*")));
+}
+
+#[test]
+fn a_replicated_secret_asks_its_reader_for_no_key() {
+    // Each replica is under a key of its own Region, which the state may not name.
+    let arn = MANAGED;
+    let s = res(
+        "aws_secretsmanager_secret.db",
+        json!({"arn": arn, "id": arn, "name": "rds!db-0000", "kms_key_id": KEY,
+               "replica": [{"region": "eu-west-1"}]}),
+    );
+    let key = res(
+        "aws_kms_key.k",
+        json!({"arn": KEY, "key_id": "k1", "id": "k1", "policy": ""}),
+    );
+    let db = orders(json!({"master_user_secret": [{"secret_arn": arn, "kms_key_id": KEY}]}));
+    let mut all = role(
+        HOME,
+        "atk",
+        json!([allow(
+            json!(GET),
+            &arn.replace("ap-northeast-1", "eu-west-1")
+        )]),
+    );
+    all.extend([s, key, db]);
+    let out = import(&all);
+    assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+    note(&out, "its replicas do not name one key");
 }
 
 #[test]

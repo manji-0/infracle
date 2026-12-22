@@ -191,6 +191,7 @@ impl<'a> Reading<'_, 'a> {
     ) -> Vec<Item> {
         let mine = self.account_of(who);
         let by = Statements(vec![st]);
+        let ceiling = self.in_ceiling;
         let mut out = Vec::new();
         for c in &mut self.copies {
             if c.account.is_some() && mine.is_some() && c.account != mine {
@@ -200,8 +201,10 @@ impl<'a> Reading<'_, 'a> {
                 by.covers_some(action, &Template(t))
                     && (*action != CONNECT || names_new_id(st.resource.as_ref()))
             });
-            // What a guardrail allows an account is no request of one set.
-            let secret = who.set().is_none_or(|s| c.has_secret(s)) && {
+            // What a ceiling leaves open says nothing of who makes the secret: the set may be granted
+            // the rest.
+            let made = ceiling || who.set().is_none_or(|s| c.has_secret(s));
+            let secret = made && {
                 let t = c.secret();
                 [GET, SHARE]
                     .iter()
@@ -291,6 +294,12 @@ impl<'a> Reading<'_, 'a> {
                 }
                 continue;
             }
+            self.notes.add(
+                &c.of.address,
+                "who may restore a copy of it is known, and whether a copy exists is not: a set that \
+                 may reset the password of one, connect to one or read the secret RDS makes for one \
+                 is read as reading the database",
+            );
             let mut draft = Draft::new(
                 c.identity,
                 c.base,
@@ -344,6 +353,45 @@ impl<'a> Reading<'_, 'a> {
                     })
                 });
                 if own || named {
+                    let only_outside = !named
+                        && holders.iter().all(|s| {
+                            let names = self.declared_at(s).names(Deed::Read);
+                            !policies[i].iter().flat_map(|x| &x.statements).any(|st| {
+                                let by = Statements(vec![st]);
+                                st.effect == Effect::Allow
+                                    && names.iter().any(|a| by.covers_some(GET, &Template(a)))
+                            })
+                        });
+                    let calls = policies[i]
+                        .iter()
+                        .flat_map(|x| &x.statements)
+                        .any(|st| st.effect == Effect::Allow && st.action.covers(DATA_API, false));
+                    // Which secret the caller names is not known, so what limits the read of one takes
+                    // nothing away.
+                    let limited = p.attrs.text("permissions_boundary").is_some()
+                        || policies[i].iter().flat_map(|x| &x.statements).any(|st| {
+                            st.action.covers(GET, false)
+                                && (st.effect == Effect::Deny
+                                    || st.condition.iter().flatten().next().is_some())
+                        });
+                    if calls && limited {
+                        self.notes.add(
+                            &p.address,
+                            format!(
+                                "a Deny, a condition or a permissions boundary on {GET} is not read for \
+                                 {DATA_API} on {cluster}, which stays allowed"
+                            ),
+                        );
+                    }
+                    if only_outside && calls {
+                        self.notes.add(
+                            &p.address,
+                            format!(
+                                "it may read a secret that is not in the state, which may hold a \
+                                 login of {cluster}; read as having one for {DATA_API}"
+                            ),
+                        );
+                    }
                     self.data_api.insert((&p.address, cluster));
                 }
             }

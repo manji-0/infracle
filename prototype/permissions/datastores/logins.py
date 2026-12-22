@@ -7,6 +7,8 @@ three principals of the databases' account and one of another. What a secret rea
 then what the state shows of it: its value, two values, a null, no version, a rotated value, an ARN or a
 `secret_id` known only after apply. The rules of AWS are written out here without the import's table:
 
+  - a role that may write its own policies allows itself everything, within its boundary; without one it
+    holds each principal of its account;
   - a role whose trust names another of its account is assumed by it, unless a boundary leaves that out;
   - in one account a request needs an Allow of the principal or of the secret's policy; across accounts
     both; a Deny on either side wins;
@@ -46,6 +48,7 @@ GET, SHARE, CREATE = (f"secretsmanager:{x}" for x in ("GetSecretValue", "PutReso
 RESTORE = {"one": "rds:RestoreDBInstanceFromDBSnapshot", "two": "rds:RestoreDBClusterFromSnapshot"}
 RESET = {"one": "rds:ModifyDBInstance", "two": "rds:ModifyDBCluster"}
 CONNECT, QUERY = "rds-db:connect", "rds-data:ExecuteStatement"
+SELF = "iam:PutRolePolicy"
 DBS = ["one", "two"]
 DECL = {"one": "DbInstanceOne", "two": "RdsClusterTwo"}
 DB_ARN = {"one": f"arn:aws:rds:{R}:{HOME}:db:one", "two": f"arn:aws:rds:{R}:{HOME}:cluster:two"}
@@ -120,7 +123,7 @@ def make(rng):
     users = ["*", f"arn:aws:rds-db:{R}:{HOME}:dbuser:{RID['one']}/app", f"arn:aws:rds-db:*:*:dbuser:*/app",
              f"arn:aws:rds-db:{R}:{HOME}:dbuser:cluster-*/app"]
     pool = [([GET], secrets), ([GET], secrets), ([GET, CREATE], secrets), ([SHARE], secrets), ([CREATE], ["*"]),
-            (list(RESTORE.values()), ["*", SNAPSHOT["one"], SNAPSHOT["two"]]), ([RESTORE["one"], CREATE], ["*"]),
+            (list(RESTORE.values()), ["*", SNAPSHOT["one"], SNAPSHOT["two"]]), ([RESTORE["one"], CREATE], ["*"]), ([RESTORE["one"], CREATE, GET], ["*"]),
             (list(RESET.values()), copies), ([CONNECT], users), ([QUERY], ["*", DB_ARN["two"]])]
 
     def statement(effect):
@@ -132,6 +135,11 @@ def make(rng):
             w["own"][p].append(statement("Deny"))
         if rng.random() < 0.25:
             w["boundary"][p] = [statement("Allow") for _ in range(rng.randint(1, 3))]
+        # A role that writes its own policies, within its boundary or with one that shuts this out.
+        if p[0] == "role" and rng.random() < 0.08:
+            w["own"][p].append({"Effect": "Allow", "Action": [SELF], "Resource": [arn(p)]})
+            if p in w["boundary"] and rng.random() < 0.8:
+                w["boundary"][p].append({"Effect": "Allow", "Action": [SELF], "Resource": ["*"]})
     w["join"] = rng.random() < 0.3
     return w
 
@@ -262,9 +270,12 @@ def says(statements, effect, action, resource):
                any(glob(r, resource) for r in st["Resource"]) for st in statements)
 
 
+ALL = [{"Effect": "Allow", "Action": ["*"], "Resource": ["*"]}]
+
+
 def may(w, p, action, resource, policy=(), account=HOME, wide=False):
     """One request of `p`."""
-    own, limit = w["own"][p], w["boundary"].get(p)
+    own, limit = ALL if p in w["free"] else w["own"][p], w["boundary"].get(p)
     if not wide:
         if says(own, "Deny", action, resource):
             return False
@@ -303,6 +314,10 @@ def outsider(action, at, policy, wide):
 
 def reach(w, start, wide=False, decided=True):
     holds, logins = {start}, set()
+    writes = lambda p: says(w["own"][p], "Allow", SELF, arn(p)) and (
+        p not in w["boundary"] or says(w["boundary"][p], "Allow", SELF, arn(p)))
+    # Where one role of an account may be granted rights, the import reads each set of it as granted them.
+    w = dict(w, boundary=dict(w["boundary"]), free={p for p in WHO if wide and any(q[1] == p[1] and says(w["own"][q], "Allow", SELF, arn(q)) for q in WHO)})
     contents = may_hold(w) if wide else really(w, decided)
     policies = {secret_arn(s, x["account"]): (x["policy"], x["account"]) for s, x in w["secrets"].items()}
     if wide:
@@ -317,6 +332,14 @@ def reach(w, start, wide=False, decided=True):
         return any(may(w, p, a, x, policy, account, wide) for a in ([GET, SHARE] if unsaid else [GET])
                    for x in ([managed("one"), managed("two")] if unsaid else [at]))
     for _ in range(6):
+        for p in [p for p in holds if writes(p)]:
+            w["free"].add(p)
+            if p not in w["boundary"]:
+                # Everything in its account: each principal there, without its boundary and its Denies.
+                mine = {q for q in WHO if q[1] == p[1]}
+                holds |= mine
+                w["free"] |= mine
+                w["boundary"] = {q: b for q, b in w["boundary"].items() if q not in mine}
         # C's trust names A by its ARN, which is enough in one account, and no boundary here allows sts.
         if w["join"] and A in holds and A not in w["boundary"]:
             holds.add(C)
@@ -350,7 +373,7 @@ def reach(w, start, wide=False, decided=True):
 
 def asks_elsewhere(w, p):
     """It may ask for a secret, whatever the answer: the import reads the Allow alone."""
-    return any(st["Effect"] == "Allow" and GET in st["Action"] for st in w["own"][p]) or any(
+    return p in w["free"] or any(st["Effect"] == "Allow" and GET in st["Action"] for st in w["own"][p]) or any(
         x["policy"] and x["policy"][0]["Effect"] == "Allow" for x in w["secrets"].values())
 
 
