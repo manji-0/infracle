@@ -307,6 +307,9 @@ fn an_override_body_completes_like_a_body_of_its_type() {
         );
     }
     // A field the base writes may be written again; one this body writes is left out.
+    // A field a component may carry besides its figures: whether a policy of its own may be
+    // rewritten (docs/data-policies.md, Decision 5).
+    assert!(label_set(&at("override Web { §")).contains("shareable"));
     let fields = label_set(&at("override Tier { needs: 2, §"));
     assert!(fields.contains("label"), "{fields:?}");
     assert!(!fields.contains("needs"), "{fields:?}");
