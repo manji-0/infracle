@@ -10,10 +10,6 @@ use super::super::iam_actions::{Row, Target};
 use super::super::stores::is_for_bucket;
 use super::*;
 
-/// What a grant of `WRITE` gives beyond `write` (docs/data-policies.md, Open questions).
-const NO_DELETE: &str = "read as giving `write` only: its credentials also delete objects and \
-                         change their lists, which is not read yet";
-
 /// The resources that hold a part of a store's policy, with the type each is for: listed as not
 /// modeled when the import does not declare what they are for.
 const PARTS: &[(&str, Target)] = &[
@@ -1155,25 +1151,33 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    /// What the access grants of an account give, by the principal each is for. With none in the
-    /// state, every bucket is read as granted to whoever asks.
+    /// What the access grants of an account give, by the principal each is for: `WRITE` holds the
+    /// deletes, and the lists of the objects where the bucket's may be on (Decision 3). With no
+    /// grant in the state, every bucket is read as granted to whoever asks.
     fn access_grants(
         &mut self,
         account: &str,
         buckets: &[&'a Address],
     ) -> Vec<(Option<String>, Vec<Item>)> {
-        let deeds = |permission: Option<&str>| match permission {
-            Some("READ") => vec![Deed::Read],
-            Some("WRITE") => vec![Deed::Write],
-            _ => vec![Deed::Read, Deed::Write],
-        };
-        let on = |deeds: Vec<Deed>, buckets: &[&Address]| -> Vec<Item> {
+        let lists: BTreeSet<&Address> = buckets
+            .iter()
+            .copied()
+            .filter(|b| self.declared_at(b).lists)
+            .collect();
+        let on = |permission: Option<&str>, buckets: &[&Address]| -> Vec<Item> {
+            let (reads, writes) = (permission != Some("WRITE"), permission != Some("READ"));
             buckets
                 .iter()
                 .flat_map(|b| {
-                    deeds
-                        .iter()
-                        .map(|d| Item::on(*d, Identity::Resource((*b).clone())))
+                    [
+                        (Deed::Read, reads),
+                        (Deed::Write, writes),
+                        (Deed::Delete, writes),
+                        (Deed::Grant, writes && lists.contains(b)),
+                    ]
+                    .into_iter()
+                    .filter(|&(_, given)| given)
+                    .map(|(d, _)| Item::on(d, Identity::Resource((*b).clone())))
                 })
                 .collect()
         };
@@ -1190,9 +1194,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 "no aws_s3control_access_grant is in the state; every bucket is read as granted to \
                  whoever may call it",
             );
-            self.notes
-                .add(format!("s3:GetDataAccess in {account}"), NO_DELETE);
-            return vec![(None, on(deeds(None), buckets))];
+            return vec![(None, on(None, buckets))];
         }
         let mut out: BTreeMap<Option<String>, Vec<Item>> = BTreeMap::new();
         for g in grants {
@@ -1222,11 +1224,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     scope.is_none_or(|s| s == "*" || Some(s) == name)
                 })
                 .collect();
-            let given = deeds(g.attrs.text("permission"));
-            if given.contains(&Deed::Write) {
-                self.notes.add(&g.address, NO_DELETE);
-            }
-            out.entry(grantee).or_default().extend(on(given, &named));
+            out.entry(grantee)
+                .or_default()
+                .extend(on(g.attrs.text("permission"), &named));
         }
         out.into_iter().filter(|(_, i)| !i.is_empty()).collect()
     }

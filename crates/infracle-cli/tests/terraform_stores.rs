@@ -819,34 +819,44 @@ fn a_convenience_value_the_state_gives_no_member_for_is_named() {
 
 // ---- what S3 Access Grants give (Decision 3) ----------------------------------------------------
 
+/// The caller of S3 Access Grants, with the grant of `permission`, if any, in the state.
+fn grantee(permission: Option<&str>, lists: Vec<Value>) -> String {
+    let grants = "arn:aws:s3:ap-northeast-1:111111111111:access-grants/default";
+    let mut all = role("app", json!([allow(json!("s3:GetDataAccess"), grants)]));
+    all.push(bucket());
+    all.extend(permission.map(|p| {
+        res(
+            "aws_s3control_access_grant.g",
+            json!({"account_id": ACCOUNT, "permission": p, "grant_scope": "s3://data/*",
+                   "grantee": [{"grantee_type": "IAM", "grantee_identifier": app_arn()}]}),
+        )
+    }));
+    import(with(lists, all))
+}
+
 #[test]
-fn an_access_grant_that_writes_says_that_a_delete_is_not_read() {
-    let caller = |permission: Option<&str>| {
-        let grants = "arn:aws:s3:ap-northeast-1:111111111111:access-grants/default";
-        let mut all = role("app", json!([allow(json!("s3:GetDataAccess"), grants)]));
-        all.push(bucket());
-        all.extend(permission.map(|p| {
-            res(
-                "aws_s3control_access_grant.g",
-                json!({"account_id": ACCOUNT, "permission": p, "grant_scope": "s3://data/*",
-                       "grantee": [{"grantee_type": "IAM", "grantee_identifier": app_arn()}]}),
-            )
-        }));
-        import(with(vec![no_lists()], all))
-    };
-    let said = "its credentials also delete objects and change their lists, which is not read yet";
-    for permission in [Some("WRITE"), Some("READWRITE"), None] {
-        let out = caller(permission);
-        assert!(noted(&out, said), "{permission:?}\n{out}");
-        assert_eq!(
-            verdict(&out, r#"cannot(IamRoleApp, "write", S3BucketData)"#),
-            "unmet",
-            "{out}"
+fn an_access_grant_gives_what_its_permission_covers() {
+    // "Supported S3 actions in S3 Access Grants": `WRITE` holds the deletes and the object lists.
+    for (permission, may) in [
+        (Some("READ"), vec!["read"]),
+        (Some("WRITE"), vec!["write", "delete"]),
+        (Some("READWRITE"), vec!["read", "write", "delete"]),
+        (None, vec!["read", "write", "delete"]),
+    ] {
+        let out = grantee(permission, vec![no_lists()]);
+        for deed in ["read", "write", "delete"] {
+            let want = if may.contains(&deed) { "unmet" } else { "met" };
+            let check = format!(r#"cannot(IamRoleApp, "{deed}", S3BucketData)"#);
+            assert_eq!(verdict(&out, &check), want, "{permission:?} {deed}\n{out}");
+        }
+        assert!(
+            !out.contains("grant(S3BucketData)"),
+            "{permission:?}\n{out}"
         );
+        assert!(!noted(&out, "not read yet"), "{permission:?}\n{out}");
     }
-    let out = caller(Some("READ"));
-    assert!(!noted(&out, said), "{out}");
     // The grantee is a role of the state, and the grants instance is read.
+    let out = grantee(Some("READ"), vec![no_lists()]);
     has(
         &out,
         "S3AccessGrants111111111111App",
@@ -854,4 +864,22 @@ fn an_access_grant_that_writes_says_that_a_delete_is_not_read() {
     );
     assert!(!noted(&out, "its grantee is no role"), "{out}");
     assert!(!noted(&out, "names nothing the import declares"), "{out}");
+}
+
+#[test]
+fn an_access_grant_that_writes_changes_object_lists_only_where_they_may_be_on() {
+    for (permission, set, gives) in [
+        (Some("READ"), "S3AccessGrants111111111111App", false),
+        (Some("WRITE"), "S3AccessGrants111111111111App", true),
+        (Some("READWRITE"), "S3AccessGrants111111111111App", true),
+        (None, "S3AccessGrants111111111111", true),
+    ] {
+        let out = grantee(permission, vec![]);
+        let set = decl(&out, set);
+        assert_eq!(
+            set.contains("grant(S3BucketData)"),
+            gives,
+            "{permission:?}\n{out}"
+        );
+    }
 }
