@@ -89,7 +89,12 @@ fn key_of<'a>(r: &'a Resource, ids: &Ids<'a>) -> Option<&'a str> {
             .blocks("server_side_encryption")
             .into_iter()
             .find_map(|b| b.text("kms_key_arn")),
-        "aws_secretsmanager_secret" => r.attrs.text("kms_key_id"),
+        // A database's data goes with its key too (Decision 7).
+        "aws_secretsmanager_secret"
+        | "aws_db_instance"
+        | "aws_rds_cluster"
+        | "aws_elasticache_replication_group" => r.attrs.text("kms_key_id"),
+        "google_sql_database_instance" => r.attrs.text("encryption_key_name"),
         "google_storage_bucket" => r
             .attrs
             .blocks("encryption")

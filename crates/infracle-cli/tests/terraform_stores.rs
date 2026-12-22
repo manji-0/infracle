@@ -179,6 +179,20 @@ fn a_store_names_the_key_that_encrypts_it_in_a_note() {
         &format!("aws_s3_bucket.data: it is encrypted with the key {KEY}"),
     );
     assert!(!noted(&sse("alias/aws/s3"), "it is encrypted"));
+    // Deleting the key of a database deletes its data as well.
+    let db = |key: Value| {
+        import(vec![res(
+            "aws_db_instance.orders",
+            json!({"arn": format!("arn:aws:rds:ap-northeast-1:{ACCOUNT}:db:orders"), "identifier": "orders",
+                   "region": "ap-northeast-1", "availability_zone": "ap-northeast-1a", "multi_az": false, "engine": "postgres",
+                   "storage_encrypted": true, "kms_key_id": key}),
+        )])
+    };
+    note(
+        &db(json!(KEY)),
+        &format!("aws_db_instance.orders: it is encrypted with the key {KEY}"),
+    );
+    assert!(!noted(&db(json!("")), "it is encrypted"));
 }
 
 // ---- Decisions 2 and 3: the rows, and the parts of a store ----------------------------------------
