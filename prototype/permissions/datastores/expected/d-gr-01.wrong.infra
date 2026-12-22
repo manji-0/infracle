@@ -2,3 +2,4 @@
 // an existing RCP that does not reach the new kinds
 const KmsKeyK: Component = { label: "aws_kms_key.k", type: "key", in: ApNortheast1, account: AwsAccount111111111111, shareable: true, admits: [read(IdentityAnyone)], terraform: "aws_kms_key.k" }
 const IdentityAnyone: PermissionSet = { label: "anyone", allow: [read(KmsKeyK)], trusts: [], anyone: true }
+const RcpPerimeter111111111111: Guardrail = { label: "the option leaves the key out of the RCP", deny: [], bounds: [IdentityAnyone] }

@@ -16,11 +16,11 @@ const AwsAccount111111111111: Account = { label: "111111111111" } // G4
 const AwsAccount444455556666: Account = { label: "444455556666" } // G4 G7
 
 // app's inline policy holds a Deny, so it is a Policy with its allows (Decision 2 (c)).
-// Its Deny of sqs:SendMessage outside VpcMain denies no write: sqs:SetQueueAttributes and
-// sqs:AddPermission also give write on the queue (docs/guardrail-import.md, Decision 16, which the
-// user extended to identity policies on 2026-12-21). Its Deny of rds:DeleteDBInstance covers every
-// row that deletes an aws_db_instance.
-const IamRolePolicyApp: Policy = { label: "aws_iam_role_policy.app", allow: [write(SqsQueueJobs), assume(IamRoleDeployer)], deny: [delete(DbInstanceOrders)], account: AwsAccount111111111111, terraform: "aws_iam_role_policy.app" } // G2 D-conditions
+// Its Deny of sqs:SendMessage outside VpcMain covers the one row that gives write on a queue:
+// sqs:SetQueueAttributes and sqs:AddPermission rewrite the queue's policy, which is grant
+// (docs/data-policies.md, Decision 5; before it they gave write too, and the Deny denied none).
+// Its Deny of rds:DeleteDBInstance covers every row that deletes an aws_db_instance.
+const IamRolePolicyApp: Policy = { label: "aws_iam_role_policy.app", allow: [write(SqsQueueJobs), assume(IamRoleDeployer)], deny: [write(SqsQueueJobs).notFrom(VpcMain), delete(DbInstanceOrders)], account: AwsAccount111111111111, terraform: "aws_iam_role_policy.app" } // G2 D-conditions
 const IamRoleApp: PermissionSet = { label: "aws_iam_role.app", policies: [IamRolePolicyApp], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.app" } // D-table D-targets D-conditions G2 G4
 const IamRoleDeployer: PermissionSet = { label: "aws_iam_role.deployer", allow: [read(LambdaFunctionWorker), write(LambdaFunctionWorker), pass(IamRoleAdmin).from(VpcMain)], trusts: [IamRoleApp, IamRoleWorker, IamUserCi], account: AwsAccount111111111111, terraform: "aws_iam_role.deployer" } // D-table D-pass D-conditions G4
 // Decision 6: deployer's trust names worker, which is enough; the import no longer writes
@@ -31,7 +31,10 @@ const IamRoleAdmin: PermissionSet = { label: "aws_iam_role.admin", allow: [assum
 // holds the Deny (Decision 1, Decision 2).
 const IamRolePolicyBatch: Policy = { label: "aws_iam_role_policy.batch", allow: [grant(IamRoleBatch), revoke(IamRolePolicyBatch)], deny: [delete(DbInstanceOrders)], account: AwsAccount111111111111, terraform: "aws_iam_role_policy.batch" } // G1 G2
 const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", policies: [IamRolePolicyBatch], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.batch" } // D-table D-targets G2 G4
-const IamRoleReports: PermissionSet = { label: "aws_iam_role.reports", allow: [read("*"), write("*"), delete("*"), assume("*")], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.reports" } // D-table D-managed D-targets D-not G4
+// reports may do every action but iam:*. Rewriting the policy of the queue (sqs:SetQueueAttributes)
+// and of the function (lambda:AddPermission) is grant on each (docs/data-policies.md, Decisions 5
+// and 8), by name: no pattern, as the iam actions that give grant on a set are left out.
+const IamRoleReports: PermissionSet = { label: "aws_iam_role.reports", allow: [read("*"), write("*"), delete("*"), assume("*"), grant(LambdaFunctionWorker, SqsQueueJobs)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.reports" } // D-table D-managed D-targets D-not G4
 // P48 (docs/managed-templates.md, Pinned outputs): CloudWatchLambdaInsightsExecutionRolePolicy is in
 // the generated table of managed policies; it allows only logs:*, which gives nothing, so insights
 // holds nothing and creates nothing.
@@ -50,6 +53,7 @@ const IamUserCreated111111111111: PermissionSet = { label: "a user created in 11
 const IdentityAccount444455556666: PermissionSet = { label: "arn:aws:iam::444455556666:root", allow: [assume(IamRolePartner)], trusts: [], account: AwsAccount444455556666 } // D-principals D-names G4 G7
 
 override InstanceApp { runsAs: [IamRoleApp], account: AwsAccount111111111111 }
-override LambdaFunctionWorker { runsAs: [IamRoleWorker], account: AwsAccount111111111111 }
+// Both have a resource policy (docs/data-policies.md, Decision 5).
+override LambdaFunctionWorker { runsAs: [IamRoleWorker], account: AwsAccount111111111111, shareable: true }
 override DbInstanceOrders { account: AwsAccount111111111111 }
-override SqsQueueJobs { account: AwsAccount111111111111 }
+override SqsQueueJobs { account: AwsAccount111111111111, shareable: true }

@@ -463,12 +463,10 @@ const Block: Guardrail = { label: "b", deny: [read(Shop)], bounds: [Anon], accou
 fn a_guardrail_with_a_condition_binds_the_principal_outside_where_it_holds() {
     let with = |from: &str| {
         store_verdict(
-            &format!(
-                r#"const Lan: Network = {{ label: "lan" }}
-const Wan: Network = {{ label: "wan" }}
-const Editor: PermissionSet = {{ label: "e", allow: [grant(Shop)], deny: [read(Shop)], account: Prod }}
-const Fence: Guardrail = {{ label: "f", deny: [read(Shop).notFrom(Lan)], bounds: ["*"] }}"#
-            ),
+            r#"const Lan: Network = { label: "lan" }
+const Wan: Network = { label: "wan" }
+const Editor: PermissionSet = { label: "e", allow: [grant(Shop)], deny: [read(Shop)], account: Prod }
+const Fence: Guardrail = { label: "f", deny: [read(Shop).notFrom(Lan)], bounds: ["*"] }"#,
             &format!(r#"cannot(Editor, "read", Shop).from({from})"#),
         )
     };

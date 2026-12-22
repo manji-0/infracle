@@ -12,7 +12,7 @@ override const ReplicaD: Component = { label: "stream replica in zone d", type: 
 const PairAC: Role = { label: "replicas a+c", needs: 1, mode: "failover", switchover: 0s, replication: "sync" }
 const PairAD: Role = { label: "replicas a+d", needs: 1, mode: "failover", switchover: 0s, replication: "sync" }
 const PairCD: Role = { label: "replicas c+d", needs: 1, mode: "failover", switchover: 0s, replication: "sync" }
-override const S3BucketLoki: S3Standard = { label: "S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)", terraform: "aws_s3_bucket.loki",
+override const S3BucketLoki: S3Standard = { label: "S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)", shareable: true, terraform: "aws_s3_bucket.loki",
   in: ApNortheast1, estimate: 99.99, fulfils: [Store], backupInterval: 2h, backsUp: [PairAC, PairAD, PairCD] }
 override const Distributors: Role = { label: "distributors", needs: 1, requires: [Ring] }
 override const Ingest: Service = { label: "Ingest (push)", slo: 99.9, rpo: 0s,

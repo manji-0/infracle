@@ -191,6 +191,8 @@ pub(super) struct Outside {
     pub placed: Vec<(Identity, Identity)>,
     /// `(external component, the set it runs as)` (docs/grant-scope.md, Outsiders).
     pub joins: Vec<(Identity, Identity)>,
+    /// The components with a resource policy (docs/data-policies.md, Decision 5).
+    pub shareable: Vec<Identity>,
     /// The guardrails, in the order found.
     pub guards: Vec<GuardDraft>,
     /// Resources of a read type that the import still does not model (an Organizations policy
@@ -265,7 +267,8 @@ pub(super) fn identity_base(words: &str) -> String {
 /// account.
 pub(super) fn run(p: &mut Pass<'_>) {
     let ids: &Ids<'_> = p.ids;
-    let aws = iam_aws::has_iam(ids);
+    // A policy of a component says who reaches it, with or without a role in the state.
+    let aws = iam_aws::has_iam(ids) || iam_aws::resource::has_policied(ids);
     let gcp = iam_gcp::has_iam(ids);
     let mut notes = Notes::default();
     let mut outside = Outside::default();
@@ -286,6 +289,11 @@ pub(super) fn run(p: &mut Pass<'_>) {
     } else {
         reading.place_only();
     }
+    for address in &outside.unmodeled {
+        if let Some(r) = ids.resources().iter().find(|r| &r.address == address) {
+            p.not_modeled(r);
+        }
+    }
     if !aws && !gcp && outside.accounts.list.is_empty() {
         p.set_notes(notes.sorted(ids));
         return;
@@ -295,14 +303,10 @@ pub(super) fn run(p: &mut Pass<'_>) {
         accounts,
         placed,
         joins,
+        shareable,
         guards,
-        unmodeled,
+        ..
     } = outside;
-    for address in &unmodeled {
-        if let Some(r) = ids.resources().iter().find(|r| &r.address == address) {
-            p.not_modeled(r);
-        }
-    }
     // Names: the accounts by name base, the sets of the state in their order, then the
     // identities in the order of their names.
     let mut names: BTreeMap<Identity, String> = BTreeMap::new();
@@ -480,6 +484,9 @@ pub(super) fn run(p: &mut Pass<'_>) {
     }
     for (component, account) in placed {
         p.add_field(&component, Field::Account(account));
+    }
+    for component in shareable {
+        p.add_field(&component, Field::Shareable);
     }
     p.set_notes(notes.sorted(ids));
 }

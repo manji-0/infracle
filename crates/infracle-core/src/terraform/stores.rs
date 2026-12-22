@@ -102,7 +102,7 @@ fn key_of<'a>(r: &'a Resource, ids: &Ids<'a>) -> Option<&'a str> {
 
 /// What the import does not read of the stores yet, so that no output looks complete when it is
 /// not: the key that encrypts one (docs/data-policies.md, Decision 7), what a secret unlocks
-/// (Decision 9) and who a key's policy leaves out (Decision 6).
+/// (Decision 9) and whom a key's policy leaves out (Decision 6), which errs toward reachable.
 pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
     for r in ids
         .resources()
@@ -146,6 +146,11 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
                     &r.address,
                     "a set whose own policies allow the key is read as reaching it, whether or not \
                      the key policy lets the account's policies count",
+                );
+                notes.add(
+                    &r.address,
+                    "the grants AWS services create on it, and an account it is shared with by AWS \
+                     RAM, are not in a state",
                 );
             }
             "aws_s3_bucket" => notes.add(

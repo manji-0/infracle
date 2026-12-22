@@ -186,7 +186,7 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     // ---- queues, topics and functions (docs/compromise.md, S3b) ----
     // A channel, a function and what reads them are written together, once every mapping has
     // declared what it declares (channels.rs); the IAM resources and the policies are read for
-    // who may send. `aws_lambda_permission` is not read: it stays not modeled.
+    // who may send.
     folded("aws_sqs_queue"),
     folded("aws_sqs_queue_policy"),
     folded("aws_sns_topic"),
@@ -232,6 +232,21 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_iam_group_policy_attachment"),
     folded("aws_iam_user_group_membership"),
     folded("aws_iam_group_membership"),
+    // ---- P50: the policies of the stores and the functions (docs/data-policies.md, Decisions 3, 4
+    // and 8) ----
+    // Read into the sets and the guardrails; one whose component the import does not declare is
+    // listed as not modeled by the reading (iam_aws/resource.rs).
+    folded("aws_s3_bucket_policy"),
+    folded("aws_s3_bucket_public_access_block"),
+    folded("aws_s3_account_public_access_block"),
+    folded("aws_s3_bucket_ownership_controls"),
+    folded("aws_s3_bucket_acl"),
+    folded("aws_s3control_access_grant"),
+    folded("aws_dynamodb_resource_policy"),
+    folded("aws_secretsmanager_secret_policy"),
+    folded("aws_kms_key_policy"),
+    folded("aws_kms_grant"),
+    folded("aws_lambda_permission"),
     // ---- P53: the guardrails of an AWS organization (docs/guardrail-import.md) ----
     // The organization's structure is written as `Account`s; its SCPs and RCPs as guardrails.
     // A policy of another type is listed as not modeled by the reading (iam_aws/org.rs).

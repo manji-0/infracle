@@ -51,12 +51,47 @@ pub(super) enum Target {
     RoleBoundary,
     /// The permissions boundary of the user.
     UserBoundary,
+    /// The `Deny`s of a resource policy: their guardrails, which whoever deletes or replaces the
+    /// policy lifts (docs/data-policies.md, Decision 4a).
+    BucketPolicy,
+    TablePolicy,
+    SecretPolicy,
+    KeyPolicy,
+    QueuePolicy,
+    TopicPolicy,
+    /// The public access block of the bucket (Decision 4b).
+    BucketBlock,
+    /// The public access block of the account; its action has no resource type.
+    AccountBlock,
+    /// The set of who holds a grant on the key, which its creator assumes (Decision 3).
+    KeyGrantee,
+    /// The set of what S3 Access Grants give, which their grantee assumes (Decision 3).
+    AccessGrants,
 }
 
 impl Target {
     /// A data store that only the permission checks read (docs/data-policies.md).
     pub(super) fn is_store(self) -> bool {
         matches!(self, Bucket | Table | Secret | Key)
+    }
+
+    /// It has a resource policy the import reads: what a `grant` on it rewrites (Decision 5).
+    pub(super) fn has_policy(self) -> bool {
+        self.is_store() || matches!(self, Queue | Topic | Function)
+    }
+
+    /// The target of the rows that delete or replace its resource policy. A function's holds no
+    /// `Deny` the import reads.
+    pub(super) fn policy(self) -> Option<Target> {
+        match self {
+            Bucket => Some(BucketPolicy),
+            Table => Some(TablePolicy),
+            Secret => Some(SecretPolicy),
+            Key => Some(KeyPolicy),
+            Queue => Some(QueuePolicy),
+            Topic => Some(TopicPolicy),
+            _ => None,
+        }
     }
 }
 
@@ -182,22 +217,19 @@ pub(super) const ROWS: &[Row] = &[
     row("sqs:DeleteMessage", Delete, Queue, Page),
     row("sqs:PurgeQueue", Delete, Queue, Page),
     row("sqs:DeleteQueue", Delete, Queue, Page),
-    // Rewriting the resource policy opens the channel to the caller.
-    row("sqs:SetQueueAttributes", Read, Queue, Inference),
-    row("sqs:SetQueueAttributes", Write, Queue, Inference),
-    row("sqs:SetQueueAttributes", Delete, Queue, Inference),
-    row("sqs:AddPermission", Read, Queue, Inference),
-    row("sqs:AddPermission", Write, Queue, Inference),
-    row("sqs:AddPermission", Delete, Queue, Inference),
+    // Rewriting the resource policy is a `grant` on the channel (docs/data-policies.md, Decision
+    // 5). AddPermission only adds a statement; RemovePermission removes one by its label.
+    row("sqs:SetQueueAttributes", Grant, Queue, Inference),
+    row("sqs:SetQueueAttributes", Revoke, QueuePolicy, Inference),
+    row("sqs:AddPermission", Grant, Queue, Inference),
+    row("sqs:RemovePermission", Revoke, QueuePolicy, Inference),
     row("sns:Subscribe", Read, Topic, Page),
     row("sns:Publish", Write, Topic, Page),
     row("sns:DeleteTopic", Delete, Topic, Page),
-    row("sns:SetTopicAttributes", Read, Topic, Inference),
-    row("sns:SetTopicAttributes", Write, Topic, Inference),
-    row("sns:SetTopicAttributes", Delete, Topic, Inference),
-    row("sns:AddPermission", Read, Topic, Inference),
-    row("sns:AddPermission", Write, Topic, Inference),
-    row("sns:AddPermission", Delete, Topic, Inference),
+    row("sns:SetTopicAttributes", Grant, Topic, Inference),
+    row("sns:SetTopicAttributes", Revoke, TopicPolicy, Inference),
+    row("sns:AddPermission", Grant, Topic, Inference),
+    row("sns:RemovePermission", Revoke, TopicPolicy, Inference),
     // ---- functions: the Lambda page's levels; a code change is a takeover (P44). The settings
     // of UpdateFunctionConfiguration take it over through a layer, a reading (O6) ----
     row("lambda:GetFunction", Read, Function, Page),
@@ -209,12 +241,9 @@ pub(super) const ROWS: &[Row] = &[
         Inference,
     ),
     row("lambda:DeleteFunction", Delete, Function, Page),
-    // The function's policy may allow the three actions above that have a page, to any principal
-    // the caller names. PutResourcePolicy has no row: on a function it also needs AddPermission
-    // and RemovePermission, so AddPermission decides.
-    row("lambda:AddPermission", Read, Function, Inference),
-    row("lambda:AddPermission", Write, Function, Inference),
-    row("lambda:AddPermission", Delete, Function, Inference),
+    // PutResourcePolicy has no row: on a function it also needs AddPermission and
+    // RemovePermission, so AddPermission decides.
+    row("lambda:AddPermission", Grant, Function, Inference),
     // ---- instances: the SSM page's levels and the API references; the rest an inference ----
     row("ssm:SendCommand", Write, Instance, Page),
     row("ssm:StartSession", Write, Instance, Page),
@@ -389,6 +418,63 @@ pub(super) const ROWS: &[Row] = &[
         source: Inference,
         reading: Reading::Copies(&["object"]),
     },
+    // Who rewrites the policy or a list names a principal of its own (Decision 5). The lists give
+    // nothing where the state proves them off ([`needs_lists`]), the access points only where the
+    // bucket's policy delegates to them (`iam_aws/resource.rs`, `delegates`).
+    row("s3:PutBucketPolicy", Grant, Bucket, Page),
+    row("s3:PutBucketAcl", Grant, Bucket, Inference),
+    Row {
+        action: "s3:PutObjectAcl",
+        deed: Grant,
+        target: Bucket,
+        source: Inference,
+        reading: Reading::Copies(&["object"]),
+    },
+    Row {
+        action: "s3:PutObjectVersionAcl",
+        deed: Grant,
+        target: Bucket,
+        source: Inference,
+        reading: Reading::Copies(&["object"]),
+    },
+    Row {
+        action: "s3:PutAccessPointPolicy",
+        deed: Grant,
+        target: Bucket,
+        source: Inference,
+        reading: Reading::Copies(&["accesspoint"]),
+    },
+    Row {
+        action: "s3:CreateAccessPoint",
+        deed: Grant,
+        target: Bucket,
+        source: Inference,
+        reading: Reading::Copies(&["accesspoint"]),
+    },
+    row("s3:PutBucketPolicy", Revoke, BucketPolicy, Page),
+    row("s3:DeleteBucketPolicy", Revoke, BucketPolicy, Page),
+    row("s3:PutBucketPublicAccessBlock", Revoke, BucketBlock, Page),
+    row("s3:PutAccountPublicAccessBlock", Revoke, AccountBlock, Page),
+    row("s3:GetDataAccess", Assume, AccessGrants, Inference),
+    row("dynamodb:PutResourcePolicy", Grant, Table, Page),
+    row("dynamodb:PutResourcePolicy", Revoke, TablePolicy, Page),
+    row("dynamodb:DeleteResourcePolicy", Revoke, TablePolicy, Page),
+    row("secretsmanager:PutResourcePolicy", Grant, Secret, Page),
+    row(
+        "secretsmanager:PutResourcePolicy",
+        Revoke,
+        SecretPolicy,
+        Page,
+    ),
+    row(
+        "secretsmanager:DeleteResourcePolicy",
+        Revoke,
+        SecretPolicy,
+        Page,
+    ),
+    row("kms:PutKeyPolicy", Grant, Key, Page),
+    row("kms:PutKeyPolicy", Revoke, KeyPolicy, Page),
+    row("kms:CreateGrant", Assume, KeyGrantee, Page),
     row("dynamodb:GetItem", Read, Table, Page),
     row("dynamodb:BatchGetItem", Read, Table, Page),
     Row {
@@ -499,6 +585,15 @@ pub(super) fn cluster_only(action: &str) -> bool {
     )
 }
 
+/// The actions that write an access control list: they give nothing on a bucket whose lists the state
+/// proves off (docs/data-policies.md, Decision 3).
+pub(super) fn needs_lists(action: &str) -> bool {
+    matches!(
+        action,
+        "s3:PutBucketAcl" | "s3:PutObjectAcl" | "s3:PutObjectVersionAcl"
+    )
+}
+
 /// The service prefixes the rows name, for the note on an unknown action.
 pub(super) fn has_rows(service: &str) -> bool {
     ROWS.iter().any(|r| {
@@ -548,7 +643,16 @@ mod tests {
                 "cluster-auto-backup",
             ],
             Cache => &["replicationgroup"],
-            Bucket => &["object", "bucket"],
+            Bucket => &["object", "bucket", "accesspoint"],
+            BucketPolicy | BucketBlock => &["bucket"],
+            TablePolicy => &["table"],
+            SecretPolicy => &["Secret"],
+            KeyPolicy | KeyGrantee => &["key"],
+            QueuePolicy => &["queue"],
+            TopicPolicy => &["topic"],
+            AccessGrants => &["accessgrantsinstance"],
+            // The action has no resource type: a statement names it on "*".
+            AccountBlock => &[""],
             Table => &["table", "index", "stream", "backup"],
             Secret => &["Secret"],
             Key => &["key"],

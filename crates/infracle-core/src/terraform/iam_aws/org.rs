@@ -777,10 +777,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 .filter_map(|s| self.rcp_services(s, &owner))
                                 .collect();
                         }
-                        let mut items = self.doc_denies(&group, &owner, who);
+                        let mut items = self.doc_denies(&group, &owner, who, None);
                         if kind == Kind::Rcp {
-                            // An RCP binds the resources of its account only.
-                            items.retain(|i| self.item_account(i) == Some(account));
+                            // An RCP binds the resources of its account only. A bucket's ARN names
+                            // none: `over` protects it once the model says it is there
+                            // (docs/data-policies.md, Decision 13).
+                            items.retain(|i| match self.item_account(i) {
+                                Some(a) => a == account,
+                                None => self.has_no_account(i),
+                            });
                         }
                         deny.extend(items);
                     }
@@ -798,6 +803,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .map(|a| self.account(&a))
                 .collect();
             give_anyone(&bounds, drafts, &mut self.outside.drafts);
+            // The set a grant on a key gives lives in no account of the organization, and the
+            // guardrail is on the caller that assumes it.
+            let mut over = Vec::new();
+            if kind == Kind::Rcp {
+                over.push(account_id);
+                if deny.iter().any(|i| self.derived_target(i).is_some()) {
+                    over.push(self.derived_home());
+                }
+            }
             let g = &self.org_guards[i];
             self.outside.guards.push(GuardDraft {
                 identity: g.identity.clone(),
@@ -806,19 +820,34 @@ impl<'p, 'a> Reading<'p, 'a> {
                 deny,
                 allow,
                 bounds,
-                over: if kind == Kind::Rcp {
-                    vec![account_id]
-                } else {
-                    Vec::new()
-                },
+                over,
                 account: None,
                 managed_from,
             });
         }
     }
 
+    /// The item acts on a store whose ARN names no account.
+    fn has_no_account(&self, item: &Item) -> bool {
+        matches!(&item.target, Grantee::Decl(Identity::Resource(address))
+        if self.declared.iter().any(|d| {
+            d.address == address && d.target.is_store() && Self::arn_account(d.arn).is_none()
+        }))
+    }
+
+    /// The account of what the derived set an item assumes reaches.
+    fn derived_target(&self, item: &Item) -> Option<&'a str> {
+        match &item.target {
+            Grantee::Decl(i) => self.derived_account(i),
+            Grantee::Pattern(_) => None,
+        }
+    }
+
     /// The account of the declared resource an item acts on.
     fn item_account(&self, item: &Item) -> Option<&'a str> {
+        if let Some(account) = self.derived_target(item) {
+            return Some(account);
+        }
         let Grantee::Decl(Identity::Resource(address)) = &item.target else {
             return None;
         };

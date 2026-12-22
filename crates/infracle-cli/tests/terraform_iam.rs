@@ -442,22 +442,10 @@ fn each_row_maps_an_action_on_a_declared_arn_to_its_deed() {
         (
             "lambda:AddPermission",
             WORKER_FN,
-            &[
-                "read(LambdaFunctionWorker)",
-                "write(LambdaFunctionWorker)",
-                "delete(LambdaFunctionWorker)",
-            ],
+            &["grant(LambdaFunctionWorker)"],
         ),
         ("sqs:PurgeQueue", JOBS, &["delete(SqsQueueJobs)"]),
-        (
-            "sqs:SetQueueAttributes",
-            JOBS,
-            &[
-                "read(SqsQueueJobs)",
-                "write(SqsQueueJobs)",
-                "delete(SqsQueueJobs)",
-            ],
-        ),
+        ("sqs:SetQueueAttributes", JOBS, &["grant(SqsQueueJobs)"]),
         (
             "sqs:*",
             "*",
@@ -465,6 +453,7 @@ fn each_row_maps_an_action_on_a_declared_arn_to_its_deed() {
                 "read(SqsQueueJobs)",
                 "write(SqsQueueJobs)",
                 "delete(SqsQueueJobs)",
+                "grant(SqsQueueJobs)",
             ],
         ),
         (
@@ -529,9 +518,20 @@ fn who_may_add_a_permission_to_a_function_takes_it_over() {
     );
     let out = import_of(&state);
     let set = set_of(&out, "IamRoleBatch");
-    assert!(set.allow.contains("write(LambdaFunctionWorker)"), "{out}");
-    // A Deny of the caller does not bind the principal the caller names (Decision 16).
-    assert_eq!(set.deny, BTreeSet::new(), "{out}");
+    assert_eq!(
+        set.allow,
+        set_text(&["grant(LambdaFunctionWorker)"]),
+        "{out}"
+    );
+    // A Deny of the caller does not bind the principal the caller names.
+    assert_eq!(
+        verdict(
+            &out,
+            r#"cannot(IamRoleBatch, "write", LambdaFunctionWorker)"#
+        ),
+        "unmet",
+        "{out}"
+    );
 
     // On a function PutResourcePolicy also needs AddPermission and RemovePermission (the Service
     // Authorization Reference), so alone it gives nothing, and says so.
@@ -606,7 +606,8 @@ fn a_deny_writes_names_and_never_a_pattern() {
         set_text(&[
             "read(SqsQueueJobs)",
             "write(SqsQueueJobs)",
-            "delete(SqsQueueJobs)"
+            "delete(SqsQueueJobs)",
+            "grant(SqsQueueJobs)"
         ])
     );
 }
@@ -645,35 +646,25 @@ fn a_deny_of_every_action_on_every_resource_still_writes_names() {
 const BATCH: &str = "arn:aws:iam::111111111111:role/batch";
 /// Every action of the table that gives write on a queue, and every one that deletes it: what a
 /// Deny must cover to deny the deed (Decision 16).
-const SQS_WRITE: [&str; 3] = [
-    "sqs:SendMessage",
-    "sqs:SetQueueAttributes",
-    "sqs:AddPermission",
-];
-const SQS_DELETE: [&str; 5] = [
-    "sqs:DeleteMessage",
-    "sqs:PurgeQueue",
-    "sqs:DeleteQueue",
-    "sqs:SetQueueAttributes",
-    "sqs:AddPermission",
-];
+const SQS_WRITE: [&str; 1] = ["sqs:SendMessage"];
+const SQS_DELETE: [&str; 3] = ["sqs:DeleteMessage", "sqs:PurgeQueue", "sqs:DeleteQueue"];
 const WORKER: &str = "arn:aws:iam::111111111111:role/worker";
 
 #[test]
 fn a_deny_writes_a_deed_only_when_it_covers_every_action_that_gives_it() {
-    // sqs:SetQueueAttributes and sqs:AddPermission also give write on the queue: a Deny of
-    // sqs:SendMessage alone leaves them, so it denies no write (docs/guardrail-import.md,
-    // Decision 16 and Open questions: the user, 2026-12-21).
+    // sqs:SetQueueAttributes and sqs:AddPermission both rewrite the queue's policy, which is
+    // `grant` (docs/data-policies.md, Decision 5): a Deny of one leaves the other, so it denies no
+    // grant (docs/guardrail-import.md, Decision 16).
     let mut state = state_at(AWS);
     role_policy(
         &mut state,
         "batch",
-        json!([allow("*", "*"), deny("sqs:SendMessage", JOBS)]),
+        json!([allow("*", "*"), deny("sqs:SetQueueAttributes", JOBS)]),
     );
     let out = import_of(&state);
     assert_eq!(set_of(&out, "IamRoleBatch").deny, BTreeSet::new());
     assert!(
-        has_note(&out, "sqs:SetQueueAttributes") && has_note(&out, "write on aws_sqs_queue.jobs"),
+        has_note(&out, "sqs:AddPermission") && has_note(&out, "grant on aws_sqs_queue.jobs"),
         "{out}"
     );
 
@@ -697,7 +688,7 @@ fn a_deny_writes_a_deed_only_when_it_covers_every_action_that_gives_it() {
     // Read and delete have rows the deny leaves (sqs:ReceiveMessage, sqs:DeleteMessage, ...).
     assert_eq!(
         set_of(&out, "IamRoleBatch").deny,
-        set_text(&["write(SqsQueueJobs)"])
+        set_text(&["grant(SqsQueueJobs)", "write(SqsQueueJobs)"])
     );
 }
 
@@ -711,9 +702,9 @@ fn the_denies_of_one_document_are_read_together_and_of_two_apart() {
         "batch",
         json!([
             allow("*", "*"),
-            deny("sqs:SendMessage", JOBS),
+            deny("sqs:SetQueueAttributes", JOBS),
             with(
-                deny(json!(["sqs:SetQueueAttributes", "sqs:AddPermission"]), JOBS),
+                deny("sqs:AddPermission", JOBS),
                 "Condition",
                 json!({"StringNotEquals": {"aws:SourceVpc": VPC_ID}})
             ),
@@ -722,20 +713,20 @@ fn the_denies_of_one_document_are_read_together_and_of_two_apart() {
     let out = import_of(&state);
     assert_eq!(
         set_of(&out, "IamRoleBatch").deny,
-        set_text(&["write(SqsQueueJobs).notFrom(VpcMain)"])
+        set_text(&["grant(SqsQueueJobs).notFrom(VpcMain)"])
     );
     // Two documents: removing one lifts its part, so neither denies the deed.
     let mut state = state_at(AWS);
     role_policy(
         &mut state,
         "batch",
-        json!([allow("*", "*"), deny("sqs:SendMessage", JOBS)]),
+        json!([allow("*", "*"), deny("sqs:SetQueueAttributes", JOBS)]),
     );
     add_resource(
         &mut state,
         "aws_iam_role_policy.batch_more",
         json!({"id": "batch:more", "name": "more", "role": "batch",
-               "policy": doc(json!([deny(json!(["sqs:SetQueueAttributes", "sqs:AddPermission"]), JOBS)]))}),
+               "policy": doc(json!([deny("sqs:AddPermission", JOBS)]))}),
     );
     let out = import_of(&state);
     assert_eq!(set_of(&out, "IamRoleBatch").deny, BTreeSet::new(), "{out}");
@@ -930,7 +921,9 @@ fn not_action_leaves_rows_out_and_not_resource_names_the_rest() {
             "read(\"*\")",
             "write(\"*\")",
             "delete(\"*\")",
-            "assume(\"*\")"
+            "assume(\"*\")",
+            "grant(LambdaFunctionWorker)",
+            "grant(SqsQueueJobs)"
         ])
     );
     let mut state = state_at(AWS);
@@ -2128,7 +2121,8 @@ fn a_permissions_boundary_is_a_guardrail_with_its_ceiling_and_its_denies() {
         set_text(&[
             "read(SqsQueueJobs)",
             "write(SqsQueueJobs)",
-            "delete(SqsQueueJobs)"
+            "delete(SqsQueueJobs)",
+            "grant(SqsQueueJobs)"
         ])
     );
     assert_eq!(
@@ -3931,7 +3925,7 @@ fn a_component_has_the_same_account_with_or_without_iam() {
     for path in [AWS, GCP, "prototype/terraform/qsecure.tfstate.json"] {
         let with_iam = import_of(&state_at(path));
         let without = import_of(&without_iam(path));
-        assert!(!without.contains(": PermissionSet = "), "{without}");
+        assert!(!without.contains("terraform: \"aws_iam_"), "{without}");
         let (a, b) = (component_accounts(&with_iam), component_accounts(&without));
         let mut placed = 0;
         for (name, account) in &b {
@@ -3951,11 +3945,15 @@ fn a_component_has_the_same_account_with_or_without_iam() {
 #[test]
 fn an_external_account_of_a_state_without_iam_lives_in_its_account() {
     // S3b's external component for the partner account is that account: its `Account` is known
-    // from the queue policy alone. With no permission set, nothing runs as it.
+    // from the queue policy alone, and it runs as the set that policy gives it
+    // (docs/data-policies.md, Decision 4).
     let out = import_of(&without_iam("prototype/terraform/qsecure.tfstate.json"));
     let line = decl(&out, "Account444455556666");
     assert!(line.contains("account: AwsAccount444455556666"), "{out}");
-    assert!(!line.contains("runsAs"), "{out}");
+    assert!(
+        line.contains("runsAs: [IdentityAccount444455556666]"),
+        "{out}"
+    );
     assert!(
         decl(&out, "AwsAccount444455556666").contains(": Account = { label: \"444455556666\""),
         "{out}"

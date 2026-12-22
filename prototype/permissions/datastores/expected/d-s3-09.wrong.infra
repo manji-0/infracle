@@ -2,3 +2,4 @@
 // a Deny of a resource policy left unread, as for queues today
 const S3BucketData: Component = { label: "aws_s3_bucket.data", type: "s3", in: ApNortheast1, shareable: true, terraform: "aws_s3_bucket.data" }
 const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(S3BucketData)], trusts: [], account: AwsAccount111111111111 }
+const S3BucketDataDeny: Guardrail = { label: "the option writes a note and denies nothing", deny: [], bounds: [IamRoleAtk] }

@@ -2,14 +2,14 @@
 import { Lambda } from "aws"
 
 const ApNortheast1: Region = { label: "ap-northeast-1" }
-const DynamodbTableOrders: Component = { label: "aws_dynamodb_table.orders", type: "dynamodb", in: ApNortheast1, account: AwsAccount111111111111, terraform: "aws_dynamodb_table.orders" }
-const SnsTopicOrderEvents: Component = { label: "aws_sns_topic.order_events", type: "topic", in: ApNortheast1, senders: [LambdaFunctionFnApi], deliversTo: [SnsTopicOrderEventsReaders], account: AwsAccount111111111111, terraform: "aws_sns_topic.order_events" }
-const SqsQueueDlq: Component = { label: "aws_sqs_queue.dlq", type: "queue", in: ApNortheast1, senders: [], deliversTo: [], account: AwsAccount111111111111, terraform: "aws_sqs_queue.dlq" }
-const SqsQueueOrders: Component = { label: "aws_sqs_queue.orders", type: "queue", in: ApNortheast1, senders: [LambdaFunctionFnApi], deliversTo: [SqsQueueOrdersReaders], fulfils: [SnsTopicOrderEventsReaders], account: AwsAccount111111111111, terraform: "aws_sqs_queue.orders" }
+const DynamodbTableOrders: Component = { label: "aws_dynamodb_table.orders", type: "dynamodb", in: ApNortheast1, account: AwsAccount111111111111, shareable: true, terraform: "aws_dynamodb_table.orders" }
+const SnsTopicOrderEvents: Component = { label: "aws_sns_topic.order_events", type: "topic", in: ApNortheast1, senders: [LambdaFunctionFnApi], deliversTo: [SnsTopicOrderEventsReaders], account: AwsAccount111111111111, shareable: true, terraform: "aws_sns_topic.order_events" }
+const SqsQueueDlq: Component = { label: "aws_sqs_queue.dlq", type: "queue", in: ApNortheast1, senders: [], deliversTo: [], account: AwsAccount111111111111, shareable: true, terraform: "aws_sqs_queue.dlq" }
+const SqsQueueOrders: Component = { label: "aws_sqs_queue.orders", type: "queue", in: ApNortheast1, senders: [LambdaFunctionFnApi], deliversTo: [SqsQueueOrdersReaders], fulfils: [SnsTopicOrderEventsReaders], account: AwsAccount111111111111, shareable: true, terraform: "aws_sqs_queue.orders" }
 const SnsTopicOrderEventsReaders: Role = { label: "aws_sns_topic.order_events (readers)", needs: 1 }
 const SqsQueueOrdersReaders: Role = { label: "aws_sqs_queue.orders (readers)", needs: 1 }
-const LambdaFunctionFnApi: Lambda = { label: "aws_lambda_function.fn[\"api\"]", in: ApNortheast1, runsAs: [IamRoleFnApi], account: AwsAccount111111111111, terraform: "aws_lambda_function.fn[\"api\"]" }
-const LambdaFunctionFnWorker: Lambda = { label: "aws_lambda_function.fn[\"worker\"]", in: ApNortheast1, fulfils: [SqsQueueOrdersReaders], runsAs: [IamRoleFnWorker], account: AwsAccount111111111111, terraform: "aws_lambda_function.fn[\"worker\"]" }
+const LambdaFunctionFnApi: Lambda = { label: "aws_lambda_function.fn[\"api\"]", in: ApNortheast1, runsAs: [IamRoleFnApi], account: AwsAccount111111111111, shareable: true, terraform: "aws_lambda_function.fn[\"api\"]" }
+const LambdaFunctionFnWorker: Lambda = { label: "aws_lambda_function.fn[\"worker\"]", in: ApNortheast1, fulfils: [SqsQueueOrdersReaders], runsAs: [IamRoleFnWorker], account: AwsAccount111111111111, shareable: true, terraform: "aws_lambda_function.fn[\"worker\"]" }
 const AwsAccount111111111111: Account = { label: "111111111111" }
 const IamRoleFnApi: PermissionSet = { label: "aws_iam_role.fn[\"api\"]", allow: [read(DynamodbTableOrders), write(DynamodbTableOrders, SnsTopicOrderEvents, SqsQueueOrders)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.fn[\"api\"]" }
 const IamRoleFnWorker: PermissionSet = { label: "aws_iam_role.fn[\"worker\"]", allow: [read(DynamodbTableOrders, SqsQueueDlq, SqsQueueOrders), write(DynamodbTableOrders), delete(SqsQueueDlq, SqsQueueOrders)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.fn[\"worker\"]" }
@@ -18,7 +18,7 @@ const IamRoleFnWorker: PermissionSet = { label: "aws_iam_role.fn[\"worker\"]", a
 // note: aws_iam_role.fn["worker"]: arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole is read as v1 (edited April 09, 2015, 15:03 UTC) of the table of managed policies fetched 2026-12-21
 // note: aws_iam_role.fn["worker"]: arn:aws:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole is read as v1 (edited June 14, 2018, 21:50 UTC) of the table of managed policies fetched 2026-12-21
 // note: aws_sqs_queue.dlq: no event source mapping reads the queue; a reader that polls it is not in the state
-// note: aws_dynamodb_table.orders: its resource policy is not read yet
+// note: aws_dynamodb_table.orders: its resource policy is not in the state; who else it lets in is not read
 // not modeled: aws_apigatewayv2_api.http (aws_apigatewayv2_api)
 // not modeled: aws_apigatewayv2_integration.api (aws_apigatewayv2_integration)
 // not modeled: aws_apigatewayv2_route.orders["GET /orders/{id}"] (aws_apigatewayv2_route)
@@ -26,4 +26,3 @@ const IamRoleFnWorker: PermissionSet = { label: "aws_iam_role.fn[\"worker\"]", a
 // not modeled: aws_apigatewayv2_stage.default (aws_apigatewayv2_stage)
 // not modeled: aws_cloudwatch_log_group.fn["api"] (aws_cloudwatch_log_group)
 // not modeled: aws_cloudwatch_log_group.fn["worker"] (aws_cloudwatch_log_group)
-// not modeled: aws_lambda_permission.apigw (aws_lambda_permission)

@@ -134,6 +134,11 @@ struct View {
     /// For a guardrail of a model with a `cannot` (docs/guardrail-import.md, Decision 15).
     /// `None` when not compared.
     guard: Option<GuardView>,
+    /// For a component with a resource policy, of a model with a `cannot`: `shareable`, and the
+    /// account the state names. An `override const` drops both silently otherwise
+    /// (docs/data-policies.md, Decision 5). For the state, `None` when it does not write
+    /// `shareable`.
+    shared: Option<(bool, Option<String>)>,
 }
 
 /// What is compared of a guardrail: its statements as a set's, the sets and accounts it binds,
@@ -506,6 +511,17 @@ impl View {
                 }
             }
         }
+        if let (Some((_, account)), Some((shareable, found))) = (&state.shared, &self.shared) {
+            if !shareable {
+                out.push("shareable: model false, state true".to_string());
+            }
+            if let Some(expected) = account.as_ref().filter(|a| Some(*a) != found.as_ref()) {
+                out.push(format!(
+                    "account: model {}, state {expected}",
+                    found.as_deref().unwrap_or("none")
+                ));
+            }
+        }
         if let Some(expected) = &state.runs_as {
             let found = self.runs_as.clone().unwrap_or_default();
             if &found != expected {
@@ -525,6 +541,7 @@ impl View {
             permissions: None,
             runs_as: None,
             guard: None,
+            shared: None,
             ..self
         }
     }
@@ -1079,10 +1096,18 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         }
         g
     });
+    let shared = decl.fields.contains(&Field::Shareable).then(|| {
+        let account = decl.fields.iter().find_map(|f| match f {
+            Field::Account(a) => Some(state_key(skeleton, a)),
+            _ => None,
+        });
+        (true, account)
+    });
     View {
         permissions,
         runs_as,
         guard,
+        shared,
         allows,
         channel,
         guarded,
@@ -1460,6 +1485,7 @@ impl ModelView<'_> {
         let c = self.model.component(id);
         View {
             runs_as: Some(c.runs_as.iter().map(|s| self.set_key(*s)).collect()),
+            shared: Some((c.shareable, c.account.map(|a| self.account_key(a)))),
             channel: Some(self.channel(id)),
             places: self.places(&c.placed, false),
             attaches: c
@@ -1600,7 +1626,7 @@ impl ModelView<'_> {
 pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: bool) -> bool {
     // Read only for a model with a `cannot` (docs/iam-import.md, drift).
     let permitted: &[&str] = match kind {
-        Kind::Component => &["runsAs"],
+        Kind::Component => &["runsAs", "shareable", "account"],
         Kind::PermissionSet => &["allow", "deny", "trusts", "account", "policies"],
         Kind::Policy => &["allow", "deny", "account"],
         Kind::Guardrail => &["deny", "allow", "bounds", "over", "managedFrom"],
@@ -2108,7 +2134,6 @@ mod tests {
                 "backsUp",
                 "compromisable",
                 "address",
-                "account",
             ],
             Kind::PermissionSet => &["anyone", "createdBy"],
             Kind::Role => &[

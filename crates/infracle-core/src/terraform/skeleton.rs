@@ -548,6 +548,8 @@ pub enum Field {
     Trusts(Vec<Identity>),
     /// The permission sets a component's code runs as.
     RunsAs(Vec<Identity>),
+    /// `shareable: true`: a component with a resource policy (docs/data-policies.md, Decision 5).
+    Shareable,
     /// The `Policy` declarations attached to a set (docs/grant-scope.md, Decision 2).
     Policies(Vec<Identity>),
     /// Where a set, a component or a `Policy` lives: an `Account` declaration.

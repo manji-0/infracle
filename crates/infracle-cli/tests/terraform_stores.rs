@@ -233,7 +233,7 @@ fn a_deny_of_a_part_denies_nothing() {
         ),
     ] {
         let out = with(d);
-        assert!(!out.contains("read(S3BucketData)]"), "{out}");
+        assert!(!out.contains("deny: ["), "{out}");
         note(&out, why);
     }
 }
@@ -275,4 +275,326 @@ fn an_action_of_a_store_without_a_row_is_named() {
         &out,
         "aws_iam_role.app: s3:PutBucketTagging map to no deed of the action table",
     );
+}
+
+// ---- Decisions 3 and 5: rewriting a policy, and what a grant gives ---------------------------------
+
+/// The verdict of a check appended to a generated file.
+fn verdict(out: &str, check: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.infra");
+    std::fs::write(&path, format!("{out}\n{check}\n")).unwrap();
+    let run = infracle(&["verify", &path.display().to_string()]);
+    run.stdout
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{check}: ")))
+        .unwrap_or_else(|| panic!("no verdict of {check} in\n{}{}", run.stdout, run.stderr))
+        .to_string()
+}
+
+fn with(mut resources: Vec<Value>, more: Vec<Value>) -> Vec<Value> {
+    resources.extend(more);
+    resources
+}
+
+fn to(principal: Value, effect: &str, actions: Value, resource: &str) -> Value {
+    json!({"Effect": effect, "Principal": principal, "Action": actions, "Resource": resource})
+}
+
+fn bucket_policy(statements: Value) -> Value {
+    res(
+        "aws_s3_bucket_policy.data",
+        json!({"bucket": "data", "policy": doc(statements)}),
+    )
+}
+
+/// The lists of the bucket are off.
+fn no_lists() -> Value {
+    res(
+        "aws_s3_bucket_ownership_controls.data",
+        json!({"bucket": "data", "rule": [{"object_ownership": "BucketOwnerEnforced"}]}),
+    )
+}
+
+fn app_arn() -> String {
+    format!("arn:aws:iam::{ACCOUNT}:role/app")
+}
+
+#[test]
+fn who_may_rewrite_a_policy_is_granted_the_store() {
+    for (store, name, action, arn) in [
+        (bucket(), "S3BucketData", "s3:PutBucketPolicy", BUCKET),
+        (
+            table(),
+            "DynamodbTableOrders",
+            "dynamodb:PutResourcePolicy",
+            TABLE,
+        ),
+        (
+            res(
+                "aws_secretsmanager_secret.db",
+                json!({"arn": SECRET, "name": "db"}),
+            ),
+            "SecretsmanagerSecretDb",
+            "secretsmanager:PutResourcePolicy",
+            SECRET,
+        ),
+        (
+            res("aws_kms_key.k", json!({"arn": KEY, "key_id": "k1"})),
+            "KmsKeyK",
+            "kms:PutKeyPolicy",
+            KEY,
+        ),
+    ] {
+        let out = import(with(
+            role("app", json!([allow(json!([action]), arn)])),
+            vec![store],
+        ));
+        has(&out, "IamRoleApp", &format!("allow: [grant({name})]"));
+        has(&out, name, "shareable: true");
+    }
+}
+
+#[test]
+fn a_kms_grant_gives_its_grantee_and_a_grant_maker_a_set_of_its_own() {
+    let out = import(with(
+        with(
+            role("app", json!([allow(json!(["kms:CreateGrant"]), KEY)])),
+            role("reader", json!([])),
+        ),
+        vec![
+            res("aws_kms_key.k", json!({"arn": KEY, "key_id": "k1"})),
+            res(
+                "aws_kms_grant.g",
+                json!({"key_id": KEY, "operations": ["Decrypt"],
+                       "grantee_principal": format!("arn:aws:iam::{ACCOUNT}:role/reader")}),
+            ),
+        ],
+    ));
+    has(&out, "IamRoleReader", "allow: [read(KmsKeyK)]");
+    has(&out, "IamRoleApp", "assume(KmsKeyKGrantee)");
+    has(&out, "KmsKeyKGrantee", "trusts: [IamRoleApp]");
+}
+
+// ---- Decision 4: what a resource policy gives -----------------------------------------------------
+
+#[test]
+fn a_policy_gives_a_set_of_its_account_a_store_on_its_own() {
+    let out = import(with(
+        role("app", json!([])),
+        vec![
+            bucket(),
+            no_lists(),
+            bucket_policy(json!([to(
+                json!({"AWS": app_arn()}),
+                "Allow",
+                json!(["s3:GetObject"]),
+                "arn:aws:s3:::data/*"
+            )])),
+        ],
+    ));
+    has(&out, "IamRoleApp", "allow: [read(S3BucketData)]");
+    assert!(!out.contains("IdentityAnyone"), "{out}");
+}
+
+#[test]
+fn a_deny_of_a_policy_is_a_guardrail_that_whoever_rewrites_the_policy_lifts() {
+    let policy = bucket_policy(json!([to(
+        json!("*"),
+        "Deny",
+        json!(["s3:GetObject*"]),
+        "arn:aws:s3:::data/*"
+    )]));
+    let read = allow(json!(["s3:GetObject"]), "arn:aws:s3:::data/*");
+    let check = r#"cannot(IamRoleApp, "read", S3BucketData)"#;
+    let out = import(with(
+        role("app", json!([read])),
+        vec![bucket(), no_lists(), policy.clone()],
+    ));
+    has(
+        &out,
+        "S3BucketDataDeny",
+        "deny: [read(S3BucketData)], bounds: [\"*\"]",
+    );
+    assert_eq!(verdict(&out, check), "met", "{out}");
+    let out = import(with(
+        role(
+            "app",
+            json!([read, allow(json!(["s3:DeleteBucketPolicy"]), BUCKET)]),
+        ),
+        vec![bucket(), no_lists(), policy],
+    ));
+    has(&out, "IamRoleApp", "revoke(S3BucketDataDeny)");
+    assert_eq!(verdict(&out, check), "unmet", "{out}");
+}
+
+#[test]
+fn a_deny_of_a_policy_the_import_cannot_read_is_a_note() {
+    let deny = |principal: Value| {
+        to(
+            principal,
+            "Deny",
+            json!(["s3:GetObject*"]),
+            "arn:aws:s3:::data/*",
+        )
+    };
+    let mut conditioned = deny(json!("*"));
+    conditioned["Condition"] = json!({"StringNotEquals": {"aws:PrincipalTag/team": "data"}});
+    let mut others = deny(json!("*"));
+    others.as_object_mut().unwrap().remove("Principal");
+    others["NotPrincipal"] = json!({"AWS": app_arn()});
+    for (statement, why) in [
+        (conditioned, "a Deny whose condition on"),
+        (others, "a Deny with NotPrincipal is not read"),
+    ] {
+        let out = import(with(
+            role("app", json!([])),
+            vec![bucket(), no_lists(), bucket_policy(json!([statement]))],
+        ));
+        note(&out, why);
+        assert!(!out.contains("Guardrail"), "{out}");
+    }
+}
+
+#[test]
+fn a_public_access_block_closes_a_public_policy_until_someone_lifts_it() {
+    let public = bucket_policy(json!([to(
+        json!("*"),
+        "Allow",
+        json!(["s3:GetObject"]),
+        "arn:aws:s3:::data/*"
+    )]));
+    let block = |restrict: bool| {
+        res(
+            "aws_s3_bucket_public_access_block.data",
+            json!({"bucket": "data", "restrict_public_buckets": restrict, "ignore_public_acls": true,
+                   "block_public_acls": true, "block_public_policy": true}),
+        )
+    };
+    let check = r#"cannot(IdentityAnyone, "read", S3BucketData)"#;
+    let open = import(vec![bucket(), no_lists(), public.clone()]);
+    note(
+        &open,
+        "the state holds no aws_s3_bucket_public_access_block for it; read as off",
+    );
+    assert_eq!(verdict(&open, check), "unmet", "{open}");
+    let off = import(vec![bucket(), no_lists(), public.clone(), block(false)]);
+    assert_eq!(verdict(&off, check), "unmet", "{off}");
+    let on = import(with(
+        role(
+            "app",
+            json!([allow(json!(["s3:PutBucketPublicAccessBlock"]), BUCKET)]),
+        ),
+        vec![bucket(), no_lists(), public, block(true)],
+    ));
+    has(&on, "S3BucketDataPublicAccessBlock", "IdentityAnyone");
+    // "Authorized users within the bucket owner's account" keep what the policy gives everyone.
+    has(
+        &on,
+        "IamRoleApp",
+        "allow: [read(S3BucketData), revoke(S3BucketDataPublicAccessBlock)]",
+    );
+    assert_eq!(verdict(&on, check), "met", "{on}");
+}
+
+#[test]
+fn a_bucket_whose_lists_may_be_on_is_read_by_anyone() {
+    let out = import(vec![bucket()]);
+    has(&out, "IdentityAnyone", "allow: [read(S3BucketData)]");
+    note(
+        &out,
+        "an aws_s3_bucket_ownership_controls with BucketOwnerEnforced settles it",
+    );
+    let out = import(vec![bucket(), no_lists()]);
+    assert!(!out.contains("IdentityAnyone"), "{out}");
+    // A list that lets anyone write, and one that names an account by its canonical id.
+    let grant = |who: Value, permission: &str| json!({"permission": permission, "grantee": [who]});
+    let out = import(vec![
+        bucket(),
+        res(
+            "aws_s3_bucket_acl.data",
+            json!({"bucket": "data", "access_control_policy": [{"owner": [{"id": "me"}], "grant": [
+                grant(json!({"type": "CanonicalUser", "id": "me"}), "FULL_CONTROL"),
+                grant(json!({"type": "CanonicalUser", "id": "them"}), "WRITE"),
+                grant(json!({"type": "Group", "uri": "http://acs.amazonaws.com/groups/global/AllUsers"}), "WRITE")
+            ]}]}),
+        ),
+    ]);
+    has(
+        &out,
+        "IdentityAnyone",
+        "read(S3BucketData), write(S3BucketData)",
+    );
+    note(&out, "names the account of the canonical id them");
+    assert!(!noted(&out, "canonical id me"), "{out}");
+}
+
+#[test]
+fn a_policy_the_state_does_not_hold_is_named() {
+    let mut unknown = bucket();
+    unknown["values"].as_object_mut().unwrap().remove("policy");
+    let text = "its resource policy is not in the state";
+    note(&import(vec![unknown.clone(), no_lists()]), text);
+    assert!(!noted(&import(vec![bucket(), no_lists()]), text));
+    // The resource of the policy is the policy, whatever the bucket's own attribute says.
+    assert!(!noted(
+        &import(vec![unknown, no_lists(), bucket_policy(json!([]))]),
+        text
+    ));
+}
+
+#[test]
+fn a_part_of_a_store_the_state_does_not_hold_is_not_modeled() {
+    let out = import(vec![
+        res(
+            "aws_s3_bucket_policy.gone",
+            json!({"bucket": "gone", "policy": doc(json!([]))}),
+        ),
+        res(
+            "aws_lambda_permission.gone",
+            json!({"function_name": "gone", "action": "lambda:InvokeFunction"}),
+        ),
+    ]);
+    for address in [
+        "aws_s3_bucket_policy.gone",
+        "aws_lambda_permission.gone",
+    ] {
+        assert!(out.contains(&format!("// not modeled: {address}")), "{out}");
+    }
+}
+
+// ---- Decision 8: a function's permission ----------------------------------------------------------
+
+#[test]
+fn a_permission_of_a_function_gives_the_principal_what_it_names() {
+    let function = || {
+        res(
+            "aws_lambda_function.worker",
+            json!({"arn": format!("arn:aws:lambda:ap-northeast-1:{ACCOUNT}:function:worker"),
+                   "function_name": "worker"}),
+        )
+    };
+    let permission = |action: &str, principal: &str| {
+        res(
+            "aws_lambda_permission.p",
+            json!({"function_name": "worker", "action": action, "principal": principal}),
+        )
+    };
+    let given = |action: &str| {
+        import(with(
+            role("app", json!([])),
+            vec![function(), permission(action, &app_arn())],
+        ))
+    };
+    has(
+        &given("lambda:UpdateFunctionCode"),
+        "IamRoleApp",
+        "allow: [write(LambdaFunctionWorker)]",
+    );
+    has(
+        &given("lambda:AddPermission"),
+        "IamRoleApp",
+        "allow: [grant(LambdaFunctionWorker)]",
+    );
+    has(&given("lambda:InvokeFunction"), "IamRoleApp", "allow: []");
 }

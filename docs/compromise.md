@@ -790,14 +790,14 @@ The implementation checked the diagnostic counts in this table. The tests are `e
 The expected output is [qsecure.expected.infra](../prototype/terraform/qsecure.expected.infra). The generated part is as follows (excerpt).
 
 ```text
-const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sns_topic.orders" }
-const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.audit" }
-const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.jobs" }
-const SqsQueueOpen: Component = { label: "aws_sqs_queue.open", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueOpenReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.open" }
-const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, terraform: "aws_sqs_queue.partner_in" }
+const SnsTopicOrders: Component = { label: "aws_sns_topic.orders", type: "topic", in: ApNortheast1, senders: [InstanceBatch], deliversTo: [SnsTopicOrdersReaders], account: AwsAccount111122223333, shareable: true, terraform: "aws_sns_topic.orders" }
+const SqsQueueAudit: Component = { label: "aws_sqs_queue.audit", type: "queue", in: ApNortheast1, senders: [InstanceReports], deliversTo: [SqsQueueAuditReaders], fulfils: [SnsTopicOrdersReaders], account: AwsAccount111122223333, shareable: true, terraform: "aws_sqs_queue.audit" }
+const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [InstanceAppA, InstanceAppC], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111122223333, shareable: true, terraform: "aws_sqs_queue.jobs" }
+const SqsQueueOpen: Component = { label: "aws_sqs_queue.open", type: "queue", in: ApNortheast1, sendersAll: true, deliversTo: [SqsQueueOpenReaders], account: AwsAccount111122223333, shareable: true, terraform: "aws_sqs_queue.open" }
+const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, shareable: true, terraform: "aws_sqs_queue.partner_in" }
 const SqsQueueJobsReaders: Role = { label: "aws_sqs_queue.jobs (readers)", needs: 1 }
-const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], account: AwsAccount111122223333, terraform: "aws_lambda_function.worker" }
-const LambdaFunctionNotifier: Lambda = { label: "aws_lambda_function.notifier", in: ApNortheast1, fulfils: [SnsTopicOrdersReaders], runsAs: [IamRoleNotifier], account: AwsAccount111122223333, terraform: "aws_lambda_function.notifier" }
+const LambdaFunctionWorker: Lambda = { label: "aws_lambda_function.worker", in: ApNortheast1, attaches: [SubnetPrivateA, SubnetPrivateC], guardedBy: [SecurityGroupWorker], fulfils: [SqsQueueJobsReaders], runsAs: [IamRoleWorker], account: AwsAccount111122223333, shareable: true, terraform: "aws_lambda_function.worker" }
+const LambdaFunctionNotifier: Lambda = { label: "aws_lambda_function.notifier", in: ApNortheast1, fulfils: [SnsTopicOrdersReaders], runsAs: [IamRoleNotifier], account: AwsAccount111122223333, shareable: true, terraform: "aws_lambda_function.notifier" }
 const Account444455556666: Component = { label: "arn:aws:iam::444455556666:root", type: "external", scope: "external", attaches: [Internet], compromisable: true, runsAs: [IdentityAccount444455556666], account: AwsAccount444455556666 }
 ```
 

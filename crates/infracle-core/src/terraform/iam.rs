@@ -176,6 +176,8 @@ pub(super) enum Principal {
         aws: Option<Vec<String>>,
         service: Vec<String>,
         federated: Vec<String>,
+        /// `CanonicalUser`: an account of S3 by its canonical id.
+        canonical: Vec<String>,
     },
     /// No `Principal`, which an identity policy's statement has, or a text other than `"*"`.
     None,
@@ -188,6 +190,8 @@ pub(super) struct Statement {
     /// `None` when the statement names no resource, as a resource policy's may.
     pub resource: Option<Match>,
     pub principal: Principal,
+    /// It has a `NotPrincipal`: it is for everyone but those it names, which are not kept.
+    pub not_principal: bool,
     /// The `Condition`: each operator, key and values, in the order written. `None` when the
     /// statement has no `Condition`; `Some` of none when it has an empty one.
     pub condition: Option<Vec<Condition>>,
@@ -218,6 +222,7 @@ impl Statement {
             action: Match::Is(actions.iter().map(|a| a.to_string()).collect()),
             resource: Some(Match::Is(vec!["*".to_string()])),
             principal: Principal::None,
+            not_principal: false,
             condition: None,
         }
     }
@@ -254,6 +259,7 @@ impl Statement {
                 aws: o.get("AWS").map(texts),
                 service: o.get("Service").map(texts).unwrap_or_default(),
                 federated: o.get("Federated").map(texts).unwrap_or_default(),
+                canonical: o.get("CanonicalUser").map(texts).unwrap_or_default(),
             },
             _ => Principal::None,
         };
@@ -280,6 +286,7 @@ impl Statement {
             action,
             resource,
             principal,
+            not_principal: st.contains_key("NotPrincipal"),
             condition,
         })
     }
@@ -638,6 +645,7 @@ mod tests {
                 aws: Some(vec!["arn:aws:iam::1:root".into(), "*".into()]),
                 service: Vec::new(),
                 federated: Vec::new(),
+                canonical: Vec::new(),
             }
         );
         assert_eq!(
@@ -646,6 +654,7 @@ mod tests {
                 aws: None,
                 service: vec!["sns.amazonaws.com".into()],
                 federated: Vec::new(),
+                canonical: Vec::new(),
             }
         );
         assert_eq!(

@@ -521,6 +521,8 @@ fn read_grant<'a>(
 ) {
     let principals: Vec<&str> = match &st.principal {
         Principal::Any => vec!["*"],
+        // Everyone but those it names.
+        Principal::None if st.not_principal => vec!["*"],
         Principal::Object {
             aws: Some(list), ..
         } => list.iter().map(String::as_str).collect(),
@@ -578,6 +580,8 @@ pub(super) fn admits(st: &Statement, arn: &str) -> Option<Admits> {
     let account = arn.split(':').nth(4).filter(|a| !a.is_empty())?;
     let principals: Vec<&str> = match &st.principal {
         Principal::Any => vec!["*"],
+        // Everyone but those it names.
+        Principal::None if st.not_principal => vec!["*"],
         Principal::Object {
             aws: Some(list), ..
         } => list.iter().map(String::as_str).collect(),
@@ -604,12 +608,17 @@ pub(super) enum Admits {
     Anyone,
 }
 
-/// The actions of the `write` rows of the action table on a channel of the kind.
+/// The actions of the action table that put a message in a channel of the kind: a `write`, or a
+/// `grant`, after which the caller writes through the policy it wrote (docs/data-policies.md,
+/// Decision 5).
 fn write_actions(kind: Kind) -> impl Iterator<Item = &'static str> {
     let target = kind.target();
     super::iam_actions::ROWS
         .iter()
-        .filter(move |r| r.deed == super::skeleton::Deed::Write && r.target == target)
+        .filter(move |r| {
+            use super::skeleton::Deed::{Grant, Write};
+            matches!(r.deed, Write | Grant) && r.target == target
+        })
         .map(|r| r.action)
 }
 
@@ -623,7 +632,7 @@ pub(super) fn open_to_anyone(st: &Statement) -> bool {
 }
 
 /// Whether a resource policy's statement lets its principals put a message in the channel: it
-/// covers an action of a `write` row of the action table on the channel's kind (the send, or a
+/// covers an action of a `write` or a `grant` row of the action table on the channel's kind (the send, or a
 /// rewrite of the policy), which is what the permission sets read (docs/grant-scope.md,
 /// Outsiders: one reading).
 fn writes(st: &Statement, kind: Kind, arn: &str) -> bool {

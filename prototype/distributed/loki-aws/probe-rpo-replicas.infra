@@ -6,7 +6,7 @@ extends "./probe-ring-replicas.infra"
 // "Data loss".
 override const Ring: Role = { label: "ingester ring (RF 3, quorum 2, zone-aware)", replicas: 3, needs: 2,
   degradedBelow: 3, spreadOver: "zone", replication: "sync" }
-override const S3BucketLoki: S3Standard = { label: "S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)", terraform: "aws_s3_bucket.loki",
+override const S3BucketLoki: S3Standard = { label: "S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)", shareable: true, terraform: "aws_s3_bucket.loki",
   in: ApNortheast1, estimate: 99.99, fulfils: [Store], backupInterval: 2h, backsUp: [Ring] }
 override const Ingest: Service = { label: "Ingest (push)", slo: 99.9, rpo: 0s,
   requires: [UserIn, LbGatewayEntry, Distributors] }

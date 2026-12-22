@@ -16,6 +16,7 @@ use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod org;
+pub(super) mod resource;
 
 /// The actions of the action table that a Lambda function's resource-based policy may allow
 /// ("Supported API actions", Lambda, Working with resource-based policies): another account may
@@ -50,6 +51,8 @@ struct Declared<'a> {
     dbuser: Option<(String, bool)>,
     /// An `aws_db_instance`: the cluster-only rows do not act on it.
     db_instance: bool,
+    /// A bucket whose access control lists may be on (docs/data-policies.md, Decision 4c).
+    lists: bool,
     /// The copies of its data a row of [`RowReading::Copies`] may name, by the service and the
     /// resource type of the service reference: a template of their ARNs, and whether the state
     /// gives the names (docs/managed-templates.md, Decision 11).
@@ -101,7 +104,14 @@ fn copy_templates(
             ),
             ("rds", "cluster", arn.to_string(), true),
         ],
-        "aws_s3_bucket" => vec![("s3", "object", part("?*"), false)],
+        "aws_s3_bucket" => {
+            let mut out = vec![("s3", "object", part("?*"), false)];
+            if resource::delegates(ids, r) {
+                let point = format!("arn:{p}:s3:?*:?*:accesspoint/?*");
+                out.push(("s3", "accesspoint", point, false));
+            }
+            out
+        }
         "aws_dynamodb_table" => {
             let mut out = vec![
                 ("dynamodb", "table", arn.to_string(), true),
@@ -426,6 +436,16 @@ pub(super) struct Reading<'p, 'a> {
     /// (docs/guardrail-import.md, Decisions 1 to 7).
     org: Option<org::Organization<'a>>,
     org_guards: Vec<org::OrgGuard<'a>>,
+    /// The resource policy of each component that may have one, and what is made from them before
+    /// any set is read (docs/data-policies.md, Decisions 3 and 4).
+    resource_policies: HashMap<&'a Address, resource::ResourcePolicy>,
+    guards: Vec<resource::Guard<'a>>,
+    derived: Vec<resource::Derived<'a>>,
+    /// What the public policy of a bucket whose public access block is on still gives the sets of
+    /// its own account.
+    kept_in_account: BTreeMap<&'a Address, Vec<Item>>,
+    /// The guardrails of a bucket policy's Denies that also keep its public access block.
+    block_kept: Vec<usize>,
 }
 
 /// One `Allow` of a channel's resource policy that lets a principal of another account take an
@@ -508,6 +528,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             past_boundary: HashMap::new(),
             org: None,
             org_guards: Vec::new(),
+            resource_policies: HashMap::new(),
+            guards: Vec::new(),
+            derived: Vec::new(),
+            kept_in_account: BTreeMap::new(),
+            block_kept: Vec::new(),
             channel_accounts: ids
                 .of_types(&["aws_sqs_queue", "aws_sns_topic"])
                 .iter()
@@ -590,6 +615,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     arn,
                     dbuser: dbuser_template(r, arn),
                     db_instance: r.tf_type == "aws_db_instance",
+                    lists: r.tf_type == "aws_s3_bucket",
                     copies: copy_templates(self.ids, r, arn),
                 })
             })
@@ -681,6 +707,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         self.find_created(&principals, &policies);
+        self.read_policies(&policies);
         self.read_cross_admissions();
         for (i, r) in principals.iter().enumerate() {
             for policy in std::mem::take(&mut policies[i]) {
@@ -706,6 +733,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     &policy.statements,
                     &policy.owner,
                     Who::Set(&r.address),
+                    None,
                 ));
                 if is_doc {
                     drafts[i].docs.push(Doc {
@@ -807,8 +835,16 @@ impl<'p, 'a> Reading<'p, 'a> {
             drafts.push(d);
         }
         self.created = created;
+        self.write_guards(&mut drafts);
         self.write_org_guards(&mut drafts);
+        self.write_derived(&mut drafts);
+        self.unread_parts(false);
         self.place_components();
+        for d in self.declared.iter().filter(|d| d.target.has_policy()) {
+            self.outside
+                .shareable
+                .push(Identity::Resource(d.address.clone()));
+        }
         drafts
     }
 
@@ -840,7 +876,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         for st in statements {
             self.read_statement(st, owner, Who::Set(set), None, &mut allow, &mut Vec::new());
         }
-        let deny = self.doc_denies(statements, owner, Who::Set(set));
+        let deny = self.doc_denies(statements, owner, Who::Set(set), None);
         let star = Grantee::Pattern("*".to_string());
         let everything = Deed::SEVEN.iter().all(|d| {
             allow
@@ -986,10 +1022,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             self.outside.placed.push((key, a));
         }
         super::stores::note_unread(self.ids, "aws_", self.notes);
-        for d in self.declared.iter().filter(|d| d.target.is_store()) {
-            self.notes
-                .add(d.address, "its resource policy is not read yet");
-        }
     }
 
     /// The accounts of a state with no role or user: each declared component by its ARN, as
@@ -998,6 +1030,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// as the external component.
     pub(super) fn place_only(&mut self) {
         self.place_components();
+        self.unread_parts(true);
         for id in self.p.external_accounts() {
             let account = self.account(&id);
             self.outside.placed.push((Identity::Account(id), account));
@@ -1175,6 +1208,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     aws,
                     service,
                     federated,
+                    ..
                 } => (
                     aws.clone().unwrap_or_default(),
                     service.clone(),
@@ -1603,7 +1637,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
                 if ROWS
                     .iter()
-                    .filter(|r| r.deed == d)
+                    .filter(|r| r.deed == d && self.counts(r))
                     .all(|r| st.action.covers(r.action, false))
                 {
                     patterns.insert(d);
@@ -1643,7 +1677,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     (a, b) if a != b => false,
                     // A row whose resource types do not include the declaration's kind gives
                     // nothing on it (docs/managed-templates.md, Decision 10).
-                    _ if x.db_instance && iam_actions::cluster_only(r.action) => false,
+                    _ if !x.acts(r.action) => false,
                     _ => match (&x.dbuser, r.reading) {
                         (Some((template, known)), RowReading::DbUser) => {
                             let t = Template(template);
@@ -1771,8 +1805,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     };
                 if elsewhere {
                     match x.target {
-                        Target::Queue | Target::Topic
-                            if self.unknown_policy.contains(x.address) =>
+                        t if t.has_policy()
+                            && t != Target::Function
+                            && self.unknown_policy.contains(x.address) =>
                         {
                             self.notes.add(
                                 owner,
@@ -1783,7 +1818,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 ),
                             );
                         }
-                        Target::Queue | Target::Topic => {
+                        t if t.has_policy() && t != Target::Function => {
                             for extra in self
                                 .cross
                                 .get(&(
@@ -1815,16 +1850,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 });
                             }
                             continue;
-                        }
-                        t if t.is_store() => {
-                            self.notes.add(
-                                owner,
-                                format!(
-                                    "the resource policy of {} is not read yet; {} from another \
-                                     account is read as allowed by it",
-                                    x.address, r.action
-                                ),
-                            );
                         }
                         Target::Function if LAMBDA_RESOURCE_POLICY.contains(&r.action) => {
                             self.notes.add(
@@ -1869,6 +1894,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             if allow {
                 items.extend(self.on_created(st, who, &conditions));
             }
+        }
+        if allow {
+            items.extend(self.derives(st, who, only, &conditions));
+        }
+        if only.is_none() {
             if let Who::Set(set) = who {
                 self.gather_notes(st, set);
             }
@@ -1902,7 +1932,14 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// that cannot give `d` on `X` (a pass of a role no service trusts, a grant across accounts,
     /// a cluster-only RDS action on an instance) need not be covered. Writes names, never a
     /// pattern.
-    fn doc_denies(&mut self, statements: &[Statement], owner: &str, who: Who<'a>) -> Vec<Item> {
+    /// `only`: the one component a resource policy is about, on which it denies the seven deeds.
+    fn doc_denies(
+        &mut self,
+        statements: &[Statement],
+        owner: &str,
+        who: Who<'a>,
+        only: Option<&'a Address>,
+    ) -> Vec<Item> {
         let kept: Vec<(Statement, Vec<super::skeleton::Condition>)> = statements
             .iter()
             .filter(|st| self.kept_deny(st))
@@ -1922,10 +1959,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .map(|(st, _)| st)
                     .collect(),
             );
-            let mut targets = self.denied(&by, owner, who);
-            targets.extend(self.revoked(&by, owner, who, false));
-            targets.extend(self.org_revoked(&by, owner, who, false));
-            targets.extend(self.denied_created(&by, who));
+            let mut targets = self.denied(&by, owner, who, only);
+            targets.extend(self.derived_denied(&by, only));
+            if only.is_none() {
+                targets.extend(self.revoked(&by, owner, who, false));
+                targets.extend(self.org_revoked(&by, owner, who, false));
+                targets.extend(self.denied_created(&by, who));
+            }
             for (deed, target) in targets {
                 // Under no condition already: the conditioned copy adds nothing.
                 if out
@@ -1945,9 +1985,19 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The deeds `by` denies on the declarations.
-    fn denied(&mut self, by: &Statements<'_>, owner: &str, who: Who<'a>) -> Vec<(Deed, Grantee)> {
+    fn denied(
+        &mut self,
+        by: &Statements<'_>,
+        owner: &str,
+        who: Who<'a>,
+        only: Option<&'a Address>,
+    ) -> Vec<(Deed, Grantee)> {
         let mut out = Vec::new();
-        for x in self.declared.iter() {
+        for x in self
+            .declared
+            .iter()
+            .filter(|x| only.is_none_or(|o| o == x.address))
+        {
             for d in Deed::SEVEN {
                 // Each row that can give `d` on `x`, and whether `by` covers it.
                 let mut rows: Vec<(&str, bool)> = Vec::new();
@@ -1972,7 +2022,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             all(self.attached_customer(x.address))
                         }
                         (a, b) if a != b => None,
-                        _ if x.db_instance && iam_actions::cluster_only(r.action) => None,
+                        _ if !x.acts(r.action) => None,
                         _ if matches!(r.deed, Deed::Grant | Deed::Revoke | Deed::Pass)
                             && matches!(x.target, Target::Role | Target::User)
                             && self.account_of_set(x.address) != self.account_of(who) =>
@@ -2134,6 +2184,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 out.push((Deed::Revoke, Grantee::Decl(b.guard.clone())));
             }
         }
+        out.extend(self.guards_revoked(by, owner, who, allow));
         out
     }
 
@@ -2499,17 +2550,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         let channels: Vec<(&'a Address, &'a str, Target)> = self
             .declared
             .iter()
-            .filter(|d| matches!(d.target, Target::Queue | Target::Topic))
+            .filter(|d| d.target.has_policy() && d.target != Target::Function)
             .map(|d| (d.address, d.arn, d.target))
             .collect();
-        for &(address, _, _) in &channels {
-            let Some(c) = self.ids.resources().iter().find(|x| &x.address == address) else {
-                continue;
-            };
-            if policy_unknown(&self.channel_owners(c)) {
-                self.unknown_policy.insert(address);
-            }
-        }
         for r in self.principals.clone() {
             let (Some(arn), Some(mine)) = (r.arn(), r.arn().and_then(Self::arn_account)) else {
                 continue;
@@ -2518,10 +2561,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 if Self::arn_account(channel_arn).is_none_or(|a| a == mine) {
                     continue;
                 }
-                let Some(c) = self.ids.resources().iter().find(|x| &x.address == address) else {
-                    continue;
-                };
-                for (owner, st) in self.channel_statements(c) {
+                for (owner, st) in self.policy_statements(address) {
                     if st.effect != Effect::Allow {
                         continue;
                     }
@@ -2530,6 +2570,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     };
                     let (conditions, unread) = match how {
                         Admits::Named => self.conditions(&st),
+                        // A store's policy that lets anyone in often names the network they come
+                        // from; a channel's is read as S3b reads its senders.
+                        Admits::Anyone if target.is_store() => self.conditions(&st),
                         Admits::Anyone => (Vec::new(), Vec::new()),
                     };
                     for row in ROWS.iter().filter(|row| row.target == target) {
@@ -2561,18 +2604,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         let grantable = self.grantable(drafts);
         for c in channels {
             let rows = self.channel_statements(c);
-            let channel_account = c.arn().and_then(Self::arn_account);
             for (owner, st) in rows {
                 let principals: Vec<String> = match &st.principal {
                     Principal::Any => vec!["*".to_string()],
                     _ => aws_principals(&st),
                 };
                 for principal in principals {
+                    // Its guardrails are made already (`find_denies`).
                     if st.effect == Effect::Deny {
-                        self.notes.add(
-                            &owner,
-                            "a Deny of the resource policy is not read for permission sets",
-                        );
                         continue;
                     }
                     let mut allow = Vec::new();
@@ -2637,53 +2676,70 @@ impl<'p, 'a> Reading<'p, 'a> {
                         &mut items,
                         &mut Vec::new(),
                     );
-                    if r.arn().and_then(Self::arn_account) == channel_account {
-                        // In the same account the resource policy is enough on its own, and a
-                        // grant to a user's ARN passes its boundary (docs/guardrail-import.md,
-                        // Decision 9).
-                        if r.tf_type == "aws_iam_user" {
-                            self.past_boundary
-                                .entry(&r.address)
-                                .or_default()
-                                .extend(items.iter().cloned());
-                        }
-                        drafts[i].allow.extend(items);
-                        continue;
-                    }
-                    // In another account the principal's own policies must allow it too, so the
-                    // item goes into each document of the principal whose allow does: the set's
-                    // merged deny-free documents, or a `Policy`. A `Policy` that denies the
-                    // request then binds it, and removing that `Policy` removes the identity
-                    // allow with it, as the same document's own allows (Decision 2). The allow's
-                    // conditions are not compared: the item keeps the resource policy's.
-                    //
-                    // A principal some set may grant can be given a new document that allows the
-                    // request without the deny. The granted `any("*")` stays in the principal's
-                    // own account and never reaches the channel, so the item stays in its own
-                    // `allow`, its own denies still binding it, whatever its documents allow now.
-                    if grantable.contains(&r.address) {
-                        drafts[i].allow.extend(items);
-                        continue;
-                    }
-                    let supports = |own: &[Item], item: &Item| {
-                        own.iter().any(|o| {
-                            o.deed == item.deed
-                                && (o.target == item.target
-                                    || o.target == Grantee::Pattern("*".to_string()))
-                                || o.deed == Deed::Any
-                        })
-                    };
-                    let d = &mut drafts[i];
-                    for item in items {
-                        if supports(&d.allow, &item) {
-                            d.allow.push(item.clone());
-                        }
-                        for doc in d.docs.iter_mut() {
-                            if supports(&doc.allow, &item) {
-                                doc.allow.push(item.clone());
-                            }
-                        }
-                    }
+                    self.give_named(&mut drafts[i], r, &c.address, items, &grantable);
+                }
+            }
+        }
+        self.read_store_policies(drafts, &grantable);
+    }
+
+    /// Gives the set `d` of the principal `r` what the policy of the component `address`, which names
+    /// it, gives.
+    fn give_named(
+        &mut self,
+        d: &mut Draft,
+        r: &'a Resource,
+        address: &'a Address,
+        items: Vec<Item>,
+        grantable: &BTreeSet<Address>,
+    ) {
+        self.record_callers(&Identity::Resource(r.address.clone()), &items);
+        let home = self
+            .declared
+            .iter()
+            .find(|x| x.address == address)
+            .and_then(|x| Self::arn_account(x.arn));
+        if home.is_none() || r.arn().and_then(Self::arn_account) == home {
+            // In the same account (or one the state does not name: a bucket's) the resource policy is
+            // enough on its own, and a grant to a user's ARN passes its boundary
+            // (docs/guardrail-import.md, Decision 9).
+            if r.tf_type == "aws_iam_user" {
+                self.past_boundary
+                    .entry(&r.address)
+                    .or_default()
+                    .extend(items.iter().cloned());
+            }
+            d.allow.extend(items);
+            return;
+        }
+        // In another account the principal's own policies must allow it too, so the item goes into
+        // each document of the principal whose allow does: the set's merged deny-free documents, or a
+        // `Policy`. A `Policy` that denies the request then binds it, and removing that `Policy`
+        // removes the identity allow with it, as the same document's own allows (Decision 2). The
+        // allow's conditions are not compared: the item keeps the resource policy's.
+        //
+        // A principal some set may grant can be given a new document that allows the request without
+        // the deny. The granted `any("*")` stays in the principal's own account and never reaches the
+        // component, so the item stays in its own `allow`, its own denies still binding it, whatever
+        // its documents allow now.
+        if grantable.contains(&r.address) {
+            d.allow.extend(items);
+            return;
+        }
+        let supports = |own: &[Item], item: &Item| {
+            own.iter().any(|o| {
+                o.deed == item.deed
+                    && (o.target == item.target || o.target == Grantee::Pattern("*".to_string()))
+                    || o.deed == Deed::Any
+            })
+        };
+        for item in items {
+            if supports(&d.allow, &item) {
+                d.allow.push(item.clone());
+            }
+            for doc in d.docs.iter_mut() {
+                if supports(&doc.allow, &item) {
+                    doc.allow.push(item.clone());
                 }
             }
         }

@@ -20,11 +20,12 @@ const NetworkNatGatewayThisD: NatGateway = { label: "module.network.aws_nat_gate
 const LbTargetGroupGateway: Role = { label: "aws_lb_target_group.gateway", needs: 1, terraform: "aws_lb_target_group.gateway" }
 const LbGateway: Component = { label: "aws_lb.gateway", type: "lb", in: ApNortheast1, attaches: [NetworkSubnetPublicA, NetworkSubnetPublicD, NetworkSubnetPublicC], guardedBy: [SecurityGroupAlb], forwardsTo: [LbTargetGroupGateway], requires: [LbTargetGroupGateway], fulfils: [LbGatewayEntry], account: AwsAccount111111111111, terraform: "aws_lb.gateway" }
 const LbGatewayEntry: Role = { label: "aws_lb.gateway (entry)", needs: 1 }
-const S3BucketLoki: Component = { label: "aws_s3_bucket.loki", type: "s3", in: ApNortheast1, terraform: "aws_s3_bucket.loki" }
+const S3BucketLoki: Component = { label: "aws_s3_bucket.loki", type: "s3", in: ApNortheast1, shareable: true, terraform: "aws_s3_bucket.loki" }
 const SecurityGroupAlb: Firewall = { label: "aws_security_group.alb", allowsAll: true, terraform: "aws_security_group.alb" }
 const AwsAccount111111111111: Account = { label: "111111111111" }
 const IamRoleCluster: PermissionSet = { label: "aws_iam_role.cluster", allow: [], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.cluster" }
 const IamRoleNode: PermissionSet = { label: "aws_iam_role.node", allow: [], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.node" }
+const IdentityAnyone: PermissionSet = { label: "*", allow: [read(S3BucketLoki)], trusts: [], anyone: true }
 
 // note: aws_iam_role.cluster: eks.amazonaws.com may run code as the role; that is not modeled
 // note: aws_iam_role.cluster: arn:aws:iam::aws:policy/AmazonEKSClusterPolicy is read as v10 (edited February 12, 2026, 17:58 UTC) of the table of managed policies fetched 2026-12-21
@@ -38,8 +39,10 @@ const IamRoleNode: PermissionSet = { label: "aws_iam_role.node", allow: [], trus
 // note: aws_iam_role.node: arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy gives no deed of the action table; read as giving nothing
 // note: aws_iam_role.node: ec2:CreateTags on arn:aws:ec2:*:*:network-interface/* names nothing the import declares
 // note: aws_iam_role.node: the actions of ecr, eks-auth have no row in the action table; read as giving nothing
+// note: aws_s3_bucket.loki: its resource policy is not in the state; who else it lets in is not read
+// note: aws_s3_bucket.loki: the state holds no aws_s3_bucket_public_access_block for it; read as off
+// note: aws_s3_bucket.loki: nothing in the state says that its access control lists are off or that public ones are ignored, so its objects are read as open to anyone; an aws_s3_bucket_ownership_controls with BucketOwnerEnforced settles it
 // note: aws_s3_bucket.loki: its ARN names no account, so it is read as in every account, and a guardrail over an account does not protect it; give it one with `override`
-// note: aws_s3_bucket.loki: its resource policy is not read yet
 // not modeled: aws_eks_cluster.this (aws_eks_cluster)
 // not modeled: aws_eks_node_group.zone["a"] (aws_eks_node_group)
 // not modeled: aws_eks_node_group.zone["c"] (aws_eks_node_group)

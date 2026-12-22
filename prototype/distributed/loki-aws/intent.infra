@@ -66,7 +66,7 @@ const ReplicaD: Component = { label: "stream replica in zone d", type: "logical"
 const Ring: Role = { label: "ingester ring (RF 3, quorum 2 of 3 zones)", needs: 2, degradedBelow: 3 }
 
 // ---------------------------------------------------------------- storage
-override const S3BucketLoki: S3Standard = { label: "S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)", terraform: "aws_s3_bucket.loki",
+override const S3BucketLoki: S3Standard = { label: "S3 loki-chunks-index-apne1 (chunks, TSDB index, rules)", shareable: true, terraform: "aws_s3_bucket.loki",
   in: ApNortheast1, estimate: 99.99, fulfils: [Store] }
 const Store: Role = { label: "object store", needs: 1 }
 

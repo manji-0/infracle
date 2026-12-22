@@ -6,7 +6,7 @@ const Internet: Network = { label: "インターネット" }
 const HttpApi: ApiGateway = { label: "API Gateway HTTP API", in: ApNortheast1,
   attaches: [Internet], fulfils: [Entry], requires: [ApiFn] }
 override const DynamodbTableOrders: DynamoDb = { label: "DynamoDB orders", in: ApNortheast1, fulfils: [Store],
-  account: AwsAccount111111111111, terraform: "aws_dynamodb_table.orders" }
+  account: AwsAccount111111111111, shareable: true, terraform: "aws_dynamodb_table.orders" }
 
 // Roles a user writes so that dependencies can be stated (requires takes roles and flows).
 const Entry: Role = { label: "HTTP 入口", needs: 1 }
