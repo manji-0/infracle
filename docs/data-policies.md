@@ -521,6 +521,7 @@ Decisions 9 and 10 are implemented. `unlocks` is a field of a component ([langua
 - **A text of the value is each string of its JSON**, also in JSON inside a string, in Base64 or percent-encoded. A password counts when a text is equal to it, or holds it and it has eight characters or more, the shortest RDS accepts.
 - **An address is one of the database, of a cluster's instance or endpoint, of a proxy that leads to it, or of a Route 53 record that points at one of these.** Where the state gives no address, the identifier followed by an RDS host name counts.
 - **An access key counts by its id or its secret, and a console password by its text.**
+- **An identifier and a secret's name count in one Region of one account.** A reference by ARN names one resource. One by a name that several resources have, and none in its own Region, may mean each, and proves nothing of any.
 - **A replica has the logins of its source. A database restored from another may still have them**, so it is held as not proven.
 - **The place of a login is proven by the master password only**: by the secret RDS manages, or by a value that holds the password. A secret that names the host with another user's password proves no place.
 - **A secret holds what all its versions hold together.** One version that is not known makes the secret unknown. So does rotation.
@@ -550,7 +551,7 @@ Decisions 9 and 10 are implemented. `unlocks` is a field of a component ([langua
 
 **Drift.** `unlocks` is compared for a model with a `cannot`. A login the state proves and the model leaves out is a difference, and so is one of a database or a user of the state that the model adds. A login that is only assumed may be left out: that is the claim its note asks for. A secret that the state only names is compared by its label, and is reported when no declaration has it.
 
-**Checks.** `logins.py` draws random secrets, databases, boundaries and policies, evaluates AWS's rules independently of the binary, and compares. It found one wrong `met` while the import was written: a version that names no secret made another secret look whole. The figures are in the [README](../prototype/permissions/datastores/README.md#results-on-p50d-2026-12-23).
+**Checks.** `logins.py` draws random secrets, databases, boundaries and policies, evaluates AWS's rules independently of the binary, and compares. It found one wrong `met` while the import was written: a version that names no secret made another secret look whole. Tests written by hand found three more, each fixed: a boundary that leaves a copy's secret open, and a database identifier or a secret name that two Regions share. The figures are in the [README](../prototype/permissions/datastores/README.md#results-on-p50d-2026-12-23).
 
 ## Left out
 

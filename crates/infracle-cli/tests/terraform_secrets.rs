@@ -476,7 +476,7 @@ fn a_replica_has_the_logins_of_its_source_and_a_restored_copy_may_keep_them() {
     }
     note(
         &out,
-        "aws_db_instance.restored was restored from aws_db_instance.orders",
+        "aws_db_instance.restored was restored or replicated from aws_db_instance.orders",
     );
 }
 
@@ -514,6 +514,112 @@ fn a_proxy_opens_its_targets_with_its_secret() {
     // An ARN known only after apply.
     let out = with(vec![known(), proxy(Value::Null), target]);
     assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+}
+
+#[test]
+fn an_identifier_two_databases_share_proves_no_place_of_either() {
+    // One identifier may be used in each Region. The replica's source is the one of its Region or
+    // named by its ARN, and what is known of one says nothing of the other.
+    let far = "arn:aws:rds:eu-west-1:111111111111:db:orders";
+    let second = |more: Value| {
+        let mut more = more;
+        more["arn"] = json!(far);
+        more["region"] = json!("eu-west-1");
+        more["availability_zone"] = json!("eu-west-1a");
+        db_with("aws_db_instance.far", "orders", more)
+    };
+    let replica = |source: &str| {
+        db_with(
+            "aws_db_instance.replica",
+            "replica",
+            json!({"replicate_source_db": source}),
+        )
+    };
+    let block = json!([{"secret_arn": MANAGED, "kms_key_id": "alias/aws/secretsmanager"}]);
+    let out = with(vec![
+        secret(),
+        managed_db(block.clone()),
+        second(json!({})),
+        replica("orders"),
+    ]);
+    assert!(
+        reaches(&out, "IamRoleAtk", "read", "DbInstanceFar"),
+        "{out}"
+    );
+    let other = || second(json!({"password": "fake-of-the-far-one"}));
+    let out = with_value(PASSWORD, vec![known(), other(), replica(far)]);
+    assert!(
+        !reaches(&out, "IamRoleAtk", "read", "DbInstanceReplica"),
+        "{out}"
+    );
+    let out = with_value(PASSWORD, vec![known(), other(), replica("orders")]);
+    assert!(
+        reaches(&out, "IamRoleAtk", "read", "DbInstanceReplica"),
+        "{out}"
+    );
+    assert!(
+        !reaches(&out, "IamRoleAtk", "read", "DbInstanceFar"),
+        "{out}"
+    );
+    // A name no database of the replica's Region has may be that of each: assumed, not proven.
+    let mut lost = replica("orders");
+    lost["values"]["arn"] = json!("arn:aws:rds:us-east-1:111111111111:db:replica");
+    lost["values"]["region"] = json!("us-east-1");
+    let out = with_value(PASSWORD, vec![known(), other(), lost]);
+    assert!(
+        reaches(&out, "IamRoleAtk", "read", "DbInstanceReplica"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_secret_name_two_regions_share_shows_neither_secret_whole() {
+    let far = SECRET.replace("ap-northeast-1", "eu-west-1");
+    let second = res(
+        "aws_secretsmanager_secret.far",
+        json!({"arn": far, "id": far, "name": "db", "region": "eu-west-1"}),
+    );
+    // The version is of the first, by its ARN or by nothing but the name.
+    for arn in [json!(SECRET), Value::Null] {
+        let mut all = role(HOME, "atk", json!([allow(json!(GET), &far)]));
+        let v = json!({"secret_id": "db", "arn": arn, "secret_string": r#"{"token": "x"}"#});
+        all.extend([secret(), second.clone(), version("db", v), known()]);
+        let out = import(&all);
+        assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+    }
+    // The other secret is in no resource: its version still shows what it holds.
+    let mut all = role(HOME, "atk", json!([allow(json!(GET), &far)]));
+    let v = json!({"secret_id": "db", "arn": far, "secret_string": PASSWORD});
+    all.extend([
+        secret(),
+        version(
+            "own",
+            json!({"secret_string": r#"{"token": "x"}"#,
+                "secret_id": SECRET, "arn": SECRET}),
+        ),
+        version("db", v),
+        known(),
+    ]);
+    let out = import(&all);
+    assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+}
+
+#[test]
+fn a_database_whose_engine_is_not_given_may_be_oracle() {
+    let run = |engine: Value| {
+        let mut all = role(
+            HOME,
+            "maker",
+            json!([allow(json!([RESTORE, "secretsmanager:CreateSecret"]), "*")]),
+        );
+        all.extend(role(HOME, "atk", json!([allow(json!(GET), "*")])));
+        let mut db = orders(json!({}));
+        db["values"]["engine"] = engine;
+        all.push(db);
+        reaches(&import(&all), "IamRoleAtk", "read", DB)
+    };
+    assert!(run(Value::Null));
+    assert!(!run(json!("mysql")));
 }
 
 #[test]
@@ -1160,7 +1266,7 @@ fn planted() -> (Value, Vec<String>) {
     let mark = |n: &str| format!("ZQXJ-planted-{n}");
     let marks: Vec<String> = [
         "password", "json", "user", "host", "broken", "binary", "key", "login", "cluster",
-        "nested", "name",
+        "nested", "name", "data", "proxy",
     ]
     .iter()
     .map(|n| mark(n))
@@ -1195,6 +1301,15 @@ fn planted() -> (Value, Vec<String>) {
     all.push(version(
         "v8",
         json!({"secret_id": arn, "secret_binary": mark("binary")}),
+    ));
+    all.push(res(
+        "data.aws_secretsmanager_secret_version.v",
+        json!({"secret_id": SECRET, "arn": SECRET, "secret_string": mark("data")}),
+    ));
+    all.push(res(
+        "aws_db_proxy.p",
+        json!({"name": "p", "arn": format!("arn:aws:rds:ap-northeast-1:{HOME}:db-proxy:prx-1"),
+               "auth": [{"auth_scheme": "SECRETS", "secret_arn": null, "username": mark("proxy")}]}),
     ));
     all.push(orders(json!({"password": mark("password")})));
     all.push(ledger(json!({"master_password": mark("cluster")})));
@@ -1251,18 +1366,35 @@ fn no_value_of_a_secret_is_printed() {
             }) + "\n"
         })
         .collect();
-    for (name, model) in [("the same", out.clone()), ("a stale", stale)] {
-        let (dir, model) = fixture(&format!("{model}\n{target}\n"));
-        let _keep = &dir;
+    assert_ne!(stale, out);
+    for (name, text) in [("the same", &out), ("a stale", &stale)] {
+        let (_model_dir, model) = fixture(&format!("{text}\n{target}\n"));
         for args in [
             vec!["check", &model],
             vec!["verify", &model],
             vec!["compromise", &model],
             vec!["drift", &model, &path],
-            vec!["import", "terraform", &path, "--check", &model],
         ] {
-            silent(&infracle(&args), &format!("{args:?} of {name} model"));
+            let run = infracle(&args);
+            assert!(!run.stderr.contains("Usage:"), "{args:?}: {}", run.stderr);
+            silent(&run, &format!("{args:?} of {name} model"));
+            if args[0] == "drift" {
+                let differs = run.stdout.contains("unlocks:") || run.stderr.contains("unlocks:");
+                assert_eq!(differs, name == "a stale", "{}{}", run.stdout, run.stderr);
+            }
         }
+        // `--check` compares with a file the import wrote.
+        let (_file_dir, file) = fixture(text);
+        let run = infracle(&["import", "terraform", &path, "-o", &file, "--check"]);
+        assert!(!run.stderr.contains("Usage:"), "{}", run.stderr);
+        assert_eq!(
+            run.code,
+            i32::from(name == "a stale"),
+            "{}{}",
+            run.stdout,
+            run.stderr
+        );
+        silent(&run, &format!("import --check of {name} file"));
     }
 }
 

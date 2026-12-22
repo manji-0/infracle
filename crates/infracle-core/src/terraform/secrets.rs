@@ -152,7 +152,9 @@ pub(super) fn complete(state: &State) -> Option<State> {
     }
     for version in ids.of_type("aws_secretsmanager_secret_version") {
         let named = references(version);
-        if named.iter().any(|n| known(&made, n)) {
+        if secrets.iter().any(|s| is_version_of(version, s))
+            || made.iter().any(|s| is_version_of(version, s))
+        {
             continue;
         }
         let arn = match (named.iter().find(|n| n.starts_with("arn:")), named.first()) {
@@ -335,6 +337,18 @@ fn references(version: &Resource) -> Vec<&str> {
         .iter()
         .filter_map(|k| version.attrs.text(k))
         .collect()
+}
+
+/// Whether the version is one of the secret: by the ARN where both give it, since a name is one only in
+/// its Region, else by any name.
+fn is_version_of(version: &Resource, secret: &Resource) -> bool {
+    let named = references(version);
+    let whole = |a: &str| a.starts_with("arn:") && !a.contains(['*', '?']);
+    let arns: Vec<&str> = named.iter().copied().filter(|n| whole(n)).collect();
+    match secret.arn().filter(|a| whole(a)) {
+        Some(arn) if !arns.is_empty() => arns.contains(&arn),
+        _ => named.iter().any(|n| is_named(secret, n)),
+    }
 }
 
 // ---- who may read what ----------------------------------------------------------------------------
@@ -666,7 +680,7 @@ struct Database<'a> {
     managed: bool,
     /// The database whose users it has: the source of a replica.
     same: usize,
-    /// The databases it was restored from.
+    /// The databases it was restored from, or may be a replica of: it may have their logins.
     restored: Vec<usize>,
 }
 
@@ -722,26 +736,35 @@ fn databases<'a>(ids: &Ids<'a>) -> Vec<Database<'a>> {
         };
         r.attrs.text(key)
     };
-    // An identifier, an ARN or an id names a database.
-    let named = |reference: Option<&str>| -> Vec<usize> {
+    // An ARN names one database. An identifier or an id names the one of the Region and the account of
+    // `by`, which writes it, or where none is there, each that has it: a name is one only in its Region.
+    let named = |reference: Option<&str>, by: &Resource| -> Vec<usize> {
         let Some(reference) = reference else {
             return Vec::new();
         };
-        (0..all.len())
+        let found: Vec<usize> = (0..all.len())
             .filter(|&i| [identifier(all[i]), all[i].arn(), all[i].id()].contains(&Some(reference)))
-            .collect()
+            .collect();
+        let near = |&i: &usize| match (region_and_account(all[i]), region_and_account(by)) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        };
+        match found.iter().copied().filter(near).collect::<Vec<_>>() {
+            here if here.is_empty() || reference.starts_with("arn:") => found,
+            here => here,
+        }
     };
     let mut out: Vec<Database<'a>> = Vec::new();
     for (i, &r) in all.iter().enumerate() {
         let mut parts: Vec<(&Resource, Option<&str>)> = vec![(r, identifier(r))];
         if r.tf_type == "aws_rds_cluster" {
             for m in ids.of_type("aws_rds_cluster_instance") {
-                if named(m.attrs.text("cluster_identifier")).contains(&i) {
+                if named(m.attrs.text("cluster_identifier"), m).contains(&i) {
                     parts.push((m, m.attrs.text("identifier")));
                 }
             }
             for e in ids.of_type("aws_rds_cluster_endpoint") {
-                if named(e.attrs.text("cluster_identifier")).contains(&i) {
+                if named(e.attrs.text("cluster_identifier"), e).contains(&i) {
                     parts.push((e, e.attrs.text("cluster_endpoint_identifier")));
                 }
             }
@@ -781,7 +804,7 @@ fn databases<'a>(ids: &Ids<'a>) -> Vec<Database<'a>> {
                         ]
                         .contains(&reference)
                 });
-                named(reference).into_iter().chain(by_resource)
+                named(reference, r).into_iter().chain(by_resource)
             })
             .filter(|&s| s != i)
             .collect();
@@ -807,7 +830,17 @@ fn databases<'a>(ids: &Ids<'a>) -> Vec<Database<'a>> {
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     for (i, r) in all.iter().enumerate() {
         for key in ["replicate_source_db", "replication_source_identifier"] {
-            pairs.extend(named(r.attrs.text(key)).into_iter().map(|s| (i, s)));
+            let sources = named(r.attrs.text(key), r);
+            match sources[..] {
+                [source] => pairs.push((i, source)),
+                // It is one of them, and nothing says which: each may share its logins with it.
+                _ => {
+                    for source in sources {
+                        out[i].restored.push(source);
+                        out[source].restored.push(i);
+                    }
+                }
+            }
         }
         if let Some(global) = r.attrs.text("global_cluster_identifier") {
             let same = |x: &&Resource| x.attrs.text("global_cluster_identifier") == Some(global);
@@ -897,15 +930,17 @@ fn is_same_proxy(part: &Resource, proxy: &Resource) -> bool {
     name.is_some() && part.attrs.text("db_proxy_name") == name && !apart
 }
 
+/// The Region and the account the ARN of `r` names.
+fn region_and_account(r: &Resource) -> Option<(&str, &str)> {
+    let mut parts = r.arn()?.split(':').skip(3);
+    Some((parts.next()?, parts.next()?))
+}
+
 /// The databases the proxy leads to, and whether the state shows them all.
 fn targets_of(ids: &Ids<'_>, proxy: &Resource, dbs: &[Database<'_>]) -> (BTreeSet<usize>, bool) {
     let mut out = BTreeSet::new();
     let mut whole = true;
     let mut some = false;
-    let place = |r: &Resource| -> Option<(String, String)> {
-        let mut parts = r.arn()?.split(':').skip(3);
-        Some((parts.next()?.to_string(), parts.next()?.to_string()))
-    };
     for t in ids.of_type("aws_db_proxy_target") {
         if !is_same_proxy(t, proxy) {
             continue;
@@ -921,10 +956,12 @@ fn targets_of(ids: &Ids<'_>, proxy: &Resource, dbs: &[Database<'_>]) -> (BTreeSe
                     .is_some_and(|id| dbs[i].identifiers.contains(id))
             })
             // One identifier may be used in each region of each account.
-            .filter(|&i| match (place(dbs[i].r), place(proxy)) {
-                (Some(a), Some(b)) => a == b,
-                _ => true,
-            })
+            .filter(
+                |&i| match (region_and_account(dbs[i].r), region_and_account(proxy)) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                },
+            )
             .collect();
         whole &= !found.is_empty();
         out.extend(found);
@@ -1057,7 +1094,8 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
                 if let Some(&s) = from {
                     if !held.proven.contains(&login(i)) && assumed.insert(login(i)) {
                         why.insert(format!(
-                            "{} was restored from {} and may keep its logins",
+                            "{} was restored or replicated from {}, or the other way round, and may have its \
+                             logins",
                             db.r.address, dbs[s].r.address
                         ));
                     }
@@ -1122,12 +1160,15 @@ fn look(ids: &Ids<'_>, s: &Resource, dbs: &[Database<'_>], keys: &[UserKey<'_>])
     }
     let mut versions = 0;
     for v in ids.of_type("aws_secretsmanager_secret_version") {
-        let named = references(v);
-        // One that names no secret may be a version of any, and shows none of them whole.
-        if !named.is_empty() && !named.iter().any(|n| is_named(s, n)) {
+        // One that names no secret, or only a name that several have, may be a version of each, and
+        // shows none of them whole.
+        let named = !references(v).is_empty();
+        if named && !is_version_of(v, s) {
             continue;
         }
-        versions += usize::from(!named.is_empty());
+        let secrets = ids.of_type("aws_secretsmanager_secret").iter();
+        let one = named && secrets.filter(|x| is_version_of(v, x)).count() == 1;
+        versions += usize::from(one);
         let text = v.attrs.text("secret_string");
         match text.map(leaves) {
             Some(Some(found)) => compare(&mut f, &found, dbs, keys),
